@@ -3811,7 +3811,8 @@ That makes the 10 m leaf 1.3x faster on CUDA and 1.6x on Metal, inside
 the noise floor for a dry or nearly dry case; the parent's ice and
 numbers are dropped at the edge. Thompson in the leaf stays the default.
 A full-depth leaf takes the mixed-edge matrix, two-way or one-way; a
-partial-depth band takes the same mapping, one-way only.
+partial-depth band takes the same mapping one-way, or two-way for Kessler
+under Thompson (below).
 
 ### Chem kept out of resolved buildings (`obstacle_opt = 2`, opt-in)
 
@@ -3838,15 +3839,22 @@ interface plus WRF's surface feedback.  The interface must be a
 pure-pressure level (at or above `etac`), above 12 km under a parent with
 deep cumulus, and below a `damp_opt = 3` layer.  The real-data band needs
 a fixed clock (`woof domain ... --clock fixed`). Its child takes
-`emdiv = 0` and either `diff_opt = 1` with `km_opt = 4`, or an LES
+either `diff_opt = 1` with `km_opt = 4`, or an LES
 closure (`diff_opt = 2`, `km_opt` 2 or 3, no PBL scheme) for an urban
 LES leaf: TKE stays the band's own (WRF does not force it on nests
 either), the interface is a lid for the closure's vertical fluxes, and
 resolved buildings (`obstacle_opt`) must stay below the band's top zone.
 A band may run another microphysics scheme than its parent (Kessler in
 an LES leaf) one-way, when the edge maps the band's species name for
-name. A tree with bands writes checkpoints and resumes (`--restart`) word
-for word; it does not start from a WRF restart file (wrfrst).
+name. A Kessler band under a Thompson parent (`mp_physics` 1 under 8) also
+runs two-way (`feedback = 1`): it feeds back vapour, cloud and rain, the
+parent's rain number is diagnosed from the band's rain, and the parent
+keeps its own ice, snow, graupel and ice number. Use it where the ice
+stays above the band: parent snow that melts below the interface is
+overwritten by the band's rain at the next feedback, and the band's
+radiation does not see the parent's ice cloud above it. A tree with bands
+writes checkpoints and resumes (`--restart`) word for word; it does not
+start from a WRF restart file (wrfrst).
 
 ### Terrain drag on nests
 
@@ -4603,7 +4611,12 @@ fit`); without either, the default is a finite-ensemble inflation
 d = 1 + 1/N. Precipitation gets a neighbourhood probability (NMEP or NEP)
 computed from the paintball member bits. The raw products stay
 byte-identical, and `ensemble-run.json` records the method and parameters.
-`maps = true` (off by default) also draws the calibrated products.
+`maps = true` (off by default) also draws the calibrated products, quantile
+maps included. `u10` and `v10` may be added to `fields`: the run then writes
+their raw mean and spread and calibrates each with an untruncated normal
+(the marginal form of the bivariate EMOS of Schuhen et al. 2012).
+`python -m woof.ensemble.calibration archive` builds the training pairs for
+`fit` from finished product trees and the WIS2 archive's station reports.
 `python -m woof.ensemble.calibration apply` also runs it on any finished
 product tree, including hex trees
 ([docs/public/ENSEMBLE.md](ENSEMBLE.md#calibrated-products-opt-in)).
@@ -4672,8 +4685,9 @@ start. The other members restore its checkpoint at hour h, apply their
 seeded surface perturbation there and run to the end, so they cost
 (T-h)/T of a full member. Before h there is no spread, and ensemble
 statistics for those hours are suppressed. After h the ensemble is
-under-dispersive while the perturbations grow. Single-domain,
-shared-source surface-state ensembles only
+under-dispersive while the perturbations grow. Shared-source
+surface-state ensembles only, on one domain or on a tree of nests that are
+fixed and present from the initial time
 ([docs/ensemble-prepared-execution.md](../ensemble-prepared-execution.md#branched-members-branch_at_hours-opt-in)).
 
 ### ML ensemble members (opt-in)

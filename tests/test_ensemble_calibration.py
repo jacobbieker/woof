@@ -361,13 +361,15 @@ def test_maps_are_opt_in_and_drawn_from_the_calibrated_planes(tmp_path, monkeypa
         return [Path(out_dir) / f"{len(calls)}.png"], ""
 
     monkeypatch.setattr(rustwx, "run_ensemble_product_renderer", renderer)
+    monkeypatch.setattr(rustwx, "ensemble_percentile_unavailable", lambda renderer=None: None)
     write_raw_frame(tmp_path, _members(4), nan_cell=(2, 3))
     run = {"domain_manifests": [{"domain": "d01", "manifest": "d01/ensemble-manifest.json"}]}
     assert "maps" not in calibration.validate({})
     calibration.calibrate_run(tmp_path, run, calibration.validate({}), grid_spacing_m={"d01": 3000.0})
     assert not calls
     calibration.calibrate_run(tmp_path, run, calibration.validate({"maps": True}), grid_spacing_m={"d01": 3000.0})
-    (fields, products, label, planes, contract), (near, nmep_products, near_label, nmep_planes, _) = calls
+    (fields, products, label, planes, contract), quantile_call, (near, nmep_products, near_label, nmep_planes, _) = calls
+    assert quantile_call[:3] == (fields, ("percentile",), label)
     assert fields == ["temperature2", "wind10"] and products == ("mean", "spread", "prob")
     assert near == ["rain_total"] and nmep_products == ("nmep",) and "NMEP within 40 km" in near_label
     assert "calibrated" in label and contract == "gpuwm-resident-ensemble-products.v1"
@@ -396,6 +398,8 @@ def test_calibrated_maps_render(tmp_path):
         assert maps and all((tmp_path / item).is_file() for item in maps)
         for field in ("temperature2", "wind10", "rain_total"):
             assert any(field in item for item in maps), (method, field)
+        if rustwx.ensemble_percentile_unavailable(None) is None:
+            assert any("ens_pct10_temperature2" in item for item in maps), method
 
 
 def test_hourly_amounts_are_left_out_of_an_off_hour_view(tmp_path, monkeypatch):
