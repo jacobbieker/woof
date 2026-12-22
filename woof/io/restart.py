@@ -6941,7 +6941,7 @@ def _require_config_match(stored_config: dict, cfg, path, *,
     if (seam_absent and not live_config.get(seam) and not differences
             and _may_predate_seam_key(producer_version)):
         from woof.explain import warn as _explain_warn
-        _explain_warn(f"restart file {path}: {SEAM_SLOPE_ABSENT_WARNING}")
+        _explain_warn(f"restart file {path}: {SEAM_SLOPE_ABSENT_WARNING}", once=True)
     if differences:
         message = (
             f"restart file {path} was written under a different "

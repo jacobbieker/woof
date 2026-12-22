@@ -22,7 +22,7 @@ def _old_echo(cfg):
 @pytest.fixture
 def warned(monkeypatch):
     lines = []
-    monkeypatch.setattr("woof.explain.warn", lines.append)
+    monkeypatch.setattr("woof.explain.warn", lambda line, **kw: lines.append(line))
     return lines
 
 
