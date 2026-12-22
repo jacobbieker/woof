@@ -129,3 +129,17 @@ def test_patch_too_large_for_its_tangent_plane_is_refused(mesh):
     from woof.hex.fire_patch import build_geometry
     with pytest.raises(ValueError, match="too large"):
         build_geometry(mesh, replace(_settings(), nx=200, ny=200))
+
+
+def test_a_driver_with_replaced_stage_methods_is_refused():
+    """The fast native dycore (or any other hook) binds its own step on the instance: the fire's
+    heat would not reach that stage loop, so the patch refuses it."""
+    from woof.hex.cuda_driver import CudaDryDycoreDriver
+    from woof.hex.fire_patch import refuse_driver
+
+    driver = CudaDryDycoreDriver.__new__(CudaDryDycoreDriver)
+    driver.source_release = "v8.4.1"
+    driver.config = object()
+    driver._step_device_v841 = lambda *a, **k: None
+    with pytest.raises(ValueError, match="already replaced"):
+        refuse_driver(driver)

@@ -288,6 +288,11 @@ def refuse_driver(driver) -> None:
                          "advance the fire")
     if driver.source_release == "v8.2.3":
         raise ValueError("fire patch: needs the v8.4.1+ dycore lane")
+    if getattr(driver, "_fast_driver_v841_attached", False) or any(
+            name in vars(driver) for name in ("_advance_dynamics_subcycle_v841", "_step_device_v841",
+                                              "_theta_tendency", "_scalar_eddy_source")):
+        raise ValueError("fire patch: this driver's step or stage methods are already replaced (the fast "
+                         "native dycore, or another hook); the fire's heat would not reach its stage loop")
     from woof.backend import active
     if active() != "cuda":
         raise ValueError(f"fire patch: phase 1 runs on CUDA; the {active()} backend is a later phase")
@@ -503,6 +508,9 @@ def attach(driver, mesh, settings: FirePatchSettings, *, qv_index: int | None = 
                                            driver._scalar_eddy_source)
 
     def step_with_fire(*args, **kwargs):
+        if getattr(driver, "subcycle_graphs", None) is not None:
+            raise RuntimeError("fire patch: subcycle graphs were captured after the patch was attached; "
+                               "a replayed graph would hold one step's fire heat")
         patch.before_step(driver)
         return step(*args, **kwargs)
 
