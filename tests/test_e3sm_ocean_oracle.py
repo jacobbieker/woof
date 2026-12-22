@@ -839,6 +839,108 @@ def test_a_mutated_latitude_background_is_caught(monkeypatch, reference, old, ne
         cvmix._module_on.cache_clear()
 
 
+WAVE_CASES = tuple(row[0] for row in oo.CASES if row[0].startswith("e3sm_theory_wave_"))
+
+
+@pytest.mark.parametrize("name", WAVE_CASES)
+def test_langmuir_turbulence_is_word_exact_in_exact_mode(monkeypatch, reference, name):
+    """The theory wave with each mixing and entrainment option, every field, word for word."""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    out, ref = split_step.run_case(_case(name)), dict(reference[name])
+    if name == "e3sm_theory_wave_lf17_ab2":  # the calm cells' NaNs: a NaN's payload is the processor's
+        ri = "diagnostics/bulkRichardsonNumber"
+        got, want = out[ri], ref.pop(ri)
+        np.testing.assert_array_equal(np.isnan(got), np.isnan(want))
+        assert not oo.word_mismatches(np.where(np.isnan(got), 0.0, got), np.where(np.isnan(want), 0.0, want))
+    assert not _mismatches(out, ref)
+
+
+def test_the_wave_cases_exercise_their_options(monkeypatch, reference):
+    """Each option moves the step, and the cells cover waves, no wind, ice and land ice."""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    assert len(WAVE_CASES) == 4
+    knobs = ("config_cvmix_kpp_langmuir_mixing_opt", "config_cvmix_kpp_langmuir_entrainment_opt")
+    seen = {knob: set() for knob in knobs}
+    for name in WAVE_CASES:
+        case, ref = _case(name), reference[name]
+        for knob in knobs:
+            value = case["config"].get(knob, "NONE")
+            seen[knob].add(value)
+            if value != "NONE":
+                off = split_step.run_case({**case, "config": {**case["config"], knob: "NONE"}})
+                assert (off["diagnostics/vertDiffTopOfCell"] != ref["diagnostics/vertDiffTopOfCell"]).sum() > 5, knob
+        if not case["config"].get("config_use_cvmix_fixed_boundary_layer"):
+            number, ice = ref["forcing/langmuirNumber"][:-1], case["pools"]["forcing"]["iceFraction"][:-1]
+            assert (number[ice >= 0.05] == 1e10).all() and (ice >= 0.05).any()
+            assert ((number > 0.05) & (number < 2)).any() and ((number > 1e5) & (number < 1e9)).any()
+    assert seen[knobs[0]] == {"LWF16", "RWHGK16"} and seen[knobs[1]] == {"NONE", "LWF16", "LF17", "RWHGK16"}
+    shelf = _case("e3sm_theory_wave_rwhgk16_split")["pools"]["forcing"]
+    covered = (shelf["landIceMask"][:-1] == 1) & (shelf["iceFraction"][:-1] < 0.05)
+    assert covered.any()
+    assert (reference["e3sm_theory_wave_rwhgk16_split"]["forcing/langmuirNumber"][:-1][covered] == 1e10).all()
+
+
+@pytest.mark.parametrize("old, new, name", (
+    ("stage == 2) {", "stage == 3) {", "e3sm_theory_wave_lwf16_split"),
+    ("M(CV_LA4, M(x, x))", "0.0", "e3sm_theory_wave_lwf16_split"),
+    ("0x1.2f684cp-3", "0x1.2f684bda12f68p-3", "e3sm_theory_wave_rwhgk16_split"),
+    ("glibc_pow(langmuirNumber[iCell], -2.0)", "0.0", "e3sm_theory_wave_lf17_ab2")))
+def test_a_mutated_theory_wave_is_caught(monkeypatch, reference, old, new, name):
+    from woof.hex.mpas_ocean_e3sm import cvmix
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    source = cvmix.module_source()
+    assert source.count(old) == 1
+    monkeypatch.setattr(cvmix, "module_source", lambda: source.replace(old, new))
+    cvmix._module_on.cache_clear()
+    try:
+        assert _mismatches(split_step.run_case(_case(name)), reference[name])
+    finally:
+        cvmix._module_on.cache_clear()
+
+
+def test_a_calm_cell_has_no_waves_in_correct_mode(monkeypatch, reference):
+    """Correction woof_e3sm_langmuir_calm: E3SM's Richardson numbers are not numbers without friction velocity."""
+    from woof.hex.mpas_ocean_e3sm import cvmix
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    assert cvmix.calm_has_no_waves({"config_physics_mode": "correct"})
+    assert not cvmix.calm_has_no_waves({"config_physics_mode": "exact"})
+    name, number = "diagnostics/bulkRichardsonNumber", "forcing/langmuirNumber"
+    case, ref = _case("e3sm_theory_wave_lf17_ab2"), reference["e3sm_theory_wave_lf17_ab2"]
+    calm = ref["diagnostics/surfaceFrictionVelocity"][:-1] == 0
+    assert np.isnan(ref[name][:-1][calm]).any(axis=1).all() and calm.sum() == 2
+    out = split_step.run_case({**case, "config": {**case["config"], "woof_e3sm_langmuir_calm": "no waves"}})
+    assert np.isfinite(out[name][:-1]).all() and (out[number][:-1][calm] == 1e10).all()
+    np.testing.assert_array_equal(out[name][:-1][~calm], ref[name][:-1][~calm])
+    depth = "diagnostics/boundaryLayerDepth"
+    assert (out[depth][:-1][calm] < ref[depth][:-1][calm] - 5).all()
+
+
+def test_waves_need_a_boundary_layer_to_start_from():
+    from woof.hex.mpas_ocean_e3sm import cvmix
+    case = _case("e3sm_theory_wave_lwf16_split")
+    cvmix.check_pools(pools=case["pools"], configs=case["config"])
+    depth = np.array(case["pools"]["diagnostics"]["boundaryLayerDepth"])
+    depth[2] = 0.0
+    pools = {**case["pools"], "diagnostics": {**case["pools"]["diagnostics"], "boundaryLayerDepth": depth}}
+    with pytest.raises(ConfigurationRefusal, match="half the top layer on a cold start"):
+        cvmix.check_pools(pools=pools, configs=case["config"])
+
+
+def test_langmuir_options_need_waves():
+    config = {**_case("e3sm_cvmix_kpp_split")["config"], "config_physics_mode": "exact"}
+    for knob, value in (("config_cvmix_kpp_langmuir_mixing_opt", "LWF16"),
+                        ("config_cvmix_kpp_langmuir_entrainment_opt", "LF17")):
+        with pytest.raises(ConfigurationRefusal, match="undefined without waves"):
+            split_step.check_config({**config, knob: value})
+        with pytest.raises(ConfigurationRefusal, match="not an option"):
+            split_step.check_config({**config, "config_cvmix_kpp_use_theory_wave": True, knob: "other"})
+    from woof.hex.mpas_ocean_e3sm import cvmix
+    case = _case("e3sm_theory_wave_lwf16_split")
+    pools = {**case["pools"], "forcing": {**case["pools"]["forcing"], "windSpeed10m": None}}
+    with pytest.raises(ConfigurationRefusal, match="windSpeed10m"):
+        cvmix.check_pools(pools=pools, configs=case["config"])
+
+
 def test_pp_shear_leaves_no_negative_diffusivity_in_correct_mode(monkeypatch, reference):
     """Correction woof_e3sm_pp_background: E3SM takes out of PP's shear mixing a background it never had."""
     monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
@@ -920,7 +1022,7 @@ def test_cvmix_refusals(monkeypatch):
     split_step.check_config(config)
     for knob, value in (("woof_e3sm_pp_background", "other"), ("config_cvmix_background_scheme", "other"),
                         ("config_cvmix_shear_mixing_scheme", "pp"), ("config_cvmix_convective_basedOnBVF", False),
-                        ("config_cvmix_kpp_use_theory_wave", True), ("config_cvmix_kpp_use_active_wave", True),
+                        ("woof_e3sm_langmuir_calm", "other"), ("config_cvmix_kpp_use_active_wave", True),
                         ("config_use_active_wave", True), ("config_cvmix_kpp_langmuir_mixing_opt", "LWF16"),
                         ("config_cvmix_kpp_langmuir_entrainment_opt", "LF17"),
                         ("config_cvmix_kpp_use_enhanced_diff", False), ("config_cvmix_kpp_matching", "MatchGradient"),

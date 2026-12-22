@@ -906,7 +906,7 @@ likewise. In correct mode, or under `"all"`, these are on:
   `woof_e3sm_frazil_melt_heat = 'close'`,
   `woof_e3sm_tidal_reference_day = 'calendar'`, `woof_e3sm_tidal_ssh = 'once'`,
   `woof_e3sm_tidal_source_tracers = 'carry'`, `woof_e3sm_wave_drag_depth = 'column'`,
-  `woof_e3sm_pp_background = 'keep'` and
+  `woof_e3sm_pp_background = 'keep'`, `woof_e3sm_langmuir_calm = 'no waves'` and
   `woof_e3sm_filter_btr_tend = 'column'`.
 - MALI: `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed` and `woof_analysis_empty` at `'corrected'`,
@@ -1164,6 +1164,13 @@ diffusivity. With `'keep'` the diffusivity is larger by
 `config_cvmix_background_viscosity` (1e-4), below the boundary layer. In the
 test cases one 120 s step then differs from E3SM's by up to 1.8e-4 C and
 2.7e-5 m/s.
+`woof_e3sm_langmuir_calm`, `'no waves'` in correct mode
+(`config_cvmix_kpp_use_theory_wave` with 'LF17' or 'RWHGK16' entrainment): a
+cell whose friction velocity is zero has no Langmuir turbulence, as E3SM's own
+enhancement factor has it. In E3SM (`'e3sm'`) the Langmuir number is zero
+there, so the bulk Richardson number is not a number and the boundary layer
+reaches the bottom of the column. Only such cells change, and their neighbours
+where the boundary layer is smoothed.
 `woof_e3sm_filter_btr_tend`, `'column'` in correct mode
 (`config_filter_btr_mode` with `'RK4'`): the velocity tendency loses its
 thickness-weighted mean over the whole column. E3SM's sums start at the
