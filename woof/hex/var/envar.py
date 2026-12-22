@@ -27,6 +27,7 @@ import numpy as np
 
 from . import varchange as vc
 from .fgat import FgatRefusal, Slots, Trajectory, _rows
+from .fulltl import FullLinearGetValues
 from .geometry import HexVarGeometry
 from .geovals import LinearGetValues
 from .interp import MISSING, BarycentricInterpolator
@@ -42,14 +43,14 @@ class SlotIncrementGetValues:
     ``Model2GeoVars``, applied to that slot's dx of a 4D increment."""
 
     def __init__(self, geom: HexVarGeometry, states: Sequence[Mapping[str, np.ndarray]],
-                 interp: BarycentricInterpolator, names, slot: np.ndarray) -> None:
+                 interp: BarycentricInterpolator, names, slot: np.ndarray, make=LinearGetValues) -> None:
         self.n = interp.n_locs
         self.parts = []
         for k, state in enumerate(states):
             rows = np.flatnonzero(slot == k)
             if rows.size:
-                self.parts.append((k, rows, LinearGetValues(geom, state, _rows(interp, rows), names)))
-        self.empty = LinearGetValues(geom, states[0], _rows(interp, np.zeros(0, dtype=np.int64)), names)
+                self.parts.append((k, rows, make(geom, state, _rows(interp, rows), names)))
+        self.empty = make(geom, states[0], _rows(interp, np.zeros(0, dtype=np.int64)), names)
 
     def tl(self, dx: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
         out = {g: np.full((self.n, v.shape[1]), MISSING) for g, v in self.empty.tl({}).items()}
@@ -78,6 +79,9 @@ class EnVarTrajectory(Trajectory):
     def linear_get_values(self, geom: HexVarGeometry, interp: BarycentricInterpolator, names, slot: np.ndarray):
         return SlotIncrementGetValues(geom, self.states, interp, names, slot)
 
+    def full_linear_get_values(self, geom: HexVarGeometry, interp: BarycentricInterpolator, names, slot: np.ndarray):
+        return SlotIncrementGetValues(geom, self.states, interp, names, slot, FullLinearGetValues)
+
 
 class HexEnVar4D(HexThreeDVar):
     """4DEnVar on a hex mesh (see the module docstring).
@@ -88,7 +92,8 @@ class HexEnVar4D(HexThreeDVar):
     4D dicts; :meth:`slot_states` splits one."""
 
     def __init__(self, geom: HexVarGeometry, backgrounds: Sequence[Mapping[str, np.ndarray]], B, spaces, *,
-                 slots: Slots, mode: str = "correct", variables: Sequence[str] = vc.ANALYSIS_VARIABLES) -> None:
+                 slots: Slots, mode: str = "correct", variables: Sequence[str] = vc.ANALYSIS_VARIABLES,
+                 linearisation: str = "ufo") -> None:
         if len(backgrounds) != slots.n:
             raise EnVarRefusal(f"{slots.n} slots ({slots.tstep} s sub-windows), {len(backgrounds)} backgrounds")
         if slots.n < 2:
@@ -97,7 +102,7 @@ class HexEnVar4D(HexThreeDVar):
         self.base_variables = tuple(variables)
         states = [state_from_background(s) if "theta" in s else dict(s) for s in backgrounds]
         super().__init__(geom, vc.join_slots(states), B, spaces, mode=mode,
-                         variables=vc.slot_keys(self.base_variables, slots.n))
+                         variables=vc.slot_keys(self.base_variables, slots.n), linearisation=linearisation)
 
     def slot_states(self, state: Mapping[str, np.ndarray]) -> list[dict[str, np.ndarray]]:
         """A 4D state (or increment) -> its per-slot dicts."""

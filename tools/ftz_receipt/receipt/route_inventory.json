@@ -10,24 +10,24 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 1024,
+  "site_count": 1026,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 70,
-    "cupy.RawKernel": 170,
+    "cupy.RawKernel": 171,
     "cupy.RawModule": 501,
     "cupy.ReductionKernel": 26,
-    "cupy.cuda.compiler.compile_using_nvrtc": 257
+    "cupy.cuda.compiler.compile_using_nvrtc": 258
   },
   "site_count_by_surface": {
     "other": {
       "cupy.RawKernel": 10,
       "cupy.RawModule": 42,
       "cupy.ReductionKernel": 1,
-      "cupy.cuda.compiler.compile_using_nvrtc": 26
+      "cupy.cuda.compiler.compile_using_nvrtc": 27
     },
     "package": {
       "cupy.ElementwiseKernel": 57,
-      "cupy.RawKernel": 57,
+      "cupy.RawKernel": 58,
       "cupy.RawModule": 236,
       "cupy.ReductionKernel": 13,
       "cupy.cuda.compiler.compile_using_nvrtc": 176
@@ -996,6 +996,24 @@
       "options_are_literal": true,
       "text": "kernel = cp.RawModule(code=_CUDA_SOURCE,",
       "call_sha256": "897ecb4c10645755dcd527a36ca466667135d07fcc70996d847a28d7ff9c42ef"
+    },
+    {
+      "site": "components/hex/tests/test_rrfs_ruc_spp_lsm.py::probe.<locals>.build#0",
+      "file": "components/hex/tests/test_rrfs_ruc_spp_lsm.py",
+      "qualname": "probe.<locals>.build",
+      "ordinal": 0,
+      "surface": "other",
+      "constructor": "compiler.compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "build",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "numerics.options(ruc.CUDA_OPTIONS, keep_ftz=True)",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "binary, _ = compiler.compile_using_nvrtc(",
+      "call_sha256": "dd63ccc75c03e4bd41f042eeac75be6cd06a58614a13fa5c3bd24c49fa130f27"
     },
     {
       "site": "components/hex/tests/test_tc_climate.py::test_resident_tracker_contour_stitching_and_pi#0",
@@ -15312,6 +15330,24 @@
       "call_sha256": "aa74e45d2db6b64555d6f737a019e67ea299bb6f6247bd6206c45f2c26d8ba0c"
     },
     {
+      "site": "woof/globe/ocean_dyn/exchange.py::_csr_kernel#0",
+      "file": "woof/globe/ocean_dyn/exchange.py",
+      "qualname": "_csr_kernel",
+      "ordinal": 0,
+      "surface": "package",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "_csr_kernel",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "_KERNELS[dev] = cp.RawKernel(_CSR_SRC, \"ocean_exchange_csr\")",
+      "call_sha256": "e244b859a86b30c8aea42f0dc732e7ac139731f671290a0705f6aca37affddcd"
+    },
+    {
       "site": "woof/grad/wrfplus/acoustic.py::_device_module#0",
       "file": "woof/grad/wrfplus/acoustic.py",
       "qualname": "_device_module",
@@ -18214,8 +18250,8 @@
       "options": null,
       "options_element_expressions": null,
       "options_are_literal": false,
-      "text": "binary, _ = compiler.compile_using_nvrtc(shared_math_source() + forecast_source(),",
-      "call_sha256": "8ee6dc16f8b328c6c6cbd1a0337e5761deae01b40b21c14b7839270b02185ceb"
+      "text": "binary, _ = compiler.compile_using_nvrtc(shared_math_source() + forecast_source(base=source),",
+      "call_sha256": "96e4873416508e690d69b523b1cc3c73106069b61a21d2cfecf857317eee2fcc"
     },
     {
       "site": "woof/hex/mpasphys/rrfs/sf_mynn_rrfs.py::module#0",

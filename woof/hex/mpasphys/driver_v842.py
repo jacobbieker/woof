@@ -101,6 +101,11 @@ CORRECTIONS_V842: Mapping[str, Mapping[str, Any]] = MappingProxyType({
             "breakage": "MYNN's saturation mixing ratio has a pole where the vapour pressure reaches the air "
                         "pressure; under the 80-level, 50 km lid (s2s80-v1) the top levels reach it, MYNN goes NaN "
                         "in one column and the dycore refuses the step (x1.40962 120 km, 2026-11-05T00 at step 51)"},
+    # OB5 (W09): ddmf_jpl's qcn reaches condensation_edmf unset (bl_mynn_subroutines.F90:7585-7589); correct
+    # mode starts it at 0 (bl_mynn_v842.MYNN_TEXT_CORRECTIONS).  Only config_mynn_edmf = 1 with config_mynn_edmf_dd = 1 reaches it.
+    "OB5": {"slots": {"pbl": ("bl_mynn",)},
+            "owners": {"pbl": _PBL_MYNN},
+            "breakage": "the downdraft's first condensation call reads an unset cloud water as its first guess"},
     # RP4: refused at resolution, see resolve_namelist (native correct mode refuses it too).
     "RP4": {"slots": {}, "owners": {},
             "breakage": "config_mynn_tkeadvect resets TKE to the never-advected qke_adv every call"},
@@ -196,6 +201,24 @@ CORRECTIONS_V842: Mapping[str, Mapping[str, Any]] = MappingProxyType({
                                                                 "(mp_thompson_aerosols)",
                                         "mp_kessler": "hex Kessler microphysics port (mp_kessler)"}},
             "breakage": "precipitable water divides the dry density by (1+qv) a second time (0.6 % low, up to 1.3 %)"},
+    # OB1 (W09, hex-only): module_mp_thompson.F:1994, 2183 read t_Efrw/t_Efsw(idx, int(mvd_c*1e6)) with no upper clamp,
+    # past the 100-wide table once the droplet mean volume diameter reaches 101 um (prognostic nc, mp_thompson_aerosols).
+    # Correct mode clamps it at the table edge; exact mode keeps the read and refuses when one is counted.
+    "OB1": {"slots": {"microphysics": ("mp_thompson", "mp_thompson_aerosols")},
+            "owners": {"microphysics": {"mp_thompson": "hex Thompson microphysics port (mp_thompson)",
+                                        "mp_thompson_aerosols": "hex aerosol-aware Thompson microphysics port "
+                                                                "(mp_thompson_aerosols)"}},
+            "breakage": "the collection efficiency of cloud water by rain and snow reads past its 100x100 table when "
+                        "the droplet mean volume diameter reaches 101 um, so prr_rcw, pnc_rcw, prs_scw and pnc_scw "
+                        "take whatever follows the table in memory"},
+    # OB2 (W09, hex-only): KF TPMIX2/TPMIX2DD (module_cu_kfeta.F:2404-2431, 2691-2713) index the flat TTAB/QSTAB/THE0K
+    # lookup with IPTB/ITHTB unbounded; WRF prints a diagnostic and reads on.  Correct mode clamps IPTB to 1..219 and
+    # ITHTB to 1..249; exact mode keeps the read and refuses once one leaves the 110423-word buffer.
+    "OB2": {"slots": {"convection": ("cu_kain_fritsch",)},
+            "owners": {"convection": "hex Kain-Fritsch convection port (cu_kain_fritsch)"},
+            "breakage": "KF's saturation lookup reads the wrong table, or memory past the table buffer, where the "
+                        "lifting-condensation pressure or the equivalent potential temperature leaves the table range "
+                        "(about 12 % of one 11776-column test deck)"},
 })
 #: The reason every slot gap carries, and what the run does instead.
 GAP_REASON = "slot does not implement it"
@@ -670,6 +693,8 @@ def _active_corrections(selectors: Mapping[str, str], options: Mapping[str, Any]
         active.add("RP9")
         if int(options.get("config_mynn_mixlength", 2)) == 1:
             active.add("RP8")
+        if int(options.get("config_mynn_edmf", 1)) == 1 and int(options.get("config_mynn_edmf_dd", 0)) == 1:
+            active.add("OB5")  # ddmf_jpl runs only inside bl_mynn_edmf (bl_mynn.F90:878-934)
     if on("seaice") and on("land_surface") and options.get("config_frac_seaice", False):
         active.add("RP3")
     if on("pbl") and selectors["pbl"] == "bl_mynn" and options.get("config_mynn_tkeadvect", False):
@@ -681,6 +706,9 @@ def _active_corrections(selectors: Mapping[str, str], options: Mapping[str, Any]
         active.add("WB3")
         if selectors["microphysics"] in ("mp_thompson", "mp_thompson_aerosols"):
             active.add("WB1")
+            active.add("OB1")
+    if on("convection") and selectors["convection"] == "cu_kain_fritsch":
+        active.add("OB2")
     if on("microphysics") and selectors["microphysics"] == "mp_wsm6":
         active.add("WB5")
     return frozenset(active - skip)

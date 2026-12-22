@@ -1144,3 +1144,11 @@ native parity launches remain exact. Correct mode records the table's named
 finding inventory is not a qualified fork correction inventory. No v8.4.2
 scientific correction is applied implicitly to the GSL driver. The fork owners
 and integrator must qualify that separate inventory before claiming corrections.
+
+### Reads outside an allocation (W09)
+
+The native-defect policy no longer covers reads outside an array or of a word nothing wrote. Exact mode
+keeps the upstream read and refuses where it leaves the allocation (`ConfigurationRefusal` at resolution,
+`UndefinedReadRefusal` from a deferred device check). Correct mode refuses the truly undefined cases,
+zeroes scratch a poison run proves unconsumed (`WOOF_SCRATCH_POISON=ff` and `=00` give the same words),
+and defines a value elsewhere (OB findings). The list is in `docs/public/FORK.md`.

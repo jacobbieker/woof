@@ -3448,7 +3448,7 @@ def realize_partial_nests(model, exp, coord, *, physics=None,
         # A real tree's node arrives with its full-depth NestCoupler, whose
         # surface feedback the band keeps (PartialNestCoupler.surface).
         surface = node.coupler if surface_feedback else None
-        node.coupler = PartialNestCoupler(nest, surface=surface)
+        node.coupler = PartialNestCoupler(nest, surface=surface, node=node)
         nests[int(node.cfg.grid_id)] = nest
     model._partial_nests = nests
     return nests

@@ -142,6 +142,29 @@ def test_a_constant_trajectory_is_the_3dvar_run(tmp_path, case, cost):
     assert list(manifest["notes"]) == [cost]   # the bundle's notes carry the cost type's name
 
 
+def test_the_full_linear_form_is_opt_in(tmp_path, case, capsys):
+    """``linearisation: full`` reaches the run and its receipt; exact mode refuses it, as it does a typo."""
+
+    ioda = _ioda(tmp_path, case, 86400 + 1200)
+    cfg = _config(tmp_path, case, ioda, form="init_with_pressure")
+    text = cfg.read_text()
+    receipts = {}
+    for name in ("ufo", "full"):
+        cfg.write_text(text.replace("mode: exact", f"mode: correct\nlinearisation: {name}"), encoding="utf-8")
+        assert _main(str(cfg), "--out", str(tmp_path / name)) == 0
+        receipts[name] = json.loads((tmp_path / name / "receipt.json").read_text())
+    assert receipts["full"]["linearisation"] == "full" and "linearisation" not in receipts["ufo"]
+    assert receipts["full"]["loops"][0]["j"] == receipts["ufo"]["loops"][0]["j"]    # the same nonlinear cost
+    assert receipts["full"]["final"]["j"] < receipts["full"]["loops"][0]["j"]
+    assert receipts["full"]["loops"][0]["quadratic_j"][-1] != receipts["ufo"]["loops"][0]["quadratic_j"][-1]
+    capsys.readouterr()
+    for old, new, why in (("mode: exact", "mode: exact\nlinearisation: full", "no MPAS-JEDI counterpart"),
+                          ("mode: exact", "mode: correct\nlinearisation: tangent", "ufo or full")):
+        cfg.write_text(text.replace(old, new), encoding="utf-8")
+        assert _main(str(cfg), "--out", str(tmp_path / "no")) == 2
+        assert why in capsys.readouterr().err
+
+
 def test_refusals(tmp_path, case, capsys):
     ioda = _ioda(tmp_path, case, 86400)
     base = _config(tmp_path, case, ioda)
