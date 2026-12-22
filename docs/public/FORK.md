@@ -38,6 +38,7 @@ specifics here.
   - [Hex warm-pool cumulus bias and the New Tiedtke opt-in](#hex-warm-pool-cumulus-bias-and-the-new-tiedtke-opt-in)
   - [Thompson cloud-collection table overrun (OB1)](#thompson-cloud-collection-table-overrun-ob1)
   - [Kain-Fritsch lookup-table overrun (OB2)](#kain-fritsch-lookup-table-overrun-ob2)
+  - [Hex reads outside an allocation: refusals and zeroed scratch (W09)](#hex-reads-outside-an-allocation-refusals-and-zeroed-scratch-w09)
 - [Chemistry, smoke and fire](#chemistry-smoke-and-fire)
   - [Inventory temporal profiles](#inventory-temporal-profiles)
   - [WRF-Chem gas and aerosol chemistry](#wrf-chem-gas-and-aerosol-chemistry)
@@ -2138,6 +2139,23 @@ buffer, so exact mode does not refuse there. The WRF route's KF
 offset; it is not changed. Words:
 `components/hex/tests/mpas_ob2_v842/fixtures/ob2_kf_words.npz`.
 
+### Hex reads outside an allocation: refusals and zeroed scratch (W09)
+
+Where the pinned MPAS source reads outside an array, or a word nothing wrote, hex no longer carries the read
+("native-defect parity"). Exact mode keeps the upstream read and refuses where it leaves the allocation; correct
+mode (the default) refuses the truly undefined cases, zeroes scratch that a poison test shows is never consumed
+(`WOOF_SCRATCH_POISON=ff` and `=00` give the same words), and defines a value elsewhere (findings OB1-OB5).
+This change has no default word changes. It refuses, with `ConfigurationRefusal` or `UndefinedReadRefusal`:
+`aer_opt` outside 0-3 (`module_ra_rrtmg_sw.F:9331-9335`); a YSU column whose top is below 500 m (`get_pblh`
+walks past `kte`, `bl_ysu.F90:1625,1655,1673`); GF shallow closure above 9 (`xff_shal` has 9 words,
+`module_cu_gf.mpas.F:5008-5010`); a NaN potential evaporation in Noah (neither `ETP` branch runs, `ETA` stays
+unset, `module_sf_noahlsm.F:2004`); a sf_mynn or MYNN-SFC v6.0 psi lookup at a negative table index
+(`sf_mynn.F90:2135-2228`; MYNN-SFC v6.1.0 guards its six unstable lookups itself). It zeroes YSU
+`tke_ysu(kte)` (`bl_ysu.F90:1279`), MYNN `ql` in `mym_condensation`, `bp(kte)` in `mym_predict` and the
+`kts-1` downdraft reads of the DDMF sum (`bl_mynn_subroutines.F90:6233-6240`). Poison runs: the 24-column YSU
+oracle deck and the RP7 MYNN column (DDMF and TKE budget on) give the same words with either byte and on main.
+Tests: `components/hex/tests/test_w09_oob_refusals_v842.py`.
+
 ## Chemistry, smoke and fire
 
 ### Inventory temporal profiles
@@ -3247,6 +3265,19 @@ friends). So far:
   channel, and `ocn2li_floating_basal_mass_bal` back in MALI's sign
   (`landIceDraft` is a diagnostic only). Calving momentum is refused by
   name.
+
+- MPAS-Ocean out-of-bounds reads (W09, no default word changes): a computed
+  cell with `maxLevelCell < 1` is refused at mesh set-up in both modes,
+  naming the cell count (zMid and KPP's surface layer index level 0, before
+  the column; none of the oracle decks or presets has one). The del4
+  scratch (`delsq_u`, `delsq_vorticity`, `delsq_divergence`) is zeroed, not
+  left uninitialised: NaN-filled or zero-filled, every del4 oracle case
+  gives the same words (a regression test holds it). The dry-edge 0/0 of
+  the split step's baroclinic forcing and the barotropic transport
+  (`layerThicknessEdge` summing to 0) stays as v8.4.2 writes it: no edge on
+  any oracle deck sums to 0 (1,086 launches checked, 0 zero-thickness
+  edges; a land edge's level 0 always enters the sum and is wet), so there
+  is no corrected-mode definition.
 
 Limits: Albany's higher-order solvers are refused by name. The sea-ice
 remap computes its init geometry (frames, moments, MPAS's RBF
