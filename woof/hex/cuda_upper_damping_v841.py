@@ -1,7 +1,6 @@
 """Device upper damping at the native tendency and viscosity sites."""
 import numpy as np
 from .cuda_fp32 import CUDA_FTZ_HELPERS
-from .errors import ConfigurationRefusal
 _CUDA_SOURCE=CUDA_FTZ_HELPERS+r'''
 extern "C" __global__ void upper_cam_f32(const int nl,const int nc,const int solved,const int levels,const float length,const float coefficient,float *values) {
  int index=blockDim.x*blockIdx.x+threadIdx.x;if(index>=nl*nc)return;
@@ -118,77 +117,6 @@ class EddyZonalBands:
         sums = self._reduce(self._band_sums(wind[:, self.order] * self.weight[None, :]))
         means = sums.astype(cp.float64) / self.weight_sum
         return means[:levels], means[levels:]
-
-
-class BoundaryEddyReference:
-    """The driving wind of the top levels, for the eddy sponge of a limited-area mesh.
-
-    A limited-area mesh holds no zonal mean, so (opt-in, ``config_rayleigh_damp_eddy_reference = 'boundary'``)
-    the sponge relaxes toward the lateral-boundary files' own edge wind ``lbc_u``, which carries every edge of the
-    mesh.  Time interpolation is the boundary state's (``mpas_atm_get_bdy_state``): ``end - (end - t) * tendency``
-    in float32, between the two files of the interval the run is in, at the time the RK stage's relaxation zone
-    uses.  Nothing is carried: the reference is a function of the files and the clock, so a restart rebuilds it.
-
-    Files whose interior holds no wind (all zero, non-finite or a fill value) are refused by name; no reference is
-    made up.
-    """
-
-    def __init__(self, regional, *, cells_on_edge, bdy_mask_cell, levels, cp):
-        self.cp, self.regional, self.levels = cp, regional, int(levels)
-        coe = np.asarray(cells_on_edge).reshape(-1, 2)
-        mask = np.asarray(bdy_mask_cell).ravel()
-        inside = (coe >= 0) & (coe < mask.size)
-        interior = inside.all(axis=1) & (mask[np.where(inside[:, 0], coe[:, 0], 0)] == 0) \
-            & (mask[np.where(inside[:, 1], coe[:, 1], 0)] == 0)
-        self.interior = np.flatnonzero(interior)
-        self._key = self._end = self._tendency = None
-
-    def _top(self, admitted):
-        u = np.ascontiguousarray(np.asarray(admitted.fields["lbc_u"], dtype=np.float32)[:, -self.levels:].T)
-        inner = u[:, self.interior[self.interior < u.shape[1]]]
-        if inner.size == 0 or not np.all(np.isfinite(inner)) or np.any(np.abs(inner) >= 1.0e20) or not inner.any():
-            raise ConfigurationRefusal(
-                "config_rayleigh_damp_eddy_reference", "boundary",
-                f"{admitted.path} holds no wind inside the boundary zone at the damped levels, and the eddy sponge "
-                "has nothing to relax the interior toward",
-                "boundary files that carry lbc_u on every edge, or config_rayleigh_damp_eddy_levels=0")
-        return u
-
-    def _interval(self):
-        from .lbc import read_lbc_file_shared, rkind_interval_seconds
-
-        pool = self.regional.driving._pool
-        key = (pool.interval_start, pool.interval_end)
-        if key != self._key:
-            start = self._top(read_lbc_file_shared(pool.inventory.latest_before(key[0]),
-                                                   extra_scalars=pool.scalar_names))
-            end = self._top(read_lbc_file_shared(pool.inventory.latest_before(key[1]),
-                                                 extra_scalars=pool.scalar_names))
-            inverse = np.float32(np.float32(1.0) / rkind_interval_seconds(key[1] - key[0]))
-            self._end = self.cp.asarray(end)
-            self._tendency = self.cp.asarray((end - start) * inverse)
-            self._key = key
-
-    def at(self, offset):
-        """``[levels, edge]`` driving wind ``offset`` seconds after the step's start."""
-        self._interval()
-        remaining = self.regional.driving.remaining_seconds(self.regional.clock, offset)
-        return self._end - self.cp.float32(remaining) * self._tendency
-
-
-def apply_rayleigh_boundary_cuda(tendency, rho, normal, reference, *, levels, days, solved):
-    """tend_ru -= rho_edge * (u - u_driving) * c(k), the zonal-mean sponge's ramp, on the solved edges."""
-    import cupy as cp
-
-    if not np.isfinite(days) or days <= 0:
-        raise ValueError("the eddy sponge requires a finite positive timescale")
-    nl = tendency.shape[0]
-    if type(levels) is not int or not 1 <= levels <= nl:
-        raise ValueError("eddy sponge level count must lie in 1..nVertLevels")
-    k0, count = nl - levels, int(solved)
-    coefficient = ((cp.arange(levels, dtype=cp.float64) + 1.0) / (levels * float(days) * 86400.0)).astype(cp.float32)
-    tendency[k0:, :count] -= rho[k0:, :count] * (normal[k0:, :count] - reference[:, :count]) * coefficient[:, None]
-    return tendency
 
 
 def apply_rayleigh_eddy_cuda(tendency, rho, normal, tangential, *, bands, levels, days, solved=None):
