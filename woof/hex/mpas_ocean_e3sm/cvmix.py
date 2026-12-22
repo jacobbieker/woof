@@ -14,7 +14,7 @@ ahead of it, :func:`surface_layer` KPP's part of
   ``config_cvmix_prandtl_number`` times the diffusivity) or
   'latitude-dependent' (the diffusivity falls to zero over the 8 degrees south
   of ``config_cvmix_background_diffusion_max_latitude``, a signed latitude, and
-  is whole south of those);
+  is at least 98 % of its full value south of those);
 * KPP's surface layer means weigh each level by its thickness, and the bulk
   Richardson number's shear takes both velocity components;
 * the Ekman limit (``config_cvmix_kpp_EkmanOBL``) acts under stable forcing
