@@ -552,7 +552,7 @@ def _hook_columns(_orig_columns, array):
 
 
 @_seam('rrtmgp._bound_to_gas_tables')
-def _hook_bound_gas_tables(_orig_bound, play, temperature, tables):
+def _hook_bound_gas_tables(_orig_bound, play, temperature, tables, out=None):
     """The bound of the radiation column to its gas tables (``rrtmgp._bound_to_gas_tables``): the identity inside the
     tables' range, the edge outside it.
 
@@ -564,11 +564,14 @@ def _hook_bound_gas_tables(_orig_bound, play, temperature, tables):
     geopotential and theta and the white ``php`` row read a steady +2.1 % (``tests/test_ad_regional_gpu.py``,
     ``test_regional_gates_real_domain_one_step[storm48calm-real]``).  A value inside the range is returned word for
     word and passes its gradient on; a value moved onto an edge has none.
+
+    While recording, the caller's ``out`` buffers are not used: the forward reuses them call after call, and the
+    tape needs each call's own words.  The values are the same.
     """
-    out = _orig_bound(play, temperature, tables)
     e = _eng()
     if e is None:
-        return out
+        return _orig_bound(play, temperature, tables, out=out)
+    out = _orig_bound(play, temperature, tables)
     for label, src, dst in (("play", play, out[0]), ("temperature", temperature, out[1])):
         if not (isinstance(src, cp.ndarray) and isinstance(dst, cp.ndarray)) or dst is src:
             continue
