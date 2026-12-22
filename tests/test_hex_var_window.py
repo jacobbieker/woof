@@ -261,7 +261,8 @@ def test_the_window_is_the_derivative_of_its_forecast(window):
 
 def test_the_humidity_response_without_the_limiter(window):
     """The monotonic limiter's branches hide the humidity's tangent linear from grid-scale steps (docs/var.md);
-    without it, 5% noise in the humidity is predicted in every variable, the change over the window on its own."""
+    without it, 5% noise in the humidity is predicted in every variable, the change over the window on its own,
+    and the unlimited transport's reverse is the transpose."""
 
     geom, on, fields, state, _ = window
     root = Path(DATA)
@@ -280,3 +281,10 @@ def test_the_humidity_response_without_the_limiter(window):
         error = float(np.linalg.norm(change - (lin[last][v] - lin[0][v])) / np.linalg.norm(change))
         print("humidity", v, error)
         assert error < 0.02, (v, error)
+    dx = _dx(geom, 5)
+    g0 = run.start.tl(dx)
+    gs = run.tl(g0, run.nslots)
+    forcings = [{k: rng.standard_normal(v.shape) / max(float(np.abs(v).max()), 1e-30) for k, v in g.items()} for g in gs]
+    rel = _rel(sum(_dot(f, g) for f, g in zip(forcings, gs)), _dot(dx, run.start.ad(run.ad(forcings))))
+    print("dot without the limiter", rel)
+    assert rel < DOT
