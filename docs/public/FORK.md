@@ -3344,7 +3344,8 @@ friends). So far:
   integrators, in the open ocean and under floating ice, with or without
   E3SM's porosity. Corrections `woof_e3sm_frazil_skipped_columns` and
   `woof_e3sm_frazil_melt_heat` are on in correct mode; with the second, ocean
-  and frazil together keep their heat. Tides (`woof/hex/mpas_ocean_e3sm/tides.py`, all off by
+  and frazil together keep their heat at the ocean's own specific heat (3985; a coupled budget, at the
+  coupler's 3996, is off by 0.28 % of the latent heat unless `config_specific_heat_sea_water` is 3996). Tides (`woof/hex/mpas_ocean_e3sm/tides.py`, all off by
   default) are word-exact too: the tidal potential of eight constituents
   (`config_use_tidal_potential_forcing`) in all four integrators, the tidal
   boundary (`config_use_tidal_forcing`) as a thickness source or, in
