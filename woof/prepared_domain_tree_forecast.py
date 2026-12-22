@@ -5433,6 +5433,10 @@ def run_prepared_tree(
     if restored_callback is not None:
         restored_callback(model=model, nodes=nodes, start_time=exp.start_time,
                           run_seconds=float(exp.run_seconds), restart=restart)
+    # [ensemble] branch_at_hours only: a branched member perturbs every
+    # restored domain of the control's checkpoint here, before the health gate.
+    from woof.ensemble.runtime_context import apply_current_member_branch
+    apply_current_member_branch(model, restart_info, start_time=exp.start_time)
     if model.root.cfg.run.dfi_opt and restart is None and not getattr(initialization,"warm_start_clocks",None):
         from woof.core.dfi_initialization import initialize_tree
         initialize_tree(model,start_time=exp.start_time,output_directory=outdir)

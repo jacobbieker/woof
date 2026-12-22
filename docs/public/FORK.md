@@ -4675,8 +4675,9 @@ start. The other members restore its checkpoint at hour h, apply their
 seeded surface perturbation there and run to the end, so they cost
 (T-h)/T of a full member. Before h there is no spread, and ensemble
 statistics for those hours are suppressed. After h the ensemble is
-under-dispersive while the perturbations grow. Single-domain,
-shared-source surface-state ensembles only
+under-dispersive while the perturbations grow. Shared-source
+surface-state ensembles only, on one domain or on a tree of nests that are
+fixed and present from the initial time
 ([docs/ensemble-prepared-execution.md](../ensemble-prepared-execution.md#branched-members-branch_at_hours-opt-in)).
 
 ### ML ensemble members (opt-in)
