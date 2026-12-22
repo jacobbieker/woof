@@ -1301,6 +1301,24 @@ dicts).
   per-step fraction (finding FQ20). Every correct-mode run off the
   guideline step changes: at 5 s per km a factor of 0.12 filters 0.101
   per step.
+  In the tropics, where the step is shortened to 2.5 s per km, this damps
+  0.42 times as much as WRF would at that same step. One 12 h case (GFS,
+  21 December 2026, 5N 117E, 9 km root and one-way 3 km nest, CUDA)
+  compared the two on the 3 km nest; the ranges are four runs that differ
+  by one bit at the start, and two for WRF's arithmetic:
+
+  | | default | WRF's per-step fraction |
+  |---|---|---|
+  | w variance at 2-6 dx (m2/s2) | 0.00435-0.00438 | 0.00357-0.00358 |
+  | u variance at 2-6 dx (m2/s2) | 0.0573 | 0.0483 |
+  | w noise at the nest edge / inside | 0.42 | 0.40 |
+  | mean rain (mm) | 1.72-1.76 | 1.56-1.58 |
+  | highest w (m/s) | 9.9-14.8 | 10.7-11.4 |
+
+  The default keeps more small-scale energy and rained about 10% more, with
+  no added noise at the nest edge relative to the inside and no instability.
+  No observations were compared, so this does not say which is closer to the
+  truth. Set `diff_6th_rate_per_second = false` for WRF's strength.
 
 ### Observation-driven corrections, each opt-in and off by default
 
@@ -4413,6 +4431,10 @@ table with no product and no stated unit is refused. WRFDA evaluates the humidit
 Magnus factor on kelvin instead of Celsius; woof corrects it by default. On a synthetic case exact mode matches compiled WRFDA
 4.8.1 in 3D-Var and FGAT to 1e-14 or better in the cost; for FGAT the
 oracle needs a patch, because WRFDA cannot read lightning per slot.
+WRFDA's radar radial velocity (experimental; `woof var --radar-obs ob.radar`, or
+`--fgat-radar-obs` per slot): WRFDA's file, operator and QC for 3D-Var and
+FGAT, ported from WRFDA 4.8.1. In exact mode it matches compiled WRFDA to 1e-12 in the
+cost on a synthetic case and on WRFDA's own radar tutorial.
 `woof.da.var.gen_be` (experimental, Python API, host binary64) makes a
 `be.dat` from woof or WRF history files (NMC 24 h minus 12 h pairs, or
 ensemble members minus their mean): WRFDA's gen_be stages for
@@ -4824,6 +4846,16 @@ records the key in the lineage row's branch, and `replay_branch_key` checks
 that a recorded key still replays from its own fields, so any clone can be
 rerun on its own. Nothing in the default numerics changes.
 
+`branch_at_hours` also takes a list with `branch_fanout` (a branch tree,
+`woof.ensemble.branch_tree`): `branch_at_hours = [0.5, 1.0]`, `branch_fanout
+= [3, 2]`, `members = 6`. At each time every member alive spawns K-1
+children from its checkpoint; each child restores its parent's checkpoint,
+takes its seeded surface perturbation there and, like any member, keeps the
+checkpoints of the later times. Members run parents first. Frames up to the
+last branch time that not every member filled are suppressed (the same
+reason as for one time), and the run receipt carries the tree, each time's
+parent checkpoints and the member masses by epoch (w_parent/K inherited).
+
 ### Branched hex ensembles (opt-in)
 
 `woof hex global --members N --branch-at-hours H` runs member 0, the
@@ -4839,6 +4871,12 @@ history holds those hours, as on the WRF route), and the run writes
 key, increment and lineage row (`gpuwm-member-provenance.v2`
 `branch_lineage` with the branch key), the frame weights before and after H
 and the cost fraction.
+
+`woof hex regional --members N --branch-at-hours H` does the same for a
+region: only the control (the start row itself) is prepared; N-1 more rows
+share its start and boundaries, are registered in `ensemble.json` as `b001`,
+`b002`, ... and restore its checkpoint. A source with members and `--lagged`
+are refused; a lost member is not retried alone (it needs the control).
 
 Branch trees: `--branch-at-hours 3,6 --branch-fanout 3,2 --members 6`
 branches again at each later hour. At each time every member alive spawns

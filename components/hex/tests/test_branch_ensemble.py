@@ -199,7 +199,9 @@ def test_branch_stochastic_restores_under_new_keys_only():
     control = StochasticConfig(sppt=True, skeb=True, member=0, seed=53, sppt_scales=((0.5, 5e5, 2e4, 9),))
     child = StochasticConfig(sppt=True, skeb=True, member=3, seed=77, sppt_scales=((0.5, 5e5, 2e4, 12),), branch=True)
     saved = control.state_json()
-    assert not control.restores(child.state_json()) and "branch" not in saved
+    with pytest.raises(ValueError, match="branched child"):
+        control.restores(child.state_json())
+    assert "branch" not in saved
     assert child.restores(saved) and child.restores(child.state_json())
     other = StochasticConfig(sppt=True, skeb=True, amplitude=0.7, branch=True, sppt_scales=((0.5, 5e5, 2e4, 12),))
     assert not other.restores(saved)
@@ -374,3 +376,11 @@ def test_tree_refusals(tmp_path, hours, fanout, members, match):
         extra["branch_fanout"] = fanout
     with pytest.raises((branch_ensemble.BranchRefusal, global_door.GlobalDoorError), match=match):
         _plan(tmp_path, **extra)
+
+
+def test_a_branch_childs_checkpoint_is_refused_by_an_ordinary_run_by_name():
+    child = StochasticConfig(sppt=True, member=2, seed=9, branch=True)
+    ordinary = StochasticConfig(sppt=True, member=2, seed=9)
+    with pytest.raises(ValueError, match="written by a branched child"):
+        ordinary.restores(child.state_json())
+    assert child.restores(child.state_json()) and ordinary.restores(ordinary.state_json())
