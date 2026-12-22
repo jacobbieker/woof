@@ -87,21 +87,29 @@ def _refuse_arguments(args, label: str) -> None:
 
     args = [str(a) for a in args]
     why = run_refusal(local_timestep=any(a.split("=", 1)[0] == "--local-timestep" for a in args),
-                      adaptive_dt=any("adaptive" in a and a.startswith("--") for a in args),
                       nests_armed=names_nest_triggers(args))
     if why is not None:
         raise AmrRefusal(f"{label}: {why}")
 
 
-def _physics_mode(args) -> str:
-    """The mode the forecast options name: the last ``--physics-mode`` (argparse takes a shortened one), else the
-    door's default."""
+def _option(args, name: str, shortest: str, default: str) -> str:
+    """The value the forecast options give ``name``: the last one, in either form (argparse takes a shortened flag)."""
 
-    args, mode = [str(a) for a in args], "correct"
+    args, value = [str(a) for a in args], default
     for flag, following in zip(args, [*args[1:], None]):
-        if flag.startswith("--physics-m") and "--physics-mode".startswith(flag.split("=", 1)[0]):
-            mode = flag.split("=", 1)[1] if "=" in flag else following
-    return mode
+        if flag.startswith(shortest) and name.startswith(flag.split("=", 1)[0]):
+            value = flag.split("=", 1)[1] if "=" in flag else following
+    return value
+
+
+def _physics_mode(args) -> str:
+    return _option(args, "--physics-mode", "--physics-m", "correct")
+
+
+def _adaptive(args) -> bool:
+    """Whether the forecast options ask for the adaptive time step."""
+
+    return _option(args, "--adaptive-timestep", "--adaptive-ti", "off") != "off"
 
 
 def _check_schedule(schedule: Any, path: Path) -> None:
@@ -311,7 +319,8 @@ def _launches(case, casedir: Path, out: Path, epochs, stops, end: float, history
         # --hours counts from a checkpoint run's first start, and from the segment's otherwise
         command = segment_command(member, epoch["member"], seg, (end if resuming else end - begin) / 3600.0,
                                   history_minutes, None, init_source=f"{source} analysis; amr {epoch['name']}",
-                                  extra=extra, source_id=source)
+                                  extra=extra, source_id=source,
+                                  lts=not _adaptive([*(case.get("physics_args") or []), *forecast_args]))
         env = segment_env(epoch["member"], control, boundary, seal=seal if adapting else None, device=device,
                           operator=epoch.get("operator") if adapting else None,
                           source_grid=epochs[index - 1]["grid"] if adapting else None)
@@ -530,6 +539,9 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
     seal_seconds = float(seal_hours) * 3600.0
     if seal_seconds < 0 or abs(seal_seconds / frame - round(seal_seconds / frame)) > 1e-9:
         raise AmrRefusal(f"--seal-every-hours {seal_hours:g} is not a whole number of {history_minutes:g} min history frames")
+    if (seal_seconds or resume) and _adaptive([*(case.get("physics_args") or []), *forecast_args]):
+        raise AmrRefusal(f"{'--resume' if resume else '--seal-every-hours'} with --adaptive-timestep: a checkpoint inside "
+                         "a mesh does not hold the adaptive clock yet")
     seal_seconds = round(seal_seconds / frame) * frame   # the frame, not the sum of a rounded fraction of an hour
     schedule, listed_run, resumed = out / "amr-schedule.jsonl", out / "amr-run.json", None
     same = dict(schema=SCHEMA, prepared=listed["prepared"], history_minutes=float(history_minutes),

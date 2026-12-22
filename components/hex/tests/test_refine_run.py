@@ -421,3 +421,24 @@ def test_the_next_epoch_s_classes_are_predicted_on_the_run_s_ladder(tmp_path, mo
     mesh = NS(arrays={}, variable_dimensions={})
     assert predict(NS(fullstep_lts_mode="active"), layout, None, (mesh, NS(vertical_grid=None), None, None, None, None, None)) is None
     assert seen["reference_spacing_m"] == 50500.0
+
+
+def test_an_adaptive_step_replaces_the_time_step_classes(prepared, monkeypatch):
+    go, out = prepared
+    with pytest.raises(AmrRefusal, match="adaptive clock"):
+        go("plain", forecast_args=["--adaptive-timestep=on"], seal_hours=1)
+    monkeypatch.undo()   # the real command
+    member = dict(mesh="m", grid="g", static="s", init="i", dt_seconds=90.0)
+    monkeypatch.setattr("woof.hex.moving_case.resolve_physics", lambda case, extra, source=None: list(extra))
+    words = [moving_run.segment_command({"start_time": "t"}, member, out, 1.0, 30.0, init_source="x",
+                                        extra=["--adaptive-timestep", "on"], lts=lts) for lts in (True, False)]
+    words = [[str(w) for w in argv] for argv in words]
+    assert [argv[argv.index("--dt") + 1] for argv in words] == ["90.0", "row"]
+    assert ["--fullstep-local-timestep" in argv for argv in words] == [True, False]
+
+
+@pytest.mark.parametrize("args, adaptive", [
+    ([], False), (["--adaptive-timestep", "on"], True), (["--adaptive-timestep=tropical"], True),
+    (["--adaptive-timestep=on", "--adaptive-timestep", "off"], False), (["--adaptive-target-cfl", "1"], False)])
+def test_the_adaptive_step_is_read_from_the_forecast_options(args, adaptive):
+    assert refine_run._adaptive(args) is adaptive
