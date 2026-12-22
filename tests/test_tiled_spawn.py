@@ -1,4 +1,5 @@
 """A nest born mid-run that streams: built window by window into a host store."""
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -70,3 +71,146 @@ def test_the_store_holds_the_resident_newborns_words(monkeypatch):
     differ = [name for name, value in have.items()
               if cp.asnumpy(value).tobytes() != bundle.store[name].tobytes()]
     assert differ == []
+
+
+def _physics_experiment():
+    exp = micro._experiment()
+    scheme = dict(mp_physics=1, sf_sfclay_physics=1, sf_surface_physics=2,
+                  bl_pbl_physics=1, num_soil_layers=4)
+    return replace(exp, domains=tuple(
+        replace(dc, run=replace(dc.run, **scheme)) for dc in exp.domains))
+
+
+def _statics(ny, nx):
+    y, x = np.mgrid[0:ny, 0:nx]
+    water = (x < 9) & (y > 20)
+    month = np.arange(12, dtype=np.float32)[:, None, None]
+    return {
+        "HGT_M": 300.0 * np.exp(-((x - 15.0) ** 2 + (y - 27.0) ** 2) / 60.0),
+        "LU_INDEX": np.where(water, 17, 10).astype(np.float32),
+        "LANDMASK": np.where(water, 0.0, 1.0).astype(np.float32),
+        "SCT_DOM": np.where(water, 14, 6).astype(np.float32),
+        "TMN": np.full((ny, nx), 285.0, np.float32),
+        "SNOALB": np.full((ny, nx), 60.0, np.float32),
+        "GREENFRAC": np.broadcast_to(0.3 + 0.02 * month, (12, ny, nx)).astype(np.float32),
+        "LAI12M": np.broadcast_to(1.0 + 0.1 * month, (12, ny, nx)).astype(np.float32),
+        "ALBEDO12M": np.broadcast_to(18.0 + 0.0 * month, (12, ny, nx)).astype(np.float32),
+    }
+
+
+def _peak_hook():
+    """Peak growth of live pool bytes while the hook is installed."""
+    import cupy as cp
+
+    class Peak(cp.cuda.MemoryHook):
+        name = "peak"
+        used = peak = 0
+
+        def malloc_postprocess(self, **kwargs):
+            self.used += kwargs["mem_size"]
+            self.peak = max(self.peak, self.used)
+
+        def free_postprocess(self, **kwargs):
+            self.used -= kwargs["mem_size"]
+
+    return Peak()
+
+
+def _born(exp, *, decision, peak=None):
+    """A two-domain tree whose d02 was born at t=0, resident or streamed."""
+    import cupy as cp
+    from woof import runtime
+    from woof.core import streaming
+    from woof.core.physics import initialize_physics
+    from woof.ingest.nest_init import ChildInitResult
+    from woof.ingest.nest_spawn_init import spawn_child_from_parent
+    from woof.ingest.tiled_spawn import materialize_tiled_spawn
+    from woof.verify.cases.nest_ideal_common import assemble_idealized_tree
+
+    root_dc, child_dc = exp.domains
+    cfg = child_dc.run
+    parent = _gpu_parent(exp)
+    prun = root_dc.run
+    tsk = np.full((prun.ny, prun.nx), 299.0, np.float32)
+    initialize_physics(parent.state, prun, tsk=tsk,
+                       soil_temperature=np.full((4, prun.ny, prun.nx), 290.0, np.float32),
+                       soil_moisture=np.full((4, prun.ny, prun.nx), 0.25, np.float32),
+                       liquid_moisture=np.full((4, prun.ny, prun.nx), 0.25, np.float32),
+                       glw=300.0)
+    root_only = replace(exp, domains=(root_dc,))
+    nothing = lambda *_args, **_kwargs: None
+    pre = assemble_idealized_tree(root_only, parent.state,
+                                  grids=(parent.grid,), domain_preparer=nothing)
+    model = SimpleNamespace(
+        _prepared_by_grid_id={1: SimpleNamespace(
+            static_fields=_statics(prun.ny, prun.nx))},
+        _activation_context={})
+    preparer = runtime.PreparedTreeSpawnChildPreparer(exp=exp, model=model)
+    statics = {"static_fields": _statics(cfg.ny, cfg.nx)}
+    if decision is None:
+        born = spawn_child_from_parent(child_dc, pre.root, static_fields=statics,
+                                       on_child_built=preparer)["child_result"]
+        streaming.prime_lazy_carriers(born.state, cfg)
+    else:
+        with peak:
+            born = materialize_tiled_spawn(
+                child_dc, pre.root, static_fields=statics, preparer=preparer,
+                blend_width=5, trigger_receipt=None, vertical=exp.vertical,
+                decision=decision)["child_result"]
+
+    def adopt(dc, _parent_node, **_kwargs):
+        return ChildInitResult(
+            state=born.state, grid=born.grid, coord=born.coord, real=None,
+            static_fields=None, horizontal=None, soil=None, domain=dc)
+
+    tree = assemble_idealized_tree(
+        exp, parent.state, grids=(parent.grid, born.grid),
+        child_initializer=adopt, domain_preparer=nothing)
+    return tree, preparer
+
+
+def test_a_streamed_newborn_steps_to_the_resident_newborns_words():
+    """Real per-window land and physics preparation, then 6 nest steps."""
+    import cupy as cp
+    from woof.core import streaming
+    from woof.core.model import execute_experiment
+
+    exp = _physics_experiment()
+    exp = replace(exp, run_seconds=120.0, domains=tuple(
+        replace(dc, history_interval_s=120.0, run=replace(
+            dc.run, run_seconds=120.0, output_interval_s=120.0))
+        for dc in exp.domains))
+    cfg = exp.domains[1].run
+    take = streaming.streamed_store_inventory()
+
+    tree, _ = _born(exp, decision=None)
+    execute_experiment(tree, validate_state=False, pool_trim_per_period=False)
+    want = {name: cp.asnumpy(value).copy()
+            for name, value in take(tree.node(2).state).items()}
+    parent_want = {name: cp.asnumpy(value).copy()
+                   for name, value in take(tree.root.state).items()}
+    del tree
+
+    options = streaming.StreamingOptions(mode="on", tile_nx=24, tile_ny=24,
+                                         nbuffers=2, store="host")
+    decision = streaming.decide(cfg, options)
+    birth, stepping = _peak_hook(), _peak_hook()
+    tree, preparer = _born(exp, decision=decision, peak=birth)
+    node = tree.node(2)
+    bundle, chosen = preparer.prepared_by_grid_id[2].tiled_birth
+    stepper = streaming.store_domain_builder(
+        bundle, clock=node.clock, node=node)(node.state, node.cfg.run, chosen)
+    stepper._state = node.state
+    node.state._streamed_domain = stepper
+    setattr(node.state, streaming._STORE_ATTR, stepper._run.raw_store)
+    setattr(node.state, streaming.STREAMED_SCRATCH_ATTR, node.state._scratch)
+    with stepping:
+        execute_experiment(tree, steppers={2: stepper}, validate_state=False,
+                           pool_trim_per_period=False)
+    print("birth peak", birth.peak, "stepping peak", stepping.peak)
+    assert birth.peak <= stepping.peak
+    store = stepper._run.raw_store
+    assert [n for n, v in want.items()
+            if cp.asnumpy(store[n]).tobytes() != v.tobytes()] == []
+    assert [n for n, v in take(tree.root.state).items()
+            if cp.asnumpy(v).tobytes() != parent_want[n].tobytes()] == []
