@@ -44,7 +44,9 @@ def reference():
     held = gotm.load()
     for name, ref in held.items():
         assert str(ref.pop("digest")) == gotm.digest(gotm.make_case(name)), f"{name}: not the fixture's inputs"
-    return held
+    negative = held.pop(gotm.NEGATIVE)
+    assert set(held) == set(gotm.CASES)
+    return {**held, gotm.NEGATIVE: negative}
 
 
 def _different(out, ref):
@@ -61,6 +63,8 @@ def test_each_case_is_word_exact_in_exact_mode(tmp_path, reference, name):
 def test_the_cases_differ_and_are_numbers(reference):
     seen = set()
     for name, ref in reference.items():
+        if name == gotm.NEGATIVE:
+            continue
         # a zero length at a boundary gives an infinite dissipation there, in E3SM too
         assert not any(np.isnan(ref[key]).any() for key in ref), name
         assert all(np.isfinite(ref[key][:-1]).all() for key in ref if "Diss" not in key and "Epsb" not in key), name
@@ -118,9 +122,72 @@ def test_redis_vertical_term_survives_in_correct_mode(tmp_path, reference):
     assert np.abs(out["tracers/activeTracers@2"] - reference[name]["tracers/activeTracers@2"])[:-1].max() > 0.0
 
 
+def _up_and_down(nn, h, tke, i):
+    """How far a parcel at interface ``i`` (from the bottom) can go: up, where its energy is used up with the buoyancy
+    held through each layer; down, as GOTM sums it."""
+    up = work = buoyancy = 0.0
+    for j in range(i + 1, len(h)):
+        buoyancy += nn[j - 1] * 0.5 * (h[j] + h[j - 1])
+        if work + buoyancy * h[j] >= tke and j < len(h) - 1:
+            up += (tke - work) / buoyancy
+            break
+        work += buoyancy * h[j]
+        up += h[j]
+    down = work = buoyancy = 0.0
+    for j in range(i - 1, 0, -1):
+        buoyancy += nn[j] * 0.5 * (h[j + 1] + h[j])
+        work -= buoyancy * h[j]
+        if work >= tke:
+            if j == i - 1:
+                down = np.sqrt(2.0 * tke / nn[i]) if nn[i] > 1e-8 else h[i]
+            else:
+                down -= (work - tke) / buoyancy
+            break
+        down += h[j]
+    return up, down
+
+
+def test_the_length_is_a_number_in_correct_mode(tmp_path, reference):
+    """woof_e3sm_gotm_length: E3SM's is the root of a negative number at a few interfaces, and spreads."""
+    from woof.verify.measure_common import word_mismatches
+    name, key = gotm.NEGATIVE, "state/gotmLengthTopOfCell@2"
+    case, ref = gotm.make_case(name), reference[name]
+    exact = gotm.run_woof(case, tmp_path)
+    for field in gotm.KEEP:  # E3SM's words, and its NaNs in the same places (a NaN's sign is the processor's)
+        bad = np.isnan(ref[field])
+        assert np.array_equal(bad, np.isnan(exact[field])), field
+        assert not word_mismatches(np.where(bad, 0.0, exact[field]), np.where(bad, 0.0, ref[field])), field
+    out = gotm.run_woof(case, tmp_path, woof_e3sm_gotm_length="layer")
+    cells = case["dims"]["nCells"]
+    assert not any(np.isnan(out[field][:-1]).any() for field in gotm.KEEP)
+    bad = np.isnan(ref[key][:cells])
+    assert bad.any() and np.isnan(ref["tracers/activeTracers@2"]).any()
+    columns = bad.any(axis=1)
+    for field in (f for f in gotm.KEEP if f.startswith(("state/gotm", "tracers/"))):
+        assert not word_mismatches(out[field][:cells][~columns], ref[field][:cells][~columns]), field
+    changed = ~bad & (out[key][:cells] != ref[key][:cells])
+    lowest = case["pools"]["mesh"]["maxLevelCell"][:cells] - 1
+    # at the lowest interface ld is zero: E3SM's -0.0 became the length of the least dissipation, every other column's 0
+    assert all(k == lowest[c] and out[key][c, k] == 0.0 for c, k in zip(*np.nonzero(changed), strict=True))
+    for c, k in zip(*np.nonzero(bad), strict=True):
+        n = int(lowest[c]) + 1
+        h = np.append(0.0, out["state/layerThickness@2"][c, :n][::-1])
+        nn = np.append(0.0, out["diagnostics/BruntVaisalaFreqTop"][c, :n][::-1])
+        tke = out["state/gotmTKETopOfCell@2"][c, k]
+        up, down = _up_and_down(nn, h, tke, n - k)
+        limit = np.sqrt(2.0 * 0.27**2 * tke / nn[n - k]) if nn[n - k] > 0.0 else np.inf
+        assert out[key][c, k] == pytest.approx(min(np.sqrt(up * down), limit), rel=1e-6)
+
+
+def test_the_length_correction_leaves_sound_columns_alone(tmp_path, reference):
+    name = "bougeault_andre"
+    assert not _different(gotm.run_woof(gotm.make_case(name), tmp_path, woof_e3sm_gotm_length="layer"), reference[name])
+
+
 def test_the_corrections_are_on_in_correct_mode():
     from woof import quirk_corrections
-    for key, exact, correct in (("woof_e3sm_gotm_surface", "module", "zero"), ("woof_e3sm_gotm_redi", "lost", "keep")):
+    for key, exact, correct in (("woof_e3sm_gotm_surface", "module", "zero"), ("woof_e3sm_gotm_redi", "lost", "keep"),
+                                ("woof_e3sm_gotm_length", "negative", "layer")):
         assert quirk_corrections.option({"config_physics_mode": "exact"}, key) == exact
         assert quirk_corrections.option({}, key) == correct
 
@@ -155,7 +222,8 @@ def test_refusals_by_name(tmp_path):
             ("config_use_cvmix", config(config_use_cvmix=True)),
             ("config_gotm_namelist_file", config(config_gotm_namelist_file=str(tmp_path / "none.nml"))),
             ("woof_e3sm_gotm_surface", config(woof_e3sm_gotm_surface="other")),
-            ("woof_e3sm_gotm_redi", config(woof_e3sm_gotm_redi="other"))):
+            ("woof_e3sm_gotm_redi", config(woof_e3sm_gotm_redi="other")),
+            ("woof_e3sm_gotm_length", config(woof_e3sm_gotm_length="other"))):
         with pytest.raises(ConfigurationRefusal, match=match):
             split_step.check_config(bad)
     keps = gotm.CASES["keps_canuto_a"][0]

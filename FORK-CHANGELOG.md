@@ -7,6 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- MPAS-Ocean, E3SM lane, GOTM add-on: `len_scale_method = 6` no longer gives NaN in correct mode
+  (`woof_e3sm_gotm_length`): a parcel's rise that GOTM makes negative ends in the layer where its energy is used up.
+  Only those interfaces change; exact mode keeps E3SM's words. No default change (GOTM is opt-in).
 - Fix: the multi-GPU history receiver could wait for itself if one buffer finaliser of a shared frame ran inside
   another (found by reading; no run has been seen to hang). No result changes.
 - MPAS-Ocean, E3SM lane: GOTM's turbulence closures (`config_use_gotm`), an opt-in add-on in `optional/gotm`
