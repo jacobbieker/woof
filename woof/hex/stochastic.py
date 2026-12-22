@@ -206,6 +206,10 @@ class StochasticConfig:
         A branched child ignores the member and seed keys only: every other setting must match."""
         if self.branch:
             saved = json.dumps(_keyless(json.loads(saved)), sort_keys=True, separators=(',', ':'))
+        elif 'member' not in json.loads(saved):
+            raise ValueError('this checkpoint was written by a branched child (its stochastic keys are not in it): '
+                             'it restores only into a branch child, not into an ordinary run. Next: restore the '
+                             'control\'s checkpoint, or branch again with --branch-at-hours')
         return saved == self.state_json()
 
 
