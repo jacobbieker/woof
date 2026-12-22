@@ -34,7 +34,8 @@ BOUNDARY_NOISE = (
     "WARNING: active full-step local time stepping grows grid-scale noise where cells of two time steps meet, near the "
     "model top. Seen on a 120 km global mesh (55 levels, steps of 90 and 180 s, top five levels): after 3 h the two "
     "rings of cells at the boundary had 2.7 to 3.7 K rms of cell-to-cell noise in theta, against 0.4 K with one step for "
-    "all cells, with single values up to 39 K and 46 m/s. It was visible after 1 h. Other meshes are not measured yet")
+    "all cells, with single values up to 39 K and 46 m/s. It was visible after 1 h. A shorter step does not cure it: steps of "
+    "240 and 480 s on that mesh were much quieter than 90 and 180 s. Other meshes are not measured yet")
 
 
 def boundary_warning(rates: np.ndarray) -> str:

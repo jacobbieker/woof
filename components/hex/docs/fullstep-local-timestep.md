@@ -7,8 +7,8 @@ reached 0.94 K rms after 1 h (0.73 K with one step for all cells) and 3.7 K afte
 39 K and 46 m/s. The fine class of that mesh was many small patches; graded meshes are not measured yet.
 The dynamics alone does it: a dry run without physics on the same mesh, with one round fine region, reached 2.0 to
 2.7 K after 3 h and 8.6 to 10.5 K after 6 h (0.4 K with one step), still growing. Steps near what the cells need are much
-quieter: 240 and 480 s on the same mesh gave 0.4 to 0.5 K after 6 h, against 0.3 K. To
-avoid it, leave the option off (`--no-fullstep-local-timestep`, the default): every cell then takes the base step. The
+quieter: 240 and 480 s on the same mesh gave 0.4 to 0.5 K after 6 h, against 0.3 K, so a shorter
+step does not cure it. To avoid it, leave the option off (`--no-fullstep-local-timestep`, the default): every cell then takes the base step. The
 warning a run prints at its start says how many times more cell steps that is on its mesh.
 
 The full-step switch is separate from acoustic local time stepping. It defaults
