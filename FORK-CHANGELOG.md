@@ -7,6 +7,12 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fix: on very large meshes some schemes used memory outside their arrays, because the array position was
+  computed in 32-bit integers. At 55 levels the hex Kain-Fritsch scheme was affected above about 348,000
+  cells and the hex Tiedtke scheme above 667,000 (383,000 and 734,000 at 50 levels; fewer with more levels).
+  RRFS scalar transport, MICM chemistry, chemistry column mixing and Kain-Fritsch CuP had the same fault at
+  sizes that depend on the number of species or need nearly a whole 96 GB card. Do not trust earlier runs
+  that large with these schemes. Words on smaller meshes do not change.
 - MPAS-Ocean, E3SM lane: `woof_e3sm_pp_background` now acts with the 'constant' and 'BryanLewis' CVMix
   backgrounds too, not only the latitude-dependent one. PP shear mixing no longer cancels the
   background. Correct-mode results with `config_use_cvmix_shear` and 'PP' change: the diffusivity by up
