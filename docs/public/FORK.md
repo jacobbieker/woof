@@ -3825,6 +3825,33 @@ sets any of them is still refused before preparation.
 
 ## Data assimilation and observations
 
+### DA tables and a word reference without CuPy
+
+WOOF-RDA's host-only table builders run on a machine with no CuPy:
+
+- `woof_rda.engines.fast.mpas_tables` holds the MPAS geometry tables
+  (`mpas_geometry_tables`) and the regional synoptic grid
+  (`regional_synoptic_tables`); `MpasGpuGeometry` and `SynopticCoarseB` upload
+  exactly these arrays. The spherical synoptic block and the localisation
+  builders of `global_vr_support` and `balanced_hybrid_b` already imported
+  without it.
+- `woof.hex.stochastic.PointHarmonics(..., xp=numpy)` builds the recurrence
+  tables and `basis` on the host. Pattern synthesis stays a device kernel. On
+  the stored sample (200 points, degree 24) the host basis differs from the
+  card in 0 of 124,800 words; the two use different math libraries, so words
+  are not promised.
+- `woof_rda.engines.fast.rdab_reference.MultiScaleMpasBReference`, and
+  `woof.hex.var.bmatrix.RdaB(..., reference=True)`, apply RdaB's filter and
+  normalisation on NumPy, with the kernels' fused multiply-adds and subnormal
+  flushing written out. On an NVIDIA card their words equal the CuPy kernels'
+  for the cases in `tests/test_rda_host_tables_gpu.py` (a level-2 sphere, with
+  and without a boundary rim, 6 levels, shortened filter scales); Metal is not
+  compared. The reference has no synoptic block, and the words are tied to the
+  compiler's fusing of the current kernel source.
+
+Nothing picks these by itself. With CuPy installed, `RdaB` and
+`PointHarmonics` run as before; without it, the device paths refuse.
+
 ### A plan, not yet code, for gradients and hybrid physics
 
 [docs/dev/DIFFERENTIABLE-HYBRID-PLAN.md](../dev/DIFFERENTIABLE-HYBRID-PLAN.md)
