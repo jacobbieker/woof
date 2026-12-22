@@ -6386,7 +6386,27 @@ DT_RESTART_NOTICE = (
     "(docs/public/RESTARTS.md).")
 
 
-def _require_config_match(stored_config: dict, cfg, path) -> None:
+#: A correct-mode resume of a checkpoint with no diff_metrics_seam_slope.
+SEAM_SLOPE_ABSENT_REFUSAL = (
+    "diff_metrics_seam_slope: this checkpoint does not record the setting. "
+    "Releases up to metal-v1.1.7.39 ran it on; exact-mode checkpoints from "
+    "metal-v1.1.7.40 on ran it off. To continue with it off, set "
+    "diff_metrics_seam_slope = false. There is no way to resume this "
+    "checkpoint with it on: if it ran on, start a new forecast to keep it.")
+
+SEAM_SLOPE_ABSENT_WARNING = (
+    "diff_metrics_seam_slope is not recorded in this checkpoint: one written "
+    "by metal-v1.1.7.39 or earlier ran with the periodic seam's top slope "
+    "filled and now continues without it")
+
+
+def _may_predate_seam_key(version) -> bool:
+    match = re.match(r"(\d+)\.(\d+)\.(\d+)", str(version or ""))
+    return match is not None and tuple(map(int, match.groups())) <= (1, 1, 7)
+
+
+def _require_config_match(stored_config: dict, cfg, path, *,
+                          producer_version: str | None = None) -> None:
     CHEM_RUN_FIELDS = _chem_run_fields()
     stored_config = _mosaic_checkpoint_config(stored_config)
     live_config = _mosaic_checkpoint_config(dataclasses.asdict(cfg))
@@ -6915,6 +6935,13 @@ def _require_config_match(stored_config: dict, cfg, path) -> None:
             f"(model state is unaffected -- these govern future "
             "steps only; flipping use_adaptive_time_step is still "
             "refused.)")
+    seam = "diff_metrics_seam_slope"
+    seam_absent = (seam not in stored_config
+                   and _correct_key_in_scope(seam, live_config))
+    if (seam_absent and not live_config.get(seam) and not differences
+            and _may_predate_seam_key(producer_version)):
+        from woof.explain import warn as _explain_warn
+        _explain_warn(f"restart file {path}: {SEAM_SLOPE_ABSENT_WARNING}")
     if differences:
         message = (
             f"restart file {path} was written under a different "
@@ -6946,7 +6973,12 @@ def _require_config_match(stored_config: dict, cfg, path) -> None:
             message += "\n" + TERRAIN_CLOCK_PINNED_RESTART_NOTICE
         # The same accuracy for the 2.9.0 correct-mode default: an absent
         # key is the exact arithmetic every earlier checkpoint ran.
-        if _correct_mode_run_flip(stored_config, live_config):
+        # The seam key has its own notice: its absence does not mean exact.
+        flip_config = stored_config
+        if seam_absent and live_config.get(seam):
+            message += "\n" + SEAM_SLOPE_ABSENT_REFUSAL
+            flip_config = {**stored_config, seam: live_config[seam]}
+        if _correct_mode_run_flip(flip_config, live_config):
             message += "\n" + CORRECT_MODE_RESTART_BREAK_NOTICE
         for key in _correct_mode_absent_on_drop(stored_config, live_config):
             message += (
@@ -10420,7 +10452,8 @@ def _validate_restart(path, state, cfg, *,
     # walk's notes (the terrain clock's among them) must not be what the
     # user is sent to change first.
     _require_current_algorithm_identities(header, cfg, path)
-    _require_config_match(header["config"], cfg, path)
+    _require_config_match(header["config"], cfg, path,
+                          producer_version=(header.get("producer") or {}).get("version"))
     hailcast_version = resume_hailcast_version(header, cfg, path)
     live_lbc_clock = root_external_lbc_clock_identity(state, cfg)
     if live_lbc_clock is not None:
