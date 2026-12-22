@@ -141,15 +141,29 @@ def _copy(d: dict, names=None) -> dict:
     return {n: d[n].copy() for n in (d if names is None else names)}
 
 
+def later_table(name: str, j: int) -> str:
+    """The name of boundary table ``name`` (``Window.params``) in the window's
+    ``j``-th boundary interval (0 the one it starts in, the plain name)."""
+    return name if j == 0 else f"{name}@{j}"
+
+
 class Window:
     """``nsteps`` strict steps of ``cfg`` from ``state`` (a DomainState at
     the window start; a cold state diagnoses on its first step), in
     ``dtype`` (binary64 for the 4D-Var lane, binary32 to reproduce the
     primal's words).  ``physics="wrfplus"`` runs ``cfg``'s physics as
-    WRFDA's TL and AD models do (:func:`model.step_geometry`)."""
+    WRFDA's TL and AD models do (:func:`model.step_geometry`).
+
+    ``intervals="many"`` (opt-in, specified only) lets the window run over
+    several boundary intervals, each step on its own interval's tables
+    (:func:`model.boundary_schedule`).  The later intervals' tables are
+    inputs too, ``later_params`` (:func:`later_table`): :meth:`tl` takes
+    their perturbation in ``dx0`` (zero where absent) and :meth:`ad`
+    returns their adjoint.  WRFDA has no such window (``init_4dvar``
+    stops when ``run_seconds > interval_seconds``)."""
 
     def __init__(self, state, cfg, nsteps: int, *, dtype=np.float64,
-                 checkpoint_every: int = 1, physics: str | None = None):
+                 checkpoint_every: int = 1, physics: str | None = None, intervals: str = "one"):
         if nsteps < 1:
             raise ValueError(f"nsteps must be >= 1, got {nsteps}")
         if checkpoint_every < 1:
@@ -157,19 +171,34 @@ class Window:
         self.nsteps = int(nsteps)
         self.every = int(checkpoint_every)
         self.physics = physics
-        self.geoms = M.step_geometries(state, cfg, self.nsteps, physics=physics)
+        self.geoms = M.step_geometries(state, cfg, self.nsteps, physics=physics, intervals=intervals)
         self.inputs = M.step_inputs(self.geoms[0])
         self.params = M.step_parameters(self.geoms[0])
         #: the boundary interval's length (lbc_from_ends), specified only
         self.lbc_seconds = None
         #: the window's start and end in seconds from that interval's start (var4d_lbc's end must be its end)
         self.lbc_span = None
+        #: each step's boundary interval, from the window's first (0), and the intervals' lengths
+        self.step_interval = (0,) * self.nsteps
+        self.interval_seconds = ()
         if self.params:
             iv = state.lateral_boundaries.interval_at(state.elapsed_seconds)
             self.lbc_seconds = float(iv.end_seconds - iv.start_seconds)
             t0 = float(state.elapsed_seconds - iv.start_seconds)
             self.lbc_span = (t0, t0 + self.nsteps * float(cfg.dt))
+            self.interval_seconds = (self.lbc_seconds,)
+            if intervals == "many":
+                self.step_interval = tuple(j for j, _ in M.boundary_schedule(state, cfg, self.nsteps))
+                ivs = list(state.lateral_boundaries.intervals)
+                i0 = next(i for i, x in enumerate(ivs) if x is iv)
+                self.interval_seconds = tuple(float(x.end_seconds - x.start_seconds)
+                                              for x in ivs[i0:i0 + self.step_interval[-1] + 1])
+        nlater = max(self.step_interval)
+        self.later_params = tuple(later_table(n, j) for j in range(1, nlater + 1) for n in self.params)
         self._start = M.run_state(state, cfg, dtype, physics=physics)
+        if nlater:
+            for j, tab in enumerate(M.interval_tables(state, cfg, nlater, dtype), 1):
+                self._start.update({later_table(n, j): tab[n] for n in self.params})
         self._scratch = None
         self._mutable = self._written_names()
         missing = set(self.inputs) - set(self._mutable)
@@ -178,6 +207,7 @@ class Window:
         # the one dict every step runs in: the window's constant arrays
         # (shared) and its own copies of what a step writes
         self._work = {**self._start, **_copy(self._start, self._mutable)}
+        self._work_interval = 0
         self._checkpoints: dict[int, dict] | None = None
         self._external = False   # the base comes from forward(trajectory=)
 
@@ -204,7 +234,7 @@ class Window:
         if ``tables``, any of the boundary tables (``params``), and no
         other name, shaped and typed as the window's (no silent cast or
         broadcast)."""
-        allowed = self.inputs + (self.params if tables else ())
+        allowed = self.inputs + (self.params + self.later_params if tables else ())
         unknown = sorted(set(d) - set(allowed))
         if unknown:
             raise ValueError(f"{what} names {unknown}, not the window's inputs "
@@ -220,6 +250,23 @@ class Window:
             if a.shape != ref.shape or a.dtype != ref.dtype:
                 raise ValueError(f"{what}[{n!r}] is {a.dtype}{tuple(a.shape)}, "
                                  f"the window's is {ref.dtype}{tuple(ref.shape)}")
+
+    def _serve(self, d: dict, now: int, j: int) -> int:
+        """Point ``d``'s boundary tables (``params``) at interval ``j``'s,
+        interval ``now``'s kept under their own names; returns ``j``."""
+        if j != now:
+            for n in self.params:
+                d[f"{n}@{now}"] = d[n]
+                d[n] = d[f"{n}@{j}"]
+        return j
+
+    def _base_step(self, x: dict, k: int, tape) -> None:
+        """Step ``k`` of the base in the work dict ``x``, on its interval's tables."""
+        self._serve_work(k)
+        self._scratch = M.step_base(x, self.geoms[k], tape, self._scratch)
+
+    def _serve_work(self, k: int) -> None:
+        self._work_interval = self._serve(self._work, self._work_interval, self.step_interval[k])
 
     def _load(self, ck: dict) -> dict:
         """The work dict holding state ``ck`` (STEP_INPUTS)."""
@@ -257,10 +304,10 @@ class Window:
         self._external = False
         x = self._load(self._inputs(self._start) if x0 is None else x0)
         self._checkpoints = {}
-        for k, g in enumerate(self.geoms):
+        for k in range(self.nsteps):
             if k % self.every == 0:
                 self._checkpoints[k] = _copy(self._inputs(x))
-            self._scratch = M.step_base(x, g, None, self._scratch)
+            self._base_step(x, k, None)
         return _copy(self._inputs(x))
 
     def _use_trajectory(self, trajectory) -> dict:
@@ -277,7 +324,7 @@ class Window:
             end = checkpoints.pop(self.nsteps)   # already a copy
         else:
             x = self._load(checkpoints[self.nsteps - 1])
-            self._scratch = M.step_base(x, self.geoms[-1], None, self._scratch)
+            self._base_step(x, self.nsteps - 1, None)
             end = _copy(self._inputs(x))
         # switch the base only once the end state exists: a failed step
         # leaves the window on its previous base
@@ -318,9 +365,10 @@ class Window:
         start = self._checkpoints.get(0) if self._checkpoints else None
         x = self._load(start if start is not None else self._inputs(self._start))
         dx = {n: cp.zeros_like(v) for n, v in x.items()}
-        for n in self.inputs + self.params:
+        for n in self.inputs + self.params + self.later_params:
             if n in dx0:
                 dx[n][...] = dx0[n]
+        now = 0
         out = {}
         acc = None
         if accumulate is not None:
@@ -334,6 +382,8 @@ class Window:
         for k, g in enumerate(self.geoms):
             if self._external and k:   # the supplied base, not this one's
                 x = self._load(self._checkpoints[k])
+            self._serve_work(k)
+            now = self._serve(dx, now, self.step_interval[k])
             M.step_tl(x, dx, g)
             if acc is not None:
                 for n in acc:
@@ -368,6 +418,7 @@ class Window:
         if bad:
             raise ValueError(f"forcing at states outside 0..{self.nsteps}: {sorted(bad)}")
         ax = {n: cp.zeros_like(v) for n, v in self._start.items()}
+        now = 0
 
         if accumulated is not None:
             acoef, afields = accumulated
@@ -400,14 +451,16 @@ class Window:
             if len(seg) > 1:
                 x = self._load(self._checkpoints[c])
                 for k in seg[:-1]:
-                    self._scratch = M.step_base(x, self.geoms[k], None, self._scratch)
+                    self._base_step(x, k, None)
                     starts[k + 1] = _copy(self._inputs(x))
             for k in reversed(seg):
                 x = self._load(starts.pop(k))
                 tape = []
-                self._scratch = M.step_base(x, self.geoms[k], tape, self._scratch)
+                self._base_step(x, k, tape)
+                now = self._serve(ax, now, self.step_interval[k])
                 M.step_ad(ax, x, tape, self.geoms[k])
                 del tape
                 add(k, forcing.get(k))
                 add_acc(k)
-        return _copy(ax, self.inputs + self.params)
+        self._serve(ax, now, 0)
+        return _copy(ax, self.inputs + self.params + self.later_params)
