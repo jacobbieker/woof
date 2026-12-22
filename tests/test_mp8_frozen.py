@@ -1283,8 +1283,11 @@ FROZEN_MODULE_DIGESTS = {
         # fork's psi_tab (the stability macros read it), so a pbl3d_opt = 1
         # build compiles; default string unchanged outside MYNN_SFCLAY_ANISO.
         # Previously 0926244d/5025653f.
-        'd234e8b77d9db2333a43731e278c350042eb109d091f48640b41924e2442e5ca',
-        '6cedc9765f729414ee2c9d7faee095593199149b893e0b5a45ad4d698c6cf331'),
+        # RE-PINNED 2026-12-22 (physics_cell_dx): one spacing per column under
+        # #ifdef PHYSICS_CELL_DX; without the define the program is the
+        # previous pin's.  Previously d234e8b7/6cedc976.
+        'd02257dd404d8f5f3e7b1e4b7e668d35b1acceb1df624a12771253fc9a47a41e',
+        '82cf4e59e1f43ef6517e5c519d543fd8c2fa90c402d30d091c218299562ca968'),
     'nest': (
         # Re-pinned for a combined four-side boundary launch. The original
         # single-side entry point and SINT expression tree remain unchanged.

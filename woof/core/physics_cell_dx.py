@@ -22,6 +22,10 @@ CELL_DX_DEFINE = "-DPHYSICS_CELL_DX=1"
 SERVED = {
     ("gwd_opt", 1): "the KIM/YSU orographic drag",
     ("gwd_opt", 3): "the GSL orographic drag",
+    ("sf_sfclay_physics", 1): "the revised MM5 surface layer's subgrid gust",
+    ("sf_sfclay_physics", 5): "the MYNN surface layer's subgrid gust",
+    ("sf_sfclay_physics", 7): "the Pleim-Xiu surface layer's subgrid gust",
+    ("sf_sfclay_physics", 91): "the MM5 surface layer's subgrid gust",
 }
 
 
@@ -45,3 +49,21 @@ def physics_dx(cfg, driver, shape):
         return cfg.dx
     from woof.core.cumulus_cell_dx import driver_column
     return driver_column(driver, shape, "physics_cell_dx")
+
+
+def is_column(dx) -> bool:
+    """Whether a launcher's ``dx`` is one spacing per column, not a number."""
+    return getattr(dx, "ndim", 0) > 0
+
+
+def cell_dx_argument(dx, columns: int):
+    """``(kernel argument, integer defines)`` for a surface launcher's ``dx``."""
+    import numpy as np
+
+    if not is_column(dx):
+        return np.float32(dx), ()
+    if (dx.size != columns or dx.dtype != np.float32
+            or not dx.flags.c_contiguous):
+        raise ValueError(f"a per-column dx must be {columns} contiguous "
+                         f"float32 values, got {dx.dtype} {dx.shape}")
+    return dx, (("PHYSICS_CELL_DX", 1),)

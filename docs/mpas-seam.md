@@ -159,9 +159,13 @@ seam = run_mpas_column_batch(
     window, which come from the time step and not from `dx`, and every
     non-cumulus reader of `dx_m` (surface layer, PBL, mixing).
 - `physics={"physics_cell_dx": True, ...}` (hex forecasts:
-  `--physics physics_cell_dx=true`) makes the orographic drag read
+  `--physics physics_cell_dx=true`) makes the orographic drag and the surface-layer gust read
   `dx_column_m`. Off by default. It serves `gwd_opt = 1` (every
-  `gwdo_version`) and `gwd_opt = 3`.
+  `gwdo_version`) and `gwd_opt = 3`, and the subgrid gust of the surface
+  layers `sf_sfclay_physics` 1, 5, 7 and 91.
+  - The gust is 0 up to 5 km and grows with the spacing (0.32 m/s at 10 km,
+    0.46 m/s at 20 km). MPAS v8.4.2 passes the MM5, revised MM5 and MYNN
+    surface layers each cell's spacing; Pleim-Xiu is not in MPAS.
   - `gwd_opt = 1`: the wave stress, its saturation limit and the flow
     blocking all go as 1/dx, so the profile keeps its shape and the stress
     scales with the cell. `gwd_opt = 3` (GSL) also tapers its large-scale

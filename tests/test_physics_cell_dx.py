@@ -33,9 +33,16 @@ def test_both_drags_are_admitted(gwd_opt):
     assert suite.column_physics_plan(_physics(gwd_opt=gwd_opt)).config.physics_cell_dx is True
 
 
+@pytest.mark.parametrize("option", ["revised-mm5", "classic-mm5", "mynn", "pleim-xiu"])
+def test_the_surface_layers_with_a_gust_are_admitted(option):
+    physics = dict(cases.selections(("surface_layer",))[f"surface_layer.{option}"], physics_cell_dx=True)
+    assert suite.column_physics_plan(physics).config.physics_cell_dx is True
+
+
 def test_a_run_where_nothing_reads_it_is_refused():
+    physics = dict(cases.selections(("surface_layer",))["surface_layer.gfs"], physics_cell_dx=True)
     with pytest.raises(ValueError, match="no selected scheme reads it"):
-        suite.column_physics_plan(_physics(gwd_opt=0))
+        suite.column_physics_plan(physics)
 
 
 def test_a_value_that_is_not_a_bool_is_refused():

@@ -13,7 +13,7 @@ import pytest
 cp = pytest.importorskip("cupy")
 
 import mpas_column_physics_cases as cases  # noqa: E402
-from woof.core import terrain_drag  # noqa: E402
+from woof.core import physics, physics_cell_dx, terrain_drag  # noqa: E402
 
 NCOL = 13
 STEPS = 2
@@ -44,6 +44,56 @@ def test_a_uniform_mesh_keeps_every_word(drag):
                 if isinstance(value, np.ndarray):
                     assert value.tobytes() == right[name].tobytes(), (
                         f"{drag} step {step} {name}")
+
+
+SURFACES = {
+    "revised-mm5": ("revised-mm5", {}), "mm5": ("classic-mm5", {}), "px": ("pleim-xiu", {}), "mynn": ("mynn", {}),
+    "mynn-b66187f": ("mynn", {"mynn_sfclay_variant": "mynnsfc_b66187f"}),
+}
+
+
+def _surface_run(surface, spacing, on=True):
+    name, extra = SURFACES[surface]
+    physics_keys = dict(cases.selections(("surface_layer",))[f"surface_layer.{name}"], **extra,
+                        **({"physics_cell_dx": True} if on else {}))
+    seam = cases.build(physics_keys, ncol=NCOL, dx_column_m=spacing,
+                       extra_surface=cases.SURFACE_PARTNERS.get(f"surface_layer.{name}"))
+    return cases.run(cp, seam, STEPS, NCOL)
+
+
+def _arrays(frame):
+    for group, value in frame.items():
+        for name, array in (value.items() if isinstance(value, dict) else ((group, value),)):
+            if isinstance(array, np.ndarray) and array.ndim and array.shape[-1] == NCOL:
+                yield f"{group}:{name}", array
+
+
+@pytest.mark.parametrize("surface", sorted(SURFACES))
+def test_a_uniform_mesh_keeps_every_surface_word(surface):
+    uniform = np.full(NCOL, 12000.0, np.float32)
+    off, on = _surface_run(surface, uniform, on=False), _surface_run(surface, uniform)
+    for step, (a, b) in enumerate(zip(off, on)):
+        right = dict(_arrays(b))
+        for name, value in _arrays(a):
+            assert value.tobytes() == right[name].tobytes(), f"{surface} step {step} {name}"
+
+
+@pytest.mark.parametrize("surface", sorted(SURFACES))
+def test_a_graded_surface_column_is_the_run_at_its_own_spacing(surface, monkeypatch):
+    graded = [dict(_arrays(frame)) for frame in _surface_run(surface, SPACING)]
+    spread = 0
+    for column in (0, 4, 8, NCOL - 1):
+        # The same run with one scalar where the switch hands the column array; every other reader keeps dx_m.
+        spacing = float(SPACING[column])
+        with monkeypatch.context() as patch:
+            for module in (physics, physics_cell_dx):
+                patch.setattr(module, "physics_dx", lambda cfg, driver, shape: spacing)
+            single = [dict(_arrays(frame)) for frame in _surface_run(surface, SPACING)]
+        for step, (a, b) in enumerate(zip(graded, single)):
+            for name, value in a.items():
+                assert value[..., column].tobytes() == b[name][..., column].tobytes(), f"{surface} {step} {name}"
+                spread += int(value.tobytes() != b[name].tobytes())
+    assert spread, "the spacing reached nothing"
 
 
 def _copy(value):
