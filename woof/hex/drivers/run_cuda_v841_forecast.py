@@ -1871,6 +1871,7 @@ def build_forecast_constructor_values(
     config: Any,
     n_soil_levels: int | None = None,
     suite_row: bool = False,
+    engine_validated: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, np.ndarray], dict[str, Any]]:
     from netCDF4 import Dataset
 
@@ -2171,9 +2172,11 @@ def build_forecast_constructor_values(
     # refuses mid-step.
     from woof.hex.vertical_spec import hex_column_level_refusal
 
-    # A column-suite or generic-seam row's schemes are also judged when the
-    # seam is sealed, by WOOF's resolved-physics vertical preflight over every
-    # registry component; a scheme hex keeps no row for is left to it.  THE
+    # A generic-seam row's schemes (``engine_validated``) are also judged when
+    # the seam is sealed, by WOOF's resolved-physics vertical preflight over
+    # every registry component; a scheme hex keeps no row for is left to it.
+    # A declared column-suite row need not run that preflight, so a scheme
+    # without a row is refused for it.  THE
     # BREAKAGE (hex option matrix, plan 1.3): every generic-seam PBL but YSU
     # and MYNN, and every microphysics but the four hex rows, stopped here
     # with "has no vertical-bound row for the hex column".
@@ -2185,7 +2188,7 @@ def build_forecast_constructor_values(
             str(config.config_microp_scheme).split("@", 1)[0]).engine_scheme,
         pbl=config.config_pbl_scheme,
         p_top_pa=float(p_top_pa),
-        engine_validated=bool(suite_row),
+        engine_validated=engine_validated,
     )
     if column_refusal is not None:
         raise ConfigurationRefusal(
@@ -2788,6 +2791,7 @@ def prepare_forecast_host(
         config=config,
         n_soil_levels=N_SOIL_LEVELS,
         suite_row=suite_adapter is not None,
+        engine_validated=suite_adapter is not None and bool(suite_adapter.row_physics(backend_row.name)),
     )
     if arwen_les.active(config):
         constructor_values["pbl_scheme"] = None

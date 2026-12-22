@@ -8,13 +8,14 @@ step writes back; the mesh cases (``MESH_CASES``, the driver's ``mesh``
 mode) keep the fields ``ocn_meshCreate`` writes.  Both go into
 ``tests/data/oracles/e3sm_ocean_split_step/oracle-r8.npz`` (the W04 cases
 into ``oracle-r8-w04.npz``, the W03 ones into ``oracle-r8-w03.npz``, the later ones as
-:func:`fixture_file` names them) as ``<case>/<field>``, with each case's input
+:func:`fixture_file` names them, the halo ones into ``oracle-r8-halo.npz``) as ``<case>/<field>``, with each case's input
 digest in ``inputs.sha256``.  A file whose words would not change is left as
 it is.
 """
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -28,7 +29,12 @@ def run_case(binary: Path, case: dict, *mode: str) -> dict[str, np.ndarray]:
     with tempfile.TemporaryDirectory() as tmp:
         src, dst = Path(tmp) / "in.bin", Path(tmp) / "out.bin"
         src.write_bytes(oo.input_bytes(case))
-        subprocess.run([str(binary), str(src), str(dst), *mode], check=True)
+        env = dict(os.environ)
+        if case["config"].get("config_n_stokes_drift_wavenumber_partitions", 6) < 6:
+            subprocess.run([os.environ.get("CC", "cc"), "-shared", "-fPIC", "-O1", "-o", f"{tmp}/pad.so",
+                            str(Path(__file__).with_name("pad_malloc.c"))], check=True)
+            env["LD_PRELOAD"] = f"{tmp}/pad.so"
+        subprocess.run([str(binary), str(src), str(dst), *mode], check=True, env=env)
         return oo.read_outputs(dst.read_bytes(), case)
 
 
@@ -65,6 +71,12 @@ def main() -> int:
         arrays = outputs.setdefault(oo.fixture_file(case["name"]), {})
         for field in oo.MESH_OUTPUTS:
             arrays[f"{case['name']}/{field}"] = out[field]
+        digests.append(f"{oo.input_digest(case)}  {case['name']}/r8")
+    for name in oo.HALO_CASES:
+        case = oo.halo_case(name)
+        for field, value in run_case(binary, case).items():
+            if field in case["keep"]:
+                outputs.setdefault(oo.HALO_FILE, {})[f"{case['name']}/{field}"] = value
         digests.append(f"{oo.input_digest(case)}  {case['name']}/r8")
     for name, arrays in outputs.items():
         write(args.out / name, arrays)

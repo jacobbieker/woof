@@ -3788,7 +3788,7 @@ UNMEASURED_KERNEL_MODULES = frozenset({
     # LAP unit is appended to snow_papers.cu (snow_papers._lap_module); read
     # through it at 1,360 B, snow_lap_albedo.
     "mynnsfc_b66187f", "snow_lap",
-    # smag2d_wfaces (3.0.8 opt-in) is composed after smag2d by kernels.module_source,
+    # smag2d_wfaces is composed after smag2d by kernels.module_source,
     # so the generic loader compiles the launched image; it left this set on
     # 2026-12-12 with its 0 B row.
     # New Goddard (golden/ports-rad) sat here while its standalone compile
@@ -10405,6 +10405,11 @@ SCRATCH_SLOT_LIFETIME_AUDIT = (
         "woof/core/nest.py:_bind_geometry; "
         "woof/core/nest_interp.py:NestRegistration.device_tables",
         "setup geometry is bound once and reused by every force"),
+    ScratchSlotLifetime(
+        ("nest_held_rain_mark",), "carrying",
+        "woof/core/nest_held.py:mark_rain,deliver_rain",
+        "the nest's rain total at FORCE is read at its feedback, after its "
+        "own steps"),
 )
 
 
@@ -11657,6 +11662,7 @@ def estimate_domain(dc: DomainConfig, *, spec_bdy_width: int | None = None,
                     column_chunk: int = DEFAULT_COLUMN_CHUNK,
                     boundary_species=(),
                     tile_buffer: bool = False,
+                    held_children: tuple = (),
                     urban_columns: int | None = None,
                     lake_columns: int | None = None,
                     dfi_step_seconds: float | None = None,
@@ -11731,6 +11737,12 @@ def estimate_domain(dc: DomainConfig, *, spec_bdy_width: int | None = None,
     if dc.parent_id != 0:
         shapes = nest_slot_shapes(dc, width, parent)
         items += _nest_items(shapes, nest_slot_dtypes(dc, width, parent))
+        if parent is not None:
+            from woof.core.nest_held import save_shapes
+            items += _items("scratch", save_shapes(dc, parent))
+    for child in held_children:         # a tile buffer's own save columns
+        from woof.core.nest_held import save_shapes
+        items += _items("scratch", save_shapes(child, dc, tile_columns=run.ny * run.nx))
     items += _items("transient", madwrf_initialization_shapes(run))
     items += _items("transient", atmosphere_transient_shapes(run, cam_ozone=cam_ozone))
     items += _items("transient", ksas_output_transient_shapes(run))

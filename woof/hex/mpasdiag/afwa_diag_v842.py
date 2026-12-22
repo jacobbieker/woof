@@ -133,6 +133,7 @@ import numpy as np
 
 from woof.core import afwa_diagnostics as _wrf
 
+from ._registry import add_diag_field
 from .utils import Direction
 
 GROUP = "diagnostics"
@@ -303,7 +304,6 @@ def packages(config: Any) -> set[str]:
 def extend_registry(root, active: set[str]) -> None:
     """Add the fields to the ``diag`` struct and the ``diagnostics`` stream of a parsed Registry tree for each
     active package; otherwise leave it as parsed."""
-    import xml.etree.ElementTree as ET
     struct = root.find("./var_struct[@name='diag']")
     stream = root.find("./streams/stream[@name='diagnostics']")
     for name, row in FIELDS.items():
@@ -311,13 +311,7 @@ def extend_registry(root, active: set[str]) -> None:
         if not set(gates) & active:
             continue
         package = ";".join(gates)
-        if struct.find(f"./var[@name='{name}']") is None:
-            ET.SubElement(struct, "var", {
-                "name": name, "type": "real", "dimensions": " ".join(row["dimensions"]),
-                "units": row["attrs"]["units"], "description": row["attrs"]["long_name"],
-                "default_value": "0.0", "packages": package})
-        if stream is not None and stream.find(f"./var[@name='{name}']") is None:
-            ET.SubElement(stream, "var", {"name": name, "packages": package})
+        add_diag_field(struct, stream, name, row, package)
 
 
 class AfwaModule:

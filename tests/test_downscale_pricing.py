@@ -401,9 +401,11 @@ _TWO_FIFTY_METRE_CHILD = dict(
 #: The budget lies between the profile's price and the reference-card price:
 #: 15 GiB until HAILCAST's frame left the 250 m child's backing store
 #: (fix/308-memory-leftovers), which brought the two prices to 13.88 and
-#: 14.75 GiB; 14.25 GiB lies between them.
+#: 14.75 GiB; 14.25 GiB lay between them.  The stored Smagorinsky stresses
+#: and flux rows (#478, #489: eight 57 MiB faces on this child) raised them
+#: to 14.39 and 15.26 GiB; 14.75 GiB lies between those.
 _CARD_PROFILE_FIELDS = ("NVIDIA GeForce RTX 5070 Ti", 70, 1536, 1024)
-_CARD_BUDGET_GIB = 14.25
+_CARD_BUDGET_GIB = 14.75
 _CARD_FREE_BYTES = int(_CARD_BUDGET_GIB * GIB)
 
 
@@ -441,7 +443,7 @@ def test_the_runner_prices_the_child_on_the_card_whatever_the_tiles_setting(
     """One child, one card, one price, with ``[tiles]`` off or auto.
 
     Without a measured card, the estimator falls back to the 170-SM
-    reference profile.  The fixture's explicit 14.25 GiB budget admits the
+    reference profile.  The fixture's explicit 14.75 GiB budget admits the
     measured profile and refuses the reference profile, so this checks
     admission as well as the price without depending on a host card's
     current capacity.
@@ -502,7 +504,7 @@ def test_the_runner_prices_the_child_on_the_card_whatever_the_tiles_setting(
     assert off == review.peak_envelope_bytes
     assert review.peak_envelope_bytes < _CARD_BUDGET_GIB * GIB
     # Full Thompson tables are now counted. The former 14 GiB fixture
-    # refused this child by them; 14.25 GiB separates the two card prices.
+    # refused this child by them.
     # fix/308-memory-leftovers moved the price by exactly HAILCAST's frame and
     # workspace: its 7,392 B frame left the stack for a
     # (7, nz, threads) FP32 slot priced with the 1.13 pool margin, so the
