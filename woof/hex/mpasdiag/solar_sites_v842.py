@@ -12,7 +12,8 @@ NOT MPAS and NOT WRF: neither has photovoltaic output.  These are the keys the W
   fields the shortwave already computes).  A run that names its own streams file lists the fields there itself.
 
 The shortwave words are the last radiation call's, held between calls; WRF's ``swint_opt`` 1 and 2
-(woof.hex.mpasphys.swint_v842, FARMS) rewrite them every step.  A scheme without snow (Kessler) carries no ``snownc``: its snowfall is zero.
+(woof.hex.mpasphys.swint_v842, FARMS) rewrite them every step.  A scheme without snow (Kessler) carries no
+``snownc``: its snowfall is zero.
 
 The window is a pure reader: no field the step reads changes, so the keys stay out of the checkpoint's physics
 identity.  The checkpoint carries the open window and the panels' snow, so a resumed run writes the straight run's
