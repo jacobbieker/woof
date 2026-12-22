@@ -28,6 +28,23 @@ from typing import Any, Iterable, Mapping
 import numpy as np
 
 EARTH_RADIUS_M = 6371229.0
+
+#: What active full-step LTS was seen to do at its class boundaries (22 Dec 2026).  The cause is not known yet.
+BOUNDARY_NOISE = (
+    "WARNING: active full-step local time stepping grows grid-scale noise where cells of two time steps meet, near the "
+    "model top. Seen on a 120 km global mesh (55 levels, steps of 90 and 180 s, top five levels): after 3 h the two "
+    "rings of cells at the boundary had 2.7 to 3.7 K rms of cell-to-cell noise in theta, against 0.4 K with one step for "
+    "all cells, with single values up to 39 K and 46 m/s. It was visible after 1 h. A shorter step does not cure it: steps of "
+    "240 and 480 s on that mesh were much quieter than 90 and 180 s. Other meshes are not measured yet")
+
+
+def boundary_warning(rates: np.ndarray) -> str:
+    """:data:`BOUNDARY_NOISE` for a run on these classes, with what one step for all cells costs it instead."""
+
+    rates = np.asarray(rates)
+    work = rates.size / float((1.0 / rates).sum())
+    return (f"woof hex: {BOUNDARY_NOISE}. --no-fullstep-local-timestep gives every cell the same step; on this mesh "
+            f"that is {work:.1f} times the cell steps")
 # The class of a limited-area mesh's lateral-boundary zone.  THE BREAKAGE A
 # COARSER ZONE CLASS CAUSES: the relaxation zone's coefficients are per-step
 # quantities -- the Rayleigh term (mask-1)/nRelaxZone/(50*dt*scaling) and the
