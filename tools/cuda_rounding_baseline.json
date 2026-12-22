@@ -6346,6 +6346,10 @@
     "sha256": "ef91f92af65a7851edf98086665704d17f9b3d71d153d7ae80fa4a3c0cd5d2b1"
    },
    {
+    "file": "woof/core/glibc239_gpu.py",
+    "sha256": "44db3852918465d1eefcee71f8896896aa90fc82ebe97cfa636962f3b9d1a6af"
+   },
+   {
     "file": "woof/core/health_ledger.py",
     "sha256": "15cba2301539ec4d9989376b26fc8d04fe09de4046469138029c306117777305"
    },
@@ -7946,6 +7950,10 @@
    {
     "file": "woof/core/gfs_v17_pool_f32.py",
     "sha256": "bd25db780a0d08984f1a088ab4d4585820c71d4dfcb0f8060a374094bed09665"
+   },
+   {
+    "file": "woof/core/glibc239_gpu.py",
+    "sha256": "040b156767a1b19c3a842ac365ac72ca681691a51bea67d6f9dfe3737ee412a1"
    },
    {
     "file": "woof/core/health_ledger.py",
