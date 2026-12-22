@@ -15,3 +15,5 @@ from .gw2d import Gw2d  # noqa: F401
 from . import namelist  # noqa: F401
 
 SOURCE = "WRF-Hydro as shipped in WRF 4.7.1 hydro/ (WRF f52c197ed39d12e087d02c50f412d90d418f6186)"
+#: the opt-in alternative tree (``version = "wrf_481"``): the reach commit and diversions_file only
+SOURCE_481 = "WRF-Hydro as shipped in WRF 4.8.1 hydro/ (WRF e209f84a1a811424990a8f2f373a0b77c0d35f0d)"
