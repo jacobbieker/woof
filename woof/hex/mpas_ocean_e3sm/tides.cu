@@ -155,16 +155,19 @@ extern "C" __global__ void ocn_tidal_tracer_tend_e3sm(rk *tend, const rk *tenden
 }
 
 // the subcycle's SSH at a 'direct' boundary, cells 1..nCellsAll. E3SM sets
-// it once a level: the same word each time, unless out is ssh itself (the
-// tidal potential on as well) and the mask a fraction
+// it once a level: the same word each time, unless out is ssh itself (inPlace:
+// the tidal potential on as well) and the mask a fraction. The caller says
+// so: on Metal one array can be bound at two addresses
 extern "C" __global__ void ocn_tidal_direct_ssh_e3sm(rk *out, const rk *ssh, const rk *inputMask, const rk *bcValue,
-                                                     const int *minLevelCell, const int *maxLevelCell, int n)
+                                                     const int *minLevelCell, const int *maxLevelCell, int n,
+                                                     int inPlace)
 {
     TD_LANE(n, c);
-    for (int k = minLevelCell[c] - 1; k < maxLevelCell[c]; ++k) {
-        out[c] = A(ssh[c], M(inputMask[c], S(bcValue[c], ssh[c])));
-        if (out != ssh) return;
-    }
+    const int levels = maxLevelCell[c] - minLevelCell[c] + 1, times = inPlace || levels < 1 ? levels : 1;
+    if (times < 1) return;
+    rk level = ssh[c];
+    for (int i = 0; i < times; ++i) level = A(level, M(inputMask[c], S(bcValue[c], level)));
+    out[c] = level;
 }
 
 // the 'direct' boundary's thickness at the end of the step, cells 1..n
