@@ -50,6 +50,8 @@ DEEP = 256
 NCOL = 24
 DT = 60.0
 SCHEMES = ("wsm3", "wsm5", "wsm7", "wdm5", "wdm7")
+#: WDM7 as a default forecast launches it (correct-mode FQ21).
+CONSERVING = True
 
 
 # ---------------------------------------------------------------------------
@@ -167,7 +169,8 @@ def _call_wdm7(cp, d, s, e):
         d["qh"], d["nn"], d["nc"], d["nr"], d["rho"], d["pii"],
         d["pressure"], d["dz"], d["xland"], s["rainnc"], s["rainncv"],
         s["snownc"], s["snowncv"], s["graupelnc"], s["graupelncv"],
-        s["hailnc"], s["hailncv"], s["sr"], DT, **e)
+        s["hailnc"], s["hailncv"], s["sr"], DT,
+        positive_rain_transport=True, conserving_rain_fall=CONSERVING, **e)
 
 
 _CALL = dict(wsm3=_call_wsm3, wsm5=_call_wsm5, wsm7=_call_wsm7,
@@ -236,6 +239,41 @@ def test_a_256_level_column_runs_conserves_water_and_moves(scheme):
     w1 = _column_water(after, _CARRIES[scheme]) + after["s_rainnc"][0]
     rel = np.abs(w1 - w0) / w0
     assert rel.max() < 5.0e-4, (scheme, float(rel.max()))
+
+
+@pytest.mark.gpu
+def test_wrf_481s_wdm7_rain_fall_loses_water(monkeypatch):
+    """The arm FQ21 corrects: WRF 4.8.1's cap loses rain at any depth."""
+    monkeypatch.setattr(sys.modules[__name__], "CONSERVING", False)
+    after, before = _run("wdm7", 64)
+    w0 = _column_water(before, _CARRIES["wdm7"])
+    w1 = _column_water(after, _CARRIES["wdm7"]) + after["s_rainnc"][0]
+    assert ((w1 - w0) / w0).min() < -5.0e-4
+    monkeypatch.setattr(sys.modules[__name__], "CONSERVING", True)
+    after, before = _run("wdm7", 64)
+    w1 = _column_water(after, _CARRIES["wdm7"]) + after["s_rainnc"][0]
+    assert np.abs((w1 - w0) / w0).max() < 1.0e-6
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("seconds", (25.0, 60.0, 120.0))
+def test_a_default_wdm7_forecast_step_keeps_the_rains_water(seconds):
+    """Through the production microphysics, on WDM6's retained rain column."""
+    import cupy as cp
+    from test_wdm6_column import _warm_rain_column, _water_substance
+    from woof.config import RunConfig
+    from woof.core.microphysics import apply
+
+    def residual(**keys):
+        cfg, state = _warm_rain_column(seconds, mp_physics=26, **keys)
+        before = _water_substance(state)
+        result = apply(state, cfg, seconds)
+        return np.abs(before - _water_substance(state) - cp.asnumpy(result.rainncv)).max()
+
+    if RunConfig.wdm7_rain_fall_conserves_water:       # off in an exact process
+        assert residual() < 1.0e-5
+    assert residual(wdm7_rain_fall_conserves_water=True) < 1.0e-5
+    assert residual(wdm7_rain_fall_conserves_water=False) > 1.0e-2
 
 
 # ---------------------------------------------------------------------------

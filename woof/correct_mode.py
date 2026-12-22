@@ -111,7 +111,7 @@ MY1  WRF 4.6.1's MYNN (and every MYNN-EDMF before NCAR/MYNN-EDMF f3c9d9e,
      MY1 as uncorrected; GSD MYNN 4.1 (gsd_41) adds the flux with its sign
      and does not carry it.
 
-FQ1-FQ13 and FQ16-FQ20 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
+FQ1-FQ13 and FQ16-FQ21 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
 ``woof_quirk_corrections``): corrections of WRF 4.7.1 arithmetic that
 contradicts itself, each with its own key.  Like the findings above they are
 on in correct mode and off in exact mode (and in a strict WRF process).
@@ -222,6 +222,12 @@ FQ20 WRF's sixth-order filter (diff_6th_opt = 1, 2) sizes a tendency that
      6 s per km of grid spacing, so the rate per second is the one the
      factor gives at that step whatever dt the run takes
      (``diff_6th_rate_per_second``).  Inert where dt is the guideline step.
+FQ21 WRF 4.8.1's WDM7 rain fall caps the mass and number arriving at a level
+     by what the level above still holds (module_mp_wdm7.F:834-841), but the
+     sweep has already emptied that level, so where it drains more than half
+     its rain in a substep part of it is lost.  The key hands on what the
+     level above gave up (``wdm7_rain_fall_conserves_water``).  4.6.1-4.8.0
+     conserve.
 
 MY2  MYNN's vertical transport loses or makes column water on three of its
      four generations.  GSD MYNN 4.1 (bl_mynn_version gsd_41, the HRRR
@@ -608,6 +614,15 @@ CORRECTIONS: tuple[Correction, ...] = (
         carriers=(("diff_6th_opt", (1, 2)),),
     ),
     Correction(
+        finding="FQ21",
+        keys=("wdm7_rain_fall_conserves_water",),
+        summary=(
+            "WDM7's rain fall hands each level the rain the level above gave "
+            "up, where WRF 4.8.1 caps it by what that level still holds and "
+            "loses the rest"),
+        carriers=(("mp_physics", (26,)),),
+    ),
+    Correction(
         finding="MY2",
         keys=("mynn_column_mass",),
         summary=(
@@ -671,6 +686,7 @@ KEY_GENERATIONS: Mapping[str, tuple[str, str, tuple[str, ...]]] = {
     "rrtmg_lw_model_top": ("ra_rrtmg_variant", "rte-rrtmgp", ("rrtmg_legacy",)),
     "mynn_sfclay_q2_land_cap": ("mynn_sfclay_variant", "wrf_461", ("wrf_461",)),
     "mynn_column_mass": ("bl_mynn_version", "wrf_461", ("gsd_41", "wrf_471", "wrf_480")),
+    "wdm7_rain_fall_conserves_water": ("wdm7_version", "wrf_461", ("wrf_481",)),
 }
 
 #: Key -> ``(selector, values)``: the scheme selection under which the key is
@@ -735,6 +751,8 @@ KEY_SCOPE: Mapping[str, tuple[str, tuple[int, ...]]] = {
     "rrtm_lw_cold_cloud_ice": ("ra_lw_physics", (1,)),
     # FQ20: the sixth-order filter (diff_6th_opt = 1 or 2).
     "diff_6th_rate_per_second": ("diff_6th_opt", (1, 2)),
+    # FQ21: WDM7, at wrf_481 (KEY_GENERATIONS).
+    "wdm7_rain_fall_conserves_water": ("mp_physics", (26,)),
     # MY2: the MYNN PBL, off wrf_461 (KEY_GENERATIONS).
     "mynn_column_mass": ("bl_pbl_physics", (5,)),
     # MY3: the tendency kernel of the wrf_461/gsd_41 MYNN unit.
