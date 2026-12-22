@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- MPAS-Ocean, E3SM lane: CVMix's latitude-dependent background
+  (`config_cvmix_background_scheme = 'latitude-dependent'`), which was refused. Word-exact against
+  E3SM v3.2.0 in exact mode. Correction `woof_e3sm_pp_background` (on in correct mode, this scheme
+  only): PP shear mixing no longer loses a background it never had, which left negative
+  diffusivities and no background viscosity. No default change.
 - Fix (Metal): WSM5 at 129 to 256 levels and WDM7 at 65 to 128 levels stopped when the run started, because
   Metal's compiler crashed on them. They now compile with their larger functions out of line.
 - MPAS-Ocean, E3SM lane: tidal potential, tidal boundary and topographic wave drag

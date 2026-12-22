@@ -454,6 +454,13 @@ CASES = (
         "config_calendar_type": "gregorian", "config_tidal_potential_reference_time": "2016-12-31_23:00:00",
         "config_use_tidal_forcing": True, "config_tidal_forcing_type": "direct",
         "config_tidal_forcing_model": "monochromatic"}),
+    # W03: CVMix's latitude-dependent background: beside PP shear and KPP at
+    # the default latitude (50 S), and alone under RK4 with a northern one
+    ("e3sm_latitude_background_split", "split_defaults", {
+        **CVMIX_KPP, "config_cvmix_background_scheme": "latitude-dependent", "config_use_cvmix_shear": True}),
+    ("e3sm_latitude_background_rk4", "split_defaults", {
+        **RK4_BASE, "config_use_cvmix": True, "config_cvmix_background_scheme": "LatDep",
+        "config_cvmix_background_diffusion": 3.0e-4, "config_cvmix_background_diffusion_max_latitude": 42.0}),
 )
 
 
@@ -1414,7 +1421,7 @@ def load_fixture(precision: str = "r8") -> dict[str, dict[str, np.ndarray]]:
     out = _tend.load_fixture(precision, FIXTURE_DIR)
     if precision == "r4":
         return out
-    for first in (W04_FIRST, W03_FIRST, LAND_ICE_FIRST, FRAZIL_FIRST, TIDE_FIRST):
+    for first in (W04_FIRST, W03_FIRST, LAND_ICE_FIRST, FRAZIL_FIRST, TIDE_FIRST, LATITUDE_FIRST):
         with np.load(FIXTURE_DIR / fixture_file(first, precision)) as npz:
             for key in npz.files:
                 name, field = key.split("/", 1)
@@ -1426,7 +1433,7 @@ def load_fixture(precision: str = "r8") -> dict[str, dict[str, np.ndarray]]:
 #: case does not rewrite the 15 MB of the earlier ones
 W04_FIRST, W03_FIRST = "e3sm_split_cold_start", "e3sm_bulk_jerlov"
 LAND_ICE_FIRST, FRAZIL_FIRST = "e3sm_landice_jenkins_split", "e3sm_frazil_open_split"
-TIDE_FIRST = "e3sm_tide_potential_lgf_split"
+TIDE_FIRST, LATITUDE_FIRST = "e3sm_tide_potential_lgf_split", "e3sm_latitude_background_split"
 
 
 def fixture_file(name: str, precision: str = "r8") -> str:
@@ -1434,7 +1441,8 @@ def fixture_file(name: str, precision: str = "r8") -> str:
         return "oracle-r4.npz"
     names = [row[0] for row in CASES]
     at = names.index(name) if name in names else -1  # a mesh case: the first file
-    late = next((suffix for first, suffix in ((TIDE_FIRST, "-tides"), (FRAZIL_FIRST, "-frazil"),
+    late = next((suffix for first, suffix in ((LATITUDE_FIRST, "-latitude"), (TIDE_FIRST, "-tides"),
+                                              (FRAZIL_FIRST, "-frazil"),
                                               (LAND_ICE_FIRST, "-landice"),
                                               (W03_FIRST, "-w03"), (W04_FIRST, "-w04"))
                  if at >= names.index(first)), "")
