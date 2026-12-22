@@ -4027,8 +4027,10 @@ it leaves the nest, so the nest suits storms less well than Thompson does.
 | Kessler, parent's ice kept and microphysics held | +4.6% | 1.09e11 kg | 2.00e10 kg |
 | Kessler, parent's ice zeroed (exact mode, and before) | -2.0% | 1.02e11 kg | 1.86e10 kg |
 | Thompson | -0.3% | 0.97e11 kg | 2.41e10 kg |
+| Kessler in nest and parent, for comparison | +2.8% | 0.99e11 kg | none |
 
-A second storm (straight wind shear, 90 min) gave +10% against -0.8% with
+Kessler alone, without a nest, gave +3.1% in the same storm, so most of the
+first row's error is Kessler's own. A second storm (straight wind shear, 90 min) gave +10% against -0.8% with
 Thompson in the nest; an ice cloud without rain closed to 3e-6 of its water
 in 90 min. Use Thompson in a nest that must close the water budget of a deep
 storm.
