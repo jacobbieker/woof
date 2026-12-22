@@ -238,6 +238,9 @@ class HexThreeDVar:
         jb = 0.0 if first else self._jb_nonlinear(state)
         return Evaluation(jo, nobs, jb, jb + sum(jo.values()))
 
+    def _outer_loop_done(self, k: int, loop: OuterLoop, after: Evaluation, log: Callable[[str], None] | None) -> None:
+        """Called when outer loop ``k`` (from 1) has its nonlinear cost ``after``."""
+
     def run(self, ninner: Sequence[int] = (10, 10), *, tolerance: float | Sequence[float] = 1.0e-10,
             log: Callable[[str], None] | None = None) -> ThreeDVarResult:
         if np.ndim(tolerance) and len(tolerance) != len(ninner):
@@ -257,6 +260,8 @@ class HexThreeDVar:
             obs = self._obs(state, k)
             term, invvar, ydep = obs
             ev = self.evaluate(state, first=(k == 0), term=obs)
+            if k:
+                self._outer_loop_done(k, res.loops[-1], ev, log)
             grad_fg = ydep * invvar
             rhs = -(pk.pack(term.ad(grad_fg)) + grad_jb)
 
@@ -280,6 +285,8 @@ class HexThreeDVar:
             res.loops.append(OuterLoop(ev, cost_j0jb, r, dx))
             state = self._add_increment(state, dx)
         res.final = self.evaluate(state, term=self._obs(state, len(ninner)))
+        if res.loops:
+            self._outer_loop_done(len(res.loops), res.loops[-1], res.final, log)
         res.state = state
         res.qc = self._qc
         if log is not None:

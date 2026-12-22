@@ -26,6 +26,7 @@ The configuration (relative paths are taken from the configuration's folder)::
       # kind: mpas static                   # MPAS-JEDI's MPASstatic (the FGAT ctests): B = identity, or
       # var scaling: {air_temperature: 0.25}  # each named variable times its magnitude
     # cost type: 3dfgat                       # opt-in: 3dvar (default), 3dfgat, 4dfgat (woof.hex.var.fgat) or 4denvar
+    #                                         # or 4dvar (woof.hex.var.var4d; window model: {dt: 600}; CUDA)
     # tstep: 2700                             # FGAT slot spacing in seconds (or an ISO duration, PT45M)
     # slot backgrounds: [bg.t0.nc, ...]       # FGAT: one file per slot, window start to end, begin and end
     #                                         # included; background defaults to the anchor slot (3dfgat: the
@@ -126,6 +127,27 @@ def _seconds(begin: str, end: str) -> float:
         return t
 
     return (parse(end) - parse(begin)).total_seconds()
+
+
+def _starts_at(path: Path, begin: str) -> None:
+    """Refuse a 4D-Var background that says it is not valid at the window's start (its forecast would be mistimed)."""
+
+    from datetime import timezone
+
+    from netCDF4 import Dataset
+
+    from ..analysis_bundle import _xtime
+
+    def utc(text: str) -> datetime:
+        t = datetime.fromisoformat(text.replace("_", "T").replace("Z", "+00:00"))
+        return t.replace(tzinfo=timezone.utc) if t.tzinfo is None else t.astimezone(timezone.utc)
+
+    with Dataset(path) as ds:
+        got = _xtime(ds)[:19].strip() if "xtime" in ds.variables else None
+    if not got:
+        print(f"woof hex var: cost type 4dvar: {path} has no xtime; taken as valid at the window's start, {begin}", flush=True)
+    elif utc(got) != utc(begin):
+        raise VarConfigRefusal(f"cost type 4dvar: the background is valid at {got}, the window starts at {begin}")
 
 
 def _duration(value: Any, key: str) -> int:
@@ -454,8 +476,10 @@ def run_config(config: str | Path, out: str | Path, *, mode: str | None = None, 
         raise VarConfigRefusal("window: end must come after begin")
     geom = HexVarGeometry.from_mpas_file(_path(base, cfg.get("geometry"), "geometry"))
     cost = cfg.get("cost type", "3dvar")
-    if cost not in ("3dvar", "3dfgat", "4dfgat", "4denvar"):
-        raise VarConfigRefusal(f"cost type: {cost!r} (3dvar, 3dfgat, 4dfgat or 4denvar)")
+    if cost not in ("3dvar", "3dfgat", "4dfgat", "4denvar", "4dvar"):
+        raise VarConfigRefusal(f"cost type: {cost!r} (3dvar, 3dfgat, 4dfgat, 4denvar or 4dvar)")
+    if "window model" in cfg and cost != "4dvar":
+        raise VarConfigRefusal("window model belongs to cost type 4dvar")
     names = [n for n in BACKGROUND_FIELDS if n != "pressure_base" or "pressure base" not in cfg]
 
     roughness = None
@@ -489,7 +513,32 @@ def run_config(config: str | Path, out: str | Path, *, mode: str | None = None, 
         return fields
 
     slots = trajectory = None
-    if cost == "3dvar":
+    if cost == "4dvar":
+        from .fgat import FgatRefusal, Slots
+
+        if mode == "exact":
+            raise VarConfigRefusal("cost type 4dvar: MPAS-JEDI has no tangent-linear MPAS, so there is no mode exact")
+        stray = [k for k in ("slot backgrounds", "subwindow") if k in cfg]
+        if stray:
+            raise VarConfigRefusal(f"cost type 4dvar: {stray} belong to the other cost types (its model makes the slots)")
+        wm = cfg.get("window model")
+        if not isinstance(wm, Mapping) or "dt" not in wm:
+            raise VarConfigRefusal("cost type 4dvar: give window model: {dt: seconds}")
+        if set(wm) - {"dt", "config"} or not isinstance(wm.get("config", {}), Mapping):
+            raise VarConfigRefusal(f"window model takes dt and config (a mapping), got {sorted(wm)}")
+        if isinstance(wm["dt"], bool) or not isinstance(wm["dt"], (int, float)):
+            raise VarConfigRefusal(f"window model: dt is a number of seconds, got {wm['dt']!r}")
+        if "tstep" not in cfg:
+            raise VarConfigRefusal("cost type 4dvar: give tstep, the slot spacing")
+        try:
+            slots = Slots.make(begin, end, _duration(cfg["tstep"], "tstep"))
+        except FgatRefusal as error:
+            raise VarConfigRefusal(f"cost type 4dvar: {error}") from error
+        names.append("w")
+        background = _path(base, cfg.get("background"), "background")
+        _starts_at(background, begin)
+        bg = read_background(background)
+    elif cost == "3dvar":
         stray = [k for k in ("tstep", "slot backgrounds") if k in cfg]
         if stray:
             raise VarConfigRefusal(f"{stray} belong to cost type 3dfgat or 4dfgat")
@@ -529,7 +578,7 @@ def run_config(config: str | Path, out: str | Path, *, mode: str | None = None, 
     variables = tuple(cfg.get("analysis variables", vc.ANALYSIS_VARIABLES))
     cov = cfg.get("covariance") or {}
     ckind = cov.get("kind") if isinstance(cov, Mapping) else None
-    if cost in ("3dfgat", "4dfgat") and ckind in ENSEMBLE_KINDS:
+    if cost in ("3dfgat", "4dfgat", "4dvar") and ckind in ENSEMBLE_KINDS:
         raise VarConfigRefusal(f"cost type {cost}: an ensemble covariance is 3DEnVar (cost type 3dvar) or "
                                f"4DEnVar (cost type 4denvar)")
     if cost == "4denvar" and ckind not in ENSEMBLE_KINDS:
@@ -577,6 +626,19 @@ def run_config(config: str | Path, out: str | Path, *, mode: str | None = None, 
 
     if cost == "3dvar":
         var = HexThreeDVar(geom, bg, B, spaces, mode=mode, variables=variables, linearisation=linearisation)
+    elif cost == "4dvar":
+        from ..errors import MpasPortError
+        from .fgat import FgatRefusal
+        from .var4d import HexVar4D
+        from .window import HexWindowModel
+
+        try:
+            model = HexWindowModel(geom, _path(base, cfg.get("geometry"), "geometry"), background, slots,
+                                   dt=float(wm["dt"]), config=wm.get("config"))
+            var = HexVar4D(geom, bg, B, spaces, model=model, mode=mode, variables=variables,
+                           linearisation=linearisation)
+        except (FgatRefusal, MpasPortError) as error:
+            raise VarConfigRefusal(f"cost type {cost}: {error}") from error
     elif cost == "4denvar":
         from .envar import HexEnVar4D
         from .fgat import FgatRefusal
@@ -594,13 +656,21 @@ def run_config(config: str | Path, out: str | Path, *, mode: str | None = None, 
                           mode=mode, variables=variables, linearisation=linearisation)
         except FgatRefusal as error:
             raise VarConfigRefusal(f"cost type {cost}: {error}") from error
-    result = var.run(ninner, tolerance=tolerance, log=log)
+    if cost == "4dvar":
+        try:
+            result = var.run(ninner, tolerance=tolerance, log=log)
+        except (FgatRefusal, MpasPortError) as error:   # an outer loop's forecast may fail
+            raise VarConfigRefusal(f"cost type {cost}: {error}") from error
+    else:
+        result = var.run(ninner, tolerance=tolerance, log=log)
 
     out.mkdir(parents=True, exist_ok=True)
     receipt: dict[str, Any] = {"config": str(config.resolve()), "config_sha256": cfg_sha, "mode": mode,
                                "window": [begin, end], "background": str(background),
                                **({"cost_type": cost, "tstep_s": slots.tstep} if slots else {}),
                                **({"linearisation": linearisation} if linearisation != "ufo" else {}),
+                               **({"window_model": {"dt_s": model.dt, "settings": model.settings}}
+                                  if cost == "4dvar" else {}),
                                **({"neutral_10m_winds": {"roughness": roughness, "files": sorted(set(made))}} if made else {}),
                                **({"covariance": {"kind": ckind, **({"n_slots": slots.n} if cost == "4denvar" else {})}}
                                   if ckind in ENSEMBLE_KINDS else {}),
@@ -619,6 +689,12 @@ def run_config(config: str | Path, out: str | Path, *, mode: str | None = None, 
                                  "iterations": int(lp.solve.iterations),
                                  "norm_reduction": [float(x) for x in lp.solve.norm_reduction],
                                  "increment": [f.name for f in inc] if cost == "4denvar" else inc.name})
+    if cost == "4dvar":
+        from .var4d import outer_change
+
+        after = [lp.evaluation for lp in result.loops[1:]] + [result.final]
+        for entry, lp, ev in zip(receipt["loops"], result.loops, after):
+            entry["predicted_j_change"], entry["j_change"] = outer_change(lp, ev)
     f = result.final
     receipt["final"] = {"jo": f.jo, "nobs": f.nobs, "jb": f.jb, "j": f.j}
     from woof.hex.var.obs import space_keys

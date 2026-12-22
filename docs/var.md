@@ -2080,6 +2080,64 @@ There is no external oracle: MPAS-JEDI has no tangent-linear MPAS. The gates
 (`tests/test_hex_var_window.py`) are finite differences and dot products of every change of
 variables and of the window itself on x1.2562.
 
+### Hex 4D-Var (H9, opt-in, CUDA)
+
+`woof.hex.var.var4d.HexVar4D` is strong-constraint incremental 4D-Var: the control is the
+analysis increment at the window's start, and each observation is compared with the
+forecast at its own slot. `woof.hex.var.window.HexWindowModel` is the forecast: hex's
+v8.4.1 dynamical core and scalar transport in binary32, with the compiled binary64
+tangent linear and adjoint of `woof.hex.ad.compiled` about each outer loop's own run.
+
+```yaml
+cost type: 4dvar
+background: mpasout.window-start.nc     # with w
+tstep: 3600                             # slot spacing
+window model: {dt: 600}                 # seconds, dividing tstep; config: {...} overrides the core's settings
+linearisation: full                     # recommended: the inner loops then use the cost's own derivative
+```
+
+The analysis and increments are valid at the window's start. The receipt gains
+`window_model` (its `dt_s` and settings), and for each outer loop `j_change` beside
+`predicted_j_change`, the inner loop's own prediction; both are printed as the loop ends, and a
+loop that raises J gives the warning `OuterLoopRaisedJ`. The covariance is any 3D kind (static,
+NICAS, RDA).
+
+Limits: CUDA only; global meshes only; no physics in the window (its slots are not the
+full forecast's); no digital filter or model-error term; every step's start state stays in
+host memory. The core runs without horizontal mixing, which the forecast has on by default.
+Refused: a background whose `xtime` is not the window's start, operators that read 2 m, 10 m
+or skin fields (the core does not forecast them), `mode: exact`, ensemble covariances (use
+`4denvar`) and `slot backgrounds`.
+
+**J and the monotonic limiter.** The limiter (on by default, as in the forecast) does not answer to
+grid-scale humidity increments as its tangent linear does (above), so later outer loops can gain
+less than predicted, or raise J. An identical twin on x1.2562, two outer loops of 15 iterations,
+uncorrelated B, humidity observed unless said, change of J in loop 2 (J is about 2,200; g^T B g / 2 bounds how far J ends above
+its minimum):
+
+| Humidity background error | Limiter | Predicted | Actual | g^T B g |
+|---|---|---|---|---|
+| a tenth of the humidity | on | -2.50 | +3.41 | 308 |
+| a tenth of the humidity | off | -0.957 | -0.943 | 0.04 |
+| uniform 1e-3 | on | -22.95 | -10.88 | |
+| uniform 1e-3 | off | -4.93 | -4.06 | |
+| uniform 1e-3, not observed | on | -11.24 | +0.21 | 17 |
+| uniform 1e-3, not observed | off | -2.02 | -0.85 | 3.0 |
+| none | on | -0.580 | -0.572 | 0.02 |
+
+The uniform error is hundreds of times the humidity aloft, and there part of the gain is lost without
+the limiter too, probably to the increments `add_incr` clips at zero (some 900 cells). In the first
+two rows the analysis is closer to the truth than the background and than 4DFGAT's in temperature,
+wind and humidity. With a humidity error scaled to the humidity,
+`config: {config_monotonic: false}` lets the outer loops converge, at the price of a window
+forecast without the limiter.
+
+There is no external oracle. MPAS-JEDI has no tangent-linear MPAS, and WRFDA's 4D-Var is
+another model's. The gates (`tests/test_hex_var_window.py`, `tests/test_hex_var_4dvar.py`)
+are finite differences and dot products of every change of variables and of the window, the
+gradient of the driver's own cost, equality with 4DFGAT for a window that stands still, and
+an identical twin that must beat the background and 4DFGAT.
+
 Gates (x1.2562, MPAS-JEDI's `3dfgat` and `4dfgat` ctests with `MPASstatic` B,
 `tools/mpasjedi_oracle/dump_h6.sh`, `tests/test_hex_var_h6.py`;
 `WOOF_MPASJEDI_H6_DATA` enables the parity tests, no BUMP needed). The dump

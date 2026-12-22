@@ -4244,6 +4244,9 @@ linear operators. No MPAS-JEDI counterpart; finite differences and dot products 
 Hex 4D-Var's window model (`woof.hex.var.window`, opt-in, Python API, CUDA, global meshes): the dry dynamical core
 over the time slots with its compiled binary64 tangent linear and adjoint, for the observation term above. No physics
 or horizontal mixing in the window and no external oracle; dot products and finite differences are its gates.
+Hex 4D-Var (`woof.hex.var.window`, `woof.hex.var.var4d`, opt-in `cost type: 4dvar`, CUDA, global meshes):
+strong-constraint incremental 4D-Var through the dry dynamical core and its compiled binary64 adjoint. No physics
+or horizontal mixing in the window and no external oracle; dot products, gradient checks and an identical twin are its gates.
 
 Hex hybrid B (`woof.hex.var.hybrid`, opt-in, Python API) weights a static and
 an ensemble B (OOPS `HybridCovariance`; static duplicated in time for
