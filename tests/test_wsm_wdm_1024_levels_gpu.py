@@ -227,3 +227,49 @@ def test_the_priced_frames_are_what_the_driver_reports():
             if n > cw.WORKSPACE_FRAME_BYTES[u]}
     print(seen)
     assert not over
+
+
+# --- 3. the same column gives the same words wherever it runs -------------
+
+#: On Metal, WDM7 through the workspace at 250 levels gave 12 of 10,240 copies
+#: other words, all in 2 of 20 launches.  50 launches of 512 copies see a fault
+#: that rare with better than 99% chance (1 - 0.9**50); one launch would not.
+COPIES, LAUNCHES = 512, 50
+
+
+def _workspace_on_metal(scheme, nz):
+    from woof.backend import active
+
+    return active() == "mlx" and cw.uses_workspace(nz)
+
+
+@pytest.mark.parametrize("nz", [60, 120, 250, 300, 1000])
+@pytest.mark.parametrize("scheme", ALL)
+def test_copies_of_the_same_columns_agree(scheme, nz, monkeypatch):
+    """Many threadgroups run the same 32 columns; every copy gives the same words.
+
+    On Metal, WSM7 and WDM7 through the workspace gave whole threadgroups
+    other words, while two runs of one column usually agreed.
+    """
+    group = 32
+    launches = LAUNCHES if _workspace_on_metal(scheme, nz) else 5
+    source = base._fields
+
+    def tiled(nz, ncol=None, *, seed=3):
+        return {k: np.concatenate([np.asarray(v)] * COPIES, axis=-1) if np.ndim(v) else v
+                for k, v in source(nz, group, seed=seed).items()}
+
+    monkeypatch.setattr(base, "NCOL", group * COPIES)
+    monkeypatch.setattr(base, "_fields", tiled)
+    first = None
+    for launch in range(launches):
+        state = base._run(scheme, nz, steps=1)[0]
+        cut = {}
+        for name, value in state.items():
+            words = np.ascontiguousarray(value)
+            cut[name] = words.view(f"u{words.itemsize}").reshape(-1, COPIES, group)
+        if first is None:
+            first = {name: words[:, :1].copy() for name, words in cut.items()}
+        for name, words in cut.items():
+            moved = np.flatnonzero((words != first[name]).any(axis=(0, 2)))
+            assert moved.size == 0, f"launch {launch}: {name} differs in copies {moved[:20].tolist()}"
