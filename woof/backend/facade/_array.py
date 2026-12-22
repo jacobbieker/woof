@@ -522,6 +522,40 @@ def _normalize_shape(shape):
     return tuple(int(n) for n in shape)
 
 
+class _Flat:
+    """``a.flat``: the elements in C order, read and written by one integer or a slice."""
+
+    def __init__(self, base):
+        self.base = base
+
+    def __len__(self):
+        return self.base.size
+
+    def __iter__(self):
+        return iter(self.base.ravel())
+
+    def _view(self, key):
+        """(array, key) that name the elements in the base's own memory."""
+        import operator
+        if isinstance(key, slice):
+            if not self.base.is_c_contiguous():
+                raise NotImplementedError("a slice of .flat needs a C-contiguous array")
+            return self.base.reshape(-1), key
+        n = operator.index(key)
+        if not -self.base.size <= n < self.base.size:
+            raise IndexError(f"index {n} is out of bounds for size {self.base.size}")
+        return self.base, tuple(int(i) for i in np.unravel_index(n % self.base.size, self.base.shape))
+
+    def __getitem__(self, key):
+        array, key = self._view(key)
+        out = array[key]
+        return out.copy() if isinstance(key, slice) else out
+
+    def __setitem__(self, key, value):
+        array, key = self._view(key)
+        array[key] = value
+
+
 class ndarray:
     """CuPy-compatible array; see the module docstring for the model."""
 
@@ -654,6 +688,14 @@ class ndarray:
 
     def __repr__(self):
         return f"facade.ndarray({self.get()!r})"
+
+    @property
+    def flat(self):
+        return _Flat(self)
+
+    @flat.setter
+    def flat(self, value):
+        _Flat(self)[:] = value
 
     # ---------------------------------------------------------- layout
     def is_c_contiguous(self) -> bool:
