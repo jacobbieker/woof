@@ -4168,6 +4168,10 @@ increment from the analysis it writes; woof adds it by default, and
 `--var4d-hybrid-increment wrfda` (`Var4D(hybrid_increment="wrfda")`)
 writes WRFDA's static-only analysis (with `write_increments` in the
 namelist, also WRFDA's mixed boundary tables for the next loop).
+`--cloud-cv-options 3` (opt-in) adds WRFDA's hydrometeor control variables
+(cloud water, rain, ice, snow, graupel) to 3D-Var, FGAT and the hybrid 3DEnVar;
+its pseudo-observation tests match WRFDA 4.8.1's cost and gradient to 1e-12.
+No real observation type sees them yet.
 Multi-incremental 4D-Var (`--multi-inc 1|2`) runs the innovations at
 full resolution and the minimisation on a thinned grid (docs/var.md),
 with `--var4d-lbc`, the hybrid and lightning too.
