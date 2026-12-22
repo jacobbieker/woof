@@ -65,6 +65,7 @@ specifics here.
   - [Irradiance verification against NREL NSRDB](#irradiance-verification-against-nrel-nsrdb)
   - [Satellite precipitation verification: CMORPH CDR](#satellite-precipitation-verification-cmorph-cdr)
   - [Snow and ice verification harness](#snow-and-ice-verification-harness)
+  - [Convective cell growth: width, depth and environment (opt-in)](#convective-cell-growth-width-depth-and-environment-opt-in)
 - [Ensembles and machine learning](#ensembles-and-machine-learning)
   - [Adaptive ensemble member count (opt-in)](#adaptive-ensemble-member-count-opt-in)
   - [Branched surface-state ensembles (opt-in)](#branched-surface-state-ensembles-opt-in)
@@ -2054,6 +2055,33 @@ tendency, perturbed by the same kernels as the full-physics x4 driver, then
 added back). Off by default: no `dycore.stochastic`, the step is unchanged.
 Forward only; the reverse refuses.
 
+### Hex MPAS CAM radiation tables (rw-mpas decoder) and gfortran capture
+
+`tools/cam_tables` (the bundled `rw_cam_tables` library) now also exports
+the `rw_mpas_cam_tables_*` C ABI (version 1) that `cam_rad_v842.RustTables`
+reads. It returns the raw words MPAS-A v8.4.2 `mpas_atmphys_camrad_init.F`
+reads from `CAM_ABS_DATA.DBL`, `CAM_AEROPT_DATA.DBL` and `OZONE_*.TBL`
+(35 arrays, 2,620,166 words, MPAS bounds and kinds; `pin` stays in hPa).
+The tables are checked against their SHA-256 pins and may carry their MPAS
+or WRF `run/` names (the bytes are the same). `woof.hex.mpasphys.cam_tables_v842`
+finds the library (`WOOF_CAM_TABLES_LIB`, else the build or the bundle),
+fetches the tables, and `open_tables()` returns the owner whose
+`.upload(device)` feeds `cam_rad_v842.initialize()`.
+`components/hex/tests/cam_rad_oracle/capture.py` builds the gfortran
+MPAS v8.4.2 CAM witness capture (`run_columns.F90` plus the `witness.py`
+adapter, MPAS sources unmodified and SHA-pinned). It writes
+`cam-state.bin`, `cam-before.bin`/`cam-after.bin`, `raw-tables.bin` and
+`init-constants.bin`. Against it, the decoded words differ in 0 of
+2,620,166 words, and the 19 module arrays differ in 0 of 2,572,899 words
+(`tests/test_cam_rad_v842_tables.py`, which also gates `initialize()` on
+CUDA against the native module state). CAM radiation is still opt-in and
+refused by the resident gate: its initialization is not on the ported
+framework, and no whole forecast has run on it. No default changed.
+Licence: the CAM sources and tables are under the WRF public-domain
+notice (MPAS `physics_wrf/LICENSE`, `woof/data/cam3/README.md`). They are
+fetched, never redistributed. The decoder is Apache-2.0 with no new
+dependencies.
+
 ### Hex warm-pool cumulus bias and the New Tiedtke opt-in
 
 The default hex `convection_permitting` suite's Grell-Freitas cumulus is a known regional bias over warm-pool
@@ -3978,6 +4006,18 @@ matches MPAS-JEDI's `4denvar_bumploc` ctest's J to 2e-15 and its increments to
 (opt-in: `covariance: {kind: ensemble|rda ensemble|hybrid|rda hybrid}`, and
 `cost type: 4denvar` with `subwindow`); on the four H7 lanes the CLI equals the
 Python API word for word. Without those keys nothing changes.
+Hex 4D-Var's observation term (`woof.hex.var.fourd`, opt-in, Python API) takes H'
+at every time slot through a pluggable tangent-linear model. With the identity model
+it is the 4DFGAT term above; MPAS-JEDI has no tangent-linear MPAS, so any other model
+is gated by dot products only.
+Hex var's exact mode runs UFO's linear `VertInterp` with a GeoVaL scaling field (scaled 10 m winds), its early
+read of the factor included, to MPAS-JEDI's costs; `10 m winds: {roughness: ...}` (opt-in) gives a background
+without `u10`/`v10` neutral ones.
+
+Hex var's full linear form (`woof.hex.var.fulltl`, opt-in `linearisation: full`): the minimisation uses
+the derivative of the nonlinear H(add_incr(x, dx)) about each observation's own slot, not UFO's held
+linear operators. No MPAS-JEDI counterpart; finite differences and dot products are its gates.
+
 Hex hybrid B (`woof.hex.var.hybrid`, opt-in, Python API) weights a static and
 an ensemble B (OOPS `HybridCovariance`; static duplicated in time for
 4DEnVar), matching MPAS-JEDI's `3dhybrid` and `4dhybrid` ctests' J to 2e-15
@@ -4172,6 +4212,14 @@ Sources and licences. Nothing is uploaded or mirrored; sources outside `bkr/obs`
 | SNOTEL SWE and depth | NRCS AWDB REST service | USDA/NRCS, US government work (public domain); credit NRCS. |
 | SNODAS | NSIDC G02158 (`noaadata.apps.nsidc.org`) | NOAA NOHRSC, US government work (public domain); NSIDC asks for the citation doi:10.7265/N5TB14TC. SNODAS assimilates SNOTEL, so a SNODAS-against-SNOTEL score is a decode and grid check, not independent skill. |
 | OSI SAF sea-ice concentration OSI-401 | `thredds.met.no` (MET Norway/EUMETSAT) | File metadata says "Free", "Copyright 2026 EUMETSAT". The OSI SAF policy allows free use with attribution (acknowledge "EUMETSAT OSI SAF"); a formal redistribution grant is not stated in the file, so this harness does not redistribute it. |
+
+### Convective cell growth: width, depth and environment (opt-in)
+
+`woof cell-growth {model,score}` (`woof/verify/cell_growth.py`, readers in `cell_growth_io.py`) tracks convective cells in WRF history files and in a radar composite, and regresses each complete track's lifetime-maximum depth on its width plus the near-cloud environment at initiation, after Feng et al. (2026, JGR-A, doi:10.1029/2026JD046369) and Varble et al. (2024, doi:10.1029/2024JD041769). `score` fits the same regression to radar cells on the model grid and reports, model against radar, the width-depth slope (all cells) and the mid-level RH slope of narrow cells, with difference, ratio and z. It reads and scores only; nothing in a forecast changes.
+
+- Cells: 4-connected composite reflectivity >= 30 dBZ, >= 2 pixels. Width: area-equivalent diameter of the cell, or (model) of the w >= 1 m/s points at the most-unstable parcel's LCL height inside the cell. Depth: 10 dBZ echo-top height (or, model, cloud top minus LCL). Environment: the mean profile over clear points 5-20 km beyond the cell's equivalent radius from its centroid; MUCAPE (as sqrt(2 CAPE)), RH at 5 km ASL, 0-6 km bulk wind difference. Narrow < 12 km, wide > 16 km. Tracks that split off, merge, touch the edge or run past either end of the series are excluded. Every threshold is a field of `CellGrowthConfig`.
+- Radar: `--radar {mrms,opera,norway}` reads `bkr/mrms/mrms.icechunk` (rain rate, Z = 200 R^1.6), `bkr/precipradar/opera_dbz.icechunk` or `norway_radar.icechunk` anonymously and averages in linear Z onto the model grid; `--radar-npz` takes a composite already on the grid. Radar environment comes from the run itself.
+- Limitation: the `bkr` stores hold 2-D composites only, with no volume or echo-top product, so radar depth needs `--radar-eth` (echo tops on the model grid); without it the scores refuse. The ESSOAr preprint and the paper's full text were not retrievable: the definitions follow the abstract and Varble et al. (2024). Both papers are CC BY-NC-ND; no text or code from them, or from PyFLEXTRKR, is used.
 
 ## Ensembles and machine learning
 
