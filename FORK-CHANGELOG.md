@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fix: `woof hex forecast` with a generic-seam microphysics whose coefficient tables are absent
+  (`mp_physics = 38` without `qr_acr_qg_mp38V1.dat`, ISHMAEL) ran into its first step and aborted
+  there. The door now stages the tables or refuses by name before the card is taken.
+- The KF-CuP capped-downdraft test covers the fast default arithmetic again; since 1.2.10 it ran
+  only the strict words, where WRF's bare rain flux is already 0.
 - Fix: a `partial_nest` tree on `woof go` stopped at its first history frame ("native history DNW has
   shape (40,), expected (28,)"): the band's vertical-coordinate words came from the root's levels.
   They are the band's own.
