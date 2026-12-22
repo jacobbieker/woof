@@ -27,12 +27,14 @@
 # WRFDAV4.8.1-4dvar-raddump): radiances with the FGAT hybrid or 4DEnVar
 # (4D.6.R-a), VarBC when the directory holds VARBC.in.
 # Needs 'run_fgat.sh fc FGAT' first (FGAT, default fgat: the first guesses).
+# MEMBERS=DIR takes DIR/slot1/wrfout.e001 .. DIR/slot7/ instead of the sample forecasts; MP, WRFVAR7,
+# WRFVAR15, WRFVAR16 and WRFVAR19 as namelist_extra.sh (alpha_hydrometeors: MP=6, a WSM6 FGAT run and members).
 # Layout under $W (default /d/scratch/wrfda) as run_tutorial.sh.
-# usage: [MODE=4denvar|fgat] [OUTER=0|1] [NE=10] [JE=2.0] [SCALE=200.0] [TREE=...] [FGAT=fgat] [SEVIRI=dir] run_4denvar.sh NAME
+# usage: [MEMBERS=DIR] [MP=6] [WRFVAR7=...] [MODE=4denvar|fgat] [OUTER=0|1] [NE=10] [JE=2.0] [SCALE=200.0] [TREE=...] [FGAT=fgat] [SEVIRI=dir] run_4denvar.sh NAME
 set -eux
 NAME=${1:?usage: run_4denvar.sh NAME}
 case "$NAME" in */*|.*) echo "NAME must be a plain directory name" >&2; exit 2;; esac
-HERE=$(cd "$(dirname "$0")" && pwd)   # before any cd: seviri_setup.sh sits beside this script
+HERE=$(cd "$(dirname "$0")" && pwd)   # before any cd: the helper scripts sit beside this script
 MODE=${MODE:-4denvar}; OUTER=${OUTER:-0}; NE=${NE:-10}; JE=${JE:-2.0}; SCALE=${SCALE:-200.0}; FGAT=${FGAT:-fgat}
 case "$MODE" in 4denvar) USE=.true.;; fgat) USE=.false.;; *) echo "MODE must be 4denvar or fgat" >&2; exit 2;; esac
 case "$OUTER" in 0) EXT=1;; 1) EXT=2;; *) echo "OUTER must be 0 or 1" >&2; exit 2;; esac
@@ -45,10 +47,13 @@ H="2008-02-05_"
 # a relative SEVIRI is the invoking directory's: resolve it before the cd
 if [ -n "${SEVIRI:-}" ]; then SEVIRI=$(cd "$SEVIRI" && pwd) || exit 2; export SEVIRI; fi
 rm -rf "$R"; mkdir -p "$R"; cd "$R"
-mapfile -t FCS < <(ls "$W"/genbe/gen_be_fc/*/wrfout_d01_* | sort)
+[ -n "${MEMBERS:-}" ] || mapfile -t FCS < <(ls "$W"/genbe/gen_be_fc/*/wrfout_d01_* | sort)
 ensemble() {  # ensemble FIRST DIR: members FIRST .. FIRST+NE-1 (1-based) -> DIR/ ep files
   local first=$1 dir=$2 n=0 k
   mkdir -p "members_$dir" "$dir"
+  if [ -n "${MEMBERS:-}" ]; then   # slot FIRST's own members
+    mapfile -t FCS < <(ls "$MEMBERS/slot$first"/wrfout.e* | sort); first=1
+  fi
   for k in $(seq "$first" $((first + NE - 1))); do
     [ "$k" -le "${#FCS[@]}" ] || { echo "only ${#FCS[@]} forecasts for slot ensemble $first..$((first + NE - 1))" >&2; exit 1; }
     n=$((n + 1)); ln -sf "${FCS[$((k - 1))]}" "members_$dir/wrfout.e$(printf %03d $n)"
@@ -89,6 +94,7 @@ sed "s/^ob_format=2,/ob_format=2,\nnum_fgat_time=7,/" "$NL" \
 for l in "^max_ext_its=${EXT}," "^num_fgat_time=7," "^use_theta_m=0," "^ensdim_alpha=${NE}," "^je_factor=${JE}," "^use_4denvar=${USE},"; do
   grep -q "$l" namelist.input || { echo "$l did not reach namelist.input" >&2; exit 2; }
 done
+bash "$HERE/namelist_extra.sh" namelist.input
 # SEVIRI=dir: also the synthetic SEVIRI radiances of the 4D.6.A2 gate (seviri_setup.sh)
 if [ -n "${SEVIRI:-}" ]; then bash "$HERE/seviri_setup.sh" "$S"; fi
 status=0

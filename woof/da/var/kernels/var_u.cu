@@ -661,19 +661,21 @@ extern "C" __global__ void var_flow_xa(const real* __restrict__ alpha, const rea
 }
 
 // da_calc_flow_dependence_xa_adj into a zeroed vp%alpha: at the lowest level
-// (0 + ep_ps * psfc) first, then (((0 + e4 q) + e3 t) + e2 v) + e1 u
+// (0 + ep_ps * psfc) first, then (((0 + e4 q) + e3 t) + e2 v) + e1 u.
+// start 1: onto var_flow_q_adj's alpha (alpha_hydrometeors) instead of zero
 extern "C" __global__ void var_flow_xa_adj(real* __restrict__ alpha, const real* __restrict__ e1,
                                            const real* __restrict__ e2, const real* __restrict__ e3,
                                            const real* __restrict__ e4, const real* __restrict__ e5,
                                            const real* __restrict__ u, const real* __restrict__ v,
                                            const real* __restrict__ tt, const real* __restrict__ q,
                                            const real* __restrict__ psfc,
-                                           const int nx, const int ny, const int nz, const int ne) {
+                                           const int nx, const int ny, const int nz, const int ne,
+                                           const int start) {
     const long long total = (long long)nx * ny * nz * ne;
     GRID_LOOP(t, total) {
         const int n = (int)(t % ne);
         const long long p = t / ne;
-        real out = R_ZERO;
+        real out = start ? alpha[t] : R_ZERO;
         if (p % nz == 0) {
             const long long ij = p / nz;
             out = R_ADD(out, R_MUL(e5[ij * ne + n], psfc[ij]));
@@ -684,6 +686,36 @@ extern "C" __global__ void var_flow_xa_adj(real* __restrict__ alpha, const real*
         a = R_ADD(a, R_MUL(e2[t], v[p]));
         a = R_ADD(a, R_MUL(e1[t], u[p]));
         alpha[t] = R_ADD(out, a);
+    }
+}
+
+// alpha_hydrometeors: one hydrometeor's xa += sum_n alpha_n ep_n, n ascending
+extern "C" __global__ void var_flow_q(const real* __restrict__ alpha, const real* __restrict__ e,
+                                      real* __restrict__ q, const int ne, const long long total) {
+    GRID_LOOP(t, total) {
+        const long long o = t * ne;
+        real s = R_ZERO;
+        for (int n = 0; n < ne; ++n) s = R_ADD(s, R_MUL(alpha[o + n], e[o + n]));
+        q[t] = R_ADD(q[t], s);
+    }
+}
+
+// its adjoint into a zeroed vp%alpha, before var_flow_xa_adj: ((((0 + gr) + sn) + ci) + rn) + cw
+extern "C" __global__ void var_flow_q_adj(real* __restrict__ alpha, const real* __restrict__ ecw,
+                                          const real* __restrict__ ern, const real* __restrict__ eci,
+                                          const real* __restrict__ esn, const real* __restrict__ egr,
+                                          const real* __restrict__ cw, const real* __restrict__ rn,
+                                          const real* __restrict__ ci, const real* __restrict__ sn,
+                                          const real* __restrict__ gr, const int ne, const long long total) {
+    GRID_LOOP(t, total) {
+        const long long p = t / ne;
+        real a = R_ZERO;
+        a = R_ADD(a, R_MUL(egr[t], gr[p]));
+        a = R_ADD(a, R_MUL(esn[t], sn[p]));
+        a = R_ADD(a, R_MUL(eci[t], ci[p]));
+        a = R_ADD(a, R_MUL(ern[t], rn[p]));
+        a = R_ADD(a, R_MUL(ecw[t], cw[p]));
+        alpha[t] = R_ADD(R_ZERO, a);
     }
 }
 
