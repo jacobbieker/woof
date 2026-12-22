@@ -1586,8 +1586,22 @@ def plan(args: argparse.Namespace, table: Mapping[str, Any] | None = None) -> di
         ensemble_source = bool(resolve_source(load_sources(None), source).get("members"))
         if ensemble_source and not args.members:
             raise GlobalDoorError("an ensemble source needs --members with --lagged")
-        result["members"] = member_plan(result, parse_members(args.members or "0"),
-                                         parse_lags(args.lagged) if args.lagged is not None else None)
+        from . import branch_ensemble
+        if branch_ensemble.requested(args):
+            # One shared start: the members are N identities of the one state, branched off member 0 at h.
+            try:
+                if args.lagged is not None or ensemble_source or args.member is not None:
+                    raise branch_ensemble.BranchRefusal(
+                        "--branch-at-hours branches members off one control's state; a source with members, "
+                        "--lagged and --member give each member its own start")
+                count = branch_ensemble.parse_count(args.members)
+                result["branch"] = branch_ensemble.validate(args, run_hours=hours, count=count)
+            except branch_ensemble.BranchRefusal as error:
+                raise GlobalDoorError(str(error)) from None
+            result["members"] = member_plan(result, list(range(count)), None)
+        else:
+            result["members"] = member_plan(result, parse_members(args.members or "0"),
+                                             parse_lags(args.lagged) if args.lagged is not None else None)
         from .stochastic import member_number, member_options
         from .stochastic import object_options
         try:
@@ -2355,6 +2369,9 @@ def _add_common(parser: argparse.ArgumentParser) -> None:
 
     add_cycle_arguments(parser)
     add_ensemble_arguments(parser)
+    from .branch_ensemble import add_branch_arguments
+
+    add_branch_arguments(parser)
 
 
 def add_global_parser(commands: Any) -> None:

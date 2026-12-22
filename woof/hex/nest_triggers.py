@@ -560,8 +560,10 @@ class DeviceEvaluator:
                 for k in range(3)]
         kept = xp.where(sizes >= minimum_km2, sizes, 0.0)
         slots = min(OBJECT_SLOTS, n)
-        order = xp.argsort(-kept)[:slots]
-        top = xp.stack([sums[0][order], sums[1][order], sums[2][order], kept[order]], axis=1)
+        # stable: of two objects of one size the one with the lower cell number comes first on every array library
+        order = xp.argsort(-kept, kind="stable")[:slots]
+        counts = kept[order] > 0.0           # an empty slot holds zeros, not the centroid of whatever sorted there
+        top = xp.stack([xp.where(counts, total[order], 0.0) for total in sums] + [kept[order]], axis=1)
         if slots < OBJECT_SLOTS:
             top = xp.concatenate([top, xp.zeros((OBJECT_SLOTS - slots, 4), dtype=top.dtype)])
         return labels, sizes, top

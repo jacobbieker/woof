@@ -38,6 +38,7 @@ from typing import Any, Mapping
 
 from . import refine_prepare as rp
 from . import refine_schedule as rs
+from .fullstep_lts_admission import BOUNDARY_NOISE, interface_damping_mode
 from .refine_amr import AMR_REFUSE_CELLS, AMR_WARN_CELLS, AmrRefusal, check_epoch, run_refusal
 
 SCHEMA = "gpuwm-hex.amr-run/v1"
@@ -101,8 +102,10 @@ def _refuse_arguments(args, label: str) -> None:
     from .nest_triggers import names_nest_triggers
 
     args = [str(a) for a in args]
-    why = run_refusal(local_timestep=any(a.split("=", 1)[0] == "--local-timestep" for a in args),
-                      nests_armed=names_nest_triggers(args))
+    why = run_refusal(local_timestep=any(a.split("=", 1)[0] == "--local-timestep" for a in args))
+    if why is None and names_nest_triggers(args):
+        why = ("--nest-triggers arms the look of one forecast, which ends with its mesh: give the [hex_nests] table to the "
+               "run, woof hex amr run --nest-triggers FILE")
     if why is not None:
         raise AmrRefusal(f"{label}: {why}")
 
@@ -609,7 +612,7 @@ def _stop_on_sigterm() -> None:
 
 def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, history_minutes: float = 60.0,
         device: str | None = None, forecast_args=(), resident: bool = True, seal_hours: float = 0.0, resume: bool = False,
-        poll_seconds: float = 0.5, log=print) -> dict[str, Any]:
+        nest_triggers: Path | None = None, poll_seconds: float = 0.5, log=print) -> dict[str, Any]:
     """Integrate the prepared epochs one after another; returns the run record (``amr-run.json``).
 
     ``resident``: one forecast process runs every epoch it can.  It prepares the next epoch beside the running one
@@ -617,6 +620,8 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
     own process.
 
     ``seal_hours``: write the state to disk at this interval, so ``resume`` can continue the run after a crash.
+
+    ``nest_triggers``: a ``[hex_nests]`` table; its firings are written to ``out`` for ``woof hex add-nest --watch``.
     """
 
     import woof
@@ -656,9 +661,15 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
                          "a mesh does not hold the adaptive clock yet")
     seal_seconds = round(seal_seconds / frame) * frame   # the frame, not the sum of a rounded fraction of an hour
     schedule, listed_run, resumed = out / "amr-schedule.jsonl", out / "amr-run.json", None
+    nests = None
+    if nest_triggers is not None:
+        from .refine_nests import NestLook
+
+        nests = NestLook(nest_triggers, out, start=case["start_time"], hours=hours, frame=frame, device=device)
     same = dict(schema=SCHEMA, prepared=listed["prepared"], history_minutes=float(history_minutes),
-                forecast_args=list(forecast_args))
-    record: dict[str, Any] = dict(same, case=case["_path"], hours=float(hours), stops=stops, segments=[])
+                forecast_args=list(forecast_args), nest_triggers=None if nests is None else nests.table)
+    record: dict[str, Any] = dict(same, case=case["_path"], hours=float(hours), stops=stops,
+                                  dx_min_km=case["amr"]["dx_min_km"], segments=[])
     if resume and live:
         raise AmrRefusal("--resume continues a scripted run; one that decides its own adapts cannot be resumed yet")
     if resume:
@@ -676,6 +687,11 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
     elif schedule.exists() or (out / "segment-000").exists():
         raise AmrRefusal(f"{out} already holds a run; give each run its own --out, or continue it with --resume")
     out.mkdir(parents=True, exist_ok=True)
+    if nests is not None:
+        nests.arm(Path(epochs[0]["grid"]))
+    if not _adaptive(options) and interface_damping_mode() == "on":
+        log(f"amr: {BOUNDARY_NOISE}. --forecast-arg=--adaptive-timestep=on gives every cell one step, up to dx_max / dx_min "
+            "times the cell steps; it takes no --seal-every-hours or --resume yet")
     segments = _Segments(case, casedir, out, end=end, history_minutes=history_minutes, device=device,
                          forecast_args=forecast_args, resident=resident, seal_seconds=seal_seconds,
                          # a live run does not know its finest cell yet: the shortest a dx_min mesh is admitted with
@@ -718,6 +734,8 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
                     rs.append(schedule, dict(change, **hashes))
                     change = None
                 plan.poll(launch)
+                if nests is not None:
+                    nests.poll()
                 if seal_seconds:
                     _prune_seals(record)
 
@@ -758,6 +776,8 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
     if live:
         record["refused"] = plan.refused
     _write(listed_run, record)
+    if nests is not None:
+        nests.close()
     return record
 
 
@@ -782,7 +802,15 @@ def _prepare(a: argparse.Namespace) -> int:
 def _run(a: argparse.Namespace) -> int:
     _stop_on_sigterm()
     run(load_case(a.case), a.casedir, a.out, hours=a.hours, history_minutes=a.history_every_minutes, device=a.device,
-        forecast_args=a.forecast_arg, resident=a.resident, seal_hours=a.seal_every_hours, resume=a.resume)
+        forecast_args=a.forecast_arg, resident=a.resident, seal_hours=a.seal_every_hours, resume=a.resume,
+        nest_triggers=a.nest_triggers)
+    return 0
+
+
+def _frames(a: argparse.Namespace) -> int:
+    from .refine_frames import common_frames
+
+    common_frames(a.run, a.out, onto=a.onto)
     return 0
 
 
@@ -791,6 +819,12 @@ def add_amr_parser(commands) -> None:
         "amr", help="a scripted in-run refinement: patches added and dropped at named times (experimental)",
         description=__doc__.split("\n\n")[1])
     sub = parser.add_subparsers(dest="amr_command", required=True)
+    p = sub.add_parser("frames", help="a run's history frames on one mesh, to compare members that adapted on their own")
+    p.add_argument("run", type=Path, help="the --out of `woof hex amr run`")
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--onto", type=Path, default=None, metavar="FRAME",
+                   help="a history frame on the mesh to use (default: the run's first mesh)")
+    p.set_defaults(handler=_frames)
     for name, handler, text in (("stage", _stage, "the case's initial-condition source -> one WPS intermediate"),
                                 ("prepare", _prepare, "every epoch's grid, static, init and operator"),
                                 ("run", _run, "integrate the epochs in order, one forecast segment each")):
@@ -811,6 +845,8 @@ def add_amr_parser(commands) -> None:
             p.add_argument("--history-every-minutes", type=float, default=60.0)
             p.add_argument("--device", default=None)
             p.add_argument("--forecast-arg", action="append", default=[])
+            p.add_argument("--nest-triggers", type=Path, default=None, metavar="FILE",
+                           help="a [hex_nests] table: start nests on its conditions (woof hex add-nest OUT --watch runs them)")
             p.add_argument("--seal-every-hours", type=float, default=0.0,
                            help="write the state to disk this often, so --resume can continue after a crash (default: never)")
             p.add_argument("--resume", action="store_true",
