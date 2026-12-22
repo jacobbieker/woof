@@ -306,6 +306,13 @@ def apply(x, pert, fac, *, op, clamp=_CLAMP_NONE, lo=0.0, hi=0.0, tmp=None,
     if not x.flags.c_contiguous or not pert.flags.c_contiguous:
         raise ValueError("multi_perturb hooks need C-contiguous arrays")
     n = x.size - x_off if n is None else int(n)
+    if x_off < 0 or n > x.size - x_off:
+        raise ValueError(f"multi_perturb hook overruns its field: {n} elements at "
+                         f"offset {x_off} of {x.size}")
+    if n > 0 and (pert_off < 0 or pert_off + (plane if planar else n) > pert.size):
+        raise ValueError(f"multi_perturb hook overruns its pattern: "
+                         f"{plane if planar else n} elements at offset {pert_off} "
+                         f"of {pert.size}")
     if n <= 0:
         return cp.empty(0, cp.float32) if save else None
     saved = cp.empty(n, dtype=cp.float32) if save else None
@@ -442,6 +449,12 @@ def _deng_w(perts, f, w, mass_shape, *, op):
 
 # -- MYNN -----------------------------------------------------------------------
 
+def _tke_n(qv, qke):
+    """TKE elements the MYNN hooks touch: WRF's kme mass levels, capped at
+    qke's own (the MPAS tile carries kte = kme - 1 TKE levels)."""
+    return min(qv.shape[0], qke.shape[0]) * _plane_of(qke.shape)
+
+
 def mynn_add(perts, fac, *, th, qv, qc, qke):
     """Add_multi_perturb_pbl_perturbations (module_pbl_driver.F:2334-2384):
     qc, qv (floored at 0) and theta over every mass level, then the TKE
@@ -455,9 +468,8 @@ def mynn_add(perts, fac, *, th, qv, qc, qke):
     apply(qv, perts["QVAPOR"].values, f_qv, op=_OP_MUL, clamp=_KEEP_Y,
           lo=_PBL["QVAPOR_MIN"], **perts["QVAPOR"].level_args(qv.shape))
     apply(th, perts["TH"].values, f_t, op=_OP_MUL, **perts["TH"].level_args(th.shape))
-    nz = qv.shape[0]
     return apply(qke, perts["TKE"].values, f_qke, op=_OP_MUL, clamp=_KEEP_Y,
-                 lo=_PBL["QKE_MIN"], save=True, n=nz * _plane_of(qv.shape),
+                 lo=_PBL["QKE_MIN"], save=True, n=_tke_n(qv, qke),
                  **perts["TKE"].level_args(qv.shape))
 
 
@@ -472,9 +484,8 @@ def mynn_remove(perts, fac, qke_tmp, *, th, qv, qc, qke):
     apply(qv, perts["QVAPOR"].values, f_qv, op=_OP_DIV, clamp=_KEEP_LO,
           lo=_PBL["QVAPOR_MIN"], **perts["QVAPOR"].level_args(qv.shape))
     apply(th, perts["TH"].values, f_t, op=_OP_DIV, **perts["TH"].level_args(th.shape))
-    nz = qv.shape[0]
     apply(qke, perts["TKE"].values, f_qke, op=_OP_SUB, clamp=_KEEP_LO,
-          lo=_PBL["QKE_MIN"], tmp=qke_tmp, n=nz * _plane_of(qv.shape),
+          lo=_PBL["QKE_MIN"], tmp=qke_tmp, n=_tke_n(qv, qke),
           **perts["TKE"].level_args(qv.shape))
 
 
