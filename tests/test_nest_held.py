@@ -80,13 +80,13 @@ def test_a_checkpoint_classifies_what_the_hold_adds():
 
 
 # ------------------------------------------------------------------ on a card
-def _tree(monkeypatch, *, steps=4, feedback=1, start=17, restart_s=0.0, **over):
+def _tree(monkeypatch, *, steps=4, feedback=1, start=17, restart_s=0.0, n=48, **over):
     from tilestream import test_moving_nest as moving
     from tilestream import test_nest_executor as executor
     monkeypatch.setattr(executor, "I_PARENT_START", start)
     monkeypatch.setattr(executor, "J_PARENT_START", start)
     monkeypatch.setattr(executor, "PARENT_DT", 6.)
-    pcfg = moving.parent_cfg(nx=48, ny=48, dt=6., run_seconds=6. * steps, mp_physics=8, **over)
+    pcfg = moving.parent_cfg(nx=n, ny=n, dt=6., run_seconds=6. * steps, mp_physics=8, **over)
     ccfg = replace(moving.child_cfg(pcfg, nx=24, ny=24), mp_physics=1, nest_keeps_parent_ice=True)
     bnd = moving.domain_boundaries(pcfg, seconds=21600.)
     state, geo = moving.build_parent(pcfg, boundaries=bnd)
@@ -188,14 +188,14 @@ def test_the_parents_rain_under_the_nest_is_the_nests(monkeypatch):
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("start", (17, 6))     # inside every tile's halo; cut by the tiles
+@pytest.mark.parametrize("start", (40, 9))     # whole in every tile; cut by the second
 def test_a_streamed_parent_is_bit_identical(monkeypatch, start):
     from tilestream.test_moving_nest import carrier_digest, stream_parent
     from woof.core.model import execute_experiment
     seen = []
     for streamed in (False, True):
-        case = _tree(monkeypatch, start=start)
-        steppers = (stream_parent(case.model, case.geo, case.bnd, store="host", tile=24)
+        case = _tree(monkeypatch, start=start, n=96)
+        steppers = (stream_parent(case.model, case.geo, case.bnd, store="host", tile=48)
                     if streamed else {})
         execute_experiment(case.model, steppers=steppers, validate_state=True,
                            pool_trim_per_period=False)
