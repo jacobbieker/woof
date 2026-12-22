@@ -30,7 +30,7 @@ import numpy as np
 
 from .errors import MpasPortError
 
-CONTRACT = "gpuwm-hex.branch-ensemble/v1"
+CONTRACT = "gpuwm-hex.branch-ensemble/v2"
 KINDS = ("reseed", "random-field")
 VARIABLES = ("theta", "qv")
 ENV = "WOOF_HEX_BRANCH_CHILD"
