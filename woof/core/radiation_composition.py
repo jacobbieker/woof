@@ -30,6 +30,17 @@ def transported_smoke_attr(cfg):
     return rows[0].state_attr
 
 
+def dims_eclipse_natively(adapter):
+    """True when ``adapter`` dims the sun in its kernel, or wraps a Dudhia shortwave leaf that does.
+
+    Only Dudhia is looked through: other wrappers keep their post-hoc handling.
+    """
+    from woof.core.dudhia import DudhiaShortwaveRadiation
+    if getattr(adapter, "native_eclipse", False):
+        return True
+    return isinstance(getattr(adapter, "shortwave_adapter", None), DudhiaShortwaveRadiation)
+
+
 def radiation_adapters(adapter):
     """Yield distinct leaf adapters in execution order."""
     seen = set()
@@ -79,11 +90,6 @@ def retained_ozone_adapter(adapter):
 
 class ComposedRadiation:
     """Keep each spectrum's own heating, flux and restart authority."""
-    @property
-    def native_eclipse(self):
-        """The shortwave leaf dims inside its own kernel, so no post-hoc scaling."""
-        return bool(getattr(self.shortwave_adapter, "native_eclipse", False))
-
     @property
     def spectrum_adapters(self):
         return (self.longwave_adapter, self.shortwave_adapter)
@@ -476,14 +482,11 @@ def make_radiation(cfg, start_time, latitude_deg, longitude_deg, *,
             flg_longwave=lw == 7)
     if (lw, sw) == (1, 1):
         from woof.core.rrtm_lw import RRTMDudhiaRadiation
-        adapter = RRTMDudhiaRadiation(*args, p_top=p_top,
+        return RRTMDudhiaRadiation(*args, p_top=p_top,
                                    icloud=cfg.icloud, swrad_scat=cfg.swrad_scat,
                                    column_chunk=column_chunk,
                                    ghg_input=int(getattr(cfg, "ghg_input", 0)),
                                    trace_gas_overrides=trace_gas_overrides)
-        # Its Dudhia leaf dims SOLTOP in the kernel: no post-hoc scaling.
-        adapter.native_eclipse = True
-        return adapter
     if lw == sw:
         return engine(lw, True, True)
     if (lw, sw) == (0, 1):

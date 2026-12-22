@@ -182,4 +182,20 @@ def test_made_radiation_with_dudhia_shortwave_is_native_eclipse(lw, sw_native):
                           ghg_input=0, radt=12.0, dt=18.0)
     lat = np.full((2, 2), 39.0, dtype=np.float32)
     adapter = make_radiation(cfg, datetime(2024, 5, 21, 18), lat, lat - 137.0, p_top=5000.0)
-    assert adapter.native_eclipse is sw_native
+    from woof.core.radiation_composition import dims_eclipse_natively
+    assert dims_eclipse_natively(adapter) is sw_native
+
+
+def test_dudhia_wrappers_are_seen_as_native_eclipse():
+    """A wrapper that hid the Dudhia leaf would dim its output a second time."""
+    from woof.core.dudhia import DudhiaShortwaveRadiation
+    from woof.core.radiation_composition import ComposedRadiation, dims_eclipse_natively
+
+    dudhia = DudhiaShortwaveRadiation.__new__(DudhiaShortwaveRadiation)
+    assert dims_eclipse_natively(dudhia)
+    composed = ComposedRadiation.__new__(ComposedRadiation)
+    composed.shortwave_adapter = dudhia
+    assert dims_eclipse_natively(composed)
+    composed.shortwave_adapter = object()
+    assert not dims_eclipse_natively(composed)
+    assert not dims_eclipse_natively(None)

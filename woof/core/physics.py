@@ -3762,7 +3762,8 @@ class PhysicsDriver:
             self.topo_shortwave.after_radiation(result, state, cfg)
 
         eclipse = getattr(self, "eclipse", None)
-        if eclipse is not None and not getattr(self.radiation_callable,"native_eclipse",False):
+        from woof.core.radiation_composition import dims_eclipse_natively
+        if eclipse is not None and not dims_eclipse_natively(self.radiation_callable):
             eclipse.capture(self)
             eclipse.apply(self, state, cfg)
 
