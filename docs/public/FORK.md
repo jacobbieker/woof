@@ -2210,6 +2210,13 @@ frames come from every segment, each read with its own grid, on one lat-lon grid
 table can test reflectivity only (`refl`, `storm_object`), its `cadence_s` is a whole number of history frames, and
 the table cannot ride in `--forecast-arg` or the case's `physics_args` (refused by name).
 
+`woof hex amr frames RUN --out DIR` writes a run's history frames on one mesh (its first, or that of `--onto FRAME`), so
+ensemble members that refined in different places can be averaged or compared cell by cell. Shared cells keep their words;
+elsewhere the atmosphere takes the area mean, winds are mapped as vectors, and soil, snow and categories come from the cell covered
+most. Vorticity is left out on another mesh, and runs with rain buckets are refused. The frames are for comparison, not for
+restarting a forecast.
+
+
 ### SPPT/SKEB on the simplified (T1) physics step (opt-in)
 
 `SimplifiedPhysicsRegionalModel(..., stochastic=<StochasticConfig json>)`
