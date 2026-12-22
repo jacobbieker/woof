@@ -46,6 +46,12 @@ Two methods, both chosen to make a small ensemble's products usable:
   ensemble's probability is drawn from by the points in the disc.
 
 A point where the raw product is missing (any member non-finite) stays NaN.
+``maps = true`` (off by default) also draws each calibrated frame with the
+ensemble product renderer, under ``<domain>/ensemble/calibrated/maps``: mean,
+spread and probability maps of the Gaussian fields and neighbourhood
+probability maps, each with "calibrated" in its source line. Quantiles are not
+drawn. U10 and V10 are not calibrated: the raw products carry 10 m speed only.
+
 The method, the parameters actually applied to every field and frame, the
 radius in km and in grid lengths, the input and output SHA256 and the wall
 time are written to ``<domain>/ensemble/calibrated/calibration-manifest.json``
@@ -69,7 +75,7 @@ import numpy as np
 SCHEMA = "woof-ensemble-calibration.v1"
 PARAMETERS_SCHEMA = "woof-ensemble-calibration.parameters.v1"
 KEYS = ("fields", "inflation", "parameters", "parameters_file", "quantiles",
-        "neighbourhood_fields", "neighbourhood_km", "neighbourhood")
+        "neighbourhood_fields", "neighbourhood_km", "neighbourhood", "maps")
 PARAMETER_KEYS = ("a", "b", "c", "d")
 DEFAULT_GAUSSIAN_FIELDS = ("temperature2", "dewpoint2", "wind10")
 DEFAULT_NEIGHBOURHOOD_FIELDS = ("qpf_1h", "qpf_3h", "qpf_6h", "rain_total")
@@ -176,7 +182,10 @@ def validate(value, *, members=None):
         _refuse(f"neighbourhood must be one of {', '.join(NEIGHBOURHOOD_METHODS)}")
     if not fields and not neighbourhood_fields:
         _refuse("names no field to calibrate")
-    return {"fields": fields, "inflation": inflation, "parameters": parameters,
+    maps = value.get("maps", False)
+    if not isinstance(maps, bool):
+        _refuse("maps must be true or false")
+    return {**({"maps": True} if maps else {}), "fields": fields, "inflation": inflation, "parameters": parameters,
             **({"parameters_file": parameters_file} if parameters_file is not None else {}),
             "quantiles": quantiles, "neighbourhood_fields": neighbourhood_fields,
             "neighbourhood_km": radius, "neighbourhood": method}
@@ -551,6 +560,99 @@ def calibrate_frame(source, target, options, *, grid_spacing_m=None, file_parame
     return row
 
 
+def write_map_view(source, calibrated, path, *, method):
+    """The calibrated planes of one frame under the raw product names, for the product renderer.
+
+    ``method`` is ``"gaussian"``, ``"nmep"`` or ``"nep"``; returns the fields written (none: no file).
+    The view is a working file: the maps made from it say "calibrated" in their source line.
+    """
+    import netCDF4
+    from woof.ensemble.batch_products import PRODUCT_CONTRACT
+    from woof.io.classic_product import ClassicProduct
+    with netCDF4.Dataset(source) as raw, netCDF4.Dataset(calibrated) as cal:
+        raw.set_auto_mask(False)
+        cal.set_auto_mask(False)
+        kind = "mean" if method == "gaussian" else method
+        fields = [name[:-len(f"_calibrated_{kind}")] for name in cal.variables if name.endswith(f"_calibrated_{kind}")]
+        if not fields:
+            return []
+        members = int(raw.getncattr("ensemble_members"))
+        shape = raw.variables["XLAT"].shape
+        plane = ("south_north", "west_east")
+        with ClassicProduct(path) as writer:
+            writer.createDimension("south_north", shape[0])
+            writer.createDimension("west_east", shape[1])
+            for name in raw.ncattrs():
+                writer.setncattr(name, raw.getncattr(name))
+            writer.setncattr("ensemble_contract", PRODUCT_CONTRACT)
+            writer.setncattr("probability_scale", "fraction")
+            for name in ("XLAT", "XLONG"):
+                writer.createVariable(name, "float32", plane)[:] = np.asarray(raw.variables[name][:], np.float32)
+
+            def put(name, dtype, dims, values, **attributes):
+                variable = writer.createVariable(name, dtype, dims)
+                for key, value in attributes.items():
+                    setattr(variable, key, value)
+                variable[:] = np.asarray(values, dtype)
+
+            for field in fields:
+                thresholds = (np.asarray(cal.variables[f"{field}_thresholds"][:], np.float32)
+                              if f"{field}_thresholds" in cal.variables else None)
+                probability = None
+                if method == "gaussian":
+                    mean = cal.variables[f"{field}_calibrated_mean"]
+                    units, values = mean.units, mean[:]
+                    finite = np.isfinite(values)
+                    put(f"{field}_spread", "float32", plane, cal.variables[f"{field}_calibrated_spread"][:], units=units)
+                    if thresholds is not None:
+                        probability = cal.variables[f"{field}_calibrated_probability"]
+                else:
+                    units = cal.variables[f"{field}_thresholds"].units
+                    nb = cal.variables[f"{field}_calibrated_{method}"]
+                    finite = np.isfinite(nb[:][0])
+                    values = np.full(shape, np.nan, np.float32)  # carries the units; never drawn
+                    probability = raw.variables[f"{field}_probability"] if method == "nmep" else nb
+                put(f"{field}_mean", "float32", plane, values, units=units)
+                put(f"{field}_finite_count", "uint32", plane, np.where(finite, members, 0))
+                if thresholds is None:
+                    continue
+                dimension = f"{field}_threshold"
+                writer.createDimension(dimension, len(thresholds))
+                put(f"{field}_thresholds", "float32", (dimension,), thresholds,
+                    units=cal.variables[f"{field}_thresholds"].units)
+                comparison = cal.variables[f"{field}_calibrated_{'probability' if method == 'gaussian' else method}"
+                                           ].comparison
+                put(f"{field}_probability", "float32", (dimension,) + plane, probability[:], comparison=comparison)
+                if method == "nmep":
+                    radius = json.loads(cal.getncattr("calibration"))[field]["neighbourhood_km"]
+                    writer.createDimension(f"{field}_nmep_radius", 1)
+                    put(f"{field}_nmep_radius_km", "float32", (f"{field}_nmep_radius",), [radius])
+                    put(f"{field}_nmep", "float32", (f"{field}_nmep_radius", dimension) + plane, nb[:][None],
+                        comparison=comparison)
+    return fields
+
+
+def draw_maps(source, calibrated, out, *, domain, options):
+    """Maps of one calibrated frame (the ``maps`` option), by the ensemble product renderer."""
+    from woof import rustwx
+    method = options["neighbourhood"]
+    near = f"calibrated: {method.upper()} within {options['neighbourhood_km']:g} km"
+    written = []
+    for kind, products, label in (("gaussian", ("mean", "spread", "prob"), "calibrated: NGR"),
+                                  (method, ("nmep",) if method == "nmep" else ("prob",), near)):
+        view = Path(calibrated).with_name(f"{Path(calibrated).stem}_{kind}.view.nc")
+        try:
+            fields = write_map_view(source, calibrated, view, method=kind)
+            if fields:
+                maps, _ = rustwx.run_ensemble_product_renderer(
+                    None, view, out_dir=out, domain=domain, fields=fields, products=products,
+                    source_label=f"{rustwx.product_source_label()} | {label}")
+                written += [Path(item) for item in maps]
+        finally:
+            view.unlink(missing_ok=True)
+    return written
+
+
 def calibrate_domain(root, manifest, options, *, grid_spacing_m=None):
     """Calibrate every complete frame a domain's ensemble-manifest.json lists."""
     root, manifest_path = Path(root), Path(root) / manifest
@@ -572,6 +674,11 @@ def calibrate_domain(root, manifest, options, *, grid_spacing_m=None):
             target = directory / (source.stem + "_calibrated.nc")
             row = calibrate_frame(source, target, options, grid_spacing_m=grid_spacing_m,
                                   file_parameters=file_parameters)
+            if options.get("maps"):
+                # Maps sit beside the calibrated files, never over the raw products' maps.
+                row["maps"] = [str(Path(item).relative_to(root)) if Path(item).is_relative_to(root) else str(item)
+                               for item in draw_maps(source, target, directory / "maps", domain=domain,
+                                                     options=options)]
             row.update(valid_time=frame.get("valid_time"), source=str(Path(relative)),
                        target=str(target.relative_to(root)))
             frames.append(row)
