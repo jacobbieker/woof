@@ -2418,6 +2418,7 @@ tests/test_e3sm_ice_merge_parity.py
 tests/test_e3sm_ocean_coupling_parity.py
 tests/test_e3sm_ocean_merge_parity.py
 tests/test_e3sm_ocean_oracle.py
+tests/test_e3sm_ocean_vertical_remap.py
 tests/test_e3sm_ocn_accum_parity.py
 tests/test_e3sm_ocnalb_parity.py
 tests/test_e3sm_seaice_coupling_parity.py

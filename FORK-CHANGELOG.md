@@ -7,10 +7,44 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- MPAS-Ocean, E3SM lane: `config_vert_advection_method = 'remap'` (E3SM's vertical Lagrangian remap)
+  runs in the split-explicit, AB2 and split-implicit steps with a separate add-on; without it the
+  option is refused, as before. E3SM remaps with PPR, whose licence keeps it out of WOOF: no part
+  of it is in the repository or the wheels. No default change.
+- E3SM ocean oracles at RKIND 4: E3SM v3.2.0's split, AB2 and RK4 steps (11 cases) and the MPAS
+  v8.4.2 ocean under E3SM's coupler (5 cases), compiled with `-DSINGLE_PRECISION`. Fixtures and
+  tools only; no model code changes. E3SM's split-implicit step does not compile at RKIND 4.
+- MPAS-Ocean, E3SM lane: `config_time_integrator = 'RK4'` (`ocn_time_integrator_rk4`) runs,
+  word-exact against E3SM v3.2.0 in exact mode; it was refused. Correction
+  `woof_e3sm_filter_btr_tend` (on in correct mode, reached only with `config_filter_btr_mode`
+  under RK4) takes the filtered tendency's mean over the whole column. No default change.
+- MPAS-Ocean, E3SM lane: `config_disable_vel_coriolis` now takes out only the planetary vorticity, as
+  in E3SM; it also dropped the momentum advection and the kinetic-energy gradient. Words change only
+  where it is on. `config_use_wetting_drying` and the time-varying atmospheric and land-ice forcings
+  are refused by name; they were accepted and did nothing.
+- MPAS-Ocean, E3SM lane: `'split_explicit'` takes a cold start (`config_do_restart = .false.`), and
+  `config_btr_solve_SSH2` (the barotropic SSH corrector) runs under `'split_explicit'` and
+  `'split_explicit_ab2'`; both were refused. Word-exact against E3SM v3.2.0. No default change.
+- Fix: partial-depth bands (`partial_nest`) with paired RRTMG or RTE+RRTMGP radiation (longwave and
+  shortwave 4) stopped at their first radiation call ("declares supplies_surface_clearsky ... but
+  returned no SWDOWNC, SWDDIRC"), on `woof go` too: the extended-column wrapper kept the driver's
+  request for the surface fluxes instead of passing it to the adapter it wraps. The band's column now
+  also carries the microphysics' cloud radii (`effc`/`effi`/`effs`); it held their allocation
+  background, so bands whose radiation did run (RRTMG in one spectrum, another scheme in the other)
+  change where that scheme reads the radii. Runs without a band are unchanged.
 - `woof cell-growth` (opt-in verification): tracks convective cells in WRF output and in the `bkr` radar
   composites, regresses lifetime-maximum depth on width plus near-cloud MUCAPE, 5 km RH and 0-6 km shear
   (after Feng et al. 2026), and scores a run against radar on the width-depth slope and the narrow-cell RH
   slope. Radar depth needs a supplied echo-top field. No default change.
+- MPAS-Ocean, E3SM lane: the frequency-filtered thickness (`config_use_freq_filtered_thickness`,
+  z-tilde) runs in the split-explicit, AB2 and split-implicit steps; it was refused. Word-exact
+  against E3SM v3.2.0 in exact mode. Correction `woof_e3sm_ab2_filtered_thickness` (on in correct
+  mode, reached only with the filter under AB2) keeps the high-frequency thickness in AB2's
+  recomputed thickness. No default change.
+- MPAS-Ocean, E3SM lane: Redi's tendency runs in correct mode on meshes with ocean edges that have no
+  level, with one-level edges at columns that carry the diagonal terms, and with one level in all
+  (correction `woof_e3sm_redi_short_edges`); both modes refused them. Exact mode still does, since E3SM reads outside the column there. Meshes that ran
+  before give the same words.
 - Earth-2 analysis ensembles: opt-in `--da-inflate ALPHA` scales every member past 0 about
   the control, `x0 + ALPHA (x - x0)` (multiplicative inflation of the analysis spread, which
   measured 0.07-0.10 of the t2m error against sondes and SYNOPs). Member 0 stays bit for bit;

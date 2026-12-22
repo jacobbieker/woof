@@ -1176,11 +1176,31 @@ worst of them alone. Run b passes every gate on the pooled held-out set but
 misses the water-vapour K gate on the WRF family alone (6.0 %). Run c passes
 every per-column gate but misses the 3D-Var humidity gate at 60 km (11.1 %);
 it passes at 15 km. The humidity increment is the hardest gate for both.
-In the emulated analysis, 40 of the 10,924 radiances used at 60 km take the
-other side of the clear-sky QC (WRFDA's), and the minimisation took 30
-iterations instead of 29. These discrete changes are a likely source of the
-q difference, which per-column Tb and K accuracy alone does not bound; this
-has not been isolated. On the GR-V3 scene itself, the 1 % spot check
+The two runs share the training data, seed (0), batch 1024, learning rate
+1e-3 and Tb weight 40; they differ in width, depth and epochs. No artefact is
+committed or selected by default: `--rtm-emulator` takes the path you give it.
+
+In the original 60 km comparison the emulated analysis used fewer radiances
+than CRTM's 10,924 (10,909 in run b, 10,884 in run c, through the clear-sky
+QC), and run c needed 30 CG iterations instead of 29. Both were tested on
+2026-12-22 (gate and threshold unchanged, criterion fixed before the runs):
+q as % of the increment, with CRTM and emulator run at the same stop setting.
+
+| arm | b 60 km | c 60 km | b 15 km | c 15 km |
+|---|---|---|---|---|
+| QC free, CG natural stop (the original gate) | 9.7 | **11.1** | 9.0 | 9.2 |
+| QC free, CG fixed at N | 9.7 | **11.3** | 9.0 | 9.2 |
+| QC frozen to CRTM's, natural stop | 9.0 | **10.4** | 9.0 | 9.1 |
+| QC frozen, fixed N (deciding arm) | 9.0 | **10.6** | 9.0 | 9.1 |
+| QC frozen, fixed N + 1 | 9.1 | **10.5** | 9.0 | 9.1 |
+
+"Frozen" replaces the emulator run's QC flags and errors with the CRTM run's
+(at 60 km that overrides 19 flags in run b and 46 in run c).
+N is CRTM's own iteration count: 29 at 60 km, 50 at 15 km. **At 15 km CG stops
+at the 50-iteration cap in every natural-stop run, so those analyses are capped, not
+converged.** u, v, t and psfc pass in every arm. Run b passes; run c still
+fails the 60 km humidity gate with both suspected causes removed, so neither
+the QC flips nor the extra iteration explains it. On the GR-V3 scene itself, the 1 % spot check
 measured Tb RMSE 0.03-0.07 K and K errors of 1-2 % for run c (0.04-0.09 K
 and 1.5-3 % for run b). Autodiff K (the derivative of the Tb network) was
 5-20 times worse than the directly predicted K on every set (for example,
@@ -1982,6 +2002,38 @@ the nonlinear operator (relative difference < 1e-6, second-order convergence) an
 products < 1e-13 (`tests/test_hex_var_fulltl.py`). An obs space's `linear obs operator`
 is not used, so locations only that operator lacks stay in Jo. QC masks, Huber weights and
 horizontal stencils are still held within an outer loop.
+
+### Hex 4D-Var's window model (H9, opt-in, Python API, CUDA)
+
+`woof.hex.var.window.HexWindowModel` runs hex's v8.4.1 dynamical core and scalar transport in
+binary32 over the time slots, from the background's MPAS fields at the window's start. Its
+`run` gives the slots' states and, about that run, the compiled binary64 tangent linear and
+adjoint of `woof.hex.ad.compiled` with the changes of variables between the analysis variables
+and the core's prognostics: what `HexFourDObsTerm` takes as `model`, `start` and `at_slots`.
+
+Limits: CUDA only; global meshes only; no physics in the window (its slots are not the
+full forecast's); every step's start state stays in host memory. The core runs without
+horizontal mixing, which the forecast has on by default.
+
+The core's monotonic limiter (on by default) makes the humidity response poorly linear. Of the
+change over 1 to 2 h that a humidity increment causes, the tangent linear misses, on x1.2562:
+
+| Humidity increment | Limiter on: humidity, temperature | Limiter off: humidity, temperature |
+|---|---|---|
+| smooth, 5% | 0.36 to 0.49 | below 0.01 |
+| smooth, 0.5% | 0.19 to 0.23 | below 0.07 (binary32 rounding) |
+| grid-scale noise, 5% | 1.5 to 2.4 | 0.01 |
+| grid-scale noise, 0.5% | 0.7 to 1.0 | below 0.04 (binary32 rounding) |
+
+Pressure and wind are missed by 0.02 to 0.03 for smooth increments and 0.16 to 0.28 for noise with
+the limiter on. Temperature increments are predicted to a few percent either way. Humidity
+increments larger than the humidity itself are not predicted. Give the background error a
+humidity variance that falls with height, or turn the limiter off
+(`config_monotonic: false`), which changes the window's forecast.
+
+There is no external oracle: MPAS-JEDI has no tangent-linear MPAS. The gates
+(`tests/test_hex_var_window.py`) are finite differences and dot products of every change of
+variables and of the window itself on x1.2562.
 
 Gates (x1.2562, MPAS-JEDI's `3dfgat` and `4dfgat` ctests with `MPASstatic` B,
 `tools/mpasjedi_oracle/dump_h6.sh`, `tests/test_hex_var_h6.py`;
