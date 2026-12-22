@@ -1905,7 +1905,7 @@ def _physics_microphysics(physics: Any) -> Any:
 def _engine_judges_levels(physics: Any) -> bool:
     """True when the generic column seam runs a resolved physics (``ResolvedPhysics`` or its receipt): sealing it runs
     WOOF's vertical preflight on every selected scheme at the run's own level count.  The frozen and column-suite
-    seams seal without it."""
+    seams do not always run it."""
 
     if isinstance(physics, Mapping):
         return physics.get("engine_physics") is not None

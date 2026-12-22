@@ -76,9 +76,33 @@ def test_the_shipped_suites_bind(suite):
 
 def test_only_the_generic_seam_is_left_to_the_engine():
     assert _door_options(_resolve("arwen_mpas_column", "mp_kessler").receipt())["engine_validated"] is True
-    # The frozen and column-suite seams seal without the engine's vertical preflight.
+    # The frozen and column-suite seams need not run the engine's vertical preflight.
     for resolution in (None, _resolve("arwen_mpas_column").receipt(), _resolve("rrfs_v2_tempo_candidate").receipt()):
         assert "engine_validated" not in _door_options(resolution)
+
+
+def test_bind_mesh_carries_the_flag_to_the_column_check(monkeypatch):
+    class Reached(Exception):
+        pass
+
+    def after_the_column(path):
+        raise Reached
+
+    monkeypatch.setitem(binding.MESH_BINDINGS, "row", _row(149))
+    monkeypatch.setattr(binding, "_require_file", lambda role, path, *pins: {"path": str(path)})
+    monkeypatch.setattr(binding, "_inspect_grid", lambda path, row: {})
+    monkeypatch.setattr(binding, "admit_regional_row", lambda row, observed: {})
+    monkeypatch.setattr(binding, "_inspect_static", lambda path, row, observed: {})
+    monkeypatch.setattr(binding, "_static_edge_authority", after_the_column)
+
+    def bind(**options):
+        binding.bind_mesh(SimpleNamespace(), "row", grid="g", static="s", verify_frozen_sources=False,
+                          microphysics="mp_kessler", pbl="off", **options)
+
+    with pytest.raises(Reached):
+        bind(engine_validated=True)
+    with pytest.raises(VerticalSpecError, match="no vertical-bound row"):
+        bind()
 
 
 def test_a_scheme_nobody_bounds_is_still_refused():

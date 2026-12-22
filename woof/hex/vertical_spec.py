@@ -204,7 +204,7 @@ _MICROPHYSICS_CONTRACT_ROWS = {
         "aerosol-aware Thompson", "THOMPSON_AEROSOL_VERTICAL_LEVEL_BOUNDS"),
     "thompson_aero": (
         "aerosol-aware Thompson", "THOMPSON_AEROSOL_VERTICAL_LEVEL_BOUNDS"),
-    # The column-suite seam also runs TEMPO, and seals without the engine's
+    # The column-suite seam also runs TEMPO and need not run the engine's
     # vertical preflight, so its bound is held here.
     "mp_tempo": ("TEMPO", "TEMPO_VERTICAL_LEVEL_BOUNDS"),
     "tempo": ("TEMPO", "TEMPO_VERTICAL_LEVEL_BOUNDS"),
