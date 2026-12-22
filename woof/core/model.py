@@ -2697,6 +2697,8 @@ def execute_experiment(
             if lagged_here:
                 health_monitor.begin_step(grid_id=grid_id,
                                           step=clock.step_count + 1)
+            from woof.core.nest_held import bind as bind_held_columns
+            bind_held_columns(node, feedback=not skip_feedback_path)
             with health_ledger.deferring(
                     health_monitor.ledger if lagged_here else step_ledger):
                 steppers.get(grid_id, step)(

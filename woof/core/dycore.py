@@ -6559,6 +6559,8 @@ def _step_epilogue(state: DomainState, cfg: RunConfig,
                     update_diagnostics(state, cfg.hypsometric_opt)
                 _micro_obj = getattr(getattr(state, "physics", None), "microphysics", None)
                 if _micro_obj is not None:
+                    from woof.core.nest_held import read_skipped
+                    read_skipped(state)
                     for _inc in ("rainncv", "snowncv", "graupelncv", "hailncv"):
                         _arr = getattr(_micro_obj, _inc, None)
                         if _arr is not None:
