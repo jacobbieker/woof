@@ -215,14 +215,14 @@ def test_a_streamed_newborn_steps_to_the_resident_newborns_words(monkeypatch):
         bundle, clock=node.clock, node=node)(node.state, node.cfg.run, chosen)
     stepper._state = node.state
     node.state._streamed_domain = stepper
-    setattr(node.state, streaming._STORE_ATTR, stepper._run.raw_store)
+    setattr(node.state, streaming._STORE_ATTR, stepper.store)
     setattr(node.state, streaming.STREAMED_SCRATCH_ATTR, node.state._scratch)
     with stepping:
         execute_experiment(tree, steppers={2: stepper}, validate_state=False,
                            pool_trim_per_period=False)
     print("birth peak", birth.peak, "stepping peak", stepping.peak)
     assert birth.peak <= stepping.peak
-    store = stepper._run.raw_store
+    store = stepper.store
     assert [n for n, v in want.items()
             if cp.asnumpy(store[n]).tobytes() != v.tobytes()] == []
     assert [n for n, v in take(tree.root.state).items()

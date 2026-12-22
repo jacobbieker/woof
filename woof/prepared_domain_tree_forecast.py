@@ -5847,7 +5847,7 @@ def run_prepared_tree(
                 bundle, clock=node.clock, node=node)(node.state, node.cfg.run, decision)
             stream._state = node.state
             node.state._streamed_domain = stream
-            setattr(node.state, streaming._STORE_ATTR, stream._run.raw_store)
+            setattr(node.state, streaming._STORE_ATTR, stream.store)
             setattr(node.state, streaming.STREAMED_SCRATCH_ATTR, node.state._scratch)
             early_steppers[grid_id] = stream
             del prepared.tiled_birth
