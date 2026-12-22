@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fix: Shin-Hong (`bl_pbl_physics = 11`) on hex meshes reads each cell's own grid spacing. Before, every cell of a
+  variable-resolution mesh was mixed as if it had the finest spacing. The 4.8 generations' scheme takes its spacing per
+  column, so each column keeps the native WRF 4.8.1 words at its own spacing, in exact mode too. Uniform meshes and the
+  WRF route are unchanged. `shinhong_version = "wrf_461"` (one `dx, dy`) is refused on a variable-resolution mesh.
 - MPAS-Ocean, E3SM lane: correction `woof_e3sm_frazil_melt_heat` (on in correct mode). Frazil that melts
   again in its column takes back the latent heat it gave and no more; E3SM also adds its water's freezing
   point, which cools the ocean by heat nothing receives. Correct-mode results with

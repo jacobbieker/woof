@@ -132,8 +132,12 @@ seam = run_mpas_column_batch(
   feeds `len_disp / meshDensity**0.25` per cell
   (mpas_atmphys_driver_convection.F:718); WRF's GFDRV itself takes
   dx(i,j), so this is the WRF interface, not an extension. Omitting it
-  keeps the scalar `dx_m` for every column. GF is the only consumer;
-  the scalar `dx_m` still feeds everything else.
+  keeps the scalar `dx_m` for every column. GF, New Tiedtke and the
+  4.8 Shin-Hong generations (`bl_pbl_physics = 11`, `shinhong_version`
+  `"wrf_481"` or `"wrf_480"`) read it; their schemes take the spacing per
+  column (bl_shinhong.F90 `dxmeter(its:ite)`). The scalar `dx_m` still
+  feeds everything else. Shin-Hong `"wrf_461"` takes one `dx, dy` and is
+  refused when the per-column spacings differ.
 - `z_interface_nominal_m` is the 1-D nominal vertical mesh. It supplies
   the WRF `fnm/fnp` interface-interpolation weights the legacy RRTMG
   temperature prep consumes.
