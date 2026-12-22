@@ -550,15 +550,24 @@ def _dycore_boundary(cfg, axis: str) -> bool:
     return bool(D._boundary_x(cfg) if axis == "x" else D._boundary_y(cfg))
 
 
-def step_geometries(state, cfg, nstep: int, *, physics: str | None = None) -> tuple:
+def step_geometries(state, cfg, nstep: int, *, physics: str | None = None,
+                    intervals: str = "one") -> tuple:
     """Geometries for ``nstep`` chained strict steps from ``state``.  The
     first follows the state (a cold state, without WRF's carried muts,
     diagnoses on rk_step 1); every later step follows a strict step, so it
     reuses that step's diagnosis and carried muts.  ``physics``: as
-    :func:`step_geometry`."""
+    :func:`step_geometry`.  ``intervals`` (specified only): ``"one"``
+    refuses a step the start's boundary interval does not serve,
+    ``"many"`` gives each step its own interval's time
+    (:func:`boundary_schedule`)."""
+    if intervals not in ("one", "many"):
+        raise ValueError(f"intervals is 'one' or 'many', got {intervals!r}")
     if cfg.specified:   # each step reads its own boundary time
-        return tuple(step_geometry(state, cfg, step=k, physics=physics, **({} if k == 0 else dict(
-            reuse_first=True, carried=True))) for k in range(nstep))
+        times = [None] * nstep
+        if intervals == "many":
+            times = [t for _, t in boundary_schedule(state, cfg, nstep)]
+        return tuple(step_geometry(state, cfg, step=k, physics=physics, times=times[k], **(
+            {} if k == 0 else dict(reuse_first=True, carried=True))) for k in range(nstep))
     first = step_geometry(state, cfg, physics=physics)
     later = step_geometry(state, cfg, reuse_first=True, carried=True, physics=physics)
     return (first,) + (later,) * (nstep - 1)
@@ -592,16 +601,78 @@ def _boundary_times(state, cfg, step: int) -> tuple:
     return t - first.start_seconds, end - first.start_seconds
 
 
+def boundary_schedule(state, cfg, nstep: int) -> list:
+    """``(j, (dtbc, dtbc_end))`` of each of ``nstep`` steps after ``state``
+    for a window over several boundary intervals: ``j`` counts from the
+    interval the window starts in.  WRF reads the next record at the start
+    of the step that begins on its time (med_latbound_in, ``dtbc = 0``),
+    so a step ending on an interval's end takes spec_bdy_final's values
+    from that interval's own tables at its end.  An interval must start
+    and end on a step."""
+    bounds = state.lateral_boundaries
+    t0, dt = float(state.elapsed_seconds), float(cfg.dt)
+    ivs = list(bounds.intervals)
+    first = next(i for i, iv in enumerate(ivs) if iv is bounds.interval_at(t0))
+    tol = 1e-6 * dt
+    out, j = [], first
+    for k in range(nstep):
+        t = t0 + k * dt
+        while t > ivs[j].end_seconds - tol:
+            if j + 1 >= len(ivs):
+                raise ValueError(f"the window's step {k} starts at {t:g} s, past the last boundary interval "
+                                 f"({ivs[-1].end_seconds:g} s)")
+            if abs(t - ivs[j].end_seconds) > tol or abs(ivs[j + 1].start_seconds - ivs[j].end_seconds) > tol:
+                raise ValueError(f"boundary interval {j} ends at {ivs[j].end_seconds:g} s and the next starts at "
+                                 f"{ivs[j + 1].start_seconds:g} s, not on the window's {dt:g} s steps")
+            j += 1
+        if t + dt > ivs[j].end_seconds + tol:
+            raise ValueError(f"boundary interval {j} ends at {ivs[j].end_seconds:g} s, inside step {k} "
+                             f"({t:g}-{t + dt:g} s): the interval must be whole steps")
+        s = t - float(ivs[j].start_seconds)
+        out.append((j - first, (0.0 if abs(s) <= tol else s, s + dt)))
+    return out
+
+
+def interval_tables(state, cfg, nintervals: int, dtype) -> list:
+    """The boundary tables (:func:`step_parameters`' names) of each of
+    ``nintervals`` intervals after the one ``state`` is in, as
+    :func:`run_state` reads the first's."""
+    import cupy as cp
+    from woof.ingest import lateral_bc as L
+    bounds = state.lateral_boundaries
+    ivs = list(bounds.intervals)
+    first = next(i for i, iv in enumerate(ivs) if iv is bounds.interval_at(state.elapsed_seconds))
+    fields = LBC_FIELDS + (("qv",) if _qv_table(state, cfg) else ())
+    want = {f: L._active_device_interval(state, cfg)[0].fields[f].west.value.shape[-1] for f in fields}
+    out = []
+    for iv in ivs[first + 1:first + 1 + nintervals]:
+        device = L._held_resident_interval(state, cfg, iv)   # linear tables only (_refuse_specified)
+        tab = {}
+        for f in fields:
+            if f not in device.fields:
+                raise ValueError(f"the boundary interval from {iv.start_seconds:g} s has no {f} table")
+            if device.fields[f].west.value.shape[-1] != want[f]:
+                raise ValueError(f"the boundary interval from {iv.start_seconds:g} s has a {f} table of "
+                                 "another width than the window's first")
+            for side in ("west", "east", "south", "north"):
+                sd = getattr(device.fields[f], side)
+                for n, a in ((f"lbc_{f}_{side}", sd.value), (f"lbc_{f}_{side}_t", sd.tendency)):
+                    tab[n] = cp.ascontiguousarray(cp.asarray(a).astype(dtype, copy=True))
+        out.append(tab)
+    return out
+
+
 def step_geometry(state, cfg, *, reuse_first: bool | None = None,
                   carried: bool | None = None, step: int = 0,
-                  physics: str | None = None) -> StepGeometry:
+                  physics: str | None = None, times: tuple | None = None) -> StepGeometry:
     """The operators' geometries for one strict step of ``state`` under
     ``cfg``, with each scalar rounded as its primal launcher rounds it.
     ``reuse_first``: rk_step 1 reads the previous step's diagnosis;
     ``carried``: the state holds WRF's muts (and, specified, the mu
     halo).  Both default to what ``state`` holds now; chained steps take
     :func:`step_geometries`.  ``step``: the step's index after ``state``
-    (its boundary time, specified only).  ``physics="wrfplus"``: ``cfg``'s
+    (its boundary time, specified only); ``times``: its ``(dtbc,
+    dtbc_end)`` instead (:func:`boundary_schedule`).  ``physics="wrfplus"``: ``cfg``'s
     physics as WRFDA's TL and AD models run it (WRFPLUS's simplified set,
     :func:`physics.wrfplus_physics`); None refuses any physics."""
     from woof.core import dycore as D
@@ -678,7 +749,7 @@ def step_geometry(state, cfg, *, reuse_first: bool | None = None,
     if moist:   # calc_cq n_mass 1 (mp_physics 0), the moist pgf and buoyancy
         pgf = dataclasses.replace(pgf, moist_cq=1)
         buoy = dataclasses.replace(buoy, moist=1)
-    lb = _lbc_geometries(state, cfg, step, msf, qvt) if spec else None
+    lb = _lbc_geometries(state, cfg, step, msf, qvt, times) if spec else None
     mixq = moist and _mixes(cfg) and not _diff2(cfg)   # diff_opt 1's rows at rk_step 1
     sixth = _sixth_rows(state, cfg, nz, ny, nx)
     # the species' held sources (moist._wrf_scalar_source): diff_opt 1's or
@@ -936,7 +1007,7 @@ def _sixth_species(cfg, species, nz, ny, nx) -> tuple:
     return tuple((n, _sixth_geometry(cfg, nz, ny, nx, "m", _q_slot(n))) for n in species)
 
 
-def _lbc_geometries(state, cfg, step: int, msf: int, qvt: bool = False) -> dict:
+def _lbc_geometries(state, cfg, step: int, msf: int, qvt: bool = False, times=None) -> dict:
     """The specified binding's rows (lateral_bc's strict
     capture_folded_relaxation, _apply_state_lateral_boundaries_wrf and
     apply_state_boundary_values) for step ``step``; with ``qvt`` qv's
@@ -944,7 +1015,7 @@ def _lbc_geometries(state, cfg, step: int, msf: int, qvt: bool = False) -> dict:
     spec_bdy_final after phi's."""
     from woof.ingest import lateral_bc as L
     nz, ny, nx = int(cfg.nz), int(cfg.ny), int(cfg.nx)
-    dtbc, dtbc_end = _boundary_times(state, cfg, step)
+    dtbc, dtbc_end = _boundary_times(state, cfg, step) if times is None else times
     device, _common, _weights = L._relaxation_context(state, cfg)
     width = {f: int(device.fields[f].west.value.shape[-1])
              for f in LBC_FIELDS + (("qv",) if qvt else ())}
