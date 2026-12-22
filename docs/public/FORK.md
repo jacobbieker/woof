@@ -2089,6 +2089,13 @@ tendency, perturbed by the same kernels as the full-physics x4 driver, then
 added back). Off by default: no `dycore.stochastic`, the step is unchanged.
 Forward only; the reverse refuses.
 
+### Restoring a step-zero snapshot into a used column-physics seam
+
+The MPAS column-physics seam's `restore_state` accepts a payload exported
+before the first step into a seam that has since run: a carrier born by
+stepping (the RRTMG o33d grid) is dropped, as on a fresh seam. A stepped
+payload that lacks one is still refused.
+
 ### Hex MPAS CAM radiation tables (rw-mpas decoder) and gfortran capture
 
 `tools/cam_tables` (the bundled `rw_cam_tables` library) now also exports
