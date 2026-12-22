@@ -2106,6 +2106,12 @@ def _launch_stream_recorded() -> bool:
     return _ad_seams.HANDLER is not None or _launch_observer.OBSERVER is not None
 
 
+def smag_w_faces_requested() -> bool:
+    """``GPUWM_SMAG_W_STRESS_CACHE`` (default on)."""
+    return (os.environ.get("GPUWM_SMAG_W_STRESS_CACHE", "1").strip().lower()
+            not in ("", "0", "false", "no", "off"))
+
+
 def _smag_w_stress_cache_selected() -> bool:
     """The stored-deformation W route, on unless ``GPUWM_SMAG_W_STRESS_CACHE=0``.
 
@@ -2116,8 +2122,7 @@ def _smag_w_stress_cache_selected() -> bool:
     kernel and not the two face kernels.  Both routes write the same words
     (smag2d_wfaces.cu header).
     """
-    return (os.environ.get("GPUWM_SMAG_W_STRESS_CACHE", "1").strip().lower()
-            not in ("", "0", "false", "no", "off")
+    return (smag_w_faces_requested()
             and _ad_seams.HANDLER is None and _launch_observer.OBSERVER is None)
 
 @_ad_seam('dycore.launch_wrf_smag2d_hd')
@@ -2192,7 +2197,7 @@ def launch_wrf_smag2d_hd(state: DomainState, cfg: RunConfig, f, xk, tend,
         payload = ([xk, d11, d12, tend] if stagger == "x"
                    else [xk, d22, d12, tend])
     else:
-        # W takes wrf_smag_hd_w in every mode.  449e3d697 made
+        # W without its stored faces takes wrf_smag_hd_w.  449e3d697 made
         # DIFFUSION_ENABLED true whenever WRF_EXACT is off, so the former
         # wrf_smag_w_stress/wrf_smag_hd_w_stress route could no longer run
         # and is retired.

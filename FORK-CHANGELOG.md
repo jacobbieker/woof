@@ -7,6 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- The Smagorinsky w stress (`diff_opt = 2`) reads face deformations stored once
+  (`smag2d_wfaces`, upstream's opt-in route) by default: the words are the per-point
+  `wrf_smag_hd_w`'s and no memory is added. `GPUWM_SMAG_W_STRESS_CACHE=0` takes that kernel.
 - Fix: a `partial_nest` tree on `woof go` stopped at its first history frame ("native history DNW has
   shape (40,), expected (28,)"): the band's vertical-coordinate words came from the root's levels.
   They are the band's own.

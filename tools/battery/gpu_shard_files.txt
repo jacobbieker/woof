@@ -258,7 +258,7 @@ tests/test_openbc.py
 tests/test_diff6.py
 tests/test_diff6_boundary_face.py
 tests/test_smag2d.py
-# 3.0.8, experimental GPUWM_SMAG_W_STRESS_CACHE: the W face-deformation route
+# The W face-deformation route (default; GPUWM_SMAG_W_STRESS_CACHE)
 # writes wrf_smag_hd_w's words on 16 shape and boundary cases.
 tests/test_smag_w_stress_cache.py
 tests/test_smag3d.py

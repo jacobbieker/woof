@@ -1,7 +1,7 @@
 """The W face-deformation route of the diff_opt=2 horizontal stress divergence
 (on by default; GPUWM_SMAG_W_STRESS_CACHE=0 takes the reference kernel).
 
-The breakage this prevents: the opt-in route (smag2d_wfaces.cu
+The breakage this prevents: the route (smag2d_wfaces.cu
 ``wrf_smag_w_deformation`` + ``wrf_smag_hd_w_faces``) drifting from the
 reference ``wrf_smag_hd_w`` words, reading its borrowed face workspaces
 before writing them, being selected while a launch stream is recorded for
@@ -136,6 +136,7 @@ def _identity(boundary_mode):
     import cupy as cp
 
     import test_smag2d_uv_faces as faces
+    from woof.core import dycore
     from woof.core.dycore import launch_wrf_smag2d_hd, launch_wrf_smag2d_km
 
     cfg, state, rng = faces._state(boundary_mode)
@@ -143,7 +144,9 @@ def _identity(boundary_mode):
     km, kh = (state.scratch((nz, ny, nx), slot) for slot in ("smag_km", "smag_kh"))
     launch_wrf_smag2d_km(state, cfg, km, kh, time_t=False)
     incoming = cp.asarray(rng.standard_normal(state.w.shape), dtype=cp.float32)
-    words = {}
+    words, seen = {}, []
+    launched = dycore.get_kernel
+    dycore.get_kernel = lambda module, name: seen.append(name) or launched(module, name)
     for route in ("0", "1"):
         os.environ[SWITCH] = route
         for slot, shape in (("diff6_x", (nz, ny, nx + 1)), ("diff6_y", (nz, ny + 1, nx))):
@@ -151,6 +154,7 @@ def _identity(boundary_mode):
         out = incoming.copy()
         launch_wrf_smag2d_hd(state, cfg, state.w, km, out, stagger="z", time_t=False)
         words[route] = cp.asnumpy(out).view(np.uint32)
+    assert seen == ["wrf_smag_hd_w", "wrf_smag_w_deformation", "wrf_smag_hd_w_faces"]
     assert np.all(np.isfinite(words["1"].view(np.float32)))
     assert np.count_nonzero(words["0"] != cp.asnumpy(incoming).view(np.uint32)) > 0
     assert np.array_equal(words["0"], words["1"])
@@ -166,7 +170,8 @@ def test_both_routes_write_the_same_words_in_each_numerics_mode(boundary_mode, n
     here = Path(__file__).resolve().parent
     # conftest pins strict at import; the child sets its mode after that import and before the first compile.
     code = (f"import os, sys; sys.path.insert(0, {str(here)!r}); import test_smag_w_stress_cache as t; "
-            f"os.environ['GPUWM_NUMERICS'] = {numerics!r}; t._identity({boundary_mode!r})")
+            f"os.environ['GPUWM_NUMERICS'] = {numerics!r}; from woof import numerics; "
+            f"assert numerics.mode() == {numerics!r}; t._identity({boundary_mode!r})")
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=600,
                           cwd=here.parent, env=dict(os.environ))
     assert done.returncode == 0 and "IDENTICAL" in done.stdout, done.stdout[-2000:] + done.stderr[-4000:]
