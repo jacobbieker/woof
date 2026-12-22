@@ -3140,6 +3140,10 @@ friends). So far:
   correctly rounded atan (`cr_trig64_g239.cuh`, within 1 ulp of glibc's;
   0 differing words on 25 of the 26 fixture cases, 6 words by at most 4 ulp
   in the diurnal COARE cold start).
+  In exact mode the E3SMv1 scheme's MAX and MIN give the operand the
+  gfortran-compiled routine gives on a NaN; in correct mode three calls
+  keep their earlier order. The two differ only where one of those calls
+  meets a NaN.
   Refused by name: the combinations where E3SM's own result is undefined
   (COARE with the explicit stress reads an absent array; UA and the
   diurnal scheme 0 with the implicit stress read an unset `vscl`), the
