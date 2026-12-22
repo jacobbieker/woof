@@ -39,6 +39,7 @@ specifics here.
   - [SPPT/SKEB on the simplified (T1) physics step (opt-in)](#spptskeb-on-the-simplified-t1-physics-step-opt-in)
   - [Hex warm-pool cumulus bias and the New Tiedtke opt-in](#hex-warm-pool-cumulus-bias-and-the-new-tiedtke-opt-in)
   - [Digital filter initialisation on hex (opt-in, DFL first)](#digital-filter-initialisation-on-hex-opt-in-dfl-first)
+  - [Moisture advection for the column suites' cumulus schemes (default change)](#moisture-advection-for-the-column-suites-cumulus-schemes-default-change)
   - [Thompson cloud-collection table overrun (OB1)](#thompson-cloud-collection-table-overrun-ob1)
   - [Kain-Fritsch lookup-table overrun (OB2)](#kain-fritsch-lookup-table-overrun-ob2)
   - [Hex reads outside an allocation: refusals and zeroed scratch (W09)](#hex-reads-outside-an-allocation-refusals-and-zeroed-scratch-w09)
@@ -2354,6 +2355,26 @@ config_convection_scheme=cu_ntiedtke` is an opt-in that removes most of it (Gulf
 65 g/m2) but weakens the storm (999 against 995 hPa at 120 km; 989 against 985 at 60 km), under-makes trade-cumulus
 cloud water and does not meet the coupled wake gate. No default changed. Numbers and caveats: PHYSICS.md, "Hex
 `convection_permitting` on warm-pool oceans".
+
+### Moisture advection for the column suites' cumulus schemes (default change)
+
+With `--physics-suite arwen_mpas_column` the moisture-advection rate handed to the cumulus schemes was zero under
+the default `config_monotonic`. `cu_physics` 3, 5, 6, 16 and 93 now read MPAS v8.4.2's `(qv_new - qv_old)/dt`, in
+correct and exact mode. The suite can pick Grell-Freitas (3) by itself, so a run that names no scheme can change.
+MPAS-suite runs, the default, already formed the rate.
+
+Convective rain after 1 h (CUDA, 3,531 cells at 5 km, 149 levels, limited area, one case), in mm:
+
+| `cu_physics` | interior mean | edge-ring mean | largest edge cell |
+|---|---|---|---|
+| 3 Grell-Freitas | 0.154 -> 0.176 | 0.325 -> 0.165 | 5.5 -> 2.2 |
+| 5 Grell-3D | 0.236 -> 0.245 | 4.03 -> 0.27 | 230.5 -> 3.7 |
+| 6 Tiedtke | 0.00001 -> 0.044 | 0.00004 -> 0.00003 | 0.02 -> 0.02 |
+| 16 New Tiedtke | 0.0051 -> 0.0053 | 0.0185 -> 0.0081 | 1.65 -> 0.34 |
+| 93 Grell-Devenyi | 0.278 -> 0.296 | 0.386 -> 0.290 | 3.5 -> 3.2 |
+
+With `cu_physics = 0` every word of the history files is the same as before (33,787,023 compared). These runs were not compared with
+observations.
 
 ### Eddy sponge on a limited-area mesh (opt-in)
 
