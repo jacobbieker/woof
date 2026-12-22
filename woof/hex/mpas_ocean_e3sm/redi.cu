@@ -175,7 +175,7 @@ extern "C" __global__ void ocn_redi_terms_e3sm(
     const int *nEdgesOnCell, const int *edgesOnCell, const int *cellsOnCell, const int *cellsOnEdge,
     const int *edgeSignOnCell, const int *minLevelCell, const int *maxLevelCell, const int *minLevelEdgeBot,
     const int *maxLevelEdgeTop, int nCells, int nCellsP1, int nl, int nt, int maxEdges, int minLayersDiag,
-    int quasiMonotone, rk safetyFactor, rk term1TaperFactor, int isActive, rk dt, int shortEdges)
+    int quasiMonotone, rk safetyFactor, rk term1TaperFactor, int isActive, rk dt, int shortEdges, int oneLevelOnce)
 {
     const int c = e3_thread();
     if (c >= nCells) return;
@@ -222,6 +222,9 @@ extern "C" __global__ void ocn_redi_terms_e3sm(
         // inside its cells' columns, once (the bottom level's block below)
         if (shortEdges && top < lo) continue;
         const bool oneLevel = shortEdges && top == lo;
+        // woof_e3sm_redi_one_level_edges 'once': a one-level edge's top level is
+        // its bottom one, so term1 comes from the bottom level's block alone
+        const bool topTerm1 = !(oneLevelOnce && top == lo);
         // its slope flux needs both cells' diagonal terms: a cell without them
         // applies no term2, and the other's share would come from nowhere
         const bool oneSided = oneLevel && (maxLevelCell[c1] < minLayersDiag || maxLevelCell[c2] < minLayersDiag);
@@ -258,7 +261,7 @@ extern "C" __global__ void ocn_redi_terms_e3sm(
             const rk kv = E3_LIM(k);
             const rk pre = M(M(M(coef, kappa), layerThickEdgeMean[e * nl + k - 1]), 0.25);
             for (int t = 0; t < nt; ++t) {
-                E3_TERM1(k, t)
+                if (topTerm1) E3_TERM1(k, t)
                 if (!diag || oneLevel) continue;
                 rk ft2 = M(pre, A(E3_GRAD(E3_SL(slopeDown, k, 0), k, k + 1, c1),
                                   E3_GRAD(E3_SL(slopeDown, k, 1), k, k + 1, c2)));

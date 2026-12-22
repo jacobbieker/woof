@@ -86,15 +86,22 @@ def _refuse_arguments(args, label: str) -> None:
     from .nest_triggers import names_nest_triggers
 
     args = [str(a) for a in args]
-    mode = None   # the last one given counts, in either form
-    for flag, following in zip(args, [*args[1:], None]):
-        if flag.split("=", 1)[0] == "--physics-mode":
-            mode = flag.split("=", 1)[1] if "=" in flag else following
-    why = run_refusal(physics_mode=mode, local_timestep=any(a.split("=", 1)[0] == "--local-timestep" for a in args),
+    why = run_refusal(local_timestep=any(a.split("=", 1)[0] == "--local-timestep" for a in args),
                       adaptive_dt=any("adaptive" in a and a.startswith("--") for a in args),
                       nests_armed=names_nest_triggers(args))
     if why is not None:
         raise AmrRefusal(f"{label}: {why}")
+
+
+def _physics_mode(args) -> str:
+    """The mode the forecast options name: the last ``--physics-mode`` (argparse takes a shortened one), else the
+    door's default."""
+
+    args, mode = [str(a) for a in args], "correct"
+    for flag, following in zip(args, [*args[1:], None]):
+        if flag.startswith("--physics-m") and "--physics-mode".startswith(flag.split("=", 1)[0]):
+            mode = flag.split("=", 1)[1] if "=" in flag else following
+    return mode
 
 
 def _check_schedule(schedule: Any, path: Path) -> None:
@@ -560,7 +567,8 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
                 change = rs.adapt_row_from_patch(
                     epochs[made]["record"], adapt_index=made - 1, t_adapt_s=begin,
                     macro_index=int(round(begin / macro)), macro_step_s=macro, look_cadence_s=frame, look_phase_s=0.0,
-                    determinism=os.environ.get("WOOF_DETERMINISM", "default"), physics_mode="correct",
+                    determinism=os.environ.get("WOOF_DETERMINISM", "default"),
+                    physics_mode=_physics_mode([*(case.get("physics_args") or []), *forecast_args]),
                     woof_commit=str(getattr(woof, "__version__", "unknown")),
                     base_epoch=epochs[1]["record"]["epoch_before"], config_hash=rs.config_hash(case["amr"]))
                 row["change"] = change

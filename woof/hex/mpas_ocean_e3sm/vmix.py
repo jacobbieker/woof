@@ -12,8 +12,7 @@
   (``split_step.cu``); v8.4.2's forms its own centred edge thickness and
   writes it into the diagnostic. ``config_implicit_bottom_drag_type``:
   'constant' (with the implicit top drag, which acts under land ice only:
-  the lane carries no land ice, so ``landIceEdgeFraction`` is 0 as E3SM's
-  array holds without land-ice pressure), 'constant_and_rayleigh',
+  ``landIceEdgeFraction`` is 0 without a land-ice mode), 'constant_and_rayleigh',
   'loglaw' (raises ``vertViscTopOfEdge`` near the bed), 'spatially-variable'
   (``bottomDrag``) and 'mannings' (``bottomDrag`` as Manning's n, the
   vegetation's roughness with ``config_use_vegetation_drag``: it rewrites
@@ -30,7 +29,7 @@ from woof import quirk_corrections
 from woof.hex.errors import ConfigurationRefusal
 from woof.hex.mpas_ocean import vmix_v842
 
-from . import cvmix, redi
+from . import cvmix, land_ice, redi
 
 #: correction key: the coefficients' bottom interface (level nVertLevels+1)
 BOTTOM_INTERFACE_KEY = "woof_e3sm_vmix_bottom_interface"
@@ -181,7 +180,8 @@ def vmix_implicit(*, dt: float, mesh: dict, state: dict, tracers: dict, diagnost
             if rayleigh and configs.get("config_Rayleigh_bottom_friction") else real(0),
             real(1.0 if rayleigh and configs.get("config_Rayleigh_damping_depth_variable") else 0.0),
             real(configs["config_loglaw_bottom_drag_min"]), real(configs["config_loglaw_bottom_drag_max"]),
-            real(configs["config_loglaw_layer_depth_max"]), real(configs["config_loglaw_bottom_roughness"])))
+            real(configs["config_loglaw_layer_depth_max"]), real(configs["config_loglaw_bottom_roughness"]),
+            forcing["landIceFraction"] if land_ice.pressure_on(configs) else u, i32(land_ice.pressure_on(configs))))
     if tr_on and cells[0]:
         group = tracers["activeTracers"]
         nt = int(group.shape[2])
