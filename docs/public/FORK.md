@@ -4001,12 +4001,20 @@ resolved buildings (`obstacle_opt`) must stay below the band's top zone.
 A band may run another microphysics scheme than its parent (Kessler in
 an LES leaf) one-way, when the edge maps the band's species name for
 name. A Kessler band under a Thompson parent (`mp_physics` 1 under 8) also
-runs two-way (`feedback = 1`): it feeds back vapour, cloud and rain, the
+runs two-way (`feedback = 1`, in `[experiment]` and in the band's own
+table, where it is the default): it feeds back vapour, cloud and rain, the
 parent's rain number is diagnosed from the band's rain, and the parent
-keeps its own ice, snow, graupel and ice number. Use it where the ice
-stays above the band: parent snow that melts below the interface is
-overwritten by the band's rain at the next feedback, and the band's
-radiation does not see the parent's ice cloud above it. A tree with bands
+keeps its own ice, snow, graupel and ice number. **Do not run that pair
+two-way where cloud or rain in the band can be colder than 0 °C.** The
+parent freezes that water every step and keeps the ice, and the band's
+next feedback puts the water back, so water is created: in a supercell
+with the interface at 8.6 km, graupel reached 0.2 kg/kg and the run went
+non-finite after 8 minutes. Loading such a band prints a warning. In deep
+convection set the band's `feedback = 0`, or run the parent's scheme in
+the band. The two-way pair is meant for bands whose ice stays above
+them: parent snow that melts below the interface is overwritten by the band's rain at the
+next feedback, and the band's radiation does not see the parent's ice
+cloud above it. A tree with bands
 writes checkpoints and resumes (`--restart`) word for word; it does not
 start from a WRF restart file (wrfrst).
 
@@ -4442,7 +4450,8 @@ flash rates as `w`, divergence and `qv` pseudo-observations, ported from
 WRFDA 4.8.1. `woof var-lightning-obs` writes WRFDA's file from MTG LI
 flashes or a flash CSV; the flash rate unit is per product (MTG LI and GLM:
 Fierro's 9 km2 per 10 min; `--unit-product wrfda`: WRFDA's 81 km2 per 30 min), and a
-table with no product and no stated unit is refused. On a synthetic case it matches compiled WRFDA
+table with no product and no stated unit is refused. WRFDA evaluates the humidity operator's
+Magnus factor on kelvin instead of Celsius; woof corrects it by default. On a synthetic case exact mode matches compiled WRFDA
 4.8.1 in 3D-Var and FGAT to 1e-14 or better in the cost; for FGAT the
 oracle needs a patch, because WRFDA cannot read lightning per slot.
 WRFDA's radar radial velocity (experimental; `woof var --radar-obs ob.radar`, or
