@@ -2493,6 +2493,7 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             origin = (datetime.strptime(moving.origin_time, '%Y-%m-%d_%H:%M:%S')
                       if getattr(moving, 'origin_time', None) else begins)
             staged = aerosol_radiation.attach(session, mesh=mesh, origin=origin,
+                grid=getattr(arguments, 'grid', None) or arguments.init,
                 run_seconds=(begins - origin).total_seconds() + float(steps) * float(dt))
             if staged is not None:
                 receipt['aerosol_inputs'] = staged
