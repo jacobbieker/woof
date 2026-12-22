@@ -59,3 +59,31 @@ def test_cam_mg_buckets_are_signed_as_wrf_adds_them():
                                   mass_species=("qv", "qc", "qr", "qi", "qs"))
     assert {i.name for i in row(11).surface_accumulators if i.signed_fallout} == {"rainnc", "snownc"}
     assert not any(i.signed_fallout for i in row(6).surface_accumulators)
+
+
+def _mad_and_eta_rows():
+    from woof.hex.species_row import engine_species_row, register_engine_row
+
+    mad = register_engine_row(engine_species_row(
+        scheme_name="t_madwrf", mp_physics=96, species=("qv", "qc", "qi", "qs"),
+        mass_species=("qv", "qc", "qi", "qs")))
+    eta = register_engine_row(engine_species_row(
+        scheme_name="t_eta", mp_physics=95, species=("qv", "qt"), mass_species=("qv",)))
+    return mad.names(), eta.names()
+
+
+def test_rows_without_the_leading_triple_read_their_own_species_from_the_init():
+    import pytest
+    from woof.hex.drivers import run_cuda_v841_forecast as forecast
+
+    mad, eta = _mad_and_eta_rows()
+    init = {name: None for name in ("qv", "qc", "qr", "qi", "qs", "qg")}
+    # MAD-WRF: no rain slot, so the init's qr is not read; the row's four species are.
+    assert forecast.select_initial_scalar_names(init, mad) == ("qv", "qc", "qi", "qs")
+    # Eta: only vapour from the analysis; the total condensate starts at WRF's zero.
+    assert forecast.select_initial_scalar_names(init, eta) == ("qv",)
+    # A row mass the init lacks is still a partial row, not a silent cold start.
+    with pytest.raises(ValueError, match="partial"):
+        forecast.select_initial_scalar_names({"qv": None, "qc": None}, mad)
+    with pytest.raises(Exception, match="begin with qv"):
+        forecast.select_initial_scalar_names({"qc": None}, ("qc", "qv"))

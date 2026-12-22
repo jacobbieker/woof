@@ -1579,17 +1579,7 @@ def select_initial_scalar_names(
     variables = _species_variables(variables)
     names = tuple(model_names)
     if names[:len(SOURCE_SCALAR_NAMES)] != tuple(SOURCE_SCALAR_NAMES):
-        # Refused by name: MAD-WRF (mp_physics=96) advects qc, qi and qs passively and
-        # its row has no rain slot in third place; Eta (95) is qv, qt; the hex scalar block, the init
-        # emitter and the LBC species carry rows that begin qv, qc, qr only.
-        raise ConfigurationRefusal(
-            "scalar_names", names,
-            "the model species row must begin with qv, qc and qr: the hex "
-            "scalar block, the init emitter and the lateral-boundary species "
-            "all key on that leading triple (MAD-WRF, mp_physics=96, passively "
-            "advects qc/qi/qs and starts from an init that carries none of them; "
-            "Eta, mp_physics=95, carries total condensate qt and no qc/qr)",
-            "a microphysics scheme whose species row begins qv, qc, qr")
+        return _select_initial_names_off_triple(variables, names)
     missing_source = [name for name in SOURCE_SCALAR_NAMES if name not in variables]
     if missing_source:
         raise ValueError(f"init is missing required source species {missing_source}")
@@ -1634,6 +1624,53 @@ def select_initial_scalar_names(
             f"missing {missing}; a cold start would discard carried condensate"
         )
     return names
+
+
+
+#: Engine state a row carries beside its transported species that WRF cold-starts at zero rather than from the
+#: analysis: Eta's (mp_physics=95) total condensate ``qt`` (Registry scalar CWM; WRF ARW starts it at zero and
+#: rebuilds qc/qr/qs from it on the first call).
+_COLD_ZERO_ROW_STATE = frozenset(("qt",))
+
+
+def _select_initial_names_off_triple(
+    variables: Mapping[str, Any], names: tuple[str, ...],
+) -> tuple[str, ...]:
+    """The carried species of a row that does not begin qv, qc, qr.
+
+    MAD-WRF (mp_physics=96) is qv, qc, qi, qs: it has no rain slot.  Eta (mp_physics=95) is qv and the total
+    condensate qt: it has no qc or qr slot.  The init still writes qv, qc and qr; a species the row has no slot
+    for is not read (WRF's own packages for these schemes do not allocate it either, and Eta rebuilds qc, qr and
+    qs from qt, which ARW starts at zero), and a row member the init does not carry starts cold only when it is
+    one of the two kinds a cold start is faithful for: engine state WRF zero-starts, or a trailing number.  Any
+    other missing mass is refused as partial, as for the leading-triple rows.
+    """
+
+    if not names or names[0] != "qv" or "qv" not in variables:
+        raise ConfigurationRefusal(
+            "scalar_names", names,
+            "the model species row must begin with qv, and the init must carry qv: vapour is the first species "
+            "of every hex scalar block",
+            "a microphysics scheme whose species row begins qv")
+    from woof.hex.species_row import NUMBER, species_row_for_names
+    row = species_row_for_names(names)
+    classes = {d.name: d.species_class for d in row.species}
+    numbers = {name for name, kind in classes.items() if kind == NUMBER} | {"nc", "ni", "nr", "ns", "ng", "nh"}
+    carried = tuple(name for name in names if name in variables)
+    missing = [name for name in names if name not in variables]
+    cold = [name for name in missing if name in _COLD_ZERO_ROW_STATE or name in numbers]
+    if len(cold) != len(missing):
+        raise ValueError(
+            f"init carries a partial model species row: present {list(carried)}, missing "
+            f"{[name for name in missing if name not in cold]}; a cold start would discard carried condensate")
+    prefix = tuple(name for name in names if name in variables)
+    if prefix != names[:len(prefix)]:
+        raise ConfigurationRefusal(
+            "scalar_names", names,
+            f"the init carries {list(carried)} of the row {list(names)} but not as its leading run; the cold-start "
+            "species are the trailing ones",
+            "an init carrying the row's leading species")
+    return prefix
 
 
 def _pbl_owned_initial_values() -> dict[str, float]:
