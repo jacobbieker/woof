@@ -317,14 +317,15 @@ def _name_next(running: Mapping[str, Any], following: Mapping[str, Any]) -> None
         env={k: following["env"][k] for k in RESIDENT_SEGMENT_VARIABLES if k in following["env"]}))
 
 
-def _await(proc, running: Mapping[str, Any], following: Mapping[str, Any] | None, poll_seconds: float):
-    """Wait for a segment to end.  Returns ``(exit code, the process if it goes on with ``following``)``."""
+def _await(proc, running: Mapping[str, Any], following: Mapping[str, Any] | None, poll_seconds: float, look):
+    """Wait for a segment to end, calling ``look`` at every poll.  Returns ``(exit code, the process if it goes on with ``following``)``."""
 
     from .moving_control import RESIDENT_CLOSED, RESIDENT_READY
 
     seg, named = Path(running["path"]), following is None
     while True:
         ended = proc.poll()
+        look()
         if not named and (seg / "control" / RESIDENT_READY).is_file():
             _name_next(running, following)
             named = True
@@ -343,14 +344,14 @@ def _macro_seconds(segment: Path, dt: float) -> float:
     return dt * top
 
 
-def _state_hashes(segment: Path) -> dict[str, str]:
-    """The state's hashes before and after the epoch change that began ``segment`` (none if it never got there)."""
+def _epoch_change(segment: Path) -> dict[str, str] | None:
+    """The state's hashes before and after the epoch change that began ``segment``; None until it is made."""
 
-    receipt = segment / "fc" / "native-physics-receipt.json"
-    if not receipt.is_file():
-        return {}
-    carry = (json.loads(receipt.read_text()).get("moving_remap") or {}).get("epoch_carry") or {}
-    return {key: carry[key] for key in ("state_hash_pre", "state_hash_post") if key in carry}
+    from .moving_control import PROGRESS_NAME
+
+    progress = segment / "control" / PROGRESS_NAME
+    lines = progress.read_text().split("\n")[:-1] if progress.is_file() else []   # a line without its end is being written
+    return next((row["epoch_change"] for row in map(json.loads, lines) if "epoch_change" in row), None)
 
 
 def _stop_on_sigterm() -> None:
@@ -416,28 +417,40 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
             begin, until = launch["begin_seconds"], launch["end_seconds"]
             log(f"amr: segment {index} on {launch['epoch']} ({launch['n_cells']} cells), {begin / 3600:g} to "
                 f"{until / 3600:g} h{' in the same process' if proc is not None else ''}")
+            change = None
+            if index:
+                macro = _macro_seconds(Path(launches[index - 1]["path"]), float(case["dt_seconds"]))
+                change = rs.adapt_row_from_patch(
+                    epochs[index]["record"], adapt_index=index - 1, t_adapt_s=begin,
+                    macro_index=int(round(begin / macro)), macro_step_s=macro, look_cadence_s=frame, look_phase_s=0.0,
+                    determinism=os.environ.get("WOOF_DETERMINISM", "default"), physics_mode="correct",
+                    woof_commit=str(getattr(woof, "__version__", "unknown")),
+                    base_epoch=epochs[1]["record"]["epoch_before"], config_hash=rs.config_hash(case["amr"]))
+
+            def look() -> None:
+                # the row is written when the change is made, so a run that dies later in the segment keeps it
+                nonlocal change
+                hashes = None if change is None else _epoch_change(seg)
+                if hashes is not None:
+                    rs.append(schedule, dict(change, **hashes))
+                    change = None
+
             started = time.monotonic()
             if proc is None:
                 with (seg / "forecast.log").open("w") as stream:
                     proc = start_child(launch["command"], stdout=stream, env=launch["env"], cwd=str(out))
             following = launches[index + 1] if resident and index + 1 < len(launches) else None
-            rc, proc = _await(proc, launch, following, poll_seconds)
+            rc, proc = _await(proc, launch, following, poll_seconds, look)
+            look()   # a change made since the last poll
             row.update(rc=rc, wall_seconds=round(time.monotonic() - started, 1))
             record["segments"].append(row)
             _write(out / "amr-run.json", record)
-            if index:
-                macro = _macro_seconds(Path(launches[index - 1]["path"]), float(case["dt_seconds"]))
-                rs.append(schedule, rs.adapt_row_from_patch(
-                    epochs[index]["record"], adapt_index=index - 1, t_adapt_s=begin,
-                    macro_index=int(round(begin / macro)), macro_step_s=macro, look_cadence_s=frame, look_phase_s=0.0,
-                    determinism=os.environ.get("WOOF_DETERMINISM", "default"), physics_mode="correct",
-                    woof_commit=str(getattr(woof, "__version__", "unknown")),
-                    base_epoch=epochs[1]["record"]["epoch_before"], config_hash=rs.config_hash(case["amr"]),
-                    **_state_hashes(seg)))
             if rc != 0:
                 why = route_refusal(seg) or door_refusal(seg, rc)
                 raise AmrRefusal(f"segment {index} ({launch['epoch']}): "
                                  + (why or f"exit {rc}; read {seg / 'forecast.log'}"))
+            if change is not None:
+                raise AmrRefusal(f"segment {index} ended without carrying the state onto {launch['epoch']}")
             if not carrier_sealed(boundary):
                 raise AmrRefusal(f"segment {index} ended without sealing {boundary}: this forecast route has no moving "
                                  "hooks, so an epoch change cannot carry its state")

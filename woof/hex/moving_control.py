@@ -130,6 +130,10 @@ class MovingControl:
             stream.flush()
             os.fsync(stream.fileno())
 
+    def epoch_changed(self, hashes: dict[str, str]) -> None:
+        """The state was remapped onto this segment's mesh: its hashes before and after."""
+        self._append(PROGRESS_NAME, {"epoch_change": hashes})
+
     def stop_request(self) -> dict[str, Any] | None:
         path = self.directory / STOP_NAME
         if not path.is_file():

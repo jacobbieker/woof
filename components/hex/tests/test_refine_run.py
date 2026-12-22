@@ -8,6 +8,7 @@ import sys
 import textwrap
 import time
 
+import numpy as np
 import pytest
 
 from woof.hex import moving_case, moving_members, moving_run, refine_prepare, refine_run
@@ -30,8 +31,11 @@ while True:
     if mode in ("fail", "resident-fail") and epoch == "epoch-001": sys.exit(1)
     if epoch != "epoch-000":
         (seg / "fc").mkdir(); (seg / "fc" / "mpas-lts-receipt.json").write_text(json.dumps(dict(rates=[1, 2])))
-        (seg / "fc" / "native-physics-receipt.json").write_text(json.dumps(dict(moving_remap=dict(epoch_carry=dict(
-            state_hash_pre="pre " + epoch, state_hash_post="post " + epoch)))))
+        if mode != "uncarried":
+            with (control / "progress.jsonl").open("a") as stream:
+                stream.write(json.dumps(dict(epoch_change=dict(state_hash_pre="pre " + epoch,
+                                                               state_hash_post="post " + epoch))) + "\n")
+        if mode == "die-later": sys.exit(1)
     spec, following = None, control / "resident-next.json"
     if env.get("WOOF_HEX_MOVING_RESIDENT") == "1" and mode.startswith("resident"):
         (control / "resident-ready.json").write_text("{}")
@@ -105,7 +109,8 @@ def test_each_epoch_resumes_the_one_before_it_and_the_schedule_holds_the_step_th
     assert [(a["t_adapt_s"], a["macro_step_s"], a["macro_index"]) for a in adapts] == [(3600, 90, 40), (7200, 180, 40)]
 
 
-@pytest.mark.parametrize("mode, why", [("unsealed", "without sealing"), ("early", "stopped at 3540 s"),
+@pytest.mark.parametrize("mode, why", [("unsealed", "without sealing"), ("uncarried", "without carrying"),
+                                       ("early", "stopped at 3540 s"),
                                        ("fail", r"segment 1 \(epoch-001\): exit 1"),
                                        ("resident-fail", r"segment 1 \(epoch-001\): exit 1")])
 def test_a_segment_that_did_not_carry_its_state_stops_the_run(prepared, mode, why):
@@ -115,6 +120,22 @@ def test_a_segment_that_did_not_carry_its_state_stops_the_run(prepared, mode, wh
     assert "finished" not in json.loads((out / "amr-run.json").read_text())
     with pytest.raises(AmrRefusal, match="already holds a run"):
         go("plain")
+
+
+def test_an_epoch_change_stays_in_the_schedule_when_its_segment_dies(prepared):
+    go, out = prepared
+    with pytest.raises(AmrRefusal, match="exit 1"):
+        go("die-later")
+    rows = [json.loads(line) for line in (out / "amr-schedule.jsonl").read_text().splitlines()]
+    assert [r["state_hash_post"] for r in rows] == ["post epoch-001"]
+
+
+def test_a_process_that_exits_right_after_handing_over_ends_the_next_segment(tmp_path):
+    (tmp_path / "control").mkdir()
+    (tmp_path / "resident-closed.json").write_text("{}")
+    proc = subprocess.Popen([sys.executable, "-c", "raise SystemExit(3)"])
+    proc.wait()
+    assert refine_run._await(proc, dict(path=str(tmp_path)), None, 0.01, lambda: None) == (0, proc)
 
 
 def test_epochs_of_another_case_are_refused_and_new_adapt_times_are_not(prepared, tmp_path):
@@ -232,3 +253,23 @@ def test_the_class_ladder_is_measured_from_the_finest_cell_of_any_epoch(tmp_path
     assert _reference_spacing() is None
     monkeypatch.setenv("WOOF_HEX_LTS_REFERENCE_SPACING_M", "50500.0")
     assert _reference_spacing() == 50500.0
+
+
+def test_the_next_epoch_s_classes_are_predicted_on_the_run_s_ladder(tmp_path, monkeypatch):
+    from types import SimpleNamespace as NS
+
+    from woof.hex import fullstep_lts_admission
+    from woof.hex.mpasphys.moving_lts_prepare_v842 import predict
+
+    seen = {}
+
+    def admit(*a, **words):
+        seen.update(words)
+        return np.ones(1, int), {}
+
+    monkeypatch.setattr(fullstep_lts_admission, "admit_mesh_rates", admit)
+    monkeypatch.setenv("WOOF_HEX_LTS_REFERENCE_SPACING_M", "50500.0")
+    layout = NS(configs=dict(config_dt=90, config_number_of_sub_steps=2))
+    mesh = NS(arrays={}, variable_dimensions={})
+    assert predict(NS(fullstep_lts_mode="active"), layout, None, (mesh, NS(vertical_grid=None), None, None, None, None, None)) is None
+    assert seen["reference_spacing_m"] == 50500.0
