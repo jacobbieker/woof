@@ -102,7 +102,9 @@ The diurnal cases put points 70-75 just inside the local-time windows
 second and 77-78 no sunlight. The `dense` cases (COARE) raise point 51's
 density to 1.2 and keep point 41 from a NaN: E3SM's NaN bits are the
 machine's, so E3SM's own NaNs appear only in aborts (the `tie_` cases
-carry the quiet NaN put in).
+carry the quiet NaN put in, except `tie_nan_sst`, where the arithmetic
+makes a NaN and its sign is the hardware's; that case is compared with every
+NaN as one word).
 
 Not in the fixture (refused by the port): COARE with the explicit stress
 segfaults in E3SM (cor30a reads `wsresp(n)` of an unallocated array passed

@@ -288,7 +288,10 @@ def test_outside_exact_mode_the_earlier_order_is_kept(name):
             fx.run_gpu(case, "correct")
     else:
         ustar = _col(case, "So_ustar")
-        assert np.isnan(fx.run_gpu(case, "correct")["xao"][10, ustar])
+        got = fx.run_gpu(case, "correct")["xao"]
+        assert np.isnan(got[10, ustar])
+        if name == "tie_nan_height":  # the first height MAX's order alone moves this one
+            assert np.isnan(got[10, _col(case, "So_duu10n")])
         assert np.isfinite(fx.load_fixture()[0][name]["xao"][10, ustar])
 
 
