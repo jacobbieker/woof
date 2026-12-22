@@ -11,7 +11,7 @@ releases and is kept as upstream wrote it.
   (`config_cvmix_background_scheme = 'latitude-dependent'`), which was refused. Word-exact against
   E3SM v3.2.0 in exact mode. Correction `woof_e3sm_pp_background` (on in correct mode, this scheme
   only): PP shear mixing no longer loses a background it never had, which left negative
-  diffusivities. No default change.
+  diffusivities and no background viscosity. No default change.
 - MPAS-Ocean, E3SM lane: tidal potential, tidal boundary and topographic wave drag
   (`config_use_tidal_potential_forcing`, `config_use_tidal_forcing`,
   `config_use_topographic_wave_drag`; all off by default). Word-exact against E3SM v3.2.0 in exact

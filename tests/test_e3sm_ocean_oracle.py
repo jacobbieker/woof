@@ -842,8 +842,20 @@ def test_pp_shear_leaves_no_negative_diffusivity_in_correct_mode(monkeypatch, re
     case = _case("e3sm_latitude_background_split")
     nc, field = case["dims"]["nCells"], "diagnostics/vertDiffTopOfCell"
     assert reference[case["name"]][field][:nc].min() == -case["config"]["config_cvmix_background_diffusion"]
+    from woof.hex.mpas_ocean_e3sm import cvmix
+    assert cvmix.keeps_pp_background({"config_physics_mode": "correct"})
+    assert not cvmix.keeps_pp_background({"config_physics_mode": "exact"})
     kept = split_step.run_case({**case, "config": {**case["config"], "woof_e3sm_pp_background": "keep"}})
     assert kept[field][:nc].min() == 0.0
+    # below the boundary layer the step differs from E3SM's by what E3SM took out, and by nothing else
+    ref, config = reference[case["name"]], case["config"]
+    bottom, index = case["pools"]["mesh"]["maxLevelCell"], np.ceil(ref["diagnostics/indexBoundaryLayerDepth"])
+    below = [(c, k) for c in range(nc) for k in range(int(index[c]) + 1, int(bottom[c]))]
+    assert len(below) > 40
+    at = tuple(np.array(below).T)
+    for name, knob in ((field, "config_cvmix_background_diffusion"),
+                       ("diagnostics/vertViscTopOfCell", "config_cvmix_background_viscosity")):
+        np.testing.assert_allclose((kept[name] - ref[name])[at], config[knob], rtol=1e-10, err_msg=name)
     # the constant scheme's own words stay: only the latitude-dependent one is corrected
     case = _case("e3sm_cvmix_no_kpp")
     out = split_step.run_case({**case, "config": {**case["config"], "woof_e3sm_pp_background": "keep"}})

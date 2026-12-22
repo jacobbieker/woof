@@ -1132,7 +1132,7 @@ so with its default cut-off of 500 m a layered ocean has no wave drag at all.
 the shear mixing is added as it is. E3SM (`'e3sm'`) first takes the constant
 background out of it, which it never had, so the diffusivity is negative where
 the latitude-dependent background has tapered off and the shear mixing is
-weak. The 'constant' and 'BryanLewis' schemes keep E3SM's subtraction in both
+weak, and the background viscosity is lost everywhere. The 'constant' and 'BryanLewis' schemes keep E3SM's subtraction in both
 modes.
 `woof_e3sm_filter_btr_tend`, `'column'` in correct mode
 (`config_filter_btr_mode` with `'RK4'`): the velocity tendency loses its

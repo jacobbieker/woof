@@ -12,9 +12,9 @@ ahead of it, :func:`surface_layer` KPP's part of
 * the background is a scheme, ``config_cvmix_background_scheme``: 'none',
   'constant', 'BryanLewis' (a profile in depth, the viscosity
   ``config_cvmix_prandtl_number`` times the diffusivity) or
-  'latitude-dependent' (the diffusivity falls to zero over about 8 degrees up
-  to ``config_cvmix_background_diffusion_max_latitude``, a signed latitude:
-  everything south of it keeps the background);
+  'latitude-dependent' (the diffusivity falls to zero over the 8 degrees south
+  of ``config_cvmix_background_diffusion_max_latitude``, a signed latitude, and
+  is whole south of those);
 * KPP's surface layer means weigh each level by its thickness, and the bulk
   Richardson number's shear takes both velocity components;
 * the Ekman limit (``config_cvmix_kpp_EkmanOBL``) acts under stable forcing
@@ -32,13 +32,14 @@ the step's own.
 
 E3SM takes the constant background back out of PP's shear mixing, which never
 had it. Beside a background that tapers off that leaves a negative
-diffusivity wherever the shear mixing is weaker than it:
-``woof_e3sm_pp_background = 'keep'`` (correct mode, the latitude-dependent
+diffusivity wherever the shear mixing is weaker than it (and takes the
+viscosity's background away everywhere): ``woof_e3sm_pp_background = 'keep'`` (correct mode, the latitude-dependent
 scheme only) takes nothing out.
 
-Refused by name: the wave-driven (Langmuir) options, the enhanced diffusivity off (the pinned CVMix's words there are
-not those of the Apache-2.0-licensed CVMix the port is taken under; NOTICE,
-PROVENANCE), and what E3SM itself stops on.
+Refused by name: the wave-driven (Langmuir) options, the enhanced diffusivity
+off (the pinned CVMix's words there are not those of the Apache-2.0-licensed
+CVMix the port is taken under; NOTICE, PROVENANCE), and what E3SM itself
+stops on.
 """
 from __future__ import annotations
 

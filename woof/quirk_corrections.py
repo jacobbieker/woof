@@ -322,7 +322,7 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "woof_e3sm_pp_background", "mpas_ocean", "e3sm", "keep",
         "PP shear mixing with the latitude-dependent CVMix background (E3SM v3.2.0 ocean)",
         "nothing is taken out of the shear mixing; E3SM takes out a constant background it never had, which leaves "
-        "a negative diffusivity where the latitude-dependent one tapers off"),
+        "a negative diffusivity where the latitude-dependent one tapers off, and no background viscosity"),
     QuirkCorrection(
         "woof_e3sm_filter_btr_tend", "mpas_ocean", "e3sm", "column",
         "config_filter_btr_mode with 'RK4' (E3SM v3.2.0 ocean)",
