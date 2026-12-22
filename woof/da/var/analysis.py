@@ -643,7 +643,7 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     the hybrid 3DEnVar) adds the hydrometeor control variables: ``xa`` gains ``qcw qrn qci qsn
     qgr`` and the analysis those of :data:`HYDRO_FIELDS` the first guess has
     (:func:`add_hydrometeors`).  Of the observations here only a hydrometeor pseudo observation
-    (:mod:`~woof.da.var.pseudo_wrfda`) sees them, so with others they stay as they were.
+    (:mod:`~woof.da.var.pseudo_wrfda`) sees them, so with others only negative values change (to 0).
     """
     if rtm_emulator is not None:
         return _analyse_with_rtm_emulator(dict(locals()))

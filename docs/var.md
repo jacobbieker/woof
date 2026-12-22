@@ -1408,9 +1408,11 @@ variables. `--cloud-var-scaling` and `--cloud-len-scaling` are its `var_scaling6
   increment.
 - Of the observations `woof var` reads, only a hydrometeor pseudo observation sees these variables
   (WRFDA's others are radar and all-sky radiances, not ported). With any other observations the
-  hydrometeors get no increment and the rest of the analysis is option 0's. The option is the base for
+  hydrometeors get no increment and the rest of the analysis is option 0's (except with
+  `precondition_cg`, whose weights count the new variables, as WRFDA's do). The option is the base for
   hydrometeors from an ensemble (`alpha_hydrometeors`), which is not ported yet.
-- 3D-Var, FGAT and the hybrid 3DEnVar take it. Refused: 4D-Var, 4DEnVar, `multi_inc`, options 1 (total
+- 3D-Var, FGAT and the hybrid 3DEnVar take it. The hybrid has dot-product and tier tests but no WRFDA
+  comparison; FGAT was run once (8 iterations, conventional observations) and gave option 0's words. Refused: 4D-Var, 4DEnVar, `multi_inc`, options 1 (total
   water) and 2 (statistics from `be.dat`), `vert_evalue = 2`, and a scaling of 0 (WRFDA then skips the
   filter and the standard deviation together).
 
@@ -1418,8 +1420,9 @@ Against WRFDA 4.8.1 (`tests/test_var_cloud_cv.py`, `WOOF_WRFDA481_CLOUD_DIR`; on
 each species, 0.001 with error 0.0005, on the tutorial's first guess given the hydrometeors of a WSM6
 forecast; a negative one with `var_scaling8 = 4`, `len_scaling8 = 2.5`; and one on the tutorial's own first
 guess): `J_0`, `|g_0|` and the final `J` agree to 1e-12 relative, and every field of the analysis to one
-binary32 ulp of its largest value. With the tutorial's conventional observations WRFDA's own cost and
-gradient are the same with option 3 as with 0.
+binary32 ulp of its largest value. With the tutorial's conventional observations WRFDA's cost and
+gradient are the same with option 3 as with 0, and woof's analysis with option 3 has WRFDA's binary32 words
+in all 13 fields after the same 29 iterations (a manual run, 2026-12-22).
 
 ## Checked against WRFDA 4.7.1
 
