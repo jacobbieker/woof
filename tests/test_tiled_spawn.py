@@ -78,8 +78,11 @@ def _physics_experiment():
     scheme = dict(ra_lw_physics=1, ra_sw_physics=1, radt=1.0,
                   mp_physics=1, sf_sfclay_physics=1, sf_surface_physics=2,
                   bl_pbl_physics=1, num_soil_layers=4)
-    return replace(exp, domains=tuple(
-        replace(dc, run=replace(dc.run, **scheme, specified=False)) for dc in exp.domains))
+    root, child = (replace(dc, run=replace(dc.run, **scheme, specified=False))
+                   for dc in exp.domains)
+    # Large enough that a 24-cell tile and its halo fit inside the nest.
+    return replace(exp, domains=(root, replace(
+        child, run=replace(child.run, nx=72, ny=72))))
 
 
 def _statics(ny, nx):
