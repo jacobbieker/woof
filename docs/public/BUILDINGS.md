@@ -573,19 +573,20 @@ lose the vortex: on the hex route it falls from 0.51 to 0.04 in five minutes.
 There the 2-D WRF case stays. The hex street varies along its length, and
 the vortex forms again (0.41 at ten minutes). So does the WRF route's once
 it has 20 rows and a start that is not uniform along the street, with the
-same heat code. So the sign follows the number of dimensions, not the route.
+same heat code: on that route the number of dimensions alone turns the sign.
+(The hex case cannot be run in 2-D.)
 The heat is not the cause: both routes heat the right wall by the same flux
 law and close the budget. In the first step (WRF cells of 2.5 m here) the
 windward wall's air warms by 0.078 K/s on the WRF route and 0.073 on the hex
-one. The hex flux is the lower there, 174 against 233 W per m2 of smooth
-wall, and level with the WRF route's once the flow has developed.
+one. Per m2 of wall face the developed flux is the same, 64 W on both. In
+the first step the hex one is the lower, 108 against 233.
 
 **How far to trust it.** On the 3-D WRF route a heated windward wall does not
 weaken the vortex; it strengthens it a little, by about as much as two
-unheated starts differ. The 40 K run swings from -0.06 to 0.75 between
+unheated starts differ. The 40 K run swings from 0.04 to 0.75 between
 minutes. The hex route shows a larger gain mainly because its unheated vortex
 is weaker, about half the 3-D WRF route's. That rests on one
-hex run which is itself unsteady (0.10 to 0.53 by minute, 0.04 to 0.26 by
+hex run which is itself unsteady (0.10 to 0.22 by minute, 0.04 to 0.26 by
 band of latitude), and its reason is not established.
 
 Measurements show the opposite, a weaker vortex. The Froude number

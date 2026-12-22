@@ -451,7 +451,7 @@ def _run(kind, steps=6):
 
 
 def test_both_canyons_report_a_heated_street():
-    """A few steps of each benchmark: wiring, budget, and a w of the wind's size (rho_w over rho)."""
+    """A few steps of each benchmark: the metrics exist, are finite and of a street's size, and the budget closes."""
     _cp()
     from woof.verify.cases import hex_obstacles, obstacle_canyon
 
