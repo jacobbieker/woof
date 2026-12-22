@@ -494,7 +494,7 @@ def _cloud_kwargs(args) -> tuple[dict, dict | None]:
             if v is not None:
                 raise ValueError(f"{flag} needs --cloud-cv-options 2 or 3")
         return {}, None
-    for flag, on in (("--4dvar", args.var4d), ("--4denvar", args.use_4denvar), ("--multi-inc", args.multi_inc)):
+    for flag, on in (("--4denvar", args.use_4denvar), ("--multi-inc", args.multi_inc)):
         if on:
             raise ValueError(f"--cloud-cv-options {args.cloud_cv_options} with {flag} is not ported")
     from woof.da.var.be_dat import BeConfig

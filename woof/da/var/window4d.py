@@ -21,9 +21,13 @@ docs/dev/WRFDA-4DVAR-PLAN.md, PR 4D.3).
 **Moisture.**  On a moist window (``Window.inputs`` holds qv, qc and qr:
 P3a's moist binding, mp_physics 0) ``moisture="advect"`` (the default there)
 starts the window's ``qv`` from ``g_qv`` and reads each slot's ``g_qv``
-back, as WRFDA's TL model advects ``g_moist``; qc and qr start at zero
-(``cloud_cv_options = 0``: WRFDA's transfer gives them no perturbation) and
-nothing observes them.  On a dry window ``moisture="persist"`` (the default
+back, as WRFDA's TL model advects ``g_moist``.  The hydrometeors start at
+zero with ``cloud_cv_options = 0`` (WRFDA's transfer gives them no
+perturbation) and from the TL state's ``qc qr qi qs qg`` with 2 or 3, those
+the window carries (WRFDA's ``f_g_qc`` ..; a dry window has none).  They are
+not handed back at the slots: nothing here observes them there, and they
+reach the observations through the model (the simplified physics, the
+moist density).  On a dry window ``moisture="persist"`` (the default
 there, and the only option) holds the ``qv`` perturbation constant over the
 window (its adjoint sums the slots' forcings): not WRFDA's moist TL, meant
 for the dry OSSE (L2).  Each option is refused on the other kind of
@@ -472,6 +476,12 @@ class WindowModel:
             raise ValueError("moisture='persist' on a moist window: its qv tangent moves with the flow, "
                              "so the slots' g_qv are the window's ('advect')")
         self.moisture = moisture
+        #: The hydrometeors the TL state may start (WRFPLUS's g_moist package: none without
+        #: microphysics, though woof's window then carries qc and qr), and whether :meth:`ad`
+        #: returns their adjoint (``cloud_cv_options`` 2 or 3: FourDObsTerm sets it).
+        self.hydro = (tuple(k for k in t4.HYDRO_TL_KEYS if k in window.inputs)
+                      if moisture == "advect" and getattr(window, "physics", None) is not None else ())
+        self.hydro_adjoint = False
         if to_device is None:
             _refuse_metal()
         self.window = window
@@ -819,6 +829,9 @@ class WindowModel:
         dx0["php"] = self._dev(to_window(g0["ph_2"]))
         if self.moisture == "advect":
             dx0["qv"] = self._dev(to_window(g0["qv"]))
+            for k in self.hydro:
+                if k in g0:
+                    dx0[k] = self._dev(to_window(g0[k]))
         for n, v in self.boundary_increment(g0, g_end).items():
             dx0[n] = self._dev(v)
         acc_names = {"u_2": "u", "v_2": "v", "t_2": "thp", "p": "p_pert"}
@@ -874,6 +887,8 @@ class WindowModel:
                "p": a0["p"], "ph_2": a["php"]}
         if self.moisture == "advect":
             out["qv"] = a["qv"]   # not one of wrfda_tl_start's fields either
+            if self.hydro_adjoint:
+                out.update({k: a[k] for k in self.hydro})
         out = {k: from_window(self._host(v)) for k, v in out.items()}
         if self.lbc == "wrfda":   # the tables' adjoint, through lbc_tl's
             base, consts, width, seconds = self._lbc_args()
