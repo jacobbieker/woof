@@ -987,7 +987,7 @@ def test_v842s_land_ice_corrections_apply_to_e3sm(monkeypatch):
     ("config_sgr_flux_vertical_location", {"config_sgr_flux_vertical_location": "middle"}),
     ("config_subglacial_runoff_mode", {"config_use_bulk_thickness_flux": False}),
     ("config_use_sgr_opt_temp_prescribed", {"config_land_ice_flux_mode": "off"}),
-    ("config_use_sgr_opt_salt_prescribed", {"config_use_sgr_opt_salt_prescribed": True,
+    ("config_use_sgr_opt_salt_prescribed", {"config_use_sgr_opt_salt_prescribed": True, "config_sw_absorption_type": "none",
                                             "config_use_activeTracers_surface_bulk_forcing": False})))
 def test_land_ice_refusals(monkeypatch, knob, config):
     monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
