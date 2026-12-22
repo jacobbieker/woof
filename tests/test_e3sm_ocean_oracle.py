@@ -1991,6 +1991,28 @@ def test_the_outermost_halo_edges_of_a_split_implicit_cold_start(name, edge, kep
     assert float(pools["state"]["normalVelocity"][edge, top]) == 0.0
 
 
+@pytest.mark.parametrize("edge, refused", ((100, True), (99, False)))
+@pytest.mark.parametrize("beside", (False, True))
+def test_a_filtered_split_implicit_cold_start_checks_the_baroclinic_velocity_it_takes(edge, refused, beside):
+    """config_filter_btr_mode puts the given normalBaroclinicVelocity into the
+    velocity past nEdgesHalo(config_num_halos), and the split's own before it."""
+    from woof.verify import mpas_ocean_stream as stream
+    case = _case("e3sm_si_none_cold_filter")
+    pools = stream.on_device(oo.fields(case), case)
+    mesh = pools["mesh"]
+    mesh["nEdgesArray"], mesh["nCellsArray"] = np.array([60, 80, 90, 100, 120]), np.array([40, 40, 40, 40])
+    level = int(mesh["maxLevelEdgeTop"][edge]) - (not beside)
+    assert 0 <= level < int(mesh["maxLevelEdgeBot"][edge])
+    pools["state"]["normalBaroclinicVelocity"][edge, level] = np.nan
+    configs = {**case["config"], "config_physics_mode": "correct"}
+    if refused:
+        with pytest.raises(ConfigurationRefusal, match="normalBaroclinicVelocity"):
+            split_step.split_init(pools=pools, configs=configs, dt=case["dt"])
+        return
+    split_step.split_init(pools=pools, configs=configs, dt=case["dt"])
+    assert np.isfinite(float(pools["state"]["normalVelocity"][edge, level]))
+
+
 @pytest.mark.parametrize("name", ("e3sm_split_defaults", "e3sm_rk4_defaults"))
 def test_an_unread_fill_ran_before_and_keeps_its_words(name):
     case = _case(name)

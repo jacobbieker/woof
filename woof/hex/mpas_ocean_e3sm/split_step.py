@@ -261,7 +261,8 @@ def split_init(*, pools: dict, configs: dict, dt: float | None = None) -> None:
     """The integrator's init (:func:`_integrator_init`), with the values outside
     the columns set or refused around it (:mod:`.outside_columns`): call
     it once before the first step, with every integrator."""
-    outside_columns.check_water(pools=pools, configs=configs)
+    outside_columns.check_water(pools=pools, configs=configs, given=outside_columns.baroclinic_given(
+        pools["mesh"], configs, integrator(configs)))
     outside_columns.define(pools=pools, configs=configs)
     outside_columns.check_water(pools=pools, configs=configs,
                                 beside=outside_columns.beside_reads(configs, integrator(configs)),
