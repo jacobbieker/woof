@@ -69,6 +69,7 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 
 from .cuda_fp32 import CUDA_FTZ_HELPERS
+from .fullstep_lts_admission import interface_damping_mode
 from .fullstep_lts_classes import (
     SCRATCH_FLAG, ClassPlan, child_flux_intervals, lts_acoustic_substeps, macro_schedule,
     plan_macros, plane_weights, planes_per_step, trajectory_plane)
@@ -412,6 +413,27 @@ _KERNEL_NAMES = ("lts_fill7", "lts_fill2", "lts_publish7", "lts_publish2", "lts_
                  "lts_copy_columns", "lts_flux_record", "lts_flux_keep", "lts_flux_impose",
                  "lts_theta_impose")
 INTERFACE_FLUX_MODES = ("matched", "own")
+
+
+def undamp_interface(driver: Any, layout: Any, interface_edges: np.ndarray) -> int:
+    """Take the divergence damping off every local copy of an edge between two classes; returns how many there are.
+
+    Every copy, not only the owned ones: a block damps its neighbours' edges itself (cuda_driver, round C), so two
+    blocks would hold two winds on one edge.  The per-edge mask is the one a limited area's border uses."""
+
+    local = np.flatnonzero(np.isin(np.asarray(layout.edge_l2g), interface_edges))
+    horizontal = driver.horizontal
+    vars(horizontal).pop("divergence_damping_3d", None)    # an earlier plan's wrapper
+    if local.size:
+        mask = horizontal.mesh.spec_zone_mask_edge.copy()
+        mask[horizontal.cp.asarray(local)] = 1.0
+        damp = type(horizontal).divergence_damping_3d
+
+        def damped_inside(*fields: Any, **keywords: Any) -> Any:
+            return damp(horizontal, *fields, **dict(keywords, spec_zone_mask_edge=mask))
+
+        horizontal.divergence_damping_3d = damped_inside
+    return int(local.size)
 
 
 def _field(atmosphere: Any, name: str) -> Any:
@@ -859,6 +881,7 @@ class FullStepLtsActive:
         dzw: np.ndarray,
         clamp_audit: bool = False,
         interface_flux: str = "matched",
+        interface_damping: str | None = None,
     ) -> None:
         import cupy as cp
 
@@ -912,6 +935,7 @@ class FullStepLtsActive:
         # accepted mean momentum over each plane (base_dt / 3N of rate one) of
         # the coarser class's step.
         self.interface_flux = interface_flux
+        self.interface_damping = interface_damping_mode(interface_damping)
         self.flux_record = (cp.zeros((self.planes_per_step, nlev, slots), dtype=cp.float64)
                             if interface_flux == "matched" else None)
         self.theta_record = cp.zeros_like(self.flux_record) if self.flux_record is not None else None
@@ -949,6 +973,8 @@ class FullStepLtsActive:
             self._attach_capture(klass)
             if self.flux_record is not None and int(klass.coarse_edge.size):
                 self._attach_matched_flux(klass)
+            if self.interface_damping == "off":
+                undamp_interface(klass.driver, klass.tables.layout, plan.register_edge_global)
             atmosphere = klass.driver.atmosphere
             self._publish(klass, atmosphere, self.truth_plane)
             for level in range(plan.level_depth):
@@ -1515,6 +1541,7 @@ class FullStepLtsActive:
             "scalar_interface": None if self.scalars is None else self.scalars.stats(),
             "order": "fine first; coarser classes read recorded accepted states of finer classes",
             "interface_flux": self.interface_flux,
+            "interface_damping": self.interface_damping,
             "interface_flux_impositions": [klass.flux_imposed for klass in self.classes],
             "interface_theta_matched": bool(self.match_theta and self.flux_record is not None),
             "interface_theta_impositions": [klass.theta_imposed for klass in self.classes],

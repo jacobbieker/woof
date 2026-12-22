@@ -442,8 +442,61 @@
          deallocate(h, p, f1, f2, f3, f4)
       end do
       if (iv%num_inst > 0) call woof_dump_rad(u, iv)
+      if (iv%info(radar)%nlocal > 0) call woof_dump_radar(u, iv)
       close(u)
    end subroutine woof_dump_iv
+
+   ! ob.radar (obNN.radar), report by report, levels in order: the station's
+   ! map position, the height QC, H(x_b)'s background at the observations, and
+   ! O-B, QC and error of each field the namelist asks for.  Written only when
+   ! there are radar reports, so the other lanes' dumps are as before.
+   subroutine woof_dump_radar(u, iv)
+      use da_define_structures, only : iv_type, field_type
+      integer, intent(in) :: u
+      type (iv_type), intent(in) :: iv
+      integer :: n, k, lv, nn, m, f
+      real, allocatable :: a(:,:)
+      integer, allocatable :: hq(:)
+      type (field_type), allocatable :: g(:,:)
+      character(len=9), parameter :: an(9) = (/ 'height   ', 'model_p  ', 'model_rho', 'model_qrn', 'model_qcl', &
+         'model_qci', 'model_qsn', 'model_qgr', 'zmm      ' /)
+      character(len=3), parameter :: gn(6) = (/ 'rv ', 'rf ', 'rrn', 'rsn', 'rgr', 'rqv' /)
+      logical :: on(6)
+      n = iv%info(radar)%nlocal
+      call woof_dump_info(u, 'radar', iv, radar)
+      call woof_wi1(u, 'radar%plocal', iv%info(radar)%plocal(0:num_fgat_time))
+      call woof_w1(u, 'radar%stn_x', iv%radar(1:n)%stn_loc%x)
+      call woof_w1(u, 'radar%stn_y', iv%radar(1:n)%stn_loc%y)
+      call woof_w1(u, 'radar%stn_elv', iv%radar(1:n)%stn_loc%elv)
+      call woof_w1(u, 'radar%model_ps', iv%radar(1:n)%model_ps)
+      on = (/ .true., .true., use_radar_rhv, use_radar_rhv, use_radar_rhv, use_radar_rqv /)
+      m = sum(iv%info(radar)%levels(1:n))
+      allocate(a(m,9), hq(m), g(m,6))
+      nn = 0
+      do k = 1, n
+         do lv = 1, iv%info(radar)%levels(k)
+            nn = nn + 1
+            a(nn,1) = iv%radar(k)%height(lv); hq(nn) = iv%radar(k)%height_qc(lv)
+            a(nn,2) = iv%radar(k)%model_p(lv); a(nn,3) = iv%radar(k)%model_rho(lv)
+            a(nn,4) = iv%radar(k)%model_qrn(lv); a(nn,5) = iv%radar(k)%model_qcl(lv)
+            a(nn,6) = iv%radar(k)%model_qci(lv); a(nn,7) = iv%radar(k)%model_qsn(lv)
+            a(nn,8) = iv%radar(k)%model_qgr(lv); a(nn,9) = iv%radar(k)%zmm(lv)%inv
+            g(nn,1) = iv%radar(k)%rv(lv); g(nn,2) = iv%radar(k)%rf(lv)
+            if (use_radar_rhv) then
+               g(nn,3) = iv%radar(k)%rrn(lv); g(nn,4) = iv%radar(k)%rsn(lv); g(nn,5) = iv%radar(k)%rgr(lv)
+            end if
+            if (use_radar_rqv) g(nn,6) = iv%radar(k)%rqv(lv)
+         end do
+      end do
+      call woof_wi1(u, 'radar%height_qc', hq)
+      do f = 1, 9
+         call woof_w1(u, 'radar%'//trim(an(f)), a(:,f))
+      end do
+      do f = 1, 6
+         if (on(f)) call woof_dump_field(u, 'radar%'//trim(gn(f)), g(:,f))
+      end do
+      deallocate(a, hq, g)
+   end subroutine woof_dump_radar
 
    ! 4D.6.A2: the radiances, instrument by instrument (radN, N = 1..num_inst),
    ! pixels in WRFDA's order (slot by slot, da_sort_rad): the slot bounds
