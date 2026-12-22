@@ -249,12 +249,108 @@ def segment_env(member: Mapping[str, Any], control: Path, boundary: Path, *, sea
     return env
 
 
+def reference_spacing(epochs) -> float:
+    """The shortest cell spacing of any epoch (metres): rate 1 of the whole run's class ladder."""
+
+    from netCDF4 import Dataset
+
+    from .fullstep_lts_admission import EARTH_RADIUS_M
+    from .netcdf_lock import NETCDF
+
+    shortest = []
+    for epoch in epochs:
+        with NETCDF, Dataset(epoch["grid"]) as ds:
+            # a unit-sphere file as fullstep_lts_admission.metric_lengths reads it
+            shortest.append(float(ds["dcEdge"][...].min()) * (EARTH_RADIUS_M if ds["dcEdge"][...].max() < 10.0 else 1.0))
+    return min(shortest)
+
+
+def _launches(case, casedir: Path, out: Path, epochs, stops, end: float, history_minutes: float, *, device,
+              forecast_args, resident: bool) -> list[dict[str, Any]]:
+    """Every segment's folder, stop request, command and environment, before the first one starts."""
+
+    from .moving_case import load_case as load_member_case
+    from .moving_control import RESIDENT_ENV
+    from .moving_run import segment_command
+
+    member = load_member_case(casedir / "member-case.json")
+    source = json.loads((casedir / "stage.json").read_text())["source"] if (casedir / "stage.json").is_file() \
+        else case.get("init_source") or "gfs"
+    begin, seal, rows, reference = 0.0, None, [], reference_spacing(epochs)
+    for index, epoch in enumerate(epochs):
+        until = stops[index] if index < len(stops) else end
+        seg = out / f"segment-{index:03d}"
+        control = seg / "control"
+        control.mkdir(parents=True)
+        boundary = seg / "boundary.pkl"
+        # the segment is planned to the run's end and stopped at the adapt, as a moving segment is
+        stop = dict(stop_at_seconds=until, reason="epoch change" if until < end else "run end")
+        if until < end:
+            stop["target"] = epochs[index + 1]["name"]   # a resident process hands its state to this epoch in memory
+        (control / "stop-request.json").write_text(json.dumps(stop) + "\n")
+        command = segment_command(member, epoch["member"], seg, (end - begin) / 3600.0, history_minutes, None,
+                                  init_source=f"{source} analysis; amr {epoch['name']}", extra=list(forecast_args),
+                                  source_id=source)
+        env = segment_env(epoch["member"], control, boundary, seal=seal, device=device,
+                          operator=epoch.get("operator") if index else None,
+                          source_grid=epochs[index - 1]["grid"] if index else None)
+        env["WOOF_HEX_LTS_REFERENCE_SPACING_M"] = repr(reference)
+        # the schedule's epoch hash (of the mesh, not of its file): a released patch returns the base epoch's
+        env["WOOF_HEX_MESH_EPOCH"] = epoch["record"]["epoch_after"] if index else epochs[1]["record"]["epoch_before"]
+        if resident:
+            env[RESIDENT_ENV] = "1"
+        rows.append(dict(index=index, epoch=epoch["name"], n_cells=epoch["n_cells"], path=str(seg),
+                         begin_seconds=begin, end_seconds=until, command=[str(c) for c in command], env=env,
+                         boundary=boundary))
+        begin, seal = until, boundary
+    return rows
+
+
+def _name_next(running: Mapping[str, Any], following: Mapping[str, Any]) -> None:
+    """Give the running forecast process its next epoch (:mod:`woof.hex.mpasphys.moving_resident_v842`)."""
+
+    from .moving_control import RESIDENT_NEXT, RESIDENT_SEGMENT_VARIABLES, RESIDENT_SPEC_SCHEMA
+
+    _write(Path(running["path"]) / "control" / RESIDENT_NEXT, dict(
+        schema=RESIDENT_SPEC_SCHEMA, member=following["epoch"], index=following["index"], segment=following["path"],
+        argv=following["command"][3:], begin_seconds=following["begin_seconds"],
+        env={k: following["env"][k] for k in RESIDENT_SEGMENT_VARIABLES if k in following["env"]}))
+
+
+def _await(proc, running: Mapping[str, Any], following: Mapping[str, Any] | None, poll_seconds: float):
+    """Wait for a segment to end.  Returns ``(exit code, the process if it goes on with ``following``)``."""
+
+    from .moving_control import RESIDENT_CLOSED, RESIDENT_READY
+
+    seg, named = Path(running["path"]), following is None
+    while True:
+        ended = proc.poll()
+        if not named and (seg / "control" / RESIDENT_READY).is_file():
+            _name_next(running, following)
+            named = True
+        if (seg / RESIDENT_CLOSED).is_file():
+            return 0, proc   # even if it has exited since: that exit is the following segment's
+        if ended is not None:
+            return ended, None
+        time.sleep(poll_seconds)
+
+
 def _macro_seconds(segment: Path, dt: float) -> float:
     """The macro step a finished segment ran: its admitted top rate (one class, no LTS receipt: 1) times ``dt``."""
 
     receipt = segment / "fc" / "mpas-lts-receipt.json"
     top = max(json.loads(receipt.read_text())["rates"]) if receipt.is_file() else 1
     return dt * top
+
+
+def _state_hashes(segment: Path) -> dict[str, str]:
+    """The state's hashes before and after the epoch change that began ``segment`` (none if it never got there)."""
+
+    receipt = segment / "fc" / "native-physics-receipt.json"
+    if not receipt.is_file():
+        return {}
+    carry = (json.loads(receipt.read_text()).get("moving_remap") or {}).get("epoch_carry") or {}
+    return {key: carry[key] for key in ("state_hash_pre", "state_hash_post") if key in carry}
 
 
 def _stop_on_sigterm() -> None:
@@ -270,13 +366,18 @@ def _stop_on_sigterm() -> None:
 
 
 def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, history_minutes: float = 60.0,
-        device: str | None = None, forecast_args=(), log=print) -> dict[str, Any]:
-    """Integrate the prepared epochs one after another; returns the run record (``amr-run.json``)."""
+        device: str | None = None, forecast_args=(), resident: bool = True, poll_seconds: float = 0.5,
+        log=print) -> dict[str, Any]:
+    """Integrate the prepared epochs one after another; returns the run record (``amr-run.json``).
+
+    ``resident``: one forecast process runs every epoch it can.  It prepares the next epoch beside the running one
+    and hands the state over in memory; a route without that hand-off seals to a file and the next epoch starts its
+    own process.
+    """
 
     import woof
 
-    from .moving_case import load_case as load_member_case
-    from .moving_run import carrier_sealed, door_refusal, route_refusal, segment_command, start_child, stop_process_tree
+    from .moving_run import carrier_sealed, door_refusal, route_refusal, start_child, stop_process_tree
 
     casedir, out = Path(casedir).expanduser().absolute(), Path(out).expanduser().absolute()
     listing = casedir / "epochs.json"
@@ -303,58 +404,49 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
     schedule = out / "amr-schedule.jsonl"
     if schedule.exists() or (out / "segment-000").exists():
         raise AmrRefusal(f"{out} already holds a run; give each run its own --out")
-    member = load_member_case(casedir / "member-case.json")
-    source = json.loads((casedir / "stage.json").read_text())["source"] if (casedir / "stage.json").is_file() \
-        else case.get("init_source") or "gfs"
+    launches = _launches(case, casedir, out, epochs, stops, end, history_minutes, device=device,
+                         forecast_args=forecast_args, resident=resident)
     record: dict[str, Any] = dict(schema=SCHEMA, case=case["_path"], hours=float(hours), segments=[])
-    begin, seal = 0.0, None
-    for index, epoch in enumerate(epochs):
-        until = stops[index] if index < len(stops) else end
-        seg = out / f"segment-{index:03d}"
-        control = seg / "control"
-        control.mkdir(parents=True)
-        boundary = seg / "boundary.pkl"
-        # the segment is planned to the run's end and stopped at the adapt, as a moving segment is
-        (control / "stop-request.json").write_text(json.dumps({"stop_at_seconds": until, "reason": (
-            "epoch change" if until < end else "run end")}) + "\n")
-        command = segment_command(member, epoch["member"], seg, (end - begin) / 3600.0, history_minutes, None,
-                                  init_source=f"{source} analysis; amr {epoch['name']}", extra=list(forecast_args),
-                                  source_id=source)
-        env = segment_env(epoch["member"], control, boundary, seal=seal, device=device,
-                          operator=epoch.get("operator") if index else None,
-                          source_grid=epochs[index - 1]["grid"] if index else None)
-        row = dict(index=index, epoch=epoch["name"], n_cells=epoch["n_cells"], path=str(seg), begin_seconds=begin,
-                   end_seconds=until, command=[str(c) for c in command])
-        if index:
-            macro = _macro_seconds(out / f"segment-{index - 1:03d}", float(case["dt_seconds"]))
-            rs.append(schedule, rs.adapt_row_from_patch(
-                epoch["record"], adapt_index=index - 1, t_adapt_s=begin, macro_index=int(round(begin / macro)),
-                macro_step_s=macro, look_cadence_s=frame, look_phase_s=0.0,
-                determinism=os.environ.get("WOOF_DETERMINISM", "default"), physics_mode="correct",
-                woof_commit=str(getattr(woof, "__version__", "unknown")),
-                base_epoch=epochs[1]["record"]["epoch_before"], config_hash=rs.config_hash(case["amr"])))
-        log(f"amr: segment {index} on {epoch['name']} ({epoch['n_cells']} cells), {begin / 3600:g} to {until / 3600:g} h")
-        started = time.monotonic()
-        with (seg / "forecast.log").open("w") as stream:
-            proc = start_child(command, stdout=stream, env=env, cwd=str(out))
-        try:
-            rc = proc.wait()
-        finally:
-            if proc.poll() is None:
-                stop_process_tree(proc)
-        row.update(rc=rc, wall_seconds=round(time.monotonic() - started, 1))
-        record["segments"].append(row)
-        _write(out / "amr-run.json", record)
-        if rc != 0:
-            why = route_refusal(seg) or door_refusal(seg, rc)
-            raise AmrRefusal(f"segment {index} ({epoch['name']}): " + (why or f"exit {rc}; read {seg / 'forecast.log'}"))
-        if not carrier_sealed(boundary):
-            raise AmrRefusal(f"segment {index} ended without sealing {boundary}: this forecast route has no moving "
-                             "hooks, so an epoch change cannot carry its state")
-        reached = float(json.loads(boundary.with_suffix(".pkl.json").read_text())["time_seconds"])
-        if not math.isclose(reached, until, abs_tol=1e-6):
-            raise AmrRefusal(f"segment {index} stopped at {reached:g} s, not at {until:g} s")
-        begin, seal = until, boundary
+    proc = None
+    try:
+        for index, launch in enumerate(launches):
+            seg, boundary = Path(launch["path"]), launch["boundary"]
+            row = {k: launch[k] for k in ("index", "epoch", "n_cells", "path", "begin_seconds", "end_seconds", "command")}
+            row["continued_in_process"] = proc is not None
+            begin, until = launch["begin_seconds"], launch["end_seconds"]
+            log(f"amr: segment {index} on {launch['epoch']} ({launch['n_cells']} cells), {begin / 3600:g} to "
+                f"{until / 3600:g} h{' in the same process' if proc is not None else ''}")
+            started = time.monotonic()
+            if proc is None:
+                with (seg / "forecast.log").open("w") as stream:
+                    proc = start_child(launch["command"], stdout=stream, env=launch["env"], cwd=str(out))
+            following = launches[index + 1] if resident and index + 1 < len(launches) else None
+            rc, proc = _await(proc, launch, following, poll_seconds)
+            row.update(rc=rc, wall_seconds=round(time.monotonic() - started, 1))
+            record["segments"].append(row)
+            _write(out / "amr-run.json", record)
+            if index:
+                macro = _macro_seconds(Path(launches[index - 1]["path"]), float(case["dt_seconds"]))
+                rs.append(schedule, rs.adapt_row_from_patch(
+                    epochs[index]["record"], adapt_index=index - 1, t_adapt_s=begin,
+                    macro_index=int(round(begin / macro)), macro_step_s=macro, look_cadence_s=frame, look_phase_s=0.0,
+                    determinism=os.environ.get("WOOF_DETERMINISM", "default"), physics_mode="correct",
+                    woof_commit=str(getattr(woof, "__version__", "unknown")),
+                    base_epoch=epochs[1]["record"]["epoch_before"], config_hash=rs.config_hash(case["amr"]),
+                    **_state_hashes(seg)))
+            if rc != 0:
+                why = route_refusal(seg) or door_refusal(seg, rc)
+                raise AmrRefusal(f"segment {index} ({launch['epoch']}): "
+                                 + (why or f"exit {rc}; read {seg / 'forecast.log'}"))
+            if not carrier_sealed(boundary):
+                raise AmrRefusal(f"segment {index} ended without sealing {boundary}: this forecast route has no moving "
+                                 "hooks, so an epoch change cannot carry its state")
+            reached = float(json.loads(boundary.with_suffix(".pkl.json").read_text())["time_seconds"])
+            if not math.isclose(reached, until, abs_tol=1e-6):
+                raise AmrRefusal(f"segment {index} stopped at {reached:g} s, not at {until:g} s")
+    finally:
+        if proc is not None and proc.poll() is None:
+            stop_process_tree(proc)
     record["finished"] = True
     _write(out / "amr-run.json", record)
     return record
@@ -381,7 +473,7 @@ def _prepare(a: argparse.Namespace) -> int:
 def _run(a: argparse.Namespace) -> int:
     _stop_on_sigterm()
     run(load_case(a.case), a.casedir, a.out, hours=a.hours, history_minutes=a.history_every_minutes, device=a.device,
-        forecast_args=a.forecast_arg)
+        forecast_args=a.forecast_arg, resident=a.resident)
     return 0
 
 
@@ -410,3 +502,5 @@ def add_amr_parser(commands) -> None:
             p.add_argument("--history-every-minutes", type=float, default=60.0)
             p.add_argument("--device", default=None)
             p.add_argument("--forecast-arg", action="append", default=[])
+            p.add_argument("--no-resident", dest="resident", action="store_false",
+                           help="one forecast process per epoch (default: one process keeps the state on the card)")

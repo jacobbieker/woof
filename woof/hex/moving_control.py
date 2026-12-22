@@ -53,7 +53,8 @@ RESIDENT_SPEC_SCHEMA = "gpuwm-hex.moving-resident-next/v1"
 RESIDENT_SEGMENT_VARIABLES = ("WOOF_HEX_MOVING_CHECKPOINT_IN", "WOOF_HEX_MOVING_CHECKPOINT_OUT",
                               "WOOF_HEX_MOVING_CHECKPOINT_WAIT", "WOOF_HEX_MOVING_CONTROL",
                               "WOOF_HEX_MOVING_OPERATOR", "WOOF_HEX_MOVING_SOURCE_GRID", "WOOF_HEX_MOVING_ZONE",
-                              "WOOF_HEX_MOVING_SHOCK_ZONE", "WOOF_HEX_MESH_ROWS")
+                              "WOOF_HEX_MOVING_SHOCK_ZONE", "WOOF_HEX_MESH_ROWS",
+                              "WOOF_HEX_MESH_EPOCH")
 
 
 def wait_for_carrier(path, timeout_seconds: float) -> float:
