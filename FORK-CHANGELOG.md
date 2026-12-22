@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- MPAS-Ocean, E3SM lane: tidal potential, tidal boundary and topographic wave drag
+  (`config_use_tidal_potential_forcing`, `config_use_tidal_forcing`,
+  `config_use_topographic_wave_drag`; all off by default). Word-exact against E3SM v3.2.0 in exact
+  mode. Corrections on in correct mode: `woof_e3sm_tidal_reference_day`, `woof_e3sm_tidal_ssh`,
+  `woof_e3sm_tidal_source_tracers`, `woof_e3sm_wave_drag_depth`. A caller that steps the lane itself
+  runs `tides.wave_drag_init` after the first diagnostics and `tides.pre_step` before each step, and
+  advances `diagnostics/daysSinceStartOfSim` after each step. No default change.
 - MPAS-Ocean, E3SM lane: frazil ice formation (`config_use_frazil_ice_formation`, off by default).
   Word-exact against E3SM v3.2.0 in exact mode, in all four integrators. Correction
   `woof_e3sm_frazil_skipped_columns` (on in correct mode): a column the routine skips keeps its
@@ -30,6 +37,10 @@ releases and is kept as upstream wrote it.
   the ice-free child's zero over the parent's whole column, for a one-way Kessler band under
   `[experiment] feedback = 1` as well. Every other two-way mixed band is still refused by name. No
   default change.
+- Fix: since 1.2.10 `woof hex forecast` refused every microphysics but WSM6, P3 and aerosol-aware
+  Thompson at the mesh bind ("has no vertical-bound row for the hex column"), the `held_suarez`,
+  `rrfs_v2_tempo_candidate` and `tempo_edmf` suites included. A scheme on the generic column seam
+  is bounded by the engine's own vertical preflight again; TEMPO is held to its 256 levels at the bind.
 - Fix: `woof hex forecast` with a generic-seam microphysics whose coefficient tables are absent
   and cannot be staged (`mp_physics = 38` without `qr_acr_qg_mp38V1.dat`, ISHMAEL) aborted inside
   its first step. The door now stages them or refuses by name before the card is taken.
