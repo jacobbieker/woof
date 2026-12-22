@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fix: Fu-Liou-Gu radiation (`ra_lw_physics = ra_sw_physics = 7`) wrote outside its workspace once that passed
+  8 GiB: domains over about 141,000 columns at 50 levels, 88,000 at 80, 71,000 at 100 or 28,000 at 256.
+  Do not trust earlier runs that large with this scheme. It now launches its columns in chunks of about
+  2 GiB; words on smaller domains do not change, and wide domains need less device memory.
 - Containers: an image built with `deploy/Dockerfile` no longer carries `optional/`, the opt-ins under
   other licences (WRF-Hydro, NEMO, WRF-Chem PNNL, GSI lightning, BUMP). An image built from a checkout
   before this has them. No documented container workflow uses them; one that does can mount the folder

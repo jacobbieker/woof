@@ -1788,8 +1788,9 @@ arithmetic are in `woof/data/wrf_radiation/flg/PROVENANCE.md`). In the
 forecast column the per-level storage was already a global workspace
 sized by the column, so the local frame does not grow (928 B on sm_86 at
 both tiers); the workspace grows from 30,301 to 77,101 words per column
-at 100 and 256 layers, and admission prices it per domain. Past 256 is
-refused by name. The hex option-matrix row runs on CUDA at 149
+at 100 and 256 layers. Columns are launched in chunks of about 2 GiB of
+workspace, which admission prices; one launch over 8 GiB overflowed the
+kernel's 32-bit offset. Past 256 is refused by name. The hex option-matrix row runs on CUDA at 149
 levels ([the record](../kernel_local_memory_bounds.md)).
 
 ### KF-family capped-downdraft rain floor is a quirk correction
