@@ -3201,6 +3201,10 @@ SELECTION_RECEIPT_COMPONENT_MAPS = frozenset({"components"})
 #: that came with other physics (icloud_bl in 3.0.0) is not one of these.
 KNOBS_THAT_GAINED_A_PER_DOMAIN_FORM = frozenset({"time_step_sound"})
 
+#: Knobs the registry now says a further scheme reads, by the ``read_when_any`` condition each gained.  The
+#: run already read them so; only the declaration changed, and the recorded value is compared on its own.
+KNOBS_READ_BY_MORE_SCHEMES = {"cu_diag": {"cu_physics": 3}}
+
 
 def physics_selection_differences(
         recorded: object, expected: Mapping[str, object], *,
@@ -3380,6 +3384,21 @@ def physics_selection_differences(
         return recorded_parts.get(name) == canonical_sha256(
             strip_registry_documentation({**spec, "per_domain": False}))
 
+    def knob_gained_a_reading_scheme(name: str) -> bool:
+        # The complete old declaration must still hash exactly.  Breakage: cu_diag's scope gained
+        # Grell-Freitas, and every earlier preparation reading it would be refused ("registry physics of
+        # parameters.cu_diag (changed)").
+        kind, _, knob = name.partition(".")
+        gained = KNOBS_READ_BY_MORE_SCHEMES.get(knob) if kind == "parameters" else None
+        spec = (registry.get("parameters") or {}).get(knob)
+        if gained is None or not isinstance(spec, Mapping):
+            return False
+        if expected_parts.get(name) != canonical_sha256(strip_registry_documentation(spec)):
+            return False
+        before = [row for row in spec.get("read_when_any", ()) if row != gained]
+        return recorded_parts.get(name) == canonical_sha256(
+            strip_registry_documentation({**spec, "read_when_any": before}))
+
     def forbidden_values_were_extended(name: str) -> bool:
         # New forbidden values for new controls do not change an admitted
         # older selection. The complete old option must still hash exactly.
@@ -3472,6 +3491,8 @@ def physics_selection_differences(
         if parameter_enum_was_extended(name):
             continue
         if knob_gained_a_per_domain_form(name):
+            continue
+        if knob_gained_a_reading_scheme(name):
             continue
         if forbidden_values_were_extended(name):
             continue
