@@ -7,6 +7,13 @@ import numpy as np
 import pytest
 
 cp = pytest.importorskip("cupy")
+try:
+    _CARDS = cp.cuda.runtime.getDeviceCount()
+except Exception:   # no driver or no visible card: these checks need one
+    _CARDS = 0
+if not _CARDS:
+    pytest.skip("needs a CUDA card or Metal", allow_module_level=True)
+
 pytestmark = pytest.mark.gpu
 
 NLEV, NCOL, SOLVE = 7, 19, 15
