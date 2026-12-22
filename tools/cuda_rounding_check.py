@@ -459,7 +459,7 @@ def source_units(root: Path, *, captures: Path | None = None) -> tuple[list[Unit
         identity = (record["source"], options)
         if identity in seen:
             continue
-        key = f"literal:{record['file']}:{record['line']}"
+        key = literal_unit_key(record["file"], record["source"], options)
         stock.append(Unit(key, record["source"], options,
                           [(1, record["file"], record["line"])]))
         seen.add(identity)
@@ -961,6 +961,16 @@ def compare_unit(unit: Unit, arches: Iterable[int] = DEFAULT_ARCHITECTURES,
                        if (any(differences.values()) or any(expression_differences.values())
                            or any(native_differences.values()) or any(native_expression_differences.values()))
                        else "same_signatures")}
+
+
+def literal_unit_key(file: str, source: str, options) -> str:
+    """A literal unit's name: its file and what is compiled, not the line it sits on.
+
+    Moving the kernel keeps the key; any change to its text or options gives a
+    new one, which the recorded baseline does not hold.
+    """
+    digest = hashlib.sha256(json.dumps([source, list(options)]).encode()).hexdigest()
+    return f"literal:{file}:{digest[:16]}"
 
 
 def audit_inventory(data: dict) -> dict:

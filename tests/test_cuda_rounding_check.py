@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from tools.cuda_rounding_check import (floating_signatures, inventory,
+from tools.cuda_rounding_check import (floating_signatures, inventory, literal_unit_key,
                                        signature_differences,
                                        capture_compiler_sources, compare_unit,
                                        audit_inventory, inventory_changes,
@@ -946,3 +946,15 @@ def test_the_baseline_names_the_pinned_nvrtc_build():
     """Breakage: a pin moved to another patch release with the recorded signatures left behind."""
     pins = re.findall(r"nvidia-cuda-nvrtc==([\d.]+)", (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert pins == [json.loads(BASELINE.read_text(encoding="utf-8"))["nvrtc_build"]]
+
+
+def test_a_literal_unit_is_named_by_what_it_compiles_not_by_its_line():
+    source = 'extern "C" __global__ void f(float *a) { a[0] = a[0]*2.0f; }'
+    key = literal_unit_key("woof/x.py", source, ("-std=c++17",))
+    assert key == literal_unit_key("woof/x.py", source, ("-std=c++17",))
+    assert key != literal_unit_key("woof/x.py", source.replace("2.0f", "3.0f"), ("-std=c++17",))
+    assert key != literal_unit_key("woof/x.py", source, ("-std=c++17", "-ftz=true"))
+    assert key != literal_unit_key("woof/y.py", source, ("-std=c++17",))
+    baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
+    named = [name for name in baseline["units"] if name.startswith("literal:")]
+    assert named and all(re.fullmatch(r"literal:.+:[0-9a-f]{16}", name) for name in named)
