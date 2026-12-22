@@ -6410,7 +6410,9 @@ def microphysics_lookup_table_precondition(cfg) -> str | None:
         # while RCON-SPEED-01 refused it at validate_run_config.  Presence
         # and size only (the loader verifies SHA-256); the sentence is the
         # table check's own, so there is one wording of this refusal.
-        from woof.core.rcon import TABLE_BYTES, TABLE_FILENAME, table_root
+        from woof.core.rcon import TABLE_BYTES, TABLE_FILENAME, metal_refusal, table_root
+        if (refusal := metal_refusal()) is not None:
+            return refusal
         stream = table_root() / TABLE_FILENAME
         try:
             installed = stream.is_file() and stream.stat().st_size == TABLE_BYTES

@@ -11,6 +11,8 @@ releases and is kept as upstream wrote it.
   256), with their reflectivity. Words at or below 256 levels do not change.
 - Fix (Metal): the generated (WRF 4.4) Thompson column and UDM did not compile above 256 levels. They now run
   to 1,024 levels.
+- RCON microphysics (`mp_physics = 29`) is refused by name on Metal, where its kernel does not compile.
+  Without its lookup table file, `woof fetch-tables` now says what the file is and that no download exists.
 - MPAS-Ocean, E3SM lane: CVMix's latitude-dependent background
   (`config_cvmix_background_scheme = 'latitude-dependent'`), which was refused. Word-exact against
   E3SM v3.2.0 in exact mode. Correction `woof_e3sm_pp_background` (on in correct mode, this scheme
