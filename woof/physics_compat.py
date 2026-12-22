@@ -3209,7 +3209,8 @@ KNOBS_THAT_GAINED_A_PER_DOMAIN_FORM = frozenset({"time_step_sound"})
 
 #: Knobs the registry now says a further scheme reads, by the ``read_when_any`` condition each gained.  The
 #: run already read them so; only the declaration changed, and the recorded value is compared on its own.
-KNOBS_READ_BY_MORE_SCHEMES = {"cu_diag": {"cu_physics": 3}}
+KNOBS_READ_BY_MORE_SCHEMES = {"cu_diag": {"cu_physics": 3},
+                              "convtrans_avglen_m": {"cu_physics": 3, "cu_diag": 1}}
 
 
 def physics_selection_differences(
