@@ -47,16 +47,21 @@ def r8_prelude() -> str:
     return "#define MPAS_RKIND8 1\n" + libm + "\n"
 
 
-def trig64() -> bool:
-    """True when the opt-in glibc 2.39 binary64 sin/cos/atan is on (``WOOF_GLIBC239_LIBM64=1``)."""
+def trig64(corrected: bool = False) -> str | None:
+    """The binary64 sin/cos/atan/asin a glibc-gated unit compiles (truthy when it may run):
+    ``'glibc239'`` (``WOOF_GLIBC239_LIBM64=1``), ``'cr'`` (``corrected``: a corrected-mode route with no
+    correctly rounded path of its own), else None
+    (:func:`woof.core.glibc239_gpu.route`)."""
     from woof.core import glibc239_gpu
-    return glibc239_gpu.enabled()
+    return glibc239_gpu.route(corrected)
 
 
-def r8_trig_prelude() -> str:
-    """The opt-in glibc 2.39 sin/cos/atan transcription behind ``WOOF_GLIBC239_TRIG64``, or nothing."""
+def r8_trig_prelude(corrected: bool = False) -> str:
+    """The text behind ``WOOF_GLIBC239_TRIG64`` for :func:`trig64`'s route (the glibc 2.39 transcription
+    or the correctly rounded stand-ins), or nothing."""
     from woof.core import glibc239_gpu
-    return glibc239_gpu.header_text() if glibc239_gpu.enabled() else ""
+    kind = glibc239_gpu.route(corrected)
+    return glibc239_gpu.header_text(kind) if kind else ""
 
 
 def trig_refusal(what: str) -> str:

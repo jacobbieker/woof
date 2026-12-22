@@ -190,7 +190,7 @@ def test_six_windows_conserve_and_match_the_pinned_words(aqua):
     print(f"x1 aquaplanet digest {digest} (mesh sha256 {_sha256(mesh)})")
     print(json.dumps(run.books[-1], sort_keys=True))
     # the pinned digest is the glibc words' (WOOF_GLIBC239_LIBM64=1); corrected mode without the opt-in
-    # runs the same case on the correctly rounded sin/cos and the platform's asin, within rounding of them
+    # runs the same case on the correctly rounded sin/cos and asin, within rounding of them
     if os.environ.get("WOOF_GLIBC239_LIBM64") == "1" and PINNED_DIGEST is not None \
             and _sha256(mesh) == PINNED_MESH_SHA256:
         assert digest == PINNED_DIGEST

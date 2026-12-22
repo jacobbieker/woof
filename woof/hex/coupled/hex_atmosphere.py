@@ -38,8 +38,8 @@ frazil, ``--coupled-ocean-sea-ice``) without the coupled sea ice (X3, ``--mpas-o
 which takes the ocean's frazil when a namelist turns it on), a physics step
 that does not divide the window, several ranks, a moving-mesh restart. The ocean on a sphere at real(8) runs without the glibc opt-in in corrected
 mode (the default): its mesh fit, the reconstruction and the bulk wind stress
-take the correctly rounded sin/cos and the platform's asin, within rounding of
-glibc's words, not word-exact. Exact mode (``config_physics_mode = 'exact'``)
+take the correctly rounded sin/cos and asin, within 1 ulp of glibc's per call,
+not word-exact. Exact mode (``config_physics_mode = 'exact'``)
 needs ``WOOF_GLIBC239_LIBM64=1`` for the word-exact words and is refused by
 name without it. This path runs no ``seq_flux_atmocn`` (so no glibc atan).
 Nothing on a default path imports this module.

@@ -5,8 +5,10 @@
 !
 !   run_flux_ocnalb INPUT OUTPUT
 !
-! INPUT (little-endian int32 unless named): flux_albav, lsize, ncalls;
-! seq_flux_mct_albdif, seq_flux_mct_albdir (r8); then the flux grid's domain
+! INPUT (little-endian int32 unless named): flux_albav (bit 0; bit 1: the
+! orbit follows the albedos), lsize, ncalls; seq_flux_mct_albdif,
+! seq_flux_mct_albdir (r8); with bit 1, the orbit: eccen, mvelpp, lambm0,
+! obliqr (r8; the infodata's orb_*); then the flux grid's domain
 ! (its other fields; the coordinates are E3SM's lat:lon:hgt), a2x, fractions
 ! and xao, each as the length of its colon-separated field list and the
 ! list; then per call nextsw_cday (r8) and each vector's rAttr(nflds, lsize)
@@ -30,7 +32,7 @@ program run_flux_ocnalb
   character(len=4096) :: path_in, path_out
   character(len=:), allocatable :: rlist
   integer :: flags(3), rlen, i, icall, uin, uout, ierr
-  real(r8) :: albedos(2), cday
+  real(r8) :: albedos(2), orbit(4), cday
 
   call MPI_Init(ierr)
   call mct_world_init(1, MPI_COMM_WORLD, MPI_COMM_WORLD, CPLID)
@@ -38,7 +40,14 @@ program run_flux_ocnalb
   call get_command_argument(2, path_out)
   open(newunit=uin, file=trim(path_in), access='stream', form='unformatted', status='old')
   read(uin) flags, albedos
-  infodata % flux_albav = flags(1) /= 0
+  infodata % flux_albav = iand(flags(1), 1) /= 0
+  if (iand(flags(1), 2) /= 0) then
+     read(uin) orbit
+     infodata % orb_eccen = orbit(1)
+     infodata % orb_mvelpp = orbit(2)
+     infodata % orb_lambm0 = orbit(3)
+     infodata % orb_obliqr = orbit(4)
+  end if
   call seq_flux_oracle_set_albedos(albedos(1), albedos(2))
   do i = 1, nav
      read(uin) rlen

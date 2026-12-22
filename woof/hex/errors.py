@@ -28,3 +28,7 @@ class ConfigurationRefusal(MpasPortError):
             f"To run, declare {declaration}."
         )
 
+
+
+class UndefinedReadRefusal(MpasPortError):
+    """A column reaches a read that upstream takes outside its allocation or before any write (W09)."""
