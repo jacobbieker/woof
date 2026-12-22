@@ -314,8 +314,7 @@ def options_for(case: dict, physics_mode: str = "correct"):
                           flux_max_iteration=s["maxit"],
                           atm_flux_method="implicit_stress" if s["implicit"] else "explicit",
                           atm_gustiness=s["gust"], seq_flux_atmocn_minwind=s["minwind"],
-                          read_restart=bool(restart), ocn_prognostic=bool(prognostic),
-                          physics_mode=physics_mode)
+                          read_restart=bool(restart), ocn_prognostic=bool(prognostic), physics_mode=physics_mode)
 
 
 def cycle_for(case: dict, dom) -> dict:
@@ -364,3 +363,13 @@ def measure(physics_mode: str = "exact") -> dict[str, dict[str, int]]:
             want = {k: _one_nan(v) for k, v in want.items()}
         report[case["name"]] = {k: word_mismatches(got[k], want[k]) for k in want}
     return report
+
+
+def measure_ulps(physics_mode: str = "correct") -> dict[str, tuple[int, float]]:
+    """case -> (xao words that differ from the oracle, their largest ulp distance): the correctly rounded
+    atan's distance from E3SM's glibc words (corrected mode without the opt-in)."""
+    from woof.verify.trig64_ulp import summary
+    outputs, _ = load_fixture()
+    return {case["name"]: summary(run_gpu(case, physics_mode)["xao"], outputs[case["name"]]["xao"])
+            for case in cases()
+            if not case["aborts"] and (physics_mode == "exact" or case["name"] not in TIE_CASES)}

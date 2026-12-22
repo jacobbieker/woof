@@ -6,6 +6,7 @@ taken over as a new gradient (take_over_grad) only where a copy of it would have
 import numpy as np
 import pytest
 
+import woof  # noqa: F401  -- installs the backend's cupy (the Metal facade) before the import below
 cp = pytest.importorskip("cupy")
 try:
     _READY = cp.cuda.runtime.getDeviceCount() > 0

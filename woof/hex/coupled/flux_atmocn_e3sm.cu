@@ -14,9 +14,11 @@
 // (x*x)*(x*x) (the call gfortran -O0 makes). Constant expressions gfortran
 // folds (log(10/1e-4), (-zetam)**(1/3), the diurnal's pexp and swpen) arrive
 // folded in the constants array. psimhu calls glibc's binary64 atan on every iteration, which is not
-// correctly rounded and is LGPL: this unit compiles only with the opt-in
-// transcription prepended (WOOF_GLIBC239_TRIG64, g239::g239_atan;
-// flux_atmocn_e3sm.py refuses otherwise). log(zref/ztref) is folded by
+// correctly rounded and is LGPL: the flux compiles only behind
+// WOOF_GLIBC239_TRIG64, with g239::g239_atan the opt-in transcription
+// (word-exact) or, in corrected mode without it, cr_trig64_g239.cuh's
+// correctly rounded wcr_atan (flux_atmocn_e3sm.py refuses exact mode
+// without the opt-in). log(zref/ztref) is folded by
 // gfortran and arrives as an argument, folded on the host.
 //
 // max_first(a, b) and min_first(a, b) keep a unless b is strictly greater

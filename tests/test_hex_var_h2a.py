@@ -291,8 +291,7 @@ def test_refusals(geom, state, spaces):
     sfc = spaces[4]
     with pytest.raises(ufo.OperatorRefusal, match="no linear operator"):
         HexObsTerm(geom, state, [ObsSpaceConfig(sfc.obs, sfc.simulated, sfc.operator)])
-    with pytest.raises(ufo.OperatorRefusal, match="out of bounds"):
-        HexObsTerm(geom, state, [spaces[2]], mode="exact")
+    HexObsTerm(geom, state, [spaces[2]], mode="exact")   # the scaled winds' linear form: tests/test_hex_var_h2e.py
     with pytest.raises(gvm.GeoVaLsRefusal):
         gvm.model_to_geovars(geom, state, ["mole_fraction_of_ozone_in_air"])
 
