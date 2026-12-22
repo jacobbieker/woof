@@ -16,7 +16,7 @@ them every step).  A scheme without snow (Kessler) carries no ``snownc``: its sn
 
 The window is a pure reader: no field the step reads changes, so the keys stay out of the checkpoint's physics
 identity.  A window open at a checkpoint is not carried: a resumed run starts a fresh one, as on the WRF route.
-Refused by name: a same-host rank, LTS class or cycling execution, a moving region (its cells move under the
+Refused by name: a same-host rank or LTS class, a moving region (its cells move under the
 sites), a shortwave without a direct/diffuse split, and the RRFS table's own driver.
 """
 from __future__ import annotations
@@ -112,8 +112,8 @@ def runtime_refusal(config: Any, *, diagnostics: Any, moving: Any, execution: An
     if solar is None or solar.sites is None:
         return None
     lead = "--physics solar_sites on the MPAS suite route"
-    if execution is not None:
-        return f"{lead} with a same-host rank, LTS class or cycling execution: the window samples one card's whole mesh"
+    if execution is not None and not getattr(execution, "single_card", False):
+        return f"{lead} with a same-host rank or LTS class: the window samples one card's whole mesh"
     if moving is not None and not getattr(moving, "fixed_mesh", False):
         return f"{lead} with a moving region: the sites are placed on the cells once, at the start"
     if diagnostics is None:
