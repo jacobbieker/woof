@@ -204,6 +204,10 @@ _MICROPHYSICS_CONTRACT_ROWS = {
         "aerosol-aware Thompson", "THOMPSON_AEROSOL_VERTICAL_LEVEL_BOUNDS"),
     "thompson_aero": (
         "aerosol-aware Thompson", "THOMPSON_AEROSOL_VERTICAL_LEVEL_BOUNDS"),
+    # The column-suite seam also runs TEMPO, and seals without the engine's
+    # vertical preflight, so its bound is held here.
+    "mp_tempo": ("TEMPO", "TEMPO_VERTICAL_LEVEL_BOUNDS"),
+    "tempo": ("TEMPO", "TEMPO_VERTICAL_LEVEL_BOUNDS"),
 }
 #: PBL names (the door's ``--pbl`` request and ``config_pbl_scheme``) -> row.
 #: ``off`` (WRF bl_pbl_physics=0) runs no PBL kernel and so adds no bound.

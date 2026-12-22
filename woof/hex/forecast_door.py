@@ -1902,6 +1902,16 @@ def _physics_microphysics(physics: Any) -> Any:
     return (selectors or {}).get("config_microp_scheme")
 
 
+def _engine_judges_levels(physics: Any) -> bool:
+    """True when the generic column seam runs a resolved physics (``ResolvedPhysics`` or its receipt): sealing it runs
+    WOOF's vertical preflight on every selected scheme at the run's own level count.  The frozen and column-suite
+    seams seal without it."""
+
+    if isinstance(physics, Mapping):
+        return physics.get("engine_physics") is not None
+    return getattr(physics, "engine_physics", None) is not None
+
+
 def resolve_door_physics(
     arguments: argparse.Namespace, mesh: str, nominal_dx_m: float | None = None,
     coarsest_dx_m: float | None = None,
@@ -5201,6 +5211,10 @@ def _bind(binding, driver, request: ForecastRequest) -> dict[str, Any]:
             # Pleim-Xiu's, the slab's) holds the init to that count; every
             # other run binds exactly as it always has.
             **_selection_soil_levels(request, driver),
+            # THE BREAKAGE THIS PREVENTS (1.2.10 to 22 Dec 2026): the bind refused every generic-seam microphysics
+            # hex keeps no row for ("has no vertical-bound row for the hex column"), though the engine bounds it.
+            **({"engine_validated": True}
+               if _engine_judges_levels(getattr(request, "physics_resolution", None)) else {}),
             pbl=request.pbl,
             les_model=request.les_model,
             allow_pbl_off_gray_zone=request.allow_pbl_off_gray_zone,
