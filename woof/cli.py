@@ -311,6 +311,7 @@ warm_kernels_register_cli = _lazy_register("woof.warm_kernels")
 kernels_register_cli = _lazy_register("woof.kernel_warm_pack")
 spectral_register_cli = _lazy_register("woof.verify.spectral_cli")
 cells_register_cli = _lazy_register("woof.cells.cli")
+cell_growth_register_cli = _lazy_register("woof.verify.cell_growth_cli")
 windfarm_register_cli = _lazy_register("woof.windfarm.cli")
 
 #: Discovered verification cases: name -> case module exposing
@@ -700,8 +701,9 @@ def _register_run_parser(sub):
              "which prepares on the CPU when the card reads busy or cannot "
              "hold it); pin it so two runs you compare start from the same "
              "preparation. Nests prepare on the card either way")
-    from woof.da.analysis_door import add_analysis_arguments
+    from woof.da.analysis_door import add_analysis_arguments, add_snow_da_argument
     add_analysis_arguments(run)
+    add_snow_da_argument(run)
     run.add_argument("--restart", type=Path, default=None, metavar="RST",
                      help="resume from a gpuwmrst restart file written by "
                           "an earlier run of the SAME config (only the "
@@ -973,6 +975,7 @@ def build_parser(*, render_only: bool = False, preset_only: bool = False,
     kernels_register_cli(sub)
     spectral_register_cli(sub)
     cells_register_cli(sub)
+    cell_growth_register_cli(sub)
     lst = sub.add_parser(
         "cases", help="list the discovered verification cases and the "
                       "entry points each one declares")
@@ -1481,6 +1484,11 @@ def _dispatch_argv(argv: list[str] | None = None) -> int:
                 refuse_unrouted(args, "CONFIG" if args.config is not None else "--met-em")
             except AnalysisDoorRefusal as error:
                 parser.error(str(error))
+        if args.wrfinput is None and args.snow_da is not None:
+            # Breakage it prevents: only the --wrfinput door reads it; a preparation
+            # takes WOOF_SNOW_DA=oi.
+            parser.error("--snow-da acts on --wrfinput inputs; a preparation from CONFIG or "
+                         "--met-em reads WOOF_SNOW_DA=oi")
         if args.preprocess_backend is not None and args.config is None:
             parser.error("--preprocess-backend pins CONFIG's preparation; the "
                          "--wrfinput and --met-em routes do not read it, so it "
@@ -2267,6 +2275,7 @@ def _dispatch_with_outputs(args) -> int:
                                **({"analysis": analysis_request}
                                   if args.met_em is None and analysis_request is not None else {}),
                                **({"benchmark": True} if args.benchmark else {}),
+                               **({"snow_da": args.snow_da} if args.snow_da is not None else {}),
                                **({"checkpoint_at": args.checkpoint_at}
                                   if getattr(args, "checkpoint_at", None) is not None else {}))
 

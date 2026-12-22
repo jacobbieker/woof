@@ -593,3 +593,17 @@ def test_the_oracle_rebuilt_here_writes_the_fixture(tmp_path):
         assert sorted(fresh.files) == sorted(pinned.files)
         for key in pinned.files:
             assert oo.word_mismatches(fresh[key], pinned[key]) == 0, (precision, key)
+
+
+def test_a_computed_cell_with_no_levels_is_refused():
+    """B197: maxLevelCell < 1 on a computed cell reads level 0 (zMid, KPP), outside the column."""
+    import cupy as cp
+    from woof.hex.mpas_ocean import mesh_init_v842
+    ok = {"nCells": 4, "nCellsArray": [4, 4, 4, 4], "maxLevelCell": cp.asarray(np.array([3, 1, 2, 5], np.int32))}
+    mesh_init_v842.check_max_level_cell(ok)
+    land_halo = {**ok, "nCellsArray": [2, 2, 3, 3], "maxLevelCell": cp.asarray(np.array([3, 1, 2, 0], np.int32))}
+    mesh_init_v842.check_max_level_cell(land_halo)
+    bad = {**ok, "maxLevelCell": cp.asarray(np.array([0, 1, 2, 0], np.int32))}
+    with pytest.raises(ConfigurationRefusal, match="maxLevelCell") as exc:
+        mesh_init_v842.check_max_level_cell(bad)
+    assert "2 computed cell" in str(exc.value)

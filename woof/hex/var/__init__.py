@@ -43,6 +43,9 @@ Item H2b adds WRFDA's own observation chain on hex columns:
     the barycentric column gatherer) and :class:`~woof.hex.var.wrfda_columns.HexWrfdaObsTerm`:
     ``innov_wrfda``'s innovation and QC and ``obsop_wrfda``'s H' / H'^T run unchanged on the columns.
 
+``fourd`` adds 4D-Var's observation term (:class:`~woof.hex.var.fourd.HexFourDObsTerm`): H' at every
+time slot through a pluggable tangent-linear model.
+
 All arithmetic is binary64 NumPy (the oracle tier).  Arrays are ``(entity, level)``, the layout
 of MPAS files.  ``docs/var.md`` ("hex") describes the gates.
 """

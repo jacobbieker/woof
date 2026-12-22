@@ -1,0 +1,105 @@
+{
+ "about": "OB1: t_Efrw/t_Efsw(idx,int(mvd_c*1e6)); synthetic table word(i,j)=i*1e-3+j*1e-6, shape (100,100), 1-based Fortran order; word_exact null where the upstream read leaves the table (exact mode refuses)",
+ "table_shape": [
+  100,
+  100
+ ],
+ "rows": [
+  {
+   "mvd_c_bits": 914765757,
+   "idx": 1,
+   "j_upstream": 4,
+   "j_correct": 4,
+   "word_correct": 0.0010040000000000001,
+   "word_exact": 0.0010040000000000001
+  },
+  {
+   "mvd_c_bits": 918064292,
+   "idx": 7,
+   "j_upstream": 5,
+   "j_correct": 5,
+   "word_correct": 0.007005,
+   "word_exact": 0.007005
+  },
+  {
+   "mvd_c_bits": 927882265,
+   "idx": 33,
+   "j_upstream": 12,
+   "j_correct": 12,
+   "word_correct": 0.033012,
+   "word_exact": 0.033012
+  },
+  {
+   "mvd_c_bits": 942130604,
+   "idx": 50,
+   "j_upstream": 40,
+   "j_correct": 40,
+   "word_correct": 0.05004,
+   "word_exact": 0.05004
+  },
+  {
+   "mvd_c_bits": 953254247,
+   "idx": 64,
+   "j_upstream": 99,
+   "j_correct": 99,
+   "word_correct": 0.064099,
+   "word_exact": 0.064099
+  },
+  {
+   "mvd_c_bits": 953322967,
+   "idx": 99,
+   "j_upstream": 100,
+   "j_correct": 100,
+   "word_correct": 0.09910000000000001,
+   "word_exact": 0.09910000000000001
+  },
+  {
+   "mvd_c_bits": 953391686,
+   "idx": 100,
+   "j_upstream": 100,
+   "j_correct": 100,
+   "word_correct": 0.10010000000000001,
+   "word_exact": 0.10010000000000001
+  },
+  {
+   "mvd_c_bits": 953405430,
+   "idx": 100,
+   "j_upstream": 101,
+   "j_correct": 100,
+   "word_correct": 0.10010000000000001,
+   "word_exact": null
+  },
+  {
+   "mvd_c_bits": 953501638,
+   "idx": 12,
+   "j_upstream": 101,
+   "j_correct": 100,
+   "word_correct": 0.0121,
+   "word_exact": null
+  },
+  {
+   "mvd_c_bits": 958220626,
+   "idx": 1,
+   "j_upstream": 150,
+   "j_correct": 100,
+   "word_correct": 0.0011,
+   "word_exact": null
+  },
+  {
+   "mvd_c_bits": 964891247,
+   "idx": 77,
+   "j_upstream": 250,
+   "j_correct": 100,
+   "word_correct": 0.0771,
+   "word_exact": null
+  },
+  {
+   "mvd_c_bits": 981668463,
+   "idx": 100,
+   "j_upstream": 1000,
+   "j_correct": 100,
+   "word_correct": 0.10010000000000001,
+   "word_exact": null
+  }
+ ]
+}

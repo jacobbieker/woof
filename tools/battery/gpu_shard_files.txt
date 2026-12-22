@@ -2418,6 +2418,7 @@ tests/test_e3sm_ice_merge_parity.py
 tests/test_e3sm_ocean_coupling_parity.py
 tests/test_e3sm_ocean_merge_parity.py
 tests/test_e3sm_ocean_oracle.py
+tests/test_e3sm_ocean_vertical_remap.py
 tests/test_e3sm_ocn_accum_parity.py
 tests/test_e3sm_ocnalb_parity.py
 tests/test_e3sm_seaice_coupling_parity.py
@@ -2653,6 +2654,7 @@ tests/test_partial_nest_envelope.py
 tests/test_partial_nest_kernel_words.py
 tests/test_partial_nest_les.py
 tests/test_partial_nest_map_factors.py
+tests/test_partial_nest_restart.py
 tests/test_partial_nest_run.py
 tests/test_partial_nest_wrf471_oracle.py
 tests/test_pbl_qnse_boulac_256_levels.py
