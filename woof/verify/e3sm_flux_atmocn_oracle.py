@@ -30,6 +30,8 @@ import numpy as np
 
 from woof.verify.e3sm_ocean_merge_oracle import word_mismatches  # noqa: F401
 
+from .e3sm_oracle_io import load_cases, uniform as _uniform
+
 FIXTURE_DIR = Path(__file__).resolve().parents[2] / "tests" / "data" / "oracles" / "e3sm_flux_atmocn"
 
 DOM_COORDS = ("lat", "lon", "hgt")
@@ -127,10 +129,6 @@ SPECS = (
 #: the cases that tell the two MAX/MIN orders apart: exact mode's words alone
 TIE_CASES = ("tie_nan_minwind", "tie_nan_minwind_implicit_gust", "abort_tie_nan_wind", "tie_nan_humidity",
              "tie_nan_height", "tie_nan_sst")
-
-
-def _uniform(rng, low: float, high: float, n) -> np.ndarray:
-    return (rng.random(n) * (high - low)) + low
 
 
 def _fields(spec, key, base):
@@ -294,15 +292,7 @@ def abort_line(stderr: str) -> str:
 
 
 def load_fixture() -> tuple[dict[str, dict[str, np.ndarray]], dict]:
-    import json
-    with np.load(FIXTURE_DIR / "oracle-r8.npz") as z:
-        arrays = {k: z[k] for k in z.files}
-    outputs: dict[str, dict[str, np.ndarray]] = {}
-    for key, value in arrays.items():
-        case, _, name = key.partition("/")
-        outputs.setdefault(case, {})[name] = value
-    aborts = json.loads((FIXTURE_DIR / "aborts.json").read_text(encoding="utf-8"))
-    return outputs, aborts
+    return load_cases(FIXTURE_DIR)
 
 
 def options_for(case: dict, physics_mode: str = "correct"):
