@@ -98,7 +98,8 @@ def test_steps_pass_the_runs_corrections_to_the_column_module(monkeypatch):
                            scheme=thompson_v842.SCHEME, backend=thompson_v842.BACKEND, pools=pools, dt=10.0,
                            options={'config_bucket_rainnc': 0.0}, flags=SimpleNamespace(diagnostics=False))
     thompson_v842._run_bound_slot(call)
-    assert seen == [('OB1', 'WB3')] * 2
+    # Without WB1 the step passes OB1 alone (main passes no corrections there).
+    assert seen == [('OB1',)] * 2
 
 
 def emulate(mvd_bits, idx, clamp):
