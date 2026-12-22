@@ -94,7 +94,7 @@ def _wrf_fire_wind(u):
     import cupy as cp
     from woof.core.dycore import run_steps
     from woof.verify.cases import hex_fire_patch as case
-    state, cfg, physics = case.wrf_twin(u=u, fire_atm_feedback=0.0)
+    state, cfg, physics = case.wrf_twin(u=u, fire_atm_feedback=0.0, dt=case.TWIN_DT)
     run_steps(state, cfg, 1)
     vx = cp.asnumpy(physics.fire.grid.data["vx"][1:-1, 1:-1]).astype(np.float64)
     return vx
@@ -104,8 +104,8 @@ def _wrf_fire_wind(u):
 @pytest.mark.parametrize("feedback", [0.0, 1.0])
 def test_wrf_route_twin_burns_the_same_fire(feedback):
     """The WRF route's SFIRE on an ARW twin whose fire grid is the patch's, in a uniform wind
-    scaled so its fire-grid wind is the hex patch's: the same cells burn (one-way: to a few
-    fire cells along the perimeter; coupled: the area to 10 %)."""
+    scaled so its fire-grid wind is the hex patch's: the same cells burn, one-way and coupled
+    (to 3 % of the burnt cells, the head to one fire cell; measured: identical)."""
     import cupy as cp
     from woof.core.dycore import run_steps
     from woof.verify.cases import hex_fire_patch as case
@@ -117,17 +117,14 @@ def test_wrf_route_twin_burns_the_same_fire(feedback):
     unit = _wrf_fire_wind(1.0)
     assert np.ptp(unit) < 1e-5 * unit.mean()
     _run(driver, STEPS)
-    state, cfg, physics = case.wrf_twin(u=hex_wind / unit.mean(), fire_atm_feedback=feedback)
-    run_steps(state, cfg, STEPS)
+    state, cfg, physics = case.wrf_twin(u=hex_wind / unit.mean(), fire_atm_feedback=feedback, dt=case.TWIN_DT)
+    run_steps(state, cfg, int(round(STEPS * case.DT / case.TWIN_DT)))
     twin_wind = float(cp.asnumpy(physics.fire.grid.data["vx"][1:-1, 1:-1]).astype(np.float64).mean())
     if feedback == 0.0:
         assert twin_wind == pytest.approx(hex_wind, rel=1e-4)
     hex_burnt, wrf_burnt = _burnt(driver.fire_patch.state), _burnt(physics.fire.grid)
     assert wrf_burnt.sum() > 50
-    if feedback == 0.0:
-        assert np.logical_xor(hex_burnt, wrf_burnt).sum() <= 0.03 * wrf_burnt.sum()
-    else:
-        assert hex_burnt.sum() == pytest.approx(wrf_burnt.sum(), rel=0.10)
+    assert np.logical_xor(hex_burnt, wrf_burnt).sum() <= 0.03 * wrf_burnt.sum()
     head_hex = np.flatnonzero(hex_burnt.any(axis=0)).max()
     head_wrf = np.flatnonzero(wrf_burnt.any(axis=0)).max()
-    assert abs(int(head_hex) - int(head_wrf)) <= (1 if feedback == 0.0 else 3)
+    assert abs(int(head_hex) - int(head_wrf)) <= 1

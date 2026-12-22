@@ -27,6 +27,9 @@ NZ = 40
 ZTOP = 1200.0
 DT = 1.0
 SUB_STEPS = 8
+#: The ARW twin's step (its 80 m cells, physics off, are unstable under the plume at 1 s; WRF's
+#: ideal fire cases step at 0.5 s too).
+TWIN_DT = 0.5
 #: Fire grid: 40 x 40 cells of 10 m (400 m a side), short grass, one line ignited across the wind.
 FIRE_SHAPE = (40, 40)
 FIRE_DX = 10.0
@@ -90,7 +93,7 @@ def run_hex(steps, **kwargs):
     return mesh, driver, receipt, history
 
 
-def wrf_twin(*, u=5.0, nz=NZ, ztop=ZTOP, dt=DT, sr=8, **fire):
+def wrf_twin(*, u=5.0, nz=NZ, ztop=ZTOP, dt=TWIN_DT, sr=8, **fire):
     """``(state, cfg, physics)``: the WRF-route ARW domain with the patch's fire grid as its SFIRE
     grid (``sr`` fire cells per atmosphere cell), flat, dry physics off but 3-D Smagorinsky mixing and
     w damping (as WRF's ideal fire cases mix), uniform wind ``u``."""

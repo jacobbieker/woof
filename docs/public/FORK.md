@@ -2610,8 +2610,9 @@ patch with `fire_atm_feedback = 0` leaves every atmosphere word as the run
 without one. Phase 1 is a Python API with an idealised case
 (`woof.verify.cases.hex_fire_patch`: flat ground, constant fuel, CUDA, one
 card, fixed step, no restart). Its oracle is the WRF route on the same fire
-grid (an ARW twin in the same fire-grid wind): the same fire burns one-way
-and coupled, and the columns receive the fire's power and water. Everything
+grid (an ARW twin in the same fire-grid wind): the same fire cells burn,
+one-way and coupled (measured on CUDA: identical burnt cells and head after
+two minutes), and the columns receive the fire's power and water to 2e-4. Everything
 phase 1 does not carry (fuel-moisture model, terrain, real fuel, crown fire,
 spotting, suppression, smoke, limited-area meshes, Metal) is refused by name.
 A forecast-door flag with restart, then crown fire, follow.
