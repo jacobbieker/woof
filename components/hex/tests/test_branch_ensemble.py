@@ -229,3 +229,68 @@ def test_a_member_without_its_start_stops_the_branch(tmp_path, monkeypatch):
 def test_a_doubled_checkpoint_word_is_refused():
     with pytest.raises(branch_ensemble.BranchRefusal, match="repeat"):
         branch_ensemble.refuse_route(["forecast", "--physics-suite", "convection_permitting", "--checkpoint-hours=3"])
+
+
+@pytest.mark.gpu
+def test_gpu_reseeded_child_equals_a_fresh_restore_with_its_key_and_leaves_the_control_alone():
+    from test_stochastic import basis_resource, gpu
+    cp = gpu()
+    r = basis_resource(cp)
+    from woof.hex.stochastic import SphericalPattern
+    control = StochasticConfig(sppt=True, member=0, seed=53, degree=12)
+    child = StochasticConfig(sppt=True, member=2, seed=991, degree=12, branch=True)
+    a = SphericalPattern(r, control)
+    a.advance(0)
+    a.advance(60)
+    saved = a.snapshot()
+    one, two = SphericalPattern(r, child), SphericalPattern(r, child)
+    one.restore(saved)
+    two.restore(saved)
+    words = lambda pattern: pattern.view(cp.uint32)
+    again = SphericalPattern(r, control)
+    again.restore(saved)
+    kept = again.advance(120).copy()
+    assert bool(cp.array_equal(words(a.advance(120)), words(kept)))
+    x, y = one.advance(120).copy(), two.advance(120).copy()
+    assert bool(cp.array_equal(words(x), words(y)))
+    assert not bool(cp.array_equal(words(x), words(kept)))
+    with pytest.raises(ValueError, match="configuration differs"):
+        SphericalPattern(r, StochasticConfig(sppt=True, member=2, seed=991, degree=12)).restore(saved)
+
+
+@pytest.mark.gpu
+def test_gpu_increment_is_proportional_zero_is_a_no_op_and_stays_in_the_column():
+    from test_stochastic import gpu
+    cp = gpu()
+    from types import SimpleNamespace
+    levels, cells = 10, 500
+    rng = np.random.default_rng(0)
+    lat = rng.uniform(-1.2, 1.2, cells)
+    lon = rng.uniform(-3.0, 3.0, cells)
+
+    def atmosphere():
+        arr = lambda: cp.asarray(rng.uniform(1.0, 2.0, (levels, cells + 1)), dtype=cp.float32)
+        state = SimpleNamespace(rho=arr(), rho_theta=arr(), scalars=cp.asarray(
+            rng.uniform(0.0, 1e-2, (2, levels, cells + 1)), dtype=cp.float32))
+        saved = SimpleNamespace(theta_m=arr(), rho_theta_perturbation=arr())
+        return SimpleNamespace(state=state, saved=saved)
+
+    mesh = SimpleNamespace(n_cells=cells, arrays={"latCell": lat, "lonCell": lon})
+    base = atmosphere()
+    before = {name: getattr(base.state, name).copy() for name in ("rho", "rho_theta", "scalars")}
+    key = {"seed": 12345}
+    spec = {"kind": "random-field", "key": key, "increment": {"theta": 0.0, "qv": 0.0}, "length_m": 5e5}
+    assert branch_ensemble.apply_child(spec, base, mesh, ("qv", "qc"))["applied"] is False
+    for name, value in before.items():
+        assert bool(cp.array_equal(getattr(base.state, name), value))
+    spec["increment"] = {"theta": 0.5, "qv": 0.1}
+    row = branch_ensemble.apply_child(spec, base, mesh, ("qv", "qc"))
+    assert row["applied"] and row["variables"] == ["qv", "theta"]
+    delta = (base.state.rho_theta - before["rho_theta"])[:, :cells]
+    dtheta = delta / base.state.rho[:, :cells]
+    expected = 0.5 * cp.asarray(branch_ensemble.vertical_profile(levels)[:, None], dtype=cp.float32) * cp.asarray(
+        branch_ensemble.smooth_field(lat, lon, seed=12345, length_m=5e5), dtype=cp.float32)[None, :]
+    cp.testing.assert_allclose(dtheta, expected, rtol=1e-4, atol=1e-5)
+    assert bool(cp.array_equal(base.state.rho_theta[:, cells], before["rho_theta"][:, cells]))
+    assert bool(cp.array_equal(base.state.scalars[1], before["scalars"][1]))
+    assert float(base.state.scalars[0].min()) >= 0.0
