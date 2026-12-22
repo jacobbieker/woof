@@ -39,6 +39,7 @@ from typing import Any, NamedTuple
 
 import numpy as np
 
+from ..moisture_forcing_v841 import RATE_KERNELS
 from . import gfs_v17_branches as BR
 from . import gfs_v17_bends as BE
 from . import gfs_v17_verdict as V
@@ -1471,8 +1472,8 @@ def _preset_receipt(args) -> dict:
 
 #: Kernels the window launches that have no derivative rule and need none: a check that writes a flag, and the
 #: hand-over's sounding for the hrrrv5 land model (dz8w, qv_curr, t_phy, u_phy, v_phy, p8w), which the gfs_v17
-#: physics never reads (its land model takes the GFS pool's own fields).
-NO_DERIVATIVE_BY_DESIGN = frozenset({"validate_prep_v841_f32", "prep_noahmp_sounding_v841_f32"})
+#: physics never reads (its land model takes the GFS pool's own fields), and the rates for WOOF's own cumulus schemes.
+NO_DERIVATIVE_BY_DESIGN = frozenset({"validate_prep_v841_f32", "prep_noahmp_sounding_v841_f32"}) | RATE_KERNELS
 
 
 def not_carried(window) -> dict:
