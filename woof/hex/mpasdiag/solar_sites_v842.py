@@ -15,8 +15,9 @@ The shortwave words are the last radiation call's, held between calls (FARMS, ``
 them every step).  A scheme without snow (Kessler) carries no ``snownc``: its snowfall is zero.
 
 The window is a pure reader: no field the step reads changes, so the keys stay out of the checkpoint's physics
-identity.  A window open at a checkpoint is not carried: a resumed run starts a fresh one, as on the WRF route.
-Refused by name: a same-host rank, LTS class or cycling execution, a moving region (its cells move under the
+identity.  The checkpoint carries the open window and the panels' snow, so a resumed run writes the straight run's
+files; a resume with other sites, or from a checkpoint written without them, starts a fresh window.
+Refused by name: a same-host rank or LTS class, a moving region (its cells move under the
 sites), a shortwave without a direct/diffuse split, and the RRFS table's own driver.
 """
 from __future__ import annotations
@@ -106,14 +107,20 @@ def extend_registry(root, active: set[str]) -> None:
             ET.SubElement(stream, "var", {"name": name, "packages": HISTORY_PACKAGE})
 
 
+def config_sites(config: Any) -> bool:
+    """Whether the run keeps the site window."""
+    solar = getattr(config, "solar_output", None)
+    return solar is not None and solar.sites is not None
+
+
 def runtime_refusal(config: Any, *, diagnostics: Any, moving: Any, execution: Any) -> str | None:
     """Why this run cannot keep the site window, as a sentence; None when it can (or asks for none)."""
-    solar = getattr(config, "solar_output", None)
-    if solar is None or solar.sites is None:
+    if not config_sites(config):
         return None
+    from ..mpasphys.features_v842 import splits_mesh
     lead = "--physics solar_sites on the MPAS suite route"
-    if execution is not None:
-        return f"{lead} with a same-host rank, LTS class or cycling execution: the window samples one card's whole mesh"
+    if splits_mesh(execution):
+        return f"{lead} with a same-host rank or LTS class: the window samples one card's whole mesh"
     if moving is not None and not getattr(moving, "fixed_mesh", False):
         return f"{lead} with a moving region: the sites are placed on the cells once, at the start"
     if diagnostics is None:
@@ -164,6 +171,8 @@ class SolarSitesModule:
         self.sites = HexSolarSites(parse_solar_sites({"solar_sites": self.config.sites},
                                                      source="--physics solar_sites"),
                                    placement, xp=cp, device_id=None if cp is np else int(cp.cuda.Device().id))
+        owner.session.solar_sites = self        # the checkpoint's reader (moving_v842)
+        self.carried = None
         self._snowless = None
         self._has_snow = any(row["pool"] == "diag_physics" and row["pool_name"] == "snownc" for row in layout.fields)
 
@@ -198,6 +207,16 @@ class SolarSitesModule:
                                            _dt=float(self.owner.dycore.config.config_dt)))
         self.sites.commit()
 
+    # -- the checkpoint ----------------------------------------------------------------------------------------
+    def restart_state(self) -> dict[str, Any]:
+        return {"sites": [row[:5] for row in self.sites.rows], **self.sites.diagnostic.restart_state()}
+
+    def restore(self, carried: Mapping[str, Any] | None) -> None:
+        """Continue the checkpoint's window when it holds these sites (:attr:`carried` says so in the receipt)."""
+        self.carried = carried is not None and carried["sites"] == [row[:5] for row in self.sites.rows]
+        if self.carried:
+            self.sites.diagnostic.restore(carried)
+
     # -- the frame ---------------------------------------------------------------------------------------------
     def compute(self):
         """Close and write the window when the frame being written is a history frame."""
@@ -205,4 +224,5 @@ class SolarSitesModule:
             self.sites.close(valid_time=self._when.strftime("%Y-%m-%d_%H:%M:%S"), output_dir=self.owner.writer.output)
 
     def receipt(self) -> dict[str, Any]:
-        return {"sites": len(self.sites.rows), "stream": self.stream, "files": dict(self.sites.files)}
+        return {"sites": len(self.sites.rows), "stream": self.stream, "files": dict(self.sites.files),
+                **({} if self.carried is None else {"window_from_checkpoint": self.carried})}

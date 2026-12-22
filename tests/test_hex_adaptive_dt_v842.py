@@ -56,6 +56,8 @@ def test_door_admits_the_v842_table_and_refuses_the_rest_by_name(monkeypatch):
     monkeypatch.delenv("WOOF_HEX_RADAR_MINUTES")
     monkeypatch.setenv("WOOF_HEX_MOVING_TRACK", "1")
     assert "moving region" in av.door_refusal(_arguments(), config, library=False)
+    monkeypatch.setenv("WOOF_HEX_MESH_EPOCH", "sha256:0")   # a segment of a run that changes its mesh
+    assert av.door_refusal(_arguments(), config, library=False) is None
 
 
 def test_runtime_backstop_names_each_refusal():
@@ -226,3 +228,31 @@ def test_pinned_clock_takes_the_pinned_step(monkeypatch):
     assert len(steps) == 50
     assert {row["dt"] for row in run.clock.series} == {"12"}
     assert set(dycore.readmitted) == {(12.0, 2)}
+
+
+def test_a_segment_between_mesh_changes_is_admitted_and_a_checkpoint_route_is_not():
+    from types import SimpleNamespace
+
+    from woof.hex.mpasphys.moving_v842 import MovingRoute
+
+    class Checkpoint(MovingRoute):
+        pass
+
+    layout = SimpleNamespace(configs={"config_do_restart": True})
+    ok = dict(layout=layout, config=None, library=None, execution=None, attachments={})
+    route, other = MovingRoute.__new__(MovingRoute), Checkpoint.__new__(Checkpoint)
+    assert av.runtime_refusal(moving=route, **ok) is None
+    assert "checkpoint route" in av.runtime_refusal(moving=other, **ok)
+    route.shock = True
+    assert "checkpoint route" in av.runtime_refusal(moving=route, **ok)
+    assert "config_do_restart" in av.runtime_refusal(moving=None, **ok)
+
+
+def test_the_hooks_of_a_mesh_change_see_nominal_steps():
+    from fractions import Fraction
+    from types import SimpleNamespace
+
+    run = av.SuiteAdaptiveRun.__new__(av.SuiteAdaptiveRun)
+    run.row, run.exact_time = Fraction(90), {0: Fraction(0), 7: Fraction(810)}
+    run.plan = SimpleNamespace(end=Fraction(1000))
+    assert [run.hook_step(k) for k in (0, 7, 8)] == [0, 9, None]
