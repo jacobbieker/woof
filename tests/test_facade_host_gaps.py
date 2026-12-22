@@ -64,6 +64,12 @@ def test_sparse_csr_products_match_scipy(cp):
         assert np.array_equal(cp.asnumpy(getattr(built, name)), getattr(ref, name))
 
 
+def test_repeat_takes_device_counts(cp):
+    counts = np.array([2, 0, 3], dtype=np.int64)
+    out = cp.repeat(cp.arange(3, dtype=cp.int64), cp.asarray(counts))
+    assert np.array_equal(cp.asnumpy(out), np.repeat(np.arange(3), counts))
+
+
 def test_fft_plans_are_contexts_over_the_host_fft(cp):
     from cupyx.scipy.fft import get_fft_plan
     a = (np.arange(64, dtype=np.float32).reshape(8, 8) % 5).astype(np.complex64)

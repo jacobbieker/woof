@@ -155,6 +155,8 @@ def tile(a, reps):
 
 
 def repeat(a, repeats, axis=None):
+    if isinstance(repeats, ndarray):
+        repeats = asnumpy(repeats)
     return asarray(np.repeat(asnumpy(a), repeats, axis=axis))
 
 
