@@ -1885,6 +1885,51 @@ def required_mynn_pricing(exp, width: int | None = None, *,
         yield int(width)
 
 
+def fit_resident_smag_rung(exp, price, limit: int):
+    """``(rung, estimate)``: the first rung of :func:`woof.core.smag_rows
+    .rungs` at which a resident forecast's peak envelope is within ``limit``
+    bytes, its MYNN width at the narrowest; ``None`` when none is.
+
+    The full rung is tried first, so a forecast that fits by narrowing MYNN
+    alone keeps it.  ``price()`` prices the forecast under the widths and
+    rung in force.  Every road that may run a forecast resident (the run
+    door, ``woof go``, ``woof check``) chooses through this function.
+    """
+    from woof.core.smag_rows import rungs, smag_rung_pricing
+
+    def at(rung):
+        with smag_rung_pricing(*rung):
+            priced = price()
+        if (getattr(priced, "streamed_forecast", False)
+                or priced.peak_envelope_bytes > int(limit)):
+            return None
+        return rung, priced
+
+    with required_mynn_pricing(exp):
+        full, *lower = rungs()
+        fit = at(full)
+        if fit is not None or not lower:
+            return fit
+        # The lowest next, so a forecast far over its card costs two prices.
+        least = at(lower[-1])
+        if least is None:
+            return None
+        for rung in lower[:-1]:
+            fit = at(rung)
+            if fit is not None:
+                return fit
+        return least
+
+
+def resident_narrowed_note(exp, rung) -> str:
+    """What a report says about a forecast that fits only when narrowed."""
+    from woof.core.smag_rows import rung_text, smag_rung
+    parts = [MYNN_NARROWED_NOTE] if mynn_width_adjustable(exp) else []
+    if rung != smag_rung():
+        parts.append(f"priced at {rung_text(rung)} (speed, never bytes)")
+    return "; ".join(parts)
+
+
 def machine_peak_envelope_bytes(
         *, alloc_estimate_bytes: int, non_pool_bytes: int,
         domains: int = 1,
@@ -8892,13 +8937,13 @@ def scratch_slot_registry(cfg: RunConfig, *,
     if mixing_package:
         # The multi-row scalar flux launch (dycore.launch_wrf_smag2d_hd_multi)
         # holds one H1/H2 face pair per row of a chunk: diff6_x/y and these.
-        # WOOF_SMAG_MULTI=0 never takes that launch, so only the stored TKE
-        # faces (WOOF_TKE_FACES, pair 1) still borrow one of these pairs.
+        # WOOF_SMAG_MULTI=0 never takes that launch.  km_opt=2's stored TKE
+        # faces (WOOF_TKE_FACES) borrow pair 1 at every row count.
         from woof.core import dycore as _dycore
-        for extra in range(1, _dycore.SMAG_MULTI_ROWS):
-            if not (_dycore.SMAG_MULTI_ENABLED
-                    or (extra == 1 and _dycore._tke_faces_enabled())):
-                continue
+        from woof.core.smag_rows import smag_multi_rows
+        multi_rows = smag_multi_rows() if _dycore.SMAG_MULTI_ENABLED else 1
+        tke_faces = cfg.km_opt == 2 and _dycore._tke_faces_enabled()
+        for extra in range(1, max(multi_rows, 2 if tke_faces else 1)):
             slots[f"smag_fx_{extra}"] = xs
             slots[f"smag_fy_{extra}"] = ys
         # The u/v stress divergences read the stress coefficients stored
@@ -15928,36 +15973,58 @@ def declared_mynn_target(args) -> tuple[int, int] | None:
     return total, int(min(float(free_gib), float(vram_gib)) * GIB)
 
 
-def narrow_mynn_fits(exp, phase_terms, envelope_budget) -> bool:
-    """Would this one-card resident forecast fit at the narrowest MYNN
-    width, where the width it would walk does not?  The test ``woof go``'s
-    gate and :func:`woof.core.streaming.admit_resident_road` apply."""
+def narrowed_resident_rung(exp, phase_terms, envelope_budget,
+                           free_bytes):
+    """For a one-card resident forecast over ``envelope_budget``: the
+    Smagorinsky rung to report it narrowed at, or ``None`` to report it as
+    walked.
+
+    The full rung where narrowing the MYNN width alone meets the budget
+    (:func:`woof.core.streaming.admit_resident_road`, ``woof go``).  A
+    lower rung only for a forecast over ``free_bytes``, chosen against that
+    figure because the run door admits against it.
+    """
     if (envelope_budget is None or len(getattr(exp, "domains", ()) or ()) != 1
-            or getattr(getattr(exp, "devices", None), "enabled", False)
-            or not mynn_width_adjustable(exp)):
-        return False
-    with required_mynn_pricing(exp):
-        narrow = estimate_phases(exp, **phase_terms)
-    return (not narrow.streamed_forecast
-            and narrow.peak_envelope_bytes <= int(envelope_budget))
+            or getattr(getattr(exp, "devices", None), "enabled", False)):
+        return None
+
+    def price():
+        return estimate_phases(exp, **phase_terms)
+
+    from woof.core.smag_rows import smag_rung
+    if mynn_width_adjustable(exp):
+        with required_mynn_pricing(exp):
+            narrow = price()
+        if (not narrow.streamed_forecast
+                and narrow.peak_envelope_bytes <= int(envelope_budget)):
+            return smag_rung()
+    if price().peak_envelope_bytes <= int(free_bytes):
+        return None
+    fit = fit_resident_smag_rung(exp, price, free_bytes)
+    return None if fit is None or fit[0] == smag_rung() else fit[0]
 
 
-def _check_main_at_narrow_mynn(args, exp) -> int:
-    """Re-price the whole report at the narrowest MYNN width, and say so."""
+def _check_main_narrowed(args, exp, rung) -> int:
+    """Re-price the whole report narrowed as the run would be, and say so."""
     from woof.core.mynn_pbl_scratch import (
         MYNN_PBL_COLUMN_CHUNK_MINIMUM, resolve_mynn_column_chunk)
+    from woof.core.smag_rows import smag_rung, smag_rung_pricing
 
-    nz = next(int(dc.run.nz) for dc in exp.domains
-              if int(getattr(dc.run, "bl_pbl_physics", 0) or 0) == 5)
-    args._mynn_narrowed = {
-        "walked_width_columns": int(resolve_mynn_column_chunk(nz)),
-        "priced_width_columns": int(MYNN_PBL_COLUMN_CHUNK_MINIMUM),
-        "basis": MYNN_NARROWED_NOTE}
+    note = resident_narrowed_note(exp, rung)
+    args._narrowed_note = note
+    args._smag_rung = rung if rung != smag_rung() else None
+    if mynn_width_adjustable(exp):
+        nz = next(int(dc.run.nz) for dc in exp.domains
+                  if int(getattr(dc.run, "bl_pbl_physics", 0) or 0) == 5)
+        args._mynn_narrowed = {
+            "walked_width_columns": int(resolve_mynn_column_chunk(nz)),
+            "priced_width_columns": int(MYNN_PBL_COLUMN_CHUNK_MINIMUM),
+            "basis": note}
     try:
-        with required_mynn_pricing(exp):
+        with required_mynn_pricing(exp), smag_rung_pricing(*rung):
             return _check_main(args)
     finally:
-        args._mynn_narrowed = None
+        args._mynn_narrowed = args._narrowed_note = args._smag_rung = None
 
 
 def check_subject_tokens(args) -> list[str]:
@@ -16762,9 +16829,11 @@ def _check_main(args) -> int:
     #: carry it whether or not anybody reads the text.
     envelope_over_budget = (envelope_budget is not None
                             and envelope > envelope_budget)
-    if (getattr(args, "_mynn_narrowed", None) is None and not args.alloc
-            and envelope_over_budget
-            and narrow_mynn_fits(exp, phase_terms, envelope_budget)):
+    rung = None
+    if (getattr(args, "_narrowed_note", None) is None and not args.alloc
+            and envelope_over_budget):
+        rung = narrowed_resident_rung(exp, phase_terms, envelope_budget, free)
+    if rung is not None:
         # THE MYNN WIDTH IS A SPEED CHOICE (A3c), priced as the run's own
         # resident door and ``woof go``'s gate price it: the width the run
         # would walk does not fit, the narrowest does, and the run pins the
@@ -16774,9 +16843,9 @@ def _check_main(args) -> int:
         # as in ``admit_resident_road``: the run narrows on nothing else, so
         # a check that also narrowed on the allocation-estimate leg priced a
         # width the run would not walk and passed it (item 3 review).
-        return _check_main_at_narrow_mynn(args, exp)
-    if getattr(args, "_mynn_narrowed", None) is not None:
-        phase_verdict += "; " + MYNN_NARROWED_NOTE
+        return _check_main_narrowed(args, exp, rung)
+    if getattr(args, "_narrowed_note", None) is not None:
+        phase_verdict += "; " + args._narrowed_note
     #: THE OTHER MEMORY.  Every figure above this line is device memory;
     #: the ingest phase also decodes the forcing into HOST RAM, holds two
     #: copies of it at once while the root case is prepared, and no door
@@ -17156,6 +17225,9 @@ def _check_main(args) -> int:
         payload["phase_verdict"] = phase_verdict
         if getattr(args, "_mynn_narrowed", None) is not None:
             payload["mynn_column_width"] = dict(args._mynn_narrowed)
+        if getattr(args, "_smag_rung", None) is not None:
+            payload["smag_rows_per_launch"] = args._smag_rung[0]
+            payload["smag_uv_faces_stored"] = args._smag_rung[1]
         if not ingest_priced:
             payload["ingest"] = None
             payload["ingest_not_priced_reason"] = ingest_note
@@ -17861,8 +17933,8 @@ def _check_main(args) -> int:
               f"whole-process budget {_format_bytes(envelope_budget).strip()}")
         if legacy_take_note(estimate, free):
             print(f"NOTE: {legacy_take_note(estimate, free)}.")
-        if getattr(args, "_mynn_narrowed", None) is not None:
-            print(f"MYNN column width: {MYNN_NARROWED_NOTE}")
+        if getattr(args, "_narrowed_note", None) is not None:
+            print(f"narrowed to fit: {args._narrowed_note}")
         if envelope_over_budget:
             print(f"WARNING: observed peak envelope {envelope / GIB:.2f} GiB exceeds the "
                   f"{envelope_budget / GIB:.2f} GiB budget.")

@@ -12,6 +12,7 @@ the experiment through woof's existing atomic writer and carry
 
 from __future__ import annotations
 
+from woof.core.smag_rows import report_entry as _smag_report_entry
 from woof.core.health_ledger import resident_receipt as _health_readback_receipt
 from woof.physics_registry import canonical_template_id
 
@@ -11650,6 +11651,7 @@ def run_prepared_forecast(
         # The experimental switches on, and any asked for by name that this run's suite does
         # not read (absent for a default run).
         **_regional_speed_record(),
+        **_smag_report_entry(),
         "host_threads": _host_threads_report(),
         "pool_trim": getattr(model, "_pool_trim_policy", None),
         "health_check": getattr(model, "_health_check_policy", None),
