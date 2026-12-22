@@ -714,6 +714,28 @@ The Smagorinsky scalar rows (theta, moisture, chem, TKE) take their
 horizontal flux and divergence launches four rows at a time with the face
 and cell metrics formed once (`wrf_smag_flux_s_multi`/`wrf_smag_hd_s_multi`,
 byte-identical; `WOOF_SMAG_MULTI=0` restores one launch pair per row).
+A one-card resident forecast that does not fit its card at four rows, even
+at the narrowest MYNN width, takes three, two or one, and if one row does
+not fit either, stops storing the u and v stress coefficients
+(`smag_cm`/`smag_c12`). Each rung frees about 0.71 GiB at 1797x1057x50, the
+words are the same, and preflight, `woof go`, `woof check` and the run door
+choose the rung through one function; the run prints it. Forecasts that fit
+keep four rows and the stored coefficients, and `WOOF_SMAG_UV_FACES`, set
+either way, wins.
+Cost per pass, measured on an RTX A6000 at 600x420x50: nine scalar rows
+take 19.1 ms at four rows, 19.3 at three, 24.1 at two and 34.1 at one; the
+u and v stresses take 6.8 ms with stored coefficients and 26.2 without.
+Scaled to 1797x1057x50 against a 1.70 s step (an estimate, not measured on
+a 96 GB card) that is about 2% of a step at two rows, 7% at one and 15% at
+one row without the coefficients. A nest tree, several cards and the
+prepared-tree doors (met_em, WRF input) do not go down the ladder.
+The prices are estimates from the itemized arrays, not measurements at this
+size, and their error at 96 GB is unknown: full HRRR is admitted 0.05 to
+0.10 GiB under 94.47 GiB free. A forecast that does not fit at any rung is
+refused before anything is allocated, naming `[tiles] mode = 'auto'`. If an
+admitted run still runs out of card memory, `WOOF_SMAG_UV_FACES=0` frees the
+stored coefficients (0.71 GiB at 1797x1057x50, stresses 6.8 ms to 26.2 ms a
+pass in the measurement above).
 Their vertical diffusion takes up to eight rows per launch with the
 K and density averages and rdz formed once (`wrf_smag_vd_s_multi`,
 byte-identical; `WOOF_SMAG_VD_MULTI=0` restores one launch per row).
