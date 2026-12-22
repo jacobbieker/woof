@@ -14,7 +14,7 @@ Surv. Geophys. 35, 1135-1159, ECMWF's operational snow OI)
 -------------------------------------------------------------------------------------------
 * Analysis variable: snow depth (m) on land cells (no water, lake or sea ice).
 * Observations: WIS2 SYNOP snow depth (BUFR 013013) in Source Cooperative
-  ``bkr/obs/wis2_land.icechunk``, read in place by
+  ``bkr/obs/wis2.icechunk`` (``land/reports``), read in place by
   :func:`woof.obs.snow_ice_verif.read_wis2_snow`; per station the report nearest the valid time
   within +-:data:`PARAMS` ``window_h``.  SNOTEL is not assimilated: it stays the independent
   verification set.
@@ -85,7 +85,7 @@ PARAMS = {
     "new_snow_density_kg_m3": 200.0,  # the start's 5:1 rule
 }
 EARTH_RADIUS_M = 6371000.0
-SOURCE = "bkr/obs/wis2_land.icechunk (WIS2 SYNOP snow_depth, BUFR 013013)"
+SOURCE = "bkr/obs/wis2.icechunk land/reports (WIS2 SYNOP snow_depth, BUFR 013013)"
 METHOD = "2-D OI of snow depth (Brasnett 1999; ECMWF parameters, de Rosnay et al. 2014); not WRF, written from papers"
 
 
@@ -325,16 +325,12 @@ def observe(valid_time: datetime, lat, lon, *, params=None, reader=None):
 def coverage() -> tuple[datetime, datetime] | None:
     """First and last snow-depth report in the store (reads its time and snow_depth columns)."""
 
-    import xarray as xr
+    from woof.obs.snow_ice_verif import wis2_snow_span
 
-    from woof.obs.snow_ice_verif import WIS2_LAND, _icechunk_store
-
-    ds = xr.open_zarr(_icechunk_store(WIS2_LAND, None), consolidated=False)
-    times = ds["time"].values.astype("datetime64[s]")
-    times = times[np.isfinite(ds["snow_depth"].values)]
-    if not times.size:
+    span = wis2_snow_span()
+    if span is None:
         return None
-    return tuple(datetime.fromisoformat(str(t)).replace(tzinfo=timezone.utc) for t in (times.min(), times.max()))
+    return tuple(datetime.fromisoformat(str(t)).replace(tzinfo=timezone.utc) for t in span)
 
 
 def _coverage_note(valid_time: datetime, window_h: float) -> str:
@@ -345,7 +341,7 @@ def _coverage_note(valid_time: datetime, window_h: float) -> str:
     if span is None:
         return "the store holds no snow depth at all"
     first, last = span
-    text = f"the store's snow depth runs {first:%Y-%m-%dT%H:%MZ} to {last:%Y-%m-%dT%H:%MZ}"
+    text = f"{SOURCE.split(' (')[0]}: snow depth runs {first:%Y-%m-%dT%H:%MZ} to {last:%Y-%m-%dT%H:%MZ}"
     window = timedelta(hours=float(window_h))
     if _utc(valid_time) - window > last:
         text += ", STALE: it ends before this start (refresh the store)"

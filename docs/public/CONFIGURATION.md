@@ -2229,7 +2229,7 @@ is byte-identical. WRF/WRFDA has no equivalent, so no oracle gates it.
 | A cycled WRF leg | `woof run --wrfinput DIR --snow-da oi` | on the state the door reads, before land use and the land state are initialised |
 | A cycled run, or a WOOF-RDA surface step | `woof obs snowda apply FILE [--valid T] [--out receipt.json]` | in place on a wrfinput, wrfvar_output, or MPAS init/restart/analysis file |
 
-- **Observations.** SYNOP snow depth is read in place from `bkr/obs/wis2_land.icechunk`: per station, the
+- **Observations.** SYNOP snow depth is read in place from `bkr/obs/wis2.icechunk` (`land/reports`): per station, the
   report nearest the start within +-3 h. SNOTEL is not assimilated; it stays independent for verification.
 - **Background error.** sigma_b is 3 cm and sigma_o is 4 cm. The correlation is SOAR with L = 55 km, times a
   vertical Gaussian with h = 800 m, times a Gaspari-Cohn taper that is zero at 250 km.
@@ -2253,8 +2253,9 @@ is byte-identical. WRF/WRFDA has no equivalent, so no oracle gates it.
   `--restart` resumes the same start without reading observations; a `--restart` of a run that was not
   started with `--snow-da oi` refuses it. If no report is found, a warning names why (including a store
   that ends before the start) and the input's snow is kept.
-- **Limitation.** The store's snow depth runs only as far as its last partition: as of 2026-12-17 it has
-  reports from 2026-10-06 to 2026-11-09. Starts outside that range find no observation.
+- **Limitation.** The store's snow depth starts 2026-10-06 and runs as far as its last partition (through
+  2026-12-21 when checked). Starts outside that range find no observation, and the warning names the
+  store's last date.
 
 ## Blowing-snow sublimation (opt-in, not WRF)
 
