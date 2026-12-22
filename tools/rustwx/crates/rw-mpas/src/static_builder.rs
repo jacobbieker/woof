@@ -2153,6 +2153,27 @@ impl PatchRows {
                 return Err(refuse(format!("carried cell {c} moved ({name}); the maps belong to another grid")));
             }
         }
+        // A carried cell keeps its polygon, so its ring is the old ring, renumbered, and none of it moved. A touched
+        // list that lost rows would otherwise splice old geography under a new polygon.
+        let (degree, ring, width) = (f64v(&old, "nEdgesOnCell")?, f64v(&old, "cellsOnCell")?, dim(&old, "maxEdges")?);
+        let centres = [f64v(&old, "latCell")?, f64v(&old, "lonCell")?];
+        let word = |v: f64| if cfg.coordinates.is_binary64() { v } else { (v as f32) as f64 };
+        let stays = |n: usize| n < mesh.n_cells && from[n] >= 0
+            && centres[0][from[n] as usize] == word(mesh.lat_cell[n])
+            && centres[1][from[n] as usize] == word(mesh.lon_cell[n]);
+        for c in (0..mesh.n_cells).filter(|&c| !compute[c]) {
+            let now = &mesh.cells_on_cell[c * mesh.max_edges..][..mesh.n_edges_on_cell[c]];
+            let f = from[c] as usize;
+            let was = &ring[f * width..][..(degree[f] as usize).min(width)];
+            let mut then: Vec<i64> = was.iter().map(|&v| v as i64 - 1).collect();
+            let mut kept: Vec<i64> = now.iter().map(|&n| if stays(n) { i64::from(from[n]) } else { -2 }).collect();
+            then.sort_unstable();
+            kept.sort_unstable();
+            if then != kept {
+                return Err(refuse(format!("cell {c} is not listed as touched but its neighbours changed; the maps are \
+                                           incomplete or belong to another grid")));
+            }
+        }
         let points = (0..mesh.n_cells).filter(|&c| compute[c])
             .map(|c| [mesh.x_cell[c], mesh.y_cell[c], mesh.z_cell[c]]).collect();
         let gwd = with_neighbours(mesh, &compute);
@@ -5621,6 +5642,10 @@ mod tests {
             let e = refused(&cfg, &wrong);
             assert!(e.contains("moved") || e.contains("names old cell"), "{e}");
             assert!(refused(&config(&old_grid, "patch.nc", 1), &patch).contains("cell_from has"));
+            let touched = std::fs::read(dir.join("touched_cells.i32")).unwrap();
+            std::fs::write(dir.join("touched_cells.i32"), &touched[4..]).unwrap(); // the first is a carried cell
+            assert!(refused(&cfg, &patch).contains("not listed as touched"));
+            std::fs::write(dir.join("touched_cells.i32"), &touched).unwrap();
             let mut other = cfg.clone();
             other.nominal_dx_m = Some(0.01 * 6371229.0 * 1.0005); // inside the grid cross-check
             assert!(refused(&other, &patch).contains("one run has one nominal length"));

@@ -224,6 +224,23 @@ fn value(argv: &[String], flag: &str) -> Option<String> {
         .cloned()
 }
 
+/// The old static and the maps of a patch build. Half a pair, a flag without its value and a build that is not a
+/// whole static are refused: each would otherwise run a full build or a full overlay without saying so.
+fn patch_inputs(argv: &[String]) -> Result<Option<StaticPatch>, String> {
+    let given = |flag: &str| argv.iter().any(|a| a == flag);
+    if !given("--patch-from") && !given("--patch-maps") {
+        return Ok(None);
+    }
+    if let Some(only) = ["--gwd-only", "--terrain-only"].into_iter().find(|f| given(f)) {
+        return Err(format!("{only} writes an overlay of every cell; --patch-from builds a whole static"));
+    }
+    match (value(argv, "--patch-from"), value(argv, "--patch-maps")) {
+        (Some(old), Some(maps)) if !old.starts_with("--") && !maps.starts_with("--") =>
+            Ok(Some(StaticPatch { old_static: old.into(), maps: maps.into() })),
+        _ => Err("--patch-from OLD.static.nc and --patch-maps DIR go together, each with its value".into()),
+    }
+}
+
 /// The door: every invocation that names no other tool.
 pub fn run(argv: Vec<std::ffi::OsString>) -> ExitCode {
     let Ok(argv) = crate::utf8_arguments("rw_mpas_static", argv) else { return ExitCode::from(2) };
@@ -390,6 +407,10 @@ pub fn run(argv: Vec<std::ffi::OsString>) -> ExitCode {
             Err(e) => { eprintln!("{e}"); return ExitCode::from(2); }
         }
     } else { None };
+    let patch = match patch_inputs(&argv) {
+        Ok(p) => p,
+        Err(e) => { eprintln!("{e}"); return ExitCode::from(2); }
+    };
     if argv.iter().any(|a| a == "--gwd-only") {
         let Some(native) = native_gwd.as_ref() else {
             eprintln!("--gwd-only writes native GWD statistics; with --legacy-static or --no-gwd it also needs \
@@ -537,11 +558,6 @@ pub fn run(argv: Vec<std::ffi::OsString>) -> ExitCode {
         println!("FINISHED\t{:.2}", started.elapsed().as_secs_f64());
         return ExitCode::SUCCESS;
     }
-    let patch = match (value(&argv, "--patch-from"), value(&argv, "--patch-maps")) {
-        (Some(old), Some(maps)) => Some(StaticPatch { old_static: old.into(), maps: maps.into() }),
-        (None, None) => None,
-        _ => { eprintln!("--patch-from and --patch-maps go together"); return ExitCode::from(2); }
-    };
     let say = |line: &str| println!("{line}");
     let built = match &patch {
         Some(p) => build_static_patch(&cfg, p, &say),
@@ -575,4 +591,24 @@ pub fn run(argv: Vec<std::ffi::OsString>) -> ExitCode {
     }
     println!("FINISHED\t{:.2}", started.elapsed().as_secs_f64());
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod patch_flag_tests {
+    use super::patch_inputs;
+
+    #[test]
+    fn a_patch_flag_that_would_be_ignored_is_refused() {
+        let ask = |line: &str| patch_inputs(&line.split_whitespace().map(str::to_string).collect::<Vec<_>>());
+        assert!(ask("--grid g.nc --gwd-only").unwrap().is_none());
+        let patch = ask("--patch-from old.nc --patch-maps maps --clobber").unwrap().unwrap();
+        assert_eq!((patch.old_static.to_str(), patch.maps.to_str()), (Some("old.nc"), Some("maps")));
+        for line in ["--patch-from old.nc", "--patch-maps maps", "--patch-from", "--patch-from --patch-maps maps",
+                     "--patch-from old.nc --patch-maps"] {
+            assert!(ask(line).unwrap_err().contains("go together"), "{line}");
+        }
+        for only in ["--gwd-only", "--terrain-only"] {
+            assert!(ask(&format!("--patch-from old.nc --patch-maps maps {only}")).unwrap_err().starts_with(only));
+        }
+    }
 }
