@@ -273,7 +273,7 @@ def write_npz(path, arrays, *, workers: int | None = None) -> int:
                 crc = crc32_combine(crc, piece_crc if pool is None else piece_crc.result(), length)
                 remaining -= length
             member_crcs.append(crc)
-            del header, data, pieces, pending
+            del header, data, flat, pieces, pending
         tail = _tail(members, member_crcs, start_dir, stamp)
         _write_at(fd, tail, start_dir)
         for member, crc in zip(members, member_crcs):

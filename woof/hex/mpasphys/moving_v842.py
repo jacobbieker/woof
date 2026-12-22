@@ -295,13 +295,12 @@ def _read_verified(path: Path, size: int, sha256: str, what: str = "moving carri
             raise ValueError(mismatch)
         return data
     data = np.empty(size, dtype=np.uint8)
-    view = memoryview(data)
     digest = hashlib.sha256()
     block = 64 << 20
     with path.open("rb", buffering=0) as stream, ThreadPoolExecutor(max_workers=1) as hasher:
         pending = None
         for start in range(0, len(data), block):
-            chunk = view[start:start + block]
+            chunk = _own_view(data, start, start + block)    # dropped by the hasher thread
             filled = 0
             while filled < len(chunk):
                 got = stream.readinto(chunk[filled:])
