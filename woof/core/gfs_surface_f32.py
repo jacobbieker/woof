@@ -258,12 +258,12 @@ class GfsSurfaceF32:
 
     def composites_pre(self, kdt: int) -> None:
         s = self.settings
-        self._launch("gfs_composites_pre", np.int32(s.frac_grid), np.int32(0), np.int32(0),
+        self._launch("gfs_composites_pre", np.int32(s.frac_grid), np.int32(s.cplflx), np.int32(s.cplice),
                      np.int32(kdt), np.float32(s.min_lakeice), np.float32(s.min_seaice))
 
     def composites_pre_box(self, d_params) -> None:
         s = self.settings
-        self._launch("gfs_composites_pre_box", np.int32(s.frac_grid), np.int32(0), np.int32(0),
+        self._launch("gfs_composites_pre_box", np.int32(s.frac_grid), np.int32(s.cplflx), np.int32(s.cplice),
                      d_params, np.float32(s.min_lakeice), np.float32(s.min_seaice))
 
     def composites_inter(self) -> None:
@@ -273,7 +273,7 @@ class GfsSurfaceF32:
         s = self.settings
         self._err.fill(0)
         self._launch("gfs_sfc_diff", np.int32(s.ivegsrc), np.int32(s.sfc_z0_type),
-                     np.int32(s.redrag), np.int32(0), np.int32(s.thsfc_loc), self._err)
+                     np.int32(s.redrag), np.int32(s.use_oceanuv), np.int32(s.thsfc_loc), self._err)
 
     def loop_part1(self, iteration: int) -> None:
         self._launch("gfs_loop_part1", np.int32(iteration))
@@ -289,7 +289,7 @@ class GfsSurfaceF32:
 
     def sfc_diag(self) -> None:
         s = self.settings
-        self._launch("gfs_sfc_diag", np.int32(0), np.int32(s.thsfc_loc), self.table)
+        self._launch("gfs_sfc_diag", np.int32(s.use_oceanuv), np.int32(s.thsfc_loc), self.table)
 
     def sfc_diag_post(self, lssav: bool = True) -> None:
         s = self.settings
