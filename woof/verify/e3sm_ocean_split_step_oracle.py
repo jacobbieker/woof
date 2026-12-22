@@ -90,6 +90,9 @@ AB2_BASE = {"config_time_integrator": "split_explicit_ab2"}
 #: is the plan E4c cases')
 SI_BASE = {"config_time_integrator": "split_implicit", "config_btr_si_preconditioner": "jacobi"}
 
+#: the RK4 cases' common option (W04)
+RK4_BASE = {"config_time_integrator": "RK4"}
+
 #: the frequency-filtered thickness cases' common options (W04), and its
 #: restoring (E3SM's diffusion, config_use_highFreqThick_del2, reads pointers
 #: it never associates and crashes: refused, so no case)
@@ -249,6 +252,28 @@ CASES = (
     ("e3sm_ztilde_ab2_cold", "split_defaults", {
         **AB2_BASE, **ZTILDE_BASE, **ZTILDE_RESTORE, "config_do_restart": False}),
     ("e3sm_ztilde_si", "split_defaults", {**SI_BASE, **ZTILDE_BASE}),
+    # W04: RK4 (ocn_time_integrator_rk4): the defaults, GM with Redi, the
+    # submesoscale eddies, the filtered thickness, the filtered barotropic mode
+    # with upwind fluxes and explicit drag, a wetting factor, and the
+    # prescribed velocity and thickness with the tracers' tendencies off
+    ("e3sm_rk4_defaults", "split_defaults", {**RK4_BASE}),
+    ("e3sm_rk4_gm_redi", "split_defaults", {
+        **RK4_BASE, **REDI_BASE, "config_use_GM": True, "config_GM_closure": "constant",
+        "config_GM_constant_kappa": 900.0, "config_Redi_closure": "equalGM"}),
+    ("e3sm_rk4_submeso", "split_defaults", {
+        **RK4_BASE, "config_submesoscale_enable": True, "mesh:sphere_radius": EARTH_RADIUS}),
+    ("e3sm_rk4_ztilde", "split_defaults", {**RK4_BASE, **ZTILDE_BASE, **ZTILDE_RESTORE}),
+    ("e3sm_rk4_filter_btr", "split_defaults", {
+        **RK4_BASE, "config_filter_btr_mode": True, "config_vert_coord_movement": "fixed",
+        "config_thickness_flux_type": "upwind", "config_bottom_drag_mode": "explicit",
+        "config_explicit_bottom_drag_coeff": 2.5e-3}),
+    ("e3sm_rk4_wetting_factor", "split_defaults", {**RK4_BASE, "_wetting_factor": 0.4}),
+    ("e3sm_rk4_prescribed", "split_defaults", {
+        **RK4_BASE, "config_prescribe_velocity": True, "config_prescribe_thickness": True,
+        "config_disable_tr_all_tend": True}),
+    # config_disable_vel_coriolis: the planetary vorticity alone
+    ("e3sm_rk4_no_coriolis", "split_defaults", {**RK4_BASE, "config_disable_vel_coriolis": True}),
+    ("e3sm_split_no_coriolis", "split_defaults", {"config_disable_vel_coriolis": True}),
 )
 
 
@@ -372,6 +397,9 @@ def make_case(name: str, v842_name: str, overrides: dict, precision: str = "r8")
     _physical_inputs(case, config)
     if overrides.get("_sunk_cell"):
         _sunk_cell(case, float(overrides["_sunk_cell"]))
+    if overrides.get("_wetting_factor"):  # a drawn wettingVelocityFactor (a stream of its own)
+        factor = case["pools"]["diagnostics"]["wettingVelocityFactor"]
+        factor[:] = overrides["_wetting_factor"] * np.random.RandomState(case["seed"] + 67).random_sample(factor.shape)
     if overrides.get("_keep"):  # the fields the fixture keeps (a large case's)
         case["keep"] = tuple(overrides["_keep"])
     # the v8.4.2 case's own options ride along; no E3SM routine reads them

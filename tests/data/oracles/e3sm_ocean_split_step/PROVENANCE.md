@@ -57,6 +57,15 @@ Written by `tools/e3sm_ocean_oracle/build.sh` and `make_fixture.py` on pb
 | `e3sm_ztilde_ab2` | 40 | 8 | W04: with the restoring under `'split_explicit_ab2'`, a restart (one iteration) |
 | `e3sm_ztilde_ab2_cold` | 40 | 8 | W04: the same on a cold start (two iterations, no recomputed thickness) |
 | `e3sm_ztilde_si` | 40 | 8 | W04: the filter under `'split_implicit'` |
+| `e3sm_rk4_defaults` | 40 | 8 | W04: `'RK4'`, `ocn_time_integrator_rk4` |
+| `e3sm_rk4_gm_redi` | 40 | 8 | W04: RK4 with GM and Redi (`equalGM`) |
+| `e3sm_rk4_submeso` | 40 | 8 | W04: RK4 with the submesoscale eddies |
+| `e3sm_rk4_ztilde` | 40 | 8 | W04: RK4 with the frequency-filtered thickness and its restoring |
+| `e3sm_rk4_filter_btr` | 40 | 8 | W04: RK4 with `config_filter_btr_mode`, upwind thickness fluxes, explicit bottom drag |
+| `e3sm_rk4_wetting_factor` | 40 | 8 | W04: RK4 with a drawn `wettingVelocityFactor` (0 to 0.4) |
+| `e3sm_rk4_prescribed` | 40 | 8 | W04: RK4 with prescribed velocity and thickness, no tracer tendency |
+| `e3sm_rk4_no_coriolis` | 40 | 8 | W04: RK4 with `config_disable_vel_coriolis` |
+| `e3sm_split_no_coriolis` | 40 | 8 | W04: `split_explicit` with `config_disable_vel_coriolis` |
 | `e3sm_mesh_stretching` | 40 | 8 | `ocn_meshCreate` alone on that mesh with the derived fields scrambled, `minLevelCell` in 1..`maxLevelCell`, unmatched kites; `uniform_stretching` |
 | `e3sm_mesh_fixed` | 40 | 8 | the same with `config_vert_coord_movement = 'fixed'` |
 | `e3sm_mesh_density` | 40 | 8 | plan S2b: `config_hmix_scaleWithMesh` without the reference width (the mesh-density form), `meshDensity` drawn in [0.02, 1), the dummy cell's 0, `config_maxMeshDensity` -1 (the array's maximum) |
@@ -121,3 +130,6 @@ state and tendencies drawn from a stream of their own, seed + 59); no earlier
 case changed. `config_use_highFreqThick_del2` has no case: E3SM's
 `ocn_high_freq_thickness_hmix_del2_tend` reads four local pointers it never
 associates, and the oracle crashes there as E3SM would.
+Seven RK4 cases were added the same day with a build that also compiles
+`mpas_ocn_time_integration_rk4.F` verbatim (pinned in SOURCES.sha256); no
+earlier case changed.

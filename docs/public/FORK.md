@@ -1107,7 +1107,8 @@ dicts).
   `woof_time_series_stats_reset_xtime_end` (MPAS-Ocean);
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
-  `woof_e3sm_ab2_filtered_thickness` and `woof_e3sm_redi_short_edges` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
+  `woof_e3sm_ab2_filtered_thickness`, `woof_e3sm_redi_short_edges` and
+  `woof_e3sm_filter_btr_tend` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed`, `woof_statistics_extrema` and
   `woof_analysis_empty` (MALI); the MPAS-Seaice column's
   `set_sfcflux_order`, `ice_velocity_at_cell`,
@@ -3054,7 +3055,8 @@ friends). So far:
   forcing and columns below the top are refused by name; corrections
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
-  `woof_e3sm_ab2_filtered_thickness` and `woof_e3sm_redi_short_edges` are on in correct mode. E3SM's
+  `woof_e3sm_ab2_filtered_thickness`, `woof_e3sm_redi_short_edges` and
+  `woof_e3sm_filter_btr_tend` are on in correct mode. E3SM's
   added equations of state, pressure gradients and drags (plan E1) are
   word-exact too, case by case: the 'linear' and 'wright' equations of
   state, the 'ssh_gradient' and 'constant_forced' pressure gradients
@@ -3117,6 +3119,15 @@ friends). So far:
   AB2 recomputes its thickness without the high-frequency thickness that
   the tracers' vertical transport had; correction
   `woof_e3sm_ab2_filtered_thickness` (`'filtered'`) keeps it.
+  `'RK4'` (`woof/hex/mpas_ocean_e3sm/rk4.py`, `ocn_time_integrator_rk4`) is
+  word-exact too, with GM and Redi, the submesoscale eddies, the filtered
+  thickness, a wetting factor, the prescribed velocity and thickness, and
+  `config_filter_btr_mode`. E3SM takes that filter's mean from sums that leave
+  out the top level; correction `woof_e3sm_filter_btr_tend` (`'column'`) takes
+  the whole column's. `config_disable_vel_coriolis` takes out the planetary
+  vorticity alone, as E3SM's does (before, it also dropped the momentum
+  advection). Wetting and drying, tidal and time-varying forcing and vertical
+  remapping stay refused, as do the local time stepping integrators.
   `'split_implicit'` (plan E4b, `ocn_time_integrator_si` and its init and
   preconditioner) is word-exact too: stage 1's baroclinic iterations with
   the bottom depth on edges, then per large iteration the outer and inner

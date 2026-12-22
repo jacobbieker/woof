@@ -105,7 +105,7 @@ units=(
     shared/mpas_ocn_stokes_drift STANDINS shared/mpas_ocn_vmix shared/mpas_ocn_tendency
     shared/mpas_ocn_time_average_coupled shared/mpas_ocn_transport_tests
     mode_forward/mpas_ocn_time_integration_split mode_forward/mpas_ocn_time_integration_split_ab2
-    mode_forward/mpas_ocn_time_integration_si
+    mode_forward/mpas_ocn_time_integration_si mode_forward/mpas_ocn_time_integration_rk4
 )
 # the split-implicit step as E3SM's LAPACK build compiles it (USE_LAPACK;
 # no MAGMA, CUBLAS or GPU-aware MPI), on one thread:
