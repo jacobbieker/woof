@@ -665,10 +665,13 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
         if refusal is not None:
             raise ValueError(refusal)
         from ..solar_sites import mpas_route_refusal as solar_route_refusal
-        refusal = solar_route_refusal(named)
+        # --physics carries the solar keys to this route's own reader (mpasdiag.solar_sites_v842); a namelist group
+        # cannot (no Registry row), so there they are refused by name.
+        refusal = solar_route_refusal([key for options in groups.values() for key in options])
         if refusal is not None:
             raise ValueError(refusal)
     spacewx = {}
+    solar = {}
     from . import mmm_version as _mmm
     mmm_explicit = {}
     from . import gwdo_version as _gwdo
@@ -687,7 +690,17 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
         groups = {name:dict(options) for name,options in parse_fortran_namelist(text).items()}
         tc_surface = {}
         from ..mpasdiag import spacewx_diag_v842 as _spacewx
+        from ..mpasdiag import solar_sites_v842 as _solar_sites
         from . import spp_v842 as _spp
+        from . import swint_v842 as _swint
+        # WRF's swint_opt / couple_farms spell WOOF services of this route (swint_v842): each becomes its backend selector.
+        wrf_shortwave = {k.strip().casefold(): v for k, _, v in (item.partition('=') for item in overrides)
+                         if k.strip().casefold() in _swint.KEYS}
+        if wrf_shortwave and 'swint_sw' not in matches[0][1].get('services', {}):
+            raise ValueError(f"--physics {', '.join(sorted(wrf_shortwave))}: this route's physics table carries no such "
+                             "service; run an MPAS v8.4.2 suite or WOOF's column physics")
+        overrides = [item for item in overrides if item.partition('=')[0].strip().casefold() not in _swint.KEYS]
+        overrides += [f'{key}={value}' for key, value in _swint.wrf_options(wrf_shortwave).items()]
         for override in overrides:
             key, separator, value = override.partition('=')
             if not separator:
@@ -705,6 +718,9 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
                 # WRF's space-weather history keys go to the route's own rows (mpasdiag.spacewx_diag_v842), never
                 # into a namelist; every other WRF key still reaches the Registry check and is refused by name.
                 spacewx[option] = value
+                continue
+            if _solar_sites.is_key(option):
+                solar[option] = value
                 continue
             if option in _mmm.KEYS:
                 # Engine extension (mmm_version.py): selects the MMM-physics generation, never a Registry key.
@@ -755,6 +771,9 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
     if config is not None and spacewx:
         from ..mpasdiag.spacewx_diag_v842 import configure as configure_spacewx
         config = configure_spacewx(config, spacewx)
+    if config is not None and solar:
+        from ..mpasdiag.solar_sites_v842 import configure as configure_solar
+        config = configure_solar(config, solar)
     if config is not None:
         config = _mmm.configure(config, mmm_explicit)
         config = _gwdo.configure(config, gwdo_explicit, text)

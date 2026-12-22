@@ -7,6 +7,14 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Hex MPAS suite route: WRF's `--physics swint_opt=1` (surface shortwave and `gsw` interpolated
+  with the sun on every step, on the WRF route's kernels), `swint_opt=2` (FARMS) and
+  `couple_farms=.true.` (FARMS's shortwave for Noah and the sea ice). Opt-in; needs the RRTMG
+  shortwave. No default change.
+- Hex MPAS suite route: `--physics solar_sites=FILE` and `solar_history=1` (opt-in), as on the
+  WOOF column route. The per-site PV sidecar (`solar_d01_<time>.nc`) is the WRF core's window on
+  the nearest cells; the solar fields join the default `output` stream. One card, RRTMG
+  shortwave, fixed mesh; other run modes are refused by name. No default change.
 - Fix: a `partial_nest` tree on `woof go` stopped at its first history frame ("native history DNW has
   shape (40,), expected (28,)"): the band's vertical-coordinate words came from the root's levels.
   They are the band's own.

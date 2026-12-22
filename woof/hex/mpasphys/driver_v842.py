@@ -30,6 +30,7 @@ from ..mpasdiag import afwa_diag_v842 as _afwa
 from ..mpasdiag import lightning_diag_v842 as _lightning
 from ..mpasdiag import hailcast_diag_v842 as _hailcast
 from ..mpasdiag import reduction_diag_v842 as _reduce
+from . import swint_v842 as _swint
 from . import wrfsolar_eps_v842 as _eps
 from . import spp_v842 as _spp
 from . import clm_lake_v842 as _clm_lake
@@ -434,6 +435,9 @@ class DriverConfig:
     #: WRF's --physics spacewx_ionosphere_opt / spacewx_aurora_opt keys (mpasdiag.spacewx_diag_v842): the space-weather
     #: history rows (a spacewx_diag_v842.SpacewxConfig), or None.  Not Registry options.
     spacewx_diagnostics: Any = None
+    #: --physics solar_sites / solar_history (mpasdiag.solar_sites_v842): the per-site PV window and the solar
+    #: history fields (a solar_sites_v842.SolarConfig), or None.  Not Registry options.
+    solar_output: Any = None
     #: WOOF's &diagnostics config_output_diagnostics / config_auxhist3_interval / config_mean_diag / config_mean_freq /
     #: config_mean_interval / config_diurnal_diag / config_surface_energy_diag (mpasdiag.reduction_diag_v842): WRF's
     #: CLWRF, RASM and surface-energy reductions (a reduction_diag_v842.ReductionConfig), or None.  Not Registry options.
@@ -560,7 +564,10 @@ class DriverConfig:
         defaults = {name: Backend(row["default_backend"])
                     for name, row in load_table()["mpasphys_v842"].get("services", {}).items()}
         if any(b != defaults.get(s, Backend.NATIVE_CPU) for s, b in self.service_backends.items()):
-            result["service_backends"] = {s: str(b) for s, b in self.service_backends.items()}
+            # LATE_SERVICES joined the table after receipts listed it whole: named only when on, so an older
+            # checkpoint of a run with another service moved still resumes.
+            result["service_backends"] = {s: str(b) for s, b in self.service_backends.items()
+                                          if not (s in _swint.LATE_SERVICES and b == defaults.get(s))}
         if self.cpu_slots:
             result["cpu_slots"] = [item.as_dict() for item in self.cpu_slots]
         if self.tc_surface:
@@ -625,6 +632,8 @@ class DriverConfig:
             result["hailcast_diagnostics"] = self.hailcast_diagnostics.receipt()
         if self.spacewx_diagnostics is not None:
             result["spacewx_diagnostics"] = self.spacewx_diagnostics.receipt()
+        if self.solar_output is not None:
+            result["solar_output"] = self.solar_output.receipt()
         if self.acc_diagnostics is not None:
             o = self.acc_diagnostics
             result["acc_diagnostics"] = dict(prec_acc_dt=o.prec_acc_dt, acc_phy_tend=o.acc_phy_tend,
@@ -973,6 +982,7 @@ def resolve_namelist(text: str, *, backends: Mapping[str, str] | None = None,
     def record(config: DriverConfig) -> DriverConfig:
         _check_convective_cloud(config)
         _clm_lake.check(config)
+        _swint.check(config)
         if radtran is not None:
             config = _replace(config, radtran=radtran)
         if spectral != "none":
@@ -1483,6 +1493,10 @@ class NativeDriverHooks:
                 operations.add("update_convection_step2")
             if farms_enabled(config):
                 operations.add("farms_sw")
+            if _swint.enabled(config, "swint_sw"):
+                operations.add("swint_sw")
+            if _swint.enabled(config, "farms_couple"):
+                operations.update(("farms_couple", "farms_uncouple"))
             if shcu_deng_enabled(config):
                 operations.update(("shcu_deng", "shcu_deng_tend"))
             if clm_lake_enabled(config):
@@ -1683,6 +1697,9 @@ class PhysicsDriver:
         # ENDIF Radiation_step under swint_opt = 2.  Off (the default) calls nothing.
         if farms_enabled(c):
             glue("farms_sw")
+        # WOOF-only: WRF's swint_opt = 1 (services.swint_sw, woof.hex.mpasphys.swint_v842) at the same seat.
+        if _swint.enabled(c, "swint_sw"):
+            glue("swint_sw")
         # RP6: pbl_due is False only in correct mode, between the calls config_pbl_interval sets.
         due = self.manager.pbl_due
         # RP6 (correct mode with config_pbl_interval): every step's precipitation is added to the window the
@@ -1699,6 +1716,10 @@ class PhysicsDriver:
         if c.active("land_surface") and due:
             if window:
                 glue("open_surface_precipitation_window")
+            # WOOF-only: WRF's couple_farms (services.farms_couple): FARMS's shortwave for the land and sea ice.
+            coupled = _swint.enabled(c, "farms_couple")
+            if coupled:
+                glue("farms_couple")
             if c.selectors["land_surface"] == "sf_noah":
                 glue("allocate_lsm")
             run("land_surface")
@@ -1708,6 +1729,8 @@ class PhysicsDriver:
                 glue("allocate_seaice")
                 run("seaice")
                 glue("deallocate_seaice")
+            if coupled:
+                glue("farms_uncouple")
             if window:
                 glue("close_surface_precipitation_window")
             glue("atmphys_sfc_diagnostics")
@@ -1717,7 +1740,13 @@ class PhysicsDriver:
         # sea ice and surface diagnostics and before the PBL, on the lake cells, on the land surface's steps, as
         # WRF's surface driver runs Lake after its LSM blocks (module_surface_driver.F:4394-4426).
         if clm_lake_enabled(c) and c.active("land_surface") and due:
+            # couple_farms: WRF's Lake reads the same SWDOWN as its land surface; gsw at the albedo Noah left.
+            coupled = _swint.enabled(c, "farms_couple")
+            if coupled:
+                glue("farms_couple")
             glue("clm_lake")
+            if coupled:
+                glue("farms_uncouple")
         if c.active("pbl") and c.active("surface_layer") and due:
             glue("allocate_pbl")
             run("pbl")
