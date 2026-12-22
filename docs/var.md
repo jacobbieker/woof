@@ -1002,9 +1002,8 @@ low-resolution time step.
 On the CLI, `--4dvar` runs woof's forecast of the window (see "On the
 CLI" above) at each stage's resolution. Stage 2's namelist is the thinned
 grid's (`e_we`, `e_sn`, `dx`, `dy` and `time_step`, as WRFDA's driver
-writes it). The gate below drives the Python door. The CLI with
-`--multi-inc` is covered by its refusal and unit tests, not yet by a run
-against WRFDA.
+writes it). `test_cli_multi_inc_against_wrfda` runs the CLI's stages in
+sequence against WRFDA's (below).
 
 - **The grid.** Thinning by an odd `f` needs `(e_we - 1) mod f = 0` and
   `(e_sn - 1) mod f = 0` (staggered points). Mass points are taken from the
@@ -1035,15 +1034,34 @@ against WRFDA.
   - `--max-ext-its` above 1 with either stage. WRFDA's stage 2 resets it to
     1, and the multi-resolution outer loops are the driver's.
   - Radiances (WRFDA writes them to their own per-sensor files).
-  - The hybrid, and `xb_override`.
-  - Lightning (WRFDA writes its pseudo-observations to `gts_omb.NNN.lightning`; not ported).
-  - `var4d_lbc` (`--var4d-lbc`): the driver regrids `fg02` to each stage's grid; not ported.
-  - Observation types the files do not cover (radar, rain, lightning, ...).
+  - `xb_override`, and 4DEnVar.
+  - The hybrid's ensemble and `--var4d-lbc` with stage 1, which uses no `B`.
+  - Observation types the files do not cover (radar, rain, ...).
   - A missing file for a type that has reports in a slot.
   - A grid the thinning rule refuses.
   - `--be`/`--out` with stage 1; `--omb-dir` without a stage.
+- **With the other options.**
+  - `--var4d-lbc` goes to stage 2, with `fg02` thinned as the first guess is
+    (`thin -i fg02`), as WRFDA's driver runs it.
+  - The hybrid (`--ep-dir`/`--ensemble-member`) goes to stage 2, with the
+    ensemble on the thinned grid.
+  - Lightning (`--lightning-obs`, `--fgat-lightning-obs`) goes to both stages,
+    in `gts_omb.NNN.lightning`. WRFDA has no working lane to compare with:
+    `da_write_iv_for_multi_inc.inc:904-917` heads the file `radar` and writes
+    the integer QC flag with an `E` edit descriptor (a run-time error in
+    gfortran), and `da_read_iv_for_multi_inc.inc:838` stops unless the head is
+    `lightning`. woof writes the layout `da_search_obs.inc:743-768` reads.
+    The records have no id, so reports pair by position. Stage 2 takes the
+    reports' use, innovations and errors from the files, so
+    `--lightning-use`, `--min-flashrate` and `--lightning-min-rh` go to
+    stage 1 and are refused at stage 2. A report that uses its divergence
+    within two points of the thinned grid's east or north edge is refused
+    there, as on any grid. Stage 2 without lightning refuses an `--omb-dir`
+    that holds lightning files.
+  - Stage 1 removes the `gts_omb.NNN.<type>` files of an earlier run that it
+    did not write itself.
 - **Not ported.** The driver itself (it is a csh script; the CLI steps
-  above replace it); `var4d_lbc`'s `fg02` regridding; `use_inverse_squarerootb`
+  above replace it); `use_inverse_squarerootb`
   / `use_interpolate_cvt` (the stage-to-stage control-vector carry,
   `da_vp_bilin`/`da_vp_split`).
 
@@ -1090,10 +1108,15 @@ The 4.7.1 and 4.8.1 lanes differ through WRFPLUS's nonlinear model
 iterations each); the file tools agree word for word with both.
 On the 4.8.1 lane (woof's window at `wrf_481`), the mass fields' increments
 agree less well than on 4.7.1 (correlation 0.9972 against 0.9993), while J0,
-the final J and the winds, temperature and moisture are as close. The cause
-is not yet found. The 4.8.1 single-resolution L1 gate (360 s steps, 60 km) reaches
-0.99931, so the gap shows on the thinned grid (900 s, 180 km); the gate's mass-field bound is
-0.995 for `wrf_481`.
+the final J and the winds, temperature and moisture are as close. The
+cause is WRFPLUS 4.8.1's TL and AD. Its nonlinear model adds the held lateral `MU` relaxation
+on all three Runge-Kutta stages, but its TL/AD still linearise 4.7.1's, which is folded into
+`mu_tend` on the first stage only, so they are not the derivative of its own forward. woof's
+`wrf_481` window is. With WRFPLUS's TL in stage 2 (2026-12-21, the same lane), MU, PH and PSFC
+go from 0.99724, 0.99780 and 0.99725 to 0.99933, 0.99929 and 0.99935, and the final J's
+difference is 6.5e-4. The relaxation zone covers most of the 30x20 grid, so the gap shows
+there; the single-resolution L1 gate reaches 0.99931. The gate runs both: the mass-field bound
+is 0.995 for woof's own TL and 0.999 for WRFPLUS's. The default keeps the consistent TL.
 
 The speed-up on a case-sized grid (`tests/_var4d_mi_speed.py`, a synthetic
 periodic ridge, 256 levels, one 540 s bin, 3 slots, P3a's window on pb's
