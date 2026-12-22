@@ -247,11 +247,13 @@ def test_a_container_keeps_what_cargo_reads_of_the_glibc_crate():
     """cargo reads the manifest of an optional path dependency in every build; its sources only with the feature."""
     _require_source_tree()
     patterns, crate = _ignored(), "tools/rustwx/crates/glibc239-libm"
-    assert (REPO_ROOT / crate / "build.rs").is_file()
-    assert not _kept_out(f"{crate}/Cargo.toml", patterns) and not _kept_out(f"{crate}/build.rs", patterns)
+    assert not _kept_out(f"{crate}/Cargo.toml", patterns) and _kept_out(f"{crate}/src/lib.rs", patterns)
     manifest = tomllib.loads((REPO_ROOT / crate / "Cargo.toml").read_text(encoding="utf-8"))
-    # without these cargo refuses the manifest itself, and so every build, where src/ is missing
-    assert manifest["lib"]["path"] == "src/lib.rs" and manifest["package"]["build"] == "build.rs"
+    # without the path cargo refuses the manifest itself, and so every build, where src/ is missing
+    assert manifest["lib"]["path"] == "src/lib.rs"
+    tasks = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["tool"]["pixi"]["tasks"]
+    assert tasks["build-native-glibc239"]["depends-on"] == ["glibc239-source"]
+    assert f"{crate}/src/lib.rs" in tasks["glibc239-source"]
 
 
 def test_a_tools_opt_in_without_its_source_is_refused_by_name(tmp_path, monkeypatch):
