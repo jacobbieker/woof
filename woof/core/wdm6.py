@@ -345,8 +345,8 @@ def _launch(theta, qv, qc, qr, qi, qs, qg, qh, nn, nc, nr,
         # Independent WDM7 unit at the requested column tier.
         from woof.core import column_workspace
         tier = (column_workspace.unit_defines("wdm7", nz)
-                if column_workspace.uses_workspace(nz)
-                else (("WDM6_KMAX", capacity),))
+                if column_workspace.uses_workspace(nz, "wdm7")
+                else (("WDM6_KMAX", column_workspace.capacity(nz) if nz > 256 else capacity),))
         kernel = get_kernel_int_defines(
             "wdm7", "wdm7_column",
             tier + (("WDM_HAIL", 1),)

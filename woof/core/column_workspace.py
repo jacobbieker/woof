@@ -113,7 +113,18 @@ def capacity(nz: int) -> int:
     return -(-nz // DEEP_STEP) * DEEP_STEP
 
 
-def uses_workspace(nz: int) -> bool:
+#: Units that never take the workspace on Metal.  Through it WSM7 and WDM7 gave
+#: whole threadgroups other words for the same columns, in a share of launches
+#: that changed from process to process; with their arrays in thread memory
+#: they did not.
+METAL_THREAD_MEMORY = frozenset({"wsm7", "wdm7"})
+
+
+def uses_workspace(nz: int, unit: str = "") -> bool:
+    if unit in METAL_THREAD_MEMORY:
+        from woof.backend import active
+        if active() == "mlx":
+            return False
     return capacity(nz) > FRAME_CAPACITIES[-1]
 
 
@@ -354,7 +365,7 @@ def launch_columns(kernel, unit: str, nz: int, columns: int, args, *,
                    block: int = 32):
     """One launch over ``columns`` columns up to 256 levels, chunks through
     the workspace above."""
-    if uses_workspace(nz):
+    if uses_workspace(nz, unit):
         launch(kernel, unit, nz, columns, args, block=block)
     else:
         kernel(((int(columns) + block - 1) // block,), (block,), tuple(args))
