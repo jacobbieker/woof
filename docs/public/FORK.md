@@ -2032,8 +2032,11 @@ route (R2, one card, cold start). On R2 each step re-binds every holder
 of the step (the dycore, the native physics scalars, the welded physics
 slots and the native clock), and the clock lands on the physics periods
 and the stream intervals. Held at a fixed step, the R2 adaptive run
-matches the fixed-step run bitwise. R2 refuses these by name: a cumulus
-interval, IAU, a named MPAS library, moving regions, restarts and
+matches the fixed-step run bitwise. A `config_conv_interval` rings on
+model time under the adaptive step: the clock lands on each interval, `n_cu`
+is derived from the live step each step, and the Kain-Fritsch kernel, which
+also tests `n_cu` against the step number, runs on the alarm's call alone
+(a fixed step is unchanged). R2 refuses these by name: IAU, a named MPAS library, moving regions, restarts and
 checkpoints, and every attachment or diagnostic that reads the step once
 at setup (the accumulation, reduction, AFWA, lightning, HAILCAST and
 space-weather diagnostics, LES, chemistry, nudging and others). Both
@@ -4804,6 +4807,20 @@ history holds those hours, as on the WRF route), and the run writes
 key, increment and lineage row (`gpuwm-member-provenance.v2`
 `branch_lineage` with the branch key), the frame weights before and after H
 and the cost fraction.
+
+Branch trees: `--branch-at-hours 3,6 --branch-fanout 3,2 --members 6`
+branches again at each later hour. At each time every member alive spawns
+K-1 children (K descendants each, itself included), each carrying 1/K of its
+parent's weight (`woof.ensemble.branch_tree`); `--members` is the product of
+the fan-outs. Members run in waves (the control with a checkpoint at every
+branch time, then the members spawned at the first time from their parents'
+checkpoints, and so on), each child's lineage row nests its parent's, and its
+key hashes the parent's label. `branch-ensemble.json` carries one weight
+receipt per epoch (`epochs`): before the first time only the control is
+present and the statistics are suppressed, then each epoch's present members
+with their inherited masses, and the cost fraction of the whole tree. The
+WRF route's `[ensemble] branch_at_hours` takes one time; the tree is hex-only
+for now.
 
 `--branch-perturbation reseed` (default) gives each child new
 stochastic-physics keys from H; the pattern state at H is the control's, so
