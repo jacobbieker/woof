@@ -78,6 +78,8 @@ def state():
         g[k] = np.zeros(a.shape) if k in ("ph_2", "qv") else 1e-3 * np.abs(a).max() * rng.standard_normal(a.shape)
     return g
 g0, f = state(), [state() for _ in range(NSLOTS)]
+for x in f:   # WRFDA's start has no PH perturbation, the later slots have
+    x["ph_2"] = rng.standard_normal(x["ph_2"].shape)
 gs, a = model.tl(g0, NSLOTS), model.ad(f)
 l = sum(float(np.vdot(g[k], x[k])) for g, x in zip(gs, f) for k in t4.TL_KEYS)
 r = sum(float(np.vdot(g0[k], a[k])) for k in t4.TL_KEYS)
@@ -95,9 +97,16 @@ for eps in (1e-1, 1e-3, 1e-5):
     assert len(set(out["dts"])) > 1 and sum(out["dts"]) == pytest.approx(108.0)
     ends = [sum(out["dts"][:k]) for k in out["slots"]]
     assert ends == pytest.approx([0.0, 36.0, 72.0, 108.0])
+    # shortened by the CFL that was read before it, not by a slot's end (which halves the last two steps)
+    cut = [k for k in range(1, len(out["dts"])) if out["dts"][k] < out["dts"][k - 1]
+           and (out["cfls"][k][0] > 0.5 or out["cfls"][k][1] > 0.45) and not {k + 1, k + 2} & set(out["slots"])]
+    assert cut, (out["dts"], out["cfls"])
+    ends = [sum(out["dts"][:k]) for k in out["slots"]]
+    assert ends == pytest.approx([0.0, 36.0, 72.0, 108.0])
     # shortened by the CFL, not only by a slot's end
     assert any(b < a and k + 1 not in out["slots"] for k, (a, b) in enumerate(zip(out["dts"], out["dts"][1:]), 1))
     assert sum(out["words"].values()) == 0, out["words"]
-    assert out["repeats"] and out["own"] != out["cfls"]
+    assert out["repeats"] and len(out["own"]) == len(out["dts"])
+    assert out["own"][:-1] != out["cfls"][1:]   # read after each step, the clock's before it
     assert out["dot"] < 1e-12 and abs(out["later"]) > 1e-6 * abs(out["lhs"])
     assert min(out["fd"]) < 1e-5 and out["fd"][0] < 0.5, out["fd"]
