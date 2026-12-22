@@ -3765,7 +3765,7 @@
    },
    {
     "file": "woof/core/kernels/dudhia_sw.cu",
-    "sha256": "00108722243f47127adbe0e1ee97ecebbf6a15972ff59338e6b52dd08dc2596a"
+    "sha256": "efad5437f4f250aeb3dd418293a65763c1b9f95bd540eda8c191d07ae7bf3839"
    },
    {
     "file": "woof/core/kernels/dycore.cu",
