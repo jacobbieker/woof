@@ -230,10 +230,28 @@ def test_a_moved_nests_rain_is_read_once(monkeypatch):
     pending[...] = 0.0
     leaf.coupler.relocate()
     assert not bool(pending.any())
+    # The parent moves under the nest: its rain moved with the ground, the
+    # nest's window did not.
+    def ground(shift):
+        mask = np.zeros(rain.shape, bool)
+        mask[after[1], slice(after[2].start - shift, after[2].stop - shift)] = True
+        return mask
+    rain[...] = 3.0
+    nest_held.ride_along(leaf.coupler, 2, 0)
+    leaf.coupler.relocate()
+    old = ground(2)
+    np.testing.assert_array_equal(pending.get(), np.where(old & ~now, 3.0, 0.0))
+    np.testing.assert_array_equal(rain.get(), np.where(now & ~old, 0.0, 3.0))
+    # A nest that ends hands over its last delivery.
+    rain[...], pending[...] = 3.0, 0.0
+    nest_held.retire(leaf.coupler)
+    np.testing.assert_array_equal(pending.get(), np.where(now, 3.0, 0.0))
+    np.testing.assert_array_equal(rain.get(), np.where(now, 0.0, 3.0))
+    rain[...], pending[...] = 3.0, 0.0
     # A step without the scheme still reads the nest's delivery.
     nest_held.bind(case.model.root, feedback=True)
     nest_held.read_skipped(root)
-    np.testing.assert_array_equal(pending.get(), np.where(now & was, 3.0, 0.0))
+    np.testing.assert_array_equal(pending.get(), np.where(now, 3.0, 0.0))
 
 
 @pytest.mark.gpu

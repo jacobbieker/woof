@@ -79,9 +79,10 @@ def save_shapes(dc, parent) -> dict[str, tuple[int, ...]]:
 
 def save_buffer(state, key, part, held):
     """The save buffer for ``part``, this tile's piece of ``held``.  Tiles
-    share buffers and cut the window differently, so the slot has the whole
-    window's size."""
-    label, _, (rows, columns) = held
+    share buffers and cut the window differently, so the slot has the size
+    of the largest piece: the window or the tile, whichever is smaller."""
+    label, _, extent = held
+    rows, columns = (min(size, limit) for size, limit in zip(extent, state.qv.shape[-2:]))
     levels = part.size // (part.shape[-2] * part.shape[-1])
     slot = state.scratch((levels * rows * columns,), f"mp_ring_save_{key}_{label}")
     return slot[:part.size].reshape(part.shape)
@@ -193,6 +194,33 @@ def settle_move(coupler, old) -> None:
         value = _carrier(parent, name)
         if value is not None:
             _put(value, whole, cp.where(now & ~was, cp.float32(0), _device(value)))
+
+
+def ride_along(coupler, delta_i: int, delta_j: int) -> None:
+    """The nest's parent moved under it by this many parent cells, and the
+    parent's fields with it: the relocation settles from the window's old
+    ground, in the parent's new indices."""
+    held = window(coupler)
+    if held is None:
+        return
+    label, (_, rows, columns), extent = held
+    old = tuple(slice(max(s.start - d, 0), max(s.stop - d, 0))
+                for s, d in ((rows, delta_j), (columns, delta_i)))
+    coupler._held_before_move = (label, (Ellipsis,) + old, extent)
+
+
+def retire(coupler) -> None:
+    """The nest ends: the parent reads its last delivery now."""
+    held = window(coupler)
+    if held is None:
+        return
+    parent = coupler.child_node.parent.state
+    rain = _carrier(parent, "mp_rainncv")
+    if rain is None:
+        return
+    for target in _surface_rain(parent):
+        _put(target, held[1], _device(target[held[1]]) + _device(rain[held[1]]))
+    start_rain(coupler)
 
 
 def read_skipped(state) -> None:
