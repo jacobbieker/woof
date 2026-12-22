@@ -101,6 +101,10 @@ def test_bind_refuses_other_step_shapes():
         leg.bind(dt=60, steps=60, cp=None, adaptive=object())
     with pytest.raises(ValueError, match="one card at a fixed step"):
         leg.bind(dt=60, steps=60, cp=None, execution=object())
+    from types import SimpleNamespace
+    # a one-card checkpointing run's CyclingExecution divides nothing: it passes the guard
+    with pytest.raises(ValueError, match="runs 30 steps"):
+        leg.bind(dt=60, steps=30, cp=None, execution=SimpleNamespace(single_card=True))
     with pytest.raises(ValueError, match="runs 30 steps, but its window is 60 steps"):
         leg.bind(dt=60, steps=30, cp=None)
 
@@ -260,3 +264,11 @@ def test_forecast_door_has_the_flags_off_by_default():
     chosen = parser.parse_args(["--dfi-opt", "1", "--dfi-nfilter", "4", "--dfi-fwdstop-seconds", "1200"])
     assert dfi.DfiOptions.from_arguments(chosen) == dfi.DfiOptions(dfi_opt=1, dfi_nfilter=4,
                                                                     dfi_fwdstop_seconds=1200)
+
+
+def test_runtime_hooks_do_not_shadow_module_names():
+    """The runtime's DFI hooks add no local binding of a module-level name the function reads elsewhere."""
+    from woof.hex.mpasphys import runtime_v842 as runtime
+    local = set(runtime._run_native_dynamics.__code__.co_varnames)
+    assert "splits_mesh" not in local
+    assert {"dfi_filter", "dfi_insert"} <= local

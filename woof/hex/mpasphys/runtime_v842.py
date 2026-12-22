@@ -2168,7 +2168,7 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
     dfi_filter=getattr(arguments,'_hex_dfi_filter',None)
     if dfi_insert is not None:
         # The DFL forecast leg (woof.hex.dfi): the filtered state at the window midpoint replaces the carrier's.
-        if not resumed or physics_map is not None or execution is not None:
+        if not resumed or physics_map is not None or splits_mesh(execution):
             raise ValueError('the filtered DFI state goes into a one-card same-mesh resume only')
         state,saved=dfi_insert.apply(state,saved,carrier_path=getattr(moving,'carrier_path',None),
                                      carrier=getattr(moving,'carrier',None),names=names)

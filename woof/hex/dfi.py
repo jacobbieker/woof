@@ -163,7 +163,10 @@ class DflFilter:
         self.receipt_block: dict[str, Any] = {}
 
     def bind(self, *, dt: float, steps: int, cp: Any, adaptive: Any = None, execution: Any = None) -> None:
-        if adaptive is not None or execution is not None:
+        from .mpasphys.features_v842 import splits_mesh
+
+        # A one-card checkpointing run carries a CyclingExecution, which divides nothing (splits_mesh).
+        if adaptive is not None or splits_mesh(execution):
             raise ValueError("the hex digital filter runs on one card at a fixed step (no adaptive step, LTS or "
                              "same-host ranks)")
         validate(self.options, dt=dt)
