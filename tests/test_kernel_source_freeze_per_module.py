@@ -774,8 +774,9 @@ BASELINE_PINNED: dict[str, str] = {
     # the same corpus, and still 0 from the 4.8.0 ones under wrf_480.
     # RE-PINNED by the per-column spacing (SHINHONG_CELL_DX, hex meshes):
     # without the define the preprocessed unit is the same text; with it,
-    # 0 of 543,816 words different from the native 4.8.1 objects with the
-    # corpus's six grid spacings sharing launches.
+    # 0 of 543,816 words different from the native 4.8.1 objects (the
+    # corpus pairs each spacing with its own time step, so its launches do
+    # not mix spacings; tests/test_shinhong_cell_dx_gpu.py mixes them).
     "shinhong_480":
         'c163dd1dccf9903f96774b073a3ca29c682737e677f5f8e025069e3ed3bcd57f',
     # c1563f187 fix(release-scan): the gate reads by content, and sees an escaped path
