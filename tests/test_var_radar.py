@@ -404,6 +404,21 @@ def test_exact_mode_carries_wsm3_snow_between_slots(monkeypatch):
     np.testing.assert_array_equal(kept[1]["qsn"], own[1]["qsn"])
 
 
+def test_exact_mode_keeps_a_species_the_first_slots_file_lacks(monkeypatch):
+    """A ``wrfinput`` (its own scheme WSM3) before WSM6 output: WRFDA leaves the next slot's snow and graupel."""
+    t = [np.array([[[280.0, 250.0]]])] * 2
+    q = lambda *names: {n: np.full((1, 1, 2), 1e-3 * (i + 1)) for i, n in enumerate(names)}
+    fgs = [types.SimpleNamespace(fields=q("QCLOUD", "QRAIN"), attrs={"MP_PHYSICS": 3}),
+           types.SimpleNamespace(fields=q("QCLOUD", "QRAIN", "QICE", "QSNOW", "QGRAUP"), attrs={"MP_PHYSICS": 6})]
+    for exact, want in (("0", dict(qrn=[2e-3, 0.0], qsn=[0.0, 2e-3], qgr=[0.0, 0.0])),
+                        ("1", dict(qrn=[2e-3, 0.0], qsn=[4e-3, 2e-3], qgr=[5e-3, 5e-3]))):
+        monkeypatch.setenv("GPUWM_WRF_EXACT", exact)
+        got = rw.radar_backgrounds(fgs, [{"t": a} for a in t], fgs[1], {"t": t[1]})[0]
+        for k, v in want.items():
+            np.testing.assert_array_equal(got[k], [[v]], err_msg=k)
+    assert set(fgs[0].fields) == {"QCLOUD", "QRAIN"}
+
+
 # --------------------------------------------------------------------------- H' and its adjoint
 def _x(rng, shape, *, hydro, w):
     x = {k: rng.normal(size=shape) for k in ("u", "v", "t", "q", "p", "rho")}
@@ -688,6 +703,7 @@ def _oracle(name: str) -> Path:
 
 
 def _cost_lines(lines) -> dict:
+    """The first outer loop's costs."""
     out = {}
     for s in lines:
         m = re.search(r"Starting cost function:\s+" + _NUM + r", Gradient=\s+" + _NUM, s)
@@ -697,6 +713,7 @@ def _cost_lines(lines) -> dict:
         if m:
             out["iterations"] = int(m.group(1))
             out["j"], out["g"] = (float(v.replace("D", "e")) for v in m.groups()[1:])
+            break
     return out
 
 
