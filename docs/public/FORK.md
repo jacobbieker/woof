@@ -2070,7 +2070,7 @@ segments and the move itself follow (R2, R3).
 
 `[hex_amr]` (`woof/hex/refine_amr.py`) will add, grow and drop refined patches of the hex Voronoi mesh inside one
 run (patch re-optimisation; every generator outside a patch is kept bit for bit). C0, merged: the table and its
-refusals by name (exact mode, acoustic LTS, multi-host MPI, `adaptive_dt`, `[hex_nests]` alongside); the arm-time
+refusals by name (acoustic LTS, multi-host MPI, `adaptive_dt`, `[hex_nests]` alongside); the arm-time
 capacity and card check (+15 % while two epochs are resident); the audit of global mesh lengths, which every epoch
 must hold at the run's `dx_min` (`nominalMinDc`, so `config_len_disp`; `meshDensity` normalised to `dx_min`); and
 LTS re-admission of a new epoch on an arm-time ladder with the far field's rates pinned

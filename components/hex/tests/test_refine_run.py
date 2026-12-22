@@ -58,11 +58,11 @@ def prepared(tmp_path, monkeypatch):
     script = tmp_path / "forecast.py"
     script.write_text(FORECAST)
 
-    def go(mode, case=case, **words):
+    def go(mode, case=case, out=tmp_path / "out", **words):
         order = iter(epochs)
         monkeypatch.setattr(moving_run, "segment_command",
                             lambda *a, **k: [sys.executable, "-u", str(script), mode, next(order)["name"]])
-        return refine_run.run(case, folder, tmp_path / "out", hours=3, log=lambda line: None, **words)
+        return refine_run.run(case, folder, out, hours=3, log=lambda line: None, **words)
 
     return go, tmp_path / "out"
 
@@ -111,10 +111,22 @@ def test_the_identity_follows_the_vertical_spec_the_preparation_reads_from_any_f
     assert refine_run.prepared_identity(case, folder) != first
 
 
+@pytest.mark.parametrize("args, mode", [
+    ([], "correct"), (["--physics-mode", "exact"], "exact"), (["--physics-mode=exact"], "exact"),
+    (["--physics-mode=exact", "--physics-mode", "correct"], "correct")])
+def test_the_schedule_names_the_physics_mode_the_epochs_ran_in(prepared, tmp_path, monkeypatch, args, mode):
+    go, out = prepared
+    go("plain", forecast_args=args)
+    listed = json.loads((tmp_path / "case" / "epochs.json").read_text())["prepared"]
+    monkeypatch.setattr(refine_run, "prepared_identity", lambda *a: listed)   # the arguments are part of it
+    go("plain", case=dict(_case(tmp_path), physics_args=args), out=tmp_path / "again")
+    for folder in (out, tmp_path / "again"):
+        adapts = [json.loads(line) for line in (folder / "amr-schedule.jsonl").read_text().splitlines()]
+        assert [a["physics_mode"] for a in adapts] == [mode, mode]
+
+
 @pytest.mark.parametrize("words, why", [
-    (dict(forecast_args=["--physics-mode", "exact"]), "physics-mode exact"),
-    (dict(forecast_args=["--physics-mode=exact"]), "physics-mode exact"),
-    (dict(forecast_args=["--physics-mode", "correct", "--physics-mode", "exact"]), "physics-mode exact"),
+    (dict(forecast_args=["--local-timestep"]), "config_local_timestep"),
     (dict(history_minutes=0), "must be positive"), (dict(history_minutes=45), "history frame")])
 def test_run_options_that_cannot_ride_an_epoch_change_are_refused(prepared, words, why):
     go, out = prepared
