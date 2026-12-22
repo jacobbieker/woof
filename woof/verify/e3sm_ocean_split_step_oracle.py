@@ -365,6 +365,10 @@ CASES = (
     # zeros in the values no column owns (:func:`_zero_outside`), in an integrator that starts from a restart
     ("e3sm_outside_zero_split", "split_defaults", {**BULK_BASE, "_zero_outside": True}),
     ("e3sm_outside_zero_rk4", "split_defaults", {**RK4_BASE, "_zero_outside": True}),
+    # Redi's along-layer term on edges with one level, which E3SM's top-level and bottom-level code both add
+    ("e3sm_one_level_edges_redi", "split_defaults", {
+        **REDI_BASE, "config_Redi_constant_kappa": 2.0e4, "config_Redi_horizontal_taper": "none",
+        "config_Redi_min_layers_diag_terms": 100, "config_disable_tr_adv": True, "_one_level_cells": 5}),
     # land ice: each flux mode, melt formulation and draft over the four
     # integrators, then the subglacial runoff at each location with KPP
     ("e3sm_landice_jenkins_split", "split_defaults", {**LAND_ICE_BASE}),
@@ -393,10 +397,6 @@ CASES = (
     ("e3sm_runoff_unmixed_kpp_si", "split_defaults", {
         **SI_BASE, **CVMIX_KPP, **RUNOFF_BASE, **LAND_ICE_BASE, "config_land_ice_flux_mode": "data",
         "config_use_sgr_opt_kpp": False}),
-    # Redi's along-layer term on edges with one level, which E3SM's top-level and bottom-level code both add
-    ("e3sm_one_level_edges_redi", "split_defaults", {
-        **REDI_BASE, "config_Redi_constant_kappa": 2.0e4, "config_Redi_horizontal_taper": "none",
-        "config_Redi_min_layers_diag_terms": 100, "config_disable_tr_adv": True, "_one_level_cells": 5}),
 )
 
 
