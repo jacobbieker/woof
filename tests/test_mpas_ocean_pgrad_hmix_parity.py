@@ -285,3 +285,19 @@ def test_the_oracle_rebuilt_here_writes_the_fixture(tmp_path):
         assert sorted(fresh.files) == sorted(pinned.files)
         for key in pinned.files:
             assert oo.bit_mismatches(fresh[key], pinned[key]) == 0, (precision, key)
+
+
+@requires_gpu
+@pytest.mark.parametrize("precision", sorted(oo.PRECISIONS))
+def test_del4_scratch_is_not_consumed(monkeypatch, precision):
+    """B209: delsq_u/vorticity/divergence rows beyond the halo extents are never written; NaN-filled or
+    zero-filled, every del4 case gives the same words."""
+    from woof.hex.mpas_ocean import pgrad_hmix_v842 as ph
+    del4 = [c for c in oo.cases() if c["flags"]["config_use_mom_del4"] or "tensor" in c]
+    assert del4
+    for case in del4:
+        monkeypatch.setattr(ph, "_POISON_SCRATCH", None)
+        clean = oo.run_gpu(case, precision)
+        monkeypatch.setattr(ph, "_POISON_SCRATCH", float("nan"))
+        poisoned = oo.run_gpu(case, precision)
+        assert {k: oo.bit_mismatches(poisoned[k], clean[k]) for k in clean} == {k: 0 for k in clean}, case["name"]

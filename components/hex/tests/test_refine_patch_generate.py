@@ -46,6 +46,11 @@ def test_generated_refine_patch_round_trips(tmp_path: Path) -> None:
     record = json.loads((art / "lineage.json").read_text())
     assert record["schema"] == rs.PATCH_SCHEMA and record["kind"] == "refine"
     assert record["footprint"]["transition_cells"] == 32 and record["lineage"]["seeding"] == "midpoint"
+    import netCDF4
+    with netCDF4.Dataset(old) as a, netCDF4.Dataset(art / "grid.nc") as b:
+        # without the declaration the epoch's static would store binary32 coordinates and carry no cell's words
+        name = "rw_static_coordinate_representation"
+        assert a.getncattr(name) == b.getncattr(name) == "binary64_earth_centred"
     maps, touched = _maps(art)
     assert len(maps["cell"]) > len(read_tables(old)["cell_xyz"])
     try:

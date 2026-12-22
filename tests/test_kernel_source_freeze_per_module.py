@@ -2023,6 +2023,12 @@ COMPOSED_HEADERS = {
     # (not by the kernel loader); proven equal to the oracle host's glibc tanh
     # by tools/oracle_libm/grade_tanh.py.
     "cr_tanh_flt64.cuh": "769c8b6d0f0aef936bb6d2d933f4ba804990b6f47405310b53030bc0da68cbcb",
+    # CORE-MATH's correctly rounded binary64 cos (glibc_flt64.cuh's, guarded)
+    # and asin, and the g239:: stand-ins over them and f64cr, prepended by woof.core.glibc239_gpu.cr_header_text
+    # (not by the kernel loader); graded in tests/test_cr_trig64.py.
+    "cr_cos_flt64.cuh": "d71269258d557b36a29866c2d19e167c5cbc99adf51d06053fee5939f5ef7ae5",
+    "cr_asin_flt64.cuh": "1ddc048c303824be2c11fb6f641515bba191934603b4593700492b0dfde41f2a",
+    "cr_trig64_g239.cuh": "09a1c2921d2f3e0b33a6a67d1b36fbb75905f157ea4165561c5c38770e3682da",
 
     # FAST_SBM's direct NVRTC composition (woof/core/fast_sbm_cuda.py
     # compiles fast_sbm.cu with this directory on its include path).

@@ -4864,8 +4864,14 @@ def _conversion_source():
     return _CONVERSIONS.replace("ARRAY_ALIASES",aliases).replace("CONSTANT_DECLARATIONS",constants)
 
 
+#: The Thompson t_Efrw/t_Efsw second index, module_mp_thompson.F:1994, 2183: int(mvd_c*1.D6), no upper clamp.
+_MVD_INDEX = "((int)(tc_mul(mvd_c[0+tc_sub(k,(kts))*(1)],1.e6f)))"
+
+
 #: Correct mode (CORRECTIONS_V842): exact text, corrected text, expected count.  WB3:
-#: mpas_atmphys_driver_microphysics.F:614-617 divides the dry rho_p by (1+qv) a second time.
+#: mpas_atmphys_driver_microphysics.F:614-617 divides the dry rho_p by (1+qv) a second time.  OB1:
+#: module_mp_thompson.F:1994, 2183 read t_Efrw/t_Efsw(idx, int(mvd_c*1e6)) with no upper clamp, past the 100-wide
+#: table once mvd_c >= 101 um; correct mode clamps the index at the table edge as idx is clamped.
 # Credit exactly the cloud flux used by the bottom tendency. Cloud fallout
 # takes one full dt. Only lane zero books the bottom-face flux in warp mode.
 # Apply these after phase splitting so native source checks still cover the loop.
@@ -4890,7 +4896,15 @@ CORRECT_MODE_SOURCE = {
              "if(ksed1[4]>=kts) *cloudncv=tc_add(*cloudncv,tc_mul(sed_c[0],dt));\n"
              "// MPAS module_mp_thompson.F:3456", 1),),
     "WB3": (('float rho_a=tc_div(rho[idx],(tc_add(1.0f,qv[idx])));', 'float rho_a=rho[idx];', 1),),
+    "OB1": tuple((f'{head}{table}[0+tc_sub(idx,(1))*(1)+tc_sub({_MVD_INDEX},(1))*tc_mul(1,((100)-(1)+1))];',
+                  f'{head}{table}[0+tc_sub(idx,(1))*(1)+tc_sub(tc_min(100,{_MVD_INDEX}),(1))*tc_mul(1,((100)-(1)+1))];', 1)
+                 for head, table in (("ef_rw = ", "t_efrw"), ("ef_sw = ", "t_efsw"))),
 }
+#: Exact mode (OB1 not applied): the upstream read stays and each overrun is counted in ``tc_oob_efr``
+#: (module global); launch_driver refuses a nonzero count through deferred_checks_v842.
+OOB_EFR_DECLARATION = "__device__ unsigned int tc_oob_efr[1];\n"
+OOB_EFR_GUARD = tuple((f'{head}{table}[', f'if({_MVD_INDEX}>100)atomicAdd(tc_oob_efr,1u);\n{head}{table}[', 1)
+                      for head, table in (("ef_rw = ", "t_efrw"), ("ef_sw = ", "t_efsw")))
 
 
 #: Column workspace (memory lane, 2026-10-14). The driver sizes CUDA local memory
@@ -5300,12 +5314,12 @@ def cuda_source(*, device_math_source: str, max_levels: int = MAX_LEVELS, correc
             from .thompson_phases_v842 import split_source
             text = split_source(text, _body_end)
             text = _compact_workspace_source(text)
-    if not corrections:
-        return text
     from .driver_v842 import correct_source
     rules = CORRECT_MODE_SOURCE
     if workspace and mode == "fast":
         rules = {**rules, "WB1": _CLOUD_WARP}
+    if "OB1" not in corrections:
+        text = OOB_EFR_DECLARATION + correct_source(text, {"OB1": OOB_EFR_GUARD}, ("OB1",), "thompson_v842 guard")
     return correct_source(text, rules, corrections, "thompson_v842")
 
 
@@ -5434,11 +5448,27 @@ def launch_driver(fields: Mapping, surface: Mapping, tables: Mapping, *, dt: flo
     if not np.isfinite(dt) or dt <= 0:
         raise ValueError("positive finite dt required by MPAS reciprocal timestep")
     workspace=workspace_enabled()
-    module=_module(device,device_math_source,nz,tuple(corrections),workspace)
+    corrections=tuple(corrections)
+    module=_module(device,device_math_source,nz,corrections,workspace)
     args=tuple(fields[n] for n in FIELD_ARGUMENTS)+tuple(surface[n] for n in surface_names)
     args+=(np.int32(nz),np.int32(columns),np.float32(dt),np.int32(has_reqc),np.int32(has_reqi),np.int32(has_reqs))
     args+=tuple(tables[n] for n in TABLE_ARGUMENTS)
     _launch_columns("mpas_thompson_step",module,args,nz,columns,workspace)
+    check_efr_overrun(module,corrections)
+
+
+def check_efr_overrun(module, corrections) -> None:
+    """Exact mode: refuse once the step kernel counted a t_Efrw/t_Efsw read past the table (OB1).
+
+    module_mp_thompson.F:1994, 2183; the count is a module global read through the deferred device check."""
+    if "OB1" in corrections:
+        return
+    import cupy as cp
+    from .deferred_checks_v842 import defer, device_global
+    flag=device_global(module,"tc_oob_efr",cp.uint32)
+    defer(flag,lambda n:f"Thompson t_Efrw/t_Efsw read past the 100-wide table {n} time(s): int(mvd_c*1e6) >= 101 "
+          "(module_mp_thompson.F:1994, 2183); exact mode keeps the upstream read, correct mode clamps it (OB1)",
+          error=RuntimeError)
 
 
 def launch_radar(fields: Mapping, diagnostics: Mapping, *, device_math_source: str):
@@ -5775,7 +5805,7 @@ def _run_bound_slot(call):
     for _ in range(p["n_microp"]):
         compare = shadow_driver(launch_driver, fields, p, maths, corrections)
         launch_driver(fields,p["surface"],p["tables"],dt=p["dt_microp"],device_math_source=maths,
-                      **({"corrections": corrections} if "WB1" in corrections else {}),
+                      corrections=corrections if "WB1" in corrections else tuple(k for k in corrections if k == "OB1"),
                       **{n:p[n] for n in ("has_reqc","has_reqi","has_reqs")})
         if compare is not None:
             compare()
