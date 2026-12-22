@@ -25,6 +25,8 @@ from .refine_amr import AmrRefusal
 
 VECTORS = {"uReconstructMeridional": "uReconstructZonal", "v10": "u10"}      # second component: first
 SPATIAL = ("nCells", "nEdges", "nVertices")
+MESH_DIMENSIONS = SPATIAL + ("maxEdges", "maxEdges2", "vertexDegree", "TWO")
+MESH_ATTRIBUTES = ("mesh_spec", "mesh_id", "mesh_epoch", "file_id", "parent_id", "config_len_disp")
 #: rain buckets: a count of full buckets beside the remainder; no mean of the pair is the mean rain
 BUCKETS = ("i_rainnc", "i_rainc")
 
@@ -42,14 +44,29 @@ def _basis(lat: np.ndarray, lon: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return east, np.stack((-np.sin(lat) * np.cos(lon), -np.sin(lat) * np.sin(lon), np.cos(lat)))
 
 
-class FrameMap:
-    """Frames of one mesh onto another; both meshes are named by a frame (or a grid file) that is on them."""
+def _grid_of(frame: str | Path) -> Path:
+    from .refine_nests import START_NAME, frame_mesh
 
-    def __init__(self, source: str | Path, target: str | Path) -> None:
+    try:
+        grid, _ = frame_mesh(frame)
+    except AmrRefusal:
+        raise AmrRefusal(f"{frame}: no {START_NAME} beside it names its grid file; give a frame in the folder its "
+                         "forecast wrote") from None
+    if not grid.is_file():
+        raise AmrRefusal(f"{frame} is on {grid}, which is gone; the cells' overlaps are taken from it")
+    return grid
+
+
+class FrameMap:
+    """Frames of one mesh onto another.  ``source`` and ``target`` are frames on them; the overlaps are taken from the
+    grid files (``grids``, or what the forecasts beside the frames name), because a frame's own areas are float32 and do
+    not add up to the globe."""
+
+    def __init__(self, source: str | Path, target: str | Path, *, grids: tuple | None = None) -> None:
         from netCDF4 import Dataset
 
         self.target = Path(target)
-        self.map = CellMap.between(source, target)
+        self.map = CellMap.between(*(grids or (_grid_of(source), _grid_of(target))))
         self.donors = self.map.donors()
         with Dataset(source) as old, Dataset(target) as new:
             self.old, self.new = (_basis(*(np.asarray(d[n][:], np.float64) for n in ("latCell", "lonCell")))
@@ -84,10 +101,19 @@ class FrameMap:
     def write(self, frame: str | Path, out: str | Path) -> list[str]:
         """``frame`` on the new mesh as ``out``; returns the variables it leaves out."""
 
-        from netCDF4 import Dataset
-
         frame, out = Path(frame), Path(out)
         part = out.with_name(out.name + ".partial")
+        try:
+            left = self._write(frame, part)
+        except BaseException:
+            part.unlink(missing_ok=True)
+            raise
+        os.replace(part, out)
+        return left
+
+    def _write(self, frame: Path, part: Path) -> list[str]:
+        from netCDF4 import Dataset
+
         donor, left = _donor_fields(), []
         with Dataset(frame) as source, Dataset(self.target) as mesh, Dataset(part, "w", format=source.data_model) as new:
             for data in (source, mesh, new):
@@ -97,9 +123,14 @@ class FrameMap:
                     raise AmrRefusal(f"{frame.name}: {name} counts full rain buckets (config_bucket_rainnc / _rainc), and the "
                                      "remainder beside it has no area mean; run the members without rain buckets")
             new.setncatts({name: source.getncattr(name) for name in source.ncattrs()})
+            for name in MESH_ATTRIBUTES:                          # these name the mesh: the new one's
+                if name in new.ncattrs():
+                    new.delncattr(name)
+                if name in mesh.ncattrs():
+                    new.setncattr(name, mesh.getncattr(name))
             for name, size in source.dimensions.items():
                 new.createDimension(name, None if size.isunlimited() else
-                                    len(mesh.dimensions[name]) if name in mesh.dimensions else len(size))
+                                    len(mesh.dimensions[name]) if name in MESH_DIMENSIONS else len(size))
 
             def put(name: str, values: np.ndarray) -> None:
                 like = source[name]
@@ -115,7 +146,7 @@ class FrameMap:
                 space = [d for d in variable.dimensions if d in SPATIAL]
                 if not space:
                     put(name, variable[:])
-                elif "Time" not in variable.dimensions and name in mesh.variables and name not in ("zgrid", "zz", "snoalb"):
+                elif set(variable.dimensions) <= set(MESH_DIMENSIONS) and name in mesh.variables and name != "snoalb":
                     put(name, mesh[name][:])                      # the mesh itself
                 elif space != ["nCells"]:
                     if name != "u" or "uReconstructZonal" not in source.variables:
@@ -135,7 +166,6 @@ class FrameMap:
                     put(name, np.moveaxis(self.map.nearest(values) if nearest else self.map(values), -1, axis))
             new.setncattr("woof_common_mesh", f"{frame.name} remapped by woof.hex.refine_frames; left out: "
                           + (", ".join(left) or "nothing"))
-        os.replace(part, out)
         return left
 
     def _edges(self, u: Any, xyz: np.ndarray) -> np.ndarray:
