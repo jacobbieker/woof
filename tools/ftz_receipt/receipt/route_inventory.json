@@ -10,11 +10,11 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 1026,
+  "site_count": 1028,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 70,
     "cupy.RawKernel": 171,
-    "cupy.RawModule": 501,
+    "cupy.RawModule": 503,
     "cupy.ReductionKernel": 26,
     "cupy.cuda.compiler.compile_using_nvrtc": 258
   },
@@ -28,14 +28,14 @@
     "package": {
       "cupy.ElementwiseKernel": 57,
       "cupy.RawKernel": 58,
-      "cupy.RawModule": 236,
+      "cupy.RawModule": 237,
       "cupy.ReductionKernel": 13,
       "cupy.cuda.compiler.compile_using_nvrtc": 176
     },
     "tests": {
       "cupy.ElementwiseKernel": 8,
       "cupy.RawKernel": 78,
-      "cupy.RawModule": 145,
+      "cupy.RawModule": 146,
       "cupy.ReductionKernel": 10,
       "cupy.cuda.compiler.compile_using_nvrtc": 36
     },
@@ -85,6 +85,11 @@
       "--ftz=false",
       "--prec-div=true",
       "--prec-sqrt=true"
+    ],
+    [
+      "--std=c++17",
+      "--fmad=false",
+      "--ftz=false"
     ],
     [
       "--std=c++17",
@@ -2580,6 +2585,32 @@
       "options_are_literal": false,
       "text": "out = compiler.compile_using_nvrtc(src, options=options)",
       "call_sha256": "f0c0f62d9fca1f9de677d2d4fcb4e48f821b75cb4ddc06f18806326874e3fefd"
+    },
+    {
+      "site": "tests/test_cr_trig64.py::_device_eval#0",
+      "file": "tests/test_cr_trig64.py",
+      "qualname": "_device_eval",
+      "ordinal": 0,
+      "surface": "tests",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "_device_eval",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "(\"--std=c++17\", \"--fmad=false\", \"--ftz=false\")",
+      "options": [
+        "--std=c++17",
+        "--fmad=false",
+        "--ftz=false"
+      ],
+      "options_element_expressions": [
+        "\"--std=c++17\"",
+        "\"--fmad=false\"",
+        "\"--ftz=false\""
+      ],
+      "options_are_literal": true,
+      "text": "module = cp.RawModule(code=source, options=(\"--std=c++17\", \"--fmad=false\", \"--ftz=false\"))",
+      "call_sha256": "ee733450e0d6c9a476423d3eaed27dc9709a98ebad4dd366f43c3ff953c45773"
     },
     {
       "site": "tests/test_cu_kfcup_mskf_256_levels_gpu.py::test_mskf_is_bit_identical_to_the_160_level_kernel#0",
@@ -15760,8 +15791,8 @@
         "\"--std=c++14\""
       ],
       "options_are_literal": true,
-      "text": "_MODULES[key] = cp.RawModule(code=source_for(sources[name], precision), options=(\"--std=c++14\",), backend=\"nvrtc\")",
-      "call_sha256": "24402d2041db0c61d0241479c9c2a9809a47470ae19b2c7f83e23d9ff058b513"
+      "text": "_MODULES[key] = cp.RawModule(code=source, options=(\"--std=c++14\",), backend=\"nvrtc\")",
+      "call_sha256": "e1ac390dec954372a945c947144d221869f0ddff22ff5a39d8e019e3c8f22cff"
     },
     {
       "site": "woof/hex/ad/compiled/tape_codec.py::_kernels_for_device#0",
@@ -15962,8 +15993,8 @@
       "options": null,
       "options_element_expressions": null,
       "options_are_literal": false,
-      "text": "image, _ = compile_using_nvrtc(module_source(), options, None, \"flux_atmocn_e3sm.cu\")",
-      "call_sha256": "b736c024514a0a3937c9b767313a1885b38a9673190711b540c845225f87e64a"
+      "text": "image, _ = compile_using_nvrtc(module_source(trig), options, None,",
+      "call_sha256": "f2825f32f11b1ebbba99af4cb46ca26d937b0014b9163d2dfe5beb1e290c900f"
     },
     {
       "site": "woof/hex/coupled/ice_coupling_e3sm.py::_module_on#0",
@@ -16034,8 +16065,8 @@
       "options": null,
       "options_element_expressions": null,
       "options_are_literal": false,
-      "text": "image, _ = compile_using_nvrtc(module_source(), options, None, \"ocnalb_e3sm.cu\")",
-      "call_sha256": "134e55cd045d35131d5af0b036cb63fc6afcc61e2d68ff8dd886c4532ef13d24"
+      "text": "image, _ = compile_using_nvrtc(module_source(trig), options, None, f\"ocnalb_e3sm{'_' + trig if trig else ''}.cu\")",
+      "call_sha256": "b1ec7c50a7a957894b43b202b774f5a15e62e7f9b4d9091e5d63982ac66fd400"
     },
     {
       "site": "woof/hex/coupled/prep_ice_merge_e3sm.py::_module_on#0",
@@ -18690,6 +18721,24 @@
       "options_are_literal": false,
       "text": "second = cp.RawModule(code=weights, options=options)",
       "call_sha256": "32ab4eb7ae31b71bf0d79aa9f448974e289530dff8ef94073a38670972f08b23"
+    },
+    {
+      "site": "woof/hex/numerics.py::strict_module#0",
+      "file": "woof/hex/numerics.py",
+      "qualname": "strict_module",
+      "ordinal": 0,
+      "surface": "package",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "strict_module",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "options",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "module = cp.RawModule(code=source, options=options)",
+      "call_sha256": "e572c975167175735f15c5ebba8bf41df94cde42f9c2d9899c51e6eed2fc41fc"
     },
     {
       "site": "woof/hex/obs_nudging.py::HexObsNudging._theta#0",

@@ -599,10 +599,8 @@ def _advance_dynamics_subcycle_v841_body(
                 solved=None if self.regional_v841 is None else self.regional_v841.n_edges_solve,
                 cache=self.cache)
         if eddy_levels>0:
-            from .cuda_upper_damping_v841 import apply_rayleigh_eddy_cuda
-            apply_rayleigh_eddy_cuda(tend_ru,diagnostics.h_edge,current_diag.normal_velocity,
-                diagnostics.tangential_velocity,bands=self._eddy_sponge_bands_v841(),levels=eddy_levels,
-                days=float(self.config.config_rayleigh_damp_eddy_timescale_days))
+            self._apply_eddy_sponge_v841(tend_ru,diagnostics.h_edge,current_diag.normal_velocity,
+                diagnostics.tangential_velocity,levels=eddy_levels,rk_step=stage.stage)
         if short_lifetimes:
             diagnostics = None
         if not _fuse_ru_add:
