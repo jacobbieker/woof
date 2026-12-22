@@ -1335,7 +1335,13 @@ where the port says so:
 - `do_avgflx_em`;
 - WRF v4.7.1's Fitch wind-farm scheme word for word, as
   `wind_farm_scheme = "fitch_wrf"` beside upstream's `fitch`, also on hex's
-  unequal-area cells. MAV (with its wake graph from the turbines'
+  unequal-area cells. `windfarm_induction = 1` (off by default, as in WRF)
+  adds WRF 4.8.x's axial induction correction on hex's cells: the hub
+  speed is taken back to free stream before the curves are read, each
+  column's cell length is `sqrt(area)` along the hub-level wind, and
+  `THRUST` joins the history. It is word for word with WRF 4.8.0's branch
+  where the area is `dx*dx` (4.8.1's Fitch is byte-identical); the WRF
+  route keeps it under the `fitch` scheme. MAV (with its wake graph from the turbines'
   physical positions) and the V3.5 `windturbines_spec` scheme also run on
   hex's cells; `woof windfarm standard` writes the standard operational
   wind-farm power forecast config, with its choices and measured costs in
