@@ -121,6 +121,37 @@ def test_boundary_increment_reaches_the_first_interval_only():
         N.add_tables(b, {"lbc_theta_west": np.zeros((3, 4, 3))})
 
 
+def test_boundary_increment_of_a_later_interval():
+    """``<table>@<j>`` (a window over several intervals) goes to interval ``j``, in one call with the first's."""
+    b = _bounds()
+    out = N.add_tables(b, {"lbc_theta_east": np.full((3, 4, 2), 0.5), "lbc_mu_west_t@1": np.full((3, 4, 2), 2.0)})
+    first, second = (iv.fields for iv in out.intervals)
+    assert np.all(first["theta"].east.value == 11.5) and np.all(first["mu"].west.tendency == -20.0)
+    assert np.all(second["mu"].west.tendency == -38.0) and np.all(second["mu"].west.value == 40.0)
+    assert np.all(second["theta"].east.value == 31.0) and np.all(second["theta"].east.tendency == -31.0)
+    with pytest.raises(ValueError, match="interval 2; the forecast has 2"):
+        N.add_tables(b, {"lbc_mu_west_t@2": np.zeros((3, 4, 2))})
+
+
+def test_window_intervals():
+    b = _bounds()
+    assert [N._window_intervals(b, s) for s in (1800.0, 3600.0, 3660.0, 7200.0)] == [1, 1, 2, 2]
+
+
+def test_forecast_model_window_past_the_first_interval(tmp_path):
+    """A 2 h window on two 1 h records: refused unless ``multi_interval``; past the last record, always."""
+    def model(hours, **kw):
+        return N.ForecastModel("fg", "bdy", LANE.format(mp=3, ra=1, diff=1), tmp_path, nslots=hours + 1,
+                               steps_per_slot=10, time_step=360, **kw)
+    b = _bounds()
+    model(1)._check_intervals(b)
+    with pytest.raises(NotImplementedError, match="--var4d-multi-interval"):
+        model(2)._check_intervals(b)
+    model(2, multi_interval=True)._check_intervals(b)
+    with pytest.raises(ValueError, match="past the boundary file's last interval"):
+        model(3, multi_interval=True)._check_intervals(b)
+
+
 def test_slot_first_guess_is_stamped_and_transposed():
     from woof.da.var.analysis import FirstGuess
 
