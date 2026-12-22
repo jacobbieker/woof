@@ -575,6 +575,8 @@ optional/wrfchem_pnnl/**
 optional/gsi_lightning/**
 # SABER's BUMP NICAS and vertical-balance readers, CeCILL-C (opt-in only).
 optional/bump/**
+# GOTM's turbulence closures, GNU GPL (a program that loads them is GPL as a whole).
+optional/gotm/**
 # The PPR add-on (branch addon/ppr) is never in this tree; a copy placed here stays out of every build.
 optional/ppr/**
 

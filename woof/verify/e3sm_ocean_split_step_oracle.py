@@ -112,6 +112,7 @@ ALL_TRACER_FORCINGS = {f"config_use_activeTracers_{ending}": True for ending in 
 CVMIX_KPP = {**BULK_BASE, "config_sw_absorption_type": "jerlov", "config_use_cvmix": True,
              "config_use_cvmix_kpp": True, "_cell_edges": True}
 THEORY_WAVE = {"config_cvmix_kpp_use_theory_wave": True}
+ACTIVE_WAVE = {"config_use_active_wave": True, "config_cvmix_kpp_use_active_wave": True}
 
 #: the land-ice cases' common options: melt under the ice from the ocean, a
 #: tidal friction velocity, a boundary layer several levels deep with its
@@ -478,6 +479,16 @@ CASES = (
     ("e3sm_theory_wave_rk4_fixed", "split_defaults", {
         **RK4_BASE, **CVMIX_KPP, **THEORY_WAVE, "config_use_cvmix_fixed_boundary_layer": True,
         "config_cvmix_kpp_boundary_layer_depth": 25.0, "config_cvmix_kpp_langmuir_mixing_opt": "RWHGK16"}),
+    # and with a wave model's Stokes drift, in 6, 4 and 3 wavenumber partitions
+    ("e3sm_active_wave_lwf16_split", "split_defaults", {
+        **CVMIX_KPP, **ACTIVE_WAVE, "config_cvmix_kpp_langmuir_mixing_opt": "LWF16",
+        "config_cvmix_kpp_langmuir_entrainment_opt": "LWF16"}),
+    ("e3sm_active_wave_4_land_ice", "split_defaults", {
+        **CVMIX_KPP, **LAND_ICE_BASE, **ACTIVE_WAVE, "config_n_stokes_drift_wavenumber_partitions": 4,
+        "config_cvmix_kpp_langmuir_mixing_opt": "RWHGK16", "config_cvmix_kpp_langmuir_entrainment_opt": "RWHGK16"}),
+    ("e3sm_active_wave_3_rk4", "split_defaults", {
+        **RK4_BASE, **CVMIX_KPP, **ACTIVE_WAVE, "config_n_stokes_drift_wavenumber_partitions": 3,
+        "config_cvmix_kpp_langmuir_mixing_opt": "LWF16", "config_cvmix_kpp_langmuir_entrainment_opt": "LF17"}),
 )
 
 
@@ -521,6 +532,19 @@ def _cvmix_inputs(case: dict) -> None:
     f["significantWaveHeight"] = None
     case["pools"]["tracersSurfaceFlux"].setdefault("activeTracersSurfaceFluxSubglacialRunoff", None)
     f["langmuirNumber"] = 0.2 + 0.3 * rs.random_sample(n)
+
+
+def _active_wave_inputs(case: dict, config: dict) -> None:
+    """A wave model's Stokes drift, about 0.1 m/s at the surface in any direction, and wave heights from
+    calm to above the boundary layer's depth over 4 (a stream of its own)."""
+    rs = np.random.RandomState(case["seed"] + 97)
+    f, n = case["pools"]["forcing"], case["dims"]["nCells"] + 1
+    partitions = config.get("config_n_stokes_drift_wavenumber_partitions", 6)
+    for name in ("stokesDriftZonalWavenumber", "stokesDriftMeridionalWavenumber"):  # no libm: any host draws these
+        toward = 2.0 * rs.random_sample((n, 1)) - 1.0
+        f[name] = 0.1 * rs.random_sample((n, partitions)) * (toward + 0.2 * rs.random_sample((n, partitions)))
+    f["significantWaveHeight"] = np.where(rs.random_sample(n) < 0.2, 0.0, 20.0 * rs.random_sample(n) ** 2)
+    f["stokesDriftZonalWavenumber"][::11] = f["stokesDriftMeridionalWavenumber"][::11] = 0.0
 
 
 def _land_ice_inputs(case: dict, config: dict) -> None:
@@ -681,6 +705,8 @@ def _physical_inputs(case: dict, config: dict) -> None:
             for name in ("windStressZonal", "windStressMeridional", "iceFraction"):  # no friction velocity
                 f[name] = np.array(f[name])
                 f[name][4::19] = 0.0
+    if config.get("config_use_active_wave"):
+        _active_wave_inputs(case, config)
     if land_ice_fields(config):
         _land_ice_inputs(case, config)
     if config.get("config_use_frazil_ice_formation"):
@@ -846,6 +872,8 @@ def make_case(name: str, v842_name: str, overrides: dict, precision: str = "r8")
         _consistent_cell_edges(case, owned)
     if overrides.get("_one_level_cells"):
         _one_level_cells(case, int(overrides["_one_level_cells"]))
+    if overrides.get("_min_levels"):
+        _deepen(case, int(overrides["_min_levels"]))
     _e3sm_mesh(case, config, owned)
     _physical_inputs(case, config)
     if overrides.get("_sunk_cell"):
@@ -1221,8 +1249,12 @@ FRAZIL_FIELDS = tuple(("state", f"accumulated{x}@2", REAL, ("C1",)) for x in (
 
 
 def fields(case: dict) -> tuple:
-    config = case["config"]
-    return (FIELDS + (REMAP_FIELDS if config.get("config_vert_advection_method") == "remap" else ())
+    config, own = case["config"], FIELDS
+    if config.get("config_use_active_wave"):
+        partitions = config.get("config_n_stokes_drift_wavenumber_partitions", 6)
+        own = tuple((pool, name, kind, (partitions, "C1") if name.endswith("alWavenumber") else shape)
+                    for pool, name, kind, shape in FIELDS)
+    return (own + (REMAP_FIELDS if config.get("config_vert_advection_method") == "remap" else ())
             + tuple(row for ending, rows in TRACER_FORCING_FIELDS.items()
                     if config.get("config_use_activeTracers_" + ending) for row in rows)
             + (tuple(row for row in CVMIX_FIELDS if row[1] not in {r[1] for r in land_ice_fields(config)})
@@ -1269,6 +1301,15 @@ def _claim_kites(m: dict, rs: np.random.RandomState, owned: int | None = None) -
             owner[v, j] = c + 1
             cov[v, j] = c + 1
             claimed[c].add(v)
+
+
+def _deepen(case: dict, levels: int) -> None:
+    """Give every column ``levels`` or more, its bed lowered by what that adds."""
+    m, h = case["pools"]["mesh"], case["pools"]["state"]["layerThickness"]
+    m["maxLevelCell"], m["bottomDepth"] = np.array(m["maxLevelCell"]), np.array(m["bottomDepth"])
+    for cell in np.flatnonzero(m["maxLevelCell"][: case["dims"]["nCells"]] < levels):
+        m["bottomDepth"][cell] += h[cell, int(m["maxLevelCell"][cell]):levels].sum()
+        m["maxLevelCell"][cell] = levels
 
 
 def _e3sm_mesh(case: dict, config: dict, owned: int | None = None) -> None:
