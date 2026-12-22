@@ -7,9 +7,6 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
-- Streamed (`[tiles]`) forecasts copy a tile's lateral boundary tables to the card in one piece per
-  step, from a host block packed once per forcing interval, instead of about 48 copies a tile. The words are
-  unchanged. `tests/test_step_host_transfers_gpu.py` lists the host transfers a step may make.
 - Fix: on the MPAS suite route, one-card runs with `--checkpoint-hours` or `--restart-from` were refused as
   if split across cards when they used analysis nudging, WRF or MICM chemistry, `--nn`, `solar_sites` or
   `[hex_nests]` trigger looks. They run now. A resume with trigger looks is still refused, by its own
@@ -1651,6 +1648,9 @@ releases and is kept as upstream wrote it.
   formed once per point; word-identical to the per-row `wrf_smag_vd_s` in
   fast and strict numerics (`WOOF_SMAG_VD_MULTI=0` restores one launch per
   row).
+- Streamed (`[tiles]`) forecasts copy a tile's lateral boundary tables to the card in one piece per
+  step, from a host block packed once per forcing interval, instead of about 48 copies a tile. The words are
+  unchanged. `tests/test_step_host_transfers_gpu.py` lists the host transfers a step may make.
 - New key `inventory_temporal_profiles` (default `"edgar"`): annual
   anthropogenic inventories (EDGAR v8.1) are scaled by month, day of week
   and local hour with EDGAR's published sector temporal profiles (Crippa et
