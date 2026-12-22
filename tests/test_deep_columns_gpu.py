@@ -272,6 +272,9 @@ def _force_workspace(monkeypatch):
     monkeypatch.setattr(cw, "unit_defines", lambda unit, nz: (
         real(unit, nz) if any(k == cw.WORKSPACE_DEFINE for k, _ in real(unit, nz))
         else real(unit, nz) + ((cw.WORKSPACE_DEFINE, 1),)))
+    # UDM's modules are cached by capacity, which both routes share here.
+    from woof.core import udm
+    monkeypatch.setattr(udm, "_module_480", udm._module_480.__wrapped__)
 
 
 def test_the_udm_workspace_route_gives_the_frame_routes_words(monkeypatch):

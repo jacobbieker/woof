@@ -10,6 +10,8 @@ def test_the_tier_census_covers_every_level_macro_a_kernel_declares():
     for path in sorted((census.ROOT / "woof" / "core" / "kernels").glob("*.cu*")):
         macros |= set(re.findall(r"^\s*#\s*ifndef\s+(\w*(?:KMAX|MAX_LEV(?:ELS)?|MAX_?LAY(?:ERS)?|CAM_LEVELS|NZ|NZS|NZ_MAX))\s*$",
                                  path.read_text(encoding="utf-8", errors="replace"), re.M))
+    from woof.core.kernels import LIFTABLE_LIMIT_DEFINES
+    macros |= LIFTABLE_LIMIT_DEFINES
     covered = {key for _, defines in census.tier_units().values() for key, _ in defines}
     assert "WSM5_KMAX" in macros
     assert sorted(macros - covered - set(census.UNTIERED_LEVEL_MACROS)) == []

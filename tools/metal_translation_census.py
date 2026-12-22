@@ -166,6 +166,8 @@ def tier_units() -> dict[str, tuple]:
         ("refl", "REFL_KMAX", exact[:3], ()),
         ("wdm6_refl", "REFL_KMAX", (64, 128, 256), ()),
         ("wdm7_refl", "REFL_KMAX", (64, 128, 256), ()),
+        ("thompson", "THOMPSON_KMAX_GENERIC", (256, 512, 1024), ()),
+        ("thompson_aerosol_sed", "THOMPSON_AA_KMAX_GENERIC", (256, 512, 1024), ()),
         ("lin", "LIN_KMAX", (128, 256, 512), ()),
         ("lin_refl", "REFL_KMAX", (64, 256, 512), ()),
         ("morrison_aero", "MA_KMAX", morrison_aero.KMAX_TIERS, (("MA_T0_MILLIKELVIN", 273150),)),
