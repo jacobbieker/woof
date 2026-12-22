@@ -91,7 +91,8 @@ def nudging_clock(layout, moving, *, resumed, steps, dt) -> tuple[str, float]:
     one checkpoint offset late, and gfdda_end_h would end that much late."""
     span = float(steps) * float(dt)
     if resumed:
-        return str(moving.origin_time), float(moving.offset_seconds) + span
+        route = getattr(moving, 'route', moving)     # a rank's wrapper holds the checkpoint route
+        return str(route.origin_time), float(route.offset_seconds) + span
     return layout.configs['config_start_time'], span
 
 
@@ -100,7 +101,7 @@ def chemistry_admitted(arguments, execution, moving, physics_map) -> bool:
     cycle (its update of the scalars knows no species rows)."""
     cycles = getattr(arguments, 'jedi_background', False) or getattr(arguments, 'da_analysis', None)
     return not (splits_mesh(execution) or cycles or physics_map is not None
-                or (moving is not None and moving.control is not None))
+                or (moving is not None and not getattr(moving, 'fixed_mesh', False)))
 
 
 def nudging_partitioned(execution, moving) -> bool:
@@ -2185,6 +2186,9 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                                  start_text=layout.configs['config_start_time'],
                                  vertical=grid.vertical_grid,configs=layout.configs,dt=dt)
         if resumed:
+            if chemistry.mode is not None and getattr(moving, 'restart_dt_change', None):
+                raise ValueError('chemistry on the MPAS suite route cannot change the timestep on a resume: its clock '
+                                 f'counts steps ({moving.restart_dt_change})')
             chemistry.restart=moving.carrier.get('chemistry')
             if chemistry.restart is None:
                 raise ValueError('this checkpoint carries no chemistry; a chemistry run restarts from its own checkpoint')
@@ -2701,6 +2705,8 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             refused = solar_sites_refusal(config, diagnostics=diagnostics, moving=moving, execution=execution)
             if refused is not None:
                 raise ValueError(refused)
+            if resumed and getattr(session, 'solar_sites', None) is not None:
+                session.solar_sites.restore(moving.carrier.get('solar_sites'))
             # The writer binds the stream contract of the session's route row (route_table.stream_contract).
             streams_type = getattr(execution, 'streams_type', None) or PhysicsStreams
             output=output_lifetime.enter_context(streams_type(session,streams,out,final_time=stop,

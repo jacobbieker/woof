@@ -15,7 +15,8 @@ The shortwave words are the last radiation call's, held between calls (FARMS, ``
 them every step).  A scheme without snow (Kessler) carries no ``snownc``: its snowfall is zero.
 
 The window is a pure reader: no field the step reads changes, so the keys stay out of the checkpoint's physics
-identity.  A window open at a checkpoint is not carried: a resumed run starts a fresh one, as on the WRF route.
+identity.  The checkpoint carries the open window and the panels' snow, so a resumed run writes the straight run's
+files; a resume with other sites, or from a checkpoint written without them, starts a fresh window.
 Refused by name: a same-host rank or LTS class, a moving region (its cells move under the
 sites), a shortwave without a direct/diffuse split, and the RRFS table's own driver.
 """
@@ -165,6 +166,8 @@ class SolarSitesModule:
         self.sites = HexSolarSites(parse_solar_sites({"solar_sites": self.config.sites},
                                                      source="--physics solar_sites"),
                                    placement, xp=cp, device_id=None if cp is np else int(cp.cuda.Device().id))
+        owner.session.solar_sites = self        # the checkpoint's reader (moving_v842)
+        self.carried = None
         self._snowless = None
         self._has_snow = any(row["pool"] == "diag_physics" and row["pool_name"] == "snownc" for row in layout.fields)
 
@@ -199,6 +202,16 @@ class SolarSitesModule:
                                            _dt=float(self.owner.dycore.config.config_dt)))
         self.sites.commit()
 
+    # -- the checkpoint ----------------------------------------------------------------------------------------
+    def restart_state(self) -> dict[str, Any]:
+        return {"sites": [row[:5] for row in self.sites.rows], **self.sites.diagnostic.restart_state()}
+
+    def restore(self, carried: Mapping[str, Any] | None) -> None:
+        """Continue the checkpoint's window when it holds these sites (:attr:`carried` says so in the receipt)."""
+        self.carried = carried is not None and carried["sites"] == [row[:5] for row in self.sites.rows]
+        if self.carried:
+            self.sites.diagnostic.restore(carried)
+
     # -- the frame ---------------------------------------------------------------------------------------------
     def compute(self):
         """Close and write the window when the frame being written is a history frame."""
@@ -206,4 +219,5 @@ class SolarSitesModule:
             self.sites.close(valid_time=self._when.strftime("%Y-%m-%d_%H:%M:%S"), output_dir=self.owner.writer.output)
 
     def receipt(self) -> dict[str, Any]:
-        return {"sites": len(self.sites.rows), "stream": self.stream, "files": dict(self.sites.files)}
+        return {"sites": len(self.sites.rows), "stream": self.stream, "files": dict(self.sites.files),
+                **({} if self.carried is None else {"window_from_checkpoint": self.carried})}

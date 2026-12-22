@@ -8,9 +8,11 @@ releases and is kept as upstream wrote it.
 ## Unreleased
 
 - Fix: on the MPAS suite route, one-card runs with `--checkpoint-hours` or `--restart-from` were refused as
-  if split across cards when they used analysis nudging, WRF or MICM chemistry, `solar_sites` or
+  if split across cards when they used analysis nudging, WRF or MICM chemistry, `--nn`, `solar_sites` or
   `[hex_nests]` trigger looks. They run now. A resume with trigger looks is still refused, by its own
-  reason: the checkpoint holds no firings. A resumed run dates its nudging analyses from the original start.
+  reason: the checkpoint holds no firings. So is a resume with WRF or MICM chemistry and another timestep.
+  A resumed run dates its nudging analyses from the original start, and `solar_sites` carries its open
+  window and the snow on the panels.
 - Fix: WRF chemistry on the MPAS suite route (`chem_opt`) stopped at the start of every forecast: it read
   the terrain from the wrong axis of the vertical grid.
 - Hex MPAS suite route: `--physics solar_sites=FILE` and `solar_history=1` (opt-in), as on the

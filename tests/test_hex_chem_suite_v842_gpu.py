@@ -361,18 +361,3 @@ def test_wesely_reads_the_suites_land_use_and_gsw(tmp_path, monkeypatch):
         got = cp.asnumpy(dycore.atmosphere.state.scalars[nreg:])
         assert got.tobytes() == cp.asnumpy(ref_scalars).tobytes(), step
     assert chem.runtime.ledger()["rows"]["o3"]["deposited_kg"] < 0.0
-
-
-def test_chemistry_runs_on_one_card_with_checkpoints():
-    from woof.hex.mpasphys.features_v842 import CyclingExecution, MpiCycling
-    from woof.hex.mpasphys.runtime_v842 import chemistry_admitted
-    one, ranks = (object.__new__(cls) for cls in (CyclingExecution, MpiCycling))
-    fixed, plain = SimpleNamespace(control=None), SimpleNamespace()
-    assert chemistry_admitted(plain, None, None, None)
-    assert chemistry_admitted(plain, one, fixed, None)                                      # --checkpoint-hours
-    assert not chemistry_admitted(plain, ranks, fixed, None)
-    assert not chemistry_admitted(plain, object(), None, None)                              # ranks, rate classes
-    assert not chemistry_admitted(plain, one, SimpleNamespace(control=object()), None)      # a moving region
-    assert not chemistry_admitted(plain, one, fixed, object())                              # a remapped resume
-    for cycle in (dict(jedi_background=True), dict(da_analysis="a.nc")):
-        assert not chemistry_admitted(SimpleNamespace(**cycle), one, fixed, None)

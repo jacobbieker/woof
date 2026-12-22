@@ -228,6 +228,53 @@ def test_the_sidecar_is_the_wrf_routes_word_for_word(tmp_path, snow):
             assert a.swint_opt == b.swint_opt == 0
 
 
+def test_a_resumed_window_writes_the_straight_runs_files(tmp_path):
+    """Sealed inside a window, after one frame: the samples, the panels' snow and the last snow total carry on."""
+    import netCDF4
+    import pickle
+
+    mesh = _mesh()
+    lat, lon = np.degrees(mesh["latCell"][:NC]), np.degrees(mesh["lonCell"][:NC])
+    path = _sites(tmp_path, [(lat[c], lon[c]) for c in (5, 2)])
+
+    def build(name):
+        (tmp_path / name).mkdir()
+        owner = _Owner(tmp_path / name, mesh, frame_every=4, fields=[*WORDS, "snownc"])
+        module = ss.SolarSitesModule(owner, ss.SolarConfig(sites=str(path)))
+        module.setup()
+        assert owner.session.solar_sites is module
+        return owner, module
+
+    def run(owner, module, steps):
+        for step in steps:
+            rng = np.random.default_rng(step)
+            for name, (_, lo, hi) in WORDS.items():
+                owner.pool["diag_physics", name] = rng.uniform(lo, hi, NC + 1).astype(np.float32)
+            owner.pool["diag_physics", "snownc"] = np.full(NC + 1, 0.3 * step, np.float32)
+            _step(module, step)
+
+    straight, sealed, resumed = build("straight"), build("sealed"), build("resumed")
+    run(*straight, range(9))
+    run(*sealed, range(7))
+    state = pickle.loads(pickle.dumps(sealed[1].restart_state()))
+    assert state["window_steps"] == 2 and state["last_snownc"] is not None
+    resumed[1].restore(state)
+    run(*resumed, (7, 8))
+    assert resumed[1].receipt()["window_from_checkpoint"] is True
+    name = "solar_d01_2026-06-21_18:02:24.nc"
+    with netCDF4.Dataset(tmp_path / "straight" / "mpas" / name) as a, \
+            netCDF4.Dataset(tmp_path / "resumed" / "mpas" / name) as b:
+        assert set(a.variables) == set(b.variables)
+        for field in a.variables:
+            x, y = (np.ma.getdata(d[field][:]) for d in (a, b))
+            assert (x.tolist() == y.tolist() if x.dtype == object else x.tobytes() == y.tobytes()), field
+    # other sites, or a checkpoint written without them: a fresh window
+    for saved in (None, {**state, "sites": []}):
+        fresh = build(f"fresh{saved is None}")[1]
+        fresh.restore(saved)
+        assert fresh.receipt()["window_from_checkpoint"] is False and fresh.sites.diagnostic.window_steps == 0
+
+
 def test_a_boundary_site_and_a_run_without_frames_are_refused(tmp_path):
     from woof.windfarm.cells import CellPlacementRefused
 
