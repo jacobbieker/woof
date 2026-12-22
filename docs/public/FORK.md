@@ -542,10 +542,10 @@ Notes on the 1.2.0 to 1.2.10 syncs:
   frame-ring launch, the MYNN arena layout, the ICON-EU/D2 DWD v1 rows, the
   ACSPO lake-temperature sources, the island-column RUC soil fix and the
   Rainier snow ceiling.
-- The fork's default-on `smag2d_w_faces` w-stress route is gone; upstream's
-  opt-in `smag2d_wfaces` (`GPUWM_SMAG_W_STRESS_CACHE=1`) replaces it. The
-  default w stress is the per-point `wrf_smag_hd_w` (about 1.16x slower
-  step on the 10 m urban LES suite; the opt-in route recovers it).
+- The fork's own `smag2d_w_faces` w-stress route is gone; upstream's
+  `smag2d_wfaces` replaces it. Upstream leaves it opt-in; the fork runs it
+  by default (`GPUWM_SMAG_W_STRESS_CACHE=0` restores the per-point
+  `wrf_smag_hd_w`), with the same words.
 - Fork behaviour upstream lacks stays on top of upstream's code: 256-level
   RTE+RRTMGP and legacy-LW radiation, the KF capped-downdraft rain floor
   as correction FQ11, the source.coop archive rung of the `icon-global`
@@ -751,13 +751,13 @@ an M3 Max (`WOOF_SMAG_UV_FACES=0` restores the per-point kernels).
 (`smag2d_tke_faces`, the `wrf_tke_rhs` statements on the stored words,
 byte-identical in fast and strict numerics) where each mass point
 re-evaluated up to six of them (`WOOF_TKE_FACES=0` restores the
-per-point kernel). The w stress divergence runs the per-point
-`wrf_smag_hd_w` by default; upstream's opt-in face route
-(`GPUWM_SMAG_W_STRESS_CACHE=1`, `smag2d_wfaces`) stores each face's
-deformation once. The fork's own default-on face route
-(`smag2d_w_faces`) was dropped in the 1.2.0 sync in favour of
-upstream's: on the 10 m urban LES suite (152x160x124, A6000) the step
-goes 90.3 -> 104.6 ms by default, and 90.8 ms with the opt-in switch.
+per-point kernel). The w stress divergence runs upstream's face route
+(`smag2d_wfaces`: each face's deformation stored once, where the per-point
+`wrf_smag_hd_w` re-evaluated it up to twelve times) by default. The words
+are the per-point kernel's in fast and strict numerics and over two real
+3 km forecasts (`GPUWM_SMAG_W_STRESS_CACHE=0` restores that kernel). On the
+10 m urban LES suite (152x160x124, A6000) the step is 104.6 ms with the
+per-point kernel and 90.8 ms with the faces.
 `WOOF_ACOUSTIC_KPAR=1` takes a level-parallel w''-phi'' solve (32 columns
 x 8 lanes per block; 1.7-2.2x the column kernel's speed per launch on an
 A6000): opt-in, because on CUDA its words are the column kernel's generic
@@ -1142,7 +1142,8 @@ dicts).
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
   `woof_e3sm_ab2_filtered_thickness`, `woof_e3sm_redi_short_edges`,
-  `woof_e3sm_redi_one_level_edges`, `woof_e3sm_frazil_skipped_columns`, `woof_e3sm_tidal_reference_day`,
+  `woof_e3sm_redi_one_level_edges`, `woof_e3sm_frazil_skipped_columns`, `woof_e3sm_frazil_melt_heat`,
+  `woof_e3sm_tidal_reference_day`,
   `woof_e3sm_tidal_ssh`, `woof_e3sm_tidal_source_tracers`, `woof_e3sm_wave_drag_depth`,
   `woof_e3sm_pp_background` and
   `woof_e3sm_filter_btr_tend` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
@@ -1301,6 +1302,24 @@ dicts).
   per-step fraction (finding FQ20). Every correct-mode run off the
   guideline step changes: at 5 s per km a factor of 0.12 filters 0.101
   per step.
+  In the tropics, where the step is shortened to 2.5 s per km, this damps
+  0.42 times as much as WRF would at that same step. One 12 h case (GFS,
+  21 December 2026, 5N 117E, 9 km root and one-way 3 km nest, CUDA)
+  compared the two on the 3 km nest; the ranges are four runs that differ
+  by one bit at the start, and two for WRF's arithmetic:
+
+  | | default | WRF's per-step fraction |
+  |---|---|---|
+  | w variance at 2-6 dx (m2/s2) | 0.00435-0.00438 | 0.00357-0.00358 |
+  | u variance at 2-6 dx (m2/s2) | 0.0573 | 0.0483 |
+  | w noise at the nest edge / inside | 0.42 | 0.40 |
+  | mean rain (mm) | 1.72-1.76 | 1.56-1.58 |
+  | highest w (m/s) | 9.9-14.8 | 10.7-11.4 |
+
+  The default keeps more small-scale energy and rained about 10% more, with
+  no added noise at the nest edge relative to the inside and no instability.
+  No observations were compared, so this does not say which is closer to the
+  truth. Set `diff_6th_rate_per_second = false` for WRF's strength.
 
 ### Observation-driven corrections, each opt-in and off by default
 
@@ -1652,6 +1671,18 @@ Metal (0 of 543,816 words on the 1,161-column corpus of
 4.8.1 drops the 1/Exner factor on the condensate terms of the
 liquid-ice potential temperature. That term is read only under
 `shinhong_scu_mixing` (off by default) and is reproduced as written.
+On hex meshes (`woof hex forecast --physics bl_pbl_physics=11`), the
+4.8 generations read each cell's own grid spacing, the
+`len_disp / meshDensity**0.25` that Grell-Freitas and New Tiedtke read.
+The scheme takes its spacing per column (`dxmeter`); WRF's driver gives
+every column the one `dx`. Before this, every cell of a variable-resolution
+mesh was mixed as if it had the finest spacing. This applies in both
+physics modes. Through the per-column kernel, the corpus gives the native
+4.8.1 objects' words (0 of 543,816 differ). With the six grid spacings mixed
+in every launch, each column keeps the words of a launch at its own spacing.
+On a uniform mesh nothing changes. `shinhong_version =
+"wrf_461"` takes one `dx, dy`, so it is refused on a variable-resolution
+mesh. The WRF route is unchanged.
 The 4.8.1 NTU change (mp_physics 56) is in. 4.8.1 replaces the scheme's
 own gamma routines with Fortran's `LOG_GAMMA` and `GAMMA` intrinsics and
 computes the radar reflectivity and effective radii inside the scheme.
@@ -2033,8 +2064,11 @@ route (R2, one card, cold start). On R2 each step re-binds every holder
 of the step (the dycore, the native physics scalars, the welded physics
 slots and the native clock), and the clock lands on the physics periods
 and the stream intervals. Held at a fixed step, the R2 adaptive run
-matches the fixed-step run bitwise. R2 refuses these by name: a cumulus
-interval, IAU, a named MPAS library, moving regions, restarts and
+matches the fixed-step run bitwise. A `config_conv_interval` rings on
+model time under the adaptive step: the clock lands on each interval, `n_cu`
+is derived from the live step each step, and the Kain-Fritsch kernel, which
+also tests `n_cu` against the step number, runs on the alarm's call alone
+(a fixed step is unchanged). R2 refuses these by name: IAU, a named MPAS library, moving regions, restarts and
 checkpoints, and every attachment or diagnostic that reads the step once
 at setup (the accumulation, reduction, AFWA, lightning, HAILCAST and
 space-weather diagnostics, LES, chemistry, nudging and others). Both
@@ -2177,9 +2211,17 @@ segments and the move itself follow (R2, R3).
 
 ### In-run adaptive mesh refinement on the hex mesh (in progress)
 
+**Known problem (22 Dec 2026, cause not found yet).** The time stepping an adapting run uses grows grid-scale noise where cells of
+two time steps meet, near the model top. It was seen on a 120 km global mesh with 55 levels and steps of 90 and
+180 s: over the top five levels, cell-to-cell noise in theta on the rings of cells at the boundary
+reached 0.94 K rms after 1 h (0.73 K with one step for all cells) and 3.7 K after 3 h (0.4 K), with single values up to
+39 K and 46 m/s. The fine class of that mesh was many small patches; graded meshes are not measured yet. To avoid it, run with
+`--forecast-arg=--adaptive-timestep=on`: every cell then takes one step, at up to `dx_max / dx_min` times the cell steps. See
+`components/hex/docs/fullstep-local-timestep.md`.
+
 `[hex_amr]` (`woof/hex/refine_amr.py`) will add, grow and drop refined patches of the hex Voronoi mesh inside one
 run (patch re-optimisation; every generator outside a patch is kept bit for bit). C0, merged: the table and its
-refusals by name (acoustic LTS, multi-host MPI, `[hex_nests]` alongside); the arm-time
+refusals by name (acoustic LTS, multi-host MPI); the arm-time
 capacity and card check (+15 % while two epochs are resident); the audit of global mesh lengths, which every epoch
 must hold at the run's `dx_min` (`nominalMinDc`, so `config_len_disp`; `meshDensity` normalised to `dx_min`); and
 LTS re-admission of a new epoch on an arm-time ladder with the far field's rates pinned
@@ -2190,7 +2232,21 @@ the device from the old ones (gather and renumber carried rows, upload touched r
 plus a test-only shallow-water TRiSK stepper. C0b: coarsening below the base mesh in the grammar
 (`dx_max_km`, `[hex_amr.quiet]` with its own hysteresis; quiet tests are "stays below"), refused by name when the
 quiet area cannot hold two ramps or when the cumulus scheme is off past 10 km; the LTS ladder spans `dx_min` to
-`dx_max`, and an epoch coarser than `dx_max` is refused. C2: `rw_mpas_patch --generate` builds a patched epoch from a density change (midpoint seeding to refine, independent-set deletion to coarsen below the base, Lloyd and a sliver polish on the band only, the quality gates refused by name), and releasing a patch returns the base epoch word for word. Each adapt has a `woof.hex.amr_schedule/1` row (`woof/hex/refine_schedule.py`) carrying the lineage, footprint, density and epoch hashes needed for gradients through when and where the mesh adapts. AMR ramps default to 32 cells per doubling and are refused below 24 (the mesh door's bounds are unchanged); `near_miss_margin` and a pure `indicator_value` are added. C3: `rw_mpas_static --patch-from OLD.static.nc --patch-maps DIR` builds the static of a patched epoch: geography is read, on the original source pixels, only for the cells whose polygon changed, and every other row is the old static's, so the file holds the words of a full build (the design note's stored atlas at `dx_min` is not needed). The sampling factors must be the ones the old static was built with; an old static from another stream, nominal length, grid or land-use archive is refused. A patched epoch's grid now keeps the base grid's binary64 coordinate declaration, which it lost before. C4: `woof hex amr stage|prepare|run --case CASE.json` integrates a scripted list of refinements and removals. Each mesh is prepared before the run; at an adapt the forecast stops on a history frame, seals its state, and the next segment resumes on the next mesh. `woof/hex/refine_transfer.py` carries every cell and face the patch did not touch word for word and remaps only the rest; the mass left over from a terrain change is closed in the changed columns only. `woof hex moving check --family amr` measures the budgets and the pressure jolt of an epoch change on cell-mean terrain, which is what `rw_mpas_static` writes. A remapped resume no longer cuts the old mesh's running output accumulators with the new mesh's cell ids; that stopped any move onto a mesh with more cells. C5, first part: one forecast process runs every mesh of the case on one card. It prepares the next mesh beside the running one and hands the state over in memory; `--no-resident` starts a process per mesh, with the same words. Every mesh's time-step classes are measured from the finest cell of the whole run, so the far field keeps its step when a patch arrives. Each adapt row holds the state's hashes before and after the change, and history files name their mesh in the `mesh_epoch` attribute. `--seal-every-hours H` writes the state to disk on the way, and `--resume` continues an interrupted run from the newest state there, giving the uninterrupted run's words. `--physics-mode exact` is allowed: each epoch runs MPAS's exact physics (the dynamics keep a time step per cell class, which MPAS does not have), the remap between epochs has no MPAS counterpart, and the epoch after it, like a `--resume` in this mode, rings every physics alarm again, as an MPAS restart does; so an exact run resumed inside an epoch does not give the uninterrupted run's words. C6, first part: a case with `amr.when` and `amr.patch` instead of `schedule` decides its own adapts from composite reflectivity. It refines where the test has held for `sustain_looks`, moves a patch with its storm, joins patches that touch, splits one whose storms have parted, and releases one whose storms have gone, within `max_patches` and `max_cells`. A change decided at a look is made `adapt_lead_s` later; the forecast waits there if the new mesh is not ready, so adapt times never depend on the machine's speed. `amr-schedule.jsonl` records every look: each indicator, its threshold and margin, near misses, and for each adapt the last look before its indicator crossed and the first one after. Not yet: other look fields, coarsening below the base by the policy, and `--resume` of such a run. `--adaptive-timestep on` is allowed: it replaces the time-step classes, as on a fixed mesh, so every cell takes the one step the Courant numbers allow; the step starts over from `dt_seconds` on each new mesh, which runs in a process of its own. Such a run takes no `--seal-every-hours` or `--resume` yet. `woof/hex/cell_map.py` takes any other per-cell field (a parameter map, a mask, weights) from one mesh to another through the same overlap operator: shared cells keep their words, the others get the area mean or, for categories, the largest donor; maps of successive adapts multiply, and the transpose is the adjoint. A run with no `[hex_amr]` table is unchanged.
+`dx_max`, and an epoch coarser than `dx_max` is refused. C2: `rw_mpas_patch --generate` builds a patched epoch from a density change (midpoint seeding to refine, independent-set deletion to coarsen below the base, Lloyd and a sliver polish on the band only, the quality gates refused by name), and releasing a patch returns the base epoch word for word. Each adapt has a `woof.hex.amr_schedule/1` row (`woof/hex/refine_schedule.py`) carrying the lineage, footprint, density and epoch hashes needed for gradients through when and where the mesh adapts. AMR ramps default to 32 cells per doubling and are refused below 24 (the mesh door's bounds are unchanged); `near_miss_margin` and a pure `indicator_value` are added. C3: `rw_mpas_static --patch-from OLD.static.nc --patch-maps DIR` builds the static of a patched epoch: geography is read, on the original source pixels, only for the cells whose polygon changed, and every other row is the old static's, so the file holds the words of a full build (the design note's stored atlas at `dx_min` is not needed). The sampling factors must be the ones the old static was built with; an old static from another stream, nominal length, grid or land-use archive is refused. A patched epoch's grid now keeps the base grid's binary64 coordinate declaration, which it lost before. C4: `woof hex amr stage|prepare|run --case CASE.json` integrates a scripted list of refinements and removals. Each mesh is prepared before the run; at an adapt the forecast stops on a history frame, seals its state, and the next segment resumes on the next mesh. `woof/hex/refine_transfer.py` carries every cell and face the patch did not touch word for word and remaps only the rest; the mass left over from a terrain change is closed in the changed columns only. `woof hex moving check --family amr` measures the budgets and the pressure jolt of an epoch change on cell-mean terrain, which is what `rw_mpas_static` writes. A remapped resume no longer cuts the old mesh's running output accumulators with the new mesh's cell ids; that stopped any move onto a mesh with more cells. C5, first part: one forecast process runs every mesh of the case on one card. It prepares the next mesh beside the running one and hands the state over in memory; `--no-resident` starts a process per mesh, with the same words. Every mesh's time-step classes are measured from the finest cell of the whole run, so the far field keeps its step when a patch arrives. Each adapt row holds the state's hashes before and after the change, and history files name their mesh in the `mesh_epoch` attribute. `--seal-every-hours H` writes the state to disk on the way, and `--resume` continues an interrupted run from the newest state there, giving the uninterrupted run's words. `--physics-mode exact` is allowed: each epoch runs MPAS's exact physics (the dynamics keep a time step per cell class, which MPAS does not have), the remap between epochs has no MPAS counterpart, and the epoch after it, like a `--resume` in this mode, rings every physics alarm again, as an MPAS restart does; so an exact run resumed inside an epoch does not give the uninterrupted run's words. C6, first part: a case with `amr.when` and `amr.patch` instead of `schedule` decides its own adapts from composite reflectivity. It refines where the test has held for `sustain_looks`, moves a patch with its storm, joins patches that touch, splits one whose storms have parted, and releases one whose storms have gone, within `max_patches` and `max_cells`. A change decided at a look is made `adapt_lead_s` later; the forecast waits there if the new mesh is not ready, so adapt times never depend on the machine's speed. `amr-schedule.jsonl` records every look: each indicator, its threshold and margin, near misses, and for each adapt the last look before its indicator crossed and the first one after. Not yet: other look fields, coarsening below the base by the policy, and `--resume` of such a run. The 4 h test run of this part (#1590) placed its patch at the centre of an echo object joined from the wrong neighbours (fixed in #1640), so its patch position is not to be relied on; it will be rerun once the class-boundary noise below is fixed. `--adaptive-timestep on` is allowed: it replaces the time-step classes, as on a fixed mesh, so every cell takes the one step the Courant numbers allow; the step starts over from `dt_seconds` on each new mesh, which runs in a process of its own. Such a run takes no `--seal-every-hours` or `--resume` yet. `woof/hex/cell_map.py` takes any other per-cell field (a parameter map, a mask, weights) from one mesh to another through the same overlap operator: shared cells keep their words, the others get the area mean or, for categories, the largest donor; maps of successive adapts multiply, and the transpose is the adjoint. A run with no `[hex_amr]` table is unchanged.
+
+Nests run beside an adapting parent. `woof hex amr run --nest-triggers FILE` arms a `[hex_nests]` table: the run's controller looks
+at each frame on the mesh that wrote it and keeps one count of firings, held looks and cooldowns for the whole run.
+`woof hex add-nest OUT --watch` starts the nests, and `add-nest OUT --lat --lon` adds one by hand. The nest's boundary
+frames come from every segment, each read with its own grid, on one lat-lon grid at the run's `dx_min_km`. With `[hex_amr]` a
+table can test reflectivity only (`refl`, `storm_object`), its `cadence_s` is a whole number of history frames, and
+the table cannot ride in `--forecast-arg` or the case's `physics_args` (refused by name).
+
+`woof hex amr frames RUN --out DIR` writes a run's history frames on one mesh (its first, or that of `--onto FRAME`), so
+ensemble members that refined in different places can be averaged or compared cell by cell. Shared cells keep their words;
+elsewhere the atmosphere takes the area mean, winds are mapped as vectors, and soil, snow and categories come from the cell covered
+most. Vorticity is left out on another mesh, and runs with rain buckets are refused. The frames are for comparison, not for
+restarting a forecast.
+
 
 ### SPPT/SKEB on the simplified (T1) physics step (opt-in)
 
@@ -2427,6 +2483,19 @@ your own WRF tree (`WOOF_WRF_SOURCE`). Not ported yet: WRF's own optics
 and the other `chem_opt` packages, which are refused by name. Plan and
 licence table:
 [docs/chem-coupled-aerosol-roadmap.md](../chem-coupled-aerosol-roadmap.md).
+GOCART sulfur (`chem_sets = "gocart_simple"` or `"gocart_lite"`: DMS and
+SO2 oxidation to SO4 and MSA, WRF-Chem's GOCART_SIMPLE step, unchanged from
+4.7.1 to 4.8.1) runs on the regional route and the hex mesh. Its three
+background oxidants (WRF's `backg_oh`, `backg_h2o2`, `backg_no3`) are
+prescribed rows filled once at the start, as WRF reads them once into
+wrfinput. They come from the CAMS global forecast's OH, H2O2 and NO3 (the
+`cams-oxidants` source, ADS key, CC-BY-4.0), averaged over the start day's
+eight 3-hourly frames and converted to dry molar mixing ratios. Fetch the
+start day from 00Z: `python -m woof.data_store_fetch fetch --source
+cams-oxidants --area S,W,N,E --start DAY_00Z --end DAY_21Z`. WRF reads
+GEOS-Chem monthly means from `wrfchemi_gocart_bg` instead. A run whose
+`chem_sources` lacks the oxidant source is refused by name. Both sets
+refused every run before; no other set changes.
 AFWA visibility (`afwa_vis_opt`) with chemistry adds the five GOCART dust
 bins' extinction word for word with WRF-Chem; smoke is not in it (as in
 WRF), so chem runs without dust bins are refused. Icechunk stores name
@@ -2468,7 +2537,8 @@ Hex runs select a WRF-Chem species set with
 `chem_opt` and the `&chem` options under their WRF names. The WRF column
 processes run unchanged on hex columns, bitwise per column against the
 regional model: dust, sea salt, dry deposition, vertical mixing, settling,
-ageing, wet deposition and optics. RADM2 and RADM2SORG (`chem_opt = 1, 2`)
+ageing, wet deposition, optics and GOCART sulfur on its prescribed
+background oxidants (also with `chem_in_opt = 0`). RADM2 and RADM2SORG (`chem_opt = 1, 2`)
 run there with their emissions, input chemistry, regional boundary
 values, fire smoke and plume rise, aerosol feedback on radiation and
 Thompson aerosol coupling, also on the MPAS v8.4.2 suite route. An MICM
@@ -3348,7 +3418,8 @@ friends). So far:
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
   `woof_e3sm_ab2_filtered_thickness`, `woof_e3sm_redi_short_edges`,
-  `woof_e3sm_redi_one_level_edges`, `woof_e3sm_frazil_skipped_columns`, `woof_e3sm_tidal_reference_day`,
+  `woof_e3sm_redi_one_level_edges`, `woof_e3sm_frazil_skipped_columns`, `woof_e3sm_frazil_melt_heat`,
+  `woof_e3sm_tidal_reference_day`,
   `woof_e3sm_tidal_ssh`, `woof_e3sm_tidal_source_tracers`, `woof_e3sm_wave_drag_depth`,
   `woof_e3sm_pp_background` and
   `woof_e3sm_filter_btr_tend` are on in correct mode. E3SM's
@@ -3370,8 +3441,10 @@ friends). So far:
   thermal forcing. Frazil ice (`config_use_frazil_ice_formation`, off by
   default; `woof/hex/mpas_ocean_e3sm/frazil.py`) is word-exact under all four
   integrators, in the open ocean and under floating ice, with or without
-  E3SM's porosity. Correction `woof_e3sm_frazil_skipped_columns` is on in
-  correct mode. Tides (`woof/hex/mpas_ocean_e3sm/tides.py`, all off by
+  E3SM's porosity. Corrections `woof_e3sm_frazil_skipped_columns` and
+  `woof_e3sm_frazil_melt_heat` are on in correct mode; with the second, ocean
+  and frazil together keep their heat at the ocean's own specific heat (3985; a coupled budget, at the
+  coupler's 3996, is off by 0.28 % of the latent heat unless `config_specific_heat_sea_water` is 3996). Tides (`woof/hex/mpas_ocean_e3sm/tides.py`, all off by
   default) are word-exact too: the tidal potential of eight constituents
   (`config_use_tidal_potential_forcing`) in all four integrators, the tidal
   boundary (`config_use_tidal_forcing`) as a thickness source or, in
@@ -3463,7 +3536,7 @@ friends). So far:
   fixed boundary layer, the smoothed boundary layer and the non-local flux in
   the tendency or the implicit solve. The background can also depend on latitude
   (`config_cvmix_background_scheme = 'latitude-dependent'`; correction
-  `woof_e3sm_pp_background` beside PP shear). The kernels are v8.4.2's, taken under
+  `woof_e3sm_pp_background` with PP shear and any background). The kernels are v8.4.2's, taken under
   CVMix's Apache-2.0 grant, with E3SM's differences behind a compile switch;
   E3SM's own CVMix commit (52aac958) is compiled into the oracle only and is
   not in this repository. E3SM reads the tracers of KPP's surface fluxes at
@@ -4391,6 +4464,10 @@ Fierro's 9 km2 per 10 min; `--unit-product wrfda`: WRFDA's 81 km2 per 30 min), a
 table with no product and no stated unit is refused. On a synthetic case it matches compiled WRFDA
 4.8.1 in 3D-Var and FGAT to 1e-14 or better in the cost; for FGAT the
 oracle needs a patch, because WRFDA cannot read lightning per slot.
+WRFDA's radar radial velocity (experimental; `woof var --radar-obs ob.radar`, or
+`--fgat-radar-obs` per slot): WRFDA's file, operator and QC for 3D-Var and
+FGAT, ported from WRFDA 4.8.1. In exact mode it matches compiled WRFDA to 1e-12 in the
+cost on a synthetic case and on WRFDA's own radar tutorial.
 `woof.da.var.gen_be` (experimental, Python API, host binary64) makes a
 `be.dat` from woof or WRF history files (NMC 24 h minus 12 h pairs, or
 ensemble members minus their mean): WRFDA's gen_be stages for
@@ -4481,6 +4558,8 @@ or horizontal mixing in the window and no external oracle; dot products and fini
 Hex 4D-Var (`woof.hex.var.window`, `woof.hex.var.var4d`, opt-in `cost type: 4dvar`, CUDA, global meshes):
 strong-constraint incremental 4D-Var through the dry dynamical core and its compiled binary64 adjoint. No physics
 or horizontal mixing in the window and no external oracle; dot products, gradient checks and an identical twin are its gates.
+Its adjoint keeps each step's tape on the card up to half of the free memory (at least 4 GiB; `HEX_AD_TAPE_VRAM_GB` sets it)
+and sends the rest to the host and back.
 
 Hex hybrid B (`woof.hex.var.hybrid`, opt-in, Python API) weights a static and
 an ensemble B (OOPS `HybridCovariance`; static duplicated in time for
@@ -4801,6 +4880,77 @@ label collision the index becomes `"{idx}#{c}"`. `branch_lineage(..., key=)`
 records the key in the lineage row's branch, and `replay_branch_key` checks
 that a recorded key still replays from its own fields, so any clone can be
 rerun on its own. Nothing in the default numerics changes.
+
+`branch_at_hours` also takes a list with `branch_fanout` (a branch tree,
+`woof.ensemble.branch_tree`): `branch_at_hours = [0.5, 1.0]`, `branch_fanout
+= [3, 2]`, `members = 6`. At each time every member alive spawns K-1
+children from its checkpoint; each child restores its parent's checkpoint,
+takes its seeded surface perturbation there and, like any member, keeps the
+checkpoints of the later times. Members run parents first. Frames up to the
+last branch time that not every member filled are suppressed (the same
+reason as for one time), and the run receipt carries the tree, each time's
+parent checkpoints and the member masses by epoch (w_parent/K inherited).
+
+### Branched hex ensembles (opt-in)
+
+`woof hex global --members N --branch-at-hours H` runs member 0, the
+control, unperturbed to the end and writes its checkpoint at hour H. The
+other N-1 members restore that checkpoint, take their own seeded
+perturbation and run from H to the end, for C + (N-1) C (T-H)/T instead of
+N C. All members share one start, so `--members` is a count of at least 2
+(a roster, a source with members, `--lagged` and `--member` are refused).
+MPAS suite route (`--physics-row mpas`) on one card; other routes are
+refused by name. Statistics before H are suppressed (the control's own
+history holds those hours, as on the WRF route), and the run writes
+`branch-ensemble.json`: the control's checkpoint and its sha256, per-child
+key, increment and lineage row (`gpuwm-member-provenance.v2`
+`branch_lineage` with the branch key), the frame weights before and after H
+and the cost fraction.
+
+`woof hex regional --members N --branch-at-hours H` does the same for a
+region: only the control (the start row itself) is prepared; N-1 more rows
+share its start and boundaries, are registered in `ensemble.json` as `b001`,
+`b002`, ... and restore its checkpoint. A source with members and `--lagged`
+are refused; a lost member is not retried alone (it needs the control).
+
+Branch trees: `--branch-at-hours 3,6 --branch-fanout 3,2 --members 6`
+branches again at each later hour. At each time every member alive spawns
+K-1 children (K descendants each, itself included), each carrying 1/K of its
+parent's weight (`woof.ensemble.branch_tree`); `--members` is the product of
+the fan-outs. Members run in waves (the control with a checkpoint at every
+branch time, then the members spawned at the first time from their parents'
+checkpoints, and so on), each child's lineage row nests its parent's, and its
+key hashes the parent's label. `branch-ensemble.json` carries one weight
+receipt per epoch (`epochs`): before the first time only the control is
+present and the statistics are suppressed, then each epoch's present members
+with their inherited masses, and the cost fraction of the whole tree. The
+WRF route's `[ensemble] branch_at_hours` takes one time; the tree is hex-only
+for now.
+
+`--branch-perturbation reseed` (default) gives each child new
+stochastic-physics keys from H; the pattern state at H is the control's, so
+the child equals a fresh run from H with its key. `random-field` adds a smooth
+Gaussian increment (correlation `--branch-length-km`, default 500) of theta
+(K) and qv (fraction), amplitude per variable in `--branch-amplitude`
+(default `theta=0.3`), vertically tapered to zero at the ground and the lid;
+the children keep the control's stochastic keys, so zero amplitude gives the
+control's words. Branching off one control is under-dispersive (spread-skill
+about 0.6): the door says so, and `--branch-inflation F` scales a random-field
+increment. Default runs are unchanged.
+
+### Member-weighted ensemble scores
+
+`woof.ensemble.weighted_scores` scores an ensemble with unequal member
+masses: CRPS (plain, and fair with the pair term divided by 1 - sum w^2),
+the randomized PIT u = sum_{x<y} w + V sum_{x=y} w, the
+reliability-weighted spread sum w (x - m)^2 / (1 - sum w^2) and the
+spread-skill factor sqrt(1 + 1/N_eff). The hex
+`components/hex/tools/ensemble_spread_skill.py` and
+`tools/earth2_da_spread_skill.py` take `--weights NAME=MASS,...`: given
+masses are used by default (no second switch), and the hex tool then also
+reports a PIT histogram per field and region. No weights, or equal masses,
+run the unweighted arithmetic, so those words are unchanged. The Rust
+`woof verify-ensemble` scorer is unweighted.
 
 ### ML ensemble members (opt-in)
 
@@ -5392,6 +5542,29 @@ is snow-covered, the forcing's pack is removed. It runs before SNODAS, so
 SNODAS still decides inside CONUS. IMS maps the Northern Hemisphere only
 and is a US Government work (NSIDC G02156). The receipt's `snow_cover`
 block records the file, its digest and the counts.
+
+### Kain-Fritsch memory at a hex cold start (opt-in)
+
+A hex start that is not a restart sets every column's Kain-Fritsch counter
+`nca` to -100 s (MPAS `init_convection`): every column is eligible on the
+first call and nothing is held. A restart reads `nca` and its companions from
+the restart stream. `WOOF_HEX_KF_STATE=<file>` is the third road: name an
+MPAS-layout NetCDF file (a restart, history or diagnostics file of an earlier
+run on the same mesh) and the cold start takes the scheme's state from it
+(`woof/hex/mpasphys/kf_start_state.py`, both the MPAS v8.4.2 and the RRFS
+framework initialisations): `nca`, the held tendencies (`rthcuten`,
+`rqvcuten`, `rqccuten`, `rqrcuten`, `rqicuten`, `rqscuten`), the held rain
+rates (`raincv`, `cuprec`), `cubot`, `cutop` and the `w0avg` trigger memory.
+Cells are matched by `indexToCellID` (by position when the file has none) and
+`latCell`/`lonCell` are compared: a different mesh is refused, not
+interpolated. A column with `nca > 0` whose held tendencies the file does not
+carry is reset to -100 and counted in the receipt (a positive counter with
+zero held rates would silence convection for that long without applying any).
+Non-finite words, a scheme other than `cu_kain_fritsch`, and a restart start
+are refused. The receipt goes to stderr as a `kf_start_state` JSON line and to
+the session as `kf_start_state_receipt`. Unset, nothing is read and the start
+is the shipped one word for word. A WRF restart's `NCA` is not accepted:
+WRF's levels are not this mesh's, so its held tendencies cannot be placed.
 
 **Snow-depth data assimilation (opt-in, not WRF).** There is a 2-D optimal
 interpolation of WIS2 SYNOP snow depth (`woof/ingest/snow_depth_da.py`). It

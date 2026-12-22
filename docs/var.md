@@ -989,6 +989,63 @@ at most 1.3e-4 of the RMS (PSFC) with the conventional observations, correlation
 lightning alone moves PSFC by 0.4 Pa RMS, at the file's binary32 spacing. `H'` and its adjoint pass the
 dot-product test with and without `w`, and through `FourDObsTerm` with a TL model that makes `w`.
 
+## Radar (opt-in, experimental)
+
+WRFDA's radar assimilation (`use_radarobs`; `var/da/da_radar`, the same code in 4.8.1 and 4.7.1), ported from
+WRFDA 4.8.1 in `woof.da.var.radar_wrfda`: Doppler radial velocity (`use_radar_rv`) for 3D-Var and FGAT.
+
+```
+woof var --be be.dat --obs ob.ascii --first-guess fg --out bundle --radar-obs ob.radar [--radar-max-error-rv 5]
+woof var ... --fgat-obs ob01.ascii --fgat-first-guess fg01 --fgat-radar-obs ob01.radar ...   # one per slot
+```
+
+- **The file.** WRFDA's `ob.radar` (`obNN.radar` per slot): radars with their positions, each with
+  super-observation columns of height, radial velocity and reflectivity (value, QC flag, error). An error of
+  0 or missing is read as 1.0, as in WRFDA. Reports outside `[time_window_min, time_window_max)` or the
+  domain are dropped. Nothing is thinned. Python: `radar_wrfda.read_ob_radar`, `write_ob_radar`.
+- **The operator.** `Vr = (u x + v y + (w - vt) z) / r` with `x`, `y` the grid distance from the radar times
+  `ds`, `z` the height above the antenna, and the rain's fall speed
+  `vt = 5.4 (ps/p)^0.4 qr^0.125 rho^0.125` (`qr` in g/kg, none up to 0.01; Sun and Crook 1997). The
+  background needs `QRAIN` (a WSM3 file's rain below freezing counts as snow, as WRFDA has it); a file
+  without it has no fall speed. A level outside the model column is not used, a value of -999.99
+  marks no echo, and one more than `max_error_rv` errors from the first guess gets `fails_error_max`. With several outer loops
+  (`--max-ext-its`) woof's 3D-Var keeps the first loop's innovations and checks, as for its other observations.
+- **The increment.** `H'` sees `u` and `v`. With `--cloud-cv-options` 2 or 3 it also sees the rain increment through
+  `vt`. WRFDA's 3D-Var gives `w` an increment for radar only with `cloud_cv_options = 1`, which is not ported. `p`, `ps`
+  and `rho` in `vt` are not perturbed, as in WRFDA. In FGAT each slot's `H'` is about its own first guess.
+- **Refused.** `--4dvar`, an ensemble, `--4denvar` and `--multi-inc` with radar, one file for FGAT or one per
+  slot for 3D-Var, and a slot count other than the observation files'. Reflectivity in the file is read, not used:
+  WRFDA's reflectivity options and `cloud_cv_options = 1` are not ported.
+- **The bundle.** The files' names and SHA-256 and the option go into `recipe_sha256`; `notes.var.radar` has the
+  counts of reports, levels, levels outside the column, and velocities used (and how many of them had a fall speed) and rejected.
+
+Checked against compiled WRFDA 4.8.1 (`tests/test_var_radar.py`, `WOOF_WRFDA481_RADAR_DIR`;
+`tools/wrfda_oracle/run_radar.sh`). The synthetic case (`tests/_var_radar_case.py`) puts four radars on the
+tutorial's first guess, with missing, echo-free, out-of-column and rejected values; the last row is WRFDA's own
+radar tutorial (typhoon Fanapi, 2010-09-19, 42 radial velocities of one radar, `cv_options = 7`):
+
+| run | `J0` | final `J` (iterations) |
+|---|---|---|
+| one radial velocity | 3.556 | 2.071 (1) |
+| radial velocity only | 1212.560 | 1004.032 (15) |
+| the same, `cloud_cv_options = 3` | 1212.560 | 1004.032 (15) |
+| conventional + radial velocity | 30923.017 | 22904.806 (29) |
+| the same, `cloud_cv_options = 3` | 30923.017 | 22904.806 (29) |
+| FGAT, 7 slots | 61720.520 | 42142.650 (32) |
+| WRFDA's radar tutorial | 2419.069 | 1202.250 (15) |
+
+In exact mode `J0`, the first gradient norm and the final `J` agree with WRFDA to 1e-12, with its iteration
+counts; every QC flag and error is equal, every `O-B` within 1e-11 m/s, and the analysis within one binary32
+spacing of each field's largest value.
+
+**Two WRFDA faults are corrected by default** (exact mode, `GPUWM_WRF_EXACT=1`, keeps them). Both concern the
+rain's fall speed: `da_get_innov_vector_radar` interpolates the surface pressure with two corner weights
+exchanged, and `da_radial_velocity_adj` multiplies the rain gradient by 0.001 where the transpose of its forward
+operator needs 1000, so the minimisation all but ignores rain in the radial velocity's fit.
+On the synthetic case (66 of its 1692 velocities have a fall speed) the corrections change the winds by at most
+1.3e-5 m/s without hydrometeor control variables. With `cloud_cv_options = 3` and radar only they change them by at
+most 0.019 m/s (0.0005 m/s RMS, of 0.32), and the largest rain increment goes from 3e-10 to 2.2e-4 kg/kg.
+
 ## Multi-incremental (opt-in, experimental)
 
 WRFDA's `multi_inc` (MRI-4DVar, `var/mri4dvar/README.MRI-4DVar`): the
