@@ -1096,6 +1096,13 @@ diagonal terms, and a one-level mesh.
 tracer advection refuses one-level columns through the first halo, so today only
 runs with `config_disable_tr_adv`, or with a one-level cell beyond that halo,
 have such edges.
+`woof_e3sm_frazil_skipped_columns`, `'carry'` in correct mode
+(`config_use_frazil_ice_formation`): a column the frazil routine skips (too
+warm, or masked) keeps its accumulated frazil mass and salinity and has no
+frazil freshwater flux. E3SM (`'e3sm'`) does not write the new time level
+there, so the ice of two steps before comes back, and a coupler could be given
+it twice. MPAS v8.4.2's own frazil skips columns the same way; this correction
+does not reach it.
 `woof_e3sm_filter_btr_tend`, `'column'` in correct mode
 (`config_filter_btr_mode` with `'RK4'`): the velocity tendency loses its
 thickness-weighted mean over the whole column. E3SM's sums start at the

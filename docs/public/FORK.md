@@ -3253,7 +3253,11 @@ friends). So far:
   integrators (`woof/hex/mpas_ocean_e3sm/land_ice.py`). They are off by
   default. The ice shelf is a pressure on full columns: one that takes levels
   away is still refused, as are the scaling by removed ice runoff and the 3-D
-  thermal forcing. The Montgomery
+  thermal forcing. Frazil ice (`config_use_frazil_ice_formation`, off by
+  default; `woof/hex/mpas_ocean_e3sm/frazil.py`) is word-exact under all four
+  integrators, in the open ocean and under floating ice, with or without
+  E3SM's porosity. Correction `woof_e3sm_frazil_skipped_columns` is on in
+  correct mode. The Montgomery
   and Jacobian pressure gradients and the topographic wave drag (its
   fields come with the tidal potential package) are refused by name.
   The GM bolus velocity and the submesoscale eddies (plan E2a,

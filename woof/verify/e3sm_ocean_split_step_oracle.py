@@ -522,7 +522,8 @@ def _land_ice_inputs(case: dict, config: dict) -> None:
 
 def _frazil_inputs(case: dict) -> None:
     """Water about its freezing point, level by level, so ice forms and melts
-    in one column; a third of the columns too warm to look at; the ice
+    in one column; a third of the columns too warm to look at; a few columns
+    fresher than the ice's reference salinity; the ice
     accumulated so far, another at each time level (a stream of its own)."""
     rs = np.random.RandomState(case["seed"] + 97)
     pools, n = case["pools"], case["dims"]["nCells"] + 1
@@ -531,6 +532,8 @@ def _frazil_inputs(case: dict) -> None:
     cold = -1.9 + 0.35 * (rs.random_sample(group.shape[:2]) - 0.5)
     warm = 0.5 + 3.0 * rs.random_sample(group.shape[:2])
     group[:, :, int(tracers["index_temperature"]) - 1] = np.where(rs.random_sample(n)[:, None] < 0.33, warm, cold)
+    fresh = rs.random_sample(n) < 0.15
+    group[fresh, :, int(tracers["index_salinity"]) - 1] = 2.5 * rs.random_sample((int(fresh.sum()), group.shape[1]))
     for name, top in (("accumulatedFrazilIceMass", 50.0), ("accumulatedFrazilIceSalinity", 0.2),
                       ("accumulatedLandIceFrazilMass", 50.0)):
         for level in ("", "@2"):
