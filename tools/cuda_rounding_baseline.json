@@ -2698,7 +2698,7 @@
     "constructor": "compile_using_nvrtc",
     "factory": "_module",
     "call_sha256": "f7aa9962a47b3c6029abf24949a0cd3d0672abc9dbd45ffe0aa165347c019d26",
-    "factory_sha256": "77ff946c88f838aeddbe8fee6cfdba50888afb9551b0077c25785722e662a6e6",
+    "factory_sha256": "9a1a25fded1ba8658b5e333ccd20a3d2ec6c155e47999d7c02318bdb5a2a658a",
     "status": "unresolved"
    },
    {
@@ -6243,7 +6243,7 @@
    },
    {
     "file": "woof/core/column_workspace.py",
-    "sha256": "7aeba12d938a8e97ea0747e6d02a9902ef25dbf1e80c342195751078ce4883ac"
+    "sha256": "ed0d392977b0be4ba6f205fbcbe85cf00989e592dee089f3d03da1d27dfe3374"
    },
    {
     "file": "woof/core/cr_cbrt.py",
@@ -6743,7 +6743,7 @@
    },
    {
     "file": "woof/core/wsm_family.py",
-    "sha256": "536243b8feb8397a3be23939181030214d5761c2bc1e96b0f2e83900e8962159"
+    "sha256": "9aad454fbd8183e14332121f1c7b5592ab00ad7883ba7e6a464cfc5f77c6151d"
    },
    {
     "file": "woof/da/fixed_order_gemm.py",
