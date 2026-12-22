@@ -155,6 +155,11 @@ def check_config(configs: dict) -> None:
     if not configs.get("config_use_bulk_thickness_flux", False) and quirk_corrections.all_on(configs):
         _refuse("config_subglacial_runoff_mode", "data", "E3SM adds no runoff without the bulk thickness flux "
                 "(config_physics_mode = 'exact' keeps that)", "config_use_bulk_thickness_flux = .true.")
+    for x in ("temp", "salt"):
+        knob = f"config_use_sgr_opt_{x}_prescribed"
+        if configs.get(knob, False) and not configs.get(_TRACER_BULK, False) and quirk_corrections.all_on(configs):
+            _refuse(knob, True, "E3SM ignores the runoff's tracers without the active tracers' bulk forcing "
+                    "(config_physics_mode = 'exact' keeps that)", f"{_TRACER_BULK} = .true.")
     if configs.get(_TRACER_BULK, False) and not configs.get("config_use_sgr_opt_temp_prescribed", False) \
             and not pressure_on(configs):
         _refuse("config_use_sgr_opt_temp_prescribed", False, "the runoff's freezing point reads landIcePressure, "

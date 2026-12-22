@@ -12,8 +12,7 @@
   (``split_step.cu``); v8.4.2's forms its own centred edge thickness and
   writes it into the diagnostic. ``config_implicit_bottom_drag_type``:
   'constant' (with the implicit top drag, which acts under land ice only:
-  the lane carries no land ice, so ``landIceEdgeFraction`` is 0 as E3SM's
-  array holds without land-ice pressure), 'constant_and_rayleigh',
+  ``landIceEdgeFraction`` is 0 without a land-ice mode), 'constant_and_rayleigh',
   'loglaw' (raises ``vertViscTopOfEdge`` near the bed), 'spatially-variable'
   (``bottomDrag``) and 'mannings' (``bottomDrag`` as Manning's n, the
   vegetation's roughness with ``config_use_vegetation_drag``: it rewrites

@@ -967,7 +967,10 @@ lines. In exact mode E3SM's ISOMIP freezing point is near 0 °C at any salinity.
 E3SM can run the heat conduction option, so `woof_land_ice_hj99_advdiff` does
 not apply there. With that option the lane reads one word a step back from the
 GPU, to stop where E3SM stops. Correct mode refuses subglacial runoff without
-`config_use_bulk_thickness_flux`, where E3SM ignores it.
+`config_use_bulk_thickness_flux`, and its prescribed temperature or salinity
+without the active tracers' bulk forcing, where E3SM ignores them. In both modes
+KPP sees the runoff as E3SM's does: its thickness flux times the salinity it
+meets, not the runoff's own temperature and salinity.
 
 The land-ice fluxes (`config_land_ice_flux_formulation = 'HollandJenkins'`,
 `config_land_ice_flux_useHollandJenkinsAdvDiff`) carry two.

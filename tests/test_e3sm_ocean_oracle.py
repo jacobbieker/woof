@@ -986,13 +986,26 @@ def test_v842s_land_ice_corrections_apply_to_e3sm(monkeypatch):
     ("config_subglacial_runoff_mode", {"config_subglacial_runoff_mode": "coupled"}),
     ("config_sgr_flux_vertical_location", {"config_sgr_flux_vertical_location": "middle"}),
     ("config_subglacial_runoff_mode", {"config_use_bulk_thickness_flux": False}),
-    ("config_use_sgr_opt_temp_prescribed", {"config_land_ice_flux_mode": "off"})))
+    ("config_use_sgr_opt_temp_prescribed", {"config_land_ice_flux_mode": "off"}),
+    ("config_use_sgr_opt_salt_prescribed", {"config_use_sgr_opt_salt_prescribed": True,
+                                            "config_use_activeTracers_surface_bulk_forcing": False})))
 def test_land_ice_refusals(monkeypatch, knob, config):
     monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
     base = {**_case("e3sm_runoff_uniform_kpp_ab2")["config"], "config_physics_mode": "correct"}
     split_step.check_config(base)
     with pytest.raises(ConfigurationRefusal, match=knob):
         split_step.check_config({**base, **config})
+
+
+@pytest.mark.parametrize("name", ("e3sm_landice_data_split", "e3sm_landice_jenkins_split", "e3sm_runoff_top_kpp_rk4"))
+def test_land_ice_runs_without_thickness_tendencies(monkeypatch, name):
+    """config_disable_thick_all_tend: E3SM zeroes the fluxes and returns."""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    case, out = _land_ice_run(name, config_disable_thick_all_tend=True)
+    nc = case["dims"]["nCells"]
+    assert not out["forcing/surfaceThicknessFlux"][:nc].any()
+    for field in ("state/ssh@2", "tracers/activeTracers@2"):
+        assert np.isfinite(out[field][:nc]).all(), field
 
 
 @pytest.mark.parametrize("name, pool, field", (

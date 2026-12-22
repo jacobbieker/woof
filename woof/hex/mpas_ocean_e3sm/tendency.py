@@ -219,7 +219,9 @@ def tend_thick(*, mesh: dict, diagnostics: dict, forcing: dict, tend, configs: d
         forcing["surfaceThicknessFluxSubglacialRunoff"][:nc] = 0
     if configs.get("config_disable_thick_all_tend", False) or not (
             surface.on(configs, "config_use_bulk_thickness_flux") or land_ice.fluxes_on(configs) or runoff):
-        forcing_v842.tend_thick(mesh=mc, diagnostics=dc, forcing=fc, tend=t, configs=c)
+        # no land-ice term is left here, and v8.4.2 refuses E3SM's 'data' mode
+        forcing_v842.tend_thick(mesh=mc, diagnostics=dc, forcing=fc, tend=t,
+                                configs={**c, "config_land_ice_flux_mode": "off"})
         return
     # the same terms in the same order, with E3SM's own surface fluxes ahead of them
     t.fill(0)
