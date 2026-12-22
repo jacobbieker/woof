@@ -54,9 +54,9 @@ def test_feedback_off_burns_and_leaves_the_atmosphere_words():
     from woof.verify.cases import hex_fire_patch as case
 
     _, plain, _ = case.build(patch=False)
-    _run(plain, 30)
+    _run(plain, STEPS)
     _, coupled, receipt = case.build(fire_atm_feedback=0.0)
-    _run(coupled, 30)
+    _run(coupled, STEPS)
     assert receipt["geometry"]["fire_shape"] == list(case.FIRE_SHAPE)
     assert _atmosphere_words(coupled) == _atmosphere_words(plain)
     assert _burnt(coupled.fire_patch.state).sum() > 0
@@ -71,7 +71,7 @@ def test_column_heat_and_water_are_the_fires():
     _, driver, receipt = case.build()
     patch = driver.fire_patch
     theta0 = cp.asnumpy(driver.atmosphere.saved.theta_m).astype(np.float64)
-    _run(driver, 60)
+    _run(driver, STEPS)
     heat, water = _column_budget(patch)
     g = patch.geometry
     outputs = patch.state.outputs()

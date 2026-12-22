@@ -18,6 +18,8 @@ import functools
 
 import numpy as np
 
+from woof.verify.cases.hex_obstacles import sphere_mesh as _obstacle_sphere_mesh
+
 #: Default case: level-5 mesh (10242 cells) on a sphere whose cell spacing is 50-140 m.
 LEVEL = 5
 RADIUS = 2650.0
@@ -43,8 +45,7 @@ def settings(**fire):
 
 @functools.lru_cache(maxsize=2)
 def _sphere(level, radius):
-    from woof.verify.cases import hex_obstacles
-    return hex_obstacles.sphere_mesh(level, radius=radius)
+    return _obstacle_sphere_mesh(level, radius=radius)
 
 
 def sphere_mesh(level=LEVEL, zoom=1.0, radius=RADIUS):
@@ -79,7 +80,7 @@ def run_hex(steps, **kwargs):
     """Run ``steps`` steps; returns the driver and per-step fire diagnostics."""
     mesh, driver, receipt = build(**kwargs)
     cp = driver.cp
-    patch = driver.fire_patch
+    patch = getattr(driver, "fire_patch", None)
     history = []
     for _ in range(int(steps)):
         driver.atmosphere = driver.step_device().atmosphere
@@ -91,7 +92,8 @@ def run_hex(steps, **kwargs):
 
 def wrf_twin(*, u=5.0, nz=NZ, ztop=ZTOP, dt=DT, sr=8, **fire):
     """``(state, cfg, physics)``: the WRF-route ARW domain with the patch's fire grid as its SFIRE
-    grid (``sr`` fire cells per atmosphere cell), flat, dry physics off, uniform wind ``u``."""
+    grid (``sr`` fire cells per atmosphere cell), flat, dry physics off but 3-D Smagorinsky mixing and
+    w damping (as WRF's ideal fire cases mix), uniform wind ``u``."""
     import cupy as cp
     from woof.config import RunConfig
     from woof.core.grid import make_base_state, make_vertical_coord
@@ -105,7 +107,8 @@ def wrf_twin(*, u=5.0, nz=NZ, ztop=ZTOP, dt=DT, sr=8, **fire):
     values = dict(nx=nx_f // sr, ny=ny_f // sr, nz=nz, dx=FIRE_DX * sr, dy=FIRE_DX * sr, ztop=ztop,
                   dt=dt, run_seconds=0.0, time_step_sound=4, moist=True, mp_physics=0,
                   sf_sfclay_physics=0, sf_surface_physics=0, bl_pbl_physics=0, ra_physics=0,
-                  cu_physics=0, ifire=2, sr_x=sr, sr_y=sr, fire_topo_from_atm=1)
+                  cu_physics=0, km_opt=3, w_damping=1, ifire=2, sr_x=sr, sr_y=sr,
+                  fire_topo_from_atm=1)
     values.update({**FIRE, **fire})
     cfg = RunConfig(**values)
     coord = make_vertical_coord(cfg.nz)

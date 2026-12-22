@@ -21,6 +21,7 @@ def _settings(**fire):
     (dict(fire_smoke=True), "smoke"),
     (dict(fire_atm_feedback=-1.0), "feedback"),
     (dict(not_a_key=1), "unknown"),
+    (dict(fire_fuel_left_method=2), "fuel_left_method"),
 ])
 def test_phase_one_refuses_what_it_does_not_carry(fire, message):
     base = dict(fire_fuel_read=0)

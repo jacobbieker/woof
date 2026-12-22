@@ -33,8 +33,9 @@ stage of every dynamics subcycle: ``rho_zz ((1 + Rv/Rd qv) dtheta/dt + theta Rv/
 heat) and ``rho_zz dqv/dt`` on the transport's qv tendency.  A run with no qv row (``qv_index
 = -1``) takes the heat only, and the receipt says the water was not applied.
 
-OFF.  ``CudaDryDycoreDriver.fire_patch`` is None: the step tests one attribute; nothing is
-imported, allocated or launched.  Phase 1 is a Python API (and the idealised case
+OFF.  No dycore code changes: :func:`attach` wraps three methods of the one driver instance it is
+given (the step, the stage theta tendency, the transport's scalar source).  A driver without a
+patch runs the class's own methods; nothing is imported, allocated or launched.  Phase 1 is a Python API (and the idealised case
 :mod:`woof.verify.cases.hex_fire_patch`): flat ground, fuel category constant, CUDA, one card, the
 shared v8.4.1+ RK stage loop, fixed step, no restart.  Everything else is refused by name.
 """
@@ -106,6 +107,8 @@ class FirePatchSettings:
         for key, reason in _PHASE1_REFUSALS.items():
             if getattr(cfg, key) != getattr(defaults, key):
                 raise ValueError(f"fire patch: {key}={getattr(cfg, key)!r} is refused: {reason}")
+        if cfg.fire_fuel_left_method != 1:
+            raise ValueError("fire patch: fire_fuel_left_method=2 is unimplemented in the published WRF build")
         if cfg.fire_fuel_read not in (-1, 0):
             raise ValueError("fire patch: only a constant fuel category (fire_fuel_read 0) is carried in phase 1")
         if cfg.fire_fmc_read != 1:
@@ -219,7 +222,7 @@ def build_geometry(mesh, settings: FirePatchSettings) -> FirePatchGeometry:
         vert = voc[owner_mesh, slot]
         tri = cov[np.where(used, vert, 0)]
         ok = used & np.all((tri >= 0) & (tri < n_cells), axis=1)
-        tri = np.where(ok[:, None], tri, 0)
+        tri = np.where(ok[:, None], tri, owner_mesh[:, None])      # unused slot: a harmless near triple
         q = plane(cell_xyz[tri.reshape(-1)]).reshape(-1, 3, 2)
         a0, a1, a2 = q[:, 0], q[:, 1], q[:, 2]
         det = (a1[:, 0] - a0[:, 0]) * (a2[:, 1] - a0[:, 1]) - (a2[:, 0] - a0[:, 0]) * (a1[:, 1] - a0[:, 1])
@@ -291,6 +294,12 @@ def refuse_driver(driver) -> None:
     if getattr(driver, "subcycle_graphs", None) is not None:
         raise RuntimeError("fire patch: attach before the subcycle graphs; a captured graph would replay "
                            "without the fire's heat")
+    from .config_v841 import V841MpasColumnPhysicsConfig
+    if isinstance(driver.config, V841MpasColumnPhysicsConfig):
+        # The full-physics lane reads the stage-3 theta tendency as the dynamics heating
+        # (rthdynten); the fire's heat must stay out of it, which the door phase arranges.
+        raise ValueError("fire patch: the column-physics lane is the forecast-door phase; phase 1 runs the "
+                         "dycore lane")
     if getattr(driver, "regional_v841", None) is not None:
         raise ValueError("fire patch: limited-area meshes are a later phase")
     if getattr(driver, "obstacles", None) is not None:
@@ -319,6 +328,9 @@ class HexFirePatch:
         self.qv_index = _qv_index(driver) if qv_index is None else int(qv_index)
         if self.qv_index >= int(driver.atmosphere.state.scalars.shape[0]):
             raise ValueError(f"fire patch: qv row {self.qv_index} is not in the scalar block")
+        if self.qv_index >= 0 and not bool(getattr(driver.config, "config_scalar_advection", True)):
+            raise ValueError("fire patch: the fire's water enters through the scalar transport, which this run "
+                             "switches off (config_scalar_advection = false)")
         self.nlev = nlev
         self.dt = float(driver.config.config_dt)
         if not math.isfinite(self.dt) or self.dt <= 0:
@@ -475,8 +487,36 @@ class HexFirePatch:
 
 def attach(driver, mesh, settings: FirePatchSettings, *, qv_index: int | None = None,
            time_start: float = 0.0) -> dict:
-    """Build the patch, set ``driver.fire_patch`` and return its receipt."""
+    """Build the patch, bind it to this one driver instance and return its receipt.
+
+    The dycore's code is not changed: three of the instance's own methods are wrapped, so a
+    driver without a patch runs exactly the class's methods.  ``_step_device_v841`` advances the
+    fire first (WRF's fire_driver, once per step, from the step-start state); ``_theta_tendency``
+    (called once per RK stage of every dynamics subcycle) returns the stage's theta tendency with
+    the held fire heat added; ``_scalar_eddy_source`` (once per step, before transport) returns
+    the transport's scalar tendency with the held fire water on the qv row.
+    """
+    if "fire_patch" in vars(driver):
+        raise ValueError("fire patch: this driver already carries one; one patch per driver in phase 1")
     patch = HexFirePatch(driver, mesh, settings, qv_index=qv_index, time_start=time_start)
+    step, theta_tendency, scalar_source = (driver._step_device_v841, driver._theta_tendency,
+                                           driver._scalar_eddy_source)
+
+    def step_with_fire(*args, **kwargs):
+        patch.before_step(driver)
+        return step(*args, **kwargs)
+
+    def theta_tendency_with_fire(*args, **kwargs):
+        tend_rt = theta_tendency(*args, **kwargs)
+        patch.apply_theta(tend_rt)
+        return tend_rt
+
+    def scalar_source_with_fire(scalar_old, source):
+        return patch.scalar_source(scalar_source(scalar_old, source), scalar_old)
+
+    driver._step_device_v841 = step_with_fire
+    driver._theta_tendency = theta_tendency_with_fire
+    driver._scalar_eddy_source = scalar_source_with_fire
     driver.fire_patch = patch
     return patch.receipt()
 
