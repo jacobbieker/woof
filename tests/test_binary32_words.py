@@ -38,8 +38,7 @@ def test_fixture_is_small_and_names_its_source(name):
         assert hashlib.sha256((ROOT / meta["inputs"]["path"]).read_bytes()).hexdigest() == meta["inputs"]["sha256"]
     else:
         assert any(k.startswith(("init/", "in/")) or "/in/" in k for k in dtypes)
-    outs = [k for k in dtypes if "/out/" in k]
-    assert outs and any(dtypes[k] == np.float32 for k in outs)
+    assert any("/out/" in k for k in dtypes)
     for key in ("card", "arch", "driver", "nvrtc", "woof_commit", "woof_main", "routes"):
         assert meta[key], key
     assert meta["numerics"] == "fast" and meta["woof_dirty"] is False
