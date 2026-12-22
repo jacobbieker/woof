@@ -60,19 +60,19 @@ body=f'''GD_DEVICE void gd_column_one(GDTable *table,float *f,int *ints,GDScratc
 #ifndef GD_HOST_DIAGNOSTIC
 extern "C" __global__ void gd_radiation_columns(GDTable *table,float *floats,int *integers,GDScratch *work,int ncol) {{
  int c=blockIdx.x*blockDim.x+threadIdx.x;
- if(c<ncol)gd_column_one(table,floats+c*{offsets['real']},integers+c*{offsets['integer']},work+c);
+ if(c<ncol)gd_column_one(table,floats+(size_t)c*{offsets['real']},integers+(size_t)c*{offsets['integer']},work+c);
 }}
 
 extern "C" __global__ void gd_radiation_columns_pooled(GDTable *table,float *floats,int *integers,GDScratch *work,int ncol,int slots,int longwave,int shortwave) {{
  int slot=blockIdx.x*blockDim.x+threadIdx.x;
  if(slot>=slots)return;
  for(int c=slot;c<ncol;c+=slots)
-  gd_column_one(table,floats+c*{offsets['real']},integers+c*{offsets['integer']},work+slot,longwave,shortwave);
+  gd_column_one(table,floats+(size_t)c*{offsets['real']},integers+(size_t)c*{offsets['integer']},work+slot,longwave,shortwave);
 }}
 extern "C" __global__ void gd_radiation_call(GDTable *table,float *floats,int *integers,GDScratch *scratch,GDClock *clocks,int ncol) {{
  int c=blockIdx.x*blockDim.x+threadIdx.x;
  if(c>=ncol)return;
- float *f=floats+c*{offsets['real']};int *ints=integers+c*{offsets['integer']};
+ float *f=floats+(size_t)c*{offsets['real']};int *ints=integers+(size_t)c*{offsets['integer']};
  GDScratch *work=scratch+c;GDClock &clock=clocks[c];
  {calls}
 }}

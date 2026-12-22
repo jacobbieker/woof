@@ -31,13 +31,27 @@ does: ``woof_kpp_surface_flux_time_level = 'current'`` (correct mode) reads
 the step's own.
 
 E3SM takes the constant background back out of PP's shear mixing, which never
-had it. Beside a background that tapers off that leaves a negative
-diffusivity wherever the shear mixing is weaker than it (and takes the
-viscosity's background away everywhere): ``woof_e3sm_pp_background = 'keep'`` (correct mode, the latitude-dependent
-scheme only) takes nothing out.
+had it. So 'constant' loses its background wherever PP acts, and 'BryanLewis'
+and 'latitude-dependent' can be left with a negative diffusivity:
+``woof_e3sm_pp_background = 'keep'`` (correct mode) takes nothing out. The
+diffusivity is then a sum of terms that are not negative, if 'BryanLewis'
+itself is not (``bl1 >= bl2/2``, as by default).
 
-Refused by name: the wave-driven (Langmuir) options, the enhanced diffusivity
-off (the pinned CVMix's words there are not those of the Apache-2.0-licensed
+Langmuir turbulence (off by default) enhances KPP's mixing
+(``config_cvmix_kpp_langmuir_mixing_opt`` 'LWF16' or 'RWHGK16') and its
+entrainment (``config_cvmix_kpp_langmuir_entrainment_opt`` 'LWF16', 'LF17' or
+'RWHGK16'). ``config_cvmix_kpp_use_theory_wave`` takes the waves from
+``windSpeed10m``, as a wind sea in equilibrium with it (Li et al. 2017).
+``config_cvmix_kpp_use_active_wave`` (with ``config_use_active_wave``) takes
+them from a wave model's Stokes drift in 3, 4 or 6 wavenumber partitions (Van
+Roekel et al. 2012); exact mode then needs glibc's sin, cos, atan and atan2
+(``WOOF_GLIBC239_LIBM64=1``). There are none under land ice or where sea ice
+covers 5 %. E3SM's Langmuir number is zero without a friction velocity, which
+makes 'LF17', 'RWHGK16' and the wave model's enhancement infinite or not a
+number and can drop the boundary layer to the column's foot:
+``woof_e3sm_langmuir_calm = 'no waves'`` (correct mode) gives such a cell none.
+
+Refused by name: the enhanced diffusivity off (the pinned CVMix's words there are not those of the Apache-2.0-licensed
 CVMix the port is taken under; NOTICE, PROVENANCE), and what E3SM itself
 stops on.
 """
@@ -49,6 +63,7 @@ from importlib.resources import files
 import numpy as np
 
 from woof import quirk_corrections
+from woof.core import glibc239_gpu
 from woof.hex.errors import ConfigurationRefusal
 from woof.hex.mpas_ocean import cvmix_v842, tend_tracer_v842
 from woof.hex.mpas_ocean.tend_v842 import launch_options
@@ -64,14 +79,21 @@ BACKGROUNDS = {
 }
 PP_KEY = "woof_e3sm_pp_background"
 MATCHINGS = ("SimpleShapes", "MatchBoth", "ParabolicNonLocal")
-#: options whose code the lane does not carry, with the value it carries
-NOT_CARRIED = {
-    "config_cvmix_kpp_use_theory_wave": False,
-    "config_cvmix_kpp_use_active_wave": False,
-    "config_use_active_wave": False,
-    "config_cvmix_kpp_langmuir_mixing_opt": "NONE",
-    "config_cvmix_kpp_langmuir_entrainment_opt": "NONE",
+#: ocn_stokes_drift_init's wavenumbers (1/m), by config_n_stokes_drift_wavenumber_partitions
+WAVENUMBERS = {3: (0.04, 0.11, 0.3305), 4: (0.025, 0.08, 0.16, 0.35), 6: (0.01, 0.03, 0.06, 0.10, 0.20, 0.35)}
+CALM_KEY = "woof_e3sm_langmuir_calm"
+#: Langmuir turbulence's options as cvmix_v842.cu numbers them
+WAVE_OPTIONS = {
+    "config_cvmix_kpp_langmuir_mixing_opt": {"NONE": 0, "LWF16": 1, "RWHGK16": 2},
+    "config_cvmix_kpp_langmuir_entrainment_opt": {"NONE": 0, "LWF16": 1, "RWHGK16": 2, "LF17": 3},
 }
+#: the fields of config_cvmix_kpp_use_theory_wave
+THEORY_WAVE_FIELDS = ("windSpeed10m", "langmuirNumber")
+#: config_use_active_wave's, and with them config_cvmix_kpp_use_active_wave's
+STOKES_FIELDS = ("stokesDriftZonalWavenumber", "stokesDriftMeridionalWavenumber", "stokesDriftSurfaceZonal",
+                 "stokesDriftSurfaceMeridional")
+ACTIVE_WAVE_FIELDS = STOKES_FIELDS + ("significantWaveHeight", "windStressZonal", "windStressMeridional",
+                                      "langmuirNumber")
 #: KPP's own fields: what it reads, and what it leaves in the diagnostics
 KPP_FIELDS = {
     "mesh": ("fCell",),
@@ -91,6 +113,44 @@ def on(configs: dict) -> bool:
 
 def kpp_on(configs: dict) -> bool:
     return bool(configs.get("config_use_cvmix_kpp", False))
+
+
+def theory_wave(configs: dict) -> bool:
+    return kpp_on(configs) and bool(configs.get("config_cvmix_kpp_use_theory_wave", False))
+
+
+def stokes_drift_on(configs: dict) -> bool:
+    return on(configs) and bool(configs.get("config_use_active_wave", False))
+
+
+def active_wave(configs: dict) -> bool:
+    """Whether KPP takes a wave model's waves: E3SM tries the theory wave first."""
+    return kpp_on(configs) and bool(configs.get("config_cvmix_kpp_use_active_wave", False)) and not theory_wave(configs)
+
+
+def trig_kind(configs: dict) -> str:
+    """The sin, cos, atan and atan2 the active wave compiles with; exact mode refuses all but glibc's."""
+    kind = glibc239_gpu.route(corrected=quirk_corrections.all_on(configs))
+    if kind is None:
+        _refuse("config_cvmix_kpp_use_active_wave", True, "in exact mode it takes glibc's binary64 sin, cos, atan and "
+                "atan2, which are LGPL and not in a default build" + glibc239_gpu.refusal_suffix(),
+                f"{glibc239_gpu.VARIABLE}=1, or config_physics_mode = 'correct'")
+    return kind
+
+
+def _wave_option(configs: dict, knob: str) -> int:
+    value = _text(configs, knob, "NONE")
+    if value not in WAVE_OPTIONS[knob]:
+        _refuse(knob, value, "E3SM stops: not an option", f"{knob} = " + " | ".join(map(repr, WAVE_OPTIONS[knob])))
+    return WAVE_OPTIONS[knob][value]
+
+
+def calm_has_no_waves(configs: dict) -> bool:
+    """Whether the correction ``woof_e3sm_langmuir_calm`` is on."""
+    value = str(quirk_corrections.option(configs, CALM_KEY)).strip()
+    if value not in ("e3sm", "no waves"):
+        _refuse(CALM_KEY, value, "not an option", f"{CALM_KEY} = 'e3sm' | 'no waves'")
+    return value == "no waves"
 
 
 def _text(configs: dict, knob: str, default: str) -> str:
@@ -130,10 +190,14 @@ def check_config(configs: dict) -> None:
         _refuse("config_cvmix_convective_basedOnBVF", False,
                 "E3SM stops on convection not based on the Brunt-Vaisala frequency",
                 "config_cvmix_convective_basedOnBVF = .true.")
-    for knob, carried in NOT_CARRIED.items():
-        value = configs.get(knob, carried)
-        if (str(value).strip() if isinstance(carried, str) else value) != carried:
-            _refuse(knob, value, "the E3SM lane does not carry the wave-driven mixing yet", f"{knob} = {carried!r}")
+    if configs.get("config_cvmix_kpp_use_active_wave", False) and not configs.get("config_use_active_wave", False):
+        _refuse("config_cvmix_kpp_use_active_wave", True, "E3SM stops without config_use_active_wave",
+                "config_use_active_wave = .true.")
+    if configs.get("config_use_active_wave", False):
+        partitions = configs.get("config_n_stokes_drift_wavenumber_partitions", 6)
+        if partitions not in WAVENUMBERS:
+            _refuse("config_n_stokes_drift_wavenumber_partitions", partitions, "E3SM stops: not a number of partitions",
+                    "config_n_stokes_drift_wavenumber_partitions = 3 | 4 | 6")
     if not kpp_on(configs):
         return
     if not configs.get("config_cvmix_kpp_use_enhanced_diff", True):
@@ -149,6 +213,13 @@ def check_config(configs: dict) -> None:
     if interp not in cvmix_v842.INTERPOLATIONS:
         _refuse("config_cvmix_kpp_interpolationOMLType", interp, "CVMix stops on an interpolation it does not know",
                 "config_cvmix_kpp_interpolationOMLType = 'linear' | 'quadratic' | 'cubic'")
+    calm_has_no_waves(configs)
+    for knob in WAVE_OPTIONS:
+        if _wave_option(configs, knob) and not (theory_wave(configs) or active_wave(configs)):
+            _refuse(knob, _text(configs, knob, "NONE"), "E3SM leaves the enhancement factor undefined without waves",
+                    f"config_cvmix_kpp_use_theory_wave or config_cvmix_kpp_use_active_wave = .true., or {knob} = 'NONE'")
+    if active_wave(configs):
+        trig_kind(configs)
     extent = float(configs.get("config_cvmix_kpp_surface_layer_extent", 0.1))
     if not 0.0 < extent <= 1.0:
         _refuse("config_cvmix_kpp_surface_layer_extent", extent,
@@ -173,8 +244,21 @@ def check_pools(*, pools: dict, configs: dict) -> None:
     if background(configs) == "latitude-dependent" and mesh.get("latCell") is None:
         _refuse("config_cvmix_background_scheme", "latitude-dependent", "the pools lack mesh/latCell",
                 "latCell in the mesh")
+    if stokes_drift_on(configs):
+        names = ACTIVE_WAVE_FIELDS if active_wave(configs) else STOKES_FIELDS
+        missing = [f"forcing/{name}" for name in names if pools["forcing"].get(name) is None]
+        if missing:
+            _refuse("config_use_active_wave", True, "the pools lack " + ", ".join(missing),
+                    "the wave model's fields in the pools")
+        partitions = int(configs.get("config_n_stokes_drift_wavenumber_partitions", 6))
+        for name in STOKES_FIELDS[:2]:
+            if pools["forcing"][name].shape[-1] != partitions:
+                _refuse("config_n_stokes_drift_wavenumber_partitions", partitions,
+                        f"the pools' {name} has shape {pools['forcing'][name].shape}", "one column per partition")
     if kpp_on(configs):
         fields = KPP_FIELDS
+        if theory_wave(configs):
+            fields = {**fields, "forcing": fields["forcing"] + THEORY_WAVE_FIELDS}
     elif configs.get("config_cvmix_use_BLD_smoothing", True):
         fields = {"diagnostics": ("boundaryLayerDepth", "boundaryLayerDepthSmooth")}
     else:
@@ -185,30 +269,39 @@ def check_pools(*, pools: dict, configs: dict) -> None:
         if missing:
             knob = "config_use_cvmix_kpp" if kpp_on(configs) else "config_cvmix_use_BLD_smoothing"
             _refuse(knob, True, "the pools lack " + ", ".join(missing), "the option's fields in the pools")
+    if (theory_wave(configs) or active_wave(configs)) and not configs.get("config_use_cvmix_fixed_boundary_layer", False):
+        depth = pools["diagnostics"]["boundaryLayerDepth"][: int(mesh["nCellsArray"][2])]
+        if not bool((depth > 0).all()):
+            _refuse("config_use_cvmix_kpp", True, "the waves act over the last step's boundary layer, "
+                    "and boundaryLayerDepth is not above zero in every computed cell",
+                    "boundaryLayerDepth from a restart, or half the top layer on a cold start as E3SM sets it")
 
 
-def module_source() -> str:
+def module_source(trig: str = "") -> str:
+    """The unit; ``trig`` (:func:`trig_kind`) puts the active wave's functions and kernels in it."""
     own = files("woof.hex.mpas_ocean_e3sm").joinpath("cvmix.cu").read_text(encoding="utf-8")
-    tanh = files("woof.core.kernels").joinpath("cr_tanh_flt64.cuh").read_text(encoding="utf-8")
-    return "#define WOOF_E3SM_OCEAN 1\n" + cvmix_v842.module_source("r8") + "\n" + tanh + "\n" + own
+    tanh, erfc = (files("woof.core.kernels").joinpath(f"cr_{name}_flt64.cuh").read_text(encoding="utf-8")
+                  for name in ("tanh", "erfc"))
+    waves = (glibc239_gpu.header_text(trig), glibc239_gpu.atan2_text(trig)) if trig else ()
+    return "\n".join(("#define WOOF_E3SM_OCEAN 1", cvmix_v842.module_source("r8"), tanh, erfc, *waves, own))
 
 
 @lru_cache(maxsize=None)
-def _module_on(device: int, options: tuple[str, ...]):
+def _module_on(device: int, options: tuple[str, ...], trig: str = ""):
     import cupy as cp
     from woof.nvrtc_ptx_cache import compile_using_nvrtc
 
-    image, _ = compile_using_nvrtc(module_source(), options, None, "ocn_cvmix_e3sm.cu")
+    image, _ = compile_using_nvrtc(module_source(*filter(None, (trig,))), options, None, "ocn_cvmix_e3sm.cu")
     with cp.cuda.Device(device):
         module = cp.cuda.function.Module()
         module.load(image.encode() if isinstance(image, str) else image)
     return module
 
 
-def _launch(name: str, n: int, args: tuple) -> None:
+def _launch(name: str, n: int, args: tuple, trig: str = "") -> None:
     import cupy as cp
     if n > 0:
-        _module_on(cp.cuda.Device().id, launch_options()).get_function(name)(
+        _module_on(cp.cuda.Device().id, launch_options(), trig).get_function(name)(
             ((n + _BLOCK - 1) // _BLOCK,), (_BLOCK,), args)
 
 
@@ -259,7 +352,7 @@ def _parameters(configs: dict):
     text = {k: v.strip() for k, v in configs.items() if k.startswith("config_cvmix") and isinstance(v, str)}
     # the kernels read the constant background only to take it out of PP's shear mixing
     taken_out = dict.fromkeys(("config_cvmix_background_viscosity", "config_cvmix_background_diffusion"), 0.0) \
-        if background(configs) == "latitude-dependent" and keeps_pp_background(configs) else {}
+        if keeps_pp_background(configs) else {}
     real_words, int_words = cvmix_v842.parameter_words(
         {**configs, **text, "config_density0": constants.OCEAN["rho_sw"], **taken_out})
     own = [constants.framework_constants(configs)["gravity"], *(configs[k] for k in (
@@ -267,7 +360,7 @@ def _parameters(configs: dict):
         "config_cvmix_BryanLewis_transitionDepth", "config_cvmix_BryanLewis_transitionWidth"))]
     flags = [bool(configs.get("config_cvmix_kpp_EkmanOBL", False)),
              _text(configs, "config_cvmix_kpp_matching", "SimpleShapes") == "ParabolicNonLocal",
-             background(configs) == "BryanLewis"]
+             background(configs) == "BryanLewis", *(_wave_option(configs, knob) for knob in WAVE_OPTIONS)]
     return (cp.asarray(np.concatenate([real_words, np.array(own, np.float64)])),
             cp.asarray(np.concatenate([int_words, np.array(flags, np.int32)])))
 
@@ -308,22 +401,50 @@ def coefs_build(*, mesh: dict, state: dict, diagnostics: dict, forcing: dict, co
     rp, ip = _parameters(configs)
     n = cells[2]
     work = cp.zeros(max(n, 1) * cvmix_v842._work_arrays() * (nl + 2), dtype=real)
-    bld = d["boundaryLayerDepth"]
+    bld, fixed = d["boundaryLayerDepth"], configs.get("config_use_cvmix_fixed_boundary_layer", False)
+    f, partitions = forcing, int(configs.get("config_n_stokes_drift_wavenumber_partitions", 6))
+    if stokes_drift_on(configs):
+        _launch("ocn_surface_stokes_drift_e3sm", cells[-1], (
+            f["stokesDriftSurfaceZonal"], f["stokesDriftSurfaceMeridional"], f["stokesDriftZonalWavenumber"],
+            f["stokesDriftMeridionalWavenumber"], i32(cells[-1]), i32(partitions)))
+    number, waves = f.get("langmuirNumber"), theory_wave(configs) or active_wave(configs)
+    # nothing reads them without waves
+    factor = cp.empty(max(n, 1), dtype=real) if waves else bld
+    ice_covered = land_ice.pressure_on(configs)
+
+    def langmuir(stage: int, cells_done: int) -> None:
+        if active_wave(configs):
+            _launch("ocn_cvmix_active_wave_e3sm", cells_done, (
+                number, factor, bld, f["stokesDriftZonalWavenumber"], f["stokesDriftMeridionalWavenumber"],
+                cp.asarray(WAVENUMBERS[partitions], dtype=real), f["significantWaveHeight"], f["windStressZonal"],
+                f["windStressMeridional"], d["surfaceFrictionVelocity"], f["iceFraction"],
+                f["landIceMask"] if ice_covered else m["maxLevelCell"], h, m["maxLevelCell"], i32(cells_done),
+                i32(nl), i32(partitions), i32(ice_covered), i32(stage), i32(calm_has_no_waves(configs))),
+                trig_kind(configs))
+            return
+        _launch("ocn_cvmix_theory_wave_e3sm", cells_done, (
+            number, factor, bld, forcing["windSpeed10m"], d["surfaceFrictionVelocity"], forcing["iceFraction"],
+            forcing["landIceMask"] if ice_covered else m["maxLevelCell"], h, m["maxLevelCell"], i32(cells_done),
+            i32(nl), i32(ice_covered), i32(stage), i32(calm_has_no_waves(configs)),
+            real(constants.framework_constants(configs)["gravity"])))
+
     if kpp_on(configs):
+        if waves and not fixed:
+            langmuir(1, n)
         iwork = cp.zeros(max(n, 1) * (nl + 2), dtype=i32)
         _launch("ocn_cvmix_kpp_stage1_v842", n, (
             d["bulkRichardsonNumber"], d["bulkRichardsonNumberBuoy"], d["bulkRichardsonNumberShear"], bld, work, iwork,
             h, state["normalVelocity"], d["potentialDensity"], d["BruntVaisalaFreqTop"], d["surfaceFrictionVelocity"],
             d["surfaceBuoyancyForcing"], forcing["iceFraction"], m["areaCell"], m["dcEdge"], m["dvEdge"],
             m["nEdgesOnCell"], m["edgesOnCell"], m["maxLevelCell"], i32(n), i32(nl), i32(me), rp, ip,
-            d["tangentialVelocity"], d["layerThicknessEdgeMean"], m["maxLevelEdgeTop"], m["fCell"]))
-        langmuir, ice = forcing.get("langmuirNumber"), forcing["iceFraction"][:n]
-        if langmuir is not None and not configs.get("config_use_cvmix_fixed_boundary_layer", False):
-            # nothing reads it without the wave options: E3SM's "no waves" value under the sea and land ice
-            open_water = ice < 0.05
-            if land_ice.pressure_on(configs):
+            d["tangentialVelocity"], d["layerThicknessEdgeMean"], m["maxLevelEdgeTop"], m["fCell"],
+            number if waves else bld, factor))
+        if number is not None and not waves and not fixed:
+            # nothing reads it without waves: E3SM's "no waves" value under the sea and land ice
+            open_water = forcing["iceFraction"][:n] < 0.05
+            if ice_covered:
                 open_water &= forcing["landIceMask"][:n] == 0
-            langmuir[:n] = cp.where(open_water, langmuir[:n], 1.0e10)
+            number[:n] = cp.where(open_water, number[:n], 1.0e10)
     if configs.get("config_cvmix_use_BLD_smoothing", True):
         smooth = d["boundaryLayerDepthSmooth"]
         # E3SM's smoothing cuts the loops after it to nCellsArray(2), as v8.4.2's
@@ -331,10 +452,13 @@ def coefs_build(*, mesh: dict, state: dict, diagnostics: dict, forcing: dict, co
         _launch("ocn_cvmix_bld_smooth_v842", n, (
             smooth, bld, m["nEdgesOnCell"], m["cellsOnCell"], m["cellMask"], m["areaCell"], i32(n), i32(nl), i32(me)))
         bld[:n] = smooth[:n]
+    if waves:
+        langmuir(2, n)
     _launch("ocn_cvmix_stage2_v842", n, (
         visc, diff, nonlocal_flux, bld, d["indexBoundaryLayerDepth"], work, h, d["RiTopOfCell"],
         d["BruntVaisalaFreqTop"], d["surfaceFrictionVelocity"], d["surfaceBuoyancyForcing"], m["maxLevelCell"], i32(n),
-        i32(nl), i32(nonlocal_flux.shape[-1]), i32(int(d.get("index_vertNonLocalFluxTemp", 1)) - 1), rp, ip))
+        i32(nl), i32(nonlocal_flux.shape[-1]), i32(int(d.get("index_vertNonLocalFluxTemp", 1)) - 1), rp, ip,
+        factor))
 
 
 def visc_to_edges(*, mesh: dict, diagnostics: dict) -> None:

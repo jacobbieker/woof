@@ -46,6 +46,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import sys
 import time
 import traceback
 from typing import Any, Mapping
@@ -462,7 +463,7 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
                          required_free_bytes=None, local_timestep_classing_path=None,
                          fullstep_lts_options=None, cycling=None, devices=None,
                          memory_floor_by_device=None, iau=None, balance_series=False):
-    from woof.hex.fullstep_lts_admission import (admit_mesh_rates, metric_lengths, moving_region_requested,
+    from woof.hex.fullstep_lts_admission import (admit_mesh_rates, boundary_warning, metric_lengths, moving_region_requested,
                                                 require_class_clock)
 
     proof = forecast.proof
@@ -670,6 +671,9 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
         require_same_layouts(layouts, moving_resume["layouts"])
     print(json.dumps({"fullstep_lts": {"rate_assignment": rate_info, "plan": plan.receipt(),
                                        "clock": clock}}), flush=True)
+    _warning = boundary_warning(rates)
+    if _warning is not None:
+        print(_warning, file=sys.stderr, flush=True)
 
     from woof.hex.drivers import fullstep_lts_restart_v841 as lts_restart
 
@@ -1532,7 +1536,7 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
     import cupy as cp
 
     from woof.hex.cuda_fullstep_lts_multi import FullStepLtsMulti
-    from woof.hex.fullstep_lts_admission import metric_lengths
+    from woof.hex.fullstep_lts_admission import boundary_warning, metric_lengths
     from woof.hex.fullstep_lts_blocks import DEFAULT_MIN_BLOCK_CELLS, blocks_per_class, build_block_plan
     from woof.hex.fullstep_lts_classes import build_class_plan
     from woof.hex.drivers.samehost_forecast_v841 import _capture_rank
@@ -1633,6 +1637,9 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
                              f"{moving_resume['partition'].get('devices')}, this run's on {block_devices}")
     print(json.dumps({"fullstep_lts": {"rate_assignment": rate_info, "plan": plan.receipt(),
                                        "blocks": bplan.receipt(), "clock": clock}}), flush=True)
+    _warning = boundary_warning(rates)
+    if _warning is not None:
+        print(_warning, file=sys.stderr, flush=True)
     memory = []
     for device in sorted(set(devices)):
         # The per-card floor the same-host admission derived for these cards

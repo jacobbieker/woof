@@ -903,9 +903,11 @@ likewise. In correct mode, or under `"all"`, these are on:
   `woof_e3sm_redi_short_edges = 'column'`,
   `woof_e3sm_redi_one_level_edges = 'once'`,
   `woof_e3sm_frazil_skipped_columns = 'carry'`,
+  `woof_e3sm_frazil_melt_heat = 'close'`,
   `woof_e3sm_tidal_reference_day = 'calendar'`, `woof_e3sm_tidal_ssh = 'once'`,
   `woof_e3sm_tidal_source_tracers = 'carry'`, `woof_e3sm_wave_drag_depth = 'column'`,
-  `woof_e3sm_pp_background = 'keep'` and
+  `woof_e3sm_pp_background = 'keep'`, `woof_e3sm_langmuir_calm = 'no waves'`,
+  `woof_e3sm_gotm_redi = 'keep'`, `woof_e3sm_gotm_surface = 'zero'` and
   `woof_e3sm_filter_btr_tend = 'column'`.
 - MALI: `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed` and `woof_analysis_empty` at `'corrected'`,
@@ -1122,6 +1124,18 @@ mass and has no such flux either. E3SM (`'e3sm'`) does not write the new time le
 there, so the ice of two steps before comes back, and a coupler could be given
 it twice. MPAS v8.4.2's own frazil skips columns the same way; this correction
 does not reach it.
+`woof_e3sm_frazil_melt_heat`, `'close'` in correct mode
+(`config_use_frazil_ice_formation`): frazil that rises and melts again in its
+column takes back the latent heat its formation gave, and no more. E3SM
+(`'e3sm'`) also adds the melted water at its freezing point (about -1.9 C),
+though no term took that heat out when the ice formed, so the ocean cools by
+heat nothing receives: 0.3 to 0.5 % of the latent heat of the ice formed in the
+test cases, and up to 0.002 C in one layer in a 120 s step. The heat a coupler
+hands the sea ice is the latent heat alone, in E3SM too, so nothing else closes
+it. The budget closes at the ocean's own specific heat
+(`config_specific_heat_sea_water`, 3985 by default); the coupler's is 3996, so a
+coupled budget is off by 0.28 % of the latent heat unless that option is 3996.
+MPAS v8.4.2 has no such term.
 `woof_e3sm_tidal_reference_day`, `'calendar'` in correct mode
 (`config_use_tidal_potential_forcing`): the tides' phases are those of
 `config_tidal_potential_reference_time`. E3SM (`'e3sm'`) adds one to a day of
@@ -1141,13 +1155,38 @@ E3SM's has none, so it is fresh and at 0 C.
 (`config_use_topographic_wave_drag`): the drag's cut-off depth, and the 'ZAE'
 scheme, take the water column's depth. E3SM takes the top layer's thickness,
 so with its default cut-off of 500 m a layered ocean has no wave drag at all.
-`woof_e3sm_pp_background`, `'keep'` in correct mode
-(`config_cvmix_background_scheme = 'latitude-dependent'` with PP shear mixing):
-the shear mixing is added as it is. E3SM (`'e3sm'`) first takes the constant
-background out of it, which it never had, so the diffusivity is negative where
-the latitude-dependent background has tapered off and the shear mixing is
-weak, and the background viscosity is lost everywhere. The 'constant' and 'BryanLewis' schemes keep E3SM's subtraction in both
-modes.
+`woof_e3sm_pp_background`, `'keep'` in correct mode (PP shear mixing,
+`config_cvmix_shear_mixing_scheme = 'PP'`): the shear mixing is added to the
+background as it is. E3SM (`'e3sm'`) first takes the constant background out of
+it, which it never had. That cancels the 'constant' background everywhere, and
+beside 'BryanLewis' or 'latitude-dependent' it can leave a negative
+diffusivity. With `'keep'` the diffusivity is larger by
+`config_cvmix_background_diffusion` (1e-5 m2/s by default) and the viscosity by
+`config_cvmix_background_viscosity` (1e-4), below the boundary layer. In the
+test cases one 120 s step then differs from E3SM's by up to 1.8e-4 C and
+2.7e-5 m/s.
+`woof_e3sm_langmuir_calm`, `'no waves'` in correct mode
+(`config_cvmix_kpp_use_theory_wave` with 'LF17' or 'RWHGK16' entrainment, or
+`config_cvmix_kpp_use_active_wave`): a
+cell whose friction velocity is zero has no Langmuir turbulence, as E3SM's own
+enhancement factor has it. In E3SM (`'e3sm'`) the Langmuir number is zero
+there, so the bulk Richardson number is not a number and the boundary layer
+reaches the bottom of the column; with a wave model's waves the enhancement
+factor there is infinite, and so is the diffusivity with a Langmuir mixing or
+'LWF16' entrainment option on. Only such cells change, and their neighbours
+where the boundary layer is smoothed; with both options 'NONE' only the
+Langmuir number written out does.
+`woof_e3sm_gotm_redi`, `'keep'` in correct mode (`config_use_gotm` with
+`config_use_Redi`): Redi's implicit vertical term is added to GOTM's
+diffusivity. E3SM (`'lost'`) adds it first, and GOTM then starts from zero, so
+Redi's vertical flux is missing.
+`woof_e3sm_gotm_surface`, `'zero'` in correct mode (`config_use_gotm` with
+`turb_method = 3`): the mixing coefficients at the surface itself are zero.
+E3SM (`'module'`) writes those of another column, the last deeper one GOTM ran.
+No solve reads them; only the output changes.
+`config_use_gotm` needs the add-on `optional/gotm` and `WOOF_ENABLE_GOTM=1`.
+It is under the GNU GPL: the combined program is subject to the GPL if you pass
+it on to others.
 `woof_e3sm_filter_btr_tend`, `'column'` in correct mode
 (`config_filter_btr_mode` with `'RK4'`): the velocity tendency loses its
 thickness-weighted mean over the whole column. E3SM's sums start at the
@@ -2367,6 +2406,15 @@ is byte-identical. WRF/WRFDA has no equivalent, so no oracle gates it.
 - **Limitation.** The store's snow depth starts 2026-10-06 and runs as far as its last partition (through
   2026-12-21 when checked). Starts outside that range find no observation, and the warning names the
   store's last date.
+
+## Per-cell spacing for cumulus schemes on hex meshes (opt-in, not WRF)
+
+`cumulus_cell_dx = true` (`woof hex forecast --physics cumulus_cell_dx=true`) gives the cumulus schemes that
+read one nominal `dx` each cell's own spacing, the one Grell-Freitas and New Tiedtke already read. The default
+`false` changes no word. It serves `cu_physics` 1, 5 (with
+`ishallow = 1`), 7, 10, 11, 14, 96 (with `nsas_dx_factor = 1`) and 99, and is refused by name with any
+other cumulus scheme, with Deng shallow convection, on a lat-lon domain and in exact mode. What it covers:
+[mpas-seam.md](../mpas-seam.md).
 
 ## Blowing-snow sublimation (opt-in, not WRF)
 

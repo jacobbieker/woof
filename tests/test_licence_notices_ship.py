@@ -362,6 +362,9 @@ NOTICE_CARRIERS: tuple[str, ...] = (
     # CORE-MATH's correctly rounded binary64 tanh (MIT), MALI's RKIND 8 tanh
     # (root NOTICE, "FP64 libm transcriptions").
     "woof/core/kernels/cr_tanh_flt64.cuh",
+    # CORE-MATH's correctly rounded binary64 erfc (MIT), the E3SM ocean's
+    # theory wave (root NOTICE, "FP64 libm transcriptions").
+    "woof/core/kernels/cr_erfc_flt64.cuh",
     # CORE-MATH's correctly rounded binary64 asin (MIT), the corrected-mode
     # stand-in for glibc's (root NOTICE, "FP64 libm transcriptions").
     "woof/core/kernels/cr_asin_flt64.cuh", "woof/core/kernels/cr_cos_flt64.cuh",

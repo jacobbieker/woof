@@ -309,6 +309,9 @@ class FrameworkInitializationRRFS(FrameworkInitialization):
         self.initialize_landuse_rrfs(julday)
         if c['config_convection_scheme'].strip() != 'off':
             self.initialize_convection()
+        else:
+            from .. import kf_start_state
+            kf_start_state.apply(self)  # WOOF_HEX_KF_STATE set with convection off refuses; no-op unset
         if c['config_microp_scheme'].strip() != 'off':
             self.initialize_microphysics()
         # init_pbl: only bl_mynn has an initializer (driver_pbl.F:1286-1313); bl_mynnedmf reads module
@@ -515,6 +518,9 @@ class FrameworkInitializationRRFS(FrameworkInitialization):
     def initialize_convection(self):
         c = self.configs
         scheme = c['config_convection_scheme'].strip()
+        if scheme != 'cu_kain_fritsch':
+            from .. import kf_start_state
+            kf_start_state.apply(self)  # WOOF_HEX_KF_STATE set on a scheme without nca refuses; no-op unset
         if scheme in ('cu_ntiedtke', 'cu_tiedtke', 'cu_grell_freitas', 'cu_grell_freitas_li'):
             # Fork driver_convection.F:495-541 (1d6e370e) and 484-530 (44c0849): init_convection's select has a
             # case for cu_kain_fritsch only, so these selectors initialize nothing. The CUDA wrappers bind their
@@ -524,6 +530,8 @@ class FrameworkInitializationRRFS(FrameworkInitialization):
         if scheme == 'cu_kain_fritsch':
             if not c['config_do_restart']:
                 self.write('diag_physics', 'nca', np.float32(-100), count=self.dimensions['nCells'])
+            from .. import kf_start_state
+            kf_start_state.apply(self)  # opt-in WOOF_HEX_KF_STATE; a no-op when unset
             return
         self._gap('convection_init')
 
