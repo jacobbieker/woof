@@ -4801,6 +4801,20 @@ key, increment and lineage row (`gpuwm-member-provenance.v2`
 `branch_lineage` with the branch key), the frame weights before and after H
 and the cost fraction.
 
+Branch trees: `--branch-at-hours 3,6 --branch-fanout 3,2 --members 6`
+branches again at each later hour. At each time every member alive spawns
+K-1 children (K descendants each, itself included), each carrying 1/K of its
+parent's weight (`woof.ensemble.branch_tree`); `--members` is the product of
+the fan-outs. Members run in waves (the control with a checkpoint at every
+branch time, then the members spawned at the first time from their parents'
+checkpoints, and so on), each child's lineage row nests its parent's, and its
+key hashes the parent's label. `branch-ensemble.json` carries one weight
+receipt per epoch (`epochs`): before the first time only the control is
+present and the statistics are suppressed, then each epoch's present members
+with their inherited masses, and the cost fraction of the whole tree. The
+WRF route's `[ensemble] branch_at_hours` takes one time; the tree is hex-only
+for now.
+
 `--branch-perturbation reseed` (default) gives each child new
 stochastic-physics keys from H; the pattern state at H is the control's, so
 the child equals a fresh run from H with its key. `random-field` adds a smooth
@@ -5416,6 +5430,29 @@ is snow-covered, the forcing's pack is removed. It runs before SNODAS, so
 SNODAS still decides inside CONUS. IMS maps the Northern Hemisphere only
 and is a US Government work (NSIDC G02156). The receipt's `snow_cover`
 block records the file, its digest and the counts.
+
+### Kain-Fritsch memory at a hex cold start (opt-in)
+
+A hex start that is not a restart sets every column's Kain-Fritsch counter
+`nca` to -100 s (MPAS `init_convection`): every column is eligible on the
+first call and nothing is held. A restart reads `nca` and its companions from
+the restart stream. `WOOF_HEX_KF_STATE=<file>` is the third road: name an
+MPAS-layout NetCDF file (a restart, history or diagnostics file of an earlier
+run on the same mesh) and the cold start takes the scheme's state from it
+(`woof/hex/mpasphys/kf_start_state.py`, both the MPAS v8.4.2 and the RRFS
+framework initialisations): `nca`, the held tendencies (`rthcuten`,
+`rqvcuten`, `rqccuten`, `rqrcuten`, `rqicuten`, `rqscuten`), the held rain
+rates (`raincv`, `cuprec`), `cubot`, `cutop` and the `w0avg` trigger memory.
+Cells are matched by `indexToCellID` (by position when the file has none) and
+`latCell`/`lonCell` are compared: a different mesh is refused, not
+interpolated. A column with `nca > 0` whose held tendencies the file does not
+carry is reset to -100 and counted in the receipt (a positive counter with
+zero held rates would silence convection for that long without applying any).
+Non-finite words, a scheme other than `cu_kain_fritsch`, and a restart start
+are refused. The receipt goes to stderr as a `kf_start_state` JSON line and to
+the session as `kf_start_state_receipt`. Unset, nothing is read and the start
+is the shipped one word for word. A WRF restart's `NCA` is not accepted:
+WRF's levels are not this mesh's, so its held tendencies cannot be placed.
 
 **Snow-depth data assimilation (opt-in, not WRF).** There is a 2-D optimal
 interpolation of WIS2 SYNOP snow depth (`woof/ingest/snow_depth_da.py`). It
