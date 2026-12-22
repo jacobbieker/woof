@@ -19,13 +19,14 @@ from woof.hex.refine_amr import AmrRefusal
 FORECAST = r'''
 import json, os, sys, time
 from pathlib import Path
-mode, epoch = sys.argv[1], sys.argv[2]
+mode, epoch, extra = sys.argv[1], sys.argv[2], sys.argv[3:]
 env = dict(os.environ)
 while True:
     control = Path(env["WOOF_HEX_MOVING_CONTROL"]); seg = control.parent
     stop = json.loads((control / "stop-request.json").read_text())
     (seg / "ran.json").write_text(json.dumps(dict(epoch=epoch, pid=os.getpid(), operator=env.get("WOOF_HEX_MOVING_OPERATOR"),
-                                                  begin=env.get("WOOF_HEX_MOVING_CHECKPOINT_IN"),
+                                                  begin=env.get("WOOF_HEX_MOVING_CHECKPOINT_IN") or (
+                                                      extra[extra.index("--restart-from") + 1] if "--restart-from" in extra else None),
                                                   spacing=env.get("WOOF_HEX_LTS_REFERENCE_SPACING_M"),
                                                   mesh=env.get("WOOF_HEX_MESH_EPOCH"))))
     if mode == "hang": time.sleep(120)
@@ -36,11 +37,13 @@ while True:
             with (control / "progress.jsonl").open("a") as stream:
                 stream.write(json.dumps(dict(epoch_change=dict(state_hash_pre="pre " + epoch,
                                                                state_hash_post="post " + epoch))) + "\n")
-    seal = float(env["WOOF_HEX_MOVING_SEAL_EVERY_SECONDS"])
-    if seal:
-        at = (stop["stop_at_seconds"] // seal - (stop["stop_at_seconds"] % seal == 0)) * seal
-        path = control / f"seal-{int(at):08d}.pkl"; path.write_bytes(b"x")
-        Path(str(path) + ".json").write_text(json.dumps(dict(time_seconds=at)))
+    hours = extra[extra.index("--checkpoint-hours") + 1].split(",") if "--checkpoint-hours" in extra else []
+    due = [3600 * float(h) for h in hours if 3600 * float(h) < stop["stop_at_seconds"]]
+    if due:
+        (seg / "fc").mkdir(exist_ok=True)
+        path = seg / "fc" / f"checkpoint.t{int(due[-1]):08d}.pkl"; path.write_bytes(b"x")
+        (seg / "fc" / (path.name + ".lts")).mkdir()
+        Path(str(path) + ".json").write_text(json.dumps(dict(time_seconds=due[-1])))
     if mode.endswith("die-later") and epoch == "epoch-001": sys.exit(1)
     spec, following = None, control / "resident-next.json"
     if env.get("WOOF_HEX_MOVING_RESIDENT") == "1" and mode.startswith("resident"):
@@ -58,7 +61,7 @@ while True:
     if not handed: sys.exit(0)
     (seg / "resident-closed.json").write_text("{}")
     env.pop("WOOF_HEX_MOVING_OPERATOR", None)
-    env.update(spec["env"]); epoch = spec["argv"][1]
+    env.update(spec["env"]); epoch, extra = spec["argv"][1], spec["argv"][2:]
 '''
 
 
@@ -88,8 +91,8 @@ def prepared(tmp_path, monkeypatch):
     script.write_text(FORECAST)
 
     def go(mode, case=case, hours=3, **words):
-        monkeypatch.setattr(moving_run, "segment_command", lambda *a, init_source, **k: [
-            sys.executable, "-u", str(script), mode, init_source.rsplit(" ", 1)[1]])
+        monkeypatch.setattr(moving_run, "segment_command", lambda *a, init_source, extra, **k: [
+            sys.executable, "-u", str(script), mode, init_source.rsplit(" ", 1)[1], *extra])
         return refine_run.run(case, folder, tmp_path / "out", hours=hours, poll_seconds=0.02, log=lambda line: None,
                               **words)
 
@@ -152,13 +155,13 @@ def test_resume_goes_on_from_the_seal_inside_an_epoch_without_remapping_again(pr
     record = go(mode + "plain", history_minutes=30, seal_hours=0.5, resident=resident, resume=True)
     assert record["finished"]
     assert _ran(out)[1:] == [("epoch-001", 3600, 5400, "segment-000/boundary.pkl", "op1.npz"),
-                             ("epoch-001", 5400, None, "segment-001/control/seal-00005400.pkl", None),
+                             ("epoch-001", 5400, None, "segment-001/fc/checkpoint.t00005400.pkl", None),
                              ("epoch-002", 7200, None, "segment-002/boundary.pkl", "op2.npz")]
     rows = [json.loads(line) for line in (out / "amr-schedule.jsonl").read_text().splitlines()]
     assert [(r["t_adapt_s"], r["adapt_index"], r["state_hash_post"]) for r in rows] == [
         (3600, 0, "post epoch-001"), (7200, 1, "post epoch-002")]
-    seals = sorted(p.name for p in out.glob("segment-*/control/seal-*.pkl"))
-    assert seals == ["seal-00009000.pkl"]   # the final boundary and this one are the two newest
+    seals = sorted(p.name for p in out.glob("segment-*/fc/checkpoint.*"))   # with the last boundary, the two newest
+    assert seals == ["checkpoint.t00009000.pkl", "checkpoint.t00009000.pkl.json", "checkpoint.t00009000.pkl.lts"]
 
 
 def test_resume_makes_an_adapt_again_when_its_epoch_left_nothing_on_disk(prepared):
