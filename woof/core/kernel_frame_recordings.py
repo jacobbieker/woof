@@ -2377,8 +2377,11 @@ CHAINED_UNITS_WITHOUT_A_PER_PLATFORM_ROW = MappingProxyType({
 # topo_wind_static_mesh (the hex mesh-neighbour LAP_HGT, 2026-11-15) holds no
 # per-thread array: 0 B, read on sm_86 (RTX A6000) with the source below; the
 # other rows carry the same 0, not re-read.
+#
+# PHYSICS_CELL_DX (2026-12-22) reads dx from a per-column array and adds no
+# per-thread array; undefined, the source is the one read above.
 TERRAIN_DRAG_COMPOSED_SOURCE_SHA256 = (
-    '43aeaf8da8a7670c4d1f966999a31300ce23bf915b93c2b4666cab19615e0ce0')
+    'f604267fd3f3e0442a749b0740cb1ef09dbae31e72f87f0f62de39ac51b3d889')
 
 TERRAIN_DRAG_COMPOSED_OPTIONS = ("-std=c++17", "-fmad=false", "--ftz=false")
 TERRAIN_DRAG_COMPOSED_FRAME_READINGS = MappingProxyType({
