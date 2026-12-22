@@ -406,6 +406,8 @@ def test_suite_route_resume_continues_the_checkpoints_report_book(tmp_path, monk
     book = {"schema": obs.SCHEMA}
     obs.attach_v842(arguments, resumed=True, carried=book, restart_seconds=3600.0, **common)
     assert seen == {"restart_seconds": 3600.0, "carried": book, "start": datetime(2024, 1, 1)}
+    with pytest.raises(obs.HexObsNudgingRefusal, match="HEX_OBS_NUDGING_RESTART"):
+        obs.attach_v842(arguments, resumed=True, **common)      # a native restart, or a checkpoint without the option
     seen.clear()
     obs.attach_v842(arguments, resumed=False, **common)
     assert seen == {"restart_seconds": 0.0, "start": datetime(2024, 1, 1)}
@@ -450,3 +452,30 @@ def test_ranks_learn_that_a_checkpoint_was_nudged():
     carrier = {"physics": {"fields": ()}, "obs_nudging": _book(1.0).snapshot()}
     assert rank_carrier(carrier)["obs_nudging"] is True
     assert "obs_nudging" not in rank_carrier({"physics": {"fields": ()}})
+
+
+def test_a_resume_that_drops_the_option_is_refused():
+    from woof.hex.mpasphys.runtime_v842 import carried_obs_nudging
+
+    on, off = SimpleNamespace(obs_nudging="fdda.toml"), SimpleNamespace(obs_nudging=None)
+    nudged, plain = SimpleNamespace(carrier={"obs_nudging": {"dt": 30.0}}), SimpleNamespace(carrier={})
+    assert carried_obs_nudging(on, nudged, resumed=True) == {"dt": 30.0}
+    assert carried_obs_nudging(on, plain, resumed=True) is None
+    assert carried_obs_nudging(off, plain, resumed=True) is None
+    assert carried_obs_nudging(off, None, resumed=False) is None
+    for carrier in ({"obs_nudging": {"dt": 30.0}}, {"obs_nudging": True}):      # one card; a rank's marker
+        with pytest.raises(obs.HexObsNudgingRefusal, match="HEX_OBS_NUDGING_RESTART"):
+            carried_obs_nudging(off, SimpleNamespace(carrier=carrier), resumed=True)
+
+
+def test_the_suite_runtime_hands_the_book_to_the_checkpoint_and_the_original_clock_to_the_forcing():
+    import inspect
+
+    from woof.hex.mpasphys import moving_v842, runtime_v842
+
+    run = inspect.getsource(runtime_v842)
+    assert "obs_start, obs_seconds = nudging_clock(layout, moving, resumed=resumed, steps=0, dt=dt)" in run
+    assert "start_time=obs_start," in run and "restart_seconds=obs_seconds)" in run
+    assert "carried=obs_nudging_carried" in run and "dycore.obs_nudging = coupling.obs_nudging" in run
+    carrier = inspect.getsource(moving_v842.MovingRoute.carrier_payload)
+    assert "payload['obs_nudging'] = dict(dycore.obs_nudging.snapshot(), dt=dycore.obs_nudging.dt)" in carrier
