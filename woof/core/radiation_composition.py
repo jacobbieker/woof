@@ -80,6 +80,15 @@ def retained_ozone_adapter(adapter):
 class ComposedRadiation:
     """Keep each spectrum's own heating, flux and restart authority."""
     @property
+    def native_eclipse(self):
+        """A Dudhia shortwave leaf dims SOLTOP in its kernel, so the driver must not scale again.
+
+        Only Dudhia is looked through: other leaves keep their post-hoc handling.
+        """
+        from woof.core.dudhia import DudhiaShortwaveRadiation
+        return isinstance(self.shortwave_adapter, DudhiaShortwaveRadiation)
+
+    @property
     def spectrum_adapters(self):
         return (self.longwave_adapter, self.shortwave_adapter)
 
