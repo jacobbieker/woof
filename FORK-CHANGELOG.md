@@ -7,6 +7,16 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fix: Fu-Liou-Gu radiation (`ra_lw_physics = ra_sw_physics = 7`) wrote outside its workspace once that passed
+  8 GiB: domains over about 140,000 columns at 50 levels, 88,000 at 80, 70,000 at 100 or 27,800 at 256.
+  Do not trust earlier runs that large with this scheme. It now launches its columns in chunks of about
+  2 GiB; words on smaller domains do not change, and wide domains need less device memory.
+- WRF-Chem GOCART sulfur (`chem_sets = "gocart_simple"`, `"gocart_lite"`) runs on the regional route and the
+  hex mesh. Both sets were refused before because no row held the three prescribed background oxidants. The
+  catalog now carries them (`backg_oh`, `backg_h2o2`, `backg_no3`, mol mol-1, not transported). They are
+  filled once at the start from `cams-oxidants`, the start day's daily mean as dry molar mixing ratios, and
+  kept in restarts. The oxidation step is WRF-Chem 4.8.1's (`module_gocart_chem.F` did not change from 4.7.1).
+  Hex adds the cell centres to szangle and the column's cloud ice to the cloud fraction. No other set changes.
 - Fix: Shin-Hong (`bl_pbl_physics = 11`) on hex meshes reads each cell's own grid spacing. Before, every cell of a
   variable-resolution mesh was mixed as if it had the finest spacing. The 4.8 generations' scheme takes its spacing per
   column, so each column keeps the native WRF 4.8.1 words at its own spacing, in exact mode too. Uniform meshes and the
@@ -1681,6 +1691,8 @@ releases and is kept as upstream wrote it.
 - The Smagorinsky w stress (`diff_opt = 2`) reads face deformations stored once
   (`smag2d_wfaces`, upstream's opt-in route) by default: the words are the per-point
   `wrf_smag_hd_w`'s and no memory is added. `GPUWM_SMAG_W_STRESS_CACHE=0` takes that kernel.
+- Hex 4D-Var's adjoint sizes each step's tape from free card memory (half of it, at least the old fixed
+  4 GiB; `HEX_AD_TAPE_VRAM_GB` sets it), so large meshes no longer copy it to the host and back. Same words.
 - New key `inventory_temporal_profiles` (default `"edgar"`): annual
   anthropogenic inventories (EDGAR v8.1) are scaled by month, day of week
   and local hour with EDGAR's published sector temporal profiles (Crippa et
