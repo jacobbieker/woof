@@ -19,6 +19,14 @@ from __future__ import annotations
 #: The one integer define the per-column units add.
 CELL_DX_DEFINES = (("CUMULUS_CELL_DX", 1),)
 
+#: Exact mode's refusal.  The hex suite raises it from the run's own mode: its
+#: exact runs set no correction key, so the configuration alone reads "correct".
+EXACT_REFUSAL = (
+    "cumulus_cell_dx = true gives neither WRF's words (its cumulus driver "
+    "hands the scheme one DX) nor MPAS's (its Kain-Fritsch also reads each "
+    "cell's area) and is refused in exact mode (physics.mode = 'exact' or "
+    "GPUWM_WRF_EXACT=1)")
+
 #: ``cu_physics`` values that read ``cfg.dx`` and take the column's spacing.
 CELL_DX_CU_SCHEMES = {
     1: "Kain-Fritsch (KF-eta)", 5: "Grell-3D", 7: "CAM Zhang-McFarlane",
@@ -72,10 +80,7 @@ def cell_dx_refusal(cfg) -> str | None:
     from woof import correct_mode
     if (correct_mode.STRICT or correct_mode.resolution_of(cfg).mode
             == correct_mode.PHYSICS_MODE_EXACT):
-        return ("cumulus_cell_dx = true gives neither WRF's words (its "
-                "cumulus driver hands the scheme one DX) nor MPAS's (its "
-                "Kain-Fritsch also reads each cell's area) and is refused in exact mode "
-                "(physics.mode = 'exact' or GPUWM_WRF_EXACT=1)")
+        return EXACT_REFUSAL
     return None
 
 
