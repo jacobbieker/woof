@@ -93,6 +93,7 @@ from woof.core.model import FeedbackScratch
 from woof.core.nest_operands import SlabField
 from woof.core.microphysics_transition import (
     edge_parent_planes,
+    feedback_kept_species,
     launch_microphysics_edge_field,
     resolve_microphysics_transition,
     resolve_reverse_microphysics_transition,
@@ -299,6 +300,14 @@ class NestCoupler:
     y-staggered horizontal geometry; w/ph use mass horizontal geometry.
     """
 
+    #: Parent species the feedback leaves alone though the reverse edge
+    #: could diagnose them.  The prepared route replaces it with
+    #: woof.core.partial_nest_run.start_feedback_kept for a band's start.
+    feedback_kept: tuple[str, ...] = ()
+    #: The parent's microphysics leaves the fed-back columns alone
+    #: (woof.core.nest_held).
+    holds_parent_microphysics: bool = False
+
     def __init__(self, child_node, *, feedback: int = 0,
                  smooth_option: int = 0):
         if child_node.parent is None:
@@ -367,10 +376,10 @@ class NestCoupler:
         #: Warn once per coupler, not once per parent step, when a parent
         #: species has nothing to restrict into it.
         self._feedback_drop_warned = False
-        #: Parent species the feedback leaves alone though the reverse edge
-        #: could diagnose them (a mixed partial band's start feedback:
-        #: woof.core.partial_nest_run.start_feedback_kept).
-        self.feedback_kept = ()
+        self.feedback_kept = (
+            feedback_kept_species(parent.run, child.run)
+            if self.feedback == 1 else ())
+        self.holds_parent_microphysics = bool(self.feedback_kept)
         self.force_count = 0
         #: H2D bytes the FORCE corridor has pulled through the store seam,
         #: cumulative.  A receipt, not a control: the accurate cost of
@@ -442,6 +451,8 @@ class NestCoupler:
         feedback the earliest window is kept: the cells outside it are the
         ones whose parent totals that feedback replaces.
         """
+        from woof.core.nest_held import window
+        self._held_before_move = window(self)
         if not self.feedback or getattr(self, "_rain_window_before_move", None) is not None:
             return
         from woof.core.nest_interp import feedback_parent_bounds
@@ -474,6 +485,10 @@ class NestCoupler:
             (reg.i_parent_start, reg.j_parent_start)
             for reg in self.registrations.values())
         self.registrations = self._build_registrations()
+        held, self._held_before_move = getattr(self, "_held_before_move", None), None
+        if held is not None:
+            from woof.core.nest_held import settle_move
+            settle_move(self, held)
         # Force a fresh bind-before-first-use pass: the new registrations
         # carry no device tables, and _bind_geometry writes them into the
         # same manifest slots the retired ones used.
@@ -692,6 +707,9 @@ class NestCoupler:
                     and self.force_count
                     == self.last_parent_step - self.first_parent_step + 1)),
         })
+        if self.feedback_kept:
+            receipt["feedback_parent_kept_species"] = list(self.feedback_kept)
+            receipt["parent_microphysics_held"] = self.holds_parent_microphysics
         if self.microphysics_transition.mixed:
             init_count = int(getattr(
                 self.child_node.state,
@@ -1393,6 +1411,9 @@ class NestCoupler:
             node.state, fields, clock=node.clock,
             spec_bdy_width=run.spec_bdy_width,
             spec_zone=run.spec_zone, relax_zone=run.relax_zone)
+        if self.holds_parent_microphysics:
+            from woof.core.nest_held import mark_rain
+            mark_rain(self)
         node.clock.mark_force()
         parent_ticks = int(parent.clock.ticks)
         parent_step = int(parent.clock.step_count)
@@ -1900,11 +1921,17 @@ class NestCoupler:
         if after_surface is not None:
             after_surface()
         feedback_done = set(self.surface_feedback_fields)
+        if start and self.holds_parent_microphysics:
+            from woof.core.nest_held import start_rain
+            start_rain(self)
         if not start:
             # Registry u-marked surface, soil and carried physics fields
             # follow the same runtime feedback transaction at either theta.
             from woof.core.nest_physics_feedback import feedback_physics
             feedback_done.update(feedback_physics(self, node, skip_names=feedback_done))
+            if self.holds_parent_microphysics:
+                from woof.core.nest_held import deliver_rain
+                deliver_rain(self)
         if after_physics is not None:
             after_physics()
         from woof.core.surface_nests import commit_surface_feedback

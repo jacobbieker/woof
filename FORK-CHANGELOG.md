@@ -14,6 +14,34 @@ releases and is kept as upstream wrote it.
   with the sun on every step, on the WRF route's kernels), `swint_opt=2` (FARMS) and
   `couple_farms=.true.` (FARMS's shortwave for Noah and the sea ice). Opt-in; needs the RRTMG
   shortwave. No default change.
+- Fix (Metal): writing into a sparse matrix's `data`, `indices` or `indptr` changes the matrix, as in CuPy.
+  The write was lost without an error.
+- **Results change** for a full-depth Kessler nest under a Thompson parent (`mp_physics` 1 under 8)
+  with `feedback = 1`: the parent keeps its own ice, snow, graupel and ice number under the nest, at
+  the start and at every feedback, and the parent's microphysics is held on the columns the nest feeds
+  back. The ice was set to zero there, though Kessler carries none. New key `nest_keeps_parent_ice`
+  (correct-mode finding FQ22): on in correct mode, off in exact mode, which keeps the zero. WRF has no
+  such pair (it gives every domain the innermost `mp_physics`). Other pairs, one-way nests and
+  partial-depth bands are unchanged. To resume an older checkpoint of a tree with a Kessler nest, set
+  the key to `false` on that nest.
+- Fix: a nest that runs another `mp_physics` than its parent and starts from the parent's state can write
+  checkpoints. They were refused with "not classified in the restart manifest".
+- Fix: the multi-GPU history receiver could wait for itself if one buffer finaliser of a shared frame ran inside
+  another (found by reading; no run has been seen to hang). No result changes.
+- MPAS-Ocean, E3SM lane: GOTM's turbulence closures (`config_use_gotm`), an opt-in add-on in `optional/gotm`
+  (`WOOF_ENABLE_GOTM=1`). It is under the GNU GPL: the combined program is subject to the GPL if you pass it on
+  to others. It is in no wheel, sdist or container image; without it the option is refused by name. Word-exact
+  against E3SM v3.2.0 in exact mode in 21 cases. Corrections `woof_e3sm_gotm_redi` (GOTM no longer wipes
+  Redi's vertical term) and `woof_e3sm_gotm_surface` are on in correct mode. No default change.
+- MPAS-Ocean, E3SM lane: Langmuir turbulence from a wave model's Stokes drift, opt-in (`config_use_active_wave`,
+  `config_cvmix_kpp_use_active_wave`, `config_n_stokes_drift_wavenumber_partitions` 3, 4 or 6). Word-exact against
+  E3SM v3.2.0 in exact mode, which needs `WOOF_GLIBC239_LIBM64=1`. `woof_e3sm_langmuir_calm` covers it: E3SM's
+  mixing is infinite where there is no friction velocity. The opt-in glibc 2.39 transcription gains atan2.
+- MPAS-Ocean, E3SM lane: Langmuir turbulence in KPP, opt-in, with waves estimated from the 10 m wind
+  (`config_cvmix_kpp_use_theory_wave`, `config_cvmix_kpp_langmuir_mixing_opt`,
+  `config_cvmix_kpp_langmuir_entrainment_opt`). Word-exact against E3SM v3.2.0 in exact mode. Correction
+  `woof_e3sm_langmuir_calm` (on in correct mode): a cell without friction velocity has no waves; E3SM's
+  boundary layer there fell to the bottom of the column. Waves from a wave model stay refused. No default change.
 - Tests: the binary32 routes of GFS NSST, SAMF and SA-TKE-EDMF (`hr4` and `gfs_v17`) now have reference words,
   kept in `components/hex/tests/binary32_words/` and checked on CUDA cards of the recorded architecture
   (sm_86). No result changes.
@@ -25,6 +53,22 @@ releases and is kept as upstream wrote it.
   8 GiB: domains over about 140,000 columns at 50 levels, 88,000 at 80, 70,000 at 100 or 27,800 at 256.
   Do not trust earlier runs that large with this scheme. It now launches its columns in chunks of about
   2 GiB; words on smaller domains do not change, and wide domains need less device memory.
+- Fix: on very large meshes some schemes used memory outside their arrays, because the array position was
+  computed in 32-bit integers. At 55 levels the hex Kain-Fritsch scheme was affected above about 348,000
+  cells and the hex Tiedtke scheme above 667,000 (383,000 and 734,000 at 50 levels; fewer with more levels).
+  RRFS scalar transport, MICM chemistry, chemistry column mixing and Kain-Fritsch CuP had the same fault at
+  sizes that depend on the number of species or need nearly a whole 96 GB card. Do not trust earlier runs
+  that large with these schemes. Words on smaller meshes do not change.
+- Hex monotonic scalar transport refuses a species pass too large for its 32-bit array positions, for example
+  25 species in one pass above about 573,000 cells per GPU at 50 levels. That needs multi-GPU local time
+  stepping or an override of the pass width; the message gives the way round it. The normal route already
+  splits the species and is not affected.
+- Fix: three schemes used memory outside their arrays on very large domains, because the array position was
+  computed in 32-bit integers. Affected above (columns, at 50 / 80 / 256 levels): Deng shallow cumulus
+  (`shcu_physics = 5`) 342,000 / 214,000 / 67,000; NSSL one-moment microphysics (`mp_physics = 19`)
+  1.59 million / 994,000 / 311,000 and (`mp_physics = 21`) 1.95 million / 1.22 million / 381,000; GFDL Eta
+  radiation (`ra_lw_physics = ra_sw_physics = 99`) 1.82 million up to 81 levels, 592,000 above. Do not trust
+  earlier runs that large with these schemes. Words on smaller domains do not change.
 - WRF-Chem GOCART sulfur (`chem_sets = "gocart_simple"`, `"gocart_lite"`) runs on the regional route and the
   hex mesh. Both sets were refused before because no row held the three prescribed background oxidants. The
   catalog now carries them (`backg_oh`, `backg_h2o2`, `backg_no3`, mol mol-1, not transported). They are
@@ -107,6 +151,15 @@ releases and is kept as upstream wrote it.
   Thompson at the mesh bind ("has no vertical-bound row for the hex column"), the `held_suarez`,
   `rrfs_v2_tempo_candidate` and `tempo_edmf` suites included. A scheme on the generic column seam
   is bounded by the engine's own vertical preflight again; TEMPO is held to its 256 levels at the bind.
+- Fix (changes results): the hex column suites handed cumulus schemes a zero moisture-advection rate under
+  the default `config_monotonic`, where MPAS v8.4.2 forms `(qv_new - qv_old)/dt`. `cu_physics` 3, 5, 6, 16 and
+  93 now read the real rate, and the dry-theta rate its matching correction. Both are zero in a region's
+  boundary zone, except in exact mode or with `WOOF_HEX_MPAS_LB1=0`. A restart from an older build reads the
+  old rates for its first step. The MPAS suites, which a run with no physics named takes, already did this.
+  A plain `--physics-suite arwen_mpas_column` run can pick Grell-Freitas (3) by itself, so it changes too. After
+  1 h on a 5 km regional mesh the mean convective rain (interior; edge rings) goes from 0.154 to 0.176 mm and
+  0.325 to 0.165 mm with 3, and with Grell-3D (5) from 0.236 to 0.245 and 4.03 to 0.27: that scheme rained up
+  to 230 mm in the outermost ring before. docs/public/FORK.md has all five schemes.
 - `cumulus_cell_dx` (hex meshes, off by default): Kain-Fritsch (1, 99), KF-CuP, multi-scale KF, KIAPS SAS,
   New SAS, Grell-3D and CAM deep convection read each cell's own spacing instead of the mesh's one nominal
   `dx`, as Grell-Freitas and New Tiedtke already do. New SAS needs `nsas_dx_factor = 1` with
@@ -117,6 +170,8 @@ releases and is kept as upstream wrote it.
 - Fix: `woof hex forecast --physics force_read_thompson=true` with `mp_physics = 38` staged a missing
   hail table all the same. It now leaves the hail tables alone and refuses by name, as the key says. A declared
   column-suite row is no longer treated as bounded by the engine's vertical preflight.
+- Fix (Metal): a forecast could hang for good, holding the GPU, when Python freed a page-locked host
+  block while the same thread was freeing another. The registry's lock is re-entrant now. No result change.
 - The KF-CuP capped-downdraft test covers the fast default arithmetic again; since 1.2.10 it ran
   only the strict words, where WRF's bare rain flux is already 0.
 - MPAS-Ocean, E3SM lane: land-ice fluxes (`config_land_ice_flux_mode` 'pressure_only', 'data',
