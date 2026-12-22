@@ -231,9 +231,17 @@ def member_display(row, fallback):
     return f"{fallback} ({row['parent_family']}: {row['model_key']})"
 
 
-def branch_lineage(parent, branch, *, member=None, seed=None):
-    """Keep the complete ancestor and append this branch."""
+def branch_lineage(parent, branch, *, member=None, seed=None, key=None):
+    """Keep the complete ancestor and append this branch.
+
+    ``key`` is a :func:`woof.ensemble.seeds.branch_key` mapping: it is recorded
+    in the branch and, unless ``seed`` is given, supplies the child's seed.
+    """
     row = validate_record(parent)
+    if key is not None:
+        from woof.ensemble.seeds import replay_branch_key
+        branch = {**branch, "key": replay_branch_key(key)}
+        seed = key["seed"] if seed is None else seed
     row["parent"] = deepcopy(parent)
     row["branch"] = deepcopy(branch)
     if member is not None:

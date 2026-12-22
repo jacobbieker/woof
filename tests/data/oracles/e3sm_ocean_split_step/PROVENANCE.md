@@ -183,6 +183,18 @@ ISOMIP case only freezes: E3SM evaluates its freezing point at the boundary laye
 not its salinity. The kinetic energy in row nCells+1, which a boundary edge's top drag reads, is
 0 in these cases, as MPAS allocates it. No earlier case changed.
 
+`oracle-r8-latitude.npz` (2026-12-22) holds two cases of CVMix's latitude-dependent background, from
+sources already pinned and compiled. Its cells lie between 79 S and 77 N, some of them inside each
+case's taper. In the PP shear case E3SM's diffusivity goes down to minus the background. No earlier
+case changed.
+
+`oracle-r8-tides.npz` (2026-12-22) holds six cases of the tidal potential, the tidal boundary and the
+topographic wave drag, from sources already pinned and compiled. The driver now sets the calendar when
+the potential is on, repeats `ocn_vel_forcing_topographic_wave_drag_init` after the starting
+diagnostics (`ocn_forward_mode_init` runs it there: it reads `layerThickEdgeMean`), and calls
+`ocn_tidal_forcing_build_array` after the land-ice arrays, as `ocn_forward_mode_run` does. The inputs
+come from a stream of their own (seed + 101). No earlier case changed.
+
 `oracle-r8-frazil.npz` (2026-12-22) holds four cases of frazil ice, from sources already pinned and
 compiled. The driver now calls `ocn_frazil_forcing_build_arrays` before the land-ice arrays, as
 `ocn_forward_mode_run` does; it returns at once with the option off. The inputs come from a stream
