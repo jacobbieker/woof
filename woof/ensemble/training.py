@@ -242,6 +242,9 @@ def build_archive(roots, out, *, fields=FIELDS, grid_files=None, tolerance_minut
     frames = list(read_frames(roots, fields))
     if not frames:
         raise ValueError("the trees list no complete product frame")
+    unused = sorted(set(grid_files) - {frame["domain"] for frame in frames})
+    if unused:
+        raise ValueError(f"--grid names {unused}, which no product frame has")
     if store is None:
         from woof.obs.wis2 import open_store
         store, snapshot = open_store(snapshot=snapshot)
@@ -258,7 +261,8 @@ def build_archive(roots, out, *, fields=FIELDS, grid_files=None, tolerance_minut
         for frame in members:
             grid = None
             if domain in grid_files:
-                key = (domain, box)
+                # Every distinct grid is checked against the file: two roots may share a domain name.
+                key = (domain, frame["latitude"].tobytes(), frame["longitude"].tobytes())
                 if key not in grids:
                     grids[key] = read_grid(grid_files[domain], frame["latitude"], frame["longitude"])
                 grid = grids[key]
@@ -280,7 +284,7 @@ def build_archive(roots, out, *, fields=FIELDS, grid_files=None, tolerance_minut
     receipt = {"schema": SCHEMA, "roots": [str(root) for root in roots], "frames": len(frames),
                "fields": totals, "skipped": skipped, "tolerance_minutes": float(tolerance_minutes),
                "max_height_difference_m": float(max_height_difference),
-               "height_screened_domains": sorted({domain for domain, _ in grids}),
+               "height_screened_domains": sorted({key[0] for key in grids}),
                "wis2_snapshot": snapshot, "report_counts": dict(sorted(counts.items()))}
     (out / "archive.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return receipt
