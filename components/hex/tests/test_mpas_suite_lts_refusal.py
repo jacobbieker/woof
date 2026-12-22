@@ -24,8 +24,8 @@ def test_full_step_lts_is_admitted_on_the_mpas_suite_route() -> None:
 
 
 def test_what_is_not_carried_is_refused_by_name() -> None:
-    message = mpas_suite_lts_refusal(_args(local_timestep=True), environ={})
-    assert message is not None and message.startswith("--local-timestep is the acoustic rate ladder")
+    # --local-timestep runs on this route (test_suite_acoustic_lts judges what it cannot run with)
+    assert mpas_suite_lts_refusal(_args(local_timestep=True), environ={}) is None
     message = mpas_suite_lts_refusal(_args(fullstep_lts_mode="active"), environ={})
     assert message is not None and "LTS-only knobs need --fullstep-local-timestep" in message
     # Active LTS on several cards runs the classes cut into blocks (hex 0.4.6); the shadow stays on one device.

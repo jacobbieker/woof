@@ -5564,23 +5564,16 @@ def mpas_suite_lts_refusal(arguments: argparse.Namespace, environ=None) -> str |
     """The refusal for a local-time-stepping switch on the MPAS suite route, or None.
 
     THE BREAKAGE THIS PREVENTS: the MPAS suite route returns to its own driver before any LTS flag is
-    read, so ``--physics-suite X --fullstep-local-timestep`` (or ``--local-timestep``) ran the fixed step
-    and accepted the flag silently.  A moving segment is exempt: the moving controller passes its own fixed
-    LTS flags to every segment, and the moving-route admission judges a moving region instead.
+    read, so ``--physics-suite X --fullstep-local-timestep`` ran the fixed step and accepted the flag
+    silently.  ``--local-timestep`` is judged by ``acoustic_lts_v842.door_refusal``.  A moving segment is
+    exempt: the moving controller passes its own fixed LTS flags to every segment, and the moving-route
+    admission judges a moving region instead.
     """
 
     from .fullstep_lts_admission import moving_launch_switches
 
     if moving_launch_switches(environ):
         return None
-    if getattr(arguments, "local_timestep", False):
-        # THE BREAKAGE THIS PREVENTS: --local-timestep is the acoustic rate ladder (woof.hex.cuda_driver_lts),
-        # built on the RK3 six-sub-step schedule and refusing the FCT limiter; the MPAS suite's own transport is
-        # monotonic FCT (config_monotonic), so the ladder cannot step this configuration.  Full-step LTS can.
-        return ("--local-timestep is the acoustic rate ladder, which needs RK3 with six acoustic sub-steps and no "
-                "FCT limiter; the MPAS suite route steps MPAS-A's RK2 schedule with monotonic FCT transport.  Run "
-                "full-step local time stepping on this route instead: --fullstep-local-timestep "
-                "--fullstep-lts-mode active (or the shadow observer without --fullstep-lts-mode)")
     knobs = {name: getattr(arguments, name, None) for name in
              ("fullstep_lts_mode", "fullstep_lts_max_rate", "fullstep_lts_buffer_rings")}
     if not getattr(arguments, "fullstep_local_timestep", False):
@@ -6337,6 +6330,11 @@ def bind_native_dynamics(arguments: argparse.Namespace, native_text: str) -> str
                 raise ValueError(f"{flag} {given} and the namelist {option} {named} name two values for one run")
             continue
         options[option] = value
+    if getattr(arguments, "local_timestep", False):
+        # what its rates need, where neither a flag nor the namelist says otherwise
+        from .mpasphys.acoustic_lts_v842 import SCHEDULE
+        options.update({option: value for option, value in SCHEDULE.items()
+                        if option not in options and namelist_option(native_text, "nhyd_model", option) is None})
     if options:
         print("woof hex: MPAS suite dycore schedule " + ", ".join(f"{k}={v}" for k, v in options.items())
               + " (explicit flags)", file=sys.stderr, flush=True)
@@ -6986,6 +6984,12 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
                     arguments, native_config, library=bool(named_library_route(arguments, native_config)))
                 if _adaptive_problem is not None:
                     raise ValueError(_adaptive_problem)
+            if getattr(arguments, "local_timestep", False):
+                from .mpasphys.acoustic_lts_v842 import door_refusal as _acoustic_lts_refusal
+                _acoustic_problem = _acoustic_lts_refusal(
+                    arguments, native_config, library=bool(named_library_route(arguments, native_config)))
+                if _acoustic_problem is not None:
+                    raise ValueError(_acoustic_problem)
             _pbl_cadence = getattr(arguments, "pbl_cadence", None)
             if _pbl_cadence is not None and str(_pbl_cadence).strip().lower() != "auto":
                 # THE BREAKAGE THIS PREVENTS (16 Dec 2026): resolve_request, the only reader of --pbl-cadence, runs

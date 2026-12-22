@@ -873,11 +873,16 @@ def attach_local_timestep(
     *,
     grid_path: str | None = None,
     classing: LocalTimestepClassing | None = None,
+    options: Any = None,
 ) -> LocalTimestepAttachment | None:
-    """Turn the option on for one driver, or return ``None`` if it is off."""
+    """Turn the option on for one driver, or return ``None`` if it is off.
+
+    ``options`` holds the ``config_local_timestep*`` block of a driver whose configuration has none.
+    """
 
     config = driver.config
-    if not local_timestep_enabled(config):
+    options = config if options is None else options
+    if not local_timestep_enabled(options):
         return None
     if driver.v841_context is None:
         _refuse(
@@ -926,7 +931,7 @@ def attach_local_timestep(
         # sub-steps (1, 3, 6) ran.  The rates must still divide every stage's count (refuse_unsupported_ladder).
         print(f"woof hex: local time stepping at order {order} with {substeps} acoustic sub-steps: stage counts "
               f"{stages} (measured: {SUPPORTED_STAGE_ACOUSTIC_STEPS})", flush=True)
-    rates = tuple(int(value) for value in config.config_local_timestep_rates)
+    rates = tuple(int(value) for value in options.config_local_timestep_rates)
     ltsk.refuse_unsupported_ladder(rates, stages)
     if classing is None:
         if grid_path is None:
@@ -942,8 +947,8 @@ def attach_local_timestep(
         classing = classify_from_grid_file(
             grid_path,
             rates=rates,
-            buffer_rings=int(config.config_local_timestep_buffer_rings),
-            safety_factor=float(config.config_local_timestep_safety_factor),
+            buffer_rings=int(options.config_local_timestep_buffer_rings),
+            safety_factor=float(options.config_local_timestep_safety_factor),
         )
     regional = getattr(driver, "regional_v841", None)
     # The regional memory model appends one garbage cell and one garbage edge

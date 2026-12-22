@@ -2257,6 +2257,11 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
     if execution is not None:
         execution.bind_dycore(dycore)
     from ..turbo_controls import fwd_speed_enabled as _fwd_speed_rt
+    # --local-timestep (woof.hex.mpasphys.acoustic_lts_v842): acoustic rate classes; off by default.
+    acoustic_lts=None
+    if getattr(arguments,'local_timestep',False):
+        from .acoustic_lts_v842 import attach as attach_acoustic_lts
+        acoustic_lts=attach_acoustic_lts(arguments,dycore,execution=execution)
     if _fwd_speed_rt():
         from ..cuda_regional_forecast_fast_v841 import install_fast_native_dycore
         install_fast_native_dycore(dycore)
@@ -2293,6 +2298,9 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
     table_roots=([] if ported_framework else
         native_table_roots(layout.source,config,getattr(arguments,'native_physics_tables',None)))
     receipt['table_sha256']={}
+    if acoustic_lts is not None:
+        receipt['local_timestep_treatment']=acoustic_lts.receipt()
+        print(json.dumps({'local_timestep':receipt['local_timestep_treatment']}),flush=True)
     selector=row.get('native_table_selector')
     if ported_framework:
         # Scheme resources are authenticated and loaded by the CUDA provider.
@@ -3162,6 +3170,9 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
         if undriven is not None:
             # The closing receipt carries the applications the run made.
             receipt['undriven_species_boundary'] = undriven.receipt()
+    if acoustic_lts is not None:
+        receipt['local_timestep_treatment']=acoustic_lts.receipt()
+        acoustic_lts.detach()   # the acoustic step is bound in its module, which the next run of this process reads
     if fullstep_shadow is not None:
         receipt['fullstep_lts_treatment']=fullstep_shadow.receipt()
     # A ported framework records the lookup files its scheme initialization read (RRFS TEMPO).
