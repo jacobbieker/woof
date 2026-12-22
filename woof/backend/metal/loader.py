@@ -304,6 +304,9 @@ def share_one_stream():
         return call
     for name in ("eval", "async_eval", "synchronize"):
         setattr(mx, name, serialised(getattr(mx, name)))
+    # Reading a value out of a lazy array evaluates it too.
+    for name in ("item", "tolist"):
+        setattr(mx.array, name, serialised(getattr(mx.array, name)))
     bootstrap = threading.Thread._bootstrap_inner
 
     def _bootstrap_inner(self):

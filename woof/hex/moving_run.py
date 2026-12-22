@@ -53,6 +53,7 @@ import time
 
 
 from .moving_case import great_circle_km, interior_km, load_case, member_name
+from woof import proc_identity
 
 SCHEMA = 'gpuwm-hex.moving-longrun/v1'
 RUN_STATE_VARIABLES = ('GPUWM_HEX_MOVING_ANALYSIS', 'GPUWM_HEX_MOVING_BACKGROUND', 'WOOF_HEX_MOVING_CHECKPOINT_IN', 'WOOF_HEX_MOVING_CHECKPOINT_OUT',
@@ -240,12 +241,13 @@ def label_argv(arguments) -> list[str]:
 
 
 def segment_command(case, member, seg: Path, hours: float, history_minutes: float, engine=None, *,
-                    init_source: str, extra=(), cards: int = 1, source_id: str | None = None) -> list[str]:
+                    init_source: str, extra=(), cards: int = 1, source_id: str | None = None,
+                    lts: bool = True) -> list[str]:
     """One forecast segment on one member: the forecast door with the moving run's fixed flags.
 
     The fixed-region control (``woof hex moving fixed``) uses the same command, so the
     two differ only in the moves.  ``cards`` above one splits the region across that many
-    visible cards of this host (:func:`card_arguments`).
+    visible cards of this host (:func:`card_arguments`).  ``lts=False``: every cell on the mesh row's step.
     """
     from .moving_case import resolve_physics
     extra = [*extra, *card_arguments(cards, case, extra), *member_ocean_arguments(case, member, extra)]
@@ -253,9 +255,9 @@ def segment_command(case, member, seg: Path, hours: float, history_minutes: floa
         'forecast', '--mesh', member['mesh'], '--grid', member['grid'], '--static', member['static'],
         '--init', member['init'], '--start-time', case['start_time'], '--init-source', init_source,
         '--hours', repr(float(hours)), '--history-every-minutes', repr(float(history_minutes)),
-        '--dt', member['dt_seconds'], '--out', seg / 'fc', '--scratch', seg / 'scratch',
+        '--dt', member['dt_seconds'] if lts else 'row', '--out', seg / 'fc', '--scratch', seg / 'scratch',
         *(['--gpuwm-checkout', engine] if engine else []),
-        '--fullstep-local-timestep', '--fullstep-lts-mode', 'active', '--fullstep-lts-max-rate', '8',
+        *(['--fullstep-local-timestep', '--fullstep-lts-mode', 'active', '--fullstep-lts-max-rate', '8'] if lts else []),
         *resolve_physics(case, extra, source=source_id))
 
 
@@ -314,19 +316,6 @@ def start_child(argv, *, stdout, env=None, cwd=None):
                             start_new_session=(os.name == 'posix'))
 
 
-def _group_has_live_member(pgid: int) -> bool:
-    """Whether process group ``pgid`` holds a process that has not exited (``ps``; state Z is exited)."""
-    try:
-        table = subprocess.run(['ps', '-A', '-o', 'pgid=,stat='], capture_output=True, text=True, check=True).stdout
-    except (OSError, subprocess.CalledProcessError):
-        return True     # no process table to check: the caller's refusal stands
-    for row in table.splitlines():
-        fields = row.split()
-        if len(fields) == 2 and fields[0] == str(pgid) and not fields[1].startswith('Z'):
-            return True
-    return False
-
-
 def stop_process_tree(proc, grace_seconds: float = 60.0):
     """Terminate a child started by start_child and everything it started, by its own PID.
 
@@ -338,18 +327,13 @@ def stop_process_tree(proc, grace_seconds: float = 60.0):
     began = time.monotonic()
     killed = False
     def signal_group(sig):
-        try:
-            if os.name == 'posix':
-                os.killpg(proc.pid, sig)
-            else:  # pragma: no cover - not a POSIX host
+        if os.name == 'posix':
+            proc_identity.signal_group(proc.pid, sig)
+        else:  # pragma: no cover - not a POSIX host
+            try:
                 proc.send_signal(sig)
-        except ProcessLookupError:
-            pass
-        except PermissionError:
-            # macOS answers EPERM for a group whose members have all exited and are not yet reaped, where Linux
-            # succeeds: nothing is left to signal.  With a live member it is a real refusal.
-            if _group_has_live_member(proc.pid):
-                raise
+            except ProcessLookupError:
+                pass
     # Give the coordinator a chance to close its pool and retire scratch.
     # Killing workers while they write a multiprocessing result pipe can
     # strand its reader thread and prevent the coordinator's finally blocks.
@@ -365,8 +349,17 @@ def stop_process_tree(proc, grace_seconds: float = 60.0):
         proc.wait()
     else:
         # A coordinator without a handler exits immediately. Its detached
-        # descendants still belong to this owned group and must not survive.
+        # descendants still belong to this owned group and must not survive:
+        # one that ignores SIGTERM gets what is left of the grace, then SIGKILL.
         signal_group(signal.SIGTERM)
+        # signal 0 first: an empty group ends the wait even where there is no ps.
+        while (os.name == 'posix' and proc_identity.signal_group(proc.pid, 0)
+               and proc_identity.group_has_live_member(proc.pid)):
+            if time.monotonic() - began >= grace_seconds:
+                killed = True
+                signal_group(signal.SIGKILL)
+                break
+            time.sleep(0.1)
     return dict(pid=proc.pid, seconds=round(time.monotonic() - began, 2), killed=killed, rc=proc.returncode,
                 grace_seconds=grace_seconds)
 
