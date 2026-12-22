@@ -1141,13 +1141,16 @@ E3SM's has none, so it is fresh and at 0 C.
 (`config_use_topographic_wave_drag`): the drag's cut-off depth, and the 'ZAE'
 scheme, take the water column's depth. E3SM takes the top layer's thickness,
 so with its default cut-off of 500 m a layered ocean has no wave drag at all.
-`woof_e3sm_pp_background`, `'keep'` in correct mode
-(`config_cvmix_background_scheme = 'latitude-dependent'` with PP shear mixing):
-the shear mixing is added as it is. E3SM (`'e3sm'`) first takes the constant
-background out of it, which it never had, so the diffusivity is negative where
-the latitude-dependent background has tapered off and the shear mixing is
-weak, and the background viscosity is lost everywhere. The 'constant' and 'BryanLewis' schemes keep E3SM's subtraction in both
-modes.
+`woof_e3sm_pp_background`, `'keep'` in correct mode (PP shear mixing,
+`config_cvmix_shear_mixing_scheme = 'PP'`): the shear mixing is added to the
+background as it is. E3SM (`'e3sm'`) first takes the constant background out of
+it, which it never had. That cancels the 'constant' background everywhere, and
+beside 'BryanLewis' or 'latitude-dependent' it can leave a negative
+diffusivity. With `'keep'` the diffusivity is larger by
+`config_cvmix_background_diffusion` (1e-5 m2/s by default) and the viscosity by
+`config_cvmix_background_viscosity` (1e-4), below the boundary layer. In the
+test cases one 120 s step then differs from E3SM's by up to 1.8e-4 C and
+2.7e-5 m/s.
 `woof_e3sm_filter_btr_tend`, `'column'` in correct mode
 (`config_filter_btr_mode` with `'RK4'`): the velocity tendency loses its
 thickness-weighted mean over the whole column. E3SM's sums start at the
