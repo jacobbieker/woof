@@ -17,6 +17,8 @@ releases and is kept as upstream wrote it.
   the key to `false` on that nest.
 - Fix: a nest that runs another `mp_physics` than its parent and starts from the parent's state can write
   checkpoints. They were refused with "not classified in the restart manifest".
+- Fix: the multi-GPU history receiver could wait for itself if one buffer finaliser of a shared frame ran inside
+  another (found by reading; no run has been seen to hang). No result changes.
 - MPAS-Ocean, E3SM lane: GOTM's turbulence closures (`config_use_gotm`), an opt-in add-on in `optional/gotm`
   (`WOOF_ENABLE_GOTM=1`). It is under the GNU GPL: the combined program is subject to the GPL if you pass it on
   to others. It is in no wheel, sdist or container image; without it the option is refused by name. Word-exact
