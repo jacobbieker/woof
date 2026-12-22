@@ -399,6 +399,29 @@ LEGACY_LONGWAVE_LAYER_TIER_STEP = 64
 #: refuses a chunk past it.  Bound to the solver's constants by
 #: ``tests/test_physics_vertical_preflight.py::test_the_rrtmgp_receipt_bound_is_the_solvers_index_bound``.
 RRTMGP_DEFAULT_CHUNK_INDEX_BOUND_LAYERS = 2683
+#: Radiation layers (cap included) the fast form of the RTE+RRTMGP solvers
+#: compiles at.  Its fused shortwave kernel shares 256 bytes a layer plus 88,
+#: and CUDA allows a kernel 49,152.  The bands are fixed in the source, so the
+#: g-point count does not move this; both fused kernels are in the one file,
+#: so it binds longwave and shortwave alike.
+MAX_RRTMGP_FAST_LAYERS = 191
+
+
+def rrtmgp_fast_requested() -> str | None:
+    """The variable that asks for the RTE+RRTMGP fast form, or None."""
+    from woof.core import regional_speed
+    by = regional_speed.requested_by("GPUWM_RRTMG_FAST")
+    return None if by == regional_speed.BY_DEFAULT else by
+
+
+def rrtmgp_fast_layer_refusal(by: str, kind: str, layers: int) -> str:
+    """The one sentence the preflight and the launcher refuse with."""
+    return (f"{by}=1 with RTE+RRTMGP {kind} requires at most "
+            f"{MAX_RRTMGP_FAST_LAYERS} radiation layers, cap layers "
+            f"included, got {layers}: past that its fused shortwave kernel is "
+            "over the 48 KB (49,152 bytes) of shared memory CUDA allows a "
+            "kernel, and the solvers' file does not compile.  Set "
+            "GPUWM_RRTMG_FAST=0 to use the ordinary solvers.")
 MAX_LEGACY_SHORTWAVE_LAYERS = None  # runtime-sized workspace; no fixed SW layer ceiling
 
 

@@ -1759,6 +1759,12 @@ match WRF 4.6.1's Fortran bit for bit
 all-sky/clear-sky kernel folds one more surface row, the clear direct
 beam; every other output keeps its words.
 
+The opt-in fast form of RTE+RRTMGP (`GPUWM_RRTMG_FAST=1`, or
+`WOOF_FWD_SPEED_ALL=1`) runs up to 191 radiation layers, cap layers
+included. A deeper column needs more shared memory than CUDA allows, so its
+solvers never compiled; `woof check` now refuses it by name. The default
+solvers are not affected.
+
 ## Hex (MPAS) model
 
 ### Hex (MPAS) parity with WRF's options

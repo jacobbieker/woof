@@ -2525,6 +2525,10 @@ def validate_resolved_physics_vertical_levels(
             # radiation-layer maximum reported here is nz's ceiling plus
             # this p_top's cap.
             lw_upper, sw_upper = rrtmgp_above_model_layer_counts(top_pressure)
+            from woof.physics_vertical_contract import (
+                MAX_RRTMGP_FAST_LAYERS, rrtmgp_fast_layer_refusal,
+                rrtmgp_fast_requested)
+            fast_by = rrtmgp_fast_requested()
             for index, kind, upper in ((0, "longwave", lw_upper), (1, "shortwave", sw_upper)):
                 if pair[index] != 4:
                     continue
@@ -2540,6 +2544,8 @@ def validate_resolved_physics_vertical_levels(
                     violations.append(f"RTE+RRTMGP {kind} requires model levels "
                         f"nz <= {MAX_RRTMGP_MODEL_LEVELS} (plus {upper} cap "
                         f"layers above the model top), got {nz}+{upper}={total}")
+                elif fast_by is not None and total > MAX_RRTMGP_FAST_LAYERS:
+                    violations.append(rrtmgp_fast_layer_refusal(fast_by, kind, total))
 
     if violations:
         raise PhysicsVerticalPreflightError(

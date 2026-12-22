@@ -9,6 +9,7 @@ THE BREAKAGE THIS PREVENTS
 """
 from __future__ import annotations
 
+import pytest
 from test_regional_fast_physics import FAST_MARKERS, _clear
 
 from woof.core import kernels, physics_fast
@@ -34,3 +35,46 @@ def test_rrtmgp_fused_table_cache_is_table_owned_and_counters_exist():
     rrtmgp.reset_fused_path_counters()
     c = rrtmgp.fused_path_counters()
     assert c["fused_lw_launches"] == 0 and c["fused_sw_launches"] == 0
+
+
+@pytest.mark.parametrize("switch", [rs.ALL_FAST_ENV, "GPUWM_RRTMG_FAST"])
+def test_a_column_the_fast_solvers_cannot_compile_is_refused_by_name(monkeypatch, switch):
+    from woof.config import RunConfig
+    from woof.core import rrtmgp
+    from woof.physics_compat import validate_resolved_physics_vertical_levels as check
+    from woof.physics_vertical_contract import (
+        MAX_RRTMGP_FAST_LAYERS, PhysicsVerticalPreflightError)
+
+    # 5,000 Pa puts 13 longwave cap layers and 1 shortwave above the model.
+    top = MAX_RRTMGP_FAST_LAYERS - 13
+    cfg = lambda nz, **ra: RunConfig(  # noqa: E731
+        nx=8, ny=8, nz=nz, dx=1000.0, dy=1000.0, ztop=20000.0, dt=1.0,
+        run_seconds=0.0, moist=True,
+        **(ra or dict(ra_lw_physics=4, ra_sw_physics=4)))
+    _clear(monkeypatch)
+    check(cfg(256), p_top=5000.0)                  # the ordinary solvers
+    monkeypatch.setenv(switch, "1")
+    check(cfg(top), p_top=5000.0)
+    with pytest.raises(PhysicsVerticalPreflightError) as refused:
+        check(cfg(top + 1), p_top=5000.0)
+    text = str(refused.value)
+    assert f"{switch}=1 with RTE+RRTMGP longwave" in text
+    assert "shared memory" in text and "shortwave requires" not in text
+    with pytest.raises(PhysicsVerticalPreflightError, match=f"{switch}=1.*shortwave"):
+        rrtmgp._rte_kernel("rrtmgp_sw_2stream_pair", MAX_RRTMGP_FAST_LAYERS + 1)
+
+
+@pytest.mark.gpu
+def test_the_fast_layer_bound_is_the_compilers(monkeypatch):
+    import cupy as cp
+    from woof.physics_vertical_contract import MAX_RRTMGP_FAST_LAYERS as top
+
+    if not hasattr(cp.cuda.driver, "funcGetAttribute"):
+        pytest.skip("CUDA's shared-memory limit")
+    _clear(monkeypatch)
+    build = lambda n: physics_fast.get_kernel(  # noqa: E731
+        "rrtmgp_rte", "rrtmgp_sw_2stream_pair",
+        (("RRTMGP_MAX_LAYERS", n), ("RRTMGP_FAST_MATH", 1)))
+    assert build(top) is not None
+    with pytest.raises(Exception, match="too much shared data"):
+        build(top + 1)
