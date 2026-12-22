@@ -181,7 +181,13 @@ def test_a_streamed_newborn_steps_to_the_resident_newborns_words(monkeypatch):
     from woof.core import streaming
     from woof.core.model import execute_experiment
 
+    from woof.verify.cases import nest_ideal_common
+
     monkeypatch.setattr(micro, "NZ", 10)
+    # The idealized assembler's WK82 map step is a no-op on this projected
+    # parent, and probes a resident method a host store does not carry.
+    monkeypatch.setattr(nest_ideal_common, "_preserve_parent_map_policy",
+                        lambda *_states: None)
     exp = _physics_experiment()
     exp = replace(exp, run_seconds=120.0, domains=tuple(
         replace(dc, history_interval_s=120.0, run=replace(
