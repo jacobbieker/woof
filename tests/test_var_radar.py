@@ -502,27 +502,33 @@ def test_fgat_slots():
 
 def test_4denvar_slots_read_their_own_increment():
     """Slot ``n``'s radar joins slot ``n``'s term and sees that slot's increment (WRFDA's 4DEnVar vtoy)."""
+    from woof.da.var.analysis import _fit
     from woof.da.var.envar4d import SlotObsTerm
-    from woof.da.var.fourd import _SlotTerm
 
     sites, proj, _ = _case()
     xb = _wet_xb()
     o = rw.RadarOptions(use_rhv=True, use_rqv=True)
     iv = rw.innovations_fgat(rw.radar_obs_fgat([sites, sites], proj, **W), [xb, _wet_xb(3)], options=o)
     whole = rw.RadarTerm(iv, xb, with_hydro=True)
-    parts = [rw.RadarTerm(fm.slot(iv, n), xb, with_hydro=True) for n in range(2)]
-    term = SlotObsTerm([_SlotTerm([p]) for p in parts])
+    no_reports = ow.WrfdaObs(types={}, ntotal={}, analysis_minutes=iv.analysis_minutes,
+                             plocal={"synop": np.zeros(3, np.int64)})
+    term = SlotObsTerm.from_fgat(no_reports, xb, radar=iv, with_hydro=True)
+    assert term.size == whole.size
     rng = np.random.default_rng(8)
     xs = []
     for _ in range(2):
         x = _x(rng, xb["t"].shape, hydro=True, w=False)
         x.update({k: 1e-4 * rng.normal(size=xb["t"].shape) for k in ("qsn", "qgr")})
         xs.append(x)
-    f, m = len(whole.fields), parts[0].m
+    f, m = len(whole.fields), whole.m // 2
     assert f == 5 and whole.m == 2 * m
     for n in range(2):
         want = whole.tl(xs[n]).reshape(f, whole.m)[:, n * m:(n + 1) * m].ravel()
         np.testing.assert_array_equal(term.tl_slot(n, xs[n]), want)
+
+    fit = _fit(types.SimpleNamespace(vtoy=lambda cvt: [np.zeros(term.size)]), [term.d], None, [term])
+    assert fit["conventional"]["n"] == 0 and fit["radar"]["n"] == int(whole.mask.sum())
+    assert fit["radar:rv"]["n"] + fit["radar:rrn"]["n"] <= fit["radar"]["n"]
 
 
 # --------------------------------------------------------------------------- the drivers

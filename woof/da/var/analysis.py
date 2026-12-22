@@ -1648,15 +1648,14 @@ def _fit(cost, d0, cvt, terms) -> dict:
             # (and Jc's entries follow the observations)
             groups = [(kind, variables) for kind, variables in t.jo_split() if kind not in ("radiance", "jcdfi")] \
                 if hasattr(t, "nconv") else list(t.jo_split())
-            # 4D-Var's term holds every slot's lightning too: lightning is summarised on its own
-            lt = [np.asarray(idx, dtype=np.int64) for kind, variables in groups if kind == "lightning"
-                  for _, idx in variables]
-            if lt:
-                kl = np.zeros(m.size, bool)
-                kl[np.concatenate(lt)] = True
-                mc = m & ~kl
-                out["lightning"] = {"n": int((m & kl).sum()), "omb_rms": rms(d, m & kl),
-                                    "oma_rms": rms(a, m & kl)}
+            # 4D-Var's and 4DEnVar's terms hold every slot's lightning and radar too: each is summarised on its own
+            for own in ("lightning", "radar"):
+                idx = [np.asarray(i, dtype=np.int64) for kind, variables in groups if kind == own for _, i in variables]
+                if idx:
+                    ko = np.zeros(m.size, bool)
+                    ko[np.concatenate(idx)] = True
+                    mc = mc & ~ko
+                    out[own] = {"n": int((m & ko).sum()), "omb_rms": rms(d, m & ko), "oma_rms": rms(a, m & ko)}
         out[name] = {"n": int(mc.sum()), "omb_rms": rms(d, mc), "oma_rms": rms(a, mc)}
         if name == "conventional":  # per conventional type and variable (``sound:t`` ...), in the term's Jo groups
             for kind, variables in groups:
