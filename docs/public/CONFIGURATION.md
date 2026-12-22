@@ -886,7 +886,8 @@ likewise. In correct mode, or under `"all"`, these are on:
   'fill'`, `woof_e3sm_vmix_bottom_interface = 'zero'`,
   `woof_e3sm_eddy_mld_reference = 'column'`,
   `woof_e3sm_ab2_filtered_thickness = 'filtered'`,
-  `woof_e3sm_redi_short_edges = 'column'` and
+  `woof_e3sm_redi_short_edges = 'column'`,
+  `woof_e3sm_redi_one_level_edges = 'once'` and
   `woof_e3sm_filter_btr_tend = 'column'`.
 - MALI: `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed` and `woof_analysis_empty` at `'corrected'`,
@@ -1077,8 +1078,13 @@ edge only when both columns have the diagonal terms
 Redi tendency reads level 0 or below the bottom there, so exact mode refuses
 (`'refuse'`) an edge without a level, a one-level edge at a column with
 diagonal terms, and a one-level mesh.
-Both modes keep E3SM's double count of the along-layer term on a one-level
-edge.
+`woof_e3sm_redi_one_level_edges`, `'once'` in correct mode
+(`config_use_Redi`): an edge with one level gets the along-layer flux
+(term 1) once. E3SM's top-level and bottom-level code both add it there
+(`'twice'`), which doubles the diffusivity on those edges alone. The lane's
+tracer advection refuses one-level columns through the first halo, so today only
+runs with `config_disable_tr_adv`, or with a one-level cell beyond that halo,
+have such edges.
 `woof_e3sm_filter_btr_tend`, `'column'` in correct mode
 (`config_filter_btr_mode` with `'RK4'`): the velocity tendency loses its
 thickness-weighted mean over the whole column. E3SM's sums start at the

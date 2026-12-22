@@ -7,6 +7,12 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- MPAS-Ocean, E3SM lane, correction `woof_e3sm_redi_one_level_edges` (on in correct mode): with
+  `config_use_Redi`, an edge whose cells share one level gets the along-layer diffusive flux once.
+  E3SM's code for the top level and for the bottom level both add it there, twice the flux any other
+  level gets. **Correct mode's numbers change** where Redi runs on a mesh with one-level edges, and
+  nowhere else. The lane's tracer advection refuses one-level columns through the first halo, so today
+  that needs `config_disable_tr_adv`, or a one-level cell beyond that halo. `'twice'` gives E3SM's words. Exact mode is unchanged.
 - `[hex_nests]` look sources from host arrays: `woof.hex.most_unstable_cape` (most-unstable CAPE and CIN
   over numpy columns) and `nest_look_dycore.updraft_helicity`. Held against the CUDA kernel's own source.
   A run on a card launches the same kernel as before.

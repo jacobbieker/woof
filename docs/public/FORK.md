@@ -1111,7 +1111,8 @@ dicts).
   `woof_time_series_stats_reset_xtime_end` and `woof_e3sm_outside_columns` (MPAS-Ocean);
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
-  `woof_e3sm_ab2_filtered_thickness`, `woof_e3sm_redi_short_edges` and
+  `woof_e3sm_ab2_filtered_thickness`, `woof_e3sm_redi_short_edges`,
+  `woof_e3sm_redi_one_level_edges` and
   `woof_e3sm_filter_btr_tend` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed`, `woof_statistics_extrema` and
   `woof_analysis_empty` (MALI); the MPAS-Seaice column's
@@ -3227,7 +3228,8 @@ friends). So far:
   forcing and columns below the top are refused by name; corrections
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
-  `woof_e3sm_ab2_filtered_thickness`, `woof_e3sm_redi_short_edges` and
+  `woof_e3sm_ab2_filtered_thickness`, `woof_e3sm_redi_short_edges`,
+  `woof_e3sm_redi_one_level_edges` and
   `woof_e3sm_filter_btr_tend` are on in correct mode. E3SM's
   added equations of state, pressure gradients and drags (plan E1) are
   word-exact too, case by case: the 'linear' and 'wright' equations of
@@ -3260,7 +3262,9 @@ friends). So far:
   level, or a one-level edge at a column with diagonal terms, those loops
   read outside the column: exact mode refuses the mesh (and one-level
   meshes), and correction `woof_e3sm_redi_short_edges` (`'column'`) keeps
-  only the triads inside the two columns and conserves the tracer. Bryan-Lewis needs CVMix and stays
+  only the triads inside the two columns and conserves the tracer. E3SM adds the
+  along-layer flux twice on a one-level edge; correction
+  `woof_e3sm_redi_one_level_edges` (`'once'`) adds it once. Bryan-Lewis needs CVMix and stays
   refused. The del2, Leith and del4 momentum mixing and the del2 and del4
   tracer mixing (plan E2c) are word-exact too, unscaled or scaled by the
   reference cell width (`config_hmix_scaleWithMesh` with
