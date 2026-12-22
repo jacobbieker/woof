@@ -666,6 +666,10 @@ def ensemble_words_refusal(args) -> str | None:
     THE BREAKAGE THIS PREVENTS (hex 0.7.8 release check, 16 Dec 2026): ``global`` took --ensemble-percentiles, its help
     promised the maps, and the run ended rc 0 without them or a word; the other words of the group were accepted and
     never read on a run of one member."""
+    from .branch_ensemble import unread_words
+    branch = unread_words(args)
+    if branch:
+        return branch
     given = _unread(args, _GLOBAL_RESULT_WORDS)
     if given:
         return f"{', '.join(given)} {'shapes' if len(given) == 1 else 'shape'} an ensemble; give --members SPEC too" + (
@@ -970,6 +974,25 @@ def forecast_argv(value: Mapping[str, Any], roster: Path, out: Path, scratch: Pa
     return [*argv, "--members", str(roster)]
 
 
+def assign_stochastic(group, whole, args) -> None:
+    """Each member of ``group`` takes its stochastic identity, sized by ``whole`` (the whole ensemble)."""
+    from .stochastic import member_number, member_options
+    selected = getattr(args, "stochastic", None)
+    overrides = {} if selected is None else json.loads(selected)
+    if "member" in overrides:
+        raise EnsembleDoorError('ensemble stochastic member identity comes from the source roster')
+    stochastic_seed = overrides.pop("seed", getattr(args, "stochastic_seed", 53))
+    for m in group:
+        if m.get("roster_stochastic") is not None:
+            # A roster row names its own stochastic identity (woof.hex.zoom_roster.stochastic_options): null is
+            # no stochastic physics, a row's seed is its own.
+            m["stochastic"] = dict(m["roster_stochastic"])
+            continue
+        identity = m["member"] if m["member"] is not None and not m["provenance"]["lag_hours"] else member_number(m["run_id"])
+        m["stochastic"] = member_options(identity, seed=stochastic_seed,
+            source_members=len({item["member"] for item in whole}), ensemble_size=len(whole), **overrides)
+
+
 def run_forecasts(value: Mapping[str, Any], members: "list[dict[str, Any]] | queue.Queue[dict[str, Any]]", args,
                   status, env, live: bool = False, ensemble: list[dict[str, Any]] | None = None,
                   group_size: int | None = None, prefix: str = "", mesh_kind: str = "global",
@@ -987,6 +1010,11 @@ def run_forecasts(value: Mapping[str, Any], members: "list[dict[str, Any]] | que
     one waits for a full group, so resident members still share the card.  The door returns once ``closed`` is set,
     the queue is empty and every member that arrived has run.  The members are the ones put, in arrival order, each
     with ``forecast_started_utc`` and ``forecast_finished_utc`` (its group's process)."""
+    if value.get("branch") is not None:
+        # --branch-at-hours: the control, then every other member from its checkpoint (woof.hex.branch_ensemble).
+        from .branch_ensemble import run_branched
+        assign_stochastic(members, ensemble or members, args)
+        return run_branched(value, members, args, status, env, mesh_kind=mesh_kind, live=live)
     feed = members if isinstance(members, queue.Queue) else None
     if feed is not None:
         if closed is None or ensemble is None:
@@ -1066,21 +1094,7 @@ def run_forecasts(value: Mapping[str, Any], members: "list[dict[str, Any]] | que
         roster = work / "ensemble" / f"{name}.roster.json"
         roster.parent.mkdir(parents=True, exist_ok=True)
         scratch.parent.mkdir(parents=True, exist_ok=True)
-        from .stochastic import member_number, member_options
-        selected = getattr(args, "stochastic", None)
-        overrides = {} if selected is None else json.loads(selected)
-        if "member" in overrides:
-            raise EnsembleDoorError('ensemble stochastic member identity comes from the source roster')
-        stochastic_seed = overrides.pop("seed", getattr(args, "stochastic_seed", 53))
-        for m in group:
-            if m.get("roster_stochastic") is not None:
-                # A roster row names its own stochastic identity (woof.hex.zoom_roster.stochastic_options): null is
-                # no stochastic physics, a row's seed is its own.
-                m["stochastic"] = dict(m["roster_stochastic"])
-                continue
-            identity = m["member"] if m["member"] is not None and not m["provenance"]["lag_hours"] else member_number(m["run_id"])
-            m["stochastic"] = member_options(identity, seed=stochastic_seed,
-                source_members=len({item["member"] for item in whole}), ensemble_size=len(whole), **overrides)
+        assign_stochastic(group, whole, args)
         if ranks > 1:
             # One member over the card set: the forecast door's same-host ranks (a roster cannot span cards).
             argv = member_forecast_argv(value, group[0], out, scratch, ranks)
@@ -1345,7 +1359,7 @@ def run_ensemble(value: dict[str, Any], args: argparse.Namespace, stages: list[s
                     result = run_forecasts(value, ready, args, status, env, live="products" in stages,
                                            ensemble=members, mesh_kind=mesh_kind)
                 record["stages"]["forecast"] = result
-                for attempt in range(2, 2 + MEMBER_RETRIES):
+                for attempt in range(2, 2 + (0 if value.get("branch") is not None else MEMBER_RETRIES)):
                     failed = [m for m in ready if m.get("forecast_returncode") != 0]
                     if not failed:
                         break
