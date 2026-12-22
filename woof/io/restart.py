@@ -503,6 +503,9 @@ STRICT_LAZY_STATE_ATTRS = frozenset({"p_perturbation"})
 from woof.core.fast_sbm_contract import BIN_SPECIES as _FSBM_BIN_SPECIES
 
 STATE_REBUILT_ATTRS = frozenset({
+    # The columns this parent's microphysics leaves to its nests: published
+    # from the live edges before every step (woof.core.nest_held.bind).
+    "_mp_held_windows",
     "_rasm_theta_bound",  # rebuilt view of saved time-t theta
     "_rasm_bound_calls",  # rebuilt pointer and clock bindings
     "_misc_print_window", "_misc_print_origin", "_misc_print_records",

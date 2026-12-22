@@ -71,8 +71,14 @@ def test_exact_mode_keeps_nothing_and_holds_nothing():
     assert not any("eff" in slot for slot in slots)
 
 
+def test_a_checkpoint_classifies_what_the_hold_adds():
+    from woof.io.restart import REBUILT_SCRATCH_PREFIXES, STATE_REBUILT_ATTRS
+    assert nest_held.ATTR in STATE_REBUILT_ATTRS
+    assert nest_held._MARK.startswith(REBUILT_SCRATCH_PREFIXES)
+
+
 # ------------------------------------------------------------------ on a card
-def _tree(monkeypatch, *, steps=4, feedback=1, start=17, **over):
+def _tree(monkeypatch, *, steps=4, feedback=1, start=17, restart_s=0.0, **over):
     from tilestream import test_moving_nest as moving
     from tilestream import test_nest_executor as executor
     monkeypatch.setattr(executor, "I_PARENT_START", start)
@@ -84,6 +90,9 @@ def _tree(monkeypatch, *, steps=4, feedback=1, start=17, **over):
     state, geo = moving.build_parent(pcfg, boundaries=bnd)
     _supercool(state)
     exp = executor.experiment(pcfg, ccfg, steps=steps)
+    if restart_s:
+        exp = replace(exp, restart_interval_s=restart_s, domains=(replace(
+            exp.domains[0], run=replace(pcfg, restart_interval_s=restart_s)),) + exp.domains[1:])
     model = executor.assemble(exp, state, geo.grid, feedback=feedback)
     if feedback:
         executor.initial_feedback(model)
@@ -218,3 +227,20 @@ def test_exact_modes_key_writes_the_nests_zero_ice(monkeypatch):
     assert float(root.qg.min()) == 0.0
     nest_held.bind(case.model.root, feedback=True)
     assert not hasattr(root, nest_held.ATTR)
+
+
+@pytest.mark.gpu
+def test_a_resumed_tree_is_the_continuous_one(monkeypatch, tmp_path):
+    from test_partial_nest_restart import _members
+    from test_partial_nest_restart import _run as run
+    from woof.io.restart import restore_tree_restart
+    whole = run(_tree(monkeypatch, restart_s=12.0).model, tmp_path / "whole")
+    model = _tree(monkeypatch, restart_s=12.0).model
+    restore_tree_restart(whole[12.0], model)
+    resumed = run(model, tmp_path / "resumed")
+    want, got = _members(whole[24.0]), _members(resumed[24.0])
+    assert want.keys() == got.keys() == {1, 2}
+    for gid in want:
+        assert sorted(want[gid]) == sorted(got[gid])
+        for key in want[gid]:
+            np.testing.assert_array_equal(want[gid][key], got[gid][key], err_msg=f"d{gid:02d} {key}")
