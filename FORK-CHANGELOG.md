@@ -151,6 +151,11 @@ releases and is kept as upstream wrote it.
   Thompson at the mesh bind ("has no vertical-bound row for the hex column"), the `held_suarez`,
   `rrfs_v2_tempo_candidate` and `tempo_edmf` suites included. A scheme on the generic column seam
   is bounded by the engine's own vertical preflight again; TEMPO is held to its 256 levels at the bind.
+- **Changes results** on graded hex meshes: the GSL orographic drag (`gwd_opt = 3`) of the column seam reads each
+  cell's own spacing by default too, in correct and exact mode. It runs in the suites `rrfs_v2_dev`,
+  `rrfs_v2_tempo_candidate` and `tempo_edmf`, and where `config_gwdo_scheme=bl_ugwp_gwdo` is given to a column suite.
+  With one spacing its large-scale and blocking parts were off everywhere on a mesh with 3 km cells.
+  `physics_cell_dx = false` gives the old drag. Uniform meshes and the WRF route keep their words.
 - **Changes results** on graded hex meshes: the YSU orographic drag (`gwd_opt = 1`) of the general column path
   reads each cell's own spacing, as MPAS's does, instead of the mesh's finest one, in correct and exact mode.
   That path is `--physics-suite arwen_mpas_column` with any `--physics` option. In a 12 h Rockies case the old

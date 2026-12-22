@@ -2786,20 +2786,19 @@ Details: [mpas-seam.md](../mpas-seam.md).
 
 ### Per-cell spacing for the orographic drag on hex meshes (on by default, changes results)
 
-On a graded mesh the column seam's YSU drag (`gwd_opt = 1`) reads each cell's own spacing, as MPAS v8.4.2's
-does. Before, it read the mesh's finest spacing in every cell, and its stress, which goes as 1/dx, was too
-strong in coarse cells. `physics_cell_dx = false` gives the old drag.
+On a graded mesh the column seam's YSU and GSL drags (`gwd_opt` 1 and 3) read each cell's own spacing, as MPAS
+v8.4.2's do. Before, they read the mesh's finest spacing in every cell. The YSU stress goes as 1/dx, so it was
+too strong in coarse cells; the GSL drag's large-scale and blocking parts, off at 3 km, were off everywhere on a
+mesh with 3 km cells. `physics_cell_dx = false` gives the old drag.
 
-| run | YSU drag's spacing |
+| run | drag's spacing |
 |---|---|
 | MPAS suites (`mesoscale_reference`, `convection_permitting`, `hrrrv5`) | each cell's, before and now |
 | plain `--physics-suite arwen_mpas_column` | each cell's, before and now (MPAS's own drag) |
 | the same with any `--physics` option (the general column path), graded mesh | was the finest; now each cell's |
-| the same on a uniform mesh | same words as before |
+| `rrfs_v2_dev`, `rrfs_v2_tempo_candidate`, `tempo_edmf` (GSL drag), graded mesh | was the finest; now each cell's |
+| all of these on a uniform mesh | same words as before |
 | WRF route | one `dx`, same words as before |
-
-The GSL drag (`gwd_opt = 3`) still reads the finest spacing unless `physics_cell_dx = true`. Its large-scale
-drag and blocking, off at 3 km, are then off everywhere on a mesh with 3 km cells.
 
 Correct and exact mode do the same. A checkpoint whose drag read the other spacing is refused by name.
 
@@ -2814,7 +2813,21 @@ MPAS is the port of MPAS's own drag:
 | 8-12 km | 2.19 / 7.16 / 2.19 | 5.69 / 4.07 / 5.66 |
 | 12-16 km | 1.44 / 6.48 / 1.44 | 6.16 / 3.77 / 6.19 |
 
-The case was compared with MPAS's drag, not with observations.
+The same case for 6 h with the GSL drag. MPAS is the port of MPAS's own GSL drag, run in its place:
+
+| cell size | first-call stress, N/m²: MPAS / one spacing / each cell's | wind error against MPAS in the lowest 500 m, hours 3-6, m/s: one spacing / each cell's | the same at 10 m |
+|---|---|---|---|
+| under 3.5 km | 0.108 / 0.072 / 0.079 | 0.27 / 0.24 | 0.30 / 0.33 |
+| 3.5-5 km | 0.114 / 0.081 / 0.094 | 0.36 / 0.35 | 0.46 / 0.55 |
+| 5-8 km | 0.153 / 0.101 / 0.136 | 0.52 / 0.47 | 0.57 / 0.61 |
+| 8-12 km | 0.224 / 0.127 / 0.206 | 0.96 / 0.76 | 1.16 / 1.04 |
+| 12-16 km | 0.172 / 0.098 / 0.147 | 1.04 / 0.79 | 1.37 / 1.11 |
+
+The stress moves towards MPAS's in every size. The 10 m wind in cells under 8 km moves slightly away from it.
+The two GSL codes are not the same: MPAS v8.4.2 no longer reduces the small-scale and turbulent form drag with
+the spacing, and WRF's, which this seam runs, does between 12 and 1 km.
+
+Each is one case, compared with MPAS's drag, not with observations.
 Details: [mpas-seam.md](../mpas-seam.md).
 
 ### Blowing-snow sublimation (opt-in, not WRF)
