@@ -10,6 +10,8 @@ species table, so hex and the engine cannot drift apart silently.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from woof.hex import species_row as sr
@@ -149,6 +151,9 @@ def _pinned_engine_column_batch():
     woof = pytest.importorskip("woof")
     mcb = pytest.importorskip("woof.core.mpas_column_batch")
     version = getattr(woof, "__version__", "unknown")
+    # This tree's WOOF carries the engine under its own number, installed or not.
+    if Path(woof.__file__).resolve().parents[1] == Path(__file__).resolve().parents[3]:
+        version = engine_pin.CARRIED_GPUWM
     pinned = _pinned_engine_range()
     admitted = {row.version for row in engine_pin.ADMITTED_ENGINES}
     if version not in pinned and version not in admitted:
@@ -162,18 +167,13 @@ def _pinned_engine_column_batch():
 
 
 def _pinned_engine_range():
-    """Read the full dependency range, including supported patch releases."""
+    """The full dependency range, including supported patch releases."""
 
-    import re
-    import pathlib
+    from packaging.requirements import Requirement
 
-    from packaging.specifiers import SpecifierSet
+    from woof.hex import engine_pin
 
-    text = (pathlib.Path(__file__).resolve().parents[1]
-            / "pyproject.toml").read_text(encoding="utf-8")
-    match = re.search(r'"woof(>=[0-9.]+,<[0-9.]+)"', text)
-    assert match, "the packaging no longer pins woof with a >=,< range"
-    return SpecifierSet(match.group(1))
+    return Requirement(engine_pin.gpuwm_requirement()).specifier
 
 
 def test_rows_match_the_pinned_engine_species_table():
