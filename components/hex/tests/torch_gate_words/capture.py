@@ -398,6 +398,8 @@ def grid_nudging():
     forcing._frame_device = lambda index: device[index]
     winds = {"u": cp.asarray(base["u"]), "v": cp.asarray(base["v"])}
     forcing._reconstruct = lambda normal: winds
+    # tendencies() allocates the weight buffers uninitialised; zeros keep leftover pool memory out of the words.
+    forcing.weights = {k: cp.zeros((nz, nc), dtype=cp.float32) for k in ("uv", "t", "q")}
     out = {}
     forcing.kernels = _recorded(forcing.kernels, out)
     tend = forcing.tendencies(time_seconds=dt, theta_m=cp.asarray(base["theta_m"]),
