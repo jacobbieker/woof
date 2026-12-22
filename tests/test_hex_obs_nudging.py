@@ -476,6 +476,9 @@ def test_the_suite_runtime_hands_the_book_to_the_checkpoint_and_the_original_clo
     run = inspect.getsource(runtime_v842)
     assert "obs_start, obs_seconds = nudging_clock(layout, moving, resumed=resumed, steps=0, dt=dt)" in run
     assert "start_time=obs_start," in run and "restart_seconds=obs_seconds)" in run
+    assert "obs_nudging_carried = carried_obs_nudging(arguments, moving, resumed=resumed)" in run
+    attach = run.split("coupling.obs_nudging = attach_obs_nudging(")[1].split("receipt['obs_nudging']")[0]
+    assert "resumed=bool(resumed) or bool(layout.configs.get('config_do_restart', False))" in attach
     assert "carried=obs_nudging_carried" in run and "dycore.obs_nudging = coupling.obs_nudging" in run
     carrier = inspect.getsource(moving_v842.MovingRoute.carrier_payload)
     assert "payload['obs_nudging'] = dict(dycore.obs_nudging.snapshot(), dt=dycore.obs_nudging.dt)" in carrier
