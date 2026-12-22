@@ -682,6 +682,29 @@ def test_checkpoint_policy():
                            checkpoint=bad)
 
 
+def test_slot_steps_dot_product():
+    """Slots at uneven states (``slot_steps``, an adaptive window's): the TL's
+    slots are the window's at those states and the adjoint its transpose."""
+    nx, ny, nz = 5, 4, 3
+    win = FakeWindow(nx, ny, nz, 7, moist=True)
+    win.step_seconds = (10.0, 20.0, 30.0, 6.0, 9.0, 7.0, 8.0)
+    m = w4.WindowModel(win, None, slot_steps=(0, 2, 3, 7), checkpoint="slot", to_device=np.asarray, to_host=np.asarray)
+    assert m.sps == 1 and m._slots(4) == [0, 2, 3, 7] and m.slot_seconds == (0.0, 30.0, 60.0, 90.0)
+    rng = np.random.default_rng(3)
+    g0 = _tl_state(rng, nx, ny, nz)
+    fs = [_tl_state(rng, nx, ny, nz) for _ in range(4)]
+    slots = m.tl(g0, 4)
+    lhs = sum(_dot(g, f) for g, f in zip(slots, fs))
+    assert abs(lhs) > 1.0 and lhs == pytest.approx(_dot(g0, m.ad(fs)), rel=1e-12)
+    with pytest.raises(ValueError, match="slot_steps name 4"):
+        m.tl(g0, 3)
+    for bad in ((0, 2, 2, 7), (1, 3, 7), (0, 3, 6)):
+        with pytest.raises(ValueError, match="must ascend from 0"):
+            w4.WindowModel(win, None, slot_steps=bad, to_device=np.asarray, to_host=np.asarray)
+    with pytest.raises(ValueError, match="steps_per_slot=None"):
+        w4.WindowModel(win, 1, slot_steps=(0, 7), to_device=np.asarray, to_host=np.asarray)
+
+
 def test_relinearise_from_start():
     """``Trajectory.start``: the window reruns its own base from the loop's
     start under the policy (not every state held, not the first loop's

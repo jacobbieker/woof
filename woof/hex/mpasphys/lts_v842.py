@@ -1273,6 +1273,16 @@ def _event_seconds(layout, streams, steps, dt):
     return events
 
 
+def _reference_spacing() -> float | None:
+    """An in-run refinement's spacing of rate 1 (``WOOF_HEX_LTS_REFERENCE_SPACING_M``), the same for every epoch.
+
+    Measured from each epoch's own finest cell, the far field of a uniform base mesh runs at rate 1 and jumps to rate 2
+    when the first patch arrives: its cells would change their time step at a refinement that does not touch them.
+    """
+    value = os.environ.get('WOOF_HEX_LTS_REFERENCE_SPACING_M')
+    return None if not value else float(value)
+
+
 def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt, steps, out, *, moving=None):
     """The MPAS-physics route with active full-step local time stepping, one card or several.  Returns 0.
 
@@ -1369,7 +1379,8 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
     rates, rate_info = admit_mesh_rates(
         mesh, rate_state, rate_saved, grid.vertical_grid, dt=base_dt, max_rate=max_rate,
         acoustic_substeps=int(layout.configs['config_number_of_sub_steps']),
-        target_transport=0.90 if transports else None, boundary_rate=_boundary_rate(max_rate))
+        target_transport=0.90 if transports else None, boundary_rate=_boundary_rate(max_rate),
+        reference_spacing_m=_reference_spacing())
     if int(rates.max()) == 1:
         # One class: the ordinary route, unchanged (a uniform mesh "on" is "off", as on the ArWen route); on several
         # cards that is the same-host ranks' fixed step.

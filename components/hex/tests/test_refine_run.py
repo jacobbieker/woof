@@ -1,0 +1,275 @@
+"""AMR C4 and C5: the scripted run's segments, one process per epoch or one resident process, against a stand-in forecast."""
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import textwrap
+import time
+
+import numpy as np
+import pytest
+
+from woof.hex import moving_case, moving_members, moving_run, refine_prepare, refine_run
+from woof.hex.refine_amr import AmrRefusal
+
+#: resident-* modes follow the hand-off of woof.hex.mpasphys.moving_resident_v842: ready, stop, carrier, closed, go on
+FORECAST = r'''
+import json, os, sys, time
+from pathlib import Path
+mode, epoch = sys.argv[1], sys.argv[2]
+env = dict(os.environ)
+while True:
+    control = Path(env["WOOF_HEX_MOVING_CONTROL"]); seg = control.parent
+    stop = json.loads((control / "stop-request.json").read_text())
+    (seg / "ran.json").write_text(json.dumps(dict(epoch=epoch, pid=os.getpid(), operator=env.get("WOOF_HEX_MOVING_OPERATOR"),
+                                                  begin=env.get("WOOF_HEX_MOVING_CHECKPOINT_IN"),
+                                                  spacing=env.get("WOOF_HEX_LTS_REFERENCE_SPACING_M"),
+                                                  mesh=env.get("WOOF_HEX_MESH_EPOCH"))))
+    if mode == "hang": time.sleep(120)
+    if mode in ("fail", "resident-fail") and epoch == "epoch-001": sys.exit(1)
+    if epoch != "epoch-000":
+        (seg / "fc").mkdir(); (seg / "fc" / "mpas-lts-receipt.json").write_text(json.dumps(dict(rates=[1, 2])))
+        if mode != "uncarried":
+            with (control / "progress.jsonl").open("a") as stream:
+                stream.write(json.dumps(dict(epoch_change=dict(state_hash_pre="pre " + epoch,
+                                                               state_hash_post="post " + epoch))) + "\n")
+        if mode == "die-later": sys.exit(1)
+    spec, following = None, control / "resident-next.json"
+    if env.get("WOOF_HEX_MOVING_RESIDENT") == "1" and mode.startswith("resident"):
+        (control / "resident-ready.json").write_text("{}")
+        for _ in range(500):
+            if following.is_file() or "target" not in stop: break
+            time.sleep(0.02)
+        spec = json.loads(following.read_text()) if following.is_file() else None
+    boundary = Path(env["WOOF_HEX_MOVING_CHECKPOINT_OUT"])
+    handed = spec is not None and spec["member"] == stop.get("target")
+    if mode != "unsealed":
+        if not handed: boundary.write_bytes(b"x")
+        at = stop["stop_at_seconds"] - (60 if mode == "early" else 0)
+        Path(str(boundary) + ".json").write_text(json.dumps(dict(time_seconds=at, resident=handed)))
+    if not handed: sys.exit(0)
+    (seg / "resident-closed.json").write_text("{}")
+    env.pop("WOOF_HEX_MOVING_OPERATOR", None)
+    env.update(spec["env"]); epoch = spec["argv"][1]
+'''
+
+
+def _case(tmp_path, **changes):
+    patch = dict(id="r1", kind="refine", centre_lat=35, centre_lon=-98, dx_km=60, size_km=7200)
+    case = dict(start_time="2025-05-19_12:00:00", dt_seconds=90, n_levels=55, vertical_spec="x.txt",
+                amr=dict(base={"background_km": 120}, dx_min_km=60),
+                schedule=[{"hours": 1, "add": patch}, {"hours": 2, "remove": "r1"}], **changes)
+    path = tmp_path / "case.json"
+    path.write_text(json.dumps(case))
+    return refine_run.load_case(path)
+
+
+@pytest.fixture
+def prepared(tmp_path, monkeypatch):
+    case, folder = _case(tmp_path), tmp_path / "case"
+    folder.mkdir()
+    epochs = [dict(name=f"epoch-{i:03d}", n_cells=10 + i, grid=f"g{i}.nc", record={"epoch_before": f"m{i - 1}", "epoch_after": f"m{i}"},
+                   member=dict(mesh_rows=f"rows{i}.json"), **({"operator": f"op{i}.npz"} if i else {})) for i in range(3)]
+    (folder / "epochs.json").write_text(json.dumps(dict(prepared=refine_run.prepared_identity(case, folder),
+                                                       epochs=epochs)))
+    monkeypatch.setattr(moving_case, "load_case", lambda path: {})
+    monkeypatch.setattr(refine_run.rs, "adapt_row_from_patch", lambda record, **words: words)
+    monkeypatch.setattr(refine_run.rs, "append", lambda path, row: path.open("a").write(json.dumps(row) + "\n"))
+    monkeypatch.setattr(refine_run, "reference_spacing", lambda epochs: 50500.0)
+    script = tmp_path / "forecast.py"
+    script.write_text(FORECAST)
+
+    def go(mode, case=case, **words):
+        order = iter(epochs)
+        monkeypatch.setattr(moving_run, "segment_command",
+                            lambda *a, **k: [sys.executable, "-u", str(script), mode, next(order)["name"]])
+        return refine_run.run(case, folder, tmp_path / "out", hours=3, poll_seconds=0.02, log=lambda line: None, **words)
+
+    return go, tmp_path / "out"
+
+
+@pytest.mark.parametrize("mode, words, processes", [("plain", {}, 3), ("resident", {"resident": False}, 3),
+                                                    ("resident", {}, 1)])
+def test_each_epoch_resumes_the_one_before_it_and_the_schedule_holds_the_step_that_ran(prepared, mode, words, processes):
+    go, out = prepared
+    record = go(mode, **words)
+    assert record["finished"]
+    assert [s["continued_in_process"] for s in record["segments"]] == [False] + [processes == 1] * 2
+    rows = [json.loads((out / f"segment-{i:03d}" / "ran.json").read_text()) for i in range(3)]
+    assert [(r["epoch"], r["operator"]) for r in rows] == [
+        ("epoch-000", None), ("epoch-001", "op1.npz"), ("epoch-002", "op2.npz")]
+    assert len({r["pid"] for r in rows}) == processes
+    assert {r["spacing"] for r in rows} == {"50500.0"} and [r["mesh"] for r in rows] == ["m0", "m1", "m2"]
+    assert rows[0]["begin"] is None and rows[2]["begin"].endswith("segment-001/boundary.pkl")
+    adapts = [json.loads(line) for line in (out / "amr-schedule.jsonl").read_text().splitlines()]
+    assert [(a["state_hash_pre"], a["state_hash_post"]) for a in adapts] == [
+        (f"pre epoch-00{i}", f"post epoch-00{i}") for i in (1, 2)]
+    assert [(a["t_adapt_s"], a["macro_step_s"], a["macro_index"]) for a in adapts] == [(3600, 90, 40), (7200, 180, 40)]
+
+
+@pytest.mark.parametrize("mode, why", [("unsealed", "without sealing"), ("uncarried", "without carrying"),
+                                       ("early", "stopped at 3540 s"),
+                                       ("fail", r"segment 1 \(epoch-001\): exit 1"),
+                                       ("resident-fail", r"segment 1 \(epoch-001\): exit 1")])
+def test_a_segment_that_did_not_carry_its_state_stops_the_run(prepared, mode, why):
+    go, out = prepared
+    with pytest.raises(AmrRefusal, match=why):
+        go(mode)
+    assert "finished" not in json.loads((out / "amr-run.json").read_text())
+    with pytest.raises(AmrRefusal, match="already holds a run"):
+        go("plain")
+
+
+def test_an_epoch_change_stays_in_the_schedule_when_its_segment_dies(prepared):
+    go, out = prepared
+    with pytest.raises(AmrRefusal, match="exit 1"):
+        go("die-later")
+    rows = [json.loads(line) for line in (out / "amr-schedule.jsonl").read_text().splitlines()]
+    assert [r["state_hash_post"] for r in rows] == ["post epoch-001"]
+
+
+def test_a_process_that_exits_right_after_handing_over_ends_the_next_segment(tmp_path):
+    (tmp_path / "control").mkdir()
+    (tmp_path / "resident-closed.json").write_text("{}")
+    proc = subprocess.Popen([sys.executable, "-c", "raise SystemExit(3)"])
+    proc.wait()
+    assert refine_run._await(proc, dict(path=str(tmp_path)), None, 0.01, lambda: None) == (0, proc)
+
+
+def test_epochs_of_another_case_are_refused_and_new_adapt_times_are_not(prepared, tmp_path):
+    go, out = prepared
+    with pytest.raises(AmrRefusal, match="prepared from another case"):
+        go("plain", case=_case(tmp_path, preserve_lake_mask=True))
+    later = _case(tmp_path)
+    later["schedule"][1]["hours"] = 2.5
+    assert go("plain", case=later, history_minutes=30)["finished"]
+
+
+def test_the_identity_follows_the_vertical_spec_the_preparation_reads_from_any_folder(tmp_path, monkeypatch):
+    folder = tmp_path / "runs" / "case"
+    folder.mkdir(parents=True)
+    (tmp_path / "x.txt").write_text("1")   # above the case folder, not beside the AMR case
+    (tmp_path / "cases").mkdir()
+    case = _case(tmp_path / "cases")
+    first = refine_run.prepared_identity(case, folder)
+    monkeypatch.chdir(folder)
+    assert refine_run.prepared_identity(case, folder) == first
+    (tmp_path / "x.txt").write_text("2")
+    assert refine_run.prepared_identity(case, folder) != first
+
+
+@pytest.mark.parametrize("words, why", [
+    (dict(forecast_args=["--physics-mode", "exact"]), "physics-mode exact"),
+    (dict(forecast_args=["--physics-mode=exact"]), "physics-mode exact"),
+    (dict(forecast_args=["--physics-mode", "correct", "--physics-mode", "exact"]), "physics-mode exact"),
+    (dict(history_minutes=0), "must be positive"), (dict(history_minutes=45), "history frame")])
+def test_run_options_that_cannot_ride_an_epoch_change_are_refused(prepared, words, why):
+    go, out = prepared
+    with pytest.raises(AmrRefusal, match=why):
+        go("plain", **words)
+    assert not out.exists()
+
+
+def test_a_second_preparation_rebuilds_the_init_and_a_broken_one_leaves_no_listing(tmp_path, monkeypatch):
+    case, folder, built = _case(tmp_path), tmp_path / "case", []
+
+    def epoch(*a, **k):
+        grid = tmp_path / "grid.nc"
+        grid.write_text("g")
+        return dict(grid=grid, n_cells=1, record=None, folder=tmp_path)
+
+    def member(path, casedir, name, *a, **k):
+        assert not (casedir / f"{name}.init.nc").exists() and not (casedir / f"{name}-init.json").exists()
+        (casedir / f"{name}.init.nc").write_text("i")
+        (casedir / f"{name}-init.json").write_text("{}")
+        built.append(name)
+        return dict(init=str(casedir / f"{name}.init.nc"))
+
+    monkeypatch.setattr(refine_prepare, "base_epoch", epoch)
+    monkeypatch.setattr(refine_prepare, "patch_epoch", epoch)
+    monkeypatch.setattr(refine_prepare, "epoch_static", lambda *a, **k: 0.0)
+    monkeypatch.setattr(refine_prepare, "epoch_operator", lambda *a, **k: {})
+    monkeypatch.setattr(refine_run, "_check_static", lambda *a: None)
+    monkeypatch.setattr(moving_members, "prepare_member", member)
+    for _ in range(2):
+        refine_run.prepare(case, folder, log=lambda line: None)
+    assert built == ["epoch-000", "epoch-001", "epoch-002"] * 2 and (folder / "epochs.json").is_file()
+
+    def broken(*a, **k):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(refine_prepare, "patch_epoch", broken)
+    with pytest.raises(RuntimeError):
+        refine_run.prepare(case, folder, log=lambda line: None)
+    assert not (folder / "epochs.json").exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX signals")
+def test_sigterm_stops_the_forecast_too(tmp_path):
+    (tmp_path / "forecast.py").write_text(FORECAST)
+    _case(tmp_path)
+    driver = textwrap.dedent(f"""
+        import json, sys
+        from pathlib import Path
+        from types import SimpleNamespace
+        from woof.hex import moving_case, moving_run, refine_run
+        root = Path({str(tmp_path)!r})
+        case, folder = refine_run.load_case(root / "case.json"), root / "case"
+        folder.mkdir()
+        epochs = [dict(name=f"epoch-{{i:03d}}", n_cells=1, grid="g", member=dict(mesh_rows="r"), record=dict(epoch_before="b", epoch_after="a"))
+                  for i in range(3)]
+        (folder / "epochs.json").write_text(json.dumps(dict(prepared=refine_run.prepared_identity(case, folder), epochs=epochs)))
+        moving_case.load_case = lambda path: {{}}
+        moving_run.segment_command = lambda *a, **k: [sys.executable, str(root / "forecast.py"), "hang", "epoch-000"]
+        refine_run.reference_spacing = lambda epochs: 50500.0
+        refine_run._run(SimpleNamespace(case=root / "case.json", casedir=folder, out=root / "out", hours=3, device=None,
+                                        history_every_minutes=60, forecast_arg=[], resident=True))
+    """)
+    proc = subprocess.Popen([sys.executable, "-c", driver])
+    ran, deadline = tmp_path / "out" / "segment-000" / "ran.json", time.monotonic() + 60
+    while not (ran.is_file() and ran.read_text().endswith("}")) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    child = json.loads(ran.read_text())["pid"]
+    proc.send_signal(signal.SIGTERM)
+    assert proc.wait(timeout=60) == 143
+    with pytest.raises(ProcessLookupError):
+        os.kill(child, 0)
+
+
+def test_the_class_ladder_is_measured_from_the_finest_cell_of_any_epoch(tmp_path, monkeypatch):
+    netCDF4 = pytest.importorskip("netCDF4")
+    from woof.hex.mpasphys.lts_v842 import _reference_spacing
+
+    epochs = []
+    for name, lengths in (("base", [0.02, 0.018]), ("fine", [0.02, 0.008]), ("metres", [90000.0, 60000.0])):
+        epochs.append(dict(grid=str(tmp_path / f"{name}.nc")))
+        with netCDF4.Dataset(epochs[-1]["grid"], "w") as ds:
+            ds.createDimension("nEdges", 2)
+            ds.createVariable("dcEdge", "f8", ("nEdges",))[:] = lengths
+    assert refine_run.reference_spacing(epochs) == pytest.approx(0.008 * 6371229.0)
+    monkeypatch.delenv("WOOF_HEX_LTS_REFERENCE_SPACING_M", raising=False)
+    assert _reference_spacing() is None
+    monkeypatch.setenv("WOOF_HEX_LTS_REFERENCE_SPACING_M", "50500.0")
+    assert _reference_spacing() == 50500.0
+
+
+def test_the_next_epoch_s_classes_are_predicted_on_the_run_s_ladder(tmp_path, monkeypatch):
+    from types import SimpleNamespace as NS
+
+    from woof.hex import fullstep_lts_admission
+    from woof.hex.mpasphys.moving_lts_prepare_v842 import predict
+
+    seen = {}
+
+    def admit(*a, **words):
+        seen.update(words)
+        return np.ones(1, int), {}
+
+    monkeypatch.setattr(fullstep_lts_admission, "admit_mesh_rates", admit)
+    monkeypatch.setenv("WOOF_HEX_LTS_REFERENCE_SPACING_M", "50500.0")
+    layout = NS(configs=dict(config_dt=90, config_number_of_sub_steps=2))
+    mesh = NS(arrays={}, variable_dimensions={})
+    assert predict(NS(fullstep_lts_mode="active"), layout, None, (mesh, NS(vertical_grid=None), None, None, None, None, None)) is None
+    assert seen["reference_spacing_m"] == 50500.0

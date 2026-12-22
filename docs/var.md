@@ -702,13 +702,28 @@ woof var --4dvar --be be.dat --first-guess fg --boundary wrfbdy_d01 \
 - **Defaults.** The window runs from `--first-guess`'s time to
   `--time-window-max`, or to the last slot at `--var4d-bin` spacing.
   `--time-step` defaults to the first guess's `DT` and must equal the
-  namelist's `time_step`; an adaptive time step is refused.
+  namelist's `time_step`; an adaptive time step is refused, unless
+  `--var4d-adaptive-step` is given (below).
 - **`--var4d-lbc`** adds the boundary at the window's end (above):
   `--var4d-lbc-first-guess fg02` (at the window's end), `--var4d-lbc-out DIR`
   (must not exist) and `--var4d-lbc-end total|last|wrfda`. `DIR` receives
   `wrfvar_output`, `ana02` and, given `--boundary`, the updated
   `wrfbdy_d01`. Each outer loop's forecast rerun carries the end's share
   of the boundary increment.
+- **`--var4d-adaptive-step`** (`ForecastModel(adaptive_step=True)`, off by
+  default) takes a namelist with `use_adaptive_time_step = .true.`. This is
+  woof's own and has no WRFDA oracle: WRFPLUS's TL and AD models each call
+  `adapt_timestep` themselves (`solve_em_tl.F:283`, `solve_em_ad.F:320`),
+  the AD on a clock running backwards, so neither repeats the nonlinear
+  run's steps. It is checked by dot products, by the TL against the
+  forward's differences, and, with equal steps, against the fixed clock.
+  - Loop 1's forecast chooses each step from the CFL it measures, as
+    `woof run` does, and lands on every slot (`--var4d-bin`).
+  - Later loops' forecasts, the TL and the AD repeat those steps, with each
+    step's acoustic substep count and Davies weights. The choice of the step
+    is not differentiated.
+  - It needs `--nl-model forecast`. The digital filter (`--jcdfi-use`,
+    `--jcdfi-diag`) is refused: WRF's weights are for equal steps.
 - **`--var4d-multi-interval`** (`ForecastModel(multi_interval=True)`, off by
   default) lets the window run over several boundary intervals. This is
   woof's own and has no WRFDA oracle: WRFDA stops there (`init_4dvar`,

@@ -101,3 +101,45 @@ def test_pinned_memory_stages_a_device_array_through_the_host(cp):
     staged = np.ndarray((3, 4), dtype=np.float64, buffer=cp.cuda.alloc_pinned_memory(a.nbytes))
     a.get(out=staged)
     assert (staged == host).all() and memoryview(pm).nbytes == a.nbytes
+
+
+def test_an_array_over_a_dropped_pinned_block_stays_page_locked(cp):
+    # NumPy collapses np.frombuffer(block)'s base past the block object, so a finaliser on that object freed
+    # the block under the array: tilestream refused its own stores and halo arrays as pageable memory
+    # (PageableHostMemoryError in the streamed radiation, ozone and firebrand routes).
+    import numpy as np
+    from tilestream.gather import is_pinned, pinned_copy
+    staged = pinned_copy(np.arange(24, dtype=np.float32).reshape(2, 3, 4))
+    typed = np.frombuffer(cp.cuda.alloc_pinned_memory(96), dtype=np.float32)
+    view = staged[1]
+    gc.collect()
+    assert is_pinned(staged) and is_pinned(typed) and is_pinned(view)
+    del staged
+    gc.collect()
+    assert is_pinned(view) and (view == np.arange(12, 24, dtype=np.float32).reshape(3, 4)).all()
+    address = view.ctypes.data
+    del view
+    gc.collect()
+    assert cp.cuda.runtime.pointerGetAttributes(address).type != cp.cuda.runtime.memoryTypeHost
+
+
+def test_isposinf_and_isneginf(cp):
+    import numpy as np
+    values = [np.inf, -np.inf, np.nan, 0.0, -0.0, 1.5]
+    for dtype in (np.float32, np.float64):
+        a = cp.asarray(np.array(values, dtype=dtype))
+        assert cp.asnumpy(cp.isposinf(a)).tolist() == [True, False, False, False, False, False]
+        assert cp.asnumpy(cp.isneginf(a)).tolist() == [False, True, False, False, False, False]
+    assert not cp.asnumpy(cp.isposinf(cp.arange(3))).any()
+
+
+def test_a_pinned_host_buffer_is_page_locked(cp):
+    # The streamed relocation asks for pinned=True; without cupy.cuda.pinned_memory it raised.
+    from tilestream.gather import is_pinned
+    from woof.io.restart import HostBuffer
+    buffer = HostBuffer(64, pinned=True)
+    view = buffer.view((4,), "float32", offset=16)
+    assert buffer.pinned
+    buffer.release()
+    gc.collect()
+    assert is_pinned(view)
