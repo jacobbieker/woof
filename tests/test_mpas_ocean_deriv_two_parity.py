@@ -34,7 +34,6 @@ def test_the_generator_reproduces_the_recorded_inputs_to_rounding(precision):
     """The recorded words come from one host's libm; the generator here must still build those meshes."""
     tolerance = {"r4": 1.0e-5, "r8": 1.0e-13}[precision]
     for row, made, recorded in zip(oo.CASES, oo.cases(precision, recorded=False), oo.cases(precision), strict=True):
-        radius = row[3]
         for pool, name, kind, _ in oo.FIELDS:
             if kind not in (oo.REAL, oo.INT):
                 continue
@@ -43,7 +42,8 @@ def test_the_generator_reproduces_the_recorded_inputs_to_rounding(precision):
             if kind == oo.INT:
                 assert (got == want).all(), (row[0], name)
             else:
-                assert np.abs(got - want).max() <= tolerance * max(radius, np.pi), (row[0], name)
+                # scaled by the field's own size: angleEdge is in radians beside coordinates of 6e6 m
+                assert np.abs(got - want).max() <= tolerance * max(np.abs(want).max(), 1.0), (row[0], name)
 
 
 @pytest.mark.parametrize("precision", BOTH)
