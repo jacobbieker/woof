@@ -1607,14 +1607,15 @@ def write_analysis_file(first_guess, wrf: dict, out) -> Path:
     return Path(out)
 
 
-def write_var4d_lbc(result: VarResult, first_guess, out, *, wrfbdy=None) -> dict:
+def write_var4d_lbc(result: VarResult, first_guess, out, *, wrfbdy=None, end_record: str = "first") -> dict:
     """4D-Var ``var4d_lbc``'s files for the forecast that follows, in the directory ``out``:
     ``wrfvar_output`` (the start analysis, :func:`write_analysis_file` of ``first_guess``),
     ``ana02`` (the end-of-window analysis ``result.lbc``, about ``fg02``) and, given the
     background's ``wrfbdy``, ``wrfbdy_d01``: WRFDA's ``da_update_bc`` with ``var4d_lbc =
     .true.`` (:func:`woof.da.analysis_boundary.rebase_first_record` with ``end=``), the first
-    record the start analysis's coupling and its tendency running to ``ana02``'s.  Returns the
-    paths and the boundary's receipt."""
+    record the start analysis's coupling and its tendency running to ``ana02``'s.
+    ``end_record="any"``: a window over several boundary intervals (the record ``ana02`` ends).
+    Returns the paths and the boundary's receipt."""
     from woof.da.analysis_boundary import rebase_first_record
 
     if result.lbc is None:
@@ -1626,7 +1627,7 @@ def write_var4d_lbc(result: VarResult, first_guess, out, *, wrfbdy=None) -> dict
     if wrfbdy is not None:
         paths["wrfbdy_d01"] = out / "wrfbdy_d01"
         paths["receipt"] = rebase_first_record(wrfbdy, paths["wrfvar_output"], paths["wrfbdy_d01"],
-                                               end=paths["ana02"])
+                                               end=paths["ana02"], end_record=end_record)
     return paths
 
 

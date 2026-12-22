@@ -2,18 +2,22 @@
 
 Every reader returns a :class:`woof.grad.obs_cost.ObsSet` for one time
 window and one latitude/longitude box, read-only and anonymously from the
-Source Cooperative icechunk stores the hex referees already read
-(``us-west-2.opendata.source.coop``, prefix ``bkr/obs``).  Nothing is
+Source Cooperative icechunk stores
+(``us-west-2.opendata.source.coop``, prefix ``bkr/obs``).  The three WIS2
+sets are groups of ``bkr/obs/wis2.icechunk``, the maintained archive (the
+earlier per-family stores stop in November 2026).  The store's quality flags
+are not applied.  A window with no report at all is warned about, naming the
+store and its last report.  Nothing is
 cached inside the tree; ``woof grad obs`` writes the window's set to a file
 the caller names, outside the repository.
 
-* ``wis2_land`` (``bkr/obs/wis2_land.icechunk``): WIS2 SYNOP reports.  2 m
+* ``wis2_land`` (``bkr/obs/wis2.icechunk``, ``land/reports``): WIS2 SYNOP reports.  2 m
   temperature and dewpoint (sensor 1 to 3 m above ground, or unstated) and
   10 m wind as components and speed (anemometer 8 to 12 m, or unstated,
   the station wind referee's rule).  One row per station and time: a
   corrected report (higher ``update_sequence_number``) replaces the
   original.
-* ``wis2_upper_air`` (``bkr/obs/wis2_upper_air.icechunk``): radiosondes at
+* ``wis2_upper_air`` (``bkr/obs/wis2.icechunk``, ``upper_air/soundings``): radiosondes at
   the sixteen mandatory levels, temperature and wind.  Each level keeps
   its own time (launch plus time since launch) and position (launch plus
   drift), so FGAT pairs a level with the frame nearest the moment it was
@@ -22,7 +26,7 @@ the caller names, outside the repository.
   radiosonde referee's rule, :func:`woof.hex.sonde_profile_referee.mandatory_from_levels`,
   applied to every quantity).  A station reporting twice (two bulletins)
   keeps the sounding with more levels.
-* ``wis2_aircraft`` (``bkr/obs/wis2_aircraft.icechunk``): AMDAR
+* ``wis2_aircraft`` (``bkr/obs/wis2.icechunk``, ``aircraft``): AMDAR
   temperature and wind at the pressure of the reported flight level
   (pressure altitude, ICAO standard atmosphere), one row per report id.
 * ``metop_sg_ro`` (``bkr/obs/metop_sg_ro.icechunk``): Metop-SG GNSS
@@ -37,7 +41,8 @@ the caller names, outside the repository.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+import warnings
 
 import numpy as np
 
@@ -48,12 +53,15 @@ from woof.hex.sonde_profile_referee import LEVELS_HPA as MANDATORY_HPA, T_BOUNDS
 from woof.hex.metoffice_intermediate import wind_components
 
 BUCKET = "us-west-2.opendata.source.coop"
+#: name -> (store prefix, group within it or None)
 STORES = {
-    "wis2_land": "bkr/obs/wis2_land.icechunk",
-    "wis2_upper_air": "bkr/obs/wis2_upper_air.icechunk",
-    "wis2_aircraft": "bkr/obs/wis2_aircraft.icechunk",
-    "metop_sg_ro": "bkr/obs/metop_sg_ro.icechunk",
+    "wis2_land": ("bkr/obs/wis2.icechunk", "land/reports"),
+    "wis2_upper_air": ("bkr/obs/wis2.icechunk", "upper_air/soundings"),
+    "wis2_aircraft": ("bkr/obs/wis2.icechunk", "aircraft"),
+    "metop_sg_ro": ("bkr/obs/metop_sg_ro.icechunk", None),
 }
+# Level rows this far apart are read as separate blocks.
+LEVEL_GAP = 1_000_000
 SPEED_BOUNDS = (0.0, 120.0)
 T2_SENSOR_M = (1.0, 3.0)
 WIND_SENSOR_M = (8.0, 12.0)
@@ -64,12 +72,26 @@ SONDE_DUPLICATE_S = 3600.0
 
 
 def open_store(name):
-    """The store ``name`` as an xarray Dataset (anonymous, read-only)."""
+    """The store (or group) ``name`` reads as an xarray Dataset (anonymous, read-only)."""
     import icechunk
     import xarray as xr
 
-    storage = icechunk.s3_storage(bucket=BUCKET, prefix=STORES[name], region="us-west-2", anonymous=True)
-    return xr.open_zarr(icechunk.Repository.open(storage).readonly_session("main").store, consolidated=False)
+    prefix, group = STORES[name]
+    storage = icechunk.s3_storage(bucket=BUCKET, prefix=prefix, region="us-west-2", anonymous=True)
+    return xr.open_zarr(icechunk.Repository.open(storage).readonly_session("main").store, group=group,
+                        consolidated=False)
+
+
+def _warn_if_no_report(name, times, lo, hi):
+    """Name the store and its last report when the whole window (anywhere on the globe) holds none."""
+    if np.any((times >= lo) & (times <= hi)):
+        return
+    # Some stations report a time still to come; those are not the store's last report.
+    past = times[times <= np.datetime64(datetime.now(timezone.utc).replace(tzinfo=None), "ns")]
+    prefix, group = STORES[name]
+    last = str(past.max().astype("datetime64[s]")) if past.size else "no time at all"
+    warnings.warn(f"{prefix} ({group or 'root'}) holds no {name} report in {str(lo)[:19]}..{str(hi)[:19]}; "
+                  f"its last is at {last}", stacklevel=3)
 
 
 def _in_box(lat, lon, box):
@@ -118,6 +140,7 @@ def wis2_land(start, end, box, *, ds=None) -> ObsSet:
     ds = open_store("wis2_land") if ds is None else ds
     lo, hi = _window(start, end)
     time = ds["time"].values
+    _warn_if_no_report("wis2_land", time, lo, hi)
     lat = ds["latitude"].values
     lon = ds["longitude"].values
     index = np.nonzero((time >= lo) & (time <= hi) & _in_box(lat, lon, box))[0]
@@ -198,10 +221,33 @@ def mandatory_levels(pressure_pa, values: dict) -> dict:
     return out
 
 
+def _level_blocks(ds, first, count, names):
+    """The level columns of soundings ``first``/``count`` (ragged rows): ``(offset, columns)`` with
+    sounding ``n`` at ``columns[name][offset[n]:offset[n] + count[n]]``.  Soundings far apart in the
+    store are read as separate blocks, so a late arrival does not pull everything between."""
+    offset = np.zeros(first.size, np.int64)
+    out = {name: [] for name in names}
+    order = np.argsort(first, kind="stable")
+    held, i = 0, 0
+    while i < order.size:
+        lo = int(first[order[i]])
+        hi = lo + int(count[order[i]])
+        j = i + 1
+        while j < order.size and int(first[order[j]]) - hi <= LEVEL_GAP:
+            hi = max(hi, int(first[order[j]] + count[order[j]]))
+            j += 1
+        offset[order[i:j]] = held + first[order[i:j]] - lo
+        for name in names:
+            out[name].append(np.asarray(ds[name][lo:hi].values, float))
+        held, i = held + hi - lo, j
+    return offset, {name: np.concatenate(blocks) for name, blocks in out.items()}
+
+
 def wis2_upper_air(start, end, box, *, ds=None) -> ObsSet:
     ds = open_store("wis2_upper_air") if ds is None else ds
     lo, hi = _window(start, end)
     launch = ds["launch_time"].values
+    _warn_if_no_report("wis2_upper_air", launch, lo - np.timedelta64(SONDE_LAUNCH_LEAD), hi)
     lat = np.asarray(ds["latitude"].values, float)
     lon = np.asarray(ds["longitude"].values, float)
     rows = np.nonzero((launch >= lo - np.timedelta64(SONDE_LAUNCH_LEAD)) & (launch <= hi)
@@ -210,15 +256,14 @@ def wis2_upper_air(start, end, box, *, ds=None) -> ObsSet:
         return ObsSet.empty()
     first = np.asarray(ds["first_level"].values)[rows]
     count = np.asarray(ds["level_count"].values)[rows]
-    a, b = int(first.min()), int((first + count).max())
-    level = {name: np.asarray(ds[name][a:b].values, float) for name in
-             ("pressure", "temperature", "wind_speed", "wind_direction", "time_since_launch",
-              "latitude_displacement", "longitude_displacement")}
+    names = ("pressure", "temperature", "wind_speed", "wind_direction", "time_since_launch",
+             "latitude_displacement", "longitude_displacement")
+    offset, level = _level_blocks(ds, first, count, names)
     sid = _ids(np.asarray(ds["station_id"].values)[rows], "wis2", rows)
     elev = np.asarray(ds["station_elevation"].values, float)[rows]
     kept = []  # (name, launch, n, r, profile); bulletins of one launch keep the one with more levels
     for n, r in enumerate(rows):
-        s0, s1 = int(first[n]) - a, int(first[n] + count[n]) - a
+        s0, s1 = int(offset[n]), int(offset[n] + count[n])
         sl = {k: v[s0:s1] for k, v in level.items()}
         t = np.where((sl["temperature"] >= T_BOUNDS[0]) & (sl["temperature"] <= T_BOUNDS[1]), sl["temperature"], np.nan)
         spd = np.where((sl["wind_speed"] >= SPEED_BOUNDS[0]) & (sl["wind_speed"] <= SPEED_BOUNDS[1]),
@@ -263,6 +308,7 @@ def wis2_aircraft(start, end, box, *, ds=None) -> ObsSet:
     ds = open_store("wis2_aircraft") if ds is None else ds
     lo, hi = _window(start, end)
     time = ds["time"].values
+    _warn_if_no_report("wis2_aircraft", time, lo, hi)
     lat = np.asarray(ds["latitude"].values, float)
     lon = np.asarray(ds["longitude"].values, float)
     index = np.nonzero((time >= lo) & (time <= hi) & _in_box(lat, lon, box))[0]
