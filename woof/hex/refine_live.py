@@ -42,6 +42,17 @@ class PatchEvaluator(nt.DeviceEvaluator):
             mask |= self._xyz @ centre >= math.cos(500.0 * nest["size_km"] / nt.EARTH_RADIUS_M)
         return mask
 
+    def _record(self, arrays, nests=()):
+        """The nest look's record, its field maximum and minimum too over the cells outside ``nests`` only."""
+
+        record = super()._record(arrays, nests)
+        outside = ~self.covered(nests) if nests else None
+        if outside is not None and outside.any():
+            for row, block in zip(record, self.table["when"]):
+                values = self._column(block[0]["field"], arrays)[outside]
+                row[1], row[nt.RECORD_MIN] = values.max(), values.min()
+        return record
+
 
 def footprints(live) -> list[dict[str, float]]:
     return [dict(lat=p["centre_lat"], lon=p["centre_lon"], size_km=p["size_km"]) for p in live]

@@ -266,6 +266,16 @@ def test_a_long_line_that_moves_takes_all_of_its_patch_along():
     assert max(p["shape"]["size_km"] for p in case.policy.state["patches"]) <= 1.2 * size
 
 
+def test_a_look_outside_the_patches_reports_the_field_there():
+    case = Field()
+    case.run(6, (35.0, -95.0, 200, 200, 0.0))
+    values = np.where(np.abs(case.lat - 35.0) < 1, 50.0, 0.0) * (np.abs(case.lon + 95.0) < 1) + 7.0
+    arrays = {source: values[None] for source in case.look.needed_sources()}
+    marks = refine_live.footprints([p["shape"] for p in case.policy.state["patches"]])
+    whole, outside = case.look._record(arrays)[0], case.look._record(arrays, marks)[0]
+    assert (whole[1], outside[1], outside[nt.RECORD_MIN], outside[0]) == (57.0, 7.0, 7.0, 0.0)
+
+
 def test_each_storm_has_to_last_and_gets_its_own_crossing():
     run = Run(sustain_looks=3, cells=lambda live: 2000 if any(p["size_km"] > 1500 for p in live) else 100)
     big, new = (0.0, 0.0, 2.0e6), (0.0, 90.0, 800.0)   # the big one's patch never fits
