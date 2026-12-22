@@ -456,7 +456,7 @@ def test_both_canyons_report_a_heated_street():
     from woof.verify.cases import hex_obstacles, obstacle_canyon
 
     short = dict(minutes=0.1, average_minutes=0.05, heat="windward")
-    hexed = hex_obstacles.run_canyon(level=3, nz=20, **short)
+    hexed = hex_obstacles.run_canyon(level=3, **short)
     wrf = obstacle_canyon.run(rows=6, noise=0.05, **short)
     assert len(hexed["circulation_rows"]) == hex_obstacles.LATITUDE_ROWS and len(wrf["circulation_rows"]) == 6
     assert len(set(wrf["circulation_rows"])) > 1
