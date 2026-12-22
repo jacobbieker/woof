@@ -2089,6 +2089,15 @@ tendency, perturbed by the same kernels as the full-physics x4 driver, then
 added back). Off by default: no `dycore.stochastic`, the step is unchanged.
 Forward only; the reverse refuses.
 
+### Strict numerics in the simplified physics and SPPT/SKEB kernels
+
+`WOOF_HEX_NUMERICS=strict` also builds the hex simplified-physics kernels
+(radiation, surface and boundary layer, land, edge-to-cell winds) and
+`stochastic.cu` without FMA contraction or flush-to-zero. They used to ignore
+it and build with NVRTC's defaults. Fast, the default, is unchanged.
+This is for CUDA and Metal: on AMD (HIP) the backend adds `-ftz=true` after the
+caller's options, so subnormals are still flushed there.
+
 ### Hex MPAS CAM radiation tables (rw-mpas decoder) and gfortran capture
 
 `tools/cam_tables` (the bundled `rw_cam_tables` library) now also exports
@@ -4119,7 +4128,8 @@ increment from the analysis it writes; woof adds it by default, and
 writes WRFDA's static-only analysis (with `write_increments` in the
 namelist, also WRFDA's mixed boundary tables for the next loop).
 Multi-incremental 4D-Var (`--multi-inc 1|2`) runs the innovations at
-full resolution and the minimisation on a thinned grid (docs/var.md).
+full resolution and the minimisation on a thinned grid (docs/var.md),
+with `--var4d-lbc`, the hybrid and lightning too.
 On a dry OSSE, two outer loops lower
 the nonlinear cost and pass the gradient, dot-product and TL-vs-FD
 checks. The window model perturbs the lateral boundary tables as WRFDA
@@ -4234,6 +4244,9 @@ linear operators. No MPAS-JEDI counterpart; finite differences and dot products 
 Hex 4D-Var's window model (`woof.hex.var.window`, opt-in, Python API, CUDA, global meshes): the dry dynamical core
 over the time slots with its compiled binary64 tangent linear and adjoint, for the observation term above. No physics
 or horizontal mixing in the window and no external oracle; dot products and finite differences are its gates.
+Hex 4D-Var (`woof.hex.var.window`, `woof.hex.var.var4d`, opt-in `cost type: 4dvar`, CUDA, global meshes):
+strong-constraint incremental 4D-Var through the dry dynamical core and its compiled binary64 adjoint. No physics
+or horizontal mixing in the window and no external oracle; dot products, gradient checks and an identical twin are its gates.
 
 Hex hybrid B (`woof.hex.var.hybrid`, opt-in, Python API) weights a static and
 an ensemble B (OOPS `HybridCovariance`; static duplicated in time for
