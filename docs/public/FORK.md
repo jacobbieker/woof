@@ -2032,8 +2032,11 @@ route (R2, one card, cold start). On R2 each step re-binds every holder
 of the step (the dycore, the native physics scalars, the welded physics
 slots and the native clock), and the clock lands on the physics periods
 and the stream intervals. Held at a fixed step, the R2 adaptive run
-matches the fixed-step run bitwise. R2 refuses these by name: a cumulus
-interval, IAU, a named MPAS library, moving regions, restarts and
+matches the fixed-step run bitwise. A `config_conv_interval` rings on
+model time under the adaptive step: the clock lands on each interval, `n_cu`
+is derived from the live step each step, and the Kain-Fritsch kernel, which
+also tests `n_cu` against the step number, runs on the alarm's call alone
+(a fixed step is unchanged). R2 refuses these by name: IAU, a named MPAS library, moving regions, restarts and
 checkpoints, and every attachment or diagnostic that reads the step once
 at setup (the accumulation, reduction, AFWA, lightning, HAILCAST and
 space-weather diagnostics, LES, chemistry, nudging and others). Both
