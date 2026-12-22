@@ -27,7 +27,8 @@
 # (seviri_setup.sh; TREE then a build with the radiance dump).
 # Layout under $W (default /d/scratch/wrfda) as run_tutorial.sh.
 # MP (default 3, the tutorial's WSM3) is the forecast's mp_physics: MP=6 gives the first guess of the
-# cloud_cv_options lanes its ice species (cloud_fg.py).
+# cloud_cv_options lanes its ice species (cloud_fg.py).  WRFINPUT replaces the testdata's initial state
+# (a perturbed member of the hydrometeor ensemble).
 # usage: run_fgat.sh fc NAME   then   run_fgat.sh da NAME
 set -eux
 STEP=${1:?usage: run_fgat.sh fc|da NAME}
@@ -50,7 +51,8 @@ fc)
     case $b in namelist.input|*.exe|wrfinput_d01|wrfbdy_d01) ;; *) ln -sf "$f" "$b";; esac
   done
   cp "$WRF/main/wrf.exe" .
-  cp "$D/rc/2008020512/wrfinput_d01" "$D/rc/2008020512/wrfbdy_d01" .
+  cp "${WRFINPUT:-$D/rc/2008020512/wrfinput_d01}" wrfinput_d01
+  cp "$D/rc/2008020512/wrfbdy_d01" .
   sed "s/MPHYS/$MP/" > namelist.input <<'EOF'
 &time_control
  run_days = 0, run_hours = 6, run_minutes = 0, run_seconds = 0,
