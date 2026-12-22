@@ -222,6 +222,10 @@ def map_hydro_nlist(groups: dict[str, dict], version: str = "wrf_471") -> HydroC
         raise ValueError("compound_channel = .true. with channel_option = 3: WRF-Hydro stops "
                          "(\"Compound channel option not available for diffusive wave "
                          "routing.\")")
+    if int(nl.get("imperv_adj", 0)) not in (0, 1):
+        # config.F90 :530-531
+        raise ValueError(f"imperv_adj = {nl['imperv_adj']!r}: WRF-Hydro stops "
+                         "(\"hydro.namelist ERROR: Invalid imperv_adj specified\")")
     gw = int(nl.get("gwbaseswcrt", 0))
     if gw == 4:
         refuse("GWBASESWCRT", 4, "the area-normalised UDMP bucket is not ported")
