@@ -7,6 +7,8 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Firebrand spotting: the particle compaction and the landing history (area, burn mask, risk,
+  likelihood) run on parallel launches instead of one GPU thread, with the serial kernels' words.
 - Fix: a `partial_nest` tree on `woof go` stopped at its first history frame ("native history DNW has
   shape (40,), expected (28,)"): the band's vertical-coordinate words came from the root's levels.
   They are the band's own.

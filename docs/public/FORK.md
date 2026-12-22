@@ -979,6 +979,11 @@ Inserting the new firebrands into the particle arrays
 is parallel too: a count, a check, a write and a consume kernel give the
 serial insert's particles, identifiers and counters word for word; a
 refused insert still raises at the insert.
+Compacting the particle arrays and folding the landings into the history
+fields (area, burn mask, risk, likelihood) also ran on one GPU thread;
+they now run on parallel launches with the serial kernels' words. A
+138 x 138 x 60 fire case with firebrands steps in 22.6 to 24.4 ms instead
+of 31.2 to 32.4 ms on an A6000 (four interleaved pairs, same output words).
 `woof.radtran`'s two-stream solver can opt in to an energy-conserving
 Lambert surface (`twostream_lambert flux`). By default it keeps libRadtran
 twostr's surface condition, which reflects 2/sqrt(3)*A*F; the opt-in reflects
