@@ -1896,7 +1896,7 @@ def test_every_implemented_scheme_couples_to_rte_rrtmgp_at_plan_review():
             # Eta Ferrier are refused earlier by their own validators, each
             # with its own reason; the generic cloud-optics refusal names the
             # rest.
-            own_reason = {27: "module_mp_udm.F:411",
+            own_reason = {27: "module_mp_udm.F:289,411",
                           95: "no total-ice partition"}.get(mp, "cloud-optics")
             assert refusal is not None and own_reason in refusal, (mp, refusal)
             assert "rrtmg_legacy" in refusal, (mp, refusal)

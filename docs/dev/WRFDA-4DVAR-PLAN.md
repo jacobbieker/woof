@@ -560,8 +560,9 @@ the two 4DEnVar runs' minimiser logs are the same words.
   `da_add_xa` before the TL model). Its final analysis (`da_solve.inc`
   1030-1033) calls `vpatox` but not `da_add_xa`, so WRFDA writes the
   analysis without the ensemble increment. Ported in 4D.6.H4.
-- **`alpha_hydrometeors`**: not ported (needs hydrometeor `ep` fields and
-  the cloud control variables; stays under "Not yet").
+- **`alpha_hydrometeors`**: ported 2026-12-22 with `cloud_cv_options` 2 and 3
+  (docs/var.md); lanes `ah3-*`: `MP=6 MEMBERS=... WRFVAR7='cloud_cv_options=3,'
+  WRFVAR16='alpha_hydrometeors=.true.,'` with `run_hybrid.sh` and `run_4denvar.sh`.
 
 ## 4D.6.M1: 4DEnVar on the device tiers (2026-12-08)
 
@@ -746,9 +747,9 @@ observation type of 3D-Var, FGAT and 4D-Var; docs/var.md, "Lightning", has the m
   (`validate_km_opt`), so `--nl-model window` makes the window's own
   binary64 run the nonlinear model, as the L1 harness
   (tests/_var4d_l1_case.py) does.
-- **Not ported here.** An adaptive time step (refused). A window longer than
-  one boundary interval is refused unless `--var4d-multi-interval` is given
-  (2026-12-21, woof's own; docs/var.md).
+- **woof's own, opt-in (2026-12-21; docs/var.md).** A window longer than one
+  boundary interval (`--var4d-multi-interval`) and an adaptive time step
+  (`--var4d-adaptive-step`); both are refused without the flag.
 - **Slots for the other 4D items.** `_var4d_kwargs` in `woof/var_cli.py`
   still refuses `--var4d-lbc`, `--jcdfi-use`, `--multi-inc`, the radiances
   and the hybrid by name. Each one's flag goes in `_VAR4D_FLAGS` and its
@@ -1778,7 +1779,7 @@ WRFDA 4.8.1 and 4.7.1 run 4D-Var with the hybrid B; woof refused it by name
   increment has T max 4.83 K and U rms 1.20 m/s, `"wrfda"`'s 0.109 K and
   0.079 m/s.
 - **Not ported.** Hybrid with `var4d_lbc`, with `multi_inc`,
-  `alphacv_method = 1`, `alpha_hydrometeors`. Radiances and `jcdfi` with
+  `alphacv_method = 1`. Radiances and `jcdfi` with
   the hybrid run (their blocks follow alpha) but no oracle lane covers them.
 
 ## WOOF-RDA and the fork's DA (decisions D1-D8, 2026-12-10)

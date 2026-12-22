@@ -139,7 +139,70 @@ sources but never switched on. The stubs' `MPAS_forcing_init_*` now return
 for the group `shortwave_monthly_observations` (the stream gives its three
 fields), and `mpas_ocn_tracer_short_wave_absorption_variable.F` alone is
 compiled with `-finit-integer=1`: it reads `minLevelCell(iCell)` ahead of its
-cell loop, with `iCell` unset. No earlier case changed.
+cell loop, with `iCell` unset. Seven more cases hold the active tracers'
+surface and interior restoring, exponential decay, ideal age and
+transit-time distribution (their forcing subpools are in those cases'
+streams only). No earlier case changed.
+
+Two cases (`e3sm_outside_zero_split`, `e3sm_outside_zero_rk4`, the same file)
+hold zeros where E3SM's step reads outside the water (below each column, and in
+row nCells+1), for `woof_e3sm_outside_columns = 'zero'`.
+
+One case (`e3sm_one_level_edges_redi`, the same file, 2026-12-22, the CVMix
+build) gives every fifth cell a single level, so Redi's along-layer term runs
+on one-level edges, where E3SM adds it twice; tracer advection is off, since
+the lane refuses one-level columns under the monotone advection.
+
+Eight cases of CVMix and KPP (`e3sm_cvmix_*`, the same file, 2026-12-22) come
+from a build with `CVMIX_SOURCE`: E3SM's `mpas_ocn_vmix_cvmix.F` (pinned in
+SOURCES.sha256) and the ten modules of CVMix-src
+`52aac958e05cdb2471dc73f9ef7fb4e816c550f2`, the commit of E3SM's submodule
+(CVMIX_SOURCES.sha256), compiled verbatim at RKIND 8 in place of the stand-in.
+None of CVMix is in this repository. The previous step's boundary layer and
+non-local flux, and the ice, are drawn from a stream of their own (seed + 83).
+No earlier case changed.
+
+That CVMix commit and the Apache-2.0-licensed `fce42219` the port is taken
+under (NOTICE, section 18; `../mpas_ocean_cvmix/PROVENANCE.md` for v8.4.2's)
+were compared for the routines E3SM reaches, `lStokesMOST` off as E3SM leaves
+it:
+
+| result | routines |
+|---|---|
+| identical | `cvmix_kpp_compute_nu_at_OBL_depth_LMD94`, `cvmix_kpp_compute_enhanced_diff`, `cvmix_kpp_compute_kOBL_depth`, the 'ParabolicNonLocal' shapes in `cvmix_coeffs_kpp_low` |
+| differ, same result on E3SM's path | `cvmix_kpp_compute_OBL_depth_low` (the Ekman limit included: both cap under stable forcing off the equator), `cvmix_kpp_compute_bulk_Richardson`, `cvmix_kpp_compute_unresolved_shear` (no Langmuir entrainment), the turbulent scales, `cvmix_init_kpp`, `cvmix_math_evaluate_cubic` (its derivative, unused with `lnoDGat1`), `cvmix_coeffs_shear_low` (`PP_kappa_b`, 0 here), the convection |
+| not ported | `cvmix_coeffs_kpp_low` with `config_cvmix_kpp_use_enhanced_diff = .false.`, where E3SM's commit leaves the interface under the boundary layer at zero and `fce42219` keeps the interior value: refused by name |
+
+`oracle-r8-landice.npz` (2026-12-22) holds ten cases of the land-ice fluxes and the subglacial
+runoff, from sources already pinned and compiled. With either on, the driver now calls
+`ocn_forcing_build_fraction_absorbed_array`, `ocn_surface_land_ice_fluxes_build_arrays` and
+`ocn_surface_land_ice_fluxes_accumulate_fluxes` before the step, as `ocn_forward_mode_run` does.
+Their inputs come from a stream of their own (seed + 89): ice over about half the cells, a fifth
+of it grounded, and in the melt cases water on both sides of its freezing point. In exact mode the
+ISOMIP case only freezes: E3SM evaluates its freezing point at the boundary layer's temperature,
+not its salinity. The kinetic energy in row nCells+1, which a boundary edge's top drag reads, is
+0 in these cases, as MPAS allocates it. No earlier case changed.
+
+`oracle-r8-latitude.npz` (2026-12-22) holds two cases of CVMix's latitude-dependent background, from
+sources already pinned and compiled. Its cells lie between 79 S and 77 N, some of them inside each
+case's taper. In the PP shear case E3SM's diffusivity goes down to minus the background. No earlier
+case changed.
+
+`oracle-r8-tides.npz` (2026-12-22) holds six cases of the tidal potential, the tidal boundary and the
+topographic wave drag, from sources already pinned and compiled. The driver now sets the calendar when
+the potential is on, repeats `ocn_vel_forcing_topographic_wave_drag_init` after the starting
+diagnostics (`ocn_forward_mode_init` runs it there: it reads `layerThickEdgeMean`), and calls
+`ocn_tidal_forcing_build_array` after the land-ice arrays, as `ocn_forward_mode_run` does. The inputs
+come from a stream of their own (seed + 101). No earlier case changed.
+
+`oracle-r8-frazil.npz` (2026-12-22) holds four cases of frazil ice, from sources already pinned and
+compiled. The driver now calls `ocn_frazil_forcing_build_arrays` before the land-ice arrays, as
+`ocn_forward_mode_run` does; it returns at once with the option off. The inputs come from a stream
+of their own (seed + 97): water within 0.2 C of -1.9 C, so ice forms and melts in one column, a third
+of the columns too warm and some fresher than the ice's reference salinity. The cases set E3SM's own
+open-ocean freezing coefficients: with the v8.4.2 table's -1.8 C on top of E3SM's liquidus no ice
+forms. No earlier case changed.
+
 `oracle-r4.npz` (2026-12-21) holds 11 of the cases at RKIND 4
 (`run_split_step_r4`, the same sources with `-DSINGLE_PRECISION`; the case
 list is `R4_CASES`). Each real input is the r8 case's rounded once to

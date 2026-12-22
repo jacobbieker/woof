@@ -3194,6 +3194,9 @@ def execute_experiment(
         # records are read before anything reports the run complete.
         settle_health("at the end of the run")
         drain_health()
+        if station_outputs:
+            from woof.core.tslist import warn_absent_from_every_domain
+            warn_absent_from_every_domain(station_outputs)
     except BaseException as error:
         # Drained on every exit: the in-flight checkpoint (taken before
         # whatever failed) is finished and published, or removed whole.

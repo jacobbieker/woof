@@ -1,0 +1,14 @@
+# CVMix at the commit E3SM v3.2.0's cvmix submodule names (CVMix/CVMix-src,
+# 52aac958e05cdb2471dc73f9ef7fb4e816c550f2, src/shared), compiled verbatim
+# into the RKIND 8 oracle when CVMIX_SOURCE names a copy.  build.sh refuses
+# to build if any differs from its pin.  None of them is in this repository.
+76437bfe12ee357f342c3f288cd169dbbd64751818b61cbc668fc4b4d2dab87d  cvmix_kinds_and_types.F90
+c43be237e738cbf4267861b020252cd9ab8d05bd4bc86b39ece2d16b623ff3ed  cvmix_utils.F90
+a5fd86a41ad82fc896926dbf0c40ef57bb0e2db23aaebed3cd4e3fa2fcde2f3b  cvmix_math.F90
+94819298c6a176ac4bc62fcee20798f1244cedd80d18e453faa6a9332528d7d9  cvmix_put_get.F90
+a44b017a5cdfeb2f9d837df743b7f9143c71a79c79423b8d00d8dd39dab57dff  cvmix_background.F90
+7359e1622837486c7e7b287578ac2c2a048c3cdd9e8bf293fb75e8ef7b0f3b6f  cvmix_convection.F90
+46b213a95d2c8f750b126f37579c34452a796a61346f1575c75193c317b160fb  cvmix_shear.F90
+e5315ae1d779ca7f2d4372f45668437e86492958aac5ac45f8453e1d36a19a49  cvmix_tidal.F90
+0234e4ba1048a002348ed8f2e32cd705c5a356a74782eaefc829dcc463513f54  cvmix_ddiff.F90
+571a6e1bacd7f0d6c48fbfa4470db5efaa1baa806eab2bc42c1969beb273cb2b  cvmix_kpp.F90

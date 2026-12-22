@@ -2668,6 +2668,7 @@ tests/test_radar_tten_cycle_gpu.py
 tests/test_radiation_allocation_bound.py
 tests/test_radtran_kernel_words_gpu.py
 tests/test_radtran_wrf_diagnostic.py
+tests/test_rda_host_tables_gpu.py
 tests/test_relocation_output_refs_gpu.py
 tests/test_resident_health_ledger_gpu.py
 tests/test_ring_frame.py
@@ -2680,6 +2681,7 @@ tests/test_rrtmgk_ozone_routing.py
 tests/test_rtm_emulator.py
 tests/test_ruc_wrf481_ilnb.py
 tests/test_sfire_deferred_reads_gpu.py
+tests/test_sfire_spotting_compact_history_parallel.py
 tests/test_sfire_spotting_generate_parallel.py
 tests/test_sfire_spotting_select_parallel.py
 tests/test_sfire_suppression.py

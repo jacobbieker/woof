@@ -518,6 +518,51 @@ def test_moist_window_advects_qv_and_starts_qc_qr_at_zero():
     np.testing.assert_allclose(g1["qv"], w4.from_window(r(q0) + 0.07 * th1), rtol=1e-14)
 
 
+class _CloudWindow(FakeWindow):
+    """A moist window with microphysics: qc and qr feed theta and qv."""
+
+    physics = "wrfplus"
+
+    @classmethod
+    def _step(cls, d):
+        d = FakeWindow._step(d)
+        d["thp"] = d["thp"] + 0.3 * d["qc"] - 0.2 * d["qr"]
+        d["qv"] = d["qv"] + 0.6 * d["qr"]
+        return d
+
+    @classmethod
+    def _step_ad(cls, a):
+        a = dict(a)
+        a["qr"] = a["qr"] + 0.6 * a["qv"] - 0.2 * a["thp"]
+        a["qc"] = a["qc"] + 0.3 * a["thp"]
+        return FakeWindow._step_ad(a)
+
+
+def test_hydrometeors_start_the_window_with_cloud_cv_options():
+    """The TL state's qc and qr (cloud_cv_options 2 or 3) start the window's, a species it lacks (qi) moves
+    nothing, and the adjoint returns theirs only when asked (FourDObsTerm asks)."""
+    model = w4.WindowModel(_CloudWindow(5, 4, 3, 4, moist=True), 2, to_device=np.asarray, to_host=np.asarray)
+    rng = np.random.default_rng(12)
+    g0 = _tl_state(rng, 5, 4, 3)
+    cloud = {k: rng.normal(size=(5, 4, 3)) for k in ("qc", "qr", "qi")}
+    f = [_tl_state(rng, 5, 4, 3) for _ in range(3)]
+    plain = model.tl(g0, 3)
+    gs = model.tl({**g0, **cloud}, 3)
+    assert np.any(gs[1]["t_2"] != plain[1]["t_2"]) and "qi" not in model.window.last_dx0
+    assert not {"qc", "qr"} & set(model.ad(f))
+    model.hydro_adjoint = True
+    a = model.ad(f)
+    lhs = sum(_dot(g, x) for g, x in zip(gs, f))
+    rhs = _dot(g0, a) + sum(float(np.sum(cloud[k] * a[k])) for k in ("qc", "qr"))
+    assert abs(lhs) > 1.0 and lhs == pytest.approx(rhs, rel=1e-12) and set(a) == set(g0) | {"qc", "qr"}
+    # WRFPLUS without microphysics has g_qv only
+    dry = w4.WindowModel(FakeWindow(5, 4, 3, 4, moist=True), 2, to_device=np.asarray, to_host=np.asarray)
+    assert dry.hydro == ()
+    no_mp = _CloudWindow(5, 4, 3, 4, moist=True)
+    no_mp.mp_physics = 0
+    assert w4.WindowModel(no_mp, 2, to_device=np.asarray, to_host=np.asarray).hydro == ()
+
+
 def test_slot_zero_is_wrfda_start_and_qv_persists():
     model, dims = _fake()
     g0 = _tl_state(np.random.default_rng(1), *dims)
@@ -680,6 +725,29 @@ def test_checkpoint_policy():
         with pytest.raises(ValueError, match=msg):
             w4.WindowModel(FakeWindow(nx, ny, nz, 4), 2, to_device=np.asarray, to_host=np.asarray,
                            checkpoint=bad)
+
+
+def test_slot_steps_dot_product():
+    """Slots at uneven states (``slot_steps``, an adaptive window's): the TL's
+    slots are the window's at those states and the adjoint its transpose."""
+    nx, ny, nz = 5, 4, 3
+    win = FakeWindow(nx, ny, nz, 7, moist=True)
+    win.step_seconds = (10.0, 20.0, 30.0, 6.0, 9.0, 7.0, 8.0)
+    m = w4.WindowModel(win, None, slot_steps=(0, 2, 3, 7), checkpoint="slot", to_device=np.asarray, to_host=np.asarray)
+    assert m.sps == 1 and m._slots(4) == [0, 2, 3, 7] and m.slot_seconds == (0.0, 30.0, 60.0, 90.0)
+    rng = np.random.default_rng(3)
+    g0 = _tl_state(rng, nx, ny, nz)
+    fs = [_tl_state(rng, nx, ny, nz) for _ in range(4)]
+    slots = m.tl(g0, 4)
+    lhs = sum(_dot(g, f) for g, f in zip(slots, fs))
+    assert abs(lhs) > 1.0 and lhs == pytest.approx(_dot(g0, m.ad(fs)), rel=1e-12)
+    with pytest.raises(ValueError, match="slot_steps name 4"):
+        m.tl(g0, 3)
+    for bad in ((0, 2, 2, 7), (1, 3, 7), (0, 3, 6)):
+        with pytest.raises(ValueError, match="must ascend from 0"):
+            w4.WindowModel(win, None, slot_steps=bad, to_device=np.asarray, to_host=np.asarray)
+    with pytest.raises(ValueError, match="steps_per_slot=None"):
+        w4.WindowModel(win, 1, slot_steps=(0, 7), to_device=np.asarray, to_host=np.asarray)
 
 
 def test_relinearise_from_start():
