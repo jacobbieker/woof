@@ -389,10 +389,11 @@ def capped_downdraft_rain_floor_due(cfg) -> bool:
 
 
 @lru_cache(maxsize=None)
-def _kf_module(device, trigger=1, rain_floor=False, kmax=None):
+def _kf_module(device, trigger=1, rain_floor=False, kmax=None, cell_dx=False):
     """kernels/kf.cu for one device, compiled unflushed and uncontracted.
     ``rain_floor``: RunConfig.kf_capped_downdraft_rain_floor (FQ11), the
-    unit compiled with its define."""
+    unit compiled with its define.  ``cell_dx``: RunConfig.cumulus_cell_dx,
+    the column kernel reading one spacing per column."""
     import cupy as cp
     from woof import nvrtc_ptx_cache as compiler
     from woof.certify.kernel_manifest import record_module
@@ -408,6 +409,11 @@ def _kf_module(device, trigger=1, rain_floor=False, kmax=None):
                          in CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES) + source
         key += "[" + ",".join(f"{name}={value}" for name, value
                               in CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES) + "]"
+    if cell_dx:
+        from woof.core.cumulus_cell_dx import CELL_DX_DEFINES
+        for name, value in CELL_DX_DEFINES:
+            source = f"#define {name} {value}\n" + source
+            key += f"[{name}={value}]"
     if kmax is not None:
         # A column deeper than the shipped guard: the same unit, its guard
         # raised (kf.cu takes KF_KMAX by #ifndef; nothing is sized by it).
@@ -425,13 +431,14 @@ def _kf_module(device, trigger=1, rain_floor=False, kmax=None):
     return module
 
 
-def _kf_function(name: str, trigger=1, rain_floor=False, nz=None):
+def _kf_function(name: str, trigger=1, rain_floor=False, nz=None,
+                 cell_dx=False):
     """One entry of kernels/kf.cu on the current device."""
     import cupy as cp
 
     kmax = int(nz) if nz is not None and int(nz) > _KMAX else None
     return _kf_module(cp.cuda.runtime.getDevice(), trigger,
-                      bool(rain_floor), kmax).get_function(name)
+                      bool(rain_floor), kmax, bool(cell_dx)).get_function(name)
 
 
 def launch_kf(u, v, temperature, qv, pressure, rho, exner, dz, w0avg, *,
@@ -463,8 +470,11 @@ def launch_kf(u, v, temperature, qv, pressure, rho, exner, dz, w0avg, *,
     CLDFRA_SH_KF, QC_KF and QI_KF as ``cldfra_dp``/``cldfra_sh``/
     ``qc_kf``/``qi_kf``.  ``rain_floor`` is RunConfig.
     kf_capped_downdraft_rain_floor (FQ11); the default is WRF's arithmetic.
+    ``dx`` is one number, or a float32 device array with one spacing per
+    column (RunConfig.cumulus_cell_dx).
     """
     import cupy as cp
+    from woof.core.cumulus_cell_dx import dx_argument, is_column
 
     columns = {"u": u, "v": v, "temperature": temperature, "qv": qv,
                "pressure": pressure, "rho": rho, "exner": exner,
@@ -479,7 +489,7 @@ def launch_kf(u, v, temperature, qv, pressure, rho, exner, dz, w0avg, *,
                 or array.dtype != DTYPE or not array.flags.c_contiguous):
             raise ValueError(f"{name} must be a C-contiguous float32 CuPy "
                              f"array with shape {shape}")
-    for name, value in (("dx", dx), ("dt", dt)):
+    for name, value in (("dx", 1.0 if is_column(dx) else dx), ("dt", dt)):
         if not np.isfinite(value) or value <= 0.0:
             raise ValueError(f"KF {name} must be positive and finite, got {value}")
     if not np.isfinite(cudt_minutes) or cudt_minutes < 0.0:
@@ -515,8 +525,9 @@ def launch_kf(u, v, temperature, qv, pressure, rho, exner, dz, w0avg, *,
     if trigger == 2 and tpart is None:
         tpart = trigger2_perturbations(temperature, rqvften, dz,
                                        rain_floor=rain_floor)
-    kernel = _kf_function("kf_column", trigger, rain_floor, nz)
     ncol = ny * nx
+    dx_arg, cell_dx = dx_argument(dx, ncol)
+    kernel = _kf_function("kf_column", trigger, rain_floor, nz, bool(cell_dx))
     # The column arrays live in a global workspace sized to the threads in
     # flight; columns go in tiles of `tile`, each launched with the same
     # one-thread-one-column mapping shifted by `col0`.
@@ -536,7 +547,7 @@ def launch_kf(u, v, temperature, qv, pressure, rho, exner, dz, w0avg, *,
             out["updraft_mass_flux"], out["downdraft_mass_flux"],
             *cloud, ws,
             DTYPE(table.pressure_top), DTYPE(table.pressure_reciprocal),
-            DTYPE(table.thetae_reciprocal), DTYPE(dx), DTYPE(dt),
+            DTYPE(table.thetae_reciprocal), dx_arg, DTYPE(dt),
             DTYPE(cudt_minutes), np.int32(phase_mode),
             np.int32(1 if f_qr else 0),
             np.int32(1 if cloud_diagnostics else 0),
@@ -868,8 +879,10 @@ def launch_kf_old(u, v, w, temperature, qv, pressure, rho, dz, exner,
     ``nca > 0.5*dt`` is skipped exactly as WRF skips it.  Returns the WRF
     outputs, ``nca_out`` (the new NCA where the column triggered, the old
     one elsewhere) and ``fatal`` (see :data:`KF_OLD_FATAL_MESSAGES`).
+    ``dx`` is one number or a float32 device array, one per column.
     """
     import cupy as cp
+    from woof.core.cumulus_cell_dx import is_column
 
     shape = temperature.shape
     if len(shape) != 3:
@@ -886,7 +899,7 @@ def launch_kf_old(u, v, w, temperature, qv, pressure, rho, dz, exner,
                 or array.dtype != DTYPE or not array.flags.c_contiguous):
             raise ValueError(f"{name} must be a C-contiguous float32 CuPy "
                              f"array with shape {want}")
-    for name, value in (("dx", dx), ("dt", dt)):
+    for name, value in (("dx", 1.0 if is_column(dx) else dx), ("dt", dt)):
         if not np.isfinite(value) or value <= 0.0:
             raise ValueError(
                 f"KF {name} must be positive and finite, got {value}")
@@ -911,10 +924,13 @@ def launch_kf_old(u, v, w, temperature, qv, pressure, rho, dz, exner,
         # The kernel touches these only when kf_edrates == 1.
         placeholder = cp.empty((1,), dtype=DTYPE)
         edrates = (placeholder,) * 5
-    from woof.core.kernels import get_kernel
+    from woof.core.kernels import get_kernel, get_kernel_int_defines
+    from woof.core.cumulus_cell_dx import dx_argument
 
-    kernel = get_kernel("kf_old", "kf_old_column")
     ncol = ny * nx
+    dx_arg, cell_dx = dx_argument(dx, ncol)
+    kernel = (get_kernel_int_defines("kf_old", "kf_old_column", cell_dx)
+              if cell_dx else get_kernel("kf_old", "kf_old_column"))
     tile = kf_tile_columns(kernel, ncol)
     ws = cp.empty(kf_old_workspace_floats(nz, tile), dtype=DTYPE)
     from woof.core.cu99_launch import launch_tiles
@@ -924,7 +940,7 @@ def launch_kf_old(u, v, w, temperature, qv, pressure, rho, dz, exner,
             out["rqrcuten"], out["rqicuten"], out["rqscuten"],
             out["raincv"], out["pratec"], out["nca_out"],
             out["cu_act_flag"], out["fatal"], *edrates, ws),
-            (dt, dx, cudt_minutes),
+            (dt, dx_arg if cell_dx else dx, cudt_minutes),
             (int(bool(adaptive)), int(stepcu), int(species.warm_rain),
              int(species.f_qi), int(species.f_qs), int(species.f_qr),
              int(bool(kf_edrates)), nz, ny, nx),
@@ -997,11 +1013,17 @@ class KainFritsch:
 
         A weak reference: the driver owns this callable, so a strong one
         would be a cycle.  Only the old scheme reads it -- KF-eta's kernel
-        computes every column and the driver masks held ones.
+        computes every column and the driver masks held ones.  Both read the
+        driver's column spacing under ``cumulus_cell_dx``.
         """
         import weakref
 
         self._driver_ref = weakref.ref(driver)
+
+    def _scheme_dx(self, cfg):
+        from woof.core.cumulus_cell_dx import scheme_dx
+        driver = None if self._driver_ref is None else self._driver_ref()
+        return scheme_dx(cfg, driver, self.w0avg.shape[1:])
 
     def ensure_trigger_history(self, state):
         """Materialise ``w0avg`` NOW rather than on the first due call.
@@ -1102,7 +1124,7 @@ class KainFritsch:
             atmosphere["u"], atmosphere["v"], atmosphere["temperature"],
             atmosphere["qv"], atmosphere["pressure"], atmosphere["rho"],
             atmosphere["exner"], atmosphere["dz"], self.w0avg,
-            dx=cfg.dx, dt=clock_dt, cudt_minutes=float(cfg.cudt_minutes),
+            dx=self._scheme_dx(cfg), dt=clock_dt, cudt_minutes=float(cfg.cudt_minutes),
             phase_mode=phase_mode,
             trigger=cfg.kfeta_trigger, rqvften=getattr(state, "rqvften", None),
             f_qr=kf_has_rain_for_microphysics(cfg.mp_physics),
@@ -1164,7 +1186,7 @@ class KainFritsch:
             atmosphere["temperature"], atmosphere["qv"],
             atmosphere["pressure"], atmosphere["rho"], atmosphere["dz"],
             atmosphere["exner"], self.w0avg, nca,
-            dx=cfg.dx, dt=clock_dt, cudt_minutes=float(cfg.cudt_minutes),
+            dx=self._scheme_dx(cfg), dt=clock_dt, cudt_minutes=float(cfg.cudt_minutes),
             adaptive=bool(getattr(cfg, "use_adaptive_time_step", False)),
             stepcu=stepcu, species=species, kf_edrates=self.kf_edrates)
         raise_kf_old_fatal(result["fatal"])
@@ -1227,8 +1249,10 @@ def launch_kfcup_columns(buffers, *, dt, dx, ntst, numbins, thbinsize, rbinsize,
                          rain_floor=False):
     """Run the complete CuP column on device, retaining all output words.
     ``rain_floor`` is RunConfig.kf_capped_downdraft_rain_floor (FQ11); the
-    default is WRF's arithmetic."""
+    default is WRF's arithmetic.  ``dx`` is one number or a float32 device
+    array, one per column."""
     import cupy as cp
+    from woof.core.cumulus_cell_dx import dx_argument, is_column
     from woof.core.kernels import get_kernel
     lev=buffers['lev_in']
     if lev.ndim!=3 or lev.shape[0]!=len(KFCUP_LEVEL_INPUTS):
@@ -1246,7 +1270,7 @@ def launch_kfcup_columns(buffers, *, dt, dx, ntst, numbins, thbinsize, rbinsize,
             raise ValueError(f'KF-CuP {key} must be contiguous {dtype} with shape {shape}')
     if isinstance(numbins,(bool,np.bool_)) or int(numbins)!=numbins or not 1<=numbins<=46340:
         raise ValueError('KF-CuP numbins must be an integer in [1,46340] to keep the PDF square index within int32')
-    for key,x in [('dt',dt),('dx',dx),('thbinsize',thbinsize),('rbinsize',rbinsize)]:
+    for key,x in [('dt',dt),('dx',1. if is_column(dx) else dx),('thbinsize',thbinsize),('rbinsize',rbinsize)]:
         if not np.isfinite(x) or x<=0:
             raise ValueError(f'KF-CuP {key} must be positive and finite')
     for key,x in [('mindeepfreq',mindeepfreq),('minshallowfreq',minshallowfreq)]:
@@ -1255,10 +1279,12 @@ def launch_kfcup_columns(buffers, *, dt, dx, ntst, numbins, thbinsize, rbinsize,
     if ntst<1 or flags<0 or flags>15:
         raise ValueError('KF-CuP needs positive STEPCU and a four-bit phase mask')
     table=load_kf_table()
+    dx_arg,defines=dx_argument(dx,ncol)
     if rain_floor:
+        defines=CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES+defines
+    if defines:
         from woof.core.kernels import get_kernel_int_defines
-        kernel=get_kernel_int_defines('kfcup','kfcup_column',
-                                      CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES)
+        kernel=get_kernel_int_defines('kfcup','kfcup_column',defines)
     else:
         kernel=get_kernel('kfcup','kfcup_column')
     # At most one 32-thread block per SM is in this allocation. A larger
@@ -1274,7 +1300,7 @@ def launch_kfcup_columns(buffers, *, dt, dx, ntst, numbins, thbinsize, rbinsize,
     status.fill(0)
     args=tuple(buffers[k] for k in ('lev_in','sca_in','kpbl','held','iheld','lev_out'))
     args+=_device_table()+(DTYPE(table.pressure_top),DTYPE(table.pressure_reciprocal),
-        DTYPE(table.thetae_reciprocal),DTYPE(dt),DTYPE(dx),np.int32(ntst),
+        DTYPE(table.thetae_reciprocal),DTYPE(dt),dx_arg,np.int32(ntst),
         np.int32(numbins),DTYPE(thbinsize),DTYPE(rbinsize),DTYPE(mindeepfreq),
         DTYPE(minshallowfreq),np.int32(flags),ws,status,np.int32(nz),np.int32(ncol))
     for col0 in range(0,ncol,tile):
@@ -1387,7 +1413,8 @@ class KFCumulusPotential(KainFritsch):
         flags|=2 if getattr(state,'qr',None) is not None else 0
         flags|=4 if getattr(state,'qi',None) is not None else 0
         flags|=8 if getattr(state,'qs',None) is not None else 0
-        launch_kfcup_columns(b,dt=dt,dx=cfg.dx,
+        from woof.core.cumulus_cell_dx import scheme_dx
+        launch_kfcup_columns(b,dt=dt,dx=scheme_dx(cfg,self._driver,(ny,nx)),
             ntst=max(int(np.floor(cfg.cudt_minutes*60/dt+0.5)),1),
             flags=flags,workspace=self._ws,status=self._cup_status,
             rain_floor=capped_downdraft_rain_floor_due(cfg),**{k:getattr(cfg,k,v) for k,v in KFCUP_PARAMETER_DEFAULTS.items() if k!='shallowcu_forced_ra'})

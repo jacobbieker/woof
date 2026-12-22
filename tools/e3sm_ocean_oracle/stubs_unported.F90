@@ -57,8 +57,10 @@ contains
 end module ocn_vmix_cvmix
 #endif
 
+#ifndef E3SM_GOTM
 module ocn_vmix_gotm
-  ! mpas_ocn_vmix_gotm.F: GOTM (E3SM's GOTMcode submodule)
+  ! mpas_ocn_vmix_gotm.F: GOTM (E3SM's GOTMcode submodule; compiled
+  ! with GOTM_SOURCE at RKIND 8)
   use mpas_kind_types
   use mpas_derived_types
   use mpas_pool_routines
@@ -95,6 +97,7 @@ contains
     call refuse_unported('ocn_vmix_gotm_finalize (config_use_gotm)')
   end subroutine ocn_vmix_gotm_finalize
 end module ocn_vmix_gotm
+#endif
 
 module ocn_tracer_ecosys
   ! mpas_ocn_tracer_ecosys.F: MARBL

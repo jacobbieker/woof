@@ -30,7 +30,7 @@ import numpy as np
 
 from .errors import MpasPortError
 
-CONTRACT = "gpuwm-hex.branch-ensemble/v1"
+CONTRACT = "gpuwm-hex.branch-ensemble/v2"
 KINDS = ("reseed", "random-field")
 VARIABLES = ("theta", "qv")
 ENV = "WOOF_HEX_BRANCH_CHILD"
@@ -54,11 +54,16 @@ def requested(args) -> bool:
 
 
 def add_branch_arguments(parser) -> None:
-    parser.add_argument("--branch-at-hours", type=float, default=None, metavar="H",
+    parser.add_argument("--branch-at-hours", default=None, metavar="H[,H...]",
                         help="with --members N: member 0 runs unperturbed and writes its checkpoint at hour H; the "
                              "other N-1 members restore it, take their own seeded perturbation and run on, for "
                              "C + (N-1) C (T-H)/T instead of N C. Statistics before H are suppressed; one shared "
-                             "start (a source with members, --lagged and per-member starts are refused)")
+                             "start (a source with members, --lagged and per-member starts are refused). Several "
+                             "hours make a branch tree (see --branch-fanout)")
+    parser.add_argument("--branch-fanout", default=None, metavar="K[,K...]",
+                        help="a branch tree: at each --branch-at-hours time every member alive spawns K-1 children "
+                             "(K descendants each, itself included), each carrying 1/K of its parent's weight; one K "
+                             "per hour, and --members is their product (default: one hour, K = --members)")
     parser.add_argument("--branch-perturbation", choices=KINDS, default="reseed",
                         help="at H: reseed (new stochastic-physics keys from H, the default) or random-field (a "
                              "smooth Gaussian increment of --branch-amplitude)")
@@ -79,6 +84,7 @@ def unread_words(args):
         return None
     given = [flag for flag, name, default in (
         ("--branch-perturbation", "branch_perturbation", "reseed"), ("--branch-amplitude", "branch_amplitude", None),
+        ("--branch-fanout", "branch_fanout", None),
         ("--branch-length-km", "branch_length_km", 500.0), ("--branch-inflation", "branch_inflation", 1.0))
         if getattr(args, name, default) != default]
     return f"{', '.join(given)} shape a branched ensemble; give --branch-at-hours H too" if given else None
@@ -116,15 +122,23 @@ def parse_count(spec) -> int:
 
 def validate(args, *, run_hours, count) -> dict:
     """The branch settings of one run, or a refusal naming the setting."""
-    hours = args.branch_at_hours
-    if not math.isfinite(hours) or hours <= 0:
-        raise BranchRefusal(f"--branch-at-hours must be a positive number of hours, got {hours!r}")
-    if not hours < float(run_hours):
-        raise BranchRefusal(f"--branch-at-hours {hours:g} is not before the end of the {float(run_hours):g} h forecast; "
-                            "the branched members would not run")
-    seconds = round(hours * 3600.0, 6)
-    if seconds != int(seconds):
-        raise BranchRefusal(f"--branch-at-hours {hours:g} is not a whole number of seconds")
+    from woof.ensemble import branch_tree
+    try:
+        hours = branch_tree.parse_list(args.branch_at_hours, float, "--branch-at-hours")
+        fanout = ([count] if args.branch_fanout is None and len(hours) == 1
+                  else branch_tree.parse_list(args.branch_fanout, int, "--branch-fanout")
+                  if args.branch_fanout is not None else None)
+        if fanout is None:
+            raise ValueError(f"--branch-at-hours names {len(hours)} times; give --branch-fanout with one fan-out each")
+        branch_tree.validate(hours, fanout, run_hours)
+    except ValueError as error:
+        raise BranchRefusal(str(error)) from None
+    if branch_tree.members(fanout) != count:
+        raise BranchRefusal(f"--branch-fanout {','.join(map(str, fanout))} makes {branch_tree.members(fanout)} members "
+                            f"and --members is {count}")
+    seconds = [round(h * 3600.0, 6) for h in hours]
+    if any(x != int(x) for x in seconds):
+        raise BranchRefusal("--branch-at-hours must be whole numbers of seconds")
     if getattr(args, "prepare_ahead", False):
         raise BranchRefusal("--prepare-ahead starts member forecasts before the others are prepared; a branched "
                             "ensemble runs its control first and takes no member queue. Leave it out")
@@ -144,8 +158,8 @@ def validate(args, *, run_hours, count) -> dict:
     if not math.isfinite(length) or length <= 0:
         raise BranchRefusal("--branch-length-km must be positive and finite")
     amplitude = parse_amplitudes(args.branch_amplitude) if kind == "random-field" else {}
-    return {"contract": CONTRACT, "hours": float(hours), "seconds": seconds, "kind": kind, "members": count,
-            "amplitude": amplitude, "inflation": inflation, "length_m": length * 1000.0,
+    return {"contract": CONTRACT, "hours": hours, "seconds": seconds, "fanout": fanout, "kind": kind,
+            "members": count, "amplitude": amplitude, "inflation": inflation, "length_m": length * 1000.0,
             "run_hours": float(run_hours)}
 
 
@@ -160,19 +174,27 @@ def control_provenance(member) -> dict:
 
 
 def child_rows(settings, members) -> list:
-    """One row per child: its key, lineage and the stochastic words it runs with (members[0] is the control)."""
+    """One row per child in spawn order: parent, key, lineage and the stochastic words it runs with.
+
+    ``members[0]`` is the control (the root); a child's key hashes its parent's lineage label, the branch time, its
+    slot among the parent's children at that time and the kind.
+    """
+    from woof.ensemble import branch_tree
     from woof.ensemble.lineage import branch_lineage
     from woof.ensemble.seeds import branch_key
     control = members[0]
+    nodes = branch_tree.tree(settings["fanout"])
     root = control_provenance(control)
-    parent = hashlib.sha256(root["label"].encode("utf-8")).hexdigest()[:16]
-    taken = {parent}
+    lineage = {0: root}
+    taken = set()
     rows = []
-    for index, member in enumerate(members[1:], 1):
-        key = branch_key(parent, settings["seconds"], index, settings["kind"], taken=taken)
+    for node in nodes[1:]:
+        parent_label = hashlib.sha256(lineage[node.parent]["label"].encode("utf-8")).hexdigest()[:16]
+        at = node.level - 1
+        key = branch_key(parent_label, settings["seconds"][at], node.child_of, settings["kind"], taken=taken)
         taken.add(key["label"])
         if settings["kind"] == "reseed":
-            stochastic = {**control["stochastic"], "member": index, "seed": key["seed"], "branch": True}
+            stochastic = {**control["stochastic"], "member": node.index, "seed": key["seed"], "branch": True}
             if not (stochastic.get("sppt") or stochastic.get("skeb")):
                 raise BranchRefusal("--branch-perturbation reseed reseeds stochastic physics and this run has none "
                                     "(--sppt/--skeb off); use --branch-perturbation random-field")
@@ -180,37 +202,60 @@ def child_rows(settings, members) -> list:
         else:
             stochastic = dict(control["stochastic"])
             increment = {name: value * settings["inflation"] for name, value in settings["amplitude"].items()}
-        branch = {"kind": settings["kind"], "at_hours": settings["hours"], "at_seconds": settings["seconds"],
-                  "parent_member": 0, **({} if increment is None else {"amplitude": increment,
-                                                                      "length_m": settings["length_m"]})}
-        rows.append({"run_id": member["run_id"], "member_index": index, "key": key, "stochastic": stochastic,
-                     "increment": increment, "branch": branch,
-                     "lineage": branch_lineage(root, branch, member=index, key=key)})
+        branch = {"kind": settings["kind"], "at_hours": settings["hours"][at], "at_seconds": settings["seconds"][at],
+                  "level": node.level, "parent_member": node.parent,
+                  **({} if increment is None else {"amplitude": increment, "length_m": settings["length_m"]})}
+        lineage[node.index] = branch_lineage(lineage[node.parent], branch, member=node.index, key=key)
+        rows.append({"run_id": members[node.index]["run_id"], "member_index": node.index, "parent": node.parent,
+                     "level": node.level, "key": key, "stochastic": stochastic, "increment": increment,
+                     "branch": branch, "lineage": lineage[node.index]})
     return rows
 
 
-def weights(members, present):
-    """The member weights of a frame (equal masses) over the members present in it."""
+def weights(members, mass, present):
+    """A frame's member weights: the masses of the members ``present`` in it."""
     from woof.ensemble.member_weights import weight_receipt
-    return weight_receipt(list(range(len(members))), None, present=present)
+    order = list(range(len(members)))
+    return weight_receipt(order, [mass.get(i, 1.0) for i in order], present=present)
+
+
+def epochs(settings, members):
+    """The frames' weight receipts by epoch: before the first branch time only the control, then each branch
+    time's members with the mass they inherited (``w_parent / k_j``)."""
+    from woof.ensemble import branch_tree
+    nodes = branch_tree.tree(settings["fanout"])
+    masses = branch_tree.epoch_weights(nodes, settings["fanout"])
+    starts = [0.0, *settings["hours"]]
+    ends = [*settings["hours"], settings["run_hours"]]
+    return [{"from_hours": a, "to_hours": b, "members_present": sorted(m), "suppressed": e == 0,
+             "weights": weights(members, m, sorted(m))}
+            for e, (a, b, m) in enumerate(zip(starts, ends, masses))]
+
+
+def cost_fraction(settings, count):
+    """(C + sum over spawned members of C (T - h) / T) / (N C)."""
+    from woof.ensemble import branch_tree
+    total, hours = settings["run_hours"], settings["hours"]
+    nodes = branch_tree.tree(settings["fanout"])
+    cost = 1.0 + sum((total - hours[n.level - 1]) / total for n in nodes[1:])
+    return cost / count
 
 
 def receipt(settings, members, rows, parent, *, suppressed_frames=()) -> dict:
     count = len(members)
-    h, total = settings["hours"], settings["run_hours"]
-    return {"contract": CONTRACT, "branch_at_hours": h, "branch_seconds": settings["seconds"],
-            "perturbation": settings["kind"], "amplitude": settings["amplitude"],
+    first = settings["hours"][0]
+    return {"contract": CONTRACT, "branch_at_hours": settings["hours"], "branch_seconds": settings["seconds"],
+            "fanout": settings["fanout"], "perturbation": settings["kind"], "amplitude": settings["amplitude"],
             "inflation": settings["inflation"], "control_run_id": members[0]["run_id"],
-            "parent_checkpoint": parent, "children": [
-                {"run_id": row["run_id"], "member": row["member_index"], "key": row["key"],
-                 "stochastic": row["stochastic"], "increment": row["increment"], "lineage": row["lineage"]}
-                for row in rows],
+            "parent_checkpoints": parent, "children": [
+                {"run_id": row["run_id"], "member": row["member_index"], "parent": row["parent"],
+                 "level": row["level"], "key": row["key"], "stochastic": row["stochastic"],
+                 "increment": row["increment"], "lineage": row["lineage"]} for row in rows],
             "statistics_before_branch": {"policy": "suppressed", "reason": suppressed_reason(),
-                                         "frames": list(suppressed_frames),
-                                         "weights": weights(members, [0])},
-            "statistics_after_branch": {"weights": weights(members, range(count))},
-            "cost_model": "C + (N-1) C (T-h)/T against N C for the full ensemble",
-            "cost_fraction": (1 + (count - 1) * (total - h) / total) / count,
+                                         "until_hours": first, "frames": list(suppressed_frames)},
+            "epochs": epochs(settings, members),
+            "cost_model": "C + sum over branched members of C (T-h)/T against N C for the full ensemble",
+            "cost_fraction": cost_fraction(settings, count),
             "dispersion_warning": UNDERDISPERSION}
 
 
@@ -282,7 +327,7 @@ def apply_child(spec, atmosphere, mesh, scalar_names) -> dict:
 # the run: one control, then the children from its checkpoint
 # ---------------------------------------------------------------------------------------------------------------
 def checkpoint_of(folder, seconds):
-    """The control's checkpoint at ``seconds`` under ``folder`` (``checkpoint.fHHH.pkl`` or ``checkpoint.tSSSSSSSS.pkl``)."""
+    """The checkpoint at ``seconds`` under ``folder`` (``checkpoint.fHHH.pkl`` or ``checkpoint.tSSSSSSSS.pkl``)."""
     names = {f"checkpoint.f{int(seconds // 3600):03d}.pkl"} if seconds % 3600 == 0 else set()
     names.add(f"checkpoint.t{int(seconds):08d}.pkl")
     found = sorted(path for path in Path(folder).rglob("checkpoint.*.pkl") if path.name in names)
@@ -315,24 +360,30 @@ def refuse_route(argv):
 def run_branched(value, members, args, status, env, *, mesh_kind="global", live=False, whole=None):
     """The forecast stage of a branched ensemble; the shape :func:`woof.hex.global_ensemble.run_forecasts` returns.
 
-    ``members`` are rows with ``init``, ``start_time``, ``hours`` and ``stochastic`` (member 0 is the control). Every
-    child reads the control's init (and boundaries) and its checkpoint at h.
+    ``members`` are rows with ``init``, ``start_time``, ``hours`` and ``stochastic`` (member 0 is the control, the
+    root of the tree). The members run in waves: the control with a checkpoint at every branch time, then the members
+    spawned at the first time from their parents' checkpoints, and so on; every member of a wave runs at once over the
+    cards. All read the control's init (and boundaries).
     """
+    from woof.ensemble import branch_tree
     from . import global_ensemble as ge
     work = Path(value["paths"]["work"])
     settings = value["branch"]
     if whole is not None and len(members) != len(whole):
         raise ge.EnsembleDoorError("a branched ensemble needs every member's start (they share one); "
                                    + ", ".join(m["run_id"] for m in whole if m not in members) + " has none")
-    control = members[0]
-    rows = child_rows(settings, members)
+    rows = {row["member_index"]: row for row in child_rows(settings, members)}
+    nodes = branch_tree.tree(settings["fanout"])
+    depth = len(settings["fanout"])
     devices = ge.forecast_devices(args.devices)
     cards = ge.card_slots(devices, 1)
     out, scratch = work / "ensemble" / "branch", work / "scratch" / "branch"
     out.mkdir(parents=True, exist_ok=True)
     scratch.mkdir(parents=True, exist_ok=True)
-    groups = []
+    groups, parents = [], {}
     status.stage("forecast", step_count=len(members))
+    lock = threading.Lock()
+    finished = [0]
 
     def argv_for(member, stochastic):
         # one card: the door's own one-card path, without the same-host rank flag member_forecast_argv appends
@@ -340,66 +391,71 @@ def run_branched(value, members, args, status, env, *, mesh_kind="global", live=
         refuse_route(argv)
         return argv
 
-    def run(argv, name, card, extra=None):
+    def run_member(node, card):
+        member = members[node.index]
+        row = rows.get(node.index)
+        argv = argv_for(member, member["stochastic"] if row is None else row["stochastic"])
+        levels = branch_tree.checkpoint_levels(node, depth)
+        if levels:
+            ge._set_flag(argv, "--checkpoint-hours", ",".join(f"{settings['hours'][level - 1]:g}" for level in levels))
+        extra = {}
+        if row is not None:
+            parent = parents.get((node.parent, node.level))
+            if parent is None:
+                member.update(forecast_returncode=None, forecast_log=members[node.parent].get("forecast_log"),
+                              forecast_error=f"{members[node.parent]['run_id']} wrote no checkpoint at "
+                                             f"{settings['hours'][node.level - 1]:g} h")
+                return
+            ge._set_flag(argv, "--restart-from", parent["path"])
+            extra = {ENV: json.dumps({"kind": row["branch"]["kind"], "key": row["key"], "increment": row["increment"],
+                                      "length_m": settings["length_m"], "parent_sha256": parent["sha256"],
+                                      "at_hours": row["branch"]["at_hours"]}, sort_keys=True)}
+        name = f"b{node.index:02d}"
         log = work / "ensemble" / f"{name}.log"
         began = time.monotonic()
-        rc = ge._cli(argv, log, {**env, "CUDA_VISIBLE_DEVICES": card, ge.MESH_KIND_ENV: mesh_kind, **(extra or {})})
-        return {"group": name, "card": card, "cards_per_member": 1, "returncode": rc, "log": str(log),
-                "seconds": round(time.monotonic() - began, 1), "out": str(out)}
+        rc = ge._cli(argv, log, {**env, "CUDA_VISIBLE_DEVICES": card, ge.MESH_KIND_ENV: mesh_kind, **extra})
+        result = {"group": name, "card": card, "cards_per_member": 1, "returncode": rc, "log": str(log),
+                  "seconds": round(time.monotonic() - began, 1), "out": str(out), "members": [member["run_id"]],
+                  "wave": node.level}
+        member.update(group=name, card=card, forecast=str(out / member["run_id"]), forecast_returncode=rc,
+                      forecast_log=str(log), **({} if row is None else {"branch": row["branch"], "lineage": row["lineage"]}))
+        if rc == 0:
+            for level in levels:
+                seconds = settings["seconds"][level - 1]
+                checkpoint = checkpoint_of(out / member["run_id"], seconds)
+                if checkpoint is None:
+                    member.update(forecast_returncode=None, forecast_error=(
+                        f"{member['run_id']} wrote no checkpoint at {settings['hours'][level - 1]:g} h under "
+                        f"{out / member['run_id']}"))
+                    break
+                with lock:
+                    parents[(node.index, level)] = {"member_id": node.index, "run_id": member["run_id"],
+                                                    "path": str(checkpoint), "sha256": file_sha256(checkpoint),
+                                                    "hours": settings["hours"][level - 1]}
+        with lock:
+            groups.append(result)
+            finished[0] += 1
+            status.step(finished[0], note=f"{name} on card {card} exited {rc}")
 
-    begin = argv_for(control, control["stochastic"])
-    ge._set_flag(begin, "--checkpoint-hours", f"{settings['hours']:g}")
-    row = run(begin, "b00", cards[0])
-    row["members"] = [control["run_id"]]
-    groups.append(row)
-    control.update(group="b00", card=cards[0], forecast=str(out / control["run_id"]), forecast_returncode=row["returncode"],
-                   forecast_log=row["log"])
-    parent = None
-    if row["returncode"] == 0:
-        checkpoint = checkpoint_of(out / control["run_id"], settings["seconds"])
-        if checkpoint is None:
-            control["forecast_returncode"] = None
-            control["forecast_error"] = (f"the control wrote no checkpoint at {settings['hours']:g} h under "
-                                         f"{out / control['run_id']}")
-        else:
-            parent = {"member_id": 0, "run_id": control["run_id"], "path": str(checkpoint),
-                      "sha256": file_sha256(checkpoint), "hours": settings["hours"]}
-    queue_rows = list(rows)
-    lock = threading.Lock()
-    child_groups = []
+    for wave in branch_tree.waves(nodes):
+        todo = list(wave)
 
-    def worker(card):
-        while True:
-            with lock:
-                if not queue_rows:
-                    return
-                item = queue_rows.pop(0)
-            member = members[item["member_index"]]
-            if parent is None:
-                member.update(forecast_returncode=None, forecast_error="the control's checkpoint is missing",
-                              forecast_log=control.get("forecast_log"))
-                continue
-            argv = argv_for(member, item["stochastic"])
-            ge._set_flag(argv, "--restart-from", parent["path"])
-            spec = {"kind": item["branch"]["kind"], "key": item["key"], "increment": item["increment"],
-                    "length_m": settings["length_m"], "parent_sha256": parent["sha256"]}
-            name = f"b{item['member_index']:02d}"
-            result = run(argv, name, card, {ENV: json.dumps(spec, sort_keys=True)})
-            result["members"] = [member["run_id"]]
-            with lock:
-                child_groups.append(result)
-                member.update(group=name, card=card, forecast=str(out / member["run_id"]),
-                              forecast_returncode=result["returncode"], forecast_log=result["log"],
-                              branch=item["branch"], lineage=item["lineage"])
-                status.step(len(child_groups) + 1, note=f"{name} on card {card} exited {result['returncode']}")
+        def worker(card):
+            while True:
+                with lock:
+                    if not todo:
+                        return
+                    node = todo.pop(0)
+                run_member(node, card)
 
-    threads = [threading.Thread(target=worker, args=(card,), daemon=True) for card in cards]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-    groups += sorted(child_groups, key=lambda g: g["group"])
-    summary = receipt(settings, members, rows, parent)
+        threads = [threading.Thread(target=worker, args=(card,), daemon=True) for card in cards]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+    groups.sort(key=lambda g: g["group"])
+    summary = receipt(settings, members, list(rows.values()),
+                      {f"{run}:{level}": value for (run, level), value in sorted(parents.items())})
     (work / "branch-ensemble.json").write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(f"[branch] {UNDERDISPERSION}", flush=True)
     failed = [m["run_id"] for m in members if m.get("forecast_returncode") != 0]

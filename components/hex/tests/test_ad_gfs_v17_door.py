@@ -210,7 +210,9 @@ def test_what_the_derivative_did_not_carry_is_named():
     """THE BREAKAGE THIS PREVENTS: a kernel with no derivative rule, or a pointer table the engine did not follow,
     dropped its part from the tangent and the adjoint alike and the door printed nothing."""
     class Window:
-        unruled_kernels = {"validate_prep_v841_f32", "some_kernel_f32"}
+        # the cumulus schemes' rates, which the gfs_v17 physics never reads, are not a missing part
+        unruled_kernels = {"validate_prep_v841_f32", "some_kernel_f32", "mpas_transport_handoff_v842_f32",
+                           "mpas_transport_source_baseline_v842_f32"}
         unfollowed_tables = {("other_kernel_f32", 4)}
     found = g.not_carried(Window())
     assert found == {"kernels_without_a_rule": ["some_kernel_f32"],
