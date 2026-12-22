@@ -963,8 +963,15 @@ class RegionalContract:
 #: host code only, no kernel text, launch or option moved, and on CuPy 14.2 every identity and request row is
 #: byte for byte as before. The former source set was
 #: 128cdde26f89795daee097b687aefda841aee06a435a62ca686583bf7669f242. Re-derived by tools/repin_source_tables.py.
+#: (54) 2026-12-22 (column-suite moisture advection): cuda_driver.py, the only changed member since (53). A
+#: WOOF column-suite step (full_physics) hands its cumulus scheme MPAS's (qv_new - qv_old)/dt from
+#: moisture_forcing_v841.transport_rates instead of the monotonic path's zero, so runs with cu_physics 3, 5, 6, 16
+#: or 93 change, on purpose. No other step reads the new lines and no regional boundary launch moved. A 1 h
+#: limited-area run (3,531 cells, 149 levels) wrote identical history before and after on the MPAS suite and on the
+#: column suite with cu_physics = 0. The former source set was
+#: db48648ec09f071964a374cede60356991aee749bfba93783a021375d5aedf0e. Re-derived by tools/repin_source_tables.py.
 MINTED_KERNEL_SET_SHA256 = (
-    "db48648ec09f071964a374cede60356991aee749bfba93783a021375d5aedf0e"
+    "32c57b73a40d2164bdf96fbea674aac7654b9930d0adbce856f527666b171450"
 )
 
 _DRY_MINT_CAVEAT = (
