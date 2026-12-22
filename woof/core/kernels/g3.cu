@@ -818,11 +818,20 @@ extern "C" __global__ void g3_column(
     float* __restrict__ ws,              // workspace, G3_SLOT_COUNT*(nz+1)*nt
     int nt, int col0, int nx, int ny, int nz_, int ibegc, int iendc,
     int jbegc, int jendc, int ishallow, int avedx, int ichoice, int fqi,
-    float dt_, float dx, float xlv, float cp_, float g_, float rv_)
+    float dt_,
+#ifdef CUMULUS_CELL_DX
+    const float* __restrict__ dx_column,
+#else
+    float dx,
+#endif
+    float xlv, float cp_, float g_, float rv_)
 {
     G3Params P;
     P.nx = nx; P.ny = ny; P.nz = nz_; P.ibegc = ibegc; P.iendc = iendc;
     P.jbegc = jbegc; P.jendc = jendc; P.ishallow = ishallow; P.avedx = avedx;
+#ifdef CUMULUS_CELL_DX
+    const float dx = 0.f;    // the column's own, once the column is known
+#endif
     P.ichoice = ichoice; P.fqi = fqi; P.dt = dt_; P.dx = dx; P.xlv = xlv;
     P.cp = cp_; P.g = g_; P.rv = rv_;
     const int tid = blockIdx.x * blockDim.x + threadIdx.x;
@@ -837,6 +846,9 @@ extern "C" __global__ void g3_column(
     const int ktf = nz;
     const long long plane = (long long)P.nx * P.ny;
     const long long cix = (long long)j * P.nx + i;
+#ifdef CUMULUS_CELL_DX
+    P.dx = dx_column[cix];
+#endif
     const long long lev_stride = (long long)nz * plane;
 
     auto slot = [&](int s) -> G3Col {

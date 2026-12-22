@@ -1,0 +1,95 @@
+"""``cumulus_cell_dx``: which configurations take it, and what is refused (host only)."""
+from __future__ import annotations
+
+import dataclasses
+import re
+from pathlib import Path
+
+import pytest
+
+from woof import config
+from woof.core import cumulus_cell_dx as cell
+from woof.core import mpas_column_suite as suite
+
+import mpas_column_physics_cases as cases
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def physics(cu, **extra):
+    rows = [row for name, row in cases.selections(("cumulus",)).items()
+            if row.get("cu_physics") == cu]
+    needed = cell.DX_READ_ONLY_WITH.get(cu)
+    return dict(rows[0], cumulus_cell_dx=True,
+                **({needed[0]: needed[1]} if needed else {}), **extra)
+
+
+def test_the_switch_is_off_by_default_and_absent_from_the_identity():
+    field = config.RunConfig.__dataclass_fields__["cumulus_cell_dx"]
+    assert field.default is False and field.kw_only
+    from woof.checkpoint_identity import CAMPAIGN_IMPLICIT_RUN_KEYS
+    assert CAMPAIGN_IMPLICIT_RUN_KEYS["cumulus_cell_dx"] is False
+
+
+@pytest.mark.parametrize("cu", sorted(cell.CELL_DX_CU_SCHEMES))
+def test_every_served_scheme_is_admitted(cu):
+    assert suite.column_physics_plan(physics(cu)).config.cumulus_cell_dx is True
+
+
+@pytest.mark.parametrize("cu,why", [
+    (0, "no cumulus scheme runs"), (2, "reads no grid spacing"),
+    (6, "reads no grid spacing"), (93, "reads no grid spacing"),
+    (94, "reads no grid spacing"), (95, "reads no grid spacing"),
+    (3, "Grell-Freitas reads each cell's spacing without the switch"),
+    (16, "New Tiedtke reads each cell's spacing without the switch"),
+])
+def test_an_unserved_scheme_is_refused_by_name(cu, why):
+    with pytest.raises(ValueError, match=re.escape(why)):
+        suite.column_physics_plan(physics(cu))
+
+
+@pytest.mark.parametrize("cu", sorted(cell.DX_READ_ONLY_WITH))
+def test_a_scheme_that_would_not_read_the_spacing_is_refused(cu):
+    key, _, where = cell.DX_READ_ONLY_WITH[cu]
+    with pytest.raises(ValueError, match=re.escape(where)):
+        suite.column_physics_plan(dict(physics(cu), **{key: 0}))
+
+
+def _cfg(**changes):
+    return dataclasses.replace(
+        suite.column_physics_plan(physics(1)).config, **changes)
+
+
+def test_deng_shallow_convection_beside_it_is_refused():
+    assert "Deng" in cell.cell_dx_refusal(_cfg(shcu_physics=5))
+
+
+def test_a_value_that_is_not_a_bool_is_refused():
+    assert "true or false" in cell.cell_dx_refusal(_cfg(cumulus_cell_dx=1))
+
+
+def test_exact_mode_refuses_it(monkeypatch):
+    from woof import correct_mode
+    cfg = _cfg()
+    monkeypatch.setattr(correct_mode, "STRICT", True)
+    assert "exact mode" in cell.cell_dx_refusal(cfg)
+
+
+def test_no_scheme_reads_the_nominal_dx_past_the_switch():
+    """A cumulus adapter's ``cfg.dx`` read must go through ``scheme_dx``."""
+    for name in ("kf", "column_cumulus", "sas", "g3", "cam5_runtime"):
+        source = (ROOT / f"woof/core/{name}.py").read_text()
+        assert "scheme_dx(" in source, name
+        assert not re.search(r"dx=(float\()?cfg\.dx", source), name
+
+
+def test_the_scalar_is_returned_untouched_when_off():
+    cfg = _cfg(cumulus_cell_dx=False)
+    assert cell.scheme_dx(cfg, None, (1, 4)) is cfg.dx
+    value, defines = cell.dx_argument(12000.0, 4)
+    assert value == 12000.0 and defines == ()
+
+
+def test_the_switch_without_a_column_spacing_is_refused():
+    with pytest.raises(ValueError, match="only the hex column route"):
+        cell.scheme_dx(_cfg(), None, (1, 4))
