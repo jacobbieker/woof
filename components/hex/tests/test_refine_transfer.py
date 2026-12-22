@@ -207,6 +207,14 @@ def test_a_product_only_the_held_columns_hold_is_left_alone_at_round_off():
         _reconciler(held, area, dzw)._reconcile_free_columns(values, values.copy(), 0.9 * total, total, True)
 
 
+@pytest.mark.parametrize("positive", [True, False])
+def test_a_remainder_with_no_changed_column_to_hold_it_is_refused(positive):
+    held, area, dzw = np.ones(4, bool), np.ones(4), np.full(2, 0.5)
+    values = np.ones((2, 4))
+    with pytest.raises(ValueError, match="no column changed"):
+        _reconciler(held, area, dzw)._reconcile_free_columns(values, values.copy(), 4.0004, 4.0, positive)
+
+
 def test_a_product_the_terrain_cut_off_goes_into_the_lowest_changed_layer():
     held = np.arange(10) < 6
     area, dzw = np.full(10, 2.0), np.full(4, 0.25)

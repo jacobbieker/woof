@@ -152,7 +152,8 @@ def prepared_identity(case: Mapping[str, Any], casedir: Path) -> str:
     from .moving_members import STAGE_FILE
 
     try:
-        vertical = Path(resolve_vertical_spec(member_case(case)))   # the file the preparation reads, a packaged one too
+        # the file prepare_member reads: beside the member case or above it, or a packaged one
+        vertical = Path(resolve_vertical_spec(dict(member_case(case), _path=str(Path(casedir) / "member-case.json"))))
     except MovingCaseError:
         vertical = Path(case["vertical_spec"])
     files = [vertical, Path(casedir) / STAGE_FILE]

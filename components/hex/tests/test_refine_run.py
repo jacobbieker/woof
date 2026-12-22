@@ -98,6 +98,19 @@ def test_epochs_of_another_case_are_refused_and_new_adapt_times_are_not(prepared
     assert go("plain", case=later, history_minutes=30)["finished"]
 
 
+def test_the_identity_follows_the_vertical_spec_the_preparation_reads_from_any_folder(tmp_path, monkeypatch):
+    folder = tmp_path / "runs" / "case"
+    folder.mkdir(parents=True)
+    (tmp_path / "x.txt").write_text("1")   # above the case folder, not beside the AMR case
+    (tmp_path / "cases").mkdir()
+    case = _case(tmp_path / "cases")
+    first = refine_run.prepared_identity(case, folder)
+    monkeypatch.chdir(folder)
+    assert refine_run.prepared_identity(case, folder) == first
+    (tmp_path / "x.txt").write_text("2")
+    assert refine_run.prepared_identity(case, folder) != first
+
+
 @pytest.mark.parametrize("words, why", [
     (dict(forecast_args=["--physics-mode", "exact"]), "physics-mode exact"),
     (dict(forecast_args=["--physics-mode=exact"]), "physics-mode exact"),
