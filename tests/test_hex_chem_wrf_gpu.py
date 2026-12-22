@@ -237,7 +237,8 @@ def _wrf_load(s, columns, physics_fields, microphysics):
     cp.multiply(_to_wrf(columns["z_interface"]), np.float32(9.81), out=s.php)
     s.w[...] = _to_wrf(columns["w"])
     for name in ("qv", "qc", "qr", "qi"):
-        getattr(s, name)[...] = _to_wrf(columns[name])
+        if name in columns:  # (a phase-one column set carries no qi)
+            getattr(s, name)[...] = _to_wrf(columns[name])
     s.u[...] = columns["u"][:, :1].reshape(nz, 1, 1)
     s.v[...] = columns["v"][:, :1].reshape(nz, 1, 1)
     s.physics.fields = {k: (_to_wrf(v) if isinstance(v, cp.ndarray) and v.shape[-2:] == (1, NCOL) else v)
