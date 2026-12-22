@@ -141,20 +141,27 @@ class DeviceU:
         self.nx, self.ny = (int(n) for n in np.shape(xb["grid_box_area"]))
         self.nz = int(b.kz)
         self.cv_mz = tuple(int(m) for m in b.cv_mz[:5])
-        self.cv_size = self.nx * self.ny * sum(self.cv_mz)
+        self.cv_size5 = self.nx * self.ny * sum(self.cv_mz)   # v1..v5
+        self.hydro_keys = tuple(b.hydro_keys)
+        self.xa_keys = XA_KEYS + self.hydro_keys
+        self.cv_size = self.cv_size5 + self.nx * self.ny * sum(b.hydro_mz)
+        if self.hydro_keys:
+            self.precon_blocks = [(int(m), self.nx * self.ny) for m in self.cv_mz + b.hydro_mz]
         dev = lambda a: cp.asarray(np.ascontiguousarray(a, dtype=self.dtype))  # noqa: E731
         self.xb = {k: dev(xb[k]) for k in ("coefx", "coefy", "qs", "q", "psac", "dnw", "rho", "p", "t",
                                              "c1h", "c2h")}
         gba = dev(xb["grid_box_area"])
         self.px = cp.empty_like(gba)
         self._k("var_sqrt")((blocks(gba.size),), (_THREADS,), (gba, self.px, np.int64(gba.size)))
-        self.v = []
-        for s in b.v[:5]:
-            if s.mz > 0:
-                self.v.append({"mz": int(s.mz), "evec": dev(s.evec), "val": dev(s.val),
-                               "alpha": dev(np.asarray(s.rf_alpha)[: s.mz])})
-            else:
-                self.v.append({"mz": 0})
+        self.v, self.h = [], []   # v1..v5, v6..v10
+        for subs, out in ((b.v[:5], self.v), (b.hydro, self.h)):
+            for s in subs:
+                if s.mz > 0:
+                    out.append({"mz": int(s.mz), "val": dev(s.val), "alpha": dev(np.asarray(s.rf_alpha)[: s.mz])})
+                    if out is self.v or b.cloud_cv_options == 2:   # option 3 has no vertical modes
+                        out[-1]["evec"] = dev(s.evec)
+                else:
+                    out.append({"mz": 0})
         self.reg = {k: dev(a) for k, a in b.reg.items() if k in ("psi_t", "psi_ps", "psi_chi")}
         plans = psichi_adj_plan(self.nx, self.ny)
         self.plan = [tuple(cp.asarray(a) for a in p) for p in plans]
@@ -175,11 +182,11 @@ class DeviceU:
 
         return cp.zeros(shape, dtype=self.dtype)
 
-    def _rf_all(self, fields, adjoint):
+    def _rf_all(self, fields, adjoint, subs=None):
         """:meth:`_rf` for every variable, each sweep one launch over all their lines."""
         nx, ny = self.nx, self.ny
         npass = self.b.rf_passes // 2
-        live = [(f, s) for f, s in zip(fields, self.v) if s["mz"]]
+        live = [(f, s) for f, s in zip(fields, self.v if subs is None else subs) if s["mz"]]
         if not live:
             return
         pad = live + [(live[0][0], {"mz": 0, "alpha": live[0][1]["alpha"]})] * (5 - len(live))
@@ -193,6 +200,59 @@ class DeviceU:
             self._launch("var_rf_lines5", lines, *ptrs, *self._i(*mzs, nx, ny, axis, npass, 1 if adjoint else 0),
                          self.px, *self._i(pre, post))
 
+    # ------------------------------------------------------------ v6..v10
+
+    def _hydro(self, cv) -> dict:
+        """:func:`woof.da.var.reference.hydro_u` on the device (``cv``: the blocks of ``v6``-``v10``)."""
+        import cupy as cp
+
+        nx, ny = self.nx, self.ny
+        fields, off = [], 0
+        for s in self.h:
+            f = self._zeros(nx, ny, s["mz"] or self.nz)
+            if s["mz"]:
+                size = nx * ny * s["mz"]
+                self._launch("var_cv_block", size, cp.ascontiguousarray(cv[off: off + size]), f,
+                             *self._i(nx, ny, s["mz"], 0))
+                off += size
+            fields.append(f)
+        self._rf_all(fields, False, self.h)
+        out = {}
+        for k, f, s in zip(self.hydro_keys, fields, self.h):
+            if s["mz"] and "evec" in s:
+                e, vp = s["evec"], self._zeros(nx, ny, self.nz)
+                self._launch("var_vvtovp", vp.size, e, s["val"], f, vp,
+                             *self._i(nx, ny, self.nz, s["mz"], e.shape[1], e.shape[2], s["val"].shape[1]))
+                f = vp
+            elif s["mz"]:
+                f = f * s["val"][None, :, :]
+            out[k] = f
+        return out
+
+    def _hydro_adj(self, xa: dict) -> list:
+        """:func:`woof.da.var.reference.hydro_u_adj` on the device: one block per control variable with modes."""
+        import cupy as cp
+
+        nx, ny = self.nx, self.ny
+        fields = []
+        for k, s in zip(self.hydro_keys, self.h):
+            f = None
+            if s["mz"] and "evec" in s:
+                e, f = s["evec"], self._zeros(nx, ny, s["mz"])
+                self._launch("var_vvtovp_adj", f.size, e, s["val"], xa[k], f,
+                             *self._i(nx, ny, self.nz, s["mz"], e.shape[1], e.shape[2], s["val"].shape[1]))
+            elif s["mz"]:
+                f = cp.ascontiguousarray(xa[k] * s["val"][None, :, :])
+            fields.append(f)
+        self._rf_all(fields, True, self.h)
+        parts = []
+        for f, s in zip(fields, self.h):
+            if s["mz"]:
+                block = self._zeros(nx * ny * s["mz"])
+                self._launch("var_cv_block", block.size, block, f, *self._i(nx, ny, s["mz"], 1))
+                parts.append(block)
+        return parts
+
     # ------------------------------------------------------------ forward
 
     def apply(self, cv, stages: bool = False, with_xtoxa: bool = True) -> dict:
@@ -205,7 +265,7 @@ class DeviceU:
         nx, ny, nz = self.nx, self.ny, self.nz
         cv = cp.ascontiguousarray(cp.asarray(cv, dtype=self.dtype)).ravel()
         if cv.size != self.cv_size:
-            raise ValueError(f"cv has {cv.size} values; nx*ny*sum(cv_mz[:5]) is {self.cv_size}")
+            raise ValueError(f"cv has {cv.size} values; the control vector has {self.cv_size}")
         vv, off = {}, 0
         for n, s in enumerate(self.v, start=1):
             mz = s["mz"]
@@ -234,6 +294,8 @@ class DeviceU:
             out["vp_bal"] = vp
         if with_xtoxa:
             self._xtoxa(xa)
+        if self.h:
+            xa.update(self._hydro(cv[self.cv_size5:]))
         out["xa"] = xa
         return out
 
@@ -280,7 +342,7 @@ class DeviceU:
 
         nx, ny, nz = self.nx, self.ny, self.nz
         n3 = nx * ny * nz
-        a = {k: cp.array(xa[k], dtype=self.dtype, copy=True, order="C") for k in XA_KEYS}
+        a = {k: cp.array(xa[k], dtype=self.dtype, copy=True, order="C") for k in self.xa_keys}
         a["psfc"] = cp.ascontiguousarray(a["psfc"].reshape(nx, ny))
         if with_xtoxa:
             self._xtoxa_adj(a)
@@ -311,6 +373,8 @@ class DeviceU:
             block = self._zeros(size)
             self._launch("var_cv_block", size, block, f, *self._i(nx, ny, mz, 1))
             parts.append(block)
+        if self.h:
+            parts += self._hydro_adj(a)
         if stages:
             out["vv"] = vv
         out["cv"] = cp.concatenate(parts) if parts else self._zeros(0)

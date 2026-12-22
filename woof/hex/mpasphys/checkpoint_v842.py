@@ -13,7 +13,8 @@ import time
 
 import numpy as np
 
-from .moving_v842 import DYCORE_POOLS, MovingRoute, TIME_FORMAT, _write_sealed, load_carrier, out_of_band_on
+from .moving_v842 import (DYCORE_POOLS, MovingRoute, TIME_FORMAT, _write_receipt, _write_sealed, load_carrier,
+                          out_of_band_on)
 
 #: Physics manager words a run sets once from its own start (manager.F physics_run_init): the start hour.
 CLOCK_START_WORDS = ('mpas_atmphys_manager.gmt',)
@@ -255,7 +256,8 @@ class CheckpointRoute(MovingRoute):
                 if isinstance(config, dict):
                     # spacewx_diagnostics: output-only rows (mpasdiag.spacewx_diag_v842), which a resume may switch
                     # on or off as on the WRF route (woof.checkpoint_identity CONFIG_DIAGNOSTIC_FIELDS).
-                    for key in ('corrections', 'correct_skip', 'correct_mode', 'spacewx_diagnostics'):
+                    # solar_output: the per-site PV window and solar history fields (mpasdiag.solar_sites_v842), readers.
+                    for key in ('corrections', 'correct_skip', 'correct_mode', 'spacewx_diagnostics', 'solar_output'):
                         config.pop(key, None)
                 return value
             carried = self.restart_metadata.get('physics')
@@ -517,8 +519,7 @@ class CheckpointRoute(MovingRoute):
             parallelism='host carrier serialization and SHA256; native state already published')
         # The payload is the existing carrier, written once. Metadata stays in
         # its small sealed receipt; never decode/rewrite a weather payload.
-        Path(path).with_suffix(Path(path).suffix+'.json').write_text(
-            json.dumps(receipt, indent=2, default=str)+'\n')
+        _write_receipt(path, receipt)
         return receipt
 
     def receipt(self):

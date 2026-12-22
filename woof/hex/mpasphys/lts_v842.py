@@ -727,7 +727,7 @@ def class_checkpoint_dir(carrier_path) -> Path:
     return path.with_name(path.name + '.lts')
 
 
-def seal_interface(path, active, *, identity, model_seconds, valid_time):
+def seal_interface(path, active, *, identity, model_seconds, valid_time, rates=None):
     """The coordinator's state at a macro boundary, sealed: what the next macro reads besides the class states.
 
     The accepted-state mailboxes (a finer class's committed endpoint before its own reflux, which the next macro's
@@ -760,6 +760,8 @@ def seal_interface(path, active, *, identity, model_seconds, valid_time):
                               class_tick=[int(tick) for tick in active.class_tick]),
                    interface=interface,
                    scalar_interface=scalars)
+    if rates is not None:
+        payload['rates'] = np.asarray(rates)
     return _write_sealed(Path(path), payload, dict(content='mpas-lts coordinator interface',
                                                    classes=len(active.class_tick)))
 
@@ -840,7 +842,7 @@ class ClassMoving:
     """
 
     def __init__(self, comm, prepared, partitions, execution, *, board, rate, top, base_dt, alarm_phase,
-                 restored=None, class_carrier=None, identity=None):
+                 restored=None, class_carrier=None, identity=None, rates=None):
         from .moving_mpi_v842 import DistributedMoving
         self._inner = DistributedMoving(comm, prepared, partitions, execution)
         self.comm, self.prepared, self.partitions = comm, prepared, partitions
@@ -863,6 +865,7 @@ class ClassMoving:
                 self._own.carrier = class_carrier
         self._class_resume = class_carrier is not None
         self._identity = identity      # the class plan this run steps, sealed with the interface (run_lts_classes)
+        self._rates = rates            # each cell's rate, sealed with it for a moving segment
         self.carrier = class_carrier if class_carrier is not None else self._inner.carrier
 
     # The attributes runtime_v842's publication schedule reads (moving_publication_due, moving_columns_due).
@@ -1119,7 +1122,7 @@ class ClassMoving:
             valid = (datetime.strptime(self.route.origin_time, TIME_FORMAT)
                      + timedelta(seconds=float(seconds))).strftime(TIME_FORMAT)
             seal_interface(folder / 'interface.pkl', self.board.active, identity=self._identity,
-                           model_seconds=float(seconds), valid_time=valid)
+                           model_seconds=float(seconds), valid_time=valid, rates=self._rates)
 
     def finish(self, **values):
         if not self.route.export_path:
@@ -1273,6 +1276,16 @@ def _event_seconds(layout, streams, steps, dt):
     return events
 
 
+def _reference_spacing() -> float | None:
+    """An in-run refinement's spacing of rate 1 (``WOOF_HEX_LTS_REFERENCE_SPACING_M``), the same for every epoch.
+
+    Measured from each epoch's own finest cell, the far field of a uniform base mesh runs at rate 1 and jumps to rate 2
+    when the first patch arrives: its cells would change their time step at a refinement that does not touch them.
+    """
+    value = os.environ.get('WOOF_HEX_LTS_REFERENCE_SPACING_M')
+    return None if not value else float(value)
+
+
 def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt, steps, out, *, moving=None):
     """The MPAS-physics route with active full-step local time stepping, one card or several.  Returns 0.
 
@@ -1369,7 +1382,13 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
     rates, rate_info = admit_mesh_rates(
         mesh, rate_state, rate_saved, grid.vertical_grid, dt=base_dt, max_rate=max_rate,
         acoustic_substeps=int(layout.configs['config_number_of_sub_steps']),
-        target_transport=0.90 if transports else None, boundary_rate=_boundary_rate(max_rate))
+        target_transport=0.90 if transports else None, boundary_rate=_boundary_rate(max_rate),
+        reference_spacing_m=_reference_spacing())
+    if class_resume is not None and class_resume['interface'].get('rates') is not None:
+        # A moving segment took its classes from the state it was handed, not from the init a resume reads them from:
+        # the sealed ones are the straight run's.
+        rates = np.asarray(class_resume['interface']['rates'], dtype=rates.dtype)
+        rate_info = dict(rate_info, source='sealed with the checkpoint')
     if int(rates.max()) == 1:
         # One class: the ordinary route, unchanged (a uniform mesh "on" is "off", as on the ArWen route); on several
         # cards that is the same-host ranks' fixed step.
@@ -1653,7 +1672,8 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
             class_moving = None if comms is None else ClassMoving(
                 comms[index], moving_state, partitions, executions[index], board=board, rate=rate, top=top,
                 base_dt=base_dt, alarm_phase=alarm_phase, restored=restored_words[index],
-                class_carrier=None if class_carriers is None else class_carriers[index], identity=identity)
+                class_carrier=None if class_carriers is None else class_carriers[index], identity=identity,
+                rates=rates if checkpointing and not moving.fixed_mesh else None)
             if class_carriers is not None:
                 class_carriers[index] = None   # the class holds it until restored (ClassMoving.restore_continuation)
             with device:

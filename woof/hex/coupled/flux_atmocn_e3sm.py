@@ -46,8 +46,10 @@ or the diurnal cycle's scheme 0 with the implicit stress (both multiply by
 (``wav_atm_coup = 'twoway'``) and an xao with the water isotopes' fluxes.
 
 MAX and MIN in the new schemes are gfortran's (a tie or a NaN gives the
-second argument, or the non-constant one); the E3SMv1 kernel keeps the
-first, which no case of its fixture tells apart.
+second argument, or the non-constant one). In the E3SMv1 kernel exact mode
+(``FluxOptions.physics_mode = 'exact'``) gives the operand the compiled
+Fortran gives at each call; otherwise three calls keep their earlier order.
+The two differ only where one of those calls meets a NaN.
 
 ``psimhu``, ``psiuo``, ``psit_30`` and ``psi_ua`` call glibc's binary64 ``atan``; it is LGPL
 and not correctly rounded. With the opt-in transcription
@@ -131,6 +133,7 @@ FLUX_METHODS = ("explicit", "implicit_stress")
 PHYSICS_MODES = ("correct", "exact")
 WAV_ATM_COUPLINGS = ("none", "twoway")
 _F_DEAD, _F_IMPLICIT, _F_GUST, _F_COLDAIR, _F_COLD_START, _F_NOT_PROGNOSTIC, _F_FIRST_CALL = 1, 2, 4, 8, 16, 32, 64
+_F_EXACT = 128
 
 
 class CouplingAbort(RuntimeError):
@@ -154,7 +157,8 @@ class FluxOptions:
     (``atm_flux_method``, ``atm_gustiness``, ``wav_atm_coup``) and the
     namelist's ``seq_flux_atmocn_minwind``. ``physics_mode`` is woof's
     (``config_physics_mode``): 'correct' takes the correctly rounded atan
-    without the glibc opt-in, 'exact' needs the opt-in."""
+    without the glibc opt-in; 'exact' needs the opt-in and takes the
+    compiled Fortran's MAX and MIN operands in the E3SMv1 scheme."""
 
     dead_comps: bool = False
     ocn_surface_flux_scheme: int = 0
@@ -451,7 +455,7 @@ def seq_flux_atmocn(*, a2x, a2x_fields, o2x, o2x_fields, xao, xao_fields, mask, 
     ka = np.array([apos.get(f, -1) if f in a_needed else -1 for f in A2X_FIELDS], dtype=np.int32)
     ko = np.array([opos[f] for f in O2X_FIELDS], dtype=np.int32)
     flags = (_F_DEAD * options.dead_comps) | (_F_IMPLICIT * implicit) | (_F_GUST * options.atm_gustiness) \
-        | (_F_COLDAIR * options.coldair_outbreak_mod)
+        | (_F_COLDAIR * options.coldair_outbreak_mod) | (_F_EXACT * (options.physics_mode == "exact"))
     if n == 0:
         return
     work = cp.empty((n, 14), dtype=np.float64)

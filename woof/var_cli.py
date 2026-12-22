@@ -40,6 +40,7 @@ by time; 4D-Var with radiances runs one outer loop).
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -120,6 +121,14 @@ def register_cli(subparsers):
                    help="turn off WRFDA's orthonorm_gradient (on by default, as in the tutorial)")
     p.add_argument("--check-rh", type=int, choices=(0, 1), default=0,
                    help="WRFDA check_rh in the analysis transfer (0 or 1; default 0)")
+    p.add_argument("--cloud-cv-options", type=int, choices=(0, 2, 3), default=0,
+                   help="WRFDA cloud_cv_options: 2 and 3 add cloud water, rain, ice, snow and graupel to the control "
+                        "variables, 2 with be.dat's statistics for them, 3 with WRFDA's fixed ones (0.001 kg/kg, "
+                        "one grid length); default 0")
+    p.add_argument("--cloud-var-scaling", type=_five_scalings, default=None, metavar="S[,S,S,S,S]",
+                   help="with --cloud-cv-options: WRFDA var_scaling6-10, one value or five (qc,qr,qi,qs,qg)")
+    p.add_argument("--cloud-len-scaling", type=_five_scalings, default=None, metavar="S[,S,S,S,S]",
+                   help="with --cloud-cv-options: WRFDA len_scaling6-10, one value or five (qc,qr,qi,qs,qg)")
     p.add_argument("--window-minutes", type=positive_float, default=60.0,
                    help="observation window half-width around the first guess's time (default 60; WRFDA's "
                         "time_window_min/max)")
@@ -246,6 +255,9 @@ def register_cli(subparsers):
                    help="the TL start's g_ph: zero as WRFDA (default) or the opt-in hydrostatic g_ph")
     v.add_argument("--var4d-multi-interval", action="store_true",
                    help="allow a window past the boundary file's first interval (woof's own: WRFDA stops there)")
+    v.add_argument("--var4d-adaptive-step", action="store_true",
+                   help="allow the namelist's use_adaptive_time_step: loop 1's forecast chooses the steps, and the "
+                        "later loops, the TL and the AD repeat them (woof's own: WRFDA has no reference for it)")
     v.add_argument("--var4d-lbc", action="store_true",
                    help="WRFDA var4d_lbc: the boundary at the window's end in the control (needs "
                         "--var4d-lbc-first-guess and --var4d-lbc-out)")
@@ -332,6 +344,7 @@ def main(args) -> int:
     if why is not None:
         print(f"var: --tier auto: {args.tier} ({why})", file=sys.stderr)
     try:
+        cloud_kw, cloud_recipe = _cloud_kwargs(args)
         var4d_kw, var4d_recipe = _var4d_kwargs(args)
     except ValueError as exc:
         print(f"var: {exc}", file=sys.stderr)
@@ -363,6 +376,7 @@ def main(args) -> int:
     rad_kw.update(var4d_kw)
     rad_kw.update(lt_kw)
     rad_kw.update(mi_kw)
+    rad_kw.update(cloud_kw)
     obs = args.fgat_obs if fgat_kw else args.obs
     plan = rad_kw.pop("_forecast", None)
     work = None
@@ -408,6 +422,8 @@ def main(args) -> int:
                   "j_final": r.j_final, "grad_start": r.g[0] if r.g else None, "grad_final": r.g_final}
                  for r in result.cg]
         notes["var"]["var4d"] = {**var4d_recipe, "outer_loops": loops}
+    if cloud_recipe:
+        recipe["cloud_cv"] = notes["var"]["cloud_cv"] = cloud_recipe
     if lt_recipe:
         recipe["lightning"] = lt_recipe
         notes["var"]["lightning"] = result.lightning
@@ -461,6 +477,34 @@ def _recipe(args, hybrid: dict | None) -> dict:
     if hybrid:
         recipe["hybrid"] = hybrid
     return recipe
+
+
+def _five_scalings(text: str) -> tuple:
+    """One positive number for every hydrometeor, or five (qc, qr, qi, qs, qg)."""
+    values = tuple(positive_float(v) for v in str(text).split(","))
+    if len(values) not in (1, 5):
+        raise argparse.ArgumentTypeError(f"{text!r}: give one value or five (qc,qr,qi,qs,qg)")
+    return values * 5 if len(values) == 1 else values
+
+
+def _cloud_kwargs(args) -> tuple[dict, dict | None]:
+    """``analyse``'s ``be_config`` from the --cloud flags, and the recipe entry (``({}, None)`` without)."""
+    if not args.cloud_cv_options:
+        for flag, v in (("--cloud-var-scaling", args.cloud_var_scaling), ("--cloud-len-scaling", args.cloud_len_scaling)):
+            if v is not None:
+                raise ValueError(f"{flag} needs --cloud-cv-options 2 or 3")
+        return {}, None
+    for flag, on in (("--4dvar", args.var4d), ("--4denvar", args.use_4denvar), ("--multi-inc", args.multi_inc)):
+        if on:
+            raise ValueError(f"--cloud-cv-options {args.cloud_cv_options} with {flag} is not ported")
+    from woof.da.var.be_dat import BeConfig
+
+    one = (1.0,) * 5
+    config = BeConfig(cloud_cv_options=args.cloud_cv_options, cloud_var_scaling=args.cloud_var_scaling or one,
+                      cloud_len_scaling=args.cloud_len_scaling or one)
+    return {"be_config": config}, {"cloud_cv_options": config.cloud_cv_options,
+                                   "var_scaling": list(config.cloud_var_scaling),
+                                   "len_scaling": list(config.cloud_len_scaling)}
 
 
 def _scene_entry(d) -> dict:
@@ -546,6 +590,10 @@ def _lightning_kwargs(args, *, fgat: bool) -> tuple[dict, dict | None]:
         if given:
             raise ValueError(f"{', '.join(given)} need --lightning-obs or --fgat-lightning-obs")
         return {}, None
+    stage2 = args.multi_inc == 2
+    if stage2 and any(opts.values()):
+        raise ValueError(f"{', '.join(flag for flag, on in opts.items() if on)} with --multi-inc 2: stage 2 takes the "
+                         "reports' use, innovations and errors from stage 1's files; give them to --multi-inc 1")
     if fgat:
         if one is not None:
             raise ValueError("with FGAT/--4dvar give one --fgat-lightning-obs per slot (WRFDA's obNN.lightning), "
@@ -566,6 +614,9 @@ def _lightning_kwargs(args, *, fgat: bool) -> tuple[dict, dict | None]:
     bad = sorted(set(use) - {"w", "div", "qv"})
     if bad or not use:
         raise ValueError(f"--lightning-use {args.lightning_use!r}: a comma list of w, div, qv")
+    files = [{"name": Path(p).name, "sha256": _sha256(p)} for p in paths]
+    if stage2:
+        return {"lightning": paths if fgat else paths[0]}, {"files": files, "options": "stage 1's (--omb-dir)"}
     from woof.da.var.lightning_wrfda import LightningOptions
 
     kw = {"use_w": "w" in use, "use_div": "div" in use, "use_qv": "qv" in use}
@@ -574,7 +625,7 @@ def _lightning_kwargs(args, *, fgat: bool) -> tuple[dict, dict | None]:
     if args.lightning_min_rh is not None:
         kw["lightning_min_rh"] = float(args.lightning_min_rh)
     options = LightningOptions(**kw)
-    recipe = {"files": [{"name": Path(p).name, "sha256": _sha256(p)} for p in paths],
+    recipe = {"files": files,
               "use": [v for v in ("w", "div", "qv") if v in use], "min_flashrate": options.min_flashrate,
               "lightning_min_rh": options.lightning_min_rh}
     return {"lightning": paths if fgat else paths[0], "lightning_options": options}, recipe
@@ -675,6 +726,7 @@ _VAR4D_FLAGS = (("--var4d-bin", "var4d_bin", None), ("--time-step", "time_step",
                 ("--namelist", "namelist", None), ("--scheme", "scheme", []), ("--work", "work", None),
                 ("--wrfvar-output", "wrfvar_output", None),
                 ("--var4d-multi-interval", "var4d_multi_interval", False),
+                ("--var4d-adaptive-step", "var4d_adaptive_step", False),
                 ("--var4d-lbc", "var4d_lbc", False), ("--var4d-lbc-first-guess", "var4d_lbc_first_guess", None),
                 ("--var4d-lbc-out", "var4d_lbc_out", None), ("--var4d-lbc-end", "var4d_lbc_end", "total"),
                 ("--var4d-hybrid-increment", "var4d_hybrid_increment", "add"),
@@ -757,17 +809,23 @@ def _multi_inc_kwargs(args) -> dict:
         raise ValueError(f"--multi-inc {stage} needs --omb-dir (the gts_omb files' directory)")
     if stage == 2 and not Path(args.omb_dir).is_dir():
         raise ValueError(f"--omb-dir {args.omb_dir} is not a directory (stage 1's gts_omb files)")
+    if stage == 2 and args.lightning_obs is None and not args.fgat_lightning_obs:
+        from woof.da.var.multi_inc import refuse_unread_lightning
+
+        refuse_unread_lightning(args.omb_dir)
     if args.max_ext_its > 1:
         raise ValueError(f"--multi-inc {stage} with --max-ext-its {args.max_ext_its}: one outer loop (WRFDA's "
                          "stage 2 resets max_ext_its to 1); the multi-resolution outer loops are the driver's")
     if args.radiance_scene:
         raise ValueError(f"--multi-inc {stage} with --radiance-scene is not ported")
-    if args.ensemble_member or args.ep_dir:
-        raise ValueError(f"--multi-inc {stage} with the hybrid (--ensemble-member/--ep-dir) is not ported")
-    if args.lightning_obs or args.fgat_lightning_obs:
-        raise ValueError(f"--multi-inc {stage} with lightning (--lightning-obs/--fgat-lightning-obs) is not ported")
-    if args.var4d_lbc:
-        raise ValueError(f"--multi-inc {stage} with --var4d-lbc is not ported (fg02 on each stage's grid)")
+    if stage == 1 and (args.ensemble_member or args.ep_dir):
+        raise ValueError("--multi-inc 1 writes only the innovations: give the hybrid's ensemble "
+                         "(--ensemble-member/--ep-dir, on the thinned grid) to --multi-inc 2")
+    if args.use_4denvar:
+        raise ValueError(f"--multi-inc {stage} with --4denvar is not ported")
+    if stage == 1 and args.var4d_lbc:
+        raise ValueError("--multi-inc 1 writes only the innovations: give --var4d-lbc (fg02 on the thinned grid) "
+                         "to --multi-inc 2")
     return {"multi_inc": stage, "omb_dir": args.omb_dir}
 
 
@@ -843,6 +901,13 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
     if args.nl_model == "window" and args.tl != "window":
         raise ValueError("--nl-model window runs the TL window's own base: it needs --tl window")
     forecast = args.tl == "window" or trajectory == "forecast" or args.max_ext_its > 1
+    if args.var4d_adaptive_step:
+        if args.tl != "window" and trajectory != "forecast":
+            raise ValueError("--var4d-adaptive-step: loop 1 runs no forecast to choose the steps (--tl identity "
+                             "with --fgat-first-guess)")
+        if jcdfi is not None:
+            raise ValueError("--var4d-adaptive-step with --jcdfi-use or --jcdfi-diag: WRF's digital-filter weights "
+                             "are for equal steps")
     plan = None
     if forecast:
         need = [f for f, v in (("--boundary", args.boundary), ("--namelist", args.namelist)) if v is None]
@@ -912,6 +977,8 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
                       namelist={"name": Path(args.namelist).name, "sha256": _sha256(args.namelist)})
         if plan["schemes"]:
             recipe["schemes"] = plan["schemes"]
+        if args.var4d_adaptive_step:
+            recipe["adaptive_step"] = True
         if args.tl == "window":
             from woof import wrf_exact
             from woof.grad.wrfplus import _fused
@@ -950,7 +1017,7 @@ def _var4d_forecast(args, plan: dict, kw: dict, work: Path, write) -> None:
                           nslots=len(args.fgat_obs), steps_per_slot=plan["steps_per_slot"],
                           time_step=var4d.time_step, window=args.tl == "window", nonlinear=args.nl_model,
                           scheme_selectors=plan["schemes"], write=write,
-                          multi_interval=args.var4d_multi_interval)
+                          multi_interval=args.var4d_multi_interval, adaptive_step=args.var4d_adaptive_step)
     if args.tl == "window" or plan["trajectory"] == "forecast":
         first = model.first()
         if plan["trajectory"] == "forecast":

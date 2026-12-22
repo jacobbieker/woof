@@ -449,7 +449,8 @@ def _all_packages() -> frozenset[str]:
     from .mpasdiag.lightning_diag_v842 import PACKAGES as LIGHTNING_PACKAGES
     from .mpasdiag.hailcast_diag_v842 import PACKAGE as HAILCAST_PACKAGE
     from .mpasdiag.spacewx_diag_v842 import PACKAGES as SPACEWX_PACKAGES
-    return frozenset(PACKAGES.values()) | {RADTRAN_PACKAGE, SOLAR_PACKAGE, NWP_PACKAGE, P_PACKAGE, Z_PACKAGE, PREC_PACKAGE, TEND_PACKAGE, *AFWA_PACKAGES, *REDUCTION_PACKAGES, *LIGHTNING_PACKAGES.values(), HAILCAST_PACKAGE, *SPACEWX_PACKAGES} | frozenset(p for f in _REGISTRY['fields'].values() for gate in f['gates']
+    from .mpasdiag.solar_sites_v842 import HISTORY_PACKAGE as SOLAR_HISTORY_PACKAGE
+    return frozenset(PACKAGES.values()) | {RADTRAN_PACKAGE, SOLAR_PACKAGE, NWP_PACKAGE, P_PACKAGE, Z_PACKAGE, PREC_PACKAGE, TEND_PACKAGE, *AFWA_PACKAGES, *REDUCTION_PACKAGES, *LIGHTNING_PACKAGES.values(), HAILCAST_PACKAGE, *SPACEWX_PACKAGES, SOLAR_HISTORY_PACKAGE} | frozenset(p for f in _REGISTRY['fields'].values() for gate in f['gates']
                      for p in gate.split(';')) | frozenset(
                      p for s in _REGISTRY['streams'].values()
                      for p in s['options'].get('packages','').split(';')) | {'no_invariant_stream'}

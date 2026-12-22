@@ -215,8 +215,8 @@ def check_config(configs: dict, precision: str | None = None) -> None:
                 "0 < config_cvmix_kpp_surface_layer_extent <= 1")
 
 
-def _parameters(configs: dict):
-    import cupy as cp
+def parameter_words(configs: dict) -> tuple[np.ndarray, np.ndarray]:
+    """The kernels' ``rp`` and ``ip`` words (cvmix_v842.cu's enums, up to RP_N and IP_N)."""
     c = configs.get
     rp = np.array([
         c("config_cvmix_kpp_surface_layer_extent", 0.1), c("config_cvmix_kpp_criticalBulkRichardsonNumber", 0.25),
@@ -234,7 +234,7 @@ def _parameters(configs: dict):
         int(bool(c("config_cvmix_kpp_MonObOBL", False))),
         int(c("config_cvmix_kpp_matching", "SimpleShapes") == "MatchBoth"), shear,
         int(bool(c("config_use_cvmix_convection", False))), int(c("config_cvmix_num_ri_smooth_loops", 2))], np.int32)
-    return cp.asarray(rp), cp.asarray(ip)
+    return rp, ip
 
 
 def coefs_build(*, mesh: dict, state: dict, diagnostics: dict, forcing: dict, configs: dict) -> None:
@@ -263,7 +263,7 @@ def coefs_build(*, mesh: dict, state: dict, diagnostics: dict, forcing: dict, co
             visc, i32(cells[2]), i32(nl + 1), np.float64(configs.get("config_cvmix_background_viscosity", 1.0e-4))))
         vmix_v842._launch(precision, "ocn_vmix_add_const_v842", n, (
             diff, i32(cells[2]), i32(nl + 1), np.float64(configs.get("config_cvmix_background_diffusion", 1.0e-5))))
-    rp, ip = _parameters(configs)
+    rp, ip = (cp.asarray(words) for words in parameter_words(configs))
     work = cp.zeros(max(cells[2], 1) * _work_arrays() * (nl + 2), dtype=np.float64)
     bld = d["boundaryLayerDepth"]
     if configs.get("config_use_cvmix_kpp", False):

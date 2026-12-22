@@ -607,6 +607,16 @@ def get_default_pinned_memory_pool():
     return _PINNED
 
 
+class _PinnedOwner:
+    """What every array over one ``alloc_pinned_memory`` block ends up
+    holding: the block's bytes, exported through ``__array_interface__``."""
+
+    def __init__(self, ptr, nbytes):
+        self.host, self.st = _HOST_BLOCKS[ptr]    # keeps the bytes mapped
+        self.__array_interface__ = {"data": (ptr, False), "shape": (nbytes,),
+                                    "typestr": "|u1", "version": 3}
+
+
 class PinnedMemoryPointer(np.ndarray):
     """``cupy.cuda.alloc_pinned_memory``'s result: a hostAlloc block (so
     ``pointerGetAttributes`` reports page-locked host memory, as CuPy's
@@ -621,12 +631,15 @@ class PinnedMemoryPointer(np.ndarray):
     def __new__(cls, nbytes):
         import weakref
         ptr = _host_alloc(max(int(nbytes), 1))
-        host, st = _HOST_BLOCKS[ptr]
-        self = host[:int(nbytes)].view(cls)
+        owner = _PinnedOwner(ptr, int(nbytes))
+        self = np.asarray(owner).view(cls)
         self.ptr = ptr
-        # freed when the last holder of its bytes goes: an array made with
-        # np.frombuffer(this) holds this object, as CuPy's holds the memory
-        weakref.finalize(self, _free_host, ptr, st)
+        # freed when the last holder of its bytes goes.  The finaliser is on
+        # ``owner``, not on this array: NumPy collapses a base chain past an
+        # ndarray, so np.frombuffer(this) holds a plain view of the block and
+        # not this object, and the block read as pageable while its bytes
+        # were still in use.  A base that is not an ndarray ends the collapse.
+        weakref.finalize(owner, _free_host, ptr, owner.st)
         return self
 
     def __array_finalize__(self, obj):
@@ -652,6 +665,21 @@ class PinnedMemory(PinnedMemoryPointer):
 
     def __new__(cls, size, flags=0):
         return super().__new__(cls, size)
+
+
+def _pinned_pointer(mem, offset=0):
+    """``cupy.cuda.pinned_memory.PinnedMemoryPointer(mem, offset)``: the
+    bytes of ``mem`` from ``offset``, holding the block."""
+    view = mem[int(offset):]
+    view.ptr = mem.ptr + int(offset)
+    return view
+
+
+#: ``from cupy.cuda import pinned_memory`` (woof.io.restart.HostBuffer: the
+#: restart staging buffer and the streamed relocation's host snapshot).
+pinned_memory = types.ModuleType("cupy.cuda.pinned_memory")
+pinned_memory.PinnedMemory = PinnedMemory
+pinned_memory.PinnedMemoryPointer = _pinned_pointer
 
 
 def alloc(size):
@@ -987,7 +1015,8 @@ def __getattr__(name):
 # package path.
 import sys as _sys  # noqa: E402
 
-for _name in ("compiler", "runtime", "driver", "nvrtc", "function", "memory_hook"):
+for _name in ("compiler", "runtime", "driver", "nvrtc", "function", "memory_hook",
+              "pinned_memory"):
     _sys.modules.setdefault(f"cupy.cuda.{_name}", globals()[_name])
 # CuPy's low-level bindings package, by the names woof imports them
 for _name, _value in (("cupy_backends.cuda.api.runtime", runtime), ("cupy_backends.cuda.api.driver", driver),

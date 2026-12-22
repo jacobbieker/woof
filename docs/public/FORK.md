@@ -1108,8 +1108,8 @@ dicts).
   `woof_land_ice_hj99_advdiff`, `woof_global_stats_land_ice_area`, `woof_layer_volume_max`,
   `woof_surface_velocity_edges`, `woof_mld_density_gradient_fallback`,
   `woof_mld_quadratic_endpoints`, `woof_time_series_stats_first_window`,
-  `woof_time_series_stats_duration_truncation` and
-  `woof_time_series_stats_reset_xtime_end` (MPAS-Ocean);
+  `woof_time_series_stats_duration_truncation`,
+  `woof_time_series_stats_reset_xtime_end` and `woof_e3sm_outside_columns` (MPAS-Ocean);
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
   `woof_e3sm_ab2_filtered_thickness`, `woof_e3sm_redi_short_edges` and
@@ -1862,6 +1862,10 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   for word),
   beside the regional severe set (MLCAPE, SRH, shear, EHI, STP, lightning
   threat, gust);
+- surface analysis nudging (`grid_sfdda = 1`, `--nudging-surface-analysis`)
+  on the MPAS v8.4.2 suite route (opt-in, one card): WRF's SFDDAGD kernels
+  on the cells, from files on the mesh carrying `u10`, `v10`, `th2m`, `q2`
+  and optionally `odis`; FASDAS (`grid_sfdda = 2`) is refused;
 - `aer_opt = 1, 2`, `w_damping`, grid and spectral analysis nudging, and
   WRF observation nudging (`obs_nudge_opt = 1`, `--obs-nudging`), with
   WRF's weights and great-circle radii found through a cell KD-tree.
@@ -2079,6 +2083,14 @@ and on Metal. A cadence that is not a whole number of macro steps is refused
 by name; several cards and moving runs stay refused. Unarmed runs are
 unchanged.
 
+The `mucape` and `uh25` sources can also be formed without a card:
+`woof.hex.most_unstable_cape` is the convective kernel's CAPE and CIN over
+numpy columns, `nest_look_dycore.updraft_helicity` its 2-5 km helicity, and
+`DycoreLookSources(numpy, ...)` forms both. About 95 % of columns get the
+kernel's words and the rest agree to rounding, except a parcel whose
+saturation step does not settle: it keeps the CAPE summed so far, and one ulp
+of input decides that, in the kernel too. Runs on a card are unchanged.
+
 ### Moving the hex fine region on conditions
 
 `[hex_refine]` (`woof/hex/refine_policy.py`) decides when a moving run's one fine region should move onto a storm
@@ -2103,7 +2115,7 @@ the device from the old ones (gather and renumber carried rows, upload touched r
 plus a test-only shallow-water TRiSK stepper. C0b: coarsening below the base mesh in the grammar
 (`dx_max_km`, `[hex_amr.quiet]` with its own hysteresis; quiet tests are "stays below"), refused by name when the
 quiet area cannot hold two ramps or when the cumulus scheme is off past 10 km; the LTS ladder spans `dx_min` to
-`dx_max`, and an epoch coarser than `dx_max` is refused. C2: `rw_mpas_patch --generate` builds a patched epoch from a density change (midpoint seeding to refine, independent-set deletion to coarsen below the base, Lloyd and a sliver polish on the band only, the quality gates refused by name), and releasing a patch returns the base epoch word for word. Each adapt has a `woof.hex.amr_schedule/1` row (`woof/hex/refine_schedule.py`) carrying the lineage, footprint, density and epoch hashes needed for gradients through when and where the mesh adapts. AMR ramps default to 32 cells per doubling and are refused below 24 (the mesh door's bounds are unchanged); `near_miss_margin` and a pure `indicator_value` are added. C3: `rw_mpas_static --patch-from OLD.static.nc --patch-maps DIR` builds the static of a patched epoch: geography is read, on the original source pixels, only for the cells whose polygon changed, and every other row is the old static's, so the file holds the words of a full build (the design note's stored atlas at `dx_min` is not needed). The sampling factors must be the ones the old static was built with; an old static from another stream, nominal length, grid or land-use archive is refused. A patched epoch's grid now keeps the base grid's binary64 coordinate declaration, which it lost before. Nothing calls the generator during a run yet (C4/C5). A run with no `[hex_amr]` table is unchanged.
+`dx_max`, and an epoch coarser than `dx_max` is refused. C2: `rw_mpas_patch --generate` builds a patched epoch from a density change (midpoint seeding to refine, independent-set deletion to coarsen below the base, Lloyd and a sliver polish on the band only, the quality gates refused by name), and releasing a patch returns the base epoch word for word. Each adapt has a `woof.hex.amr_schedule/1` row (`woof/hex/refine_schedule.py`) carrying the lineage, footprint, density and epoch hashes needed for gradients through when and where the mesh adapts. AMR ramps default to 32 cells per doubling and are refused below 24 (the mesh door's bounds are unchanged); `near_miss_margin` and a pure `indicator_value` are added. C3: `rw_mpas_static --patch-from OLD.static.nc --patch-maps DIR` builds the static of a patched epoch: geography is read, on the original source pixels, only for the cells whose polygon changed, and every other row is the old static's, so the file holds the words of a full build (the design note's stored atlas at `dx_min` is not needed). The sampling factors must be the ones the old static was built with; an old static from another stream, nominal length, grid or land-use archive is refused. A patched epoch's grid now keeps the base grid's binary64 coordinate declaration, which it lost before. C4: `woof hex amr stage|prepare|run --case CASE.json` integrates a scripted list of refinements and removals. Each mesh is prepared before the run; at an adapt the forecast stops on a history frame, seals its state, and the next segment resumes on the next mesh. `woof/hex/refine_transfer.py` carries every cell and face the patch did not touch word for word and remaps only the rest; the mass left over from a terrain change is closed in the changed columns only. `woof hex moving check --family amr` measures the budgets and the pressure jolt of an epoch change on cell-mean terrain, which is what `rw_mpas_static` writes. Adapts happen only at the scripted times: the indicator-driven policy is not built yet (C6). A remapped resume no longer cuts the old mesh's running output accumulators with the new mesh's cell ids; that stopped any move onto a mesh with more cells. C5, first part: one forecast process runs every mesh of the case on one card. It prepares the next mesh beside the running one and hands the state over in memory; `--no-resident` starts a process per mesh, with the same words. Every mesh's time-step classes are measured from the finest cell of the whole run, so the far field keeps its step when a patch arrives. Each adapt row holds the state's hashes before and after the change, and history files name their mesh in the `mesh_epoch` attribute. `--seal-every-hours H` writes the state to disk on the way, and `--resume` continues an interrupted run from the newest state there, giving the uninterrupted run's words. A run with no `[hex_amr]` table is unchanged.
 
 ### SPPT/SKEB on the simplified (T1) physics step (opt-in)
 
@@ -3162,6 +3174,10 @@ friends). So far:
   correctly rounded atan (`cr_trig64_g239.cuh`, within 1 ulp of glibc's;
   0 differing words on 25 of the 26 fixture cases, 6 words by at most 4 ulp
   in the diurnal COARE cold start).
+  In exact mode the E3SMv1 scheme's MAX and MIN give the operand the
+  gfortran-compiled routine gives on a NaN; in correct mode three calls
+  keep their earlier order. The two differ only where one of those calls
+  meets a NaN.
   Refused by name: the combinations where E3SM's own result is undefined
   (COARE with the explicit stress reads an absent array; UA and the
   diurnal scheme 0 with the implicit stress read an unset `vscl`), the
@@ -3227,7 +3243,7 @@ friends). So far:
   (three edge thicknesses, the mid-step partial solve), tendencies,
   monotone tracer advection, implicit vertical mixing and coupler means,
   beside the `ocn_meshCreate` rederivation, the namelist defaults and the
-  constants. CVMix, GOTM, the land-ice forcing, tidal
+  constants. GOTM, the land-ice forcing, tidal
   forcing and columns below the top are refused by name; corrections
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
@@ -3307,9 +3323,32 @@ friends). So far:
   correction, the thickness flux with the icebergs' water, the heat and salt
   fluxes) and the short-wave absorption (`'jerlov'`, `'ohlmann00'`, the flux
   at the column's bottom and the energy fixer) are word-exact under every
-  integrator (`'ohlmann00'` held under the split and AB2 steps); exact mode's wind stress needs the opt-in glibc 2.39 `cos` and
-  `sin`. The caller interpolates the chlorophyll, zenith angle and clear-sky
-  radiation that `'ohlmann00'` reads. Wetting and drying and tidal and time-varying forcing stay
+  integrator (`'ohlmann00'` held under the split and AB2 steps); exact mode's
+  wind stress needs the opt-in glibc 2.39 `cos` and `sin`. The caller interpolates the chlorophyll, zenith angle and clear-sky
+  radiation that `'ohlmann00'` reads. The active tracers' own forcings are
+  word-exact too: surface restoring (with the monthly salinity restoring at a
+  constant piston velocity, whose clipped difference from the climatology is
+  the caller's), interior restoring, exponential decay, ideal age and
+  transit-time distribution. E3SM decays a tracer at `exp(-rate)` a second,
+  as v8.4.2 does; correction `woof_exponential_decay` (`'rate'`) takes the
+  rate itself in correct mode. The passive tracer groups stay
+  refused. CVMix and KPP (`woof/hex/mpas_ocean_e3sm/cvmix.py`,
+  `config_use_cvmix`, `config_use_cvmix_kpp`) are word-exact under every
+  integrator: the 'none', 'constant' and 'BryanLewis' backgrounds, PP and KPP
+  shear mixing, convection, and KPP with its three matchings
+  ('ParabolicNonLocal' is E3SM's own), the Ekman and Monin-Obukhov limits, a
+  fixed boundary layer, the smoothed boundary layer and the non-local flux in
+  the tendency or the implicit solve. The kernels are v8.4.2's, taken under
+  CVMix's Apache-2.0 grant, with E3SM's differences behind a compile switch;
+  E3SM's own CVMix commit (52aac958) is compiled into the oracle only and is
+  not in this repository. E3SM reads the tracers of KPP's surface fluxes at
+  time level 1 as v8.4.2 does; `woof_kpp_surface_flux_time_level`
+  (`'current'`) reads the step's own in correct mode.
+  Correction `woof_e3sm_outside_columns` (`woof/hex/mpas_ocean_e3sm/outside_columns.py`)
+  clears the velocity fill E3SM's start-up leaves below the sea bed and its
+  vorticity reads. The wave-driven
+  (Langmuir) options, the latitude-dependent background and
+  `config_cvmix_kpp_use_enhanced_diff = .false.` are refused by name. Wetting and drying and tidal and time-varying forcing stay
   refused, as do the local time stepping integrators.
   Vertical remapping (`config_vert_advection_method = 'remap'`,
   `woof/hex/mpas_ocean_e3sm/vertical_remap.py`) needs an add-on. WOOF carries
@@ -4146,15 +4185,23 @@ window's end into the control (`Jl`) and writes `ana02` and the updated
 (`jcdfi_use`, `jcdfi_diag`) is supported. `--var4d-multi-interval` (off by
 default) runs the window over several boundary intervals, with or without
 `var4d_lbc`; WRFDA stops there, so it is checked by adjoint and gradient
-tests, not against WRFDA. Hybrid 4D-Var (an ensemble
+tests, not against WRFDA. `--var4d-adaptive-step` (off by default) takes a
+namelist with an adaptive time step: the first forecast chooses the steps
+and the TL, AD and later loops repeat them, checked the same way. Hybrid 4D-Var (an ensemble
 with `--4dvar`, WRFDA's `ensdim_alpha > 0`) carries the hybrid increment
 at the window's start through the TL model. WRFDA drops the ensemble
 increment from the analysis it writes; woof adds it by default, and
 `--var4d-hybrid-increment wrfda` (`Var4D(hybrid_increment="wrfda")`)
 writes WRFDA's static-only analysis (with `write_increments` in the
 namelist, also WRFDA's mixed boundary tables for the next loop).
+`--cloud-cv-options 2|3` (opt-in) adds WRFDA's hydrometeor control variables
+(cloud water, rain, ice, snow, graupel; 2: statistics from `be.dat`, 3: fixed)
+to 3D-Var, FGAT and the hybrid 3DEnVar;
+its pseudo-observation tests match WRFDA 4.8.1's cost and gradient to 1e-12.
+No real observation type sees them yet.
 Multi-incremental 4D-Var (`--multi-inc 1|2`) runs the innovations at
-full resolution and the minimisation on a thinned grid (docs/var.md).
+full resolution and the minimisation on a thinned grid (docs/var.md),
+with `--var4d-lbc`, the hybrid and lightning too.
 On a dry OSSE, two outer loops lower
 the nonlinear cost and pass the gradient, dot-product and TL-vs-FD
 checks. The window model perturbs the lateral boundary tables as WRFDA
@@ -4269,6 +4316,9 @@ linear operators. No MPAS-JEDI counterpart; finite differences and dot products 
 Hex 4D-Var's window model (`woof.hex.var.window`, opt-in, Python API, CUDA, global meshes): the dry dynamical core
 over the time slots with its compiled binary64 tangent linear and adjoint, for the observation term above. No physics
 or horizontal mixing in the window and no external oracle; dot products and finite differences are its gates.
+Hex 4D-Var (`woof.hex.var.window`, `woof.hex.var.var4d`, opt-in `cost type: 4dvar`, CUDA, global meshes):
+strong-constraint incremental 4D-Var through the dry dynamical core and its compiled binary64 adjoint. No physics
+or horizontal mixing in the window and no external oracle; dot products, gradient checks and an identical twin are its gates.
 
 Hex hybrid B (`woof.hex.var.hybrid`, opt-in, Python API) weights a static and
 an ensemble B (OOPS `HybridCovariance`; static duplicated in time for
@@ -4501,6 +4551,7 @@ fit`); without either, the default is a finite-ensemble inflation
 d = 1 + 1/N. Precipitation gets a neighbourhood probability (NMEP or NEP)
 computed from the paintball member bits. The raw products stay
 byte-identical, and `ensemble-run.json` records the method and parameters.
+`maps = true` (off by default) also draws the calibrated products.
 `python -m woof.ensemble.calibration apply` also runs it on any finished
 product tree, including hex trees
 ([docs/public/ENSEMBLE.md](ENSEMBLE.md#calibrated-products-opt-in)).
@@ -5183,6 +5234,9 @@ Limitations:
   `woof hex init --snow-da oi`.
 - `--snow-da` refuses a layered Noah-MP restart (a `--restart-from` wrfrst
   of a Noah-MP run).
+- `WOOF_WIS2_QC=1` (off by default) drops WIS2 values the store's own per-variable
+  quality columns flag (snow DA, `woof obs` snow-depth scoring, `woof grad obs`, the hex
+  station wind and radiosonde referees).
 - The `bkr/obs/wis2.icechunk` snow depth starts 2026-10-06 (current through
   2026-12-21 when checked).
 
@@ -5251,7 +5305,11 @@ On hex, `--physics solar_sites=FILE` writes the same sidecar from the
 mesh's cells, and `--physics swint_opt=1` runs WRF's every-step shortwave
 on the generic column seam, bitwise the WRF route's on the same inputs.
 `--physics solar_history=1` adds `swddir`, `coszr` and `swdownc` to the
-history. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
+history. An MPAS v8.4.2 suite (`--physics-suite convection_permitting`, RRTMG
+shortwave, one card, a mesh that does not move) takes the same two keys and
+writes the same sidecar from its own surface words; its shortwave is held
+between radiation calls, and `solar_history=1` adds `swdnb`, `swddir`,
+`swddni`, `swddif`, `coszr` and `swdnbc` to the `output` stream. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
 run WRF-Solar's physics on a variable-resolution mesh.
 
 ### Precipitation-type algorithms and the Cobb snow ratio
@@ -5478,6 +5536,8 @@ and no `.TS` or profile file is ever written. The reader now refuses such
 a row, naming the column, and a station a domain does not contain is
 reported (a warning per domain) instead of skipped silently. Stricter than
 WRF on purpose; an aligned file reads exactly as before.
+In a nest tree, a station that no domain placed is also named in one warning
+at the end of the run; it is never an error.
 
 ### How long a run takes (`woof estimate`)
 
