@@ -4128,7 +4128,8 @@ increment from the analysis it writes; woof adds it by default, and
 writes WRFDA's static-only analysis (with `write_increments` in the
 namelist, also WRFDA's mixed boundary tables for the next loop).
 Multi-incremental 4D-Var (`--multi-inc 1|2`) runs the innovations at
-full resolution and the minimisation on a thinned grid (docs/var.md).
+full resolution and the minimisation on a thinned grid (docs/var.md),
+with `--var4d-lbc`, the hybrid and lightning too.
 On a dry OSSE, two outer loops lower
 the nonlinear cost and pass the gradient, dot-product and TL-vs-FD
 checks. The window model perturbs the lateral boundary tables as WRFDA
