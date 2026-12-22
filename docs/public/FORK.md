@@ -3968,7 +3968,8 @@ resolved buildings (`obstacle_opt`) must stay below the band's top zone.
 A band may run another microphysics scheme than its parent (Kessler in
 an LES leaf) one-way, when the edge maps the band's species name for
 name. A Kessler band under a Thompson parent (`mp_physics` 1 under 8) also
-runs two-way (`feedback = 1`): it feeds back vapour, cloud and rain, the
+runs two-way (`feedback = 1`, in `[experiment]` and in the band's own
+table, where it is the default): it feeds back vapour, cloud and rain, the
 parent's rain number is diagnosed from the band's rain, and the parent
 keeps its own ice, snow, graupel and ice number. **Do not run that pair
 two-way where cloud or rain in the band can be colder than 0 °C.** The
@@ -3977,8 +3978,8 @@ next feedback puts the water back, so water is created: in a supercell
 with the interface at 8.6 km, graupel reached 0.2 kg/kg and the run went
 non-finite after 8 minutes. Loading such a band prints a warning. In deep
 convection set the band's `feedback = 0`, or run the parent's scheme in
-the band. It is meant for bands whose ice stays above them: parent snow
-that melts below the interface is overwritten by the band's rain at the
+the band. The two-way pair is meant for bands whose ice stays above
+them: parent snow that melts below the interface is overwritten by the band's rain at the
 next feedback, and the band's radiation does not see the parent's ice
 cloud above it. A tree with bands
 writes checkpoints and resumes (`--restart`) word for word; it does not

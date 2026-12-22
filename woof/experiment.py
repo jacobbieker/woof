@@ -5550,7 +5550,7 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
         note = mixed_edge_entry_note(contract)
         if note is not None:
             warn(f"domain grid_id = {dc.grid_id}: {note}")
-        if dc.partial_nest is not None:
+        if dc.partial_nest is not None and feedback:
             from woof.core.partial_nest import two_way_kept_ice_note
             note = two_way_kept_ice_note(
                 dc.partial_nest, by_id[dc.parent_id].run, dc.run)

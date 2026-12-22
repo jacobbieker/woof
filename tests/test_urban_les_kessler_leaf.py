@@ -265,16 +265,18 @@ def test_a_two_way_kessler_band_under_thompson_warns_at_load(tmp_path):
     from woof.experiment import load_experiment
     from woof.runplan import collect_warnings
 
-    def said(band, child=1):
+    def said(band, child=1, feedback=1):
         said_ = []
         with collect_warnings(said_):
             load_experiment(_write(
-                tmp_path, shared="moist = true\nmoist_cq = true", d01="mp_physics = 8",
-                d02=f"mp_physics = {child}\npartial_nest = {{ k_top = 21{band} }}"))
+                tmp_path, experiment=f"restart_interval_s = 0.0\nfeedback = {feedback}",
+                shared="moist = true\nmoist_cq = true",
+                d01="mp_physics = 8", d02=f"mp_physics = {child}\npartial_nest = {{ k_top = 21{band} }}"))
         return [w for w in said_ if "two-way band runs Kessler" in str(w)]
 
     assert len(said("")) == 1
     assert "feedback = 0" in str(said("")[0])
+    assert said("", feedback=0) == []      # the tree is one-way
     assert said(", feedback = 0") == []
     assert said(', feedback_fields = ["w"]') == []
     assert said("", child=8) == []
