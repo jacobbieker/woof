@@ -199,7 +199,7 @@ be the same:
     `config_monotonic` (on by default) `rqvdynten = (qv_new - qv_old)/dt`,
     with the physics sources already in `qv_old`; without it, zero.
     `rthdynten` subtracts the same vapour rate. On a limited-area run both
-    are zero in the boundary zone (rings 1-7), as in the MPAS suites' correct
+    are zero (with `config_monotonic` off, `rqvdynten` only) in the boundary zone (rings 1-7), as in the MPAS suites' correct
     mode; exact mode (`--physics-mode exact` or `GPUWM_WRF_EXACT=1`) and
     `WOOF_HEX_MPAS_LB1=0` keep native MPAS, which reads the boundary
     relaxation there. MPAS computes the pair for

@@ -2329,7 +2329,7 @@ Convective rain after 1 h (CUDA, 3,531 cells at 5 km, 149 levels, limited area, 
 | 16 New Tiedtke | 0.0051 -> 0.0053 | 0.0185 -> 0.0081 | 1.65 -> 0.34 |
 | 93 Grell-Devenyi | 0.278 -> 0.296 | 0.386 -> 0.290 | 3.5 -> 3.2 |
 
-With `cu_physics = 0` every word is the same as before (33,787,023 compared). These runs were not compared with
+With `cu_physics = 0` every word of the history files is the same as before (33,787,023 compared). These runs were not compared with
 observations.
 
 ### Eddy sponge on a limited-area mesh (opt-in)
