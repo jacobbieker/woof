@@ -46,6 +46,11 @@ _NUMERIC_FLAG_NAMES = ("fmad", "ftz", "prec-div", "prec-sqrt", "use_fast_math")
 #: strict image at -O0 until rrfs/mynn-speed, 2026-10-28; its optimised strict image replays the same words.)
 _STRICT_ONLY = ("--ptxas-options=-O0", "-Xptxas=-O0")
 
+# The engine fixes its own mode at the first compile, which may be a CuPy ufunc long before any hex kernel.
+# Name strict for it at import, or a process asking for strict through WOOF_HEX_NUMERICS alone is refused then.
+if os.environ.get(ENV, "").strip().lower() == "strict":
+    os.environ.setdefault("GPUWM_NUMERICS", "strict")
+
 _mode: str | None = None
 _mode_lock = threading.RLock()
 _bound = False
@@ -155,6 +160,26 @@ def options(strict: Iterable[str], *, keep_ftz: bool = False, numerics: str | No
     if "-DGPUWM_PREPARATION_IDENTITY=1" in strict:
         flags = tuple("--fmad=false" if flag.startswith("--fmad") else flag for flag in flags)
     return (*kept, *flags, *FAST_DEFINES)
+
+
+def strict_module(source: str, *, module_key: str, filename: str, options: tuple[str, ...]):
+    """The strict build of a unit whose fast (default) build is a ``cp.RawModule`` naming no numeric flag.
+
+    No FMA contraction and no flush-to-zero: on CUDA compiled directly through NVRTC (RawModule appends
+    ``-ftz=true`` after its caller's options), elsewhere through the Metal translation, which reads the same
+    flags.  AMD (HIP) adds ``-ftz=true`` after the caller's options, so subnormals are still flushed there.
+    ``options`` is the fast build's tuple."""
+    import cupy as cp
+    _bind()  # the engine drops --fmad=false unless it compiles strict too
+    from woof import backend
+    if backend.active() == "cuda":
+        from woof.core.kernels import compile_no_ftz
+        return compile_no_ftz(source, module_key=module_key, filename=filename, device=cp.cuda.Device().id)
+    from woof.certify.kernel_manifest import record_module
+    options = (*options, "--fmad=false", "--ftz=false")
+    module = cp.RawModule(code=source, options=options)
+    record_module(module_key, source=source, options=options, module=module)
+    return module
 
 
 def kernel_base(numerics: str | None = None) -> tuple[str, ...]:

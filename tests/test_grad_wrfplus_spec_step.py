@@ -564,3 +564,207 @@ refuse("open", lambda: M.step_geometries(H.make_state(cfg, 1, geography=H.neutra
     assert out["last_end"] == "accepted", out
     assert "reaching another boundary interval" in out["next_start"], out
     assert "open lateral boundaries" in out["open"], out
+
+
+@pytest.mark.parametrize("backend", NO_MLX)
+def test_window_over_several_boundary_intervals(backend, tmp_path):
+    """``Window(intervals="many")`` (woof's own; WRFDA's 4D-Var stops past one
+    interval), 5 steps of 3 s over 6 s intervals:
+
+    - each step runs on its interval's tables: the interval index and dtbc, and
+      one long interval split in two gives the unsplit window's states and TL
+      (the split's second record is binary32: 1e-6);
+    - sum_k <TL dx_k, f_k> == <dx_0, AD f> with every interval's tables in dx_0,
+      1e-12, the same adjoint words for every checkpoint interval, and no
+      interval's table adjoint zero;
+    - the TL is the derivative of the forward in every interval's tables;
+    - ``intervals="one"`` refuses the window, and ``"many"`` a window past the
+      last interval or an interval that ends inside a step."""
+    out = _run(backend, """
+N = 5
+cfg, state = build(0, times=(0.0, 6.0, 12.0, 18.0))
+w = W.Window(state, cfg, N, intervals="many", checkpoint_every=1)
+out["intervals"] = list(w.step_interval)
+out["dtbc"] = [t[0] for _, t in M.boundary_schedule(state, cfg, N)]
+out["lengths"] = list(w.interval_seconds)
+ALL = w.inputs + w.params + w.later_params
+rng = np.random.default_rng(5)
+base = {n: w._start[n] for n in ALL}
+dx0 = {n: cp.asarray(rng.standard_normal(base[n].shape)) * scale(base, n) for n in ALL}
+f = {k: {n: cp.asarray(rng.standard_normal(base[n].shape)) * scale(base, n) for n in w.inputs} for k in (1, 2, 3, N)}
+ads = []
+for every in (1, 2, 5):
+    _, state = build(0, times=(0.0, 6.0, 12.0, 18.0))
+    w = W.Window(state, cfg, N, intervals="many", checkpoint_every=every)
+    w.forward()
+    for rep in range(2):     # the first pass starts on the last interval's tables
+        tls, a = w.tl(dx0, save_at=(1, 2, 3)), w.ad(forcing=f)
+        l = K.inner([tls[k][n] for k in f for n in w.inputs], [f[k][n] for k in f for n in w.inputs])
+        r = K.inner([dx0[n] for n in ALL], [a[n] for n in ALL])
+        out[f"dot/{every}/{rep}"] = abs(l - r) / max(abs(l), abs(r))
+        ads.append([cp.asnumpy(a[n]) for n in ALL])
+    out[f"names/{every}"] = sorted(a) == sorted(ALL)
+out["same_adjoint"] = sum(int((x != y).sum()) for b in ads[1:] for x, y in zip(ads[0], b))
+out["table_adjoints"] = [min(float(cp.abs(a[W.later_table(n, j)]).max()) for n in w.params) for j in range(3)]
+# the TL against the forward, the tables of every interval perturbed
+TAB = w.params + w.later_params
+keep = {n: w._start[n].copy() for n in TAB}
+w.every = 1
+def run(eps):
+    for n in TAB:
+        w._start[n][...] = keep[n] + eps * dx0[n]
+    x0 = {n: base[n] + eps * dx0[n] for n in w.inputs}
+    return w.forward(x0)
+x = run(0.0)
+d = w.tl(dx0)[N]
+out["fd"] = []
+for eps in (1e-1, 1e-3, 1e-5):
+    y = run(eps)
+    out["fd"].append(K.norm([y[n] - x[n] - eps * d[n] for n in w.inputs]) / (eps * K.norm([d[n] for n in w.inputs])))
+# the binary32 window against dycore.step over the same intervals: the same words until a
+# step ends on an interval's end, where the unbound step reads the next record's value and the
+# window (spec_bdy_final) that interval's own line at its end: one ulp there, which the
+# binary32 step then amplifies
+out["primal"] = {}
+for m in (1, 2, N):
+    _, s0 = build(0, times=(0.0, 6.0, 12.0, 18.0))
+    x0 = W.Window(s0, cfg, m, dtype=np.float32, intervals="many").forward()
+    for _ in range(m):
+        D.step(s0, cfg)
+    y0 = M.run_state(s0, cfg, np.float32)
+    out["primal"][m] = max(float(cp.abs(x0[n] - y0[n]).max() / (cp.abs(y0[n]).max() + 1e-30))
+                           for n in ("u", "v", "thp", "mup", "php"))
+# one interval, and the same line cut in two
+def cut(state, at):
+    b = state.lateral_boundaries
+    iv = b.intervals[0]
+    def side(s, t):
+        return LBC.SideBoundary(np.asarray(s.value, np.float64) + t * np.asarray(s.tendency, np.float64), s.tendency)
+    def fields(t):
+        return {k: LBC.FieldBoundary(**{q: side(getattr(v, q), t) for q in ("west", "east", "south", "north")})
+                for k, v in iv.fields.items()}
+    ivs = (LBC.BoundaryInterval(0.0, at, fields(0.0)), LBC.BoundaryInterval(at, iv.end_seconds, fields(at)))
+    LBC.attach_lateral_boundaries(state, dataclasses.replace(b, intervals=ivs))
+_, s1 = build(0, times=(0.0, 18.0))
+_, s2 = build(0, times=(0.0, 18.0))
+cut(s2, 6.0)
+w1, w2 = W.Window(s1, cfg, N), W.Window(s2, cfg, N, intervals="many")
+x1, x2 = w1.forward(), w2.forward()
+t1 = {n: dx0[n] for n in w1.inputs + w1.params}
+t2 = dict(t1)
+for n in w1.params:   # the perturbation's own line cut there too
+    t2[n + "@1"] = t1[n] if n.endswith("_t") else t1[n] + 6.0 * t1[n + "_t"]
+d1, d2 = w1.tl(t1)[N], w2.tl(t2)[N]
+out["cut_steps"] = list(w2.step_interval)
+rel = lambda a, b: K.norm([a[n] - b[n] for n in w1.inputs]) / K.norm([b[n] for n in w1.inputs])
+out["cut_state"], out["cut_tl"] = rel(x2, x1), rel(d2, d1)
+for key, times, kw in (("one", (0.0, 6.0, 12.0, 18.0), {}), ("past", (0.0, 6.0, 12.0), dict(intervals="many")),
+                       ("inside", (0.0, 7.0, 18.0), dict(intervals="many"))):
+    _, s = build(0, times=times)
+    try:
+        W.Window(s, cfg, N, **kw)
+        out["refuse/" + key] = ""
+    except (NotImplementedError, ValueError) as e:
+        out["refuse/" + key] = str(e)
+""", tmp_path)
+    assert out["intervals"] == [0, 0, 1, 1, 2] and out["dtbc"] == [0.0, 3.0, 0.0, 3.0, 0.0]
+    assert out["lengths"] == [6.0, 6.0, 6.0] and out["cut_steps"] == [0, 0, 1, 1, 1]
+    for key, val in out.items():
+        if key.startswith("dot/"):
+            assert val < 1e-12, (key, val)
+        elif key.startswith("names/"):
+            assert val, key
+    assert out["same_adjoint"] == 0
+    assert min(out["table_adjoints"]) > 0, out["table_adjoints"]
+    assert out["primal"]["1"] == 0 and out["primal"]["2"] < 2e-7 and out["primal"]["5"] < 1e-4, out["primal"]
+    assert min(out["fd"]) < 1e-5 and out["fd"][0] < 0.5, out["fd"]
+    assert out["cut_state"] < 1e-6 and out["cut_tl"] < 1e-6, (out["cut_state"], out["cut_tl"])
+    assert "window reaching another boundary" in out["refuse/one"]
+    assert "past the last boundary interval" in out["refuse/past"]
+    assert "the interval must be whole steps" in out["refuse/inside"]
+
+
+@pytest.mark.parametrize("backend", NO_MLX)
+def test_window_of_unequal_steps(backend, tmp_path):
+    """``Window(configs=...)`` (woof's own; an adaptive forecast's steps): five
+    steps of 3, 4, 2, 5 and 4 s with 4 to 6 acoustic substeps, over intervals
+    of 9 s:
+
+    - equal steps give the words of the window without ``configs``;
+    - the binary32 window has the words of ``dycore.step`` on each step's
+      configuration (its Davies weights and stage times), inside an interval;
+    - sum_k <TL dx_k, f_k> == <dx_0, AD f>, 1e-12, the same adjoint words for
+      every checkpoint interval, and the TL is the derivative of the forward;
+    - refused: a step over an interval's end, configurations that differ in
+      more than the step, a wrong count."""
+    out = _run(backend, """
+def steps(cfg, dts, ns=None):
+    return [dataclasses.replace(cfg, dt=dt, time_step_sound=n) for dt, n in zip(dts, ns or [cfg.time_step_sound] * len(dts))]
+DT, NS = (3.0, 4.0, 2.0, 5.0, 4.0), (4, 6, 4, 6, 4)
+N = len(DT)
+cfg, state = build(0, times=(0.0, 18.0))
+w0 = W.Window(state, cfg, 4)
+_, state = build(0, times=(0.0, 18.0))
+w1 = W.Window(state, cfg, 4, configs=steps(cfg, [cfg.dt] * 4))
+x0, x1 = w0.forward(), w1.forward()
+rng = np.random.default_rng(5)
+d = {n: cp.asarray(rng.standard_normal(w0._start[n].shape)) * scale(w0._start, n) for n in w0.inputs + w0.params}
+a0, a1 = w0.ad(ax_final=w0.tl(d)[4]), w1.ad(ax_final=w1.tl(d)[4])
+out["equal"] = sum(int((x0[n] != x1[n]).sum()) for n in x0) + sum(int((a0[n] != a1[n]).sum()) for n in a0)
+# the primal's own steps
+_, s0 = build(0, times=(0.0, 18.0))
+y1 = W.Window(s0, cfg, N, dtype=np.float32, configs=steps(cfg, DT, NS)).forward()
+for c in steps(cfg, DT, NS):
+    D.step(s0, c)
+y0 = M.run_state(s0, cfg, np.float32)
+out["primal"] = {n: int((y1[n] != y0[n]).sum()) for n in ("u", "v", "w", "thp", "mup", "php", "p")}
+ads = []
+for every in (1, 2, 5):
+    _, state = build(0, times=(0.0, 9.0, 18.0))
+    w = W.Window(state, cfg, N, intervals="many", configs=steps(cfg, DT, NS), checkpoint_every=every)
+    x = w.forward()
+    ALL = w.inputs + w.params + w.later_params
+    if every == 1:
+        out["intervals"], out["span"], out["seconds"] = list(w.step_interval), list(w.lbc_span), list(w.step_seconds)
+        base = {n: w._start[n].copy() for n in ALL}
+        dx0 = {n: cp.asarray(rng.standard_normal(base[n].shape)) * scale(base, n) for n in ALL}
+        f = {k: {n: cp.asarray(rng.standard_normal(base[n].shape)) * scale(base, n) for n in w.inputs} for k in (1, 3, N)}
+    for rep in range(2):     # the work dict starts the second pass on the last step's weights
+        tls, a = w.tl(dx0, save_at=(1, 3)), w.ad(forcing=f)
+        l = K.inner([tls[k][n] for k in f for n in w.inputs], [f[k][n] for k in f for n in w.inputs])
+        r = K.inner([dx0[n] for n in ALL], [a[n] for n in ALL])
+        out[f"dot/{every}/{rep}"] = abs(l - r) / max(abs(l), abs(r))
+        ads.append([cp.asnumpy(a[n]) for n in ALL])
+out["same_adjoint"] = sum(int((x != y).sum()) for b in ads[1:] for x, y in zip(ads[0], b))
+def run(eps):
+    for n in w.params + w.later_params:
+        w._start[n][...] = base[n] + eps * dx0[n]
+    return w.forward({n: base[n] + eps * dx0[n] for n in w.inputs})
+x, d = run(0.0), tls[N]
+out["fd"] = []
+for eps in (1e-1, 1e-3, 1e-5):
+    y = run(eps)
+    out["fd"].append(K.norm([y[n] - x[n] - eps * d[n] for n in w.inputs]) / (eps * K.norm([d[n] for n in w.inputs])))
+for key, times, configs in (("inside", (0.0, 8.0, 18.0), steps(cfg, DT)), ("count", (0.0, 18.0), steps(cfg, DT[:-1])),
+                            ("differs", (0.0, 18.0), [dataclasses.replace(c, epssm=0.3) for c in steps(cfg, DT)]),
+                            ("one", (0.0, 9.0, 18.0), steps(cfg, DT))):
+    _, s = build(0, times=times)
+    try:
+        W.Window(s, cfg, N, intervals="one" if key == "one" else "many", configs=configs)
+        out["refuse/" + key] = ""
+    except (NotImplementedError, ValueError) as e:
+        out["refuse/" + key] = str(e)
+""", tmp_path)
+    assert out["equal"] == 0
+    assert sum(out["primal"].values()) == 0, out["primal"]
+    assert out["intervals"] == [0, 0, 0, 1, 1] and out["span"] == [0.0, 18.0]
+    assert out["seconds"] == [3.0, 4.0, 2.0, 5.0, 4.0]
+    for key, val in out.items():
+        if key.startswith("dot/"):
+            assert val < 1e-12, (key, val)
+    assert out["same_adjoint"] == 0
+    assert min(out["fd"]) < 1e-5 and out["fd"][0] < 0.5, out["fd"]
+    assert "the interval must be whole steps" in out["refuse/inside"]
+    assert "4 step configurations for a window of 5 steps" in out["refuse/count"]
+    assert "differs from the window's in more than" in out["refuse/differs"]
+    assert "window reaching another boundary" in out["refuse/one"]

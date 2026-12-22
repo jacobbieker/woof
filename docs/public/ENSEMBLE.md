@@ -232,6 +232,7 @@ neighbourhood_fields = ["qpf_1h", "qpf_3h", "qpf_6h", "rain_total"]
 neighbourhood_km = 40.0
 neighbourhood = "nmep"                                # or "nep"
 # parameters_file = "ngr-parameters.json"             # written by `fit` (below)
+# maps = true                                         # also draw the calibrated products (off by default)
 
 [ensemble.calibration.parameters.temperature2]        # optional, per field
 a = 0.0
@@ -247,4 +248,4 @@ d = 1.25
 - **Any finished product tree.** `python -m woof.ensemble.calibration apply ROOT [--options cal.toml] [--grid-spacing-m 3000]` calibrates any tree that has `ROOT/<domain>/ensemble-manifest.json`. That includes a hex `woof hex products --ensemble RUN` tree (`RUN/ensemble-products`). Without `--grid-spacing-m`, the spacing is estimated from XLAT/XLONG.
 - **Fitting (experimental).** `python -m woof.ensemble.calibration fit --field temperature2=pairs.npz --out ngr-parameters.json` fits the CRPS-minimum a, b, c and d. Each npz holds matched `mean`, `spread` and `observation` arrays. The output is a `parameters_file`. woof keeps no training archive: the matched pairs (reforecasts or a rolling window against observations) are the caller's.
 
-The calibration step is post-processing on the host. It reads a few 2-D planes per frame, so it runs with numpy and scipy whatever the backend, and it costs seconds against minutes of forecast. Calibrated maps are not drawn yet; the NetCDF products carry the values.
+The calibration step is post-processing on the host. It reads a few 2-D planes per frame, so it runs with numpy and scipy whatever the backend, and it costs seconds against minutes of forecast. With `maps = true` the calibrated products are also drawn by the ensemble product renderer, under `<domain>/ensemble/calibrated/maps`: mean, spread and probability maps of the Gaussian fields and neighbourhood probability maps, with "calibrated" in the source line. Quantiles are not drawn (the NetCDF carries them). The 10 m wind is calibrated as speed only, since the raw products carry no U10 or V10.

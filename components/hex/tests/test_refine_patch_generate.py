@@ -82,3 +82,27 @@ def test_a_ramp_steeper_than_the_refuse_bound_is_refused(tmp_path: Path) -> None
     run = _generate(old, req, tmp_path / "e1")
     assert run.returncode == 3
     assert json.loads((tmp_path / "e1" / "refusal.json").read_text())["code"] == "transition_cells_below_bound"
+
+
+@needs_bins
+def test_the_base_grid_is_restamped_to_the_run_s_finest_spacing_and_nothing_else_changes(tmp_path: Path) -> None:
+    netCDF4 = pytest.importorskip("netCDF4")
+    old, new = tmp_path / "base.nc", tmp_path / "grid0.nc"
+    subprocess.run([str(MESH), "--out", str(old), "--background-km", "320"], check=True, capture_output=True)
+
+    def rebase(dx: str, out: Path):
+        return subprocess.run([str(PATCH), "--rebase", str(old), "--dx-min-km", dx, "--out", str(out)],
+                              capture_output=True, text=True)
+
+    assert rebase("160", new).returncode == 0
+    with netCDF4.Dataset(old) as a, netCDF4.Dataset(new) as b:
+        assert set(a.variables) == set(b.variables)
+        for name in a.variables:
+            before, after = np.asarray(a[name][...]), np.asarray(b[name][...])
+            if name == "nominalMinDc":
+                np.testing.assert_allclose(after, before / 2.0, rtol=1e-6)
+            elif name == "meshDensity":
+                np.testing.assert_allclose(after, before / 16.0, rtol=1e-6)
+            else:
+                np.testing.assert_array_equal(after, before, err_msg=name)
+    assert rebase("640", tmp_path / "no.nc").returncode != 0 and not (tmp_path / "no.nc").exists()
