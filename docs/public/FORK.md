@@ -5414,6 +5414,29 @@ SNODAS still decides inside CONUS. IMS maps the Northern Hemisphere only
 and is a US Government work (NSIDC G02156). The receipt's `snow_cover`
 block records the file, its digest and the counts.
 
+### Kain-Fritsch memory at a hex cold start (opt-in)
+
+A hex start that is not a restart sets every column's Kain-Fritsch counter
+`nca` to -100 s (MPAS `init_convection`): every column is eligible on the
+first call and nothing is held. A restart reads `nca` and its companions from
+the restart stream. `WOOF_HEX_KF_STATE=<file>` is the third road: name an
+MPAS-layout NetCDF file (a restart, history or diagnostics file of an earlier
+run on the same mesh) and the cold start takes the scheme's state from it
+(`woof/hex/mpasphys/kf_start_state.py`, both the MPAS v8.4.2 and the RRFS
+framework initialisations): `nca`, the held tendencies (`rthcuten`,
+`rqvcuten`, `rqccuten`, `rqrcuten`, `rqicuten`, `rqscuten`), the held rain
+rates (`raincv`, `cuprec`), `cubot`, `cutop` and the `w0avg` trigger memory.
+Cells are matched by `indexToCellID` (by position when the file has none) and
+`latCell`/`lonCell` are compared: a different mesh is refused, not
+interpolated. A column with `nca > 0` whose held tendencies the file does not
+carry is reset to -100 and counted in the receipt (a positive counter with
+zero held rates would silence convection for that long without applying any).
+Non-finite words, a scheme other than `cu_kain_fritsch`, and a restart start
+are refused. The receipt goes to stderr as a `kf_start_state` JSON line and to
+the session as `kf_start_state_receipt`. Unset, nothing is read and the start
+is the shipped one word for word. A WRF restart's `NCA` is not accepted:
+WRF's levels are not this mesh's, so its held tendencies cannot be placed.
+
 **Snow-depth data assimilation (opt-in, not WRF).** There is a 2-D optimal
 interpolation of WIS2 SYNOP snow depth (`woof/ingest/snow_depth_da.py`). It
 follows Brasnett (1999) with ECMWF's operational parameters (de Rosnay et al.
