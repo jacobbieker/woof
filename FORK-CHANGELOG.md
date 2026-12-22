@@ -7,12 +7,6 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
-- WSM3, WSM5, WSM6, WSM7, WDM5, WDM6 and WDM7 microphysics run to 1,024 model levels on the WRF route (was
-  256), with their reflectivity. Words at or below 256 levels do not change.
-- Fix (Metal): the generated (WRF 4.4) Thompson column and UDM did not compile above 256 levels. They now run
-  to 1,024 levels.
-- RCON microphysics (`mp_physics = 29`) is refused by name on Metal, where its kernel does not compile.
-  Without its lookup table file, `woof fetch-tables` now says what the file is and that no download exists.
 - MPAS-Ocean, E3SM lane: GOTM's turbulence closures (`config_use_gotm`), an opt-in add-on in `optional/gotm`
   (`WOOF_ENABLE_GOTM=1`). It is under the GNU GPL: the combined program is subject to the GPL if you pass it on
   to others. It is in no wheel, sdist or container image; without it the option is refused by name. Word-exact
@@ -34,6 +28,12 @@ releases and is kept as upstream wrote it.
   cloud or rain in the band is colder than 0 °C the pair creates water and can blow up: in a supercell it went
   non-finite after 8 minutes. Set the band's `feedback = 0` there, or run the parent's scheme in the band. No result
   changes.
+- WSM3, WSM5, WSM6, WSM7, WDM5, WDM6 and WDM7 microphysics run to 1,024 model levels on the WRF route (was
+  256), with their reflectivity. Words at or below 256 levels do not change.
+- Fix (Metal): the generated (WRF 4.4) Thompson column and UDM did not compile above 256 levels. They now run
+  to 1,024 levels.
+- RCON microphysics (`mp_physics = 29`) is refused by name on Metal, where its kernel does not compile.
+  Without its lookup table file, `woof fetch-tables` now says what the file is and that no download exists.
 - Fix: Fu-Liou-Gu radiation (`ra_lw_physics = ra_sw_physics = 7`) wrote outside its workspace once that passed
   8 GiB: domains over about 140,000 columns at 50 levels, 88,000 at 80, 70,000 at 100 or 27,800 at 256.
   Do not trust earlier runs that large with this scheme. It now launches its columns in chunks of about
