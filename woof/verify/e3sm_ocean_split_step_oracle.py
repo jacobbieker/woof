@@ -393,6 +393,10 @@ CASES = (
     ("e3sm_runoff_unmixed_kpp_si", "split_defaults", {
         **SI_BASE, **CVMIX_KPP, **RUNOFF_BASE, **LAND_ICE_BASE, "config_land_ice_flux_mode": "data",
         "config_use_sgr_opt_kpp": False}),
+    # Redi's along-layer term on edges with one level, which E3SM's top-level and bottom-level code both add
+    ("e3sm_one_level_edges_redi", "split_defaults", {
+        **REDI_BASE, "config_Redi_constant_kappa": 2.0e4, "config_Redi_horizontal_taper": "none",
+        "config_Redi_min_layers_diag_terms": 100, "config_disable_tr_adv": True, "_one_level_cells": 5}),
 )
 
 
@@ -578,6 +582,22 @@ def _sunk_cell(case: dict, depth: float) -> None:
     st["ssh"][0] = -depth
 
 
+def _one_level_cells(case: dict, every: int) -> None:
+    """Every ``every``-th cell keeps only its top level, before
+    :func:`_e3sm_mesh` rederives the edges' and vertices' levels."""
+    m, st = case["pools"]["mesh"], case["pools"]["state"]
+    nc = case["dims"]["nCells"]
+    m["maxLevelCell"] = np.array(m["maxLevelCell"])
+    m["maxLevelCell"][:nc:every] = 1
+    last = np.asarray(m["maxLevelCell"])
+    m["bottomDepth"] = np.array(m["bottomDepth"])
+    m["bottomDepth"][:nc:every] = st["layerThickness"][:nc:every, 0]
+    top = np.min(last[np.asarray(m["cellsOnEdge"]) - 1], axis=1)
+    dry = np.arange(1, case["dims"]["nVertLevels"] + 1)[None, :] > top[:, None]
+    for name in ("normalVelocity", "normalVelocity@2", "normalBaroclinicVelocity", "normalBaroclinicVelocity@2"):
+        st[name] = np.where(dry, 0.0, st[name])
+
+
 def _zero_outside(case: dict) -> None:
     """Zeros where E3SM's step reads outside the water
     (:mod:`woof.hex.mpas_ocean_e3sm.outside_columns`): below each cell's and
@@ -668,6 +688,8 @@ def make_case(name: str, v842_name: str, overrides: dict, precision: str = "r8")
     config.update({k: v for k, v in overrides.items() if not k.startswith("_")})
     if overrides.get("_cell_edges"):
         _consistent_cell_edges(case)
+    if overrides.get("_one_level_cells"):
+        _one_level_cells(case, int(overrides["_one_level_cells"]))
     _e3sm_mesh(case, config)
     _physical_inputs(case, config)
     if overrides.get("_sunk_cell"):

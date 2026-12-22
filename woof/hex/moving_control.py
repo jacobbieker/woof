@@ -53,7 +53,8 @@ RESIDENT_SPEC_SCHEMA = "gpuwm-hex.moving-resident-next/v1"
 RESIDENT_SEGMENT_VARIABLES = ("WOOF_HEX_MOVING_CHECKPOINT_IN", "WOOF_HEX_MOVING_CHECKPOINT_OUT",
                               "WOOF_HEX_MOVING_CHECKPOINT_WAIT", "WOOF_HEX_MOVING_CONTROL",
                               "WOOF_HEX_MOVING_OPERATOR", "WOOF_HEX_MOVING_SOURCE_GRID", "WOOF_HEX_MOVING_ZONE",
-                              "WOOF_HEX_MOVING_SHOCK_ZONE", "WOOF_HEX_MESH_ROWS")
+                              "WOOF_HEX_MOVING_SHOCK_ZONE", "WOOF_HEX_MESH_ROWS",
+                              "WOOF_HEX_MESH_EPOCH")
 
 
 def wait_for_carrier(path, timeout_seconds: float) -> float:
@@ -128,6 +129,10 @@ class MovingControl:
             stream.write(json.dumps(row, sort_keys=True, default=str) + "\n")
             stream.flush()
             os.fsync(stream.fileno())
+
+    def epoch_changed(self, hashes: dict[str, str]) -> None:
+        """The state was remapped onto this segment's mesh: its hashes before and after."""
+        self._append(PROGRESS_NAME, {"epoch_change": hashes})
 
     def stop_request(self) -> dict[str, Any] | None:
         path = self.directory / STOP_NAME
