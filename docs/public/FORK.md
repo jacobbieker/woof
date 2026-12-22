@@ -4285,9 +4285,9 @@ writes WRFDA's static-only analysis (with `write_increments` in the
 namelist, also WRFDA's mixed boundary tables for the next loop).
 `--cloud-cv-options 2|3` (opt-in) adds WRFDA's hydrometeor control variables
 (cloud water, rain, ice, snow, graupel; 2: statistics from `be.dat`, 3: fixed)
-to 3D-Var, FGAT and the hybrid 3DEnVar;
+to 3D-Var, FGAT, 4D-Var (through the window's tangent-linear physics) and their hybrids;
 its pseudo-observation tests match WRFDA 4.8.1's cost and gradient to 1e-12.
-No real observation type sees them yet.
+No real observation operator reads them yet.
 Multi-incremental 4D-Var (`--multi-inc 1|2`) runs the innovations at
 full resolution and the minimisation on a thinned grid (docs/var.md),
 with `--var4d-lbc`, the hybrid and lightning too.

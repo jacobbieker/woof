@@ -428,9 +428,11 @@ def _slot_array(state, w: str):
 def _slot_firstguess(base, arrays: dict, n: int, seconds: float):
     """Slot ``n``'s first guess: ``base``'s fields with :data:`SLOT_FIELDS`
     from ``arrays`` (woof's ``(k, j, i)`` names), stamped ``seconds`` after ``base``."""
-    from .analysis import FirstGuess
+    from .analysis import HYDRO_FIELDS, FirstGuess
 
     fields = dict(base.fields)
+    if n:   # the hydrometeors of the start (cloud_cv_options) are not this slot's
+        fields = {k: v for k, v in fields.items() if k not in HYDRO_FIELDS}
     for k, w in SLOT_FIELDS.items():
         if k in fields:
             fields[k] = np.ascontiguousarray(_host(arrays[w]).transpose())
@@ -660,6 +662,8 @@ class ForecastModel:
 
         from woof.grad.wrfplus import model as M
 
+        from .analysis import HYDRO_FIELDS
+        from .transfer4d import HYDRO_TL_KEYS
         from .window4d import to_window
 
         win = self.window
@@ -668,7 +672,8 @@ class ForecastModel:
         x0 = None
         if it > 1:
             x0 = {n: win._start[n].copy() for n in win.inputs}
-            for k, w in SLOT_FIELDS.items():
+            hydro = dict(zip(HYDRO_FIELDS, HYDRO_TL_KEYS)) if self.physics and win.mp_physics else {}   # cloud_cv_options
+            for k, w in {**SLOT_FIELDS, **hydro}.items():
                 if w in x0 and k in base.fields:
                     x0[w][...] = cp.asarray(to_window(base.fields[k]))
             halo = getattr(M, "HALO", None)

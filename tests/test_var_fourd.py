@@ -395,6 +395,50 @@ def test_var4d_lbc_term_is_its_transpose():
     assert f4.FourDObsTerm(*_case()).control_size == 0
 
 
+class _CloudModel(_RampModel):
+    """A TL model whose theta feels the start's cloud water (and not its graupel)."""
+
+    def tl(self, g0, nslots, g_end=None):
+        out = super().tl({k: v for k, v in g0.items() if not k.startswith("q") or k == "qv"}, nslots, g_end)
+        for n, g in enumerate(out):
+            g["t_2"] = g["t_2"] + 2.0e3 * n * g0["qc"]
+        return out
+
+    def ad(self, forcings):
+        forcings = list(forcings)
+        return dict(super().ad(forcings), qc=sum(2.0e3 * n * f["t_2"] for n, f in enumerate(forcings)))
+
+
+@pytest.mark.parametrize("lbc", [False, True])
+def test_hydrometeors_reach_the_observations_through_the_model(lbc):
+    """``cloud_cv_options`` 2 and 3: the term with the hydrometeors in ``x`` is its own transpose, a species the
+    model lacks has a zero gradient, and the end of the window's (``var4d_lbc``) moves nothing."""
+    from woof.da.var.be_dat import HYDRO_KEYS
+
+    iv, slots, start = _case()
+    xbe, gride = _state(dict(syn.background(), t=syn.background()["t"] + 0.7))
+    shape = start[0]["t"].shape
+
+    class EndU(_LinearU):
+        def adjoint(self, xa):
+            assert set(HYDRO_KEYS) <= set(xa) and not any(np.any(xa[k]) for k in HYDRO_KEYS)
+            return super().adjoint(xa)
+
+    term = f4.FourDObsTerm(iv, slots, start, model=_CloudModel(), cloud_cv_options=3,
+                           lbc_end=(xbe, gride, EndU(shape, 13, 5)) if lbc else None)
+    rng = np.random.default_rng(13)
+    x = _x(rng, shape)
+    q = {k: rng.normal(0, 1e-4, shape) for k in HYDRO_KEYS}
+    y = rng.normal(size=term.size)
+    ax = term.ad(y)
+    v = {"var4d_lbc": rng.normal(size=13)} if lbc else {}
+    tl = term.tl({**x, **q, **v})
+    assert np.any(tl != term.tl({**x, **v, **{k: 0.0 * w for k, w in q.items()}}))
+    rhs = sum(float(np.sum(w * ax[k])) for k, w in {**x, **q, **v}.items())
+    assert float(np.dot(tl, y)) == pytest.approx(rhs, rel=1e-12)
+    assert np.any(ax["qcw"]) and not any(np.any(ax[k]) for k in HYDRO_KEYS[1:])
+
+
 def test_var4d_lbc_cost_has_jl_and_its_gradient():
     """VarCost with the term's block: ``cv = [jb | jl]``, ``J = Jb + Jo + Jl`` with
     ``Jl = 0.5 (cv + xhat)_l^2`` (da_calculate_j.inc:214-220), and the gradient
