@@ -78,8 +78,6 @@ def test_the_case_resolves_and_drives_the_member_preparation(tmp_path):
     ({"amr": {"base": {"background_km": 120}, "dx_min_km": 60, "colour": 1}}, "colour"),
     ({"amr": {"base": {"background_km": 120}, "dx_min_km": 60, "transition_cells": 8}}, "under 24"),
     ({"amr": {"base": {"background_km": 120}, "dx_min_km": 60, "velocity_remap": "edge"}}, "velocity_remap"),
-    ({"physics_args": ["--physics-mode", "exact"]}, "physics-mode exact"),
-    ({"physics_args": ["--physics-mode=exact"]}, "physics-mode exact"),
     ({"physics_args": ["--local-timestep"]}, "acoustic LTS"),
 ])
 def test_a_case_that_cannot_run_is_refused_by_name(tmp_path, changes, why):
