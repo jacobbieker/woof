@@ -23,6 +23,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from woof_rda.engines.fast.mpas_4dvar_dyn_gpu import MpasGpuGeometry
+from woof_rda.engines.fast.mpas_tables import regional_synoptic_tables
 from woof_rda.engines.fast.multi_radar_obs_gpu import GpuObsInterp3D, build_obs_interp3d, huber_loss_and_grad, query_deg
 from ..det_scatter import BilinearCoarseTranspose, add_at_each, edges_to_cells
 from .compiled_hrrrv5_model import CV, GAMMA, P0, RCP, RD, RVORD, RegionalCompiledHrrrv5Model
@@ -134,49 +135,19 @@ class SynopticCoarseB:
         alpha_h: float = 0.60,
         beta_v: float = 0.35,
     ) -> None:
+        tables = regional_synoptic_tables(geom, dx_km=dx_km)
         self.nC = geom.nCells
         self.nz = geom.nVert
-        lat_min = float(np.min(geom.lat_deg)) - 0.3
-        lat_max = float(np.max(geom.lat_deg)) + 0.3
-        lon_min = float(np.min(geom.lon_deg)) - 0.3
-        lon_max = float(np.max(geom.lon_deg)) + 0.3
-        dlat = dx_km / 111.32
-        dlon = dx_km / (111.32 * math.cos(math.radians(float(np.mean(geom.lat_deg)))))
-        self.ny = int(math.ceil((lat_max - lat_min) / dlat)) + 1
-        self.nx = int(math.ceil((lon_max - lon_min) / dlon)) + 1
+        self.ny, self.nx = tables["ny"], tables["nx"]
         self.coarse_size = self.ny * self.nx * self.nz
         self.n_h = int(n_horiz_passes)
         self.n_v = int(n_vert_passes)
         self.alpha_h = float(alpha_h)
         self.beta_v = float(beta_v)
-
-        # Effective Gaussian correlation length: L = sqrt(2 * 0.25 * alpha_h * n_h * 2) * dx_km
-        # With dx=25 km, alpha=0.60, n_h=18 (applied twice = 36 total passes in B_syn): L_B = sqrt(0.5*0.6*36)*25 ~ 82 km (1-sigma), ~230 km full influence!
-        # Even better: build exact symmetric 1D Gaussian matrices G_y (ny,ny), G_x (nx,nx), G_z (nz,nz)!
-        # Exact matmul G_y @ G_x @ G_z is 100.000% symmetric (err < 1e-7), L=240 km exact, and takes 0.05 ms!
-        def _gauss_mat(n: int, sigma_pts: float) -> cp.ndarray:
-            idx = np.arange(n, dtype=np.float64)
-            d2 = (idx[:, None] - idx[None, :]) ** 2
-            K = np.exp(-0.5 * d2 / max(1e-6, sigma_pts ** 2))
-            # Symmetrically normalize: D^{-1/2} K D^{-1/2} is STRICTLY symmetric positive definite!
-            row_sum = np.sqrt(np.sum(K, axis=1))
-            S = K / (row_sum[:, None] * row_sum[None, :])
-            # L1-normalize so a smooth synoptic increment v_syn=1 maps to ~1.0*sigma_syn (NOT 80x!)
-            mean_l1 = float(np.mean(np.sum(S, axis=1)))
-            return cp.asarray((S / max(1e-12, mean_l1)).astype(np.float32))
-
-        sigma_h_pts = 240.0 / dx_km / math.sqrt(2.0)  # B = B^{1/2} B^{1/2} has exact Gaussian length scale L = 240 km!
-        sigma_v_pts = 4.5 / math.sqrt(2.0)            # ~4.5 model levels (~1.5-2.5 km vertical correlation)
-        self.Gy = _gauss_mat(self.ny, sigma_h_pts)
-        self.Gx = _gauss_mat(self.nx, sigma_h_pts)
-        self.Gz = _gauss_mat(self.nz, sigma_v_pts)
-
-        fy = (geom.lat_deg - lat_min) / dlat
-        fx = (geom.lon_deg - lon_min) / dlon
-        iy0 = np.clip(np.floor(fy).astype(np.int32), 0, self.ny - 2)
-        ix0 = np.clip(np.floor(fx).astype(np.int32), 0, self.nx - 2)
-        wy1 = np.clip(fy - iy0, 0.0, 1.0).astype(np.float32)
-        wx1 = np.clip(fx - ix0, 0.0, 1.0).astype(np.float32)
+        self.Gy = cp.asarray(tables["Gy"])
+        self.Gx = cp.asarray(tables["Gx"])
+        self.Gz = cp.asarray(tables["Gz"])
+        iy0, ix0, wy1, wx1 = (tables[k] for k in ("iy0", "ix0", "wy1", "wx1"))
         self.iy0_d = cp.asarray(iy0)
         self.ix0_d = cp.asarray(ix0)
         self.wy1_d = cp.asarray(wy1)

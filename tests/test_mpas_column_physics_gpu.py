@@ -175,6 +175,46 @@ def test_restart_round_trip_continues_bit_identically():
         cases.build(dict(physics, mp_physics=8)).restore_state(payload)
 
 
+@pytest.mark.parametrize("cumulus", [0, 1])
+def test_a_step_zero_snapshot_restores_into_a_stepped_seam(cumulus):
+    """The o33d grid, born by the first radiation call, is dropped again by
+    a payload exported before it, so the stepped seam continues with a fresh
+    seam's words (with KF too, whose w0avg is born at construction and
+    restored from the payload).  A stepped payload that lacks a carrier is
+    still refused."""
+    physics = dict(suite.MPAS_DEFAULT_PHYSICS, cu_physics=cumulus)
+    used = cases.build(physics)
+    payload = used.export_state()
+    absent = [key for key in mcb._LAZY_RESTART_KEYS
+              if key not in payload["arrays"]]
+    assert "radiation/o33d_grid" in absent
+    cases.run(cp, used, 3)
+    born = [key for key in absent if key in used._restart_manifest()]
+    assert born == absent if cumulus else "radiation/o33d_grid" in born
+    used.restore_state(payload)
+    assert not [key for key in absent if key in used._restart_manifest()]
+    assert used.step_index == 0
+    fresh = cases.build(physics)
+    fresh.restore_state(payload)
+    got, want = cases.run(cp, used, 4), cases.run(cp, fresh, 4)
+    for step, (a, b) in enumerate(zip(got, want)):
+        for name in RATES + ("theta",):
+            np.testing.assert_array_equal(a[name], b[name],
+                                          f"step {step} {name}")
+        for group in ("species", "receipt"):
+            for name in b[group]:
+                np.testing.assert_array_equal(a[group][name], b[group][name],
+                                              f"step {step} {name}")
+    stepped, other = used.export_state(), fresh.export_state()
+    assert stepped["scalars"] == other["scalars"]
+    assert sorted(stepped["arrays"]) == sorted(other["arrays"])
+    for name, value in other["arrays"].items():
+        np.testing.assert_array_equal(stepped["arrays"][name], value, name)
+    del stepped["arrays"]["radiation/o33d_grid"]
+    with pytest.raises(ValueError, match="freshly constructed seam"):
+        used.restore_state(stepped)
+
+
 def test_species_slack_refuses_both_ways():
     seam = cases.build(dict(suite.MPAS_DEFAULT_PHYSICS, mp_physics=8))
     fields, species = cases.profile(cp, seam.plan)

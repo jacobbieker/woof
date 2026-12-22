@@ -2072,9 +2072,15 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
                        *(("cldfra",) if include_radiation_cloud else ()))
         names = (*_REQUIRED_ARWEN_EXPORT_FIELDS, *_OPTIONAL_ARWEN_EXPORT_FIELDS, *cloud_names)
         from .wind_farm import cell_wind_farm_physics
-        if cell_wind_farm_physics(self._constructor.physics) in ("fitch_wrf", "mav"):
+        scheme = cell_wind_farm_physics(self._constructor.physics)
+        if scheme in ("fitch_wrf", "mav"):
             # WRF's POWER (W per cell), the history field ``power``.
             names = (*names, "power")
+            if (scheme == "fitch_wrf" and str((self._constructor.physics or {}).get(
+                    "windfarm_induction", "")).strip() == "1"):
+                # WRF 4.8.x's THRUST (N per cell), fitch_wrf's induction branch
+                # only (MAV's windfarm_induction is inert and keeps no THRUST).
+                names = (*names, "thrust")
         sources: dict[str, tuple[str, ...]] = {}
         if getattr(self, "solar_history", False):
             # --physics solar_history=1 (woof.hex.solar_sites): the direct

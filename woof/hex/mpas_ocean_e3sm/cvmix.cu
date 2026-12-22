@@ -15,6 +15,22 @@
 //
 // The rules and the layout are cvmix_v842.cu's. Columns start at the top level.
 
+// the share of the subglacial runoff the top layer takes: location 1 'top',
+// 2 'uniform', 3 'bottom', 0 none (config_use_sgr_opt_kpp off)
+__device__ __forceinline__ rk cv_top_fraction(const rk *h, int bottom, int location, rk attenuation)
+{
+    if (location == 1) return S(1.0, glibc_exp(cv_max(-100.0, D(-h[0], attenuation))));
+    if (location == 0) return 0.0;
+    rk zTop = 0.0;
+    if (location == 2) {
+        for (int k = 0; k < bottom; ++k) zTop = A(zTop, h[k]);
+        return D(h[0], zTop);
+    }
+    for (int k = bottom - 1; k > 0; --k) zTop = S(zTop, h[k]);
+    return S(glibc_exp(cv_max(D(zTop, attenuation), -100.0)),
+             glibc_exp(cv_max(D(S(zTop, h[0]), attenuation), -100.0)));
+}
+
 // ocn_compute_mixing_input_fields' cell loop, cells 1..nCells
 // (nCellsHalo(2)): KPP's non-local surface fluxes, the surface buoyancy
 // forcing and the friction velocity. alpha/beta are the top layer's
@@ -24,7 +40,9 @@ extern "C" __global__ void ocn_mixing_inputs_e3sm(
     const rk *activeTracersSurfaceFlux, const rk *penetrativeTemperatureFlux, const rk *penetrativeTemperatureFluxOBL,
     const rk *surfaceThicknessFlux, const rk *surfaceThicknessFluxRunoff, const rk *activeTracers,
     const rk *layerThickness, const rk *alpha, const rk *beta, const rk *surfaceStressMagnitude, int nCells, int nl,
-    int nTracers, int iT, int iS, rk attenuation, rk attenuationRunoff, rk gravity, rk rhoSw)
+    int nTracers, int iT, int iS, rk attenuation, rk attenuationRunoff, rk gravity, rk rhoSw,
+    const rk *surfaceThicknessFluxSubglacialRunoff, const int *maxLevelCell, int withSubglacialRunoff,
+    int subglacialLocation, rk attenuationSubglacial)
 {
     const int c = cv_thread();
     if (c >= nCells) return;
@@ -36,8 +54,11 @@ extern "C" __global__ void ocn_mixing_inputs_e3sm(
     const rk volume = M(absorbed, surfaceThicknessFlux[c]);
     const rk t = S(S(A(flux[iT - 1], penetrativeTemperatureFlux[c]), penetrativeTemperatureFluxOBL[c]),
                    M(volume, tr[iT - 1]));
-    const rk s = S(S(flux[iS - 1], M(volume, tr[iS - 1])),
-                   M(M(absorbedRunoff, surfaceThicknessFluxRunoff[c]), tr[iS - 1]));
+    rk s = S(S(flux[iS - 1], M(volume, tr[iS - 1])),
+             M(M(absorbedRunoff, surfaceThicknessFluxRunoff[c]), tr[iS - 1]));
+    if (withSubglacialRunoff)
+        s = S(s, M(M(cv_top_fraction(layerThickness + (size_t)c * nl, maxLevelCell[c], subglacialLocation,
+                                     attenuationSubglacial), surfaceThicknessFluxSubglacialRunoff[c]), tr[iS - 1]));
     nonLocalSurfaceTracerFlux[(size_t)c * nTracers + iT - 1] = t;
     nonLocalSurfaceTracerFlux[(size_t)c * nTracers + iS - 1] = s;
     surfaceBuoyancyForcing[c] = M(S(M(alpha[c], t), M(beta[c], s)), gravity);
