@@ -687,6 +687,9 @@ def _radar_kwargs(args, *, fgat: bool) -> tuple[dict, dict | None]:
     from woof.da.var.radar_wrfda import RadarOptions
 
     use = [u.strip() for u in str(args.radar_use).split(",") if u.strip()]
+    if "rf" in use:
+        raise ValueError("--radar-use rf: WRFDA's direct reflectivity operator (use_radar_rf) is not ported; rhv "
+                         "assimilates the rain, snow and graupel retrieved from reflectivity")
     if not use or set(use) - {"rv", "rhv"}:
         raise ValueError(f"--radar-use {args.radar_use!r}: a comma list of rv, rhv")
     kw = {} if args.radar_max_error_rv is None else {"max_error_rv": float(args.radar_max_error_rv)}
