@@ -152,7 +152,14 @@ CORRIDOR_CASE = {
     "mesh": {"background_km": 300.0, "fine_km": 75.0, "fine_radius_km": 900.0, "fine_transition_km": 1350.0,
              "rings": [{"spacing_km": 150.0, "extra_radius_km": 3000.0, "transition_km": 2700.0, "fixed": True}],
              "corridor": {"cross_track_km": 4000.0, "step_km": 300.0, "seam_rows": 6}}}
-FAMILIES = ("contracted", "corridor")
+FAMILIES = ("contracted", "corridor", "amr")
+#: ``--family amr``: the epochs of an in-run refinement (woof.hex.refine_amr): a uniform 320 km base; a 160 km patch
+#: added over the escarpment; that patch dropped (the base again); a quiet patch thinned to 640 km.
+AMR_BASE_KM, AMR_FINE_KM, AMR_QUIET_KM = 320.0, 160.0, 640.0
+AMR_PATCH = {"id": "r1", "kind": "refine", "centre_lat": 25.0, "centre_lon": 10.0, "dx_km": AMR_FINE_KM,
+             "size_km": 17000.0}
+AMR_QUIET = {"id": "q1", "kind": "quiet", "centre_lat": -25.0, "centre_lon": 200.0, "dx_km": AMR_QUIET_KM,
+             "size_km": 31000.0}
 
 
 def build_corridor_family(folder: Path, *, seam_finish: str | None = None, members: int = 4,
@@ -191,6 +198,36 @@ def build_corridor_family(folder: Path, *, seam_finish: str | None = None, membe
         log(f"check: corridor member {i} built ({out.name})")
     return dict(tool=str(moving_members._tool("MESH")), meshes=meshes, overlaps=overlaps, receipts=receipts,
                 words=words)
+
+
+def build_amr_family(folder: Path, *, velocity: str = "cell", log=print) -> dict[str, Any]:
+    """The four epochs (base, refined, base again, coarsened below the base) with each change's exact-carry overlap."""
+
+    from . import refine_prepare
+    from .moving_members import build_carry_operator
+    from .moving_remap import ConservativeMap
+    from .moving_zone import ZoneMap
+    from .refine_transfer import EpochCarry
+
+    folder.mkdir(parents=True, exist_ok=True)
+    words = dict(base={"background_km": AMR_BASE_KM}, dx_min_km=AMR_FINE_KM, dx_max_km=AMR_QUIET_KM)
+    base = refine_prepare.base_epoch(words["base"], folder / "amr-0", dx_min_km=AMR_FINE_KM)
+    refined = refine_prepare.patch_epoch(base, folder / "amr-1", live=[], change={"add": AMR_PATCH}, **words)
+    again = refine_prepare.patch_epoch(refined, folder / "amr-2", live=[AMR_PATCH], change={"remove": "r1"},
+                                       before=base, **words)
+    coarse = refine_prepare.patch_epoch(again, folder / "amr-3", live=[], change={"add": AMR_QUIET}, **words)
+    epochs = [base, refined, again, coarse]
+    meshes = [epoch["grid"] for epoch in epochs]
+    overlaps, carries = [], []
+    for i in range(1, len(meshes)):
+        operator = folder / f"amr-{i - 1}-{i}.npz"
+        build_carry_operator(meshes[i - 1], meshes[i], operator)
+        overlaps.append(ConservativeMap.load(operator))
+        carries.append(EpochCarry.of(ZoneMap.build(meshes[i - 1], meshes[i]), velocity))
+        log(f"check: epoch {i} built ({epochs[i]['n_cells']} cells, {len(carries[-1].cell_target)} carried)")
+    return dict(tool=str(refine_prepare.tool("PATCH")), meshes=meshes, overlaps=overlaps, carries=carries,
+                receipts=[dict(mesh=path.name, sha256=_sha256(path), n_cells=epoch["n_cells"])
+                          for path, epoch in zip(meshes, epochs)], words=dict(words, velocity=velocity, terrain="cell mean"))
 
 
 def _sha256(path: Path) -> str:
@@ -250,6 +287,33 @@ def terrain_for(mesh, case: str = "gentle") -> np.ndarray:
         band = 0.5 * (1 + np.tanh(lon / 3.0)) * 0.5 * (1 + np.tanh((40.0 - lon) / 3.0))
         return STEEP_PLATEAU_M * north * band
     return 100.0 * (np.sin(lat) * np.cos(lon)) ** 2
+
+
+def cell_mean_terrain(mesh, case: str = "gentle", step_deg: float = 0.25) -> np.ndarray:
+    """:func:`terrain_for` averaged over each cell, as ``rw_mpas_static`` averages the source pixels a cell holds.
+
+    THE BREAKAGE THIS PREVENTS (the ``amr`` family, whose cells are 160 to 640 km wide): sampled at the centres, the
+    steep plateau's edge gains or loses mountain volume whenever the cells change.  The air that displaced had to go
+    into the changed zone (14 Pa over it), and the check measured that instead of the state transfer (jolt 3.5
+    against 1.0 with cell means).
+    """
+
+    from types import SimpleNamespace
+
+    from scipy.spatial import cKDTree
+
+    lat, lon = np.meshgrid(np.radians(np.arange(-90 + step_deg / 2, 90, step_deg)),
+                           np.radians(np.arange(-180 + step_deg / 2, 180, step_deg)), indexing="ij")
+    lat, lon = lat.ravel(), lon.ravel()
+
+    def unit(a, b):
+        a, b = np.asarray(a, np.float64), np.asarray(b, np.float64)
+        return np.stack([np.cos(a) * np.cos(b), np.cos(a) * np.sin(b), np.sin(a)], axis=-1)
+
+    height = terrain_for(SimpleNamespace(arrays=dict(latCell=lat, lonCell=lon)), case)
+    cell = cKDTree(unit(mesh.arrays["latCell"], mesh.arrays["lonCell"])).query(unit(lat, lon))[1]
+    n = len(mesh.arrays["latCell"])
+    return np.bincount(cell, np.cos(lat) * height, n) / np.bincount(cell, np.cos(lat), n)
 
 
 def _steep_pressure_temperature(z):
@@ -500,7 +564,9 @@ def _run_arm(arm: str, family: dict[str, Any], integ: _Integrator, setups: list,
     os.environ["WOOF_HEX_MOVING_BALANCE"] = "1" if arm == "balanced" else "0"
     try:
         mesh, cfg, coeff, winds = setups[0]
-        s, saved, p = fixture(mesh, terrain_for(mesh, case), amp=1e-5, case=case)
+        # an epoch change is checked with the terrain a static would hold (cell_mean_terrain)
+        terrain = cell_mean_terrain if "carries" in family else terrain_for
+        s, saved, p = fixture(mesh, terrain(mesh, case), amp=1e-5, case=case)
         d = integ.driver(s, saved, p)
         previous = surface_pressure(s, p)
         rows, budgets, rate_changes = [], [], []
@@ -511,7 +577,7 @@ def _run_arm(arm: str, family: dict[str, Any], integ: _Integrator, setups: list,
                 old = p
                 index = step // WINDOW_STEPS
                 tm, _, tc, _ = setups[index]
-                _, _, p = fixture(tm, terrain_for(tm, case), case=case)
+                _, _, p = fixture(tm, terrain(tm, case), case=case)
                 p.coeff = tc
                 w0 = family["overlaps"][index - 1]
                 scale = EARTH_RADIUS_M ** 2
@@ -521,14 +587,22 @@ def _run_arm(arm: str, family: dict[str, Any], integ: _Integrator, setups: list,
                                           p.vertical.dzw, endpoint_alignment=False)
                 began = time.monotonic()
                 s, saved, budget = remap_atmosphere(payload_of(s, saved, old), w, source_mesh=old.mesh,
-                                                    target_prepared=p, config=cfg)
+                                                    target_prepared=p, config=cfg,
+                                                    **({} if "carries" not in family else
+                                                       {"carry": family["carries"][index - 1]}))
                 remap_seconds = time.monotonic() - began
                 jumped = surface_pressure(s, p)
                 budgets.append(dict(time=step * cfg.config_dt, remap_seconds=remap_seconds,
                                     surface_pressure_remap_jump_pa=float(abs(
                                         jumped - w.horizontal.intensive(previous)).max()),
                                     mass=budget["mass_total_kg"], theta_mass=budget["theta_mass_total_kg_kelvin"],
-                                    tracers=budget["tracer_totals_kg"], balance=budget.get("balance")))
+                                    tracers=budget["tracer_totals_kg"], balance=budget.get("balance"),
+                                    **({} if "epoch_carry" not in budget else {"epoch_carry": budget["epoch_carry"]})))
+                if "epoch_carry" in budget:
+                    # an epoch change is held to the totals of the state it hands on, after the exact carry
+                    held = {name: dict(before=row["before"], after=row["after"], absolute_error=row["after"] - row["before"])
+                            for name, row in budget["epoch_carry"]["budgets"].items()}
+                    budgets[-1].update(mass=held.pop("dry_mass"), theta_mass=held.pop("theta_mass"), tracers=held)
                 p.rate_shift = integ.rate_shift
                 _close(d)
                 d = integ.driver(s, saved, p)
@@ -757,6 +831,7 @@ def _cpu_workers(arms):
 def run_check(out: Path, *, device: str = "gpu", lts: bool = False, rate_shift: float = 0.25,
               arms=ARMS, limit: float = 1.5, budget: float = 1e-9, keep_meshes: bool = False,
               cards: int = 1, cases=None, family: str = "contracted", seam_finish: str | None = None,
+              velocity: str = "cell",
               log=print) -> dict[str, Any]:
     # Keep the public fixture selection stable; --cases selects either or both
     # on either device. CPU arms execute concurrently, with vectorized operators.
@@ -775,6 +850,8 @@ def run_check(out: Path, *, device: str = "gpu", lts: bool = False, rate_shift: 
         raise ValueError(f"unknown jolt check family {family!r}; the families are {', '.join(FAMILIES)}")
     if seam_finish and family != "corridor":
         raise ValueError("--seam-finish is the corridor's stitch: add --family corridor")
+    if velocity != "cell" and family != "amr":
+        raise ValueError("--velocity-remap picks an epoch change's velocity: add --family amr")
     out = Path(out).expanduser().absolute()
     out.mkdir(parents=True, exist_ok=True)
     # The fixture's host preparation is small and owned by this run: no shared caches.
@@ -785,6 +862,7 @@ def run_check(out: Path, *, device: str = "gpu", lts: bool = False, rate_shift: 
     stages = []
     with stage(stages, "mesh-family", parallelism={"device": "CPU", "threads": int(os.environ.get("RAYON_NUM_THREADS", "1"))}):
         family = (build_family(out / "meshes", log=log) if family == "contracted" else
+                  dict(build_amr_family(out / "meshes", velocity=velocity, log=log), name="amr") if family == "amr" else
                   dict(build_corridor_family(out / "meshes", seam_finish=seam_finish, log=log), name="corridor"))
     graded = {}
     for case in cases:
@@ -823,7 +901,7 @@ def run_check(out: Path, *, device: str = "gpu", lts: bool = False, rate_shift: 
                    device=device, lts=lts, cards=int(cards), rate_shift=rate_shift if lts else 0.0, steps=STEPS, dt_seconds=30.0,
                    move_seconds=[s * 30.0 for s in MOVE_STEPS], window_seconds=WINDOW_STEPS * 30.0,
                    meshes=dict(generator=family["tool"], members=family["receipts"],
-                               **({"family": "corridor", "words": family["words"]} if "name" in family else {})),
+                               **({"family": family["name"], "words": family["words"]} if "name" in family else {})),
                    **top, cases={c: dict(graded[c], levels=levels_for(c)) for c in others},
                    seconds=round(time.monotonic() - began, 1), stages=stages)
     if device == "gpu":

@@ -14,6 +14,8 @@ and the TL/AD model, and prints ``RESULT {json}``:
   the low-resolution ``be.dat``), the innovations WRFDA's stage 1 wrote (so stage 2 is
   compared alone); woof's and WRFDA's ``minimize_cg`` lines and the low-resolution
   increment against WRFDA's ``wrfvar_output``.
+- ``stage2_wrfplus_tl`` (``wrf_481``): stage 2 again with WRFPLUS 4.8.1's TL
+  (:func:`tests._var4d_l1_case.wrfplus_tl_window`).
 - ``stage3``: woof's low-resolution analysis through :func:`woof.da.var.multi_inc.bilin`
   (``missing="wrfda"``, as WRFDA's tool) against WRFDA's ``wrfvar_output_hires``: the
   high-resolution increments.
@@ -35,7 +37,7 @@ import cupy as cp
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tests._var4d_l1 import SLOT, cg_lines, increment_agreement  # noqa: E402
-from tests._var4d_l1_case import GENERATION, build_window, prepare_case  # noqa: E402
+from tests._var4d_l1_case import GENERATION, build_window, prepare_case, wrfplus_tl_window  # noqa: E402
 from woof.da.var import fourd as f4  # noqa: E402
 from woof.da.var import multi_inc as mi  # noqa: E402
 from woof.da.var import window4d as w4  # noqa: E402
@@ -144,9 +146,20 @@ def main(run: Path, work: Path) -> dict:
     timings["stage2_s"] = time.perf_counter() - t
     timings["stage2_minimise_s"] = r2.timings.get("minimise_s")
     log = (s2 / "wrfda.out").read_text(errors="replace").splitlines()
-    final = {k: r2.wrf[k] for k in ("U", "V", "T", "QVAPOR", "MU", "PH", "PSFC", "P") if k in r2.wrf}
+    keep = ("U", "V", "T", "QVAPOR", "MU", "PH", "PSFC", "P")
+    final = {k: r2.wrf[k] for k in keep if k in r2.wrf}
     res["stage2"] = {"woof_cg": cg_lines(lines), "wrfda_cg": cg_lines(log), "nobs": r2.nobs,
                      "increment": increment_agreement(fg2, final, s2 / "wrfvar_output")}
+    if GENERATION == "wrf_481":
+        # WRFPLUS 4.8.1's TL/AD keep 4.7.1's lateral MU relaxation about its 4.8.1 forward: the same
+        # stage with that TL (woof's own is the derivative of the 4.8.1 step)
+        model = w4.WindowModel(wrfplus_tl_window(work / "case2", win2), sps2, lbc="wrfda")
+        lines = []
+        rp = analyse(s2 / "be.dat", _obs(s2), fg2, fgat=slots2, time_window=WINDOW, ntmax=50, eps=0.01, check_rh=0,
+                     multi_inc=2, omb_dir=s1, var4d=f4.Var4D(model=model, var4d_bin=VAR4D_BIN, time_step=900),
+                     write=lines.append)
+        res["stage2_wrfplus_tl"] = {"woof_cg": cg_lines(lines), "increment": increment_agreement(
+            fg2, {k: rp.wrf[k] for k in keep if k in rp.wrf}, s2 / "wrfvar_output")}
     print("PARTIAL " + json.dumps(res), flush=True)
     # stage 3: woof's analysis onto the high-resolution grid
     t = time.perf_counter()

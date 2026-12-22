@@ -20,6 +20,7 @@ The runs themselves are the CLI gates (tests/test_var_4dvar_cli.py,
 from __future__ import annotations
 
 import dataclasses
+import types
 
 import numpy as np
 import pytest
@@ -121,6 +122,37 @@ def test_boundary_increment_reaches_the_first_interval_only():
         N.add_tables(b, {"lbc_theta_west": np.zeros((3, 4, 3))})
 
 
+def test_boundary_increment_of_a_later_interval():
+    """``<table>@<j>`` (a window over several intervals) goes to interval ``j``, in one call with the first's."""
+    b = _bounds()
+    out = N.add_tables(b, {"lbc_theta_east": np.full((3, 4, 2), 0.5), "lbc_mu_west_t@1": np.full((3, 4, 2), 2.0)})
+    first, second = (iv.fields for iv in out.intervals)
+    assert np.all(first["theta"].east.value == 11.5) and np.all(first["mu"].west.tendency == -20.0)
+    assert np.all(second["mu"].west.tendency == -38.0) and np.all(second["mu"].west.value == 40.0)
+    assert np.all(second["theta"].east.value == 31.0) and np.all(second["theta"].east.tendency == -31.0)
+    with pytest.raises(ValueError, match="interval 2; the forecast has 2"):
+        N.add_tables(b, {"lbc_mu_west_t@2": np.zeros((3, 4, 2))})
+
+
+def test_window_intervals():
+    b = _bounds()
+    assert [N._window_intervals(b, s) for s in (1800.0, 3600.0, 3660.0, 7200.0)] == [1, 1, 2, 2]
+
+
+def test_forecast_model_window_past_the_first_interval(tmp_path):
+    """A 2 h window on two 1 h records: refused unless ``multi_interval``; past the last record, always."""
+    def model(hours, **kw):
+        return N.ForecastModel("fg", "bdy", LANE.format(mp=3, ra=1, diff=1), tmp_path, nslots=hours + 1,
+                               steps_per_slot=10, time_step=360, **kw)
+    b = _bounds()
+    model(1)._check_intervals(b)
+    with pytest.raises(NotImplementedError, match="--var4d-multi-interval"):
+        model(2)._check_intervals(b)
+    model(2, multi_interval=True)._check_intervals(b)
+    with pytest.raises(ValueError, match="past the boundary file's last interval"):
+        model(3, multi_interval=True)._check_intervals(b)
+
+
 def test_slot_first_guess_is_stamped_and_transposed():
     from woof.da.var.analysis import FirstGuess
 
@@ -149,7 +181,100 @@ def test_forecast_model_refusals(tmp_path):
     with pytest.raises(ValueError, match="at least two slots"):
         N.ForecastModel("fg", "bdy", LANE.format(mp=3, ra=1, diff=1), tmp_path, nslots=1, steps_per_slot=10,
                         time_step=360)
+    with pytest.raises(NotImplementedError, match="the window's own run does not measure"):
+        N.ForecastModel("fg", "bdy", LANE.format(mp=3, ra=1, diff=1), tmp_path, nonlinear="window",
+                        adaptive_step=True, **kw)
     m = N.ForecastModel("fg", "bdy", LANE.format(mp=0, ra=0, diff=0), tmp_path, nonlinear="window", **kw)
     assert m.nsteps == 60
     with pytest.raises(RuntimeError, match="before first"):
         m.window_model()
+
+
+def test_the_clock_asked_for_is_the_namelists(tmp_path):
+    def model(**kw):
+        return N.ForecastModel("fg", "bdy", LANE.format(mp=3, ra=1, diff=1), tmp_path, nslots=7,
+                               steps_per_slot=10, time_step=360, **kw)
+    fixed, uneven = (types.SimpleNamespace(dt=360.0, use_adaptive_time_step=a) for a in (False, True))
+    model()._check_clock(fixed)
+    model(adaptive_step=True)._check_clock(uneven)
+    with pytest.raises(ValueError, match="--var4d-adaptive-step"):
+        model()._check_clock(uneven)
+    with pytest.raises(ValueError, match="use_adaptive_time_step = .true."):
+        model(adaptive_step=True)._check_clock(fixed)
+    with pytest.raises(ValueError, match="time_step is 360.0 s, the window's 180 s"):
+        N.ForecastModel("fg", "bdy", LANE.format(mp=3, ra=1, diff=1), tmp_path, nslots=7, steps_per_slot=20,
+                        time_step=180)._check_clock(fixed)
+
+
+def test_uneven_slots_must_be_the_observations():
+    """``analyse`` with a model on its own steps: its slots' times are every ``var4d_bin``, and no digital filter."""
+    from woof.da.var import analysis as A, fourd as f4
+    from woof.da.var.jcdfi import JcDFI
+
+    fg = [A.FirstGuess(path="fg", fields={"DN": np.ones(3)}, attrs={}, times=f"2008-02-05_{12 + n}:00:00") for n in range(3)]
+
+    def check(seconds, **kw):
+        model = types.SimpleNamespace(slot_steps=(0, 5, 9), slot_seconds=seconds, sps=1, tl=None, ad=None,
+                                      tl_jcdfi=lambda *a: None)
+        A._fgat_refusals(["o"] * 3, fg, fg[0], window_minutes=180, time_window=(fg[0].times, fg[2].times),
+                         max_ext_its=1, radiances=(), xb_override=None, ensemble=None, hybrid=None,
+                         var4d=f4.Var4D(model=model, var4d_bin=3600, time_step=360, **kw))
+    check((0.0, 3600.0, 7200.0))
+    with pytest.raises(ValueError, match="not every var4d_bin = 3600 s"):
+        check((0.0, 1800.0, 3600.0))
+    with pytest.raises(NotImplementedError, match="equal steps"):
+        check((0.0, 3600.0, 7200.0), jcdfi=JcDFI(use=True))
+
+
+def test_adaptive_steps_land_on_the_slots_and_repeat(monkeypatch):
+    """:class:`AdaptiveSteps` on ``woof run``'s adaptive clock: the CFL chooses
+    the steps, every slot is a step's end, and a rerun repeats the steps
+    whatever its own CFL."""
+    import dataclasses
+    import types
+
+    from woof.config import RunConfig
+    from woof.core import dycore
+    from woof.core.clock import DomainClock, DomainTicks
+
+    cfg = RunConfig(nx=12, ny=12, nz=8, dx=1.0e4, dy=1.0e4, ztop=1.5e4, dt=40.0, run_seconds=600.0,
+                    use_adaptive_time_step=True, starting_time_step=40, max_time_step=80, min_time_step=20,
+                    radt=0.0, cudt_minutes=0.0)
+
+    @dataclasses.dataclass
+    class Domain:
+        run: object
+        grid_id: int = 1
+        parent_time_step_ratio: int = 1
+
+    monkeypatch.setattr(dycore, "enable_wrf_cfl_recording", lambda: None)
+    box = {}
+
+    def go(steps, cfl):
+        clock = DomainClock(DomainTicks(1, 0, 1, 4000, np.float32(40), 360000, None, None, None, None, None, None,
+                                        None, lbc_interval_ticks=2160000), 100, 60000)
+        # a CFL that grows with the step it is measured on
+        monkeypatch.setattr(dycore, "take_wrf_cfl", lambda gid: (0.0, cfl * box.get("dt", 0.0) / 40.0))
+        steps.driver(Domain(cfg), cfg, types.SimpleNamespace(msfu=None, msfv=None, physics=None), clock)
+        k, ends = 0, [0]
+        while not steps.finished:
+            run = steps.next(k)
+            box["dt"] = float(run.dt)
+            clock.prepare_step()
+            clock.advance()
+            k += 1
+            steps.done(k)
+            ends.append(clock.ticks)
+        return ends
+
+    steps = N.AdaptiveSteps(200, 4)
+    first = go(steps, 0.7)
+    dts = [float(c.dt) for c in steps.configs]
+    assert first[-1] == 60000 and sum(dts) == pytest.approx(600.0) and len(set(dts)) > 1
+    assert [first[k] for k in steps.slot_steps] == [0, 20000, 40000, 60000] and len(steps.cfls) == len(dts)
+    assert all(c.time_step_sound >= 4 and c.time_step_sound % 2 == 0 for c in steps.configs)
+    kept = (list(steps.configs), list(steps.slot_steps))
+    steps.replay()
+    assert go(steps, 5.0) == first and (steps.configs, steps.slot_steps) == kept
+    other = N.AdaptiveSteps(200, 4)
+    assert go(other, 5.0) != first       # what that CFL chooses on its own

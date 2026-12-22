@@ -136,3 +136,19 @@ def test_score_refuses_a_history_without_terrain_unless_given_a_file(tmp_path):
         d.createVariable("ter", "f4", ("nCells",))[:] = 1000.0
     rec = r.score(str(tmp_path), "c", "a", reports=reports, terrain_file=str(static))
     assert rec["pairs"] == 0  # the station sits 990 m below its cell: dropped, not scored
+
+
+def test_reports_are_read_from_a_table_and_an_empty_hour_names_the_store():
+    xr = pytest.importorskip("xarray")
+    times = np.array(["2020-01-02T00", "2020-01-01T00", "2020-01-02T00"], "datetime64[ns]")
+    columns = {"station_id": np.array(["a", "a", "b"]), "latitude": [50.0] * 3, "longitude": [0.0] * 3,
+               "station_elevation": [10.0] * 3, "wind_sensor_height": [10.0] * 3,
+               "10m_wind_speed": [3.0, 9.0, 4.0], "time": times}
+    ds = xr.Dataset({k: ("o", np.asarray(v)) for k, v in columns.items()})
+    ds["time"].encoding["preferred_chunks"] = {"o": 2}
+    valid = datetime(2020, 1, 2, tzinfo=timezone.utc)
+    got = r.reports_from(ds, [valid])[valid]
+    assert [(r[0], r[4]) for r in got] == [("a", 3.0), ("b", 4.0)]
+    later = datetime(2021, 1, 1, tzinfo=timezone.utc)
+    with pytest.warns(UserWarning, match=r"wis2\.icechunk \(land/reports\).*last is at 2020-01-02T00:00:00"):
+        assert r.reports_from(ds, [later]) == {later: []}

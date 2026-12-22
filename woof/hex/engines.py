@@ -375,6 +375,17 @@ STORE_MESH = EngineSpec(
     what_breaks="a globe store's hour files are never read back, so a damaged hour would be listed as whole",
     cargo_package="rw-store-mesh",
 )
+#: The in-run refinement's patch generator (``[hex_amr]``, opt-in): a mesh epoch from the one before it. No released
+#: wheel carries it yet; it is built from tools/rustwx or named by its variable.
+PATCH = EngineSpec(
+    name="rw_mpas_patch",
+    flag="--patch-exe",
+    env_names=("WOOF_HEX_RW_MPAS_PATCH", "RW_MPAS_PATCH"),
+    gpuwm_env="WOOF_RW_MPAS_PATCH",
+    subject="the mesh patch generator",
+    what_breaks="an in-run refinement has no mesh to adapt to, so no [hex_amr] epoch can be built",
+    cargo_package="rw-mpas",
+)
 #: The globe store's low-detail level (``globe-store --previews``, opt-in): a look of the whole-Earth cube texels to
 #: their mesh cells and, per hour, every map record's own codes at those cells, so the page draws a whole-Earth first
 #: picture before the whole map is read.

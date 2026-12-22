@@ -9,8 +9,8 @@ Observations, read-only, from the Source Cooperative icechunk stores (anonymous 
 
 * ``igra16``: ``bkr/obs/igra_v2_16_levels.icechunk``, IGRA v2 interpolated to the sixteen
   mandatory levels (station x time x level; the store ends mid-2025);
-* ``wis2``: ``bkr/obs/wis2_upper_air.icechunk``, WMO WIS2 BUFR soundings, ragged (from
-  late October 2026).
+* ``wis2``: ``bkr/obs/wis2.icechunk``, group ``upper_air/soundings``: WMO WIS2 BUFR soundings,
+  ragged (from late October 2026). Its quality flags are applied only with ``WOOF_WIS2_QC=1`` (:mod:`woof.obs.wis2_qc`).
 
 A sounding is matched to the frame whose valid time is its nominal synoptic hour (IGRA's
 time axis is nominal; a WIS2 launch within ``LAUNCH_WINDOW`` before the hour counts as that
@@ -42,15 +42,19 @@ import csv
 import glob
 import json
 import os
+import warnings
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
+
+from woof.obs import wis2_qc
 
 LEVELS_HPA = (1000, 925, 850, 700, 500, 400, 300, 250, 200, 150, 100, 70, 50, 30, 20, 10)
 RD_OVER_CP = 287.0 / 1004.5
 BANDS = {"SP": (-90.0, -60.0), "SH": (-60.0, -20.0), "TR": (-20.0, 20.0), "NH": (20.0, 60.0),
          "NP": (60.0, 90.0), "GL": (-90.0, 90.0)}
-STORES = {"igra16": "bkr/obs/igra_v2_16_levels.icechunk", "wis2": "bkr/obs/wis2_upper_air.icechunk"}
+STORES = {"igra16": "bkr/obs/igra_v2_16_levels.icechunk", "wis2": "bkr/obs/wis2.icechunk"}
+GROUPS = {"wis2": "upper_air/soundings"}  # stores whose arrays are in a group
 BUCKET = "us-west-2.opendata.source.coop"
 # A WIS2 sounding filed for hour H is launched up to about 75 min before it.
 LAUNCH_WINDOW = (timedelta(minutes=-150), timedelta(minutes=60))
@@ -246,12 +250,34 @@ def mandatory_from_levels(pressure_pa, temperature_k):
     return out
 
 
+def level_blocks(ds, first, count, names, *, gap=1_000_000):
+    """The level columns of soundings ``first``/``count`` (ragged rows): ``(offset, columns)`` with
+    sounding ``n`` at ``columns[name][offset[n]:offset[n] + count[n]]``.  Soundings more than ``gap``
+    level rows apart are read as separate blocks, so a late arrival does not pull everything between."""
+    offset = np.zeros(first.size, np.int64)
+    out = {name: [] for name in names}
+    order = np.argsort(first, kind="stable")
+    held, i = 0, 0
+    while i < order.size:
+        lo = int(first[order[i]])
+        hi = lo + int(count[order[i]])
+        j = i + 1
+        while j < order.size and int(first[order[j]]) - hi <= gap:
+            hi = max(hi, int(first[order[j]] + count[order[j]]))
+            j += 1
+        offset[order[i:j]] = held + first[order[i:j]] - lo
+        for name in names:
+            out[name].append(np.asarray(ds[name][lo:hi].values, dtype=np.float64))
+        held, i = held + hi - lo, j
+    return offset, {name: np.concatenate(blocks) for name, blocks in out.items()}
+
+
 def soundings_wis2(valid_times):
     """{valid: list of (station, lat, lon, {level_hpa: T})} from the WIS2 ragged store. A station
     reporting twice for one hour (two bulletins) keeps the sounding with more levels."""
     import xarray as xr
 
-    ds = xr.open_zarr(_store("wis2"), consolidated=False)
+    ds = xr.open_zarr(_store("wis2"), group=GROUPS["wis2"], consolidated=False)
     launch = ds["launch_time"].values
     first = ds["first_level"].values
     count = ds["level_count"].values
@@ -261,16 +287,21 @@ def soundings_wis2(valid_times):
         lo, hi = key + np.timedelta64(LAUNCH_WINDOW[0]), key + np.timedelta64(LAUNCH_WINDOW[1])
         rows = np.nonzero((launch >= lo) & (launch <= hi))[0]
         best = {}
-        if rows.size:
-            a, b = int(first[rows].min()), int((first[rows] + count[rows]).max())
-            pres = np.asarray(ds["pressure"][a:b].values, dtype=np.float64)
-            temp = np.asarray(ds["temperature"][a:b].values, dtype=np.float64)
+        if not rows.size:
+            past = launch[launch <= np.datetime64(datetime.now(timezone.utc).replace(tzinfo=None), "ns")]
+            warnings.warn(f"{STORES['wis2']} ({GROUPS['wis2']}) holds no sounding for {valid:%Y-%m-%dT%H:%MZ}; "
+                          f"its last launch is at {past.max().astype('datetime64[s]') if past.size else 'no time at all'}",
+                          stacklevel=2)
+        else:
+            names = ("pressure", "temperature")
+            offset, level = level_blocks(ds, first[rows], count[rows], names + wis2_qc.quality_names(names))
+            wis2_qc.apply(level, names, "soundings")
             sid = ds["station_id"].values[rows]
             lat = np.asarray(ds["latitude"].values[rows], dtype=np.float64)
             lon = np.asarray(ds["longitude"].values[rows], dtype=np.float64)
             for n, r in enumerate(rows):
-                s0, s1 = int(first[r]) - a, int(first[r] + count[r]) - a
-                profile = mandatory_from_levels(pres[s0:s1], temp[s0:s1])
+                s0, s1 = int(offset[n]), int(offset[n] + count[r])
+                profile = mandatory_from_levels(level["pressure"][s0:s1], level["temperature"][s0:s1])
                 if not profile or not (np.isfinite(lat[n]) and np.isfinite(lon[n])):
                     continue
                 name = str(sid[n]) or f"wis2-{r}"
@@ -379,7 +410,8 @@ def score(history_dir, source, case, arm, *, pairs_out=None, soundings=None, mas
             "frames": [os.path.basename(f["path"]) for f in synoptic],
             "soundings": {f["valid"].strftime("%Y-%m-%dT%HZ"): len(soundings.get(f["valid"], [])) for f in synoptic},
             "pairs": len(pairs), "rejected_stations": sorted(rejected),
-            "qc": {"initial_median_departure_k": INITIAL_MEDIAN_DEPARTURE_K, "min_levels": INITIAL_MIN_LEVELS},
+            "qc": {"initial_median_departure_k": INITIAL_MEDIAN_DEPARTURE_K, "min_levels": INITIAL_MIN_LEVELS,
+                   **({"wis2_qc": True} if source == "wis2" and wis2_qc.enabled() else {})},
             "table": summarise(pairs)}
 
 
