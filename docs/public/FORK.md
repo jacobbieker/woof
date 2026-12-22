@@ -4782,6 +4782,33 @@ records the key in the lineage row's branch, and `replay_branch_key` checks
 that a recorded key still replays from its own fields, so any clone can be
 rerun on its own. Nothing in the default numerics changes.
 
+### Branched hex ensembles (opt-in)
+
+`woof hex global --members N --branch-at-hours H` runs member 0, the
+control, unperturbed to the end and writes its checkpoint at hour H. The
+other N-1 members restore that checkpoint, take their own seeded
+perturbation and run from H to the end, for C + (N-1) C (T-H)/T instead of
+N C. All members share one start, so `--members` is a count of at least 2
+(a roster, a source with members, `--lagged` and `--member` are refused).
+MPAS suite route (`--physics-row mpas`) on one card; other routes are
+refused by name. Statistics before H are suppressed (the control's own
+history holds those hours, as on the WRF route), and the run writes
+`branch-ensemble.json`: the control's checkpoint and its sha256, per-child
+key, increment and lineage row (`gpuwm-member-provenance.v2`
+`branch_lineage` with the branch key), the frame weights before and after H
+and the cost fraction.
+
+`--branch-perturbation reseed` (default) gives each child new
+stochastic-physics keys from H; the pattern state at H is the control's, so
+the child equals a fresh run from H with its key. `random-field` adds a smooth
+Gaussian increment (correlation `--branch-length-km`, default 500) of theta
+(K) and qv (fraction), amplitude per variable in `--branch-amplitude`
+(default `theta=0.3`), vertically tapered to zero at the ground and the lid;
+the children keep the control's stochastic keys, so zero amplitude gives the
+control's words. Branching off one control is under-dispersive (spread-skill
+about 0.6): the door says so, and `--branch-inflation F` scales a random-field
+increment. Default runs are unchanged.
+
 ### Member-weighted ensemble scores
 
 `woof.ensemble.weighted_scores` scores an ensemble with unequal member
