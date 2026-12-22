@@ -23,6 +23,10 @@ releases and is kept as upstream wrote it.
   1.59 million / 994,000 / 311,000 and (`mp_physics = 21`) 1.95 million / 1.22 million / 381,000; GFDL Eta
   radiation (`ra_lw_physics = ra_sw_physics = 99`) 1.82 million up to 81 levels, 592,000 above. Do not trust
   earlier runs that large with these schemes. Words on smaller domains do not change.
+- MPAS-Ocean, E3SM lane: Langmuir turbulence from a wave model's Stokes drift, opt-in (`config_use_active_wave`,
+  `config_cvmix_kpp_use_active_wave`, `config_n_stokes_drift_wavenumber_partitions` 3, 4 or 6). Word-exact against
+  E3SM v3.2.0 in exact mode, which needs `WOOF_GLIBC239_LIBM64=1`. `woof_e3sm_langmuir_calm` covers it: E3SM's
+  mixing is infinite where there is no friction velocity. The opt-in glibc 2.39 transcription gains atan2.
 - MPAS-Ocean, E3SM lane: Langmuir turbulence in KPP, opt-in, with waves estimated from the 10 m wind
   (`config_cvmix_kpp_use_theory_wave`, `config_cvmix_kpp_langmuir_mixing_opt`,
   `config_cvmix_kpp_langmuir_entrainment_opt`). Word-exact against E3SM v3.2.0 in exact mode. Correction

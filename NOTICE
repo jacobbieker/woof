@@ -1097,6 +1097,11 @@ Whoever distributes it, or a build that contains it, must keep that
 source available as LGPL 2.1 section 6 requires, and give its recipients
 licenses/LICENSE-glibc-LGPL-2.1.txt with it.
 
+tools/glibc239_libm_gpu/glibc239_atan2_flt64.cuh is the same for glibc
+2.39's binary64 atan2 (e_atan2.c, atnat2.h), under the same licence and the
+same opt-in: E3SM MPAS-Ocean's Langmuir turbulence with a wave model's waves
+compiles it in, in exact mode (tools/glibc239_libm_gpu/grade_atan2.py).
+
 The verification record (every argument stream of
 tools/glibc239_libm_gpu/grade_trig.py against the oracle host's glibc, on
 the CPU and on CUDA and Metal devices) is

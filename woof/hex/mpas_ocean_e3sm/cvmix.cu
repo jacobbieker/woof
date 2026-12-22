@@ -17,7 +17,9 @@
 // cr_tanh (cr_tanh_flt64.cuh, glibc 2.44's words).
 //
 // and cvmix_kpp.F90 (cvmix_kpp_EFactor_model, cvmix_kpp_ustokes_SL_model),
-// CVMix's, under the terms cvmix_v842.cu names. erfc is cr_erfc
+// CVMix's, under the terms cvmix_v842.cu names, and mpas_ocn_stokes_drift.F
+// (E3SM's). The waves of a wave model need g239::'s sin, cos, atan and atan2,
+// prepended for them only: glibc's with the opt-in WOOF_GLIBC239_LIBM64=1. erfc is cr_erfc
 // (cr_erfc_flt64.cuh, glibc 2.44's words).
 //
 // The rules and the layout are cvmix_v842.cu's. Columns start at the top level.
@@ -41,6 +43,83 @@ extern "C" __global__ void ocn_cvmix_latitude_background_e3sm(
         vertDiffTopOfCell[(size_t)c * (nl + 1) + k] = diff;
     }
 }
+
+// the boundary layer the waves act over: the last step's in stage 1, this
+// step's in stage 2, limited to the column as stage 2 limits it
+__device__ __forceinline__ rk cv_stage_depth(rk depth, const rk *h, int mlc, int stage)
+{
+    if (stage == 1) return depth;
+    rk zw = 0.0;
+    for (int k = 0; k < mlc - 1; ++k) zw = S(zw, h[k]);
+    return cv_min(cv_max(depth, D(h[0], 2.0)), fabs(S(zw, D(h[mlc - 1], 2.0))));
+}
+
+// ocn_stokes_drift_evaluate at the surface, over 1..nCells: the sum of the
+// wave model's wavenumber partitions
+extern "C" __global__ void ocn_surface_stokes_drift_e3sm(
+    rk *surfaceZonal, rk *surfaceMeridional, const rk *zonalWavenumber, const rk *meridionalWavenumber, int nCells,
+    int partitions)
+{
+    const int c = cv_thread();
+    if (c >= nCells) return;
+    rk zonal = 0.0, meridional = 0.0;
+    for (int i = 0; i < partitions; ++i) {
+        zonal = A(zonal, zonalWavenumber[(size_t)c * partitions + i]);
+        meridional = A(meridional, meridionalWavenumber[(size_t)c * partitions + i]);
+    }
+    surfaceZonal[c] = zonal;
+    surfaceMeridional[c] = meridional;
+}
+
+#ifdef WOOF_GLIBC239_TRIG64
+__device__ __forceinline__ rk cv_speed(rk u, rk v) { return cv_max(SQRT(A(M(u, u), M(v, v))), 1e-10); }
+
+// the 'active wave' Langmuir number, projected on the Langmuir cells' axis,
+// and the enhancement factor (Van Roekel et al. 2012), from a wave model's
+// Stokes drift; otherwise as ocn_cvmix_theory_wave_e3sm. E3SM's cap of 2
+// holds the axis's cosine alone, so it never acts.
+extern "C" __global__ void ocn_cvmix_active_wave_e3sm(
+    rk *langmuirNumber, rk *langmuirFactor, const rk *boundaryLayerDepth, const rk *zonalWavenumber,
+    const rk *meridionalWavenumber, const rk *wavenumbers, const rk *significantWaveHeight,
+    const rk *windStressZonal, const rk *windStressMeridional, const rk *surfaceFrictionVelocity,
+    const rk *iceFraction, const int *landIceMask, const rk *layerThickness, const int *maxLevelCell, int nCells,
+    int nl, int partitions, int hasLandIce, int stage, int calmHasNoWaves)
+{
+    const int c = cv_thread();
+    if (c >= nCells) return;
+    const rk ustar = surfaceFrictionVelocity[c];
+    const bool open = (!hasLandIce || landIceMask[c] == 0) && iceFraction[c] < 0.05;
+    if (!open || (calmHasNoWaves && ustar == 0.0)) {
+        langmuirFactor[c] = 1.0;
+        if (stage == 1 || open) langmuirNumber[c] = 1.0e10;
+        return;
+    }
+    const rk hbl = cv_stage_depth(boundaryLayerDepth[c], layerThickness + (size_t)c * nl, maxLevelCell[c], stage);
+    const rk *zonal = zonalWavenumber + (size_t)c * partitions, *meridional = meridionalWavenumber + (size_t)c * partitions;
+    const rk depth = M(0.2, hbl);
+    rk us = 0.0, vs = 0.0, um = 0.0, vm = 0.0;  // at the surface, and over the surface layer
+    for (int i = 0; i < partitions; ++i) {
+        const rk k2 = M(2.0, wavenumbers[i]);
+        const rk decay = D(S(1.0, glibc_exp(-M(k2, depth))), k2);
+        us = A(us, zonal[i]);
+        vs = A(vs, meridional[i]);
+        um = A(um, M(zonal[i], decay));
+        vm = A(vm, M(meridional[i], decay));
+    }
+    um = D(um, depth);
+    vm = D(vm, depth);
+    const rk turbulent = SQRT(D(ustar, cv_speed(us, vs))), mean = SQRT(D(ustar, cv_speed(um, vm)));
+    const rk theta = S(g239::g239_atan2(vm, um), g239::g239_atan2(windStressMeridional[c], windStressZonal[c]));
+    const rk z0 = M(4.0, cv_max(significantWaveHeight[c], 1e-10));
+    const rk below = A(M(D(M(turbulent, turbulent), 0.4), glibc_log(cv_max(fabs(D(hbl, z0)), 1.0))),
+                       g239::g239_cos(theta));
+    const rk alpha = g239::g239_atan(D(g239::g239_sin(theta), below));
+    const rk axis = fabs(g239::g239_cos(alpha));
+    const rk number = M(mean, SQRT(D(axis, A(fabs(g239::g239_cos(S(theta, alpha))), 1e-10))));
+    langmuirNumber[c] = number;
+    langmuirFactor[c] = M(cv_min(2.0, axis), SQRT(A(A(1.0, cv_powi(M(1.5, number), -2)), cv_powi(M(5.4, number), -4))));
+}
+#endif
 
 // CVMix's folded constants: 2 pi 1.075, pi/8 0.667, 1/1.5**2, 1/5.4**4
 #define CV_TWOPI_U19 0x1.b0487c762e3adp+2
@@ -72,8 +151,7 @@ __device__ rk cv_stokes_surface_layer(rk u10, rk hbl, rk gravity)
 
 // the 'theory wave' Langmuir number (stage 1) and the enhancement factor
 // (Li et al. 2016) of cells 1..nCells, on the boundary layer the stage
-// starts from: the last step's (stage 1) or this step's, limited to the
-// column as stage 2 limits it. None under land ice or 5 % sea ice.
+// starts from (cv_stage_depth). None under land ice or 5 % sea ice.
 // calmHasNoWaves: a cell without friction velocity has none either.
 extern "C" __global__ void ocn_cvmix_theory_wave_e3sm(
     rk *langmuirNumber, rk *langmuirFactor, const rk *boundaryLayerDepth, const rk *windSpeed10m,
@@ -86,14 +164,7 @@ extern "C" __global__ void ocn_cvmix_theory_wave_e3sm(
     const bool open = (!hasLandIce || landIceMask[c] == 0) && iceFraction[c] < 0.05;
     rk factor = 1.0, number = 1.0e10;
     if (open && !(calmHasNoWaves && ustar == 0.0)) {
-        rk hbl = boundaryLayerDepth[c];
-        if (stage == 2) {
-            const rk *h = layerThickness + (size_t)c * nl;
-            const int mlc = maxLevelCell[c];
-            rk zw = 0.0;
-            for (int k = 0; k < mlc - 1; ++k) zw = S(zw, h[k]);
-            hbl = cv_min(cv_max(hbl, D(h[0], 2.0)), fabs(S(zw, D(h[mlc - 1], 2.0))));
-        }
+        const rk hbl = cv_stage_depth(boundaryLayerDepth[c], layerThickness + (size_t)c * nl, maxLevelCell[c], stage);
         const rk stokes = cv_stokes_surface_layer(u10, hbl, gravity);
         number = SQRT(D(ustar, A(stokes, 1.0e-15)));
         if (u10 > 0.0 && ustar > 0.0) {

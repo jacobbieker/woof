@@ -3588,8 +3588,11 @@ friends). So far:
   `woof_e3sm_pp_background` with PP shear and any background). Langmuir turbulence can
   enhance KPP's mixing (`config_cvmix_kpp_langmuir_mixing_opt = 'LWF16'` or `'RWHGK16'`) and entrainment
   (`config_cvmix_kpp_langmuir_entrainment_opt = 'LWF16'`, `'LF17'` or `'RWHGK16'`), with waves
-  estimated from the 10 m wind (`config_cvmix_kpp_use_theory_wave`); all off by default. Its erfc is
-  CORE-MATH's, which gives glibc 2.44's words. Correction `woof_e3sm_langmuir_calm` gives a cell without
+  estimated from the 10 m wind (`config_cvmix_kpp_use_theory_wave`) or from a wave model's Stokes drift
+  in 3, 4 or 6 wavenumber partitions (`config_use_active_wave` with `config_cvmix_kpp_use_active_wave`); all
+  off by default. The first takes CORE-MATH's erfc, which gives glibc 2.44's words. The second takes glibc's
+  sin, cos, atan and atan2: exact mode needs `WOOF_GLIBC239_LIBM64=1`, correct mode takes the correctly
+  rounded ones and an atan2 within 2 ulp. Correction `woof_e3sm_langmuir_calm` gives a cell without
   friction velocity no waves. The kernels are v8.4.2's, taken under
   CVMix's Apache-2.0 grant, with E3SM's differences behind a compile switch;
   E3SM's own CVMix commit (52aac958) is compiled into the oracle only and is
@@ -3598,8 +3601,8 @@ friends). So far:
   (`'current'`) reads the step's own in correct mode.
   Correction `woof_e3sm_outside_columns` (`woof/hex/mpas_ocean_e3sm/outside_columns.py`)
   clears the velocity fill E3SM's start-up leaves below the sea bed and its
-  vorticity reads. Waves from a wave model (`config_cvmix_kpp_use_active_wave`) and
-  `config_cvmix_kpp_use_enhanced_diff = .false.` are refused by name. Wetting and drying and time-varying forcing stay
+  vorticity reads.
+  `config_cvmix_kpp_use_enhanced_diff = .false.` is refused by name. Wetting and drying and time-varying forcing stay
   refused, as do the local time stepping integrators.
   Vertical remapping (`config_vert_advection_method = 'remap'`,
   `woof/hex/mpas_ocean_e3sm/vertical_remap.py`) needs an add-on. WOOF carries
