@@ -4788,6 +4788,20 @@ key, increment and lineage row (`gpuwm-member-provenance.v2`
 `branch_lineage` with the branch key), the frame weights before and after H
 and the cost fraction.
 
+Branch trees: `--branch-at-hours 3,6 --branch-fanout 3,2 --members 6`
+branches again at each later hour. At each time every member alive spawns
+K-1 children (K descendants each, itself included), each carrying 1/K of its
+parent's weight (`woof.ensemble.branch_tree`); `--members` is the product of
+the fan-outs. Members run in waves (the control with a checkpoint at every
+branch time, then the members spawned at the first time from their parents'
+checkpoints, and so on), each child's lineage row nests its parent's, and its
+key hashes the parent's label. `branch-ensemble.json` carries one weight
+receipt per epoch (`epochs`): before the first time only the control is
+present and the statistics are suppressed, then each epoch's present members
+with their inherited masses, and the cost fraction of the whole tree. The
+WRF route's `[ensemble] branch_at_hours` takes one time; the tree is hex-only
+for now.
+
 `--branch-perturbation reseed` (default) gives each child new
 stochastic-physics keys from H; the pattern state at H is the control's, so
 the child equals a fresh run from H with its key. `random-field` adds a smooth
