@@ -34,9 +34,9 @@ by name: aerosol-radiation feedback (the suite's radiation is MPAS's RRTMG, not 
 suite run (chemistry lateral boundaries) is refused too.
 
 ``aerosol_mp_coupling = "diagnose"`` runs beside ``mp_thompson_aerosols`` only: coupling.thompson, the WOOF
-route's process, overwrites the Registry's own ``nwfa``/``nifa`` rows from the source composition at the start and
-after every chem step.  MPAS's Thompson, and its shortwave's aer_opt = 3, then read those numbers.  A number no
-chemistry row feeds stays the scheme's.
+route's process, overwrites the Registry's own ``nwfa``/``nifa`` rows from the source composition after every
+chem step, and at the start when ``chem_in_opt = 1`` fills the rows.  MPAS's Thompson, and its shortwave's
+aer_opt = 3, then read those numbers.  A number no chemistry row feeds stays the scheme's.
 """
 from __future__ import annotations
 
