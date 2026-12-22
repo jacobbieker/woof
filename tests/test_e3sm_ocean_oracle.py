@@ -601,16 +601,15 @@ def test_bulk_forcing_refusals(monkeypatch):
     with pytest.raises(ConfigurationRefusal, match="bulk forcing"):
         split_step.check_config({**config, "config_use_activeTracers_surface_bulk_forcing": False})
     mesh = pools["mesh"]
-    forcing.check_pools(mesh=mesh, forcing=pools["forcing"], sw_forcing=pools["swForcing"], configs=config)
+    forcing.check_pools(pools=pools, configs=config)
     with pytest.raises(ConfigurationRefusal, match="third halo"):
-        forcing.check_pools(mesh={**mesh, "nEdgesArray": mesh["nEdgesArray"][:3]}, forcing=pools["forcing"],
-                            sw_forcing=pools["swForcing"], configs=config)
+        forcing.check_pools(pools={**pools, "mesh": {**mesh, "nEdgesArray": mesh["nEdgesArray"][:3]}}, configs=config)
     for pool, name in (("forcing", "windStressZonal"), ("forcing", "windSpeed10m"),
                        ("forcing", "icebergFreshWaterFlux"), ("forcing", "icebergHeatFlux"),
                        ("swForcing", "zenithAngle")):
-        short = {p: {k: v for k, v in pools[p].items() if (p, k) != (pool, name)} for p in ("forcing", "swForcing")}
+        short = {**pools, pool: {k: v for k, v in pools[pool].items() if k != name}}
         with pytest.raises(ConfigurationRefusal, match=name):
-            forcing.check_pools(mesh=mesh, forcing=short["forcing"], sw_forcing=short["swForcing"], configs=config)
+            forcing.check_pools(pools=short, configs=config)
     # the step refuses on entry, its state untouched
     from woof.verify import mpas_ocean_stream as stream
     import cupy as cp
@@ -620,6 +619,88 @@ def test_bulk_forcing_refusals(monkeypatch):
         split_step.split_step(dt=case["dt"], n_btr_subcycles=int(config["nBtrSubcycles"]), pools=dev, configs=config)
     for name in ("normalVelocity@2", "layerThickness@2"):
         assert not oo.word_mismatches(cp.asnumpy(dev["state"][name]), np.asarray(pools["state"][name]))
+
+
+TRACER_FORCING_CASES = ("e3sm_restoring_split", "e3sm_restoring_ab2_monthly", "e3sm_decay_split",
+                        "e3sm_ideal_age_split", "e3sm_ttd_split", "e3sm_tracer_forcings_si",
+                        "e3sm_tracer_forcings_rk4")
+
+
+@pytest.mark.parametrize("name", TRACER_FORCING_CASES)
+def test_each_tracer_forcing_case_is_word_exact_in_exact_mode(reference, name):
+    """The restorings, the exponential decay, the ideal age and the transit-time distribution, every field."""
+    assert not _mismatches(split_step.run_case(_case(name)), reference[name])
+
+
+def test_tracer_forcing_cases_exercise_their_options(reference):
+    key = "tracers/activeTracers@2"
+    held = {"e3sm_restoring_ab2_monthly": "e3sm_ab2_defaults", "e3sm_tracer_forcings_si": "e3sm_si_jacobi_sbicg",
+            "e3sm_tracer_forcings_rk4": "e3sm_rk4_defaults"}
+    for name in TRACER_FORCING_CASES:
+        base = reference[held.get(name, "e3sm_split_defaults")]
+        for tracer in (0, 1):
+            assert oo.word_mismatches(reference[name][key][..., tracer], base[key][..., tracer]), (name, tracer)
+    # the salinity takes the constant piston velocity times the value, whatever its own piston velocity
+    case = _case("e3sm_restoring_ab2_monthly")
+    nc, fields = case["dims"]["nCells"], case["pools"]["tracersSurfaceRestoringFields"]
+    flux = reference[case["name"]]["tracersSurfaceFlux/activeTracersSurfaceFlux"][:nc, 1]
+    assert (flux == 3.0e-5 * fields["activeTracersSurfaceRestoringValue"][:nc, 1]).all()
+
+
+def test_the_ideal_age_ages_one_second_a_second():
+    """h per second on every level below the top, h times the mask on the top one, nothing below the bottom."""
+    import cupy as cp
+    from woof.hex.mpas_ocean_e3sm import forcing
+    case = _case("e3sm_ideal_age_split")
+    pools, m = case["pools"], case["pools"]["mesh"]
+    nc, nl = case["dims"]["nCells"], case["dims"]["nVertLevels"]
+    mask, h = pools["tracersIdealAgeFields"]["activeTracersIdealAgeMask"], pools["state"]["layerThickness"]
+    tend = cp.zeros((nc + 1, nl, 2))
+    forcing.tracer_forcings(
+        mesh={**m, "minLevelCell": cp.asarray(m["minLevelCell"]), "maxLevelCell": cp.asarray(m["maxLevelCell"])},
+        layer_thickness=cp.asarray(h), group=cp.zeros((nc + 1, nl, 2)), index_salinity=2, surface_flux=None,
+        tend=tend, pools={"tracersIdealAgeFields": {"activeTracersIdealAgeMask": cp.asarray(mask)}},
+        configs=case["config"], launch=split_step._launch)
+    want = np.repeat(h[:nc, :, None], 2, axis=2) * (np.arange(nl)[None, :, None] < m["maxLevelCell"][:nc, None, None])
+    want[:, 0] *= mask[:nc]
+    assert mask[:nc].any() and not mask[:nc].all()
+    assert (cp.asnumpy(tend)[:nc] == want).all()
+
+
+def test_the_decay_takes_its_rate_in_correct_mode(reference):
+    """woof_exponential_decay = 'rate': exact mode's words change, and only
+    through the key (E3SM decays at exp(-rate) a second)."""
+    case = _case("e3sm_decay_split")
+    ref, key = reference[case["name"]], "tracersTend/activeTracersTend"
+    rated = {**case, "config": {**case["config"], "woof_exponential_decay": "rate"}}
+    assert oo.word_mismatches(split_step.run_case(rated)[key], ref[key])
+    # at 1e-9 a second both tracers keep the undecayed step's tendency but for rounding-sized h*tracer*rate;
+    # E3SM takes about h*tracer a second
+    slow = {"activeTracersExponentialDecayRate": np.full(2, 1.0e-9)}
+    rated["pools"] = {**case["pools"], "tracersExponentialDecayFields": slow}
+    out, base = split_step.run_case(rated)[key][:-1], reference["e3sm_split_defaults"][key][:-1]
+    assert 0 < np.abs(out - base).max() < 1.0e-4 < 1.0 < np.abs(ref[key][:-1] - base).max()
+
+
+def test_the_decay_correction_is_the_correct_mode_default_and_checked_on_entry():
+    from woof.hex.mpas_ocean import tend_tracer_v842
+    from woof.hex.mpas_ocean_e3sm import forcing
+    case = _case("e3sm_decay_split")
+    exact, correct = ({**case["config"], "config_physics_mode": mode} for mode in ("exact", "correct"))
+    assert not tend_tracer_v842.exponential_decay_rate(exact)
+    assert tend_tracer_v842.exponential_decay_rate(correct)
+    with pytest.raises(ConfigurationRefusal, match="woof_exponential_decay"):
+        forcing.check_pools(pools=case["pools"], configs={**exact, "woof_exponential_decay": "exp"})
+
+
+def test_a_tracer_forcing_without_its_fields_is_refused():
+    from woof.hex.mpas_ocean_e3sm import forcing
+    case = _case("e3sm_tracer_forcings_rk4")
+    forcing.check_pools(pools=case["pools"], configs=case["config"])
+    for ending, (subpool, names) in forcing.TRACER_FORCINGS.items():
+        for short in ({}, {"activeTracers" + names[0]: None}):
+            with pytest.raises(ConfigurationRefusal, match=f"config_use_activeTracers_{ending}"):
+                forcing.check_pools(pools={**case["pools"], subpool: short}, configs=case["config"])
 
 
 RK4_CASES = tuple(row[0] for row in oo.CASES if row[0].startswith("e3sm_rk4_"))
@@ -1370,6 +1451,9 @@ def test_the_gate_sees_a_changed_word(reference):
      "iceRunoffFlux[c]), icebergFreshWaterFlux[c]);", "forcing/surfaceThicknessFlux", "e3sm_bulk_jerlov"),
     ("woof.hex.mpas_ocean_e3sm.split_step", "zonal = D(zonal, areaSum);", "zonal = M(zonal, D(1.0, areaSum));",
      "forcing/surfaceStress", "e3sm_bulk_ab2_eke_ohlmann"),
+    # W03: the ideal age's mask on every level, as v8.4.2's
+    ("woof.hex.mpas_ocean_e3sm.split_step", "k == minLevelCell[c] - 1 ? M(idealAgeMask", "true ? M(idealAgeMask",
+     "tracersTend/activeTracersTend", "e3sm_ideal_age_split"),
     # E2b: Redi's term-2 gradient as slope*(dT/dZ) rather than Fortran's (slope*dT)/dZ
     ("woof.hex.mpas_ocean_e3sm.split_step",
      "D(M(sl, S(E3_T(k1, cell, t), E3_T(k2, cell, t))), S(E3_Z(k1, cell), E3_Z(k2, cell)))",

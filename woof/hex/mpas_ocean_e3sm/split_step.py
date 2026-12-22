@@ -52,7 +52,8 @@ E3SM:
 Corrections (correct mode, the default): ``woof_e3sm_framework_constants``
 (:mod:`.constants`), ``woof_e3sm_ri_unset_levels`` (:mod:`.diagnostics`),
 ``woof_e3sm_vmix_bottom_interface`` (:mod:`.vmix`),
-``woof_e3sm_eddy_mld_reference`` (:mod:`.eddy`) and
+``woof_e3sm_eddy_mld_reference`` (:mod:`.eddy`), ``woof_exponential_decay``
+(:func:`.forcing.tracer_forcings`) and
 ``woof_e3sm_ab2_filtered_thickness`` (AB2's recomputed thickness takes the
 high-frequency thickness, which E3SM leaves out there though the tracer
 tendency's vertical transport had it, so a uniform tracer would not stay
@@ -455,7 +456,7 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     d, f, td = pools["diagnostics"], pools["forcing"], pools["tend"]
     tt, tsf, vm = pools["tracersTend"], pools["tracersSurfaceFlux"], pools["verticalMesh"]
     check_config(configs)
-    surface.check_pools(mesh=m, forcing=f, sw_forcing=pools.get("swForcing"), configs=configs)
+    surface.check_pools(pools=pools, configs=configs)
     if integrator(configs) == "RK4":
         rk4.rk4_step(dt=dt, pools=pools, configs=configs, launch=_launch, surface_fields=_surface_fields)
         return
@@ -619,7 +620,7 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
         ck("tendthick")
         tendency.tend_tracer(dt=dt, mesh=m, layer_thickness=st["layerThickness@2"], tracers=tracers_at(2),
                              tracers_tend=tt, tracers_surface_flux=tsf, diagnostics=d, forcing=f, configs=configs,
-                             launch=_launch, sw_forcing=pools.get("swForcing"))
+                             launch=_launch, forcing_pools=pools)
         ck("tendtracer")
         h_cur, h_new = st["layerThickness"], st["layerThickness@2"]
         tr_cur, tr_new = tr["activeTracers"], tr["activeTracers@2"]
