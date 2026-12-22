@@ -61,6 +61,7 @@ from typing import Protocol
 import numpy as np
 
 from . import transfer4d as t4
+from .be_dat import HYDRO_KEYS
 from .cost import XA_KEYS
 
 __all__ = ["FourDObsTerm", "IdentityModel", "TLModel", "Var4D", "check_var4d_bins", "pt_to_rho_lin",
@@ -468,6 +469,10 @@ class FourDObsTerm:
     of ``u.cv_size`` (``Jl``'s, module docstring), read from ``x["var4d_lbc"]``
     and returned under that key by :meth:`ad`.
 
+    ``cloud_cv_options`` 2 or 3: ``x`` also has the hydrometeors
+    (:data:`~woof.da.var.be_dat.HYDRO_KEYS`), which start the TL model's; no
+    slot's ``H'`` reads them.
+
     ``device_obs`` (default :func:`device_obs_default`: a CUDA device or
     Metal) runs each slot's conventional ``H'`` and ``H'^T`` on the device
     (:class:`~woof.da.var.obsop_device.DeviceObsTerm` in binary64, the host
@@ -478,7 +483,7 @@ class FourDObsTerm:
     def __init__(self, iv, slots: Sequence, start: tuple, *, model: TLModel | None = None, press: str = "wrfda",
                  ph: str = "zero", libm: str = "correctly-rounded", lightning=None,
                  lbc_end: tuple | None = None, jcdfi=None, jc_coef=None, radiance=None,
-                 device_obs: bool | None = None):
+                 device_obs: bool | None = None, cloud_cv_options: int = 0):
         from . import fgat as fm
         from .obsop_wrfda import FlatObsTerm
 
@@ -492,7 +497,11 @@ class FourDObsTerm:
         self.model = model if model is not None else IdentityModel()
         self.press, self.ph = press, ph
         xb0, grid0 = start
-        t4.check_supported(xb0, grid0, press=press, ph=ph)
+        t4.check_supported(xb0, grid0, press=press, ph=ph, cloud_cv_options=cloud_cv_options)
+        self.cloud_cv_options = cloud_cv_options
+        self.hydro_keys = HYDRO_KEYS if cloud_cv_options else ()
+        if hasattr(self.model, "hydro_adjoint"):
+            self.model.hydro_adjoint = bool(cloud_cv_options)
         for xb, grid in self.slots:
             t4.check_supported(xb, grid)
             if xb["t"].shape != xb0["t"].shape:
@@ -637,8 +646,8 @@ class FourDObsTerm:
 
     def tl(self, x: dict):
         xb0, grid0 = self.start
-        x0 = {k: _host64(x[k]) for k in ("u", "v", "t", "q", "psfc")}
-        g0 = t4.xa_to_tl(x0, xb0, grid0, press=self.press, ph=self.ph)
+        x0 = {k: _host64(x[k]) for k in ("u", "v", "t", "q", "psfc") + self.hydro_keys}
+        g0 = t4.xa_to_tl(x0, xb0, grid0, press=self.press, ph=self.ph, cloud_cv_options=self.cloud_cv_options)
         kw = {}
         if self.lbc_end is not None:
             v = x.get(self.control_key)
@@ -690,12 +699,14 @@ class FourDObsTerm:
             a0 = dict(self.model.ad(forcings))
         a_end = a0.pop("end", None)
         xb0, grid0 = self.start
-        ax = t4.xa_to_tl_adj(a0, xb0, grid0, press=self.press, ph=self.ph)
+        ax = t4.xa_to_tl_adj(a0, xb0, grid0, press=self.press, ph=self.ph, cloud_cv_options=self.cloud_cv_options)
         nx, ny, nz = xb0["t"].shape
         out = {k: ax[k] for k in ("u", "v", "t", "q", "psfc")}
         out["p"] = np.zeros((nx, ny, nz))
         out["rho"] = np.zeros((nx, ny, nz))
         assert set(out) == set(XA_KEYS)
+        for k in self.hydro_keys:   # a species the model does not carry moves nothing
+            out[k] = ax[k] if k in ax else np.zeros((nx, ny, nz))
         if self.lbc_end is not None:   # da_transform_vtoy_adj.inc:180-200
             xbe, gride, ue = self.lbc_end
             if a_end is None:   # a model without boundaries: the end moves nothing
@@ -704,6 +715,8 @@ class FourDObsTerm:
                 a6 = xa_to_tl_lbc_adj(a_end, xbe, gride)
                 a6["p"] = np.zeros((nx, ny, nz))
                 a6["rho"] = np.zeros((nx, ny, nz))
+                # the end's hydrometeors have no boundary table (da_transfer_xatowrftl_lbc has only g_qv)
+                a6.update({k: np.zeros((nx, ny, nz)) for k in self.hydro_keys})
                 out[self.control_key] = np.asarray(ue.adjoint(a6)["cv"], dtype=np.float64)
         if vgrad is not None:
             out["varbc"] = vgrad

@@ -36,7 +36,11 @@ for word as the default, with a named opt-in correction
     guess has it) from the increments, with the inverse density from the
     linearised equation of state.
 
-Not ported: hydrometeor control variables (``cloud_cv_options >= 1``),
+``cloud_cv_options`` 2 and 3 copy the hydrometeors both ways (``xa%qcw`` ..
+``xa%qgr`` and ``g_moist``'s qc, qr, qi, qs and qg; WRFDA skips a species its
+TL model does not carry, which here is the model's to do).
+
+Not ported: ``cloud_cv_options = 1`` (total water),
 non-terrain-following coordinates (``hybrid_opt > 0``, which the transfer
 ignores in WRFDA: it reads ``dnw`` and ``mub`` only), and the lateral
 boundary perturbation ``da_transfer_wrftl_lbc_t0`` (P3a's window is
@@ -55,8 +59,9 @@ from __future__ import annotations
 import numpy as np
 
 from .analysis import CP, GAS_CONSTANT, KAPPA, RD_OVER_RV, T0
+from .be_dat import HYDRO_KEYS
 
-__all__ = ["TL_KEYS", "XA4D_KEYS", "check_supported", "hydrostatic_ph", "hydrostatic_ph_adj", "tl_to_xa",
+__all__ = ["HYDRO_TL_KEYS", "TL_KEYS", "XA4D_KEYS", "check_supported", "hydrostatic_ph", "hydrostatic_ph_adj", "tl_to_xa",
            "tl_to_xa_adj", "xa_to_tl", "xa_to_tl_adj"]
 
 #: The tangent-linear state the transfers write and read (WRFPLUS ``g_*``).
@@ -64,10 +69,21 @@ TL_KEYS = ("u_2", "v_2", "w_2", "t_2", "ph_2", "mu_2", "qv", "p")
 #: The ``xa`` fields the transfers write and read.
 XA4D_KEYS = ("u", "v", "w", "t", "q", "psfc", "p")
 
+#: The TL model's hydrometeors, in :data:`~woof.da.var.be_dat.HYDRO_KEYS`' order (``cloud_cv_options`` 2 and 3).
+HYDRO_TL_KEYS = ("qc", "qr", "qi", "qs", "qg")
+
 _PRESS = ("wrfda", "dnw")
 _PH = ("zero", "hydrostatic")
 CVPM = -(1.0 - GAS_CONSTANT / CP)
 RVOVRD = 1.0 / RD_OVER_RV
+
+
+def _hydro_copy(src: dict, names, to, where: str, on: int) -> dict:
+    """The hydrometeors ``src`` has, renamed (``cloud_cv_options`` 2 or 3)."""
+    if not on:
+        return {}
+    _require_f64(where, src, names)
+    return {t: np.array(src[n]) for n, t in zip(names, to) if n in src}
 
 
 _XB_READ = ("t", "p", "q", "psac", "dn", "dnw")
@@ -87,8 +103,8 @@ def _require_f64(where: str, d: dict, keys) -> None:
 def check_supported(xb: dict, grid: dict, *, cloud_cv_options: int = 0, press: str = "wrfda",
                     ph: str = "zero") -> None:
     """Refuse what the port does not cover (see the module docstring), and non-binary64 inputs."""
-    if cloud_cv_options:
-        raise NotImplementedError(f"cloud_cv_options = {cloud_cv_options}: the hydrometeor transfers are not ported")
+    if cloud_cv_options not in (0, 2, 3):
+        raise NotImplementedError(f"cloud_cv_options = {cloud_cv_options}: only 0, 2 and 3 are ported")
     if press not in _PRESS:
         raise ValueError(f"press must be one of {_PRESS}, not {press!r}")
     if ph not in _PH:
@@ -273,6 +289,7 @@ def xa_to_tl(xa: dict, xb: dict, grid: dict, *, press: str = "wrfda", ph: str = 
          "w_2": np.array(xa["w"]) if "w" in xa else np.zeros((nx, ny, nz + 1)),
          "t_2": g_t, "mu_2": g_mu, "qv": g_qv, "p": g_p}
     g["ph_2"] = hydrostatic_ph(g, xb, grid) if ph == "hydrostatic" else np.zeros((nx, ny, nz + 1))
+    g.update(_hydro_copy(xa, HYDRO_KEYS, HYDRO_TL_KEYS, "xa", cloud_cv_options))
     return g
 
 
@@ -321,6 +338,7 @@ def xa_to_tl_adj(a: dict, xb: dict, grid: dict, *, press: str = "wrfda", ph: str
         a_qv[..., k] = a_qv[..., k] + sdmd * grid["dnw"][k]
     out["q"] = a_qv / (1.0 - xb["q"]) ** 2
     out["p"] = np.zeros((nx, ny, nz))
+    out.update(_hydro_copy(a, HYDRO_TL_KEYS, HYDRO_KEYS, "a", cloud_cv_options))
     return out
 
 
@@ -349,6 +367,7 @@ def tl_to_xa(g: dict, xb: dict, grid: dict, *, cloud_cv_options: int = 0) -> dic
     xa["u"] = _c_to_a(g["u_2"], 0)
     xa["v"] = _c_to_a(g["v_2"], 1)
     xa["w"] = np.array(g["w_2"], dtype=np.float64)
+    xa.update(_hydro_copy(g, HYDRO_TL_KEYS, HYDRO_KEYS, "g", cloud_cv_options))
     return xa
 
 
@@ -380,4 +399,5 @@ def tl_to_xa_adj(a: dict, xb: dict, grid: dict, *, cloud_cv_options: int = 0) ->
     for k in range(nz):
         g_qv[..., k] = g_qv[..., k] + sdmd * grid["dnw"][k]
     out["qv"] = g_qv + get("q", (nx, ny, nz)) * (1.0 - xb["q"]) ** 2
+    out.update(_hydro_copy(a, HYDRO_KEYS, HYDRO_TL_KEYS, "a", cloud_cv_options))
     return out
