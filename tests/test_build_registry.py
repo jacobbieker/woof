@@ -486,7 +486,8 @@ def test_a_remedy_label_names_exactly_the_edit_its_remedy_settings_makes(
     # UDM (mp27) and MAD-WRF (mp96) add theirs in 3.0.2 (upstream 1.1.7): the
     # builder wrote their rules before the passes that rewrite both options
     # whole.  That is 32.
-    assert checked == 32 + 5 + emitted
+    # fitch_legacy without windturbines_spec is refused on each of the six closures: six more.
+    assert checked == 32 + 6 + 5 + emitted
 
 
 def test_the_builder_refuses_a_remedy_label_that_promises_a_second_edit(

@@ -702,13 +702,28 @@ woof var --4dvar --be be.dat --first-guess fg --boundary wrfbdy_d01 \
 - **Defaults.** The window runs from `--first-guess`'s time to
   `--time-window-max`, or to the last slot at `--var4d-bin` spacing.
   `--time-step` defaults to the first guess's `DT` and must equal the
-  namelist's `time_step`; an adaptive time step is refused.
+  namelist's `time_step`; an adaptive time step is refused, unless
+  `--var4d-adaptive-step` is given (below).
 - **`--var4d-lbc`** adds the boundary at the window's end (above):
   `--var4d-lbc-first-guess fg02` (at the window's end), `--var4d-lbc-out DIR`
   (must not exist) and `--var4d-lbc-end total|last|wrfda`. `DIR` receives
   `wrfvar_output`, `ana02` and, given `--boundary`, the updated
   `wrfbdy_d01`. Each outer loop's forecast rerun carries the end's share
   of the boundary increment.
+- **`--var4d-adaptive-step`** (`ForecastModel(adaptive_step=True)`, off by
+  default) takes a namelist with `use_adaptive_time_step = .true.`. This is
+  woof's own and has no WRFDA oracle: WRFPLUS's TL and AD models each call
+  `adapt_timestep` themselves (`solve_em_tl.F:283`, `solve_em_ad.F:320`),
+  the AD on a clock running backwards, so neither repeats the nonlinear
+  run's steps. It is checked by dot products, by the TL against the
+  forward's differences, and, with equal steps, against the fixed clock.
+  - Loop 1's forecast chooses each step from the CFL it measures, as
+    `woof run` does, and lands on every slot (`--var4d-bin`).
+  - Later loops' forecasts, the TL and the AD repeat those steps, with each
+    step's acoustic substep count and Davies weights. The choice of the step
+    is not differentiated.
+  - It needs `--nl-model forecast`. The digital filter (`--jcdfi-use`,
+    `--jcdfi-diag`) is refused: WRF's weights are for equal steps.
 - **`--var4d-multi-interval`** (`ForecastModel(multi_interval=True)`, off by
   default) lets the window run over several boundary intervals. This is
   woof's own and has no WRFDA oracle: WRFDA stops there (`init_4dvar`,
@@ -1138,7 +1153,13 @@ on all three Runge-Kutta stages, but its TL/AD still linearise 4.7.1's, which is
 go from 0.99724, 0.99780 and 0.99725 to 0.99933, 0.99929 and 0.99935, and the final J's
 difference is 6.5e-4. The relaxation zone covers most of the 30x20 grid, so the gap shows
 there; the single-resolution L1 gate reaches 0.99931. The gate runs both: the mass-field bound
-is 0.995 for woof's own TL and 0.999 for WRFPLUS's. The default keeps the consistent TL.
+is 0.995 for woof's own TL and 0.999 for WRFPLUS's.
+
+**The lateral `MU` relaxation: woof keeps its own, consistent TL** (decided 2026-12-22). woof's
+tangent-linear and adjoint models are the derivative of the forward model they run about; WRFPLUS
+4.8.1's are not, and woof does not copy them. The cost is a correlation of 0.997 with WRFDA 4.8.1 for
+the increments of `MU`, `PH` and `PSFC` on this lane, where WRFPLUS's TL gives 0.9993. WRFPLUS's form
+exists only in the test that measures this.
 
 The speed-up on a case-sized grid (`tests/_var4d_mi_speed.py`, a synthetic
 periodic ridge, 256 levels, one 540 s bin, 3 slots, P3a's window on pb's
@@ -1370,6 +1391,51 @@ with value and error 1, `q` with 0.001 and 0.0005):
 - all eight WRF fields of the analysis are `wrfvar_output`'s float32 words to at most 0.5 ulp of the field's
   largest value, on both tiers (the limit is 1 ulp of the field's maximum); where WRFDA's increment is
   non-zero ours is non-zero with correlation at least 0.9999.
+
+The hydrometeors (`qcw`, `qrn`, `qci`, `qsn`, `qgr`, kg/kg) need the control variables below.
+
+## Hydrometeor control variables (opt-in)
+
+`woof var --cloud-cv-options 3` (Python: `analyse(..., be_config=BeConfig(cloud_cv_options=3))`) is
+WRFDA's `cloud_cv_options = 3`: cloud water, rain, ice, snow and graupel join the control variables
+(`v6`-`v10`). WRFDA fixes their statistics in the code: a standard deviation of 0.001 kg/kg and a length
+scale of one grid length, at every level, with no vertical correlation and no balance with the other
+variables. `--cloud-var-scaling` and `--cloud-len-scaling` are its `var_scaling6`-`10` and
+`len_scaling6`-`10` (one value, or five for qc, qr, qi, qs, qg). The default, 0, changes nothing.
+
+`--cloud-cv-options 2` takes the statistics from `be.dat` instead, which must then hold eigenvector and
+length-scale records for `qcloud`, `qrain`, `qice`, `qsnow` and `qgraup`. They are used as those of `v1`-`v4`
+are: the filter, then the vertical modes, truncated by `max_vert_var6`-`10` (99 %;
+`BeConfig(cloud_max_vert_var=...)`). WRFDA's `gen_be_v3` makes them from forecasts with the ice species, and
+its `combine_be_cv7_ccv2` joins them to cv7 statistics with a `w` record; WRFDA reads such a file only
+with `use_cv_w`, while woof passes over the record. `tools/wrfda_oracle/cloud_be.py` joins them to a cv5 file. Such statistics
+give no weight where the forecasts had no cloud, and are averages over cloudy and clear columns, so their
+standard deviations are small (at most 3e-5 kg/kg in the test's); option 3 is the same everywhere.
+
+- The analysis is `max(q + dq, 0)` for the species the first guess has: `QCLOUD` and `QRAIN` (needed),
+  `QICE` with `QSNOW`, and `QGRAUP`. As in WRFDA, negative first-guess values become 0 even without an
+  increment.
+- Of the observations `woof var` reads, only a hydrometeor pseudo observation sees these variables
+  (WRFDA's others are radar and all-sky radiances, not ported). With any other observations the
+  hydrometeors get no increment and the rest of the analysis is option 0's (except with
+  `precondition_cg`, whose weights count the new variables, as WRFDA's do). The option is the base for
+  hydrometeors from an ensemble (`alpha_hydrometeors`), which is not ported yet.
+- 3D-Var, FGAT and the hybrid 3DEnVar take it. The hybrid has dot-product and tier tests but no WRFDA
+  comparison; FGAT was run once (8 iterations, conventional observations) and gave option 0's words. Refused: 4D-Var, 4DEnVar, `multi_inc`, option 1 (total
+  water), `vert_evalue = 2` with option 3, and a scaling of 0 (WRFDA then skips the
+  filter and the standard deviation together).
+
+Against WRFDA 4.8.1 (`tests/test_var_cloud_cv.py`, `WOOF_WRFDA481_CLOUD_DIR`; one pseudo observation of
+each species, 0.001 with error 0.0005, on the tutorial's first guess given the hydrometeors of a WSM6
+forecast; a negative one with `var_scaling8 = 4`, `len_scaling8 = 2.5`; and one on the tutorial's own first
+guess): `J_0`, `|g_0|` and the final `J` agree to 1e-12 relative, and every field of the analysis to one
+binary32 ulp of its largest value. With the tutorial's conventional observations WRFDA's cost and
+gradient are the same with option 3 as with 0, and woof's analysis with option 3 has WRFDA's binary32 words
+in all 13 fields after the same 29 iterations (a manual run, 2026-12-22).
+
+Option 2 was compared in the same way, with statistics from ten 6-h WSM6 forecasts (four times each): one
+observation of each species at the level where it has spread, and a negative one with both scalings and
+`max_vert_var8 = 70`. The same limits hold, and the conventional case again has WRFDA's words.
 
 ## Checked against WRFDA 4.7.1
 
@@ -2347,7 +2413,7 @@ same files and test module). Exact mode, Mac host and pb:
   (`alpha_hydrometeors`).
 - `cv_options` other than 5.
 - FGAT with outer loops or PREPBUFR observations.
-- WRFDA's `A2C` and cloud control variables; pseudo-observations other than `u`, `v`, `t`, `q`.
+- WRFDA's `A2C`; `cloud_cv_options = 1`; pseudo-observations of `p`, `tpw`, `ztd` and `ref`.
 - 4D-Var: the multi-resolution driver's outer loops
   (`multi_inc` with `max_ext_its > 1`), and binomial checkpoint schedules
   for long windows. The window's checkpoint policy is `WindowModel(checkpoint=)`

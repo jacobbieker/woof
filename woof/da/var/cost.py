@@ -249,7 +249,10 @@ class ReferenceU:
         self.nx, self.ny = (int(n) for n in np.shape(xb["grid_box_area"]))
         self.nz = int(b.kz)
         self.cv_mz = tuple(int(m) for m in b.cv_mz[:5])
-        self.cv_size = self.nx * self.ny * sum(self.cv_mz)
+        self.xa_keys = XA_KEYS + tuple(b.hydro_keys)
+        self.cv_size = self.nx * self.ny * (sum(self.cv_mz) + sum(b.hydro_mz))
+        if b.hydro:
+            self.precon_blocks = [(int(m), self.nx * self.ny) for m in self.cv_mz + b.hydro_mz]
 
     def apply(self, cv) -> dict:
         return {"xa": ref.transform_u(np.asarray(cv, dtype=np.float64), self.b, self.xb)["xa"]}
@@ -422,6 +425,8 @@ class VarCost:
                 reduction = "wrfda-serial" if tier == "oracle" else "fixed-tree"
             self.ops = _DeviceOps(tier, reduction)
         self.dtype = self.ops.dtype
+        # XA_KEYS, and the hydrometeor increments of a U with cloud_cv_options
+        self.xa_keys = tuple(getattr(u, "xa_keys", XA_KEYS))
         self.cv_size = int(u.cv_size)
         # the hybrid's U (woof.da.var.hybrid) puts the alpha CVs after the
         # static ones: cv(1:cv_size_jb) is Jb's, the rest Je's
@@ -491,7 +496,7 @@ class VarCost:
 
     def _fields(self, xa: dict) -> dict:
         out = {}
-        for k in XA_KEYS:
+        for k in self.xa_keys:
             shape = (self.nx, self.ny) if k == "psfc" else (self.nx, self.ny, self.nz)
             a = xa.get(k)
             if a is None:
@@ -533,7 +538,7 @@ class VarCost:
             if xa is None:
                 xa = part
             else:
-                for k in XA_KEYS:
+                for k in self.xa_keys:
                     self.ops.add_into(xa[k].reshape(-1), part[k].reshape(-1))
         if not self._blocks:
             return self.ops.asarray(self.u.adjoint(xa)["cv"])

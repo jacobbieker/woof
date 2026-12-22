@@ -8,8 +8,8 @@
   innovations, ``U`` and the analysis transfer read, and the WRF state
   ``grid`` with WRFDA's recomputed base state (``mub``, ``phb``, ``pb``).
 - :func:`xa_from_cv` is ``da_transform_vtox`` then ``da_transform_xtoxa``.
-- :func:`xatowrf` is ``da_transfer_xatowrf`` (no ``A2C``, ``var4d`` off,
-  ``cloud_cv_options = 0``): the increment to WRF's prognostics. Moisture
+- :func:`xatowrf` is ``da_transfer_xatowrf`` (no ``A2C``, ``var4d`` off;
+  the hydrometeors are :func:`add_hydrometeors`): the increment to WRF's prognostics. Moisture
   first (specific humidity to mixing ratio), then the dry column mass
   ``mu``, the perturbation pressure (Guo's tangent-linear ``p``), the
   optional ``check_rh``, ``theta`` and the hydrostatic ``ph``
@@ -53,11 +53,14 @@ from pathlib import Path
 
 import numpy as np
 
+from .be_dat import HYDRO_KEYS
 from .obsop_wrfda import COEFF
 
 __all__ = [
     "FirstGuess",
+    "HYDRO_FIELDS",
     "VarResult",
+    "add_hydrometeors",
     "analyse",
     "increment_stats",
     "obs_window",
@@ -88,6 +91,8 @@ QLIMIT = 1.0e-12
 
 #: The WRF fields :func:`xatowrf` changes (``da_update_firstguess`` writes them).
 WRF_FIELDS = ("U", "V", "T", "QVAPOR", "MU", "P", "PH", "PSFC")
+#: The WRF hydrometeors :func:`add_hydrometeors` changes with ``cloud_cv_options = 3``, in ``HYDRO_KEYS``'s order.
+HYDRO_FIELDS = ("QCLOUD", "QRAIN", "QICE", "QSNOW", "QGRAUP")
 
 _FG_3D = ("U", "V", "W", "PH", "PHB", "T", "P", "PB", "QVAPOR")
 _FG_2D = ("MU", "MUB", "PSFC", "HGT", "MAPFAC_M", "F", "XLAT", "XLONG", "LU_INDEX", "LANDMASK", "XLAND",
@@ -118,8 +123,10 @@ class FirstGuess:
         return self.fields[k]
 
 
-def read_first_guess(path) -> FirstGuess:
-    """The fields ``da_transfer_wrftoxb`` reads, first record, ``(i, j, k)`` binary64."""
+def read_first_guess(path, *, hydrometeors: bool = False) -> FirstGuess:
+    """The fields ``da_transfer_wrftoxb`` reads, first record, ``(i, j, k)`` binary64.
+
+    ``hydrometeors`` also reads those of :data:`HYDRO_FIELDS` the file has."""
     import netCDF4
 
     path = Path(path)
@@ -127,7 +134,7 @@ def read_first_guess(path) -> FirstGuess:
     with netCDF4.Dataset(path) as nc:
         nc.set_auto_mask(False)
         attrs = {k: nc.getncattr(k) for k in nc.ncattrs()}
-        for names, rank in ((_FG_3D, 3), (_FG_2D, 2), (_FG_1D, 1), (_FG_0D, 0)):
+        for names, rank in ((_FG_3D + (HYDRO_FIELDS if hydrometeors else ()), 3), (_FG_2D, 2), (_FG_1D, 1), (_FG_0D, 0)):
             for n in names:
                 if n not in nc.variables:
                     continue
@@ -460,6 +467,22 @@ def xatowrf(grid: dict, xb: dict, xa: dict, *, check_rh: int = 0, var4d: bool = 
     }
 
 
+def add_hydrometeors(fg: FirstGuess, xa: dict) -> dict:
+    """``da_transfer_xatowrf``'s hydrometeor update with ``cloud_cv_options >= 2``: ``max(q + dq, 0)``.
+
+    WRFDA goes by the size of ``moist``: ``qc`` and ``qr`` together, ``qi`` and
+    ``qs`` together, ``qg`` on its own; here by the fields the first guess has.
+    Species it lacks keep no increment.
+    """
+    out = {}
+    names = dict(zip(HYDRO_FIELDS, HYDRO_KEYS))
+    for group in (HYDRO_FIELDS[:2], HYDRO_FIELDS[2:4], HYDRO_FIELDS[4:]):
+        if all(n in fg.fields for n in group):
+            for n in group:
+                out[n] = np.maximum(fg.fields[n] + np.asarray(xa[names[n]], dtype=np.float64), 0.0)
+    return out
+
+
 # --------------------------------------------------------------------------- the whole step
 
 #: The background fields ``U`` reads.
@@ -510,7 +533,7 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
             ensemble=None, hybrid=None, vertloc=None, fgat=None,
             time_window: tuple[str, str] | None = None, var4d=None, lightning=None,
             lightning_options=None, multi_inc: int = 0, omb_dir=None, rtm_emulator=None,
-            rtm_emulator_options=None) -> VarResult:
+            rtm_emulator_options=None, be_config=None) -> VarResult:
     """3D-Var from files: ``be.dat``, OBSPROC's ``ob.ascii`` and a WRF first guess.
 
     ``tier`` is ``reference`` (NumPy binary64), ``oracle`` (device binary64,
@@ -614,6 +637,13 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     4DEnVar.  The hybrid, var4d_lbc and the lightning options each belong to one
     stage: the B and the end of the window to stage 2, the options (which the
     lightning files carry) to stage 1.
+
+    ``be_config`` is the :class:`~woof.da.var.be_dat.BeConfig` of ``da_setup_be_regional``'s
+    namelist settings (default: WRFDA's).  ``cloud_cv_options`` 2 or 3 (opt-in; 3D-Var, FGAT and
+    the hybrid 3DEnVar) adds the hydrometeor control variables: ``xa`` gains ``qcw qrn qci qsn
+    qgr`` and the analysis those of :data:`HYDRO_FIELDS` the first guess has
+    (:func:`add_hydrometeors`).  Of the observations here only a hydrometeor pseudo observation
+    (:mod:`~woof.da.var.pseudo_wrfda`) sees them, so with others only negative values change (to 0).
     """
     if rtm_emulator is not None:
         return _analyse_with_rtm_emulator(dict(locals()))
@@ -629,6 +659,7 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     _multi_inc_refusals(multi_inc, omb_dir, max_ext_its=max_ext_its, radiances=radiances, ensemble=ensemble,
                         hybrid=hybrid, xb_override=xb_override, lightning_options=lightning_options,
                         var4d=var4d, lightning=lightning)
+    cloud = _cloud_cv(be_config, obs, var4d=var4d, hybrid=hybrid, multi_inc=multi_inc)
     if fgat is not None:   # every FGAT refusal, before anything is read
         _fgat_refusals(obs, fgat, first_guess, window_minutes=window_minutes, time_window=time_window,
                        max_ext_its=max_ext_its, radiances=radiances, xb_override=xb_override,
@@ -637,7 +668,10 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
         _lightning_refusals(lightning, fgat)
     timings = {}
     t0 = time.perf_counter()
-    fg = first_guess if isinstance(first_guess, FirstGuess) else read_first_guess(first_guess)
+    fg = first_guess if isinstance(first_guess, FirstGuess) else read_first_guess(first_guess, hydrometeors=cloud)
+    if cloud and not all(n in fg.fields for n in HYDRO_FIELDS[:2]):
+        raise ValueError("cloud_cv_options needs QCLOUD and QRAIN in the first guess"
+                         " (read_first_guess(path, hydrometeors=True))")
     xb, grid = wrftoxb(fg, landuse_table=landuse_table)
     if xb_override is not None:
         xb = dict(xb, **xb_override)
@@ -646,8 +680,10 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
         return _multi_inc_stage1(fg, xb, grid, obs, fgat, omb_dir, window_minutes=window_minutes,
                                  time_window=time_window, landuse_table=landuse_table, timings=timings, t0=t0,
                                  lightning=lightning, lightning_options=lightning_options)
-    b = bd.setup_be_regional(be if not isinstance(be, (str, Path)) else bd.read_be_dat(be),
-                             ix=nx, jy=ny, kz=nz, ds=float(xb["ds"]))
+    config = be_config or bd.BeConfig()
+    b = bd.setup_be_regional(be if not isinstance(be, (str, Path))
+                             else bd.read_be_dat(be, cloud_cv_options=config.cloud_cv_options),
+                             ix=nx, jy=ny, kz=nz, ds=float(xb["ds"]), config=config)
     proj = ow.LambertWRFDA.from_attributes(fg.attrs)
     window = obs_window(fg, window_minutes)
     if time_window is not None:
@@ -765,6 +801,8 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     else:
         xa = xa_from_cv(b, xbu, cvt)
     wrf = xatowrf(grid, xb, xa, check_rh=check_rh)
+    if cloud:
+        wrf.update(add_hydrometeors(fg, xa))
     timings["transfer_s"] = time.perf_counter() - t2
     log = "".join(r.log for r in results)
     return VarResult(log=log, cg=results, cvt=cvt, xa=xa, wrf=wrf, xb=xb, grid=grid, nobs=int(term.mask.sum()),
@@ -1106,6 +1144,23 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
                      timings=timings, fit=fit, radiance=rreport, lightning=last.get("lightning"), lbc=lbc)
 
 
+def _cloud_cv(be_config, obs, *, var4d, hybrid, multi_inc) -> bool:
+    """Whether ``be_config`` turns the hydrometeor control variables on, after what they refuse."""
+    on = be_config is not None and be_config.cloud_cv_options != 0
+    pseudo = getattr(obs, "types", {}).get("pseudo")
+    if not on:
+        if pseudo is not None and pseudo.extra.get("q_from") is not None:   # da_setup_obs_structures.inc:258
+            raise ValueError(f"cloud_cv_options must be 2 or 3 for pseudo_var = {pseudo.extra['q_from'][0]}")
+        return False
+    if var4d is not None:
+        raise NotImplementedError("cloud_cv_options with 4D-Var is not ported")
+    if hybrid is not None and getattr(hybrid, "use_4denvar", False):
+        raise NotImplementedError("cloud_cv_options with 4DEnVar is not ported")
+    if multi_inc:
+        raise NotImplementedError("cloud_cv_options with multi_inc is not ported")
+    return True
+
+
 def _lightning_refusals(lightning, fgat) -> None:
     """One lightning source for 3D-Var, one per slot with ``fgat`` (WRFDA's ``ob.lightning`` / ``obNN.lightning``)."""
     from .obs_wrfda import WrfdaObs
@@ -1226,7 +1281,16 @@ def _fgat_refusals(obs, fgat, first_guess, *, window_minutes, time_window, max_e
                                  f"the window's end {window['time_window_max'][:19]}")
         bins = check_var4d_bins(window["time_window_min"], window["time_window_max"], len(fgat),
                                 var4d_bin=var4d.var4d_bin, time_step=var4d.time_step)
-        sps = getattr(var4d.model, "sps", None)
+        uneven = getattr(var4d.model, "slot_steps", None) is not None   # the model's own steps (adaptive)
+        if uneven and var4d.jcdfi is not None and var4d.jcdfi.active:
+            raise NotImplementedError("4D-Var: var4d.jcdfi with an adaptive time step: WRF's digital-filter "
+                                      "weights (dfcoef) are for equal steps")
+        if uneven:
+            at = var4d.model.slot_seconds
+            if any(abs(t - n * bins["var4d_bin"]) > 1e-3 for n, t in enumerate(at)):
+                raise ValueError(f"4D-Var: the window model's slots are at {list(at)} s, not every var4d_bin = "
+                                 f"{bins['var4d_bin']} s")
+        sps = None if uneven else getattr(var4d.model, "sps", None)
         if sps is not None and bins["steps_per_bin"] is not None and sps != bins["steps_per_bin"]:
             raise ValueError(f"4D-Var: the window model reads a slot every {sps} steps, but var4d_bin / time_step "
                              f"= {bins['var4d_bin']} / {var4d.time_step} = {bins['steps_per_bin']}")
@@ -1625,7 +1689,8 @@ def _to_file_order(a: np.ndarray) -> np.ndarray:
 
 
 def write_analysis_file(first_guess, wrf: dict, out) -> Path:
-    """The first guess with :data:`WRF_FIELDS` replaced (``da_update_firstguess``), NetCDF classic.
+    """The first guess with :data:`WRF_FIELDS` (and :data:`HYDRO_FIELDS` in ``wrf``) replaced, NetCDF classic
+    (``da_update_firstguess``).
 
     Written through :func:`woof.io.analysis_bundle.write_analysis`: the
     increments (analysis minus first guess, binary64) added to the first
@@ -1641,7 +1706,7 @@ def write_analysis_file(first_guess, wrf: dict, out) -> Path:
     increments = {}
     with netCDF4.Dataset(fg.path) as nc:
         nc.set_auto_mask(False)
-        for name in WRF_FIELDS:
+        for name in WRF_FIELDS + tuple(n for n in HYDRO_FIELDS if n in wrf):
             base = np.asarray(nc.variables[name][0], dtype=np.float64)
             increments[name] = _to_file_order(wrf[name]) - base
     write_analysis(fg.path, increments, out)

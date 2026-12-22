@@ -27,6 +27,8 @@ import numpy as np
 from woof.verify.e3sm_flux_atmocn_oracle import abort_line  # noqa: F401
 from woof.verify.e3sm_ocean_merge_oracle import word_mismatches  # noqa: F401
 
+from .e3sm_oracle_io import load_cases, uniform as _uniform
+
 FIXTURE_DIR = Path(__file__).resolve().parents[2] / "tests" / "data" / "oracles" / "e3sm_ocnalb"
 
 DOM_COORDS = ("lat", "lon", "hgt")
@@ -96,10 +98,6 @@ SPECS = (
     _spec("orbital_without_ifrad", seed=20, n=32, cdays=(50.5,), orbit=ORBIT_PRESENT, drop=("fractions:ifrad",),
           aborts=True),
 )
-
-
-def _uniform(rng, low: float, high: float, n) -> np.ndarray:
-    return (rng.random(n) * (high - low)) + low
 
 
 def _fields(spec, key, base):
@@ -190,15 +188,7 @@ def read_outputs(raw: bytes, case: dict) -> dict[str, np.ndarray]:
 
 
 def load_fixture() -> tuple[dict[str, dict[str, np.ndarray]], dict]:
-    import json
-    with np.load(FIXTURE_DIR / "oracle-r8.npz") as z:
-        arrays = {k: z[k] for k in z.files}
-    outputs: dict[str, dict[str, np.ndarray]] = {}
-    for key, value in arrays.items():
-        case, _, name = key.partition("/")
-        outputs.setdefault(case, {})[name] = value
-    aborts = json.loads((FIXTURE_DIR / "aborts.json").read_text(encoding="utf-8"))
-    return outputs, aborts
+    return load_cases(FIXTURE_DIR)
 
 
 def run_gpu(case: dict, physics_mode: str = "exact") -> dict[str, np.ndarray]:
