@@ -3697,7 +3697,7 @@
    },
    {
     "file": "woof/core/kernels/cr_erfc_flt64.cuh",
-    "sha256": "fa8578f6a3e3dc3ee70e5a97800300c728a0302c71237dadf61ec15cd9c950bd"
+    "sha256": "27da8f52eaf6a61edfec1cab3d88886713b46186b1460bda18183bdfb3fc251f"
    },
    {
     "file": "woof/core/kernels/cr_tanh_flt64.cuh",
