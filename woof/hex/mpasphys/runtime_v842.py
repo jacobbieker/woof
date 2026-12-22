@@ -2148,7 +2148,12 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
     chemistry=None
     if getattr(arguments,'chemistry_config',None) is not None:
         # The ArWen route's aerosol transport on this route (woof.hex.mpasphys.chemistry_v842).
-        if execution is not None or physics_map is not None or (moving is not None and moving.control is not None):
+        # A checkpointing or resumed run of one card carries a CyclingExecution too; an analysis cycle's update of the
+        # scalars knows no species rows, so that use of it stays refused.
+        one_card = execution is None or (getattr(execution, 'single_card', False)
+                                         and not getattr(arguments, 'jedi_background', False)
+                                         and not getattr(arguments, 'da_analysis', None))
+        if not one_card or physics_map is not None or (moving is not None and moving.control is not None):
             # THE BREAKAGE THIS PREVENTS: a multi-rank or moving run would remap or partition the Registry
             # scalars but not the appended species rows, so the plume would be cut at the first move or halo.
             raise ValueError('chemistry on the MPAS suite route runs on one card without a moving region: the '
