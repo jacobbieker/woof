@@ -46,6 +46,7 @@ def test_the_keys_select_the_forcing(tmp_path):
     (["solar_tsi_opt=1", "solar_tsi_source=x.csv", "swint_opt=2"], "FARMS recomputes"),
     (["solar_tsi_opt=1", "solar_tsi_source=x.csv", "config_radt_sw_scheme=off"], "RRTMG shortwave"),
     (["alb_sol=2"], "sun-angle"),
+    (["alb_sol=1", "config_alb_sol_backend=off"], "give one of them"),
     (["alb_sol=1", "config_radt_sw_scheme=off"], "RRTMG shortwave's calls"),
     (["alb_sol=1", "config_sfc_albedo=.false."], "config_sfc_albedo = true"),
 ])

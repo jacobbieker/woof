@@ -126,12 +126,13 @@ def albedo_enabled(config) -> bool:
     return str(getattr(config, "service_backends", {}).get(SERVICE, "off")) != "off" and config.active("radiation_sw")
 
 
-def wrf_options(value) -> dict[str, str]:
-    """``--physics alb_sol=0|1`` as the service's backend selector."""
+def wrf_options(value, explicit={}) -> dict[str, str]:
+    """``--physics alb_sol=0|1`` as the service's backend selector; ``explicit`` as swint_v842.wrf_options takes it."""
+    from .swint_v842 import turn_on
     text = str(value).strip().strip("\"'")
     if text not in ("0", "1"):
         raise ValueError(f"--physics alb_sol={text}: 0 (the land surface's albedo) or 1 (sun-angle dependent)")
-    return {SELECTOR: "hex-cuda"} if text == "1" else {}
+    return turn_on(SELECTOR, "alb_sol=1", explicit) if text == "1" else {}
 
 
 def check(config) -> None:
