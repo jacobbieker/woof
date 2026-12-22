@@ -55,6 +55,8 @@
 * RK4 (W04, :mod:`woof.hex.mpas_ocean_e3sm.rk4`) is word-exact in exact mode;
 * the land-ice fluxes and the subglacial runoff
   (:mod:`woof.hex.mpas_ocean_e3sm.land_ice`) are word-exact in exact mode;
+* frazil ice (:mod:`woof.hex.mpas_ocean_e3sm.frazil`) is word-exact in exact
+  mode, and conserves salt and latent heat;
 * the oracle's build lists and pins (SOURCES.sha256, registry defaults).
 """
 from __future__ import annotations
@@ -798,6 +800,68 @@ def test_a_mutated_cvmix_kernel_is_caught(monkeypatch, reference, name, old, new
         cvmix._module_on.cache_clear()
 
 
+LATITUDE_CASES = tuple(row[0] for row in oo.CASES if row[0].startswith("e3sm_latitude_background_"))
+
+
+@pytest.mark.parametrize("name", LATITUDE_CASES)
+def test_the_latitude_dependent_background_is_word_exact_in_exact_mode(monkeypatch, reference, name):
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")  # the bulk wind stress's cos and sin
+    assert not _mismatches(split_step.run_case(_case(name)), reference[name])
+
+
+def test_the_latitude_dependent_background_tapers_off(reference):
+    case, ref = _case("e3sm_latitude_background_rk4"), reference["e3sm_latitude_background_rk4"]
+    nc, config, mesh = case["dims"]["nCells"], case["config"], case["pools"]["mesh"]
+    lat = np.degrees(mesh["latCell"][:nc])
+    top, limit = config["config_cvmix_background_diffusion"], config["config_cvmix_background_diffusion_max_latitude"]
+    diff = np.array([ref["diagnostics/vertDiffTopOfCell"][c, 1] for c in range(nc)])
+    deep = mesh["maxLevelCell"][:nc] > 1
+    assert (diff[(lat > limit) & deep] == 0).all() and (lat > limit).any()
+    np.testing.assert_allclose(diff[(lat < limit - 30) & deep], top, rtol=1e-10)  # 1 - tanh(13) is 1e-11
+    taper = (diff > 0.02 * top) & (diff < 0.98 * top)
+    assert taper.any() and (np.abs(lat[taper] - (limit - 4)) < 4).all()
+
+
+@pytest.mark.parametrize("old, new", (("S(maxLatitude, M(2.0, width))", "S(maxLatitude, width)"),
+                                      ("lat < maxLatitude", "true"), ("M(latCell[c], 180.0)", "M(latCell[c], 179.0)")))
+def test_a_mutated_latitude_background_is_caught(monkeypatch, reference, old, new):
+    from woof.hex.mpas_ocean_e3sm import cvmix
+    source, name = cvmix.module_source(), "e3sm_latitude_background_rk4"
+    assert source.count(old) == 1
+    monkeypatch.setattr(cvmix, "module_source", lambda: source.replace(old, new))
+    cvmix._module_on.cache_clear()
+    try:
+        assert _mismatches(split_step.run_case(_case(name)), reference[name])
+    finally:
+        cvmix._module_on.cache_clear()
+
+
+def test_pp_shear_leaves_no_negative_diffusivity_in_correct_mode(monkeypatch, reference):
+    """Correction woof_e3sm_pp_background: E3SM takes out of PP's shear mixing a background it never had."""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    case = _case("e3sm_latitude_background_split")
+    nc, field = case["dims"]["nCells"], "diagnostics/vertDiffTopOfCell"
+    assert reference[case["name"]][field][:nc].min() == -case["config"]["config_cvmix_background_diffusion"]
+    from woof.hex.mpas_ocean_e3sm import cvmix
+    assert cvmix.keeps_pp_background({"config_physics_mode": "correct"})
+    assert not cvmix.keeps_pp_background({"config_physics_mode": "exact"})
+    kept = split_step.run_case({**case, "config": {**case["config"], "woof_e3sm_pp_background": "keep"}})
+    assert kept[field][:nc].min() == 0.0
+    # below the boundary layer the step differs from E3SM's by what E3SM took out, and by nothing else
+    ref, config = reference[case["name"]], case["config"]
+    bottom, index = case["pools"]["mesh"]["maxLevelCell"], np.ceil(ref["diagnostics/indexBoundaryLayerDepth"])
+    below = [(c, k) for c in range(nc) for k in range(int(index[c]) + 1, int(bottom[c]))]
+    assert len(below) > 40
+    at = tuple(np.array(below).T)
+    for name, knob in ((field, "config_cvmix_background_diffusion"),
+                       ("diagnostics/vertViscTopOfCell", "config_cvmix_background_viscosity")):
+        np.testing.assert_allclose((kept[name] - ref[name])[at], config[knob], rtol=1e-10, err_msg=name)
+    # the constant scheme's own words stay: only the latitude-dependent one is corrected
+    case = _case("e3sm_cvmix_no_kpp")
+    out = split_step.run_case({**case, "config": {**case["config"], "woof_e3sm_pp_background": "keep"}})
+    assert not _mismatches(out, reference[case["name"]])
+
+
 def test_the_non_local_flux_keeps_the_column_total():
     """KPP's explicit non-local flux moves heat and salt down the column and adds none."""
     import cupy as cp
@@ -835,7 +899,7 @@ def test_cvmix_refusals(monkeypatch):
     case = _case("e3sm_cvmix_kpp_split")
     config, pools = case["config"], case["pools"]
     split_step.check_config(config)
-    for knob, value in (("config_cvmix_background_scheme", "latdep"), ("config_cvmix_background_scheme", "other"),
+    for knob, value in (("woof_e3sm_pp_background", "other"), ("config_cvmix_background_scheme", "other"),
                         ("config_cvmix_shear_mixing_scheme", "pp"), ("config_cvmix_convective_basedOnBVF", False),
                         ("config_cvmix_kpp_use_theory_wave", True), ("config_cvmix_kpp_use_active_wave", True),
                         ("config_use_active_wave", True), ("config_cvmix_kpp_langmuir_mixing_opt", "LWF16"),
@@ -1025,6 +1089,346 @@ def test_a_land_ice_option_without_its_fields_is_refused(name, pool, field):
         land_ice.check_pools(pools=pools, configs=case["config"])
 
 
+FRAZIL_CASES = tuple(row[0] for row in oo.CASES if row[0].startswith("e3sm_frazil_"))
+
+
+@pytest.mark.parametrize("name", FRAZIL_CASES)
+def test_each_frazil_case_is_word_exact_in_exact_mode(monkeypatch, reference, name):
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    assert not _mismatches(split_step.run_case(_case(name)), reference[name])
+
+
+def _frazil_columns(case):
+    """Which cells the routine looks at, by E3SM's masks and temperatures."""
+    nc, f, c = case["dims"]["nCells"], case["pools"]["forcing"], case["config"]
+    looked = np.ones(nc, bool)
+    if c["config_land_ice_flux_mode"] != "off":
+        ice, floating = f["landIceMask"][:nc] == 1, f["landIceFloatingMask"][:nc] == 1
+        looked = ~ice | (floating & c["config_frazil_under_land_ice"])
+    tr = case["pools"]["tracers"]
+    return looked & (tr["activeTracers"][:nc, 0, int(tr["index_temperature"]) - 1] < 0.0)
+
+
+def test_frazil_cases_exercise_their_options(reference):
+    assert len(FRAZIL_CASES) == 4
+    low = returned = 0
+    for name in FRAZIL_CASES:
+        case, ref = _case(name), reference[name]
+        nc, c = case["dims"]["nCells"], case["config"]
+        looked = _frazil_columns(case)
+        dh, h = ref["forcing/frazilLayerThicknessTendency"][:nc], case["pools"]["state"]["layerThickness"][:nc]
+        assert looked.any() and not looked.all() and not dh[~looked].any(), name
+        assert (dh[looked] < 0).any() and (dh[looked] > 0).any(), name  # some freezes, some melts again
+        limit = c["config_frazil_fractional_thickness_limit"] * c["config_frazil_ice_density"] / case["dt"]
+        share = -dh * ref["diagnostics/density"][:nc] / h / limit  # (the density of the step's end: near enough)
+        assert (abs(share[dh < 0] - 1.0) < 0.05).any() and (share[dh < 0] < 0.9).any(), name  # cut by the limit, not
+        deepest = np.where(dh != 0, np.arange(dh.shape[1]) + 1, 0).max(axis=1)
+        assert (deepest[looked] < case["pools"]["mesh"]["maxLevelCell"][:nc][looked]).any(), name
+        weight = np.array_equal(ref["forcing/frazilSurfacePressure"], case["pools"]["forcing"]["frazilSurfacePressure"])
+        assert weight != c["config_frazil_use_surface_pressure"], name
+        under = ref["forcing/frazilIceFreshwaterFlux"][:nc] != case["pools"]["forcing"]["frazilIceFreshwaterFlux"][:nc]
+        assert under.any() == bool(c["config_frazil_under_land_ice"]), name
+        low += np.count_nonzero(ref["forcing/lowSalinityFrazilIce"][:nc])
+        if c["config_use_frazil_ice_porosity"]:
+            returned += np.count_nonzero((ref["forcing/frazilSalinityTendency"][:nc, 0] > 0) & (dh[:, 0] < 0))
+    assert low and returned
+
+
+@pytest.mark.parametrize("name, porous", (("e3sm_frazil_open_split", False), ("e3sm_frazil_porous_ab2", True)))
+def test_e3sms_frazil_conserves_salt_and_latent_heat(reference, name, porous):
+    """The salt and latent heat a column's layers give are its accumulated ice's, in the
+    fixture's words (the port has the same: the word-exact tests)."""
+    case, ref = _case(name), reference[name]
+    nc, c, dt, st = case["dims"]["nCells"], case["config"], case["dt"], case["pools"]["state"]
+    f, looked = {k: ref[f"forcing/frazil{k}Tendency"][:nc] for k in ("Salinity", "Temperature")}, _frazil_columns(case)
+    mass = (ref["state/accumulatedFrazilIceMass@2"] - st["accumulatedFrazilIceMass"])[:nc]
+    salt = (ref["state/accumulatedFrazilIceSalinity@2"] - st["accumulatedFrazilIceSalinity"])[:nc]
+    assert mass[looked].max() > 0
+    np.testing.assert_allclose((-dt * f["Salinity"].sum(axis=1))[looked], salt[looked], atol=1.0e-13)
+    if porous:  # the ice's salt is the reference salinity's, or short of it by lowSalinityFrazilIce
+        want = mass / c["config_frazil_ice_density"] * c["config_frazil_sea_ice_reference_salinity"]
+        np.testing.assert_allclose((salt + ref["forcing/lowSalinityFrazilIce"][:nc])[looked], want[looked], atol=1.0e-13)
+    # latent heat: columns where nothing melted again (melt brings water at its freezing point as well)
+    dh = ref["forcing/frazilLayerThicknessTendency"][:nc]
+    froze = looked & (dh <= 0).all(axis=1) & (mass > 0)
+    assert froze.any()
+    heat = dt * f["Temperature"].sum(axis=1) * c["config_specific_heat_sea_water"] * 1026.0
+    np.testing.assert_allclose(heat[froze], (mass * c["config_frazil_heat_of_fusion"])[froze], rtol=1.0e-9)
+
+
+def test_a_column_frazil_skips_keeps_its_accumulated_ice(monkeypatch, reference):
+    """Correction woof_e3sm_frazil_skipped_columns: E3SM leaves time level 2."""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    name = "e3sm_frazil_land_ice_rk4"
+    case, ref = _case(name), reference[name]
+    nc, st, looked = case["dims"]["nCells"], case["pools"]["state"], _frazil_columns(case)
+    out = split_step.run_case(dict(case, config={**case["config"], "woof_e3sm_frazil_skipped_columns": "carry"}))
+    for field in ("accumulatedFrazilIceMass", "accumulatedFrazilIceSalinity"):
+        assert np.array_equal(ref[f"state/{field}@2"][:nc][~looked], st[f"{field}@2"][:nc][~looked])
+        assert np.array_equal(out[f"state/{field}@2"][:nc][~looked], st[field][:nc][~looked])
+        assert not oo.word_mismatches(out[f"state/{field}@2"][:nc][looked], ref[f"state/{field}@2"][:nc][looked])
+    # E3SM writes the mass under land ice under floating ice only: carried in the open ocean too
+    under = looked & (case["pools"]["forcing"]["landIceFloatingMask"][:nc] == 1)
+    field = "accumulatedLandIceFrazilMass"
+    assert under.any() and (looked & ~under).any()
+    assert np.array_equal(ref[f"state/{field}@2"][:nc][~under], st[f"{field}@2"][:nc][~under])
+    assert np.array_equal(out[f"state/{field}@2"][:nc][~under], st[field][:nc][~under])
+    assert not oo.word_mismatches(out[f"state/{field}@2"][:nc][under], ref[f"state/{field}@2"][:nc][under])
+    assert not out["forcing/frazilIceFreshwaterFlux"][:nc][~looked].any()
+    for tendency_ in ("LayerThickness", "Temperature", "Salinity"):
+        assert not oo.word_mismatches(out[f"forcing/frazil{tendency_}Tendency"], ref[f"forcing/frazil{tendency_}Tendency"])
+    correct = split_step.run_case(case, physics_mode="correct")
+    assert np.array_equal(correct["state/accumulatedFrazilIceMass@2"][:nc][~looked],
+                          st["accumulatedFrazilIceMass"][:nc][~looked])
+
+
+@pytest.mark.parametrize("knob, config", (
+    ("woof_e3sm_frazil_skipped_columns", {"woof_e3sm_frazil_skipped_columns": "both"}),
+    ("config_open_ocean_freezing_temperature_coeff_mushy_az1_liq",
+     {"config_open_ocean_freezing_temperature_coeff_mushy_az1_liq": 0.0})))
+def test_frazil_refusals(knob, config):
+    base = _case("e3sm_frazil_open_split")["config"]
+    split_step.check_config(base)
+    with pytest.raises(ConfigurationRefusal, match=knob):
+        split_step.check_config({**base, **config})
+    # the liquidus is the open ocean's alone
+    split_step.check_config({**base, "config_frazil_in_open_ocean": False,
+                             "config_open_ocean_freezing_temperature_coeff_mushy_az1_liq": 0.0})
+
+
+@pytest.mark.parametrize("pool, field", (("state", "accumulatedFrazilIceMass@2"), ("forcing", "lowSalinityFrazilIce")))
+def test_frazil_without_its_fields_is_refused(pool, field):
+    from woof.hex.mpas_ocean_e3sm import frazil
+    case = _case("e3sm_frazil_open_split")
+    frazil.check_pools(pools=case["pools"], configs=case["config"])
+    pools = {**case["pools"], pool: {k: v for k, v in case["pools"][pool].items() if k != field}}
+    with pytest.raises(ConfigurationRefusal, match=f"{pool}/{field}"):
+        frazil.check_pools(pools=pools, configs=case["config"])
+
+
+TIDE_CASES = tuple(row[0] for row in oo.CASES if row[0].startswith("e3sm_tide_"))
+
+
+@pytest.mark.parametrize("name", TIDE_CASES)
+def test_each_tide_case_is_word_exact_in_exact_mode(monkeypatch, reference, name):
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    assert not _mismatches(split_step.run_case(_case(name)), reference[name])
+
+
+def _tide_run(name, **config):
+    case = _case(name)
+    return split_step.run_case(dict(case, config={**case["config"], **config}))
+
+
+def test_tide_cases_exercise_their_options(reference):
+    assert len(TIDE_CASES) == 6
+    for name in TIDE_CASES:
+        case, ref = _case(name), reference[name]
+        c, nc, ne = case["config"], case["dims"]["nCells"], case["dims"]["nEdges"]
+        if c["config_use_tidal_potential_forcing"]:
+            assert abs(ref["forcing/tidalPotentialEta"][:nc]).max() > 0.02, name  # metres
+        if c["config_use_topographic_wave_drag"]:
+            drag, wet = ref["diagnostics/topographicWaveDrag"][:ne], case["pools"]["mesh"]["maxLevelEdgeTop"][:ne] > 0
+            top = ref["diagnostics/layerThicknessEdgeMean"][:ne, 0]
+            assert (drag[wet] > 0).any() and not drag[~wet].any() and np.isfinite(drag).all(), name
+            assert (top[wet] < 45.0).any() and (top[wet] > 55.0).any(), name  # both sides of the cut-off
+        if c["config_use_tidal_forcing"]:
+            mask, bc = case["pools"]["forcing"]["tidalInputMask"][:nc], ref["forcing/tidalBCValue"][:nc]
+            assert (mask == 1).any() and ((mask > 0) & (mask < 1)).any() and (mask == 0).any(), name
+            assert bc.any() and (bc == bc[0]).all(), name
+            source = ref["forcing/tidalLayerThicknessTendency"][:nc]
+            if c["config_tidal_forcing_type"] == "direct":
+                assert not source.any(), name
+                np.testing.assert_allclose(ref["state/ssh@2"][:nc][mask == 1], bc[0], atol=1.0e-9)
+            else:
+                assert source[mask > 0].any() and not source[mask == 0].any(), name
+
+
+@pytest.mark.parametrize("name, config, moved", (
+    *(("e3sm_tide_potential_lgf_split", {f"config_use_tidal_potential_forcing_{x}": False}, "forcing/tidalPotentialEta")
+      for x in ("M2", "S2", "N2", "K2", "K1", "O1", "Q1", "P1")),
+    ("e3sm_tide_potential_lgf_split", {"config_tidal_potential_ramp": 5.0}, "forcing/tidalPotentialEta"),
+    *((name, {"config_self_attraction_and_loading_beta": 0.0}, "state/normalVelocity@2") for name in (
+        "e3sm_tide_potential_lgf_split", "e3sm_tide_source_jsl_ab2", "e3sm_tide_source_si",
+        "e3sm_tide_direct_potential_lgf_rk4")),
+    ("e3sm_tide_potential_lgf_split", {"config_disable_vel_topographic_wave_drag": True}, "state/normalVelocity@2"),
+    ("e3sm_tide_direct_potential_zae_split", {"config_topographic_wave_drag_coeff": 0.1}, "state/normalVelocity@2"),
+    ("e3sm_tide_source_jsl_ab2", {"config_topographic_wave_drag_cutoff_width": 5.0}, "state/normalVelocity@2"),
+    ("e3sm_tide_source_jsl_ab2", {"config_use_tidal_forcing": False}, "state/layerThickness@2"),
+    ("e3sm_tide_direct_linear_split", {"config_use_tidal_forcing": False}, "state/normalBarotropicVelocity@2")))
+def test_each_tide_option_moves_its_field(monkeypatch, reference, name, config, moved):
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    assert oo.word_mismatches(_tide_run(name, **config)[moved], reference[name][moved])
+
+
+@pytest.mark.parametrize("day, sun, moon", (  # mean longitudes (Meeus, Astronomical Algorithms, ch. 25 and 47)
+    ("2000-01-01_00:00:00", 279.974, 211.728), ("2000-01-01_12:00:00", 280.466, 218.316)))
+def test_the_tides_reference_day_is_the_calendars(day, sun, moon):
+    """Correction woof_e3sm_tidal_reference_day: E3SM's Moon is a day ahead."""
+    from woof.hex.mpas_ocean_e3sm import tides
+    config = {**_case(TIDE_CASES[0])["config"], "config_tidal_potential_reference_time": day,
+              "config_calendar_type": "gregorian"}
+    year, doy, hour = tides.reference_day(config)
+    at = tides._orbit(year, doy, hour)
+    assert (year, doy) == (2000, 1) and abs(at["h"] - sun) < 0.03 and abs(at["s"] - moon) < 0.03
+    exact, right = (tides.constituent_factors({**config, tides.DAY_KEY: v}) for v in ("e3sm", "calendar"))
+    m2 = np.degrees(exact["NodalPhase"][0] - right["NodalPhase"][0]) % 360.0
+    assert abs(m2 - (360.0 - 24.38)) < 0.05  # 2(h - s)'s change in a day
+    # E3SM's calendars are 'gregorian' and 'noleap' (its default); v8.4.2 names the second 'gregorian_noleap'
+    for calendar, day_of_year in (("gregorian", 303), ("noleap", 302), ("gregorian_noleap", 302)):
+        assert tides.reference_day({**config, "config_calendar_type": calendar,
+                                    "config_tidal_potential_reference_time": "2012-10-29_07:00:00"}) == (
+            2012, day_of_year, 7)
+    assert tides.reference_day({**config, "config_tidal_potential_reference_time": "0000-03-01_00:00:00"})[:2] == (0, 61)
+    for knob, value in (("config_calendar_type", "360day"),
+                        ("config_tidal_potential_reference_time", "2011-02-29_00:00:00"),
+                        ("config_tidal_potential_reference_time", "2011-13-01_00:00:00")):
+        with pytest.raises(ConfigurationRefusal, match=knob):
+            tides.reference_day({**config, knob: value})
+
+
+def test_the_split_implicit_step_takes_the_tide_once(monkeypatch):
+    """Correction woof_e3sm_tidal_ssh: the barotropic velocity's response to
+    the tide's force over a step is split_explicit's; E3SM's is larger."""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+
+    def response(name, **config):
+        case = _case(name)
+        c = {"config_use_tidal_forcing": False, "config_tidal_potential_ramp": 0.01, **config}
+        on, off = _tide_run(name, **c), _tide_run(name, **c, config_use_tidal_potential_forcing=False)
+        m, ne = case["pools"]["mesh"], case["dims"]["nEdges"]
+        pull = on["forcing/tidalPotentialEta"] + 0.09 * case["pools"]["state"]["ssh"]
+        c1, c2 = m["cellsOnEdge"][:ne].T - 1
+        force = 9.80616 * case["dt"] * (pull[c2] - pull[c1]) / m["dcEdge"][:ne] * m["edgeMask"][:ne, 0]
+        moved = (on["state/normalBarotropicVelocity@2"] - off["state/normalBarotropicVelocity@2"])[:ne]
+        return (moved @ force) / (force @ force)
+
+    si = {"config_n_btr_si_large_iter": 1}
+    explicit = response("e3sm_tide_potential_lgf_split")
+    assert abs(response("e3sm_tide_source_si", woof_e3sm_tidal_ssh="once", **si) - explicit) < 0.03
+    assert response("e3sm_tide_source_si", **si) - explicit > 0.15
+
+
+def test_a_direct_boundary_beside_the_potential_is_set_once(monkeypatch):
+    """Correction woof_e3sm_tidal_ssh in split_explicit: the boundary's level, then the tide out of it."""
+    from woof.hex.mpas_ocean_e3sm import tides
+    from woof.verify import mpas_ocean_stream as stream
+    import cupy as cp
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    case = _case("e3sm_tide_direct_potential_zae_split")
+    dev = stream.on_device(oo.fields(case), case)
+    f, nc, given = case["pools"]["forcing"], case["dims"]["nCells"], np.asarray(case["pools"]["state"]["ssh"])
+    wet, mask = case["pools"]["mesh"]["maxLevelCell"][:nc] > 0, f["tidalInputMask"][:nc]
+    level = given + f["tidalInputMask"] * (f["tidalBCValue"] - given)
+    shifted = given - f["tidalPotentialEta"] - 0.09 * given
+    for value, want, where in (("once", level - f["tidalPotentialEta"] - 0.09 * level, wet),
+                               ("e3sm", f["tidalBCValue"], wet & (mask == 1)), ("e3sm", shifted, wet & (mask == 0))):
+        out = cp.asnumpy(tides.subcycle_ssh(dev["state"]["ssh"], "Cur", mesh=dev["mesh"], forcing=dev["forcing"],
+                                            configs={**case["config"], "woof_e3sm_tidal_ssh": value}))
+        assert where.any()
+        np.testing.assert_allclose(out[:nc][where], want[:nc][where], atol=1.0e-12)
+
+
+def test_the_tidal_sources_water_has_its_layers_tracers(monkeypatch):
+    """Correction woof_e3sm_tidal_source_tracers: a uniform ocean's change at
+    the boundary is the rest of the ocean's; E3SM's water has no tracers."""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    salt = {}
+    case = _case("e3sm_tide_source_jsl_ab2")
+    tr, nc = case["pools"]["tracers"], case["dims"]["nCells"]
+    given = np.zeros_like(tr["activeTracers"])
+    given[..., 0], given[..., 1] = 10.0, 35.0
+    pools = {**case["pools"], "tracers": {**tr, "activeTracers": given}}
+    for value in ("e3sm", "carry", None):
+        config = {**case["config"], "woof_e3sm_tidal_source_tracers": value or "e3sm",
+                  "config_use_tidal_forcing": value is not None, "config_use_tidal_forcing_tau": 600.0}
+        out = split_step.run_case(dict(case, config=config, pools=pools))
+        salt[value] = (out["tracers/activeTracers@2"][:nc, 0, 1], out["state/layerThickness@2"][:nc, 0])
+    rises = case["pools"]["forcing"]["tidalInputMask"][:nc] == 1
+    without, h0 = salt[None]
+    moved = {v: abs(salt[v][0] - without)[rises].max() for v in ("e3sm", "carry")}
+    assert abs(salt["carry"][1] - h0)[rises].max() > 0.01  # metres of water came or went
+    assert moved["e3sm"] > 20.0 * moved["carry"], moved
+
+
+@pytest.mark.parametrize("scheme", ("JSL", "ZAE", "LGF"))
+def test_the_wave_drag_takes_the_columns_depth(monkeypatch, scheme):
+    """Correction woof_e3sm_wave_drag_depth: a cut-off between the top level's thickness and the column's."""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    name, config = "e3sm_tide_potential_lgf_split", {"config_topographic_wave_drag_scheme": scheme}
+    case = _case(name)
+    m, d, ne = case["pools"]["mesh"], case["pools"]["diagnostics"], case["dims"]["nEdges"]
+    out = {v: _tide_run(name, **config, config_topographic_wave_drag_cutoff_width=1.0e-3, woof_e3sm_wave_drag_depth=v,
+                        config_topographic_wave_drag_cutoff_depth=100.0) for v in ("e3sm", "column")}
+    top = m["maxLevelEdgeTop"][:ne]
+    drag = {v: x["diagnostics/topographicWaveDrag"][:ne] for v, x in out.items()}
+    # the thickness the step starts from: the two cells' mean, as layerThickEdgeMean is
+    h = case["pools"]["state"]["layerThickness"][m["cellsOnEdge"][:ne] - 1].mean(axis=1)
+    depth = np.where(np.arange(h.shape[1])[None, :] < top[:, None], h, 0.0).sum(axis=1)
+    deep = (top > 0) & (depth > 100.0)
+    assert deep.any() and ((top > 0) & ~deep).any() and h[top > 0, 0].max() < 100.0
+    assert not drag["e3sm"].any() and (drag["column"][deep] > 0).all() and not drag["column"][~deep].any()
+    if scheme == "ZAE":
+        decay = np.exp(-depth[deep] / 1300.0)
+        nbar = 5.24e-3 * 1300.0 * (1.0 - decay) / depth[deep]
+        want = (case["config"]["config_topographic_wave_drag_coeff"] * 50.0 * d["bed_slope_edges"][:ne][deep]**2 * nbar
+                * 5.24e-3 * decay / (8 * 1.405189e-4 * np.pi**2))
+        np.testing.assert_allclose(drag["column"][deep], want, rtol=1.0e-9)
+
+
+@pytest.mark.parametrize("knob, name, config", (
+    ("woof_e3sm_tidal_ssh", "e3sm_tide_source_si", {"woof_e3sm_tidal_ssh": "twice"}),
+    ("config_tidal_forcing_type", "e3sm_tide_source_si", {"config_tidal_forcing_type": "direct"}),
+    ("config_tidal_forcing_type", "e3sm_tide_source_jsl_ab2", {"config_tidal_forcing_type": "direct"}),
+    ("config_tidal_forcing_type", "e3sm_tide_direct_linear_split", {"config_tidal_forcing_type": "off"}),
+    ("config_tidal_forcing_model", "e3sm_tide_direct_linear_split", {"config_tidal_forcing_model": "cubic"}),
+    ("config_use_tidal_forcing_tau", "e3sm_tide_source_si", {"config_use_tidal_forcing_tau": 0.0}),
+    ("config_topographic_wave_drag_scheme", "e3sm_tide_source_jsl_ab2", {"config_topographic_wave_drag_scheme": "X"}),
+    ("config_use_self_attraction_loading", "e3sm_tide_source_si", {"config_use_self_attraction_loading": True})))
+def test_tide_refusals(monkeypatch, knob, name, config):
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    base = _case(name)["config"]
+    split_step.check_config(base)
+    with pytest.raises(ConfigurationRefusal, match=knob):
+        split_step.check_config({**base, **config})
+
+
+def test_tides_without_their_libm_fields_or_init_are_refused(monkeypatch):
+    from woof.hex.mpas_ocean_e3sm import tides
+    case = _case("e3sm_tide_source_si")
+    monkeypatch.delenv("WOOF_GLIBC239_LIBM64", raising=False)
+    with pytest.raises(ConfigurationRefusal, match="config_use_tidal_potential_forcing"):
+        split_step.check_config({**case["config"], "config_physics_mode": "exact"})
+    split_step.check_config({**case["config"], "config_physics_mode": "correct"})
+    # no cos or sin in these
+    split_step.check_config({**_case("e3sm_tide_direct_linear_split")["config"], "config_physics_mode": "exact"})
+    for name in ("tidalInputMask", "tidalPotentialEta"):
+        pools = {**case["pools"], "forcing": {k: v for k, v in case["pools"]["forcing"].items() if k != name}}
+        with pytest.raises(ConfigurationRefusal, match=f"forcing/{name}"):
+            tides.check_pools(pools=pools, configs=case["config"])
+    with pytest.raises(TypeError, match="split_init"):
+        tides.check_ready(pools=case["pools"], configs=case["config"])
+    lgf = _case("e3sm_tide_potential_lgf_split")
+    with pytest.raises(TypeError, match="wave_drag_init"):
+        tides.check_ready(pools={**lgf["pools"], "_tides": {"constituents": 8}}, configs=lgf["config"])
+
+
+@pytest.mark.parametrize("name", TIDE_CASES)
+def test_the_tides_run_in_correct_mode_without_the_opt_in(monkeypatch, name):
+    monkeypatch.delenv("WOOF_GLIBC239_LIBM64", raising=False)
+    case = _case(name)
+    out = split_step.run_case(case, physics_mode="correct")
+    for field in ("state/normalVelocity@2", "state/layerThickness@2", "tracers/activeTracers@2"):
+        assert np.isfinite(out[field]).all(), field
+    still = {knob: False for knob in ("config_use_tidal_potential_forcing", "config_use_tidal_forcing",
+                                      "config_use_topographic_wave_drag") if case["config"].get(knob)}
+    assert still
+    for knob in still:  # each of the case's options moves the water
+        off = split_step.run_case({**case, "config": {**case["config"], knob: False}}, physics_mode="correct")
+        assert max(np.abs(out[f] - off[f]).max() for f in ("state/normalVelocity@2", "state/layerThickness@2")) \
+            > 1.0e-9, knob
+
+
 RK4_CASES = tuple(row[0] for row in oo.CASES if row[0].startswith("e3sm_rk4_"))
 
 
@@ -1207,7 +1611,7 @@ def test_ssh2_loop_extents_on_a_mesh_with_halos(monkeypatch, n_cor, want):
     split_step._barotropic_stage(
         dt=60.0, n_btr_subcycles=3, mesh=mesh, state=state,
         diagnostics={"barotropicForcing": cp.zeros(ne + 1), "barotropicThicknessFlux": cp.zeros(ne + 1)},
-        tend={"ssh": cp.zeros(nc + 1)}, bcl_thickness=cp.zeros(ne + 1), gravity=9.8,
+        tend={"ssh": cp.zeros(nc + 1)}, bcl_thickness=cp.zeros(ne + 1), gravity=9.8, tide_forcing={},
         configs={**oo.cases("r8")[0]["config"], "config_num_halos": 3, "config_n_btr_cor_iter": n_cor,
                  "config_btr_subcycle_loop_factor": 1, "config_btr_solve_SSH2": True})
     halo = [n for name, n in seen
@@ -1774,8 +2178,7 @@ def test_e1_options_refused_by_name():
     config = oo.cases("r8")[0]["config"]
     for knob, value in (("config_eos_type", "teos10"), ("config_pressure_gradient_type", "MontgomeryPotential"),
                         ("config_pressure_gradient_type", "Jacobian_from_TS"),
-                        ("config_implicit_bottom_drag_type", "quadratic"), ("config_bottom_drag_mode", "both"),
-                        ("config_use_topographic_wave_drag", True)):
+                        ("config_implicit_bottom_drag_type", "quadratic"), ("config_bottom_drag_mode", "both")):
         with pytest.raises(ConfigurationRefusal, match=knob):
             split_step.check_config({**config, knob: value})
     # the top drag needs the constant implicit bottom drag; bottomDrag needs its package

@@ -5054,6 +5054,7 @@ Takes no options of its own.
 | `--4denvar` | 4DEnVar (WRFDA use_4denvar): with the FGAT slots, one ensemble per slot: --fgat-ep-dir per slot, or --ensemble-member files read at each slot's first guess time |
 | `--4dvar` | 4D-Var over the --fgat-obs slots from --first-guess (the window's start): woof's forecast of the window (--namelist's physics, --boundary's tables) is the nonlinear trajectory and each slot's first guess (WRFDA's nl_d01 states); --max-ext-its reruns it from each loop's analysis (da_nl_model) |
 | `--alpha-corr-scale` | horizontal localisation, km (WRFDA alpha_corr_scale; default 200) |
+| `--alpha-hydrometeors` | WRFDA alpha_hydrometeors: the ensemble's cloud water, rain, ice, snow and graupel perturbations too (needs --cloud-cv-options 2 or 3 and members or ep files with all five) |
 | `--alpha-std-dev` | WRFDA alpha_std_dev (default 1) |
 | `--alpha-vertloc-opt {0,1,2}` | vertical localisation: 0 none, 1 --be-vertloc file, 2 log-p (default) |
 | `--be` | WRFDA background-error file (be.dat, cv_options = 5); required except with --multi-inc 1 |
