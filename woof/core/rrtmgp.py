@@ -6194,6 +6194,13 @@ def _rte_kernel(func: str, nlay: int):
     if rrtmg_fast.enabled(rrtmgp=True):
         # GPUWM_RRTMG_FAST (3.0.12): the unit's fast form (woof.core.physics_fast).
         from woof.core import physics_fast
+        from woof.physics_vertical_contract import (
+            PhysicsVerticalPreflightError, rrtmgp_fast_layer_refusal,
+            rrtmgp_fast_layers_fit, rrtmgp_fast_requested)
+        if not rrtmgp_fast_layers_fit(nlay):
+            raise PhysicsVerticalPreflightError(rrtmgp_fast_layer_refusal(
+                rrtmgp_fast_requested() or rrtmg_fast.ENV,
+                "longwave" if "_lw_" in func else "shortwave", int(nlay)))
         return physics_fast.get_kernel(
             "rrtmgp_rte", func, defines + (("RRTMGP_FAST_MATH", 1),))
     return get_kernel_int_defines("rrtmgp_rte", func, defines)
