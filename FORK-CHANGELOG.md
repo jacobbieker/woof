@@ -7,6 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Partial-depth bands (`partial_nest`) run WRF's external-mode filter (`emdiv > 0`), which was
+  refused. The band's column-mass tendency holds its interface flux, so it is the whole column's.
+  Bands with `emdiv = 0` are unchanged.
 - A Kessler partial-depth band under a Thompson parent (`mp_physics` 1 under 8) runs with
   `feedback = 1`, which was refused: qv, qc and qr are restricted, the parent's rain number is the
   reverse microphysics edge's diagnosis from the band's rain, and the parent's qi, qs, qg and ni

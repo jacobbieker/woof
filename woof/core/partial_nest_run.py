@@ -212,7 +212,7 @@ terrain-slope term at the top half level, inside the top zone, takes the
 lid's one-sided w-corner wind), the sixth-order horizontal filter always;
 no damp_opt=3 on
 the child (the parent keeps it when its layer lies above the interface,
-:func:`woof.core.partial_nest.child_damp_opt`); no emdiv; no IEVA; no
+:func:`woof.core.partial_nest.child_damp_opt`); no IEVA; no
 chemistry or PBL scalars on the child (TKE only under km_opt 2); a periodic
 or specified parent.
 
@@ -429,8 +429,6 @@ def refuse_child(cfg: RunConfig, state: DomainState) -> None:
     from woof.config import constant_k_mixing_active, wrf_mixing_package_active
     if not cfg.nested:
         raise PartialNestRefused("the partial child must be configured nested=True")
-    if cfg.emdiv > 0.0:
-        raise PartialNestRefused("emdiv is not carried on the partial child")
     if cfg.damp_opt == 3:
         raise PartialNestRefused("damp_opt=3 on the partial child")
     horizontal_only = int(cfg.km_opt) == 4 and int(getattr(cfg, "diff_opt", 2)) == 1
@@ -1014,8 +1012,12 @@ class ChildTop:
         n = self.nest
         c, cfg, top = n.child, n.ccfg, n.top
         n2 = cfg.ny * cfg.nx
+        # dycore's emdiv filter reads MUDF from this slot.  The band's holds
+        # the interface flux (advance_mu_th_top), and the mass above is
+        # constant, so it is the whole column's tendency, as WRF's is.
+        mudf = c.scratch(c.mup.shape, "acoustic_mudf") if cfg.emdiv > 0.0 else None
         top_launch = prepare_top_substep(
-            c, cfg, dtau, coefficients, n.iface, top,
+            c, cfg, dtau, coefficients, n.iface, top, mudf=mudf,
             theta_upwind=(n.face_scheme == "upwind"), nested_frame=True,
             predictor=n._predictor(dtau), w_top=n.w_top_coupled)
         coupled = n.w_top_coupled
