@@ -14,10 +14,10 @@
 !
 ! COUPLING.bin (little-endian): ocn_cpl_dt, nWindows, lsize, nx2o, no2x
 ! (int32); the x2o and o2x field lists (int32 length, characters); then
-! nWindows x2o arrays (nx2o, lsize) as r8.
+! nWindows x2o arrays (nx2o, lsize) as RKIND.
 !
 ! OUTPUT.bin: o2x after ocn_init_mct's export, then after each window's
-! (no2x, lsize) as r8; then every field's words (oracle_stream's
+! (no2x, lsize) as RKIND; then every field's words (oracle_stream's
 ! write_stream).
 !
 ! The coupler's side, ocn_import_mct and ocn_export_mct, is cut verbatim out

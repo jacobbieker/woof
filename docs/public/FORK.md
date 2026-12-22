@@ -980,6 +980,9 @@ Lambert surface (`twostream_lambert flux`). By default it keeps libRadtran
 twostr's surface condition, which reflects 2/sqrt(3)*A*F; the opt-in reflects
 A*F. The solver's conservative-scattering accuracy limit (`RT_DITHER`) is
 documented in docs/dev/radtran.md.
+`woof.radtran.driver.compute` also takes an opt-in `parametric` aerosol
+(`ParametricAerosol`: per-layer optical depth at 550 nm, Angstrom exponent,
+single-scattering albedo, Henyey-Greenstein asymmetry). Default None.
 The `woof.radtran` spectral diagnostic (`radtran_*`) is cheaper, keeping
 the same words. `radtran_disort.cu` compiles in about 6 minutes in
 0.55 GB, against over an hour in over 17 GB before: its helpers are kept
@@ -1103,7 +1106,9 @@ dicts).
   `woof_time_series_stats_duration_truncation` and
   `woof_time_series_stats_reset_xtime_end` (MPAS-Ocean);
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
-  `woof_e3sm_vmix_bottom_interface` and `woof_e3sm_eddy_mld_reference` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
+  `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
+  `woof_e3sm_ab2_filtered_thickness`, `woof_e3sm_redi_short_edges` and
+  `woof_e3sm_filter_btr_tend` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed`, `woof_statistics_extrema` and
   `woof_analysis_empty` (MALI); the MPAS-Seaice column's
   `set_sfcflux_order`, `ice_velocity_at_cell`,
@@ -2043,7 +2048,7 @@ the device from the old ones (gather and renumber carried rows, upload touched r
 plus a test-only shallow-water TRiSK stepper. C0b: coarsening below the base mesh in the grammar
 (`dx_max_km`, `[hex_amr.quiet]` with its own hysteresis; quiet tests are "stays below"), refused by name when the
 quiet area cannot hold two ramps or when the cumulus scheme is off past 10 km; the LTS ladder spans `dx_min` to
-`dx_max`, and an epoch coarser than `dx_max` is refused. C2: `rw_mpas_patch --generate` builds a patched epoch from a density change (midpoint seeding to refine, independent-set deletion to coarsen below the base, Lloyd and a sliver polish on the band only, the quality gates refused by name), and releasing a patch returns the base epoch word for word. Each adapt has a `woof.hex.amr_schedule/1` row (`woof/hex/refine_schedule.py`) carrying the lineage, footprint, density and epoch hashes torch-hex needs for gradients through when and where the mesh adapts. AMR ramps default to 32 cells per doubling and are refused below 24 (the mesh door's bounds are unchanged); `near_miss_margin` and a pure `indicator_value` are added. Nothing calls the generator during a run yet (C4/C5). A run with no `[hex_amr]` table is unchanged.
+`dx_max`, and an epoch coarser than `dx_max` is refused. C2: `rw_mpas_patch --generate` builds a patched epoch from a density change (midpoint seeding to refine, independent-set deletion to coarsen below the base, Lloyd and a sliver polish on the band only, the quality gates refused by name), and releasing a patch returns the base epoch word for word. Each adapt has a `woof.hex.amr_schedule/1` row (`woof/hex/refine_schedule.py`) carrying the lineage, footprint, density and epoch hashes torch-hex needs for gradients through when and where the mesh adapts. AMR ramps default to 32 cells per doubling and are refused below 24 (the mesh door's bounds are unchanged); `near_miss_margin` and a pure `indicator_value` are added. C3: `rw_mpas_static --patch-from OLD.static.nc --patch-maps DIR` builds the static of a patched epoch: geography is read, on the original source pixels, only for the cells whose polygon changed, and every other row is the old static's, so the file holds the words of a full build (the design note's stored atlas at `dx_min` is not needed). The sampling factors must be the ones the old static was built with; an old static from another stream, nominal length, grid or land-use archive is refused. A patched epoch's grid now keeps the base grid's binary64 coordinate declaration, which it lost before. Nothing calls the generator during a run yet (C4/C5). A run with no `[hex_amr]` table is unchanged.
 
 ### SPPT/SKEB on the simplified (T1) physics step (opt-in)
 
@@ -3049,8 +3054,9 @@ friends). So far:
   short-wave absorption, tidal
   forcing and columns below the top are refused by name; corrections
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
-  `woof_e3sm_vmix_bottom_interface` and `woof_e3sm_eddy_mld_reference`
-  are on in correct mode. E3SM's
+  `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
+  `woof_e3sm_ab2_filtered_thickness`, `woof_e3sm_redi_short_edges` and
+  `woof_e3sm_filter_btr_tend` are on in correct mode. E3SM's
   added equations of state, pressure gradients and drags (plan E1) are
   word-exact too, case by case: the 'linear' and 'wright' equations of
   state, the 'ssh_gradient' and 'constant_forced' pressure gradients
@@ -3077,9 +3083,12 @@ friends). So far:
   tapers, k33 (or `config_disable_redi_k33`), the three horizontal terms
   of `ocn_tracer_hmix_Redi_tend` with the quasi-monotone limiter and its
   count, and k33's vertical diffusivity. E3SM's per-cell loops need a mesh
-  whose `edgesOnCell` agree with `cellsOnEdge` and whose `cellsOnCell`
-  across a land edge are the missing cell; a mesh that breaks that is
-  refused by name (`config_use_Redi`). Bryan-Lewis needs CVMix and stays
+  whose `edgesOnCell` agree with `cellsOnEdge`; a mesh that breaks that is
+  refused by name (`config_use_Redi`). Across an edge without a
+  level, or a one-level edge at a column with diagonal terms, those loops
+  read outside the column: exact mode refuses the mesh (and one-level
+  meshes), and correction `woof_e3sm_redi_short_edges` (`'column'`) keeps
+  only the triads inside the two columns and conserves the tracer. Bryan-Lewis needs CVMix and stays
   refused. The del2, Leith and del4 momentum mixing and the del2 and del4
   tracer mixing (plan E2c) are word-exact too, unscaled or scaled by the
   reference cell width (`config_hmix_scaleWithMesh` with
@@ -3097,6 +3106,45 @@ friends). So far:
   subcycle's SSH, and the thickness recomputed from the mean of the new and
   current thicknesses; on a cold start, the init's barotropic split
   (`config_filter_btr_mode` included) and the forward-Euler first step.
+  `'split_explicit'` takes the same cold start (its own init's barotropic
+  split). `config_btr_solve_SSH2`, the barotropic SSH corrector, is carried
+  under both and word-exact. It is refused by name under `'split_implicit'`,
+  which has no such corrector, and under AB2 on a mesh with halo cells,
+  where E3SM reads its work array past what it wrote. The
+  frequency-filtered thickness (z-tilde,
+  `config_use_freq_filtered_thickness`, with its restoring) is carried in
+  all three integrators on v8.4.2's kernels and word-exact. Its diffusion
+  (`config_use_highFreqThick_del2`) is refused by name: E3SM's routine reads
+  pointers it never associates and crashes.
+  AB2 recomputes its thickness without the high-frequency thickness that
+  the tracers' vertical transport had; correction
+  `woof_e3sm_ab2_filtered_thickness` (`'filtered'`) keeps it.
+  `'RK4'` (`woof/hex/mpas_ocean_e3sm/rk4.py`, `ocn_time_integrator_rk4`) is
+  word-exact too, with GM and Redi, the submesoscale eddies, the filtered
+  thickness, a wetting factor, the prescribed velocity and thickness, and
+  `config_filter_btr_mode`. E3SM takes that filter's mean from sums that leave
+  out the top level; correction `woof_e3sm_filter_btr_tend` (`'column'`) takes
+  the whole column's. `config_disable_vel_coriolis` takes out the planetary
+  vorticity alone, as E3SM's does (before, it also dropped the momentum
+  advection). Wetting and drying and tidal and time-varying forcing stay
+  refused, as do the local time stepping integrators.
+  Vertical remapping (`config_vert_advection_method = 'remap'`,
+  `woof/hex/mpas_ocean_e3sm/vertical_remap.py`) needs an add-on. WOOF carries
+  E3SM's z-star grids, the interface depths and the vertical velocity they
+  give; the column remap itself is PPR (Darren Engwirda,
+  <https://github.com/dengwirda/PPR>). PPR is free for private, research and
+  institutional use, but no compensation may be received through its use, and
+  it may be distributed in a commercial system only by arrangement with its
+  author, so no part of it is in WOOF. To use it, read those terms, get the
+  `optional/ppr` directory of this fork's branch `addon/ppr`, and set
+  `WOOF_ENABLE_PPR=1` and `WOOF_PPR_DIR` to that directory. WOOF loads only
+  the version whose digest it is tested with, and names its commit. With the add-on, orders 1, 2, 3
+  and 5 and the three limiters run in the split-explicit, AB2 and
+  split-implicit steps. RK4, a remap interval above 1 and the
+  frequency-filtered thickness are refused by name with it.
+  The oracle also runs at RKIND 4 (`oracle-r4.npz`: 11 cases of this lane and
+  the five of the hybrid ocean), a reference for single-precision ports; the
+  lane itself is binary64 only.
   `'split_implicit'` (plan E4b, `ocn_time_integrator_si` and its init and
   preconditioner) is word-exact too: stage 1's baroclinic iterations with
   the bottom depth on edges, then per large iteration the outer and inner
@@ -4018,6 +4066,9 @@ without `u10`/`v10` neutral ones.
 Hex var's full linear form (`woof.hex.var.fulltl`, opt-in `linearisation: full`): the minimisation uses
 the derivative of the nonlinear H(add_incr(x, dx)) about each observation's own slot, not UFO's held
 linear operators. No MPAS-JEDI counterpart; finite differences and dot products are its gates.
+Hex 4D-Var's window model (`woof.hex.var.window`, opt-in, Python API, CUDA, global meshes): the dry dynamical core
+over the time slots with its compiled binary64 tangent linear and adjoint, for the observation term above. No physics
+or horizontal mixing in the window and no external oracle; dot products and finite differences are its gates.
 
 Hex hybrid B (`woof.hex.var.hybrid`, opt-in, Python API) weights a static and
 an ensemble B (OOPS `HybridCovariance`; static duplicated in time for
@@ -4918,15 +4969,20 @@ interpolation of WIS2 SYNOP snow depth (`woof/ingest/snow_depth_da.py`). It
 follows Brasnett (1999) with ECMWF's operational parameters (de Rosnay et al.
 2014) and is written from the papers. It runs last among the snow passes:
 `WOOF_SNOW_DA=oi` on the WRF route, `woof hex init --snow-da oi`
-(`WOOF_HEX_SNOW_DA`) on hex, and `woof obs snowda apply FILE` on a wrfinput
-or an MPAS init/restart, as a cycled run's surface step between cycles. Both
-variables are in the prepared-start identity. The solve is exact and
+(`WOOF_HEX_SNOW_DA`) on hex, `woof run --wrfinput DIR --snow-da oi` for a
+cycled WRF leg, and `woof obs snowda apply FILE` on a wrfinput or an MPAS
+init/restart between cycles. Both variables are in the prepared-start
+identity, and `--snow-da` is bound into the run's import receipt and
+checkpoint identity. The solve is exact and
 deterministic, a host step at preparation, so CUDA and Metal hosts get the
 same words. It is off by default.
 Limitations:
 - No WRF oracle exists for it.
 - SNOTEL is kept for verification only.
-- The cycle doors do not call the file step for you yet.
+- `woof hex cycle` does not run it for you: give it a parent init made with
+  `woof hex init --snow-da oi`.
+- `--snow-da` refuses a layered Noah-MP restart (a `--restart-from` wrfrst
+  of a Noah-MP run).
 - The `bkr/obs` store's snow depth currently spans 2026-10-06 to 2026-11-09.
 
 Observed sea ice at the start is **the default on the WRF route** (user decision
