@@ -107,7 +107,7 @@ def test_a_firing_counts_the_looks_of_both_meshes(run):
     assert len(nt.read_firings(run.root)) == 1
     look.close()
     receipt = json.loads((run.root / "nest-trigger-receipt.json").read_text())
-    assert receipt["state"]["looks"] == 3 and len(receipt["firings"]) == 1
+    assert receipt["looks"] == receipt["state"]["looks"] == 3 and len(receipt["firings"]) == 1
 
 
 def test_a_resumed_run_looks_at_nothing_twice(run):
@@ -144,6 +144,14 @@ def test_the_parent_of_a_nest_is_the_whole_run(run):
         (12, "segment-000"), (13, "segment-000"), (14, "segment-001")]
     run.record(finished=True)
     assert add_nest_door._parent_done(run.root)
+
+
+def test_frames_a_resumed_run_made_again_are_the_new_ones(run):
+    run.segment(20), run.frame(0), run.frame(60), run.frame(120)
+    run.rows[0]["superseded_after_seconds"] = 3600.0       # refine_run._rewind: resumed from the seal at 1 h
+    run.segment(31), run.frame(120, (35.0, -98.0))
+    assert [p.parent.parent.name for _, p in refine_nests.closed_frames(run.root)] == ["segment-000"] * 2 + ["segment-001"]
+    assert [(t, p.parent.parent.name) for t, p in _look(run)._frames()][-1] == (7200.0, "segment-001")
 
 
 def test_the_follower_reads_each_frame_with_its_own_mesh(run, monkeypatch, tmp_path):

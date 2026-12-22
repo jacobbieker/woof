@@ -664,7 +664,7 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
     if nest_triggers is not None:
         from .refine_nests import NestLook
 
-        nests = NestLook(nest_triggers, out, start=case["start_time"], hours=hours, frame=frame)
+        nests = NestLook(nest_triggers, out, start=case["start_time"], hours=hours, frame=frame, device=device)
     same = dict(schema=SCHEMA, prepared=listed["prepared"], history_minutes=float(history_minutes),
                 forecast_args=list(forecast_args), nest_triggers=None if nests is None else nests.table)
     record: dict[str, Any] = dict(same, case=case["_path"], hours=float(hours), stops=stops,

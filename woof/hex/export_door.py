@@ -657,6 +657,9 @@ def run_follow(args: argparse.Namespace) -> int:
     # An adapting run (woof hex amr): the frames of every segment, each read with the grid and init that wrote it.
     adapting, window = refine_nests.run_record(forecast_dir), args.window
     if adapting is not None:
+        if "dx_min_km" not in adapting:
+            raise ExportDoorError(f"{forecast_dir / refine_nests.RUN_NAME} was written before nests ran beside [hex_amr]: it "
+                                  "does not name the run's finest spacing (dx_min_km)")
         window = _fixed_window(window, float(adapting["dx_min_km"]))
     out = Path(args.out) if args.out else forecast_dir / "export"
     scratch_root = Path(args.scratch) if args.scratch else out.parent / (out.name + ".export-scratch")

@@ -12,6 +12,7 @@ The table's looks run in the run's controller (:class:`NestLook`), on each close
 from __future__ import annotations
 
 import json
+import math
 import os
 from datetime import datetime
 from pathlib import Path
@@ -44,9 +45,11 @@ def run_record(root: str | Path) -> dict[str, Any] | None:
     return record if record is not None and "segments" in record else None
 
 
-def _segments(root: str | Path) -> list[Path]:
-    # by the record, not by a glob: a resumed run drops the segments past its seal from the record
-    return [Path(root) / Path(row["path"]).name / "fc" for row in (run_record(root) or {}).get("segments") or []]
+def _segments(root: str | Path) -> list[tuple[Path, float]]:
+    """``(forecast folder, last second of the run it counts for)``: past the second a resumed run has made it again."""
+
+    return [(Path(root) / Path(row["path"]).name / "fc", float(row.get("superseded_after_seconds", math.inf)))
+            for row in (run_record(root) or {}).get("segments") or []]
 
 
 def frame_mesh(frame: str | Path) -> tuple[Path, Path]:
@@ -64,10 +67,14 @@ def closed_frames(root: str | Path) -> list[tuple[datetime, Path]]:
     from .export_door import _history_ready_paths, history_valid_time
 
     found: dict[datetime, Path] = {}
-    for folder in _segments(root):
+    segments = _segments(root)
+    start = (_json(segments[0][0] / START_NAME) or {}).get("start_time") if segments else None
+    if start is None:
+        return []
+    for folder, until in segments:
         for path in _history_ready_paths(folder):
             valid = history_valid_time(path)
-            if valid is not None:
+            if valid is not None and (valid - datetime.strptime(start, STAMP)).total_seconds() <= until:
                 found.setdefault(valid, path)
     return sorted(found.items())
 
@@ -89,12 +96,12 @@ def parent_facts(root: str | Path) -> dict[str, Any]:
     or one whose first forecast has not started."""
 
     record, folders = run_record(root), _segments(root)
-    first = _json(folders[0] / START_NAME) if folders else None
+    first = _json(folders[0][0] / START_NAME) if folders else None
     if record is None or first is None:
         return {}
     return dict(forecast=str(root), mesh=first["grid"], init=first["init"], simulation_start=first["start_time"],
                 hours=record["hours"], history_minutes=record["history_minutes"],
-                facts_from=[str(Path(root) / RUN_NAME), str(folders[0] / START_NAME)])
+                facts_from=[str(Path(root) / RUN_NAME), str(folders[0][0] / START_NAME)])
 
 
 def finished(root: str | Path) -> bool:
@@ -104,7 +111,8 @@ def finished(root: str | Path) -> bool:
 class NestLook:
     """The ``[hex_nests]`` look of an adapting run: one state, one evaluator per mesh."""
 
-    def __init__(self, table_path: str | Path, out: Path, *, start: str, hours: float, frame: float) -> None:
+    def __init__(self, table_path: str | Path, out: Path, *, start: str, hours: float, frame: float,
+                 device: str | None = None) -> None:
         from . import nest_budget
         from .card_ledger import CardLedger
 
@@ -127,7 +135,8 @@ class NestLook:
         saved = _json(self.out / nt.STATE_NAME)
         if saved is not None:                       # a resumed run: nothing looked at is looked at again
             self.state, self.last = nt.TriggerState.from_dict(saved["state"]), int(saved["step"])
-        self.fits = nest_budget.card_fit_hook(self.out, CardLedger())
+        card = str(device if device is not None else "0").split(",")[0]
+        self.fits = nest_budget.card_fit_hook(self.out, CardLedger(device=int(card) if card.isdigit() else 0))
         self.hold_left = nest_budget.hold_left_hook(self.out, lambda: self.trigger.state.firings)
 
     def arm(self, grid: Path) -> nt.LoopTrigger:
@@ -152,11 +161,11 @@ class NestLook:
         from .moving_control import PROGRESS_NAME
 
         found: dict[float, Path] = {}
-        for folder in _segments(self.out):
+        for folder, until in _segments(self.out):
             progress = folder.parent / "control" / PROGRESS_NAME
             for line in progress.read_text(encoding="utf-8").split("\n")[:-1] if progress.is_file() else []:
                 row = json.loads(line)
-                if "history" in row:
+                if "history" in row and float(row["model_seconds"]) <= until:
                     found.setdefault(float(row["model_seconds"]), folder / Path(row["history"]).name)
         return sorted(found.items())
 
@@ -184,6 +193,7 @@ class NestLook:
 
         path = self.out / "nest-trigger-receipt.json"
         partial = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-        value = dict(schema=nt.SCHEMA, looks=0, firings=[]) if self.trigger is None else self.trigger.receipt()
+        value = self.trigger.receipt()
+        value["looks"] = self.trigger.state.looks      # the run's: each mesh has its own trigger
         partial.write_text(json.dumps(value, indent=1, sort_keys=True) + "\n", encoding="utf-8")
         os.replace(partial, path)
