@@ -67,6 +67,10 @@ releases and is kept as upstream wrote it.
   Thompson at the mesh bind ("has no vertical-bound row for the hex column"), the `held_suarez`,
   `rrfs_v2_tempo_candidate` and `tempo_edmf` suites included. A scheme on the generic column seam
   is bounded by the engine's own vertical preflight again; TEMPO is held to its 256 levels at the bind.
+- Fix (changes results): the hex column suites handed cumulus schemes a zero moisture-advection rate under
+  the default `config_monotonic`, where MPAS v8.4.2 forms `(qv_new - qv_old)/dt`. Grell-Freitas, New Tiedtke,
+  Grell-3D and Tiedtke now read the real rate, and the dry-theta rate its matching correction. The MPAS
+  suites, which a run with no physics named takes, already did.
 - Fix: `woof hex forecast` with a generic-seam microphysics whose coefficient tables are absent
   and cannot be staged (`mp_physics = 38` without `qr_acr_qg_mp38V1.dat`, ISHMAEL) aborted inside
   its first step. The door now stages them or refuses by name before the card is taken.

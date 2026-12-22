@@ -1475,6 +1475,7 @@ def _step_device_v841(
 
     del split_flux_u_sum, split_flux_w_sum
     scalar_stage_timesteps = None
+    gf_rate_arrays = None
     if (
         self.config.config_scalar_advection
         and current.scalars.shape[0] > 0
@@ -1722,6 +1723,12 @@ def _step_device_v841(
         scalar_stage_timesteps = tuple(
             stage.large_timestep for stage in scalar_schedule.stages
         )
+        if full_physics:
+            from .moisture_forcing_v841 import transport_rates
+
+            gf_rate_arrays = transport_rates(
+                self, outer=outer_saved, transported=scalar_stage, source=scalar_source, theta_m=carried.theta_m,
+                modified_theta_rate=final_modified_theta_dynamics_rate, dt=outer_dt)
     if physics_post_transport_callback is not None:
         # Native unclamped transport handoff, dry-theta recovery, clamp,
         # microphysics and returned diagnostics; time_integration.F:2770-2816.
@@ -1755,8 +1762,7 @@ def _step_device_v841(
         )
         self.regional_v841.advance_clock(outer_dt)
 
-    gf_rate_arrays = None
-    if full_physics:
+    if full_physics and gf_rate_arrays is None:
         if final_modified_theta_dynamics_rate is None:
             raise RuntimeError(
                 "full-physics split loop did not capture final RK dynamics heating"

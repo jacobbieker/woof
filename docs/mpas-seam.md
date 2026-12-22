@@ -190,6 +190,14 @@ be the same:
     slot.
 - `gf_rthdynten` / `gf_rqvdynten`
   - MPAS seam: the caller's exported advective rates.
+    The hex column route forms them as MPAS v8.4.2 does after the last
+    transport stage, before the negative-value clamp: under
+    `config_monotonic` (on by default) `rqvdynten = (qv_new - qv_old)/dt`,
+    with the physics sources already in `qv_old`; without it, zero.
+    `rthdynten` subtracts the same vapour rate. MPAS computes the pair for
+    Grell-Freitas and New Tiedtke only. The seam's Grell-3D (5) and Tiedtke
+    (6) are WRF's schemes, and WRF gives them the real rate, so here they
+    read it too, in exact mode as well: their reference is WRF.
   - ARW: the dycore's own export. It captures pure theta and qv
     advection at RK stage 1 of every step into
     `state.rthften`/`state.rqvften`, which the driver binds at
