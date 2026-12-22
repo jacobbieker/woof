@@ -2489,6 +2489,7 @@ tests/test_hex_solar_ssi_gpu.py
 tests/test_hex_spacewx_history_gpu.py
 tests/test_hex_spacewx_partitions.py
 tests/test_hex_spacewx_suite.py
+tests/test_hex_simplified_numerics.py
 tests/test_hex_spp_gpu.py
 tests/test_hex_surface_inputs_gpu.py
 tests/test_hex_topo_shading.py
