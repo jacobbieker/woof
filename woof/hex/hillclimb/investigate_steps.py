@@ -28,6 +28,7 @@ import numpy as np
 from .. import compile_memory
 from . import investigate_measure as M
 from ..netcdf_lock import NETCDF
+from woof.proc_identity import signal_group
 
 #: Fields of a start a frame can give: the dycore state, every scalar, the land and sea state.  Each start field
 #: lists the frame's names for it, in order: a state file (mpasout, the background file) first, then the
@@ -162,11 +163,11 @@ class Context:
             try:
                 rc = proc.wait(timeout=left)
             except subprocess.TimeoutExpired:
-                os.killpg(proc.pid, signal.SIGTERM)
+                signal_group(proc.pid, signal.SIGTERM)
                 try:
                     proc.wait(timeout=60)
                 except subprocess.TimeoutExpired:
-                    os.killpg(proc.pid, signal.SIGKILL)
+                    signal_group(proc.pid, signal.SIGKILL)
                 raise BudgetStop(f"the budget ended during {step['id']} ({step['kind']}); its process was stopped "
                                  f"(log {log})") from None
         seconds = time.monotonic() - t0

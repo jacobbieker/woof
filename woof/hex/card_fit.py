@@ -19,6 +19,7 @@ from typing import Any, Mapping, Sequence
 
 from .errors import MpasPortError
 from . import host_fit
+from woof.proc_identity import signal_group
 
 
 #: Headroom over the measured whole-run curve. The curve passes through each
@@ -1665,10 +1666,7 @@ class BackgroundStage:
         if self._result is not None:
             return
         if self._ended is None:
-            try:
-                os.killpg(self.process.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
+            signal_group(self.process.pid, signal.SIGTERM)
         self.finish()
 
 
@@ -1731,11 +1729,11 @@ def run_stage(argv: Sequence[str], *, name: str, directory: Path,
             for sig, handler in previous.items():
                 signal.signal(sig, handler)
             if process.poll() is None:
-                os.killpg(process.pid, signal.SIGTERM)
+                signal_group(process.pid, signal.SIGTERM)
                 try:
                     process.wait(timeout=10)
                 except subprocess.TimeoutExpired:
-                    os.killpg(process.pid, signal.SIGKILL)
+                    signal_group(process.pid, signal.SIGKILL)
                     process.wait()
     after = resource.getrusage(resource.RUSAGE_CHILDREN)
     wall = time.monotonic() - started

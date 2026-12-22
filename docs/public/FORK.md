@@ -4763,6 +4763,16 @@ surface-state ensembles only, on one domain or on a tree of nests that are
 fixed and present from the initial time
 ([docs/ensemble-prepared-execution.md](../ensemble-prepared-execution.md#branched-members-branch_at_hours-opt-in)).
 
+Branch keys. A branched child's seed is a pure function of where it
+branches from: `woof.ensemble.seeds.branch_key(parent_label, branch_time,
+child_index, kind)` hashes `"{parent_label}|{branch_time}|{child_index}|{kind}"`
+with SHA-256; the key label is the first 16 hex characters and the seed the
+first 8 bytes, big-endian. A numeric branch time is written `.17g`. On a
+label collision the index becomes `"{idx}#{c}"`. `branch_lineage(..., key=)`
+records the key in the lineage row's branch, and `replay_branch_key` checks
+that a recorded key still replays from its own fields, so any clone can be
+rerun on its own. Nothing in the default numerics changes.
+
 ### ML ensemble members (opt-in)
 
 Members of Earth-2 ML global ensembles (FCN3, AIFS-ENS and the other
