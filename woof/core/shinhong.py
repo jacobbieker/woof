@@ -29,7 +29,7 @@ from typing import Mapping
 import numpy as np
 import cupy as cp
 
-from woof.core.kernels import get_kernel
+from woof.core.kernels import get_kernel, get_kernel_int_defines
 from woof.core.state import DTYPE
 from woof.core.ysu import _launch_output_validation
 from woof.physics_vertical_contract import (
@@ -77,6 +77,18 @@ SHINHONG_PASSENGER_OUTPUTS = ("tke", "el")
 #: (the authority's EPSQ2L lives in the verification tree this module
 #: must not depend on; the pair is gated equal in the task #206 suite).
 SHINHONG_TKE_FLOOR = 0.005
+
+
+#: The integer define that compiles the 4.8 unit with one ``dx`` per
+#: column (``kernels/shinhong_480.cu``): the scalar kernel parameter becomes
+#: ``dx_column``, read at the column's own index.  Without it the unit is
+#: the program it always was.
+SHINHONG_CELL_DX_DEFINES = (("SHINHONG_CELL_DX", 1),)
+
+
+def shinhong_cell_dx(dx) -> bool:
+    """Whether a launcher ``dx`` is one spacing per column, not a number."""
+    return getattr(dx, "ndim", 0) > 0
 
 
 def shinhong_tile_columns(fn, ncol: int) -> int:
@@ -319,7 +331,7 @@ def shinhong480_flags(*, nonlocal_flux: bool = True, scu_mixing: bool = False,
 def launch_shinhong_480(u, v, theta, qv, qc, qi, p, p_interface, exner, dz,
                         tke, *, rthraten: cp.ndarray | None = None,
                         psfc, znt, ust, hfx, qfx, wspd, br, psim, psih, xland,
-                        u10, v10, corf, dt: float, dx: float,
+                        u10, v10, corf, dt: float, dx,
                         nonlocal_flux: bool = True, scu_mixing: bool = False,
                         ke_dissipation: bool = False,
                         generation: str = "wrf_481",
@@ -334,8 +346,14 @@ def launch_shinhong_480(u, v, theta, qv, qc, qi, p, p_interface, exner, dz,
     The inputs are :func:`launch_shinhong`'s, plus ``rthraten`` (the
     radiation theta tendency, read only by the stratocumulus option) and the
     optional sea-surface current ``uoce``/``voce`` (zero when absent, as
-    WRF's driver passes it uncoupled).  ``dx`` is WRF's ``dx2d``, which is
-    the domain ``dx`` (module_physics_init.F compute_2d_dx_area).  The TKE
+    WRF's driver passes it uncoupled).  ``dx`` is the scheme's ``dxmeter``,
+    which the scheme takes per column (bl_shinhong.F90 ``dxmeter(its:ite)``)
+    and WRF's driver fills with ``dx2d``, the domain ``dx`` everywhere
+    (module_physics_init.F compute_2d_dx_area).  It is one number, or a
+    C-contiguous float32 ``(ny, nx)`` device array holding each column's own
+    spacing (a hex mesh's cells; :data:`SHINHONG_CELL_DX_DEFINES`), finite
+    and positive (the caller's check: it is not re-read here).  A column's
+    words are those of a launch with ``dx`` set to its value.  The TKE
     chain always runs in 4.8.0.  Returned: ``du/dv/dtheta/dqv/dqc/dqi/
     exch_h/exch_m/tke/el`` (nz, ny, nx), ``hpbl/wstar/delta`` and the
     scheme's ``u10``/``v10`` (ny, nx) float32, ``kpbl`` (ny, nx) int32.
@@ -390,8 +408,17 @@ def launch_shinhong_480(u, v, theta, qv, qc, qi, p, p_interface, exner, dz,
         raise ValueError("uoce and voce are passed together or not at all")
     if not np.isfinite(dt) or dt <= 0.0:
         raise ValueError(f"Shin-Hong requires a positive finite dt, got {dt}")
-    if not np.isfinite(dx) or dx <= 0.0:
-        raise ValueError(f"Shin-Hong requires a positive finite dx, got {dx}")
+    if shinhong_cell_dx(dx):
+        if (not isinstance(dx, cp.ndarray) or dx.shape != (ny, nx)
+                or dx.dtype != DTYPE or not dx.flags.c_contiguous):
+            raise ValueError("a per-column dx must be a C-contiguous float32 "
+                             f"CuPy array with shape {(ny, nx)}")
+        dx_arg, defines = dx, SHINHONG_CELL_DX_DEFINES
+    else:
+        if not np.isfinite(dx) or dx <= 0.0:
+            raise ValueError(
+                f"Shin-Hong requires a positive finite dx, got {dx}")
+        dx_arg, defines = DTYPE(dx), ()
 
     out = {name: cp.empty_like(theta) for name in _SH480_3D_FLOAT_OUTPUTS}
     for name in _SH480_2D_FLOAT_OUTPUTS:
@@ -402,8 +429,10 @@ def launch_shinhong_480(u, v, theta, qv, qc, qi, p, p_interface, exner, dz,
                               ke_dissipation=ke_dissipation,
                               generation=generation)
     ncol = ny * nx
-    kernel = get_kernel("shinhong_480", "shinhong480_column_topo" if topo
-                        is not None else "shinhong480_column")
+    func = ("shinhong480_column_topo" if topo is not None
+            else "shinhong480_column")
+    kernel = (get_kernel_int_defines("shinhong_480", func, defines)
+              if defines else get_kernel("shinhong_480", func))
     tile = shinhong_tile_columns(kernel, ncol)
     ws = cp.empty(shinhong_workspace_floats(nz, tile), dtype=DTYPE)
     null = np.uintp(0)
@@ -420,7 +449,7 @@ def launch_shinhong_480(u, v, theta, qv, qc, qi, p, p_interface, exner, dz,
                 out["dqi"], out["exch_h"], out["exch_m"], out["tke"],
                 out["el"], out["hpbl"], out["kpbl"], out["wstar"],
                 out["delta"], out["u10"], out["v10"],
-                DTYPE(dt), DTYPE(dx), np.int32(flags),
+                DTYPE(dt), dx_arg, np.int32(flags),
                 np.int32(nz), np.int32(ny), np.int32(nx),
                 ws, np.int32(nz + 2), np.int32(lo)) + topo_args)
     return out

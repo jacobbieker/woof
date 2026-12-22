@@ -235,3 +235,21 @@ def test_the_cell_estimate_is_the_ring_sum_and_the_footprint_is_round():
     mesh = nt.AreaGeometry(cells=np.arange(4), area_km2=np.ones(4), xyz=xyz, neighbours=np.full((4, 1), -1))
     look = refine_live.PatchEvaluator(dict(when=[]), mesh, {})
     assert look.covered(refine_live.footprints([patch])).tolist() == [True, True, False, False]
+
+
+def test_a_look_joins_the_cells_that_touch(tmp_path):
+    """A grid file counts cells from 1: read as counting from 0, a storm object joined cells that do not touch."""
+
+    import netCDF4
+
+    n = 12                                        # a ring of cells along 35 N, each beside the next
+    with netCDF4.Dataset(tmp_path / "g.nc", "w") as ds:
+        ds.createDimension("nCells", n), ds.createDimension("maxEdges", 2)
+        for name, values in (("latCell", np.full(n, np.radians(35.0))), ("lonCell", np.radians(np.arange(n) * 0.5)),
+                             ("areaCell", np.full(n, 1.0e8))):
+            ds.createVariable(name, "f8", ("nCells",))[:] = values
+        ds.createVariable("nEdgesOnCell", "i4", ("nCells",))[:] = 2
+        ds.createVariable("cellsOnCell", "i4", ("nCells", "maxEdges"))[:] = [
+            [(i - 1) % n + 1, (i + 1) % n + 1] for i in range(n)]
+    geometry = nt.area_geometry(dict(kind="everywhere"), **refine_live.grid_cells(tmp_path / "g.nc"))
+    assert [sorted(row) for row in geometry.neighbours.tolist()] == [sorted([(i - 1) % n, (i + 1) % n]) for i in range(n)]
