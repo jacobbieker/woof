@@ -261,6 +261,8 @@ class FrameworkInitialization:
             # driver_convection.F:388-396 includes every local mesh cell.
             # Its immutable LUTAB is built by the existing CUDA KF loader.
             self.write('diag_physics', 'nca', f(-100), count=nc)
+        from . import kf_start_state
+        kf_start_state.apply(self)  # opt-in WOOF_HEX_KF_STATE (refuses a scheme/restart it cannot serve); no-op unset
         if c['config_microp_scheme'] in ('mp_thompson', 'mp_thompson_aerosols'):
             land = self.field('sfc_input', 'landmask')[:ns]
             nt = self.field('diag_physics', 'nt_c')[:ns]

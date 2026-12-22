@@ -309,19 +309,16 @@ nest restriction exists because WRF gives `tke` no nest-interpolation and no
 feedback Registry flag, so a child cold-starts its own TKE and never feeds it back
 [docs/public/LES.md:346-355].
 
-Experimental, off by default: `GPUWM_SMAG_W_STRESS_CACHE=1` changes how the
-`diff_opt=2` horizontal stress divergence of `w` is computed (every `km_opt`
-that takes that operator). Without it, each of the up to twelve tau13/tau23
-evaluations a point needs recomputes its face's shear deformation; with it, one
-launch stores the two deformations on the u and v faces (in the face workspaces,
-which are free at that point of the mixing package) and a second launch reads
-them in the same stress, averaging and divergence arithmetic. Scope: on the Texas
-3 km case (300 x 300 x 49) under default numerics the W tendency moves in its last
-bits (1,227,510 of 4,500,000 words of one call), so a forecast with it on is not
-the bit pattern of one without it; under `GPUWM_NUMERICS=strict` it is, as on the
-16 synthetic cases of its test. With the switch off, nothing changes. The ensemble batch path (its own launches) and a run
-whose launches are being recorded for the adjoint keep the reference kernel [woof/core/dycore.py, `_smag_w_stress_cache_selected`;
-tests/test_smag_w_stress_cache.py].
+The `diff_opt=2` horizontal stress divergence of `w` (every `km_opt` that takes
+that operator) stores the two shear deformations on the u and v faces in one
+launch (in the face workspaces, which are free at that point of the mixing
+package), and a second launch reads them in the per-point kernel's stress,
+averaging and divergence arithmetic. The per-point kernel recomputed a face's
+deformation at each of the up to twelve tau13/tau23 evaluations a point needs.
+Both routes write the same words; `GPUWM_SMAG_W_STRESS_CACHE=0` takes the
+per-point kernel. The ensemble batch path (its own launches) and a run whose
+launches are being recorded for the adjoint keep the reference kernel [woof/core/dycore.py,
+`_smag_w_stress_cache_selected`; tests/test_smag_w_stress_cache.py].
 
 ## 2.7 The anisotropic-mixing instability and its criterion
 
