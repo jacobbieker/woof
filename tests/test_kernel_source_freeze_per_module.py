@@ -772,8 +772,13 @@ BASELINE_PINNED: dict[str, str] = {
     # (WRF 4.8.1, shinhong_version = "wrf_481" under the SH8_WRF481 bit):
     # 0 of 543,816 words different from the native 4.8.1 strict objects on
     # the same corpus, and still 0 from the 4.8.0 ones under wrf_480.
+    # RE-PINNED by the per-column spacing (SHINHONG_CELL_DX, hex meshes):
+    # without the define the preprocessed unit is the same text; with it,
+    # 0 of 543,816 words different from the native 4.8.1 objects (the
+    # corpus pairs each spacing with its own time step, so its launches do
+    # not mix spacings; tests/test_shinhong_cell_dx_gpu.py mixes them).
     "shinhong_480":
-        '0111b4c96c917ceb0b0e5f80a9bc78876f51039e90e9b2d56dba2cd08baa4d69',
+        'c163dd1dccf9903f96774b073a3ca29c682737e677f5f8e025069e3ed3bcd57f',
     # c1563f187 fix(release-scan): the gate reads by content, and sees an escaped path
     # RE-PINNED 2026-09-24 by the WRF v4.6.1 real-column repairs.  What
     # moved is WRF's own rule in each case, cited to module_mp_thompson.F
