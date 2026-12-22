@@ -1839,6 +1839,7 @@ def _inspect_init_column(
     microphysics: str | None = "mp_wsm6",
     pbl: str | None = "ysu",
     soil_levels: int | None = None,
+    engine_validated: bool = False,
 ) -> dict[str, Any]:
     """The column the run's init carries, checked against the row.
 
@@ -1846,6 +1847,10 @@ def _inspect_init_column(
     selection integrates another count than the row's (a generic-seam RUC,
     Pleim-Xiu or slab run): the init is held to THAT count, which the driver
     rebinds after the bind, instead of the row's.
+
+    ``engine_validated``: the generic column seam runs this selection, so
+    WOOF's own vertical preflight judges a scheme hex keeps no row for when
+    the seam is sealed (:func:`woof.hex.vertical_spec.hex_column_level_terms`).
 
     THE VERTICAL STRUCTURE IS A PROPERTY OF THE FILES, NOT OF THIS MODULE.
     The row's ``n_levels`` is measured from the init when the row is
@@ -1872,7 +1877,8 @@ def _inspect_init_column(
 
     known_pbl = pbl if pbl in ("ysu", "bl_ysu", "off") else None
     refusal = vertical_spec.hex_column_level_refusal(
-        want_levels, microphysics=microphysics, pbl=known_pbl
+        want_levels, microphysics=microphysics, pbl=known_pbl,
+        engine_validated=engine_validated,
     )
     if refusal is not None:
         raise MeshBindingMismatch(
@@ -2145,6 +2151,7 @@ def bind_mesh(
     apvm_upwinding: float = 0.5,
     log=print,
     soil_levels: int | None = None,
+    engine_validated: bool = False,
 ) -> dict[str, Any]:
     """Cross-examine, stability-admit, and bind one registered mesh before CUDA.
 
@@ -2180,7 +2187,8 @@ def bind_mesh(
     ``microphysics`` is also the run's ``config_microp_scheme`` for the column; with ``pbl`` it sets the deepest column the bind admits
     (:func:`woof.hex.vertical_spec.hex_column_level_ceiling`).  ``None`` means
     the caller cannot name it yet, and the forecast driver checks the
-    resolved scheme before it seals the physics seam.
+    resolved scheme before it seals the physics seam.  ``engine_validated`` says the generic column seam runs the
+    selection, whose engine preflight bounds a scheme hex keeps no row for.
     """
 
     if mesh_name not in MESH_BINDINGS:
@@ -2251,6 +2259,7 @@ def bind_mesh(
         # Only a selection whose land surface integrates another soil count
         # than the row's passes one (woof.hex.forecast_door._bind).
         **({} if soil_levels is None else {"soil_levels": int(soil_levels)}),
+        engine_validated=engine_validated,
     )
     # Reconstruct the immutable authority through its public constructor -- the
     # same read a fingerprint baseline performs -- rather than trusting the

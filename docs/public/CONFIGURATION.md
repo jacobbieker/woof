@@ -901,7 +901,11 @@ likewise. In correct mode, or under `"all"`, these are on:
   `woof_e3sm_eddy_mld_reference = 'column'`,
   `woof_e3sm_ab2_filtered_thickness = 'filtered'`,
   `woof_e3sm_redi_short_edges = 'column'`,
-  `woof_e3sm_redi_one_level_edges = 'once'` and
+  `woof_e3sm_redi_one_level_edges = 'once'`,
+  `woof_e3sm_frazil_skipped_columns = 'carry'`,
+  `woof_e3sm_tidal_reference_day = 'calendar'`, `woof_e3sm_tidal_ssh = 'once'`,
+  `woof_e3sm_tidal_source_tracers = 'carry'`, `woof_e3sm_wave_drag_depth = 'column'`,
+  `woof_e3sm_pp_background = 'keep'` and
   `woof_e3sm_filter_btr_tend = 'column'`.
 - MALI: `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed` and `woof_analysis_empty` at `'corrected'`,
@@ -1110,6 +1114,40 @@ diagonal terms, and a one-level mesh.
 tracer advection refuses one-level columns through the first halo, so today only
 runs with `config_disable_tr_adv`, or with a one-level cell beyond that halo,
 have such edges.
+`woof_e3sm_frazil_skipped_columns`, `'carry'` in correct mode
+(`config_use_frazil_ice_formation`): a column the frazil routine skips (too
+warm, or masked) keeps its accumulated frazil mass and salinity and has no
+frazil freshwater flux; every open-ocean column keeps its under-ice frazil
+mass and has no such flux either. E3SM (`'e3sm'`) does not write the new time level
+there, so the ice of two steps before comes back, and a coupler could be given
+it twice. MPAS v8.4.2's own frazil skips columns the same way; this correction
+does not reach it.
+`woof_e3sm_tidal_reference_day`, `'calendar'` in correct mode
+(`config_use_tidal_potential_forcing`): the tides' phases are those of
+`config_tidal_potential_reference_time`. E3SM (`'e3sm'`) adds one to a day of
+the year that starts at 1 already, so its Moon and Sun are a day ahead: the
+main lunar tide (M2) is 24.4 degrees, about 50 minutes, out of phase.
+`woof_e3sm_tidal_ssh`, `'once'` in correct mode (the potential with
+'split_implicit', or with a 'direct' tidal boundary): the tide acts once, as a
+gradient. E3SM's split-implicit step (`'e3sm'`) takes the tide out of the sea
+surface height itself, again in the second iteration, and out of the water
+column; in the test case its barotropic velocity answers the tide about a
+fifth more strongly than split-explicit's, and `'once'` agrees with it.
+`woof_e3sm_tidal_source_tracers`, `'carry'` in correct mode
+(`config_tidal_forcing_type = 'thickness_source'`): the boundary's water comes
+and goes with its layer's temperature, salinity and other active tracers.
+E3SM's has none, so it is fresh and at 0 C.
+`woof_e3sm_wave_drag_depth`, `'column'` in correct mode
+(`config_use_topographic_wave_drag`): the drag's cut-off depth, and the 'ZAE'
+scheme, take the water column's depth. E3SM takes the top layer's thickness,
+so with its default cut-off of 500 m a layered ocean has no wave drag at all.
+`woof_e3sm_pp_background`, `'keep'` in correct mode
+(`config_cvmix_background_scheme = 'latitude-dependent'` with PP shear mixing):
+the shear mixing is added as it is. E3SM (`'e3sm'`) first takes the constant
+background out of it, which it never had, so the diffusivity is negative where
+the latitude-dependent background has tapered off and the shear mixing is
+weak, and the background viscosity is lost everywhere. The 'constant' and 'BryanLewis' schemes keep E3SM's subtraction in both
+modes.
 `woof_e3sm_filter_btr_tend`, `'column'` in correct mode
 (`config_filter_btr_mode` with `'RK4'`): the velocity tendency loses its
 thickness-weighted mean over the whole column. E3SM's sums start at the

@@ -10,16 +10,20 @@
 #   &wrfvar16 ensdim_alpha=NE, alpha_corr_scale=SCALE, alpha_vertloc_opt=2
 # and writes be.vertloc.dat beside its log.
 # Layout under $W (default /d/scratch/wrfda) as run_tutorial.sh.
-# usage: [NE=10] [JE=2.0] [SCALE=200.0] run_hybrid.sh NAME
+# MEMBERS=DIR takes DIR/wrfout.e001 .. instead of the sample forecasts, FG another first guess; MP, WRFVAR7,
+# WRFVAR15, WRFVAR16 and WRFVAR19 as namelist_extra.sh (alpha_hydrometeors: MP=6, members and FG of a WSM6 run).
+# usage: [MEMBERS=DIR] [FG=FILE] [MP=6] [WRFVAR7=...] [NE=10] [JE=2.0] [SCALE=200.0] run_hybrid.sh NAME
 set -eux
+HERE=$(cd "$(dirname "$0")" && pwd)   # before any cd: namelist_extra.sh sits beside this script
 NAME=${1:?usage: run_hybrid.sh NAME}
 case "$NAME" in */*|.*) echo "NAME must be a plain directory name" >&2; exit 2;; esac
 NE=${NE:-10}; JE=${JE:-2.0}; SCALE=${SCALE:-200.0}
 case "$NE$JE$SCALE" in *[!0-9.]*) echo "NE, JE and SCALE must be numbers" >&2; exit 2;; esac
 W=${W:-/d/scratch/wrfda}; W=$(cd "$W" && pwd); S=$W/src/${TREE:-WRFV4.7.1}; D=$W/data; R=$W/run/$NAME
+[ -z "${MEMBERS:-}" ] || MEMBERS=$(cd "$MEMBERS" && pwd); [ -z "${FG:-}" ] || FG=$(realpath "$FG")   # before the cd
 rm -rf "$R"; mkdir -p "$R/members" "$R/ep"; cd "$R"
 n=0
-for f in $(ls "$W"/genbe/gen_be_fc/*/wrfout_d01_* | sort | head -n "$NE"); do
+for f in $(ls ${MEMBERS:-"$W"/genbe/gen_be_fc/*}/wrfout* | sort | head -n "$NE"); do
   n=$((n + 1)); ln -sf "$f" "members/wrfout.e$(printf %03d $n)"
 done
 [ "$n" -eq "$NE" ] || { echo "only $n forecasts for NE=$NE" >&2; exit 1; }
@@ -30,7 +34,7 @@ ln -sf "$S/var/build/da_wrfvar.exe" .
 ln -sf "$S/run/LANDUSE.TBL" .
 cp "${BE:-$D/be/be.dat}" be.dat
 cp "$D/ob/2008020512/ob.ascii" ob.ascii
-cp "$D/rc/2008020512/wrfinput_d01" fg
+cp "${FG:-$D/rc/2008020512/wrfinput_d01}" fg
 NL=$S/var/test/tutorial/namelist.input
 grep -q "^&wrfvar7" "$NL" && grep -q "^&wrfvar16" "$NL" && grep -q "^start_year=2008," "$NL" \
   || { echo "$NL lacks &wrfvar7, &wrfvar16 or start_year=2008," >&2; exit 2; }
@@ -39,6 +43,7 @@ sed "s/^&wrfvar7\$/\&wrfvar7\nje_factor=${JE},/" "$NL" \
   | sed "s/^start_year=2008,/force_use_old_data=.true.,\nstart_year=2008,/" > namelist.input
 grep -q "^ensdim_alpha=${NE}," namelist.input && grep -q "^je_factor=${JE}," namelist.input \
   || { echo "the hybrid settings did not reach namelist.input" >&2; exit 2; }
+bash "$HERE/namelist_extra.sh" namelist.input
 status=0
 /usr/bin/time -v ./da_wrfvar.exe > wrfda.out 2> time.txt || status=$?
 grep -E "Elapsed|Maximum resident" time.txt

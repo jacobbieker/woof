@@ -987,7 +987,7 @@ extern "C" __global__ void k(char* workspace, int n)
     float* a = (float*)at(16 * threadIdx.x);
     if ((int)threadIdx.x < n) a[0] = 1.0f;
 }
-""", unit="shared_pointer").source
+""", unit="shared_pointer").msl
     assert "device char * threadgroup __woof_sh_0[1];" in msl
     assert "device char * threadgroup* __woof_sh_0" in msl
     assert "threadgroup char *" not in msl

@@ -8,7 +8,8 @@ Against WRFDA 4.8.1 (``WOOF_WRFDA481_CLOUD_DIR``, the oracle's run directory wit
 ``tools/wrfda_oracle/run_tutorial.sh``, see ``docs/dev/WRFDA-3DVAR-PLAN.md``): one pseudo observation of each
 hydrometeor on a first guess with all five, a negative one with ``var_scaling8`` and ``len_scaling8``, and one
 on the tutorial's own first guess (QCLOUD and QRAIN only); with option 2 (``cv2-*/``) the same on a
-``be.dat`` with hydrometeor records.  ``J_0``, ``|g_0|`` and the final ``J`` to 1e-12
+``be.dat`` with hydrometeor records; and the hybrid with ``alpha_hydrometeors`` (``ah3-*/``, ``run_hybrid.sh``
+and ``run_4denvar.sh``).  ``J_0``, ``|g_0|`` and the final ``J`` to 1e-12
 relative (binary32: 1e-6), every field of the analysis to one binary32 ulp of the largest first-guess or
 analysed value.
 """
@@ -141,7 +142,7 @@ def test_gradient_and_preconditioner(config):
     assert len(cost.u.precon_blocks) == 10
 
 
-def _hybrid(je_factor, tier="reference", b=None):
+def _hybrid(je_factor, tier="reference", b=None, hydro=False):
     from woof.da.var import hybrid as hy
 
     b, xb = b or _b(), dict(_background(), ds=60000.0)
@@ -149,8 +150,9 @@ def _hybrid(je_factor, tier="reference", b=None):
     scale = {k: float(f"{np.std(v):.3g}") for k, v in _increment(b, xb).items()}
     ep = hy.Ensemble.from_members({k: scale["psfc" if k == "ps" else k]
                                    * rng.standard_normal((3, NX, NY) if k == "ps" else (3, NX, NY, NZ))
-                                   for k in hy.FIELDS})
-    config = hy.HybridConfig(je_factor=je_factor, alpha_corr_scale=300.0, alpha_vertloc_opt=0)
+                                   for k in hy.FIELDS + (HYDRO_KEYS if hydro else ())})
+    config = hy.HybridConfig(je_factor=je_factor, alpha_corr_scale=300.0, alpha_vertloc_opt=0,
+                             alpha_hydrometeors=hydro)
     return hy.hybrid_cost(b, xb, _obs(b, xb), ep, config, tier=tier)
 
 
@@ -159,27 +161,29 @@ def _increment(b, xb):
     return u.apply(np.random.default_rng(1).standard_normal(u.cv_size))["xa"]
 
 
+@pytest.mark.parametrize("hydro", [False, True])
 @pytest.mark.parametrize("je_factor", [2.0, 1.0])
-def test_hybrid_u_adjoint(je_factor):
-    cost = _hybrid(je_factor)
+def test_hybrid_u_adjoint(je_factor, hydro):
+    cost = _hybrid(je_factor, hydro=hydro)
     u, rng = cost.u, np.random.default_rng(6)
     v = rng.standard_normal(u.cv_size)
     xa = u.apply(v)["xa"]
     x = {k: rng.standard_normal(_shape(k)) / max(np.std(xa[k]), 1.0e-6) for k in KEYS}
     lhs, rhs = _dot(xa, x), float(v @ u.adjoint(x)["cv"])
     assert abs(lhs - rhs) <= 1e-13 * np.sqrt(_dot(xa, xa) * _dot(x, x))
-    # je_factor = 1 drops the static control variables, the hydrometeors' with them
-    assert np.any(xa["qcw"]) == (je_factor > 1.0)
+    # je_factor = 1 drops the static control variables, the hydrometeors' with them: alpha_hydrometeors' are left
+    assert np.any(xa["qcw"]) == (je_factor > 1.0 or hydro)
     assert u.cv_size_jb == (NX * NY * (sum(u.b.cv_mz) + 5 * NZ) if je_factor > 1.0 else 0)
 
 
 @requires_gpu
 @both_options
-@pytest.mark.parametrize("hybrid", [False, True])
+@pytest.mark.parametrize("hybrid", ["", "hybrid", "alpha_hydrometeors"])
 def test_oracle_tier_is_the_reference_word_for_word(hybrid, config):
     b, xb = _b(config), _background()
     if hybrid:
-        r, d = _hybrid(2.0, b=b), _hybrid(2.0, "oracle", b=b)
+        hydro = hybrid == "alpha_hydrometeors"
+        r, d = _hybrid(2.0, b=b, hydro=hydro), _hybrid(2.0, "oracle", b=b, hydro=hydro)
     else:
         r, d = VarCost.reference(b, xb, _obs(b, xb)), VarCost.device(b, xb, _obs(b, xb))
     v = np.random.default_rng(9).standard_normal(r.cv_size)
@@ -197,6 +201,88 @@ def test_production_tier_is_close(config):
     (jr, gr), (jd, gd) = r.value_and_gradient(v), d.value_and_gradient(d.asarray(v))
     assert abs(jd.total - jr.total) <= 1e-5 * jr.total
     assert np.linalg.norm(gd.get() - gr) <= 1e-5 * np.linalg.norm(gr)
+
+
+def test_alpha_hydrometeors_increment_and_gradient():
+    from woof.da.var import hybrid as hy
+
+    cost, plain = _hybrid(2.0, hydro=True), _hybrid(2.0)
+    v = np.random.default_rng(6).standard_normal(cost.cv_size)
+    stages = cost.u.apply(v, stages=True)
+    got, without = stages["xa"], plain.u.apply(v)["xa"]
+    for k in KEYS[:7]:
+        np.testing.assert_array_equal(got[k], without[k])
+    alpha = stages["alpha_vp"]
+    for k, e in zip(HYDRO_KEYS, cost.u.ep.hydro):
+        want = without[k] + sum(alpha[..., n] * e[..., n] for n in range(3))
+        np.testing.assert_allclose(got[k], want, rtol=1e-13, atol=1e-13 * np.abs(want).max())
+    r = check_gradient(cost, np.random.default_rng(8).uniform(-0.5, 0.5, cost.cv_size))
+    assert abs(r["best"] - 1.0) <= 1e-6
+    # an ensemble with hydrometeors, the switch off: WRFDA does not read them
+    ep = hy.Ensemble.from_perturbations({k: np.zeros((2, 3, 3) + ((4,) if k != "ps" else ()))
+                                         for k in hy.FIELDS + HYDRO_KEYS})
+    assert hy.HybridConfig(je_factor=2.0).ensemble(ep).hydro == () and len(ep.hydro) == 5
+
+
+def test_ensemble_hydrometeor_files_round_trip(tmp_path):
+    from woof.da.var import hybrid as hy
+
+    rng = np.random.default_rng(3)
+    perts = {k: rng.standard_normal((3, NX, NY) if k == "ps" else (3, NX, NY, NZ)) for k in hy.FIELDS + HYDRO_KEYS}
+    for fmt, name, cast in ((1, "qgraup.e003", np.float64), (11, "QGRAUP.e003", np.float32)):
+        hy.write_ep(tmp_path / str(fmt), perts, ep_format=fmt)
+        assert (tmp_path / str(fmt) / name).is_file()
+        back = hy.read_ep(tmp_path / str(fmt), 3, ep_format=fmt, shape=(NX, NY, NZ), hydrometeors=True)
+        assert tuple(back) == hy.FIELDS + HYDRO_KEYS
+        for k in perts:
+            np.testing.assert_array_equal(back[k], perts[k].astype(cast))
+        assert set(hy.read_ep(tmp_path / str(fmt), 3, ep_format=fmt)) == set(hy.FIELDS)
+    (tmp_path / "1" / "qice.e002").unlink()
+    with pytest.raises(FileNotFoundError, match="qice.e002"):
+        hy.read_ep(tmp_path / "1", 3, hydrometeors=True)
+    del perts["qci"]
+    with pytest.raises(ValueError, match="needs all of"):
+        hy.Ensemble.from_perturbations(perts)
+
+
+def _envar(tier="reference", hydro=True):
+    """4DEnVar with two slots, each its own ensemble, with hydrometeors (``alpha_hydrometeors``) or without."""
+    from woof.da.var import envar4d as e4
+    from woof.da.var import hybrid as hy
+
+    b, xb = _b(), dict(_background(), ds=60000.0)
+    scale = {k: float(f"{np.std(v):.3g}") for k, v in _increment(b, xb).items()}
+    eps = []
+    for seed in (4, 5):
+        rng = np.random.default_rng(seed)
+        eps.append(hy.Ensemble.from_members({k: scale["psfc" if k == "ps" else k] * rng.standard_normal(
+            (3, NX, NY) if k == "ps" else (3, NX, NY, NZ)) for k in hy.FIELDS + (HYDRO_KEYS if hydro else ())}))
+    config = hy.HybridConfig(je_factor=2.0, alpha_corr_scale=300.0, alpha_vertloc_opt=0,
+                             alpha_hydrometeors=hydro, use_4denvar=True)
+    term = e4.SlotObsTerm([_obs(b, xb, nobs=100, seed=s) for s in (3, 7)])
+    return e4.envar_cost(b, xb, term, eps, config, tier=tier)
+
+
+@pytest.mark.parametrize("hydro", [True, False])
+def test_4denvar_slots_have_their_own_hydrometeors(hydro):
+    cost, rng = _envar(hydro=hydro), np.random.default_rng(6)
+    v, y = rng.standard_normal(cost.cv_size), rng.standard_normal(cost.term.size)
+    (hv,) = cost.vtoy(v)
+    lhs, rhs = float(hv @ y), float(v @ cost.vtoy_adj([y]))
+    assert abs(lhs - rhs) <= 1e-12 * np.linalg.norm(hv) * np.linalg.norm(y)
+    assert np.any(cost.slot_xa(v, 0)["qsn"]) and np.any(cost.slot_xa(v, 0)["t"] != cost.slot_xa(v, 1)["t"])
+    assert np.any(cost.slot_xa(v, 0)["qsn"] != cost.slot_xa(v, 1)["qsn"]) == hydro
+    r = check_gradient(cost, rng.uniform(-0.5, 0.5, cost.cv_size))
+    assert abs(r["best"] - 1.0) <= 1e-6
+
+
+@requires_gpu
+def test_4denvar_oracle_tier_is_the_reference_word_for_word():
+    r, d = _envar(), _envar("oracle")
+    v = np.random.default_rng(9).standard_normal(r.cv_size)
+    (jr, gr), (jd, gd) = r.value_and_gradient(v), d.value_and_gradient(d.asarray(v))
+    assert (jr.total, jr.jb, jr.jo) == (jd.total, jd.jb, jd.jo)
+    np.testing.assert_array_equal(gr, gd.get())
 
 
 def test_option_2_reads_its_records_and_truncates(tmp_path):
@@ -238,7 +324,7 @@ def test_analysis_update_goes_by_the_species_the_first_guess_has():
 
 def test_refusals():
     from woof.da.var.analysis import analyse
-    from woof.da.var.hybrid import HybridConfig
+    from woof.da.var.hybrid import HybridConfig, HybridReferenceU
     from woof.da.var.pseudo_wrfda import pseudo_obs
 
     with pytest.raises(NotImplementedError, match="cloud_cv_options"):
@@ -255,8 +341,13 @@ def test_refusals():
         analyse("be.dat", ob, "fg")
     with pytest.raises(NotImplementedError, match="multi_inc"):
         analyse("be.dat", ob, "fg", be_config=BeConfig(cloud_cv_options=3), multi_inc=2, omb_dir=".")
-    with pytest.raises(NotImplementedError, match="4DEnVar"):
-        analyse("be.dat", ob, "fg", be_config=BeConfig(cloud_cv_options=3), hybrid=HybridConfig(use_4denvar=True))
+    with pytest.raises(ValueError, match="alpha_hydrometeors needs"):
+        analyse("be.dat", ob, "fg", ensemble=object(), hybrid=HybridConfig(je_factor=2.0, alpha_hydrometeors=True))
+    with pytest.raises(ValueError, match="alpha_hydrometeors needs"):
+        u = _hybrid(2.0, hydro=True).u
+        HybridReferenceU(_b(BeConfig()), u.alpha, u.ep, u.xb, u.jb_factor)
+    with pytest.raises(ValueError, match="alpha_hydrometeors needs the ensemble"):
+        HybridConfig(je_factor=2.0, alpha_hydrometeors=True).ensemble(_hybrid(2.0).u.ep)
 
 
 # --------------------------------------------------------------- WRFDA 4.8.1
@@ -328,6 +419,68 @@ def _check(name, option, tier, rtol):
 @pytest.mark.parametrize("option, name", [(3, n) for n in sorted(CASES)] + [(2, n) for n in sorted(CASES2)])
 def test_pseudo_reference_tier_against_wrfda(option, name):
     _check(name, option, "reference", 1e-12)
+
+
+#: alpha_hydrometeors (``ah3-*/``): name -> (je_factor, pseudo observation or None for the conventional ones)
+CASES_AH = {"pseudo-qcw": (2.0, ("qcw", 5.3)), "pseudo-qsn": (2.0, ("qsn", 13.3)),
+            "pseudo-qsn-full": (1.0, ("qsn", 13.3)), "conv": (2.0, None), "4denvar": (2.0, None)}
+
+
+def _check_alpha(name, tier, rtol, max_ulp):
+    """Hybrid 3DEnVar and 4DEnVar with the members' hydrometeors, ``cloud_cv_options = 3``."""
+    from woof.da.var import hybrid as hy
+    from woof.da.var.analysis import analyse, increment_stats
+    from woof.da.var.pseudo_wrfda import pseudo_obs
+
+    four = name == "4denvar"
+    root = os.environ.get("WOOF_WRFDA481_CLOUD_DIR")
+    d = Path(root or ".") / f"ah3-{name}"
+    out = d / ("wrfvar_output_01" if four else "wrfvar_output")   # 4DEnVar: outer loop 1, see run_4denvar.sh
+    if not root or not out.is_file():
+        pytest.skip("WOOF_WRFDA481_CLOUD_DIR is not set, or lacks the case")
+    je, pseudo = CASES_AH[name]
+    ens = [hy.Ensemble.from_perturbations(hy.read_ep(d / e, 10, hydrometeors=True))
+           for e in ([f"ep0{n}" for n in range(1, 8)] if four else ["ep"])]
+    config = hy.HybridConfig(je_factor=je, alpha_corr_scale=200.0, alpha_vertloc_opt=2, alpha_hydrometeors=True,
+                             use_4denvar=four)
+    kw = dict(fgat=[d / f"fg0{n}" for n in range(1, 8)],
+              time_window=("2008-02-05_12:00:00.0000", "2008-02-05_18:00:00.0000")) if four else {}
+    obs = ([d / f"ob0{n}.ascii" for n in range(1, 8)] if four else
+           d / "ob.ascii" if pseudo is None else pseudo_obs(pseudo[0], 40.4, 30.6, pseudo[1], 5e-5, 2e-5))
+    r = analyse(d / "be.dat", obs, d / "fg", tier=tier, be_config=BeConfig(cloud_cv_options=3),
+                ensemble=ens if four else ens[0], hybrid=config, vertloc=hy.read_vertloc(d / "be.vertloc.dat"), **kw)
+    o, c = _log(d / "wrfda.out"), r.cg[0]
+    assert c.iterations == o["iterations"]
+    for got, want, tol in ((c.j[0], o["j0"], rtol), (c.g[0], o["g0"], rtol),
+                           (c.j_final, o["j_final"], max(rtol, 1e-10 if pseudo is None else rtol))):
+        assert abs(got - want) <= tol * want, (got, want)
+    first, theirs, lines = _fields(d / "fg"), _fields(out), []
+    for n, want in theirs.items():
+        ulp = float(np.finfo(np.float32).eps) * float(max(np.max(np.abs(first[n])), np.max(np.abs(want))))
+        got = r.wrf[n].astype(np.float32).astype(np.float64)   # as the file: PSFC moves by a few ulps only
+        worst = np.max(np.abs(got - want)) / ulp
+        s = increment_stats(got - first[n], want - first[n])
+        lines.append(f"{n:8s} {worst:.3f} ulp of the largest value, {np.sum(got != want)} words differ; corr {s['corr']:.12f}")
+        # no member has cloud water where that observation is: only the static part moves, QCLOUD
+        assert np.any(want != first[n]) == (name != "pseudo-qcw" or n == "QCLOUD"), n
+        if name == "pseudo-qcw" and n != "QCLOUD":
+            assert np.array_equal(got, want), n
+            continue
+        assert worst <= max_ulp and s["corr"] >= 0.9999, lines[-1]
+    print(f"alpha_hydrometeors {name} ({tier}): {c.iterations} iterations, J0 {c.j[0]:.15e} |g0| {c.g[0]:.15e} "
+          f"J {c.j_final:.15e}\n" + "\n".join(lines))
+
+
+@pytest.mark.parametrize("name", sorted(CASES_AH))
+def test_alpha_hydrometeors_reference_tier_against_wrfda(name):
+    _check_alpha(name, "reference", 1e-12, 1.0)
+
+
+@requires_gpu
+@pytest.mark.parametrize("tier,rtol,max_ulp", [("oracle", 1e-12, 1.0), ("production", 1e-6, 50.0)])
+@pytest.mark.parametrize("name", ["pseudo-qsn", "4denvar"])
+def test_alpha_hydrometeors_device_tiers_against_wrfda(name, tier, rtol, max_ulp):
+    _check_alpha(name, tier, rtol, max_ulp)
 
 
 @requires_gpu

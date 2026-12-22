@@ -223,7 +223,7 @@ def _words_on(device: int, words: tuple[float, ...]):
     return cp.asarray(np.array(words, np.float64))
 
 
-def _words(*values) -> object:
+def words(*values) -> object:
     """A kernel's parameter array, uploaded once for each set of values."""
     import cupy as cp
     return _words_on(cp.cuda.Device().id, tuple(float(v) for v in values))
@@ -231,7 +231,7 @@ def _words(*values) -> object:
 
 def _cavity(configs: dict):
     # E3SM has no reference pressure: v8.4.2's formula with 0
-    return _words(*(configs[f"config_land_ice_cavity_freezing_temperature_coeff_{n}"] for n in ("0", "S", "p", "pS")),
+    return words(*(configs[f"config_land_ice_cavity_freezing_temperature_coeff_{n}"] for n in ("0", "S", "p", "pS")),
                   0.0)
 
 
@@ -303,6 +303,7 @@ def pre_step(*, dt: float, mesh: dict, state: dict, diagnostics: dict, forcing: 
     itself, as before."""
     if not (pressure_on(configs) or runoff_on(configs)):
         return
+    from . import frazil
     i32, real = np.int32, np.float64
     if not (configs.get("config_disable_thick_sflux", False) and configs.get("config_disable_tr_sflux", False)):
         forcing_v842.fraction_absorbed(mesh=mesh, layer_thickness=state["layerThickness"], diagnostics=diagnostics,
@@ -318,8 +319,10 @@ def pre_step(*, dt: float, mesh: dict, state: dict, diagnostics: dict, forcing: 
     n = int(mesh["nCells"])
     if mode(configs) == "standalone":
         _melt(n=n, diagnostics=diagnostics, forcing=forcing, configs=configs)
-    # (E3SM adds the frazil ice under the floating ice here: frazil is refused)
-    forcing["landIceFreshwaterFluxTotal"][:n] = forcing["landIceFreshwaterFlux"][:n]
+    if frazil.on(configs):
+        frazil.land_ice_total(n=n, forcing=forcing)
+    else:
+        forcing["landIceFreshwaterFluxTotal"][:n] = forcing["landIceFreshwaterFlux"][:n]
     _launch("ocn_li_accumulate_e3sm", n, (
         state["accumulatedLandIceMass@2"], state["accumulatedLandIceMass"], forcing["landIceFreshwaterFlux"], i32(n),
         i32(1), real(dt)))
@@ -334,7 +337,7 @@ def _melt(*, n: int, diagnostics: dict, forcing: dict, configs: dict) -> None:
     import cupy as cp
     d, f, i32 = diagnostics, forcing, np.int32
     c = constants.OCEAN
-    params = _words(c["rho_sw"], c["cp_sw"], c["latent_heat_fusion_mks"], configs["config_land_ice_flux_ISOMIP_gammaT"],
+    params = words(c["rho_sw"], c["cp_sw"], c["latent_heat_fusion_mks"], configs["config_land_ice_flux_ISOMIP_gammaT"],
                     configs["config_land_ice_flux_cp_ice"], c["rho_fw"])
     cavity = _cavity(configs)
     fluxes = (f["landIceInterfaceTracers"], f["landIceFreshwaterFlux"], f["landIceHeatFlux"], f["heatFluxToLandIce"])
