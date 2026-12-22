@@ -788,6 +788,9 @@ class MovingRoute:
                        time_seconds=carrier["time_seconds"], atmosphere_remap_seconds=time.perf_counter() - began)
         receipt["conservation"] = conservation(receipt)
         self.remap_receipt = receipt
+        if self.control is not None and "epoch_carry" in receipt:
+            # now, not in the end-of-segment receipt: the schedule keeps this change even if the segment dies
+            self.control.epoch_changed({k: receipt["epoch_carry"][k] for k in ("state_hash_pre", "state_hash_post")})
         return state, saved, weights
 
     # ----------------------------------------------------------------- remapped resume (physics)
