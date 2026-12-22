@@ -88,9 +88,10 @@ extern "C" __global__ void ocn_cvmix_active_wave_e3sm(
     const int c = cv_thread();
     if (c >= nCells) return;
     const rk ustar = surfaceFrictionVelocity[c];
-    if (!((!hasLandIce || landIceMask[c] == 0) && iceFraction[c] < 0.05) || (calmHasNoWaves && ustar == 0.0)) {
+    const bool open = (!hasLandIce || landIceMask[c] == 0) && iceFraction[c] < 0.05;
+    if (!open || (calmHasNoWaves && ustar == 0.0)) {
         langmuirFactor[c] = 1.0;
-        if (stage == 1) langmuirNumber[c] = 1.0e10;
+        if (stage == 1 || open) langmuirNumber[c] = 1.0e10;
         return;
     }
     const rk hbl = cv_stage_depth(boundaryLayerDepth[c], layerThickness + (size_t)c * nl, maxLevelCell[c], stage);
