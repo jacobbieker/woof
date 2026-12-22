@@ -7,6 +7,7 @@ import subprocess
 import sys
 import textwrap
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -35,7 +36,12 @@ while True:
             with (control / "progress.jsonl").open("a") as stream:
                 stream.write(json.dumps(dict(epoch_change=dict(state_hash_pre="pre " + epoch,
                                                                state_hash_post="post " + epoch))) + "\n")
-        if mode == "die-later": sys.exit(1)
+    seal = float(env["WOOF_HEX_MOVING_SEAL_EVERY_SECONDS"])
+    if seal:
+        at = (stop["stop_at_seconds"] // seal - (stop["stop_at_seconds"] % seal == 0)) * seal
+        path = control / f"seal-{int(at):08d}.pkl"; path.write_bytes(b"x")
+        Path(str(path) + ".json").write_text(json.dumps(dict(time_seconds=at)))
+    if mode.endswith("die-later") and epoch == "epoch-001": sys.exit(1)
     spec, following = None, control / "resident-next.json"
     if env.get("WOOF_HEX_MOVING_RESIDENT") == "1" and mode.startswith("resident"):
         (control / "resident-ready.json").write_text("{}")
@@ -81,11 +87,11 @@ def prepared(tmp_path, monkeypatch):
     script = tmp_path / "forecast.py"
     script.write_text(FORECAST)
 
-    def go(mode, case=case, **words):
-        order = iter(epochs)
-        monkeypatch.setattr(moving_run, "segment_command",
-                            lambda *a, **k: [sys.executable, "-u", str(script), mode, next(order)["name"]])
-        return refine_run.run(case, folder, tmp_path / "out", hours=3, poll_seconds=0.02, log=lambda line: None, **words)
+    def go(mode, case=case, hours=3, **words):
+        monkeypatch.setattr(moving_run, "segment_command", lambda *a, init_source, **k: [
+            sys.executable, "-u", str(script), mode, init_source.rsplit(" ", 1)[1]])
+        return refine_run.run(case, folder, tmp_path / "out", hours=hours, poll_seconds=0.02, log=lambda line: None,
+                              **words)
 
     return go, tmp_path / "out"
 
@@ -128,6 +134,68 @@ def test_an_epoch_change_stays_in_the_schedule_when_its_segment_dies(prepared):
         go("die-later")
     rows = [json.loads(line) for line in (out / "amr-schedule.jsonl").read_text().splitlines()]
     assert [r["state_hash_post"] for r in rows] == ["post epoch-001"]
+
+
+def _ran(out):
+    return [(s["epoch"], s["begin_seconds"], s.get("superseded_after_seconds"),
+             str((json.loads((Path(s["path"]) / "ran.json").read_text())["begin"] or "")).split("out/")[-1],
+             json.loads((Path(s["path"]) / "ran.json").read_text())["operator"])
+            for s in json.loads((out / "amr-run.json").read_text())["segments"]]
+
+
+@pytest.mark.parametrize("resident", [True, False])
+def test_resume_goes_on_from_the_seal_inside_an_epoch_without_remapping_again(prepared, resident):
+    go, out = prepared
+    mode = "resident-" if resident else ""
+    with pytest.raises(AmrRefusal, match="exit 1"):
+        go(mode + "die-later", history_minutes=30, seal_hours=0.5, resident=resident)
+    record = go(mode + "plain", history_minutes=30, seal_hours=0.5, resident=resident, resume=True)
+    assert record["finished"]
+    assert _ran(out)[1:] == [("epoch-001", 3600, 5400, "segment-000/boundary.pkl", "op1.npz"),
+                             ("epoch-001", 5400, None, "segment-001/control/seal-00005400.pkl", None),
+                             ("epoch-002", 7200, None, "segment-002/boundary.pkl", "op2.npz")]
+    rows = [json.loads(line) for line in (out / "amr-schedule.jsonl").read_text().splitlines()]
+    assert [(r["t_adapt_s"], r["adapt_index"], r["state_hash_post"]) for r in rows] == [
+        (3600, 0, "post epoch-001"), (7200, 1, "post epoch-002")]
+    seals = sorted(p.name for p in out.glob("segment-*/control/seal-*.pkl"))
+    assert seals == ["seal-00009000.pkl"]   # the final boundary and this one are the two newest
+
+
+def test_resume_makes_an_adapt_again_when_its_epoch_left_nothing_on_disk(prepared):
+    go, out = prepared
+    with pytest.raises(AmrRefusal, match="exit 1"):
+        go("die-later", resident=False)
+    go("plain", resident=False, resume=True)
+    assert [row[:4] for row in _ran(out)] == [
+        ("epoch-000", 0, None, ""), ("epoch-001", 3600, 3600, "segment-000/boundary.pkl"),
+        ("epoch-001", 3600, None, "segment-000/boundary.pkl"), ("epoch-002", 7200, None, "segment-002/boundary.pkl")]
+    assert len((out / "amr-schedule.jsonl").read_text().splitlines()) == 2
+    with pytest.raises(AmrRefusal, match="already reached 3 h"):
+        go("plain", resident=False, resume=True)
+
+
+def test_a_resume_that_is_not_this_run_is_refused(prepared, tmp_path):
+    go, out = prepared
+    with pytest.raises(AmrRefusal, match="no run to resume"):
+        go("plain", resume=True)
+    with pytest.raises(AmrRefusal, match="exit 1"):
+        go("resident-die-later")
+    with pytest.raises(AmrRefusal, match="no state of this run is on disk"):
+        go("plain", resume=True)
+    with pytest.raises(AmrRefusal, match="history_minutes differ"):
+        go("plain", resume=True, history_minutes=30)
+    with pytest.raises(AmrRefusal, match="whole number of 60 min"):
+        go("plain", seal_hours=0.5)
+
+
+def test_resume_refuses_new_times_for_adapts_already_made(prepared):
+    go, out = prepared
+    with pytest.raises(AmrRefusal, match="exit 1"):
+        go("die-later", history_minutes=30, seal_hours=0.5)
+    case = refine_run.load_case(out.parent / "case.json")
+    case["schedule"][0]["hours"] = 0.5
+    with pytest.raises(AmrRefusal, match="times cannot change"):
+        go("plain", case=case, history_minutes=30, seal_hours=0.5, resume=True)
 
 
 def test_a_process_that_exits_right_after_handing_over_ends_the_next_segment(tmp_path):
@@ -225,7 +293,8 @@ def test_sigterm_stops_the_forecast_too(tmp_path):
         moving_run.segment_command = lambda *a, **k: [sys.executable, str(root / "forecast.py"), "hang", "epoch-000"]
         refine_run.reference_spacing = lambda epochs: 50500.0
         refine_run._run(SimpleNamespace(case=root / "case.json", casedir=folder, out=root / "out", hours=3, device=None,
-                                        history_every_minutes=60, forecast_arg=[], resident=True))
+                                        history_every_minutes=60, forecast_arg=[], resident=True, seal_every_hours=0.0,
+                                        resume=False))
     """)
     proc = subprocess.Popen([sys.executable, "-c", driver])
     ran, deadline = tmp_path / "out" / "segment-000" / "ran.json", time.monotonic() + 60
