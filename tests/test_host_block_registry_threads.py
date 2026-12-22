@@ -141,7 +141,7 @@ def test_a_reader_never_iterates_the_live_registry(monkeypatch, facade):
 
 
 def test_a_reader_survives_the_collector_inside_it(monkeypatch):
-    """A collection that frees a block, started at each allocation of the read in turn. On Python 3.11
+    """A collection that frees a block, started at each of the read's first 59 allocations in turn. On Python 3.11
     ``tuple(items())`` raised "dictionary changed size during iteration" here; from 3.12 a collection waits."""
     import gc
 
@@ -154,7 +154,7 @@ def test_a_reader_survives_the_collector_inside_it(monkeypatch):
         def __del__(self):
             self.registry.pop(self.ptr, None)
 
-    old = gc.get_threshold()
+    old, collecting = gc.get_threshold(), gc.isenabled()
     gc.freeze()     # collect only what this test makes
     try:
         for size in (5, 20, 400):
@@ -171,6 +171,6 @@ def test_a_reader_survives_the_collector_inside_it(monkeypatch):
                 assert {ptr for ptr, _ in pairs} >= set(range(1, size)) - {2}
                 assert all(block is not None for _, block in pairs)
     finally:
-        gc.enable()
+        (gc.enable if collecting else gc.disable)()
         gc.set_threshold(*old)
         gc.unfreeze()
