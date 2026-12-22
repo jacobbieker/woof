@@ -639,11 +639,12 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     lightning files carry) to stage 1.
 
     ``be_config`` is the :class:`~woof.da.var.be_dat.BeConfig` of ``da_setup_be_regional``'s
-    namelist settings (default: WRFDA's).  ``cloud_cv_options`` 2 or 3 (opt-in; 3D-Var, FGAT and
-    the hybrid 3DEnVar) adds the hydrometeor control variables: ``xa`` gains ``qcw qrn qci qsn
+    namelist settings (default: WRFDA's).  ``cloud_cv_options`` 2 or 3 (opt-in; 3D-Var, FGAT,
+    4D-Var and their hybrids) adds the hydrometeor control variables: ``xa`` gains ``qcw qrn qci qsn
     qgr`` and the analysis those of :data:`HYDRO_FIELDS` the first guess has
     (:func:`add_hydrometeors`).  Of the observations here only a hydrometeor pseudo observation
-    (:mod:`~woof.da.var.pseudo_wrfda`) sees them, so with others only negative values change (to 0).
+    (:mod:`~woof.da.var.pseudo_wrfda`) sees them, so with others only negative values change (to 0);
+    in 4D-Var the window model does, when its physics carries them.
     """
     if rtm_emulator is not None:
         return _analyse_with_rtm_emulator(dict(locals()))
@@ -1352,8 +1353,7 @@ def _var4d_refusals(var4d, tier, first_guesses, *, max_ext_its: int = 1) -> None
       states (the ``c1``..``c4`` coefficients themselves, ``DN``, binary64,
       at least 2 points each way);
     - not options of :func:`analyse` at all, so nothing can ask for them:
-      ``cloud_cv_options`` (always 0 here; the hydrometeor transfers are
-      not ported), and rain observations (``use_rainobs``);
+      rain observations (``use_rainobs``);
     - here: ``var4d.lbc`` without ``var4d.lbc_first_guess`` (or the
       reverse), an unknown ``lbc_end_increment``, and a window model whose
       boundary is not WRFDA's tables (``lbc="wrfda"``); in

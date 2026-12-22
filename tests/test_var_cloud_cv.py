@@ -238,6 +238,7 @@ def test_analysis_update_goes_by_the_species_the_first_guess_has():
 
 def test_refusals():
     from woof.da.var.analysis import analyse
+    from woof.da.var.hybrid import HybridConfig
     from woof.da.var.pseudo_wrfda import pseudo_obs
 
     with pytest.raises(NotImplementedError, match="cloud_cv_options"):
@@ -254,8 +255,8 @@ def test_refusals():
         analyse("be.dat", ob, "fg")
     with pytest.raises(NotImplementedError, match="multi_inc"):
         analyse("be.dat", ob, "fg", be_config=BeConfig(cloud_cv_options=3), multi_inc=2, omb_dir=".")
-    with pytest.raises(NotImplementedError, match="4D-Var"):
-        analyse("be.dat", ob, "fg", be_config=BeConfig(cloud_cv_options=3), var4d=object(), fgat=["fg"])
+    with pytest.raises(NotImplementedError, match="4DEnVar"):
+        analyse("be.dat", ob, "fg", be_config=BeConfig(cloud_cv_options=3), hybrid=HybridConfig(use_4denvar=True))
 
 
 # --------------------------------------------------------------- WRFDA 4.8.1

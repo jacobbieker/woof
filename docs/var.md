@@ -1415,13 +1415,18 @@ standard deviations are small (at most 3e-5 kg/kg in the test's); option 3 is th
 - The analysis is `max(q + dq, 0)` for the species the first guess has: `QCLOUD` and `QRAIN` (needed),
   `QICE` with `QSNOW`, and `QGRAUP`. As in WRFDA, negative first-guess values become 0 even without an
   increment.
-- Of the observations `woof var` reads, only a hydrometeor pseudo observation sees these variables
+- In 3D-Var, of the observations `woof var` reads, only a hydrometeor pseudo observation sees these variables
   (WRFDA's others are radar and all-sky radiances, not ported). With any other observations the
   hydrometeors get no increment and the rest of the analysis is option 0's (except with
   `precondition_cg`, whose weights count the new variables, as WRFDA's do). The option is the base for
   hydrometeors from an ensemble (`alpha_hydrometeors`), which is not ported yet.
-- 3D-Var, FGAT and the hybrid 3DEnVar take it. The hybrid has dot-product and tier tests but no WRFDA
-  comparison; FGAT was run once (8 iterations, conventional observations) and gave option 0's words. Refused: 4D-Var, 4DEnVar, `multi_inc`, option 1 (total
+- In 4D-Var (`--4dvar`) they start the window's tangent-linear hydrometeors, as WRFPLUS's `g_moist`, and
+  the adjoint returns their gradient. Conventional observations in later slots then see them through the
+  linear microphysics (evaporation, latent heat, loading). So this needs a window with physics; in an
+  adiabatic one they do nothing, and in slot 1 no observation reads them. The boundary tables
+  (`var4d_lbc`) have no hydrometeors, as in WRFDA, and the outer loops' reruns start from the analysed ones.
+- 3D-Var, FGAT, 4D-Var and the hybrids of 3D-Var and 4D-Var take it. The hybrid has dot-product and tier tests but no WRFDA
+  comparison; FGAT was run once (8 iterations, conventional observations) and gave option 0's words. Refused: 4DEnVar, `multi_inc`, option 1 (total
   water), `vert_evalue = 2` with option 3, and a scaling of 0 (WRFDA then skips the
   filter and the standard deviation together).
 
