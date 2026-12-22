@@ -1,5 +1,16 @@
 # Full-step local time stepping
 
+**Known problem (22 Dec 2026, cause not found yet).** The active mode grows grid-scale noise where cells of
+two time steps meet, near the model top. It was seen on a 120 km global mesh with 55 levels and steps of 90 and
+180 s: over the top five levels, cell-to-cell noise in theta on the rings of cells at the boundary
+reached 0.94 K rms after 1 h (0.73 K with one step for all cells) and 3.7 K after 3 h (0.4 K), with single values up to
+39 K and 46 m/s. The fine class of that mesh was many small patches; graded meshes are not measured yet.
+The dynamics alone does it: a dry run without physics on the same mesh, with one round fine region, reached 2.0 to
+2.7 K after 3 h and 8.6 to 10.5 K after 6 h (0.4 K with one step), still growing. Steps near what the cells need are much
+quieter: 240 and 480 s on the same mesh gave 0.4 to 0.5 K after 6 h, against 0.3 K, so a shorter
+step does not cure it. To avoid it, leave the option off (`--no-fullstep-local-timestep`, the default): every cell then takes the base step. The
+warning a run prints at its start says how many times more cell steps that is on its mesh.
+
 The full-step switch is separate from acoustic local time stepping. It defaults
 off. An enabled request defaults to `shadow`: the native fixed integrator still
 advances every column, and an instance-local observer records the actual

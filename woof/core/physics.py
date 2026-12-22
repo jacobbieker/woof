@@ -2846,7 +2846,9 @@ class PhysicsDriver:
         # between PBL calls, so retention of the last computed rates IS
         # the WRF contract.  gf_dx_column optionally carries a
         # per-column dx ([ny, nx], metres) for meshes where one scalar dx
-        # is a lie; None keeps cfg.dx.
+        # is a lie; None keeps cfg.dx.  Grell-Freitas, New Tiedtke and
+        # the 4.8 Shin-Hong generations read it (each scheme's own
+        # per-column dx argument).
         self.gf_rthdynten: cp.ndarray | None = getattr(
             state, "rthften", None)
         self.gf_rqvdynten: cp.ndarray | None = getattr(
@@ -6822,8 +6824,19 @@ class PhysicsDriver:
         shinhong_scu_mixing), and the scheme's intent(inout) u10/v10 --
         the topo_wind blend, the identity when it is off -- and EXCH_M are
         written back.  The TKE chain always runs in 4.8.0.
+
+        The scheme takes its spacing per column (bl_shinhong.F90
+        ``dxmeter(its:ite)``).  WRF's driver fills every column with the one
+        ``dx``; on a hex mesh, whose cells differ in size, the column seam
+        carries each cell's own (``gf_dx_column``: len_disp /
+        meshDensity**0.25, MPAS's construction, the one Grell-Freitas and
+        New Tiedtke read), and the scheme reads that, so a coarse cell is
+        not mixed as if it were the finest.  Each column's words are WRF's
+        at its own spacing, in both physics modes.
         """
         f = self.fields
+        dx = (cfg.dx if self.gf_dx_column is None
+              else cp.ascontiguousarray(self.gf_dx_column, dtype=DTYPE))
         topo = None
         if drag is not None and drag.topo_wind:
             topo = (drag.ctopo, drag.ctopo2)
@@ -6839,7 +6852,7 @@ class PhysicsDriver:
             hfx=f["hfx"], qfx=f["qfx"], wspd=f["wspd"], br=f["br"],
             psim=f["fm"], psih=f["fh"], xland=f["xland"],
             u10=f["u10"], v10=f["v10"], corf=self.state.f,
-            dt=self.bldt_seconds, dx=cfg.dx,
+            dt=self.bldt_seconds, dx=dx,
             nonlocal_flux=cfg.shinhong_nonlocal_flux,
             scu_mixing=cfg.shinhong_scu_mixing,
             ke_dissipation=cfg.shinhong_ke_dissipation,

@@ -132,9 +132,12 @@ seam = run_mpas_column_batch(
   feeds `len_disp / meshDensity**0.25` per cell
   (mpas_atmphys_driver_convection.F:718); WRF's GFDRV itself takes
   dx(i,j), so this is the WRF interface, not an extension. Omitting it
-  keeps the scalar `dx_m` for every column. GF and New Tiedtke
-  (`cu_physics = 3`, `16`) always read it; the scalar `dx_m` feeds
-  everything else.
+  keeps the scalar `dx_m` for every column. GF, New Tiedtke and the
+  4.8 Shin-Hong generations (`bl_pbl_physics = 11`, `shinhong_version`
+  `"wrf_481"` or `"wrf_480"`) read it; their schemes take the spacing per
+  column (bl_shinhong.F90 `dxmeter(its:ite)`). The scalar `dx_m` still
+  feeds everything else. Shin-Hong `"wrf_461"` takes one `dx, dy` and is
+  refused when the per-column spacings differ.
 - `physics={"cumulus_cell_dx": True, ...}` (hex forecasts:
   `--physics cumulus_cell_dx=true`) makes the cumulus schemes that read one
   nominal `dx_m` read `dx_column_m` too. Off by default. It serves
@@ -157,12 +160,13 @@ seam = run_mpas_column_batch(
     one DX).
   - Not covered: the call interval (`cudt`, STEPCU) and KF's running-mean
     window, which come from the time step and not from `dx`, and every
-    non-cumulus reader of `dx_m` (surface layer, PBL, mixing).
+    other non-cumulus reader of `dx_m` (surface layer, PBL, mixing).
 - `physics={"physics_cell_dx": True, ...}` (hex forecasts:
   `--physics physics_cell_dx=true`) makes the orographic drag and the surface-layer gust read
-  `dx_column_m`. Off by default. It serves `gwd_opt = 1` (every
-  `gwdo_version`) and `gwd_opt = 3`, and the subgrid gust of the surface
-  layers `sf_sfclay_physics` 1, 5, 7 and 91.
+  `dx_column_m`. Off by default. It serves `gwd_opt = 1` and `gwd_opt = 3`,
+  and the subgrid gust of the surface layers `sf_sfclay_physics` 1, 5, 7 and
+  91. This seam carries no ELVMAX, so `gwd_opt = 1` runs here with
+  `gwdo_version = "wrf_471"` only.
   - The gust is 0 up to 5 km and grows with the spacing (0.32 m/s at 10 km,
     0.46 m/s at 20 km). MPAS v8.4.2 passes the MM5, revised MM5 and MYNN
     surface layers each cell's spacing; Pleim-Xiu is not in MPAS.

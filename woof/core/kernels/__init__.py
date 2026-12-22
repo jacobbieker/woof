@@ -1032,7 +1032,7 @@ def module_source(name: str, *, kernel_dir: Path = _KDIR, fast_libm: bool | None
         from woof.core.thompson_f32 import rewrite_source
         return rewrite_source(module_source("thompson", kernel_dir=kernel_dir))
     if name == "smag2d_wfaces":
-        # GPUWM_SMAG_W_STRESS_CACHE's unit (opt-in): smag2d's whole module
+        # The default w stress's unit: smag2d's whole module
         # source, then the face-deformation W route, so the route reuses
         # smag2d's functions as smag2d compiles them; smag2d is unchanged.
         return (module_source("smag2d", kernel_dir=kernel_dir)

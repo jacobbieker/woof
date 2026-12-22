@@ -52,6 +52,7 @@ from typing import Any, Mapping
 
 import numpy as np
 
+from ._registry import add_diag_field
 from .utils import Direction
 
 GROUP = "diagnostics"
@@ -203,13 +204,7 @@ def extend_registry(root, config: Any) -> None:
         package = row["gates"][0]
         if package not in active:
             continue
-        if struct.find(f"./var[@name='{name}']") is None:
-            ET.SubElement(struct, "var", {
-                "name": name, "type": "real", "dimensions": " ".join(row["dimensions"]),
-                "units": row["attrs"]["units"], "description": row["attrs"]["long_name"],
-                "default_value": "0.0", "packages": package})
-        if stream is not None and stream.find(f"./var[@name='{name}']") is None:
-            ET.SubElement(stream, "var", {"name": name, "packages": package})
+        add_diag_field(struct, stream, name, row, package)
 
 
 # ---------------------------------------------------------------------------
