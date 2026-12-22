@@ -95,6 +95,8 @@ def configure(config, given: Mapping[str, str]):
         raise ValueError(f"--physics aer_opt={aerosol.option} acts on the RRTMG shortwave of an MPAS v8.4.2 suite "
                          "(config_radt_sw_scheme='rrtmg_sw'); this run has "
                          f"radiation_sw={config.selectors.get('radiation_sw')!r} on the {table} table")
+    from .solar_forcing_v842 import require_cuda_shortwave
+    require_cuda_shortwave(config, f"aer_opt={aerosol.option}")
     if config.options.get("config_microp_scheme") == "mp_thompson_aerosols":
         raise ValueError(f"--physics aer_opt={aerosol.option}: mp_thompson_aerosols hands its own aerosol to the "
                          "shortwave (MPAS's aer_opt = 3); choose one")
