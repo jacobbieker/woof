@@ -307,12 +307,21 @@ def register_cli(subparsers):
                     help="WRFDA lightning_min_rh, percent (default 85)")
     rd = p.add_argument_group("radar (opt-in, experimental; WRFDA use_radarobs)")
     rd.add_argument("--radar-obs", type=Path, default=None,
-                    help="WRFDA's ob.radar (radial velocity super-observations, use_radar_rv); 3D-Var")
+                    help="WRFDA's ob.radar (radial velocity and reflectivity super-observations); 3D-Var")
     rd.add_argument("--fgat-radar-obs", type=Path, action="append", default=[],
                     help="one time slot's radar file (ob01.radar, ob02.radar, ...), in slot order, one per --fgat-obs")
     rd.add_argument("--radar-max-error-rv", type=positive_float, default=None,
                     help="WRFDA max_error_rv: a radial velocity further than this many errors from the first guess is "
                          "rejected (default 5)")
+    rd.add_argument("--radar-use", default="rv",
+                    help="what to assimilate, a comma list: rv radial velocity (default), rhv rain, snow and graupel "
+                         "retrieved from reflectivity (WRFDA use_radar_rhv; needs --cloud-cv-options 2 or 3)")
+    rd.add_argument("--radar-null-echo", action="store_true",
+                    help="echo-free levels (-999.99 dBZ) pull a first guess above -15 dBZ down to it (WRFDA "
+                         "radar_non_precip_opt = 1); without it they are not used")
+    rd.add_argument("--radar-rhv-errors", default=None, metavar="RAIN,SNOW,GRAUPEL",
+                    help="errors of the retrieved mixing ratios, g/kg (WRFDA radar_rhv_err_opt = 2, its defaults "
+                         "0.15,0.15,0.15); default: from the reflectivity's error, 0.5 to 1 g/kg")
     m = p.add_argument_group("multi-incremental (opt-in; WRFDA multi_inc)")
     m.add_argument("--multi-inc", type=int, choices=(0, 1, 2), default=0,
                    help="WRFDA multi_inc: 0 one resolution (default); 1 stage 1, write the innovations "
@@ -653,8 +662,11 @@ def _radar_kwargs(args, *, fgat: bool) -> tuple[dict, dict | None]:
     ``({}, None)`` without radar; refusals are ValueErrors."""
     one, slots = args.radar_obs, list(args.fgat_radar_obs)
     if one is None and not slots:
-        if args.radar_max_error_rv is not None:
-            raise ValueError("--radar-max-error-rv needs --radar-obs or --fgat-radar-obs")
+        given = [f for f, on in (("--radar-max-error-rv", args.radar_max_error_rv is not None),
+                                 ("--radar-use", args.radar_use != "rv"), ("--radar-null-echo", args.radar_null_echo),
+                                 ("--radar-rhv-errors", args.radar_rhv_errors is not None)) if on]
+        if given:
+            raise ValueError(f"{', '.join(given)} need --radar-obs or --fgat-radar-obs")
         return {}, None
     if args.var4d or args.multi_inc or args.ensemble_member or args.use_4denvar:
         raise ValueError("radar observations are ported for 3D-Var and FGAT, not --4dvar, --multi-inc or an ensemble")
@@ -674,10 +686,22 @@ def _radar_kwargs(args, *, fgat: bool) -> tuple[dict, dict | None]:
             raise ValueError(f"radar file {path} is not a file")
     from woof.da.var.radar_wrfda import RadarOptions
 
+    use = [u.strip() for u in str(args.radar_use).split(",") if u.strip()]
+    if not use or set(use) - {"rv", "rhv"}:
+        raise ValueError(f"--radar-use {args.radar_use!r}: a comma list of rv, rhv")
     kw = {} if args.radar_max_error_rv is None else {"max_error_rv": float(args.radar_max_error_rv)}
-    options = RadarOptions(**kw)
-    recipe = {"files": [{"name": Path(p).name, "sha256": _sha256(p)} for p in paths], "use": ["rv"],
+    if args.radar_rhv_errors is not None:
+        try:
+            kw["rhv_errors"] = tuple(float(v) for v in str(args.radar_rhv_errors).split(","))
+        except ValueError:
+            raise ValueError(f"--radar-rhv-errors {args.radar_rhv_errors!r}: three numbers, g/kg") from None
+    options = RadarOptions(use_rv="rv" in use, use_rhv="rhv" in use, null_echo=args.radar_null_echo, **kw)
+    if options.use_rhv and not args.cloud_cv_options:
+        raise ValueError("--radar-use rhv needs --cloud-cv-options 2 or 3 (the hydrometeors' control variables)")
+    recipe = {"files": [{"name": Path(p).name, "sha256": _sha256(p)} for p in paths], "use": [u for u in ("rv", "rhv") if u in use],
               "max_error_rv": options.max_error_rv}
+    if options.use_rhv:
+        recipe.update(null_echo=options.null_echo, rhv_errors=options.rhv_errors)
     return {"radar": paths if fgat else paths[0], "radar_options": options}, recipe
 
 

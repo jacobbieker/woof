@@ -1,4 +1,5 @@
-"""WRFDA's radar assimilation (``use_radarobs``): the ``ob.radar`` file and Doppler radial velocity (EXPERIMENTAL).
+"""WRFDA's radar assimilation (``use_radarobs``): the ``ob.radar`` file, Doppler radial velocity and
+hydrometeors retrieved from reflectivity (EXPERIMENTAL).
 
 A port of WRFDA 4.8.1's ``da_radar`` (the same code in 4.7.1) for a regional
 ARW first guess held as one tile:
@@ -19,17 +20,30 @@ ARW first guess held as one tile:
 
   with ``x``, ``y`` the grid distance times ``ds`` and ``z`` the height above
   the radar, and ``da_check_max_iv_radar`` (``max_error_rv`` errors);
+  with ``use_rhv`` (``use_radar_rhv``, ``radar_rhv_opt = 1``) each reflectivity
+  becomes rain, snow and graupel mixing ratios (Gao and Stensrud 2012):
+  the background's temperature splits ``Z = 10**(dBZ/10)`` between them and
+  ``q = (part Z / c)**(1/1.75) / rho``, with ``c`` 3.63e9 rain, 4.26e11 wet
+  snow, 9.80e8 dry snow and 4.33e10 graupel; no max-error check applies to them;
 * :class:`RadarTerm`: ``da_transform_xtoy_radar`` and its adjoint.  ``p``,
   ``rho`` and ``ps`` are not perturbed; the rain increment enters ``vt`` only
   with hydrometeor control variables (``cloud_cv_options`` 2 or 3) and the
   vertical velocity only where the caller's increment has one (4D-Var): WRFDA's
-  3D-Var gives ``w`` an increment with ``cloud_cv_options = 1`` alone.
+  3D-Var gives ``w`` an increment with ``cloud_cv_options = 1`` alone.  The
+  retrieved hydrometeors are observations of ``qrn``, ``qsn`` and ``qgr``
+  themselves and need those control variables.
+
+Two upstream faults are corrected by default and kept in exact mode
+(``GPUWM_WRF_EXACT=1``): with ``radar_non_precip_opt = 0`` ("off") WRFDA still
+retrieves from an echo-free level (-999.99), which assimilates zero rain, snow
+and graupel there; and at exactly 0 degrees C it retrieves dry snow from a
+reflectivity whose snow part is all wet, which is zero snow.
 
 FGAT reads ``ob01.radar`` .. ``obNN.radar``, one per slot, each against its own
 first guess, with ``H'`` linearised about it (``iv%radar%model_*``).
 
-Not ported, refused by name: the reflectivity operators (``use_radar_rf``) and
-``cloud_cv_options = 1``.  WRFDA's arithmetic is binary64; the powers are
+Not ported, refused by name: the reflectivity operators (``use_radar_rf``), the
+background-dependent retrieval (``radar_rhv_opt = 2``) and ``cloud_cv_options = 1``.  WRFDA's arithmetic is binary64; the powers are
 correctly rounded (:mod:`woof.core.crmath_vec`), so against a glibc build the
 words may differ by a libm ulp.
 
@@ -58,6 +72,12 @@ BELOW_MODEL_SURFACE = -6
 #: ``qrrc``: no fall speed at or below this rain mixing ratio (g/kg).
 QRRC = 0.01
 _REPORT = fortran_format_fields("(A12,3X,A19,2X,2(F12.3,2X),F8.1,2X,I6)")
+#: Z's coefficients (``Z = c (rho q)**1.75``): rain, wet snow, dry snow, graupel; ``leh2 = 17.5``.
+ZRN, ZWS, ZDS, ZGR = 3.63e9, 4.26e11, 9.80e8, 4.33e10
+LEH2 = 17.5
+RHV = ("rrn", "rsn", "rgr")
+#: a level whose retrieval was not needed (WRFDA's -5)
+NOT_NEEDED = -5
 #: xb's hydrometeors and the first guess's names for them.
 _HYDRO = (("qcw", "QCLOUD"), ("qrn", "QRAIN"), ("qci", "QICE"), ("qsn", "QSNOW"), ("qgr", "QGRAUP"))
 
@@ -71,6 +91,21 @@ class RadarOptions:
     max_error_rv: float = 5.0
     #: the value that marks an echo-free observation (``radar_non_precip_rf``)
     non_precip_rf: float = -999.99
+    #: rain, snow and graupel retrieved from reflectivity (``use_radar_rhv``)
+    use_rhv: bool = False
+    #: echo-free levels pull a precipitating background towards -15 dBZ (``radar_non_precip_opt = 1``)
+    null_echo: bool = False
+    #: errors (g/kg) of retrieved rain, snow, graupel (``radar_rhv_err_opt = 2``); None: from the
+    #: reflectivity's, clamped to 0.5-1 g/kg (``radar_rhv_err_opt = 1``)
+    rhv_errors: tuple | None = None
+
+    def __post_init__(self):
+        if not (self.use_rv or self.use_rhv):
+            raise ValueError("radar options with nothing to assimilate (use_rv, use_rhv)")
+        if self.rhv_errors is not None and (len(self.rhv_errors) != 3 or min(self.rhv_errors) <= 0):
+            raise ValueError(f"rhv_errors {self.rhv_errors!r}: three positive errors (rain, snow, graupel; g/kg)")
+        if not self.use_rhv and (self.null_echo or self.rhv_errors is not None):
+            raise ValueError("null_echo and rhv_errors belong to the retrieved hydrometeors (use_rhv)")
 
 
 @dataclass
@@ -346,6 +381,79 @@ def _beam(t: ObsType, ds: float):
     return rep, x, y, z, np.sqrt(x * x + y * y + z * z)
 
 
+def background_dbz(qrn, qsn, qgr, tc, rho) -> np.ndarray:
+    """``da_radar_rf`` in dBZ: the reflectivity of rain, snow and graupel (snow wet from 0 degrees C up)."""
+    zr, zg = (c * (rho * np.maximum(0.0, q)) ** 1.75 for c, q in ((ZRN, qrn), (ZGR, qgr)))
+    zs = np.where(tc < 0.0, ZDS, ZWS) * (rho * np.maximum(0.0, qsn)) ** 1.75
+    return 10.0 * np.log10(np.maximum(zr + zs + zg, 1.0e-20))
+
+
+def _exact() -> bool:
+    import os
+
+    return os.environ.get("GPUWM_WRF_EXACT", "") == "1"
+
+
+def retrieve(dbz, tc, rho, *, exact: bool | None = None):
+    """Rain, snow and graupel (kg/kg) from reflectivity, ``radar_rhv_opt = 1``; ``None`` species are NaN.
+
+    ``dbz`` over 65 counts as 65.  Above 5 degrees C all of ``Z`` is rain, below
+    -5 none; in between rain's part is ``(tc + 5) / 10``.  The rest is shared
+    by snow (wet from 0 degrees C up) and graupel in proportion to their
+    coefficients.
+    """
+    exact = _exact() if exact is None else exact
+    z = 10.0 ** (np.minimum(dbz, 65.0) * 0.1)
+    rain = np.where(tc >= 5.0, 1.0, np.where(tc >= -5.0, (tc + 5.0) / 10.0, 0.0))
+    wet = tc >= 0.0
+    cs = np.where(wet, ZWS, ZDS)
+    snow, graupel = (np.where(tc >= -5.0, 1.0 - rain, 1.0) * c / (cs + ZGR) for c in (cs, ZGR))
+
+    def q(part, c):
+        with np.errstate(divide="ignore"):
+            return np.where(part > 0.0, np.exp(np.log(part * z / c) / 1.75) / rho, np.nan)
+
+    qs = q(snow, cs)
+    if exact:   # da_get_innov_vector_radar.inc: "model_tc > 0" takes wet snow, whose part exists from 0 up
+        qs = np.where((tc == 0.0) & (snow > 0.0), 0.0, qs)
+    return q(rain, ZRN), qs, q(graupel, ZGR)
+
+
+def _retrieved(t: ObsType, o: RadarOptions, ob_rf, inside, tc, rho, model) -> None:
+    """The ``use_radar_rhv`` part of ``da_get_innov_vector_radar`` (first outer loop)."""
+    f = t.fields["rf"]
+    exact = _exact()
+    good = inside & (np.abs(ob_rf - MISSING_R) > 1.0) & (f.qc >= 0)
+    bg = background_dbz(*model, tc, rho)
+    t.extra["bg_rf"] = np.where(good, bg, MISSING_R)
+    f.inv[good] = ob_rf[good] - bg[good]
+    null = good & (np.abs(ob_rf - o.non_precip_rf) < 0.1)
+    dbz = ob_rf.copy()
+    if o.null_echo:
+        dry = null & (bg <= -15.0)
+        dbz[null] = -15.0
+    else:
+        dry = np.zeros_like(null) if exact else null
+    use = good & ~dry
+    got = retrieve(dbz[use], tc[use], rho[use], exact=exact)
+    if dry.any():
+        f.qc[dry] = NOT_NEEDED
+    for n, v in enumerate(RHV):
+        g = Field(np.full(ob_rf.size, MISSING_R), np.full(ob_rf.size, MISSING_DATA, dtype=np.int64),
+                  np.full(ob_rf.size, MISSING_R))
+        g.qc[dry] = NOT_NEEDED
+        q, rows = got[n], np.flatnonzero(use)
+        have = ~np.isnan(q)
+        if o.rhv_errors is None:
+            e = f.error[use] * np.where(have, q, MISSING_R) * np.log(10.0) / LEH2
+            g.error[use] = np.minimum(0.001, np.maximum(0.0005, e))
+        else:
+            g.error[use] = o.rhv_errors[n] * 0.001
+        g.qc[rows[have]] = 0
+        g.inv[rows[have]] = q[have] - model[n][rows[have]]
+        t.fields[v] = g
+
+
 def innovations(obs: WrfdaObs, xb: dict, *, options: RadarOptions | None = None) -> WrfdaObs:
     """``da_get_innov_vector_radar`` (first outer loop) and ``da_check_max_iv_radar``.
 
@@ -396,6 +504,8 @@ def innovations(obs: WrfdaObs, xb: dict, *, options: RadarOptions | None = None)
         f.inv[use] = ob["rv"][use] - rv / r[use]
         if o.check_max_iv:
             iw._max_error_qc(f, f.qc > FAILS_ERROR_MAX, o.max_error_rv)
+    if o.use_rhv:
+        _retrieved(t, o, ob["rf"], inside, at("t") - 273.15, rho, (qrn, at("qsn"), at("qgr")))
     return iv
 
 
@@ -412,15 +522,18 @@ def innovations_fgat(obs: WrfdaObs, xbs: Sequence[dict], **kw) -> WrfdaObs:
 
 
 # --------------------------------------------------------------------------- H' and H'^T
+_QOF = {"rrn": "qrn", "rsn": "qsn", "rgr": "qgr"}
+
+
 class RadarTerm:
     """``da_transform_xtoy_radar`` and its adjoint as a :class:`~woof.da.var.cost.ObsTerm`.
 
     ``iv`` is :func:`innovations`' output (each report's ``H'`` is about its
     own slot's background), ``xb`` gives the grid.  ``y`` is ``rv`` over every
-    report's levels; ``mask`` is ``qc >= 0``; :meth:`jo_split` is
+    report's levels, then the retrieved ``rrn``, ``rsn`` and ``rgr`` when ``iv`` has them; ``mask`` is ``qc >= 0``; :meth:`jo_split` is
     ``da_jo_and_grady_radar``'s sum.  ``x`` may carry ``qrn`` (hydrometeor
     control variables) and ``w`` ``(nx, ny, nz+1)`` (4D-Var); without them
-    those increments are zero.  :meth:`ad` returns ``qrn`` when ``with_hydro``
+    those increments are zero.  :meth:`ad` returns ``qrn`` (and ``qsn``, ``qgr``) when ``with_hydro``
     and ``w`` when ``with_w``.
     """
 
@@ -433,7 +546,9 @@ class RadarTerm:
         self.t = t
         self.with_hydro, self.with_w = bool(with_hydro), bool(with_w)
         self.shape = tuple(int(n) for n in np.shape(xb["t"]))
-        self.fields = ("rv",)
+        self.fields = ("rv",) + tuple(v for v in RHV if v in t.fields)
+        if len(self.fields) > 1 and not self.with_hydro:
+            raise ValueError("retrieved hydrometeors need hydrometeor control variables (cloud_cv_options 2 or 3)")
         self.m = len(t.fields["rv"])
         self.interp = _Interp(t.extra["geometry"], self.shape[2])
         rep, self.x, self.y, self.z, self.r = _beam(t, float(xb["ds"]))
@@ -470,9 +585,12 @@ class RadarTerm:
         if "qrn" in x:
             vt = self.c1 * (at(x["qrn"]) * 1000.0) * self.c2
         ok = self.use["rv"]
-        y = np.zeros(self.m)
+        y = np.zeros(self.size)
         rv = at(x["u"]) * self.x + at(x["v"]) * self.y + (w - vt) * self.z
-        y[ok] = rv[ok] / self.r[ok]
+        y[:self.m][ok] = rv[ok] / self.r[ok]
+        for k, v in enumerate(self.fields[1:], start=1):
+            if _QOF[v] in x:
+                y[k * self.m:(k + 1) * self.m] = np.where(self.use[v], at(x[_QOF[v]]), 0.0)
         return y
 
     def ad(self, y) -> dict:
@@ -491,9 +609,14 @@ class RadarTerm:
             gw[..., 1:] = gw[..., 1:] + 0.5 * wh
             g["w"] = gw
         if self.with_hydro:
-            g["qrn"] = np.zeros(self.shape)
+            q = dict.fromkeys(("qrn", "qsn", "qgr"), np.zeros(self.m))
+            for k, v in enumerate(self.fields[1:], start=1):
+                q[_QOF[v]] = np.where(self.use[v], y[k * self.m:(k + 1) * self.m], 0.0)
             vt = -rv * self.z
-            self.interp.ad3(g["qrn"], np.where(self.wet, vt * self.c1 * self.c2 * 1000.0, 0.0))
+            q["qrn"] = np.where(self.wet, (q["qrn"] * 1000.0 + vt * self.c1 * self.c2) * 1000.0, q["qrn"])
+            for name, a in q.items():
+                g[name] = np.zeros(self.shape)
+                self.interp.ad3(g[name], a)
         self.interp.ad3(g["v"], rv * self.y)
         self.interp.ad3(g["u"], rv * self.x)
         return g

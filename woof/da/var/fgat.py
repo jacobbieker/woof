@@ -51,7 +51,7 @@ __all__ = ["time_slots", "slot_minutes", "read_obs_ascii_fgat", "slot", "concat"
 
 #: ``extra`` arrays per report and per level (anything else is refused rather than guessed).
 _EXTRA_PER_REPORT = ("ref_p", "stn_x", "stn_y", "stn_elv", "model_ps")
-_EXTRA_PER_LEVEL = ("zk", "height_qc", "model_p", "model_rho", "model_qrn")
+_EXTRA_PER_LEVEL = ("zk", "height_qc", "model_p", "model_rho", "model_qrn", "bg_rf")
 
 
 def time_slots(nt: int, tmin: str, tana: str, tmax: str) -> tuple[np.ndarray, int | None]:
