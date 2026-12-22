@@ -237,6 +237,24 @@ Metal, and refuses what it does not port by name.
    `tests/test_wrf_hydro_gw2d_parity.py`, with its exchange with the
    diffusive channel (the gwOption block of drive_CHANNEL and HYDRO_drv's
    head correction, `tests/test_wrf_hydro_diffusive_parity.py`); 4 remains).
+4b. **WRF 4.8.1's hydro/** (opt-in, `--wrf-hydro-version wrf_481`,
+   `[wrf_hydro] version`, `WOOF_WRF_HYDRO_VERSION`; the default stays
+   `wrf_471`).  `diff -r` of the two trees: besides the build system, 4.8.1
+   (a) commits every Route_Link reach but TYPEL = 1 after routing
+   (module_channel_routing.F90 :879), so a reservoir reach keeps the outflow
+   its reservoir wrote, where 4.7.1 commits every reach but TYPEL = 2 and
+   overwrites that outflow with tmpQLINK's zero (the lake's water never
+   leaves it); (b) adds `diversions_file` and Routing/Diversions, applied
+   only in drive_CHANNEL_RSL (UDMP_OPT = 1, not ported): an empty value is
+   read, a named file refused; (c) prints SUBMUSKINGCUNGE's negative-QLOSS
+   warning only when ChannK /= 0 (no word moves); (d) gives nudging's
+   timeSlicePath a default (nudging is not ported).  The hydro.namelist
+   template is byte-identical.  Graded: `tests/test_wrf_hydro_channel_parity.py`
+   (`build_channel.sh ... wrf_481`) and the coupled oracle's reach481 and
+   musk481 variants (`build_coupled.sh ... wrf_481`, which adds
+   Routing/Diversions and utils/fortglob).  WRF 4.8's Noah-MP is the v5
+   refactor (UCAR licence), which WOOF does not read; the Noah-MP hooks stay
+   those of the v4.x submodule.
 5. **Configuration** (**done** in the opt-in: `woof_wrf_hydro.namelist`,
    `tests/test_wrf_hydro_namelist.py`, held to WRF 4.7.1's template and
    read_rt_nlst): `hydro.namelist` (`SUBRTSWCRT`, `OVRTSWCRT`,
