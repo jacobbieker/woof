@@ -201,9 +201,9 @@ _EXPLAINED: dict[str, tuple[frozenset[str], str]] = {
         "the fork section names the LGPL-3.0 opt-ins (the glibc libm port, the GSI lightning proxy) "
         "that the default build and the wheels do not carry"),
     "woof/optin.py": (
-        frozenset({"gpl-id"}),
+        frozenset({"gpl-id", "gpl-title"}),
         "the opt-in registry: names the LGPL-3.0 licence of the GSI lightning proxy it gates behind "
-        "WOOF_ENABLE_GSI_LIGHTNING; nothing under that licence ships by default"),
+        "WOOF_ENABLE_GSI_LIGHTNING, and GOTM's GNU GPL (WOOF_ENABLE_GOTM); nothing under them ships by default"),
     "woof/da/radar_tten.py": (
         frozenset({"gpl-id"}),
         "the docstring says the exact GSI gsdcloud port is LGPL-3.0 and so lives behind the "
