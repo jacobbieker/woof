@@ -120,7 +120,7 @@ def test_default_and_default_valued_sets_preserve_both_loader_source_routes():
         module = path.stem
         raw = path.read_text(encoding="utf-8")
         if module == "smag2d_wfaces":
-            # GPUWM_SMAG_W_STRESS_CACHE's unit (opt-in) is composed: smag2d's
+            # The w stress faces' unit is composed: smag2d's
             # whole module source (checked above, sorted first), then the unit's
             # own text, in both loader routes.
             expected = baseline["smag2d"] + raw

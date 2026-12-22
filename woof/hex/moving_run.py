@@ -241,12 +241,13 @@ def label_argv(arguments) -> list[str]:
 
 
 def segment_command(case, member, seg: Path, hours: float, history_minutes: float, engine=None, *,
-                    init_source: str, extra=(), cards: int = 1, source_id: str | None = None) -> list[str]:
+                    init_source: str, extra=(), cards: int = 1, source_id: str | None = None,
+                    lts: bool = True) -> list[str]:
     """One forecast segment on one member: the forecast door with the moving run's fixed flags.
 
     The fixed-region control (``woof hex moving fixed``) uses the same command, so the
     two differ only in the moves.  ``cards`` above one splits the region across that many
-    visible cards of this host (:func:`card_arguments`).
+    visible cards of this host (:func:`card_arguments`).  ``lts=False``: every cell on the mesh row's step.
     """
     from .moving_case import resolve_physics
     extra = [*extra, *card_arguments(cards, case, extra), *member_ocean_arguments(case, member, extra)]
@@ -254,9 +255,9 @@ def segment_command(case, member, seg: Path, hours: float, history_minutes: floa
         'forecast', '--mesh', member['mesh'], '--grid', member['grid'], '--static', member['static'],
         '--init', member['init'], '--start-time', case['start_time'], '--init-source', init_source,
         '--hours', repr(float(hours)), '--history-every-minutes', repr(float(history_minutes)),
-        '--dt', member['dt_seconds'], '--out', seg / 'fc', '--scratch', seg / 'scratch',
+        '--dt', member['dt_seconds'] if lts else 'row', '--out', seg / 'fc', '--scratch', seg / 'scratch',
         *(['--gpuwm-checkout', engine] if engine else []),
-        '--fullstep-local-timestep', '--fullstep-lts-mode', 'active', '--fullstep-lts-max-rate', '8',
+        *(['--fullstep-local-timestep', '--fullstep-lts-mode', 'active', '--fullstep-lts-max-rate', '8'] if lts else []),
         *resolve_physics(case, extra, source=source_id))
 
 
