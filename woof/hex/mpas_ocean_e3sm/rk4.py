@@ -23,8 +23,8 @@ docstring has the scheme). What E3SM does differently from v8.4.2:
 
 Held word for word to E3SM's routine compiled verbatim
 (``tools/e3sm_ocean_oracle``, ``tests/test_e3sm_ocean_oracle.py``). Wetting
-and drying, tidal and time-varying forcing, land ice and vertical remapping
-(which E3SM does not support under RK4) are refused with the lane's other
+and drying, time-varying forcing and vertical remapping (which E3SM does not
+support under RK4) are refused with the lane's other
 options (:func:`.split_step.check_config`).
 """
 from __future__ import annotations
@@ -37,7 +37,7 @@ from woof.hex.mpas_ocean import freq_filtered_thickness_v842 as fft
 from woof.hex.mpas_ocean import rk4_v842, vert_transport_v842
 
 from . import diagnostics as e3diag
-from . import eddy, tendency, vmix
+from . import eddy, land_ice, tendency, tides, vmix
 
 FILTER_TEND_KEY = "woof_e3sm_filter_btr_tend"
 
@@ -151,7 +151,7 @@ def rk4_step(*, dt: float, pools: dict, configs: dict, launch, surface_fields) -
                     m["maxLevelEdgeBot"], i32(ne), i32(nl), i32(filter_from_top(configs))))
             tendency.tend_tracer(dt=dt, mesh=m, layer_thickness=provis["layerThickness"], tracers=provis_tr,
                                  tracers_tend=tt, tracers_surface_flux=tsf, diagnostics=d, forcing=f,
-                                 configs=configs, launch=launch, sw_forcing=pools.get("swForcing"))
+                                 configs=configs, launch=launch, forcing_pools=pools)
         if stage < 3:
             # the substep state y_n + a_j k_j, its diagnostics and transport velocity
             launch("ocn_rk4_edges_e3sm", ne * nl, (
@@ -183,14 +183,16 @@ def rk4_step(*, dt: float, pools: dict, configs: dict, launch, surface_fields) -
     v842("ocn_rk4_cleanup_cells_v842", nc * nl, (tr_new, h_new, m["maxLevelCell"], i32(nc), i32(nl), i32(nt)))
     diag(new, new_tr)
     vmix.vmix_implicit(dt=dt, mesh=m, state=new, tracers=new_tr, diagnostics=d, forcing=f, configs=configs,
-                       launch=launch)
+                       launch=launch, tracers_level1=tr_cur, tracers_surface_flux=tsf)
     if on["config_prescribe_velocity"]:
         u_new[:ne] = u_cur[:ne]
     if on["config_disable_tr_all_tend"]:
         tr_new[:nc] = tr_cur[:nc]
     if on["config_prescribe_thickness"]:
         h_new[:nc] = h_cur[:nc]
+    tides.direct_thickness(mesh=m, vertical_mesh=vm, forcing=f, layer_thickness=h_new, configs=configs)
     diag(new, new_tr)
     transport_velocity(u_new)
+    land_ice.effective_density(mesh=m, state=st, forcing=f, configs=configs)
     surface_fields(mesh=m, state=st, diagnostics=d, forcing=f, configs=configs)
     eddy.reconstruct(mesh=m, diagnostics=d, configs=configs)

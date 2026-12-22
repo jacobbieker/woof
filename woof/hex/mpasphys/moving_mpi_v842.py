@@ -253,10 +253,20 @@ def prepare_moving(route, inputs, config, layout, payload, arguments, *, partiti
         wave_state=wave_state,
         restored=native.written_words() if route.carrier is not None else {},
         restore_receipt=restored,
-        accumulators=None if continuation is None else continuation.get('output_accumulators'),
+        accumulators=continued_accumulators(continuation, weights),
         window=None if session.precipitation_window is None else session.precipitation_window.snapshot(),
         surface_service=None if session.surface_service is None else session.surface_service.restart_state(),
         ocean_pwp=None if getattr(session, 'ocean_pwp', None) is None else session.ocean_pwp.restart_state())
+
+
+def continued_accumulators(continuation, weights):
+    """A same-mesh continuation's running accumulators; None after a remap (``weights``), which starts them again.
+
+    THE BREAKAGE THIS PREVENTS (2026-12-22, the first in-run refinement on this route, 40,932 to 43,999 cells): the
+    source mesh's accumulators, which only a same-mesh continuation reads, were cut with the new mesh's cell ids, so
+    a move onto a mesh with more cells stopped with an IndexError before its first step.
+    """
+    return None if continuation is None or weights is not None else continuation.get('output_accumulators')
 
 
 def _prepare_direct(route, inputs, config, layout, direct):

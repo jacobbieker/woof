@@ -21,9 +21,13 @@ docs/dev/WRFDA-4DVAR-PLAN.md, PR 4D.3).
 **Moisture.**  On a moist window (``Window.inputs`` holds qv, qc and qr:
 P3a's moist binding, mp_physics 0) ``moisture="advect"`` (the default there)
 starts the window's ``qv`` from ``g_qv`` and reads each slot's ``g_qv``
-back, as WRFDA's TL model advects ``g_moist``; qc and qr start at zero
-(``cloud_cv_options = 0``: WRFDA's transfer gives them no perturbation) and
-nothing observes them.  On a dry window ``moisture="persist"`` (the default
+back, as WRFDA's TL model advects ``g_moist``.  The hydrometeors start at
+zero with ``cloud_cv_options = 0`` (WRFDA's transfer gives them no
+perturbation) and from the TL state's ``qc qr qi qs qg`` with 2 or 3, those
+the window carries (WRFDA's ``f_g_qc`` ..; a dry window has none).  They are
+not handed back at the slots: nothing here observes them there, and they
+reach the observations through the model (the simplified physics, the
+moist density).  On a dry window ``moisture="persist"`` (the default
 there, and the only option) holds the ``qv`` perturbation constant over the
 window (its adjoint sums the slots' forcings): not WRFDA's moist TL, meant
 for the dry OSSE (L2).  Each option is refused on the other kind of
@@ -118,6 +122,7 @@ transpose to about 1e-6, and the minimiser needs 1e-12.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 
 import numpy as np
@@ -395,6 +400,14 @@ def _default_to_host(a) -> np.ndarray:
     return a.get() if hasattr(a, "get") else np.asarray(a)
 
 
+def _slot_steps(steps: Sequence, nsteps: int) -> tuple:
+    """``slot_steps`` checked: from state 0 to state ``nsteps``, ascending."""
+    out = tuple(int(k) for k in steps)
+    if len(out) < 2 or out[0] != 0 or out[-1] != nsteps or any(b <= a for a, b in zip(out, out[1:])):
+        raise ValueError(f"slot_steps {list(steps)}: the slots' states must ascend from 0 to the window's {nsteps}")
+    return out
+
+
 class WindowModel:
     """WRFDA's TL and AD model over ``window`` (a forwarded
     :class:`~woof.grad.wrfplus.window.Window`), one slot every
@@ -435,6 +448,11 @@ class WindowModel:
     ``"slot"``, an int, or ``None`` for the window's own
     ``checkpoint_every``; the module docstring).
 
+    ``slot_steps`` (with ``steps_per_slot=None``): the state each slot is
+    at, for a window whose steps differ in length (an adaptive forecast's,
+    ``Window(configs=...)``); ``sps`` is then their greatest common
+    divisor, what ``checkpoint="slot"`` keeps.
+
     :meth:`relinearise` moves the base to a new nonlinear run (an outer
     loop's :class:`~woof.da.var.outer4d.Trajectory`, through
     ``Window.forward(trajectory=...)``, or the window's own rerun from
@@ -442,9 +460,10 @@ class WindowModel:
     when ``to_device`` is the default.
     """
 
-    def __init__(self, window, steps_per_slot: int, *, moisture: str | None = None, to_device=None, to_host=None,
+    def __init__(self, window, steps_per_slot: int | None, *, moisture: str | None = None, to_device=None, to_host=None,
                  base: Sequence | None = None, base_rtol: float = 1e-5, base_end: dict | None = None,
-                 halo_start: str = "wrfplus", lbc: str | None = None, checkpoint=None):
+                 halo_start: str = "wrfplus", lbc: str | None = None, checkpoint=None,
+                 slot_steps: Sequence | None = None):
         moist = "qv" in tuple(getattr(window, "inputs", None) or ())
         if moisture is None:
             moisture = "advect" if moist else "persist"
@@ -457,11 +476,26 @@ class WindowModel:
             raise ValueError("moisture='persist' on a moist window: its qv tangent moves with the flow, "
                              "so the slots' g_qv are the window's ('advect')")
         self.moisture = moisture
+        #: The hydrometeors the TL state may start (WRFPLUS's g_moist package: none without
+        #: microphysics, though woof's window then carries qc and qr), and whether :meth:`ad`
+        #: returns their adjoint (``cloud_cv_options`` 2 or 3: FourDObsTerm sets it).
+        self.hydro = (tuple(k for k in t4.HYDRO_TL_KEYS if k in window.inputs)
+                      if moisture == "advect" and getattr(window, "physics", None) is not None
+                      and getattr(window, "mp_physics", 1) else ())
+        self.hydro_adjoint = False
         if to_device is None:
             _refuse_metal()
-        if steps_per_slot < 1:
-            raise ValueError(f"steps_per_slot must be >= 1, not {steps_per_slot}")
         self.window = window
+        self.slot_steps = None if slot_steps is None else _slot_steps(slot_steps, window.nsteps)
+        if self.slot_steps is not None:
+            if steps_per_slot is not None:
+                raise ValueError("slot_steps gives every slot's state; pass steps_per_slot=None with it")
+            #: each slot's time (s) from the window's start
+            self.slot_seconds = tuple(math.fsum(window.step_seconds[:k]) for k in self.slot_steps)
+            # the largest interval with a checkpoint at every slot state
+            steps_per_slot = math.gcd(*self.slot_steps)
+        elif steps_per_slot is None or steps_per_slot < 1:
+            raise ValueError(f"steps_per_slot must be >= 1, not {steps_per_slot}")
         self.sps = int(steps_per_slot)
         self.dtype = np.dtype(str(window._start["u"].dtype))
         if self.dtype != np.float64:
@@ -762,6 +796,10 @@ class WindowModel:
         if nslots < 2:
             raise ValueError(f"{nslots} slot(s): 4D-Var over a window needs at least 2 slots "
                              "(the start and the end); one slot is 3D-Var")
+        if self.slot_steps is not None:
+            if nslots != len(self.slot_steps):
+                raise ValueError(f"{nslots} slots; the window's slot_steps name {len(self.slot_steps)}")
+            return list(self.slot_steps)
         if self.window.nsteps != self.sps * (nslots - 1):
             raise ValueError(f"{nslots} slots {self.sps} steps apart need a window of "
                              f"{self.sps * (nslots - 1)} steps; it has {self.window.nsteps}")
@@ -792,6 +830,9 @@ class WindowModel:
         dx0["php"] = self._dev(to_window(g0["ph_2"]))
         if self.moisture == "advect":
             dx0["qv"] = self._dev(to_window(g0["qv"]))
+            for k in self.hydro:
+                if k in g0:
+                    dx0[k] = self._dev(to_window(g0[k]))
         for n, v in self.boundary_increment(g0, g_end).items():
             dx0[n] = self._dev(v)
         acc_names = {"u_2": "u", "v_2": "v", "t_2": "thp", "p": "p_pert"}
@@ -847,6 +888,8 @@ class WindowModel:
                "p": a0["p"], "ph_2": a["php"]}
         if self.moisture == "advect":
             out["qv"] = a["qv"]   # not one of wrfda_tl_start's fields either
+            if self.hydro_adjoint:
+                out.update({k: a[k] for k in self.hydro})
         out = {k: from_window(self._host(v)) for k, v in out.items()}
         if self.lbc == "wrfda":   # the tables' adjoint, through lbc_tl's
             base, consts, width, seconds = self._lbc_args()

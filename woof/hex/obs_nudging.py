@@ -866,6 +866,21 @@ def _suite_pbl_refusal(config) -> None:
                                    "without a surface layer")
 
 
+def suite_regime(xp, regime, pblh, lowest_layer):
+    """The suite's surface-layer REGIME on every column, with WRF's no-surface-layer regime (forecast.cu's fallback:
+    4 under a PBL deeper than the lowest layer, else 1) where the suite has none.
+
+    Those are the mesh's padding and the cells MPAS's surface layers leave at 0: over sea ice of half a cell or more
+    they put back the regime held from before the call (mpas_atmphys_driver_sfclayer.F), which a cold start begins at
+    0 and nothing then sets.  THE BREAKAGE THIS PREVENTS: fddaobs_vif's check ended every observation-nudged run
+    with such ice in it with WRF's STOP 6 (global 120 km, December).
+    """
+    out = xp.where(pblh > lowest_layer, xp.float32(4.), xp.float32(1.)).astype(xp.float32)
+    held = out[:regime.size]
+    out[:regime.size] = xp.where(regime == 0, held, regime)
+    return xp.ascontiguousarray(out)
+
+
 def suite_surface(session, config, nc: int, *, dz1, stepbl: int = 1):
     """The suite's PBL and surface-layer fields (MPAS ``diag_physics``), padded to the mesh's columns, per step.
 
@@ -874,10 +889,11 @@ def suite_surface(session, config, nc: int, *, dz1, stepbl: int = 1):
     mpas_atmphys_driver_sfclayer.F:648-694), U10/V10 ``u10``/``v10`` and TH2 ``th2m``.  STEPBL is the steps
     between PBL calls (``attach_v842``).  MPAS calls its PBL only with a surface layer
     (mpas_atmphys_driver.F, ``config_pbl_scheme`` under ``config_sfclayer_scheme``), so a suite without either
-    is refused.  Columns past the suite's cells (the mesh's padding) read WRF's no-surface-layer regime
-    (forecast.cu's fallback) from their zero PBL height, so fddaobs_vif's regime check reads 1 there, not 0.
+    is refused.  Columns without a regime (padding, thick sea ice) read WRF's fallback (:func:`suite_regime`).
     """
     import cupy as cp
+
+    from .mpasphys.ice_regime import nudging_regime
 
     _suite_pbl_refusal(config)
     lowest_layer = cp.ascontiguousarray(dz1)
@@ -887,11 +903,9 @@ def suite_surface(session, config, nc: int, *, dz1, stepbl: int = 1):
 
     def read():
         pblh = field("hpbl", cp.float32)
-        regime = cp.asarray(session.field("diag_physics", "regime")).reshape(-1).astype(cp.float32)
-        padded = cp.where(pblh > lowest_layer, cp.float32(4.), cp.float32(1.)).astype(cp.float32)
-        padded[:regime.size] = regime
+        regime = cp.asarray(nudging_regime(session)).reshape(-1).astype(cp.float32)
         return {"pblh": pblh, "kpbl": field("kpbl", cp.int32), "sfclay": 1, "stepbl": int(stepbl),
-                "regime": cp.ascontiguousarray(padded), "u10": field("u10", cp.float32),
+                "regime": suite_regime(cp, regime, pblh, lowest_layer), "u10": field("u10", cp.float32),
                 "v10": field("v10", cp.float32), "th2": field("th2m", cp.float32)}
     return read
 

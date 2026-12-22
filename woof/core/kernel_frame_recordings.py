@@ -2342,6 +2342,15 @@ CHAINED_UNITS_WITHOUT_A_PER_PLATFORM_ROW = MappingProxyType({
         "NVRTC 12.9.86; the kernel holds no per-level array.  Re-read on any "
         "device by tests/test_windfarm_fitch_cells.py::"
         "test_the_cells_unit_compiles_within_the_priced_frame.",
+    "windfarm_fitch_cells_480_composed":
+        "glibc_flt32.cuh + glibc_trig_flt32.cuh + windfarm_fitch.cu + "
+        "windfarm_fitch_cells_480.cu, assembled by "
+        "woof/core/windfarm_fitch.induction_module_source() and compiled "
+        "directly with MODULE_OPTIONS; windfarm_fitch_cells_480.cu fails "
+        "standalone (it calls windfarm_fitch.cu's wf_layer_area).  Priced "
+        "0 B: fitch_induction_cells holds no per-level array.  Re-read on any "
+        "device by tests/test_windfarm_fitch_cells_480.py::"
+        "test_the_induction_unit_compiles_within_the_priced_frame.",
 })
 
 
