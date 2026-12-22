@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from test_nest_spawn_init import _experiment, _live_parent
+import test_nest_spawn_init as micro
 
 pytestmark = pytest.mark.gpu
 
@@ -14,7 +14,7 @@ def _gpu_parent(exp):
     from woof.core.state import DomainState
     from woof.ingest.nest_init import ParentInitView
 
-    host, _ = _live_parent(exp)
+    host, _ = micro._live_parent(exp)
     state = DomainState(exp.root.run)
     for name, value in vars(host.state).items():
         if isinstance(value, np.ndarray):
@@ -36,13 +36,14 @@ class _Preparer:
         self.prepared_by_grid_id[child_dc.grid_id] = SimpleNamespace()
 
 
-def test_the_store_holds_the_resident_newborns_words():
+def test_the_store_holds_the_resident_newborns_words(monkeypatch):
     import cupy as cp
     from woof.core import streaming
     from woof.ingest.nest_spawn_init import spawn_child_from_parent
     from woof.ingest.tiled_spawn import materialize_tiled_spawn
 
-    exp = _experiment()
+    monkeypatch.setattr(micro, "NZ", 10)  # a store needs more levels than Noah-MP's 7 layers
+    exp = micro._experiment()
     child_dc = exp.domains[1]
     cfg = child_dc.run
     parent = _gpu_parent(exp)
