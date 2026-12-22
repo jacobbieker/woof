@@ -1819,8 +1819,9 @@ arithmetic are in `woof/data/wrf_radiation/flg/PROVENANCE.md`). In the
 forecast column the per-level storage was already a global workspace
 sized by the column, so the local frame does not grow (928 B on sm_86 at
 both tiers); the workspace grows from 30,301 to 77,101 words per column
-at 100 and 256 layers, and admission prices it per domain. Past 256 is
-refused by name. The hex option-matrix row runs on CUDA at 149
+at 100 and 256 layers. Columns are launched in chunks of about 2 GiB of
+workspace, which admission prices; one launch over 8 GiB overflowed the
+kernel's 32-bit offset. Past 256 is refused by name. The hex option-matrix row runs on CUDA at 149
 levels ([the record](../kernel_local_memory_bounds.md)).
 
 ### KF-family capped-downdraft rain floor is a quirk correction
@@ -4441,7 +4442,8 @@ flash rates as `w`, divergence and `qv` pseudo-observations, ported from
 WRFDA 4.8.1. `woof var-lightning-obs` writes WRFDA's file from MTG LI
 flashes or a flash CSV; the flash rate unit is per product (MTG LI and GLM:
 Fierro's 9 km2 per 10 min; `--unit-product wrfda`: WRFDA's 81 km2 per 30 min), and a
-table with no product and no stated unit is refused. On a synthetic case it matches compiled WRFDA
+table with no product and no stated unit is refused. WRFDA evaluates the humidity operator's
+Magnus factor on kelvin instead of Celsius; woof corrects it by default. On a synthetic case exact mode matches compiled WRFDA
 4.8.1 in 3D-Var and FGAT to 1e-14 or better in the cost; for FGAT the
 oracle needs a patch, because WRFDA cannot read lightning per slot.
 WRFDA's radar radial velocity (experimental; `woof var --radar-obs ob.radar`, or
