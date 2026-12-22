@@ -28,6 +28,7 @@ specifics here.
   - [256-level columns for Fu-Liou-Gu radiation](#256-level-columns-for-fu-liou-gu-radiation)
   - [KF-family capped-downdraft rain floor is a quirk correction](#kf-family-capped-downdraft-rain-floor-is-a-quirk-correction)
   - [Clear-sky surface shortwave in history](#clear-sky-surface-shortwave-in-history)
+  - [Dudhia shortwave: aerosol and eclipse inputs](#dudhia-shortwave-aerosol-and-eclipse-inputs)
 - [Hex (MPAS) model](#hex-mpas-model)
   - [Hex (MPAS) parity with WRF's options](#hex-mpas-parity-with-wrfs-options)
   - [RUC hydraulic SPP on the RRFS route (`&spp config_spp_lsm`, correct mode)](#ruc-hydraulic-spp-on-the-rrfs-route-spp-config_spp_lsm-correct-mode)
@@ -1001,6 +1002,11 @@ Inserting the new firebrands into the particle arrays
 is parallel too: a count, a check, a write and a consume kernel give the
 serial insert's particles, identifiers and counters word for word; a
 refused insert still raises at the insert.
+Compacting the particle arrays and folding the landings into the history
+fields (area, burn mask, risk, likelihood) also ran on one GPU thread;
+they now run on parallel launches with the serial kernels' words. A
+138 x 138 x 60 fire case with firebrands steps in 22.6 to 24.4 ms instead
+of 31.2 to 32.4 ms on an A6000 (four interleaved pairs, same output words).
 `woof.radtran`'s two-stream solver can opt in to an energy-conserving
 Lambert surface (`twostream_lambert flux`). By default it keeps libRadtran
 twostr's surface condition, which reflects 2/sqrt(3)*A*F; the opt-in reflects
@@ -1120,7 +1126,8 @@ dicts).
   `kf_capped_downdraft_rain_floor`, `diff_metrics_seam_slope`,
   `pd_adv_west_courant`, `eps_deng_w_factor`,
   `rhs_ph_specified_x_fourth`, `afwa_ptype_cloud_top_intent`,
-  `rrtm_lw_cold_cloud_ice` and `diff_6th_rate_per_second` (WRF route);
+  `rrtm_lw_cold_cloud_ice`, `diff_6th_rate_per_second` and
+  `wdm7_rain_fall_conserves_water` (WRF route);
   `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
   flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
   `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1273,6 +1280,13 @@ dicts).
   shortwave does; off (exact mode) it is WRF's arithmetic (finding FQ19).
   Before this, woof radiated that cold cloud as liquid in both
   radiation schemes; Dudhia's shortwave now re-phases it as WRF does.
+- `wdm7_rain_fall_conserves_water` (WDM7, `mp_physics = 26` with
+  `wdm7_version = "wrf_481"`, WRF route). WRF 4.8.1 caps the rain arriving
+  at a level by what the level above still holds after that level was
+  emptied, and loses the rest: native 4.8.1 loses 0.2% of the column's
+  water at 64 levels and 0.5% at 256 in three 60 s calls, where 4.6.1
+  loses none. The option hands on what the level above gave up; off
+  (exact mode) it is WRF's arithmetic (finding FQ21).
 - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).
   WRF's sixth-order filter removes the fraction `diff_6th_factor` of the
   2dx mode every step, so its damping per second goes as `1/dt` and the
@@ -1572,6 +1586,24 @@ set, so its output can change from one run to the next (finding FQ15).
 WOOF computes each point's own terms. It is word-exact against native
 4.8.1 with that one guard removed, except for one reflectivity word that
 is NaN in WRF and -35 dBZ in WOOF; 4.6.1 has the same reflectivity word.
+Its rain fall also loses rain, and default WDM7 runs correct that:
+`wdm7_rain_fall_conserves_water` (finding FQ21) is on in correct mode, so
+default WDM7 results change again. It matters for heavy rain at long
+steps: over 30 minutes on idealised storm columns, native 4.8.1's rain
+was within 0.2% of the corrected build's at 6 and 20 s steps, and 10 to
+14% low in the heaviest column at 60 s. Exact mode does not apply it.
+
+Four schemes keep an upstream change to WRF in exact mode, so an exact-mode
+forecast with them can differ from WRF:
+
+- WDM7 (`mp_physics = 26`): each level's rain outflow is limited to the rain
+  it holds (`docs/wdm7_oracle_known_deltas.md` has the measured size).
+- WDM6 (16): its rain fall conserves water where WRF's loses it
+  (`docs/wdm6_oracle_known_deltas.md`, section 5).
+- Morrison (10): negative mass left by a cancelled source does not fall out,
+  the deposition-nucleation vapour is capped, and a non-finite freezing rate
+  is evaluated again in wider arithmetic.
+- Aerosol-aware Morrison (40): negative mass does not fall out.
 The 4.8.1 SFIRE fix P15 needs no engine change. Under
 `fire_upwind_split = 1`, WRF 4.7.1 and 4.8.0 took the x upwind of a
 negative x wind from the y difference (`diffRy`); 4.8.1 uses `diffRx`.
@@ -1787,6 +1819,21 @@ match WRF 4.6.1's Fortran bit for bit
 (`tests/test_rrtmg_legacy_column_oracle.py`). On RTE+RRTMGP the paired
 all-sky/clear-sky kernel folds one more surface row, the clear direct
 beam; every other output keeps its words.
+
+### Dudhia shortwave: aerosol and eclipse inputs
+
+The Dudhia shortwave column routines (`ra_sw_physics = 1`;
+`dudhia_shortwave_columns`, `dudhia_shortwave_levels`) take SWRAD's
+two optional inputs. `pm2_5_dry` and `pm2_5_water` (WRF-Chem aerosol)
+add to the clear-air scattering, and a per-column `obscur` dims the
+top-of-atmosphere flux to `SOLCON*(1-obscur)` (solar eclipse). Every
+output word equals WRF v4.6.1's on a new aerosol/eclipse column oracle
+(`tools/dudhia_sw_wrf461_oracle/build_terms.sh`,
+`tests/test_dudhia_sw_wrf461_parity.py`), in the default and strict
+builds. Without the inputs the kernel gives the same words as before.
+SWRAD has no slope term: WRF applies slope radiation in the surface
+driver. The forecast adapter is unchanged. It still runs without
+chemistry, and during an eclipse it scales its outputs by `1-obscur`.
 
 ## Hex (MPAS) model
 
@@ -4263,9 +4310,11 @@ writes WRFDA's static-only analysis (with `write_increments` in the
 namelist, also WRFDA's mixed boundary tables for the next loop).
 `--cloud-cv-options 2|3` (opt-in) adds WRFDA's hydrometeor control variables
 (cloud water, rain, ice, snow, graupel; 2: statistics from `be.dat`, 3: fixed)
-to 3D-Var, FGAT and the hybrid 3DEnVar;
+to 3D-Var, FGAT, 4D-Var (through the window's tangent-linear physics) and their hybrids;
 its pseudo-observation tests match WRFDA 4.8.1's cost and gradient to 1e-12.
-No real observation type sees them yet.
+No real observation operator reads them yet.
+`--alpha-hydrometeors` (opt-in, with the option above) adds the ensemble members' hydrometeors to the hybrid
+3DEnVar and 4DEnVar, so any observation can change them; the analyses match WRFDA 4.8.1's.
 Multi-incremental 4D-Var (`--multi-inc 1|2`) runs the innovations at
 full resolution and the minimisation on a thinned grid (docs/var.md),
 with `--var4d-lbc`, the hybrid and lightning too.

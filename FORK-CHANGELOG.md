@@ -12,6 +12,14 @@ releases and is kept as upstream wrote it.
   `woof_e3sm_frazil_skipped_columns` (on in correct mode): a column the routine skips keeps its
   accumulated ice, where E3SM brings back the value of two steps before. A caller that steps the lane
   itself runs `frazil.pre_step` before `land_ice.pre_step`. No default change.
+- Firebrand spotting: the particle compaction and the landing history (area, burn mask, risk,
+  likelihood) run on parallel launches instead of one GPU thread, with the serial kernels' words.
+- New correction `wdm7_rain_fall_conserves_water` (correct-mode FQ21, default on; off in exact mode).
+  WRF 4.8.1's WDM7 (`mp_physics = 26`) caps the rain arriving at a level by what the level above still holds
+  after it was emptied, so rain is lost. A level now receives what the level above gave up. Default WDM7
+  results change. It matters for heavy rain at long steps: on idealised storm columns the loss is within 0.2% of
+  the rain at 6 and 20 s steps and 10 to 14% in the heaviest column at 60 s
+  (docs/wdm7_oracle_known_deltas.md).
 - Partial-depth bands (`partial_nest`) run WRF's external-mode filter (`emdiv > 0`), which was
   refused. The band's column-mass tendency holds its interface flux, so it is the whole column's.
   Bands with `emdiv = 0` are unchanged.
