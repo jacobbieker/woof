@@ -175,12 +175,13 @@ def _born(exp, *, decision, peak=None):
     return tree, preparer
 
 
-def test_a_streamed_newborn_steps_to_the_resident_newborns_words():
+def test_a_streamed_newborn_steps_to_the_resident_newborns_words(monkeypatch):
     """Real per-window land, radiation and physics preparation, then 6 nest steps."""
     import cupy as cp
     from woof.core import streaming
     from woof.core.model import execute_experiment
 
+    monkeypatch.setattr(micro, "NZ", 10)
     exp = _physics_experiment()
     exp = replace(exp, run_seconds=120.0, domains=tuple(
         replace(dc, history_interval_s=120.0, run=replace(
