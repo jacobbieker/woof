@@ -714,6 +714,14 @@ The Smagorinsky scalar rows (theta, moisture, chem, TKE) take their
 horizontal flux and divergence launches four rows at a time with the face
 and cell metrics formed once (`wrf_smag_flux_s_multi`/`wrf_smag_hd_s_multi`,
 byte-identical; `WOOF_SMAG_MULTI=0` restores one launch pair per row).
+A one-card resident forecast that does not fit its card at four rows, even
+at the narrowest MYNN width, takes three, two or one, and if one row does
+not fit either, stops storing the u and v stress coefficients
+(`smag_cm`/`smag_c12`). Each rung frees about 0.71 GiB at 1797x1057x50, the
+words are the same, and preflight, `woof go`, `woof check` and the run door
+choose the rung through one function; the run prints it. Forecasts that fit
+keep four rows and the stored coefficients, and `WOOF_SMAG_UV_FACES`, set
+either way, wins.
 Their vertical diffusion takes up to eight rows per launch with the
 K and density averages and rdz formed once (`wrf_smag_vd_s_multi`,
 byte-identical; `WOOF_SMAG_VD_MULTI=0` restores one launch per row).

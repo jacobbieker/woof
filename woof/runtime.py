@@ -471,6 +471,11 @@ def _hydro_run_receipts(hydro_receipt) -> dict[str, object]:
 RUNTIME_REPORT_SCHEMA = "gpuwm-runtime-run-report.v1"
 
 
+def _smag_rung_report() -> dict:
+    from woof.core.smag_rows import report_entry
+    return report_entry()
+
+
 def _write_runtime_report(outdir: Path, exp: ExperimentConfig, summary, *,
                           wall_seconds: float) -> Path:
     """``report.json`` for the config-driven route.
@@ -500,6 +505,9 @@ def _write_runtime_report(outdir: Path, exp: ExperimentConfig, summary, *,
         "wrfout_count": len(summary.wrfout_paths),
         "timing_seconds": {"total": float(wall_seconds)},
         "health": health,
+        # The lower memory rung a forecast over its card ran at; no key
+        # at the full one.
+        **_smag_rung_report(),
         **(dict(summary.hydro_receipts) if summary.hydro_receipts else {}),
         **({"devices": summary.devices_receipt}
            if getattr(summary, "devices_receipt", None) else {}),
