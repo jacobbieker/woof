@@ -9,7 +9,8 @@ pixel's LAKEINFLORT + QINFLOWBASE, as m3/s), then takes INT((DT+0.5)/DTRT_CH)
 substeps in which every reach routes its upstream reaches' previous-substep
 flows.  A reservoir reach (TYPEL = 1) whose ``lake_lookup`` names a lake
 routes it through the reservoir (``lakes``, a
-:class:`~woof_wrf_hydro.levelpool.LevelPool`: level pool or pass-through) with
+:class:`~woof_wrf_hydro.levelpool.LevelPool`: level pool or pass-through, or
+with ``reservoir_da`` lake_option 3's hybrid or RFC reservoir) with
 its upstream inflow and no lateral inflow, recording RESHT, QLAKEI and QLAKEO,
 and then, as in WRF 4.7.1 (``version = "wrf_471"``, the default), takes the
 zero routed flow every reservoir reach holds, so the lake's outflow never
