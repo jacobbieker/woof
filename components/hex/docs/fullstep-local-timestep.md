@@ -32,6 +32,7 @@ On a mesh graded from 120 to 30 km with steps of 90, 180 and 360 s (5236, 7569 a
 | damping on (default), 12 h | 1.06 / 1.27 | 0.28 / 0.34 |
 | one step for all cells, 12 h | 0.17 / 0.19 | 0.29 / 0.30 |
 | damping off, 24 h | 0.18 / 0.17 | 0.23 / 0.22 |
+| one step for all cells, 24 h | 0.17 / 0.17 | 0.26 / 0.26 |
 
 What the damping is there for did not come back at those edges: after 24 h on the 120 km mesh, grid-scale divergence and
 vertical wind there were within 3 % of the run with one step at levels 1 to 40 and 9 to 14 % higher at levels 40 to 55, and dry
