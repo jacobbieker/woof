@@ -1105,9 +1105,18 @@ With the retrieved humidity, in the same way:
 The humidity operator's `dln(qs)/dT` is the Magnus derivative `17.67 * 243.5 / (t + 243.5)^2` with `t` in degrees Celsius.
 WRFDA puts kelvin into it, which makes the temperature's part 4 to 5 times too small. woof uses Celsius by default and WRFDA's
 words in exact mode. The cloud base's surface fields (2 m temperature and humidity, terrain) have the surface pressure's
-exchanged corner weights in WRFDA; those are corrected and kept in the same way. With the corrections (the humidity operator's temperature term and the cloud base's corner weights) the synthetic case's analyses
-  move by at most 0.14 m/s, 0.30 K and 0.15 g/kg with conventional data, 0.13 m/s, 0.40 K and 0.40 g/kg in FGAT, and
-  0.69 m/s, 0.56 K and 0.10 g/kg with radar alone, where the temperature and wind increments are about four times WRFDA's.
+exchanged corner weights in WRFDA; those are corrected and kept in the same way. With both corrections
+the synthetic case's analyses move by at most 0.14 m/s, 0.30 K and 0.15 g/kg with conventional data, 0.13 m/s, 0.40 K
+and 0.40 g/kg in FGAT, and 0.69 m/s, 0.56 K and 0.10 g/kg with radar alone, where the temperature and wind increments
+are about four times WRFDA's.
+
+With an ensemble of ten members and their hydrometeors (`--alpha-hydrometeors`), all three observed quantities,
+conventional data and `--radar-null-echo`, in the same way:
+
+| run | `J0` | final `J` (iterations) |
+|---|---|---|
+| hybrid 3DEnVar | 35858.942 | 25372.904 (37) |
+| 4DEnVar, 7 slots, first outer loop | 69990.148 | 44972.212 (38) |
 
 ## Multi-incremental (opt-in, experimental)
 
