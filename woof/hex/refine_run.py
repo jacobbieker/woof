@@ -2,9 +2,9 @@
 
 The run is a chain of forecast segments, one per mesh epoch.  At an adapt time the running segment stops at a history
 frame and seals its state (:mod:`woof.hex.moving_control`, the moving run's own stop), and the next segment resumes on
-the next epoch through the exact-carry remap (:mod:`woof.hex.refine_transfer`).  Nothing decides here: the case names
-its adapts and their times, so a run is a replay of its own schedule, and every epoch can be prepared before the first
-step.  Deciding from the run's own fields is a later phase.
+the next epoch through the exact-carry remap (:mod:`woof.hex.refine_transfer`).  A case with a
+``schedule`` names its adapts and their times, so every epoch is prepared before the first step.  A case with
+``amr.when`` and ``amr.patch`` instead decides them from the run's own looks (:mod:`woof.hex.refine_live`).
 
 The case (JSON)::
 
@@ -42,6 +42,10 @@ from .refine_amr import AMR_REFUSE_CELLS, AMR_WARN_CELLS, AmrRefusal, check_epoc
 
 SCHEMA = "gpuwm-hex.amr-run/v1"
 AMR_KEYS = frozenset({"base", "dx_min_km", "dx_max_km", "transition_cells", "velocity_remap"})
+#: The extra keys of a case the run's own looks decide (``amr.when``, no ``schedule``): the ``[hex_amr]`` policy keys.
+LIVE_KEYS = frozenset({"adapt_lead_s", "max_cells", "max_patches", "near_miss_margin", "release_fraction",
+                       "release_sustain_looks", "min_dwell_s", "cooldown_s", "margin_km", "follow", "follow_km", "priority",
+                       "cadence_s", "sustain_looks", "earliest", "latest", "patch", "area", "when"})
 ADAPT_KEYS = frozenset({"hours", "add", "remove"})
 
 
@@ -55,13 +59,19 @@ def load_case(path: str | Path) -> dict[str, Any]:
         raise AmrRefusal(f"case file {path} does not exist") from None
     except ValueError as error:
         raise AmrRefusal(f"case file {path} is not JSON: {error}") from None
-    missing = [k for k in ("start_time", "dt_seconds", "n_levels", "vertical_spec", "amr", "schedule") if k not in case]
+    missing = [k for k in ("start_time", "dt_seconds", "n_levels", "vertical_spec", "amr") if k not in case]
+    live = isinstance(case.get("amr"), Mapping) and "when" in case["amr"]
+    if not live and "schedule" not in case:
+        missing.append("schedule (or amr.when, for a run that decides its own adapts)")
+    if live and "schedule" in case:
+        raise AmrRefusal(f"case file {path}: schedule and amr.when exclude each other: a run replays adapts or decides them")
     if missing:
         raise AmrRefusal(f"case file {path} lacks {', '.join(missing)}")
     amr = dict(case["amr"])
-    unknown = sorted(set(amr) - AMR_KEYS)
+    keys = AMR_KEYS | LIVE_KEYS if live else AMR_KEYS
+    unknown = sorted(set(amr) - keys)
     if unknown or "base" not in amr or "dx_min_km" not in amr:
-        raise AmrRefusal(f"case file {path}: amr takes {sorted(AMR_KEYS)} and needs base and dx_min_km"
+        raise AmrRefusal(f"case file {path}: amr takes {sorted(keys)} and needs base and dx_min_km"
                          + (f"; it does not take {unknown}" if unknown else ""))
     amr["dx_min_km"] = float(amr["dx_min_km"])
     if "background_km" not in amr["base"]:
@@ -75,7 +85,12 @@ def load_case(path: str | Path) -> dict[str, Any]:
     amr["velocity_remap"] = amr.get("velocity_remap") or "cell"
     if amr["velocity_remap"] not in VELOCITIES:
         raise AmrRefusal(f"case file {path}: amr.velocity_remap must be one of {list(VELOCITIES)}")
-    _check_schedule(case["schedule"], path)
+    if live:
+        from .refine_live import resolve_policy
+
+        amr["policy"] = resolve_policy(amr, case)
+    else:
+        _check_schedule(case["schedule"], path)
     _refuse_arguments(case.get("physics_args") or [], f"case file {path}")
     return dict(case, amr=amr, _path=str(path))
 
@@ -86,15 +101,22 @@ def _refuse_arguments(args, label: str) -> None:
     from .nest_triggers import names_nest_triggers
 
     args = [str(a) for a in args]
-    mode = None   # the last one given counts, in either form
-    for flag, following in zip(args, [*args[1:], None]):
-        if flag.split("=", 1)[0] == "--physics-mode":
-            mode = flag.split("=", 1)[1] if "=" in flag else following
-    why = run_refusal(physics_mode=mode, local_timestep=any(a.split("=", 1)[0] == "--local-timestep" for a in args),
+    why = run_refusal(local_timestep=any(a.split("=", 1)[0] == "--local-timestep" for a in args),
                       adaptive_dt=any("adaptive" in a and a.startswith("--") for a in args),
                       nests_armed=names_nest_triggers(args))
     if why is not None:
         raise AmrRefusal(f"{label}: {why}")
+
+
+def _physics_mode(args) -> str:
+    """The mode the forecast options name: the last ``--physics-mode`` (argparse takes a shortened one), else the
+    door's default."""
+
+    args, mode = [str(a) for a in args], "correct"
+    for flag, following in zip(args, [*args[1:], None]):
+        if flag.startswith("--physics-m") and "--physics-mode".startswith(flag.split("=", 1)[0]):
+            mode = flag.split("=", 1)[1] if "=" in flag else following
+    return mode
 
 
 def _check_schedule(schedule: Any, path: Path) -> None:
@@ -129,7 +151,10 @@ def member_case(case: Mapping[str, Any]) -> dict[str, Any]:
     """The moving-family case the member preparation and the segment command read: the same run, no storm."""
 
     base, amr = case["amr"]["base"], case["amr"]
-    first = next(row["add"] for row in case["schedule"] if "add" in row)
+    if "schedule" in case:
+        first = next(row["add"] for row in case["schedule"] if "add" in row)
+    else:   # nothing is placed yet; the member preparation only wants a point
+        first = dict(centre_lat=0.0, centre_lon=0.0, size_km=amr["policy"]["patch"]["size_km"])
     out = {k: v for k, v in case.items() if k not in ("amr", "schedule") and not k.startswith("_")}
     # a relative vertical spec is found beside the AMR case, not beside the member case written into the run
     spec = Path(case["_path"]).parent / str(case["vertical_spec"])
@@ -161,64 +186,88 @@ def prepared_identity(case: Mapping[str, Any], casedir: Path) -> str:
     files = [vertical, Path(casedir) / STAGE_FILE]
     return rs.config_hash(dict(
         case={k: v for k, v in case.items() if k != "schedule" and not k.startswith("_")},
-        schedule=[{k: v for k, v in row.items() if k != "hours"} for row in case["schedule"]],
+        schedule=[{k: v for k, v in row.items() if k != "hours"} for row in case.get("schedule") or []],
         files=[rp._sha256(f) if f.is_file() else None for f in files]))
+
+
+def prepare_epoch(case: Mapping[str, Any], casedir: Path, folder: Path, index: int, old: Mapping[str, Any] | None,
+                  live: list[dict[str, Any]], steps=(), *, geog: Path | None = None,
+                  threads: int | None = None, tile_workers: int | None = None, log=print
+                  ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """One epoch's grid, static, init, mesh row and operator from ``old``, in ``folder``; and its live patches.
+
+    ``steps``: the ``{"add": patch}`` / ``{"remove": id}`` changes that turn ``old``'s mesh into this one, made one
+    after another by the generator and crossed by the state in one remap.  None: the base mesh.
+    ``casedir`` holds the staged analysis and the member case.
+    """
+
+    from .moving_members import _sha256, _tool_env, prepare_member
+
+    amr, name, began = case["amr"], f"epoch-{index:03d}", time.monotonic()
+    env = _tool_env(threads, tile_workers)
+    request = dict(base=amr["base"], dx_min_km=amr["dx_min_km"], dx_max_km=amr["dx_max_km"],
+                   transition_cells=amr["transition_cells"])
+    grid, static = folder / f"{name}.grid.nc", folder / f"{name}.static.nc"
+
+    def geography(epoch, source, out: Path) -> None:
+        rp.epoch_static(epoch, out, dx_min_km=amr["dx_min_km"], old=source, receipt=out.with_name(out.name[:-10] + "-static.json"),
+                        geog=geog, env=env, extra=["--preserve-lake-mask"] if case.get("preserve_lake_mask") else [])
+        _check_static(out, amr)
+        epoch["static"] = out
+
+    if old is None:
+        epoch = rp.base_epoch(amr["base"], folder / name, dx_min_km=amr["dx_min_km"], env=env)
+        geography(epoch, None, static)
+    source = old
+    for k, step in enumerate(steps):
+        last = k == len(steps) - 1
+        epoch = rp.patch_epoch(source, folder / (name if last else f"{name}-step{k}"), before=source.get("replaced"),
+                               env=env, live=live, change=step, **request)
+        live = live + [step["add"]] if "add" in step else [p for p in live if p["id"] != step["remove"]]
+        geography(epoch, source, static if last else folder / f"{name}-step{k}.static.nc")
+        epoch["replaced"] = dict(grid=source["grid"])   # dropping this step's patch returns that mesh word for word
+        if k:
+            epoch["record"] = dict(epoch["record"], epoch_before=source["record"]["epoch_before"])
+        source = epoch
+    # prepare_member keeps an init it finds; the one here may be of another mesh or analysis
+    for stale in (grid, folder / f"{name}.init.nc", folder / f"{name}-init.json"):
+        stale.unlink(missing_ok=True)
+    os.link(epoch["grid"], grid)
+    (folder / f"{name}.spec.json").write_text(json.dumps(amr["base"], indent=2) + "\n")
+    _write(folder / f"{name}-mesh.json", dict(emitted=dict(path=str(grid), sha256=_sha256(grid),
+                                                           n_cells=epoch["n_cells"]), epoch=index))
+    lat, lon = member_case(case)["storm"]["initial_center_deg"]
+    epoch["member"] = prepare_member(casedir / "member-case.json", folder, name, lat, lon, casedir=casedir, geog=geog,
+                                     threads=threads, tile_workers=tile_workers, log=log)
+    epoch["init"] = epoch["member"]["init"]
+    if old is not None:
+        epoch["operator"] = folder / f"{name}.operator.npz"
+        epoch["operator_receipt"] = rp.epoch_operator(old, epoch, epoch["operator"], velocity=amr["velocity_remap"])
+    epoch["name"], epoch["prepare_seconds"] = name, round(time.monotonic() - began, 1)
+    log(f"amr: {name} ready, {epoch['n_cells']} cells, {epoch['prepare_seconds']} s")
+    return epoch, live
 
 
 def prepare(case: Mapping[str, Any], casedir: Path, *, geog: Path | None = None, threads: int | None = None,
             tile_workers: int | None = None, log=print) -> list[dict[str, Any]]:
-    """Every epoch of the case: grid, static, init, mesh row and the operator from the epoch before it."""
+    """Every epoch of a scripted case: grid, static, init, mesh row and the operator from the epoch before it.
 
-    from .moving_members import _sha256, _tool_env, prepare_member
+    Of a case the policy decides, the base epoch: the run prepares the others as it decides them."""
 
     casedir = Path(casedir).expanduser().absolute()
     casedir.mkdir(parents=True, exist_ok=True)
-    amr = case["amr"]
-    env = _tool_env(threads, tile_workers)
     # A preparation that stops half way must not leave a listing over a mix of old and new epochs.
     (casedir / "epochs.json").unlink(missing_ok=True)
-    members = casedir / "member-case.json"
-    _write(members, member_case(case))
-    request = dict(base=amr["base"], dx_min_km=amr["dx_min_km"], dx_max_km=amr["dx_max_km"],
-                   transition_cells=amr["transition_cells"])
-    lat, lon = member_case(case)["storm"]["initial_center_deg"]
+    _write(casedir / "member-case.json", member_case(case))
     epochs: list[dict[str, Any]] = []
     live: list[dict[str, Any]] = []
-    for index in range(len(case["schedule"]) + 1):
-        name, began = f"epoch-{index:03d}", time.monotonic()
-        folder = casedir / name
-        if index == 0:
-            epoch = rp.base_epoch(amr["base"], folder, dx_min_km=amr["dx_min_km"], env=env)
-        else:
-            row = case["schedule"][index - 1]
-            change = {"add": row["add"]} if "add" in row else {"remove": row["remove"]}
-            epoch = rp.patch_epoch(epochs[-1], folder, before=epochs[-2] if index > 1 else None, env=env, live=live,
-                                   change=change, **request)
-            live = live + [row["add"]] if "add" in row else [p for p in live if p["id"] != row["remove"]]
-        grid, static = casedir / f"{name}.grid.nc", casedir / f"{name}.static.nc"
-        # prepare_member keeps an init it finds; the one here may be of another mesh or analysis
-        for stale in (grid, casedir / f"{name}.init.nc", casedir / f"{name}-init.json"):
-            stale.unlink(missing_ok=True)
-        os.link(epoch["grid"], grid)
-        (casedir / f"{name}.spec.json").write_text(json.dumps(amr["base"], indent=2) + "\n")
-        _write(casedir / f"{name}-mesh.json", dict(emitted=dict(path=str(grid), sha256=_sha256(grid),
-                                                               n_cells=epoch["n_cells"]), epoch=index))
-        rp.epoch_static(epoch, static, dx_min_km=amr["dx_min_km"], old=epochs[-1] if index else None,
-                        receipt=casedir / f"{name}-static.json", geog=geog, env=env,
-                        extra=["--preserve-lake-mask"] if case.get("preserve_lake_mask") else [])
-        _check_static(static, amr)
-        epoch["static"] = static
-        epoch["member"] = prepare_member(members, casedir, name, lat, lon, geog=geog, threads=threads,
-                                         tile_workers=tile_workers, log=log)
-        epoch["init"] = epoch["member"]["init"]
-        if index:
-            epoch["operator"] = casedir / f"{name}.operator.npz"
-            epoch["operator_receipt"] = rp.epoch_operator(epochs[-1], epoch, epoch["operator"],
-                                                          velocity=amr["velocity_remap"])
-        epoch["name"], epoch["prepare_seconds"] = name, round(time.monotonic() - began, 1)
-        log(f"amr: {name} ready, {epoch['n_cells']} cells, {epoch['prepare_seconds']} s")
+    for index in range(len(case.get("schedule") or []) + 1):
+        steps = [{k: v for k, v in case["schedule"][index - 1].items() if k in ("add", "remove")}] if index else []
+        epoch, live = prepare_epoch(case, casedir, casedir, index, epochs[-1] if index else None, live, steps,
+                                    geog=geog, threads=threads, tile_workers=tile_workers, log=log)
         epochs.append(epoch)
-    _write(casedir / "epochs.json", dict(schema=SCHEMA, prepared=prepared_identity(case, casedir), epochs=epochs))
+    _write(casedir / "epochs.json", dict(schema=SCHEMA, prepared=prepared_identity(case, casedir), epochs=epochs,
+                                         tools=dict(geog=geog, threads=threads, tile_workers=tile_workers)))
     return epochs
 
 
@@ -267,57 +316,97 @@ def reference_spacing(epochs) -> float:
     return min(shortest)
 
 
-def _launches(case, casedir: Path, out: Path, epochs, stops, end: float, history_minutes: float, *, device,
-              forecast_args, resident: bool, seal_seconds: float = 0.0, resumed: Mapping[str, Any] | None = None
-              ) -> list[dict[str, Any]]:
-    """Every segment's folder, stop request, command and environment, before the first one starts.
+class _Segments:
+    """Builds the launch of one segment: its folder, stop request, command and environment."""
 
-    ``resumed``: where an interrupted run goes on (:func:`_resume_point`)."""
+    def __init__(self, case, casedir: Path, out: Path, *, end: float, history_minutes: float, device, forecast_args,
+                 resident: bool, seal_seconds: float, reference: float) -> None:
+        from .moving_case import load_case as load_member_case
 
-    from .moving_case import load_case as load_member_case
-    from .moving_control import RESIDENT_ENV
-    from .moving_run import segment_command
+        self.case, self.out, self.end, self.history_minutes = case, out, end, history_minutes
+        self.device, self.forecast_args, self.resident = device, forecast_args, resident
+        self.seal_seconds, self.reference = seal_seconds, reference
+        self.member = load_member_case(casedir / "member-case.json")
+        self.source = json.loads((casedir / "stage.json").read_text())["source"] if (casedir / "stage.json").is_file() \
+            else case.get("init_source") or "gfs"
 
-    member = load_member_case(casedir / "member-case.json")
-    source = json.loads((casedir / "stage.json").read_text())["source"] if (casedir / "stage.json").is_file() \
-        else case.get("init_source") or "gfs"
-    at = resumed or dict(epoch=0, segment=0, seconds=0.0, carrier=None, adapting=False, source=None)
-    begin, seal, adapting, source_segment = at["seconds"], at["carrier"], at["adapting"], at["source"]
-    rows, reference = [], reference_spacing(epochs)
-    for number, index in enumerate(range(at["epoch"], len(epochs)), at["segment"]):
-        epoch = epochs[index]
-        until = stops[index] if index < len(stops) else end
-        seg = out / f"segment-{number:03d}"
-        control = seg / "control"
-        boundary = seg / "boundary.pkl"
+    def launch(self, number: int, index: int, epochs, begin: float, until: float, *, carrier: Path | None,
+               adapting: bool, source: str | None) -> dict[str, Any]:
+        """Segment ``number`` on ``epochs[index]``; ``adapting``: it starts by crossing from ``epochs[index - 1]``."""
+
+        from .moving_control import RESIDENT_ENV
+        from .moving_run import segment_command
+
+        epoch, seg = epochs[index], self.out / f"segment-{number:03d}"
+        control, boundary = seg / "control", seg / "boundary.pkl"
         # the segment is planned to the run's end and stopped at the adapt, as a moving segment is
-        stop = dict(stop_at_seconds=until, reason="epoch change" if until < end else "run end")
-        if until < end:
+        stop = dict(stop_at_seconds=until, reason="epoch change" if until < self.end else "run end")
+        if until < self.end:
             stop["target"] = epochs[index + 1]["name"]   # a resident process hands its state to this epoch in memory
         # Inside an epoch the forecast's own checkpoint: it holds every rate class's words and their interface, which
         # a segment's end state does not (that one is remapped, and the classes begin again).
-        resuming = seal is not None and not adapting
-        seals = [k * seal_seconds for k in range(1, int(end / seal_seconds) + 1)] if seal_seconds else []
-        seals = ",".join(repr(t / 3600.0) for t in seals if begin < t < end)
-        extra = [*forecast_args, *(["--checkpoint-hours", seals] if seals else []),
-                 *(["--restart-from", str(seal)] if resuming else [])]
+        resuming = carrier is not None and not adapting
+        every = self.seal_seconds
+        seals = [k * every for k in range(1, int(self.end / every) + 1)] if every else []
+        seals = ",".join(repr(t / 3600.0) for t in seals if begin < t < self.end)
+        extra = [*self.forecast_args, *(["--checkpoint-hours", seals] if seals else []),
+                 *(["--restart-from", str(carrier)] if resuming else [])]
         # --hours counts from a checkpoint run's first start, and from the segment's otherwise
-        command = segment_command(member, epoch["member"], seg, (end if resuming else end - begin) / 3600.0,
-                                  history_minutes, None, init_source=f"{source} analysis; amr {epoch['name']}",
-                                  extra=extra, source_id=source)
-        env = segment_env(epoch["member"], control, boundary, seal=seal if adapting else None, device=device,
+        command = segment_command(self.member, epoch["member"], seg, (self.end if resuming else self.end - begin) / 3600.0,
+                                  self.history_minutes, None, init_source=f"{self.source} analysis; amr {epoch['name']}",
+                                  extra=extra, source_id=self.source)
+        env = segment_env(epoch["member"], control, boundary, seal=carrier if adapting else None, device=self.device,
                           operator=epoch.get("operator") if adapting else None,
                           source_grid=epochs[index - 1]["grid"] if adapting else None)
-        env["WOOF_HEX_LTS_REFERENCE_SPACING_M"] = repr(reference)
+        env["WOOF_HEX_LTS_REFERENCE_SPACING_M"] = repr(self.reference)
         # the schedule's epoch hash (of the mesh, not of its file): a released patch returns the base epoch's
-        env["WOOF_HEX_MESH_EPOCH"] = epoch["record"]["epoch_after"] if index else epochs[1]["record"]["epoch_before"]
-        if resident:
+        env["WOOF_HEX_MESH_EPOCH"] = epoch["record"]["epoch_after"] if index else _base_hash(epochs)
+        if self.resident:
             env[RESIDENT_ENV] = "1"
-        rows.append(dict(index=number, epoch_index=index, adapting=adapting, source=source_segment, epoch=epoch["name"], n_cells=epoch["n_cells"], path=str(seg),
-                         begin_seconds=begin, end_seconds=until, command=[str(c) for c in command], env=env,
-                         boundary=boundary, stop=stop))
-        begin, seal, adapting, source_segment = until, boundary, True, str(seg)
-    return rows
+        return dict(index=number, epoch_index=index, adapting=adapting, source=source, epoch=epoch["name"],
+                    n_cells=epoch["n_cells"], path=str(seg), begin_seconds=begin, end_seconds=until,
+                    command=[str(c) for c in command], env=env, boundary=boundary, stop=stop)
+
+
+def _base_hash(epochs) -> str:
+    return epochs[1]["record"]["epoch_before"] if len(epochs) > 1 else epochs[0]["epoch_hash"]
+
+
+class _Script:
+    """The segments of a scripted case, all known before the first one starts.
+
+    ``resumed``: where an interrupted run goes on (:func:`_resume_point`)."""
+
+    def __init__(self, segments: _Segments, epochs, stops, resumed: Mapping[str, Any] | None = None) -> None:
+        at = resumed or dict(epoch=0, segment=0, seconds=0.0, carrier=None, adapting=False, source=None)
+        begin, carrier, adapting, source, self.rows = at["seconds"], at["carrier"], at["adapting"], at["source"], []
+        for number, index in enumerate(range(at["epoch"], len(epochs)), at["segment"]):
+            until = stops[index] if index < len(stops) else segments.end
+            row = segments.launch(number, index, epochs, begin, until, carrier=carrier, adapting=adapting, source=source)
+            self.rows.append(row)
+            begin, carrier, adapting, source = until, row["boundary"], True, row["path"]
+
+    def first(self):
+        return self.rows[0]
+
+    def following(self, launch):
+        """The segment that follows ``launch``; None if the run ends with it or, in a live run, none is known yet."""
+
+        place = self.rows.index(launch) + 1
+        return self.rows[place] if place < len(self.rows) else None
+
+    advance = following   # called once ``launch`` has ended
+
+    def poll(self, launch) -> None:
+        """Called at every poll of the running segment."""
+
+    def decision(self, launch) -> dict[str, Any]:
+        """What the adapt row of ``launch`` says beyond the generator's record."""
+
+        return {}
+
+    def close(self) -> None:
+        pass
 
 
 def _carriers(record: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -417,9 +506,13 @@ def _prune_seals(record: Mapping[str, Any]) -> None:
 def _open(launch: Mapping[str, Any]) -> None:
     """Make a segment's folder and leave its stop request there."""
 
+    from .moving_control import AWAIT_NAME
+
     control = Path(launch["path"]) / "control"
     control.mkdir(parents=True)
     _write(control / "stop-request.json", launch["stop"])
+    if "hold" in launch:
+        _write(control / AWAIT_NAME, launch["hold"])
 
 
 def _name_next(running: Mapping[str, Any], following: Mapping[str, Any]) -> None:
@@ -434,18 +527,21 @@ def _name_next(running: Mapping[str, Any], following: Mapping[str, Any]) -> None
         env={k: following["env"][k] for k in RESIDENT_SEGMENT_VARIABLES if k in following["env"]}))
 
 
-def _await(proc, running: Mapping[str, Any], following: Mapping[str, Any] | None, poll_seconds: float, look):
-    """Wait for a segment to end, calling ``look`` at every poll.  Returns ``(exit code, the process if it goes on with ``following``)``."""
+def _await(proc, running: Mapping[str, Any], following, poll_seconds: float, look):
+    """Wait for a segment to end, calling ``look`` at every poll and naming ``following()`` once it is known.
+
+    Returns ``(exit code, the process if it goes on with the following segment)``."""
 
     from .moving_control import RESIDENT_CLOSED, RESIDENT_READY
 
-    seg, named = Path(running["path"]), following is None
+    seg, named = Path(running["path"]), False
     while True:
         ended = proc.poll()
         look()
         if not named and (seg / "control" / RESIDENT_READY).is_file():
-            _name_next(running, following)
-            named = True
+            if (row := following()) is not None:
+                _name_next(running, row)
+                named = True
         if (seg / RESIDENT_CLOSED).is_file():
             return 0, proc   # even if it has exited since: that exit is the following segment's
         if ended is not None:
@@ -512,7 +608,8 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
     if not float(history_minutes) > 0:
         raise AmrRefusal(f"--history-every-minutes must be positive, got {history_minutes!r}")
     end = float(hours) * 3600.0
-    stops = [float(row["hours"]) * 3600.0 for row in case["schedule"]]
+    live = "schedule" not in case
+    stops = [float(row["hours"]) * 3600.0 for row in case.get("schedule") or []]
     frame = 60.0 * float(history_minutes)
     for i, t in enumerate(stops):
         if abs(t / frame - round(t / frame)) > 1e-9:
@@ -528,6 +625,8 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
     same = dict(schema=SCHEMA, prepared=listed["prepared"], history_minutes=float(history_minutes),
                 forecast_args=list(forecast_args))
     record: dict[str, Any] = dict(same, case=case["_path"], hours=float(hours), stops=stops, segments=[])
+    if resume and live:
+        raise AmrRefusal("--resume continues a scripted run; one that decides its own adapts cannot be resumed yet")
     if resume:
         if not listed_run.is_file():
             raise AmrRefusal(f"{listed_run} does not exist: there is no run to resume")
@@ -543,26 +642,38 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
     elif schedule.exists() or (out / "segment-000").exists():
         raise AmrRefusal(f"{out} already holds a run; give each run its own --out, or continue it with --resume")
     out.mkdir(parents=True, exist_ok=True)
-    launches = _launches(case, casedir, out, epochs, stops, end, history_minutes, device=device,
-                         forecast_args=forecast_args, resident=resident, seal_seconds=seal_seconds, resumed=resumed)
-    proc, look = None, lambda: None
+    segments = _Segments(case, casedir, out, end=end, history_minutes=history_minutes, device=device,
+                         forecast_args=forecast_args, resident=resident, seal_seconds=seal_seconds,
+                         # a live run does not know its finest cell yet: the shortest a dx_min mesh is admitted with
+                         reference=1000.0 * rp.SHORTEST_EDGE_SHARE * case["amr"]["dx_min_km"] if live
+                         else reference_spacing(epochs))
+    if live:
+        from .refine_live import Live
+
+        plan = Live(segments, epochs, casedir=casedir, frame=frame, schedule=schedule, tools=listed.get("tools") or {},
+                    log=log)
+    else:
+        plan = _Script(segments, epochs, stops, resumed)
+    proc, launch, look = None, plan.first(), lambda: None
     try:
-        for place, launch in enumerate(launches):
+        while launch is not None:
             index, seg, boundary = launch["index"], Path(launch["path"]), launch["boundary"]
             row = {k: launch[k] for k in ("index", "epoch", "n_cells", "path", "begin_seconds", "end_seconds", "command")}
             row["continued_in_process"] = proc is not None
-            begin, until = launch["begin_seconds"], launch["end_seconds"]
+            begin = launch["begin_seconds"]
             log(f"amr: segment {index} on {launch['epoch']} ({launch['n_cells']} cells), {begin / 3600:g} to "
-                f"{until / 3600:g} h{' in the same process' if proc is not None else ''}")
+                f"{launch['end_seconds'] / 3600:g} h{' in the same process' if proc is not None else ''}")
             change = None
             if launch["adapting"]:
                 macro, made = _macro_seconds(Path(launch["source"]), float(case["dt_seconds"])), launch["epoch_index"]
-                change = rs.adapt_row_from_patch(
+                change = dict(rs.adapt_row_from_patch(
                     epochs[made]["record"], adapt_index=made - 1, t_adapt_s=begin,
-                    macro_index=int(round(begin / macro)), macro_step_s=macro, look_cadence_s=frame, look_phase_s=0.0,
-                    determinism=os.environ.get("WOOF_DETERMINISM", "default"), physics_mode="correct",
+                    macro_index=int(round(begin / macro)), macro_step_s=macro,
+                    look_cadence_s=case["amr"]["policy"]["cadence_s"] if live else frame, look_phase_s=0.0,
+                    determinism=os.environ.get("WOOF_DETERMINISM", "default"),
+                    physics_mode=_physics_mode([*(case.get("physics_args") or []), *forecast_args]),
                     woof_commit=str(getattr(woof, "__version__", "unknown")),
-                    base_epoch=epochs[1]["record"]["epoch_before"], config_hash=rs.config_hash(case["amr"]))
+                    base_epoch=_base_hash(epochs), config_hash=rs.config_hash(case["amr"])), **plan.decision(launch))
                 row["change"] = change
 
             def look() -> None:
@@ -572,6 +683,7 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
                 if hashes is not None:
                     rs.append(schedule, dict(change, **hashes))
                     change = None
+                plan.poll(launch)
                 if seal_seconds:
                     _prune_seals(record)
 
@@ -584,9 +696,9 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
             row["process_group"] = proc.pid
             record["segments"].append(row)
             _write(listed_run, record)   # as it starts: a run whose controller dies still names this segment
-            following = launches[place + 1] if resident and place + 1 < len(launches) else None
-            rc, proc = _await(proc, launch, following, poll_seconds, look)
+            rc, proc = _await(proc, launch, (lambda: plan.following(launch)) if resident else (lambda: None), poll_seconds, look)
             look()   # a change made since the last poll
+            until = row["end_seconds"] = launch["end_seconds"]
             row.update(rc=rc, wall_seconds=round(time.monotonic() - started, 1))
             _write(listed_run, record)
             _prune_seals(record)
@@ -602,11 +714,15 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
             reached = float(json.loads(boundary.with_suffix(".pkl.json").read_text())["time_seconds"])
             if not math.isclose(reached, until, abs_tol=1e-6):
                 raise AmrRefusal(f"segment {index} stopped at {reached:g} s, not at {until:g} s")
+            launch = plan.advance(launch)
     finally:
+        plan.close()
         if proc is not None and proc.poll() is None:
             stop_process_tree(proc)
             look()   # a change the forecast made after the last poll keeps its row
     record["finished"] = True
+    if live:
+        record["refused"] = plan.refused
     _write(listed_run, record)
     return record
 

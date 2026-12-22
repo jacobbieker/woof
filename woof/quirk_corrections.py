@@ -288,6 +288,10 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "an edge whose cells share one level or none carries only the Redi triads inside the two columns; E3SM "
         "reads level 0 or below the bottom there, which exact mode refuses"),
     QuirkCorrection(
+        "woof_e3sm_redi_one_level_edges", "mpas_ocean", "twice", "once", "config_use_Redi (E3SM v3.2.0 ocean)",
+        "an edge with one level gets Redi's along-layer flux once, as every other level and MPAS v8.4.2 do; "
+        "E3SM's top-level and bottom-level code both add it there"),
+    QuirkCorrection(
         "woof_e3sm_filter_btr_tend", "mpas_ocean", "e3sm", "column",
         "config_filter_btr_mode with 'RK4' (E3SM v3.2.0 ocean)",
         "RK4's filtered velocity tendency loses its thickness-weighted mean over the whole column; E3SM's sums "

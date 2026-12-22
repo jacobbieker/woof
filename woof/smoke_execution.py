@@ -102,12 +102,16 @@ def at_flag_smoke(args, config, payload):
 
 
 def _resident_bytes(exp, probe, *, forcing_intervals=1, source=None):
+    from contextlib import nullcontext
     from woof.core.preflight import (
         estimate_experiment, profile_from_device_probe, required_mynn_pricing)
+    from woof.core.smag_rows import smag_rung_pricing
     from woof.boundary_fields import source_boundary_species
     # Match resident admission: workspace width changes speed and can shrink
     # before chemistry is dropped. Never downgrade a shape the gate admits.
-    with required_mynn_pricing(exp):
+    # Only a one-domain forecast goes down the Smagorinsky ladder.
+    rung = smag_rung_pricing(1, False) if len(exp.domains) == 1 else nullcontext()
+    with required_mynn_pricing(exp), rung:
         return estimate_experiment(exp, forcing_intervals=forcing_intervals,
             profile=profile_from_device_probe(probe),
             boundary_species=source_boundary_species(source) if source else ()).peak_envelope_bytes

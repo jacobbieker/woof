@@ -58,10 +58,13 @@ and return to the base when conditions do.  ``patch`` is optional when ``quiet``
     [[hex_amr.quiet.when]]    # every test is a "field stays below": op "<" or "<="
     all = [ { field = "refl", op = "<", value = 10 } ]
 
+EXACT MODE (``--physics-mode exact``) runs MPAS's exact physics on each epoch.  The dynamics still step every cell at
+its own rate, which MPAS does not, so an epoch's words are not those of an MPAS run.  MPAS never changes its
+mesh, so the remap between two epochs has no MPAS words to meet; the epoch after it starts as an MPAS restart does, with
+every recurring physics alarm rung again.
+
 REFUSED BY NAME (user decision D4, 2026-12-20), before any preparation:
 
-* exact mode (``--physics-mode exact``): AMR has no MPAS v8.4.2 counterpart; per-mesh oracle coverage comes from
-  epoch replay (gate G4) instead;
 * acoustic LTS (``config_local_timestep``): AMR runs on the active full-step route, as moving segments do;
 * multi-host MPI;
 * ``adaptive_dt``: the macro step is fixed at arm time from ``dx_min``;
@@ -165,7 +168,6 @@ DEFAULTS = {
     "quiet": None,
     "near_miss_margin": 0.1,
 }
-EXACT_MODE = "exact"
 #: The old and the new epoch are both resident during an adapt: the +15 % measured for moves (54 -> ~62 GB).
 ADAPT_RESIDENT_FACTOR = 1.15
 #: ``nominalMinDc`` against ``dx_min``: the static builder's own cross-check (rw-mpas ``static_builder.rs``).
@@ -218,7 +220,7 @@ def _ramp_bounds(sizing: Any | None = None) -> tuple[int, int]:
     return AMR_WARN_CELLS, AMR_REFUSE_CELLS
 
 
-def resolve(raw: Mapping[str, Any], *, start: datetime | None = None, physics_mode: str | None = None,
+def resolve(raw: Mapping[str, Any], *, start: datetime | None = None,
             local_timestep: bool = False, mpi_hosts: int = 1, adaptive_dt: bool = False,
             nests_armed: bool = False, fields: Mapping[str, Mapping[str, Any]] | None = None,
             sizing: Any | None = None, background_km: float | None = None,
@@ -233,7 +235,7 @@ def resolve(raw: Mapping[str, Any], *, start: datetime | None = None, physics_mo
     """
 
     try:
-        return _resolve(raw, start=start, physics_mode=physics_mode, local_timestep=local_timestep,
+        return _resolve(raw, start=start, local_timestep=local_timestep,
                         mpi_hosts=mpi_hosts, adaptive_dt=adaptive_dt, nests_armed=nests_armed, fields=fields,
                         sizing=sizing, background_km=background_km, cumulus=cumulus)
     except AmrRefusal:
@@ -242,14 +244,10 @@ def resolve(raw: Mapping[str, Any], *, start: datetime | None = None, physics_mo
         raise AmrRefusal(str(error)) from None
 
 
-def run_refusal(*, physics_mode: str | None = None, local_timestep: bool = False, mpi_hosts: int = 1,
+def run_refusal(*, local_timestep: bool = False, mpi_hosts: int = 1,
                 adaptive_dt: bool = False, nests_armed: bool = False) -> str | None:
     """Why a run with these settings cannot carry ``[hex_amr]`` (user decision D4), or None."""
 
-    if physics_mode == EXACT_MODE:
-        return (f"[{TABLE}] is refused in --physics-mode exact: a run whose mesh changes has no MPAS v8.4.2 "
-                "counterpart, so it cannot be word-exact with MPAS.  Every epoch can be checked against MPAS on "
-                f"its own (epoch replay); run AMR in the default correct mode, or drop [{TABLE}]")
     if local_timestep:
         return (f"[{TABLE}] is refused with acoustic LTS (config_local_timestep): mesh epochs re-admit the "
                 "active full-step LTS classes, as moving segments do.  Drop config_local_timestep")
@@ -269,11 +267,11 @@ def run_refusal(*, physics_mode: str | None = None, local_timestep: bool = False
     return None
 
 
-def _resolve(raw: Mapping[str, Any], *, start: datetime | None, physics_mode: str | None, local_timestep: bool,
+def _resolve(raw: Mapping[str, Any], *, start: datetime | None, local_timestep: bool,
              mpi_hosts: int, adaptive_dt: bool, nests_armed: bool, fields: Mapping[str, Mapping[str, Any]] | None,
              sizing: Any | None, background_km: float | None, cumulus: str | None = None) -> dict[str, Any]:
 
-    why = run_refusal(physics_mode=physics_mode, local_timestep=local_timestep, mpi_hosts=mpi_hosts,
+    why = run_refusal(local_timestep=local_timestep, mpi_hosts=mpi_hosts,
                       adaptive_dt=adaptive_dt, nests_armed=nests_armed)
     if why is not None:
         raise AmrRefusal(why)
