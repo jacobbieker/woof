@@ -1176,11 +1176,31 @@ worst of them alone. Run b passes every gate on the pooled held-out set but
 misses the water-vapour K gate on the WRF family alone (6.0 %). Run c passes
 every per-column gate but misses the 3D-Var humidity gate at 60 km (11.1 %);
 it passes at 15 km. The humidity increment is the hardest gate for both.
-In the emulated analysis, 40 of the 10,924 radiances used at 60 km take the
-other side of the clear-sky QC (WRFDA's), and the minimisation took 30
-iterations instead of 29. These discrete changes are a likely source of the
-q difference, which per-column Tb and K accuracy alone does not bound; this
-has not been isolated. On the GR-V3 scene itself, the 1 % spot check
+The two runs share the training data, seed (0), batch 1024, learning rate
+1e-3 and Tb weight 40; they differ in width, depth and epochs. No artefact is
+committed or selected by default: `--rtm-emulator` takes the path you give it.
+
+In the original 60 km comparison the emulated analysis used fewer radiances
+than CRTM's 10,924 (10,909 in run b, 10,884 in run c, through the clear-sky
+QC), and run c needed 30 CG iterations instead of 29. Both were tested on
+2026-12-22 (gate and threshold unchanged, criterion fixed before the runs):
+q as % of the increment, with CRTM and emulator run at the same stop setting.
+
+| arm | b 60 km | c 60 km | b 15 km | c 15 km |
+|---|---|---|---|---|
+| QC free, CG natural stop (the original gate) | 9.7 | **11.1** | 9.0 | 9.2 |
+| QC free, CG fixed at N | 9.7 | **11.3** | 9.0 | 9.2 |
+| QC frozen to CRTM's, natural stop | 9.0 | **10.4** | 9.0 | 9.1 |
+| QC frozen, fixed N (deciding arm) | 9.0 | **10.6** | 9.0 | 9.1 |
+| QC frozen, fixed N + 1 | 9.1 | **10.5** | 9.0 | 9.1 |
+
+"Frozen" replaces the emulator run's QC flags and errors with the CRTM run's
+(at 60 km that overrides 19 flags in run b and 46 in run c).
+N is CRTM's own iteration count: 29 at 60 km, 50 at 15 km. **At 15 km CG stops
+at the 50-iteration cap in every run, so those analyses are capped, not
+converged.** u, v, t and psfc pass in every arm. Run b passes; run c still
+fails the 60 km humidity gate with both suspected causes removed, so neither
+the QC flips nor the extra iteration explains it. On the GR-V3 scene itself, the 1 % spot check
 measured Tb RMSE 0.03-0.07 K and K errors of 1-2 % for run c (0.04-0.09 K
 and 1.5-3 % for run b). Autodiff K (the derivative of the Tb network) was
 5-20 times worse than the directly predicted K on every set (for example,
