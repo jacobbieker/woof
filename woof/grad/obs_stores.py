@@ -49,7 +49,7 @@ import numpy as np
 from woof.grad.obs_cost import ObsCostError, ObsSet, _utc
 # The radiosonde referee's levels and temperature bounds, shared so the cost and the scorecard
 # select the same levels (tests/test_grad_obs_cost.py holds mandatory_levels to its rule).
-from woof.hex.sonde_profile_referee import LEVELS_HPA as MANDATORY_HPA, T_BOUNDS
+from woof.hex.sonde_profile_referee import LEVELS_HPA as MANDATORY_HPA, T_BOUNDS, level_blocks
 from woof.hex.metoffice_intermediate import wind_components
 
 BUCKET = "us-west-2.opendata.source.coop"
@@ -60,8 +60,6 @@ STORES = {
     "wis2_aircraft": ("bkr/obs/wis2.icechunk", "aircraft"),
     "metop_sg_ro": ("bkr/obs/metop_sg_ro.icechunk", None),
 }
-# Level rows this far apart are read as separate blocks.
-LEVEL_GAP = 1_000_000
 SPEED_BOUNDS = (0.0, 120.0)
 T2_SENSOR_M = (1.0, 3.0)
 WIND_SENSOR_M = (8.0, 12.0)
@@ -221,28 +219,6 @@ def mandatory_levels(pressure_pa, values: dict) -> dict:
     return out
 
 
-def _level_blocks(ds, first, count, names):
-    """The level columns of soundings ``first``/``count`` (ragged rows): ``(offset, columns)`` with
-    sounding ``n`` at ``columns[name][offset[n]:offset[n] + count[n]]``.  Soundings far apart in the
-    store are read as separate blocks, so a late arrival does not pull everything between."""
-    offset = np.zeros(first.size, np.int64)
-    out = {name: [] for name in names}
-    order = np.argsort(first, kind="stable")
-    held, i = 0, 0
-    while i < order.size:
-        lo = int(first[order[i]])
-        hi = lo + int(count[order[i]])
-        j = i + 1
-        while j < order.size and int(first[order[j]]) - hi <= LEVEL_GAP:
-            hi = max(hi, int(first[order[j]] + count[order[j]]))
-            j += 1
-        offset[order[i:j]] = held + first[order[i:j]] - lo
-        for name in names:
-            out[name].append(np.asarray(ds[name][lo:hi].values, float))
-        held, i = held + hi - lo, j
-    return offset, {name: np.concatenate(blocks) for name, blocks in out.items()}
-
-
 def wis2_upper_air(start, end, box, *, ds=None) -> ObsSet:
     ds = open_store("wis2_upper_air") if ds is None else ds
     lo, hi = _window(start, end)
@@ -258,7 +234,7 @@ def wis2_upper_air(start, end, box, *, ds=None) -> ObsSet:
     count = np.asarray(ds["level_count"].values)[rows]
     names = ("pressure", "temperature", "wind_speed", "wind_direction", "time_since_launch",
              "latitude_displacement", "longitude_displacement")
-    offset, level = _level_blocks(ds, first, count, names)
+    offset, level = level_blocks(ds, first, count, names)
     sid = _ids(np.asarray(ds["station_id"].values)[rows], "wis2", rows)
     elev = np.asarray(ds["station_elevation"].values, float)[rows]
     kept = []  # (name, launch, n, r, profile); bulletins of one launch keep the one with more levels

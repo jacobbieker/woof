@@ -610,7 +610,10 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     files); ``multi_inc = 2`` minimises on this (low-resolution) first guess
     with the innovations, QC and errors replaced from ``omb_dir``'s files
     (``da_read_iv_for_multi_inc``).  One outer loop (WRFDA resets
-    ``max_ext_its`` to 1, here more is refused); no radiances, no hybrid.
+    ``max_ext_its`` to 1, here more is refused); no radiances, no
+    4DEnVar.  The hybrid, var4d_lbc and the lightning options each belong to one
+    stage: the B and the end of the window to stage 2, the options (which the
+    lightning files carry) to stage 1.
     """
     if rtm_emulator is not None:
         return _analyse_with_rtm_emulator(dict(locals()))
@@ -624,8 +627,8 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     if var4d is not None and fgat is None:
         raise ValueError("var4d needs the trajectory: fgat=[fg01, ..., fgNN] at the slot times")
     _multi_inc_refusals(multi_inc, omb_dir, max_ext_its=max_ext_its, radiances=radiances, ensemble=ensemble,
-                        hybrid=hybrid, xb_override=xb_override, lightning=lightning,
-                        var4d=var4d)
+                        hybrid=hybrid, xb_override=xb_override, lightning_options=lightning_options,
+                        var4d=var4d, lightning=lightning)
     if fgat is not None:   # every FGAT refusal, before anything is read
         _fgat_refusals(obs, fgat, first_guess, window_minutes=window_minutes, time_window=time_window,
                        max_ext_its=max_ext_its, radiances=radiances, xb_override=xb_override,
@@ -641,7 +644,8 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     nx, ny, nz = xb["t"].shape
     if multi_inc == 1:   # da_solve.inc:495: no B for stage 1
         return _multi_inc_stage1(fg, xb, grid, obs, fgat, omb_dir, window_minutes=window_minutes,
-                                 time_window=time_window, landuse_table=landuse_table, timings=timings, t0=t0)
+                                 time_window=time_window, landuse_table=landuse_table, timings=timings, t0=t0,
+                                 lightning=lightning, lightning_options=lightning_options)
     b = bd.setup_be_regional(be if not isinstance(be, (str, Path)) else bd.read_be_dat(be),
                              ix=nx, jy=ny, kz=nz, ds=float(xb["ds"]))
     proj = ow.LambertWRFDA.from_attributes(fg.attrs)
@@ -698,11 +702,14 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     if lightning is not None:
         from . import lightning_wrfda as lw
 
-        lobs = _read_lightning(lightning, fgat, proj, xb, lightning_options)
+        lobs = _read_lightning(lightning, fgat, proj, xb, lightning_options,
+                               edge="missing" if multi_inc == 2 else "refuse")
         if fgat is None:
             liv = lw.innovations(lobs, xb, options=lightning_options)
         else:
             liv = lw.innovations_fgat(lobs, [x for x, _ in states], options=lightning_options)
+        if multi_inc == 2:
+            liv = _stage1_lightning(liv, omb_dir, xb)
         lterm = lw.LightningTerm(liv, xb)   # FGAT: H' about the analysis-time background, as WRFDA
         terms.append(lterm)
         lreport = _lightning_report(liv)
@@ -907,7 +914,10 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
     paths = [obs] if isinstance(obs, (str, Path)) else list(obs)
     wobs = fm.read_obs_ascii_fgat(paths, proj, **window)
     nslots = len(fgat)
-    lobs = _read_lightning(lightning, fgat, proj, xb, lightning_options) if lightning is not None else None
+    lobs = None
+    if lightning is not None:
+        lobs = _read_lightning(lightning, fgat, proj, xb, lightning_options,
+                               edge="refuse" if omb_dir is None else "missing")
     lbc_end = None
     if var4d.lbc:
         # var4d_lbc: fg02 read once and held for every loop (da_wrfvar_init2.inc:230-257), the end's U
@@ -956,11 +966,14 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
             from . import lightning_wrfda as lw
 
             liv = lw.innovations_fgat(lobs, [x for x, _ in states], options=lightning_options)
-            last["lightning"] = _lightning_report(liv)
         if omb_dir is not None:   # multi_inc = 2 (one outer loop): da_get_innov_vector.inc:185-187
             from . import multi_inc as mi
 
             iv = mi.read_iv(iv, omb_dir)
+            if liv is not None:
+                liv = _stage1_lightning(liv, omb_dir, xb)
+        if liv is not None:
+            last["lightning"] = _lightning_report(liv)
         if it > 1 and var4d.base_rtol is not None and callable(getattr(var4d.model, "check_base", None)):
             var4d.model.check_base(states, rtol=var4d.base_rtol)
         jc = {} if jc_coef is None else {"jcdfi": var4d.jcdfi, "jc_coef": jc_coef}
@@ -1108,7 +1121,17 @@ def _lightning_refusals(lightning, fgat) -> None:
         raise ValueError(f"FGAT/4D-Var needs one lightning file per slot (ob01.lightning ..), {len(fgat)} here")
 
 
-def _read_lightning(lightning, fgat, proj, xb, options):
+def _stage1_lightning(liv, omb_dir, xb):
+    """``multi_inc = 2``: the lightning innovations with stage 1's values, QC and errors."""
+    from . import lightning_wrfda as lw
+    from . import multi_inc as mi
+
+    liv = mi.read_iv(liv, omb_dir)
+    lw.check_edges(liv, xb)
+    return liv
+
+
+def _read_lightning(lightning, fgat, proj, xb, options, *, edge: str = "refuse"):
     """The lightning reports, read against ``xb`` (the analysis-time first guess, as WRFDA reads them)."""
     from . import lightning_wrfda as lw
     from .obs_wrfda import WrfdaObs
@@ -1116,8 +1139,8 @@ def _read_lightning(lightning, fgat, proj, xb, options):
     if isinstance(lightning, WrfdaObs):
         return _lightning_use(lightning, options)
     if fgat is None:
-        return lw.lightning_obs(lightning, proj, xb, options=options)
-    return lw.lightning_obs_fgat(list(lightning), proj, xb, options=options)
+        return lw.lightning_obs(lightning, proj, xb, options=options, edge=edge)
+    return lw.lightning_obs_fgat(list(lightning), proj, xb, options=options, edge=edge)
 
 
 def _lightning_use(lobs, options):
@@ -1350,7 +1373,7 @@ def _var4d_refusals(var4d, tier, first_guesses, *, max_ext_its: int = 1) -> None
 
 
 def _multi_inc_refusals(multi_inc, omb_dir, *, max_ext_its, radiances, ensemble, hybrid, xb_override,
-                        lightning=None, var4d=None) -> None:
+                        lightning_options=None, var4d=None, lightning=None) -> None:
     """What ``multi_inc`` refuses, before anything is read."""
     if multi_inc not in (0, 1, 2):
         raise ValueError(f"multi_inc must be 0, 1 or 2, not {multi_inc!r}")
@@ -1367,20 +1390,29 @@ def _multi_inc_refusals(multi_inc, omb_dir, *, max_ext_its, radiances, ensemble,
         raise NotImplementedError("multi_inc with radiances is not ported (da_write_iv_rad_for_multi_inc's "
                                   "per-sensor files)")
     if ensemble is not None or hybrid is not None:
-        raise NotImplementedError("multi_inc with the hybrid (ensemble) B is not ported")
+        if multi_inc == 1:
+            raise ValueError("multi_inc = 1 with the hybrid (ensemble) B: stage 1 writes the innovations and uses "
+                             "no B; give the ensemble, on the thinned grid, to stage 2")
+        if hybrid is not None and getattr(hybrid, "use_4denvar", False):
+            raise NotImplementedError("multi_inc with 4DEnVar is not ported")
+    if multi_inc == 1 and var4d is not None and var4d.lbc:
+        raise ValueError("multi_inc = 1 with var4d_lbc: stage 1 writes the innovations and has no control; give the "
+                         "end-of-window first guess, on the thinned grid, to stage 2")
+    if multi_inc == 2 and lightning_options is not None:
+        raise ValueError("multi_inc = 2 with lightning_options: stage 2 takes the reports' use, innovations and "
+                         "errors from stage 1's files; give the options to stage 1")
+    if multi_inc == 2 and lightning is None:
+        from .multi_inc import refuse_unread_lightning
+
+        refuse_unread_lightning(omb_dir)
     if xb_override is not None:
         raise NotImplementedError("multi_inc with xb_override is not supported")
-    if lightning is not None:
-        raise NotImplementedError("multi_inc with lightning is not ported (WRFDA's gts_omb.NNN.lightning records)")
-    if var4d is not None and getattr(var4d, "lbc", False):
-        raise NotImplementedError("multi_inc with var4d_lbc is not ported (the driver's regridding of fg02 to each "
-                                  "stage's grid)")
 
 
 def _multi_inc_stage1(fg, xb, grid, obs, fgat, omb_dir, *, window_minutes, time_window, landuse_table,
-                      timings, t0) -> VarResult:
+                      timings, t0, lightning=None, lightning_options=None) -> VarResult:
     """``multi_inc = 1``: the innovations (3D-Var's, or each FGAT / 4D-Var slot's against its
-    own state), written to ``omb_dir`` (da_get_innov_vector.inc:181-183); da_solve returns
+    own state; the lightning reports' too), written to ``omb_dir`` (da_get_innov_vector.inc:181-183); da_solve returns
     before B and the minimisation (da_solve.inc:495, 933-937)."""
     from . import innov_wrfda as iw
     from . import multi_inc as mi
@@ -1394,12 +1426,22 @@ def _multi_inc_stage1(fg, xb, grid, obs, fgat, omb_dir, *, window_minutes, time_
         wobs = obs if not isinstance(obs, (str, Path)) else ow.read_obs_ascii(obs, proj, **window)
         iv = iw.innovations(wobs, xb)
     else:
-        iv, _ = _fgat_innovations(obs, fgat, xb, proj, window, landuse_table=landuse_table)
+        iv, states = _fgat_innovations(obs, fgat, xb, proj, window, landuse_table=landuse_table)
     paths = mi.write_iv(iv, omb_dir)
+    lreport = None
+    if lightning is not None:
+        from . import lightning_wrfda as lw
+
+        lobs = _read_lightning(lightning, fgat, proj, xb, lightning_options)
+        liv = (lw.innovations(lobs, xb, options=lightning_options) if fgat is None else
+               lw.innovations_fgat(lobs, [x for x, _ in states], options=lightning_options))
+        paths += mi.write_iv(liv, omb_dir)
+        lreport = _lightning_report(liv)
+    mi.drop_stale(omb_dir, paths)
     timings["setup_s"] = time.perf_counter() - t0
     nobs = int(sum(t.nlocal for t in iv.types.values()))
     return VarResult(log="", cg=[], cvt=np.zeros(0), xa={}, wrf={}, xb=xb, grid=grid, nobs=nobs, timings=timings,
-                     omb=paths)
+                     omb=paths, lightning=lreport)
 
 
 def _name(f) -> str:

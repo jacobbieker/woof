@@ -116,6 +116,38 @@ def test_fgat_slots_are_files(tmp_path):
     np.testing.assert_array_equal(got.types["synop"].fields["p"].inv, iv.types["synop"].fields["p"].inv)
 
 
+def test_lightning_records(tmp_path):
+    """The lightning file, in the layout da_search_obs.inc:743-768 reads (WRFDA's own writer
+    heads it ``radar`` and stops on the QC flag's edit descriptor): no id, reports paired by
+    position, per slot; a report stage 1 did not have keeps its low-resolution values."""
+    def liv(scale, lats=(40.0, 41.0, 40.0)):
+        nl = 2
+        flds = {v: Field(scale * (np.arange(3.0 * nl) + 10 * k), np.array([0, -88, 1, -3, 0, 2]) * int(scale == 1.0),
+                         np.where(np.arange(3 * nl) == 1, -888888.0, scale + k))
+                for k, v in enumerate(("w", "div", "qv"))}
+        info = {"id": np.array(["a", "b", "c"]), "lat": np.array(lats), "lon": np.full(3, -105.0),
+                "levels": np.full(3, nl)}
+        t = ObsType("lightning", info=info, coords={"height": np.arange(3.0 * nl)}, fields=flds)
+        return WrfdaObs(types={"lightning": t}, ntotal={"lightning": 3}, analysis_minutes=0.0,
+                        plocal={"lightning": np.array([0, 2, 3])})
+
+    paths = mi.write_iv(liv(1.0), tmp_path)
+    assert [p.name for p in paths] == ["gts_omb.001.lightning", "gts_omb.002.lightning"]
+    lines = paths[0].read_text().splitlines()
+    assert lines[0] == f"{'lightning':>20s}{2:8d}" and len(lines) == 1 + 2 * 3
+    assert lines[1] == f"{1:8d}{2:8d}{mi._e22_13(40.0)}{mi._e22_13(-105.0)}"
+    assert len(lines[2]) == 3 * (4 * 22 + 8)                     # 3(E22.13,I8,3E22.13)
+    for match in ("id5", "wrfda"):
+        found = []
+        got = mi.read_iv(liv(7.0, (40.0, 41.5, 40.0)), tmp_path, found=found, match=match).types["lightning"]
+        assert [m for _, _, m in found] == [True, False, True]
+        for v in ("w", "div", "qv"):
+            ref, low = liv(1.0).types["lightning"].fields[v], liv(7.0).types["lightning"].fields[v]
+            for part in ("inv", "qc", "error"):
+                a, r, b = (getattr(f, part) for f in (got.fields[v], ref, low))
+                np.testing.assert_array_equal(a, np.concatenate([r[:2], b[2:4], r[4:]]))
+
+
 def test_unported_types_are_refused(tmp_path):
     iv = _iv()
     iv.types["radar"] = ObsType("radar", info={"levels": np.ones(1)}, coords={}, fields={})
@@ -290,7 +322,7 @@ def test_stage2_time_step():
 
 
 def test_analyse_refusals(tmp_path):
-    from woof.da.var.analysis import analyse
+    from woof.da.var.analysis import _multi_inc_refusals, analyse
 
     with pytest.raises(ValueError, match="multi_inc must be 0, 1 or 2"):
         analyse(None, "ob", "fg", multi_inc=3)
@@ -300,12 +332,35 @@ def test_analyse_refusals(tmp_path):
         analyse(None, "ob", "fg", multi_inc=2, omb_dir=tmp_path, max_ext_its=2)
     with pytest.raises(NotImplementedError, match="radiances"):
         analyse(None, "ob", "fg", multi_inc=2, omb_dir=tmp_path, radiances=[object()])
-    with pytest.raises(NotImplementedError, match="lightning"):
-        analyse(None, "ob", "fg", multi_inc=1, omb_dir=tmp_path, lightning="ob.lightning")
     from types import SimpleNamespace
 
-    with pytest.raises(NotImplementedError, match="var4d_lbc"):
-        analyse(None, "ob", "fg", multi_inc=2, omb_dir=tmp_path, fgat=["fg"], var4d=SimpleNamespace(lbc=True))
+    with pytest.raises(ValueError, match="uses no B"):
+        analyse(None, "ob", "fg", multi_inc=1, omb_dir=tmp_path, hybrid=SimpleNamespace(use_4denvar=False))
+    with pytest.raises(NotImplementedError, match="4DEnVar"):
+        analyse(None, "ob", "fg", multi_inc=2, omb_dir=tmp_path, hybrid=SimpleNamespace(use_4denvar=True))
+    with pytest.raises(ValueError, match="stage 1 writes the innovations and has no control"):
+        _multi_inc_refusals(1, tmp_path, max_ext_its=1, radiances=None, ensemble=None, hybrid=None, xb_override=None,
+                            var4d=SimpleNamespace(lbc=True))
+    with pytest.raises(ValueError, match="give the options to stage 1"):
+        analyse(None, "ob", "fg", multi_inc=2, omb_dir=tmp_path, lightning_options=object())
+
+
+def test_cli_lightning_options_belong_to_stage1(tmp_path):
+    from types import SimpleNamespace
+
+    from woof.var_cli import _lightning_kwargs
+
+    ob = tmp_path / "ob.lightning"
+    ob.write_text("x")
+    def args(stage, use="w,div,qv", rate=None):
+        return SimpleNamespace(lightning_obs=ob, fgat_lightning_obs=[], fgat_obs=[], lightning_use=use,
+                               min_flashrate=rate, lightning_min_rh=None, multi_inc=stage)
+    for kw in (dict(use="w"), dict(rate=3.0)):
+        assert _lightning_kwargs(args(1, **kw), fgat=False)[0]["lightning_options"] is not None
+        with pytest.raises(ValueError, match="give them to --multi-inc 1"):
+            _lightning_kwargs(args(2, **kw), fgat=False)
+    got, recipe = _lightning_kwargs(args(2), fgat=False)
+    assert got == {"lightning": ob} and recipe["options"] == "stage 1's (--omb-dir)"
 
 
 # --------------------------------------------------------------------------- against WRFDA's tools
@@ -389,3 +444,119 @@ def _no_sens_imp(path):
             out.append("".join(keep))
         pos += 1 + nlev
     return out
+
+
+def test_lightning_stages_make_the_one_shot_analysis(tmp_path):
+    """Stage 1 and stage 2 on one grid (the oracle's 30x20 stage-2 inputs, 3D-Var, lightning alone) start
+    from the cost and gradient of the analysis without stages, to the files' 14 digits, and follow it; the
+    innovations stage 2 uses are the files' (doubled there, Jo at the start is four times as large)."""
+    import re
+
+    import _var_lightning_case as case
+    from woof.da.var.analysis import analyse
+
+    d = os.environ.get("WOOF_WRFDA_MULTI_INC_RUN")
+    if not d:
+        pytest.skip("WOOF_WRFDA_MULTI_INC_RUN is not set (tools/wrfda_oracle/run_multi_inc.sh)")
+    lane = Path(f"{d}-s2")
+    ob = case.write(lane / "fg", tmp_path / "ob.lightning", points=((8.3, 6.6, 45.0, 7), (14.7, 9.2, 25.0, 3),
+                                                                    (20.1, 12.4, 12.0, 0), (17.6, 5.9, 1.0, 2)))
+    obs = WrfdaObs(types={}, ntotal={}, analysis_minutes=0.0)
+    num = r"(-?\d\.\d+D[+-]\d+)"
+
+    def go(**kw):
+        lines = []
+        r = analyse(lane / "be.dat", obs, lane / "fg", lightning=ob, check_rh=0, write=lines.append, **kw)
+        m = re.search(rf"Starting cost function:\s+{num}, Gradient=\s+{num}", "\n".join(lines))
+        return r, [float(x.replace("D", "e")) for x in m.groups()]
+
+    omb = tmp_path / "omb"
+    stage1 = analyse(None, obs, lane / "fg", lightning=ob, multi_inc=1, omb_dir=omb)
+    assert [Path(p).name for p in stage1.omb] == ["gts_omb.001.lightning"]
+    one, (j0, g0) = go()
+    two, start = go(multi_inc=2, omb_dir=omb)
+    assert j0 > 0 and start == pytest.approx([j0, g0], rel=1e-11)
+    for k in ("U", "V", "T", "QVAPOR"):
+        np.testing.assert_allclose(two.wrf[k], one.wrf[k], rtol=1e-6, err_msg=k)
+    path = omb / "gts_omb.001.lightning"
+    lines = path.read_text().splitlines()
+    for n, s in enumerate(lines):
+        if len(s) == 3 * 96:   # a level: 3(E22.13,I8,3E22.13), the innovation first
+            lines[n] = "".join(mi._e22_13(2.0 * float(s[96 * v:96 * v + 22])) + s[96 * v + 22:96 * (v + 1)]
+                               for v in range(3))
+    path.write_text("\n".join(lines) + "\n")
+    _, doubled = go(multi_inc=2, omb_dir=omb)
+    assert doubled[0] == pytest.approx(4.0 * j0, rel=1e-11)
+
+
+def test_stage1_drops_an_earlier_runs_files_and_stage2_wants_the_lightning(tmp_path):
+    from woof.da.var.analysis import _multi_inc_refusals
+
+    kept = [tmp_path / f"gts_omb.{n}" for n in ("001.synop", "001.lightning", "001.other", "note")]
+    for p in (*kept, tmp_path / "gts_omb.002.lightning", tmp_path / "gts_omb.001.sound"):
+        p.write_text("x")
+    assert sorted(p.name for p in mi.drop_stale(tmp_path, kept[:2])) == ["gts_omb.001.sound", "gts_omb.002.lightning"]
+    assert sorted(tmp_path.iterdir()) == sorted(kept)
+    kw = dict(max_ext_its=1, radiances=None, ensemble=None, hybrid=None, xb_override=None)
+    with pytest.raises(ValueError, match="holds stage 1's lightning"):
+        _multi_inc_refusals(2, tmp_path, **kw)
+    _multi_inc_refusals(2, tmp_path, lightning="ob.lightning", **kw)
+    _multi_inc_refusals(1, tmp_path, **kw)
+    kept[1].unlink()
+    _multi_inc_refusals(2, tmp_path, **kw)
+
+
+@pytest.mark.parametrize("var4d", (False, True))
+def test_lightning_stages_over_slots(tmp_path, var4d):
+    """The same over three slots (FGAT, and 4D-Var with the identity TL), a report beside the east edge whose
+    divergence stage 1 leaves out: each slot's file is read, and an edge divergence in use is refused."""
+    import dataclasses
+    import re
+
+    import _var_lightning_case as case
+    from woof.da.var import fourd as f4
+    from woof.da.var.analysis import analyse, read_first_guess
+    from woof.da.var.lightning_wrfda import LightningOptions
+
+    d = os.environ.get("WOOF_WRFDA_MULTI_INC_RUN")
+    if not d:
+        pytest.skip("WOOF_WRFDA_MULTI_INC_RUN is not set (tools/wrfda_oracle/run_multi_inc.sh)")
+    lane = Path(f"{d}-s2")
+    fg = read_first_guess(lane / "fg")
+    slots = [dataclasses.replace(fg, times=f"2008-02-05_{12 + n}:00:00") for n in range(3)]
+    points = (((8.3, 6.6, 45.0, 7),), ((14.7, 9.2, 25.0, 3), (17.6, 5.9, 12.0, 2)), ((28.4, 12.4, 45.0, 7),))
+    obs = [case.write(lane / "fg", tmp_path / f"ob{n + 1:02d}.lightning", date=slots[n].times, points=p)
+           for n, p in enumerate(points)]
+    conv = [lane / f"ob{n:02d}.ascii" for n in (1, 2, 3)]
+    num = r"(-?\d\.\d+D[+-]\d+)"
+    no_div = LightningOptions(use_div=False)
+
+    def go(options=None, **kw):
+        lines = []
+        v = {"var4d": f4.Var4D(model=f4.IdentityModel(), var4d_bin=3600, time_step=900)} if var4d else {}
+        r = analyse(None if kw.get("multi_inc") == 1 else lane / "be.dat", conv, slots[0], fgat=slots,
+                    time_window=(slots[0].times, slots[2].times), lightning=obs, lightning_options=options,
+                    check_rh=0, ntmax=2, write=lines.append, **v, **kw)
+        m = re.search(rf"Starting cost function:\s+{num}, Gradient=\s+{num}", "\n".join(lines))
+        return r, [float(x.replace("D", "e")) for x in m.groups()] if m else None
+
+    omb = tmp_path / "omb"
+    stage1, _ = go(no_div, multi_inc=1, omb_dir=omb)
+    assert sorted(Path(p).name for p in stage1.omb if str(p).endswith("lightning")) == [
+        f"gts_omb.00{n}.lightning" for n in (1, 2, 3)]
+    one, start = go(no_div)
+    two, staged = go(multi_inc=2, omb_dir=omb)
+    assert staged == pytest.approx(start, rel=1e-11) and two.lightning == one.lightning
+    path = omb / "gts_omb.003.lightning"
+    lines = path.read_text().splitlines()
+    level = [n for n, s in enumerate(lines) if len(s) == 3 * 96]
+    for n in level:
+        lines[n] = mi._e22_13(2.0 * float(lines[n][:22])) + lines[n][22:]   # w's innovation
+    path.write_text("\n".join(lines) + "\n")
+    assert go(multi_inc=2, omb_dir=omb)[1][0] > start[0] + 1.0
+    for n in level:   # the divergence in use: value, qc 0
+        s = lines[n]
+        lines[n] = s[:96] + mi._e22_13(1.0e-4) + f"{0:8d}" + mi._e22_13(1.0e-4) + s[96 + 52:]
+    path.write_text("\n".join(lines) + "\n")
+    with pytest.raises(ValueError, match="divergence stencil leaves"):
+        go(multi_inc=2, omb_dir=omb)

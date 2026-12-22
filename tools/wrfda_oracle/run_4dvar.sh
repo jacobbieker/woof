@@ -46,8 +46,9 @@
 # SEVIRI=dir adds the 4D.6.A2 gate's synthetic SEVIRI radiances
 # (seviri_setup.sh; TREE then a build with the radiance dump).
 #
-# Multi-incremental stages (run_multi_inc.sh drives them): FG and BDY
-# replace the tutorial's 12Z wrfinput and wrfbdy, GRID="e_we e_sn dx
+# Multi-incremental stages (run_multi_inc.sh drives them): FG, FG02 (var4d_lbc)
+# and BDY replace the tutorial's 12Z and 18Z wrfinputs and wrfbdy, ENS_FC the
+# directory of the hybrid's sample forecasts, GRID="e_we e_sn dx
 # time_step" the namelist's grid, MULTI_INC (0, 1 or 2) sets multi_inc and,
 # for 2, OMB_DIR is the stage-1 run whose gts_omb.* files are copied in.
 # Stage 1 (MULTI_INC=1) stops after the innovations: no analysis, no
@@ -135,11 +136,11 @@ cp "${FG:-$D/rc/2008020512/wrfinput_d01}" fg
 # wrfinput_d01 by name; the tutorial links it to fg
 ln -sf fg wrfinput_d01
 cp "${BDY:-$D/rc/2008020512/wrfbdy_d01}" wrfbdy_d01
-[ "$VAR4D_LBC" = 1 ] && cp "$D/rc/2008020518/wrfinput_d01" fg02
+[ "$VAR4D_LBC" = 1 ] && cp "${FG02:-$D/rc/2008020518/wrfinput_d01}" fg02
 [ "$MULTI_INC" = 2 ] && cp "$OMB_DIR"/gts_omb.* .
 for n in 1 2 3 4 5 6 7; do h=$((11 + n)); cp "$D/ob/20080205$h/ob0$n.ascii" "ob0$n.ascii"; done
 if [ "$ENS" -gt 0 ]; then   # the hybrid's ep/: forecasts ENS_FIRST .. ENS_FIRST+ENS-1 (run_4denvar.sh's ensemble)
-  mapfile -t FCS < <(ls "$W"/genbe/gen_be_fc/*/wrfout_d01_* | sort)
+  mapfile -t FCS < <(ls "${ENS_FC:-$W/genbe/gen_be_fc}"/*/wrfout_d01_* | sort)
   mkdir -p members ep
   n=0
   for k in $(seq "$ENS_FIRST" $((ENS_FIRST + ENS - 1))); do
