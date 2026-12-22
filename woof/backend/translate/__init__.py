@@ -2501,6 +2501,8 @@ class _Rewriter:
             node, _ = hoisted[key]
             elem, dims = self._array_shape(node.type)
             name = f"__woof_sh_{key[3:]}"
+            if elem.endswith("*") and len(dims) <= 1:   # shared pointers: device memory, as in the kernel below
+                return f"device {elem} threadgroup* {name}"
             if len(dims) <= 1:
                 return f"threadgroup {elem}* {name}"
             return f"threadgroup {elem} (*{name})" + "".join(f"[{d}]" for d in dims[1:])
@@ -2590,7 +2592,10 @@ class _Rewriter:
                     elem, dims = self._array_shape(node.type)
                     if owner is not None:
                         dims = self._bound_template_dims(functions[owner].cursor, dims)
-                    decls.append(f"threadgroup {elem} __woof_sh_{key[3:]}" + "".join(f"[{d}]" for d in dims) + ";")
+                    # an array of pointers holds device addresses (a workspace every thread reads);
+                    # a pointer to anything else then fails Metal's own build, never silently
+                    space = f"device {elem} threadgroup" if elem.endswith("*") else f"threadgroup {elem}"
+                    decls.append(f"{space} __woof_sh_{key[3:]}" + "".join(f"[{d}]" for d in dims) + ";")
             if decls and body is not None:
                 self.edits.insert(body.extent.start.offset + 1, "\n    " + " ".join(decls), rank=9_000)
         # every call: pass them on; sync reductions read the scratch

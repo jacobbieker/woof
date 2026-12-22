@@ -27,6 +27,11 @@ non-zero when any unit is ``refused``, ``metal_error``, ``crash`` or
 ``timeout``; ``source_error`` is the documented class of units that are only
 ever compiled with their loader's defines, and does not fail the gate.
 
+``--tiers`` takes each level-tiered unit at every depth it is compiled at
+(:func:`tier_units`), named ``tier:<unit>[<define>=<value>,...]``: a kernel
+that builds at its default depth can still crash Metal's compiler at a
+deeper one.
+
 Failures are grouped by a normalised message so the most common construct
 is fixed first.  ``--retain`` translates with subnormal retention (``f32s``)
 as GPUWM_WRF_EXACT=1 would.  Writes JSON (``--out``) and prints a summary.
@@ -127,6 +132,93 @@ def composed_units() -> list[str]:
     return out
 
 
+#: Level macros a unit declares that size nothing a deeper column changes.
+UNTIERED_LEVEL_MACROS = {
+    "KF_KMAX": "the frames are sized by the run-time nz (woof/core/kf.py)",
+    "MYJ_KMAX": "one build serves every admitted depth",
+    "SBU_KMAX": "one build serves every admitted depth",
+    "DENG_KMAX": "one build serves every admitted depth",
+    "WSM6_KMAX": "one build; the column arrays are in a device workspace",
+    "RUC_NZS": "soil levels, not atmosphere levels",
+    "MAXLAY": "the GFS v17 radiation, compiled at the run's own depth",
+}
+
+
+def tier_units() -> dict[str, tuple]:
+    """``{name: (unit, defines)}`` for every level-tiered unit at every depth
+    its loader compiles.  A unit compiled at exactly ``nz`` is taken at a few
+    depths up to its cap, or up to 1024 when it has none."""
+    from woof.core import column_workspace, ieva_constants, morrison_aero, ntu, sase_limits
+    from woof.core import wdm6_constants as wdm, wsm_family, wsm3_constants as wsm3, wsm6_constants as wsm
+    from woof.ingest import vert
+    exact = (64, 128, 256, 512, 1024)
+    wdm7 = wdm.WDM6_KERNEL_LEVEL_TIERS
+    rows = [
+        ("acoustic", "WPHI_MAX_LEV", (129, 193, 257, 385, 513, 769, 1025), ()),
+        ("ieva", "IEVA_KMAX", ieva_constants.IEVA_LEVEL_TIERS, ()),
+        ("wsm3", "WSM3_KMAX", wsm3.WSM3_KERNEL_LEVEL_TIERS, ()),
+        ("wsm5", "WSM5_KMAX", wsm.WSM5_KERNEL_LEVEL_TIERS, ()),
+        ("wsm7", "WSM7_KMAX", wsm_family.row(24).level_tiers, ()),
+        ("wdm5", "WDM5_KMAX", wdm.WDM5_KERNEL_LEVEL_TIERS, ()),
+        ("wdm7", "WDM6_KMAX", wdm7, (("WDM_HAIL", 1),)),
+        ("wdm7", "WDM6_KMAX", wdm7, (("WDM_HAIL", 1), ("WDM7_POSITIVE_RAIN_TRANSPORT", 1), ("WDM7_WRF481", 1),
+                                     ("WDM7_CONSERVING_RAIN_FALL", 1))),
+        ("refl", "REFL_KMAX", exact[:3], ()),
+        ("wdm6_refl", "REFL_KMAX", (64, 128, 256), ()),
+        ("wdm7_refl", "REFL_KMAX", (64, 128, 256), ()),
+        ("lin", "LIN_KMAX", (128, 256, 512), ()),
+        ("lin_refl", "REFL_KMAX", (64, 256, 512), ()),
+        ("morrison_aero", "MA_KMAX", morrison_aero.KMAX_TIERS, (("MA_T0_MILLIKELVIN", 273150),)),
+        ("morrison_aero_refl", "REFL_KMAX", (64, 256), ()),
+        ("ntu", "NTU_KMAX", ntu.KMAX_TIERS, ()),
+        ("boulac", "BOULAC_KMAX", (128, 256), ()),
+        ("qnsepbl", "QNSE_KMAX", (128, 256), ()),
+        ("sase", "SASE_KMAX", sase_limits.KMAX_TIERS, (("SASE_TPB", sase_limits.THREADS_PER_BLOCK),)),
+        ("ysu", "YSU_KMAX", (256, 512, 1024), ()),
+        ("eeps", "EEPS_NZ", exact, ()),
+        ("mskf", "MSKF_KMAX", (160, 256, 512, 1024), ()),
+        ("gf", "GF_KMAX", (40,) + exact, ()),
+        ("gsfcsw", "GSFC_KMAX", (128, 256), ()),
+        ("gsfcgce4ice_aux", "G4_AUX_KMAX", exact, ()),
+        ("goddard", "GDD_MAX_LEVELS", (32, 64, 128, 256), ()),
+        ("cam3_emissivity", "CAM_LEVELS", (64, 128, 256),
+         (("CAM_LONGWAVE_MODE", 1), ("CAM_SHORTWAVE_MODE", 1))),
+        ("rrtmgp_rte", "RRTMGP_MAX_LAYERS", exact, ()),
+        ("rrtmg_lw", "RLW_MAXLAY", exact[1:], ()),
+        ("chem_vertmx", "CHEM_NZ", (64, 128, 256), ()),
+        ("vert_interp", vert._WRF_VI_DEFINE, vert.WRF_VERT_INTERP_LEVEL_TIERS, ()),
+    ]
+    out = {}
+    for unit, macro, depths, extra in rows:
+        for depth in depths:
+            defines = ((macro, int(depth)),) + tuple(extra)
+            out[f"tier:{unit}[" + ",".join(f"{k}={v}" for k, v in defines) + "]"] = (unit, defines)
+    deep = [(unit, nz) for unit in column_workspace.UNITS for nz in exact]
+    deep += [(unit, nz) for unit in column_workspace.FRAME_UNITS for nz in exact[3:]]
+    for unit, nz in deep:
+        defines = column_workspace.unit_defines(unit, nz)
+        if unit == "wdm7":
+            defines += (("WDM_HAIL", 1),)
+        out[f"tier:{unit}[" + ",".join(f"{k}={v}" for k, v in defines) + "]"] = (unit, defines)
+    return out
+
+
+def _tier_unit(name: str):
+    """(source, options) of a :func:`tier_units` row, as its loader composes it."""
+    unit, defines = tier_units()[name]
+    from woof.core import kernels
+    if unit in ("morrison_aero", "morrison_aero_refl"):
+        from woof.core.kernels.no_ftz import module_recipe_no_ftz
+        return module_recipe_no_ftz(unit, defines)
+    if unit == "ntu":
+        from woof.core import ntu
+        return ntu.module_source(dict(defines)["NTU_KMAX"]), kernels.module_options("ntu")
+    if unit == "rrtmg_lw":
+        from woof.core import rrtmg_lw
+        return rrtmg_lw._float_math(rrtmg_lw._gpu_source(dict(defines)["RLW_MAXLAY"])), ("-std=c++17", "--ftz=false")
+    return kernels.module_source_int_defines(unit, defines), kernels.module_options(unit)
+
+
 def hex_inventory() -> list[dict]:
     """The hex lane's translation units: source and options, named."""
     import hashlib
@@ -189,10 +281,15 @@ def census_one(name: str, retain: bool, translate_only: bool = False) -> dict:
     from woof.backend.translate import TranslationError
     from woof.core import kernels
     t0 = time.perf_counter()
+    label = name.replace(":", "_")
     try:
         if name.startswith("hex:"):
             row = _hex_row(name)
             source, options = row["source"], tuple(row["options"])
+        elif name.startswith("tier:"):
+            source, options = _tier_unit(name)
+            # the unit's own name: the translator's per-unit policies read it
+            label = name.split(":", 1)[1]
         elif name.startswith("composed:"):
             import importlib
             stem = name.split(":", 1)[1]
@@ -206,10 +303,10 @@ def census_one(name: str, retain: bool, translate_only: bool = False) -> dict:
         return {"unit": name, "class": "source_error", "message": f"{type(exc).__name__}: {exc}"[:400]}
     try:
         if translate_only:
-            unit = translate_unit(name.replace(":", "_"), source, options=options)
+            unit = translate_unit(label, source, options=options)
             return {"unit": name, "class": "translated", "kernels": sorted(unit.kernels),
                     "seconds": round(time.perf_counter() - t0, 2)}
-        module = load_unit(name.replace(":", "_"), source, options=options)
+        module = load_unit(label, source, options=options)
         module.build_all()
     except TranslationError as exc:
         text = str(exc)
@@ -258,6 +355,8 @@ def main(argv=None) -> int:
                         help="translate to MSL and stop: no Metal device is touched")
     parser.add_argument("--hex", action="store_true",
                         help="the hex lane's kernel units (woof.hex's kernel pack inventory)")
+    parser.add_argument("--tiers", action="store_true",
+                        help="each level-tiered unit at every depth it is compiled at")
     parser.add_argument("--gate", action="store_true",
                         help="exit 1 if any unit is refused, metal_error, crash or timeout")
     args = parser.parse_args(argv)
@@ -266,7 +365,7 @@ def main(argv=None) -> int:
         return 0
     done = {}
     stamp = fingerprint()
-    all_units = units()
+    all_units = list(tier_units()) if args.tiers else units()
     if args.hex:
         import hashlib
         rows = hex_inventory()
