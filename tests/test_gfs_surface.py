@@ -52,22 +52,21 @@ def test_gfs_v17_values():
 def test_coupling_switches_default_off_and_reach_the_kernel_launches():
     d = gs.GfsSurfaceSettings()
     assert (d.cplflx, d.cplice, d.use_oceanuv) == (False, False, False)
-    from woof.core import gfs_surface_f32 as gf
-
-    def launches(cls, settings):
-        g = object.__new__(cls)
+    def launches(settings):
+        g = object.__new__(gs.GfsSurface)
         g.settings, g._err, g.table, seen = settings, np.zeros(1, np.int32), 0, {}
         g._launch = lambda name, *a: seen.__setitem__(name, [int(x) if np.ndim(x) == 0 else x for x in a])
-        g.composites_pre(3), g.sfc_diff(), g.sfc_diag()
-        if cls is gs.GfsSurface:
-            g.sfc_ocean()
+        g.composites_pre(3), g.sfc_diff(), g.sfc_diag(), g.sfc_ocean()
         return seen
-    for cls in (gs.GfsSurface, gf.GfsSurfaceF32):
-        off = launches(cls, d)
-        assert off["gfs_composites_pre"][1:3] == [0, 0] and off["gfs_sfc_diff"][3] == 0 and off["gfs_sfc_diag"][0] == 0
-        on = launches(cls, gs.GfsSurfaceSettings(cplflx=True, cplice=True, use_oceanuv=True))
-        assert on["gfs_composites_pre"][1:3] == [1, 1] and on["gfs_sfc_diff"][3] == 1 and on["gfs_sfc_diag"][0] == 1
-    assert launches(gs.GfsSurface, gs.GfsSurfaceSettings(use_oceanuv=True))["gfs_sfc_ocean"][1] == 1
+    off = launches(d)
+    assert off["gfs_composites_pre"][1:3] == [0, 0] and off["gfs_sfc_diff"][3] == 0
+    assert off["gfs_sfc_diag"][0] == 0 and off["gfs_sfc_ocean"][1] == 0
+    on = launches(gs.GfsSurfaceSettings(cplflx=True, cplice=True, use_oceanuv=True))
+    assert on["gfs_composites_pre"][1:3] == [1, 1] and on["gfs_sfc_diff"][3] == 1
+    assert on["gfs_sfc_diag"][0] == 1 and on["gfs_sfc_ocean"][1] == 1
+    with pytest.raises(ValueError, match="binary64"):
+        gs.GfsSurfaceSettings(precision="single", cplflx=True)
+
 
 
 def _synthetic_columns(n: int, seed: int = 7) -> np.ndarray:

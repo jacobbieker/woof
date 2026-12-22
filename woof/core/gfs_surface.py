@@ -57,7 +57,8 @@ class GfsSurfaceSettings:
     nstf_name1: int = 2
     # surface-flux coupling switches of the CCPP surface group (GFS_typedefs cplflx / cplice / use_oceanuv):
     # GFS v17 runs uncoupled, so all three are off.  They reach the surface-group kernels only; the rest of the
-    # suite (NSST, the PBL, generic_post) does not read them, so a suite host leaves them off.
+    # suite (NSST, the PBL, generic_post) does not read them, so a suite host leaves them off.  The binary32 group
+    # (gfs_surface_f32) launches with them off, so precision "single" refuses any of them on.
     cplflx: bool = False
     cplice: bool = False
     use_oceanuv: bool = False
@@ -75,6 +76,9 @@ class GfsSurfaceSettings:
             raise ValueError(f"gfs_surface precision must be 'double' or 'single', not {self.precision!r}")
         if self.sfc_z0_type not in (-1, 0, 6, 7):
             raise ValueError(f"sfc_diff has no ocean roughness option sfc_z0_type={self.sfc_z0_type}")
+        if self.precision == "single" and (self.cplflx or self.cplice or self.use_oceanuv):
+            raise ValueError("gfs_surface: cplflx, cplice and use_oceanuv are on the binary64 surface group only; "
+                             "the binary32 group launches with them off")
 
 
 #: Interstitial values GFS_interstitial_reset writes each physics step (CCPP_typedefs.F90:1407-1783).

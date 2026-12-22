@@ -2353,10 +2353,10 @@ Fixtures: `components/hex/tests/w09_fixtures/` (uint32 words), gated by
 `components/hex/tests/test_w09_correct_definitions_v842.py`.
 
 GFS surface group coupling switches. `GfsSurfaceSettings` (`woof/core/gfs_surface.py`) carries `cplflx`, `cplice`
-and `use_oceanuv`, all off (GFS v17 runs uncoupled), and the binary64 and binary32 surface groups pass them to
+and `use_oceanuv`, all off (GFS v17 runs uncoupled), and the binary64 surface group passes them to
 `GFS_surface_composites_pre`, `sfc_diff`, `sfc_ocean` and `sfc_diag` where those launches used to hard-code 0.
 Defaults are unchanged. Only the surface-group kernels read them: the `gfs_v17` suite host builds its settings
-with all three off, because NSST, the PBL and `GFS_surface_generic_post` do not read them yet, and the NSST
+with all three off (the binary32 group refuses them on), because NSST, the PBL and `GFS_surface_generic_post` do not read them yet, and the NSST
 state and its `xlon`/`sinlat` inputs stay in `woof.ocean.nsst`, not in the surface buffer.
 
 ## Chemistry, smoke and fire
