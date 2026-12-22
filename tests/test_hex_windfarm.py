@@ -562,10 +562,7 @@ def test_the_regional_placement_is_the_woof_routes_on_the_same_cells():
     lat = np.degrees(mesh.arrays["latCell"][picks]) + rng.uniform(-3e-3, 3e-3, picks.size)
     lon = np.degrees(mesh.arrays["lonCell"][picks]) + rng.uniform(-3e-3, 3e-3, picks.size)
     names = [f"t{k}" for k in range(picks.size)]
-    try:
-        want = place_on_cells(r1, lat, lon, names)
-    except CellPlacementRefused:
-        pytest.skip("a jittered point left the interior")
+    want = place_on_cells(r1, lat, lon, names)     # 300 m of jitter on 3 km cells stays inside
     assert np.array_equal(place_on_cells(r2, lat, lon, names), want)
     edge = int(np.flatnonzero(mesh.arrays["bdyMaskCell"] == 2)[0])
     point = ([np.degrees(mesh.arrays["latCell"][edge])], [np.degrees(mesh.arrays["lonCell"][edge])], ["edge"])

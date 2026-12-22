@@ -2415,7 +2415,8 @@ global run is unchanged, word for word.
   cell on both routes.
 - **Refused by name:** a turbine beyond the cut (more than two equal-area
   radii from its nearest centre) or in the specified/relaxation zone; there is
-  no silent move to the nearest edge cell. Trim the table to the region.
+  no silent move to the nearest edge cell. Trim the table to the region: the
+  national `uswtdb` inventory is not cropped, so on a region it is refused.
 - **Still refused:** a partitioned or multi-rank run (no rank owns a turbine's
   column across a partition), a PBL other than MYNN, and `--wind-farms` on a
   regional WOOF-ArWen run.
