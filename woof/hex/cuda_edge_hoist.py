@@ -78,6 +78,23 @@ def chunks(rows: int, lpt: int) -> int:
     return (int(rows) + int(lpt) - 1) // int(lpt)
 
 
+def refuse_wide_pass(species_edges: int, nlev: int) -> None:
+    """Refuse a scalar-transport pass whose edge arrays reach 2**31 elements.
+
+    cuda_transport_v841's kernels form (species, level, edge) positions in
+    int, which would wrap and reach outside the arrays.  The check is here
+    because that file is in the hashed regional kernel set.
+    """
+    elements = int(species_edges) * int(nlev)
+    if elements >= 2**31:
+        raise ValueError(
+            f"hex scalar transport: one pass over {int(species_edges)} species x edges and {int(nlev)} levels "
+            f"is {elements} array elements, past the kernels' 32-bit limit of 2147483647. Carry fewer species "
+            "per pass (unset or lower WOOF_HEX_LIMITER_SPECIES_PER_PASS and WOOF_HEX_TRANSPORT_WORKSPACE_BYTES), "
+            "or use more GPUs so that each holds fewer cells (multi-GPU local time stepping always runs all "
+            "species in one pass)")
+
+
 def levels_per_thread(name: str, owners: int, rows: int, launch, cp) -> int:
     """Levels per thread for a hoisted kernel: tuned once per kernel, size and card.
 
@@ -86,6 +103,8 @@ def levels_per_thread(name: str, owners: int, rows: int, launch, cp) -> int:
     caller's stream and keeps the fastest.  ``WOOF_HEX_HOIST_LPT=N`` fixes it
     (N >= rows is one thread per owner, the round-1 geometry).
     """
+    if name in ("transport_edge_values_hoist_v841", "transport_edge_values_mono_hoist_v841"):
+        refuse_wide_pass(owners, rows)
     rows = int(rows)
     fixed = os.environ.get("WOOF_HEX_HOIST_LPT", "auto")
     if fixed != "auto":
