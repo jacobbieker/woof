@@ -992,11 +992,13 @@ dot-product test with and without `w`, and through `FourDObsTerm` with a TL mode
 ## Radar (opt-in, experimental)
 
 WRFDA's radar assimilation (`use_radarobs`; `var/da/da_radar`, the same code in 4.8.1 and 4.7.1), ported from
-WRFDA 4.8.1 in `woof.da.var.radar_wrfda`: Doppler radial velocity (`use_radar_rv`) for 3D-Var and FGAT.
+WRFDA 4.8.1 in `woof.da.var.radar_wrfda`: Doppler radial velocity (`use_radar_rv`) and rain, snow and graupel
+retrieved from reflectivity (`use_radar_rhv`, `radar_rhv_opt = 1`) for 3D-Var and FGAT.
 
 ```
 woof var --be be.dat --obs ob.ascii --first-guess fg --out bundle --radar-obs ob.radar [--radar-max-error-rv 5]
 woof var ... --fgat-obs ob01.ascii --fgat-first-guess fg01 --fgat-radar-obs ob01.radar ...   # one per slot
+    [--radar-use rv,rhv --cloud-cv-options 3] [--radar-null-echo] [--radar-rhv-errors 0.15,0.15,0.15]
 ```
 
 - **The file.** WRFDA's `ob.radar` (`obNN.radar` per slot): radars with their positions, each with
@@ -1009,13 +1011,23 @@ woof var ... --fgat-obs ob01.ascii --fgat-first-guess fg01 --fgat-radar-obs ob01
   background needs `QRAIN` (a WSM3 file's rain below freezing counts as snow, as WRFDA has it); a file
   without it has no fall speed. A level outside the model column is not used, a value of -999.99
   marks no echo, and one more than `max_error_rv` errors from the first guess gets `fails_error_max`.
+- **Retrieved hydrometeors** (`--radar-use rhv`). Each reflectivity (at most 65 dBZ) becomes mixing ratios with
+  `Z = c (rho q)^1.75`, `c` 3.63e9 for rain, 4.26e11 wet snow, 9.80e8 dry snow, 4.33e10 graupel (Gao and Stensrud
+  2012). The first guess's temperature shares `Z` out: all rain from 5 C up, none below -5 C, linear between; the
+  rest goes to snow (wet from 0 C up) and graupel in proportion to `c`. Their errors come from the
+  reflectivity's, held between 0.5 and 1 g/kg, or from `--radar-rhv-errors`. No max-error check applies.
+  They observe the hydrometeor control variables directly, so `--cloud-cv-options` 2 or 3 is needed (without
+  it WRFDA reads them and changes nothing; woof refuses).
+- **Echo-free levels** (-999.99 dBZ). With `--radar-null-echo` (`radar_non_precip_opt = 1`) they count as -15 dBZ
+  where the first guess has more than that, which removes rain the radar does not see. Without it they are not used.
 - **The increment.** `H'` sees `u` and `v`. With `--cloud-cv-options` 2 or 3 it also sees the rain increment through
   `vt`. WRFDA's 3D-Var gives `w` an increment for radar only with `cloud_cv_options = 1`, which is not ported. `p`, `ps`
   and `rho` in `vt` are not perturbed, as in WRFDA. In FGAT each slot's `H'` is about its own first guess.
 - **Refused.** `--4dvar`, an ensemble, `--4denvar` and `--multi-inc` with radar, one file for FGAT or one per
-  slot for 3D-Var, and a slot count other than the observation files'. Reflectivity in the file is read, not used.
-- **The bundle.** The files' names and SHA-256 and the option go into `recipe_sha256`; `notes.var.radar` has the
-  counts of reports, levels, levels outside the column, and velocities used (and how many of them had a fall speed) and rejected.
+  slot for 3D-Var, and a slot count other than the observation files'. The reflectivity operators (`use_radar_rf`), the
+  background-dependent retrieval (`radar_rhv_opt = 2`) and `cloud_cv_options = 1` are not ported.
+- **The bundle.** The files' names and SHA-256 and the options go into `recipe_sha256`; `notes.var.radar` has the
+  counts of reports, levels, levels outside the column, velocities used (and how many of them had a fall speed) and rejected, and hydrometeors used.
 
 Checked against compiled WRFDA 4.8.1 (`tests/test_var_radar.py`, `WOOF_WRFDA481_RADAR_DIR`;
 `tools/wrfda_oracle/run_radar.sh`). The synthetic case (`tests/_var_radar_case.py`) puts four radars on the
@@ -1040,6 +1052,12 @@ spacing of each field's largest value.
 rain's fall speed: `da_get_innov_vector_radar` interpolates the surface pressure with two corner weights
 exchanged, and `da_radial_velocity_adj` multiplies the rain gradient by 0.001 where the transpose of its forward
 operator needs 1000, so the minimisation all but ignores rain in the radial velocity's fit. SIZES
+
+RHV_TABLE
+
+Two more faults, in the retrieval, are corrected by default and kept in exact mode. With `radar_non_precip_opt = 0`
+("off") WRFDA still retrieves from echo-free levels, and so assimilates zero rain, snow and graupel there. At
+exactly 0 C it retrieves dry snow from a reflectivity whose snow part is all wet, which gives zero snow.
 
 ## Multi-incremental (opt-in, experimental)
 
