@@ -1010,7 +1010,7 @@ woof var ... --fgat-obs ob01.ascii --fgat-first-guess fg01 --fgat-radar-obs ob01
 - **Making the file** (`woof var-radar-obs`). It averages woof's radar grid file
   (`woof obs radar grid --grid-wrfout FIRST_GUESS`), over blocks of `--cells` model columns (default 3), and
   writes `ob.radar` for one time (FGAT and 4D-Var: once per slot). `--mrms DIR` takes the reflectivity instead from the 33
-  levels of MRMS's 3-D mosaic in NOAA's public archive, fetched into `DIR` (about 40 MB a time). A level needs
+  levels of MRMS's 3-D mosaic in NOAA's public archive, fetched into `DIR` (about 33 MB a time). A level needs
   observations in half its block (`--min-fraction`). Reflectivity is averaged as `Z`, echo-free cells counting
   as zero, and a mean under `--min-dbz` (default 0) is written as echo-free. A velocity's error is its block's RMS error.
   Python: `woof.da.var.radar_file`.
