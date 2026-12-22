@@ -612,8 +612,25 @@ def test_gpu_full_model_fire_ros_is_bit_equal_to_numpy(fire_advection):
             _assert_bits(h, g, f"{name} ros_max={ros_max}")
 
 
-#: sha256 of the full model's output words on the cells of the two tests
-#: above, recorded where the NumPy reference and the CUDA kernels agree word
+def _portable_cells(n, seed):
+    """:func:`_random_cells`'s draws made the same on every host, for words
+    that are recorded: ``Generator.uniform`` scales inside NumPy's C, where an
+    arm64 build fuses the multiply and add, and ``normal`` takes the C
+    library's ``exp``/``log``.  ``random`` is exact and each ufunc below rounds
+    once."""
+    rng = np.random.default_rng(seed)
+    numbers = np.concatenate([np.array(sorted(F.STANDARD_FUEL_MODELS)),
+                              [91, 98]])
+    fuel = rng.choice(numbers, n)
+    u = lambda low, high, shape=n: low + (high - low) * rng.random(shape)
+    return dict(
+        fuel=fuel, m1=u(0.02, 0.45), herb=u(0.2, 2.5), woody=u(0.5, 2.5),
+        wind=u(-1.0, 25.0), slope=u(-1.5, 1.5), curing=u(-0.2, 1.2),
+        vec=u(-2.0, 2.0, (6, n)) * np.array([[6], [6], [.4], [.4], [1], [1]]))
+
+
+#: sha256 of the full model's output words on the cells of
+#: :func:`_portable_cells`, recorded where the NumPy reference and the CUDA kernels agree word
 #: for word (glibc host, RTX A6000, strict numerics).  Every backend owes them.
 GLIBC_WORDS = {
     "head None curing=False":
@@ -631,13 +648,13 @@ GLIBC_WORDS = {
     "params":
         "5f60cc730f671377cd81de4beb4bbc898d85126df58c5e8d262a4bff5995df9b",
     "ros advection=0 max=6.0":
-        "72c4d754b69b03a49d1afd425881c4f3533274e3c2dded0f81e4d8498778e6c0",
+        "ef1d7c3435087cd4959652882aed4eddc534ff4207e9ad95b24e085aedb2f9cd",
     "ros advection=0 max=0.05":
-        "d12c5de31e4d1f4270329c2664a19e4f6d132fd884eed57611904ef12f80ec70",
+        "56811a8284c71cdd8a5a9a6793a70795ad2425a35ca6c956b4bf2e82ff190a9c",
     "ros advection=1 max=6.0":
-        "413b5488614f31a7fa8f296c23ff191ffb6ae7a62ecd61359e11887d60e53c9a",
+        "f3f4f538f77a16214ed6e14863904e28fd25d85f120e87efc425b6bd5ead6ade",
     "ros advection=1 max=0.05":
-        "9993a681a8e50068484393ab3b81e2d8934130548fa9e171876000bbb7748182",
+        "424eb829c6b0f23696fee4a17dae2c5f5b23e7fb5a673843d4f7376c4db2bfb6",
 }
 
 
@@ -647,7 +664,7 @@ def test_gpu_full_model_words_are_glibcs():
     """The full model's kernels against recorded glibc words, on any host."""
     import cupy as cp
     got = {}
-    d = _random_cells(20000)
+    d = _portable_cells(20000, 0)
     args = tuple(cp.asarray(a) for a in (
         d["fuel"], d["m1"], d["m1"] + 0.01, d["m1"] + 0.02, d["herb"],
         d["woody"], d["wind"], d["slope"]))
@@ -658,7 +675,7 @@ def test_gpu_full_model_words_are_glibcs():
                 curing=cp.asarray(d["curing"]) if use_curing else None)
             got[f"head {wind_limit} curing={use_curing}"] = _digest(
                 getattr(s, name).get() for name in R.SurfaceFire.__dataclass_fields__)
-    d = _random_cells(20000, seed=1)
+    d = _portable_cells(20000, 1)
     p = R.rothermel_fire_params(cp.asarray(d["fuel"]), cp.asarray(d["m1"]),
                                 0.07, 0.08, cp.asarray(d["herb"]),
                                 cp.asarray(d["woody"]))
