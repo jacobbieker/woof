@@ -8,6 +8,7 @@
 //   components/mpas-ocean/src/shared/mpas_ocn_tracer_short_wave_absorption_jerlov.F
 //   components/mpas-ocean/src/shared/mpas_ocn_tracer_short_wave_absorption_variable.F
 //     (bottomLayerShortwaveTemperatureFlux, the energy fixer)
+//   components/mpas-ocean/src/shared/mpas_ocn_tracer_ideal_age.F
 //   components/mpas-framework/src/operators/mpas_vector_operations.F
 //     (mpas_vector_cell_to_edge_isotropic, _anisotropic)
 // E3SM: Copyright 2024, UChicago Argonne, LLC, BSD-3-Clause, the terms in
@@ -140,6 +141,23 @@ extern "C" __global__ void ocn_bulk_active_tracers_e3sm(
         totalFreshWaterTemperatureFlux[c] = A(without, surfaceFluxRunoff[it]);
     }
     penetrativeTemperatureFlux[c] = M(shortWaveHeatFlux[c], hfluxFactor);
+}
+
+// ocn_tracer_ideal_age_compute, cells 1..nCellsAll: every level ages at one
+// second per second, the top one times the mask
+extern "C" __global__ void ocn_ideal_age_e3sm(rk *tend, const rk *idealAgeMask, const rk *layerThickness,
+                                             const int *minLevelCell, const int *maxLevelCell, int nCells, int nl,
+                                             int nt)
+{
+    const int c = e3_thread();
+    if (c >= nCells) return;
+    for (int k = minLevelCell[c] - 1; k < maxLevelCell[c]; ++k) {
+        const rk h = layerThickness[(size_t)c * nl + k];
+        for (int n = 0; n < nt; ++n) {
+            const size_t j = ((size_t)c * nl + k) * nt + n;
+            tend[j] = A(tend[j], k == minLevelCell[c] - 1 ? M(idealAgeMask[(size_t)c * nt + n], h) : h);
+        }
+    }
 }
 
 // both short-wave routines, cells 1..nCellsArray(3): the flux left at the

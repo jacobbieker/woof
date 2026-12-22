@@ -116,6 +116,14 @@ CORRECTIONS_V842: Mapping[str, Mapping[str, Any]] = MappingProxyType({
     "RP6": {"slots": {"land_surface": ("sf_noahmp",)},
             "owners": {"land_surface": "hex Noah-MP land-surface port (sf_noahmp)"},
             "breakage": "config_pbl_interval integrates the surface and PBL schemes interval/dt times too long"},
+    # RP10 (ice_regime.py): the MPAS and WRF MM5 surface layers put back the regime from before their ice call.
+    # It changes what nudging reads, not a slot, so it is no slot's to declare.
+    "RP10": {"slots": {}, "owners": {},
+             "hex_route": {"route": "nudging", "slot": "surface_layer", "lives": "hexcore.mpasphys.ice_regime",
+                           "owner": "hex nudging (woof.hex.mpasphys.ice_regime)",
+                           "what": "nudging reads the regime of the surface layer's ice call over thick sea ice"},
+             "breakage": "where ice covers at least half a cell, nudging reads the regime from before the ice call: 0 "
+                         "from a cold start, or the last open-water regime of a cell that froze"},
     # Findings that act OUTSIDE the MPAS suite route: the ArWen column route's engine corrections and the
     # IAU and boundary doors' findings.  One finding table for every route.  "slots" and "owners" stay empty
     # because no MPAS physics slot implements them, so the suite
@@ -434,6 +442,9 @@ class DriverConfig:
     #: WRF's --physics spacewx_ionosphere_opt / spacewx_aurora_opt keys (mpasdiag.spacewx_diag_v842): the space-weather
     #: history rows (a spacewx_diag_v842.SpacewxConfig), or None.  Not Registry options.
     spacewx_diagnostics: Any = None
+    #: --physics solar_sites / solar_history (mpasdiag.solar_sites_v842): the per-site PV window and the solar
+    #: history fields (a solar_sites_v842.SolarConfig), or None.  Not Registry options.
+    solar_output: Any = None
     #: WOOF's &diagnostics config_output_diagnostics / config_auxhist3_interval / config_mean_diag / config_mean_freq /
     #: config_mean_interval / config_diurnal_diag / config_surface_energy_diag (mpasdiag.reduction_diag_v842): WRF's
     #: CLWRF, RASM and surface-energy reductions (a reduction_diag_v842.ReductionConfig), or None.  Not Registry options.
@@ -625,6 +636,8 @@ class DriverConfig:
             result["hailcast_diagnostics"] = self.hailcast_diagnostics.receipt()
         if self.spacewx_diagnostics is not None:
             result["spacewx_diagnostics"] = self.spacewx_diagnostics.receipt()
+        if self.solar_output is not None:
+            result["solar_output"] = self.solar_output.receipt()
         if self.acc_diagnostics is not None:
             o = self.acc_diagnostics
             result["acc_diagnostics"] = dict(prec_acc_dt=o.prec_acc_dt, acc_phy_tend=o.acc_phy_tend,

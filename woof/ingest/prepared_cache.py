@@ -1289,6 +1289,9 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # The per-second sixth-order filter (FQ20, diff_6th_opt = 1 / 2 only, on
     # in correct mode): step-time dynamics; preparation never reads it.
     "run.diff_6th_rate_per_second",
+    # WDM7's conserving rain fall (FQ21): step-time microphysics;
+    # preparation never reads it.
+    "run.wdm7_rain_fall_conserves_water",
     # cycling decides only what the first MYNN call keeps from the loaded
     # start; preparation computes nothing from it.
     "run.cycling",

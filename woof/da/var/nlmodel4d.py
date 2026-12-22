@@ -55,6 +55,15 @@ file's first interval is refused, as WRFDA refuses it (``init_4dvar``, "In
 as it needs, each step on its interval's tables
 (:mod:`woof.da.var.window4d`, "Several boundary intervals").
 
+``use_adaptive_time_step`` is refused unless ``adaptive_step=True``
+(opt-in, woof's own): loop 1's forecast chooses its steps as ``woof run``
+does, landing on every slot; every later loop's forecast repeats them, and
+the TL and AD step them too (:class:`AdaptiveSteps`), so the choice of the
+step is not differentiated.  WRFDA has no reference for this: WRFPLUS's TL
+and AD each call ``adapt_timestep`` themselves
+(``wrftladj/solve_em_tl.F:283``, ``solve_em_ad.F:320``), the AD on a clock
+running backwards, so neither repeats the nonlinear run's steps.
+
 Derived from WRFDA 4.8.1 (``var/da/da_4dvar/da_nl_model.inc``,
 ``var/da/da_main/da_solve.inc``), public domain; see
 ``licenses/LICENSE-WRF-public-domain.txt``.
@@ -256,11 +265,80 @@ def _add_tables(bounds, tables: dict):
     return dataclasses.replace(bounds, intervals=(first,) + tuple(bounds.intervals[1:]))
 
 
-def forecast(inputs, cfg, bounds, nsteps: int, on_step: Callable) -> object:
+class AdaptiveSteps:
+    """The steps of an adaptive forecast of the window (opt-in, woof's own).
+
+    The first run (:meth:`driver`, then :meth:`next` before each step) lets
+    ``woof run``'s adaptive clock
+    (:class:`woof.core.adaptive_clock.AdaptiveClockDriver`) choose each step
+    from the CFL the last one measured, landing on every ``slot_seconds``,
+    and records the CFL it read.  A later run (:meth:`replay`) feeds the
+    clock those CFLs again, so it takes the same steps: the outer loops, the
+    TL and the AD share one step sequence, and the cost stays a function of
+    the state alone."""
+
+    def __init__(self, slot_seconds: int, nslots: int):
+        self.slot_seconds, self.nslots = int(slot_seconds), int(nslots)
+        self.cfls: list = []
+        self.configs: list = []          # each step's RunConfig
+        self.slot_steps: list = [0]      # the state each slot is at
+        self._read = None
+
+    def replay(self) -> None:
+        self._read = iter(tuple(self.cfls))
+
+    def _cfl(self, grid_id):
+        from woof.core.dycore import take_wrf_cfl
+
+        if self._read is not None:
+            return next(self._read)
+        self.cfls.append(tuple(float(x) for x in take_wrf_cfl(grid_id)))
+        return self.cfls[-1]
+
+    def driver(self, domain, cfg, state, clock) -> None:
+        from woof.core.adaptive_clock import AdaptiveClockDriver
+        from woof.core.dycore import enable_wrf_cfl_recording
+
+        enable_wrf_cfl_recording()
+        self._clock, self._gid = clock, int(domain.grid_id)
+        self._slot = self.slot_seconds * int(clock.tick_den)
+        self._node = types.SimpleNamespace(cfg=dataclasses.replace(domain, run=cfg), state=state, clock=clock,
+                                           parent=None, children=())
+        self._driver = AdaptiveClockDriver(
+            types.SimpleNamespace(root=self._node, node=lambda gid: self._node), cfl_source=self._cfl,
+            tick_den=clock.tick_den,
+            deadline_source=lambda clocks: (int(clock.ticks) // self._slot + 1) * self._slot)
+
+    def next(self, k: int):
+        """Choose step ``k`` (0-based); its RunConfig."""
+        self._driver(k, {self._gid: self._clock})
+        self._driver.before_step(self._gid)
+        run = self._node.cfg.run
+        if k < len(self.configs):
+            if run != self.configs[k]:
+                raise RuntimeError(f"4D-Var: step {k} of the rerun is {run.dt} s, the first run's {self.configs[k].dt} s")
+        else:
+            self.configs.append(run)
+        return run
+
+    def done(self, k: int) -> None:
+        """After step ``k`` (1-based count): note the slot it lands on."""
+        n, off = divmod(int(self._clock.ticks), self._slot)
+        if off == 0 and n == len(self.slot_steps):
+            self.slot_steps.append(k)
+
+    @property
+    def finished(self) -> bool:
+        return int(self._clock.ticks) >= self._slot * (self.nslots - 1)
+
+
+def forecast(inputs, cfg, bounds, nsteps: int, on_step: Callable, steps: AdaptiveSteps | None = None) -> object:
     """woof's nonlinear run of a prepared handoff (``prepare_wrf_run``'s
     ``inputs``) on ``cfg`` and ``bounds``: the restored state with woof's
     physics driver and the boundary clock, ``on_step(k, state)`` at state 0
-    and after each of ``nsteps`` steps.  Returns the state."""
+    and after each of ``nsteps`` steps.  Returns the state.  ``steps``
+    (:class:`AdaptiveSteps`): the adaptive clock chooses the steps instead,
+    to the window's end."""
     from woof.case_data import trace_gas_overrides_from_config
     from woof.core import dycore
     from woof.core.cam_ozone import cam_ozone_setup
@@ -293,7 +371,13 @@ def forecast(inputs, cfg, bounds, nsteps: int, on_step: Callable) -> object:
                                 fractional_seaice=bundle.fractional_seaice,
                                 cam_ozone=cam_ozone_setup(exp=exp, dc=domain, grid=grid))
     on_step(0, state)
-    for k in range(1, nsteps + 1):
+    if steps is not None:
+        steps.driver(domain, cfg, state, clock)
+    k = 0
+    while (k < nsteps) if steps is None else not steps.finished:
+        k += 1
+        if steps is not None:
+            cfg = steps.next(k - 1)
         if clock.lbc_reset_due():
             clock.mark_force()
         clock.prepare_step()
@@ -305,6 +389,8 @@ def forecast(inputs, cfg, bounds, nsteps: int, on_step: Callable) -> object:
         # consumed only to clear it, so the next due step can stash again
         if peek_refl_10cm(state) is not None:
             consume_refl_10cm(state)
+        if steps is not None:
+            steps.done(k)
         on_step(k, state)
     return state
 
@@ -342,9 +428,11 @@ def _slot_array(state, w: str):
 def _slot_firstguess(base, arrays: dict, n: int, seconds: float):
     """Slot ``n``'s first guess: ``base``'s fields with :data:`SLOT_FIELDS`
     from ``arrays`` (woof's ``(k, j, i)`` names), stamped ``seconds`` after ``base``."""
-    from .analysis import FirstGuess
+    from .analysis import HYDRO_FIELDS, FirstGuess
 
     fields = dict(base.fields)
+    if n:   # the hydrometeors of the start (cloud_cv_options) are not this slot's
+        fields = {k: v for k, v in fields.items() if k not in HYDRO_FIELDS}
     for k, w in SLOT_FIELDS.items():
         if k in fields:
             fields[k] = np.ascontiguousarray(_host(arrays[w]).transpose())
@@ -371,13 +459,14 @@ class ForecastModel:
     forecast refuses, runs it).  ``scheme_selectors``: the wrfinput door's
     generation selectors (``mu_relax_generation`` ...).  ``write``:
     progress lines.  ``multi_interval``: allow a window past the boundary
-    file's first interval (module docstring).
+    file's first interval (module docstring).  ``adaptive_step``: allow the
+    namelist's ``use_adaptive_time_step`` (module docstring).
     """
 
     def __init__(self, first_guess, boundary, namelist_text: str, work, *, nslots: int, steps_per_slot: int,
                  time_step: int, window: bool = True, nonlinear: str = "forecast",
                  scheme_selectors: dict | None = None, write: Callable[[str], None] | None = None,
-                 multi_interval: bool = False):
+                 multi_interval: bool = False, adaptive_step: bool = False):
         if nslots < 2 or steps_per_slot < 1:
             raise ValueError(f"nslots {nslots} and steps_per_slot {steps_per_slot}: the window needs at least two "
                              "slots and one step per slot")
@@ -395,6 +484,10 @@ class ForecastModel:
         self.nonlinear = nonlinear
         self.selectors = dict(scheme_selectors or {})
         self.multi_interval = bool(multi_interval)
+        if adaptive_step and nonlinear != "forecast":
+            raise NotImplementedError("4D-Var: adaptive_step with nonlinear='window': the adaptive clock reads the "
+                                      "forecast's CFL, which the window's own run does not measure")
+        self.steps = AdaptiveSteps(self.sps * self.time_step, self.nslots) if adaptive_step else None
         self.write = write or (lambda line: None)
         self.overrides = lane_overrides(namelist_text)
         if nonlinear == "forecast" and self.overrides["diff_opt0"]:
@@ -422,13 +515,21 @@ class ForecastModel:
                                  run_seconds=float(self.nsteps * self.time_step),
                                  boundary_pair_file=None if it == 1 else self.first_guess)
         cfg = run_config(inputs.experiment.root.run, self.overrides)
+        self._check_clock(cfg)
+        self._check_intervals(inputs.boundaries)
+        return inputs, cfg
+
+    def _check_clock(self, cfg) -> None:
+        """The forecast's ``time_step`` is the window's, and its clock the one asked for."""
         if float(cfg.dt) != float(self.time_step):
             raise ValueError(f"4D-Var: the namelist's time_step is {cfg.dt} s, the window's {self.time_step} s "
                              "(WRFDA's time_step drives the nonlinear, TL and AD models alike)")
-        if bool(getattr(cfg, "use_adaptive_time_step", False)):
-            raise ValueError("4D-Var: use_adaptive_time_step; WRFDA's 4D-Var models step at the fixed time_step")
-        self._check_intervals(inputs.boundaries)
-        return inputs, cfg
+        adaptive = bool(getattr(cfg, "use_adaptive_time_step", False))
+        if adaptive and self.steps is None:
+            raise ValueError("4D-Var: use_adaptive_time_step; woof's 4D-Var models step at the fixed time_step "
+                             "unless the adaptive clock is opted into (adaptive_step=True, --var4d-adaptive-step)")
+        if self.steps is not None and not adaptive:
+            raise ValueError("4D-Var: adaptive_step needs the namelist's use_adaptive_time_step = .true.")
 
     def _check_intervals(self, boundaries) -> None:
         """Refuse a window past the first boundary interval (past the last, with ``multi_interval``)."""
@@ -469,8 +570,12 @@ class ForecastModel:
             if xl is None:
                 raise RuntimeError("the forecast's physics driver has no xland field")
             wstate.physics = types.SimpleNamespace(fields={"xland": cp.asarray(xl).copy()})
-        self.window = W.Window(wstate, cfg, self.nsteps, dtype=np.float64, physics=self.physics,
-                               checkpoint_every=1, intervals="one" if n == 1 else "many")
+        # an adaptive run's steps are known when it ends: until then, a window of
+        # the first step converts its states (trajectory_state)
+        configs = None if self.steps is None else (self.steps.configs or [cfg])
+        self.window = W.Window(wstate, cfg, self.nsteps if configs is None else len(configs), dtype=np.float64,
+                               physics=self.physics, checkpoint_every=1, configs=configs,
+                               intervals="one" if n == 1 else "many")
 
     def run(self, it: int, start) -> Trajectory:
         """Loop ``it``'s nonlinear run from ``start`` (loop 1: the first
@@ -501,9 +606,16 @@ class ForecastModel:
         keep_all = self.with_window
         box = {"states": [], "slots": {}}
 
+        land = None
+        if self.steps is not None and self.steps.configs:
+            self.steps.replay()
+
         def on_step(k, state):
+            nonlocal land
             if k == 0 and build:
                 self._build_window(inputs, cfg, state)
+                xl = _xland(state)
+                land = None if xl is None else cp.asarray(xl).copy()
             if keep_all:
                 from woof.grad.wrfplus import model as M
 
@@ -513,12 +625,24 @@ class ForecastModel:
                     if halo is not None and halo in x:
                         x[halo][...] = x["mup"]
                 box["states"].append(x)
-            if k % self.sps == 0:
-                box["slots"][k // self.sps] = {w: _host(_slot_array(state, w)) for w in SLOT_FIELDS.values()}
+            at = k // self.sps if k % self.sps == 0 else None
+            if self.steps is not None:
+                at = self.steps.slot_steps.index(k) if k in self.steps.slot_steps else None
+            if at is not None:
+                box["slots"][at] = {w: _host(_slot_array(state, w)) for w in SLOT_FIELDS.values()}
 
-        self.write(f"4D-Var: nonlinear model (woof forecast), outer loop {it}: {self.nsteps} steps of "
-                   f"{self.time_step} s ({'full physics' if _has_physics(cfg) else 'adiabatic'})")
-        forecast(inputs, cfg, bounds, self.nsteps, on_step)
+        what = "full physics" if _has_physics(cfg) else "adiabatic"
+        if self.steps is None:
+            self.write(f"4D-Var: nonlinear model (woof forecast), outer loop {it}: {self.nsteps} steps of "
+                       f"{self.time_step} s ({what})")
+        forecast(inputs, cfg, bounds, self.nsteps, on_step, self.steps)
+        if self.steps is not None:
+            dts = [float(c.dt) for c in self.steps.configs]
+            self.write(f"4D-Var: nonlinear model (woof forecast), outer loop {it}: {len(dts)} adaptive steps of "
+                       f"{min(dts):g}-{max(dts):g} s ({what}{', loop 1 steps' if it > 1 else ''})")
+            if build:   # now over every step
+                self._build_window(inputs, cfg, types.SimpleNamespace(
+                    physics=types.SimpleNamespace(fields={} if land is None else {"xland": land})))
         self.runs += 1
         slots = [_slot_firstguess(base, box["slots"][n], n, n * self.sps * self.time_step)
                  for n in range(self.nslots)]
@@ -538,6 +662,8 @@ class ForecastModel:
 
         from woof.grad.wrfplus import model as M
 
+        from .analysis import HYDRO_FIELDS
+        from .transfer4d import HYDRO_TL_KEYS
         from .window4d import to_window
 
         win = self.window
@@ -546,7 +672,8 @@ class ForecastModel:
         x0 = None
         if it > 1:
             x0 = {n: win._start[n].copy() for n in win.inputs}
-            for k, w in SLOT_FIELDS.items():
+            hydro = dict(zip(HYDRO_FIELDS, HYDRO_TL_KEYS)) if self.physics and win.mp_physics else {}   # cloud_cv_options
+            for k, w in {**SLOT_FIELDS, **hydro}.items():
                 if w in x0 and k in base.fields:
                     x0[w][...] = cp.asarray(to_window(base.fields[k]))
             halo = getattr(M, "HALO", None)
@@ -580,6 +707,8 @@ class ForecastModel:
 
         if self.window is None:
             raise RuntimeError("window_model() before first(): the window is built by the first run")
+        if self.steps is not None:
+            return WindowModel(self.window, None, slot_steps=self.steps.slot_steps, **kw)
         return WindowModel(self.window, self.sps, **kw)
 
     def nl_model(self, it: int, state) -> Trajectory:

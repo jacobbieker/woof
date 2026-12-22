@@ -622,6 +622,8 @@ def test_the_resident_door_refuses_what_the_tables_push_over_the_card(
     # The tables at the width the run walks: narrowing the MYNN width to
     # fit (A3c, test_rank_pool_residue) is a different question.
     monkeypatch.setattr(pf, "mynn_width_adjustable", lambda exp: False)
+    # Nor the Smagorinsky ladder (tests/test_smag_multi.py).
+    monkeypatch.setattr(pf, "fit_resident_smag_rung", lambda *a: None)
     exp = _hrrr_demo()
     vapour = pf.admission_estimate(exp)
     carrying = pf.admission_estimate(exp, source="hrrr")

@@ -427,7 +427,7 @@ def test_full_hrrr_is_admitted_resident_on_one_96gb_card(monkeypatch):
     at 4.5 s/step instead.  A card it does not fit is still refused."""
     from types import SimpleNamespace
 
-    from woof.core import mynn_pbl_scratch
+    from woof.core import mynn_pbl_scratch, smag_rows
     from woof.core.streaming import admit_resident_road
     from woof.ingest.memory_refusal import ResidentMemoryRefused
 
@@ -455,18 +455,36 @@ def test_full_hrrr_is_admitted_resident_on_one_96gb_card(monkeypatch):
     assert walked.pool_residue_cap_active
     assert walked.alloc_estimate_bytes == (
         walked.subtotal_bytes + pf.RANK_POOL_RESIDUE_BOUND_BYTES)
-    # The fork prices the stored Smagorinsky faces and the other 1.2.x
-    # scratch, so full HRRR no longer fits one 96 GB card resident (97.22
-    # GiB against 94.47 GiB free; user decision 2026-12-13): the resident
-    # road is refused by name and the streaming planner takes the run.
+    # At four Smagorinsky rows per launch and the walked MYNN width the
+    # fork's stored faces put full HRRR over the card (97.22 GiB against
+    # 94.47), and narrowing MYNN alone is not enough either.  The door
+    # takes two rows, then the widest MYNN width that fits.
     assert walked.peak_envelope_bytes > FREE_96GB
-    with pytest.raises(ResidentMemoryRefused):
-        admit_resident_road(exp, None, machine=card96, source="rap-native")
+    narrow = mynn_pbl_scratch.MYNN_PBL_COLUMN_CHUNK_MINIMUM
     need = pf.admission_estimate(
-        exp, machine=card96, source="rap-native",
-        mynn_column_chunk=mynn_pbl_scratch.MYNN_PBL_COLUMN_CHUNK_MINIMUM)
-    assert need.peak_envelope_bytes < walked.peak_envelope_bytes
+        exp, machine=card96, source="rap-native", mynn_column_chunk=narrow)
     assert need.peak_envelope_bytes > FREE_96GB
+    try:
+        record = admit_resident_road(exp, None, machine=card96,
+                                     source="rap-native")
+        rows = record["smag_rows_per_launch"]
+        width = record["mynn_column_chunk"]
+        assert record["smag_uv_faces_stored"]
+        assert smag_rows.smag_rung() == (rows, True) == (2, True)
+        assert narrow < width < mynn_pbl_scratch.MYNN_PBL_COLUMN_CHUNK_DEFAULT
+        # The price at what was pinned fits; one width step or one row more
+        # does not.
+        price = lambda chunk: pf.admission_estimate(
+            exp, machine=card96, source="rap-native",
+            mynn_column_chunk=chunk).peak_envelope_bytes
+        assert price(width) <= FREE_96GB
+        assert price(width + mynn_pbl_scratch.MYNN_PBL_CHUNK_VRAM_QUANTUM
+                     ) > FREE_96GB
+        with smag_rows.smag_rung_pricing(rows + 1):
+            assert price(narrow) > FREE_96GB
+    finally:
+        mynn_pbl_scratch.pin_mynn_column_chunk(None)
+        smag_rows.pin_smag_rung(None)
     # And the planner takes streaming for it: with the experiment as its
     # admission context (as the run door supplies it) `auto` weighs the
     # 97 GiB resident envelope against the card and streams, rather than
@@ -513,7 +531,7 @@ def test_full_hrrr_with_hailcast_at_its_default_fits_resident_on_one_96gb_card(
     """
     from types import SimpleNamespace
 
-    from woof.core import hail, mynn_pbl_scratch
+    from woof.core import hail, mynn_pbl_scratch, smag_rows
     from woof.core.streaming import admit_resident_road
 
     monkeypatch.setattr(mynn_pbl_scratch, "probe_mynn_card",
@@ -535,16 +553,21 @@ def test_full_hrrr_with_hailcast_at_its_default_fits_resident_on_one_96gb_card(
     cfg = default.root.run
     workspace = 4 * math.prod(hail.workspace_shape(cfg.nz, cfg.nx * cfg.ny))
     assert need.peak_envelope_bytes - off.peak_envelope_bytes >= workspace
-    # No longer resident on one 96 GB card (97 GiB against 94.47 GiB; user
-    # decision 2026-12-13): the default is refused by name and streams.
+    # One scalar row per launch is not enough (94.96 GiB against 94.47); the
+    # last rung, without the stored u/v stress coefficients, is.
     assert need.peak_envelope_bytes > FREE_96GB
     try:
-        from woof.ingest.memory_refusal import ResidentMemoryRefused
-        with pytest.raises(ResidentMemoryRefused):
-            admit_resident_road(default, None, machine=card96,
-                                source="rap-native")
+        record = admit_resident_road(default, None, machine=card96,
+                                     source="rap-native")
+        assert (record["smag_rows_per_launch"],
+                record["smag_uv_faces_stored"]) == (1, False)
+        assert pf.admission_estimate(
+            default, machine=card96, source="rap-native",
+            mynn_column_chunk=record["mynn_column_chunk"]
+        ).peak_envelope_bytes <= FREE_96GB
     finally:
         mynn_pbl_scratch.pin_mynn_column_chunk(None)
+        smag_rows.pin_smag_rung(None)
 
 
 def test_the_go_gate_prices_one_forcing_slot_for_a_chained_18h_hrrr(
@@ -576,10 +599,7 @@ def test_the_go_gate_prices_one_forcing_slot_for_a_chained_18h_hrrr(
     plan = {"config": path, "source": "rap-native", "cadence": 1}
     monkeypatch.delenv("WOOF_CHAINED_PREP", raising=False)
     chained = go_cli.memory_gate(plan, experiment=exp)
-    # Resident full HRRR no longer fits one 96 GB card (user decision
-    # 2026-12-13), so the gate refuses the resident road; what this pins is
-    # the one forcing slot a chained head prices.
-    assert chained["refuse"], chained["verdict"]
+    assert not chained["refuse"], chained["verdict"]
     assert chained["phases"].forecast.retained_forcing_intervals == 1
     monkeypatch.setenv("WOOF_CHAINED_PREP", "0")
     sealed = go_cli.memory_gate(plan, experiment=exp)

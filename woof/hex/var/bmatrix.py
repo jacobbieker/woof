@@ -27,6 +27,7 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Protocol, runtime_checkable
 
 import numpy as np
@@ -236,30 +237,43 @@ class RdaB:
       ``SphericalSynopticCoarseB`` on a global or high-latitude one, chosen as RDA's
       ``SynopticPlusConvControlTransform`` does), each block normalised on its own:
       B = Sigma ((1 - w) N S S N + w M P P^T M) Sigma, w per variable.
+
+    ``reference=True`` runs the same covariance on NumPy with
+    ``woof_rda...rdab_reference`` (no CuPy, no card), for checking words; it has
+    no synoptic block.  Nothing selects it by itself.
     """
 
     def __init__(self, init_nc: str | Path, variables: Sequence[str] = vc.ANALYSIS_VARIABLES, *,
                  stddev: Mapping[str, np.ndarray | float] | None = None,
                  normalise: bool | Mapping | None = True, synoptic: Mapping | None = None,
-                 **b_kwargs) -> None:
+                 reference: bool = False, **b_kwargs) -> None:
         norm = _rda_normalise_options(normalise)
         syn = _rda_synoptic_options(synoptic)
         if syn is not None and norm is None:
             raise BRefusal("covariance: synoptic needs normalise (the block weights mix correlations)")
-        try:
-            from woof_rda.engines.fast.mpas_4dvar_dyn_gpu import MpasGpuGeometry, MultiScaleMpasB
-        except Exception as exc:  # ImportError, or CuPy/CUDA missing at import time
-            raise BRefusal(f"RdaB needs WOOF-RDA's fast engine and CuPy ({exc})") from exc
-        import cupy as cp
+        if reference:
+            if syn is not None:
+                raise BRefusal("RdaB: reference=True has no synoptic block")
+            cp, self.geom, filter_class = _rda_reference(init_nc)
+        else:
+            try:
+                from woof_rda.engines.fast.mpas_4dvar_dyn_gpu import MpasGpuGeometry, MultiScaleMpasB
+                import cupy as cp
+            except Exception as exc:  # ImportError, or CuPy/CUDA missing at import time
+                raise BRefusal(f"RdaB needs WOOF-RDA's fast engine and CuPy ({exc})") from exc
+            self.geom = MpasGpuGeometry.from_mpas_nc(str(init_nc))
+            filter_class = MultiScaleMpasB
 
         self._cp = cp
         self.variables = tuple(variables)
-        self.geom = MpasGpuGeometry.from_mpas_nc(str(init_nc))
-        self.b = MultiScaleMpasB(self.geom, **b_kwargs)
+        self.b = filter_class(self.geom, **b_kwargs)
         # surface fields: the same filter on a one-level column (the vertical sweep is then the
         # identity)
-        geom_sfc = dataclasses.replace(self.geom, nVert=1)
-        self.b_sfc = MultiScaleMpasB(geom_sfc, **b_kwargs)
+        if reference:
+            geom_sfc = SimpleNamespace(**{**vars(self.geom), "nVert": 1})
+        else:
+            geom_sfc = dataclasses.replace(self.geom, nVert=1)
+        self.b_sfc = filter_class(geom_sfc, **b_kwargs)
         self.stddev = {n: np.asarray(v, dtype=np.float64) for n, v in (stddev or {}).items()}
         self.normalise = norm
         self.synoptic = syn
@@ -316,6 +330,17 @@ class RdaB:
 
     def inverse_multiply(self, dx: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
         return gmresr_inverse(self, dx)
+
+
+def _rda_reference(init_nc):
+    """The array functions, geometry and filter of ``RdaB(reference=True)``."""
+    try:
+        from woof_rda.engines.fast.rdab_reference import MultiScaleMpasBReference, mpas_reference_geometry
+    except ImportError as exc:
+        raise BRefusal(f"RdaB needs WOOF-RDA ({exc})") from exc
+    host = SimpleNamespace(asarray=np.asarray, asnumpy=np.asarray, zeros=np.zeros, zeros_like=np.zeros_like,
+                           max=np.max, sqrt=np.sqrt, maximum=np.maximum, float32=np.float32, float64=np.float64)
+    return host, mpas_reference_geometry(str(init_nc)), MultiScaleMpasBReference
 
 
 class _RdaBlock:

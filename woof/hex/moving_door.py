@@ -71,7 +71,8 @@ def _check(arguments: argparse.Namespace) -> int:
                         cards=arguments.cards,
                         cases=None if arguments.cases is None else tuple(
                             c.strip() for c in arguments.cases.split(",") if c.strip()),
-                        family=arguments.family, seam_finish=arguments.seam_finish, log=_print)
+                        family=arguments.family, seam_finish=arguments.seam_finish,
+                        velocity=arguments.velocity_remap, log=_print)
     _print(table(receipt))
     _print(f"receipt: {Path(arguments.out).expanduser().absolute() / 'moving-check.json'}")
     return 0 if receipt["verdict"]["passed"] else 1
@@ -452,9 +453,13 @@ def add_moving_parser(commands) -> None:
                        help="fixture cases, comma separated: gentle (0-100 m terrain, 8 levels) and steep (a 2,700 m "
                             "plateau with an inversion, the production 55 levels). Default: both on a card, gentle "
                             "on the CPU. CPU arms run in parallel with vectorized operators")
-    check.add_argument("--family", choices=("contracted", "corridor"), default="contracted",
-                       help="the member family: contracted (the 522-cell contracted caps, the default) or corridor "
-                            "(a reduced corridor, about 11,000 cells, stitched as woof hex moving stitches its members)")
+    check.add_argument("--family", choices=("contracted", "corridor", "amr"), default="contracted",
+                       help="the member family: contracted (the 522-cell contracted caps, the default), corridor "
+                            "(a reduced corridor, about 11,000 cells, stitched as woof hex moving stitches its members) "
+                            "or amr (the epochs of an in-run refinement: a patch added, dropped, and a quiet area "
+                            "thinned below the base; 5,800 to 13,000 cells)")
+    check.add_argument("--velocity-remap", choices=("cell", "psichi"), default="cell",
+                       help="with --family amr: how the changed zone's wind is carried ([hex_amr] velocity_remap)")
     check.add_argument("--seam-finish", choices=("acute",), default=None,
                        help="with --family corridor: the opt-in acute seam finish (mesh.corridor.seam_finish), "
                             "frame and template built with --geometry 2 --field steps")

@@ -3,6 +3,7 @@ from contextlib import nullcontext
 from datetime import datetime
 import json
 import math
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -39,7 +40,7 @@ def write_raw_frame(root, members, *, nan_cell=None, weights=None):
     directory = root / "d01" / "ensemble" / "products"
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "ensemble_2024-01-01_01-00-00.nc"
-    lat, lon = np.meshgrid(np.linspace(35, 35.2, SHAPE[1]), np.linspace(-97.6, -97.4, SHAPE[0]))[::-1]
+    lon, lat = np.meshgrid(np.linspace(-97.6, -97.4, SHAPE[1]), np.linspace(35, 35.2, SHAPE[0]))
     with ClassicProduct(path) as writer:
         writer.createDimension("south_north", SHAPE[0])
         writer.createDimension("west_east", SHAPE[1])
@@ -346,3 +347,70 @@ def test_host_nmep_equals_the_engine_gpu_nmep():
     for r, km in enumerate(request.nmep_km):
         host = calibration.nmep(hit, complete, km * 1000.0 / 3000.0)
         np.testing.assert_array_equal(host, gpu[r])
+
+
+def test_maps_are_opt_in_and_drawn_from_the_calibrated_planes(tmp_path, monkeypatch):
+    from woof import rustwx
+    calls = []
+
+    def renderer(_exe, view, *, out_dir, domain, fields, products, source_label):
+        with netCDF4.Dataset(view) as d:
+            d.set_auto_mask(False)
+            calls.append((sorted(fields), products, source_label, {n: np.array(d[n][:]) for n in d.variables},
+                          d.getncattr("ensemble_contract")))
+        return [Path(out_dir) / f"{len(calls)}.png"], ""
+
+    monkeypatch.setattr(rustwx, "run_ensemble_product_renderer", renderer)
+    monkeypatch.setattr(rustwx, "ensemble_percentile_unavailable", lambda renderer=None: None)
+    write_raw_frame(tmp_path, _members(4), nan_cell=(2, 3))
+    run = {"domain_manifests": [{"domain": "d01", "manifest": "d01/ensemble-manifest.json"}]}
+    assert "maps" not in calibration.validate({})
+    calibration.calibrate_run(tmp_path, run, calibration.validate({}), grid_spacing_m={"d01": 3000.0})
+    assert not calls
+    calibration.calibrate_run(tmp_path, run, calibration.validate({"maps": True}), grid_spacing_m={"d01": 3000.0})
+    (fields, products, label, planes, contract), quantile_call, (near, nmep_products, near_label, nmep_planes, _) = calls
+    assert quantile_call[:3] == (fields, ("percentile",), label)
+    assert fields == ["temperature2", "wind10"] and products == ("mean", "spread", "prob")
+    assert near == ["rain_total"] and nmep_products == ("nmep",) and "NMEP within 40 km" in near_label
+    assert "calibrated" in label and contract == "gpuwm-resident-ensemble-products.v1"
+    out = tmp_path / "d01/ensemble/calibrated"
+    with netCDF4.Dataset(out / "ensemble_2024-01-01_01-00-00_calibrated.nc") as cal:
+        cal.set_auto_mask(False)
+        np.testing.assert_array_equal(planes["temperature2_mean"], cal["temperature2_calibrated_mean"][:])
+        np.testing.assert_array_equal(planes["wind10_probability"], cal["wind10_calibrated_probability"][:])
+        np.testing.assert_array_equal(nmep_planes["rain_total_nmep"][0], cal["rain_total_calibrated_nmep"][:])
+    assert planes["temperature2_finite_count"][2, 3] == 0
+    assert not list(out.glob("*.view.nc"))
+
+
+def test_calibrated_maps_render(tmp_path):
+    """The real renderer reads the view (skips where rw_ensbatch is not built)."""
+    from woof import rustwx
+    if rustwx.find_ensemble_product_renderer() is None:
+        pytest.skip("rw_ensbatch is not built")
+    write_raw_frame(tmp_path, _members(4), nan_cell=(2, 3))
+    for method in ("nmep", "nep"):
+        receipt = calibration.calibrate_run(tmp_path, {"domain_manifests": [
+            {"domain": "d01", "manifest": "d01/ensemble-manifest.json"}]},
+            calibration.validate({"maps": True, "neighbourhood": method}), grid_spacing_m={"d01": 3000.0})
+        record = json.loads((tmp_path / receipt["domains"][0]["manifest"]).read_text())
+        maps = record["frames"][0]["maps"]
+        assert maps and all((tmp_path / item).is_file() for item in maps)
+        for field in ("temperature2", "wind10", "rain_total"):
+            assert any(field in item for item in maps), (method, field)
+        if rustwx.ensemble_percentile_unavailable(None) is None:
+            assert any("ens_pct10_temperature2" in item for item in maps), method
+
+
+def test_hourly_amounts_are_left_out_of_an_off_hour_view(tmp_path, monkeypatch):
+    raw = write_raw_frame(tmp_path, _members(4))
+    calibration.calibrate_run(tmp_path, {"domain_manifests": [
+        {"domain": "d01", "manifest": "d01/ensemble-manifest.json"}]}, calibration.validate({}),
+        grid_spacing_m={"d01": 3000.0})
+    cal = tmp_path / "d01/ensemble/calibrated" / f"{raw.stem}_calibrated.nc"
+    monkeypatch.setattr(calibration, "HOURLY_MAP_FIELDS", frozenset(["rain_total"]))
+    view = tmp_path / "view.nc"
+    assert calibration.write_map_view(raw, cal, view, method="nmep") == ["rain_total"]
+    off = tmp_path / "off.nc"
+    off.write_bytes(raw.read_bytes().replace(VALID.encode(), VALID.replace(":00:00", ":15:00").encode()))
+    assert calibration.write_map_view(off, cal, tmp_path / "off-view.nc", method="nmep") == []

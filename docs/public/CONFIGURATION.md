@@ -397,7 +397,7 @@ mass and its transported number concentration. The default is `false`.
 At 320 m the effect varied by storm. In the second trial both 1 km
 reflectivity power scores moved farther from the WRF values.
 
-**Which keys a `[[domain]]` table may override.** Exactly these 503,
+**Which keys a `[[domain]]` table may override.** Exactly these 504,
 and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
 
     madwrf_opt  madwrf_cldinit  madwrf_dt_relax  madwrf_dt_nudge  ra_call_offset
@@ -432,39 +432,39 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     noah_snow_series_conductivity  kf_capped_downdraft_rain_floor
     diff_metrics_seam_slope  mynn_sfclay_q2_land_cap  pd_adv_west_courant
     eps_deng_w_factor  rhs_ph_specified_x_fourth  afwa_ptype_cloud_top_intent
-    rrtm_lw_cold_cloud_ice  diff_6th_rate_per_second  woof_quirk_corrections
-    mynn_sfclay_psih_zolzt  urban_param_file  obstacle_opt  obstacle_file
-    obstacle_solid_fraction  obstacle_relax_factor  obstacle_drag_coefficient
-    obstacle_wall_z0  obstacle_heat_opt  obstacle_wall_temperature
-    obstacle_roof_temperature  kf_edrates  maxiens  maxens  maxens2  maxens3  ensdim
-    cu_diag  convtrans_avglen_m  sas_pgcon  nsas_dx_factor  shalconv  radt
-    radt_minutes  bldt  grav_settling  ra_physics  ra_lw_physics  ra_sw_physics
-    ra_rrtmg_variant  wrf_rrtmg_compatibility  o3input  use_mp_re  swrad_scat
-    diff_6th_factor  epssm  spec_exp  mp_physics  moist  moist_cq
-    nest_microphysics_transition  spp_conv  spp_pbl  km_opt  bl_pbl_physics
-    sf_sfclay_physics  c_s  c_k  tke_adv_opt  sfs_opt  m_opt  tke_mix2_off
-    tke_mix6_off  moist_mix6_off  rain_mix6_off  diff_6th_factor2  diff_6th_opt  mix_isotropic
-    mix_upper_bound  isfflx  tke_heat_flux  tke_drag_coefficient  tke_upper_bound
-    diff_6th_slopeopt  diff_6th_thresh  dampcoef  zdamp  emdiv  smdiv  khdif  kvdif
-    diff_opt  mix_full_fields  h_sca_adv_order  moist_adv_opt  tracer_opt
-    tracer_adv_opt  tracer_mix2_off  tracer_mix6_off  tracer_pblmix  dm_has_traj
-    trajectory_input  v_sca_adv_order  v_mom_adv_order  h_mom_adv_order  rk_ord
-    momentum_adv_opt  tke_budget  sase_flux_diag  hmix_k_diag  surface_energy_diag
-    rrtmg_spectral_output  radtran_wavelengths  radtran_interval_s  radtran_umu
-    radtran_phi  radtran_mol_abs_param  radtran_solver  radtran_streams
-    radtran_pseudospherical  cu_rad_feedback  radtran_aerosol  multi_perturb
-    pert_farms  pert_farms_albedo  pert_farms_aod  pert_farms_angexp
-    pert_farms_aerasy  pert_farms_qv  pert_farms_qc  pert_farms_qs  pert_deng
-    pert_deng_qv  pert_deng_qc  pert_deng_t  pert_deng_w  pert_thom  pert_thom_qv
-    pert_thom_qc  pert_thom_qi  pert_thom_qs  pert_thom_ni  pert_cld3  pert_cld3_qv
-    pert_cld3_t  spdt  pert_mynn  pert_mynn_qv  pert_mynn_qc  pert_mynn_t
-    pert_mynn_qke  pert_noah  pert_noah_qv  pert_noah_t  pert_noah_smois
-    pert_noah_tslb  inflow_perturbation  inflow_perturbation_seed
-    inflow_perturbation_amplitude_scale  inflow_perturbation_faces  target_cfl
-    target_hcfl  max_step_increase_pct  starting_time_step  starting_time_step_den
-    max_time_step  max_time_step_den  min_time_step  min_time_step_den
-    time_step_sound  min_time_step_sound  slope_rad  topo_shading  pbl3d_opt
-    cloud_shadow_3d  mosaic_urban_canopy
+    rrtm_lw_cold_cloud_ice  diff_6th_rate_per_second  wdm7_rain_fall_conserves_water
+    woof_quirk_corrections  mynn_sfclay_psih_zolzt  urban_param_file  obstacle_opt
+    obstacle_file  obstacle_solid_fraction  obstacle_relax_factor
+    obstacle_drag_coefficient  obstacle_wall_z0  obstacle_heat_opt
+    obstacle_wall_temperature  obstacle_roof_temperature  kf_edrates  maxiens
+    maxens  maxens2  maxens3  ensdim  cu_diag  convtrans_avglen_m  sas_pgcon
+    nsas_dx_factor  shalconv  radt  radt_minutes  bldt  grav_settling  ra_physics
+    ra_lw_physics  ra_sw_physics  ra_rrtmg_variant  wrf_rrtmg_compatibility  o3input
+    use_mp_re  swrad_scat  diff_6th_factor  epssm  spec_exp  mp_physics  moist
+    moist_cq  nest_microphysics_transition  spp_conv  spp_pbl  km_opt
+    bl_pbl_physics  sf_sfclay_physics  c_s  c_k  tke_adv_opt  sfs_opt  m_opt
+    tke_mix2_off  tke_mix6_off  moist_mix6_off  rain_mix6_off  diff_6th_factor2
+    diff_6th_opt  mix_isotropic  mix_upper_bound  isfflx  tke_heat_flux
+    tke_drag_coefficient  tke_upper_bound  diff_6th_slopeopt  diff_6th_thresh
+    dampcoef  zdamp  emdiv  smdiv  khdif  kvdif  diff_opt  mix_full_fields
+    h_sca_adv_order  moist_adv_opt  tracer_opt  tracer_adv_opt  tracer_mix2_off
+    tracer_mix6_off  tracer_pblmix  dm_has_traj  trajectory_input  v_sca_adv_order
+    v_mom_adv_order  h_mom_adv_order  rk_ord  momentum_adv_opt  tke_budget
+    sase_flux_diag  hmix_k_diag  surface_energy_diag  rrtmg_spectral_output
+    radtran_wavelengths  radtran_interval_s  radtran_umu  radtran_phi
+    radtran_mol_abs_param  radtran_solver  radtran_streams  radtran_pseudospherical
+    cu_rad_feedback  radtran_aerosol  multi_perturb  pert_farms  pert_farms_albedo
+    pert_farms_aod  pert_farms_angexp  pert_farms_aerasy  pert_farms_qv
+    pert_farms_qc  pert_farms_qs  pert_deng  pert_deng_qv  pert_deng_qc  pert_deng_t
+    pert_deng_w  pert_thom  pert_thom_qv  pert_thom_qc  pert_thom_qi  pert_thom_qs
+    pert_thom_ni  pert_cld3  pert_cld3_qv  pert_cld3_t  spdt  pert_mynn
+    pert_mynn_qv  pert_mynn_qc  pert_mynn_t  pert_mynn_qke  pert_noah  pert_noah_qv
+    pert_noah_t  pert_noah_smois  pert_noah_tslb  inflow_perturbation
+    inflow_perturbation_seed  inflow_perturbation_amplitude_scale
+    inflow_perturbation_faces  target_cfl  target_hcfl  max_step_increase_pct
+    starting_time_step  starting_time_step_den  max_time_step  max_time_step_den
+    min_time_step  min_time_step_den  min_time_step_sound  time_step_sound
+    slope_rad  topo_shading  pbl3d_opt  cloud_shadow_3d  mosaic_urban_canopy
     sf_lake_physics  use_lakedepth  lakedepth_default  lake_min_elev
     lake_state_source  lake_state_path  lake_state_accept_licence  topo_wind
     gwd_opt  kim_tofd  tofd_factor  gwdo_version  gwd_dx_factor  gwd_if_nonhyd
@@ -516,7 +516,8 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     fire_lsm_reinit  fire_lsm_reinit_iter  fire_upwinding_reinit  fire_is_real_perim
     fire_lsm_band_ngp  fire_lsm_zcoupling  fire_lsm_zcoupling_ref  fire_tracer_smoke
     fire_viscosity_bg  fire_viscosity_band  fire_viscosity_ngp  fire_slope_factor
-    fuel_crosswalk  sr_x  sr_y  fire_static  fire_fuel_namelist  fire_smoke  fire_suppression
+    fuel_crosswalk  sr_x  sr_y  fire_static  fire_fuel_namelist  fire_suppression
+    fire_smoke
 
 `woof go` accepts a stock WRF directory containing `namelist.input`,
 `wrfinput_d0N`, `wrfbdy_d01` and native turbine files. `windfarm_opt=1`
@@ -733,6 +734,18 @@ run whose `dt` is longer than the guideline filters more per step, and a
 shorter one less. Off, and in exact mode, the factor is WRF's per-step
 fraction word for word. It is not a WRF namelist key; set it in the TOML.
 
+`wdm7_rain_fall_conserves_water` (default `true` in correct mode, `false` in
+exact mode or with the correction umbrella off; finding FQ21) is a
+correction to WRF 4.8.1's WDM7 rain fall (`mp_physics = 26` with
+`wdm7_version = "wrf_481"`), per domain on the same terms. WRF caps the
+rain arriving at a level by what the level above still holds, after that
+level was emptied in the same sweep, so rain is lost where a level drains
+most of its content in one substep. With `true` a level receives the rain
+the level above gave up, and the column's water closes. On storm columns
+the loss is below 0.2% of the rain at 6 to 20 s steps and reaches 10 to
+14% in the heaviest column at 60 s. Off, and in exact mode, the rain fall
+is WRF's. It is not a WRF namelist key; set it in the TOML.
+
 `rhs_ph_specified_x_fourth` (default `true` in correct mode, `false` in exact mode or with the correction umbrella off; finding FQ17) is a correction
 to WRF's `rhs_ph` geopotential advection (`h_sca_adv_order = 5` or `6`) on
 a specified or nested domain, per domain on the same terms. WRF starts the
@@ -854,8 +867,9 @@ likewise. In correct mode, or under `"all"`, these are on:
   `rhs_ph_specified_x_fourth = true` (`h_sca_adv_order = 5` or `6`,
   specified or nested), `afwa_ptype_cloud_top_intent = true`
   (`afwa_ptype_opt = 1`), `rrtm_lw_cold_cloud_ice = true`
-  (`ra_lw_physics = 1`) and `diff_6th_rate_per_second = true`
-  (`diff_6th_opt = 1` or `2`).
+  (`ra_lw_physics = 1`), `diff_6th_rate_per_second = true`
+  (`diff_6th_opt = 1` or `2`) and `wdm7_rain_fall_conserves_water = true`
+  (`mp_physics = 26`, `wdm7_version = "wrf_481"`).
 - Hex regional route: `--undriven-species-boundary wrf-flow-dependent`
   (a regional run, `--lbc-dir`, on the WOOF-physics one-card drivers; it
   stays off on local time stepping, partial nest and the partitioned
@@ -870,6 +884,7 @@ likewise. In correct mode, or under `"all"`, these are on:
   `woof_rayleigh_bottom_friction = 'corrected'`, `woof_redi_k33 =
   'kappa'`, `woof_kpp_surface_flux_time_level = 'current'`,
   `woof_exponential_decay = 'rate'`, `woof_ideal_age_mask = 'surface'`,
+  `woof_e3sm_outside_columns = 'fill'` (the E3SM ocean lane),
   `woof_del4_tensor_viscosity = 'corrected'`,
   `woof_land_ice_hj_transfer_velocity = 'friction_velocity'`,
   `woof_land_ice_hj99_advdiff = 'run'`,
@@ -885,7 +900,8 @@ likewise. In correct mode, or under `"all"`, these are on:
   'fill'`, `woof_e3sm_vmix_bottom_interface = 'zero'`,
   `woof_e3sm_eddy_mld_reference = 'column'`,
   `woof_e3sm_ab2_filtered_thickness = 'filtered'`,
-  `woof_e3sm_redi_short_edges = 'column'` and
+  `woof_e3sm_redi_short_edges = 'column'`,
+  `woof_e3sm_redi_one_level_edges = 'once'` and
   `woof_e3sm_filter_btr_tend = 'column'`.
 - MALI: `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed` and `woof_analysis_empty` at `'corrected'`,
@@ -906,8 +922,34 @@ likewise. In correct mode, or under `"all"`, these are on:
 finding FQ14) is `'current'` in correct mode: KPP's non-local surface fluxes
 read the active tracers at the current time level. v8.4.2's
 `ocn_compute_KPP_input_fields` reads time level 1 whatever the current level
-is (`'level1'`, exact mode). `config_use_cvmix_kpp` with `config_use_cvmix`
+is (`'level1'`, exact mode); the E3SM lane reads the key in the same way.
+`config_use_cvmix_kpp` with `config_use_cvmix`
 off is refused by name: v8.4.2 silently ignores KPP there.
+
+`woof_e3sm_outside_columns` (E3SM ocean lane) is `'fill'` in correct mode.
+E3SM's start-up fills the velocity below both cells of an edge with -1e34, and
+its vorticity reads that where the sea bed steps down. A `split_explicit` or
+`split_implicit` restart, and any `RK4` run, then gives NaN velocities (or the
+solver stops); the AB2 step and a split cold start clear the fill themselves.
+`'fill'` sets values of 1e30 or more in magnitude (infinities too) below both
+cells to zero once, after the integrator's init, warns with their number and
+records it in `pools["_outside_columns"]`. A start that ran before without NaN
+gives the same words in the water. `'given'` (exact mode) reads the pools as E3SM does,
+NaN included. `'zero'` (never a default, and without a count) sets the
+velocity below an edge's shallower cell, the thickness below each cell's bottom
+level, and the thickness and wind stress in row nCells+1, to zero
+before every step; E3SM reads those too, so it changes a run whose input holds
+anything else there. In correct mode a velocity that is not finite, or
+of 1e30 or more, is refused by name, never cleared, where both cells of the
+edge have water. Where only one has, it is refused where the start reads it:
+in a `split_explicit` or `split_implicit` restart and in `RK4`, and on the
+outermost halo's edges, which a `split_implicit` cold start does not clear
+(with `config_filter_btr_mode` it takes `normalBaroclinicVelocity` there, which
+is checked instead). `'zero'`, an AB2 restart and any other cold start's edges
+set it to zero unread, except that a cold start
+without `config_filter_btr_mode` reads, and refuses, the first level of an edge
+whose cells share no wet level. A NaN below both cells is refused where the
+step reads it.
 
 The MPAS-Ocean tracer packages (`config_use_<group>_*`, for the active and
 debug tracers) carry two: `woof_exponential_decay` is `'rate'` in correct
@@ -916,6 +958,9 @@ mode, the decay tendency `-h * tracer * rate`; v8.4.2's
 s^-1 (`'v842'`, exact mode). `woof_ideal_age_mask` is `'surface'`: the
 ideal-age mask resets the top layer only, as the Registry describes it;
 v8.4.2 multiplies the mask into every level of the column (`'v842'`).
+The E3SM lane reads `woof_exponential_decay` for its active tracers in the
+same way. It has no use for `woof_ideal_age_mask`: E3SM's own code already
+resets the top layer only.
 The `woof hex ocean run` door admits the active tracers' surface and
 interior restoring and their surface bulk forcing
 (`config_use_activeTracers_surface_bulk_forcing`: the evaporation, sea-ice
@@ -933,6 +978,17 @@ v8.4.2's `ocn_vel_hmix_del4_tensor_tend` adds `config_mom_del4_tensor *
 meshScalingDel4` (m^4/s) into the viscosity (m^2/s) at every level of every
 edge, land levels included (`'v842'`, exact mode). No tendency reads
 `viscosity`; only the field written out differs.
+
+The E3SM ocean lane's land-ice fluxes read `woof_land_ice_hj_transfer_velocity`
+and `woof_land_ice_isomip_freezing_salinity` too, since E3SM v3.2.0 carries both
+lines. In exact mode E3SM's ISOMIP freezing point is near 0 °C at any salinity.
+E3SM can run the heat conduction option, so `woof_land_ice_hj99_advdiff` does
+not apply there. With that option the lane reads one word a step back from the
+GPU, to stop where E3SM stops. Correct mode refuses subglacial runoff without
+`config_use_bulk_thickness_flux`, and its prescribed temperature or salinity
+without the active tracers' bulk forcing, where E3SM ignores them. In both modes
+KPP sees the runoff as E3SM's does: its thickness flux times the salinity it
+meets, not the runoff's own temperature and salinity.
 
 The land-ice fluxes (`config_land_ice_flux_formulation = 'HollandJenkins'`,
 `config_land_ice_flux_useHollandJenkinsAdvDiff`) carry two.
@@ -1047,8 +1103,13 @@ edge only when both columns have the diagonal terms
 Redi tendency reads level 0 or below the bottom there, so exact mode refuses
 (`'refuse'`) an edge without a level, a one-level edge at a column with
 diagonal terms, and a one-level mesh.
-Both modes keep E3SM's double count of the along-layer term on a one-level
-edge.
+`woof_e3sm_redi_one_level_edges`, `'once'` in correct mode
+(`config_use_Redi`): an edge with one level gets the along-layer flux
+(term 1) once. E3SM's top-level and bottom-level code both add it there
+(`'twice'`), which doubles the diffusivity on those edges alone. The lane's
+tracer advection refuses one-level columns through the first halo, so today only
+runs with `config_disable_tr_adv`, or with a one-level cell beyond that halo,
+have such edges.
 `woof_e3sm_filter_btr_tend`, `'column'` in correct mode
 (`config_filter_btr_mode` with `'RK4'`): the velocity tendency loses its
 thickness-weighted mean over the whole column. E3SM's sums start at the
@@ -1333,10 +1394,19 @@ and are never handed to the engine:
 | `solar_sites` | off | a PV-system CSV path | the `[output] solar_sites` window and its `solar_d01_<time>.nc` sidecar on the mesh's cells (see [OUTPUT-VARIABLES.md](OUTPUT-VARIABLES.md#solar-site-pv-power-non-wrf)) |
 | `solar_history` | 0 | 0, 1 | 1 adds `swddir`, `coszr` and `swdownc` to every history frame |
 
-Both need the generic seam. With no engine setting in the selection they
-are refused by name, and the refusal names `swint_opt` as the remedy. The
-MPAS suite route (`--physics-backend mpasphys`), same-host multi-card runs
-and local time stepping refuse them too. The `woof hex regional` rows
+On WOOF's physics both need the generic seam. With no engine setting in
+the selection they are refused by name, and the refusal names `swint_opt`
+as the remedy. Same-host multi-card runs and local time stepping refuse
+them too.
+
+An MPAS v8.4.2 suite (`--physics-suite convection_permitting`) takes the
+same two keys with the RRTMG shortwave. The window samples `swdnb`,
+`swddni`, `swddif`, `t2m`, `u10`, `v10`, `sfc_albedo`, `snownc` and
+`swdnbc` after every step; the irradiance is the last radiation call's.
+`solar_history = 1` adds `swdnb`, `swddir`, `swddni`, `swddif`, `coszr`
+and `swdnbc` to the default `output` stream; a streams file of your own
+names them itself. `solar_sites` is refused by
+name with same-host cards, local time stepping and a moving region. The `woof hex regional` rows
 `solarfarm-1km` and `solarfarm-3km` carry WRF-Solar's physics on a
 variable-resolution cut centred on the point:
 - Thompson microphysics;
@@ -1393,6 +1463,7 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 | `rhs_ph_specified_x_fourth` | `rhs_ph` sixth-order branch (`h_sca_adv_order = 5, 6`) on a specified or nested domain | FQ17 | x mass columns 2 and `nx-3` take the fourth-order geopotential advection y's rows 2 and `ny-3` take, where WRF gives them none |
 | `afwa_ptype_cloud_top_intent` | AFWA precipitation type (`afwa_ptype_opt = 1`) | FQ18 | the cloud top is the first level from the top above 80% RH (re-taken only after a level at or below 70% ends the layer), not WRF's `.and./.eqv.` reading that re-takes it at every level that is not a saturated continuation |
 | `rrtm_lw_cold_cloud_ice` | RRTM longwave (`ra_lw_physics = 1`) under WSM3 or Eta Ferrier | FQ19 | cloud below 273.15 K is radiated as ice, not dropped (WRF overwrites the re-phased ice with the zero dummy `QI3D`) |
+| `wdm7_rain_fall_conserves_water` | WDM7 (`mp_physics = 26`, `wdm7_version = "wrf_481"`) | FQ21 | the rain fall hands each level the rain the level above gave up, where WRF 4.8.1 caps it by what that level still holds and loses the rest |
 | `diff_6th_rate_per_second` | sixth-order filter (`diff_6th_opt = 1, 2`) | FQ20 | the filter factor is the fraction removed per step at WRF's step guideline (6 s per km) and is composed over the run's `dt`, so the damping per second does not depend on `dt` (WRF's per-step fraction damps as `1/dt`) |
 
 A checkpoint resumes only under the arithmetic it was written with; a
@@ -2253,6 +2324,8 @@ is byte-identical. WRF/WRFDA has no equivalent, so no oracle gates it.
   `--restart` resumes the same start without reading observations; a `--restart` of a run that was not
   started with `--snow-da oi` refuses it. If no report is found, a warning names why (including a store
   that ends before the start) and the input's snow is kept.
+- **Store quality flags.** `WOOF_WIS2_QC=1` (off by default) drops depths the store flags as outside the
+  physical or plausible range; the count goes to stderr.
 - **Limitation.** The store's snow depth starts 2026-10-06 and runs as far as its last partition (through
   2026-12-21 when checked). Starts outside that range find no observation, and the warning names the
   store's last date.

@@ -403,7 +403,7 @@ class ResidentNativeCoupling:
                     nn_seat.before_nudging(self.sources)
                     forced = self.nudging.forced_steps
                 self.nudging.add(0, self.sources, float(self.dycore.atmosphere.state.time_seconds),
-                                 self.nudging.dt, rho_edge=diagnostics.h_edge,
+                                 self.nudging.dt, driver=self.dycore, rho_edge=diagnostics.h_edge,
                                  normal_velocity=saved.normal_velocity, state=state, theta_m=saved.theta_m)
                 if nn_seat is not None:
                     nn_seat.after_nudging(self.sources, applied=self.nudging.forced_steps != forced)
@@ -2483,6 +2483,15 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             session.iau_window = coupling.iau
             receipt['iau']=coupling.iau.receipt()
             print(json.dumps({'iau':receipt['iau']}),flush=True)
+        from . import ice_regime
+        if ice_regime.wanted(config, surface_analyses=bool(getattr(arguments, 'nudging_surface_analysis', None)),
+                             observations=getattr(arguments, 'obs_nudging', None) is not None):
+            # Correction RP10: the surface layer's ice call leaves its regime here for nudging.
+            import cupy
+            session.ice_regime = ice_regime.IceRegime(
+                cupy, moving.carrier.get('nudging_ice_regime') if resumed else None)
+            receipt['correct_mode_nudging'] = ice_regime.FINDING
+            print(json.dumps({'correct_mode_nudging': ice_regime.FINDING}), flush=True)
         if getattr(arguments, 'nudging', None) is not None:
             from ..nudging import attach_v842
             coupling.nudging = attach_v842(
@@ -2490,7 +2499,8 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                 zgrid=grid.vertical_grid.zgrid, names=names, dt=dt, cache=dycore.cache,
                 run_seconds=float(steps) * float(dt), start_time=layout.configs['config_start_time'],
                 restarted=bool(resumed), partitioned=nudging_partitioned(execution, moving),
-                pbl_height=lambda: session.field('diag_physics', 'hpbl'))
+                pbl_height=lambda: session.field('diag_physics', 'hpbl'),
+                surface_state=lambda: (session.field('diag_physics', 'znt'), ice_regime.nudging_regime(session)))
             receipt['nudging'] = coupling.nudging.receipt()
             print(json.dumps({'nudging': receipt['nudging']}, default=str), flush=True)
         if getattr(arguments, 'obs_nudging', None) is not None:
@@ -2676,6 +2686,10 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                                OutputDiagnostics(session, dycore, halo=halo))
                 # The diagnostics' elapsed-time clocks (lightning, HAILCAST) run on the physics clock of a continuation.
                 diagnostics.step_offset = physics_step_offset
+            from ..mpasdiag.solar_sites_v842 import runtime_refusal as solar_sites_refusal
+            refused = solar_sites_refusal(config, diagnostics=diagnostics, moving=moving, execution=execution)
+            if refused is not None:
+                raise ValueError(refused)
             # The writer binds the stream contract of the session's route row (route_table.stream_contract).
             streams_type = getattr(execution, 'streams_type', None) or PhysicsStreams
             output=output_lifetime.enter_context(streams_type(session,streams,out,final_time=stop,

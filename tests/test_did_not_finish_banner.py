@@ -560,13 +560,16 @@ def test_no_module_in_this_package_publishes_a_name_it_does_not_have():
     one module and walking the package is what makes the next one
     impossible to leave behind.  A module that cannot be imported at all
     here (an optional dependency) is skipped: it cannot be star-imported
-    in this environment either.
+    in this environment either.  The command-line scripts the package
+    carries (tools.import_sweep.SCRIPT_MODULES) read sys.argv as they are
+    imported, so importing one is running it on pytest's arguments.
     """
 
     import importlib
     import pkgutil
 
     import woof
+    from tools.import_sweep import SCRIPT_MODULES
 
     def _optional_dependency_missing(error):
         # A lazily exported name whose module needs an optional extra
@@ -583,6 +586,8 @@ def test_no_module_in_this_package_publishes_a_name_it_does_not_have():
 
     broken = []
     for info in pkgutil.walk_packages(woof.__path__, prefix="woof."):
+        if info.name in SCRIPT_MODULES:
+            continue
         try:
             module = importlib.import_module(info.name)
         except ImportError as error:
