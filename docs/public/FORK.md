@@ -4081,10 +4081,16 @@ in 90 min. Use Thompson in a nest that must close the water budget of a deep
 storm.
 
 A two-way WSM5 nest (`mp_physics = 4`) has the same rule for the graupel and
-hail of its parent. In the supercell, 1 h, with Thompson as the parent: held,
-the water error was +3.3% of the rain; with the graupel zeroed, -1.3%; with
-the graupel kept and the parent's microphysics still running, non-finite
-after 130 steps with graupel at 0.32 kg/kg.
+hail of its parent. Water error under Thompson, as a share of the rain:
+
+| | supercell, 2 h | second storm, 90 min |
+|---|---|---|
+| graupel kept and microphysics held | +1.6% | +5.7% |
+| graupel zeroed (exact mode, and before) | -1.1% | -10.8% |
+
+With the graupel kept but the parent's microphysics still running, the
+supercell went non-finite after 130 steps. The ice cloud without rain closed
+to 5e-7 of its water.
 
 ### Chem kept out of resolved buildings (`obstacle_opt = 2`, opt-in)
 
