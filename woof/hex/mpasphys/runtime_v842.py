@@ -2268,7 +2268,7 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             native_restart=bool(layout.configs.get('config_do_restart')),
             limited_area=bool(layout.configs.get('config_apply_lbcs',False)),chemistry=chemistry is not None,
             les=(str(layout.configs.get('config_les_model','none')).strip()!='none'
-                 or bool(layout.configs.get('config_mix_scalars',False))),device='cupy')
+                 or bool(layout.configs.get('config_mix_scalars',False))),device='cuda')
         if refusal is not None:
             raise ValueError(f'&madwrf config_madwrf_opt = 2 on the MPAS suite route: {refusal}')
         madwrf=SuiteMadwrf(config.madwrf,registry_names=names,ncells=mesh.n_cells)
@@ -2564,9 +2564,9 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             coupling.chemistry=chemistry
             dycore.chemistry=chemistry
         if madwrf is not None:
-            from .madwrf_v842 import admission_refusal
+            from .madwrf_v842 import admission_refusal, array_device
             refusal=admission_refusal(splits=False,moving=None,physics_map=None,cycles=False,native_restart=False,
-                limited_area=False,chemistry=False,les=False,device=getattr(dycore.cp,'__name__',None))
+                limited_area=False,chemistry=False,les=False,device=array_device(dycore.cp))
             if refusal is not None:
                 raise ValueError(f'&madwrf config_madwrf_opt = 2 on the MPAS suite route: {refusal}')
             coupling.madwrf=madwrf
