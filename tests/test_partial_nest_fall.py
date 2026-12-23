@@ -1,0 +1,127 @@
+"""Rain and ice through a partial-depth band's interface (carry_fallout).
+
+woof/core/partial_nest_fall.py: the parent's fallout through the interface,
+measured per species in its microphysics, is what its levels above lost, and
+the band's top level gains it over the parent step's child steps; Kessler
+under Thompson takes it as rain with the heat of fusion.  Off, nothing is
+bound.  Restart is tests/test_partial_nest_restart.py's falling case.
+"""
+
+import numpy as np
+import pytest
+from conftest import requires_gpu
+from test_partial_nest_run import _skip_strict
+
+PAIRS = {"thompson": (8, 8), "kessler": (1, 1), "kessler_under_thompson": (8, 1)}
+WATER = ("qv", "qc", "qr", "qi", "qs", "qg")
+
+
+def falling_band(parent_mp, child_mp, **band):
+    """The urban LES band with rain (and ice) in the parent above and below
+    its interface."""
+    from woof.verify.partial_nest_envelope import build_urban_les
+    nest, _ = build_urban_les(physics=dict(moist=True, moist_cq=True, mp_physics=parent_mp),
+                              child_physics=dict(mp_physics=child_mp),
+                              band_overrides=dict(dict(feedback=1), **band))
+    p, k = nest.parent, nest.k
+    above = slice(k - 2, k + 4)
+    p.qr[above] = 2e-3
+    if parent_mp == 8:
+        p.nr[above] = 2e3
+        p.qs[above], p.qg[above] = 5e-4, 1e-3
+        p.qi[above], p.ni[above] = 1e-4, 1e5
+    p.qr[above, :, ::2] *= np.float32(0.5)       # not uniform
+    return nest
+
+
+def _host(a):
+    import cupy as cp
+    return cp.asnumpy(a).astype(np.float64)
+
+
+def _water_above(nest):
+    """Dry-mass weighted water above the interface per footprint cell (Pa)."""
+    p, w = nest.parent, nest.fall.window
+    mass = _host(nest.fall.mass)
+    return sum((mass * _host(getattr(p, n)[w])).sum(axis=0) for n in WATER
+               if getattr(p, n, None) is not None)
+
+
+def test_what_is_not_measured_is_refused_by_name():
+    from types import SimpleNamespace as NS
+    from woof.core.partial_nest import PartialNestRefused
+    from woof.core.partial_nest_fall import refuse
+    for pair in PAIRS.values():
+        refuse(NS(mp_physics=pair[0]), NS(mp_physics=pair[1]))
+    for pair in ((6, 6), (10, 10), (1, 8)):
+        with pytest.raises(PartialNestRefused, match="carry_fallout"):
+            refuse(NS(mp_physics=pair[0]), NS(mp_physics=pair[1]))
+
+
+def test_the_key_is_off_and_leaves_old_checkpoints_their_identity(tmp_path):
+    from test_partial_nest_d4 import _load
+    from woof.core.model import restart_identity_payload
+    plain = _load(tmp_path, d02="partial_nest = { k_top = 21 }")
+    assert plain.domain(2).partial_nest.carry_fallout is False
+    assert "carry_fallout" not in repr(restart_identity_payload(plain))
+    on = _load(tmp_path, d02="partial_nest = { k_top = 21, carry_fallout = true }")
+    assert on.domain(2).partial_nest.carry_fallout is True
+    assert "carry_fallout" in repr(restart_identity_payload(on))
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_off_binds_nothing():
+    _skip_strict()
+    from woof.core.partial_nest_fall import ATTR
+    nest = falling_band(8, 8)
+    assert nest.fall is None and not hasattr(nest.parent, ATTR)
+
+
+@requires_gpu
+@pytest.mark.gpu
+@pytest.mark.parametrize("pair", sorted(PAIRS))
+def test_the_band_gains_what_the_parent_drops(pair):
+    _skip_strict()
+    from woof.core.constants import CP, P0, RCP
+    from woof.core.microphysics import apply as apply_microphysics
+    from woof.core.partial_nest_fall import LFUS
+    parent_mp, child_mp = PAIRS[pair]
+    nest = falling_band(parent_mp, child_mp, carry_fallout=True)
+    fall, c = nest.fall, nest.child
+    before = _water_above(nest)
+    apply_microphysics(nest.parent, nest.pcfg, float(nest.pcfg.dt))
+    lost = before - _water_above(nest)
+    flux = {n: _host(v) for n, v in fall.flux.items()}
+    fell = sum(v for n, v in flux.items() if n.startswith("q"))
+    # Columns only exchange water through their faces: the levels above lost
+    # what fell, whatever changed phase there.
+    assert fell.min() > 0.0
+    np.testing.assert_allclose(fell, lost, rtol=2e-3)
+    if parent_mp == 8:
+        assert all(flux[n].max() > 0.0 for n in ("qr", "qs", "qg", "qi"))
+        for q, n in (("qr", "nr"), ("qi", "ni")):
+            assert (flux[n][flux[q] > 0] > 0).all()
+
+    top, r = nest.k - 1, nest.band.parent_grid_ratio
+    names = [n for n in WATER + ("ni", "nr", "thp") if getattr(c, n, None) is not None]
+    old = {n: _host(getattr(c, n)) for n in names}
+    exner = (_host(c.p[top]) / P0) ** RCP
+    for _ in range(fall.ratio):
+        fall.enter()
+    gain = {n: _host(getattr(c, n)) - old[n] for n in names}
+    for n in names:                               # the top level alone, no ring
+        assert not gain[n][:top].any(), n
+        assert not gain[n][top][0].any() and not gain[n][top][:, -1].any(), n
+    mass = ((_host(c.c1h)[top] * (_host(c.mub2d) + _host(c.mup)) + _host(c.c2h)[top])
+            * abs(float(c.dnw[top])))
+    inner = (slice(1, -1), slice(1, -1))
+    entered = np.kron(fell, np.ones((r, r)))
+    got = sum(gain[n][top] for n in names if n.startswith("q")) * mass
+    np.testing.assert_allclose(got[inner], entered[inner], rtol=2e-3)
+    if child_mp == parent_mp:
+        assert not gain["thp"].any()
+        return
+    ice = np.kron(sum(flux[n] for n in ("qi", "qs", "qg")), np.ones((r, r)))
+    heat = -gain["thp"][top] * exner * CP * mass
+    np.testing.assert_allclose(heat[inner], LFUS * ice[inner], rtol=2e-2)

@@ -101,6 +101,13 @@ def _urban(directory, **kw):
     return (nest,)
 
 
+def _falling(child_mp):
+    from test_partial_nest_fall import falling_band
+    nest = falling_band(8, child_mp, carry_fallout=True)
+    assert nest.fall is not None
+    return (nest,)
+
+
 CASES = {
     # name: (builder, seconds, restart interval, time_step, fraction)
     "one_band": (_chain("gravity_wave"), 72.0, 36.0, 12, (0, 1)),
@@ -116,6 +123,9 @@ CASES = {
         directory, physics=dict(moist=True, moist_cq=True, mp_physics=8),
         child_physics=dict(mp_physics=1), band_overrides=dict(feedback=1)),
         6.0, 3.0, 0, (3, 10)),
+    # Rain and ice falling through the interface (carry_fallout).
+    "falling": (lambda directory: _falling(8), 6.0, 3.0, 0, (3, 10)),
+    "falling_mixed": (lambda directory: _falling(1), 6.0, 3.0, 0, (3, 10)),
 }
 
 

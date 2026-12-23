@@ -1,0 +1,167 @@
+"""Rain and ice falling through a partial-depth band's interface.
+
+The band (:mod:`woof.core.partial_nest_run`) is the lower part of its
+parent's column.  What the parent's microphysics drops through the interface
+lands in the parent's levels below, where the band never sees it, and a
+two-way band then overwrites those levels: a Thompson band under a supercell
+lost 22% of the storm's rain that way.  With ``carry_fallout = true`` in the
+band's table that water enters the band's top level instead.
+
+* The parent's fallout through full level ``k_top`` is what its fallout pass
+  took out of the levels above (the schemes are column-wise), per species,
+  with the layers' dry mass.  Kessler has no separate pass: only its rain
+  falls, so the flux is what qv + qc + qr lost there.
+* The parent steps first, so the flux of its step is known before the band's
+  steps over the same interval: each of the ``parent_time_step_ratio`` steps
+  starts by adding an equal part.  A parent cell's flux enters its child cells
+  uniformly, which conserves it (SINT would not).  Nothing is left at the end
+  of the parent's step, so a checkpoint has nothing to store.
+* Rain and ice numbers go with their mass.  The fallout launches also bound
+  the mean size, which changes number without moving it, so the number flux is
+  held between 1/4 and 1 of the mass flux times the number per mass at the
+  interface: the limits for an exponential size distribution whose fall speed
+  grows no faster than the diameter.
+* Falling water carries no sensible heat in these schemes.  A band without
+  the parent's ice (Kessler under Thompson) takes everything as rain, and its
+  top level gives up the heat of fusion.
+
+The cells of the band's outermost ring run no microphysics (WRF's clipped
+tiles) and take their values from the lateral frame: nothing enters there.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from woof.core.constants import CP, P0, RCP, RVOVRD
+from woof.core.partial_nest import PartialNestRefused
+from woof.core.state import DTYPE
+
+#: The parent-state attribute the microphysics adapters read.
+ATTR = "_mp_fall_through"
+
+#: Species that fall, per scheme that can be measured, and their numbers.
+FALLING = {1: ("qr",), 8: ("qc", "qi", "qs", "qg", "qr")}
+NUMBER_OF = {"qi": "ni", "qr": "nr"}
+_FROZEN = ("qi", "qs", "qg")
+#: Thompson's heat of fusion, lsub - lvap0 (J/kg).
+LFUS = 2.834e6 - 2.5e6
+
+
+def refuse(pcfg, ccfg) -> None:
+    """Refuse, by name, a pair whose fallout is not measured or not taken."""
+    pair = (int(pcfg.mp_physics), int(ccfg.mp_physics))
+    if pair not in ((1, 1), (8, 8), (8, 1)):
+        raise PartialNestRefused(
+            f"carry_fallout with mp_physics {pair[1]} in the band under {pair[0]}: "
+            "carried for Thompson (8) or Kessler (1) in both, and for Kessler "
+            "under Thompson")
+    if pair[0] == 8:
+        from woof.thompson_generations import CLASSIC_GENERATIONS
+        version = getattr(pcfg, "thompson_version", "wrf_461")
+        if CLASSIC_GENERATIONS[version].backend == "column":
+            raise PartialNestRefused(
+                f"carry_fallout with thompson_version = {version!r}: its fallout is "
+                "inside one generated kernel and is not measured")
+
+
+class FallThrough:
+    """One band's interface fallout: measured in the parent's microphysics,
+    given to the band's top level."""
+
+    def __init__(self, nest):
+        import cupy as cp
+        refuse(nest.pcfg, nest.ccfg)
+        band, k = nest.band, nest.k
+        r = int(band.parent_grid_ratio)
+        self.nest, self.ratio = nest, int(band.parent_time_step_ratio)
+        j0, i0 = band.j_parent_start - 1, band.i_parent_start - 1
+        self.window = (slice(k, None), slice(j0, j0 + band.ny // r),
+                       slice(i0, i0 + band.nx // r))
+        self.kessler = int(nest.pcfg.mp_physics) == 1
+        self.falling = FALLING[int(nest.pcfg.mp_physics)]
+        self.numbers = {} if self.kessler else NUMBER_OF
+        #: What is saved ahead of the pass.
+        self.fields = (("qv", "qc", "qr") if self.kessler
+                       else self.falling + tuple(self.numbers.values()))
+        shape = (nest.pcfg.nz - k, band.ny // r, band.nx // r)
+        self.saved = cp.zeros((len(self.fields),) + shape, dtype=DTYPE)
+        #: Pa kg/kg (numbers: Pa /kg) per parent step, on the parent's cells.
+        self.flux = {n: cp.zeros(shape[1:], dtype=DTYPE)
+                     for n in self.falling + tuple(self.numbers.values())}
+        # The levels above a pure-pressure interface have a constant dry mass.
+        c2h, dnw = (np.asarray(cp.asnumpy(v)) for v in (nest.parent.c2h, nest.parent.dnw))
+        self.mass = cp.asarray((c2h * np.abs(dnw))[k:nest.pcfg.nz, None, None], dtype=DTYPE)
+
+    def before(self) -> None:
+        for n, name in enumerate(self.fields):
+            self.saved[n] = getattr(self.nest.parent, name)[self.window]
+
+    def _lost(self, name):
+        now = getattr(self.nest.parent, name)[self.window]
+        return (self.mass * (self.saved[self.fields.index(name)] - now)).sum(axis=0)
+
+    def after(self) -> None:
+        import cupy as cp
+        parent, zero = self.nest.parent, DTYPE(0.0)
+        if self.kessler:
+            lost = self._lost("qv") + self._lost("qc") + self._lost("qr")
+            # Round-off of a column whose interface holds no rain is no flux.
+            here = cp.maximum(self.saved[2, 0], parent.qr[self.window][0]) > zero
+            self.flux["qr"][...] = cp.maximum(cp.where(here, lost, zero), zero)
+            return
+        for name in self.falling:
+            self.flux[name][...] = cp.maximum(self._lost(name), zero)
+        for name, number in self.numbers.items():
+            q = self.saved[self.fields.index(name), 0] + getattr(parent, name)[self.window][0]
+            n = self.saved[self.fields.index(number), 0] + getattr(parent, number)[self.window][0]
+            top = self.flux[name] * cp.where(q > zero, n / cp.maximum(q, DTYPE(1e-20)), zero)
+            self.flux[number][...] = cp.minimum(
+                cp.maximum(self._lost(number), DTYPE(0.25) * top), top)
+
+    def enter(self) -> None:
+        """Add one child step's part to the band's top level."""
+        import cupy as cp
+        nest = self.nest
+        c, r, top = nest.child, int(nest.band.parent_grid_ratio), nest.k - 1
+        ring = max(int(nest.ccfg.spec_zone), 1)
+        inner = (slice(ring, nest.ccfg.ny - ring), slice(ring, nest.ccfg.nx - ring))
+        at = (top,) + inner
+        mass = (c.c1h[top] * (c.mub2d + c.mup) + c.c2h[top]) * cp.abs(c.dnw[top])
+        share = (DTYPE(1.0 / self.ratio) / mass)[inner]
+
+        def part(name):
+            return cp.repeat(cp.repeat(self.flux[name], r, axis=0), r, axis=1)[inner] * share
+
+        if int(nest.ccfg.mp_physics) == int(nest.pcfg.mp_physics):
+            for name in self.flux:
+                getattr(c, name)[at] += part(name)
+            return
+        frozen = sum(part(name) for name in _FROZEN)
+        c.qr[at] += part("qr") + part("qc") + frozen
+        # d(theta) = -LFUS/(cp*exner) per kg of ice; theta_m carries 1 + rvovrd*qv.
+        cooling = DTYPE(LFUS / CP) * frozen / (c.p[at] / DTYPE(P0)) ** DTYPE(RCP)
+        if getattr(c, "use_theta_m", 0):
+            cooling = cooling * (DTYPE(1.0) + DTYPE(RVOVRD) * c.qv[at])
+        c.thp[at] -= cooling
+        from woof.core.diagnostics import update_diagnostics
+        update_diagnostics(c, nest.ccfg.hypsometric_opt)
+
+
+def before(state) -> None:
+    """The adapters' call ahead of a parent's fallout pass."""
+    for fall in getattr(state, ATTR, ()):
+        fall.before()
+
+
+def after(state) -> None:
+    """The adapters' call behind it."""
+    for fall in getattr(state, ATTR, ()):
+        fall.after()
+
+
+def attach(nest) -> FallThrough:
+    """Measure ``nest``'s fallout in its parent's microphysics from now on."""
+    fall = FallThrough(nest)
+    setattr(nest.parent, ATTR, getattr(nest.parent, ATTR, ()) + (fall,))
+    return fall
