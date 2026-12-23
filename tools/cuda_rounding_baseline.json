@@ -6379,7 +6379,7 @@
    },
    {
     "file": "woof/core/kernels/__init__.py",
-    "sha256": "156c2f7d07ef0d65b1972e8a5d729d66683c0a0d99e54cd35531262a7ff2f51e"
+    "sha256": "ee27c876079c801ee8975c15cf8c65ba8f48b23625f31820ec9c1d50e1a4bd39"
    },
    {
     "file": "woof/core/kernels/no_ftz.py",
@@ -6535,7 +6535,7 @@
    },
    {
     "file": "woof/core/physics_fast.py",
-    "sha256": "65d7fc18ed0d65fac775eeb7181bbe62c090bb6ec1c4460e1772c3b8cc2d1570"
+    "sha256": "12227bad9d71d60e28b750857619cdc5e9d331ccbfee368c76bfda9bc76a7f12"
    },
    {
     "file": "woof/core/preflight.py",
@@ -6631,7 +6631,7 @@
    },
    {
     "file": "woof/core/sfire_coupler.py",
-    "sha256": "86b3412b723e137df9b8185d03c06db92733ecb0b0184bbd48e5cfe712648faa"
+    "sha256": "2427c2190ab9d4bf4b6863903601923455828729964099b1e57ae0d522aa0a4c"
    },
    {
     "file": "woof/core/sfire_ideal.py",
