@@ -14,6 +14,8 @@ delta until it is routed to a woof Metal kernel.
 
 from __future__ import annotations
 
+from functools import lru_cache
+
 import numpy as np
 
 from woof.backend.scratch import facade_empty_fill as _facade_empty_fill, poison_fill as _poison_fill
@@ -403,6 +405,23 @@ def _strict_in_place(np_name, target, other) -> bool:
     return True
 
 
+@lru_cache(maxsize=None)
+def _float_result(np_name, kinds):
+    """The floating dtype NumPy's ``np_name`` gives operands that promote to a
+    bool or an integer (``divide`` and ``log`` of int32: float64; ``sqrt`` of
+    int8: float16), or None where its result is not floating.  ``kinds``:
+    each operand's dtype, or the type of a Python scalar."""
+    fn = getattr(np, np_name, None)
+    if fn is None:
+        return None
+    probes = [np.ones((1,), k) if isinstance(k, np.dtype) else k(1) for k in kinds]
+    try:
+        rdt = np.asarray(fn(*probes)).dtype
+    except (TypeError, ValueError):
+        return None                 # (NumPy has no loop for them)
+    return rdt if rdt.kind == "f" else None
+
+
 def _apply(np_name, mx_name, *args, out=None, dtype=None, result_dtype=None):
     if out is not None:
         from woof.backend.facade import _capture
@@ -416,6 +435,11 @@ def _apply(np_name, mx_name, *args, out=None, dtype=None, result_dtype=None):
         except TypeError:
             result_dtype = np.result_type(*[np.asarray(h).dtype if not isinstance(h, np.dtype) else h
                                             for h in hints])
+        if dtype is None and np.dtype(result_dtype).kind in "biu":
+            # maths on integers gives floats: the operands' common type is not
+            # the result's (it truncated 1/2 and log(3) to integers)
+            kinds = tuple(h if isinstance(h, np.dtype) else type(h) for h in hints)
+            result_dtype = _float_result(np_name, kinds) or result_dtype
     if dtype is not None:
         result_dtype = np.dtype(dtype)
     involves_f64 = (on_host(np.dtype(result_dtype))
@@ -437,7 +461,9 @@ def _apply(np_name, mx_name, *args, out=None, dtype=None, result_dtype=None):
         device = _f64words.elementwise(np_name, args, result_dtype)
     if device is not None:
         result = device
-    elif involves_f64 or mx_name is None or not hasattr(mx, mx_name):
+    elif (involves_f64 or mx_name is None or not hasattr(mx, mx_name)
+          or np.dtype(result_dtype) == np.float16 and all(
+              np.dtype(h).kind in "biu" for h in hints if isinstance(h, np.dtype))):
         host = getattr(np, np_name)(*[_host(x) for x in args])
         if dtype is not None:
             host = np.asarray(host).astype(dtype)
@@ -811,9 +837,21 @@ def _reduce(np_name, mx_name, a, axis=None, dtype=None, out=None, keepdims=False
                                     **({"dtype": dtype} if dtype is not None else {}))
         r = from_host(np.asarray(host))
     else:
+        if np_name == "mean" and dtype is None and a.dtype.kind in "biu":
+            # NumPy's and CuPy's: the exact sum over the count, in binary64
+            total = _reduce("sum", "sum", a, axis=axis, keepdims=keepdims)
+            r = UFUNCS["divide"](total, a.size // max(total.size, 1))
+            if out is not None:
+                copyto(out, r)
+                return out
+            return r
         values = a._values()
         if dtype is not None:
             values = values.astype(storage_mx_dtype(np.dtype(dtype)))
+        elif np_name in ("sum", "prod") and a.dtype.kind in "biu":
+            # NumPy accumulates a narrow integer in 64 bits; MLX in 32
+            values = values.astype(storage_mx_dtype(np.dtype(
+                np.uint64 if a.dtype.kind == "u" else np.int64)))
         kw = {"keepdims": keepdims}
         if axis is not None:
             kw["axis"] = axis
