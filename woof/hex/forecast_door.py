@@ -5668,6 +5668,7 @@ def mpas_suite_lts_refusal(arguments: argparse.Namespace, environ=None) -> str |
 
 
 def run_forecast(arguments: argparse.Namespace) -> int:
+    other_build.select(getattr(arguments, "restart_other_build", False))
     if getattr(arguments, "mcica_seed_mode", None):
         # Read by woof.core.mcica_seed in this process and in any child it starts.
         os.environ["WOOF_MCICA_SEED_MODE"] = arguments.mcica_seed_mode

@@ -3191,13 +3191,7 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
         if not restart_identity_matches(payload["schema"], payload["identity"], expected):
             other_build.admit(payload["identity"], expected, contract=adapter_contract_of,
                               physics_mode=getattr(self._constructor, "physics_mode", "exact"))
-            then = payload.get("numerics")
-            if then is None:
-                print("resume: this checkpoint does not record its own numerics mode, so it cannot be checked; "
-                      f"this run uses {hex_numerics.mode()} numerics. Compare with the run that wrote it.", flush=True)
-            elif then != hex_numerics.mode():
-                raise ValueError(f"this checkpoint ran {then} numerics and this run is {hex_numerics.mode()}; "
-                                 f"{other_build.OPTION} does not cover that")
+            other_build.check_numerics(payload.get("numerics"), hex_numerics.mode())
         other_build.remember(payload.get("other_builds"))
         adapter = payload["adapter"]
         if not isinstance(adapter, Mapping) or set(adapter) != {

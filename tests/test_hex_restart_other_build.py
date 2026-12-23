@@ -76,3 +76,22 @@ def test_the_flag_reaches_child_processes_through_the_environment():
     assert other_build.ENV not in os.environ
     assert parser.parse_args([other_build.OPTION]).restart_other_build is True
     assert os.environ[other_build.ENV] == "1"
+
+
+def test_a_run_without_the_flag_inherits_nothing_from_an_earlier_one_or_the_shell(monkeypatch):
+    import os
+    monkeypatch.setenv(other_build.ENV, "1")
+    other_build.remember([{"files": []}])
+    other_build.select(False)
+    assert other_build.ENV not in os.environ and other_build.history() == []
+    with pytest.raises(ValueError, match="--restart-other-build goes on"):
+        other_build.admit(THERE, HERE, physics_mode="correct")
+
+
+def test_a_recorded_numerics_mode_must_match_and_an_absent_one_is_said(capsys):
+    other_build.check_numerics("fast", "fast")
+    with pytest.raises(ValueError, match="ran fast numerics and this run is strict"):
+        other_build.check_numerics("fast", "strict")
+    other_build.check_numerics(None, "strict")
+    assert "does not record its own numerics mode" in capsys.readouterr().out
+

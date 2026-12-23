@@ -2,7 +2,8 @@
 
 The column backends' restart identity holds digests of the engine's source files, so a checkpoint resumes on the
 build that wrote it. This option relaxes those build-only entries and nothing else: the fields and their shapes,
-the layout and unit contracts, the mesh, the physics options and the numerics mode still have to match. Exact mode
+the layout and unit contracts, the mesh and the physics options still have to match, and the numerics mode where
+the checkpoint records it (older ones do not, and the run says so). Exact mode
 promises word equality and refuses it. Off by default.
 """
 
@@ -43,6 +44,24 @@ def remember(records: object) -> None:
     for record in records or ():
         if record not in _history:
             _history.append(dict(record))
+
+
+def select(wanted: bool) -> None:
+    """The forecast door's choice for this run, over whatever the process or its shell carried."""
+    _history.clear()
+    if wanted:
+        os.environ[ENV] = "1"
+    else:
+        os.environ.pop(ENV, None)
+
+
+def check_numerics(then: str | None, now: str) -> None:
+    """The numerics mode of the checkpoint, where it records one, must be this run's."""
+    if then is None:
+        print("resume: this checkpoint does not record its own numerics mode, so it cannot be checked; "
+              f"this run uses {now} numerics. Compare with the run that wrote it.", flush=True)
+    elif then != now:
+        raise ValueError(f"this checkpoint ran {then} numerics and this run is {now}; {OPTION} does not cover that")
 
 
 def changed_files(identity: Mapping, expected: Mapping) -> list[str]:
