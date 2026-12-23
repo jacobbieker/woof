@@ -3560,8 +3560,14 @@ def validate_g3_dimensions(maxiens, maxens, maxens2, maxens3, ensdim, avedx=1):
 def drop_inert_g3_fields(values: dict) -> None:
     """Scheme-only fields cannot change unrelated configuration identities."""
     if values.get("cu_physics", 0) != 5:
+        gf = values.get("cu_physics") == 3
         for name in G3_RUN_DEFAULTS:
-            if name == "convtrans_avglen_m" and values.get("cu_physics") == 3 and values.get("cu_rad_feedback"):
+            if name == "convtrans_avglen_m" and gf and values.get("cu_rad_feedback"):
+                continue
+            # GF's diagnostics without feedback: both settings shape their words.
+            # Under feedback cu_diag moves nothing (one convtrans_prep either way).
+            if (name in ("cu_diag", "convtrans_avglen_m") and gf and values.get("cu_diag")
+                    and not values.get("cu_rad_feedback")):
                 continue
             values.pop(name, None)
 
