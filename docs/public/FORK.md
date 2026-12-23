@@ -5200,7 +5200,8 @@ WRFDA's radar radial velocity (experimental; `woof var --radar-obs ob.radar`, or
 `--fgat-radar-obs` per slot): WRFDA's file, operator and QC for 3D-Var,
 FGAT, the hybrid 3DEnVar, 4DEnVar, 4D-Var and hybrid 4D-Var, ported from WRFDA 4.8.1. `--radar-use rv,rhv` adds rain, snow and
 graupel retrieved from reflectivity, `rqv` humidity in cloud, and `--radar-null-echo` removes rain
-the radar does not see. In exact mode it matches compiled WRFDA to 1e-12 in the
+the radar does not see. `woof var-radar-obs` writes WRFDA's file from woof's radar grid
+file and NOAA's MRMS 3-D reflectivity. In exact mode the analysis matches compiled WRFDA to 1e-12 in the
 cost on a synthetic case and on WRFDA's own radar tutorial; in 4D-Var, where woof's own forecast supplies the
 window, the starting and final costs agree to 0.04%.
 `woof.da.var.gen_be` (experimental, Python API, host binary64) makes a
