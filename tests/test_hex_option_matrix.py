@@ -191,7 +191,15 @@ def test_the_door_sums_every_steps_flux_and_counts_a_repeated_step_once(tmp_path
 
     def main(argv):
         seam = Seam()
+        if argv == ["two"]:  # one seam a card: their steps share numbers, not columns
+            other = Seam()
+            other._driver.fields["qfx"] = np.zeros((1, 5), np.float32)
+            for one in (seam, other, other, seam):
+                one.run_phase2()
+            return 0
         for step, flux in ((0, 1.0), (1, 9.0), (1, 2.0), (2, 3.0)):  # step 1 ran again
+            if flux == 2.0:
+                seam = Seam()  # a rollback builds a new seam
             seam._step_index = step
             seam._driver.fields["qfx"][...] = flux
             seam.run_phase2()
@@ -202,6 +210,8 @@ def test_the_door_sums_every_steps_flux_and_counts_a_repeated_step_once(tmp_path
     with np.load(tmp_path / "q.npz") as kept:
         np.testing.assert_allclose(kept["evap"], 60.0 * 6.0)
         assert kept["seconds"] == 180.0 and kept["qfx"].tolist() == [3.0, 3.0]
+    assert matrix.door(str(tmp_path / "two.npz"), ["two"]) == 0
+    assert not (tmp_path / "two.npz").exists()
 
 
 def test_a_row_and_a_baseline_with_other_evaporation_are_not_compared():
@@ -209,6 +219,11 @@ def test_a_row_and_a_baseline_with_other_evaporation_are_not_compared():
     rows["a"]["budgets"]["evap_from"] = "every step"
     graded = matrix.grade({"rows": rows})["rows"]["a"]
     assert graded["outcome"] == "ungraded" and "run both again" in graded["reason"]
+    # Its dry mass is still held to the baseline's.
+    rows["a"] = _ran(2 * matrix.DRY_TOL, 0.0)
+    rows["a"]["budgets"]["evap_from"] = "every step"
+    graded = matrix.grade({"rows": rows})["rows"]["a"]
+    assert graded["outcome"] == "budget" and "dry mass" in graded["reason"]
     # No entry is the two-frame estimate, by its name or without it.
     rows["a"] = _ran(0.0, 0.0)
     rows["a"]["budgets"]["evap_from"] = "first and last frame"

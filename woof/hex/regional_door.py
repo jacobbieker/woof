@@ -3575,8 +3575,9 @@ def add_regional_parser(commands: argparse._SubParsersAction) -> None:
                         help="a forecast-door flag passed through as written (e.g. --forecast-arg=--physics-suite=NAME)")
     parser.add_argument("--wind-farms", default=None, metavar="uswtdb|TABLE|off",
                         help="opt-in Fitch turbine drag and TKE on the region's interior cells (MPAS suite route, "
-                             "MYNN, one card); a turbine beyond the cut or in the boundary zone is refused by name, so give a "
-                             "table trimmed to the region (the national uswtdb inventory is refused on a region)")
+                             "MYNN, one card); the national uswtdb inventory is cropped to those cells (the counts kept "
+                             "and dropped are in the run's WIND_FARMS receipt), while a TABLE's turbine beyond the cut "
+                             "or in the boundary zone is refused by name")
     parser.add_argument("--skip", action="append", default=[], choices=tuple(dict.fromkeys((*STAGES, *PARENT_STAGES, *ON_REQUEST_STAGES, *ENSEMBLE_STAGES))), metavar="STAGE",
                         help="leave a stage out; repeat to leave out several")
     from .global_ensemble import add_ensemble_arguments

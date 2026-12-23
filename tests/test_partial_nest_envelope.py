@@ -71,7 +71,8 @@ def test_case_stays_inside_its_measured_envelope(case):
     if wrf_exact.ENABLED:
         pytest.skip("the partial-depth nest runs in the default build only")
     from woof.verify.partial_nest_envelope import run_case
-    want = _receipt()["cases"][case]
+    receipt = _receipt()
+    want = receipt["cases"][case]
     floor = REST_FLOOR if case.endswith("rest") else FLOOR
     got = run_case(case, timing=False)
     assert got["finite"]
@@ -83,6 +84,12 @@ def test_case_stays_inside_its_measured_envelope(case):
             _bounded(abs(got[group][var]["bias"]), abs(row["bias"]) + 0.5 * row["rmse"],
                      f"{group}.{var}.bias", floor)
     for key in ("top_zone_w_variance_max", "interface_w_max_abs", "child_w_max_abs"):
+        if key == "child_w_max_abs" and case in receipt.get("rest_seeds", {}).get("cases", {}):
+            # The noise of one start: three starts' mean against the receipt's nine.
+            starts = [got[key]] + [
+                run_case(case, timing=False, references=False, seed=seed)[key] for seed in (1, 2)]
+            _bounded(sum(starts) / 3, receipt["rest_seeds"]["cases"][case][key]["mean"], key)
+            continue
         _bounded(got[key], want[key], key)
     for key in ("child_dry_mass_drift_rel", "parent_dry_mass_drift_rel"):
         _bounded(abs(got[key]), abs(want[key]) + 1e-8, key)

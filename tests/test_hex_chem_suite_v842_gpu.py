@@ -72,7 +72,8 @@ def _prepared(columns):
                            qr_p=columns["qr"], u_p=columns["u"], v_p=columns["v"], w_p=columns["w"])
 
 
-def _suite(tmp_path, raw, area, *, restart=None, water=False, columns=None, mminlu=None):
+def _suite(tmp_path, raw, area, *, restart=None, water=False, registry=REGISTRY, configs=CONFIGS,
+           columns=None, mminlu=None):
     """A SuiteChemistry on a stand-in mesh, dycore and coupling; the preparation is the step's columns."""
     path = tmp_path / "chemistry.json"
     path.write_text(json.dumps(raw))
@@ -80,11 +81,11 @@ def _suite(tmp_path, raw, area, *, restart=None, water=False, columns=None, mmin
                            arrays={"areaCell": np.asarray(area, np.float64), "latCell": LAT, "lonCell": LON})
     zw = np.linspace(0.0, 16000.0, NZ + 1)
     vertical = SimpleNamespace(zw=zw, zgrid=np.repeat(zw[:, None], NCOL, axis=1) + TERRAIN)
-    chem = suite.SuiteChemistry(path, registry_names=REGISTRY, mesh=mesh, nlev=NZ, grid_path=path,
+    chem = suite.SuiteChemistry(path, registry_names=registry, mesh=mesh, nlev=NZ, grid_path=path,
                                 start_text=CONFIGS["config_start_time"], vertical=vertical,
-                                configs=dict(CONFIGS), dt=DT)
+                                configs=dict(configs), dt=DT)
     rng = np.random.default_rng(7)
-    host = SimpleNamespace(scalars=rng.uniform(1e-6, 1e-3, (len(REGISTRY), NZ, NCOL)).astype(np.float32))
+    host = SimpleNamespace(scalars=rng.uniform(1e-6, 1e-3, (len(registry), NZ, NCOL)).astype(np.float32))
     if restart is not None:
         chem.restart = restart["payload"]
         host.scalars = restart["scalars"].copy()
@@ -98,7 +99,10 @@ def _suite(tmp_path, raw, area, *, restart=None, water=False, columns=None, mmin
     # ``columns``: the start's preparation, which attach reads when it fills prescribed rows
     holder = SimpleNamespace(columns=columns)
     chem._columns = lambda atmosphere: _prepared(holder.columns)
-    chem.bind(dycore=dycore, cache=None, coupling=SimpleNamespace(session=session, names=REGISTRY))
+    chem.published = []
+    chem.bind(dycore=dycore, cache=None, coupling=SimpleNamespace(
+        session=session, names=registry,
+        synchronize=lambda atmosphere: chem.published.append(cp.asnumpy(atmosphere.state.scalars))))
     if chem.mode == "wrf_chem":
         # the cells' own terrain, the lowest row of the (nVertLevels + 1, nCells) interfaces
         np.testing.assert_array_equal(cp.asnumpy(chem.runtime.state.ht).ravel(), TERRAIN)
@@ -319,18 +323,88 @@ def test_micm_is_the_woof_routes_per_point_solve(tmp_path):
     assert receipt["mode"] == "micm" and receipt["committed_steps"] == 3 and "mass_closure_kg" not in receipt
 
 
-@pytest.mark.parametrize("block, message", [
-    ({"chem_opt": 401, "aer_ra_feedback": 1}, "aer_ra_feedback"),
-    ({"chem_sets": "gocart_primary", "aerosol_mp_coupling": "diagnose"}, "aerosol_mp_coupling"),
+THOMPSON_AEROSOLS = {**CONFIGS, "config_microp_scheme": "mp_thompson_aerosols"}
+
+
+@pytest.mark.parametrize("block, message, registry, configs", [
+    ({"chem_opt": 401, "aer_ra_feedback": 1}, "aer_ra_feedback", REGISTRY, CONFIGS),
+    ({"chem_opt": 401, "chem_in_opt": 1, "aerosol_mp_coupling": "diagnose"}, "this run has 'mp_wsm6'",
+     (*REGISTRY, "nifa", "nwfa"), CONFIGS),
+    ({"chem_opt": 401, "chem_in_opt": 1, "aerosol_mp_coupling": "diagnose"}, "and no .*nwfa",
+     REGISTRY, THOMPSON_AEROSOLS),
+    # a source named by hand passes the shared refusal, but fills nothing when the start is not read from it
+    ({"chem_opt": 401, "chem_sources": "cams-global", "aerosol_mp_coupling": "diagnose"}, "needs chem_in_opt = 1",
+     (*REGISTRY, "nifa", "nwfa"), THOMPSON_AEROSOLS),
 ])
-def test_couplings_the_suite_does_not_share_are_refused(tmp_path, block, message):
+def test_couplings_the_suite_does_not_share_are_refused(tmp_path, block, message, registry, configs):
     path = tmp_path / "chemistry.json"
     path.write_text(json.dumps({"schema": "gpuwm-hex.chemistry/v1", "wrf_chem": block}))
     mesh = SimpleNamespace(n_cells=NCOL, attrs={}, arrays={"areaCell": np.full(NCOL, 2.25e8)})
     with pytest.raises(ValueError, match=message):
-        suite.SuiteChemistry(path, registry_names=REGISTRY, mesh=mesh, nlev=NZ, grid_path=path,
+        suite.SuiteChemistry(path, registry_names=registry, mesh=mesh, nlev=NZ, grid_path=path,
                              start_text=CONFIGS["config_start_time"], vertical=SimpleNamespace(),
-                             configs=CONFIGS, dt=DT)
+                             configs=configs, dt=DT)
+
+
+def test_the_diagnose_coupling_writes_the_suites_thompson_numbers(tmp_path, monkeypatch):
+    """Beside mp_thompson_aerosols coupling.thompson overwrites the Registry's own number rows from the source
+    composition at the start, and after a step from the step's rows: GSL's operator's words.  A number no
+    chemistry row feeds, and every other Registry row, keep theirs."""
+    from test_hex_chem_inputs import _synthetic_source
+    from woof.core.chem_mp_coupling import TARGETS, launch_niwfa, pack_terms, rows as coupled_rows
+    _synthetic_source(monkeypatch)
+    original = chem_wrf.attach_statics
+    monkeypatch.setattr(chem_wrf, "attach_statics",
+                        lambda runtime, **kw: original(runtime, lat_deg=None, lon_deg=None, fields=base._statics()))
+    seam = base._seam()
+    inputs = base._profile()
+    state2 = {n: inputs[n].copy() for n in
+              ("theta", "qv", "qc", "qr", "qi", "qs", "qg", "pressure", "rho_dry", "z_interface")}
+    seam.run_phase1(dt=DT, **inputs)
+    seam.run_phase2(**state2)
+    columns = base._columns(inputs, state2)
+    registry = (*REGISTRY, "nifa", "nwfa")      # not the WOOF row's order: the rows are found by name
+    configs = {**CONFIGS, "config_microp_scheme": "mp_thompson_aerosols"}
+    raw = {"schema": "gpuwm-hex.chemistry/v1",
+           "wrf_chem": {"chem_opt": 401, "chem_in_opt": 1, "aerosol_mp_coupling": "diagnose"}}
+    held = np.random.default_rng(7).uniform(1e-6, 1e-3, (len(registry), NZ, NCOL)).astype(np.float32)
+    chem, dycore, session, holder = _suite(tmp_path, raw, np.full(NCOL, 2.25e8), registry=registry, configs=configs,
+                                            columns=columns)
+    runtime, scalars = chem.runtime, dycore.atmosphere.state.scalars
+    assert runtime.cfg.mp_physics == 28 and runtime.coupling == "diagnose"
+    terms = pack_terms(coupled_rows(runtime.table))
+    fed = {TARGETS[t.target] for t in terms}
+    assert "nifa" in fed
+
+    def check(when):
+        want = {name: cp.asarray(held[registry.index(name)]).reshape(NZ, 1, NCOL).copy() for name in TARGETS}
+        launch_niwfa({t.name: cp.ascontiguousarray(scalars[chem.row.index_of(t.name)]).reshape(NZ, 1, NCOL)
+                      for t in terms}, terms, want["nifa"], want["nwfa"])
+        for i, name in enumerate(registry):
+            expect = cp.asnumpy(want[name]).reshape(NZ, NCOL) if name in fed else held[i]
+            assert cp.asnumpy(scalars[i]).tobytes() == expect.tobytes(), (when, name)
+
+    check("start")
+    start = cp.asnumpy(scalars[registry.index("nifa")])
+    assert (start > 0).all()
+    assert [p[registry.index("nifa")].tobytes() for p in chem.published] == [start.tobytes()], "the first frame's pools"
+    session.publish(seam._driver.fields, albedo=cp.full(NCOL, 0.2, cp.float32))
+    session.pools["diag_physics", "gsw"] = cp.full(NCOL, 300.0, cp.float32)
+    session.pools["diag_physics", "rainncv"] = cp.zeros(NCOL, cp.float32)
+    scalars[len(registry):] *= np.float32(2.0)      # what transport does to the rows between two chem steps
+    chem.step(session=session, dt=DT)
+    check("after a step")
+    assert cp.asnumpy(scalars[registry.index("nifa")]).tobytes() != start.tobytes()
+
+
+def test_the_start_coupling_follows_the_physics_inits_profiles():
+    """Thompson's aerosol init writes nwfa/nifa profiles into the pools.  Copied to the dycore after the chemistry
+    attached, they replaced the numbers the start coupling had just written."""
+    import inspect
+    from woof.hex.mpasphys import runtime_v842
+    source = inspect.getsource(runtime_v842._run_native_dynamics)
+    order = [source.index(call) for call in ("session.initialize()", "_upload_initialized_scalars(", "chemistry.bind(")]
+    assert order == sorted(order) and source.count("_upload_initialized_scalars(") == 1
 
 
 def test_suite_selections_resolve_as_mpas_does():

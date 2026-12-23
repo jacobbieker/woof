@@ -272,12 +272,14 @@ def door(path: str, argv: list[str]) -> int:
     ``path`` receives ``evap`` [kg m-2, one value a cell], the seconds it
     covers and the last step's ``qfx``.  Read on the host after each step, so
     it is the flux the step applied; a step run again after a rollback
-    replaces its first attempt.  A run with no column seam writes nothing.
+    replaces its first attempt.  A run with no column seam writes nothing, nor
+    does one split over several seams (one a card), whose steps would collide.
     """
     from woof.cli import main  # noqa: PLC0415
     from woof.core import mpas_column_batch, mpas_column_suite  # noqa: PLC0415
 
     steps: dict[int, tuple[float, np.ndarray]] = {}
+    seams, split = [], []  # a mark for each seam in the order they first ran; whether two alternate
 
     def keep(cls):
         inner = cls.run_phase2
@@ -287,6 +289,12 @@ def door(path: str, argv: list[str]) -> int:
             result = inner(self, *args, **kwargs)
             qfx = self._driver.fields.get("qfx")
             if qfx is not None:
+                # A rollback builds a new seam and the old one never runs again; one seam a card take turns.
+                mark = vars(self).setdefault("_matrix_mark", object())
+                if mark not in seams:
+                    seams.append(mark)
+                elif mark is not seams[-1]:
+                    split.append(step)
                 steps[step] = (float(self._dt), np.array(
                     self._cp.asnumpy(qfx), np.float64).reshape(-1))
             return result
@@ -301,7 +309,7 @@ def door(path: str, argv: list[str]) -> int:
     try:
         return int(main(argv) or 0)
     finally:
-        if steps:
+        if steps and not split:
             np.savez(path, evap=sum(dt * qfx for dt, qfx in steps.values()),
                      seconds=sum(dt for dt, _ in steps.values()),
                      qfx=steps[max(steps)][1])
@@ -540,12 +548,14 @@ def grade(results: dict) -> dict:
         if row.get("outcome") == "ungraded":
             row.pop("reason", None)
         ours, theirs = (x.get("evap_from", "first and last frame") for x in (budgets, b))
-        if ours != theirs:
-            row.pop("graded", None)
-            row["outcome"], row["reason"] = "ungraded", (
-                f"its evaporation is from {ours}, the baseline's from {theirs}: run both again")
-            continue
         dry = budgets[dry_key] - b[dry_key]
+        if ours != theirs:
+            # Water cannot be compared; dry mass does not depend on evaporation.
+            row.pop("graded", None)
+            why = f"its evaporation is from {ours}, the baseline's from {theirs}: run both again"
+            row["outcome"], row["reason"] = ("ungraded", why) if abs(dry) <= DRY_TOL else (
+                "budget", f"dry mass {dry:+.3e} vs baseline; water not graded: {why}")
+            continue
         water = budgets[water_key] - b[water_key]
         row["graded"] = {"dry_vs_baseline": dry, "water_vs_baseline": water,
                          "cells": "interior" if dry_key.endswith("interior")
