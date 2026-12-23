@@ -255,6 +255,7 @@ def _scheme_backend(mode="correct", differ=True, **extra):
 
 
 def test_an_older_checkpoint_keeps_one_spacing_and_says_so_once(capsys):
+    cell.say_schemes_kept.cache_clear()
     backend = _scheme_backend()
     assert backend._seam._driver.scheme_column_dx is True
     for identity in ({}, {"gust_and_mynn_spacing": "one"}):

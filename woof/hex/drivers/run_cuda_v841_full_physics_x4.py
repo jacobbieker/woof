@@ -927,7 +927,7 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     # default, both keep the mesh's one spacing and its steps are unmoved. In correct mode a graded mesh's gust
     # changes. No card run of this proof.
     "src/hexcore/cuda_arwen_physics_v841.py": (
-        "b347e369e15267583de5f8e40e1898f56c5ae61429e689c4254a1421ee8b645e"
+        "dc5243dbdd045d4cf7290ea89cc277b4ad86e5896147545eab646e5d826921bf"
     ),
     # New pin 2026-10-05: the New Tiedtke row's seam (the frozen column-batch
     # class subclassed, driver built at cu_physics=16, raw cumulus momentum

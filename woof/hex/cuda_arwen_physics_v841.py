@@ -3126,8 +3126,8 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
             return
         if (rule != self._scheme_spacing() and rule != self._default_scheme_spacing(self._seam)
                 and self._seam._driver.column_dx_differs):
-            print("note: this checkpoint's surface gust and MYNN read the mesh's finest grid spacing in every cell, and "
-                  "the forecast goes on with it; a new forecast reads each cell's own (physics_cell_dx)", flush=True)
+            from woof.core.physics_cell_dx import say_schemes_kept
+            say_schemes_kept()
         self._carried_scheme_spacing = rule
         self._bind_scheme_spacing(self._seam)
 

@@ -102,6 +102,12 @@ def _say_kept() -> None:
           "run goes on with it (physics_cell_dx = true on a new run reads each cell's own)", flush=True)
 
 
+@functools.cache
+def say_schemes_kept() -> None:
+    print("note: this checkpoint's surface gust and MYNN read the mesh's finest grid spacing in every cell, and "
+          "the forecast goes on with it; a new forecast reads each cell's own (physics_cell_dx)", flush=True)
+
+
 def resume_drag(seam, identity) -> None:
     """Give the resuming ``seam`` the drag spacing rule its checkpoint was made with.
 
