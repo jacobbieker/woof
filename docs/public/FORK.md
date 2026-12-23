@@ -2036,7 +2036,12 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   default (no eclipse, MPAS's fixed gases) is unchanged; `ghg_input = 0`
   (WRF's year-curve gases), either key in an MPAS namelist, a non-RRTMG or
   CPU radiation slot, and the eclipse beside FARMS, swint or couple_farms
-  are refused by name;
+  are refused by name. With `ra_sw_eclipse=1` every history frame also
+  carries WRF's eclipse fields (WRF 4.8.1 Registry package `eclipsescheme`):
+  `ECMASK` (integer), `ECOBSC`, `ELON_TRACK` and `ELAT_TRACK`, with WRF's
+  units and description text, the last shortwave call's words (ECOBSC is
+  the obscuration that call used, word for word); one-card hex checkpoints
+  carry them, as WRF's restart does; same-host ranks do not write them;
 - stochastic physics: SPP (`spp_conv`, `spp_pbl`, `spp_lsm`) on the WOOF
   column route, and `spp_pbl` on the MPAS v8.4.2 suite route (R2, opt-in
   `&spp config_spp_pbl`, `--physics config_spp_pbl=true`), which switches
@@ -6290,7 +6295,8 @@ The suite also takes WRF's `--physics swint_opt=1` (the same swint kernels
 at MPAS's zenith cosine, `gsw` included, so Noah follows the sun),
 `swint_opt=2` (its FARMS service) and `couple_farms=.true.` (FARMS's
 shortwave for Noah and the sea ice), the `solar_tsi_opt` keys, and HRRR's
-`alb_sol=1`, where `sfc_albedo` becomes the sun-angle albedo. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
+`alb_sol=1`, where `sfc_albedo` becomes the sun-angle albedo. `aer_opt=1`
+and `2` give its RRTMG shortwave the WRF route's Tegen or user aerosol. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
 run WRF-Solar's physics on a variable-resolution mesh.
 
 ### Precipitation-type algorithms and the Cobb snow ratio

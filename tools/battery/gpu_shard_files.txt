@@ -2797,6 +2797,7 @@ tests/test_cumulus_cell_dx_gpu.py
 tests/test_ensemble_branch_nest_gpu.py
 tests/test_ensemble_wind_components.py
 tests/test_gf_convtrans_diag.py
+tests/test_hex_aerosol_rad_v842.py
 tests/test_hex_dfi_gpu.py
 tests/test_hex_fire_patch_gpu.py
 tests/test_hex_ice_regime.py

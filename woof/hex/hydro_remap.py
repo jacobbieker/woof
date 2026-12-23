@@ -117,7 +117,11 @@ def grid_cells(lat_corner_deg, lon_corner_deg, *, radius_m=DEFAULT_RADIUS_M) -> 
     centers = vertices.sum(axis=1)
     centers /= np.linalg.norm(centers, axis=1, keepdims=True)
     counts = np.full(len(vertices), 4, np.int64)
-    area = np.array([spherical_area(v) for v in vertices]) * float(radius_m) ** 2
+    # A row that ends at a pole has one corner there, given twice: its cells are triangles.
+    south = (vertices[:, 0] == vertices[:, 1]).all(axis=1)
+    vertices[south, :3] = vertices[south, 1:]
+    counts[south | (vertices[:, 2] == vertices[:, 3]).all(axis=1)] = 3
+    area = np.array([spherical_area(v[:n]) for v, n in zip(vertices, counts)]) * float(radius_m) ** 2
     return SphericalCells(centers, vertices, counts, area, float(radius_m))
 
 
