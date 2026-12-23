@@ -171,7 +171,11 @@ def test_merged_coordinate_moved_words_are_only_the_tensor_donor_fix(tmp_path):
 
 
 def _one_cards_words(words,*pins):
-    """Every word equals one recorded pin file, taken whole: the sealed pins or the A6000's."""
+    """Every word equals one recorded pin file, taken whole: the sealed pins or the A6000's.
+
+    The sealed files predate the multi-row Smagorinsky scratch arrays this state
+    carries, so a default build cannot match them (it could not before either:
+    the lookup raised KeyError).  They stay as the record of that capture."""
     for name in pins:
         with np.load(DATA/name) as expected:
             if all(key in expected.files and np.array_equal(a.view("u4"),expected[key].view("u4")) for key,a in words.items()):
