@@ -79,11 +79,25 @@ a partial parent's ``rw`` below its own interface is already the solution
 closed on that parent's interface flux; each band's snapshot reads it as it
 stands.
 
+Moist dycore (``config_moist_physics`` on parent and child,
+:func:`woof.hex.partial_nest.refuse_moist_pairing`): the child forms its own
+``qtot``/``cqw``/``cqu`` from its scalars below the interface.  ``cqw`` is an
+interior-face coefficient (MPAS ``k = 2..nVertLevels``, WRF ``calc_cq``
+``k = kts+1..kde-1``) and the interface row of the implicit w solve is the
+parent's, so the top coefficients take the parent's moisture through its
+``theta_m`` above (``coftz(k_i)``, the interface theta flux) and each
+scalar's interface flux -- the same planes the dry band reads, which is why
+the dry band is unchanged word for word.  WRF's partial-depth child
+(:mod:`woof.core.partial_nest_run`) takes its moisture above the same way:
+``t_above``/``p_above`` and the moist scalars above, with ``cqw`` its own.
+
 Scope, refused by name (:func:`woof.hex.partial_nest.refuse_unsupported_config`):
-the v8.4.1 split-three dry or moist dycore without physics callbacks, the
-unlimited scalar transport, no upper u Rayleigh / CAM damping / w damping
-below the interface, no 3-D mixing or LES through the interface, no fused
-acoustic unit.  Radiation on the extended column: :mod:`woof.hex.partial_nest_physics`.
+the v8.4.1 split-three dry or moist dycore without physics callbacks (column
+physics in the band -- radiation would need the extended column -- is
+refused), qv as the only scalar of a moist band, the unlimited scalar
+transport, no upper u Rayleigh / CAM damping / w damping below the
+interface, no 3-D mixing or LES through the interface, no fused acoustic
+unit.
 """
 
 from __future__ import annotations
@@ -103,7 +117,8 @@ from .cuda_partial_nest_v841 import PartialNestKernels
 from .cuda_regional_forecast_v841 import (CudaRegionalRuntimeV841,
                                           PaddedRegionalDrivingState)
 from .partial_nest import (FACE_SCHEMES, HexPartialNestBand, PartialNestRefused,
-                           refuse_damping_below, refuse_unsupported_config)
+                           refuse_damping_below, refuse_moist_pairing,
+                           refuse_unsupported_config)
 from .regional_v841 import N_RELAX_ZONE
 
 RVORD = np.float32(461.6 / 287.0)
@@ -639,6 +654,7 @@ class PartialNestHex:
         ccfg = build.config
         refuse_unsupported_config(pcfg, role="parent")
         refuse_unsupported_config(ccfg, role="child")
+        refuse_moist_pairing(pcfg, ccfg, int(np.shape(build.state.scalars)[0]))
         if int(parent_driver.nlev) <= k + 1:
             raise PartialNestRefused(
                 f"the interface (face {k}) needs two parent layers above it; the parent "

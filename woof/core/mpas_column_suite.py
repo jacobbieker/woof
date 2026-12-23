@@ -728,6 +728,12 @@ class MpasColumnSuitePhysics(MpasColumnBatchPhysics):
         if dx_column is not None:
             self._driver.gf_dx_column = cp.asarray(
                 dx_column.reshape(1, ncol))
+        from woof.core.physics_cell_dx import DRAG_KEY, columns_differ, drag_spacing
+        self._driver.column_dx_differs = columns_differ(dx_column, cfg.dx)
+        self.drag_spacing = drag_spacing(cfg)
+        if self._driver.column_dx_differs and self.drag_spacing == "per cell":
+            # Only where it changes a word, so every other identity is as it was.
+            self._identity[DRAG_KEY] = self.drag_spacing
         if active_column is not None:
             self._driver.gf_active_column = cp.asarray(
                 active_column.reshape(1, ncol))
@@ -854,6 +860,17 @@ class MpasColumnSuitePhysics(MpasColumnBatchPhysics):
         self.last_scalar_rates = getattr(
             result, "scalar_rates", MappingProxyType({}))
         return result
+
+    def restore_state(self, payload: dict) -> None:
+        _refuse_other_drag(self, payload)
+        super().restore_state(payload)
+
+
+def _refuse_other_drag(seam, payload) -> None:
+    """A state whose drag read another grid spacing is refused by name, before the generic comparison."""
+    from woof.core.physics_cell_dx import refuse_other_drag
+    if isinstance(payload, dict) and isinstance(payload.get("identity"), dict):
+        refuse_other_drag(payload["identity"], seam.drag_spacing, seam._driver.column_dx_differs)
 
 
 def _capturing_momentum_cumulus():
@@ -1607,9 +1624,10 @@ class MpasColumnPhysics(MpasColumnBatchPhysics):
                     f"got {dx_column.shape}")
             if not np.all(np.isfinite(dx_column)) or np.any(dx_column <= 0.0):
                 raise ValueError("dx_column_m must be finite and positive")
-        if cfg.cumulus_cell_dx and dx_column is None:
-            raise ValueError("cumulus_cell_dx = true needs dx_column_m, one "
-                             "spacing per column")
+        for switch in ("cumulus_cell_dx", "physics_cell_dx"):
+            if getattr(cfg, switch) and dx_column is None:
+                raise ValueError(f"{switch} = true needs dx_column_m, one "
+                                 "spacing per column")
         from woof.core.shinhong_generations import column_spacing_refusal
         why = column_spacing_refusal(cfg, dx_column, dx)
         if why is not None:
@@ -1892,6 +1910,12 @@ class MpasColumnPhysics(MpasColumnBatchPhysics):
         if dx_column is not None:
             self._driver.gf_dx_column = cp.asarray(
                 dx_column.reshape(1, ncol))
+        from woof.core.physics_cell_dx import DRAG_KEY, columns_differ, drag_spacing
+        self._driver.column_dx_differs = columns_differ(dx_column, cfg.dx)
+        self.drag_spacing = drag_spacing(cfg)
+        if self._driver.column_dx_differs and self.drag_spacing == "per cell":
+            # Only where it changes a word, so every other identity is as it was.
+            self._identity[DRAG_KEY] = self.drag_spacing
         if active_column is not None:
             self._driver.gf_active_column = cp.asarray(
                 active_column.reshape(1, ncol))
@@ -2507,6 +2531,7 @@ class MpasColumnPhysics(MpasColumnBatchPhysics):
         return payload
 
     def restore_state(self, payload: dict) -> None:
+        _refuse_other_drag(self, payload)
         gfs_payload = None
         if isinstance(payload, dict) and isinstance(payload.get("scalars"), dict) and "gfs_v17_host" in payload["scalars"]:
             scalars = dict(payload["scalars"])
