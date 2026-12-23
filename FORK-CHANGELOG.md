@@ -7,6 +7,7 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fix (Metal): device arrays have `.flat`, as CuPy's do. Seven tests of the physics driver use it.
 - Docs: a partial-depth band (`partial_nest`) loses the rain and ice that fall through its interface, 22% of the rain
   in a 2 h supercell. FORK.md says when it matters and what to use instead. No result changes.
 - Fix: two places where a finaliser could land inside the code it calls back into: the multi-GPU history
