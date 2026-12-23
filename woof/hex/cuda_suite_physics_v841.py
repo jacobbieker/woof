@@ -300,6 +300,17 @@ def soil_levels_for(row_name: str) -> int:
     return int(_suite_for_row(row_name)["n_soil_levels"])
 
 
+def row_physics(row_name: str) -> Mapping[str, Any]:
+    """The WOOF keys a generic-seam row was resolved with; empty for every other row.
+
+    Only a row carrying them is judged by WOOF's own vertical preflight when its seam is sealed."""
+
+    for suite in _all_profiles().values():
+        if suite["backend_row"] == row_name:
+            return suite.get("physics") or {}
+    return {}
+
+
 def microphysics_for(row_name: str) -> str:
     """The species row name the row's seam carries (an engine row such as
     ``mp_wsm6@6`` when the selection transports more than the declared row,
@@ -836,6 +847,9 @@ class SealedSuiteConstructorV841:
         from . import correct_mode
 
         correct = correct_mode.sealed_scalars(values)
+        if physics.get("cumulus_cell_dx") and not correct:
+            from woof.core.cumulus_cell_dx import EXACT_REFUSAL
+            raise ValueError(EXACT_REFUSAL)
         if correct:
             # A gap (engine without correct mode) leaves the settings empty;
             # the backend's receipt names it (suite_correct_mode_receipt).
@@ -1974,6 +1988,8 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         receipt["engine_drag"] = {
             "scheme": self._constructor.selection["drag_scheme"],
             "where": "engine PBL slot, added to RUBLTEN/RVBLTEN before the raw rates",
+            # "per cell" or "one": the grid spacing the drag read (physics_cell_dx).
+            **({} if self._drag_spacing() is None else {"spacing": self._drag_spacing()}),
         }
         self._last_receipt = receipt
         return raw
@@ -2250,6 +2266,7 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
     def restore_restart_state(self, payload: Mapping[str, Any]) -> None:
         if not isinstance(payload, Mapping) or payload.get("schema") != CUDA_SUITE_PHYSICS_V841_SCHEMA:
             raise ValueError("backend restart schema is not the column suite's")
+        self._check_drag_spacing(payload.get("identity"))
         frozen = dict(payload)
         frozen["schema"] = "mpas-port.cuda-woof-physics-v841/v3"
         spp_state = frozen.pop("spp", None)
@@ -2260,6 +2277,17 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         super().restore_restart_state(frozen)
         if spp is not None:
             spp.restore(spp_state)
+
+    def _drag_spacing(self) -> str | None:
+        """The engine's orographic drag's rule for ``dx``: "per cell", "one", or None without a drag."""
+        return getattr(getattr(self, "_seam", None), "drag_spacing", None)
+
+    def _check_drag_spacing(self, identity: Any) -> None:
+        """Refuse by name a checkpoint whose orographic drag followed another spacing rule than this run's."""
+        from woof.core.physics_cell_dx import refuse_other_drag
+        now = self._drag_spacing()
+        if now is not None and isinstance(identity, Mapping):
+            refuse_other_drag(identity, now, self._seam._driver.column_dx_differs)
 
     def _restart_identity(self) -> Mapping[str, Any]:
         # The frozen adapter's identity fields first, then the suite's own.
@@ -2280,6 +2308,8 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
             "engine_version": self._engine.version,
             "constructor_identity_sha256": self._constructor.identity_sha256,
         })
+        if self._drag_spacing() is not None:
+            identity["orographic_drag_spacing"] = self._drag_spacing()
         return identity
 
 

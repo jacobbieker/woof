@@ -397,7 +397,7 @@ mass and its transported number concentration. The default is `false`.
 At 320 m the effect varied by storm. In the second trial both 1 km
 reflectivity power scores moved farther from the WRF values.
 
-**Which keys a `[[domain]]` table may override.** Exactly these 504,
+**Which keys a `[[domain]]` table may override.** Exactly these 505,
 and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
 
     madwrf_opt  madwrf_cldinit  madwrf_dt_relax  madwrf_dt_nudge  ra_call_offset
@@ -433,6 +433,7 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     diff_metrics_seam_slope  mynn_sfclay_q2_land_cap  pd_adv_west_courant
     eps_deng_w_factor  rhs_ph_specified_x_fourth  afwa_ptype_cloud_top_intent
     rrtm_lw_cold_cloud_ice  diff_6th_rate_per_second  wdm7_rain_fall_conserves_water
+    nest_keeps_parent_ice
     woof_quirk_corrections  mynn_sfclay_psih_zolzt  urban_param_file  obstacle_opt
     obstacle_file  obstacle_solid_fraction  obstacle_relax_factor
     obstacle_drag_coefficient  obstacle_wall_z0  obstacle_heat_opt
@@ -746,6 +747,19 @@ the loss is below 0.2% of the rain at 6 to 20 s steps and reaches 10 to
 14% in the heaviest column at 60 s. Off, and in exact mode, the rain fall
 is WRF's. It is not a WRF namelist key; set it in the TOML.
 
+`nest_keeps_parent_ice` (default `true` in correct mode, `false` in exact
+mode or with the correction umbrella off; finding FQ22) is set on a two-way
+Kessler nest (`mp_physics = 1`) whose parent runs Thompson
+(`mp_physics = 8`), a pair WRF does not allow. It must cover the full depth;
+a partial-depth band ignores the key. The nest carries no ice. With
+`true` its feedback leaves the parent's cloud ice, snow and graupel alone,
+and the parent's microphysics is held on exactly the columns the nest feeds
+back, because the parent would otherwise freeze the nest's supercooled water
+every step, keep the ice and be given the water again. Rain at the ground
+there is the nest's. The kept ice moves with the parent's wind but does not
+fall, melt or grow until it leaves the nest. Off, the nest writes zero ice
+into the parent. It is not a WRF namelist key; set it in the TOML.
+
 `rhs_ph_specified_x_fourth` (default `true` in correct mode, `false` in exact mode or with the correction umbrella off; finding FQ17) is a correction
 to WRF's `rhs_ph` geopotential advection (`h_sca_adv_order = 5` or `6`) on
 a specified or nested domain, per domain on the same terms. WRF starts the
@@ -868,8 +882,9 @@ likewise. In correct mode, or under `"all"`, these are on:
   specified or nested), `afwa_ptype_cloud_top_intent = true`
   (`afwa_ptype_opt = 1`), `rrtm_lw_cold_cloud_ice = true`
   (`ra_lw_physics = 1`), `diff_6th_rate_per_second = true`
-  (`diff_6th_opt = 1` or `2`) and `wdm7_rain_fall_conserves_water = true`
-  (`mp_physics = 26`, `wdm7_version = "wrf_481"`).
+  (`diff_6th_opt = 1` or `2`), `wdm7_rain_fall_conserves_water = true`
+  (`mp_physics = 26`, `wdm7_version = "wrf_481"`) and
+  `nest_keeps_parent_ice = true` (`mp_physics = 1` on a nest).
 - Hex regional route: `--undriven-species-boundary wrf-flow-dependent`
   (a regional run, `--lbc-dir`, on the WOOF-physics one-card drivers; it
   stays off on local time stepping, partial nest and the partitioned
@@ -901,7 +916,14 @@ likewise. In correct mode, or under `"all"`, these are on:
   `woof_e3sm_eddy_mld_reference = 'column'`,
   `woof_e3sm_ab2_filtered_thickness = 'filtered'`,
   `woof_e3sm_redi_short_edges = 'column'`,
-  `woof_e3sm_redi_one_level_edges = 'once'` and
+  `woof_e3sm_redi_one_level_edges = 'once'`,
+  `woof_e3sm_frazil_skipped_columns = 'carry'`,
+  `woof_e3sm_frazil_melt_heat = 'close'`,
+  `woof_e3sm_tidal_reference_day = 'calendar'`, `woof_e3sm_tidal_ssh = 'once'`,
+  `woof_e3sm_tidal_source_tracers = 'carry'`, `woof_e3sm_wave_drag_depth = 'column'`,
+  `woof_e3sm_pp_background = 'keep'`, `woof_e3sm_langmuir_calm = 'no waves'`,
+  `woof_e3sm_gotm_redi = 'keep'`, `woof_e3sm_gotm_surface = 'zero'`,
+  `woof_e3sm_gotm_length = 'layer'` and
   `woof_e3sm_filter_btr_tend = 'column'`.
 - MALI: `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed` and `woof_analysis_empty` at `'corrected'`,
@@ -1110,6 +1132,100 @@ diagonal terms, and a one-level mesh.
 tracer advection refuses one-level columns through the first halo, so today only
 runs with `config_disable_tr_adv`, or with a one-level cell beyond that halo,
 have such edges.
+`woof_e3sm_frazil_skipped_columns`, `'carry'` in correct mode
+(`config_use_frazil_ice_formation`): a column the frazil routine skips (too
+warm, or masked) keeps its accumulated frazil mass and salinity and has no
+frazil freshwater flux; every open-ocean column keeps its under-ice frazil
+mass and has no such flux either. E3SM (`'e3sm'`) does not write the new time level
+there, so the ice of two steps before comes back, and a coupler could be given
+it twice. MPAS v8.4.2's own frazil skips columns the same way; this correction
+does not reach it.
+`woof_e3sm_frazil_melt_heat`, `'close'` in correct mode
+(`config_use_frazil_ice_formation`): frazil that rises and melts again in its
+column takes back the latent heat its formation gave, and no more. E3SM
+(`'e3sm'`) also adds the melted water at its freezing point (about -1.9 C),
+though no term took that heat out when the ice formed, so the ocean cools by
+heat nothing receives: 0.3 to 0.5 % of the latent heat of the ice formed in the
+test cases, and up to 0.002 C in one layer in a 120 s step. The heat a coupler
+hands the sea ice is the latent heat alone, in E3SM too, so nothing else closes
+it. The budget closes at the ocean's own specific heat
+(`config_specific_heat_sea_water`, 3985 by default); the coupler's is 3996, so a
+coupled budget is off by 0.28 % of the latent heat unless that option is 3996.
+MPAS v8.4.2 has no such term.
+`woof_e3sm_tidal_reference_day`, `'calendar'` in correct mode
+(`config_use_tidal_potential_forcing`): the tides' phases are those of
+`config_tidal_potential_reference_time`. E3SM (`'e3sm'`) adds one to a day of
+the year that starts at 1 already, so its Moon and Sun are a day ahead: the
+main lunar tide (M2) is 24.4 degrees, about 50 minutes, out of phase.
+`woof_e3sm_tidal_ssh`, `'once'` in correct mode (the potential with
+'split_implicit', or with a 'direct' tidal boundary): the tide acts once, as a
+gradient. E3SM's split-implicit step (`'e3sm'`) takes the tide out of the sea
+surface height itself, again in the second iteration, and out of the water
+column; in the test case its barotropic velocity answers the tide about a
+fifth more strongly than split-explicit's, and `'once'` agrees with it.
+`woof_e3sm_tidal_source_tracers`, `'carry'` in correct mode
+(`config_tidal_forcing_type = 'thickness_source'`): the boundary's water comes
+and goes with its layer's temperature, salinity and other active tracers.
+E3SM's has none, so it is fresh and at 0 C.
+`woof_e3sm_wave_drag_depth`, `'column'` in correct mode
+(`config_use_topographic_wave_drag`): the drag's cut-off depth, and the 'ZAE'
+scheme, take the water column's depth. E3SM takes the top layer's thickness,
+so with its default cut-off of 500 m a layered ocean has no wave drag at all.
+`woof_e3sm_pp_background`, `'keep'` in correct mode (PP shear mixing,
+`config_cvmix_shear_mixing_scheme = 'PP'`): the shear mixing is added to the
+background as it is. E3SM (`'e3sm'`) first takes the constant background out of
+it, which it never had. That cancels the 'constant' background everywhere, and
+beside 'BryanLewis' or 'latitude-dependent' it can leave a negative
+diffusivity. With `'keep'` the diffusivity is larger by
+`config_cvmix_background_diffusion` (1e-5 m2/s by default) and the viscosity by
+`config_cvmix_background_viscosity` (1e-4), below the boundary layer. In the
+test cases one 120 s step then differs from E3SM's by up to 1.8e-4 C and
+2.7e-5 m/s.
+`woof_e3sm_langmuir_calm`, `'no waves'` in correct mode
+(`config_cvmix_kpp_use_theory_wave` with 'LF17' or 'RWHGK16' entrainment, or
+`config_cvmix_kpp_use_active_wave`): a
+cell whose friction velocity is zero has no Langmuir turbulence, as E3SM's own
+enhancement factor has it. In E3SM (`'e3sm'`) the Langmuir number is zero
+there, so the bulk Richardson number is not a number and the boundary layer
+reaches the bottom of the column; with a wave model's waves the enhancement
+factor there is infinite, and so is the diffusivity with a Langmuir mixing or
+'LWF16' entrainment option on. Only such cells change, and their neighbours
+where the boundary layer is smoothed; with both options 'NONE' only the
+Langmuir number written out does.
+`woof_e3sm_gotm_redi`, `'keep'` in correct mode (`config_use_gotm` with
+`config_use_Redi`): Redi's implicit vertical term is added to GOTM's
+diffusivity. E3SM (`'lost'`) adds it first, and GOTM then starts from zero, so
+Redi's vertical flux is missing.
+`woof_e3sm_gotm_surface`, `'zero'` in correct mode (`config_use_gotm` with
+`turb_method = 3`): the mixing coefficients at the surface itself are zero.
+E3SM (`'module'`) writes those of another column, the last deeper one GOTM ran.
+No solve reads them; only the output changes.
+`woof_e3sm_gotm_length`, `'layer'` in correct mode (`config_use_gotm` with
+`len_scale_method = 6`, Bougeault and Andre): how far a parcel can rise is where
+its energy is used up inside a layer, and never negative. E3SM (`'negative'`)
+leaves out that layer's own thickness, so where it is thicker than the ones the
+parcel crossed before it the distance can be negative and the length not a
+number, which then spreads through the column. (At the lowest interface, where
+the length is zero in every other column, E3SM's is then very large; correct
+mode gives zero.) Only interfaces where that distance is zero or negative change; a
+grid whose layers never thicken towards the surface has none.
+Two more faults of method 6 are kept in both modes. First, a rise that leaves
+out that layer but is still positive stays short by the layer's thickness.
+Second, the search downwards has the wrong sign and starts one layer too low.
+In stable water it therefore runs almost to the bottom, and at the lowest
+interface the length is zero and the dissipation infinite. The length is the
+root of the two distances multiplied, so the first fault makes it too short and
+the second, in stable water, mostly too long, more so the higher above the
+bottom. GOTM's length limit (`length_lim = .true.`, off by default) can hide
+this: in a test with stable synthetic columns it set the length at every
+interface where the length is not zero. Without it, the length there was mostly
+4 to 40 times what a repaired search gives. That is a rough estimate, on
+synthetic columns only. The limit does not act in a mixed layer without
+stratification: 10 m down in one 20 m deep, over a stable layer in 100 m of
+water, GOTM gives 29.8 m and a repaired search 12.2 m.
+`config_use_gotm` needs the add-on `optional/gotm` and `WOOF_ENABLE_GOTM=1`.
+It is under the GNU GPL: the combined program is subject to the GPL if you pass
+it on to others.
 `woof_e3sm_filter_btr_tend`, `'column'` in correct mode
 (`config_filter_btr_mode` with `'RK4'`): the velocity tendency loses its
 thickness-weighted mean over the whole column. E3SM's sums start at the
@@ -1464,6 +1580,7 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 | `afwa_ptype_cloud_top_intent` | AFWA precipitation type (`afwa_ptype_opt = 1`) | FQ18 | the cloud top is the first level from the top above 80% RH (re-taken only after a level at or below 70% ends the layer), not WRF's `.and./.eqv.` reading that re-takes it at every level that is not a saturated continuation |
 | `rrtm_lw_cold_cloud_ice` | RRTM longwave (`ra_lw_physics = 1`) under WSM3 or Eta Ferrier | FQ19 | cloud below 273.15 K is radiated as ice, not dropped (WRF overwrites the re-phased ice with the zero dummy `QI3D`) |
 | `wdm7_rain_fall_conserves_water` | WDM7 (`mp_physics = 26`, `wdm7_version = "wrf_481"`) | FQ21 | the rain fall hands each level the rain the level above gave up, where WRF 4.8.1 caps it by what that level still holds and loses the rest |
+| `nest_keeps_parent_ice` | two-way Kessler nest (`mp_physics = 1`, `nested = true`) under Thompson (`mp_physics = 8`) | FQ22 | the nest leaves the parent its ice, and the parent's microphysics is held on the columns the nest feeds back; off, the nest's zero ice is written over the parent's |
 | `diff_6th_rate_per_second` | sixth-order filter (`diff_6th_opt = 1, 2`) | FQ20 | the filter factor is the fraction removed per step at WRF's step guideline (6 s per km) and is composed over the run's `dt`, so the damping per second does not depend on `dt` (WRF's per-step fraction damps as `1/dt`) |
 
 A checkpoint resumes only under the arithmetic it was written with; a
@@ -2329,6 +2446,31 @@ is byte-identical. WRF/WRFDA has no equivalent, so no oracle gates it.
 - **Limitation.** The store's snow depth starts 2026-10-06 and runs as far as its last partition (through
   2026-12-21 when checked). Starts outside that range find no observation, and the warning names the
   store's last date.
+
+## Per-cell spacing for cumulus schemes on hex meshes (opt-in, not WRF)
+
+`cumulus_cell_dx = true` (`woof hex forecast --physics cumulus_cell_dx=true`) gives the cumulus schemes that
+read one nominal `dx` each cell's own spacing, the one Grell-Freitas and New Tiedtke already read. The default
+`false` changes no word. It serves `cu_physics` 1, 5 (with
+`ishallow = 1`), 7, 10, 11, 14, 96 (with `nsas_dx_factor = 1`) and 99, and is refused by name with any
+other cumulus scheme, with Deng shallow convection, on a lat-lon domain and in exact mode. What it covers:
+[mpas-seam.md](../mpas-seam.md).
+
+## Per-cell spacing for the orographic drag on hex meshes (on by default)
+
+`physics_cell_dx` (`woof hex forecast --physics physics_cell_dx=...`) says which column physics reads each
+cell's own grid spacing, not the mesh's finest one:
+
+- **unset** (the default): the YSU drag (`gwd_opt = 1`), as in MPAS, in correct and exact mode;
+- **`false`**: none. Every cell reads the finest spacing, as this path did before 2026-12-23. Use it to
+  compare with an older run;
+- **`true`**: every selected scheme that has the option: the YSU drag and the GSL drag (`gwd_opt = 3`).
+  Refused where neither is selected.
+
+It acts on graded meshes, in runs on the general column path. A run with this key set takes that path. There a
+uniform mesh gives the same words with every value, and a lat-lon domain has one `dx` and refuses the key. A
+checkpoint whose drag read the other spacing is refused by name. The numbers: [FORK.md](FORK.md). What it
+covers: [mpas-seam.md](../mpas-seam.md).
 
 ## Blowing-snow sublimation (opt-in, not WRF)
 

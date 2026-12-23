@@ -183,6 +183,46 @@ ISOMIP case only freezes: E3SM evaluates its freezing point at the boundary laye
 not its salinity. The kinetic energy in row nCells+1, which a boundary edge's top drag reads, is
 0 in these cases, as MPAS allocates it. No earlier case changed.
 
+`oracle-r8-latitude.npz` (2026-12-22) holds two cases of CVMix's latitude-dependent background, from
+sources already pinned and compiled. Its cells lie between 79 S and 77 N, some of them inside each
+case's taper. In the PP shear case E3SM's diffusivity goes down to minus the background. No earlier
+case changed.
+
+`oracle-r8-waves.npz` (2026-12-22) holds four cases of Langmuir turbulence with the theory wave, from
+sources already pinned and compiled: every mixing and entrainment option, two matchings, land ice, and
+a fixed boundary layer. Every ninth cell has no wind. In the 'LF17' case two cells have no friction
+velocity, and E3SM's bulk Richardson numbers there are not numbers. No earlier case changed. CVMix's
+Langmuir routines (`cvmix_kpp_EFactor_model`, `cvmix_kpp_ustokes_SL_model`, the three entrainment forms of
+`cvmix_kpp_compute_unresolved_shear` and the enhancement in `cvmix_coeffs_kpp_low`) do the same arithmetic
+at 52aac958 and at the Apache-2.0-licensed fce42219, which only takes the surface buoyancy flux level by level.
+
+`oracle-r8-waves.npz` also holds three cases with a wave model's Stokes drift (`e3sm_active_wave_*`), in
+6, 4 and 3 wavenumber partitions, from inputs of their own (seed + 97). `ocn_stokes_drift_init` allocates that
+many wavenumbers and always writes six, past the end of the array with 3 or 4: E3SM crashed with 3 here.
+make_fixture.py runs those two with room behind each allocation (`pad_malloc.c`), which changes no word.
+
+`oracle-r8-halo.npz` (2026-12-22) holds 13 of the land-ice, frazil and tide cases again, on a block with
+halo cells (`HALO_CASES`): 28 of the 40 cells are owned, with 84 of the 120 edges and 56 of the 80
+vertices, and the rest lie in three halo layers (four of edges and vertices). The driver's halo
+exchanges do nothing, so the owned part is linked to itself alone: its words are E3SM's, and a halo
+row's show how far each loop runs. Only the state, the forcing and the land-ice diagnostics are kept.
+Same sources and driver; no earlier case changed.
+
+`oracle-r8-tides.npz` (2026-12-22) holds six cases of the tidal potential, the tidal boundary and the
+topographic wave drag, from sources already pinned and compiled. The driver now sets the calendar when
+the potential is on, repeats `ocn_vel_forcing_topographic_wave_drag_init` after the starting
+diagnostics (`ocn_forward_mode_init` runs it there: it reads `layerThickEdgeMean`), and calls
+`ocn_tidal_forcing_build_array` after the land-ice arrays, as `ocn_forward_mode_run` does. The inputs
+come from a stream of their own (seed + 101). No earlier case changed.
+
+`oracle-r8-frazil.npz` (2026-12-22) holds four cases of frazil ice, from sources already pinned and
+compiled. The driver now calls `ocn_frazil_forcing_build_arrays` before the land-ice arrays, as
+`ocn_forward_mode_run` does; it returns at once with the option off. The inputs come from a stream
+of their own (seed + 97): water within 0.2 C of -1.9 C, so ice forms and melts in one column, a third
+of the columns too warm and some fresher than the ice's reference salinity. The cases set E3SM's own
+open-ocean freezing coefficients: with the v8.4.2 table's -1.8 C on top of E3SM's liquidus no ice
+forms. No earlier case changed.
+
 `oracle-r4.npz` (2026-12-21) holds 11 of the cases at RKIND 4
 (`run_split_step_r4`, the same sources with `-DSINGLE_PRECISION`; the case
 list is `R4_CASES`). Each real input is the r8 case's rounded once to

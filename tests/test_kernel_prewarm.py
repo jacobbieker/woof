@@ -31,7 +31,11 @@ def test_ncar_conus_namelist_warms_smag2d_and_diff_opt1():
     assert kernel_prewarm.modules_for(_experiment()) == ("smag2d", "diff_opt1")
 
 
-def test_diff_opt2_and_sixth_order():
+def test_diff_opt2_and_sixth_order(monkeypatch):
+    monkeypatch.delenv("GPUWM_SMAG_W_STRESS_CACHE", raising=False)
+    assert kernel_prewarm.modules_for(_experiment(diff_opt=2, diff_6th_opt=2)) == (
+        "smag2d", "smag2d_wfaces", "diff6")
+    monkeypatch.setenv("GPUWM_SMAG_W_STRESS_CACHE", "0")
     assert kernel_prewarm.modules_for(_experiment(diff_opt=2, diff_6th_opt=2)) == (
         "smag2d", "diff6")
 

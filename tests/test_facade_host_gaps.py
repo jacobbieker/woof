@@ -58,6 +58,76 @@ def test_sparse_csr_products_match_scipy(cp):
     assert np.allclose(cp.asnumpy(built @ cp.asarray(x)), ref @ x)
     triplet = csr_matrix((cp.asarray(ref.data), cp.asarray(ref.indices), cp.asarray(ref.indptr)), shape=ref.shape)
     assert np.allclose(cp.asnumpy(triplet.dot(cp.asarray(x[:, 0]))), ref @ x[:, 0])
+    # the compressed parts, which the moving ocean's remap walks
+    for name in ("data", "indices", "indptr"):
+        assert isinstance(getattr(built, name), cp.ndarray)
+        assert np.array_equal(cp.asnumpy(getattr(built, name)), getattr(ref, name))
+
+
+def test_writes_to_sparse_parts_change_the_matrix(cp):
+    """CuPy's ``A.data`` is the matrix's own memory; a copy dropped the write silently."""
+    from cupyx.scipy.sparse import csr_matrix
+    words = (np.array([1.0, 2.0, 3.0]), np.array([0, 2, 1], np.int32), np.array([0, 2, 3], np.int32))
+    kept = [w.copy() for w in words]
+    a = csr_matrix(words, shape=(2, 3))
+    x = cp.asarray(np.array([1.0, 10.0, 100.0]))
+    assert cp.asnumpy(a @ x).tolist() == [201.0, 30.0]
+    a.data[:] = cp.asarray(np.array([4.0, 5.0, 6.0]))
+    assert cp.asnumpy(a @ x).tolist() == [504.0, 60.0]
+    a.data[1] *= 2.0
+    a.indices[:] = cp.asarray(np.array([2, 0, 1], np.int32))
+    assert cp.asnumpy(a @ x).tolist() == [410.0, 60.0]
+    assert cp.asnumpy(a.toarray()).tolist() == a.get().toarray().tolist() == [[10.0, 0.0, 4.0], [0.0, 6.0, 0.0]]
+    assert cp.asnumpy(a.T @ cp.asarray(np.array([1.0, 1.0]))).tolist() == [10.0, 6.0, 4.0]
+    a.data *= 2.0
+    assert cp.asnumpy(a @ x).tolist() == [820.0, 120.0] and a.nnz == 3
+    assert all(np.array_equal(w, k) for w, k in zip(words, kept))      # the caller's arrays stay as they were
+    a.data = a.data.astype(np.float32)
+    assert a.dtype == np.float32 and cp.asnumpy(a @ x).tolist() == [820.0, 120.0]
+
+
+def test_repeat_by_one_count_stays_on_the_device(cp, monkeypatch):
+    """The radiation's band fluxes: a host copy here waited for every kernel queued before it."""
+    rng = np.random.default_rng(5)
+    arrays = [rng.standard_normal((4, 3)).astype(t) for t in (np.float32, np.float64, np.int32, np.complex128)]
+    arrays += [np.array([[True, False], [False, True]]), np.float32(rng.standard_normal((6, 5)))[::2, 1:4]]
+    device = [cp.asarray(a) for a in arrays]
+    with monkeypatch.context() as m:
+        m.setattr(cp.ndarray, "get", lambda *a, **k: pytest.fail("repeat read the array back"))
+        out = [[cp.repeat(d, 14, axis=axis) for axis in (None, 0, 1, -1)] for d in device]
+    for a, per_axis in zip(arrays, out):
+        for axis, got in zip((None, 0, 1, -1), per_axis):
+            want = np.repeat(a, 14, axis=axis)
+            got = cp.asnumpy(got)
+            assert got.dtype == want.dtype and got.shape == want.shape and got.tobytes() == want.tobytes()
+    assert cp.repeat(device[0], 0, axis=0).shape == (0, 3)
+
+
+def test_repeat_takes_device_counts(cp):
+    counts = np.array([2, 0, 3], dtype=np.int64)
+    out = cp.repeat(cp.arange(3, dtype=cp.int64), cp.asarray(counts))
+    assert np.array_equal(cp.asnumpy(out), np.repeat(np.arange(3), counts))
+
+
+def test_threads_read_lazy_values_together(cp):
+    """nonzero reads its count with ``.item()``, which evaluates: threads
+    doing so at once aborted the process.  Run apart, so a crash fails here."""
+    import subprocess
+    import sys
+    code = """
+import threading
+from woof import backend
+backend.install()
+import cupy as cp
+def work():
+    a = cp.linspace(0.0, 1.0, 200000, dtype=cp.float32)
+    for _ in range(150):
+        assert cp.nonzero(a * 1.5 > 0.5)[0].size
+threads = [threading.Thread(target=work) for _ in range(4)]
+[t.start() for t in threads]
+[t.join() for t in threads]
+"""
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=600)
 
 
 def test_fft_plans_are_contexts_over_the_host_fft(cp):

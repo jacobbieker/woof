@@ -239,7 +239,7 @@ def test_streaming_attachment_reuses_one_interval_device_buffer(monkeypatch):
     assert lateral_boundary_resident_bytes(state) == one_interval_bytes
     assert set(scratch_buffers) == {"lbc_forcing_tables"}
     # Two interval uploads, each 5 fields * 4 sides * value+tendency.
-    assert len(calls) == 80
+    assert len(calls) == 2  # one packed copy per interval
 
 
 def test_attach_rejects_overlapping_nested_relaxation_frames():

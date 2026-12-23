@@ -378,6 +378,9 @@ _DOMAIN_RUN_OVERRIDES = (
     # WDM7's conserving rain fall (FQ21), on the same terms: a [shared]
     # value reaches the mp_physics = 26 domains only.
     "wdm7_rain_fall_conserves_water",
+    # The ice a Kessler nest leaves its parent (FQ22), on the same terms: a
+    # [shared] value reaches the mp_physics = 1 domains only.
+    "nest_keeps_parent_ice",
     # The umbrella over the opt-in quirk corrections (woof.quirk_corrections):
     # per domain like the corrections it turns on, each where its scheme runs.
     "woof_quirk_corrections",
@@ -4658,6 +4661,12 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
             dom.get("mp_physics",
                     shared.get("mp_physics", RunConfig.mp_physics))) == 26
         for dom in domain_tables)
+    tree_runs_kessler = any(
+        physics_mode.settings.get(
+            "mp_physics",
+            dom.get("mp_physics",
+                    shared.get("mp_physics", RunConfig.mp_physics))) == 1
+        for dom in domain_tables)
     tree_runs_diff6 = any(
         physics_mode.settings.get(
             "diff_6th_opt",
@@ -5358,6 +5367,10 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
                 and kw.get("mp_physics", RunConfig.mp_physics) != 26
                 and "wdm7_rain_fall_conserves_water" not in dom):
             kw["wdm7_rain_fall_conserves_water"] = False
+        if (tree_runs_kessler
+                and kw.get("mp_physics", RunConfig.mp_physics) != 1
+                and "nest_keeps_parent_ice" not in dom):
+            kw["nest_keeps_parent_ice"] = False
         if (tree_runs_diff6
                 and kw.get("diff_6th_opt", RunConfig.diff_6th_opt) not in (1, 2)
                 and "diff_6th_rate_per_second" not in dom):
@@ -5434,6 +5447,8 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
         # RunConfig (p5t1 review F1): same checks, same messages as
         # load_config.
         run = validate_run_config(RunConfig(**kw))
+        from woof.config import refuse_hex_only_spacing
+        refuse_hex_only_spacing(run)
         bounds = {}
         for bound_key in ("starting_time_step", "max_time_step", "min_time_step"):
             num = getattr(run, bound_key, None)
@@ -5550,6 +5565,13 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
         note = mixed_edge_entry_note(contract)
         if note is not None:
             warn(f"domain grid_id = {dc.grid_id}: {note}")
+        if dc.partial_nest is not None and feedback:
+            from woof.core.partial_nest import two_way_kept_ice_note
+            note = two_way_kept_ice_note(
+                dc.partial_nest, by_id[dc.parent_id].run, dc.run)
+            if note is not None:
+                warn_once(f"two-way-kept-ice-{dc.grid_id}",
+                          f"domain grid_id = {dc.grid_id}: {note[0]}", why=note[1])
 
     # km_opt=2 on a nest child, under any parent.
     #
@@ -6749,6 +6771,7 @@ def _drop_inert_public_run_keys(run_document: dict) -> None:
                           ("rrtm_lw_cold_cloud_ice", False),
                           ("diff_6th_rate_per_second", False),
                           ("wdm7_rain_fall_conserves_water", False),
+                          ("nest_keeps_parent_ice", False),
                           *OBSTACLE_RUN_DEFAULTS.items(),
                           *OBSTACLE_HEAT_RUN_DEFAULTS.items()):
         value = run_document.get(name, default)

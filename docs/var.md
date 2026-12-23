@@ -922,9 +922,14 @@ profiles on the model levels:
 normalised updraft profile) are the observation file's, one row per model level. The innovation
 interpolates `xb%w` bilinearly, takes the divergence from `da_div_profile`'s 2x2 stencil and floors the
 `qv` innovation at zero; the max-innovation check (`max_error_lda_w`, `_div`, `_qv`, default 5) sets
-`fails_error_max`. `H'` is WRFDA's word for word: `w` is `xa%w` at the report's south-west point, `div`
-the same stencil on `xa`, and `qv` adds `17.67 * 243.5 / (t_b + 243.5)^2 q_b t'`, a Magnus factor written
-for degrees Celsius but evaluated on kelvin (kept as WRFDA has it). In 3D-Var and FGAT `xa%w` is zero (no
+`fails_error_max`. `H'` is WRFDA's: `w` is `xa%w` at the report's south-west point, `div`
+the same stencil on `xa`, and `qv` adds `17.67 * 243.5 / (t_b + 243.5)^2 q_b t'`. That Magnus factor is written
+for degrees Celsius, but WRFDA evaluates it on kelvin, which makes it 4 to 5 times too small. woof converts `t_b` to
+Celsius by default and keeps WRFDA's words in exact mode (`GPUWM_WRF_EXACT=1`). On the synthetic case (12 flash
+reports) with the conventional data the correction changes the 3D-Var analysis by at most 0.15 K, 0.11 g/kg and 0.05 m/s
+(RMS 0.006 K, 0.002 g/kg and 0.005 m/s, about 1 % of the increments' RMS), FGAT's by 0.17 K, 0.16 g/kg and 0.04 m/s. With lightning
+as the only observation it matters more: at most 0.22 K, 0.06 g/kg and 0.18 m/s, against increments of at most 0.13 K, 5 g/kg and
+0.27 m/s. In 3D-Var and FGAT `xa%w` is zero (no
 `cloud_cv_options`, no radar), so the `w` pseudo-observations only add a constant to `Jo`. In 4D-Var each
 slot's `xa%w` is the TL model's `w`, and they act. In 4DEnVar (`--4denvar`) slot `n`'s lightning sees slot
 `n`'s increment (the static part plus slot `n`'s ensemble part), after that slot's conventional types, as
@@ -988,6 +993,130 @@ lightning code is 4.8.1's: `J0` 63209.740, final `J` 38446.604, WRFDA's lightnin
 at most 1.3e-4 of the RMS (PSFC) with the conventional observations, correlation at least 0.999999997;
 lightning alone moves PSFC by 0.4 Pa RMS, at the file's binary32 spacing. `H'` and its adjoint pass the
 dot-product test with and without `w`, and through `FourDObsTerm` with a TL model that makes `w`.
+
+## Radar (opt-in, experimental)
+
+WRFDA's radar assimilation (`use_radarobs`; `var/da/da_radar`, the same code in 4.8.1 and 4.7.1), ported from
+WRFDA 4.8.1 in `woof.da.var.radar_wrfda`: Doppler radial velocity (`use_radar_rv`) and rain, snow and graupel
+retrieved from reflectivity (`use_radar_rhv`, `radar_rhv_opt = 1`), and humidity (`use_radar_rqv`), for 3D-Var,
+FGAT, the hybrid 3DEnVar and 4DEnVar.
+
+```
+woof var --be be.dat --obs ob.ascii --first-guess fg --out bundle --radar-obs ob.radar [--radar-max-error-rv 5]
+woof var ... --fgat-obs ob01.ascii --fgat-first-guess fg01 --fgat-radar-obs ob01.radar ...   # one per slot
+    [--radar-use rv,rhv --cloud-cv-options 3] [--radar-null-echo] [--radar-rhv-errors 0.15,0.15,0.15]
+    [--radar-use rqv] [--radar-cloud-base surface|level1] [--radar-saturated-dbz 25] [--radar-rqv-heights LO,HI]
+```
+
+- **The file.** WRFDA's `ob.radar` (`obNN.radar` per slot): radars with their positions, each with
+  super-observation columns of height, radial velocity and reflectivity (value, QC flag, error). An error of
+  0 or missing is read as 1.0, as in WRFDA. Reports outside `[time_window_min, time_window_max)` or the
+  domain are dropped. Nothing is thinned. Python: `radar_wrfda.read_ob_radar`, `write_ob_radar`.
+- **The operator.** `Vr = (u x + v y + (w - vt) z) / r` with `x`, `y` the grid distance from the radar times
+  `ds`, `z` the height above the antenna, and the rain's fall speed
+  `vt = 5.4 (ps/p)^0.4 qr^0.125 rho^0.125` (`qr` in g/kg, none up to 0.01; Sun and Crook 1997). The
+  background needs `QRAIN` (a WSM3 file's rain below freezing counts as snow, as WRFDA has it); a file
+  without it has no fall speed. A level outside the model column is not used, a value of -999.99
+  marks no echo, and one more than `max_error_rv` errors from the first guess gets `fails_error_max`. With several outer loops
+  (`--max-ext-its`) woof's 3D-Var keeps the first loop's innovations and checks, as for its other observations.
+- **Retrieved hydrometeors** (`--radar-use rhv`). Each reflectivity (at most 65 dBZ) becomes mixing ratios with
+  `Z = c (rho q)^1.75`, `c` 3.63e9 for rain, 4.26e11 wet snow, 9.80e8 dry snow, 4.33e10 graupel (Gao and Stensrud
+  2012). The first guess's temperature shares `Z` out: all rain from 5 C up, none below -5 C, linear between; the
+  rest goes to snow (wet from 0 C up) and graupel in proportion to `c`. Their errors come from the
+  reflectivity's, held between 0.5 and 1 g/kg, or from `--radar-rhv-errors`. No max-error check applies.
+  They observe the hydrometeor control variables directly, so `--cloud-cv-options` 2 or 3 is needed (without
+  it WRFDA reads them and changes nothing; woof refuses).
+- **Retrieved humidity** (`--radar-use rqv`). An echo of 25 dBZ or more (`--radar-saturated-dbz`) above the cloud base
+  means cloud: it observes the first guess's saturation humidity, 85 % of it below 40 dBZ and 95 % below 50 dBZ,
+  with an error of 20 % (at least 1 g/kg), and only where the first guess is drier. The cloud base is
+  `125 (T - Td)` m above the ground from the first guess's 2 m fields, at least 500 m, and at most 3000 m above sea level
+  (`cloudbase_calc_opt = 1`), or from its lowest level, at least the domain's mean, above the antenna (`level1`,
+  option 2). `H'` is `q' + q dln(qs)/dT T'` about the analysis-time first guess. With `--radar-null-echo` an echo-free
+  level above the cloud base where the first guess has 20 dBZ or more observes 95 % over water and 85 % over
+  ice, only where the first guess is moister. The thresholds and percentages are `RadarOptions`' in Python.
+- **Echo-free levels** (-999.99 dBZ). With `--radar-null-echo` (`radar_non_precip_opt = 1`) they count as -15 dBZ
+  where the first guess has more than that, which removes rain the radar does not see. Without it they are not used.
+- **The increment.** `H'` sees `u` and `v`. With `--cloud-cv-options` 2 or 3 it also sees the rain increment through
+  `vt`. WRFDA's 3D-Var gives `w` an increment for radar only with `cloud_cv_options = 1`, which is not ported. `p`, `ps`
+  and `rho` in `vt` are not perturbed, as in WRFDA. In FGAT each slot's `H'` is about its own first guess.
+- **Ensembles.** The hybrid 3DEnVar and 4DEnVar take radar as they take other observations; in 4DEnVar a slot's radar
+  sees that slot's increment. With `--alpha-hydrometeors` the retrieved hydrometeors and the rain in `Vr` also draw on
+  the members' hydrometeors.
+- **Refused.** `--4dvar` and `--multi-inc` with radar, one file for FGAT or one per
+  slot for 3D-Var, and a slot count other than the observation files'. The reflectivity operators (`use_radar_rf`), the
+  background-dependent retrieval (`radar_rhv_opt = 2`) and `cloud_cv_options = 1` are not ported.
+- **The bundle.** The files' names and SHA-256 and the options go into `recipe_sha256`; `notes.var.radar` has the
+  counts of reports, levels, levels outside the column, velocities used (and how many of them had a fall speed) and rejected, and hydrometeors and humidities used.
+
+Checked against compiled WRFDA 4.8.1 (`tests/test_var_radar.py`, `WOOF_WRFDA481_RADAR_DIR`;
+`tools/wrfda_oracle/run_radar.sh`). The synthetic case (`tests/_var_radar_case.py`) puts four radars on the
+tutorial's first guess, with missing, echo-free, out-of-column and rejected values; the last row is WRFDA's own
+radar tutorial (typhoon Fanapi, 2010-09-19, 42 radial velocities of one radar, `cv_options = 7`):
+
+| run | `J0` | final `J` (iterations) |
+|---|---|---|
+| one radial velocity | 3.556 | 2.071 (1) |
+| radial velocity only | 1212.560 | 1004.032 (15) |
+| the same, `cloud_cv_options = 3` | 1212.560 | 1004.032 (15) |
+| conventional + radial velocity | 30923.017 | 22904.806 (29) |
+| the same, `cloud_cv_options = 3` | 30923.017 | 22904.806 (29) |
+| FGAT, 7 slots | 61720.520 | 42142.650 (32) |
+| WRFDA's radar tutorial | 2419.069 | 1202.250 (15) |
+
+In exact mode `J0`, the first gradient norm and the final `J` agree with WRFDA to 1e-12, with its iteration
+counts; every QC flag and error is equal, every `O-B` within 1e-11 m/s, and the analysis within one binary32
+spacing of each field's largest value.
+
+**Two WRFDA faults are corrected by default** (exact mode, `GPUWM_WRF_EXACT=1`, keeps them). Both concern the
+rain's fall speed: `da_get_innov_vector_radar` interpolates the surface pressure with two corner weights
+exchanged, and `da_radial_velocity_adj` multiplies the rain gradient by 0.001 where the transpose of its forward
+operator needs 1000, so the minimisation all but ignores rain in the radial velocity's fit.
+On the synthetic case (66 of its 1692 velocities have a fall speed) the corrections change the winds by at most
+1.3e-5 m/s without hydrometeor control variables. With `cloud_cv_options = 3` and radar only they change them by at
+most 0.019 m/s (0.0005 m/s RMS, of 0.32), and the largest rain increment goes from 3e-10 to 2.2e-4 kg/kg.
+
+With the retrieved hydrometeors (`cloud_cv_options = 3`), in the same way:
+
+| run | `J0` | final `J` (iterations) |
+|---|---|---|
+| conventional + `rv,rhv` | 35044.544 | 25293.218 (30) |
+| `rv,rhv`, no conventional, `--radar-null-echo` | 5334.084 | 3309.909 (15) |
+| `rhv` only, no conventional, `--radar-null-echo`, fixed errors (`--radar-rhv-errors`) | 120850.951 | 9254.920 (26) |
+| FGAT, 7 slots, conventional + `rv,rhv`, `--radar-null-echo` | 68720.834 | 46646.483 (32) |
+
+On the synthetic case with conventional data, `rv,rhv` and no `--radar-null-echo`, the corrections change rain by at most
+2.1 g/kg and snow and graupel by at most 1.2 g/kg (RMS 0.03 g/kg, of 0.13), and
+the winds by at most 0.012 m/s. In the FGAT run they change rain by at most 0.17 g/kg and the winds by 0.003 m/s.
+
+Three more faults are corrected by default and kept in exact mode. With `radar_non_precip_opt = 0`
+("off") WRFDA still retrieves from echo-free levels, and so assimilates zero rain, snow and graupel there. At
+exactly 0 C it retrieves dry snow from a reflectivity whose snow part is all wet, which gives zero snow. In FGAT with
+a WSM3 first guess, a slot keeps the ice and snow of the slot set up before it wherever it is above freezing, and a slot whose
+file lacks a species (a `wrfinput` as the first slot has no snow or graupel) that slot's.
+
+With the retrieved humidity, in the same way:
+
+| run | `J0` | final `J` (iterations) |
+|---|---|---|
+| conventional + `rv,rhv,rqv`, `--radar-null-echo` | 35858.942 | 25829.115 (30) |
+| `rqv` only, `--radar-cloud-base level1`, 30 dBZ, 1.5 to 7 km | 694.512 | 463.720 (3) |
+| FGAT, 7 slots, conventional + `rv,rqv`, `--radar-null-echo` | 62769.681 | 42959.707 (32) |
+
+The humidity operator's `dln(qs)/dT` is the Magnus derivative `17.67 * 243.5 / (t + 243.5)^2` with `t` in degrees Celsius.
+WRFDA puts kelvin into it, which makes the temperature's part 4 to 5 times too small. woof uses Celsius by default and WRFDA's
+words in exact mode. The cloud base's surface fields (2 m temperature and humidity, terrain) have the surface pressure's
+exchanged corner weights in WRFDA; those are corrected and kept in the same way. With both corrections
+the synthetic case's analyses move by at most 0.14 m/s, 0.30 K and 0.15 g/kg with conventional data, 0.13 m/s, 0.40 K
+and 0.40 g/kg in FGAT, and 0.69 m/s, 0.56 K and 0.10 g/kg with radar alone, where the temperature and wind increments
+are about four times WRFDA's.
+
+With an ensemble of ten members and their hydrometeors (`--alpha-hydrometeors`), all three observed quantities,
+conventional data and `--radar-null-echo`, in the same way:
+
+| run | `J0` | final `J` (iterations) |
+|---|---|---|
+| hybrid 3DEnVar | 35858.942 | 25372.904 (37) |
+| 4DEnVar, 7 slots, first outer loop | 69990.148 | 44972.212 (38) |
 
 ## Multi-incremental (opt-in, experimental)
 
@@ -1418,15 +1547,14 @@ standard deviations are small (at most 3e-5 kg/kg in the test's); option 3 is th
 - In 3D-Var, of the observations `woof var` reads, only a hydrometeor pseudo observation sees these variables
   (WRFDA's others are radar and all-sky radiances, not ported). With any other observations the
   hydrometeors get no increment and the rest of the analysis is option 0's (except with
-  `precondition_cg`, whose weights count the new variables, as WRFDA's do). The option is the base for
-  hydrometeors from an ensemble (`alpha_hydrometeors`), which is not ported yet.
+  `precondition_cg`, whose weights count the new variables, as WRFDA's do). An ensemble's
+  hydrometeors (below) do reach the analysis with any observations.
 - In 4D-Var (`--4dvar`) they start the window's tangent-linear hydrometeors, as WRFPLUS's `g_moist`, and
   the adjoint returns their gradient. Conventional observations in later slots then see them through the
   linear microphysics (evaporation, latent heat, loading). So this needs a window with microphysics;
   in others they do nothing, and in slot 1 no observation reads them. The boundary tables
   (`var4d_lbc`) have no hydrometeors, as in WRFDA, and the outer loops' reruns start from the analysed ones.
-- 3D-Var, FGAT, 4D-Var and the hybrids of 3D-Var and 4D-Var take it. The hybrid has dot-product and tier tests but no WRFDA
-  comparison; FGAT was run once (8 iterations, conventional observations) and gave option 0's words. Refused: 4DEnVar, `multi_inc`, option 1 (total
+- 3D-Var, FGAT, 4D-Var, their hybrids and 4DEnVar take it. FGAT was run once (8 iterations, conventional observations) and gave option 0's words. Refused: `multi_inc`, option 1 (total
   water), `vert_evalue = 2` with option 3, and a scaling of 0 (WRFDA then skips the
   filter and the standard deviation together).
 
@@ -1456,6 +1584,28 @@ tolerance, and it is as close as the same lane's with option 0:
 | increment rms ratio | within 1.1%; QCLOUD and QRAIN 3.2% |
 
 Option 2 in 4D-Var has not been compared with WRFDA.
+
+### Hydrometeors from the ensemble (`--alpha-hydrometeors`)
+
+WRFDA's `alpha_hydrometeors` (Python: `HybridConfig(alpha_hydrometeors=True)`; opt-in) gives the hybrid the
+members' cloud water, rain, ice, snow and graupel perturbations. The same `alpha` fields weight them as the
+members' wind, temperature, humidity and surface pressure, so any observation changes the hydrometeors
+through the ensemble's covariances, and a hydrometeor observation changes the other variables. It needs:
+
+- `--cloud-cv-options 2` or `3`. WRFDA stops with option 1; with option 0 it computes the increments and
+  drops them, and woof refuses it. With `--je-factor 1` (no static `B`) the hydrometeors come from the
+  ensemble alone.
+- Members with all five of `QCLOUD`, `QRAIN`, `QICE`, `QSNOW` and `QGRAUP`, or `gen_be_ep2`'s files
+  `qcloud.e001` .. `qgraup.eNNN` (written for `mp_physics` 6 and most later ones).
+
+It works in the hybrid 3DEnVar, the FGAT hybrid and 4DEnVar (each slot its own perturbations). Hybrid 4D-Var
+takes it by the same code at the window's start, with no WRFDA comparison.
+
+Against WRFDA 4.8.1 (`ah3-*` in `tests/test_var_cloud_cv.py`; option 3, ten perturbed WSM6 forecasts as members,
+200 km, `alpha_vertloc_opt = 2`): a snow observation with
+`je_factor` 2 and 1, a cloud-water one, the conventional observations (34 iterations), and 4DEnVar with seven
+slots (35 iterations). `J_0`, `|g_0|` and the iteration counts agree (1e-12 relative), and of the 13 fields of
+each analysis at most one binary32 word differs from WRFDA's.
 
 ## Checked against WRFDA 4.7.1
 
@@ -2429,8 +2579,7 @@ same files and test module). Exact mode, Mac host and pb:
 
 ## Not yet
 
-- Radar and GOES (plan sections 6-11); hydrometeor perturbations in the hybrid
-  (`alpha_hydrometeors`).
+- Radar and GOES (plan sections 6-11).
 - `cv_options` other than 5.
 - FGAT with outer loops or PREPBUFR observations.
 - WRFDA's `A2C`; `cloud_cv_options = 1`; pseudo-observations of `p`, `tpw`, `ztd` and `ref`.

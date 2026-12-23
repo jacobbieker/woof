@@ -1669,6 +1669,7 @@ Takes no options of its own.
 | `--wps-namelist PATH` | with --prepared-root: the exact WPS authority required by a single-domain portable bundle |
 | `--wrf-hydro HYDRO.NAMELIST` | couple WRF-Hydro's routing (the opt-in under optional/wrf_hydro, WOOF_ENABLE_WRF_HYDRO=1) to the LSM as WRF built with WRF_HYDRO does, from this hydro.namelist; distinct from --hydro (NextGen) |
 | `--wrf-hydro-output DIR` | where --wrf-hydro writes frxst_pts_out.txt and its CHRTOUT/RTOUT files (default: wrf_hydro_output in the working directory) |
+| `--wrf-hydro-version {wrf_471,wrf_481}` | the WRF-Hydro tree --wrf-hydro follows: wrf_471 (WRF 4.7.1's hydro/, the default) or wrf_481 (WRF 4.8.1's: a reservoir reach on Route_Link reaches passes its outflow downstream, which 4.7.1 overwrites with zero) |
 | `--wrfinput DIR` | run a stock real.exe directory containing namelist.input, wrfinput_d0N and wrfbdy_d01 through the shared WRF forecast route |
 
 ## `woof ensemble-products`
@@ -2185,6 +2186,7 @@ Takes no options of its own.
 | `--wps-namelist PATH` | with --prepared-root: the exact WPS authority required by a single-domain portable bundle |
 | `--wrf-hydro HYDRO.NAMELIST` | couple WRF-Hydro's routing (the opt-in under optional/wrf_hydro, WOOF_ENABLE_WRF_HYDRO=1) to the LSM as WRF built with WRF_HYDRO does, from this hydro.namelist; distinct from --hydro (NextGen) |
 | `--wrf-hydro-output DIR` | where --wrf-hydro writes frxst_pts_out.txt and its CHRTOUT/RTOUT files (default: wrf_hydro_output in the working directory) |
+| `--wrf-hydro-version {wrf_471,wrf_481}` | the WRF-Hydro tree --wrf-hydro follows: wrf_471 (WRF 4.7.1's hydro/, the default) or wrf_481 (WRF 4.8.1's: a reservoir reach on Route_Link reaches passes its outflow downstream, which 4.7.1 overwrites with zero) |
 | `--wrfinput DIR` | run a stock real.exe directory containing namelist.input, wrfinput_d0N and wrfbdy_d01 through the shared WRF forecast route |
 
 ## `woof go-job`
@@ -4153,6 +4155,7 @@ Takes no options of its own.
 | `--waves-options JSON` | wave source_pack, nf, nd, coarsening, interval_seconds, render_interval_seconds, roughness_feedback and stations |
 | `--wrf-hydro HYDRO.NAMELIST` | couple WRF-Hydro's routing (the opt-in under optional/wrf_hydro, WOOF_ENABLE_WRF_HYDRO=1) to the LSM as WRF built with WRF_HYDRO does, from this hydro.namelist; distinct from --hydro (NextGen) |
 | `--wrf-hydro-output DIR` | where --wrf-hydro writes frxst_pts_out.txt and its CHRTOUT/RTOUT files (default: wrf_hydro_output in the working directory) |
+| `--wrf-hydro-version {wrf_471,wrf_481}` | the WRF-Hydro tree --wrf-hydro follows: wrf_471 (WRF 4.7.1's hydro/, the default) or wrf_481 (WRF 4.8.1's: a reservoir reach on Route_Link reaches passes its outflow downstream, which 4.7.1 overwrites with zero) |
 | `--wrfinput DIR` | WRF real.exe directory containing wrfinput_d0*, wrfbdy_d01 and producing namelist.input (instead of CONFIG) |
 
 ## `woof run-plan`
@@ -5054,6 +5057,7 @@ Takes no options of its own.
 | `--4denvar` | 4DEnVar (WRFDA use_4denvar): with the FGAT slots, one ensemble per slot: --fgat-ep-dir per slot, or --ensemble-member files read at each slot's first guess time |
 | `--4dvar` | 4D-Var over the --fgat-obs slots from --first-guess (the window's start): woof's forecast of the window (--namelist's physics, --boundary's tables) is the nonlinear trajectory and each slot's first guess (WRFDA's nl_d01 states); --max-ext-its reruns it from each loop's analysis (da_nl_model) |
 | `--alpha-corr-scale` | horizontal localisation, km (WRFDA alpha_corr_scale; default 200) |
+| `--alpha-hydrometeors` | WRFDA alpha_hydrometeors: the ensemble's cloud water, rain, ice, snow and graupel perturbations too (needs --cloud-cv-options 2 or 3 and members or ep files with all five) |
 | `--alpha-std-dev` | WRFDA alpha_std_dev (default 1) |
 | `--alpha-vertloc-opt {0,1,2}` | vertical localisation: 0 none, 1 --be-vertloc file, 2 log-p (default) |
 | `--be` | WRFDA background-error file (be.dat, cv_options = 5); required except with --multi-inc 1 |
@@ -5075,6 +5079,7 @@ Takes no options of its own.
 | `--fgat-first-guess` | one time slot's first guess (fg01, fg02, ...), in slot order, one per --fgat-obs: the window's start, then evenly spaced, the last at its end. --first-guess stays the analysis-time background |
 | `--fgat-lightning-obs` | one time slot's lightning file (ob01.lightning, ob02.lightning, ...), in slot order, one per --fgat-obs (FGAT and --4dvar) |
 | `--fgat-obs` | one time slot's OBSPROC file (ob01.ascii, ob02.ascii, ...), in slot order; repeat for each slot (instead of --obs) |
+| `--fgat-radar-obs` | one time slot's radar file (ob01.radar, ob02.radar, ...), in slot order, one per --fgat-obs |
 | `--fgat-radiance-scene` | FGAT/--4dvar: an imager scene in the window; repeat for each (several per slot are fine). Each goes to the time slot its time falls in, as WRFDA bins radiances, and is compared with that slot's --fgat-first-guess; one outside the window is dropped |
 | `--first-guess` | WRF first guess (wrfinput_d01 or a wrfout), WRFDA's fg |
 | `--grid-id` | the bundle's grid name (default: the first guess's file name) |
@@ -5102,6 +5107,14 @@ Takes no options of its own.
 | `--omb-dir` | the gts_omb files' directory: written by --multi-inc 1, read by --multi-inc 2 |
 | `--out` | analysis bundle directory to write (must not exist); required except with --multi-inc 1 |
 | `--ph {analysis,balance}` | bundle PH: WRFDA's hydrostatic PH (analysis, default) or rebuilt by the bundle (balance) |
+| `--radar-cloud-base {surface,level1}` | with rqv: the cloud base from the first guess's 2 m temperature and humidity (default; WRFDA cloudbase_calc_opt = 1) or from its lowest level (2) |
+| `--radar-max-error-rv` | WRFDA max_error_rv: a radial velocity further than this many errors from the first guess is rejected (default 5) |
+| `--radar-null-echo` | echo-free levels (-999.99 dBZ) pull a first guess above -15 dBZ down to it (rhv) and dry one of 20 dBZ or more above the cloud base (rqv) (WRFDA radar_non_precip_opt = 1); without it they are not used |
+| `--radar-obs` | WRFDA's ob.radar (radial velocity and reflectivity super-observations); 3D-Var |
+| `--radar-rhv-errors RAIN,SNOW,GRAUPEL` | errors of the retrieved mixing ratios, g/kg (WRFDA radar_rhv_err_opt = 2, its defaults 0.15,0.15,0.15); default: from the reflectivity's error, 0.5 to 1 g/kg |
+| `--radar-rqv-heights LOWEST,HIGHEST` | with rqv: only echoes between these heights, m above sea level (WRFDA radar_rqv_h_lbound, radar_rqv_h_ubound; default all) |
+| `--radar-saturated-dbz` | with rqv: the least reflectivity that means cloud (WRFDA radar_saturated_rf, default 25) |
+| `--radar-use` | what to assimilate, a comma list: rv radial velocity (default), rhv rain, snow and graupel retrieved from reflectivity (WRFDA use_radar_rhv; needs --cloud-cv-options 2 or 3), rqv humidity where an echo above the cloud base means cloud (WRFDA use_radar_rqv) |
 | `--radiance-bands` | imager bands in nm (default: the three WV bands and the 11.2 um window) |
 | `--radiance-scene` | a cached imager scene directory (woof.obs.imager_scene: SatWeave, GOES ABI, AHI, SEVIRI); repeat for several (3D-Var; with FGAT or --4dvar use --fgat-radiance-scene) |
 | `--rtm-emulator` | opt-in: a CRTM emulator artefact (woof.rtm.emulator; tools/crtm_emulator.py trains one) for CRTM's forward model and K-matrix; out-of-range columns fall back to CRTM. Not WRFDA: refused under GPUWM_WRF_EXACT=1 |

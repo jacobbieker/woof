@@ -2289,3 +2289,18 @@ tests/test_ad_gfs_v17_tapes_in_turn.py
 tests/test_ad_step_parts_cpu.py
 tests/test_ad_tempo_sweep_cpu.py
 tests/test_door_geography.py
+# In-run refinement and active full-step LTS: host bookkeeping, no card.
+tests/test_refine_amr.py
+tests/test_refine_decide.py
+tests/test_refine_epoch.py
+tests/test_refine_frames.py
+tests/test_refine_live.py
+tests/test_refine_nests.py
+tests/test_refine_patch_generate.py
+tests/test_refine_policy.py
+tests/test_refine_run.py
+tests/test_refine_schedule.py
+tests/test_refine_transfer.py
+tests/test_fullstep_lts_readmission.py
+tests/test_fullstep_lts_interface_damping.py
+tests/test_mpas_lts_physics_step.py

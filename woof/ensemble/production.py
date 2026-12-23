@@ -1186,16 +1186,17 @@ class PreparedEnsembleSession:
             # Whatever ends the control's admitted work (an error before its
             # runner, or a return on any path) releases the branches waiting
             # on its checkpoint at h; control_finished is a no-op once kept.
+            control_member = batch.member_indices[0]
             control = (branch is not None and batch.execution_mode != "member_batched"
-                       and batch.member_indices[0] == branch.control)
+                       and branch.controls(control_member))
             try:
                 result = execute_admitted_member(batch)
             except BaseException as error:
                 if control:
-                    branch.control_finished(error)
+                    branch.member_finished(control_member, error)
                 raise
             if control:
-                branch.control_finished()
+                branch.member_finished(control_member)
             return result
 
         def execute_admitted_member(batch):
@@ -1252,10 +1253,8 @@ class PreparedEnsembleSession:
                         from woof.ensemble.restart_roster import CheckpointProgress
                         member_progress = CheckpointProgress(member_progress, collector=self.collector,
                             root=out, manifest_lock=manifest_lock)
-                    if branch is not None and member == branch.control:
-                        member_progress = branch.control_progress(member_progress)
-                    elif branch is not None:
-                        member_progress = branch.branched_progress(member_progress, member)
+                    if branch is not None:
+                        member_progress = branch.progress_for(member, member_progress)
                     options[progress_key] = member_progress
                     member_out = out / "members" / f"member-{member:04d}"
                     if resume.get("status") == "checkpoint":
@@ -1264,7 +1263,7 @@ class PreparedEnsembleSession:
                     if branch is not None and branch.is_branched(member):
                         # Waits for the control's checkpoint at h; a failed or
                         # stopped run releases the wait with its own error.
-                        options["restart"] = branch.wait_parent(run_control)
+                        options["restart"] = branch.wait_for_parent(member, run_control)
                     if first_result is not None and member == first_result.first_member_id:
                         result = first_result.report
                     else:
@@ -1515,7 +1514,9 @@ class PreparedEnsembleSession:
         if len(roots) > 1:
             raise ValueError("[ensemble] branch_at_hours needs one shared prepared source: the members "
                              "continue on the control's boundary trajectory after h")
-        from woof.ensemble.branching import BranchPlan
+        from woof.ensemble.branching import BranchPlan, BranchTree
+        if self.request.branch_fanout is not None and len(self.request.branch_fanout) > 1:
+            return BranchTree(self.request, exp, member_order=self.member_order, root=out)
         return BranchPlan(self.request, exp, member_order=self.member_order, root=out)
 
     def _branch_callback(self, branch, member):
@@ -1532,11 +1533,9 @@ class PreparedEnsembleSession:
         try:
             result = runner(member_inputs, output_directory=member_out, **options)
         except BaseException as error:
-            if member == branch.control:
-                branch.control_finished(error)
+            branch.member_finished(member, error)
             raise
-        if member == branch.control:
-            branch.control_finished()
+        branch.member_finished(member)
         branch.require_applied(member)
         return result
 

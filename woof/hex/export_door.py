@@ -652,10 +652,19 @@ def run_follow(args: argparse.Namespace) -> int:
         raise ExportDoorError("--follow needs --follow-frames N, the number of history frames the forecast writes")
     forecast_dir = Path(args.forecast_dir)
     mesh, init = Path(args.mesh), Path(args.init)
+    from . import refine_nests
+
+    # An adapting run (woof hex amr): the frames of every segment, each read with the grid and init that wrote it.
+    adapting, window = refine_nests.run_record(forecast_dir), args.window
+    if adapting is not None:
+        if "dx_min_km" not in adapting:
+            raise ExportDoorError(f"{forecast_dir / refine_nests.RUN_NAME} was written before nests ran beside [hex_amr]: it "
+                                  "does not name the run's finest spacing (dx_min_km)")
+        window = _fixed_window(window, float(adapting["dx_min_km"]))
     out = Path(args.out) if args.out else forecast_dir / "export"
     scratch_root = Path(args.scratch) if args.scratch else out.parent / (out.name + ".export-scratch")
     render_door.refuse_scratch_inside_out(scratch_root, out)
-    plan = own_views(out, export_plan(args.window, mesh, args.view), named=bool(args.view))
+    plan = own_views(out, export_plan(window, mesh, args.view), named=bool(args.view))
     remap = render_door.resolve_remap(args.remap, composite=False)
     convert_exe = render_door.resolve_convert_exe(args.convert_exe)
     out.mkdir(parents=True, exist_ok=True)
@@ -680,7 +689,8 @@ def run_follow(args: argparse.Namespace) -> int:
     converted: set[str] = set()
     while exported < args.follow_frames:
         pending, listed = [], set()
-        for p in _history_ready_paths(_history_folder(forecast_dir)):
+        for p in ([path for _, path in refine_nests.closed_frames(forecast_dir)] if adapting is not None
+                  else _history_ready_paths(_history_folder(forecast_dir))):
             if _same_file(p) in converted or _same_file(p) in listed or _before(p, follow_from):
                 continue
             listed.add(_same_file(p))
@@ -689,6 +699,8 @@ def run_follow(args: argparse.Namespace) -> int:
                 continue
             pending.append(p)
         pending = pending[: args.follow_frames - exported]
+        if adapting is not None and pending:
+            (mesh, init), pending = refine_nests.by_mesh(pending)[0]   # the next mesh's frames are the next pass's
         if not pending:
             if time.monotonic() - last_progress > quiet_limit:
                 raise ExportDoorError(
@@ -738,6 +750,22 @@ def run_follow(args: argparse.Namespace) -> int:
     print(f"EXPORT follow done frames={exported} files={len(done)} bytes={value['bytes']} "
           f"seconds={value['seconds']}", flush=True)
     return 0
+
+
+def _fixed_window(window: str, dx_min_km: float) -> str:
+    """The window an adapting parent's frames are exported on: one grid for the whole run, at the finest spacing its mesh
+    may reach.  A window without a spacing of its own takes the mesh's, so a consumer's boundary frames changed grid when
+    the mesh did."""
+
+    if window.startswith("latlon:") or window.startswith("global-"):
+        return window
+    if not window.startswith("region-latlon:"):
+        raise ExportDoorError(f"--follow --window {window}: the parent changes its mesh as it runs, and this window's grid "
+                              "follows the mesh; give region-latlon:LAT,LON,WIDTH_KM,HEIGHT_KM")
+    lat, lon, width, height = (float(v) for v in window.split(":", 1)[1].split(","))
+    half_lat = 0.5 * height / KM_PER_DEGREE
+    half_lon = 0.5 * width / KM_PER_DEGREE / math.cos(math.radians(min(abs(lat) + half_lat, 89.0)))
+    return _latlon_box(lat - half_lat, lat + half_lat, lon - half_lon, lon + half_lon, stack_spacing_degrees(dx_min_km))[0]
 
 
 def _on_grid(path: Path, anchor: _dt.datetime, every_s: float) -> bool:

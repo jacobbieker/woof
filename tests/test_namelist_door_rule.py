@@ -253,24 +253,22 @@ def _with_chem(body: str) -> str:
     return INPUT_TEXT + "&chem\n" + body + "/\n"
 
 
-def test_gocart_simple_maps_and_the_chem_law_names_what_it_lacks(tmp_path):
+def test_gocart_simple_maps_with_the_oxidant_source_its_sulfur_rows_read(tmp_path):
     # chem_opt = 300 is WOOF's gocart_simple set (its set file says so), and
-    # the importer hands it the oxidant source its sulfur rows read.  That set
-    # cannot run on this line -- no species row carries the background OH,
-    # H2O2 and NO3 fields -- so the chem law every config door loads through
-    # refuses it with that breakage, instead of the importer running the
-    # forecast with no chemistry as it did until 2026-10-12.
+    # the importer hands it the oxidant source its sulfur rows read: the
+    # prescribed background OH, H2O2 and NO3 rows (species/gocart_oxidants.json)
+    # fill from it, so the chem law every config door loads through admits it.
     from woof.namelist_chem import _sources_for
     assert "cams-oxidants" in _sources_for("gocart_simple", {"emiss_opt": 0})
     assert "edgar-v81" not in _sources_for("gocart_simple", {"emiss_opt": 0})
     assert "edgar-v81" in _sources_for("gocart_simple", {"emiss_opt": 1})
-    with pytest.raises(ValueError) as caught:
-        _import(tmp_path, _with_chem(
-            " chem_opt = 300, 300,\n chem_conv_tr = 0, 0,\n"
-            " aer_ra_feedback = 0, 0,\n dust_opt = 1,\n seas_opt = 1,\n"
-            " gas_drydep_opt = 1, 1,\n aer_drydep_opt = 1, 1,\n"))
-    assert "chem.sulfur" in str(caught.value)
-    assert "SO2 would never oxidize" in str(caught.value)
+    text, _ = _import(tmp_path, _with_chem(
+        " chem_opt = 300, 300,\n chem_conv_tr = 0, 0,\n"
+        " aer_ra_feedback = 0, 0,\n dust_opt = 1,\n seas_opt = 1,\n"
+        " gas_drydep_opt = 1, 1,\n aer_drydep_opt = 1, 1,\n"))
+    shared = tomllib.loads(text)["shared"]
+    assert shared["chem_sets"] == "gocart_simple"
+    assert "cams-oxidants" in shared["chem_sources"]
 
 
 def test_dust_only_maps_onto_woofs_dust_set(tmp_path):

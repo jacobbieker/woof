@@ -183,6 +183,11 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "WDM7's rain fall hands each level the rain the level above gave up, where WRF 4.8.1 caps it by "
         "what that level still holds and loses the rest",
         active=lambda get: int(get("mp_physics") or 0) == 26 and get("wdm7_version") == "wrf_481"),
+    QuirkCorrection(
+        "nest_keeps_parent_ice", "wrf", False, True, "mp_physics = 1 on a nest (nested = true)",
+        "a two-way Kessler nest leaves its Thompson parent's ice alone and holds the parent's microphysics "
+        "on the columns it feeds back, where its zero ice was written over the parent's",
+        active=lambda get: int(get("mp_physics") or 0) == 1 and bool(get("nested")) and bool(get("moist"))),
     # hex (MPAS) regional route
     QuirkCorrection(
         "undriven_species_boundary", "hex", "free", "wrf-flow-dependent", "regional mesh (--lbc-dir)",
@@ -296,6 +301,63 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "woof_e3sm_redi_one_level_edges", "mpas_ocean", "twice", "once", "config_use_Redi (E3SM v3.2.0 ocean)",
         "an edge with one level gets Redi's along-layer flux once, as every other level and MPAS v8.4.2 do; "
         "E3SM's top-level and bottom-level code both add it there"),
+    QuirkCorrection(
+        "woof_e3sm_frazil_skipped_columns", "mpas_ocean", "e3sm", "carry",
+        "config_use_frazil_ice_formation (E3SM v3.2.0 ocean)",
+        "a column the frazil routine skips keeps its accumulated frazil mass and salinity and has no frazil "
+        "freshwater flux, and an open-ocean column keeps its under-ice frazil mass; E3SM leaves time level 2 "
+        "unwritten, so the values of two steps before come back"),
+    QuirkCorrection(
+        "woof_e3sm_tidal_reference_day", "mpas_ocean", "e3sm", "calendar",
+        "config_use_tidal_potential_forcing (E3SM v3.2.0 ocean)",
+        "the tides' phases are the reference time's; E3SM adds one to a day of the year that starts at 1 already, "
+        "so its Moon and Sun are a day ahead (M2's phase 24.4 degrees, 50 minutes)"),
+    QuirkCorrection(
+        "woof_e3sm_tidal_ssh", "mpas_ocean", "e3sm", "once",
+        "config_use_tidal_potential_forcing with 'split_implicit', or with a 'direct' tidal boundary "
+        "(E3SM v3.2.0 ocean)",
+        "the tide acts once, as a gradient; E3SM's split-implicit step takes it out of the sea surface height "
+        "itself, one and a half times in the second iteration, and out of the water column"),
+    QuirkCorrection(
+        "woof_e3sm_tidal_source_tracers", "mpas_ocean", "e3sm", "carry",
+        "config_tidal_forcing_type = 'thickness_source' (E3SM v3.2.0 ocean)",
+        "the tidal boundary's water comes and goes with its layer's tracers; E3SM's has none, so it freshens and "
+        "cools the boundary on the rise and salts it on the fall"),
+    QuirkCorrection(
+        "woof_e3sm_wave_drag_depth", "mpas_ocean", "e3sm", "column",
+        "config_use_topographic_wave_drag with more than one layer (E3SM v3.2.0 ocean)",
+        "the wave drag's cut-off and 'ZAE' take the water column's depth; E3SM takes the top layer's thickness, "
+        "which turns the drag off everywhere in a layered ocean"),
+    QuirkCorrection(
+        "woof_e3sm_frazil_melt_heat", "mpas_ocean", "e3sm", "close",
+        "config_use_frazil_ice_formation (E3SM v3.2.0 ocean)",
+        "frazil that melts again in its column gives back the latent heat it took and no more; E3SM adds its water's "
+        "freezing point, which no term took out when it formed"),
+    QuirkCorrection(
+        "woof_e3sm_pp_background", "mpas_ocean", "e3sm", "keep",
+        "PP shear mixing with CVMix (E3SM v3.2.0 ocean)",
+        "nothing is taken out of the shear mixing; E3SM takes out a constant background it never had, which cancels "
+        "the 'constant' one and can leave a negative diffusivity beside the others"),
+    QuirkCorrection(
+        "woof_e3sm_langmuir_calm", "mpas_ocean", "e3sm", "no waves",
+        "config_cvmix_kpp_use_theory_wave with 'LF17' or 'RWHGK16' entrainment, or config_cvmix_kpp_use_active_wave "
+        "(E3SM v3.2.0 ocean)",
+        "a cell without friction velocity has no Langmuir turbulence; E3SM's Langmuir number is zero there, the "
+        "unresolved shear not a number and a wave model's enhancement infinite"),
+    QuirkCorrection(
+        "woof_e3sm_gotm_redi", "mpas_ocean", "lost", "keep",
+        "config_use_gotm with config_use_Redi (E3SM v3.2.0 ocean)",
+        "Redi's implicit vertical term is added after GOTM's diffusivity; E3SM adds it first and GOTM then zeroes it"),
+    QuirkCorrection(
+        "woof_e3sm_gotm_surface", "mpas_ocean", "module", "zero",
+        "config_use_gotm with a second-order closure (E3SM v3.2.0 ocean)",
+        "the mixing coefficients at the surface itself are zero; E3SM's come from another column, the last deeper "
+        "one GOTM ran (no solve reads them, the output does)"),
+    QuirkCorrection(
+        "woof_e3sm_gotm_length", "mpas_ocean", "negative", "layer",
+        "config_use_gotm with len_scale_method = 6 (E3SM v3.2.0 ocean)",
+        "a parcel's rise that GOTM makes negative, where a layer is thicker than those the parcel crossed before it, "
+        "ends inside that layer, where its energy is used up; E3SM's length is the root of a negative number there"),
     QuirkCorrection(
         "woof_e3sm_filter_btr_tend", "mpas_ocean", "e3sm", "column",
         "config_filter_btr_mode with 'RK4' (E3SM v3.2.0 ocean)",

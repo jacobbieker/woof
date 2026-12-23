@@ -15,6 +15,7 @@ import math
 from .engines import static_geog_argv
 from .errors import MpasPortError
 from .netcdf_lock import NETCDF
+from woof.proc_identity import signal_group
 
 DATA = Path(__file__).with_name("data")
 TABLE = DATA / "countries.v1.json"
@@ -459,10 +460,7 @@ class _SourceBesideMesh:
             running = list(self.running)
         for process in running:
             if process.poll() is None:
-                try:
-                    os.killpg(process.pid, signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
+                signal_group(process.pid, signal.SIGTERM)
 
 
 def refuse_producer_geog_missing(args, value):
