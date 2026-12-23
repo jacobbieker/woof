@@ -2315,7 +2315,6 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         Its own MAVAIL is among its arrays, so a forecast started with 1.0 in
         every cell goes on with it; a run whose ``landuse_mavail`` says
         otherwise is refused by name."""
-        from .surface_inputs import MAVAIL_KEY
         frozen = dict(payload)
         identity = frozen.get("identity")
         own, before = self._constructor.identity_sha256, self._constructor.identity_before_mavail
@@ -2329,15 +2328,7 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
             pass                         # this run is the same but for the setting
         elif before is None or then is None or written != own:
             return frozen, self._mavail_rule
-        if (then == MAVAIL_TABLE and before is None) or (
-                then == MAVAIL_ONE and self._constructor.mavail_asked):
-            words = {MAVAIL_ONE: "1.0 (a wet surface) in every cell", MAVAIL_TABLE: "each land type's own value"}
-            now = MAVAIL_TABLE if before is not None else MAVAIL_ONE
-            raise ValueError(
-                f"this checkpoint's land surface ran with moisture availability {words[then]}, and this run asks for "
-                f"{words[now]}, so evaporation would change in the middle of the forecast. "
-                + (f"Leave {MAVAIL_KEY} out to go on as it started, or start a new forecast."
-                   if then == MAVAIL_ONE else f"Drop {MAVAIL_KEY}=false to go on, or start a new forecast."))
+        self._refuse_other_mavail(then)
         changed = {**identity, "constructor_identity_sha256": own}
         changed.pop(MAVAIL_RULE_KEY, None)
         changed.pop(MAVAIL_WITHOUT_KEY, None)
@@ -2349,10 +2340,39 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         seam["identity"] = {**seam["identity"],
                             "surface": sorted(surface | ({"mavail"} if before is not None else set()))}
         frozen["seam"] = seam
-        if then == MAVAIL_ONE and before is not None and self._mavail_rule != then:
+        self._note_carried_mavail(then)
+        return frozen, then if before is not None else None
+
+    def _refuse_other_mavail(self, then: str) -> None:
+        """Refuse by name a state whose MAVAIL rule contradicts what this run asks for."""
+        from .surface_inputs import MAVAIL_KEY
+        table = self._constructor.identity_before_mavail is not None
+        if (then == MAVAIL_TABLE and not table) or (then == MAVAIL_ONE and self._constructor.mavail_asked):
+            words = {MAVAIL_ONE: "1.0 (a wet surface) in every cell", MAVAIL_TABLE: "each land type's own value"}
+            raise ValueError(
+                f"this checkpoint's land surface ran with moisture availability {words[then]}, and this run asks for "
+                f"{words[MAVAIL_TABLE if table else MAVAIL_ONE]}, so evaporation would change in the middle of the "
+                f"forecast. Go on with the {MAVAIL_KEY} and the physics mode the checkpoint was written with, "
+                "or start a new forecast.")
+
+    def _note_carried_mavail(self, then: str) -> None:
+        from .surface_inputs import MAVAIL_KEY
+        if then == MAVAIL_ONE and self._mavail_rule == MAVAIL_TABLE:
             print("note: this checkpoint's land surface ran with moisture availability 1.0 in every cell, and the "
                   f"forecast goes on with it; a new forecast takes each land type's own ({MAVAIL_KEY})", flush=True)
-        return frozen, then if before is not None else None
+
+    def _adopt_mavail(self, source: Mapping[str, Any]) -> bool:
+        """On a move, take the rule of the state from the old mesh, whose digests are of other columns; whether
+        this run's MAVAIL is the new geography's."""
+        surface = source["seam"]["identity"].get("surface", ())
+        then = source["identity"].get(MAVAIL_RULE_KEY, MAVAIL_TABLE if "mavail" in surface else MAVAIL_ONE)
+        table = self._constructor.identity_before_mavail is not None
+        if table or then == MAVAIL_TABLE:
+            self._refuse_other_mavail(then)
+        if table:
+            self._note_carried_mavail(then)
+            self._mavail_carried = then
+        return self._mavail_rule == MAVAIL_TABLE
 
     @property
     def _mavail_rule(self) -> str | None:
