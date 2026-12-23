@@ -25,7 +25,7 @@ The rules, the same on every route:
   coupling, the MPAS-Seaice ``ice_velocity_at_cell`` without the
   velocity solver's pools) it stays off; the WRF route's run receipt
   lists such a finding as uncorrected (woof.correct_mode.uncorrected).
-* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13 and FQ16-FQ21
+* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13 and FQ16-FQ23
   of woof.correct_mode: their defaults are ``CORRECT_KEYS_DEFAULT``,
   exact mode authors them off with every other correct-mode key, and the
   checkpoint echo binds one only where it is on and read.
@@ -189,6 +189,11 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "hail, with the parent's microphysics held on the columns it feeds back, where the zero of a species it "
         "lacks was written over the parent's",
         active=lambda get: int(get("mp_physics") or 0) in (1, 4) and bool(get("nested")) and bool(get("moist"))),
+    QuirkCorrection(
+        "gf_thin_layer_downdraft", "wrf", False, True, 'cu_physics = 3 with cu_gf_version = "gfl_873b414"',
+        "Grell-Freitas forms the downdraft's normalisation gamma(a + 4) / (6 gamma(a)) as a (a + 1) (a + 2) (a "
+        "+ 3) / 6 where the gamma function overflows, where WRF returns NaN tendencies on thin layers",
+        active=lambda get: int(get("cu_physics") or 0) == 3 and get("cu_gf_version") == "gfl_873b414"),
     # hex (MPAS) regional route
     QuirkCorrection(
         "undriven_species_boundary", "hex", "free", "wrf-flow-dependent", "regional mesh (--lbc-dir)",

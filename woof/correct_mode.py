@@ -111,7 +111,7 @@ MY1  WRF 4.6.1's MYNN (and every MYNN-EDMF before NCAR/MYNN-EDMF f3c9d9e,
      MY1 as uncorrected; GSD MYNN 4.1 (gsd_41) adds the flux with its sign
      and does not carry it.
 
-FQ1-FQ13 and FQ16-FQ22 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
+FQ1-FQ13 and FQ16-FQ23 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
 ``woof_quirk_corrections``): corrections of WRF 4.7.1 arithmetic that
 contradicts itself, each with its own key.  Like the findings above they are
 on in correct mode and off in exact mode (and in a strict WRF process).
@@ -235,6 +235,13 @@ FQ22 A two-way Kessler nest (mp_physics = 1) in a Thompson parent has no ice
      mp_physics).  The key leaves the parent what the nest lacks and holds the
      parent's microphysics on the fed-back columns
      (``nest_keeps_parent_ice``, woof.core.nest_held).
+FQ23 Grell-Freitas normalises the downdraft's mass-flux profile with
+     gamma(a + 4) / (6 gamma(a)) (module_cu_gfl_deep.F90, get_zu_zd_pdf_fim).
+     In binary32 gamma(a + 4) overflows past a = 31.04, which layers near the
+     downdraft's start thinner than about a tenth of the depth below them
+     reach, and the column's tendencies are NaN. The key takes the same ratio
+     as a (a + 1) (a + 2) (a + 3) / 6 where WRF's is not finite, and nowhere
+     else (``gf_thin_layer_downdraft``).
 
 MY2  MYNN's vertical transport loses or makes column water on three of its
      four generations.  GSD MYNN 4.1 (bl_mynn_version gsd_41, the HRRR
@@ -640,6 +647,16 @@ CORRECTIONS: tuple[Correction, ...] = (
         carriers=(("mp_physics", (1, 4)),),
     ),
     Correction(
+        finding="FQ23",
+        keys=("gf_thin_layer_downdraft",),
+        summary=(
+            "Grell-Freitas forms the downdraft's normalisation gamma(a + "
+            "4) / (6 gamma(a)) as a (a + 1) (a + 2) (a + 3) / 6 where the "
+            "gamma function overflows, where WRF returns NaN tendencies on "
+            "thin layers"),
+        carriers=(("cu_physics", (3,)),),
+    ),
+    Correction(
         finding="MY2",
         keys=("mynn_column_mass",),
         summary=(
@@ -704,6 +721,7 @@ KEY_GENERATIONS: Mapping[str, tuple[str, str, tuple[str, ...]]] = {
     "mynn_sfclay_q2_land_cap": ("mynn_sfclay_variant", "wrf_461", ("wrf_461",)),
     "mynn_column_mass": ("bl_mynn_version", "wrf_461", ("gsd_41", "wrf_471", "wrf_480")),
     "wdm7_rain_fall_conserves_water": ("wdm7_version", "wrf_461", ("wrf_481",)),
+    "gf_thin_layer_downdraft": ("cu_gf_version", "wrf_461", ("gfl_873b414",)),
 }
 
 #: Key -> ``(selector, values)``: the scheme selection under which the key is
@@ -773,6 +791,8 @@ KEY_SCOPE: Mapping[str, tuple[str, tuple[int, ...]]] = {
     # FQ22: a Kessler or WSM5 nest (KEY_READ_WHEN); inert unless the nest
     # feeds back to a parent whose ice it cannot hold.
     "nest_keeps_parent_ice": ("mp_physics", (1, 4)),
+    # FQ23: Grell-Freitas' thin-layer downdraft.
+    "gf_thin_layer_downdraft": ("cu_physics", (3,)),
     # MY2: the MYNN PBL, off wrf_461 (KEY_GENERATIONS).
     "mynn_column_mass": ("bl_pbl_physics", (5,)),
     # MY3: the tendency kernel of the wrf_461/gsd_41 MYNN unit.

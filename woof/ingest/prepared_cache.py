@@ -1296,6 +1296,9 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     "run.wdm7_rain_fall_conserves_water",
     # The parent's ice under a Kessler nest (FQ22): feedback only.
     "run.nest_keeps_parent_ice",
+    # Grell-Freitas' thin-layer downdraft (FQ23): step-time physics;
+    # preparation never reads it.
+    "run.gf_thin_layer_downdraft",
     # cycling decides only what the first MYNN call keeps from the loaded
     # start; preparation computes nothing from it.
     "run.cycling",

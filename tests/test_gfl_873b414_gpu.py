@@ -25,7 +25,8 @@ ROOT = Path(__file__).resolve().parents[1]
 ORACLE = ROOT / "tests/data/oracles/gfl_wrf480_strict239"
 
 
-def _replay(cp, gfl, tile=1, order=None, files=("pre", "post_native_crgamma", "post_native_glibc239"), oracle=ORACLE):
+def _replay(cp, gfl, tile=1, order=None, files=("pre", "post_native_crgamma", "post_native_glibc239"), oracle=ORACLE,
+            thin_layer_downdraft=False):
     """Run the captured call (its 72 columns repeated ``tile`` times, or the captured columns ``order`` lists, in
     that order); return got, want, ncol, the oracle."""
     sys.path.insert(0, str(ROOT / "tools/gfl_873b414"))
@@ -57,7 +58,8 @@ def _replay(cp, gfl, tile=1, order=None, files=("pre", "post_native_crgamma", "p
                    ("g", cp.float32), ("r_v", cp.float32)):
         f[n] = cp.asarray([d[n]], dtype=typ)
     out = gfl.launch_columns(f, ncol=ncol * tile if order is None else len(order), nz=d["kte"],
-                             vertical=(d["kms"], d["kme"], d["kds"], d["kde"], d["kts"], d["kte"]))
+                             vertical=(d["kms"], d["kme"], d["kds"], d["kde"], d["kts"], d["kte"]),
+                             thin_layer_downdraft=thin_layer_downdraft)
     got = {n: cp.asnumpy(f[n]).T[None] for n in ("gdc", "gdc2") + LEVEL_INOUT}
     got.update({n: cp.asnumpy(f[n])[None] for n in SURF_INOUT + INT_INOUT})
     referee_gamma = wrf_exact.ENABLED and not wrf_exact.referee_correctly_rounded_trig()
@@ -192,3 +194,23 @@ def test_gfl_follows_the_referee_after_its_downdraft_gamma_overflows(levels):
             same |= np.isnan(x) & np.isnan(y)
         assert same.all(), (n, np.argwhere(~same)[:4].tolist())
     assert bool(np.isnan(want["rthcuten"]).any()) == (levels == 400)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("levels", (49, 95, 400))
+def test_the_thin_layer_downdraft_changes_only_the_columns_wrf_loses(levels):
+    """RunConfig.gf_thin_layer_downdraft (FQ23): every column finite, and WRF's words in each column WRF finishes."""
+    cp = pytest.importorskip("cupy")
+    from woof.core import gfl_873b414 as gfl
+
+    where = {} if levels == 49 else dict(
+        oracle=ORACLE.with_name("gfl_wrf480_overflow"),
+        files=(f"pre_{levels}", f"post_{levels}_crgamma", f"post_{levels}_glibc239"))
+    got, want, *_ = _replay(cp, gfl, thin_layer_downdraft=True, **where)
+    lost = np.isnan(want["rthcuten"]).any(axis=(0, 1))
+    assert lost.any() == (levels == 400)
+    for n in got:
+        assert np.isfinite(got[n]).all(), n
+        assert np.array_equal(got[n][..., ~lost].view(np.uint32), want[n][..., ~lost].view(np.uint32)), n
+    if lost.any():
+        assert (got["pratec"][..., lost] > 0).all()

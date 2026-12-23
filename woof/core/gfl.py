@@ -238,7 +238,9 @@ class GrellFreitasLi:
                    "ishallow_g3": (int(cfg.ishallow), cp.int32)}
         for name, (value, dtype) in scalars.items():
             f[name] = self._scalar(name, value, dtype)
-        gfl.launch_lane_columns(f, ncol=n, nz=nz)
+        from woof.quirk_corrections import run_reads
+        gfl.launch_lane_columns(f, ncol=n, nz=nz,
+                                thin_layer_downdraft=run_reads(cfg, "gf_thin_layer_downdraft"))
 
         # Every level output back to WRF's [nz, ny, nx] in one fused unpack (inactive columns 0).
         lev = _unpack_lanes(level, len(_LEVEL_IN), _LEVEL_OUT, ncol=ncol, n=n, index=index,

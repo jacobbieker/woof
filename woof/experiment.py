@@ -381,6 +381,9 @@ _DOMAIN_RUN_OVERRIDES = (
     # The ice a Kessler or WSM5 nest leaves its parent (FQ22), on the same
     # terms: a [shared] value reaches the mp_physics = 1 or 4 domains only.
     "nest_keeps_parent_ice",
+    # Grell-Freitas' thin-layer downdraft (FQ23), on the same terms: a
+    # [shared] value reaches the cu_physics == 3 domains only.
+    "gf_thin_layer_downdraft",
     # The umbrella over the opt-in quirk corrections (woof.quirk_corrections):
     # per domain like the corrections it turns on, each where its scheme runs.
     "woof_quirk_corrections",
@@ -4668,6 +4671,12 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
             dom.get("mp_physics",
                     shared.get("mp_physics", RunConfig.mp_physics))) in (1, 4)
         for dom in domain_tables)
+    tree_runs_gfl = any(
+        physics_mode.settings.get(
+            "cu_physics",
+            dom.get("cu_physics",
+                    shared.get("cu_physics", RunConfig.cu_physics))) == 3
+        for dom in domain_tables)
     tree_runs_diff6 = any(
         physics_mode.settings.get(
             "diff_6th_opt",
@@ -5372,6 +5381,10 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
                 and kw.get("mp_physics", RunConfig.mp_physics) not in (1, 4)
                 and "nest_keeps_parent_ice" not in dom):
             kw["nest_keeps_parent_ice"] = False
+        if (tree_runs_gfl
+                and kw.get("cu_physics", RunConfig.cu_physics) != 3
+                and "gf_thin_layer_downdraft" not in dom):
+            kw["gf_thin_layer_downdraft"] = False
         if (tree_runs_diff6
                 and kw.get("diff_6th_opt", RunConfig.diff_6th_opt) not in (1, 2)
                 and "diff_6th_rate_per_second" not in dom):
@@ -6773,6 +6786,7 @@ def _drop_inert_public_run_keys(run_document: dict) -> None:
                           ("diff_6th_rate_per_second", False),
                           ("wdm7_rain_fall_conserves_water", False),
                           ("nest_keeps_parent_ice", False),
+                          ("gf_thin_layer_downdraft", False),
                           *OBSTACLE_RUN_DEFAULTS.items(),
                           *OBSTACLE_HEAT_RUN_DEFAULTS.items()):
         value = run_document.get(name, default)

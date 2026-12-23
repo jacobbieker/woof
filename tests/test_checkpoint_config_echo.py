@@ -157,7 +157,8 @@ MOVED = {
         dict(cu_physics=3, bl_pbl_physics=1, sf_sfclay_physics=1,
              cudt_minutes=0.0, moist=True),
         {"gf_deep_rain_evaporation_booking", "cu_gf_version", "ysu_version",
-         "ysu_surface_heat_exner"}),
+         "ysu_surface_heat_exner",
+         "gf_thin_layer_downdraft"}),
     "ysu_surface_heat_exner": (
         dict(bl_pbl_physics=1, sf_sfclay_physics=1, ysu_surface_heat_exner=True),
         {"ysu_surface_heat_exner", "ysu_version"}),
@@ -254,6 +255,13 @@ MOVED = {
         dict(mp_physics=1, moist=True, nested=True),
         {"nest_keeps_parent_ice", "nest_accumulation_archive",
          "mu_relax_generation", "pd_adv_west_courant"}),
+    # Correct-mode FQ23 (on by default).
+    "gf_thin_layer_downdraft": (
+        dict(cu_physics=3, bl_pbl_physics=1, sf_sfclay_physics=1,
+             cudt_minutes=0.0, moist=True),
+        {"gf_deep_rain_evaporation_booking", "cu_gf_version", "ysu_version",
+         "ysu_surface_heat_exner",
+         "gf_thin_layer_downdraft"}),
     # WRF 4.8.1 R1: echoed at 'wrf_481' where a lateral relaxation runs.
     "mu_relax_generation": (
         dict(specified=True),
@@ -696,6 +704,8 @@ DEFAULT_OFF = frozenset({
     "wdm7_rain_fall_conserves_water",
     # The ice a Kessler nest leaves its parent (FQ22), absent off a nest.
     "nest_keeps_parent_ice",
+    # Grell-Freitas' thin-layer downdraft (FQ23), absent unless cu_physics == 3.
+    "gf_thin_layer_downdraft",
     "rrtmg_spectral_output", "radtran_wavelengths",
     "radtran_interval_s", "radtran_umu", "radtran_phi",
     "radtran_mol_abs_param", "radtran_solver", "radtran_streams",
@@ -1049,7 +1059,7 @@ def _with_handover(cfg, kept):
 
 #: MOVED rows that run a cumulus scheme, which the fake checkpoint state
 #: here carries no callable for; the digest test still covers their echo.
-_NEEDS_CUMULUS_CALLABLE = frozenset({"gf_deep_rain_evaporation_booking"})
+_NEEDS_CUMULUS_CALLABLE = frozenset({"gf_deep_rain_evaporation_booking", "gf_thin_layer_downdraft"})
 #: MOVED rows that run RUC, whose checkpoint writer needs the RUC parameter
 #: bundle initialize_physics builds; the digest test still covers their echo.
 _NEEDS_RUC_BUNDLE = frozenset({"ruc_generation"})
