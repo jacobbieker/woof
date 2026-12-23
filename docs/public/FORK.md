@@ -2883,7 +2883,10 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   from WRF's `lsm` (GRDFLX, at most 2 ulp on one oracle column). Refused by name:
   Noah-MP (its hooks are on the WOOF column route), MPAS's Fortran land
   slot, `config_pbl_interval`, restarts, checkpoints, moving regions,
-  same-host ranks, local time stepping and DA cycling.
+  same-host ranks, local time stepping and DA cycling. On both hex routes,
+  a mesh stored in binary32 is accepted when its areaCell agrees with
+  its cell polygons to within what its stored vertices and areas can
+  resolve. Binary64 meshes are held to FP32 rounding, as before.
 - NEMO 5.0.2: the equation of state, TKE mixing, vertical and lateral
   tracer diffusion, FCT advection and solar penetration. A coupled column
   ocean is driven by WRF's ocean-coupler exchange (SST only for now); a
