@@ -38,8 +38,10 @@ RESIDENT_SCHEMES = dict(
     pbl=('bl_mynn', 'bl_ysu'),
     # bl_kim_gwdo (MPAS PR #1409) runs the v8.4.2 YSU slot's resident binding (kim_gwdo_2026.bind_forecast).
     gwdo=('bl_ysu_gwdo', 'bl_kim_gwdo'),
-    radiation_lw=('rrtmg_lw',),
-    radiation_sw=('rrtmg_sw',),
+    # cam_lw/cam_sw: camradinit runs on the ported framework (cam_rad_resident_v842); every camrad call of a
+    # forecast is replayed bitwise through gfortran MPAS v8.4.2 (cam_rad_oracle/replay_native.py).
+    radiation_lw=('rrtmg_lw', 'cam_lw'),
+    radiation_sw=('rrtmg_sw', 'cam_sw'),
     # cld_incidence and cld_fraction_thompson (MPAS icloud=3, cal_cldfra3) run the same hex-cuda cloudiness slot
     # (radshared_v842.cloudiness_slot) on the prepared carriers the glue already publishes; opt-in through
     # config_radt_cld_scheme, the suites keep cld_fraction.  Every slot call of a resident x1.2562 forecast with
@@ -53,18 +55,8 @@ RESIDENT_SCHEMES = dict(
     oml=('oml1d',),
 )
 
-#: CAM radiation (cam_rad_v842) is a transcription qualified only by standalone column witnesses: its raw tables
-#: come from the rw-mpas decoder (rw_mpas_cam_tables_*, cam_tables_v842; gfortran-identical) or the native
-#: library (NativeCAMWords), but initialization is not on the ported framework and no whole forecast has run on it.
-_CAM_GAP = ('its port has run only standalone column witnesses: camradinit/aer_optics_initialize/aerosol_init/'
-            'oznini are not on the ported framework (the rw-mpas CAM table decoder supplies raw tables to '
-            'cam_rad_v842.initialize only), and no whole forecast has run on it')
-
 #: What still stops a slot choice on the ported framework, by name (gate law).
-_NOT_RESIDENT = dict(
-    cam_lw=_CAM_GAP,
-    cam_sw=_CAM_GAP,
-)
+_NOT_RESIDENT = dict()
 
 
 def _profile_selectors(config):

@@ -56,6 +56,9 @@ releases and is kept as upstream wrote it.
   when a gauge's radius reaches past half its reach. Graded bitwise against WRF 4.8.1's `hydro/` built with nudging.
   `temporalPersistence = .true.` (WRF-Hydro's default) is refused by name; with `UDMP_OPT = 0` the group is refused,
   since WRF-Hydro never applies a nudge there. Checkpoints carry the nudges and the observation window.
+- `mp_physics = 38` without its hail table: the refusal now also names the command that builds it,
+  `woof fetch-tables --schemes thompson38`, what that needs (Linux x86_64, gfortran and dpkg-deb), and
+  `--from FOLDER` for other hosts.
 - WRF-Hydro opt-in: the routing now follows WRF 4.8.1's `hydro/` by default (`--wrf-hydro-version wrf_481`).
   On Route_Link reaches (`channel_option` 1 or 2) with lakes, a reservoir reach passes its outflow downstream;
   under WRF 4.7.1's tree it was overwritten with zero, so no lake water left the lake. An empty `diversions_file`
