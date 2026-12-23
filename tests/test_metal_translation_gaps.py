@@ -973,3 +973,22 @@ def test_the_wsm5_and_wdm7_tiers_that_crash_metals_compiler_are_out_of_line(unit
     defines = ((macro, levels),) + ((("WDM_HAIL", 1),) if unit == "wdm7" else ())
     msl = translate(module_source_int_defines(unit, defines), unit=f"{unit}[{levels}]").msl
     assert ("__attribute__((noinline))" in msl.split("// ---- translated unit:", 1)[1]) == out_of_line
+
+
+def test_a_shared_pointer_array_points_to_device_memory():
+    """The column workspace's base pointer sits in __shared__ memory and points into a device buffer."""
+    from woof.backend.translate import translate
+    msl = translate("""
+__shared__ char* base[1];
+__device__ char* at(int i) { return base[0] + i; }
+extern "C" __global__ void k(char* workspace, int n)
+{
+    if (threadIdx.x == 0) base[0] = workspace;
+    __syncthreads();
+    float* a = (float*)at(16 * threadIdx.x);
+    if ((int)threadIdx.x < n) a[0] = 1.0f;
+}
+""", unit="shared_pointer").msl
+    assert "device char * threadgroup __woof_sh_0[1];" in msl
+    assert "device char * threadgroup* __woof_sh_0" in msl
+    assert "threadgroup char *" not in msl

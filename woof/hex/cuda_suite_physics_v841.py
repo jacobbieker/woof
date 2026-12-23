@@ -374,7 +374,7 @@ def read_orographic_statistics(
             f"'*{spec['file_suffix']}' statistics file",
             f"the mesh's {spec['file_suffix']} file",
         )
-    if spec["file"] == "surface_statics":
+    if spec.get("file") == "surface_statics":
         # A statistic that rides in the surface statics file (topo_wind = 1's
         # VAR_SSO) is held to this run's cells and static as every input of
         # that file is (woof.hex.surface_inputs.verify_sidecar).
@@ -1879,11 +1879,19 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         (woof.core.fast_sbm_runtime.apply refuses a due frame; obsop's cited
         absence), and a 1 h hex run stopped at its history step (3570 s) of
         the option matrix: its frames carry the allocated default.
+        Eta (95) and MAD-WRF (96) are WRF's cited absences
+        (woof.core.refl.SCHEME_ABSENT_REFL_10CM): neither scheme stashes a
+        field, and an Eta hour stopped at its first radar step (1500 s) on
+        "no microphysics-time field is stashed".  CAM-MG (11) is a cited
+        absence too, but its scheme stashes WRF's zero field itself.
         """
 
         if self._constructor.physics is None:
             return super().computes_reflectivity()
-        return int(dict(self._constructor.physics).get("mp_physics", 1)) not in (0, 30)
+        from woof.core.refl import SCHEME_ABSENT_REFL_10CM
+
+        mp_physics = int(dict(self._constructor.physics).get("mp_physics", 1))
+        return mp_physics != 30 and (mp_physics == 11 or mp_physics not in SCHEME_ABSENT_REFL_10CM)
 
     def runs_microphysics(self) -> bool:
         """False only on the generic seam with microphysics off (mp_physics=0).
@@ -1988,6 +1996,8 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         receipt["engine_drag"] = {
             "scheme": self._constructor.selection["drag_scheme"],
             "where": "engine PBL slot, added to RUBLTEN/RVBLTEN before the raw rates",
+            # "per cell" or "one": the grid spacing the drag read (physics_cell_dx).
+            **({} if self._drag_spacing() is None else {"spacing": self._drag_spacing()}),
         }
         self._last_receipt = receipt
         return raw
@@ -2264,6 +2274,7 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
     def restore_restart_state(self, payload: Mapping[str, Any]) -> None:
         if not isinstance(payload, Mapping) or payload.get("schema") != CUDA_SUITE_PHYSICS_V841_SCHEMA:
             raise ValueError("backend restart schema is not the column suite's")
+        self._check_drag_spacing(payload.get("identity"))
         frozen = dict(payload)
         frozen["schema"] = "mpas-port.cuda-woof-physics-v841/v3"
         spp_state = frozen.pop("spp", None)
@@ -2274,6 +2285,17 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         super().restore_restart_state(frozen)
         if spp is not None:
             spp.restore(spp_state)
+
+    def _drag_spacing(self) -> str | None:
+        """The engine's orographic drag's rule for ``dx``: "per cell", "one", or None without a drag."""
+        return getattr(getattr(self, "_seam", None), "drag_spacing", None)
+
+    def _check_drag_spacing(self, identity: Any) -> None:
+        """Refuse by name a checkpoint whose orographic drag followed another spacing rule than this run's."""
+        from woof.core.physics_cell_dx import refuse_other_drag
+        now = self._drag_spacing()
+        if now is not None and isinstance(identity, Mapping):
+            refuse_other_drag(identity, now, self._seam._driver.column_dx_differs)
 
     def _restart_identity(self) -> Mapping[str, Any]:
         # The frozen adapter's identity fields first, then the suite's own.
@@ -2294,6 +2316,8 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
             "engine_version": self._engine.version,
             "constructor_identity_sha256": self._constructor.identity_sha256,
         })
+        if self._drag_spacing() is not None:
+            identity["orographic_drag_spacing"] = self._drag_spacing()
         return identity
 
 

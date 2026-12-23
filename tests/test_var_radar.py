@@ -404,6 +404,21 @@ def test_exact_mode_carries_wsm3_snow_between_slots(monkeypatch):
     np.testing.assert_array_equal(kept[1]["qsn"], own[1]["qsn"])
 
 
+def test_exact_mode_keeps_a_species_the_first_slots_file_lacks(monkeypatch):
+    """A ``wrfinput`` (its own scheme WSM3) before WSM6 output: WRFDA leaves the next slot's snow and graupel."""
+    t = [np.array([[[280.0, 250.0]]])] * 2
+    q = lambda *names: {n: np.full((1, 1, 2), 1e-3 * (i + 1)) for i, n in enumerate(names)}
+    fgs = [types.SimpleNamespace(fields=q("QCLOUD", "QRAIN"), attrs={"MP_PHYSICS": 3}),
+           types.SimpleNamespace(fields=q("QCLOUD", "QRAIN", "QICE", "QSNOW", "QGRAUP"), attrs={"MP_PHYSICS": 6})]
+    for exact, want in (("0", dict(qrn=[2e-3, 0.0], qsn=[0.0, 2e-3], qgr=[0.0, 0.0])),
+                        ("1", dict(qrn=[2e-3, 0.0], qsn=[4e-3, 2e-3], qgr=[5e-3, 5e-3]))):
+        monkeypatch.setenv("GPUWM_WRF_EXACT", exact)
+        got = rw.radar_backgrounds(fgs, [{"t": a} for a in t], fgs[1], {"t": t[1]})[0]
+        for k, v in want.items():
+            np.testing.assert_array_equal(got[k], [[v]], err_msg=k)
+    assert set(fgs[0].fields) == {"QCLOUD", "QRAIN"}
+
+
 # --------------------------------------------------------------------------- H' and its adjoint
 def _x(rng, shape, *, hydro, w):
     x = {k: rng.normal(size=shape) for k in ("u", "v", "t", "q", "p", "rho")}
@@ -485,19 +500,150 @@ def test_fgat_slots():
         rw.innovations_fgat(obs, [xb, xb])
 
 
+def test_4denvar_slots_read_their_own_increment():
+    """Slot ``n``'s radar joins slot ``n``'s term and sees that slot's increment (WRFDA's 4DEnVar vtoy)."""
+    from woof.da.var.analysis import _fit
+    from woof.da.var.envar4d import SlotObsTerm
+
+    sites, proj, _ = _case()
+    xb = _wet_xb()
+    o = rw.RadarOptions(use_rhv=True, use_rqv=True)
+    iv = rw.innovations_fgat(rw.radar_obs_fgat([sites, sites], proj, **W), [xb, _wet_xb(3)], options=o)
+    whole = rw.RadarTerm(iv, xb, with_hydro=True)
+    no_reports = ow.WrfdaObs(types={}, ntotal={}, analysis_minutes=iv.analysis_minutes,
+                             plocal={"synop": np.zeros(3, np.int64)})
+    term = SlotObsTerm.from_fgat(no_reports, xb, radar=iv, with_hydro=True)
+    assert term.size == whole.size
+    rng = np.random.default_rng(8)
+    xs = []
+    for _ in range(2):
+        x = _x(rng, xb["t"].shape, hydro=True, w=False)
+        x.update({k: 1e-4 * rng.normal(size=xb["t"].shape) for k in ("qsn", "qgr")})
+        xs.append(x)
+    f, m = len(whole.fields), whole.m // 2
+    assert f == 5 and whole.m == 2 * m
+    for n in range(2):
+        want = whole.tl(xs[n]).reshape(f, whole.m)[:, n * m:(n + 1) * m].ravel()
+        np.testing.assert_array_equal(term.tl_slot(n, xs[n]), want)
+
+    fit = _fit(types.SimpleNamespace(vtoy=lambda cvt: [np.zeros(term.size)]), [term.d], None, [term])
+    assert fit["conventional"]["n"] == 0 and fit["radar"]["n"] == int(whole.mask.sum())
+    assert fit["radar:rv"]["n"] + fit["radar:rrn"]["n"] <= fit["radar"]["n"]
+
+
+def _var4d_case(options):
+    """tests/test_var_fourd.py's three slots with radar reports in the first and last."""
+    import test_var_fourd as tf
+
+    iv, slots, start = tf._case()
+    xbs = []
+    for n, (xb, _) in enumerate(slots):
+        rng = np.random.default_rng(60 + n)
+        shape = xb["t"].shape
+        xbs.append(dict(xb, ds=3000.0, w=np.zeros(shape[:2] + (shape[2] + 1,)), **{k: 1e-3 * rng.uniform(0.5, 1.0, shape) for k in ("qrn", "qsn", "qgr")}))
+    h = np.asarray(xbs[0]["h"])
+    z = [float(np.max(h[..., 1])) + 5.0, 0.5 * float(np.max(h[..., 1]) + np.min(h[..., -2]))]
+    reps = [_report(2.3, 2.6, z, [3.0, 4.0], rf=[45.0, 55.0]), _report(3.7, 2.2, z, [-5.0, 2.0], rf=[52.0, 30.0])]
+    nx, ny, _ = start[0]["t"].shape
+    files = [[_site(reps)]] + [[_site([])]] * (len(slots) - 2) + [[_site(reps[:1])]]
+    div = rw.innovations_fgat(rw.radar_obs_fgat(files, _Proj(nx, ny), **W), xbs, options=options)
+    return iv, slots, start, div, [(x, g) for x, (_, g) in zip(xbs, slots)]
+
+
+@pytest.mark.parametrize("cloud", [0, 3])
+def test_4dvar_slots(cloud):
+    """4D-Var: slot ``n``'s radar reads the TL model's ``w`` and hydrometeors at slot ``n``, about its own state;
+    the term is its own transpose, and without radar no slot carries hydrometeors."""
+    from woof.da.var import fourd as f4
+
+    o = rw.RadarOptions(check_max_iv=False, use_rhv=cloud > 0)
+    iv, _, start, div, slots = _var4d_case(o)
+    assert (div.types["radar"].fields["rv"].qc >= 0).sum() == 6
+    term = f4.FourDObsTerm(iv, slots, start, radar=div, cloud_cv_options=cloud)
+    plain = f4.FourDObsTerm(iv, slots, start, cloud_cv_options=cloud)
+    assert term.size == plain.size + div.types["radar"].info["levels"].sum() * (4 if cloud else 1)
+    assert plain.slot_cloud == 0 and term.slot_cloud == cloud
+    rng = np.random.default_rng(9)
+    x = _x(rng, start[0]["t"].shape, hydro=bool(cloud), w=False)
+    if cloud:
+        x.update({k: 1e-4 * rng.normal(size=start[0]["t"].shape) for k in ("qcw", "qrn", "qci", "qsn", "qgr")})
+    y = rng.normal(size=term.size)
+    g = term.ad(y)
+    lhs, rhs = float(np.dot(term.tl(x), y)), sum(float(np.sum(x[k] * g[k])) for k in g)
+    assert lhs == pytest.approx(rhs, rel=1e-11)
+    if cloud:
+        assert np.any(g["qrn"]) and np.any(g["qsn"]) and np.any(g["qgr"]) and not np.any(g["qci"])
+    with pytest.raises(ValueError, match="radar slots"):
+        f4.FourDObsTerm(iv, slots, start, radar=fm.slot(div, 0))
+
+
+def test_4dvar_slot_states_reach_their_own_radar():
+    """A model whose ``w`` and rain differ by slot: each slot's radar rows are :class:`RadarTerm`'s about that slot's
+    background, on that slot's ``w`` and hydrometeors, and the adjoint forces both there."""
+    from woof.da.var import fourd as f4
+    from woof.da.var import transfer4d as t4
+
+    class Model(f4.IdentityModel):
+        hydro_slots = False
+
+        def tl(self, g0, nslots, g_end=None):
+            out = super().tl(g0, nslots)
+            for n, g in enumerate(out):
+                g["w_2"][..., :-1] += 500.0 * (n + 1) * g0["qv"]
+                for k in ("qr", "qs", "qg"):
+                    if self.hydro_slots:
+                        g[k] = (n + 1) * g[k]
+                    else:
+                        g.pop(k, None)
+            self.states = out
+            return out
+
+        def ad(self, forcings, jcdfi=None):
+            self.forcings, back = forcings, []
+            for n, f in enumerate(forcings):
+                f = {k: np.array(v) for k, v in f.items()}
+                f["qv"] = f["qv"] + 500.0 * (n + 1) * f["w_2"][..., :-1]
+                back.append({k: (n + 1) * v if k in ("qr", "qs", "qg") else v for k, v in f.items()})
+            return super().ad(back)
+
+    iv, _, start, div, slots = _var4d_case(rw.RadarOptions(check_max_iv=False, use_rhv=True))
+    model = Model()
+    term = f4.FourDObsTerm(iv, slots, start, model=model, radar=div, cloud_cv_options=3)
+    assert model.hydro_slots
+    rng = np.random.default_rng(12)
+    shape = start[0]["t"].shape
+    x = _x(rng, shape, hydro=True, w=False)
+    x.update({k: 1e-4 * rng.normal(size=shape) for k in ("qcw", "qrn", "qci", "qsn", "qgr")})
+    y = term.tl(x)
+    for n in (0, len(slots) - 1):
+        own = rw.RadarTerm(fm.slot(div, n), slots[n][0], with_w=True, with_hydro=True)
+        xa = t4.tl_to_xa(model.states[n], *slots[n], cloud_cv_options=3)
+        xa["rho"] = f4.pt_to_rho_lin(xa, slots[n][0])
+        want = own.tl(xa)
+        assert own.size and np.any(want)
+        np.testing.assert_array_equal(y[term.offsets[n + 1] - own.size:term.offsets[n + 1]], want)
+        without_w = own.tl({k: v for k, v in xa.items() if k != "w"} | {"w": np.zeros_like(xa["w"])})
+        assert np.any(want != without_w)
+    v = rng.normal(size=term.size)
+    g = term.ad(v)
+    assert float(np.dot(y, v)) == pytest.approx(sum(float(np.sum(x[k] * g[k])) for k in g), rel=1e-11)
+    for n in (0, len(slots) - 1):
+        assert all(np.any(model.forcings[n][k]) for k in ("w_2", "qr", "qs", "qg"))
+
+
 # --------------------------------------------------------------------------- the drivers
 def test_refusals():
     from woof.da.var.analysis import _radar_refusals
 
-    ok = dict(var4d=None, ensemble=None, multi_inc=0)
+    ok = dict(var4d=None, multi_inc=0)
     _radar_refusals("ob.radar", None, **ok)
     _radar_refusals([_site([])], None, **ok)
     _radar_refusals(["a", "b"], ["f1", "f2"], **ok)
-    for kw in (dict(var4d=object()), dict(ensemble=object()), dict(multi_inc=1)):
+    _radar_refusals(["a", "b"], ["f1", "f2"], options=rw.RadarOptions(), loops=2, **ok)
+    for kw in (dict(multi_inc=1), dict(loops=2, options=rw.RadarOptions(use_rqv=True)),
+               dict(loops=2, var4d=object(), options=rw.RadarOptions(use_rhv=True))):
         with pytest.raises(NotImplementedError, match="not ported"):
-            _radar_refusals("ob.radar", None, **dict(ok, **kw))
-    with pytest.raises(NotImplementedError, match="several outer loops"):
-        _radar_refusals("ob.radar", None, options=rw.RadarOptions(use_rqv=True), loops=2, **ok)
+            _radar_refusals(["a", "b"], ["f1", "f2"], **dict(ok, **kw))
     with pytest.raises(ValueError, match="need hydrometeor control variables"):
         _radar_refusals("ob.radar", None, options=rw.RadarOptions(use_rhv=True), cloud=False, **ok)
     with pytest.raises(ValueError, match="takes one radar file"):
@@ -545,7 +691,7 @@ def test_cli_radar_flags(tmp_path):
                             (dict(radar_obs=p, radar_use="rhv", cloud_cv_options=2, radar_rhv_errors="1,x"), False,
                              "three numbers"),
                             (dict(radar_obs=p, radar_null_echo=True), False, "belong"),
-                            (dict(radar_obs=p, var4d=True), False, "3D-Var and FGAT"),
+                            (dict(radar_obs=p, multi_inc=1), False, "not ported"),
                             (dict(radar_obs=p), True, "one --fgat-radar-obs per slot"),
                             (dict(fgat_radar_obs=[p], fgat_obs=[p, p]), True, "1 --fgat-radar-obs for 2"),
                             (dict(fgat_radar_obs=[p]), False, "needs FGAT"),
@@ -617,6 +763,7 @@ def _oracle(name: str) -> Path:
 
 
 def _cost_lines(lines) -> dict:
+    """The first outer loop's costs."""
     out = {}
     for s in lines:
         m = re.search(r"Starting cost function:\s+" + _NUM + r", Gradient=\s+" + _NUM, s)
@@ -626,6 +773,7 @@ def _cost_lines(lines) -> dict:
         if m:
             out["iterations"] = int(m.group(1))
             out["j"], out["g"] = (float(v.replace("D", "e")) for v in m.groups()[1:])
+            break
     return out
 
 
@@ -633,7 +781,8 @@ def _cost_lines(lines) -> dict:
 RUNS = {"rd1-single": (False, 0, 1), "rd1-only": (False, 0, 1), "rd1-conv": (True, 0, 1),
         "rd1-only-cv3": (False, 3, 1), "rd1-conv-cv3": (True, 3, 1), "rd1-fgat": (True, 0, 7), "rd1-fanapi": (True, 0, 1),
         "rd2-conv": (True, 3, 1), "rd2-null": (False, 3, 1), "rd2-err2": (False, 3, 1), "rd2-fgat": (True, 3, 7),
-        "rd3-conv": (True, 3, 1), "rd3-ncar": (False, 0, 1), "rd3-fgat": (True, 0, 7)}
+        "rd3-conv": (True, 3, 1), "rd3-ncar": (False, 0, 1), "rd3-fgat": (True, 0, 7),
+        "rd4-hyb": (True, 3, 1), "rd4-4denvar": (True, 3, 7)}
 #: the options of the runs that are not radial velocity with WRFDA's defaults
 OPTIONS = {"rd1-fanapi": dict(max_error_rv=50.0), "rd2-conv": dict(use_rhv=True),
            "rd2-null": dict(use_rhv=True, null_echo=True), "rd2-fgat": dict(use_rhv=True, null_echo=True),
@@ -641,7 +790,9 @@ OPTIONS = {"rd1-fanapi": dict(max_error_rv=50.0), "rd2-conv": dict(use_rhv=True)
            "rd3-conv": dict(use_rhv=True, use_rqv=True, null_echo=True),
            "rd3-ncar": dict(use_rv=False, use_rqv=True, cloud_base="level1", saturated_rf=30.0,
                             rqv_heights=(1500.0, 7000.0)),
-           "rd3-fgat": dict(use_rqv=True, null_echo=True)}
+           "rd3-fgat": dict(use_rqv=True, null_echo=True),
+           "rd4-hyb": dict(use_rhv=True, use_rqv=True, null_echo=True),
+           "rd4-4denvar": dict(use_rhv=True, use_rqv=True, null_echo=True)}
 #: WRFDA's radar tutorial (typhoon Fanapi, 2010-09-19, radial velocity of the RCCG radar): cv_options = 7
 FANAPI = {"window": {"time_window_min": "2010-09-19_00:00:00", "time_window_max": "2010-09-19_00:30:00"},
           "be": dict(cv_options=7, **{f"{a}_scaling{n}": v for a, v in (("var", 1.5), ("len", 0.25))
@@ -673,6 +824,15 @@ def _analysis(name: str, tier: str):
     kw["radar_options"] = rw.RadarOptions(**OPTIONS.get(name, {}))
     if cloud:
         kw["be_config"] = BeConfig(cloud_cv_options=cloud)
+    if name.startswith("rd4"):   # ten members with their hydrometeors (test_var_cloud_cv.py's ah3 runs)
+        from woof.da.var import hybrid as hy
+
+        four = slots > 1
+        ens = [hy.Ensemble.from_perturbations(hy.read_ep(o / e, 10, hydrometeors=True))
+               for e in ([f"ep{n:02d}" for n in SLOTS] if four else ["ep"])]
+        kw.update(ensemble=ens if four else ens[0], vertloc=hy.read_vertloc(o / "be.vertloc.dat"),
+                  hybrid=hy.HybridConfig(je_factor=2.0, alpha_corr_scale=200.0, alpha_vertloc_opt=2,
+                                         alpha_hydrometeors=True, use_4denvar=four))
     if name == "rd1-fanapi":
         kw.update(be_config=BeConfig(**FANAPI["be"]), eps=1e-4, time_window=tuple(FANAPI["window"].values()))
     return analyse(o / "be.dat", obs, o / "fg", write=lines.append, tier=tier, **kw), lines
@@ -756,7 +916,9 @@ def test_wrfda_analysis(name):
 
     r, _ = _analyse(name)
     fields = ("U", "V", "T", "QVAPOR", "PSFC") + (("QRAIN", "QSNOW", "QGRAUP") if RUNS[name][1] else ())
-    with netCDF4.Dataset(_oracle(name) / "wrfvar_output") as nc:
+    # 4DEnVar's first loop, whose inputs woof has (tools/wrfda_oracle/run_4denvar.sh)
+    out = "wrfvar_output_01" if name == "rd4-4denvar" else "wrfvar_output"
+    with netCDF4.Dataset(_oracle(name) / out) as nc:
         assert {"QRAIN"} <= set(nc.variables)
         for k in (k for k in fields if k in nc.variables):   # a WSM3 file has no snow and graupel
             want = np.asarray(nc[k][0], dtype=np.float64).T

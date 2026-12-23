@@ -145,4 +145,10 @@ if pytest is not None:
                     report.outcome = "skipped"
                     report.longrepr = (str(collector.path), 0, f"Skipped: {reason}")
                     report.result = []
+                    guard = collector.config.pluginmanager.get_plugin("no_silent_deselection_guard")
+                    # The error itself must name the left-out input (pytest wraps an import's in CollectError):
+                    # another error raised while handling a left-out import is a defect.
+                    origin = failure.__cause__ if isinstance(failure, collector.CollectError) else failure
+                    if guard is not None and any(map(_snapshot.left_out, _snapshot._inputs(origin))):
+                        guard.leave_out(collector.path, reason)
         return report

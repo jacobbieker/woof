@@ -89,10 +89,12 @@ def _store(members: int | None = None):
     leads = np.array([0, 6, 12], dtype="timedelta64[h]").astype("timedelta64[ns]")
     base = (np.cos(np.radians(lat))[:, None] * np.ones_like(lon)[None, :])
 
-    def var(scale, offset, units, levels=None):
+    def var(scale, offset, units, levels=None, missing=None):
         field = offset + scale * base
         if levels is not None:
             field = field[..., None] + np.asarray(levels, dtype=float)[None, None, :] * 0.0
+            if missing is not None:  # before the broadcast: afterwards it would copy every member
+                field[..., levels.index(missing)] = np.nan
         shape = (len(inits), len(leads)) + ((members,) if members else ()) + field.shape
         view = np.broadcast_to(field, shape)
         dims = ["init_time", "lead_time"] + (["ensemble_member"] if members else []) + \
@@ -117,10 +119,9 @@ def _store(members: int | None = None):
     plev = {**coords, "pressure_level": np.array(levels)}
     pressure = xr.Dataset({
         "temperature": var(20.0, -40.0, celsius, levels), "geopotential_height": var(50.0, 5000.0, "m", levels),
-        "specific_humidity": var(0.001, 0.001, "1", levels), "wind_u": var(5.0, 10.0, "m s-1", levels),
+        "specific_humidity": var(0.001, 0.001, "1", levels, missing=10), "wind_u": var(5.0, 10.0, "m s-1", levels),
         "wind_v": var(5.0, -3.0, "m s-1", levels),
     }, coords=plev)
-    pressure["specific_humidity"] = pressure["specific_humidity"].where(pressure.pressure_level != 10)
     return surface, pressure, {"store": "synthetic", "snapshot_id": "test"}
 
 

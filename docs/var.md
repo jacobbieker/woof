@@ -556,7 +556,7 @@ accumulation at every step (`jcdfi_add_forcing`).
 Gate: `test_l1_jcdfi_against_wrfda` in `tests/test_var_outer4d.py`
 (`WOOF_WRFDA481_4DVAR_L1_JCDFI_DIR` or `WOOF_WRFDA471_4DVAR_L1_JCDFI_DIR` =
 `tools/wrfda_oracle/run_4dvar.sh l1`'s run directory with `JCDFI_USE=1` and
-`VER=4.8.1` or `4.7.1`; CUDA). On the two-loop L1 run with
+`VER=4.8.1` or `4.7.1`; backends as L1). On the two-loop L1 run with
 `jcdfi_diag` alone (pb, 2026-12-08), `Jc` is 137.479 / 137.388 (woof /
 WRFDA) in loop 1 and 27.330 / 27.166 in loop 2. The dot product of the
 window's DFI accumulation with its adjoint agrees to 2.2e-15. Those numbers
@@ -617,7 +617,7 @@ hybrid's, `B^(1/2) v + sum_n alpha_n x'_n` (`da_transform_vtoy.inc` 45-50:
 - **Gate.** `test_l1_hybrid_against_wrfda` in `tests/test_var_outer4d.py`
   (`WOOF_WRFDA481_4DVAR_L1HYB_DIR` or `WOOF_WRFDA471_4DVAR_L1HYB_DIR` =
   `tools/wrfda_oracle/run_4dvar.sh l1`'s run directory with `ENS=10` and
-  two loops, `NL_SET=wrfvar1.write_increments=.false.`; CUDA) runs
+  two loops, `NL_SET=wrfvar1.write_increments=.false.`; backends as L1) runs
   `"wrfda"` against WRFDA 4.8.1 and 4.7.1 to the L1 tolerances.
   `test_l1_hybrid_write_increments_against_wrfda`
   (`WOOF_WRFDA481_4DVAR_L1HYBWI_DIR`, the lane with `.true.`, the script's
@@ -782,7 +782,7 @@ Tests:
 - The L1 gate, `test_l1_two_outer_loops_against_wrfda`
   (`WOOF_WRFDA481_4DVAR_L1_DIR` or `WOOF_WRFDA471_4DVAR_L1_DIR` =
   `tools/wrfda_oracle/run_4dvar.sh l1`'s run
-  directory (`VER=4.8.1` or `4.7.1`), `MAX_EXT_ITS` 1 or 2; CUDA, `WOOF_TEST_VAR4D_BACKEND=cuda`;
+  directory (`VER=4.8.1` or `4.7.1`), `MAX_EXT_ITS` 1 or 2; `WOOF_TEST_VAR4D_BACKEND` `cuda` or `host`;
   `tests/_var4d_l1.py`). L1 is the tutorial case (2008-02-05 12-18Z, 7
   slots) with no physics and `diff_opt 0`, on WRF's default dynamics
   (`damp_opt 3`, `emdiv 0.01`, `moist_adv_opt 1`), which P3a's window
@@ -828,7 +828,7 @@ Tests:
 - The L0 gate, `test_l0_tutorial_against_wrfda`
   (`WOOF_WRFDA481_4DVAR_L0_DIR` or `WOOF_WRFDA471_4DVAR_L0_DIR` =
   `tools/wrfda_oracle/run_4dvar.sh l0`'s run
-  directory; CUDA; `tests/_var4d_l0.py`). L0 is the tutorial as shipped:
+  directory; backends as L1; `tests/_var4d_l0.py`). L0 is the tutorial as shipped:
   - the nonlinear model runs full physics (WSM3, Kain-Fritsch, YSU, the
     MM5 surface layer, thermal diffusion, RRTM and Dudhia, and
     `mp_zero_out 2`), with `diff_opt 1` / `km_opt 4`;
@@ -998,8 +998,8 @@ dot-product test with and without `w`, and through `FourDObsTerm` with a TL mode
 
 WRFDA's radar assimilation (`use_radarobs`; `var/da/da_radar`, the same code in 4.8.1 and 4.7.1), ported from
 WRFDA 4.8.1 in `woof.da.var.radar_wrfda`: Doppler radial velocity (`use_radar_rv`) and rain, snow and graupel
-retrieved from reflectivity (`use_radar_rhv`, `radar_rhv_opt = 1`), and humidity (`use_radar_rqv`), for 3D-Var
-and FGAT.
+retrieved from reflectivity (`use_radar_rhv`, `radar_rhv_opt = 1`), and humidity (`use_radar_rqv`), for 3D-Var,
+FGAT, the hybrid 3DEnVar, 4DEnVar, 4D-Var and hybrid 4D-Var.
 
 ```
 woof var --be be.dat --obs ob.ascii --first-guess fg --out bundle --radar-obs ob.radar [--radar-max-error-rv 5]
@@ -1039,7 +1039,16 @@ woof var ... --fgat-obs ob01.ascii --fgat-first-guess fg01 --fgat-radar-obs ob01
 - **The increment.** `H'` sees `u` and `v`. With `--cloud-cv-options` 2 or 3 it also sees the rain increment through
   `vt`. WRFDA's 3D-Var gives `w` an increment for radar only with `cloud_cv_options = 1`, which is not ported. `p`, `ps`
   and `rho` in `vt` are not perturbed, as in WRFDA. In FGAT each slot's `H'` is about its own first guess.
-- **Refused.** `--4dvar`, an ensemble, `--4denvar` and `--multi-inc` with radar, one file for FGAT or one per
+- **Ensembles.** The hybrid 3DEnVar and 4DEnVar take radar as they take other observations; in 4DEnVar a slot's radar
+  sees that slot's increment. With `--alpha-hydrometeors` the retrieved hydrometeors and the rain in `Vr` also draw on
+  the members' hydrometeors.
+- **4D-Var** (`--4dvar`, with `--fgat-radar-obs`). A slot's radar sees the TL model's state at that slot: its winds, its
+  vertical velocity `w` and, with `--cloud-cv-options` 2 or 3, its rain, snow and graupel (`da_transfer_wrftltoxa`). Rain
+  the model does not carry (WSM3's snow and graupel, for one) has no gradient there. On woof's own forecast trajectory the slots carry the
+  forecast's hydrometeors and 2 m fields. The comparison with WRFDA is [below](#radar-in-4d-var-against-wrfda).
+- **Refused.** `--multi-inc` with radar, retrieved humidity with several outer loops, retrieved hydrometeors in 4D-Var
+  with several outer loops (radial velocity is taken in every loop), retrieved humidity with `--nl-model window` unless
+  `--radar-cloud-base level1` is given (that run has no 2 m fields), one file for FGAT or one per
   slot for 3D-Var, and a slot count other than the observation files'. The reflectivity operators (`use_radar_rf`), the
   background-dependent retrieval (`radar_rhv_opt = 2`) and `cloud_cv_options = 1` are not ported.
 - **The bundle.** The files' names and SHA-256 and the options go into `recipe_sha256`; `notes.var.radar` has the
@@ -1088,7 +1097,8 @@ the winds by at most 0.012 m/s. In the FGAT run they change rain by at most 0.17
 Three more faults are corrected by default and kept in exact mode. With `radar_non_precip_opt = 0`
 ("off") WRFDA still retrieves from echo-free levels, and so assimilates zero rain, snow and graupel there. At
 exactly 0 C it retrieves dry snow from a reflectivity whose snow part is all wet, which gives zero snow. In FGAT with
-a WSM3 first guess, a slot keeps the ice and snow of the slot set up before it wherever it is above freezing.
+a WSM3 first guess, a slot keeps the ice and snow of the slot set up before it wherever it is above freezing, and a slot whose
+file lacks a species (a `wrfinput` as the first slot has no snow or graupel) that slot's.
 
 With the retrieved humidity, in the same way:
 
@@ -1101,9 +1111,40 @@ With the retrieved humidity, in the same way:
 The humidity operator's `dln(qs)/dT` is the Magnus derivative `17.67 * 243.5 / (t + 243.5)^2` with `t` in degrees Celsius.
 WRFDA puts kelvin into it, which makes the temperature's part 4 to 5 times too small. woof uses Celsius by default and WRFDA's
 words in exact mode. The cloud base's surface fields (2 m temperature and humidity, terrain) have the surface pressure's
-exchanged corner weights in WRFDA; those are corrected and kept in the same way. With the corrections (the humidity operator's temperature term and the cloud base's corner weights) the synthetic case's analyses
-  move by at most 0.14 m/s, 0.30 K and 0.15 g/kg with conventional data, 0.13 m/s, 0.40 K and 0.40 g/kg in FGAT, and
-  0.69 m/s, 0.56 K and 0.10 g/kg with radar alone, where the temperature and wind increments are about four times WRFDA's.
+exchanged corner weights in WRFDA; those are corrected and kept in the same way. With both corrections
+the synthetic case's analyses move by at most 0.14 m/s, 0.30 K and 0.15 g/kg with conventional data, 0.13 m/s, 0.40 K
+and 0.40 g/kg in FGAT, and 0.69 m/s, 0.56 K and 0.10 g/kg with radar alone, where the temperature and wind increments
+are about four times WRFDA's.
+
+With an ensemble of ten members and their hydrometeors (`--alpha-hydrometeors`), all three observed quantities,
+conventional data and `--radar-null-echo`, in the same way:
+
+| run | `J0` | final `J` (iterations) |
+|---|---|---|
+| hybrid 3DEnVar | 35858.942 | 25372.904 (37) |
+| 4DEnVar, 7 slots, first outer loop | 69990.148 | 44972.212 (38) |
+
+### Radar in 4D-Var against WRFDA
+
+The full 4D-Var tutorial (90x60x41, 6 h window, 7 slots, `cloud_cv_options = 3`) against compiled WRFDA + WRFPLUS 4.8.1, with
+synthetic radar data made for the test, all three observed quantities and `--radar-null-echo`. The hybrid has ten members and
+`--alpha-hydrometeors`. woof's slots come from its own forecast and WRFDA's from WRF's, so these agree to a tolerance
+and not word for word:
+
+| run | `J0`, woof / WRFDA | first gradient norm | final `J`, woof / WRFDA | iterations |
+|---|---|---|---|---|
+| hybrid, no radar | 57236.80 / 57214.72 (+0.04%) | +11.8% | 35392.39 / 35379.89 (+0.04%) | 45 / 41 |
+| radar | 69698.03 / 69675.91 (+0.03%) | +9.7% | 47539.29 / 47553.45 (-0.03%) | 42 / 35 |
+| hybrid and radar | 69698.03 / 69675.91 (+0.03%) | +13.1% | 47114.71 / 47101.37 (+0.03%) | 47 / 43 |
+
+The gradient's difference is the plain 4D-Var's too (8.6% without radar or ensemble): it comes from the linear model, not
+the observations. The increments correlate with WRFDA's as follows:
+
+| run | wind, temperature, pressure | water vapour | cloud and rain |
+|---|---|---|---|
+| hybrid, no radar | 0.998 to 0.999 | 0.957 | 0.989 |
+| radar | 0.997 to 0.999 | 0.974 | 0.991 to 1.000 |
+| hybrid and radar | 0.998 to 0.999 | 0.973 | 0.990 to 1.000 |
 
 ## Multi-incremental (opt-in, experimental)
 
@@ -1230,7 +1271,7 @@ Tests:
   aside), and WRFDA's matching finds exactly the reports whose ids fit in
   five characters.
 - The gate, `test_multi_inc_against_wrfda` in `tests/test_var_outer4d.py`
-  (CUDA; `tests/_var4d_mi.py`). The tutorial's 90x60 grid cannot be
+  (backends as L1; `tests/_var4d_mi.py`). The tutorial's 90x60 grid cannot be
   thinned (89 and 59 are prime), so the lane crops it by one point per
   side to 88x58. That thins by 3 to 30x20 (dx 180 km, time step 900 s, a
   29x19 `be.dat` from the tutorial's bin-type-5 file). The lane is L1
@@ -1586,7 +1627,8 @@ through the ensemble's covariances, and a hydrometeor observation changes the ot
   `qcloud.e001` .. `qgraup.eNNN` (written for `mp_physics` 6 and most later ones).
 
 It works in the hybrid 3DEnVar, the FGAT hybrid and 4DEnVar (each slot its own perturbations). Hybrid 4D-Var
-takes it by the same code at the window's start, with no WRFDA comparison.
+takes it by the same code at the window's start; its comparison with WRFDA is in
+[Radar in 4D-Var against WRFDA](#radar-in-4d-var-against-wrfda).
 
 Against WRFDA 4.8.1 (`ah3-*` in `tests/test_var_cloud_cv.py`; option 3, ten perturbed WSM6 forecasts as members,
 200 km, `alpha_vertloc_opt = 2`): a snow observation with

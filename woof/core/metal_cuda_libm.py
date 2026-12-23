@@ -92,7 +92,7 @@ def source_text(environ=None) -> str:
     if not path.is_file():
         raise RuntimeError(
             f"{VARIABLE}=1 needs the opt-in transcription of CUDA's binary64 libm, {path}, which only a source "
-            f"checkout carries (no wheel does; see NOTICE); {SOURCE_VARIABLE} names another copy")
+            f"checkout carries (no wheel or container image does; see NOTICE); {SOURCE_VARIABLE} names another copy")
     return path.read_text(encoding="utf-8")
 
 

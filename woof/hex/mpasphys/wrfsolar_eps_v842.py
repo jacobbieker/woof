@@ -58,12 +58,9 @@ harmonics need no neighbours) and is handled as hex's SPPT and SKEB handle
 it (``MeshHarmonics.cell_mask``): the lateral-boundary zone (``bdyMaskCell``
 > 0), which the boundary series drives, carries zero perturbation.
 
-MAD-WRF (madwrf_opt, mp_physics = 96, madwrf_cldinit) is refused by name on
-this route: woof's MPAS initialization (the Rust init engine) writes no qc,
-qi or qs (woof/hex/hrrr_intermediate.py), so MAD-WRF's passively advected
-hydrometeors and its tracers would start from zero and nudge toward zero,
-and its cloud initialization is a real.exe step reading metgrid's
-CLDMASK/BRTEMP/CLDTOPZ/CLDBASEZ, which no MPAS init door carries.
+MAD-WRF's hydrometeor tracers (madwrf_opt = 2) are WOOF's &madwrf group on
+this route (madwrf_v842); :func:`refuse_madwrf` keeps refusing every MAD-WRF
+key on the RRFS fork route.
 """
 from __future__ import annotations
 
@@ -90,18 +87,15 @@ OPTIONS: dict[str, tuple[str, Any]] = {
     "config_multi_perturb_degree": ("degree", 48),
 }
 
-#: MAD-WRF's keys, refused by name wherever an MPAS namelist carries them.
+#: MAD-WRF's keys, refused by name wherever an RRFS fork namelist carries them.
 MADWRF_KEYS = ("madwrf_opt", "madwrf_cldinit", "madwrf_dt_relax", "madwrf_dt_nudge",
                "config_madwrf_opt", "config_madwrf_cldinit", "config_madwrf_dt_relax",
-               "config_madwrf_dt_nudge")
+               "config_madwrf_dt_nudge", "tracer_pblmix", "config_tracer_pblmix")
 MADWRF_REFUSAL = (
-    "MAD-WRF is not ported to the MPAS route: woof's MPAS initialization (the "
-    "Rust init engine) writes no qc, qi or qs, so MAD-WRF's passively advected "
-    "hydrometeors (mp_physics = 96) and its TR_QC/TR_QI/TR_QS tracers would "
-    "start from zero and the nudge would relax toward zero, and its cloud "
-    "initialization (madwrf_cldinit) is a real.exe step that reads metgrid's "
-    "CLDMASK/BRTEMP/CLDTOPZ/CLDBASEZ, which no MPAS init door carries. Run "
-    "MAD-WRF on a WRF domain (woof/core/madwrf.py)")
+    "MAD-WRF is not ported to the RRFS fork route: its hydrometeor tracers "
+    "(madwrf_opt = 2) run on the MPAS v8.4.2 suite route (WOOF's &madwrf "
+    "group, woof.hex.mpasphys.madwrf_v842), and the whole of MAD-WRF on a WRF "
+    "domain (woof/core/madwrf.py)")
 
 
 @dataclass(frozen=True)
@@ -140,7 +134,6 @@ def refuse_madwrf(groups: Mapping[str, Mapping[str, Any]]) -> None:
 
 def resolve(groups: Mapping[str, Mapping[str, Any]]) -> EpsOptions | None:
     """``&wrfsolar_eps`` (None when absent or multi_perturb is off)."""
-    refuse_madwrf(groups)
     supplied = {str(k).casefold(): v for k, v in groups.get(GROUP, {}).items()}
     if not supplied:
         return None

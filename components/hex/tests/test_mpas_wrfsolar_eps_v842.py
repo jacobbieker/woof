@@ -1,9 +1,9 @@
 """WRF-Solar EPS on the MPAS-A v8.4.2 suite route (&wrfsolar_eps) and
-MAD-WRF's refusal there (woof/hex/mpasphys/wrfsolar_eps_v842.py).
+MAD-WRF's keys outside its own &madwrf group (woof/hex/mpasphys/madwrf_v842.py).
 
 * the option resolves off by default, on with a scheme switch, and is
   refused where its seat does not run, by name for MYNN/Noah hooks, and on
-  the RRFS fork route; MAD-WRF's keys are refused by name everywhere;
+  the RRFS fork route; MAD-WRF's keys are refused by name outside &madwrf;
 * the patterns follow WRF's cadence (first step, then every stepsp), are
   bounded by the table's cutoff, and a restored provider continues word for
   word;
@@ -78,7 +78,7 @@ def test_refusals_name_the_breakage(eps, backends, physics, match):
 def test_madwrf_is_refused_by_name(group, key):
     text = _namelist() + f"&{group}\n {key}=1\n/\n" if group != "physics" else \
         _namelist(physics={key: 1})
-    with pytest.raises(ValueError, match="MAD-WRF is not ported to the MPAS route"):
+    with pytest.raises(ValueError, match="MAD-WRF on the MPAS suite route is WOOF's &madwrf group"):
         resolve_namelist(text, default_backend="hex-cuda")
 
 

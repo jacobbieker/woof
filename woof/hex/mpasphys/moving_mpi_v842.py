@@ -140,6 +140,10 @@ def rank_carrier(carrier):
         # Every rank learns that the carrier holds a wave state, and its clock origin (runtime_v842 checks the wave
         # mode; waves.attach_mpas reads the origin); the state itself reaches rank 0 alone (wave_state below).
         result['waves'] = wave_marker(carrier['waves'])
+    if carrier.get('obs_nudging') is not None:
+        # A marker, not the report book: ranks have no observation-nudging seat, and runtime_v842 refuses a resume
+        # that drops the forcing.  Without it a nudged checkpoint resumed on ranks ran on unforced.
+        result['obs_nudging'] = True
     return result
 
 

@@ -58,6 +58,7 @@ The files here are distributed under the same terms, without any warranty (secti
 | `kernels/lengthscaleeq.cuh` | `src/turbulence/lengthscaleeq.F90` (`a77b407a`) |
 | `kernels/internal_wave.cuh` | `src/turbulence/internal_wave.F90` (`70d112ef`) |
 
-`tools/translate.py` writes the `.cuh` files from that source; `--check` compares. `kernels/column.cuh`,
+`tools/translate.py` writes the `.cuh` files from that source; `--check` compares. It adds woof's own corrections,
+marked as such, to `potentialml.cuh`. `kernels/column.cuh`,
 `kernels/interface.cu` and `mixing.py` are written by hand. `oracle/cases.py` holds the test namelists, and
 `tests/fixtures/oracle-gotm.npz` what E3SM's step with GOTM gives for them.

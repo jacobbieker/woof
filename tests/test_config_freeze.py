@@ -373,6 +373,10 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     assert groundwater.kw_only and groundwater.default == 30.0
     assert names.index("wtddt")==names.index("opt_tdrn")+1
     names.remove("wtddt")
+    # Per-cell spacing on hex meshes, appended: unset is the drag's, on by default there.
+    assert names.pop() == "physics_cell_dx"
+    assert RunConfig.__dataclass_fields__["physics_cell_dx"].default is None
+    assert RunConfig.__dataclass_fields__["physics_cell_dx"].kw_only
     # The ice a Kessler nest leaves its parent (finding FQ22), appended.
     from woof import correct_mode as _cm21
     assert names.pop() == "nest_keeps_parent_ice"
@@ -421,7 +425,7 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     # default; 'wrf_461' keeps 4.6.1 through 4.8.0's.
     # WRF 4.8.0's chem_prep dry density (C1), appended keyword-only at the
     # 4.8.0/4.8.1 default; 'wrf_471' keeps 4.6.1/4.7.1's moist rho.
-    # Blowing-snow sublimation (opt-in, not WRF), appended off.
+    # Blowing-snow sublimation (opt-in), appended off.
     assert names.pop() == "blowing_snow"
     assert RunConfig.__dataclass_fields__["blowing_snow"].default == "off"
     assert RunConfig.__dataclass_fields__["blowing_snow"].kw_only
@@ -1388,6 +1392,7 @@ def _check_frozen_defaults(actual):
     assert actual.pop("chem_prep_version") == "wrf_480"
     # Per-cell cumulus spacing on hex meshes (opt-in), off.
     assert actual.pop("cumulus_cell_dx") is False
+    assert actual.pop("physics_cell_dx") is None
     # Blowing-snow sublimation (opt-in), off.
     assert actual.pop("blowing_snow") == "off"
     # The per-second sixth-order filter (FQ20).

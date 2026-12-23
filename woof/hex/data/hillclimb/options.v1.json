@@ -4,8 +4,8 @@
   "allowed": 114,
   "allowed_with_gradient": 18,
   "customer": 64,
-  "in_track": 528,
-  "options": 4119,
+  "in_track": 546,
+  "options": 4204,
   "with_gradient": 24
  },
  "engine": {
@@ -4692,6 +4692,656 @@
     "table": "argparse"
    },
    "why": "an option of the derivative door `hillclimb grad` runs; not a forecast option"
+  },
+  "amr.frames.onto": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "a history frame on the mesh to use (default: the run's first mesh)",
+   "gradient": {
+    "available": false
+   },
+   "id": "amr.frames.onto",
+   "in_track": "no",
+   "kind": "path",
+   "metavar": "FRAME",
+   "source": {
+    "dest": "onto",
+    "door": "woof hex amr frames",
+    "flag": "--onto",
+    "flags": [
+     "--onto"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "amr.frames.out": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "",
+   "gradient": {
+    "available": false
+   },
+   "id": "amr.frames.out",
+   "in_track": "no",
+   "kind": "path",
+   "source": {
+    "dest": "out",
+    "door": "woof hex amr frames",
+    "flag": "--out",
+    "flags": [
+     "--out"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "amr.numerics": {
+   "allowed": false,
+   "choices": [
+    "fast",
+    "strict"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "kernel numerics: 'fast' (the default) compiles with FMA contraction and flush-to-zero (IEEE division and square root kept; land surface keeps its subnormals); 'strict' compiles every kernel the way the bitwise proofs measured it and is the opt-in for byte-identity to native MPAS-A. Same key as the namelist's config_numerics and the WOOF_HEX_NUMERICS environment variable",
+   "gradient": {
+    "available": false
+   },
+   "id": "amr.numerics",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "dest": "numerics",
+    "door": "woof hex amr",
+    "flag": "--numerics",
+    "flags": [
+     "--numerics"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "amr.prepare.case": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "",
+   "gradient": {
+    "available": false
+   },
+   "id": "amr.prepare.case",
+   "in_track": "no",
+   "kind": "path",
+   "source": {
+    "dest": "case",
+    "door": "woof hex amr prepare",
+    "flag": "--case",
+    "flags": [
+     "--case"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "amr.prepare.casedir": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "",
+   "gradient": {
+    "available": false
+   },
+   "id": "amr.prepare.casedir",
+   "in_track": "no",
+   "kind": "path",
+   "source": {
+    "dest": "casedir",
+    "door": "woof hex amr prepare",
+    "flag": "--casedir",
+    "flags": [
+     "--casedir"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "amr.prepare.geog": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "",
+   "gradient": {
+    "available": false
+   },
+   "id": "amr.prepare.geog",
+   "in_track": "no",
+   "kind": "path",
+   "source": {
+    "dest": "geog",
+    "door": "woof hex amr prepare",
+    "flag": "--geog",
+    "flags": [
+     "--geog"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "amr.prepare.threads": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "",
+   "gradient": {
+    "available": false
+   },
+   "id": "amr.prepare.threads",
+   "in_track": "no",
+   "kind": "int",
+   "source": {
+    "dest": "threads",
+    "door": "woof hex amr prepare",
+    "flag": "--threads",
+    "flags": [
+     "--threads"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "amr.prepare.tile_workers": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "",
+   "gradient": {
+    "available": false
+   },
+   "id": "amr.prepare.tile_workers",
+   "in_track": "no",
+   "kind": "int",
+   "source": {
+    "dest": "tile_workers",
+    "door": "woof hex amr prepare",
+    "flag": "--tile-workers",
+    "flags": [
+     "--tile-workers"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "amr.run.case": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "",
+   "gradient": {
+    "available": false
+   },
+   "id": "amr.run.case",
+   "in_track": "no",
+   "kind": "path",
+   "source": {
+    "dest": "case",
+    "door": "woof hex amr run",
+    "flag": "--case",
+    "flags": [
+     "--case"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "amr.run.casedir": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "",
+   "gradient": {
+    "available": false
+   },
+   "id": "amr.run.casedir",
+   "in_track": "no",
+   "kind": "path",
+   "source": {
+    "dest": "casedir",
+    "door": "woof hex amr run",
+    "flag": "--casedir",
+    "flags": [
+     "--casedir"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "amr.run.device": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "",
+   "gradient": {
+    "available": false
+   },
+   "id": "amr.run.device",
+   "in_track": "no",
+   "kind": "string",
+   "source": {
+    "dest": "device",
+    "door": "woof hex amr run",
+    "flag": "--device",
+    "flags": [
+     "--device"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "amr.run.forecast_arg": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": [],
+   "description": "",
+   "gradient": {
+    "available": false
+   },
+   "id": "amr.run.forecast_arg",
+   "in_track": "no",
+   "kind": "list",
+   "source": {
+    "dest": "forecast_arg",
+    "door": "woof hex amr run",
+    "flag": "--forecast-arg",
+    "flags": [
+     "--forecast-arg"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "amr.run.history_every_minutes": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": 60.0,
+   "description": "",
+   "gradient": {
+    "available": false
+   },
+   "id": "amr.run.history_every_minutes",
+   "in_track": "no",
+   "kind": "float",
+   "source": {
+    "dest": "history_every_minutes",
+    "door": "woof hex amr run",
+    "flag": "--history-every-minutes",
+    "flags": [
+     "--history-every-minutes"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "amr.run.hours": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "",
+   "gradient": {
+    "available": false
+   },
+   "id": "amr.run.hours",
+   "in_track": "no",
+   "kind": "float",
+   "source": {
+    "dest": "hours",
+    "door": "woof hex amr run",
+    "flag": "--hours",
+    "flags": [
+     "--hours"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "amr.run.nest_triggers": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "a [hex_nests] table: start nests on its conditions (woof hex add-nest OUT --watch runs them)",
+   "gradient": {
+    "available": false
+   },
+   "id": "amr.run.nest_triggers",
+   "in_track": "no",
+   "kind": "path",
+   "metavar": "FILE",
+   "source": {
+    "dest": "nest_triggers",
+    "door": "woof hex amr run",
+    "flag": "--nest-triggers",
+    "flags": [
+     "--nest-triggers"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "amr.run.out": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "",
+   "gradient": {
+    "available": false
+   },
+   "id": "amr.run.out",
+   "in_track": "no",
+   "kind": "path",
+   "source": {
+    "dest": "out",
+    "door": "woof hex amr run",
+    "flag": "--out",
+    "flags": [
+     "--out"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "amr.run.resident": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": true,
+   "description": "one forecast process per epoch (default: one process keeps the state on the card)",
+   "gradient": {
+    "available": false
+   },
+   "id": "amr.run.resident",
+   "in_track": "no",
+   "kind": "bool",
+   "source": {
+    "dest": "resident",
+    "door": "woof hex amr run",
+    "false_flag": "--no-resident",
+    "flags": [
+     "--no-resident"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "amr.run.resume": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": false,
+   "description": "continue the run in --out from the newest state on disk",
+   "gradient": {
+    "available": false
+   },
+   "id": "amr.run.resume",
+   "in_track": "no",
+   "kind": "bool",
+   "source": {
+    "dest": "resume",
+    "door": "woof hex amr run",
+    "flags": [
+     "--resume"
+    ],
+    "table": "argparse",
+    "true_flag": "--resume"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "amr.run.seal_every_hours": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": 0.0,
+   "description": "write the state to disk this often, so --resume can continue after a crash (default: never)",
+   "gradient": {
+    "available": false
+   },
+   "id": "amr.run.seal_every_hours",
+   "in_track": "no",
+   "kind": "float",
+   "source": {
+    "dest": "seal_every_hours",
+    "door": "woof hex amr run",
+    "flag": "--seal-every-hours",
+    "flags": [
+     "--seal-every-hours"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "amr.stage.case": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "",
+   "gradient": {
+    "available": false
+   },
+   "id": "amr.stage.case",
+   "in_track": "no",
+   "kind": "path",
+   "source": {
+    "dest": "case",
+    "door": "woof hex amr stage",
+    "flag": "--case",
+    "flags": [
+     "--case"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "amr.stage.casedir": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "",
+   "gradient": {
+    "available": false
+   },
+   "id": "amr.stage.casedir",
+   "in_track": "no",
+   "kind": "path",
+   "source": {
+    "dest": "casedir",
+    "door": "woof hex amr stage",
+    "flag": "--casedir",
+    "flags": [
+     "--casedir"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "amr.stage.source": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "",
+   "gradient": {
+    "available": false
+   },
+   "id": "amr.stage.source",
+   "in_track": "no",
+   "kind": "string",
+   "source": {
+    "dest": "source",
+    "door": "woof hex amr stage",
+    "flag": "--source",
+    "flags": [
+     "--source"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "amr.stage.staged": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": [],
+   "description": "",
+   "gradient": {
+    "available": false
+   },
+   "id": "amr.stage.staged",
+   "in_track": "no",
+   "kind": "list",
+   "source": {
+    "dest": "staged",
+    "door": "woof hex amr stage",
+    "flag": "--staged",
+    "flags": [
+     "--staged"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
   },
   "arwen.afwa.afwa_bad_data_check": {
    "allowed": false,
@@ -38686,6 +39336,62 @@
    },
    "why": "paths, cards, output, logging, fetching or test words: set by the runner or not at all; none changes the scored fields"
   },
+  "env.WOOF_DETERMINISM": {
+   "allowed": false,
+   "choices": [
+    "0",
+    "1"
+   ],
+   "class": "numerics",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "unmeasured"
+   },
+   "customer": false,
+   "default": null,
+   "description": "read by woof/hex/refine_run.py",
+   "gradient": {
+    "available": false
+   },
+   "id": "env.WOOF_DETERMINISM",
+   "in_track": "generic",
+   "kind": "enum",
+   "source": {
+    "read_in": "woof/hex/refine_run.py",
+    "table": "environment",
+    "word": "WOOF_DETERMINISM"
+   },
+   "why": "unreviewed for the bench: a generic engine word (speed, memory or validation) with no stated effect on the gfs_v17 forecast; a rule in woof.hex.hillclimb.options.RULES allows it"
+  },
+  "env.WOOF_ENABLE_PPR": {
+   "allowed": false,
+   "choices": [
+    "0",
+    "1"
+   ],
+   "class": "numerics",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "unmeasured"
+   },
+   "customer": false,
+   "default": null,
+   "description": "read by woof/hex/mpas_ocean_e3sm/vertical_remap.py",
+   "gradient": {
+    "available": false
+   },
+   "id": "env.WOOF_ENABLE_PPR",
+   "in_track": "generic",
+   "kind": "enum",
+   "source": {
+    "read_in": "woof/hex/mpas_ocean_e3sm/vertical_remap.py",
+    "table": "environment",
+    "word": "WOOF_ENABLE_PPR"
+   },
+   "why": "unreviewed for the bench: a generic engine word (speed, memory or validation) with no stated effect on the gfs_v17 forecast; a rule in woof.hex.hillclimb.options.RULES allows it"
+  },
   "env.WOOF_FAST_ARENA_CAP_MIB": {
    "allowed": true,
    "choices": [
@@ -40887,6 +41593,34 @@
     "word": "WOOF_HEX_BOUNDARY_STREAMED"
    },
    "why": "leaves the gfs_v17 global track (another route or a shape the bench does not run)"
+  },
+  "env.WOOF_HEX_BRANCH_CHILD": {
+   "allowed": false,
+   "choices": [
+    "0",
+    "1"
+   ],
+   "class": "numerics",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "unmeasured"
+   },
+   "customer": false,
+   "default": null,
+   "description": "read by woof/hex/branch_ensemble.py",
+   "gradient": {
+    "available": false
+   },
+   "id": "env.WOOF_HEX_BRANCH_CHILD",
+   "in_track": "generic",
+   "kind": "enum",
+   "source": {
+    "read_in": "woof/hex/branch_ensemble.py",
+    "table": "environment",
+    "word": "WOOF_HEX_BRANCH_CHILD"
+   },
+   "why": "unreviewed for the bench: a generic engine word (speed, memory or validation) with no stated effect on the gfs_v17 forecast; a rule in woof.hex.hillclimb.options.RULES allows it"
   },
   "env.WOOF_HEX_CACHE_BOUNDARY_FORCING_INDICES": {
    "allowed": false,
@@ -45313,6 +46047,34 @@
    },
    "why": "paths, cards, output, logging, fetching or test words: set by the runner or not at all; none changes the scored fields"
   },
+  "env.WOOF_HEX_KF_STATE": {
+   "allowed": false,
+   "choices": [
+    "0",
+    "1"
+   ],
+   "class": "numerics",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "unmeasured"
+   },
+   "customer": false,
+   "default": null,
+   "description": "read by woof/hex/mpasphys/kf_start_state.py",
+   "gradient": {
+    "available": false
+   },
+   "id": "env.WOOF_HEX_KF_STATE",
+   "in_track": "generic",
+   "kind": "enum",
+   "source": {
+    "read_in": "woof/hex/mpasphys/kf_start_state.py",
+    "table": "environment",
+    "word": "WOOF_HEX_KF_STATE"
+   },
+   "why": "unreviewed for the bench: a generic engine word (speed, memory or validation) with no stated effect on the gfs_v17 forecast; a rule in woof.hex.hillclimb.options.RULES allows it"
+  },
   "env.WOOF_HEX_KIM_GWD_DIR": {
    "allowed": false,
    "choices": [
@@ -46158,6 +46920,63 @@
    },
    "why": "leaves the gfs_v17 global track (another route or a shape the bench does not run)"
   },
+  "env.WOOF_HEX_LTS_INTERFACE_DAMPING": {
+   "allowed": false,
+   "choices": [
+    "0",
+    "1"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "unmeasured"
+   },
+   "customer": false,
+   "default": null,
+   "description": "divergence damping is left off the edges they share (`WOOF_HEX_LTS_INTERFACE_DAMPING=off`, the default).",
+   "gradient": {
+    "available": false
+   },
+   "id": "env.WOOF_HEX_LTS_INTERFACE_DAMPING",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "doc": "docs/fullstep-local-timestep.md",
+    "read_in": "woof/hex/fullstep_lts_admission.py",
+    "table": "environment",
+    "word": "WOOF_HEX_LTS_INTERFACE_DAMPING"
+   },
+   "why": "leaves the gfs_v17 global track (another route or a shape the bench does not run)"
+  },
+  "env.WOOF_HEX_LTS_REFERENCE_SPACING_M": {
+   "allowed": false,
+   "choices": [
+    "0",
+    "1"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "unmeasured"
+   },
+   "customer": false,
+   "default": null,
+   "description": "read by woof/hex/fullstep_lts_admission.py",
+   "gradient": {
+    "available": false
+   },
+   "id": "env.WOOF_HEX_LTS_REFERENCE_SPACING_M",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "read_in": "woof/hex/fullstep_lts_admission.py",
+    "table": "environment",
+    "word": "WOOF_HEX_LTS_REFERENCE_SPACING_M"
+   },
+   "why": "leaves the gfs_v17 global track (another route or a shape the bench does not run)"
+  },
   "env.WOOF_HEX_LTS_STREAM_ORDERED": {
    "allowed": false,
    "choices": [
@@ -46380,6 +47199,34 @@
     "read_in": "woof/hex/cuda_backend/compaction.py",
     "table": "environment",
     "word": "WOOF_HEX_MESH_COMPACT"
+   },
+   "why": "leaves the gfs_v17 global track (another route or a shape the bench does not run)"
+  },
+  "env.WOOF_HEX_MESH_EPOCH": {
+   "allowed": false,
+   "choices": [
+    "0",
+    "1"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "unmeasured"
+   },
+   "customer": false,
+   "default": null,
+   "description": "read by woof/hex/fullstep_lts_admission.py",
+   "gradient": {
+    "available": false
+   },
+   "id": "env.WOOF_HEX_MESH_EPOCH",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "read_in": "woof/hex/fullstep_lts_admission.py",
+    "table": "environment",
+    "word": "WOOF_HEX_MESH_EPOCH"
    },
    "why": "leaves the gfs_v17 global track (another route or a shape the bench does not run)"
   },
@@ -48087,7 +48934,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "read by woof/hex/mpasphys/runtime_v842.py",
+   "description": "read by woof/hex/moisture_forcing_v841.py",
    "gradient": {
     "available": false
    },
@@ -48095,7 +48942,7 @@
    "in_track": "no",
    "kind": "enum",
    "source": {
-    "read_in": "woof/hex/mpasphys/runtime_v842.py",
+    "read_in": "woof/hex/moisture_forcing_v841.py",
     "table": "environment",
     "word": "WOOF_HEX_MPAS_LB1"
    },
@@ -51822,6 +52669,34 @@
    },
    "why": "leaves the gfs_v17 global track (another route or a shape the bench does not run)"
   },
+  "env.WOOF_HEX_RW_MPAS_PATCH": {
+   "allowed": false,
+   "choices": [
+    "0",
+    "1"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "unmeasured"
+   },
+   "customer": false,
+   "default": null,
+   "description": "read by woof/hex/engines.py",
+   "gradient": {
+    "available": false
+   },
+   "id": "env.WOOF_HEX_RW_MPAS_PATCH",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "read_in": "woof/hex/engines.py",
+    "table": "environment",
+    "word": "WOOF_HEX_RW_MPAS_PATCH"
+   },
+   "why": "leaves the gfs_v17 global track (another route or a shape the bench does not run)"
+  },
   "env.WOOF_HEX_RW_MPAS_REMAP": {
    "allowed": false,
    "choices": [
@@ -54915,6 +55790,34 @@
    },
    "why": "paths, cards, output, logging, fetching or test words: set by the runner or not at all; none changes the scored fields"
   },
+  "env.WOOF_PPR_DIR": {
+   "allowed": false,
+   "choices": [
+    "0",
+    "1"
+   ],
+   "class": "io",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "unmeasured"
+   },
+   "customer": false,
+   "default": null,
+   "description": "read by woof/hex/mpas_ocean_e3sm/vertical_remap.py",
+   "gradient": {
+    "available": false
+   },
+   "id": "env.WOOF_PPR_DIR",
+   "in_track": "runner",
+   "kind": "enum",
+   "source": {
+    "read_in": "woof/hex/mpas_ocean_e3sm/vertical_remap.py",
+    "table": "environment",
+    "word": "WOOF_PPR_DIR"
+   },
+   "why": "paths, cards, output, logging, fetching or test words: set by the runner or not at all; none changes the scored fields"
+  },
   "env.WOOF_PROJECTED_INTERMEDIATE_BRIDGE": {
    "allowed": false,
    "choices": [
@@ -55448,6 +56351,34 @@
     "read_in": "woof/hex/transport_reference_v842.py",
     "table": "environment",
     "word": "WOOF_RW_MPAS_NONLES_ANGLES"
+   },
+   "why": "leaves the gfs_v17 global track (another route or a shape the bench does not run)"
+  },
+  "env.WOOF_RW_MPAS_PATCH": {
+   "allowed": false,
+   "choices": [
+    "0",
+    "1"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "unmeasured"
+   },
+   "customer": false,
+   "default": null,
+   "description": "read by woof/hex/engines.py",
+   "gradient": {
+    "available": false
+   },
+   "id": "env.WOOF_RW_MPAS_PATCH",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "read_in": "woof/hex/engines.py",
+    "table": "environment",
+    "word": "WOOF_RW_MPAS_PATCH"
    },
    "why": "leaves the gfs_v17 global track (another route or a shape the bench does not run)"
   },
@@ -58623,6 +59554,190 @@
    },
    "why": "set by the bench runner (paths, cards, output, the case's cycle and length)"
   },
+  "forecast.dfi_bckstop_seconds": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "where the backward leg of --dfi-opt 2 or 3 stops, negative seconds from the analysis, WRF's dfi_bckstop (default -3600)",
+   "gradient": {
+    "available": false
+   },
+   "id": "forecast.dfi_bckstop_seconds",
+   "in_track": "yes",
+   "kind": "int",
+   "metavar": "S",
+   "source": {
+    "dest": "dfi_bckstop_seconds",
+    "door": "woof hex forecast",
+    "flag": "--dfi-bckstop-seconds",
+    "flags": [
+     "--dfi-bckstop-seconds"
+    ],
+    "table": "argparse"
+   },
+   "why": "unreviewed for the bench: a forecast-door flag no rule in woof.hex.hillclimb.options.RULES names yet; not allowed until one classes it"
+  },
+  "forecast.dfi_cutoff_seconds": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "WRF's dfi_cutoff_seconds, the filter's cutoff period (default 3600); with --dfi-opt",
+   "gradient": {
+    "available": false
+   },
+   "id": "forecast.dfi_cutoff_seconds",
+   "in_track": "yes",
+   "kind": "int",
+   "metavar": "S",
+   "source": {
+    "dest": "dfi_cutoff_seconds",
+    "door": "woof hex forecast",
+    "flag": "--dfi-cutoff-seconds",
+    "flags": [
+     "--dfi-cutoff-seconds"
+    ],
+    "table": "argparse"
+   },
+   "why": "unreviewed for the bench: a forecast-door flag no rule in woof.hex.hillclimb.options.RULES names yet; not allowed until one classes it"
+  },
+  "forecast.dfi_fwdstop_seconds": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "where the forward filter window stops, seconds after the analysis, WRF's dfi_fwdstop (DFL default 3600, its forecast starting at half of it; DDFI and TDFI default: the stop that centres the forward window on the analysis); with --dfi-opt",
+   "gradient": {
+    "available": false
+   },
+   "id": "forecast.dfi_fwdstop_seconds",
+   "in_track": "yes",
+   "kind": "int",
+   "metavar": "S",
+   "source": {
+    "dest": "dfi_fwdstop_seconds",
+    "door": "woof hex forecast",
+    "flag": "--dfi-fwdstop-seconds",
+    "flags": [
+     "--dfi-fwdstop-seconds"
+    ],
+    "table": "argparse"
+   },
+   "why": "unreviewed for the bench: a forecast-door flag no rule in woof.hex.hillclimb.options.RULES names yet; not allowed until one classes it"
+  },
+  "forecast.dfi_nfilter": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "WRF's dfi_nfilter, the filter window 0-8 (default 7, Dolph); with --dfi-opt",
+   "gradient": {
+    "available": false
+   },
+   "id": "forecast.dfi_nfilter",
+   "in_track": "yes",
+   "kind": "int",
+   "metavar": "N",
+   "source": {
+    "dest": "dfi_nfilter",
+    "door": "woof hex forecast",
+    "flag": "--dfi-nfilter",
+    "flags": [
+     "--dfi-nfilter"
+    ],
+    "table": "argparse"
+   },
+   "why": "unreviewed for the bench: a forecast-door flag no rule in woof.hex.hillclimb.options.RULES names yet; not allowed until one classes it"
+  },
+  "forecast.dfi_opt": {
+   "allowed": false,
+   "choices": [
+    0,
+    1,
+    2,
+    3
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route (one card, CUDA or Metal, fixed step, fresh start) with WRF's filter coefficients. 1 (DFL): a forward filter leg over --dfi-fwdstop-seconds, then the forecast from the filtered state at the window midpoint. 2 (DDFI) and 3 (TDFI), global meshes: an adiabatic dycore-only backward leg to --dfi-bckstop-seconds (TDFI filters it), a forward filter leg with physics, then the forecast from the filtered state at the analysis",
+   "gradient": {
+    "available": false
+   },
+   "id": "forecast.dfi_opt",
+   "in_track": "yes",
+   "kind": "enum",
+   "metavar": "N",
+   "source": {
+    "dest": "dfi_opt",
+    "door": "woof hex forecast",
+    "flag": "--dfi-opt",
+    "flags": [
+     "--dfi-opt"
+    ],
+    "table": "argparse"
+   },
+   "why": "unreviewed for the bench: a forecast-door flag no rule in woof.hex.hillclimb.options.RULES names yet; not allowed until one classes it"
+  },
+  "forecast.dfi_savehydmeteors": {
+   "allowed": false,
+   "choices": [
+    0,
+    1
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "WRF's dfi_savehydmeteors; 0 (default) filters every scalar, 1 is refused by name on hex",
+   "gradient": {
+    "available": false
+   },
+   "id": "forecast.dfi_savehydmeteors",
+   "in_track": "yes",
+   "kind": "enum",
+   "metavar": "N",
+   "source": {
+    "dest": "dfi_savehydmeteors",
+    "door": "woof hex forecast",
+    "flag": "--dfi-savehydmeteors",
+    "flags": [
+     "--dfi-savehydmeteors"
+    ],
+    "table": "argparse"
+   },
+   "why": "unreviewed for the bench: a forecast-door flag no rule in woof.hex.hillclimb.options.RULES names yet; not allowed until one classes it"
+  },
   "forecast.dt": {
    "allowed": true,
    "class": "dynamics",
@@ -58763,6 +59878,35 @@
     "table": "argparse"
    },
    "why": "set by the bench runner (paths, cards, output, the case's cycle and length)"
+  },
+  "forecast.fire_patch": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "SFIRE on a regular fire grid under a region of the mesh (woof.hex.fire_patch; off by default), on the MPAS suite route, one CUDA card, fixed step: [fire_patch] centre_lat, centre_lon, nx, ny, dx (dy, z0) place the grid; [fire] holds WRF's &fire keys, ifire = 2. The fire's heat and water enter the cells above it; the fire grid goes to fire-patch.nc at the history cadence and into checkpoints, and a resume continues it",
+   "gradient": {
+    "available": false
+   },
+   "id": "forecast.fire_patch",
+   "in_track": "yes",
+   "kind": "path",
+   "metavar": "TOML",
+   "source": {
+    "dest": "fire_patch",
+    "door": "woof hex forecast",
+    "flag": "--fire-patch",
+    "flags": [
+     "--fire-patch"
+    ],
+    "table": "argparse"
+   },
+   "why": "unreviewed for the bench: a forecast-door flag no rule in woof.hex.hillclimb.options.RULES names yet; not allowed until one classes it"
   },
   "forecast.fullstep_local_timestep": {
    "allowed": false,
@@ -60940,7 +62084,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "WRF observation nudging (obs_nudge_opt = 1): a WRF namelist.input &fdda group or a TOML [fdda] (or [run]) table of WRF's obs_* keys (obs_nudge_wind/temp/mois, obs_coef_*, obs_rinxy, obs_twindo, obs_ionf, obs_idynin/obs_dtramp, obs_sfcfact/sfcfacr, obs_nudgez*, max_obs, fdda_start/fdda_end, ...); reports within obs_rinxy km on the sphere (a cell KD-tree), one cell is one WRF column; both routes on one card, fixed step (the MPAS suite route from a cold start); off by default (woof.hex.obs_nudging)",
+   "description": "WRF observation nudging (obs_nudge_opt = 1): a WRF namelist.input &fdda group or a TOML [fdda] (or [run]) table of WRF's obs_* keys (obs_nudge_wind/temp/mois, obs_coef_*, obs_rinxy, obs_twindo, obs_ionf, obs_idynin/obs_dtramp, obs_sfcfact/sfcfacr, obs_nudgez*, max_obs, fdda_start/fdda_end, ...); reports within obs_rinxy km on the sphere (a cell KD-tree), one cell is one WRF column; both routes on one card, fixed step; checkpoints continue it; off by default (woof.hex.obs_nudging)",
    "gradient": {
     "available": false
    },
@@ -63653,6 +64797,38 @@
    },
    "why": "unreviewed for the bench: a forecast-door flag no rule in woof.hex.hillclimb.options.RULES names yet; not allowed until one classes it"
   },
+  "forecast.wrf_hydro_version": {
+   "allowed": false,
+   "choices": [
+    "wrf_481",
+    "wrf_471"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "the WRF-Hydro tree --wrf-hydro follows: wrf_481 (WRF 4.8.1's hydro/, the default: a reservoir reach on Route_Link reaches passes its outflow downstream) or wrf_471 (WRF 4.7.1's, which overwrites that outflow with zero)",
+   "gradient": {
+    "available": false
+   },
+   "id": "forecast.wrf_hydro_version",
+   "in_track": "yes",
+   "kind": "enum",
+   "source": {
+    "dest": "wrf_hydro_version",
+    "door": "woof hex forecast",
+    "flag": "--wrf-hydro-version",
+    "flags": [
+     "--wrf-hydro-version"
+    ],
+    "table": "argparse"
+   },
+   "why": "unreviewed for the bench: a forecast-door flag no rule in woof.hex.hillclimb.options.RULES names yet; not allowed until one classes it"
+  },
   "global-cycle.accept_licence": {
    "allowed": false,
    "class": "control",
@@ -63677,6 +64853,183 @@
     "flag": "--accept-licence",
     "flags": [
      "--accept-licence"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "global-cycle.branch_amplitude": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "random-field amplitude per variable: theta in K, qv as a fraction (default theta=0.3)",
+   "gradient": {
+    "available": false
+   },
+   "id": "global-cycle.branch_amplitude",
+   "in_track": "no",
+   "kind": "string",
+   "metavar": "VAR=X[,VAR=X]",
+   "source": {
+    "dest": "branch_amplitude",
+    "door": "woof hex global-cycle",
+    "flag": "--branch-amplitude",
+    "flags": [
+     "--branch-amplitude"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "global-cycle.branch_at_hours": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "with --members N: member 0 runs unperturbed and writes its checkpoint at hour H; the other N-1 members restore it, take their own seeded perturbation and run on, for C + (N-1) C (T-H)/T instead of N C. Statistics before H are suppressed; one shared start (a source with members, --lagged and per-member starts are refused). Several hours make a branch tree (see --branch-fanout)",
+   "gradient": {
+    "available": false
+   },
+   "id": "global-cycle.branch_at_hours",
+   "in_track": "no",
+   "kind": "string",
+   "metavar": "H[,H...]",
+   "source": {
+    "dest": "branch_at_hours",
+    "door": "woof hex global-cycle",
+    "flag": "--branch-at-hours",
+    "flags": [
+     "--branch-at-hours"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "global-cycle.branch_fanout": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "a branch tree: at each --branch-at-hours time every member alive spawns K-1 children (K descendants each, itself included), each carrying 1/K of its parent's weight; one K per hour, and --members is their product (default: one hour, K = --members)",
+   "gradient": {
+    "available": false
+   },
+   "id": "global-cycle.branch_fanout",
+   "in_track": "no",
+   "kind": "string",
+   "metavar": "K[,K...]",
+   "source": {
+    "dest": "branch_fanout",
+    "door": "woof hex global-cycle",
+    "flag": "--branch-fanout",
+    "flags": [
+     "--branch-fanout"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "global-cycle.branch_inflation": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": 1.0,
+   "description": "random-field only: multiply the increment by F (default 1); fixed branching is under-dispersive",
+   "gradient": {
+    "available": false
+   },
+   "id": "global-cycle.branch_inflation",
+   "in_track": "no",
+   "kind": "float",
+   "metavar": "F",
+   "source": {
+    "dest": "branch_inflation",
+    "door": "woof hex global-cycle",
+    "flag": "--branch-inflation",
+    "flags": [
+     "--branch-inflation"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "global-cycle.branch_length_km": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": 500.0,
+   "description": "random-field correlation length (default 500)",
+   "gradient": {
+    "available": false
+   },
+   "id": "global-cycle.branch_length_km",
+   "in_track": "no",
+   "kind": "float",
+   "metavar": "KM",
+   "source": {
+    "dest": "branch_length_km",
+    "door": "woof hex global-cycle",
+    "flag": "--branch-length-km",
+    "flags": [
+     "--branch-length-km"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "global-cycle.branch_perturbation": {
+   "allowed": false,
+   "choices": [
+    "reseed",
+    "random-field"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": "reseed",
+   "description": "at H: reseed (new stochastic-physics keys from H, the default) or random-field (a smooth Gaussian increment of --branch-amplitude)",
+   "gradient": {
+    "available": false
+   },
+   "id": "global-cycle.branch_perturbation",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "dest": "branch_perturbation",
+    "door": "woof hex global-cycle",
+    "flag": "--branch-perturbation",
+    "flags": [
+     "--branch-perturbation"
     ],
     "table": "argparse"
    },
@@ -65173,6 +66526,183 @@
     "table": "argparse"
    },
    "why": "brings data into the run (analysis, increments, nudging, restarts, files): the bench allows no nudging and no data beyond the case's own start"
+  },
+  "global.branch_amplitude": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "random-field amplitude per variable: theta in K, qv as a fraction (default theta=0.3)",
+   "gradient": {
+    "available": false
+   },
+   "id": "global.branch_amplitude",
+   "in_track": "yes",
+   "kind": "string",
+   "metavar": "VAR=X[,VAR=X]",
+   "source": {
+    "dest": "branch_amplitude",
+    "door": "woof hex global",
+    "flag": "--branch-amplitude",
+    "flags": [
+     "--branch-amplitude"
+    ],
+    "table": "argparse"
+   },
+   "why": "unreviewed for the bench: a global-door flag no rule in woof.hex.hillclimb.options.RULES names yet"
+  },
+  "global.branch_at_hours": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "with --members N: member 0 runs unperturbed and writes its checkpoint at hour H; the other N-1 members restore it, take their own seeded perturbation and run on, for C + (N-1) C (T-H)/T instead of N C. Statistics before H are suppressed; one shared start (a source with members, --lagged and per-member starts are refused). Several hours make a branch tree (see --branch-fanout)",
+   "gradient": {
+    "available": false
+   },
+   "id": "global.branch_at_hours",
+   "in_track": "yes",
+   "kind": "string",
+   "metavar": "H[,H...]",
+   "source": {
+    "dest": "branch_at_hours",
+    "door": "woof hex global",
+    "flag": "--branch-at-hours",
+    "flags": [
+     "--branch-at-hours"
+    ],
+    "table": "argparse"
+   },
+   "why": "unreviewed for the bench: a global-door flag no rule in woof.hex.hillclimb.options.RULES names yet"
+  },
+  "global.branch_fanout": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "a branch tree: at each --branch-at-hours time every member alive spawns K-1 children (K descendants each, itself included), each carrying 1/K of its parent's weight; one K per hour, and --members is their product (default: one hour, K = --members)",
+   "gradient": {
+    "available": false
+   },
+   "id": "global.branch_fanout",
+   "in_track": "yes",
+   "kind": "string",
+   "metavar": "K[,K...]",
+   "source": {
+    "dest": "branch_fanout",
+    "door": "woof hex global",
+    "flag": "--branch-fanout",
+    "flags": [
+     "--branch-fanout"
+    ],
+    "table": "argparse"
+   },
+   "why": "unreviewed for the bench: a global-door flag no rule in woof.hex.hillclimb.options.RULES names yet"
+  },
+  "global.branch_inflation": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": 1.0,
+   "description": "random-field only: multiply the increment by F (default 1); fixed branching is under-dispersive",
+   "gradient": {
+    "available": false
+   },
+   "id": "global.branch_inflation",
+   "in_track": "yes",
+   "kind": "float",
+   "metavar": "F",
+   "source": {
+    "dest": "branch_inflation",
+    "door": "woof hex global",
+    "flag": "--branch-inflation",
+    "flags": [
+     "--branch-inflation"
+    ],
+    "table": "argparse"
+   },
+   "why": "unreviewed for the bench: a global-door flag no rule in woof.hex.hillclimb.options.RULES names yet"
+  },
+  "global.branch_length_km": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": 500.0,
+   "description": "random-field correlation length (default 500)",
+   "gradient": {
+    "available": false
+   },
+   "id": "global.branch_length_km",
+   "in_track": "yes",
+   "kind": "float",
+   "metavar": "KM",
+   "source": {
+    "dest": "branch_length_km",
+    "door": "woof hex global",
+    "flag": "--branch-length-km",
+    "flags": [
+     "--branch-length-km"
+    ],
+    "table": "argparse"
+   },
+   "why": "unreviewed for the bench: a global-door flag no rule in woof.hex.hillclimb.options.RULES names yet"
+  },
+  "global.branch_perturbation": {
+   "allowed": false,
+   "choices": [
+    "reseed",
+    "random-field"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": "reseed",
+   "description": "at H: reseed (new stochastic-physics keys from H, the default) or random-field (a smooth Gaussian increment of --branch-amplitude)",
+   "gradient": {
+    "available": false
+   },
+   "id": "global.branch_perturbation",
+   "in_track": "yes",
+   "kind": "enum",
+   "source": {
+    "dest": "branch_perturbation",
+    "door": "woof hex global",
+    "flag": "--branch-perturbation",
+    "flags": [
+     "--branch-perturbation"
+    ],
+    "table": "argparse"
+   },
+   "why": "unreviewed for the bench: a global-door flag no rule in woof.hex.hillclimb.options.RULES names yet"
   },
   "global.brand": {
    "allowed": false,
@@ -72385,7 +73915,7 @@
    "id": "intermediate.source",
    "in_track": "no",
    "kind": "string",
-   "metavar": "{hrrr,wrfout,gfs,gdas,ecmwf-open-data,aifs,era5,icon-global,icon-global-ml,met-office-global}",
+   "metavar": "{hrrr,wrfout,gfs,gdas,ecmwf-open-data,aifs,era5,icon-global,icon-global-ml,met-office-global,aifs-dynamical,aifs-ens-dynamical}",
    "source": {
     "dest": "source",
     "door": "woof hex intermediate",
@@ -77935,7 +79465,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 4,
+   "default": 8,
    "description": "",
    "gradient": {
     "available": false
@@ -79050,6 +80580,39 @@
    },
    "why": "an option of a door the track does not run"
   },
+  "moving.check.family": {
+   "allowed": false,
+   "choices": [
+    "contracted",
+    "corridor",
+    "amr"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": "contracted",
+   "description": "the member family: contracted (the 522-cell contracted caps, the default), corridor (a reduced corridor, about 11,000 cells, stitched as woof hex moving stitches its members) or amr (the epochs of an in-run refinement: a patch added, dropped, and a quiet area thinned below the base; 5,800 to 13,000 cells)",
+   "gradient": {
+    "available": false
+   },
+   "id": "moving.check.family",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "dest": "family",
+    "door": "woof hex moving check",
+    "flag": "--family",
+    "flags": [
+     "--family"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
   "moving.check.keep_meshes": {
    "allowed": false,
    "class": "control",
@@ -79185,6 +80748,69 @@
     "flag": "--rate-shift",
     "flags": [
      "--rate-shift"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "moving.check.seam_finish": {
+   "allowed": false,
+   "choices": [
+    "acute"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "with --family corridor: the opt-in acute seam finish (mesh.corridor.seam_finish), frame and template built with --geometry 2 --field steps",
+   "gradient": {
+    "available": false
+   },
+   "id": "moving.check.seam_finish",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "dest": "seam_finish",
+    "door": "woof hex moving check",
+    "flag": "--seam-finish",
+    "flags": [
+     "--seam-finish"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "moving.check.velocity_remap": {
+   "allowed": false,
+   "choices": [
+    "cell",
+    "psichi"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": "cell",
+   "description": "with --family amr: how the changed zone's wind is carried ([hex_amr] velocity_remap)",
+   "gradient": {
+    "available": false
+   },
+   "id": "moving.check.velocity_remap",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "dest": "velocity_remap",
+    "door": "woof hex moving check",
+    "flag": "--velocity-remap",
+    "flags": [
+     "--velocity-remap"
     ],
     "table": "argparse"
    },
@@ -80171,7 +81797,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 16,
+   "default": 32,
    "description": "Rust tool threads",
    "gradient": {
     "available": false
@@ -80199,7 +81825,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 16,
+   "default": 32,
    "description": "static tile decode workers",
    "gradient": {
     "available": false
@@ -80311,7 +81937,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 16,
+   "default": 32,
    "description": "Rust tool threads",
    "gradient": {
     "available": false
@@ -80339,7 +81965,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 16,
+   "default": 32,
    "description": "static tile decode workers",
    "gradient": {
     "available": false
@@ -81135,6 +82761,35 @@
    },
    "why": "an option of a door the track does not run"
   },
+  "moving.run.move_lead_checks": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "with --repeatable-moves: checks between a decision and its move (default 1)",
+   "gradient": {
+    "available": false
+   },
+   "id": "moving.run.move_lead_checks",
+   "in_track": "no",
+   "kind": "int",
+   "metavar": "N",
+   "source": {
+    "dest": "move_lead_checks",
+    "door": "woof hex moving run",
+    "flag": "--move-lead-checks",
+    "flags": [
+     "--move-lead-checks"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
   "moving.run.out": {
    "allowed": false,
    "class": "control",
@@ -81260,7 +82915,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 16,
+   "default": 32,
    "description": "",
    "gradient": {
     "available": false
@@ -81288,7 +82943,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 16,
+   "default": 32,
    "description": "",
    "gradient": {
     "available": false
@@ -81304,6 +82959,36 @@
      "--prep-tile-workers"
     ],
     "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "moving.run.repeatable_moves": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "when and where the region moves depends on the forecast alone, never on how long a member takes to prepare: a wanted move lands --move-lead-checks checks later and the forecast waits there for its member (default off; a resume keeps the run's setting). No --member-fallback: when a segment still fails after --max-retries retries, or when a member fails or is late, the run stops with the reason and --resume continues it",
+   "gradient": {
+    "available": false
+   },
+   "id": "moving.run.repeatable_moves",
+   "in_track": "no",
+   "kind": "bool",
+   "source": {
+    "dest": "repeatable_moves",
+    "door": "woof hex moving run",
+    "false_flag": "--no-repeatable-moves",
+    "flags": [
+     "--no-repeatable-moves",
+     "--repeatable-moves"
+    ],
+    "table": "argparse",
+    "true_flag": "--repeatable-moves"
    },
    "why": "an option of a door the track does not run"
   },
@@ -82168,7 +83853,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 16,
+   "default": 32,
    "description": "Rust tool threads",
    "gradient": {
     "available": false
@@ -84710,6 +86395,190 @@
    },
    "why": "an option of a door the track does not run"
   },
+  "pair.dfi_bckstop_seconds": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "where the backward leg of --dfi-opt 2 or 3 stops, negative seconds from the analysis, WRF's dfi_bckstop (default -3600)",
+   "gradient": {
+    "available": false
+   },
+   "id": "pair.dfi_bckstop_seconds",
+   "in_track": "no",
+   "kind": "int",
+   "metavar": "S",
+   "source": {
+    "dest": "dfi_bckstop_seconds",
+    "door": "woof hex pair",
+    "flag": "--dfi-bckstop-seconds",
+    "flags": [
+     "--dfi-bckstop-seconds"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "pair.dfi_cutoff_seconds": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "WRF's dfi_cutoff_seconds, the filter's cutoff period (default 3600); with --dfi-opt",
+   "gradient": {
+    "available": false
+   },
+   "id": "pair.dfi_cutoff_seconds",
+   "in_track": "no",
+   "kind": "int",
+   "metavar": "S",
+   "source": {
+    "dest": "dfi_cutoff_seconds",
+    "door": "woof hex pair",
+    "flag": "--dfi-cutoff-seconds",
+    "flags": [
+     "--dfi-cutoff-seconds"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "pair.dfi_fwdstop_seconds": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "where the forward filter window stops, seconds after the analysis, WRF's dfi_fwdstop (DFL default 3600, its forecast starting at half of it; DDFI and TDFI default: the stop that centres the forward window on the analysis); with --dfi-opt",
+   "gradient": {
+    "available": false
+   },
+   "id": "pair.dfi_fwdstop_seconds",
+   "in_track": "no",
+   "kind": "int",
+   "metavar": "S",
+   "source": {
+    "dest": "dfi_fwdstop_seconds",
+    "door": "woof hex pair",
+    "flag": "--dfi-fwdstop-seconds",
+    "flags": [
+     "--dfi-fwdstop-seconds"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "pair.dfi_nfilter": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "WRF's dfi_nfilter, the filter window 0-8 (default 7, Dolph); with --dfi-opt",
+   "gradient": {
+    "available": false
+   },
+   "id": "pair.dfi_nfilter",
+   "in_track": "no",
+   "kind": "int",
+   "metavar": "N",
+   "source": {
+    "dest": "dfi_nfilter",
+    "door": "woof hex pair",
+    "flag": "--dfi-nfilter",
+    "flags": [
+     "--dfi-nfilter"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "pair.dfi_opt": {
+   "allowed": false,
+   "choices": [
+    0,
+    1,
+    2,
+    3
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route (one card, CUDA or Metal, fixed step, fresh start) with WRF's filter coefficients. 1 (DFL): a forward filter leg over --dfi-fwdstop-seconds, then the forecast from the filtered state at the window midpoint. 2 (DDFI) and 3 (TDFI), global meshes: an adiabatic dycore-only backward leg to --dfi-bckstop-seconds (TDFI filters it), a forward filter leg with physics, then the forecast from the filtered state at the analysis",
+   "gradient": {
+    "available": false
+   },
+   "id": "pair.dfi_opt",
+   "in_track": "no",
+   "kind": "enum",
+   "metavar": "N",
+   "source": {
+    "dest": "dfi_opt",
+    "door": "woof hex pair",
+    "flag": "--dfi-opt",
+    "flags": [
+     "--dfi-opt"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "pair.dfi_savehydmeteors": {
+   "allowed": false,
+   "choices": [
+    0,
+    1
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "WRF's dfi_savehydmeteors; 0 (default) filters every scalar, 1 is refused by name on hex",
+   "gradient": {
+    "available": false
+   },
+   "id": "pair.dfi_savehydmeteors",
+   "in_track": "no",
+   "kind": "enum",
+   "metavar": "N",
+   "source": {
+    "dest": "dfi_savehydmeteors",
+    "door": "woof hex pair",
+    "flag": "--dfi-savehydmeteors",
+    "flags": [
+     "--dfi-savehydmeteors"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
   "pair.dt": {
    "allowed": false,
    "class": "control",
@@ -84820,6 +86689,35 @@
     "flag": "--fingerprint-every",
     "flags": [
      "--fingerprint-every"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "pair.fire_patch": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "SFIRE on a regular fire grid under a region of the mesh (woof.hex.fire_patch; off by default), on the MPAS suite route, one CUDA card, fixed step: [fire_patch] centre_lat, centre_lon, nx, ny, dx (dy, z0) place the grid; [fire] holds WRF's &fire keys, ifire = 2. The fire's heat and water enter the cells above it; the fire grid goes to fire-patch.nc at the history cadence and into checkpoints, and a resume continues it",
+   "gradient": {
+    "available": false
+   },
+   "id": "pair.fire_patch",
+   "in_track": "no",
+   "kind": "path",
+   "metavar": "TOML",
+   "source": {
+    "dest": "fire_patch",
+    "door": "woof hex pair",
+    "flag": "--fire-patch",
+    "flags": [
+     "--fire-patch"
     ],
     "table": "argparse"
    },
@@ -86972,7 +88870,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "WRF observation nudging (obs_nudge_opt = 1): a WRF namelist.input &fdda group or a TOML [fdda] (or [run]) table of WRF's obs_* keys (obs_nudge_wind/temp/mois, obs_coef_*, obs_rinxy, obs_twindo, obs_ionf, obs_idynin/obs_dtramp, obs_sfcfact/sfcfacr, obs_nudgez*, max_obs, fdda_start/fdda_end, ...); reports within obs_rinxy km on the sphere (a cell KD-tree), one cell is one WRF column; both routes on one card, fixed step (the MPAS suite route from a cold start); off by default (woof.hex.obs_nudging)",
+   "description": "WRF observation nudging (obs_nudge_opt = 1): a WRF namelist.input &fdda group or a TOML [fdda] (or [run]) table of WRF's obs_* keys (obs_nudge_wind/temp/mois, obs_coef_*, obs_rinxy, obs_twindo, obs_ionf, obs_idynin/obs_dtramp, obs_sfcfact/sfcfacr, obs_nudgez*, max_obs, fdda_start/fdda_end, ...); reports within obs_rinxy km on the sphere (a cell KD-tree), one cell is one WRF column; both routes on one card, fixed step; checkpoints continue it; off by default (woof.hex.obs_nudging)",
    "gradient": {
     "available": false
    },
@@ -89687,6 +91585,38 @@
     "flag": "--wrf-hydro-output",
     "flags": [
      "--wrf-hydro-output"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "pair.wrf_hydro_version": {
+   "allowed": false,
+   "choices": [
+    "wrf_481",
+    "wrf_471"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "the WRF-Hydro tree --wrf-hydro follows: wrf_481 (WRF 4.8.1's hydro/, the default: a reservoir reach on Route_Link reaches passes its outflow downstream) or wrf_471 (WRF 4.7.1's, which overwrites that outflow with zero)",
+   "gradient": {
+    "available": false
+   },
+   "id": "pair.wrf_hydro_version",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "dest": "wrf_hydro_version",
+    "door": "woof hex pair",
+    "flag": "--wrf-hydro-version",
+    "flags": [
+     "--wrf-hydro-version"
     ],
     "table": "argparse"
    },
@@ -94699,6 +96629,183 @@
    },
    "why": "an option of a door the track does not run"
   },
+  "regional.branch_amplitude": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "random-field amplitude per variable: theta in K, qv as a fraction (default theta=0.3)",
+   "gradient": {
+    "available": false
+   },
+   "id": "regional.branch_amplitude",
+   "in_track": "no",
+   "kind": "string",
+   "metavar": "VAR=X[,VAR=X]",
+   "source": {
+    "dest": "branch_amplitude",
+    "door": "woof hex regional",
+    "flag": "--branch-amplitude",
+    "flags": [
+     "--branch-amplitude"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "regional.branch_at_hours": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "with --members N: member 0 runs unperturbed and writes its checkpoint at hour H; the other N-1 members restore it, take their own seeded perturbation and run on, for C + (N-1) C (T-H)/T instead of N C. Statistics before H are suppressed; one shared start (a source with members, --lagged and per-member starts are refused). Several hours make a branch tree (see --branch-fanout)",
+   "gradient": {
+    "available": false
+   },
+   "id": "regional.branch_at_hours",
+   "in_track": "no",
+   "kind": "string",
+   "metavar": "H[,H...]",
+   "source": {
+    "dest": "branch_at_hours",
+    "door": "woof hex regional",
+    "flag": "--branch-at-hours",
+    "flags": [
+     "--branch-at-hours"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "regional.branch_fanout": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "a branch tree: at each --branch-at-hours time every member alive spawns K-1 children (K descendants each, itself included), each carrying 1/K of its parent's weight; one K per hour, and --members is their product (default: one hour, K = --members)",
+   "gradient": {
+    "available": false
+   },
+   "id": "regional.branch_fanout",
+   "in_track": "no",
+   "kind": "string",
+   "metavar": "K[,K...]",
+   "source": {
+    "dest": "branch_fanout",
+    "door": "woof hex regional",
+    "flag": "--branch-fanout",
+    "flags": [
+     "--branch-fanout"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "regional.branch_inflation": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": 1.0,
+   "description": "random-field only: multiply the increment by F (default 1); fixed branching is under-dispersive",
+   "gradient": {
+    "available": false
+   },
+   "id": "regional.branch_inflation",
+   "in_track": "no",
+   "kind": "float",
+   "metavar": "F",
+   "source": {
+    "dest": "branch_inflation",
+    "door": "woof hex regional",
+    "flag": "--branch-inflation",
+    "flags": [
+     "--branch-inflation"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "regional.branch_length_km": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": 500.0,
+   "description": "random-field correlation length (default 500)",
+   "gradient": {
+    "available": false
+   },
+   "id": "regional.branch_length_km",
+   "in_track": "no",
+   "kind": "float",
+   "metavar": "KM",
+   "source": {
+    "dest": "branch_length_km",
+    "door": "woof hex regional",
+    "flag": "--branch-length-km",
+    "flags": [
+     "--branch-length-km"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "regional.branch_perturbation": {
+   "allowed": false,
+   "choices": [
+    "reseed",
+    "random-field"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": "reseed",
+   "description": "at H: reseed (new stochastic-physics keys from H, the default) or random-field (a smooth Gaussian increment of --branch-amplitude)",
+   "gradient": {
+    "available": false
+   },
+   "id": "regional.branch_perturbation",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "dest": "branch_perturbation",
+    "door": "woof hex regional",
+    "flag": "--branch-perturbation",
+    "flags": [
+     "--branch-perturbation"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
   "regional.brand": {
    "allowed": false,
    "class": "control",
@@ -97254,6 +99361,35 @@
    },
    "why": "an option of a door the track does not run"
   },
+  "regional.wind_farms": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "opt-in Fitch turbine drag and TKE on the region's interior cells (MPAS suite route, MYNN, one card); the national uswtdb inventory is cropped to those cells (the counts kept and dropped are in the run's WIND_FARMS receipt), while a TABLE's turbine beyond the cut or in the boundary zone is refused by name",
+   "gradient": {
+    "available": false
+   },
+   "id": "regional.wind_farms",
+   "in_track": "no",
+   "kind": "string",
+   "metavar": "uswtdb|TABLE|off",
+   "source": {
+    "dest": "wind_farms",
+    "door": "woof hex regional",
+    "flag": "--wind-farms",
+    "flags": [
+     "--wind-farms"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
   "regional.work_dir": {
    "allowed": false,
    "class": "control",
@@ -99163,6 +101299,183 @@
    },
    "why": "an option of a door the track does not run"
   },
+  "run-plan.branch_amplitude": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "random-field amplitude per variable: theta in K, qv as a fraction (default theta=0.3)",
+   "gradient": {
+    "available": false
+   },
+   "id": "run-plan.branch_amplitude",
+   "in_track": "no",
+   "kind": "string",
+   "metavar": "VAR=X[,VAR=X]",
+   "source": {
+    "dest": "branch_amplitude",
+    "door": "woof hex run-plan",
+    "flag": "--branch-amplitude",
+    "flags": [
+     "--branch-amplitude"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "run-plan.branch_at_hours": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "with --members N: member 0 runs unperturbed and writes its checkpoint at hour H; the other N-1 members restore it, take their own seeded perturbation and run on, for C + (N-1) C (T-H)/T instead of N C. Statistics before H are suppressed; one shared start (a source with members, --lagged and per-member starts are refused). Several hours make a branch tree (see --branch-fanout)",
+   "gradient": {
+    "available": false
+   },
+   "id": "run-plan.branch_at_hours",
+   "in_track": "no",
+   "kind": "string",
+   "metavar": "H[,H...]",
+   "source": {
+    "dest": "branch_at_hours",
+    "door": "woof hex run-plan",
+    "flag": "--branch-at-hours",
+    "flags": [
+     "--branch-at-hours"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "run-plan.branch_fanout": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "a branch tree: at each --branch-at-hours time every member alive spawns K-1 children (K descendants each, itself included), each carrying 1/K of its parent's weight; one K per hour, and --members is their product (default: one hour, K = --members)",
+   "gradient": {
+    "available": false
+   },
+   "id": "run-plan.branch_fanout",
+   "in_track": "no",
+   "kind": "string",
+   "metavar": "K[,K...]",
+   "source": {
+    "dest": "branch_fanout",
+    "door": "woof hex run-plan",
+    "flag": "--branch-fanout",
+    "flags": [
+     "--branch-fanout"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "run-plan.branch_inflation": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": 1.0,
+   "description": "random-field only: multiply the increment by F (default 1); fixed branching is under-dispersive",
+   "gradient": {
+    "available": false
+   },
+   "id": "run-plan.branch_inflation",
+   "in_track": "no",
+   "kind": "float",
+   "metavar": "F",
+   "source": {
+    "dest": "branch_inflation",
+    "door": "woof hex run-plan",
+    "flag": "--branch-inflation",
+    "flags": [
+     "--branch-inflation"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "run-plan.branch_length_km": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": 500.0,
+   "description": "random-field correlation length (default 500)",
+   "gradient": {
+    "available": false
+   },
+   "id": "run-plan.branch_length_km",
+   "in_track": "no",
+   "kind": "float",
+   "metavar": "KM",
+   "source": {
+    "dest": "branch_length_km",
+    "door": "woof hex run-plan",
+    "flag": "--branch-length-km",
+    "flags": [
+     "--branch-length-km"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "run-plan.branch_perturbation": {
+   "allowed": false,
+   "choices": [
+    "reseed",
+    "random-field"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": "reseed",
+   "description": "at H: reseed (new stochastic-physics keys from H, the default) or random-field (a smooth Gaussian increment of --branch-amplitude)",
+   "gradient": {
+    "available": false
+   },
+   "id": "run-plan.branch_perturbation",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "dest": "branch_perturbation",
+    "door": "woof hex run-plan",
+    "flag": "--branch-perturbation",
+    "flags": [
+     "--branch-perturbation"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
   "run-plan.brand": {
    "allowed": false,
    "class": "control",
@@ -100538,6 +102851,183 @@
     "flag": "--analysis-reference",
     "flags": [
      "--analysis-reference"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "s2s.branch_amplitude": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "random-field amplitude per variable: theta in K, qv as a fraction (default theta=0.3)",
+   "gradient": {
+    "available": false
+   },
+   "id": "s2s.branch_amplitude",
+   "in_track": "no",
+   "kind": "string",
+   "metavar": "VAR=X[,VAR=X]",
+   "source": {
+    "dest": "branch_amplitude",
+    "door": "woof hex s2s",
+    "flag": "--branch-amplitude",
+    "flags": [
+     "--branch-amplitude"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "s2s.branch_at_hours": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "with --members N: member 0 runs unperturbed and writes its checkpoint at hour H; the other N-1 members restore it, take their own seeded perturbation and run on, for C + (N-1) C (T-H)/T instead of N C. Statistics before H are suppressed; one shared start (a source with members, --lagged and per-member starts are refused). Several hours make a branch tree (see --branch-fanout)",
+   "gradient": {
+    "available": false
+   },
+   "id": "s2s.branch_at_hours",
+   "in_track": "no",
+   "kind": "string",
+   "metavar": "H[,H...]",
+   "source": {
+    "dest": "branch_at_hours",
+    "door": "woof hex s2s",
+    "flag": "--branch-at-hours",
+    "flags": [
+     "--branch-at-hours"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "s2s.branch_fanout": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "a branch tree: at each --branch-at-hours time every member alive spawns K-1 children (K descendants each, itself included), each carrying 1/K of its parent's weight; one K per hour, and --members is their product (default: one hour, K = --members)",
+   "gradient": {
+    "available": false
+   },
+   "id": "s2s.branch_fanout",
+   "in_track": "no",
+   "kind": "string",
+   "metavar": "K[,K...]",
+   "source": {
+    "dest": "branch_fanout",
+    "door": "woof hex s2s",
+    "flag": "--branch-fanout",
+    "flags": [
+     "--branch-fanout"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "s2s.branch_inflation": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": 1.0,
+   "description": "random-field only: multiply the increment by F (default 1); fixed branching is under-dispersive",
+   "gradient": {
+    "available": false
+   },
+   "id": "s2s.branch_inflation",
+   "in_track": "no",
+   "kind": "float",
+   "metavar": "F",
+   "source": {
+    "dest": "branch_inflation",
+    "door": "woof hex s2s",
+    "flag": "--branch-inflation",
+    "flags": [
+     "--branch-inflation"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "s2s.branch_length_km": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": 500.0,
+   "description": "random-field correlation length (default 500)",
+   "gradient": {
+    "available": false
+   },
+   "id": "s2s.branch_length_km",
+   "in_track": "no",
+   "kind": "float",
+   "metavar": "KM",
+   "source": {
+    "dest": "branch_length_km",
+    "door": "woof hex s2s",
+    "flag": "--branch-length-km",
+    "flags": [
+     "--branch-length-km"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "s2s.branch_perturbation": {
+   "allowed": false,
+   "choices": [
+    "reseed",
+    "random-field"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": "reseed",
+   "description": "at H: reseed (new stochastic-physics keys from H, the default) or random-field (a smooth Gaussian increment of --branch-amplitude)",
+   "gradient": {
+    "available": false
+   },
+   "id": "s2s.branch_perturbation",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "dest": "branch_perturbation",
+    "door": "woof hex s2s",
+    "flag": "--branch-perturbation",
+    "flags": [
+     "--branch-perturbation"
     ],
     "table": "argparse"
    },
@@ -115284,11 +117774,11 @@
  },
  "schema": "gpuwm-hex.hillclimb-options/1",
  "sources": {
-  "argparse": 2306,
+  "argparse": 2381,
   "arwen_namelist": 933,
   "constants": 6,
   "dynamics": 49,
-  "environment": 700,
+  "environment": 710,
   "ml": 11,
   "multipliers": 13,
   "suite": 101

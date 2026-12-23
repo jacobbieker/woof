@@ -298,7 +298,10 @@ def test_spp_specializations_leave_default_compiler_sources_frozen():
             # With pbl3d_opt's anisotropic branch, compiled in only under MYNN_SFCLAY_ANISO.
             # RE-PINNED at the 1.2.10 sync: that branch takes psi_tab;
             # synchronized with test_mp8_frozen.  Previously 5025653f.
-            "mynn_surface": "6cedc9765f729414ee2c9d7faee095593199149b893e0b5a45ad4d698c6cf331"}
+            # RE-PINNED for physics_cell_dx: dx may be one value per column under
+            # PHYSICS_CELL_DX; without it the GPU instructions are the previous
+            # ones (sm_100, sm_120).  Previously 6cedc976.
+            "mynn_surface": "82cf4e59e1f43ef6517e5c519d543fd8c2fa90c402d30d091c218299562ca968"}
     for name, pin in pins.items():
         baseline = module_source(name)
         assert hashlib.sha256(baseline.encode()).hexdigest() == pin

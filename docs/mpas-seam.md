@@ -163,6 +163,38 @@ seam = run_mpas_column_batch(
   - Not covered: the call interval (`cudt`, STEPCU) and KF's running-mean
     window, which come from the time step and not from `dx`, and every
     other non-cumulus reader of `dx_m` (surface layer, PBL, mixing).
+- The orographic drag, `gwd_opt = 1` and `gwd_opt = 3`, reads
+  `dx_column_m` where a column's spacing differs from `dx_m`.
+  `physics={"physics_cell_dx": False, ...}` (hex forecasts: `--physics
+  physics_cell_dx=false`) gives it `dx_m` in every column, the rule before
+  2026-12-23; `True` gives `dx_column_m` to every selected scheme that has
+  the option. This seam carries no ELVMAX, so `gwd_opt = 1` runs here with
+  `gwdo_version = "wrf_471"` only.
+  - `True` also gives `dx_column_m` to the subgrid gust of the surface layers
+    `sf_sfclay_physics` 1, 5, 7 and 91; unset they read `dx_m`. The gust is 0
+    up to 5 km and grows with the spacing (0.32 m/s at 10 km, 0.46 m/s at
+    20 km). MPAS v8.4.2 passes the MM5, revised MM5 and MYNN surface layers
+    each cell's spacing; Pleim-Xiu is not in MPAS.
+  - `True` also gives it to the MYNN boundary layer (`bl_pbl_physics = 5`):
+    its scale-aware weights, its plume widths and count, the 3 to 12 km
+    taper of its mass flux, its TKE decay time and, in `gsd_41`, the length
+    its subgrid cloud uses. Unset it reads `dx_m`. Refused with
+    `pbl3d_opt = 1`.
+    MPAS v8.4.2 passes it each cell's spacing.
+  - `gwd_opt = 1`: the wave stress, its saturation limit and the flow
+    blocking all go as 1/dx, so the profile keeps its shape and the stress
+    scales with the cell. `gwd_opt = 3` (GSL) also tapers its large-scale
+    drag and blocking off between 13 and 3 km, and its small-scale and
+    turbulent form drag between 12 and 1 km.
+  - The terrain statistics both drags read are made per cell already, in a
+    box of the cell's own spacing; the key changes none of them.
+  - MPAS v8.4.2 passes both drags `len_disp / meshDensity**0.25`, which is
+    what `dx_column_m` holds, so both read it in both physics modes.
+  - `True` is refused by name where no selected scheme reads it and without
+    `dx_column_m`; a lat-lon domain refuses both values.
+  - The seam's `drag_spacing` says which rule the drag follows ("per cell"
+    or "one"). On a graded mesh a restart state carries "per cell", and no
+    entry means "one"; a state of the other rule is refused by name.
 - `z_interface_nominal_m` is the 1-D nominal vertical mesh. It supplies
   the WRF `fnm/fnp` interface-interpolation weights the legacy RRTMG
   temperature prep consumes.

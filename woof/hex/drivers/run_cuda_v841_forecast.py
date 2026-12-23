@@ -1579,17 +1579,7 @@ def select_initial_scalar_names(
     variables = _species_variables(variables)
     names = tuple(model_names)
     if names[:len(SOURCE_SCALAR_NAMES)] != tuple(SOURCE_SCALAR_NAMES):
-        # Refused by name: MAD-WRF (mp_physics=96) advects qc, qi and qs passively and
-        # its row has no rain slot in third place; Eta (95) is qv, qt; the hex scalar block, the init
-        # emitter and the LBC species carry rows that begin qv, qc, qr only.
-        raise ConfigurationRefusal(
-            "scalar_names", names,
-            "the model species row must begin with qv, qc and qr: the hex "
-            "scalar block, the init emitter and the lateral-boundary species "
-            "all key on that leading triple (MAD-WRF, mp_physics=96, passively "
-            "advects qc/qi/qs and starts from an init that carries none of them; "
-            "Eta, mp_physics=95, carries total condensate qt and no qc/qr)",
-            "a microphysics scheme whose species row begins qv, qc, qr")
+        return _select_initial_names_off_triple(variables, names)
     missing_source = [name for name in SOURCE_SCALAR_NAMES if name not in variables]
     if missing_source:
         raise ValueError(f"init is missing required source species {missing_source}")
@@ -1636,6 +1626,52 @@ def select_initial_scalar_names(
     return names
 
 
+def _select_initial_names_off_triple(
+    variables: Mapping[str, Any], names: tuple[str, ...],
+) -> tuple[str, ...]:
+    """The init species read for a row that does not begin qv, qc, qr.
+
+    MAD-WRF (mp_physics=96) is qv, qc, qi, qs: it has no rain slot.  Eta (mp_physics=95) is qv and the total
+    condensate qt: it has no qc or qr slot.  The init writes qv, qc and qr; the row reads the ones it has a slot
+    for (WRF's own packages for these schemes allocate no other), and they must be its leading run, as the
+    leading triple is for every other row.  Past them the rule is the leading-triple rows' own: an init that
+    carries none of the row's other species starts them all at zero (MAD-WRF's qi and qs from a qv/qc/qr init,
+    as WSM6's qi, qs and qg; Eta's qt, which WRF ARW starts at zero and rebuilds qc, qr and qs from on the first
+    call); an init that carries some of them is read as far as it carries them in order, and only trailing
+    numbers may start cold after that.  Any other gap is refused as a partial row.
+    """
+
+    lead = tuple(name for name in names if name in SOURCE_SCALAR_NAMES)
+    if not names or names[0] != "qv" or names[:len(lead)] != lead:
+        raise ConfigurationRefusal(
+            "scalar_names", names,
+            "the model species row must begin with qv, followed by whichever of qc and qr it carries: the init "
+            "species lead every hex scalar block",
+            "a microphysics scheme whose species row begins qv")
+    missing_source = [name for name in lead if name not in variables]
+    if missing_source:
+        raise ValueError(f"init is missing required source species {missing_source}")
+    # A PBL-owned advected scalar the init lacks starts from its scheme's own value, as for the leading-triple
+    # rows (prepare_initial_scalar_block seeds it); it does not make the row partial.
+    owned = _pbl_owned_initial_values()
+    if len(names) > len(lead) and names[-1] in owned and names[-1] not in variables:
+        return _select_initial_names_off_triple(variables, names[:-1])
+    rest = names[len(lead):]
+    carried = [name for name in rest if name in variables]
+    if not carried:
+        return lead
+    from woof.hex.species_row import NUMBER, species_row_for_names
+    row = species_row_for_names(names)
+    classes = {d.name: d.species_class for d in row.species}
+    numbers = {name for name, kind in classes.items() if kind == NUMBER} | {"nc", "ni", "nr", "ns", "ng", "nh"}
+    prefix = tuple(name for name in names if name in variables)
+    if prefix == names[:len(prefix)] and all(name in numbers for name in names[len(prefix):]):
+        return prefix
+    raise ValueError(
+        f"init carries a partial model species row: present {carried}, missing "
+        f"{[name for name in names if name not in variables]}; a cold start would discard carried condensate")
+
+
 def _pbl_owned_initial_values() -> dict[str, float]:
     """PBL-owned advected scalars -> the engine allocator's initial value."""
 
@@ -1643,6 +1679,40 @@ def _pbl_owned_initial_values() -> dict[str, float]:
 
     return {name: float(value) for rows in PBL_ADVECTED_SCALARS.values()
             for name, value in rows}
+
+
+def _augment_off_triple_cold_scalars(
+    state: Any, names: tuple[str, ...], source: tuple[str, ...],
+) -> dict[str, Any]:
+    """Append +0 FP32 planes after the init species of a row that does not begin qv, qc, qr.
+
+    The source planes were read from the init by name (:func:`select_initial_scalar_names` chose them and the
+    init reader read exactly those), so they are the row's own leading run: qv for Eta (mp_physics=95), qv and
+    qc for MAD-WRF (mp_physics=96).  The rest start at +0, as WRF cold-starts them.
+    """
+
+    if not source or source[0] != "qv" or names[:len(source)] != source:
+        raise ValueError(
+            f"initialized scalars {list(source)} must be a leading run of the row {list(names)} beginning qv")
+    planes = np.asarray(state.scalars)
+    if planes.dtype != np.dtype(np.float32) or planes.ndim != 3 or planes.shape[0] != len(source):
+        raise TypeError(f"source species {list(source)} must be FP32 planes, got {planes.dtype} {planes.shape}")
+    if not np.all(np.isfinite(planes)):
+        raise FloatingPointError(f"source species {list(source)} contain non-finite values")
+    cold_names = names[len(source):]
+    cold = np.zeros((len(cold_names), *planes.shape[1:]), dtype=np.float32)
+    state.scalars = np.ascontiguousarray(np.concatenate((planes, cold), axis=0), dtype=np.float32)
+    return {
+        "source_present": list(source),
+        "source_absent": list(cold_names),
+        "source_hashes": {name: proof.array_sha256(planes[index]) for index, name in enumerate(source)},
+        "cold_zero_plane_sha256": proof.array_sha256(cold[0]) if cold.size else None,
+        "cold_zero_planes_identical": True,
+        "cold_zero_uint32": 0,
+        "scalar_order": list(names),
+        "negative_qv": proof.negative_qv_fingerprint(planes[0]),
+        "negative_qv_preserved_until_candidate_pre_wsm6_clamp": True,
+    }
 
 
 def prepare_initial_scalar_block(
@@ -1669,7 +1739,10 @@ def prepare_initial_scalar_block(
         }
     if names == tuple(proof.SCALAR_NAMES):
         return proof.augment_exact_wsm6_scalars(state)
-    receipt = proof.augment_cold_scalars(state, names, source_names=source)
+    if source[:len(SOURCE_SCALAR_NAMES)] != tuple(SOURCE_SCALAR_NAMES):
+        receipt = _augment_off_triple_cold_scalars(state, names, source)
+    else:
+        receipt = proof.augment_cold_scalars(state, names, source_names=source)
     owned = _pbl_owned_initial_values()
     seeded = {name: owned[name] for name in names[len(source):]
               if owned.get(name, 0.0) != 0.0}
@@ -2678,6 +2751,14 @@ def prepare_forecast_host(
         state, source_names=source_scalar_names, model_names=scalar_names,
         negative_qv=relaxation["negative_qv"],
     )
+    # MAD-WRF (madwrf_opt=2): refused by name where the column route cannot run it, and its tracers start
+    # equal to the starting qc/qi/qs (real.exe's Init_madwrf_tracers; woof.hex.madwrf_column).
+    from woof.hex import madwrf_column
+    _engine = getattr(physics, "engine_physics", None)
+    for knob, value, reason, follow_up in madwrf_column.refusals(_engine, limited_area=is_regional):
+        raise ConfigurationRefusal(knob, value, reason, follow_up)
+    scalar_receipt.update(madwrf_column.initialize_tracers(
+        state, scalar_names, _engine, source_names=source_scalar_names))
     les_theta_initial = None
     if arwen_les.active(config):
         from woof.netcdf_bridge import open_dataset

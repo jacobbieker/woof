@@ -11,8 +11,9 @@ NOT MPAS and NOT WRF: neither has photovoltaic output.  These are the keys the W
 * ``solar_history=1`` -- the default ``output`` stream also carries :data:`HISTORY` (all of them MPAS Registry
   fields the shortwave already computes).  A run that names its own streams file lists the fields there itself.
 
-The shortwave words are the last radiation call's, held between calls (FARMS, ``config_farms_sw_backend``, rewrites
-them every step).  A scheme without snow (Kessler) carries no ``snownc``: its snowfall is zero.
+The shortwave words are the last radiation call's, held between calls; WRF's ``swint_opt`` 1 and 2
+(woof.hex.mpasphys.swint_v842, FARMS) rewrite them every step.  A scheme without snow (Kessler) carries no
+``snownc``: its snowfall is zero.
 
 The window is a pure reader: no field the step reads changes, so the keys stay out of the checkpoint's physics
 identity.  The checkpoint carries the open window and the panels' snow, so a resumed run writes the straight run's
@@ -173,6 +174,8 @@ class SolarSitesModule:
                                    placement, xp=cp, device_id=None if cp is np else int(cp.cuda.Device().id))
         owner.session.solar_sites = self        # the checkpoint's reader (moving_v842)
         self.carried = None
+        if str(getattr(owner.session.config, "service_backends", {}).get("farms_sw", "off")) != "off":
+            self.sites.diagnostic.irradiance_source = "FARMS every step"    # it rewrites swdnb here
         self._snowless = None
         self._has_snow = any(row["pool"] == "diag_physics" and row["pool_name"] == "snownc" for row in layout.fields)
 
@@ -194,9 +197,17 @@ class SolarSitesModule:
             if self._snowless is None:
                 self._snowless = self.owner.cp.zeros((1, self.nc), dtype=np.float32)
             snow = self._snowless
-        return SimpleNamespace(radiation_active=True, swint=None,
-                               fields={name: self._row(source) for name, source in SOURCES.items()},
-                               surface_dni=self._row("swddni"), surface_dif=self._row("swddif"),
+        fields = {name: self._row(source) for name, source in SOURCES.items()}
+        dni, dif = self._row("swddni"), self._row("swddif")
+        services = getattr(self.owner.session.config, "service_backends", {})
+        on = lambda name: str(services.get(name, "off")) != "off"
+        # The WRF-like core's marks of its swint_opt: the fit's own beams under 1, the FARMS fields under 2.
+        swint = True if on("swint_sw") else None
+        if swint:
+            fields.update(swddni=dni, swddif=dif)
+        if on("farms_sw"):
+            fields.update(swdown2=fields["swdown"], swddni2=dni, swddif2=dif)
+        return SimpleNamespace(radiation_active=True, swint=swint, fields=fields, surface_dni=dni, surface_dif=dif,
                                microphysics=SimpleNamespace(snownc=snow))
 
     def update(self):

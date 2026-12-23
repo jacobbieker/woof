@@ -167,6 +167,17 @@ def _make_clock(cfg, start, *, allow_zero_run=False, exact_dt=None):
     return TickClock(dt.denominator, ticks["run_seconds"], start, (spec,)).domain_clock(cfg.grid_id)
 
 
+def _history_after_step(clock):
+    """Whether the step about to run ends on a history frame.
+
+    WRF's ``Is_alarm_tstep`` on the run's own clock (module_firebrand_spotting
+    computes the landing fields in that step), and the last step, which always
+    writes a frame here as in ``woof run``; WRF writes none off the interval.
+    """
+    return (clock.history_rings_within_step()
+            or clock.ticks + clock.step_ticks >= clock.run_ticks)
+
+
 def _timestamp(start, seconds):
     valid = start + timedelta(seconds=seconds)
     return (f"{valid.year:04d}-{valid.month:02d}-{valid.day:02d}_"
@@ -293,7 +304,7 @@ def run_ideal(config, *, sounding, input_directory, outdir, namelist=False,
     snapshot()
     while not clock.at_stop_time:
         refresh_model_time(state, clock, kernel_launch=True)
-        dycore.step(state, cfg)
+        dycore.step(state, cfg, fire_history_due=_history_after_step(clock))
         refresh_model_time(state, clock, after_step=True)
         clock.advance()
         if clock.history_due() or clock.at_stop_time:

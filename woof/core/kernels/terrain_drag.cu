@@ -332,12 +332,20 @@ void gwdo_column(const real *u, const real *v, const real *t,
                  const real *ol4, const real *sina, const real *cosa,
                  real *du, real *dv,
                  real *dtaux3d, real *dtauy3d, real *dusfcg, real *dvsfcg,
+#ifdef PHYSICS_CELL_DX
+                 const real *dx_column, real deltim, real g_, real cp_, real rd_,
+#else
                  real dxmeter, real deltim, real g_, real cp_, real rd_,
+#endif
                  real fv_, real pi_, int nz, int ny, int nx)
 {
     int col = blockIdx.x * blockDim.x + threadIdx.x;
     int st = ny * nx;
     if (col >= st || nz > TD_KMAX) return;
+#ifdef PHYSICS_CELL_DX
+    // RunConfig.physics_cell_dx: this column's own spacing, as MPAS passes it.
+    const real dxmeter = dx_column[col];
+#endif
     const real ric = 0.25f, dw2min = 1.0f, rimin = -100.0f, bnv2min = 1.0e-5f;
     const real efmin = 0.0f, efmax = 10.0f, gmax = 1.0f;
     const real veleps = 1.0f, frc = 1.0f, ce = 0.8f, cg = 0.5f;
@@ -635,12 +643,20 @@ void gwdo_gsl_column(const real *u, const real *v, const real *t,
                      const real *xland, const real *br, const real *hpbl,
                      const int *kpbl, const real *rstoch_pattern,
                      real *du, real *dv, real *dtau, real *dsfc,
+#ifdef PHYSICS_CELL_DX
+                     const real *dx_column, real deltim, real g, real cp, real rd,
+#else
                      real dxmeter, real deltim, real g, real cp, real rd,
+#endif
                      real fv, real pi_c, int kpblmax, int nz, int ny, int nx)
 {
     int col = blockIdx.x * blockDim.x + threadIdx.x;
     int st = ny * nx;
     if (col >= st || nz > TD_KMAX) return;
+#ifdef PHYSICS_CELL_DX
+    // RunConfig.physics_cell_dx: this column's own spacing, as MPAS passes it.
+    const real dxmeter = dx_column[col];
+#endif
     const real dxmin_ss = 1000.0f, dxmax_ss = 12000.0f;
     const real dxmin_ls = 3000.0f, dxmax_ls = 13000.0f;
     const real ric = 0.25f, dw2min = 1.0f, rimin = -100.0f, bnv2min = 1.0e-5f;

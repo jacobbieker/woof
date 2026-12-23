@@ -493,6 +493,8 @@ parent's microphysics on exactly the columns it feeds back
 radar reflectivity and latent heating are the child's. The effective radii
 radiation reads are those the parent scheme's step diagnoses from the
 child's liquid and the kept ice, before that step is undone.
+A two-way WSM5 child (`mp_physics = 4`) does the same for the
+graupel and hail of any parent that carries them.
 
 ## Microphysics (`mp_physics`)
 
@@ -4372,9 +4374,11 @@ surface-layer inputs from the suite's `diag_physics` (`hpbl`, `kpbl`,
 puts back the regime from before the surface layer's ice call, 0 from a cold
 start, where WRF stops. Correct mode uses the ice call's own regime there
 (correction RP10); exact mode keeps MPAS's value, and takes 4 or 1
-from the PBL height where that is 0. The suite route's checkpoints do not carry the report
-book yet, so a suite run with `--obs-nudging` starts cold (no checkpoint
-resume, no native restart) and writes no checkpoint. A suite without a PBL
+from the PBL height where that is 0. The suite route's checkpoints carry the
+report book too, so `--checkpoint-hours` and `--restart-from` continue it, with
+the same time step. A native MPAS restart file alone holds no report book, so
+resuming from one with `--obs-nudging` is refused unless the run's own
+continuation file is beside it. A suite without a PBL
 scheme and a surface layer is refused, and WRF's STEPBL follows the suite's
 PBL cadence (`config_pbl_interval` under correct mode). Adaptive time steps, LTS, partitioned runs and
 `obs_scl_neg_qv_innov` are each refused by name. `woof/hex/obs_nudging.py` documents each adaptation.

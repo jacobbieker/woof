@@ -177,9 +177,52 @@ Metal, and refuses what it does not port by name.
    oracle's reach and musk variants grade them.  WRF 4.7.1's
    SUBMUSKINGCUNGE computes a dry reach's QLOSS from values it never set
    (the previous call's stack), so a dry reach's QLOSS is not graded.
+   `compound_channel = .true.` reads Route_Link's TopWdth, TopWdthCC and
+   nCC (read_route_link_netcdf, each required) and routes
+   SUBMUSKINGCUNGE's compound section above the bankfull depth; without it
+   Tw is 0 (an effectively infinite bankfull depth), as in WRF-Hydro.  The
+   coupled oracle's compound variant grades it; compound_channel with
+   channel_option 3 stops, as WRF-Hydro does (config.F90 :475).
+   lake_option 3's persistence/level-pool hybrid and RFC reservoirs also
+   run on Route_Link reaches: the reach branch calls the lake's reservoir
+   (reservoirs(l)%ptr%run, Qup and Quc, no lateral inflow) once per
+   substep, as the diffusive wave's lake loop does; the coupled oracle's
+   reachda variant grades it under WRF 4.7.1 and reachda481 under 4.8.1.
+   IMPERV_ADJ > 0 reads Fulldom's IMPERVFRAC (required; negative values
+   become 0) and LandRT_ini scales the retention depth by 1 - IMPERVFRAC
+   before RETDEPRTFAC (module_RT.F90 :1198-1201); disaggregateDomain takes
+   the field but does not use it.  The coupled oracle's imperv variant
+   grades it.
+   Restarts.  A woof checkpoint of a coupled forecast carries the
+   exchange planes and every array the routing keeps between calls
+   (`WrfHydroCoupled.checkpoint_arrays`: more than HYDRO_RST holds, e.g. the
+   reaches' lateral inflow and velocity, the bucket fluxes, the
+   reservoirs' state and the aquifer's working head) under `wrf_hydro/`,
+   with the clocks and counters; a resume validates the tree, routing
+   options, grids, steps, start and a digest of the static domain first,
+   and refuses by name.  A checkpoint without routing state resumes a
+   coupled run only when its hydro.namelist names a RESTART_FILE.  WRF-Hydro's
+   own restart (`woof_wrf_hydro.restart_file`): HYDRO_out writes
+   `HYDRO_RST.<date>_DOMAIN<igrid>` every rst_dt minutes (every step when
+   the step is longer; with rst_dt <= 0 at 00:00 on the first of a month)
+   in RESTART_OUT_nc's layout, the channel_option 3 links in
+   READ_ROUTEDIM's global order (map_l2g); RESTART_FILE is read at the end
+   of HYDRO_ini as RESTART_IN_nc reads it (a missing variable keeps
+   HYDRO_ini's value; the LSM grid's fields only with rst_typ = 1, whose
+   first wrf_cpl_HYDRO call then keeps them in place of WRF's; the bucket
+   only with GW_RESTART = 1; DTCT = min(DTCT, DTRT_CH); his_out_counts
+   decides the start time's output) and RSTRT_SWC = 1 zeroes the stream and
+   lake accumulations after it.  `oracle/build_restart.sh` runs the
+   coupled oracle twice per case (`gen_restart_inputs`): cycles 1-4 writing
+   HYDRO_RST at 00:02 and 00:04, and cycles 3-4 restarted from the 00:02
+   file; `tests/test_wrf_hydro_restart_parity.py` grades the files written
+   and the restarted run word for word (gridded and reach networks with
+   rst_typ 0 and 1, the 2-D aquifer, lake_option 3; WRF 4.7.1 and 4.8.1).
    Refused by name: UDMP_OPT = 1 (the NWM user-defined mapping and
-   drive_CHANNEL_RSL), lake_option 3 with Route_Link reaches, compound
-   channels, IMPERV_ADJ, routing restarts and checkpoints, more than one domain, Noah
+   drive_CHANNEL_RSL), rst_bi_in or rst_bi_out = 1 (the per-process binary
+   restart), a RESTART_FILE from a channel_only run or of another grid or
+   network size, a WRF restart (wrfrst) warm start or a streamed ([tiles])
+   inventory of a coupled run, more than one domain, Noah
    with urban physics, NextGen (`--hydro`) at the same time.  Two WRF 4.7.1
    facts the coupled run follows: ZSOIL8 is WRF's ZS (the layer centres,
    module_wrf_HYDRO.F90 :94-99), not the namelist's; read_rt_nlst opens
@@ -190,7 +233,15 @@ Metal, and refuses what it does not port by name.
    checks that a run without the table calls the LSM exactly as before.
    On hex (`woof.hex.wrf_hydro_hex`) the routing keeps its LSM grid. The
    hex cells cross to it through a first-order conservative exchange
-   (`woof.hex.hydro_remap`), which uses exact great-circle overlaps. Grid
+   (`woof.hex.hydro_remap`), which uses exact great-circle overlaps. The
+   cells' areas are their polygons' areas. A mesh's declared `areaCell` must
+   agree with them to FP32 rounding. On a mesh stored in binary32 (such as
+   the distributed x1.2562 grid, where they differ by up to 3e-6), each
+   cell may differ by as much as its stored precision allows instead: a
+   first-order bound on how far the polygon area moves when each vertex
+   moves by half an ulp of its stored latVertex/lonVertex, plus half an ulp
+   of the stored areaCell. On a binary64 mesh that bound is about 1e-14, so
+   FP32 rounding still decides. Grid
    values are overlap-weighted means of the cells, and soil returns as the
    cells' share of the routing's change, so
    `sum_c A_c q_c = sum_g A_g q_g`. On a GPU backend the exchange runs on
@@ -208,6 +259,20 @@ Metal, and refuses what it does not port by name.
    `tests/test_hex_hydro_remap_gpu.py` checks this on uniform and
    variable-resolution meshes, under strict and fast numerics, on CUDA and
    Metal. `tools/bench_hex_hydro_exchange.py` times both routes.
+   The hex MPAS v8.4.2 suite route couples Noah too
+   (`woof.hex.mpasphys.wrf_hydro_v842`). MPAS's `physics_wrf` Noah is WRF
+   4.7.1's with its `#ifdef WRF_HYDRO` blocks, so the route's port gets a
+   WRF_HYDRO build (`woof.hex.mpasphys.noah_wrf_hydro_v842`): the default
+   port's text with exactly the `WRF_HYDRO` statements of SMFLX, SRT, SSTEP
+   and the driver swapped in, compiled only for a coupled run.
+   `tests/test_hex_noah_wrf_hydro_v842_gpu.py` grades it word for word
+   against `noah-lsm-wrf-hydro.csv` (and the plain build against
+   `noah-lsm.csv`). The `wrf_hydro` glue runs R1's seam on the owned cells
+   right after the land-surface block, on the land surface's steps.
+   `tests/test_hex_wrf_hydro_r2.py` runs the closed loop (Noah, exchange,
+   routing) on the same cells on both hex routes. It requires the same words
+   over the first cycle, at most 4 ulp after it (1 measured, the skin only) (the port's GRDFLX differs
+   from WRF's by up to 2 ulp on one oracle column), and R1's water budget.
 4. **Routing**, in this order, each from the pinned WRF-Hydro source with its
    own oracle: subsurface (`Routing/Noah_distr_routing_subsurface.F90`,
    **done** in the opt-in), overland (`Routing/Overland/`,
@@ -237,9 +302,13 @@ Metal, and refuses what it does not port by name.
    `tests/test_wrf_hydro_gw2d_parity.py`, with its exchange with the
    diffusive channel (the gwOption block of drive_CHANNEL and HYDRO_drv's
    head correction, `tests/test_wrf_hydro_diffusive_parity.py`); 4 remains).
-4b. **WRF 4.8.1's hydro/** (opt-in, `--wrf-hydro-version wrf_481`,
-   `[wrf_hydro] version`, `WOOF_WRF_HYDRO_VERSION`; the default stays
-   `wrf_471`).  `diff -r` of the two trees: besides the build system, 4.8.1
+4b. **WRF 4.8.1's hydro/** (the default since 2026-12-23, by user
+   decision: `--wrf-hydro-version wrf_481`, `[wrf_hydro] version`,
+   `WOOF_WRF_HYDRO_VERSION`; `wrf_471` keeps WRF 4.7.1's words and stays
+   selectable).  WRF 4.7.1's quirk, kept only under `wrf_471`: on
+   Route_Link reaches with lakes, the reach commit overwrites a reservoir
+   reach's level-pool outflow with zero, so no lake water reaches the next
+   reach (QLAKEO is recorded and lost).  `diff -r` of the two trees: besides the build system, 4.8.1
    (a) commits every Route_Link reach but TYPEL = 1 after routing
    (module_channel_routing.F90 :879), so a reservoir reach keeps the outflow
    its reservoir wrote, where 4.7.1 commits every reach but TYPEL = 2 and
@@ -255,6 +324,47 @@ Metal, and refuses what it does not port by name.
    Routing/Diversions and utils/fortglob).  WRF 4.8's Noah-MP is the v5
    refactor (UCAR licence), which WOOF does not read; the Noah-MP hooks stay
    those of the v4.x submodule.
+4c. **UDMP_OPT = 1, the NWM user-defined mapping** (opt-in through the
+   namelist, **done**: `woof_wrf_hydro.udmp`, `routing_domain._udmp`,
+   `channel.cu`'s drive_CHANNEL_RSL mode).  udmap_file's spatial weights
+   map routing cells to Route_Link reaches (UDMP_ini on one MPP_LAND
+   process); RunOffDisag spreads INFXSRT onto the routing grid without
+   overland routing; drive_CHANNEL_RSL forms each reach's lateral inflow
+   from its weighted cells (landRunOff) and channel pixels (QSTRMVOLRT)
+   plus its NHDPlus bucket's outflow, and routes the reaches as the
+   gridded reach branch does except that only upstream flows above zero
+   are summed, a lake's internal reaches (TYPEL = 2) gather none, and a
+   reservoir's outflow is committed in both trees; the bucket is
+   simp_gw_buck_nhd (GWBASESWCRT 1 and 4, bucket_loss; 2 is refused: WRF adds a spill term it never sets there).  Graded bitwise
+   against the coupled oracle's udmp, udmpmusk and udmpsub variants (WRF
+   4.8.1) and udmp471 (WRF 4.7.1), every field of four coupling cycles.
+   WRF quirk kept: coupled to WRF, HYDRO_ini never runs
+   calculate_start_p, so UDMP2LOCAL's local_startx_rt / local_starty_rt
+   stay 0 and every udmap_file entry lands one routing cell north-east of
+   its (i_index, j_index), the last column and row dropped.  Not ported,
+   refused by name: diversions_file, channel_option 5 (channel_bypass),
+   GWBASESWCRT = 3 with UDMP; GWBASESWCRT = 2's spill term, which WRF
+   leaves from the previous bucket, is 0 here.  HYDRO_RST files carry the
+   NHD buckets on the links (udmp-t0-481 restart oracle) and woof
+   checkpoints carry the UDMP state.
+4d. **Streamflow nudging** (`&NUDGING_nlist`, **done** with UDMP_OPT = 1:
+   `woof_wrf_hydro.nudging`, `nudging.cu`).  WRF-Hydro nudges only in
+   drive_CHANNEL_RSL, so the group is refused with UDMP_OPT = 0 (it would do
+   nothing).  The group stands for a WRF_HYDRO_NUDGING build:
+   init_stream_nudging (Route_Link's gauges, nudgingParamFile's R, G, tau,
+   netwkReExFile's up/down traversal when any R reaches half its reach,
+   Cressman weights), setup_stream_nudging's 15-minute observation window
+   read from `timeSlicePath` once per time, nudge_term_all after every
+   substep (time weights 1e10 * 0.1^(|dt|/(tau/10)), glibc powf) and the
+   last nudge added to a gauged Muskingum-Cunge reach's upstream inflow.
+   Graded bitwise against WRF 4.8.1's hydro/ built with
+   -DWRF_HYDRO_NUDGING: the coupled oracle's udmpnudge (spatial,
+   Muskingum-Cunge) and udmpnudgemusk (gauge reaches only, Muskingum)
+   variants, four cycles; and a woof checkpoint resume (the nudges and the
+   observation window carried) equals a straight run.  Refused by name:
+   `temporalPersistence = .true.` (read_rt_nlst's default) with its bias
+   persistence and nudgingLastObs files.  Station ids with NUL padding are
+   read as blank-padded.
 5. **Configuration** (**done** in the opt-in: `woof_wrf_hydro.namelist`,
    `tests/test_wrf_hydro_namelist.py`, held to WRF 4.7.1's template and
    read_rt_nlst): `hydro.namelist` (`SUBRTSWCRT`, `OVRTSWCRT`,

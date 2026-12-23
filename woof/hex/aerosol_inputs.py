@@ -38,6 +38,18 @@ def run_offsets(cfg, run_seconds: float) -> list[float]:
     return [float(k * interval) for k in range(int(last // interval) + 1)]
 
 
+def record_files(settings, origin, stop) -> list[str]:
+    """The files :func:`stage_user_aerosol` reads for a run that began at ``origin`` and ends at ``stop``: the first
+    is also the donor grid's, a resumed run's included."""
+    from types import SimpleNamespace
+
+    from woof.core.aer_opt2 import auxinput15_name
+    cfg = SimpleNamespace(**settings, grid_id=1)
+    names = (auxinput15_name(cfg, origin, offset)[0]
+             for offset in run_offsets(cfg, (stop - origin).total_seconds()))
+    return list(dict.fromkeys(names))
+
+
 def _one_record(value, name, path):
     """One horizontal plane of a coordinate that may carry a Time dimension.  The grid does not move between
     records, so a multi-record file's records must agree; the first is the grid."""
@@ -53,14 +65,27 @@ def _one_record(value, name, path):
     return value
 
 
+def _wraps(lat, xyz):
+    """Whether the grid is latitude rows whose last column is one spacing from the first: a whole globe, or a band
+    round it.  Its two edges are one meridian; extrapolated separately they leave a sliver no cell covers."""
+    if min(lat.shape) < 3 or np.ptp(lat, axis=1).max() > 1e-4:
+        return False
+    middle = xyz[lat.shape[0] // 2]
+    step = np.linalg.norm(middle[1] - middle[0])
+    # The last column lies west of the first, not on or east of it (a grid that overlaps itself).
+    onward = np.cross(middle[-1], middle[0])[2] * np.cross(middle[0], middle[1])[2] > 0
+    return bool(onward and abs(np.linalg.norm(middle[0] - middle[-1]) - step) < 0.01 * step)
+
+
 def grid_corners(path):
     """``(lat_c, lon_c)`` (ny+1, nx+1) degrees of the WRF grid in ``path``."""
     from netCDF4 import Dataset
 
     with Dataset(path) as ds:
         if "XLAT_C" in ds.variables and "XLONG_C" in ds.variables:
-            return (_one_record(ds.variables["XLAT_C"][:], "XLAT_C", path),
-                    _one_record(ds.variables["XLONG_C"][:], "XLONG_C", path))
+            lat = _one_record(ds.variables["XLAT_C"][:], "XLAT_C", path)
+            # A pole is one point, whatever longitude its corners give.
+            return lat, np.where(np.abs(lat) == 90.0, 0.0, _one_record(ds.variables["XLONG_C"][:], "XLONG_C", path))
         for name in ("XLAT", "XLONG"):
             if name not in ds.variables:
                 raise ConfigurationRefusal(
@@ -79,10 +104,42 @@ def grid_corners(path):
     padded[-1, 1:-1] = 2 * xyz[-1] - xyz[-2]
     padded[:, 0] = 2 * padded[:, 1] - padded[:, 2]
     padded[:, -1] = 2 * padded[:, -2] - padded[:, -3]
+    wraps = _wraps(lat, xyz)
+    if wraps:
+        padded[:, 0], padded[:, -1] = padded[:, -2].copy(), padded[:, 1].copy()
     corner = (padded[:-1, :-1] + padded[:-1, 1:] + padded[1:, :-1] + padded[1:, 1:]) / 4.0
+    if wraps:
+        # A row within one spacing of a pole ends at it: the extrapolated edge would leave a cap uncovered.
+        for edge, row, step in ((0, lat[0, 0], lat[0, 0] - lat[1, 0]), (-1, lat[-1, 0], lat[-1, 0] - lat[-2, 0])):
+            if step * row > 0 and abs(row) + abs(step) > 90.0:
+                corner[edge] = (0.0, 0.0, np.copysign(1.0, row))
     corner /= np.linalg.norm(corner, axis=-1, keepdims=True)
     return (np.degrees(np.arcsin(np.clip(corner[..., 2], -1, 1))),
             np.degrees(np.arctan2(corner[..., 1], corner[..., 0])))
+
+
+def file_cells(path, mesh):
+    """The cells of ``mesh`` from the coordinates its grid file stores.  The MPAS suite route rounds the mesh's arrays
+    to binary32, which moves a 120 km cell's corners enough to change its area by 1e-5; the overlaps are taken on
+    the file's own polygons.  A file that is not this mesh's, cell for cell, is refused."""
+    from types import SimpleNamespace
+
+    from netCDF4 import Dataset
+
+    from .hydro_remap import mesh_cells
+    from .netcdf_lock import NETCDF
+    names = ("latCell", "lonCell", "latVertex", "lonVertex", "nEdgesOnCell", "verticesOnCell", "areaCell")
+    with NETCDF, Dataset(path) as nc:
+        nc.set_auto_mask(False)
+        arrays = {name: np.asarray(nc[name][:]) for name in names}
+        radius = float(getattr(nc, "sphere_radius", 1.0))
+    arrays["verticesOnCell"] = arrays["verticesOnCell"].astype(np.int64) - 1
+    for name in ("latCell", "lonCell", "latVertex", "lonVertex", "nEdgesOnCell"):
+        held = np.asarray(mesh.arrays[name])
+        if held.shape != arrays[name].shape or not np.array_equal(arrays[name].astype(held.dtype), held):
+            raise ValueError(f"{path}: {name} is not the running mesh's, so its cells cannot stage the aerosol")
+    return mesh_cells(SimpleNamespace(arrays=arrays, n_cells=arrays["latCell"].size,
+                                      attrs={"sphere_radius_m": radius} if radius > 1.0 else {}))
 
 
 def stage_user_aerosol(cfg, start_time, *, mesh, run_seconds: float, cells=None):
@@ -114,7 +171,7 @@ def stage_user_aerosol(cfg, start_time, *, mesh, run_seconds: float, cells=None)
                     "an auxinput15 file whose grid matches its fields")
             try:
                 weights = ConservativeMap.build(
-                    grid_cells(lat_c, lon_c), cells, target_subdomain=True).overlap.tocsr()
+                    grid_cells(lat_c, lon_c, radius_m=cells.radius_m), cells, target_subdomain=True).overlap.tocsr()
             except ValueError as error:
                 raise ConfigurationRefusal(
                     "aer_auxinput15", name,

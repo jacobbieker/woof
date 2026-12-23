@@ -10,7 +10,7 @@ def _rows():
 
 def vertical_level_bounds(mp_physics):
     row=_rows()[str(int(mp_physics))]
-    return int(row["min_levels"]),max(map(int,row["level_tiers"]))
+    return int(row["min_levels"]),int(row["workspace_levels"])
 
 def selectors():
     """Execution selectors declared by the family table."""

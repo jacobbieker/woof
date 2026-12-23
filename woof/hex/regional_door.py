@@ -979,10 +979,17 @@ def plan(args: argparse.Namespace) -> dict[str, Any]:
             f"--adaptive-timestep {adaptive} with a minute start: the adaptive step lands on boundary times counted "
             "from the start, and a minute start sits between two of them; run it with --adaptive-timestep off "
             "or start at a whole hour")
+    if getattr(args, "wind_farms", None) is not None:
+        # --wind-farms: the forecast door's opt-in Fitch turbines (woof.hex.wind_farm), passed on as given.
+        physics_flags = [*physics_flags, f"--wind-farms={args.wind_farms}"]
     slot_refusal = forecast_args_slot_refusal(physics_flags)
     if slot_refusal is not None:
         # The forecast door's own refusal, read before the mesh and any download (forecast_args_slot_refusal).
         raise RegionalRefusal(slot_refusal + " Nothing was built or downloaded.")
+    from .wind_farm import regional_door_refusal
+    wind_refusal = regional_door_refusal(physics_flags, ranks=bool(samehost_argv(args)))
+    if wind_refusal is not None:
+        raise RegionalRefusal(wind_refusal + ". Nothing was built or downloaded.")
     if parent is None and getattr(args, "storm_merge", None):
         from .mapped_intermediate import storm_merge_tool_refusal
         tool_refusal = storm_merge_tool_refusal()
@@ -3566,6 +3573,11 @@ def add_regional_parser(commands: argparse._SubParsersAction) -> None:
     parent.add_argument("--lbc-jobs", type=int, default=None, metavar="N", help="boundary frames remapped at once")
     parser.add_argument("--forecast-arg", action="append", default=[], metavar="ARG",
                         help="a forecast-door flag passed through as written (e.g. --forecast-arg=--physics-suite=NAME)")
+    parser.add_argument("--wind-farms", default=None, metavar="uswtdb|TABLE|off",
+                        help="opt-in Fitch turbine drag and TKE on the region's interior cells (MPAS suite route, "
+                             "MYNN, one card); the national uswtdb inventory is cropped to those cells (the counts kept "
+                             "and dropped are in the run's WIND_FARMS receipt), while a TABLE's turbine beyond the cut "
+                             "or in the boundary zone is refused by name")
     parser.add_argument("--skip", action="append", default=[], choices=tuple(dict.fromkeys((*STAGES, *PARENT_STAGES, *ON_REQUEST_STAGES, *ENSEMBLE_STAGES))), metavar="STAGE",
                         help="leave a stage out; repeat to leave out several")
     from .global_ensemble import add_ensemble_arguments

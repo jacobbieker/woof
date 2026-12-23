@@ -2810,6 +2810,7 @@ KERNEL_MAX_LOCAL_SIZE_BYTES: dict[str, int] = {
     "milbrandt2_zet": 0,
     "mono_advection": 0,
     "morrison": 5120,
+    "morrison_refl_dry": 0,  # one point per thread, no local array
     "microphysics_validation": 0,
     "wsm5": 7072,  # sm_120, NVRTC 12.9.86, unflushed WSM5_KMAX=80, 2026-10-08.
     # MYJ.  0 B since 2026-10-12, on every compiler that could re-read it
@@ -4363,8 +4364,9 @@ _MICROPHYSICS_KERNEL_MODULES: dict[int, tuple[str, ...]] = {
     # its own diagnostics kernel and only stashes the array
     # (woof/core/milbrandt2.py:291-296), so no refl kernel is ever loaded.
     9: ("milbrandt2", "microphysics_validation"),
-    10: ("morrison", "microphysics_validation"),
-    40: ("morrison_aero", "morrison_aero_refl", "microphysics_validation"),
+    10: ("morrison", "morrison_refl_dry", "microphysics_validation"),
+    40: ("morrison_aero", "morrison_aero_refl", "morrison_refl_dry",
+         "microphysics_validation"),
     # WDM6 launches ONE column kernel plus the shared moisture validation
     # pass; its cold half is transcribed inside wdm6.cu rather than shared
     # with wsm6.cu, so mp=16 never loads the WSM6 translation unit.
@@ -5256,13 +5258,19 @@ def kernel_local_frame_bytes(
            for dc in exp.domains):
         frames["mskf"] = max(frames.get("mskf", 0),
                              KERNEL_MAX_LOCAL_SIZE_BYTES["mskf_aerosol"])
+    # Above 256 levels the FRAME_UNITS keep their column arrays in a device
+    # workspace (generated_column_workspace_bytes prices it).
+    from woof.core import column_workspace as _deep
+    priced_backend = None if profile is None else profile.backend
     for dc in exp.domains:
         levels = int(dc.run.nz)
         for module in domain_kernel_modules(dc, prices_refl=prices_refl):
             specialized = LEVEL_SPECIALIZED_KERNEL_FRAMES.get(module)
             if specialized is None:
                 continue
-            frame = specialized.frame_bytes(levels)
+            frame = (_deep.WORKSPACE_FRAME_BYTES[module]
+                     if module in _deep.FRAME_UNITS and _deep.uses_workspace(levels, module, priced_backend)
+                     else specialized.frame_bytes(levels))
             if frame > frames.get(module, -1):
                 frames[module] = frame
     # The legacy LW unit is priced above at its shipped RLW_MAXLAY = 128
@@ -5306,7 +5314,12 @@ def kernel_local_frame_bytes(
             frames[ACOUSTIC_TIER_FRAME.module] = frame
     for dc in exp.domains:
         selected = domain_kernel_modules(dc, prices_refl=prices_refl)
-        if GODDARD_LEVEL_FRAME.module in selected:
+        if (GODDARD_LEVEL_FRAME.module in selected
+                and _deep.uses_workspace(int(dc.run.nz), "goddard", priced_backend)):
+            frames[GODDARD_LEVEL_FRAME.module] = max(
+                frames[GODDARD_LEVEL_FRAME.module],
+                _deep.WORKSPACE_FRAME_BYTES["goddard"])
+        elif GODDARD_LEVEL_FRAME.module in selected:
             tier = max(GODDARD_LEVEL_FRAME.shipped_tier, int(dc.run.nz))
             recovered = (GODDARD_RECOVERED_REFERENCE_BYTES
                          + GODDARD_LEVEL_FRAME.bytes_per_level
@@ -5317,7 +5330,10 @@ def kernel_local_frame_bytes(
         for module, (frame_row, select_tier) in CONDITIONAL_COLUMN_TIERED_FRAMES.items():
             if module not in selected:
                 continue
-            frame = frame_row.frame_bytes(select_tier(int(dc.run.nz)))
+            frame = (_deep.WORKSPACE_FRAME_BYTES[module]
+                     if module in _deep.FRAME_UNITS
+                     and _deep.uses_workspace(int(dc.run.nz))
+                     else frame_row.frame_bytes(select_tier(int(dc.run.nz))))
             if frame > frames.get(module, -1):
                 frames[module] = frame
     # ``wdm5`` and ``wdm7`` are the CONDITIONAL tiered modules (WDM6 and
@@ -5338,7 +5354,9 @@ def kernel_local_frame_bytes(
         for spec, level_tier in wdm_tiers:
             if spec.module not in modules:
                 continue
-            frame = spec.frame_bytes(level_tier(int(dc.run.nz)))
+            frame = (_deep.WORKSPACE_FRAME_BYTES[spec.module]
+                     if _deep.uses_workspace(int(dc.run.nz), spec.module, priced_backend)
+                     else spec.frame_bytes(level_tier(int(dc.run.nz))))
             if frame > frames.get(spec.module, -1):
                 frames[spec.module] = frame
     for dc in exp.domains:
@@ -5358,7 +5376,7 @@ def kernel_local_frame_bytes(
         if mp not in family_selectors():
             continue
         unit = family_row(mp).unit
-        frame = family_frame_bytes(mp, int(dc.run.nz))
+        frame = family_frame_bytes(mp, int(dc.run.nz), priced_backend)
         frames[unit] = max(frames.get(unit, -1), frame)
     # MP13 uses ten column arrays at its selected compiled capacity.
     # Driver-read strict frames on sm_120 / NVRTC 13.4.92, 2026-11-01.
@@ -5689,7 +5707,7 @@ def column_workspace_bytes(
             + keps_column_workspace_bytes(exp, profile=profile)
             + wsm6_column_workspace_bytes(exp, profile=profile)
             + wdm6_column_workspace_bytes(exp, profile=profile)
-            + generated_column_workspace_bytes(exp))
+            + generated_column_workspace_bytes(exp, profile=profile))
 
 
 def wsm6_column_workspace_bytes(
@@ -5705,7 +5723,8 @@ def wsm6_column_workspace_bytes(
     global workspace ``woof/core/wsm6.py`` allocates per call, sized to
     the columns in flight -- ``SMs x WSM6_TILE_BLOCKS_PER_SM x WSM6_BLOCK``
     -- and to the RUNTIME ``nz`` (``nz + 1`` per slot), so it follows the
-    level count linearly up to the scheme's 256-level ceiling.
+    level count linearly.  Above 256 levels the tile is held near 2 GiB
+    (``wsm6_tile_limit``).
 
     Bounded by the column count: a domain smaller than one tile never
     allocates a whole tile.  The worst domain, because the workspace is a
@@ -5714,7 +5733,8 @@ def wsm6_column_workspace_bytes(
     """
     # wsm6_constants, not wsm6: the launcher imports cupy at module scope.
     from woof.core.wsm6_constants import (
-        WSM6_BLOCK, WSM6_TILE_BLOCKS_PER_SM, wsm6_workspace_floats)
+        WSM6_BLOCK, WSM6_TILE_BLOCKS_PER_SM, wsm6_tile_limit,
+        wsm6_workspace_floats)
 
     profile = MEASURED_LOCAL_MEMORY_PROFILE if profile is None else profile
     tile_cap = (profile.multiprocessor_count * WSM6_TILE_BLOCKS_PER_SM
@@ -5723,7 +5743,8 @@ def wsm6_column_workspace_bytes(
     for dc in exp.domains:
         if int(getattr(dc.run, "mp_physics", 0) or 0) != 6:
             continue
-        columns = min(int(dc.run.nx) * int(dc.run.ny), tile_cap)
+        columns = min(int(dc.run.nx) * int(dc.run.ny), tile_cap,
+                      wsm6_tile_limit(int(dc.run.nz)) or tile_cap)
         worst = max(worst, wsm6_workspace_floats(int(dc.run.nz), columns) * 4)
     return int(worst)
 
@@ -5741,7 +5762,8 @@ def wdm6_column_workspace_bytes(
     ``mp_physics = 16``.
     """
     from woof.core.wdm6_constants import (
-        WDM6_BLOCK, WDM6_TILE_BLOCKS_PER_SM, wdm6_workspace_floats)
+        WDM6_BLOCK, WDM6_TILE_BLOCKS_PER_SM, wdm6_tile_limit,
+        wdm6_workspace_floats)
 
     profile = MEASURED_LOCAL_MEMORY_PROFILE if profile is None else profile
     tile_cap = (profile.multiprocessor_count * WDM6_TILE_BLOCKS_PER_SM
@@ -5750,7 +5772,8 @@ def wdm6_column_workspace_bytes(
     for dc in exp.domains:
         if int(getattr(dc.run, "mp_physics", 0) or 0) != 16:
             continue
-        columns = min(int(dc.run.nx) * int(dc.run.ny), tile_cap)
+        columns = min(int(dc.run.nx) * int(dc.run.ny), tile_cap,
+                      wdm6_tile_limit(int(dc.run.nz)) or tile_cap)
         worst = max(worst, wdm6_workspace_floats(int(dc.run.nz), columns) * 4)
     return int(worst)
 
@@ -5767,20 +5790,26 @@ GENERATED_WORKSPACE_FRAMES = {
 }
 
 
-def generated_column_workspace_bytes(exp: ExperimentConfig) -> int:
+def generated_column_workspace_bytes(
+        exp: ExperimentConfig, *,
+        profile: DeviceLocalMemoryProfile | None = None) -> int:
     """Device bytes of the generated units' column workspace, or zero.
 
     Only a domain deeper than 256 levels running the generated Thompson
-    column, UDM or RCON allocates one (woof.core.column_workspace): one
-    chunk of columns at a time, sized near its 2 GiB budget.  The domains
-    run one at a time, so the widest chunk prices it.
+    column, UDM, RCON, or a unit of ``column_workspace.FRAME_UNITS`` (WSM3,
+    WSM5, WSM7, WDM5, WDM7, the reflectivity units, New Goddard) allocates one
+    (woof.core.column_workspace): one chunk of columns at a time, sized near
+    its 2 GiB budget.  The domains run one at a time, so the widest chunk
+    prices it.
     """
     from woof.core import column_workspace as cw
     from woof.thompson_generations import CLASSIC_GENERATIONS
     worst = 0
+    prices_refl = refl_diagnostic_reachable(exp)
+    backend = None if profile is None else profile.backend
     for dc in exp.domains:
         nz = int(dc.run.nz)
-        if not cw.uses_workspace(nz):
+        if not any(cw.uses_workspace(nz, unit, backend) for unit in ("", *cw.FRAME_UNITS)):
             continue
         mp = int(dc.run.mp_physics)
         generation = (CLASSIC_GENERATIONS.get(getattr(dc.run, "thompson_version", "wrf_461"))
@@ -5788,8 +5817,20 @@ def generated_column_workspace_bytes(exp: ExperimentConfig) -> int:
         unit = ("udm" if mp == 27 else "rcon" if mp == 29 else
                 "thompson_column" if generation is not None and generation.backend == "column"
                 else None)
-        if unit is not None:
-            worst = max(worst, cw.workspace_bytes(unit, nz, int(dc.run.nx) * int(dc.run.ny)))
+        units = set() if unit is None else {unit}
+        units |= domain_kernel_modules(dc, prices_refl=prices_refl) & cw.FRAME_UNITS.keys()
+        if not (mp == 8 or mp in (28, 38) and getattr(
+                dc.run, "thompson_version", "wrf_461") != "wrf_461"):
+            # Only Thompson launches a column kernel of refl.cu, and mp 28 and
+            # 38 at wrf_461 launch their own unit's (refl.compute_refl_10cm).
+            units.discard("refl")
+        for unit in units:
+            columns = int(dc.run.nx) * int(dc.run.ny)
+            if unit == "goddard":
+                # One radiation chunk at a time; a route that hands the adapter no chunk launches 128.
+                columns = min(columns, max(int(exp.column_chunk), 128))
+            worst = max(worst, cw.workspace_bytes(
+                unit, nz, columns, backend))
     return int(worst)
 
 
@@ -10406,7 +10447,12 @@ SCRATCH_SLOT_LIFETIME_AUDIT = (
         "woof/core/nest_interp.py:NestRegistration.device_tables",
         "setup geometry is bound once and reused by every force"),
     ScratchSlotLifetime(
-        ("nest_held_rain_mark",), "carrying",
+        ("band/*",), "carrying",
+        "woof/core/partial_nest_run.py:PartialNest; woof/core/partial_nest_physics.py:ExtendedColumn",
+        "A partial-depth band's own state, coupling arrays and radiation column "
+        "belong to its grid pair and stay allocated between its steps"),
+    ScratchSlotLifetime(
+        ("nest_held_rain_mark", "nest_held_snow_mark"), "carrying",
         "woof/core/nest_held.py:mark_rain,deliver_rain",
         "the nest's rain total at FORCE is read at its feedback, after its "
         "own steps"),
@@ -11740,6 +11786,9 @@ def estimate_domain(dc: DomainConfig, *, spec_bdy_width: int | None = None,
         if parent is not None:
             from woof.core.nest_held import save_shapes
             items += _items("scratch", save_shapes(dc, parent))
+            if dc.partial_nest is not None:
+                from woof.core.partial_nest_memory import band_shapes
+                items += _items("nest", band_shapes(dc, parent, state_array_shapes))
     for child in held_children:         # a tile buffer's own save columns
         from woof.core.nest_held import save_shapes
         items += _items("scratch", save_shapes(child, dc, tile_columns=run.ny * run.nx))

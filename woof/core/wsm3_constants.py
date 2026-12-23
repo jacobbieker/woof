@@ -72,7 +72,7 @@ WSM3_DEEP_KMAX = 256
 WSM3_KERNEL_LEVEL_TIERS = (WSM3_SHALLOW_KMAX, 80, 128, WSM3_DEEP_KMAX)
 #: ``(minimum, maximum)`` levels WSM3 admits: 2 (its interface interpolation
 #: reads a layer above and below) up to the deepest compiled tier.
-WSM3_VERTICAL_LEVEL_BOUNDS = (2, WSM3_DEEP_KMAX)
+WSM3_VERTICAL_LEVEL_BOUNDS = (2, 1024)
 
 
 def wsm3_level_tier(nz: int) -> int:
@@ -82,6 +82,10 @@ def wsm3_level_tier(nz: int) -> int:
     if not minimum <= nz <= maximum:
         raise ValueError(
             f"WSM3 requires {minimum} <= nz <= {maximum}, got {nz}")
+    if nz > WSM3_DEEP_KMAX:
+        # The column workspace route (woof.core.column_workspace).
+        from woof.core.column_workspace import capacity
+        return capacity(nz)
     return next(tier for tier in WSM3_KERNEL_LEVEL_TIERS if nz <= tier)
 
 

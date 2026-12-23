@@ -132,3 +132,37 @@ def test_a_constant_state_filters_to_itself_and_short_sampling_refuses(tmp_path)
     np.testing.assert_array_equal(payload["fields"]["scalars"], constant["scalars"])
     assert seen["state"].time_seconds == 720.0
     assert _Dycore.atmosphere.state.rho is not seen["state"].rho  # the leg's own atmosphere is left as it was
+
+
+def test_tdfi_backward_pass_filters_the_reversed_run_and_writes_it_reversed_back(tmp_path):
+    """TDFI's backward filter: WRF's coefficients for the negative step, velocities reversed back at the end."""
+    _runtime_or_skip()
+    from woof.core.dfi_runtime import weights
+    steps, dt = 12, 300.0
+    rng = np.random.default_rng(11)
+    states = _trajectory(steps, rng)
+    options = dfi.DfiOptions(dfi_opt=3, dfi_bckstop_seconds=-int(steps * dt), dfi_cutoff_seconds=1800)
+    leg = dfi.DflFilter(options, tmp_path, window_seconds=int(steps * dt), valid_seconds=-1800, backward=True,
+                        name=dfi.BACKWARD_NAME)
+    leg.bind(dt=dt, steps=steps, cp=cp)
+    np.testing.assert_array_equal(leg.host_weights.view(np.uint32),
+                                  weights(int(steps * dt), -dt, 1800, 7).view(np.uint32))
+    for k, sample in enumerate(states):
+        leg.sample(k, _Atmosphere(_State(**{n: cp.asarray(v) for n, v in sample.items()}, time_seconds=k * dt)))
+    expected = _reference(states, leg.host_weights)
+
+    class _Dycore:
+        atmosphere = _Atmosphere(_State(**{n: cp.asarray(v) for n, v in states[-1].items()}, time_seconds=3600.0))
+        regional_v841 = None
+
+        def _rebuild_saved_diagnostics(self, candidate):
+            return SimpleNamespace(**{name: candidate.state.rho_u[:1] * 0 + 1 for name in dfi.SAVED_FIELDS})
+
+    path = leg.finish(_Dycore(), mesh=None, scalar_names=["qv", "qc", "qr", "qi"])
+    payload = pickle.loads(path.read_bytes())
+    assert path.name == dfi.BACKWARD_NAME and payload["valid_seconds"] == "-1800"
+    for name in dfi.STATE_FIELDS:
+        sign = -1 if name in dfi.REVERSED_STATE else 1
+        np.testing.assert_allclose(payload["fields"][name], sign * expected[name], rtol=2e-6, atol=1e-9,
+                                   err_msg=name)
+    assert payload["filter"]["direction"] == "backward"

@@ -128,9 +128,8 @@ def kernel_capacity(nz: int) -> int:
     nz = int(nz)
     if nz < 1:
         raise ValueError(f"reflectivity needs nz >= 1, got {nz}")
-    # No ceiling (refusal audit, 3 Dec 2026): past 256 the unit compiles at
-    # REFL_KMAX = nz like any other depth, and preflight prices the frame
-    # per level (LEVEL_SPECIALIZED_KERNEL_FRAMES["refl"]).
+    # No ceiling here: past 256 the unit's column arrays sit in a device
+    # workspace (woof.core.column_workspace), which holds 1,024 levels.
     return nz
 
 
@@ -148,6 +147,13 @@ def _column_kernel(symbol: str, nz: int, module: str = "refl"):
     capacity = kernel_capacity(nz)
     if capacity == _KMAX:
         return get_kernel(module, symbol)
+    if capacity > _KMAX:
+        # Column arrays in a device workspace (woof.core.column_workspace).
+        # The cell kernel has none, so it stays on the unspecialized unit.
+        if symbol == "refl10cm_kessler_cell":
+            return get_kernel(module, symbol)
+        from woof.core.column_workspace import unit_defines
+        return get_kernel_int_defines(module, symbol, unit_defines(module, nz))
     return get_kernel_int_defines(module, symbol,
                                   (("REFL_KMAX", capacity),))
 
@@ -427,26 +433,66 @@ def launch_refl10cm_morrison_dry(qv, qr, nr, qs, ns, qg, ng, t, p, refl, *,
 
     ``refl10cm_hm``'s rain, dry snow and dry graupel Rayleigh sums
     (module_mp_morr_two_moment.F:4536-4620, :4670) with the wrapper's -35
-    floor (:916), in float64 on the arrays' own device (CuPy or NumPy), one
-    model level at a time so the transient memory is a few 2-D planes.  An
+    floor (:916), in float64 on the arrays' own device (CuPy or NumPy).  An
     active mass with a zero, negative or non-finite number is left NaN, as
     the WRF-path kernel leaves it.  ``xam_*`` are the scheme's m = am D^3
     coefficients and ``gamma4`` / ``gamma7`` its Gamma(4) and Gamma(7)
     (``radar_init``'s xcrg(3), xcrg(4)).
+
+    On a CUDA or HIP device this is one launch of
+    ``kernels/morrison_refl_dry.cu``, which writes the words of the array
+    arithmetic below.  Metal launches it too: the same words in strict
+    numerics, at most 2 ulp apart in fast.  NumPy arrays and the host facade
+    take the array arithmetic.
     """
-    xp = _array_module(refl)
-    dry = (0.176 / 0.93) * (6.0 / _PI) * (6.0 / _PI)
-    species = ((qr, nr, float(xam_r), 1.0),
-               (qs, ns, float(xam_s), dry * (float(xam_s) / 900.0) ** 2),
-               (qg, ng, float(xam_g), dry * (float(xam_g) / 900.0) ** 2))
+    species = _morrison_dry_species(xam_r, xam_s, xam_g)
     a4, g7 = float(gamma4), float(gamma7)
+    if not _one_kernel(refl, (qv, qr, nr, qs, ns, qg, ng, t, p)):
+        _refl10cm_morrison_dry_arrays(
+            qv, ((qr, nr), (qs, ns), (qg, ng)), t, p, refl, species, a4, g7)
+        return
+    import cupy as cp
+    from woof.core.kernels import get_kernel
+    points = int(refl.size)
+    get_kernel("morrison_refl_dry", "morrison_refl_dry")(
+        ((points + 127) // 128,), (128,),
+        (*map(cp.ascontiguousarray, (qv, qr, nr, qs, ns, qg, ng, t, p)),
+         np.float64(_R), np.float64(g7),
+         *(np.float64(am * a4) for am, _dielectric in species),
+         np.float64(species[1][1]), np.float64(species[2][1]),
+         refl, np.int64(points)))
+
+
+def _morrison_dry_species(xam_r, xam_s, xam_g):
+    """``(am, dielectric factor)`` of rain, dry snow and dry graupel."""
+    dry = (0.176 / 0.93) * (6.0 / _PI) * (6.0 / _PI)
+    return ((float(xam_r), 1.0),
+            (float(xam_s), dry * (float(xam_s) / 900.0) ** 2),
+            (float(xam_g), dry * (float(xam_g) / 900.0) ** 2))
+
+
+def _one_kernel(refl, inputs=()) -> bool:
+    if isinstance(refl, np.ndarray):
+        return False
+    import cupy as cp
+    if getattr(cp, "__woof_facade__", False):
+        from woof import backend
+        if backend.active() != "mlx":
+            return False
+    return (refl.dtype == np.float32 and bool(refl.flags.c_contiguous)
+            and all(a.dtype == np.float32 and a.shape == refl.shape for a in inputs))
+
+
+def _refl10cm_morrison_dry_arrays(qv, moments, t, p, refl, species, a4, g7) -> None:
+    """:func:`launch_refl10cm_morrison_dry` as array arithmetic, one level at a time."""
+    xp = _array_module(refl)
     for k in range(refl.shape[0]):
         qvk = xp.maximum(qv[k].astype(xp.float64), 1.0e-10)
         rho = 0.622 * p[k].astype(xp.float64) / (
             _R * t[k].astype(xp.float64) * (qvk + 0.622))
         ze = xp.full(rho.shape, 3.0e-22)          # the three 1e-22 floors
         bad = xp.zeros(rho.shape, dtype=bool)
-        for q, n, am, dielectric in species:
+        for (q, n), (am, dielectric) in zip(moments, species):
             active = q[k] > 1.0e-9
             number = n[k].astype(xp.float64) * rho
             valid = active & (number > 0.0) & xp.isfinite(number)
@@ -607,6 +653,7 @@ def launch_refl10cm_wsm6(qv, qr, qs, qg, t, p, refl, *,
     _check_fields({"qv": qv, "qr": qr, "qs": qs, "qg": qg,
                    "t": t, "p": p, "refl": refl}, shape)
     import cupy as cp
+    from woof.core.wsm6_constants import wsm6_tile_limit
     from woof.core.wsm6 import (wsm6_kernel, wsm6_radar_words_on_device,
                                  wsm6_tile_columns)
     rf, rd = wsm6_radar_words_on_device(hail_opt, initialization=radar_initialization)
@@ -615,7 +662,7 @@ def launch_refl10cm_wsm6(qv, qr, qs, qg, t, p, refl, *,
     # launch_wsm6 (kernels/wsm6.cu, COLUMN WORKSPACE): five float, four
     # double and one byte row per level per column, tiles by column offset.
     ncol = ny * nx
-    tile = wsm6_tile_columns(kernel, ncol)
+    tile = min(wsm6_tile_columns(kernel, ncol), wsm6_tile_limit(nz) or ncol)
     if tile < ncol and tile % _COLUMN_TPB:
         # Same breakage as launch_wsm6: a partial tile's last block would
         # also write the next tile's first columns.
@@ -725,17 +772,21 @@ def launch_refl10cm_wdm6(qv, qr, nr, qs, qg, t, p, refl, *,
     if int(mp_physics) == 26:
         from woof.core.kernels import get_kernel_int_defines
         words_f, words_d = _wdm6_device_words(0)
-        blocks = (ny * nx + _COLUMN_TPB - 1) // _COLUMN_TPB
+        from woof.core import column_workspace
+        tier = (column_workspace.unit_defines("wdm7_refl", nz)
+                if column_workspace.uses_workspace(nz)
+                else (("REFL_KMAX", _KMAX),))
         kernel = get_kernel_int_defines("wdm7_refl", "refl10cm_wdm6_column",
-                                        (("REFL_KMAX", max(_KMAX, nz)), ("WDM_HAIL", 1)))
-        kernel((blocks,), (_COLUMN_TPB,),
+                                        tier + (("WDM_HAIL", 1),))
+        column_workspace.launch_columns(kernel, "wdm7_refl", nz, ny * nx,
                (qv, qr, nr, qs, qg, t, p, _device_tables(), words_f, words_d,
                 refl, np.int32(nz), np.int32(ny), np.int32(nx)))
         return
     words_f, words_d = _wdm6_device_words(int(hail_opt))
-    blocks = (ny * nx + _COLUMN_TPB - 1) // _COLUMN_TPB
-    _column_kernel("refl10cm_wdm6_column", nz, module="wdm6_refl")(
-        (blocks,), (_COLUMN_TPB,),
+    from woof.core.column_workspace import launch_columns
+    launch_columns(
+        _column_kernel("refl10cm_wdm6_column", nz, module="wdm6_refl"),
+        "wdm6_refl", nz, ny * nx,
         (qv, qr, nr, qs, qg, t, p, _device_tables(), words_f, words_d,
          refl, np.int32(nz), np.int32(ny), np.int32(nx)))
 
@@ -770,6 +821,7 @@ def launch_refl10cm_wdm5(qv, qr, nr, qs, t, p, refl) -> None:
     REAL words for WDM5's m(D) inputs itself. The native -35 dBZ floor is
     retained and included in the strict replay.
     """
+    from woof.core import column_workspace
     from woof.core.kernels import get_kernel, get_kernel_int_defines
     from woof.core.wdm6_constants import WDM5_SHALLOW_KMAX, wdm5_level_tier
 
@@ -783,10 +835,11 @@ def launch_refl10cm_wdm5(qv, qr, nr, qs, t, p, refl) -> None:
     kernel = (get_kernel("wdm5", "refl10cm_wdm5_column")
               if capacity == WDM5_SHALLOW_KMAX else
               get_kernel_int_defines("wdm5", "refl10cm_wdm5_column",
-                                     (("WDM5_KMAX", capacity),)))
-    blocks = (ny * nx + _COLUMN_TPB - 1) // _COLUMN_TPB
-    kernel(
-        (blocks,), (_COLUMN_TPB,),
+                                     column_workspace.unit_defines("wdm5", nz)
+                                     if column_workspace.uses_workspace(nz)
+                                     else (("WDM5_KMAX", capacity),)))
+    column_workspace.launch_columns(
+        kernel, "wdm5", nz, ny * nx,
         (qv, qr, nr, qs, t, p, _device_tables(),
          _wdm5_radar_word("K_w"), _wdm5_radar_word("m_w_0_re"),
          _wdm5_radar_word("m_w_0_im"), _wdm5_radar_word("m_i_0_re"),
@@ -884,9 +937,9 @@ def launch_refl10cm_thompson(
                                t, p, refl)
         return
     rc = radar_init()
-    blocks = (ny * nx + _COLUMN_TPB - 1) // _COLUMN_TPB
-    _column_kernel("refl10cm_thompson_column", nz)(
-        (blocks,), (_COLUMN_TPB,),
+    from woof.core.column_workspace import launch_columns
+    launch_columns(
+        _column_kernel("refl10cm_thompson_column", nz), "refl", nz, ny * nx,
         (qv, qr, nr, qs, qg, graupel_number_shadow, t, p,
          _device_tables(), np.float64(rc.k_w),
          np.float64(rc.m_w_0.real), np.float64(rc.m_w_0.imag),

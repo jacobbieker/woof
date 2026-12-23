@@ -460,7 +460,8 @@ def _run_render(command: Sequence[str], *,
     # render mid-organisation (above); it was never meant to let a render
     # outlive a forecast killed by pid.  No preexec_fn (D-03): Python run
     # in the forked child printed CuPy finalizer tracebacks.
-    process = subprocess.Popen(
+    from woof.io.netcdf_serialization import start_process   # a render thread's, beside the history write
+    process = start_process(
         list(command), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, errors="replace", cwd=str(_stage_cwd()),
         env=environment, **(_own_group_options() if own_group else {}))

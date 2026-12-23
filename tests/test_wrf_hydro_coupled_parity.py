@@ -16,8 +16,15 @@ arrays WRF 4.7.1's HYDRO_ini otherwise faults on), and twice (variants
 routed by Muskingum-Cunge (channel_option 2) and Muskingum (1), the lake an
 outlet reach's level pool; the two reach variants are also built from WRF
 4.8.1's hydro/ (``build_coupled.sh ... wrf_481``: variants "reach481" and
-"musk481", run with ``version = "wrf_481"``), whose reach commit passes the
-lake's outflow on downstream.  Graded: the network, slopes,
+"musk481", run on the default ``version = "wrf_481"``; the 4.7.1 variants
+pass ``version = "wrf_471"``), whose reach commit passes the
+lake's outflow on downstream; and once (variant "compound") as "reach" with
+compound_channel, Route_Link's TopWdth, TopWdthCC and nCC giving bankfull
+depths of a few centimetres, so the reaches overflow into the compound
+section; and as "reachda" (also WRF 4.8.1's "reachda481"): the reaches with
+"da"'s lake_option 3 hybrid in the reach branch's reservoir call.  Graded:
+and as "imperv": the run as built with imperv_adj = 1 and an IMPERVFRAC grid
+(the retention depth scaled by 1 - IMPERVFRAC).  Graded: the network, slopes,
 steepest-descent indices, retention depths and lake mask HYDRO_ini built;
 after every cycle the SMOIS, SH2O and SFCHEADRT handed back to WRF and the
 routing state (routing-grid head, water table, QSTRMVOLRT, QINFLOWBASE,
@@ -69,18 +76,37 @@ VARIANTS = {"": ("coupled-steps.csv", "coupled-sha256sums.txt", "coupled-static.
                       "coupled-reach-static.csv"),
             "musk": ("coupled-musk-steps.csv", "coupled-musk-sha256sums.txt",
                      "coupled-reach-static.csv"),
+            "compound": ("coupled-compound-steps.csv", "coupled-compound-sha256sums.txt",
+                         "coupled-reach-static.csv"),
+            "imperv": ("coupled-imperv-steps.csv", "coupled-imperv-sha256sums.txt",
+                       "coupled-imperv-static.csv"),
+            "reachda": ("coupled-reachda-steps.csv", "coupled-reachda-sha256sums.txt",
+                        "coupled-reach-static.csv"),
+            "reachda481": ("coupled-reachda481-steps.csv", "coupled-reachda481-sha256sums.txt",
+                           "coupled-reach-static.csv"),
             "reach481": ("coupled-reach481-steps.csv", "coupled-reach481-sha256sums.txt",
                          "coupled-reach-static.csv"),
             "musk481": ("coupled-musk481-steps.csv", "coupled-musk481-sha256sums.txt",
-                        "coupled-reach-static.csv")}
+                        "coupled-reach-static.csv"),
+            **{v: (f"coupled-{v}-steps.csv", f"coupled-{v}-sha256sums.txt",
+                   f"coupled-{v}-static.csv") for v in ("udmp", "udmpmusk", "udmpsub", "udmp471",
+                                                        "udmpnudge", "udmpnudgemusk")}}
 #: the WRF 4.8.1 builds: the synthetic case they share with a 4.7.1 variant
-WRF_481 = {"reach481": "reach", "musk481": "musk"}
-REACHES = ("reach", "musk", *WRF_481)
+WRF_481 = {"reach481": "reach", "musk481": "musk", "reachda481": "reachda"}
+#: UDMP_OPT = 1 (drive_CHANNEL_RSL, the same in both trees): WRF 4.8.1 builds,
+#: and "udmp471", "udmp" built from WRF 4.7.1's hydro/ and run with version wrf_471
+UDMP = ("udmp", "udmpmusk", "udmpsub", "udmpnudge", "udmpnudgemusk")
+UDMP_471 = {"udmp471": "udmp"}
+#: the variants run on the default tree (wrf_481); the rest pass version wrf_471
+DEFAULT_TREE = (*WRF_481, *UDMP)
+REACHES = ("reach", "musk", "compound", "reachda", *WRF_481, *UDMP, *UDMP_471)
+#: the variants whose lake is lake_option 3's hybrid
+DA = ("da", "reachda", "reachda481")
 
 
 def _case(variant):
     """The synthetic case (gen_coupled_inputs' variant) a fixture variant runs."""
-    return WRF_481.get(variant, variant)
+    return {**WRF_481, **UDMP_471}.get(variant, variant)
 
 
 def _sums(variant=""):
@@ -98,7 +124,7 @@ def test_fixtures_are_the_ones_the_build_hashed(tmp_path, variant):
     for name in ("coupled_harness.F90", "coupled_wrf_stubs.F90", "build_coupled.sh",
                  "gen_coupled_inputs.py"):
         assert sums[name] == hashlib.sha256((ORACLE / name).read_bytes()).hexdigest(), name
-    if variant in WRF_481:
+    if variant in DEFAULT_TREE:
         assert any("<wrf-4.8.1-checkout>" in line for line in
                    (FIX / VARIANTS[variant][1]).read_text().splitlines())
     # the inputs regenerate byte for byte
@@ -122,7 +148,30 @@ def _coupled(tmp_path_factory, variant):
     return g, mod.WrfHydroCoupled(d / "hydro.namelist", ix=nx, jx=ny,
                                   zs=soil_centres(g.DZS), vegtyp=veg, soltyp=sol,
                                   hydro_dt=g.HYDRO_DT, start=datetime.datetime(2020, 1, 1),
-                                  version="wrf_481" if variant in WRF_481 else "wrf_471")
+                                  # the 4.8.1 variants run on the default tree (wrf_481)
+                                  **({} if variant in DEFAULT_TREE else {"version": "wrf_471"}))
+
+
+@pytest.mark.gpu
+@requires_gpu
+def test_compound_channel_needs_route_links_compound_variables(tmp_path):
+    from importlib import import_module
+
+    import netCDF4
+
+    from woof.wrf_hydro_route import soil_centres
+
+    g = _gen()
+    g.write(tmp_path, "compound")
+    with netCDF4.Dataset(tmp_path / "Route_Link.nc", "a") as ds:
+        ds.renameVariable("TopWdthCC", "TopWdthCC_unused")
+    veg, sol = g.vegsoil("compound")
+    nx, ny, _ = g.GRIDS["compound"]
+    mod = import_module(optin.load("wrf_hydro").__name__ + ".coupled")
+    with pytest.raises(FileNotFoundError, match="TopWdthCC"):
+        mod.WrfHydroCoupled(tmp_path / "hydro.namelist", ix=nx, jx=ny, zs=soil_centres(g.DZS),
+                            vegtyp=veg, soltyp=sol, hydro_dt=g.HYDRO_DT,
+                            start=datetime.datetime(2020, 1, 1))
 
 
 def _static(variant):
@@ -141,7 +190,16 @@ def test_hydro_ini_is_bitwise_against_wrf_hydro(tmp_path_factory, variant):
     want = _static(variant)
     net = c.dom.network
     bits = lambda a: np.ascontiguousarray(a, np.float32).ravel().view(np.int32)  # noqa: E731
-    if variant in REACHES:
+    if variant in (*UDMP, *UDMP_471):
+        # UDMP_OPT = 1 builds no node network and reads no LINKID grid
+        R = c.dom.reaches
+        got = dict(linkid=R["linkid"], to_node=R["to_node"], typel=R["typel"],
+                   lakeidx=R["lake_lookup"], order=R["order"])
+        for name, arr in got.items():
+            assert np.array_equal(arr, want[name]), name
+        for name in ("chanlen", "musk", "musx", "so", "mannn", "chsslp", "bw", "channk"):
+            assert np.array_equal(bits(R[name]), want[name].astype(np.int32)), name
+    elif variant in REACHES:
         R = c.dom.reaches
         for name in ("chanxi", "chanyj"):
             assert np.array_equal(net[name], want[name]), name
@@ -172,7 +230,7 @@ def test_coupling_cycles_are_bitwise_against_wrf_hydro(tmp_path_factory, variant
     import cupy as cp
 
     g, c = _coupled(tmp_path_factory, variant)
-    assert (c.reservoir_da is not None) == (variant == "da")
+    assert (c.reservoir_da is not None) == (variant in DA)
     assert (c.gw2d is not None) == (variant == "gw2d")
     want = defaultdict(dict)
     with (FIX / VARIANTS[variant][0]).open(newline="") as fh:
@@ -203,6 +261,8 @@ def test_coupling_cycles_are_bitwise_against_wrf_hydro(tmp_path_factory, variant
             got.update(cvol=c.cvol, dtct=c.channel.dtct)
         if c.bucket is not None:
             got.update(z_gwsubbas=c.z_gw, qout_gwsubbas=c.qout_gw)
+        if c.nhd is not None:
+            got.update(z_gwsubbas=c.z_nhd, qout_gwsubbas=c.qout_nhd)
         if c.gw2d is not None:
             got.update(gw_head=c.gw2d.ho, gw_excess=c.gw2d.excess, qsgwrt=c.gw2d.qsgwrt,
                        qgw_chanrt=c.gw2d.qgw_chanrt, smcrt=c.gt_out["smcrt"])
@@ -212,3 +272,44 @@ def test_coupling_cycles_are_bitwise_against_wrf_hydro(tmp_path_factory, variant
             expect = np.array([w[i] for i in range(len(w))], np.int64).astype(np.int32)
             have = np.ascontiguousarray(arr.get(), np.float32).ravel().view(np.int32)
             assert np.array_equal(have[:len(expect)], expect), (n, name)
+
+
+@pytest.mark.gpu
+@requires_gpu
+@pytest.mark.parametrize("variant", ["udmp", "udmpnudge"])
+def test_a_udmp_run_resumed_from_a_checkpoint_is_word_for_word(tmp_path_factory, variant):
+    """A woof checkpoint of a UDMP_OPT = 1 run carries the NHD buckets, the
+    reaches' last nudges and the nudging observation window: two cycles,
+    checkpoint, two more equal four straight."""
+    import cupy as cp
+
+    def drive(c, cycles):
+        g = _gen()
+        nx, ny, _ = g.GRIDS[variant]
+        smois = cp.zeros((g.NSOIL, ny, nx), cp.float32)
+        sh2o = cp.zeros_like(smois)
+        head = cp.zeros((ny, nx), cp.float32)
+        for n, (sm, sh, infx, sold) in enumerate(g.cycles(variant), start=1):
+            if n in cycles:
+                smois[...] = cp.asarray(sm)
+                sh2o[...] = cp.asarray(sh)
+                c.exchange(smois=smois, sh2o=sh2o, infxsrt=cp.asarray(infx),
+                           soldrain=cp.asarray(sold), sfcheadrt=head)
+
+    _, straight = _coupled(tmp_path_factory, variant)
+    drive(straight, (1, 2, 3, 4))
+    _, first = _coupled(tmp_path_factory, variant)
+    drive(first, (1, 2))
+    arrays = {k: v.get() for k, v in first.checkpoint_arrays().items()}
+    meta = first.checkpoint_metadata()
+    assert ("nudge" in arrays) == (variant == "udmpnudge") and "z_nhd" in arrays
+    _, resumed = _coupled(tmp_path_factory, variant)
+    resumed.validate_checkpoint(meta, arrays)
+    resumed.restore_checkpoint(meta, arrays)
+    drive(resumed, (3, 4))
+    a, b = straight.digest_arrays(), resumed.digest_arrays()
+    assert set(a) == set(b)
+    for k in a:
+        x = np.atleast_1d(np.asarray(cp.asnumpy(cp.asarray(a[k]))))
+        y = np.atleast_1d(np.asarray(cp.asnumpy(cp.asarray(b[k]))))
+        assert x.dtype == y.dtype and np.array_equal(x.view(np.uint8), y.view(np.uint8)), k

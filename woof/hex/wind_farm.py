@@ -5,7 +5,16 @@ Two schemes reach hex, both through upstream's switch:
 * ``--wind-farms`` (upstream's ``fitch``): :class:`WindFarm` on the MPAS
   suite route (:func:`attach_native`, MPAS's MYNN) and the ArWen route
   (:func:`attach_arwen`), the turbines mapped to Voronoi cells once on the
-  GPU (woof.core.wind_farm.attach_voronoi_wind_farm).
+  GPU (woof.core.wind_farm.attach_voronoi_wind_farm).  On a limited-area
+  MPAS suite run (``config_apply_lbcs``) the turbines go to the interior
+  cells only, placed on the host by :func:`regional_placement` (the
+  :func:`interior_columns` rule fitch_wrf uses); one beyond the cut or in
+  the specified/relaxation zone is refused by name.  An inventory
+  (``--wind-farms uswtdb``, :data:`INVENTORY_CHOICES`) is cropped to those
+  interior cells first instead, as the WRF route keeps a domain's interior
+  turbines of it, and the crop's counts go in the receipt.  A partitioned or
+  multi-rank run is refused (no turbine ownership across ranks), and so is
+  ``--wind-farms`` on a regional ArWen run.
 * ``wind_farm_scheme = "fitch_wrf"`` (WRF v4.7.1's windfarm_opt = 1 word
   for word), given as ``--physics`` overrides on WOOF's physics (the
   engine's generic column seam, :class:`woof.core.mpas_column_suite.
@@ -53,8 +62,8 @@ Two schemes reach hex, both through upstream's switch:
   entries on the MPAS suite route (:func:`mpas_route_refusal`: MPAS's
   Registry has no such key; ``--wind-farms`` is that route's switch).  A
   PBL other than MYNN (the engine's refusal).  A windturbines-ij.txt list
-  (an unstructured mesh has no i/j).  A turbine outside the mesh or in its
-  boundary columns.
+  (an unstructured mesh has no i/j).  A turbine of a user table outside the
+  mesh or in its boundary columns (an inventory is cropped instead).
 """
 from __future__ import annotations
 
@@ -133,6 +142,12 @@ class WindFarmConfig:
     windfarm_tke_factor: float = .25
 
 
+#: The ``--wind-farms`` choices that name an inventory (a national turbine
+#: list) rather than a table the user trimmed: cropped to a region's interior
+#: cells, where a table's turbine outside them is refused by name.
+INVENTORY_CHOICES = ("uswtdb",)
+
+
 def source_table(choice, *, year=0):
     if choice in (None, "", "off"):
         return None
@@ -150,12 +165,18 @@ def require_mynn(pbl, *, interval=None):
 
 
 class WindFarm:
-    def __init__(self, choice, *, dt, latitude, longitude, area, interfaces, factor=.25):
+    def __init__(self, choice, *, dt, latitude, longitude, area, interfaces, factor=.25, placement=None,
+                 crop=False):
         from woof.core.wind_farm import attach_voronoi_wind_farm
         table = source_table(choice)
+        # crop: an inventory on a limited-area mesh, cropped to the placement's interior cells; the counts
+        # (kept, dropped and why) are this run's receipt.  None (no crop) keeps a global run's receipt as it was.
+        self.crop = {} if crop and placement is not None else None
         self.farm = attach_voronoi_wind_farm(
             SimpleNamespace(wind_farm_table=table, dt=dt, windfarm_tke_factor=factor),
-            latitude=latitude, longitude=longitude, area=area, z_interface=interfaces)
+            latitude=latitude, longitude=longitude, area=area, z_interface=interfaces,
+            **({} if placement is None else {"placement": placement}),
+            **({} if self.crop is None else {"crop": self.crop}))
 
     def history_fields(self):
         if self.farm is None:
@@ -176,13 +197,17 @@ class WindFarm:
         return out
 
     def metadata(self):
+        crop = {} if self.crop is None else {"inventory_crop": self.crop}
         if self.farm is None:
+            if self.crop:
+                return json.dumps({"enabled": False, "reason": "no inventory turbine on the region's interior cells",
+                                   **crop}, sort_keys=True)
             return json.dumps({"enabled": False, "reason": "empty turbine table"})
         farm = self.farm
         return json.dumps({"schema": "gpuwm-hex.wind-farms/v1", "scheme": "Fitch",
                            "turbine_count": len(farm.ids), "farm_count": len(farm.farm_ids),
                            "table_sha256": farm.table_sha256, "options": farm.options,
-                           **getattr(self, '_metadata_reference', {})}, sort_keys=True)
+                           **crop, **getattr(self, '_metadata_reference', {})}, sort_keys=True)
 
     def write_metadata(self, directory):
         """Keep inventory-sized IDs outside HDF5's 65535-byte compact attributes."""
@@ -192,7 +217,8 @@ class WindFarm:
         document = {"schema": "gpuwm-hex.wind-farm-index/v1",
                     "turbine_ids": farm.ids, "farm_ids": farm.farm_ids,
                     "table_sha256": farm.table_sha256, "options": farm.options,
-                    "input_provenance": farm.data.get('provenance', {})}
+                    "input_provenance": farm.data.get('provenance', {}),
+                    **({} if self.crop is None else {"inventory_crop": self.crop})}
         payload = (json.dumps(document, ensure_ascii=False, sort_keys=True) + '\n').encode('utf-8')
         path = Path(directory) / 'wind-farms.json'
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -203,6 +229,51 @@ class WindFarm:
                                     'index_sha256': hashlib.sha256(payload).hexdigest()}
 
 
+def regional_door_refusal(flags, *, ranks: bool = False) -> str | None:
+    """Why ``woof hex regional`` would stop at the forecast door with these forecast flags' ``--wind-farms``, read
+    before the mesh and any download; None when it would not (or when the flags name no wind farm).
+
+    THE BREAKAGE THIS PREVENTS: a region asked for turbines on a route or layout that cannot carry them built its
+    mesh, fetched and initialised its start and boundaries, and only then met the forecast door's refusal.  The
+    placement itself (a turbine beyond the cut or in the boundary zone) needs the cull and is judged at the
+    forecast."""
+    import argparse
+    import contextlib
+    import io
+    from .forecast_door import PHYSICS_MODE_DEFAULT, add_forecast_arguments
+    from .mpasphys.forecast_v842 import native_route
+
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    add_forecast_arguments(parser)
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            arguments, _unknown = parser.parse_known_args([str(item) for item in flags or ()])
+    except SystemExit:
+        return None
+    choice = getattr(arguments, "wind_farms", None)
+    if choice in (None, "", "off"):
+        return None
+    if ranks or getattr(arguments, "samehost_devices", None):
+        return ("--wind-farms on a multi-card region: the turbines need resident single-rank cells (no rank owns "
+                "a turbine's column across a partition); run the region on one card")
+    if str(choice) != "uswtdb" and not Path(str(choice)).expanduser().is_file():
+        return f"--wind-farms {choice}: no such turbine table"
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            config, _text = native_route(arguments, default_mode=PHYSICS_MODE_DEFAULT)
+    except (ValueError, KeyError, OSError, SystemExit):
+        return None     # the forecast door names its own refusal
+    if config is None:
+        return ("--wind-farms on a limited-area run of the WOOF-ArWen route: that route places Fitch turbines on "
+                "the closed globe only; run the region on the MPAS suite route (--forecast-arg=--physics-suite=...), "
+                "or give WRF's scheme as --forecast-arg=--physics=wind_farm_scheme=fitch_wrf")
+    try:
+        require_mynn(config.selectors.get("pbl"), interval=config.options.get("config_pbl_interval"))
+    except ValueError as error:
+        return f"--wind-farms: {error}"
+    return None
+
+
 def attach_native(arguments, session, mesh, output, *, dt, resident, coupling, halo=None):
     choice = getattr(arguments, "wind_farms", None)
     if choice in (None, '', 'off'):
@@ -211,21 +282,33 @@ def attach_native(arguments, session, mesh, output, *, dt, resident, coupling, h
                  interval=session.config.options.get("config_pbl_interval"))
     if not resident or halo is not None:
         raise ValueError("Fitch turbines require resident single-rank cells; partition ownership has not been assigned and would duplicate turbine forcing")
-    if session.layout.configs.get("config_apply_lbcs", False):
-        raise ValueError("Fitch turbine mapping requires the complete Voronoi globe; a culled boundary needs explicit outside-domain ownership to avoid placing distant turbines on edge cells")
     p = session.device_pools
     nc = session.layout.dimensions['nCellsSolve']
+    # A limited-area cull: the turbines go to the interior cells only (bdyMaskCell == 0), placed on the host by
+    # the rule the WOOF route's regional fitch_wrf uses (interior_columns, woof.windfarm.cells.place_on_cells), so
+    # a turbine beyond the cut or in the specified/relaxation zone is refused by name instead of landing on the
+    # nearest edge cell.  An inventory (uswtdb) is cropped to those interior cells first instead of refused, as
+    # the WRF route keeps a domain's interior turbines of it.  A closed globe keeps its GPU placement over every
+    # cell, unchanged.
+    placement = (regional_placement(mesh, nc)
+                 if session.layout.configs.get("config_apply_lbcs", False) else None)
     table = source_table(choice, year=int(str(session.layout.configs['config_start_time'])[:4]))
     farm = WindFarm(table, dt=dt, latitude=p.field('mesh', 'latCell')[:nc],
                     longitude=p.field('mesh', 'lonCell')[:nc], area=p.field('mesh', 'areaCell')[:nc],
-                    interfaces=p.field('mesh', 'zgrid')[:, :nc])
+                    interfaces=p.field('mesh', 'zgrid')[:, :nc], placement=placement,
+                    crop=placement is not None and str(choice) in INVENTORY_CHOICES)
     p.wind_farm = farm.farm
     if farm.farm is not None:
         from .cuda_physics_prep_v841 import prepare_mpas_to_phys_cuda_v841
         columns = prepare_mpas_to_phys_cuda_v841(coupling.dycore.atmosphere,
             scalar_names=coupling.names, geometry=coupling.geometry, kernel_cache=coupling.physics_cache)
-        farm.farm.sample({'z_interface':columns.z_p, 'u':columns.u_p,
-                          'v':columns.v_p, 'rho':columns.rho_p}, {})
+        sample = {'z_interface':columns.z_p, 'u':columns.u_p, 'v':columns.v_p, 'rho':columns.rho_p}
+        if placement is not None:
+            # The regional dycore carries native's garbage column after the cells (nCells+1); the farm's
+            # columns are the pools' nCellsSolve, so the sample reads those columns only.
+            import cupy as cp
+            sample = {name: cp.ascontiguousarray(value[:, :nc]) for name, value in sample.items()}
+        farm.farm.sample(sample, {})
     previous = getattr(output, 'extra_history', None)
     farm.write_metadata(output.output)
     output.extra_history = lambda: {**(previous() if previous else {}), **farm.history_fields()}
@@ -301,6 +384,24 @@ def interior_columns(mesh: Any, *, is_regional: bool) -> np.ndarray:
         raise ValueError(
             f"bdyMaskCell carries {mask.size} cells against {n_cells}")
     return np.append(mask == 0, False).astype(np.bool_)
+
+
+def regional_placement(mesh: Any, n_cells: int):
+    """The :class:`woof.windfarm.cells.CellPlacement` of a limited-area MPAS suite run's ``n_cells`` columns
+    (``nCellsSolve``): the mesh's binary64 cell centres and areas, interior where :func:`interior_columns` says so
+    (``bdyMaskCell == 0``).  The garbage column the WOOF route pads after the cells is not one of these columns."""
+    from woof.hex.drivers.run_cuda_v841_full_physics_x4 import _mesh_value
+    from woof.windfarm.cells import CellPlacement
+
+    interior = interior_columns(mesh, is_regional=True)[:-1]
+    if interior.size < n_cells:
+        raise ValueError(f"the mesh carries {interior.size} cells against nCellsSolve {n_cells}")
+
+    def cells(name):
+        return np.asarray(_mesh_value(mesh, name), dtype=np.float64).reshape(-1)[:n_cells]
+
+    return CellPlacement(latitude_deg=np.degrees(cells("latCell")), longitude_deg=np.degrees(cells("lonCell")),
+                         area_m2=cells("areaCell"), interior=interior[:n_cells])
 
 
 # --------------------------------------------------------------------------
@@ -685,9 +786,9 @@ def hook(seam, power) -> None:
         seam.phase2_observers = observers + (power.observe,)
 
 
-__all__ = ["HexMavTurbines", "HexWindfarmPower", "WINDFARM_KEYS", "WindFarm", "WindFarmConfig",
+__all__ = ["INVENTORY_CHOICES", "HexMavTurbines", "HexWindfarmPower", "WINDFARM_KEYS", "WindFarm", "WindFarmConfig",
            "apply_native", "attach_arwen", "attach_native", "attach_power",
            "cell_wind_farm_physics",
-           "hook", "interior_columns", "mpas_route_refusal", "power_turbines",
+           "hook", "interior_columns", "mpas_route_refusal", "power_turbines", "regional_door_refusal", "regional_placement",
            "require_mynn", "source_table", "wrf_fitch_physics",
            "wrf_fitch_turbine_file"]

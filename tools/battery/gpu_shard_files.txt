@@ -46,6 +46,8 @@
 #   lines whose first non-space character is `#` are ignored.
 #
 # AMENDMENT DISCIPLINE
+#   python -m tools.battery.record_gpu_shard writes the row of a new GPU test
+#   file (--check only names it).
 #   As tools/battery/stage1_files.txt: an addition carries its REASON
 #   inline, on the lines above it, naming the task or the incident.  A
 #   removal is an argument made in the commit, not a tidy-up.
@@ -1928,6 +1930,7 @@ tests/test_tiled_hail_size_gpu.py
 tests/test_tiled_first_step_gpu.py
 tests/test_tiled_two_boundary_intervals_gpu.py
 tests/test_step_host_transfers_gpu.py
+tests/test_morrison_refl_dry_gpu.py
 # 1.2.10: a whole domain's RTE-RRTMGP longwave is a tile's, word for word
 # (--tiles on was not the whole run through 1.2.9), and the host store a plan
 # claims covers every array each suite's store holds (P3 with RUC and MYJ with
@@ -2358,6 +2361,7 @@ tests/test_lake_new_snow_layer_gpu.py
 # 3.0.18: Thompson fallout and generated units deeper than 256 levels, on the card (audit rows 25 and 26).
 tests/test_deep_columns_gpu.py
 tests/test_core_1024_levels_gpu.py
+tests/test_goddard_1024_levels_gpu.py
 # 3.0.18: solar diagnostics on a Kessler state take zero ice and snow (prevents AttributeError on state.qi in the
 # first physics call of mp_physics = 1 with solar_diagnostics = 1; a user report).
 # 3.0.18: a kernel a test built in fast numerics is not handed to the next strict test (prevents a strict comparison
@@ -2497,6 +2501,7 @@ tests/test_hex_simplified_numerics.py
 tests/test_hex_spp_gpu.py
 tests/test_hex_surface_inputs_gpu.py
 tests/test_hex_topo_shading.py
+tests/test_hex_topo_shortwave_v842_gpu.py
 tests/test_hex_var_h3.py
 tests/test_hex_var_h4a.py
 tests/test_hex_var_h7.py
@@ -2761,6 +2766,7 @@ tests/test_wrfsolar_eps_wrf471_oracle.py
 tests/test_wrfsolar_eps_wrf481_oracle.py
 tests/test_wsm6_workspace.py
 tests/test_wsm_wdm_256_levels_gpu.py
+tests/test_wsm_wdm_1024_levels_gpu.py
 tests/test_x1_review_host.py
 tests/test_ysu_surface_heat_exner.py
 tests/test_ysu_tile_width.py
@@ -2780,8 +2786,46 @@ tests/test_wrf_hydro_diffusive_parity.py
 tests/test_wrf_hydro_grid_transform_parity.py
 tests/test_wrf_hydro_gw2d_parity.py
 tests/test_wrf_hydro_reservoir_da_parity.py
+tests/test_wrf_hydro_restart_parity.py
 tests/test_wrf_hydro_subsurface_parity.py
 tests/test_wrfchem_pnnl_activate_parity.py
+
+# Recorded rows (python -m tools.battery.record_gpu_shard): files with a device case that no shard ran.
+tests/test_binary32_words.py
+tests/test_cam_rad_v842_tables.py
+tests/test_cr_trig64.py
+tests/test_cumulus_cell_dx_gpu.py
+tests/test_ensemble_branch_nest_gpu.py
+tests/test_ensemble_wind_components.py
+tests/test_gf_convtrans_diag.py
+tests/test_hex_aerosol_rad_v842.py
+tests/test_hex_dfi_gpu.py
+tests/test_hex_fire_patch_gpu.py
+tests/test_hex_ice_regime.py
+tests/test_hex_lam_eddy_sponge.py
+tests/test_hex_noah_wrf_hydro_v842_gpu.py
+tests/test_hex_sfdda.py
+tests/test_hex_solar_forcing_v842.py
+tests/test_hex_swint_v842.py
+tests/test_hex_var_window.py
+tests/test_hex_wrf_hydro_r2.py
+tests/test_lts_interface_damping_gpu.py
+tests/test_mpas_ocean_deriv_two_parity.py
+tests/test_mpas_ocean_split_step_dry_parity.py
+tests/test_mpas_ocean_units_parity.py
+tests/test_nest_held.py
+tests/test_partial_nest_fall.py
+tests/test_partial_nest_memory.py
+tests/test_physics_cell_dx_gpu.py
+tests/test_radtran_refusals.py
+tests/test_route_host_transfers_gpu.py
+tests/test_rrtmgp_fast_form.py
+tests/test_shinhong_cell_dx_gpu.py
+tests/test_torch_gate_words.py
+tests/test_var_cloud_cv.py
+tests/test_var_radar.py
+tests/test_windfarm_fitch_cells_480.py
+tests/test_wrfsolar_eps_tke_bounds.py
 
 # SHARD-2-BEGIN
 tests/test_gf_deep_cuda.py

@@ -186,7 +186,9 @@ def test_default_and_default_valued_sets_preserve_both_loader_source_routes():
             # thompson-v44 (effc0a99a): the integer tier sizes the generated
             # header's arrays, so it precedes that header as well as the
             # unit (tests/test_thompson_generation_selector.py pins it).
-            defined = (kernels._preamble() + tier
+            # Pleim-Xiu's constants come first, as in module_source: its header reads them.
+            constants = source_constant_prefix() if module == "pxsfclay" else ""
+            defined = (kernels._preamble() + constants + tier
                        + kernels._extra_header_text(module) + raw)
         else:
             defined = (kernels._preamble() + kernels._extra_header_text(module)

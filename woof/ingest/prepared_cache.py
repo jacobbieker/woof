@@ -170,6 +170,9 @@ def prepared_domain_config_identity(domain_config) -> dict[str, object]:
     start_time = document.get("start_time")
     if isinstance(start_time, datetime):
         document["start_time"] = start_time.isoformat()
+    if document.get("partial_nest") is not None:
+        # Forecast-only, and its default follows the physics mode.
+        document["partial_nest"].pop("carry_fallout", None)
     run = document.get("run", {})
     if int(run.get("topo_wind", 0) or 0) or int(run.get("gwd_opt", 0) or 0):
         from woof.static.rust_bridge import OROGRAPHIC_MARKER
@@ -257,6 +260,7 @@ DEFAULT_TOLERANT_IDENTITY_FIELDS = frozenset({
     "run.photdt",  # chem photolysis cadence at 0.0 (every step), forecast-time only
     "run.opt_snow_compact",  # WRF fixed snow-compaction C_bd at 1
     "run.cumulus_cell_dx",  # opt-in per-cell cumulus spacing, step-time only, when false
+    "run.physics_cell_dx",  # per-cell spacing on hex meshes, step-time only, when unset
     "run.blowing_snow",  # opt-in blowing-snow sublimation, step-time only, at 'off'
     # Snow optics reads these on radiation steps, not during preparation.
     "run.snicar_snowshape_opt",  # existing shape default at 3
@@ -1797,6 +1801,7 @@ def compare_prepared_domain_config(cached, live, *, not_in_use=None
         for key in sorted(set(cached_node) | set(live_node)):
             path = f"{prefix}{key}"
             if (path in PREPARATION_INERT_RUN_FIELDS
+                    or path == "partial_nest.carry_fallout"
                     or path in INERT_DIAGNOSTIC_IDENTITY_FIELDS):
                 # Not tolerance, and not a widening of it: preparation
                 # reads none of these, so a cache written under one value

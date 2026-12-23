@@ -2377,8 +2377,11 @@ CHAINED_UNITS_WITHOUT_A_PER_PLATFORM_ROW = MappingProxyType({
 # topo_wind_static_mesh (the hex mesh-neighbour LAP_HGT, 2026-11-15) holds no
 # per-thread array: 0 B, read on sm_86 (RTX A6000) with the source below; the
 # other rows carry the same 0, not re-read.
+#
+# PHYSICS_CELL_DX (2026-12-22) reads dx from a per-column array and adds no
+# per-thread array; undefined, the source is the one read above.
 TERRAIN_DRAG_COMPOSED_SOURCE_SHA256 = (
-    '43aeaf8da8a7670c4d1f966999a31300ce23bf915b93c2b4666cab19615e0ce0')
+    '17bb0d2681c4f9f3f1657e7deaf34810be95706d73eac5564e51dd0fce9970e6')
 
 TERRAIN_DRAG_COMPOSED_OPTIONS = ("-std=c++17", "-fmad=false", "--ftz=false")
 TERRAIN_DRAG_COMPOSED_FRAME_READINGS = MappingProxyType({
@@ -3322,6 +3325,7 @@ def frame_ceiling() -> dict[str, int]:
 #: ``cam3_memory.local_frame_bound(nz)`` (33,872 B at nz = 32), which already
 #: covers its 19,648 B; its row is recorded so the driver gate compares
 #: against a reading rather than the 2,048 B row.
+#: ``deng`` (64-bit array positions) and strict ``kfcup`` were read again 2026-12-23.
 #:
 #: The first recording is the battery's (``GPUWM_NUMERICS=strict``, with its
 #: ``GPUWM_WRF_EXACT=1`` sibling), selected by
@@ -3334,8 +3338,8 @@ ARCHITECTURE_FRAME_RECORDINGS: tuple[KernelFrameRecording, ...] = (
         platform_family="linux", measured="2026-11-28", complete=False,
         frames=MappingProxyType({
             "cam3_emissivity": 19648, "cammgmp": 4720, "camzm": 1560,
-            "deng": 208, "flg_gases": 8088, "flg_streams": 48912,
-            "kfcup": 1360, "mskf": 672, "noah": 480,
+            "deng": 680, "flg_gases": 8088, "flg_streams": 48912,
+            "kfcup": 1264, "mskf": 672, "noah": 480,
             "nssl2_shape_gs": 864, "sbu_ylin": 2816, "shcu_deng": 544,
             "snow_papers": 1984, "udm": 40864, "uwshcu": 4272,
             "wrf_stock_aer3": 24,
@@ -3346,7 +3350,7 @@ ARCHITECTURE_FRAME_RECORDINGS: tuple[KernelFrameRecording, ...] = (
             platform_family="linux", measured="2026-11-28", complete=False,
             frames=MappingProxyType({
                 "cam3_emissivity": 17984, "cammgmp": 4720, "camzm": 1560,
-                "deng": 208, "flg_gases": 8088, "flg_streams": 48912,
+                "deng": 680, "flg_gases": 8088, "flg_streams": 48912,
                 "kfcup": 1264, "mskf": 672, "noah": 480,
                 "nssl2_fused_gs": 864, "nssl2_shape_gs": 864,
                 "sbu_ylin": 2816, "shcu_deng": 544, "snow_papers": 1984,
@@ -3361,7 +3365,7 @@ ARCHITECTURE_FRAME_RECORDINGS: tuple[KernelFrameRecording, ...] = (
         platform_family="linux", measured="2026-11-28", complete=False,
         frames=MappingProxyType({
             "cam3_emissivity": 19648, "cammgmp": 4736, "camzm": 1536,
-            "deng": 216, "flg_gases": 8088, "flg_streams": 48912,
+            "deng": 696, "flg_gases": 8088, "flg_streams": 48912,
             "kfcup": 1360, "mskf": 1760, "noah": 480,
             "nssl2_shape_gs": 864, "sbu_ylin": 2816, "shcu_deng": 544,
             "snow_papers": 1984, "udm": 40864, "uwshcu": 4320,
@@ -4726,6 +4730,15 @@ KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
         measured="2026-12-12", complete=False,
         frames=MappingProxyType({**E3_STANDALONE_FRAMES, "kf_old": 264})),
 ),)
+
+# morrison_refl_dry: one point per thread, no local array, fast and strict alike.
+KERNEL_LOCAL_FRAME_RECORDINGS = tuple(
+    replace(row, complete=False) if "morrison_refl_dry" not in row.frames else row
+    for row in KERNEL_LOCAL_FRAME_RECORDINGS)
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="pb", device="NVIDIA RTX A6000", compute_capability="86",
+    nvrtc_build="13.4.92", platform_family="linux", measured="2026-12-23",
+    complete=False, frames=MappingProxyType({"morrison_refl_dry": 0})),)
 
 # 2026-11-09, test host B (RTX 5090, sm_120, NVRTC 12.9.86), read with
 # `tools/measure_noahmp_frames.py measure` (fresh process, no launch).  The

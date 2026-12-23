@@ -76,6 +76,12 @@ def field_definition(name: str, *, physics: bool = True) -> dict:
     from .mpasdiag import lightning_diag_v842 as lightning
     if physics and name in lightning.FIELDS:
         return lightning.field_definition(name)
+    from .mpasphys import solar_forcing_v842 as forcing
+    if physics and name in forcing.FIELDS:
+        return forcing.field_definition(name)
+    from .mpasphys import swint_v842 as swint
+    if physics and name in swint.STATE:
+        return swint.field_definition(name)
     from .mpasdiag import spacewx_diag_v842 as spacewx
     if physics and name in spacewx.FIELDS:
         return spacewx.field_definition(name)
@@ -450,7 +456,9 @@ def _all_packages() -> frozenset[str]:
     from .mpasdiag.hailcast_diag_v842 import PACKAGE as HAILCAST_PACKAGE
     from .mpasdiag.spacewx_diag_v842 import PACKAGES as SPACEWX_PACKAGES
     from .mpasdiag.solar_sites_v842 import HISTORY_PACKAGE as SOLAR_HISTORY_PACKAGE
-    return frozenset(PACKAGES.values()) | {RADTRAN_PACKAGE, SOLAR_PACKAGE, NWP_PACKAGE, P_PACKAGE, Z_PACKAGE, PREC_PACKAGE, TEND_PACKAGE, *AFWA_PACKAGES, *REDUCTION_PACKAGES, *LIGHTNING_PACKAGES.values(), HAILCAST_PACKAGE, *SPACEWX_PACKAGES, SOLAR_HISTORY_PACKAGE} | frozenset(p for f in _REGISTRY['fields'].values() for gate in f['gates']
+    from .mpasphys.swint_v842 import PACKAGE as SWINT_PACKAGE
+    from .mpasphys.solar_forcing_v842 import PACKAGE as ALB_SOL_PACKAGE
+    return frozenset(PACKAGES.values()) | {RADTRAN_PACKAGE, SOLAR_PACKAGE, NWP_PACKAGE, P_PACKAGE, Z_PACKAGE, PREC_PACKAGE, TEND_PACKAGE, *AFWA_PACKAGES, *REDUCTION_PACKAGES, *LIGHTNING_PACKAGES.values(), HAILCAST_PACKAGE, *SPACEWX_PACKAGES, SOLAR_HISTORY_PACKAGE, SWINT_PACKAGE, ALB_SOL_PACKAGE} | frozenset(p for f in _REGISTRY['fields'].values() for gate in f['gates']
                      for p in gate.split(';')) | frozenset(
                      p for s in _REGISTRY['streams'].values()
                      for p in s['options'].get('packages','').split(';')) | {'no_invariant_stream'}

@@ -11,6 +11,8 @@ __device__ void potentialml(COLUMN_ARGS, int nlev, rk z0b, rk z0s, rk depth)
     const rk galp = g[G_GALP];
     const rk cde = g[G_CDE];
     const rk eps_min = g[G_EPS_MIN];
+    // woof, 2026: woof_e3sm_gotm_length_search. Both searches end where the parcel's energy is used up
+    const bool energy = g[G_LENGTH_SEARCH] != 0.0;
     int i = 0;
     int j = 0;
     rk lcrit = 0.0;
@@ -34,6 +36,9 @@ __device__ void potentialml(COLUMN_ARGS, int nlev, rk z0b, rk z0s, rk depth)
                 if (j != nlev) {
                     if (j != i + 1) {
                         V(F_LOCAL + 2, i) = S(V(F_LOCAL + 2, i), D(S(integral, V(F_TKE, i)), buoydiff));
+                        // woof, 2026: woof_e3sm_gotm_length. The level sought is in layer j, whose thickness lu lacks
+                        if (energy || (g[G_LENGTH_LAYER] != 0.0 && V(F_LOCAL + 2, i) <= 0.0))
+                            V(F_LOCAL + 2, i) = A(V(F_LOCAL + 2, i), V(F_H, j));
                     } else {
                         if (V(F_NN, i) > 9.99999993922529e-09) {
                             V(F_LOCAL + 2, i) = D(M(1.4142135381698608, SQRT(V(F_TKE, i))), SQRT(V(F_NN, i)));
@@ -51,13 +56,14 @@ __device__ void potentialml(COLUMN_ARGS, int nlev, rk z0b, rk z0s, rk depth)
         V(F_LOCAL + 3, i) = 0.0;
         integral = 0.0;
         buoydiff = 0.0;
-        for (j = i - 1; j >= 1; --j) {
+        for (j = energy ? i : i - 1; j >= 1; --j) {  // woof: layer i is the first below interface i
             buoydiff = A(buoydiff, M(M(V(F_NN, j), 0.5), A(V(F_H, j + 1), V(F_H, j))));
-            integral = S(integral, M(buoydiff, V(F_H, j)));
+            integral = energy ? A(integral, M(buoydiff, V(F_H, j))) : S(integral, M(buoydiff, V(F_H, j)));
             if (integral >= V(F_TKE, i)) {
-                if (j != 0) {
-                    if (j != i - 1) {
+                if (j != (energy ? 1 : 0)) {
+                    if (j != (energy ? i : i - 1)) {
                         V(F_LOCAL + 3, i) = S(V(F_LOCAL + 3, i), D(S(integral, V(F_TKE, i)), buoydiff));
+                        if (energy) V(F_LOCAL + 3, i) = A(V(F_LOCAL + 3, i), V(F_H, j));
                     } else {
                         if (V(F_NN, i) > 9.99999993922529e-09) {
                             V(F_LOCAL + 3, i) = D(M(1.4142135381698608, SQRT(V(F_TKE, i))), SQRT(V(F_NN, i)));

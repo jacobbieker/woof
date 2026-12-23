@@ -192,6 +192,7 @@ from woof.core.sf_gfs import (GFS_SEA_CARRIERS, GFS_SFCLAY_OUTPUTS,
                                launch_gfs_sfclay)
 
 from woof.core.physics_inventory import PX_SFCLAY_SEA, PX_SFCLAY_STATE
+from woof.core.physics_cell_dx import physics_dx
 from woof.core.pxsfclay import launch_pxsfclay, launch_pxsfclay_seaice
 from woof.core.shinhong import (SHINHONG_PASSENGER_OUTPUTS,
                                  SHINHONG_TKE_FLOOR,
@@ -2870,6 +2871,8 @@ class PhysicsDriver:
                 shared if shared is not None
                 else cp.zeros(state.p.shape, dtype=DTYPE))
         self.gf_dx_column: cp.ndarray | None = None
+        # Whether any of them is not cfg.dx (woof.core.physics_cell_dx).
+        self.column_dx_differs = False
         # gf_active_column optionally marks the columns the Grell-Freitas
         # adapter runs in ([ny, nx], bool; static, like gf_dx_column);
         # None runs every column.
@@ -4718,7 +4721,7 @@ class PhysicsDriver:
             }
             launch_mynn_surface_layer(
                 inputs, f["mol"], f["ustm"], self.mynn_sfclay_result,
-                dx=cfg.dx,
+                dx=physics_dx(cfg, self, f["pblh"].shape),
                 itimestep=itimestep,
                 isfflx=cfg.isfflx,
                 spp_pbl=cfg.spp_pbl,
@@ -4762,7 +4765,7 @@ class PhysicsDriver:
                 launch_mynn_surface_layer(
                     sea_inputs, f["mol_sea"], f["ustm_sea"],
                     self.mynn_sfclay_sea_result,
-                    dx=cfg.dx, itimestep=itimestep, isfflx=cfg.isfflx,
+                    dx=physics_dx(cfg, self, f["pblh"].shape), itimestep=itimestep, isfflx=cfg.isfflx,
                     spp_pbl=cfg.spp_pbl,
                     pattern_spp_pbl=(self.spp_patterns["pbl"][0]
                                      if cfg.spp_pbl else None),
@@ -4808,7 +4811,7 @@ class PhysicsDriver:
                 f["tsk_save"], f["tsk"]).astype(DTYPE)
              if ice_params is not None else f["tsk"]),
             f["pblh"], f["mavail"], f["xland"], f["lakemask"],
-            self.sfclay_result, option=option, dx=cfg.dx,
+            self.sfclay_result, option=option, dx=physics_dx(cfg, self, f["pblh"].shape),
             isfflx=bool(cfg.isfflx),
             isftcflx=cfg.isftcflx, iz0tlnd=cfg.iz0tlnd,
             **self._sfclay_form_drag(cfg))
@@ -4830,7 +4833,7 @@ class PhysicsDriver:
                     ust=f["ust_sea"], mol=f["mol_sea"],
                     hfx=f["hfx_sea"], qfx=f["qfx_sea"],
                     lakemask=cp.zeros_like(f["lakemask"]),
-                    option=option, dx=cfg.dx,
+                    option=option, dx=physics_dx(cfg, self, f["pblh"].shape),
                     isfflx=bool(cfg.isfflx),
                     isftcflx=cfg.isftcflx, iz0tlnd=cfg.iz0tlnd,
                     # SFCLAYREV_SEAICE_WRAPPER passes var2d too
@@ -4929,7 +4932,7 @@ class PhysicsDriver:
             atmosphere["pressure"][0], atmosphere["dz"][0],
             atmosphere["p_interface"][0], tsk_local,
             f["pblh"], f["mavail"], f["xland"], f["lakemask"],
-            self.sfclay_result, option=option, dx=cfg.dx,
+            self.sfclay_result, option=option, dx=physics_dx(cfg, self, f["pblh"].shape),
             isfflx=bool(cfg.isfflx),
             isftcflx=cfg.isftcflx, iz0tlnd=cfg.iz0tlnd,
             **self._sfclay_form_drag(cfg))
@@ -4957,7 +4960,7 @@ class PhysicsDriver:
             f["pblh"],
             cp.where(ice_component, DTYPE(1.0), f["mavail"]),
             cp.where(ice_component, DTYPE(2.0), f["xland"]),
-            f["lakemask"], sea, option=option, dx=cfg.dx,
+            f["lakemask"], sea, option=option, dx=physics_dx(cfg, self, f["pblh"].shape),
             isfflx=bool(cfg.isfflx),
             isftcflx=cfg.isftcflx, iz0tlnd=cfg.iz0tlnd,
             # SFCLAYREV_SEAICE_WRAPPER passes var2d too
@@ -4993,7 +4996,8 @@ class PhysicsDriver:
         f = self.fields
         runner = getattr(self, "_mynnsfc_b66187f", None)
         if runner is None or runner.shape != f["xland"].shape:
-            runner = MynnSfcB66187f(f["xland"].shape, cfg.dx)
+            runner = MynnSfcB66187f(
+                f["xland"].shape, physics_dx(cfg, self, f["xland"].shape))
             self._mynnsfc_b66187f = runner
         threshold = (float(ice_params.xice_threshold) if ice_params is not None
                      else (0.02 if cfg.fractional_seaice else 0.5))
@@ -5254,12 +5258,12 @@ class PhysicsDriver:
         elif int(cfg.sf_surface_physics) == 7 and cfg.fractional_seaice:
             ice_params = self.pxlsm_params
         if ice_params is None:
-            launch_pxsfclay(inputs, state, dx=cfg.dx, itimestep=itimestep)
+            launch_pxsfclay(inputs, state, dx=physics_dx(cfg, self, f["pblh"].shape), itimestep=itimestep)
             return
         sea = {name: f[f"{name}_sea"] for name in PX_SFCLAY_SEA}
         launch_pxsfclay_seaice(
             inputs, state, sea, xice=f["xice"], sst=f["tsk_sea"],
-            dx=cfg.dx, itimestep=itimestep,
+            dx=physics_dx(cfg, self, f["pblh"].shape), itimestep=itimestep,
             xice_threshold=float(ice_params.xice_threshold),
             tice2tsk_if2cold=False)
 
@@ -5430,6 +5434,7 @@ class PhysicsDriver:
                 atmosphere["u"], atmosphere["v"], atmosphere["theta"],
                 dz_col=atmosphere["dz"])
             kpbl = pbl_top_from_height(atmosphere["dz"], pblh)
+        from woof.core.physics_cell_dx import drag_dx
         # module_pbl_driver.F hands gwdo_gsl spp_pbl and pattern_spp_pbl;
         # the scheme perturbs its variances by the pattern's lowest level.
         rstoch = None
@@ -5438,7 +5443,7 @@ class PhysicsDriver:
         drag.apply_gwd(
             atmosphere, targets[0], targets[1], sina=self.state.sina,
             cosa=self.state.cosa, xland=f["xland"], br=f["br"],
-            pblh=pblh, kpbl=kpbl, dx=float(cfg.dx),
+            pblh=pblh, kpbl=kpbl, dx=drag_dx(cfg, self, pblh.shape),
             dt=float(self.bldt_seconds), rstoch=rstoch)
 
     def _run_myj_pbl(self, atmosphere: Mapping[str, cp.ndarray],
@@ -6526,7 +6531,8 @@ class PhysicsDriver:
                 qc=atmosphere["qc"],
                 qke=f["qke_adv"] if cfg.bl_mynn_tkeadvect else f["qke"])
         out = mynn_pbl_step(
-            atmosphere, f, w=self.state.w, dx=cfg.dx,
+            atmosphere, f, w=self.state.w,
+            dx=physics_dx(cfg, self, f["pblh"].shape) if cfg.physics_cell_dx else cfg.dx,
             delt=self.bldt_seconds, itimestep=itimestep,
             mp_physics=cfg.mp_physics,
             qn_scalars=qn_scalars,

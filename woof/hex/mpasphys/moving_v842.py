@@ -66,6 +66,8 @@ LAYER_AXIS, INTERFACE_AXIS = "nVertLevels", "nVertLevelsP1"
 #: Zonal/meridional pairs carried as one earth-Cartesian vector (moving_physics.carry_horizontal_vector).
 VECTOR_PAIRS = (("rucuten", "rvcuten"), ("rublten", "rvblten"), ("rubldiff", "rvbldiff"),
                 ("dtaux3d", "dtauy3d"), ("tend_uzonal", "tend_umerid"))
+#: Persistent words (checkpoint_v842.persistent_names) a remapped move carries too: the atmosphere's, not the ground's.
+MOVED_PERSISTENT = frozenset({("diag_physics", "cldfrac")})
 #: Surface roles a coherent donor column keeps (moving_physics.LAND_CATEGORIES on MPAS's names).
 CATEGORY_FIELDS = ("xland", "xice", "isltyp", "ivgtyp")
 
@@ -1068,16 +1070,17 @@ class MovingRoute:
 
         The move set (``carried_rows``), plus every sfc_input cell field (a same-mesh resume keeps evolving SST/ice
         and surface roles) and every word an active scheme reads back on its next call (``persistent``), the ones
-        the restart stream omits too.  A remapped move restores the move set only (``restore_physics``).  A resume
-        restores the extra words its carrier holds: a carrier sealed before they were carried resumes as it did.
+        the restart stream omits too.  A remapped move restores the move set and ``MOVED_PERSISTENT`` only
+        (``restore_physics``): the radiation alarm keeps its phase over a move, so FARMS reads the last call's cloud
+        fraction before radiation writes a new one.  Either restores the extra words its carrier holds: a carrier
+        sealed before they were carried resumes as it did.
         THE BREAKAGES THIS FIXES: RUC's frozen-soil flag keepfr3d is not in the RRFS fork's restart stream, so a
         restart began it again from the init (hrrrv5 x1.2562); and a moving segment's carrier held neither these
         words nor the continuation, so a same-mesh resume of a moving run (crash recovery, a stay on the carrier
         member) was not the uninterrupted run (x-build-moving-mpasphys, "NOT bit for bit"; fix0414/resume).
         """
         selected = carried_rows(layout)
-        if getattr(self, '_restoring_moving', False):
-            return selected
+        moving = getattr(self, '_restoring_moving', False)
         seen = {(row['pool'], row['name']) for row in selected}
         cells = lambda row: (row['kind'] != 'character'
                              and row['dimensions'] and row['dimensions'][-1] == 'nCells'
@@ -1089,6 +1092,9 @@ class MovingRoute:
                       if row['pool'] not in DYCORE_POOLS and cells(row) and not row.get('components')
                       and (row['pool'], row['name']) not in seen
                       and ((row['pool'], row['name']) in self.persistent or (None, row['name']) in self.persistent)]
+        if moving:
+            surface = []
+            persistent = [row for row in persistent if (row['pool'], row['name']) in MOVED_PERSISTENT]
         extra = surface + persistent
         if getattr(self, '_restoring', False) and self.carrier is not None:
             held = self.carrier['physics']['fields']
@@ -1186,19 +1192,36 @@ class MovingRoute:
         ice = getattr(session, 'ice_regime', None)
         if ice is not None and ice.value is not None:
             payload['nudging_ice_regime'] = ice.snapshot()      # correction RP10; absent from every other carrier
+        if getattr(dycore, 'obs_nudging', None) is not None:
+            # --obs-nudging: WRF's report book (reports, weights, ratios, step clock), which a resume continues.
+            # Absent from every other carrier, whose words are unchanged.
+            payload['obs_nudging'] = dict(dycore.obs_nudging.snapshot(), dt=dycore.obs_nudging.dt)
         nn_seat = getattr(dycore, 'nn_seat', None)
         if nn_seat is not None and nn_seat.identity() is not None:
             # --nn (woof.nn.hex_seat): an applying seat's settings and artefact hashes; a resume checks them
             # (hex_seat.check_carried).  Absent from every other carrier, whose words are unchanged.
             payload['nn'] = nn_seat.identity()
+        if getattr(self, 'lts_interface_damping', None) is not None:
+            # Rate classes: the setting a resume continues with (fullstep_lts_admission.resumed_interface_damping).
+            # Absent from a one-step carrier, whose words are unchanged.
+            payload['lts_interface_damping'] = self.lts_interface_damping
         if getattr(session, 'solar_sites', None) is not None:
             # --physics solar_sites: the open window and the panels' snow.  Absent from every other carrier.
             payload['solar_sites'] = session.solar_sites.restart_state()
+        if getattr(session, '_wrf_eclipse_history', None) is not None:
+            # --physics ra_sw_eclipse=1 (wrf_radiation_v842): WRF's eclipse fields, as WRF's restart carries them.
+            # Absent from every other carrier.
+            from .wrf_radiation_v842 import CARRIER_KEY
+            payload[CARRIER_KEY] = session._wrf_eclipse_history.restart_state()
         if getattr(dycore, 'obstacles', None) is not None:
             # --obstacle-opt (woof.hex.obstacles): the settings and the product's sha256; a resume checks them
             # (check_restart_identity).  Absent from every other carrier, whose words are unchanged.
             from ..obstacles import checkpoint_identity
             payload['obstacles'] = checkpoint_identity(dycore)
+        if getattr(dycore, 'fire_patch', None) is not None:
+            # --fire-patch (woof.hex.fire_patch): the settings and the fire grid word for word; a resume restores
+            # it (HexFirePatch.restore) and refuses another patch.  Absent from every other carrier.
+            payload['fire_patch'] = dycore.fire_patch.checkpoint_state()
         return payload, dict(
             physics_fields=len(rows), physics_words=int(sum(np.asarray(v).size for v in pools.values())),
             state={k: list(v.shape) for k, v in state.items()})

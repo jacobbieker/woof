@@ -88,12 +88,17 @@ def scheme_dx(cfg, driver, shape):
     """``cfg.dx``, or with the switch on the driver's ``[ny, nx]`` column spacing."""
     if not getattr(cfg, "cumulus_cell_dx", False):
         return cfg.dx
+    return driver_column(driver, shape, "cumulus_cell_dx")
+
+
+def driver_column(driver, shape, switch: str):
+    """The driver's ``[ny, nx]`` column spacing for ``switch``, or ValueError."""
     import cupy as cp
 
     column = None if driver is None else getattr(driver, "gf_dx_column", None)
     if column is None:
         raise ValueError(
-            "cumulus_cell_dx = true needs one spacing per column "
+            f"{switch} = true needs one spacing per column "
             "(gf_dx_column), which only the hex column route carries")
     if tuple(column.shape) != tuple(shape):
         raise ValueError(f"driver gf_dx_column must be [ny, nx]={tuple(shape)}, "

@@ -341,25 +341,25 @@ def test_wdm6_microphysics_dispatch_is_lazy_and_forwards_diagflag(
                             refl_10cm_due=True) is sentinel
 
 
-def test_wdm6_workspace_follows_nz_up_to_256_levels():
+def test_wdm6_workspace_follows_nz_up_to_1024_levels():
     """The 64/80 KMAX tier ladder is retired: the column arrays live in a
     launcher-owned workspace whose per-slot extent is the runtime nz + 1,
-    and the scheme admits 2 <= nz <= 256."""
+    and the scheme admits 2 <= nz <= 1024."""
     from woof.core import wdm6
     from woof.core.wdm6_constants import (
         WDM6WS_SLOTS, WDM6_BLOCK, wdm6_workspace_extent, wdm6_workspace_floats)
 
-    assert wdm6.VERTICAL_LEVEL_BOUNDS == (2, 256)
+    assert wdm6.VERTICAL_LEVEL_BOUNDS == (2, 1024)
     # The 64/80 ladder left in wdm6 is upstream's WDM7 unit's alone.
     assert wdm6._kernel_capacity is wdm6.wdm6_level_tier
-    for nz in (2, 49, 64, 65, 80, 81, 128, 256):
+    for nz in (2, 49, 64, 65, 80, 81, 128, 256, 257, 1024):
         assert wdm6_workspace_extent(nz) == nz + 1
     # whole lane-interleaved blocks of WDM6WS_SLOTS slots
     assert WDM6WS_SLOTS == 37 and WDM6_BLOCK == 32
     assert wdm6_workspace_floats(49, 1) == 37 * 50 * 32
     assert wdm6_workspace_floats(49, 33) == 2 * 37 * 50 * 32
-    for nz in (1, 257):
-        with pytest.raises(ValueError, match="2 <= nz <= 256"):
+    for nz in (1, 1025):
+        with pytest.raises(ValueError, match="2 <= nz <= 1024"):
             wdm6_workspace_extent(nz)
 
 def test_the_adapter_refuses_a_state_with_no_land_mask():

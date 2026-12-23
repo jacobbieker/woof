@@ -798,6 +798,7 @@ def _main(argv=None):
     archive.add_argument("--tolerance-minutes", type=float, default=10.0)
     archive.add_argument("--max-height-difference", type=float, default=100.0, metavar="M")
     archive.add_argument("--snapshot", help="WIS2 archive snapshot id (default: the current one)")
+    archive.add_argument("--window-hours", type=float, default=24.0, help="hours of frames read at once")
     args = parser.parse_args(argv)
     if args.command == "archive":
         from woof.ensemble import training
@@ -805,7 +806,7 @@ def _main(argv=None):
             args.roots, args.out, fields=tuple(args.field or training.FIELDS),
             grid_files=dict(item.partition("=")[::2] for item in args.grid),
             tolerance_minutes=args.tolerance_minutes, max_height_difference=args.max_height_difference,
-            snapshot=args.snapshot)
+            snapshot=args.snapshot, window_hours=args.window_hours)
         print(json.dumps(receipt, indent=2, sort_keys=True))
         return 0
     if args.command == "fit":

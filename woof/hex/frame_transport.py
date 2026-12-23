@@ -42,6 +42,7 @@ import mmap
 import operator
 import os
 import pickle
+from queue import SimpleQueue
 import socket
 import struct
 import sys
@@ -1929,8 +1930,8 @@ class DataReceiver:
         self.staged = 0
         self.peak_staged = 0
         self.history = []
-        self._return_cond = threading.Condition()
-        self._return_queue: deque[int] = deque()
+        # SimpleQueue.put is safe in a finaliser, whichever thread it lands on; None ends the return thread.
+        self._return_queue: SimpleQueue = SimpleQueue()
         self._return_stop = False
         self._return_thread: threading.Thread | None = None
         if self.shared:
@@ -1960,22 +1961,20 @@ class DataReceiver:
 
     def _return_loop(self) -> None:
         """Send batched lease returns off finalizer threads so GC never blocks on socket I/O."""
-        while True:
-            with self._return_cond:
-                while not self._return_queue and not self._return_stop:
-                    self._return_cond.wait()
-                if not self._return_queue:
-                    return
-                batch = list(self._return_queue)
-                self._return_queue.clear()
+        stop = False
+        while not stop:
+            batch = [self._return_queue.get()]
+            while not self._return_queue.empty():
+                batch.append(self._return_queue.get())
+            stop = None in batch
+            batch = [lease for lease in batch if lease is not None]
+            if not batch:
+                continue
             try:
                 with self._send_lock:
                     _send_message(self.sock, ("return", batch))
             except BaseException as error:
-                with self._return_cond:
-                    self._return_stop = True
-                    self._return_queue.clear()
-                    self._return_cond.notify_all()
+                self._return_stop = True
                 with self._condition:
                     benign = (self._closing or self._draining or self._peer_closed) and _is_expected_close_error(error)
                 if not benign:
@@ -2395,10 +2394,8 @@ class DataReceiver:
     def give_back(self, lease: int) -> None:
         """Queue a rank's lease return off the dropping thread (rank 0 holds no view of that frame any more)."""
         if self._return_thread is not None:
-            with self._return_cond:
-                if not self._return_stop:
-                    self._return_queue.append(int(lease))
-                    self._return_cond.notify()
+            if not self._return_stop:
+                self._return_queue.put(int(lease))
             return
         try:
             with self._send_lock:
@@ -2420,9 +2417,8 @@ class DataReceiver:
                 self._frames.pop(f.ack.frame, None)
             self.closed_unfinished += len(pending)
             self._condition.notify_all()
-        with self._return_cond:
-            self._return_stop = True
-            self._return_cond.notify_all()
+        self._return_stop = True
+        self._return_queue.put(None)
         reason = self.failure or f"data receiver for rank {self.rank} closed before frame completed"
         self._fail_frames(pending, reason)
         try:

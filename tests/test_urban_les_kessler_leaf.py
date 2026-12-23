@@ -248,7 +248,7 @@ def test_a_full_depth_kessler_leaf_with_obstacles_under_thompson(feedback):
     assert float(root.qi.min()) == 0.0
 
 
-def test_only_a_kessler_child_of_thompson_leaves_parent_species_alone():
+def test_a_kessler_child_leaves_only_thompsons_species_alone():
     from woof.config import RunConfig
     from woof.core.microphysics_transition import (
         PORTED_MP_PHYSICS, feedback_kept_species)
@@ -257,7 +257,8 @@ def test_only_a_kessler_child_of_thompson_leaves_parent_species_alone():
     cfg = {mp: RunConfig(**base, mp_physics=mp) for mp in PORTED_MP_PHYSICS}
     got = {(child, parent): feedback_kept_species(cfg[parent], cfg[child])
            for child in cfg for parent in cfg}
-    assert {pair: kept for pair, kept in got.items() if kept} == {
+    # (WSM5, mp_physics = 4, lacks graupel: tests/test_nest_held.py.)
+    assert {pair: kept for pair, kept in got.items() if kept and pair[0] != 4} == {
         (1, 8): ("qi", "qs", "qg", "ni")}
 
 
@@ -291,9 +292,11 @@ def test_a_two_way_kessler_band_under_thompson_warns_at_load(tmp_path):
                 d01="mp_physics = 8", d02=f"mp_physics = {child}\npartial_nest = {{ k_top = 21{band} }}"))
         return [w for w in said_ if "two-way band runs Kessler" in str(w)]
 
-    assert len(said("")) == 1
-    assert "feedback = 0" in str(said("")[0])
-    assert said("", feedback=0) == []      # the tree is one-way
-    assert said(", feedback = 0") == []
-    assert said(', feedback_fields = ["w"]') == []
-    assert said("", child=8) == []
+    lost = ", carry_fallout = false"
+    assert len(said(lost)) == 1
+    assert "feedback = 0" in str(said(lost)[0])
+    assert said("") == []                  # the fallout is carried by default
+    assert said(lost, feedback=0) == []    # the tree is one-way
+    assert said(lost + ", feedback = 0") == []
+    assert said(lost + ', feedback_fields = ["w"]') == []
+    assert said(lost, child=8) == []

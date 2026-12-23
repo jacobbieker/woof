@@ -7228,9 +7228,9 @@ def _translate_namelists_read(wps: dict, inp: dict, *, wps_path: Path,
         # (module_cu_gf_deep.F) and every other scheme never sees them.
         # NCAR's CONUS benchmark namelist sets all five to 1 under Tiedtke.
         # convtrans_avglen_m and cu_diag only drive convtrans_prep's
-        # time-averaged cloud and rain diagnostics; outside G3 woof does not
-        # write those, and for the schemes left here WRF overwrites cu_diag
-        # itself.  2.9.0 refused all of this as "cu_physics=5 is required"
+        # time-averaged cloud and rain diagnostics; the import leaves them off
+        # outside G3 (GF writes them under cu_diag = 1 in a TOML), and for
+        # the schemes left here WRF overwrites cu_diag itself.  2.9.0 refused all of this as "cu_physics=5 is required"
         # and so refused NCAR's benchmark as shipped.
         for key, default in G3_RUN_DEFAULTS.items():
             if key == "cugd_avedx" or (key == "convtrans_avglen_m" and cu_rad_feedback and 3 in cu):
@@ -7238,15 +7238,23 @@ def _translate_namelists_read(wps: dict, inp: dict, *, wps_path: Path,
             if key not in g3_named:
                 continue
             value = g3_controls[key]
+            gf = 3 in cu
             if key == "cu_diag":
                 reason = ("WRF sets cu_diag from cu_physics itself "
                           "(module_check_a_mundo); it only switches on "
                           "convtrans_prep's time-averaged cloud and rain "
-                          "diagnostics, which woof writes for Grell 3D only")
+                          "diagnostics, " +
+                          ("which the import does not switch on for "
+                           "Grell-Freitas (set cu_diag = 1 in the TOML for "
+                           "them)" if gf else
+                           "which no domain's scheme here writes"))
             elif key == "convtrans_avglen_m":
                 reason = ("averaging window of convtrans_prep's time-averaged "
-                          "diagnostics; woof writes those for Grell 3D only "
-                          "and no domain selects it")
+                          "diagnostics; " +
+                          ("the import does not switch them on for "
+                           "Grell-Freitas (set it in the TOML with cu_diag = 1)"
+                           if gf else "no domain selects a scheme that "
+                           "writes them"))
             else:
                 reason = ("Grell 3D / Grell-Devenyi ensemble dimension; inert "
                           "with neither scheme on any domain")

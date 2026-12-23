@@ -142,6 +142,7 @@ include docs/rda.md
 # tests/test_sdist_carries_referenced_docs.py walks all three sources.
 include CHANGELOG.md PROVENANCE.md
 include docs/SNOW-PAPERS.md docs/analysis-bundle-wrf.md docs/background-contract.md
+include docs/dev/radtran.md docs/wdm7_oracle_known_deltas.md
 include docs/cumulus-bmj.md docs/cumulus-cu6.md docs/cumulus-cu99.md docs/cumulus-osas.md
 include docs/dynamics-options.md docs/intermediate-format.md
 include docs/les/ATTEMPT1-EXPECTATIONS.md docs/les/ATTEMPT1-INGEST-FINDING.md docs/microphysics-retiming.md

@@ -123,6 +123,8 @@ def write_vertical_file(out: Path, *, init: Path, grid_source: Path | None = Non
 
     from netCDF4 import Dataset
 
+    from woof.io.netcdf_serialization import open_written
+
     from .netcdf_lock import NETCDF
 
     target_path = vertical_file(out)
@@ -136,7 +138,7 @@ def write_vertical_file(out: Path, *, init: Path, grid_source: Path | None = Non
                 return None
             key = Path(path)
             if key not in opened:
-                opened[key] = Dataset(str(key))
+                opened[key] = open_written(str(key))
             return opened[key]
 
         try:

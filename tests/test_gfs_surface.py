@@ -49,6 +49,26 @@ def test_gfs_v17_values():
     assert (s.nstf_name1, s.min_seaice, s.opt_diag, s.lsm_is_noahmp) == (2, 0.15, 2, True)
 
 
+def test_coupling_switches_default_off_and_reach_the_kernel_launches():
+    d = gs.GfsSurfaceSettings()
+    assert (d.cplflx, d.cplice, d.use_oceanuv) == (False, False, False)
+    def launches(settings):
+        g = object.__new__(gs.GfsSurface)
+        g.settings, g._err, g.table, seen = settings, np.zeros(1, np.int32), 0, {}
+        g._launch = lambda name, *a: seen.__setitem__(name, [int(x) if np.ndim(x) == 0 else x for x in a])
+        g.composites_pre(3), g.sfc_diff(), g.sfc_diag(), g.sfc_ocean()
+        return seen
+    off = launches(d)
+    assert off["gfs_composites_pre"][1:3] == [0, 0] and off["gfs_sfc_diff"][3] == 0
+    assert off["gfs_sfc_diag"][0] == 0 and off["gfs_sfc_ocean"][1] == 0
+    on = launches(gs.GfsSurfaceSettings(cplflx=True, cplice=True, use_oceanuv=True))
+    assert on["gfs_composites_pre"][1:3] == [1, 1] and on["gfs_sfc_diff"][3] == 1
+    assert on["gfs_sfc_diag"][0] == 1 and on["gfs_sfc_ocean"][1] == 1
+    with pytest.raises(ValueError, match="binary64"):
+        gs.GfsSurfaceSettings(precision="single", cplflx=True)
+
+
+
 def _synthetic_columns(n: int, seed: int = 7) -> np.ndarray:
     """Columns spanning land, open sea, fractional and full sea ice, calm and strong wind."""
     rng = np.random.default_rng(seed)
@@ -114,7 +134,7 @@ _CONFIGS = {
 }
 
 
-def _gpu(columns: np.ndarray, cfg: dict, precision: str, dump: Path):
+def _gpu(columns: np.ndarray, cfg: dict, precision: str, dump: Path, **switches):
     cp = pytest.importorskip("cupy")
     st = gs.GfsSurfaceSettings(
         frac_grid=bool(cfg["frac_grid"]), ivegsrc=cfg["ivegsrc"], isot=cfg["isot"],
@@ -122,7 +142,7 @@ def _gpu(columns: np.ndarray, cfg: dict, precision: str, dump: Path):
         lseaspray=bool(cfg["lseaspray"]), nstf_name1=cfg["nstf_name1"], lheatstrg=bool(cfg["lheatstrg"]),
         h0facu=cfg["h0facu"], h0facs=cfg["h0facs"], min_seaice=cfg["min_seaice"],
         min_lakeice=cfg["min_lakeice"], opt_diag=cfg["opt_diag"], lsm_is_noahmp=bool(cfg["lsm_is_noahmp"]),
-        precision=precision)
+        precision=precision, **switches)
     n = columns.shape[1]
     g = gs.GfsSurface(n, st)
     g.S[...] = cp.asarray(columns, dtype=g.dtype)
@@ -185,3 +205,44 @@ def test_binary32_path_stays_inside_its_precision(tmp_path):
         big = np.abs(r[ok]) > 1e-3 * np.abs(r[ok]).max()
         rel = np.abs(g[ok] - r[ok])[big] / np.abs(r[ok])[big]
         assert rel.max() < tol, (name, float(rel.max()))
+
+
+_COUPLING_WORDS = Path(__file__).parent / "data" / "gfs_surface_coupling_words.npz"
+_SWITCHES = {"off": {}, "flux": dict(cplflx=True, cplice=True), "current": dict(use_oceanuv=True),
+             "all": dict(cplflx=True, cplice=True, use_oceanuv=True)}
+
+
+def _coupling_columns(n: int) -> np.ndarray:
+    """The synthetic columns with ocean currents, and every fifth sea column a lake."""
+    S, i = _synthetic_columns(n), gs.INDEX
+    rng = np.random.default_rng(11)
+    S[i["usfco"]], S[i["vsfco"]] = (np.where(S[i["oceanfrac"]] > 0, rng.normal(0, 0.8, n), 0.0) for _ in range(2))
+    lake = (S[i["oceanfrac"]] > 0) & (np.arange(n) % 5 == 0)
+    S[i["lakefrac"]] = np.where(lake, S[i["oceanfrac"]], 0.0)
+    S[i["oceanfrac"]] = np.where(lake, 0.0, S[i["oceanfrac"]])
+    return S
+
+
+def _record_coupling_words() -> None:
+    """Rewrite the fixture on the current backend (CUDA): python tests/test_gfs_surface.py."""
+    columns = _coupling_columns(48)
+    words = {f"{c}_{k}": _gpu(columns, _CONFIGS[c], "double", None, **sw)[13]
+             for c in _CONFIGS for k, sw in _SWITCHES.items()}
+    np.savez_compressed(_COUPLING_WORDS, columns=columns, **words)
+
+
+@pytest.mark.parametrize("switches", sorted(_SWITCHES))
+@pytest.mark.parametrize("config", sorted(_CONFIGS))
+def test_coupling_switches_give_the_recorded_cuda_words(tmp_path, config, switches):
+    """Final-stage binary64 words equal those recorded on CUDA; also on Metal."""
+    pytest.importorskip("cupy")
+    with np.load(_COUPLING_WORDS) as z:
+        columns, words = z["columns"], {k: z[f"{config}_{k}"] for k in _SWITCHES}
+    assert all(not np.array_equal(words[switches], w, equal_nan=True) for k, w in words.items() if k != switches)
+    got = _gpu(columns, _CONFIGS[config], "double", tmp_path, **_SWITCHES[switches])[13]
+    diff = [f for i, f in enumerate(gs.FIELDS) if not np.array_equal(got[i].view(np.uint64), words[switches][i].view(np.uint64))]
+    assert not diff, f"fields differ from CUDA's words: {diff}"
+
+
+if __name__ == "__main__":
+    _record_coupling_words()

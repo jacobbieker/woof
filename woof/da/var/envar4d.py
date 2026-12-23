@@ -111,7 +111,7 @@ class SlotObsTerm:
 
     @classmethod
     def from_fgat(cls, iv, xb: dict, *, libm: str = "correctly-rounded", lightning=None,
-                  radiance=None) -> "SlotObsTerm":
+                  radiance=None, radar=None, with_hydro: bool = False) -> "SlotObsTerm":
         """FGAT's innovations (``plocal`` set) split by slot: WRFDA's ``iv%info%n1:n2`` per ``nobwin``.
 
         ``lightning``: FGAT's lightning innovations
@@ -119,6 +119,9 @@ class SlotObsTerm:
         set); slot ``n``'s lightning joins slot ``n``'s term after the
         conventional types (``da_transform_xtoy(_adj)``'s order), its
         ``H'`` about ``xb`` with ``xa%w`` zero, as in FGAT.
+
+        ``radar``: FGAT's radar innovations (:func:`~woof.da.var.radar_wrfda.innovations_fgat`, ``plocal`` set),
+        slot by slot in the same way; ``with_hydro``: the control has hydrometeors, which they read.
 
         ``radiance``: FGAT's radiance term (:func:`~woof.da.var.radiance.radiance_term_slots`,
         VarBC attached or not): each batch's ``H'`` (its slot's K-matrix) reads
@@ -140,6 +143,13 @@ class SlotObsTerm:
             if lightning.plocal is None or len(lightning.plocal["lightning"]) - 1 != nslots:
                 raise ValueError(f"4DEnVar lightning needs {nslots} slots (plocal)")
             terms = [_SlotTerm([t, LightningTerm(fm.slot(lightning, n), xb)]) for n, t in enumerate(terms)]
+        if radar is not None:
+            from .radar_wrfda import RadarTerm
+
+            if radar.plocal is None or len(radar.plocal["radar"]) - 1 != nslots:
+                raise ValueError(f"4DEnVar radar needs {nslots} slots (plocal)")
+            terms = [_SlotTerm([*getattr(t, "parts", [t]), RadarTerm(fm.slot(radar, n), xb, with_hydro=with_hydro)])
+                     for n, t in enumerate(terms)]
         return cls(terms, radiance=radiance)
 
     def jo_split(self):
@@ -147,7 +157,7 @@ class SlotObsTerm:
 
     def on_device(self, tier: str) -> "SlotObsTerm":
         """The slots' terms in their device form (:func:`~woof.da.var.cost._on_device`; the same words);
-        a slot's lightning stays on the host (binary64), as in 3D-Var's device tiers."""
+        a slot's lightning and radar stay on the host (binary64), as in 3D-Var's device tiers."""
         from .cost import _on_device
         from .fourd import _SlotTerm
 
@@ -281,23 +291,25 @@ def _host(a):
 
 
 def envar_cost(b, xb: dict, obs, ensembles: Sequence, config, *, vertloc=None,
-               tier: str = "reference", lightning=None, radiance=None) -> FourDEnVarCost:
+               tier: str = "reference", lightning=None, radiance=None, radar=None) -> FourDEnVarCost:
     """4DEnVar's cost.  ``obs`` is FGAT's innovations (then ``xb`` also needs
     the observation operators' keys, :func:`~woof.da.var.analysis.wrftoxb`'s
     ``xb``) or a :class:`SlotObsTerm`; ``xb`` as
     :func:`~woof.da.var.hybrid.hybrid_cost`'s; ``ensembles`` one per slot;
     ``tier`` ``reference``, ``oracle`` or ``production``; ``lightning`` FGAT's
-    lightning innovations, ``radiance`` FGAT's radiance term (:meth:`SlotObsTerm.from_fgat`)."""
+    lightning innovations, ``radar`` its radar innovations, ``radiance`` its radiance term
+    (:meth:`SlotObsTerm.from_fgat`)."""
     from . import hybrid as hy
 
     config.check()
     if isinstance(obs, SlotObsTerm):
-        if lightning is not None or radiance is not None:
-            raise ValueError("lightning and radiances go in with FGAT's innovations; a built SlotObsTerm already "
+        if lightning is not None or radiance is not None or radar is not None:
+            raise ValueError("lightning, radar and radiances go in with FGAT's innovations; a built SlotObsTerm already "
                              "has its terms")
         term = obs
     else:
-        term = SlotObsTerm.from_fgat(obs, xb, lightning=lightning, radiance=radiance)
+        term = SlotObsTerm.from_fgat(obs, xb, lightning=lightning, radiance=radiance, radar=radar,
+                                     with_hydro=bool(b.hydro_keys))
     nx, ny = (int(n) for n in np.shape(xb["grid_box_area"]))
     ensembles = [config.ensemble(e) for e in ensembles]
     ne = check_ensembles(ensembles, term.nslots, (nx, ny, int(b.kz)))

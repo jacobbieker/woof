@@ -31,8 +31,9 @@ for f in "$SRC"/*; do b=$(basename "$f")
   case $b in
     wrfvar_output*|gts_omb_oma*|cost_fn|grad_fn|jo|statistics|qcstat*|check_max_iv|buddy_check|time.txt|\
     wrfda.out|rsl.*|namelist.output*|be_print.dat|be_rf.dat|files.sha256|woof_*.bin|da_wrfvar.exe|\
-    *.radar|*.log|fort.*|unpert_obs*|pert_obs*|rand_obs_error*|filtered_obs*|ob.etkf*|*_detail*) ;;
-    *) cp -P "$f" "$b";;
+    *.radar|*.log|fort.*|unpert_obs*|pert_obs*|rand_obs_error*|filtered_obs*|ob.etkf*|*_detail*|\
+    af_d01_*|auxhist*_d01_*|nl_d01_*|tl_d01_*|gradient*_d01_*|analysis_increments) ;;
+    *) cp -RP "$f" "$b";;
   esac
 done
 ln -sf "$S/var/build/da_wrfvar.exe" .

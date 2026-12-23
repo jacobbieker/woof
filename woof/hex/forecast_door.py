@@ -987,11 +987,11 @@ class driver_experimental_environment:
     The frozen regional opener (``open_regional_forecast_v841``) asks
     ``require_regional_anchor`` with no ``experimental`` argument, so it
     reads the lane from ``WOOF_HEX_EXPERIMENTAL_DT`` and from nowhere else.
-    A run opened by ``--experimental-dt`` alone was therefore admitted here,
-    as experimental-unminted, and then refused inside the driver as an
-    unminted class -- the flag and the switch the help calls equivalent were
-    not.  This scope sets the switch for the driver call only and restores
-    whatever was there; a closed lane changes nothing.
+    Without the switch, a run opened by ``--experimental-dt`` alone is admitted
+    here as experimental-unminted and recorded by the driver as an unmatched
+    class, although the help calls the flag and the switch equivalent.  This
+    scope sets the switch for the driver call only and restores whatever was
+    there; a closed lane changes nothing.
     """
 
     def __init__(self, experimental: bool) -> None:
@@ -3807,6 +3807,31 @@ _OBSTACLE_KEYS = ("obstacle_solid_fraction", "obstacle_relax_factor", "obstacle_
 _OBSTACLE_HEAT_KEYS = ("obstacle_heat_opt", "obstacle_wall_temperature", "obstacle_roof_temperature")
 
 
+def _resolve_fire_patch(arguments):
+    """The ``--fire-patch`` TOML as :class:`woof.hex.fire_patch.FirePatchSettings`, or None; refuses what the
+    patch cannot honour on this run (other step loops, the filter leg), before any preparation."""
+    path = getattr(arguments, "fire_patch", None)
+    if path is None:
+        return None
+    if not Path(path).is_file():
+        raise _refuse(f"--fire-patch {str(path)!r} does not exist")
+    for flag in ("local_timestep", "fullstep_local_timestep", "partial_nest"):
+        if getattr(arguments, flag, False):
+            raise _refuse(f"--fire-patch advances its fire grid in the resident dycore's fixed step; "
+                          f"--{flag.replace('_', '-')} runs its own step loops, which would not advance or couple it")
+    if (getattr(arguments, "adaptive_timestep", "off") or "off") != "off":
+        raise _refuse("--fire-patch advances the fire grid by the fixed model step; --adaptive-timestep changes "
+                      "the step, which the patch does not follow yet")
+    if getattr(arguments, "dfi_opt", None):
+        raise _refuse("--fire-patch with --dfi-opt: the filter leg would burn the fire and then restart the "
+                      "forecast from the filtered midpoint without it; run the filter without the fire")
+    from .fire_patch import load_door_config
+    try:
+        return load_door_config(path)
+    except ValueError as error:
+        raise _refuse(str(error)) from error
+
+
 def _resolve_obstacles(arguments, collected: list[str] | None = None) -> dict | None:
     """woof's obstacle_opt = 1 settings when ``--obstacle-opt 1``, else None; refuses what it cannot honour.
 
@@ -3927,7 +3952,7 @@ def _resolve_inflow_perturbation(arguments) -> dict | None:
 
 def suite_route_seat_refusal(arguments, environ: Mapping[str, str] | None = None) -> str | None:
     """Why the MPAS suite route cannot carry this run's --w-damping / --inflow-perturbation /
-    --undriven-species-boundary / --obstacle-opt, or None.
+    --undriven-species-boundary / --obstacle-opt / --fire-patch, or None.
 
     Each attaches to the one-card resident dycore and regional runtime (mpasphys.runtime_v842).  A same-host
     rank execution, a multi-host run and a moving region run on other dycores or remap onto other meshes,
@@ -3943,7 +3968,8 @@ def suite_route_seat_refusal(arguments, environ: Mapping[str, str] | None = None
         ("--inflow-perturbation", bool(getattr(arguments, "inflow_perturbation_options", None))),
         ("--undriven-species-boundary wrf-flow-dependent",
          getattr(arguments, "undriven_species_boundary_mode", None) is not None),
-        ("--obstacle-opt", getattr(arguments, "obstacle_settings", None) is not None)) if on]
+        ("--obstacle-opt", getattr(arguments, "obstacle_settings", None) is not None),
+        ("--fire-patch", getattr(arguments, "fire_patch_settings", None) is not None)) if on]
     if not flags:
         return None
     if getattr(arguments, "samehost_devices", None) is not None:
@@ -3961,9 +3987,9 @@ def suite_route_seat_refusal(arguments, environ: Mapping[str, str] | None = None
 def suite_route_obs_nudging_refusal(arguments, environ: Mapping[str, str] | None = None) -> str | None:
     """Admit --obs-nudging on the MPAS suite route, or say why it cannot run there.
 
-    The forcing attaches to the one-card resident dycore from a cold start (mpasphys.runtime_v842,
-    woof.hex.obs_nudging.attach_v842).  Same-host ranks, --hosts, a moving region, local time stepping and the
-    suite route's checkpoints (which carry no report book yet) would accept it and never apply it, or splice it.
+    The forcing attaches to the one-card resident dycore (mpasphys.runtime_v842,
+    woof.hex.obs_nudging.attach_v842), whose checkpoints carry its report book.  Same-host ranks, --hosts, a moving
+    region and local time stepping would accept it and never apply it, or splice it.
     On admission the configuration and observation paths are resolved in place.
     """
     from .fullstep_lts_admission import moving_launch_switches
@@ -3987,11 +4013,8 @@ def suite_route_obs_nudging_refusal(arguments, environ: Mapping[str, str] | None
         where = f"a moving region ({', '.join(moving_launch_switches(environ))}) remaps onto other meshes"
     elif any(getattr(arguments, flag, False) for flag in ("local_timestep", "fullstep_local_timestep")):
         where = "a local time step has no fixed hex step for WRF's obs_ionf clock"
-    elif getattr(arguments, "checkpoint_hours", None) or getattr(arguments, "restart_from", None) is not None:
-        where = ("the suite route's checkpoint carries no observation-nudging report book yet, so a resume would "
-                 "restart WRF's report window and weights")
     if where is not None:
-        return f"HEX_OBS_NUDGING_ROUTE: --obs-nudging runs on the MPAS suite route on one card from a cold start; {where}"
+        return f"HEX_OBS_NUDGING_ROUTE: --obs-nudging runs on the MPAS suite route on one card; {where}"
     arguments.obs_nudging = Path(config).expanduser().resolve()
     arguments.obs_nudging_input = None if reports is None else Path(reports).expanduser().resolve()
     return None
@@ -5285,15 +5308,16 @@ def _print_admission(request: ForecastRequest, admission: AdmissionVerdict) -> N
 
 
 def _regional_admission_block(request: ForecastRequest) -> dict[str, Any] | None:
-    """The regional anchor gate's verdict on this request's files.
+    """The regional class check's answer for this request's files.
 
     ``None`` for a global grid (no bdyMask triple) or when the grid/static
     pair is not both present.  Measures the class key the way the regional
-    forecast opener does at run time and runs the same gate, so preflight
-    reports the regional verdict -- and, with the experimental lane open
-    (``--experimental-dt`` or ``WOOF_HEX_EXPERIMENTAL_DT=1``), its
-    ``"class_evidence": "experimental-unminted"`` label -- before the dycore
-    starts.  Never raises: a measurement failure is reported as a refusal.
+    forecast opener does at run time and asks the same check.  The opener
+    records a refusal and runs on, so preflight warns and passes; only files
+    it cannot measure are a preflight problem.  With the experimental lane open
+    (``--experimental-dt`` or ``WOOF_HEX_EXPERIMENTAL_DT=1``), the
+    block carries its ``"class_evidence": "experimental-unminted"`` label.
+    Never raises: a measurement failure is reported as a refusal.
     """
 
     if not (request.grid.is_file() and request.static.is_file()):
@@ -5333,12 +5357,19 @@ def _print_regional(block: Mapping[str, Any]) -> None:
             f"contract={block.get('contract_route')} -> admitted",
             flush=True,
         )
-    else:
-        print(
-            f"REGIONAL class={block.get('measured_class_id', '(unmeasured)')} "
-            f"-> REFUSED",
-            flush=True,
-        )
+        return
+    key = block.get("class_key")
+    if not key:
+        print("REGIONAL class check not measured for these files", flush=True)
+        return
+    edge = key.get("finest_edge_m")
+    print(
+        f"REGIONAL no proven class admits this setup (zone width {key['boundary_zone_width']}, "
+        f"{key['n_vert_levels']} levels, finest edge "
+        f"{'not measured' if edge is None else f'{edge:.3f} m'}, dt {key['dt_seconds']:g} s, kernel set "
+        f"{key['kernel_set_sha256'][:16]}): no recorded comparison covers it; the forecast goes on",
+        flush=True,
+    )
 
 
 def _run_preflight(request: ForecastRequest, registry: Mapping[str, MeshRow],
@@ -5378,11 +5409,18 @@ def _run_preflight(request: ForecastRequest, registry: Mapping[str, MeshRow],
             flush=True,
         )
 
+    # Preflight predicts the run: the regional opener records a class refusal and goes on (a warning here),
+    # while files nobody could measure stay a problem.  The deck receipt tool stays strict.
+    warnings: list[str] = []
     regional = _regional_admission_block(request)
     if regional is not None:
         _print_regional(regional)
         if not regional.get("admitted"):
-            problems.append(str(regional.get("refusal")))
+            if regional.get("class_key"):
+                warnings.append(str(regional.get("refusal")).replace(
+                    "regional CUDA execution is refused", "the class check does not pass"))
+            else:
+                problems.append(str(regional.get("refusal")))
 
     # The card's questions (memory, architecture) are reported beside the start's, and no longer stop the driver's
     # own read of the start. THE BREAKAGE THIS PREVENTS (single-thread fixes, 30 Nov 2026, section 4 item 3): asked to
@@ -5474,6 +5512,7 @@ def _run_preflight(request: ForecastRequest, registry: Mapping[str, MeshRow],
         architecture=architecture,
     )
     receipt["preflight_problems"] = problems
+    receipt["preflight_warnings"] = warnings
     if regional is not None:
         receipt["regional_admission"] = regional
     receipt["preflight_start_read"] = start_read
@@ -5484,6 +5523,8 @@ def _run_preflight(request: ForecastRequest, registry: Mapping[str, MeshRow],
     else:
         from .correct_mode import terminal_record
         print(json.dumps(terminal_record(receipt), indent=2, sort_keys=True, default=str))
+    for warning in warnings:
+        print(f"PREFLIGHT WARNING (the forecast goes on) {warning}", file=sys.stderr)
     for problem in problems:
         print(f"PREFLIGHT REFUSED {problem}", file=sys.stderr)
     print(
@@ -6867,6 +6908,8 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
             arguments.undriven_species_boundary_mode = _resolve_undriven_species_boundary(arguments, native_config)
             # --obstacle-opt (woof.hex.obstacles): the same resident dycore driver's RK stage, momentum and heat.
             arguments.obstacle_settings = _resolve_obstacles(arguments)
+            # --fire-patch (woof.hex.fire_patch): a fire grid under a region of cells, in the same resident dycore.
+            arguments.fire_patch_settings = _resolve_fire_patch(arguments)
             seat_refusal = suite_route_seat_refusal(arguments)
             if seat_refusal is not None:
                 raise ValueError(seat_refusal)
@@ -7082,9 +7125,9 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
                 init=Path(arguments.init) if getattr(arguments, "init", None) else None,
                 start=(getattr(arguments, "start_time", None) if _moving() else None), case=None)
             try:
-                # --dfi-opt 1: a filter leg, then the forecast from its filtered midpoint (woof.hex.dfi).
-                from .dfi import run_dfl
-                rc = run_dfl(arguments, native_config, native_text, run_native_physics)
+                # --dfi-opt N: the digital filter's legs, then the forecast from the filtered state (woof.hex.dfi).
+                from .dfi import run_dfi
+                rc = run_dfi(arguments, native_config, native_text, run_native_physics)
                 if _preflight and rc == 0:
                     print(f"START read by the MPAS route's preflight ({getattr(arguments, 'init', None)})", flush=True)
                     if _card_problems:
@@ -7111,8 +7154,14 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
                 write_lts_choice_receipt(arguments)
     except (ValueError, OSError, RuntimeError) as error:
         raise _refuse(str(error)) from error
+    if getattr(arguments, "fire_patch", None) is not None:
+        # THE BREAKAGE THIS PREVENTS: this route never reads the fire patch, so the run would print a forecast with
+        # no fire under a request that asked for one.
+        raise _refuse("--fire-patch (SFIRE on a fire grid under the mesh) runs on the MPAS suite route (the hex "
+                      "default physics) only; drop --fire-patch or run the MPAS suite")
     if any(getattr(arguments, key, None) for key in (
-            "dfi_opt", "dfi_nfilter", "dfi_cutoff_seconds", "dfi_fwdstop_seconds", "dfi_savehydmeteors")):
+            "dfi_opt", "dfi_nfilter", "dfi_cutoff_seconds", "dfi_bckstop_seconds", "dfi_fwdstop_seconds",
+            "dfi_savehydmeteors")):
         # THE BREAKAGE THIS PREVENTS: this route never reads the filter flags, so the run would start from the
         # unfiltered analysis under a request that asked for the filter.
         raise _refuse("--dfi-opt (digital filter initialisation) runs on the MPAS suite route (the hex default "
@@ -7404,9 +7453,9 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
 
     binding, driver = _load_drivers(request.repo)
     bind_receipt = _bind(binding, driver, request)
-    # Recorded, not enforced: the regional forecast opener runs the same gate
-    # before a byte reaches the device and refuses there by name.  The block
-    # is what puts the class (and an experimental lane's
+    # Recorded, not enforced: the regional forecast opener asks the same check,
+    # records a refusal as {"matched": false} and runs on.
+    # The block is what puts the class (and an experimental lane's
     # "experimental-unminted" label) into this run's receipt.
     regional = _regional_admission_block(request)
     if regional is not None:
@@ -7803,7 +7852,8 @@ def add_forecast_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--wind-farms", default=None, metavar="uswtdb|TABLE|off",
                         help="opt-in Fitch turbine drag and TKE from the shared turbine tables")
     # --wrf-hydro / --wrf-hydro-output: WRF-Hydro's routing on its own LSM grid, coupled to the hex land surface
-    # through the conservative cell <-> grid exchange (woof.hex.wrf_hydro_hex; WOOF route only).
+    # through the conservative cell <-> grid exchange (woof.hex.wrf_hydro_hex on the WOOF route,
+    # woof.hex.mpasphys.wrf_hydro_v842 for Noah on the MPAS suite route).
     from woof.wrf_hydro_route import add_arguments as add_wrf_hydro_arguments
     add_wrf_hydro_arguments(parser)
     # --nn NN.toml: the opt-in NN column seat on the MPAS route's held physics sources (woof.nn.hex_seat), exported
@@ -8175,11 +8225,20 @@ def add_forecast_arguments(parser: argparse.ArgumentParser) -> None:
         help="forecast hours (between frames is experimental) at which to write a restart "
              "checkpoint; the driver resolves them")
     parser.add_argument(
+        "--fire-patch", type=Path, default=None, metavar="TOML",
+        help="SFIRE on a regular fire grid under a region of the mesh (woof.hex.fire_patch; off by default), on "
+             "the MPAS suite route, one CUDA card, fixed step: [fire_patch] centre_lat, centre_lon, nx, ny, dx "
+             "(dy, z0) place the grid; [fire] holds WRF's &fire keys, ifire = 2.  The fire's heat and water "
+             "enter the cells above it; the fire grid goes to fire-patch.nc at the history cadence and into "
+             "checkpoints, and a resume continues it")
+    parser.add_argument(
         "--dfi-opt", type=int, choices=(0, 1, 2, 3), default=None, metavar="N",
-        help="digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default): 1 runs DFL on the MPAS "
-             "suite route (one card, CUDA, fixed step, fresh start): a forward filter leg over "
-             "--dfi-fwdstop-seconds with WRF's filter coefficients, then the forecast from the filtered state at "
-             "the window midpoint.  2 (DDFI) and 3 (TDFI) are refused by name")
+        help="digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route "
+             "(one card, CUDA or Metal, fixed step, fresh start) with WRF's filter coefficients.  1 (DFL): a forward filter "
+             "leg over --dfi-fwdstop-seconds, then the forecast from the filtered state at the window midpoint.  "
+             "2 (DDFI) and 3 (TDFI), global meshes: an adiabatic dycore-only backward leg to "
+             "--dfi-bckstop-seconds (TDFI filters it), a forward filter leg with physics, then the forecast from "
+             "the filtered state at the analysis")
     parser.add_argument(
         "--dfi-nfilter", type=int, default=None, metavar="N",
         help="WRF's dfi_nfilter, the filter window 0-8 (default 7, Dolph); with --dfi-opt")
@@ -8187,9 +8246,14 @@ def add_forecast_arguments(parser: argparse.ArgumentParser) -> None:
         "--dfi-cutoff-seconds", type=int, default=None, metavar="S",
         help="WRF's dfi_cutoff_seconds, the filter's cutoff period (default 3600); with --dfi-opt")
     parser.add_argument(
+        "--dfi-bckstop-seconds", type=int, default=None, metavar="S",
+        help="where the backward leg of --dfi-opt 2 or 3 stops, negative seconds from the analysis, WRF's "
+             "dfi_bckstop (default -3600)")
+    parser.add_argument(
         "--dfi-fwdstop-seconds", type=int, default=None, metavar="S",
-        help="the DFL window length after the analysis, WRF's dfi_fwdstop (default 3600); the forecast starts "
-             "at half of it; with --dfi-opt")
+        help="where the forward filter window stops, seconds after the analysis, WRF's dfi_fwdstop (DFL default "
+             "3600, its forecast starting at half of it; DDFI and TDFI default: the stop that centres the forward "
+             "window on the analysis); with --dfi-opt")
     parser.add_argument(
         "--dfi-savehydmeteors", type=int, choices=(0, 1), default=None, metavar="N",
         help="WRF's dfi_savehydmeteors; 0 (default) filters every scalar, 1 is refused by name on hex")
@@ -8263,7 +8327,7 @@ def add_forecast_arguments(parser: argparse.ArgumentParser) -> None:
              "(or [run]) table of WRF's obs_* keys (obs_nudge_wind/temp/mois, obs_coef_*, obs_rinxy, obs_twindo, "
              "obs_ionf, obs_idynin/obs_dtramp, obs_sfcfact/sfcfacr, obs_nudgez*, max_obs, fdda_start/fdda_end, "
              "...); reports within obs_rinxy km on the sphere (a cell KD-tree), one cell is one WRF column; "
-             "both routes on one card, fixed step (the MPAS suite route from a cold start); off by default "
+             "both routes on one card, fixed step; checkpoints continue it; off by default "
              "(woof.hex.obs_nudging)")
     parser.add_argument(
         "--obs-nudging-input", type=Path, default=None, metavar="OBS_DOMAIN101",

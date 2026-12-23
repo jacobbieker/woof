@@ -64,8 +64,8 @@ Routes.  The WOOF column route (R1, :func:`attach_v841`) and the MPAS v8.4.2
 suite route (R2, :func:`attach_v842`) run the same forcing at the same seat:
 the held physics tendencies after IAU and analysis nudging.  R2 reads WRF's
 PBL and surface-layer inputs from the suite's ``diag_physics`` words
-(:func:`suite_surface`); it runs on one card from a cold start (its checkpoint
-carries no report book yet, so a resume is refused by name).
+(:func:`suite_surface`); it runs on one card, and its checkpoints carry the
+report book, which a resume continues.
 
 Refused by name (:func:`refusals`): obs_scl_neg_qv_innov (WRF scales the
 surface innovation in place as it walks each grid row, an order the mesh has
@@ -650,6 +650,11 @@ class HexObsNudging:
             raise HexObsNudgingRefusal(
                 "HEX_OBS_NUDGING_RESTART",
                 "the checkpoint's observation-nudging carrier was written for other reports, controls or mesh")
+        if float(carried.get("dt", self.dt)) != self.dt:
+            # Its clock counts steps: obs_ionf and STEPBL would change phase.  Only the suite route's carrier names dt.
+            raise HexObsNudgingRefusal(
+                "HEX_OBS_NUDGING_RESTART",
+                f"the checkpoint's observation nudging ran {carried['dt']:g} s steps and this resume runs {self.dt:g} s")
         for name in self._CARRIER:
             target = getattr(self, name)
             value = np.asarray(carried[name])
@@ -931,11 +936,14 @@ def suite_stepbl(config, dt: float) -> int:
 
 def attach_v842(arguments: Any, *, session, config, mesh, prep_geometry, geometry_mesh, zgrid, names, dt: float,
                 cache: Any, start_time: str, partitioned: bool, resumed: bool,
-                physics_geometry=None) -> HexObsNudging:
+                physics_geometry=None, carried: Mapping[str, Any] | None = None,
+                restart_seconds: float = 0.0) -> HexObsNudging:
     """The MPAS v8.4.2 suite route (R2): the forcing at its IAU seat, after analysis nudging (runtime_v842).
 
     ``resumed`` is any warm start: a hex checkpoint, a correct-mode native restart continuation, or a native
-    restart file (config_do_restart).  ``physics_geometry`` is analysis nudging's, when it runs too.
+    restart file (config_do_restart).  It needs ``carried``, the checkpoint's report book, with
+    ``restart_seconds`` since the original run's start and ``start_time`` that original start: the reports' times
+    and WRF's obs_ionf clock are relative to it.  ``physics_geometry`` is analysis nudging's, when it runs too.
     """
     from .cuda_physics_v841 import CudaPhysicsGeometryV841
 
@@ -947,11 +955,11 @@ def attach_v842(arguments: Any, *, session, config, mesh, prep_geometry, geometr
         raise HexObsNudgingRefusal("HEX_OBS_NUDGING_PARTITIONED",
                                    "observation nudging runs on one card on a fixed mesh; the partitioned, rate-class "
                                    "and moving executors have no observation-nudging seat")
-    if resumed:
+    if resumed and carried is None:
         raise HexObsNudgingRefusal("HEX_OBS_NUDGING_RESTART",
-                                   "neither the suite route's checkpoint nor a native MPAS restart carries an "
-                                   "observation-nudging report book; start the run cold, or run it on the WOOF "
-                                   "column route, whose checkpoint carries it")
+                                   "this restart carries no observation-nudging report book (a checkpoint does when "
+                                   "its run had --obs-nudging; a native MPAS restart file alone does not); start "
+                                   "cold, or resume a checkpoint written with --obs-nudging")
     stepbl = suite_stepbl(config, dt)
     _suite_pbl_refusal(config)
     start = datetime.strptime(str(start_time).replace("T", "_"), "%Y-%m-%d_%H:%M:%S")
@@ -959,7 +967,9 @@ def attach_v842(arguments: Any, *, session, config, mesh, prep_geometry, geometr
     forcing = HexObsNudging(
         cfg, observations=rows, mesh=mesh, prep_geometry=prep_geometry,
         physics_geometry=physics_geometry or CudaPhysicsGeometryV841.from_host(geometry_mesh), zgrid=zgrid,
-        scalar_names=names, dt=dt, kernel_cache=cache, surface=lambda: None)
+        scalar_names=names, dt=dt, kernel_cache=cache, surface=lambda: None, restart_seconds=restart_seconds)
     forcing.surface = suite_surface(session, config, forcing.nc, dz1=forcing.dz1,
                                     stepbl=stepbl)
+    if carried is not None:
+        forcing.restore(carried)
     return forcing

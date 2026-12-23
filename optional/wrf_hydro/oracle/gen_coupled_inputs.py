@@ -21,7 +21,15 @@ DZS = (0.1, 0.3, 0.6, 1.0)
 #: the mass grid and AGGFACTRT per variant; GWBASESWCRT = 3 runs on
 #: AGGFACTRT = 1 with JXRT >= IXRT (woof_wrf_hydro.routing_domain, gw2d)
 GRIDS = {"": (NX, NY, 4), "da": (NX, NY, 4), "gw2d": (8, 10, 1), "reach": (NX, NY, 4),
-         "musk": (NX, NY, 4)}
+         "musk": (NX, NY, 4), "compound": (NX, NY, 4), "reachda": (NX, NY, 4),
+         "imperv": (NX, NY, 4), "udmp": (NX, NY, 4), "udmpmusk": (NX, NY, 4),
+         "udmpsub": (NX, NY, 4), "udmpnudge": (NX, NY, 4), "udmpnudgemusk": (NX, NY, 4)}
+#: UDMP_OPT = 1 variants (wrf_hydro_synthetic.write_udmp): channel_option,
+#: SUBRTSWCRT, OVRTSWCRT, GWBASESWCRT, bucket_loss
+UDMP = {"udmp": (2, 1, 1, 1, 0), "udmpmusk": (1, 0, 0, 4, 1), "udmpsub": (2, 1, 0, 1, 1),
+        "udmpnudge": (2, 1, 1, 1, 0), "udmpnudgemusk": (1, 1, 0, 4, 1)}
+#: UDMP variants with streamflow nudging (wrf_hydro_synthetic.write_nudging): spatial or not
+NUDGE = {"udmpnudge": True, "udmpnudgemusk": False}
 
 
 def vegsoil(variant=""):
@@ -63,7 +71,15 @@ def write(out_dir, variant=""):
     (wrf_hydro_synthetic.write_reservoir_da); ``"gw2d"``: the groundwater is
     GWBASESWCRT = 3's 2-D aquifer (wrf_hydro_synthetic.write_gw2d); ``"reach"``
     and ``"musk"``: Route_Link reaches routed by Muskingum-Cunge
-    (channel_option 2) and Muskingum (1) (wrf_hydro_synthetic.write_route_link)."""
+    (channel_option 2) and Muskingum (1) (wrf_hydro_synthetic.write_route_link);
+    ``"compound"``: "reach" with compound_channel and Route_Link's TopWdth,
+    TopWdthCC and nCC; ``"reachda"``: "reach" with "da"'s lake_option 3 hybrid
+    on the lake's outlet reach; ``"imperv"``: the run as built with imperv_adj = 1
+    and an IMPERVFRAC grid (wrf_hydro_synthetic.write_impervious); ``"udmp"``,
+    ``"udmpmusk"``, ``"udmpsub"``: Route_Link reaches under UDMP_OPT = 1
+    (wrf_hydro_synthetic.write_udmp) with the routing, bucket and channel
+    options of ``UDMP``; ``"udmpnudge"`` and ``"udmpnudgemusk"`` add streamflow
+    nudging (``NUDGE``)."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
     import wrf_hydro_synthetic as synthetic
 
@@ -71,15 +87,28 @@ def write(out_dir, variant=""):
 
     NX, NY, agg = GRIDS[variant]
     out = Path(out_dir)
-    synthetic.write(out, nx=NX, ny=NY, agg=agg, dxrt=250.0)
-    if variant == "da":
+    if variant in UDMP:
+        chan, sub, ov, gw, loss = UDMP[variant]
+        synthetic.write(out, nx=NX, ny=NY, agg=agg, dxrt=250.0, sub=sub, ov=ov)
+        synthetic.write_route_link(out, channel_option=chan)
+        synthetic.write_udmp(out, gw=gw, bucket_loss=loss)
+        if variant in NUDGE:
+            from datetime import datetime
+
+            synthetic.write_nudging(out, start=datetime(2020, 1, 1), spatial=NUDGE[variant])
+    else:
+        synthetic.write(out, nx=NX, ny=NY, agg=agg, dxrt=250.0)
+    if variant in ("da", "reachda"):
         from datetime import datetime
 
         synthetic.write_reservoir_da(out, start=datetime(2020, 1, 1))
     if variant == "gw2d":
         synthetic.write_gw2d(out)
-    if variant in ("reach", "musk"):
-        synthetic.write_route_link(out, channel_option=2 if variant == "reach" else 1)
+    if variant in ("reach", "musk", "compound", "reachda"):
+        synthetic.write_route_link(out, channel_option=1 if variant == "musk" else 2,
+                                   compound=variant == "compound")
+    if variant == "imperv":
+        synthetic.write_impervious(out)
     veg, sol = vegsoil(variant)
     bits = lambda a: np.asarray(a, np.float32).view(np.int32)  # noqa: E731
     lines = [f"{NX} {NY} {NSOIL} {NCYCLES} {HYDRO_DT}"]

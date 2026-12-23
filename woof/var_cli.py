@@ -681,8 +681,8 @@ def _radar_kwargs(args, *, fgat: bool) -> tuple[dict, dict | None]:
         if given:
             raise ValueError(f"{', '.join(given)} need --radar-obs or --fgat-radar-obs")
         return {}, None
-    if args.var4d or args.multi_inc or args.ensemble_member or args.use_4denvar:
-        raise ValueError("radar observations are ported for 3D-Var and FGAT, not --4dvar, --multi-inc or an ensemble")
+    if args.multi_inc:
+        raise ValueError("radar observations with --multi-inc are not ported")
     if fgat:
         if one is not None:
             raise ValueError("with FGAT give one --fgat-radar-obs per slot (WRFDA's obNN.radar), not --radar-obs")
@@ -1007,6 +1007,10 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
     jcdfi = _jcdfi(args)
     if args.nl_model == "window" and args.tl != "window":
         raise ValueError("--nl-model window runs the TL window's own base: it needs --tl window")
+    if args.nl_model == "window" and args.fgat_radar_obs and "rqv" in str(args.radar_use) \
+            and args.radar_cloud_base != "level1":
+        raise ValueError("--radar-use rqv takes the cloud base from each slot's 2 m fields, which --nl-model window "
+                         "does not have: give --radar-cloud-base level1 or --nl-model forecast")
     forecast = args.tl == "window" or trajectory == "forecast" or args.max_ext_its > 1
     if args.var4d_adaptive_step:
         if args.tl != "window" and trajectory != "forecast":
@@ -1124,7 +1128,8 @@ def _var4d_forecast(args, plan: dict, kw: dict, work: Path, write) -> None:
                           nslots=len(args.fgat_obs), steps_per_slot=plan["steps_per_slot"],
                           time_step=var4d.time_step, window=args.tl == "window", nonlinear=args.nl_model,
                           scheme_selectors=plan["schemes"], write=write,
-                          multi_interval=args.var4d_multi_interval, adaptive_step=args.var4d_adaptive_step)
+                          multi_interval=args.var4d_multi_interval, adaptive_step=args.var4d_adaptive_step,
+                          hydrometeors=bool(args.fgat_radar_obs))
     if args.tl == "window" or plan["trajectory"] == "forecast":
         first = model.first()
         if plan["trajectory"] == "forecast":

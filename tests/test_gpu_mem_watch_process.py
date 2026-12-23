@@ -371,7 +371,7 @@ def test_the_nvidia_smi_call_carries_a_timeout_that_reads_as_transient(
         seen.update(kwargs)
         raise subprocess.TimeoutExpired(command, kwargs["timeout"])
 
-    monkeypatch.setattr(gpu_mem_watch.subprocess, "run", fake_run)
+    monkeypatch.setattr("woof.io.netcdf_serialization.run_process", fake_run)
     with pytest.raises(TransientProbeError, match="ran past"):
         gpu_mem_watch._run_nvidia_smi_text(["--query-gpu=uuid"])
     assert seen["timeout"] == NVIDIA_SMI_TIMEOUT_SECONDS

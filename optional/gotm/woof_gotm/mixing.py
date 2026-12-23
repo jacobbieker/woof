@@ -6,8 +6,8 @@
 3 (a second-order model). The turbulence (``STATE``) is part of the state: :func:`cold_start` sets it, a step reads
 time level 1 and writes ``@2``. ``config_dt`` is the closure's time step.
 
-Two faults of E3SM's are corrected in correct mode (``woof.hex.mpas_ocean_e3sm.vmix``): ``woof_e3sm_gotm_surface`` and
-``woof_e3sm_gotm_redi``.
+Four faults of E3SM's are corrected in correct mode (``woof.hex.mpas_ocean_e3sm.vmix``): ``woof_e3sm_gotm_surface``,
+``woof_e3sm_gotm_redi``, ``woof_e3sm_gotm_length`` and ``woof_e3sm_gotm_length_search``.
 
 Refused by name: a namelist GOTM stops at (a missing group, an unknown name, a method it has not coded, constants with
 no solution), another vertical mixing scheme beside it, and columns of fewer than three levels, where GOTM reads
@@ -49,7 +49,7 @@ def _refuse(knob, value, reason, declaration):
 
 
 def _names() -> list[str]:
-    return [*SCALARS, "l_min", "status"]
+    return [*SCALARS, "l_min", "length_layer", "length_search", "status"]
 
 
 def module_source() -> str:
@@ -111,10 +111,10 @@ def _checked(path: str, _written: int) -> dict:
 
 
 @lru_cache(maxsize=8)
-def _model(device: int, options: tuple, path: str, written: int):
+def _model(device: int, options: tuple, path: str, written: int, length_layer: bool, length_search: bool):
     """The module's scalars after init_turbulence, on the device; refuses constants GOTM stops at."""
     import cupy as cp
-    values = _checked(path, written)
+    values = {**_checked(path, written), "length_layer": length_layer, "length_search": length_search}
     host = np.array([float(values.get(name, 0.0)) for name in _names()], dtype=np.float64)
     g, work = cp.asarray(host), cp.zeros(3 * FIELDS, dtype=np.float64)
     _launch("gotm_init_model", 1, (g, work))
@@ -125,11 +125,12 @@ def _model(device: int, options: tuple, path: str, written: int):
     return g, dict(zip(_names(), done.tolist(), strict=True))
 
 
-def model(configs: dict):
+def model(configs: dict, length_layer: bool = False, length_search: bool = False):
     import cupy as cp
     scalars(configs)
     path = Path(str(configs.get("config_gotm_namelist_file", "gotmturb.nml")).strip())
-    return _model(cp.cuda.Device().id, launch_options(), str(path), path.stat().st_mtime_ns)
+    return _model(cp.cuda.Device().id, launch_options(), str(path), path.stat().st_mtime_ns, length_layer,
+                  length_search)
 
 
 def check_config(configs: dict) -> None:
@@ -165,15 +166,16 @@ def cold_start(*, mesh: dict, state: dict, configs: dict) -> None:
 
 
 def coefs_build(*, mesh: dict, state: dict, velocity, layer_thickness, diagnostics: dict, configs: dict,
-                dt: float, clear_surface: bool) -> None:
+                dt: float, clear_surface: bool, length_layer: bool, length_search: bool) -> None:
     """``ocn_vmix_coefs_gotm_build`` in place on ``vertViscTopOfCell``, ``vertDiffTopOfCell`` and the state's time
     level 2 of :data:`STATE`; ``velocity`` and ``layer_thickness`` are the time level the mixing acts on, and
-    ``clear_surface`` is ``woof_e3sm_gotm_surface``'s 'zero'."""
+    ``clear_surface`` is ``woof_e3sm_gotm_surface``'s 'zero', ``length_layer`` ``woof_e3sm_gotm_length``'s 'layer' and
+    ``length_search`` ``woof_e3sm_gotm_length_search``'s 'energy'."""
     import cupy as cp
     m, d = mesh, diagnostics
     check_config(configs)
     check_pools(mesh=m, state=state)
-    g, values = model(configs)
+    g, values = model(configs, length_layer, length_search)
     i32, real = np.int32, np.float64
     nl, cells = int(m["nVertLevels"]), [int(x) for x in m["nCellsArray"]]
     visc, diff = d["vertViscTopOfCell"], d["vertDiffTopOfCell"]

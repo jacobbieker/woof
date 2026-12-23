@@ -62,13 +62,21 @@ void gwdo480_column(const real *u, const real *v, const real *t,
                     const real *ol4, const real *omax_in, const real *sina,
                     const real *cosa, real *du, real *dv,
                     real *dtaux3d, real *dtauy3d, real *dusfcg, real *dvsfcg,
+#ifdef PHYSICS_CELL_DX
+                    const real *dx_column, real deltim, real dx_factor, int if_nonhyd,
+#else
                     real dxmeter, real deltim, real dx_factor, int if_nonhyd,
+#endif
                     real g_, real cp_, real rd_, real fv_, real pi_,
                     int nz, int ny, int nx)
 {
     int col = blockIdx.x * blockDim.x + threadIdx.x;
     int st = ny * nx;
     if (col >= st || nz > TD_KMAX) return;
+#ifdef PHYSICS_CELL_DX
+    // RunConfig.physics_cell_dx: this column's own spacing, as MPAS passes it.
+    const real dxmeter = dx_column[col];
+#endif
     // if_nonhyd bit 0: gwd_if_nonhyd.  Bit 1 (GWDO480_WRF481): WRF 4.8.1's
     // bl_gwdo.F90 (gwdo_version = "wrf_481"); clear, WRF 4.8.0's.
     const bool nonhyd = (if_nonhyd & 1) != 0;

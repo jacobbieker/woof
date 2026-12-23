@@ -389,10 +389,10 @@ def history_fields(st, path: Path, guess, radius_km: float, object_field: str | 
     field. Breakage it prevents: the object field was never read, so an object-mode tracker answered 'no object
     field in the state' at every frame and the moving region never moved (derecho 1 km run, box 2026-10-17
     01:41Z, refl10cm >= 40 dBZ on 6,256 cells inside the search radius)."""
-    import netCDF4
+    from woof.io.netcdf_serialization import open_written
     import numpy as np
     from .netcdf_lock import NETCDF
-    with NETCDF, netCDF4.Dataset(path) as d:
+    with NETCDF, open_written(path) as d:
         d.set_auto_mask(False)
         lat = np.asarray(d['latCell'][:], np.float64)
         lon = np.asarray(d['lonCell'][:], np.float64)
@@ -478,6 +478,8 @@ def scripted_fix(st, track, seconds):
 # --------------------------------------------------------------------------- controller
 
 class Controller:
+    repeatable = None       # RepeatableMoves under --repeatable-moves
+
     def __init__(self, a):
         self.a = a
         a.case = str(Path(a.case).expanduser().absolute())
@@ -552,6 +554,7 @@ class Controller:
         # (woof.hex.moving_zone.build_insert_member): a member depends on its centre alone,
         # any two members share the far field, and moves use the zone carry.
         self.stitch = bool(mesh.get('corridor'))
+        from .moving_repeatable import RepeatableMoves, settings
         if self.stitch:
             a.zone_carry = True
         self.zone_transfer = a.zone_carry and not getattr(a, 'whole_domain_remap', False)
@@ -561,6 +564,7 @@ class Controller:
             previous_transfer = self.state.get('transfer', 'zone' if a.zone_carry else 'whole-domain')
             if previous_transfer != transfer:
                 raise SystemExit('resume must retain the original transfer route: ' + previous_transfer)
+            repeatable = settings(a, self.state)
             self.session = self.st.TrackSession.restore(json.loads(self.session_path.read_text()))
             from .moving_retention import retire_finished_preparations
             retire_finished_preparations(self, getattr(a, 'member_retirement_evidence', None))
@@ -572,6 +576,7 @@ class Controller:
             self.log(f'resume at model {self.state["t"]:.0f} s, {len(self.state["segments"])} segments')
             restart_dead_products(self.state['segments'], self.log)
         else:
+            repeatable = settings(a)
             self.out.mkdir(parents=True, exist_ok=False)
             # The case's own tracker block is the base; --tracker-config overrides it
             # (its placement block merges key by key).
@@ -600,8 +605,13 @@ class Controller:
                               boundary=None, operator=None, source_grid=None,
                               members={start: self.read_member(start, 'ready')},
                               segments=[], moves=[], frames=[], decisions=[], events=[],
-                              deleted=[], pending_move=None)
+                              deleted=[], pending_move=None,
+                              **({} if repeatable is None else {'repeatable_moves': repeatable}))
             self.save()
+        self.repeatable = None if repeatable is None else RepeatableMoves(self, repeatable)
+        if repeatable is not None and a.member_fallback:
+            a.member_fallback = False       # it picks among the members that happen to be prepared
+            self.log('--repeatable-moves: no member fallback; a numerical failure is retried, then stops the run')
         self.track = json.loads(Path(a.scripted_track).read_text()) if a.scripted_track else None
         from .moving_members import read_stage
         self.init_source = read_stage(Path(a.casedir)).get('source', 'staged')
@@ -760,6 +770,8 @@ class Controller:
         the same frame times, each planned member counted as available once planned) and their members are
         prepared from launch on host cores while segment 0 runs.  Re-planned at every frame, so a deferred or
         different move re-plans from what actually happened."""
+        if self.repeatable is not None:
+            return None     # its own look-ahead chooses the centres (RepeatableMoves.anticipate)
         if (not self.known_future() or self.session.policy is None
                 or getattr(self.a, 'anticipate_moves', 1) <= 0):
             return None     # no known future: the anticipation chain predicts from the fixes instead
@@ -897,7 +909,8 @@ class Controller:
         members = self.state['members']
         from .moving_retention import rebuild_name
         name = rebuild_name(name, members)
-        if name in members and members[name]['status'] in ('failed', 'unstable') and step > 0:
+        repeatable = getattr(self, 'repeatable', None) is not None      # this centre's own member, or none
+        if name in members and members[name]['status'] in ('failed', 'unstable') and step > 0 and not repeatable:
             # The generator cannot settle every centre (measured 2026-10-12: "relaxation is in
             # a limit cycle" for one 0.25 deg lattice point); the nearest lattice neighbour
             # that has not failed serves the same move.
@@ -947,7 +960,8 @@ class Controller:
                 continue
             distance = great_circle_km(row['center_deg'], (lat, lon))
             from .moving_retention import artifacts_present
-            if (distance <= min(self.a.reuse_km, self.session.policy.c.min_move_km) and artifacts_present(row)
+            if (distance <= (1e-6 if repeatable else min(self.a.reuse_km, self.session.policy.c.min_move_km))
+                    and artifacts_present(row)
                     and (admit is None or distance <= 1e-6 or admit(row['center_deg']))):
                 on_disk.append((distance, key))
         if on_disk:
@@ -956,7 +970,7 @@ class Controller:
                 members[key] = self.read_member(key, 'prepared')
                 self.event('member-reused', name=key, center=members[key]['center_deg'], wanted=[lat, lon], why=why)
             return key
-        if serve_admitted and admit is not None:
+        if serve_admitted and admit is not None and not repeatable:
             admitted = sorted((great_circle_km(m['center_deg'], (lat, lon)), n) for n, m in members.items()
                               if n != self.state['current'] and m['status'] in ('preparing', 'prepared', 'ready')
                               and admit(m['center_deg']))
@@ -969,7 +983,7 @@ class Controller:
                 return name
         busy = [n for n, m in members.items() if m['status'] == 'preparing']
         near = [(great_circle_km(members[n]['center_deg'], (lat, lon)), n) for n in busy]
-        near = [(d, n) for d, n in near if d <= self.session.policy.c.min_move_km
+        near = [(d, n) for d, n in near if d <= (1e-6 if repeatable else self.session.policy.c.min_move_km)
                 and (admit is None or d <= 1e-6 or admit(members[n]['center_deg']))]
         if near:
             name = min(near)[1]
@@ -1378,7 +1392,9 @@ class Controller:
         with stage(timings, 'model-state-tracker', parallelism={'device': 'CPU', 'threads': 1}):
             fix, fix_seconds = self.observe(seconds, history)
         ready = self.ready_members()
-        decision = self.session.decide(seconds, current['center_deg'], available=list(ready.values()))
+        repeatable = getattr(self, 'repeatable', None)
+        decision = self.session.decide(seconds, current['center_deg'],
+                                       available=() if repeatable is not None else list(ready.values()))
         offset = None if not fix.ok else great_circle_km((fix.lat, fix.lon), current['center_deg'])
         # The storm's room in the region it is in at this frame, on every frame (the receipt's safe-edge record).
         room_minutes, edge_km_now = self.storm_room(current, fix)
@@ -1419,8 +1435,13 @@ class Controller:
                 chain = []
                 frame['anticipated'] = [landing]
         verdict = {'stop': False}
+        landing = None
+        if repeatable is not None:
+            decision, landing = repeatable.decide(decision, current, seconds, fix, frame)
+            self.session.decisions[-1] = decision
+            frame['decision'] = decision.as_dict()
         if decision.move:
-            target = self.pick_target(decision, current, seconds, ready, fix)
+            target = self.pick_target(decision, current, seconds, ready, fix) if landing is None else landing
             if target is None:
                 # The decision is for this frame. The anticipation chain starts at the
                 # NEXT move and can already lie outside this fix's safe radius.
@@ -1539,6 +1560,8 @@ class Controller:
             chain = self.planned_chain(seconds)
             frame['anticipated'] = chain
             self.prepare_chain(chain, current, seconds)
+        elif not verdict['stop'] and repeatable is not None:
+            repeatable.anticipate(chain, current, seconds)
         elif not verdict['stop']:
             self.prepare_chain(chain, current, seconds)
         if (control / 'await-verdict.json').is_file() or verdict['stop']:
@@ -1902,6 +1925,7 @@ class Controller:
             if item.exists():
                 self.state['deleted'].append(dict(path=str(item), bytes=item.stat().st_size, reason=reason))
                 item.unlink()
+        shutil.rmtree(path.with_name(path.name + '.lts'), ignore_errors=True)   # a seal's rate-class state
 
     def retire_stale_members(self):
         """Bound member storage after a sealed segment, retaining restart geometry.
@@ -1967,6 +1991,8 @@ class Controller:
         self.state['frames'] = [f for f in self.state['frames'] if f['model_seconds'] <= seconds]
         self.session.fixes = [f for f in self.session.fixes if f.seconds <= seconds]
         self.session.decisions = [d for d in self.session.decisions if d.seconds <= seconds]
+        if getattr(self, 'repeatable', None) is not None:
+            self.repeatable.forget_after(seconds)
         return before - len(self.state['frames'])
 
     def rewind_tracking_to_carrier(self):
@@ -1977,7 +2003,10 @@ class Controller:
         forecast waiting forever for a verdict that belongs to another segment.
         """
         seconds = float(self.state['t'])
-        dropped = self.forget_after(seconds)
+        # A run that starts again from its initial state shows its first frame again: a wait cut short there is repeated.
+        again = (getattr(self, 'repeatable', None) is not None and seconds == 0.0 and not self.state.get('boundary')
+                 and not any(m.get('start_over') for m in self.state['moves']))
+        dropped = self.forget_after(-1.0 if again else seconds)
         self.state['t_seen'] = seconds
         self.state['pending_move'] = None
         self.state.pop('start_over', None)
@@ -2065,15 +2094,25 @@ class Controller:
         return 'move'
 
     def newest_seal(self, control):
-        seals = sorted(control.glob('seal-*.pkl'))
-        seals = [s for s in seals if s.with_suffix('.pkl.json').is_file()]
-        return seals[-1] if seals else None
+        for seal in sorted(control.glob('seal-*.pkl'), reverse=True):
+            try:
+                record = json.loads(seal.with_suffix('.pkl.json').read_text())
+                if math.isfinite(float(record['time_seconds'])) and record.get('bytes') in (None, seal.stat().st_size):
+                    return seal
+            except (OSError, ValueError, KeyError, TypeError):
+                pass   # cut short by the kill: an older one still holds
+        return None
 
     def run(self):
         retries = 0
         kind = 'resume' if self.a.resume else 'start'
         from .moving_recovery import recover_lost_resident, retain_latest_two
-        recovered_resident = self.a.resume and recover_lost_resident(self)
+        own_seal = None
+        if self.a.resume and self.state['segments'] and 'rc' not in self.state['segments'][-1]:
+            own_seal = self.newest_seal(Path(self.state['segments'][-1]['path']) / 'control')
+        # The interrupted segment's own seal is later than the hand-over it started from, so it is used even when
+        # that hand-over was held in the lost process.
+        recovered_resident = self.a.resume and own_seal is None and recover_lost_resident(self)
         trailing = []
         for record in reversed(self.state['segments']):
             if record.get('rc') in (None, 0):
@@ -2091,10 +2130,9 @@ class Controller:
             # The controller died mid-segment: recover like a crash.
             last = self.state['segments'][-1]
             last['rc'] = 'controller-lost'
-            seal = self.newest_seal(Path(last['path']) / 'control')
-            if seal is not None:
-                self.state.update(boundary=str(seal), operator=None, source_grid=None,
-                                  t=float(json.loads(seal.with_suffix('.pkl.json').read_text())['time_seconds']))
+            if own_seal is not None:
+                self.state.update(boundary=str(own_seal), operator=None, source_grid=None,
+                                  t=float(json.loads(own_seal.with_suffix('.pkl.json').read_text())['time_seconds']))
             # The recovered segment re-reaches the frames after its carrier: they are decided again
             # (rewind_tracking_to_carrier below forgets them, resets t_seen and the pending move,
             # and records how many frames it discarded).
@@ -2208,7 +2246,8 @@ class Controller:
                 self.event('segment-failed', index=record['index'], rc=rc, retries=retries, failure=failure)
                 if retries > self.a.max_retries:
                     self.save()
-                    raise SystemExit(f'segment {record["index"]} failed {retries} times; stopping')
+                    raise SystemExit(f'segment {record["index"]} failed {retries} times; stopping' + (
+                        '' if self.repeatable is None else ' (--repeatable-moves has no member fallback)'))
                 recovered_resident = False
                 seal = self.newest_seal(control)
                 if seal is not None:
@@ -2497,7 +2536,7 @@ def summarize(state, interior_km, mode=None):
         integration_basis=sorted({s.get('integration_basis') or 'forecast macro table' for s in closed}) or None,
         overhead_seconds=total - integration if measured else None,
         overhead_fraction=((total - integration) / total if measured and total else None),
-        held_for_member_seconds=held_seconds,
+        held_for_member_seconds=held_seconds, **({'repeatable_moves': state['repeatable_moves']} if state.get('repeatable_moves') else {}),
         moves=len(state['moves']), moves_decided=decided, pending_move=state.get('pending_move'),
         storm_to_edge_km_min=min(edges) if edges else None, frames_core_past_safe_edge=past_edge,
         segments=len(segments),

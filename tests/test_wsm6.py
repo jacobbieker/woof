@@ -28,25 +28,25 @@ def _cfg(**changes):
     return RunConfig(**_TINY, moist=True, mp_physics=6, **changes)
 
 
-def test_wsm6_workspace_follows_nz_up_to_256_levels():
+def test_wsm6_workspace_follows_nz_up_to_1024_levels():
     """The 64/80 KMAX tier ladder is retired: the column arrays live in a
     launcher-owned workspace whose per-slot extent is the runtime nz + 1,
-    and the scheme admits 2 <= nz <= 256."""
+    and the scheme admits 2 <= nz <= 1024."""
     from woof.core import wsm6
     from woof.core.wsm6_constants import (
         WSM6WS_SLOTS, WSM6_BLOCK, wsm6_workspace_extent, wsm6_workspace_floats)
 
-    assert wsm6.VERTICAL_LEVEL_BOUNDS == (2, 256)
+    assert wsm6.VERTICAL_LEVEL_BOUNDS == (2, 1024)
     assert not hasattr(wsm6, "_kernel_capacity")
-    for nz in (2, 49, 64, 65, 80, 81, 128, 256):
+    for nz in (2, 49, 64, 65, 80, 81, 128, 256, 257, 1024):
         assert wsm6_workspace_extent(nz) == nz + 1
     # whole lane-interleaved blocks of WSM6WS_SLOTS slots, which hold the
     # 17 nz + 8 (nz + 1) rows per column the kernel indexes
     assert WSM6WS_SLOTS == 25 and WSM6_BLOCK == 32
     assert wsm6_workspace_floats(49, 1) == 25 * 50 * 32
     assert wsm6_workspace_floats(49, 33) == 2 * 25 * 50 * 32
-    for nz in (1, 257):
-        with pytest.raises(ValueError, match="2 <= nz <= 256"):
+    for nz in (1, 1025):
+        with pytest.raises(ValueError, match="2 <= nz <= 1024"):
             wsm6_workspace_extent(nz)
 
 def test_config_accepts_wsm6_and_validates_hail_mode(tmp_path):
