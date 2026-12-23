@@ -1012,6 +1012,13 @@ fields (area, burn mask, risk, likelihood) also ran on one GPU thread;
 they now run on parallel launches with the serial kernels' words. A
 138 x 138 x 60 fire case with firebrands steps in 22.6 to 24.4 ms instead
 of 31.2 to 32.4 ms on an A6000 (four interleaved pairs, same output words).
+`woof fire-ideal` now fills the landing risk and likelihood
+(`FS_FUEL_SPOTTING_RISK`, `FS_SPOTTING_LKHD`) at each history time, as
+`woof run` does; they stayed zero before. The fields that belong to them
+change too: `FS_COUNT_LANDED_HIST` and `FS_GEN_INST` start again after each
+frame, and `FS_FRAC_LANDED`, `FS_LANDING_MASK`, `FS_FIRE_AREA` and
+`FS_COUNT_RESET` are set. All other fields, and runs without spotting, keep
+their words.
 `woof.radtran`'s two-stream solver can opt in to an energy-conserving
 Lambert surface (`twostream_lambert flux`). By default it keeps libRadtran
 twostr's surface condition, which reflects 2/sqrt(3)*A*F; the opt-in reflects
@@ -1297,7 +1304,8 @@ dicts).
   loses none. The option hands on what the level above gave up; off
   (exact mode) it is WRF's arithmetic (finding FQ21).
 - `nest_keeps_parent_ice` (a two-way Kessler nest under a Thompson parent,
-  WRF route). WRF has no such pair. The option leaves the parent its ice
+  or a WSM5 nest under a parent with graupel or hail, WRF route). WRF has no
+  such pair. The option leaves the parent the ice the nest cannot carry
   and holds the parent's microphysics on the columns the nest feeds back;
   off (exact mode) the nest's zero ice is written over the parent's
   (finding FQ22).
@@ -1750,6 +1758,21 @@ before, so their output words do not move. Lifted so far:
   its file did not compile: the opt-in `WOOF_ACOUSTIC_KPAR` kernel in it needs
   more shared memory than CUDA allows. Those depths now compile without it.
 - Eta ladders in `woof domain` and in a nest's own `eta_levels`.
+- WSM3, WSM5, WSM6, WSM7, WDM5, WDM6 and WDM7 microphysics with their
+  reflectivity (256 before). Past 256 levels the column arrays sit in a
+  device workspace instead of the thread's frame, a chunk of columns at a
+  time near 2 GiB, which preflight prices.
+  On Metal, WSM7 and WDM7 keep them in thread memory at every depth: in the
+  workspace they gave some copies of a column other words (cause not known).
+  WDM7's reflectivity is a separate kernel and uses the workspace.
+
+Not yet on Metal: default Thompson (`mp_physics` 8) and the aerosol-aware
+fallout (28 and 38) do not compile for columns of 769 to 1,024 levels;
+Apple's compiler stops. Nothing refuses such a run before it starts: it fails
+when the scheme's kernels are first built. The deepest column of these
+schemes tested on Metal is 300 levels; builds for up to 512 levels (and for default Thompson
+768) compile, but no column that deep has been run there. The WRF 4.4
+Thompson generation is a separate kernel and compiles at 1,024.
 
 A scheme that is not lifted yet still refuses a deeper column by name in
 `woof check`; [the level table](LES.md) lists each bound. The deep per-thread
@@ -1768,8 +1791,9 @@ fewer compiles the unchanged source (every output word is the same), a
 deeper column compiles the same source at the next tier, and preflight
 prices the deeper per-thread frame (WSM3 and WSM5 22,560 B, WSM7 28,720 B,
 WDM5 36,896 B and WDM7 38,960 B at 256, against 7,000-12,000 B at 80).
-Past 256 is refused by name. Hex runs these through the generic column
-seam and follows the same bound. WSM6 and WDM6 already ran 256 levels on
+On the WRF route a column past 256 levels, to 1,024, keeps the arrays in a
+device workspace instead (WSM6 and WDM6 always did), with the same words.
+Hex runs these through the generic column seam and stops at its own 256. WSM6 and WDM6 already ran 256 levels on
 a column workspace; the five here keep the per-thread arrays, so a
 256-level run reserves several GiB of local memory on a large card
 ([the frame table](../kernel_local_memory_bounds.md)). On the hex
@@ -4253,6 +4277,18 @@ Thompson in the nest; an ice cloud without rain closed to 3e-6 of its water
 in 90 min. Use Thompson in a nest that must close the water budget of a deep
 storm.
 
+A two-way WSM5 nest (`mp_physics = 4`) has the same rule for the graupel and
+hail of its parent. Water error under Thompson, as a share of the rain:
+
+| | supercell, 2 h | second storm, 90 min |
+|---|---|---|
+| graupel kept and microphysics held | +1.6% | +5.7% |
+| graupel zeroed (exact mode, and before) | -1.1% | -10.8% |
+
+With the graupel kept but the parent's microphysics still running, the
+supercell went non-finite after 130 steps. The ice cloud without rain closed
+to 5e-7 of its water.
+
 ### Chem kept out of resolved buildings (`obstacle_opt = 2`, opt-in)
 
 This is `obstacle_opt = 1` plus chem moved out of solid cells at every
@@ -4267,8 +4303,20 @@ no value goes negative.
 
 ### Height-dependent resolution
 
+**Known loss: rain and ice that fall through a band's interface (WRF route).**
+A `partial_nest` band covers the column below its interface. What falls from
+the parent's levels above never enters the band. With `feedback = 1` the band
+then overwrites the parent's levels below, so that water is gone. In a 2 h
+supercell (1 km parent, 333 m band, interface at 8.6 km, Thompson in both) the
+domain lost 1.8e10 kg of water, 22% of its rain; a full-depth nest lost 0.3%.
+With `feedback = 0` the parent keeps its water, but the band's own rain at the
+ground misses what fell from above. Where rain or snow forms above the
+interface, use a full-depth nest. Hex bands run no column physics, so nothing
+falls in them.
+
 a partial-depth two-way nest, fine near
-the ground and coarser aloft, on WRF and (dry dynamics only) on MPAS; and
+the ground and coarser aloft, on WRF and (dynamics only, dry or moist,
+no column physics) on MPAS; and
 WRF's live vertical nesting (`vert_refine_method = 2`).  On WRF the band
 (`partial_nest = { k_top = ... }` on a child `[[domain]]`) runs on the
 idealized tree and on `woof go`'s real-data domain tree: map factors, the
@@ -5937,7 +5985,11 @@ history. An MPAS v8.4.2 suite (`--physics-suite convection_permitting`, RRTMG
 shortwave, one card, a mesh that does not move) takes the same two keys and
 writes the same sidecar from its own surface words; its shortwave is held
 between radiation calls, its checkpoints carry the open window, and `solar_history=1` adds `swdnb`, `swddir`,
-`swddni`, `swddif`, `coszr` and `swdnbc` to the `output` stream. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
+`swddni`, `swddif`, `coszr` and `swdnbc` to the `output` stream.
+The suite also takes WRF's `--physics swint_opt=1` (the same swint kernels
+at MPAS's zenith cosine, `gsw` included, so Noah follows the sun),
+`swint_opt=2` (its FARMS service) and `couple_farms=.true.` (FARMS's
+shortwave for Noah and the sea ice). The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
 run WRF-Solar's physics on a variable-resolution mesh.
 
 ### Precipitation-type algorithms and the Cobb snow ratio

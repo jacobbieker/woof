@@ -3202,8 +3202,9 @@ class RunConfig:
     #: last, keyword-only, absent from the restart identity when false.
     cumulus_cell_dx: bool = _config_field(default=False, kw_only=True)
     # A two-way Kessler nest carries no ice, so its feedback wrote its
-    # Thompson parent's ice as zero inside the nest.  True leaves the parent
-    # its ice and holds the parent's microphysics on the fed-back columns
+    # Thompson parent's ice as zero inside the nest; a WSM5 nest did the same
+    # to any parent's graupel and hail.  True leaves the parent
+    # its own and holds the parent's microphysics on the fed-back columns
     # (woof/core/nest_held.py), or it would freeze the nest's supercooled
     # water every step, keep it as ice and be handed the water again.  WRF
     # has no such pair (it gives every domain the innermost mp_physics).
@@ -6439,7 +6440,9 @@ def microphysics_lookup_table_precondition(cfg) -> str | None:
         # while RCON-SPEED-01 refused it at validate_run_config.  Presence
         # and size only (the loader verifies SHA-256); the sentence is the
         # table check's own, so there is one wording of this refusal.
-        from woof.core.rcon import TABLE_BYTES, TABLE_FILENAME, table_root
+        from woof.core.rcon import TABLE_BYTES, TABLE_FILENAME, metal_refusal, table_root
+        if (refusal := metal_refusal()) is not None:
+            return refusal
         stream = table_root() / TABLE_FILENAME
         try:
             installed = stream.is_file() and stream.stat().st_size == TABLE_BYTES
