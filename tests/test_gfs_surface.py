@@ -207,15 +207,42 @@ def test_binary32_path_stays_inside_its_precision(tmp_path):
         assert rel.max() < tol, (name, float(rel.max()))
 
 
-@pytest.mark.parametrize("coupled", (False, True))
+_COUPLING_WORDS = Path(__file__).parent / "data" / "gfs_surface_coupling_words.npz"
+_SWITCHES = {"off": {}, "flux": dict(cplflx=True, cplice=True), "current": dict(use_oceanuv=True),
+             "all": dict(cplflx=True, cplice=True, use_oceanuv=True)}
+
+
+def _coupling_columns(n: int) -> np.ndarray:
+    """The synthetic columns with ocean currents, and every fifth sea column a lake."""
+    S, i = _synthetic_columns(n), gs.INDEX
+    rng = np.random.default_rng(11)
+    S[i["usfco"]], S[i["vsfco"]] = (np.where(S[i["oceanfrac"]] > 0, rng.normal(0, 0.8, n), 0.0) for _ in range(2))
+    lake = (S[i["oceanfrac"]] > 0) & (np.arange(n) % 5 == 0)
+    S[i["lakefrac"]] = np.where(lake, S[i["oceanfrac"]], 0.0)
+    S[i["oceanfrac"]] = np.where(lake, 0.0, S[i["oceanfrac"]])
+    return S
+
+
+def _record_coupling_words() -> None:
+    """Rewrite the fixture on the current backend (CUDA): python tests/test_gfs_surface.py."""
+    columns = _coupling_columns(48)
+    words = {f"{c}_{k}": _gpu(columns, _CONFIGS[c], "double", None, **sw)[13]
+             for c in _CONFIGS for k, sw in _SWITCHES.items()}
+    np.savez_compressed(_COUPLING_WORDS, columns=columns, **words)
+
+
+@pytest.mark.parametrize("switches", sorted(_SWITCHES))
 @pytest.mark.parametrize("config", sorted(_CONFIGS))
-def test_coupling_switches_give_the_recorded_cuda_words(tmp_path, config, coupled):
-    """Final-stage binary64 words, switches off and on, equal those recorded on CUDA; also on Metal."""
+def test_coupling_switches_give_the_recorded_cuda_words(tmp_path, config, switches):
+    """Final-stage binary64 words equal those recorded on CUDA; also on Metal."""
     pytest.importorskip("cupy")
-    with np.load(Path(__file__).parent / "data" / "gfs_surface_coupling_words.npz") as z:
-        columns, expected, other = z["columns"], z[f"{config}_{int(coupled)}"], z[f"{config}_{int(not coupled)}"]
-    assert not np.array_equal(expected, other, equal_nan=True)
-    got = _gpu(columns, _CONFIGS[config], "double", tmp_path, cplflx=coupled, cplice=coupled, use_oceanuv=coupled)
-    got = got[max(got)]
-    diff = [f for i, f in enumerate(gs.FIELDS) if not np.array_equal(got[i], expected[i], equal_nan=True)]
+    with np.load(_COUPLING_WORDS) as z:
+        columns, words = z["columns"], {k: z[f"{config}_{k}"] for k in _SWITCHES}
+    assert all(not np.array_equal(words[switches], w, equal_nan=True) for k, w in words.items() if k != switches)
+    got = _gpu(columns, _CONFIGS[config], "double", tmp_path, **_SWITCHES[switches])[13]
+    diff = [f for i, f in enumerate(gs.FIELDS) if not np.array_equal(got[i], words[switches][i], equal_nan=True)]
     assert not diff, f"fields differ from CUDA's words: {diff}"
+
+
+if __name__ == "__main__":
+    _record_coupling_words()
