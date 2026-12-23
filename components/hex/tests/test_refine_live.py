@@ -2,7 +2,10 @@
 
 import json
 import math
+import os
+import subprocess
 import sys
+import threading
 import time
 
 import numpy as np
@@ -253,3 +256,33 @@ def test_a_look_joins_the_cells_that_touch(tmp_path):
             [(i - 1) % n + 1, (i + 1) % n + 1] for i in range(n)]
     geometry = nt.area_geometry(dict(kind="everywhere"), **refine_live.grid_cells(tmp_path / "g.nc"))
     assert [sorted(row) for row in geometry.neighbours.tolist()] == [sorted([(i - 1) % n, (i + 1) % n]) for i in range(n)]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX process ids")
+def test_a_forecast_stops_waiting_for_a_controller_that_was_killed(tmp_path):
+    from woof.hex.moving_control import MovingControl
+
+    # the controller is killed outright while its forecast waits: no signal handler and no ``finally`` of its own runs
+    controller = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+    control = tmp_path / "segment-000" / "control"
+    refine_run._open(dict(path=control.parent, stop=dict(stop_at_seconds=9e9), hold=dict(from_seconds=0.0, timeout_seconds=refine_live.VERDICT_TIMEOUT_S)))
+    request = json.loads((control / "await-verdict.json").read_text())
+    assert request["controller_pid"] == os.getpid()
+    (control / "await-verdict.json").write_text(json.dumps(dict(request, controller_pid=controller.pid)))
+    timer = threading.Timer(1.5, lambda: (controller.kill(), controller.wait()))
+    timer.start()
+    began = time.monotonic()
+    with pytest.raises(RuntimeError, match=f"process {controller.pid}.* ended before it answered frame 900 s"):
+        MovingControl(control).at_frame(model_seconds=900.0, final=False, seal=lambda path: {})
+    assert 1.0 < time.monotonic() - began < 30.0   # it waited while the controller lived, and not the 6 h after it
+    # the answer a controller gave before it went is still taken
+    (control / "verdict-00001800.json").write_text(json.dumps(dict(stop=True)))
+    assert MovingControl(control).at_frame(model_seconds=1800.0, final=False, seal=lambda path: {})
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX signals")
+def test_nohup_keeps_a_run_going_when_its_terminal_closes():
+    code = "import signal; from woof.hex import refine_run; {}refine_run._stop_on_sigterm(); print(signal.getsignal(signal.SIGHUP) == signal.SIG_IGN)"
+    for ignored in (True, False):
+        line = code.format("signal.signal(signal.SIGHUP, signal.SIG_IGN); " if ignored else "")
+        assert subprocess.run([sys.executable, "-c", line], capture_output=True, text=True, check=True).stdout.split() == [str(ignored)]

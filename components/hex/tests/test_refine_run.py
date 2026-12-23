@@ -354,7 +354,8 @@ def test_a_second_preparation_rebuilds_the_init_and_a_broken_one_leaves_no_listi
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX signals")
-def test_sigterm_stops_the_forecast_too(tmp_path):
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP"])
+def test_a_signal_to_the_controller_stops_the_forecast_too(tmp_path, name):
     (tmp_path / "forecast.py").write_text(FORECAST)
     _case(tmp_path)
     driver = textwrap.dedent(f"""
@@ -380,8 +381,9 @@ def test_sigterm_stops_the_forecast_too(tmp_path):
     while not (ran.is_file() and ran.read_text().endswith("}")) and time.monotonic() < deadline:
         time.sleep(0.1)
     child = json.loads(ran.read_text())["pid"]
-    proc.send_signal(signal.SIGTERM)
-    assert proc.wait(timeout=60) == 143
+    number = getattr(signal, name)
+    proc.send_signal(number)
+    assert proc.wait(timeout=60) == 128 + number
     with pytest.raises(ProcessLookupError):
         os.kill(child, 0)
 

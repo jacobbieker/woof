@@ -148,6 +148,19 @@ class MovingControl:
             return None
         return request
 
+    @staticmethod
+    def _controller_gone(pid: Any) -> bool:
+        """True when the process a request names as its controller no longer runs (POSIX; False when none is named)."""
+        if not pid or os.name != "posix":   # os.kill(pid, 0) ends the process on Windows
+            return False
+        try:
+            os.kill(int(pid), 0)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            pass
+        return False
+
     def _await_verdict(self, model_seconds: float) -> dict[str, Any] | None:
         """Hold at this frame for the controller's verdict, only while it has asked for that.
 
@@ -160,6 +173,10 @@ class MovingControl:
         step boundary, and no verdict is taken. THE BREAKAGE THIS PREVENTS (E4 moving case, 17 Dec 2026): the
         controller stopped the first forecast of a start over while its class thread waited here for the 0.5 h
         verdict the controller would never write; the wait outlived the controller's 60 s grace.
+
+        A request that names its ``controller_pid`` also ends the wait when that process is gone. THE BREAKAGE THIS
+        PREVENTS (22 Dec 2026): a controller killed outright left its forecast waiting here, on the card, for the
+        6 h an [hex_amr] preparation may take.
         """
         from .stop_signal import requested as stop_requested, wait as stop_wait
 
@@ -176,6 +193,7 @@ class MovingControl:
         deadline = time.monotonic() + float(request.get("timeout_seconds", 300.0))
         began = time.monotonic()
         while time.monotonic() < deadline:
+            gone = self._controller_gone(request.get("controller_pid"))   # before the answer is read: it may be its last
             if stop_requested():
                 self._append(PROGRESS_NAME, {"verdict": None, "model_seconds": float(model_seconds),
                                              "waited_seconds": time.monotonic() - began,
@@ -190,6 +208,12 @@ class MovingControl:
                     self._append(PROGRESS_NAME, {"verdict": verdict, "model_seconds": float(model_seconds),
                                                  "waited_seconds": time.monotonic() - began})
                     return verdict
+            if gone:
+                self._append(PROGRESS_NAME, {"verdict": None, "model_seconds": float(model_seconds),
+                                             "waited_seconds": time.monotonic() - began,
+                                             "reason": "the controller is gone; refusing to advance"})
+                raise RuntimeError(f"the controller (process {request['controller_pid']}) ended before it answered frame "
+                                   f"{model_seconds:g} s")
             stop_wait(0.5)
         self._append(PROGRESS_NAME, {"verdict": None, "model_seconds": float(model_seconds),
                                      "waited_seconds": time.monotonic() - began, "reason": "timeout; refusing to advance"})
