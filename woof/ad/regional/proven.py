@@ -50,7 +50,7 @@ OUTSIDE_FILES = {"diff_lbc": ("regional/smag_branches.py",)}
 #: Families only a particular configuration runs, proven on their own: ``session.attach`` does not
 #: require them (the regional suite never launches them); the configuration that runs them does
 #: (``session.require_proven_families``), and ``record_proven.py`` records one only when named
-#: with ``--family``.  The large-eddy family (``les``): its record names where it is proven (none yet).
+#: with ``--family``.  The large-eddy family (``les``): its record names where it is proven.
 SEPARATELY_PROVEN = ("les",)
 
 
