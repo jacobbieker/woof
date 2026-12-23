@@ -205,7 +205,10 @@ def attach(state, cfg, driver, *, start_time, latitude, longitude):
         with stream:
             stream.begin_capture();record();graph=stream.end_capture()
     else:
-        graph=DirectSteps(record)
+        def steps():
+            labels.clear();launches.clear()  # every step fills the same timer slots
+            record()
+        graph=DirectSteps(steps)
     state._fddaobs_graph=graph
     state._fddaobs_owner=dict(module=module,work=work,rows=rows,vif=vif,heights=heights,surface_top=surface_top,controls=controls,metadata=metadata,graph=graph,
         timer_start=timer_start,timer_sum=timer_sum,timer_count=timer_count,labels=labels,launches=launches,error=error,published=published,publish=publish)

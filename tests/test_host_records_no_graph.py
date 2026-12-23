@@ -68,6 +68,23 @@ def step():
     x[...] = x + 1
 graph = DirectSteps(step)
 assert x.get().tolist() == [0, 0]
-graph.launch(); graph.launch(stream=cp.cuda.Stream())
+outer, s = cp.cuda.get_current_stream(), cp.cuda.Stream()
+with s:
+    graph.launch(stream=s)
+assert cp.cuda.get_current_stream() is outer
+graph.launch()
 assert x.get().tolist() == [2, 2]
+''')
+
+
+@needs_compiler
+def test_the_device_and_copy_calls_a_forecast_makes(tmp_path):
+    """History frames copy on a stream, and RRTMG asks for the shared memory limit: each once stopped a CPU forecast."""
+    _run(tmp_path, '''
+a, b = cp.arange(6.0), cp.zeros(6)
+b.data.copy_from_device_async(a.data, a.nbytes, stream=cp.cuda.Stream())
+assert (b == a).all()
+rt = cp.cuda.runtime
+assert (rt.deviceGetAttribute(rt.cudaDevAttrMaxSharedMemoryPerBlockOptin, 0)
+        == cp.cuda.Device().attributes["MaxSharedMemoryPerBlockOptin"])
 ''')

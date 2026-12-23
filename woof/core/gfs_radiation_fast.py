@@ -885,9 +885,8 @@ def _v2_chunk_width(nrank: int, nlay: int) -> int:
 
 
 def _v2_graph_enabled() -> bool:
-    from woof.hip_backend import supports_graphs
     raw = os.environ.get("WOOF_RRTMGP_V2_GRAPH", "1").strip().lower()
-    return raw not in ("0", "false", "no", "off") and supports_graphs()
+    return raw not in ("0", "false", "no", "off")
 
 
 class _PoolRadArenaV2:
@@ -1530,7 +1529,8 @@ def run_pool_radiation_v2(host, seam_state, valid) -> None:
             rad._v2_desc_dev.data.copy_from_host_async(ctypes.addressof(desc_st), desc_nbytes, stream)
 
             # Launch captured CUDA Graph (or eager sequence when WOOF_RRTMGP_V2_GRAPH=0)
-            if _v2_graph_enabled():
+            from woof.hip_backend import supports_graphs
+            if _v2_graph_enabled() and supports_graphs():
                 gkey = (dev_id, n, L, W, id(arena), rad._v2_desc_dev.data.ptr)
                 graph = rad._v2_graph_cache.get(gkey)
                 if graph is None:
