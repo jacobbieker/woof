@@ -669,7 +669,8 @@ class GrellFreitas:
         rainc = cp.ascontiguousarray(
             sca[:, _OUT_SCA.index("raincv")].reshape(ny, nx))
         _mask_output_support(rainc, cfg)
-        if int(getattr(cfg, "cu_diag", 0)):
+        # WRF calls convtrans_prep once a step; under feedback the block below is that call.
+        if int(getattr(cfg, "cu_diag", 0)) and not cfg.cu_rad_feedback:
             # convtrans_prep after GFDRV (module_first_rk_step_part1.F:
             # 1547-1563; module_convtrans_prep.F reads GD_CLOUD/GD_CLOUD2 for
             # cu_phys 3 as for 5): the time-averaged QC_CU/QI_CU that
