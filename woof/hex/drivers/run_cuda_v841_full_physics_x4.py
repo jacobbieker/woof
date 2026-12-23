@@ -924,7 +924,7 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     # Re-frozen 2026-12-15 (a radiation interval the timestep does not divide runs at WRF's nearest whole step): this
     # proof's interval divides its timestep, so its steps are unmoved. No card run of this proof.
     "src/hexcore/cuda_arwen_physics_v841.py": (
-        "34e54062512364818803e0dc58afeb5d5e5240ec299190c9d0e8dd538de672d0"
+        "339c17fa03dfe61e10cef79ad98b0ae8e669b9530b75b6027284af1941610c0a"
     ),
     # New pin 2026-10-05: the New Tiedtke row's seam (the frozen column-batch
     # class subclassed, driver built at cu_physics=16, raw cumulus momentum
@@ -3145,7 +3145,7 @@ def _verify_backend_rollback_boundary(
     # its exact public schema prevents an automatic_rollback receipt alone
     # from being mistaken for a successfully restored seam.
     restart = backend.restart_state()
-    if not isinstance(restart, Mapping) or set(restart) - {"lagged_heating", "surface_updates"} != {
+    if not isinstance(restart, Mapping) or set(restart) - {"lagged_heating", "surface_updates", "numerics", "other_builds"} != {
         "schema",
         "identity",
         "seam",

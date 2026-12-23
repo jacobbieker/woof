@@ -2521,6 +2521,13 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
         session.output_config_snapshot=output_config_snapshot
         if getattr(session,'topo_shortwave',None) is not None:
             session.topo_shortwave.bind_mesh(mesh)
+        if resumed:
+            # WRF's slope_rad (topo_shortwave_v842): the checkpoint's held radiation call, which the surface reads
+            # until the next shortwave call; a carrier and a run that disagree on slope_rad are refused by name.
+            from .topo_shortwave_v842 import restore_carried as _restore_topo_shortwave
+            topo_restored=_restore_topo_shortwave(session,moving.carrier)
+            if topo_restored is not None:
+                receipt['topo_shortwave_restore']=topo_restored
         if getattr(config,'wrfsolar_eps',None) is not None:
             # WOOF's &wrfsolar_eps (wrfsolar_eps_v842): the STOCHPERT.TBL fields on the mesh's harmonics
             # (a regional mesh's boundary zone carries none, as SPPT/SKEB).
@@ -2928,6 +2935,15 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             if callable(restore_continuation):
                 # After the physics init and the writer: the scheme SAVE flags and the running accumulators.
                 receipt['checkpoint_continuation']=restore_continuation(session=session,diagnostics=diagnostics,dt=dt)
+            # What the physics init formed in the pools (Thompson's aerosol profiles), before the chemistry's start
+            # coupling writes its own numbers over the rows it feeds.
+            initialized_scalars = native.get_field('state','scalars')[...,:-1]
+            registry_scalars = coupling._registry_rows(dycore.atmosphere.state.scalars)
+            if limited_area:
+                # The garbage column (the last) keeps the regional dycore's own word.
+                registry_scalars = registry_scalars[..., :initialized_scalars.shape[-1]]
+            _upload_initialized_scalars(dycore.cp, registry_scalars, initialized_scalars)
+            del initialized_scalars, registry_scalars
             if chemistry is not None:
                 chemistry.bind(dycore=dycore,cache=coupling.physics_cache,coupling=coupling)
                 output.extra_history=chemistry.history_fields
@@ -2952,13 +2968,6 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                 from .solar_diagnostics_v842 import MpasSolarDiagnostics
                 solar=MpasSolarDiagnostics(session,coupling,dycore)
             receipt['output_metadata']=getattr(output,'metadata_receipt',None)
-            initialized_scalars = native.get_field('state','scalars')[...,:-1]
-            registry_scalars = coupling._registry_rows(dycore.atmosphere.state.scalars)
-            if limited_area:
-                # The garbage column (the last) keeps the regional dycore's own word.
-                registry_scalars = registry_scalars[..., :initialized_scalars.shape[-1]]
-            _upload_initialized_scalars(dycore.cp, registry_scalars, initialized_scalars)
-            del initialized_scalars, registry_scalars
             if madwrf is not None and resumed:
                 # A resume continues the straight run: the tracers come from the sealed scalar block, the held
                 # PBL rates from the carrier, and the nudge runs on the simulation's clock (WRF's restart xtime).
