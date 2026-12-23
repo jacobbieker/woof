@@ -108,8 +108,8 @@ def test_fixture_covers_the_branches(precision):
 @pytest.mark.parametrize("case_name", ["zmid_linear", "montgomery_jm_rk4_kpp_deep"])
 def test_the_unpromoted_build_writes_the_binary32_fills(case_name):
     """``build:default_real_8`` off (the routines compiled without MPAS's promotion): the fills are the binary32
-    literals widened and every other word is the promoted build's but the normalised
-    vorticities, which divide by a fill."""
+    literals widened and every other word is the promoted build's (the normalised
+    vorticities, which divide by a fill, are not compared)."""
     from woof.hex.mpas_ocean.vmix_v842 import DEFAULT_REAL_8
     case = next(c for c in oo.cases("r8") if c["name"] == case_name)
     got = oo.run_gpu(dict(case, config={**case["config"], DEFAULT_REAL_8: False}))
@@ -118,7 +118,8 @@ def test_the_unpromoted_build_writes_the_binary32_fills(case_name):
         if "normalized" in name:
             continue
         want = want.copy()
-        for fill in (-1e34, -9.e30):
+        # layerThicknessEdge's fill is an RKIND literal, so no build changes it
+        for fill in () if name == "diagnostics/layerThicknessEdge" else (-1e34, -9.e30):
             at = want == fill
             fills += int(at.sum())
             want[at] = np.float32(fill)
