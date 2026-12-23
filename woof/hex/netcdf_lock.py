@@ -33,6 +33,8 @@ read, and an ensemble roster's members share this lock instead of one of their o
 
 from __future__ import annotations
 
-import threading
+from woof.io.netcdf_serialization import NETCDF4_IO_LOCK
 
-NETCDF = threading.RLock()
+#: The WRF route's lock, not a second one: a hex run also writes through woof.io and woof.core modules that hold
+#: that one (the solar-site and wind-farm files), and HDF5 is one library whichever lock a thread took.
+NETCDF = NETCDF4_IO_LOCK
