@@ -6433,7 +6433,7 @@ if((ndebug>0)) {; /* native diagnostic only */}
 for(ix=ixb;ix<=ixe;ix+=1) {
 // WRF:4451
 dummy = 0.e0;
-for(int il0=selected_species;il0<=selected_species;++il0)for(int v0=1;v0<=3;++v0)for(int k0=1;k0<=nz;++k0)xvt(k0,1,v0,il0)=precalculated[(((il0-lc)*3+v0-1)*NZ+k0-1)*ncol+col];
+for(int il0=selected_species;il0<=selected_species;++il0)for(int v0=1;v0<=3;++v0)for(int k0=1;k0<=nz;++k0)xvt(k0,1,v0,il0)=precalculated[(size_t)(((il0-lc)*3+v0-1)*NZ+k0-1)*ncol+col];
 // WRF:4467
 #pragma unroll
 for(il=selected_species;il<=selected_species;il+=1) {

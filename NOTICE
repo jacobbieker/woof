@@ -56,6 +56,16 @@ to the pinned v4.6.1 module used by tools/boulac_wrf461_oracle. The WRF
 public-domain notice below and licenses/LICENSE-WRF-public-domain.txt
 apply. tools/boulac_wrf471_oracle/PIN.json records the source and licence.
 
+woof/core/kernels/wind_mav.cu, wind_fitch_480.cu and
+windfarm_fitch_cells_480.cu, with woof/core/wind_induction.py, transcribe
+WRF's wind-farm drag. WRF's axial
+induction and thrust lines in them are Copyright (c) 2022 FraunhoferIWES,
+under the MIT licence that WRF v4.8.0 carries as
+doc/licenses/fraunhofer_license.txt; it is reproduced in
+licenses/LICENSE-FraunhoferIWES-MIT.txt. The rest is under the WRF
+public-domain notice below. tools/wind_mav_wrf471_oracle/native-pin.json
+records the sources.
+
 woof/core/kernels/tiedtke.cu and tiedtke_routines.cuh implement the original
 cumulus scheme from WRF v4.6.1 phys/module_cu_tiedtke.F. The WRF public-domain
 notice below and licenses/LICENSE-WRF-public-domain.txt apply to those
@@ -913,6 +923,13 @@ stands in for glibc's binary64 trig on corrected-mode routes
 (woof/core/kernels/cr_trig64_g239.cuh, woof's own code). glibc's binary64
 asin (IBM, LGPL) is not transcribed in any shipped file.
 
+CORE-MATH's correctly rounded binary64 erfc (src/binary64/erfc/erfc.c,
+revision ea3793cc97ba1cc5afa5daa6bca55743dafa7131, "Copyright (c) 2022-2026
+Alexei Sibidanov, Paul Zimmermann, Tom Hubrecht and Claude-Pierre
+Jeannerod.", MIT) is transcribed in woof/core/kernels/cr_erfc_flt64.cuh,
+which opens with its notice; erfc.c is kept verbatim at
+tools/oracle_libm/upstream/erfc.c.
+
 --------------------------------------------------------------------------
 
 WRF v4.8.0 gravity-wave drag statics (ELVMAX) -- WPS util/compute_gwdo.py
@@ -1089,6 +1106,11 @@ be used in its place (WOOF_GLIBC239_LIBM64_SOURCE names another copy).
 Whoever distributes it, or a build that contains it, must keep that
 source available as LGPL 2.1 section 6 requires, and give its recipients
 licenses/LICENSE-glibc-LGPL-2.1.txt with it.
+
+tools/glibc239_libm_gpu/glibc239_atan2_flt64.cuh is the same for glibc
+2.39's binary64 atan2 (e_atan2.c, atnat2.h), under the same licence and the
+same opt-in: E3SM MPAS-Ocean's Langmuir turbulence with a wave model's waves
+compiles it in, in exact mode (tools/glibc239_libm_gpu/grade_atan2.py).
 
 The verification record (every argument stream of
 tools/glibc239_libm_gpu/grade_trig.py against the oracle host's glibc, on
@@ -3205,8 +3227,10 @@ tools/mpas_ocean_oracle/CVMIX_SOURCES.sha256, and commits none of it.
 
 The same file, compiled with WOOF_E3SM_OCEAN for woof/hex/mpas_ocean_e3sm/
 cvmix.py, adds what E3SM v3.2.0's mpas_ocn_vmix_cvmix.F reaches besides: the
-'LMD94' interpolation, the 'ParabolicNonLocal' shapes and the Ekman limit of
-cvmix_kpp.F90, taken from the same Apache-licensed commit. E3SM builds
+'LMD94' interpolation, the 'ParabolicNonLocal' shapes, the Ekman limit and
+the Langmuir turbulence (cvmix_kpp_EFactor_model, cvmix_kpp_ustokes_SL_model
+and its enhanced mixing and entrainment, partly in woof/hex/mpas_ocean_e3sm/
+cvmix.cu) of cvmix_kpp.F90, taken from the same Apache-licensed commit. E3SM builds
 CVMix-src 52aac958e05cdb2471dc73f9ef7fb4e816c550f2; the comparison is in
 tests/data/oracles/e3sm_ocean_split_step/PROVENANCE.md, and the one behaviour
 that differs (the enhanced diffusivity turned off) is refused by name. The
