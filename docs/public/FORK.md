@@ -2477,12 +2477,21 @@ binds it to the route:
 When a native MPAS library is given, the same table entry hands over to the
 native-pool binding that was already there.
 
+On Metal the unit goes through the facade's translator. Its six
+oracle-local SAVE hooks are bound to their defaults there, because Metal
+cannot hold one reference that may be device or thread memory; a forecast
+never sets them. The Metal gate runs after merging (see the PR).
+
+The CAM unit compiles with NVRTC `--Ofast-compile=min`. NVRTC's default
+optimisation of this one 14,000-line unit needed 13-15 GB of host memory
+and more than 15 minutes; `min` takes about 0.6 GB and 3 minutes, and it
+changes no word.
+
 What is refused:
 
 - A CAM run that restarts from a checkpoint. MPAS v8.4.2 never writes the
   carriers to its restart pools.
 - A CAM run on a mesh with halo cells.
-- CAM on Metal: its driver hands raw device pointers to the kernels.
 
 Evidence: with `WOOF_HEX_CAM_CAPTURE=DIR`, a forecast writes camradinit's
 pool words and every camrad call's complete inputs and outputs.
@@ -2490,7 +2499,15 @@ pool words and every camrad call's complete inputs and outputs.
 MPAS v8.4.2, using the pinned unmodified sources and the witness capture's
 flags. It runs camradinit on the forecast's own mesh words, then runs
 `camrad` on every captured input record in order, and compares every word.
-RESULTS_PLACEHOLDER
+On x1.2562 (2,562 cells, 55 levels) a 3 h strict, exact-mode forecast made
+12 CAM calls, 6 shortwave and 6 longwave, with `config_camrad_abs_update =
+'01:00:00'`. The comparison was BITWISE: 0 of 192,769,469 words differ.
+That count covers the module words after camradinit (2,745,381),
+camradinit's pool writes (3,673,967), every camrad argument after every
+call (183,604,740) and the module words after the last call. On the
+gfortran witness's 30 synthetic records, `cam_rad_oracle/replay_cuda.py`
+also has 0 differing defined words on CUDA. A default (fast) 1 h forecast
+runs to the end.
 
 What is not covered:
 

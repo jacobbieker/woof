@@ -2,8 +2,9 @@
 
 MPAS module_ra_cam.F and module_ra_cam_support.F are authoritative; each
 numeric routine and statement cites its source. The host-glibc witness passes
-all defined arguments in 30 synthetic calls. Device initialization, driver
-conversion, real CLI selection and whole forecasts remain unqualified.
+all defined arguments in 30 synthetic calls. On the hex MPAS suite route the
+forecast binding is cam_rad_resident_v842; every camrad call of a forecast
+replays bitwise through gfortran (cam_rad_oracle/replay_native.py).
 No WRF radiation kernel is reused and WOOF-ArWen defaults remain unchanged.
 """
 from __future__ import annotations
@@ -13801,7 +13802,7 @@ COMPILE_OPTIONS = ('--std=c++17', '--fmad=false', '--ftz=false',
                    '--Ofast-compile=min')
 #: Options the Metal translator is not handed (NVRTC-only).
 _NVRTC_ONLY_OPTIONS = ('--Ofast-compile=min',)
-ACCEPTANCE = 'unqualified: standalone host witness only'
+ACCEPTANCE = 'forecast camrad calls bitwise to gfortran MPAS v8.4.2 (strict numerics, cam_rad_oracle/replay_native.py)'
 
 class RustTables:
     """Owned raw buffers decoded exclusively by rw-mpas's table bridge."""
