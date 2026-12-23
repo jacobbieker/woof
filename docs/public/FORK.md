@@ -2800,6 +2800,7 @@ mesh with 3 km cells. `physics_cell_dx = false` gives the old drag.
 | plain `--physics-suite arwen_mpas_column` | each cell's, before and now (MPAS's own drag) |
 | the same with any `--physics` option (the general column path), graded mesh | was the finest; now each cell's |
 | `rrfs_v2_dev`, `rrfs_v2_tempo_candidate`, `tempo_edmf` (GSL drag), graded mesh | was the finest; now each cell's |
+| `gfs_v17` | each cell's, before and now (its own drag) |
 | all of these on a uniform mesh | same words as before |
 | WRF route | one `dx`, same words as before |
 

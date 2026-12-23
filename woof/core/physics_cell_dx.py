@@ -42,6 +42,11 @@ SERVED = {
 DRAG_DEFAULT = (1, 3)
 
 
+def _own_physics(cfg) -> bool:
+    """GFS v17's physics group runs in place of the driver's, with its own drag on each cell's spacing."""
+    return getattr(cfg, "physics_order", "wrf") == "gfs_v17_group"
+
+
 def cell_dx_refusal(cfg) -> str | None:
     """Why ``cfg`` cannot run with its ``physics_cell_dx``, or None."""
     value = cfg.physics_cell_dx
@@ -49,6 +54,9 @@ def cell_dx_refusal(cfg) -> str | None:
         return "physics_cell_dx must be true or false (or left unset)"
     if not value:
         return None
+    if _own_physics(cfg):
+        return ("physics_cell_dx = true with the gfs_v17 suite: it runs its own physics, which reads each cell's "
+                "spacing already, so the switch would change nothing")
     if not any(int(getattr(cfg, key, 0) or 0) == number for key, number in SERVED):
         served = ", ".join(f"{key} = {number} ({what})"
                            for (key, number), what in SERVED.items())
@@ -68,7 +76,7 @@ def drag_spacing(cfg) -> str | None:
 
     The rule and not its effect, so every rank and time-step class of a run names the same one."""
     option = int(getattr(cfg, "gwd_opt", 0) or 0)
-    if ("gwd_opt", option) not in SERVED:
+    if ("gwd_opt", option) not in SERVED or _own_physics(cfg):
         return None
     value = getattr(cfg, "physics_cell_dx", None)
     wanted = option in DRAG_DEFAULT if value is None else value
