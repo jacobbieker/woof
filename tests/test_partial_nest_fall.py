@@ -16,6 +16,11 @@ from test_partial_nest_run import _skip_strict
 
 PAIRS = {"thompson": (8, 8), "kessler": (1, 1), "kessler_under_thompson": (8, 1),
          "thompson_aerosol": (28, 28), "thompson_hail": (38, 38), "morrison": (10, 10), "wsm6": (6, 6)}
+#: falling_band's numbers per kg of their species.
+NUMBER_PER_MASS = {8: {"qr": 1.5e6, "qi": 1e9},
+                   28: {"qr": 1.5e6, "qi": 1e9, "qc": 1e11},
+                   38: {"qr": 1.5e6, "qi": 1e9, "qc": 1e11, "qg": 1e6},
+                   10: {"qr": 1.5e6, "qi": 1e9, "qs": 1e7, "qg": 1e6}, 6: {}}
 WATER = ("qv", "qc", "qr", "qi", "qs", "qg")
 
 
@@ -38,7 +43,19 @@ def falling_band(parent_mp, child_mp, *, build=None, **band):
         p.ns[above], p.ng[above] = 5e3, 1e3
     if parent_mp == 38:
         p.ng[above], p.qvolg[above] = 1e3, 2e-6
-    p.qr[above, :, ::2] *= np.float32(0.5)       # not uniform
+    if parent_mp in (10, 28, 38):                # cloud water falls there too, in cloudy air
+        import cupy as cp
+        thb = p.thb if p.thb.ndim == 3 else p.thb[:, None, None]
+        theta, sat = (thb + p.thp)[above], 0.0
+        for _ in range(3):                       # thp holds theta_m where the run does
+            t = theta / (1.0 + 1.608 * sat * bool(nest.pcfg.use_theta_m)) * (p.p[above] / 1e5) ** 0.2857
+            es = 611.2 * cp.exp(17.67 * (t - 273.15) / (t - 29.65))
+            sat = 0.622 * es / (p.p[above] - es)
+        p.qv[above] = sat
+        p.qc[above] = 1e-3
+        p.nc[above] = 1e8
+    p.qr[above, :, ::2] *= np.float32(0.5)       # not uniform, in x or in y
+    p.qr[above, ::3] *= np.float32(0.7)
     return nest
 
 
@@ -257,7 +274,20 @@ def test_the_band_gains_what_the_parent_drops(pair):
     if parent_mp != 1:
         assert all(flux[n].max() > 0.0 for n in ("qr", "qs", "qg", "qi"))
         for q, n in NUMBER_OF[parent_mp].items():
+            if q == "qc" and parent_mp in (28, 38):
+                # Thompson's cloud water settles in the lowest 500 m only.
+                assert not flux[q].any() and not flux[n].any()
+                continue
             assert (flux[n][flux[q] > 0] > 0).all()
+            # Each number falls with its own species: a few times off its
+            # number per mass above at most, where the species differ by tens.
+            here = flux[q] > 1e-3 * flux[q].max()
+            ratio = flux[n][here] / flux[q][here] / NUMBER_PER_MASS[parent_mp][q]
+            assert 0.1 < ratio.min() and ratio.max() < 10.0, (q, n, ratio.min(), ratio.max())
+        if parent_mp == 38:
+            np.testing.assert_allclose(flux["qvolg"], 2e-3 * flux["qg"], rtol=0.1)
+        if parent_mp == 10:
+            assert flux["qc"].max() > 0.0
 
     top, r = nest.k - 1, nest.band.parent_grid_ratio
     names = [n for n in dict.fromkeys(WATER + fields_of(parent_mp) + ("thp",)) if getattr(c, n, None) is not None]
@@ -385,6 +415,28 @@ def test_a_wsm6_column_with_an_open_top_keeps_its_water(fast, filled, monkeypatc
 
 @requires_gpu
 @pytest.mark.gpu
+def test_the_graupel_volume_is_counted_at_the_interfaces_density():
+    """Its fallout adds up over dz and not over mass: what leaves the last
+    level of a column whose density halves is the flux at that level times
+    the density at the interface."""
+    _skip_strict()
+    import cupy as cp
+    from woof.core.constants import G
+    nest = falling_band(38, 38, carry_fallout=True)
+    fall, p, k = nest.fall, nest.parent, nest.k
+    nz = p.qg.shape[0]
+    alt = cp.linspace(1.0, 2.0, nz - k, dtype=np.float32)
+    p.alt[k:] = alt[:, None, None]
+    volume = cp.zeros_like(p.qg)
+    fall.before_tendencies({"qvolg": volume}, 0)
+    out, dt = 1e-6, 5.0                           # m/s m3/kg out of the last level
+    volume[-1] = -out * G / (fall.mass[-1, 0, 0] * alt[-1])
+    fall.after_tendencies({"qvolg": volume}, 0, dt)
+    np.testing.assert_allclose(_host(fall.flux["qvolg"]), out * dt * G, rtol=1e-5)
+
+
+@requires_gpu
+@pytest.mark.gpu
 def test_morrisons_fallout_does_not_depend_on_its_column_chunks(monkeypatch):
     _skip_strict()
     from woof.core import morrison, morrison_constants
@@ -398,7 +450,7 @@ def test_morrisons_fallout_does_not_depend_on_its_column_chunks(monkeypatch):
         apply_microphysics(nest.parent, nest.pcfg, float(nest.pcfg.dt))
         flux.append({n: _host(v) for n, v in nest.fall.flux.items()})
     for n, whole in flux[0].items():
-        assert whole.max() > 0.0 or n == "qc", n
+        assert whole.max() > 0.0, n
         np.testing.assert_array_equal(whole, flux[1][n])
 
 

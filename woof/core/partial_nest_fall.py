@@ -261,7 +261,13 @@ class FallThrough:
         nz, zero = self.saved.shape[1], DTYPE(0.0)
         for name, plane in planes.items():
             was = self.saved[self.fields.index(name)].reshape(nz, -1)[:, at]
-            lost = (self.mass[:, :, 0] * (was - self._tendency(plane, src))).sum(axis=0)
+            weight = self.mass[:, :, 0]
+            if name == "qvolg":
+                # Its fallout has no 1/rho (thompson_aerosol_sed.cu): what adds
+                # up over the levels is dz, taken at the interface's density.
+                alt = self._tendency(self.nest.parent.alt, src + col0)
+                weight = weight * alt / alt[0]
+            lost = (weight * (was - self._tendency(plane, src))).sum(axis=0)
             if active is not None:
                 lost = cp.where(active.reshape(-1)[src + col0] != 0, lost, zero)
             self.flux[name].reshape(-1)[at] = cp.maximum(lost * DTYPE(dt), zero)
