@@ -75,6 +75,7 @@ from .physics_backend_admission import (
     resolve_backend,
 )
 from . import engine_pin
+from . import other_build
 from . import forecast_preset
 from . import history_selection as _history_selection
 from . import mpas_defaults
@@ -4104,6 +4105,8 @@ def _cycling_argv(arguments: Any) -> tuple[str, ...]:
     hours = getattr(arguments, "checkpoint_hours", None)
     if hours:
         argv += ["--checkpoint-hours", str(hours)]
+    if getattr(arguments, "restart_other_build", False):
+        argv.append("--restart-other-build")
     for flag, name in (("--restart-from", "restart_from"), ("--da-analysis", "da_analysis")):
         value = getattr(arguments, name, None)
         if value is not None:
@@ -5665,6 +5668,7 @@ def mpas_suite_lts_refusal(arguments: argparse.Namespace, environ=None) -> str |
 
 
 def run_forecast(arguments: argparse.Namespace) -> int:
+    other_build.select(getattr(arguments, "restart_other_build", False))
     if getattr(arguments, "mcica_seed_mode", None):
         # Read by woof.core.mcica_seed in this process and in any child it starts.
         os.environ["WOOF_MCICA_SEED_MODE"] = arguments.mcica_seed_mode
@@ -8260,6 +8264,10 @@ def add_forecast_arguments(parser: argparse.ArgumentParser) -> None:
         help="the filter's controls from a WRF namelist.input &dfi_control (dfi_opt, dfi_nfilter, "
              "dfi_cutoff_seconds, dfi_savehydmeteors and the dfi_bckstop_*/dfi_fwdstop_* dates, read against "
              "&time_control's start_* or, without them, this run's analysis); instead of the --dfi-* flags")
+    parser.add_argument(
+        "--restart-other-build", action=other_build.Allow,
+        help="with --restart-from, go on from a column-route checkpoint that another woof build wrote (off by "
+             "default; not in exact mode); results may differ from an uninterrupted run")
     parser.add_argument(
         "--restart-from", type=Path, default=None, metavar="PKL",
         help="resume from a checkpoint this run wrote; --start-time/--hours "

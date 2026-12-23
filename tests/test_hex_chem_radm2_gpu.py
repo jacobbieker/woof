@@ -32,12 +32,20 @@ class _NoFrames:
         raise AssertionError("no frame is available")
 
 
-@pytest.fixture(scope="module", params=["radm2", "radm2sorg"])
+#: bio_emiss_opt = 1 (emission.biogenic) on vegetated USGS classes, one per column in turn: deciduous broadleaf,
+#: evergreen needleleaf, dryland cropland, grassland, mixed forest, cropland/woodland.
+BIO_LAND = (11, 14, 2, 7, 15, 6)
+BLOCKS = {"radm2": {"chem_sets": "radm2"}, "radm2sorg": {"chem_sets": "radm2sorg"},
+          "radm2_bio": {"chem_sets": "radm2", "bio_emiss_opt": 1, "bioemdt": 2.0}}
+
+
+@pytest.fixture(scope="module", params=sorted(BLOCKS))
 def run(request):
     from woof.core.chem_context import chem_processes
     from woof.core.chem_driver import _cold_start, chem_step
-    raw = {"schema": "gpuwm-hex.chemistry/v1", "wrf_chem": {"chem_sets": request.param}}
-    seam = base._seam()
+    raw = {"schema": "gpuwm-hex.chemistry/v1", "wrf_chem": dict(BLOCKS[request.param])}
+    seam = (base._seam(ivgtyp=np.resize(np.array(BIO_LAND, dtype=np.int32), NCOL))
+            if request.param == "radm2_bio" else base._seam())
     inputs = base._profile()
     state2 = {n: inputs[n].copy() for n in
               ("theta", "qv", "qc", "qr", "qi", "qs", "qg", "pressure", "rho_dry", "z_interface")}
@@ -48,6 +56,11 @@ def run(request):
     wcfg = replace(runtime.cfg, ny=base.NY, nx=base.NX)
     wrf = base._wrf_state(seam, wcfg)
     wrf.physics.noahmp_params = seam._driver.noahmp_params
+    if request.param == "radm2_bio":
+        # The column seam's land model is Noah-MP on MODIS tables; these columns carry USGS class numbers, and the
+        # chem processes on both paths (Wesely, emission.biogenic) read the land-use dataset from this one place.
+        from types import SimpleNamespace
+        wrf.physics.noahmp_params = runtime.state.physics.noahmp_params = SimpleNamespace(dataset_identifier="USGS")
     runtime.state.chem.emission_frames = wrf.chem.emission_frames = _NoFrames()
     start = base._columns(inputs, inputs)
     runtime.cold_start(scalars, start)
@@ -95,6 +108,10 @@ def test_rows_and_process_arrays_are_the_wrf_paths_every_step(run):
         sorted(compared)[:10]
     if name == "radm2sorg":
         assert any("sorgam_" in a for a in compared), sorted(compared)[:10]
+    if name == "radm2_bio":
+        flux = [a for a in compared if "bio_e_bio" in a]
+        assert flux, sorted(compared)[:10]
+        assert history[-1][2][flux[0]][0].max() > 0, "no biogenic flux on the vegetated columns"
     for step, rows, arrays in history[1:]:
         for i, (hexed, wrf) in enumerate(rows):
             assert hexed.tobytes() == wrf.reshape(hexed.shape).tobytes(), (step, runtime.rows[i].name)

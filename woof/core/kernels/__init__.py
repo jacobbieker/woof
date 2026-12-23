@@ -259,6 +259,7 @@ _EXTRA_HEADERS: dict[str, tuple[str, ...]] = {
     # WRF-Chem Wesely gas dry deposition: rc/depvel read exp, log and pow,
     # and glibc's float forms are what the gfortran column oracle ran.
     "chem_drydep_wesely": ("glibc_flt32.cuh",),
+    "chem_bioemi": ("glibc_flt32.cuh",),
     # New Tiedtke: scale_fac reads log(dxref/dx), and glibc's logf is not
     # CUDA's.  Prep stage only so far; cumastrn will add exp and pow.
     "ntiedtke": ("glibc_flt32.cuh",),
@@ -1097,7 +1098,9 @@ _NO_FMAD_MODULES = frozenset({"gfs_photochem", "deng", "thompson_collision", "so
                               "radtran_disort",
                               "mynn_dmp_sibling", "wsm6", "kessler", "myjpbl",
                               "milbrandt2", "milbrandt2_zet", "wdm6",
-                              "wdm6_refl", "wsm3", "wsm6r", "noah", "pxlsm", "mskf", "mskf_aerosol_replay", "cumulus_feedback", "cumulus_aerosol"})
+                              "wdm6_refl", "wsm3", "wsm6r", "noah", "pxlsm", "mskf", "mskf_aerosol_replay", "cumulus_feedback", "cumulus_aerosol",
+                              # the words of uncontracted array arithmetic (woof.core.refl)
+                              "morrison_refl_dry"})
 
 
 #: Modules whose strict-replay (``GPUWM_WRF_EXACT``) build, and only that
@@ -1196,7 +1199,8 @@ def module_options(name: str) -> tuple[str, ...]:
         return (("-std=c++17", "--fmad=false", "--ftz=false") if is_strict()
                 else ("-std=c++17", "--fmad=true", "--ftz=false"))
     if name in ("noah_ua", "noah_mosaic_ua", "noah_ua_sfcdiags", "noah_seaice_options", "noah_fractional", "sfclay_dx2d",
-                "chem_radm2", "chem_sorgam", "chem_ftuv", "chem_radm2_emiss"):
+                "chem_radm2", "chem_sorgam", "chem_ftuv", "chem_radm2_emiss",
+                "chem_bioemi"):
         return ("-std=c++17", "--fmad=false", "--ftz=false")
     if name == "eeps":
         from woof.wrf_exact import ENABLED
@@ -1725,7 +1729,8 @@ def load_module(name: str):
         return compile_noftz_module(name, src, f"{MODULE_KEY_ROOT}:{name}")
     options = module_options(name)
     if name in ("noah_ua", "noah_mosaic_ua", "noah_ua_sfcdiags", "noah_seaice_options", "noah_fractional", "sfclay_dx2d",
-                "chem_radm2", "chem_sorgam", "chem_ftuv", "chem_radm2_emiss"):
+                "chem_radm2", "chem_sorgam", "chem_ftuv", "chem_radm2_emiss",
+                "chem_bioemi"):
         return _load_module_preserving_subnormals(name, src, options)
 
     if name in ("camzm", "cammgmp", "uwshcu"):

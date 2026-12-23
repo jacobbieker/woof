@@ -3,7 +3,7 @@
 Host: the refusals by name, the WRF_HYDRO Noah source edits (each anchor found exactly once, the default
 source untouched), and nothing attached without a hydro namelist.
 
-CUDA (with the opt-in): the closed loop on the same hex cells, run twice, on the two routes, through the same
+On the device (CUDA or Metal, with the opt-in): the closed loop on the same hex cells, run twice, on the two routes, through the same
 conservative cell <-> grid exchange and routing domain (tests/test_hex_wrf_hydro_gpu.py's synthetic domain and
 Voronoi cells):
 
@@ -34,17 +34,25 @@ F32 = np.float32
 ROUTE_ULP = 4
 
 
-def _on_cuda() -> bool:
+#: The backends the route's Noah slot (its hex-cuda port) runs on: CUDA, and Metal through woof's CuPy facade,
+#: which translates the same unit (default and WRF_HYDRO builds) to Metal Shading Language.
+DEVICE_BACKENDS = ("cuda", "mlx")
+
+
+def _on_device() -> bool:
     try:
         from woof import backend
-        return backend.active() == "cuda"
+        return backend.active() in DEVICE_BACKENDS
     except Exception:  # noqa: BLE001
         return False
 
 
-#: The route's Noah slot runs on hex-cuda only, and the words are glibc's: on another backend (the Mac host
-#: facade) the WRF oracle's words are not the reference (tests/test_noah_wrf_hydro_parity.py differs there too).
-requires_cuda = pytest.mark.skipif(not _on_cuda(), reason="the MPAS route's Noah words are graded on CUDA")
+#: The words are graded on CUDA and on Metal, against the same references (WRF's Noah oracle, R1's words; WRF's
+#: own Noah on R1 is 0 ulp to that oracle on Metal, docs/coupling/WRF-HYDRO-NEMO.md's table).  The host facade
+#: (WOOF_BACKEND=host) runs the device kernels as host C++, where the WRF oracle's words are not the reference
+#: (the R1 parity test differs there too), so these tests skip there.
+requires_device = pytest.mark.skipif(not _on_device(),
+                                     reason="the MPAS route's Noah words are graded on CUDA and Metal")
 
 
 # ------------------------------------------------------------------------------------------------- host
@@ -104,6 +112,34 @@ def test_the_wrf_hydro_edits_apply_once_and_leave_the_default_source_alone():
         hydro_source(hydro)
 
 
+@pytest.mark.parametrize("shared", [True, False])
+def test_the_wrf_hydro_build_takes_the_default_builds_compile(monkeypatch, shared):
+    """The WRF_HYDRO module is the default's composed source with the edits, handed to the same compile
+    (``_compile_module``: NVRTC on CUDA, the facade's Metal translation on WOOF_BACKEND=mlx), with the same
+    shared-tables rewrite; no backend-specific branch of its own."""
+    import contextlib
+    import sys
+    from woof.hex.mpasphys import noah_v842 as noah
+    from woof.hex.mpasphys.noah_wrf_hydro_v842 import hydro_source
+    seen = []
+    monkeypatch.setitem(sys.modules, "cupy", SimpleNamespace(
+        cuda=SimpleNamespace(Device=lambda device: contextlib.nullcontext())))
+    monkeypatch.setattr(noah, "_compile_module", lambda source, reserve_stack=True: seen.append(
+        (source, reserve_stack)) or len(seen))
+    noah._module_for.cache_clear()
+    try:
+        noah._module_for(0, shared, False)
+        noah._module_for(0, shared, True)
+    finally:
+        noah._module_for.cache_clear()
+    (default, stack_default), (hydro, stack_hydro) = seen
+    base = noah._urban_thermal_source(noah._device_math_source() + noah._CORE_CUDA + noah._ENTRY_CUDA
+                                      + noah._LANDUSE_CUDA + noah._MPAS_IO_CUDA + noah._STATE_CUDA)
+    rewrite = noah._shared_tables_source if shared else (lambda source: source)
+    assert default == rewrite(base) and hydro == rewrite(hydro_source(base))
+    assert stack_default == stack_hydro == (not shared)
+
+
 def test_without_a_namelist_nothing_is_attached(monkeypatch):
     from woof.hex.mpasphys.wrf_hydro_v842 import attach
     monkeypatch.delenv("WOOF_WRF_HYDRO_NAMELIST", raising=False)
@@ -112,7 +148,7 @@ def test_without_a_namelist_nothing_is_attached(monkeypatch):
     assert session.hooks.external == {} and not hasattr(session, "wrf_hydro_service")
 
 
-# ------------------------------------------------------------------------------------------------- CUDA
+# ------------------------------------------------------------------------------------------- CUDA, Metal
 
 class _Pools:
     """Device pool views as NativeDevicePoolViews hands them to a glue: solve-cell arrays, begin/commit."""
@@ -137,7 +173,7 @@ class _Pools:
 
 
 @requires_gpu
-@requires_cuda
+@requires_device
 @pytest.mark.skipif(REASON is not None, reason=f"opt-in rule: {REASON}")
 def test_the_closed_loop_agrees_with_the_hex_woof_route_and_conserves(tmp_path, monkeypatch):
     cp = pytest.importorskip("cupy")

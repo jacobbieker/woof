@@ -149,11 +149,29 @@ convection_permitting with every scheme on the GPU, 2 h, one 357 km move at 1 h)
   Measured on a 240/60 km member of 16,798 cells with steps of 75, 150 and 300 s: a run killed at 4 h, resumed from its
   3 h seal and moved twice after it, to 6 h: every history, diag and tracker word equals the uninterrupted run. The
   class state adds 238 MB to a 525 MB seal and about 2 s to its writing (2 s without it).
+  A seal written before that still resumes; the forecast log says in one line that it holds no class state and that the
+  run does not match the uninterrupted one word for word. A run with one time step writes no class files.
 - **Move times can vary between runs.** A move that can wait is put off to the next check while its member is still
   being prepared, and that depends on how busy the machine is. So two runs of one case, or a run and its recovery, can
-  move at different frames, and from then on their words differ. Repeatable move times today need the members, with
-  their overlap operators, prepared beforehand in `--members`: those are ready at once. A `move-deferred` line in
+  move at different frames, and from then on their words differ. `--repeatable-moves` (below) prevents it.
+  Without that option, prepare the members and their overlap operators beforehand in `--members`: those are ready at
+  once. A `move-deferred` line in
   `controller.log` names a member that was not.
+- **`--repeatable-moves`** (off by default) makes when and where the region moves depend on the forecast alone. A
+  wanted move picks its member from the placement policy's centre and the centres already asked for, never from which
+  member is ready, and lands `--move-lead-checks` checks later (default 1), or at once when the storm cannot wait a
+  check. There the forecast waits for the member, at most `--hold-for-member-seconds`; `controller.log` says once what
+  it waits for, and `held_for_member_seconds` in `summary.json` adds up the waits. A member that fails or takes longer
+  stops the run; `--resume` prepares it again and continues. A planned move is still made when the storm turns back
+  meanwhile, and dropped only when the storm has left what the new region keeps safe. There is no `--member-fallback`
+  in this mode: it picks among the members that happen to be prepared, so a numerical failure is retried and then
+  stops the run. The cost is wall time: for each move, the preparation time less the time the forecast takes to reach
+  the landing check. Members on disk are reused only at exactly the chosen centre. The setting is kept in
+  `controller.json` with `--check-minutes`, `--reuse-km`, `--anticipate-moves` and `--anticipate-hours`; a resume
+  continues with it and refuses others.
+  Measured on CUDA (A6000; 16,798 cells, steps of 75, 150 and 300 s, 4.5 h, moves at 0.5, 1.5, 2.5 and 3.5 h):
+  with members ready at once and with members made 60 s late, all 30 frames are identical; the late run waited
+  47, 54, 64 and 58 s.
 - `woof hex moving check` (the same remap and dycore) passes: worst jolt 1.017.
 - Post-move jolt against a fixed-region run of the same case, per 225 s step: the largest surface
   pressure tendency is 1.38 times the fixed run's over the first 15 minutes and 0.69 times over
