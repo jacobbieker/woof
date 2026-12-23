@@ -157,6 +157,8 @@ class RoutingDomain:
     lakes: dict | None = None
     buckets: dict | None = None
     gw2d: dict | None = None
+    udmp: dict | None = None          # UDMP_OPT = 1: udmap_file's mapping (_udmp)
+    nhd_buckets: dict | None = None   # UDMP_OPT = 1 with GWBASESWCRT 1/2/4 (_nhd_buckets)
     notes: list = field(default_factory=list)
 
     @property
@@ -291,7 +293,7 @@ def build(cfg, groups, *, base: Path, ix, jx, zs, vegtyp, soltyp):
             impervfrac = _var(ds, "IMPERVFRAC", shape, flip=True, what=what)
             impervfrac = np.where(impervfrac < F(0.0), F(0.0), impervfrac).astype(F)
         ch_lnkrt = None
-        if cfg.channel and cfg.channel_option != 3:
+        if cfg.channel and cfg.channel_option != 3 and not cfg.udmp:
             # READ_ROUTING_seq's nreadRT2d_int8, fatal for channel_option 1/2
             ch_lnkrt = _var(ds, "LINKID", shape, dtype=np.int64, flip=True, what=what)
     # READ_ROUTING_seq :5662-5690
@@ -317,7 +319,16 @@ def build(cfg, groups, *, base: Path, ix, jx, zs, vegtyp, soltyp):
         smcwlt1=smcwlt1, lksat=tbl["LKSAT"], nexp=nexp, elrt=elrt, ch_netrt=ch_netrt,
         lksatfac=lksatfac, roughness=roughness, retention=retention, slope=slope, sdir=sdir,
         sox=sox, soy=soy, lake_mask=lake_mask, latval=latval, lonval=lonval)
-    if cfg.channel and cfg.channel_option != 3:
+    if cfg.udmp:
+        # UDMP_OPT = 1: READ_ROUTEDIM and READ_CHROUTING1 return before any
+        # node network (module_HYDRO_io.F90 :800, :7612) and LINKID is not
+        # read; LAKE_MSKRT is LAKEGRID as read.  drive_CHANNEL_RSL reads the
+        # reaches and udmap_file's mapping only.
+        dom.lake_mask = lakegrid.astype(np.int32)
+        dom.network = dict(nnodes=int((ch_netrt >= 0).sum()))
+        _reaches(dom, cfg, None, path("route_link_f"), path("route_lake_f"))
+        dom.udmp = _udmp(dom, cfg, path("udmap_file"), path("route_link_f"))
+    elif cfg.channel and cfg.channel_option != 3:
         # the node network READ_ROUTEDIM and READ_CHROUTING1 still build, then
         # the reaches from Route_Link
         dom.network, dom.lake_mask = _network(ch_netrt, direction, lakegrid, gorder, frxst,
@@ -343,7 +354,9 @@ def build(cfg, groups, *, base: Path, ix, jx, zs, vegtyp, soltyp):
             L = dom.lakes
             L["resht"] = (L["orifice_elevation"] + ((L["max_depth"] - L["orifice_elevation"])
                                                     * L["ifd"])).astype(F)
-    if cfg.gwbaseswcrt in (1, 2):
+    if cfg.udmp and cfg.gwbaseswcrt in (1, 2, 4):
+        dom.nhd_buckets = _nhd_buckets(dom, cfg, path("gwbuckparm_file"))
+    elif cfg.gwbaseswcrt in (1, 2):
         dom.buckets = _buckets(dom, path("gwbasmskfil"), path("gwbuckparm_file"))
     elif cfg.gwbaseswcrt == 3:
         dom.gw2d = _gw2d(dom, cfg, path("gwbasmskfil"), base)
@@ -446,6 +459,15 @@ def _reaches(dom, cfg, ch_lnkrt, route_link_f, route_lake_f):
     typel, to_node, lakeidx = _nhd_lake_map(r["linkid"], r["to"].copy(), lakeida,
                                             None if dom.lakes is None
                                             else dom.lakes["lake_id"].copy())
+    dom.reaches = dict(
+        nlinksl=n, linkid=r["linkid"], to_node=to_node, typel=typel, lake_lookup=lakeidx,
+        order=r["order"], chlon=r["chlon"], chlat=r["chlat"], zelev=r["zelev"],
+        musk=r["musk"], musx=r["musx"], chanlen=r["chanlen"], mannn=r["mannn"], so=so,
+        chsslp=r["chsslp"], bw=r["bw"], tw=r["tw"], tw_cc=r["tw_cc"],
+        n_cc=r["n_cc"], channk=r["channk"], qlink1=q1, qlink2=q2,
+        hlink=np.full(n, F(-999.0), F), gages=gages, lakeida=lakeida)
+    if ch_lnkrt is None:              # UDMP_OPT = 1: no LINKID grid (_udmp maps the reaches)
+        return
     # LandRT_ini :990-1050 (MPP_LAND, one process): the link ids on the grid,
     # ascending (LLINKID; they index buf(GNLINKS), GNLINKS the node count),
     # and CH_LNKRT_SL the local position of each pixel's id; getLocalIndx's
@@ -478,14 +500,8 @@ def _reaches(dom, cfg, ch_lnkrt, route_link_f, route_lake_f):
                                   "link count: drive_CHANNEL indexes LQLateral(LNLINKSL) with it")
     lake_reach = np.where(dom.lake_mask > 0,
                           llinkidindx[np.clip(dom.lake_mask, 0, len(llinkid))], -9999)
-    dom.reaches = dict(
-        nlinksl=n, linkid=r["linkid"], to_node=to_node, typel=typel, lake_lookup=lakeidx,
-        order=r["order"], chlon=r["chlon"], chlat=r["chlat"], zelev=r["zelev"],
-        musk=r["musk"], musx=r["musx"], chanlen=r["chanlen"], mannn=r["mannn"], so=so,
-        chsslp=r["chsslp"], bw=r["bw"], tw=r["tw"], tw_cc=r["tw_cc"],
-        n_cc=r["n_cc"], channk=r["channk"], qlink1=q1, qlink2=q2,
-        hlink=np.full(n, F(-999.0), F), ch_lnkrt_sl=sl, llinkidindx=llinkidindx,
-        reach_sl=reach_sl, lake_reach=lake_reach, gages=gages, lakeida=lakeida)
+    dom.reaches.update(ch_lnkrt_sl=sl, llinkidindx=llinkidindx, reach_sl=reach_sl,
+                       lake_reach=lake_reach)
 
 
 def _nhd_lake_map(linkid, to_node, lakeida, lakeidm):
@@ -795,3 +811,145 @@ def _buckets(dom, basins, parm):
                 c=tab["Coeff"][sel].astype(F), ex=tab["Expon"][sel].astype(F),
                 z_mx=tab["Zmax"][sel].astype(F), z_init=tab["Zinit"][sel].astype(F),
                 bas_id=bas_id[sel], basns_area=area[sel].astype(F))
+
+
+def _udmp(dom, cfg, udmap_file, route_link_f):
+    """UDMP_ini on one MPP_LAND process (module_UDMAP.F90: readUDMP, UDMP2LOCAL,
+    getUDMP_area) and LandRT_ini's local reach list (module_RT.F90 :948-953,
+    getLocalIndx).  udmap_file's entries (i_index, j_index on the routing
+    grid, south-up as WRF holds it; regridweight, REAL*8) are grouped by
+    polygon: polyid repeated ``overlaps`` times, in file order.  Entries off
+    the routing grid are dropped and the rest moved one cell north-east, as
+    wrf_cpl_HYDRO's MPP set-up leaves UDMP2LOCAL (see below); polygons that are not Route_Link links are
+    dropped; each run of entries with one polygon id is one local reach
+    LUDRSL(k), whose cells are every entry and whose "grids" are the entries
+    on a channel pixel (CHANNELGRID >= 0), the latter only with OVRTSWCRT = 1
+    or SUBRTSWCRT = 1.  Weights are stored REAL; each cell's area is the
+    routing grid's dist(:,:,9), and the reach's basin area a REAL*8 sum of
+    area * weight.  ``local_to_link`` is LLINKIDINDX: the 0-based Route_Link
+    index each local reach's REAL*8 sums are written to by updateLinkV."""
+    if udmap_file is None:
+        raise MissingInput("udmap_file is empty (UDMP_OPT = 1 reads the spatial weights)")
+    with _open(udmap_file, "udmap_file (spatialweights.nc)") as ds:
+        what = f"udmap_file {Path(udmap_file).name}"
+        for dim in ("polyid", "data"):
+            if dim not in ds.dimensions:
+                raise ValueError(f"{what} has no dimension {dim} (nf_inq_dimid: {dim})")
+        got = {}
+        for name in ("i_index", "j_index", "polyid", "overlaps", "regridweight"):
+            if name not in ds.variables:
+                raise MissingInput(f"{what} has no variable {name}")
+            v = ds.variables[name]
+            v.set_auto_maskandscale(False)
+            got[name] = np.asarray(v[...]).reshape(-1)
+    ndata, npid = len(got["i_index"]), len(got["polyid"])
+    bi = got["i_index"].astype(np.int64)
+    bj = got["j_index"].astype(np.int64)
+    bw = got["regridweight"].astype(np.float64)
+    polyid = got["polyid"].astype(np.int64)
+    overlaps = got["overlaps"].astype(np.int64)
+    if len(overlaps) != npid or (overlaps < 0).any() or int(overlaps.sum()) != ndata:
+        raise ValueError(f"{what}: overlaps must count the data entries of each polygon "
+                         f"(sum {int(overlaps.sum())}, data {ndata}); readUDMP leaves the rest "
+                         "without a polygon id")
+    if len(set(polyid.tolist())) != npid or (polyid <= 0).any():
+        raise NotImplementedError(f"{what}: polygon ids must be positive and distinct (the "
+                                  "link -> local reach hash keeps one of a repeated id)")
+    links = {int(v): i for i, v in enumerate(dom.reaches["linkid"])}
+    # readUDMP: polygons that are not links become -999, then one id per entry
+    kept = np.where(np.isin(polyid, list(links)), polyid, -999)
+    bufid = np.repeat(kept, overlaps)
+    # get_nprocs_map / pack_decomp: only entries on the routing grid (1-based)
+    on = (bi > 0) & (bi <= dom.ixrt) & (bj > 0) & (bj <= dom.jxrt)
+    # UDMP2LOCAL then keeps i in [local_startx_rt, local_startx_rt + IXRT - 1]
+    # and stores i - local_startx_rt + 1 (j alike).  Coupled to WRF (sys_cpl =
+    # 2) HYDRO_ini sets up MPP through wrf_LAND_set_INIT, which never runs
+    # calculate_start_p, so local_startx_rt and local_starty_rt keep their
+    # initial 0: an entry (i, j) lands on cell (i + 1, j + 1), and entries in
+    # the last column or row are dropped.  WRF's words, kept.
+    bi, bj, bw, bufid = bi[on], bj[on], bw[on], bufid[on]
+    keep = (bi <= dom.ixrt - 1) & (bj <= dom.jxrt - 1)
+    bi, bj = bi + 1, bj + 1
+    ter = cfg.overland or cfg.subsurface
+    # UDMP2LOCAL: a new reach where an entry's id differs from the previous
+    # packed entry's (kept or not); each kept entry sets the reach's id
+    groups = []
+    for e in range(len(bufid)):
+        if bufid[e] > 0 and keep[e]:
+            if not groups or bufid[e] != bufid[e - 1]:
+                groups.append(dict(myid=int(bufid[e]), cells=[], grids=[]))
+            groups[-1]["myid"] = int(bufid[e])
+            groups[-1]["cells"].append(e)
+            if ter and dom.ch_netrt[bj[e] - 1, bi[e] - 1] >= 0:
+                groups[-1]["grids"].append(e)
+    ids = [g["myid"] for g in groups]
+    if len(set(ids)) != len(ids):
+        raise NotImplementedError(f"{what}: a polygon's entries are not contiguous on the "
+                                  "routing grid, so UDMP2LOCAL makes it two local reaches with "
+                                  "one id, which getLocalIndx's hash cannot tell apart")
+    area = dom.dist[8]
+
+    def csr(key):
+        start = np.cumsum([0] + [len(g[key]) for g in groups]).astype(np.int32)
+        idx = np.asarray([e for g in groups for e in g[key]], np.int64)
+        cell = ((bj[idx] - 1) * dom.ixrt + (bi[idx] - 1)).astype(np.int32)
+        return start, cell, bw[idx].astype(F), area[bj[idx] - 1, bi[idx] - 1].astype(F)
+
+    c_start, c_cell, c_w, c_area = csr("cells")
+    g_start, g_cell, g_w, g_area = csr("grids")
+    basns = np.zeros(len(groups), np.float64)
+    for k in range(len(groups)):                  # getUDMP_area, REAL*8 over REAL terms
+        for p in range(c_start[k], c_start[k + 1]):
+            basns[k] += float(F(c_area[p] * c_w[p]))
+    local_to_link = np.asarray([links[i] for i in ids], np.int64)
+    # get_basn_area_nhd -> updateLinkV: REAL*8 per local reach, 0 elsewhere, then REAL
+    basns_area = np.zeros(dom.reaches["nlinksl"], np.float64)
+    basns_area[local_to_link] = basns
+    return dict(nlocal=len(groups), local_to_link=local_to_link,
+                cell_start=c_start, cell=c_cell, cell_weight=c_w, cell_area=c_area,
+                grid_start=g_start, grid=g_cell, grid_weight=g_w, grid_area=g_area,
+                basns_area=basns_area.astype(F))
+
+
+def _nhd_buckets(dom, cfg, parm):
+    """LandRT_ini's UDMP bucket set-up (module_RT.F90 :1247-1300) and
+    readBucket_nhd (module_HYDRO_io.F90 :9274-9420): one bucket per Route_Link
+    reach, defaults coefficient 0.04, exponent 0.2, Zmax 0.1, level 0.05,
+    then GWBUCKPARM's row whose ComID is the reach's link (the first such row)
+    and nhdBuckMask = 1 there (-999 elsewhere: no bucket); the level is Zinit /
+    1000 (m); Loss is read with bucket_loss = 1."""
+    if parm is None:
+        raise MissingInput("GWBUCKPARM_file is empty (UDMP_OPT = 1 reads the NHD bucket "
+                           "parameters)")
+    n = dom.reaches["nlinksl"]
+    with _open(parm, "GWBUCKPARM_file (GWBUCKPARM.nc)") as ds:
+        what = f"GWBUCKPARM_file {Path(parm).name}"
+        if "BasinDim" not in ds.dimensions:
+            raise ValueError(f"{what} has no dimension BasinDim")
+        names = ["Coeff", "Expon", "Zmax", "Zinit", "ComID"] + (["Loss"] if cfg.bucket_loss
+                                                                else [])
+        got = {}
+        for name in names:
+            if name not in ds.variables:
+                raise MissingInput(f"{what} has no variable {name} (readBucket_nhd)")
+            v = ds.variables[name]
+            v.set_auto_maskandscale(False)
+            got[name] = np.asarray(v[...]).reshape(-1)
+    coeff = np.full(n, F(0.04), F)
+    expon = np.full(n, F(0.2), F)
+    zmax = np.full(n, F(0.1), F)
+    zinit = np.full(n, F(0.05), F)
+    loss = np.zeros(n, F)
+    mask = np.full(n, -999, np.int32)
+    links = {int(v): i for i, v in enumerate(dom.reaches["linkid"])}
+    for it, comid in enumerate(got["ComID"].astype(np.int64)):
+        k = links.get(int(comid))
+        if k is None or mask[k] != -999:
+            continue
+        coeff[k], expon[k] = F(got["Coeff"][it]), F(got["Expon"][it])
+        zmax[k], zinit[k] = F(got["Zmax"][it]), F(got["Zinit"][it])
+        if cfg.bucket_loss:
+            loss[k] = F(got["Loss"][it])
+        mask[k] = 1
+    return dict(coeff=coeff, expon=expon, zmax=zmax, loss=loss, mask=mask,
+                z_init=(zinit / F(1000.0)).astype(F))
