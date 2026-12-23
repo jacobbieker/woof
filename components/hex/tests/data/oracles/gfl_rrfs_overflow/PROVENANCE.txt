@@ -7,6 +7,6 @@ Referee: phys GFL MPAS/module_cu_gfl_mpas.F90 with ierrm set to 0 where ierr is 
   module_cu_gfl_deep.F90 / module_cu_gfl_sh.F90, sha256 as in cu_gfl_bf6a4b0.UPSTREAM_SOURCE_HASHES, compiled by
   GNU Fortran 13.3.0 (Ubuntu 24.04, glibc 2.39) with -O3 -ffp-contract=off -fno-tree-vectorize
   -fno-unsafe-math-optimizations and linked with tools/gfl_873b414/tgammaf_cr.c.
-  post_95_crgamma.bin, post_400_crgamma.bin  every array argument but dxcell and areacell, in cu_gfl_bf6a4b0.FIELDS order,
+  post_95_crgamma.bin, post_400_crgamma.bin  every array argument but dxcell, areacell and chem3d_in, in cu_gfl_bf6a4b0.FIELDS order,
                        4-byte little-endian words, [column] or [column, level 1..kte+1].
                        At 400 levels the native driver returns NaN in columns 0, 1 and 3.
