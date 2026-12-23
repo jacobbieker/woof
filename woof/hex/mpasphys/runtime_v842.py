@@ -2925,6 +2925,15 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             if callable(restore_continuation):
                 # After the physics init and the writer: the scheme SAVE flags and the running accumulators.
                 receipt['checkpoint_continuation']=restore_continuation(session=session,diagnostics=diagnostics,dt=dt)
+            # What the physics init formed in the pools (Thompson's aerosol profiles), before the chemistry's start
+            # coupling writes its own numbers over the rows it feeds.
+            initialized_scalars = native.get_field('state','scalars')[...,:-1]
+            registry_scalars = coupling._registry_rows(dycore.atmosphere.state.scalars)
+            if limited_area:
+                # The garbage column (the last) keeps the regional dycore's own word.
+                registry_scalars = registry_scalars[..., :initialized_scalars.shape[-1]]
+            _upload_initialized_scalars(dycore.cp, registry_scalars, initialized_scalars)
+            del initialized_scalars, registry_scalars
             if chemistry is not None:
                 chemistry.bind(dycore=dycore,cache=coupling.physics_cache,coupling=coupling)
                 output.extra_history=chemistry.history_fields
@@ -2949,13 +2958,6 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                 from .solar_diagnostics_v842 import MpasSolarDiagnostics
                 solar=MpasSolarDiagnostics(session,coupling,dycore)
             receipt['output_metadata']=getattr(output,'metadata_receipt',None)
-            initialized_scalars = native.get_field('state','scalars')[...,:-1]
-            registry_scalars = coupling._registry_rows(dycore.atmosphere.state.scalars)
-            if limited_area:
-                # The garbage column (the last) keeps the regional dycore's own word.
-                registry_scalars = registry_scalars[..., :initialized_scalars.shape[-1]]
-            _upload_initialized_scalars(dycore.cp, registry_scalars, initialized_scalars)
-            del initialized_scalars, registry_scalars
             if madwrf is not None:
                 # Init_madwrf_tracers (module_initialize_real.F:4868-4873) on the state the forecast starts from.
                 madwrf.initialize(dycore.atmosphere.state.scalars)

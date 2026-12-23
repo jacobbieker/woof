@@ -45,7 +45,7 @@ FIX = ORACLE / "fixtures" / "restart"
 #: fixture directory -> (gen_restart_inputs case, WRF-Hydro tree)
 CASES = {f"{case}-{v}": (case, f"wrf_{v}") for v, cases in (
     ("471", ("grid-t0", "grid-t1", "reach-t0", "reach-t1", "gw2d-t0", "da-t0")),
-    ("481", ("grid-t0", "reach-t0", "reach-t1"))) for case in cases}
+    ("481", ("grid-t0", "reach-t0", "reach-t1", "udmp-t0", "udmpnudge-t1"))) for case in cases}
 START = datetime.datetime(2020, 1, 1)
 RESTART_AT = datetime.datetime(2020, 1, 1, 0, 2)
 RST = "HYDRO_RST.2020-01-01_{}_DOMAIN1"
@@ -191,6 +191,8 @@ def test_a_run_restarted_from_wrf_hydros_file_is_bitwise(tmp_path, name):
             got.update(cvol=c.cvol)
         if c.bucket is not None:
             got.update(z_gwsubbas=c.z_gw, qout_gwsubbas=c.qout_gw)
+        if c.nhd is not None:                       # UDMP_OPT = 1's buckets, on the links
+            got.update(z_gwsubbas=c.z_nhd, qout_gwsubbas=c.qout_nhd)
         if c.gw2d is not None:
             got.update(gw_head=c.gw2d.ho, gw_excess=c.gw2d.excess, qsgwrt=c.gw2d.qsgwrt,
                        qgw_chanrt=c.gw2d.qgw_chanrt, smcrt=c.gt_out["smcrt"])

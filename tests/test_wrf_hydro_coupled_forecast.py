@@ -705,7 +705,7 @@ def test_a_mismatched_resume_is_refused_by_name(tmp_path, monkeypatch):
     with pytest.raises(restart.RestartMismatchError, match="not coupled to WRF-Hydro"):
         restart.restore_restart(coupled, state, cfg)
     # another WRF-Hydro tree
-    state, cfg, _ = _driver_run(tmp_path, monkeypatch, "c", version="wrf_481")
+    state, cfg, _ = _driver_run(tmp_path, monkeypatch, "c", version="wrf_471")
     with pytest.raises(restart.RestartMismatchError, match="WRF-Hydro version"):
         restart.restore_restart(coupled, state, cfg)
     # another routing option
