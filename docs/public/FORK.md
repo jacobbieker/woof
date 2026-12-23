@@ -4588,7 +4588,10 @@ bands whose ice stays above them: parent snow that melts below the interface is 
 next feedback, and the band's radiation does not see the parent's ice
 cloud above it. A tree with bands
 writes checkpoints and resumes (`--restart`) word for word; it does not
-start from a WRF restart file (wrfrst).
+start from a WRF restart file (wrfrst). `woof check` and the memory
+preflight price what a band holds beside its nest: the shortened state, the
+radiation's full-depth column, the interface coupling and the fallout below.
+Before, a band was priced as a full-depth nest, which was too low.
 
 **Rain and ice that fall through a band's interface (WRF route):
 `carry_fallout` in the band's `partial_nest` table, on by default in correct
