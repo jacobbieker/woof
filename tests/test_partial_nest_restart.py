@@ -131,6 +131,8 @@ CASES = {
     "falling_wdm6": (lambda directory: _falling(directory, 16, 16), 6.0, 3.0, 0, (3, 10)),
     "falling_wdm7": (lambda directory: _falling(directory, 26, 26), 6.0, 3.0, 0, (3, 10)),
     "falling_wsm6": (lambda directory: _falling(directory, 6, 6), 6.0, 3.0, 0, (3, 10)),
+    "falling_milbrandt": (lambda directory: _falling(directory, 9, 9), 6.0, 3.0, 0, (3, 10)),
+    "falling_nssl": (lambda directory: _falling(directory, 18, 18), 6.0, 3.0, 0, (3, 10)),
     "falling_wsm3": (lambda directory: _falling(directory, 3, 3), 6.0, 3.0, 0, (3, 10)),
     "falling_wsm5": (lambda directory: _falling(directory, 4, 4), 6.0, 3.0, 0, (3, 10)),
     "falling_wsm7": (lambda directory: _falling(directory, 24, 24), 6.0, 3.0, 0, (3, 10)),

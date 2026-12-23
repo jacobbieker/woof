@@ -482,6 +482,9 @@ def apply_nssl2_production(
     )
     if bound_workspace is not None:
         coordinator_kwargs["workspace"] = bound_workspace
+    from woof.core import partial_nest_fall
+    if getattr(state, partial_nest_fall.ATTR, ()):
+        coordinator_kwargs["fallout_state"] = state
     run_nssl2_production_step(
         fields.rho,
         fields.dz,

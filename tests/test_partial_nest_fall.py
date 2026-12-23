@@ -17,7 +17,8 @@ from test_partial_nest_run import _skip_strict
 PAIRS = {"thompson": (8, 8), "kessler": (1, 1), "kessler_under_thompson": (8, 1),
          "thompson_aerosol": (28, 28), "thompson_hail": (38, 38), "morrison": (10, 10), "wsm6": (6, 6),
          "wdm5": (14, 14), "wdm6": (16, 16), "wdm7": (26, 26),
-         "wsm3": (3, 3), "wsm5": (4, 4), "wsm7": (24, 24)}
+         "wsm3": (3, 3), "wsm5": (4, 4), "wsm7": (24, 24),
+         "milbrandt": (9, 9), "nssl": (18, 18)}
 INLINE = (3, 4, 6, 14, 16, 24, 26)
 #: Their remap loses what falls in a column's top two levels.
 OPEN_TOP = (6, 14, 16, 26)
@@ -26,6 +27,8 @@ NUMBER_PER_MASS = {8: {"qr": 1.5e6, "qi": 1e9},
                    28: {"qr": 1.5e6, "qi": 1e9, "qc": 1e11},
                    38: {"qr": 1.5e6, "qi": 1e9, "qc": 1e11, "qg": 1e6},
                    10: {"qr": 1.5e6, "qi": 1e9, "qs": 1e7, "qg": 1e6},
+                   9: {"qr": 1.5e6, "qi": 1e9, "qs": 1e7, "qg": 1e6, "qh": 1e5},
+                   18: {"qr": 1.5e6, "qi": 1e9, "qs": 1e7, "qg": 1e6, "qh": 1e5, "qc": 1e11},
                    3: {}, 4: {}, 6: {}, 24: {},
                    14: {"qr": 1.5e6}, 16: {"qr": 1.5e6}, 26: {"qr": 1.5e6}}
 SURFACE = {3: "wsm3_conservative_surface", 4: "wsm5_conservative_surface",
@@ -53,17 +56,22 @@ def falling_band(parent_mp, child_mp, *, build=None, **band):
     for name, q in {"qs": 5e-4, "qi": 1e-4, "qg": 1e-3, "qh": 5e-4}.items():
         if name in FALLING[parent_mp]:
             getattr(p, name)[above] = q
-    if "qr" in NUMBER_OF[parent_mp]:
+    if parent_mp in (9, 18):
+        for name, number in NUMBER_OF[parent_mp].items():
+            getattr(p, number)[above] = NUMBER_PER_MASS[parent_mp][name] * getattr(p, name)[above]
+        if parent_mp == 18:
+            p.qvolg[above], p.qvolh[above] = p.qg[above] / 500.0, p.qh[above] / 800.0
+    elif "qr" in NUMBER_OF[parent_mp]:
         p.nr[above] = 2e3
     if parent_mp == 3:                           # its cloud water is ice, and falls, below 0 C
         p.qc[above] = 1e-4
-    if parent_mp not in (1,) + INLINE:
+    if parent_mp not in (1, 9, 18) + INLINE:
         p.ni[above] = 1e5
     if parent_mp == 10:
         p.ns[above], p.ng[above] = 5e3, 1e3
     if parent_mp == 38:
         p.ng[above], p.qvolg[above] = 1e3, 2e-6
-    if parent_mp in (10, 28, 38):                # cloud water falls there too, in cloudy air
+    if parent_mp in (10, 18, 28, 38):            # cloud water falls there too, in cloudy air
         import cupy as cp
         thb = p.thb if p.thb.ndim == 3 else p.thb[:, None, None]
         theta, sat = (thb + p.thp)[above], 0.0
@@ -73,7 +81,7 @@ def falling_band(parent_mp, child_mp, *, build=None, **band):
             sat = 0.622 * es / (p.p[above] - es)
         p.qv[above] = sat
         p.qc[above] = 1e-3
-        p.nc[above] = 1e8
+        getattr(p, NUMBER_OF[parent_mp].get("qc", "nc"))[above] = 1e8
     p.qr[above, :, ::2] *= np.float32(0.5)       # not uniform, in x or in y
     p.qr[above, ::3] *= np.float32(0.7)
     return nest
@@ -178,7 +186,7 @@ def test_the_default_follows_the_mode_and_the_schemes(tmp_path, monkeypatch):
     for other in (beside, replace(first, carry_fallout=False), replace(first, k_top=band.k_top)):
         assert default_choice(band, wsm6, wsm6, (other,)) == (True, None)
     assert default_choice(band, thompson, thompson, (first,)) == (True, None)
-    for mp in (3, 4, 14, 16, 24, 26):
+    for mp in (3, 4, 9, 14, 16, 18, 24, 26):
         wdm = replace(thompson, mp_physics=mp)
         on, note = default_choice(band, wdm, wdm)
         assert not on and "carry_fallout = true turns it on" in note
@@ -326,7 +334,10 @@ def test_the_band_gains_what_the_parent_drops(pair):
             assert 0.1 < ratio.min() and ratio.max() < 10.0, (q, n, ratio.min(), ratio.max())
         if parent_mp == 38:
             np.testing.assert_allclose(flux["qvolg"], 2e-3 * flux["qg"], rtol=0.1)
-        if parent_mp == 10:
+        if parent_mp == 18:                      # filled at 500 and 800 kg/m3
+            np.testing.assert_allclose(flux["qvolg"] * 500.0, flux["qg"], rtol=0.15)
+            np.testing.assert_allclose(flux["qvolh"] * 800.0, flux["qh"], rtol=0.15)
+        if parent_mp in (10, 18):
             assert flux["qc"].max() > 0.0
 
     top, r = nest.k - 1, nest.band.parent_grid_ratio

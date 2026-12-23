@@ -54,15 +54,20 @@ _ALL = ("qc", "qi", "qs", "qg", "qr")
 FALLING = {1: ("qr",), 3: ("qr", "qc"), 4: ("qr", "qs", "qi"), 14: ("qr", "qs", "qi"),
            6: ("qr", "qs", "qg", "qi"), 16: ("qr", "qs", "qg", "qi"),
            24: ("qr", "qs", "qg", "qh", "qi"), 26: ("qr", "qs", "qg", "qh", "qi"),
-           8: _ALL, 10: _ALL, 28: _ALL, 38: _ALL}
+           8: _ALL, 10: _ALL, 28: _ALL, 38: _ALL,
+           9: ("qi", "qs", "qg", "qh", "qr"), 18: _ALL + ("qh",)}
 #: Morrison's droplet number is a constant of the scheme and does not fall.
 NUMBER_OF = {**{mp: {} for mp in (1, 3, 4, 6, 24)}, **{mp: {"qr": "nr"} for mp in (14, 16, 26)},
              8: {"qi": "ni", "qr": "nr"},
              10: {"qi": "ni", "qs": "ns", "qg": "ng", "qr": "nr"},
              28: {"qc": "nc", "qi": "ni", "qr": "nr"},
-             38: {"qc": "nc", "qi": "ni", "qg": "ng", "qr": "nr"}}
-#: What else is carried by the falling mass (graupel volume).
-CARRIED = {38: ("qvolg",)}
+             38: {"qc": "nc", "qi": "ni", "qg": "ng", "qr": "nr"},
+             9: {"qi": "ni", "qs": "ns", "qg": "ng", "qh": "nh", "qr": "nr"},
+             18: {"qc": "qndrop", "qi": "qni", "qs": "qns", "qg": "qng", "qh": "qnh", "qr": "qnr"}}
+#: What else is carried by the falling mass (graupel and hail volume).
+CARRIED = {38: ("qvolg",), 18: ("qvolg", "qvolh")}
+#: Schemes whose fallout pass holds numbers and volumes per m3.
+PER_VOLUME = (9, 18)
 
 
 def fields_of(mp: int) -> tuple:
@@ -73,7 +78,7 @@ def fields_of(mp: int) -> tuple:
 #: Schemes whose own column kernel sums the fallout, in :func:`fields_of`'s order.
 INLINE = (3, 4, 6, 14, 16, 24, 26)
 #: Carried when the key is set, and not by default: no storm budget yet.
-NOT_BY_DEFAULT = (3, 4, 14, 16, 24, 26)
+NOT_BY_DEFAULT = (3, 4, 9, 14, 16, 18, 24, 26)
 #: The parent-state attribute that holds that kernel's arrays.
 INLINE_ATTR = "_mp_fall_inline"
 #: Set on a band's state when that kernel must keep what falls in its top levels.
@@ -97,8 +102,8 @@ def refuse(pcfg, ccfg) -> None:
     if pair != (8, 1) and (pair[0] != pair[1] or pair[0] not in FALLING):
         raise PartialNestRefused(
             f"carry_fallout with mp_physics {pair[1]} in the band under {pair[0]}: "
-            "carried for Thompson (8, 28, 38), Morrison (10), WSM (3, 4, 6, 24), "
-            "WDM (14, 16, 26) or Kessler (1) in both, and for Kessler under Thompson (8)")
+            "carried for Thompson (8, 28, 38), Morrison (10), Milbrandt-Yau (9), NSSL (18), "
+            "WSM (3, 4, 6, 24), WDM (14, 16, 26) or Kessler (1) in both, and for Kessler under Thompson (8)")
     if pair[0] in (28, 38) and getattr(pcfg, "thompson_version", "wrf_461") == "wrf_39_noaa":
         raise PartialNestRefused(
             "carry_fallout with thompson_version = 'wrf_39_noaa' and mp_physics 28: its "
@@ -307,15 +312,19 @@ class FallThrough:
         for name, plane in zip(self.flux, fell):
             self.flux[name][...] = cp.maximum(plane[self.window[1:]], DTYPE(0.0))
 
-    def before(self) -> None:
+    def before(self, planes=None) -> None:
+        """``planes``: the pass's own arrays by name, else the parent's."""
         for n, name in enumerate(self.fields):
-            self.saved[n] = getattr(self.nest.parent, name)[self.window]
+            self.saved[n] = self._now(planes, name)
 
-    def _lost(self, name):
-        now = getattr(self.nest.parent, name)[self.window]
-        return (self.mass * (self.saved[self.fields.index(name)] - now)).sum(axis=0)
+    def _now(self, planes, name):
+        return (getattr(self.nest.parent, name) if planes is None else planes[name])[self.window]
 
-    def after(self) -> None:
+    def _lost(self, name, planes=None, weight=None):
+        weight = self.mass if weight is None else weight
+        return (weight * (self.saved[self.fields.index(name)] - self._now(planes, name))).sum(axis=0)
+
+    def after(self, planes=None) -> None:
         import cupy as cp
         parent, zero = self.nest.parent, DTYPE(0.0)
         self.left = self.ratio
@@ -325,14 +334,21 @@ class FallThrough:
             here = cp.maximum(self.saved[2, 0], parent.qr[self.window][0]) > zero
             self.flux["qr"][...] = cp.maximum(cp.where(here, lost, zero), zero)
             return
+        weight = self.mass
+        if int(self.nest.pcfg.mp_physics) in PER_VOLUME:      # per m3 to per kg
+            weight = weight * parent.alt[self.window]
         for name in self.falling:
-            self.flux[name][...] = cp.maximum(self._lost(name), zero)
+            self.flux[name][...] = cp.maximum(self._lost(name, planes), zero)
+        for name in self.carried:
+            self.flux[name][...] = cp.maximum(self._lost(name, planes, weight), zero)
         for name, number in self.numbers.items():
-            q = self.saved[self.fields.index(name), 0] + getattr(parent, name)[self.window][0]
-            n = self.saved[self.fields.index(number), 0] + getattr(parent, number)[self.window][0]
+            q = self.saved[self.fields.index(name), 0] + self._now(planes, name)[0]
+            n = self.saved[self.fields.index(number), 0] + self._now(planes, number)[0]
+            if weight is not self.mass:
+                n = n * parent.alt[self.window][0]
             top = self.flux[name] * cp.where(q > zero, n / cp.maximum(q, DTYPE(1e-20)), zero)
             self.flux[number][...] = cp.minimum(
-                cp.maximum(self._lost(number), DTYPE(0.25) * top), top)
+                cp.maximum(self._lost(number, planes, weight), DTYPE(0.25) * top), top)
 
     def enter(self) -> None:
         """Add one child step's part to the band's top level."""
@@ -366,16 +382,17 @@ class FallThrough:
         update_diagnostics(c, nest.ccfg.hypsometric_opt)
 
 
-def before(state) -> None:
-    """The adapters' call ahead of a parent's fallout pass."""
+def before(state, planes=None) -> None:
+    """The adapters' call ahead of a parent's fallout pass; ``planes``: the
+    arrays it works on, by name, where they are not the state's own."""
     for fall in getattr(state, ATTR, ()):
-        fall.before()
+        fall.before(planes)
 
 
-def after(state) -> None:
+def after(state, planes=None) -> None:
     """The adapters' call behind it."""
     for fall in getattr(state, ATTR, ()):
-        fall.after()
+        fall.after(planes)
 
 
 def before_tendencies(state, planes, col0=0) -> None:
