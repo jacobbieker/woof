@@ -332,6 +332,9 @@ def test_mad_wrf_tracers_nudge_the_waters_before_the_microphysics():
     madwrf_dt_nudge minutes (here 2: steps 0 and 1 of 60 s, not step 2).
     MAD-WRF's own microphysics (mp_physics=96) is empty, so phase two is the
     nudge alone; with tracer_pblmix=0 phase one leaves the tracers alone."""
+    import os
+    if os.environ.get("WOOF_BACKEND", "").strip().lower() in ("mlx", "cpu"):
+        pytest.skip("the nudge is the WRF route's NVRTC kernel; madwrf_opt=2 is refused off CUDA")
     from woof.core.madwrf import cloud_tracer_nudge_np
 
     physics = dict(suite.MPAS_DEFAULT_PHYSICS, mp_physics=96, madwrf_opt=2, tracer_pblmix=0,
