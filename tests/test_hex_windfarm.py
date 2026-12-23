@@ -520,3 +520,130 @@ def test_the_power_window_reads_each_turbine_column_word_for_word(tmp_path):
     with netCDF4.Dataset(path) as ds:
         assert list(ds["grid_i"][:]) == [10] * 4 + [40] * 2 + [77] * 2
         assert ds["POWER_FARM"][...] > 0
+
+
+# ---------------------------------------------------------------------------
+# --wind-farms on a limited-area MPAS suite run
+
+
+def _regional_mesh(n=9, dx=3000.0):
+    """A limited-area patch: the outer ring of the n x n lattice is the
+    boundary zone (bdyMaskCell 1, then 2 one row in), the rest interior."""
+    from types import SimpleNamespace
+
+    lat, lon = _lattice(n, dx)
+    j, i = np.divmod(np.arange(n * n), n)
+    ring = np.minimum.reduce([i, j, n - 1 - i, n - 1 - j])
+    mask = np.where(ring == 0, 1, np.where(ring == 1, 2, 0)).astype(np.int32)
+    area = np.full(lat.size, dx * dx * math.sqrt(3) / 2)
+    return SimpleNamespace(arrays={"latCell": np.radians(lat), "lonCell": np.radians(lon),
+                                   "areaCell": area, "bdyMaskCell": mask})
+
+
+def test_the_regional_placement_is_the_woof_routes_on_the_same_cells():
+    """The MPAS suite route's regional placement and the WOOF route's
+    (interior_columns on the padded physics columns, as fitch_wrf and the
+    solar sites build it) put every interior point in the same cell and
+    refuse the same boundary and outside points."""
+    from woof.hex.solar_sites import placement_of
+    from woof.hex.wind_farm import regional_placement
+    from woof.windfarm.cells import CellPlacementRefused, place_on_cells
+
+    mesh = _regional_mesh()
+    n = mesh.arrays["latCell"].size
+    r2 = regional_placement(mesh, n)
+    r1 = placement_of(mesh, is_regional=True)
+    assert r1.interior.size == n + 1 and not r1.interior[-1]
+    assert np.array_equal(r2.interior, r1.interior[:n])
+    assert np.array_equal(r2.interior, mesh.arrays["bdyMaskCell"] == 0)
+    rng = np.random.default_rng(7)
+    inner = np.flatnonzero(r2.interior)
+    picks = rng.choice(inner, 20)
+    lat = np.degrees(mesh.arrays["latCell"][picks]) + rng.uniform(-3e-3, 3e-3, picks.size)
+    lon = np.degrees(mesh.arrays["lonCell"][picks]) + rng.uniform(-3e-3, 3e-3, picks.size)
+    names = [f"t{k}" for k in range(picks.size)]
+    want = place_on_cells(r1, lat, lon, names)     # 300 m of jitter on 3 km cells stays inside
+    assert np.array_equal(place_on_cells(r2, lat, lon, names), want)
+    edge = int(np.flatnonzero(mesh.arrays["bdyMaskCell"] == 2)[0])
+    point = ([np.degrees(mesh.arrays["latCell"][edge])], [np.degrees(mesh.arrays["lonCell"][edge])], ["edge"])
+    for placement in (r1, r2):
+        with pytest.raises(CellPlacementRefused, match="boundary columns: edge"):
+            place_on_cells(placement, *point)
+        with pytest.raises(CellPlacementRefused, match="outside this mesh: far"):
+            place_on_cells(placement, [10.0], [10.0], ["far"])
+
+
+def test_the_regional_placement_refuses_a_short_mesh():
+    from woof.hex.wind_farm import regional_placement
+
+    mesh = _regional_mesh()
+    with pytest.raises(ValueError, match="against nCellsSolve"):
+        regional_placement(mesh, mesh.arrays["latCell"].size + 1)
+    assert regional_placement(mesh, 10).interior.size == 10
+
+
+def test_the_region_door_refuses_what_the_forecast_would_before_anything_runs(tmp_path):
+    from woof.hex.wind_farm import regional_door_refusal
+
+    table = tmp_path / "farm.json"
+    table.write_text("{}")
+    mynn = ["--physics-suite=convection_permitting"]
+    assert regional_door_refusal(mynn) is None
+    assert regional_door_refusal([*mynn, "--wind-farms=off"]) is None
+    assert regional_door_refusal([*mynn, f"--wind-farms={table}"]) is None
+    assert "multi-card" in regional_door_refusal([*mynn, f"--wind-farms={table}"], ranks=True)
+    assert "multi-card" in regional_door_refusal([*mynn, f"--wind-farms={table}", "--samehost-devices=0,1"])
+    assert "no such turbine table" in regional_door_refusal([*mynn, f"--wind-farms={tmp_path / 'none.json'}"])
+    assert "require MYNN" in regional_door_refusal(
+        ["--physics-suite=mesoscale_reference", f"--wind-farms={table}"])
+    assert "WOOF-ArWen" in regional_door_refusal([f"--wind-farms={table}"])
+
+
+def _cell_table(path, mesh, cells):
+    import json
+
+    path.write_text(json.dumps(dict(
+        schema="gpuwm-wind-farm.v1", types={"example": dict(curve=[[0, .8, .4], [30, .8, .4]])},
+        turbines=[dict(id=f"t{k}", type="example", hub_height_m=100., rotor_diameter_m=120.,
+                       latitude=float(np.degrees(mesh.arrays["latCell"][c])),
+                       longitude=float(np.degrees(mesh.arrays["lonCell"][c])))
+                  for k, c in enumerate(cells)])))
+    return path
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_the_voronoi_farm_takes_the_regional_placement(tmp_path):
+    """With a placement the turbines stand where the host rule puts them, a
+    boundary turbine is refused by name, and the drag lands only there; the
+    GPU placement (no placement) agrees on interior points."""
+    from types import SimpleNamespace
+    import cupy as cp
+    from woof.core.wind_farm import attach_voronoi_wind_farm
+    from woof.hex.wind_farm import regional_placement
+    from woof.windfarm.cells import CellPlacementRefused
+
+    mesh = _regional_mesh()
+    a = mesh.arrays
+    n = a["latCell"].size
+    placement = regional_placement(mesh, n)
+    zi = cp.broadcast_to(cp.arange(41, dtype=cp.float32)[:, None] * 10, (41, n)).copy()
+    kw = dict(latitude=cp.asarray(a["latCell"], cp.float32), longitude=cp.asarray(a["lonCell"], cp.float32),
+              area=cp.asarray(a["areaCell"], cp.float32), z_interface=zi)
+    cells = [40, 30, 50]
+    cfg = SimpleNamespace(wind_farm_table=str(_cell_table(tmp_path / "in.json", mesh, cells)), dt=1.)
+    host = attach_voronoi_wind_farm(cfg, placement=placement, **kw)
+    gpu = attach_voronoi_wind_farm(cfg, **kw)
+    assert cp.asnumpy(host.col).tolist() == cells == cp.asnumpy(gpu.col).tolist()
+    atmosphere = dict(z_interface=zi, u=cp.full((40, n), 8, cp.float32), v=cp.zeros((40, n), cp.float32),
+                      rho=cp.full((40, n), 1.2, cp.float32))
+    fields = dict(qke=cp.ones((40, n), cp.float32), qke_adv=cp.ones((40, n), cp.float32))
+    rates = dict(du=cp.zeros((40, n), cp.float32), dv=cp.zeros((40, n), cp.float32))
+    host.apply_mynn(atmosphere, fields, rates)
+    touched = np.flatnonzero(cp.asnumpy(cp.any(rates["du"] != 0, axis=0)))
+    assert touched.tolist() == sorted(cells)
+    assert placement.interior[touched].all()
+    edge = int(np.flatnonzero(a["bdyMaskCell"] == 1)[0])
+    cfg = SimpleNamespace(wind_farm_table=str(_cell_table(tmp_path / "edge.json", mesh, [40, edge])), dt=1.)
+    with pytest.raises(CellPlacementRefused, match=r"boundary columns: t1 \(column"):
+        attach_voronoi_wind_farm(cfg, placement=placement, **kw)
