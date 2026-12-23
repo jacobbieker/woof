@@ -193,7 +193,7 @@ def tier_units() -> dict[str, tuple]:
         ("gf", "GF_KMAX", (40,) + exact, (("GF_DEEP_EVAP_BOOKING", 1),)),
         ("gsfcsw", "GSFC_KMAX", (128, 256), ()),
         ("gsfcgce4ice_aux", "G4_AUX_KMAX", exact, ()),
-        ("goddard", "GDD_MAX_LEVELS", (32, 64, 128, 256), ()),
+        ("goddard", "GDD_MAX_LEVELS", (32, 64, 128, 256), ()),  # 256 in frame: CUDA only
         ("rrtmgp_rte", "RRTMGP_MAX_LAYERS", exact, ()),
         ("rrtmg_lw", "RLW_MAXLAY", exact[1:], ()),
         ("gfs_rrtmgp", "MAXLAY", (64, 128, 256), ()),
@@ -204,6 +204,8 @@ def tier_units() -> dict[str, tuple]:
     units = [(unit, ((macro, int(depth)),) + tuple(extra)) for unit, macro, depths, extra in rows for depth in depths]
     units += [("flg_column", (("FLG_NV1", nz + 1),) + tuple(nvx_defines(nz))) for nz in (64, 100, 128, 256)]
     units += [(unit, column_workspace.unit_defines(unit, nz)) for unit in column_workspace.UNITS for nz in exact]
+    units += [("goddard", (("GDD_MAX_LEVELS", nz), (column_workspace.WORKSPACE_DEFINE, 1)))
+              for nz in (160, 256)]  # Metal takes the workspace above 128
     for unit, macro in column_workspace.FRAME_UNITS.items():
         for nz in exact[3:]:  # Metal keeps two of them in thread memory
             deep = (((macro, nz),) if unit in column_workspace.METAL_THREAD_MEMORY
