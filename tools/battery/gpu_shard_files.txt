@@ -2808,6 +2808,7 @@ tests/test_mpas_ocean_units_parity.py
 tests/test_nest_held.py
 tests/test_physics_cell_dx_gpu.py
 tests/test_radtran_refusals.py
+tests/test_route_host_transfers_gpu.py
 tests/test_rrtmgp_fast_form.py
 tests/test_shinhong_cell_dx_gpu.py
 tests/test_torch_gate_words.py
