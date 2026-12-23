@@ -560,12 +560,14 @@ saturation, but limits what deposition and nucleation take from vapour only
 above ice saturation. Near 160 K water saturation is the lower of the two and
 ice saturation is set to it, so just below saturation nucleation can take more
 vapour than the cell has: native WRF 4.6.1 turns 5.9e-9 kg/kg into -4.05e-6.
-After WRF's own calculation, the correction computes the cells that would end
-with negative vapour again. There it scales nucleation and deposition to the
+After WRF's own calculation of the processes, the correction computes the cells
+that take more vapour than they hold again. There it scales nucleation and deposition to the
 vapour the cell holds, with the ice and heat they make; crystal numbers are not
 scaled, as in WRF's own limiter. Rounding can still leave vapour a trace below
-zero, and the cell's largest condensate then gives that back. No other cell is
-written, so columns whose vapour never went negative keep WRF's words. Exact
+zero, and the cell's largest condensate then gives that back. That step also fills
+vapour that arrived negative, for example from transport, where the condensate
+is enough; with less condensate it stays negative. No other cell is written, so
+columns whose processes never take more vapour than there is keep WRF's words. Exact
 mode leaves the arithmetic as WRF has it.
 
 Goddard GCE (`mp_physics = 97`) is implemented but unverified. It carries

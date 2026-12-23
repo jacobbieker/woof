@@ -796,8 +796,9 @@ WRF's aerosol-aware Morrison microphysics (`mp_physics = 40`), per domain on
 the same terms. In air near 160 K, WRF can form more new ice in one step than
 the cell has vapour, and leaves the vapour negative (about -4e-6 kg/kg in the
 test case). With `true` the new ice and the heat it releases are scaled to the
-vapour that is there, so water and energy still balance. It acts only where
-vapour would end the call negative; a column where it would not keeps WRF's words. Off,
+vapour that is there, so water and energy still balance. It acts only in cells
+whose processes would take more vapour than there is, and in cells that arrive
+with negative vapour; other columns keep WRF's words. Off,
 and in exact mode, the arithmetic is WRF's. It is not a WRF namelist key; set
 it in the TOML.
 
@@ -1652,8 +1653,10 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 A checkpoint resumes only under the arithmetic it was written with; a
 mismatch is refused, and the refusal names the key to set. A checkpoint from
 before `gf_thin_layer_downdraft`, `temf_calm_exchange_floor` or
-`morrison_aero_vapour_limit` existed resumes without that correction, with one
-line saying so; a configuration that turns the key on itself is refused.
+`morrison_aero_vapour_limit` existed resumes
+without that correction, with one line saying so, also under
+`woof_quirk_corrections = "all"`; a configuration that names the key and turns
+it on is refused.
 
 Data assimilation (`woof var`, docs/var.md) takes its WRFDA quirks as
 options, not `[shared]` keys. Hybrid 4D-Var (`--4dvar` with an ensemble,

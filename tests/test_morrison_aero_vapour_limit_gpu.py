@@ -49,13 +49,13 @@ def _columns():
     return {name: value.astype(np.float32) for name, value in a.items()}
 
 
-def _run(columns, limit, dt):
+def _run(columns, limit, dt, **inputs):
     import cupy as cp
     from woof.core.morrison_aero import launch_morrison_aero
     fields = {name: cp.asarray(value) for name, value in columns.items()}
     surface = [cp.zeros((1, NCOL), cp.float32) for _ in range(7)]
     launch_morrison_aero(*(fields[n] for n in SPECIES + ["pii", "pres", "dz"]), *surface, dt,
-                         positive_sedimentation=True, vapour_limit=limit)
+                         positive_sedimentation=True, vapour_limit=limit, **inputs)
     out = {name: cp.asnumpy(fields[name]) for name in SPECIES}
     out["rain"] = cp.asnumpy(surface[0])
     return out
@@ -101,8 +101,65 @@ def test_vapour_stays_non_negative_and_only_columns_that_went_negative_move(dt):
     assert energy_error(limited) < 1.2 * energy_error(wrf)
 
 
+def _inputs(case):
+    """What the scheme reads with a cumulus scheme's detrainment, or with prescribed aerosol (aercu_opt = 2)."""
+    import cupy as cp
+    shape = (NZ, 1, NCOL)
+    if case == "cumulus":
+        rate = np.random.default_rng(2).uniform(0, 2e-8, (3,) + shape).astype(np.float32)
+        return dict(zip(("qrcuten", "qscuten", "qicuten"), map(cp.asarray, rate)))
+    full = {"w": 0.5, "kzh_up": 5.0, "efcg": 0.0, "efig": 0.0, "efsg": 0.0, "wact": 0.0}
+    return dict({name: cp.full(shape, value, cp.float32) for name, value in full.items()}, aercu_opt=2,
+                aerocu=cp.full((10,) + shape, 0.3, cp.float32), ccn=cp.zeros((7,) + shape, cp.float32))
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("case", ["cumulus", "aerosol"])
+def test_the_other_inputs_keep_vapour_non_negative_too(case):
+    columns = _columns()
+    wrf, limited = (_run(columns, limit, 20.0, **_inputs(case)) for limit in (False, True))
+    negative = wrf["qv"] < 0
+    assert negative.any() and (limited["qv"] >= 0).all()
+    untouched = ~negative.any(axis=0)
+    assert untouched.sum() > 1000
+    for name in SPECIES + ["rain"]:
+        assert np.isfinite(limited[name]).all(), name
+        assert np.array_equal(limited[name][..., untouched].view(np.uint32),
+                              wrf[name][..., untouched].view(np.uint32)), name
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("on", [True, False])
+def test_a_run_hands_the_correction_to_the_kernel(on, monkeypatch):
+    """The limit is a launch argument; the run's setting must reach it."""
+    import cupy as cp
+    from types import SimpleNamespace
+    from woof.config import RunConfig
+    from woof.core import microphysics, morrison, morrison_aero
+
+    class Launched(Exception):
+        pass
+
+    def launch(*args, **kwargs):
+        raise Launched(kwargs["vapour_limit"])
+    monkeypatch.setattr(morrison_aero, "launch_morrison_aero", launch)
+    monkeypatch.setattr(morrison, "_prepare_fields", lambda *a: None)
+    monkeypatch.setattr(morrison, "launch_exner", lambda *a: None)
+    monkeypatch.setattr(microphysics, "save_pre_mp_theta", lambda state: None)
+    field = cp.zeros((4, 1, 4), cp.float32)
+    names = ("p thb phb thp php qv qc qr qi qs qg ni ns nr ng nc effc effi effs effr").split()
+    state = SimpleNamespace(scratch=lambda shape, name: cp.zeros(shape, cp.float32),
+                            w=cp.zeros((5, 1, 4), cp.float32), **dict.fromkeys(names, field))
+    cfg = RunConfig(nx=4, ny=1, nz=4, dx=3000.0, dy=3000.0, ztop=8000.0, dt=5.0, run_seconds=0.0,
+                    moist=True, mp_physics=40, morrison_aero_vapour_limit=on)
+    with pytest.raises(Launched) as seen:
+        morrison_aero.apply(state, cfg, 5.0)
+    assert seen.value.args == (on,)
+
+
 @pytest.mark.gpu
 def test_the_same_holds_in_fast_numerics():
     """The production default: the battery pins strict, and fast lets the two variants contract differently."""
     from _numerics_child import run
-    run(__file__, ["test_vapour_stays_non_negative_and_only_columns_that_went_negative_move"], "fast", "0")
+    run(__file__, ["test_vapour_stays_non_negative_and_only_columns_that_went_negative_move",
+                   "test_the_other_inputs_keep_vapour_non_negative_too"], "fast", "0")

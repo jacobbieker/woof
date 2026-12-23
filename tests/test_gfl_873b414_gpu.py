@@ -224,3 +224,19 @@ def test_the_native_words_hold_in_fast_numerics():
     run(__file__, ["test_gfl_replays_the_native_wrf480_columns_word_for_word",
                    "test_gfl_follows_the_referee_after_its_downdraft_gamma_overflows",
                    "test_the_thin_layer_downdraft_changes_only_the_columns_wrf_loses"], "fast", "0")
+
+
+@pytest.mark.gpu
+def test_a_run_hands_the_correction_to_the_kernel(monkeypatch):
+    """The flag above is a launch argument: a run in correct mode passes it."""
+    pytest.importorskip("cupy")
+    from woof.core import gfl_873b414 as gfl
+    import test_gf_active_column_gpu as route
+    given, launch = [], gfl.launch_lane_columns
+
+    def seen(*args, **kwargs):
+        given.append(kwargs.get("thin_layer_downdraft"))
+        return launch(*args, **kwargs)
+    monkeypatch.setattr(gfl, "launch_lane_columns", seen)
+    route._run(monkeypatch, None)
+    assert given and set(given) == {True}
