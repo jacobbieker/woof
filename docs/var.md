@@ -2312,6 +2312,15 @@ increments larger than the humidity itself are not predicted. Give the backgroun
 humidity variance that falls with height, or turn the limiter off
 (`config_monotonic: false`), which changes the window's forecast.
 
+**Fast and strict numerics.** Each mode's adjoint is the transpose of its own tangent linear (3.6e-14 or
+better on x1.2562), and for smooth increments its gradient matches differences of its own forecast to 0.3% or better.
+The two adjoints can still differ in a few scalar values, by tens of percent of the largest, where
+rounding decides whether the limiter's scale factor is at its 0 or 1 bound, or whether a transported value
+is clipped at zero. Most of these are hydrometeors with a value of exactly zero, where the forecast's response to
+an increase and to a decrease differs and neither adjoint is a good guide. Hydrometeors are not in the
+control. The control's gradient, about each mode's own run, agrees to 0.2% of its largest value in temperature,
+wind and surface pressure; one or two of 15,372 humidity values differ by about 10%.
+
 There is no external oracle: MPAS-JEDI has no tangent-linear MPAS. The gates
 (`tests/test_hex_var_window.py`) are finite differences and dot products of every change of
 variables and of the window itself on x1.2562.
