@@ -5061,8 +5061,8 @@ def _construct_device_stack(
     from woof.hex import arwen_les
     les = None
     if arwen_les.active(host["config"]):
-        from woof.hex.cuda_les_v842 import ResidentLesV842
-        les = ResidentLesV842(
+        from woof.hex.sms3dtke_frame import resident_les_v842
+        les = resident_les_v842(
             prepared.mesh, prepared.vertical, prepared.reference_wind_profiles,
             host["config"], host["scalar_names"], host["les_theta_initial"])
     if regional is None:

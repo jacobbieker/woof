@@ -2331,10 +2331,17 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
         # The v8.4.2 LES dissipation module (mpas_atm_dissipation_models.F)
         # at the native RK boundary, mpas_atm_time_integration.F:6331-6390.
         # Default (LES off, no scalar mixing) runs never construct it.
-        from ..cuda_les_v842 import ResidentLesV842
+        from ..sms3dtke_frame import active as _sms_active, resident_les_v842
+        if _sms_active(dycore_config) and getattr(config,'mode','exact')!='correct':
+            # woof's SMS-3DTKE (km_opt=5): MPAS-A v8.4.2 has no counterpart to be word-exact against.
+            raise ValueError("config_les_model = 'sms_3dtke' (WRF km_opt=5) is a woof extension, not an MPAS-A "
+                             "option: exact mode refuses it; run config_physics_mode = 'correct'")
+        if _sms_active(dycore_config) and str(layout.configs.get('config_pbl_scheme','off')).strip() not in ('off','none'):
+            raise ValueError("config_les_model = 'sms_3dtke' (WRF km_opt=5) replaces the PBL scheme, as WRF requires "
+                             "bl_pbl_physics = 0: set config_pbl_scheme = 'off'")
         hydration=NativePoolHydration(None,layout,payload)
-        les=ResidentLesV842(mesh,grid.vertical_grid,profiles,dycore_config,names,
-                            hydration.field_buffer('mesh','t_init')[...,:-1])
+        les=resident_les_v842(mesh,grid.vertical_grid,profiles,dycore_config,names,
+                              hydration.field_buffer('mesh','t_init')[...,:-1])
     # Select the factory only after variant and IAU wrappers are resolved.
     build_dycore = getattr(execution, 'build_dycore', None)
     factory = driver_type.from_host
@@ -3190,7 +3197,13 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                             callback = diagnostics.prepare_step(step=step, dt=dt)
                             if callback is not None:
                                 acoustic_output['acoustic_output_callback'] = callback
-                        if les is not None and les.frame['les_surface_opt'] == 2:
+                        if les is not None and hasattr(les,'set_closure_surface'):
+                            # SMS-3DTKE (woof.hex.sms3dtke_frame) reads the surface layer's columns.
+                            les.set_closure_surface({
+                                name: session.field('diag_physics',name) for name in ('ust','hfx','qfx','br','rmol','wspd')
+                                if ('diag_physics',name) in native._fields
+                            })
+                        elif les is not None and les.frame['les_surface_opt'] == 2:
                             # les_surface='varying' reads the physics fluxes
                             # (mpas_atm_dissipation_models.F:919,1533-1534).
                             les.set_surface_fluxes({

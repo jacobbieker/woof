@@ -9,7 +9,7 @@ def active(config):
 
 def model_row(config):
     row = species_row_for_selector(config.config_microp_scheme)
-    if getattr(config, "config_les_model", "none") == "prognostic_1.5_order":
+    if getattr(config, "config_les_model", "none") in ("prognostic_1.5_order", "sms_3dtke"):
         return row.with_extras((SpeciesDeclaration(
             "tke", ENERGY, True, "tke",
             "specific subgrid turbulent kinetic energy (m2 s-2)"),))

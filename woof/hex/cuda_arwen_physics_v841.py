@@ -2307,6 +2307,10 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
         fluxes = self._seam.surface_fluxes_device()
         for target, source in (("ustm", "ust"), ("hfx", "hfx"), ("qfx", "qfx")):
             les.set(target, fluxes[source])
+        if hasattr(les, "set_closure_surface"):
+            # SMS-3DTKE (woof.hex.sms3dtke_frame) also reads br, rmol and wspd.
+            from woof.hex.sms3dtke_frame import SURFACE_FIELDS
+            les.set_closure_surface(self._seam.surface_fields_device(SURFACE_FIELDS))
         les.counts["arwen_surface_flux_bindings"] += 1
 
     def computes_reflectivity(self) -> bool:

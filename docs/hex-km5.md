@@ -1,6 +1,6 @@
 # SMS-3DTKE (`km_opt=5`) on the hex mesh: design
 
-Status: design, phased PRs. Correct mode only. A woof extension, not an
+Status: wired (opt-in). Correct mode only. A woof extension, not an
 MPAS-A option.
 
 MPAS-A v8.4.2 has no SMS-3DTKE. Its `config_les_model` offers
@@ -56,6 +56,14 @@ route. The C-grid averaging (four-corner d12, two-face d13/d23, the u/v face
 pairs) becomes cell-centred or two-cell edge averaging, and eta-level
 coupling becomes height-coordinate coupling.
 
+## Selecting it
+
+`woof hex forecast --physics km_opt=5 --pbl off`, or `--les-model sms_3dtke
+--pbl off`; on the MPAS suite route `config_les_model = 'sms_3dtke'` with
+`config_pbl_scheme = 'off'`. Exact mode refuses it at the door and in the
+runtime. The PBL height and top level are held by the frame
+(`Sms3dtkeLesV842.boundary_layer()`); they are not yet written to history.
+
 ## Verification
 
 No MPAS oracle exists, so nothing here is word-exact against a reference.
@@ -76,7 +84,7 @@ No MPAS oracle exists, so nothing here is word-exact against a reference.
    the column integral to rounding with a surface flux
    (`sum tend/rdzw = flux`), stay bounded for large dt (diagonally dominant
    M-matrix) and keep TKE non-negative.
-4. Planar comparison (wiring PR). A doubly periodic planar hex mesh and a
+4. Planar comparison (NOT YET RUN). A doubly periodic planar hex mesh and a
    WRF grid of equal cell area and identical levels, same initial sounding
    and surface fluxes, a short dry convective boundary layer run: compare
    horizontally averaged profiles of theta, TKE and K, and the PBL height,

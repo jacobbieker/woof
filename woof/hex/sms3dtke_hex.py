@@ -210,7 +210,7 @@ class Sms3dtkeHex:
             I32(self.maxedges)))
 
     def closure(self, *, theta_m, qv, rho_zz, zz, zgrid, ucell, vcell, u, v, w, tke, bn2,
-                ust, hfx, br, rmol, wspd, fzm, fzp, tke_tend, dt):
+                ust, hfx, br, rmol, wspd, tke_tend, dt):
         """The once-per-step closure up to the TKE source; K and L_DISS in ``ws``."""
         self.prepare(theta_m=theta_m, qv=qv, rho_zz=rho_zz, zz=zz, zgrid=zgrid,
                      ucell=ucell, vcell=vcell)

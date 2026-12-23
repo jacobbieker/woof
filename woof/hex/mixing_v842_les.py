@@ -4270,11 +4270,21 @@ def validate_les_configuration(config, *, les_dissipation=None) -> tuple[int, in
         raise ConfigurationRefusal(knob, getattr(config, knob), reason, admitted)
     model = (les_model_from_string(config.config_les_model)
              if isinstance(config.config_les_model, str) else -1)
+    if config.config_les_model == "sms_3dtke":
+        # woof's SMS-3DTKE frame (woof.hex.sms3dtke_frame), not an MPAS-A selector.
+        from .sms3dtke_frame import refusal
+        problem = refusal(config)
+        if problem is not None:
+            refuse("config_les_model", problem, "correct mode with config_pbl_scheme='off'")
+        model = 3
+        if les_dissipation is not None and not hasattr(les_dissipation, "set_closure_surface"):
+            refuse("config_les_model", "the connected LES frame does not run SMS-3DTKE",
+                   "woof.hex.sms3dtke_frame.resident_les_v842")
     surface = (les_surface_from_string(config.config_les_surface)
                if isinstance(config.config_les_surface, str) else -1)
     if model < 0:
         refuse("config_les_model", "unknown native LES model selector",
-               "none, 3d_smagorinsky, or prognostic_1.5_order")
+               "none, 3d_smagorinsky, prognostic_1.5_order, or woof's sms_3dtke")
     if surface < 0:
         refuse("config_les_surface", "unknown native LES surface selector",
                "none, specified, or varying")
