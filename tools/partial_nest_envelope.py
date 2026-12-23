@@ -13,6 +13,8 @@ feedback: the "before"), and the chain's gravity wave one-way.  Writes one
 JSON receipt with the device, the commit and every metric;
 ``tests/test_partial_nest_envelope.py`` re-runs the cases and holds them
 inside the envelope this receipt measured.
+``--rest-seeds``: only records the resting cases' spurious wind over nine
+starts (unseeded and seeds 1 to 8) in the receipt that is there.
 Default output: tests/data/receipts/partial-nest-d4/envelope-<backend>.json.
 """
 
@@ -47,9 +49,47 @@ def _device() -> dict:
     return out
 
 
+REST_NOTE = """child_w_max_abs of the resting cases is the noise of one start, so the test \
+holds the mean of three starts to 1.25 times the mean of nine."""
+#: Measured on an RTX A6000, so only CUDA's receipt carries it.
+CUDA_REST_NOTE = """ Recorded again on 2026-12-23: \
+#1167 (diff_6th_rate_per_second, on by default in correct mode) makes the sixth-order filter's \
+damping per second independent of the step, so at these cases' 12 s (3 km) each step filters less \
+than before. The filter stays, for what it gains (old form / new form):
+peak wind at rest, 1e-4 m/s, mean of nine starts: one band 9.7 / 11.2 at 12 s, 9.4 / 10.7 at \
+15 s, 8.7 / 8.7 at 18 s (the step a run would use); chain 6.9 / 8.4, 7.5 / 7.5, 7.2 / 7.2.
+change of the band's w when the step is halved, rms m/s: gravity wave 12 to 6 s 0.0039 / 0.0028, \
+6 to 3 s 0.0047 / 0.0032; bubble 0.216 / 0.074, 0.238 / 0.053.
+rmse of w against the all-fine run at 12 s: gravity wave 0.01936 / 0.01918, chain gravity wave \
+0.00796 / 0.00780, bubble 0.643 / 0.643, moist bubble 1.608 / 1.677 (one run each)."""
+
+
+def rest_seeds(path: Path, commit: str, dirty: bool) -> int:
+    import statistics
+
+    from woof.verify.partial_nest_envelope import run_case
+    receipt = json.loads(path.read_text())
+    out = {"commit": commit, "tree_dirty": dirty,
+           "note": REST_NOTE + (CUDA_REST_NOTE if receipt["backend"] == "cuda" else ""),
+           "written": datetime.now(timezone.utc).isoformat(timespec="seconds"), "cases": {}}
+    for name in ("rest", "chain_rest"):
+        t0 = time.perf_counter()
+        got = [float(run_case(name, timing=False, references=False, seed=seed)["child_w_max_abs"])
+               for seed in (None, *range(1, 9))]
+        out["cases"][name] = {"child_w_max_abs": {
+            "mean": statistics.fmean(got), "sd": statistics.pstdev(got), "max": max(got),
+            "starts": got}}
+        print(f"{name}: {(time.perf_counter() - t0) / 9:.1f} s a start", out["cases"][name], flush=True)
+    receipt["rest_seeds"] = out
+    path.write_text(json.dumps(receipt, indent=1, sort_keys=True, default=list) + "\n")
+    return 0
+
+
 def main(argv) -> int:
     from woof.verify.partial_nest_envelope import (CASES, CHAIN_GEOMETRY, GEOMETRY,
                                                    run_case)
+    only_rest = "--rest-seeds" in argv
+    argv = [a for a in argv if a != "--rest-seeds"]
     dev = _device()
     out_path = Path(argv[1]) if len(argv) > 1 else (
         REPO / "tests/data/receipts/partial-nest-d4" / f"envelope-{dev['backend']}.json")
@@ -57,6 +97,8 @@ def main(argv) -> int:
                             text=True).stdout.strip()
     dirty = bool(subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"],
                                 cwd=REPO, capture_output=True, text=True).stdout.strip())
+    if only_rest:
+        return rest_seeds(out_path, commit, dirty)
     receipt = {
         "schema": "woof-partial-nest-envelope-v2",
         "written": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -94,7 +136,7 @@ def main(argv) -> int:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(receipt, indent=1, sort_keys=True, default=list) + "\n")
     print(out_path)
-    return 0
+    return rest_seeds(out_path, commit, dirty)
 
 
 if __name__ == "__main__":

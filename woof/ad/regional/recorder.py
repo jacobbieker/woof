@@ -551,6 +551,7 @@ DIAGNOSTIC_OUTPUTS = {
     "lin_refl::refl10cm_lin_column": (18, (14,)),
     "gsfcgce_refl::gsfcgce_refl_column": (30, (26,)),
     "wdm6_refl::refl10cm_wdm6_column": (14, (10,)),
+    "morrison_refl_dry::morrison_refl_dry": (18, (16,)),
     "morrison_aero_refl::refl10cm_morrison_aero_column": (20, (16,)),
     "nwp_windows::nwp_windows": (20, (10,)),
     "nwp_windows::nwp_window_resident": (30, tuple(range(12, 21))),

@@ -949,8 +949,24 @@ def test_l0_tutorial_against_wrfda(tmp_path, oracle, generation):
     woof's full-physics forecast of the lane and P3a's binary64 window
     (``physics="wrfplus"``) linearised about it, both following ``generation``.
     Tolerance-level like L1, and looser: the slots are woof's physics, not WRF's (L0_* below)."""
-    d = _lane_dir("L0", oracle)
-    out = _lane_child("_var4d_l0.py", "L0", d, tmp_path, WOOF_VAR4D_GENERATION=generation)
+    _l0_gate("L0", tmp_path, oracle, generation)
+
+
+@pytest.mark.parametrize("lane", ["L0HYB", "L0RADAR", "L0HYBRADAR"])
+def test_l0_with_ensemble_hydrometeors_and_radar_against_wrfda(tmp_path, lane):
+    """L0 with ``cloud_cv_options = 3`` and, by lane (``WOOF_WRFDA481_4DVAR_<lane>_DIR``), the hybrid with
+    ``alpha_hydrometeors`` (``run_4dvar.sh`` with ``ENS=10``), radar (``run_radar.sh`` on the plain lane: radial
+    velocity, retrieved hydrometeors and humidity) or both.  The bounds are the plain lane's."""
+    out = _l0_gate(lane, tmp_path, "4.8.1", "wrf_481")
+    assert out["cloud_cv_options"] == 3
+    if "HYB" in lane:
+        assert out["hybrid"] == {"ne": 10, "alpha_hydrometeors": True}
+    if "RADAR" in lane:
+        assert all(out["radar"][k]["used"] > 0 for k in ("rv", "rrn", "rqv"))
+
+
+def _l0_gate(lane, tmp_path, oracle, generation) -> dict:
+    out = _lane_child("_var4d_l0.py", lane, _lane_dir(lane, oracle), tmp_path, WOOF_VAR4D_GENERATION=generation)
     assert out["generation"] == generation
     assert out["dot"]["rel"] < 1e-10
     w, f = out["woof_cg"], out["wrfda_cg"]
@@ -968,6 +984,7 @@ def test_l0_tutorial_against_wrfda(tmp_path, oracle, generation):
         for k in ("QCLOUD", "QRAIN"):
             assert fields[k]["corr"] > L0_HYDRO_CORR, (k, fields[k])
             assert abs(fields[k]["rms_ratio"] - 1.0) < L0_HYDRO_RMS, (k, fields[k])
+    return out
 
 
 #: L0 tolerances (woof's physics forecast against WRF's, then the two TL/ADs), measured on
@@ -988,6 +1005,8 @@ L0_INC_CORR = 0.985
 L0_INC_RMS = 0.05
 L0_QV_CORR = 0.9
 #: With cloud_cv_options = 3 against 4.8.1 (2026-12-22): correlation 0.990, rms 3.2% low; the other bounds hold as they are.
+#: Radar without the ensemble (2026-12-23): J0 3.2e-4, |grad J0| 9.7e-2, final J 3.0e-4, 42 iterations against 35, QCLOUD rms 2.5% low;
+#: with the ensemble too J0 3.2e-4, |grad J0| 1.3e-1, final J 2.8e-4, 47 against 43.
 L0_HYDRO_CORR = 0.98
 L0_HYDRO_RMS = 0.07
 
