@@ -4,8 +4,9 @@ The band (:mod:`woof.core.partial_nest_run`) is the lower part of its
 parent's column.  What the parent's microphysics drops through the interface
 lands in the parent's levels below, where the band never sees it, and a
 two-way band then overwrites those levels: a Thompson band under a supercell
-lost 22% of the storm's rain that way.  With ``carry_fallout = true`` in the
-band's table that water enters the band's top level instead.
+lost 22% of the storm's rain that way.  With ``carry_fallout`` that water
+enters the band's top level instead (on by default in correct mode for the pairs
+:func:`refuse` admits, :func:`default_choice`; off in exact mode).
 
 * The parent's fallout through full level ``k_top`` is what its fallout pass
   took out of the levels above (the schemes are column-wise), per species,
@@ -34,7 +35,7 @@ from __future__ import annotations
 import numpy as np
 
 from woof.core.constants import CP, P0, RCP, RVOVRD
-from woof.core.partial_nest import PartialNestRefused
+from woof.core.partial_nest import PartialNestRefused, two_way_kept_ice_note
 from woof.core.state import DTYPE
 
 #: The parent-state attribute the microphysics adapters read.
@@ -63,6 +64,81 @@ def refuse(pcfg, ccfg) -> None:
             raise PartialNestRefused(
                 f"carry_fallout with thompson_version = {version!r}: its fallout is "
                 "inside one generated kernel and is not measured")
+
+
+def default_choice(band, pcfg, ccfg):
+    """``(on, note)`` for a configured band that does not set the key: on in
+    correct mode where the pair is carried; ``note`` says that the water is
+    lost where it is not, or is ``None``."""
+    from woof import correct_mode
+    from woof.quirk_corrections import CORRECTIONS
+    # woof_quirk_corrections = 'none' reaches a run as its keys, all off.
+    corrected = any(getattr(ccfg, c.key) == c.corrected
+                    for c in CORRECTIONS if c.route == "wrf")
+    if (correct_mode.STRICT or correct_mode.exact_run() or not corrected
+            or not getattr(pcfg, "moist", False) or not int(pcfg.mp_physics)):
+        return False, None
+    pair = (int(pcfg.mp_physics), int(ccfg.mp_physics))
+    two_way = bool(int(band.feedback)) and "t" in tuple(band.feedback_fields)
+    why = None
+    if pair == (8, 1) and two_way and not getattr(ccfg, "nest_keeps_parent_ice", False):
+        # The parent's own ice would stay below as well (two_way_kept_ice_note).
+        why = "carry_fallout is off with nest_keeps_parent_ice = false"
+    try:
+        refuse(pcfg, ccfg)
+    except PartialNestRefused:
+        why = f"carry_fallout does not support mp_physics {pair[1]} in the band under {pair[0]}"
+    if why is not None:
+        return False, (
+            f"rain and ice that fall through the top of this partial-depth band are lost "
+            f"to it: {why}"
+            + (", and the band's feedback removes that water from the parent too"
+               if two_way else ""))
+    return True, None
+
+
+def keep_checkpoint_fallout(experiment, restart):
+    """The experiment a resume runs: each band keeps the ``carry_fallout`` its
+    checkpoint was written with (a checkpoint without the key ran without it).
+    A configuration that sets the other value itself is refused."""
+    if restart is None or not any(dc.partial_nest is not None for dc in experiment.domains):
+        return experiment
+    from dataclasses import replace
+    from pathlib import Path
+
+    from woof.io.restart import read_restart_header
+    try:
+        parts = read_restart_header(Path(restart))["experiment_fingerprint_components"]
+        # A sealed-extension leg stores its experiment under another name.
+        identity = parts.get("experiment_identity") or parts["experiment"]
+        stored = {int(d["grid_id"]): d["partial_nest"] for d in identity["domains"]
+                  if d.get("partial_nest") is not None}
+    except (OSError, ValueError, KeyError, TypeError):
+        # The restart guard reads the same file and names what is wrong.
+        return experiment
+    domains = []
+    for dc in experiment.domains:
+        band, was = dc.partial_nest, stored.get(int(dc.grid_id))
+        if band is not None and was is not None:
+            kept = bool(was.get("carry_fallout", False))
+            if kept != bool(band.carry_fallout):
+                said = (f"domain grid_id = {dc.grid_id}: {restart} was written with "
+                        f"carry_fallout = {str(kept).lower()}")
+                if band.fallout_set:
+                    raise PartialNestRefused(
+                        f"{said} and this configuration sets carry_fallout = "
+                        f"{str(bool(band.carry_fallout)).lower()}; set the checkpoint's "
+                        "value, leave the key out, or start a new forecast")
+                from woof.explain import warn
+                warn(f"{said} and the resumed run keeps it.")
+                dc = replace(dc, partial_nest=replace(band, carry_fallout=kept))
+                parent = next(d for d in experiment.domains if d.grid_id == dc.parent_id)
+                # The loader asked this of the other setting.
+                note = two_way_kept_ice_note(dc.partial_nest, parent.run, dc.run)
+                if note is not None and experiment.feedback:
+                    warn(f"domain grid_id = {dc.grid_id}: {'; '.join(note)}")
+        domains.append(dc)
+    return replace(experiment, domains=tuple(domains))
 
 
 class FallThrough:

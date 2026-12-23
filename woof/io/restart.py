@@ -5250,14 +5250,15 @@ def _driver_manifest(driver, *, streaming=False, state_shape=None,
         raise RestartManifestError(
             "restart of a run coupled to an external ocean is not ported: the "
             "ocean's state and the coupling-interval average are not checkpointed")
-    # --wrf-hydro (woof.wrf_hydro_route): likewise left to the digest's own
-    # inventory and refused for a checkpoint.
+    # --wrf-hydro (woof.wrf_hydro_route): left to the digest's own inventory;
+    # a checkpoint carries it under wrf_hydro/ (_wrf_hydro_manifest).  A
+    # streamed ([tiles]) inventory splits the mass grid the routing couples
+    # whole, and is refused.
     hydro_coupled = getattr(driver, "wrf_hydro", None) is not None
-    if hydro_coupled and not digest:
+    if hydro_coupled and streaming:
         raise RestartManifestError(
-            "restart, a checkpoint or a streamed ([tiles]) inventory of a run coupled to "
-            "WRF-Hydro (--wrf-hydro) is not ported: the routing state (routing-grid soil and "
-            "heads, channel, lakes, buckets) is not carried")
+            "a streamed ([tiles]) inventory of a run coupled to WRF-Hydro (--wrf-hydro) is not "
+            "ported: the routing couples the whole mass grid, not a tile of it")
     for name in sorted(vars(driver)):
         if (coupled and name == "external_ocean") or (hydro_coupled and name == "wrf_hydro"):
             continue
@@ -5304,6 +5305,8 @@ def _driver_manifest(driver, *, streaming=False, state_shape=None,
     manifest.update(_tracer_pbl_manifest(driver))
     manifest.update(_fire_manifest(driver))
     manifest.update(_hydro_manifest(driver))
+    if not digest:
+        manifest.update(_wrf_hydro_manifest(driver))
     manifest.update(_ocean_manifest(driver))
     for tend_name in _live_driver_tendency_attrs(driver):
         tend = getattr(driver, tend_name)
@@ -5418,6 +5421,48 @@ def _tracer_pbl_manifest(driver):
 def _hydro_manifest(driver):
     hydro = getattr(driver, "hydro", None)
     return {} if hydro is None else {f"hydro/{key}": value for key, value in hydro.arrays.items()}
+
+
+def _wrf_hydro_manifest(driver):
+    """--wrf-hydro's exchange planes and routing state (woof.wrf_hydro_route)."""
+    seam = getattr(driver, "wrf_hydro", None)
+    if seam is None:
+        return {}
+    return {f"wrf_hydro/{key}": value for key, value in seam.checkpoint_arrays().items()}
+
+
+def _validate_wrf_hydro_payload(stored, header, driver):
+    """A checkpoint's WRF-Hydro routing against the resuming run, before any
+    mutation: both or neither, and then the same tree, options, grids,
+    steps, start and domain.  A checkpoint without the routing resumes a
+    coupled run only when its hydro.namelist restarts the routing from a
+    HYDRO_RST file (RESTART_FILE), as WRF restarts it."""
+    seam = getattr(driver, "wrf_hydro", None)
+    incoming = {key[len("wrf_hydro/"):]: value for key, value in stored.items()
+                if key.startswith("wrf_hydro/")}
+    metadata = (header.get("driver") or {}).get("wrf_hydro")
+    if seam is None:
+        if incoming or metadata is not None:
+            raise RestartMismatchError(
+                "restart carries WRF-Hydro routing state (--wrf-hydro) but this run is not "
+                "coupled to WRF-Hydro; resume it with the same --wrf-hydro hydro.namelist")
+        return
+    if not incoming and metadata is None:
+        if seam.restarts_from_file():
+            if getattr(seam.routing, "reservoir_da", None) is not None:
+                raise RestartMismatchError(
+                    "WRF-Hydro (--wrf-hydro) restart cannot continue: lake_option 3 reservoirs "
+                    "restarted from RESTART_FILE into a resumed forecast are not ported (their "
+                    "observation clock is the forecast's start)")
+            return
+        raise RestartMismatchError(
+            "this run is coupled to WRF-Hydro (--wrf-hydro) but the restart carries no routing "
+            "state; resuming would start the routing cold mid-run.  Resume without --wrf-hydro, "
+            "or name a HYDRO_RST file in the hydro.namelist's RESTART_FILE")
+    try:
+        seam.validate_checkpoint(metadata, incoming)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise RestartMismatchError(f"WRF-Hydro (--wrf-hydro) restart cannot continue: {exc}") from exc
 
 
 def _checkpoint_ocean(driver):
@@ -5837,6 +5882,9 @@ def _prepare_restart(path, state, cfg, *, run_trackers=None,
         hydro = getattr(driver, "hydro", None)
         if hydro is not None:
             driver_header["hydro"] = hydro.checkpoint_metadata()
+        wrf_hydro = getattr(driver, "wrf_hydro", None)
+        if wrf_hydro is not None:
+            driver_header["wrf_hydro"] = wrf_hydro.checkpoint_metadata()
         ocean = _checkpoint_ocean(driver)
         if ocean is not None:
             from woof.ocean.checkpoint import snapshot as ocean_snapshot
@@ -7489,7 +7537,7 @@ RESTART_MEMBER_NAMESPACES = (
     "diag/", "held/", "pbl/", "radiation/",
     # The dedicated stochastic validator checks the exact spectrum inventory,
     # member, recipe and process metadata before this namespace closure.
-    "stochastic/", "fire/", "hydro/", "ocean/", "trajectory/", "feedback_base/", "feedback_geography/", "longstep/",
+    "stochastic/", "fire/", "hydro/", "wrf_hydro/", "ocean/", "trajectory/", "feedback_base/", "feedback_geography/", "longstep/",
 )
 
 
@@ -10652,6 +10700,7 @@ def _validate_restart(path, state, cfg, *,
     driver = getattr(state, "physics", None)
     _validate_member_namespaces(stored, state, driver, path, format_version, cfg=cfg)
     _validate_hydro_payload(stored, header, driver)
+    _validate_wrf_hydro_payload(stored, header, driver)
     _validate_ocean_payload(stored, header, driver)
     driver_keys = [key for key in stored
                    if key.startswith(("driver/", "fields/", "cumulus/", "held/", "pbl/"))]
@@ -10982,6 +11031,18 @@ def _restore_driver(stored, header, state, driver, elapsed, asarray,
         for key, target in hydro.arrays.items():
             target[...] = asarray(stored[f"hydro/{key}"])
         hydro.restore_metadata(header["driver"]["hydro"])
+
+    wrf_hydro = getattr(driver, "wrf_hydro", None)
+    wrf_hydro_meta = (header.get("driver") or {}).get("wrf_hydro")
+    if wrf_hydro is not None and wrf_hydro_meta is None:
+        # RESTART_FILE restarts the routing at the resume time (validated)
+        wrf_hydro.resume_from_file(elapsed)
+    if wrf_hydro is not None and wrf_hydro_meta is not None:
+        wrf_hydro.restore_checkpoint(
+            wrf_hydro_meta,
+            {key[len("wrf_hydro/"):]: value for key, value in stored.items()
+             if key.startswith("wrf_hydro/")},
+            asarray)
 
     _ls_meta = (header.get("driver") or {}).get("longstep")
     if _ls_meta is not None:

@@ -23,14 +23,15 @@ or a ``[wrf_hydro]`` table in the run TOML::
     namelist = "hydro.namelist"      # relative to the TOML
     output_dir = "wrf_hydro_output"  # optional; frxst_pts_out.txt, CHRTOUT, RTOUT
     gpu_exchange = false             # optional, hex only: the host exchange; see below
-    version = "wrf_481"              # optional: WRF-Hydro as in WRF 4.8.1; see below
+    version = "wrf_471"              # optional: WRF-Hydro as in WRF 4.7.1; see below
 
 ``--wrf-hydro-version`` (``version``, ``WOOF_WRF_HYDRO_VERSION``) names the
-WRF-Hydro tree the routing follows: ``wrf_471`` (WRF 4.7.1's hydro/, the
-default, unchanged words) or ``wrf_481`` (WRF 4.8.1's, opt-in).  4.8.1 keeps
-the outflow of a reservoir reach on Route_Link reaches (channel_option 1/2
-with lakes), which 4.7.1 overwrites with zero, and reads an empty
-``diversions_file``; nothing else in the routing differs.
+WRF-Hydro tree the routing follows: ``wrf_481`` (WRF 4.8.1's hydro/, the
+default) or ``wrf_471`` (WRF 4.7.1's, the default before 2026-12-23, its
+words unchanged).  4.8.1 keeps the outflow of a reservoir reach on
+Route_Link reaches (channel_option 1/2 with lakes), which 4.7.1 overwrites
+with zero, and reads an empty ``diversions_file``; nothing else in the
+routing differs.
 
 Either sets ``WOOF_WRF_HYDRO_NAMELIST`` (and ``WOOF_WRF_HYDRO_OUTPUT``) for
 the launch and every process it starts.  Without them nothing here runs: no
@@ -51,10 +52,20 @@ device, so the switch changes nothing there.
 Refused by name: an LSM other than Noah (2) or Noah-MP (4); Noah's mosaic;
 an adaptive time step; an ensemble of more than one member; a run with more
 than one domain (WRF couples only a domain without nests, and WRF-Hydro
-holds one routing domain); checkpoints (``restart_interval_s > 0``: the
-routing state is not checkpointed), refused before the first step as #235
-does for the external ocean; Noah with urban physics (noah_column_hydro has
-no urban hand-over); the NextGen coupling at the same time.
+holds one routing domain); Noah with urban physics (noah_column_hydro has
+no urban hand-over); the NextGen coupling at the same time; a streamed
+([tiles]) inventory.
+
+Checkpoints carry the routing (woof.io.restart, ``wrf_hydro/``): the
+exchange planes and every array the routing keeps between exchanges
+(:meth:`WrfHydroSeam.checkpoint_arrays`), with its clocks and counters, so a
+forecast resumed from a checkpoint takes the same words as one never
+stopped.  A resume refuses, by name, a checkpoint whose WRF-Hydro tree,
+routing options, grids, steps, start or static domain differ from the
+run's, one that carries routing state into a run without ``--wrf-hydro``,
+and one without it into a run with ``--wrf-hydro`` unless the
+hydro.namelist names a RESTART_FILE (WRF's own way to restart the routing,
+which woof_wrf_hydro.restart_file reads and, every rst_dt minutes, writes).
 """
 
 from __future__ import annotations
@@ -71,7 +82,7 @@ ENV_VERSION = "WOOF_WRF_HYDRO_VERSION"
 TABLE = "wrf_hydro"
 TABLE_KEYS = frozenset({"namelist", "output_dir", "gpu_exchange", "version"})
 #: the WRF-Hydro trees the routing can follow; the first is the default
-VERSIONS = ("wrf_471", "wrf_481")
+VERSIONS = ("wrf_481", "wrf_471")
 #: LSMs with ported WRF_HYDRO hooks: sf_surface_physics -> exchange planes
 LSM_PLANES = {2: ("sfcheadrt", "infxsrt", "soldrain"),
               4: ("sfcheadrt", "infxsrt", "soldrain", "qtiledrain")}
@@ -93,9 +104,9 @@ def add_arguments(parser) -> None:
              "GPU backend; the host route's words); --no-wrf-hydro-gpu-exchange keeps it on the host")
     parser.add_argument(
         "--wrf-hydro-version", default=None, choices=VERSIONS,
-        help="the WRF-Hydro tree --wrf-hydro follows: wrf_471 (WRF 4.7.1's hydro/, the default) or "
-             "wrf_481 (WRF 4.8.1's: a reservoir reach on Route_Link reaches passes its outflow "
-             "downstream, which 4.7.1 overwrites with zero)")
+        help="the WRF-Hydro tree --wrf-hydro follows: wrf_481 (WRF 4.8.1's hydro/, the default: a reservoir "
+             "reach on Route_Link reaches passes its outflow downstream) or wrf_471 (WRF 4.7.1's, which "
+             "overwrites that outflow with zero)")
 
 
 def read_table(path) -> dict | None:
@@ -213,9 +224,9 @@ def gpu_exchange() -> bool:
 
 
 def version() -> str:
-    """The WRF-Hydro tree this launch's routing follows: ``wrf_471`` (the
+    """The WRF-Hydro tree this launch's routing follows: ``wrf_481`` (the
     default) unless ``--wrf-hydro-version`` (``version``,
-    ``WOOF_WRF_HYDRO_VERSION``) names ``wrf_481``."""
+    ``WOOF_WRF_HYDRO_VERSION``) names ``wrf_471``."""
     value = (os.environ.get(ENV_VERSION) or VERSIONS[0]).strip().lower()
     if value not in VERSIONS:
         raise ValueError(f"{ENV_VERSION}={value!r}: use one of {list(VERSIONS)}")
@@ -260,11 +271,59 @@ class WrfHydroSeam:
 
     def exchange(self, fields) -> None:
         """wrf_drv_HYDRO after the surface driver: the routing reads SMOIS, SH2O,
-        INFXSRT and SOLDRAIN and writes SMOIS, SH2O and SFCHEADRT."""
+        INFXSRT and SOLDRAIN (and TSLB, which only its HYDRO_RST files carry)
+        and writes SMOIS, SH2O and SFCHEADRT."""
         p = self.planes
         self.routing.exchange(smois=fields["smois"], sh2o=fields["sh2o"],
                               infxsrt=p["infxsrt"], soldrain=p["soldrain"],
-                              sfcheadrt=p["sfcheadrt"])
+                              sfcheadrt=p["sfcheadrt"], tslb=fields.get("tslb"))
+
+    # -- checkpoints (woof.io.restart's ``wrf_hydro/`` namespace) -----------
+    def checkpoint_arrays(self) -> dict:
+        out = {f"lsm/{k}": v for k, v in self.planes.items()}
+        out.update({f"routing/{k}": v for k, v in self.routing.checkpoint_arrays().items()})
+        return out
+
+    def checkpoint_metadata(self) -> dict:
+        return {"lsm": self.lsm, "planes": sorted(self.planes),
+                "routing": self.routing.checkpoint_metadata()}
+
+    def validate_checkpoint(self, metadata, arrays) -> None:
+        """Raise ValueError naming what the checkpoint and this run do not share."""
+        if not isinstance(metadata, dict) or "routing" not in metadata:
+            raise ValueError("the checkpoint has no WRF-Hydro metadata")
+        if metadata.get("lsm") != self.lsm:
+            raise ValueError(f"the checkpoint couples sf_surface_physics = {metadata.get('lsm')}, "
+                             f"this run {self.lsm}")
+        for name in self.planes:
+            got = arrays.get(f"lsm/{name}")
+            if got is None or tuple(got.shape) != tuple(self.planes[name].shape):
+                raise ValueError(f"the checkpoint's WRF-Hydro exchange plane {name} is missing or "
+                                 "of another shape")
+        extra = sorted(k for k in arrays if k.startswith("lsm/")
+                       and k[4:] not in self.planes)
+        if extra:
+            raise ValueError(f"the checkpoint carries WRF-Hydro exchange planes {extra} this run "
+                             "does not")
+        self.routing.validate_checkpoint(
+            metadata["routing"], {k[8:]: v for k, v in arrays.items() if k.startswith("routing/")})
+
+    def restore_checkpoint(self, metadata, arrays, asarray) -> None:
+        for name, plane in self.planes.items():
+            plane[...] = asarray(arrays[f"lsm/{name}"])
+        self.routing.restore_checkpoint(
+            metadata["routing"], {k[8:]: v for k, v in arrays.items() if k.startswith("routing/")},
+            asarray)
+
+    def resume_from_file(self, elapsed_seconds) -> None:
+        """A resumed forecast whose checkpoint holds no routing state, the
+        routing restarted from its RESTART_FILE: its clock starts at the
+        resume time."""
+        self.routing.resume_clock(elapsed_seconds)
+
+    def restarts_from_file(self) -> bool:
+        """Whether the hydro.namelist names a RESTART_FILE (HYDRO_RST)."""
+        return bool(self.routing.restart_file)
 
     def history_fields(self) -> dict:
         """WRF's WRF_HYDRO history rows on the mass grid (Registry: SFCHEADRT,
@@ -297,11 +356,6 @@ def attach(driver, state, cfg, *, start_time=None, dzs=None) -> WrfHydroSeam | N
     if int(getattr(cfg, "grid_id", 1)) != 1:
         raise NotImplementedError("--wrf-hydro on a nest: WRF couples one domain without "
                                   "nests (refuse_multiple_domains)")
-    if float(getattr(cfg, "restart_interval_s", 0.0) or 0.0) > 0.0:
-        raise NotImplementedError(
-            "restart checkpoints of a run coupled to WRF-Hydro are not ported (the routing "
-            "state -- soil and surface heads on the routing grid, channel, lakes and "
-            "buckets -- is not checkpointed): set restart_interval_s = 0 in [experiment]")
     if lsm == 2 and int(getattr(cfg, "sf_surface_mosaic", 0) or 0) == 1:
         raise NotImplementedError("--wrf-hydro with Noah and sf_surface_mosaic = 1: the mosaic "
                                   "path (_run_noah_mosaic) has no WRF_HYDRO exchange")
