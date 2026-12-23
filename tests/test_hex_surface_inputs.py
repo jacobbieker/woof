@@ -810,6 +810,9 @@ def _mavail_backend(before, asked=False):
     class Backend:
         _with_mavail = suite.PersistentSuiteCudaPhysicsBackendV841._with_mavail
         _mavail_rule = suite.PersistentSuiteCudaPhysicsBackendV841._mavail_rule
+        _refuse_other_mavail = suite.PersistentSuiteCudaPhysicsBackendV841._refuse_other_mavail
+        _note_carried_mavail = suite.PersistentSuiteCudaPhysicsBackendV841._note_carried_mavail
+        _adopt_mavail = suite.PersistentSuiteCudaPhysicsBackendV841._adopt_mavail
         _constructor = SimpleNamespace(identity_sha256="table" if before else "one",
                                        identity_before_mavail=before, mavail_asked=asked)
 
@@ -856,3 +859,17 @@ def test_a_checkpoint_keeps_the_moisture_availability_it_ran_with(capsys):
     other = _mavail_payload("another")
     for backend in (_mavail_backend("one"), off):
         assert backend._with_mavail(other)[0] == other
+
+
+def test_a_moved_mesh_keeps_the_rule_of_the_run(capsys):
+    old, table = _mavail_payload("elsewhere"), _mavail_payload("elsewhere", "LANDUSE.TBL")
+    carried = _mavail_payload("elsewhere", "1.0")
+    assert _mavail_backend("one")._adopt_mavail(table)          # the new geography's own values
+    for source in (old, carried):
+        backend = _mavail_backend("one")
+        assert not backend._adopt_mavail(source) and backend._mavail_rule == "1.0"
+    assert not _mavail_backend(None)._adopt_mavail(old)         # another land surface, or the switch off
+    with pytest.raises(ValueError, match="landuse_mavail"):
+        _mavail_backend(None)._adopt_mavail(table)
+    with pytest.raises(ValueError, match="landuse_mavail"):
+        _mavail_backend("one", asked=True)._adopt_mavail(old)

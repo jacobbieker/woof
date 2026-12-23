@@ -139,10 +139,10 @@ def scheme_spacing_of(identity, cfg, now: str | None, differ: bool) -> str | Non
         return None
     value = getattr(cfg, "physics_cell_dx", None)
     then = identity.get(SCHEME_KEY, "per cell" if value else "one")
-    if not differ or then == now:
-        return now
     if value is None and then == "one":
         return then
+    if not differ or then == now:
+        return now
     raise ValueError(
         f"this checkpoint's surface gust and MYNN read {_WORDS[then]}, and this run's would read {_WORDS[now]}, so "
         "they would change in the middle of the forecast. Go on with the physics_cell_dx and the physics mode the "

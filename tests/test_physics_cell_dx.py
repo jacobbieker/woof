@@ -247,6 +247,13 @@ def test_an_older_checkpoint_keeps_one_spacing_and_says_so_once(capsys):
     assert rebuilt._driver.scheme_column_dx is False
 
 
+def test_a_class_of_equal_cells_still_names_the_rule_of_the_run(capsys):
+    # A move may put graded cells into it, or take the run's rule from it.
+    backend = _scheme_backend(differ=False)
+    backend._follow_scheme_rule(backend._scheme_rule_of({}))
+    assert backend._scheme_spacing() == "one" and not capsys.readouterr().out
+
+
 def test_a_new_checkpoint_goes_on_per_cell(capsys):
     backend = _scheme_backend()
     backend._follow_scheme_rule(backend._scheme_rule_of({"gust_and_mynn_spacing": "per cell"}))
