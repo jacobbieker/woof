@@ -53,7 +53,7 @@ def refusal(arguments, config, layout, *, moving, execution) -> str | None:
                 f"{scheme!r} carries no WRF_HYDRO hook here (Noah-MP's are on the hex WOOF route, "
                 "--physics-suite arwen_mpas_column)")
     if config.backends.get("land_surface") != Backend.HEX_CUDA:
-        return ("--wrf-hydro needs the land-surface slot on its GPU port (hex-cuda, CUDA or Metal): the WRF_HYDRO "
+        return ("--wrf-hydro needs the land-surface slot on its GPU port (hex-cuda, on CUDA or Metal): the WRF_HYDRO "
                 f"Noah build is that port's (this run has {config.backends.get('land_surface')})")
     if interval_seconds(config.options.get("config_pbl_interval", "none")) is not None:
         return ("--wrf-hydro with config_pbl_interval is refused: WRF-Hydro routes on the land surface's step, "

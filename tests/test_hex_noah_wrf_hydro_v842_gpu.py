@@ -50,9 +50,9 @@ def _on_device() -> bool:
 
 
 #: The words are graded on CUDA and on Metal, against the same references (WRF's Noah oracle, R1's words; WRF's
-#: own Noah on R1 is bitwise to that oracle on Metal too, tests/test_noah_wrf_hydro_parity.py).  On the Mac host
-#: facade the device kernels run as host C++ and the WRF oracle's words are not the reference (the R1 parity
-#: test differs there too), so it is skipped there.
+#: own Noah on R1 is 0 ulp to that oracle on Metal, docs/coupling/WRF-HYDRO-NEMO.md's table).  The host facade
+#: (WOOF_BACKEND=host) runs the device kernels as host C++, where the WRF oracle's words are not the reference
+#: (the R1 parity test differs there too), so these tests skip there.
 requires_device = pytest.mark.skipif(not _on_device(),
                                      reason="the MPAS route's Noah words are graded on CUDA and Metal")
 F32 = np.float32
