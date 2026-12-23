@@ -2196,7 +2196,8 @@ class PrunedSnapshotHbmAdjointEngine(HbmFirstCompiledAdjointEngine):
                             self.kernel_bwd_calls[f"fast::{kname}"] += 1
                         return
 
-                    raise RuntimeError(f"PrunedSnapshotHbmAdjointEngine unexpected wengert fallback on {kname}")
+                    raise RuntimeError(f"PrunedSnapshotHbmAdjointEngine unexpected wengert fallback on {kname} "
+                                       "(on a mesh under 15,000 edges, set WOOF_HEX_EDGE_HOIST=1)")
                 finally:
                     self._temp_arr_to_tok.clear()
                     rev_args.clear()
