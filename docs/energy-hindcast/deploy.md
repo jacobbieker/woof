@@ -28,12 +28,19 @@ docker build -f deploy/Dockerfile --build-arg CUDA=13 \
 ```
 
 Run the build from the repository root. `deploy/Dockerfile.dockerignore`
-keeps `.git`, `.pixi`, the cargo `target/` directories and `optional/` out of
-the build context. `optional/` holds the opt-ins under other licences
-(WRF-Hydro, NEMO, WRF-Chem PNNL, GSI lightning, BUMP), so no image carries
-them. To use one in a container, mount `optional/` from your checkout at
-`/opt/woof/optional` and set the opt-in's own switch. The opt-ins under `tools/`
-(the glibc 2.39 libm and the CUDA `powf`) are still copied with the checkout.
+keeps `.git`, `.pixi`, the cargo `target/` directories and every opt-in under
+another licence out of the build context, so no image carries them:
+
+- `optional/` (WRF-Hydro, NEMO, WRF-Chem PNNL, GSI lightning, BUMP, GOTM). To
+  use one in a container, mount `optional/` from your checkout at
+  `/opt/woof/optional` and set the opt-in's own switch.
+- The opt-ins under `tools/`: the glibc 2.39 libm (LGPL) and the
+  transcriptions of NVIDIA's `powf` and binary64 libm. To use one, mount its
+  folder (`tools/glibc239_libm_gpu`, `tools/cuda_powf` or `tools/cuda_libm64`)
+  at the same place under `/opt/woof`. The host half of the glibc libm
+  (`pixi run build-native-glibc239`) needs a source checkout.
+
+Without its source, an opt-in is refused by name.
 
 | Stage | What it does |
 |---|---|

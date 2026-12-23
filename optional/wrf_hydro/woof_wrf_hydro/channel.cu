@@ -254,7 +254,9 @@ void ch_lateral(const int* __restrict__ start, const int* __restrict__ pix,
 // before the loop under MPP_LAND).  A reservoir reach (TYPEL = 1) with a lake
 // (lake_lookup >= 0) routes it through run() with no lateral inflow -- here
 // the level pool or the pass-through, levelpool.cu -- recording QLAKEO and
-// QLAKEI.  run() writes the outflow into QLINK(k,2) itself.  WRF 4.7.1
+// QLAKEI (lake_option 3: the lake's hybrid or RFC reservoir, reservoir_da.cu,
+// in place of the level pool when its kind is set).  run() writes the outflow
+// into QLINK(k,2) itself.  WRF 4.7.1
 // (wrf481 = 0): the reach's routed flow stays the zero tmpQLINK holds, which
 // the commit below then writes over QLINK(k,2), so the outflow never leaves
 // the lake.  WRF 4.8.1 (wrf481 = 1): the commit skips TYPEL = 1, so QLINK(k,2)
@@ -274,7 +276,10 @@ void ch_reach(int option, int wrf481, const int* __restrict__ ustart, const int*
               float* __restrict__ hlink, int* __restrict__ err,
               const int* __restrict__ lake_of, const float* __restrict__ lprops,
               const int* __restrict__ lopt, float* __restrict__ resht,
-              float* __restrict__ qlakei, float* __restrict__ qlakeo, int nlinksl)
+              float* __restrict__ qlakei, float* __restrict__ qlakeo,
+              int nlakes, int* __restrict__ res_ri, float* __restrict__ res_rf,
+              const float* __restrict__ res_tab, const float* __restrict__ res_obs_q,
+              const int* __restrict__ res_obs_lb, int res_nev, int nlinksl)
 {
     int k = blockIdx.x * blockDim.x + threadIdx.x;
     if (k >= nlinksl) return;
@@ -290,8 +295,12 @@ void ch_reach(int option, int wrf481, const int* __restrict__ ustart, const int*
         if (l >= 0) {
             const float* p = lprops + (size_t)l * 9;
             float H = resht[l], qo;
-            levelpool_physics(lopt[l], qup, quc, qo, 0.0f, dtrt, H, p[0], p[1], p[8], p[2],
-                              p[3], p[4], p[5], p[6], p[7]);
+            if (res_ri[(size_t)l * RES_NI + RI_KIND] == 0)
+                levelpool_physics(lopt[l], qup, quc, qo, 0.0f, dtrt, H, p[0], p[1], p[8], p[2],
+                                  p[3], p[4], p[5], p[6], p[7]);
+            else      // lake_option 3's hybrid or RFC reservoir (reservoir_da.cu), the same run()
+                reservoir_run(l, nlakes, lopt[l], res_ri, res_rf, res_tab, res_obs_q, res_obs_lb,
+                              res_nev, lprops, qup, quc, 0.0f, H, qo, dtrt, err);
             resht[l] = H;
             qlakeo[l] = qo;
             qlakei[l] = quc;

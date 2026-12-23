@@ -1982,7 +1982,8 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   WRF observation nudging (`obs_nudge_opt = 1`, `--obs-nudging`), with
   WRF's weights and great-circle radii found through a cell KD-tree.
   Observation nudging runs on both the WOOF column route and the MPAS
-  v8.4.2 suite route (R2, one card, cold start), which reads WRF's PBL
+  v8.4.2 suite route (R2, one card; hex checkpoints resume it, a native MPAS
+  restart file alone does not), which reads WRF's PBL
   and surface-layer inputs from the suite's own fields;
 - stochastic physics: SPP (`spp_conv`, `spp_pbl`, `spp_lsm`) on the WOOF
   column route, and `spp_pbl` on the MPAS v8.4.2 suite route (R2, opt-in
@@ -2737,7 +2738,9 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   level-pool reservoirs and `hydro.namelist`. Each piece is bitwise against
   WRF 4.7.1's `hydro/`.
   Also ported: the 2-D groundwater model (`GWBASESWCRT = 3`),
-  `rt_option = 2`, reservoir `lake_option 3` and Route_Link reaches. It is
+  `rt_option = 2`, reservoir `lake_option 3` (on the diffusive wave and on
+  Route_Link reaches), Route_Link reaches and their compound channels
+  (`compound_channel`), and `IMPERV_ADJ` (impervious retention depth). It is
   wired into the forecast route (`--wrf-hydro`, `[wrf_hydro]`), and into
   hex through a conservative cell-to-routing-grid exchange. Unported
   `hydro.namelist` options are refused by name.
@@ -3717,7 +3720,9 @@ friends). So far:
   it on to others. Without it the option is refused by name. Every closure E3SM's GOTM runs is covered
   (k-epsilon, Mellor-Yamada, the generic length scale, the algebraic ones), word-exact against E3SM's step in
   exact mode in 21 cases. Correct mode adds `woof_e3sm_gotm_redi`, `woof_e3sm_gotm_surface` and
-  `woof_e3sm_gotm_length` (`len_scale_method = 6` gives no NaN where a layer is thicker than those below it). CVMix
+  `woof_e3sm_gotm_length` (`len_scale_method = 6` gives no NaN where a layer is thicker than those below it).
+  Two more faults of that method stay in both modes: upward distances that are too short but positive, and a
+  downward search that in stable water runs almost to the bottom (CONFIGURATION.md says what they do). CVMix
   beside it and columns of fewer than three levels are refused.
   Correction `woof_e3sm_outside_columns` (`woof/hex/mpas_ocean_e3sm/outside_columns.py`)
   clears the velocity fill E3SM's start-up leaves below the sea bed and its
