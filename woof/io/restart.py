@@ -8015,6 +8015,13 @@ def _terrain_clock_default_flip(stored, live, *, to="local_face") -> bool:
 #: cadence before the field; so2so4_qc_threshold: WRF's qc > 0;
 #: inventory_temporal_profiles: its default, read for an absent key as the
 #: configuration match does, see CHEM_FORK_RUN_DEFAULTS).
+#: Chem process arrays (``chemdiag_<name>``) added to an existing set after
+#: its checkpoints existed, with the RunConfig switch, and its off value, that
+#: decides whether the process reads them.  emission.biogenic's e_bio joined
+#: the RADM2 sets with bio_emiss_opt (default 0, which reads nothing).
+LATE_CHEM_PROCESS_ARRAYS = {"chemdiag_bio_e_bio": ("bio_emiss_opt", 0)}
+
+
 LATE_DEFAULT_RUN_FIELDS = {"photdt": 0.0, "so2so4_qc_threshold": 0.0,
                            "inventory_temporal_profiles": "edgar",
                            "fire_diurnal_profile": "solar",
@@ -10659,6 +10666,14 @@ def _validate_restart(path, state, cfg, *,
         state._wrf_th_phy_m_t0 = cp.empty_like(state.thp)
     expected_state = {name for name in serialized_state_attrs(state)
                       if getattr(state, name, None) is not None}
+    # A process array added after checkpoints of its set existed, read only
+    # with its switch on: a checkpoint written before it lacks it, and with
+    # the switch off it keeps the zeros it was allocated with, which nothing
+    # reads (LATE_CHEM_PROCESS_ARRAYS).
+    for name, (switch, off) in LATE_CHEM_PROCESS_ARRAYS.items():
+        if (name in expected_state and name not in stored_state
+                and getattr(cfg, switch, off) == off):
+            expected_state.discard(name)
     if set(stored_state) != expected_state:
         missing = expected_state - set(stored_state)
         detail = ""
