@@ -23,6 +23,7 @@ from woof.core.mynn_surface import (
     _INPUT_NAMES as MYNN_SURFACE_INPUTS,
     mynn_sfclay_variant_form,
 )
+from woof.core.cumulus_cell_dx import dx_argument, is_column
 from woof.core.state import DTYPE
 
 
@@ -185,7 +186,7 @@ def seed_mynn_surface_first_step(
 def _validate_options(
     dx: float, itimestep: int, isfflx: int, isftcflx: int
 ) -> None:
-    if not np.isfinite(dx) or dx <= 0.0:
+    if not is_column(dx) and (not np.isfinite(dx) or dx <= 0.0):
         raise ValueError("dx must be positive and finite")
     if isinstance(itimestep, bool) or not isinstance(itimestep, int) \
             or itimestep < 1:
@@ -330,6 +331,8 @@ def launch_mynn_surface_layer(
         if stochastic:defines += (("OCEAN_SPP_SURFACE", 1),)
     n = int(np.prod(shape))
     blocks = (n + _TPB - 1) // _TPB
+    dx_arg, cell_dx = dx_argument(dx, n, "PHYSICS_CELL_DX")
+    defines += cell_dx
     if stochastic:
         if (not isinstance(pattern_spp_pbl, cp.ndarray)
                 or pattern_spp_pbl.shape != shape
@@ -346,7 +349,7 @@ def launch_mynn_surface_layer(
     elif ocean_z0 is not None:
         from woof.core.kernels import get_kernel_int_defines
         kernel = get_kernel_int_defines("mynn_surface", "mynn_surface_column", defines, (1, 1, n))
-    elif anisotropic:
+    elif anisotropic or cell_dx:
         from woof.core.kernels import get_kernel_int_defines
         kernel = get_kernel_int_defines("mynn_surface", "mynn_surface_column", defines, (1, 1, n))
     else:
@@ -356,7 +359,7 @@ def launch_mynn_surface_layer(
         (blocks,),
         (_TPB,),
         arrays + ocean_args + (table,) + (
-            DTYPE(dx), np.int32(itimestep), np.int32(isfflx),
+            dx_arg, np.int32(itimestep), np.int32(isfflx),
             np.int32(isftcflx), np.int32(n),
         ) + ((pattern_spp_pbl,) if stochastic else ()),
     )

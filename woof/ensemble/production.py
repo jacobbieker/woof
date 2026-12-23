@@ -1244,7 +1244,8 @@ class PreparedEnsembleSession:
                         restart_pending=resume.get("status") == "pending",
                         provenance=(self.request.provenance[member] if self.request.provenance else None),
                         restored_callback=(None if branch is None or not branch.is_branched(member) else
-                            self._branch_callback(branch, member)))
+                            self._branch_callback(branch, member)),
+                        branch_run=branch is not None)
                     options = dict(runner_options)
                     options["first_products"] = None
                     member_progress = progress_adapter.callback_for_member(member)
