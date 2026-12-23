@@ -1780,7 +1780,7 @@ CUMULUS_HISTORY_LAYOUT = {
 def cumulus_state_layout(cfg):
     def active(flag):
         if flag == "convtrans":
-            return cfg.cu_rad_feedback or (cfg.cu_physics == 5 and cfg.cu_diag)
+            return cfg.cu_rad_feedback or (cfg.cu_physics in (3, 5) and cfg.cu_diag)
         return flag is None or getattr(cfg, flag)
     return {
         name: (tuple(getattr(cfg, dim) if isinstance(dim,str) else dim for dim in dims), dtype)
