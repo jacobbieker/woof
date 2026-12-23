@@ -626,8 +626,11 @@ def _apply_kessler(state: DomainState, cfg: RunConfig, dt: float, *,
     rainnc = state.scratch((ny, nx), "mp_rainnc")
     rainncv = state.scratch((ny, nx), "mp_rainncv")
     save_pre_mp_theta(state)                     # WRF moist_physics_prep_em
+    from woof.core import partial_nest_fall
+    partial_nest_fall.before(state)              # a band's interface below
     launch_kessler(th, state.qv, state.qc, state.qr, rho, pii, zh, dz8w,
                    rainnc, rainncv, dt)
+    partial_nest_fall.after(state)
     if refl_10cm_due:
         # Kessler has no native refl10cm routine; keep woof's documented
         # fallback on the same prepared-p/post-scheme-T timing as Morrison.
@@ -863,6 +866,8 @@ def _apply_thompson_default(
         graupel_melt_marker=graupel_melt_marker,
         source_density=frozen_reference_density, condensation_marker=th,
         density_carries_rain_presence=True)
+    from woof.core import partial_nest_fall
+    partial_nest_fall.before(state)              # a band's interface below
     # WRF solve_em passes the physical, full-level grid%w_2 field unchanged
     # through microphysics_driver; Thompson copies w(i,k,j) directly into
     # w1d(k).  woof's matching kts:kte view is the lower full-level slice,
@@ -915,6 +920,7 @@ def _apply_thompson_default(
         state.qr, state.nr, temperature, state.p, state.qv, dz,
         rainnc, rainncv, dt, reference_density=rain_reference_density,
         accumulate_surface=True, density_carries_rain_presence=True)
+    partial_nest_fall.after(state)
     launch_final_phase_cleanup(
         state.qc, state.qi, state.ni, temperature, state.p, state.qv,
         micro_columns=micro_columns)
