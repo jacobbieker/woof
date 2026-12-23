@@ -4606,7 +4606,9 @@ parent step, species by species with the numbers (and, for 38, the graupel
 volume) that fall with them. It runs with Thompson (`mp_physics` 8, 28 or 38),
 Morrison (10), WSM6 (6) or Kessler (1) in band and parent, and with Kessler under
 Thompson 8, where everything enters as rain and the band's top level gives up
-the heat of fusion. With any other scheme, and with Thompson 28's
+the heat of fusion. WSM3 (3), WSM5 (4), WSM7 (24), WDM5 (14), WDM6 (16) and
+WDM7 (26) also take it when the key is set; the default is off there, and
+loading such a band says so. With any other scheme, and with Thompson 28's
 `thompson_version = "wrf_39_noaa"`, the default is off and `carry_fallout =
 true` is refused by name. **Use a full-depth nest for those schemes in
 storms**: loading such a band prints a warning with the size of the loss,
@@ -4641,7 +4643,15 @@ stops one short. A full-depth column has nothing falling there; a band's top is
 inside the storm. With `carry_fallout` the band's call keeps that water. Every
 other WSM6 run, and a band without the key, keeps WRF's words. Of two WSM6
 bands with different `k_top` over the same parent columns only the first
-takes the fallout; the other warns when it is loaded.
+takes the fallout; the other warns when it is loaded. WDM5, WDM6 and WDM7
+delete the same water in their top two levels and get the same change with the
+key; WSM3, WSM5 and WSM7 do not delete it. Each of the seven sums its fallout
+in a kernel unit of its own, compiled only for a parent with such a band.
+
+Not supported in a partial-depth nest, so rain and ice that fall through its top
+are lost: UDM (27), spectral bin (30), Jensen-Ishmael (55), NTU (56),
+CAM-MG (11), NSSL one-moment (19 and 21), Ferrier (5, 15 and 95). Use a
+full-depth nest with them.
 
 With Thompson 8, graupel is 98% of what falls through in the supercell, and 79% in the second
 storm (snow 20%). Its melting also cools the band, which a band without the
