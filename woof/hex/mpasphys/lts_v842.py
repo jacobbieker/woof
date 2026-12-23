@@ -1420,8 +1420,11 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
                                            start, stop, dt, steps, out)
     stage_seconds['rates'] = time.perf_counter() - began - sum(stage_seconds.values())
     top = int(rates.max())
-    damping, damping_source, damping_note = resumed_interface_damping(carried_damping,
-                                                                      classes_sealed=class_resume is not None)
+    # A native restart (config_do_restart) reads the global carrier alone, but its class state lies beside it too.
+    sealed_path = None if moving is None else getattr(moving, 'carrier_path', None)
+    damping, damping_source, damping_note = resumed_interface_damping(
+        carried_damping, classes_sealed=class_resume is not None or (
+            sealed_path is not None and (class_checkpoint_dir(sealed_path) / 'interface.pkl').is_file()))
     if damping_note is not None:
         print(damping_note, file=sys.stderr, flush=True)
     if moving_state is not None:
