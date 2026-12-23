@@ -9,8 +9,8 @@ from one repeat to the next is memory the reverse does not release), and the win
 
 ``--record FILE`` stores the trajectory's step states, a TL start, forcings and the TL and AD they give;
 ``--compare FILE`` runs the TL and AD about that stored trajectory and reports each array's largest
-difference over its largest value.  ``--any-backend`` lifts the model's own backend refusal, to time the
-host CPU.  On Metal set WOOF_VAR4D_METAL=1.
+difference over its largest value.  On Metal set WOOF_VAR4D_METAL=1.  The core has no host backend, so there
+is no CPU row.
 """
 from __future__ import annotations
 
@@ -56,7 +56,6 @@ def main(argv=None) -> None:
     p.add_argument("--mode", default="exact", choices=("exact", "fast"))
     p.add_argument("--record", type=Path)
     p.add_argument("--compare", type=Path)
-    p.add_argument("--any-backend", action="store_true")
     p.add_argument("--out", type=Path)
     a = p.parse_args(argv)
     if a.mode == "exact":
@@ -72,8 +71,6 @@ def main(argv=None) -> None:
     from woof.hex.var.geometry import HexVarGeometry
     from woof.hex.var.threedvar import state_from_background
 
-    if a.any_backend:
-        W.refuse_backend = lambda: None
     geom = HexVarGeometry.from_mpas_file(a.grid)
     with Dataset(a.background) as ds:
         fields = {k: np.asarray(ds[k][0], dtype=np.float64) for k in FIELDS if k in ds.variables}
