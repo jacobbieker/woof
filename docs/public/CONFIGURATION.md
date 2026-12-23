@@ -763,6 +763,16 @@ there is the nest's. The kept ice moves with the parent's wind but does not
 fall, melt or grow until it leaves the nest. Off, the nest writes zero ice
 into the parent. It is not a WRF namelist key; set it in the TOML.
 
+`bioemi_ket_added_once` (default `true` in correct mode, `false` in exact
+mode or with the correction umbrella off; finding FQ23) is a correction to
+WRF-Chem's simple Guenther biogenic emissions (`bio_emiss_opt = 1`, RADM2
+and RADM2SORG). WRF's `add_biogenics` adds the biogenic ketone (`ket`)
+flux in its common block and again in a block meant for CRIMECH, whose
+guard RADM2 also passes, so RADM2's ket gets twice its biogenic emission.
+With `true` it is added once; every other species is the same either way.
+Off, and in exact mode, the add is WRF's. It is not a WRF namelist key;
+set it in `[shared]`.
+
 `rhs_ph_specified_x_fourth` (default `true` in correct mode, `false` in exact mode or with the correction umbrella off; finding FQ17) is a correction
 to WRF's `rhs_ph` geopotential advection (`h_sca_adv_order = 5` or `6`) on
 a specified or nested domain, per domain on the same terms. WRF starts the
@@ -886,8 +896,9 @@ likewise. In correct mode, or under `"all"`, these are on:
   (`afwa_ptype_opt = 1`), `rrtm_lw_cold_cloud_ice = true`
   (`ra_lw_physics = 1`), `diff_6th_rate_per_second = true`
   (`diff_6th_opt = 1` or `2`), `wdm7_rain_fall_conserves_water = true`
-  (`mp_physics = 26`, `wdm7_version = "wrf_481"`) and
-  `nest_keeps_parent_ice = true` (`mp_physics = 1` or `4` on a nest).
+  (`mp_physics = 26`, `wdm7_version = "wrf_481"`),
+  `nest_keeps_parent_ice = true` (`mp_physics = 1` or `4` on a nest) and
+  `bioemi_ket_added_once = true` (`bio_emiss_opt = 1`).
 - Hex regional route: `--undriven-species-boundary wrf-flow-dependent`
   (a regional run, `--lbc-dir`, on the WOOF-physics one-card drivers; it
   stays off on local time stepping, partial nest and the partitioned
@@ -1602,6 +1613,7 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 | `rrtm_lw_cold_cloud_ice` | RRTM longwave (`ra_lw_physics = 1`) under WSM3 or Eta Ferrier | FQ19 | cloud below 273.15 K is radiated as ice, not dropped (WRF overwrites the re-phased ice with the zero dummy `QI3D`) |
 | `wdm7_rain_fall_conserves_water` | WDM7 (`mp_physics = 26`, `wdm7_version = "wrf_481"`) | FQ21 | the rain fall hands each level the rain the level above gave up, where WRF 4.8.1 caps it by what that level still holds and loses the rest |
 | `nest_keeps_parent_ice` | two-way Kessler nest (`mp_physics = 1`, `nested = true`) under Thompson (`mp_physics = 8`), or WSM5 nest (`mp_physics = 4`) under a parent with graupel or hail | FQ22 | the nest leaves the parent its ice, and the parent's microphysics is held on the columns the nest feeds back; off, the nest's zero ice is written over the parent's |
+| `bioemi_ket_added_once` | WRF-Chem simple Guenther biogenics (`bio_emiss_opt = 1`, RADM2 and RADM2SORG) | FQ23 | the biogenic ket flux is added once, where WRF's `add_biogenics` adds it in its common block and again in its CRIMECH block |
 | `diff_6th_rate_per_second` | sixth-order filter (`diff_6th_opt = 1, 2`) | FQ20 | the filter factor is the fraction removed per step at WRF's step guideline (6 s per km) and is composed over the run's `dt`, so the damping per second does not depend on `dt` (WRF's per-step fraction damps as `1/dt`) |
 
 A checkpoint resumes only under the arithmetic it was written with; a
