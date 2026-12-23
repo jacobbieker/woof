@@ -22,7 +22,7 @@ except module_emissions_anthropogenics.F, whose add_biogenics is unchanged):
     ``ijulian = ifix(grid%julian)`` (chem/chem_driver.F:349, :825): the
     CURRENT day of year, counted from 0 at 0Z on 1 January
     (frame/module_domain.F:2165, advanced every step), not the start day.
-    :func:`wrf_ijulian` forms it.
+    :func:`woof.core.chem_context.wrf_ijulian` forms it.
   - ``biogen`` (:953-1151) applies the Guenther and Schoenemeyer temperature
     and light factors.
   - ``biosplit`` (:1155-1374, the RADM2/RACM branch) splits the result into
@@ -62,7 +62,7 @@ from types import MappingProxyType
 
 import numpy as np
 
-from woof.core.chem_context import ChemAllocation
+from woof.core.chem_context import ChemAllocation, wrf_ijulian  # noqa: F401 (re-exported)
 
 #: The process key (woof.chem_table.CHEM_PROCESS_MODULES).
 KEY = "emission.biogenic"
@@ -124,28 +124,6 @@ ALLOCATES = (
 def winter(julday: int) -> bool:
     """bio_emissions' season (chem/module_bioemi_simple.F:86-90)."""
     return julday < 90 or julday > 270
-
-
-def wrf_ijulian(ctx) -> int:
-    """chem_driver's ``ijulian = ifix(grid%julian)`` (chem/chem_driver.F:349)
-    at this step's start: ``grid%julian = REAL(dayOfYear_r8) - 1.0``
-    (frame/module_domain.F:2159-2165), the clock's fractional day of year,
-    0 at 0Z on 1 January."""
-    from datetime import datetime, timedelta
-
-    clock = ctx.clock
-    start = (getattr(ctx.cfg, "start_time", None)
-             or getattr(getattr(ctx.state, "chem", None), "start_time", None))
-    if isinstance(start, datetime):
-        now = start + timedelta(seconds=float(clock.curr_secs))
-        seconds = (now.hour * 3600 + now.minute * 60 + now.second
-                   + now.microsecond / 1e6)
-        day = now.timetuple().tm_yday + seconds / 86400.0
-    else:
-        day = (int(clock.julday)
-               + (float(clock.gmt) * 3600.0 + float(clock.curr_secs)) / 86400.0)
-    julian = np.float32(np.float32(day) - np.float32(1.0))
-    return int(julian)
 
 
 def factor_tables(julday: int) -> np.ndarray:
