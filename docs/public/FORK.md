@@ -2463,6 +2463,19 @@ Convective rain after 1 h (CUDA, 3,531 cells at 5 km, 149 levels, limited area, 
 With `cu_physics = 0` every word of the history files is the same as before (33,787,023 compared). These runs were not compared with
 observations.
 
+### Hex MPAS route: cld_incidence and cld_fraction_thompson on the resident GPU glue (opt-in)
+
+`--physics config_radt_cld_scheme=cld_incidence` and `--physics config_radt_cld_scheme=cld_fraction_thompson`
+(MPAS's `cal_cldfra3`, WRF `icloud = 3`) now run on the resident GPU glue of the MPAS v8.4.2 suite route. Before,
+the ported framework refused them ("its scheme driver entry is not bound to the resident GPU glue"), and a run
+with the native library left the resident path. Both use the same hex-cuda cloudiness slot
+(`radshared_v842.cloudiness_slot`) that `cld_fraction` uses. The suites keep `cld_fraction`, so no default changed.
+Evidence: three resident 2 h x1.2562 forecasts on CUDA (RTX 3070, sm_86), one per scheme, captured every
+cloudiness call. Native MPAS v8.4.2's `driver_cloudiness` gives the same words on those inputs: 0 of 10,207,008
+words differ (cldfrac, the q*rad_p copies, dx and xland). `components/hex/tools/build_native_cloudiness_deck.sh`
+links the native build's own objects. `tests/fixtures/native_cloudiness_v842` keeps 64 columns of two calls per
+scheme, which `test_mpasphys_resident_cloudiness_v842.py` replays on the device.
+
 ### Eddy sponge on a limited-area mesh (opt-in)
 
 `config_rayleigh_damp_eddy_reference = "boundary"` (with
@@ -6152,7 +6165,8 @@ between radiation calls, its checkpoints carry the open window, and `solar_histo
 The suite also takes WRF's `--physics swint_opt=1` (the same swint kernels
 at MPAS's zenith cosine, `gsw` included, so Noah follows the sun),
 `swint_opt=2` (its FARMS service) and `couple_farms=.true.` (FARMS's
-shortwave for Noah and the sea ice). The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
+shortwave for Noah and the sea ice), the `solar_tsi_opt` keys, and HRRR's
+`alb_sol=1`, where `sfc_albedo` becomes the sun-angle albedo. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
 run WRF-Solar's physics on a variable-resolution mesh.
 
 ### Precipitation-type algorithms and the Cobb snow ratio
@@ -6288,8 +6302,8 @@ instead of WRF's fixed 1370 W m-2. `solar_tsi_mode = "absolute"` uses the
 measured TSI (about -0.6 % shortwave); `"relative"` keeps 1370 and adds only
 the solar-cycle and sunspot variability (TSI fell by about 2 W m-2
 between 1 and 8 May 2024). It works on the WRF route and on hex's generic column seam
-(`--physics solar_tsi_opt=1`), but not yet on hex's MPAS-native
-radiation suite, and it is refused with FARMS (`swint_opt = 2`).
+and MPAS-native radiation suite
+(`--physics solar_tsi_opt=1`), and it is refused with FARMS (`swint_opt = 2`).
 `solar_ssi_opt = 1` adds the spectral change: the NOAA CDR's daily solar
 spectrum moves RRTMG SW's source between its 14 bands (200-263 nm about
 +2.5 % in 2024 against the cycle-24 mean) with the total unchanged, for

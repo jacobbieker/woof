@@ -1530,7 +1530,9 @@ shortwave, off by default. `swint_opt = 1` moves the surface shortwave
 with the sun on every step, Noah's `gsw` included. `swint_opt = 2` is
 FARMS, which only writes `swdnb`, `swddir`, `swddni` and `swddif` unless
 `couple_farms = .true.` hands its shortwave to the land surface and sea
-ice too. The `woof hex regional` rows
+ice too. `solar_tsi_opt = 1` (with `solar_tsi_source` and
+`solar_tsi_mode`) scales the shortwave by the measured solar irradiance,
+and `alb_sol = 1` gives snow-free land HRRR's sun-angle albedo. The `woof hex regional` rows
 `solarfarm-1km` and `solarfarm-3km` carry WRF-Solar's physics on a
 variable-resolution cut centred on the point:
 - Thompson microphysics;
@@ -2640,9 +2642,8 @@ each one off, the run executes no new code. The design and the planned layers
 since they would do nothing. `solar_tsi_opt = 1` is refused without a
 shortwave scheme, and with `swint_opt = 2` (FARMS computes the surface
 shortwave every step from its own solar constant). On hex, the generic column
-seam takes the same keys (`woof hex forecast --physics solar_tsi_opt=1
---physics solar_tsi_source=nrlssi2`). The MPAS-native radiation suite does not
-take them yet. The NOAA CDR lags real time by a few months, so a forecast for
+seam and the MPAS-native radiation suite take the same keys (`woof hex forecast
+--physics solar_tsi_opt=1 --physics solar_tsi_source=nrlssi2`). The NOAA CDR lags real time by a few months, so a forecast for
 the coming days needs a CSV, for example the last measured value carried
 forward.
 
