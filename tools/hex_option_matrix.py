@@ -51,16 +51,19 @@ dycore, the boundaries and the initial state:
 - water ``W = sum(areaCell * sum_k rho * (qv+qc+qr+qi+qs+qg+qh) * dz)`` plus
   the accumulated precipitation ``sum(areaCell * (rainc + rainnc))`` (kg; MPAS
   ``rainnc`` already holds every frozen category), minus the surface
-  evaporation estimated from the end-point ``qfx`` (trapezoid); graded on the
+  evaporation, ``qfx`` summed over every step (:func:`door`); graded on the
   residual relative to ``W0`` minus the baseline's, at ``WATER_TOL``.
 
 Both are also computed over interior cells only (``bdyMaskCell == 0``), and
 when the static has a boundary zone the GRADE uses those: the zone's state is
 relaxed toward the boundary stream, so what a scheme does to water there is
-not its own budget.  The evaporation estimate is crude (two end-point
-``qfx`` frames), so a scheme that changes the surface flux a lot (no land
-surface model) moves the water residual without breaking conservation; the
-grade is a screen, and a flagged row is read, not condemned.
+not its own budget.  Before 2026-12-23 the evaporation was the mean of the
+first and last history frames' ``qfx``.  The first frame holds the cold
+start's flux, so a row whose first step evaporated hard failed on water that
+never left the ground (slab and Pleim-Xiu, 6.7 and 5.5 mm in an hour against
+0.1 for Noah-MP).  A run without the column seam (the MPAS suites) still uses
+the two frames, and ``evap_from`` says which.  The grade is a screen, and a
+flagged row is read, not condemned.
 
 Usage (pixi; mac Metal ``-e mlx``, pb CUDA ``-e default``)::
 
@@ -263,8 +266,53 @@ def _sum_column(area, rho, dz, mask=None):
     return float(np.sum(area * column))
 
 
-def history_budgets(frames: list[Path], static: Path, hours: float) -> dict:
-    """Finiteness and the dry/water budget terms over the history window."""
+def door(path: str, argv: list[str]) -> int:
+    """``woof ARGV``, with the column seam's ``qfx`` kept at every step.
+
+    ``path`` receives ``evap`` [kg m-2, one value a cell], the seconds it
+    covers and the last step's ``qfx``.  Read on the host after each step, so
+    it is the flux the step applied; a step run again after a rollback
+    replaces its first attempt.  A run with no column seam writes nothing.
+    """
+    from woof.cli import main  # noqa: PLC0415
+    from woof.core import mpas_column_batch, mpas_column_suite  # noqa: PLC0415
+
+    steps: dict[int, tuple[float, np.ndarray]] = {}
+
+    def keep(cls):
+        inner = cls.run_phase2
+
+        def run_phase2(self, *args, **kwargs):
+            step = int(self._step_index)
+            result = inner(self, *args, **kwargs)
+            qfx = self._driver.fields.get("qfx")
+            if qfx is not None:
+                steps[step] = (float(self._dt), np.array(
+                    self._cp.asnumpy(qfx), np.float64).reshape(-1))
+            return result
+
+        cls.run_phase2 = run_phase2
+
+    for module in (mpas_column_batch, mpas_column_suite):
+        for cls in list(vars(module).values()):
+            if (isinstance(cls, type) and cls.__module__ == module.__name__
+                    and "run_phase2" in vars(cls)):
+                keep(cls)
+    try:
+        return int(main(argv) or 0)
+    finally:
+        if steps:
+            np.savez(path, evap=sum(dt * qfx for dt, qfx in steps.values()),
+                     seconds=sum(dt for dt, _ in steps.values()),
+                     qfx=steps[max(steps)][1])
+
+
+def history_budgets(frames: list[Path], static: Path, hours: float,
+                    fluxes: Path | None = None) -> dict:
+    """Finiteness and the dry/water budget terms over the history window.
+
+    ``fluxes`` is :func:`door`'s file; without one the evaporation is the
+    mean of the first and last frames' ``qfx`` over the window."""
 
     import netCDF4  # noqa: PLC0415
 
@@ -316,6 +364,22 @@ def history_budgets(frames: list[Path], static: Path, hours: float) -> dict:
     first, last = terms[0], terms[-1]
     seconds = hours * 3600.0
     evap = 0.5 * (first["qfx"] + last["qfx"]) * seconds
+    evap_interior = (None if interior is None else
+                     0.5 * (first["qfx_interior"] + last["qfx_interior"]) * seconds)
+    evap_from = "first and last frame"
+    if fluxes is not None and Path(fluxes).is_file():
+        with np.load(fluxes) as kept:
+            total, covered, end = kept["evap"], float(kept["seconds"]), kept["qfx"]
+        if not np.all(np.isfinite(total)):
+            nonfinite.append("qfx during the run")
+        # Fluxes that miss a step, or that are not the ones history holds
+        # (another cell order, or a suite whose surface is not the seam's),
+        # are not used; the row then differs from its baseline and is ungraded.
+        if abs(covered - seconds) <= 1.0 and np.array_equal(
+                end.astype(np.float32), qfx.astype(np.float32), equal_nan=True):
+            evap, evap_from = float(np.sum(area * total)), "every step"
+            if interior is not None:
+                evap_interior = float(np.sum(area[interior] * total[interior]))
     out = {
         "frames": [path.name for path in frames],
         "nonfinite": nonfinite[:20],
@@ -325,6 +389,7 @@ def history_budgets(frames: list[Path], static: Path, hours: float) -> dict:
         "water_atm_kg": [first["water_atm"], last["water_atm"]],
         "precip_kg": last["precip"] - first["precip"],
         "evap_estimate_kg": evap,
+        "evap_from": evap_from,
         "water_residual_rel": (
             (last["water_atm"] - first["water_atm"])
             + (last["precip"] - first["precip"]) - evap) / first["water_atm"],
@@ -337,8 +402,7 @@ def history_budgets(frames: list[Path], static: Path, hours: float) -> dict:
         out["water_residual_rel_interior"] = (
             (last["water_atm_interior"] - first["water_atm_interior"])
             + (last["precip_interior"] - first["precip_interior"])
-            - 0.5 * (first["qfx_interior"] + last["qfx_interior"]) * seconds
-        ) / first["water_atm_interior"]
+            - evap_interior) / first["water_atm_interior"]
     return out
 
 
@@ -381,7 +445,10 @@ def run_row(row: dict, case: dict, work: Path, backend: str) -> dict:
         subprocess.run(["rm", "-rf", str(rdir)], check=True)
     rdir.mkdir(parents=True)
     out, scratch, log = rdir / "out", rdir / "scratch", rdir / "log"
-    argv = [sys.executable, "-m", "woof", "hex", "forecast",
+    fluxes = rdir / "qfx.npz"
+    argv = [sys.executable, "-c",
+            "import sys; from tools.hex_option_matrix import door; sys.exit(door(sys.argv[1], sys.argv[2:]))",
+            str(fluxes), "hex", "forecast",
             *case["forecast_args"], "--hours", f"{hours:g}",
             "--history-every-minutes", f"{int(hours * 60)}",
             "--out", str(out), "--scratch", str(scratch), "--no-products",
@@ -412,7 +479,7 @@ def run_row(row: dict, case: dict, work: Path, backend: str) -> dict:
         frames = sorted(out.glob("*history.*.nc"))
         try:
             result["budgets"] = history_budgets(
-                frames, Path(case["static"]), hours)
+                frames, Path(case["static"]), hours, fluxes)
             if result["budgets"]["nonfinite"]:
                 result["outcome"] = "non-finite"
         except Exception as error:  # noqa: BLE001 -- the row is the report
@@ -470,6 +537,12 @@ def grade(results: dict) -> dict:
             continue
         if row.get("outcome") == "ungraded":
             row.pop("reason", None)
+        ours, theirs = (x.get("evap_from", "first and last frame") for x in (budgets, b))
+        if ours != theirs:
+            row.pop("graded", None)
+            row["outcome"], row["reason"] = "ungraded", (
+                f"its evaporation is from {ours}, the baseline's from {theirs}: run both again")
+            continue
         dry = budgets[dry_key] - b[dry_key]
         water = budgets[water_key] - b[water_key]
         row["graded"] = {"dry_vs_baseline": dry, "water_vs_baseline": water,
@@ -647,6 +720,7 @@ def _published_row(row: dict) -> dict:
             key: budgets[key] for key in (
                 "dry_rel_change", "water_residual_rel", "precip_kg",
                 "dry_rel_change_interior", "water_residual_rel_interior",
+                "water_atm_kg", "evap_estimate_kg", "evap_from",
                 "species", "q_min_end") if key in budgets}
     if row.get("graded"):
         out["graded"] = row["graded"]

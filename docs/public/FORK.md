@@ -2153,12 +2153,21 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   Eta (mp95) and MAD-WRF (mp96) are left out: they were refused when the
   file was made and are admitted since. `drag.gsl`,
   `topo_wind.jimenez` and `urban.slucm` are left out too: the test machine lacked the memory. Slab and Pleim-Xiu
-  are refused there, for the soil levels. Run separately on their own soil levels (not in the file), they
-  fail the water budget: they evaporate about 47 and 38
-  times what the baseline's Noah-MP does. The hex route gives them no
-  moisture availability, so slab takes the default of 1, a wet surface
-  everywhere; that this explains Pleim-Xiu too is not shown. Treat both as
-  not usable on hex over land.
+  are refused there, for the soil levels. Run separately on their own soil levels (not in the file), both
+  put far too much water into the air: over the hour, water in the air
+  plus rain rose by 0.8 mm (slab) and 1.5 mm (Pleim-Xiu) more than with
+  the baseline's Noah-MP. (An earlier version of this page said they evaporate 47 and
+  38 times what Noah-MP does. That was wrong: the matrix took the mean of
+  the first and last frame's flux, and the first step's is far too
+  large.) The hex route gives them no moisture availability, so both take
+  the default of 1. For slab that is a wet surface everywhere; whether it
+  explains Pleim-Xiu too is not shown. Treat both as not usable on hex
+  over land.
+  Their failure of the matrix's water budget came from that estimate too.
+  The matrix now sums evaporation over every step. No row in the evidence
+  files had failed on water, so no verdict there turns into a pass;
+  the published water residuals still hold the old estimate, and rows are
+  only compared with a baseline counted the same way.
   Eta (mp95, species row qv, qt) and MAD-WRF (mp96, qv, qc, qi, qs) are
   no longer refused for their species row, which the recorded rows above
   predate. A row that does not begin qv, qc, qr reads the init species it
@@ -2347,7 +2356,9 @@ looked only at states up to that move, so it went back past the move, or refused
 On time-step classes a moving run's recovery seals now keep each class's own state, so a killed run resumes word for word
 (it was 0.024 K rms off in theta after 30 min). A checkpoint's class files hold only the words that differ from the
 global carrier and leave out the mesh. On a 16,800-cell run with
-three classes that is 238 MB beside a 525 MB carrier, where the full form took 1.7 GB. Class files written before are still read; older versions refuse the new ones.
+three classes that is 238 MB beside a 525 MB carrier, where the full form took 1.7 GB. Class files written before are still read; older versions refuse the new ones. A run on
+time-step classes still resumes from a seal or checkpoint without class files, and says in one line that it does not
+continue word for word.
 
 ### Moving the hex fine region on conditions
 
