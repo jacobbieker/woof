@@ -2785,7 +2785,8 @@ values, equilibrium, Wesely and SORGAM dry deposition, and Fast-TUV
 photolysis (`phot_opt = 3`). Anthropogenic emissions (`emiss_opt = 3`)
 take EDGAR v8.1 AP inventory frames (CC-BY-4.0), speciated onto RADM2.
 The bulk GOCART rows take the same inventory through WRF's `emiss_opt = 6`
-arithmetic (BC, OC, SO2, and PM2.5/PM10 split so the PM outputs close on
+arithmetic, and a WRF namelist with `chem_opt = 300, emiss_opt = 6` imports
+onto them (BC, OC, SO2, and PM2.5/PM10 split so the PM outputs close on
 the inventory); the key-free `anthro_pm` set adds them to
 `gocart_primary` and `smoke` for urban PM2.5 and takes EDGAR by default
 when `chem_sources` names no inventory. Inventory frames are averaged over
