@@ -16,8 +16,9 @@ import pytest
 from woof.core import column_workspace as cw
 
 
-def _radiate(nz, *, columns=2, cloud=False):
-    """One ColumnTableRadiation call on a summer-midday column, clear or cloudy."""
+def _radiate(nz, *, columns=2, cloud=False, copies=1, chunk=None):
+    """One ColumnTableRadiation call on a summer-midday column, clear or cloudy;
+    ``copies`` repeats the ``columns`` side by side."""
     from types import SimpleNamespace
     import cupy as cp
     from woof.core.radiation_composition import ColumnTableRadiation
@@ -30,7 +31,7 @@ def _radiate(nz, *, columns=2, cloud=False):
     t = np.maximum(300.0 * exner, 210.0)
     rho = p / (287.0 * t)
     dz = -np.diff(pi) / (rho * 9.81)
-    shape = (2, columns)
+    shape = (2, columns * copies)
 
     def grid(a):
         return cp.asarray(np.broadcast_to(np.asarray(a, np.float32)[:, None, None],
@@ -48,13 +49,15 @@ def _radiate(nz, *, columns=2, cloud=False):
                             elapsed_seconds=0.0)
     if cloud:  # a liquid layer whose water differs from column to column
         layer = grid(np.where((p < 9e4) & (p > 7e4), 3e-4, 0.0))
-        state.qc = layer * cp.linspace(0.0, 1.0, 2 * columns, dtype=cp.float32).reshape(shape)
+        state.qc = layer * cp.tile(cp.linspace(
+            0.0, 1.0, 2 * columns, dtype=cp.float32).reshape(2, columns), (1, copies))
         # Radii in microns, from a scheme that supplies them: without them they are 0 and the cloud is clear.
         state.effc, state.effi, state.effs = (cp.full_like(state.qv, r) for r in (10.0, 50.0, 100.0))
     cfg = SimpleNamespace(mp_physics=8 if cloud else 1, icloud=1, cu_physics=0, radt=10.0,
                           radt_minutes=10.0, bl_pbl_physics=0, icloud_bl=0,
                           use_mp_re=int(cloud), shcu_physics=0, dt=15.0)
-    scheme = ColumnTableRadiation(datetime(2026, 6, 21, 18), flat(37.0), flat(-90.0))
+    scheme = ColumnTableRadiation(datetime(2026, 6, 21, 18), flat(37.0), flat(-90.0),
+                                  **({} if chunk is None else {"column_chunk": chunk}))
     result = scheme(atmosphere=atmosphere, state=state, cfg=cfg, fields=dict(
         tsk=flat(302.0), emiss=flat(0.98), albedo=flat(0.2)))
     return {name: cp.asnumpy(getattr(result, name)) for name in (
@@ -68,7 +71,10 @@ def test_the_workspace_gives_the_frame_words(nz, monkeypatch):
     # The cloud reaches the solver: thicker water, less sun at the ground.
     assert frame["swdown"].min() < 0.8 * frame["swdown"].max()
     monkeypatch.setattr(cw, "uses_workspace", lambda nz, unit="": True)
+    launch, taken = cw.launch, []
+    monkeypatch.setattr(cw, "launch", lambda *a, **k: (taken.append(a[1]), launch(*a, **k)))
     deep = _radiate(nz, columns=40, cloud=True)
+    assert taken and set(taken) == {"goddard"}
     assert [n for n in frame if frame[n].tobytes() != deep[n].tobytes()] == []
     # 80 columns in chunks of 32 through one small workspace.
     monkeypatch.setattr(cw, "WORKSPACE_BUDGET_BYTES", 1)
@@ -79,6 +85,8 @@ def test_the_workspace_gives_the_frame_words(nz, monkeypatch):
 @pytest.mark.gpu
 @pytest.mark.parametrize("nz", [200, 300, 1024])
 def test_a_deep_column_radiates_like_a_shallow_one(nz):
+    if not cw.uses_workspace(nz, "goddard"):
+        pytest.skip("about 300 KB a thread, reserved for every thread the card holds")
     deep, shallow = _radiate(nz), _radiate(40)
     assert all(np.isfinite(v).all() for v in deep.values())
     # The same smooth atmosphere on finer layers: the fluxes agree to 3 %.

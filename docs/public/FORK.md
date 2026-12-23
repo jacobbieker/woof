@@ -1766,7 +1766,8 @@ before, so their output words do not move. Lifted so far:
   WDM7's reflectivity is a separate kernel and uses the workspace.
 - New Goddard longwave and shortwave (`ra_lw_physics` and `ra_sw_physics`
   = 5). Past 256 levels (128 on Metal) the column arrays sit in the same
-  workspace.
+  workspace. On CUDA, 256 levels or fewer still keep them per thread, about
+  1.5 KB a level: an 8 GB card runs out of memory at 128 levels.
 
 Not yet on Metal: default Thompson (`mp_physics` 8) and the aerosol-aware
 fallout (28 and 38) do not compile for columns of 769 to 1,024 levels;
