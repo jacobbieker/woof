@@ -6493,7 +6493,8 @@ def microphysics_lookup_table_precondition(cfg) -> str | None:
                     + ", ".join(sorted(missing)))
         if HAIL_MP38_TABLE_FILE in missing and not getattr(cfg, "write_thompson_mp38table", False):
             return (f"mp_physics=38 needs {HAIL_MP38_TABLE_FILE} in {root}; "
-                    "build it with woof fetch-tables --schemes thompson38 (needs gfortran and dpkg-deb), "
+                    "build it with woof fetch-tables --schemes thompson38 (Linux x86_64 with gfortran and dpkg-deb), "
+                    "copy it with the same command and --from FOLDER, "
                     "name a folder that holds it with WOOF_THOMPSON_HAIL_TABLE_ROOT, "
                     "or set write_thompson_mp38table=true to generate it during preparation")
     return None
