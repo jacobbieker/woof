@@ -21,7 +21,7 @@ DZS = (0.1, 0.3, 0.6, 1.0)
 #: the mass grid and AGGFACTRT per variant; GWBASESWCRT = 3 runs on
 #: AGGFACTRT = 1 with JXRT >= IXRT (woof_wrf_hydro.routing_domain, gw2d)
 GRIDS = {"": (NX, NY, 4), "da": (NX, NY, 4), "gw2d": (8, 10, 1), "reach": (NX, NY, 4),
-         "musk": (NX, NY, 4), "compound": (NX, NY, 4)}
+         "musk": (NX, NY, 4), "compound": (NX, NY, 4), "reachda": (NX, NY, 4)}
 
 
 def vegsoil(variant=""):
@@ -65,7 +65,8 @@ def write(out_dir, variant=""):
     and ``"musk"``: Route_Link reaches routed by Muskingum-Cunge
     (channel_option 2) and Muskingum (1) (wrf_hydro_synthetic.write_route_link);
     ``"compound"``: "reach" with compound_channel and Route_Link's TopWdth,
-    TopWdthCC and nCC."""
+    TopWdthCC and nCC; ``"reachda"``: "reach" with "da"'s lake_option 3 hybrid
+    on the lake's outlet reach."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
     import wrf_hydro_synthetic as synthetic
 
@@ -74,13 +75,13 @@ def write(out_dir, variant=""):
     NX, NY, agg = GRIDS[variant]
     out = Path(out_dir)
     synthetic.write(out, nx=NX, ny=NY, agg=agg, dxrt=250.0)
-    if variant == "da":
+    if variant in ("da", "reachda"):
         from datetime import datetime
 
         synthetic.write_reservoir_da(out, start=datetime(2020, 1, 1))
     if variant == "gw2d":
         synthetic.write_gw2d(out)
-    if variant in ("reach", "musk", "compound"):
+    if variant in ("reach", "musk", "compound", "reachda"):
         synthetic.write_route_link(out, channel_option=1 if variant == "musk" else 2,
                                    compound=variant == "compound")
     veg, sol = vegsoil(variant)
