@@ -50,6 +50,9 @@ LANE = """&time_control
  diff_opt = {diff},
  km_opt = 4,
 /
+&radar_da
+ radar_non_precip_opt = 1,
+/
 &perturbation
  trajectory_io = .true.,
 /
@@ -60,7 +63,7 @@ def test_namelist_drops_the_da_groups_and_keys():
     text = LANE.format(mp=3, ra=1, diff=1)
     assert N.lane_overrides(text) == {"diff_opt0": False, "mp_physics0": False}
     out = N.woof_namelist(text, N.lane_overrides(text))
-    assert "wrfvar" not in out and "perturbation" not in out and "trajectory_io" not in out
+    assert "wrfvar" not in out and "radar" not in out and "perturbation" not in out and "trajectory_io" not in out
     assert "mp_physics_ad" not in out and "io_form_auxhist7" not in out
     assert "history_interval=60," in out and "history_interval = 360" not in out
     assert "mp_physics = 3" in out and "diff_opt = 1" in out and "km_opt = 4" in out
@@ -170,6 +173,23 @@ def test_slot_first_guess_is_stamped_and_transposed():
     base.fields["QCLOUD"] = np.ones((nx, ny, nz))   # cloud_cv_options: the start's hydrometeors are slot 1's alone
     assert N._slot_firstguess(base, arrays, 0, 0).fields["QCLOUD"] is base.fields["QCLOUD"]
     assert "QCLOUD" not in N._slot_firstguess(base, arrays, 3, 3 * 3600).fields
+
+
+def test_radar_slots_carry_the_models_own_rain():
+    """Radar's slots: the start's own hydrometeors at slot 1, then the model's; none anywhere without rain."""
+    from woof.da.var.analysis import FirstGuess
+
+    shape = (4, 3, 2)
+    base = FirstGuess(path="fg", fields={"QRAIN": np.ones(shape), "QICE": np.ones(shape), "T2": np.ones(shape[:2])},
+                      attrs={}, times="2008-02-05_12:00:00")
+    state = types.SimpleNamespace(qc=np.zeros(shape[::-1]), qr=np.arange(24.0, dtype=np.float32).reshape(shape[::-1]),
+                                  physics=types.SimpleNamespace(fields={"t2": np.full(shape[1::-1], 280.0)}))
+    arrays = {**{w: np.zeros(1) for w in N.SLOT_FIELDS.values()}, **N._slot_hydro(state)}
+    first, later = (N._slot_firstguess(base, arrays, n, n * 3600, hydrometeors=True).fields for n in (0, 2))
+    assert first["QRAIN"] is base.fields["QRAIN"] and first["T2"] is base.fields["T2"]
+    assert later["QRAIN"][1, 2, 1] == state.qr[1, 2, 1] and later["T2"][0, 0] == 280.0 and "QICE" not in later
+    dry = {k: v for k, v in arrays.items() if k != "qr"}
+    assert not any("QRAIN" in N._slot_firstguess(base, dry, n, 0, hydrometeors=True).fields for n in (0, 2))
 
 
 @pytest.mark.parametrize("mp_physics", [6, 0])

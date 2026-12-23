@@ -306,9 +306,13 @@ Metal, and refuses what it does not port by name.
    `tests/test_wrf_hydro_gw2d_parity.py`, with its exchange with the
    diffusive channel (the gwOption block of drive_CHANNEL and HYDRO_drv's
    head correction, `tests/test_wrf_hydro_diffusive_parity.py`); 4 remains).
-4b. **WRF 4.8.1's hydro/** (opt-in, `--wrf-hydro-version wrf_481`,
-   `[wrf_hydro] version`, `WOOF_WRF_HYDRO_VERSION`; the default stays
-   `wrf_471`).  `diff -r` of the two trees: besides the build system, 4.8.1
+4b. **WRF 4.8.1's hydro/** (the default since 2026-12-23, by user
+   decision: `--wrf-hydro-version wrf_481`, `[wrf_hydro] version`,
+   `WOOF_WRF_HYDRO_VERSION`; `wrf_471` keeps WRF 4.7.1's words and stays
+   selectable).  WRF 4.7.1's quirk, kept only under `wrf_471`: on
+   Route_Link reaches with lakes, the reach commit overwrites a reservoir
+   reach's level-pool outflow with zero, so no lake water reaches the next
+   reach (QLAKEO is recorded and lost).  `diff -r` of the two trees: besides the build system, 4.8.1
    (a) commits every Route_Link reach but TYPEL = 1 after routing
    (module_channel_routing.F90 :879), so a reservoir reach keeps the outflow
    its reservoir wrote, where 4.7.1 commits every reach but TYPEL = 2 and
@@ -324,6 +328,47 @@ Metal, and refuses what it does not port by name.
    Routing/Diversions and utils/fortglob).  WRF 4.8's Noah-MP is the v5
    refactor (UCAR licence), which WOOF does not read; the Noah-MP hooks stay
    those of the v4.x submodule.
+4c. **UDMP_OPT = 1, the NWM user-defined mapping** (opt-in through the
+   namelist, **done**: `woof_wrf_hydro.udmp`, `routing_domain._udmp`,
+   `channel.cu`'s drive_CHANNEL_RSL mode).  udmap_file's spatial weights
+   map routing cells to Route_Link reaches (UDMP_ini on one MPP_LAND
+   process); RunOffDisag spreads INFXSRT onto the routing grid without
+   overland routing; drive_CHANNEL_RSL forms each reach's lateral inflow
+   from its weighted cells (landRunOff) and channel pixels (QSTRMVOLRT)
+   plus its NHDPlus bucket's outflow, and routes the reaches as the
+   gridded reach branch does except that only upstream flows above zero
+   are summed, a lake's internal reaches (TYPEL = 2) gather none, and a
+   reservoir's outflow is committed in both trees; the bucket is
+   simp_gw_buck_nhd (GWBASESWCRT 1 and 4, bucket_loss; 2 is refused: WRF adds a spill term it never sets there).  Graded bitwise
+   against the coupled oracle's udmp, udmpmusk and udmpsub variants (WRF
+   4.8.1) and udmp471 (WRF 4.7.1), every field of four coupling cycles.
+   WRF quirk kept: coupled to WRF, HYDRO_ini never runs
+   calculate_start_p, so UDMP2LOCAL's local_startx_rt / local_starty_rt
+   stay 0 and every udmap_file entry lands one routing cell north-east of
+   its (i_index, j_index), the last column and row dropped.  Not ported,
+   refused by name: diversions_file, channel_option 5 (channel_bypass),
+   GWBASESWCRT = 3 with UDMP; GWBASESWCRT = 2's spill term, which WRF
+   leaves from the previous bucket, is 0 here.  HYDRO_RST files carry the
+   NHD buckets on the links (udmp-t0-481 restart oracle) and woof
+   checkpoints carry the UDMP state.
+4d. **Streamflow nudging** (`&NUDGING_nlist`, **done** with UDMP_OPT = 1:
+   `woof_wrf_hydro.nudging`, `nudging.cu`).  WRF-Hydro nudges only in
+   drive_CHANNEL_RSL, so the group is refused with UDMP_OPT = 0 (it would do
+   nothing).  The group stands for a WRF_HYDRO_NUDGING build:
+   init_stream_nudging (Route_Link's gauges, nudgingParamFile's R, G, tau,
+   netwkReExFile's up/down traversal when any R reaches half its reach,
+   Cressman weights), setup_stream_nudging's 15-minute observation window
+   read from `timeSlicePath` once per time, nudge_term_all after every
+   substep (time weights 1e10 * 0.1^(|dt|/(tau/10)), glibc powf) and the
+   last nudge added to a gauged Muskingum-Cunge reach's upstream inflow.
+   Graded bitwise against WRF 4.8.1's hydro/ built with
+   -DWRF_HYDRO_NUDGING: the coupled oracle's udmpnudge (spatial,
+   Muskingum-Cunge) and udmpnudgemusk (gauge reaches only, Muskingum)
+   variants, four cycles; and a woof checkpoint resume (the nudges and the
+   observation window carried) equals a straight run.  Refused by name:
+   `temporalPersistence = .true.` (read_rt_nlst's default) with its bias
+   persistence and nudgingLastObs files.  Station ids with NUL padding are
+   read as blank-padded.
 5. **Configuration** (**done** in the opt-in: `woof_wrf_hydro.namelist`,
    `tests/test_wrf_hydro_namelist.py`, held to WRF 4.7.1's template and
    read_rt_nlst): `hydro.namelist` (`SUBRTSWCRT`, `OVRTSWCRT`,

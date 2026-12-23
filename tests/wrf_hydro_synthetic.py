@@ -393,3 +393,177 @@ def write_route_link(directory, *, channel_option=2, compound=False):
                             f"channel_option = {channel_option}\ncompound_channel = .true.\n")
     nl.write_text(text.replace('route_lake_f = "LAKEPARM.nc"\n',
                                'route_lake_f = "LAKEPARM.nc"\nroute_link_f = "Route_Link.nc"\n'))
+
+
+def write_udmp(directory, *, gw=1, bucket_loss=0):
+    """Turn a domain written with Route_Link reaches (write_route_link) into
+    UDMP_OPT = 1, the NWM user-defined mapping: spatialweights.nc (udmap_file)
+    maps routing cells to the reaches' polygons, and GWBUCKPARM.nc holds one
+    NHDPlus bucket per reach (ComID).  Each column band of the routing grid is
+    the polygon of the reach that runs through it (the lake's columns the
+    internal reach's); in reach 5's band the north half is shared with
+    tributary 7 (weights 0.6 / 0.4, so those cells are in two polygons) and
+    tributary 8 takes the south rows of reach 6's band at weight 1/3.  The
+    file also has a polygon that is no Route_Link link (dropped) and an entry
+    off the routing grid (dropped).  GWBUCKPARM has no row for reach 1 (no
+    bucket; its lateral inflow keeps it wet, so Muskingum-Cunge never takes
+    the branch whose QLOSS WRF leaves undefined), a second row for reach 2 (ignored: the first wins) and one for a
+    ComID that is no link; reach 6's bucket starts above its Zmax (spill).
+    ``gw`` is GWBASESWCRT (1, 2 or 4) and ``bucket_loss`` the namelist's."""
+    import netCDF4
+
+    d = Path(directory)
+    with netCDF4.Dataset(d / "Fulldom_hires.nc", "r") as ds:
+        jxrt, ixrt = ds.variables["TOPOGRAPHY"].shape
+    valley = jxrt // 2
+    lake_start = ixrt // 2 - 1
+    quarter = ixrt // 4
+    cols = np.arange(ixrt)
+    band = np.where(cols < quarter, 1, np.where(cols < lake_start - 3, 2,
+                    np.where(cols < lake_start, 3, np.where(cols < lake_start + 3, 4,
+                             np.where(cols < ixrt - quarter, 5, 6)))))
+    polys = {}                                   # polygon -> [(i, j, w)] (1-based, south-up)
+    for i in range(ixrt):
+        for j in range(jxrt):
+            p = int(band[i])
+            w = 1.0
+            if p == 5 and j > valley:
+                polys.setdefault(7, []).append((i + 1, j + 1, 0.4))
+                w = 0.6
+            if p == 6 and j < valley - 1:
+                polys.setdefault(8, []).append((i + 1, j + 1, 1.0 / 3.0))
+                w = 2.0 / 3.0
+            polys.setdefault(p, []).append((i + 1, j + 1, w))
+    polys[99] = [(1, 1, 0.5), (2, 1, 0.5)]       # no such link
+    polys[2].append((ixrt + 5, 1, 1.0))          # off the routing grid
+    order = [3, 1, 2, 99, 5, 4, 6, 7, 8]
+    ii = [e[0] for p in order for e in polys[p]]
+    jj = [e[1] for p in order for e in polys[p]]
+    ww = [e[2] for p in order for e in polys[p]]
+    with netCDF4.Dataset(d / "spatialweights.nc", "w") as ds:
+        ds.createDimension("polyid", len(order))
+        ds.createDimension("data", len(ii))
+        ds.createVariable("polyid", "i4", ("polyid",))[:] = order
+        ds.createVariable("overlaps", "i4", ("polyid",))[:] = [len(polys[p]) for p in order]
+        ds.createVariable("i_index", "i4", ("data",))[:] = ii
+        ds.createVariable("j_index", "i4", ("data",))[:] = jj
+        ds.createVariable("regridweight", "f8", ("data",))[:] = ww
+    rows = dict(ComID=[8, 2, 3, 4, 5, 6, 7, 2, 77],
+                Coeff=[0.8, 0.6, 0.5, 0.4, 0.9, 0.7, 0.3, 9.0, 9.0],
+                Expon=[3.0, 2.5, 3.0, 2.0, 3.5, 3.0, 2.0, 9.0, 9.0],
+                Zmax=[50.0, 40.0, 60.0, 30.0, 50.0, 0.5, 45.0, 9.0, 9.0],
+                Zinit=[10.0, 12.0, 8.0, 5.0, 20.0, 0.6, 3.0, 9.0, 9.0],
+                Loss=[0.1, 0.0, 0.25, 0.1, 0.05, 0.2, 0.5, 9.0, 9.0])
+    if gw == 4:                                  # Coeff per km2
+        rows["Coeff"] = [c * 0.05 for c in rows["Coeff"]]
+    with netCDF4.Dataset(d / "GWBUCKPARM.nc", "w") as ds:
+        ds.createDimension("BasinDim", len(rows["ComID"]))
+        for name, values in rows.items():
+            ds.createVariable(name, "i8" if name == "ComID" else "f4",
+                              ("BasinDim",))[:] = values
+    nl = d / "hydro.namelist"
+    text = nl.read_text()
+    for g in (1, 2):
+        text = text.replace(f"GWBASESWCRT = {g}\n", f"GWBASESWCRT = {gw}\n")
+    text = text.replace("UDMP_OPT = 0\n", f'UDMP_OPT = 1\nudmap_file = "spatialweights.nc"\n'
+                        f"bucket_loss = {bucket_loss}\n")
+    nl.write_text(text)
+
+
+def write_nudging(directory, *, start, spatial=True):
+    """Give a UDMP domain (write_udmp) streamflow nudging: a &NUDGING_nlist
+    group (temporalPersistence off), nudgingParams.nc for Route_Link's two
+    gauges plus one gauge the domain does not have, netwkReExFile.nc (each
+    reach's up- and downstream reaches from Route_Link's ``to``) and
+    15-minute USGS timeslices around ``start``: one time has no file, one
+    station is off the domain, one observation has quality 50 and one a
+    discharge of 0 (quality set to 0); each station's own time is a little
+    off the slice centre.  ``spatial``: gauge 6's R (3000 m) reaches past
+    half its reach, so nudging spreads along the channel with Cressman
+    weights; otherwise both gauges nudge their own reach only."""
+    from datetime import timedelta
+
+    import netCDF4
+
+    d = Path(directory)
+    width = 15
+
+    def chars(values, n):
+        return np.array([[c.encode() for c in v.rjust(n)[:n]] for v in values], "S1")
+
+    ids = ["07654321", "01234567", "09999999"]           # links 2 and 6, and off the domain
+    with netCDF4.Dataset(d / "nudgingParams.nc", "w") as ds:
+        ds.createDimension("stationIdInd", 3)
+        ds.createDimension("stationIdStrLen", width)
+        ds.createVariable("stationId", "S1", ("stationIdInd", "stationIdStrLen"))[:] = chars(
+            ["09999999", "01234567", "07654321"], width)
+        ds.createVariable("R", "f4", ("stationIdInd",))[:] = [
+            1000.0, 3000.0 if spatial else 500.0, 500.0]
+        ds.createVariable("G", "f4", ("stationIdInd",))[:] = [1.0, 0.5, 0.8]
+        ds.createVariable("tau", "f4", ("stationIdInd",))[:] = [30.0, 30.0, 20.0]
+    with netCDF4.Dataset(d / "Route_Link.nc") as ds:
+        link = [int(v) for v in ds.variables["link"][:]]
+        to = [int(v) for v in ds.variables["to"][:]]
+    idx = {v: i + 1 for i, v in enumerate(link)}
+    down = [[idx[t]] if t in idx else [] for t in to]
+    up = [[i + 1 for i, t in enumerate(to) if t == v] for v in link]
+
+    def flat(lists):
+        go, s, e, k = [], [], [], 1
+        for x in lists:
+            if x:
+                s.append(k)
+                e.append(k + len(x) - 1)
+                go += x
+                k += len(x)
+            else:
+                s.append(0)
+                e.append(0)
+        return go, s, e
+
+    ug, us, ue = flat(up)
+    dg, dsr, de = flat(down)
+    with netCDF4.Dataset(d / "netwkReExFile.nc", "w") as ds:
+        ds.createDimension("upDim", len(ug))
+        ds.createDimension("downDim", len(dg))
+        ds.createDimension("baseDim", len(link))
+        for name, values, dim in (("upGo", ug, "upDim"), ("upStart", us, "baseDim"),
+                                  ("upEnd", ue, "baseDim"), ("downGo", dg, "downDim"),
+                                  ("downStart", dsr, "baseDim"), ("downEnd", de, "baseDim")):
+            ds.createVariable(name, "i4", (dim,))[:] = values
+    sl = d / "nudgingTimeSliceObs"
+    sl.mkdir(exist_ok=True)
+    for k in range(-2, 4):                               # -30 .. +45 minutes
+        t = start + timedelta(minutes=15 * k)
+        if k == 2:
+            continue                                     # no file at +30
+        stamp = t.strftime("%Y-%m-%d_%H:%M:%S")
+        with netCDF4.Dataset(sl / f"{stamp}.15min.usgsTimeSlice.ncdf", "w") as ds:
+            ds.sliceCenterTimeUTC = stamp
+            ds.fileUpdateTimeUTC = (t + timedelta(minutes=20)).strftime("%Y-%m-%d_%H:%M:%S")
+            ds.sliceTimeResolutionMinutes = "15"
+            ds.createDimension("stationIdInd", 3)
+            ds.createDimension("stationIdStrLen", width)
+            ds.createDimension("timeStrLen", 19)
+            ds.createVariable("stationId", "S1", ("stationIdInd", "stationIdStrLen"))[:] = \
+                chars([ids[1], ids[2], ids[0]], width)
+            times = [(t + timedelta(seconds=s)).strftime("%Y-%m-%d_%H:%M:%S")
+                     for s in (-90 + 20 * k, 0, 45 - 10 * k)]
+            ds.createVariable("time", "S1", ("stationIdInd", "timeStrLen"))[:] = chars(times, 19)
+            q = [3.2 + 0.3 * k, 7.0, 1.5 + 0.1 * k]
+            if k == 1:
+                q[2] = 0.0
+            ds.createVariable("discharge", "f4", ("stationIdInd",))[:] = q
+            ds.createVariable("discharge_quality", "i2", ("stationIdInd",))[:] = [
+                100, 100, 50 if k == 0 else 100]
+    nl = d / "hydro.namelist"
+    nl.write_text(nl.read_text() + """&NUDGING_nlist
+timeSlicePath = "./nudgingTimeSliceObs/"
+nudgingParamFile = "nudgingParams.nc"
+netwkReExFile = "netwkReExFile.nc"
+readTimesliceParallel = .TRUE.
+temporalPersistence = .FALSE.
+persistBias = .FALSE.
+nLastObs = 960
+/
+""")
