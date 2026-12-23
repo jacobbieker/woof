@@ -2513,13 +2513,6 @@ reader, `m_land_yang_2008`, computes `qstar2` and never uses it (`zq = zt`), so 
 Fixtures: `components/hex/tests/w09_fixtures/` (uint32 words), gated by
 `components/hex/tests/test_w09_correct_definitions_v842.py`.
 
-GFS surface group coupling switches. `GfsSurfaceSettings` (`woof/core/gfs_surface.py`) carries `cplflx`, `cplice`
-and `use_oceanuv`, all off (GFS v17 runs uncoupled), and the binary64 surface group passes them to
-`GFS_surface_composites_pre`, `sfc_diff`, `sfc_ocean` and `sfc_diag` where those launches used to hard-code 0.
-Defaults are unchanged. Only the surface-group kernels read them: the `gfs_v17` suite host builds its settings
-with all three off (the binary32 group refuses them on), because NSST, the PBL and `GFS_surface_generic_post` do not read them yet, and the NSST
-state and its `xlon`/`sinlat` inputs stay in `woof.ocean.nsst`, not in the surface buffer.
-
 ### Binary32 words of the GFS v17 physics kernels (reference fixtures)
 
 The binary32 routes that GFS v17 runs in fast numerics (the default) on hex and on the WRF route had tolerance
@@ -2763,7 +2756,9 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   level-pool reservoirs and `hydro.namelist`. Each piece is bitwise against
   WRF 4.7.1's `hydro/`.
   Also ported: the 2-D groundwater model (`GWBASESWCRT = 3`),
-  `rt_option = 2`, reservoir `lake_option 3` and Route_Link reaches. It is
+  `rt_option = 2`, reservoir `lake_option 3` (on the diffusive wave and on
+  Route_Link reaches), Route_Link reaches and their compound channels
+  (`compound_channel`), and `IMPERV_ADJ` (impervious retention depth). It is
   wired into the forecast route (`--wrf-hydro`, `[wrf_hydro]`), and into
   hex through a conservative cell-to-routing-grid exchange. Unported
   `hydro.namelist` options are refused by name.

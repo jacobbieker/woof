@@ -7,6 +7,24 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WRF-Hydro opt-in: `IMPERV_ADJ = 1` runs. Fulldom's IMPERVFRAC scales the overland retention depth by
+  1 - IMPERVFRAC, as WRF-Hydro does. It is graded bitwise against WRF 4.7.1's coupled `hydro/`. Before this the
+  option was refused.
+- WRF-Hydro opt-in: lake_option 3's persistence/level-pool hybrid and RFC reservoirs run on Route_Link reaches
+  (channel_option 1/2) too, graded bitwise against WRF 4.7.1's and 4.8.1's coupled `hydro/`. Before this they ran
+  only with the diffusive wave, and the reach case was refused.
+- WRF-Hydro opt-in: `compound_channel = .true.` runs on Route_Link reaches (channel_option 1/2). Route_Link's
+  TopWdth, TopWdthCC and nCC are read and Muskingum-Cunge routes the compound section above bankfull. It is graded
+  bitwise against WRF 4.7.1's coupled `hydro/`. Before this the option was refused.
+- Container images (`deploy/Dockerfile`) no longer carry the opt-in glibc 2.39 libm (LGPL) or the transcriptions of
+  NVIDIA's `powf` and binary64 libm. In an image, `WOOF_GLIBC239_LIBM64=1`, `WOOF_STRICT_POWF=cuda` and
+  `pixi run build-native-glibc239` are refused by name; mount the sources from a checkout to use the first two.
+  Wheels never had them. No default changes.
+- MPAS-Ocean, E3SM lane, GOTM add-on: `len_scale_method = 6` no longer gives NaN in correct mode
+  (`woof_e3sm_gotm_length`): a parcel's rise that GOTM makes negative ends in the layer where its energy is used up.
+  Only interfaces with a zero or negative rise change; exact mode keeps E3SM's words. No default change (GOTM is opt-in).
+- Metal: `cupy.repeat` by one count runs on the GPU instead of the host; RRTMG's shortwave uses it for the solar
+  flux of the bands. Same words; a 6 h global hex forecast takes the same time.
 - WRF-Hydro opt-in: `--wrf-hydro-version wrf_481` (`[wrf_hydro] version`, `WOOF_WRF_HYDRO_VERSION`) follows WRF
   4.8.1's `hydro/`. On Route_Link reaches with lakes, a reservoir reach now passes its outflow downstream (4.7.1
   overwrites it with zero), and an empty `diversions_file` is read. The default stays WRF 4.7.1's words.

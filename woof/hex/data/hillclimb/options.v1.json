@@ -4,8 +4,8 @@
   "allowed": 114,
   "allowed_with_gradient": 18,
   "customer": 64,
-  "in_track": 545,
-  "options": 4199,
+  "in_track": 544,
+  "options": 4197,
   "with_gradient": 24
  },
  "engine": {
@@ -59850,35 +59850,6 @@
    },
    "why": "set by the bench runner (paths, cards, output, the case's cycle and length)"
   },
-  "forecast.fire_patch": {
-   "allowed": false,
-   "class": "control",
-   "conflicts": [],
-   "cost": {
-    "basis": "estimated",
-    "effect": "none on the forecast step (not a forecast option, or output only)"
-   },
-   "customer": false,
-   "default": null,
-   "description": "SFIRE on a regular fire grid under a region of the mesh (woof.hex.fire_patch; off by default), on the MPAS suite route, one CUDA card, fixed step: [fire_patch] centre_lat, centre_lon, nx, ny, dx (dy, z0) place the grid; [fire] holds WRF's &fire keys, ifire = 2. The fire's heat and water enter the cells above it; the fire grid goes to fire-patch.nc at the history cadence and into checkpoints, and a resume continues it",
-   "gradient": {
-    "available": false
-   },
-   "id": "forecast.fire_patch",
-   "in_track": "yes",
-   "kind": "path",
-   "metavar": "TOML",
-   "source": {
-    "dest": "fire_patch",
-    "door": "woof hex forecast",
-    "flag": "--fire-patch",
-    "flags": [
-     "--fire-patch"
-    ],
-    "table": "argparse"
-   },
-   "why": "unreviewed for the bench: a forecast-door flag no rule in woof.hex.hillclimb.options.RULES names yet; not allowed until one classes it"
-  },
   "forecast.fullstep_local_timestep": {
    "allowed": false,
    "class": "control",
@@ -62055,7 +62026,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "WRF observation nudging (obs_nudge_opt = 1): a WRF namelist.input &fdda group or a TOML [fdda] (or [run]) table of WRF's obs_* keys (obs_nudge_wind/temp/mois, obs_coef_*, obs_rinxy, obs_twindo, obs_ionf, obs_idynin/obs_dtramp, obs_sfcfact/sfcfacr, obs_nudgez*, max_obs, fdda_start/fdda_end, ...); reports within obs_rinxy km on the sphere (a cell KD-tree), one cell is one WRF column; both routes on one card, fixed step (the MPAS suite route from a cold start); off by default (woof.hex.obs_nudging)",
+   "description": "WRF observation nudging (obs_nudge_opt = 1): a WRF namelist.input &fdda group or a TOML [fdda] (or [run]) table of WRF's obs_* keys (obs_nudge_wind/temp/mois, obs_coef_*, obs_rinxy, obs_twindo, obs_ionf, obs_idynin/obs_dtramp, obs_sfcfact/sfcfacr, obs_nudgez*, max_obs, fdda_start/fdda_end, ...); reports within obs_rinxy km on the sphere (a cell KD-tree), one cell is one WRF column; both routes on one card, fixed step; checkpoints continue it; off by default (woof.hex.obs_nudging)",
    "gradient": {
     "available": false
    },
@@ -79436,7 +79407,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 4,
+   "default": 8,
    "description": "",
    "gradient": {
     "available": false
@@ -81768,7 +81739,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 16,
+   "default": 32,
    "description": "Rust tool threads",
    "gradient": {
     "available": false
@@ -81796,7 +81767,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 16,
+   "default": 32,
    "description": "static tile decode workers",
    "gradient": {
     "available": false
@@ -81908,7 +81879,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 16,
+   "default": 32,
    "description": "Rust tool threads",
    "gradient": {
     "available": false
@@ -81936,7 +81907,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 16,
+   "default": 32,
    "description": "static tile decode workers",
    "gradient": {
     "available": false
@@ -82857,7 +82828,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 16,
+   "default": 32,
    "description": "",
    "gradient": {
     "available": false
@@ -82885,7 +82856,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 16,
+   "default": 32,
    "description": "",
    "gradient": {
     "available": false
@@ -83765,7 +83736,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 16,
+   "default": 32,
    "description": "Rust tool threads",
    "gradient": {
     "available": false
@@ -86577,35 +86548,6 @@
    },
    "why": "an option of a door the track does not run"
   },
-  "pair.fire_patch": {
-   "allowed": false,
-   "class": "control",
-   "conflicts": [],
-   "cost": {
-    "basis": "estimated",
-    "effect": "none on the forecast step (not a forecast option, or output only)"
-   },
-   "customer": false,
-   "default": null,
-   "description": "SFIRE on a regular fire grid under a region of the mesh (woof.hex.fire_patch; off by default), on the MPAS suite route, one CUDA card, fixed step: [fire_patch] centre_lat, centre_lon, nx, ny, dx (dy, z0) place the grid; [fire] holds WRF's &fire keys, ifire = 2. The fire's heat and water enter the cells above it; the fire grid goes to fire-patch.nc at the history cadence and into checkpoints, and a resume continues it",
-   "gradient": {
-    "available": false
-   },
-   "id": "pair.fire_patch",
-   "in_track": "no",
-   "kind": "path",
-   "metavar": "TOML",
-   "source": {
-    "dest": "fire_patch",
-    "door": "woof hex pair",
-    "flag": "--fire-patch",
-    "flags": [
-     "--fire-patch"
-    ],
-    "table": "argparse"
-   },
-   "why": "an option of a door the track does not run"
-  },
   "pair.fullstep_local_timestep": {
    "allowed": false,
    "class": "control",
@@ -88753,7 +88695,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "WRF observation nudging (obs_nudge_opt = 1): a WRF namelist.input &fdda group or a TOML [fdda] (or [run]) table of WRF's obs_* keys (obs_nudge_wind/temp/mois, obs_coef_*, obs_rinxy, obs_twindo, obs_ionf, obs_idynin/obs_dtramp, obs_sfcfact/sfcfacr, obs_nudgez*, max_obs, fdda_start/fdda_end, ...); reports within obs_rinxy km on the sphere (a cell KD-tree), one cell is one WRF column; both routes on one card, fixed step (the MPAS suite route from a cold start); off by default (woof.hex.obs_nudging)",
+   "description": "WRF observation nudging (obs_nudge_opt = 1): a WRF namelist.input &fdda group or a TOML [fdda] (or [run]) table of WRF's obs_* keys (obs_nudge_wind/temp/mois, obs_coef_*, obs_rinxy, obs_twindo, obs_ionf, obs_idynin/obs_dtramp, obs_sfcfact/sfcfacr, obs_nudgez*, max_obs, fdda_start/fdda_end, ...); reports within obs_rinxy km on the sphere (a cell KD-tree), one cell is one WRF column; both routes on one card, fixed step; checkpoints continue it; off by default (woof.hex.obs_nudging)",
    "gradient": {
     "available": false
    },
@@ -117628,7 +117570,7 @@
  },
  "schema": "gpuwm-hex.hillclimb-options/1",
  "sources": {
-  "argparse": 2376,
+  "argparse": 2374,
   "arwen_namelist": 933,
   "constants": 6,
   "dynamics": 49,
