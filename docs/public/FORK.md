@@ -1951,7 +1951,21 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   sampling the terrain every mean neighbour spacing up to `shadlen` by
   linear interpolation on the Voronoi cells' Delaunay triangles
   (`woof/hex/topo_shading.py`); on a plane its mask is WRF's, on real
-  terrain it samples different points of the same surface;
+  terrain it samples different points of the same surface.
+  The MPAS suite route takes the same three WRF options as
+  `--physics slope_rad=1` (and `topo_shading=1`, `shadlen=METRES`), off by
+  default; MPAS v8.4.2 has no such option, and the run's receipt names them
+  under `topo_shortwave` as WRF options. They reuse the mesh fit, the mesh
+  shadow march and WRF's kernels above
+  (`woof/hex/mpasphys/topo_shortwave_v842.py`): on each shortwave step,
+  after the radiation slots, the call's diffuse fraction (RRTMG's surface
+  diffuse flux), sun and shadow are held; `swdnb` and `gsw` take the slope
+  flux around the land surface, sea ice and the CLM lake service, and the
+  flat flux returns after them, so history keeps it. MPAS's ocean mixed
+  layer, which runs before the land surface, reads the flat flux. The
+  RRTMG shortwave, a longwave scheme and a land surface are required;
+  checkpoints and restarts, moving regions and runs split across ranks or
+  LTS classes are refused by name;
 - CCPP TKE-EDMF on the column seam;
 - diagnostics: `nwp_diagnostics` maxima, `p_lev`/`z_lev` levels, `tslist`
   station series, `prec_acc_dt` windows and `acc_phy_tend`, AFWA
