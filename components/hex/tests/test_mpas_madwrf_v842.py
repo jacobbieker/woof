@@ -328,3 +328,11 @@ def test_a_resume_nudges_on_the_simulation_clock(monkeypatch, physics_offset):
              for step in range(1, 13)]
     assert split == whole[12:] and seen[24:] == seen[12:24]
     assert sum(whole) == 18 and resumed.nudged_steps == 12 + sum(split)
+
+
+def test_the_checkpoint_identity_check_names_a_madwrf_change():
+    live = mad.MadwrfOptions(dt_nudge=90.0).receipt()
+    assert mad.resume_refusal(live, dict(live)) is None and mad.resume_refusal(None, None) is None
+    assert "config_madwrf_dt_nudge = 90.0" in mad.resume_refusal(live, mad.MadwrfOptions(dt_nudge=60.0).receipt())
+    assert "resume it with the &madwrf" in mad.resume_refusal(live, None)
+    assert "carries no MAD-WRF tracer rows" in mad.resume_refusal(None, live)

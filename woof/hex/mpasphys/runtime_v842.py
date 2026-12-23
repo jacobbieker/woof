@@ -2275,7 +2275,7 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
         from .madwrf_v842 import SuiteMadwrf, admission_refusal
         refusal=admission_refusal(splits=splits_mesh(execution),moving=moving,physics_map=physics_map,
             cycles=getattr(arguments,'jedi_background',False) or getattr(arguments,'da_analysis',None),
-            native_restart=bool(layout.configs.get('config_do_restart')),
+            native_restart=bool(layout.configs.get('config_do_restart')) and not resumed,  # a checkpoint resume sets it too
             limited_area=bool(layout.configs.get('config_apply_lbcs',False)),chemistry=chemistry is not None,
             les=(str(layout.configs.get('config_les_model','none')).strip()!='none'
                  or bool(layout.configs.get('config_mix_scalars',False))),device='cuda')

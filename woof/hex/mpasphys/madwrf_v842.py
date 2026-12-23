@@ -234,6 +234,25 @@ def admission_refusal(*, splits, moving, physics_map, cycles, native_restart, li
     return None
 
 
+def resume_refusal(sealed, live) -> str | None:
+    """Why a checkpoint written with &madwrf receipt ``sealed`` cannot resume under ``live`` (either None when the
+    run has no &madwrf), naming what differs; None when they agree."""
+    if sealed == live:
+        return None
+    if live is None:
+        return (f"this checkpoint carries MAD-WRF tracer rows (&{GROUP} config_madwrf_opt = "
+                f"{sealed.get('madwrf_opt')}): resume it with the &{GROUP} it was written with")
+    if sealed is None:
+        return (f"&{GROUP}: this checkpoint carries no MAD-WRF tracer rows; resume it without &{GROUP} "
+                "(or start the MAD-WRF run from its init)")
+    for key in sorted(set(sealed) | set(live)):
+        if sealed.get(key) != live.get(key):
+            name = next((option for option, (wrf, _) in OPTIONS.items() if wrf == key), key)
+            return (f"&{GROUP}: the checkpoint was written with {name} = {sealed.get(key)!r} and this resume sets "
+                    f"{live.get(key)!r}; resume with the checkpoint's &{GROUP}")
+    return None
+
+
 class SuiteMadwrf:
     """Owner of the appended tracer rows: the chemistry rows' surface (n_registry, registry_view, pad_sources)."""
 
@@ -396,12 +415,9 @@ class SuiteMadwrf:
         if carried.get("schema") != RESTART_SCHEMA:
             raise ValueError(f"&{GROUP}: the checkpoint's MAD-WRF entry has schema {carried.get('schema')!r}, not "
                              f"{RESTART_SCHEMA!r}")
-        sealed, live = dict(carried["options"]), self.options.receipt()
-        for key in sorted(set(sealed) | set(live)):
-            if sealed.get(key) != live.get(key):
-                name = next((option for option, (wrf, _) in OPTIONS.items() if wrf == key), key)
-                raise ValueError(f"&{GROUP}: the checkpoint was written with {name} = {sealed.get(key)!r} and "
-                                 f"this resume sets {live.get(key)!r}; resume with the checkpoint's &{GROUP}")
+        refusal = resume_refusal(dict(carried["options"]), self.options.receipt())
+        if refusal is not None:
+            raise ValueError(refusal)
         if float(carried["seconds_since_start"]) != float(offset_seconds):
             raise ValueError(f"&{GROUP}: the checkpoint's MAD-WRF nudge clock is {carried['seconds_since_start']} s "
                              f"since the start and the resume starts at {offset_seconds} s")
