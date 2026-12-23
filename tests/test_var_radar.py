@@ -577,6 +577,60 @@ def test_4dvar_slots(cloud):
         f4.FourDObsTerm(iv, slots, start, radar=fm.slot(div, 0))
 
 
+def test_4dvar_slot_states_reach_their_own_radar():
+    """A model whose ``w`` and rain differ by slot: each slot's radar rows are :class:`RadarTerm`'s about that slot's
+    background, on that slot's ``w`` and hydrometeors, and the adjoint forces both there."""
+    from woof.da.var import fourd as f4
+    from woof.da.var import transfer4d as t4
+
+    class Model(f4.IdentityModel):
+        hydro_slots = False
+
+        def tl(self, g0, nslots, g_end=None):
+            out = super().tl(g0, nslots)
+            for n, g in enumerate(out):
+                g["w_2"][..., :-1] += 500.0 * (n + 1) * g0["qv"]
+                for k in ("qr", "qs", "qg"):
+                    if self.hydro_slots:
+                        g[k] = (n + 1) * g[k]
+                    else:
+                        g.pop(k, None)
+            self.states = out
+            return out
+
+        def ad(self, forcings, jcdfi=None):
+            self.forcings, back = forcings, []
+            for n, f in enumerate(forcings):
+                f = {k: np.array(v) for k, v in f.items()}
+                f["qv"] = f["qv"] + 500.0 * (n + 1) * f["w_2"][..., :-1]
+                back.append({k: (n + 1) * v if k in ("qr", "qs", "qg") else v for k, v in f.items()})
+            return super().ad(back)
+
+    iv, _, start, div, slots = _var4d_case(rw.RadarOptions(check_max_iv=False, use_rhv=True))
+    model = Model()
+    term = f4.FourDObsTerm(iv, slots, start, model=model, radar=div, cloud_cv_options=3)
+    assert model.hydro_slots
+    rng = np.random.default_rng(12)
+    shape = start[0]["t"].shape
+    x = _x(rng, shape, hydro=True, w=False)
+    x.update({k: 1e-4 * rng.normal(size=shape) for k in ("qcw", "qrn", "qci", "qsn", "qgr")})
+    y = term.tl(x)
+    for n in (0, len(slots) - 1):
+        own = rw.RadarTerm(fm.slot(div, n), slots[n][0], with_w=True, with_hydro=True)
+        xa = t4.tl_to_xa(model.states[n], *slots[n], cloud_cv_options=3)
+        xa["rho"] = f4.pt_to_rho_lin(xa, slots[n][0])
+        want = own.tl(xa)
+        assert own.size and np.any(want)
+        np.testing.assert_array_equal(y[term.offsets[n + 1] - own.size:term.offsets[n + 1]], want)
+        without_w = own.tl({k: v for k, v in xa.items() if k != "w"} | {"w": np.zeros_like(xa["w"])})
+        assert np.any(want != without_w)
+    v = rng.normal(size=term.size)
+    g = term.ad(v)
+    assert float(np.dot(y, v)) == pytest.approx(sum(float(np.sum(x[k] * g[k])) for k in g), rel=1e-11)
+    for n in (0, len(slots) - 1):
+        assert all(np.any(model.forcings[n][k]) for k in ("w_2", "qr", "qs", "qg"))
+
+
 # --------------------------------------------------------------------------- the drivers
 def test_refusals():
     from woof.da.var.analysis import _radar_refusals

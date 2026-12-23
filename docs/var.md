@@ -1047,7 +1047,8 @@ woof var ... --fgat-obs ob01.ascii --fgat-first-guess fg01 --fgat-radar-obs ob01
   the model does not carry (WSM3's snow and graupel, for one) has no gradient there. On woof's own forecast trajectory the slots carry the
   forecast's hydrometeors and 2 m fields. The comparison with WRFDA is [below](#radar-in-4d-var-against-wrfda).
 - **Refused.** `--multi-inc` with radar, retrieved humidity with several outer loops, retrieved hydrometeors in 4D-Var
-  with several outer loops (radial velocity is taken in every loop), one file for FGAT or one per
+  with several outer loops (radial velocity is taken in every loop), retrieved humidity with `--nl-model window` unless
+  `--radar-cloud-base level1` is given (that run has no 2 m fields), one file for FGAT or one per
   slot for 3D-Var, and a slot count other than the observation files'. The reflectivity operators (`use_radar_rf`), the
   background-dependent retrieval (`radar_rhv_opt = 2`) and `cloud_cv_options = 1` are not ported.
 - **The bundle.** The files' names and SHA-256 and the options go into `recipe_sha256`; `notes.var.radar` has the
