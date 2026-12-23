@@ -65,7 +65,7 @@
     "call_sha256": "09b72b8f1b9bd07d4b452be564e50478e7bebf6a22bb3187a66b13e1eb613978",
     "constructor": "compile_using_nvrtc",
     "factory": "_compile_and_store",
-    "factory_sha256": "51c3f8ec034086e955c1f9d71cdd43c2dfef6c37546dab880859d6d3d6772ed0",
+    "factory_sha256": "fc871ec38cb2bc345ac2882e4d944c7b8644b3f26c063c5464fda2dafa2b1936",
     "file": "woof/nvrtc_ptx_cache.py",
     "status": "unresolved"
    },
@@ -273,7 +273,7 @@
     "call_sha256": "20be59c9772af9f3560db7ea91067ccf9d4bc8c9ccd8788a4e9f9543600c23a8",
     "constructor": "compile_using_nvrtc",
     "factory": "build",
-    "factory_sha256": "69a953f019a730b5ac358da67227ec6144cbf74cfde5a6ca03f8085014930172",
+    "factory_sha256": "f7450d231295415e588096a2c8dedfaefeead5ab1cc5b306b84e2c1640c56c08",
     "file": "woof/kernel_prebuild.py",
     "status": "unresolved"
    },
@@ -6951,7 +6951,7 @@
    },
    {
     "file": "woof/kernel_prebuild.py",
-    "sha256": "062148cba41e12a6ed4b9d322c5197fc3bc1f877112ad92d417c2893d0a24326"
+    "sha256": "39be5e31b87c866f957bd20109468c6ce9e9ef706ed5f137f2ca743100e1eb45"
    },
    {
     "file": "woof/knobs/physics.py",
@@ -6971,7 +6971,7 @@
    },
    {
     "file": "woof/nvrtc_ptx_cache.py",
-    "sha256": "46dee425f651caf435d2370d14a01309e816419dba17af3dbc416286ec455690"
+    "sha256": "f7d57420b52a0b9507af945d35d19068071feda95e58f7c55b1be4aeb1258946"
    },
    {
     "file": "woof/ocean/coupling.py",

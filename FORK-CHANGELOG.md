@@ -78,6 +78,11 @@ releases and is kept as upstream wrote it.
 - Hex MPAS suite route: WRF-Solar MAD-WRF's cloud tracers (`config_madwrf_opt = 2`) also run on the Metal GPU.
   They were refused on Metal by name.
 
+- Tests, tools and direct library calls no longer compile 29 of WOOF's 136 directly compiled CUDA kernels again in
+  every process, among them Fast-SBM (8 to 11 minutes on a loaded A6000), WSM5, MSKF and WDM7. The cache refused any
+  source that includes a header; it now keeps them, keyed by the bytes of every header. Forecast commands had a second
+  store and gain nothing. This cache folder is now limited to 4 GiB, longest unused images deleted first
+  (`WOOF_NVRTC_CACHE_MAX_GB`, 0 for no limit). No image changes.
 - WRF-Hydro opt-in: a forecast coupled to WRF-Hydro (`--wrf-hydro`) writes checkpoints and resumes from them.
   The checkpoint carries the whole routing state (soil and heads on the routing grid, channels, lakes and
   reservoirs, bucket and aquifer, accumulators, clocks). A resumed run takes the same words as one never
