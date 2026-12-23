@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WRF-Hydro opt-in: a forecast coupled to WRF-Hydro (`--wrf-hydro`) writes checkpoints and resumes from them.
+  The checkpoint carries the whole routing state (soil and heads on the routing grid, channels, lakes and
+  reservoirs, bucket and aquifer, accumulators, clocks). A resumed run takes the same words as one never
+  stopped. A resume whose WRF-Hydro tree, routing options, grids, steps or domain differ is refused by name.
+  WRF-Hydro's own `HYDRO_RST` files are written every `rst_dt` minutes and read from `RESTART_FILE`
+  (`rst_typ`, `GW_RESTART`, `RSTRT_SWC`), bitwise against WRF 4.7.1's and 4.8.1's `hydro/`. Before this,
+  checkpoints of coupled runs and `RESTART_FILE` were refused. Runs without `--wrf-hydro` are unchanged.
 - Hex partial-depth bands run the moist dycore (`config_moist_physics` on the parent and the child, no
   column physics), which was refused before. The child forms its own `qtot`/`cqw`/`cqu` below the interface;
   the parent's moisture above enters through its `theta_m` and qv's interface flux, as on WRF's partial-depth

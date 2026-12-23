@@ -2781,6 +2781,7 @@ tests/test_wrf_hydro_diffusive_parity.py
 tests/test_wrf_hydro_grid_transform_parity.py
 tests/test_wrf_hydro_gw2d_parity.py
 tests/test_wrf_hydro_reservoir_da_parity.py
+tests/test_wrf_hydro_restart_parity.py
 tests/test_wrf_hydro_subsurface_parity.py
 tests/test_wrfchem_pnnl_activate_parity.py
 
