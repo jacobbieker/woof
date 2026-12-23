@@ -3,7 +3,7 @@
 Two choices, each word for word the same either way:
 
 * the mass-point scalar rows one multi launch takes,
-  :data:`woof.core.dycore.SMAG_MULTI_ROWS` of them; every row past the
+  :data:`SMAG_MULTI_ROWS` of them; every row past the
   first holds one H1/H2 face pair (``smag_fx_n`` / ``smag_fy_n``), so fewer
   rows hold less and take more launches (tests/test_smag_multi.py);
 * the u/v stress coefficients stored once a step (``smag_cm`` /
@@ -24,17 +24,24 @@ import os
 from contextlib import contextmanager
 from contextvars import ContextVar
 
+#: Scalar rows per multi-row Smagorinsky launch: diff6_x/y plus
+#: SMAG_MULTI_ROWS - 1 preflight-registered face pairs (smag_fx_n/smag_fy_n)
+#: hold a chunk's H1/H2 fluxes.  Bounded by kernels/smag2d.cu
+#: SMAG_MULTI_MAX_ROWS.  A forecast that does not fit its card at this
+#: count runs at fewer.  Held here, not in the dycore, so preparation-only
+#: installs, which carry no executor, can read it.
+SMAG_MULTI_ROWS = 4
+
 _PINNED: tuple[int, bool] | None = None
 _PRICING: ContextVar[tuple[int, bool] | None] = ContextVar(
     "smag_rung_pricing", default=None)
 
 
 def _checked(rung):
-    from woof.core import dycore
     rows, stored = rung
-    if not 1 <= rows <= dycore.SMAG_MULTI_ROWS:
+    if not 1 <= rows <= SMAG_MULTI_ROWS:
         raise ValueError(f"Smagorinsky rows per launch must be 1.."
-                         f"{dycore.SMAG_MULTI_ROWS}, not {rows}")
+                         f"{SMAG_MULTI_ROWS}, not {rows}")
     return int(rows), bool(stored)
 
 
@@ -46,8 +53,7 @@ def smag_rung() -> tuple[int, bool]:
         return priced
     if _PINNED is not None:
         return _PINNED
-    from woof.core import dycore
-    return dycore.SMAG_MULTI_ROWS, True
+    return SMAG_MULTI_ROWS, True
 
 
 def smag_multi_rows() -> int:
@@ -90,10 +96,9 @@ def smag_rung_pricing(rows: int, stored: bool = True):
 
 def rung_text(rung: tuple[int, bool]) -> str:
     """The rung as a run's log and reports name it."""
-    from woof.core import dycore
     rows, stored = rung
     text = (f"{rows} Smagorinsky scalar rows per launch of "
-            f"{dycore.SMAG_MULTI_ROWS}")
+            f"{SMAG_MULTI_ROWS}")
     if not stored:
         text += ", u/v stress coefficients not stored"
     return text
