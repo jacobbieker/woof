@@ -219,6 +219,9 @@ def test_tracer_pblmix_is_the_wrf_routes_diff4d_word_for_word():
 
 def test_tracer_pblmix_rates_enter_the_sources_as_mpas_couples_a_pbl_rate():
     cp = pytest.importorskip("cupy")
+    from woof import backend
+    if backend.active() != "cuda":
+        pytest.skip("the MPAS coupling kernel (cuda_physics_v841) runs on a CUDA card only")
     from woof.hex.cuda_physics_v841 import couple_mpas_physics_tendencies_v842
     from woof.hex.mpasphys.compile_v842 import MpasPhysicsKernelCache
     dt, column = next(_wrf_columns())
