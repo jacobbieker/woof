@@ -151,6 +151,41 @@ def nearest_cells(placement: CellPlacement, lat_deg, lon_deg) -> tuple[
     return columns, distance
 
 
+def judge_on_cells(placement: CellPlacement, lat_deg, lon_deg) -> tuple[
+        np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """``(column, distance_m, beyond, boundary)`` of each point: its nearest
+    column (:func:`nearest_cells`), whether it stands beyond the mesh (farther
+    than :data:`OUTSIDE_RADII` equal-area radii from that centre) and whether
+    it is inside the mesh but its column is not interior.  A point that is
+    neither is exactly one :func:`place_on_cells` accepts; this is that
+    function's rule, shared with :func:`crop_to_cells`.
+    """
+    columns, distance = nearest_cells(placement, lat_deg, lon_deg)
+    radius = np.sqrt(placement.area_m2[columns] / np.pi)
+    beyond = distance > OUTSIDE_RADII * radius
+    boundary = ~beyond & ~placement.interior[columns]
+    return columns, distance, beyond, boundary
+
+
+def crop_to_cells(placement: CellPlacement, lat_deg, lon_deg) -> tuple[
+        np.ndarray, dict]:
+    """Which points :func:`place_on_cells` would accept, and the counts.
+
+    The crop of an inventory (a national turbine list) to a limited-area
+    mesh: a point is kept exactly when its nearest column is interior and it
+    stands within the mesh, so the kept points place without a refusal and
+    every dropped one would have been refused.  The counts are
+    ``input_turbine_count``, ``turbine_count`` (kept),
+    ``outside_domain_count`` (dropped, the WRF route's name), and the two
+    reasons ``beyond_mesh_count`` and ``boundary_zone_count``.
+    """
+    _columns, _distance, beyond, boundary = judge_on_cells(placement, lat_deg, lon_deg)
+    keep = ~beyond & ~boundary
+    return keep, {"input_turbine_count": int(keep.size), "turbine_count": int(keep.sum()),
+                  "outside_domain_count": int(keep.size - keep.sum()),
+                  "beyond_mesh_count": int(beyond.sum()), "boundary_zone_count": int(boundary.sum())}
+
+
 def place_on_cells(placement: CellPlacement, lat_deg, lon_deg, names, *,
                    what: str = "turbines") -> np.ndarray:
     """The column of each point, refused by name when it is not modelled.
@@ -159,13 +194,11 @@ def place_on_cells(placement: CellPlacement, lat_deg, lon_deg, names, *,
     """
     from woof.explain import layered
 
-    columns, distance = nearest_cells(placement, lat_deg, lon_deg)
-    radius = np.sqrt(placement.area_m2[columns] / np.pi)
+    columns, distance, beyond, _boundary = judge_on_cells(placement, lat_deg, lon_deg)
     names = [str(name) for name in names]
     outside = [f"{names[n]} ({distance[n] / 1000.0:.3g} km from the nearest "
                f"cell centre, column {int(columns[n])})"
-               for n in range(columns.size)
-               if distance[n] > OUTSIDE_RADII * radius[n]]
+               for n in range(columns.size) if beyond[n]]
     if outside:
         raise CellPlacementRefused(layered(
             f"{what} outside this mesh: {', '.join(outside[:12])}"
@@ -193,4 +226,4 @@ def place_on_cells(placement: CellPlacement, lat_deg, lon_deg, names, *,
 
 
 __all__ = ["CellPlacement", "CellPlacementRefused", "OUTSIDE_RADII",
-           "nearest_cells", "place_on_cells"]
+           "crop_to_cells", "judge_on_cells", "nearest_cells", "place_on_cells"]
