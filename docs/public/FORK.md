@@ -4273,6 +4273,17 @@ no value goes negative.
 
 ### Height-dependent resolution
 
+**Known loss: rain and ice that fall through a band's interface (WRF route).**
+A `partial_nest` band covers the column below its interface. What falls from
+the parent's levels above never enters the band. With `feedback = 1` the band
+then overwrites the parent's levels below, so that water is gone. In a 2 h
+supercell (1 km parent, 333 m band, interface at 8.6 km, Thompson in both) the
+domain lost 1.8e10 kg of water, 22% of its rain; a full-depth nest lost 0.3%.
+With `feedback = 0` the parent keeps its water, but the band's own rain at the
+ground misses what fell from above. Where rain or snow forms above the
+interface, use a full-depth nest. Hex bands run no column physics, so nothing
+falls in them.
+
 a partial-depth two-way nest, fine near
 the ground and coarser aloft, on WRF and (dynamics only, dry or moist,
 no column physics) on MPAS; and
