@@ -60,7 +60,9 @@ def _wraps(lat, xyz):
         return False
     middle = xyz[lat.shape[0] // 2]
     step = np.linalg.norm(middle[1] - middle[0])
-    return bool(abs(np.linalg.norm(middle[0] - middle[-1]) - step) < 0.01 * step)
+    # The last column lies west of the first, not on or east of it (a grid that overlaps itself).
+    onward = np.cross(middle[-1], middle[0])[2] * np.cross(middle[0], middle[1])[2] > 0
+    return bool(onward and abs(np.linalg.norm(middle[0] - middle[-1]) - step) < 0.01 * step)
 
 
 def grid_corners(path):
@@ -69,8 +71,9 @@ def grid_corners(path):
 
     with Dataset(path) as ds:
         if "XLAT_C" in ds.variables and "XLONG_C" in ds.variables:
-            return (_one_record(ds.variables["XLAT_C"][:], "XLAT_C", path),
-                    _one_record(ds.variables["XLONG_C"][:], "XLONG_C", path))
+            lat = _one_record(ds.variables["XLAT_C"][:], "XLAT_C", path)
+            # A pole is one point, whatever longitude its corners give.
+            return lat, np.where(np.abs(lat) == 90.0, 0.0, _one_record(ds.variables["XLONG_C"][:], "XLONG_C", path))
         for name in ("XLAT", "XLONG"):
             if name not in ds.variables:
                 raise ConfigurationRefusal(
@@ -156,7 +159,7 @@ def stage_user_aerosol(cfg, start_time, *, mesh, run_seconds: float, cells=None)
                     "an auxinput15 file whose grid matches its fields")
             try:
                 weights = ConservativeMap.build(
-                    grid_cells(lat_c, lon_c), cells, target_subdomain=True).overlap.tocsr()
+                    grid_cells(lat_c, lon_c, radius_m=cells.radius_m), cells, target_subdomain=True).overlap.tocsr()
             except ValueError as error:
                 raise ConfigurationRefusal(
                     "aer_auxinput15", name,

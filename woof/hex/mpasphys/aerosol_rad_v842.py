@@ -139,6 +139,21 @@ def attach(session, *, mesh, grid, origin: datetime, run_seconds: float) -> dict
                 means={name: [float(f[j].mean()) for f in frames] for j, name in enumerate(required_fields(cfg))})
 
 
+def attach_run(session, *, arguments, layout, mesh, execution, moving, steps, dt) -> dict[str, Any] | None:
+    """The runtime's call before the first step: refuse what is not served, then stage the run's records.
+
+    A resumed run's records keep the straight run's phase: its origin, not the checkpoint's time.
+    """
+    refused = runtime_refusal(session.config, execution=execution, moving=moving)
+    if refused is not None:
+        raise ValueError(refused)
+    stamp = "%Y-%m-%d_%H:%M:%S"
+    begins = datetime.strptime(layout.configs["config_start_time"], stamp)
+    origin = datetime.strptime(moving.origin_time, stamp) if getattr(moving, "origin_time", None) else begins
+    return attach(session, mesh=mesh, grid=getattr(arguments, "grid", None) or arguments.init, origin=origin,
+                  run_seconds=(begins - origin).total_seconds() + float(steps) * float(dt))
+
+
 def _user_inputs(session, cfg, nc):
     from woof.core.aer_opt2 import auxinput15_offset, required_fields
     if not required_fields(cfg):
