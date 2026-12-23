@@ -76,6 +76,9 @@ OPEN_TOP_ATTR = "_mp_fall_open_top"
 #: supercell and a second storm (two-way, 1 km / 333 m, interface at 8.6 km).
 LOST_IN_STORMS = {6: ("WSM6", "77% and 185%")}
 
+_TWO_LEVELS = ("carry_fallout with mp_physics {}: two bands with different k_top share columns "
+               "of one parent, and its kernel measures at one level per column")
+
 _FROZEN = ("qi", "qs", "qg")
 #: Thompson's heat of fusion, lsub - lvap0 (J/kg).
 LFUS = 2.834e6 - 2.5e6
@@ -102,10 +105,21 @@ def refuse(pcfg, ccfg) -> None:
                 "inside one generated kernel and is not measured")
 
 
-def default_choice(band, pcfg, ccfg):
+def _shares_columns(band, other) -> bool:
+    """Whether two bands of one parent lie over a common parent column."""
+    def span(b, start, n):
+        first = int(getattr(b, start))
+        return first, first + int(getattr(b, n)) // int(b.parent_grid_ratio)
+    return all(max(a[0], b[0]) < min(a[1], b[1]) for a, b in (
+        (span(band, s, n), span(other, s, n))
+        for s, n in (("i_parent_start", "nx"), ("j_parent_start", "ny"))))
+
+
+def default_choice(band, pcfg, ccfg, siblings=()):
     """``(on, note)`` for a configured band that does not set the key: on in
     correct mode where the pair is carried; ``note`` says that the water is
-    lost where it is not, or is ``None``."""
+    lost where it is not, or is ``None``.  ``siblings``: the parent's other
+    bands so far."""
     from woof import correct_mode
     from woof.quirk_corrections import CORRECTIONS
     # woof_quirk_corrections = 'none' reaches a run as its keys, all off.
@@ -124,6 +138,10 @@ def default_choice(band, pcfg, ccfg):
         refuse(pcfg, ccfg)
     except PartialNestRefused as error:
         why = str(error)
+    if why is None and pair[0] in INLINE and any(
+            other.carry_fallout and int(other.k_top) != int(band.k_top)
+            and _shares_columns(band, other) for other in siblings):
+        why = _TWO_LEVELS.format(pair[0])
     if why is not None:
         return False, (
             f"rain and ice that fall through the top of this partial-depth band are lost "
@@ -390,8 +408,8 @@ def _bind_inline(nest, fall) -> None:
     under = cp.asnumpy(level[fall.window[1:]])
     if ((under != nz) & (under != nest.k)).any():
         raise PartialNestRefused(
-            "carry_fallout with mp_physics 6: two bands with different k_top share "
-            "columns of one parent")
+            _TWO_LEVELS.format(int(cfg.mp_physics))
+            + "; set carry_fallout = false on one of them")
     level[fall.window[1:]] = nest.k
 
 

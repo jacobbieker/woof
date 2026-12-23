@@ -142,6 +142,16 @@ def test_the_default_follows_the_mode_and_the_schemes(tmp_path, monkeypatch):
     on, note = default_choice(band, wsm5, wsm5)
     assert not on and "are lost" in note and "from the parent too" in note
     assert "not measured for mp_physics 4" in note and "full-depth nest" in note
+    # WSM6's kernel measures at one level per column: of two bands over the
+    # same columns the second one goes without, as before.
+    wsm6 = replace(thompson, mp_physics=6)
+    first = replace(band, k_top=band.k_top + 2, carry_fallout=True)
+    on, note = default_choice(band, wsm6, wsm6, (first,))
+    assert not on and "different k_top" in note
+    beside = replace(first, i_parent_start=first.i_parent_start + first.nx // first.parent_grid_ratio)
+    for other in (beside, replace(first, carry_fallout=False), replace(first, k_top=band.k_top)):
+        assert default_choice(band, wsm6, wsm6, (other,)) == (True, None)
+    assert default_choice(band, thompson, thompson, (first,)) == (True, None)
     for mp in (6, 10, 28, 38):
         scheme = replace(thompson, mp_physics=mp)
         assert default_choice(band, scheme, scheme) == (True, None)
@@ -361,6 +371,30 @@ def test_measuring_wsm6_leaves_its_words(fast, dt, monkeypatch):
             assert all(v.max() > 0.0 for v in nest.fall.flux.values())
     for n in end[0]:
         np.testing.assert_array_equal(end[0][n], end[1][n], err_msg=n)
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_each_species_of_wsm6_is_booked_as_itself():
+    """Parent columns that hold one falling species each: that species is
+    what falls there.  And the band's own call runs the open-top unit."""
+    _skip_strict()
+    from woof.core.microphysics import apply as apply_microphysics
+    from woof.core.partial_nest_fall import OPEN_TOP_ATTR
+    nest = falling_band(6, 6, carry_fallout=True)
+    assert getattr(nest.child, OPEN_TOP_ATTR) and not hasattr(nest.parent, OPEN_TOP_ATTR)
+    p, above, species = nest.parent, slice(nest.k - 2, nest.k + 4), ("qr", "qs", "qg", "qi")
+    for n, name in enumerate(species):
+        q = getattr(p, name)
+        q[...] = 0.0
+        q[above, :, n::4] = 1e-3
+    apply_microphysics(p, nest.pcfg, float(nest.pcfg.dt))
+    flux = {n: _host(v) for n, v in nest.fall.flux.items()}
+    total, first = sum(flux.values()), nest.fall.window[2].start
+    for n, name in enumerate(species):
+        mine = slice((n - first) % 4, None, 4)
+        assert (flux[name][:, mine] > 0.9 * total[:, mine]).all(), name
+        assert total[:, mine].min() > 0.0, name
 
 
 def test_only_the_open_top_tier_changes_wsm6s_remap():

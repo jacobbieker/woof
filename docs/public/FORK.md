@@ -4639,7 +4639,9 @@ A WSM6 band also needs a change in its own call. WRF's WSM6 deletes what falls
 in the top two levels of a column: its remap looks for the level above and
 stops one short. A full-depth column has nothing falling there; a band's top is
 inside the storm. With `carry_fallout` the band's call keeps that water. Every
-other WSM6 run, and a band without the key, keeps WRF's words.
+other WSM6 run, and a band without the key, keeps WRF's words. Of two WSM6
+bands with different `k_top` over the same parent columns only the first
+takes the fallout; the other warns when it is loaded.
 
 With Thompson 8, graupel is 98% of what falls through in the supercell, and 79% in the second
 storm (snow 20%). Its melting also cools the band, which a band without the
