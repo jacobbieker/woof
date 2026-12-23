@@ -38,6 +38,8 @@ from pathlib import Path
 
 import numpy as np
 
+from woof.io.netcdf_serialization import NETCDF4_IO_LOCK, open_written
+
 F = np.float32
 
 
@@ -141,7 +143,7 @@ def write(c, path) -> None:
             rows.append(("z_gwsubbas", ("basns",), buf))
         if c.gw2d is not None:
             rows.append(("HEAD", rt, _host(c.gw2d.ho)))
-    with netCDF4.Dataset(str(path), "w", format="NETCDF4") as ds:
+    with NETCDF4_IO_LOCK, netCDF4.Dataset(str(path), "w", format="NETCDF4") as ds:
         for name in ("depth", "ix", "iy", "ixrt", "iyrt", "links", "basns"):
             ds.createDimension(name, s[name] or None)
         if s["lakes"] > 0:
@@ -168,7 +170,7 @@ def read(c, path, *, rst_typ, gw_restart) -> dict:
 
     cfg, s = c.cfg, _sizes(c)
     path = Path(path)
-    with netCDF4.Dataset(str(path), "r") as ds:
+    with open_written(str(path), "r") as ds:
         ds.set_auto_maskandscale(False)
         attrs = ds.ncattrs()
         if "channel_only" in attrs:

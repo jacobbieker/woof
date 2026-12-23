@@ -82,6 +82,8 @@ from pathlib import Path
 
 import numpy as np
 
+from woof.io.netcdf_serialization import NETCDF4_IO_LOCK
+
 from . import grid_transform, namelist, routing_domain
 from ._compile import raw_module
 
@@ -921,7 +923,7 @@ class WrfHydroCoupled:
                     ("latitude", net["chlat"], "f4", "degrees_north"),
                     ("longitude", net["chlon"], "f4", "degrees_east"),
                     ("frxst_pts", net["frxst"], "i4", "1"))
-        with netCDF4.Dataset(str(path), "w") as ds:
+        with NETCDF4_IO_LOCK, netCDF4.Dataset(str(path), "w") as ds:
             ds.createDimension("station", n)
             ds.createDimension("time", 1)
             ds.model_output_valid_time = when.strftime("%Y-%m-%d_%H:%M:%S")
@@ -940,7 +942,7 @@ class WrfHydroCoupled:
 
         planes = self.history_planes()
         jxrt, ixrt = self.rt_shape
-        with netCDF4.Dataset(str(path), "w") as ds:
+        with NETCDF4_IO_LOCK, netCDF4.Dataset(str(path), "w") as ds:
             ds.createDimension("time", 1)
             ds.createDimension("y", jxrt)
             ds.createDimension("x", ixrt)

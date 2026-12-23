@@ -59,6 +59,8 @@ from pathlib import Path
 
 import numpy as np
 
+from woof.io.netcdf_serialization import open_written
+
 F = np.float32
 #: FLOWDIRECTION code -> (di, dj, 1-based dist index), READ_CHROUTING1's order
 DIRECTIONS = {64: (0, 1, 1), 128: (1, 1, 2), 1: (1, 0, 3), 2: (1, -1, 4),
@@ -76,7 +78,7 @@ def _open(path, what):
     if not p.is_file():
         raise MissingInput(f"{what}: {p} does not exist")
     try:
-        return netCDF4.Dataset(str(p), "r")
+        return open_written(str(p), "r")
     except OSError as exc:
         raise MissingInput(f"{what}: {p} is not a NetCDF file ({exc}); the text "
                            "form of this file is not ported") from exc
