@@ -464,3 +464,7 @@ tests/test_ocean_coupled_mevp_fused_brackish.py
 
 # 0.7.8: the Wave-5 fast kernels (WOOF_HEX_FAST_WAVE5) word for word against the kernels they replace (CuPy, a card).
 tests/test_fast_wave5_gpu.py
+
+# The column route on a card: the cumulus moisture forcing, and the mountain drag on each cell's own spacing.
+tests/test_column_route_moisture_forcing_gpu.py
+tests/test_physics_cell_dx_mpas_gpu.py
