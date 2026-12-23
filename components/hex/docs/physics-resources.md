@@ -67,7 +67,10 @@ installation, and `--jobs N` controls the source build workers.
 
 Native source builds stub Noah-MP v5.0 by default. The explicit
 `--licence-opt-in ucar-noahmp` option builds that upstream code under its own
-terms. The public distribution carries no Noah-MP v5.0 implementation.
+terms. The public distribution (wheels, sdist, container, releases) carries no
+Noah-MP v5.0 implementation; a source checkout carries the hex port as the optional
+package `optional/noahmp_v5`, under UCAR's terms, which `--licence-opt-in ucar-noahmp`
+alone loads.
 
 Verification decks may name explicitly built referee resources by portable
 keys such as `{resource:native-library}` and `{resource:mpas-source}`; the

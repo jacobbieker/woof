@@ -6860,6 +6860,15 @@ carry none of the following. Each is off until selected:
   SABER's **BUMP** readers (`WOOF_ENABLE_BUMP=1`, CeCILL-C) and **GOTM**
   (`WOOF_ENABLE_GOTM=1`, GNU GPL: the combined program is subject to the GPL if
   you pass it on to others), under `optional/`.
+- **Noah-MP v5.0** (`optional/noahmp_v5`, UCAR's Noah-MP terms: neither it nor
+  any work that contains it may be sold): the hex MPAS suite routes' port of
+  MPAS v8.4.2's Noah-MP. It has no switch of its own: a run that selects
+  `config_lsm_scheme='sf_noahmp'` and names the terms with
+  `--licence-opt-in ucar-noahmp` (or `WOOF_HEX_LICENCE_OPT_IN=ucar-noahmp`)
+  loads it in a source checkout. Without the opt-in the selection is refused
+  by name, as before; on hex-cuda, a tree whose package does not carry the
+  port yet refuses it by name too. The package now holds UCAR's licence
+  (byte for byte), its notices and the loader; the ports land after it.
 - WRF routines that are not freely licensed come from your own WRF tree
   (`WOOF_WRF_SOURCE`).
 - GEM-15 terrain is CC-BY-4.0 and needs its attribution.

@@ -2058,10 +2058,13 @@ Two points to read before redistributing:
     MMM-physics carries it). One port is withheld because its upstream
     terms do not allow an Apache-2.0 distribution that may be sold: the
     Noah-MP v5.0 port (section 4: UCAR's terms forbid selling it or any
-    work that contains it).
+    work that contains it). It lives in the source repository only, as the
+    optional package optional/noahmp_v5 under UCAR's terms, and no wheel,
+    sdist, container image or release carries it.
   - No default runs upstream code whose terms forbid sale. An MPAS suite
-    selection that would run Noah-MP v5.0 (from a private build, or from a
-    native library the user builds with the same opt-in) is refused unless
+    selection that would run Noah-MP v5.0 (from a source checkout's
+    optional package, or from a native library the user builds with the
+    same opt-in) is refused unless
     the run names the terms with --licence-opt-in ucar-noahmp, and a run
     that does says so on its console and in its receipt. The gated
     selections and their terms are listed in
@@ -2511,14 +2514,19 @@ RRFSx fork carries the same file). Those terms say:
     work that in any manner contains the Software.
 
 Apache-2.0 grants the right to sell, so this distribution does not
-carry the CUDA port of Noah-MP v5.0
-(woof/hex/mpasphys/noahmp_v842.py, and urban_v842.py, which composes
-with it) or the tests and oracles that transcribe it (tests/noahmp_v842/,
-tests/urban_v842/). The list of withheld paths is components/hex/tools/licence_holds.json
-(hold ucar-noahmp-v5). A private build that keeps the port also keeps
-UCAR's terms in full (that build's LICENSE-Noah-MP-UCAR.txt) and the notices
-those terms require (its NOTICE-Noah-MP-UCAR-private-builds.txt); in
-such a build UCAR's terms, not Apache-2.0, govern that portion.
+carry the hex port of Noah-MP v5.0 (its R2 land surface noahmp_v842,
+urban_v842, which composes with it, and the RRFS fork's Noah-MP) or the
+tests and oracles that transcribe it. The port exists in the source
+repository as an optional, non-distributed package, optional/noahmp_v5,
+under UCAR's terms in full (its LICENSE, UCAR's file byte for byte, and
+its NOTICE.md with the notices those terms require); there UCAR's terms,
+not Apache-2.0, govern it. No wheel (recast-woof, metal-woof), sdist,
+container image or release snapshot carries optional/ (RELEASE-EXCLUDE.txt,
+deploy/Dockerfile.dockerignore; tests/test_optin_wheel_contents.py checks
+each). It loads only in a source checkout and only for a run that names
+the terms with --licence-opt-in ucar-noahmp (woof/optin.py). The list of
+withheld paths is components/hex/tools/licence_holds.json (hold
+ucar-noahmp-v5).
 
 No default runs Noah-MP v5.0: the MPAS suites default to Noah (section 3).
 An MPAS suite run with config_lsm_scheme='sf_noahmp' is refused unless it
@@ -2526,8 +2534,8 @@ names the terms with --licence-opt-in ucar-noahmp. With the opt-in, the
 native-cpu backend runs Noah-MP from a native library the user builds with
 the same opt-in (woof hex physics-resources build --licence-opt-in
 ucar-noahmp, which compiles Noah-MP v5.0 from upstream on the user's
-machine), and the hex-cuda backend is refused in a distribution that does
-not carry the port. By default that command builds the library with an
+machine), and the hex-cuda backend is refused by name in a distribution
+or tree that does not carry the port. By default that command builds the library with an
 Apache-2.0 interface stub in place of Noah-MP v5.0.
 
 The Noah-MP that the selectable engine route runs is a different code: the

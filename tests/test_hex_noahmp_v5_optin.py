@@ -1,0 +1,137 @@
+"""Noah-MP v5.0 lives only in the optional package optional/noahmp_v5, and only the licence opt-in loads it.
+
+THE BREAKAGES THESE PREVENT
+---------------------------
+1. A run that does not name UCAR's Noah-MP terms loads the optional package, or a sf_noahmp selection without
+   ``--licence-opt-in ucar-noahmp`` stops being refused by name.
+2. A second switch creeps in: the licence opt-in alone (flag or WOOF_HEX_LICENCE_OPT_IN) must enable it, and
+   ``WOOF_HEX_LICENCE_OPT_IN=1`` (the shape of the other opt-ins' switches) must not.
+3. The hex-cuda refusal stops saying where a held port lives, or a port the package carries is not what the suite
+   table's cuda_entries resolve to (``woof.hex.mpasphys.<module>``).
+4. optional/noahmp_v5/LICENSE stops being UCAR's file byte for byte.
+
+CPU only: configuration resolution and file reads.
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from woof import optin
+from woof.hex import licence_gate
+from woof.hex.mpasphys.driver_v842 import resolve_namelist
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGE = ROOT / "optional" / "noahmp_v5"
+UCAR_LICENSE_SHA256 = "bd58c64131e08711ea7eb436f7a9520187626e6dcd0550fd6947f3060697d212"
+
+
+def _config(backends: str = ""):
+    text = "&physics\nconfig_physics_suite='mesoscale_reference'\nconfig_lsm_scheme='sf_noahmp'\n/\n"
+    if backends:
+        text += f"&hex_mpasphys\n{backends}/\n"
+    return resolve_namelist(text)
+
+
+def _arguments(*opt_in: str) -> SimpleNamespace:
+    return SimpleNamespace(licence_opt_in=list(opt_in) or None)
+
+
+@pytest.fixture(autouse=True)
+def _no_ambient_opt_in(monkeypatch):
+    monkeypatch.delenv(licence_gate.ENVIRONMENT, raising=False)
+    monkeypatch.delenv("WOOF_OPTIONAL_ROOT", raising=False)
+
+
+def test_the_licence_is_ucars_file_byte_for_byte():
+    if not PACKAGE.is_dir():
+        pytest.skip("optional/ is only in a source checkout")
+    assert hashlib.sha256((PACKAGE / "LICENSE").read_bytes()).hexdigest() == UCAR_LICENSE_SHA256
+    notice = " ".join((PACKAGE / "NOTICE.md").read_text(encoding="utf-8").split())
+    assert "Research Applications Laboratory" in notice and "not the Apache License 2.0" in notice
+    assert "f34984b2c89353cf31c235b08d3b4acd96b37bb3" in notice and UCAR_LICENSE_SHA256 in notice
+
+
+def test_only_naming_the_terms_enables_the_package(monkeypatch):
+    if not optin.present("noahmp_v5"):
+        pytest.skip("optional/ is only in a source checkout")
+    assert "--licence-opt-in ucar-noahmp" in optin.unavailable_reason("noahmp_v5")
+    monkeypatch.setenv(licence_gate.ENVIRONMENT, "1")
+    assert optin.unavailable_reason("noahmp_v5") is not None
+    monkeypatch.setenv(licence_gate.ENVIRONMENT, "ucar-noahmp")
+    assert optin.unavailable_reason("noahmp_v5") is None
+    monkeypatch.delenv(licence_gate.ENVIRONMENT)
+    assert optin.unavailable_reason("noahmp_v5", licence_named=True) is None
+    with pytest.raises(optin.OptInUnavailable, match="ucar-noahmp"):
+        optin.load("noahmp_v5")
+    assert optin.load("noahmp_v5", licence_named=True).LICENSE_SHA256 == UCAR_LICENSE_SHA256
+
+
+def test_without_the_opt_in_sf_noahmp_is_still_refused_by_name():
+    for backends in ("", "config_lsm_backend='hex-cuda'\n"):
+        with pytest.raises(licence_gate.LicenceRefusal) as refused:
+            licence_gate.admit(_config(backends), _arguments(), environ={})
+        text = str(refused.value)
+        assert "land_surface=sf_noahmp" in text and "--licence-opt-in ucar-noahmp" in text
+        assert "optional/noahmp_v5" in text
+
+
+def test_hex_cuda_names_the_package_that_does_not_carry_the_port_yet():
+    if licence_gate.optional_port("noahmp_v842", "ucar-noahmp-v5") is not None:
+        pytest.skip("this checkout's optional package carries the port")
+    with pytest.raises(licence_gate.LicenceRefusal) as refused:
+        licence_gate.admit(_config("config_lsm_backend='hex-cuda'\n"), _arguments("ucar-noahmp"), environ={})
+    text = str(refused.value)
+    assert "woof.hex.mpasphys.noahmp_v842" in text and "hold ucar-noahmp-v5" in text
+    expected = ("which does not carry this one yet" if optin.present("noahmp_v5")
+                else "which this tree does not have")
+    assert "optional/noahmp_v5" in text and expected in text
+
+
+def test_a_tree_without_the_package_refuses_as_every_distribution(monkeypatch, tmp_path):
+    monkeypatch.setenv("WOOF_OPTIONAL_ROOT", str(tmp_path))
+    assert not optin.present("noahmp_v5")
+    assert licence_gate.optional_port("noahmp_v842", "ucar-noahmp-v5") is None
+    with pytest.raises(licence_gate.LicenceRefusal, match="which this tree does not have"):
+        licence_gate.admit(_config("config_lsm_backend='hex-cuda'\n"), _arguments("ucar-noahmp"), environ={})
+    # native-cpu with the opt-in is admitted as before (the user's own MPAS build runs it)
+    stream = io.StringIO()
+    admitted = licence_gate.admit(_config(), _arguments("ucar-noahmp"), stream=stream, environ={})
+    assert admitted.receipt()["licence_opt_in"][0]["backend"] == "native-cpu"
+
+
+def test_a_port_the_package_carries_is_what_cuda_entries_resolve_to(monkeypatch, tmp_path):
+    """A stand-in package (not the real port) with one PORTS row: the opted-in run registers it by the table's
+    module name, and only then."""
+    package = tmp_path / "noahmp_v5" / "woof_noahmp_v5"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text('# WOOF-OPTIN: noahmp-v5\nPORTS: dict[str, str] = {"noahmp_v842": "core"}\n'
+                                         'LICENSE_SHA256 = "stand-in"\n')
+    (package / "core.py").write_text("# WOOF-OPTIN: noahmp-v5\nSTAND_IN = True\n")
+    monkeypatch.setenv("WOOF_OPTIONAL_ROOT", str(tmp_path))
+    for name in [n for n in sys.modules if n == "woof_noahmp_v5" or n.startswith("woof_noahmp_v5.")]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.syspath_prepend(str(tmp_path / "noahmp_v5"))
+    qualified = "woof.hex.mpasphys.noahmp_v842"
+    monkeypatch.delitem(sys.modules, qualified, raising=False)
+    import woof.hex.mpasphys as mpasphys
+    monkeypatch.delattr(mpasphys, "noahmp_v842", raising=False)
+
+    assert licence_gate.optional_port("noahmp_v842", "ucar-noahmp-v5") == "core"
+    with pytest.raises(licence_gate.LicenceRefusal):
+        licence_gate.admit(_config("config_lsm_backend='hex-cuda'\n"), _arguments(), environ={})
+    assert qualified not in sys.modules and "woof_noahmp_v5" not in sys.modules
+    stream = io.StringIO()
+    admitted = licence_gate.admit(_config("config_lsm_backend='hex-cuda'\n"), _arguments("ucar-noahmp"),
+                                  stream=stream, environ={})
+    assert sys.modules[qualified].STAND_IN and mpasphys.noahmp_v842 is sys.modules[qualified]
+    assert "the hex-cuda port in this build" in stream.getvalue()
+    assert admitted.receipt()["licence_opt_in"][0]["backend"] == "hex-cuda"
+    for name in [n for n in sys.modules if n == "woof_noahmp_v5" or n.startswith("woof_noahmp_v5.")]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.delitem(sys.modules, qualified)
