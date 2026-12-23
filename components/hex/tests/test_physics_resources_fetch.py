@@ -449,6 +449,12 @@ def test_a_reader_that_only_runs_in_its_own_folder_is_not_kept(tmp_path, monkeyp
     with pytest.raises(rb.PhysicsResourceError, match='does not work as a copy') as refused:
         rb.ensure_packet()
     assert str(wrapper) in str(refused.value)
+    # The run itself uses the original, so an install that has its own reader keeps that one and goes on.
+    own = _reader(tmp_path/'own-reader')
+    monkeypatch.setattr(rb, '_engine_pool_reader', lambda: own)
+    monkeypatch.setattr(rf, 'packet_path', lambda cache, landuse=None: rb.resolve_resource('physics-resources', cache))
+    assert rb.ensure_packet().is_file()
+    assert rb.resolve_resource('pool-reader').read_bytes() == own.read_bytes()
 
 
 def test_a_rank_process_learns_the_reader_its_run_names(tmp_path, monkeypatch):

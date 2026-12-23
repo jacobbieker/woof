@@ -1116,7 +1116,11 @@ def stage_pool_reader(cache: Path, log: Callable[[str], None] = _log, *,
             check_named_pool_reader(target)
         except PhysicsResourceError as error:
             # A wrapper script, or a binary that loads libraries beside itself: later runs would find a copy
-            # that does not run.
+            # that does not run. This run uses the original; the cache takes the install's own reader if it has one.
+            if wheel_pool_reader().is_file() or _engine_pool_reader() is not None:
+                log(f"the pool reader this run names, {path}, does not work as a copy, so the resource cache keeps "
+                    f"this install's own: {error}")
+                return stage_pool_reader(cache, log)
             raise PhysicsResourceError(f"the MPAS Registry pool reader this run names, {path}, does not work as "
                                        f"a copy in the resource cache: {error}") from error
     return {"path": str(target), "sha256": digest}
