@@ -8,8 +8,10 @@ from one repeat to the next is memory the reverse does not release), and the win
         [--repeats 3] [--mode exact|fast] [--record FILE | --compare FILE] [--out receipt.json]
 
 ``--record FILE`` stores the trajectory's step states, a TL start, forcings and the TL and AD they give;
-``--compare FILE`` runs the TL and AD about that stored trajectory and reports each array's largest
-difference over its largest value.  On Metal set WOOF_VAR4D_METAL=1.  The core has no host backend, so there
+``--compare FILE`` runs the TL and AD from FILE's TL start and forcings and reports, for the trajectory, the
+TL and the AD, each array's largest difference over its largest value.  Each run is about its own trajectory:
+the TL reruns the forward step by step and cannot be put on stored states, and an AD about states the TL did
+not pass through is not its transpose.  On Metal set WOOF_VAR4D_METAL=1.  The core has no host backend, so there
 is no CPU row.
 """
 from __future__ import annotations
@@ -85,7 +87,6 @@ def main(argv=None) -> None:
         run = model.run(fields, state)
         t1 = time.perf_counter()
         if ref is not None:
-            run.steps = [{k: ref[f"step/{s}/{k}"] for k in run.steps[0]} for s in range(len(run.steps))]
             g0 = {k: ref[f"g0/{k}"] for k in W.PROGNOSTIC}
             f = [{k: ref[f"forcing/{n}/{k}"] for k in W.PROGNOSTIC} for n in range(run.nslots)]
         else:
@@ -115,6 +116,8 @@ def main(argv=None) -> None:
                  **{f"{what}/{n}/{k}": g[n][k] for what, g in (("forcing", f), ("tl", tl))
                     for n in range(run.nslots) for k in W.PROGNOSTIC})
     if ref is not None:
+        rec["forward"] = {f"{s}/{k}": _worst(np, np.asarray(g[k], dtype=np.float64), ref[f"step/{s}/{k}"])
+                          for s, g in enumerate(run.steps) for k in W.PROGNOSTIC}
         rec["tl"] = {f"{n}/{k}": _worst(np, tl[n][k], ref[f"tl/{n}/{k}"])
                      for n in range(run.nslots) for k in W.PROGNOSTIC}
         rec["ad"] = {k: _worst(np, ad[k], ref[f"ad/{k}"]) for k in W.PROGNOSTIC}
