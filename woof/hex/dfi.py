@@ -10,7 +10,8 @@ the hex mesh with the WRF route's own pieces rather than copies of them:
   ``dfi_accumulate_fields``, ``dfi_advance_coefficient``, ``dfi_reset_fields``), which are layout free;
 * the controls are held to WRF's limits (``woof.dfi_control.validate_dfi_controls``).
 
-Every selector runs on one card, CUDA, fixed step, from a fresh start, as legs of the ordinary forecast.
+Every selector runs on one card (CUDA, or Metal through the backend facade), fixed step, from a fresh start,
+as legs of the ordinary forecast.
 
 DFL (``dfi_opt = 1``, digital filter launch; ``run_dfl``):
 
@@ -89,6 +90,8 @@ REVERSED_STATE = ("rho_u", "rho_w")
 REVERSED_SAVED = ("normal_velocity", "vertical_velocity")
 REVERSED_MESH = ("fEdge", "fVertex", "fCell")
 SELECTOR_NAMES = {1: "DFL", 2: "DDFI", 3: "TDFI"}
+#: The backends the legs run on: CUDA, and Metal through the backend facade (dfi.cu translated to MSL).
+GPU_BACKENDS = ("cuda", "mlx")
 #: share/dfi.F's Registry defaults (woof.dfi_control.import_dfi): Dolph filter, one-hour cutoff.
 DEFAULT_NFILTER = 7
 DEFAULT_CUTOFF_SECONDS = 3600
@@ -630,8 +633,8 @@ def door_refusal(arguments: Any, options: DfiOptions | None = None) -> str | Non
                 f"{flags} is not run with it yet")
     from woof import backend
     name = backend.active() if hasattr(backend, "active") else "cuda"
-    if name != "cuda":
-        return f"the hex digital filter runs on CUDA; this run's backend is {name}"
+    if name not in GPU_BACKENDS:
+        return f"the hex digital filter runs on CUDA or Metal (mlx); this run's backend is {name}"
     from .fullstep_lts_admission import moving_region_requested
     if moving_region_requested():
         return "the hex digital filter does not run with a moving region"

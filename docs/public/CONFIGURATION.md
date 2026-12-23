@@ -753,7 +753,7 @@ Kessler nest (`mp_physics = 1`) whose parent runs Thompson
 (`mp_physics = 8`), or on a two-way WSM5 nest (`mp_physics = 4`) whose parent
 carries graupel or hail. WRF allows neither pair. The nest
 must cover the full depth, or be a Kessler partial-depth band with
-`carry_fallout = true`; any other band ignores the key. A Kessler nest carries no
+`carry_fallout` on (the default in correct mode); any other band ignores the key. A Kessler nest carries no
 ice, and a WSM5 nest no graupel, so there "ice" below means graupel and hail. With
 `true` its feedback leaves the parent's cloud ice, snow and graupel alone,
 and the parent's microphysics is held on exactly the columns the nest feeds
@@ -1626,7 +1626,9 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 | `diff_6th_rate_per_second` | sixth-order filter (`diff_6th_opt = 1, 2`) | FQ20 | the filter factor is the fraction removed per step at WRF's step guideline (6 s per km) and is composed over the run's `dt`, so the damping per second does not depend on `dt` (WRF's per-step fraction damps as `1/dt`) |
 
 A checkpoint resumes only under the arithmetic it was written with; a
-mismatch is refused, and the refusal names the key to set.
+mismatch is refused, and the refusal names the key to set. A checkpoint from
+before `gf_thin_layer_downdraft` existed resumes without the correction, with
+one line saying so; a configuration that turns the key on itself is refused.
 
 Data assimilation (`woof var`, docs/var.md) takes its WRFDA quirks as
 options, not `[shared]` keys. Hybrid 4D-Var (`--4dvar` with an ensemble,

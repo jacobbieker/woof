@@ -23,6 +23,7 @@ partial nest.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from typing import ClassVar
 
 import numpy as np
 
@@ -146,6 +147,9 @@ class PartialNestBand:
     mass_correction: bool = True
     feedback_fields: tuple = DEFAULT_FEEDBACK_FIELDS
     carry_fallout: bool = False
+    #: Whether the configuration sets ``carry_fallout`` itself.  Not a field: it
+    #: decides what a resume may keep and reaches no document or identity.
+    fallout_set: ClassVar[bool] = False
 
     @property
     def relax_zone(self) -> int:
