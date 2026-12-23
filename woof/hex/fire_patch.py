@@ -50,7 +50,7 @@ checkpoint carries :meth:`HexFirePatch.checkpoint_state` (the settings, ``FireSt
 OFF.  No dycore code changes: :func:`attach` wraps three methods of the one driver instance it is
 given (the step, the stage theta tendency, the transport's scalar source).  A driver without a
 patch runs the class's own methods; nothing is imported, allocated or launched.  Flat ground, fuel
-category constant, CUDA, one card, the shared v8.4.1+ RK stage loop, fixed step.  Everything else
+category constant, CUDA or Metal, one card, the shared v8.4.1+ RK stage loop, fixed step.  Everything else
 is refused by name.
 """
 from __future__ import annotations
@@ -418,8 +418,10 @@ def refuse_driver(driver) -> None:
         raise ValueError("fire patch: this driver's step or stage methods are already replaced (the fast "
                          "native dycore, or another hook); the fire's heat would not reach its stage loop")
     from woof.backend import active
-    if active() != "cuda":
-        raise ValueError(f"fire patch: runs on CUDA; the {active()} backend is a later phase")
+    if active() not in ("cuda", "mlx"):
+        # CUDA, and Metal through the hex lane's translation (woof.hex.metal_lane), as the dycore runs.
+        raise ValueError(f"fire patch: runs on CUDA and on Metal (mlx); the {active()} backend does not run the "
+                         "resident hex dycore")
     if getattr(driver, "subcycle_graphs", None) is not None:
         raise RuntimeError("fire patch: attach before the subcycle graphs; a captured graph would replay "
                            "without the fire's heat")
