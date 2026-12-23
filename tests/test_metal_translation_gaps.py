@@ -816,6 +816,19 @@ def test_rda_pbl_thomas_helper_is_inlined():
     assert "__attribute__((always_inline)) void thomas_fwd_f32(" in msl
 
 
+@pytest.mark.parametrize("unit, define", [("thompson", "THOMPSON_KMAX_GENERIC"),
+                                          ("thompson_aerosol_sed", "THOMPSON_AA_KMAX_GENERIC")])
+def test_only_the_deepest_thompson_fallout_is_built_out_of_line(unit, define):
+    """Fully inlined, the 1,024-level fallout crashes Metal's compiler; every shallower capacity
+    keeps its fully inlined build."""
+    from woof.backend.translate import translate
+    from woof.core.kernels import module_source_int_defines
+    for cap in (None, 768, 1024):
+        source = module_source_int_defines(unit, ((define, cap),) if cap else ())
+        msl = translate(source, unit=unit).msl.split("// ---- translated unit:", 1)[1]
+        assert ("__attribute__((noinline))" in msl) == (cap == 1024), cap
+
+
 def test_rda_pbl_forward_theta_is_finite(cp):
     """The 4D-Var PBL forward on synthetic columns: theta finite and the implicit diffusion's (the first
     forward step of the HRRR 4dvar case on Metal refused every cell of rho_theta before the fix)."""
