@@ -191,6 +191,16 @@ def kf_phase_mode_for_microphysics(mp_physics: int) -> KFPhaseMode:
     if int(mp_physics) == 95:
         # WRF 4.7.1 Registry.EM_COMMON:3050: etampnew has QS and no QI.
         return KFPhaseMode.SEPARATE_SNOW
+    if int(mp_physics) == 96:
+        # WRF 4.7.1 Registry.EM_COMMON:3052: madwrf_mp declares
+        # moist:qv,qc,qi,qs, so F_QI and F_QS are both true, and
+        # module_physics_init.F leaves warm_rain .false. for it (only the
+        # Kessler cases set it).  WRF's KF_eta_CPS therefore takes the
+        # separate-DQIDT branch; the package has no QR, so F_QR is false
+        # and the rain tendency folds into RQCCUTEN
+        # (kf_has_rain_for_microphysics).  check_a_mundo pairs no cumulus
+        # scheme against mp_physics=96.
+        return KFPhaseMode.SEPARATE_ICE_SNOW
     # mp_physics=3 (WSM3) takes this branch for the same two reasons
     # P3 does: module_physics_init.F:4482 leaves warm_rain .false. for
     # WSM3SCHEME, and the wsm3scheme package (Registry.EM_COMMON:3017)
@@ -261,13 +271,14 @@ def kf_phase_mode_for_microphysics(mp_physics: int) -> KFPhaseMode:
 def kf_has_rain_for_microphysics(mp_physics: int) -> bool:
     """WRF's ``F_QR`` for a KF-admitted microphysics scheme.
 
-    Every admitted scheme but ``mp_physics=0`` carries a rain species, so
-    KF_eta_CPS returns DQRDT as RQRCUTEN.  With no microphysics there is no
-    QR and the rain tendency is folded into RQCCUTEN
-    (module_cu_kfeta.F:492-505).
+    Every admitted scheme but ``mp_physics=0`` and MAD-WRF's passive
+    ``mp_physics=96`` carries a rain species, so KF_eta_CPS returns DQRDT as
+    RQRCUTEN.  With no microphysics there is no QR, and MAD-WRF's package
+    is moist:qv,qc,qi,qs (Registry.EM_COMMON:3052), so for both the rain
+    tendency is folded into RQCCUTEN (module_cu_kfeta.F:492-505).
     """
     kf_phase_mode_for_microphysics(mp_physics)       # same admission
-    return int(mp_physics) != 0
+    return int(mp_physics) not in (0, 96)
 
 
 def _model_clock_dt(cfg) -> float:

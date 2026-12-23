@@ -2751,6 +2751,16 @@ def prepare_forecast_host(
         state, source_names=source_scalar_names, model_names=scalar_names,
         negative_qv=relaxation["negative_qv"],
     )
+    # MAD-WRF (madwrf_opt=2): refused by name where the column route cannot run it, and its tracers start
+    # equal to the starting qc/qi/qs (real.exe's Init_madwrf_tracers; woof.hex.madwrf_column).
+    from woof.hex import madwrf_column
+    from woof.hex.metal_lane import installed as _metal_lane_installed
+    _engine = getattr(physics, "engine_physics", None)
+    for knob, value, reason, follow_up in madwrf_column.refusals(
+            _engine, limited_area=is_regional, device="metal" if _metal_lane_installed() else "cuda"):
+        raise ConfigurationRefusal(knob, value, reason, follow_up)
+    scalar_receipt.update(madwrf_column.initialize_tracers(
+        state, scalar_names, _engine, source_names=source_scalar_names))
     les_theta_initial = None
     if arwen_les.active(config):
         from woof.netcdf_bridge import open_dataset
