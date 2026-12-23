@@ -2335,15 +2335,18 @@ segments and the move itself follow (R2, R3).
 
 ### In-run adaptive mesh refinement on the hex mesh (in progress)
 
-**Known problem, with an opt-in fix (22 Dec 2026).** The time stepping an adapting run uses grows grid-scale noise where cells of
-two time steps meet, near the model top. It was seen on a 120 km global mesh with 55 levels and steps of 90 and
-180 s: over the top five levels, cell-to-cell noise in theta on the rings of cells at the boundary
-reached 0.94 K rms after 1 h (0.73 K with one step for all cells) and 3.7 K after 3 h (0.4 K), with single values up to
-39 K and 46 m/s. The fine class of that mesh was many small patches. To avoid it, run with
-`--forecast-arg=--adaptive-timestep=on`: every cell then takes one step, at up to `dx_max / dx_min` times the cell steps. Or take the
-cause away with `WOOF_HEX_LTS_INTERFACE_DAMPING=off`; cause and figures are in
-`components/hex/docs/fullstep-local-timestep.md`. That option has been run with the dynamics alone on fixed meshes; it has not been
-run with full physics, on a moving region or in an `[hex_amr]` run yet.
+**Damping between two time steps (default change, 23 Dec 2026).** Active full-step local time stepping, which moving regions
+on one card and `[hex_amr]` runs use, now leaves the acoustic divergence damping off the edges where cells of two time steps meet
+(`WOOF_HEX_LTS_INTERFACE_DAMPING=off`). With it on, those edges grew grid-scale noise near the model top: 12 to 16 K rms in
+theta after 24 h with full physics on a 240 to 60 km mesh, against 0.2 to 0.7 K now and 0.2 to 0.5 K with one step for all
+cells. No jump at four moves of a moving region or at an `[hex_amr]` refinement. Runs with one step are unchanged, in exact mode
+too. `=on` brings the earlier scheme back, with a warning. A resume continues with its checkpoint's setting; asking for the
+other is refused. Receipts record it (`interface_damping`).
+
+Earlier results from the old scheme: the word-identity, restart and decision results of #1584, #1590 and #1596 stand, but
+the upper levels of the 4 h run in #1590 were not checked. The moving-region and storm-following runs were judged on strongest wind and mass:
+conservation, restart and stability stand, and they say nothing about this noise. `woof hex moving check --lts` runs without
+damping, so it could not show it. Full tables: `components/hex/docs/fullstep-local-timestep.md`.
 
 `[hex_amr]` (`woof/hex/refine_amr.py`) will add, grow and drop refined patches of the hex Voronoi mesh inside one
 run (patch re-optimisation; every generator outside a patch is kept bit for bit). C0, merged: the table and its
@@ -2885,8 +2888,35 @@ grid (an ARW twin in the same fire-grid wind): the same fire cells burn,
 one-way and coupled (measured on CUDA: identical burnt cells and head after
 two minutes), and the columns receive the fire's power and water to 2e-4. Everything
 phase 1 does not carry (fuel-moisture model, terrain, real fuel, crown fire,
-spotting, suppression, smoke, limited-area meshes, Metal) is refused by name.
-A forecast-door flag with restart, then crown fire, follow.
+spotting, suppression, smoke, limited-area meshes) is refused by name.
+
+On the forecast door: `woof hex forecast --fire-patch FIRE.toml` (opt-in) runs
+the patch on the MPAS suite route (the hex default physics), one card
+(CUDA, or Metal through the hex lane's translation), fixed step.
+The TOML has two tables. `[fire_patch]` places the fire grid:
+`centre_lat`, `centre_lon`, `nx`, `ny`, `dx`, and optionally `dy` (default
+`dx`) and `z0` (the roughness for the fire-wind log law, default 0.1 m).
+`[fire]` holds WRF's &fire namelist keys, with `ifire = 2`. On this route the
+fire's heat joins the physics theta source (MPAS's `tend_rtheta_physics`), as
+WRF adds RTHFRTEN to the physics forcing. So the resolved forcing that GF and
+New Tiedtke read (`rthdynten`) stays the dynamics alone. The water goes into
+the transport's qv tendency.
+- The fire grid is written to `fire-patch.nc` at the history cadence, under
+  WRF's SFIRE names (`LFN`, `TIGN_G`, `FUEL_FRAC`, `FGRNHFX`, ... with
+  `FXLAT`/`FXLONG`). Its receipt is `fire-patch-receipt.json`.
+- `--checkpoint-hours` carries the fire grid word for word, and
+  `--restart-from` continues it. On CUDA a run resumed at 1 h is bitwise the
+  straight run, in both the atmosphere history and the fire grid. With
+  `fire_atm_feedback = 0` the atmosphere words are those of the run without
+  a patch.
+- A resume whose `--fire-patch` differs from the checkpoint's is refused,
+  naming each differing key. So is a resume that drops the flag, and one that
+  adds a patch to a checkpoint without one.
+- Refused by name: the other forecast routes, ranks and moving regions, local
+  and adaptive time steps, `--dfi-opt` and native-file restarts. Phase 1's
+  refusals still hold: terrain under the patch, real fuel, the fuel-moisture
+  model, crown fire, spotting, smoke and limited-area meshes. Crown fire
+  follows.
 
 ## Coupled components (hydrology, ocean, sea ice, land ice)
 
@@ -3287,8 +3317,8 @@ friends). So far:
   step with edges that have no levels (both cells outside the mesh) and
   `mpas_initialize_deriv_two` on spherical meshes, both generated by v8.4.2's
   own routines (`tools/mpas_ocean_oracle`, `--piece split_step_dry` and
-  `--piece deriv_two`). Hex matches the step word for word; its sphere
-  `deriv_two` agrees to rounding, not word for word (measured on Metal).
+  `--piece deriv_two`). Hex matches both word for word (RKIND 8 on a sphere needs
+  `WOOF_GLIBC239_LIBM64=1`).
 - MPAS-Ocean mesh geography for straits and variable resolution
   (`woof.hex.mpas_ocean.geography`, plan S1; woof-original, no upstream
   oracle, no model numerics touched). Density builders for `woof mesh
