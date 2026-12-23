@@ -4,8 +4,12 @@ import os
 import numpy as np
 import pytest
 
-pytestmark = pytest.mark.skipif(os.environ.get("WOOF_DOWNSCALE_GPU_TEST") != "1",
-                                reason="requires an explicit GPU pool lease")
+from woof import backend
+
+# (Metal and the CPU backend have no pool lease: the tests always run there)
+pytestmark = pytest.mark.skipif(
+    os.environ.get("WOOF_DOWNSCALE_GPU_TEST") != "1" and backend.active() not in backend.FACADE_BACKENDS,
+    reason="requires an explicit GPU pool lease")
 
 
 def test_captured_four_field_operator():

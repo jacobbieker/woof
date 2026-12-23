@@ -428,10 +428,7 @@ def supports_graphs():
     import cupy as cp
     # CuPy currently documents stream capture as unsupported on HIP. Existing
     # callers already have a normal stream fallback; use that on ROCm.
-    # woof's host backend runs a launch where it is recorded and replays
-    # nothing, so it takes the fallback too.
-    from woof import backend
-    return not cp.cuda.runtime.is_hip and backend.active() != "host"
+    return not cp.cuda.runtime.is_hip
 
 
 def compile_fingerprint():
