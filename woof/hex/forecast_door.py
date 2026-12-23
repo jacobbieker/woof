@@ -3807,6 +3807,31 @@ _OBSTACLE_KEYS = ("obstacle_solid_fraction", "obstacle_relax_factor", "obstacle_
 _OBSTACLE_HEAT_KEYS = ("obstacle_heat_opt", "obstacle_wall_temperature", "obstacle_roof_temperature")
 
 
+def _resolve_fire_patch(arguments):
+    """The ``--fire-patch`` TOML as :class:`woof.hex.fire_patch.FirePatchSettings`, or None; refuses what the
+    patch cannot honour on this run (other step loops, the filter leg), before any preparation."""
+    path = getattr(arguments, "fire_patch", None)
+    if path is None:
+        return None
+    if not Path(path).is_file():
+        raise _refuse(f"--fire-patch {str(path)!r} does not exist")
+    for flag in ("local_timestep", "fullstep_local_timestep", "partial_nest"):
+        if getattr(arguments, flag, False):
+            raise _refuse(f"--fire-patch advances its fire grid in the resident dycore's fixed step; "
+                          f"--{flag.replace('_', '-')} runs its own step loops, which would not advance or couple it")
+    if (getattr(arguments, "adaptive_timestep", "off") or "off") != "off":
+        raise _refuse("--fire-patch advances the fire grid by the fixed model step; --adaptive-timestep changes "
+                      "the step, which the patch does not follow yet")
+    if getattr(arguments, "dfi_opt", None):
+        raise _refuse("--fire-patch with --dfi-opt: the filter leg would burn the fire and then restart the "
+                      "forecast from the filtered midpoint without it; run the filter without the fire")
+    from .fire_patch import load_door_config
+    try:
+        return load_door_config(path)
+    except ValueError as error:
+        raise _refuse(str(error)) from error
+
+
 def _resolve_obstacles(arguments, collected: list[str] | None = None) -> dict | None:
     """woof's obstacle_opt = 1 settings when ``--obstacle-opt 1``, else None; refuses what it cannot honour.
 
@@ -3927,7 +3952,7 @@ def _resolve_inflow_perturbation(arguments) -> dict | None:
 
 def suite_route_seat_refusal(arguments, environ: Mapping[str, str] | None = None) -> str | None:
     """Why the MPAS suite route cannot carry this run's --w-damping / --inflow-perturbation /
-    --undriven-species-boundary / --obstacle-opt, or None.
+    --undriven-species-boundary / --obstacle-opt / --fire-patch, or None.
 
     Each attaches to the one-card resident dycore and regional runtime (mpasphys.runtime_v842).  A same-host
     rank execution, a multi-host run and a moving region run on other dycores or remap onto other meshes,
@@ -3943,7 +3968,8 @@ def suite_route_seat_refusal(arguments, environ: Mapping[str, str] | None = None
         ("--inflow-perturbation", bool(getattr(arguments, "inflow_perturbation_options", None))),
         ("--undriven-species-boundary wrf-flow-dependent",
          getattr(arguments, "undriven_species_boundary_mode", None) is not None),
-        ("--obstacle-opt", getattr(arguments, "obstacle_settings", None) is not None)) if on]
+        ("--obstacle-opt", getattr(arguments, "obstacle_settings", None) is not None),
+        ("--fire-patch", getattr(arguments, "fire_patch_settings", None) is not None)) if on]
     if not flags:
         return None
     if getattr(arguments, "samehost_devices", None) is not None:
@@ -6884,6 +6910,8 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
             arguments.undriven_species_boundary_mode = _resolve_undriven_species_boundary(arguments, native_config)
             # --obstacle-opt (woof.hex.obstacles): the same resident dycore driver's RK stage, momentum and heat.
             arguments.obstacle_settings = _resolve_obstacles(arguments)
+            # --fire-patch (woof.hex.fire_patch): a fire grid under a region of cells, in the same resident dycore.
+            arguments.fire_patch_settings = _resolve_fire_patch(arguments)
             seat_refusal = suite_route_seat_refusal(arguments)
             if seat_refusal is not None:
                 raise ValueError(seat_refusal)
@@ -7122,6 +7150,11 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
                 write_lts_choice_receipt(arguments)
     except (ValueError, OSError, RuntimeError) as error:
         raise _refuse(str(error)) from error
+    if getattr(arguments, "fire_patch", None) is not None:
+        # THE BREAKAGE THIS PREVENTS: this route never reads the fire patch, so the run would print a forecast with
+        # no fire under a request that asked for one.
+        raise _refuse("--fire-patch (SFIRE on a fire grid under the mesh) runs on the MPAS suite route (the hex "
+                      "default physics) only; drop --fire-patch or run the MPAS suite")
     if any(getattr(arguments, key, None) for key in (
             "dfi_opt", "dfi_nfilter", "dfi_cutoff_seconds", "dfi_bckstop_seconds", "dfi_fwdstop_seconds",
             "dfi_savehydmeteors")):
@@ -8188,9 +8221,16 @@ def add_forecast_arguments(parser: argparse.ArgumentParser) -> None:
         help="forecast hours (between frames is experimental) at which to write a restart "
              "checkpoint; the driver resolves them")
     parser.add_argument(
+        "--fire-patch", type=Path, default=None, metavar="TOML",
+        help="SFIRE on a regular fire grid under a region of the mesh (woof.hex.fire_patch; off by default), on "
+             "the MPAS suite route, one CUDA card, fixed step: [fire_patch] centre_lat, centre_lon, nx, ny, dx "
+             "(dy, z0) place the grid; [fire] holds WRF's &fire keys, ifire = 2.  The fire's heat and water "
+             "enter the cells above it; the fire grid goes to fire-patch.nc at the history cadence and into "
+             "checkpoints, and a resume continues it")
+    parser.add_argument(
         "--dfi-opt", type=int, choices=(0, 1, 2, 3), default=None, metavar="N",
         help="digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route "
-             "(one card, CUDA, fixed step, fresh start) with WRF's filter coefficients.  1 (DFL): a forward filter "
+             "(one card, CUDA or Metal, fixed step, fresh start) with WRF's filter coefficients.  1 (DFL): a forward filter "
              "leg over --dfi-fwdstop-seconds, then the forecast from the filtered state at the window midpoint.  "
              "2 (DDFI) and 3 (TDFI), global meshes: an adiabatic dycore-only backward leg to "
              "--dfi-bckstop-seconds (TDFI filters it), a forward filter leg with physics, then the forecast from "
