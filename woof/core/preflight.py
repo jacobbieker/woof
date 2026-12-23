@@ -5804,8 +5804,11 @@ def generated_column_workspace_bytes(
     from woof.thompson_generations import CLASSIC_GENERATIONS
     worst = 0
     prices_refl = refl_diagnostic_reachable(exp)
+    backend = None if profile is None else profile.backend
     for dc in exp.domains:
         nz = int(dc.run.nz)
+        if not any(cw.uses_workspace(nz, unit, backend) for unit in ("", *cw.FRAME_UNITS)):
+            continue
         mp = int(dc.run.mp_physics)
         generation = (CLASSIC_GENERATIONS.get(getattr(dc.run, "thompson_version", "wrf_461"))
                       if mp == 8 else None)
@@ -5824,7 +5827,7 @@ def generated_column_workspace_bytes(
             if unit == "goddard":  # launched one radiation chunk at a time
                 columns = min(columns, int(exp.column_chunk))
             worst = max(worst, cw.workspace_bytes(
-                unit, nz, columns, None if profile is None else profile.backend))
+                unit, nz, columns, backend))
     return int(worst)
 
 
