@@ -108,9 +108,9 @@ def test_flat_reads_and_writes_the_arrays_own_memory(cp):
     whole = cp.asarray(want)
     views = [(whole, want), (whole[:, 1:, ::2], want[:, 1:, ::2]), (whole.T, want.T)]
     for n, (got, ref) in enumerate(views):
-        assert len(got.flat) == ref.size and [float(x) for x in got.flat] == list(ref.flat)
+        assert len(got.flat) == ref.size and np.array_equal([float(x) for x in got.flat], ref.ravel(), equal_nan=True)
         for i in (0, 5, -1):
-            assert float(got.flat[i]) == ref.flat[i]
+            assert cp.asnumpy(got.flat[i]).tobytes() == ref.flat[i].tobytes()
         got.flat[5] = cp.float32(-n - 1)
         ref.flat[5] = -n - 1
         got.flat[-1] = cp.nan
