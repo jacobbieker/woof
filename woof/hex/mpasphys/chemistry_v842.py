@@ -170,10 +170,11 @@ def suite_selections(configs):
     return out
 
 
-def suite_column_config(*, ncells, nlev, dt, dx_m, ztop, configs):
+def suite_column_config(*, ncells, nlev, dt, dx_m, ztop, configs, mode=None):
     """The ``ny = 1`` column RunConfig the WRF chem processes read: shape, dt, dx, and the WRF option numbers
     of the suite's microphysics, convection, PBL and land surface (the selectors the processes and
-    validate_chem_config branch on)."""
+    validate_chem_config branch on), with the settings of the run's physics ``mode`` (None: the default)."""
+    from woof import correct_mode
     from woof.config import RunConfig
     options = {}
     for key, value in suite_selections(configs).items():
@@ -183,7 +184,7 @@ def suite_column_config(*, ncells, nlev, dt, dx_m, ztop, configs):
                              f"processes know ({sorted(table)})")
         options[name] = table[value]
     return RunConfig(nx=int(ncells), ny=1, nz=int(nlev), dx=float(dx_m), dy=float(dx_m), ztop=float(ztop),
-                     dt=float(dt), run_seconds=0.0, moist=True, **options)
+                     dt=float(dt), run_seconds=0.0, moist=True, **options, **correct_mode.resolve(mode).settings)
 
 
 def column_mode(raw):
@@ -305,6 +306,8 @@ class SuiteChemistry:
             if not isinstance(self.case_start, str):
                 raise ValueError('this chemistry checkpoint carries no case start time')
         start = datetime.strptime(self.case_start, '%Y-%m-%d_%H:%M:%S')
+        # None takes the process's default mode (a strict process refuses a named "correct").
+        physics_mode = "exact" if getattr(getattr(coupling.session, "config", None), "mode", None) == "exact" else None
         if self.mode == "wrf_chem":
             from woof.core.mpas_column_batch import _interface_weights
             vertical = self.vertical
@@ -314,7 +317,7 @@ class SuiteChemistry:
             fnm, fnp = _interface_weights(zw)
             cfg = suite_column_config(ncells=self.ncells, nlev=self.nlev, dt=self.dt,
                                       dx_m=float(self.configs['config_len_disp']), ztop=float(zw[-1]),
-                                      configs=self.configs)
+                                      configs=self.configs, mode=physics_mode)
             terrain = np.ascontiguousarray(np.asarray(vertical.zgrid)[0, :self.ncells], dtype=np.float32)
             runtime = chem_wrf.HexWrfChemistry(self.path, self.raw, self.digest, cfg=cfg, area=self.area,
                                                nlev=self.nlev, ncells=self.ncells, offset=self.n_registry,
@@ -323,7 +326,7 @@ class SuiteChemistry:
         else:
             runtime = chem_micm_hex.HexMicmChemistry(self.path, self.raw, self.digest, nlev=self.nlev,
                                                      ncells=self.ncells, offset=self.n_registry,
-                                                     start_time=start, dt=self.dt)
+                                                     start_time=start, dt=self.dt, physics_mode=physics_mode)
             module = chem_micm_hex
         runtime.species_row = self.row
         if self.mode == "wrf_chem":
