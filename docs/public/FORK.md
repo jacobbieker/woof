@@ -2857,7 +2857,12 @@ each piece held word for word to
 WRF's chem code (v4.7.1; the earlier pieces v4.6.1, being re-pinned): RADM2
 gas phase, MADE/SORGAM aerosol dynamics, SORGAM initial and boundary
 values, equilibrium, Wesely and SORGAM dry deposition, and Fast-TUV
-photolysis (`phot_opt = 3`). Anthropogenic emissions (`emiss_opt = 3`)
+photolysis (`phot_opt = 3`). Under a cumulus scheme, `chem_conv_tr = 1`
+runs WRF-Chem's subgrid convective transport of every species of the
+package (`grelldrvct`, with `conv_tr_wetscav` updraft wet scavenging), word
+for word against WRF v4.8.1, on the WRF route and the hex `wrf_chem` block
+(not under Grell-Freitas, Grell 3D, KF-CuP or Grell-Devenyi, and with
+`conv_tr_aqchem = 0` on RADM2SORG). Anthropogenic emissions (`emiss_opt = 3`)
 take EDGAR v8.1 AP inventory frames (CC-BY-4.0), speciated onto RADM2.
 The bulk GOCART rows take the same inventory through WRF's `emiss_opt = 6`
 arithmetic, and a WRF namelist with `chem_opt = 300, emiss_opt = 6` imports

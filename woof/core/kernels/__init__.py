@@ -260,6 +260,7 @@ _EXTRA_HEADERS: dict[str, tuple[str, ...]] = {
     # and glibc's float forms are what the gfortran column oracle ran.
     "chem_drydep_wesely": ("glibc_flt32.cuh",),
     "chem_bioemi": ("glibc_flt32.cuh",),
+    "chem_ctrans_grell": ("glibc_flt32.cuh",),
     # New Tiedtke: scale_fac reads log(dxref/dx), and glibc's logf is not
     # CUDA's.  Prep stage only so far; cumastrn will add exp and pow.
     "ntiedtke": ("glibc_flt32.cuh",),
@@ -1200,7 +1201,7 @@ def module_options(name: str) -> tuple[str, ...]:
                 else ("-std=c++17", "--fmad=true", "--ftz=false"))
     if name in ("noah_ua", "noah_mosaic_ua", "noah_ua_sfcdiags", "noah_seaice_options", "noah_fractional", "sfclay_dx2d",
                 "chem_radm2", "chem_sorgam", "chem_ftuv", "chem_radm2_emiss",
-                "chem_bioemi"):
+                "chem_bioemi", "chem_ctrans_grell"):
         return ("-std=c++17", "--fmad=false", "--ftz=false")
     if name == "eeps":
         from woof.wrf_exact import ENABLED
@@ -1730,7 +1731,7 @@ def load_module(name: str):
     options = module_options(name)
     if name in ("noah_ua", "noah_mosaic_ua", "noah_ua_sfcdiags", "noah_seaice_options", "noah_fractional", "sfclay_dx2d",
                 "chem_radm2", "chem_sorgam", "chem_ftuv", "chem_radm2_emiss",
-                "chem_bioemi"):
+                "chem_bioemi", "chem_ctrans_grell"):
         return _load_module_preserving_subnormals(name, src, options)
 
     if name in ("camzm", "cammgmp", "uwshcu"):

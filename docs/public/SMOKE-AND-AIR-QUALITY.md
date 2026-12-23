@@ -562,9 +562,14 @@ OpenAQ reader, in the seam variable `pm25_mass_concentration` (ug m-3).
   mass to option 4 RRTMG or RRTMGP radiation, including clear-sky fluxes.
   See [chemistry radiation feedback](../chem-radiation-feedback.md) for
   spectral assumptions, bulk-smoke composition and event qualification.
-- With a cumulus scheme on (grids coarser than about 4 km), set
-  `chem_conv_tr = 0`: convective transport of the species is not
-  transcribed, and leaving it at WRF's default 1 is refused.
+- With a cumulus scheme on (grids coarser than about 4 km), `chem_conv_tr
+  = 1` (WRF's default) runs WRF-Chem's convective transport (`grelldrvct`,
+  with its updraft wet scavenging, `conv_tr_wetscav`) on `radm2`,
+  `radm2sorg` (with `conv_tr_aqchem = 0`: the updraft aqueous chemistry is
+  not ported), `gocart_simple` and `dust`, word for word with WRF 4.8.1.  It
+  is refused under Grell-Freitas, Grell 3D, KF-CuP and Grell-Devenyi, whose
+  WRF transport is another code path, and on sets with no WRF package
+  (`smoke`, `gocart_primary`, ...): set `chem_conv_tr = 0` there.
 - Anthropogenic emissions are annual means (no time profile).  A WRF-Chem
   namelist with `chem_opt = 300` and `emiss_opt = 6` imports with the
   GOCART inventory rows on their first source (`edgar-v81`).  Other

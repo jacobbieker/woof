@@ -52,8 +52,12 @@ wrfinput.  The set's oxidant source joins ``chem_sources`` as the WRF namelist d
 centres feed the sulfur process's solar geometry (szangle), and the column's ``qi``, when the physics row
 carries it, joins ``qc`` in WRF's cloud fraction.
 
+``chem_conv_tr = 1`` under the column physics' cumulus scheme runs WRF-Chem's grelldrvct (convection.grell), which
+is column-local: the hex chem step hands it the same met and the WRF PhysicsDriver's per-step cumulus rain
+(``cu_raincv``, passed by woof.hex.chem_backend), so it runs on the same terms as on a WRF grid.
+
 Processes that need a source the hex mesh cannot yet sample (SFIRE) and options whose coupling hex does not
-yet carry (aerosol-microphysics coupling, subgrid convective transport) are refused by name rather than run
+yet carry (aerosol-microphysics coupling) are refused by name rather than run
 without their input.
 """
 from __future__ import annotations
@@ -78,6 +82,9 @@ PORTED_PROCESSES = frozenset((
     "emission.radm2", "photolysis.ftuv", "chem.radm2", "drydep.sorgam", "aerosol.sorgam",
     # bio_emiss_opt = 1: WRF-Chem's simple Guenther biogenics on the RADM2 rows (the WRF path's module).
     "emission.biogenic",
+    # chem_conv_tr = 1: WRF-Chem's grelldrvct, column-local, closed on the column physics' RAINCV (the WRF
+    # PhysicsDriver's cu_raincv, handed over by chem_backend).
+    "convection.grell",
     # GOCART sulfur (gocart_simple, gocart_lite) on its prescribed background oxidant rows.
     "chem.sulfur"))
 #: Process keys the hex mesh cannot run yet, and why.
@@ -87,7 +94,8 @@ UNPORTED_PROCESSES = {
 #: ``&chem`` keys carried with their WRF meaning, and their Python types.
 INT_KEYS = ("dust_opt", "seas_opt", "dmsemis_opt", "wetscav_onoff", "vertmix_onoff", "aer_op_opt",
             "kemit", "chem_conv_tr", "aer_drydep_opt", "aer_ra_feedback", "biomass_burn_opt",
-            "plumerisefire_frq", "spacewx_epp_opt", "bio_emiss_opt")
+            "plumerisefire_frq", "spacewx_epp_opt", "bio_emiss_opt", "conv_tr_wetscav",
+            "conv_tr_aqchem")
 FLOAT_KEYS = ("chemdt", "dust_alpha", "dust_gamma", "dust_smtune", "dust_ustune", "bioemdt")
 #: WOOF's fire keys (woof.config.RunConfig), strings.
 STR_KEYS = ("fire_emission_mode", "plume_fire_properties", "spacewx_epp_source", "fire_diurnal_profile")

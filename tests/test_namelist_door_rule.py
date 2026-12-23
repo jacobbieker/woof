@@ -319,6 +319,40 @@ def test_hex_emiss_opt_6_enables_what_the_wrf_door_enables():
         chem_wrf.chem_sources("radm2", {"emiss_opt": 6})
 
 
+def test_chem_conv_tr_1_under_kain_fritsch_imports_wrfs_transport(tmp_path):
+    # WRF's defaults chem_conv_tr = conv_tr_wetscav = conv_tr_aqchem = 1 on
+    # GOCART_SIMPLE (AQCHEM reads nothing there): the namelist carries the
+    # three switches and the experiment runs convection.grell.
+    from woof.experiment import build_experiment
+    text, _ = _import(tmp_path, _with_chem(
+        " chem_opt = 300, 300,\n chem_conv_tr = 1, 1,\n"))
+    shared = tomllib.loads(text)["shared"]
+    assert shared["chem_conv_tr"] == 1
+    (tmp_path / "explicit").mkdir()
+    explicit, _ = _import(tmp_path / "explicit", _with_chem(
+        " chem_opt = 300, 300,\n chem_conv_tr = 1, 1,\n conv_tr_wetscav = 1, 1,\n"
+        " conv_tr_aqchem = 1, 1,\n"))
+    assert tomllib.loads(explicit)["shared"]["conv_tr_wetscav"] == 1
+    experiment = build_experiment(tomllib.loads(text), source="ctrans namelist")
+    run = experiment.domains[0].run
+    assert run.chem_conv_tr == 1 and run.conv_tr_wetscav == 1 and run.cu_physics == 1
+
+
+def test_chem_conv_tr_1_on_radm2sorg_names_aqchem(tmp_path):
+    # conv_tr_aqchem = 1 (WRF's default) runs AQCHEM in the RADM2SORG
+    # updrafts, which is not ported: the chem law names it.
+    from dataclasses import replace
+    from woof.config import ConfigurationRefused, validate_chem_config
+    from woof.experiment import build_experiment
+    text, _ = _import(tmp_path, _with_chem(
+        " chem_opt = 401, 401,\n chem_conv_tr = 1, 1,\n dust_opt = 1,\n"))
+    run = build_experiment(tomllib.loads(text), source="dust ctrans").domains[0].run
+    with pytest.raises(ConfigurationRefused, match="AQCHEM"):
+        validate_chem_config(replace(run, chem_sets="radm2sorg", dust_opt=0))
+    validate_chem_config(replace(run, chem_sets="radm2sorg", dust_opt=0,
+                                 conv_tr_aqchem=0))
+
+
 def test_dust_only_maps_onto_woofs_dust_set(tmp_path):
     text, _ = _import(tmp_path, _with_chem(
         " chem_opt = 401, 401,\n chem_conv_tr = 0, 0,\n dust_opt = 1,\n"))

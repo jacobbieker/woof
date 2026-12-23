@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WRF-Chem `chem_conv_tr = 1` (WRF's default) under a cumulus scheme now runs WRF-Chem's subgrid convective
+  transport of the chem species (`grelldrvct`, `module_ctrans_grell.F`, with `conv_tr_wetscav` 0 or 1) on `radm2`,
+  `radm2sorg`, `gocart_simple` and `dust`, on the WRF route and the hex `wrf_chem` block, on CUDA and Metal. Word
+  for word against WRF v4.8.1 compiled unmodified. It was refused before. Still refused by name: Grell-Freitas, Grell
+  3D, KF-CuP and Grell-Devenyi (their WRF transport is another code path), `conv_tr_aqchem = 1` on `radm2sorg`
+  (AQCHEM in the updrafts), `ishallow = 1`, and sets with no WRF package. New `[shared]` keys `conv_tr_wetscav`
+  and `conv_tr_aqchem` (WRF defaults 1).
 - RADM2/RADM2SORG: `bio_emiss_opt = 1` (WRF-Chem's simple Guenther biogenic emissions) and `bioemdt`, on the WRF
   route and the hex `wrf_chem` block, from `[shared]` or a WRF namelist. Opt-in: the default 0 adds nothing.
   Word for word against WRF v4.8.1's `module_bioemi_simple.F` and `add_biogenics`. The scheme needs USGS land use.

@@ -68,7 +68,8 @@ def build(runtime_factory, *, constructor, prep_geometry, kernel_cache, gwdo_sta
             prepared = self._prepare(atmosphere, scalar_names, post_rk=True)
             self.chemistry.step(atmosphere.state.scalars, self.chemistry.columns(prepared, "post_rk"),
                                 dt=float(dt), elapsed_seconds=float(atmosphere.state.time_seconds),
-                                physics_fields=driver.fields,
+                                physics_fields={**driver.fields,
+                                                "cu_raincv": getattr(driver, "cu_raincv", None)},
                                 microphysics=getattr(driver, "microphysics", None))
             return update
 

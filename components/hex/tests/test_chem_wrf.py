@@ -197,7 +197,8 @@ def test_backend_runs_the_wrf_step_after_the_physics_and_settles_it(tmp_path, mo
             pass
 
         def step(self, scalars, columns, **kwargs):
-            calls.append(("chem", columns["rho_dry"], columns["u"], kwargs["physics_fields"] is fields,
+            calls.append(("chem", columns["rho_dry"], columns["u"], (all(kwargs["physics_fields"][k] is v for k, v in fields.items())
+                           and "cu_raincv" in kwargs["physics_fields"]),
                           kwargs["microphysics"], kwargs["elapsed_seconds"]))
 
         def commit(self):

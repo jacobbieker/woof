@@ -1033,7 +1033,7 @@
     "call_sha256": "6f4b93a99c25509f9a760d1a193478b24be051deac9270a27b73ee7c2f13cbda",
     "constructor": "compile_using_nvrtc",
     "factory": "load_module",
-    "factory_sha256": "4e11af8bc576d76ed9920c1f9037d0e36414b490b84d172aa631df9c99a75457",
+    "factory_sha256": "c83a87ec0069fbb0bc00a724026383b539189f24922da098f00f9ca2dfbda837",
     "file": "woof/core/kernels/__init__.py",
     "status": "unresolved"
    },
@@ -2665,7 +2665,7 @@
     "call_sha256": "f3da1c0fd4188ed24512c77b878aeb315d7328c3b5ec71ed8ba1a4a7b47bed19",
     "constructor": "RawModule",
     "factory": "load_module",
-    "factory_sha256": "4e11af8bc576d76ed9920c1f9037d0e36414b490b84d172aa631df9c99a75457",
+    "factory_sha256": "c83a87ec0069fbb0bc00a724026383b539189f24922da098f00f9ca2dfbda837",
     "file": "woof/core/kernels/__init__.py",
     "status": "unresolved"
    },
@@ -3554,6 +3554,10 @@
    {
     "file": "woof/core/kernels/chem_bioemi.cu",
     "sha256": "335f7aa58b4b6eba1ceb79b6a7c0448c62461b24d0fe135bec728595bea82109"
+   },
+   {
+    "file": "woof/core/kernels/chem_ctrans_grell.cu",
+    "sha256": "52c90223a8f8b88a6d9ec40b62a28e1ef0ac44d1e18f4634a2a733e2c5aeb148"
    },
    {
     "file": "woof/core/kernels/chem_drydep_gocart.cu",
@@ -6379,7 +6383,7 @@
    },
    {
     "file": "woof/core/kernels/__init__.py",
-    "sha256": "156c2f7d07ef0d65b1972e8a5d729d66683c0a0d99e54cd35531262a7ff2f51e"
+    "sha256": "b4ecad208443db33283dd60e9103aa4079d44ca128f10cc6b8ac0f9112aaac70"
    },
    {
     "file": "woof/core/kernels/no_ftz.py",
@@ -13194,6 +13198,51 @@
     ]
    },
    "source_sha256": "987d75de72ad9373fb2124db8237c003fcc7b91b5112553fe16c6a244bbee7d4"
+  },
+  "kernels:chem_ctrans_grell": {
+   "assessment": "static_diagnostic_only",
+   "coverage": "compiled",
+   "dataflow_differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "errors": {},
+   "native_dataflow_differences": {
+    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "sites": {}
+   },
+   "native_differences": {
+    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "sites": {}
+   },
+   "native_errors": {},
+   "options": {
+    "100": [
+     "-std=c++17",
+     "--fmad=false",
+     "--ftz=false",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_100"
+    ],
+    "120": [
+     "-std=c++17",
+     "--fmad=false",
+     "--ftz=false",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_120"
+    ]
+   },
+   "source_sha256": "e7b341fc87537101813621864e82e8583dfb4a9de6fa4c70484cdb9564d72849"
   },
   "kernels:chem_drydep_gocart": {
    "assessment": "static_diagnostic_only",

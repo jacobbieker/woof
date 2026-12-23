@@ -51,7 +51,7 @@ def test_tracer_set_is_admitted():
     (dict(chem_sets="tracer_test", chem_sources="no_such_source"),
      "unknown source"),
     (dict(chem_sets="tracer_test", chem_adv_opt=3), "not transcribed"),
-    (dict(chem_sets="tracer_test", cu_physics=1), "under the cloud base"),
+    (dict(chem_sets="tracer_test", cu_physics=1), "is not one package"),
     (dict(chem_sets="tracer_test", wetscav_onoff=1), "mechanism"),
     (dict(chem_sets="tracer_test", dust_opt=4), "no dust would be"),
     (dict(chem_sets="tracer_test", dmsemis_opt=1), "absent field"),
@@ -449,3 +449,44 @@ def test_chem_prep_version_echo_and_restart_rule():
     with pytest.raises(ValueError, match="chem_prep_version"):
         _validate_dynamics_coefficients(
             dataclasses.replace(on, chem_prep_version="wrf_481"))
+
+
+@pytest.mark.parametrize("sets, extra", [
+    ("gocart_simple", {}), ("dust", {}), ("radm2", {}),
+    ("radm2sorg", {"conv_tr_aqchem": 0}),
+    ("radm2sorg", {"conv_tr_aqchem": 0, "conv_tr_wetscav": 0}),
+])
+def test_chem_conv_tr_runs_wrfs_transport_under_a_cumulus_scheme(sets, extra):
+    """chem_conv_tr = 1 (WRF's default) with Kain-Fritsch runs grelldrvct
+    (convection.grell) on every row of a WRF package's set."""
+    from woof.chem_table import load_sets
+    sources = "cams-oxidants" if sets == "gocart_simple" else ""
+    validate_chem_config(_cfg(chem_sets=sets, chem_sources=sources, cu_physics=1,
+                              bl_pbl_physics=1, **extra))
+    table = load_sets([sets])
+    assert ({r.name for r in table.rows_for("convection.grell")}
+            == {r.name for r in table.transported})
+
+
+@pytest.mark.parametrize("overrides, match", [
+    (dict(chem_sets="gocart_simple", cu_physics=3), "Grell-Freitas moves"),
+    (dict(chem_sets="gocart_simple", cu_physics=10), "chem_cup_driver"),
+    (dict(chem_sets="gocart_simple", cu_physics=5), "convtrans_prep"),
+    (dict(chem_sets="gocart_simple", cu_physics=93), "convtrans_prep"),
+    (dict(chem_sets="radm2sorg", cu_physics=1), "AQCHEM"),
+    (dict(chem_sets="smoke", cu_physics=1), "is not one package"),
+    (dict(chem_sets="gocart_simple", cu_physics=1, ishallow=1), "shallow"),
+    (dict(chem_sets="gocart_simple", chem_conv_tr=2), "0 or 1"),
+    (dict(chem_sets="gocart_simple", conv_tr_wetscav=2), "0 or 1"),
+], ids=["gf", "kfcup", "g3", "gd", "aqchem", "no-package", "shallow",
+        "conv-value", "wetscav-value"])
+def test_chem_conv_tr_refusals_name_what_is_not_ported(overrides, match):
+    with pytest.raises(ValueError, match=match):
+        validate_chem_config(_cfg(**overrides))
+
+
+def test_without_a_cumulus_scheme_the_switches_are_inert():
+    """WRF calls grelldrvct only with cu_physics > 0: radm2sorg with
+    conv_tr_aqchem = 1 (the default) runs as before."""
+    validate_chem_config(_cfg(chem_sets="radm2sorg", cu_physics=0,
+                              bl_pbl_physics=1))
