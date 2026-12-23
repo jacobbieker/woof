@@ -3193,8 +3193,8 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
                               physics_mode=getattr(self._constructor, "physics_mode", "exact"))
             then = payload.get("numerics")
             if then is None:
-                print("resume: this checkpoint does not record its numerics mode; this run is "
-                      f"{hex_numerics.mode()}", flush=True)
+                print("resume: this checkpoint does not record its own numerics mode, so it cannot be checked; "
+                      f"this run uses {hex_numerics.mode()} numerics. Compare with the run that wrote it.", flush=True)
             elif then != hex_numerics.mode():
                 raise ValueError(f"this checkpoint ran {then} numerics and this run is {hex_numerics.mode()}; "
                                  f"{other_build.OPTION} does not cover that")
