@@ -4411,6 +4411,7 @@
     "tests/test_ssib_soil_mesh_receipt.py": 1,
     "tests/test_render_wind_arrows.py": 16,
     "tests/test_named_profile_prepared_identity.py": 55,
+    "tests/test_new_correction_resume.py": 7,
     "tests/test_split_cut_fits_parents.py": 11,
     "tests/test_split_tree_admits_fitted_cut.py": 12,
     "tests/test_earth2_transformers_rows.py": 15,
