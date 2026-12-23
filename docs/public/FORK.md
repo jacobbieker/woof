@@ -2320,6 +2320,10 @@ of input decides that, in the kernel too. Runs on a card are unchanged.
 A moving run killed after a move that stayed in memory resumes from the seal its forecast wrote since. Before, `--resume`
 looked only at states up to that move, so it went back past the move, or refused when there was none.
 
+On time-step classes a moving run's recovery seals now keep each class's own state, so a killed run resumes word for word
+(it was 0.024 K rms off in theta after 30 min). A checkpoint's class files hold only the words that differ from the
+global carrier and leave out the mesh. @@SIZE@@ Class files written before are still read; older versions refuse the new ones.
+
 ### Moving the hex fine region on conditions
 
 `[hex_refine]` (`woof/hex/refine_policy.py`) decides when a moving run's one fine region should move onto a storm
