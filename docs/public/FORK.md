@@ -4519,8 +4519,9 @@ level gives up the heat of fusion. With any other scheme the default is off
 and the run logs one line saying that this water is lost; `carry_fallout =
 true` there is refused by name. In exact mode, or with
 `woof_quirk_corrections = "none"`, the default is off.
-`carry_fallout = false` turns it off. A resumed run keeps the setting its
-checkpoint was written with, and says so when the configuration differs.
+`carry_fallout = false` turns it off. With the key unset, a resumed run
+keeps the setting its checkpoint was written with; a configuration that sets the
+other value is refused.
 
 | two-way Thompson band, 333 m under 1 km, interface at 8.6 km | water error, share of the rain | rain at the ground under the band |
 |---|---|---|

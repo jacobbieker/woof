@@ -3938,7 +3938,9 @@ def _partial_nest_band(dom: dict, *, grid_id, source, is_root, ratio, tratio,
         raise ValueError(
             f"partial_nest on {where}: k_top {band.k_top} must lie below its "
             f"parent band's ({parent_band.k_top})")
-    if "carry_fallout" not in table:
+    if "carry_fallout" in table:
+        object.__setattr__(band, "fallout_set", True)
+    else:
         from dataclasses import replace
 
         from woof.core.partial_nest_fall import default_choice
