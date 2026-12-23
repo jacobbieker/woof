@@ -130,6 +130,7 @@ def test_doctor_reports_unstaged_resources_without_writes_or_fetch(tmp_path, mon
 def test_doctor_verifies_staged_resources_and_names_corruption(tmp_path, monkeypatch, tamper):
     from woof.hex import doctor
     source, _ = sealed(tmp_path, monkeypatch)
+    monkeypatch.delenv('WOOF_HEX_PHYSICS_RESOURCES_FIRST_USE', raising=False)
     monkeypatch.setenv('WOOF_HEX_CACHE_ROOT', str(tmp_path/'root'))
     cache = rb.default_cache()
     rf.fetch(cache, from_directory=source, jobs=2)
@@ -365,3 +366,73 @@ def test_a_deleted_file_is_fetched_again_not_refused(tmp_path,monkeypatch):
     assert 'is absent' in result['stages']['repaired_after'] and any('fetched again' in line for line in lines)
     assert not list((cache/'releases').rglob('.damaged-*'))
     rf.verify_installed_data(cache)
+
+
+READER = "#!/bin/sh\necho '{}'\n"
+
+
+def _reader(path, abi=rb.POOL_READER_ABI):
+    path.write_text(READER.format(abi))
+    path.chmod(0o755)
+    return path
+
+
+def _checkout_without_reader(tmp_path, monkeypatch):
+    """An empty cache and an install that has no pool reader of its own."""
+    assemble = rb.assemble_framework_resources
+    source, _ = sealed(tmp_path, monkeypatch)
+    monkeypatch.setattr(rb, 'assemble_framework_resources', assemble)
+    monkeypatch.setattr(rb, 'build_packet', lambda directory, **kw: {
+        'packet': str(directory/'tables/fixture.bin'), 'packet_sha256': rb.sha256_file(directory/'tables/fixture.bin')})
+    monkeypatch.setattr(rb, 'wheel_pool_reader', lambda: tmp_path/'libexec'/rb.POOL_READER)
+    monkeypatch.setattr(rb, '_engine_pool_reader', lambda: None)
+    monkeypatch.setattr(rb, '_pool_reader_crate', lambda: None)
+    monkeypatch.delenv('MPAS_NATIVE_POOL_READER', raising=False)
+    monkeypatch.delenv('WOOF_HEX_PHYSICS_RESOURCES_FIRST_USE', raising=False)
+    monkeypatch.setenv('WOOF_HEX_CACHE_ROOT', str(tmp_path/'root'))
+    monkeypatch.setenv(rf.FROM_ENV, str(source))
+    monkeypatch.setattr(rb, '_RUN_POOL_READER', None)
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='the stand-in reader is a shell script')
+@pytest.mark.parametrize('named_by', ['flag', 'environment'])
+def test_first_use_stages_the_reader_the_run_names(tmp_path, monkeypatch, named_by):
+    from woof.hex.mpasphys import forecast_v842
+    _checkout_without_reader(tmp_path, monkeypatch)
+    monkeypatch.setattr(rf, 'packet_path', lambda cache, landuse=None: rb.resolve_resource('physics-resources', cache))
+    with pytest.raises(rb.PhysicsResourceError, match='no MPAS Registry pool reader'):
+        rb.ensure_packet()
+    reader = _reader(tmp_path/'site-reader')
+    arguments = SimpleNamespace(native_pool_reader=reader if named_by == 'flag' else None)
+    if named_by == 'environment':
+        monkeypatch.setenv('MPAS_NATIVE_POOL_READER', str(reader))
+    # run_forecast records the reader before it refuses this run, which has no init file.
+    with pytest.raises(Exception):
+        forecast_v842.run_forecast(arguments, None, '')
+    assert rb._RUN_POOL_READER == reader
+    monkeypatch.chdir(tmp_path)
+    assert rb.ensure_packet().is_file()
+    # The cache is complete: a later run that names no reader finds this one.
+    rb.name_run_pool_reader(None)
+    monkeypatch.delenv('MPAS_NATIVE_POOL_READER', raising=False)
+    staged = rb.ensure_route_resources(('pool-reader',))['pool-reader']
+    assert staged != reader and staged.name == rb.POOL_READER and staged.read_bytes() == reader.read_bytes()
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='the stand-in reader is a shell script')
+def test_a_named_reader_that_does_not_fit_is_refused_by_its_path_before_the_download(tmp_path, monkeypatch):
+    _checkout_without_reader(tmp_path, monkeypatch)
+    monkeypatch.setattr(rf, '_download', lambda *a: pytest.fail('downloaded before the reader was checked'))
+    silent = tmp_path/'silent'
+    silent.write_text('#!/bin/sh\necho no such option >&2\nexit 3\n')
+    silent.chmod(0o755)
+    plain = tmp_path/'plain'
+    plain.write_text('not a program')
+    for path, why in ((_reader(tmp_path/'old', 'gpuwm-rw-mpas-physics-pool-v0'), "pool-v0', not"),
+                      (silent, 'exit 3: no such option'), (plain, 'does not run'),
+                      (tmp_path/'absent', 'is not a file')):
+        rb.name_run_pool_reader(path)
+        with pytest.raises(rb.PhysicsResourceError) as refused:
+            rb.ensure_packet()
+        assert str(path) in str(refused.value) and why in str(refused.value)
+        assert '--native-pool-reader' not in str(refused.value)
