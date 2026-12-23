@@ -105,7 +105,8 @@ def band_shapes(dc, parent, state_shapes) -> dict:
     ``state_shapes(run)`` is the state inventory; the child's own full-depth
     rows, priced already, stand for the radiation column's state.  That state
     is outside the tree's shared rebuilt-state workspace, so those rows are
-    priced here at the full depth when there is radiation."""
+    priced here at the full depth, with radiation or not: ``woof go`` makes
+    the column for every band."""
     import dataclasses
 
     from woof.config import radiation_scheme_ids
@@ -115,11 +116,10 @@ def band_shapes(dc, parent, state_shapes) -> dict:
         prun = dataclasses.replace(prun, nz=int(above.k_top))
     radiation = any(radiation_scheme_ids(run))
     state = state_shapes(dataclasses.replace(run, nz=int(band.k_top)))
-    if radiation:
-        from woof.core.preflight import shared_dycore_state_symbols
-        full = state_shapes(run)
-        state.update({name: full[name]
-                      for name in shared_dycore_state_symbols(run) & state.keys()})
+    from woof.core.preflight import shared_dycore_state_symbols
+    full = state_shapes(run)
+    state.update({name: full[name]
+                  for name in shared_dycore_state_symbols(run) & state.keys()})
     out = {"band/state/" + name: shape for name, shape in state.items()}
     out.update({"band/" + name: shape for name, shape in
                 coupling_shapes(run, prun, band, chained=above is not None).items()})

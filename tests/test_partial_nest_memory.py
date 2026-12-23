@@ -133,3 +133,24 @@ def test_the_fallout_arrays_are_priced_with_the_key_only():
     assert set(on) - set(off) == {"fallout_saved", "fallout_flux", "fallout_work"}
     assert on["fallout_saved"] == (7, 10, 10, 10) and on["fallout_flux"] == (7, 10, 10)
     assert off["theta_top"] == (10, 30, 30)
+
+
+def test_the_columns_rebuilt_arrays_are_priced_without_radiation():
+    """``woof go`` makes the full-depth column for every band, and its rebuilt
+    arrays are its own."""
+    from types import SimpleNamespace as NS
+
+    from woof.config import RunConfig
+    from woof.core.partial_nest import PartialNestBand
+    from woof.core.partial_nest_memory import band_shapes
+    from woof.core.preflight import shared_dycore_state_symbols
+    run = RunConfig(nx=30, ny=30, nz=20, dx=1e3, dy=1e3, ztop=1e4, dt=6.0, run_seconds=60.0,
+                    moist=True, mp_physics=8)
+    band = PartialNestBand(k_top=10, parent_grid_ratio=3, parent_time_step_ratio=3,
+                           i_parent_start=5, j_parent_start=5, nx=30, ny=30)
+    rebuilt = sorted(shared_dycore_state_symbols(run))[0]
+    shapes = band_shapes(NS(partial_nest=band, run=run), NS(partial_nest=None, run=run),
+                         lambda r: {rebuilt: (r.nz, r.ny, r.nx), "kept": (r.nz, r.ny, r.nx)})
+    assert shapes["band/state/" + rebuilt] == (20, 30, 30)
+    assert shapes["band/state/kept"] == (10, 30, 30)
+    assert not any(name.startswith("band/radiation/") for name in shapes)
