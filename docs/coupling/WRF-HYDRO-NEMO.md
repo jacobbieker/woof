@@ -223,6 +223,20 @@ Metal, and refuses what it does not port by name.
    `tests/test_hex_hydro_remap_gpu.py` checks this on uniform and
    variable-resolution meshes, under strict and fast numerics, on CUDA and
    Metal. `tools/bench_hex_hydro_exchange.py` times both routes.
+   The hex MPAS v8.4.2 suite route couples Noah too
+   (`woof.hex.mpasphys.wrf_hydro_v842`). MPAS's `physics_wrf` Noah is WRF
+   4.7.1's with its `#ifdef WRF_HYDRO` blocks, so the route's port gets a
+   WRF_HYDRO build (`woof.hex.mpasphys.noah_wrf_hydro_v842`): the default
+   port's text with exactly the `WRF_HYDRO` statements of SMFLX, SRT, SSTEP
+   and the driver swapped in, compiled only for a coupled run.
+   `tests/test_hex_noah_wrf_hydro_v842_gpu.py` grades it word for word
+   against `noah-lsm-wrf-hydro.csv` (and the plain build against
+   `noah-lsm.csv`). The `wrf_hydro` glue runs R1's seam on the owned cells
+   right after the land-surface block, on the land surface's steps.
+   `tests/test_hex_wrf_hydro_r2.py` runs the closed loop (Noah, exchange,
+   routing) on the same cells on both hex routes. It requires the same words
+   over the first cycle, at most 4 ulp after it (1 measured, the skin only) (the port's GRDFLX differs
+   from WRF's by up to 2 ulp on one oracle column), and R1's water budget.
 4. **Routing**, in this order, each from the pinned WRF-Hydro source with its
    own oracle: subsurface (`Routing/Noah_distr_routing_subsurface.F90`,
    **done** in the opt-in), overland (`Routing/Overland/`,

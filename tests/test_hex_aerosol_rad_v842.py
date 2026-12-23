@@ -90,6 +90,9 @@ def test_a_resumed_run_reads_the_straight_runs_records(monkeypatch):
             session.native.clock_state.elapsed = model - begun      # the MPAS clock starts at the checkpoint
             got = ar._user_inputs(session, config.aerosol_radiation.wrf(), 4)
             assert (got["AOD5502D"] == record).all(), (start, model)
+    with pytest.raises(ValueError, match="ported framework's clock"):
+        ar.attach(SimpleNamespace(config=config, native=SimpleNamespace()), mesh=None, grid=None, origin=origin,
+                  run_seconds=1.0)
     assert ar.attach(_session(_route(["aer_opt=2"])), mesh=None, grid=None, origin=origin, run_seconds=1.0) is None
 
 

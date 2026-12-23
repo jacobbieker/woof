@@ -98,7 +98,7 @@ _BAND_KEYS = frozenset({
     "k_top", "parent_grid_ratio", "parent_time_step_ratio",
     "i_parent_start", "j_parent_start", "nx", "ny", "spec_levels",
     "relax_levels", "feedback", "smooth_option", "mass_correction",
-    "feedback_fields"})
+    "feedback_fields", "carry_fallout"})
 
 #: What a band may restrict onto its parent below the interface.  theta (with
 #: the child's moist scalars) is the default: MEASURED on the envelope cases
@@ -122,7 +122,9 @@ class PartialNestBand:
     (theta bringing the moist scalars with it) onto the parent below the
     interface each parent step with WRF's copy_fcn and, for ``smooth_option``
     1/2, its sm121/smdsm smoother.  ``mass_correction`` closes the parent's
-    interface budget over the footprint.
+    interface budget over the footprint.  ``carry_fallout`` gives the band
+    the rain and ice its parent drops through the interface
+    (:mod:`woof.core.partial_nest_fall`).
 
     Several bands form a CHAIN, listed coarse to fine: band ``n``'s parent is
     band ``n - 1`` (the root for the first); ``i/j_parent_start`` and the
@@ -143,6 +145,7 @@ class PartialNestBand:
     smooth_option: int = 0
     mass_correction: bool = True
     feedback_fields: tuple = DEFAULT_FEEDBACK_FIELDS
+    carry_fallout: bool = False
 
     @property
     def relax_zone(self) -> int:
@@ -178,11 +181,12 @@ def band_from_table(table, *, where: str = "[partial_nest]",
         raise PartialNestRefused(f"{where} is missing {sorted(missing)}")
     values = table
     values.setdefault("parent_time_step_ratio", values["parent_grid_ratio"])
-    for key in _BAND_KEYS - {"mass_correction", "feedback_fields"}:
+    for key in _BAND_KEYS - {"mass_correction", "feedback_fields", "carry_fallout"}:
         if key in values:
             values[key] = int(values[key])
-    if "mass_correction" in values:
-        values["mass_correction"] = bool(values["mass_correction"])
+    for key in ("mass_correction", "carry_fallout"):
+        if key in values:
+            values[key] = bool(values[key])
     if "feedback_fields" in values:
         fields = values["feedback_fields"]
         if isinstance(fields, str):

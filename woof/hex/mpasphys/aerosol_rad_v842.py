@@ -128,6 +128,9 @@ def attach(session, *, mesh, grid, origin: datetime, run_seconds: float) -> dict
     aerosol = getattr(session.config, "aerosol_radiation", None)
     if aerosol is None or not aerosol.gridded:
         return None
+    if getattr(session.native, "clock_state", None) is None:
+        raise ValueError("--physics aer_opt=2's gridded fields read the ported framework's clock; this run is on the "
+                         "native MPAS library (a scheme on native-cpu), which has none")
     from woof.core.aer_opt2 import UserAerosolFrames, required_fields
 
     from ..aerosol_inputs import file_cells, stage_user_aerosol

@@ -13,9 +13,20 @@ releases and is kept as upstream wrote it.
 - Hex `aer_opt=2`: a global latitude-longitude `auxinput15` file is accepted on a global mesh. Its
   extrapolated edges left a sliver at the date line and the poles, so every such file was refused.
   A mesh whose sphere radius is not 6371229 m is accepted too; it was refused as not covered.
+- `solar_tsi_opt = 1`, both routes: a TSI series with a gap inside the run is refused at the start (the run
+  stopped when it reached the gap), and a run may end on the last noon before a gap.
 - Hex MPAS suite route: `--physics solar_tsi_opt=1` (time-varying solar irradiance, the WRF
   route's series and scaling) and `alb_sol=1` (HRRR's sun-angle land albedo, also Noah's
   background). Opt-in; needs the RRTMG shortwave. No default change.
+- `woof hex forecast` on the column route admits Eta (`mp_physics = 95`) and MAD-WRF (`mp_physics = 96`),
+  which were refused because their species rows do not begin qv, qc, qr. Each reads the init species it has a
+  slot for and starts the rest at zero; neither forms a reflectivity (WRF writes none), so a radar step no longer
+  stops the run. No other row changes.
+- Hex MPAS suite route: WRF's `slope_rad`, `topo_shading` and `shadlen`, opt-in as `--physics slope_rad=1`
+  (`topo_shading=1`, `shadlen=METRES`). The land surface, sea ice and CLM lake read the shortwave on each
+  cell's slope, and with `topo_shading=1` only the diffuse part where terrain hides the sun. It uses the
+  WOOF column route's mesh slope fit and shadow march. MPAS v8.4.2 has no such option, so the receipt marks
+  them as WRF options. Off by default; no default result changes.
 - A netCDF file opened just after it was written no longer fails at random with "[Errno -101] NetCDF: HDF error"
   (Linux and macOS). HDF5 locks a file while it writes it, and a process started by another thread in that moment
   kept the lock for a few milliseconds after the file was closed. The readers of just-written frames now wait up to 5 s
@@ -36,8 +47,10 @@ releases and is kept as upstream wrote it.
   `couple_farms=.true.` (FARMS's shortwave for Noah and the sea ice). Opt-in; needs the RRTMG
   shortwave. No default change.
 - Fix (Metal): device arrays have `.flat`, as CuPy's do. Seven tests of the physics driver use it.
-- Docs: a partial-depth band (`partial_nest`) loses the rain and ice that fall through its interface, 22% of the rain
-  in a 2 h supercell. FORK.md says when it matters and what to use instead. No result changes.
+- New, off by default: `carry_fallout = true` in a `partial_nest` table gives a partial-depth band the rain and ice
+  its parent drops through the band's interface (Thompson or Kessler in both, or Kessler under Thompson). Without it
+  a two-way band loses that water: 22% of the rain in a 2 h supercell and 40% in a second storm, against 1.7% in
+  each with the key. Off, results are unchanged. FORK.md has the table.
 - Fix: two places where a finaliser could land inside the code it calls back into: the multi-GPU history
   receiver could leave a lease unsent, and a dropped publication-probe response could hang its thread. Found by
   reading; neither has been seen in a run. No result changes.

@@ -88,7 +88,10 @@ def variability(session):
         import json
 
         from woof.spacewx.solar_irradiance import SolarVariability
-        clock = session.native.clock_state
+        clock = getattr(session.native, "clock_state", None)
+        if clock is None:
+            raise ValueError("--physics solar_tsi_opt=1 reads the ported framework's clock; this run is on the native "
+                             "MPAS library (a scheme on native-cpu), which has none")
         start, stop = (datetime.strptime(t.stamp(), "%Y-%m-%d_%H:%M:%S") for t in (clock.start_time, clock.stop_time))
         run = SimpleNamespace(**config.receipt(), run_seconds=max(0.0, (stop - start).total_seconds()))
         held = session._solar_variability = SolarVariability.for_run(run, start)
