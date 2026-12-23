@@ -1982,10 +1982,17 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   diffuse flux), sun and shadow are held; `swdnb` and `gsw` take the slope
   flux around the land surface, sea ice and the CLM lake service, and the
   flat flux returns after them, so history keeps it. MPAS's ocean mixed
-  layer, which runs before the land surface, reads the flat flux. The
-  RRTMG shortwave, a longwave scheme and a land surface are required;
-  checkpoints and restarts, moving regions and runs split across ranks or
-  LTS classes are refused by name;
+  layer (and the PWP columns in its slot) reads the slope flux too, as
+  WRF's ocean driver runs inside the same bracket (WRF 4.8.1
+  `module_surface_driver.F`); MPAS calls it before the land surface, so it
+  gets a bracket of its own. The RRTMG shortwave, a longwave scheme and a
+  land surface are required. Limited-area meshes run on one card, with
+  the march ending at the cut as on the column route. A checkpoint
+  (`--checkpoint-hours`, the continuation beside a correct-mode native
+  restart file) carries the held call, and a split run is bit for bit the straight run; a resume that
+  adds, drops or changes `slope_rad`/`topo_shading`/`shadlen` is refused
+  by name. An exact-mode native restart (no continuation), moving regions
+  and runs split across ranks or LTS classes are refused by name;
 - CCPP TKE-EDMF on the column seam;
 - diagnostics: `nwp_diagnostics` maxima, `p_lev`/`z_lev` levels, `tslist`
   station series, `prec_acc_dt` windows and `acc_phy_tend`, AFWA
@@ -2128,6 +2135,20 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   cases (graded, terrain-driven and a global 120-30 km mesh) and the
   transition-band diagnostics. The step is set by the smallest cell, so
   a graded mesh costs about what its finest cells cost;
+- TKE that a boundary layer transports itself now reaches the hex dynamics:
+  EEPS (`bl_pbl_physics = 16`) and MYNN with `bl_mynn_tkeadvect = true`.
+  Both write it on the model state, which WRF's dynamics then transports.
+  Hex's physics works on a copy, and the change was not handed back, so
+  the transported TKE stayed at zero and the scheme started again from it
+  every step. MYNN's option has therefore weakened the mixing on hex
+  instead of adding transport in every release since 1.1.0, the first
+  that had it there, and EEPS has mixed too little on hex since it
+  arrived in 1.1.6. The fields K-epsilon-theta2 (`17`) carries reach the
+  dynamics too; its mixing does not read them. In a test of eight columns over 20
+  one-minute steps the exchange coefficient was 17 times (EEPS) and 9
+  times (MYNN) too small. The WRF route and MYNN's default (`false`) are
+  not affected. A column-route checkpoint made by an earlier build is
+  refused, as after any change to the physics seam;
 - an option matrix that runs generic-seam column options through a real
   hex forecast on CUDA and Metal. Every row runs, is refused by name
   with its reason, or records its failure: CAM radiation is refused on
@@ -2169,8 +2190,9 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   5 km, 149-level summer convection case (3,531 cells, 1 h). 90 of its 102
   rows run within the baseline's budget tolerances and 11 are refused by name. New against the first file:
   KF-CuP, RUC (on the case's four soil levels) and mp38 run.
-  EEPS stops with non-finite fields after 34 minutes; the cause is not
-  known. Rcongen (mp29) had no coefficient table on that machine.
+  The file has EEPS stopping with non-finite fields after 34 minutes. That
+  was its transported TKE not reaching the dynamics (fixed since, see
+  above); the same forecast now completes the hour. Rcongen (mp29) had no coefficient table on that machine.
   Eta (mp95) and MAD-WRF (mp96) are left out: they were refused when the
   file was made and are admitted since. `drag.gsl`,
   `topo_wind.jimenez` and `urban.slucm` are left out too: the test machine lacked the memory. Slab and Pleim-Xiu
@@ -2392,6 +2414,14 @@ global carrier and leave out the mesh. On a 16,800-cell run with
 three classes that is 238 MB beside a 525 MB carrier, where the full form took 1.7 GB. Class files written before are still read; older versions refuse the new ones. A run on
 time-step classes still resumes from a seal or checkpoint without class files, and says in one line that it does not
 continue word for word.
+
+`woof hex moving run --repeatable-moves` (off by default) makes the region's moves depend on the forecast alone: a wanted
+move lands `--move-lead-checks` checks later and the forecast waits there for its member. By default a move that can wait
+is put off while its member is being prepared, so a busy machine can change when the region moves. There is
+no `--member-fallback` in this mode, because it picks among the members that happen to be prepared. A numerical failure
+is retried from the last seal `--max-retries` times; then the run ends with
+`segment N failed M times; stopping (--repeatable-moves has no member fallback)`. A member that fails or takes longer than `--hold-for-member-seconds` ends it with a line naming the member, the move's
+time and the reason. `--resume` continues either from the last seal.
 
 ### Moving the hex fine region on conditions
 
@@ -2831,7 +2861,18 @@ when the files are absent or the domain leaves Europe. CAMS-REG has no
 BC/OC fields, so its whole PM2.5 goes to the unspeciated rows. The reader
 follows ECCAD's documented format and has not been checked against a
 real file.
-Namelists with `chem_opt = 1, 2` import. Aerosol feedback on radiation
+Namelists with `chem_opt = 1, 2` import. With `bio_emiss_opt = 1` (opt-in, `[shared]` or the namelist), RADM2 and
+RADM2SORG add WRF-Chem's simple Guenther biogenic emissions:
+isoprene, terpenes as OLI, other VOCs and soil NO, from the USGS land
+class, the lowest level's temperature and the surface sunlight. The
+fluxes are recomputed every `bioemdt` minutes, which is WRF's
+`stepbioe`. These are WRF's `module_bioemi_simple.F` and
+`add_biogenics`, word for word against WRF v4.8.1 (5 cases, every USGS
+class, summer and winter factors). WRF's double add of `ket` is kept.
+The scheme needs USGS land use, and other datasets are refused, because
+WRF reads the class number through USGS tables whatever the dataset. It
+reads no input data. BEIS (2) and MEGAN (3, 4) need input datasets and
+are refused by name. Aerosol feedback on radiation
 (`aer_ra_feedback`, legacy RRTMG only) uses optical properties, and
 multimode aerosol activation uses a solver, both written clean-room from
 the published methods and checked black-box. `so2so4_qc_threshold` is an
@@ -2903,8 +2944,12 @@ regional model: dust, sea salt, dry deposition, vertical mixing, settling,
 ageing, wet deposition, optics and GOCART sulfur on its prescribed
 background oxidants (also with `chem_in_opt = 0`). RADM2 and RADM2SORG (`chem_opt = 1, 2`)
 run there with their emissions, input chemistry, regional boundary
-values, fire smoke and plume rise, aerosol feedback on radiation and
-Thompson aerosol coupling, also on the MPAS v8.4.2 suite route. An MICM
+values, fire smoke and plume rise and aerosol feedback on radiation,
+also on the MPAS v8.4.2 suite route, except the radiation feedback and
+regional boundary values. The GOCART and dust sets (`chem_opt = 300, 401`,
+`gocart_primary`, `gocart_lite`) can set the Thompson aerosol numbers
+(`aerosol_mp_coupling = "diagnose"`); on the suite route that needs
+`mp_thompson_aerosols` and `chem_in_opt = 1`. An MICM
 gas-phase option (NCAR MUSICA's Rosenbrock solver) is word-exact to its
 oracle; its photolysis is the `j_max` form by default, or a port of NCAR
 TUV-x v0.17.0 under `"photolysis": "tuvx"` (input files are fetched,

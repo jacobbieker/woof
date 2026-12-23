@@ -193,8 +193,13 @@ def verify_installed_data(cache=None):
 
 
 def fetch(cache=None, *, from_directory=None, pin_sets=rb.PIN_SETS, jobs=None,
-          log=rb._log):
-    """Install sealed resources without invoking a compiler or a source builder."""
+          log=rb._log, pool_reader=None):
+    """Install sealed resources without invoking a compiler or a source builder.
+
+    ``pool_reader`` (default MPAS_NATIVE_POOL_READER) is staged in place of the wheel's Registry reader."""
+    pool_reader = pool_reader or os.environ.get('MPAS_NATIVE_POOL_READER') or None
+    if pool_reader is not None:
+        rb.check_named_pool_reader(pool_reader)   # before the download
     started = time.perf_counter()
     pins, digest = load_manifest()
     pin_sets = tuple(dict.fromkeys(pin_sets))
@@ -297,7 +302,7 @@ def fetch(cache=None, *, from_directory=None, pin_sets=rb.PIN_SETS, jobs=None,
                                      for mode,architectures in value['variants'].items()}
             rows[key] = value
         then = time.perf_counter()
-        rows.update(rb.assemble_framework_resources(destination, log=log))
+        rows.update(rb.assemble_framework_resources(destination, log=log, pool_reader=pool_reader))
         timings['wheel_resource_assembly_seconds'] = time.perf_counter()-then
         installed = rb.record_installed(cache, rows)
         # Expanded resources are the cache. Retaining compressed copies doubles

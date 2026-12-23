@@ -20,6 +20,7 @@
       "molar_mass_g_mol": 30.006,
       "processes": [
         "emission.radm2",
+        "emission.biogenic",
         "drydep.wesely",
         "mixing.vertmx",
         "chem.radm2"
@@ -179,6 +180,7 @@
       "molar_mass_g_mol": 44.053,
       "processes": [
         "emission.radm2",
+        "emission.biogenic",
         "drydep.wesely",
         "mixing.vertmx",
         "chem.radm2"
@@ -245,6 +247,7 @@
       "molar_mass_g_mol": 30.026,
       "processes": [
         "emission.radm2",
+        "emission.biogenic",
         "drydep.wesely",
         "mixing.vertmx",
         "chem.radm2"
@@ -487,6 +490,7 @@
       "molar_mass_g_mol": 60.052,
       "processes": [
         "emission.radm2",
+        "emission.biogenic",
         "drydep.wesely",
         "mixing.vertmx",
         "chem.radm2"
@@ -756,6 +760,7 @@
       "molar_mass_g_mol": 44.097,
       "processes": [
         "emission.radm2",
+        "emission.biogenic",
         "drydep.wesely",
         "mixing.vertmx",
         "chem.radm2"
@@ -1086,6 +1091,7 @@
       "molar_mass_g_mol": 42.081,
       "processes": [
         "emission.radm2",
+        "emission.biogenic",
         "drydep.wesely",
         "mixing.vertmx",
         "chem.radm2"
@@ -1152,6 +1158,7 @@
       "molar_mass_g_mol": 56.108,
       "processes": [
         "emission.radm2",
+        "emission.biogenic",
         "drydep.wesely",
         "mixing.vertmx",
         "chem.radm2"
@@ -1284,6 +1291,7 @@
       "molar_mass_g_mol": 106.168,
       "processes": [
         "emission.radm2",
+        "emission.biogenic",
         "drydep.wesely",
         "mixing.vertmx",
         "chem.radm2"
@@ -1548,6 +1556,7 @@
       "molar_mass_g_mol": 72.107,
       "processes": [
         "emission.radm2",
+        "emission.biogenic",
         "drydep.wesely",
         "mixing.vertmx",
         "chem.radm2"
@@ -1856,6 +1865,7 @@
       "molar_mass_g_mol": 68.119,
       "processes": [
         "emission.radm2",
+        "emission.biogenic",
         "drydep.wesely",
         "mixing.vertmx",
         "chem.radm2"
