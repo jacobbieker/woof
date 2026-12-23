@@ -1707,7 +1707,7 @@
    "environment": {
     "GPUWM_NO_LOCAL_GPU": "1"
    },
-   "collected_total": 74409,
+   "collected_total": 74886,
    "files": {
     "tests/test_rrtmg_fast_sw_own_kernels.py": 4,
     "tests/test_fast_defaults_scope.py": 12,
@@ -2887,7 +2887,6 @@
     "tests/test_spawn_route_governance.py": 14,
     "tests/test_timed_nest_births.py": 11,
     "tests/test_ssib_native_restart.py": 2,
-    "tests/test_ssib_wrf461_parity.py": 8,
     "tests/test_state_digest_nest_archive.py": 3,
     "tests/test_streamed_auto_tiling.py": 37,
     "tests/test_streamed_boundary_host_memory.py": 8,
@@ -4417,6 +4416,8 @@
     "tests/test_woof_settings_in_data_tables.py": 3,
     "tests/test_hex_renderer_map_work.py": 3,
     "tests/test_go_fetches_its_geography.py": 11,
+    "tests/test_hex_offsets_64bit.py": 13,
+    "tests/test_column_offsets_64bit.py": 6,
     "tests/test_letkf_osse.py": 16,
     "tests/test_letkf.py": 66,
     "tests/test_letkf_chunk_sizing.py": 24,
@@ -4433,7 +4434,7 @@
    "environment": {
     "GPUWM_NO_LOCAL_GPU": "1"
    },
-   "collected_total": 18788,
+   "collected_total": 18794,
    "files": {
     "tests/test_stage1_manifest.py": 5458,
     "tests/test_cargo_gate_manifest.py": 319,

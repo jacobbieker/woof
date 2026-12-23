@@ -216,6 +216,11 @@ def map_hydro_nlist(groups: dict[str, dict], version: str = "wrf_471") -> HydroC
     channel_option = int(nl.get("channel_option", 3))
     if channel and channel_option not in (1, 2, 3):
         raise ValueError(f"channel_option = {channel_option} is not a WRF-Hydro option")
+    if channel_option == 3 and bool(nl.get("compound_channel")):
+        # config.F90 :475-476
+        raise ValueError("compound_channel = .true. with channel_option = 3: WRF-Hydro stops "
+                         "(\"Compound channel option not available for diffusive wave "
+                         "routing.\")")
     gw = int(nl.get("gwbaseswcrt", 0))
     if gw == 4:
         refuse("GWBASESWCRT", 4, "the area-normalised UDMP bucket is not ported")
