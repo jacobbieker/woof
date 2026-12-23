@@ -56,6 +56,10 @@ releases and is kept as upstream wrote it.
 - Hex MPAS suite route: WRF-Solar MAD-WRF's cloud tracers (`config_madwrf_opt = 2`) also run on the Metal GPU.
   They were refused on Metal by name.
 
+- Compiled kernels whose source includes a header are now kept on disk (CUDA), keyed by the bytes of every header. 29
+  of the 136 kernels that take WOOF's own compile route were compiled again at every start, among them Fast-SBM (8 to
+  11 minutes on a loaded A6000), WSM5, MSKF, SSiB, the GFS boundary layer, UDM, RCON and WDM7. A kernel that still
+  cannot be kept and takes over a second to compile is named once, with the reason. No image changes.
 - WRF-Hydro opt-in: a forecast coupled to WRF-Hydro (`--wrf-hydro`) writes checkpoints and resumes from them.
   The checkpoint carries the whole routing state (soil and heads on the routing grid, channels, lakes and
   reservoirs, bucket and aquifer, accumulators, clocks). A resumed run takes the same words as one never

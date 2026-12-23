@@ -25,6 +25,7 @@ _MAGIC = (_SCHEMA + "\n").encode("ascii")
 _MAX_HEADER_BYTES = 1024 * 1024
 _EVENT_LOCK = threading.Lock()
 _EVENTS: list[dict] = []
+_NAMED_UNCACHED: set[str] = set()
 
 
 def _external_dependencies(source: str, options: tuple[str, ...]) -> bool:
@@ -42,6 +43,50 @@ def _external_dependencies(source: str, options: tuple[str, ...]) -> bool:
         r"^(?:-I|-include|-imacros|-isystem|-iquote|-idirafter|"
         r"--(?:include-path|pre-include)(?:=|\s|$))", option)
         for option in options)
+
+
+def _bound_headers(source: str, options: tuple[str, ...], filename: str):
+    """``(rows, None)``: the path and SHA-256 of every header ``source`` reads, or ``(None, reason)``.
+
+    ``rows`` is ``()`` for a source that includes nothing. FAST_SBM names its headers through ``-I``; its image
+    was never stored, and every start compiled it again (8 to 11 min on a loaded A6000).
+    """
+    if not _external_dependencies(source, options):
+        return (), None
+    from woof.kernel_dependencies import header_dependencies, include_roots
+    if any(re.match(r"^(?:-include|-imacros|-isystem|-iquote|-idirafter|--pre-include)", option)
+           for option in options):
+        return None, "its options name headers this cache does not trace"
+    if not all(root.is_absolute() for root in include_roots(options)):
+        return None, "its include folder depends on the working directory"
+    if re.search(r"(?:#|%:)[^\S\n]*\n\s*include", source):
+        return None, "an include line is split over two lines"
+    try:
+        rows = header_dependencies(source, options, filename)
+        for row in rows:
+            if re.search(rb"__(?:DATE|TIME|TIMESTAMP)__", Path(row["path"]).read_bytes()):
+                return None, f"{Path(row['path']).name} reads the time of the compile"
+    except (OSError, ValueError) as error:
+        return None, str(error)
+    return tuple((row["path"], row["sha256"]) for row in rows), None
+
+
+def _with_headers(identity, headers):
+    """``identity`` with the headers' digests; unchanged for a source without headers, so its entries stay valid."""
+    return {**identity, "headers": [list(row) for row in headers]} if headers else identity
+
+
+def _say_uncached(filename, reason, seconds):
+    """Name a slow kernel that cannot be kept, once: each start compiles it again."""
+    if seconds < 1.0:
+        return
+    with _EVENT_LOCK:
+        if filename in _NAMED_UNCACHED:
+            return
+        _NAMED_UNCACHED.add(filename)
+    import sys
+    print(f"woof: the kernel {filename} took {seconds:.0f} s to compile and is not kept on disk, so every start "
+          f"compiles it again ({reason})", file=sys.stderr, flush=True)
 
 
 def cache_events(*, clear: bool = False) -> list[dict]:
@@ -130,8 +175,11 @@ def plan_probe(arguments, arch):
     cupy, compiler = _compiler_runtime()
     from woof.numerics import effective_options
     options = effective_options(arguments["options"])
-    identity = _cache_identity(cupy, compiler, arguments["source"], options,
-                               str(arch), arguments["filename"])
+    headers, reason = _bound_headers(arguments["source"], options, arguments["filename"])
+    if headers is None:
+        raise ValueError(reason)
+    identity = _with_headers(_cache_identity(cupy, compiler, arguments["source"], options,
+                                             str(arch), arguments["filename"]), headers)
     return str(_cache_directory(compiler) / "gpuwm-direct-nvrtc" / (_entry_key(identity) + ".image"))
 
 
@@ -258,7 +306,9 @@ def _compile_and_store(compiler, source, options, arch, filename, path, identity
         result = compiler.compile_using_nvrtc(
             source, options, arch, filename, **kwargs)
     event["compile_seconds"] = time.perf_counter() - started
-    if path is not None:
+    # A header edited during the compile: the image may hold either text, so it is not stored.
+    if path is not None and _bound_headers(source, options, filename)[0] == tuple(
+            map(tuple, identity.get("headers", ()))):
         started = time.perf_counter()
         event["cache_written"] = _write_entry(path, identity, *result)
         event["write_seconds"] = time.perf_counter() - started
@@ -270,9 +320,8 @@ def compile_using_nvrtc(source, options=(), arch=None, filename="kern.cu",
                         cache_in_memory=False, jitify=None, method=None):
     """CuPy's direct call with an exact-image persistent cache, default-on.
 
-    The forecast units use self-contained source and no template expressions.
-    Other compiler modes and source including external headers take CuPy's
-    original route because their additional dependencies are not keyed here.
+    A source's literal headers are part of the key by their bytes. Template expressions, other compiler
+    modes and headers that cannot be traced take CuPy's original route, and a slow one is named once.
     """
     from woof.local_gpu import NO_LOCAL_GPU_ENV, no_local_gpu
     if no_local_gpu():
@@ -302,17 +351,21 @@ def compile_using_nvrtc(source, options=(), arch=None, filename="kern.cu",
              "identity_seconds": 0.0, "lookup_seconds": 0.0,
              "compile_seconds": 0.0, "write_seconds": 0.0,
              "cache_written": False}
-    path = identity = None
-    compatible = (name_expressions is None and jitify is None
-                  and method is None and not cache_in_memory
-                  and os.environ.get("CUPY_CACHE_IN_MEMORY", "0") != "1"
-                  and not _external_dependencies(source, options)
-                  and "__FILE__" not in source
-                  and "__DATE__" not in source and "__TIME__" not in source)
-    if compatible:
+    path = identity = reason = None
+    headers = ()
+    # asked for by the caller or the user: nothing to report
+    wanted = (jitify is None and method is None and not cache_in_memory
+              and os.environ.get("CUPY_CACHE_IN_MEMORY", "0") != "1")
+    if name_expressions is not None:
+        reason = "it is compiled for named template instances"
+    elif any(word in source for word in ("__FILE__", "__DATE__", "__TIME__")):
+        reason = "its source reads its file name or the time of the compile"
+    else:
+        headers, reason = _bound_headers(source, options, filename)
+    if wanted and reason is None:
         try:
-            identity = _cache_identity(
-                cupy, compiler, source, options, arch, filename)
+            identity = _with_headers(_cache_identity(
+                cupy, compiler, source, options, arch, filename), headers)
             event["key"] = _entry_key(identity)
             path = _cache_directory(compiler) / "gpuwm-direct-nvrtc" / (
                 event["key"] + ".image")
@@ -320,6 +373,7 @@ def compile_using_nvrtc(source, options=(), arch=None, filename="kern.cu",
             # Identity is optional; compilation remains the original route
             # when a CuPy release changes identity or storage accessors.
             path = identity = None
+            reason = "this CuPy does not name its compiler or its cache folder"
     event["identity_seconds"] = time.perf_counter() - began
     if path is not None:
         lookup = time.perf_counter()
@@ -344,6 +398,8 @@ def compile_using_nvrtc(source, options=(), arch=None, filename="kern.cu",
                 result = _compile_and_store(compiler, source, options, arch, filename, path,
                                             identity, event, name_expressions, log_stream,
                                             jitify, method, cache_in_memory)
+    if wanted and reason is not None:
+        _say_uncached(filename, reason, event["compile_seconds"])
     event["image_bytes"] = len(result[0])
     event["total_seconds"] = time.perf_counter() - began
     # A static-plan capture that found its image on disk stops here: it adds

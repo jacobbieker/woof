@@ -369,3 +369,95 @@ def test_native_image_cache_retains_subnormal_words_and_recovers_corruption(
     assert [row["status"] for row in events] == ["miss", "hit", "miss"]
     assert all(isinstance(row["key"], str) and len(row["key"]) == 64 for row in events)
     assert events[1]["compile_seconds"] == 0.0
+
+
+# --- sources that include headers ---------------------------------------------------------------------------------
+
+@pytest.fixture
+def headers(tmp_path):
+    folder = tmp_path / "headers"
+    folder.mkdir()
+    (folder / "outer.cuh").write_text('#include <cstdint>\n#include "inner.cuh"\n')
+    (folder / "inner.cuh").write_text("one\n")
+    return folder
+
+
+def _compile_with(folder, source='#include "outer.cuh"\n'):
+    return cache.compile_using_nvrtc(source, (f"-I{folder}",), None, "unit.cu")
+
+
+def _statuses():
+    return [row["status"] for row in cache.cache_events()]
+
+
+def test_a_source_with_headers_is_kept(runtime, headers):
+    compiler, _ = runtime
+    assert _compile_with(headers) == _compile_with(headers)
+    assert _statuses() == ["miss", "hit"]
+    assert compiler.calls == [('#include "outer.cuh"\n', (f"-I{headers}",), None, "unit.cu", {})]
+
+
+@pytest.mark.parametrize("name", ["outer.cuh", "inner.cuh"])
+def test_an_edited_header_is_compiled_again(runtime, headers, name):
+    _compile_with(headers)
+    (headers / name).write_text((headers / name).read_text() + "two\n")
+    _compile_with(headers)
+    assert _statuses() == ["miss", "miss"]
+
+
+def test_an_image_whose_header_changed_during_the_compile_is_not_stored(runtime, headers, monkeypatch):
+    compiler, _ = runtime
+    real = compiler.compile_using_nvrtc
+
+    def slow(*args, **kwargs):
+        (headers / "inner.cuh").write_text("edited meanwhile\n")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(compiler, "compile_using_nvrtc", slow)
+    _compile_with(headers)
+    assert not cache.cache_events()[-1]["cache_written"]
+
+
+@pytest.mark.parametrize("word", ["__DATE__", "__TIME__", "__TIMESTAMP__"])
+def test_a_header_that_reads_the_time_is_not_kept(runtime, headers, word):
+    (headers / "inner.cuh").write_text(word)
+    _compile_with(headers)
+    assert _statuses() == ["bypass"]
+
+
+def test_a_missing_header_is_not_kept(runtime, headers):
+    _compile_with(headers, '#include "absent.cuh"\n')
+    assert _statuses() == ["bypass"]
+
+
+def test_the_kernel_plan_finds_the_entry_of_a_source_with_headers(runtime, headers):
+    from pathlib import Path
+    _compile_with(headers)
+    arguments = dict(source='#include "outer.cuh"\n', options=[f"-I{headers}"], filename="unit.cu")
+    assert Path(cache.plan_probe(arguments, "120")).is_file()
+
+
+def test_a_slow_kernel_that_cannot_be_kept_is_named_once(runtime, monkeypatch, capsys):
+    monkeypatch.setattr(cache, "_NAMED_UNCACHED", set())
+    ticks = iter(range(0, 100000, 7))
+    monkeypatch.setattr(cache.time, "perf_counter", lambda: float(next(ticks)))
+    for _ in range(2):
+        cache.compile_using_nvrtc("__DATE__", (), None, "slow.cu")
+    said = capsys.readouterr().err
+    assert said.count("slow.cu") == 1
+    assert "not kept on disk" in said
+
+
+def test_a_quick_or_cached_kernel_says_nothing(runtime, monkeypatch, capsys):
+    monkeypatch.setattr(cache, "_NAMED_UNCACHED", set())
+    cache.compile_using_nvrtc("__DATE__", (), None, "quick.cu")
+    compile_unit()
+    assert capsys.readouterr().err == ""
+
+
+def test_fast_sbm_can_be_kept():
+    from woof.core import fast_sbm_cuda as sbm
+    rows, reason = cache._bound_headers((sbm.KERNEL_DIR / "fast_sbm.cu").read_text(encoding="utf-8"),
+                                        sbm.CUDA_OPTIONS + (f"-I{sbm.KERNEL_DIR}",), "fast_sbm.cu")
+    assert reason is None
+    assert len(rows) == 9
