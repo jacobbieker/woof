@@ -100,6 +100,7 @@ def test_resident_cloudiness_slot_is_word_exact_to_native_v842(scheme):
         for name in ('dx', 'xland'):
             full = cp.asnumpy(radiation_full[name])
             assert _words(case['native_' + name], full[:nc]) == 0, (call, name)
+            assert np.all(full[nc:] == sentinel)
         for name in PROFILES:   # the prognostic carriers are read only
             assert _words(public[name], cp.asnumpy(prepared_full[name])) == 0, (call, name)
         checked += 1
