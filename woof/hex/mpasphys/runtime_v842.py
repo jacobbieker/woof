@@ -2116,9 +2116,10 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                 raise ValueError('--fire-patch on a native-file restart: the Registry restart stream holds no fire '
                                  'grid; resume from this route\'s own checkpoint (--checkpoint-hours/--restart-from), '
                                  'which carries it, or start cold')
-            if execution is not None or (moving is not None and not getattr(moving,'fixed_mesh',False)):
+            # A one-card executor (CyclingExecution: checkpoints, resumes) runs this dycore; a rank one does not.
+            if splits_mesh(execution) or (moving is not None and not getattr(moving,'fixed_mesh',False)):
                 raise ValueError('--fire-patch acts in the one-card resident dycore on its own mesh; this run '
-                                 + ('remaps onto other meshes' if execution is None else
+                                 + ('remaps onto other meshes' if not splits_mesh(execution) else
                                     f"runs the {type(execution).__name__} executor")
                                  + ', so the fire would be accepted and never coupled')
             if (getattr(arguments,'adaptive_timestep','off') or 'off')!='off':
