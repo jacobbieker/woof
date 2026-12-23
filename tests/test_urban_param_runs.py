@@ -162,8 +162,9 @@ def test_no_file_is_byte_identical_in_every_numerics_mode(
                    [str(ROOT), str(ROOT / "tests"),
                     os.environ.get("PYTHONPATH", "")]))
     code = ("import sys; sys.path.insert(0, %r); "
-            "import test_urban_param_runs as t; t._child(%d, %r)"
-            % (str(ROOT / "tests"), option, zeroed))
+            "import test_urban_param_runs as t; "
+            "from _numerics_child import select; select(%r); t._child(%d, %r)"
+            % (str(ROOT / "tests"), "strict" if exact == "1" else numerics, option, zeroed))
     proc = subprocess.run([sys.executable, "-c", code], env=env,
                           capture_output=True, text=True, timeout=1800)
     assert proc.returncode == 0, proc.stderr[-4000:]

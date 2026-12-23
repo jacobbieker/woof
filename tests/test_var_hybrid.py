@@ -396,6 +396,8 @@ _CHILD = r"""
 import json, sys
 sys.path.insert(0, sys.argv[1])
 from test_var_hybrid import _device_words
+from _numerics_child import select
+select(sys.argv[2])
 out = {}
 for je in (2.0, 1.0):
     r, _ = _device_words(je, "oracle")
@@ -410,7 +412,7 @@ print("RESULT " + json.dumps(out))
 @pytest.mark.parametrize("mode", ["fast", "strict"])
 def test_words_in_fast_and_strict_child_processes(mode):
     env = dict(os.environ, GPUWM_NUMERICS=mode)
-    proc = subprocess.run([sys.executable, "-c", _CHILD, str(Path(__file__).parent)], env=env,
+    proc = subprocess.run([sys.executable, "-c", _CHILD, str(Path(__file__).parent), mode], env=env,
                           capture_output=True, text=True, timeout=1800, cwd=REPO)
     assert proc.returncode == 0, proc.stderr[-4000:]
     line = [s for s in proc.stdout.splitlines() if s.startswith("RESULT ")][-1]

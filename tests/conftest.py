@@ -34,6 +34,11 @@ import pathlib
 import sys
 import re
 
+# An outer request for another mode is refused in pytest_configure; the lines below would otherwise overwrite
+# it and the run would pass as strict.
+_OUTER_NUMERICS = [n for n in ("GPUWM_NUMERICS", "WOOF_NUMERICS", "WOOF_HEX_NUMERICS")
+                   if os.environ.get(n, "").strip().lower() not in ("", "strict")]
+
 # Kernel numerics for the battery (owner ruling 2026-10-16: fast is the default, strict the opt-in).  The
 # column oracles grade units word for word against WRF, so the battery names strict before woof loads;
 # tests of the fast default select it themselves (tests/test_numerics_default.py).
@@ -708,6 +713,9 @@ def _tree_under_test():
 
 
 def pytest_configure(config):
+    if _OUTER_NUMERICS:
+        raise pytest.UsageError(f"{', '.join(_OUTER_NUMERICS)} asks for non-strict numerics, but pytest here runs "
+                                "strict: select fast in a child process with tests/_numerics_child.py.")
     # WHICH TREE IS THIS, before anything else has a chance to report a
     # verdict about it.  An editable install binds `woof` and `tools` to
     # the main checkout through a sys.meta_path finder, which answers

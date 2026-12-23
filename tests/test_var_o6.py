@@ -171,6 +171,8 @@ _CHILD = r"""
 import json, sys
 sys.path.insert(0, sys.argv[1])
 from test_var_o6 import run_tier, words
+from _numerics_child import select
+select(sys.argv[2])
 r, x = run_tier("production")
 print("RESULT " + json.dumps({"digest": words(r, x), "j": [v.hex() for v in r.j], "it": r.iterations,
                               "j_final": r.j_final}))
@@ -183,7 +185,7 @@ def test_o6_production_tier_fast_strict_and_across_backends():
     got = {}
     for mode in ("fast", "strict"):
         env = dict(os.environ, GPUWM_NUMERICS=mode)
-        proc = subprocess.run([sys.executable, "-c", _CHILD, str(Path(__file__).parent)], env=env,
+        proc = subprocess.run([sys.executable, "-c", _CHILD, str(Path(__file__).parent), mode], env=env,
                               capture_output=True, text=True, timeout=3600, cwd=REPO)
         assert proc.returncode == 0, proc.stderr[-4000:]
         line = [s for s in proc.stdout.splitlines() if s.startswith("RESULT ")][-1]

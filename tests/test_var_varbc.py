@@ -336,6 +336,8 @@ _CHILD = r"""
 import json, sys
 sys.path.insert(0, sys.argv[1])
 from test_var_varbc import _digest_case, _words
+from _numerics_child import select
+select(sys.argv[2])
 r, x = _digest_case("production")
 print("RESULT " + json.dumps({"digest": _words(r, x), "j": [v.hex() for v in r.j]}))
 """
@@ -346,7 +348,7 @@ def test_production_words_with_varbc_in_fast_and_strict_child_processes():
     got = {}
     for mode in ("fast", "strict"):
         env = dict(os.environ, GPUWM_NUMERICS=mode)
-        proc = subprocess.run([sys.executable, "-c", _CHILD, str(Path(__file__).parent)], env=env,
+        proc = subprocess.run([sys.executable, "-c", _CHILD, str(Path(__file__).parent), mode], env=env,
                               capture_output=True, text=True, timeout=1800, cwd=REPO)
         assert proc.returncode == 0, proc.stderr[-4000:]
         line = [s for s in proc.stdout.splitlines() if s.startswith("RESULT ")][-1]

@@ -1,9 +1,13 @@
 """Fast numerics is the default; strict is the opt-in (owner ruling 2026-10-16).  CPU only."""
 # Replaces: test_strict_and_wrf_exact_compile_as_written (now test_strict_preserves_options_and_wrf_exact_normalizes_before_lookup).
 import importlib
+import os
 import subprocess
 import sys
 import types
+from pathlib import Path
+
+import pytest
 
 
 def _fresh(monkeypatch, **env):
@@ -168,3 +172,15 @@ def test_hip_rawmodule_matches_cupy_ftz_append_but_direct_compile_does_not(monke
     compiler._compile_module_with_cache('src', options)
     compiler._compile_using_nvrtc_no_warning('src', options)
     assert seen == [options + ('-ftz=true',), options]
+
+
+@pytest.mark.parametrize("name", ["GPUWM_NUMERICS", "WOOF_HEX_NUMERICS"])
+def test_an_outer_request_for_fast_stops_the_run_and_names_the_child_helper(name):
+    """conftest pins strict; an outer request used to be overwritten and the run passed as strict."""
+    env = dict(os.environ, **{name: "fast"})
+    run = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider",
+                          str(Path(__file__))], env=env, capture_output=True, text=True, timeout=600,
+                         cwd=Path(__file__).resolve().parents[1])
+    assert run.returncode == 4, run.stdout[-2000:] + run.stderr[-2000:]
+    assert name in run.stderr and "tests/_numerics_child.py" in run.stderr, run.stderr[-2000:]
+

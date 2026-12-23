@@ -173,6 +173,8 @@ _CHILD = r"""
 import sys
 sys.path.insert(0, sys.argv[1])
 from test_var_hybrid_o6 import run_tier, words
+from _numerics_child import select
+select(sys.argv[2])
 r, x, _ = run_tier("production")
 print("RESULT", words(r, x), repr(r.j_final), r.iterations)
 """
@@ -183,7 +185,7 @@ print("RESULT", words(r, x), repr(r.j_final), r.iterations)
 def test_hybrid_o6_production_tier_fast_strict_and_across_backends(mode):
     _dirs()
     env = dict(os.environ, GPUWM_NUMERICS=mode)
-    proc = subprocess.run([sys.executable, "-c", _CHILD, str(Path(__file__).parent)], env=env,
+    proc = subprocess.run([sys.executable, "-c", _CHILD, str(Path(__file__).parent), mode], env=env,
                           capture_output=True, text=True, timeout=3600, cwd=REPO)
     assert proc.returncode == 0, proc.stderr[-4000:]
     _, digest, jf, iters = [s for s in proc.stdout.splitlines() if s.startswith("RESULT ")][-1].split()

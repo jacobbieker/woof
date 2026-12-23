@@ -30,6 +30,7 @@ import re
 from pathlib import Path
 
 import numpy as np
+import _numerics_child
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -233,6 +234,11 @@ def _check_xbackend(label, result, dp):
                 err = float(np.abs(mine_w[name] - theirs_w[name]).max())
                 limit = 0.5  # W/m2
                 assert err < limit, f"{label}/{name} vs {other}: {err:.3e}"
+
+
+@pytest.mark.gpu
+def test_a_256_layer_column_in_fast_numerics_tracks_the_oracle():
+    _numerics_child.run(__file__, ["test_a_256_layer_column_is_finite_conserves_energy_and_tracks_the_oracle"], "fast", "0")
 
 
 @pytest.mark.gpu

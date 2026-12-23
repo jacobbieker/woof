@@ -301,6 +301,8 @@ import json, sys
 sys.path.insert(0, sys.argv[1])
 import numpy as np
 from test_var_transforms_gpu import _stages, _case
+from _numerics_child import select
+select(sys.argv[2])
 from woof.da.var.control import dot
 import cupy as cp
 out = {}
@@ -321,7 +323,7 @@ print("RESULT " + json.dumps(out))
 @pytest.mark.parametrize("mode", ["fast", "strict"])
 def test_words_in_fast_and_strict_child_processes(mode):
     env = dict(os.environ, GPUWM_NUMERICS=mode)
-    proc = subprocess.run([sys.executable, "-c", _CHILD, str(Path(__file__).parent)], env=env,
+    proc = subprocess.run([sys.executable, "-c", _CHILD, str(Path(__file__).parent), mode], env=env,
                           capture_output=True, text=True, timeout=1800, cwd=REPO)
     assert proc.returncode == 0, proc.stderr[-4000:]
     line = [s for s in proc.stdout.splitlines() if s.startswith("RESULT ")][-1]
