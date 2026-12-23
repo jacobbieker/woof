@@ -10,6 +10,12 @@ releases and is kept as upstream wrote it.
 - **Results change** for `woof fire-ideal` with firebrand spotting (`fs_firebrand_gen_lim > 0`): the landing risk
   and likelihood are now filled at each history time, as in `woof run` and WRF. They stayed zero. The landing count
   for history now covers one history interval instead of the whole run. Runs without spotting keep their words.
+- WRF-Hydro opt-in: `IMPERV_ADJ = 1` runs. Fulldom's IMPERVFRAC scales the overland retention depth by
+  1 - IMPERVFRAC, as WRF-Hydro does. It is graded bitwise against WRF 4.7.1's coupled `hydro/`. Before this the
+  option was refused.
+- WRF-Hydro opt-in: lake_option 3's persistence/level-pool hybrid and RFC reservoirs run on Route_Link reaches
+  (channel_option 1/2) too, graded bitwise against WRF 4.7.1's and 4.8.1's coupled `hydro/`. Before this they ran
+  only with the diffusive wave, and the reach case was refused.
 - WRF-Hydro opt-in: `compound_channel = .true.` runs on Route_Link reaches (channel_option 1/2). Route_Link's
   TopWdth, TopWdthCC and nCC are read and Muskingum-Cunge routes the compound section above bankfull. It is graded
   bitwise against WRF 4.7.1's coupled `hydro/`. Before this the option was refused.

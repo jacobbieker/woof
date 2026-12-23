@@ -269,7 +269,8 @@ class GrellFreitasLi:
                 rqc = cp.ascontiguousarray(rqc + rqi)
             rqi = None
         rainc = plane(sca["raincv"])
-        if cfg.cu_rad_feedback:
+        # WRF's convtrans_prep: once a step, for feedback or for cu_diag alone.
+        if cfg.cu_rad_feedback or int(getattr(cfg, "cu_diag", 0)):
             from woof.core.g3 import run_g3_diag
             from woof.core.physics_inventory import cumulus_state_layout
             for key, (field_shape, dtype) in cumulus_state_layout(cfg).items():
@@ -280,7 +281,8 @@ class GrellFreitasLi:
             averages['clock'] = fields['g3_diag_clock']
             run_g3_diag(averages, cloud=grid(lev["gdc"]), ice=grid(lev["gdc2"]), rain=rainc,
                         temperature=atmosphere['temperature'], pressure=atmosphere['pressure'],
-                        qv=atmosphere['qv'], qc=atmosphere['qc'], qi=atmosphere['qi'],
+                        qv=atmosphere['qv'], qc=atmosphere['qc'],
+                        qi=atmosphere['qi'] if 'qi' in atmosphere else cp.zeros_like(atmosphere['qv']),
                         fqi=int(getattr(state, 'qi', None) is not None),
                         dt=float(_model_clock_dt(cfg)), curr_secs=float(state.elapsed_seconds),
                         avg_minutes=float(cfg.convtrans_avglen_m), adaptive=cfg.use_adaptive_time_step)
