@@ -10445,6 +10445,11 @@ SCRATCH_SLOT_LIFETIME_AUDIT = (
         "woof/core/nest_interp.py:NestRegistration.device_tables",
         "setup geometry is bound once and reused by every force"),
     ScratchSlotLifetime(
+        ("band/*",), "carrying",
+        "woof/core/partial_nest_run.py:PartialNest; woof/core/partial_nest_physics.py:ExtendedColumn",
+        "A partial-depth band's own state, coupling arrays and radiation column "
+        "belong to its grid pair and stay allocated between its steps"),
+    ScratchSlotLifetime(
         ("nest_held_rain_mark", "nest_held_snow_mark"), "carrying",
         "woof/core/nest_held.py:mark_rain,deliver_rain",
         "the nest's rain total at FORCE is read at its feedback, after its "
@@ -11779,6 +11784,9 @@ def estimate_domain(dc: DomainConfig, *, spec_bdy_width: int | None = None,
         if parent is not None:
             from woof.core.nest_held import save_shapes
             items += _items("scratch", save_shapes(dc, parent))
+            if dc.partial_nest is not None:
+                from woof.core.partial_nest_memory import band_shapes
+                items += _items("nest", band_shapes(dc, parent, state_array_shapes))
     for child in held_children:         # a tile buffer's own save columns
         from woof.core.nest_held import save_shapes
         items += _items("scratch", save_shapes(child, dc, tile_columns=run.ny * run.nx))
