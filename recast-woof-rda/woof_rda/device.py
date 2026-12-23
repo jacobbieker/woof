@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 from typing import Any, Dict, List, Sequence
 
 from .errors import InsufficientVramError, RefusedInputError
