@@ -87,6 +87,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import functools
 import hashlib
 import json
 import math
@@ -2568,6 +2569,7 @@ def _wsm_family_rebuilt_slots() -> frozenset[str]:
 _WSM_FAMILY_REBUILT_SLOTS = _wsm_family_rebuilt_slots()
 
 
+@functools.lru_cache(maxsize=4096)
 def classify_scratch_slot(slot: str) -> str:
     """Classify one ``DomainState.scratch`` slot name.
 
@@ -2589,6 +2591,10 @@ def classify_scratch_slot(slot: str) -> str:
     slot a run can actually allocate has to reach a branch above it.  The
     per-follower window family is generated per declared child and so is
     matched by prefix; see :data:`CARRIED_SCRATCH_PREFIXES`.
+
+    The answer depends on the name alone (the tables above are constants), so
+    it is kept per name: a streamed step asks three times per tile for every
+    slot.  A refusal is not kept.
     """
     from woof.core.nest_accumulation import is_archive_slot
     if slot in ("mynn471_f32", "mynn471_i32", "mynn471_work",

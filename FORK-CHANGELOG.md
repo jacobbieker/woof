@@ -135,6 +135,9 @@ releases and is kept as upstream wrote it.
   overwrites it with zero), and an empty `diversions_file` is read. The default stays WRF 4.7.1's words.
 - Licences: the MIT notice of Fraunhofer IWES, for WRF's wind-farm induction and thrust lines, now ships with the
   wheels (`licenses/LICENSE-FraunhoferIWES-MIT.txt`, named in NOTICE). It was only in the source tree before.
+- Tiled and streamed runs spend less CPU between tiles: the descriptors of a tile's copies are built once and only
+  their addresses are read at each step, and slot names are classified once. On CUDA (300x300, loaded machine) a step
+  took a median 131 ms less wall time with 9 tiles (1.13x) and 43 ms less with 4 tiles (1.07x). Same words.
 - Fix (Metal): writing into a sparse matrix's `data`, `indices` or `indptr` changes the matrix, as in CuPy.
   The write was lost without an error.
 - **Results change** for a full-depth Kessler nest under a Thompson parent (`mp_physics` 1 under 8)

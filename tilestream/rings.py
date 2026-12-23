@@ -132,6 +132,8 @@ from collections import namedtuple
 from dataclasses import dataclass, field as _dc_field
 from typing import Any, Iterable, Mapping, Sequence
 
+import numpy as np
+
 from tilestream import gather as _gather
 
 
@@ -762,34 +764,40 @@ class _BlockList:
     its shape re-checked.
     """
 
-    __slots__ = ("groups", "direction", "nbytes", "_parms", "_addr")
+    __slots__ = ("groups", "direction", "nbytes", "_table", "_field_of_block",
+                 "_bands")
 
     def __init__(self, direction: str, groups):
-        import ctypes
-
         self.direction = direction
         self.groups = groups
         self.nbytes = sum(b.nbytes for _n, _s, blocks in groups for b in blocks)
-        self._parms = _gather._Memcpy3DParms()
-        self._addr = ctypes.addressof(self._parms)
+        blocks = [b for _n, _s, group in groups for b in group]
+        tile = [(b.tile_pitch, b.tile_xsize, b.tile_ysize, b.tile_x, b.tile_y) for b in blocks]
+        band = [(b.band_pitch, b.band_xsize, b.band_ysize, b.band_x, b.band_y) for b in blocks]
+        src, dst = (tile, band) if direction == "save" else (band, tile)
+        self._table = _gather.CopyTable(
+            (*s, *d, b.w_bytes, b.height, b.depth, b.memkind)
+            for s, d, b in zip(src, dst, blocks))
+        self._field_of_block = np.repeat(
+            np.arange(len(groups)), [len(group) for _n, _s, group in groups])
+        # Host bands sit in page-locked memory this module owns and never
+        # reallocates.  A device band is asked for its address on every call.
+        self._bands = None
+        if not any(_gather.is_device_array(b.view) for b in blocks):
+            self._bands = self._band_pointers()
+
+    def _band_pointers(self):
+        return np.array([_gather.array_pointer(b.view)
+                         for _n, _s, group in self.groups for b in group], dtype=np.uint64)
 
     def __len__(self) -> int:
         return sum(len(blocks) for _n, _s, blocks in self.groups)
 
     def execute(self, tile_arrays: Mapping[str, Any], stream) -> int:
-        import ctypes
-
         if not self.groups:
             return 0
-        rt = _gather._runtime()
-        parms = self._parms
-        addr = self._addr
-        from woof.hip_runtime import memcpy3d_function
-        memcpy3d = memcpy3d_function(rt)
-        stream_ptr = int(getattr(stream, "ptr", stream))
-        pointer = _gather.array_pointer
-        to_arena = self.direction == "save"
-        for name, shape, blocks in self.groups:
+        fields = []
+        for name, shape, _blocks in self.groups:
             arr = tile_arrays.get(name)
             if arr is None:
                 raise RingError(
@@ -800,34 +808,11 @@ class _BlockList:
                     f"ring {self.direction}: carrier {name!r} is now "
                     f"{tuple(arr.shape)}, was {shape} when the arena was "
                     "built; the ring geometry is no longer valid for it")
-            tile_ptr = ctypes.c_void_p(pointer(arr))
-            for b in blocks:
-                band_ptr = ctypes.c_void_p(pointer(b.view))
-                if to_arena:
-                    src_ptr, dst_ptr = tile_ptr, band_ptr
-                    parms.srcPtr.pitch, parms.srcPtr.xsize, parms.srcPtr.ysize = \
-                        b.tile_pitch, b.tile_xsize, b.tile_ysize
-                    parms.dstPtr.pitch, parms.dstPtr.xsize, parms.dstPtr.ysize = \
-                        b.band_pitch, b.band_xsize, b.band_ysize
-                    parms.srcPos.x, parms.srcPos.y = b.tile_x, b.tile_y
-                    parms.dstPos.x, parms.dstPos.y = b.band_x, b.band_y
-                else:
-                    src_ptr, dst_ptr = band_ptr, tile_ptr
-                    parms.srcPtr.pitch, parms.srcPtr.xsize, parms.srcPtr.ysize = \
-                        b.band_pitch, b.band_xsize, b.band_ysize
-                    parms.dstPtr.pitch, parms.dstPtr.xsize, parms.dstPtr.ysize = \
-                        b.tile_pitch, b.tile_xsize, b.tile_ysize
-                    parms.srcPos.x, parms.srcPos.y = b.band_x, b.band_y
-                    parms.dstPos.x, parms.dstPos.y = b.tile_x, b.tile_y
-                parms.srcPtr.ptr = src_ptr
-                parms.dstPtr.ptr = dst_ptr
-                parms.srcPos.z = 0
-                parms.dstPos.z = 0
-                parms.extent.width = b.w_bytes
-                parms.extent.height = b.height
-                parms.extent.depth = b.depth
-                parms.kind = b.memkind
-                memcpy3d(addr, stream_ptr)
+            fields.append(_gather.array_pointer(arr))
+        tile = np.array(fields, dtype=np.uint64)[self._field_of_block]
+        band = self._bands if self._bands is not None else self._band_pointers()
+        src, dst = (tile, band) if self.direction == "save" else (band, tile)
+        self._table.issue(src, dst, stream)
         return self.nbytes
 
 

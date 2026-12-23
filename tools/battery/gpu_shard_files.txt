@@ -1930,6 +1930,7 @@ tests/test_tiled_hail_size_gpu.py
 tests/test_tiled_first_step_gpu.py
 tests/test_tiled_two_boundary_intervals_gpu.py
 tests/test_step_host_transfers_gpu.py
+tests/test_tile_copy_table_gpu.py
 # 1.2.10: a whole domain's RTE-RRTMGP longwave is a tile's, word for word
 # (--tiles on was not the whole run through 1.2.9), and the host store a plan
 # claims covers every array each suite's store holds (P3 with RUC and MYJ with

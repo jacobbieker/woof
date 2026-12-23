@@ -1547,6 +1547,11 @@ def consumer_rows_by_selector(component_id: str, key: str) -> dict[int, object]:
     return result
 
 
+#: The registry object the kept rows came from, and
+#: ``{(component, consumer key): {selector value: row}}``.
+_KEPT_ROWS: tuple = (None, {})
+
+
 def consumer_row_for_selector(component_id: str, key: str, value) -> object | None:
     """``consumers[key]`` of the implemented option selected by ``value``.
 
@@ -1554,9 +1559,19 @@ def consumer_row_for_selector(component_id: str, key: str, value) -> object | No
     door that is not a RunConfig (the DA cycle configuration, which
     validate_run_config never sees) can ask the registry the same
     question at ITS plan review instead of at its first analysis.
+
+    The rows of a (component, key) are derived once per loaded registry: the
+    physics driver asks several times per step.
     """
 
-    return consumer_rows_by_selector(component_id, key).get(int(value))
+    global _KEPT_ROWS
+    registry, kept = _KEPT_ROWS
+    if registry is not _REGISTRY:
+        registry, kept = _KEPT_ROWS = (_REGISTRY, {})
+    rows = kept.get((component_id, key))
+    if rows is None:
+        rows = kept[component_id, key] = consumer_rows_by_selector(component_id, key)
+    return rows.get(int(value))
 
 
 def template_ids_with_components(**components: str) -> tuple[str, ...]:
