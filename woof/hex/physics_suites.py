@@ -746,11 +746,11 @@ def resolve_physics(
                 recorded[key] = value
         elif key == MAVAIL_KEY:
             # Hex's own (woof.hex.surface_inputs): kept in the selection, never handed to the engine.
-            if not isinstance(value, bool):
+            typed = _as_flag(value)
+            if typed is None:
                 refusals.append(OptionRefusal(key, value, "it is a switch", f"{key}=true or false"))
                 continue
-            settings[key] = value
-            recorded[key] = value
+            settings[key] = recorded[key] = typed
         elif key in SOLAR_KEYS:
             # Hex's own output switches (woof.hex.solar_sites): recorded,
             # never handed to the engine, whose RunConfig has no such field.
