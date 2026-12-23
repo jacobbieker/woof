@@ -306,6 +306,8 @@ class SuiteChemistry:
             if not isinstance(self.case_start, str):
                 raise ValueError('this chemistry checkpoint carries no case start time')
         start = datetime.strptime(self.case_start, '%Y-%m-%d_%H:%M:%S')
+        # None takes the process's default mode (a strict process refuses a named "correct").
+        physics_mode = "exact" if getattr(getattr(coupling.session, "config", None), "mode", None) == "exact" else None
         if self.mode == "wrf_chem":
             from woof.core.mpas_column_batch import _interface_weights
             vertical = self.vertical
@@ -313,11 +315,9 @@ class SuiteChemistry:
             # (run_cuda_v841_forecast: vertical.zw, the lowest interface); ``zgrid`` is (nVertLevels + 1, nCells).
             zw = np.asarray(vertical.zw)
             fnm, fnp = _interface_weights(zw)
-            exact = getattr(getattr(coupling.session, "config", None), "mode", None) == "exact"
             cfg = suite_column_config(ncells=self.ncells, nlev=self.nlev, dt=self.dt,
                                       dx_m=float(self.configs['config_len_disp']), ztop=float(zw[-1]),
-                                      configs=self.configs,
-                                      mode="exact" if exact else None)
+                                      configs=self.configs, mode=physics_mode)
             terrain = np.ascontiguousarray(np.asarray(vertical.zgrid)[0, :self.ncells], dtype=np.float32)
             runtime = chem_wrf.HexWrfChemistry(self.path, self.raw, self.digest, cfg=cfg, area=self.area,
                                                nlev=self.nlev, ncells=self.ncells, offset=self.n_registry,
@@ -326,7 +326,7 @@ class SuiteChemistry:
         else:
             runtime = chem_micm_hex.HexMicmChemistry(self.path, self.raw, self.digest, nlev=self.nlev,
                                                      ncells=self.ncells, offset=self.n_registry,
-                                                     start_time=start, dt=self.dt)
+                                                     start_time=start, dt=self.dt, physics_mode=physics_mode)
             module = chem_micm_hex
         runtime.species_row = self.row
         if self.mode == "wrf_chem":
