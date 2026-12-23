@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="counts the processes of a session in /proc")
+pytestmark = pytest.mark.skipif(not sys.platform.startswith(("linux", "darwin")), reason="counts the processes of a session")
 
 GATHER = r"""
 import datetime as dt, multiprocessing, os, signal, sys, time
@@ -43,6 +43,9 @@ bco.build_archive_cycle_obs(dt.datetime(2026, 8, 20, 17, 15, tzinfo=dt.timezone.
 
 def _session(sid):
     """The live processes of a session."""
+    if sys.platform == "darwin":            # fork: no /proc, and ps names no session; the gather's process group is the same set
+        rows = (ln.split() for ln in subprocess.run(["ps", "-axo", "pid=,pgid=,stat="], capture_output=True, text=True).stdout.splitlines())
+        return [int(pid) for pid, group, state in rows if int(group) == sid and not state.startswith("Z")]
     found = []
     for p in filter(str.isdigit, os.listdir("/proc")):
         try:
