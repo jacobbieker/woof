@@ -58,19 +58,6 @@ RESIDENT_SCHEMES = dict(
 #: What still stops a slot choice on the ported framework, by name (gate law).
 _NOT_RESIDENT = dict()
 
-#: Resident schemes whose port runs on CUDA only, and why (the Metal backend refuses them by name).
-_CAM_METAL = ('CAM radiation is not ported to the Metal backend: its driver hands raw device pointers to the '
-              'column kernels, which MLX arrays do not expose; run it on CUDA')
-_CUDA_ONLY = dict(cam_lw=_CAM_METAL, cam_sw=_CAM_METAL)
-
-
-def _metal():
-    try:
-        from woof import backend
-        return backend.active() == 'mlx'
-    except Exception:  # noqa: BLE001 -- no backend layer: not Metal
-        return False
-
 
 def _profile_selectors(config):
     """Selector changes an opt-in experiment profile declares (``hex_physics_profile``), or none."""
@@ -122,8 +109,6 @@ def _resident_gaps(config):
             if scheme not in RESIDENT_SCHEMES.get(slot, ()):
                 why = _NOT_RESIDENT.get(scheme, 'its scheme driver entry is not bound to the resident GPU glue')
                 gaps.append(f'{slot}={scheme} ({why})')
-            elif scheme in _CUDA_ONLY and _metal():
-                gaps.append(f'{slot}={scheme} ({_CUDA_ONLY[scheme]})')
     else:
         gaps += list(_target_gaps(config) or ())
     return gaps

@@ -13996,6 +13996,12 @@ def _module(device):
     import cupy as cp
     from woof.core import kernels
     directory = Path(kernels.__file__).parent
+    from woof import backend as _backend
+    if _backend.active()=='mlx':
+        # Metal: the facade translates the unit to Metal Shading Language (docs/dev/mlx-backend.md)
+        # and its RawModule keeps the requested numeric flags; the descriptor tables carry
+        # device addresses, which the facade resolves at launch.
+        return cp.RawModule(code=CUDA_SOURCE,options=_hex_numerics.options(COMPILE_OPTIONS)+('-I'+str(directory),))
     with cp.cuda.Device(device):
         import os
         artifact=os.environ.get('HEX_CAM_CUDA_ARTIFACT')

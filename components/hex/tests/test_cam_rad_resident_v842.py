@@ -121,17 +121,3 @@ def test_replay_generator_matches_the_pinned_interface(tmp_path):
     replay_native.generate(tmp_path)
     assert (tmp_path / 'Makefile').read_text().count('cam_forecast_replay:') == 1
 
-
-def test_metal_refuses_cam_by_name(monkeypatch):
-    from woof.hex.mpasphys import resolve_namelist, resident_v842
-    slots = ('microphysics', 'convection', 'pbl', 'gwdo', 'radiation_lw', 'radiation_sw', 'cloudiness',
-             'surface_layer', 'land_surface', 'seaice')
-    config = resolve_namelist('&physics\nconfig_physics_suite="mesoscale_reference"\n'
-                              'config_radt_lw_scheme="cam_lw"\nconfig_radt_sw_scheme="cam_sw"\n/',
-                              backends=dict.fromkeys(slots, 'hex-cuda'), physics_mode='correct')
-    monkeypatch.setattr(resident_v842, '_metal', lambda: False)
-    assert resident_v842._resident_gaps(config) == []
-    monkeypatch.setattr(resident_v842, '_metal', lambda: True)
-    gaps = resident_v842._resident_gaps(config)
-    assert len(gaps) == 2 and all('not ported to the Metal backend' in gap for gap in gaps)
-    assert 'cam_lw' in resident_v842.ported_route_refusal(config)
