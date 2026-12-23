@@ -397,6 +397,16 @@ def test_the_diagnose_coupling_writes_the_suites_thompson_numbers(tmp_path, monk
     assert cp.asnumpy(scalars[registry.index("nifa")]).tobytes() != start.tobytes()
 
 
+def test_the_start_coupling_follows_the_physics_inits_profiles():
+    """Thompson's aerosol init writes nwfa/nifa profiles into the pools.  Copied to the dycore after the chemistry
+    attached, they replaced the numbers the start coupling had just written."""
+    import inspect
+    from woof.hex.mpasphys import runtime_v842
+    source = inspect.getsource(runtime_v842._run_native_dynamics)
+    order = [source.index(call) for call in ("session.initialize()", "_upload_initialized_scalars(", "chemistry.bind(")]
+    assert order == sorted(order) and source.count("_upload_initialized_scalars(") == 1
+
+
 def test_suite_selections_resolve_as_mpas_does():
     assert suite.suite_selections({"config_physics_suite": "convection_permitting"}) == {
         "config_microp_scheme": "mp_thompson", "config_convection_scheme": "cu_grell_freitas",
