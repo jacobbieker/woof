@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Hex partial-depth bands run the moist dycore (`config_moist_physics` on the parent and the child, no
+  column physics), which was refused before. The child forms its own `qtot`/`cqw`/`cqu` below the interface;
+  the parent's moisture above enters through its `theta_m` and qv's interface flux, as on WRF's partial-depth
+  child. A moist side over a dry one and a moist band carrying any scalar but qv are refused by name, and
+  column physics in the band stays refused. New envelope case `humid_bubble`: against the full-depth moist
+  run the band's rmse is 0.36 (w), 0.35 (theta_m') and 0.39 (u) of the signal, and 0.029 for qv. Dry
+  bands are unchanged word for word.
 - Licences: the MIT notice of Fraunhofer IWES, for WRF's wind-farm induction and thrust lines, now ships with the
   wheels (`licenses/LICENSE-FraunhoferIWES-MIT.txt`, named in NOTICE). It was only in the source tree before.
 - Fix (Metal): writing into a sparse matrix's `data`, `indices` or `indptr` changes the matrix, as in CuPy.

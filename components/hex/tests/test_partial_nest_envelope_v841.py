@@ -116,8 +116,9 @@ def test_case_stays_inside_its_measured_envelope(case):
 #: 0.36, theta_m' 0.35, u 0.39, qv 0.029.  The bound leaves 1.3x headroom on
 #: the dynamics; a moist parent over a DRY child (what the pairing refusal
 #: keeps out) measures w 1.27, theta_m' 2.0, u 1.64, qv 0.087 on the same
-#: bubble, so the bound separates a moist interface from a dry one by 2.5x
-#: or more on every field.  Dry-mass drift: the child measures 7.7e-7 (the
+#: bubble (measured with the pairing refusal bypassed), above every
+#: dynamics bound by 2.5x or more and above the qv bound by 1.7x.  qv is
+#: relative to the rms of total qv.  Dry-mass drift: the child measures 7.7e-7 (the
 #: dry child 2.4e-4), bounded at 1e-5.
 MOIST_RELATIVE_RMSE = {"w": 0.5, "theta_p": 0.5, "u": 0.5, "qv": 0.05}
 

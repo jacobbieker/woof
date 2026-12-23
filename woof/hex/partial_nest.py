@@ -204,6 +204,11 @@ def refuse_moist_pairing(parent_config: Any, child_config: Any, n_scalars: int) 
     * the band carries one scalar, qv: the regional moist coefficients are a
       one-species block (``scalars[0]``), while a global parent loads every
       carried species, so with more species the two sides' qtot would differ.
+
+    Not checked here: a global v8.4.1 parent forms its moist coefficients from
+    its scalars whatever its flag says, so a "dry" pair whose parent carries
+    nonzero qv runs a moist parent over a dry child (as it did before this
+    check existed).  Set ``config_moist_physics`` on both when qv is nonzero.
     """
     parent_moist = bool(getattr(parent_config, "config_moist_physics", False))
     child_moist = bool(getattr(child_config, "config_moist_physics", False))
