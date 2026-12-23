@@ -1223,6 +1223,11 @@ def admission_refusal(arguments, layout, config, moving=None) -> str | None:
         if getattr(arguments, name, None):
             return (f'{why} with active local time stepping on the MPAS suite route is not built: each class '
                     'session holds its own clock, pools and samplers, and no class carries it across classes yet')
+    if getattr(config, 'madwrf', None) is not None:
+        # THE BREAKAGE THIS PREVENTS: the class executor never builds the &madwrf tracer rows, so the run would go
+        # without tracers or nudge and say nothing.
+        return ('&madwrf (MAD-WRF tracers) with active local time stepping on the MPAS suite route is not built: '
+                'the class executor carries the Registry scalars only')
     # Retired 2026-12-20 (gap matrix H21, A1): [hex_nests] looks on one card, at macro boundaries
     # (woof.hex.nest_look_lts).  A moving region and several cards stay refused by name.
     from .nest_look_v842 import lts_table

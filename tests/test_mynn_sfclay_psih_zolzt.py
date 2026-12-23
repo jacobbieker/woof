@@ -52,6 +52,14 @@ PRE_OPT_IN_SHA256 = "461089db13148f1d42f6ec4fa446911fc99709424e77a4c151af2148f10
 _BLOCK = re.compile(r"#ifdef MYNN_SL_PSIH_ZOLZT\n.*?#endif\n", re.S)
 #: the later FQ10 block is not part of the unit pinned before this key
 _Q2_BLOCK = re.compile(r"#ifdef MYNN_SL_Q2_LAND_CAP\n.*?#endif\n", re.S)
+# physics_cell_dx's per-column spacing; the #else arm is the original line.
+_CELL_DX_BLOCK = re.compile(r"#ifdef PHYSICS_CELL_DX\n(?:(?!#endif).*\n)*?(?:#else\n((?:(?!#endif).*\n)*))?#endif\n")
+
+
+def without_cell_dx(source):
+    text, blocks = _CELL_DX_BLOCK.subn(lambda m: m[1] or "", source)
+    assert blocks == 2 and "PHYSICS_CELL_DX" not in text
+    return text
 
 #: Outputs psih2/psih10 reach: the 2 m / 10 m diagnostics only.
 MOVED = frozenset({"th2", "t2", "q2", "chs2", "cqs2", "ck", "cka"})
@@ -76,7 +84,7 @@ def test_the_default_program_is_the_pre_opt_in_unit():
     blocks = _BLOCK.findall(source)
     assert len(blocks) == 2
     assert all("zolzt);" in block for block in blocks)
-    stripped = _BLOCK.sub("", _Q2_BLOCK.sub("", source))
+    stripped = without_cell_dx(_BLOCK.sub("", _Q2_BLOCK.sub("", source)))
     assert hashlib.sha256(stripped.encode("utf-8")).hexdigest() == PRE_OPT_IN_SHA256
 
 
