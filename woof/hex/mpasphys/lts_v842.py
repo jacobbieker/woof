@@ -925,7 +925,9 @@ class ClassMoving:
             if self._own.carrier.get('mesh') is None:
                 # A slim class file names no mesh: the class plan it was checked against is this run's.
                 self._own.carrier = dict(self._own.carrier, mesh=values['mesh'], vertical=values['grid'].vertical_grid)
-            return self._own.resume_dycore(**values)
+            resumed = self._own.resume_dycore(**values)
+            self.route.remap_receipt = self._own.remap_receipt
+            return resumed
         return self._inner.resume_dycore(**values)
 
     def restore_physics(self, session, layout, weights, mesh):
@@ -954,6 +956,7 @@ class ClassMoving:
             return None
         if self._class_resume:
             receipt = self._own.restore_continuation(session=session, diagnostics=diagnostics, dt=dt)
+            self.route.continuation_receipt = receipt
             # Restored (the last resume hook runtime_v842 calls): this class's state and pools are on the card and
             # in its session, so the carrier keeps only what a later seal reads (field list, alarm phase, flags).
             self._own.carrier = self.carrier = spent_carrier(self._own.carrier)
@@ -1099,7 +1102,7 @@ class ClassMoving:
             return False
         macro_dt = self.top * self.base_dt
         macro, macros = round(elapsed / macro_dt), round(int(values['steps']) * dt / macro_dt)
-        recovery = self._recovery_seal(step, model_seconds, frame)
+        recovery = self._recovery_seal(step, model_seconds, frame and macro < macros)
         folder = self._checkpoint_folder(step, values) if due else recovery
         held = None if folder is None else self._class_words(step, values)
         snapshot = (self._snapshot(values['session'], values['dycore'], values['columns'], continuation=due)
@@ -1117,8 +1120,8 @@ class ClassMoving:
                     import shutil
                     shutil.copytree(folder, recovery, dirs_exist_ok=True)
             result = route.after_step(macro, **whole)
-            if result and recovery is not None:
-                # The frame's verdict stopped the segment: its end carrier follows, and no seal was written here.
+            if recovery is not None and not recovery.with_suffix('').is_file():
+                # No seal was written here: the frame's verdict or a signal stopped the segment.
                 import shutil
                 shutil.rmtree(recovery, ignore_errors=True)
         result, self._receipt = self.comm.bcast((bool(result), route.receipt()), root=0)
