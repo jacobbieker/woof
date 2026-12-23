@@ -216,6 +216,7 @@ def test_the_thin_layer_downdraft_changes_only_the_columns_wrf_loses(levels):
         assert (got["pratec"][..., lost] > 0).all()
 
 
+@pytest.mark.gpu
 def test_the_native_words_hold_in_fast_numerics():
     """Fast is the production default and the battery pins strict: the same words, NaN columns included, in a fast child."""
     pytest.importorskip("cupy")
