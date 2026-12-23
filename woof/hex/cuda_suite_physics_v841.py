@@ -615,7 +615,7 @@ class SealedSuiteConstructorV841:
     _seal: object = field(repr=False, compare=False)
     #: this run's digest without its LANDUSE.TBL MAVAIL (None when it takes none)
     identity_before_mavail: str | None = None
-    #: the run named ``landuse_mavail = true`` itself, not the mode's default
+    #: the run named ``landuse_mavail = true`` itself
     mavail_asked: bool = False
 
     @classmethod
@@ -2378,7 +2378,7 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
     def _mavail_rule(self) -> str | None:
         """The moisture availability a run of the table setting has: the
         table's, or the 1.0 of the checkpoint it went on from."""
-        if self._constructor.identity_before_mavail is None:
+        if getattr(self._constructor, "identity_before_mavail", None) is None:
             return None
         return getattr(self, "_mavail_carried", MAVAIL_TABLE)
 

@@ -2181,7 +2181,7 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   38 times what Noah-MP does. That was wrong: the matrix took the mean of
   the first and last frame's flux, and the first step's is far too
   large.) The cause was their moisture availability, 1 (a wet surface) in
-  every cell. In correct mode each cell now takes its land type's own value
+  every cell. Each cell now takes its land type's own value
   from LANDUSE.TBL, as on the WRF route; see "Land-type moisture for slab
   and Pleim-Xiu on hex" below.
   Their failure of the matrix's water budget came from that estimate too.
@@ -3171,9 +3171,12 @@ Details: [mpas-seam.md](../mpas-seam.md).
 ### Land-type moisture for slab and Pleim-Xiu on hex (default change)
 
 On the hex column route the slab (`sf_surface_physics = 1`) and Pleim-Xiu (`7`) land surfaces ran with a moisture
-availability of 1, a wet surface, in every cell. In correct mode they now take each land type's own value from
-LANDUSE.TBL for the season, as WRF does. `--physics landuse_mavail=false` goes back. Exact mode is unchanged and
-keeps 1; `landuse_mavail=true` gives it WRF's table. Runs with other land surfaces do not change.
+availability of 1, a wet surface, in every cell. In correct and exact mode they now take each land type's own value
+from LANDUSE.TBL for the season, as WRF does, so before this an exact run with them was not WRF's. The values match
+WRF 4.8.1's own `landuse_init` word for word for every MODIS category, both seasons and both hemispheres, sea ice
+included; snow does not change them there either. WRF picks the season by the domain's centre latitude, hex by each
+cell's. In correct mode `--physics landuse_mavail=false` goes back; exact mode refuses it. Runs with other land
+surfaces do not change.
 
 First hour of a summer case (5 km, 149 levels, 3,531 cells, start 18 UTC, CUDA), mean over the mesh:
 

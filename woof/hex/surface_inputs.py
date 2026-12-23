@@ -193,8 +193,8 @@ _THERMAL_INERTIA = SurfaceInput(
     "forecast time as WRF's landuse_init sets it", bounds=(0.0, 1.0e3),
     derive=_derive_thermal_inertia)
 #: Hex's own setting (``--physics landuse_mavail=``), never an engine one: whether
-#: the slab and Pleim-Xiu read this row.  Unset is true in correct mode and
-#: false in exact mode.  False leaves initialize_physics' 1.0, a wet surface.
+#: the slab and Pleim-Xiu read this row, as WRF's do.  Unset is true.  False, in
+#: correct mode only, leaves initialize_physics' 1.0, a wet surface.
 MAVAIL_KEY = "landuse_mavail"
 #: The slab's evaporation is FLQC (which carries MAVAIL) times the saturation
 #: deficit, and Pleim-Xiu's first step sets both soil moistures from MAVAIL
@@ -432,12 +432,17 @@ class RequiredInput:
 
 
 def takes_table_mavail(physics: Mapping[str, Any], correct: bool) -> bool:
-    """:data:`MAVAIL_KEY` as ``physics`` sets it, else the mode's default."""
+    """:data:`MAVAIL_KEY` as ``physics`` sets it, else true; false is refused in exact mode (``correct`` false)."""
     value = physics.get(MAVAIL_KEY)
     if value is None:
-        return bool(correct)
+        return True
     if type(value) is not bool:
         raise ValueError(f"{MAVAIL_KEY} must be true or false, got {value!r}")
+    if not value and not correct:
+        raise ValueError(
+            f"{MAVAIL_KEY} = false in exact mode: WRF gives the slab and Pleim-Xiu each land type's moisture "
+            "availability from LANDUSE.TBL, and false puts 1 (a wet surface) in every cell. Leave it out, or run "
+            "with --physics-mode correct")
     return value
 
 
@@ -632,7 +637,7 @@ def bind(physics: Mapping[str, Any] | None, path: str | Path | None, *,
          context: Mapping[str, Any] | None = None,
          correct: bool = False) -> tuple[dict[str, Any], dict[str, Any]]:
     """The surface keywords a generic selection reads, from the sidecar
-    (``correct``: the run is in correct mode, :data:`MAVAIL_KEY`'s default).
+    (``correct``: the run is in correct mode, the only one that takes ``landuse_mavail = false``).
 
     Returns ``(inputs, receipt)``.  ``inputs`` is empty, and ``receipt`` says
     so, for a selection that reads none; ``path`` is then refused if given.
