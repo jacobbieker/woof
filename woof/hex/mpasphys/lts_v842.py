@@ -740,9 +740,8 @@ def sealed_class_state(moving, same_mesh_resume):
     if (folder / 'interface.pkl').is_file():
         return dict(folder=folder, interface=load_interface(folder / 'interface.pkl'),
                     reference=moving.carrier), None      # the slim class files are read against the carrier
-    return None, (f'LTS resume: {moving.carrier_path} has no class state beside it ({folder.name}); older seals, '
-                  "a segment's last state and runs without time-step classes have none. Every class starts from the "
-                  'global state, so this run continues but does not match the uninterrupted one word for word.')
+    return None, (f'LTS resume: {moving.carrier_path} has no class state beside it ({folder.name}). Every class '
+                  'starts from the global state, so this run continues but does not match the uninterrupted one word for word.')
 
 
 def sealed_class_dir(out, seconds) -> Path:
