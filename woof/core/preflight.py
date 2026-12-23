@@ -4880,8 +4880,8 @@ def _radiation_kernel_modules(run, grid_id: int) -> frozenset[str]:
         elif value == 14:
             modules.update(_RRTMGK_KERNEL_MODULES)
         elif value == 99:
-            # Above 81 layers the column and CO2 units are the 256-layer
-            # storage tier (woof/core/gfdleta_levels.py).
+            # Above 81 layers the column and CO2 units are the 256- or
+            # 1,024-layer storage tier (woof/core/gfdleta_levels.py).
             from woof.core import gfdleta_levels as levels
             maxl = levels.maxl_tier(run.nz)
             tiered = {levels.column_module(levels.SHIPPED_MAXL): levels.column_module(maxl),

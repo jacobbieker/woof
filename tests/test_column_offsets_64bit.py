@@ -34,7 +34,7 @@ def test_no_slot_product_is_formed_in_int():
         assert re.findall(r"precalculated\[(?!\(size_t\))", text) == []
     deng = (KERNELS / "deng_support.cuh").read_text()
     assert re.findall(r"data\[(?!\(size_t\))", deng) == [] and "data+(size_t)offset*stride" in deng
-    for name in ("gfdleta_column.cu", "gfdleta_column_l256.cu"):
+    for name in ("gfdleta_column.cu", "gfdleta_column_l256.cu", "gfdleta_column_l1024.cu"):
         text = (KERNELS / name).read_text()
         assert not re.search(r"(floats|integers)\+c\*", text), name
 

@@ -15,20 +15,16 @@ program run_gfdleta
  real :: glw(nx,1),gsw(nx,1),down(nx,1),clear(nx,1),toa_l(nx,1),toa_s(nx,1),cz(nx,1)
  real :: cl(nx,1),cm(nx,1),ch(nx,1),acs(nx,1),acc(nx,1),sig,x,pm
  integer :: ns(nx,1),nc(nx,1)
+ logical :: thin
  call get_command_argument(1,arg); read(arg,*) n
  call get_command_argument(2,arg); read(arg,*) arm
  call get_command_argument(3,prefix)
- if (n < 8 .or. n > 256 .or. (arm/=0 .and. arm/=1)) error stop 'bad oracle arguments'
+ call get_command_argument(4,arg); thin=arg=='thin'
+ if (n < 8 .or. n > 1024 .or. (arm/=0 .and. arm/=1)) error stop 'bad oracle arguments'
  allocate(sf(n+1),sh(n+1),p(nx,n+1,1),pw(nx,n+1,1),t(nx,n+1,1),pi3(nx,n+1,1), &
  dz(nx,n+1,1),rho(nx,n+1,1),qv(nx,n+1,1),qw(nx,n+1,1),qi(nx,n+1,1),qs(nx,n+1,1), &
  rt(nx,n+1,1),lw(nx,n+1,1),sw(nx,n+1,1),cf(nx,n+1,1))
- do k=1,n+1
-  sf(k)=(1.-real(k-1)/real(n))**1.5
- enddo
- do k=1,n
-  sh(k)=0.5*(sf(k)+sf(k+1))
- enddo
- sh(n+1)=0.
+ call sigma_grid
  open(newunit=u,file=trim(prefix)//'-sigma.csv',status='replace')
  write(u,'(A)')'field,index,bits'
  call tab('SFULL',sf);call tab('SHALF',sh)
@@ -124,13 +120,7 @@ program run_gfdleta
  close(u)
  ! CO2PTZ/SIGP mutate the sigma work arrays under CO2TF=1.
  ! The fixture atmosphere is independent of those initialization work arrays.
- do k=1,n+1
-  sf(k)=(1.-real(k-1)/real(n))**1.5
- enddo
- do k=1,n
-  sh(k)=0.5*(sf(k)+sf(k+1))
- enddo
- sh(n+1)=0.
+ call sigma_grid
  t=220.; pi3=1.; dz=100.;rho=1.;qv=0.;qw=0.;qi=0.;qs=0.
  rt=0.;lw=0.;sw=0.;cf=0.
  land=1.;skin=290.;alb=0.15;snow=0.;veg=50.
@@ -286,6 +276,26 @@ program run_gfdleta
  enddo
  close(u)
 contains
+ ! Even: WRF-like stretching over the whole depth. Thin (optional fourth
+ ! argument "thin"): 80 of every 95 layers below sigma 0.83, about 1.5 km.
+ subroutine sigma_grid
+  integer::low
+  low=0
+  if(thin)low=(80*n)/95
+  do k=1,n+1
+   if(.not.thin)then
+    sf(k)=(1.-real(k-1)/real(n))**1.5
+   elseif(k<=low+1)then
+    sf(k)=1.-0.17*real(k-1)/real(low)
+   else
+    sf(k)=0.83*(1.-real(k-1-low)/real(n-low))**1.5
+   endif
+  enddo
+  do k=1,n
+   sh(k)=0.5*(sf(k)+sf(k+1))
+  enddo
+  sh(n+1)=0.
+ end subroutine
  subroutine tab(name,values)
   character(*)::name
   real::values(:)

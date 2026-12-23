@@ -9,9 +9,10 @@ GFDL ozone climatology's fixed pressure grid (``XDUO3N(37,NL)``,
 WOOF's transcription (tools/gfdleta_wrf461_oracle) gives every per-column
 array fixed storage ``GDMAX``.  The shipped units are generated at 81, so a
 column of at most 81 layers runs the unchanged kernels word for word.  The
-deep tier regenerates the same lowering at ``GFDLETA_MAXL=256``
-(``tools/gfdleta_wrf461_oracle/build_tier.py``) into the ``_l256`` modules
-and layouts; the climatology stays on its 81 levels at both tiers.
+deep tiers regenerate the same lowering at ``GFDLETA_MAXL=256`` and ``1024``
+(``tools/gfdleta_wrf461_oracle/build_tier.py``) into the ``_l256`` and
+``_l1024`` modules and layouts; the climatology stays on its 81 levels at
+every tier.
 """
 
 from __future__ import annotations
@@ -22,9 +23,9 @@ from pathlib import Path
 
 #: Storage bound of the unchanged shipped units.
 SHIPPED_MAXL = 81
-#: The deep tier, the dynamical core's level ceiling.
-DEEP_MAXL = 256
-TIERS = (SHIPPED_MAXL, DEEP_MAXL)
+#: The deepest tier, the dynamical core's level ceiling.
+DEEP_MAXL = 1024
+TIERS = (SHIPPED_MAXL, 256, DEEP_MAXL)
 VERTICAL_LEVEL_BOUNDS = (1, DEEP_MAXL)
 
 _ROOT = Path(__file__).parent
@@ -35,10 +36,9 @@ def maxl_tier(nz: int) -> int:
     nz = int(nz)
     if nz < 1:
         raise ValueError(f"GFDL Eta radiation needs at least one layer; this domain has {nz}")
-    if nz <= SHIPPED_MAXL:
-        return SHIPPED_MAXL
-    if nz <= DEEP_MAXL:
-        return DEEP_MAXL
+    for tier in TIERS:
+        if nz <= tier:
+            return tier
     from woof.config import ConfigurationRefused
     raise ConfigurationRefused(
         f"GFDL Eta radiation (ra_lw_physics/ra_sw_physics = 99) holds at most "
@@ -79,10 +79,10 @@ def column_slots(ncol: int, column_chunk: int, maxl: int) -> int:
     """Concurrent column slots of one pooled launch.
 
     ``column_chunk`` counts shipped-tier slots, so it is a scratch budget:
-    a deep slot holds 1.30 MB against 234 KB, and the deep tier runs as many
-    slots as fit the same bytes (the default 3125 shipped slots, 732 MB, are
-    563 deep slots, not 4.1 GB).  Preflight prices ``slots x slot``; an
-    over-budget run lowers ``column_chunk`` at either tier.  Pooled slots are
+    a slot holds 1.30 MB at 256 layers and 14.6 MB at 1,024 against 234 KB,
+    and a deep tier runs as many slots as fit the same bytes (the default 3125
+    shipped slots, 732 MB, are 563 slots at 256 and 50 at 1,024).  Preflight prices ``slots x slot``; an
+    over-budget run lowers ``column_chunk`` at any tier.  Pooled slots are
     reused in order, so the slot count changes no word.
     """
     maxl = _check(maxl)

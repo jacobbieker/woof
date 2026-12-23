@@ -522,8 +522,8 @@ def legacy_radiation_layer_counts(
 # GFDL Eta (ra_lw/sw_physics = 99): stock WRF sizes every model-level array
 # from kte; its NL=81 is the ozone climatology's fixed pressure grid.  The
 # transcription's per-column storage is generated at 81 (the unchanged units,
-# every column of at most 81 layers) or 256.  The ceiling is the deep tier of
-# the CuPy-free ladder.
+# every column of at most 81 layers), 256 or 1024.  The ceiling is the last tier
+# of the CuPy-free ladder.
 from woof.core.gfdleta_levels import VERTICAL_LEVEL_BOUNDS as GFDLETA_VERTICAL_LEVEL_BOUNDS
 
 # GSFC shortwave (ra_sw_physics = 2): its device arena is compiled at

@@ -87,6 +87,7 @@ FTZ_FALSE_SOURCES = frozenset({
     # effective options are checked by the source gate's port-route test.
     "cam3_emissivity.cu", "eeps.cu", "gfdleta_co2_init.cuh",
     "gfdleta_column.cuh", "gfdleta_co2_init_l256.cuh", "gfdleta_column_l256.cuh",
+    "gfdleta_co2_init_l1024.cuh", "gfdleta_column_l1024.cuh",
     "gsfcgce4ice_aux.cu", "qnsepbl.cu", "sas.cu",
     "sstskin.cu", "temf.cu",
     # Existing no-FTZ port routes, now inventoried by the source gate.

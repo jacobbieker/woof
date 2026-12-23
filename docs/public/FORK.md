@@ -25,6 +25,7 @@ specifics here.
   - [256-level columns for WSM3, WSM5, WSM7, WDM5 and WDM7](#256-level-columns-for-wsm3-wsm5-wsm7-wdm5-and-wdm7)
   - [256-level columns for the GSFC shortwave scheme](#256-level-columns-for-the-gsfc-shortwave-scheme)
   - [256-level columns for GFDL Eta radiation](#256-level-columns-for-gfdl-eta-radiation)
+  - [1,024-level columns for GFDL Eta radiation](#1024-level-columns-for-gfdl-eta-radiation)
   - [256-level columns for Fu-Liou-Gu radiation](#256-level-columns-for-fu-liou-gu-radiation)
   - [KF-family capped-downdraft rain floor is a quirk correction](#kf-family-capped-downdraft-rain-floor-is-a-quirk-correction)
   - [Clear-sky surface shortwave in history](#clear-sky-surface-shortwave-in-history)
@@ -1779,6 +1780,9 @@ before, so their output words do not move. Lifted so far:
   reserves more local memory on a large card; preflight prices it per level.
 - GSFC shortwave (`ra_sw_physics=2`, 256 before). Past 256 layers it takes
   fewer columns at a time, so the arena does not grow with the depth.
+- GFDL Eta radiation (`ra_lw_physics` and `ra_sw_physics` = 99), 256 before,
+  through a third storage tier. See
+  [below](#1024-level-columns-for-gfdl-eta-radiation) for its cost.
 - Deng shallow cumulus. Its arena used to hold the whole domain; past about
   2 GiB it now takes the columns in several launches.
 
@@ -1844,7 +1848,7 @@ is now regenerated at 256 (`tools/gfdleta_wrf461_oracle/build_tier.py`)
 into `gfdleta_column_l256` and `gfdleta_co2_init_l256`:
 - A column of 81 layers or fewer runs the unchanged units.
 - A deeper column runs the 256-layer units.
-- Past 256 is refused by name.
+- Past 256, see the next section.
 
 Both tiers are tested word for word:
 - Forcing the deep tier onto the 12- to 60-layer WRF fixtures reproduces
@@ -1855,6 +1859,18 @@ Both tiers are tested word for word:
 
 The deep column workspace is 1.30 MB per slot, against 234 KB. Preflight
 prices it by tier, and `column_chunk` is the lever at both tiers.
+
+### 1,024-level columns for GFDL Eta radiation
+
+The same lowering regenerated once more, at 1,024 layers
+(`gfdleta_column_l1024`, `gfdleta_co2_init_l1024`), carries columns of 257
+to 1,024 layers. The 81- and 256-layer units are not touched. Columns of
+256 and 1,024 layers, and thin-layer columns of 95 and 1,024 (80 of every 95
+layers in the lowest 1.5 km), match the byte-unmodified WRF 4.6.1 module at
+that depth, word for word in strict numerics.
+
+The scheme keeps layer-by-layer matrices, so its cost grows faster than the
+depth. @@COST@@
 
 ### 256-level columns for Fu-Liou-Gu radiation
 

@@ -1,21 +1,22 @@
-"""GFDL Eta radiation (ra_lw/sw_physics = 99) on columns of up to 256 layers.
+"""GFDL Eta radiation (ra_lw/sw_physics = 99) on columns of up to 1,024 layers.
 
 Stock WRF has no 81-layer ceiling for this scheme: ``module_ra_gfdleta.F``
 sizes its model-level arrays from ``kte``/``kme`` and its ``NL=81`` is the
 ozone climatology's fixed pressure grid.  WOOF's transcription fixes the
 per-column storage; the shipped units are generated at 81 and the deep tier
-regenerates the identical lowering at 256 (woof.core.gfdleta_levels,
+regenerates the identical lowering at 256 and 1,024 (woof.core.gfdleta_levels,
 tools/gfdleta_wrf461_oracle/build_tier.py).  Claims:
 
-1. The ladder, the contract bound, the registry and both tiers' layouts
-   agree; the climatology stays on its 81 levels in the deep layout (no GPU).
+1. The ladder, the contract bound, the registry and the tiers' layouts
+   agree; the climatology stays on its 81 levels in every layout (no GPU).
 2. Preflight prices the column workspace and the modules of the tier a grid
    runs at (no GPU).
-3. Forcing the 256 tier onto the WRF fixtures of 12 to 60 layers reproduces
+3. Forcing a deep tier onto the WRF fixtures of 12 to 60 layers reproduces
    every initialization word of the shipped units and every ETARA output
    word of WRF.
-4. A 256-layer column against byte-unmodified WRF 4.6.1 at 256 layers
-   (run_column_seed.F90; fixture oracle-256.npz): in strict numerics
+4. Columns of 256 and 1,024 layers, and thin-layer columns of 95 and 1,024
+   (80 of every 95 layers in the lowest 1.5 km), against byte-unmodified WRF
+   4.6.1 at that depth (run_column_seed.F90; fixtures oracle-*.npz): in strict numerics
    (GPUWM_WRF_EXACT=1, run in a child process so the referee glibc binding
    is the fixture's) every CO2/ozone/table word of the initialization and
    every LW/SW output word is WRF's.  The default numerics stay finite and
@@ -37,7 +38,11 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 FIX = ROOT / "tests/fixtures/gfdleta/column"
-DEEP, SHIPPED = 256, 81
+SHIPPED = 81
+DEEP = (256, 1024)  # the deep tiers; the last is the ceiling
+MAX = DEEP[-1]
+# Fixture stem -> (layers, tier).
+ORACLES = {'256': (256, 256), '1024': (1024, 1024), '95-thin': (95, 256), '1024-thin': (1024, 1024)}
 NCOL = 8
 gpu = pytest.mark.skipif(os.environ.get("GPUWM_NO_LOCAL_GPU") == "1", reason="CPU-only check")
 
@@ -55,46 +60,48 @@ def _shape_count(shape):
 
 # --------------------------------------------------------------------------- CPU
 
-def test_the_ladder_contract_registry_and_layouts_agree():
+@pytest.mark.parametrize("tier", DEEP)
+def test_the_ladder_contract_registry_and_layouts_agree(tier):
     from woof.core import gfdleta_levels as lv
     from woof.physics_vertical_contract import GFDLETA_VERTICAL_LEVEL_BOUNDS
 
-    assert [lv.maxl_tier(n) for n in (1, 60, 81, 82, 256)] == [81, 81, 81, 256, 256]
-    for bad in (0, 257):
+    assert [lv.maxl_tier(n) for n in (1, 60, 81, 82, 256, 257, 1024)] == [81, 81, 81, 256, 256, 1024, 1024]
+    for bad in (0, 1025):
         with pytest.raises(ValueError):
             lv.maxl_tier(bad)
-    assert GFDLETA_VERTICAL_LEVEL_BOUNDS == lv.VERTICAL_LEVEL_BOUNDS == (1, DEEP)
+    assert GFDLETA_VERTICAL_LEVEL_BOUNDS == lv.VERTICAL_LEVEL_BOUNDS == (1, MAX)
     registry = json.loads((ROOT / "woof/physics_registry_v2.json").read_text())
     warning = " ".join(registry["components"]["radiation"]["options"]["wrf-gfdleta"]["warnings"])
-    assert "tables allow at most 81" not in warning and "256-layer storage tier" in warning
-    shipped, deep = lv.column_layout(SHIPPED), lv.column_layout(DEEP)
+    assert "tables allow at most 81" not in warning and "1,024-layer storage tier" in warning
+    shipped, deep = lv.column_layout(SHIPPED), lv.column_layout(tier)
     assert [f['name'] for f in shipped['fields']] == [f['name'] for f in deep['fields']]
     for a, b in zip(shipped['fields'], deep['fields']):
-        assert (a['count'], b['count']) in ((1, 1), (SHIPPED + 1, DEEP + 1)), a['name']
+        assert (a['count'], b['count']) in ((1, 1), (SHIPPED + 1, tier + 1)), a['name']
     for name, (kind, shape) in shipped['tables'].items():
         other = deep['tables'][name][1]
         if shape == f'{SHIPPED + 1},{SHIPPED + 1}':
-            assert other == f'{DEEP + 1},{DEEP + 1}', name
+            assert other == f'{tier + 1},{tier + 1}', name
         elif shape == str(SHIPPED + 1):
-            assert other == str(DEEP + 1), name
+            assert other == str(tier + 1), name
         elif shape == str(SHIPPED) and name != 'PRGFDL':
-            assert other == str(DEEP), name
+            assert other == str(tier), name
         else:  # The ozone climatology (XDUO3N..., PRGFDL) and fixed tables.
             assert other == shape, name
-    for maxl, layout in ((SHIPPED, shipped), (DEEP, deep)):
+    for maxl, layout in ((SHIPPED, shipped), (tier, deep)):
         words = sum(_shape_count(s) for _, s in layout['tables'].values())
         assert lv.init_layout(maxl)['table_bytes'] == 4 * words
-    assert lv.init_layout(DEEP)['state_bytes'] == lv.init_layout(SHIPPED)['state_bytes']
+    assert lv.init_layout(tier)['state_bytes'] == lv.init_layout(SHIPPED)['state_bytes']
 
 
-def test_the_deep_co2_launch_unit_is_the_counted_storage_substitution(monkeypatch):
-    module = _build_tier(DEEP, monkeypatch)
+@pytest.mark.parametrize("tier", DEEP)
+def test_the_deep_co2_launch_unit_is_the_counted_storage_substitution(tier, monkeypatch):
+    module = _build_tier(tier, monkeypatch)
     kernels = ROOT / "woof/core/kernels"
     assert module.co2_launch_unit((kernels / "gfdleta_co2_init.cu").read_text()) == \
-        (kernels / "gfdleta_co2_init_l256.cu").read_text()
+        (kernels / f"gfdleta_co2_init_l{tier}.cu").read_text()
 
 
-@pytest.mark.parametrize("nz,maxl", [(60, 81), (81, 81), (82, 256), (256, 256)])
+@pytest.mark.parametrize("nz,maxl", [(60, 81), (81, 81), (82, 256), (256, 256), (257, 1024), (1024, 1024)])
 def test_preflight_prices_the_tier_the_grid_runs_at(nz, maxl):
     from woof.config import RunConfig
     from woof.core import gfdleta_levels as lv
@@ -111,13 +118,12 @@ def test_preflight_prices_the_tier_the_grid_runs_at(nz, maxl):
     assert shapes['gfdleta/packed'][0] == (ncol, layout['float_count'] + layout['int_count'])
     assert shapes['gfdleta/column_work'][0] == (lv.column_slots(ncol, 3125, maxl), layout['scratch_bytes'])
     modules = preflight._radiation_kernel_modules(cfg, 1)
-    suffix = '' if maxl == SHIPPED else '_l256'
-    assert {'gfdleta_column' + suffix, 'gfdleta_co2_init' + suffix} <= modules
-    assert not {'gfdleta_column_l256', 'gfdleta_co2_init_l256'} & modules if maxl == SHIPPED \
-        else not {'gfdleta_column', 'gfdleta_co2_init'} & modules
+    mine = {lv.column_module(maxl), lv.co2_init_module(maxl)}
+    every = {f(m) for m in lv.TIERS for f in (lv.column_module, lv.co2_init_module)}
+    assert modules & every == mine
 
 
-def test_the_config_admits_256_layers_and_refuses_257():
+def test_the_config_admits_1024_layers_and_refuses_1025():
     from woof.config import ConfigurationRefused, RunConfig, validate_run_config
 
     def cfg(nz):
@@ -125,18 +131,19 @@ def test_the_config_admits_256_layers_and_refuses_257():
                          ztop=30000.0, dt=1.0, run_seconds=10.0,
                          ra_physics=0, ra_lw_physics=99, ra_sw_physics=99)
 
-    validate_run_config(cfg(DEEP))
-    with pytest.raises(ConfigurationRefused, match="GFDL Eta radiation requires 1 to 256"):
-        validate_run_config(cfg(DEEP + 1))
+    validate_run_config(cfg(MAX))
+    with pytest.raises(ConfigurationRefused, match="GFDL Eta radiation requires 1 to 1024"):
+        validate_run_config(cfg(MAX + 1))
 
 
-def test_the_slot_count_is_the_run_chunks_scratch_budget_at_both_tiers():
+@pytest.mark.parametrize("tier,slots", [(256, 563), (1024, 50)])
+def test_the_slot_count_is_the_run_chunks_scratch_budget_at_every_tier(tier, slots):
     from woof.core import gfdleta_levels as lv
-    shipped, deep = (lv.column_layout(m)['scratch_bytes'] for m in (SHIPPED, DEEP))
+    shipped, deep = (lv.column_layout(m)['scratch_bytes'] for m in (SHIPPED, tier))
     assert lv.column_slots(10**6, 3125, SHIPPED) == 3125
-    assert lv.column_slots(10**6, 3125, DEEP) == 3125 * shipped // deep == 563
-    assert lv.column_slots(10**6, 3125, DEEP) * deep <= 3125 * shipped
-    for maxl in (SHIPPED, DEEP):
+    assert lv.column_slots(10**6, 3125, tier) == 3125 * shipped // deep == slots
+    assert lv.column_slots(10**6, 3125, tier) * deep <= 3125 * shipped
+    for maxl in (SHIPPED, tier):
         assert lv.column_slots(10, 3125, maxl) == 10
         assert lv.column_slots(10**6, 1, maxl) == 1
     assert lv.column_slots(10**6, 7, SHIPPED) == 7
@@ -144,11 +151,11 @@ def test_the_slot_count_is_the_run_chunks_scratch_budget_at_both_tiers():
         lv.column_slots(10, 3125, 128)
 
 
-def test_more_than_256_layers_is_a_named_refusal():
+def test_more_than_1024_layers_is_a_named_refusal():
     from woof.config import ConfigurationRefused
     from woof.core import gfdleta_levels as lv
-    with pytest.raises(ConfigurationRefused, match="at most 256 layers.*has 257"):
-        lv.maxl_tier(DEEP + 1)
+    with pytest.raises(ConfigurationRefused, match="at most 1024 layers.*has 1025"):
+        lv.maxl_tier(MAX + 1)
 
 
 def _build_tier(maxl, monkeypatch):
@@ -161,7 +168,7 @@ def _build_tier(maxl, monkeypatch):
     return module
 
 
-@pytest.mark.parametrize("maxl", [SHIPPED, DEEP])
+@pytest.mark.parametrize("maxl", [SHIPPED, *DEEP])
 def test_the_init_layout_is_the_struct_sizes_of_the_generated_header(maxl, monkeypatch):
     """struct_bytes counts every dimension, alignment and tail padding; the
     device sizeof check is test_the_layouts_are_the_compiled_struct_sizes."""
@@ -199,10 +206,10 @@ def _tier_table_words(tables, n):
     return out
 
 
-def _deep_from_shipped(fixture):
-    """A shipped-ABI column fixture repacked into the deep ABI."""
+def _deep_from_shipped(fixture, tier):
+    """A shipped-ABI column fixture repacked into a deep tier's ABI."""
     from woof.core import gfdleta_levels as lv
-    a, b = lv.column_layout(SHIPPED), lv.column_layout(DEEP)
+    a, b = lv.column_layout(SHIPPED), lv.column_layout(tier)
     fa = fixture['floats'].view(np.uint32).reshape(NCOL, -1)
     ia = fixture['integers'].reshape(NCOL, -1)
     f = np.zeros((NCOL, b['float_count']), np.uint32)
@@ -218,7 +225,7 @@ def _deep_from_shipped(fixture):
         (sa, ca), (sb, cb) = oa[name], ob[name]
         v = fixture['table'][sa:sa + ca]
         if shape == f'{SHIPPED + 1},{SHIPPED + 1}':
-            t = table[sb:sb + cb].reshape(DEEP + 1, DEEP + 1)
+            t = table[sb:sb + cb].reshape(tier + 1, tier + 1)
             t[:SHIPPED + 1, :SHIPPED + 1] = v.reshape(SHIPPED + 1, SHIPPED + 1)
         else:
             table[sb:sb + ca] = v
@@ -244,7 +251,7 @@ extern "C" __global__ void woof_gfdleta_sizeof(unsigned long long *o) {
 
 
 @gpu
-@pytest.mark.parametrize("maxl", [SHIPPED, DEEP])
+@pytest.mark.parametrize("maxl", [SHIPPED, *DEEP])
 def test_the_layouts_are_the_compiled_struct_sizes(maxl):
     """Host buffers are sized from the layout JSONs and the kernels index
     them by sizeof; the two agree exactly on this backend at both tiers."""
@@ -287,15 +294,16 @@ def test_a_reused_adapter_refuses_another_layer_count():
 @gpu
 @pytest.mark.parametrize("n", [12, 60])
 @pytest.mark.parametrize("co2tf", [0, 1])
-def test_the_deep_tier_reproduces_every_initialization_word(n, co2tf):
+@pytest.mark.parametrize("tier", DEEP)
+def test_the_deep_tier_reproduces_every_initialization_word(n, co2tf, tier):
     import cupy as cp
     from woof.core.gfdleta import GFDLTables
     with np.load(FIX / f'init-{n}.npz') as z:
         args = (cp.asarray(z['sigma_full'][:n + 1]), cp.asarray(z['sigma_half'][:n]), 1000.)
         kw = dict(co2tf=co2tf, transmission=z['transmission'], start_time=datetime(2001, 3, 21, 12))
         shipped = GFDLTables(*args, **kw)
-        deep = GFDLTables(*args, maxl=DEEP, **kw)
-    assert (shipped.maxl, deep.maxl) == (SHIPPED, DEEP)
+        deep = GFDLTables(*args, maxl=tier, **kw)
+    assert (shipped.maxl, deep.maxl) == (SHIPPED, tier)
     a, b = _tier_table_words(shipped, n), _tier_table_words(deep, n)
     assert a.keys() == b.keys()
     bad = {k: int(np.count_nonzero(a[k] != b[k])) for k in a if not np.array_equal(a[k], b[k])}
@@ -305,16 +313,17 @@ def test_the_deep_tier_reproduces_every_initialization_word(n, co2tf):
 
 @gpu
 @pytest.mark.parametrize("n", [12, 24, 42, 60])
-def test_the_deep_tier_reproduces_every_wrf_column_word(n):
+@pytest.mark.parametrize("tier", DEEP)
+def test_the_deep_tier_reproduces_every_wrf_column_word(n, tier):
     """Every real word the deep unit writes equals the shipped unit's on this
     backend and numerics; in the WRF-exact build both are also WRF's words."""
     from woof.core import gfdleta_levels as lv
     from woof.core import kernels
-    a, b = lv.column_layout(SHIPPED), lv.column_layout(DEEP)
+    a, b = lv.column_layout(SHIPPED), lv.column_layout(tier)
     with np.load(FIX / f'columns-{n}.npz') as z:
         fixture = {k: z[k] for k in z.files}
-    floats, ints, table = _deep_from_shipped(fixture)
-    got = _run_columns('gfdleta_column_l256', table, floats, ints, b['scratch_bytes'])
+    floats, ints, table = _deep_from_shipped(fixture, tier)
+    got = _run_columns(lv.column_module(tier), table, floats, ints, b['scratch_bytes'])
     ref = _run_columns('gfdleta_column', fixture['table'],
                        fixture['floats'].view(np.float32).reshape(NCOL, -1),
                        fixture['integers'].reshape(NCOL, -1), a['scratch_bytes'])
@@ -327,17 +336,17 @@ def test_the_deep_tier_reproduces_every_wrf_column_word(n):
     differ = np.argwhere(got[:, deep_index[real]] != ref[:, real])
     assert not len(differ), [(int(c) + 1, int(real[k]), f'{got[c, deep_index[real[k]]]:08X}',
                               f'{ref[c, real[k]]:08X}') for c, k in differ[:12]]
-    if "-DGPUWM_GFDLETA_STRICT=1" in kernels.module_options('gfdleta_column_l256'):
+    if "-DGPUWM_GFDLETA_STRICT=1" in kernels.module_options(lv.column_module(tier)):
         words = got[fixture['columns'], deep_index[fixture['indices']]]
         bad = np.flatnonzero(words != fixture['reference'])
         assert not len(bad), [(str(fixture['fields'][k]), int(fixture['columns'][k]) + 1,
                                f'{words[k]:08X}', f'{fixture["reference"][k]:08X}') for k in bad[:12]]
 
 
-# --------------------------------------------------------------------------- GPU: 256 layers
+# --------------------------------------------------------------------------- GPU: against WRF at depth
 
 def _oracle_run(path):
-    """Initialize from sigma and run the oracle's eight 256-layer columns."""
+    """Initialize from sigma and run the oracle's eight columns."""
     import cupy as cp
     from woof.core import gfdleta_levels as lv
     from woof.core.gfdleta import GFDLTables
@@ -389,8 +398,10 @@ print('RESULT' + json.dumps({'n': n, 'maxl': maxl, 'outputs': outputs, 'digests'
 
 
 @gpu
-def test_a_256_layer_column_is_stock_wrf_word_for_word_in_strict_numerics():
-    path = FIX / 'oracle-256.npz'
+@pytest.mark.parametrize("stem", ORACLES)
+def test_a_deep_or_thin_column_is_stock_wrf_word_for_word_in_strict_numerics(stem):
+    layers, tier = ORACLES[stem]
+    path = FIX / f'oracle-{stem}.npz'
     with np.load(path) as z:
         glibc = str(z['referee_glibc'])
     env = dict(os.environ, GPUWM_WRF_EXACT='1', GPUWM_NUMERICS='strict', GPUWM_WRF_GLIBC=glibc)
@@ -400,19 +411,20 @@ def test_a_256_layer_column_is_stock_wrf_word_for_word_in_strict_numerics():
     line = [x for x in proc.stdout.splitlines() if x.startswith('RESULT')]
     assert proc.returncode == 0 and line, proc.stderr[-4000:]
     result = json.loads(line[0][len('RESULT'):])
-    assert (result['n'], result['maxl']) == (DEEP, DEEP)
+    assert (result['n'], result['maxl']) == (layers, tier)
     bad_tables = {k: v for k, v in result['digests'].items() if v[0] != v[1] or v[2] != v[3]}
     assert not bad_tables, sorted(bad_tables)
     assert {'CO251', 'CDT58', 'C2DM51', 'STEMP', 'XDUO3N', 'PRGFDL', 'TABLE1'} <= result['digests'].keys()
     misses = [x for x in result['outputs'] if x[3] != x[4]]
     assert not misses, (len(misses), [(a, c, l, f'{g:08X}', f'{w:08X}') for a, c, l, g, w in misses[:12]])
-    assert len(result['outputs']) == NCOL * (4 * DEEP + 15)
+    assert len(result['outputs']) == NCOL * (4 * layers + 15)
 
 
 @gpu
-def test_a_256_layer_column_in_the_running_numerics_is_finite_and_near_wrf():
-    n, maxl, outputs, _ = _oracle_run(FIX / 'oracle-256.npz')
-    assert (n, maxl) == (DEEP, DEEP)
+@pytest.mark.parametrize("stem", ORACLES)
+def test_a_deep_or_thin_column_in_the_running_numerics_is_finite_and_near_wrf(stem):
+    n, maxl, outputs, _ = _oracle_run(FIX / f'oracle-{stem}.npz')
+    assert (n, maxl) == ORACLES[stem]
     got = np.array([x[3] for x in outputs], np.uint32).view(np.float32)
     want = np.array([x[4] for x in outputs], np.uint32).view(np.float32)
     assert np.isfinite(got).all()
@@ -424,7 +436,8 @@ def test_a_256_layer_column_in_the_running_numerics_is_finite_and_near_wrf():
 
 
 @gpu
-@pytest.mark.parametrize("module", ["gfdleta_column_l256", "gfdleta_co2_init_l256"])
+@pytest.mark.parametrize("module", ["gfdleta_column_l256", "gfdleta_co2_init_l256",
+                                    "gfdleta_column_l1024", "gfdleta_co2_init_l1024"])
 def test_the_deep_tier_has_no_larger_local_frame_than_priced(module):
     """CUDA only: the frame the driver reserves per resident thread."""
     import re

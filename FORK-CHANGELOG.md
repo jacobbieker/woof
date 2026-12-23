@@ -155,6 +155,8 @@ releases and is kept as upstream wrote it.
   cloud or rain in the band is colder than 0 °C the pair creates water and can blow up: in a supercell it went
   non-finite after 8 minutes. Set the band's `feedback = 0` there, or run the parent's scheme in the band. No result
   changes.
+- GFDL Eta radiation (`ra_lw_physics` / `ra_sw_physics = 99`) runs to 1,024 model levels (was 256), checked word for
+  word against stock WRF 4.6.1 at 1,024 layers and on thin layers. Words at or below 256 layers do not change. @@COST@@
 - Fu-Liou-Gu radiation (`ra_lw_physics = ra_sw_physics = 7`) runs to 1,024 model levels (was 256), checked word for
   word against WRF with only its `nvx` bound raised to 1,024. Stock WRF stops at 100 layers, so no stock reference
   exists above that. Words at or below 256 levels do not change.

@@ -70,6 +70,9 @@ _EXTRA_HEADERS: dict[str, tuple[str, ...]] = {
     # The 256-layer storage tier of the two units above (woof/core/gfdleta_levels.py).
     "gfdleta_co2_init_l256": ("glibc_flt32.cuh", "glibc_flt32_extra.cuh", "glibc_trig_flt32.cuh", "portable_libm64.cuh", "gfdleta_support.cuh", "gfdleta_co2_init_l256.cuh"),
     "gfdleta_column_l256": ("glibc_flt32.cuh", "glibc_flt32_extra.cuh", "glibc_trig_flt32.cuh", "portable_libm64.cuh", "gfdleta_support.cuh", "gfdleta_column_l256.cuh"),
+    # The 1,024-layer tier.
+    "gfdleta_co2_init_l1024": ("glibc_flt32.cuh", "glibc_flt32_extra.cuh", "glibc_trig_flt32.cuh", "portable_libm64.cuh", "gfdleta_support.cuh", "gfdleta_co2_init_l1024.cuh"),
+    "gfdleta_column_l1024": ("glibc_flt32.cuh", "glibc_flt32_extra.cuh", "glibc_trig_flt32.cuh", "portable_libm64.cuh", "gfdleta_support.cuh", "gfdleta_column_l1024.cuh"),
     "cam3_prepare": ("glibc_flt32.cuh", "glibc_trig_flt32.cuh", "swint.cu"),
     "cam3_paths": ("glibc_flt64.cuh",),
     "cam3_emissivity": ("glibc_flt64.cuh",),
@@ -1169,7 +1172,8 @@ def _needs_no_fmad(name):
 
 
 _GFDLETA_MODULES = frozenset(('gfdleta_init', 'gfdleta_lw_helpers', 'gfdleta_tables', 'gfdleta_column', 'gfdleta_math_probe', 'gfdleta_co2_init', 'gfdleta_table_runtime',
-                              'gfdleta_column_l256', 'gfdleta_co2_init_l256'))
+                              'gfdleta_column_l256', 'gfdleta_co2_init_l256',
+                              'gfdleta_column_l1024', 'gfdleta_co2_init_l1024'))
 
 # A146: these port units contain constant divisions that NVVM rewrites to
 # rounded reciprocal multiplies under CuPy's appended -ftz=true. Use direct
