@@ -3118,7 +3118,9 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   and the whole coupling cycle from 528 to 196 ms. On the M3 Max it went
   from 15-27 ms to 4 ms; there the routing (about 650 ms) dominates.
 - Hex's MPAS v8.4.2 suite route (the default) couples WRF-Hydro to Noah
-  (`config_lsm_scheme = 'sf_noah'` on hex-cuda) with the same `--wrf-hydro`.
+  (`config_lsm_scheme = 'sf_noah'` on hex-cuda) with the same `--wrf-hydro`,
+  on CUDA and on Metal (the facade translates the WRF_HYDRO build as it
+  does the default one).
   MPAS ships WRF's Noah with its `#ifdef WRF_HYDRO` blocks, so the route's
   Noah port has a WRF_HYDRO build, compiled only for a coupled run: the
   ponded head joins the water offered for infiltration, the infiltration
