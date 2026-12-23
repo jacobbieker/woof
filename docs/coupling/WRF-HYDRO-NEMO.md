@@ -342,8 +342,8 @@ Metal, and refuses what it does not port by name.
    calculate_start_p, so UDMP2LOCAL's local_startx_rt / local_starty_rt
    stay 0 and every udmap_file entry lands one routing cell north-east of
    its (i_index, j_index), the last column and row dropped.  Not ported,
-   refused by name: diversions_file, channel_option 5 (channel_bypass),
-   GWBASESWCRT = 3 with UDMP; GWBASESWCRT = 2's spill term, which WRF
+   refused by name: channel_option 5 (channel_bypass), GWBASESWCRT = 3 with
+   UDMP (diversions_file: 4e below); GWBASESWCRT = 2's spill term, which WRF
    leaves from the previous bucket, is 0 here.  HYDRO_RST files carry the
    NHD buckets on the links (udmp-t0-481 restart oracle) and woof
    checkpoints carry the UDMP state.
@@ -361,10 +361,57 @@ Metal, and refuses what it does not port by name.
    -DWRF_HYDRO_NUDGING: the coupled oracle's udmpnudge (spatial,
    Muskingum-Cunge) and udmpnudgemusk (gauge reaches only, Muskingum)
    variants, four cycles; and a woof checkpoint resume (the nudges and the
-   observation window carried) equals a straight run.  Refused by name:
-   `temporalPersistence = .true.` (read_rt_nlst's default) with its bias
-   persistence and nudgingLastObs files.  Station ids with NUL padding are
-   read as blank-padded.
+   observation window carried) equals a straight run.  Temporal
+   persistence (`temporalPersistence = .true.`, read_rt_nlst's default) is
+   ported too: each gauge's lastObs window (its last nLastObs observations of
+   quality 1 that the model has reached, with the modelled flow then),
+   updated in nudge_term_link before the reach's terms; a gauge's reach whose
+   observation weights sum to no more than 1e-8 takes the persisted nudge,
+   the last observation's error times exp(-dt/B) with nudgingParamFile's
+   expCoeff B for the month and qThresh class, plus with `persistBias` the
+   window's mean (or, with `invDistTimeWeightBias`, inverse-time weighted)
+   observed-minus-modelled bias times (1 - exp(-dt/B)), with the
+   maxAgePairsBiasPersist age or pair-count filter, minNumPairsBiasPersist,
+   biasWindowBeforeT0 and noConstInterfBias's t0Discharge limiter.  The
+   nudgingLastObs file (`nudgingLastObsFile`, else
+   `nudgingLastObs.<start>.nc`) is read at the start, its `nudge` becoming the
+   reaches' last nudges, and output_nudging_last_obs writes one beside each
+   HYDRO_RST file (classic NetCDF, as nf90_create makes it).  A parameter
+   file without the monthInd/threshInd/threshCatInd dimensions turns
+   persistence off, as in WRF-Hydro.  Graded bitwise against the same build:
+   the coupled oracle's udmpprst, udmpbias (simple bias, noConstInterfBias),
+   udmpbiasage (age filter, biasWindowBeforeT0, inverse-time weights) and
+   udmpbiascount (pair-count filter, a named nudgingLastObsFile) variants,
+   with every gauge's lastObs window and the reaches' nudges after each
+   cycle; the udmpbias-t0-481 restart oracle, whose run b reads run a's
+   00:02 nudgingLastObs file, with the three lastObs files the runs write;
+   and woof checkpoint resumes (the window, t0Discharge and the clock
+   carried) equal straight runs.  Refused by name: `invDistTimeWeightBias`
+   with `persistBias` and `maxAgePairsBiasPersist <= 0` (WRF reads the
+   weights undefined there; WRF-Hydro's own template sets that pair),
+   nLastObs < 1, lastObs files WRF would misread (another timeInd, a
+   `nudge` of another length, a quality on a missing time).  Station ids
+   with NUL padding are read as blank-padded.
+4e. **diversions_file** (WRF 4.8.1, **done**: `woof_wrf_hydro.diversions`,
+   `channel.cu`).  init_diversions reads the file (a missing `diversion`
+   dimension stops, a missing variable or no
+   `<timeSlicePath>/*.15min.usgsTimeSlice.ncdf` file turns diversions off),
+   and each diversion's gauges take the newest timeslice's discharge >= 0
+   once, at the start.  drive_CHANNEL_RSL's calculate_diversion on
+   Muskingum-Cunge reaches: a type 3 diversion's source reach loses the
+   destination gauge's flow (or DivFrac of its upstream inflow when there is
+   none) from its upstream inflows, floored at 0, and its destination reach
+   takes that flow as its upstream inflows; other types are skipped.  WRF
+   quirk kept, with a warning: the gauge names are read with
+   `nf90_get_var(..., start=(/i/), count=(/15/))`, which netCDF-Fortran
+   applies to the string dimension, so diversion i reads characters
+   i..i+14 of diversion 1's name, and one past the string length turns
+   every diversion off.  Graded bitwise against WRF 4.8.1's hydro/: the
+   coupled oracle's udmpdiv variant (three diversions: a gauge flow, a
+   fraction, a skipped type 1) and udmpbiascount (diversions with nudging,
+   timeSlicePath from NUDGING_nlist); woof checkpoints carry the start's
+   gauge flows.  Under UDMP_OPT = 0 or channel_option 1 the file is read
+   and does nothing, as in WRF.
 5. **Configuration** (**done** in the opt-in: `woof_wrf_hydro.namelist`,
    `tests/test_wrf_hydro_namelist.py`, held to WRF 4.7.1's template and
    read_rt_nlst): `hydro.namelist` (`SUBRTSWCRT`, `OVRTSWCRT`,

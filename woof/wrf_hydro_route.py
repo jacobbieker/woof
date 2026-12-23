@@ -30,8 +30,8 @@ WRF-Hydro tree the routing follows: ``wrf_481`` (WRF 4.8.1's hydro/, the
 default) or ``wrf_471`` (WRF 4.7.1's, the default before 2026-12-23, its
 words unchanged).  4.8.1 keeps the outflow of a reservoir reach on
 Route_Link reaches (channel_option 1/2 with lakes), which 4.7.1 overwrites
-with zero, and reads an empty ``diversions_file``; nothing else in the
-routing differs.
+with zero, and reads ``diversions_file`` (applied by UDMP_OPT = 1's
+Muskingum-Cunge reaches); nothing else in the routing differs.
 
 Either sets ``WOOF_WRF_HYDRO_NAMELIST`` (and ``WOOF_WRF_HYDRO_OUTPUT``) for
 the launch and every process it starts.  Without them nothing here runs: no
