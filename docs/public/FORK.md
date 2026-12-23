@@ -2153,12 +2153,20 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   Eta (mp95) and MAD-WRF (mp96) are left out: they were refused when the
   file was made and are admitted since. `drag.gsl`,
   `topo_wind.jimenez` and `urban.slucm` are left out too: the test machine lacked the memory. Slab and Pleim-Xiu
-  are refused there, for the soil levels. Run separately on their own soil levels (not in the file), they
-  fail the water budget: they evaporate about 47 and 38
-  times what the baseline's Noah-MP does. The hex route gives them no
-  moisture availability, so slab takes the default of 1, a wet surface
-  everywhere; that this explains Pleim-Xiu too is not shown. Treat both as
-  not usable on hex over land.
+  are refused there, for the soil levels. Run separately on their own soil levels (not in the file), both
+  put far too much water into the air: over the hour, water in the air
+  plus rain rose by 0.8 mm (slab) and 1.5 mm (Pleim-Xiu) more than with
+  the baseline's Noah-MP. (An earlier version of this page said they evaporate 47 and
+  38 times what Noah-MP does. That was wrong: the matrix took the mean of
+  the first and last frame's flux, and the first step's is far too
+  large.) The hex route gives them no moisture availability, so both take
+  the default of 1. For slab that is a wet surface everywhere; whether it
+  explains Pleim-Xiu too is not shown. Treat both as not usable on hex
+  over land.
+  The matrix now sums evaporation over every step. None of the rows
+  published before had failed on water, so no verdict turns into a pass;
+  the published water residuals still hold the old estimate, and rows are
+  only compared with a baseline counted the same way.
   Eta (mp95, species row qv, qt) and MAD-WRF (mp96, qv, qc, qi, qs) are
   no longer refused for their species row, which the recorded rows above
   predate. A row that does not begin qv, qc, qr reads the init species it
