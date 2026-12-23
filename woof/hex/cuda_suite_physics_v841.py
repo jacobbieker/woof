@@ -2274,8 +2274,11 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
     def restore_restart_state(self, payload: Mapping[str, Any]) -> None:
         if not isinstance(payload, Mapping) or payload.get("schema") != CUDA_SUITE_PHYSICS_V841_SCHEMA:
             raise ValueError("backend restart schema is not the column suite's")
-        self._check_drag_spacing(payload.get("identity"))
+        self._resume_drag_spacing(payload.get("identity"))
         frozen = dict(payload)
+        if self._drag_spacing() is not None and isinstance(payload.get("identity"), Mapping):
+            # A checkpoint from before the rule was named ran one spacing.
+            frozen["identity"] = {"orographic_drag_spacing": "one", **payload["identity"]}
         frozen["schema"] = "mpas-port.cuda-woof-physics-v841/v3"
         spp_state = frozen.pop("spp", None)
         spp = getattr(self, "spp_patterns", None)
@@ -2290,12 +2293,11 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         """The engine's orographic drag's rule for ``dx``: "per cell", "one", or None without a drag."""
         return getattr(getattr(self, "_seam", None), "drag_spacing", None)
 
-    def _check_drag_spacing(self, identity: Any) -> None:
-        """Refuse by name a checkpoint whose orographic drag followed another spacing rule than this run's."""
-        from woof.core.physics_cell_dx import refuse_other_drag
-        now = self._drag_spacing()
-        if now is not None and isinstance(identity, Mapping):
-            refuse_other_drag(identity, now, self._seam._driver.column_dx_differs)
+    def _resume_drag_spacing(self, identity: Any) -> None:
+        """Go on with the drag spacing rule of the checkpoint (woof.core.physics_cell_dx.resume_drag)."""
+        from woof.core.physics_cell_dx import resume_drag
+        if self._drag_spacing() is not None and isinstance(identity, Mapping):
+            resume_drag(self._seam, identity)
 
     def _restart_identity(self) -> Mapping[str, Any]:
         # The frozen adapter's identity fields first, then the suite's own.

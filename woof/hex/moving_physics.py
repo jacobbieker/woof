@@ -419,15 +419,18 @@ def restore_remapped_backend(backend, payload, weights, layout, *, base_dt, rate
     if 'ice_complete_payload' not in mapped_cache:
         mapped_cache['ice_complete_payload'] = complete_source_ice(payload)
     payload = mapped_cache['ice_complete_payload']
-    fresh=backend.restart_state()
     sources=payload['backends']
+    # Before the target's own state is read: it goes on with the drag spacing rule the sources were made with.
+    resume_drag=getattr(backend,'_resume_drag_spacing',None)
+    if resume_drag is not None:
+        for source in sources:
+            resume_drag(source['identity'])
+    fresh=backend.restart_state()
     # Only the sealed column census changes. Never bypass an engine/physics
     # contract mismatch by manufacturing a fresh identity around old data.
-    check_drag=getattr(backend,'_check_drag_spacing',None)
+    unnamed={'orographic_drag_spacing':'one'} if 'orographic_drag_spacing' in fresh['identity'] else {}
     for source in sources:
-        if check_drag is not None:
-            check_drag(source['identity'])
-        if {k:v for k,v in source['identity'].items() if k!='constructor_identity_sha256'} != {
+        if {k:v for k,v in {**unnamed,**source['identity']}.items() if k!='constructor_identity_sha256'} != {
                 k:v for k,v in fresh['identity'].items() if k!='constructor_identity_sha256'}:
             raise ValueError('remapped physics engine or contract changed')
         # The drag's spacing was checked by its rule above; the seam names it only where its own columns differ.
