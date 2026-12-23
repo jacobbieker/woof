@@ -967,7 +967,11 @@ def _inplace(name):
             from woof.backend.facade._write import arith_in_place
             if arith_in_place(name, self, other):
                 return self
-        self._write(operand_values(fn(self, other), self.dtype))
+        r = fn(self, other)
+        if not np.can_cast(r.dtype, self.dtype, "same_kind"):
+            # NumPy's and CuPy's rule: ``integers /= 2`` is an error, not a truncation
+            raise TypeError(f"in-place {name}: a {r.dtype} result cannot be cast to {self.dtype}")
+        self._write(operand_values(r, self.dtype))
         return self
     return method
 

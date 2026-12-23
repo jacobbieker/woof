@@ -60,3 +60,19 @@ def test_the_type_an_integer_operation_keeps():
         _same(getattr(cp, name)(cp.asarray(a), cp.asarray(b)), getattr(np, name)(a, b))
     for name in ("negative", "abs", "square", "sign", "isfinite"):
         _same(getattr(cp, name)(cp.asarray(a)), getattr(np, name)(a))
+
+
+def test_in_place_maths_that_would_truncate_is_refused():
+    """``integers /= 2`` raises, as on CUDA; what fits the array still works."""
+    import cupy as cp
+    a = cp.asarray(np.array([5, 7, 9], np.int32))
+    with pytest.raises(TypeError):
+        a /= 2
+    with pytest.raises(TypeError):
+        a *= 0.5
+    a += 2
+    a *= cp.asarray(np.array([1, 2, 3], np.int32))
+    _same(a, np.array([7, 18, 33], np.int32))
+    f = cp.asarray(np.array([1.0, 2.0], np.float32))
+    f /= cp.asarray(np.array([2, 4], np.int32))
+    _same(f, np.array([0.5, 0.5], np.float32))
