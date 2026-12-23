@@ -18,7 +18,8 @@
 #
 # MPAS_SOURCE_ROOT is an MPAS-Model v8.4.2 tree (f34984b2).  The ocean modules
 # and the kind module are compiled verbatim (checked against SOURCES.sha256)
-# with gfortran at -O0 -ffp-contract=off, twice: MPAS's default single
+# with gfortran at -O0 -ffp-contract=off (deriv_two's cut adds flags, below),
+# twice: MPAS's default single
 # precision (-DSINGLE_PRECISION, RKIND = 4 -> run_oracle_r4) and its double
 # build (RKIND = 8 -> run_oracle_r8), the precision MPAS-Ocean is run at in
 # practice.  stubs.F90 supplies the framework types the routines walk;
@@ -320,8 +321,16 @@ for precision in r4 r8; do
     # the mesh initialisation's second derivatives (run_deriv_two), in a
     # directory of its own: mpas_initialize_deriv_two, mpas_poly_fit_2 and the
     # matrix inverse and sphere geometry it calls, cut verbatim (awk ranges)
-    # out of src/operators into modules of the same names
+    # out of src/operators into modules of the same names.  Compiled as MPAS's
+    # Makefile and tools/mpas_ocean_native compile them: -ffrontend-optimize
+    # inlines mpas_poly_fit_2's MATMUL (at -O0 a libgfortran call, whose
+    # variant, FMA or not, is picked by the CPU at run time; matrices past
+    # gfortran's inline limit would still call it, and run_deriv_two.F90's
+    # own _gfortran_matmul_r4/r8 stop the run if they do), and r8 promotes
+    # the default reals (pii = 2.*asin(1.0) is binary64 pi)
     mkdir -p deriv
+    deriv_flags=(-ffrontend-optimize)
+    [[ ${precision} == r8 ]] && deriv_flags+=(-fdefault-real-8 -fdefault-double-8)
     ( cd deriv
       cutg() {  # cutg FILE ROUTINE...: the subroutines and functions, verbatim
           local file=$1; shift
@@ -346,7 +355,7 @@ for precision in r4 r8; do
         cutg "${ops}/mpas_tracer_advection_helpers.F" mpas_initialize_deriv_two
         printf 'end module mpas_tracer_advection_helpers\n'; } > deriv_two_cut.F
       "${fc[@]}" "${flags[@]}" -I.. "${script_dir}/oracle_stream.F90"
-      "${fc[@]}" "${flags[@]}" -I.. deriv_two_cut.F
+      "${fc[@]}" "${flags[@]}" "${deriv_flags[@]}" -I.. deriv_two_cut.F
       "${fc[@]}" "${flags[@]}" -I.. "${script_dir}/run_deriv_two.F90" )
     if command -v objdump >/dev/null; then
         if objdump -d mpas_ocn_*.o eos/mpas_ocn_*.o eos/ocn_*.o gm/mpas_ocn_*.o init/ocn_*.o init/mpas_ocn_*.o deriv/deriv_two_cut.o mpas_constants.o \
@@ -467,7 +476,7 @@ for precision in r4 r8; do
 done
 {
     echo "gfortran: $("${fc[@]}" --version | head -1)"
-    echo "flags: -O0 -ffp-contract=off -cpp -ffree-form -ffree-line-length-none; r4 adds -DSINGLE_PRECISION (and -fno-range-check for mpas_ocn_gm.F)"
+    echo "flags: -O0 -ffp-contract=off -cpp -ffree-form -ffree-line-length-none; r4 adds -DSINGLE_PRECISION (and -fno-range-check for mpas_ocn_gm.F); deriv_two_cut.F adds -ffrontend-optimize, and at r8 -fdefault-real-8 -fdefault-double-8"
     echo "host: $(uname -srm)"
     cat "${build_dir}/r4/libm.txt"
     if [[ -n ${cvmix_root} ]]; then echo "CVMix: ${cvmix_root} (CVMIX_SOURCES.sha256), RKIND 8 only"; fi

@@ -2785,6 +2785,7 @@ tests/test_wrf_hydro_diffusive_parity.py
 tests/test_wrf_hydro_grid_transform_parity.py
 tests/test_wrf_hydro_gw2d_parity.py
 tests/test_wrf_hydro_reservoir_da_parity.py
+tests/test_wrf_hydro_restart_parity.py
 tests/test_wrf_hydro_subsurface_parity.py
 tests/test_wrfchem_pnnl_activate_parity.py
 
@@ -2801,6 +2802,7 @@ tests/test_hex_ice_regime.py
 tests/test_hex_lam_eddy_sponge.py
 tests/test_hex_noah_wrf_hydro_v842_gpu.py
 tests/test_hex_sfdda.py
+tests/test_hex_solar_forcing_v842.py
 tests/test_hex_swint_v842.py
 tests/test_hex_var_window.py
 tests/test_hex_wrf_hydro_r2.py
