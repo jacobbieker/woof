@@ -7,6 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WRF route output metadata: `ECOBSC` and `ECMASK` now carry WRF 4.8.x's Registry text, `ECLIPSE OBSCURITY` and
+  `ECLIPSE MASK`, both with units `dimensionless` (they said `SOLAR ECLIPSE OBSCURATION FRACTION` and an expanded
+  mask description, with units `1`). Attributes only; no values change.
 - Hex MPAS suite route, `--physics slope_rad=1`: checkpoints and `--restart-from` (and a correct-mode native
   restart's continuation) now carry the held radiation call, so a split run equals the straight run bit for bit;
   a resume that changes the slope options is refused by name. MPAS's ocean mixed layer now reads the slope flux,
