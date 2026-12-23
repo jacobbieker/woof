@@ -5010,6 +5010,8 @@ tests/test_zarr_http_timeout.py
 tests/test_zarr_reader_contract.py
 tests/test_nextgen_configuration.py
 tests/test_every_test_file_is_listed.py
+# The program that writes the device shard's missing rows (tools/battery/record_gpu_shard.py): rows placed in shard 1, sorted.
+tests/test_record_gpu_shard.py
 # 3.0.16: green on Linux, red in the emulated Windows CPU job (no natives, no cupy) on 15 Dec 2026: a case
 # needing cupy says so (requires_cupy), one needing a native is on stage1_windows_known.txt.
 tests/test_cyclone_acquisition.py
