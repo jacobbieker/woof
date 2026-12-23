@@ -2616,6 +2616,13 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             session.iau_window = coupling.iau
             receipt['iau']=coupling.iau.receipt()
             print(json.dumps({'iau':receipt['iau']}),flush=True)
+        if getattr(config, 'aerosol_radiation', None) is not None:
+            from .aerosol_rad_v842 import attach_run
+            staged = attach_run(session, arguments=arguments, layout=layout, mesh=mesh, execution=execution,
+                                moving=moving, steps=steps, dt=dt)
+            if staged is not None:
+                receipt['aerosol_inputs'] = staged
+                print(json.dumps({'aerosol_inputs': staged}), flush=True)
         from . import ice_regime
         if ice_regime.wanted(config, surface_analyses=bool(getattr(arguments, 'nudging_surface_analysis', None)),
                              observations=getattr(arguments, 'obs_nudging', None) is not None):

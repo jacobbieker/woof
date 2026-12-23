@@ -7,6 +7,14 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Hex MPAS suite route: `--physics aer_opt=1` (Tegen climatology) and `aer_opt=2` (user aerosol,
+  fixed or from `auxinput15`) in the RRTMG shortwave, on the WRF route's optics kernels.
+  Opt-in. No default change.
+- Hex `aer_opt=2`: a global latitude-longitude `auxinput15` file is accepted on a global mesh. Its
+  extrapolated edges left a sliver at the date line and the poles, so every such file was refused.
+  A mesh whose sphere radius is not 6371229 m is accepted too; it was refused as not covered.
+- Hex MPAS suite route: a run with `solar_tsi_source` naming several files no longer fails when it writes its
+  first diagnostics. The history identity now binds each file by content.
 - `woof hex forecast --physics-suite rrfs_v2_dev` and `rrfs_v2_tempo_candidate`, and the other
   column suites that share their GSL drag file, start again on the column route.
   Since 2026-11-13 they stopped with `KeyError: 'file'` while reading the mesh's `ugwp_oro_data` file.

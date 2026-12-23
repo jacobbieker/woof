@@ -6283,7 +6283,8 @@ The suite also takes WRF's `--physics swint_opt=1` (the same swint kernels
 at MPAS's zenith cosine, `gsw` included, so Noah follows the sun),
 `swint_opt=2` (its FARMS service) and `couple_farms=.true.` (FARMS's
 shortwave for Noah and the sea ice), the `solar_tsi_opt` keys, and HRRR's
-`alb_sol=1`, where `sfc_albedo` becomes the sun-angle albedo. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
+`alb_sol=1`, where `sfc_albedo` becomes the sun-angle albedo. `aer_opt=1`
+and `2` give its RRTMG shortwave the WRF route's Tegen or user aerosol. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
 run WRF-Solar's physics on a variable-resolution mesh.
 
 ### Precipitation-type algorithms and the Cobb snow ratio
