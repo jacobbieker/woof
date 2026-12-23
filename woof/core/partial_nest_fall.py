@@ -94,16 +94,18 @@ def default_choice(band, pcfg, ccfg):
         return False, None
     pair = (int(pcfg.mp_physics), int(ccfg.mp_physics))
     two_way = bool(int(band.feedback)) and "t" in tuple(band.feedback_fields)
+    why = None
     if pair == (8, 1) and two_way and not getattr(ccfg, "nest_keeps_parent_ice", False):
         # The parent's own ice would stay below as well (two_way_kept_ice_note).
-        return False, None
+        why = "carry_fallout is off with nest_keeps_parent_ice = false"
     try:
         refuse(pcfg, ccfg)
     except PartialNestRefused:
+        why = f"carry_fallout does not support mp_physics {pair[1]} in the band under {pair[0]}"
+    if why is not None:
         return False, (
             f"rain and ice that fall through the top of this partial-depth band are lost "
-            f"to it: carry_fallout does not support mp_physics {pair[1]} in the band "
-            f"under {pair[0]}"
+            f"to it: {why}"
             + (", and the band's feedback removes that water from the parent too"
                if two_way else ""))
     return True, None
@@ -119,9 +121,10 @@ def keep_checkpoint_fallout(experiment, restart):
 
     from woof.io.restart import read_restart_header
     try:
-        header = read_restart_header(Path(restart))
-        stored = {int(d["grid_id"]): d["partial_nest"] for d in
-                  header["experiment_fingerprint_components"]["experiment_identity"]["domains"]
+        parts = read_restart_header(Path(restart))["experiment_fingerprint_components"]
+        # A sealed-extension leg stores its experiment under another name.
+        identity = parts.get("experiment_identity") or parts["experiment"]
+        stored = {int(d["grid_id"]): d["partial_nest"] for d in identity["domains"]
                   if d.get("partial_nest") is not None}
     except (OSError, ValueError, KeyError, TypeError):
         # The restart guard reads the same file and names what is wrong.

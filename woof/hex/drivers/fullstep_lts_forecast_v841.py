@@ -464,7 +464,7 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
                          fullstep_lts_options=None, cycling=None, devices=None,
                          memory_floor_by_device=None, iau=None, balance_series=False):
     from woof.hex.fullstep_lts_admission import (admit_mesh_rates, boundary_warning, metric_lengths, moving_region_requested,
-                                                require_class_clock)
+                                                require_class_clock, resumed_interface_damping)
 
     proof = forecast.proof
     # Moving variable-resolution region (woof.hex.moving_control).  Every hook below
@@ -671,9 +671,6 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
         require_same_layouts(layouts, moving_resume["layouts"])
     print(json.dumps({"fullstep_lts": {"rate_assignment": rate_info, "plan": plan.receipt(),
                                        "clock": clock}}), flush=True)
-    _warning = boundary_warning(rates)
-    if _warning is not None:
-        print(_warning, file=sys.stderr, flush=True)
 
     from woof.hex.drivers import fullstep_lts_restart_v841 as lts_restart
 
@@ -732,6 +729,11 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
             from datetime import datetime
 
             host["regional"]["start_time"] = datetime.strptime(checkpoint["valid_time"], "%Y-%m-%d_%H:%M:%S")
+    damping, damping_source, _note = resumed_interface_damping(
+        checkpoint if moving_resume is None else moving_resume, classes_sealed=True)
+    for _line in (_note, boundary_warning(rates, damping)):
+        if _line is not None:
+            print(_line, file=sys.stderr, flush=True)
 
     result: dict[str, Any] = {}
     # The classes step one after another on this card, so their large work buffers share one
@@ -810,7 +812,8 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
                                         first_step=start_step == 0 and moving_resume is None)
         shared_cache = KernelCache(capability=capability, cache_dir=str(Path(cache_root) / "fullstep-lts"))
         active = FullStepLtsActive(plan, [stack["driver"] for stack in stacks], base_dt=base_dt,
-                                   kernel_cache=shared_cache, area_cell=areas, dzw=dzw)
+                                   kernel_cache=shared_cache, area_cell=areas, dzw=dzw,
+                                   interface_damping=damping)
         if moving_resume is not None and moving_weights is None:
             from woof.hex.moving_checkpoint import restore_mailboxes
             restore_mailboxes(active,moving_resume)
@@ -1420,6 +1423,7 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
             "rate_assignment": rate_info,
             "rates_sha256": _sha(np.ascontiguousarray(rates)),
             "clock": clock,
+            "interface_damping": {"setting": damping, "source": damping_source},
             "active": active.receipt(),
             "class_physics": [
                 {"class": index, "rate": int(tables.rate), "step_seconds": stacks[index]["class_dt"],
@@ -1536,7 +1540,7 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
     import cupy as cp
 
     from woof.hex.cuda_fullstep_lts_multi import FullStepLtsMulti
-    from woof.hex.fullstep_lts_admission import boundary_warning, metric_lengths
+    from woof.hex.fullstep_lts_admission import boundary_warning, metric_lengths, resumed_interface_damping
     from woof.hex.fullstep_lts_blocks import DEFAULT_MIN_BLOCK_CELLS, blocks_per_class, build_block_plan
     from woof.hex.fullstep_lts_classes import build_class_plan
     from woof.hex.drivers.samehost_forecast_v841 import _capture_rank
@@ -1637,9 +1641,11 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
                              f"{moving_resume['partition'].get('devices')}, this run's on {block_devices}")
     print(json.dumps({"fullstep_lts": {"rate_assignment": rate_info, "plan": plan.receipt(),
                                        "blocks": bplan.receipt(), "clock": clock}}), flush=True)
-    _warning = boundary_warning(rates)
-    if _warning is not None:
-        print(_warning, file=sys.stderr, flush=True)
+    damping, damping_source, _note = resumed_interface_damping(
+        checkpoint if moving_resume is None else moving_resume, classes_sealed=True)
+    for _line in (_note, boundary_warning(rates, damping)):
+        if _line is not None:
+            print(_line, file=sys.stderr, flush=True)
     memory = []
     for device in sorted(set(devices)):
         # The per-card floor the same-host admission derived for these cards
@@ -1750,7 +1756,7 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
         gfs_v17_lts.register_whole_mesh(stacks, [b.layout for b in by_gid], area, scalar_names=host["scalar_names"],
                                         first_step=cold_start, devices=[b.device for b in by_gid])
         active = FullStepLtsMulti(bplan, [stack["driver"] for stack in stacks], base_dt=base_dt,
-                                  kernel_caches=lane_caches, area_cell=areas, dzw=dzw)
+                                  kernel_caches=lane_caches, area_cell=areas, dzw=dzw, interface_damping=damping)
         interior_budget = None
         if host.get("regional") is not None:
             active_mask = np.asarray(mesh.arrays["bdyMaskCell"]).reshape(-1)[:int(layouts[0]._global_cells)] == 0
@@ -2168,6 +2174,7 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
                 "rate_assignment": rate_info,
                 "rates_sha256": _sha(np.ascontiguousarray(rates)),
                 "clock": clock,
+                "interface_damping": {"setting": damping, "source": damping_source},
                 "active": active.receipt(),
                 "block_physics": [
                     {"block": t.gid, "class": t.index, "rate": int(t.rate), "card": t.device,
