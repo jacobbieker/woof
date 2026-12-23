@@ -5626,6 +5626,8 @@ Sources and licences. Nothing is uploaded or mirrored; sources outside `bkr/obs`
 - Radar: `--radar {mrms,opera,norway}` reads `bkr/mrms/mrms.icechunk` (rain rate, Z = 200 R^1.6), `bkr/precipradar/opera_dbz.icechunk` or `norway_radar.icechunk` anonymously and averages in linear Z onto the model grid; `--radar-npz` takes a composite already on the grid. Radar environment comes from the run itself.
 - Limitation: the `bkr` stores hold 2-D composites only, with no volume or echo-top product, so radar depth needs `--radar-eth` (echo tops on the model grid); without it the scores refuse. The ESSOAr preprint and the paper's full text were not retrievable: the definitions follow the abstract and Varble et al. (2024). Both papers are CC BY-NC-ND; no text or code from them, or from PyFLEXTRKR, is used.
 
+- Correctly rounded atan2f: the hex variational `WindDirAngleDiff` filter takes the binary32 angle correctly rounded (`woof/core/atan2f_cr.py`: binary64 `atan2` rounded once, decimal evaluation within 4 binary64 ulps of a rounding midpoint), so its words no longer change with the host libm or NumPy loop. NumPy's float32 `arctan2` differed from it by 1 ulp on 2.2% of random wind pairs (0 after). Exact mode keeps the host's `arctan2`. Host code, so CUDA, Metal and CPU runs agree.
+
 ## Ensembles and machine learning
 
 ### Adaptive ensemble member count (opt-in)
