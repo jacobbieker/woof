@@ -2738,6 +2738,12 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             # in the specified rings (whatever --undriven-species-boundary says), and the nudge skips those rings
             # (madwrf_v842.SuiteMadwrf.attach_limited_area).  Bound after the flag's own species.
             # admission_refusal above has refused a fork dycore, several cards and a moving region.
+            if '_advance_dynamics_subcycle_v841' in vars(dycore):
+                # install_fast_native_dycore binds a fast boundary step that does not apply the flow-dependent rule
+                # (nor stage its mass flux), so the tracer rows would keep no WRF boundary and the receipt would lie.
+                raise ValueError('&madwrf config_madwrf_opt = 2 on a limited-area mesh with the fast native dycore '
+                                 '(GPUWM_FWD_SPEED / WOOF_HEX_FAST_DYCORE): its boundary step does not carry the tracer '
+                                 "rows' flow-dependent specified zone; run without the fast dycore")
             boundary = madwrf.attach_limited_area(dycore)
             print(json.dumps({'madwrf_boundary': boundary}), flush=True)
         # --obstacle-opt (woof.hex.obstacles; the door resolved it: forecast_door._resolve_obstacles): buildings as
