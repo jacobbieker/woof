@@ -36,13 +36,16 @@ extern "C" __global__ void km5h_prep(
     HXC(rdz,nz)=0.0f;
     for(int k=0;k<=nz;k++){HXC(p8w,k)=P0;HXC(t8w,k)=0.0f;}
     float z0=0.5f*(HXC(zgrid,0)+HXC(zgrid,1)),z1=0.5f*(HXC(zgrid,1)+HXC(zgrid,2));
-    HXC(t8w,0)=HXC(theta,0)+(HXC(theta,0)-HXC(theta,1))*(HXC(zgrid,0)-z0)/(z1-z0);
+    HXC(t8w,0)=HXC(theta,0)+(HXC(theta,1)-HXC(theta,0))*(HXC(zgrid,0)-z0)/(z1-z0);
     float za=0.5f*(HXC(zgrid,nz-1)+HXC(zgrid,nz)),zb=0.5f*(HXC(zgrid,nz-2)+HXC(zgrid,nz-1));
     HXC(t8w,nz)=HXC(theta,nz-1)+(HXC(theta,nz-1)-HXC(theta,nz-2))*(HXC(zgrid,nz)-za)/(za-zb);
 }
 
 // les_models' cell deformation (MPAS v8.4.2 mpas_atm_dissipation_models.F
-// 280-359): d_11..d_23 at cell centres on mass levels.
+// 280-359): d_11, d_22, d_33, d_12 at cell centres on mass levels. d_13 and
+// d_23 are on w-planes 0..nz as WRF's defor13/defor23 (zero at the surface
+// and top planes): dw/dx from w on the plane, du/dz from the cell winds of
+// the two mass levels either side.
 extern "C" __global__ void km5h_deform(
     const float* u,const float* v,const float* w,const float* ucell,
     const float* vcell,const float* zgrid,const float* c2,const float* s2,
@@ -63,19 +66,13 @@ extern "C" __global__ void km5h_deform(
         dwdx=dwdx+cc[slot]*wk;dwdy=dwdy+ss[slot]*wk;
     }
     float dwdz=(HXC(w,k+1)-HXC(w,k))*(1.0f/(HXC(zgrid,k+1)-HXC(zgrid,k)));
-    float dudz,dvdz;
-    if(k==0||k==nz-1) {
-        int lo=k==0?0:nz-2;
-        float rdz=1.0f/(HXC(zgrid,lo+1)-HXC(zgrid,lo));
-        dudz=(HXC(ucell,lo+1)-HXC(ucell,lo))*rdz;
-        dvdz=(HXC(vcell,lo+1)-HXC(vcell,lo))*rdz;
-    } else {
-        float rdz=1.0f/(HXC(zgrid,k+2)+HXC(zgrid,k+1)-HXC(zgrid,k)-HXC(zgrid,k-1));
-        dudz=(HXC(ucell,k+1)-HXC(ucell,k-1))*rdz;
-        dvdz=(HXC(vcell,k+1)-HXC(vcell,k-1))*rdz;
-    }
     HXC(d11,k)=2.0f*dudx;HXC(d22,k)=2.0f*dvdy;HXC(d33,k)=2.0f*dwdz;
-    HXC(d12,k)=dudy+dvdx;HXC(d13,k)=dwdx+dudz;HXC(d23,k)=dwdy+dvdz;
+    HXC(d12,k)=dudy+dvdx;
+    if(k==0) {HXC(d13,0)=0.0f;HXC(d23,0)=0.0f;HXC(d13,nz)=0.0f;HXC(d23,nz)=0.0f;return;}
+    float zm=0.5f*(HXC(zgrid,k)+HXC(zgrid,k+1)),zl=0.5f*(HXC(zgrid,k-1)+HXC(zgrid,k));
+    float rdz=1.0f/(zm-zl);
+    HXC(d13,k)=dwdx+(HXC(ucell,k)-HXC(ucell,k-1))*rdz;
+    HXC(d23,k)=dwdy+(HXC(vcell,k)-HXC(vcell,k-1))*rdz;
 }
 
 // |grad z| of each w-surface at the cell: (2/n) sum_e ((z2 - z1)/dcEdge)^2,
@@ -166,8 +163,8 @@ extern "C" __global__ void km5h_tke_source(
     }
     for(int component=0;component<2;component++) {
         const float* d=component==0?d13:d23;
-        float hi=k+1<nz?fzm[k+1]*HXC(d,k+1)+fzp[k+1]*HXC(d,k):0.0f;
-        float lo=k>0?fzm[k]*HXC(d,k)+fzp[k]*HXC(d,k-1):0.0f;
+        float hi=k+1<nz?HXC(d,k+1):0.0f;
+        float lo=k>0?HXC(d,k):0.0f;
         t=t+chm*vm*(0.5f*(hi*hi+lo*lo));
         if(k==0)t=t+chm*((component==0?usum:vsum)*0.5f*cd*absU*hi);
     }

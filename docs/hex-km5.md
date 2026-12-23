@@ -33,11 +33,11 @@ transported scalar (the `prognostic_1.5_order` carrier).
 | `phy_prep`, `compute_diff_metrics` (theta, rho, u_phy/v_phy, rdzw, rdz, zx/zy, p8w/t8w) | `km5h_prep`: dry theta from theta_m and qv, dry density rho_zz*zz, the cell-reconstructed zonal/meridional wind, physical 1/dz from zgrid, surface and top theta by linear extrapolation (handed to the column kernels as t8w with p8w = P0) | new, per column |
 | grid length `sqrt(dx/msftx * dy/msfty)` | equal-area cell length `sqrt(areaCell)` per cell (passed as dx = dy = 1, msft = 1/sqrt(areaCell)) | -- |
 | `km5_heights_gradient`, `nonlocal_flux`, `free_atmos_length`, `meso_length_scale` | the WRF route's own kernels, unchanged, on a level-major `(nz+1, 1, nCells)` workspace | `km5.cu` verbatim |
-| `cal_deform_and_div` (d11..d23 on C-grid points) | MPAS LES's cell deformation (`les_models`, least-squares `deformation_coef_*`), all six at cell centres and mass levels | MPAS LES formula |
-| terrain slopes zx, zy in `tke_km`'s alpha | per-cell `|grad z|` from edge differences of zgrid: `|g|^2 = (2/n) sum_e ((z2-z1)/dcEdge)^2`, exact for a linear surface on a regular hexagon; averaged over the two w-levels as WRF averages its four faces | new |
+| `cal_deform_and_div` (d11..d23 on C-grid points) | MPAS LES's cell deformation (`les_models`, least-squares `deformation_coef_*`): d11, d22, d33, d12 at cell centres on mass levels; d13, d23 at cell centres on w-planes as WRF's defor13/defor23 (dw/dx from w on the plane, du/dz from the cell winds of the two mass levels either side, zero at the surface and top planes), not MPAS's mass-level centred form | MPAS LES formula (d11..d12) |
+| terrain slopes zx, zy in `tke_km`'s alpha | per-cell `|grad z|` from edge differences of zgrid: `|g|^2 = (2/n) sum_e ((z2-z1)/dcEdge)^2`, exact for a linear surface on a regular hexagon; averaged over the two w-levels. WRF averages |zx| and |zy| over four faces and then takes the magnitude; hex averages the magnitude over the two planes (equal for a plane surface) | new, deviation stated |
 | `tke_km` (Smagorinsky/TKE blend by pthl, LES/meso vertical K by pu) | `km5h_coefficients`: WRF's formulas; the horizontal deformation 0.25(d11-d22)^2 + d12^2 at the cell instead of WRF's four-corner d12 average | maths of `km5_coefficients` |
 | `calc_n2` | MPAS LES `calculate_n2` (the frame's bn2) | MPAS LES |
-| `tke_rhs` (shear, buoyancy with NLFLUX, L_DISS) | `km5h_tke_source`: WRF's terms with cell-centred d_ij, mass coupling mu -> rho_zz, the k=0 drag term with the cell wind, WRF's floor `-rho_zz*max(0,tke)/dt` | maths of `km5_tke_source` |
+| `tke_rhs` (shear, buoyancy with NLFLUX, L_DISS) | `km5h_tke_source`: WRF's terms with d11..d12 at the cell and d13, d23 on the w-planes either side (WRF's two-plane average), mass coupling mu -> rho_zz, the k=0 drag term with the cell wind, WRF's floor `-rho_zz*max(0,tke)/dt` | maths of `km5_tke_source` |
 | `vertical_diffusion_implicit` scalars, theta (NLFLUX, HFX, theta_m factors), qv (QFX), TKE (2K, implicit 1.5 sqrt(e)/L_DISS) | `km5h_implicit_scalar`, one column per cell: the WRF tridiagonal with WRF's face weights (fzm/fzp for fnm/fnp), physical rdz, and `rw = rdzw/rho_zz = 1/(rho dz)`; the coupled tendency is `rho_zz (x_new - x)/dt`, so the MPAS column budget `sum tend/rdzw` equals the surface flux | maths of `km5_implicit_scalar` |
 | implicit w (with xkmh, WRF's choice) | `km5h_implicit_w` at w-levels, coupled by `fzm rho_zz(k) + fzp rho_zz(k-1)` | maths of `km5_implicit_w` |
 | implicit u, v on u/v faces (GAMU/GAMV, ust stress) | `km5h_implicit_u` on edges for the normal velocity: K, rho and rdz from the two cells as WRF averages its two mass points; the gamma projected on the edge normal, `gam_n = gamu cos(angleEdge) + gamv sin(angleEdge)`; the stress speed from the normal and tangential velocity | maths of `km5_implicit_momentum` |
@@ -47,6 +47,9 @@ transported scalar (the `prognostic_1.5_order` carrier).
 
 Like WRF, the implicit solves leave the top mass level out (rows
 k < nz - 1), so the face below it exchanges with a fixed value.
+
+The mesh must be closed (global or doubly periodic): every edge of a solved
+cell has two cells. A limited-area mesh is refused at construction.
 
 Only the closure's own column maths is shared word for word with the WRF
 route. The C-grid averaging (four-corner d12, two-face d13/d23, the u/v face

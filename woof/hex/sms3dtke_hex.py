@@ -9,8 +9,9 @@ free_atmos_length, meso_length_scale) are the WRF route's kernels
 workspace. The mesh operators are ``woof/core/kernels/km5_hex.cu``.
 
 Every field is a level-major C-order device array: cell fields ``(nz, nc)``
-(``(nz+1, nc)`` at w-levels), edge fields ``(nz, ne)``, surface fields
-``(nc,)``. Connectivity is zero-based.
+(``(nz+1, nc)`` at w-levels, d13/d23 included), edge fields ``(nz, ne)``,
+surface fields ``(nc,)``. Connectivity is zero-based; the mesh must be
+closed (global or doubly periodic).
 """
 from __future__ import annotations
 
@@ -84,10 +85,12 @@ class Sms3dtkeHex:
             setattr(self, name, dev(value))
         nec = np.asarray(n_edges_on_cell)
         coe = np.asarray(cells_on_edge)
-        sign = np.zeros(eoc.shape, np.float32)
-        for c in range(self.nc):
-            for s in range(int(nec[c])):
-                sign[c, s] = 1.0 if coe[eoc[c, s], 0] == c else -1.0
+        valid = np.arange(eoc.shape[1])[None, :] < nec[:, None]
+        if np.any(coe[eoc[valid]] < 0) or np.any(coe >= self.nc):
+            raise ValueError("SMS-3DTKE on hex needs a closed (global or periodic) mesh: "
+                             "every edge of a solved cell must have two cells")
+        own = coe[np.where(valid, eoc, 0), 0] == np.arange(self.nc)[:, None]
+        sign = np.where(valid, np.where(own, 1.0, -1.0), 0.0).astype(np.float32)
         self.edge_sign = dev(sign)
         # Equal-area cell length: delxy = sqrt(dx/msft * dy/msft) with dx = dy = 1.
         self.msft = dev(1.0 / np.sqrt(np.asarray(area_cell, dtype=np.float64)))
@@ -97,9 +100,8 @@ class Sms3dtkeHex:
 
         self.ws = {name: z(nzp, nc) for name in (
             "theta", "rho", "up", "vp", "qv", "rdzw", "rdz", "p8w", "t8w", "zfull",
-            "grad", "nlflux", "dlk", "elmin", "l_diss", "slope", "q", "solution")}
-        for name in ("d11", "d22", "d33", "d12", "d13", "d23",
-                     "kmh", "khh", "kmv", "khv", "kmv_meso"):
+            "grad", "nlflux", "dlk", "elmin", "l_diss", "slope", "q", "solution", "d13", "d23")}
+        for name in ("d11", "d22", "d33", "d12", "kmh", "khh", "kmv", "khv", "kmv_meso"):
             self.ws[name] = z(self.nz, nc)
         self.ws["qe"], self.ws["se"] = z(self.nz, ne), z(self.nz, ne)
         for name in ("gamu", "gamv", "hpbl", "hfx"):

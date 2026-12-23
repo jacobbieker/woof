@@ -118,8 +118,9 @@ def test_coefficients_and_tke_source_match_wrf_on_uniform_columns(mesh, geom):
     rdz[1:NZ] = 1.0 / np.diff(zmid)
     prof = dict(theta=col["theta"][:, 0], tke=col["tke"][:, 0], grad=np.gradient(col["theta"][:, 0], zmid),
                 dlk=np.full(NZ, 80.0), d11=np.full(NZ, 2e-4), d22=np.full(NZ, -1e-4),
-                d12=np.full(NZ, 3e-4), d33=np.full(NZ, 1e-4), d13=np.full(NZ, 4e-3),
-                d23=np.full(NZ, 1e-3), bn2=np.where(zmid < 1000, -1e-5, 1.3e-4))
+                d12=np.full(NZ, 3e-4), d33=np.full(NZ, 1e-4),
+                d13=np.r_[np.linspace(6e-3, 1e-3, NZ), 0.0], d23=np.r_[np.linspace(-2e-3, 1e-3, NZ), 0.0],
+                bn2=np.where(zmid < 1000, -1e-5, 1.3e-4))
     nlflux = np.zeros(NZ + 1, np.float32)
     nlflux[:6] = np.linspace(0.02, 0.0, 6)
     hpbl, ust, hfx, rho_zz = 1000.0, 0.35, 150.0, 1.1
@@ -127,7 +128,8 @@ def test_coefficients_and_tke_source_match_wrf_on_uniform_columns(mesh, geom):
     fzp = np.full(NZ, 0.5, np.float32)
     # Hex.
     for name in ("theta", "grad", "dlk", "d11", "d22", "d12", "d33", "d13", "d23"):
-        ws[name][:NZ] = _d(np.repeat(np.asarray(prof[name])[:, None], nc, axis=1))
+        x = np.asarray(prof[name])
+        ws[name][:x.size] = _d(np.repeat(x[:, None], nc, axis=1))
     ws["rdzw"][:NZ] = _d(np.repeat(rdzw[:, None], nc, axis=1))
     ws["rdz"][...] = _d(np.repeat(rdz[:, None], nc, axis=1))
     ws["slope"].fill(0)
@@ -166,7 +168,7 @@ def test_coefficients_and_tke_source_match_wrf_on_uniform_columns(mesh, geom):
                                ("kmv_meso", "meso")):
         np.testing.assert_allclose(_h(ws[hex_name]), np.repeat(_h(out[wrf_name])[:, :1, 0], nc, axis=1),
                                    rtol=2e-5, atol=1e-7, err_msg=hex_name)
-    # tke_rhs: d13/d23 constant in height, so the w-level averages are the cell values.
+    # tke_rhs: d13/d23 on w-planes, horizontally uniform, so WRF's four faces are the cell value.
     u = _tile(np.full(NZ, 0, np.float32), ny, nx + 1)
     u[...] = cp.asarray(np.asarray(col["u"][:, 0], np.float32))[:, None, None]
     v = cp.zeros((NZ, ny + 1, nx), cp.float32)
@@ -230,7 +232,8 @@ def test_implicit_scalar_matches_wrf_for_the_same_rho_dz(mesh, geom, kind):
         return np.concatenate([np.asarray(x, np.float32), [0]])
 
     mu, hfx, qfx, dt = 1.05, 200.0, 1.2e-4, 30.0
-    fz = (np.full(NZ, 0.5, np.float32), np.full(NZ, 0.5, np.float32))
+    fzm = np.linspace(0.35, 0.65, NZ).astype(np.float32)
+    fz = (fzm, (1 - fzm).astype(np.float32))
     def rep(x):
         return _d(np.repeat(np.asarray(x, np.float32)[:, None], nc, axis=1))
 
@@ -335,9 +338,108 @@ def test_deformation_matches_the_host_les_authority(mesh, geom):
     u, v, w, uc, vc = f(NZ, ne), f(NZ, ne), f(NZ + 1, nc), f(NZ, nc), f(NZ, nc)
     ops.deformation(u=_d(u), v=_d(v), w=_d(w), ucell=_d(uc), vcell=_d(vc), zgrid=_d(zgrid))
     ref = les_v841._strain_tensor(geom, u, v, uc, vc, w, zgrid)
-    for name, expected in zip(("d11", "d22", "d33", "d12", "d13", "d23"), ref):
+    for name, expected in zip(("d11", "d22", "d33", "d12"), ref):
         np.testing.assert_allclose(_h(ops.ws[name]), expected, rtol=1e-4,
                                    atol=1e-5 * np.abs(expected).max(), err_msg=name)
+    # d13/d23 live on w-planes: with no vertical shear the authority's mass level k reads w on plane k.
+    zero = np.zeros_like(uc)
+    ops.deformation(u=_d(u), v=_d(v), w=_d(w), ucell=_d(zero), vcell=_d(zero), zgrid=_d(zgrid))
+    ref = les_v841._strain_tensor(geom, u, v, zero, zero, w, zgrid)
+    for name, expected in (("d13", ref[4]), ("d23", ref[5])):
+        got = _h(ops.ws[name])
+        np.testing.assert_allclose(got[1:NZ], expected[1:NZ], rtol=1e-4, atol=1e-5 * np.abs(expected).max(),
+                                   err_msg=name)
+        assert np.all(got[0] == 0) and np.all(got[NZ] == 0)
+    # du/dz on the plane between the two mass levels, exact for a linear profile.
+    zmid = 0.5 * (zgrid[1:] + zgrid[:-1])
+    ops.deformation(u=_d(u), v=_d(v), w=cp.zeros((NZ + 1, nc), cp.float32), ucell=_d(0.01 * zmid),
+                    vcell=_d(-0.003 * zmid), zgrid=_d(zgrid))
+    np.testing.assert_allclose(_h(ops.ws["d13"])[1:NZ], 0.01, rtol=1e-4)
+    np.testing.assert_allclose(_h(ops.ws["d23"])[1:NZ], -0.003, rtol=1e-4)
+
+
+def test_prep_extrapolates_theta_to_both_ends_and_forms_the_metrics(mesh, geom):
+    nc = mesh.arrays["nEdgesOnCell"].size
+    ops = _ops(mesh, geom)
+    col = _column(nc, rng=np.random.default_rng(10))
+    zg = col["zgrid"]
+    zmid = 0.5 * (zg[1:] + zg[:-1])
+    theta = (300.0 + 0.01 * zmid).astype(np.float32)
+    qv = col["qv"].astype(np.float32)
+    zz = np.full((NZ, nc), 1.1, np.float32)
+    ops.prepare(theta_m=_d(theta * (1 + (461.6 / 287.0) * qv)), qv=_d(qv), rho_zz=_d(col["rho"]), zz=_d(zz),
+                zgrid=_d(zg), ucell=_d(col["u"]), vcell=_d(col["v"]))
+    ws = ops.ws
+    np.testing.assert_allclose(_h(ws["theta"])[:NZ], theta, rtol=2e-6)
+    np.testing.assert_allclose(_h(ws["t8w"])[0], 300.0 + 0.01 * zg[0], rtol=2e-6)
+    np.testing.assert_allclose(_h(ws["t8w"])[NZ], 300.0 + 0.01 * zg[NZ], rtol=2e-6)
+    np.testing.assert_allclose(_h(ws["rho"])[:NZ], col["rho"] * 1.1, rtol=2e-6)
+    np.testing.assert_allclose(_h(ws["rdzw"])[:NZ], 1.0 / np.diff(zg, axis=0), rtol=2e-6)
+    np.testing.assert_allclose(_h(ws["rdz"])[1:NZ], 1.0 / np.diff(zmid, axis=0), rtol=2e-5)
+
+
+def test_implicit_w_matches_wrf_for_the_same_rho_dz(mesh, geom):
+    nc = mesh.arrays["nEdgesOnCell"].size
+    ops = _ops(mesh, geom)
+    col = _column(nc, rng=np.random.default_rng(11))
+    zg = col["zgrid"][:, 0]
+    zmid = 0.5 * (zg[1:] + zg[:-1])
+    rdzw = (1.0 / np.diff(zg)).astype(np.float32)
+    rdzu = np.zeros(NZ + 1, np.float32)
+    rdzu[1:NZ] = 1.0 / np.diff(zmid)
+    fzm = np.linspace(0.35, 0.65, NZ + 1).astype(np.float32)
+    fzp = (1 - fzm).astype(np.float32)
+    kmh = (30.0 * np.sin(np.pi * np.minimum(zmid, 1500) / 1500.0) + 0.5).astype(np.float32)
+    wv = np.r_[0.0, 0.4 * np.sin(np.pi * zg[1:NZ] / zg[NZ]), 0.0].astype(np.float32)
+    mu, dt = 1.05, 15.0
+    def rep(x):
+        return _d(np.repeat(np.asarray(x, np.float32)[:, None], nc, axis=1))
+
+    ops.ws["kmh"][...] = rep(kmh)
+    ops.ws["rho"][:NZ] = rep(col["rho"][:, 0])
+    ops.ws["rdzw"][:NZ] = rep(rdzw)
+    tend = cp.zeros((NZ + 1, nc), cp.float32)
+    ops.implicit_w(rep(wv), tend, rho_zz=cp.full((NZ, nc), mu, cp.float32), rdzu_zeta=_d(rdzu),
+                   fzm=_d(fzm), fzp=_d(fzp), dt=dt)
+    ny = nx = 1
+    full = np.r_[col["rho"][:, 0], 0.0]
+    expected = cp.zeros((NZ + 1, ny, nx), cp.float32)
+    dn = np.zeros(NZ + 1, np.float32)
+    dn[1:NZ] = -G / rdzu[1:NZ]
+    get_kernel("km5", "km5_implicit_w")(*_wrf_grid(nx, ny, 1), (
+        _tile(wv, ny, nx), expected, _tile(np.r_[kmh, 0.0], ny, nx), _tile(full, ny, nx),
+        _tile(np.r_[rdzw, 0.0], ny, nx), _d(dn), cp.full((ny, nx), mu, cp.float32),
+        cp.ones(NZ + 1, cp.float32), cp.zeros(NZ + 1, cp.float32),
+        cp.zeros((NZ + 1, ny, nx), cp.float32), cp.zeros((NZ + 1, ny, nx), cp.float32), np.float32(dt))
+        + _wrf_bounds(NZ, ny, nx))
+    expected = _h(expected)[:, 0, 0]
+    assert np.abs(expected).max() > 0
+    np.testing.assert_allclose(_h(tend), np.repeat(expected[:, None], nc, axis=1), rtol=1e-4,
+                               atol=1e-5 * np.abs(expected).max())
+
+
+def test_horizontal_scalar_is_the_mpas_del2_form_and_conserves(mesh, geom):
+    a = mesh.arrays
+    nc, ne = a["nEdgesOnCell"].size, a["cellsOnEdge"].shape[0]
+    ops = _ops(mesh, geom)
+    rng = np.random.default_rng(12)
+    var = rng.uniform(0, 1, size=(NZ, nc)).astype(np.float32)
+    kmh = rng.uniform(1, 50, size=(NZ, nc)).astype(np.float32)
+    rho_edge = rng.uniform(0.8, 1.2, size=(NZ, ne)).astype(np.float32)
+    ops.ws["kmh"][...] = _d(kmh)
+    tend = cp.zeros((NZ, nc), cp.float32)
+    ops.horizontal_scalar(_d(var), tend, rho_edge=_d(rho_edge), factor=3.0)
+    coe, dv, dc = a["cellsOnEdge"], np.asarray(a["dvEdge"], np.float64), np.asarray(a["dcEdge"], np.float64)
+    scale = np.asarray(geom.scale_del2, np.float64)
+    flux = (dv / dc * scale)[None, :] * rho_edge * 0.5 * (kmh[:, coe[:, 0]] + kmh[:, coe[:, 1]]) \
+        * (var[:, coe[:, 1]] - var[:, coe[:, 0]])
+    expected = np.zeros((NZ, nc))
+    np.add.at(expected.T, coe[:, 0], flux.T)
+    np.add.at(expected.T, coe[:, 1], -flux.T)
+    expected *= 3.0 / np.asarray(a["areaCell"], np.float64)[None, :]
+    np.testing.assert_allclose(_h(tend), expected, rtol=1e-4, atol=1e-6 * np.abs(expected).max())
+    budget = (_h(tend).astype(np.float64) * np.asarray(a["areaCell"], np.float64)[None, :]).sum(axis=1)
+    assert np.all(np.abs(budget) < 1e-4 * (np.abs(expected) * np.asarray(a["areaCell"])[None, :]).sum(axis=1))
 
 
 def test_slope_is_exact_for_a_plane_on_a_regular_hexagon():
