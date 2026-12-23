@@ -709,6 +709,7 @@ DEFAULT_OFF = frozenset({
     'blowing_snow',
     # Per-cell cumulus spacing on hex meshes (opt-in), dropped when false.
     'cumulus_cell_dx',
+    'physics_cell_dx',
     # Noah-MP scale-aware ground SCF selector, absent at its default 1.
     'opt_scf',
 })

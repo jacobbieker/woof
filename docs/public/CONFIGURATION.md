@@ -1209,6 +1209,20 @@ number, which then spreads through the column. (At the lowest interface, where
 the length is zero in every other column, E3SM's is then very large; correct
 mode gives zero.) Only interfaces where that distance is zero or negative change; a
 grid whose layers never thicken towards the surface has none.
+Two more faults of method 6 are kept in both modes. First, a rise that leaves
+out that layer but is still positive stays short by the layer's thickness.
+Second, the search downwards has the wrong sign and starts one layer too low.
+In stable water it therefore runs almost to the bottom, and at the lowest
+interface the length is zero and the dissipation infinite. The length is the
+root of the two distances multiplied, so the first fault makes it too short and
+the second, in stable water, mostly too long, more so the higher above the
+bottom. GOTM's length limit (`length_lim = .true.`, off by default) can hide
+this: in a test with stable synthetic columns it set the length at every
+interface where the length is not zero. Without it, the length there was mostly
+4 to 40 times what a repaired search gives. That is a rough estimate, on
+synthetic columns only. The limit does not act in a mixed layer without
+stratification: 10 m down in one 20 m deep, over a stable layer in 100 m of
+water, GOTM gives 29.8 m and a repaired search 12.2 m.
 `config_use_gotm` needs the add-on `optional/gotm` and `WOOF_ENABLE_GOTM=1`.
 It is under the GNU GPL: the combined program is subject to the GPL if you pass
 it on to others.
@@ -2441,6 +2455,22 @@ read one nominal `dx` each cell's own spacing, the one Grell-Freitas and New Tie
 `ishallow = 1`), 7, 10, 11, 14, 96 (with `nsas_dx_factor = 1`) and 99, and is refused by name with any
 other cumulus scheme, with Deng shallow convection, on a lat-lon domain and in exact mode. What it covers:
 [mpas-seam.md](../mpas-seam.md).
+
+## Per-cell spacing for the orographic drag on hex meshes (on by default)
+
+`physics_cell_dx` (`woof hex forecast --physics physics_cell_dx=...`) says which column physics reads each
+cell's own grid spacing, not the mesh's finest one:
+
+- **unset** (the default): the YSU drag (`gwd_opt = 1`), as in MPAS, in correct and exact mode;
+- **`false`**: none. Every cell reads the finest spacing, as this path did before 2026-12-23. Use it to
+  compare with an older run;
+- **`true`**: every selected scheme that has the option: the YSU drag and the GSL drag (`gwd_opt = 3`).
+  Refused where neither is selected.
+
+It acts on graded meshes, in runs on the general column path. A run with this key set takes that path. There a
+uniform mesh gives the same words with every value, and a lat-lon domain has one `dx` and refuses the key. A
+checkpoint whose drag read the other spacing is refused by name. The numbers: [FORK.md](FORK.md). What it
+covers: [mpas-seam.md](../mpas-seam.md).
 
 ## Blowing-snow sublimation (opt-in, not WRF)
 

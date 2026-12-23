@@ -26,7 +26,8 @@ The static state is :mod:`woof_wrf_hydro.routing_domain`.  Ported for the
 coupled run: SUBRTSWCRT and OVRTSWCRT (rt_option 1 and 2), channel_option 1
 and 2 (Route_Link reaches, Muskingum and Muskingum-Cunge, woof_wrf_hydro.channel:
 the reach branch of drive_CHANNEL with UDMP_OPT = 0, lake outlet reaches
-routing level-pool or pass-through lakes), channel_option 3
+routing level-pool or pass-through lakes, or lake_option 3's reservoirs, in
+the reach branch's reservoir call), channel_option 3
 with level-pool or pass-through lakes or lake_option 3's persistence/level-pool
 hybrid and RFC-forecast reservoirs (woof_wrf_hydro.reservoir_da), GWBASESWCRT
 0, 1, 2 and 3.  GWBASESWCRT = 3 is the 2-D aquifer (woof_wrf_hydro.gw2d):
@@ -40,9 +41,9 @@ basns_area, which only GWBASESWCRT 1/2 allocate, and stops with a
 segmentation fault.  This driver computes what follows (the oracle stands in
 zero-length bucket arrays; none of it is read by the aquifer).  Refused by
 name here or in the namelist mapper: UDMP_OPT = 1 (the NWM user-defined
-mapping, drive_CHANNEL_RSL), lake_option 3 with Route_Link reaches,
+mapping, drive_CHANNEL_RSL),
 GWBASESWCRT = 3 with AGGFACTRT > 1 or gwsoilcpl > 0
-without SUBRTSWCRT/OVRTSWCRT, IMPERV_ADJ, restarts (RESTART_FILE,
+without SUBRTSWCRT/OVRTSWCRT, restarts (RESTART_FILE,
 rst_typ = 1), sys_cpl other than 2, rtFlag = 0 (no SUBRTSWCRT, OVRTSWCRT
 or GWBASESWCRT), channel-only modes.
 
@@ -104,24 +105,13 @@ def refusals(cfg, groups):
         raise namelist.UnportedOption(
             "SUBRTSWCRT = OVRTSWCRT = GWBASESWCRT = 0: rtFlag is 0 (config.F90 :933) and "
             "wrf_cpl_HYDRO returns without routing anything")
-    if int(nl.get("imperv_adj", 0)) != 0:
-        raise namelist.UnportedOption("IMPERV_ADJ: the impervious-fraction adjustment of "
-                                      "disaggregateDomain and the retention depth is not ported")
     if str(nl.get("restart_file", "") or "") or int(nl.get("rst_typ", 0)) == 1:
         raise namelist.UnportedOption("RESTART_FILE / rst_typ = 1: restarting WRF-Hydro's "
                                       "routing state is not ported")
-    if cfg.channel and cfg.channel_option != 3 and cfg.reservoir:
-        raise namelist.UnportedOption(
-            f"lake_option = 3 with channel_option = {cfg.channel_option}: the persistence and "
-            "RFC reservoirs are wired into the diffusive wave's lake loop only; the reach "
-            "routing runs level-pool and pass-through lakes")
     if cfg.gwbaseswcrt == 3 and cfg.gwsoilcpl > 0 and not (cfg.subsurface or cfg.overland):
         raise namelist.UnportedOption(
             "gwsoilcpl > 0 without SUBRTSWCRT or OVRTSWCRT: gwSoilFlux reads the routing "
             "grid's soil moisture, which only disaggregateDomain fills")
-    if cfg.compound_channel:
-        raise namelist.UnportedOption("compound_channel: Muskingum-Cunge's compound channel "
-                                      "is a Route_Link option")
 
 
 class WrfHydroCoupled:
@@ -314,7 +304,7 @@ class WrfHydroCoupled:
             lake_mskrt=lake_reach, chanxi=net["chanxi"], chanyj=net["chanyj"],
             node_area=pad(net["node_area"]), linkid=R["linkid"], to_node=R["to_node"],
             nlinksl=nl, typel=pad(R["typel"], np.int32), lakes=lakes, lake_lookup=lake_of,
-            version=self.cfg.version, **props)
+            version=self.cfg.version, reservoir_da=self.reservoir_da, **props)
         self.qlink1, self.qlink2 = pad(R["qlink1"]), pad(R["qlink2"])
         self.hlink = pad(R["hlink"], fill=-999.0)        # rt_allocate's HLINK = -999
         self.cvol = cp.zeros(ns, cp.float32)

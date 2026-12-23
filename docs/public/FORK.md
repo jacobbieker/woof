@@ -1012,6 +1012,13 @@ fields (area, burn mask, risk, likelihood) also ran on one GPU thread;
 they now run on parallel launches with the serial kernels' words. A
 138 x 138 x 60 fire case with firebrands steps in 22.6 to 24.4 ms instead
 of 31.2 to 32.4 ms on an A6000 (four interleaved pairs, same output words).
+`woof fire-ideal` now fills the landing risk and likelihood
+(`FS_FUEL_SPOTTING_RISK`, `FS_SPOTTING_LKHD`) at each history time, as
+`woof run` does; they stayed zero before. The fields that belong to them
+change too: `FS_COUNT_LANDED_HIST` and `FS_GEN_INST` start again after each
+frame, and `FS_FRAC_LANDED`, `FS_LANDING_MASK`, `FS_FIRE_AREA` and
+`FS_COUNT_RESET` are set. All other fields, and runs without spotting, keep
+their words.
 `woof.radtran`'s two-stream solver can opt in to an energy-conserving
 Lambert surface (`twostream_lambert flux`). By default it keeps libRadtran
 twostr's surface condition, which reflects 2/sqrt(3)*A*F; the opt-in reflects
@@ -1761,6 +1768,14 @@ before, so their output words do not move. Lifted so far:
   = 5). Past 256 levels (128 on Metal) the column arrays sit in the same
   workspace.
 
+Not yet on Metal: default Thompson (`mp_physics` 8) and the aerosol-aware
+fallout (28 and 38) do not compile for columns of 769 to 1,024 levels;
+Apple's compiler stops. Nothing refuses such a run before it starts: it fails
+when the scheme's kernels are first built. The deepest column of these
+schemes tested on Metal is 300 levels; builds for up to 512 levels (and for default Thompson
+768) compile, but no column that deep has been run there. The WRF 4.4
+Thompson generation is a separate kernel and compiles at 1,024.
+
 A scheme that is not lifted yet still refuses a deeper column by name in
 `woof check`; [the level table](LES.md) lists each bound. The deep per-thread
 frames are priced by preflight and are large on a large card. The exception is
@@ -1993,7 +2008,8 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   WRF observation nudging (`obs_nudge_opt = 1`, `--obs-nudging`), with
   WRF's weights and great-circle radii found through a cell KD-tree.
   Observation nudging runs on both the WOOF column route and the MPAS
-  v8.4.2 suite route (R2, one card, cold start), which reads WRF's PBL
+  v8.4.2 suite route (R2, one card; hex checkpoints resume it, a native MPAS
+  restart file alone does not), which reads WRF's PBL
   and surface-layer inputs from the suite's own fields;
 - stochastic physics: SPP (`spp_conv`, `spp_pbl`, `spp_lsm`) on the WOOF
   column route, and `spp_pbl` on the MPAS v8.4.2 suite route (R2, opt-in
@@ -2748,7 +2764,9 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   level-pool reservoirs and `hydro.namelist`. Each piece is bitwise against
   WRF 4.7.1's `hydro/`.
   Also ported: the 2-D groundwater model (`GWBASESWCRT = 3`),
-  `rt_option = 2`, reservoir `lake_option 3` and Route_Link reaches. It is
+  `rt_option = 2`, reservoir `lake_option 3` (on the diffusive wave and on
+  Route_Link reaches), Route_Link reaches and their compound channels
+  (`compound_channel`), and `IMPERV_ADJ` (impervious retention depth). It is
   wired into the forecast route (`--wrf-hydro`, `[wrf_hydro]`), and into
   hex through a conservative cell-to-routing-grid exchange. Unported
   `hydro.namelist` options are refused by name.
@@ -2793,6 +2811,39 @@ default, refused in exact mode. A column gives the words of a run whose `dx` is 
 New SAS (96) needs `nsas_dx_factor=1` with it and Grell-3D (5) `ishallow=1`: without them they read no spacing.
 MPAS v8.4.2 gives Kain-Fritsch each cell's spacing, so on a graded mesh the default (one `dx`) differs from MPAS
 there; the other seven are not in MPAS.
+Details: [mpas-seam.md](../mpas-seam.md).
+
+### Per-cell spacing for the orographic drag on hex meshes (on by default, changes results)
+
+On a graded mesh the column seam's YSU drag (`gwd_opt = 1`) reads each cell's own spacing, as MPAS v8.4.2's
+does. Before, it read the mesh's finest spacing in every cell, and its stress, which goes as 1/dx, was too
+strong in coarse cells. `physics_cell_dx = false` gives the old drag.
+
+| run | YSU drag's spacing |
+|---|---|
+| MPAS suites (`mesoscale_reference`, `convection_permitting`, `hrrrv5`) | each cell's, before and now |
+| plain `--physics-suite arwen_mpas_column` | each cell's, before and now (MPAS's own drag) |
+| the same with any `--physics` option (the general column path), graded mesh | was the finest; now each cell's |
+| the same on a uniform mesh | same words as before |
+| WRF route | one `dx`, same words as before |
+
+The GSL drag (`gwd_opt = 3`) still reads the finest spacing unless `physics_cell_dx = true`. Its large-scale
+drag and blocking, off at 3 km, are then off everywhere on a mesh with 3 km cells.
+
+Correct and exact mode do the same. A checkpoint whose drag read the other spacing is refused by name.
+
+One case, 12 h over the Colorado Rockies, cells of 3.3-21.8 km, 3,258 mountain cells, `gwd_opt = 1`, CUDA;
+MPAS is the port of MPAS's own drag:
+
+| cell size | first-call stress, N/m²: MPAS / one spacing / each cell's | wind in the lowest 500 m, hours 6-12, m/s: same order |
+|---|---|---|
+| under 3.5 km | 3.23 / 3.92 / 3.24 | 4.11 / 3.72 / 4.09 |
+| 3.5-5 km | 4.36 / 6.07 / 4.36 | 4.40 / 3.82 / 4.38 |
+| 5-8 km | 3.42 / 6.46 / 3.43 | 4.80 / 3.90 / 4.77 |
+| 8-12 km | 2.19 / 7.16 / 2.19 | 5.69 / 4.07 / 5.66 |
+| 12-16 km | 1.44 / 6.48 / 1.44 | 6.16 / 3.77 / 6.19 |
+
+The case was compared with MPAS's drag, not with observations.
 Details: [mpas-seam.md](../mpas-seam.md).
 
 ### Blowing-snow sublimation (opt-in, not WRF)
@@ -3728,7 +3779,9 @@ friends). So far:
   it on to others. Without it the option is refused by name. Every closure E3SM's GOTM runs is covered
   (k-epsilon, Mellor-Yamada, the generic length scale, the algebraic ones), word-exact against E3SM's step in
   exact mode in 21 cases. Correct mode adds `woof_e3sm_gotm_redi`, `woof_e3sm_gotm_surface` and
-  `woof_e3sm_gotm_length` (`len_scale_method = 6` gives no NaN where a layer is thicker than those below it). CVMix
+  `woof_e3sm_gotm_length` (`len_scale_method = 6` gives no NaN where a layer is thicker than those below it).
+  Two more faults of that method stay in both modes: upward distances that are too short but positive, and a
+  downward search that in stable water runs almost to the bottom (CONFIGURATION.md says what they do). CVMix
   beside it and columns of fewer than three levels are refused.
   Correction `woof_e3sm_outside_columns` (`woof/hex/mpas_ocean_e3sm/outside_columns.py`)
   clears the velocity fill E3SM's start-up leaves below the sea bed and its

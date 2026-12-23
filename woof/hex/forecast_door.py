@@ -987,11 +987,11 @@ class driver_experimental_environment:
     The frozen regional opener (``open_regional_forecast_v841``) asks
     ``require_regional_anchor`` with no ``experimental`` argument, so it
     reads the lane from ``WOOF_HEX_EXPERIMENTAL_DT`` and from nowhere else.
-    A run opened by ``--experimental-dt`` alone was therefore admitted here,
-    as experimental-unminted, and then refused inside the driver as an
-    unminted class -- the flag and the switch the help calls equivalent were
-    not.  This scope sets the switch for the driver call only and restores
-    whatever was there; a closed lane changes nothing.
+    Without the switch, a run opened by ``--experimental-dt`` alone is admitted
+    here as experimental-unminted and recorded by the driver as an unmatched
+    class, although the help calls the flag and the switch equivalent.  This
+    scope sets the switch for the driver call only and restores whatever was
+    there; a closed lane changes nothing.
     """
 
     def __init__(self, experimental: bool) -> None:
@@ -3961,9 +3961,9 @@ def suite_route_seat_refusal(arguments, environ: Mapping[str, str] | None = None
 def suite_route_obs_nudging_refusal(arguments, environ: Mapping[str, str] | None = None) -> str | None:
     """Admit --obs-nudging on the MPAS suite route, or say why it cannot run there.
 
-    The forcing attaches to the one-card resident dycore from a cold start (mpasphys.runtime_v842,
-    woof.hex.obs_nudging.attach_v842).  Same-host ranks, --hosts, a moving region, local time stepping and the
-    suite route's checkpoints (which carry no report book yet) would accept it and never apply it, or splice it.
+    The forcing attaches to the one-card resident dycore (mpasphys.runtime_v842,
+    woof.hex.obs_nudging.attach_v842), whose checkpoints carry its report book.  Same-host ranks, --hosts, a moving
+    region and local time stepping would accept it and never apply it, or splice it.
     On admission the configuration and observation paths are resolved in place.
     """
     from .fullstep_lts_admission import moving_launch_switches
@@ -3987,11 +3987,8 @@ def suite_route_obs_nudging_refusal(arguments, environ: Mapping[str, str] | None
         where = f"a moving region ({', '.join(moving_launch_switches(environ))}) remaps onto other meshes"
     elif any(getattr(arguments, flag, False) for flag in ("local_timestep", "fullstep_local_timestep")):
         where = "a local time step has no fixed hex step for WRF's obs_ionf clock"
-    elif getattr(arguments, "checkpoint_hours", None) or getattr(arguments, "restart_from", None) is not None:
-        where = ("the suite route's checkpoint carries no observation-nudging report book yet, so a resume would "
-                 "restart WRF's report window and weights")
     if where is not None:
-        return f"HEX_OBS_NUDGING_ROUTE: --obs-nudging runs on the MPAS suite route on one card from a cold start; {where}"
+        return f"HEX_OBS_NUDGING_ROUTE: --obs-nudging runs on the MPAS suite route on one card; {where}"
     arguments.obs_nudging = Path(config).expanduser().resolve()
     arguments.obs_nudging_input = None if reports is None else Path(reports).expanduser().resolve()
     return None
@@ -7400,9 +7397,9 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
 
     binding, driver = _load_drivers(request.repo)
     bind_receipt = _bind(binding, driver, request)
-    # Recorded, not enforced: the regional forecast opener runs the same gate
-    # before a byte reaches the device and refuses there by name.  The block
-    # is what puts the class (and an experimental lane's
+    # Recorded, not enforced: the regional forecast opener asks the same check,
+    # records a refusal as {"matched": false} and runs on.
+    # The block is what puts the class (and an experimental lane's
     # "experimental-unminted" label) into this run's receipt.
     regional = _regional_admission_block(request)
     if regional is not None:
@@ -8259,7 +8256,7 @@ def add_forecast_arguments(parser: argparse.ArgumentParser) -> None:
              "(or [run]) table of WRF's obs_* keys (obs_nudge_wind/temp/mois, obs_coef_*, obs_rinxy, obs_twindo, "
              "obs_ionf, obs_idynin/obs_dtramp, obs_sfcfact/sfcfacr, obs_nudgez*, max_obs, fdda_start/fdda_end, "
              "...); reports within obs_rinxy km on the sphere (a cell KD-tree), one cell is one WRF column; "
-             "both routes on one card, fixed step (the MPAS suite route from a cold start); off by default "
+             "both routes on one card, fixed step; checkpoints continue it; off by default "
              "(woof.hex.obs_nudging)")
     parser.add_argument(
         "--obs-nudging-input", type=Path, default=None, metavar="OBS_DOMAIN101",
