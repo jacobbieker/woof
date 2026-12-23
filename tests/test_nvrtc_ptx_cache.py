@@ -467,6 +467,27 @@ def test_a_shared_compile_of_the_old_header_is_not_kept_for_the_new_one(tmp_path
     assert run() == "image of two"
 
 
+def test_a_header_deleted_after_the_run_began_is_noticed(runtime, headers, monkeypatch):
+    """Its folder tells: the header of the same name found instead is an old file."""
+    import os
+    real, began = os.stat, os.stat(headers).st_ctime + 100.0
+    monkeypatch.setattr(cache, "_process_start", lambda: began)
+
+    def stat(path, *args, **kwargs):
+        row = real(path, *args, **kwargs)
+        return SimpleNamespace(st_ctime=began + 5.0, st_mtime=began + 5.0) if str(path) == str(headers) else row
+
+    source, options = '#include "outer.cuh"\n', (f"-I{headers}",)
+    rows, _ = cache._bound_headers(source, options, "unit.cu")
+    assert cache._why_not_store(rows, source, options, "unit.cu") is None
+    monkeypatch.setattr(cache, "os", SimpleNamespace(stat=stat, lstat=stat, path=os.path))
+    assert "headers was changed" in cache._why_not_store(rows, source, options, "unit.cu")
+
+
+def test_an_include_between_comment_marks_is_seen():
+    assert cache._external_dependencies('// see src/*\n#include "/abs/x.cuh"\n/* x */\n', ())
+
+
 @pytest.mark.parametrize("line", ['#/* a\nb */include "inner.cuh"', '#\\\ninclude "inner.cuh"'])
 def test_a_split_include_line_is_not_kept(runtime, headers, line):
     (headers / "outer.cuh").write_text(line + "\n")
@@ -489,12 +510,13 @@ def test_an_untraced_include_option_is_not_kept(runtime, headers, option):
     assert _statuses() == ["bypass"]
 
 
-def test_a_header_reached_through_a_link_is_not_kept(runtime, headers, tmp_path):
+@pytest.mark.parametrize("line", ['#include "outer.cuh"', '/**/#include "outer.cuh"', '#incl\\\nude "outer.cuh"'])
+def test_a_header_reached_through_a_link_is_not_kept(runtime, headers, tmp_path, line):
     real = tmp_path / "elsewhere"
     real.mkdir()
     (headers / "outer.cuh").rename(real / "outer.cuh")
     (headers / "outer.cuh").symlink_to(real / "outer.cuh")
-    _compile_with(headers)
+    _compile_with(headers, line + "\n")
     assert _statuses() == ["bypass"]
 
 

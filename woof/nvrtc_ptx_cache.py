@@ -37,6 +37,9 @@ def _external_dependencies(source: str, options: tuple[str, ...]) -> bool:
     if re.search(r"^\s*(?:#|%:)\s*(?:include|include_next|import)\b",
                  directive_source, flags=re.MULTILINE):
         return True
+    # A "/*" inside a line comment pairs with a later "*/" and hides what lies between.
+    if any(_INCLUDE_LINE.search(text) for text in _spellings(source)):
+        return True
     # Include paths alone do not read a header, but accepting them would
     # make this key depend on unrecorded external search directories.
     return any(re.match(
@@ -64,12 +67,18 @@ _ODD_DIRECTIVE = re.compile(r"(?:#|%:)[^\S\n]*(?:/\*|\\?\r?\n)[^#]*?\binclude")
 _INCLUDE_LINE = re.compile(r"""^[^\S\n]*(?:\#|%:)[^\S\n]*include[^\S\n]*(?:"([^"\n]+)"|<([^>\n]+)>)""", re.M)
 
 
+def _spellings(text: str):
+    """``text`` as written, with spliced lines joined, and with its comments blanked as well."""
+    joined = re.sub(r"\\\r?\n", "", text)
+    return text, joined, re.sub(r"/\*.*?\*/", " ", joined, flags=re.DOTALL)
+
+
 def _untraced(text: str, folders, traced: set[str]):
     """Why the headers ``text`` names may not be the ones traced, or None."""
     from woof.kernel_dependencies import _BUILTIN
     if _ODD_DIRECTIVE.search(text):
         return "an include line is split over lines or comments"
-    for quoted, angled in _INCLUDE_LINE.findall(text):
+    for quoted, angled in dict.fromkeys(row for form in _spellings(text) for row in _INCLUDE_LINE.findall(form)):
         name = quoted or angled
         found = [folder / name for folder in folders if (folder / name).is_file()]
         if not found and angled in _BUILTIN:
@@ -120,15 +129,18 @@ def _why_not_store(headers, source, options, filename):
 
     The layers below keep images for the life of the process under keys without the headers' bytes
     (woof.kernel_plan's shared compiles, the shipped pack's folder digests). After an edit they can hand back
-    the image of the old text, so a header changed since the process began is never stored.
+    the image of the old text, so nothing is stored when a header changed since the process began, nor when one of
+    their folders did (a header deleted or a folder swapped leaves only old files to look at).
     """
+    from woof.kernel_dependencies import include_roots
     if not headers:
         return None
     try:
-        for name, _ in headers:
-            stat = os.stat(name)
-            if max(stat.st_ctime, stat.st_mtime) > _process_start() - 2.0:
-                return f"{Path(name).name} was changed after this run started"
+        files = [Path(name) for name, _ in headers]
+        for path in dict.fromkeys([*files, *(path.parent for path in files), *include_roots(options)]):
+            if any(max(stat.st_ctime, stat.st_mtime) > _process_start() - 2.0
+                   for stat in (os.stat(path), os.lstat(path))):
+                return f"{path.name} was changed after this run started"
     except OSError as error:
         return str(error)
     return None if _bound_headers(source, options, filename)[0] == headers else "a header changed during the compile"
