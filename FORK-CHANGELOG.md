@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Hex MPAS suite route, `--physics slope_rad=1`: checkpoints and `--restart-from` (and a correct-mode native
+  restart's continuation) now carry the held radiation call, so a split run equals the straight run bit for bit;
+  a resume that changes the slope options is refused by name. MPAS's ocean mixed layer now reads the slope flux,
+  as WRF's does. Off by default; no default result changes.
 - **Changes results** of hex column-route runs with EEPS (`bl_pbl_physics = 16`) or with MYNN's
   `bl_mynn_tkeadvect = true`: the TKE they transport goes back to the dynamics. Before, it restarted from zero every
   step, and an EEPS summer case stopped with non-finite fields. Exact mode too. No default change.
