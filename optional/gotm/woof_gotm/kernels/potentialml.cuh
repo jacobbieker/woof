@@ -34,6 +34,9 @@ __device__ void potentialml(COLUMN_ARGS, int nlev, rk z0b, rk z0s, rk depth)
                 if (j != nlev) {
                     if (j != i + 1) {
                         V(F_LOCAL + 2, i) = S(V(F_LOCAL + 2, i), D(S(integral, V(F_TKE, i)), buoydiff));
+                        // woof, 2026: woof_e3sm_gotm_length. The level sought is in layer j, whose thickness lu lacks
+                        if (g[G_LENGTH_LAYER] != 0.0 && V(F_LOCAL + 2, i) <= 0.0)
+                            V(F_LOCAL + 2, i) = A(V(F_LOCAL + 2, i), V(F_H, j));
                     } else {
                         if (V(F_NN, i) > 9.99999993922529e-09) {
                             V(F_LOCAL + 2, i) = D(M(1.4142135381698608, SQRT(V(F_TKE, i))), SQRT(V(F_NN, i)));

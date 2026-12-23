@@ -12,6 +12,23 @@ releases and is kept as upstream wrote it.
   cell's slope, and with `topo_shading=1` only the diffuse part where terrain hides the sun. It uses the
   WOOF column route's mesh slope fit and shadow march. MPAS v8.4.2 has no such option, so the receipt marks
   them as WRF options. Off by default; no default result changes.
+- WRF-Hydro opt-in: `compound_channel = .true.` runs on Route_Link reaches (channel_option 1/2). Route_Link's
+  TopWdth, TopWdthCC and nCC are read and Muskingum-Cunge routes the compound section above bankfull. It is graded
+  bitwise against WRF 4.7.1's coupled `hydro/`. Before this the option was refused.
+- Container images (`deploy/Dockerfile`) no longer carry the opt-in glibc 2.39 libm (LGPL) or the transcriptions of
+  NVIDIA's `powf` and binary64 libm. In an image, `WOOF_GLIBC239_LIBM64=1`, `WOOF_STRICT_POWF=cuda` and
+  `pixi run build-native-glibc239` are refused by name; mount the sources from a checkout to use the first two.
+  Wheels never had them. No default changes.
+- MPAS-Ocean, E3SM lane, GOTM add-on: `len_scale_method = 6` no longer gives NaN in correct mode
+  (`woof_e3sm_gotm_length`): a parcel's rise that GOTM makes negative ends in the layer where its energy is used up.
+  Only interfaces with a zero or negative rise change; exact mode keeps E3SM's words. No default change (GOTM is opt-in).
+- Metal: `cupy.repeat` by one count runs on the GPU instead of the host; RRTMG's shortwave uses it for the solar
+  flux of the bands. Same words; a 6 h global hex forecast takes the same time.
+- WRF-Hydro opt-in: `--wrf-hydro-version wrf_481` (`[wrf_hydro] version`, `WOOF_WRF_HYDRO_VERSION`) follows WRF
+  4.8.1's `hydro/`. On Route_Link reaches with lakes, a reservoir reach now passes its outflow downstream (4.7.1
+  overwrites it with zero), and an empty `diversions_file` is read. The default stays WRF 4.7.1's words.
+- Licences: the MIT notice of Fraunhofer IWES, for WRF's wind-farm induction and thrust lines, now ships with the
+  wheels (`licenses/LICENSE-FraunhoferIWES-MIT.txt`, named in NOTICE). It was only in the source tree before.
 - Fix (Metal): writing into a sparse matrix's `data`, `indices` or `indptr` changes the matrix, as in CuPy.
   The write was lost without an error.
 - **Results change** for a full-depth Kessler nest under a Thompson parent (`mp_physics` 1 under 8)
@@ -149,6 +166,15 @@ releases and is kept as upstream wrote it.
   Thompson at the mesh bind ("has no vertical-bound row for the hex column"), the `held_suarez`,
   `rrfs_v2_tempo_candidate` and `tempo_edmf` suites included. A scheme on the generic column seam
   is bounded by the engine's own vertical preflight again; TEMPO is held to its 256 levels at the bind.
+- Fix (changes results): the hex column suites handed cumulus schemes a zero moisture-advection rate under
+  the default `config_monotonic`, where MPAS v8.4.2 forms `(qv_new - qv_old)/dt`. `cu_physics` 3, 5, 6, 16 and
+  93 now read the real rate, and the dry-theta rate its matching correction. Both are zero in a region's
+  boundary zone, except in exact mode or with `WOOF_HEX_MPAS_LB1=0`. A restart from an older build reads the
+  old rates for its first step. The MPAS suites, which a run with no physics named takes, already did this.
+  A plain `--physics-suite arwen_mpas_column` run can pick Grell-Freitas (3) by itself, so it changes too. After
+  1 h on a 5 km regional mesh the mean convective rain (interior; edge rings) goes from 0.154 to 0.176 mm and
+  0.325 to 0.165 mm with 3, and with Grell-3D (5) from 0.236 to 0.245 and 4.03 to 0.27: that scheme rained up
+  to 230 mm in the outermost ring before. docs/public/FORK.md has all five schemes.
 - `cumulus_cell_dx` (hex meshes, off by default): Kain-Fritsch (1, 99), KF-CuP, multi-scale KF, KIAPS SAS,
   New SAS, Grell-3D and CAM deep convection read each cell's own spacing instead of the mesh's one nominal
   `dx`, as Grell-Freitas and New Tiedtke already do. New SAS needs `nsas_dx_factor = 1` with
@@ -1750,6 +1776,9 @@ releases and is kept as upstream wrote it.
   formed once per point; word-identical to the per-row `wrf_smag_vd_s` in
   fast and strict numerics (`WOOF_SMAG_VD_MULTI=0` restores one launch per
   row).
+- Streamed (`[tiles]`) forecasts copy a tile's lateral boundary tables to the card in one piece per
+  step, from a host block packed once per forcing interval, instead of about 48 copies a tile. The words are
+  unchanged. `tests/test_step_host_transfers_gpu.py` lists the host transfers a step may make.
 - The Smagorinsky w stress (`diff_opt = 2`) reads face deformations stored once
   (`smag2d_wfaces`, upstream's opt-in route) by default: the words are the per-point
   `wrf_smag_hd_w`'s and no memory is added. `GPUWM_SMAG_W_STRESS_CACHE=0` takes that kernel.

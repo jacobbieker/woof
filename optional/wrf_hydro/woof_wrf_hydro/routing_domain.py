@@ -365,6 +365,20 @@ def _reaches(dom, cfg, ch_lnkrt, route_link_f, route_lake_f):
             v = ds.variables[var]
             v.set_auto_maskandscale(False)
             r[key] = np.asarray(v[...]).reshape(-1).astype(t)
+        # read_route_link_netcdf (module_HYDRO_io.F90 :8975-8986): with
+        # compound_channel the three compound variables are fatal-required;
+        # without it Tw = 0 (Bw > Tw: an effectively infinite bankfull depth)
+        # and Tw_CC, n_CC keep rt_allocate's zeros
+        n0 = np.zeros(nl_, F)
+        r["tw"], r["tw_cc"], r["n_cc"] = n0, n0.copy(), n0.copy()
+        if cfg.compound_channel:
+            for key, var in (("tw", "TopWdth"), ("tw_cc", "TopWdthCC"), ("n_cc", "nCC")):
+                if var not in ds.variables:
+                    raise MissingInput(f"{what} has no variable {var} (compound_channel = "
+                                       ".true. reads TopWdth, TopWdthCC and nCC)")
+                v = ds.variables[var]
+                v.set_auto_maskandscale(False)
+                r[key] = np.asarray(v[...]).reshape(-1).astype(F)
         lakeida = None
         if "NHDWaterbodyComID" in ds.variables:
             v = ds.variables["NHDWaterbodyComID"]
@@ -456,8 +470,8 @@ def _reaches(dom, cfg, ch_lnkrt, route_link_f, route_lake_f):
         nlinksl=n, linkid=r["linkid"], to_node=to_node, typel=typel, lake_lookup=lakeidx,
         order=r["order"], chlon=r["chlon"], chlat=r["chlat"], zelev=r["zelev"],
         musk=r["musk"], musx=r["musx"], chanlen=r["chanlen"], mannn=r["mannn"], so=so,
-        chsslp=r["chsslp"], bw=r["bw"], tw=np.zeros(n, F), tw_cc=np.zeros(n, F),
-        n_cc=np.zeros(n, F), channk=r["channk"], qlink1=q1, qlink2=q2,
+        chsslp=r["chsslp"], bw=r["bw"], tw=r["tw"], tw_cc=r["tw_cc"],
+        n_cc=r["n_cc"], channk=r["channk"], qlink1=q1, qlink2=q2,
         hlink=np.full(n, F(-999.0), F), ch_lnkrt_sl=sl, llinkidindx=llinkidindx,
         reach_sl=reach_sl, lake_reach=lake_reach, gages=gages, lakeida=lakeida)
 

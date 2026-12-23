@@ -14,7 +14,13 @@ the channel (AGGFACTRT = 1; the harness stands in the zero-length bucket
 arrays WRF 4.7.1's HYDRO_ini otherwise faults on), and twice (variants
 "reach" and "musk") with Route_Link reaches in place of the gridded network,
 routed by Muskingum-Cunge (channel_option 2) and Muskingum (1), the lake an
-outlet reach's level pool.  Graded: the network, slopes,
+outlet reach's level pool; the two reach variants are also built from WRF
+4.8.1's hydro/ (``build_coupled.sh ... wrf_481``: variants "reach481" and
+"musk481", run with ``version = "wrf_481"``), whose reach commit passes the
+lake's outflow on downstream; and once (variant "compound") as "reach" with
+compound_channel, Route_Link's TopWdth, TopWdthCC and nCC giving bankfull
+depths of a few centimetres, so the reaches overflow into the compound
+section.  Graded: the network, slopes,
 steepest-descent indices, retention depths and lake mask HYDRO_ini built;
 after every cycle the SMOIS, SH2O and SFCHEADRT handed back to WRF and the
 routing state (routing-grid head, water table, QSTRMVOLRT, QINFLOWBASE,
@@ -65,8 +71,21 @@ VARIANTS = {"": ("coupled-steps.csv", "coupled-sha256sums.txt", "coupled-static.
             "reach": ("coupled-reach-steps.csv", "coupled-reach-sha256sums.txt",
                       "coupled-reach-static.csv"),
             "musk": ("coupled-musk-steps.csv", "coupled-musk-sha256sums.txt",
-                     "coupled-reach-static.csv")}
-REACHES = ("reach", "musk")
+                     "coupled-reach-static.csv"),
+            "compound": ("coupled-compound-steps.csv", "coupled-compound-sha256sums.txt",
+                         "coupled-reach-static.csv"),
+            "reach481": ("coupled-reach481-steps.csv", "coupled-reach481-sha256sums.txt",
+                         "coupled-reach-static.csv"),
+            "musk481": ("coupled-musk481-steps.csv", "coupled-musk481-sha256sums.txt",
+                        "coupled-reach-static.csv")}
+#: the WRF 4.8.1 builds: the synthetic case they share with a 4.7.1 variant
+WRF_481 = {"reach481": "reach", "musk481": "musk"}
+REACHES = ("reach", "musk", "compound", *WRF_481)
+
+
+def _case(variant):
+    """The synthetic case (gen_coupled_inputs' variant) a fixture variant runs."""
+    return WRF_481.get(variant, variant)
 
 
 def _sums(variant=""):
@@ -84,8 +103,11 @@ def test_fixtures_are_the_ones_the_build_hashed(tmp_path, variant):
     for name in ("coupled_harness.F90", "coupled_wrf_stubs.F90", "build_coupled.sh",
                  "gen_coupled_inputs.py"):
         assert sums[name] == hashlib.sha256((ORACLE / name).read_bytes()).hexdigest(), name
+    if variant in WRF_481:
+        assert any("<wrf-4.8.1-checkout>" in line for line in
+                   (FIX / VARIANTS[variant][1]).read_text().splitlines())
     # the inputs regenerate byte for byte
-    _gen().write(tmp_path, variant)
+    _gen().write(tmp_path, _case(variant))
     for name in ("coupled-inputs.txt", "hydro.namelist"):
         assert sums[name] == hashlib.sha256((tmp_path / name).read_bytes()).hexdigest(), name
 
@@ -97,13 +119,37 @@ def _coupled(tmp_path_factory, variant):
 
     g = _gen()
     d = tmp_path_factory.mktemp("coupled")
-    g.write(d, variant)
-    veg, sol = g.vegsoil(variant)
-    nx, ny, _ = g.GRIDS[variant]
+    case = _case(variant)
+    g.write(d, case)
+    veg, sol = g.vegsoil(case)
+    nx, ny, _ = g.GRIDS[case]
     mod = import_module(optin.load("wrf_hydro").__name__ + ".coupled")
     return g, mod.WrfHydroCoupled(d / "hydro.namelist", ix=nx, jx=ny,
                                   zs=soil_centres(g.DZS), vegtyp=veg, soltyp=sol,
-                                  hydro_dt=g.HYDRO_DT, start=datetime.datetime(2020, 1, 1))
+                                  hydro_dt=g.HYDRO_DT, start=datetime.datetime(2020, 1, 1),
+                                  version="wrf_481" if variant in WRF_481 else "wrf_471")
+
+
+@pytest.mark.gpu
+@requires_gpu
+def test_compound_channel_needs_route_links_compound_variables(tmp_path):
+    from importlib import import_module
+
+    import netCDF4
+
+    from woof.wrf_hydro_route import soil_centres
+
+    g = _gen()
+    g.write(tmp_path, "compound")
+    with netCDF4.Dataset(tmp_path / "Route_Link.nc", "a") as ds:
+        ds.renameVariable("TopWdthCC", "TopWdthCC_unused")
+    veg, sol = g.vegsoil("compound")
+    nx, ny, _ = g.GRIDS["compound"]
+    mod = import_module(optin.load("wrf_hydro").__name__ + ".coupled")
+    with pytest.raises(FileNotFoundError, match="TopWdthCC"):
+        mod.WrfHydroCoupled(tmp_path / "hydro.namelist", ix=nx, jx=ny, zs=soil_centres(g.DZS),
+                            vegtyp=veg, soltyp=sol, hydro_dt=g.HYDRO_DT,
+                            start=datetime.datetime(2020, 1, 1))
 
 
 def _static(variant):
@@ -159,11 +205,11 @@ def test_coupling_cycles_are_bitwise_against_wrf_hydro(tmp_path_factory, variant
     with (FIX / VARIANTS[variant][0]).open(newline="") as fh:
         for r in csv.DictReader(fh):
             want[(int(r["cycle"]), r["field"])][int(r["index"])] = int(r["bits"])
-    nx, ny, _ = g.GRIDS[variant]
+    nx, ny, _ = g.GRIDS[_case(variant)]
     smois = cp.zeros((g.NSOIL, ny, nx), cp.float32)
     sh2o = cp.zeros_like(smois)
     head = cp.zeros((ny, nx), cp.float32)
-    for n, (sm, sh, infx, sold) in enumerate(g.cycles(variant), start=1):
+    for n, (sm, sh, infx, sold) in enumerate(g.cycles(_case(variant)), start=1):
         smois[...] = cp.asarray(sm)
         sh2o[...] = cp.asarray(sh)
         c.exchange(smois=smois, sh2o=sh2o, infxsrt=cp.asarray(infx), soldrain=cp.asarray(sold),

@@ -96,6 +96,17 @@ def nudging_clock(layout, moving, *, resumed, steps, dt) -> tuple[str, float]:
     return layout.configs['config_start_time'], span
 
 
+def carried_obs_nudging(arguments, moving, *, resumed):
+    """The resumed checkpoint's observation-nudging report book, or None.  A resume that drops --obs-nudging is refused,
+    as on the WOOF column route: it would run on unforced under the checkpoint's name."""
+    carried = moving.carrier.get('obs_nudging') if resumed else None
+    if carried is not None and getattr(arguments, 'obs_nudging', None) is None:
+        from ..obs_nudging import HexObsNudgingRefusal
+        raise HexObsNudgingRefusal('HEX_OBS_NUDGING_RESTART', 'the checkpoint carries observation nudging; pass '
+                                   '--obs-nudging with the config it was written with')
+    return carried
+
+
 def chemistry_admitted(arguments, execution, moving, physics_map) -> bool:
     """Whether the run keeps the chemistry rows whole: one card on its own mesh, checkpoints included, and no analysis
     cycle (its update of the scalars knows no species rows)."""
@@ -2169,6 +2180,14 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
         state,saved,physics_map=moving.resume_dycore(mesh=mesh,grid=grid,reference=reference,state=state,
                                                      saved=saved,names=names,
                                                      target_grid=getattr(arguments,'grid',None) or arguments.init)
+    dfi_insert=getattr(arguments,'_hex_dfi_insert',None)
+    dfi_filter=getattr(arguments,'_hex_dfi_filter',None)
+    if dfi_insert is not None:
+        # The DFL forecast leg (woof.hex.dfi): the filtered state at the window midpoint replaces the carrier's.
+        if not resumed or physics_map is not None or splits_mesh(execution):
+            raise ValueError('the filtered DFI state goes into a one-card same-mesh resume only')
+        state,saved=dfi_insert.apply(state,saved,carrier_path=getattr(moving,'carrier_path',None),
+                                     carrier=getattr(moving,'carrier',None),names=names)
     if execution is not None:
         state,saved=execution.couple_input(state,saved,mesh,grid,reference)
     chemistry=None
@@ -2541,14 +2560,19 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                 surface_state=lambda: (session.field('diag_physics', 'znt'), ice_regime.nudging_regime(session)))
             receipt['nudging'] = coupling.nudging.receipt()
             print(json.dumps({'nudging': receipt['nudging']}, default=str), flush=True)
+        obs_nudging_carried = carried_obs_nudging(arguments, moving, resumed=resumed)
         if getattr(arguments, 'obs_nudging', None) is not None:
             from ..obs_nudging import attach_v842 as attach_obs_nudging
+            # No steps added: the start the reports' times count from, and the seconds run before this segment.
+            obs_start, obs_seconds = nudging_clock(layout, moving, resumed=resumed, steps=0, dt=dt)
             coupling.obs_nudging = attach_obs_nudging(
                 arguments, session=session, config=config, mesh=mesh, prep_geometry=geometry,
                 geometry_mesh=geometry_mesh, zgrid=grid.vertical_grid.zgrid, names=names, dt=dt, cache=dycore.cache,
-                start_time=layout.configs['config_start_time'], partitioned=nudging_partitioned(execution, moving),
+                start_time=obs_start, partitioned=nudging_partitioned(execution, moving),
                 resumed=bool(resumed) or bool(layout.configs.get('config_do_restart', False)),
-                physics_geometry=getattr(coupling.nudging, 'physics_geometry', None))
+                physics_geometry=getattr(coupling.nudging, 'physics_geometry', None),
+                carried=obs_nudging_carried, restart_seconds=obs_seconds)
+            dycore.obs_nudging = coupling.obs_nudging   # the checkpoint's carrier reads it (moving_v842.carrier_payload)
             receipt['obs_nudging'] = coupling.obs_nudging.receipt()
             print(json.dumps({'obs_nudging': receipt['obs_nudging']}, default=str), flush=True)
         # --w-damping and --inflow-perturbation (the door resolved them: forecast_door._resolve_w_damping /
@@ -2908,6 +2932,9 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             # A SIGTERM stops a one-process run at its next step boundary (woof.hex.stop_signal), after the step's
             # frame and receipt; its output closes as on any exit. LTS classes stop at their coordinator's macro
             # boundary (lts_v842.run_lts_classes), and ranks keep the stop they had.
+            # The DFL filter leg (woof.hex.dfi): WRF's weights over every committed state, step 0 included.
+            if dfi_filter is not None:
+                dfi_filter.bind(dt=dt, steps=steps, cp=dycore.cp, adaptive=adaptive, execution=execution)
             from ..stop_signal import stepping as _stop_stepping
             stop_loop = _stop_stepping('mpas') if execution is None else None
             if stop_loop is not None:
@@ -3044,6 +3071,8 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                         records.append_calls(calls_path, step=step, calls=session.driver.calls)
                     else:
                         records.append(calls_path, json.dumps(dict(step=step,calls=session.driver.calls))+'\n')
+                if dfi_filter is not None:
+                    dfi_filter.sample(step, dycore.atmosphere)
                 if balance is not None:
                     # Step 0 is the initial state; then every step, as the ArWen route samples its macro steps.
                     balance.sample(balance.view, float(step)*float(dt), dycore.cp)
@@ -3171,6 +3200,12 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                               names=names,layout=layout,dt=dt if adaptive is None else float(adaptive.row))
                 receipt.update(moving.receipt())
             output.close()
+            if dfi_filter is not None:
+                # After every frame and the midpoint seal: the filtered state never reaches this leg's output.
+                dfi_filter.finish(dycore, mesh=mesh, scalar_names=names)
+                receipt['dfi_filter'] = dfi_filter.receipt()
+            if dfi_insert is not None:
+                receipt['dfi_insert'] = dfi_insert.receipt()
             if getattr(session, 'ocean_pwp', None) is not None:
                 receipt['ocean_pwp'] = session.ocean_pwp.receipt()
             if getattr(session, 'ocean_coupled', None) is not None:
