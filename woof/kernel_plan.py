@@ -692,12 +692,12 @@ _reported: set = set()
 
 def kernel_names(source: str) -> str:
     """The first kernels a source defines, to name a unit that carries no name."""
-    names = re.findall(r"__global__\s+void\s+(\w+)", source)
+    names = re.findall(r"__global__\s+(?:\w+(?:\([^)]*\))?\s+){0,2}?void\s+(\w+)", source)
     return ", ".join(names[:3]) + (", ..." if len(names) > 3 else "") if names else "a generated kernel"
 
 
 def report_warm_up_failure(name: str, error: BaseException, *, compiling: bool = False) -> None:
-    """Print, once per process, which kernel a warm-up could not build and why.
+    """Print, once per failure, which kernel a warm-up could not build and why.
 
     A warm-up compiles beside the input read and never ends the run: the run
     may not launch that kernel, and one it launches is compiled again, where a
@@ -714,11 +714,10 @@ def report_warm_up_failure(name: str, error: BaseException, *, compiling: bool =
     # A loader that asks again for a refused compile is one failure: same words but the scratch file's name.
     said = re.sub(r"/\S*/", "", " ".join(lines))
     with _lock:
-        if name in _reported or (not compiling and ("compile", said) in _reported):
+        # Two compile requests of one name (a unit's other defines) that fail differently are two failures.
+        if (name, said) in _reported or (not compiling and (name in _reported or said in _reported)):
             return
-        _reported.add(name)
-        if compiling:
-            _reported.add(("compile", said))
+        _reported.update((name, (name, said), said) if compiling else (name, (name, said)))
     try:
         sys.stderr.write(f"{WARM_UP_FAILURE} {name}: {type(error).__name__}: {' | '.join(lines[:3])[:600]}. "
                          "A run that launches it stops there.\n")

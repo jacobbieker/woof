@@ -263,6 +263,18 @@ def test_a_generated_unit_is_named_by_its_kernels():
 
     assert kernel_names('extern "C" __global__ void a_col(int n) {} extern "C" __global__  void b(') == "a_col, b"
     assert kernel_names("int x;") == "a generated kernel"
+    assert kernel_names("__global__ __launch_bounds__(64, 8) void c( __global__ M471_LAUNCH void d(") == "c, d"
+
+
+def test_a_second_kernel_that_fails_differently_is_not_dropped(monkeypatch, capsys):
+    from woof import kernel_plan
+
+    monkeypatch.setattr(kernel_plan, "_reported", set())
+    for error in ("k.cu(3): error: no", "k.cu(9): error: too deep", "k.cu(3): error: no"):
+        kernel_plan.report_warm_up_failure("ice_col", RuntimeError(error), compiling=True)
+    kernel_plan.report_warm_up_failure("ice_col", type("CompileException", (Exception,), {})("again"))
+    said = capsys.readouterr().err.splitlines()
+    assert len(said) == 2 and "error: no" in said[0] and "too deep" in said[1]
 
 
 def test_more_than_one_visible_card_is_not_warmed(monkeypatch):
