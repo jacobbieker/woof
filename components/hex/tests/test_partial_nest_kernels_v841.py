@@ -177,6 +177,38 @@ def _built(case):
     return envelope.build(case)[0]
 
 
+def _seen(monkeypatch):
+    """The hooked kernels launched from here on."""
+    names, before = set(), partial_nest_run.ChildTop.before
+
+    def record(self, name, args):
+        names.add(name)
+        return before(self, name, args)
+    monkeypatch.setattr(partial_nest_run.ChildTop, "before", record)
+    return names
+
+
+def _words(nest):
+    import cupy as cp
+    atmosphere = nest.child_driver.atmosphere
+    return [cp.asnumpy(x).tobytes() for x in (
+        atmosphere.saved.vertical_velocity, atmosphere.saved.theta_m, atmosphere.state.scalars)]
+
+
+def _two_tracers(monkeypatch):
+    """The bubble case (dry) carrying two passive tracers that differ."""
+    from dataclasses import replace
+    from woof.verify import hex_partial_nest_envelope as envelope
+    host_case = envelope.host_case
+
+    def with_tracers(*args, **kwargs):
+        h = host_case(*args, **kwargs)
+        zg = np.asarray(h.vertical.zgrid, np.float64)
+        q = 0.01 * np.exp(-0.5 * (zg[1:] + zg[:-1]) / 2500.0)
+        return replace(h, state=replace(h.state, scalars=np.stack([q, 1.0 - 20.0 * q]).astype(np.float32)))
+    monkeypatch.setattr(envelope, "host_case", with_tracers)
+
+
 @pytest.mark.parametrize("case, kernel, what", [
     ("bubble", "acoustic_column_solve_fused_regional_v841", "column solve"),
     ("humid_bubble", "transport_vertical_flux_hoist", "scalar flux"),
@@ -188,26 +220,63 @@ def test_a_run_with_an_unhooked_kernel_stops(monkeypatch, case, kernel, what):
     assert kernel in cache.HOOKED
     monkeypatch.setattr(cache, "HOOKED", cache.HOOKED - {kernel})
     nest = _built(case)
-    with pytest.raises(RuntimeError, match=f"interface saw 0 {what} launches"):
+    with pytest.raises(RuntimeError, match=f"interface saw 0 of [0-9]+ {what} steps"):
         partial_nest_run.run(nest, 1)
 
 
-def test_every_form_of_the_column_solve_is_coupled(monkeypatch):
-    """The fused, split and one-kernel solves give the child the same words,
-    each through its own hooked kernel."""
-    _device()
-    import cupy as cp
+FUSED, SPLIT, CHECK, HOIST = ("WOOF_HEX_FUSED_COL_SOLVE", "WOOF_HEX_REGIONAL_ACOUSTIC_SPLIT",
+                              "WOOF_HEX_REGIONAL_ACOUSTIC_SPLIT_CHECK", "WOOF_HEX_REGIONAL_TRANSPORT_HOIST")
+
+
+def test_every_form_of_the_hooked_kernels_is_coupled(monkeypatch):
+    """Each form of the column solve and of the scalar flux launches its own
+    hooked kernel, and all give the child the same words.  With the split
+    form's own check, one substep runs the one-kernel form too."""
+    names = _seen(monkeypatch)
+    column, flux = partial_nest_run.PartialTopKernelCache.COLUMN, partial_nest_run.PartialTopKernelCache.SCALAR_FLUX
     got = {}
-    for form, env in (("fused", {}), ("split", {"WOOF_HEX_FUSED_COL_SOLVE": "0"}),
-                      ("one", {"WOOF_HEX_FUSED_COL_SOLVE": "0", "WOOF_HEX_REGIONAL_ACOUSTIC_SPLIT": "0"})):
-        for name in ("WOOF_HEX_FUSED_COL_SOLVE", "WOOF_HEX_REGIONAL_ACOUSTIC_SPLIT"):
+    for form, env, solves, fluxes in (
+            ("default", {}, {"acoustic_column_solve_fused_regional_v841"}, {"transport_vertical_flux_hoist"}),
+            ("split", {FUSED: "0"}, {"acoustic_column_pre_regional_v841"}, {"transport_vertical_flux_hoist"}),
+            ("split, checked", {FUSED: "0", CHECK: "1"},
+             {"acoustic_column_pre_regional_v841", "acoustic_column_solve_regional_v841"},
+             {"transport_vertical_flux_hoist"}),
+            ("oldest", {FUSED: "0", SPLIT: "0", HOIST: "0"},
+             {"acoustic_column_solve_regional_v841"}, {"transport_vertical_flux"})):
+        for name in (FUSED, SPLIT, CHECK, HOIST):
             monkeypatch.delenv(name, raising=False)
         for name, value in env.items():
             monkeypatch.setenv(name, value)
-        nest = _built("bubble")
+        nest = _built("humid_bubble")
+        names.clear()
         partial_nest_run.run(nest, 2)
-        saved = nest.child_driver.atmosphere.saved
-        got[form] = [cp.asnumpy(getattr(saved, name)).tobytes() for name in ("vertical_velocity", "theta_m")]
-        assert np.abs(np.frombuffer(got[form][0], np.float32)).max() > 0.0
-    assert got["split"] == got["fused"]
-    assert got["one"] == got["fused"]
+        assert (names & column, names & flux) == (solves, fluxes), form
+        got[form] = _words(nest)
+    for form in got:
+        assert got[form] == got["default"], form
+
+
+def test_tracer_groups_each_get_the_interface_flux(monkeypatch):
+    """Two tracers in one launch and in a launch each give the same words."""
+    _device()
+    _two_tracers(monkeypatch)
+    got = []
+    for elements in (None, "1"):
+        if elements:
+            monkeypatch.setenv("WOOF_HEX_REGIONAL_SCALAR_CHUNK_ELEMENTS", elements)
+        nest = _built("bubble")
+        assert nest.ns == 2
+        partial_nest_run.run(nest, 2)
+        got.append(_words(nest))
+    assert got[0] == got[1]
+
+
+def test_a_band_without_scalar_advection_runs(monkeypatch):
+    from dataclasses import replace
+    from woof.verify import hex_partial_nest_envelope as envelope
+    config = envelope.dycore_config
+    monkeypatch.setattr(envelope, "dycore_config",
+                        lambda *a, **k: replace(config(*a, **k), config_scalar_advection=False))
+    nest = _built("bubble")
+    partial_nest_run.run(nest, 1)
+    assert nest.child_driver.config.config_scalar_advection is False

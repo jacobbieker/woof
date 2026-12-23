@@ -12,8 +12,9 @@ releases and is kept as upstream wrote it.
   Every release from `metal-v1.1.6.1` (2026-11-08) has the fault. It was reachable from the Python API only: no
   forecast command starts such a band. In the envelope the child's theta' error was 0.093 K, where it should be
   0.004 K (gravity wave) and 0.050 K (bubble); both are back to those values. Since the 1.2.0 sync the
-  scalars' flux through the interface was missing too. A run now stops if the step uses a kernel the band
-  does not act on.
+  scalars' flux through the interface was missing too. With several scalars cut into tracer groups
+  the flux was always missing; each group now gets it. A run now stops if its column solve or scalar flux uses a
+  kernel the band does not act on.
 - WRF-Hydro opt-in: a forecast coupled to WRF-Hydro (`--wrf-hydro`) writes checkpoints and resumes from them.
   The checkpoint carries the whole routing state (soil and heads on the routing grid, channels, lakes and
   reservoirs, bucket and aquifer, accumulators, clocks). A resumed run takes the same words as one never

@@ -159,8 +159,8 @@ class PartialTopKernelCache(KernelCache):
     """The child driver's kernel cache: every kernel resolves exactly as in
     :class:`KernelCache`; the ones the interface needs to see are wrapped."""
 
-    #: The column solves (one launch an acoustic substep) and the scalars' vertical flux (one a tracer group and RK
-    #: stage), in every form the regional step launches; :meth:`ChildTop.check_hooks` stops a run that uses another.
+    #: The column solves (once an acoustic substep) and the scalars' vertical flux (once a tracer group and RK stage),
+    #: in every form the regional step launches; :meth:`ChildTop.check_hooks` stops a run that uses another.
     COLUMN = frozenset({
         "acoustic_column_solve_v841", "acoustic_column_pre_v841", "acoustic_column_pre_regional_v841",
         "acoustic_column_solve_regional_v841", "acoustic_column_solve_fused_regional_v841",
@@ -310,7 +310,7 @@ class PartialTopDriver(CudaDryDycoreDriver):
     def _step_device_v841(self, *args: Any, **kwargs: Any) -> Any:
         self.pn.begin_step()
         result = super()._step_device_v841(*args, **kwargs)
-        if self.pn.ns:
+        if self.pn.ns and self.config.config_scalar_advection:
             self.pn.check_hooks("scalar flux", self.pn.scalar_stage, 3)
         return result
 
@@ -397,8 +397,9 @@ class ChildTop:
         self.stage = 0
         self.coefficient_calls = 0
         self.small_step = 1
-        self.column_calls = 0
+        self.column_steps: set[int] = set()   # the stage's substeps whose column solve was seen
         self.scalar_stage = 0
+        self.scalar_first = 0      # the stage's scalars done so far (tracer groups)
         self.rw_save = None
         self.cache = nest.child_cache
         #: Hooks switched off by name (measurement and diagnosis only):
@@ -411,7 +412,7 @@ class ChildTop:
             self.nest.child_config.config_dt)
 
     def begin_step(self) -> None:
-        self.scalar_stage = 0
+        self.scalar_stage = self.scalar_first = 0
         self.cache.pn_hooks = self
 
     def begin_subcycle(self, state: Any, schedule: Any, substep: int) -> None:
@@ -448,7 +449,7 @@ class ChildTop:
 
     def begin_stage(self) -> None:
         self.stage += 1
-        self.column_calls = 0
+        self.column_steps.clear()
         self._interp_planes(self._frac(self._stage_reference_seconds(self.stage)))
 
     # -- the acoustic step -------------------------------------------------
@@ -479,7 +480,7 @@ class ChildTop:
         if name == "acoustic_prepare_v841":
             self.small_step = int(args[2])
         elif name in PartialTopKernelCache.COLUMN:
-            self.column_calls += 1
+            self.column_steps.add(self.small_step)
             if "column" in self.disabled:
                 return
             dts = float(args[2])
@@ -495,15 +496,17 @@ class ChildTop:
 
     def after(self, name: str, args: tuple) -> None:
         if name in PartialTopKernelCache.SCALAR_FLUX:
-            self.scalar_stage += 1
+            ntracers, nlev, first, stage = int(args[0]), int(args[1]), self.scalar_first, self.scalar_stage
+            self.scalar_first += ntracers
+            if self.scalar_first >= self.ns:
+                self.scalar_stage, self.scalar_first = stage + 1, 0
             if "scalar_flux" in self.disabled:
                 return
-            ntracers, nlev = int(args[0]), int(args[1])
-            if nlev != self.k or ntracers != self.ns:
+            if nlev != self.k:
                 return
             dt = float(self.nest.child_config.config_dt)
             offsets = (0.0, dt / 3.0, dt / 2.0)
-            frac = self._frac(offsets[min(self.scalar_stage, 3) - 1])
+            frac = self._frac(offsets[min(stage, 2)])
             q = _cp().empty_like(self.stage_q)
             a, b = self.nest.a, self.nest.b
             n = int(a.scalars.size)
@@ -511,7 +514,7 @@ class ChildTop:
             self.kernels.launch("pn_scalar_flux_top_v841", ntracers * self.nc, (
                 I32(ntracers), I32(self.k), I32(self.nc), F32(args[3]), self.scheme,
                 self.nest.fzm_top, self.nest.fzp_top, args[4], args[5],
-                q[0], q[1], args[8]))
+                q[0, first:], q[1, first:], args[8]))
 
     # -- the big step ---------------------------------------------------------
     def big_step_flux(self, name: str, args: tuple) -> None:
@@ -538,12 +541,12 @@ class ChildTop:
     def check_hooks(what: str, seen: int, expected: int) -> None:
         """Stop where the step launched a kernel the interface does not know: the child would run uncoupled there."""
         if seen != expected:
-            raise RuntimeError(f"partial band: the interface saw {seen} {what} launches, not {expected}; the regional "
-                               "step uses a kernel that PartialTopKernelCache does not hook")
+            raise RuntimeError(f"partial band: the interface saw {seen} of {expected} {what} steps; the regional step "
+                               "uses a kernel that PartialTopKernelCache does not hook")
 
     def recover_top(self, saved_state: Any, acoustic: Any, acoustic_steps: int,
                     state: Any, diag: Any, flux_w: Any) -> None:
-        self.check_hooks("column solve", self.column_calls, acoustic_steps)
+        self.check_hooks("column solve", len(self.column_steps), acoustic_steps)
         if "recover" in self.disabled:
             return
         stage = self.schedule.stages[self.stage - 1]
@@ -1002,7 +1005,8 @@ RESTART_SCRATCH = {
     "ChildTop": {
         **dict.fromkeys((
             "stage_planes", "stage_edges", "stage_q", "saved_th", "_tmp_cells", "rw_save",
-            "schedule", "stage", "coefficient_calls", "column_calls", "small_step", "scalar_stage", "sub_start",
+            "schedule", "stage", "coefficient_calls", "column_steps", "small_step", "scalar_stage", "scalar_first",
+            "sub_start",
             "step_frac0", "step_span", "sub_frac0"), "transient"),
         **dict.fromkeys(("nest", "k", "nc", "ne", "ns", "kernels", "cache", "scheme",
                          "disabled"), "host"),
