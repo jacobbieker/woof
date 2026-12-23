@@ -1838,6 +1838,11 @@ class PhysicsDriver:
         if c.active("pbl") and c.active("surface_layer") and due:
             glue("allocate_pbl")
             run("pbl")
+            # WOOF's &madwrf config_tracer_pblmix = 1 (madwrf_v842): WRF's post-PBL tracer diff4d on the
+            # PBL's own EXCH_H (module_pbl_driver.F:2305-2313).  Absent otherwise.
+            mixer = getattr(pools, "madwrf", None)
+            if mixer is not None:
+                mixer.after_pbl(pools, dt=float(self.manager.scheme_dt["pbl"]))
             glue("deallocate_pbl")
         # GWDO adds to the PBL tendencies (mpas_atmphys_driver_gwdo.F:540-547), so it follows the PBL.
         if c.active("gwdo") and due:
