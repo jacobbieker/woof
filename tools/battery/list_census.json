@@ -1707,7 +1707,7 @@
    "environment": {
     "GPUWM_NO_LOCAL_GPU": "1"
    },
-   "collected_total": 74886,
+   "collected_total": 74892,
    "files": {
     "tests/test_rrtmg_fast_sw_own_kernels.py": 4,
     "tests/test_fast_defaults_scope.py": 12,
@@ -4355,6 +4355,7 @@
     "tests/test_zarr_reader_contract.py": 5,
     "tests/test_nextgen_configuration.py": 4,
     "tests/test_every_test_file_is_listed.py": 3,
+    "tests/test_record_gpu_shard.py": 3,
     "tests/test_cyclone_acquisition.py": 5,
     "tests/test_cyclone_tracks_setup.py": 21,
     "tests/test_forecast_gpu.py": 14,
