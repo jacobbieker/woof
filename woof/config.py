@@ -3255,9 +3255,9 @@ _RUN_CONFIG_INIT_FIELDS = frozenset(f.name for f in fields(RunConfig) if f.init)
 RunConfig.__init__ = _umbrella_resolved_as_in_toml(RunConfig.__init__)
 
 
-def _validate_solar_tsi(cfg) -> None:
-    """solar_tsi_opt and its keys (woof.spacewx.solar_irradiance)."""
-    opt, source, mode = cfg.solar_tsi_opt, cfg.solar_tsi_source, cfg.solar_tsi_mode
+def validate_solar_tsi_keys(opt, source, mode) -> bool:
+    """solar_tsi_opt, solar_tsi_source and solar_tsi_mode; True when on.
+    Shared by the WRF route and hex's MPAS suite route."""
     if type(opt) is not int or opt not in (0, 1):
         raise ConfigurationRefused(
             f"solar_tsi_opt={opt!r} must be 0 (WRF's 1370 W m-2 solar constant) "
@@ -3273,11 +3273,18 @@ def _validate_solar_tsi(cfg) -> None:
             raise ConfigurationRefused(
                 "solar_tsi_source/solar_tsi_mode are set but solar_tsi_opt = 0, "
                 "so they would do nothing; set solar_tsi_opt = 1 or drop them")
-        return
+        return False
     if not source.strip():
         raise ConfigurationRefused(
             "solar_tsi_opt = 1 needs solar_tsi_source: a TSI CSV "
             "(YYYY-MM-DD,W m-2) or NOAA CDR netCDF path, or 'nrlssi2'")
+    return True
+
+
+def _validate_solar_tsi(cfg) -> None:
+    """solar_tsi_opt and its keys (woof.spacewx.solar_irradiance)."""
+    if not validate_solar_tsi_keys(cfg.solar_tsi_opt, cfg.solar_tsi_source, cfg.solar_tsi_mode):
+        return
     if not radiation_scheme_ids(cfg)[1]:
         raise ConfigurationRefused(
             "solar_tsi_opt = 1 scales the shortwave, but no shortwave scheme "

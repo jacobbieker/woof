@@ -39,6 +39,10 @@ import pytest
 # The battery's compile-option, oracle and replay tests pin the strict route, the one that is bitwise to
 # native MPAS, so the battery names strict, and so does every subprocess it starts.  Tests of the fast
 # default select it themselves (test_numerics.py).
+_NUMERICS_OVERRIDDEN = [
+    f"{_name}={os.environ[_name]}"
+    for _name in ("WOOF_HEX_NUMERICS", "GPUWM_NUMERICS", "WOOF_NUMERICS")
+    if os.environ.get(_name, "strict").strip().lower() not in ("", "strict")]
 os.environ["WOOF_HEX_NUMERICS"] = "strict"
 os.environ["WOOF_DETERMINISTIC"] = "1"   # the battery grades words (woof/determinism.py)
 os.environ["GPUWM_NUMERICS"] = "strict"
@@ -244,6 +248,15 @@ def _pinned_lane_names_its_versions(request):
         return
     with pinned_lane():
         yield
+
+
+def pytest_terminal_summary(terminalreporter) -> None:
+    """One line when the run was asked for other numerics than the strict set above."""
+    if _NUMERICS_OVERRIDDEN:
+        terminalreporter.write_sep("=", "these tests ran in STRICT numerics")
+        terminalreporter.write_line(
+            f"  components/hex/tests/conftest.py overrides {', '.join(_NUMERICS_OVERRIDDEN)}. "
+            "A test of the fast route selects it itself (test_numerics.py).")
 
 
 def pytest_configure(config: pytest.Config) -> None:

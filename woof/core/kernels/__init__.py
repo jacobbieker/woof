@@ -2006,6 +2006,15 @@ def module_source_int_defines(
                 text, name, int(given[column_workspace.UNITS[name]]))[0]
         return _preamble(kernel_dir) + prefix + "\n" + text
     if name in _HEADERS_NEED_INT_DEFINES:
+        from woof.core import column_workspace
+        given = dict(defines)
+        if (given.get(column_workspace.WORKSPACE_DEFINE)
+                and name in column_workspace.FRAME_UNITS):
+            return (_preamble(kernel_dir) + prefix + "\n"
+                    + column_workspace.unit_to_workspace(
+                        _extra_header_text(name, kernel_dir, fast_libm=use_fast_libm)
+                        + _unit_text(name, kernel_dir, fast_libm=use_fast_libm),
+                        name, int(given[column_workspace.FRAME_UNITS[name]]))[0])
         return (_preamble(kernel_dir) + prefix + "\n"
                 + _extra_header_text(name, kernel_dir, fast_libm=use_fast_libm)
                 + _unit_text(name, kernel_dir, fast_libm=use_fast_libm))

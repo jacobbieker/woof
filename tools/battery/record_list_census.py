@@ -22,7 +22,9 @@ tree it lives in.
 A listed file that collects nothing under the leg's marker expression is
 REFUSED here rather than recorded as zero: that is the silent-deselection
 class tools/battery/no_silent_deselection.py exists for, and the census
-test ``test_no_census_row_records_zero_tests`` says the same thing.
+test ``test_no_census_row_records_zero_tests`` says the same thing.  The one
+exception is a file that guard names as not collected in this tree, such as a
+test of an engine tool Recast WOOF leaves out: it keeps its recorded count.
 """
 
 from __future__ import annotations
@@ -35,6 +37,8 @@ import subprocess
 import sys
 from collections import OrderedDict
 from pathlib import Path
+
+from tools.battery.no_silent_deselection import EXCUSED
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CENSUS_PATH = REPO_ROOT / "tools" / "battery" / "list_census.json"
@@ -49,7 +53,8 @@ def _listed(list_path: Path) -> list[str]:
     return entries
 
 
-def _collect(entries: list[str], markexpr: str, environment: dict) -> dict:
+def _collect(entries: list[str], markexpr: str, environment: dict, recorded: dict | None = None) -> dict:
+    """Each entry's test count; an entry the guard excuses in this tree keeps its count from ``recorded``."""
     env = dict(os.environ)
     env.update({k: str(v) for k, v in environment.items()})
     # This child measures the new floor. The old floor cannot veto its own
@@ -70,9 +75,17 @@ def _collect(entries: list[str], markexpr: str, environment: dict) -> dict:
     # Pytest can emit node IDs before reporting an import/collection error.
     # Those partial counts must never replace the last complete census.
     if proc.returncode not in (0, 5):
-        sys.stderr.write(proc.stdout[-4000:])
+        # The guards name the files before a long tail of pytest warnings, so the tail alone loses the reason.
+        said = "\n".join(line for line in proc.stdout.splitlines() if "::" not in line).strip()
+        sys.stderr.write(said if len(said) <= 12000 else said[:8000] + "\n[...]\n" + said[-4000:])
+        sys.stderr.write("\n")
         sys.stderr.write(proc.stderr[-4000:])
         raise SystemExit(f"collection failed (rc={proc.returncode})")
+    for line in proc.stdout.splitlines():
+        if line.startswith(EXCUSED):
+            entry = line[len(EXCUSED):].split(":", 1)[0]
+            if counts.get(entry) == 0:
+                counts[entry] = (recorded or {}).get(entry, 0)
     return counts
 
 
@@ -95,7 +108,7 @@ def _record() -> dict:
     legs = OrderedDict()
     for leg, body in census["legs"].items():
         entries = _listed(REPO_ROOT / body["list"])
-        counts = _collect(entries, body["markexpr"], body.get("environment", {}))
+        counts = _collect(entries, body["markexpr"], body.get("environment", {}), body["files"])
         zero = [e for e, n in counts.items() if n == 0]
         if zero:
             raise SystemExit(

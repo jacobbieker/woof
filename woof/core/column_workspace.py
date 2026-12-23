@@ -50,7 +50,11 @@ FRAME_UNITS = {
     "refl": "REFL_KMAX",
     "wdm6_refl": "REFL_KMAX",
     "wdm7_refl": "REFL_KMAX",
+    "goddard": "GDD_MAX_LEVELS",
 }
+
+#: Integer constants a unit's array bounds name beside its capacity.
+_BOUND_CONSTANTS = {"goddard": {"nband_sw": 11, "nband_lw": 10}}
 
 #: Local frame each :data:`FRAME_UNITS` unit keeps on the workspace route.
 #: Driver readings (max over the unit's launched kernels and both
@@ -64,6 +68,7 @@ WORKSPACE_FRAME_BYTES = {
     "refl": 1024,
     "wdm6_refl": 1024,
     "wdm7_refl": 1024,
+    "goddard": 2048,
 }
 
 #: Entry kernels of :data:`FRAME_UNITS` that run one thread for one column
@@ -119,25 +124,32 @@ def capacity(nz: int) -> int:
 #: they did not.
 METAL_THREAD_MEMORY = frozenset({"wsm7", "wdm7"})
 
+#: Units whose in-frame form Metal's compiler builds only to fewer levels.
+METAL_FRAME_LEVELS = {"goddard": 128}
+
 
 def uses_workspace(nz: int, unit: str = "", backend: str | None = None) -> bool:
     """``backend`` is the card's being priced; a launch leaves it to the running one."""
-    if unit in METAL_THREAD_MEMORY:
+    limit = FRAME_CAPACITIES[-1]
+    if unit in METAL_THREAD_MEMORY or unit in METAL_FRAME_LEVELS:
         from woof.backend import active
         if (backend or active()) == "mlx":
-            return False
-    return capacity(nz) > FRAME_CAPACITIES[-1]
+            if unit in METAL_THREAD_MEMORY:
+                return False
+            limit = min(limit, METAL_FRAME_LEVELS[unit])
+    return capacity(nz) > limit
 
 
 def unit_defines(unit: str, nz: int) -> tuple[tuple[str, int], ...]:
     """The integer defines the unit compiles with for ``nz`` levels.
 
-    A :data:`FRAME_UNITS` unit asks here only above 256 levels."""
+    A :data:`FRAME_UNITS` unit asks here only where it takes the workspace."""
     cap = capacity(nz)
-    if unit in FRAME_UNITS and cap <= FRAME_CAPACITIES[-1]:
+    deep = uses_workspace(nz, unit)
+    if unit in FRAME_UNITS and not deep:
         raise ValueError(f"{unit} keeps its own level tiers at {nz} levels")
     defines = ((UNITS.get(unit) or FRAME_UNITS[unit], cap),)
-    return defines + ((WORKSPACE_DEFINE, 1),) if cap > FRAME_CAPACITIES[-1] else defines
+    return defines + ((WORKSPACE_DEFINE, 1),) if deep else defines
 
 
 def _elements(expression: str, macro: str, cap: int) -> int:
@@ -236,11 +248,13 @@ _PRELUDE = (
     "          * GPUWM_CWS_STRIDE + offset;\n"
     "}}\n")
 
-_UNIT_SIZES = {**_SIZES, "unsigned char": 1}
+_UNIT_SIZES = {**_SIZES, "unsigned char": 1, "GReal": 8}
 _UNIT_DECLARATION = re.compile(
-    r"(?m)^(?P<indent>[ \t]*)(?P<type>unsigned char|float|double|int|bool)[ \t]+"
-    r"(?P<items>[A-Za-z_]\w*[ \t]*\[[^\]\n]*\]\s*"
-    r"(?:,\s*[A-Za-z_]\w*[ \t]*\[[^\]\n]*\]\s*)*);")
+    r"(?m)^(?P<indent>[ \t]*)(?P<type>unsigned char|float|double|int|bool|GReal)[ \t]+"
+    r"(?P<items>[A-Za-z_]\w*[ \t]*\[[^\]\n]*\]\s*(?:=\s*\{0?\}\s*)?"
+    r"(?:,\s*[A-Za-z_]\w*[ \t]*\[[^\]\n]*\]\s*(?:=\s*\{0?\}\s*)?)*);")
+_UNIT_VIEWS = re.compile(r"(?m)^[ \t]*(?P<type>GArray<(?:GReal|float),\d>)[ \t]+\w+=\{.*;[ \t]*$")
+_UNIT_ITEM = re.compile(r"([A-Za-z_]\w*)[ \t]*\[([^\]\n]*)\]\s*(=\s*\{0?\})?")
 _ENTRY = re.compile(r'extern "C" __global__\s+void\s+(\w+)\s*\(')
 _COLUMN_INDEX = re.compile(r"blockIdx\.x\s*\*\s*blockDim\.x\s*\+\s*threadIdx\.x")
 
@@ -272,14 +286,19 @@ def unit_to_workspace(text: str, unit: str, cap: int) -> tuple[str, int]:
         nonlocal offset, moved
         kind = match.group("type")
         kept, pointers = [], []
-        for name, bound in _ITEM.findall(match.group("items")):
+        for name, bound, zero in _UNIT_ITEM.findall(match.group("items")):
             if not sized.search(bound):
-                kept.append(f"{name}[{bound}]")
+                kept.append(f"{name}[{bound}]{zero}")
                 continue
             offset = -(-offset // _ALIGN) * _ALIGN
             pointers.append(f"{kind}* {name} = ({kind}*)gpuwm_cws({offset}ull);")
-            offset += _UNIT_SIZES[kind] * _elements(
-                sized.sub(str(int(cap)), bound), macro, cap)
+            for constant, value in _BOUND_CONSTANTS.get(unit, {}).items():
+                bound = re.sub(rf"\b{constant}\b", str(value), bound)
+            count = _elements(sized.sub(str(int(cap)), bound), macro, cap)
+            if zero:
+                pointers.append(f"for (int gpuwm_z = 0; gpuwm_z < {count}; ++gpuwm_z) "
+                                f"{name}[gpuwm_z] = 0;")
+            offset += _UNIT_SIZES[kind] * count
             moved += 1
         if not pointers:
             return match.group(0)
@@ -288,6 +307,10 @@ def unit_to_workspace(text: str, unit: str, cap: int) -> tuple[str, int]:
         return match.group("indent") + " ".join(pointers)
 
     body = _UNIT_DECLARATION.sub(declaration, text)
+    # One view per statement (kernels/goddard.cu): Metal gives a declaration
+    # one address space, and only some of the viewed arrays moved.
+    body = _UNIT_VIEWS.sub(lambda m: re.sub(
+        r"\}[ \t]*,[ \t]*(\w+=\{)", rf"}};{m.group('type')} \1", m.group(0)), body)
     if not moved:
         raise ValueError(f"{unit}: no capacity-sized column array found")
     left = [name + bound for name, bound in re.findall(

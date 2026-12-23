@@ -106,6 +106,15 @@ def bind_native_pools(provider, call):
     if call.options["config_microp_scheme"] == "mp_thompson_aerosols":
         sounding.update(nwfa=prepared["nwfa_p"][:nl], nifa=prepared["nifa_p"][:nl],
                         aerosol_qv=prepared["qv_p"][:nl], ht=provider["mesh"]["zgrid"][0])
+    # --physics aer_opt=1|2 (aerosol_rad_v842): WRF's aerosol optics on this sounding; None without the key.
+    if getattr(getattr(provider.session, "config", None), "aerosol_radiation", None) is not None:
+        from .aerosol_rad_v842 import source
+        sounding.update(aerosol_source=source(provider, call), aerosol_qv=prepared["qv_p"][:nl],
+                        ht=provider["mesh"]["zgrid"][0])
+    # --physics solar_tsi_opt=1 (solar_forcing_v842): TSI(t)/reference at the call; None without the key.
+    if getattr(getattr(provider.session, "config", None), "solar_tsi", None) is not None:
+        from .solar_forcing_v842 import call_factor
+        sounding["solar_factor"] = call_factor(provider.session, call)
     # --physics ra_sw_eclipse=1 / ghg_input=1 (wrf_radiation_v842): nothing is added without the keys.
     from . import wrf_radiation_v842 as _wrf_radiation
     wrf = _wrf_radiation.inputs(provider.session)
@@ -147,6 +156,8 @@ def shortwave_slot(call):
     aerosols = {n: sounding[n][:, :nc] for n in ("nwfa", "nifa", "aerosol_qv") if n in sounding}
     if "ht" in sounding:
         aerosols["ht"] = sounding["ht"][:nc]
+    if "aerosol_source" in sounding:
+        aerosols["aerosol_source"] = sounding["aerosol_source"]
     # WOOF's &radiation config_rrtmg_spectral_output (radiation_spectral_v842): [band, cell] fields.
     from .radiation_spectral_v842 import OPTION, slot_fields
     spectral = call.options.get(OPTION, "none")
@@ -168,6 +179,9 @@ def shortwave_slot(call):
     out = real() if stand_in is None else stand_in(
         fields=fields, surface=surface, lat_cell=mesh["latCell"][:nc], lon_cell=mesh["lonCell"][:nc],
         options=options, real=real, aerosols=aerosols, time_seconds=call.time_seconds)
+    if "solar_factor" in sounding:
+        from .solar_forcing_v842 import scale_shortwave
+        out = scale_shortwave(out, sounding["solar_factor"])
     for name in SCALAR_OUTPUTS:
         diag[name][:nc] = out[name]
     for name in slot_fields("sw", spectral):
@@ -988,7 +1002,8 @@ class MPASShortwave(CudaSW):
 
     # MPAS mpas_atmphys_driver_radiation_sw.F:355-624,714-794.
     def radiation_sw_from_MPAS(self, fields, surface, p8w, t8w, *, lat_cell, lon_cell,
-                               microp_scheme, config_microp_re, nwfa=None, nifa=None, ht=None, aerosol_qv=None, **options):
+                               microp_scheme, config_microp_re, nwfa=None, nifa=None, ht=None, aerosol_qv=None,
+                               aerosol_source=None, **options):
         """Driver slice. MPAS vertical arrays have shape (level, cell).
 
         Fields are already the driver's radiation sounding (p3d, t3d, etc.).
@@ -1015,6 +1030,13 @@ class MPASShortwave(CudaSW):
         else:
             aer = None
             options.update(aer_opt=0)
+            if aerosol_source is not None:
+                # WOOF-only: caller-supplied per-band optics, entered where Thompson's are (aerosol_rad_v842).
+                contiguous = cp.ascontiguousarray
+                options.update(aer_opt=2, aerosol=aerosol_source(
+                    cp, p=contiguous(converted["p3d"]), t=contiguous(converted["t3d"]), qv=contiguous(aerosol_qv.T),
+                    dz=contiguous(converted["dz8w"]), ht=ht, p8w=contiguous(p8w.T),
+                    latitude=surfaces["xlat"], longitude=surfaces["xlong"]))
         if "o3clim" in options:
             options["o3clim"] = cp.ascontiguousarray(options["o3clim"].T)
         out = self.rrtmg_swrad(converted, surfaces, cp.ascontiguousarray(p8w.T), cp.ascontiguousarray(t8w.T),

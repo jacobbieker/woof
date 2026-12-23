@@ -752,7 +752,8 @@ mode or with the correction umbrella off; finding FQ22) is set on a two-way
 Kessler nest (`mp_physics = 1`) whose parent runs Thompson
 (`mp_physics = 8`), or on a two-way WSM5 nest (`mp_physics = 4`) whose parent
 carries graupel or hail. WRF allows neither pair. The nest
-must cover the full depth; a partial-depth band ignores the key. A Kessler nest carries no
+must cover the full depth, or be a Kessler partial-depth band with
+`carry_fallout` on (the default in correct mode); any other band ignores the key. A Kessler nest carries no
 ice, and a WSM5 nest no graupel, so there "ice" below means graupel and hail. With
 `true` its feedback leaves the parent's cloud ice, snow and graupel alone,
 and the parent's microphysics is held on exactly the columns the nest feeds
@@ -925,7 +926,7 @@ likewise. In correct mode, or under `"all"`, these are on:
   `woof_e3sm_tidal_source_tracers = 'carry'`, `woof_e3sm_wave_drag_depth = 'column'`,
   `woof_e3sm_pp_background = 'keep'`, `woof_e3sm_langmuir_calm = 'no waves'`,
   `woof_e3sm_gotm_redi = 'keep'`, `woof_e3sm_gotm_surface = 'zero'`,
-  `woof_e3sm_gotm_length = 'layer'` and
+  `woof_e3sm_gotm_length = 'layer'`, `woof_e3sm_gotm_length_search = 'energy'` and
   `woof_e3sm_filter_btr_tend = 'column'`.
 - MALI: `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed` and `woof_analysis_empty` at `'corrected'`,
@@ -1208,23 +1209,31 @@ its energy is used up inside a layer, and never negative. E3SM (`'negative'`)
 leaves out that layer's own thickness, so where it is thicker than the ones the
 parcel crossed before it the distance can be negative and the length not a
 number, which then spreads through the column. (At the lowest interface, where
-the length is zero in every other column, E3SM's is then very large; correct
-mode gives zero.) Only interfaces where that distance is zero or negative change; a
+the length is zero in every other column, E3SM's is then very large; `'layer'`
+alone gives zero there.) Only interfaces where that distance is zero or negative change; a
 grid whose layers never thicken towards the surface has none.
-Two more faults of method 6 are kept in both modes. First, a rise that leaves
-out that layer but is still positive stays short by the layer's thickness.
-Second, the search downwards has the wrong sign and starts one layer too low.
-In stable water it therefore runs almost to the bottom, and at the lowest
-interface the length is zero and the dissipation infinite. The length is the
-root of the two distances multiplied, so the first fault makes it too short and
-the second, in stable water, mostly too long, more so the higher above the
-bottom. GOTM's length limit (`length_lim = .true.`, off by default) can hide
-this: in a test with stable synthetic columns it set the length at every
-interface where the length is not zero. Without it, the length there was mostly
-4 to 40 times what a repaired search gives. That is a rough estimate, on
-synthetic columns only. The limit does not act in a mixed layer without
-stratification: 10 m down in one 20 m deep, over a stable layer in 100 m of
-water, GOTM gives 29.8 m and a repaired search 12.2 m.
+`woof_e3sm_gotm_length_search`, `'energy'` in correct mode (the same method):
+the distances a parcel can rise and sink both end where its energy is used up.
+E3SM's (`'gotm'`, GOTM's own) have two more faults. A rise leaves out the layer
+it ends in, so it is short by that layer's thickness even where it stays
+positive. The search downwards has the wrong sign and starts one layer too low:
+in stable water it runs almost to the bottom, and at the lowest interface the
+length is zero and the dissipation infinite. `'energy'` includes what `'layer'`
+does. One rule of GOTM's stays, in both directions: a parcel that reaches the
+last layer, at the surface or the bottom, takes it whole, even if its energy
+ends inside it. How much the length changes depends on GOTM's length limit (`length_lim`,
+off by default). In the test's stable synthetic columns (134 interfaces whose
+length was not zero):
+- limit on: none of the 134 changes, because the limit sets the length;
+- limit off: the new length is 2 to 25 % of E3SM's (5th to 95th percentile),
+  median 7 %.
+
+The 40 interfaces whose length was zero get a positive one. In a column mixed
+by a constant wind for 30 h (Kato and Phillips' experiment, 1 m layers) with the
+limit off, the length 10 m down falls from 33 m to 9 m and the density step at
+the base of the mixed layer rises from 62 m to 56 m. The experiment's fit gives
+34.5 m, so this closure still mixes too deep there; k-epsilon gives 34 m. With
+the limit on, that depth does not change.
 `config_use_gotm` needs the add-on `optional/gotm` and `WOOF_ENABLE_GOTM=1`.
 It is under the GNU GPL: the combined program is subject to the GPL if you pass
 it on to others.
@@ -1530,7 +1539,11 @@ shortwave, off by default. `swint_opt = 1` moves the surface shortwave
 with the sun on every step, Noah's `gsw` included. `swint_opt = 2` is
 FARMS, which only writes `swdnb`, `swddir`, `swddni` and `swddif` unless
 `couple_farms = .true.` hands its shortwave to the land surface and sea
-ice too. The `woof hex regional` rows
+ice too. `solar_tsi_opt = 1` (with `solar_tsi_source` and
+`solar_tsi_mode`) scales the shortwave by the measured solar irradiance,
+and `alb_sol = 1` gives snow-free land HRRR's sun-angle albedo.
+`aer_opt = 1` and `2`, with the `aer_*` keys, add WRF's shortwave aerosol;
+gridded fields need a positive `aer_auxinput15_interval`. The `woof hex regional` rows
 `solarfarm-1km` and `solarfarm-3km` carry WRF-Solar's physics on a
 variable-resolution cut centred on the point:
 - Thompson microphysics;
@@ -2640,9 +2653,8 @@ each one off, the run executes no new code. The design and the planned layers
 since they would do nothing. `solar_tsi_opt = 1` is refused without a
 shortwave scheme, and with `swint_opt = 2` (FARMS computes the surface
 shortwave every step from its own solar constant). On hex, the generic column
-seam takes the same keys (`woof hex forecast --physics solar_tsi_opt=1
---physics solar_tsi_source=nrlssi2`). The MPAS-native radiation suite does not
-take them yet. The NOAA CDR lags real time by a few months, so a forecast for
+seam and the MPAS-native radiation suite take the same keys (`woof hex forecast
+--physics solar_tsi_opt=1 --physics solar_tsi_source=nrlssi2`). The NOAA CDR lags real time by a few months, so a forecast for
 the coming days needs a CSV, for example the last measured value carried
 forward.
 

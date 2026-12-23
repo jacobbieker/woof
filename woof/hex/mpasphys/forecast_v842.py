@@ -672,6 +672,8 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
             raise ValueError(refusal)
     spacewx = {}
     solar = {}
+    solar_tsi = {}
+    aerosol = {}
     from . import wrf_radiation_v842 as _wrf_radiation
     wrf_radiation_explicit = {}
     from . import mmm_version as _mmm
@@ -696,16 +698,23 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
         from ..mpasdiag import spacewx_diag_v842 as _spacewx
         from ..mpasdiag import solar_sites_v842 as _solar_sites
         from . import spp_v842 as _spp
+        from . import aerosol_rad_v842 as _aerosol
+        from . import solar_forcing_v842 as _forcing
         from . import swint_v842 as _swint
-        # WRF's swint_opt / couple_farms spell WOOF services of this route (swint_v842): each becomes its backend selector.
+        # WRF's swint_opt / couple_farms (swint_v842) and HRRR's alb_sol (solar_forcing_v842) spell WOOF services of this
+        # route: each becomes its backend selector.
+        spelled = (*_swint.KEYS, 'alb_sol')
         wrf_shortwave = {k.strip().casefold(): v for k, _, v in (item.partition('=') for item in overrides)
-                         if k.strip().casefold() in _swint.KEYS}
+                         if k.strip().casefold() in spelled}
         if wrf_shortwave and 'swint_sw' not in matches[0][1].get('services', {}):
             raise ValueError(f"--physics {', '.join(sorted(wrf_shortwave))}: this route's physics table carries no such "
                              "service; run an MPAS v8.4.2 suite or WOOF's column physics")
-        overrides = [item for item in overrides if item.partition('=')[0].strip().casefold() not in _swint.KEYS]
+        overrides = [item for item in overrides if item.partition('=')[0].strip().casefold() not in spelled]
         explicit = {k.strip().casefold(): v for k, _, v in (item.partition('=') for item in overrides)}
-        overrides += [f'{key}={value}' for key, value in _swint.wrf_options(wrf_shortwave, explicit).items()]
+        selected_services = _swint.wrf_options(wrf_shortwave, explicit)
+        if 'alb_sol' in wrf_shortwave:
+            selected_services.update(_forcing.wrf_options(wrf_shortwave['alb_sol'], explicit))
+        overrides += [f'{key}={value}' for key, value in selected_services.items()]
         for override in overrides:
             key, separator, value = override.partition('=')
             if not separator:
@@ -723,6 +732,12 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
                 # WRF's space-weather history keys go to the route's own rows (mpasdiag.spacewx_diag_v842), never
                 # into a namelist; every other WRF key still reaches the Registry check and is refused by name.
                 spacewx[option] = value
+                continue
+            if option in _aerosol.KEYS:
+                aerosol[option] = value
+                continue
+            if option in _forcing.TSI_KEYS:
+                solar_tsi[option] = value
                 continue
             if _solar_sites.is_key(option):
                 solar[option] = value
@@ -787,6 +802,12 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
     if config is not None and solar:
         from ..mpasdiag.solar_sites_v842 import configure as configure_solar
         config = configure_solar(config, solar)
+    if config is not None and solar_tsi:
+        from .solar_forcing_v842 import configure as configure_tsi
+        config = configure_tsi(config, solar_tsi)
+    if config is not None and aerosol:
+        from .aerosol_rad_v842 import configure as configure_aerosol
+        config = configure_aerosol(config, aerosol)
     if config is not None and wrf_radiation_explicit:
         config = _wrf_radiation.configure(config, wrf_radiation_explicit)
     if config is not None:

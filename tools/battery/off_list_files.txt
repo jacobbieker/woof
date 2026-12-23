@@ -14,6 +14,8 @@ tests/test_cam_native_runtime.py  # needs a real WRF table root
 tests/test_gf_downdraft_origin.py  # needs a Grell-Freitas input capture and the native leaf log
 tests/test_posted_model_source.py  # needs real posted GRIB2 and a built native reader
 tests/test_rda_host_tables.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_mpas_ocean_deriv_two_rebuild.py  # needs gfortran and an MPAS-Model v8.4.2 source; passes by hand on Linux (glibc 2.44, a CPU with FMA), 23 Dec 2026
+tests/test_mpas_ocean_split_step_dry_rebuild.py  # needs gfortran and an MPAS-Model v8.4.2 source; run by hand on 23 Dec 2026 it passed on Linux
 tests/test_real74_wrfinput_mass_gate.py  # needs the retained real.exe wrfinput copies
 tests/test_recorded_cumulus_history.py  # recorded-history check: needs a real first-step history named by WOOF_EXACT_HISTORY
 tests/test_recorded_ice_tendency_history.py  # recorded-history check: needs a real forecast history and its native control

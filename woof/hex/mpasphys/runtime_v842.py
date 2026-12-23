@@ -402,6 +402,10 @@ class ResidentNativeCoupling:
                 scalar_sources = scalar_sources.copy()
             if self.appended_rows() is not None:
                 scalar_sources=self.appended_rows().pad_sources(self.cp,scalar_sources)
+            if getattr(self, 'madwrf', None) is not None and self.madwrf.options.tracer_pblmix:
+                # &madwrf config_tracer_pblmix = 1: the held post-PBL tracer rates, coupled as MPAS couples a
+                # PBL moisture rate (madwrf_v842.SuiteMadwrf.add_pbl_sources).
+                scalar_sources=self.madwrf.add_pbl_sources(scalar_sources,mass=state.rho)
             self.sources=CudaMpasStageSourcesV842(*(self.cp.ascontiguousarray(self.cp.asarray(value))
                               for value in (sources.rho,sources.rho_u,sources.rho_theta)),scalar_sources,
                               diabatic_theta=diabatic)
@@ -2107,6 +2111,28 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
         lake_refusal = _clm_lake.refusal(arguments, config, layout, moving=moving, execution=execution)
         if lake_refusal is not None:
             raise ValueError(lake_refusal)
+    # --fire-patch (woof.hex.fire_patch; the door resolved it): checked here, before any card work.  A resume
+    # continues the fire grid its checkpoint carries and only that one (check_carried names any difference).
+    fire_settings=getattr(arguments,'fire_patch_settings',None)
+    fire_carried=moving.carrier.get('fire_patch') if resumed else None
+    if fire_settings is not None or fire_carried is not None:
+        from ..fire_patch import check_carried
+        if fire_settings is not None:
+            if layout.configs['config_do_restart'] and not resumed:
+                raise ValueError('--fire-patch on a native-file restart: the Registry restart stream holds no fire '
+                                 'grid; resume from this route\'s own checkpoint (--checkpoint-hours/--restart-from), '
+                                 'which carries it, or start cold')
+            # A one-card executor (CyclingExecution: checkpoints, resumes) runs this dycore; a rank one does not.
+            if splits_mesh(execution) or (moving is not None and not getattr(moving,'fixed_mesh',False)):
+                raise ValueError('--fire-patch acts in the one-card resident dycore on its own mesh; this run '
+                                 + ('remaps onto other meshes' if not splits_mesh(execution) else
+                                    f"runs the {type(execution).__name__} executor")
+                                 + ', so the fire would be accepted and never coupled')
+            if (getattr(arguments,'adaptive_timestep','off') or 'off')!='off':
+                raise ValueError('--fire-patch advances the fire grid by the fixed model step; --adaptive-timestep '
+                                 'changes the step, which the patch does not follow yet')
+        if resumed:
+            check_carried(fire_settings, fire_carried)
     from woof.wrf_hydro_route import configured as wrf_hydro_namelist
     if wrf_hydro_namelist() is not None:
         # --wrf-hydro (opt-in, wrf_hydro_v842): Noah's WRF_HYDRO build on the routing's planes.  THE BREAKAGE THIS
@@ -2193,7 +2219,13 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                                                      target_grid=getattr(arguments,'grid',None) or arguments.init)
     dfi_insert=getattr(arguments,'_hex_dfi_insert',None)
     dfi_filter=getattr(arguments,'_hex_dfi_filter',None)
-    if dfi_insert is not None:
+    dfi_backward=getattr(arguments,'_hex_dfi_backward',None)
+    if dfi_insert is not None and getattr(dfi_insert,'fresh_start',False):
+        # DDFI/TDFI (woof.hex.dfi): the backward leg's state starts the filter leg, the filtered state the forecast.
+        if resumed or splits_mesh(execution):
+            raise ValueError('the DFI start state goes into a one-card fresh start only')
+        state,saved=dfi_insert.apply(state,saved,names=names,init_path=getattr(arguments,'init',None))
+    elif dfi_insert is not None:
         # The DFL forecast leg (woof.hex.dfi): the filtered state at the window midpoint replaces the carrier's.
         if not resumed or physics_map is not None or splits_mesh(execution):
             raise ValueError('the filtered DFI state goes into a one-card same-mesh resume only')
@@ -2240,7 +2272,7 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             native_restart=bool(layout.configs.get('config_do_restart')),
             limited_area=bool(layout.configs.get('config_apply_lbcs',False)),chemistry=chemistry is not None,
             les=(str(layout.configs.get('config_les_model','none')).strip()!='none'
-                 or bool(layout.configs.get('config_mix_scalars',False))),device='cupy')
+                 or bool(layout.configs.get('config_mix_scalars',False))),device='cuda')
         if refusal is not None:
             raise ValueError(f'&madwrf config_madwrf_opt = 2 on the MPAS suite route: {refusal}')
         madwrf=SuiteMadwrf(config.madwrf,registry_names=names,ncells=mesh.n_cells)
@@ -2268,6 +2300,12 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
         if config.moist_physics and absent:
             raise RuntimeError('selected fork dycore lacks the post-transport physics boundary: '+', '.join(sorted(absent)))
     base_driver_type = driver_type
+    if dfi_backward is not None:
+        # The DDFI/TDFI backward leg (woof.hex.dfi.BackwardLeg): the dycore is built on the reversed analysis
+        # (velocities, Coriolis and reference winds reversed), so its forward step integrates backward in time.
+        mesh,state,saved,profiles=dfi_backward.reverse(
+            mesh=mesh,state=state,saved=saved,profiles=profiles,resumed=resumed,execution=execution,
+            limited_area=bool(layout.configs.get('config_apply_lbcs',False)),fork_dycore=row.get('dycore'))
     if str(layout.configs.get('config_IAU_option','off')).strip()!='off':
         driver_type=with_stage_density(driver_type)
     les=None
@@ -2338,6 +2376,10 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
         # a regional dycore is left as it is.
         from .. import scalar_substep as _ss_rt
         _ss_rt.install(dycore)
+    if dfi_backward is not None:
+        # The backward leg ends here: the dycore alone, no physics session, no output (WRF's dfi_bck_init).
+        return dfi_backward.run(dycore,dt=dt,steps=steps,scalar_names=names,mesh=mesh,
+                                mass_loading=layout.indices['state','moist_end'])
     from woof.hip_backend import active as hip_active
     if hip_active():
         # from_host has finished uploading these initial conditions. No later
@@ -2533,12 +2575,16 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             coupling.chemistry=chemistry
             dycore.chemistry=chemistry
         if madwrf is not None:
-            from .madwrf_v842 import admission_refusal
+            from .madwrf_v842 import admission_refusal, array_device
             refusal=admission_refusal(splits=False,moving=None,physics_map=None,cycles=False,native_restart=False,
-                limited_area=False,chemistry=False,les=False,device=getattr(dycore.cp,'__name__',None))
+                limited_area=False,chemistry=False,les=False,device=array_device(dycore.cp))
             if refusal is not None:
                 raise ValueError(f'&madwrf config_madwrf_opt = 2 on the MPAS suite route: {refusal}')
             coupling.madwrf=madwrf
+            if madwrf.options.tracer_pblmix:
+                # config_tracer_pblmix = 1: the driver mixes the tracer rows right after its PBL slot.
+                madwrf.bind(lambda: dycore.atmosphere.state.scalars)
+                session.madwrf=madwrf
         from ..stochastic import route_options, StochasticPhysics
         stochastic_path = getattr(arguments, 'physics_namelist', None)
         # Every RRFS suite row (hrrrv5 runs on mpasphys_rrfs_44c0849) resolves --sppt/--skeb from NOAA's RRFS v2
@@ -2585,6 +2631,13 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             session.iau_window = coupling.iau
             receipt['iau']=coupling.iau.receipt()
             print(json.dumps({'iau':receipt['iau']}),flush=True)
+        if getattr(config, 'aerosol_radiation', None) is not None:
+            from .aerosol_rad_v842 import attach_run
+            staged = attach_run(session, arguments=arguments, layout=layout, mesh=mesh, execution=execution,
+                                moving=moving, steps=steps, dt=dt)
+            if staged is not None:
+                receipt['aerosol_inputs'] = staged
+                print(json.dumps({'aerosol_inputs': staged}), flush=True)
         from . import ice_regime
         if ice_regime.wanted(config, surface_analyses=bool(getattr(arguments, 'nudging_surface_analysis', None)),
                              observations=getattr(arguments, 'obs_nudging', None) is not None):
@@ -2702,6 +2755,27 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             # A resume continues the run its carrier was sealed by: same obstacles (or none), same product bytes.
             from ..obstacles import check_restart_identity
             check_restart_identity(dycore, obstacles_carried)
+        if fire_settings is not None:
+            # --fire-patch (woof.hex.fire_patch): a regular fire grid under a region of cells, WRF's SFIRE on it,
+            # coupled both ways in this resident dycore (the heat with the physics theta source, the water on the
+            # qv row of the transport).  Off (the default) builds nothing and leaves every word as it was.
+            if '_advance_dynamics_subcycle_v841' in vars(dycore):
+                raise ValueError('--fire-patch with the fast native dycore (GPUWM_FWD_SPEED / WOOF_HEX_FAST_DYCORE): '
+                                 'its subcycle does not carry the fire, which would be accepted and never coupled')
+            if 'qv' not in names:
+                raise ValueError('--fire-patch needs a qv scalar row: the fire\'s water goes there and its heat '
+                                 'divides the suite theta_m by it')
+            if float(dycore.config.config_dt)!=float(dt):
+                raise ValueError(f'--fire-patch: the dycore step {dycore.config.config_dt} is not the run\'s {dt}')
+            from ..fire_patch import attach as attach_fire_patch
+            fire_receipt=attach_fire_patch(dycore, mesh, fire_settings, qv_index=list(names).index('qv'))
+            if fire_carried is not None:
+                fire_receipt.update(dycore.fire_patch.restore(fire_carried))
+            history_minutes=getattr(arguments,'history_every_minutes',None)
+            if history_minutes:
+                dycore.fire_patch.history=(out/'fire-patch.nc', float(history_minutes)*60.0)
+            receipt['fire_patch']=fire_receipt
+            print(json.dumps({'fire_patch': fire_receipt}, default=str), flush=True)
         # --nn (woof.nn.hex_seat, WOOF_NN_CONFIG): the opt-in NN column seat on the held sources.  Without it nothing
         # from woof.nn is imported; a resume refuses a carrier an applying seat sealed (it would splice trajectories).
         nn_carried = moving.carrier.get('nn') if resumed else None
@@ -2859,6 +2933,12 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                 previous_history=getattr(output,'extra_history',None)
                 output.extra_history=lambda: {**(previous_history() if previous_history else {}),
                                               **madwrf.history_fields(dycore.atmosphere.state.scalars)}
+            from .wrf_radiation_v842 import attach_history as _attach_eclipse_history
+            # --physics ra_sw_eclipse=1 (wrf_radiation_v842): WRF's ECMASK, ECOBSC and track on the history frames.
+            eclipse_history=_attach_eclipse_history(session,output,ncells=int(layout.dimensions['nCells']),halo=halo,
+                resumed=bool(resumed),carrier=moving.carrier if resumed else None)
+            if eclipse_history is not None:
+                receipt['wrf_eclipse_history']=eclipse_history
             solar=None
             if getattr(config,'solar_diagnostics',False):
                 # WOOF's &diagnostics config_solar_diagnostics: WRF-Solar's 26 fields after
@@ -3267,6 +3347,10 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                 receipt['dfi_filter'] = dfi_filter.receipt()
             if dfi_insert is not None:
                 receipt['dfi_insert'] = dfi_insert.receipt()
+            if getattr(dycore, 'fire_patch', None) is not None:
+                receipt['fire_patch'] = dict(receipt.get('fire_patch') or {}, **dycore.fire_patch.receipt())
+                (out/'fire-patch-receipt.json').write_text(
+                    json.dumps(receipt['fire_patch'], indent=2, sort_keys=True, default=str)+'\n', encoding='utf-8')
             if getattr(session, 'ocean_pwp', None) is not None:
                 receipt['ocean_pwp'] = session.ocean_pwp.receipt()
             if getattr(session, 'ocean_coupled', None) is not None:
