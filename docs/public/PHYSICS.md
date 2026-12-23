@@ -493,6 +493,8 @@ parent's microphysics on exactly the columns it feeds back
 radar reflectivity and latent heating are the child's. The effective radii
 radiation reads are those the parent scheme's step diagnoses from the
 child's liquid and the kept ice, before that step is undone.
+A two-way WSM5 child (`mp_physics = 4`) does the same for the
+graupel and hail of any parent that carries them.
 
 ## Microphysics (`mp_physics`)
 
