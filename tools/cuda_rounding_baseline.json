@@ -4264,6 +4264,10 @@
     "sha256": "f911474824adf48fb97ed58cb2f07519514663d114373c2b6c7a03ba821744ed"
    },
    {
+    "file": "woof/core/kernels/km5_hex.cu",
+    "sha256": "ef82efcf1ea56b7e07d622255c3b006c8ea773b652de1170729dfecfcd5c8576"
+   },
+   {
     "file": "woof/core/kernels/km5_math.cuh",
     "sha256": "d3c096f002a8bca46a3fe4dcf762256f3b80fbb29ec7aa3fe72dd4b0b50fbcab"
    },
@@ -6379,7 +6383,7 @@
    },
    {
     "file": "woof/core/kernels/__init__.py",
-    "sha256": "ee27c876079c801ee8975c15cf8c65ba8f48b23625f31820ec9c1d50e1a4bd39"
+    "sha256": "3028a7836d3575bd9eccd69e0a9cc7fc1e70aa4204aa2cfde7b6ad5e67e0430b"
    },
    {
     "file": "woof/core/kernels/no_ftz.py",
@@ -18899,6 +18903,57 @@
     ]
    },
    "source_sha256": "bab262aaf5b39410062a60ccbc5dd30a4516595ca03b6ef719131e79cbaf2894"
+  },
+  "kernels:km5_hex": {
+   "assessment": "static_diagnostic_only",
+   "coverage": "compiled",
+   "dataflow_differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "errors": {},
+   "native_dataflow_differences": {
+    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "sites": {}
+   },
+   "native_differences": {
+    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "sites": {}
+   },
+   "native_errors": {},
+   "options": {
+    "100": [
+     "-std=c++17",
+     "--fmad=false",
+     "--ftz=false",
+     "--prec-div=true",
+     "--prec-sqrt=true",
+     "-DGPUWM_WRF_EXACT_C_DIFFUSION=1",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_100"
+    ],
+    "120": [
+     "-std=c++17",
+     "--fmad=false",
+     "--ftz=false",
+     "--prec-div=true",
+     "--prec-sqrt=true",
+     "-DGPUWM_WRF_EXACT_C_DIFFUSION=1",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_120"
+    ]
+   },
+   "source_sha256": "f4f37641cccbdbe9c532994abf42d602539ee4484759506a7a60f07c0d4d0d77"
   },
   "kernels:lake": {
    "assessment": "static_diagnostic_only",
