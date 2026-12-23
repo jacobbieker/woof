@@ -65,9 +65,13 @@ def test_merged_reflectivity_is_a_mean_of_z(tmp_path):
     from woof.obs.radar_grid import read_radar_grid
 
     grid, path = _file(tmp_path)
-    var = {k: np.ma.filled(v, 0.0).astype(np.float64) for k, v in read_radar_grid(path)["variables"].items()
-           if k in ("z_obs", "z_mask", "z_err", "z0_mask", "z0_err")}
-    site = rf.grid_sites(path, grid, DATE, cells=3, edge=1, min_dbz=5.0)[-1]
+    doc = read_radar_grid(path)
+    var = doc["variables"]
+    quiet = (var["z_mask"] == 1) & (np.arange(grid.nx) % 5 < 2)   # these echoes become cells seen echo-free
+    assert quiet.any()
+    for k, v in (("z_mask", 0), ("z0_mask", 1), ("z0_err", 3.0)):
+        var[k] = np.where(quiet, v, var[k]).astype(var[k].dtype)
+    site = rf.grid_sites(doc, grid, DATE, cells=3, edge=1, min_dbz=30.0)[-1]
     z = 0.5 * (grid.z_w[:-1] + grid.z_w[1:])
     want, kinds = [], set()
     for sl, (jc, ic) in _by_block(grid, 3, 1):
@@ -79,11 +83,11 @@ def test_merged_reflectivity_is_a_mean_of_z(tmp_path):
             seen = echo | clear
             if seen.sum() < 5:
                 continue
-            mean = np.where(echo, 10.0 ** (var["z_obs"][c] / 10.0), 0.0)[seen].mean()
+            mean = np.where(echo, 10.0 ** (var["z_obs"][c].astype(np.float64) / 10.0), 0.0)[seen].mean()
             dbz = 10.0 * np.log10(mean) if mean > 0.0 else -np.inf
-            kinds |= {"echo"} if dbz >= 5.0 else {"none"}
-            err = np.where(echo, var["z_err"][c], var["z0_err"][c])[seen]
-            column.append((z[c][seen].mean(), dbz if dbz >= 5.0 else rf.NULL_ECHO, np.sqrt((err ** 2).mean())))
+            kinds |= {"echo"} if dbz >= 30.0 else {"none"}
+            err = np.where(echo, var["z_err"][c], var["z0_err"][c])[seen].astype(np.float64)
+            column.append((z[c][seen].mean(), dbz if dbz >= 30.0 else rf.NULL_ECHO, np.sqrt((err ** 2).mean())))
         if column:
             want.append((grid.lat[jc, ic], grid.lon[jc, ic], np.array(column).T))
     assert site.name == "MERGED" and kinds == {"echo", "none"} and len(want) == len(site.reports)
