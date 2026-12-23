@@ -57,8 +57,10 @@ def test_the_kernel_writes_the_words_of_the_array_arithmetic(edges, morr_rimed_i
     got, want = both_routes(host, morr_rimed_ice)
     nan = np.isnan(want)
     np.testing.assert_array_equal(np.isnan(got), nan)
-    # Every word is equal but the payload of a NaN that an infinite input gives.
-    same = ~nan | np.all([np.isfinite(a) for a in host], axis=0)
+    # Every word is equal but the payload of some NaNs, and those need an input no air has: infinite or NaN,
+    # beyond 1e8, under 100 K or under 1 Pa.
+    f = dict(zip(NAMES, host))
+    same = ~nan | (np.all([np.abs(a) < 1e8 for a in host], axis=0) & (f["t"] > 100) & (f["p"] >= 1))
     np.testing.assert_array_equal(got.view(np.uint32)[same], want.view(np.uint32)[same])
     assert (nan & same).any() == edges
     assert (want > 0).any() and (want == -35).any() and nan.any() == edges

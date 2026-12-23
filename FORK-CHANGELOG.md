@@ -33,8 +33,8 @@ releases and is kept as upstream wrote it.
 - Licences: the MIT notice of Fraunhofer IWES, for WRF's wind-farm induction and thrust lines, now ships with the
   wheels (`licenses/LICENSE-FraunhoferIWES-MIT.txt`, named in NOTICE). It was only in the source tree before.
 - Morrison (`mp_physics` 10 and 40): on CUDA the reflectivity without the melting term is one GPU launch instead
-  of a loop over levels (1 million points: 2-6 ms instead of 61-96 ms). Every number is the same; a point that is
-  NaN from an infinite input stays NaN, with other payload bits. Metal and the host keep the array form.
+  of a loop over levels (1 million points: 2-6 ms instead of 61-96 ms). Every number is the same. A point that is
+  NaN stays NaN; its payload bits can differ where an input is one no air has (infinite, 1e30, 0 K, 1e-30 Pa). Metal and the host keep the array form.
 - Fix (Metal): writing into a sparse matrix's `data`, `indices` or `indptr` changes the matrix, as in CuPy.
   The write was lost without an error.
 - **Results change** for a full-depth Kessler nest under a Thompson parent (`mp_physics` 1 under 8)
