@@ -46,6 +46,8 @@ releases and is kept as upstream wrote it.
   `channel_option` 1 or 2): udmap_file's spatial weights, RunOffDisag, drive_CHANNEL_RSL and the NHDPlus bucket
   (`GWBASESWCRT` 1 or 4, `bucket_loss`). Graded bitwise against WRF 4.8.1's and 4.7.1's coupled `hydro/`. Before
   this `UDMP_OPT = 1`, `GWBASESWCRT = 4` and `bucket_loss = 1` were refused. `UDMP_OPT = 0` runs are unchanged.
+- A tiled run that replays a captured radiation step (`use_graph`, off by default and set by no command) with RTE+RRTMGP
+  runs again. Since 7 December it stopped with `RestartManifestError` on RRTMGP's captured-graph buffers.
 - WRF-Hydro opt-in: streamflow nudging (`&NUDGING_nlist`) runs with `UDMP_OPT = 1`, as WRF-Hydro's nudging build
   does: gauge observations from 15-minute USGS timeslice files nudge the Route_Link reaches, spread along the channel
   when a gauge's radius reaches past half its reach. Graded bitwise against WRF 4.8.1's `hydro/` built with nudging.
@@ -239,6 +241,10 @@ releases and is kept as upstream wrote it.
   cloud or rain in the band is colder than 0 °C the pair creates water and can blow up: in a supercell it went
   non-finite after 8 minutes. Set the band's `feedback = 0` there, or run the parent's scheme in the band. No result
   changes.
+- Fix: the kernel warm-up prints the name and the compiler's error of a kernel it could not build, on CUDA and
+  Metal, and `woof go` repeats it. It failed quietly before, and the run stopped at its first step.
+- Fix: on Metal, default Thompson (mp_physics 8) and the aerosol-aware fallout (28, 38) compile for columns of
+  769 to 1,024 levels. Apple's compiler crashed on them before. Shallower columns compile as they did.
 - New Goddard radiation runs to 1,024 model levels. Its column arrays now sit in a device workspace above
   256 levels, and above 128 on Metal, where its kernel did not compile at 256. On CUDA, 256 levels or fewer
   still keep them per thread (1.5 KB a level): an 8 GB card runs out of memory at 128.

@@ -342,6 +342,7 @@ def register_cli(subparsers):
                    help="the gts_omb files' directory: written by --multi-inc 1, read by --multi-inc 2")
     p.set_defaults(func=main)
     _register_lightning_obs(subparsers)
+    _register_radar_obs(subparsers)
     return p
 
 
@@ -821,6 +822,78 @@ def lightning_obs_main(args) -> int:
         write_ob_lightning(Path(args.out) / name, f.height, f.coff, f.reports, info=f.info)
         written.append({"file": name, "reports": len(f.reports)})
     print(json.dumps({"out": str(args.out), "flash_files": len(paths), "flashes": len(flashes), "slots": written}))
+    return 0
+
+
+def _register_radar_obs(subparsers) -> None:
+    p = subparsers.add_parser(
+        "var-radar-obs",
+        help="woof radar grid files and NOAA's MRMS 3-D reflectivity to WRFDA's ob.radar for `woof var --radar-obs` "
+             "(EXPERIMENTAL)",
+        description=(
+            "Average radar data over blocks of the first guess's columns and write WRFDA's ob.radar for one time "
+            "(FGAT and 4D-Var: once per slot, for --fgat-radar-obs).  Radial velocity comes from `woof obs radar "
+            "grid` files made with --grid-wrfout FIRST_GUESS.  Reflectivity comes from the same files or, with "
+            "--mrms, from the 33 levels of MRMS's MergedReflectivityQC in NOAA's public archive."))
+    p.add_argument("--first-guess", required=True, type=Path, help="the WRF first guess of the analysis (the grid)")
+    p.add_argument("--time", required=True, help="the observations' time, UTC (e.g. 2026-05-20T21:00Z)")
+    p.add_argument("--out", required=True, type=Path, help="the file to write (ob.radar, ob01.radar, ...)")
+    p.add_argument("--radar-grid", type=Path, action="append", default=[],
+                   help="a gpuwm-obs.radar-grid file on the first guess's grid; repeatable")
+    p.add_argument("--mrms", type=Path, default=None, metavar="CACHE",
+                   help="take reflectivity from MRMS, fetched into this directory (33 objects), not from --radar-grid")
+    p.add_argument("--mrms-offline", action="store_true", help="read --mrms's directory only")
+    p.add_argument("--cells", type=positive_int, default=3, help="block size, model columns a side (default 3; an odd size puts the report at its centre)")
+    p.add_argument("--edge", type=int, default=1, help="leave out this many columns at the edges (default 1)")
+    p.add_argument("--min-fraction", type=positive_float, default=0.5,
+                   help="the part of a block's cells a level needs (default 0.5)")
+    p.add_argument("--min-dbz", type=float, default=0.0, help="a weaker mean is written as echo-free (default 0)")
+    p.set_defaults(func=radar_obs_main)
+
+
+def radar_obs_main(args) -> int:
+    from woof.da.var.radar_file import grid_sites, mosaic_sites, read_mosaic
+    from woof.da.var.radar_wrfda import write_ob_radar
+    from woof.obs.lightning import _utc64
+    from woof.obs.mrms_fetch import MrmsArchiveUnavailable, MrmsFrameAbsent, bbox_around
+    from woof.obs.target_grid import TargetGrid
+
+    def stop(why) -> int:
+        print(f"var-radar-obs: {why}", file=sys.stderr)
+        return 2
+
+    if not args.radar_grid and args.mrms is None:
+        return stop("give --radar-grid, --mrms or both")
+    if args.mrms is None and args.mrms_offline:
+        return stop("--mrms-offline needs --mrms")
+    if args.mrms is None and len(args.radar_grid) > 1:
+        return stop("several --radar-grid files each hold their own merged reflectivity: grid the radars into one "
+                    "file, or take reflectivity from --mrms")
+    missing = [str(f) for f in [args.first_guess, *args.radar_grid] if not f.is_file()]
+    if missing:
+        return stop(f"not a file: {', '.join(missing)}")
+    block = dict(cells=args.cells, edge=args.edge, min_fraction=args.min_fraction, min_dbz=args.min_dbz)
+    record = {"out": str(args.out)}
+    try:
+        stamp = str(_utc64(args.time).astype("datetime64[s]"))
+        date = stamp.replace("T", "_")
+        grid = TargetGrid.from_wrfout(args.first_guess)
+        sites = []
+        for f in args.radar_grid:
+            sites += grid_sites(f, grid, date, reflectivity=args.mrms is None, **block)
+        if args.mrms is not None:
+            m = read_mosaic(args.mrms, stamp, bbox_around(grid.lat, grid.lon), offline=args.mrms_offline)
+            sites += mosaic_sites(m["dbz"], m["observed"], m["lat"], m["lon"], grid, date, **block)
+            record["mrms"] = [f["archive_object_uri"] for f in m["frames"]]
+        if not sites:
+            raise ValueError(f"no block of the first guess has enough observations at {date}: nothing written")
+    except (ValueError, MrmsArchiveUnavailable, MrmsFrameAbsent) as exc:
+        return stop(exc)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    write_ob_radar(args.out, sites)
+    record["radars"] = [{"name": s.name, "reports": len(s.reports), "levels": sum(r.levels for r in s.reports)}
+                        for s in sites]
+    print(json.dumps(record))
     return 0
 
 
