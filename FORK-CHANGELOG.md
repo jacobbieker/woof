@@ -7,6 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WRF-Hydro opt-in: `compound_channel = .true.` runs on Route_Link reaches (channel_option 1/2). Route_Link's
+  TopWdth, TopWdthCC and nCC are read and Muskingum-Cunge routes the compound section above bankfull. It is graded
+  bitwise against WRF 4.7.1's coupled `hydro/`. Before this the option was refused.
 - Container images (`deploy/Dockerfile`) no longer carry the opt-in glibc 2.39 libm (LGPL) or the transcriptions of
   NVIDIA's `powf` and binary64 libm. In an image, `WOOF_GLIBC239_LIBM64=1`, `WOOF_STRICT_POWF=cuda` and
   `pixi run build-native-glibc239` are refused by name; mount the sources from a checkout to use the first two.
