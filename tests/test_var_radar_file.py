@@ -14,13 +14,6 @@ from woof.da.var import radar_wrfda as rw
 DATE = "2026-08-01_11:30:00"
 
 
-@pytest.fixture(autouse=True)
-def _python_grid_file(monkeypatch):
-    """The grid file is an input here: no compiled library is needed to write it."""
-    monkeypatch.setenv("WOOF_SUPEROB_PYTHON", "1")
-    monkeypatch.setenv("WOOF_OBS_GRID_WRITER", "python")
-
-
 def _file(tmp_path):
     import test_obs_radar_grid_v2 as v2
 
