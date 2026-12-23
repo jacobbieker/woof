@@ -3227,10 +3227,10 @@ friends). So far:
   the default real: the `-1e34` the vertical mixing writes below a
   column's bottom is binary64 (a default output change at RKIND 8 on land
   levels only; the hybrid ocean's fixture and the E3SM lane keep the
-  binary32 word widened, as the routines compile verbatim, which is how
-  coupled E3SM builds them). `indexSurfaceLayerDepth`'s `-9.e30` (KPP's
+  binary32 word widened, as the routines compile verbatim; coupled E3SM's
+  build does not promote either). `indexSurfaceLayerDepth`'s `-9.e30` (KPP's
   surface layer deeper than the column) follows the same rule: a default
-  output change at RKIND 8 of 2.6e-8 relative in that fill, seen only when
+  output change at RKIND 8 of 1.7e-9 relative in that fill, seen only when
   the output stream names the field or the `diagnostics` struct.
   The compass standard cases (baroclinic channel 10 km, lock exchange
   0.5 km, overflow 10 km, internal waves 5 km, sea mount 6.7 km), built
