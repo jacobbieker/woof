@@ -1523,8 +1523,14 @@ same two keys with the RRTMG shortwave. The window samples `swdnb`,
 `swdnbc` after every step; the irradiance is the last radiation call's.
 `solar_history = 1` adds `swdnb`, `swddir`, `swddni`, `swddif`, `coszr`
 and `swdnbc` to the default `output` stream; a streams file of your own
-names them itself. `solar_sites` is refused by
-name with same-host cards, local time stepping and a moving region. The `woof hex regional` rows
+names them itself. `solar_sites` is refused by name with same-host cards, local time stepping and a moving region.
+
+The suite also takes `swint_opt` and `couple_farms` with the RRTMG
+shortwave, off by default. `swint_opt = 1` moves the surface shortwave
+with the sun on every step, Noah's `gsw` included. `swint_opt = 2` is
+FARMS, which only writes `swdnb`, `swddir`, `swddni` and `swddif` unless
+`couple_farms = .true.` hands its shortwave to the land surface and sea
+ice too. The `woof hex regional` rows
 `solarfarm-1km` and `solarfarm-3km` carry WRF-Solar's physics on a
 variable-resolution cut centred on the point:
 - Thompson microphysics;
@@ -2463,13 +2469,13 @@ other cumulus scheme, with Deng shallow convection, on a lat-lon domain and in e
 `physics_cell_dx` (`woof hex forecast --physics physics_cell_dx=...`) says which column physics reads each
 cell's own grid spacing, not the mesh's finest one:
 
-- **unset** (the default): the YSU drag (`gwd_opt = 1`), as in MPAS, in correct and exact mode;
+- **unset** (the default): the orographic drag (`gwd_opt` 1 and 3), as in MPAS, in correct and exact mode;
 - **`false`**: none. Every cell reads the finest spacing, as this path did before 2026-12-23. Use it to
   compare with an older run;
-- **`true`**: every selected scheme that has the option: the YSU drag and the GSL drag (`gwd_opt = 3`).
-  Refused where neither is selected.
+- **`true`**: every selected scheme that has the option, today the same drags. Refused where none is selected.
 
-It acts on graded meshes, in runs on the general column path. A run with this key set takes that path. There a
+It acts on graded meshes, in runs on the general column path and in the suites `rrfs_v2_dev`,
+`rrfs_v2_tempo_candidate` and `tempo_edmf`. A run with this key set takes the general column path. There a
 uniform mesh gives the same words with every value, and a lat-lon domain has one `dx` and refuses the key. A
 checkpoint whose drag read the other spacing is refused by name. The numbers: [FORK.md](FORK.md). What it
 covers: [mpas-seam.md](../mpas-seam.md).

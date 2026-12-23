@@ -537,13 +537,14 @@ def _prune_seals(record: Mapping[str, Any]) -> None:
 def _open(launch: Mapping[str, Any]) -> None:
     """Make a segment's folder and leave its stop request there."""
 
+    from ..proc_identity import identify
     from .moving_control import AWAIT_NAME
 
     control = Path(launch["path"]) / "control"
     control.mkdir(parents=True)
     _write(control / "stop-request.json", launch["stop"])
     if "hold" in launch:
-        _write(control / AWAIT_NAME, launch["hold"])
+        _write(control / AWAIT_NAME, dict(launch["hold"], controller=identify(os.getpid())))
 
 
 def _name_next(running: Mapping[str, Any], following: Mapping[str, Any]) -> None:
@@ -599,15 +600,20 @@ def _epoch_change(segment: Path) -> dict[str, str] | None:
 
 
 def _stop_on_sigterm() -> None:
-    """SIGTERM ends the run through its ``finally``, which stops the forecast (its own session, so no signal of the
-    terminal or a scheduler reaches it)."""
+    """SIGTERM, or the terminal closing (SIGHUP, unless ``nohup`` ignores it), ends the run through its ``finally``,
+    which stops the forecast (its own session, so no signal of the terminal or a scheduler reaches it)."""
+
+    hangup = getattr(signal, "SIGHUP", None)   # POSIX
 
     def stop(number, frame):
-        signal.signal(number, signal.SIG_IGN)   # a second one must not cut the forecast's own stop short
+        for each in filter(None, (signal.SIGTERM, hangup)):   # a second one must not cut the forecast's own stop short
+            signal.signal(each, signal.SIG_IGN)
         sys.exit(128 + number)
 
     if threading.current_thread() is threading.main_thread():
         signal.signal(signal.SIGTERM, stop)
+        if hangup is not None and signal.getsignal(hangup) == signal.SIG_DFL:
+            signal.signal(hangup, stop)
 
 
 def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, history_minutes: float = 60.0,
