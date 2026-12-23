@@ -7,6 +7,14 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Hex MPAS suite route: `--physics aer_opt=1` (Tegen climatology) and `aer_opt=2` (user aerosol,
+  fixed or from `auxinput15`) in the RRTMG shortwave, on the WRF route's optics kernels.
+  Opt-in. No default change.
+- Hex `aer_opt=2`: a global latitude-longitude `auxinput15` file is accepted on a global mesh. Its
+  extrapolated edges left a sliver at the date line and the poles, so every such file was refused.
+  A mesh whose sphere radius is not 6371229 m is accepted too; it was refused as not covered.
+- Hex MPAS suite route: a run with `solar_tsi_source` naming several files no longer fails when it writes its
+  first diagnostics. The history identity now binds each file by content.
 - `woof hex forecast --physics-suite rrfs_v2_dev` and `rrfs_v2_tempo_candidate`, and the other
   column suites that share their GSL drag file, start again on the column route.
   Since 2026-11-13 they stopped with `KeyError: 'file'` while reading the mesh's `ugwp_oro_data` file.
@@ -70,6 +78,9 @@ releases and is kept as upstream wrote it.
   `couple_farms=.true.` (FARMS's shortwave for Noah and the sea ice). Opt-in; needs the RRTMG
   shortwave. No default change.
 - Fix (Metal): device arrays have `.flat`, as CuPy's do. Seven tests of the physics driver use it.
+- Fix: the memory preflight counts the arrays of a partial-depth band (`partial_nest`), all but a few of one level. It priced the band as a
+  full-depth nest: 51 MB against 57 MB really held in a small case with radiation, now 66 MB. A band that fits only
+  without that memory is now refused at the start instead of running out later. No results change.
 - **Default change:** `carry_fallout` in a `partial_nest` table is now on in correct mode for the schemes it supports
   (Thompson or Kessler in both, or Kessler under Thompson), so a band no longer loses the rain and ice that fall
   through its interface. Other schemes: off, with one log line saying that the water is lost. Exact mode: off.

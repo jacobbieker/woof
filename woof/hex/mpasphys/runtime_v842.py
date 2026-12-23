@@ -2616,6 +2616,13 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             session.iau_window = coupling.iau
             receipt['iau']=coupling.iau.receipt()
             print(json.dumps({'iau':receipt['iau']}),flush=True)
+        if getattr(config, 'aerosol_radiation', None) is not None:
+            from .aerosol_rad_v842 import attach_run
+            staged = attach_run(session, arguments=arguments, layout=layout, mesh=mesh, execution=execution,
+                                moving=moving, steps=steps, dt=dt)
+            if staged is not None:
+                receipt['aerosol_inputs'] = staged
+                print(json.dumps({'aerosol_inputs': staged}), flush=True)
         from . import ice_regime
         if ice_regime.wanted(config, surface_analyses=bool(getattr(arguments, 'nudging_surface_analysis', None)),
                              observations=getattr(arguments, 'obs_nudging', None) is not None):
@@ -2911,6 +2918,12 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                 previous_history=getattr(output,'extra_history',None)
                 output.extra_history=lambda: {**(previous_history() if previous_history else {}),
                                               **madwrf.history_fields(dycore.atmosphere.state.scalars)}
+            from .wrf_radiation_v842 import attach_history as _attach_eclipse_history
+            # --physics ra_sw_eclipse=1 (wrf_radiation_v842): WRF's ECMASK, ECOBSC and track on the history frames.
+            eclipse_history=_attach_eclipse_history(session,output,ncells=int(layout.dimensions['nCells']),halo=halo,
+                resumed=bool(resumed),carrier=moving.carrier if resumed else None)
+            if eclipse_history is not None:
+                receipt['wrf_eclipse_history']=eclipse_history
             solar=None
             if getattr(config,'solar_diagnostics',False):
                 # WOOF's &diagnostics config_solar_diagnostics: WRF-Solar's 26 fields after
