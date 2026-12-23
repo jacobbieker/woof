@@ -346,14 +346,14 @@ def test_the_composed_unit_compiles_to_the_frame_it_is_priced_at():
     and ``p3.cu`` is refused: it borrows the tree's single audited glibc
     r_pow/r_exp/r_log from ``noahmp_leaves.cu`` rather than carrying a
     second copy that could drift.  So an ``mp_physics = 50`` domain is
-    priced from ``CHAINED_TRANSLATION_UNIT_FRAMES["p3_composed"]``, one
-    reading taken on sm_120 / cupy 14.2.0, and
+    priced from ``CHAINED_TRANSLATION_UNIT_FRAMES["p3_composed"]``, the
+    widest of the compilers and targets read there, and
     ``under_priced_kernel_frames`` is structurally unable to notice it
     drifting -- the composed unit is not in the ``observed`` dict it is
     handed.
 
-    THE BREAKAGE THIS PREVENTS, in the unit that breaks: the priced row is
-    0 B, and 0 B is structural rather than lucky -- ``p3.cu`` declares no
+    THE BREAKAGE THIS PREVENTS, in the unit that breaks: the frame is
+    small because ``p3.cu`` declares no
     per-thread column array at all, because P3 carries ONE ice category
     with a rime pair (qir mass, qib volume) and no qs and no qg, and all
     eighteen ``(nk, ncol)`` companions live in the global workspace
