@@ -398,15 +398,40 @@ def test_adaptive_forecast_after_fixed_step_legs_on_both_routes(monkeypatch, tmp
 def test_a_leg_is_its_own_door_process_with_its_own_flags(tmp_path):
     argv = ["forecast", "--mesh", "x1.2562", "--init", "a.nc", "--dt", "300", "--hours", "6", "--dfi-opt", "2",
             "--dfi-bckstop-seconds=-3600", "--receipt", "r.json", "--scratch", "s", "--out", "run",
-            "--checkpoint-hours", "3", "--no-products", "--physics-suite", "arwen_mpas_column"]
-    leg = Namespace(out=tmp_path / "run.dfi" / dfi.FILTER_LEG, hours=1.0, checkpoint_hours=None,
-                    init=tmp_path / "init.start-1800s.nc", dt="300", adaptive_timestep="off", start_time=None)
+            "--checkpoint-hours", "3", "--no-products", "--physics-suite", "arwen_mpas_column",
+            "--history-every-minutes", "180", "--history-from-minutes=120"]
+    leg = Namespace(out=tmp_path / "run.dfi" / dfi.FILTER_LEG, hours=1.0, checkpoint_hours="0.5",
+                    history_every_minutes=30.0, init=tmp_path / "init.start-1800s.nc", dt="300",
+                    adaptive_timestep="off", start_time=None)
     built = dfi.leg_argv(argv, leg)
     assert built[:5] == ["forecast", "--mesh", "x1.2562", "--physics-suite", "arwen_mpas_column"]
-    assert built[5:] == ["--out", str(leg.out), "--hours", "1.0", "--no-products", "--init", str(leg.init),
-                         "--dt", "300", "--adaptive-timestep", "off"]
+    assert built[5:] == ["--out", str(leg.out), "--hours", "1.0", "--no-products", "--history-every-minutes",
+                         "30.0", "--checkpoint-hours", "0.5", "--init", str(leg.init), "--dt", "300",
+                         "--adaptive-timestep", "off"]
+    # argparse abbreviations name the same options, so the leg drops them too (a kept "--dfi-op 2" would start
+    # the filter again in the child).
+    abbreviated = ["forecast", "--mesh", "x1.2562", "--dfi-op", "2", "--hou", "6", "--ou", "run", "--dfi-bck=-600"]
+    assert dfi.leg_argv(abbreviated, leg)[:3] == ["forecast", "--mesh", "x1.2562"]
+    assert "--dfi-op" not in dfi.leg_argv(abbreviated, leg) and "2" not in dfi.leg_argv(abbreviated, leg)[:4]
     with pytest.raises(ValueError, match="child processes of the door's command line"):
         dfi.leg_argv(None, leg)
+
+
+def test_legs_take_their_own_history_cadence(tmp_path):
+    leg = dfi._leg_arguments(_arguments(tmp_path, history_every_minutes=180.0, history_from_minutes=120.0),
+                             tmp_path / "leg", hours=1.0, checkpoint_hours="0.5")
+    assert leg.history_every_minutes == 30.0 and leg.history_from_minutes == 0.0
+    leg = dfi._leg_arguments(_arguments(tmp_path), tmp_path / "leg", hours=0.5, checkpoint_hours=None)
+    assert leg.history_every_minutes == 30.0
+
+
+def test_column_refuses_what_its_adaptive_forecast_would_refuse_before_the_legs(monkeypatch, tmp_path):
+    _cuda(monkeypatch)
+    arguments = _arguments(tmp_path, dfi_opt=2, init=_init(tmp_path / "x.init.nc"), adaptive_timestep="on", dt="300")
+    ran = []
+    with pytest.raises(ValueError, match="explicit --dt"):
+        dfi.run_column_dfi(arguments, ran.append, _in_process(ran.append))
+    assert not ran
 
 
 def test_a_child_process_reads_its_leg_from_the_environment(tmp_path, monkeypatch):

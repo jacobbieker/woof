@@ -1542,6 +1542,10 @@ def _leg_arguments(arguments: Any, out: Path, *, hours: float, checkpoint_hours:
     leg.scratch = None              # its own sibling scratch (<leg>.forecast-scratch)
     leg.hours = hours
     leg.checkpoint_hours = checkpoint_hours
+    # The leg's frames: every checkpoint time and its end (the run's cadence need not divide a filter window).
+    leg.history_every_minutes = (float(Fraction(str(checkpoint_hours)) * 60) if checkpoint_hours
+                                 else float(hours) * 60.0)
+    leg.history_from_minutes = 0.0
     leg.receipt = None
     leg.no_products = True
     leg.restart_from = None
@@ -1560,34 +1564,61 @@ def _forecast_arguments(arguments: Any) -> Any:
     return forecast
 
 
-#: The door flags a leg's command line drops from the run's (each takes one value): the filter's own, and what the
-#: leg names for itself.
-LEG_DROPPED_FLAGS = ("--dfi-opt", "--dfi-namelist", *("--" + key.replace("_", "-") for key in CONTROL_KEYS),
-                     "--out", "--scratch", "--receipt", "--hours", "--checkpoint-hours", "--restart-from", "--init",
-                     "--dt", "--adaptive-timestep", "--start-time")
+#: The door options a leg's command line drops from the run's (argparse dests): the filter's own, and what the leg
+#: names for itself.
+LEG_DROPPED_DESTS = frozenset(("dfi_opt", "dfi_namelist", *CONTROL_KEYS, "out", "scratch", "receipt", "hours",
+                               "checkpoint_hours", "restart_from", "init", "dt", "adaptive_timestep", "start_time",
+                               "history_every_minutes", "history_from_minutes", "no_products"))
 
 
-def leg_argv(argv: Any, leg: Any) -> list[str]:
-    """A leg's door command line: the run's, without the flags it names for itself, then the leg's own."""
+def _forecast_actions() -> dict[str, Any]:
+    """``woof hex forecast``'s option strings and their argparse actions."""
+
+    import argparse
+
+    from .cli import build_parser
+
+    parser = build_parser("forecast")
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return dict(action.choices["forecast"]._option_string_actions)
+    return dict(parser._option_string_actions)
+
+
+def _resolve_option(name: str, actions: dict[str, Any]) -> Any:
+    """The action an option token names, as argparse resolves it (exact, else an unambiguous abbreviation)."""
+
+    if name in actions:
+        return actions[name]
+    found = {id(action): action for option, action in actions.items() if option.startswith(name)}
+    return next(iter(found.values())) if len(found) == 1 else None
+
+
+def leg_argv(argv: Any, leg: Any, actions: dict[str, Any] | None = None) -> list[str]:
+    """A leg's door command line: the run's, without the options it names for itself (however the run spelled
+    them, abbreviations included), then the leg's own."""
 
     if not argv:
         raise ValueError("the column route's digital-filter legs run as child processes of the door's command "
                          "line, and this run carries none")
+    actions = _forecast_actions() if actions is None else actions
     out: list[str] = []
     tokens = list(argv)
-    skip = False
-    for index, token in enumerate(tokens):
-        if skip:
-            skip = False
-            continue
-        name = token.split("=", 1)[0]
-        if name in LEG_DROPPED_FLAGS:
-            skip = "=" not in token
-            continue
-        if name == "--no-products":
-            continue
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        index += 1
+        if token.startswith("--") and len(token) > 2:
+            name = token.split("=", 1)[0]
+            action = _resolve_option(name, actions)
+            if action is not None and action.dest in LEG_DROPPED_DESTS:
+                if "=" not in token and action.nargs != 0:
+                    index += 1
+                continue
         out.append(token)
     out += ["--out", str(leg.out), "--hours", repr(float(leg.hours)), "--no-products"]
+    if getattr(leg, "history_every_minutes", None) is not None:
+        out += ["--history-every-minutes", repr(float(leg.history_every_minutes))]
     if getattr(leg, "checkpoint_hours", None):
         out += ["--checkpoint-hours", str(leg.checkpoint_hours)]
     if getattr(leg, "init", None) is not None:
@@ -1641,7 +1672,10 @@ def run_column_dfi(arguments: Any, run: Callable[[Any], int],
     if getattr(arguments, "preflight", False):
         # A preflight reads the start and prices the card; the legs read the same start.
         return run(_forecast_arguments(arguments))
-    refusal = door_refusal(arguments, options) or column_refusal(arguments, options)
+    from .adaptive_dt import refusal as adaptive_refusal
+
+    # The forecast runs last on this route: what it would refuse is refused before the legs take the card.
+    refusal = door_refusal(arguments, options) or adaptive_refusal(arguments) or column_refusal(arguments, options)
     if refusal is not None:
         raise ValueError(refusal)
     hours = getattr(arguments, "hours", None)
