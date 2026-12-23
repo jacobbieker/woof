@@ -672,6 +672,8 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
             raise ValueError(refusal)
     spacewx = {}
     solar = {}
+    from . import wrf_radiation_v842 as _wrf_radiation
+    wrf_radiation_explicit = {}
     from . import mmm_version as _mmm
     mmm_explicit = {}
     from . import gwdo_version as _gwdo
@@ -680,6 +682,8 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
     closures_explicit = {}
     from . import clm_lake_v842 as _clm_lake
     lake_state_explicit = {}
+    from . import topo_shortwave_v842 as _topo_shortwave
+    topo_shortwave_explicit = {}
     from .rrfs import mynn_math as _mynn_math
     mynn_math_explicit = {}
     from .rrfs import tempo_math as _tempo_math
@@ -692,6 +696,16 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
         from ..mpasdiag import spacewx_diag_v842 as _spacewx
         from ..mpasdiag import solar_sites_v842 as _solar_sites
         from . import spp_v842 as _spp
+        from . import swint_v842 as _swint
+        # WRF's swint_opt / couple_farms spell WOOF services of this route (swint_v842): each becomes its backend selector.
+        wrf_shortwave = {k.strip().casefold(): v for k, _, v in (item.partition('=') for item in overrides)
+                         if k.strip().casefold() in _swint.KEYS}
+        if wrf_shortwave and 'swint_sw' not in matches[0][1].get('services', {}):
+            raise ValueError(f"--physics {', '.join(sorted(wrf_shortwave))}: this route's physics table carries no such "
+                             "service; run an MPAS v8.4.2 suite or WOOF's column physics")
+        overrides = [item for item in overrides if item.partition('=')[0].strip().casefold() not in _swint.KEYS]
+        explicit = {k.strip().casefold(): v for k, _, v in (item.partition('=') for item in overrides)}
+        overrides += [f'{key}={value}' for key, value in _swint.wrf_options(wrf_shortwave, explicit).items()]
         for override in overrides:
             key, separator, value = override.partition('=')
             if not separator:
@@ -713,6 +727,10 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
             if _solar_sites.is_key(option):
                 solar[option] = value
                 continue
+            if _wrf_radiation.is_key(option):
+                # WRF's eclipse and CAMtr gases for the RRTMG slots (wrf_radiation_v842), never a Registry key.
+                wrf_radiation_explicit[option] = value
+                continue
             if option in _mmm.KEYS:
                 # Engine extension (mmm_version.py): selects the MMM-physics generation, never a Registry key.
                 mmm_explicit[option] = value.strip()
@@ -727,6 +745,10 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
                 # Engine extension (rrfs/closures): the learned and symbolic surface and boundary-layer closures,
                 # each its own key, never a Registry option.
                 closures_explicit[option] = value.strip()
+                continue
+            if option in _topo_shortwave.KEYS:
+                # WRF's slope_rad/topo_shading/shadlen (topo_shortwave_v842): engine extension, never a Registry key.
+                topo_shortwave_explicit[option] = value.strip()
                 continue
             if option in _clm_lake.KEYS:
                 # Engine extension (clm_lake_v842): the CLM lake's initial-state source, never a Registry key.
@@ -765,10 +787,13 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
     if config is not None and solar:
         from ..mpasdiag.solar_sites_v842 import configure as configure_solar
         config = configure_solar(config, solar)
+    if config is not None and wrf_radiation_explicit:
+        config = _wrf_radiation.configure(config, wrf_radiation_explicit)
     if config is not None:
         config = _mmm.configure(config, mmm_explicit)
         config = _gwdo.configure(config, gwdo_explicit, text)
         config = _clm_lake.configure(config, lake_state_explicit)
+        config = _topo_shortwave.configure(config, topo_shortwave_explicit)
         init_soil_refusal(getattr(arguments, 'init', None), config, selected or getattr(config, 'suite', None))
         init_dimension_refusal(arguments, config, text, selected or getattr(config, 'suite', None))
     # The closures (off unless a --physics key or a WOOF_HEX_* word names one; refused by name otherwise).

@@ -19,9 +19,11 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from woof.core import thompson_contract
@@ -709,6 +711,7 @@ DEFAULT_OFF = frozenset({
     'blowing_snow',
     # Per-cell cumulus spacing on hex meshes (opt-in), dropped when false.
     'cumulus_cell_dx',
+    'physics_cell_dx',
     # Noah-MP scale-aware ground SCF selector, absent at its default 1.
     'opt_scf',
 })
@@ -716,6 +719,8 @@ DEFAULT_OFF = frozenset({
 
 def _checkpoint_state(cfg, monkeypatch):
     """The same bound NumPy-backed setup for echo and restore witnesses."""
+    # The WRF-Solar EPS generators are built on the card and rebuilt at resume, never written.
+    monkeypatch.setattr("woof.core.wrfsolar_eps.active_switches", lambda cfg: ())
     state, driver = _shim_driver_state(cfg, monkeypatch)
     if cfg.ra_rrtmg_variant == "rrtmg_legacy" and (
             cfg.ra_physics > 0 or cfg.ra_lw_physics > 0 or cfg.ra_sw_physics > 0):
@@ -733,8 +738,11 @@ def _checkpoint_state(cfg, monkeypatch):
         # identity fixture does (these CPU tests never execute radiation).
         from woof.core.rrtm_lw import RRTMDudhiaRadiation
         setup = _identity_bound_physics_state(cfg, monkeypatch)[1].radiation_callable
-        driver.radiation_callable = RRTMDudhiaRadiation(
-            setup.start_time, setup.latitude_deg, setup.longitude_deg)
+        # Its constructor uploads the site arrays; NumPy stands in for that one call.
+        with monkeypatch.context() as host:
+            host.setitem(sys.modules, "cupy", np)
+            driver.radiation_callable = RRTMDudhiaRadiation(
+                setup.start_time, setup.latitude_deg, setup.longitude_deg)
     if cfg.sf_surface_physics == 2:
         driver.noah_params = _identity_bound_physics_state(
             cfg, monkeypatch)[1].noah_params

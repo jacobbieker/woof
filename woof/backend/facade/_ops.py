@@ -328,7 +328,7 @@ def _strict_powf_source(choice: str) -> str:
         if not path.is_file():
             raise RuntimeError(
                 f"{STRICT_POWF_VARIABLE}=cuda needs the opt-in transcription of CUDA's powf, "
-                f"{path}, which only a source checkout carries (no wheel does; see NOTICE); "
+                f"{path}, which only a source checkout carries (no wheel or container image does; see NOTICE); "
                 "WOOF_STRICT_POWF_CUDA_SOURCE names another copy")
         return path.read_text(encoding="utf-8")
     from woof.backend.translate import STRICT_POWF
