@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Hex MPAS suite route, `--physics slope_rad=1`: checkpoints and `--restart-from` (and a correct-mode native
+  restart's continuation) now carry the held radiation call, so a split run equals the straight run bit for bit;
+  a resume that changes the slope options is refused by name. MPAS's ocean mixed layer now reads the slope flux,
+  as WRF's does. Off by default; no default result changes.
 - `woof hex forecast` on the column route admits Eta (`mp_physics = 95`) and MAD-WRF (`mp_physics = 96`),
   which were refused because their species rows do not begin qv, qc, qr. Each reads the init species it has a
   slot for and starts the rest at zero; neither forms a reflectivity (WRF writes none), so a radar step no longer
