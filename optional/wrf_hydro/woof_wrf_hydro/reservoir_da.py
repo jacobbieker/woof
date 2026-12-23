@@ -41,6 +41,8 @@ from pathlib import Path
 
 import numpy as np
 
+from woof.io.netcdf_serialization import open_written
+
 F = np.float32
 RES_NI, RES_NF = 16, 16
 (RI_KIND, RI_TYPE, RI_TIME, RI_UPDATE, RI_WUPDATE, RI_INDEX, RI_EVENT, RI_COUNT, RI_OFFSET,
@@ -61,7 +63,7 @@ def _open(path, what):
     p = Path(path)
     if not p.is_file():
         raise MissingReservoirInput(f"{what}: {p} does not exist")
-    return netCDF4.Dataset(str(p), "r")
+    return open_written(str(p), "r")
 
 
 def _strings(var):
@@ -117,7 +119,7 @@ class TimesliceReader:
                 break
             f = self.path / f"{_stamp(when)}.{OBS_MINUTES}min.{self.source}TimeSlice.ncdf"
             if f.is_file():
-                with netCDF4.Dataset(str(f), "r") as ds:
+                with open_written(str(f), "r") as ds:
                     ids = _strings(ds["stationId"])
                     dq = np.asarray(ds["discharge"][...], F)
                     qual = (np.asarray(ds["discharge_quality"][...], F) / F(100)).astype(F)
@@ -165,7 +167,7 @@ def read_rfc_series(path, gage, start, offset_hours, lookback_hours):
         name = f"{when.strftime('%Y-%m-%d_%H')}.60min.{gage}.RFCTimeSeries.ncdf"
         f = Path(path) / name
         if f.is_file():
-            with netCDF4.Dataset(str(f), "r") as ds:
+            with open_written(str(f), "r") as ds:
                 total = int(ds["totalCounts"][...])
                 observed = int(ds["observedCounts"][...])
                 step = int(ds["timeSteps"][...])
