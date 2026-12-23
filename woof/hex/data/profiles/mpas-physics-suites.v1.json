@@ -2494,6 +2494,11 @@
               "call": "load_native_lw_resources",
               "attribute": "rrtmg_lw_tables"
             }
+          },
+          "cam_lw": {
+            "module": "cam_rad_resident_v842",
+            "call": "radiation_slot",
+            "bind": "bind_pools"
           }
         }
       },
@@ -2519,6 +2524,11 @@
               "call": "load_shortwave_resources",
               "attribute": "rrtmg_sw_v842_resources"
             }
+          },
+          "cam_sw": {
+            "module": "cam_rad_resident_v842",
+            "call": "radiation_slot",
+            "bind": "bind_pools"
           }
         }
       },

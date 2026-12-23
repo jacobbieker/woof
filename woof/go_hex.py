@@ -31,7 +31,9 @@ Physics selectors written in ``[shared]`` or the ``[[domain]]``
 (``mp_physics``, ``cu_physics``, ... and the hex generation selectors) go to
 ``hex physics resolve`` as ``--physics KEY=VALUE``, so WRF namelist names work
 unchanged; with none written the run takes the hex default (the MPAS v8.4.2
-suite route, by mesh spacing and regional recipe).
+suite route, by mesh spacing and regional recipe).  WRF's digital-filter keys
+(``dfi_opt``, ``dfi_nfilter``, ...) go to the forecast door's ``--dfi-*``
+flags (:mod:`woof.hex.dfi`): DFL on the region, the MPAS suite route.
 
 WHAT IS REFUSED.  Every other key and table is refused by name, with the
 parity-matrix item (``HEX-WRF-PARITY.md``) that will add it: a key hex does
@@ -125,7 +127,6 @@ KEY_REASONS: Mapping[str, str] = {
              "the go route has no mapping yet") for key in ("spp_conv", "spp_pbl", "spp_lsm")},
     "multi_perturb": "WRF-Solar EPS on hex is the MPAS suite route's &wrfsolar_eps (`woof hex forecast --physics config_multi_perturb=true ...`, global and regional, matrix item 5.5); the go route has no mapping yet",
     "grid_fdda": "grid and spectral nudging on hex are matrix item 5.1",
-    "dfi_opt": "DFI on hex is matrix item 4.4 (IAU is the hex alternative)",
     "w_damping": "w_damping on hex is `woof hex forecast --w-damping` (matrix item 4.2); the go route has no mapping yet",
     "inflow_perturbation": ("inflow perturbation on hex is `woof hex forecast --inflow-perturbation` on a regional "
                             "mesh (matrix item 5.7); the go route has no mapping yet"),
@@ -139,6 +140,47 @@ TERRAIN_SOURCE_NAMES: Mapping[str, str] = {"glo30": "glo30", "copernicus-dem-glo
 #: [static.highres] keys accepted only at the value that makes them inert when only terrain is replaced.
 STATIC_INERT: Mapping[str, Any] = {"fields": "terrain", "landcover_source": "auto", "soil_source": "soilgrids",
                                    "lcz_pervious": "urban", "on_refuse": "error"}
+
+
+#: WRF's digital-filter keys the hex forecast door runs (``woof hex forecast --dfi-*``, woof.hex.dfi), written in
+#: [shared] or the [[domain]]; WRF's other DFI keys are read at the values a hex run matches (woof.hex.dfi.INERT_KEYS).
+DFI_FLAG_KEYS = ("dfi_opt", "dfi_nfilter", "dfi_cutoff_seconds", "dfi_bckstop_seconds", "dfi_fwdstop_seconds",
+                 "dfi_savehydmeteors")
+DFI_OTHER_KEYS = ("time_step_dfi", "moist_adv_dfi_opt", "dfi_constant_bc", "dfi_write_filtered_input",
+                  "dfi_write_dfi_history", "dfi_time_dim")
+
+
+def _dfi_request(dfi: Mapping[str, Any], *, hours: Any, physics: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """The --dfi-* flags a go TOML's DFI keys become, and the refusals (empty, with dfi_opt 0 or absent)."""
+
+    from woof.hex.dfi import DfiOptions, inert_refusal, validate
+
+    selector = dfi.get("dfi_opt", 0)
+    if not selector:
+        return {}, []
+    refusals = [f"[shared]/[[domain]] {message}" for key, value in dfi.items()
+                if key in DFI_OTHER_KEYS and (message := inert_refusal(key, value)) is not None]
+    if type(selector) is not int or selector not in (1, 2, 3):
+        return {}, refusals + [f"dfi_opt = {selector!r}: WRF's dfi_opt is 0, 1 (DFL), 2 (DDFI) or 3 (TDFI)"]
+    if selector in (2, 3):
+        refusals.append(f"dfi_opt = {selector}: DDFI and TDFI integrate backward from the analysis, and a hex go "
+                        "run is a limited-area region with no boundary values before it; use dfi_opt = 1 (DFL), "
+                        "or `woof hex forecast --dfi-opt 2|3` on a global mesh")
+    if physics:
+        refusals.append(f"dfi_opt with physics selectors ({', '.join(physics)}): the digital filter runs on the "
+                        "MPAS v8.4.2 suite route only, and physics selectors on the go route take the WOOF column "
+                        "route; drop the selectors (the region runs the hex default MPAS suite)")
+    flags = {key: dfi[key] for key in DFI_FLAG_KEYS if key in dfi}
+    if selector == 1 and not flags.get("dfi_bckstop_seconds"):
+        # WRF's go configuration carries a zero backward stop; DFL reads none.
+        flags.pop("dfi_bckstop_seconds", None)
+    if not refusals:
+        try:
+            options = DfiOptions(**{key: value for key, value in flags.items()})
+            validate(options, run_seconds=None if hours is None else float(hours))
+        except (TypeError, ValueError) as error:
+            refusals.append(f"[shared]/[[domain]] DFI keys: {error}")
+    return flags, refusals
 
 
 class HexGoRefusal(ValueError):
@@ -412,6 +454,7 @@ def read_request(document: Mapping[str, Any], *, source: str = "CONFIG") -> dict
     domain = domains[0]
     physics: dict[str, Any] = {}
     observation: dict[str, Any] = {}
+    dfi: dict[str, Any] = {}
     physics_keys = _physics_keys()
     # WRF's severe-weather diagnostics (AFWA, lightning, HAILCAST, nwp_diagnostics) run on the MPAS v8.4.2 suite
     # route's &diagnostics; the go run hands them to the regional door as a --physics-namelist holding only that
@@ -448,6 +491,9 @@ def read_request(document: Mapping[str, Any], *, source: str = "CONFIG") -> dict
         if key in diagnostics_keys:
             diagnostic("domain", key, value)
             continue
+        if key in DFI_FLAG_KEYS or key in DFI_OTHER_KEYS:
+            dfi[key] = value
+            continue
         refusals.append(_key_refusal("domain", key))
     shared = document.get("shared") or {}
     for key, value in shared.items():
@@ -465,6 +511,12 @@ def read_request(document: Mapping[str, Any], *, source: str = "CONFIG") -> dict
                 refusals.append(f"{key} is {value!r} in [shared] and {physics[key]!r} in [[domain]]; "
                                 "a hex mesh runs one physics selection")
             physics.setdefault(key, value)
+            continue
+        if key in DFI_FLAG_KEYS or key in DFI_OTHER_KEYS:
+            if key in dfi and dfi[key] != value:
+                refusals.append(f"{key} is {value!r} in [shared] and {dfi[key]!r} in [[domain]]; "
+                                "a hex mesh runs one digital filter")
+            dfi.setdefault(key, value)
             continue
         refusals.append(_key_refusal("shared", key))
     output = document.get("output") or {}
@@ -506,6 +558,8 @@ def read_request(document: Mapping[str, Any], *, source: str = "CONFIG") -> dict
     for key in ("start_time", "run_seconds"):
         if key not in experiment:
             refusals.append(f"[experiment] {key}: the hex route needs it")
+    dfi_flags, dfi_refusals = _dfi_request(dfi, physics=physics, hours=experiment.get("run_seconds"))
+    refusals.extend(dfi_refusals)
     if diagnostics and physics:
         refusals.append(
             f"{', '.join(o[len('config_'):] for o in diagnostics)} with physics selectors "
@@ -542,7 +596,9 @@ def read_request(document: Mapping[str, Any], *, source: str = "CONFIG") -> dict
             "obs_nudging": (dict(observation) if observation.get("obs_nudge_opt", 0) else None),
             "output_table": bool(output), "output": dict(output),
             # Only a run that asks for a severe-weather diagnostic carries the key: every other request is unchanged.
-            **({"diagnostics": diagnostics} if diagnostics else {})}
+            **({"diagnostics": diagnostics} if diagnostics else {}),
+            # Only a run that turns the digital filter on carries the key.
+            **({"dfi": dfi_flags} if dfi_flags else {})}
 
 
 def _scoped(terrain: dict[str, Any] | None, dx_m: float) -> dict[str, Any] | None:
@@ -691,6 +747,8 @@ def regional_argv(request: Mapping[str, Any], args, config: Path, *, shape: Path
         argv += [f"--forecast-arg=--obs-nudging={work_dir(args, config) / OBS_NUDGING_CONFIG}"]
     if request.get("diagnostics"):
         argv += [f"--forecast-arg=--physics-namelist={diagnostics_path(shape)}"]
+    for key, value in (request.get("dfi") or {}).items():
+        argv += [f"--forecast-arg=--{key.replace('_', '-')}={value}"]
     from woof.output_formats import argument_values
     argv += argument_values(args)
     if request.get("output_table") and getattr(args, "output_config", None) is None:

@@ -196,9 +196,13 @@ def _wind_dir_angle_diff(d: FilterData, o: Mapping) -> np.ndarray:
     u, v, um, vm = _winds(d, o)
     min_uv = max(np.float32(0.0001), np.float32(o.get("minimum_uv", 0.5)))
     deg = 57.29577951308232
-    with np.errstate(over="ignore", invalid="ignore"):  # std::atan2(float, float) is binary32
-        wo = np.arctan2(-u, -v).astype(np.float64) * deg
-        wm = np.arctan2(-um, -vm).astype(np.float64) * deg
+    if d.mode == "exact":  # std::atan2(float, float) is binary32, the host's (NumPy's) words
+        atan2 = np.arctan2
+    else:  # correct mode: the correctly rounded binary32, the same on every host
+        from woof.core.atan2f_cr import atan2f as atan2
+    with np.errstate(over="ignore", invalid="ignore"):
+        wo = atan2(-u, -v).astype(np.float64) * deg
+        wm = atan2(-um, -vm).astype(np.float64) * deg
         diff = np.minimum(np.minimum(np.abs(wo - wm), np.abs(wo - wm + 360.0)), np.abs(wo - wm - 360.0))
     out = np.where((np.abs(u) < min_uv) & (np.abs(v) < min_uv), np.float32(0.0), diff.astype(np.float32))
     return np.where((u != MISSING_F32) & (v != MISSING_F32), out, MISSING_F32).astype(np.float32)

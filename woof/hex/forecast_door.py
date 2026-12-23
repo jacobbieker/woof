@@ -7161,7 +7161,7 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
                       "default physics) only; drop --fire-patch or run the MPAS suite")
     if any(getattr(arguments, key, None) for key in (
             "dfi_opt", "dfi_nfilter", "dfi_cutoff_seconds", "dfi_bckstop_seconds", "dfi_fwdstop_seconds",
-            "dfi_savehydmeteors")):
+            "dfi_savehydmeteors", "dfi_namelist")):
         # THE BREAKAGE THIS PREVENTS: this route never reads the filter flags, so the run would start from the
         # unfiltered analysis under a request that asked for the filter.
         raise _refuse("--dfi-opt (digital filter initialisation) runs on the MPAS suite route (the hex default "
@@ -8256,7 +8256,14 @@ def add_forecast_arguments(parser: argparse.ArgumentParser) -> None:
              "window on the analysis); with --dfi-opt")
     parser.add_argument(
         "--dfi-savehydmeteors", type=int, choices=(0, 1), default=None, metavar="N",
-        help="WRF's dfi_savehydmeteors; 0 (default) filters every scalar, 1 is refused by name on hex")
+        help="WRF's dfi_savehydmeteors; 0 (default) filters every scalar; 1 filters water vapour only, keeps the "
+             "analysis's hydrometeors and other scalars and (DDFI, TDFI) restores saturation where the analysis "
+             "was saturated")
+    parser.add_argument(
+        "--dfi-namelist", type=Path, default=None, metavar="NAMELIST",
+        help="the filter's controls from a WRF namelist.input &dfi_control (dfi_opt, dfi_nfilter, "
+             "dfi_cutoff_seconds, dfi_savehydmeteors and the dfi_bckstop_*/dfi_fwdstop_* dates, read against "
+             "&time_control's start_* or, without them, this run's analysis); instead of the --dfi-* flags")
     parser.add_argument(
         "--restart-other-build", action=other_build.Allow,
         help="with --restart-from, go on from a column-route checkpoint that another woof build wrote (off by "
