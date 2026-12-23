@@ -25,6 +25,7 @@ import cupy as cp
 import numpy as np
 
 from woof.hex.ad.compiled.kernels import mpas_v841_fast_gather as fast_gather
+from woof_rda.device import is_metal, metal_process_bytes
 from woof_rda.hostmem import HOST_CHECK_EVERY_BYTES, host_bytes_left, host_room_problem
 try:
     from woof.hex.ad.compiled.engine import LINEAR_NO_PRIMAL_KERNELS
@@ -218,7 +219,10 @@ _NVML: dict[str, Any] = {}
 
 def card_bytes_of_this_process() -> int | None:
     """This process's memory on the current card as the driver counts it (NVML), or None when it does not tell. A question
-    that failed is asked again: the next time where the driver has answered before, after 5 s where it never has."""
+    that failed is asked again: the next time where the driver has answered before, after 5 s where it never has.
+    On Metal, MLX's own count: its buffers in use and in its cache are this process's alone."""
+    if is_metal():
+        return metal_process_bytes()
     if not _NVML.get("told") and time.monotonic() < _NVML.get("again", 0.0):
         return None
     import ctypes

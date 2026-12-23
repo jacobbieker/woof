@@ -116,6 +116,12 @@ def metal_used_mib() -> float:
     return float(mx.get_active_memory()) / (1024.0 * 1024.0) if hasattr(mx, "get_active_memory") else 0.0
 
 
+def metal_process_bytes() -> int:
+    """What this process holds of the Metal GPU's memory: MLX's buffers in use and those it keeps for reuse."""
+    mx = _mlx()
+    return int(mx.get_active_memory()) + int(mx.get_cache_memory())
+
+
 def refuse_on_metal(what: str, why: str = "it needs more than one CUDA card") -> None:
     """Refuse a CUDA-only piece of WOOF-RDA by name when running on Metal."""
     if is_metal():
