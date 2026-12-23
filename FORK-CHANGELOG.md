@@ -7,6 +7,17 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- A netCDF file opened just after it was written no longer fails at random with "[Errno -101] NetCDF: HDF error"
+  (Linux and macOS). HDF5 locks a file while it writes it, and a process started by another thread in that moment
+  kept the lock for a few milliseconds after the file was closed. The readers of just-written frames now wait up to 5 s
+  for such a lock, and the most frequent process starts of a live run (the Metal translator, product renders, memory
+  probes, the hex pool readers) wait up to 0.5 s for this process's netCDF writes to end. A
+  damaged file is still refused at once. With `WOOF_WRFOUT_WRITER=python` this error stopped the run and set the
+  good frame aside; the default writer was not affected. The hex route and the UKV reader now share the WRF route's
+  netCDF lock instead of having their own, and one unlocked open in a moving run takes it. No output changes.
+- Tests: a nested step and a global hex step fail when they make a host transfer that is not on a list with its reason,
+  and on Metal when an operation falls back to NumPy. The guard found one: `cupy.putmask` with one value, which clips
+  negative scalars in each hex step, now runs on the GPU. Same words.
 - Fix: a `--nn` tap store that cannot be written (a full disk) now says which store, why, and that the recording
   is incomplete. It raised the storage library's own error. No result changes.
 

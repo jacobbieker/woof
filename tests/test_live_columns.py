@@ -242,6 +242,7 @@ def test_a_hung_rw_soundings_is_killed_at_its_timeout(tmp_path, monkeypatch):
 
     monkeypatch.setattr(soundings, "binary", lambda: Path("rw_soundings"))
     monkeypatch.setattr(soundings.subprocess, "run", run)
+    monkeypatch.setattr("woof.io.netcdf_serialization.run_process", run)
     started = time.monotonic()
     with pytest.raises(RuntimeError, match="did not finish in 1 s"):
         soundings.write_columns(tmp_path, tmp_path / "columns", timeout=1)

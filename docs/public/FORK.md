@@ -1456,7 +1456,7 @@ where the port says so:
 ### WRF 4.8.1 as the reference (in progress)
 
 `wrf_reference` accepts
-`"4.8.1"` (the default), `"4.8.0"` and `"4.7.1"`. The 4.8.1 pin is the
+`"4.8.1"` (the default), `"4.8.0"` and `"4.7.1"`. The pin for 4.8.1 is the
 `v4.8.1` tag commit plus its submodule commits, because the release
 tarball ships the submodules empty. `tools/wrf481_source` records the
 sha256 of every WRF file the repository cites, in 4.8.1 and in 4.8.0, and
@@ -1467,7 +1467,7 @@ Until a family lands, a run receipt that says `"4.8.1"` also lists the
 changes the engine does not run yet (`wrf_reference_pending`). Of the 43
 dycore, advection, nesting and diffusion oracle lanes, 22 are re-pinned to
 4.8.1 with their fixtures as they are: no routine they exercise differs
-from their 4.6.1, 4.7.1 or 4.8.0 pin (`tools/wrf481_source/lanes-v4.8.1.json`,
+from what they are pinned to, 4.6.1, 4.7.1 or 4.8.0 (`tools/wrf481_source/lanes-v4.8.1.json`,
 built by `python -m tools.wrf481_source.lanes`). Two are built against
 native 4.8.1: `tools/wrf481_dycore_confirm`, and a second SMS-3DTKE tile
 record (`tools/sms3dtke_wrf471_oracle`). The other 19 wait for the port
