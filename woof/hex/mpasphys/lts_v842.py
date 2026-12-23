@@ -609,7 +609,7 @@ def gather_extra_history(execution, key, extras):
     own local UH words to the global writer.
     """
     board = execution.board
-    words = {name: (np.array(array, copy=True), tuple(dims), units) for name, (array, dims, units) in extras.items()}
+    words = {name: (np.array(entry[0], copy=True), tuple(entry[1]), *entry[2:]) for name, entry in extras.items()}
     with board.lock:
         board.deposits.setdefault(key, {})[execution.index] = words
         board.lock.notify_all()
@@ -620,17 +620,24 @@ def gather_extra_history(execution, key, extras):
         slot = board.deposits.pop(key)
     cells = int(execution.global_layout.dimensions['nCells'])
     gathered = {}
-    for name, (_, dims, units) in slot[0].items():
+    for name, (first, dims, *meta) in slot[0].items():
+        if dims == () and len(meta) > 1:
+            # A domain scalar with its attributes (WRF's eclipse track, wrf_radiation_v842): every class holds the
+            # same word, so class 0's is written.
+            gathered[name] = (first, dims, *meta)
+            continue
         if dims != ('nCells',):
             raise ValueError(f'{name}: an extra history field on the class executor must be (nCells,), not {dims}')
-        out = np.zeros(cells, dtype=np.float32)
+        # With attributes (a fourth item) an integer field keeps its int32 words (restart_v842.write_stream).
+        integer = len(meta) > 1 and first.dtype.kind in 'iu'
+        out = np.zeros(cells, dtype=np.int32 if integer else np.float32)
         seen = np.zeros(cells, dtype=np.bool_)
         for index in range(board.classes):
             if name not in slot[index]:
                 raise ValueError(f'{name}: class {index} wrote no words of this extra history field')
             part = execution.partitions[index]
             owned = int(part.n_owned_cells)
-            values = np.asarray(slot[index][name][0], dtype=np.float32).reshape(-1)
+            values = np.asarray(slot[index][name][0], dtype=out.dtype).reshape(-1)
             if values.size < owned:
                 raise ValueError(f'{name}: class {index} holds {values.size} words for {owned} owned cells')
             ids = np.asarray(part.cell_l2g)[:owned]
@@ -640,7 +647,7 @@ def gather_extra_history(execution, key, extras):
             out[ids] = values[:owned]
         if not np.all(seen):
             raise ValueError(f'{name}: the class owners do not cover the global nCells')
-        gathered[name] = (out, dims, units)
+        gathered[name] = (out, dims, *meta)
     return gathered
 
 
@@ -728,6 +735,20 @@ def class_checkpoint_dir(carrier_path) -> Path:
     """Where a checkpoint's LTS class state lives: beside the global carrier, ``<carrier>.lts/``."""
     path = Path(carrier_path)
     return path.with_name(path.name + '.lts')
+
+
+def sealed_class_state(moving, same_mesh_resume):
+    """(the class state beside the carrier a same-mesh resume starts from, None), or (None, a line saying it has none).
+    (None, None) for a start or a move, which need none."""
+    if moving.carrier is None or not (
+            same_mesh_resume or (getattr(moving, 'moving_resume', False) and not moving.operator)):
+        return None, None
+    folder = class_checkpoint_dir(moving.carrier_path)
+    if (folder / 'interface.pkl').is_file():
+        return dict(folder=folder, interface=load_interface(folder / 'interface.pkl'),
+                    reference=moving.carrier), None      # the slim class files are read against the carrier
+    return None, (f'LTS resume: {moving.carrier_path} has no class state beside it ({folder.name}). Every class '
+                  'starts from the global state, so this run continues but does not match the uninterrupted one word for word.')
 
 
 def sealed_class_dir(out, seconds) -> Path:
@@ -1411,7 +1432,7 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
         if name in mesh.arrays:
             declarations.setdefault(name, ('nCells', 'maxEdges'))
     mesh.variable_dimensions = declarations
-    moving_state = alarm_phase = class_resume = None
+    moving_state = alarm_phase = class_resume = no_class_state = None
     # A same-mesh resume (--restart-from) steps the straight run's classes, which come from the init and the LTS
     # options, never from the restored state (admit_mesh_rates reads its winds and temperatures).
     checkpointing = moving is not None and hasattr(moving, 'restore_continuation')
@@ -1422,12 +1443,7 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
     if moving is not None:
         if not moving_admitted(moving):
             raise ValueError('a native DA analysis does not ride the LTS class executor')
-        if ((same_mesh_resume or (getattr(moving, 'moving_resume', False) and not moving.operator))
-                and moving.carrier is not None):
-            folder = class_checkpoint_dir(moving.carrier_path)
-            if (folder / 'interface.pkl').is_file():
-                class_resume = dict(folder=folder, interface=load_interface(folder / 'interface.pkl'),
-                                    reference=moving.carrier)      # what the slim class files are read against
+        class_resume, no_class_state = sealed_class_state(moving, same_mesh_resume)
         if class_resume is not None:
             # Every class restores its own sealed carrier (ClassMoving): no global restore or projection here.
             moving_state = prepare_class_resume(moving, inputs, config, layout)
@@ -1483,6 +1499,8 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
                                            start, stop, dt, steps, out)
     stage_seconds['rates'] = time.perf_counter() - began - sum(stage_seconds.values())
     top = int(rates.max())
+    if no_class_state is not None:
+        print(no_class_state, file=sys.stderr, flush=True)
     # A native restart (config_do_restart) resumes from the global carrier alone; its class state lies beside it.
     damping, damping_source, damping_note = resumed_interface_damping(
         carried_damping, classes_sealed=class_resume is not None or (carried_damping is not None and (
