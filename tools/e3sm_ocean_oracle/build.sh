@@ -181,7 +181,8 @@ closure=  # and GOTM's
 "${fc[@]}" "${flags[@]}" "${e3sm}/share/util/shr_const_mod.F90"
 # -ffrontend-optimize inlines mpas_poly_fit_2's MATMUL: at -O0 it calls
 # libgfortran's, whose variant (FMA or not) is picked by the CPU at run time
-# (run_split_step.F90's own _gfortran_matmul_r4/r8 stop a run that calls it)
+# (gfortran keeps that call for matrices over -finline-matmul-limit, which
+# none here is; run_split_step.F90's _gfortran_matmul_r4/r8 stop a run that makes it)
 for unit in mpas_matrix_operations mpas_vector_operations mpas_geometry_utils mpas_rbf_interpolation \
         mpas_spline_interpolation mpas_vector_reconstruction; do
     "${fc[@]}" "${flags[@]}" -ffrontend-optimize "${framework}/operators/${unit}.F"
