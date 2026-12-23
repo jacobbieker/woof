@@ -2031,12 +2031,6 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
     ``execution`` supplies inputs, an optional driver factory and process-local hooks. It does not
     relax the native singleton or the resident glue's global-domain admission.
     """
-    from woof.wrf_hydro_route import configured as wrf_hydro_namelist
-    if wrf_hydro_namelist() is not None:
-        # THE BREAKAGE THIS PREVENTS: MPAS's own Noah and Noah-MP on this route take no WRF_HYDRO planes, so the
-        # routing would read no runoff and hand back no head while the run carried the coupling's name.
-        raise ValueError('--wrf-hydro couples to the hex WOOF route (--physics-suite arwen_mpas_column, whose '
-                         'WRF Noah-MP carries the WRF_HYDRO hooks); the MPAS v8.4.2 suite\'s land surface has none yet')
     from .config_v842 import NativeMpasDycoreConfigV842
     from ..cuda_driver import CudaDryDycoreDriver
     from ..cuda_backend import KernelCache,require_cuda
@@ -2113,6 +2107,20 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
         lake_refusal = _clm_lake.refusal(arguments, config, layout, moving=moving, execution=execution)
         if lake_refusal is not None:
             raise ValueError(lake_refusal)
+    from woof.wrf_hydro_route import configured as wrf_hydro_namelist
+    if wrf_hydro_namelist() is not None:
+        # --wrf-hydro (opt-in, wrf_hydro_v842): Noah's WRF_HYDRO build on the routing's planes.  THE BREAKAGE THIS
+        # PREVENTS: a land surface without the hooks, or a route that cannot carry the routing state, would run
+        # uncoupled (no runoff read, no head handed back) under the coupling's name.
+        from .wrf_hydro_v842 import refusal as wrf_hydro_refusal
+        hydro_refusal = wrf_hydro_refusal(arguments, config, layout, moving=moving, execution=execution)
+        if hydro_refusal is not None:
+            raise ValueError(hydro_refusal)
+    from . import topo_shortwave_v842 as _topo
+    # WRF's slope_rad (topo_shortwave_v842): its held radiation-call state has no carrier yet; refused by name.
+    topo_refusal = _topo.refusal(arguments, config, layout, moving=moving, execution=execution)
+    if topo_refusal is not None:
+        raise ValueError(topo_refusal)
     signature=inspect.signature(CudaDryDycoreDriver._step_device_v841).parameters
     missing={'physics_post_transport_callback','physics_mass_loading_count'}-set(signature)
     if config.moist_physics and missing:
@@ -2476,6 +2484,8 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                 surface_record_reader=surface_record_reader,
                 **({'prehydrated': prehydrated} if prehydrated is not None else {}), **pool_options)
         session.output_config_snapshot=output_config_snapshot
+        if getattr(session,'topo_shortwave',None) is not None:
+            session.topo_shortwave.bind_mesh(mesh)
         if getattr(config,'wrfsolar_eps',None) is not None:
             # WOOF's &wrfsolar_eps (wrfsolar_eps_v842): the STOCHPERT.TBL fields on the mesh's harmonics
             # (a regional mesh's boundary zone carries none, as SPPT/SKEB).
@@ -2516,6 +2526,13 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
         if _clm_lake.enabled(config):
             # The lake mask and bathymetry from the mesh's surface statics (woof hex surface-statics).
             receipt['clm_lake'] = _clm_lake.bind_statics(native, mesh, layout, arguments, config)
+        # --wrf-hydro (opt-in): the routing coupled to Noah through the conservative cell <-> grid exchange.
+        from .wrf_hydro_v842 import attach as attach_wrf_hydro
+        wrf_hydro = attach_wrf_hydro(session, mesh, start=start,
+                                     scheme=str(config.selectors.get('land_surface', 'off')),
+                                     solve_cells=layout.dimensions['nCellsSolve'])
+        if wrf_hydro is not None:
+            receipt['wrf_hydro'] = wrf_hydro
         if limited_area:
             receipt['limited_area_sentinels']=remap_limited_area_sentinels(native,layout)
         from .streams_output_v842 import PhysicsStreams, output_inventory
@@ -3264,6 +3281,8 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             if getattr(session, 'ocean_coupled', None) is not None:
                 session.ocean_coupled.log_final_books()
                 receipt['ocean_coupled'] = session.ocean_coupled.receipt()
+            if getattr(session, 'wrf_hydro_service', None) is not None:
+                receipt['wrf_hydro_exchange'] = session.wrf_hydro_service.receipt()
             tc = getattr(session.device_pools, 'tc_exchange', None)
             if tc is not None:
                 from woof.tc.receipt import receipt as tc_receipt
