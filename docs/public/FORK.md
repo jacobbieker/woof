@@ -6666,6 +6666,10 @@ on it:
   - the MPAS WSM6 unit of the water-budget gates (binary64) once had not
     finished its cold compile after 1 h 45 min; it now compiles cold in
     about 4 minutes, but its gates have not been re-run on Metal.
+- **`woof storm-detect` runs on the CPU on a Mac, for now.** On the Metal GPU
+  its diagnostics were wrong without an error (a warm-core medicane came out
+  unclassified; found 2026-12-23), so the command says so and reruns itself on
+  the host backend.
 - **Virtual Macs are not supported.** GitHub's hosted macOS runners expose an
   "Apple Paravirtual device" that computes wrong answers (NaN) where an
   M-series GPU matches WRF, so CI runs the Metal parity gates only on real
