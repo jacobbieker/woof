@@ -307,3 +307,24 @@ def test_tracer_pblmix_needs_a_pbl_call():
     with pytest.raises(ValueError, match="calls no PBL"):
         mad.check(config)
     mad.check(SimpleNamespace(selectors=config.selectors, madwrf=mad.MadwrfOptions(tracer_pblmix=0)))
+
+
+@pytest.mark.parametrize("physics_offset", [0.0, 3600.0])     # exact mode restarts the physics clock; correct continues it
+def test_a_resume_nudges_on_the_simulation_clock(monkeypatch, physics_offset):
+    """The nudge window crosses config_madwrf_dt_nudge at the same step in a split run as in the straight one."""
+    import woof.core.madwrf as core
+    seen = []
+    monkeypatch.setattr(core, "cloud_tracer_nudge_device",
+                        lambda *args: seen.append(float(args[-1])) or float(args[-1]) < float(args[-2]))
+    options, dt = mad.MadwrfOptions(dt_nudge=90.0), 300.0
+    straight = mad.SuiteMadwrf(options, registry_names=NAMES, ncells=6)
+    scalars = np.zeros((len(NAMES) + 3, 4, 6), np.float32)
+    whole = [straight.nudge(scalars, dt=dt, seconds_since_start=(step - 1) * dt) for step in range(1, 25)]
+    _, carried = _sealed(options, seconds=3600.0, rates=False)
+    resumed = mad.SuiteMadwrf(options, registry_names=NAMES, ncells=6)
+    resumed.restore(carried, offset_seconds=3600.0)
+    resumed.clock_offset = 3600.0 - physics_offset
+    split = [resumed.nudge(scalars, dt=dt, seconds_since_start=physics_offset + (step - 1) * dt)
+             for step in range(1, 13)]
+    assert split == whole[12:] and seen[24:] == seen[12:24]
+    assert sum(whole) == 18 and resumed.nudged_steps == 12 + sum(split)
