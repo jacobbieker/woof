@@ -1276,7 +1276,11 @@ def _apply_column_kernel(state, cfg, dt, binding, *, refl_10cm_due):
                      itimestep=int(state.physics.microphysics_updates) + 1,
                      refl_due=refl_10cm_due)
     save_pre_mp_theta(state)
+    from woof.core import partial_nest_fall
+    if int(cfg.mp_physics) in partial_nest_fall.INLINE:
+        arguments.update(partial_nest_fall.band_arguments(state))
     getattr(module, binding['launcher'])(**arguments)
+    partial_nest_fall.after_inline(state)
     if refl_10cm_due:
         from woof.core.refl import stash_refl_10cm
         stash_refl_10cm(state, arguments['refl_10cm'])

@@ -51,13 +51,14 @@ ATTR = "_mp_fall_through"
 
 #: Species that fall, per scheme that can be measured, and their numbers.
 _ALL = ("qc", "qi", "qs", "qg", "qr")
-FALLING = {1: ("qr",), 3: ("qr", "qc"), 4: ("qr", "qs", "qi"), 14: ("qr", "qs", "qi"),
+FALLING = {1: ("qr",), 2: ("qr", "qs", "qg", "qi"), 13: ("qr", "qs", "qi"),
+           7: ("qr", "qs", "qg", "qh", "qi"), 97: ("qr", "qs", "qg", "qi"), 3: ("qr", "qc"), 4: ("qr", "qs", "qi"), 14: ("qr", "qs", "qi"),
            6: ("qr", "qs", "qg", "qi"), 16: ("qr", "qs", "qg", "qi"),
            24: ("qr", "qs", "qg", "qh", "qi"), 26: ("qr", "qs", "qg", "qh", "qi"),
            8: _ALL, 10: _ALL, 28: _ALL, 38: _ALL,
            9: ("qi", "qs", "qg", "qh", "qr"), 18: _ALL + ("qh",)}
 #: Morrison's droplet number is a constant of the scheme and does not fall.
-NUMBER_OF = {**{mp: {} for mp in (1, 3, 4, 6, 24)}, **{mp: {"qr": "nr"} for mp in (14, 16, 26)},
+NUMBER_OF = {**{mp: {} for mp in (1, 2, 3, 4, 6, 7, 13, 24, 97)}, **{mp: {"qr": "nr"} for mp in (14, 16, 26)},
              8: {"qi": "ni", "qr": "nr"},
              10: {"qi": "ni", "qs": "ns", "qg": "ng", "qr": "nr"},
              28: {"qc": "nc", "qi": "ni", "qr": "nr"},
@@ -76,12 +77,12 @@ def fields_of(mp: int) -> tuple:
 
 
 #: Schemes whose own column kernel sums the fallout, in :func:`fields_of`'s order.
-INLINE = (3, 4, 6, 14, 16, 24, 26)
+INLINE = (2, 3, 4, 6, 7, 13, 14, 16, 24, 26, 97)
 #: Carried when the key is set, and not by default: no storm budget yet.
-NOT_BY_DEFAULT = (3, 4, 9, 14, 16, 18, 24, 26)
+NOT_BY_DEFAULT = (2, 3, 4, 7, 9, 13, 14, 16, 18, 24, 26, 97)
 #: The parent-state attribute that holds that kernel's arrays.
 INLINE_ATTR = "_mp_fall_inline"
-#: Set on a band's state when that kernel must keep what falls in its top levels.
+#: Set on a band's state: its scheme must keep, and drop, what is in its top levels.
 OPEN_TOP_ATTR = "_mp_fall_open_top"
 
 #: Measured without the fallout, as a share of the rain at the ground: a 2 h
@@ -103,7 +104,7 @@ def refuse(pcfg, ccfg) -> None:
         raise PartialNestRefused(
             f"carry_fallout with mp_physics {pair[1]} in the band under {pair[0]}: "
             "carried for Thompson (8, 28, 38), Morrison (10), Milbrandt-Yau (9), NSSL (18), "
-            "WSM (3, 4, 6, 24), WDM (14, 16, 26) or Kessler (1) in both, and for Kessler under Thompson (8)")
+            "WSM (3, 4, 6, 24), WDM (14, 16, 26), Lin (2), Goddard (7, 97), SBU-YLin (13) or Kessler (1) in both, and for Kessler under Thompson (8)")
     if pair[0] in (28, 38) and getattr(pcfg, "thompson_version", "wrf_461") == "wrf_39_noaa":
         raise PartialNestRefused(
             "carry_fallout with thompson_version = 'wrf_39_noaa' and mp_physics 28: its "
@@ -413,6 +414,11 @@ def inline_arrays(state):
     return getattr(state, INLINE_ATTR, None)
 
 
+def band_arguments(state) -> dict:
+    """``fallout`` and ``open_top`` for a launcher of :data:`INLINE`."""
+    return {"fallout": inline_arrays(state), "open_top": getattr(state, OPEN_TOP_ATTR, False)}
+
+
 def after_inline(state) -> None:
     """The adapters' call behind a scheme of :data:`INLINE`."""
     arrays = inline_arrays(state)
@@ -445,6 +451,6 @@ def attach(nest) -> FallThrough:
     fall = FallThrough(nest)
     if int(nest.pcfg.mp_physics) in INLINE:
         _bind_inline(nest, fall)
-        setattr(nest.child, OPEN_TOP_ATTR, True)
+    setattr(nest.child, OPEN_TOP_ATTR, True)
     setattr(nest.parent, ATTR, getattr(nest.parent, ATTR, ()) + (fall,))
     return fall

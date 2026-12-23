@@ -153,10 +153,10 @@ def device_table(mp_physics: int, values: tuple[int, ...]):
 def launch_column(row: ColumnScheme, th, species: dict, rho, pii, p, z,
                   dz8w, ht, rainnc, rainncv, snownc, snowncv, graupelnc,
                   graupelncv, sr, dt: float, values: tuple[int, ...], *,
-                  sediment_vt=None) -> None:
+                  sediment_vt=None, fallout=None, open_top=False) -> None:
     """One launch of ``row``'s column kernel over contiguous float32 fields."""
     import cupy as cp
-    from woof.core.kernels import get_kernel
+    from woof.core.kernels import band_tiers, get_kernel, get_kernel_int_defines
     from woof.core.state import DTYPE
 
     nz, ny, nx = th.shape
@@ -184,14 +184,16 @@ def launch_column(row: ColumnScheme, th, species: dict, rho, pii, p, z,
             raise ValueError(f"{name} must be C-contiguous float32 "
                              f"{(ny, nx)}, got {a.dtype} {a.shape}")
     table = device_table(row.mp_physics, tuple(int(v) for v in values))
-    kernel = get_kernel(row.unit, row.entry)
+    band = band_tiers(fallout, open_top)
+    kernel = (get_kernel_int_defines(row.unit, row.entry, band) if band else
+              get_kernel(row.unit, row.entry))
     blocks = (ny * nx + _COLUMN_TPB - 1) // _COLUMN_TPB
     kernel((blocks,), (_COLUMN_TPB,),
            (th, *(species[s] for s in row.species), rho, pii, p, z, dz8w,
             ht, rainnc, rainncv, snownc, snowncv, graupelnc, graupelncv, sr,
             sediment_vt, table, DTYPE(dt), DTYPE(c.G), DTYPE(c.RHOWATER), DTYPE(100.0),
             *(np.int32(v) for v in values), np.int32(nz), np.int32(ny),
-            np.int32(nx)))
+            np.int32(nx), *(fallout or ())))
     del cp
 
 
@@ -266,11 +268,14 @@ def apply(state, cfg, dt: float, *, refl_10cm_due: bool = False):
     graupelnc = state.scratch(surface, "mp_graupelnc")
     graupelncv = state.scratch(surface, "mp_graupelncv")
     sr = state.scratch(surface, "mp_sr")
+    from woof.core import partial_nest_fall
     save_pre_mp_theta(state)                     # WRF moist_physics_prep_em
     launch_column(row, th, {s: getattr(state, s) for s in row.species},
                   rho, pii, state.p, zh, dz8w, state.ht, rainnc, rainncv,
                   snownc, snowncv, graupelnc, graupelncv, sr, dt, values,
-                  sediment_vt=state.scratch((nz, ny, nx), "mp_column_vt"))
+                  sediment_vt=state.scratch((nz, ny, nx), "mp_column_vt"),
+                  **partial_nest_fall.band_arguments(state))
+    partial_nest_fall.after_inline(state)
     if refl_10cm_due:
         from woof.core.refl import stash_refl_10cm
         refl = state.scratch((nz, ny, nx), "refl_10cm")

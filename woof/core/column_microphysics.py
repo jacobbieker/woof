@@ -147,7 +147,7 @@ def _check_volume(name: str, value, shape) -> None:
 
 def launch_column_kernel(row: ColumnKernel, theta, species: dict,
                          state_fields: dict, prep: dict, surface: dict,
-                         dt: float) -> None:
+                         dt: float, *, fallout=None, open_top=False) -> None:
     """Launch ``row``'s kernel over contiguous FP32 ``(nz, ny, nx)`` fields.
 
     ``species``/``state_fields``/``surface`` are keyed by the row's names;
@@ -170,15 +170,15 @@ def launch_column_kernel(row: ColumnKernel, theta, species: dict,
     for name, value in plane:
         _check_volume(name, value, (ny, nx))
     args = tuple(v for _, v in volume) + tuple(v for _, v in plane)
-    from woof.core.kernels import get_kernel, get_kernel_int_defines
+    from woof.core.kernels import band_tiers, get_kernel, get_kernel_int_defines
     ncol = ny * nx
     blocks = (ncol + _COLUMN_TPB - 1) // _COLUMN_TPB
-    kernel = (get_kernel(row.module, row.entry)
-              if capacity == row.level_tiers[0] else
-              get_kernel_int_defines(row.module, row.entry,
-                                     ((row.level_define, capacity),)))
+    defines = (() if capacity == row.level_tiers[0] else
+               ((row.level_define, capacity),)) + band_tiers(fallout, open_top)
+    kernel = (get_kernel_int_defines(row.module, row.entry, defines) if defines else
+              get_kernel(row.module, row.entry))
     kernel((blocks,), (_COLUMN_TPB,),
-           args + (DTYPE(dt), np.int32(nz), np.int32(ny), np.int32(nx)))
+           args + (DTYPE(dt), np.int32(nz), np.int32(ny), np.int32(nx)) + tuple(fallout or ()))
 
 
 def prepare_inputs(state):
@@ -245,6 +245,7 @@ def apply(state, cfg, dt: float, *, refl_10cm_due: bool = False):
     if "mp_sr" not in row.surface_slots:
         sr[...] = 0.0
 
+    from woof.core import partial_nest_fall
     from woof.core.microphysics import (MicrophysicsDiagnostics,
                                          moist_physics_finish,
                                          save_pre_mp_theta)
@@ -253,7 +254,8 @@ def apply(state, cfg, dt: float, *, refl_10cm_due: bool = False):
         row, theta,
         {name: getattr(state, name) for name in row.species},
         {name: getattr(state, name) for name in row.state_fields},
-        prep, surface, dt)
+        prep, surface, dt, **partial_nest_fall.band_arguments(state))
+    partial_nest_fall.after_inline(state)
     if refl_10cm_due:
         from woof.core.refl import compute_and_stash_refl_10cm
         refl_t = state.scratch((nz, ny, nx), "refl_t")
