@@ -165,11 +165,11 @@ seam = run_mpas_column_batch(
     other non-cumulus reader of `dx_m` (surface layer, PBL, mixing).
 - The orographic drag, `gwd_opt = 1` and `gwd_opt = 3`, reads
   `dx_column_m` where a column's spacing differs from `dx_m`.
-  `physics={"physics_cell_dx": False, ...}` (hex forecasts:
-  `--physics physics_cell_dx=false`) gives it `dx_m` in every column, the
-  rule before 2026-12-22; `True` gives `dx_column_m` to every selected
-  scheme that has the option. This seam carries no ELVMAX, so `gwd_opt = 1` runs here
-  with `gwdo_version = "wrf_471"` only.
+  `physics={"physics_cell_dx": False, ...}` (hex forecasts: `--physics
+  physics_cell_dx=false`) gives it `dx_m` in every column, the rule before
+  2026-12-23; `True` gives `dx_column_m` to every selected scheme that has
+  the option. This seam carries no ELVMAX, so `gwd_opt = 1` runs here with
+  `gwdo_version = "wrf_471"` only.
   - `True` also gives `dx_column_m` to the subgrid gust of the surface layers
     `sf_sfclay_physics` 1, 5, 7 and 91; unset they read `dx_m`. The gust is 0
     up to 5 km and grows with the spacing (0.32 m/s at 10 km, 0.46 m/s at
@@ -183,11 +183,12 @@ seam = run_mpas_column_batch(
   - The terrain statistics both drags read are made per cell already, in a
     box of the cell's own spacing; the key changes none of them.
   - MPAS v8.4.2 passes both drags `len_disp / meshDensity**0.25`, which is
-    what `dx_column_m` holds, so both physics modes read it.
+    what `dx_column_m` holds, so both read it in both physics modes.
   - `True` is refused by name where no selected scheme reads it and without
     `dx_column_m`; a lat-lon domain refuses both values.
-  - The seam's `drag_spacing` says which the drag reads ("per cell" or
-    "one"). A restart state carries it, and another value is refused by name.
+  - The seam's `drag_spacing` says which rule the drag follows ("per cell"
+    or "one"). On a graded mesh a restart state carries "per cell", and no
+    entry means "one"; a state of the other rule is refused by name.
 - `z_interface_nominal_m` is the 1-D nominal vertical mesh. It supplies
   the WRF `fnm/fnp` interface-interpolation weights the legacy RRTMG
   temperature prep consumes.
@@ -244,6 +245,19 @@ be the same:
     slot.
 - `gf_rthdynten` / `gf_rqvdynten`
   - MPAS seam: the caller's exported advective rates.
+    The hex column route forms them as MPAS v8.4.2 does after the last
+    transport stage, before the negative-value clamp: under
+    `config_monotonic` (on by default) `rqvdynten = (qv_new - qv_old)/dt`,
+    with the physics sources already in `qv_old`; without it, zero.
+    `rthdynten` subtracts the same vapour rate. On a limited-area run both
+    are zero (with `config_monotonic` off, `rqvdynten` only) in the boundary zone (rings 1-7), as in the MPAS suites' correct
+    mode; exact mode (`--physics-mode exact` or `GPUWM_WRF_EXACT=1`) and
+    `WOOF_HEX_MPAS_LB1=0` keep native MPAS, which reads the boundary
+    relaxation there. MPAS computes the pair for
+    Grell-Freitas and New Tiedtke only. The seam's Grell-3D (5), Tiedtke
+    (6) and Grell-Devenyi (93) are WRF's schemes, and WRF gives them the
+    real rate, so here they read it too, in exact mode as well: their
+    reference is WRF.
   - ARW: the dycore's own export. It captures pure theta and qv
     advection at RK stage 1 of every step into
     `state.rthften`/`state.rqvften`, which the driver binds at

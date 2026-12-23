@@ -51,6 +51,20 @@ def test_unset_a_graded_mesh_runs_the_per_cell_drag(drag):
         _same(false, unset, drag)
 
 
+def test_a_state_from_before_the_per_cell_drag_is_refused_by_name():
+    unset = _seam("ysu-wrf471", None, SPACING)
+    state = unset.export_state()
+    assert state["identity"]["orographic_drag_spacing"] == "per cell"
+    unset.restore_state(state)
+    older = {**state, "identity": {k: v for k, v in state["identity"].items() if k != "orographic_drag_spacing"}}
+    with pytest.raises(ValueError, match="orographic drag read the mesh's finest"):
+        unset.restore_state(older)
+    # Where nothing changed, the identity did not either.
+    uniform = np.full(NCOL, 12000.0, np.float32)
+    for seam in (_seam("ysu-wrf471", None, uniform), _seam("gsl", None, uniform)):
+        assert "orographic_drag_spacing" not in seam.export_state()["identity"]
+
+
 def _same(off, on, label):
     for step, (a, b) in enumerate(zip(off, on)):
         for group in (None, "scalar_rates", "species", "receipt"):

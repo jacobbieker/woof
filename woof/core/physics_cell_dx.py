@@ -8,9 +8,8 @@ driver's ``gf_dx_column``, metres).  Their kernels then compile with
 
 * unset (the default): the orographic drag reads each cell's spacing wherever
   the columns differ from ``dx``, in correct and exact mode;
-* ``false``: one spacing for every cell, the rule before 2026-12-22;
-* ``true``: every selected scheme it serves, the surface layers' subgrid gust
-  included.  Refused where there is none.
+* ``false``: one spacing for every cell, the rule before 2026-12-23;
+* ``true``: every selected scheme it serves.  Refused where there is none.
 
 Only the hex column route has ``gf_dx_column``, so nothing changes on a
 lat-lon grid; on a uniform mesh the drag keeps the one ``dx`` and its unit.
@@ -26,8 +25,8 @@ switch, ``cumulus_cell_dx`` (:mod:`woof.core.cumulus_cell_dx`).
 """
 from __future__ import annotations
 
-#: The compiler option the per-column units add.
-CELL_DX_DEFINE = "-DPHYSICS_CELL_DX=1"
+#: The line the drag's per-column units start with; their compiler options stay the same.
+CELL_DX_DEFINE = "#define PHYSICS_CELL_DX 1\n"
 
 #: ``(config key, value): what reads the spacing there``.
 SERVED = {
@@ -64,14 +63,39 @@ def columns_differ(column, dx) -> bool:
     return column is not None and bool((np.asarray(column, np.float32) != np.float32(dx)).any())
 
 
-def drag_spacing(cfg, differ: bool) -> str | None:
-    """``"per cell"`` or ``"one"``: what this run's orographic drag reads; None without a drag."""
+def drag_spacing(cfg) -> str | None:
+    """``"per cell"`` or ``"one"``: the rule this run's orographic drag follows; None without a drag.
+
+    The rule and not its effect, so every rank and time-step class of a run names the same one."""
     option = int(getattr(cfg, "gwd_opt", 0) or 0)
     if ("gwd_opt", option) not in SERVED:
         return None
     value = getattr(cfg, "physics_cell_dx", None)
     wanted = option in DRAG_DEFAULT if value is None else value
-    return "per cell" if wanted and differ else "one"
+    return "per cell" if wanted else "one"
+
+
+#: The identity entry of a checkpoint that says which rule its drag followed.
+DRAG_KEY = "orographic_drag_spacing"
+
+_WORDS = {"one": "the mesh's finest grid spacing in every cell", "per cell": "each cell's own grid spacing"}
+
+
+def refuse_other_drag(identity, now: str | None, differ: bool) -> None:
+    """Refuse by name a checkpoint whose drag followed another rule than ``now``.
+
+    Nothing to refuse without a drag, or where every column has the nominal
+    spacing (both rules give the same words).  An identity without
+    :data:`DRAG_KEY` ran one spacing."""
+    then = identity.get(DRAG_KEY, "one")
+    if now is None or not differ or then == now:
+        return
+    older = ("" if DRAG_KEY in identity else " If it was written before 2026-12-23, it needs the woof build that "
+             "wrote it, or a new start; physics_cell_dx = false gives a new run its drag.")
+    raise ValueError(
+        f"this checkpoint's orographic drag read {_WORDS[then]}, and this run's would read {_WORDS[now]}, so the "
+        "drag would change in the middle of the forecast. Go on with the physics_cell_dx the checkpoint was "
+        f"written with (true, false or unset).{older}")
 
 
 def physics_dx(cfg, driver, shape):
@@ -84,8 +108,8 @@ def physics_dx(cfg, driver, shape):
 
 def drag_dx(cfg, driver, shape):
     """The orographic drag's ``dx``: :func:`physics_dx`, or by default the column spacing where it varies."""
-    differ = getattr(driver, "column_dx_differs", False)
-    if getattr(cfg, "physics_cell_dx", None) is not None or drag_spacing(cfg, differ) != "per cell":
+    if (getattr(cfg, "physics_cell_dx", None) is not None or drag_spacing(cfg) != "per cell"
+            or not getattr(driver, "column_dx_differs", False)):
         return physics_dx(cfg, driver, shape)
     from woof.core.cumulus_cell_dx import driver_column
     return driver_column(driver, shape, "physics_cell_dx")

@@ -55,6 +55,13 @@ class GfsSurfaceSettings:
     thsfc_loc: bool = True
     lseaspray: bool = True
     nstf_name1: int = 2
+    # surface-flux coupling switches of the CCPP surface group (GFS_typedefs cplflx / cplice / use_oceanuv):
+    # GFS v17 runs uncoupled, so all three are off.  They reach the surface-group kernels only; the rest of the
+    # suite (NSST, the PBL, generic_post) does not read them, so a suite host leaves them off.  The binary32 group
+    # (gfs_surface_f32) launches with them off, so precision "single" refuses any of them on.
+    cplflx: bool = False
+    cplice: bool = False
+    use_oceanuv: bool = False
     lheatstrg: bool = False
     h0facu: float = 0.25
     h0facs: float = 0.25
@@ -69,6 +76,9 @@ class GfsSurfaceSettings:
             raise ValueError(f"gfs_surface precision must be 'double' or 'single', not {self.precision!r}")
         if self.sfc_z0_type not in (-1, 0, 6, 7):
             raise ValueError(f"sfc_diff has no ocean roughness option sfc_z0_type={self.sfc_z0_type}")
+        if self.precision == "single" and (self.cplflx or self.cplice or self.use_oceanuv):
+            raise ValueError("gfs_surface: cplflx, cplice and use_oceanuv are on the binary64 surface group only; "
+                             "the binary32 group launches with them off")
 
 
 #: Interstitial values GFS_interstitial_reset writes each physics step (CCPP_typedefs.F90:1407-1783).
@@ -124,8 +134,8 @@ class GfsSurface:
 
     def composites_pre(self, kdt: int) -> None:
         s = self.settings
-        self._launch("gfs_composites_pre", np.int32(s.frac_grid), np.int32(0), np.int32(0), np.int32(kdt),
-                     np.float64(s.min_lakeice), np.float64(s.min_seaice))
+        self._launch("gfs_composites_pre", np.int32(s.frac_grid), np.int32(s.cplflx), np.int32(s.cplice),
+                     np.int32(kdt), np.float64(s.min_lakeice), np.float64(s.min_seaice))
 
     def composites_inter(self) -> None:
         self._launch("gfs_composites_inter")
@@ -134,14 +144,14 @@ class GfsSurface:
         s = self.settings
         self._err[...] = 0
         self._launch("gfs_sfc_diff", np.int32(s.ivegsrc), np.int32(s.sfc_z0_type), np.int32(s.redrag),
-                     np.int32(0), np.int32(s.thsfc_loc), self._err)
+                     np.int32(s.use_oceanuv), np.int32(s.thsfc_loc), self._err)
 
     def loop_part1(self, iteration: int) -> None:
         self._launch("gfs_loop_part1", np.int32(iteration))
 
     def sfc_ocean(self) -> None:
         s = self.settings
-        self._launch("gfs_sfc_ocean", np.int32(s.lseaspray), np.int32(0), self.table)
+        self._launch("gfs_sfc_ocean", np.int32(s.lseaspray), np.int32(s.use_oceanuv), self.table)
 
     def sfc_sice(self, delt: float) -> None:
         self._launch("gfs_sfc_sice", np.float64(delt), np.int32(self.settings.thsfc_loc), self.table)
@@ -156,7 +166,7 @@ class GfsSurface:
                      np.int32(s.lheatstrg), np.float64(s.h0facu), np.float64(s.h0facs))
 
     def sfc_diag(self) -> None:
-        self._launch("gfs_sfc_diag", np.int32(0), np.int32(self.settings.thsfc_loc), self.table)
+        self._launch("gfs_sfc_diag", np.int32(self.settings.use_oceanuv), np.int32(self.settings.thsfc_loc), self.table)
 
     def sfc_diag_post(self, lssav: bool = True) -> None:
         s = self.settings

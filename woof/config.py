@@ -3214,7 +3214,7 @@ class RunConfig:
     #: Hex meshes: which column physics reads each cell's own spacing instead
     #: of the mesh's one nominal ``dx`` (woof.core.physics_cell_dx).  Unset:
     #: the orographic drag, as MPAS does, in correct and exact mode.  False:
-    #: none, the rule before 2026-12-22.  True: every scheme it serves.  A
+    #: none, the rule before 2026-12-23.  True: every scheme it serves.  A
     #: lat-lon grid has one dx and takes neither value.  Appended last,
     #: keyword-only, absent from every identity when unset.
     physics_cell_dx: bool | None = _config_field(default=None, kw_only=True)
@@ -3560,8 +3560,14 @@ def validate_g3_dimensions(maxiens, maxens, maxens2, maxens3, ensdim, avedx=1):
 def drop_inert_g3_fields(values: dict) -> None:
     """Scheme-only fields cannot change unrelated configuration identities."""
     if values.get("cu_physics", 0) != 5:
+        gf = values.get("cu_physics") == 3
         for name in G3_RUN_DEFAULTS:
-            if name == "convtrans_avglen_m" and values.get("cu_physics") == 3 and values.get("cu_rad_feedback"):
+            if name == "convtrans_avglen_m" and gf and values.get("cu_rad_feedback"):
+                continue
+            # GF's diagnostics without feedback: both settings shape their words.
+            # Under feedback cu_diag moves nothing (one convtrans_prep either way).
+            if (name in ("cu_diag", "convtrans_avglen_m") and gf and values.get("cu_diag")
+                    and not values.get("cu_rad_feedback")):
                 continue
             values.pop(name, None)
 
@@ -7012,8 +7018,21 @@ def load_config(path: str | Path, *, accept_epssm_auto: bool = False,
     apply_chem_set_defaults(merged)
     from woof.quirk_corrections import apply_run_corrections
     merged = apply_run_corrections(merged)
-    return validate_run_config(RunConfig(**merged),
-                               native_fire_ideal=native_fire_ideal)
+    run = validate_run_config(RunConfig(**merged),
+                              native_fire_ideal=native_fire_ideal)
+    refuse_hex_only_spacing(run)
+    return run
+
+
+def refuse_hex_only_spacing(run) -> None:
+    """Refuse on a lat-lon domain, which has one dx, the keys that choose a hex mesh's per-cell spacing."""
+    for switch, leave in (("cumulus_cell_dx", False), ("physics_cell_dx", None)):
+        if getattr(run, switch) is not leave:
+            value = str(getattr(run, switch)).lower()
+            raise ConfigurationRefused(
+                f"{switch} = {value} is for hex meshes, whose cells differ "
+                f"in size (woof hex forecast --physics {switch}={value}); a "
+                f"lat-lon domain has one dx. Leave it {'unset' if leave is None else 'false'}.")
 
 
 #: RunConfig's chem name lists: comma-separated strings on RunConfig, and
