@@ -394,8 +394,8 @@ These are limits of the current build, not opinions about LES.
   thinner than about a tenth, in pressure, of the depth below it, and the
   column's tendencies are NaN. In tests on 72 real columns, evenly spaced grids
   were finite to 300 levels and gave NaN in 2 or 3 columns at 400 to 1,024.
-  `gf_thin_layer_downdraft`, on by default, computes the same formula without
-  the overflow and those columns are finite. In exact mode they are NaN as in
+  `gf_thin_layer_downdraft`, on by default, replaces the scaling constant that
+  overflows, and those columns are finite. In exact mode they are NaN as in
   WRF: use another cumulus scheme, or none, above 300 levels.
 
   §2 prices what the vertical grid costs: at 128 the resolved fraction is

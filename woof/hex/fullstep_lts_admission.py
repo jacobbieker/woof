@@ -31,44 +31,74 @@ EARTH_RADIUS_M = 6371229.0
 
 INTERFACE_DAMPING_MODES = ("on", "off")
 INTERFACE_DAMPING_ENV = "WOOF_HEX_LTS_INTERFACE_DAMPING"
+#: Its entry in a checkpoint or carrier.
+INTERFACE_DAMPING_KEY = "lts_interface_damping"
 
 
 def interface_damping_mode(value: str | None = None) -> str:
-    """``on`` (default) or ``off``: the acoustic divergence damping on the edges between two rate classes.
+    """``off`` (default) or ``on``: the acoustic divergence damping on the edges between two rate classes.
 
-    ``off`` cures the noise of :data:`BOUNDARY_NOISE`.  The damping's strength is set per acoustic
+    ``on`` grows the noise of :data:`BOUNDARY_NOISE`.  The damping's strength is set per acoustic
     sub-step and so is the balance the upper ``w`` damping (``config_xnutr``) holds a column in; two classes hold two
     balances, and at every reset the finer class's copy of the coarser cells moves from one to the other.  The damping
     on the shared edge reads that move as divergence and pushes the wind the same way each time.  ``None`` reads
-    ``WOOF_HEX_LTS_INTERFACE_DAMPING``."""
+    ``WOOF_HEX_LTS_INTERFACE_DAMPING``.  The same in every physics mode: MPAS has no such edges to match."""
 
-    value = os.environ.get(INTERFACE_DAMPING_ENV, "on") if value is None else value
+    value = (os.environ.get(INTERFACE_DAMPING_ENV) or "off") if value is None else value
     if value not in INTERFACE_DAMPING_MODES:
         raise ValueError(f"{INTERFACE_DAMPING_ENV} (interface_damping) must be one of {INTERFACE_DAMPING_MODES}, "
                          f"not {value!r}")
     if value == "off":
         from .turbo_controls import fused_damp_ru_multi_enabled
         if fused_damp_ru_multi_enabled():
-            raise ValueError(f"{INTERFACE_DAMPING_ENV}=off does not reach the fused damping kernel of "
-                             "GPUWM_HEX_FUSED_DAMP_RU_MULTI=1: unset one of them")
+            raise ValueError(f"{INTERFACE_DAMPING_ENV}=off (the default) does not reach the fused damping kernel of "
+                             f"GPUWM_HEX_FUSED_DAMP_RU_MULTI=1: unset that, or set {INTERFACE_DAMPING_ENV}=on")
     return value
+
+
+def resumed_interface_damping(carried: Mapping[str, Any] | None = None, *, classes_sealed: bool = False
+                              ) -> tuple[str, str, str | None]:
+    """The run's :func:`interface_damping_mode`, where it came from, and what a resume says about it (None: nothing).
+
+    A run continues with the setting its checkpoint or carrier (``carried``) records, so one trajectory keeps one
+    scheme; asking for the other one by name is refused.  One without a record that holds rate classes
+    (``classes_sealed``) was written when ``on`` was the default."""
+
+    asked = os.environ.get(INTERFACE_DAMPING_ENV) or None
+    source = "default" if asked is None else INTERFACE_DAMPING_ENV
+    if carried is None:
+        return interface_damping_mode(asked), source, None
+    recorded = carried.get(INTERFACE_DAMPING_KEY)
+    if recorded is None:
+        if asked is None and classes_sealed:
+            return interface_damping_mode("on"), "checkpoint without a record", (
+                f"woof hex: this checkpoint does not record {INTERFACE_DAMPING_ENV}; it is from before 'off' was the "
+                f"default, so the run continues with 'on'. Set {INTERFACE_DAMPING_ENV}=off to change to the default here")
+        chosen = interface_damping_mode(asked)
+        return chosen, source, (f"woof hex: this checkpoint does not record {INTERFACE_DAMPING_ENV}; the run continues "
+                                f"with '{chosen}'")
+    if asked is not None and asked != recorded:
+        raise ValueError(f"the checkpoint was written with {INTERFACE_DAMPING_ENV}={recorded} and this run asks for "
+                         f"{asked}: unset it to continue the run as it was, or start a new run")
+    said = None if recorded == "off" or asked is not None else (
+        f"woof hex: the run continues with its checkpoint's {INTERFACE_DAMPING_ENV}={recorded}; the default is 'off'")
+    return interface_damping_mode(recorded), "checkpoint", said
 
 
 #: What active full-step LTS does at its class boundaries with the damping of :func:`interface_damping_mode` on.
 BOUNDARY_NOISE = (
-    "WARNING: active full-step local time stepping grows grid-scale noise where cells of two time steps meet, near the "
-    "model top. Seen on a 120 km global mesh (55 levels, steps of 90 and 180 s, top five levels): after 3 h the two "
-    "rings of cells at the boundary had 2.7 to 3.7 K rms of cell-to-cell noise in theta, against 0.4 K with one step for "
-    "all cells, with single values up to 39 K and 46 m/s. A shorter step does not cure it: steps of 240 and 480 s on that "
-    "mesh were much quieter than 90 and 180 s. " + INTERFACE_DAMPING_ENV + "=off removes the cause, the divergence "
-    "damping on the edges between two steps")
+    "WARNING: " + INTERFACE_DAMPING_ENV + "=on grows grid-scale noise where cells of two time steps meet, near the model "
+    "top. Seen with full physics after 24 h on a 240 to 60 km mesh (55 levels, steps of 75, 150 and 300 s, top five "
+    "levels): 12 to 16 K rms of cell-to-cell noise in theta at the boundaries, against 0.2 to 0.5 K with one step for all "
+    "cells. A shorter step does not cure it. The default, off, takes the cause away: the divergence damping on the edges "
+    "between two steps")
 
 
-def boundary_warning(rates: np.ndarray) -> str | None:
-    """:data:`BOUNDARY_NOISE` for a run on these classes, with what one step for all cells costs it instead; None with
-    the damping off."""
+def boundary_warning(rates: np.ndarray, mode: str | None = None) -> str | None:
+    """:data:`BOUNDARY_NOISE` for a run on these classes with the damping ``on``, with what one step for all cells
+    costs it instead; else None."""
 
-    if interface_damping_mode() == "off":
+    if interface_damping_mode(mode) == "off":
         return None
     rates = np.asarray(rates)
     work = rates.size / float((1.0 / rates).sum())

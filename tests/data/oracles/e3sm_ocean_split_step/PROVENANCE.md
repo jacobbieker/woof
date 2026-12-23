@@ -18,8 +18,13 @@ Written by `tools/e3sm_ocean_oracle/build.sh` and `make_fixture.py` on pb
   `stubs_unported.F90` (CVMix, GOTM, the BGC tracer groups, self-attraction
   and loading, vertical remapping: each stops by name if reached).
 - Compiler: GNU Fortran (conda-forge gcc 16.2.0-7) 16.2.0 (`mpas-oracle` pixi
-  environment), `-O0 -ffp-contract=off`, RKIND 8; no FMA instruction in any
-  object. libm: the host glibc 2.44.
+  environment), `-O0 -ffp-contract=off`, RKIND 8, the operators with
+  `-ffrontend-optimize` (inlined `MATMUL`, since 2026-12-23: every recorded word
+  unchanged, on an AMD Ryzen 9 5950X and an Intel Core i7-10870H, both with
+  FMA); no FMA instruction in any
+  object. libm: the host glibc 2.44, with its FMA
+  variants: glibc picks them by CPU, and without FMA and AVX2 73 RKIND 8 words
+  differ (RKIND 4: none).
 - Driver: `run_split_step.F90`. It follows `ocn_forward_mode_init` from the
   point the streams are read (config and constants init, `ocn_meshCreate`,
   every module init, `ocn_time_integration_split_init` with

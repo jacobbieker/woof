@@ -128,3 +128,53 @@ def test_wrf_route_twin_burns_the_same_fire(feedback):
     head_hex = np.flatnonzero(hex_burnt.any(axis=0)).max()
     head_wrf = np.flatnonzero(wrf_burnt.any(axis=0)).max()
     assert abs(int(head_hex) - int(head_wrf)) <= 1
+
+
+def _fire_words(patch):
+    import cupy as cp
+    return {name: cp.asnumpy(value).tobytes() for name, value in patch.state.arrays().items()}
+
+
+@requires_gpu
+def test_checkpoint_resume_continues_the_fire_word_for_word(tmp_path):
+    """A checkpoint's fire record (HexFirePatch.checkpoint_state, through pickle as the carrier) put back
+    into a fresh fire grid continues it: the split run's atmosphere and fire words are the straight run's.
+    The straight run also writes its fire grid (WRF SFIRE names) at a 30 s cadence."""
+    import pickle
+    from netCDF4 import Dataset
+    from woof.verify.cases import hex_fire_patch as case
+
+    half = STEPS // 2
+    _, straight, _ = case.build()
+    straight.fire_patch.history = (tmp_path / "fire-patch.nc", 30.0)
+    _run(straight, 2 * half)
+    _, split, _ = case.build()
+    _run(split, half)
+    record = pickle.loads(pickle.dumps(split.fire_patch.checkpoint_state()))
+    split.fire_patch.state = split.fire_patch._fire_state(0.0)        # what a resume's attach builds
+    restored = split.fire_patch.restore(record)
+    assert restored["restored_fire_seconds"] == half * case.DT
+    _run(split, half)
+    assert _burnt(straight.fire_patch.state).sum() > 0
+    assert _fire_words(split.fire_patch) == _fire_words(straight.fire_patch)
+    assert split.fire_patch.state.metadata() == straight.fire_patch.state.metadata()
+    assert _atmosphere_words(split) == _atmosphere_words(straight)
+    with Dataset(tmp_path / "fire-patch.nc") as history:
+        assert len(history.dimensions["Time"]) == int(2 * half * case.DT // 30)
+        assert history["FUEL_FRAC"].shape[1:] == case.FIRE_SHAPE
+        assert float(history["XTIME"][-1]) == 2 * half * case.DT / 60.0
+        assert {"LFN", "TIGN_G", "FGRNHFX", "FXLAT", "FXLONG"} <= set(history.variables)
+        assert abs(float(history["FXLAT"][:].mean())) < 0.01
+
+
+@requires_gpu
+def test_a_resume_with_another_patch_is_refused_by_name():
+    from dataclasses import replace
+    from woof.verify.cases import hex_fire_patch as case
+
+    _, driver, _ = case.build()
+    _run(driver, 2)
+    record = driver.fire_patch.checkpoint_state()
+    driver.fire_patch.settings = replace(driver.fire_patch.settings, dx=20.0)
+    with pytest.raises(ValueError, match=r"\[fire_patch\] dx \(checkpoint 10.0, now 20.0\)"):
+        driver.fire_patch.restore(record)

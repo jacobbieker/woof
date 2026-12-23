@@ -320,6 +320,7 @@ tests/test_wrf_hydro_gw2d_parity.py  needs the WRF-Hydro opt-in (WOOF_ENABLE_WRF
 tests/test_wrf_hydro_namelist.py  needs the WRF-Hydro opt-in (WOOF_ENABLE_WRF_HYDRO=1 and the UCAR-licensed source under optional/wrf_hydro, which no default build or wheel carries); a leg that opts in runs it (84a1aa221).
 tests/test_wrf_hydro_overland_parity.py  needs the WRF-Hydro opt-in (WOOF_ENABLE_WRF_HYDRO=1 and the UCAR-licensed source under optional/wrf_hydro, which no default build or wheel carries); a leg that opts in runs it (a4bef7971).
 tests/test_wrf_hydro_reservoir_da_parity.py  needs the WRF-Hydro opt-in (WOOF_ENABLE_WRF_HYDRO=1 and the UCAR-licensed source under optional/wrf_hydro, which no default build or wheel carries); a leg that opts in runs it (e13e752ac).
+tests/test_wrf_hydro_restart_parity.py  needs the WRF-Hydro opt-in (WOOF_ENABLE_WRF_HYDRO=1 and the UCAR-licensed source under optional/wrf_hydro, which no default build or wheel carries); a leg that opts in runs it against the opt-in's committed oracle fixtures.
 tests/test_wrf_hydro_subsurface_parity.py  needs the WRF-Hydro opt-in (WOOF_ENABLE_WRF_HYDRO=1 and the UCAR-licensed source under optional/wrf_hydro, which no default build or wheel carries); a leg that opts in runs it (edd7ade39).
 
 # woof go on the hex engine (woof.go_hex), end to end.

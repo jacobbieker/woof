@@ -1752,6 +1752,12 @@ def apply_warm_start_physics(state, driver, restored, cfg) -> OverlayReport:
     manifest = {}
     manifest.update(restart_io.state_manifest(state))
     manifest.update(restart_io._scratch_manifest(state))
+    if driver is not None and getattr(driver, "wrf_hydro", None) is not None:
+        # WRF keeps the routing state in WRF-Hydro's own HYDRO_RST file, not
+        # in wrfrst; a woof checkpoint carries it (woof.io.restart).
+        raise restart_io.RestartManifestError(
+            "a WRF restart (wrfrst) warm start of a run coupled to WRF-Hydro (--wrf-hydro) is "
+            "not ported: the routing state is not in wrfrst")
     driver_manifest = ({} if driver is None
                        else restart_io._driver_manifest(driver))
     manifest.update(driver_manifest)

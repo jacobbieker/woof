@@ -143,3 +143,148 @@ def test_a_driver_with_replaced_stage_methods_is_refused():
     driver._step_device_v841 = lambda *a, **k: None
     with pytest.raises(ValueError, match="already replaced"):
         refuse_driver(driver)
+
+
+def test_a_driver_with_the_scalar_substep_step_passes_the_replacement_check():
+    """woof.hex.scalar_substep binds a copy of the class's own step (same code) on the instance; the
+    patch wraps it.  Only the replacement check is under test (the backend check follows it)."""
+    import types
+    from woof.hex.cuda_driver import CudaDryDycoreDriver
+    from woof.hex.fire_patch import refuse_driver
+
+    driver = CudaDryDycoreDriver.__new__(CudaDryDycoreDriver)
+    driver.source_release = "v8.4.1"
+    driver.config = object()
+    func = CudaDryDycoreDriver._step_device_v841
+    copy = types.FunctionType(func.__code__, dict(func.__globals__), func.__name__, func.__defaults__,
+                              func.__closure__)
+    driver._step_device_v841 = types.MethodType(copy, driver)
+    try:
+        refuse_driver(driver)
+    except ValueError as error:
+        assert "already replaced" not in str(error)
+
+
+# -- the forecast door's TOML (woof hex forecast --fire-patch) and the checkpoint identity -------------
+
+_DOOR_TOML = """
+[fire_patch]
+centre_lat = 10.0
+centre_lon = -140.0
+nx = 40
+ny = 32
+dx = 30
+z0 = 0.2
+
+[fire]
+ifire = 2
+fire_fuel_read = 0
+fire_fuel_cat = 3
+fire_num_ignitions = 1
+fire_ignition_start_x1 = 300.0
+fire_ignition_start_y1 = 200.0
+fire_ignition_end_x1 = 300.0
+fire_ignition_end_y1 = 760.0
+fire_ignition_radius1 = 40.0
+fire_ignition_start_time1 = 60.0
+fire_ignition_end_time1 = 60.0
+"""
+
+
+def _door(tmp_path, text=_DOOR_TOML, name="fire.toml"):
+    path = tmp_path / name
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_door_toml_reads_the_patch_and_wrf_fire_keys(tmp_path):
+    from woof.hex.fire_patch import load_door_config
+    s = load_door_config(_door(tmp_path))
+    assert (s.centre_lat_deg, s.centre_lon_deg, s.nx, s.ny, s.dx, s.dy, s.z0) == (10.0, -140.0, 40, 32, 30.0, 30.0, 0.2)
+    cfg = s.fire_fields()
+    assert (cfg.ifire, cfg.fire_fuel_cat, cfg.fire_ignition_start_time1) == (2, 3, 60.0)
+
+
+@pytest.mark.parametrize("edit, message", [
+    (("ifire = 2", "ifire = 0"), "ifire = 0"),
+    (("ifire = 2\n", ""), "ifire = None"),
+    (("ifire = 2", "ifire = 1"), "ifire = 1"),
+    (("nx = 40", "nx = 40.5"), "nx must be an integer"),
+    (("centre_lat = 10.0\n", ""), "needs \\['centre_lat'\\]"),
+    (("z0 = 0.2", "z0 = 0.2\nwidth = 3"), "unknown \\[fire_patch\\] keys"),
+    (("fire_fuel_cat = 3", "fire_fuel_cat = 3\nfmoist_run = true"), "fmoist_run"),
+    (("fire_fuel_cat = 3", "fire_fuel_cat = 3\nsr_x = 4"), "sr_x"),
+    (("[fire]", "[physics]\nmp = 1\n[fire]"), "unknown tables"),
+])
+def test_door_toml_refuses_by_name(tmp_path, edit, message):
+    from woof.hex.fire_patch import load_door_config
+    with pytest.raises(ValueError, match=message):
+        load_door_config(_door(tmp_path, _DOOR_TOML.replace(*edit, 1)))
+
+
+def test_checkpoint_identity_compares_resolved_settings(tmp_path):
+    from woof.hex.fire_patch import check_carried, load_door_config
+    s = load_door_config(_door(tmp_path))
+    carried = dict(identity=s.identity())
+    check_carried(s, carried)                                       # the same fire resumes
+    # The same fire spelled with a key at its WRF default is the same fire.
+    t = load_door_config(_door(tmp_path, _DOOR_TOML.replace("z0 = 0.2", "z0 = 0.2\ndy = 30.0")
+                               .replace("fire_fuel_cat = 3", "fire_fuel_cat = 3\nfire_sfc_flx = 0"), "t.toml"))
+    check_carried(t, carried)
+
+
+@pytest.mark.parametrize("edit, named", [
+    (("dx = 30", "dx = 20"), "[fire_patch] dx (checkpoint 30.0, now 20.0)"),
+    (("fire_fuel_cat = 3", "fire_fuel_cat = 1"), "[fire] fire_fuel_cat (checkpoint 3, now 1)"),
+    (("fire_ignition_start_time1 = 60.0", "fire_ignition_start_time1 = 90.0"), "[fire] fire_ignition_start_time1"),
+    (("centre_lon = -140.0", "centre_lon = -139.0"), "[fire_patch] centre_lon_deg"),
+])
+def test_a_mismatched_resume_is_refused_by_name(tmp_path, edit, named):
+    from woof.hex.fire_patch import check_carried, load_door_config
+    carried = dict(identity=load_door_config(_door(tmp_path)).identity())
+    other = load_door_config(_door(tmp_path, _DOOR_TOML.replace(*edit, 1), "other.toml"))
+    with pytest.raises(ValueError, match="differs from the fire patch this checkpoint was written with") as info:
+        check_carried(other, carried)
+    assert named in str(info.value)
+
+
+def test_a_resume_that_drops_or_adds_the_fire_patch_is_refused(tmp_path):
+    from woof.hex.fire_patch import check_carried, load_door_config
+    s = load_door_config(_door(tmp_path))
+    check_carried(None, None)
+    with pytest.raises(ValueError, match="carries a fire patch .*resume it with the same --fire-patch"):
+        check_carried(None, dict(identity=s.identity()))
+    with pytest.raises(ValueError, match="carries no fire patch"):
+        check_carried(s, None)
+    with pytest.raises(ValueError, match="not woof-hex-fire-patch-v1"):
+        check_carried(s, dict(identity=dict(schema="other")))
+
+
+def _forecast_arguments(*argv):
+    import argparse
+    from woof.hex.forecast_door import add_forecast_arguments
+    parser = argparse.ArgumentParser()
+    add_forecast_arguments(parser)
+    return parser.parse_known_args(list(argv))[0]
+
+
+def test_door_flag_resolves_and_refuses_other_step_loops(tmp_path):
+    from woof.hex.forecast_door import ForecastDoorRefusal, _resolve_fire_patch
+    path = _door(tmp_path)
+    arguments = _forecast_arguments("--fire-patch", str(path))
+    assert _resolve_fire_patch(arguments).nx == 40
+    assert _resolve_fire_patch(_forecast_arguments()) is None
+    for extra in (["--adaptive-timestep", "on"], ["--dfi-opt", "1"]):
+        arguments = _forecast_arguments("--fire-patch", str(path), *extra)
+        with pytest.raises(ForecastDoorRefusal, match="--fire-patch"):
+            _resolve_fire_patch(arguments)
+    with pytest.raises(ForecastDoorRefusal, match="does not exist"):
+        _resolve_fire_patch(_forecast_arguments("--fire-patch", str(tmp_path / "none.toml")))
+
+
+def test_door_seat_refusal_names_the_fire_patch(tmp_path):
+    from types import SimpleNamespace
+    from woof.hex.forecast_door import suite_route_seat_refusal
+    arguments = SimpleNamespace(fire_patch_settings=object(), samehost_devices=[0, 1])
+    assert "--fire-patch acts in the one-card resident dycore" in suite_route_seat_refusal(arguments, environ={})
+    assert suite_route_seat_refusal(SimpleNamespace(fire_patch_settings=object()), environ={}) is None

@@ -33,3 +33,13 @@ program run_deriv_two
   if (err /= 0) stop 9
   call write_stream(outPath, fields)
 end program run_deriv_two
+
+! In place of libgfortran's MATMUL, whose words depend on the CPU: the build
+! inlines MATMUL, so a call that arrives here is a build error.
+subroutine no_matmul_r4() bind(C, name='_gfortran_matmul_r4')
+  error stop 'run_deriv_two: MATMUL was not inlined'
+end subroutine no_matmul_r4
+
+subroutine no_matmul_r8() bind(C, name='_gfortran_matmul_r8')
+  error stop 'run_deriv_two: MATMUL was not inlined'
+end subroutine no_matmul_r8

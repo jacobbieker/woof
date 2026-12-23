@@ -5312,7 +5312,12 @@ def kernel_local_frame_bytes(
             frames[ACOUSTIC_TIER_FRAME.module] = frame
     for dc in exp.domains:
         selected = domain_kernel_modules(dc, prices_refl=prices_refl)
-        if GODDARD_LEVEL_FRAME.module in selected:
+        if (GODDARD_LEVEL_FRAME.module in selected
+                and _deep.uses_workspace(int(dc.run.nz), "goddard", priced_backend)):
+            frames[GODDARD_LEVEL_FRAME.module] = max(
+                frames[GODDARD_LEVEL_FRAME.module],
+                _deep.WORKSPACE_FRAME_BYTES["goddard"])
+        elif GODDARD_LEVEL_FRAME.module in selected:
             tier = max(GODDARD_LEVEL_FRAME.shipped_tier, int(dc.run.nz))
             recovered = (GODDARD_RECOVERED_REFERENCE_BYTES
                          + GODDARD_LEVEL_FRAME.bytes_per_level
@@ -5790,7 +5795,7 @@ def generated_column_workspace_bytes(
 
     Only a domain deeper than 256 levels running the generated Thompson
     column, UDM, RCON, or a unit of ``column_workspace.FRAME_UNITS`` (WSM3,
-    WSM5, WSM7, WDM5, WDM7, the reflectivity units) allocates one
+    WSM5, WSM7, WDM5, WDM7, the reflectivity units, New Goddard) allocates one
     (woof.core.column_workspace): one chunk of columns at a time, sized near
     its 2 GiB budget.  The domains run one at a time, so the widest chunk
     prices it.
@@ -5799,9 +5804,10 @@ def generated_column_workspace_bytes(
     from woof.thompson_generations import CLASSIC_GENERATIONS
     worst = 0
     prices_refl = refl_diagnostic_reachable(exp)
+    backend = None if profile is None else profile.backend
     for dc in exp.domains:
         nz = int(dc.run.nz)
-        if not cw.uses_workspace(nz):
+        if not any(cw.uses_workspace(nz, unit, backend) for unit in ("", *cw.FRAME_UNITS)):
             continue
         mp = int(dc.run.mp_physics)
         generation = (CLASSIC_GENERATIONS.get(getattr(dc.run, "thompson_version", "wrf_461"))
@@ -5817,9 +5823,12 @@ def generated_column_workspace_bytes(
             # 38 at wrf_461 launch their own unit's (refl.compute_refl_10cm).
             units.discard("refl")
         for unit in units:
+            columns = int(dc.run.nx) * int(dc.run.ny)
+            if unit == "goddard":
+                # One radiation chunk at a time; a route that hands the adapter no chunk launches 128.
+                columns = min(columns, max(int(exp.column_chunk), 128))
             worst = max(worst, cw.workspace_bytes(
-                unit, nz, int(dc.run.nx) * int(dc.run.ny),
-                None if profile is None else profile.backend))
+                unit, nz, columns, backend))
     return int(worst)
 
 

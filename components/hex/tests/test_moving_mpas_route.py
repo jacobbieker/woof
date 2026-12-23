@@ -206,7 +206,11 @@ def test_mpas_route_never_silently_ignores_moving_analysis(name):
 def test_the_start_warning_follows_the_time_stepping_the_run_gets(monkeypatch):
     from woof.hex import moving_members, moving_run
 
+    from woof.hex.fullstep_lts_admission import INTERFACE_DAMPING_ENV
     monkeypatch.setattr(moving_members, "case_physics_suite", lambda case: case)
+    monkeypatch.delenv(INTERFACE_DAMPING_ENV, raising=False)
+    assert moving_run.boundary_warning("mesoscale_reference", 1) is None
+    monkeypatch.setenv(INTERFACE_DAMPING_ENV, "on")
     assert "--cards 2" in moving_run.boundary_warning("mesoscale_reference", 1)
     assert moving_run.boundary_warning("mesoscale_reference", 2) is None
     assert "no option" in moving_run.boundary_warning(None, 1)

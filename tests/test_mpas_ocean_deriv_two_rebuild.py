@@ -35,4 +35,5 @@ def test_the_oracle_rebuilt_here_writes_the_fixture(tmp_path):
         pinned = np.load(oo.FIXTURE_DIR / f"oracle-{precision}.npz")
         assert sorted(fresh.files) == sorted(pinned.files)
         for key in pinned.files:
-            assert oo.word_mismatches(fresh[key], pinned[key]) == 0, (precision, key)
+            assert oo.word_mismatches(fresh[key], pinned[key]) == 0, (
+                precision, key, "the words need glibc 2.44's libm and, at r8, an FMA CPU: see the fixture's PROVENANCE.md")
