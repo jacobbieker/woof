@@ -703,12 +703,15 @@ def _apply_thompson_aerosol_call(
     # the call below replayed as one CUDA graph (woof.core.physics_graph).  Its kernels read
     # the step from device memory: the units' module word, and _mp28_dt_dev_box for the working
     # values (one fused multiply-add each) and the cloud booking.
+    from woof.core import partial_nest_fall as _partial_nest_fall
     from woof.core import thompson_f32 as _tf32_mp28
     _mp28_dt_dev_box = [None]
     _use_mp28_graph = (
         _tf32_mp28.enabled()
         and (not refl_10cm_due)
         and (not bool(getattr(state, "use_theta_m", 0)))
+        # A band below reads the fallout between the launches (partial_nest_fall).
+        and not getattr(state, _partial_nest_fall.ATTR, ())
     )
     micro_columns = state.scratch((ny, nx), "mp_thompson_micro_columns")
     def _run_mp28_body():
@@ -1055,6 +1058,10 @@ def _apply_thompson_aerosol_call(
             cloud_before = cloud_column_water(
                 qcten, temperature, state.p, state.qv, dz,
                 out=(state.scratch(surface_shape, "mp_cloud_before_fast") if _mp28_dt_dev_box[0] is not None else None))
+        falling = {} if wrf39 else dict(
+            qc=qcten, nc=ncten, qi=qiten, ni=niten, qs=qsten, qg=qgten,
+            qr=qrten, nr=nrten, **(dict(ng=ngten, qvolg=qbten) if hail else {}))
+        _partial_nest_fall.before_tendencies(state, falling)
         launch_aa_cloud_sedimentation(
             state.qc, state.nc, ncten, temperature, state.p, state.qv,
             state.w[:-1], dz, dt,
@@ -1179,6 +1186,8 @@ def _apply_thompson_aerosol_call(
                 export_surface=True)
             launch_aa_surface_precipitation(
                 rainnc, rainncv, snownc, snowncv, graupelnc, graupelncv, sr)
+
+        _partial_nest_fall.after_tendencies(state, falling, dt, active=micro_columns)
 
         # ---- 11. number-conserving phase cleanup (:3943-3966) -----------------
         launch_aa_final_phase_cleanup(
