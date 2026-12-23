@@ -76,3 +76,50 @@ def test_interface_arrays_keep_their_words():
     back = class_seal.dense(packed)
     assert back['tick'] == 36 and back['lanes'][0]['hold'].shape == (40, 900)
     assert bits(back['lanes'][0]['G']) == bits(planes) and not back['lanes'][0]['hold'].any()
+
+
+def test_a_seal_without_class_state_resumes_and_says_so(tmp_path):
+    """Recovery seals written before they kept class state: the global carrier and its receipt, nothing beside them."""
+    from woof.hex.mpasphys import lts_v842
+    seal = tmp_path / 'seal-00010800.pkl'
+    seal.write_bytes(b'carrier')
+    route = NS(carrier={}, carrier_path=str(seal), moving_resume=True, operator=None)
+    state, line = lts_v842.sealed_class_state(route, False)
+    assert state is None and str(seal) in line and 'does not match' in line and 'word for word' in line
+    route.moving_resume = False
+    assert lts_v842.sealed_class_state(route, True)[1] == line           # --restart-from
+    assert lts_v842.sealed_class_state(route, False) == (None, None)
+    route.moving_resume, route.operator = True, 'op.npz'                 # a move needs none
+    assert lts_v842.sealed_class_state(route, False) == (None, None)
+    route.carrier = None
+    assert lts_v842.sealed_class_state(route, True) == (None, None)
+
+
+@pytest.mark.parametrize('top', [1, 2])
+def test_a_mesh_with_one_time_step_never_reaches_the_class_seals(monkeypatch, tmp_path, top):
+    """Class files come from ClassMoving alone, which a run with one rate does not build: its seals stay as they were."""
+    from woof.hex import fullstep_lts_admission
+    from woof.hex.mpasphys import features_v842, lts_v842, moving_mpi_v842, moving_resident_v842, runtime_v842
+    from woof.hex.mpasphys.moving_v842 import MovingRoute
+
+    class Classes(Exception):
+        pass
+
+    def built(*a, **k):
+        raise Classes
+    inputs = (NS(arrays={}), NS(vertical_grid=None)) + (None,) * 5
+    monkeypatch.setattr(runtime_v842, 'keeps_initialized_deformation', lambda row: False)
+    monkeypatch.setattr(moving_resident_v842, 'class_inputs', lambda *a: (inputs, None))
+    monkeypatch.setattr(moving_mpi_v842, 'prepare_moving', lambda *a: (inputs, dict(route=NS())))
+    monkeypatch.setattr(fullstep_lts_admission, 'admit_mesh_rates', lambda *a, **k: (np.array([1, top]), {}))
+    monkeypatch.setattr(fullstep_lts_admission, 'resumed_interface_damping', built)     # the first step only classes take
+    monkeypatch.setattr(features_v842, 'run_native_dynamics', lambda args, *a, moving: ('one step', args, moving))
+    route = MovingRoute()
+    call = lambda: lts_v842.run_lts_classes(NS(fullstep_lts_mode='active'), NS(), NS(dimensions={}, configs=dict(
+        config_number_of_sub_steps=2)), tmp_path, [], '2025-05-19_12:00:00', None, 75., 10, tmp_path, moving=route)
+    if top == 1:
+        name, arguments, moving = call()
+        assert name == 'one step' and arguments.fullstep_lts_mode is None and moving is route
+    else:
+        with pytest.raises(Classes):
+            call()
