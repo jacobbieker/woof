@@ -1072,6 +1072,15 @@ rolled back by the step that produced it (Edinburgh 3 km on Metal: 257
 to 247 ms per step, byte-identical; `WOOF_HEALTH_READBACK=immediate`
 restores the per-check reads).
 
+Morrison (`mp_physics` 10 and 40): the reflectivity without the melting
+term is one GPU launch on CUDA and Metal instead of a loop over levels.
+CUDA and Metal's strict numerics keep the words. Metal's fast numerics
+(the default there) change 3 of 7,642,018 values, by at most 2 ulp (7.5e-9
+dBZ). In fast numerics a call on 49x300x300 points takes 15 ms instead of
+1.35 s on a Mac and 9.6 ms instead of 137 ms on an A6000; in strict, 525 ms
+instead of 1.19 s and 9.8 ms instead of 102 ms. The model's own equations do not
+read it; output, storm-following nests and radar tools do.
+
 ### sm_86 kernel images for the DA lanes
 
 The shipped kernel packs hold sm_89, sm_90, sm_100 and sm_120, so an Ampere
@@ -1935,7 +1944,14 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   route's `&diagnostics`. A `--physics-namelist` holding only
   `&diagnostics` keeps the default MPAS suite, from `woof hex forecast`
   and from `woof hex regional --forecast-arg`. The WOOF column route
-  refuses `&diagnostics` by name and says how to fix the request;
+  refuses `&diagnostics` by name and says how to fix the request.
+  WRF's add-on options that stack on any suite (`slope_rad`,
+  `topo_shading`, `shadlen`, `ra_sw_eclipse`, `ghg_input`, `swint_opt`,
+  `couple_farms`, `aer_opt` and its `aer_*` knobs, `solar_tsi_opt`,
+  `solar_tsi_source`, `solar_tsi_mode`; not `alb_sol`, which needs
+  `config_sfc_albedo`) also keep the default MPAS suite: `--physics slope_rad=1`
+  alone runs that suite with it, and beside any other physics choice
+  nothing changes;
 - surface inputs on the generic column seam: CLM lake, SLUCM urban on
   per-cell fractions, WUDAPT LCZ classes, Noah and RUC mosaic, Pleim-Xiu
   and the slab with their soil inits, irrigation and `topo_wind = 1`
@@ -2058,19 +2074,24 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   suite's `hpbl`;
 - WRF-Solar MAD-WRF's hydrometeor tracers (`madwrf_opt = 2`) on the MPAS
   v8.4.2 suite route (R2, one card, global mesh, CUDA or Metal; opt-in `&madwrf
-  config_madwrf_opt = 2` with `config_tracer_pblmix = 0`, or `--physics
-  config_madwrf_opt=2 --physics config_tracer_pblmix=0`). `tr_qc`, `tr_qi`
+  config_madwrf_opt = 2`, or `--physics config_madwrf_opt=2`). `tr_qc`, `tr_qi`
   and `tr_qs` are rows after the Registry scalars that ride MPAS's scalar
   transport. They start as the forecast's qc/qi/qs, which come from the first
   guess when it carries them. While the run is younger than
   `config_madwrf_dt_nudge` minutes, the WRF route's `Cloud_tracer_nudge`
-  kernel relaxes qc/qi/qs toward them before each microphysics call. Each
-  history frame carries the tracers. Refused by name: `madwrf_opt = 1`
-  (needs `mp_physics = 96`), `madwrf_cldinit` (metgrid's cloud
-  observations), WRF's default `tracer_pblmix = 1` (the post-PBL tracer
-  mixing is not run on the appended rows), Kessler or no microphysics, and
-  limited-area, multi-card, checkpointed, local-time-stepping, chemistry,
-  LES, SPPT/SKEB, IAU and nudging runs;
+  kernel relaxes qc/qi/qs toward them before each microphysics call. With
+  `config_tracer_pblmix = 1` (WRF's default), right after each PBL call
+  the WRF route's tracer `diff4d` (WRF's post-PBL tracer mixing) mixes the
+  tracer rows with the PBL's exchange coefficient (`kzh`), on the PBL's
+  `dz_p`, `rho_p` and step. The rates are held between PBL calls and enter
+  the tracer rows' sources as MPAS couples a PBL moisture rate
+  (`rate * rho_zz`). `config_tracer_pblmix = 0` leaves the tracers
+  advected only. Each history frame carries the tracers. Refused by name:
+  `madwrf_opt = 1` (needs `mp_physics = 96`), `madwrf_cldinit` (metgrid's
+  cloud observations), `tracer_pblmix = 1` with no PBL scheme, Kessler or
+  no microphysics, and limited-area, multi-card, checkpointed,
+  local-time-stepping, chemistry, LES, SPPT/SKEB, IAU, nudging and
+  runs on a backend without a GPU device (host);
 - WRF diffusion and advection settings (`diff_opt`, `khdif`, `kvdif`,
   `c_s`, `mix_full_fields` and the `*_adv_order` options) pass on hex
   only where MPAS-A runs the same operator (`diff_opt=0` with
@@ -2167,8 +2188,20 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   Neither scheme writes a reflectivity in WRF, so their history frames
   carry the allocated zero `refl10cm`. On a 2,562-cell global case (55
   levels, 1 h, CUDA) both run, and a resume from the 30 min checkpoint
-  matches the straight run word for word. MAD-WRF over Grell-Freitas or
-  Kain-Fritsch convection is still refused by the cumulus pairing.
+  matches the straight run word for word. MAD-WRF runs under Grell-Freitas
+  and Kain-Fritsch convection too, on this route and on the WRF route, with
+  WRF's KF contract for its package (qi and qs separate, no qr: KF folds its
+  rain into qc).
+  WRF-Solar's MAD-WRF options run as WRF runs them (`--physics madwrf_opt=1
+  --physics use_mp_re=0`, WRF's `mp_physics = 96` rule; `--physics
+  madwrf_opt=2`, opt-in). Under `madwrf_opt = 2` the engine's `tr_qc`,
+  `tr_qi` and `tr_qs` ride the species row, start equal to the starting qc,
+  qi and qs (real.exe's `Init_madwrf_tracers`, on the init the door
+  augments), and the column seam calls the WRF route's `Cloud_tracer_nudge`
+  before each step's microphysics while the run is younger than
+  `madwrf_dt_nudge` minutes (the WRF route's kernel; Metal runs it through
+  woof's translator, as it runs the WRF route's). `madwrf_cldinit = 1`, and `madwrf_opt = 2`
+  on a limited-area mesh, are refused by name.
 
 Limits: the MPAS v8.4.2 suite route (R2) takes a subset of these, and
 refuses the rest by name. WRF's adaptive time step (`--adaptive-timestep`)
@@ -2347,7 +2380,9 @@ looked only at states up to that move, so it went back past the move, or refused
 On time-step classes a moving run's recovery seals now keep each class's own state, so a killed run resumes word for word
 (it was 0.024 K rms off in theta after 30 min). A checkpoint's class files hold only the words that differ from the
 global carrier and leave out the mesh. On a 16,800-cell run with
-three classes that is 238 MB beside a 525 MB carrier, where the full form took 1.7 GB. Class files written before are still read; older versions refuse the new ones.
+three classes that is 238 MB beside a 525 MB carrier, where the full form took 1.7 GB. Class files written before are still read; older versions refuse the new ones. A run on
+time-step classes still resumes from a seal or checkpoint without class files, and says in one line that it does not
+continue word for word.
 
 ### Moving the hex fine region on conditions
 
@@ -2544,8 +2579,18 @@ global run is unchanged, word for word.
   cell on both routes.
 - **Refused by name:** a turbine beyond the cut (more than two equal-area
   radii from its nearest centre) or in the specified/relaxation zone; there is
-  no silent move to the nearest edge cell. Trim the table to the region: the
-  national `uswtdb` inventory is not cropped, so on a region it is refused.
+  no silent move to the nearest edge cell, so trim a TABLE to the region.
+- **Inventory cropped:** `--wind-farms uswtdb` (the national inventory) is
+  cropped to the region first, as the WRF route keeps a domain's interior
+  turbines of an inventory: a turbine is kept exactly when the placement
+  above would accept it (nearest cell interior, within two equal-area radii;
+  a turbine equidistant from two centres goes to the lower-numbered cell,
+  as in placement), and every other is dropped. The run's `WIND_FARMS`
+  attribute and `wind-farms.json` carry `inventory_crop` with
+  `input_turbine_count`, `turbine_count` (kept), `outside_domain_count`
+  (dropped), `beyond_mesh_count` and `boundary_zone_count`; a region with no
+  inventory turbine runs without farms and says so there. A global run is
+  unchanged.
 - **Still refused:** a partitioned or multi-rank run (no rank owns a turbine's
   column across a partition), a PBL other than MYNN, and `--wind-farms` on a
   regional WOOF-ArWen run.
@@ -2761,7 +2806,8 @@ values, equilibrium, Wesely and SORGAM dry deposition, and Fast-TUV
 photolysis (`phot_opt = 3`). Anthropogenic emissions (`emiss_opt = 3`)
 take EDGAR v8.1 AP inventory frames (CC-BY-4.0), speciated onto RADM2.
 The bulk GOCART rows take the same inventory through WRF's `emiss_opt = 6`
-arithmetic (BC, OC, SO2, and PM2.5/PM10 split so the PM outputs close on
+arithmetic, and a WRF namelist with `chem_opt = 300, emiss_opt = 6` imports
+onto them (BC, OC, SO2, and PM2.5/PM10 split so the PM outputs close on
 the inventory); the key-free `anthro_pm` set adds them to
 `gocart_primary` and `smoke` for urban PM2.5 and takes EDGAR by default
 when `chem_sources` names no inventory. Inventory frames are averaged over
@@ -2961,11 +3007,19 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   land-model grid and the routing grid, subsurface and overland routing,
   Muskingum-Cunge and diffusive-wave channels, the groundwater bucket,
   level-pool reservoirs and `hydro.namelist`. Each piece is bitwise against
-  WRF 4.7.1's `hydro/`.
+  WRF 4.7.1's `hydro/`, and the routing against WRF 4.8.1's where they
+  differ (the next item).
   Also ported: the 2-D groundwater model (`GWBASESWCRT = 3`),
   `rt_option = 2`, reservoir `lake_option 3` (on the diffusive wave and on
   Route_Link reaches), Route_Link reaches and their compound channels
-  (`compound_channel`), and `IMPERV_ADJ` (impervious retention depth). It is
+  (`compound_channel`), `IMPERV_ADJ` (impervious retention depth) and
+  `UDMP_OPT = 1`, the National Water Model's user-defined mapping
+  (udmap_file's spatial weights, drive_CHANNEL_RSL and the NHDPlus bucket
+  with `GWBASESWCRT` 1 or 4 and `bucket_loss`, bitwise against WRF
+  4.8.1's and 4.7.1's `hydro/`; as in WRF, each udmap_file entry lands one
+  routing cell north-east of its index under the WRF coupling) with
+  streamflow nudging (`&NUDGING_nlist`, without temporal persistence,
+  bitwise against WRF 4.8.1 built with `WRF_HYDRO_NUDGING`). It is
   wired into the forecast route (`--wrf-hydro`, `[wrf_hydro]`), and into
   hex through a conservative cell-to-routing-grid exchange. Unported
   `hydro.namelist` options are refused by name.
@@ -2989,15 +3043,20 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   files), WRF restart (`wrfrst`) warm starts with `--wrf-hydro` and hex
   checkpoints with WRF-Hydro stay refused. Checkpoints of runs without
   `--wrf-hydro` are unchanged.
-- `--wrf-hydro-version wrf_481` (`[wrf_hydro] version = "wrf_481"`,
-  opt-in) follows WRF 4.8.1's `hydro/` instead. Only one routed word
-  differs from 4.7.1: on Route_Link reaches (`channel_option` 1 or 2) a
-  lake's reservoir reach passes its outflow downstream. WRF 4.7.1 overwrites
-  that outflow with zero, so the lake's water never leaves it. The 4.8.1
-  route also reads an empty `diversions_file`. A named one is refused,
-  because diversions act only under `UDMP_OPT = 1`. The default stays
-  `wrf_471`, word for word. Graded bitwise against WRF 4.8.1's `hydro/`
-  compiled whole (reach routing and the coupled reach variants).
+- The routing follows WRF 4.8.1's `hydro/` by default
+  (`--wrf-hydro-version wrf_481`, `[wrf_hydro] version = "wrf_481"`,
+  `WOOF_WRF_HYDRO_VERSION`; the default since 2026-12-23, by user
+  decision). Only one routed word differs from 4.7.1: on Route_Link reaches
+  (`channel_option` 1 or 2) a lake's reservoir reach passes its outflow
+  downstream. WRF 4.7.1 overwrites that outflow with zero, so the lake's
+  water never leaves it (a WRF 4.7.1 quirk, fixed upstream in 4.8.1).
+  4.8.1 also reads an empty `diversions_file`. A named one is refused,
+  because diversions act only under `UDMP_OPT = 1`. `--wrf-hydro-version
+  wrf_471` keeps WRF 4.7.1's words, word for word (the default before
+  2026-12-23). Runs without `--wrf-hydro`, and coupled runs without
+  Route_Link lakes, are unchanged. Graded bitwise against WRF 4.8.1's
+  `hydro/` compiled whole (reach routing and the coupled reach variants,
+  which run on the default).
 - Hex's cell-to-grid exchange runs on the GPU by default. The overlap
   weights stay on the device and nothing goes through the host at the LSM
   step. Its words match the host route's on the same machine: it sums in
@@ -5048,9 +5107,10 @@ namelist, also WRFDA's mixed boundary tables for the next loop).
 (cloud water, rain, ice, snow, graupel; 2: statistics from `be.dat`, 3: fixed)
 to 3D-Var, FGAT, 4D-Var (through the window's tangent-linear physics) and their hybrids;
 its pseudo-observation tests match WRFDA 4.8.1's cost and gradient to 1e-12.
-No real observation operator reads them yet.
+Of the real observations, radar reads them (below).
 `--alpha-hydrometeors` (opt-in, with the option above) adds the ensemble members' hydrometeors to the hybrid
-3DEnVar and 4DEnVar, so any observation can change them; the analyses match WRFDA 4.8.1's.
+3DEnVar and 4DEnVar, so any observation can change them; the analyses match WRFDA 4.8.1's. Hybrid 4D-Var takes them
+too: against WRFDA its starting and final costs agree to 0.04%.
 Multi-incremental 4D-Var (`--multi-inc 1|2`) runs the innovations at
 full resolution and the minimisation on a thinned grid (docs/var.md),
 with `--var4d-lbc`, the hybrid and lightning too.
@@ -5084,10 +5144,11 @@ Magnus factor on kelvin instead of Celsius; woof corrects it by default. On a sy
 oracle needs a patch, because WRFDA cannot read lightning per slot.
 WRFDA's radar radial velocity (experimental; `woof var --radar-obs ob.radar`, or
 `--fgat-radar-obs` per slot): WRFDA's file, operator and QC for 3D-Var,
-FGAT, the hybrid 3DEnVar and 4DEnVar, ported from WRFDA 4.8.1. `--radar-use rv,rhv` adds rain, snow and
+FGAT, the hybrid 3DEnVar, 4DEnVar, 4D-Var and hybrid 4D-Var, ported from WRFDA 4.8.1. `--radar-use rv,rhv` adds rain, snow and
 graupel retrieved from reflectivity, `rqv` humidity in cloud, and `--radar-null-echo` removes rain
 the radar does not see. In exact mode it matches compiled WRFDA to 1e-12 in the
-cost on a synthetic case and on WRFDA's own radar tutorial.
+cost on a synthetic case and on WRFDA's own radar tutorial; in 4D-Var, where woof's own forecast supplies the
+window, the starting and final costs agree to 0.04%.
 `woof.da.var.gen_be` (experimental, Python API, host binary64) makes a
 `be.dat` from woof or WRF history files (NMC 24 h minus 12 h pairs, or
 ensemble members minus their mean): WRFDA's gen_be stages for
