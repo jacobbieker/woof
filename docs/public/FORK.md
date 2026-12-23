@@ -3972,7 +3972,7 @@ friends). So far:
   (k-epsilon, Mellor-Yamada, the generic length scale, the algebraic ones), word-exact against E3SM's step in
   exact mode in 21 cases. Correct mode adds `woof_e3sm_gotm_redi`, `woof_e3sm_gotm_surface`,
   `woof_e3sm_gotm_length_search` and `woof_e3sm_gotm_length` (`len_scale_method = 6` gives no NaN where a layer is thicker than those below it).
-  `woof_e3sm_gotm_length_search` ends that method's two searches where the parcel's energy is used up; GOTM's
+  `woof_e3sm_gotm_length_search` ends that method's two searches where the parcel's energy is used up, or with the last layer; GOTM's
   rise is too short and its search downwards runs almost to the bottom (CONFIGURATION.md has the figures). CVMix
   beside it and columns of fewer than three levels are refused.
   Correction `woof_e3sm_outside_columns` (`woof/hex/mpas_ocean_e3sm/outside_columns.py`)

@@ -1209,8 +1209,8 @@ its energy is used up inside a layer, and never negative. E3SM (`'negative'`)
 leaves out that layer's own thickness, so where it is thicker than the ones the
 parcel crossed before it the distance can be negative and the length not a
 number, which then spreads through the column. (At the lowest interface, where
-the length is zero in every other column, E3SM's is then very large; correct
-mode gives zero.) Only interfaces where that distance is zero or negative change; a
+the length is zero in every other column, E3SM's is then very large; `'layer'`
+alone gives zero there.) Only interfaces where that distance is zero or negative change; a
 grid whose layers never thicken towards the surface has none.
 `woof_e3sm_gotm_length_search`, `'energy'` in correct mode (the same method):
 the distances a parcel can rise and sink both end where its energy is used up.
@@ -1219,7 +1219,9 @@ it ends in, so it is short by that layer's thickness even where it stays
 positive. The search downwards has the wrong sign and starts one layer too low:
 in stable water it runs almost to the bottom, and at the lowest interface the
 length is zero and the dissipation infinite. `'energy'` includes what `'layer'`
-does. How much the length changes depends on GOTM's length limit (`length_lim`,
+does. One rule of GOTM's stays, in both directions: a parcel that reaches the
+last layer, at the surface or the bottom, takes it whole, even if its energy
+ends inside it. How much the length changes depends on GOTM's length limit (`length_lim`,
 off by default). In the test's stable synthetic columns (134 interfaces whose
 length was not zero):
 - limit on: none of the 134 changes, because the limit sets the length;

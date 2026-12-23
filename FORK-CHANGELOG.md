@@ -8,7 +8,7 @@ releases and is kept as upstream wrote it.
 ## Unreleased
 
 - MPAS-Ocean E3SM lane with the GOTM add-on, correct mode: Bougeault and Andre's length (`len_scale_method = 6`) takes
-  the distances at which a parcel's energy is used up, up and down (`woof_e3sm_gotm_length_search = 'energy'`). GOTM's
+  the distances at which a parcel's energy is used up, up and down, or to the last layer (`woof_e3sm_gotm_length_search = 'energy'`). GOTM's
   rise is one layer short and its search downwards has the wrong sign. With GOTM's length limit off, lengths in stable
   water become much shorter. Exact mode keeps E3SM's words.
 - `solar_tsi_opt = 1`, both routes: a TSI series with a gap inside the run is refused at the start (the run

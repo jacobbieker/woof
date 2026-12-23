@@ -362,7 +362,7 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
     QuirkCorrection(
         "woof_e3sm_gotm_length_search", "mpas_ocean", "gotm", "energy",
         "config_use_gotm with len_scale_method = 6 (E3SM v3.2.0 ocean)",
-        "the distances a parcel can rise and sink both end where its energy is used up; E3SM's rise leaves out the "
+        "the distances a parcel can rise and sink both end where its energy is used up, or with the last layer; E3SM's rise leaves out the "
         "layer it ends in, and its search downwards has the wrong sign and starts one layer too low, so that in "
         "stable water it runs almost to the bottom"),
     QuirkCorrection(

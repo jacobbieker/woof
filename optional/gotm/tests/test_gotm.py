@@ -204,7 +204,8 @@ def test_the_length_stays_a_number_step_after_step(tmp_path, name, search):
 
 def _by_energy(nn, h, tke, i):
     """How far a parcel at interface ``i`` (from the bottom) can go up and down: in each direction until its energy is
-    used up, with the buoyancy held through each layer, or to the last layer."""
+    used up, with the buoyancy held through each layer. Two rules are GOTM's: the last layer is taken whole, and a
+    parcel stopped in its first layer goes sqrt(2 tke / N2), or that layer where there is no stratification."""
     out = []
     for layers, last, step in ((range(i + 1, len(h)), len(h) - 1, -1), (range(i, 0, -1), 1, 1)):
         far = work = buoyancy = 0.0

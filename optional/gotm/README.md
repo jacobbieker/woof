@@ -24,6 +24,9 @@ what `'layer'` does; `'gotm'` keeps GOTM's searches):
   length is then zero and the dissipation infinite. Here it is the upward search turned over, from the layer below the
   interface to the one where the energy is used up, or to the bottom.
 
+One rule of GOTM's stays, in both directions: a parcel that reaches the last layer, at the surface or the bottom, takes
+it whole, even if its energy ends inside it.
+
 Lengths before and after, in the columns of `oracle/cases.py` (174 interfaces; synthetic water, one step):
 
 | columns | `length_lim` | not zero before | of these unchanged | after / before: 5 %, median, 95 % |
