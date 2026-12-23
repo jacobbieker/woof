@@ -48,8 +48,8 @@ def test_the_contract_bounds_are_the_launchers_own_bounds():
 
 def test_the_guard_only_ceilings_are_the_launchers_own_bounds():
     """YSU, KF and MSKF have no fixed level ceiling (upstream 1.2.4: a deeper
-    column compiles its own guard); Shin-Hong and terrain drag keep the
-    dycore's 256-level ceiling."""
+    column compiles its own guard); Shin-Hong and terrain drag go to the
+    dycore's 1,024 levels."""
     from woof.core import kf, terrain_drag
     from woof.core import ysu
 
@@ -59,7 +59,7 @@ def test_the_guard_only_ceilings_are_the_launchers_own_bounds():
     dycore_ceiling = ACOUSTIC_VERTICAL_LEVEL_BOUNDS[1]
     for bounds in (SHINHONG_VERTICAL_LEVEL_BOUNDS,
                    TERRAIN_DRAG_VERTICAL_LEVEL_BOUNDS):
-        assert bounds[1] == dycore_ceiling == 256
+        assert bounds[1] == dycore_ceiling == 1024
 
 
 def test_the_ensemble_batch_ysu_plan_follows_the_contract():
@@ -107,15 +107,24 @@ def test_the_declared_ceiling_is_the_compiled_kernel_ceiling(
         from woof.core import ysu
         assert int(line.split()[-1]) == ysu._KMAX
         return
-    assert int(line.split()[-1]) == bounds[1]
+    # The file ships its guard at 256; a deeper column compiles the unit with
+    # the contract's ceiling in its place.
+    assert int(line.split()[-1]) == 256 < bounds[1]
+    if module_name == "terrain_drag":
+        from woof.core.terrain_drag import module_source
+        deep = module_source(deep=True)
+    else:
+        from woof.core.kernels import module_source_int_defines
+        deep = module_source_int_defines(module_name, ((define, bounds[1]),))
+    assert f"#define {define} {bounds[1]}\n" in deep
 
 
 def test_the_sase_ceiling_is_the_deepest_compiled_tier():
     """SASE compiles ``SASE_KMAX`` per run, so its ceiling is a tier, not
     the source's ``#ifndef`` default (the 128 census tier).
 
-    The declared ceiling must be the deepest tier the launcher can compile,
-    every column the contract admits must map to a tier that holds it, and
+    The declared ceiling must be the deepest the launcher can compile (past
+    256 levels with the arrays in a device workspace), every column the contract admits must map to a tier that holds it, and
     the source must keep the guard the tier is injected through.
     """
     from pathlib import Path
@@ -124,10 +133,11 @@ def test_the_sase_ceiling_is_the_deepest_compiled_tier():
     from woof.core import sase_limits
 
     low, high = SASE_VERTICAL_LEVEL_BOUNDS
-    assert high == sase_limits.KMAX_TIERS[-1] == 256
-    for nz in (low, 32, 33, 64, 65, 128, 129, high):
+    assert sase_limits.KMAX_TIERS[-1] == 256
+    assert high == sase_limits.MAX_COLUMN_LEVELS == 1024
+    for nz in (low, 32, 33, 64, 65, 128, 129, 256, 257, high):
         assert nz <= sase_limits.kmax_tier(nz) <= high
-    with pytest.raises(ValueError, match="SASE_KMAX=256"):
+    with pytest.raises(ValueError, match="SASE_KMAX=1024"):
         sase_limits.kmax_tier(high + 1)
     source = (Path(kernels.__file__).with_name("sase.cu")
               .read_text(encoding="utf-8"))
@@ -170,12 +180,12 @@ def test_shinhong_refuses_out_of_range_levels_by_name():
     from woof.core.shinhong import launch_shinhong
 
     with pytest.raises(PhysicsVerticalPreflightError) as caught:
-        launch_shinhong(*(_column(257) for _ in range(6)), None, None, None,
+        launch_shinhong(*(_column(1025) for _ in range(6)), None, None, None,
                         None, None, psfc=None, znt=None, ust=None, hfx=None,
                         qfx=None, wspd=None, br=None, psim=None, psih=None,
                         xland=None, u10=None, v10=None, corf=None,
                         dt=60.0, dx=1000.0, dy=1000.0)
-    assert ("Shin-Hong PBL requires 4 <= nz <= 256, got nz=257"
+    assert ("Shin-Hong PBL requires 4 <= nz <= 1024, got nz=1025"
             in str(caught.value))
 
 
@@ -196,7 +206,7 @@ def test_terrain_drag_refuses_too_many_levels_by_name(gwd_opt):
     launch = (terrain_drag.launch_gwdo if gwd_opt == 1
               else terrain_drag.launch_gwdo_gsl)
     with pytest.raises(PhysicsVerticalPreflightError) as caught:
-        launch({}, _column(257), _column(257), **{
+        launch({}, _column(1025), _column(1025), **{
             name: None for name in (
                 ("var", "con", "oa", "ol", "sina", "cosa") if gwd_opt == 1
                 else ("ls", "ss", "sina", "cosa", "xland", "br", "pblh",
@@ -204,8 +214,8 @@ def test_terrain_drag_refuses_too_many_levels_by_name(gwd_opt):
             **({"kpblmax": 10} if gwd_opt == 3 else {}),
             dx=3000.0, dt=60.0)
     message = str(caught.value)
-    assert (f"Terrain drag gwd_opt={gwd_opt} requires nz <= 256, "
-            "got nz=257") in message
+    assert (f"Terrain drag gwd_opt={gwd_opt} requires nz <= 1024, "
+            "got nz=1025") in message
     assert "woof check" in message
 
 
@@ -222,15 +232,15 @@ def test_the_preflight_refuses_a_too_deep_terrain_drag_run(gwd_opt):
     }
     label = f"Terrain drag gwd_opt={gwd_opt}"
     receipt = validate_resolved_physics_vertical_levels(
-        dict(selection, nz=256))
+        dict(selection, nz=1024))
     row = next(c for c in receipt["checks"] if c["component"] == label)
-    assert (row["minimum"], row["maximum"]) == (None, 256)
+    assert (row["minimum"], row["maximum"]) == (None, 1024)
     with pytest.raises(PhysicsVerticalPreflightError) as caught:
-        validate_resolved_physics_vertical_levels(dict(selection, nz=257))
-    assert f"{label} requires nz <= 256, got nz=257" in str(caught.value)
+        validate_resolved_physics_vertical_levels(dict(selection, nz=1025))
+    assert f"{label} requires nz <= 1024, got nz=1025" in str(caught.value)
     # Off, it is not asked at all.
     receipt = validate_resolved_physics_vertical_levels(
-        dict(selection, nz=257, gwd_opt=0))
+        dict(selection, nz=1025, gwd_opt=0))
     assert not [c for c in receipt["checks"]
                 if c["component"].startswith("Terrain drag")]
 
@@ -239,14 +249,14 @@ def test_myj_refuses_out_of_range_levels_by_name():
     from woof.core.myjpbl import launch_myj_pbl
 
     with pytest.raises(PhysicsVerticalPreflightError) as caught:
-        launch_myj_pbl({"dz": _column(257)}, {"psfc": np.zeros((2, 2))},
+        launch_myj_pbl({"dz": _column(1025)}, {"psfc": np.zeros((2, 2))},
                        None, None, None, dtturbl=60.0, flqi=False)
-    assert ("MYJ PBL requires 4 <= nz <= 256, got nz=257"
+    assert ("MYJ PBL requires 4 <= nz <= 1024, got nz=1025"
             in str(caught.value))
     with pytest.raises(PhysicsVerticalPreflightError) as caught:
         launch_myj_pbl({"dz": _column(3)}, {"psfc": np.zeros((2, 2))},
                        None, None, None, dtturbl=60.0, flqi=False)
-    assert "MYJ PBL requires 4 <= nz <= 256, got nz=3" in str(caught.value)
+    assert "MYJ PBL requires 4 <= nz <= 1024, got nz=3" in str(caught.value)
 
 
 def test_myjurb_refuses_out_of_range_levels_by_name():
@@ -254,9 +264,9 @@ def test_myjurb_refuses_out_of_range_levels_by_name():
     from woof.core.myjurb import launch_myjurb
 
     with pytest.raises(PhysicsVerticalPreflightError) as caught:
-        launch_myjurb({"dz": _column(257)}, {"psfc": np.zeros((2, 2))},
+        launch_myjurb({"dz": _column(1025)}, {"psfc": np.zeros((2, 2))},
                       None, None, dtturbl=60.0, bep={}, frc_urb2d=None)
-    assert ("MYJURB PBL requires 4 <= nz <= 256, got nz=257"
+    assert ("MYJURB PBL requires 4 <= nz <= 1024, got nz=1025"
             in str(caught.value))
 
 

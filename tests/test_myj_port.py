@@ -1092,12 +1092,12 @@ def test_preflights_myj_output_roster_matches_the_launchers():
 
 
 def test_the_documented_column_ceiling_matches_the_kernel_define():
-    from woof.core.myjpbl import MYJ_MAX_COLUMN_LEVELS
+    from woof.core.myjpbl import MYJ_SHIPPED_KMAX
     source = (_ROOT / "woof" / "core" / "kernels" / "myjpbl.cu").read_text(
         "utf-8")
     line = next(ln for ln in source.splitlines()
                 if ln.startswith("#define MYJ_KMAX"))
-    assert int(line.split()[-1]) == MYJ_MAX_COLUMN_LEVELS
+    assert int(line.split()[-1]) == MYJ_SHIPPED_KMAX
 
 
 def test_the_surface_kernels_pblh_accumulator_is_column_local():

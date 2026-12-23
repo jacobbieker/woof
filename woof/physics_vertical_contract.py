@@ -26,7 +26,7 @@ from woof.core.wdm6_constants import WDM5_VERTICAL_LEVEL_BOUNDS, WDM6_VERTICAL_L
 # CuPy-free constants leaf.
 from woof.core.wsm3_constants import WSM3_VERTICAL_LEVEL_BOUNDS
 # QNSE's and BouLac's ceilings are the deep tier of their CuPy-free ladder.
-from woof.core.pbl_level_tiers import DEEP_KMAX as _PBL_DEEP_KMAX
+from woof.core.pbl_level_tiers import MAX_KMAX as _PBL_DEEP_KMAX
 # WSM6's 256-level workspace ceiling and WSM6R's window are owned by the
 # WSM6 family's CuPy-free constants module, which their launchers enforce;
 # imported for the same reason.
@@ -102,21 +102,23 @@ YSU_VERTICAL_LEVEL_BOUNDS = (4, None)
 #: likewise only a refusal ceiling over a runtime-sized workspace, and the
 #: scheme shares YSU's column indexing).  Held as its own name rather than
 #: aliased to YSU's: the two kernels are separate translation units a future
-#: change could size differently.  The fork's Shin-Hong unit is compiled at 256.
-SHINHONG_VERTICAL_LEVEL_BOUNDS = (4, 256)
+#: change could size differently.  The guard ships at 256 and is raised to
+#: the dycore's 1,024 for a deeper column (woof.core.shinhong).
+SHINHONG_VERTICAL_LEVEL_BOUNDS = (4, 1024)
 #: MYJ (and MYJURB, its urban companion).  The ceiling is the ``MYJ_KMAX``
 #: refusal guard in ``kernels/myjpbl.cu`` / ``kernels/myjurb.cu``: since
 #: 2026-10-12 neither kernel sizes an array by it -- the column lives in a
 #: global workspace the launcher sizes to the runtime nz
-#: (docs/kernel_local_memory_bounds.md section 12) -- so 256 is the level
-#: count the end-to-end target runs at, not a frame budget.  The floor is
+#: (docs/kernel_local_memory_bounds.md section 12) -- so the guard, 256 as
+#: shipped, compiles at the dycore's 1,024 for a deeper column.  The floor is
 #: where VDIFQ's tridiagonal chain still has interior rows and MIXLEN's
 #: profile smoothing can read ``REL(K-1)``/``REL(K+1)``.
-MYJ_VERTICAL_LEVEL_BOUNDS = (4, 256)
+MYJ_VERTICAL_LEVEL_BOUNDS = (4, 1024)
 #: QNSE (bl_pbl_physics=4) and its mass flux.  ``QNSE_KMAX`` in
 #: ``kernels/qnsepbl.cu`` sizes the per-thread column; it compiles at 128
-#: for columns of at most 128 levels (the unchanged source) and at 256
-#: above (woof.core.pbl_level_tiers), so 256 is the dycore's own ceiling.
+#: for columns of at most 128 levels (the unchanged source) and at 256 to
+#: 256 levels (woof.core.pbl_level_tiers); above, the arrays sit in a device
+#: workspace, to the dycore's 1,024.
 #: The floor is MYJ's for MYJ's
 #: reasons (VDIFQ's interior rows, MIXLEN's REL(K-1)/REL(K+1)), which the
 #: mass flux's IKE-1 updraft loop also needs.
@@ -126,10 +128,10 @@ QNSE_VERTICAL_LEVEL_BOUNDS = (4, _PBL_DEEP_KMAX)
 #: own tier is the smallest power of two from 32 that holds ``nz``), which is
 #: the same number as ``woof.core.sase_limits.MAX_COLUMN_LEVELS`` and
 #: ``woof.config.SASE_MAX_NZ``: the implicit vertical solve keeps FP64
-#: columns of that depth in per-thread local memory.  256 is the dycore's own
-#: ceiling.  The floor is where the solve stops being an identity -- one
+#: columns in per-thread local memory to 256 levels and in a device workspace
+#: to the dycore's 1,024.  The floor is where the solve stops being an identity -- one
 #: interior face needs two levels.
-SASE_VERTICAL_LEVEL_BOUNDS = (2, 256)
+SASE_VERTICAL_LEVEL_BOUNDS = (2, 1024)
 #: UW moist turbulence (bl_pbl_physics=9).  No ceiling: the CAM automatic
 #: arrays live in a per-column global workspace sized from nz at launch
 #: (woof/core/uwpbl.py), so no level count is compiled in.  The floor is
@@ -162,7 +164,8 @@ GFS_PBL_VERTICAL_LEVEL_BOUNDS = (4, None)
 #: BouLac (bl_pbl_physics=8).  ``BOULAC_KMAX`` in ``kernels/boulac.cu``
 #: sizes the per-thread column (one thread holds it in local memory); it
 #: compiles at 128 for columns of at most 128 levels (the unchanged source)
-#: and at 256 above (woof.core.pbl_level_tiers), the dycore's own ceiling.  The floor is where SHEAR and BUOY, which live on the interior
+#: and at 256 to 256 levels (woof.core.pbl_level_tiers); above, the arrays
+#: sit in a device workspace, to the dycore's 1,024.  The floor is where SHEAR and BUOY, which live on the interior
 #: levels kts+1..kte-1 (module_bl_boulac.F:787, :820), have a level at all.
 BOULAC_VERTICAL_LEVEL_BOUNDS = (3, _PBL_DEEP_KMAX)
 
@@ -270,11 +273,12 @@ NEW_TIEDTKE_VERTICAL_LEVEL_BOUNDS = (4, None)
 #: inside the PBL driver by ``woof/core/terrain_drag.py``.  ``TD_KMAX`` in
 #: ``kernels/terrain_drag.cu`` sizes the per-thread stress profiles
 #: ``taup[TD_KMAX + 1]`` (and GSL's ``taufb``), so it is a real per-thread
-#: column ceiling; it sits at the dycore's 256.  The launchers declare no
+#: column ceiling: 256 as shipped, 1,024 (the dycore's) in the copy a deeper
+#: column compiles.  The launchers declare no
 #: floor, so none is stated here.  ``gwd_opt`` is a run setting rather than a registry component,
 #: so ``validate_resolved_physics_vertical_levels`` reads this row directly
 #: whenever ``gwd_opt`` is 1 or 3.
-TERRAIN_DRAG_VERTICAL_LEVEL_BOUNDS = (None, 256)
+TERRAIN_DRAG_VERTICAL_LEVEL_BOUNDS = (None, 1024)
 # CU_SAS forms ZL(KTE) from ZL(KTE-1), module_cu_sas.F:354.
 SAS_VERTICAL_LEVEL_BOUNDS = (2, None)
 # Original cu6 reads the same interior cloud-base levels; global arenas

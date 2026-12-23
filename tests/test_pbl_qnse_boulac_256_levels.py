@@ -47,10 +47,11 @@ def test_the_tier_ladder_and_contract_agree():
 
     assert [pbl_level_tiers.kmax_tier(n) for n in (4, 49, 128, 129, 256)] == [
         128, 128, 128, 256, 256]
+    assert [pbl_level_tiers.kmax_tier(n) for n in (257, 1024)] == [288, 1024]
     with pytest.raises(ValueError):
-        pbl_level_tiers.kmax_tier(257)
-    assert QNSE_VERTICAL_LEVEL_BOUNDS == (4, DEEP)
-    assert BOULAC_VERTICAL_LEVEL_BOUNDS == (3, DEEP)
+        pbl_level_tiers.kmax_tier(1025)
+    assert QNSE_VERTICAL_LEVEL_BOUNDS == (4, 1024)
+    assert BOULAC_VERTICAL_LEVEL_BOUNDS == (3, 1024)
 
 
 def _qnse_inputs(cp, nz, ncol=NCOL):
@@ -132,10 +133,10 @@ def _boulac_inputs(cp, nz, ncol=NCOL):
     return columns, surface, tke
 
 
-def _run_boulac(cp, nz):
+def _run_boulac(cp, nz, ncol=NCOL):
     from woof.core.boulac import launch_boulac
 
-    columns, surface, tke = _boulac_inputs(cp, nz)
+    columns, surface, tke = _boulac_inputs(cp, nz, ncol)
     tke_in = np.asarray(cp.asnumpy(tke)).copy()
     out = launch_boulac(columns, surface, tke, dt=30.0, cp_air=1004.5,
                         g=9.81)
@@ -226,13 +227,15 @@ def test_boulac_256_tier_reproduces_the_unchanged_kernel(nz, monkeypatch):
 
     from woof.core import pbl_level_tiers
 
+    from woof.core import boulac
+
     calls = []
     real = pbl_level_tiers.kmax_tier
-    monkeypatch.setattr(pbl_level_tiers, "kmax_tier",
+    monkeypatch.setattr(boulac, "kmax_tier",
                         lambda n: calls.append(real(n)) or real(n))
     shipped = _run_boulac(cp, nz)
     assert set(calls) == {SHIPPED}, "nz <= 128 must take the unchanged tier"
     _assert_ran(shipped, ("rublten", "rthblten"))
-    monkeypatch.setattr(pbl_level_tiers, "kmax_tier", lambda n: DEEP)
+    monkeypatch.setattr(boulac, "kmax_tier", lambda n: DEEP)
     deep = _run_boulac(cp, nz)
     _assert_bitwise(deep, shipped, f"BOULAC_KMAX 128 -> 256 at nz={nz}")

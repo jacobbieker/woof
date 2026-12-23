@@ -6095,6 +6095,12 @@ def _consumer_rows(registry: dict) -> None:
         "WSM7_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
         "WDM5_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
         "WDM6_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
+        # The PBL schemes that stopped at 256 levels (fork, 1.2.10).
+        "SHINHONG_VERTICAL_LEVEL_BOUNDS": [[4, 256]],
+        "MYJ_VERTICAL_LEVEL_BOUNDS": [[4, 256]],
+        "QNSE_VERTICAL_LEVEL_BOUNDS": [[4, 256]],
+        "BOULAC_VERTICAL_LEVEL_BOUNDS": [[3, 256]],
+        "SASE_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
     }
 
     def bounds_row(component_id: str, option_id: str):
@@ -6420,6 +6426,10 @@ def _consumer_rows(registry: dict) -> None:
             if component_id in ("cumulus", "pbl"):
                 rows["vertical_level_bounds"] = bounds_row(
                     component_id, option_id)
+                widened = _WIDENED_VERTICAL_BOUNDS.get(
+                    (rows["vertical_level_bounds"] or {}).get("contract_constant"))
+                if widened:
+                    option["compatible_previous_vertical_level_bounds"] = widened
             if component_id == "pbl":
                 # WRF module_pbl_driver.F:2251-2259 (v4.6.1) runs diff4d
                 # on the selected scheme's EXCH_H after ANY PBL scheme when

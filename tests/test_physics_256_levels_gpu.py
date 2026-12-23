@@ -259,7 +259,7 @@ def test_shinhong_runs_a_256_level_column_to_a_1_hpa_top():
 
     from woof.core import shinhong as S
 
-    assert S.VERTICAL_LEVEL_BOUNDS == (4, DEEP)
+    assert S.VERTICAL_LEVEL_BOUNDS == (4, 1024)
     col = _pbl_columns(cp, DEEP, 64, shinhong=True)
     out = _bits(S.launch_shinhong(**col, **_surface(cp, 64, shinhong=True),
                                   dt=30.0, dx=1000.0, dy=1000.0))
@@ -435,7 +435,7 @@ def test_terrain_drag_runs_a_256_level_column_to_a_1_hpa_top(gwd_opt):
 
     from woof.core import terrain_drag as td
 
-    assert td.VERTICAL_LEVEL_BOUNDS == (None, DEEP)
+    assert td.VERTICAL_LEVEL_BOUNDS == (None, 1024)
     out = _run_drag(td, _drag_case(cp, DEEP, 64), gwd_opt)
     assert out["du"].shape == (DEEP, 1, 64)
     _assert_ran(out, ("du", "dv"))
@@ -480,7 +480,7 @@ def test_terrain_drag_is_bit_identical_to_the_128_level_kernel(
     shipped = _run_drag(td, case, gwd_opt)
     served = []
 
-    def routed(func):
+    def routed(func, nz=0):
         served.append(func)
         return old.get_function(func)
 

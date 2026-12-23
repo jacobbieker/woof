@@ -36,7 +36,8 @@ import cupy as cp
 import numpy as np
 
 from woof.core.kernels import get_kernel, get_kernel_int_defines
-from woof.core.pbl_level_tiers import SHIPPED_KMAX, kmax_tier
+from woof.core import column_workspace
+from woof.core.pbl_level_tiers import DEEP_KMAX, SHIPPED_KMAX, kmax_tier
 from woof.core.state import DTYPE
 from woof.physics_vertical_contract import (
     BOULAC_VERTICAL_LEVEL_BOUNDS, outside_vertical_bounds,
@@ -172,23 +173,24 @@ def launch_boulac(columns: Mapping, surface: Mapping, tke, *, dt: float,
     n = int(np.prod(shape))
     if n == 0:
         return _aliased(out)
-    blocks = (n + _TPB - 1) // _TPB
     # <= 128 levels compile the unchanged source; deeper columns its 256
-    # tier (woof.core.pbl_level_tiers).  Correct-mode ML1 adds its sign
+    # tier (woof.core.pbl_level_tiers), and past 256 levels the arrays sit
+    # in a device workspace (woof.core.column_workspace).  Correct-mode ML1 adds its sign
     # define on top of either tier.
     tier = kmax_tier(nz)
     defines = ((BOULAC_DOWN_SIGN_DEFINE if down_sign else ())
-               + ((("BOULAC_KMAX", tier),) if tier != SHIPPED_KMAX else ()))
+               + (column_workspace.unit_defines("boulac", nz) if tier > DEEP_KMAX
+                  else (("BOULAC_KMAX", tier),) if tier != SHIPPED_KMAX else ()))
     kernel = (get_kernel_int_defines("boulac", "boulac_column", defines)
               if defines else get_kernel("boulac", "boulac_column"))
-    kernel((blocks,), (_TPB,),
+    column_workspace.launch_columns(kernel, "boulac", nz, n,
            tuple(column_arrays) + (tke,) + tuple(surface_arrays)
            + (frc, out["pblh"])
            + tuple(out[name] for name in BOULAC_COLUMN_OUTPUTS)
            + tuple(out[name] for name in BOULAC_FLUX_OUTPUTS)
            + tuple(bep_arrays)
            + (DTYPE(dt), DTYPE(cp_air), DTYPE(g), np.int32(flag_bep),
-              np.int32(idiff), np.int32(nz), np.int32(n)))
+              np.int32(idiff), np.int32(nz), np.int32(n)), block=_TPB)
     return _aliased(out)
 
 

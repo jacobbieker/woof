@@ -39,13 +39,12 @@ def _selection(nz: int, **overrides):
         # a minimum number of interior rows.  Both ends are first-call
         # rejections inside the launcher, so both belong in the preflight.
         ("YSU PBL", {"bl_pbl_physics": 1}, 4, 3),
-        # MYJ's column lives in a runtime workspace (2026-10-12), so its
-        # ceiling is the 256-level refusal guard, not a frame budget.
-        ("MYJ PBL", {"bl_pbl_physics": 2}, 256, 257),
+        # The PBL ceilings are the dycore's since 1.2.10 (fork).
+        ("MYJ PBL", {"bl_pbl_physics": 2}, 1024, 1025),
         ("MYJ PBL", {"bl_pbl_physics": 2}, 4, 3),
-        ("Shin-Hong PBL", {"bl_pbl_physics": 11}, 256, 257),
+        ("Shin-Hong PBL", {"bl_pbl_physics": 11}, 1024, 1025),
         ("Shin-Hong PBL", {"bl_pbl_physics": 11}, 4, 3),
-        ("SASE PBL", {"bl_pbl_physics": 900}, 256, 257),
+        ("SASE PBL", {"bl_pbl_physics": 900}, 1024, 1025),
         ("SASE PBL", {"bl_pbl_physics": 900}, 2, 1),
         ("Kain-Fritsch cumulus", {"cu_physics": 1}, 8, 7),
         # GF's floor is the inversion-layer search window (kend clamps to
@@ -72,9 +71,9 @@ def _selection(nz: int, **overrides):
         ("P3 microphysics", {"mp_physics": 50}, 1, 0),
         ("New Tiedtke cumulus", {"cu_physics": 16}, 4, 3),
         # Orographic drag is a run setting, not a registry component; its
-        # per-thread stress profile is sized by TD_KMAX = 256.
-        ("Terrain drag gwd_opt=1", {"gwd_opt": 1}, 256, 257),
-        ("Terrain drag gwd_opt=3", {"gwd_opt": 3}, 256, 257),
+        # per-thread stress profile is sized by TD_KMAX.
+        ("Terrain drag gwd_opt=1", {"gwd_opt": 1}, 1024, 1025),
+        ("Terrain drag gwd_opt=3", {"gwd_opt": 3}, 1024, 1025),
     ),
 )
 def test_component_owned_model_level_bound_inside_and_outside(

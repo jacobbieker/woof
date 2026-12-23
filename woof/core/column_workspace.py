@@ -51,6 +51,17 @@ FRAME_UNITS = {
     "wdm6_refl": "REFL_KMAX",
     "wdm7_refl": "REFL_KMAX",
     "goddard": "GDD_MAX_LEVELS",
+    "qnsepbl": "QNSE_KMAX",
+    "boulac": "BOULAC_KMAX",
+    "sase": "SASE_KMAX",
+}
+
+#: Units where only some entry kernels hold column arrays, each in its own
+#: body.  The others keep their signature and launch.
+WORKSPACE_ENTRIES = {
+    "sase": frozenset({
+        "sase_vertical_channel", "sase_thomas_momentum", "sase_thomas_scalar",
+        "sase_moist_n2", "sase_plume_vent_flux"}),
 }
 
 #: Integer constants a unit's array bounds name beside its capacity.
@@ -69,6 +80,9 @@ WORKSPACE_FRAME_BYTES = {
     "wdm6_refl": 1024,
     "wdm7_refl": 1024,
     "goddard": 2048,
+    "qnsepbl": 1024,
+    "boulac": 1024,
+    "sase": 1024,
 }
 
 #: Entry kernels of :data:`FRAME_UNITS` that run one thread for one column
@@ -248,14 +262,16 @@ _PRELUDE = (
     "          * GPUWM_CWS_STRIDE + offset;\n"
     "}}\n")
 
-_UNIT_SIZES = {**_SIZES, "unsigned char": 1, "GReal": 8}
+_UNIT_SIZES = {**_SIZES, "unsigned char": 1, "GReal": 8, "real": 4}
 _UNIT_DECLARATION = re.compile(
-    r"(?m)^(?P<indent>[ \t]*)(?P<type>unsigned char|float|double|int|bool|GReal)[ \t]+"
+    r"(?m)^(?P<indent>[ \t]*)(?P<type>unsigned char|float|double|int|bool|GReal|real)[ \t]+"
     r"(?P<items>[A-Za-z_]\w*[ \t]*\[[^\]\n]*\]\s*(?:=\s*\{0?\}\s*)?"
     r"(?:,\s*[A-Za-z_]\w*[ \t]*\[[^\]\n]*\]\s*(?:=\s*\{0?\}\s*)?)*);")
 _UNIT_VIEWS = re.compile(r"(?m)^[ \t]*(?P<type>GArray<(?:GReal|float),\d>)[ \t]+\w+=\{.*;[ \t]*$")
 _UNIT_ITEM = re.compile(r"([A-Za-z_]\w*)[ \t]*\[([^\]\n]*)\]\s*(=\s*\{0?\})?")
 _ENTRY = re.compile(r'extern "C" __global__\s+void\s+(\w+)\s*\(')
+#: The block's row of a per-block reduction table (kernels/sase.cu).
+_BLOCK_ROW = re.compile(r"\bnblocks \+ blockIdx\.x\b")
 _COLUMN_INDEX = re.compile(r"blockIdx\.x\s*\*\s*blockDim\.x\s*\+\s*threadIdx\.x")
 
 
@@ -324,7 +340,14 @@ def unit_to_workspace(text: str, unit: str, cap: int) -> tuple[str, int]:
     if not entries:
         raise ValueError(f"{unit}: no entry kernel found")
     pieces, last = [], 0
+    holders = WORKSPACE_ENTRIES.get(unit)
     for n, match in enumerate(entries):
+        if holders is not None and match.group(1) not in holders:
+            end = entries[n + 1].start() if n + 1 < len(entries) else len(body)
+            if "gpuwm_cws(" in body[match.end():end]:
+                raise ValueError(f"{unit}: {match.group(1)} holds column "
+                                 "arrays and is not in WORKSPACE_ENTRIES")
+            continue
         depth, k = 1, match.end()
         while depth:
             depth += {"(": 1, ")": -1}.get(body[k], 0)
@@ -340,11 +363,14 @@ def unit_to_workspace(text: str, unit: str, cap: int) -> tuple[str, int]:
         if not count and match.group(1) not in _ONE_THREAD_ENTRIES:
             raise ValueError(f"{unit}: {match.group(1)} has no "
                              "one-thread-per-column index")
+        tail = _BLOCK_ROW.sub(
+            "nblocks + gpuwm_col0 / blockDim.x + blockIdx.x", tail)
         pieces += [body[last:k - 1], ", char* gpuwm_cws_param, int gpuwm_col0)",
                    body[k:brace + 1],
                    "\n    if(threadIdx.x==0)gpuwm_cws_shared[0]=gpuwm_cws_param;__syncthreads();",
                    tail]
         last = end
+    pieces.append(body[last:])  # entries after the last one that takes it
     return _PRELUDE.format(stride=stride) + "".join(pieces), stride
 
 
@@ -369,6 +395,9 @@ def workspace_bytes(unit: str, nz: int, columns: int, backend: str | None = None
     """Device bytes the workspace route allocates for one launch, or zero."""
     if not uses_workspace(nz, unit, backend):
         return 0
+    if unit == "sase":  # its launcher passes whole blocks of threads
+        from woof.core.sase_limits import THREADS_PER_BLOCK as block
+        columns = -(-int(columns) // block) * block
     return chunk_columns(unit, nz, columns) * stride_bytes(unit, capacity(nz))
 
 
@@ -377,6 +406,8 @@ def launch(kernel, unit: str, nz: int, columns: int, args, *, block: int = 32):
     import cupy as cp
     import numpy as np
     chunk = chunk_columns(unit, nz, columns)
+    if chunk < int(columns):
+        chunk = max(block, chunk // block * block)  # whole blocks per launch
     workspace = cp.empty(chunk * stride_bytes(unit, capacity(nz)), dtype=cp.uint8)
     for first in range(0, int(columns), chunk):
         count = min(chunk, int(columns) - first)

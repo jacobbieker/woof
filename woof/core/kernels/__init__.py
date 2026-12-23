@@ -2018,6 +2018,14 @@ def module_source_int_defines(
         return (_preamble(kernel_dir) + prefix + "\n"
                 + _extra_header_text(name, kernel_dir, fast_libm=use_fast_libm)
                 + _unit_text(name, kernel_dir, fast_libm=use_fast_libm))
+    if name == "shinhong_480" and "SHINHONG_KMAX" in dict(defines):
+        # Its level guard sits in shinhong.cu, which it includes as a header,
+        # so the raised guard goes ahead of both.
+        return (_preamble(kernel_dir) + prefix + "\n"
+                + lift_in_file_limits(
+                    _extra_header_text(name, kernel_dir, fast_libm=use_fast_libm)
+                    + _unit_text(name, kernel_dir, fast_libm=use_fast_libm),
+                    defines))
     source = (_preamble(kernel_dir)
               + _extra_header_text(name, kernel_dir, fast_libm=use_fast_libm)
               + prefix + "\n" + vinterp_ground_floor_text(name, time_reversed_upwind(name, lift_in_file_limits(
@@ -2123,7 +2131,7 @@ def time_reversed_upwind(name: str, text: str, defines) -> str:
 #: value stands.  With no such define the source is byte-identical, so every
 #: run admitted before compiles exactly what it compiled (refusal audit,
 #: 3 Dec 2026).
-LIFTABLE_LIMIT_DEFINES = frozenset(("YSU_KMAX", "MSKF_KMAX",
+LIFTABLE_LIMIT_DEFINES = frozenset(("YSU_KMAX", "MSKF_KMAX", "SHINHONG_KMAX",
                                     # Thompson fallout capacities above 256
                                     # levels (woof.core.thompson_deep, 3.0.18).
                                     "THOMPSON_KMAX_GENERIC",

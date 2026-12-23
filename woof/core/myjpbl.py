@@ -18,7 +18,7 @@ COLUMN LIMIT.  The kernel's nineteen column arrays live in a global
 workspace this module allocates (``kernels/myjpbl.cu`` header), sized to
 the RUNTIME level count and to the columns in flight, not in a per-thread
 frame sized to a compile-time bound.  The ceiling is therefore a refusal
-bound and nothing else: 256 levels, the contract's
+bound and nothing else: 1,024 levels, the contract's
 ``MYJ_VERTICAL_LEVEL_BOUNDS``.  A deeper column is refused here rather
 than silently truncated.
 
@@ -36,7 +36,7 @@ from __future__ import annotations
 import cupy as cp
 import numpy as np
 
-from woof.core.kernels import get_kernel
+from woof.core.kernels import get_kernel, get_kernel_int_defines
 from woof.core.pbl_level_tiers import tiered_kernel
 from woof.core.physics_inventory import (MYJ_BLOCK, MYJ_TILE_BLOCKS_PER_SM,
                                           MYJWS_SLOTS, myj_workspace_floats)
@@ -51,7 +51,16 @@ _TPB = MYJ_BLOCK
 #: Deepest column the launcher accepts, equal to the kernel's ``MYJ_KMAX``
 #: refusal guard (kept in step by ``tests/test_myj_port.py``).  No array is
 #: sized by it any more: the workspace follows the runtime ``nz``.
-MYJ_MAX_COLUMN_LEVELS = 256
+MYJ_MAX_COLUMN_LEVELS = 1024
+#: The guard ``kernels/myjpbl.cu`` ships; a deeper column compiles its own.
+MYJ_SHIPPED_KMAX = 256
+
+
+def myj_level_defines(nz: int) -> tuple:
+    """The integer define a column deeper than the shipped guard needs."""
+    return ((("MYJ_KMAX", MYJ_MAX_COLUMN_LEVELS),)
+            if int(nz) > MYJ_SHIPPED_KMAX else ())
+
 
 #: Shallowest column the tridiagonal chain is defined on.  VDIFQ solves
 #: over ``LMH-2`` interior rows (module_bl_myjpbl.F:1376-1403) and MIXLEN's
@@ -145,7 +154,9 @@ def launch_myj_pbl(columns, surface, state, tke, outputs, *,
             raise ValueError("launch_myj_pbl requires same-shape contiguous "
                              "surface arrays (float32, kpbl int32)")
     n = int(np.prod(shape))
-    kernel = get_kernel("myjpbl", "myjpbl_column")
+    deep = myj_level_defines(nz)
+    kernel = (get_kernel_int_defines("myjpbl", "myjpbl_column", deep) if deep
+              else get_kernel("myjpbl", "myjpbl_column"))
     # The column arrays live in a global workspace sized to the columns in
     # flight (a tile), not to the card's whole resident-thread capacity,
     # and to the runtime nz.  Tiles keep the one-thread-one-column mapping,
@@ -272,7 +283,8 @@ def _require_planes(arrays, nz, shape, who):
 
 def _qnse_kernel(func: str, nz: int):
     """``qnsepbl.cu``'s ``func`` at the ``QNSE_KMAX`` tier of an ``nz``
-    column: the unchanged source up to 128 levels, its 256 tier above
+    column: the unchanged source up to 128 levels, its 256 tier to 256,
+    its arrays in a device workspace above
     (woof.core.pbl_level_tiers)."""
     return tiered_kernel("qnsepbl", func, "QNSE_KMAX", nz, get_kernel)
 
@@ -315,7 +327,11 @@ def launch_qnse_pbl(columns, surface, state, tke, outputs, *,
             raise ValueError("launch_qnse_pbl requires same-shape contiguous "
                              "surface arrays (float32, kpbl int32)")
     n = int(np.prod(shape))
-    blocks = (n + _TPB - 1) // _TPB
+
+    def run(kernel, args):
+        from woof.core.column_workspace import launch_columns
+        launch_columns(kernel, "qnsepbl", nz, n, args, block=_TPB)
+
     if mfshconv:
         if mf_state is None or mf_outputs is None:
             raise ValueError("mfshconv = 1 needs the rc_mf state and the "
@@ -347,16 +363,15 @@ def launch_qnse_pbl(columns, surface, state, tke, outputs, *,
             tile_top = mf_state["_tile_top"] = cp.empty(1, dtype=cp.int32)
         if native_tile:
             tile_top.fill(0)
-            kernel((blocks,), (_TPB,), args + (tile_top, np.int32(1)))
-            kernel((blocks,), (_TPB,), args + (tile_top, np.int32(2)))
+            run(kernel, args + (tile_top, np.int32(1)))
+            run(kernel, args + (tile_top, np.int32(2)))
         else:
             # The historical fixture invokes native WRF once per column.
-            kernel((blocks,), (_TPB,), args + (tile_top, np.int32(0)))
+            run(kernel, args + (tile_top, np.int32(0)))
     else:
         for name in _QNSE_TENDENCIES:
             outputs[name].fill(0)
-    _qnse_kernel("qnsepbl_column", nz)(
-        (blocks,), (_TPB,),
+    run(_qnse_kernel("qnsepbl_column", nz),
         tuple(columns[name] for name in QNSE_COLUMN_INPUTS) + (tke,)
         + tuple(surface[name] for name in QNSE_SURFACE_INPUTS)
         + tuple(state[name] for name in QNSE_PBL_INOUT)

@@ -5376,6 +5376,20 @@ def kernel_local_frame_bytes(
         unit = family_row(mp).unit
         frame = family_frame_bytes(mp, int(dc.run.nz), priced_backend)
         frames[unit] = max(frames.get(unit, -1), frame)
+    # The terrain-drag units size one (KIM) or two (GSL) stress profiles by
+    # TD_KMAX, 1,024 instead of 256 in the copy a deeper column compiles.
+    from woof.core.terrain_drag import _KMAX as _td_deep, _SHIPPED_KMAX as _td
+
+    for dc in exp.domains:
+        if int(dc.run.nz) <= _td:
+            continue
+        for module in ("terrain_drag_composed", "terrain_drag_gwdo480_composed"):
+            if module in domain_kernel_modules(dc, prices_refl=prices_refl):
+                frames[module] = max(
+                    frames[module],
+                    CHAINED_TRANSLATION_UNIT_FRAMES[module].max_local_size_bytes
+                    + 2 * 4 * (_td_deep - _td) + (
+                        1024 if module.endswith("480_composed") else 0))
     # MP13 uses ten column arrays at its selected compiled capacity.
     # Driver-read strict frames on sm_120 / NVRTC 13.4.92, 2026-11-01.
     for dc in exp.domains:
@@ -5404,6 +5418,8 @@ def kernel_local_frame_bytes(
                                        kmax_tier as sase_kmax_tier)
 
     sase_frames = [
+        _deep.WORKSPACE_FRAME_BYTES["sase"]
+        if _deep.uses_workspace(int(dc.run.nz)) else
         SASE_TIER_FRAME.frame_bytes(
             sase_kmax_tier(min(max(int(dc.run.nz), 1), _SASE_MAX)))
         for dc in exp.domains
@@ -5795,7 +5811,8 @@ def generated_column_workspace_bytes(
 
     Only a domain deeper than 256 levels running the generated Thompson
     column, UDM, RCON, or a unit of ``column_workspace.FRAME_UNITS`` (WSM3,
-    WSM5, WSM7, WDM5, WDM7, the reflectivity units, New Goddard) allocates one
+    WSM5, WSM7, WDM5, WDM7, the reflectivity units, New Goddard, QNSE,
+    BouLac, SASE) allocates one
     (woof.core.column_workspace): one chunk of columns at a time, sized near
     its 2 GiB budget.  The domains run one at a time, so the widest chunk
     prices it.

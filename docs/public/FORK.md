@@ -1769,6 +1769,9 @@ before, so their output words do not move. Lifted so far:
   = 5). Past 256 levels (128 on Metal) the column arrays sit in the same
   workspace. On CUDA, 256 levels or fewer still keep them per thread, about
   1.5 KB a level: an 8 GB card runs out of memory at 128 levels.
+- Shin-Hong, MYJ (and its urban form), QNSE, BouLac and SASE boundary
+  layers, and terrain drag (256 before). QNSE, BouLac and SASE use the same
+  workspace above 256 levels; MYJ already had its own.
 
 Not yet on Metal: default Thompson (`mp_physics` 8) and the aerosol-aware
 fallout (28 and 38) do not compile for columns of 769 to 1,024 levels;

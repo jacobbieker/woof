@@ -97,7 +97,10 @@ _GWDO480_SOURCES = _SOURCES + ("terrain_drag_gwdo480.cu",)
 _BLOCK = 128
 #: ``TD_KMAX`` in ``kernels/terrain_drag.cu``: the extent of the per-thread
 #: stress profiles, so the deepest column the kernels hold.
-_KMAX = 256
+#: The source ships 256; a deeper column compiles its own copy of the unit
+#: at 1,024, the dycore's ceiling (4 B a level for KIM, 8 B for GSL).
+_SHIPPED_KMAX = 256
+_KMAX = 1024
 #: The launchers' first-call bound, restated for front doors by
 #: ``woof.physics_vertical_contract.TERRAIN_DRAG_VERTICAL_LEVEL_BOUNDS`` and
 #: bound to it by ``tests/test_pbl_vertical_bounds.py``.
@@ -124,18 +127,27 @@ def _compose(names) -> str:
         (root / name).read_text(encoding="utf-8") for name in names)
 
 
-def module_source() -> str:
-    """The exact source string NVRTC compiles."""
-    return _compose(_SOURCES)
+def _deepened(source: str, deep: bool) -> str:
+    if not deep:
+        return source
+    shipped = f"#define TD_KMAX {_SHIPPED_KMAX}\n"
+    if source.count(shipped) != 1:
+        raise ValueError("terrain_drag.cu must define TD_KMAX exactly once")
+    return source.replace(shipped, f"#define TD_KMAX {_KMAX}\n")
 
 
-def gwdo480_module_source() -> str:
+def module_source(deep: bool = False) -> str:
+    """The exact source string NVRTC compiles; ``deep`` past 256 levels."""
+    return _deepened(_compose(_SOURCES), deep)
+
+
+def gwdo480_module_source(deep: bool = False) -> str:
     """The exact source string NVRTC compiles for WRF v4.8.0 gwd_opt = 1."""
-    return _compose(_GWDO480_SOURCES)
+    return _deepened(_compose(_GWDO480_SOURCES), deep)
 
 
 @lru_cache(maxsize=None)
-def _module(device: int, cell_dx: bool = False):
+def _module(device: int, cell_dx: bool = False, deep: bool = False):
     """NVRTC directly, -fmad=false and --ftz=false, one module per device.
 
     Not ``cupy.RawModule``: CuPy appends ``-ftz=true`` after the caller's
@@ -156,19 +168,20 @@ def _module(device: int, cell_dx: bool = False):
     from woof.certify.kernel_manifest import record_module
     from woof.kernel_compile_notice import observe_module_compile
 
-    source = _unit(module_source(), cell_dx)
-    with cp.cuda.Device(device), observe_module_compile(MODULE_KEY):
+    source = _unit(module_source(deep), cell_dx)
+    key = MODULE_KEY + ("_deep" if deep else "")
+    with cp.cuda.Device(device), observe_module_compile(key):
         ptx, _ = compiler.compile_using_nvrtc(
             source, MODULE_OPTIONS, None, "terrain_drag.cu")
         module = cp.cuda.function.Module()
         module.load(ptx.encode() if isinstance(ptx, str) else ptx)
-    record_module(MODULE_KEY, source=source, options=MODULE_OPTIONS,
+    record_module(key, source=source, options=MODULE_OPTIONS,
                   module=None)
     return module
 
 
 @lru_cache(maxsize=None)
-def _gwdo480_module(device: int, cell_dx: bool = False):
+def _gwdo480_module(device: int, cell_dx: bool = False, deep: bool = False):
     """WRF v4.8.0 gwd_opt = 1, loaded exactly as :func:`_module` loads its
     unit (NVRTC directly, -fmad=false and --ftz=false, one per device)."""
     import cupy as cp
@@ -177,28 +190,35 @@ def _gwdo480_module(device: int, cell_dx: bool = False):
     from woof.certify.kernel_manifest import record_module
     from woof.kernel_compile_notice import observe_module_compile
 
-    source = _unit(gwdo480_module_source(), cell_dx)
-    with cp.cuda.Device(device), observe_module_compile(GWDO480_MODULE_KEY):
+    source = _unit(gwdo480_module_source(deep), cell_dx)
+    key = GWDO480_MODULE_KEY + ("_deep" if deep else "")
+    with cp.cuda.Device(device), observe_module_compile(key):
         ptx, _ = compiler.compile_using_nvrtc(
             source, MODULE_OPTIONS, None, "terrain_drag_gwdo480.cu")
         module = cp.cuda.function.Module()
         module.load(ptx.encode() if isinstance(ptx, str) else ptx)
-    record_module(GWDO480_MODULE_KEY, source=source, options=MODULE_OPTIONS,
+    record_module(key, source=source, options=MODULE_OPTIONS,
                   module=None)
     return module
 
 
-def _kernel(name: str, cell_dx: bool = False):
-    import cupy as cp
-
+def _variant(cell_dx: bool, nz: int) -> tuple:
     # The scalar unit is asked for as the prewarm asks for it (woof.kernel_prewarm), or it would load twice.
-    return _module(cp.cuda.Device().id, *((True,) if cell_dx else ())).get_function(name)
+    if nz > _SHIPPED_KMAX:
+        return (bool(cell_dx), True)
+    return (True,) if cell_dx else ()
 
 
-def _gwdo480_kernel(cell_dx: bool = False):
+def _kernel(name: str, cell_dx: bool = False, nz: int = 0):
     import cupy as cp
 
-    return _gwdo480_module(cp.cuda.Device().id, *((True,) if cell_dx else ())).get_function(
+    return _module(cp.cuda.Device().id, *_variant(cell_dx, nz)).get_function(name)
+
+
+def _gwdo480_kernel(cell_dx: bool = False, nz: int = 0):
+    import cupy as cp
+
+    return _gwdo480_module(cp.cuda.Device().id, *_variant(cell_dx, nz)).get_function(
         "gwdo480_column")
 
 
@@ -473,7 +493,7 @@ def launch_gwdo(atmosphere: Mapping[str, object], du, dv, *, var, con, oa,
 
     n = ny * nx
     dx_arg, cell_dx = _dx_argument(cp, dx, shape2)
-    _kernel("gwdo_column", cell_dx)(
+    _kernel("gwdo_column", cell_dx, nz)(
         ((n + _BLOCK - 1) // _BLOCK,), (_BLOCK,),
         (col["u"], col["v"], col["temperature"], col["qv"], col["pressure"],
          col["p_interface"], col["exner"], col["z"],
@@ -515,7 +535,7 @@ def _launch_gwdo480(atmosphere, du, dv, *, var, con, oa, ol, omax, sina,
         dsy = cp.zeros(shape2, dtype=cp.float32)
     n = ny * nx
     dx_arg, cell_dx = _dx_argument(cp, dx, shape2)
-    _gwdo480_kernel(cell_dx)(
+    _gwdo480_kernel(cell_dx, nz)(
         ((n + _BLOCK - 1) // _BLOCK,), (_BLOCK,),
         (col["u"], col["v"], col["temperature"], col["qv"], col["pressure"],
          col["p_interface"], col["exner"], col["z"],
@@ -569,7 +589,7 @@ def launch_gwdo_gsl(atmosphere: Mapping[str, object], du, dv, *, ls, ss,
         dsfc = cp.zeros((8, ny, nx), dtype=cp.float32)
     n = ny * nx
     dx_arg, cell_dx = _dx_argument(cp, dx, shape2)
-    _kernel("gwdo_gsl_column", cell_dx)(
+    _kernel("gwdo_gsl_column", cell_dx, nz)(
         ((n + _BLOCK - 1) // _BLOCK,), (_BLOCK,),
         (col["u"], col["v"], col["temperature"], col["qv"], col["pressure"],
          col["p_interface"], col["exner"], col["z"], col["dz"],

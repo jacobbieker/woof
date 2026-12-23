@@ -1751,6 +1751,12 @@ def test_the_registry_parts_that_moved_since_the_last_release_are_accounted_for(
         "components.microphysics.options.wsm5-mp4",
         "components.microphysics.options.wsm6-mp6",
         "components.microphysics.options.wsm7-mp24",
+        # And these PBL schemes'.
+        "components.pbl.options.boulac",
+        "components.pbl.options.myj",
+        "components.pbl.options.qnse",
+        "components.pbl.options.sase",
+        "components.pbl.options.shinhong",
         # Grell-Freitas reads cu_diag, and the averaging window under it
         # (knob_gained_a_reading_scheme).
         "parameters.convtrans_avglen_m",

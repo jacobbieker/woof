@@ -13,7 +13,8 @@ from collections.abc import Mapping
 import cupy as cp
 import numpy as np
 
-from woof.core.kernels import get_kernel
+from woof.core.kernels import get_kernel, get_kernel_int_defines
+from woof.core.myjpbl import myj_level_defines
 from woof.core.myjpbl import myj_tile_columns
 from woof.core.physics_inventory import MYJ_BLOCK, myjurb_workspace_floats
 from woof.core.state import DTYPE
@@ -25,7 +26,7 @@ _TPB = MYJ_BLOCK
 #: Refusal ceiling, equal to kernels/myjurb.cu's MYJ_KMAX guard.  The 24
 #: column arrays live in a workspace sized to the runtime nz, so no array
 #: is sized by it.
-MYJURB_MAX_COLUMN_LEVELS = 256
+MYJURB_MAX_COLUMN_LEVELS = 1024
 MYJURB_MIN_COLUMN_LEVELS = 4
 _COLUMN_INPUTS = ("dz", "u", "v", "t", "th", "exner", "qv", "qc", "p")
 _SURFACE_INPUTS = ("psfc", "ust", "tsk", "chklowq", "xland", "sice", "snow",
@@ -51,7 +52,7 @@ def launch_myjurb(columns, surface, state, tke, *, dtturbl: float,
     (kernels/myjpbl.cu header), which differs from WRF only in float32
     rounding -- the oracle test passes the fixture's HT to grade WRF's
     arithmetic exactly. ``flag_bep=False`` uses the Fortran's rural arm.
-    Four to 256 full levels are supported, with WRF LOWLYR=1.
+    Four to 1,024 full levels are supported, with WRF LOWLYR=1.
 
     Optional ``outputs`` supplies carried EXCH_H/M: Fortran writes only their
     levels 1..nz-1 and leaves level 0 unchanged (:453-463). Fresh allocations
@@ -105,7 +106,9 @@ def launch_myjurb(columns, surface, state, tke, *, dtturbl: float,
     for name in MYJURB_SURFACE_OUTPUTS:
         check(outputs[name], shape, cp.int32 if name == "kpbl" else DTYPE)
     n = int(np.prod(shape))
-    kernel = get_kernel("myjurb", "myjurb_column")
+    deep = myj_level_defines(nz)
+    kernel = (get_kernel_int_defines("myjurb", "myjurb_column", deep) if deep
+              else get_kernel("myjurb", "myjurb_column"))
     # Column arrays in a global workspace sized to the tile in flight and
     # the runtime nz (kernels/myjurb.cu header); tiles offset by col0.
     tile = myj_tile_columns(kernel, n)

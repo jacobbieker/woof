@@ -140,8 +140,9 @@ def test_the_launcher_bound_is_the_contract_bound():
         encoding="utf-8")
     from woof.physics_vertical_contract import BOULAC_VERTICAL_LEVEL_BOUNDS
     # The source keeps its 128 default (the unchanged tier); the launcher
-    # compiles 256 above it (tests/test_pbl_qnse_boulac_256_levels.py).
-    assert BOULAC_VERTICAL_LEVEL_BOUNDS == (3, 256)
+    # compiles 256 above it (tests/test_pbl_qnse_boulac_256_levels.py) and a
+    # device workspace past that (tests/test_pbl_1024_levels_gpu.py).
+    assert BOULAC_VERTICAL_LEVEL_BOUNDS == (3, 1024)
     assert "#define BOULAC_KMAX 128" in kernel
     assert "nz > BOULAC_KMAX || nz < 3" in kernel
 

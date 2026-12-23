@@ -7747,13 +7747,12 @@ def validate_sase_config(cfg: RunConfig) -> None:
                 "MYJ, MYNN or Shin-Hong), which run dry.")
         if cfg.nz > SASE_MAX_NZ:
             # A compile-time bound, not a policy: the vertical solve keeps
-            # FP64 columns in per-thread local memory, compiled per run at
-            # a power-of-two tier of nz whose deepest rung is this ceiling.
+            # FP64 columns sized by nz, and this is the deepest it compiles.
             raise ConfigurationRefused(
                 f"bl_pbl_physics={SASE_PBL_SCHEME} (SASE) is limited to "
                 f"nz <= {SASE_MAX_NZ}, got nz={cfg.nz}: the closure's "
                 "implicit vertical solve carries its tridiagonal columns "
-                "in per-thread local memory, compiled per run at most "
+                "in storage compiled per run at most "
                 f"{SASE_MAX_NZ} levels deep.")
     # The three knobs are fail-closed on their NON-default value only, so
     # every existing configuration keeps validating unchanged.

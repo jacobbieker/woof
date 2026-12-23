@@ -45,8 +45,17 @@ _TPB = SHINHONG_BLOCK
 _VALIDATE_TPB = 256
 #: ``SHINHONG_KMAX`` in ``kernels/shinhong.cu``: a refusal ceiling only.  The
 #: column arrays are in a global workspace sized ``nz + 2`` per slot at
-#: launch, so nothing is sized by it; it sits at the dycore's 256 levels.
-_KMAX = 256
+#: launch, so nothing is sized by it.  The source ships it at 256; a deeper
+#: column, to the dycore's 1,024 levels, compiles with the guard raised.
+_SHIPPED_KMAX = 256
+_KMAX = 1024
+
+
+def _column_kernel(module: str, func: str, nz: int, defines: tuple = ()):
+    if nz > _SHIPPED_KMAX:
+        defines += (("SHINHONG_KMAX", _KMAX),)
+    return (get_kernel_int_defines(module, func, defines) if defines
+            else get_kernel(module, func))
 
 #: The launcher's first-call vertical bound, restated for front doors by
 #: ``woof.physics_vertical_contract.SHINHONG_VERTICAL_LEVEL_BOUNDS`` and
@@ -189,8 +198,8 @@ def launch_shinhong(u, v, theta, qv, qc, qi, p, p_interface, exner, dz,
                wstar=cp.empty((ny, nx), dtype=DTYPE),
                delta=cp.empty((ny, nx), dtype=DTYPE))
     ncol = ny * nx
-    kernel = get_kernel("shinhong", "shinhong_column_topo" if topo_args
-                        else "shinhong_column")
+    kernel = _column_kernel("shinhong", "shinhong_column_topo" if topo_args
+                            else "shinhong_column", nz)
     tile = shinhong_tile_columns(kernel, ncol)
     ws = cp.empty(shinhong_workspace_floats(nz, tile), dtype=DTYPE)
     for lo in range(0, ncol, tile):
@@ -415,10 +424,8 @@ def launch_shinhong_480(u, v, theta, qv, qc, qi, p, p_interface, exner, dz,
                               ke_dissipation=ke_dissipation,
                               generation=generation)
     ncol = ny * nx
-    func = ("shinhong480_column_topo" if topo is not None
-            else "shinhong480_column")
-    kernel = (get_kernel_int_defines("shinhong_480", func, defines)
-              if defines else get_kernel("shinhong_480", func))
+    kernel = _column_kernel("shinhong_480", "shinhong480_column_topo" if topo
+                            is not None else "shinhong480_column", nz, defines)
     tile = shinhong_tile_columns(kernel, ncol)
     ws = cp.empty(shinhong_workspace_floats(nz, tile), dtype=DTYPE)
     null = np.uintp(0)

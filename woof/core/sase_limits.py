@@ -25,9 +25,10 @@ from __future__ import annotations
 #: :data:`KMAX_TIERS` that holds the run's ``nz`` (:func:`kmax_tier`), so
 #: this ceiling is the widest tier any run can compile, and the launcher's
 #: rejection, ``woof.config.SASE_MAX_NZ`` and the vertical contract's SASE
-#: ceiling are all this one number.  256 is the dycore's own column
-#: ceiling.
-MAX_COLUMN_LEVELS = 256
+#: ceiling are all this one number.  Past the widest of :data:`KMAX_TIERS`
+#: the FP64 columns sit in a device workspace instead
+#: (``woof.core.column_workspace``), to the dycore's 1,024 levels.
+MAX_COLUMN_LEVELS = 1024
 
 #: The ``SASE_KMAX`` values the launcher compiles, shallowest first.
 #:
@@ -54,7 +55,9 @@ SOURCE_DEFAULT_KMAX = 128
 def kmax_tier(nz: int) -> int:
     """The ``SASE_KMAX`` tier the launcher compiles for an ``nz`` column.
 
-    The smallest of :data:`KMAX_TIERS` holding ``nz`` levels.  A column
+    The smallest of :data:`KMAX_TIERS` holding ``nz`` levels; past the
+    widest, ``nz`` rounded up to 32 levels, compiled on the workspace route
+    (``woof.core.column_workspace.capacity``).  A column
     deeper than :data:`MAX_COLUMN_LEVELS` is refused here, by name, so no
     caller can reach a compile with an extent shorter than its column.
     """
@@ -64,6 +67,8 @@ def kmax_tier(nz: int) -> int:
     for tier in KMAX_TIERS:
         if nz <= tier:
             return tier
+    if nz <= MAX_COLUMN_LEVELS:
+        return -(-nz // 32) * 32
     raise ValueError(
         f"nz={nz} exceeds the SASE column bound SASE_KMAX="
         f"{MAX_COLUMN_LEVELS} (woof.core.sase_limits.MAX_COLUMN_LEVELS)")

@@ -15,7 +15,7 @@ The port uses WRF's default `gsl_diss_ht_opt = 0`, with no dissipative
 heating. `gwd_opt = 2` is unavailable.
 
 Both drag kernels hold a column's stress profile per thread, so a run with
-`gwd_opt` 1 or 3 is limited to `nz <= 256`, the dynamical core's own
+`gwd_opt` 1 or 3 is limited to `nz <= 1024`, the dynamical core's own
 ceiling. `woof check` refuses a deeper grid by name before preparation
 (`TERRAIN_DRAG_VERTICAL_LEVEL_BOUNDS` in
 `woof/physics_vertical_contract.py`). At 256 levels the option-3 kernel's

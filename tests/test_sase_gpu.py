@@ -392,16 +392,16 @@ def test_sase_tpb_single_source():
     assert defaults["SASE_TPB"] == sase._TPB == sase_limits.THREADS_PER_BLOCK
     assert defaults["SASE_KMAX"] == sase_limits.SOURCE_DEFAULT_KMAX
     assert sase_limits.SOURCE_DEFAULT_KMAX in sase_limits.KMAX_TIERS
-    # The ceiling is the deepest tier, and the tier is what the loader is
-    # actually handed.
-    assert sase._KMAX == sase_limits.MAX_COLUMN_LEVELS == (
-        sase_limits.KMAX_TIERS[-1]) == 256
+    # The tier is what the loader is actually handed; past the deepest one
+    # the arrays sit in a device workspace, to the dycore's 1,024 levels.
+    assert sase._KMAX == sase_limits.MAX_COLUMN_LEVELS == 1024
+    assert sase_limits.KMAX_TIERS[-1] == 256
     for nz, tier in ((1, 32), (32, 32), (33, 64), (64, 64), (65, 128),
                      (128, 128), (129, 256), (256, 256)):
         assert dict(sase._int_defines(nz)) == {
             "SASE_KMAX": tier, "SASE_TPB": sase._TPB}, nz
-    with pytest.raises(ValueError, match="SASE_KMAX=256"):
-        sase._int_defines(257)
+    with pytest.raises(ValueError, match="at most 1024 levels"):
+        sase._int_defines(1025)
     # Every int define sizes a power-of-two shared-memory tree reduction,
     # and the int/float define namespaces must never collide (that would
     # emit two #defines for one name, last one silently winning).
@@ -1464,8 +1464,8 @@ def test_sase_step_launcher_validation():
         launch_sase_step(u, u, u, u, u, dx=DX, dy=DY, dz=DZ,
                          delta=DELTA, dt=0.5, heat=small)  # heat shape
     # The in-thread Thomas sweeps bound the column depth at the deepest
-    # SASE_KMAX tier (256); a column one level deeper is refused.
-    deep = cp.zeros((257, 4, 4), dtype=cp.float32)
+    # SASE_KMAX (1,024); a column one level deeper is refused.
+    deep = cp.zeros((1025, 4, 4), dtype=cp.float32)
     with pytest.raises(ValueError, match="SASE_KMAX"):
         launch_implicit_vertical_diffusion(deep, deep, dt=1.0, dz=50.0)
     with pytest.raises(ValueError, match="SASE_KMAX"):
@@ -2778,10 +2778,10 @@ def test_moist_n2_device_parity_and_unsaturated_identity():
     with pytest.raises(ValueError, match="qv"):
         launch_moist_n2(dev["theta"], bad, dev["qc"], dev["p"],
                         dev["theta"], dz_col=c["thick"])
-    deep = cp.zeros((257, 2, 2), dtype=cp.float32)
+    deep = cp.zeros((1025, 2, 2), dtype=cp.float32)
     with pytest.raises(ValueError, match="SASE_KMAX"):
         launch_moist_n2(deep, deep, deep, deep, deep,
-                        dz_col=np.full(257, 50.0))
+                        dz_col=np.full(1025, 50.0))
 
 
 @requires_gpu
@@ -4767,12 +4767,12 @@ def test_m2_vent_launcher_validation():
         call(rho1=cp.zeros((2, 2), dtype=cp.float32))
     with pytest.raises(ValueError, match="rho1"):
         call(rho1=cp.zeros(ok["rho1"].shape, dtype=cp.float64))
-    deep = cp.zeros((257, 2, 2), dtype=cp.float32)
+    deep = cp.zeros((1025, 2, 2), dtype=cp.float32)
     with pytest.raises(ValueError, match="SASE_KMAX"):
         launch_plume_vent_flux(deep, deep, deep, deep, deep, deep, deep,
                                cp.zeros((2, 2), dtype=cp.float32),
                                f_blend=0.0,
-                               dz_col=np.full(257, 50.0))
+                               dz_col=np.full(1025, 50.0))
     f_th, f_qv, f_qc = _vent_launch(dev, thick, indices=False)[:3]
     fd = [cp.asarray(a) for a in (f_th, f_qv, f_qc)]
     with pytest.raises(ValueError, match="dz_col"):

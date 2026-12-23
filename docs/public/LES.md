@@ -376,8 +376,8 @@ These are limits of the current build, not opinions about LES.
   | WSM3 / WSM5 / WSM6 / WSM7 / WDM5 / WDM6 / WDM7 microphysics | `nz <= 1024` (column workspace) | 1,024 |
   | Kessler / Morrison / NSSL-2 / Milbrandt-Yau | `nz <= 256` | 256 |
   | Thompson / Thompson-aerosol, UDM, RCON | `nz <= 1024` (Metal: Thompson does not compile at 1,024, see FORK.md; RCON not at all) | 1,024 |
-  | terrain drag (`gwd_opt` 1 or 3) | `nz <= 256` | 256 |
-  | Shin-Hong / MYJ / SASE PBL | `nz <= 256` | 256 |
+  | terrain drag (`gwd_opt` 1 or 3) | `nz <= 1024` | 1,024 |
+  | Shin-Hong / MYJ / QNSE / BouLac / SASE PBL | `nz <= 1024` | 1,024 |
   | legacy RRTMG shortwave, P3, YSU, MYNN, UW PBL, Kain-Fritsch, Grell-Freitas, New Tiedtke | none | 1,024 (the solver's) |
   | acoustic solve | `nz <= 1024` | 1,024 |
 
@@ -386,8 +386,8 @@ These are limits of the current build, not opinions about LES.
   global workspace, and every per-thread frame that grows with `nz` is charged
   per level in the device sizing; frame rows re-measured on sm_86 only). The
   1,024 rows for Thompson, UDM, RCON and the acoustic solve are upstream
-  3.0.18's; the fork lifts both longwave rows, RTE+RRTMGP shortwave and the
-  implicit vertical advection (`zadvect_implicit`) to the same depth.
+  3.0.18's; the fork lifts the other 1,024 rows and the implicit vertical
+  advection (`zadvect_implicit`) to the same depth.
 
   Default Grell-Freitas (`cu_physics = 3`) can return NaN on thin layers, and
   so does WRF. Its downdraft formula overflows once the layers near the start

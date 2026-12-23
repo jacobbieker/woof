@@ -127,9 +127,12 @@ def test_the_workspace_follows_the_runtime_level_count():
 def test_the_kernel_guards_and_launcher_ceilings_are_the_contract():
     from woof.core import myjpbl, myjurb
 
-    assert _define("myjpbl", "MYJ_KMAX") == MYJ_VERTICAL_LEVEL_BOUNDS[1]
-    assert _define("myjurb", "MYJ_KMAX") == MYJ_VERTICAL_LEVEL_BOUNDS[1]
-    assert MYJ_VERTICAL_LEVEL_BOUNDS == (4, 256)
+    # The sources ship the guard at 256; a deeper column compiles its own.
+    for unit in ("myjpbl", "myjurb"):
+        assert _define(unit, "MYJ_KMAX") == myjpbl.MYJ_SHIPPED_KMAX == 256
+    assert myjpbl.myj_level_defines(256) == ()
+    assert myjpbl.myj_level_defines(257) == (("MYJ_KMAX", 1024),)
+    assert MYJ_VERTICAL_LEVEL_BOUNDS == (4, 1024)
     assert (myjurb.MYJURB_MIN_COLUMN_LEVELS,
             myjurb.MYJURB_MAX_COLUMN_LEVELS) == MYJ_VERTICAL_LEVEL_BOUNDS
     assert (myjpbl.MYJ_MIN_COLUMN_LEVELS,

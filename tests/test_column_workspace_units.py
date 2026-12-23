@@ -182,6 +182,16 @@ def test_the_memory_gate_prices_goddards_workspace():
             "goddard", DEEP, launched)
 
 
+@pytest.mark.parametrize("nx, ny", [(8, 6), (100, 100)])
+def test_the_sase_price_covers_its_whole_blocks(nx, ny):
+    """SASE's launcher passes its block grid, so columns round up to 128."""
+    from woof.core.sase_limits import THREADS_PER_BLOCK
+
+    launched = -(-nx * ny // THREADS_PER_BLOCK) * THREADS_PER_BLOCK
+    held = cw.chunk_columns("sase", DEEP, launched) * cw.stride_bytes("sase", DEEP)
+    assert cw.workspace_bytes("sase", DEEP, nx * ny) == held
+
+
 def test_goddard_takes_the_workspace_sooner_on_metal(monkeypatch):
     from woof import backend
     from woof.core import preflight as pf  # noqa: F401  (imports before the switch)

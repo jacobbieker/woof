@@ -44,6 +44,7 @@ import math
 import numpy as np
 import cupy as cp
 
+from woof.core import column_workspace
 from woof.core.kernels import get_kernel_int_defines
 from woof.core.sase_limits import (KMAX_TIERS, THREADS_PER_BLOCK,
                                     kmax_tier)
@@ -98,11 +99,12 @@ _TPB = THREADS_PER_BLOCK
 assert all(v > 0 and (v & (v - 1)) == 0 for v in (*KMAX_TIERS, _TPB)), (
     "SASE integer defines must be positive powers of two "
     "(they size tree-reduction blocks)")
-assert KMAX_TIERS[-1] == _KMAX
 
 
 def _int_defines(nz: int) -> tuple[tuple[str, int], ...]:
     """The integer tier a launch on an ``nz``-level field compiles at."""
+    if nz > KMAX_TIERS[-1]:
+        return column_workspace.unit_defines("sase", nz) + (("SASE_TPB", _TPB),)
     return (("SASE_KMAX", kmax_tier(nz)), ("SASE_TPB", _TPB))
 
 
@@ -113,7 +115,13 @@ def _kern(func: str, nz: int):
     ``nz + 1`` extent is passed minus one), so every launcher of one run
     lands on the same tier and the run compiles the module once.
     """
-    return get_kernel_int_defines("sase", func, _int_defines(nz))
+    kernel = get_kernel_int_defines("sase", func, _int_defines(nz))
+    if column_workspace.uses_workspace(nz) and func in column_workspace.WORKSPACE_ENTRIES["sase"]:
+        def launch(grid, block, args):
+            column_workspace.launch(kernel, "sase", nz, grid[0] * block[0],
+                                    args, block=block[0])
+        return launch
+    return kernel
 
 
 def _check_field(name: str, arr, shape) -> None:
