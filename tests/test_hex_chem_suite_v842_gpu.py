@@ -320,18 +320,27 @@ def test_micm_is_the_woof_routes_per_point_solve(tmp_path):
     assert receipt["mode"] == "micm" and receipt["committed_steps"] == 3 and "mass_closure_kg" not in receipt
 
 
-@pytest.mark.parametrize("block, message", [
-    ({"chem_opt": 401, "aer_ra_feedback": 1}, "aer_ra_feedback"),
-    ({"chem_sets": "gocart_primary", "aerosol_mp_coupling": "diagnose"}, "aerosol_mp_coupling"),
+THOMPSON_AEROSOLS = {**CONFIGS, "config_microp_scheme": "mp_thompson_aerosols"}
+
+
+@pytest.mark.parametrize("block, message, registry, configs", [
+    ({"chem_opt": 401, "aer_ra_feedback": 1}, "aer_ra_feedback", REGISTRY, CONFIGS),
+    ({"chem_opt": 401, "chem_in_opt": 1, "aerosol_mp_coupling": "diagnose"}, "this run has 'mp_wsm6'",
+     (*REGISTRY, "nifa", "nwfa"), CONFIGS),
+    ({"chem_opt": 401, "chem_in_opt": 1, "aerosol_mp_coupling": "diagnose"}, "and no .*nwfa",
+     REGISTRY, THOMPSON_AEROSOLS),
+    # a source named by hand passes the shared refusal, but fills nothing when the start is not read from it
+    ({"chem_opt": 401, "chem_sources": "cams-global", "aerosol_mp_coupling": "diagnose"}, "needs chem_in_opt = 1",
+     (*REGISTRY, "nifa", "nwfa"), THOMPSON_AEROSOLS),
 ])
-def test_couplings_the_suite_does_not_share_are_refused(tmp_path, block, message):
+def test_couplings_the_suite_does_not_share_are_refused(tmp_path, block, message, registry, configs):
     path = tmp_path / "chemistry.json"
     path.write_text(json.dumps({"schema": "gpuwm-hex.chemistry/v1", "wrf_chem": block}))
     mesh = SimpleNamespace(n_cells=NCOL, attrs={}, arrays={"areaCell": np.full(NCOL, 2.25e8)})
     with pytest.raises(ValueError, match=message):
-        suite.SuiteChemistry(path, registry_names=REGISTRY, mesh=mesh, nlev=NZ, grid_path=path,
+        suite.SuiteChemistry(path, registry_names=registry, mesh=mesh, nlev=NZ, grid_path=path,
                              start_text=CONFIGS["config_start_time"], vertical=SimpleNamespace(),
-                             configs=CONFIGS, dt=DT)
+                             configs=configs, dt=DT)
 
 
 def test_the_diagnose_coupling_writes_the_suites_thompson_numbers(tmp_path, monkeypatch):

@@ -246,6 +246,10 @@ class SuiteChemistry:
                                      "nwfa and nifa scalars, which only config_microp_scheme = "
                                      f"'mp_thompson_aerosols' carries; this run has {scheme!r}"
                                      + (f" and no {missing} scalar" if missing else ""))
+                if not chem_wrf.switches(block)["chem_in_opt"]:
+                    raise ValueError("wrf_chem aerosol_mp_coupling = 'diagnose' on the MPAS suite route needs "
+                                     "chem_in_opt = 1: without it the aerosol rows start at zero, nothing here fills "
+                                     "them later, and the coupling would replace nwfa/nifa with almost nothing")
             rows = chem_wrf.declare(raw)
         else:
             rows = chem_micm_hex.declare(path, raw)
