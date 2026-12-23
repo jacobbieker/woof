@@ -682,6 +682,8 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
     closures_explicit = {}
     from . import clm_lake_v842 as _clm_lake
     lake_state_explicit = {}
+    from . import topo_shortwave_v842 as _topo_shortwave
+    topo_shortwave_explicit = {}
     from .rrfs import mynn_math as _mynn_math
     mynn_math_explicit = {}
     from .rrfs import tempo_math as _tempo_math
@@ -744,6 +746,10 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
                 # each its own key, never a Registry option.
                 closures_explicit[option] = value.strip()
                 continue
+            if option in _topo_shortwave.KEYS:
+                # WRF's slope_rad/topo_shading/shadlen (topo_shortwave_v842): engine extension, never a Registry key.
+                topo_shortwave_explicit[option] = value.strip()
+                continue
             if option in _clm_lake.KEYS:
                 # Engine extension (clm_lake_v842): the CLM lake's initial-state source, never a Registry key.
                 lake_state_explicit[option] = value.strip()
@@ -787,6 +793,7 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
         config = _mmm.configure(config, mmm_explicit)
         config = _gwdo.configure(config, gwdo_explicit, text)
         config = _clm_lake.configure(config, lake_state_explicit)
+        config = _topo_shortwave.configure(config, topo_shortwave_explicit)
         init_soil_refusal(getattr(arguments, 'init', None), config, selected or getattr(config, 'suite', None))
         init_dimension_refusal(arguments, config, text, selected or getattr(config, 'suite', None))
     # The closures (off unless a --physics key or a WOOF_HEX_* word names one; refused by name otherwise).

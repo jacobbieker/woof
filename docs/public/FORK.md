@@ -1951,7 +1951,21 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   sampling the terrain every mean neighbour spacing up to `shadlen` by
   linear interpolation on the Voronoi cells' Delaunay triangles
   (`woof/hex/topo_shading.py`); on a plane its mask is WRF's, on real
-  terrain it samples different points of the same surface;
+  terrain it samples different points of the same surface.
+  The MPAS suite route takes the same three WRF options as
+  `--physics slope_rad=1` (and `topo_shading=1`, `shadlen=METRES`), off by
+  default; MPAS v8.4.2 has no such option, and the run's receipt names them
+  under `topo_shortwave` as WRF options. They reuse the mesh fit, the mesh
+  shadow march and WRF's kernels above
+  (`woof/hex/mpasphys/topo_shortwave_v842.py`): on each shortwave step,
+  after the radiation slots, the call's diffuse fraction (RRTMG's surface
+  diffuse flux), sun and shadow are held; `swdnb` and `gsw` take the slope
+  flux around the land surface, sea ice and the CLM lake service, and the
+  flat flux returns after them, so history keeps it. MPAS's ocean mixed
+  layer, which runs before the land surface, reads the flat flux. The
+  RRTMG shortwave, a longwave scheme and a land surface are required;
+  checkpoints and restarts, moving regions and runs split across ranks or
+  LTS classes are refused by name;
 - CCPP TKE-EDMF on the column seam;
 - diagnostics: `nwp_diagnostics` maxima, `p_lev`/`z_lev` levels, `tslist`
   station series, `prec_acc_dt` windows and `acc_phy_tend`, AFWA
@@ -2121,6 +2135,16 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   (5) and RUC (9) run on both backends, ungraded because the baseline
   has no run on that init; Pleim-Xiu (no `landusef` in the surface
   statics) and SSiB (3 levels) are refused by name.
+  Eta (mp95, species row qv, qt) and MAD-WRF (mp96, qv, qc, qi, qs) are
+  no longer refused for their species row, which the recorded rows above
+  predate. A row that does not begin qv, qc, qr reads the init species it
+  has a slot for (qv; qv and qc) and starts the rest at zero when the init
+  carries none of them, as WRF does; a partly carried row is still refused.
+  Neither scheme writes a reflectivity in WRF, so their history frames
+  carry the allocated zero `refl10cm`. On a 2,562-cell global case (55
+  levels, 1 h, CUDA) both run, and a resume from the 30 min checkpoint
+  matches the straight run word for word. MAD-WRF over Grell-Freitas or
+  Kain-Fritsch convection is still refused by the cumulus pairing.
 
 Limits: the MPAS v8.4.2 suite route (R2) takes a subset of these, and
 refuses the rest by name. WRF's adaptive time step (`--adaptive-timestep`)
@@ -2458,6 +2482,28 @@ gated on its properties.
   the clock.
 - **Graphs:** the run's dynamics subcycles stay eager (no CUDA subcycle
   graph replay), since the host forms the driving wind at each stage.
+
+### Fitch wind farms on a limited-area mesh, MPAS suite route (opt-in)
+
+`--wind-farms TABLE` (upstream's Fitch turbines in MPAS's MYNN) now runs on a
+limited-area MPAS suite run (`config_apply_lbcs`); it was refused there. A
+global run is unchanged, word for word.
+
+- **Placement:** the turbines go to the interior cells only (`bdyMaskCell ==
+  0`), each to its nearest cell centre in binary64, by the rule the WOOF
+  route's regional `fitch_wrf` uses (`woof.hex.wind_farm.interior_columns`,
+  `woof.windfarm.cells.place_on_cells`): the same turbine lands in the same
+  cell on both routes.
+- **Refused by name:** a turbine beyond the cut (more than two equal-area
+  radii from its nearest centre) or in the specified/relaxation zone; there is
+  no silent move to the nearest edge cell. Trim the table to the region: the
+  national `uswtdb` inventory is not cropped, so on a region it is refused.
+- **Still refused:** a partitioned or multi-rank run (no rank owns a turbine's
+  column across a partition), a PBL other than MYNN, and `--wind-farms` on a
+  regional WOOF-ArWen run.
+- **`woof hex regional --wind-farms TABLE`** passes the table to the forecast
+  door and refuses a multi-card region, a missing table, a non-MYNN suite or
+  the ArWen route before the mesh is built or anything is downloaded.
 
 ### Digital filter initialisation on hex (opt-in, DFL first)
 

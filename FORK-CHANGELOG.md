@@ -7,6 +7,15 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `woof hex forecast` on the column route admits Eta (`mp_physics = 95`) and MAD-WRF (`mp_physics = 96`),
+  which were refused because their species rows do not begin qv, qc, qr. Each reads the init species it has a
+  slot for and starts the rest at zero; neither forms a reflectivity (WRF writes none), so a radar step no longer
+  stops the run. No other row changes.
+- Hex MPAS suite route: WRF's `slope_rad`, `topo_shading` and `shadlen`, opt-in as `--physics slope_rad=1`
+  (`topo_shading=1`, `shadlen=METRES`). The land surface, sea ice and CLM lake read the shortwave on each
+  cell's slope, and with `topo_shading=1` only the diffuse part where terrain hides the sun. It uses the
+  WOOF column route's mesh slope fit and shadow march. MPAS v8.4.2 has no such option, so the receipt marks
+  them as WRF options. Off by default; no default result changes.
 - A netCDF file opened just after it was written no longer fails at random with "[Errno -101] NetCDF: HDF error"
   (Linux and macOS). HDF5 locks a file while it writes it, and a process started by another thread in that moment
   kept the lock for a few milliseconds after the file was closed. The readers of just-written frames now wait up to 5 s
