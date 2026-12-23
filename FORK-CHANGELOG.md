@@ -12,6 +12,17 @@ releases and is kept as upstream wrote it.
   after each RK scalar update (outflow copies the first cell inside, inflow is 0), and the nudge skips the
   specified rings as WRF's skips its specified zone. Global runs are unchanged word for word; before, a
   limited-area run was refused.
+- SFIRE crown fire, opt-in and non-WRF: `fire_crown = 1` ignites a fire-grid node's canopy when the surface
+  fire-line intensity exceeds Van Wagner's (1977) critical intensity (canopy base height from
+  `CANOPY_BASE_HEIGHT` or `fire_crown_cbh`, foliar moisture `fuelmc_c`). `fire_crown = 2` ignites it when the
+  surface heat flux exceeds `hfgl`. The canopy then burns WRF's canopy fuel (`fci_d` at `fcbr = fci_d / fct`)
+  and fills CANHFX/CANQFX, which WRF leaves zero, with heat `cmbcnst` per kg and water `fuelmc_c + 0.56` per
+  kg. New history fields `FIRE_CROWN_TIGN` and `FIRE_CROWN_FUEL`. Exact mode refuses it. No default change.
+
+- WRF-Chem namelists and chem configs: `biomass_burn_opt != 0` on `gocart_simple`, `radm2` or `radm2sorg`, and
+  `seas_opt = 2` on `radm2sorg`, are now refused by name. They used to import and run with no fire and no sea salt,
+  where WRF would emit both (`add_emis_burn`, and SORGAM's `sorgam_seasalt_emiss`). Fire smoke runs on the `smoke`
+  set. On sets where WRF does nothing different either (e.g. `dust`), both values still import.
 - RADM2/RADM2SORG: `bio_emiss_opt = 1` (WRF-Chem's simple Guenther biogenic emissions) and `bioemdt`, on the WRF
   route and the hex `wrf_chem` block, from `[shared]` or a WRF namelist. Opt-in: the default 0 adds nothing.
   Word for word against WRF v4.8.1's `module_bioemi_simple.F` and `add_biogenics`. The scheme needs USGS land use.
@@ -147,6 +158,15 @@ releases and is kept as upstream wrote it.
   `couple_farms=.true.` (FARMS's shortwave for Noah and the sea ice). Opt-in; needs the RRTMG
   shortwave. No default change.
 - Fix (Metal): device arrays have `.flat`, as CuPy's do. Seven tests of the physics driver use it.
+- **Default change:** `carry_fallout` in a `partial_nest` table now also supports WSM6 (6), on by default there in
+  correct mode. A two-way band lost 77% and 185% of the rain in two test storms; now the water error is 2.4% and 2.2%
+  (full-depth nest: 0.5% and 2.8%). The band's WSM6 call then also keeps what falls in its top two levels, which WRF's
+  remap deletes. `carry_fallout = false` restores the old results; exact mode and every other WSM6 run are unchanged.
+- **Default change:** `carry_fallout` in a `partial_nest` table now also supports Morrison (10) and Thompson 28 and 38,
+  and is on by default there in correct mode. A two-way band lost 18 to 79% of the rain in two test storms with them;
+  now the water error is 0.2 to 3.1%. `carry_fallout = false` restores the old results; exact mode is unchanged. For
+  schemes that are not supported the load warning now gives the size of the loss measured with WSM6 (77% and 185% of
+  the rain) and names the alternative, a full-depth nest.
 - Fix: the memory preflight counts the arrays of a partial-depth band (`partial_nest`), all but a few of one level. It priced the band as a
   full-depth nest: 51 MB against 57 MB really held in a small case with radiation, now 66 MB. A band that fits only
   without that memory is now refused at the start instead of running out later. No results change.
