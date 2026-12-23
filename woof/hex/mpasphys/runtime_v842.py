@@ -402,6 +402,10 @@ class ResidentNativeCoupling:
                 scalar_sources = scalar_sources.copy()
             if self.appended_rows() is not None:
                 scalar_sources=self.appended_rows().pad_sources(self.cp,scalar_sources)
+            if getattr(self, 'madwrf', None) is not None and self.madwrf.options.tracer_pblmix:
+                # &madwrf config_tracer_pblmix = 1: the held post-PBL tracer rates, coupled as MPAS couples a
+                # PBL moisture rate (madwrf_v842.SuiteMadwrf.add_pbl_sources).
+                scalar_sources=self.madwrf.add_pbl_sources(scalar_sources,mass=state.rho)
             self.sources=CudaMpasStageSourcesV842(*(self.cp.ascontiguousarray(self.cp.asarray(value))
                               for value in (sources.rho,sources.rho_u,sources.rho_theta)),scalar_sources,
                               diabatic_theta=diabatic)
@@ -2570,6 +2574,10 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             if refusal is not None:
                 raise ValueError(f'&madwrf config_madwrf_opt = 2 on the MPAS suite route: {refusal}')
             coupling.madwrf=madwrf
+            if madwrf.options.tracer_pblmix:
+                # config_tracer_pblmix = 1: the driver mixes the tracer rows right after its PBL slot.
+                madwrf.bind(lambda: dycore.atmosphere.state.scalars)
+                session.madwrf=madwrf
         from ..stochastic import route_options, StochasticPhysics
         stochastic_path = getattr(arguments, 'physics_namelist', None)
         # Every RRFS suite row (hrrrv5 runs on mpasphys_rrfs_44c0849) resolves --sppt/--skeb from NOAA's RRFS v2

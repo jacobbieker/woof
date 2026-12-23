@@ -64800,8 +64800,8 @@
   "forecast.wrf_hydro_version": {
    "allowed": false,
    "choices": [
-    "wrf_471",
-    "wrf_481"
+    "wrf_481",
+    "wrf_471"
    ],
    "class": "control",
    "conflicts": [],
@@ -64811,7 +64811,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "the WRF-Hydro tree --wrf-hydro follows: wrf_471 (WRF 4.7.1's hydro/, the default) or wrf_481 (WRF 4.8.1's: a reservoir reach on Route_Link reaches passes its outflow downstream, which 4.7.1 overwrites with zero)",
+   "description": "the WRF-Hydro tree --wrf-hydro follows: wrf_481 (WRF 4.8.1's hydro/, the default: a reservoir reach on Route_Link reaches passes its outflow downstream) or wrf_471 (WRF 4.7.1's, which overwrites that outflow with zero)",
    "gradient": {
     "available": false
    },
@@ -91593,8 +91593,8 @@
   "pair.wrf_hydro_version": {
    "allowed": false,
    "choices": [
-    "wrf_471",
-    "wrf_481"
+    "wrf_481",
+    "wrf_471"
    ],
    "class": "control",
    "conflicts": [],
@@ -91604,7 +91604,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "the WRF-Hydro tree --wrf-hydro follows: wrf_471 (WRF 4.7.1's hydro/, the default) or wrf_481 (WRF 4.8.1's: a reservoir reach on Route_Link reaches passes its outflow downstream, which 4.7.1 overwrites with zero)",
+   "description": "the WRF-Hydro tree --wrf-hydro follows: wrf_481 (WRF 4.8.1's hydro/, the default: a reservoir reach on Route_Link reaches passes its outflow downstream) or wrf_471 (WRF 4.7.1's, which overwrites that outflow with zero)",
    "gradient": {
     "available": false
    },
