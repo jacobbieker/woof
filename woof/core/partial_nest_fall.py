@@ -12,12 +12,16 @@ enters the band's top level instead (on by default in correct mode for the pairs
   took out of the levels above (the schemes are column-wise), per species,
   with the layers' dry mass.  Kessler has no separate pass: only its rain
   falls, so the flux is what qv + qc + qr lost there.
+  Thompson 28 and 38 and Morrison drop rain and ice through tendencies, so
+  there it is what the pass took out of those.  WSM6 drops them inside its
+  one column kernel, which sums the loss itself in a unit compiled for a
+  parent with such a band only (``WSM6_FALL_LEVEL``).
 * The parent steps first, so the flux of its step is known before the band's
   steps over the same interval: each of the ``parent_time_step_ratio`` steps
   starts by adding an equal part.  A parent cell's flux enters its child cells
   uniformly, which conserves it (SINT would not).  Nothing is left at the end
   of the parent's step, so a checkpoint has nothing to store.
-* Rain and ice numbers go with their mass.  The fallout launches also bound
+* Rain and ice numbers go with their mass.  Thompson 8's fallout launches also bound
   the mean size, which changes number without moving it, so the number flux is
   held between 1/4 and 1 of the mass flux times the number per mass at the
   interface: the limits for an exponential size distribution whose fall speed
