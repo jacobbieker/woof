@@ -58,8 +58,9 @@ def main(argv=None) -> None:
     p.add_argument("--compare", type=Path)
     p.add_argument("--out", type=Path)
     a = p.parse_args(argv)
-    if a.mode == "exact":
-        os.environ.setdefault("GPUWM_NUMERICS", "strict")
+    want = "strict" if a.mode == "exact" else "fast"
+    # both: the hex engine writes its own choice over the engine's at the first compile
+    os.environ["WOOF_HEX_NUMERICS"] = os.environ["GPUWM_NUMERICS"] = want
     import woof  # noqa: F401  (installs the backend's cupy)
     import cupy as cp
     import numpy as np
@@ -103,6 +104,8 @@ def main(argv=None) -> None:
         rows.append({"forward_s": t1 - t0, "tl_s": t3 - t2, "ad_s": t4 - t3, "memory": _memory(cp),
                      "dot_relative_error": abs(lhs - rhs) / max(abs(lhs), abs(rhs))})
         print(json.dumps(rows[-1]), flush=True)
+    if numerics.mode() != want:
+        raise SystemExit(f"asked for {want} numerics, ran {numerics.mode()}")
     steps = len(run.steps) - 1
     rec = {"backend": backend.active(), "numerics": numerics.mode(), "cells": geom.n_cells, "levels": geom.n_levels,
            "steps": steps, "state_bytes": sum(v.nbytes for v in run.steps[0].values()), "repeats": rows}

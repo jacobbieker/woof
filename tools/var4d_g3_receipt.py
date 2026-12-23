@@ -305,6 +305,8 @@ def main(argv=None):
         RA.device_free_bytes = lambda: None
     dtypes = (a.dtypes or ("float32" if metal else "float64,float32")).split(",")
     from woof import numerics
+    if a.mode == "fast":
+        numerics.select("fast")
     cfg, make = _synthetic(a.nx, a.ny, a.nz)
     if a.record or a.compare:
         out = (record if a.record else compare)(cfg, make, a.nsteps, a.sps, a.record or a.compare)
