@@ -24,6 +24,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+import _numerics_child
 import pytest
 
 from conftest import requires_gpu
@@ -116,6 +117,7 @@ print("RESULT " + json.dumps(out))
 @requires_gpu
 @pytest.mark.parametrize("mode", ["fast", "strict"])
 def test_device_obs_words_in_fast_and_strict_child_processes(mode):
+    _numerics_child.skip_fast_under_exact(mode)
     env = dict(os.environ, GPUWM_NUMERICS=mode)
     proc = subprocess.run([sys.executable, "-c", _CHILD, str(Path(__file__).parent), mode], env=env,
                           capture_output=True, text=True, timeout=1800, cwd=REPO)

@@ -37,6 +37,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
+import _numerics_child
 import pytest
 
 from conftest import requires_gpu
@@ -181,6 +182,7 @@ print("RESULT " + json.dumps({"digest": words(r, x), "j": [v.hex() for v in r.j]
 
 @requires_gpu
 def test_o6_production_tier_fast_strict_and_across_backends():
+    _numerics_child.skip_fast_under_exact()
     _dir()
     got = {}
     for mode in ("fast", "strict"):

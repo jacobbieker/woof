@@ -29,6 +29,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import _numerics_child
 import pytest
 
 from conftest import requires_gpu
@@ -214,6 +215,7 @@ print("RESULT " + json.dumps({"digest": _words(r, x), "j": [v.hex() for v in r.j
 
 @requires_gpu
 def test_production_words_in_fast_and_strict_child_processes():
+    _numerics_child.skip_fast_under_exact()
     got = {}
     for mode in ("fast", "strict"):
         env = dict(os.environ, GPUWM_NUMERICS=mode)

@@ -39,6 +39,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
+import _numerics_child
 import pytest
 
 from conftest import requires_gpu
@@ -183,6 +184,7 @@ print("RESULT", words(r, x), repr(r.j_final), r.iterations)
 @requires_gpu
 @pytest.mark.parametrize("mode", ["fast", "strict"])
 def test_hybrid_o6_production_tier_fast_strict_and_across_backends(mode):
+    _numerics_child.skip_fast_under_exact(mode)
     _dirs()
     env = dict(os.environ, GPUWM_NUMERICS=mode)
     proc = subprocess.run([sys.executable, "-c", _CHILD, str(Path(__file__).parent), mode], env=env,

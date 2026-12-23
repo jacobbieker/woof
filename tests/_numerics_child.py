@@ -94,6 +94,12 @@ print("SUMMARY ran=%d failed=%d skipped=%d" % (ran, failed, skipped), flush=True
 '''
 
 
+def skip_fast_under_exact(numerics="fast"):
+    """GPUWM_WRF_EXACT=1 forces strict, so a fast case cannot be asked for under it."""
+    if numerics == "fast" and "1" in (os.environ.get("GPUWM_WRF_EXACT"), os.environ.get("WOOF_WRF_EXACT")):
+        pytest.skip("GPUWM_WRF_EXACT=1 is strict numerics")
+
+
 def select(numerics):
     """For a test's own child, after it has imported the test module (conftest pins strict there) and before
     its first compile: select the mode and prove it from inside."""

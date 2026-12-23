@@ -186,7 +186,7 @@ def test_device_kernel_launches_bitwise(monkeypatch,case,order,density,hoist,reg
         # A shared battery worker may already hold fast kernels; strict proofs need a fresh process.
         import subprocess
         import sys
-        env = dict(os.environ, WOOF_HEX_NUMERICS=wanted, GPUWM_NUMERICS=wanted)
+        env = dict(os.environ)      # the child's conftest pins strict; set_mode below selects the wanted one
         completed = subprocess.run([sys.executable, '-m', 'pytest', '-q', str(request.node.path) + '::' + request.node.name], env=env)
         assert completed.returncode == 0
         return

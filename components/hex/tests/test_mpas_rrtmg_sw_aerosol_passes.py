@@ -125,6 +125,8 @@ def test_the_word_identity_holds_in_fast_numerics(tmp_path):
     """The two tests above in a child that selects fast after conftest and asserts it."""
     if not os.environ.get("MPAS_RRTMG_SW_PACKET"):
         pytest.skip("MPAS_RRTMG_SW_PACKET must name a physics-resources packet with an rrtmg_sw entry")
+    if "1" in (os.environ.get("GPUWM_WRF_EXACT"), os.environ.get("WOOF_WRF_EXACT")):
+        pytest.skip("GPUWM_WRF_EXACT=1 is strict numerics")
     pytest.importorskip("cupy")
     here = Path(__file__).resolve()
     code = ("import sys; from pathlib import Path; sys.path[:0] = sys.argv[1:3]; "

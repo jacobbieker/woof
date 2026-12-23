@@ -11,7 +11,7 @@ grid), with WRF-like soil and runoff values:
   the two area-weighted sums);
 * the coupled seam (with the WRF-Hydro opt-in) attached by default runs on the device and gives the host
   route's soil, head and routing state byte for byte over four cycles, and its device-side budget closes as
-  the host's does; run this file with GPUWM_NUMERICS=fast for the fast words;
+  the host's does; the fast words are compared in a child process below;
 * the switch: on unless turned off (``--no-wrf-hydro-gpu-exchange``, ``[wrf_hydro] gpu_exchange = false``,
   ``WOOF_WRF_HYDRO_GPU_EXCHANGE=0``), refused without ``--wrf-hydro``; with no GPU backend, or a host
   scipy that mixes loops, the host route runs and the log says why.
