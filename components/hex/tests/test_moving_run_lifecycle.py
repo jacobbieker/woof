@@ -89,7 +89,7 @@ def test_setup_target_holds_its_region_on_frames_with_no_fix(offsets, passed):
 def test_failed_controller_stops_all_owned_child_groups(monkeypatch,error):
     prep,forecast=object(),object()
     def run():raise error('interrupted')
-    controller=SimpleNamespace(run=run,procs={'prep:x':prep},forecast_children=[forecast])
+    controller=SimpleNamespace(run=run,procs={'prep:x':prep},forecast_children=[forecast],case={})
     monkeypatch.setattr(moving_run,'Controller',lambda _:controller)
     stopped=[]
     monkeypatch.setattr(moving_run,'stop_process_tree',stopped.append)

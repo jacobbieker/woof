@@ -37,7 +37,10 @@ the launch and every process it starts.  Without them nothing here runs: no
 plane is allocated, no driver attribute is set, the LSM calls are the
 default ones, so the forecast is byte-identical to a run without this module.
 
-On hex the conservative cell <-> grid exchange (woof.hex.hydro_remap) runs
+On hex both routes couple: the WOOF column route through WRF's Noah and
+Noah-MP (woof.hex.wrf_hydro_hex), the MPAS v8.4.2 suite route through
+Noah's WRF_HYDRO build (woof.hex.mpasphys.wrf_hydro_v842, Noah only).
+The conservative cell <-> grid exchange (woof.hex.hydro_remap) runs
 on the device by default (woof.hex.hydro_remap_gpu, the host route's words
 on the host it runs beside).  ``--no-wrf-hydro-gpu-exchange`` (or
 ``gpu_exchange = false``, or ``WOOF_WRF_HYDRO_GPU_EXCHANGE=0``) keeps it on

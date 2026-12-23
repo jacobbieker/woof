@@ -59,8 +59,10 @@ updated top level, ``dt*(-rdnw*F)/C(mu_new)`` (``nest_top_scalar_face_flux``,
 ``nest_top_scalar_apply``), so q = const telescopes against the mass the
 acoustic loop moved through the interface.  The lateral frame carries every
 moist scalar (:func:`woof.core.nest_fields.nest_field_kinds`); the top zone
-relaxes the dynamics only.  NOT carried: hydrometeor sedimentation through
-the interface (the child's microphysics sees a lid there).
+relaxes the dynamics only.  Hydrometeor sedimentation through the interface
+is carried with ``carry_fallout`` (:mod:`woof.core.partial_nest_fall`);
+without it the child's microphysics sees a lid there, and a two-way band
+loses that water.
 
 Mass budget (``mass_correction``)
 ---------------------------------
@@ -591,6 +593,11 @@ class PartialNest:
         self.w_top_coupled = z(ny, nx) if child.has_msf else None
         #: The radiation call's extended column (partial_nest_physics).
         self.extended = None
+        #: The parent's rain and ice through the interface, or None.
+        self.fall = None
+        if band.carry_fallout and self.species:
+            from woof.core.partial_nest_fall import attach
+            self.fall = attach(self)
         self.stats = {"forces": 0, "child_steps": 0, "feedbacks": 0,
                       "parent_seconds": 0.0, "child_seconds": 0.0,
                       "coupling_seconds": 0.0}
@@ -852,6 +859,8 @@ class PartialNest:
         from woof.core import dycore
         t0 = time.perf_counter()
         top = ChildTop(self, child_clock)
+        if self.fall is not None:
+            self.fall.enter()
         self.frac_now = top.into
         dycore.step(self.child, self.ccfg, partial_top=top, **step_kwargs)
         self.frac_now = top.into + float(self.ccfg.dt) / float(self.pcfg.dt)

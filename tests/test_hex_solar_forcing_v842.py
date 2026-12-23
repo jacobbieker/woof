@@ -156,6 +156,15 @@ def test_the_albedo_runs_before_the_shortwave_and_brackets_noah_alone():
         assert [op for op in ops if not op.startswith("solar_albedo")] == before
 
 
+def test_slope_radiation_and_the_albedo_bracket_noah_together():
+    """slope_rad moves swdnb and gsw, alb_sol the background: both are in place for Noah, and both are put back."""
+    services = {"config_alb_sol_backend": "hex-cuda", "config_radt_sw_backend": "hex-cuda"}
+    for ops in _driver(services, topo_shortwave={"slope_rad": 1, "topo_shading": 0, "shadlen": 25000.0})():
+        noah = ops.index("land_surface")
+        for before, after in (("solar_albedo_land", "solar_albedo_land_end"), ("topo_sw_adjust", "topo_sw_restore")):
+            assert ops.index(before) < noah < ops.index(after)
+
+
 def test_the_background_is_restart_state_only_with_the_service():
     from woof.hex.mpasphys.moving_v842 import carried_rows
     off, on = _layout(), _layout("&hex_mpasphys\n config_alb_sol_backend='hex-cuda'\n/\n")
