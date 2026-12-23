@@ -1384,8 +1384,8 @@ def _dispatch_argv(argv: list[str] | None = None) -> int:
         print("")
 
     args = parser.parse_args(_join_negative_coordinates(tokens))
-    if args.command == "var":
-        # the command line itself: on Metal `woof var --4dvar` reruns it in a host-backend child
+    if args.command in ("var", "storm-detect"):
+        # the command line itself: on Metal `woof var --4dvar` and `woof storm-detect` rerun it in a host-backend child
         args._argv = list(tokens)
     if (args.command in ("go", "ensemble") and getattr(args, "config", None) is not None
             and (Path(args.config) / "namelist.input").is_file()):
