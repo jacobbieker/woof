@@ -7,14 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
-- Fix: hex partial-depth bands ran with no vertical wind from the parent at the band's top. The band acts on the
-  regional step's kernels by name, and the faster column solves that came with upstream 1.1.6 were not on its list.
-  Every release from `metal-v1.1.6.1` (2026-11-08) has the fault. It was reachable from the Python API only: no
-  forecast command starts such a band. In the envelope the child's theta' error was 0.093 K, where it should be
-  0.004 K (gravity wave) and 0.050 K (bubble); both are back to those values. Since the 1.2.0 sync the
-  scalars' flux through the interface was missing too. With several scalars cut into tracer groups
-  the flux was always missing; each group now gets it. A run now stops if its column solve or scalar flux uses a
-  kernel the band does not act on.
+- `woof hex forecast --physics-suite rrfs_v2_dev` and `rrfs_v2_tempo_candidate`, and the other
+  column suites that share their GSL drag file, start again on the column route.
+  Since 2026-11-13 they stopped with `KeyError: 'file'` while reading the mesh's `ugwp_oro_data` file.
+
+- Hex MPAS suite route: WRF-Solar MAD-WRF's cloud tracers (`config_madwrf_opt = 2`) also run on the Metal GPU.
+  They were refused on Metal by name.
+
 - WRF-Hydro opt-in: a forecast coupled to WRF-Hydro (`--wrf-hydro`) writes checkpoints and resumes from them.
   The checkpoint carries the whole routing state (soil and heads on the routing grid, channels, lakes and
   reservoirs, bucket and aquifer, accumulators, clocks). A resumed run takes the same words as one never
@@ -30,6 +29,18 @@ releases and is kept as upstream wrote it.
 - Hex MPAS suite route: `--physics solar_tsi_opt=1` (time-varying solar irradiance, the WRF
   route's series and scaling) and `alb_sol=1` (HRRR's sun-angle land albedo, also Noah's
   background). Opt-in; needs the RRTMG shortwave. No default change.
+- Fix: hex partial-depth bands ran with no vertical wind from the parent at the band's top. The band acts on the
+  regional step's kernels by name, and the faster column solves that came with upstream 1.1.6 were not on its list.
+  Every release from `metal-v1.1.6.1` (2026-11-08) has the fault. It was reachable from the Python API only: no
+  forecast command starts such a band. In the envelope the child's theta' error was 0.093 K, where it should be
+  0.004 K (gravity wave) and 0.050 K (bubble); both are back to those values. Since the 1.2.0 sync the
+  scalars' flux through the interface was missing too. With several scalars cut into tracer groups
+  the flux was always missing; each group now gets it. A run now stops if its column solve or scalar flux uses a
+  kernel the band does not act on.
+- MPAS-Ocean E3SM lane with the GOTM add-on, correct mode: Bougeault and Andre's length (`len_scale_method = 6`) takes
+  the distances at which a parcel's energy is used up, up and down, or to the last layer (`woof_e3sm_gotm_length_search = 'energy'`). GOTM's
+  rise is one layer short and its search downwards has the wrong sign. With GOTM's length limit off, lengths in stable
+  water become much shorter. Exact mode keeps E3SM's words.
 - `woof hex forecast` on the column route admits Eta (`mp_physics = 95`) and MAD-WRF (`mp_physics = 96`),
   which were refused because their species rows do not begin qv, qc, qr. Each reads the init species it has a
   slot for and starts the rest at zero; neither forms a reflectivity (WRF writes none), so a radar step no longer
