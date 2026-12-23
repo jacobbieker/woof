@@ -348,6 +348,8 @@ DUAL_TIER_ALLOWED: dict[str, str] = {
     "tests/test_arwen_ngw.py":
         "tier 1 takes the non-orographic drag's switch, refusals, hook places and admission term; tier 3 takes its "
         "tendencies word for word against the native UGWP oracle on the device",
+    "tests/test_rrfs_gfl_thin_layers_gpu.py":
+        "tier 1 takes the max/min text shared with the WRF route; tier 3 takes the words of native MPAS on a card",
 }
 
 
