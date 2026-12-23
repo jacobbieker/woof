@@ -2643,7 +2643,12 @@ step from a fresh start (`woof/hex/dfi.py`):
   dissipation that the WRF route's negative step carries,
   `woof.core.advection.time_direction`), divergence damping (`config_smdiv`,
   WRF's smdiv) and the acoustic off-centering (WRF's epssm). A non-finite
-  state stops the leg with the time it was reached. ROUNDTRIP_PLACEHOLDER
+  state stops the leg with the time it was reached. On the x1.2562 global case (`--dt 300`), a 1 h backward leg
+  followed by a 1 h forward dycore-only return misses the analysis by
+  RMS(miss)/RMS(1 h change) rho 0.45, rho_zz theta_m 0.87, rho_zz u 0.69,
+  rho_zz w 0.98, scalars 0.31 with these switches, against 0.50, 0.88, 0.77,
+  0.99 and 0.31 with the mixing and damping kept; what remains is the
+  dissipation WRF also keeps, and the forward return's own mixing.
 - **Refused by name (later phases):** the WOOF column route, the host backend,
   the adaptive step, LTS, same-host ranks, moving regions, IAU, and
   a run that is itself a restart or a DA insert; for DDFI and TDFI also
