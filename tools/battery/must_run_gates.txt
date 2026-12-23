@@ -374,3 +374,6 @@ tests/test_hex_var_h7_bump.py  needs the bump opt-in (WOOF_ENABLE_BUMP=1 and the
 # HealDA v2 torch kernel forms (woof/healda_torch.py).
 tests/test_healda_torch.py  needs PyTorch, which lives in the Earth2Studio interpreter and in no pixi environment of this tree; run it with that interpreter ($WOOF_EARTH2_PYTHON -m pytest tests/test_healda_torch.py). tools/healda_kernel_parity.py compares the same forms against the CUDA kernels on a card.
 tests/test_streamed_analysis_refl_melting.py  is skipped under GPUWM_WRF_EXACT=1, where the streamed analysis frame is WRF's own initial array and no melting rule is diagnosed; the default stage-1 leg runs it (78524ecc55).
+tests/test_lts_interface_damping_gpu.py  needs a CUDA device or Metal and WOOF_BACKEND=cuda or =mlx set before import; the device shard lists it, and it skips there unless the leg sets WOOF_BACKEND.
+tests/test_hex_var_window.py  its window cases need a CUDA device and WOOF_MPASJEDI_H7_DATA naming the oracle directory; the device shard lists it for its other cases, and the window cases skip there without the data.
+tests/test_cam_rad_v842_tables.py  its capture case needs a CUDA device and WOOF_CAM_V842_CAPTURE, or gfortran and WOOF_MPAS_V842_SOURCE; the device shard lists it, and the case skips there without them.
