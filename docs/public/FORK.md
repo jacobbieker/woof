@@ -1761,8 +1761,8 @@ before, so their output words do not move. Lifted so far:
 Not yet on Metal: default Thompson (`mp_physics` 8) and the aerosol-aware
 fallout (28 and 38) do not compile for columns of 769 to 1,024 levels;
 Apple's compiler stops. Nothing refuses such a run before it starts: it fails
-when the scheme's kernels are first built. The deepest Thompson column tested
-on Metal is 300 levels; builds for up to 512 levels (and for default Thompson
+when the scheme's kernels are first built. The deepest column of these
+schemes tested on Metal is 300 levels; builds for up to 512 levels (and for default Thompson
 768) compile, but no column that deep has been run there. The WRF 4.4
 Thompson generation is a separate kernel and compiles at 1,024.
 
