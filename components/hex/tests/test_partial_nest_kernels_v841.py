@@ -196,7 +196,7 @@ def _words(nest):
 
 
 def _two_tracers(monkeypatch):
-    """The bubble case (dry) carrying two passive tracers that differ."""
+    """The bubble case (dry) carrying two small tracers that differ."""
     from dataclasses import replace
     from woof.verify import hex_partial_nest_envelope as envelope
     host_case = envelope.host_case
@@ -205,7 +205,7 @@ def _two_tracers(monkeypatch):
         h = host_case(*args, **kwargs)
         zg = np.asarray(h.vertical.zgrid, np.float64)
         q = 0.01 * np.exp(-0.5 * (zg[1:] + zg[:-1]) / 2500.0)
-        return replace(h, state=replace(h.state, scalars=np.stack([q, 1.0 - 20.0 * q]).astype(np.float32)))
+        return replace(h, state=replace(h.state, scalars=np.stack([q, 0.01 - 0.5 * q]).astype(np.float32)))
     monkeypatch.setattr(envelope, "host_case", with_tracers)
 
 
@@ -260,13 +260,22 @@ def test_tracer_groups_each_get_the_interface_flux(monkeypatch):
     """Two tracers in one launch and in a launch each give the same words."""
     _device()
     _two_tracers(monkeypatch)
+    sizes, after = set(), partial_nest_run.ChildTop.after
+
+    def record(self, name, args):
+        if name in partial_nest_run.PartialTopKernelCache.SCALAR_FLUX:
+            sizes.add(int(args[0]))
+        return after(self, name, args)
+    monkeypatch.setattr(partial_nest_run.ChildTop, "after", record)
+    monkeypatch.delenv("WOOF_HEX_REGIONAL_SCALAR_CHUNK_ELEMENTS", raising=False)
     got = []
-    for elements in (None, "1"):
-        if elements:
-            monkeypatch.setenv("WOOF_HEX_REGIONAL_SCALAR_CHUNK_ELEMENTS", elements)
+    for size in (2, 1):
+        if size == 1:
+            monkeypatch.setenv("WOOF_HEX_REGIONAL_SCALAR_CHUNK_ELEMENTS", "1")
         nest = _built("bubble")
-        assert nest.ns == 2
+        sizes.clear()
         partial_nest_run.run(nest, 2)
+        assert sizes == {size}
         got.append(_words(nest))
     assert got[0] == got[1]
 
