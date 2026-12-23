@@ -6379,7 +6379,7 @@
    },
    {
     "file": "woof/core/kernels/__init__.py",
-    "sha256": "d5fc042e4e44a3c296a2bf0b4bf7c38f079f51df31e014479b0440c8bf288db0"
+    "sha256": "0c1557e890050ce4da7864702806e13697bc655462fa685751a985f9be01d2a9"
    },
    {
     "file": "woof/core/kernels/no_ftz.py",
@@ -6403,7 +6403,7 @@
    },
    {
     "file": "woof/core/microphysics_aerosol.py",
-    "sha256": "b0f73465e1174343aac8f86003c088d454f7180ba1cde7d01b99e3fea0d8452d"
+    "sha256": "c7e38b867dfa130971a76c6607a5d6002c4e9bfc096df22fbff1c9aacc90d1c5"
    },
    {
     "file": "woof/core/microphysics_transition.py",
@@ -6415,7 +6415,7 @@
    },
    {
     "file": "woof/core/morrison.py",
-    "sha256": "23734292e46c971ade27c99652908d646b909bf787f77fb3623d0a0635cfe9c4"
+    "sha256": "b94ab58533bd7d438098d96eaa59d4e6a5d53acb9dbf13696ef18ad45c6fb187"
    },
    {
     "file": "woof/core/mrf.py",
@@ -6535,7 +6535,7 @@
    },
    {
     "file": "woof/core/physics_fast.py",
-    "sha256": "65d7fc18ed0d65fac775eeb7181bbe62c090bb6ec1c4460e1772c3b8cc2d1570"
+    "sha256": "12227bad9d71d60e28b750857619cdc5e9d331ccbfee368c76bfda9bc76a7f12"
    },
    {
     "file": "woof/core/preflight.py",
@@ -6631,7 +6631,7 @@
    },
    {
     "file": "woof/core/sfire_coupler.py",
-    "sha256": "86b3412b723e137df9b8185d03c06db92733ecb0b0184bbd48e5cfe712648faa"
+    "sha256": "2427c2190ab9d4bf4b6863903601923455828729964099b1e57ae0d522aa0a4c"
    },
    {
     "file": "woof/core/sfire_ideal.py",

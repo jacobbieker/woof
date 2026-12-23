@@ -105,6 +105,37 @@ column by column, so both `highnh3` states occur.  Output:
 | case_03 | MODIFIED_IGBP_MODIS_NOAH | 180 | 2 |
 | case_04 | MODIFIED_IGBP_MODIS_NOAH | 271 | 1 |
 
+## Through WRF's clock (`run_wesely_clock.F90`, WRF v4.8.1)
+
+The season day.  chem_driver hands dry_dep_driver `ijulian =
+ifix(grid%julian)` (chem/chem_driver.F:349, :1050-1052), and
+`grid%julian = REAL(dayOfYear_r8) - 1.0` is the clock's current time
+(frame/module_domain.F:2159-2165, set at :2421 after every advance and by
+share/set_timekeeping.F:598).  `build_clock.sh WRF_4.8.1_SRC BUILD_DIR`
+compiles WRF 4.8.1's own time manager (`external/esmf_time_f90`, preprocessed
+as its Makefile does) with the same `module_dep_simple.F` (byte-identical in
+4.7.1 and 4.8.1; `SOURCES-clock.sha256` pins the LF file) and steps a
+Gregorian clock, calling `wesely_driver` with that day from ktau = 3
+(chem_driver.F:1048).  The only copied lines are domain_clock_get's two that
+form `grid%julian`, cited in the driver.  Built in the `wesely-oracle:u2604`
+image above, no network.  Output: `tests/data/oracles/chem/wesely_clock`.
+
+| fixture | start (UTC) | dt | steps (ktau) | ijulian |
+| --- | --- | ---: | --- | --- |
+| case_01 | 2026-03-31 21:00 | 3600 s | 1-6 | 89 89 89 90 90 90 |
+| case_02 | 2026-09-28 22:00 | 1800 s | 1-6 | 270 x4, 271 x2 |
+| case_03 | 2028-03-30 22:30 (leap) | 900 s | 1-8 | 89 x6, 90 x2 |
+| case_04 | 2026-12-31 23:00 | 1800 s | 1-6 | 364 364 0 0 0 0 |
+| case_05 | case_01 restarted at 2026-04-01 00:00 | 3600 s | 4-6 | 90 90 90 |
+| case_06 | 2026-06-30 23:59:30 | 7.5 s | 1-8 | 180 x4, 181 x4 |
+
+Columns are the RADM2 layout above (chem_opt 1, USGS, all 42 gases) on
+25 x 6 columns, every USGS class.  A restart builds a new clock that starts
+at the restart time, with the restart file's itimestep: the day depends on the
+current time only.  `tests/test_chem_wesely_wrf481_clock.py` runs woof's
+`drydep.wesely` step through its context on every step: the day and every
+gas's ddvel are WRF's words.
+
 ## Port contract and transcription differences
 
 - `woof/core/chem_drydep_gas.py:84` packs four float32 row numbers and an
