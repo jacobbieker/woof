@@ -1779,13 +1779,15 @@ before, so their output words do not move. Lifted so far:
   workspace. On CUDA, 256 levels or fewer still keep them per thread, about
   1.5 KB a level: an 8 GB card runs out of memory at 128 levels.
 
-Not yet on Metal: default Thompson (`mp_physics` 8) and the aerosol-aware
-fallout (28 and 38) do not compile for columns of 769 to 1,024 levels;
-Apple's compiler stops. Nothing refuses such a run before it starts: it fails
-when the scheme's kernels are first built. The deepest column of these
-schemes tested on Metal is 300 levels; builds for up to 512 levels (and for default Thompson
-768) compile, but no column that deep has been run there. The WRF 4.4
-Thompson generation is a separate kernel and compiles at 1,024.
+On Metal, default Thompson (`mp_physics` 8) and the aerosol-aware fallout
+(28 and 38) did not compile for columns of 769 to 1,024 levels: Apple's
+compiler crashed. That one size now keeps its
+larger functions out of line. Shallower sizes compile as before. Copies of the
+same columns side by side gave the same words at 500, 750 and 1,000 levels, in
+six processes each, beside a case known to fail there.
+
+When the kernel warm-up cannot build a kernel, it now prints the kernel's name
+and the compiler's error. The run goes on until it needs that kernel.
 
 A scheme that is not lifted yet still refuses a deeper column by name in
 `woof check`; [the level table](LES.md) lists each bound. The deep per-thread
@@ -3118,7 +3120,9 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   and the whole coupling cycle from 528 to 196 ms. On the M3 Max it went
   from 15-27 ms to 4 ms; there the routing (about 650 ms) dominates.
 - Hex's MPAS v8.4.2 suite route (the default) couples WRF-Hydro to Noah
-  (`config_lsm_scheme = 'sf_noah'` on hex-cuda) with the same `--wrf-hydro`.
+  (`config_lsm_scheme = 'sf_noah'` on hex-cuda) with the same `--wrf-hydro`,
+  on CUDA and on Metal (the facade translates the WRF_HYDRO build as it
+  does the default one).
   MPAS ships WRF's Noah with its `#ifdef WRF_HYDRO` blocks, so the route's
   Noah port has a WRF_HYDRO build, compiled only for a coupled run: the
   ponded head joins the water offered for infiltration, the infiltration
@@ -5196,7 +5200,8 @@ WRFDA's radar radial velocity (experimental; `woof var --radar-obs ob.radar`, or
 `--fgat-radar-obs` per slot): WRFDA's file, operator and QC for 3D-Var,
 FGAT, the hybrid 3DEnVar, 4DEnVar, 4D-Var and hybrid 4D-Var, ported from WRFDA 4.8.1. `--radar-use rv,rhv` adds rain, snow and
 graupel retrieved from reflectivity, `rqv` humidity in cloud, and `--radar-null-echo` removes rain
-the radar does not see. In exact mode it matches compiled WRFDA to 1e-12 in the
+the radar does not see. `woof var-radar-obs` writes WRFDA's file from woof's radar grid
+file and NOAA's MRMS 3-D reflectivity. In exact mode the analysis matches compiled WRFDA to 1e-12 in the
 cost on a synthetic case and on WRFDA's own radar tutorial; in 4D-Var, where woof's own forecast supplies the
 window, the starting and final costs agree to 0.04%.
 `woof.da.var.gen_be` (experimental, Python API, host binary64) makes a

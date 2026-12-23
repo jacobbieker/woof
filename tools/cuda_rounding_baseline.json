@@ -6179,7 +6179,7 @@
    },
    {
     "file": "woof/backend/translate/__init__.py",
-    "sha256": "08b05147be7838e170355607e976f773c729468e08b3dfd096d4e886dd535435"
+    "sha256": "52244a4918d3bd13097f30a89fa3d6b75ed0f926c05ec933e6e0cb681ecb03f2"
    },
    {
     "file": "woof/chem_micm.py",
@@ -6944,6 +6944,10 @@
    {
     "file": "woof/kernel_aot.py",
     "sha256": "949940ca961808cdb8b99849454c3ca3a8d6f6bd1e856ce6bf5cbcc328d2bd96"
+   },
+   {
+    "file": "woof/kernel_plan.py",
+    "sha256": "214243ceca3d16b319b40f5eeff4d1799cc60e6d5ea828285eca4e98e0da9365"
    },
    {
     "file": "woof/kernel_prebuild.py",
@@ -8674,6 +8678,10 @@
    {
     "file": "woof/hydro/output.py",
     "sha256": "4e6579d248eab7adc7b36e9a3f5e5df568072a16019cbee687437d50f055b6f8"
+   },
+   {
+    "file": "woof/kernel_plan.py",
+    "sha256": "14ce913f111e3b80baa4b9c3dc3e332783fa7914a9616a5b394e4152c1bc8235"
    },
    {
     "file": "woof/knobs/physics.py",

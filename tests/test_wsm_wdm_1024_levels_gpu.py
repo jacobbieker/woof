@@ -218,6 +218,9 @@ def test_the_priced_frames_are_what_the_driver_reports():
         "wdm7": ("wdm7_column",), "refl": ("refl10cm_thompson_column",),
         "wdm6_refl": ("refl10cm_wdm6_column",),
         "wdm7_refl": ("refl10cm_wdm6_column",)}
+    # On Metal WDM7 stays out of the workspace, so it has no deep build to read.
+    launched = {unit: names for unit, names in launched.items()
+                if unit not in cw.FRAME_UNITS or cw.uses_workspace(DEEP, unit)}
     seen = {unit: max(kernel_local_size_bytes(get_kernel_int_defines(
         unit, name, cw.unit_defines(unit, DEEP) + _EXTRA.get(unit, ())))
         for name in names) for unit, names in launched.items()}
