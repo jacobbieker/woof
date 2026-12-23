@@ -180,6 +180,8 @@ def step(state: dict, *, device: int = 0, block: int = 64) -> dict:
     mod = module(device)
     its = int(state["its"].value)
     ncol = int(state["ite"].value) - its + 1
+    if ncol <= 0:
+        raise ValueError(f"NoahmpIO its {its} ite {int(state['ite'].value)}: no columns")
     stops = cp.zeros(ncol, dtype=cp.int32)
     mod.get_function("nmp_v5_prologue")((1,), (1,), (d_sc, d_desc, dev["f"], dev["i"], dev["d"]))
     mod.get_function("nmp_v5_columns")(((ncol + block - 1) // block,), (block,),

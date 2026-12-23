@@ -630,10 +630,6 @@ def structure(r: F.Routine) -> F.Routine:
 def _structure_dynamic_vic(body):
     low = [st.text.lower().strip() for st in body]
 
-    def target(k):
-        m = re.match(r"^if\s*\((.*)\)\s*then$", low[k])
-        return _goto_target(body[k].text)
-
     # the 1003 block: from the labelled statement to its closing goto 2001
     start = next(k for k, st in enumerate(body) if st.label == "1003")
     stop = next(k for k in range(start, len(body)) if _goto_target(body[k].text) == "2001")
@@ -1079,7 +1075,8 @@ class RoutineEmitter:
                 raise Refused("SIZE with DIM")
             info = self.resolve(args[0])
             v = info["var"]
-            if info["subs"] is not None or v.deferred or not v.dims or len(v.dims) != 1 or v.dims[0][1] is None:
+            if info["subs"] is not None or v.deferred or not v.dims or len(v.dims) != 1 or v.dims[0][1] is None \
+                    or v.dims[0][0] == "rt":
                 raise Refused("SIZE of a non-vector")
             return str(v.dims[0][1]), "int"
         if name in ("maxval", "minval", "any", "all"):
@@ -1126,6 +1123,12 @@ class RoutineEmitter:
                 if subs is None:
                     out.append(f"&{self.element(info, [self.bounds(v, k)[0] for k in range(len(v.dims))])}")
                 else:
+                    ranged = [k for k, x in enumerate(subs) if F_is_range(x)]
+                    if ranged and any(not (F_is_range(subs[k]) and subs[k][1] is None and subs[k][2] is None)
+                                      for k in range(ranged[-1])):
+                        raise Refused(f"non-contiguous section of {v.name} passed to {r.name} (Fortran copies it)")
+                    if any(F_is_range(x) and x[3] is not None for x in subs):
+                        raise Refused(f"strided section of {v.name} passed to {r.name}")
                     first = []
                     for dim, s in enumerate(subs):
                         if F_is_range(s):
@@ -1378,12 +1381,14 @@ class RoutineEmitter:
             return
         if re.match(r"^(open|close|read|inquire|rewind)\b", low):
             raise Refused(f"IO statement {text!r}")
+        if re.match(r"^write\s*\(", low) and not re.match(r"^write\s*\(\s*(\*|\d+)\s*,", low):
+            raise Refused(f"internal WRITE {text!r}")
         if re.match(r"^(write|print|flush)\b", low):
             self.w(f"/* {low.split('(')[0].split()[0]} dropped */")
             return
         if re.match(r"^(de)?allocate\s*\(", low):
             return
-        if low.startswith("stop") or re.match(r"^call\s+wrf_error_fatal", low):
+        if re.match(r"^stop\b", low) or re.match(r"^call\s+wrf_error_fatal", low):
             if "noahmp" not in self.scope.vars:
                 raise Refused("STOP outside a routine with noahmp")
             code = int(hashlib.sha1(f"{self.r.name}:{st.line}".encode()).hexdigest()[:6], 16) | 1
@@ -1466,6 +1471,10 @@ class RoutineEmitter:
                 lo = self.cast(*self.expr(s[1]), "int") if s[1] is not None else self.bounds(v, dim)[0]
                 hi = self.cast(*self.expr(s[2]), "int") if s[2] is not None else self.bounds(v, dim)[1]
                 rank_dims.append((lo, hi))
+        if names_in(rhs) & {lhs[1][0][0]} and len(lhs[1]) == 1 and self.scope.alias(lhs[1][0][0]) is None:
+            for ref in refs_named(rhs, lhs[1][0][0]):
+                if ref != lhs:
+                    raise Refused(f"array assignment to {lhs[1][0][0]} reads it at other elements (overlap)")
         elem = [self.new_tmp("_e") for _ in rank_dims]
         for e, (lo, hi) in zip(elem, rank_dims):
             self.w(f"for (int {e} = 0; {e} <= ({hi}) - ({lo}); ++{e}) {{")
@@ -1480,6 +1489,20 @@ class RoutineEmitter:
 
 INTRINSIC_NAMES = {"min", "max", "amin1", "amax1", "min0", "max0", "abs", "sqrt", "real", "float", "sngl", "dble",
                    "int", "nint", "mod", "sign", "trim", "allocated", "maxval", "minval", "any", "all", "size", *LIBM}
+
+
+def refs_named(node, name):
+    """Every designator in ``node`` whose root is ``name``."""
+    out = []
+    if isinstance(node, tuple):
+        if node[0] == "ref" and node[1][0][0] == name:
+            out.append(node)
+        for x in node[1:]:
+            out += refs_named(x, name)
+    elif isinstance(node, list):
+        for x in node:
+            out += refs_named(x, name)
+    return out
 
 
 def names_in(node) -> set:
@@ -1512,7 +1535,9 @@ def cos_atan_locals(r: F.Routine) -> set:
             eq = F.find_assign(text)
             body = text
             if eq >= 0 and re.match(rf"^\s*{name}\s*$", text[:eq], re.I):
-                if not re.match(r"^\s*atan\s*\(", text[eq + 1:], re.I):
+                rhs = F.parse_expr(text[eq + 1:])
+                if not (rhs[0] == "ref" and len(rhs[1]) == 1 and rhs[1][0][0] == "atan" and rhs[1][0][1]
+                        and len(rhs[1][0][1]) == 1):
                     assigns = -10 ** 6
                 assigns += 1
                 body = text[eq + 1:]
