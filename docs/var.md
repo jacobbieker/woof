@@ -828,7 +828,7 @@ Tests:
 - The L0 gate, `test_l0_tutorial_against_wrfda`
   (`WOOF_WRFDA481_4DVAR_L0_DIR` or `WOOF_WRFDA471_4DVAR_L0_DIR` =
   `tools/wrfda_oracle/run_4dvar.sh l0`'s run
-  directory; CUDA; `tests/_var4d_l0.py`). L0 is the tutorial as shipped:
+  directory; backends as L1; `tests/_var4d_l0.py`). L0 is the tutorial as shipped:
   - the nonlinear model runs full physics (WSM3, Kain-Fritsch, YSU, the
     MM5 surface layer, thermal diffusion, RRTM and Dudhia, and
     `mp_zero_out 2`), with `diff_opt 1` / `km_opt 4`;
