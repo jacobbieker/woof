@@ -328,8 +328,8 @@ def _step(seam, fields, theta, species):
 
 def test_mad_wrf_tracers_nudge_the_waters_before_the_microphysics():
     """madwrf_opt=2 on the column seam: the WRF route's Cloud_tracer_nudge,
-    word for word against WRF's NumPy mirror (CUDA's no-FTZ kernel, Metal's
-    array path), while the step starts before
+    word for word against WRF's NumPy mirror (the kernel on CUDA, translated
+    on Metal), while the step starts before
     madwrf_dt_nudge minutes (here 2: steps 0 and 1 of 60 s, not step 2).
     MAD-WRF's own microphysics (mp_physics=96) is empty, so phase two is the
     nudge alone; with tracer_pblmix=0 phase one leaves the tracers alone."""

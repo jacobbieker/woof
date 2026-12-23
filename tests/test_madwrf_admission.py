@@ -104,22 +104,3 @@ def test_variable_tracer_bank_matches_native_column_rates(names):
             np.testing.assert_array_equal(cp.asnumpy(rate).view(np.uint32),
                 values["tendency"][:, :, col:col+1].copy().view(np.uint32))
 
-
-def test_the_array_nudge_is_the_kernel_arithmetic_and_mask():
-    """woof.core.madwrf._nudge_arrays (the non-CUDA path) matches WRF's NumPy
-    mirror word for word, and keeps the specified zone as the kernel does."""
-    import numpy as np
-    from woof.core.madwrf import _nudge_arrays, cloud_tracer_nudge_np
-
-    rng = np.random.default_rng(3)
-    fields = [rng.uniform(0.0, 2e-4, (4, 6, 7)).astype(np.float32) for _ in range(6)]
-    want = [f.copy() for f in fields]
-    cloud_tracer_nudge_np(*want, 60.0, 150.0, 60.0, 0.0)
-    got = [f.copy() for f in fields]
-    _nudge_arrays(*got, 60.0, 150.0)
-    for a, b in zip(got[:3], want[:3]):
-        assert np.array_equal(a.view(np.uint32), b.view(np.uint32))
-    zoned = [f.copy() for f in fields]
-    _nudge_arrays(*zoned, 60.0, 150.0, spec_zone=1, periodic_x=False)
-    assert np.array_equal(zoned[0][:, 0], fields[0][:, 0]) and np.array_equal(zoned[0][:, :, -1], fields[0][:, :, -1])
-    assert np.array_equal(zoned[0][:, 1:-1, 1:-1], want[0][:, 1:-1, 1:-1])

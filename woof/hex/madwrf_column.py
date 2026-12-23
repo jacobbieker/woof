@@ -27,8 +27,9 @@ initialization on the init's columns, which the column route's physics never
 sees: its engine state is built on placeholder columns), and ``madwrf_opt = 2``
 on a limited-area mesh (the column seam would nudge the specified rings that
 WRF's kernel skips, and WRF's boundary treatment of the undriven tracers is not
-ported).  On CUDA the nudge is the WRF route's no-FTZ kernel; on Metal the
-same FP32 arithmetic runs as array operations (woof.core.madwrf).
+ported).  The nudge is the WRF route's kernel on every backend: CUDA compiles it
+with no flush to zero, and woof's facade translates it for Metal and the
+host (woof.nvrtc_ptx_cache.compile_using_nvrtc).
 """
 from __future__ import annotations
 

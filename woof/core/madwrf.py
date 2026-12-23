@@ -816,37 +816,8 @@ def cloud_tracer_nudge_device(qc, qi, qs, tr_qc, tr_qi, tr_qs, dt, dt_relax,
         if arr.dtype != F32 or not arr.flags.c_contiguous or arr.size != n:
             raise ValueError("MAD-WRF nudging needs six C-contiguous float32 "
                              "fields of one shape")
-    from woof.backend import active
-    if active() != "cuda":
-        # Metal (and the CPU facade): the same FP32 arithmetic in WRF's
-        # left-to-right order as array operations on the facade, since the
-        # no-FTZ NVRTC route exists only on CUDA.  Each operation is a
-        # separate rounding, as in the --fmad=false kernel.
-        _nudge_arrays(qc, qi, qs, tr_qc, tr_qi, tr_qs, dt, dt_relax,
-                      spec_zone=spec_zone, periodic_x=periodic_x)
-        return True
     _kernel("madwrf_nudge")(((n + 255) // 256,), (256,),
                             (qc, qi, qs, tr_qc, tr_qi, tr_qs, F32(dt),
                              F32(dt_relax), np.int64(n), np.int32(qc.shape[-1]),
                              np.int32(qc.shape[-2]), np.int32(spec_zone), np.int32(periodic_x)))
     return True
-
-
-def _nudge_arrays(qc, qi, qs, tr_qc, tr_qi, tr_qs, dt, dt_relax, *,
-                  spec_zone=0, periodic_x=False):
-    """:func:`cloud_tracer_nudge_device` as array operations (non-CUDA backends).
-
-    The kernel's own mask: with a specified zone, rows ``j < sz`` and
-    ``j >= ny - sz`` (and the columns likewise unless x is periodic) keep
-    their values."""
-    dt, dt_relax = F32(dt), F32(dt_relax)
-    sz = int(spec_zone)
-    for q, tr in ((qc, tr_qc), (qi, tr_qi), (qs, tr_qs)):
-        if sz:
-            ny, nx = q.shape[-2], q.shape[-1]
-            jj = slice(sz, ny - sz)
-            ii = slice(None) if periodic_x else slice(sz, nx - sz)
-            inner, target = q[..., jj, ii], tr[..., jj, ii]
-            q[..., jj, ii] = inner + (target - inner) * dt / dt_relax
-        else:
-            q[...] = q + (tr - q) * dt / dt_relax

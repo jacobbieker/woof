@@ -2158,8 +2158,8 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   qi and qs (real.exe's `Init_madwrf_tracers`, on the init the door
   augments), and the column seam calls the WRF route's `Cloud_tracer_nudge`
   before each step's microphysics while the run is younger than
-  `madwrf_dt_nudge` minutes (CUDA's no-FTZ kernel; on Metal the same FP32
-  operations as array arithmetic). `madwrf_cldinit = 1`, and `madwrf_opt = 2`
+  `madwrf_dt_nudge` minutes (the WRF route's kernel; Metal runs it through
+  woof's translator, as it runs the WRF route's). `madwrf_cldinit = 1`, and `madwrf_opt = 2`
   on a limited-area mesh, are refused by name.
 
 Limits: the MPAS v8.4.2 suite route (R2) takes a subset of these, and
