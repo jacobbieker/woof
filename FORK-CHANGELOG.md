@@ -20,6 +20,9 @@ releases and is kept as upstream wrote it.
   its parent drops through the band's interface (Thompson or Kessler in both, or Kessler under Thompson). Without it
   a two-way band loses that water: 22% of the rain in a 2 h supercell and 40% in a second storm, against 1.7% in
   each with the key. Off, results are unchanged. FORK.md has the table.
+- With that key a two-way Kessler band under Thompson also holds its parent's microphysics on the levels it feeds
+  back, so the pair no longer goes non-finite in deep convection. Its water error matches a full-depth Kessler
+  nest's (+4.4% and +10% of the rain in two storms). Without the key nothing changes.
 - Fix: two places where a finaliser could land inside the code it calls back into: the multi-GPU history
   receiver could leave a lease unsent, and a dropped publication-probe response could hang its thread. Found by
   reading; neither has been seen in a run. No result changes.

@@ -4341,14 +4341,15 @@ runs two-way (`feedback = 1`, in `[experiment]` and in the band's own
 table, where it is the default): it feeds back vapour, cloud and rain, the
 parent's rain number is diagnosed from the band's rain, and the parent
 keeps its own ice, snow, graupel and ice number. **Do not run that pair
-two-way where cloud or rain in the band can be colder than 0 °C.** The
+two-way without `carry_fallout = true` (below) where cloud or rain in the
+band can be colder than 0 °C.** The
 parent freezes that water every step and keeps the ice, and the band's
 next feedback puts the water back, so water is created: in a supercell
 with the interface at 8.6 km, graupel reached 0.2 kg/kg and the run went
 non-finite after 8 minutes. Loading such a band prints a warning. In deep
-convection set the band's `feedback = 0`, or run the parent's scheme in
-the band. The two-way pair is meant for bands whose ice stays above
-them: parent snow that melts below the interface is overwritten by the band's rain at the
+convection set `carry_fallout = true` or `feedback = 0` on the band, or run
+the parent's scheme in it. Without the key the two-way pair is meant for
+bands whose ice stays above them: parent snow that melts below the interface is overwritten by the band's rain at the
 next feedback, and the band's radiation does not see the parent's ice
 cloud above it. A tree with bands
 writes checkpoints and resumes (`--restart`) word for word; it does not
@@ -4380,6 +4381,14 @@ storm (snow 20%). Its melting also cools the band, which a band without the
 key misses. With `feedback = 0` the parent keeps its water, but the band's own
 rain is too low without the key (1.38e10 against 1.93e10 kg in the supercell).
 Hex bands run no column physics, so nothing falls in them.
+
+A two-way Kessler band under Thompson that sets the key also holds the
+parent's microphysics on the levels and columns it feeds back, as a
+full-depth Kessler nest does (`nest_keeps_parent_ice`, on in correct mode).
+The pair then runs through deep convection, and closes the water as well as
+the full-depth Kessler nest: +4.4% of the rain against +4.6% in the
+supercell, +10% against +10% in the second storm. Use Thompson in a band that
+must close the water budget of a deep storm.
 
 ### Terrain drag on nests
 
