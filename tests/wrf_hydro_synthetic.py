@@ -293,6 +293,26 @@ gwChanCondConstOut = {chan_cond[1]}
     nl.write_text(text)
 
 
+def write_impervious(directory):
+    """Give a written domain an IMPERVFRAC grid in Fulldom_hires.nc (a ramp
+    from 0 to 0.9 across the routing grid, one value below 0, which
+    READ_ROUTING_seq resets to 0) and set imperv_adj = 1."""
+    import netCDF4
+
+    d = Path(directory)
+    with netCDF4.Dataset(d / "Fulldom_hires.nc", "a") as ds:
+        jxrt, ixrt = ds.variables["TOPOGRAPHY"].shape
+        f = np.float32
+        frac = (np.arange(jxrt * ixrt, dtype=f).reshape(jxrt, ixrt)
+                * f(0.9) / f(jxrt * ixrt - 1)).astype(f)
+        frac[0, 0] = f(-0.5)
+        ds.createVariable("IMPERVFRAC", "f4", ("y", "x"))[:] = frac
+    nl = d / "hydro.namelist"
+    text = nl.read_text()
+    assert "imperv_adj" not in text.lower()
+    nl.write_text(text.replace("&HYDRO_nlist\n", "&HYDRO_nlist\nimperv_adj = 1\n", 1))
+
+
 def write_route_link(directory, *, channel_option=2, compound=False):
     """Turn a written domain's channel into Route_Link reaches
     (channel_option 1 or 2): Route_Link.nc and a LINKID grid in

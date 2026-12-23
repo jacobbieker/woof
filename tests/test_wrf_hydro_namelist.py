@@ -116,6 +116,17 @@ def test_compound_channel_maps_for_reaches_and_stops_the_diffusive_wave():
         nl.map_hydro_nlist(nl.parse(text))
 
 
+@pytest.mark.parametrize("value,ok", [(0, True), (1, True), (2, False), (-1, False)])
+def test_imperv_adj_is_0_or_1(value, ok):
+    nl = _nl()
+    text = _drop_nudging(_text()).replace("UDMP_OPT = 0", f"UDMP_OPT = 0\nimperv_adj = {value}")
+    if ok:
+        assert nl.map_hydro_nlist(nl.parse(text)).imperv_adj == value
+    else:
+        with pytest.raises(ValueError, match="Invalid imperv_adj"):
+            nl.map_hydro_nlist(nl.parse(text))
+
+
 def _lakes(text, option):
     return text.replace("lake_option = 1", option)
 
