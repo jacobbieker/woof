@@ -24,6 +24,11 @@ The lowered deep and shallow modules are line-for-line the code woof hex runs fo
 RRFS GFL bf6a4b0 (only comments differ): GFL's deep and shallow files are the same
 bytes in both pins. The WRF driver (`WRF/module_cu_gfl_wrf.F90`) is WRF's own.
 
+The compiled referee decides which operand of a MAX or MIN survives a NaN, and the trees do not say.
+`gf_max`/`gf_min` return the second operand, as maxss/minss do. `generate_wrf.py` swaps the operands of
+one site, `max(1.e-3, pr_ens(i,15))`, where the referee keeps the NaN. The oracle is
+`tests/data/oracles/gfl_wrf480_overflow`.
+
 ## Module replay against native WRF v4.8.0 strict
 
 - `gfl_capture_wrapper.F90` + `make_capture_source.py`: a CAPTURE COPY of the

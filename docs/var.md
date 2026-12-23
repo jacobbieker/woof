@@ -556,7 +556,7 @@ accumulation at every step (`jcdfi_add_forcing`).
 Gate: `test_l1_jcdfi_against_wrfda` in `tests/test_var_outer4d.py`
 (`WOOF_WRFDA481_4DVAR_L1_JCDFI_DIR` or `WOOF_WRFDA471_4DVAR_L1_JCDFI_DIR` =
 `tools/wrfda_oracle/run_4dvar.sh l1`'s run directory with `JCDFI_USE=1` and
-`VER=4.8.1` or `4.7.1`; CUDA). On the two-loop L1 run with
+`VER=4.8.1` or `4.7.1`; backends as L1). On the two-loop L1 run with
 `jcdfi_diag` alone (pb, 2026-12-08), `Jc` is 137.479 / 137.388 (woof /
 WRFDA) in loop 1 and 27.330 / 27.166 in loop 2. The dot product of the
 window's DFI accumulation with its adjoint agrees to 2.2e-15. Those numbers
@@ -617,7 +617,7 @@ hybrid's, `B^(1/2) v + sum_n alpha_n x'_n` (`da_transform_vtoy.inc` 45-50:
 - **Gate.** `test_l1_hybrid_against_wrfda` in `tests/test_var_outer4d.py`
   (`WOOF_WRFDA481_4DVAR_L1HYB_DIR` or `WOOF_WRFDA471_4DVAR_L1HYB_DIR` =
   `tools/wrfda_oracle/run_4dvar.sh l1`'s run directory with `ENS=10` and
-  two loops, `NL_SET=wrfvar1.write_increments=.false.`; CUDA) runs
+  two loops, `NL_SET=wrfvar1.write_increments=.false.`; backends as L1) runs
   `"wrfda"` against WRFDA 4.8.1 and 4.7.1 to the L1 tolerances.
   `test_l1_hybrid_write_increments_against_wrfda`
   (`WOOF_WRFDA481_4DVAR_L1HYBWI_DIR`, the lane with `.true.`, the script's
@@ -782,7 +782,7 @@ Tests:
 - The L1 gate, `test_l1_two_outer_loops_against_wrfda`
   (`WOOF_WRFDA481_4DVAR_L1_DIR` or `WOOF_WRFDA471_4DVAR_L1_DIR` =
   `tools/wrfda_oracle/run_4dvar.sh l1`'s run
-  directory (`VER=4.8.1` or `4.7.1`), `MAX_EXT_ITS` 1 or 2; CUDA, `WOOF_TEST_VAR4D_BACKEND=cuda`;
+  directory (`VER=4.8.1` or `4.7.1`), `MAX_EXT_ITS` 1 or 2; `WOOF_TEST_VAR4D_BACKEND` `cuda` or `host`;
   `tests/_var4d_l1.py`). L1 is the tutorial case (2008-02-05 12-18Z, 7
   slots) with no physics and `diff_opt 0`, on WRF's default dynamics
   (`damp_opt 3`, `emdiv 0.01`, `moist_adv_opt 1`), which P3a's window
@@ -828,7 +828,7 @@ Tests:
 - The L0 gate, `test_l0_tutorial_against_wrfda`
   (`WOOF_WRFDA481_4DVAR_L0_DIR` or `WOOF_WRFDA471_4DVAR_L0_DIR` =
   `tools/wrfda_oracle/run_4dvar.sh l0`'s run
-  directory; CUDA; `tests/_var4d_l0.py`). L0 is the tutorial as shipped:
+  directory; backends as L1; `tests/_var4d_l0.py`). L0 is the tutorial as shipped:
   - the nonlinear model runs full physics (WSM3, Kain-Fritsch, YSU, the
     MM5 surface layer, thermal diffusion, RRTM and Dudhia, and
     `mp_zero_out 2`), with `diff_opt 1` / `km_opt 4`;
@@ -1243,7 +1243,7 @@ Tests:
   aside), and WRFDA's matching finds exactly the reports whose ids fit in
   five characters.
 - The gate, `test_multi_inc_against_wrfda` in `tests/test_var_outer4d.py`
-  (CUDA; `tests/_var4d_mi.py`). The tutorial's 90x60 grid cannot be
+  (backends as L1; `tests/_var4d_mi.py`). The tutorial's 90x60 grid cannot be
   thinned (89 and 59 are prime), so the lane crops it by one point per
   side to 88x58. That thins by 3 to 30x20 (dx 180 km, time step 900 s, a
   29x19 `be.dat` from the tutorial's bin-type-5 file). The lane is L1

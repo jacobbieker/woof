@@ -4,8 +4,10 @@ woof/core/partial_nest_fall.py: the parent's fallout through the interface,
 measured per species in its microphysics, is what its levels above lost, and
 the band's top level gains it over the parent step's child steps; Kessler
 under Thompson takes it as rain with the heat of fusion.  Off, nothing is
-bound.  Restart is tests/test_partial_nest_restart.py's falling case.
+bound; the default is on in correct mode.  Restart is tests/test_partial_nest_restart.py's falling case.
 """
+
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -79,15 +81,129 @@ def test_a_kessler_band_that_takes_the_fallout_holds_its_parent():
     assert "nest_keeps_parent_ice = true" in two_way_kept_ice_note(on, thompson, zeroed)[0]
 
 
-def test_the_key_is_off_and_leaves_old_checkpoints_their_identity(tmp_path):
-    from test_partial_nest_d4 import _load
+def _loaded(tmp_path, table="k_top = 21", d02="", mp=8):
+    from test_experiment import _write
+    from woof.experiment import load_experiment
+    return load_experiment(_write(
+        tmp_path, shared=f"moist = true\nmoist_cq = true\nmp_physics = {mp}",
+        d02=f"partial_nest = {{ {table} }}\n{d02}"))
+
+
+def test_the_default_follows_the_mode_and_the_schemes(tmp_path, monkeypatch):
+    _skip_strict()
+    from woof import correct_mode
+    from woof.config import RunConfig
     from woof.core.model import restart_identity_payload
-    plain = _load(tmp_path, d02="partial_nest = { k_top = 21 }")
-    assert plain.domain(2).partial_nest.carry_fallout is False
-    assert "carry_fallout" not in repr(restart_identity_payload(plain))
-    on = _load(tmp_path, d02="partial_nest = { k_top = 21, carry_fallout = true }")
-    assert on.domain(2).partial_nest.carry_fallout is True
-    assert "carry_fallout" in repr(restart_identity_payload(on))
+    from woof.core.partial_nest_fall import default_choice
+    from test_partial_nest_run import _band
+    thompson = RunConfig(nx=30, ny=30, nz=20, dx=1e3, dy=1e3, ztop=1e4, dt=6.0,
+                         run_seconds=60.0, moist=True, mp_physics=8)
+    kessler, wsm6, dry = (replace(thompson, mp_physics=n) for n in (1, 6, 0))
+    band = _band(feedback=1)
+    assert default_choice(band, thompson, thompson) == (True, None)
+    assert default_choice(band, kessler, kessler) == (True, None)
+    assert default_choice(band, thompson, kessler) == (True, None)
+    zeroed = replace(kessler, nest_keeps_parent_ice=False)
+    on, note = default_choice(band, thompson, zeroed)
+    assert not on and "nest_keeps_parent_ice = false" in note
+    assert default_choice(_band(feedback=0), thompson, zeroed) == (True, None)
+    on, note = default_choice(band, wsm6, wsm6)
+    assert not on and "are lost" in note and "from the parent too" in note
+    assert "from the parent too" not in default_choice(_band(feedback=0), wsm6, wsm6)[1]
+    assert default_choice(band, dry, dry) == (False, None)
+    exact = replace(thompson, woof_quirk_corrections="none")
+    assert default_choice(band, exact, exact) == (False, None)
+    with monkeypatch.context() as m:
+        m.setenv(correct_mode.EXACT_RUN_ENV, "1")
+        assert default_choice(band, thompson, thompson) == (False, None)
+    faithful = _loaded(tmp_path, d02='woof_quirk_corrections = "none"')
+    assert faithful.domain(2).partial_nest.carry_fallout is False
+    # Through the loader: what the file says wins, and off keeps the identity
+    # of a checkpoint written before the key.
+    off = _loaded(tmp_path, "k_top = 21, carry_fallout = false")
+    assert off.domain(2).partial_nest.carry_fallout is False
+    assert "carry_fallout" not in repr(restart_identity_payload(off))
+    assert _loaded(tmp_path).domain(2).partial_nest.carry_fallout is True
+    assert _loaded(tmp_path, mp=6).domain(2).partial_nest.carry_fallout is False
+    with pytest.raises(Exception, match="carry_fallout with mp_physics 6"):
+        default_on = _loaded(tmp_path, "k_top = 21, carry_fallout = true", mp=6)
+        from woof.core.partial_nest_fall import refuse
+        refuse(default_on.domain(1).run, default_on.domain(2).run)
+
+
+def test_a_resume_keeps_the_checkpoints_setting(tmp_path, monkeypatch):
+    from woof.core.model import restart_identity_payload
+    from woof.core.partial_nest import PartialNestRefused
+    from woof.core.partial_nest_fall import keep_checkpoint_fallout
+    from woof.io import restart
+    from woof.prepared_domain_tree_forecast import sealed_extension_identity_components
+    off = _loaded(tmp_path, "k_top = 21, carry_fallout = false")
+    on = _loaded(tmp_path, "k_top = 21, carry_fallout = true")
+    assert keep_checkpoint_fallout(on, None) is on
+    unset = _loaded(tmp_path)                     # on by default
+    unset_off = _loaded(tmp_path, d02='woof_quirk_corrections = "none"')
+    assert unset.domain(2).partial_nest == on.domain(2).partial_nest
+    sealed = sealed_extension_identity_components
+    for written, asked in ((off, unset), (on, unset_off), (on, on), (on, unset), (off, off)):
+        for parts in ({"experiment_identity": restart_identity_payload(written)},
+                      sealed(written, {})):
+            monkeypatch.setattr(restart, "read_restart_header",
+                                lambda path: {"experiment_fingerprint_components": parts})
+            kept = keep_checkpoint_fallout(asked, tmp_path / "c.npz")
+            assert (kept.domain(2).partial_nest.carry_fallout
+                    is written.domain(2).partial_nest.carry_fallout)
+            if asked is not unset_off:
+                assert restart_identity_payload(kept) == restart_identity_payload(written)
+                assert sealed(kept, {}) == sealed(written, {})
+    for written, asked in ((off, on), (on, off)):
+        header = {"experiment_identity": restart_identity_payload(written)}
+        monkeypatch.setattr(restart, "read_restart_header",
+                            lambda path: {"experiment_fingerprint_components": header})
+        with pytest.raises(PartialNestRefused, match="sets carry_fallout"):
+            keep_checkpoint_fallout(asked, tmp_path / "c.npz")
+
+
+def test_a_resume_without_the_fallout_warns_of_the_kept_ice(tmp_path, monkeypatch):
+    from woof import explain
+    from woof.core.model import restart_identity_payload
+    from woof.core.partial_nest_fall import keep_checkpoint_fallout
+    from woof.io import restart
+    said = []
+    monkeypatch.setattr(explain, "warn", lambda text, **k: said.append(text))
+    child = "mp_physics = 1\nnest_keeps_parent_ice = true"
+    on = _loaded(tmp_path, d02=child)
+    assert on.domain(2).partial_nest.carry_fallout and int(on.domain(2).partial_nest.feedback)
+    parts = {"experiment_identity": restart_identity_payload(
+        _loaded(tmp_path, "k_top = 21, carry_fallout = false", d02=child))}
+    monkeypatch.setattr(restart, "read_restart_header",
+                        lambda path: {"experiment_fingerprint_components": parts})
+    for two_way in (0, 1):                        # [experiment] feedback
+        said.clear()
+        keep_checkpoint_fallout(replace(on, feedback=two_way), tmp_path / "c.npz")
+        assert "the resumed run keeps it" in said[0] and len(said) == 1 + two_way
+    assert "keeps its own ice" in said[1]
+
+
+def test_woof_go_resumes_a_run_recorded_with_the_other_setting(tmp_path):
+    from woof.experiment import experiment_config_document
+    from woof.go_cli import _setting_differences
+    recorded = experiment_config_document(_loaded(tmp_path, "k_top = 21, carry_fallout = false"))
+    _loaded(tmp_path)
+    (config,) = tmp_path.glob("*.toml")
+    assert _setting_differences(config, recorded) == []
+    _loaded(tmp_path, "k_top = 20")
+    assert [d.split(":")[0] for d in _setting_differences(config, recorded)] == [
+        "domains[1].partial_nest.k_top"]
+
+
+def test_a_bundle_serves_either_setting(tmp_path):
+    from woof.ingest.prepared_cache import (compare_prepared_domain_config,
+                                            prepared_domain_config_identity)
+    off, on = (prepared_domain_config_identity(
+        _loaded(tmp_path, f"k_top = 21, carry_fallout = {v}").domain(2)) for v in ("false", "true"))
+    assert off == on
+    older = dict(off, partial_nest=dict(off["partial_nest"], carry_fallout=False))
+    assert compare_prepared_domain_config(older, on)[1] == []
 
 
 @requires_gpu

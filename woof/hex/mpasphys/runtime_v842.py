@@ -402,6 +402,10 @@ class ResidentNativeCoupling:
                 scalar_sources = scalar_sources.copy()
             if self.appended_rows() is not None:
                 scalar_sources=self.appended_rows().pad_sources(self.cp,scalar_sources)
+            if getattr(self, 'madwrf', None) is not None and self.madwrf.options.tracer_pblmix:
+                # &madwrf config_tracer_pblmix = 1: the held post-PBL tracer rates, coupled as MPAS couples a
+                # PBL moisture rate (madwrf_v842.SuiteMadwrf.add_pbl_sources).
+                scalar_sources=self.madwrf.add_pbl_sources(scalar_sources,mass=state.rho)
             self.sources=CudaMpasStageSourcesV842(*(self.cp.ascontiguousarray(self.cp.asarray(value))
                               for value in (sources.rho,sources.rho_u,sources.rho_theta)),scalar_sources,
                               diabatic_theta=diabatic)
@@ -2268,7 +2272,7 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             native_restart=bool(layout.configs.get('config_do_restart')),
             limited_area=bool(layout.configs.get('config_apply_lbcs',False)),chemistry=chemistry is not None,
             les=(str(layout.configs.get('config_les_model','none')).strip()!='none'
-                 or bool(layout.configs.get('config_mix_scalars',False))),device='cupy')
+                 or bool(layout.configs.get('config_mix_scalars',False))),device='cuda')
         if refusal is not None:
             raise ValueError(f'&madwrf config_madwrf_opt = 2 on the MPAS suite route: {refusal}')
         madwrf=SuiteMadwrf(config.madwrf,registry_names=names,ncells=mesh.n_cells)
@@ -2564,12 +2568,16 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             coupling.chemistry=chemistry
             dycore.chemistry=chemistry
         if madwrf is not None:
-            from .madwrf_v842 import admission_refusal
+            from .madwrf_v842 import admission_refusal, array_device
             refusal=admission_refusal(splits=False,moving=None,physics_map=None,cycles=False,native_restart=False,
-                limited_area=False,chemistry=False,les=False,device=getattr(dycore.cp,'__name__',None))
+                limited_area=False,chemistry=False,les=False,device=array_device(dycore.cp))
             if refusal is not None:
                 raise ValueError(f'&madwrf config_madwrf_opt = 2 on the MPAS suite route: {refusal}')
             coupling.madwrf=madwrf
+            if madwrf.options.tracer_pblmix:
+                # config_tracer_pblmix = 1: the driver mixes the tracer rows right after its PBL slot.
+                madwrf.bind(lambda: dycore.atmosphere.state.scalars)
+                session.madwrf=madwrf
         from ..stochastic import route_options, StochasticPhysics
         stochastic_path = getattr(arguments, 'physics_namelist', None)
         # Every RRFS suite row (hrrrv5 runs on mpasphys_rrfs_44c0849) resolves --sppt/--skeb from NOAA's RRFS v2
@@ -2616,6 +2624,13 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             session.iau_window = coupling.iau
             receipt['iau']=coupling.iau.receipt()
             print(json.dumps({'iau':receipt['iau']}),flush=True)
+        if getattr(config, 'aerosol_radiation', None) is not None:
+            from .aerosol_rad_v842 import attach_run
+            staged = attach_run(session, arguments=arguments, layout=layout, mesh=mesh, execution=execution,
+                                moving=moving, steps=steps, dt=dt)
+            if staged is not None:
+                receipt['aerosol_inputs'] = staged
+                print(json.dumps({'aerosol_inputs': staged}), flush=True)
         from . import ice_regime
         if ice_regime.wanted(config, surface_analyses=bool(getattr(arguments, 'nudging_surface_analysis', None)),
                              observations=getattr(arguments, 'obs_nudging', None) is not None):
@@ -2911,6 +2926,12 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                 previous_history=getattr(output,'extra_history',None)
                 output.extra_history=lambda: {**(previous_history() if previous_history else {}),
                                               **madwrf.history_fields(dycore.atmosphere.state.scalars)}
+            from .wrf_radiation_v842 import attach_history as _attach_eclipse_history
+            # --physics ra_sw_eclipse=1 (wrf_radiation_v842): WRF's ECMASK, ECOBSC and track on the history frames.
+            eclipse_history=_attach_eclipse_history(session,output,ncells=int(layout.dimensions['nCells']),halo=halo,
+                resumed=bool(resumed),carrier=moving.carrier if resumed else None)
+            if eclipse_history is not None:
+                receipt['wrf_eclipse_history']=eclipse_history
             solar=None
             if getattr(config,'solar_diagnostics',False):
                 # WOOF's &diagnostics config_solar_diagnostics: WRF-Solar's 26 fields after
