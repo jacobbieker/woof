@@ -4538,13 +4538,13 @@ runs two-way (`feedback = 1`, in `[experiment]` and in the band's own
 table, where it is the default): it feeds back vapour, cloud and rain, the
 parent's rain number is diagnosed from the band's rain, and the parent
 keeps its own ice, snow, graupel and ice number. **Do not run that pair
-two-way without `carry_fallout = true` (below) where cloud or rain in the
+two-way with `carry_fallout = false` (below) where cloud or rain in the
 band can be colder than 0 °C.** The
 parent freezes that water every step and keeps the ice, and the band's
 next feedback puts the water back, so water is created: in a supercell
 with the interface at 8.6 km, graupel reached 0.2 kg/kg and the run went
 non-finite after 8 minutes. Loading such a band prints a warning. In deep
-convection set `carry_fallout = true` or `feedback = 0` on the band, or run
+convection leave `carry_fallout` on, set `feedback = 0` on the band, or run
 the parent's scheme in it. Without the key the two-way pair is meant for
 bands whose ice stays above them: parent snow that melts below the interface is overwritten by the band's rain at the
 next feedback, and the band's radiation does not see the parent's ice
@@ -4552,17 +4552,23 @@ cloud above it. A tree with bands
 writes checkpoints and resumes (`--restart`) word for word; it does not
 start from a WRF restart file (wrfrst).
 
-**Rain and ice that fall through a band's interface (WRF route): set
-`carry_fallout = true` in the band's `partial_nest` table.** A band covers the
-column below its interface. By default what falls from the parent's levels
+**Rain and ice that fall through a band's interface (WRF route):
+`carry_fallout` in the band's `partial_nest` table, on by default in correct
+mode with the schemes below.** A band covers the
+column below its interface. Without the key what falls from the parent's levels
 above never enters the band, and with `feedback = 1` the band then overwrites
 the parent's levels below, so that water is gone. With the key the parent's
 fallout through the interface enters the band's top level during the same
 parent step, species by species with the ice and rain numbers. It runs with
 Thompson (`mp_physics = 8`) or Kessler (1) in band and parent, and with
 Kessler under Thompson, where everything enters as rain and the band's top
-level gives up the heat of fusion. Other schemes are refused by name with the
-key. Off, results are unchanged.
+level gives up the heat of fusion. With any other scheme the default is off
+and the run logs one line saying that this water is lost; `carry_fallout =
+true` there is refused by name. In exact mode, or with
+`woof_quirk_corrections = "none"`, the default is off.
+`carry_fallout = false` turns it off. With the key unset, a resumed run
+keeps the setting its checkpoint was written with; a configuration that sets the
+other value is refused.
 
 | two-way Thompson band, 333 m under 1 km, interface at 8.6 km | water error, share of the rain | rain at the ground under the band |
 |---|---|---|
@@ -4579,7 +4585,7 @@ key misses. With `feedback = 0` the parent keeps its water, but the band's own
 rain is too low without the key (1.38e10 against 1.93e10 kg in the supercell).
 Hex bands run no column physics, so nothing falls in them.
 
-A two-way Kessler band under Thompson that sets the key also holds the
+A two-way Kessler band under Thompson with the key on also holds the
 parent's microphysics on the levels and columns it feeds back, as a
 full-depth Kessler nest does (`nest_keeps_parent_ice`, on in correct mode).
 The pair then runs through deep convection, and closes the water as well as
