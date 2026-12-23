@@ -3702,6 +3702,20 @@ def rrtmgp_rte_frame_bytes(nz: int, p_top: float, *, longwave: bool = True,
         frame = -(-frame // 16) * 16
     return frame
 
+#: Frame bytes a level of the sedimentation kernels that keep their lane
+#: profiles in the frame at every depth.
+DEEP_FRAME_BYTES_PER_LEVEL = {
+    "morrison": 16, "milbrandt2": 8, "morrison_aero": 12, "ntu": 36}
+
+
+def _deep_frame_levels(module: str, nz: int) -> int:
+    """The level capacity ``module`` compiles past its 256-level kernel."""
+    if module == "ntu":
+        from woof.core.ntu import KMAX_TIERS
+        return next(t for t in KMAX_TIERS if nz <= t)
+    from woof.core.column_workspace import capacity
+    return capacity(nz)
+
 
 LIN_TIER_FRAME = TieredKernelFrame("lin", "LIN_KMAX", 128, 60)
 # The linear frame is evaluated at the launcher's 128/256/512 tiers.
@@ -5361,9 +5375,13 @@ def kernel_local_frame_bytes(
         modules = domain_kernel_modules(dc, prices_refl=prices_refl)
         for declaration in (LIN_TIER_FRAME, LIN_REFL_TIER_FRAME):
             if declaration.module in modules:
-                tier = next(t for t in (128, 256, 512) if t >= dc.run.nz)
+                if _deep.uses_workspace(int(dc.run.nz), declaration.module):
+                    frame = _deep.WORKSPACE_FRAME_BYTES[declaration.module]
+                else:
+                    tier = next(t for t in (128, 256, 512) if t >= dc.run.nz)
+                    frame = declaration.frame_bytes(tier)
                 frames[declaration.module] = max(
-                    frames.get(declaration.module, 0), declaration.frame_bytes(tier))
+                    frames.get(declaration.module, 0), frame)
     # Each WSM-family row prices its own launched tier. A deeper domain
     # running another scheme cannot raise this module's reservation.
     from woof.core.wsm_family import (
@@ -5394,9 +5412,23 @@ def kernel_local_frame_bytes(
     # Driver-read strict frames on sm_120 / NVRTC 13.4.92, 2026-11-01.
     for dc in exp.domains:
         if int(dc.run.mp_physics) == 13:
-            tier = next(t for t in (64, 128, 256) if int(dc.run.nz) <= t)
-            frames["sbu_ylin"] = max(frames.get("sbu_ylin", 0),
-                                     {64: 2688, 128: 5248, 256: 10368}[tier])
+            tier = next((t for t in (64, 128, 256) if int(dc.run.nz) <= t), None)
+            frames["sbu_ylin"] = max(
+                frames.get("sbu_ylin", 0),
+                _deep.WORKSPACE_FRAME_BYTES["sbu_ylin"] if tier is None
+                else {64: 2688, 128: 5248, 256: 10368}[tier])
+    # Past 256 levels these kernels keep a few profiles in the frame, at the
+    # depth they compile, on the slope of their recorded 256-level row.
+    for dc in exp.domains:
+        if not _deep.uses_workspace(int(dc.run.nz)):
+            continue
+        modules = domain_kernel_modules(dc, prices_refl=prices_refl)
+        for module, slope in DEEP_FRAME_BYTES_PER_LEVEL.items():
+            if module in modules:
+                frames[module] = max(
+                    frames.get(module, 0),
+                    KERNEL_MAX_LOCAL_SIZE_BYTES[module]
+                    + slope * (_deep_frame_levels(module, int(dc.run.nz)) - 256))
     # ``ieva`` prices per domain that turns zadvect_implicit on, at that
     # domain's own tier (as wdm6/wsm6 did before their workspace cut).
     from woof.core.ieva_constants import level_tier as ieva_level_tier
@@ -5812,7 +5844,7 @@ def generated_column_workspace_bytes(
     Only a domain deeper than 256 levels running the generated Thompson
     column, UDM, RCON, or a unit of ``column_workspace.FRAME_UNITS`` (WSM3,
     WSM5, WSM7, WDM5, WDM7, the reflectivity units, New Goddard, QNSE,
-    BouLac, SASE) allocates one
+    BouLac, SASE, Kessler, Lin, SBU-YLin, NSSL2) allocates one
     (woof.core.column_workspace): one chunk of columns at a time, sized near
     its 2 GiB budget.  The domains run one at a time, so the widest chunk
     prices it.

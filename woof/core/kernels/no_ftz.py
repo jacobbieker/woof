@@ -12,8 +12,13 @@ def module_recipe_no_ftz(name, defines=()):
         if re.fullmatch(r"[A-Z][A-Z0-9_]*", key) is None or type(value) is not int or value < 1:
             raise ValueError("kernel defines must be uppercase names and positive integers")
     from woof.core.kernels import lift_in_file_limits
-    source = ("".join(f"#define {key} {value}\n" for key,value in defines)
-              + lift_in_file_limits(module_source(name), defines))
+    text = lift_in_file_limits(module_source(name), defines)
+    given = dict(defines)
+    if "GPUWM_COLUMN_WORKSPACE" in given:
+        from woof.core import column_workspace
+        text = column_workspace.unit_to_workspace(
+            text, name, int(given[column_workspace.FRAME_UNITS[name]]))[0]
+    source = "".join(f"#define {key} {value}\n" for key,value in defines) + text
     if name in {"mskf", "mskf_aerosol_replay"}:
         from woof.core.kernels import module_options
         options = module_options(name)

@@ -1772,6 +1772,11 @@ before, so their output words do not move. Lifted so far:
 - Shin-Hong, MYJ (and its urban form), QNSE, BouLac and SASE boundary
   layers, and terrain drag (256 before). QNSE, BouLac and SASE use the same
   workspace above 256 levels; MYJ already had its own.
+- Kessler, Lin, SBU-YLin and NSSL two-moment microphysics, and the
+  Goddard and aerosol-aware Morrison reflectivity, on the shared workspace.
+- Morrison, aerosol-aware Morrison, Milbrandt-Yau and NTU microphysics.
+  These keep their arrays per thread in a longer frame, so a deep column
+  reserves more local memory on a large card; preflight prices it per level.
 
 Not yet on Metal: default Thompson (`mp_physics` 8) and the aerosol-aware
 fallout (28 and 38) do not compile for columns of 769 to 1,024 levels;

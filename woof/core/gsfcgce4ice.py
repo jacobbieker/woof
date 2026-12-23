@@ -168,8 +168,8 @@ __all__ = ["constant_table", "launch_gsfcgce4ice", "refuse_unknown_land_mask",
 
 def _aux_module(nz=40):
     from woof.core.kernels import load_module_int_defines
-    if not 1 <= nz <= 256:
-        raise ValueError('The standalone reflectivity array bound is 1..256 levels; a larger column would overrun its device workspace.')
+    if not 1 <= nz <= 1024:
+        raise ValueError('The standalone reflectivity array bound is 1..1024 levels; a larger column would overrun its device workspace.')
     return load_module_int_defines('gsfcgce4ice_aux', (('G4_AUX_KMAX', int(nz)),))
 
 

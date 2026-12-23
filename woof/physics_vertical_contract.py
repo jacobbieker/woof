@@ -190,8 +190,8 @@ MSKF_VERTICAL_LEVEL_BOUNDS = (8, None)
 # the kernel recompiles its level bound above GF_KMAX=40 through the
 # integer-define tier, so there is no fixed upper bound to declare.
 GF_VERTICAL_LEVEL_BOUNDS = (12, None)
-KESSLER_VERTICAL_LEVEL_BOUNDS = (None, 256)
-LIN_VERTICAL_LEVEL_BOUNDS = (2, 512)
+KESSLER_VERTICAL_LEVEL_BOUNDS = (None, 1024)
+LIN_VERTICAL_LEVEL_BOUNDS = (2, 1024)
 #: Ferrier-Aligo (mp_physics=5): the kernel streams the column top-down and
 #: keeps no level array (woof/core/kernels/fer_hires.cu), so there is no
 #: ceiling; two levels are the least EGCP01DRV's top-level override and one
@@ -218,9 +218,9 @@ THOMPSON_AEROSOL_VERTICAL_LEVEL_BOUNDS = (2, 1024)
 #: move to a device workspace (woof.core.column_workspace).
 UDM_VERTICAL_LEVEL_BOUNDS = (2, 1024)
 RCON_VERTICAL_LEVEL_BOUNDS = (2, 1024)
-MORRISON_VERTICAL_LEVEL_BOUNDS = (2, 256)
-MORRISON_AERO_VERTICAL_LEVEL_BOUNDS = (2, 256)
-NSSL2_VERTICAL_LEVEL_BOUNDS = (3, 256)
+MORRISON_VERTICAL_LEVEL_BOUNDS = (2, 1024)
+MORRISON_AERO_VERTICAL_LEVEL_BOUNDS = (2, 1024)
+NSSL2_VERTICAL_LEVEL_BOUNDS = (3, 1024)
 #: Milbrandt-Yau two-moment (mp_physics=9).  The same pair
 #: ``woof.core.milbrandt2.VERTICAL_LEVEL_BOUNDS`` enforces at the first
 #: call (``MY2_KMAX`` per-thread column bound, floor where the sedimentation
@@ -229,11 +229,11 @@ NSSL2_VERTICAL_LEVEL_BOUNDS = (3, 256)
 #: configuration on a host with no device -- and because until this row
 #: existed the gate SKIPPED mp=9 silently, so a 300-level Milbrandt-Yau run
 #: passed ``woof check`` and died on its first microphysics call.
-MILBRANDT2_VERTICAL_LEVEL_BOUNDS = (3, 256)
+MILBRANDT2_VERTICAL_LEVEL_BOUNDS = (3, 1024)
 #: TEMPO (named scheme, woof.microphysics_schemes): its sedimentation
 #: reads k-2..k+1 (semi-Lagrangian wi stencil) and needs nz >= 3; the GPU
 #: runtime compiles its column arrays for the domain's nz, capped here.
-TEMPO_VERTICAL_LEVEL_BOUNDS = (3, 256)
+TEMPO_VERTICAL_LEVEL_BOUNDS = (3, 1024)
 #: WDM6 (mp_physics=16): the 256-level refusal ceiling, imported from the
 #: CuPy-free constants module at the top of this file rather than retyped
 #: (``WDM6_VERTICAL_LEVEL_BOUNDS``).
@@ -249,21 +249,21 @@ WSM7_VERTICAL_LEVEL_BOUNDS = _wsm_family_bounds(24)
 #: Goddard GCE (mp_physics=97): the row's own pair
 #: (woof.core.mp_column_schemes), read rather than retyped.  Floor 2: the
 #: column kernel reads the second level's density (module_mp_gsfcgce.F:
-#: 1560); ceiling 256: the reflectivity unit's REFL_KMAX.
+#: 1560); ceiling: the dynamical core's own.
 from woof.core.mp_column_schemes import (  # noqa: E402
     MP_COLUMN_SCHEMES as _TABLE_ROWS)
 GSFCGCE_VERTICAL_LEVEL_BOUNDS = _TABLE_ROWS[97].vertical_level_bounds
 #: SBU-YLin (mp_physics=13).  ``kernels/sbu_ylin.cu`` keeps ten per-level
 #: working arrays in a fixed local frame compiled at the tiers the
-#: registry's ``column_kernel`` row lists (64, 128, 256); a deeper column
-#: is refused by the launcher.  One level is a column (the sedimentation
+#: registry's ``column_kernel`` row lists (64, 128, 256), and past them in a
+#: device workspace, to the dynamical core's 1,024.  One level is a column (the sedimentation
 #: loops simply have no interior face).
-SBU_YLIN_VERTICAL_LEVEL_BOUNDS = (1, 256)
+SBU_YLIN_VERTICAL_LEVEL_BOUNDS = (1, 1024)
 #: NTU multi-moment (mp_physics=56): two levels for the sedimentation
 #: flux, and the deepest compiled column tier of the kernel's per-column
 #: work arrays (``woof.core.ntu.KMAX_TIERS``); a deeper column would
 #: overrun them and is refused by ``woof.core.ntu.kmax_for``.
-NTU_VERTICAL_LEVEL_BOUNDS = (2, 256)
+NTU_VERTICAL_LEVEL_BOUNDS = (2, 1024)
 #: New Tiedtke (cu_physics=16).  ``kernels/ntiedtke.cu`` skips ``k >= nz-2``
 #: and loops ``k = nz-2 .. 1`` (the transcription of ``jk = klevm1, 2, -1``),
 #: so a column needs four levels before the cloud-base search has one
@@ -544,6 +544,6 @@ from woof.core.flg_levels import VERTICAL_LEVEL_BOUNDS as FLG_VERTICAL_LEVEL_BOU
 KEPS_VERTICAL_LEVEL_BOUNDS = (4, None)
 
 # CAM column pools scale dynamically with vertical extent.
-CAMMGMP_VERTICAL_LEVEL_BOUNDS = (2, 512)
+CAMMGMP_VERTICAL_LEVEL_BOUNDS = (2, 1024)
 CAMZM_VERTICAL_LEVEL_BOUNDS = (4, None)
 UWSHCU_VERTICAL_LEVEL_BOUNDS = (3, None)

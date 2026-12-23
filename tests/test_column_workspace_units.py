@@ -100,8 +100,41 @@ def test_the_bounds_and_the_registry_say_1024():
         assert row["compatible_previous_vertical_level_bounds"] == [[2, 256]]
 
 
+@pytest.mark.parametrize("key, before", [
+    ("kessler-mp1", [None, 256]), ("lin-mp2", [2, 512]),
+    ("milbrandt2mom-mp9", [3, 256]), ("morrison-mp10", [2, 256]),
+    ("sbu-ylin-mp13", [1, 256]), ("nssl2-mp18", [3, 256])])
+def test_the_other_microphysics_rows_say_1024(key, before):
+    import woof
+    options = json.loads((Path(woof.__file__).parent
+                          / "physics_registry_v2.json").read_text())[
+                              "components"]["microphysics"]["options"]
+    assert options[key]["consumers"]["vertical_level_bounds"]["maximum"] == DEEP
+    assert options[key]["compatible_previous_vertical_level_bounds"] == [before]
+
+
+@pytest.mark.parametrize("mp, unit, slope", [
+    (10, "morrison", 16), (9, "milbrandt2", 8), (40, "morrison_aero", 12),
+    (56, "ntu", 36)])
+def test_the_memory_gate_prices_a_longer_profile(mp, unit, slope):
+    from test_deep_columns import _experiment
+    from woof.core import preflight as pf
+
+    row = pf.KERNEL_MAX_LOCAL_SIZE_BYTES[unit]
+    assert pf.kernel_local_frame_bytes(_experiment(256, mp))[unit] == row
+    assert pf.kernel_local_frame_bytes(_experiment(DEEP, mp))[unit] == (
+        row + slope * (DEEP - 256))
+
+
+def test_lin_keeps_its_frame_to_512_levels():
+    assert not cw.uses_workspace(512, "lin") and cw.uses_workspace(513, "lin")
+    assert cw.workspace_bytes("lin", 512, 64) == 0
+
+
 @pytest.mark.parametrize("mp, unit", [(3, "wsm3"), (4, "wsm5"), (24, "wsm7"),
-                                      (14, "wdm5"), (26, "wdm7")])
+                                      (14, "wdm5"), (26, "wdm7"),
+                                      (1, "kessler"), (2, "lin"),
+                                      (13, "sbu_ylin"), (18, "nssl2")])
 def test_the_memory_gate_prices_the_workspace_and_not_the_deep_frame(mp, unit):
     from test_deep_columns import _experiment
     from woof.core import preflight as pf

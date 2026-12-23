@@ -104,11 +104,11 @@ def test_ntu_history_publishes_each_extra_moment(tmp_path):
     assert 'AS' in fields and 'AS_' not in fields
 
 
-@pytest.mark.parametrize('nz,tier',[(2,64),(64,64),(65,128),(128,128),(129,256),(256,256)])
+@pytest.mark.parametrize('nz,tier',[(2,64),(64,64),(65,128),(128,128),(129,256),(256,256),(257,512),(1024,1024)])
 def test_tier_bounds(nz,tier): assert kmax_for(nz)==tier
 
 def test_deeper_column_is_refused():
-    with pytest.raises(ValueError,match='overrun'): kmax_for(257)
+    with pytest.raises(ValueError,match='overrun'): kmax_for(1025)
 
 
 @pytest.mark.parametrize('mode',['equal','onebit','signedzero','nan','truncated'])

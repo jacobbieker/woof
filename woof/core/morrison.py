@@ -50,7 +50,10 @@ _COLUMN_TPB = 32
 #: _COLUMN_TPB columns (kernels/morrison.cu, mo_sediment_impl).
 _SEDIMENT_TPB = 5 * _COLUMN_TPB
 _SHALLOW_KMAX = 64
-_KMAX = 256
+_GENERIC_KMAX = 256
+#: The dynamical core's own ceiling; past 256 levels the sedimentation
+#: kernel compiles its four lane profiles (16 B a level) at the depth.
+_KMAX = 1024
 VERTICAL_LEVEL_BOUNDS = (2, _KMAX)
 # NWORK / WORK_T3D and the scratch-slot lists live in morrison_constants
 # (CPU-only) for the VRAM registry; re-exported here.
@@ -215,8 +218,15 @@ def launch_morrison(theta, qv, qc, qr, qi, qs, qg,
 
     rimed = np.int32(morr_rimed_ice)
     process = get_kernel("morrison", "mo_process")
-    sediment = get_kernel("morrison", "mo_sediment_64" if nz <= _SHALLOW_KMAX
-                          else "mo_sediment_256")
+    if nz > _GENERIC_KMAX:
+        from woof.core.column_workspace import capacity
+        from woof.core.kernels import get_kernel_int_defines
+        sediment = get_kernel_int_defines(
+            "morrison", "mo_sediment_256",
+            (("MORR_KMAX_GENERIC", capacity(nz)),))
+    else:
+        sediment = get_kernel("morrison", "mo_sediment_64"
+                              if nz <= _SHALLOW_KMAX else "mo_sediment_256")
     finalize = get_kernel("morrison", "mo_finalize")
     for col0 in range(0, ncol, chunk):
         ccols = min(chunk, ncol - col0)

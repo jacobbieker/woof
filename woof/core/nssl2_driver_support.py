@@ -25,7 +25,7 @@ from woof.core.state import DTYPE
 
 _FIELD_COUNT = 16
 _SHALLOW_KMAX = 64
-_KMAX = 256
+_KMAX = 1024
 _ELEMENT_TPB = 256
 _COLUMN_TPB = 64
 
@@ -334,6 +334,18 @@ def gather_initialize_and_sediment(
         ignored_accumulator[...] = DTYPE(0.0)
     suffix = "64" if nz <= _SHALLOW_KMAX else "256"
 
+    # Past 256 levels the sediment kernels' column arrays sit in a device
+    # workspace (woof.core.column_workspace).
+    from woof.core import column_workspace
+
+    def sediment(name, arguments):
+        unit = "nssl2_driver_support"
+        deep = (column_workspace.unit_defines(unit, nz)
+                if nz > column_workspace.FRAME_CAPACITIES[-1] else ())
+        column_workspace.launch_columns(
+            shape_kernel(unit, name, shapes, deep), unit, nz, ncol, arguments,
+            block=_COLUMN_TPB)
+
     gamma = None
     if isinstance(state, getattr(cp, "ndarray", ())):
         gamma = _velocity_gamma_table(cp.cuda.runtime.getDevice(), shapes)
@@ -378,12 +390,11 @@ def gather_initialize_and_sediment(
                 arguments.append(gamma_table[export_index - 3])
             if volume_index is not None and carry:
                 arguments.append(drag_cd[export_index-3,0])
-            shape_kernel("nssl2_driver_support", kernel_name, shapes)(
-                (column_blocks,), (_COLUMN_TPB,), tuple(arguments))
+            sediment(kernel_name, tuple(arguments))
 
         # Cloud overwrites the ignored accumulator after the other categories.
-        shape_kernel("nssl2_driver_support", f"nssl2_cloud_sediment_{suffix}", shapes)(
-            (column_blocks,), (_COLUMN_TPB,),
+        sediment(
+            f"nssl2_cloud_sediment_{suffix}",
             (air_density, temperature_k, state[_QC], state[_NC], dz,
              ignored_accumulator, step,
              np.int32(nz), np.int32(ny), np.int32(nx)))

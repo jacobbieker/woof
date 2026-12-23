@@ -102,7 +102,9 @@ from woof.physics_compat import thompson_table_root as _thompson_table_root
 _TPB = 64          # threads per block (one thread per column)
 _VALIDATION_TPB = 256
 _KMAX = 256        # matches KESS_KMAX in kernels/kessler.cu
-KESSLER_VERTICAL_LEVEL_BOUNDS = (None, _KMAX)
+#: A deeper column keeps its arrays in a device workspace
+#: (woof.core.column_workspace), to the dynamical core's 1,024 levels.
+KESSLER_VERTICAL_LEVEL_BOUNDS = (None, 1024)
 
 # ---------------------------------------------------------------------------
 # WRF specified-zone ring exclusion (solve_em.F:3618-3639)
@@ -596,11 +598,17 @@ def launch_kessler(t, qv, qc, qr, rho, pii, z, dz8w, rainnc, rainncv,
         raise ValueError(f"nz={nz} exceeds the Kessler kernel's per-thread "
                          "column storage KESS_KMAX="
                          f"{KESSLER_VERTICAL_LEVEL_BOUNDS[1]}")
-    kern = get_kernel("kessler", "kessler_column")
-    blocks = (ny * nx + _TPB - 1) // _TPB
-    kern((blocks,), (_TPB,),
+    from woof.core import column_workspace
+    if nz > _KMAX:
+        from woof.core.kernels import get_kernel_int_defines
+        kern = get_kernel_int_defines(
+            "kessler", "kessler_column",
+            column_workspace.unit_defines("kessler", nz))
+    else:
+        kern = get_kernel("kessler", "kessler_column")
+    column_workspace.launch_columns(kern, "kessler", nz, ny * nx,
          (t, qv, qc, qr, rho, pii, z, dz8w, rainnc, rainncv,
-          DTYPE(dt), np.int32(nz), np.int32(ny), np.int32(nx)))
+          DTYPE(dt), np.int32(nz), np.int32(ny), np.int32(nx)), block=_TPB)
 
 
 @_ad_seam('microphysics._apply_kessler')

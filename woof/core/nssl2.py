@@ -16,7 +16,7 @@ from woof.core.state import DTYPE
 
 
 _SHALLOW_KMAX = 64
-_KMAX = 256
+_KMAX = 1024
 VERTICAL_LEVEL_BOUNDS = (3, _KMAX)
 _COLUMN_TPB = 64
 
@@ -719,12 +719,19 @@ def _launch_sedimentation(category, fields, surfaces, dt_s):
             raise ValueError(f"{name} must be C-contiguous")
 
     suffix = "64" if nz <= _SHALLOW_KMAX else "256"
-    kernel = get_kernel("nssl2", f"nssl2_{category}_sediment_{suffix}")
+    name = f"nssl2_{category}_sediment_{suffix}"
     ncol = ny * nx
-    blocks = (ncol + _COLUMN_TPB - 1) // _COLUMN_TPB
-    kernel((blocks,), (_COLUMN_TPB,),
+    # Past 256 levels the column arrays sit in a device workspace.
+    from woof.core import column_workspace
+    if nz > column_workspace.FRAME_CAPACITIES[-1]:
+        from woof.core.kernels import get_kernel_int_defines
+        kernel = get_kernel_int_defines(
+            "nssl2", name, column_workspace.unit_defines("nssl2", nz))
+    else:
+        kernel = get_kernel("nssl2", name)
+    column_workspace.launch_columns(kernel, "nssl2", nz, ncol,
            (*fields.values(), *(value for _, value in surfaces), step,
-            np.int32(nz), np.int32(ny), np.int32(nx)))
+            np.int32(nz), np.int32(ny), np.int32(nx)), block=_COLUMN_TPB)
 
 
 def launch_rain_sedimentation(

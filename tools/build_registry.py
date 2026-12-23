@@ -5886,6 +5886,7 @@ _COLUMN_KERNEL_ROWS: dict[int, dict] = {
         "entry": "sbu_ylin_column",
         "level_define": "SBU_KMAX",
         "level_tiers": [64, 128, 256],
+        "workspace_levels": 1024,
         "species": ["qv", "qc", "qr", "qi", "qs"],
         "state_fields": ["rimi"],
         "surface_slots": ["mp_rainnc", "mp_rainncv", "mp_sr"],
@@ -6101,6 +6102,18 @@ def _consumer_rows(registry: dict) -> None:
         "QNSE_VERTICAL_LEVEL_BOUNDS": [[4, 256]],
         "BOULAC_VERTICAL_LEVEL_BOUNDS": [[3, 256]],
         "SASE_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
+        # The other microphysics schemes (fork, 1.2.10).
+        "KESSLER_VERTICAL_LEVEL_BOUNDS": [[None, 256]],
+        "LIN_VERTICAL_LEVEL_BOUNDS": [[2, 512]],
+        "MORRISON_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
+        "MORRISON_AERO_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
+        "MILBRANDT2_VERTICAL_LEVEL_BOUNDS": [[3, 256]],
+        "NSSL2_VERTICAL_LEVEL_BOUNDS": [[3, 256]],
+        "SBU_YLIN_VERTICAL_LEVEL_BOUNDS": [[1, 256]],
+        "NTU_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
+        "GSFCGCE_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
+        "TEMPO_VERTICAL_LEVEL_BOUNDS": [[3, 256]],
+        "CAMMGMP_VERTICAL_LEVEL_BOUNDS": [[2, 512]],
     }
 
     def bounds_row(component_id: str, option_id: str):
@@ -6245,10 +6258,11 @@ def _consumer_rows(registry: dict) -> None:
             row = copy.deepcopy(_COLUMN_KERNEL_ROWS[mp])
             maximum = getattr(vertical, _VERTICAL_BOUND_SOURCES[
                 "microphysics"][option_id][1])[1]
-            if row["level_tiers"][-1] != maximum:
+            deepest = row.get("workspace_levels", row["level_tiers"][-1])
+            if deepest != maximum:
                 raise RuntimeError(
-                    f"column_kernel row {mp}: largest tier "
-                    f"{row['level_tiers'][-1]} != vertical bound {maximum}")
+                    f"column_kernel row {mp}: deepest column "
+                    f"{deepest} != vertical bound {maximum}")
             rows["column_kernel"] = row
         rows["offline_child"] = dict(_OFFLINE_CHILD_ROWS[mp])
         if mp == 0:

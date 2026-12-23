@@ -72,7 +72,7 @@ class ColumnScheme:
     restart_identity: str
     #: ``(minimum, maximum)`` levels: the kernel reads the second level's
     #: density, and the reflectivity unit's REFL_KMAX ceiling is 256.
-    vertical_level_bounds: tuple[int, int] = (2, 256)
+    vertical_level_bounds: tuple[int, int] = (2, 1024)
 
 
 MP_COLUMN_SCHEMES: dict[int, ColumnScheme] = {
@@ -90,7 +90,7 @@ MP_COLUMN_SCHEMES: dict[int, ColumnScheme] = {
         refl_entry="gsfcgce_refl_column",
         refl_species="woof.core.gsfcgce_constants:refl_species",
         restart_identity="gsfcgce-three-ice-wrf-v4.6.1-v1",
-        vertical_level_bounds=(2, 256),
+        vertical_level_bounds=(2, 1024),
     ),
 }
 
@@ -209,11 +209,14 @@ def launch_refl(row: ColumnScheme, th, pii, p, qv, qr, qs, qg, refl,
         rc = native_radar_materials()
     else:
         rc = radar_init()
-    kernel = get_kernel_int_defines(row.refl_unit, row.refl_entry,
-                                    (("REFL_KMAX", kernel_capacity(nz)),))
-    blocks = (ny * nx + _COLUMN_TPB - 1) // _COLUMN_TPB
+    from woof.core import column_workspace
+    kernel = get_kernel_int_defines(
+        row.refl_unit, row.refl_entry,
+        column_workspace.unit_defines(row.refl_unit, nz)
+        if column_workspace.uses_workspace(nz)
+        else (("REFL_KMAX", kernel_capacity(nz)),))
     f32 = np.float32
-    kernel((blocks,), (_COLUMN_TPB,),
+    column_workspace.launch_columns(kernel, row.refl_unit, nz, ny * nx,
            (th, pii, p, qv, qr, qs, qg, _device_tables(),
             np.float64(rc.k_w), np.float64(rc.m_w_0.real),
             np.float64(rc.m_w_0.imag), np.float64(rc.m_i_0.real),
@@ -222,7 +225,7 @@ def launch_refl(row: ColumnScheme, th, pii, p, qv, qr, qs, qg, refl,
             f32(rp["xcg3"]), f32(rp["xcg4"]), f32(rp["xcre1"]),
             f32(rp["xcre4"]), f32(rp["xocms"]), f32(rp["xocmg"]),
             f32(rp["n0g"]), np.int32(use_qs), np.int32(use_qg), refl,
-            np.int32(nz), np.int32(ny), np.int32(nx)))
+            np.int32(nz), np.int32(ny), np.int32(nx)), block=_COLUMN_TPB)
 
 
 def apply(state, cfg, dt: float, *, refl_10cm_due: bool = False):

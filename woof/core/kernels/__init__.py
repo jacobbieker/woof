@@ -2132,6 +2132,8 @@ def time_reversed_upwind(name: str, text: str, defines) -> str:
 #: run admitted before compiles exactly what it compiled (refusal audit,
 #: 3 Dec 2026).
 LIFTABLE_LIMIT_DEFINES = frozenset(("YSU_KMAX", "MSKF_KMAX", "SHINHONG_KMAX",
+                                    "KESS_KMAX", "NSSL2_KMAX_GENERIC",
+                                    "MORR_KMAX_GENERIC", "MY2_KMAX_GENERIC",
                                     # Thompson fallout capacities above 256
                                     # levels (woof.core.thompson_deep, 3.0.18).
                                     "THOMPSON_KMAX_GENERIC",

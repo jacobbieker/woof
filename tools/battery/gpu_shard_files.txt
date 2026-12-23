@@ -2668,6 +2668,7 @@ tests/test_partial_nest_run.py
 tests/test_partial_nest_wrf471_oracle.py
 tests/test_pbl_qnse_boulac_256_levels.py
 tests/test_pbl_1024_levels_gpu.py
+tests/test_mp_1024_levels_gpu.py
 tests/test_pd_advection_block.py
 tests/test_physics_256_levels_gpu.py
 tests/test_qnse_metal_tile_reduction.py

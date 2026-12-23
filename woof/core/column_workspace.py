@@ -54,14 +54,35 @@ FRAME_UNITS = {
     "qnsepbl": "QNSE_KMAX",
     "boulac": "BOULAC_KMAX",
     "sase": "SASE_KMAX",
+    "kessler": "KESS_KMAX",
+    "lin": "LIN_KMAX",
+    "lin_refl": "REFL_KMAX",
+    "gsfcgce_refl": "REFL_KMAX",
+    "morrison_aero_refl": "REFL_KMAX",
+    "sbu_ylin": "SBU_KMAX",
+    "nssl2": "NSSL2_KMAX_GENERIC",
+    "nssl2_driver_support": "NSSL2_KMAX_GENERIC",
+    "nssl2_shape_driver": "NSSL2_KMAX_GENERIC",
 }
 
-#: Units where only some entry kernels hold column arrays, each in its own
-#: body.  The others keep their signature and launch.
+_NSSL2_DRIVER_ENTRIES = frozenset(
+    f"nssl2_{name}_sediment_{suffix}"
+    for name in ("cloud", "rain", "ice", "snow", "graupel", "hail")
+    for suffix in ("64", "256")) | {
+    "nssl2_graupel_sediment_cached_256", "nssl2_hail_sediment_cached_256"}
+
+#: Units where only some entry kernels reach column arrays (their own or a
+#: called function's).  The others keep their signature and launch.
 WORKSPACE_ENTRIES = {
     "sase": frozenset({
         "sase_vertical_channel", "sase_thomas_momentum", "sase_thomas_scalar",
         "sase_moist_n2", "sase_plume_vent_flux"}),
+    "sbu_ylin": frozenset({"sbu_ylin_column"}),
+    "nssl2": _NSSL2_DRIVER_ENTRIES - {
+        "nssl2_cloud_sediment_64", "nssl2_cloud_sediment_256",
+        "nssl2_graupel_sediment_cached_256", "nssl2_hail_sediment_cached_256"},
+    "nssl2_driver_support": _NSSL2_DRIVER_ENTRIES,
+    "nssl2_shape_driver": _NSSL2_DRIVER_ENTRIES,
 }
 
 #: Integer constants a unit's array bounds name beside its capacity.
@@ -83,6 +104,15 @@ WORKSPACE_FRAME_BYTES = {
     "qnsepbl": 1024,
     "boulac": 1024,
     "sase": 1024,
+    "kessler": 1024,
+    "lin": 1024,
+    "lin_refl": 1024,
+    "gsfcgce_refl": 1024,
+    "morrison_aero_refl": 1024,
+    "sbu_ylin": 1024,
+    "nssl2": 1024,
+    "nssl2_driver_support": 1024,
+    "nssl2_shape_driver": 1024,
 }
 
 #: Entry kernels of :data:`FRAME_UNITS` that run one thread for one column
@@ -132,6 +162,10 @@ def capacity(nz: int) -> int:
     return -(-nz // DEEP_STEP) * DEEP_STEP
 
 
+#: Units whose in-frame ladder already went past 256 levels.
+FRAME_LIMITS = {"lin": 512, "lin_refl": 512}
+
+
 #: Units that never take the workspace on Metal.  Through it WSM7 and WDM7 gave
 #: whole threadgroups other words for the same columns, in a share of launches
 #: that changed from process to process; with their arrays in thread memory
@@ -144,7 +178,7 @@ METAL_FRAME_LEVELS = {"goddard": 128}
 
 def uses_workspace(nz: int, unit: str = "", backend: str | None = None) -> bool:
     """``backend`` is the card's being priced; a launch leaves it to the running one."""
-    limit = FRAME_CAPACITIES[-1]
+    limit = FRAME_LIMITS.get(unit, FRAME_CAPACITIES[-1])
     if unit in METAL_THREAD_MEMORY or unit in METAL_FRAME_LEVELS:
         from woof.backend import active
         if (backend or active()) == "mlx":
@@ -268,11 +302,56 @@ _UNIT_DECLARATION = re.compile(
     r"(?P<items>[A-Za-z_]\w*[ \t]*\[[^\]\n]*\]\s*(?:=\s*\{0?\}\s*)?"
     r"(?:,\s*[A-Za-z_]\w*[ \t]*\[[^\]\n]*\]\s*(?:=\s*\{0?\}\s*)?)*);")
 _UNIT_VIEWS = re.compile(r"(?m)^[ \t]*(?P<type>GArray<(?:GReal|float),\d>)[ \t]+\w+=\{.*;[ \t]*$")
+_UNIT_TABLE = re.compile(
+    r"(?m)^(?P<indent>[ \t]*)(?P<type>float|double|int)[ \t]+(?P<name>\w+)[ \t]*"
+    r"\[(?P<bound>[^\]\n]*)\][ \t]*\[(?P<row>\d+)\][ \t]*;")
 _UNIT_ITEM = re.compile(r"([A-Za-z_]\w*)[ \t]*\[([^\]\n]*)\]\s*(=\s*\{0?\})?")
+#: The head of a device function template, up to its opening brace.
+_UNIT_IMPLEMENTATION = re.compile(
+    r"template <[^<>]*>\s*__device__[^{};]*\{")
 _ENTRY = re.compile(r'extern "C" __global__\s+void\s+(\w+)\s*\(')
 #: The block's row of a per-block reduction table (kernels/sase.cu).
 _BLOCK_ROW = re.compile(r"\bnblocks \+ blockIdx\.x\b")
 _COLUMN_INDEX = re.compile(r"blockIdx\.x\s*\*\s*blockDim\.x\s*\+\s*threadIdx\.x")
+
+
+def _functions(code: str) -> dict[str, str]:
+    """Name -> body of every function in comment-free ``code``."""
+    found, depth, start, last = {}, 0, 0, 0
+    for match in re.finditer(r"[{}]", code):
+        if match.group() == "{":
+            if depth == 0:
+                start = match.start()
+            depth += 1
+            continue
+        depth -= 1
+        if depth == 0:
+            head = code[last:start]
+            name = re.search(r"\b(\w+)\s*\((?:[^()]|\([^()]*\))*\)\s*$", head)
+            if name:
+                found[name.group(1)] = (found.get(name.group(1), "")
+                                        + code[start:match.end()])
+            last = match.end()
+    return found
+
+
+def array_entries(text: str) -> frozenset[str]:
+    """The entry kernels of a rewritten unit whose calls reach a workspace
+    slot, followed through every function the unit defines."""
+    code = re.sub(r"(?m)^[ \t]*#[^\n]*(?:\\\n[^\n]*)*", "", _strip_comments(text))
+    bodies = _functions(code)
+    reach = {name for name, body in bodies.items()
+             if re.search(r"\bgpuwm_cws\(\d", body)}
+    calls = {name: set(re.findall(r"\b(\w+)\s*(?:<[^<>;]*>)?\s*\(", body))
+             for name, body in bodies.items()}
+    while True:
+        more = {name for name, called in calls.items()
+                if name not in reach and called & reach}
+        if not more:
+            break
+        reach |= more
+    return frozenset(m.group(1) for m in _ENTRY.finditer(code)
+                     if m.group(1) in reach)
 
 
 def _strip_comments(text: str) -> str:
@@ -322,7 +401,21 @@ def unit_to_workspace(text: str, unit: str, cap: int) -> tuple[str, int]:
             pointers.insert(0, f"{kind} {', '.join(kept)};")
         return match.group("indent") + " ".join(pointers)
 
-    body = _UNIT_DECLARATION.sub(declaration, text)
+    def table(match):
+        """``float q[KMAX + 1][5];`` becomes a pointer to rows of 5."""
+        nonlocal offset, moved
+        kind, name, bound, row = match.group("type", "name", "bound", "row")
+        if not sized.search(bound):
+            return match.group(0)
+        offset = -(-offset // _ALIGN) * _ALIGN
+        count = _elements(sized.sub(str(int(cap)), bound), macro, cap)
+        at = offset
+        offset += _UNIT_SIZES[kind] * count * int(row)
+        moved += 1
+        return (f"{match.group('indent')}{kind} (*{name})[{row}] = "
+                f"({kind}(*)[{row}])gpuwm_cws({at}ull);")
+
+    body = _UNIT_TABLE.sub(table, _UNIT_DECLARATION.sub(declaration, text))
     # One view per statement (kernels/goddard.cu): Metal gives a declaration
     # one address space, and only some of the viewed arrays moved.
     body = _UNIT_VIEWS.sub(lambda m: re.sub(
@@ -339,14 +432,31 @@ def unit_to_workspace(text: str, unit: str, cap: int) -> tuple[str, int]:
     entries = list(_ENTRY.finditer(body))
     if not entries:
         raise ValueError(f"{unit}: no entry kernel found")
-    pieces, last = [], 0
     holders = WORKSPACE_ENTRIES.get(unit)
+    shared_index = False
+    if holders is not None:
+        missed = array_entries(body) ^ holders
+        if missed:
+            raise ValueError(f"{unit}: WORKSPACE_ENTRIES disagrees with the "
+                             f"entries that reach column arrays: {sorted(missed)}")
+        # A column index formed in the called function reads the launch's
+        # first column from shared memory, as the arrays' base is read.
+        code = body
+        for match in reversed(list(_UNIT_IMPLEMENTATION.finditer(code))):
+            end = body.find("\n}", match.end())
+            part = body[match.end():end]
+            if "gpuwm_cws(" not in part:
+                continue
+            part, count = _COLUMN_INDEX.subn(
+                "gpuwm_col0_shared[0]+blockIdx.x*blockDim.x+threadIdx.x",
+                part, count=1)
+            if count:
+                body = body[:match.end()] + part + body[end:]
+                shared_index = True
+        entries = list(_ENTRY.finditer(body))
+    pieces, last = [], 0
     for n, match in enumerate(entries):
         if holders is not None and match.group(1) not in holders:
-            end = entries[n + 1].start() if n + 1 < len(entries) else len(body)
-            if "gpuwm_cws(" in body[match.end():end]:
-                raise ValueError(f"{unit}: {match.group(1)} holds column "
-                                 "arrays and is not in WORKSPACE_ENTRIES")
             continue
         depth, k = 1, match.end()
         while depth:
@@ -360,18 +470,26 @@ def unit_to_workspace(text: str, unit: str, cap: int) -> tuple[str, int]:
             "gpuwm_col0+blockIdx.x*blockDim.x+threadIdx.x",
             body[brace + 1:close], count=1)
         tail = own + body[close:end]
-        if not count and match.group(1) not in _ONE_THREAD_ENTRIES:
+        if (not count and not shared_index
+                and match.group(1) not in _ONE_THREAD_ENTRIES):
             raise ValueError(f"{unit}: {match.group(1)} has no "
                              "one-thread-per-column index")
         tail = _BLOCK_ROW.sub(
             "nblocks + gpuwm_col0 / blockDim.x + blockIdx.x", tail)
         pieces += [body[last:k - 1], ", char* gpuwm_cws_param, int gpuwm_col0)",
                    body[k:brace + 1],
-                   "\n    if(threadIdx.x==0)gpuwm_cws_shared[0]=gpuwm_cws_param;__syncthreads();",
+                   "\n    if(threadIdx.x==0)gpuwm_cws_shared[0]=gpuwm_cws_param;"
+                   + ("if(threadIdx.x==0)gpuwm_col0_shared[0]=gpuwm_col0;"
+                      if shared_index else "") + "__syncthreads();",
                    tail]
         last = end
-    pieces.append(body[last:])  # entries after the last one that takes it
-    return _PRELUDE.format(stride=stride) + "".join(pieces), stride
+    pieces.append(body[last:])
+    prelude = _PRELUDE.format(stride=stride)
+    if shared_index:
+        prelude = prelude.replace("char* gpuwm_cws_shared[1];\n",
+                                  "char* gpuwm_cws_shared[1];\n"
+                                  "__shared__ int gpuwm_col0_shared[1];\n")
+    return prelude + "".join(pieces), stride
 
 
 @lru_cache(maxsize=None)

@@ -48,8 +48,11 @@ _FIELD2 = ("rainnc", "rainncv", "snownc", "snowncv", "graupelnc",
 
 #: Column array tiers: the kernel's per-column work arrays are sized at
 #: compile time.  A deeper column would overrun them, so it is refused.
-KMAX_TIERS = (64, 128, 256)
+KMAX_TIERS = (64, 128, 256, 512, 1024)
 VERTICAL_LEVEL_BOUNDS = (2, KMAX_TIERS[-1])
+#: The tier the recorded frame census compiles (:func:`frame_module`);
+#: deeper tiers are priced on its slope.
+CENSUS_KMAX = 256
 #: WRF Registry rconfig CCNTY default (Registry.EM_COMMON:2429).
 CCNTY_DEFAULT = 2
 CCNTY_CHOICES = (1, 2, 3, 4)
@@ -473,12 +476,13 @@ def init_state(state, cfg, *, restart: bool) -> dict:
 def frame_module():
     """Measure the widest admitted depth image, including the staged driver.
 
-    Production selects 64, 128 or 256 levels. The current-platform depth
+    Production selects 64, 128 or 256 levels (512 or 1,024 for a deeper
+    column, priced at 36 B a level past this one). The current-platform depth
     sweep reads 2344, 4648 and 9256 bytes in both modes on sm_120. Measuring
-    the deepest tier avoids recording only the inactive column wrapper.
+    the 256 tier avoids recording only the inactive column wrapper.
     """
     import cupy as cp
-    kmax = KMAX_TIERS[-1]
+    kmax = CENSUS_KMAX
     return _module(cp.cuda.Device().id, kmax), module_source(kmax)
 
 

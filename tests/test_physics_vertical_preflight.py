@@ -51,7 +51,7 @@ def _selection(nz: int, **overrides):
         # ktf-8, the stencil then reaches ktf-1); no upper bound -- the
         # kernel recompiles its level bound through the int-define tier.
         ("Grell-Freitas cumulus", {"cu_physics": 3}, 12, 11),
-        ("Kessler microphysics", {"mp_physics": 1}, 256, 257),
+        ("Kessler microphysics", {"mp_physics": 1}, 1024, 1025),
         ("WSM6 microphysics", {"mp_physics": 6}, 2, 1),
         ("WSM6 microphysics", {"mp_physics": 6}, 1024, 1025),
         ("Thompson microphysics", {"mp_physics": 8}, 2, 1),
@@ -59,13 +59,13 @@ def _selection(nz: int, **overrides):
         # (woof.core.thompson_deep, refusal audit row 26).
         ("Thompson microphysics", {"mp_physics": 8}, 1024, 1025),
         ("Morrison microphysics", {"mp_physics": 10}, 2, 1),
-        ("Morrison microphysics", {"mp_physics": 10}, 256, 257),
+        ("Morrison microphysics", {"mp_physics": 10}, 1024, 1025),
         ("NSSL-2 microphysics", {"mp_physics": 18}, 3, 2),
-        ("NSSL-2 microphysics", {"mp_physics": 18}, 256, 257),
+        ("NSSL-2 microphysics", {"mp_physics": 18}, 1024, 1025),
         # The four rows the if/elif dispatch never had (audit R-020): each
         # scheme enforced its bound at the first call and nowhere earlier.
         ("Milbrandt-Yau microphysics", {"mp_physics": 9}, 3, 2),
-        ("Milbrandt-Yau microphysics", {"mp_physics": 9}, 256, 257),
+        ("Milbrandt-Yau microphysics", {"mp_physics": 9}, 1024, 1025),
         ("WDM6 microphysics", {"mp_physics": 16}, 2, 1),
         ("WDM6 microphysics", {"mp_physics": 16}, 1024, 1025),
         ("P3 microphysics", {"mp_physics": 50}, 1, 0),

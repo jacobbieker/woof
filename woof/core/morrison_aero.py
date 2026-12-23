@@ -57,7 +57,9 @@ MA_CONSTANT_NAMES: tuple[str, ...] = (
 #: Local sedimentation profiles are sized by a compile-time tier.
 from woof.state_serialization_contract import MORRISON_AEROSOL_RESTART_FIELDS as AERO_DIAGNOSTIC_FIELDS
 KMAX_TIERS = (64, 256)
-VERTICAL_LEVEL_BOUNDS = (2, KMAX_TIERS[-1])
+#: Past the tiers the depth itself, to the dynamical core's ceiling (12 B a
+#: level in the sedimentation lanes).
+VERTICAL_LEVEL_BOUNDS = (2, 1024)
 
 _CELL_TPB = 128
 _SEDIMENT_TPB = 128           # four warps, three columns per warp
@@ -103,7 +105,8 @@ def _device_constants(morr_rimed_ice: int, activation_temperature: str):
 
 def _kernel(func: str, nz: int, activation_temperature: str, positive_sedimentation=False):
     from woof.core.kernels.no_ftz import get_kernel_no_ftz
-    tier = next(t for t in KMAX_TIERS if nz <= t)
+    from woof.core.column_workspace import capacity
+    tier = next((t for t in KMAX_TIERS if nz <= t), None) or capacity(nz)
     return get_kernel_no_ftz("morrison_aero", func, (("MA_KMAX", tier), ("MA_T0_MILLIKELVIN", 300000 if activation_temperature == "wrf" else 273150))
                              + ((("MA_POSITIVE_SEDIMENTATION", 1),) if positive_sedimentation else ()))
 
@@ -319,8 +322,11 @@ def launch_refl_morrison_aero(qv,qr,nr,qs,ns,qg,ng,t,p,refl,*,morr_rimed_ice=1,m
         return
     rc,bins=_radar_device(morr_rimed_ice)
     _,_,materials=radar_products(morr_rimed_ice)
-    kernel=get_kernel_no_ftz("morrison_aero_refl","refl10cm_morrison_aero_column",(("REFL_KMAX",nz),))
-    kernel(((ny*nx+31)//32,), (32,), (qv,qr,nr,qs,ns,qg,ng,t,p,bins,*map(np.float64,materials),rc,refl,np.int32(nz),np.int32(ny),np.int32(nx)))
+    from woof.core import column_workspace
+    defines=(column_workspace.unit_defines("morrison_aero_refl",nz) if column_workspace.uses_workspace(nz)
+             else (("REFL_KMAX",nz),))
+    kernel=get_kernel_no_ftz("morrison_aero_refl","refl10cm_morrison_aero_column",defines)
+    column_workspace.launch_columns(kernel,"morrison_aero_refl",nz,ny*nx,(qv,qr,nr,qs,ns,qg,ng,t,p,bins,*map(np.float64,materials),rc,refl,np.int32(nz),np.int32(ny),np.int32(nx)))
 
 
 def apply(state, cfg, dt, *, refl_10cm_due=False):

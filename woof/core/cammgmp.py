@@ -58,8 +58,8 @@ from woof.core.cam5_memory import CAMMGMP_R8_SLOTS_PER_LEVEL
 #: Device bytes one call may spend on the pools.
 from woof.core.cam5_memory import CAMMGMP_WORKSPACE_BUDGET_BYTES
 #: The scheme's own level bounds: dropmixnuc forms zs(pver-1) from two
-#: layers, so one layer is meaningless; 512 bounds the pool, not physics.
-VERTICAL_LEVEL_BOUNDS = (2, 512)
+#: layers, so one layer is meaningless; the dynamical core's 1,024 bounds the pool.
+VERTICAL_LEVEL_BOUNDS = (2, 1024)
 
 #: Mass-level float32 inputs (nz, ny, nx), kernel order.
 from woof.core.cam5_memory import CAMMGMP_MASS_INPUTS

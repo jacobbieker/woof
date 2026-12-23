@@ -58,6 +58,9 @@ class ColumnKernel:
     entry: str
     level_define: str
     level_tiers: tuple[int, ...]
+    #: Deepest column: past the last tier the arrays sit in a device
+    #: workspace (woof.core.column_workspace).
+    workspace_levels: int
     species: tuple[str, ...]
     state_fields: tuple[str, ...]
     surface_slots: tuple[str, ...]
@@ -74,9 +77,12 @@ class ColumnKernel:
         for tier in self.level_tiers:
             if nz <= tier:
                 return tier
+        if nz <= self.workspace_levels:
+            from woof.core.column_workspace import capacity
+            return capacity(nz)
         raise ValueError(
             f"mp_physics={self.selector} ({self.module}) is compiled for at "
-            f"most {self.level_tiers[-1]} mass levels; this domain has {nz}")
+            f"most {self.workspace_levels} mass levels; this domain has {nz}")
 
 
 def _parse_row(selector: int, row: dict) -> ColumnKernel:
@@ -100,7 +106,9 @@ def _parse_row(selector: int, row: dict) -> ColumnKernel:
     return ColumnKernel(
         selector=int(selector), module=str(row["module"]),
         entry=str(row["entry"]), level_define=str(row["level_define"]),
-        level_tiers=tiers, species=species,
+        level_tiers=tiers,
+        workspace_levels=int(row.get("workspace_levels", tiers[-1])),
+        species=species,
         state_fields=tuple(row.get("state_fields", ())),
         surface_slots=surface, inputs=inputs)
 
@@ -172,13 +180,19 @@ def launch_column_kernel(row: ColumnKernel, theta, species: dict,
     args = tuple(v for _, v in volume) + tuple(v for _, v in plane)
     from woof.core.kernels import get_kernel, get_kernel_int_defines
     ncol = ny * nx
-    blocks = (ncol + _COLUMN_TPB - 1) // _COLUMN_TPB
+    from woof.core import column_workspace
+    deep = nz > row.level_tiers[-1]
     kernel = (get_kernel(row.module, row.entry)
               if capacity == row.level_tiers[0] else
               get_kernel_int_defines(row.module, row.entry,
-                                     ((row.level_define, capacity),)))
-    kernel((blocks,), (_COLUMN_TPB,),
-           args + (DTYPE(dt), np.int32(nz), np.int32(ny), np.int32(nx)))
+                                     column_workspace.unit_defines(row.module, nz)
+                                     if deep else ((row.level_define, capacity),)))
+    args += (DTYPE(dt), np.int32(nz), np.int32(ny), np.int32(nx))
+    if deep:
+        column_workspace.launch(kernel, row.module, nz, ncol, args,
+                                block=_COLUMN_TPB)
+    else:
+        kernel(((ncol + _COLUMN_TPB - 1) // _COLUMN_TPB,), (_COLUMN_TPB,), args)
 
 
 def prepare_inputs(state):

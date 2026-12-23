@@ -9,7 +9,10 @@ import numpy as np
 from woof.core.kernels import get_kernel, get_kernel_int_defines
 
 
-VERTICAL_LEVEL_BOUNDS = (2, 512)
+VERTICAL_LEVEL_BOUNDS = (2, 1024)
+#: Compiled depths that keep the arrays in the thread's frame; a deeper
+#: column keeps them in a device workspace (woof.core.column_workspace).
+FRAME_TIERS = (128, 256, 512)
 
 
 def launch_lin(theta, qv, qc, qr, qi, qs, qg, rho, pii, pressure, z, dz, ht,
@@ -19,8 +22,8 @@ def launch_lin(theta, qv, qc, qr, qi, qs, qg, rho, pii, pressure, z, dz, ht,
     if len(theta.shape) != 3:
         raise ValueError(f"Lin fields must be 3-D, got {theta.shape}")
     nz, ny, nx = theta.shape
-    if nz < 2 or nz > 512:
-        raise ValueError(f"Lin needs 2..512 levels to retain complete sedimentation, got {nz}")
+    if nz < 2 or nz > 1024:
+        raise ValueError(f"Lin needs 2..1024 levels to retain complete sedimentation, got {nz}")
     if not np.isfinite(dt) or dt <= 0:
         raise ValueError(f"dt must be finite and positive, got {dt}")
     volumes = (theta,qv,qc,qr,qi,qs,qg,rho,pii,pressure,z,dz)
@@ -31,12 +34,17 @@ def launch_lin(theta, qv, qc, qr, qi, qs, qg, rho, pii, pressure, z, dz, ht,
     for a in surfaces:
         if a.shape != (ny,nx) or a.dtype != np.float32 or not a.flags.c_contiguous:
             raise ValueError("Lin surfaces must be contiguous float32 (ny,nx)")
-    capacity = next(tier for tier in (128,256,512) if tier >= nz)
-    if kernel is None:
+    from woof.core import column_workspace
+    deep = column_workspace.uses_workspace(nz, "lin")  # past the 512 tier
+    if deep:
+        kernel = get_kernel_int_defines("lin", "lin_column",
+                                        column_workspace.unit_defines("lin", nz))
+    elif kernel is None:
+        capacity = next(tier for tier in FRAME_TIERS if tier >= nz)
         kernel = (get_kernel("lin", "lin_column") if capacity == 128 else
                   get_kernel_int_defines("lin", "lin_column", (("LIN_KMAX", capacity),)))
     ncol = ny*nx
-    kernel(((ncol+31)//32,), (32,),
+    column_workspace.launch_columns(kernel, "lin", nz, ncol,
            (*volumes, ht, rainnc, rainncv, snownc, snowncv, graupelnc,
             graupelncv, sr, np.float32(dt), np.int32(nz), np.int32(ncol)))
 
@@ -79,11 +87,14 @@ def launch_refl10cm_lin(qv, qr, qs, qg, t, p, refl):
     from woof.core.refl import _device_tables, radar_init, _check_fields
     nz, ny, nx = refl.shape
     _check_fields(dict(qv=qv,qr=qr,qs=qs,qg=qg,t=t,p=p,refl=refl),refl.shape)
-    if nz > 512:
-        raise ValueError("Lin radar columns above 512 levels cannot retain the melting-level scan")
+    if nz > 1024:
+        raise ValueError("Lin radar columns above 1024 levels cannot retain the melting-level scan")
     rc=radar_init(0)
-    kernel=get_kernel_int_defines("lin_refl", "refl10cm_lin_column", (("REFL_KMAX",nz),))
-    kernel(((ny*nx+31)//32,),(32,),
+    from woof.core import column_workspace
+    defines=(column_workspace.unit_defines("lin_refl",nz) if column_workspace.uses_workspace(nz,"lin_refl")
+             else (("REFL_KMAX",nz),))
+    kernel=get_kernel_int_defines("lin_refl", "refl10cm_lin_column", defines)
+    column_workspace.launch_columns(kernel, "lin_refl", nz, ny*nx,
            (qv,qr,qs,qg,t,p,_device_tables(),np.float64(rc.k_w),
             np.float64(rc.m_w_0.real),np.float64(rc.m_w_0.imag),
             np.float64(rc.m_i_0.real),np.float64(rc.m_i_0.imag),

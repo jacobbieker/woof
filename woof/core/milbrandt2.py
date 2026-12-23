@@ -52,7 +52,10 @@ from woof.core.state import DTYPE, DomainState
 _CELL_TPB = 64
 _COLUMN_TPB = 32
 _SHALLOW_KMAX = 64
-_KMAX = 256
+_GENERIC_KMAX = 256
+#: The dynamical core's own ceiling; past 256 levels the sedimentation
+#: kernel compiles its two lane profiles (8 B a level) at the depth.
+_KMAX = 1024
 
 #: Fewest / most vertical levels the CUDA translation unit accepts.  The
 #: floor is 3: ``moist_physics_prep_em``'s surface extrapolation reads two
@@ -165,10 +168,17 @@ def launch_milbrandt2(
     geometry = get_kernel("milbrandt2", "milbrandt2_geometry")
     cold = get_kernel("milbrandt2", "milbrandt2_cold")
     warm = get_kernel("milbrandt2", "milbrandt2_warm")
-    sediment = get_kernel(
-        "milbrandt2",
-        "milbrandt2_sediment_64" if nz <= _SHALLOW_KMAX
-        else "milbrandt2_sediment_256")
+    if nz > _GENERIC_KMAX:
+        from woof.core.column_workspace import capacity
+        from woof.core.kernels import get_kernel_int_defines
+        sediment = get_kernel_int_defines(
+            "milbrandt2", "milbrandt2_sediment_256",
+            (("MY2_KMAX_GENERIC", capacity(nz)),))
+    else:
+        sediment = get_kernel(
+            "milbrandt2",
+            "milbrandt2_sediment_64" if nz <= _SHALLOW_KMAX
+            else "milbrandt2_sediment_256")
     diagnostics = get_kernel("milbrandt2", "milbrandt2_diagnostics")
 
     prelim((cell_blocks,), (_CELL_TPB,),

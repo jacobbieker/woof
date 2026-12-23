@@ -3630,7 +3630,8 @@ class _Rewriter:
                                     ("wsm7_column", "WSM7_KMAX", 256): "size",
                                     ("wdm5_column", "WDM5_KMAX", 256): "size",
                                     ("wdm7_column", "WDM6_KMAX", 80): "size",
-                                    ("mfshconv_column", "QNSE_KMAX", 256): "size"}
+                                    ("mfshconv_column", "QNSE_KMAX", 256): "size",
+                                    ("thompson_ice_sediment_256", "THOMPSON_KMAX_GENERIC", 1024): "size"}
 
     def _unit_inline_policy(self) -> str:
         policy = self.INLINE_POLICY_BY_UNIT.get(self.unit.split("[", 1)[0], "")
