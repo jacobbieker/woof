@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `solar_tsi_opt = 1`, both routes: a TSI series with a gap inside the run is refused at the start (the run
+  stopped when it reached the gap), and a run may end on the last noon before a gap.
+- Hex MPAS suite route: `--physics solar_tsi_opt=1` (time-varying solar irradiance, the WRF
+  route's series and scaling) and `alb_sol=1` (HRRR's sun-angle land albedo, also Noah's
+  background). Opt-in; needs the RRTMG shortwave. No default change.
 - `woof hex forecast` on the column route admits Eta (`mp_physics = 95`) and MAD-WRF (`mp_physics = 96`),
   which were refused because their species rows do not begin qv, qc, qr. Each reads the init species it has a
   slot for and starts the rest at zero; neither forms a reflectivity (WRF writes none), so a radar step no longer
@@ -40,6 +45,9 @@ releases and is kept as upstream wrote it.
   its parent drops through the band's interface (Thompson or Kessler in both, or Kessler under Thompson). Without it
   a two-way band loses that water: 22% of the rain in a 2 h supercell and 40% in a second storm, against 1.7% in
   each with the key. Off, results are unchanged. FORK.md has the table.
+- With that key a two-way Kessler band under Thompson also holds its parent's microphysics on the levels it feeds
+  back, so the pair no longer goes non-finite in deep convection. Its water error matches a full-depth Kessler
+  nest's (+4.4% and +10% of the rain in two storms). Without the key nothing changes.
 - Fix: two places where a finaliser could land inside the code it calls back into: the multi-GPU history
   receiver could leave a lease unsent, and a dropped publication-probe response could hang its thread. Found by
   reading; neither has been seen in a run. No result changes.
@@ -121,6 +129,9 @@ releases and is kept as upstream wrote it.
   cloud or rain in the band is colder than 0 °C the pair creates water and can blow up: in a supercell it went
   non-finite after 8 minutes. Set the band's `feedback = 0` there, or run the parent's scheme in the band. No result
   changes.
+- New Goddard radiation runs to 1,024 model levels. Its column arrays now sit in a device workspace above
+  256 levels, and above 128 on Metal, where its kernel did not compile at 256. On CUDA, 256 levels or fewer
+  still keep them per thread (1.5 KB a level): an 8 GB card runs out of memory at 128.
 - WSM3, WSM5, WSM6, WSM7, WDM5, WDM6 and WDM7 microphysics run to 1,024 model levels on the WRF route (was
   256), with their reflectivity. Words at or below 256 levels do not change.
 - Fix (Metal): the generated (WRF 4.4) Thompson column and UDM did not compile above 256 levels. They now run
