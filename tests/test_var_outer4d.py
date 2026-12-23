@@ -1000,7 +1000,7 @@ def test_multi_inc_against_wrfda(tmp_path):
     ``WOOF_WRFDA_MULTI_INC_RUN`` is ``tools/wrfda_oracle/run_multi_inc.sh NAME``'s
     ``$W/run/NAME`` (``NAME-prep``, ``NAME-s1``, ``NAME-s2``).  The backend is
     ``WOOF_TEST_VAR4D_BACKEND`` (:func:`_lane_backend`); the window follows ``WOOF_VAR4D_GENERATION``
-    (wrf_471 by default; wrf_481 for a 4.8.1 lane).  tests/_var4d_mi.py runs the three
+    (wrf_481 by default; wrf_471 for a 4.7.1 lane).  tests/_var4d_mi.py runs the three
     stages: stage 1's ``gts_omb`` files (the same reports, the QC flags, the first slot's
     O-B word for word, later slots through two models from one start), stage 2's
     ``minimize_cg`` lines and low-resolution increment, and the high-resolution increment
