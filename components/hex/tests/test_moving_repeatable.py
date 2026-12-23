@@ -125,6 +125,8 @@ def test_moves_do_not_depend_on_preparation_time(tmp_path, monkeypatch, lead):
             for name, (_, c, _) in made.items()}
     assert held['quick'] < held['slow'] and held['slow'] > 600.
     told = [line for line in made['slow'][1].lines if line.startswith('waiting at')]
+    assert not [row for row in moving_run.moves_decided(made['slow'][1].state) if row['executed'] is False
+                and not row['skipped'] and row['at_seconds'] not in {m['at'] for m in made['slow'][1].state['moves']}]
     assert told and len(told) == sum(e['kind'] == 'held-for-member' for e in made['slow'][1].state['events'])
 
 
@@ -157,18 +159,88 @@ def test_a_member_that_fails_or_is_too_late_stops_the_run(tmp_path, monkeypatch)
         moves(tmp_path, monkeypatch, 'late', SPEEDS['slow'], hold=60.)
 
 
+def test_a_failed_member_is_prepared_again_after_a_resume(tmp_path, monkeypatch):
+    whole, _, _ = moves(tmp_path, monkeypatch, 'whole', SPEEDS['quick'])
+    clock = Clock()
+    fail = {1}
+    c = controller(tmp_path / 'cut', monkeypatch, clock, SPEEDS['quick'], fail=fail)
+    with pytest.raises(RuntimeError, match='its preparation failed'):
+        run(c, clock, tmp_path / 'cut' / 'control')
+    stopped = c.state['frames'][-1]['model_seconds']
+    fail.clear()
+    c.state['operator_failures'] = ['op:a--b']
+    c.forget_after(stopped - CHECK)
+    c.repeatable = moving_repeatable.RepeatableMoves(c, dict(lead_checks=1))
+    assert not c.state['operator_failures']
+    assert run(c, clock, tmp_path / 'cut' / 'control', start=stopped) == whole
+
+
+def test_a_wait_cut_short_at_the_first_frame_is_repeated(tmp_path, monkeypatch):
+    c = controller(tmp_path / 'a', monkeypatch, Clock(), SPEEDS['quick'])
+    c.state['frames'] = [dict(model_seconds=0.)]
+    c.rewind_tracking_to_carrier()
+    assert c.state['frames'] == []
+    for change in (dict(moves=[dict(start_over=True, at_seconds=0.)]), dict(boundary='seal.pkl')):
+        c.state.update(dict(moves=[], boundary=None), **change)
+        c.state['frames'] = [dict(model_seconds=0.)]
+        c.rewind_tracking_to_carrier()
+        assert len(c.state['frames']) == 1      # the frame is not shown again
+
+
+@pytest.mark.parametrize('last_carrier', [False, True])
+def test_a_lost_hand_over_keeps_what_the_carriers_frame_decided(tmp_path, monkeypatch, last_carrier):
+    from woof.hex import moving_recovery
+    c = controller(tmp_path / 'a', monkeypatch, Clock(), SPEEDS['quick'])
+    plan = dict(centre=[38., -101.], at_seconds=3 * CHECK, source='start')
+    c.state['members'].update({n: dict(status='stale', center_deg=[38., x], grid=f'{n}.grid.nc')
+                               for n, x in (('b', -102.), ('d', -101.))})
+    c.state['frames'] = [dict(model_seconds=k * CHECK, planned_move=plan) for k in range(5)]
+    c.state['moves'] = [dict(at_seconds=2 * CHECK, source='start', target='b'),
+                        dict(at_seconds=4 * CHECK, source='b', target='d')]
+    c.state.update(t=4 * CHECK, current='d', boundary='lost')
+    path = '/run/boundary.pkl' if last_carrier else '/run/control/seal-00003600.pkl'
+    monkeypatch.setattr(moving_recovery, 'resident_receipt_only', lambda path: True)
+    monkeypatch.setattr(moving_recovery, 'durable_carriers',
+                        lambda state: [dict(path=path, time_seconds=2 * CHECK, member='start')])
+    c.carrier_member = lambda: 'b'
+    c.operator_path = lambda a, b: f'{a}--{b}.npz'
+    assert moving_recovery.recover_lost_resident(c)
+    assert [f['model_seconds'] for f in c.state['frames']] == [0., CHECK, 2 * CHECK]
+    if last_carrier:        # the move made there is made again
+        assert (c.state['current'], c.state['operator'], c.state['source_grid']) == ('b', 'start--b.npz', 'start.grid.nc')
+        assert [m['target'] for m in c.state['moves']] == ['b']
+    else:                   # the move planned there still lands
+        assert c.state['current'] == 'start' and c.state['operator'] is None and not c.state['moves']
+        assert c.state['frames'][-1]['planned_move'] == plan
+
+
+def test_a_move_to_the_current_centre_is_not_made(tmp_path, monkeypatch):
+    c = controller(tmp_path / 'a', monkeypatch, Clock(), SPEEDS['quick'])
+    c.admits = lambda *a: True
+    c.repeatable.centre_for = lambda *a, **k: list(START)
+    c.storm_room = lambda *a: (0., 0.)
+    c.state['frames'] = [{}]
+    decision = st.Decision(CHECK, True, tuple(START), 2 * CHECK, 0., 'forced')
+    decided, target = c.repeatable.decide(decision, c.state['members']['start'], CHECK, NS(ok=True), c.state['frames'][-1])
+    assert target is None and not decided.move and c.state['frames'][-1]['planned_move'] is None
+
+
 def test_settings_are_recorded_and_a_resume_keeps_them():
     ask = lambda on=None, lead=None, hold=1800.: NS(repeatable_moves=on, move_lead_checks=lead,
-                                                    hold_for_member_seconds=hold)
+                                                    hold_for_member_seconds=hold, **choices)
+    choices = dict(reuse_km=40., anticipate_moves=2, anticipate_hours=36.)
     settings = moving_repeatable.settings
     assert settings(ask()) is None and settings(ask(False)) is None
-    assert settings(ask(True)) == dict(lead_checks=1) and settings(ask(True, 3)) == dict(lead_checks=3)
-    on, off = dict(repeatable_moves=dict(lead_checks=2)), {}
-    assert settings(ask(), on) == settings(ask(True, 2), on) == dict(lead_checks=2)
+    assert settings(ask(True)) == dict(choices, lead_checks=1)
+    assert settings(ask(True, 3)) == dict(choices, lead_checks=3)
+    on, off = dict(repeatable_moves=dict(choices, lead_checks=2)), {}
+    assert settings(ask(), on) == settings(ask(True, 2), on) == dict(choices, lead_checks=2)
     assert settings(ask(), off) is None and settings(ask(False), off) is None
     for arguments, state in ((ask(False), on), (ask(True, 1), on), (ask(None, 1), on), (ask(True), off)):
         with pytest.raises(SystemExit, match='was started with'):
             settings(arguments, state)
+    with pytest.raises(SystemExit, match='--reuse-km 40'):
+        settings(NS(**{**vars(ask()), 'reuse_km': 20.}), on)
     for arguments in (ask(None, 2), ask(True, 0), ask(True, hold=0.)):
         with pytest.raises(SystemExit):
             settings(arguments)

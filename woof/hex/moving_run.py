@@ -607,6 +607,9 @@ class Controller:
                               **({} if repeatable is None else {'repeatable_moves': repeatable}))
             self.save()
         self.repeatable = None if repeatable is None else RepeatableMoves(self, repeatable)
+        if repeatable is not None and a.member_fallback:
+            a.member_fallback = False       # it picks among the members that happen to be prepared
+            self.log('--repeatable-moves: no member fallback; a numerical failure is retried, then stops the run')
         self.track = json.loads(Path(a.scripted_track).read_text()) if a.scripted_track else None
         from .moving_members import read_stage
         self.init_source = read_stage(Path(a.casedir)).get('source', 'staged')
@@ -1996,7 +1999,10 @@ class Controller:
         forecast waiting forever for a verdict that belongs to another segment.
         """
         seconds = float(self.state['t'])
-        dropped = self.forget_after(seconds)
+        # A run that starts again from its initial state shows its first frame again: a wait cut short there is repeated.
+        again = (getattr(self, 'repeatable', None) is not None and seconds == 0.0 and not self.state.get('boundary')
+                 and not any(m.get('start_over') for m in self.state['moves']))
+        dropped = self.forget_after(-1.0 if again else seconds)
         self.state['t_seen'] = seconds
         self.state['pending_move'] = None
         self.state.pop('start_over', None)

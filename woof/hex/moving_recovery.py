@@ -80,11 +80,20 @@ def recover_lost_resident(controller):
         # The original operator still maps this carrier to the failed segment's member.
         dropped = controller.forget_after(seconds)
     else:
-        state.update(t=seconds, current=member, operator=None, source_grid=None)
-        state['members'][member]['status'] = 'ready'
-        # Observe the recovered carrier's frame again, including any move decided there.
-        dropped = controller.forget_after(math.nextafter(seconds, -math.inf))
-        state['moves'] = [m for m in state['moves'] if float(m['at_seconds']) < seconds]
+        repeatable = getattr(controller, 'repeatable', None)
+        if repeatable is not None:
+            state.update(repeatable.recovered_at(chosen), t=seconds)
+            state['members'][state['current']]['status'] = 'ready'
+            dropped = controller.forget_after(seconds)
+            remade = state['current'] != member
+            state['moves'] = [m for m in state['moves'] if float(m['at_seconds']) < seconds
+                              or (remade and float(m['at_seconds']) == seconds)]
+        else:
+            state.update(t=seconds, current=member, operator=None, source_grid=None)
+            state['members'][member]['status'] = 'ready'
+            # Observe the recovered carrier's frame again, including any move decided there.
+            dropped = controller.forget_after(math.nextafter(seconds, -math.inf))
+            state['moves'] = [m for m in state['moves'] if float(m['at_seconds']) < seconds]
         for segment in state['segments']:
             if segment.get('end_seconds', math.inf) > seconds:
                 segment['superseded_after_seconds'] = seconds

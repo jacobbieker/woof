@@ -11,6 +11,7 @@ import time
 from dataclasses import replace
 
 EXACT_KM = 1e-6
+CHOICES = ('reuse_km', 'anticipate_moves', 'anticipate_hours')     # the other options a move's member depends on
 
 
 def settings(arguments, state=None):
@@ -27,6 +28,7 @@ def settings(arguments, state=None):
         chosen = dict(lead_checks=1 if lead is None else int(lead))
         if chosen['lead_checks'] < 1:
             raise SystemExit('--move-lead-checks must be at least 1')
+        chosen.update({key: getattr(arguments, key) for key in CHOICES})
     else:
         chosen = state.get('repeatable_moves')
         if (on is not None and bool(on) != (chosen is not None)) or (
@@ -34,6 +36,10 @@ def settings(arguments, state=None):
             recorded = ('without --repeatable-moves' if chosen is None else
                         f"with --repeatable-moves --move-lead-checks {chosen['lead_checks']}")
             raise SystemExit(f'resume must keep the run\'s move timing: it was started {recorded}')
+        for key in CHOICES if chosen is not None else ():
+            if getattr(arguments, key) != chosen[key]:
+                raise SystemExit(f'resume must keep the run\'s move timing: it was started with '
+                                 f'--{key.replace("_", "-")} {chosen[key]}')
     if chosen is not None and arguments.hold_for_member_seconds <= 0:
         raise SystemExit('--repeatable-moves waits for members: --hold-for-member-seconds must be above 0')
     return chosen
@@ -45,7 +51,24 @@ class RepeatableMoves:
 
     def __init__(self, controller, chosen):
         self.c, self.lead = controller, int(chosen['lead_checks'])
-        controller.state.setdefault('asked_centres', [])
+        state = controller.state
+        state.setdefault('asked_centres', [])
+        # what failed before a resume is prepared again
+        state['operator_failures'] = []
+        for member in state['members'].values():
+            if member['status'] == 'failed':
+                member['status'] = 'cancelled'
+
+    def recovered_at(self, chosen):
+        """State changes for continuing from a saved carrier.  Its frame is not shown again, so what was decided there
+        stands: a periodic seal follows a verdict not to move, a segment's last carrier precedes the move made there."""
+        c, seconds, source = self.c, chosen['time_seconds'], chosen['member']
+        made = [m for m in c.state['moves'] if float(m['at_seconds']) == seconds and m['source'] == source]
+        if not made or not chosen['path'].endswith('boundary.pkl'):
+            return dict(current=source, operator=None, source_grid=None)
+        target = made[-1]['target']
+        return dict(current=target, operator=str(c.operator_path(source, target)),
+                    source_grid=c.state['members'][source]['grid'])
 
     def forget_after(self, seconds):
         state = self.c.state
@@ -80,17 +103,19 @@ class RepeatableMoves:
     def previous_plan(self):
         frames = self.c.state['frames']       # the last one is the frame being decided
         plan = frames[-2].get('planned_move') if len(frames) > 1 else None
-        # made for another region: a move the run took another way (a member fallback)
         return plan if plan is not None and plan['source'] == self.c.state['current'] else None
 
     def decide(self, decision, current, seconds, fix, frame):
         """(decision, target): the target once this frame's move lands, else no move here."""
+        from .moving_run import great_circle_km
         c = self.c
         plan, held = self.previous_plan(), None
         if seconds >= c.duration - EXACT_KM or seconds < getattr(c, 'cycle_iau_until', 0) or not fix.ok:
             frame['planned_move'] = plan
             return replace(decision, move=False), None
+        frame.pop('move_wanted', None)        # recorded below, at the frame the move lands
         admit = lambda centre: c.admits(centre, seconds, fix)
+        elsewhere = lambda centre: great_circle_km(centre, current['center_deg']) > EXACT_KM
         forced = decision.move and c.storm_room(current, fix)[0] < c.session.policy.c.check_minutes
         if plan is not None and (forced or seconds >= plan['at_seconds'] - EXACT_KM):
             # it lands here, unless the storm has left what was planned
@@ -98,23 +123,32 @@ class RepeatableMoves:
                 held = plan
             elif forced:
                 held = dict(plan, centre=self.centre_for(decision.centre, seconds, admit), reason=decision.reason)
+            else:
+                c.event('planned-move-dropped', centre=plan['centre'], at_seconds=seconds,
+                        why='the storm has left what the region there keeps safe')
             plan = None
         elif plan is None and forced:
             held = dict(centre=self.centre_for(decision.centre, seconds, admit), decided_at_seconds=seconds,
                         reason=decision.reason)
+        if held is not None and not elsewhere(held['centre']):
+            held = None
         if held is None and plan is None and decision.move:
             at = max(seconds + self.lead * c.check, c.landing_seconds(seconds))
             if at < c.duration - EXACT_KM:
                 there = c.session.policy.decide(at, c.session.fixes, current['center_deg'])
                 centre = there.centre if there.move else decision.centre
-                plan = dict(centre=self.centre_for(centre, seconds, lambda x: c.admits(x, at, fix)), at_seconds=at,
-                            decided_at_seconds=seconds, reason=decision.reason, source=c.state['current'])
-                c.event('move-planned', centre=plan['centre'], decided_at_seconds=seconds, at_seconds=at)
+                centre = self.centre_for(centre, seconds, lambda x: c.admits(x, at, fix))
+                if elsewhere(centre):
+                    plan = dict(centre=centre, at_seconds=at, decided_at_seconds=seconds, reason=decision.reason,
+                                source=c.state['current'])
+                    c.event('move-planned', centre=centre, decided_at_seconds=seconds, at_seconds=at)
+            else:
+                frame['move_wanted'] = dict(centre=decision.centre, reason=decision.reason,
+                                            skipped='the run ends before it can land')
         frame['planned_move'] = plan
         if plan is not None:
             c.request_member(plan['centre'], f"move planned at {plan['decided_at_seconds']:.0f} s for "
                                              f"{plan['at_seconds']:.0f} s")
-            frame.setdefault('move_wanted', dict(centre=plan['centre'], reason=plan['reason']))['deferred'] = True
         if held is None:
             return replace(decision, move=False, reason=decision.reason if plan is None else (
                 f"{plan['reason']}; planned for {plan['at_seconds']:.0f} s")), None
@@ -143,7 +177,7 @@ class RepeatableMoves:
                 c.save()
                 raise RuntimeError(f"--repeatable-moves: the move at {seconds:.0f} s needs member "
                                    f"{name or held['centre']}, and {why}. The run stops here rather than move at another "
-                                   'time; continue it with --resume')
+                                   'time; --resume prepares it again and continues')
             if not told:
                 told = True
                 c.log(f'waiting at {seconds/3600:.2f} h for member {name} ({member.get("status")}); the forecast holds '
