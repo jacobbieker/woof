@@ -1209,6 +1209,20 @@ number, which then spreads through the column. (At the lowest interface, where
 the length is zero in every other column, E3SM's is then very large; correct
 mode gives zero.) Only interfaces where that distance is zero or negative change; a
 grid whose layers never thicken towards the surface has none.
+Two more faults of method 6 are kept in both modes. First, a rise that leaves
+out that layer but is still positive stays short by the layer's thickness.
+Second, the search downwards has the wrong sign and starts one layer too low.
+In stable water it therefore runs almost to the bottom, and at the lowest
+interface the length is zero and the dissipation infinite. The length is the
+root of the two distances multiplied, so the first fault makes it too short and
+the second, in stable water, mostly too long, more so the higher above the
+bottom. GOTM's length limit (`length_lim = .true.`, off by default) can hide
+this: in a test with stable synthetic columns it set the length at every
+interface where the length is not zero. Without it, the length there was mostly
+4 to 40 times what a repaired search gives. That is a rough estimate, on
+synthetic columns only. The limit does not act in a mixed layer without
+stratification: 10 m down in one 20 m deep, over a stable layer in 100 m of
+water, GOTM gives 29.8 m and a repaired search 12.2 m.
 `config_use_gotm` needs the add-on `optional/gotm` and `WOOF_ENABLE_GOTM=1`.
 It is under the GNU GPL: the combined program is subject to the GPL if you pass
 it on to others.
