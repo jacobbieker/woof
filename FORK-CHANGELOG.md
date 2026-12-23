@@ -7,6 +7,8 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fix: a `--nn` tap store that cannot be written (a full disk) now says which store, why, and that the recording
+  is incomplete. It raised the storage library's own error. No result changes.
 - Fix: two places where a finaliser could land inside the code it calls back into: the multi-GPU history
   receiver could leave a lease unsent, and a dropped publication-probe response could hang its thread. Found by
   reading; neither has been seen in a run. No result changes.
