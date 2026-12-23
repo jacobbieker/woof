@@ -7,6 +7,8 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fix (Metal): a finished run exits at once instead of waiting for kernels being compiled ahead. One such wait held
+  the GPU for about 12 minutes after a forecast had ended. No result changes.
 - WRF-Hydro opt-in: `IMPERV_ADJ = 1` runs. Fulldom's IMPERVFRAC scales the overland retention depth by
   1 - IMPERVFRAC, as WRF-Hydro does. It is graded bitwise against WRF 4.7.1's coupled `hydro/`. Before this the
   option was refused.
