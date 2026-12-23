@@ -2142,13 +2142,14 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   A third file (`option-matrix-summer.json`) has the CUDA rows again on a
   5 km, 149-level summer convection case (3,531 cells, 1 h). 90 of its 102
   rows run within the baseline's budget tolerances and 11 are refused by name. New against the first file:
-  KF-CuP, RUC (on four soil levels, and on its own nine) and mp38 run.
+  KF-CuP, RUC (on the case's four soil levels) and mp38 run.
   EEPS stops with non-finite fields after 34 minutes; the cause is not
   known. Rcongen (mp29) had no coefficient table on that machine.
   Eta (mp95) and MAD-WRF (mp96) are left out: they were refused when the
   file was made and are admitted since. `drag.gsl`,
-  `topo_wind.jimenez` and `urban.slucm` are left out too: the test machine lacked the memory. On their own soil levels, slab and
-  Pleim-Xiu run but fail the water budget: they evaporate about 47 and 38
+  `topo_wind.jimenez` and `urban.slucm` are left out too: the test machine lacked the memory. Slab and Pleim-Xiu
+  are refused there, for the soil levels. Run separately on their own soil levels (not in the file), they
+  fail the water budget: they evaporate about 47 and 38
   times what the baseline's Noah-MP does. The hex route gives them no
   moisture availability, so slab takes the default of 1, a wet surface
   everywhere; that this explains Pleim-Xiu too is not shown. Treat both as
@@ -3104,8 +3105,8 @@ time and, in the `gsd_41` version, the length its subgrid cloud uses. Unset, it 
 above (6 h of a winter night, with little convection) MYNN and the gust together changed the mean 10 m wind of no cell size by more than
 0.002 m/s. Refused with `pbl3d_opt = 1`.
 
-A daytime case tells the same: 6 h from local noon in July on the same Rockies mesh (cells of 3.3-21.8 km), mean
-sensible heat flux 220-350 W/m2, a 1.7-2.6 km deep boundary layer and convective rain. "Noise" is the same run with
+A daytime case, 6 h from local noon in July on the same Rockies mesh (cells of 3.3-21.8 km), mean
+sensible heat flux 220-350 W/m2, a 1.7-2.6 km deep boundary layer and convective rain, shows no clear effect either. "Noise" is the same run with
 its one spacing changed by a millionth. Root-mean-square change from the run with one spacing, hourly over the 6 h:
 
 | cells | 10 m wind, m/s: gust and MYNN / noise | 2 m temperature, K | boundary-layer height, m |
@@ -3116,10 +3117,11 @@ its one spacing changed by a millionth. Root-mean-square change from the run wit
 | 8-12 km | 0.30 / 0.24 | 0.36 / 0.29 | 147 / 118 |
 | 12-16 km | 0.21 / 0.18 | 0.28 / 0.23 | 159 / 127 |
 
-The mean 10 m wind changed by at most 0.022 m/s, the heat flux by 0.4 W/m2, the 2 m temperature by 0.034 K,
-the boundary-layer height by 17 m (in the cells under 3.5 km, where the spacing hardly changes; noise 6 m). MPAS's own
-MYNN and surface layer, run with each cell's spacing and with 3 km everywhere, differ no more than that either. So the
-option follows MPAS, but neither case shows that it changes a forecast.
+Most changes are 5 to 25 % larger than the one noise run's. The means move little and with no pattern in the cell size:
+the 10 m wind by at most 0.022 m/s, the heat flux by 0.4 W/m2, the 2 m temperature by 0.034 K, the boundary-layer
+height by 17 m (under 3.5 km, where the spacing hardly changes; noise 5 m). MPAS's own MYNN and surface layer, run
+with each cell's spacing and with 3 km everywhere, do the same: up to 1.6 times their noise, means within 0.004 m/s
+and 3 m. With one noise run, a small effect cannot be ruled out.
 
 ### Blowing-snow sublimation (opt-in, not WRF)
 
