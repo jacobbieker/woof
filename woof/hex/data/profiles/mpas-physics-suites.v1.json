@@ -2952,6 +2952,33 @@
         ],
         "woof_only": "WRF-Solar FARMS (WRF swint_opt = 2, phys/module_ra_farms.F v4.7.1): every step after the radiation slots, overwrites diag_physics swdnb/swddir/swddni/swddif; MPAS v8.4.2 has no FARMS"
       },
+      "swint_sw": {
+        "backend_selector": "config_swint_backend",
+        "default_backend": "off",
+        "backends": [
+          "off",
+          "hex-cuda"
+        ],
+        "module": "woof.hex.mpasphys.swint_v842",
+        "operations": [
+          "swint_sw"
+        ],
+        "woof_only": "WRF swint_opt = 1 (phys/module_radiation_driver.F update_swinterp_parameters / interp_sw_radiation, woof.core.swint): every step after the radiation slots, rewrites diag_physics swdnb/swddir/swddni/swddif and gsw with the sun; MPAS v8.4.2 holds the radiation call's"
+      },
+      "farms_couple": {
+        "backend_selector": "config_couple_farms_backend",
+        "default_backend": "off",
+        "backends": [
+          "off",
+          "hex-cuda"
+        ],
+        "module": "woof.hex.mpasphys.swint_v842",
+        "operations": [
+          "farms_couple",
+          "farms_uncouple"
+        ],
+        "woof_only": "WRF couple_farms = .true. (with farms_sw): the land-surface and sea-ice slots read FARMS's surface shortwave through gsw, which returns to the radiation call's word after them; MPAS v8.4.2 has no FARMS"
+      },
       "shcu_deng": {
         "backend_selector": "config_shcu_deng_backend",
         "default_backend": "off",
