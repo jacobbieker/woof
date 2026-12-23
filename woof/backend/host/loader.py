@@ -288,6 +288,9 @@ class HostFunction:
             raise LaunchError(f"{self.name}: block {block} is not a CUDA block (1..1024 threads)")
         if min(grid) < 1:
             raise LaunchError(f"{self.name}: grid {grid} is empty")
+        from woof.backend.hostfacade import _capture
+        if _capture.defer(self, grid, block, args, shared_mem):
+            return
         keep: list = []
         slots = [self._pack(i, k, s, a, keep) for i, ((k, s), a) in enumerate(zip(self.params, args))]
         argv = (ctypes.c_void_p * max(len(slots), 1))(*[ctypes.cast(ctypes.pointer(s), ctypes.c_void_p)

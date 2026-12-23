@@ -13,6 +13,7 @@ from __future__ import annotations
 import numpy as np
 
 from woof.backend._elementwise_source import _TPB, ElementwiseSource, ReductionSource
+from woof.backend.hostfacade import _capture
 
 
 def _module(code, options, name):
@@ -33,6 +34,14 @@ class ElementwiseKernel(ElementwiseSource):
         if len(args) not in (len(self.inputs), len(self.inputs) + len(self.outputs)):
             raise TypeError(f"{self.name}: {len(args)} arguments for {len(self.inputs)} inputs "
                             f"and {len(self.outputs)} outputs")
+        if _capture.recording() is not None:
+            kwargs = dict(size=size, block_size=block_size, **kwargs)
+            outs = args[len(self.inputs):]
+            if outs or not self.outputs:
+                _capture.defer(self, *args, **kwargs)
+                return None if self.no_return or not outs else outs[0] if len(outs) == 1 and not self.return_tuple \
+                    else tuple(outs)
+            return _capture.compute(self, args, kwargs)
         ins, outs = list(args[:len(self.inputs)]), list(args[len(self.inputs):])
         types: dict[str, np.dtype] = {}
 
@@ -111,6 +120,13 @@ class ReductionKernel(ReductionSource):
         from woof.backend.hostfacade import ndarray
         if len(args) not in (len(self.inputs), len(self.inputs) + 1):
             raise TypeError(f"{self.name}: {len(args)} arguments for {len(self.inputs)} inputs")
+        if _capture.recording() is not None:
+            kwargs = dict(axis=axis, keepdims=keepdims, out=out)
+            target = args[-1] if len(args) > len(self.inputs) else out
+            if target is not None:
+                _capture.defer(self, *args, **kwargs)
+                return target
+            return _capture.compute(self, args, kwargs)
         ins = list(args[:len(self.inputs)])
         if len(args) > len(self.inputs):
             out = args[-1]

@@ -6973,6 +6973,13 @@ on it:
 - **It is slow.** On a 128×128×40 moist bubble it runs about 100× slower
   than a 48 GB sm_86 card. It is for checking results and for machines with no
   GPU, not for production forecasts.
+- **`woof hydro` on the CPU gave wrong results from `metal-v1.1.6.1` until
+  this fix: rerun such results.** The river routing records its steps as a
+  graph, and replaying a graph did nothing on this backend, without an error,
+  so every reach kept its starting state. The opt-in graph speed switches
+  (`WOOF_ACOUSTIC_GRAPH` and the like) had the same fault. Forecasts with
+  default settings, `woof hydro calibrate`'s routing, CUDA and Metal did not.
+  A graph now runs its recorded steps at every launch.
 - **The first run compiles.** Each unit is built once and then cached in
   `~/.cache/woof/host-kernels`.
 - **The answers are CUDA's `--fmad=false` words, except for libm.** Nothing

@@ -87,6 +87,17 @@ Stacks: workers get 64 MiB (`WOOF_HOST_THREAD_STACK_KB`) and fibers 4 MiB
 guard page below them. A kernel whose locals overflow its stack ends the
 process with SIGSEGV.
 
+A captured graph (`Stream.begin_capture` … `end_capture`) records its work
+without running it, and `Graph.launch` runs it on the same buffers
+(`woof/backend/hostfacade/_capture.py`). Kernel launches, in-place writes, raw
+copies, host functions and events are recorded; an operation that returns a
+new array is computed again into that array at each launch. Reading a value
+back during a capture raises `GraphCaptureError`.
+
+`woof hydro` on the CPU gave wrong results from `metal-v1.1.6.1` until this
+fix: the work ran at capture and a launch did nothing, without an error, so
+the river routing kept its starting state. Rerun such results.
+
 ## Numerics: what each CUDA arithmetic rule becomes
 
 | CUDA | host |

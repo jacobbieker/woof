@@ -102,6 +102,13 @@ def build(dt, duration, accumulated, legacy=False):
     return resident, parent, received, produced
 
 
+def assert_the_river_moved(resident):
+    """The routing ran: a graph replayed as nothing leaves every reach at its starting state."""
+    start = mc_fixture.PreparedInitialTests().packet().arrays['routing_state'].get()
+    state = resident.components['routing'].arrays['state'].get()
+    assert (state[:, 0] != start[:, 0]).all(), 'the river state is still its starting values'
+
+
 @pytest.mark.parametrize('dt', [11.25, 128.571, [15., 18., 24., 401.]])
 @pytest.mark.parametrize('accumulated', [True, False])
 def test_real_cuda_mass_tail_and_restart(dt, accumulated, tmp_path):
@@ -129,6 +136,7 @@ def test_real_cuda_mass_tail_and_restart(dt, accumulated, tmp_path):
             cp.copyto(fresh._proof_native_received, resident._proof_native_received)
             resident, parent, received, produced = fresh, fresh_parent, fresh_received, fresh_produced
     resident.check_health()
+    assert_the_river_moved(resident)
     # Native parent/exchange depths are f32, transfer and time splitting f64.
     cp.testing.assert_allclose(received, produced, rtol=2e-7, atol=1e-12)
     cp.testing.assert_allclose(resident._proof_native_received, produced, rtol=2e-7, atol=1e-12)
@@ -177,6 +185,7 @@ def test_dt12_is_bit_identical_to_base_exchange_transfer_mc_history(accumulated,
             resident.before_lsm()
             produce(12., i)
             resident.advance(12.)
+    assert_the_river_moved(current)
     for key, array in old.arrays.items():
         assert current.arrays[key].get().tobytes() == array.get().tobytes(), key
     for label, resident in [('old', old), ('current', current)]:
@@ -196,6 +205,7 @@ def test_stopped_parent_flushes_actual_water_and_capture_time(accumulated, steps
         parent(12., i)
         resident.advance(12.)
     resident.finish_clock()
+    assert_the_river_moved(resident)
     resident.finish_clock()  # Output retries do not deliver the same water twice.
     cp.testing.assert_allclose(received, produced, rtol=2e-7)
     history = resident.components['history']

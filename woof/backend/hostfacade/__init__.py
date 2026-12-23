@@ -21,6 +21,8 @@ import types
 
 import numpy as np
 
+from woof.backend.hostfacade import _capture
+
 __woof_facade__ = True
 __version__ = "14.0.0+woof.host"
 
@@ -69,6 +71,7 @@ class ndarray:
     # -- NumPy's view of it: the host array itself
     @property
     def __array_interface__(self):
+        _capture.read_back("a read back to the host")   # (np.asarray takes this route)
         return self._a.__array_interface__
 
     @property
@@ -81,11 +84,19 @@ class ndarray:
         return iface
 
     def __array__(self, dtype=None, copy=None):
+        _capture.read_back("a read back to the host")
         if copy:
             return np.array(self._a, dtype=dtype, copy=True)
         return self._a if dtype is None else self._a.astype(dtype, copy=False)
 
     def __array_ufunc__(self, ufunc, method, *inputs, out=None, **kwargs):
+        if _capture.recording() is not None:
+            call = getattr(ufunc, method)
+            if out is not None or method == "at":
+                kwargs = kwargs if out is None else {**kwargs, "out": out}
+                _capture.defer(lambda *a, **k: call(*_down(a), **_down(k)), *inputs, **kwargs)
+                return None if out is None else out[0] if len(out) == 1 else out
+            return _capture.compute(lambda *a, **k: _up(call(*_down(a), **_down(k)), scalars=True), inputs, kwargs)
         if out is not None:
             kwargs["out"] = tuple(_down(o) for o in out)
         result = getattr(ufunc, method)(*_down(inputs), **_down(kwargs))
@@ -94,10 +105,13 @@ class ndarray:
         return _up(result, scalars=True)
 
     def __array_function__(self, func, types, args, kwargs):
+        if _capture.recording() is not None:
+            return _call(func, args, kwargs)
         return _up(func(*_down(args), **_down(kwargs)), scalars=True)
 
     # -- the attributes CuPy adds
     def get(self, stream=None, order="C", out=None, blocking=True):
+        _capture.read_back("a read back to the host")
         host = np.array(self._a, order=order, copy=True)
         if out is not None:
             out[...] = host
@@ -105,7 +119,7 @@ class ndarray:
         return host
 
     def set(self, arr, stream=None):
-        self._a[...] = _down(arr)
+        self[...] = arr
 
     @property
     def data(self):
@@ -155,19 +169,33 @@ class ndarray:
         return ndarray._of(self._a.imag)
 
     def __getattr__(self, name):
+        if name == "__array_struct__":
+            _capture.read_back("a read back to the host")   # (np.asarray asks for this first)
         value = getattr(self._a, name)
         if callable(value):
             def method(*args, **kwargs):
+                if _capture.recording() is not None:
+                    if name in _SCALAR_METHODS:
+                        _capture.read_back(f"ndarray.{name}")
+                    out = _capture.out_of(value, args, kwargs)
+                    if name in _IN_PLACE_METHODS or out is not None:
+                        _capture.defer(lambda *a, **k: value(*_down(a), **_down(k)), *args, **kwargs)
+                        return out
+                    return _capture.compute(lambda me, *a, **k: _up(getattr(me._a, name)(*_down(a), **_down(k)),
+                                                                    scalars=True), (self, *args), kwargs)
                 return _up(value(*_down(args), **_down(kwargs)), scalars=name not in _SCALAR_METHODS)
             method.__name__ = name
             return method
         return _up(value)
 
     def __getitem__(self, key):
+        if _capture.recording() is not None:
+            return _capture.compute(lambda a, k: _up(a._a[_down(k)], scalars=True), (self, key), {})
         return _up(self._a[_down(key)], scalars=True)
 
     def __setitem__(self, key, value):
-        self._a[_down(key)] = _down(value)
+        if not _capture.defer(ndarray.__setitem__, self, key, value):
+            self._a[_down(key)] = _down(value)
 
     def __len__(self):
         return len(self._a)
@@ -177,18 +205,23 @@ class ndarray:
             yield _up(row, scalars=True)
 
     def __bool__(self):
+        _capture.read_back("bool(array)")
         return bool(self._a)
 
     def __float__(self):
+        _capture.read_back("float(array)")
         return float(self._a)
 
     def __int__(self):
+        _capture.read_back("int(array)")
         return int(self._a)
 
     def __index__(self):
+        _capture.read_back("an array as an index")
         return self._a.__index__()
 
     def __complex__(self):
+        _capture.read_back("complex(array)")
         return complex(self._a)
 
     def __round__(self, ndigits=None):
@@ -233,6 +266,7 @@ class _Buffer:
             self.__array_interface__["descr"] = np.dtype(dtype).descr
 
 
+_IN_PLACE_METHODS = frozenset(("fill", "sort", "put", "partition", "itemset", "byteswap"))
 #: Methods whose NumPy results are host values in CuPy too.
 _SCALAR_METHODS = frozenset(("item", "tolist", "tobytes", "tofile", "dumps", "dump", "__index__"))
 
@@ -245,7 +279,8 @@ def _binary(ufunc):
         return ufunc(other, self)
 
     def iop(self, other):
-        ufunc(self._a, _down(other), out=self._a)
+        if not _capture.defer(iop, self, other):
+            ufunc(self._a, _down(other), out=self._a)
         return self
     return op, rop, iop
 
@@ -310,6 +345,12 @@ class _UFunc:
 
     def __call__(self, *args, **kwargs):
         out = kwargs.get("out")
+        if _capture.recording() is not None:
+            out = _capture.out_of(self._u, args, kwargs)
+            if out is not None:
+                _capture.defer(self, *args, **kwargs)
+                return out
+            return _capture.compute(self, args, kwargs)
         r = self._u(*_down(args), **_down(kwargs))
         if out is not None:
             return out
@@ -320,8 +361,26 @@ class _UFunc:
         return _wrap(value) if callable(value) else value
 
 
+#: NumPy functions that write their first argument.
+_IN_PLACE = frozenset(("copyto", "put", "place", "putmask", "fill_diagonal", "put_along_axis", "at"))
+
+
+def _call(fn, args, kwargs):
+    """A NumPy function of facade arrays during a graph capture."""
+    name, out = getattr(fn, "__name__", ""), _capture.out_of(fn, args, kwargs)
+
+    def run(*a, **k):
+        return _up(fn(*_down(a), **_down(k)), scalars=True)
+    if name in _IN_PLACE or out is not None:
+        _capture.defer(run, *args, **kwargs)
+        return out
+    return _capture.compute(run, args, kwargs)
+
+
 def _wrap(fn):
     def call(*args, **kwargs):
+        if _capture.recording() is not None:
+            return _call(fn, args, kwargs)
         return _up(fn(*_down(args), **_down(kwargs)), scalars=True)
     call.__name__ = getattr(fn, "__name__", "fn")
     call.__doc__ = f"NumPy's {call.__name__} (woof host facade)."
@@ -409,6 +468,20 @@ def _like(np_fn):
 
 empty_like, zeros_like, ones_like, full_like = (_like(np.empty_like), _like(np.zeros_like),
                                                 _like(np.ones_like), _like(np.full_like))
+
+
+def _replayed(fn):
+    """``fn`` makes a new array; a captured graph makes its values again at each replay."""
+    def call(*args, **kwargs):
+        return _capture.compute(fn, args, kwargs)
+    call.__name__, call.__doc__, call.__wrapped__ = fn.__name__, fn.__doc__, fn
+    return call
+
+
+for _name in ("array", "asarray", "broadcast_to", "ascontiguousarray", "asfortranarray", "zeros", "ones", "full",
+              "zeros_like", "ones_like", "full_like"):
+    globals()[_name] = _replayed(globals()[_name])
+asanyarray = asarray
 
 
 def get_array_module(*args):

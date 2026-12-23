@@ -18,6 +18,8 @@ import types
 
 import numpy as np
 
+from woof.backend.hostfacade import _capture
+
 _PCI_BUS_ID = "0000:00:00.0"
 
 
@@ -129,17 +131,18 @@ class Stream:
         return True
 
     def is_capturing(self):
-        return False
+        return _capture.recording() is not None
 
     def begin_capture(self, mode=None):
-        self._capturing = True
+        # the work until end_capture is recorded, not run (_capture)
+        _capture.begin()
 
     def end_capture(self):
-        self._capturing = False
-        return _Graph()
+        return _Graph(_capture.end())
 
     def launch_host_func(self, callback, arg):
-        callback(arg)
+        if not _capture.defer(callback, arg):
+            callback(arg)
 
 
 Stream.null = Stream(null=True)
@@ -156,7 +159,8 @@ class Event:
         self.ptr = id(self)
 
     def record(self, stream=None):
-        self.t = time.perf_counter()
+        if not _capture.defer(self.record):
+            self.t = time.perf_counter()
 
     def synchronize(self):
         return None
@@ -307,23 +311,23 @@ class MemoryPointer:
         return MemoryPointer(self.mem, self.offset + int(n), self._keep)
 
     def copy_from_host(self, src, size):
-        ctypes.memmove(self.ptr, int(_address(src)), int(size))
+        _capture.run(lambda: ctypes.memmove(self.ptr, int(_address(src)), int(size)))
 
     def copy_to_host(self, dst, size):
-        ctypes.memmove(int(_address(dst)), self.ptr, int(size))
+        _capture.run(lambda: ctypes.memmove(int(_address(dst)), self.ptr, int(size)))
 
     copy_from_host_async = copy_from_host
     copy_to_host_async = copy_to_host
 
     def copy_from_device(self, src, size):
-        ctypes.memmove(self.ptr, int(_address(src)), int(size))
+        _capture.run(lambda: ctypes.memmove(self.ptr, int(_address(src)), int(size)))
 
     copy_from_device_async = copy_from_device
     copy_from = copy_from_device
     copy_from_async = copy_from_device
 
     def memset(self, value, size):
-        ctypes.memset(self.ptr, int(value), int(size))
+        _capture.run(lambda: ctypes.memset(self.ptr, int(value), int(size)))
 
     memset_async = memset
 
@@ -382,7 +386,7 @@ def _pointer_attributes(ptr):
 
 def _memcpy(dst, src, size, kind=4):
     if int(size) > 0:
-        ctypes.memmove(_address(dst), _address(src), int(size))
+        _capture.run(lambda: ctypes.memmove(_address(dst), _address(src), int(size)))
 
 
 def _copy_boxes(dst, dst_pitch, dst_plane, src, src_pitch, src_plane, width, height, depth):
@@ -392,7 +396,8 @@ def _copy_boxes(dst, dst_pitch, dst_plane, src, src_pitch, src_plane, width, hei
 
 
 def _memcpy2d(dst, dpitch, src, spitch, width, height, kind=4, stream=0):
-    _copy_boxes(_address(dst), int(dpitch), 0, _address(src), int(spitch), 0, int(width), int(height), 1)
+    _capture.run(lambda: _copy_boxes(_address(dst), int(dpitch), 0, _address(src), int(spitch), 0, int(width),
+                                     int(height), 1))
 
 
 def _memcpy3d(params, stream=0):
@@ -404,13 +409,13 @@ def _memcpy3d(params, stream=0):
     (sx, sy, sz), (sptr, spitch, _sxs, sysize) = words[1:4], words[4:8]
     (dx, dy, dz), (dptr, dpitch, _dxs, dysize) = words[9:12], words[12:16]
     width, height, depth = words[16:19]
-    _copy_boxes(dptr + dz * dpitch * dysize + dy * dpitch + dx, dpitch, dpitch * dysize,
-                sptr + sz * spitch * sysize + sy * spitch + sx, spitch, spitch * sysize,
-                width, height, depth)
+    _capture.run(lambda: _copy_boxes(dptr + dz * dpitch * dysize + dy * dpitch + dx, dpitch, dpitch * dysize,
+                                     sptr + sz * spitch * sysize + sy * spitch + sx, spitch, spitch * sysize,
+                                     width, height, depth))
 
 
 def _memset(ptr, value, size):
-    ctypes.memset(_address(ptr), int(value) & 0xFF, int(size))
+    _capture.run(lambda: ctypes.memset(_address(ptr), int(value) & 0xFF, int(size)))
 
 
 runtime = types.SimpleNamespace(
@@ -567,8 +572,11 @@ class MemoryHook:
 
 
 class _Graph:
+    def __init__(self, steps):
+        self._steps = steps
+
     def launch(self, stream=None):
-        return None
+        _capture.replay(self._steps)
 
     def upload(self, stream=None):
         return None
