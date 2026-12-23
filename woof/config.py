@@ -3201,7 +3201,6 @@ class RunConfig:
     #: mode, on a lat-lon grid and with a scheme it does not serve.  Appended
     #: last, keyword-only, absent from the restart identity when false.
     cumulus_cell_dx: bool = _config_field(default=False, kw_only=True)
-
     # A two-way Kessler nest carries no ice, so its feedback wrote its
     # Thompson parent's ice as zero inside the nest; a WSM5 nest did the same
     # to any parent's graupel and hail.  True leaves the parent
@@ -3213,6 +3212,13 @@ class RunConfig:
     # physics.mode = 'exact', which writes the zero.
     nest_keeps_parent_ice: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    #: Hex meshes: which column physics reads each cell's own spacing instead
+    #: of the mesh's one nominal ``dx`` (woof.core.physics_cell_dx).  Unset:
+    #: the YSU drag (gwd_opt = 1), as MPAS does, in correct and exact mode.  False:
+    #: none, the rule before 2026-12-22.  True: every scheme it serves.  A
+    #: lat-lon grid has one dx and takes neither value.  Appended last,
+    #: keyword-only, absent from every identity when unset.
+    physics_cell_dx: bool | None = _config_field(default=None, kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):
@@ -6434,7 +6440,9 @@ def microphysics_lookup_table_precondition(cfg) -> str | None:
         # while RCON-SPEED-01 refused it at validate_run_config.  Presence
         # and size only (the loader verifies SHA-256); the sentence is the
         # table check's own, so there is one wording of this refusal.
-        from woof.core.rcon import TABLE_BYTES, TABLE_FILENAME, table_root
+        from woof.core.rcon import TABLE_BYTES, TABLE_FILENAME, metal_refusal, table_root
+        if (refusal := metal_refusal()) is not None:
+            return refusal
         stream = table_root() / TABLE_FILENAME
         try:
             installed = stream.is_file() and stream.stat().st_size == TABLE_BYTES
@@ -7013,8 +7021,21 @@ def load_config(path: str | Path, *, accept_epssm_auto: bool = False,
     apply_chem_set_defaults(merged)
     from woof.quirk_corrections import apply_run_corrections
     merged = apply_run_corrections(merged)
-    return validate_run_config(RunConfig(**merged),
-                               native_fire_ideal=native_fire_ideal)
+    run = validate_run_config(RunConfig(**merged),
+                              native_fire_ideal=native_fire_ideal)
+    refuse_hex_only_spacing(run)
+    return run
+
+
+def refuse_hex_only_spacing(run) -> None:
+    """Refuse on a lat-lon domain, which has one dx, the keys that choose a hex mesh's per-cell spacing."""
+    for switch, leave in (("cumulus_cell_dx", False), ("physics_cell_dx", None)):
+        if getattr(run, switch) is not leave:
+            value = str(getattr(run, switch)).lower()
+            raise ConfigurationRefused(
+                f"{switch} = {value} is for hex meshes, whose cells differ "
+                f"in size (woof hex forecast --physics {switch}={value}); a "
+                f"lat-lon domain has one dx. Leave it {'unset' if leave is None else 'false'}.")
 
 
 #: RunConfig's chem name lists: comma-separated strings on RunConfig, and
@@ -11067,10 +11088,11 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
     if type(cfg.nest_keeps_parent_ice) is not bool:
         raise ConfigurationRefused("nest_keeps_parent_ice must be true or false")
     _validate_blowing_snow(cfg)
-    from woof.core.cumulus_cell_dx import cell_dx_refusal
-    why = cell_dx_refusal(cfg)
-    if why is not None:
-        raise ConfigurationRefused(why)
+    from woof.core import cumulus_cell_dx, physics_cell_dx
+    for switch in (cumulus_cell_dx, physics_cell_dx):
+        why = switch.cell_dx_refusal(cfg)
+        if why is not None:
+            raise ConfigurationRefused(why)
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
     # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ22)
