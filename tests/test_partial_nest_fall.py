@@ -108,7 +108,7 @@ def test_the_band_gains_what_the_parent_drops(pair):
     names = [n for n in WATER + ("ni", "nr", "thp") if getattr(c, n, None) is not None]
     old = {n: _host(getattr(c, n)) for n in names}
     exner = (_host(c.p[top]) / P0) ** RCP
-    for _ in range(fall.ratio):
+    for _ in range(fall.ratio + 1):               # one too many adds nothing
         fall.enter()
     gain = {n: _host(getattr(c, n)) - old[n] for n in names}
     for n in names:                               # the top level alone, no ring

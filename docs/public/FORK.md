@@ -4370,7 +4370,7 @@ key. Off, results are unchanged.
 |---|---|---|
 | supercell, 2 h: key off | -21.8% | 1.23e10 kg |
 | supercell, 2 h: key on | -1.7% | 1.96e10 kg |
-| supercell, 2 h: full-depth nest | -0.3% | FULLIN |
+| supercell, 2 h: full-depth nest | -0.3% | 2.06e10 kg |
 | second storm (straight wind shear), 90 min: key off | -40.0% | 5.98e9 kg |
 | second storm, 90 min: key on | +1.7% | 9.30e9 kg |
 | second storm, 90 min: full-depth nest | -0.8% | 9.37e9 kg |

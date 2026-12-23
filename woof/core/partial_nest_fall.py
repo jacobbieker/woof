@@ -89,6 +89,9 @@ class FallThrough:
         #: Pa kg/kg (numbers: Pa /kg) per parent step, on the parent's cells.
         self.flux = {n: cp.zeros(shape[1:], dtype=DTYPE)
                      for n in self.falling + tuple(self.numbers.values())}
+        #: Child steps that still take their part: none on a parent step whose
+        #: scheme did not run (a multirate run).
+        self.left = 0
         # The levels above a pure-pressure interface have a constant dry mass.
         c2h, dnw = (np.asarray(cp.asnumpy(v)) for v in (nest.parent.c2h, nest.parent.dnw))
         self.mass = cp.asarray((c2h * np.abs(dnw))[k:nest.pcfg.nz, None, None], dtype=DTYPE)
@@ -104,6 +107,7 @@ class FallThrough:
     def after(self) -> None:
         import cupy as cp
         parent, zero = self.nest.parent, DTYPE(0.0)
+        self.left = self.ratio
         if self.kessler:
             lost = self._lost("qv") + self._lost("qc") + self._lost("qr")
             # Round-off of a column whose interface holds no rain is no flux.
@@ -121,6 +125,9 @@ class FallThrough:
 
     def enter(self) -> None:
         """Add one child step's part to the band's top level."""
+        if self.left == 0:
+            return
+        self.left -= 1
         import cupy as cp
         nest = self.nest
         c, r, top = nest.child, int(nest.band.parent_grid_ratio), nest.k - 1
