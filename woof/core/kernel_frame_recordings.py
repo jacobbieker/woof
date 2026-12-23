@@ -2180,7 +2180,7 @@ CHAINED_UNITS_WITHOUT_A_PER_PLATFORM_ROW = MappingProxyType({
         "and 13.4.92, sm_120 288 B at 13.4.92).  Re-read on any device by "
         "tests/test_noah_mosaic_driver.py::"
         "test_the_mosaic_units_compile_to_the_frames_they_are_priced_at.",
-    # P3 one-category (mp_physics = 50), priced at 0 B.
+    # P3 one-category (mp_physics = 50), priced at its widest spill.
     #
     # WHY IT CANNOT HAVE A ROW: the unit is ``noahmp_leaves.cu`` +
     # ``p3.cu`` assembled by ``woof/core/p3_device.p3_source()``.
@@ -2192,7 +2192,7 @@ CHAINED_UNITS_WITHOUT_A_PER_PLATFORM_ROW = MappingProxyType({
     # for it would be a value nothing measured, which is exactly what the
     # ``complete`` flag above exists to refuse.
     #
-    # WHY THE 0 B IS STRUCTURAL, not lucky: ``p3.cu`` declares no
+    # WHY THE FRAME IS SMALL: ``p3.cu`` declares no
     # per-thread column array anywhere.  All eighteen ``(nk, ncol)``
     # companions -- twelve carriers and six of shared sedimentation
     # workspace, 72 B per grid cell -- live in the global workspace
@@ -2206,9 +2206,10 @@ CHAINED_UNITS_WITHOUT_A_PER_PLATFORM_ROW = MappingProxyType({
     # ``p3k_kloopmain``, sits at 244 registers and the fused
     # ``p3k_fused_process`` at 250, against a 255-register ceiling, so a
     # different architecture or NVRTC build can spill where sm_120 /
-    # 13.x did not.  A spill would make the priced 0 B under-charge by the
-    # whole frame times the resident-thread capacity, and nothing in the
-    # ``.cu`` enumeration would notice.  The leg that does notice, on any
+    # 13.x did not, and several do.  A frame above both the priced one and
+    # the default stack would under-charge by the difference times the
+    # resident-thread capacity, and nothing in the ``.cu`` enumeration
+    # would notice.  The leg that does notice, on any
     # box with a device, is ``tests/test_p3_cuda_gpu.py::
     # test_the_composed_unit_compiles_to_the_frame_it_is_priced_at``.
     "p3_composed":

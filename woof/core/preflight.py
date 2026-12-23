@@ -4081,10 +4081,11 @@ CHAINED_TRANSLATION_UNIT_FRAMES: dict[str, ChainedTranslationUnitFrame] = {
     # read 72 B per thread with the multi-category kernels in the unit, so
     # the 64 B row under-priced every P3 run.
     #
-    # Re-read 2026-12-23 from the cubins' own stack sizes, all 34 kernels,
-    # strict, fast and pinned-native builds; strict below, the others need
-    # at most 104 B.
-    # The A6000 (sm_86, NVRTC 13.4.92) driver reads the same 96 B:
+    # Re-read 2026-12-23 from the cubins' own stack sizes, all 34 kernels, in
+    # the strict, default (fast) and pinned-native builds.  376 B is the widest
+    # of them all: 12.8.93 on sm_100, strict and fast alike.  Fast needs up to
+    # 120 B on sm_86 and sm_89 (112 B from 12.9.86 on).  Strict, whose 96 B the
+    # A6000 (sm_86, NVRTC 13.4.92) driver reads too:
     #
     #   NVRTC     sm_75  sm_86  sm_89  sm_100  sm_120
     #   12.8.93      80    104    104     376     264
