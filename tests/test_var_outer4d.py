@@ -998,7 +998,8 @@ L0_INC_CORR = 0.985
 L0_INC_RMS = 0.05
 L0_QV_CORR = 0.9
 #: With cloud_cv_options = 3 against 4.8.1 (2026-12-22): correlation 0.990, rms 3.2% low; the other bounds hold as they are.
-#: Radar without the ensemble (2026-12-23): J0 3.2e-4, |grad J0| 9.7e-2, final J 3.0e-4, 42 iterations against 35, QCLOUD rms 2.5% low.
+#: Radar without the ensemble (2026-12-23): J0 3.2e-4, |grad J0| 9.7e-2, final J 3.0e-4, 42 iterations against 35, QCLOUD rms 2.5% low;
+#: with the ensemble too J0 3.2e-4, |grad J0| 1.3e-1, final J 2.8e-4, 47 against 43.
 L0_HYDRO_CORR = 0.98
 L0_HYDRO_RMS = 0.07
 

@@ -1135,7 +1135,7 @@ and not word for word:
 |---|---|---|---|---|
 | hybrid, no radar | 57236.80 / 57214.72 (+0.04%) | +11.8% | 35392.39 / 35379.89 (+0.04%) | 45 / 41 |
 | radar | 69698.03 / 69675.91 (+0.03%) | +9.7% | 47539.29 / 47553.45 (-0.03%) | 42 / 35 |
-| hybrid and radar | HYBRADAR_ROW |
+| hybrid and radar | 69698.03 / 69675.91 (+0.03%) | +13.1% | 47114.71 / 47101.37 (+0.03%) | 47 / 43 |
 
 The gradient's difference is the plain 4D-Var's too (8.6% without radar or ensemble): it comes from the linear model, not
 the observations. The increments correlate with WRFDA's as follows:
@@ -1144,7 +1144,7 @@ the observations. The increments correlate with WRFDA's as follows:
 |---|---|---|---|
 | hybrid, no radar | 0.998 to 0.999 | 0.957 | 0.989 |
 | radar | 0.997 to 0.999 | 0.974 | 0.991 to 1.000 |
-| hybrid and radar | HYBRADAR_CORR |
+| hybrid and radar | 0.998 to 0.999 | 0.973 | 0.990 to 1.000 |
 
 ## Multi-incremental (opt-in, experimental)
 
