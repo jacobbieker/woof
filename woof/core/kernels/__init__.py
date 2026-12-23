@@ -2020,9 +2020,9 @@ def module_source_int_defines(
                 + _unit_text(name, kernel_dir, fast_libm=use_fast_libm))
     source = (_preamble(kernel_dir)
               + _extra_header_text(name, kernel_dir, fast_libm=use_fast_libm)
-              + prefix + "\n" + vinterp_ground_floor_text(name, time_reversed_upwind(name, lift_in_file_limits(
+              + prefix + "\n" + wsm6_fall_text(name, vinterp_ground_floor_text(name, time_reversed_upwind(name, lift_in_file_limits(
                   acoustic_deep_text(name, _unit_text(name, kernel_dir, fast_libm=use_fast_libm), defines),
-                  defines), defines), defines))
+                  defines), defines), defines), defines))
     from woof.core.kernel_shape import specialize_source
     source = specialize_source(name, source, tuple(defines))
     given = dict(defines)
@@ -2194,6 +2194,70 @@ def vinterp_ground_floor_text(name: str, text: str, defines) -> str:
             raise ValueError(
                 f"{VINTERP_GROUND_FLOOR_DEFINE}: expected {count} of {old!r} in "
                 f"kernel unit {name!r}, found {found}")
+        text = text.replace(old, new)
+    return text
+
+
+#: The integer define of WSM6's fallout-measuring tier: the unit also writes,
+#: per column, what each species loses by falling out of the levels at and
+#: above ``fall_level[col]`` (woof.core.partial_nest_fall).  wsm6.cu on disk,
+#: and so every module compiled without the define, is unchanged.
+WSM6_FALL_DEFINE = "WSM6_FALL_LEVEL"
+
+#: The tier's edits of wsm6.cu: (text, replacement, count, count in the fast
+#: unit, which has a second entry).  No statement of the scheme changes.
+WSM6_FALL_EDITS = (
+    ("    float *wsb, int ws)\n{\n    float c[WSM6_NCOEF];\n",
+     "    float *wsb, int ws, const int *fall_level, const float *fall_mass,\n"
+     "    float *fallout)\n{\n    float c[WSM6_NCOEF];\n"
+     "    const int kfall = fall_level[col];\n"
+     "    float fell_r = 0.0f, fell_s = 0.0f, fell_g = 0.0f, fell_i = 0.0f;\n", 1, 1),
+    ("            qrl[k] = wmax(rq1[k] / denk, 0.0f);\n"
+     "            qsl[k] = wmax(rq2[k] / denk, 0.0f);\n"
+     "            qgl[k] = wmax(rq3[k] / denk, 0.0f);\n",
+     "            const float qr0 = qrl[k], qs0 = qsl[k], qg0 = qgl[k];\n"
+     "            qrl[k] = wmax(rq1[k] / denk, 0.0f);\n"
+     "            qsl[k] = wmax(rq2[k] / denk, 0.0f);\n"
+     "            qgl[k] = wmax(rq3[k] / denk, 0.0f);\n"
+     "            if (k >= kfall) {\n"
+     "                fell_r += fall_mass[k] * (qr0 - qrl[k]);\n"
+     "                fell_s += fall_mass[k] * (qs0 - qsl[k]);\n"
+     "                fell_g += fall_mass[k] * (qg0 - qgl[k]);\n"
+     "            }\n", 1, 1),
+    ("        for (int k = 0; k < nz; ++k)\n"
+     "            qil[k] = wmax(rq1[k] / denc[k * stride], 0.0f);\n",
+     "        for (int k = 0; k < nz; ++k) {\n"
+     "            const float qi0 = qil[k];\n"
+     "            qil[k] = wmax(rq1[k] / denc[k * stride], 0.0f);\n"
+     "            if (k >= kfall) fell_i += fall_mass[k] * (qi0 - qil[k]);\n"
+     "        }\n"
+     "        fallout[col] = fell_r;\n"
+     "        fallout[col + stride] = fell_s;\n"
+     "        fallout[col + 2 * stride] = fell_g;\n"
+     "        fallout[col + 3 * stride] = fell_i;\n", 1, 1),
+    ("    float *ws, int col0)\n",
+     "    float *ws, int col0, const int *fall_level, const float *fall_mass,\n"
+     "    float *fallout)\n", 1, 0),
+    ("int nz, int ny, int nx, float *ws, int col0)\n",
+     "int nz, int ny, int nx, float *ws, int col0,\n"
+     "    const int *fall_level, const float *fall_mass, float *fallout)\n", 0, 1),
+    ("wsb, (int)blockDim.x);\n",
+     "wsb, (int)blockDim.x, fall_level, fall_mass, fallout);\n", 1, 2),
+)
+
+
+def wsm6_fall_text(name: str, text: str, defines, *, fast: bool = False) -> str:
+    """``text`` with its fallout measured when ``defines`` asks for the tier,
+    else ``text`` unchanged."""
+    if WSM6_FALL_DEFINE not in {str(key) for key, _ in defines}:
+        return text
+    if name != "wsm6":
+        raise ValueError(f"{WSM6_FALL_DEFINE}: kernel unit {name!r} measures no fallout")
+    for old, new, plain, in_fast in WSM6_FALL_EDITS:
+        found, count = text.count(old), in_fast if fast else plain
+        if found != count:
+            raise ValueError(f"{WSM6_FALL_DEFINE}: expected {count} of {old!r} in kernel "
+                             f"unit {name!r}, found {found}")
         text = text.replace(old, new)
     return text
 

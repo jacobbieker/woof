@@ -27,7 +27,8 @@ import numpy as np
 import cupy as cp
 
 from woof.config import RunConfig
-from woof.core.kernels import get_kernel, get_kernel_int_defines
+from woof.core import partial_nest_fall
+from woof.core.kernels import WSM6_FALL_DEFINE, get_kernel, get_kernel_int_defines
 from woof.core.state import DTYPE, DomainState
 from woof.core.wsm_family import (check_surface, check_volume, finish_fields,
                                     precipitation_surface, prepare_fields)
@@ -101,7 +102,8 @@ def _deep_defines(nz: int) -> tuple[tuple[str, int], ...]:
             if int(nz) > WSM6_SHIPPED_KMAX else ())
 
 
-def wsm6_kernel(func: str, nz: int, conservative_surface: bool = False):
+def wsm6_kernel(func: str, nz: int, conservative_surface: bool = False,
+                measure_fallout: bool = False):
     """``func`` from ``kernels/wsm6.cu`` for an ``nz``-level column.
 
     One unit serves 2 <= nz <= 256 and one more, the same statements with
@@ -113,11 +115,13 @@ def wsm6_kernel(func: str, nz: int, conservative_surface: bool = False):
     ``conservative_surface`` is correct-mode finding WB5
     (``RunConfig.wsm6_conservative_surface``): its own unit compiled with
     ``WSM6_PLM_SURFACE``.  False compiles exactly the unit this function
-    compiled before the key existed.
+    compiled before the key existed.  ``measure_fallout`` likewise: the unit
+    compiled with ``WSM6_FALL_LEVEL`` (kernels.WSM6_FALL_EDITS).
     """
     wsm6_workspace_extent(nz)               # the 2 <= nz <= 1024 refusal
     defines = _deep_defines(nz) + (
-        (("WSM6_PLM_SURFACE", 1),) if conservative_surface else ())
+        (("WSM6_PLM_SURFACE", 1),) if conservative_surface else ()) + (
+        ((WSM6_FALL_DEFINE, 1),) if measure_fallout else ())
     if defines:
         return get_kernel_int_defines("wsm6", func, defines)
     return get_kernel("wsm6", func)
@@ -167,10 +171,13 @@ def launch_wsm6(theta, qv, qc, qr, qi, qs, qg, rho, pii, pressure, dz,
                 rainnc, rainncv, snownc, snowncv,
                 graupelnc, graupelncv, sr, dt: float, *,
                 effc, effi, effs, hail_opt: int = 0,
-                conservative_surface: bool = False) -> None:
+                conservative_surface: bool = False, fallout=None) -> None:
     """Launch one WSM6 call over contiguous FP32 ``(nz,ny,nx)`` fields.
 
     ``conservative_surface``: correct-mode finding WB5 (see wsm6_kernel).
+    ``fallout``: ``None``, or the arrays of the tier that measures it:
+    int32 ``(ny,nx)`` lowest level, ``(nz,)`` layer mass, and the output
+    ``(4,ny,nx)`` for rain, snow, graupel and cloud ice.
     """
     shape = theta.shape
     if len(shape) != 3:
@@ -203,9 +210,11 @@ def launch_wsm6(theta, qv, qc, qr, qi, qs, qg, rho, pii, pressure, dz,
         _launch_wsm6_fast_graph(
             theta, qv, qc, qi, qr, qs, qg, rho, pressure, pii, dz,
             rainnc, rainncv, snownc, snowncv, graupelnc, graupelncv, sr,
-            effc, effi, effs, dt, nz, ny, nx, hail_opt, conservative_surface)
+            effc, effi, effs, dt, nz, ny, nx, hail_opt, conservative_surface,
+            fallout)
         return
-    kernel = wsm6_kernel("wsm6_column", nz, conservative_surface)
+    measured = () if fallout is None else tuple(fallout)
+    kernel = wsm6_kernel("wsm6_column", nz, conservative_surface, bool(measured))
     # The column arrays live in a workspace for the columns in flight
     # (kernels/wsm6.cu, COLUMN WORKSPACE): tiles of `tile` columns, each
     # launched with the same one-thread-one-column mapping, the tile passed
@@ -232,7 +241,7 @@ def launch_wsm6(theta, qv, qc, qr, qi, qs, qg, rho, pii, pressure, dz,
                  rainnc, rainncv, snownc, snowncv, graupelnc, graupelncv, sr,
                  effc, effi, effs, coef, DTYPE(dt),
                  np.int32(nz), np.int32(ny), np.int32(nx),
-                 ws, np.int32(lo)))
+                 ws, np.int32(lo), *measured))
     finally:
         del ws
 
@@ -348,7 +357,9 @@ def apply(state: DomainState, cfg: RunConfig, dt: float, *,
         rho, pii, state.p, dz, dt=dt, **surface, effc=state.effc,
         effi=state.effi, effs=state.effs, hail_opt=cfg.wsm6_hail_opt,
         conservative_surface=bool(
-            getattr(cfg, "wsm6_conservative_surface", False)))
+            getattr(cfg, "wsm6_conservative_surface", False)),
+        fallout=partial_nest_fall.inline_arrays(state))
+    partial_nest_fall.after_inline(state)
     return finish_fields(state, cfg, theta, pii, dt, surface,
                          refl_10cm_due=refl_10cm_due)
 
@@ -424,13 +435,14 @@ def _launch_wsm6_fast_graph(
         theta, qv, qc, qi, qr, qs, qg, rho, pressure, pii, dz,
         rainnc, rainncv, snownc, snowncv, graupelnc, graupelncv, sr,
         effc, effi, effs, dt: float, nz: int, ny: int, nx: int,
-        hail_opt: int, conservative_surface: bool) -> None:
+        hail_opt: int, conservative_surface: bool, fallout=None) -> None:
     """The fast-libm WSM6 call (kernels/fast/wsm6.cu.diff: ``wsm6_column_fast_dtptr``).
 
     The column kernel in binary32 (``WSM6_FAST_F32``), at most 96 registers a thread
     (``WSM6_MIN_BLOCKS`` = 5 blocks a multiprocessor), reading the step from a device word,
     so one CUDA graph per field set replays every step whatever the step is.  The column
-    workspace is kept per card and size instead of allocated per call.
+    workspace is kept per card and size instead of allocated per call.  A call that
+    measures its fallout launches the kernel itself.
     """
     dev_id = int(cp.cuda.Device().id)
     ncol = ny * nx
@@ -439,6 +451,9 @@ def _launch_wsm6_fast_graph(
     defs = (("WSM6_FAST_F32", 1), ("WSM6_MIN_BLOCKS", 5)) + _deep_defines(nz)
     if conservative_surface:
         defs = defs + (("WSM6_PLM_SURFACE", 1),)
+    measured = () if fallout is None else tuple(fallout)
+    if measured:
+        defs = defs + ((WSM6_FALL_DEFINE, 1),)
     from woof.core import physics_fast
     kernel = physics_fast.get_kernel("wsm6", "wsm6_column_fast_dtptr", defs)
     tile = min(wsm6_tile_columns(kernel, ncol), wsm6_tile_limit(nz) or ncol)
@@ -483,9 +498,9 @@ def _launch_wsm6_fast_graph(
                  rainnc, rainncv, snownc, snowncv, graupelnc, graupelncv, sr,
                  effc, effi, effs, coef, dt_dev,
                  np.int32(nz), np.int32(ny), np.int32(nx),
-                 ws, np.int32(lo)))
+                 ws, np.int32(lo), *measured))
 
-    if (not physics_graph.graphs_allowed() or stream.is_capturing()
+    if (measured or not physics_graph.graphs_allowed() or stream.is_capturing()
             or physics_graph.shared_card("wsm6", dev_id)):
         launch_all()
         return
