@@ -1707,7 +1707,7 @@
    "environment": {
     "GPUWM_NO_LOCAL_GPU": "1"
    },
-   "collected_total": 77368,
+   "collected_total": 77374,
    "files": {
     "tests/test_rrtmg_fast_sw_own_kernels.py": 4,
     "tests/test_fast_defaults_scope.py": 12,
@@ -1811,7 +1811,7 @@
     "tests/test_obs_model_source.py": 23,
     "tests/test_obs_cross_reader.py": 32,
     "tests/test_isobaric_bridge.py": 7,
-    "tests/test_gpu_shard_manifest.py": 3305,
+    "tests/test_gpu_shard_manifest.py": 3311,
     "tests/test_docs_extras_agree_with_code.py": 39,
     "tests/test_highres_geog_stack_refusal.py": 9,
     "tests/test_static_needs_no_met_inputs.py": 6,
