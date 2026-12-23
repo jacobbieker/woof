@@ -620,7 +620,6 @@ def _slab_mapping(inputs=True):
     thc = np.float32([0.03, 0.04, 0.03, 0.05, 0.04, 0.03, 0.04, 0.05])
     values = _mapping(physics, {"thermal_inertia": thc, "mavail": MAVAIL} if inputs else None)
     values["land_surface_scheme"] = "slab"
-    values["physics"] = {**physics, "landuse_mavail": True}
     return values
 
 
@@ -636,7 +635,6 @@ def _px_mapping(inputs=True):
     values = _mapping(physics, {"landusef": landusef, "soilcbot": soilcbot,
                                 "mavail": MAVAIL} if inputs else None)
     values["land_surface_scheme"] = "pleim_xiu"
-    values["physics"] = {**physics, "landuse_mavail": True}
     values["surface_layer_scheme"] = "pleim_xiu"
     values["pbl_scheme"] = "acm2"
     return values

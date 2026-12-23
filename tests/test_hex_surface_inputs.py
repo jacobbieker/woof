@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -620,13 +622,14 @@ def test_the_slab_thermal_inertia_is_derived_from_the_runs_own_cells():
     assert not si.reads_surface_statics(physics)
     cells = {"latitude_rad": np.radians(context["latitude_deg"]), "longitude_rad": np.zeros(4),
              "context": context}
-    inputs, receipt = si.bind(physics, None, correct=True, **cells)
+    inputs, receipt = si.bind(physics, None, **cells)
     np.testing.assert_array_equal(inputs["thermal_inertia"], thc)
     np.testing.assert_array_equal(inputs["mavail"], mavail)
-    # The table's MAVAIL is the default in correct mode only; the switch wins in both.
-    assert "mavail" not in si.bind(physics, None, **cells)[0]
+    # The table's MAVAIL is the default in both modes, as in WRF; only correct mode takes the switch back to 1.
+    np.testing.assert_array_equal(si.bind(physics, None, correct=True, **cells)[0]["mavail"], mavail)
     assert "mavail" not in si.bind({**physics, "landuse_mavail": False}, None, correct=True, **cells)[0]
-    np.testing.assert_array_equal(si.bind({**physics, "landuse_mavail": True}, None, **cells)[0]["mavail"], mavail)
+    with pytest.raises(ValueError, match="landuse_mavail = false in exact mode"):
+        si.bind({**physics, "landuse_mavail": False}, None, **cells)
     assert receipt["path"] is None
     with pytest.raises(ConfigurationRefusal, match="never read"):
         si.bind(physics, "x.nc", latitude_rad=np.zeros(4), longitude_rad=np.zeros(4),
@@ -786,6 +789,27 @@ def test_the_cumulus_probe_leaves_a_conflicting_scoped_pair_to_validation():
         si.plan_config(physics)
 
 
+@pytest.mark.parametrize("day,latitude", [(196, 40), (20, 40), (196, -40), (20, -40)])
+def test_mavail_and_thc_are_wrf_481s_own_words(day, latitude):
+    """Against tools/landuse_init_wrf481_oracle: every MODIS category, snow (which changes neither) and sea ice."""
+    import datetime
+
+    from woof.hex.surface_signature import ISICE_CATEGORY
+    path = Path(__file__).parents[1] / "tools" / "landuse_init_wrf481_oracle" / "words.txt"
+    rows = [line.split() for line in path.read_text().splitlines()]
+    # fractional_seaice = 1: ice from 2 %, the threshold the hex column route runs.
+    rows = [row for row in rows if row[:3] == ["1", str(day), str(latitude)]]
+    assert len(rows) == 23
+    category = np.array([int(row[4]) for row in rows])
+    category[21:] = ISICE_CATEGORY      # the init converts them (classify_native_surface refuses any other)
+    context = {"ivgtyp": category, "latitude_deg": np.full(23, float(latitude)),
+               "start_time": datetime.datetime(2025, 1, 1) + datetime.timedelta(days=day - 1),
+               "mminlu": "MODIFIED_IGBP_MODIS_NOAH"}
+    for column, derive in ((5, si._derive_mavail), (6, si._derive_thermal_inertia)):
+        want = np.array([int(row[column], 16) for row in rows], np.uint32)
+        np.testing.assert_array_equal(derive(None, context).view(np.uint32), want)
+
+
 @needs_generic_seam
 def test_landuse_mavail_is_hexs_own_switch():
     from woof.hex.physics_suites import PhysicsSelectionRefusal, resolve_physics
@@ -845,7 +869,7 @@ def test_a_checkpoint_keeps_the_moisture_availability_it_ran_with(capsys):
     # The table's checkpoint under the table.
     assert _mavail_backend("one")._with_mavail(table) == (
         {**table, "seam": {"identity": {"surface": ["mavail", "tsk"]}}}, "LANDUSE.TBL")
-    # landuse_mavail = false, and exact mode: an older checkpoint is theirs, and so is a carried 1.0.
+    # landuse_mavail = false: an older checkpoint is its own, and so is a carried 1.0.
     assert off._with_mavail(old) == (old, None)
     payload, rule = off._with_mavail(carried)
     assert rule is None and payload == old
@@ -873,3 +897,11 @@ def test_a_moved_mesh_keeps_the_rule_of_the_run(capsys):
         _mavail_backend(None)._adopt_mavail(table)
     with pytest.raises(ValueError, match="landuse_mavail"):
         _mavail_backend("one", asked=True)._adopt_mavail(old)
+
+
+def test_ranks_may_differ_in_the_digest_of_their_own_columns():
+    from woof.hex import cuda_suite_physics_v841 as suite
+    from woof.hex.drivers import samehost_checks_v841 as checks, samehost_identity_v841 as identity
+    path = f"identity/{suite.MAVAIL_WITHOUT_KEY}"
+    assert path in identity._EXPECTED_METADATA and path in checks.EXPECTED_METADATA_DIVERGENCE_SUBSTRINGS
+    assert f"identity/{suite.MAVAIL_RULE_KEY}" not in identity._EXPECTED_METADATA   # the rule itself must agree

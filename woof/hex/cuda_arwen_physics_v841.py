@@ -1471,6 +1471,7 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
                 f"pinned WOOF-ArWen seam lacks v2 public receipts {missing_receipts}"
             )
         self._validate_surface_classification(seam)
+        self._bind_scheme_spacing(seam)
         # Radiation chunk width only: per-column results are bitwise identical
         # at any width (woof.hex.radiation_chunk_v841 names the measured cost).
         import cupy as _cp
@@ -3089,8 +3090,53 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
             receipt=MappingProxyType(receipt),
         )
 
+    def _scheme_spacing(self) -> str | None:
+        """The rule the surface gust and MYNN follow for ``dx`` (woof.core.physics_cell_dx.scheme_spacing), or
+        the one of the checkpoint this run went on from."""
+        carried = getattr(self, "_carried_scheme_spacing", None)
+        return self._default_scheme_spacing(getattr(self, "_seam", None)) if carried is None else carried
+
+    def _default_scheme_spacing(self, seam: Any) -> str | None:
+        from woof.core.physics_cell_dx import scheme_spacing
+        cfg = getattr(seam, "_cfg", None)
+        constructor = getattr(self, "_constructor", None)
+        return None if cfg is None or constructor is None else scheme_spacing(
+            cfg, getattr(constructor, "physics_mode", "exact") != "exact")
+
+    def _scheme_rule_of(self, identity: Any) -> str | None:
+        """The gust's and MYNN's rule after a restart from ``identity``; refuses a contradiction by name."""
+        from woof.core.physics_cell_dx import scheme_spacing_of
+        now = self._default_scheme_spacing(getattr(self, "_seam", None))
+        if now is None or not isinstance(identity, Mapping):
+            return None
+        return scheme_spacing_of(identity, self._seam._cfg, now, self._seam._driver.column_dx_differs)
+
+    def _follow_scheme_rule(self, rule: str | None) -> None:
+        if rule is None:
+            return
+        if (rule != self._scheme_spacing() and rule != self._default_scheme_spacing(self._seam)
+                and self._seam._driver.column_dx_differs):
+            print("note: this checkpoint's surface gust and MYNN read the mesh's finest grid spacing in every cell, and "
+                  "the forecast goes on with it; a new forecast reads each cell's own (physics_cell_dx)", flush=True)
+        self._carried_scheme_spacing = rule
+        self._bind_scheme_spacing(self._seam)
+
+    def _bind_scheme_spacing(self, seam: Any) -> None:
+        """Tell the seam's driver which spacing its gust and MYNN read; a uniform mesh keeps the one ``dx``."""
+        rule = getattr(self, "_carried_scheme_spacing", None) or self._default_scheme_spacing(seam)
+        if rule is not None and not hasattr(seam, "drag_spacing"):
+            # The plain column seam does not say whether its columns differ.
+            from woof.core.physics_cell_dx import columns_differ
+            column = seam._driver.gf_dx_column
+            seam._driver.column_dx_differs = columns_differ(None if column is None else column.get(), seam._cfg.dx)
+        if rule is not None and seam._cfg.physics_cell_dx is not True:
+            seam._driver.scheme_column_dx = rule == "per cell" and seam._driver.column_dx_differs
+
     def _restart_identity(self) -> Mapping[str, Any]:
+        from woof.core.physics_cell_dx import SCHEME_KEY
+        spacing = self._scheme_spacing()
         return {
+            **({} if spacing is None else {SCHEME_KEY: spacing}),
             "adapter_contract_sha256": CUDA_ARWEN_PHYSICS_V841_CONTRACT_SHA256,
             "arwen_commit": self._engine.build_commit,
             "arwen_source_manifest": dict(self._engine.manifest),
@@ -3170,7 +3216,12 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
                     raise ValueError(
                         f"restart rt_diabatic_tend must be float32 {shape}; a different "
                         "plane would heat the wrong columns in the first resumed step")
+        scheme_rule = self._scheme_rule_of(payload["identity"])
         expected = self._restart_identity()
+        if scheme_rule is not None and isinstance(payload["identity"], Mapping):
+            from woof.core.physics_cell_dx import SCHEME_KEY
+            # Its rule was checked above; the arrays are the same under both.
+            payload = {**payload, "identity": {**payload["identity"], SCHEME_KEY: expected[SCHEME_KEY]}}
         # this build's schema, or the v2 id WOOF 1.0.0 wrote for the same contract
         if payload["schema"] not in (
             CUDA_ARWEN_PHYSICS_V841_SCHEMA, WOOF_1_0_0_CONTRACT_IDS["schema"]
@@ -3202,6 +3253,7 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
         prepare_restart_ice(fresh, (payload["seam"] or {}).get("arrays") or {})
         fresh.restore_state(payload["seam"])
         self._seam = fresh
+        self._follow_scheme_rule(scheme_rule)
         self._wave_restart = payload.get("waves")
         if getattr(self, "wave_binding", None) is not None:
             if self._wave_restart is None:

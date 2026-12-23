@@ -7,7 +7,7 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
-- **Changes results** on graded hex meshes, column route, correct mode: the subgrid gust of `sf_sfclay_physics` 1, 5,
+- **Changes results** on graded hex meshes, column route (the plain `arwen_mpas_column` suite too), correct mode: the subgrid gust of `sf_sfclay_physics` 1, 5,
   7 and 91 and the MYNN boundary layer (`bl_pbl_physics = 5`) read each cell's own spacing by default, as in MPAS,
   not the mesh's finest one. In two 6-12 h Rockies cases the means hardly moved. `physics_cell_dx = false` goes
   back (drag included); exact mode, uniform meshes and `pbl3d_opt = 1` keep one spacing. Older checkpoints keep theirs.
@@ -15,10 +15,10 @@ releases and is kept as upstream wrote it.
   It always ran with correct mode's; with `chem_in_opt = 1` that includes how the start composition's lowest levels
   are read. MICM chemistry had the same gap: its TUV-x photolysis ran on the GPU in exact mode, and now takes the
   host route as documented. An exact-mode chemistry run changes; default runs do not.
-- **Changes results** of hex column-route runs with the slab or Pleim-Xiu land surface: in correct mode each cell
-  takes its land type's moisture availability from LANDUSE.TBL, as on the WRF route, not 1 (a wet surface). In a
+- **Changes results** of hex column-route runs with the slab or Pleim-Xiu land surface, in correct and exact mode:
+  each cell takes its land type's moisture availability from LANDUSE.TBL, as WRF does, not 1 (a wet surface). In a
   summer case the first hour's evaporation fell from 1.47 to 0.57 mm (slab) and from 2.36 to 0.68 mm (Pleim-Xiu).
-  New hex setting `landuse_mavail`: `false` goes back. Exact mode is unchanged. Older checkpoints keep their 1.
+  New hex setting `landuse_mavail`: `false` goes back, in correct mode. Older checkpoints keep their 1.
 - Hex MPAS suite route: `aerosol_mp_coupling = "diagnose"` runs beside `mp_thompson_aerosols`; the
   chemistry's aerosol mass sets the suite's `nwfa` and `nifa`. It was refused before. Opt-in. No default change.
 - `woof hex forecast` on the column route runs WRF-Solar's MAD-WRF hydrometeor tracers (`--physics madwrf_opt=2`,

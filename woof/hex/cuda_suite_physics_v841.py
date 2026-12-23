@@ -615,7 +615,7 @@ class SealedSuiteConstructorV841:
     _seal: object = field(repr=False, compare=False)
     #: this run's digest without its LANDUSE.TBL MAVAIL (None when it takes none)
     identity_before_mavail: str | None = None
-    #: the run named ``landuse_mavail = true`` itself, not the mode's default
+    #: the run named ``landuse_mavail = true`` itself
     mavail_asked: bool = False
 
     @classmethod
@@ -2296,12 +2296,7 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         if not isinstance(payload, Mapping) or payload.get("schema") != CUDA_SUITE_PHYSICS_V841_SCHEMA:
             raise ValueError("backend restart schema is not the column suite's")
         self._check_drag_spacing(payload.get("identity"))
-        scheme_rule = self._scheme_rule_of(payload.get("identity"))
         frozen, mavail_rule = self._with_mavail(payload)
-        if scheme_rule is not None and isinstance(frozen.get("identity"), Mapping):
-            from woof.core.physics_cell_dx import SCHEME_KEY
-            # Its rule was checked above; the arrays are the same under both.
-            frozen["identity"] = {**frozen["identity"], SCHEME_KEY: self._scheme_spacing()}
         frozen["schema"] = "mpas-port.cuda-woof-physics-v841/v3"
         spp_state = frozen.pop("spp", None)
         spp = getattr(self, "spp_patterns", None)
@@ -2309,7 +2304,6 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
             raise ValueError("SPP must stay on (or off) across a restart: the restart "
                              + ("carries" if spp is None else "lacks") + " SPP pattern state")
         super().restore_restart_state(frozen)
-        self._follow_scheme_rule(scheme_rule)
         if mavail_rule is not None:
             self._mavail_carried = mavail_rule
         if spp is not None:
@@ -2385,7 +2379,7 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
     def _mavail_rule(self) -> str | None:
         """The moisture availability a run of the table setting has: the
         table's, or the 1.0 of the checkpoint it went on from."""
-        if self._constructor.identity_before_mavail is None:
+        if getattr(self._constructor, "identity_before_mavail", None) is None:
             return None
         return getattr(self, "_mavail_carried", MAVAIL_TABLE)
 
@@ -2399,43 +2393,6 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         now = self._drag_spacing()
         if now is not None and isinstance(identity, Mapping):
             refuse_other_drag(identity, now, self._seam._driver.column_dx_differs)
-
-    def _scheme_spacing(self) -> str | None:
-        """The rule the surface gust and MYNN follow for ``dx`` (woof.core.physics_cell_dx.scheme_spacing), or
-        the one of the checkpoint this run went on from."""
-        carried = getattr(self, "_carried_scheme_spacing", None)
-        return self._default_scheme_spacing(getattr(self, "_seam", None)) if carried is None else carried
-
-    def _default_scheme_spacing(self, seam: Any) -> str | None:
-        from woof.core.physics_cell_dx import scheme_spacing
-        cfg = getattr(seam, "_cfg", None)
-        constructor = getattr(self, "_constructor", None)
-        return None if cfg is None or constructor is None else scheme_spacing(
-            cfg, getattr(constructor, "physics_mode", "exact") != "exact")
-
-    def _scheme_rule_of(self, identity: Any) -> str | None:
-        """The gust's and MYNN's rule after a restart from ``identity``; refuses a contradiction by name."""
-        from woof.core.physics_cell_dx import scheme_spacing_of
-        now = self._default_scheme_spacing(getattr(self, "_seam", None))
-        if now is None or not isinstance(identity, Mapping):
-            return None
-        return scheme_spacing_of(identity, self._seam._cfg, now, self._seam._driver.column_dx_differs)
-
-    def _follow_scheme_rule(self, rule: str | None) -> None:
-        if rule is None:
-            return
-        if (rule != self._scheme_spacing() and rule != self._default_scheme_spacing(self._seam)
-                and self._seam._driver.column_dx_differs):
-            print("note: this checkpoint's surface gust and MYNN read the mesh's finest grid spacing in every cell, and "
-                  "the forecast goes on with it; a new forecast reads each cell's own (physics_cell_dx)", flush=True)
-        self._carried_scheme_spacing = rule
-        self._bind_scheme_spacing(self._seam)
-
-    def _bind_scheme_spacing(self, seam: Any) -> None:
-        """Tell the seam's driver which spacing its gust and MYNN read; a uniform mesh keeps the one ``dx``."""
-        rule = getattr(self, "_carried_scheme_spacing", None) or self._default_scheme_spacing(seam)
-        if rule is not None and seam._cfg.physics_cell_dx is not True:
-            seam._driver.scheme_column_dx = rule == "per cell" and seam._driver.column_dx_differs
 
     def _restart_identity(self) -> Mapping[str, Any]:
         # The frozen adapter's identity fields first, then the suite's own.
@@ -2458,9 +2415,6 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         })
         if self._drag_spacing() is not None:
             identity["orographic_drag_spacing"] = self._drag_spacing()
-        if self._scheme_spacing() is not None:
-            from woof.core.physics_cell_dx import SCHEME_KEY
-            identity[SCHEME_KEY] = self._scheme_spacing()
         if self._mavail_rule is not None:
             identity[MAVAIL_RULE_KEY] = self._mavail_rule
             identity[MAVAIL_WITHOUT_KEY] = self._constructor.identity_before_mavail

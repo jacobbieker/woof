@@ -2490,7 +2490,7 @@ cell's own grid spacing, not the mesh's finest one:
 - **`true`**: all of these, in exact mode too. Refused where none is selected and with `pbl3d_opt = 1`.
 
 It acts on graded meshes, in runs on the general column path and in the suites `rrfs_v2_dev`,
-`rrfs_v2_tempo_candidate` and `tempo_edmf`. A run with this key set takes the general column path. There a
+`rrfs_v2_tempo_candidate` and `tempo_edmf`; the gust also in the plain `arwen_mpas_column` suite. A run with this key set takes the general column path. There a
 uniform mesh gives the same words with every value, and a lat-lon domain has one `dx` and refuses the key. A
 checkpoint whose drag read the other spacing is refused by name. One written before the gust and MYNN read each
 cell's goes on with one spacing for them and says so; one that contradicts a named value is refused. The numbers: [FORK.md](FORK.md). What it
@@ -2500,9 +2500,9 @@ covers: [mpas-seam.md](../mpas-seam.md).
 
 `landuse_mavail` (`woof hex forecast --physics landuse_mavail=...`) says where the slab (`sf_surface_physics = 1`)
 and Pleim-Xiu (`7`) land surfaces take their moisture availability from: `true`, LANDUSE.TBL's value for each
-cell's land type and season, as on the WRF route; `false`, 1 (a wet surface) in every cell, the rule before
-2026-12-23. Unset, it is `true` in correct mode and `false` in exact mode. It is refused by name with any other
-land surface. An older checkpoint keeps its 1 with one line, and one that contradicts a named value is refused.
+cell's land type and season, as on the WRF route (the default); `false`, 1 (a wet surface) in every cell, the rule
+before 2026-12-23, in correct mode only. It is refused by name with any other land surface, and `false` in exact
+mode. An older checkpoint keeps its 1 with one line, and one that contradicts a named value is refused.
 
 `pxlsm_smois_init = 1`, WRF's default, makes Pleim-Xiu replace the init's soil moisture on the first step by one
 computed from the land type. Set `--physics pxlsm_smois_init=0` when the init has soil moisture you trust. The

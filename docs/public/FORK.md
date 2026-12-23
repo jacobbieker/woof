@@ -2181,7 +2181,7 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   38 times what Noah-MP does. That was wrong: the matrix took the mean of
   the first and last frame's flux, and the first step's is far too
   large.) The cause was their moisture availability, 1 (a wet surface) in
-  every cell. In correct mode each cell now takes its land type's own value
+  every cell. Each cell now takes its land type's own value
   from LANDUSE.TBL, as on the WRF route; see "Land-type moisture for slab
   and Pleim-Xiu on hex" below.
   Their failure of the matrix's water budget came from that estimate too.
@@ -3171,9 +3171,12 @@ Details: [mpas-seam.md](../mpas-seam.md).
 ### Land-type moisture for slab and Pleim-Xiu on hex (default change)
 
 On the hex column route the slab (`sf_surface_physics = 1`) and Pleim-Xiu (`7`) land surfaces ran with a moisture
-availability of 1, a wet surface, in every cell. In correct mode they now take each land type's own value from
-LANDUSE.TBL for the season, as WRF does. `--physics landuse_mavail=false` goes back. Exact mode is unchanged and
-keeps 1; `landuse_mavail=true` gives it WRF's table. Runs with other land surfaces do not change.
+availability of 1, a wet surface, in every cell. In correct and exact mode they now take each land type's own value
+from LANDUSE.TBL for the season, as WRF does, so before this an exact run with them was not WRF's. The values match
+WRF 4.8.1's own `landuse_init` word for word for every MODIS category, both seasons and both hemispheres, sea ice
+included; snow does not change them there either. WRF picks the season by the domain's centre latitude, hex by each
+cell's. In correct mode `--physics landuse_mavail=false` goes back; exact mode refuses it. Runs with other land
+surfaces do not change.
 
 First hour of a summer case (5 km, 149 levels, 3,531 cells, start 18 UTC, CUDA), mean over the mesh:
 
@@ -3196,8 +3199,9 @@ before, one from a build with other physics source files is refused. A checkpoin
 ### Per-cell spacing for the surface-layer gust on hex meshes (on by default in correct mode, changes results)
 
 On a graded mesh in correct mode the subgrid gust of the MM5, revised MM5, MYNN and Pleim-Xiu surface layers reads
-each cell's own spacing on the column route. `--physics physics_cell_dx=false` gives the mesh's finest spacing
-everywhere, as before (and moves the orographic drag back too); exact mode and `pbl3d_opt = 1` keep it. A checkpoint
+each cell's own spacing on the column route, the plain `arwen_mpas_column` suite included. `--physics physics_cell_dx=false` gives the mesh's finest spacing
+everywhere, as before (and moves the orographic drag back too); exact mode and `pbl3d_opt = 1` keep it. One spacing
+is what WRF passes these schemes, on its uniform grid; `physics_cell_dx=true` gives exact mode each cell's, as MPAS does. A checkpoint
 written before this goes on with one spacing and says so in one line, if this build resumes it at all: as before, one
 from a build with other physics source files is refused. The gust is 0 up to 5 km and grows with the spacing (0.32 m/s at 10 km, 0.46 m/s
 at 20 km), so on a mesh with 3 km cells it is otherwise 0 everywhere. MPAS v8.4.2 passes its surface layers each
