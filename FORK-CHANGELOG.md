@@ -7,6 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fix: `woof hex forecast --preflight` exited 1 on a limited-area setup that no proven class admits, while the
+  forecast records that and runs. Preflight now warns and exits 0, and the run says that no recorded comparison
+  covers the setup instead of printing `REFUSED`. The deck receipt tool stays strict. No result changes.
 - Fix (Metal): a finished run exits at once instead of waiting for kernels being compiled ahead. One such wait held
   the GPU for about 12 minutes after a forecast had ended. No result changes.
 - WRF-Hydro opt-in: `IMPERV_ADJ = 1` runs. Fulldom's IMPERVFRAC scales the overland retention depth by
