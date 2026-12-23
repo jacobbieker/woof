@@ -2512,6 +2512,13 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
         session.output_config_snapshot=output_config_snapshot
         if getattr(session,'topo_shortwave',None) is not None:
             session.topo_shortwave.bind_mesh(mesh)
+        if resumed:
+            # WRF's slope_rad (topo_shortwave_v842): the checkpoint's held radiation call, which the surface reads
+            # until the next shortwave call; a carrier and a run that disagree on slope_rad are refused by name.
+            from .topo_shortwave_v842 import restore_carried as _restore_topo_shortwave
+            topo_restored=_restore_topo_shortwave(session,moving.carrier)
+            if topo_restored is not None:
+                receipt['topo_shortwave_restore']=topo_restored
         if getattr(config,'wrfsolar_eps',None) is not None:
             # WOOF's &wrfsolar_eps (wrfsolar_eps_v842): the STOCHPERT.TBL fields on the mesh's harmonics
             # (a regional mesh's boundary zone carries none, as SPPT/SKEB).
