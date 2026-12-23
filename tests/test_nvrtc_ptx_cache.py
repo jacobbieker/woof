@@ -1,4 +1,5 @@
 """Cache reuse cannot substitute another source, compiler or option set."""
+import os
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
@@ -502,6 +503,50 @@ def test_a_header_after_an_apostrophe_is_bound_or_refused(runtime, headers, befo
     (headers / "inner.cuh").write_text("two\n")
     _compile_with(headers)
     assert "hit" not in _statuses()
+
+
+def _old_images(folder, count, size):
+    folder.mkdir(parents=True, exist_ok=True)
+    for day in range(count):
+        entry = folder / f"{day}.image"
+        entry.write_bytes(b"x" * size)
+        os.utime(entry, (1e9 + 86400 * day,) * 2)
+    return folder
+
+
+def test_the_folder_stays_within_its_limit_and_loses_the_longest_unused(runtime, monkeypatch):
+    compiler, _ = runtime
+    folder = _old_images(compiler.directory / "gpuwm-direct-nvrtc", 10, 1000)
+    os.utime(folder / "0.image", (2e9, 1e9))    # old, and read since
+    monkeypatch.setattr(cache, "_WRITTEN", {})
+    monkeypatch.setenv("WOOF_NVRTC_CACHE_MAX_GB", str(5000 / 2**30))
+    compile_unit()
+    left = {entry.name for entry in folder.iterdir()}
+    assert sum(entry.stat().st_size for entry in folder.iterdir()) <= 5000
+    assert "0.image" in left and "9.image" in left and "1.image" not in left
+    compile_unit()
+    assert _statuses() == ["miss", "hit"]
+
+
+@pytest.mark.parametrize("limit", ["0", ""])
+def test_nothing_is_deleted_under_the_default_limit_or_without_one(runtime, monkeypatch, limit):
+    compiler, _ = runtime
+    folder = _old_images(compiler.directory / "gpuwm-direct-nvrtc", 10, 1000)
+    monkeypatch.setattr(cache, "_WRITTEN", {})
+    monkeypatch.setenv("WOOF_NVRTC_CACHE_MAX_GB", limit)
+    compile_unit()
+    assert len(list(folder.iterdir())) == 11
+
+
+def test_the_folder_is_added_up_again_after_enough_new_images(runtime, monkeypatch):
+    compiler, _ = runtime
+    monkeypatch.setattr(cache, "_WRITTEN", {})
+    monkeypatch.setattr(cache, "_SCAN_BYTES", 1)
+    monkeypatch.setenv("WOOF_NVRTC_CACHE_MAX_GB", str(2000 / 2**30))
+    for number in range(30):
+        cache.compile_using_nvrtc(f"unit {number}", (), None, "unit.cu")
+    folder = compiler.directory / "gpuwm-direct-nvrtc"
+    assert sum(entry.stat().st_size for entry in folder.iterdir()) <= 2000
 
 
 @pytest.mark.parametrize("option", ["--isystem=", "--include-directory=", "-isystem", "-include"])

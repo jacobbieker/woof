@@ -23,6 +23,12 @@ from pathlib import Path
 _SCHEMA = "gpuwm.direct-nvrtc.v1"
 _MAGIC = (_SCHEMA + "\n").encode("ascii")
 _MAX_HEADER_BYTES = 1024 * 1024
+#: Most GiB the images may take on disk (a number; 0 keeps all). Past it the longest unused go first.
+_LIMIT_ENV = "WOOF_NVRTC_CACHE_MAX_GB"
+_LIMIT_GB = 4.0
+_SCAN_BYTES = 64 * 1024 * 1024
+#: Bytes this process wrote per folder since it last added the folder up.
+_WRITTEN: dict[str, int] = {}
 _EVENT_LOCK = threading.Lock()
 _EVENTS: list[dict] = []
 _NAMED_UNCACHED: set[str] = set()
@@ -96,7 +102,7 @@ def _bound_headers(source: str, options: tuple[str, ...], filename: str):
     """``(rows, None)``: the path and SHA-256 of every header ``source`` reads, or ``(None, reason)``.
 
     ``rows`` is ``()`` for a source that includes nothing. FAST_SBM names its headers through ``-I``; its image
-    was never stored, and every start compiled it again (8 to 11 min on a loaded A6000).
+    was never stored, and every process without the kernel plan compiled it again (8 to 11 min on a loaded A6000).
     """
     if not _external_dependencies(source, options):
         return (), None
@@ -357,6 +363,50 @@ def _write_entry(path: Path, identity, image, mapping):
                 pass
 
 
+def _limit_bytes() -> int:
+    try:
+        size = float(os.environ.get(_LIMIT_ENV, "") or _LIMIT_GB)
+        return int(max(size, 0.0) * 2**30)
+    except (ValueError, OverflowError):
+        return int(_LIMIT_GB * 2**30)
+
+
+def _keep_within_limit(path: Path) -> None:
+    """Delete the longest unused images beside ``path`` until the folder is a tenth under its limit.
+
+    Adds the folder up at a process's first write and after each further 64 MiB, not at every write. ``path``
+    itself stays. A deleted image is only compiled again; a reader that has it open keeps its bytes.
+    """
+    limit, folder = _limit_bytes(), str(path.parent)
+    try:
+        size = path.stat().st_size
+        with _EVENT_LOCK:
+            seen = _WRITTEN.get(folder)
+            _WRITTEN[folder] = (seen or 0) + size
+            if not limit or (seen is not None and _WRITTEN[folder] < _SCAN_BYTES):
+                return
+            _WRITTEN[folder] = 0
+        rows = []
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if entry.name.endswith(".image"):
+                    with contextlib.suppress(OSError):
+                        stat = entry.stat()
+                        rows.append((max(stat.st_atime, stat.st_mtime), stat.st_size, entry.path))
+        total = sum(row[1] for row in rows)
+        if total <= limit:
+            return
+        for _, size, name in sorted(rows):
+            if total <= 0.9 * limit:
+                return
+            if name != str(path):
+                with contextlib.suppress(OSError):
+                    os.unlink(name)
+                    total -= size
+    except OSError:
+        return
+
+
 def _compile_and_store(compiler, source, options, arch, filename, path, identity, event,
                        name_expressions, log_stream, jitify, method, cache_in_memory):
     started = time.perf_counter()
@@ -388,6 +438,8 @@ def _compile_and_store(compiler, source, options, arch, filename, path, identity
             event["cache_written"] = _write_entry(path, identity, *result)
             if not event["cache_written"]:
                 reason = "its cache file could not be written"
+            else:
+                _keep_within_limit(path)
         event["write_seconds"] = time.perf_counter() - started
         if reason is not None:
             _say_uncached(filename, reason, event["compile_seconds"])
