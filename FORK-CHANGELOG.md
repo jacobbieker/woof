@@ -62,6 +62,11 @@ releases and is kept as upstream wrote it.
   `couple_farms=.true.` (FARMS's shortwave for Noah and the sea ice). Opt-in; needs the RRTMG
   shortwave. No default change.
 - Fix (Metal): device arrays have `.flat`, as CuPy's do. Seven tests of the physics driver use it.
+- **Default change:** `carry_fallout` in a `partial_nest` table now also supports Morrison (10) and Thompson 28 and 38,
+  and is on by default there in correct mode. A two-way band lost 18 to 79% of the rain in two test storms with them;
+  now the water error is 0.4 to 3.1%. `carry_fallout = false` restores the old results; exact mode is unchanged. For
+  schemes that are not supported the load warning now gives the measured size of the loss (WSM6: 77% and 185% of the
+  rain) and names the alternative, a full-depth nest.
 - **Default change:** `carry_fallout` in a `partial_nest` table is now on in correct mode for the schemes it supports
   (Thompson or Kessler in both, or Kessler under Thompson), so a band no longer loses the rain and ice that fall
   through its interface. Other schemes: off, with one log line saying that the water is lost. Exact mode: off.

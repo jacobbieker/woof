@@ -15,7 +15,7 @@ from conftest import requires_gpu
 from test_partial_nest_run import _skip_strict
 
 PAIRS = {"thompson": (8, 8), "kessler": (1, 1), "kessler_under_thompson": (8, 1),
-         "thompson_aerosol": (28, 28), "thompson_hail": (38, 38), "morrison": (10, 10), "wsm6": (6, 6)}
+         "thompson_aerosol": (28, 28), "thompson_hail": (38, 38), "morrison": (10, 10)}
 WATER = ("qv", "qc", "qr", "qi", "qs", "qg")
 
 
@@ -32,7 +32,7 @@ def falling_band(parent_mp, child_mp, *, build=None, **band):
     p.qr[above] = 2e-3
     if parent_mp != 1:
         p.qs[above], p.qg[above], p.qi[above] = 5e-4, 1e-3, 1e-4
-    if parent_mp not in (1, 6):
+    if parent_mp != 1:
         p.nr[above], p.ni[above] = 2e3, 1e5
     if parent_mp == 10:
         p.ns[above], p.ng[above] = 5e3, 1e3
@@ -66,7 +66,7 @@ def test_what_is_not_measured_is_refused_by_name():
         refuse(*(NS(mp_physics=28, thompson_version="wrf_39_noaa"),) * 2)
     for pair in PAIRS.values():
         refuse(NS(mp_physics=pair[0]), NS(mp_physics=pair[1]))
-    for pair in ((3, 3), (28, 8), (1, 8)):
+    for pair in ((6, 6), (28, 8), (1, 8)):
         with pytest.raises(PartialNestRefused, match="carry_fallout"):
             refuse(NS(mp_physics=pair[0]), NS(mp_physics=pair[1]))
 
@@ -116,6 +116,12 @@ def test_the_default_follows_the_mode_and_the_schemes(tmp_path, monkeypatch):
     assert default_choice(_band(feedback=0), thompson, zeroed) == (True, None)
     on, note = default_choice(band, wsm5, wsm5)
     assert not on and "are lost" in note and "from the parent too" in note
+    assert "not measured for mp_physics 4" in note and "full-depth nest" in note
+    wsm6 = replace(thompson, mp_physics=6)
+    assert "77% and 185% of the rain" in default_choice(band, wsm6, wsm6)[1]
+    for mp in (10, 28, 38):
+        scheme = replace(thompson, mp_physics=mp)
+        assert default_choice(band, scheme, scheme) == (True, None)
     assert "from the parent too" not in default_choice(_band(feedback=0), wsm5, wsm5)[1]
     assert default_choice(band, dry, dry) == (False, None)
     exact = replace(thompson, woof_quirk_corrections="none")
@@ -273,52 +279,6 @@ def test_the_band_gains_what_the_parent_drops(pair):
     ice = np.kron(sum(flux[n] for n in ("qi", "qs", "qg")), np.ones((r, r)))
     heat = -gain["thp"][top] * exner * CP * mass
     np.testing.assert_allclose(heat[inner], LFUS * ice[inner], rtol=2e-2)
-
-
-def test_wsm6_compiles_its_own_text_without_a_band():
-    from woof.core import kernels, physics_fast
-    fall = ((kernels.WSM6_FALL_DEFINE, 1),)
-    for tier in ((), (("WSM6_PLM_SURFACE", 1),)):
-        text = kernels.module_source_int_defines("wsm6", tier)
-        assert "kfall" not in text and "fallout" not in text
-        measured = kernels.module_source_int_defines("wsm6", tier + fall)
-        assert measured.count("fall_level[col]") == 1
-        # What the tier rewrites: a signature, a call and a loop's brace.
-        gone = {line.strip() for line in text.splitlines()} - {
-            line.strip() for line in measured.splitlines()}
-        assert gone == {"float *ws, int col0)", "wsb, (int)blockDim.x);",
-                        "for (int k = 0; k < nz; ++k)"}
-        for call in ("wsm6_nislfv(nz, c, denc", "wmax(rq1[k] / denk, 0.0f)"):
-            assert measured.count(call) == text.count(call) > 0
-    fast = (("WSM6_FAST_F32", 1), ("WSM6_MIN_BLOCKS", 5))
-    assert "kfall" not in physics_fast.unit_source("wsm6", fast)
-    assert physics_fast.unit_source("wsm6", fast + fall).count("fall_level[col]") == 1
-
-
-@requires_gpu
-@pytest.mark.gpu
-@pytest.mark.parametrize("fast", [False, True])
-@pytest.mark.parametrize("dt", [None, 300.0])
-def test_measuring_wsm6_leaves_its_words(fast, dt, monkeypatch):
-    """With and without the band's measurement, one step and one of several
-    minor steps, in the ordinary and the fast unit."""
-    _skip_strict()
-    from woof.core import regional_speed
-    from woof.core.microphysics import apply as apply_microphysics
-    from woof.core.partial_nest_fall import ATTR, INLINE_ATTR
-    monkeypatch.setattr(regional_speed, "fast_libm_enabled", lambda *a, **k: fast)
-    end = []
-    for measured in (True, False):
-        nest = falling_band(6, 6, carry_fallout=measured)
-        p = nest.parent
-        assert hasattr(p, ATTR) is hasattr(p, INLINE_ATTR) is measured
-        apply_microphysics(p, nest.pcfg, dt or float(nest.pcfg.dt))
-        end.append({n: _host(getattr(p, n)) for n in WATER + ("thp", "effc", "effi", "effs")}
-                   | {n: _host(v) for n, v in p._scratch.items() if n.startswith("mp_")})
-        if measured:
-            assert all(v.max() > 0.0 for v in nest.fall.flux.values())
-    for n in end[0]:
-        np.testing.assert_array_equal(end[0][n], end[1][n], err_msg=n)
 
 
 @requires_gpu
