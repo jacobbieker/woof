@@ -33,15 +33,30 @@ stage of every dynamics subcycle: ``rho_zz ((1 + Rv/Rd qv) dtheta/dt + theta Rv/
 heat) and ``rho_zz dqv/dt`` on the transport's qv tendency.  A run with no qv row (``qv_index
 = -1``) takes the heat only, and the receipt says the water was not applied.
 
+WITH COLUMN PHYSICS (the MPAS suite route, ``woof hex forecast --fire-patch``).  WRF adds the fire's
+RTHFRTEN to the physics forcing (``t_tendf``), never to the dynamics, so the convective schemes'
+resolved forcing (rthdynten) stays the dynamics alone.  On a step that has a physics stage callback
+the held heat joins the callback's coupled theta source (MPAS's tend_rtheta_physics, added after
+rthdynten is formed) instead of the stage's dynamics tendency; the water goes into the transport's
+scalar tendency as before (WRF's RQVFRTEN on moist_tend).
+
+DOOR AND RESTART.  :func:`load_door_config` reads the ``--fire-patch`` TOML: ``[fire_patch]`` places
+the fire grid and ``[fire]`` holds WRF's &fire keys (``ifire = 2`` and the ``fire_*`` namelist).  A
+checkpoint carries :meth:`HexFirePatch.checkpoint_state` (the settings, ``FireState.arrays()`` and
+``FireState.metadata()``); a resume restores the fire grid word for word, and a resume whose
+``--fire-patch`` differs from the checkpoint's (or drops it, or adds one) is refused by name
+(:func:`check_carried`).
+
 OFF.  No dycore code changes: :func:`attach` wraps three methods of the one driver instance it is
 given (the step, the stage theta tendency, the transport's scalar source).  A driver without a
-patch runs the class's own methods; nothing is imported, allocated or launched.  Phase 1 is a Python API (and the idealised case
-:mod:`woof.verify.cases.hex_fire_patch`): flat ground, fuel category constant, CUDA, one card, the
-shared v8.4.1+ RK stage loop, fixed step, no restart.  Everything else is refused by name.
+patch runs the class's own methods; nothing is imported, allocated or launched.  Flat ground, fuel
+category constant, CUDA or Metal, one card, the shared v8.4.1+ RK stage loop, fixed step.  Everything else
+is refused by name.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import json
 import math
 from typing import Any
 
@@ -129,6 +144,102 @@ class FirePatchSettings:
             raise ValueError("fire patch: fire_sfc_flx must be 0 (exponential) or 1 (truncated Gaussian)")
         return cfg
 
+    def identity(self) -> dict:
+        """What a checkpoint records and a resume must match: the patch's place and grid, and every
+        resolved WRF &fire key (so two spellings of the same fire compare equal)."""
+        from dataclasses import asdict
+        return dict(schema=CHECKPOINT_SCHEMA, centre_lat_deg=float(self.centre_lat_deg),
+                    centre_lon_deg=float(self.centre_lon_deg), nx=int(self.nx), ny=int(self.ny),
+                    dx=float(self.dx), dy=float(self.dy), z0=float(self.z0), fire=asdict(self.fire_fields()))
+
+
+#: The checkpoint record's schema (HexFirePatch.checkpoint_state).
+CHECKPOINT_SCHEMA = "woof-hex-fire-patch-v1"
+
+#: The [fire_patch] table of the --fire-patch TOML: key -> (FirePatchSettings field, required).
+_DOOR_PATCH_KEYS = {"centre_lat": ("centre_lat_deg", True), "centre_lon": ("centre_lon_deg", True),
+                    "nx": ("nx", True), "ny": ("ny", True), "dx": ("dx", True), "dy": ("dy", False),
+                    "z0": ("z0", False)}
+
+
+def load_door_config(path) -> FirePatchSettings:
+    """The ``woof hex forecast --fire-patch`` TOML as settings, checked; refuses what it cannot honour.
+
+    ``[fire_patch]``: ``centre_lat``, ``centre_lon`` (degrees), ``nx``, ``ny`` (fire cells), ``dx`` and
+    ``dy`` (m, ``dy`` defaults to ``dx``), ``z0`` (m, the roughness under the patch for WRF's fire-wind
+    log law, default 0.1).  ``[fire]``: WRF's &fire namelist keys, with ``ifire = 2`` (SFIRE)."""
+    import tomllib
+    from pathlib import Path
+
+    path = Path(path)
+    try:
+        document = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        raise ValueError(f"--fire-patch {str(path)!r}: {error}") from error
+    extra = sorted(set(document) - {"fire_patch", "fire"})
+    if extra:
+        raise ValueError(f"--fire-patch {path.name}: unknown tables or keys {extra}; it holds [fire_patch] "
+                         "and [fire]")
+    patch, fire = document.get("fire_patch"), document.get("fire")
+    if not isinstance(patch, dict) or not isinstance(fire, dict):
+        raise ValueError(f"--fire-patch {path.name}: needs a [fire_patch] table (where the fire grid lies) and a "
+                         "[fire] table (WRF's &fire keys, ifire = 2)")
+    unknown = sorted(set(patch) - set(_DOOR_PATCH_KEYS))
+    if unknown:
+        raise ValueError(f"--fire-patch {path.name}: unknown [fire_patch] keys {unknown}; known: "
+                         f"{sorted(_DOOR_PATCH_KEYS)}")
+    missing = sorted(key for key, (_, required) in _DOOR_PATCH_KEYS.items() if required and key not in patch)
+    if missing:
+        raise ValueError(f"--fire-patch {path.name}: [fire_patch] needs {missing}")
+    fire = dict(fire)
+    ifire = fire.pop("ifire", None)
+    if ifire != 2 or isinstance(ifire, bool):
+        raise ValueError(f"--fire-patch {path.name}: [fire] ifire = {ifire!r}; the fire patch is WRF's SFIRE, "
+                         "ifire = 2 (0 is no fire: drop --fire-patch)")
+    values = {field_name: patch[key] for key, (field_name, _) in _DOOR_PATCH_KEYS.items() if key in patch}
+    values.setdefault("dy", values["dx"])
+    for name in ("nx", "ny"):
+        if isinstance(values[name], bool) or not isinstance(values[name], int):
+            raise ValueError(f"--fire-patch {path.name}: [fire_patch] {name} must be an integer")
+    for name in ("centre_lat_deg", "centre_lon_deg", "dx", "dy", "z0"):
+        if name in values and (isinstance(values[name], bool) or not isinstance(values[name], (int, float))):
+            raise ValueError(f"--fire-patch {path.name}: [fire_patch] {name} must be a number")
+    settings = FirePatchSettings(**{k: (v if k in ("nx", "ny") else float(v)) for k, v in values.items()},
+                                 fire=fire)
+    settings.validate()
+    settings.fire_fields()
+    return settings
+
+
+def check_carried(requested: FirePatchSettings | None, carried: dict | None) -> None:
+    """Refuse, by name, a resume whose fire patch is not the checkpoint's (host only, before any card work)."""
+    if requested is None and carried is None:
+        return
+    if requested is None:
+        identity = (carried or {}).get("identity") or {}
+        raise ValueError("this checkpoint carries a fire patch (centre "
+                         f"{identity.get('centre_lat_deg')}, {identity.get('centre_lon_deg')}; "
+                         f"{identity.get('ny')} x {identity.get('nx')} fire cells); resume it with the same "
+                         "--fire-patch")
+    if carried is None:
+        raise ValueError("--fire-patch on a resume from a checkpoint that carries no fire patch: the fire grid "
+                         "starts with the run; resume without --fire-patch or start the run cold with it")
+    identity = carried.get("identity")
+    if not isinstance(identity, dict) or identity.get("schema") != CHECKPOINT_SCHEMA:
+        raise ValueError(f"this checkpoint's fire patch record is not {CHECKPOINT_SCHEMA}; it cannot be resumed")
+    now = requested.identity()
+    differ = []
+    for key in sorted(set(now) | set(identity)):
+        if key == "fire":
+            a, b = identity.get("fire") or {}, now.get("fire") or {}
+            differ += [f"[fire] {k} (checkpoint {a.get(k)!r}, now {b.get(k)!r})"
+                       for k in sorted(set(a) | set(b)) if a.get(k) != b.get(k)]
+        elif identity.get(key) != now.get(key):
+            differ.append(f"[fire_patch] {key} (checkpoint {identity.get(key)!r}, now {now.get(key)!r})")
+    if differ:
+        raise ValueError("--fire-patch differs from the fire patch this checkpoint was written with: "
+                         + "; ".join(differ) + ". Resume with the checkpoint's --fire-patch")
+
 
 # ---------------------------------------------------------------------------------------------
 # Geometry (host, float64, once)
@@ -170,6 +281,9 @@ class FirePatchGeometry:
     #: (len(cells), maxEdges) edges and (len(cells), 2, maxEdges) least-squares (x, y) weights.
     edges: np.ndarray
     pinv: np.ndarray
+    #: (ny_f, nx_f) latitude and longitude of the fire-cell centres, degrees (WRF's FXLAT, FXLONG).
+    lat_deg: np.ndarray | None = None
+    lon_deg: np.ndarray | None = None
 
     def receipt(self) -> dict:
         counts = (self.members < self.shape[0] * self.shape[1]).sum(axis=1)
@@ -267,7 +381,9 @@ def build_geometry(mesh, settings: FirePatchSettings) -> FirePatchGeometry:
     return FirePatchGeometry(
         shape=(ny, nx), dx=dx, dy=dy, radius=radius, cells=cells, n_owner=int(owners.size), owner=owner,
         triangle=triangle, weight=best_w.reshape(ny, nx, 3), members=members,
-        area_ratio=(dx * dy) / area, edges=slot, pinv=pinv)
+        area_ratio=(dx * dy) / area, edges=slot, pinv=pinv,
+        lat_deg=np.degrees(np.arcsin(np.clip(P[..., 2], -1.0, 1.0))),
+        lon_deg=np.degrees(np.arctan2(P[..., 1], P[..., 0])))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -280,7 +396,10 @@ def refuse_driver(driver) -> None:
 
     if not isinstance(driver, CudaDryDycoreDriver):
         raise ValueError(f"fire patch: it acts in the resident hex dycore driver; {type(driver).__name__} is not one")
-    if type(driver)._advance_dynamics_subcycle_v841 is not CudaDryDycoreDriver._advance_dynamics_subcycle_v841:
+    if (type(driver)._advance_dynamics_subcycle_v841 is not CudaDryDycoreDriver._advance_dynamics_subcycle_v841
+            and not getattr(type(driver), "obstacles_heat_subcycle", False)):
+        # A subclass that hands each subcycle to the shared stage loop declares it (the suite route's IAU
+        # stage-density wrapper, mpasphys.runtime_v842.with_stage_density), as for the obstacle heat.
         raise ValueError(f"fire patch: the {type(driver).__name__} dycore runs its own RK stage loop, which "
                          "does not carry the fire's heat; run the MPAS-A dycore")
     if type(driver)._step_device_v841 is not CudaDryDycoreDriver._step_device_v841:
@@ -288,23 +407,30 @@ def refuse_driver(driver) -> None:
                          "advance the fire")
     if driver.source_release == "v8.2.3":
         raise ValueError("fire patch: needs the v8.4.1+ dycore lane")
+    own_step = vars(driver).get("_step_device_v841")
+    # woof.hex.scalar_substep binds a copy of the class's own step (same code, sub-stepped transport) onto the
+    # instance; the fire wraps it as it wraps the class's.
+    substep = own_step is not None and getattr(getattr(own_step, "__func__", None), "__code__", None) is \
+        CudaDryDycoreDriver._step_device_v841.__code__
     if getattr(driver, "_fast_driver_v841_attached", False) or any(
-            name in vars(driver) for name in ("_advance_dynamics_subcycle_v841", "_step_device_v841",
-                                              "_theta_tendency", "_scalar_eddy_source")):
+            name in vars(driver) for name in ("_advance_dynamics_subcycle_v841", "_theta_tendency",
+                                              "_scalar_eddy_source")) or (own_step is not None and not substep):
         raise ValueError("fire patch: this driver's step or stage methods are already replaced (the fast "
                          "native dycore, or another hook); the fire's heat would not reach its stage loop")
     from woof.backend import active
-    if active() != "cuda":
-        raise ValueError(f"fire patch: phase 1 runs on CUDA; the {active()} backend is a later phase")
+    if active() not in ("cuda", "mlx"):
+        # CUDA, and Metal through the hex lane's translation (woof.hex.metal_lane), as the dycore runs.
+        raise ValueError(f"fire patch: runs on CUDA and on Metal (mlx); the {active()} backend does not run the "
+                         "resident hex dycore")
     if getattr(driver, "subcycle_graphs", None) is not None:
         raise RuntimeError("fire patch: attach before the subcycle graphs; a captured graph would replay "
                            "without the fire's heat")
     from .config_v841 import V841MpasColumnPhysicsConfig
     if isinstance(driver.config, V841MpasColumnPhysicsConfig):
-        # The full-physics lane reads the stage-3 theta tendency as the dynamics heating
-        # (rthdynten); the fire's heat must stay out of it, which the door phase arranges.
-        raise ValueError("fire patch: the column-physics lane is the forecast-door phase; phase 1 runs the "
-                         "dycore lane")
+        # The WOOF-physics column lane hands the step its physics tendencies directly and reads the
+        # stage-3 theta tendency as the dynamics heating (rthdynten); the fire's heat would land in it.
+        raise ValueError("fire patch: the WOOF-physics column lane is not carried; the patch runs on the "
+                         "dycore lane and on the MPAS suite route (woof hex forecast --fire-patch)")
     if getattr(driver, "regional_v841", None) is not None:
         raise ValueError("fire patch: limited-area meshes are a later phase")
     if getattr(driver, "obstacles", None) is not None:
@@ -328,7 +454,8 @@ class HexFirePatch:
             raise ValueError(f"fire patch: zgrid {zgrid.shape} is not (nlev + 1, nCells)")
         ground = zgrid[0, g.cells]
         if np.ptp(ground) != 0.0:
-            raise ValueError("fire patch: phase 1 needs flat ground under the patch (terrain is a later phase)")
+            raise ValueError("fire patch: needs flat ground under the patch (every cell it reads at one height); "
+                             "terrain under the patch is a later phase")
         from .obstacles import _qv_index
         self.qv_index = _qv_index(driver) if qv_index is None else int(qv_index)
         if self.qv_index >= int(driver.atmosphere.state.scalars.shape[0]):
@@ -372,6 +499,13 @@ class HexFirePatch:
         self.steps = 0
         self.launches = 0
         self.power_w = None
+        #: True while a step with a physics stage callback runs: the heat then joins the callback's
+        #: theta source (stage_sources), not the stage's dynamics tendency.
+        self.physics_step = False
+        #: (path, seconds): append the fire grid (WRF SFIRE names) to a netCDF file every ``seconds`` of
+        #: fire time (woof hex forecast's history cadence), or None.
+        self.history = None
+        self.history_frames = 0
         self._receipt = dict(geometry=g.receipt(), qv_index=self.qv_index, wind_levels=self.wind_levels,
                              water=("applied to scalar row %d" % self.qv_index if self.qv_index >= 0
                                     else "not applied: the run carries no qv row"),
@@ -440,6 +574,7 @@ class HexFirePatch:
         outputs = self.state.advance(np.float32(self.dt), vx, vy)
         heat, water, self.power_w = self.cell_fluxes(outputs)
         self.steps += 1
+        self._history_due()
         if self.cfg.fire_atm_feedback == 0:
             self.held_theta = self.held_qv = None
             return
@@ -471,8 +606,9 @@ class HexFirePatch:
     # -- dycore hooks -------------------------------------------------------------------------
 
     def apply_theta(self, tend_rt) -> None:
-        """Add the held fire heat to a stage's coupled ``rho_zz theta_m`` tendency."""
-        if self.held_theta is None:
+        """Add the held fire heat to a stage's coupled ``rho_zz theta_m`` tendency (a step without column
+        physics; with it the heat is in the physics theta source, :meth:`stage_sources`)."""
+        if self.held_theta is None or self.physics_step:
             return
         tend_rt[:, self.owners] += self.held_theta
         self.launches += 1
@@ -486,8 +622,135 @@ class HexFirePatch:
         source[self.qv_index][:, self.owners] += self.held_qv
         return source
 
+    def with_heat(self, sources):
+        """The physics stage sources with the held fire heat on their coupled theta source (a copy; the
+        physics' own carrier is not written)."""
+        import dataclasses
+        cp = self.cp
+        rho_theta = getattr(sources, "rho_theta", None)
+        if rho_theta is None:
+            raise RuntimeError("fire patch: the physics stage sources carry no theta source to add the fire's heat to")
+        rho_theta = cp.array(rho_theta, copy=True)
+        rho_theta[:, self.owners] += self.held_theta
+        self.launches += 1
+        return dataclasses.replace(sources, rho_theta=rho_theta)
+
+    def stage_sources(self, callback):
+        """``callback`` (the step's physics stage callback) with the fire's heat on the sources it returns."""
+        return _FireStageSources(self, callback)
+
+    # -- checkpoint and restart ------------------------------------------------------------------
+
+    def checkpoint_state(self) -> dict:
+        """The carrier record: the settings' identity and the fire grid, word for word (host arrays)."""
+        cp = self.cp
+        return dict(identity=self.settings.identity(),
+                    arrays={name: cp.asnumpy(value) for name, value in self.state.arrays().items()},
+                    metadata=self.state.metadata(), dt=float(self.dt), steps=int(self.steps),
+                    launches=int(self.launches),
+                    history_frames=int(self.history_frames))
+
+    def restore(self, carried: dict) -> dict:
+        """Continue the fire grid a checkpoint carries; refuses one that is not this patch's."""
+        from woof.core.sfire import FireState
+        check_carried(self.settings, carried)
+        if carried.get("dt") is not None and float(carried["dt"]) != self.dt:
+            raise ValueError(f"this checkpoint's fire grid stepped by {carried['dt']} s; this run steps by {self.dt} s, "
+                             "and the fire patch advances by the model step: resume with the checkpoint's --dt")
+        arrays, metadata = carried.get("arrays"), carried.get("metadata")
+        if not isinstance(arrays, dict) or not isinstance(metadata, dict):
+            raise ValueError("this checkpoint's fire patch record holds no fire grid")
+        fresh_arrays, fresh = self.state.arrays(), self.state.metadata()
+        if set(arrays) != set(fresh_arrays):
+            raise ValueError("this checkpoint's fire grid fields differ from this patch's: "
+                             f"{sorted(set(arrays) ^ set(fresh_arrays))}")
+        for name, expected in fresh_arrays.items():
+            value = np.asarray(arrays[name])
+            if value.shape != tuple(expected.shape) or value.dtype != expected.dtype:
+                raise ValueError(f"this checkpoint's fire grid field {name} is {value.dtype}{value.shape}, "
+                                 f"not {expected.dtype}{tuple(expected.shape)}")
+        for name in ("version", "dx", "dy", "domain", "tiles", "options", "table", "ignitions", "unit_x", "unit_y"):
+            if metadata.get(name) != fresh[name]:
+                raise ValueError(f"this checkpoint's fire grid {name} differs from this patch's fire setup")
+        self.state = FireState.from_restart(arrays, metadata)
+        self.steps = int(carried.get("steps", 0))
+        self.launches = int(carried.get("launches", 0))
+        self.history_frames = int(carried.get("history_frames", 0))
+        return dict(restored_fire_seconds=float(self.state.time_seconds), restored_steps=self.steps)
+
+    # -- history ---------------------------------------------------------------------------------
+
+    def _history_due(self) -> None:
+        if self.history is None:
+            return
+        path, every = self.history
+        ratio = float(self.state.time_seconds) / float(every)
+        if abs(ratio - round(ratio)) <= 1e-9 * max(1.0, abs(ratio)):
+            self.write_history(path)
+
+    def write_history(self, path) -> None:
+        """Append the fire grid as one record to ``path`` (netCDF): WRF's SFIRE history names on the fire
+        cells (``south_north_subgrid x west_east_subgrid``), FXLAT/FXLONG, and XTIME (minutes of fire time)."""
+        from pathlib import Path
+        from netCDF4 import Dataset
+        from woof.io.sfire_schema import SFIRE_GRID_FIELD_MAP
+        cp = self.cp
+        path = Path(path)
+        data = self.state.data
+        interior = self.state.interior
+        fields = {name: cp.asnumpy(data[key][interior]) for name, key in SFIRE_GRID_FIELD_MAP.items() if key in data}
+        ny, nx = self.geometry.shape
+        fresh = not path.exists()
+        with Dataset(path, "w" if fresh else "a") as out:
+            if fresh:
+                out.createDimension("Time", None)
+                out.createDimension("south_north_subgrid", ny)
+                out.createDimension("west_east_subgrid", nx)
+                out.title = "woof hex fire patch (WRF SFIRE fire grid names)"
+                out.FIRE_PATCH_JSON = json.dumps(self.settings.identity(), sort_keys=True, default=str)
+                out.DX_FIRE = float(self.geometry.dx)
+                out.DY_FIRE = float(self.geometry.dy)
+                for name, value in (("FXLAT", self.geometry.lat_deg), ("FXLONG", self.geometry.lon_deg)):
+                    var = out.createVariable(name, "f4", ("south_north_subgrid", "west_east_subgrid"))
+                    var[:] = np.asarray(value, np.float32)
+                    var.units = "degrees"
+                out.createVariable("XTIME", "f8", ("Time",)).units = "minutes since the run's start"
+                for name, value in fields.items():
+                    out.createVariable(name, value.dtype.str.lstrip("<>="),
+                                       ("Time", "south_north_subgrid", "west_east_subgrid"))
+            record = len(out.dimensions["Time"])
+            out["XTIME"][record] = float(self.state.time_seconds) / 60.0
+            for name, value in fields.items():
+                out[name][record] = value
+        self.history_frames += 1
+
     def receipt(self) -> dict:
-        return dict(self._receipt, steps=self.steps)
+        cp = self.cp
+        burnt = int(cp.asnumpy((self.state.data["fuel_frac"][self.state.interior] < 1.0).sum()))
+        return dict(self._receipt, steps=self.steps, fire_seconds=float(self.state.time_seconds),
+                    burnt_fire_cells=burnt, history_frames=self.history_frames,
+                    power_w=None if self.power_w is None else float(self.power_w),
+                    heat_route=("physics theta source (tend_rtheta_physics)" if self.physics_step
+                                else "stage theta tendency"))
+
+
+class _FireStageSources:
+    """A step's physics stage callback with the fire's heat on the sources it returns.  The callback holds
+    its sources through the step, so the heat is added once per sources object; ``__self__`` is the
+    callback's own, so the dycore still finds its owner (release_dynamics_sources)."""
+
+    def __init__(self, patch, callback):
+        self.patch, self.callback = patch, callback
+        self.__self__ = getattr(callback, "__self__", None)
+        self._seen = self._out = None
+
+    def __call__(self, *args, **kwargs):
+        sources = self.callback(*args, **kwargs)
+        if sources is None or self.patch.held_theta is None:
+            return sources
+        if sources is not self._seen:
+            self._seen, self._out = sources, self.patch.with_heat(sources)
+        return self._out
 
 
 def attach(driver, mesh, settings: FirePatchSettings, *, qv_index: int | None = None,
@@ -511,7 +774,16 @@ def attach(driver, mesh, settings: FirePatchSettings, *, qv_index: int | None = 
         if getattr(driver, "subcycle_graphs", None) is not None:
             raise RuntimeError("fire patch: subcycle graphs were captured after the patch was attached; "
                                "a replayed graph would hold one step's fire heat")
+        if (args and args[0] is not None) or kwargs.get("physics_tendencies") is not None:
+            # Held physics tendencies handed to the step (the WOOF-physics lane) reach rthdynten's stage too.
+            raise RuntimeError("fire patch: a step given held physics tendencies is not carried; the MPAS suite "
+                               "route's physics stage callback is")
         patch.before_step(driver)
+        callback = kwargs.get("physics_stage_callback")
+        patch.physics_step = callback is not None
+        if callback is not None and patch.held_theta is not None:
+            # WRF adds RTHFRTEN to the physics forcing; rthdynten stays the dynamics alone.
+            kwargs["physics_stage_callback"] = patch.stage_sources(callback)
         return step(*args, **kwargs)
 
     def theta_tendency_with_fire(*args, **kwargs):
@@ -529,5 +801,5 @@ def attach(driver, mesh, settings: FirePatchSettings, *, qv_index: int | None = 
     return patch.receipt()
 
 
-__all__ = ["FirePatchGeometry", "FirePatchSettings", "HexFirePatch", "attach", "build_geometry",
-           "refuse_driver"]
+__all__ = ["CHECKPOINT_SCHEMA", "FirePatchGeometry", "FirePatchSettings", "HexFirePatch", "attach",
+           "build_geometry", "check_carried", "load_door_config", "refuse_driver"]

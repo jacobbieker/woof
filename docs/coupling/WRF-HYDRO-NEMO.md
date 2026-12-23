@@ -193,8 +193,36 @@ Metal, and refuses what it does not port by name.
    before RETDEPRTFAC (module_RT.F90 :1198-1201); disaggregateDomain takes
    the field but does not use it.  The coupled oracle's imperv variant
    grades it.
+   Restarts.  A woof checkpoint of a coupled forecast carries the
+   exchange planes and every array the routing keeps between calls
+   (`WrfHydroCoupled.checkpoint_arrays`: more than HYDRO_RST holds, e.g. the
+   reaches' lateral inflow and velocity, the bucket fluxes, the
+   reservoirs' state and the aquifer's working head) under `wrf_hydro/`,
+   with the clocks and counters; a resume validates the tree, routing
+   options, grids, steps, start and a digest of the static domain first,
+   and refuses by name.  A checkpoint without routing state resumes a
+   coupled run only when its hydro.namelist names a RESTART_FILE.  WRF-Hydro's
+   own restart (`woof_wrf_hydro.restart_file`): HYDRO_out writes
+   `HYDRO_RST.<date>_DOMAIN<igrid>` every rst_dt minutes (every step when
+   the step is longer; with rst_dt <= 0 at 00:00 on the first of a month)
+   in RESTART_OUT_nc's layout, the channel_option 3 links in
+   READ_ROUTEDIM's global order (map_l2g); RESTART_FILE is read at the end
+   of HYDRO_ini as RESTART_IN_nc reads it (a missing variable keeps
+   HYDRO_ini's value; the LSM grid's fields only with rst_typ = 1, whose
+   first wrf_cpl_HYDRO call then keeps them in place of WRF's; the bucket
+   only with GW_RESTART = 1; DTCT = min(DTCT, DTRT_CH); his_out_counts
+   decides the start time's output) and RSTRT_SWC = 1 zeroes the stream and
+   lake accumulations after it.  `oracle/build_restart.sh` runs the
+   coupled oracle twice per case (`gen_restart_inputs`): cycles 1-4 writing
+   HYDRO_RST at 00:02 and 00:04, and cycles 3-4 restarted from the 00:02
+   file; `tests/test_wrf_hydro_restart_parity.py` grades the files written
+   and the restarted run word for word (gridded and reach networks with
+   rst_typ 0 and 1, the 2-D aquifer, lake_option 3; WRF 4.7.1 and 4.8.1).
    Refused by name: UDMP_OPT = 1 (the NWM user-defined mapping and
-   drive_CHANNEL_RSL), routing restarts and checkpoints, more than one domain, Noah
+   drive_CHANNEL_RSL), rst_bi_in or rst_bi_out = 1 (the per-process binary
+   restart), a RESTART_FILE from a channel_only run or of another grid or
+   network size, a WRF restart (wrfrst) warm start or a streamed ([tiles])
+   inventory of a coupled run, more than one domain, Noah
    with urban physics, NextGen (`--hydro`) at the same time.  Two WRF 4.7.1
    facts the coupled run follows: ZSOIL8 is WRF's ZS (the layer centres,
    module_wrf_HYDRO.F90 :94-99), not the namelist's; read_rt_nlst opens
@@ -205,7 +233,15 @@ Metal, and refuses what it does not port by name.
    checks that a run without the table calls the LSM exactly as before.
    On hex (`woof.hex.wrf_hydro_hex`) the routing keeps its LSM grid. The
    hex cells cross to it through a first-order conservative exchange
-   (`woof.hex.hydro_remap`), which uses exact great-circle overlaps. Grid
+   (`woof.hex.hydro_remap`), which uses exact great-circle overlaps. The
+   cells' areas are their polygons' areas. A mesh's declared `areaCell` must
+   agree with them to FP32 rounding. On a mesh stored in binary32 (such as
+   the distributed x1.2562 grid, where they differ by up to 3e-6), each
+   cell may differ by as much as its stored precision allows instead: a
+   first-order bound on how far the polygon area moves when each vertex
+   moves by half an ulp of its stored latVertex/lonVertex, plus half an ulp
+   of the stored areaCell. On a binary64 mesh that bound is about 1e-14, so
+   FP32 rounding still decides. Grid
    values are overlap-weighted means of the cells, and soil returns as the
    cells' share of the routing's change, so
    `sum_c A_c q_c = sum_g A_g q_g`. On a GPU backend the exchange runs on

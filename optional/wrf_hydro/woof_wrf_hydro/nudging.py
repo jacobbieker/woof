@@ -309,6 +309,22 @@ class StreamNudging:
                      d(np.asarray(cols[4], F)), d(np.asarray(cols[5], np.int32)),
                      d(np.asarray(cols[6], F)))
 
+    def state(self) -> dict:
+        """The observation window a woof checkpoint carries (JSON), so that a
+        resumed run reads no timeslice the straight run had not, and none again."""
+        return dict(slots=[dict(time=s["time"], update=s["update"],
+                                obs=None if s["obs"] is None else
+                                [[int(g), t, float(q), float(qc)] for g, t, q, qc in s["obs"]])
+                           for s in self.slots])
+
+    def restore_state(self, state) -> None:
+        if state is None or len(state.get("slots", [])) != self.nobs:
+            raise ValueError("the checkpoint's nudging window does not fit this run's")
+        self.slots = [dict(time=s["time"], update=s["update"],
+                           obs=None if s["obs"] is None else
+                           [(int(g), t, F(q), F(qc)) for g, t, q, qc in s["obs"]])
+                      for s in state["slots"]]
+
     def nudge_all(self, *, qlink1, qlink2, hydro_adv) -> None:
         """nudge_term_all after a substep's commit (QLINK(:,1) = QLINK(:,2))."""
         g = ((self.n + _TPB - 1) // _TPB,)
