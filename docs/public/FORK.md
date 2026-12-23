@@ -4610,7 +4610,8 @@ the heat of fusion. With any other scheme, and with Thompson 28's
 `thompson_version = "wrf_39_noaa"`, the default is off and `carry_fallout =
 true` is refused by name. **Use a full-depth nest for those schemes in
 storms**: loading such a band prints a warning with the size of the loss,
-which for a two-way WSM6 band was 77% and 185% of the rain in the two storms below. In exact mode, or with
+which for a two-way WSM6 band, before WSM6 was supported, was 77% and 185% of
+the rain in the two storms below. In exact mode, or with
 `woof_quirk_corrections = "none"`, the default is off.
 `carry_fallout = false` turns it off. With the key unset, a resumed run
 keeps the setting its checkpoint was written with; a configuration that sets the
@@ -4632,6 +4633,13 @@ The other schemes in the same two storms, water error as a share of the rain:
 | Morrison (10) | -31.9% / +2.3% / -0.4% | -63.4% / +3.1% / -0.1% |
 | aerosol-aware Thompson (28) | -17.6% / -2.2% / -0.4% | -31.7% / +0.8% / -0.9% |
 | hail-aware Thompson (38) | -36.4% / -1.1% / -0.1% | -79.4% / -0.4% / +1.4% |
+| WSM6 (6) | -77% / -2.4% / +0.5% | -185% / +2.2% / +2.8% |
+
+A WSM6 band also needs a change in its own call. WRF's WSM6 deletes what falls
+in the top two levels of a column: its remap looks for the level above and
+stops one short. A full-depth column has nothing falling there; a band's top is
+inside the storm. With `carry_fallout` the band's call keeps that water. Every
+other WSM6 run, and a band without the key, keeps WRF's words.
 
 With Thompson 8, graupel is 98% of what falls through in the supercell, and 79% in the second
 storm (snow 20%). Its melting also cools the band, which a band without the
