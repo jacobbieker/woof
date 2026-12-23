@@ -93,6 +93,65 @@ def test_a_resumed_run_reads_the_straight_runs_records(monkeypatch):
     assert ar.attach(_session(_route(["aer_opt=2"])), mesh=None, grid=None, origin=origin, run_seconds=1.0) is None
 
 
+@pytest.mark.parametrize("carried, seconds", [(None, 7200.0), ("2026-06-20_22:30:00", 12600.0)])
+def test_the_runtime_stages_from_the_straight_runs_start(monkeypatch, carried, seconds):
+    asked = {}
+    monkeypatch.setattr(ar, "attach", lambda session, **kw: asked.update(kw) or "receipt")
+    run = dict(arguments=SimpleNamespace(grid=None, init="init.nc"), mesh="mesh", steps=24, dt=300.0, execution=None,
+               layout=SimpleNamespace(configs={"config_start_time": "2026-06-21_00:00:00"}),
+               moving=carried and SimpleNamespace(fixed_mesh=True, origin_time=carried))
+    session = SimpleNamespace(config=_route(GRID))
+    assert ar.attach_run(session, **run) == "receipt"
+    assert asked == dict(mesh="mesh", grid="init.nc", run_seconds=seconds,
+                         origin=datetime(2026, 6, 20, 22, 30) if carried else datetime(2026, 6, 21))
+    with pytest.raises(ValueError, match="moving region"):
+        ar.attach_run(session, **{**run, "moving": SimpleNamespace(origin_time=None)})
+
+
+@pytest.mark.parametrize("physics", [[], ["aer_opt=2"]])
+def test_the_bound_call_hands_the_engine_the_source(physics):
+    """bind_native_pools and shortwave_slot on stand-in pools: the engine gets this module's source, the unmodified
+    qv and the terrain with the keys, and none of them without."""
+    from woof.hex.mpasphys.rrtmg_sw_v842 import SCALAR_OUTPUTS, bind_native_pools, shortwave_slot
+    n, nl = 4, 3
+    zeros = lambda *shape: np.zeros(shape, F)
+    seen = {}
+
+    def engine_call(fields, surface, p8w, t8w, **options):
+        seen.update(options)
+        return dict({name: zeros(n) for name in SCALAR_OUTPUTS}, rthratensw=zeros(nl, n))
+    prepared = {name: zeros(nl + 1, n) for name in (
+        "pres_hyd_p", "t_p", "dz_p", "pi_p", "qvrad_p", "qcrad_p", "qirad_p", "qsrad_p", "pres2_hyd_p", "t2_p")}
+    prepared["qv_p"] = np.arange((nl + 1) * n, dtype=F).reshape(nl + 1, n)
+    height = np.arange(4 * n, dtype=F).reshape(4, n)
+
+    class Provider(dict):
+        pass
+    provider = Provider(
+        prepared=prepared, diag_physics=dict({name: zeros(n) for name in SCALAR_OUTPUTS}, cldfrac=zeros(nl, n),
+                                             sfc_albedo=zeros(n), o3clim=zeros(nl, n)),
+        scalar_state=dict(dt_radtsw=F(1800.0), has_reqc=0, has_reqi=0, has_reqs=0), constants=dict(degrad=1.0, dpd=1.0),
+        mesh=dict(zgrid=height, latCell=zeros(n), lonCell=zeros(n), indexToCellID=np.arange(n)),
+        sfc_input={name: zeros(n) for name in ("skintemp", "snow", "xice", "xland")},
+        atm_input=dict(pin=zeros(59)), tend_physics=dict(rthratensw=zeros(nl, n)))
+    provider.session = _session(_route(physics))
+    provider.session.layout = SimpleNamespace(dimensions=dict(nVertLevels=nl, nCellsSolve=n))
+    provider.native = SimpleNamespace(get_table=lambda name: (np.array(1.0, F),))
+    provider.values = {}
+    provider.rrtmg_sw_v842_resources = SimpleNamespace(driver_controls=lambda options, **kw: {},
+                                                       radiation_sw_from_MPAS=engine_call)
+    call = SimpleNamespace(time_seconds=0.0, itimestep=1, options=dict(config_microp_re=False,
+                                                                       config_microp_scheme="mp_wsm6"))
+    bind_native_pools(provider, call)
+    call.pools = {**provider, **provider.values}
+    shortwave_slot(call)
+    if not physics:
+        assert not {"aerosol_source", "aerosol_qv", "ht"} & set(seen)
+        return
+    assert seen["aerosol_source"].__module__ == ar.__name__
+    assert np.array_equal(seen["aerosol_qv"], prepared["qv_p"][:nl]) and np.array_equal(seen["ht"], height[0])
+
+
 NC, NZ = 24, 30
 
 

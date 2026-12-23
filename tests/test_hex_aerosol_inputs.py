@@ -198,3 +198,38 @@ def test_the_cells_come_from_the_files_own_coordinates(tmp_path):
     running.arrays["latCell"] = running.arrays["latCell"][::-1]
     with pytest.raises(ValueError, match="latCell is not the running mesh's"):
         ai.file_cells(path, running)
+
+
+@pytest.mark.parametrize("radius", [6371229.0, 6371220.0])
+def test_the_mesh_files_sphere_does_not_change_the_aerosol(tmp_path, radius):
+    pytest.importorskip("woof.netcdf_bridge")
+    aod = np.random.default_rng(3).uniform(0.1, 0.5, (1, 6, 6))
+    _write(str(tmp_path / f"aux_d01_{START:%Y-%m-%d_%H:%M:%S}.nc"), aod)
+    lat_c, lon_c = np.meshgrid(31.0 + np.arange(4.0), -99.0 + 2.0 * np.arange(3.0), indexing="ij")
+    staged = lambda r: ai.stage_user_aerosol(_cfg(tmp_path), START, mesh=None, run_seconds=3600.0,
+                                             cells=grid_cells(lat_c, lon_c, radius_m=r))[0]
+    np.testing.assert_allclose(staged(radius), staged(6371229.0), rtol=1e-6)
+
+
+def test_a_grid_that_overlaps_itself_is_not_a_globe():
+    from woof.hex.moving_remap import sphere_xyz
+
+    def wraps(lons):
+        lat, lon = np.meshgrid(np.arange(-85.0, 90.0, 10.0), lons, indexing="ij")
+        return ai._wraps(lat, sphere_xyz(np.radians(lat), np.radians(lon)))
+    assert wraps(np.arange(0.0, 360.0, 10.0)) and wraps(np.arange(0.0, 360.0, 120.0))
+    assert not wraps(np.arange(0.0, 371.0, 10.0))       # one column east of the first
+    assert not wraps(np.arange(0.0, 361.0, 10.0)) and not wraps(np.arange(0.0, 350.0, 10.0))
+
+
+def test_a_global_files_own_corners_cover_the_sphere(tmp_path):
+    netCDF4 = pytest.importorskip("netCDF4")
+    lat, lon = np.meshgrid(np.arange(-90.0, 91.0, 10.0), np.arange(-180.0, 181.0, 10.0), indexing="ij")
+    with netCDF4.Dataset(tmp_path / "globe.nc", "w") as ds:
+        ds.createDimension("south_north_stag", 19)
+        ds.createDimension("west_east_stag", 37)
+        for name, value in (("XLAT_C", lat), ("XLONG_C", lon)):
+            ds.createVariable(name, "f4", ("south_north_stag", "west_east_stag"))[:] = value
+    cells = grid_cells(*ai.grid_corners(tmp_path / "globe.nc"), radius_m=1.0)
+    cells.validate()
+    assert abs(cells.area.sum() - 4 * np.pi) < 1e-12 and (cells.counts == 3).sum() == 72
