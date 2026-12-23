@@ -2977,7 +2977,10 @@ arithmetic, and a WRF namelist with `chem_opt = 300, emiss_opt = 6` imports
 onto them (BC, OC, SO2, and PM2.5/PM10 split so the PM outputs close on
 the inventory); the key-free `anthro_pm` set adds them to
 `gocart_primary` and `smoke` for urban PM2.5 and takes EDGAR by default
-when `chem_sources` names no inventory. Inventory frames are averaged over
+when `chem_sources` names no inventory. A WRF-Chem namelist that asks for
+fire (`biomass_burn_opt` 1-5) on `chem_opt` 1, 2 or 300, or for SORGAM sea
+salt (`seas_opt = 2`) on `chem_opt = 2`, is refused by name: WRF would emit
+them and those sets do not. Inventory frames are averaged over
 each model cell's footprint when the cell is larger than half an
 inventory cell (plan:
 [docs/dev/URBAN-AEROSOL-PLAN.md](../dev/URBAN-AEROSOL-PLAN.md)).
