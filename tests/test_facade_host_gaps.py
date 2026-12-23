@@ -278,3 +278,13 @@ def test_cupyx_scatter_add_with_leading_slices_matches_numpy(cp, monkeypatch):
         d = cp.asarray(a.astype(dtype))
         cupyx.scatter_add(d, (slice(None), slice(None), cp.asarray(idx)), cp.asarray(v.astype(dtype)))
         assert np.allclose(cp.asnumpy(d), want, rtol=1e-5, atol=1e-5), dtype
+
+
+def test_the_transfer_recorder_names_a_numpy_fallback(cp):
+    from _host_transfers import count_transfers
+    a = cp.asarray(np.float32([2.0, 1.0, 2.0]))
+    with count_transfers() as seen:
+        a = a + 1.0                 # on the device
+        assert not seen
+        cp.unique(a)                # in NumPy
+    assert seen["fallback", "outside woof"] == 1

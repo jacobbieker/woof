@@ -20,19 +20,19 @@ from test_step_host_transfers_gpu import _check
 pytestmark = requires_gpu
 
 STEPS = 4
-#: The most transfers per parent step of a nested forecast.
+#: The most transfers in the last four parent steps of a nested forecast.
 NESTED = {
     # The step's status words and counters, one parent and three child steps: copied without a wait, judged a step later.
-    ("read", "core/lagged_health.py:sink"): 4,
-    ("read", "core/lagged_health.py:_ledger_snapshot"): 4,
-    # The whole-state check at a history or check boundary: its verdict, and its table when the state's arrays changed.
-    ("read", "core/health.py:submit"): 1,
-    ("upload", "core/health.py:_refresh"): 1,
+    ("read", "core/lagged_health.py:sink"): 4 * STEPS,
+    ("read", "core/lagged_health.py:_ledger_snapshot"): 4 * STEPS,
+    # The whole-state check every fourth step, one per domain: its verdict, and its table when the state's arrays changed.
+    ("read", "core/health.py:submit"): 2,
+    ("upload", "core/health.py:_refresh"): 2,
 }
-#: The most transfers per step of a dry global hex forecast.
+#: The most transfers in the last four steps of a dry global hex forecast.
 HEX_GLOBAL = {
-    # The step's validation flags, which stop a bad state before the next step reads it.
-    ("read", "hex/cuda_driver.py:_step_device_v841"): 2,
+    # The step's validation flag, which stops a bad state before the next step reads it.
+    ("read", "hex/cuda_driver.py:_step_device_v841"): STEPS,
 }
 
 
@@ -45,6 +45,7 @@ def _second_half(run):
         with count_transfers() as seen:
             run(steps)
         cp.cuda.runtime.deviceSynchronize()
+        assert any(kind == "read" for kind, _ in seen), "the recorder saw nothing"
         counts.append(seen)
     return Counter(counts[1]) - Counter(counts[0])
 
@@ -71,7 +72,7 @@ def test_a_nested_step_makes_only_the_listed_transfers(monkeypatch, feedback):
         assert model.node(2).coupler.force_count == steps
 
     run(1)                                      # compiles, and fills the tables a process keeps
-    _check(_second_half(run), NESTED, times=STEPS)
+    _check(_second_half(run), NESTED)
 
 
 def test_a_global_hex_step_makes_only_the_listed_transfers():
@@ -84,4 +85,4 @@ def test_a_global_hex_step_makes_only_the_listed_transfers():
             driver.atmosphere = driver.step_device().atmosphere
 
     run(1)
-    _check(_second_half(run), HEX_GLOBAL, times=STEPS)
+    _check(_second_half(run), HEX_GLOBAL)
