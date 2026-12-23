@@ -369,7 +369,9 @@ def history_budgets(frames: list[Path], static: Path, hours: float,
     evap_from = "first and last frame"
     if fluxes is not None and Path(fluxes).is_file():
         with np.load(fluxes) as kept:
-            total, covered, end = kept["evap"], float(kept["seconds"]), kept["qfx"]
+            # A limited-area mesh's columns end with one padding cell, which history leaves out.
+            total, end = (kept[name][:area.size] for name in ("evap", "qfx"))
+            covered = float(kept["seconds"])
         if not np.all(np.isfinite(total)):
             nonfinite.append("qfx during the run")
         # Fluxes that miss a step, or that are not the ones history holds

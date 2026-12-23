@@ -147,7 +147,8 @@ def test_budgets_on_a_synthetic_pair(tmp_path):
     assert out["evap_from"] == "first and last frame"
     # The steps' own flux: 0.5 kg m-2 left the ground that no frame shows.
     kept = tmp_path / "qfx.npz"
-    np.savez(kept, evap=np.array([0.5, 0.5, 9.0]), seconds=3600.0, qfx=np.zeros(3))
+    # A limited-area run's file has one padding cell more than the mesh; it is not counted.
+    np.savez(kept, evap=np.array([0.5, 0.5, 9.0, 9.0]), seconds=3600.0, qfx=np.array([0.0, 0.0, 0.0, 7.0]))
     summed = matrix.history_budgets(
         [tmp_path / "h.00.nc", tmp_path / "h.01.nc"], static, 1.0, kept)
     assert summed["evap_from"] == "every step"
