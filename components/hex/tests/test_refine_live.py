@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import select
 import signal
 import subprocess
 import sys
@@ -286,6 +287,23 @@ def _gone(pid, seconds):
     return not proc_identity.running(pid)
 
 
+def _read_until(terminal, done, seconds=60.0):
+    """Wait for ``done()``, reading the terminal as a real one does (macOS holds an ending process until it is read)."""
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        found = done()
+        if found:
+            return found
+        if terminal is None:
+            time.sleep(0.05)
+        elif select.select([terminal], [], [], 0.05)[0]:
+            try:
+                os.read(terminal, 65536)
+            except OSError:   # nobody holds the other end any more
+                terminal = None
+    return done()
+
+
 @pytest.mark.skipif(os.name != "posix", reason="POSIX signals and terminals")
 @pytest.mark.parametrize("how", ["kill -9", "closed terminal", "closed terminal, nohup"])
 def test_a_forecast_does_not_outlive_a_lost_controller(run, tmp_path, how):
@@ -300,26 +318,29 @@ def test_a_forecast_does_not_outlive_a_lost_controller(run, tmp_path, how):
         os.execvp(*(("nohup", ["nohup", *command]) if "nohup" in how else (command[0], command)))
     child = None
     try:
-        until = time.monotonic() + 60
-        while not (tmp_path / "busy").exists() and time.monotonic() < until:
-            time.sleep(0.1)
+        assert _read_until(terminal, (tmp_path / "busy").exists)
         child = json.loads((tmp_path / "out" / "segment-000" / "ran.json").read_text())["pid"]
         assert proc_identity.running(child)
         if how == "kill -9":
             os.kill(pid, signal.SIGKILL)
         else:
             os.close(terminal)
+            terminal = None
         if "nohup" in how:
             time.sleep(4.0)
             assert os.waitpid(pid, os.WNOHANG) == (0, 0) and proc_identity.running(child)
             return
-        status = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+        ended = _read_until(terminal, lambda: (lambda row: row if row[0] else None)(os.waitpid(pid, os.WNOHANG)))
+        assert ended, "the controller did not end"
+        status = os.waitstatus_to_exitcode(ended[1])
         assert status == (-signal.SIGKILL if how == "kill -9" else 128 + signal.SIGHUP)
         assert _gone(child, 30.0)
         if how == "kill -9":
             log = (tmp_path / "out" / "segment-000" / "forecast.log").read_text()
             assert f"the controller (process {pid}) ended before it answered the frame at 900 s" in log
     finally:
+        if terminal is not None:
+            os.close(terminal)
         for lost in filter(None, (pid, child)):
             if proc_identity.running(lost):
                 os.kill(lost, signal.SIGKILL)
