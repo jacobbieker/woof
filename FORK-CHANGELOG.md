@@ -7,6 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fix: two places where a finaliser could land inside the code it calls back into: the multi-GPU history
+  receiver could leave a lease unsent, and a dropped publication-probe response could hang its thread. Found by
+  reading; neither has been seen in a run. No result changes.
 - Fix (Metal): a finished run exits at once instead of waiting for kernels being compiled ahead. One such wait held
   the GPU for about 12 minutes after a forecast had ended. No result changes.
 - **Results change** for `woof fire-ideal` with firebrand spotting (`fs_firebrand_gen_lim > 0`): the landing risk
