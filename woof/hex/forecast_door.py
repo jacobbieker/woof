@@ -7093,9 +7093,9 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
                 init=Path(arguments.init) if getattr(arguments, "init", None) else None,
                 start=(getattr(arguments, "start_time", None) if _moving() else None), case=None)
             try:
-                # --dfi-opt 1: a filter leg, then the forecast from its filtered midpoint (woof.hex.dfi).
-                from .dfi import run_dfl
-                rc = run_dfl(arguments, native_config, native_text, run_native_physics)
+                # --dfi-opt N: the digital filter's legs, then the forecast from the filtered state (woof.hex.dfi).
+                from .dfi import run_dfi
+                rc = run_dfi(arguments, native_config, native_text, run_native_physics)
                 if _preflight and rc == 0:
                     print(f"START read by the MPAS route's preflight ({getattr(arguments, 'init', None)})", flush=True)
                     if _card_problems:
@@ -7123,7 +7123,8 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
     except (ValueError, OSError, RuntimeError) as error:
         raise _refuse(str(error)) from error
     if any(getattr(arguments, key, None) for key in (
-            "dfi_opt", "dfi_nfilter", "dfi_cutoff_seconds", "dfi_fwdstop_seconds", "dfi_savehydmeteors")):
+            "dfi_opt", "dfi_nfilter", "dfi_cutoff_seconds", "dfi_bckstop_seconds", "dfi_fwdstop_seconds",
+            "dfi_savehydmeteors")):
         # THE BREAKAGE THIS PREVENTS: this route never reads the filter flags, so the run would start from the
         # unfiltered analysis under a request that asked for the filter.
         raise _refuse("--dfi-opt (digital filter initialisation) runs on the MPAS suite route (the hex default "
@@ -8188,10 +8189,12 @@ def add_forecast_arguments(parser: argparse.ArgumentParser) -> None:
              "checkpoint; the driver resolves them")
     parser.add_argument(
         "--dfi-opt", type=int, choices=(0, 1, 2, 3), default=None, metavar="N",
-        help="digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default): 1 runs DFL on the MPAS "
-             "suite route (one card, CUDA, fixed step, fresh start): a forward filter leg over "
-             "--dfi-fwdstop-seconds with WRF's filter coefficients, then the forecast from the filtered state at "
-             "the window midpoint.  2 (DDFI) and 3 (TDFI) are refused by name")
+        help="digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route "
+             "(one card, CUDA, fixed step, fresh start) with WRF's filter coefficients.  1 (DFL): a forward filter "
+             "leg over --dfi-fwdstop-seconds, then the forecast from the filtered state at the window midpoint.  "
+             "2 (DDFI) and 3 (TDFI), global meshes: an adiabatic dycore-only backward leg to "
+             "--dfi-bckstop-seconds (TDFI filters it), a forward filter leg with physics, then the forecast from "
+             "the filtered state at the analysis")
     parser.add_argument(
         "--dfi-nfilter", type=int, default=None, metavar="N",
         help="WRF's dfi_nfilter, the filter window 0-8 (default 7, Dolph); with --dfi-opt")
@@ -8199,9 +8202,14 @@ def add_forecast_arguments(parser: argparse.ArgumentParser) -> None:
         "--dfi-cutoff-seconds", type=int, default=None, metavar="S",
         help="WRF's dfi_cutoff_seconds, the filter's cutoff period (default 3600); with --dfi-opt")
     parser.add_argument(
+        "--dfi-bckstop-seconds", type=int, default=None, metavar="S",
+        help="where the backward leg of --dfi-opt 2 or 3 stops, negative seconds from the analysis, WRF's "
+             "dfi_bckstop (default -3600)")
+    parser.add_argument(
         "--dfi-fwdstop-seconds", type=int, default=None, metavar="S",
-        help="the DFL window length after the analysis, WRF's dfi_fwdstop (default 3600); the forecast starts "
-             "at half of it; with --dfi-opt")
+        help="where the forward filter window stops, seconds after the analysis, WRF's dfi_fwdstop (DFL default "
+             "3600, its forecast starting at half of it; DDFI and TDFI default: the stop that centres the forward "
+             "window on the analysis); with --dfi-opt")
     parser.add_argument(
         "--dfi-savehydmeteors", type=int, choices=(0, 1), default=None, metavar="N",
         help="WRF's dfi_savehydmeteors; 0 (default) filters every scalar, 1 is refused by name on hex")

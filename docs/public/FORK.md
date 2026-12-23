@@ -38,7 +38,7 @@ specifics here.
   - [Moving the hex fine region on conditions](#moving-the-hex-fine-region-on-conditions)
   - [SPPT/SKEB on the simplified (T1) physics step (opt-in)](#spptskeb-on-the-simplified-t1-physics-step-opt-in)
   - [Hex warm-pool cumulus bias and the New Tiedtke opt-in](#hex-warm-pool-cumulus-bias-and-the-new-tiedtke-opt-in)
-  - [Digital filter initialisation on hex (opt-in, DFL first)](#digital-filter-initialisation-on-hex-opt-in-dfl-first)
+  - [Digital filter initialisation on hex (opt-in: DFL, DDFI, TDFI)](#digital-filter-initialisation-on-hex-opt-in-dfl-ddfi-tdfi)
   - [Moisture advection for the column suites' cumulus schemes (default change)](#moisture-advection-for-the-column-suites-cumulus-schemes-default-change)
   - [Thompson cloud-collection table overrun (OB1)](#thompson-cloud-collection-table-overrun-ob1)
   - [Kain-Fritsch lookup-table overrun (OB2)](#kain-fritsch-lookup-table-overrun-ob2)
@@ -2508,13 +2508,13 @@ global run is unchanged, word for word.
   door and refuses a multi-card region, a missing table, a non-MYNN suite or
   the ArWen route before the mesh is built or anything is downloaded.
 
-### Digital filter initialisation on hex (opt-in, DFL first)
+### Digital filter initialisation on hex (opt-in: DFL, DDFI, TDFI)
 
 MPAS-A has no digital filter initialisation (DFI); hex now runs WRF's
 (`share/dfi.F`, byte-identical in WRF 4.6.1, 4.7.1 and 4.8.1), off by
-default. Phase 1 is DFL (`dfi_opt = 1`, digital filter launch) on the MPAS
-suite route, the hex default, on one CUDA card at a fixed step from a fresh
-start (`woof/hex/dfi.py`):
+default. It runs DFL (`dfi_opt = 1`, digital filter launch), DDFI (2) and
+TDFI (3) on the MPAS suite route, the hex default, on one CUDA card at a fixed
+step from a fresh start (`woof/hex/dfi.py`):
 
 - **Setting it:** `woof hex forecast --dfi-opt 1 [--dfi-nfilter N]
   [--dfi-cutoff-seconds S] [--dfi-fwdstop-seconds S]`; WRF's defaults
@@ -2541,10 +2541,54 @@ start (`woof/hex/dfi.py`):
   canopy water, skin and soil fields to the analysis after the filter; here
   they, and the physics, chemistry, stochastic and coupled-component state,
   continue from the unfiltered integration at the midpoint.
-- **Refused by name (later phases):** `dfi_opt` 2 and 3 (DDFI and TDFI need a
-  backward integration), `dfi_savehydmeteors = 1`, the WOOF column route,
-  Metal and host backends, the adaptive step, LTS, same-host ranks, moving
-  regions, IAU, and a run that is itself a restart or a DA insert.
+- **DDFI and TDFI:** `woof hex forecast --dfi-opt 2|3
+  [--dfi-bckstop-seconds -S] [--dfi-fwdstop-seconds S]`, global meshes. The
+  backward stop defaults to -3600 s and the forward stop to the one that
+  centres the forward filter window on the analysis (DDFI: -3600 s to 3600 s;
+  TDFI: backward to -3600 s, forward -1800 s to 1800 s); the pass schedule is
+  the WRF route's (`lifecycle`). Three legs:
+  1. *backward* (`dfi-backward/`): the dycore alone from the analysis to the
+     backward stop, with no physics and no output, as WRF's `dfi_bck_init`
+     turns physics off. TDFI filters it with WRF's coefficients for the
+     negative step and keeps the state at the window midpoint; DDFI keeps the
+     state at the backward stop.
+  2. *forward filter* (`dfi-filter/`): the ordinary forecast, with physics,
+     from that state, its clock started where the state is valid (before the
+     analysis), filtered over the forward window.
+  3. *forecast*: a fresh start from the analysis with the filtered state in
+     place of the analysis's dycore state; land, physics and clocks start from
+     the analysis. Each hand-over is bound to the run's init file (sha256) and
+     to the time it is valid at.
+- **The backward integration:** MPAS's adiabatic, inviscid equations are
+  reversible, so integrating backward by `dt` is integrating forward by `dt`
+  the state with its velocities reversed (rho_zz u, rho_zz w and the saved
+  normal and vertical velocities) on a sphere turning the other way (fEdge,
+  fVertex, fCell, and u_init/v_init, negated), then reversing the velocities
+  back. The backward leg does that with the dycore's own kernels and a
+  positive step, so no kernel or step assertion changes, and every
+  dissipative term (the third-order upwinding and the monotonic limiter in
+  transport, divergence damping, acoustic off-centering, mixing, the damping
+  layers) damps in the direction the pass marches: the sign of the step on
+  the upwind dissipation that the WRF route's negative step carries
+  (`woof.core.advection.time_direction`). A non-finite state stops the leg
+  with the time it was reached.
+- **Refused by name (later phases):** `dfi_savehydmeteors = 1`, the WOOF
+  column route, Metal and host backends, the adaptive step, LTS, same-host
+  ranks, moving regions, IAU, and a run that is itself a restart or a DA
+  insert; for DDFI and TDFI also limited-area runs (no boundary values precede
+  the analysis) and `--chemistry-config`.
+- **More differences from WRF (DDFI and TDFI):** WRF's backward pass turns
+  diffusion and damping off and moves water vapour with `moist_adv_dfi_opt`;
+  hex keeps the dycore's mixing and damping (each damping in the marching
+  direction) and transports every scalar with its own transport. The
+  forecast's land and physics are the analysis's throughout (WRF resets snow,
+  canopy water, skin and soil to the analysis and carries the rest from its
+  forward pass).
+- **The first frame's `surface_pressure`:** the route publishes MPAS's own
+  diagnostic, which at the start is the init file's until the first physics
+  call re-diagnoses it. A DDFI or TDFI forecast's first frame therefore
+  carries the analysis's surface pressure beside the filtered state; every
+  later frame is diagnosed from the run.
 
 ### Thompson cloud-collection table overrun (OB1)
 
