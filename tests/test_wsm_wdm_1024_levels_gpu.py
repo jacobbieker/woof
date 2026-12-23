@@ -244,7 +244,8 @@ REFL = ("wsm5", "wsm6", "wsm7", "wdm5", "wdm6", "wdm7", "thompson")
 CONTROL = "control:wsm7:300"
 CASES = ([f"{kind}:{name}:{nz}" for nz in (300, 1000)
           for kind, names in (("column", ALL), ("refl", REFL)) for name in names]
-         + ["column:udm:300", "column:thompson44:300", "column:thompson44:1000"])
+         + ["column:udm:300", "column:thompson44:300", "column:thompson44:1000"]
+         + [f"radiation:goddard:{nz}" for nz in (200, 300, 1000)])
 
 
 def _udm(nz):
@@ -292,9 +293,20 @@ def _thompson44(nz, fields):
     return {k: cp.asnumpy(v) for k, v in {**d, **surface, **column}.items()}
 
 
+def _goddard(nz):
+    """New Goddard at 64 copies: a launch costs far more than a microphysics one."""
+    import test_goddard_1024_levels_gpu as goddard
+
+    out = goddard._radiate(nz, columns=GROUP, cloud=True, copies=64, chunk=1024)
+    return {n: np.ascontiguousarray(v).view("u4").reshape(-1, 64, GROUP)
+            for n, v in out.items()}
+
+
 def _odd_copies(kind, name, nz, launches):
     """``{launch: {field: copies that differ from the first launch's first}}``."""
     source, first, odd = base._fields, None, {}
+    if kind == "radiation":
+        launches = 1  # minutes each on Metal; the fault comes with the process, not the launch
 
     def tiled(nz, ncol=None, *, seed=3):
         return {k: np.concatenate([np.asarray(v)] * COPIES, axis=-1) if np.ndim(v) else v
@@ -314,6 +326,8 @@ def _odd_copies(kind, name, nz, launches):
         for launch in range(launches):
             if name == "udm":
                 out = _udm(nz)
+            elif name == "goddard":
+                out = _goddard(nz)
             else:
                 out = ({"refl": _refl(name, nz)} if kind == "refl"
                        else _thompson44(nz, tiled(nz)) if name == "thompson44"
@@ -341,7 +355,7 @@ def test_copies_of_the_same_columns_agree(scheme, nz):
 
 
 @pytest.mark.gpu
-@pytest.mark.timeout(3 * 3600)  # each process compiles for about 15 minutes
+@pytest.mark.timeout(5 * 3600)  # each process takes about 35 minutes
 def test_copies_agree_in_every_process_on_metal():
     """Every unit the workspace route has, beside a case known to fail.
 

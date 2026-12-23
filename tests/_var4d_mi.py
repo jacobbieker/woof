@@ -1,5 +1,5 @@
 """The multi_inc (MRI-4DVar) gate's woof side, run as a child process by
-tests/test_var_outer4d.py (``test_multi_inc_against_wrfda``) on CUDA.
+tests/test_var_outer4d.py (``test_multi_inc_against_wrfda``), on its ``_lane_backend``.
 
 ``python tests/_var4d_mi.py RUN WORK`` with ``RUN`` = ``tools/wrfda_oracle/run_multi_inc.sh
 NAME``'s ``$W/run/NAME`` (its ``-prep``, ``-s1`` and ``-s2`` directories) runs the three
