@@ -52,7 +52,9 @@ def test_sets_rows_and_gating():
     # The shared rows keep every pre-RADM2 selection exactly.
     gocart = chem_table.load_sets(["gocart_simple"])
     assert "chem.radm2" not in gocart.processes
-    assert [r.name for r in gocart.rows_for("chem.sulfur")] == ["so2", "sulf", "dms", "msa"]
+    # sulfur's own four, then the prescribed background oxidants it reads.
+    assert [r.name for r in gocart.rows_for("chem.sulfur")] == [
+        "so2", "sulf", "dms", "msa", "backg_oh", "backg_h2o2", "backg_no3"]
     cams = chem_table.load_sets(["cams_aq"])
     assert set(cams.processes) == {"emission.inventory", "drydep.wesely", "mixing.vertmx"}
 
