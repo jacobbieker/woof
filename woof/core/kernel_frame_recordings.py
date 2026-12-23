@@ -2212,13 +2212,13 @@ CHAINED_UNITS_WITHOUT_A_PER_PLATFORM_ROW = MappingProxyType({
     # box with a device, is ``tests/test_p3_cuda_gpu.py::
     # test_the_composed_unit_compiles_to_the_frame_it_is_priced_at``.
     "p3_composed":
-        "Two-category instantiations measured at 64 B maximum on G2 sm_120, "
-        "NVRTC 12.9.86, 2026-10-08; category-1 kernels remain 0 B. "
+        "Priced at 376 B, the widest strict build over NVRTC 12.8.93, "
+        "12.9.86, 13.0.88 and 13.4.92 on sm_75 to sm_120 (12.8.93, sm_100), "
+        "2026-12-23; 96 B on an RTX A6000 at 13.4.92. "
         "noahmp_leaves.cu + p3.cu, assembled by "
         "woof/core/p3_device.p3_source(); p3.cu cannot compile standalone "
         "(it borrows the tree's one glibc r_pow/r_exp/r_log), so no *.cu "
-        "enumeration reaches it.  Priced 0 B from a single sm_120 / cupy "
-        "14.2.0 reading, 2026-08-29; re-audited on any device by "
+        "enumeration reaches it.  Re-audited on any device by "
         "tests/test_p3_cuda_gpu.py::"
         "test_the_composed_unit_compiles_to_the_frame_it_is_priced_at.",
     # The legacy-RRTMG pair.  Not this lane's site: their provenance,

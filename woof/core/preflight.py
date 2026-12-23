@@ -4080,9 +4080,22 @@ CHAINED_TRANSLATION_UNIT_FRAMES: dict[str, ChainedTranslationUnitFrame] = {
     # tests/test_p3_cuda_gpu.py::test_the_composed_unit_compiles_to_the_frame_it_is_priced_at
     # read 72 B per thread with the multi-category kernels in the unit, so
     # the 64 B row under-priced every P3 run.
+    #
+    # Re-read 2026-12-23 from the cubins' own stack sizes, all 34 kernels,
+    # strict, fast and pinned-native builds; strict below, the others need
+    # at most 104 B.
+    # The A6000 (sm_86, NVRTC 13.4.92) driver reads the same 96 B:
+    #
+    #   NVRTC     sm_75  sm_86  sm_89  sm_100  sm_120
+    #   12.8.93      80    104    104     376     264
+    #   12.9.86      80     96     96      72      72
+    #   13.0.88      80     96     96      72      72
+    #   13.4.92      80     96     96      72      64
+    #
+    # Below the 1,024 B default stack: no P3 estimate moves with this row.
     "p3_composed": ChainedTranslationUnitFrame(
         module="p3_composed",
-        max_local_size_bytes=72,
+        max_local_size_bytes=376,
         covers=frozenset({"p3"})),
     # BEP+BEM (sf_urban_physics = 3): glibc_flt32.cuh + glibc_trig_flt32.cuh
     # + urban_bem.cuh + urban_bep_bem.cu compiled by woof/core/urban_bem.py
