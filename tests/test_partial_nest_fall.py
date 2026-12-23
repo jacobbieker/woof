@@ -100,9 +100,19 @@ def falling_band(parent_mp, child_mp, *, build=None, **band):
 
 
 def _freeze(nest):
-    """WSM3's ``qc`` is ice, and falls, below 0 C only."""
+    """Air above the interface cold enough for the scheme's ice.  WSM3's ``qc``
+    is ice, and falls, below 0 C only."""
     if int(nest.pcfg.mp_physics) == 3:
         nest.parent.thp[nest.k - 2:] -= 60.0
+    if int(nest.pcfg.mp_physics) == 9:
+        # WRF loses cloud ice above 0 C: it empties qi, then limits the melt to what
+        # qi holds (module_mp_milbrandt2mom.F:2042 and 2607-2615).  So -5 C, every level.
+        p, above = nest.parent, slice(nest.k - 2, None)
+        thb = p.thb if p.thb.ndim == 3 else p.thb[:, None, None]
+        cold = 268.15 / (p.p[above] / 1e5) ** 0.2857
+        if nest.pcfg.use_theta_m:
+            cold = cold * (1.0 + 1.608 * p.qv[above])
+        p.thp[above] = cold - thb[above]
     return nest
 
 
