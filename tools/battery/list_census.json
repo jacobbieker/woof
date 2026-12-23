@@ -1707,7 +1707,7 @@
    "environment": {
     "GPUWM_NO_LOCAL_GPU": "1"
    },
-   "collected_total": 74902,
+   "collected_total": 74883,
    "files": {
     "tests/test_rrtmg_fast_sw_own_kernels.py": 4,
     "tests/test_fast_defaults_scope.py": 12,
@@ -1842,7 +1842,6 @@
     "tests/test_adapt.py": 17,
     "tests/test_mapped_authoring.py": 27,
     "tests/test_release_version_declaration.py": 4,
-    "tests/test_publish_dist_shape_agreement.py": 16,
     "tests/test_configs_are_packaged.py": 5,
     "tests/test_stage_seams.py": 38,
     "tests/test_progress_log.py": 70,
@@ -3512,7 +3511,6 @@
     "tests/test_gsfcgce_theta_carrier.py": 2,
     "tests/test_gsfcsw_columns.py": 19,
     "tests/test_gui_assistant.py": 24,
-    "tests/test_gui_basemap.py": 3,
     "tests/test_gui_dom_append_nulls.py": 2,
     "tests/test_gui_downscale.py": 16,
     "tests/test_gui_follow_recovery.py": 10,

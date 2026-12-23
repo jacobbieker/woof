@@ -34,6 +34,10 @@ tests/test_exfat_volume.py  # Windows with WOOF_EXFAT_TEST_DIR on an exFAT or FA
 tests/test_fetch_json_sharing.py  # Windows delete-sharing behaviour
 tests/test_wrfout_unicode_recovery.py  # Windows NetCDF-C filename decoding
 #
+# Skip as a whole in this tree, so no gate here can collect a test from them
+tests/test_gui_basemap.py  # tests tools/gui_basemap.py, which the Recast WOOF tree leaves out
+tests/test_publish_dist_shape_agreement.py  # the engine's own PyPI publication contract; Recast WOOF publishes through its own workflows
+#
 # Needs Node or a browser (Playwright)
 tests/test_gui_dateline_recovery.py  # needs Node
 tests/test_gui_geo.py  # needs Node

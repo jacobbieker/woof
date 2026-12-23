@@ -108,6 +108,19 @@ def test_recorder_refuses_partial_collection(returncode, monkeypatch, capsys):
     assert "missing dependency" in diagnostics
 
 
+def test_a_refused_collection_names_the_silent_file(monkeypatch, capsys):
+    """The guard speaks before pytest's warnings; keeping only the end of the output lost its words."""
+    from subprocess import CompletedProcess
+    from tools.battery import record_list_census as recorder
+
+    out = ("tests/example.py::test_a\nSILENT DESELECTION -- these files contributed no tests:\n  tests/silent.py\n"
+           + "  a warning\n" * 5000)
+    monkeypatch.setattr(recorder.subprocess, "run", lambda *a, **kw: CompletedProcess([], 1, out, ""))
+    with pytest.raises(SystemExit):
+        recorder._collect(["tests/example.py"], "not gpu", {})
+    assert "tests/silent.py" in capsys.readouterr().err
+
+
 def test_recorder_counts_only_complete_collection(monkeypatch):
     from subprocess import CompletedProcess
     from tools.battery import record_list_census as recorder

@@ -70,7 +70,10 @@ def _collect(entries: list[str], markexpr: str, environment: dict) -> dict:
     # Pytest can emit node IDs before reporting an import/collection error.
     # Those partial counts must never replace the last complete census.
     if proc.returncode not in (0, 5):
-        sys.stderr.write(proc.stdout[-4000:])
+        # The guards name the files before a long tail of pytest warnings, so the tail alone loses the reason.
+        said = "\n".join(line for line in proc.stdout.splitlines() if "::" not in line).strip()
+        sys.stderr.write(said if len(said) <= 12000 else said[:8000] + "\n[...]\n" + said[-4000:])
+        sys.stderr.write("\n")
         sys.stderr.write(proc.stderr[-4000:])
         raise SystemExit(f"collection failed (rc={proc.returncode})")
     return counts
