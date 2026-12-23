@@ -205,6 +205,15 @@ class NativePhysicsSession:
             from .clm_lake_v842 import ClmLakeService
             self.clm_lake_service = ClmLakeService(self)
             self.hooks.external.update(self.clm_lake_service.callbacks())
+        # WOOF-only WRF slope_rad / topo_shading (topo_shortwave_v842): glue on the device pool views; the runtime
+        # binds the run's mesh (bind_mesh) before the first step.
+        self.topo_shortwave = None
+        if getattr(config, 'topo_shortwave', None):
+            if cuda_device is None:
+                raise RuntimeError("--physics slope_rad=1 runs on the CUDA device pool views; this session has none")
+            from .topo_shortwave_v842 import TopoShortwaveService
+            self.topo_shortwave = TopoShortwaveService(self)
+            self.hooks.external.update(self.topo_shortwave.callbacks())
         mark('surface-service')
         self.driver = PhysicsDriver(config, PhysicsManager(config, dt,
                                      streams=stream_intervals), slots, self.hooks)
