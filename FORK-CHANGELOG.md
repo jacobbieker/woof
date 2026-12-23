@@ -7,6 +7,16 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WRF-Hydro opt-in: a forecast coupled to WRF-Hydro (`--wrf-hydro`) writes checkpoints and resumes from them.
+  The checkpoint carries the whole routing state (soil and heads on the routing grid, channels, lakes and
+  reservoirs, bucket and aquifer, accumulators, clocks). A resumed run takes the same words as one never
+  stopped. A resume whose WRF-Hydro tree, routing options, grids, steps or domain differ is refused by name.
+  WRF-Hydro's own `HYDRO_RST` files are written every `rst_dt` minutes and read from `RESTART_FILE`
+  (`rst_typ`, `GW_RESTART`, `RSTRT_SWC`), bitwise against WRF 4.7.1's and 4.8.1's `hydro/`. Before this,
+  checkpoints of coupled runs and `RESTART_FILE` were refused. A coupled run with `rst_dt > 0` (or `rst_dt <= 0`
+  across the first of a month) now writes those `HYDRO_RST` files into its output directory, as WRF-Hydro does;
+  `rst_bi_in`/`rst_bi_out = 1` are refused by name. Runs without `--wrf-hydro` are unchanged.
+
 - `solar_tsi_opt = 1`, both routes: a TSI series with a gap inside the run is refused at the start (the run
   stopped when it reached the gap), and a run may end on the last noon before a gap.
 - Hex MPAS suite route: `--physics solar_tsi_opt=1` (time-varying solar irradiance, the WRF
@@ -41,7 +51,12 @@ releases and is kept as upstream wrote it.
   `couple_farms=.true.` (FARMS's shortwave for Noah and the sea ice). Opt-in; needs the RRTMG
   shortwave. No default change.
 - Fix (Metal): device arrays have `.flat`, as CuPy's do. Seven tests of the physics driver use it.
-- New, off by default: `carry_fallout = true` in a `partial_nest` table gives a partial-depth band the rain and ice
+- **Default change:** `carry_fallout` in a `partial_nest` table is now on in correct mode for the schemes it supports
+  (Thompson or Kessler in both, or Kessler under Thompson), so a band no longer loses the rain and ice that fall
+  through its interface. Other schemes: off, with one log line saying that the water is lost. Exact mode: off.
+  `carry_fallout = false` restores the old results. A resumed run keeps its checkpoint's setting unless the file
+  sets the other one, which is refused.
+- New: `carry_fallout = true` in a `partial_nest` table gives a partial-depth band the rain and ice
   its parent drops through the band's interface (Thompson or Kessler in both, or Kessler under Thompson). Without it
   a two-way band loses that water: 22% of the rain in a 2 h supercell and 40% in a second storm, against 1.7% in
   each with the key. Off, results are unchanged. FORK.md has the table.
