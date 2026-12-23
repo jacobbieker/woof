@@ -1754,8 +1754,9 @@ before, so their output words do not move. Lifted so far:
   reflectivity (256 before). Past 256 levels the column arrays sit in a
   device workspace instead of the thread's frame, a chunk of columns at a
   time near 2 GiB, which preflight prices.
-  On Metal, WSM7 and WDM7 keep them in thread memory at every depth: in the
-  workspace they gave some copies of a column other words (cause not known).
+  On Metal the WSM7 and WDM7 column kernels keep them in thread memory at
+  every depth: in the workspace they gave some copies of a column other words
+  (cause not known). Their reflectivity uses the workspace.
 
 A scheme that is not lifted yet still refuses a deeper column by name in
 `woof check`; [the level table](LES.md) lists each bound. The deep per-thread

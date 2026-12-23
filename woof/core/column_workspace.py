@@ -120,10 +120,11 @@ def capacity(nz: int) -> int:
 METAL_THREAD_MEMORY = frozenset({"wsm7", "wdm7"})
 
 
-def uses_workspace(nz: int, unit: str = "") -> bool:
+def uses_workspace(nz: int, unit: str = "", backend: str | None = None) -> bool:
+    """``backend`` is the card's being priced; a launch leaves it to the running one."""
     if unit in METAL_THREAD_MEMORY:
         from woof.backend import active
-        if active() == "mlx":
+        if (backend or active()) == "mlx":
             return False
     return capacity(nz) > FRAME_CAPACITIES[-1]
 
@@ -341,9 +342,9 @@ def chunk_columns(unit: str, nz: int, columns: int) -> int:
     return min(chunk, -(-int(columns) // 32) * 32)
 
 
-def workspace_bytes(unit: str, nz: int, columns: int) -> int:
+def workspace_bytes(unit: str, nz: int, columns: int, backend: str | None = None) -> int:
     """Device bytes the workspace route allocates for one launch, or zero."""
-    if not uses_workspace(nz, unit):
+    if not uses_workspace(nz, unit, backend):
         return 0
     return chunk_columns(unit, nz, columns) * stride_bytes(unit, capacity(nz))
 

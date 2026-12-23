@@ -244,7 +244,7 @@ REFL = ("wsm5", "wsm6", "wsm7", "wdm5", "wdm6", "wdm7", "thompson")
 CONTROL = "control:wsm7:300"
 CASES = ([f"{kind}:{name}:{nz}" for nz in (300, 1000)
           for kind, names in (("column", ALL), ("refl", REFL)) for name in names]
-         + ["column:udm:300"])
+         + ["column:udm:300", "column:thompson44:300", "column:thompson44:1000"])
 
 
 def _udm(nz):
@@ -255,6 +255,41 @@ def _udm(nz):
               for name, value in deep._udm_fields(nz).items()}
     return {name: value.reshape(value.shape[:-2] + (COPIES, -1))
             for name, value in deep._udm_run(fields).items()}
+
+
+def _thompson44(nz, fields):
+    """The generated WRF 4.4 column.  WRF 4.6.1's tables stand in for its own
+    (same shapes): this grades repeatability, not WRF 4.4's answer."""
+    from pathlib import Path
+    import cupy as cp
+    from woof.core import thompson_column as tc
+    from woof.core.kernels import get_kernel_int_defines
+    from woof.physics_compat import user_thompson_table_root
+
+    records, root = {}, Path(user_thompson_table_root())
+    for n in ("qr_acr_qg_V4.dat", "qr_acr_qsV2.dat", "freezeH2O.dat"):
+        records.update(tc.read_sequential_records(
+            root / n, tc.GENERATED_TABLE_FILES[n], byteorder="little"))
+    records.update(tc.read_sequential_records(
+        tc.auxiliary_path(), tc.AUXILIARY_TABLE_RECORDS[:5]))
+    tables = [cp.asarray(np.asarray(records[n]).reshape(
+        [x for x in records[n].shape if x != 1], order="F"), dtype=cp.float64, order="F")
+        for n in tc.TABLE_ARGUMENTS]
+    n = GROUP * COPIES
+    d = {k: cp.asarray(np.ascontiguousarray(np.asarray(v, np.float32)))
+         for k, v in fields.items() if np.ndim(v) == 3}
+    d["ni"] = (d["qi"] > 0).astype(cp.float32) * np.float32(1e5)
+    d["t"] = d["theta"] * d["pii"]
+    surface = {f"s_{k}": cp.zeros((1, n), cp.float32) for k in (
+        "rainnc", "rainncv", "snownc", "snowncv", "graupelnc", "graupelncv", "sr")}
+    column = {k: cp.zeros(d["t"].shape, cp.float32) for k in ("effc", "effi", "effs", "refl")}
+    kernel = get_kernel_int_defines("thompson_column", "thompson_column_step",
+                                    cw.unit_defines("thompson_column", nz))
+    cw.launch_columns(kernel, "thompson_column", nz, n, (
+        *(d[k] for k in ("qv", "qc", "qi", "qr", "qs", "qg", "ni", "nr")), d["t"],
+        d["pressure"], d["w"], d["dz"], *surface.values(), *column.values(), np.int32(0),
+        np.int32(nz), np.int32(n), np.float32(60.0), *tables))
+    return {k: cp.asnumpy(v) for k, v in {**d, **surface, **column}.items()}
 
 
 def _odd_copies(kind, name, nz, launches):
@@ -281,6 +316,7 @@ def _odd_copies(kind, name, nz, launches):
                 out = _udm(nz)
             else:
                 out = ({"refl": _refl(name, nz)} if kind == "refl"
+                       else _thompson44(nz, tiled(nz)) if name == "thompson44"
                        else base._run(name, nz, steps=1)[0])
                 assert kind == "refl" or (out["s_rainnc"] > 0).any()
                 out = {n: np.ascontiguousarray(v) for n, v in out.items()}

@@ -144,12 +144,21 @@ def test_metal_prices_thread_memory_for_wsm7_and_wdm7(monkeypatch):
 
     deep = wsm_family.local_frame_bytes(24, DEEP)
     assert deep == cw.WORKSPACE_FRAME_BYTES["wsm7"]
+    card = pf.card_local_memory_profile(24)
+    assert card.backend == "cuda"
+
+    def priced(mp):
+        exp = _experiment(DEEP, mp)
+        return pf.kernel_local_memory_bytes(exp, profile=card), pf.column_workspace_bytes(exp, profile=card)
+
+    on_cuda = {mp: priced(mp) for mp in (24, 26)}
     monkeypatch.setattr(backend, "active", lambda: "mlx")
     at = {24: wsm_family.local_frame_bytes(24, 256), 26: pf.WDM7_TIER_FRAME.frame_bytes(256)}
     for mp, unit in ((24, "wsm7"), (26, "wdm7")):
         exp = _experiment(DEEP, mp)
         assert cw.workspace_bytes(unit, DEEP, 10**6) == 0
         assert 3.9 * at[mp] < pf.kernel_local_frame_bytes(exp)[unit] < 4.1 * at[mp]
+        assert priced(mp) == on_cuda[mp]  # a Mac that sizes a CUDA card keeps CUDA's rule
 
 
 @pytest.mark.parametrize("nz, columns, block, want", [

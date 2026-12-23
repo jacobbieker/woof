@@ -191,13 +191,13 @@ def level_tier(mp_physics: int, nz: int) -> int:
     return tier
 
 
-def local_frame_bytes(mp_physics: int, nz: int) -> int:
+def local_frame_bytes(mp_physics: int, nz: int, backend: str | None = None) -> int:
     """Driver-measured ceiling for the tier this domain launches."""
     r = row(mp_physics)
     tier = level_tier(mp_physics, nz)
     if tier > max(r.level_tiers):
         from woof.core.column_workspace import WORKSPACE_FRAME_BYTES, uses_workspace
-        if uses_workspace(nz, r.unit):
+        if uses_workspace(nz, r.unit, backend):
             return WORKSPACE_FRAME_BYTES[r.unit]
         # Metal keeps WSM7 in thread memory: the last two tiers' slope.
         (low, less), (high, more) = sorted(dict(r.local_frame_bytes).items())[-2:]
