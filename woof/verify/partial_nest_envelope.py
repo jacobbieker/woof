@@ -253,7 +253,7 @@ def build_chain(case_name: str, *, band_overrides=None, map_factor=None, seed=No
     and factories for the two references.  ``band_overrides`` (a dict, or
     one dict per band) replaces band fields.  ``map_factor(x, y)`` (absolute
     metres) gives every grid map factors (the references keep none).
-    ``seed``: :func:`_init`'s noise, in the root and the bands."""
+    ``seed``: :func:`_init`'s noise, in every grid."""
     from woof.core.grid import make_base_state, make_vertical_coord
     from woof.core.partial_nest import truncated_vertical_coord, validate_band_chain
     from woof.core.partial_nest_dyn import truncate_state
@@ -297,7 +297,7 @@ def build_chain(case_name: str, *, band_overrides=None, map_factor=None, seed=No
         pcoord = truncated_vertical_coord(coord, band.k_top)
 
     def root_only():
-        s = _init(rcfg, coord, base, case, 0.0, 0.0, cells=total)
+        s = _init(rcfg, coord, base, case, 0.0, 0.0, cells=total, seed=seed)
         _attach_physics(s, rcfg)
         return s, rcfg
 
@@ -305,7 +305,7 @@ def build_chain(case_name: str, *, band_overrides=None, map_factor=None, seed=No
         fcfg = dataclasses.replace(rcfg, nx=rcfg.nx * total, ny=rcfg.ny * total,
                                    dx=rcfg.dx / total, dy=rcfg.dy / total,
                                    dt=float(nests[-1].ccfg.dt))
-        s = _init(fcfg, coord, base, case, 0.0, 0.0)
+        s = _init(fcfg, coord, base, case, 0.0, 0.0, seed=seed)
         _attach_physics(s, fcfg)
         return s, fcfg
 

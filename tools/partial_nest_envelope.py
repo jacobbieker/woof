@@ -50,7 +50,9 @@ def _device() -> dict:
 
 
 REST_NOTE = """child_w_max_abs of the resting cases is the noise of one start, so the test \
-holds the mean of three starts to 1.25 times the mean of nine. Recorded again on 2026-12-23: \
+holds the mean of three starts to 1.25 times the mean of nine."""
+#: Measured on an RTX A6000, so only CUDA's receipt carries it.
+CUDA_REST_NOTE = """ Recorded again on 2026-12-23: \
 #1167 (diff_6th_rate_per_second, on by default in correct mode) makes the sixth-order filter's \
 damping per second independent of the step, so at these cases' 12 s (3 km) each step filters less \
 than before. The filter stays, for what it gains (old form / new form):
@@ -67,7 +69,8 @@ def rest_seeds(path: Path, commit: str, dirty: bool) -> int:
 
     from woof.verify.partial_nest_envelope import run_case
     receipt = json.loads(path.read_text())
-    out = {"commit": commit, "tree_dirty": dirty, "note": REST_NOTE,
+    out = {"commit": commit, "tree_dirty": dirty,
+           "note": REST_NOTE + (CUDA_REST_NOTE if receipt["backend"] == "cuda" else ""),
            "written": datetime.now(timezone.utc).isoformat(timespec="seconds"), "cases": {}}
     for name in ("rest", "chain_rest"):
         t0 = time.perf_counter()
