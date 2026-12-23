@@ -170,3 +170,19 @@ def test_a_recovery_seals_class_state_is_due_with_it_and_removed_with_it(tmp_pat
     c, folders = controller(tmp_path)
     c.delete_owned(seal_path(tmp_path, 7200.), 'superseded')
     assert not list(tmp_path.glob('seal-*'))
+
+
+def test_a_seal_cut_short_is_passed_over(tmp_path):
+    c, folders = controller(tmp_path)
+    control = folders[3] / 'control'
+    assert c.newest_seal(control) is None
+    whole = carrier(folders[3], 8, seal=True)
+    short = carrier(folders[3], 9, seal=True)
+    assert c.newest_seal(control) == short
+    receipt = short.with_suffix('.pkl.json').read_text()
+    for broken in (receipt[:20], '{}'):
+        short.with_suffix('.pkl.json').write_text(broken)
+        assert c.newest_seal(control) == whole
+    short.with_suffix('.pkl.json').write_text(receipt)
+    short.write_bytes(b'cut')
+    assert c.newest_seal(control) == whole

@@ -1456,7 +1456,7 @@ where the port says so:
 ### WRF 4.8.1 as the reference (in progress)
 
 `wrf_reference` accepts
-`"4.8.1"` (the default), `"4.8.0"` and `"4.7.1"`. The 4.8.1 pin is the
+`"4.8.1"` (the default), `"4.8.0"` and `"4.7.1"`. The pin for 4.8.1 is the
 `v4.8.1` tag commit plus its submodule commits, because the release
 tarball ships the submodules empty. `tools/wrf481_source` records the
 sha256 of every WRF file the repository cites, in 4.8.1 and in 4.8.0, and
@@ -1467,7 +1467,7 @@ Until a family lands, a run receipt that says `"4.8.1"` also lists the
 changes the engine does not run yet (`wrf_reference_pending`). Of the 43
 dycore, advection, nesting and diffusion oracle lanes, 22 are re-pinned to
 4.8.1 with their fixtures as they are: no routine they exercise differs
-from their 4.6.1, 4.7.1 or 4.8.0 pin (`tools/wrf481_source/lanes-v4.8.1.json`,
+from what they are pinned to, 4.6.1, 4.7.1 or 4.8.0 (`tools/wrf481_source/lanes-v4.8.1.json`,
 built by `python -m tools.wrf481_source.lanes`). Two are built against
 native 4.8.1: `tools/wrf481_dycore_confirm`, and a second SMS-3DTKE tile
 record (`tools/sms3dtke_wrf471_oracle`). The other 19 wait for the port
@@ -1951,7 +1951,21 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   sampling the terrain every mean neighbour spacing up to `shadlen` by
   linear interpolation on the Voronoi cells' Delaunay triangles
   (`woof/hex/topo_shading.py`); on a plane its mask is WRF's, on real
-  terrain it samples different points of the same surface;
+  terrain it samples different points of the same surface.
+  The MPAS suite route takes the same three WRF options as
+  `--physics slope_rad=1` (and `topo_shading=1`, `shadlen=METRES`), off by
+  default; MPAS v8.4.2 has no such option, and the run's receipt names them
+  under `topo_shortwave` as WRF options. They reuse the mesh fit, the mesh
+  shadow march and WRF's kernels above
+  (`woof/hex/mpasphys/topo_shortwave_v842.py`): on each shortwave step,
+  after the radiation slots, the call's diffuse fraction (RRTMG's surface
+  diffuse flux), sun and shadow are held; `swdnb` and `gsw` take the slope
+  flux around the land surface, sea ice and the CLM lake service, and the
+  flat flux returns after them, so history keeps it. MPAS's ocean mixed
+  layer, which runs before the land surface, reads the flat flux. The
+  RRTMG shortwave, a longwave scheme and a land surface are required;
+  checkpoints and restarts, moving regions and runs split across ranks or
+  LTS classes are refused by name;
 - CCPP TKE-EDMF on the column seam;
 - diagnostics: `nwp_diagnostics` maxima, `p_lev`/`z_lev` levels, `tslist`
   station series, `prec_acc_dt` windows and `acc_phy_tend`, AFWA
@@ -2121,6 +2135,16 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   (5) and RUC (9) run on both backends, ungraded because the baseline
   has no run on that init; Pleim-Xiu (no `landusef` in the surface
   statics) and SSiB (3 levels) are refused by name.
+  Eta (mp95, species row qv, qt) and MAD-WRF (mp96, qv, qc, qi, qs) are
+  no longer refused for their species row, which the recorded rows above
+  predate. A row that does not begin qv, qc, qr reads the init species it
+  has a slot for (qv; qv and qc) and starts the rest at zero when the init
+  carries none of them, as WRF does; a partly carried row is still refused.
+  Neither scheme writes a reflectivity in WRF, so their history frames
+  carry the allocated zero `refl10cm`. On a 2,562-cell global case (55
+  levels, 1 h, CUDA) both run, and a resume from the 30 min checkpoint
+  matches the straight run word for word. MAD-WRF over Grell-Freitas or
+  Kain-Fritsch convection is still refused by the cumulus pairing.
 
 Limits: the MPAS v8.4.2 suite route (R2) takes a subset of these, and
 refuses the rest by name. WRF's adaptive time step (`--adaptive-timestep`)
@@ -2293,8 +2317,8 @@ kernel's words and the rest agree to rounding, except a parcel whose
 saturation step does not settle: it keeps the CAPE summed so far, and one ulp
 of input decides that, in the kernel too. Runs on a card are unchanged.
 
-A moving run killed after a move resumes from the seal its forecast wrote since that move. Before, `--resume`
-looked only at seals up to the move, so it went back past the move, or refused when there was none.
+A moving run killed after a move that stayed in memory resumes from the seal its forecast wrote since. Before, `--resume`
+looked only at states up to that move, so it went back past the move, or refused when there was none.
 
 ### Moving the hex fine region on conditions
 
@@ -2461,6 +2485,28 @@ gated on its properties.
   the clock.
 - **Graphs:** the run's dynamics subcycles stay eager (no CUDA subcycle
   graph replay), since the host forms the driving wind at each stage.
+
+### Fitch wind farms on a limited-area mesh, MPAS suite route (opt-in)
+
+`--wind-farms TABLE` (upstream's Fitch turbines in MPAS's MYNN) now runs on a
+limited-area MPAS suite run (`config_apply_lbcs`); it was refused there. A
+global run is unchanged, word for word.
+
+- **Placement:** the turbines go to the interior cells only (`bdyMaskCell ==
+  0`), each to its nearest cell centre in binary64, by the rule the WOOF
+  route's regional `fitch_wrf` uses (`woof.hex.wind_farm.interior_columns`,
+  `woof.windfarm.cells.place_on_cells`): the same turbine lands in the same
+  cell on both routes.
+- **Refused by name:** a turbine beyond the cut (more than two equal-area
+  radii from its nearest centre) or in the specified/relaxation zone; there is
+  no silent move to the nearest edge cell. Trim the table to the region: the
+  national `uswtdb` inventory is not cropped, so on a region it is refused.
+- **Still refused:** a partitioned or multi-rank run (no rank owns a turbine's
+  column across a partition), a PBL other than MYNN, and `--wind-farms` on a
+  regional WOOF-ArWen run.
+- **`woof hex regional --wind-farms TABLE`** passes the table to the forecast
+  door and refuses a multi-card region, a missing table, a non-MYNN suite or
+  the ArWen route before the mesh is built or anything is downloaded.
 
 ### Digital filter initialisation on hex (opt-in, DFL first)
 
@@ -2820,6 +2866,24 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   hex mesh: on pb the exchange went from 230 ms (host) to 0.4 ms (A6000),
   and the whole coupling cycle from 528 to 196 ms. On the M3 Max it went
   from 15-27 ms to 4 ms; there the routing (about 650 ms) dominates.
+- Hex's MPAS v8.4.2 suite route (the default) couples WRF-Hydro to Noah
+  (`config_lsm_scheme = 'sf_noah'` on hex-cuda) with the same `--wrf-hydro`.
+  MPAS ships WRF's Noah with its `#ifdef WRF_HYDRO` blocks, so the route's
+  Noah port has a WRF_HYDRO build, compiled only for a coupled run: the
+  ponded head joins the water offered for infiltration, the infiltration
+  excess and soil drainage go to the routing, and the bottom layer's surplus
+  is pushed back up the profile. Graded word for word against WRF's
+  `lsm` built `-DWRF_HYDRO` (the WRF Noah oracle's 80 columns, five ponded
+  heads); the plain build stays word for word MPAS's. After the land
+  surface, on the land surface's steps, the owned cells exchange with the
+  routing through the cell-to-grid exchange above. On the same cells and
+  columns the coupled loop matches the WOOF column route's (WRF's Noah)
+  word for word over the first cycle and conserves water as that route
+  does. After that the routes carry the port's one known difference
+  from WRF's `lsm` (GRDFLX, at most 2 ulp on one oracle column). Refused by name:
+  Noah-MP (its hooks are on the WOOF column route), MPAS's Fortran land
+  slot, `config_pbl_interval`, restarts, checkpoints, moving regions,
+  same-host ranks, local time stepping and DA cycling.
 - NEMO 5.0.2: the equation of state, TKE mixing, vertical and lateral
   tracer diffusion, FCT advection and solar penetration. A coupled column
   ocean is driven by WRF's ocean-coupler exchange (SST only for now); a
@@ -2898,6 +2962,14 @@ layers each cell's own spacing. The gust is 0 up to 5 km and grows with the spac
 at 20 km), so on a mesh with 3 km cells it is otherwise 0 everywhere. MPAS v8.4.2 passes its surface layers each
 cell's spacing; Pleim-Xiu is not in MPAS. Unset, the gust reads the mesh's finest spacing, as before.
 In the 12 h Rockies case above (a winter night) it changed the mean 10 m wind of no cell size by more than 0.015 m/s.
+
+### Per-cell spacing for the MYNN boundary layer on hex meshes (opt-in)
+
+`--physics physics_cell_dx=true` also gives MYNN (`bl_pbl_physics = 5`) each cell's own spacing, as MPAS v8.4.2
+does: its scale-aware weights, plume widths and count, the 3 to 12 km taper of its mass flux, its TKE decay
+time and, in the `gsd_41` version, the length its subgrid cloud uses. Unset, it reads the mesh's finest spacing, so coarse cells get a fine cell's plumes. In the Rockies case
+above (6 h of a winter night, with little convection) MYNN and the gust together changed the mean 10 m wind of no cell size by more than
+0.002 m/s. A daytime convective case has not been compared. Refused with `pbl3d_opt = 1`.
 
 ### Blowing-snow sublimation (opt-in, not WRF)
 
@@ -4328,17 +4400,6 @@ no value goes negative.
 
 ### Height-dependent resolution
 
-**Known loss: rain and ice that fall through a band's interface (WRF route).**
-A `partial_nest` band covers the column below its interface. What falls from
-the parent's levels above never enters the band. With `feedback = 1` the band
-then overwrites the parent's levels below, so that water is gone. In a 2 h
-supercell (1 km parent, 333 m band, interface at 8.6 km, Thompson in both) the
-domain lost 1.8e10 kg of water, 22% of its rain; a full-depth nest lost 0.3%.
-With `feedback = 0` the parent keeps its water, but the band's own rain at the
-ground misses what fell from above. Where rain or snow forms above the
-interface, use a full-depth nest. Hex bands run no column physics, so nothing
-falls in them.
-
 a partial-depth two-way nest, fine near
 the ground and coarser aloft, on WRF and (dynamics only, dry or moist,
 no column physics) on MPAS; and
@@ -4375,6 +4436,33 @@ next feedback, and the band's radiation does not see the parent's ice
 cloud above it. A tree with bands
 writes checkpoints and resumes (`--restart`) word for word; it does not
 start from a WRF restart file (wrfrst).
+
+**Rain and ice that fall through a band's interface (WRF route): set
+`carry_fallout = true` in the band's `partial_nest` table.** A band covers the
+column below its interface. By default what falls from the parent's levels
+above never enters the band, and with `feedback = 1` the band then overwrites
+the parent's levels below, so that water is gone. With the key the parent's
+fallout through the interface enters the band's top level during the same
+parent step, species by species with the ice and rain numbers. It runs with
+Thompson (`mp_physics = 8`) or Kessler (1) in band and parent, and with
+Kessler under Thompson, where everything enters as rain and the band's top
+level gives up the heat of fusion. Other schemes are refused by name with the
+key. Off, results are unchanged.
+
+| two-way Thompson band, 333 m under 1 km, interface at 8.6 km | water error, share of the rain | rain at the ground under the band |
+|---|---|---|
+| supercell, 2 h: key off | -21.8% | 1.23e10 kg |
+| supercell, 2 h: key on | -1.7% | 1.96e10 kg |
+| supercell, 2 h: full-depth nest | -0.3% | 2.06e10 kg |
+| second storm (straight wind shear), 90 min: key off | -40.0% | 5.98e9 kg |
+| second storm, 90 min: key on | +1.7% | 9.30e9 kg |
+| second storm, 90 min: full-depth nest | -0.8% | 9.37e9 kg |
+
+Graupel is 98% of what falls through in the supercell, and 79% in the second
+storm (snow 20%). Its melting also cools the band, which a band without the
+key misses. With `feedback = 0` the parent keeps its water, but the band's own
+rain is too low without the key (1.38e10 against 1.93e10 kg in the supercell).
+Hex bands run no column physics, so nothing falls in them.
 
 ### Terrain drag on nests
 

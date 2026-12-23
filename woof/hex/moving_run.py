@@ -389,10 +389,10 @@ def history_fields(st, path: Path, guess, radius_km: float, object_field: str | 
     field. Breakage it prevents: the object field was never read, so an object-mode tracker answered 'no object
     field in the state' at every frame and the moving region never moved (derecho 1 km run, box 2026-10-17
     01:41Z, refl10cm >= 40 dBZ on 6,256 cells inside the search radius)."""
-    import netCDF4
+    from woof.io.netcdf_serialization import open_written
     import numpy as np
     from .netcdf_lock import NETCDF
-    with NETCDF, netCDF4.Dataset(path) as d:
+    with NETCDF, open_written(path) as d:
         d.set_auto_mask(False)
         lat = np.asarray(d['latCell'][:], np.float64)
         lon = np.asarray(d['lonCell'][:], np.float64)
@@ -2066,9 +2066,14 @@ class Controller:
         return 'move'
 
     def newest_seal(self, control):
-        seals = sorted(control.glob('seal-*.pkl'))
-        seals = [s for s in seals if s.with_suffix('.pkl.json').is_file()]
-        return seals[-1] if seals else None
+        for seal in sorted(control.glob('seal-*.pkl'), reverse=True):
+            try:
+                record = json.loads(seal.with_suffix('.pkl.json').read_text())
+                if math.isfinite(float(record['time_seconds'])) and record.get('bytes') in (None, seal.stat().st_size):
+                    return seal
+            except (OSError, ValueError, KeyError, TypeError):
+                pass   # cut short by the kill: an older one still holds
+        return None
 
     def run(self):
         retries = 0
