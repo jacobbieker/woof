@@ -656,8 +656,8 @@ def test_the_voronoi_farm_takes_the_regional_placement(tmp_path):
 def test_the_inventory_crop_keeps_exactly_what_placement_accepts():
     """crop_to_cells keeps a point exactly when place_on_cells accepts it
     alone: interior points kept, boundary-zone and beyond-the-cut points
-    dropped, a point on the Voronoi edge between an interior and a boundary
-    centre judged by the same lowest-column tie as placement."""
+    dropped, a point near the edge between an interior and a boundary
+    centre judged as placement judges it."""
     from woof.hex.wind_farm import regional_placement
     from woof.windfarm.cells import CellPlacementRefused, crop_to_cells, place_on_cells
 
@@ -669,7 +669,7 @@ def test_the_inventory_crop_keeps_exactly_what_placement_accepts():
     span = lambda v: (v.min() - 0.05, v.max() + 0.05)                    # noqa: E731
     lat = np.concatenate([rng.uniform(*span(lat0), 400), [10.0]])
     lon = np.concatenate([rng.uniform(*span(lon0), 400), [10.0]])
-    # the midpoint of an interior centre and its boundary neighbour: a tie by construction
+    # the midpoint of an interior centre and its nearest boundary centre: a point near the interior's edge
     inner = int(np.flatnonzero(placement.interior)[0])
     edge = int(np.argmin(np.where(placement.interior, np.inf, (lat0 - lat0[inner]) ** 2 + (lon0 - lon0[inner]) ** 2)))
     lat = np.append(lat, (lat0[inner] + lat0[edge]) / 2)
