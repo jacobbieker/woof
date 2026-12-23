@@ -282,6 +282,8 @@ KNOWN_SCHEME_KEYED_DICTS_WITHOUT_28 = {
 
 
 NON_MP_INTEGER_MAPS = {
+    # REASONS, why an hour of the geostationary fire solar curve was not filled.
+    ("woof/chem_geo_frp.py", (0, 1, 3, 4, 5, 6, 7, 8)),
     # _ABSB_SHAPES, native RRTM absorption-band table dimensions.
     ("woof/core/rrtm_tables.py", (1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 14)),
     # _LCZ_CLASS_NAMES, URBPARM land-class labels.
