@@ -1798,6 +1798,11 @@ class PhysicsDriver:
             if window:
                 glue("close_surface_precipitation_window")
             glue("atmphys_sfc_diagnostics")
+            # WOOF-only, opt-in: WRF-Hydro's exchange (wrf_hydro_v842), WRF's wrf_drv_HYDRO after the surface
+            # driver on the steps the land surface runs (module_first_rk_step_part1.F :1093-1097).  Bound only
+            # by --wrf-hydro; without it nothing is called.
+            if "wrf_hydro" in getattr(self.hooks, "external", {}):
+                glue("wrf_hydro")
         if getattr(c, 'tc_surface', None) and c.active("surface_layer") and due:
             glue("tc_surface_spray")
         # WOOF-only: WRF's CLM lake (services.clm_lake, woof.hex.mpasphys.clm_lake_v842) after the land surface,
