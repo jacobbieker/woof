@@ -8,12 +8,14 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
 cp = pytest.importorskip("cupy")
 
 from conftest import requires_gpu
+import _numerics_child
 from _host_transfers import count_transfers
 from test_step_host_transfers_gpu import _check
 
@@ -87,3 +89,14 @@ def test_a_global_hex_step_makes_only_the_listed_transfers():
 
     run(1)
     _check(_second_half(run), HEX_GLOBAL)
+
+
+@pytest.mark.parametrize("module, tests", [
+    ("test_route_host_transfers_gpu.py", ["test_a_nested_step_makes_only_the_listed_transfers",
+                                          "test_a_global_hex_step_makes_only_the_listed_transfers"]),
+    ("test_step_host_transfers_gpu.py", ["test_a_resident_step_makes_only_the_listed_transfers",
+                                         "test_a_streamed_step_uploads_each_tiles_forcing_once"]),
+], ids=["routes", "step"])
+def test_the_lists_hold_in_fast_numerics(module, tests):
+    """A forecast's own mode: fast and unordered.  The tests above run as the suite does, strict and ordered."""
+    _numerics_child.run(Path(__file__).with_name(module), tests, "fast", "0", unset=["WOOF_DETERMINISTIC"])

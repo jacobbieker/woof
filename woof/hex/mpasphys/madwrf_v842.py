@@ -92,8 +92,6 @@ from typing import Any, Mapping
 import numpy as np
 
 GROUP = "madwrf"
-#: woof backends (woof.backend.active()) whose device runs the WRF route's kernels: CUDA, and Metal (mlx).
-DEVICE_BACKENDS = ("cuda", "mlx")
 
 #: option -> (WRF name, default)
 OPTIONS: dict[str, tuple[str, Any]] = {
@@ -196,6 +194,12 @@ def check(config: Any) -> None:
                          "set config_tracer_pblmix = 0 (tracers advected only)")
 
 
+def array_device(xp) -> str:
+    """The backend that holds the dycore's arrays: ``numpy``, or the process's GPU backend."""
+    from woof import backend
+    return "numpy" if getattr(xp, "__name__", None) == "numpy" else backend.active()
+
+
 def admission_refusal(*, splits, moving, physics_map, cycles, native_restart, limited_area, chemistry,
                       les, device) -> str | None:
     """Why this run cannot carry the tracer rows, or None."""
@@ -213,9 +217,9 @@ def admission_refusal(*, splits, moving, physics_map, cycles, native_restart, li
         return "chemistry appends its own rows after the Registry scalars; the two are not composed"
     if les:
         return "the LES / config_mix_scalars dissipation module mixes the Registry scalars only"
-    if device not in DEVICE_BACKENDS:
-        return (f"the nudge and the tracer mixing are the WRF route's device kernels (kernels/madwrf.cu, "
-                f"kernels/tracer_pblmix.cu); backend {device!r} has no GPU device (run on CUDA or Metal)")
+    if device not in ("cuda", "hip", "hip-nvidia", "mlx"):
+        return ("the nudge is the WRF route's GPU kernel (kernels/madwrf.cu), graded on CUDA and Metal; this run's "
+                f"arrays are on {device}")
     return None
 
 
