@@ -79,7 +79,8 @@ def _check(arrays, shape, dtype, label):
 
 
 def launch_temf_sfclay(surface, state, outputs, *,
-                       verify_stock_wrf: bool = False) -> None:
+                       verify_stock_wrf: bool = False,
+                       calm_exchange_floor: bool = False) -> None:
     """One TEMFSFCLAY call over every column, in place.
 
     ``surface`` holds :data:`SFCLAY_INPUTS` (the lowest model level and the
@@ -87,7 +88,8 @@ def launch_temf_sfclay(surface, state, outputs, *,
     (:data:`woof.core.physics_inventory.TEMF_SFCLAY_INOUT`, ``te1`` being
     a contiguous view of the carried TE_TEMF's surface level), ``outputs``
     the pure outputs (``TEMF_SFCLAY_OUTPUTS``).  All arrays share one
-    surface shape and are contiguous float32.
+    surface shape and are contiguous float32.  ``calm_exchange_floor`` is
+    ``RunConfig.temf_calm_exchange_floor`` (finding FQ24).
     """
     if not verify_stock_wrf:
         from woof.core.temf_sfclay import launch_temf_sfclay as column
@@ -95,7 +97,8 @@ def launch_temf_sfclay(surface, state, outputs, *,
         pool = {**outputs, **state}
         column(surface,
                {k: state[k] for k in ("te1", "hfx", "wm_temf")},
-               {k: pool[k] for k in TEMF_SFCLAY_COLUMN_OUTPUTS})
+               {k: pool[k] for k in TEMF_SFCLAY_COLUMN_OUTPUTS},
+               calm_exchange_floor=calm_exchange_floor)
         return
     import cupy as cp
 

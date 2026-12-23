@@ -196,14 +196,62 @@ def test_the_calm_exchange_floor_moves_only_columns_below_it(got):
     assert windy.sum() > 40 and calm.any()
     for name in OUTPUT_NAMES:
         assert np.array_equal(floored[name][:, windy].view(np.uint32), got[name][:, windy].view(np.uint32)), name
-        assert np.isfinite(floored[name]).all(), name
+        # one oracle column has no finite 2 m coefficients in WRF either
+        assert (np.isfinite(floored[name]) | ~np.isfinite(got[name])).all(), name
     still = (got["chs"] == 0).any(axis=0)
     assert still.any() and not (still & windy).any()
     assert (floored["chs"] > 0).all()
     # nothing but the scale moves on the first call: the coefficients are WRF's times floor / scale
     moving = calm & (before[0] > 0)
-    assert np.allclose(floored["flhc"][0, moving], got["flhc"][0, moving] * (np.maximum(before[0], 1e-2) / before[0])[moving],
+    assert np.allclose(floored["flhc"][0, moving], got["flhc"][0, moving] * np.maximum(before[0][moving], 1e-2) / before[0][moving],
                        rtol=1e-5)
+
+
+@pytest.mark.gpu
+def test_still_air_reaches_noah_with_usable_coefficients():
+    """The whole physics driver over still land: NaN in WRF's arithmetic, a finite state with the floor (FQ24)."""
+    import dataclasses
+    from datetime import datetime
+
+    import cupy as cp
+    from woof.core.dycore import run_steps
+    from woof.core.grid import make_base_state, make_vertical_coord
+    from woof.core.physics import initialize_physics
+    from woof.verify.cases import moist_bubble
+    from woof.verify.cases.wk82 import wk82_sounding
+
+    def skin(wind, floor):
+        cfg = dataclasses.replace(moist_bubble.default_config(), nx=8, ny=8, nz=40, dt=2.0, run_seconds=4.0,
+                                  bl_pbl_physics=10, sf_sfclay_physics=10, sf_surface_physics=2, mp_physics=8,
+                                  temf_calm_exchange_floor=floor)
+        vertical = make_vertical_coord(cfg.nz)
+        base = make_base_state(vertical, lambda z: wk82_sounding(z)[0], p_surf=cfg.p_surf, ztop=cfg.ztop)
+        state = moist_bubble.build(cfg, vertical, base)
+        state.u[...], state.v[...] = wind, 0
+        initialize_physics(state, cfg, landmask=1.0, tsk=303.0, soil_temperature=np.array([299., 298., 296., 294.]),
+                           soil_moisture=0.30, liquid_moisture=0.30, ivgtyp=10, isltyp=6, vegfra=55.0, tmn=289.0,
+                           swdown=350.0, glw=310.0, pblh=600.0, radiation_start_time=datetime(1974, 4, 3, 17),
+                           radiation_latitude=np.full((8, 8), 39.0), radiation_longitude=np.full((8, 8), -87.0))
+        run_steps(state, cfg, 2)
+        return {name: cp.asnumpy(state.physics.fields[name]) for name in ("tsk", "hfx", "t2", "chs")}
+
+    assert np.isnan(skin(0.0, False)["tsk"]).all()
+    still = skin(0.0, True)
+    assert all(np.isfinite(value).all() for value in still.values()) and (still["chs"] > 0).all()
+    windy, floored = skin(5.0, False), skin(5.0, True)
+    assert all(np.array_equal(windy[name], floored[name]) for name in windy)
+
+
+def the_calm_exchange_floor_in_this_process():
+    test_the_calm_exchange_floor_moves_only_columns_below_it(replay())
+
+
+@pytest.mark.gpu
+def test_the_calm_exchange_floor_holds_in_fast_numerics():
+    """Fast is the production default; the battery pins strict."""
+    from _numerics_child import run
+    run(__file__, ["the_calm_exchange_floor_in_this_process",
+                   "test_still_air_reaches_noah_with_usable_coefficients"], "fast", "0")
 
 
 def _compile_unit(source: str):
