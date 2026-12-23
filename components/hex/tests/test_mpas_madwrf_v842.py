@@ -4,7 +4,7 @@
   route does not run is refused by name: madwrf_opt = 1 (mp_physics = 96), madwrf_cldinit, WRF's default
   tracer_pblmix = 1, microphysics without qc/qi/qs, MAD-WRF keys outside the group, and the runs that cannot
   carry the tracer rows (several cards, a moving region or checkpoint, a limited-area mesh, chemistry, LES,
-  a non-CUDA device);
+  a backend other than CUDA and Metal);
 * the tracer rows are appended after the Registry scalars, start as the forecast's qc/qi/qs, stay out of the
   MPAS physics (the registry view, zero physics sources);
 * on a card, the nudge is the WRF route's kernel on the Registry rows, word for word WRF's
