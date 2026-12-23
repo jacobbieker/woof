@@ -735,6 +735,13 @@ def class_checkpoint_dir(carrier_path) -> Path:
     return path.with_name(path.name + '.lts')
 
 
+def sealed_class_dir(out, seconds) -> Path:
+    """The class state a run sealed in ``out`` at ``seconds``.  A native restart instant names its global carrier after
+    the restart file, its class state by the clock."""
+    label = f'f{int(seconds) // 3600:03d}' if seconds % 3600 == 0 else f't{int(seconds):08d}'
+    return class_checkpoint_dir(Path(out) / f'checkpoint.{label}.pkl')
+
+
 def seal_interface(path, active, *, identity, model_seconds, valid_time, rates=None):
     """The coordinator's state at a macro boundary, sealed: what the next macro reads besides the class states.
 
@@ -1120,8 +1127,7 @@ class ClassMoving:
         if callable(publish):
             publish()
         seconds = Fraction(str(self.route.offset_seconds)) + int(step) * Fraction(str(values['dt']))
-        label = (f'f{int(seconds) // 3600:03d}' if seconds % 3600 == 0 else f't{int(seconds):08d}')
-        folder = class_checkpoint_dir(Path(values['out']) / f'checkpoint.{label}.pkl')
+        folder = sealed_class_dir(values['out'], seconds)
         rank = self.comm.Get_rank()
         self._own.export(folder / f'class{rank}.pkl', step=int(step),
                          **{key: values[key] for key in ('session', 'dycore', 'mesh', 'vertical', 'names', 'layout',
@@ -1318,7 +1324,8 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
     from ..cuda_backend import KernelCache, require_cuda
     from ..cuda_fullstep_lts_active import FullStepLtsActive
     from ..drivers.fullstep_lts_forecast_v841 import _boundary_events, _boundary_rate, _garbage_donor
-    from ..fullstep_lts_admission import admit_mesh_rates, boundary_warning, metric_lengths, require_class_clock
+    from ..fullstep_lts_admission import (INTERFACE_DAMPING_KEY, admit_mesh_rates, boundary_warning, metric_lengths,
+                                         require_class_clock, resumed_interface_damping)
     from ..fullstep_lts_classes import build_class_plan
     from ..host_parallel import threads as host_threads
     from ..physics_suites import load_table
@@ -1362,6 +1369,8 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
     checkpointing = moving is not None and hasattr(moving, 'restore_continuation')
     same_mesh_resume = checkpointing and bool(getattr(moving, 'cli_restart', False))
     rate_state, rate_saved = state, saved
+    carried_damping = None if moving is None or moving.carrier is None else {
+        INTERFACE_DAMPING_KEY: moving.carrier.get(INTERFACE_DAMPING_KEY)}
     if moving is not None:
         if not moving_admitted(moving):
             raise ValueError('a native DA analysis does not ride the LTS class executor')
@@ -1424,6 +1433,14 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
                                            start, stop, dt, steps, out)
     stage_seconds['rates'] = time.perf_counter() - began - sum(stage_seconds.values())
     top = int(rates.max())
+    # A native restart (config_do_restart) resumes from the global carrier alone; its class state lies beside it.
+    damping, damping_source, damping_note = resumed_interface_damping(
+        carried_damping, classes_sealed=class_resume is not None or (carried_damping is not None and (
+            sealed_class_dir(Path(moving.carrier_path).parent, moving.offset_seconds) / 'interface.pkl').is_file()))
+    if damping_note is not None:
+        print(damping_note, file=sys.stderr, flush=True)
+    if moving_state is not None:
+        moving_state['route'].lts_interface_damping = damping      # sealed with every carrier this run writes
     from .nest_look_v842 import lts_cadence_refusal
     look_refusal = lts_cadence_refusal(arguments, start=start, base_dt=base_dt, top=top)
     if look_refusal is not None:
@@ -1522,7 +1539,7 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
                                        'plan': plan.receipt(), 'clock': clock,
                                        **({'blocks': bplan.receipt()} if bplan is not None else {})}},
                      default=str), flush=True)
-    _warning = boundary_warning(rates)
+    _warning = boundary_warning(rates, damping)
     if _warning is not None:
         print(_warning, file=sys.stderr, flush=True)
     job = out / 'lts-classes'
@@ -1722,6 +1739,7 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
                    devices=sorted(set(unit_devices)),
                    rank_devices=list(devices) if devices is not None else [unit_devices[0]],
                    unit_rates=[int(t.rate) for t in units],
+                   interface_damping=dict(setting=damping, source=damping_source),
                    blocks=None if bplan is None else len(bplan.blocks),
                    checkpoint=None if not checkpointing else dict(
                        class_identity=identity,
@@ -1763,7 +1781,7 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
             capability = require_cuda(min_compute=(7, 5))
             shared_cache = KernelCache(capability=capability)
             active = FullStepLtsActive(plan, drivers, base_dt=base_dt, kernel_cache=shared_cache,
-                                       area_cell=areas, dzw=dzw)
+                                       area_cell=areas, dzw=dzw, interface_damping=damping)
             members = active.classes
         else:
             from ..cuda_fullstep_lts_multi import FullStepLtsMulti
@@ -1772,7 +1790,7 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
                 with cp.cuda.Device(card):
                     lane_caches[card] = KernelCache(capability=require_cuda(device_id=card, min_compute=(7, 5)))
             active = FullStepLtsMulti(bplan, drivers, base_dt=base_dt, kernel_caches=lane_caches,
-                                      area_cell=areas, dzw=dzw)
+                                      area_cell=areas, dzw=dzw, interface_damping=damping)
             # THE BREAKAGE THIS PREVENTS: the outer peer-halo rows of rthdynten / rqvdynten are formed from incomplete
             # stencils, GF ran on them, and the blocks' sources parted from the one-card class at a block seam (240/60
             # km globe, every class cut across 2 ranks: 0 differing words to 2 h, 2.4 % at 3 h, u off by 0.05 m/s).
