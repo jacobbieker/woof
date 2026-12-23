@@ -154,17 +154,18 @@ convection_permitting with every scheme on the GPU, 2 h, one 357 km move at 1 h)
   move at different frames, and from then on their words differ. Repeatable move times today need the members, with
   their overlap operators, prepared beforehand in `--members`: those are ready at once. A `move-deferred` line in
   `controller.log` names a member that was not.
-- **`--repeatable-moves`** (off by default) makes when and where the region moves depend on the forecast alone. A wanted
-  move picks its member from the placement policy's centre and the centres already asked for, never from which member is
-  ready, and lands `--move-lead-checks` checks later (default 1), or at once when the storm cannot wait a check. There
-  the forecast waits for the member, at most `--hold-for-member-seconds`; `controller.log` says once what it waits for,
-  and `held_for_member_seconds` in `summary.json` adds up the waits. A member that fails or takes longer stops the run;
-  `--resume` prepares it again and continues. A planned move is still made when the storm turns back meanwhile, and
-  dropped only when the storm has left what the new region keeps safe. There is no `--member-fallback` in this mode: it
-  picks among the members that happen to be prepared, so a numerical failure is retried and then stops the run. The cost is wall time: for each move, the preparation time less the time the forecast
-  takes to reach the landing check. Members on disk are reused only at exactly the chosen centre. The setting is kept
-  in `controller.json` with `--check-minutes`, `--reuse-km`, `--anticipate-moves` and `--anticipate-hours`; a resume continues with it and
-  refuses others.
+- **`--repeatable-moves`** (off by default) makes when and where the region moves depend on the forecast alone. A
+  wanted move picks its member from the placement policy's centre and the centres already asked for, never from which
+  member is ready, and lands `--move-lead-checks` checks later (default 1), or at once when the storm cannot wait a
+  check. There the forecast waits for the member, at most `--hold-for-member-seconds`; `controller.log` says once what
+  it waits for, and `held_for_member_seconds` in `summary.json` adds up the waits. A member that fails or takes longer
+  stops the run; `--resume` prepares it again and continues. A planned move is still made when the storm turns back
+  meanwhile, and dropped only when the storm has left what the new region keeps safe. There is no `--member-fallback`
+  in this mode: it picks among the members that happen to be prepared, so a numerical failure is retried and then
+  stops the run. The cost is wall time: for each move, the preparation time less the time the forecast takes to reach
+  the landing check. Members on disk are reused only at exactly the chosen centre. The setting is kept in
+  `controller.json` with `--check-minutes`, `--reuse-km`, `--anticipate-moves` and `--anticipate-hours`; a resume
+  continues with it and refuses others.
 @@REP@@
 - `woof hex moving check` (the same remap and dycore) passes: worst jolt 1.017.
 - Post-move jolt against a fixed-region run of the same case, per 225 s step: the largest surface
