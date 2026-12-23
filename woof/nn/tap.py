@@ -41,7 +41,7 @@ ARRAYS = ("inputs", "targets", "time_seconds", "step", "column_index")
 
 
 class TapError(RuntimeError):
-    """A tap store that cannot be opened or appended to."""
+    """A tap store that cannot be opened or written."""
 
 
 def _zarr():
@@ -181,16 +181,21 @@ class TendencyTap:
     def flush(self) -> None:
         if not self._buffer:
             return
-        x, y, t, s, idx = zip(*self._buffer)
-        group = self._open_group("a")
-        group["inputs"].append(np.stack(x), axis=0)
-        group["targets"].append(np.stack(y), axis=0)
-        group["time_seconds"].append(np.asarray(t, dtype=np.float64), axis=0)
-        group["step"].append(np.asarray(s, dtype=np.int64), axis=0)
-        group["column_index"].append(np.stack(idx), axis=0)
-        self.samples += len(self._buffer)
-        self._buffer.clear()
-        self._commit(f"tendency tap: {self.samples} samples")
+        try:
+            x, y, t, s, idx = zip(*self._buffer)
+            group = self._open_group("a")
+            group["inputs"].append(np.stack(x), axis=0)
+            group["targets"].append(np.stack(y), axis=0)
+            group["time_seconds"].append(np.asarray(t, dtype=np.float64), axis=0)
+            group["step"].append(np.asarray(s, dtype=np.int64), axis=0)
+            group["column_index"].append(np.stack(idx), axis=0)
+            self.samples += len(self._buffer)
+            self._buffer.clear()
+            self._commit(f"tendency tap: {self.samples} samples")
+        except Exception as error:
+            # a full disk or a lost store surfaces at the close of a finished run: say what it cost
+            raise TapError(f"--nn tap store {self.path} could not be written ({type(error).__name__}: {error}); "
+                           f"the recording is incomplete. The forecast's own fields are not affected") from error
 
     def _resize(self, samples: int) -> None:
         group = self._open_group("a")
