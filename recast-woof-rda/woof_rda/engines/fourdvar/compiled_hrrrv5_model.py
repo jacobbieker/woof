@@ -30,6 +30,7 @@ import numpy as np
 
 
 from woof.hex.ad.compiled import engine as _eng_mod
+from woof.hex.moisture_forcing_v841 import RATE_KERNELS
 from woof.hex.ad.compiled.kernels import mpas_dycore_ad as _mpas_dycore_ad
 from woof.hex.ad.compiled.kernels import mpas_v841_fast_gather as _fg
 from woof.hex.config_v841 import V841DryDycoreConfig, V841MpasColumnPhysicsConfig
@@ -1087,8 +1088,11 @@ class RegionalCompiledHrrrv5Model:
         wh = int(getattr(eng, "wengert_hits", 0))
         sp = int(getattr(eng, "host_snap_spills", 0))
         hh = int(getattr(eng, "hbm_snap_hits", 0))
+        # fork: the rates for the cumulus schemes, which this physics does not run, need no rule either (as in
+        # woof.hex.ad.compiled.regional). THE BREAKAGE THIS PREVENTS: the transport step launches them since #1667, and
+        # every regional 4D-Var stopped at its first adjoint step.
         uh = sorted(
-            set(getattr(eng, "unhandled_kernels", []) or [])
+            set(getattr(eng, "unhandled_kernels", []) or []) - RATE_KERNELS
             - {"validate_prep_v841_f32", "prep_noahmp_sounding_v841_f32"}
         )
         self.metrics["wengert_hits"] += wh
