@@ -259,6 +259,11 @@ def test_table_selected_callback_commits_through_real_registry(monkeypatch):
 def test_missing_selected_module_or_descriptor_is_explicit(monkeypatch):
     p=provider();r=SlotRegistry()
     config=resolve_namelist('&physics\nconfig_physics_suite="none"\nconfig_radt_lw_scheme="cam_lw"\n/',backends={'radiation_lw':'hex-cuda'})
+    # Every published scheme has a descriptor now: stand in for a table without the CAM one.
+    import woof.hex.mpasphys.driver_v842 as driver
+    original=driver.slot_cuda_entry
+    monkeypatch.setattr(driver,'slot_cuda_entry',lambda config,rows,slot,scheme:
+                        None if scheme=='cam_lw' else original(config,rows,slot,scheme))
     with pytest.raises(RuntimeError,match='published callback descriptor'):register_cuda_slots(r,config,p)
 
 
