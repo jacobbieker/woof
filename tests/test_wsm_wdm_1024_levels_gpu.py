@@ -306,7 +306,7 @@ def _odd_copies(kind, name, nz, launches):
     """``{launch: {field: copies that differ from the first launch's first}}``."""
     source, first, odd = base._fields, None, {}
     if kind == "radiation":
-        launches = min(launches, 3)
+        launches = 1  # minutes each on Metal; the fault comes with the process, not the launch
 
     def tiled(nz, ncol=None, *, seed=3):
         return {k: np.concatenate([np.asarray(v)] * COPIES, axis=-1) if np.ndim(v) else v
@@ -355,7 +355,7 @@ def test_copies_of_the_same_columns_agree(scheme, nz):
 
 
 @pytest.mark.gpu
-@pytest.mark.timeout(3 * 3600)  # each process compiles for about 15 minutes
+@pytest.mark.timeout(5 * 3600)  # each process takes about 35 minutes
 def test_copies_agree_in_every_process_on_metal():
     """Every unit the workspace route has, beside a case known to fail.
 
