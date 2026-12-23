@@ -1,5 +1,5 @@
 """The 4D.5 L0 gate's woof side (docs/dev/WRFDA-4DVAR-PLAN.md, "4D.5 (L0)"), run as a
-child process by tests/test_var_outer4d.py (``test_l0_tutorial_against_wrfda``) on CUDA.
+child process by tests/test_var_outer4d.py (``test_l0_tutorial_against_wrfda``), on its ``_lane_backend``.
 
 ``python tests/_var4d_l0.py LANE_DIR WORK_DIR`` runs ``analyse(var4d=...)`` on the lane's
 files with the window of :mod:`tests._var4d_l0_case` (``physics="wrfplus"``, linearised

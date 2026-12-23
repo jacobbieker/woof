@@ -1,5 +1,5 @@
 """The 4D.4 L1 gate's woof side (docs/dev/WRFDA-4DVAR-PLAN.md section 4), run as a child
-process by tests/test_var_outer4d.py (``test_l1_two_outer_loops_against_wrfda``) on CUDA.
+process by tests/test_var_outer4d.py (``test_l1_two_outer_loops_against_wrfda``), on its ``_lane_backend``.
 
 ``python tests/_var4d_l1.py LANE_DIR WORK_DIR MAX_EXT_ITS`` runs
 ``analyse(var4d=..., max_ext_its=MAX_EXT_ITS)`` on the lane's files with P3a's window
