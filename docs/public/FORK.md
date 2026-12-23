@@ -2533,7 +2533,7 @@ global run is unchanged, word for word.
 MPAS-A has no digital filter initialisation (DFI); hex now runs WRF's
 (`share/dfi.F`, byte-identical in WRF 4.6.1, 4.7.1 and 4.8.1), off by
 default. It runs DFL (`dfi_opt = 1`, digital filter launch), DDFI (2) and
-TDFI (3) on the MPAS suite route, the hex default, on one CUDA card at a fixed
+TDFI (3) on the MPAS suite route, the hex default, on one card (CUDA, or Metal through the backend facade) at a fixed
 step from a fresh start (`woof/hex/dfi.py`):
 
 - **Setting it:** `woof hex forecast --dfi-opt 1 [--dfi-nfilter N]
@@ -2593,7 +2593,7 @@ step from a fresh start (`woof/hex/dfi.py`):
   (`woof.core.advection.time_direction`). A non-finite state stops the leg
   with the time it was reached.
 - **Refused by name (later phases):** `dfi_savehydmeteors = 1`, the WOOF
-  column route, Metal and host backends, the adaptive step, LTS, same-host
+  column route, the host backend, the adaptive step, LTS, same-host
   ranks, moving regions, IAU, and a run that is itself a restart or a DA
   insert; for DDFI and TDFI also limited-area runs (no boundary values precede
   the analysis) and `--chemistry-config`.
@@ -2938,6 +2938,26 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   wired into the forecast route (`--wrf-hydro`, `[wrf_hydro]`), and into
   hex through a conservative cell-to-routing-grid exchange. Unported
   `hydro.namelist` options are refused by name.
+- Restarts of the coupled routing, on the WRF route. A woof checkpoint
+  (`restart_interval_s > 0`) carries the exchange planes and every array the
+  routing keeps between coupling calls, under `wrf_hydro/`, with the
+  routing's clocks and counters. A resumed forecast takes the same words as
+  one never stopped (on CUDA and on the host). A resume is refused by name
+  when the checkpoint's WRF-Hydro tree, routing options, grids, steps, start
+  or static domain differ from the run's. It is also refused when a
+  checkpoint with routing state resumes a run without `--wrf-hydro`, and
+  when one without it resumes a coupled run whose `hydro.namelist` names no
+  `RESTART_FILE`. WRF-Hydro's own restart works as WRF-Hydro does it. Every
+  `rst_dt` minutes (with `rst_dt <= 0`, at 00:00 on the first of a month)
+  the run writes `HYDRO_RST.<date>_DOMAIN<igrid>` into the output directory.
+  A `RESTART_FILE` is read at the start, with `rst_typ`, `GW_RESTART` and
+  `RSTRT_SWC` as WRF-Hydro reads them. Files written and runs restarted from
+  the Fortran's files are bitwise against WRF 4.7.1's and 4.8.1's
+  `hydro/` (gridded and Route_Link channels, lakes, the bucket, the 2-D
+  aquifer, lake_option 3). `rst_bi_in`/`rst_bi_out = 1` (per-process binary
+  files), WRF restart (`wrfrst`) warm starts with `--wrf-hydro` and hex
+  checkpoints with WRF-Hydro stay refused. Checkpoints of runs without
+  `--wrf-hydro` are unchanged.
 - `--wrf-hydro-version wrf_481` (`[wrf_hydro] version = "wrf_481"`,
   opt-in) follows WRF 4.8.1's `hydro/` instead. Only one routed word
   differs from 4.7.1: on Route_Link reaches (`channel_option` 1 or 2) a

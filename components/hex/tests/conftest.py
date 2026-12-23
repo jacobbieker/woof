@@ -35,15 +35,14 @@ from typing import Iterable
 
 import pytest
 
-# An outer request for another mode is refused in pytest_configure; the lines below would otherwise overwrite
-# it and the run would pass as strict.
-_OUTER_NUMERICS = [n for n in ("GPUWM_NUMERICS", "WOOF_NUMERICS", "WOOF_HEX_NUMERICS")
-                   if os.environ.get(n, "").strip().lower() not in ("", "strict")]
-
 # Kernel numerics for the battery (fast is the door default, strict is the opt-in).
 # The battery's compile-option, oracle and replay tests pin the strict route, the one that is bitwise to
 # native MPAS, so the battery names strict, and so does every subprocess it starts.  Tests of the fast
 # default select it themselves (test_numerics.py).
+_NUMERICS_OVERRIDDEN = [
+    f"{_name}={os.environ[_name]}"
+    for _name in ("WOOF_HEX_NUMERICS", "GPUWM_NUMERICS", "WOOF_NUMERICS")
+    if os.environ.get(_name, "strict").strip().lower() not in ("", "strict")]
 os.environ["WOOF_HEX_NUMERICS"] = "strict"
 os.environ["WOOF_DETERMINISTIC"] = "1"   # the battery grades words (woof/determinism.py)
 os.environ["GPUWM_NUMERICS"] = "strict"
@@ -251,10 +250,16 @@ def _pinned_lane_names_its_versions(request):
         yield
 
 
+def pytest_terminal_summary(terminalreporter) -> None:
+    """One line when the run was asked for other numerics than the strict set above."""
+    if _NUMERICS_OVERRIDDEN:
+        terminalreporter.write_sep("=", "these tests ran in STRICT numerics")
+        terminalreporter.write_line(
+            f"  components/hex/tests/conftest.py overrides {', '.join(_NUMERICS_OVERRIDDEN)}. "
+            "A test of the fast route selects it itself (test_numerics.py).")
+
+
 def pytest_configure(config: pytest.Config) -> None:
-    if _OUTER_NUMERICS:
-        raise pytest.UsageError(f"{', '.join(_OUTER_NUMERICS)} asks for non-strict numerics, but pytest here runs "
-                                "strict: select fast in a child process with tests/_numerics_child.py.")
     for line in (
         "gpu: needs a CUDA device and cupy; auto-applied to any test whose "
         "module or function imports cupy",

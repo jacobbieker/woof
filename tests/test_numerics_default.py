@@ -1,11 +1,9 @@
 """Fast numerics is the default; strict is the opt-in (owner ruling 2026-10-16).  CPU only."""
 # Replaces: test_strict_and_wrf_exact_compile_as_written (now test_strict_preserves_options_and_wrf_exact_normalizes_before_lookup).
 import importlib
-import os
 import subprocess
 import sys
 import types
-from pathlib import Path
 
 import pytest
 
@@ -174,13 +172,18 @@ def test_hip_rawmodule_matches_cupy_ftz_append_but_direct_compile_does_not(monke
     assert seen == [options + ('-ftz=true',), options]
 
 
-@pytest.mark.parametrize("name", ["GPUWM_NUMERICS", "WOOF_HEX_NUMERICS"])
-def test_an_outer_request_for_fast_stops_the_run_and_names_the_child_helper(name):
-    """conftest pins strict; an outer request used to be overwritten and the run passed as strict."""
-    env = dict(os.environ, **{name: "fast"})
-    run = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider",
-                          str(Path(__file__))], env=env, capture_output=True, text=True, timeout=600,
-                         cwd=Path(__file__).resolve().parents[1])
-    assert run.returncode == 4, run.stdout[-2000:] + run.stderr[-2000:]
-    assert name in run.stderr and "tests/_numerics_child.py" in run.stderr, run.stderr[-2000:]
-
+@pytest.mark.parametrize("suite", ("tests", "tilestream", "components/hex/tests"))
+def test_a_run_asked_for_fast_says_it_ran_strict(suite):
+    """GPUWM_NUMERICS=fast in front of pytest does nothing; the summary has to say so."""
+    import os
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    for asked, said in (("fast", 1), ("strict", 0)):
+        env = dict(os.environ, GPUWM_NUMERICS=asked, WOOF_NUMERICS=asked, WOOF_HEX_NUMERICS="strict")
+        env.pop("PYTEST_ADDOPTS", None)
+        run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                              f"{suite}/conftest.py"], cwd=root, env=env, text=True, timeout=600,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        # no test in a conftest: 5, or 1 where the suite refuses an empty run; a crash or a bad path is 3 or 4
+        assert run.returncode in (1, 5), run.stdout[-2000:]
+        assert run.stdout.count("these tests ran in STRICT numerics") == said, run.stdout[-2000:]

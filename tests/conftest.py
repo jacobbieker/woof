@@ -34,14 +34,14 @@ import pathlib
 import sys
 import re
 
-# An outer request for another mode is refused in pytest_configure; the lines below would otherwise overwrite
-# it and the run would pass as strict.
-_OUTER_NUMERICS = [n for n in ("GPUWM_NUMERICS", "WOOF_NUMERICS", "WOOF_HEX_NUMERICS")
-                   if os.environ.get(n, "").strip().lower() not in ("", "strict")]
-
 # Kernel numerics for the battery (owner ruling 2026-10-16: fast is the default, strict the opt-in).  The
 # column oracles grade units word for word against WRF, so the battery names strict before woof loads;
 # tests of the fast default select it themselves (tests/test_numerics_default.py).
+#: Numerics named outside that this file overrides; the summary says so, or a "fast" run is taken for one.
+_NUMERICS_OVERRIDDEN = [
+    f"{_name}={os.environ[_name]}"
+    for _name in ("GPUWM_NUMERICS", "WOOF_NUMERICS", "WOOF_HEX_NUMERICS")
+    if os.environ.get(_name, "strict").strip().lower() not in ("", "strict")]
 os.environ["GPUWM_NUMERICS"] = "strict"
 # The hex units read their own knob (woof.hex.numerics: WOOF_HEX_NUMERICS, default fast), not
 # GPUWM_NUMERICS, so without this every hex unit in the battery compiled fast while the rest ran strict.
@@ -713,9 +713,6 @@ def _tree_under_test():
 
 
 def pytest_configure(config):
-    if _OUTER_NUMERICS:
-        raise pytest.UsageError(f"{', '.join(_OUTER_NUMERICS)} asks for non-strict numerics, but pytest here runs "
-                                "strict: select fast in a child process with tests/_numerics_child.py.")
     # WHICH TREE IS THIS, before anything else has a chance to report a
     # verdict about it.  An editable install binds `woof` and `tools` to
     # the main checkout through a sys.meta_path finder, which answers
@@ -863,8 +860,18 @@ def pytest_pycollect_makemodule(module_path, parent):
     return _ModuleNeedingCupy.from_parent(parent, path=module_path)
 
 
+def say_numerics_overridden(terminalreporter):
+    """One line when the run was asked for other numerics than the strict set above."""
+    if _NUMERICS_OVERRIDDEN:
+        terminalreporter.write_sep("=", "these tests ran in STRICT numerics")
+        terminalreporter.write_line(
+            f"  tests/conftest.py overrides {', '.join(_NUMERICS_OVERRIDDEN)}. To run a case in fast "
+            "numerics, use tests/_numerics_child.py.")
+
+
 def pytest_terminal_summary(terminalreporter, exitstatus, config):
-    """Say what was dropped for want of cupy, every time it happens."""
+    """Say what was dropped for want of cupy, and which numerics were asked for in vain."""
+    say_numerics_overridden(terminalreporter)
     if _SKIPPED_AT_CALL_WITHOUT_CUPY:
         terminalreporter.write_sep(
             "=", f"{len(_SKIPPED_AT_CALL_WITHOUT_CUPY)} test(s) SKIPPED at "
