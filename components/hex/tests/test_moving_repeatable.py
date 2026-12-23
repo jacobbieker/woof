@@ -203,15 +203,39 @@ def test_a_lost_hand_over_keeps_what_the_carriers_frame_decided(tmp_path, monkey
     monkeypatch.setattr(moving_recovery, 'durable_carriers',
                         lambda state: [dict(path=path, time_seconds=2 * CHECK, member='start')])
     c.carrier_member = lambda: 'b'
-    c.operator_path = lambda a, b: f'{a}--{b}.npz'
+    c.operator_path = lambda a, b: tmp_path / f'{a}--{b}.npz'
+    (tmp_path / 'start--b.npz').write_text('op')
+    here = tmp_path / 'there'
+    here.write_text('x')
+    c.state['members']['b'].update(dict.fromkeys(('grid', 'static', 'init'), str(here)))
     assert moving_recovery.recover_lost_resident(c)
     assert [f['model_seconds'] for f in c.state['frames']] == [0., CHECK, 2 * CHECK]
     if last_carrier:        # the move made there is made again
-        assert (c.state['current'], c.state['operator'], c.state['source_grid']) == ('b', 'start--b.npz', 'start.grid.nc')
+        assert (c.state['current'], c.state['operator'], c.state['source_grid']) == (
+            'b', str(tmp_path / 'start--b.npz'), 'start.grid.nc')
         assert [m['target'] for m in c.state['moves']] == ['b']
     else:                   # the move planned there still lands
         assert c.state['current'] == 'start' and c.state['operator'] is None and not c.state['moves']
         assert c.state['frames'][-1]['planned_move'] == plan
+
+
+def test_a_lost_hand_over_builds_a_retired_member_again(tmp_path, monkeypatch):
+    clock = Clock()
+    c = controller(tmp_path / 'a', monkeypatch, clock, SPEEDS['slow'])
+    c.state['members']['b'] = dict(status='stale', center_deg=[38., -102.], grid=str(tmp_path / 'gone'),
+                                   static=str(tmp_path / 'gone'), init=str(tmp_path / 'gone'))
+    c.state.update(moves=[dict(at_seconds=2 * CHECK, source='start', target='b')], current='elsewhere')
+    chosen = c.repeatable.recovered_at(dict(path='/run/boundary.pkl', time_seconds=2 * CHECK, member='start'))
+    assert clock.now >= 700. and c.state['members'][chosen['current']]['center_deg'] == [38., -102.]
+    assert c.state['moves'][0]['target'] == chosen['current'] and moving_run.Path(chosen['operator']).is_file()
+
+
+def test_a_plan_without_a_fix_to_the_end_is_named(tmp_path, monkeypatch):
+    c = controller(tmp_path / 'a', monkeypatch, Clock(), SPEEDS['quick'])
+    c.state['frames'] = [dict(planned_move=dict(centre=[38., -101.], reason='r', source='start')), {}]
+    decision = st.Decision(DURATION, False, tuple(START), DURATION, 0., 'no fix')
+    c.repeatable.decide(decision, c.state['members']['start'], DURATION, NS(ok=False), c.state['frames'][-1])
+    assert 'no fix' in c.state['frames'][-1]['move_wanted']['skipped']
 
 
 def test_a_move_to_the_current_centre_is_not_made(tmp_path, monkeypatch):
@@ -228,7 +252,7 @@ def test_a_move_to_the_current_centre_is_not_made(tmp_path, monkeypatch):
 def test_settings_are_recorded_and_a_resume_keeps_them():
     ask = lambda on=None, lead=None, hold=1800.: NS(repeatable_moves=on, move_lead_checks=lead,
                                                     hold_for_member_seconds=hold, **choices)
-    choices = dict(reuse_km=40., anticipate_moves=2, anticipate_hours=36.)
+    choices = dict(check_minutes=30., reuse_km=40., anticipate_moves=2, anticipate_hours=36.)
     settings = moving_repeatable.settings
     assert settings(ask()) is None and settings(ask(False)) is None
     assert settings(ask(True)) == dict(choices, lead_checks=1)

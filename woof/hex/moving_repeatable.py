@@ -11,7 +11,7 @@ import time
 from dataclasses import replace
 
 EXACT_KM = 1e-6
-CHOICES = ('reuse_km', 'anticipate_moves', 'anticipate_hours')     # the other options a move's member depends on
+CHOICES = ('check_minutes', 'reuse_km', 'anticipate_moves', 'anticipate_hours')     # the other options a move's member depends on
 
 
 def settings(arguments, state=None):
@@ -67,6 +67,14 @@ class RepeatableMoves:
         if not made or not chosen['path'].endswith('boundary.pkl'):
             return dict(current=source, operator=None, source_grid=None)
         target = made[-1]['target']
+        from .moving_retention import artifacts_present
+        member = c.state['members'][target]
+        if not artifacts_present(member) or not c.operator_path(source, target).is_file():
+            # retired since: build it again and wait for it
+            c.state['current'] = source
+            if not artifacts_present(member):
+                member['status'] = 'retired'
+            target = made[-1]['target'] = self.wait(dict(centre=member['center_deg']), seconds, dict(move_wanted={}))
         return dict(current=target, operator=str(c.operator_path(source, target)),
                     source_grid=c.state['members'][source]['grid'])
 
@@ -112,6 +120,9 @@ class RepeatableMoves:
         plan, held = self.previous_plan(), None
         if seconds >= c.duration - EXACT_KM or seconds < getattr(c, 'cycle_iau_until', 0) or not fix.ok:
             frame['planned_move'] = plan
+            if plan is not None and seconds >= c.duration - EXACT_KM:
+                frame['move_wanted'] = dict(centre=plan['centre'], reason=plan['reason'],
+                                            skipped='no fix at the frames where it was due; the run ends at this frame')
             return replace(decision, move=False), None
         frame.pop('move_wanted', None)        # recorded below, at the frame the move lands
         admit = lambda centre: c.admits(centre, seconds, fix)

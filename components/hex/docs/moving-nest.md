@@ -163,7 +163,7 @@ convection_permitting with every scheme on the GPU, 2 h, one 357 km move at 1 h)
   dropped only when the storm has left what the new region keeps safe. There is no `--member-fallback` in this mode: it
   picks among the members that happen to be prepared, so a numerical failure is retried and then stops the run. The cost is wall time: for each move, the preparation time less the time the forecast
   takes to reach the landing check. Members on disk are reused only at exactly the chosen centre. The setting is kept
-  in `controller.json` with `--reuse-km`, `--anticipate-moves` and `--anticipate-hours`; a resume continues with it and
+  in `controller.json` with `--check-minutes`, `--reuse-km`, `--anticipate-moves` and `--anticipate-hours`; a resume continues with it and
   refuses others.
 @@REP@@
 - `woof hex moving check` (the same remap and dycore) passes: worst jolt 1.017.
