@@ -30,8 +30,13 @@ v8.4.2 physics pools' own words under the names MPAS's drivers hand WRF's scheme
 name), reshaped to the column runtime's ``(1, ncells)`` / ``(nz, 1, ncells)`` layout without a change of value.
 The column config is a ``RunConfig`` on ``ny = 1`` columns whose physics selectors are the suite's
 (``suite_column_config``).  Couplings the suite's physics does not share with the WRF column driver are refused
-by name: aerosol-radiation feedback (the suite's radiation is MPAS's RRTMG, not the WRF driver's) and the
-aerosol-aware Thompson diagnose coupling; a limited-area suite run (chemistry lateral boundaries) is refused too.
+by name: aerosol-radiation feedback (the suite's radiation is MPAS's RRTMG, not the WRF driver's); a limited-area
+suite run (chemistry lateral boundaries) is refused too.
+
+``aerosol_mp_coupling = "diagnose"`` runs beside ``mp_thompson_aerosols`` only: coupling.thompson, the WOOF
+route's process, overwrites the Registry's own ``nwfa``/``nifa`` rows from the source composition after every
+chem step, and at the start when ``chem_in_opt = 1`` fills the rows.  MPAS's Thompson, and its shortwave's
+aer_opt = 3, then read those numbers.  A number no chemistry row feeds stays the scheme's.
 """
 from __future__ import annotations
 
@@ -199,6 +204,7 @@ class SuiteChemistry:
         if self.mode is not None and (configs is None or dt is None or (self.mode == "wrf_chem" and vertical is None)):
             raise ValueError(f"{self.mode} on the MPAS suite route needs the vertical grid, configs and dt")
         self.runtime = None
+        self.registry_names = tuple(registry_names)
         if self.mode is not None:
             names = self._column_rows(path, raw, mesh)
         else:
@@ -208,7 +214,6 @@ class SuiteChemistry:
             raise ValueError(f'chemistry species overlap the MPAS suite scalars or fields: {sorted(overlap)}')
         self.path, self.raw, self.species = path, raw, species
         self.digest = hashlib.sha256(path.read_bytes()).hexdigest()
-        self.registry_names = tuple(registry_names)
         self.names = names
         self.row = _Row(registry_names, names)
         self.n_registry = len(self.registry_names)
@@ -234,8 +239,17 @@ class SuiteChemistry:
                 raise ValueError("wrf_chem aer_ra_feedback on the MPAS suite route: the suite's radiation is "
                                  "MPAS's RRTMG, which reads no WRF-Chem optics; run it on the hex WOOF route")
             if chem_wrf.mp_coupling(block) != "none":
-                raise ValueError("wrf_chem aerosol_mp_coupling on the MPAS suite route: the suite's Thompson "
-                                 "carries its own nwfa/nifa; the diagnose coupling runs on the hex WOOF route")
+                scheme = suite_selections(self.configs)["config_microp_scheme"]
+                missing = [name for name in chem_wrf.NUMBER_FIELDS if name not in self.registry_names]
+                if scheme != "mp_thompson_aerosols" or missing:
+                    raise ValueError("wrf_chem aerosol_mp_coupling = 'diagnose' on the MPAS suite route writes the "
+                                     "nwfa and nifa scalars, which only config_microp_scheme = "
+                                     f"'mp_thompson_aerosols' carries; this run has {scheme!r}"
+                                     + (f" and no {missing} scalar" if missing else ""))
+                if not chem_wrf.switches(block)["chem_in_opt"]:
+                    raise ValueError("wrf_chem aerosol_mp_coupling = 'diagnose' on the MPAS suite route needs "
+                                     "chem_in_opt = 1: without it the aerosol rows start at zero, nothing here fills "
+                                     "them later, and the coupling would replace nwfa/nifa with almost nothing")
             rows = chem_wrf.declare(raw)
         else:
             rows = chem_micm_hex.declare(path, raw)
@@ -334,6 +348,10 @@ class SuiteChemistry:
                                   _prepare=lambda atmosphere, names, post_rk: self._columns(atmosphere))
         host = {'regional': None, 'prepared': SimpleNamespace(mesh=self.mesh), 'start_time_text': self.start_text}
         module.attach(backend, host, SimpleNamespace(atmosphere=dycore.atmosphere))
+        if self.restart is None and getattr(runtime, "coupling", "none") != "none":
+            # The start's state went to the physics pools before the chemistry existed, and the first history frame
+            # reads them: publish the numbers the coupling just wrote.
+            coupling.synchronize(dycore.atmosphere)
 
     def _attach_inputs(self):
         """The WOOF-ArWen route's attach (chem_transport.attach), on this route's grid authority."""
