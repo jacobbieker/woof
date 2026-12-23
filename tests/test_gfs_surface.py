@@ -240,7 +240,7 @@ def test_coupling_switches_give_the_recorded_cuda_words(tmp_path, config, switch
         columns, words = z["columns"], {k: z[f"{config}_{k}"] for k in _SWITCHES}
     assert all(not np.array_equal(words[switches], w, equal_nan=True) for k, w in words.items() if k != switches)
     got = _gpu(columns, _CONFIGS[config], "double", tmp_path, **_SWITCHES[switches])[13]
-    diff = [f for i, f in enumerate(gs.FIELDS) if not np.array_equal(got[i], words[switches][i], equal_nan=True)]
+    diff = [f for i, f in enumerate(gs.FIELDS) if not np.array_equal(got[i].view(np.uint64), words[switches][i].view(np.uint64))]
     assert not diff, f"fields differ from CUDA's words: {diff}"
 
 
