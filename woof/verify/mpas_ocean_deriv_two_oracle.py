@@ -2,8 +2,8 @@
 
 The reference is v8.4.2's own routine with ``mpas_poly_fit_2``, ``mpas_migs``, ``mpas_elgs``,
 ``mpas_sphere_angle``, ``mpas_arc_length`` and ``mpas_arc_bisect`` cut verbatim out of ``src/operators``
-(``tools/mpas_ocean_oracle/build.sh``, ``deriv/``), compiled with gfortran -O0 -ffp-contract=off at RKIND 4 and 8
-and driven by ``tools/mpas_ocean_oracle/run_deriv_two.F90``. The meshes are
+(``tools/mpas_ocean_oracle/build.sh``, ``deriv/``), compiled with gfortran -O0 -ffp-contract=off -ffrontend-optimize at RKIND 4
+and 8 (8 with the default reals promoted) and driven by ``tools/mpas_ocean_oracle/run_deriv_two.F90``. The meshes are
 :func:`woof.hex.graded_mesh.graded_sphere_mesh` (a closed variable-resolution spherical Voronoi mesh), cast to the
 precision, so the fit sees real cells, edges and vertices on a sphere of radius 1 and of the Earth's. The
 native-model fixture (``mpas_ocean_native``) carries the planar fits only.

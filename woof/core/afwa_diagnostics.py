@@ -196,7 +196,7 @@ def restore_theta_ring(state,cfg,slices):
             if dry is not None:
                 theta[part]=dry[part]
                 continue
-            thb=state.thb[part] if state.thb.ndim==3 else state.thb[:,None,None]
+            thb=state.thb[part] if state.thb.ndim==3 else state.thb[part[0]][:,None,None]
             theta[part]=state.thp[part]+thb
 
 def _bad_data(flags):

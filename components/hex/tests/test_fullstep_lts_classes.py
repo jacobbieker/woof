@@ -511,9 +511,9 @@ def test_lts_divergence_damping_takes_every_keyword_the_acoustic_loop_passes():
 def test_the_boundary_warning_names_the_noise_the_option_and_its_cost(monkeypatch):
     from woof.hex.fullstep_lts_admission import INTERFACE_DAMPING_ENV, boundary_warning
 
-    monkeypatch.setenv(INTERFACE_DAMPING_ENV, "off")
+    monkeypatch.delenv(INTERFACE_DAMPING_ENV, raising=False)
     assert boundary_warning(np.array([1, 2, 2, 2])) is None
-    monkeypatch.delenv(INTERFACE_DAMPING_ENV)
+    monkeypatch.setenv(INTERFACE_DAMPING_ENV, "on")
     text = boundary_warning(np.array([1, 2, 2, 2]))
-    assert "grid-scale noise" in text and "120 km" in text
-    assert "--no-fullstep-local-timestep" in text and "1.6 times the cell steps" in text and INTERFACE_DAMPING_ENV + "=off" in text
+    assert "grid-scale noise" in text and "240 to 60 km" in text
+    assert "--no-fullstep-local-timestep" in text and "1.6 times the cell steps" in text and INTERFACE_DAMPING_ENV + "=on" in text

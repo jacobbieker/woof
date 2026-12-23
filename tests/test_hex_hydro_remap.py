@@ -118,3 +118,49 @@ def test_a_declared_area_that_disagrees_with_the_polygons_is_refused():
     mesh.arrays["areaCell"] = cells.area * (1.0 + 1e-4)
     with pytest.raises(ValueError, match="areaCell"):
         mesh_cells(mesh)
+
+
+def _binary32(mesh):
+    """The mesh as a binary32 MPAS file stores it: angles and areaCell rounded to float32, areaCell the
+    binary64 polygon areas of the unrounded vertices (as the mesh generator wrote them)."""
+    exact = mesh_cells(mesh).area
+    arrays = {k: (v.astype(np.float32) if v.dtype == np.float64 else v) for k, v in mesh.arrays.items()}
+    arrays["areaCell"] = exact.astype(np.float32)
+    return SimpleNamespace(arrays=arrays, n_cells=mesh.n_cells, attrs=dict(mesh.attrs)), exact
+
+
+def test_a_binary32_mesh_is_held_to_its_own_stored_precision():
+    from woof.hex.hydro_remap import area_tolerance
+    from woof.hex.moving_remap import sphere_xyz, spherical_area
+    mesh32, exact = _binary32(_mesh())
+    a = mesh32.arrays
+    vertex = sphere_xyz(a["latVertex"].astype(np.float64), a["lonVertex"].astype(np.float64))
+    polygons = np.array([spherical_area(vertex[i[:k]]) for i, k in zip(a["verticesOnCell"], a["nEdgesOnCell"])])
+    mismatch = np.abs(a["areaCell"].astype(np.float64) / (polygons * RADIUS ** 2) - 1.0)
+    assert mismatch.max() > np.finfo(np.float32).eps          # FP32 rounding alone would refuse it
+    cells = mesh_cells(mesh32)                                 # its stored precision accounts for it
+    np.testing.assert_array_equal(cells.area, polygons * RADIUS ** 2)
+    np.testing.assert_allclose(cells.area, exact, rtol=float(mismatch.max()) * 1.01)
+    # The exchange still conserves exactly on the polygon areas.
+    (lat, lon), shape = _grid()
+    ex = CellGridExchange.build(cells, grid_cells(lat, lon, radius_m=RADIUS), shape)
+    field = np.random.default_rng(5).uniform(0.0, 50.0, (2,) + shape)
+    np.testing.assert_allclose(ex.integral_cells(ex.to_cells(field)), ex.integral_grid(field), rtol=1e-13)
+    # A binary64 mesh's own bound is far under FP32 rounding, so its floor decides as before.
+    mesh = _mesh()
+    c64 = mesh_cells(mesh)
+    v64 = c64.vertices
+    tol = area_tolerance(v64, c64.counts, c64.area / RADIUS ** 2, mesh.arrays["latVertex"],
+                         mesh.arrays["lonVertex"], mesh.arrays["verticesOnCell"], c64.area)
+    assert tol.max() < 1e-12
+
+
+def test_a_binary32_mesh_with_wrong_areas_is_still_refused():
+    mesh32, exact = _binary32(_mesh())
+    mesh32.arrays["areaCell"] = (exact * (1.0 + 1e-3)).astype(np.float32)
+    with pytest.raises(ValueError, match="areaCell differs .* on cell"):
+        mesh_cells(mesh32)
+    mesh = _mesh()
+    mesh.arrays["areaCell"] = mesh_cells(mesh).area * (1.0 + 2.0 * np.finfo(np.float32).eps)
+    with pytest.raises(ValueError, match="areaCell"):       # binary64: FP32 rounding, unchanged
+        mesh_cells(mesh)

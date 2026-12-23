@@ -25,7 +25,9 @@ without limit.  So the parent's scheme leaves those columns as they were:
   moves or first appears.
 
 The kept ice is moved by the parent's winds and neither falls, melts nor
-grows until it leaves the window.  :func:`bind` publishes the windows on the
+grows until it leaves the window.  Under a partial-depth band
+(``PartialNestCoupler``) the window is the levels below its interface, so ice
+falls and grows above it.  :func:`bind` publishes the windows on the
 parent before each of its steps, from the live edges, so moves, spawns and
 restarts need nothing stored.
 """
@@ -51,9 +53,28 @@ def window(coupler):
     node = coupler.child_node
     ilo, ihi, jlo, jhi = feedback_parent_bounds(
         coupler.registrations["m"], spec_zone=node.cfg.run.spec_zone)
+    levels = getattr(coupler, "held_levels", Ellipsis)
     return (f"nest{int(node.cfg.grid_id)}",
-            (Ellipsis, slice(jlo, jhi + 1), slice(ilo, ihi + 1)),
+            (levels, slice(jlo, jhi + 1), slice(ilo, ihi + 1)),
             (jhi + 1 - jlo, ihi + 1 - ilo))
+
+
+def section(arr, slc):
+    """``slc`` on ``arr``: a band's window names its levels, which a surface
+    field does not have."""
+    return slc if slc[0] is Ellipsis or arr.ndim > 2 else (Ellipsis,) + slc[1:]
+
+
+def diagnosed(name, slc) -> bool:
+    """Whether the call's ``name`` stays in ``slc``.  A full-depth nest feeds
+    its reflectivity back over the parent's; a band's 3-D diagnostics have
+    other levels and stay its own, so there the parent keeps its scheme's."""
+    return name in DIAGNOSED or (name == "refl_10cm" and slc[0] is not Ellipsis)
+
+
+def surface_window(coupler):
+    """The columns of :func:`window` on a surface field."""
+    return (Ellipsis,) + window(coupler)[1][1:]
 
 
 def save_shapes(dc, parent, *, tile_columns=None) -> dict[str, tuple[int, ...]]:
@@ -63,9 +84,14 @@ def save_shapes(dc, parent, *, tile_columns=None) -> dict[str, tuple[int, ...]]:
     that many columns large, holds of its own (:func:`save_buffer`)."""
     from woof.core.microphysics_transition import feedback_kept_species
     from woof.core.physics_inventory import ring_guard_row
-    run = dc.run
-    if (getattr(dc, "partial_nest", None) is not None
-            or not feedback_kept_species(parent.run, run)):
+    run, nz = dc.run, parent.run.nz
+    band = getattr(dc, "partial_nest", None)
+    if band is not None:
+        from woof.core.partial_nest import band_holds_parent
+        if not band_holds_parent(band, parent.run, run):
+            return {}
+        nz = int(band.k_top)
+    elif not feedback_kept_species(parent.run, run):
         return {}
     ratio, zone = int(dc.parent_grid_ratio), int(run.spec_zone)
     ny, nx = run.ny // ratio - 2 * zone, run.nx // ratio - 2 * zone
@@ -73,8 +99,9 @@ def save_shapes(dc, parent, *, tile_columns=None) -> dict[str, tuple[int, ...]]:
         return {}
     columns = ny * nx if tile_columns is None else min(ny * nx, int(tile_columns))
     row, tag = ring_guard_row(int(parent.run.mp_physics)), f"_nest{int(dc.grid_id)}"
-    volumes = [n for n in row["state_fields"] if n not in DIAGNOSED] + ["refl_10cm"]
-    slots = {f"mp_ring_save_{n}{tag}": (parent.run.nz * columns,) for n in volumes}
+    volumes = [n for n in row["state_fields"] if n not in DIAGNOSED] + (
+        ["refl_10cm"] if band is None else [])
+    slots = {f"mp_ring_save_{n}{tag}": (nz * columns,) for n in volumes}
     slots.update({f"mp_ring_save_{n}{tag}": (columns,)
                   for n in tuple(row["surface_slots"]) + (BOOKED,)})
     if tile_columns is None:
@@ -165,7 +192,7 @@ def deliver_rain(coupler) -> None:
     from woof.core.nest_interp import copy_fcn
     node = coupler.child_node
     child, parent = node.state, node.parent.state
-    slc = window(coupler)[1]
+    slc = surface_window(coupler)
     bucket = float(node.cfg.run.bucket_mm)
     fell = {}
     for total, step, mark in _marked(coupler):
@@ -193,7 +220,7 @@ def deliver_rain(coupler) -> None:
 
 def start_rain(coupler) -> None:
     """The nest starts: the parent has read its own last RAINNCV here."""
-    slc = window(coupler)[1]
+    slc = surface_window(coupler)
     for name in ("mp_rainncv",) + _NCV:
         value = _carrier(coupler.child_node.parent.state, name)
         if value is not None:
@@ -237,16 +264,16 @@ def ride_along(coupler, delta_i: int, delta_j: int) -> None:
 
 def retire(coupler) -> None:
     """The nest ends: the parent reads its last delivery now."""
-    held = window(coupler)
-    if held is None:
+    if window(coupler) is None:
         return
+    slc = surface_window(coupler)
     parent = coupler.child_node.parent.state
     rain = _carrier(parent, "mp_rainncv")
     if rain is None:
         return
     for name, target in _surface_fall(parent):
-        fell = _carrier(parent, name)[held[1]]
-        _put(target, held[1], _device(target[held[1]]) + _device(fell))
+        fell = _carrier(parent, name)[slc]
+        _put(target, slc, _device(target[slc]) + _device(fell))
     start_rain(coupler)
 
 
@@ -256,6 +283,7 @@ def read_skipped(state) -> None:
     held = getattr(state, ATTR, ())
     for name, target in _surface_fall(state) if held else ():
         for _, slc, _ in held:
+            slc = section(target, slc)
             target[slc] += state.existing_scratch(name)[slc]
 
 

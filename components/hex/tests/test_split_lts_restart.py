@@ -106,6 +106,7 @@ def test_column_block_checkpoint_requires_identical_owners():
         stacks.append(dict(driver=driver, backend=NS(restart_state=lambda i=gid: dict(owner=i))))
     active.plan = NS(classes=blocks[:2])
     active.bplan = NS(devices=(0, 1), blocks=blocks)
+    active.interface_damping = 'off'
     def rank(gid, device):
         visits.append((gid, device))
         return nullcontext()
@@ -115,7 +116,7 @@ def test_column_block_checkpoint_requires_identical_owners():
         active=active, stacks=stacks, forcing=[None]*3, class_calls=[{"steps": 1}]*3,
         step=2, label="test", valid_time=when, base_dt=18., top=2, rates=rates,
         n_cells=3, n_edges=3, global_state={}, physics_scope=NS(rank=rank))
-    assert visits == [(0, 0), (1, 1), (2, 0)]
+    assert visits == [(0, 0), (1, 1), (2, 0)] and payload["lts_interface_damping"] == "off"
     assert payload["classes"][2]["backend_state"]["owner"] == 2
     assert payload["classes"][2]["state"]["rho"].tolist() == [2., 3.]
     def validate():
