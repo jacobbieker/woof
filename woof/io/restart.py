@@ -3816,6 +3816,9 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # earlier header ran.
     if values.get("gf_thin_layer_downdraft", False) is False:
         values.pop("gf_thin_layer_downdraft", None)
+    # The grid cloud Grell-Freitas reads (FQ26): likewise.
+    if values.get("gf_grid_cloud", False) is False:
+        values.pop("gf_grid_cloud", None)
     # The opt-in resolved obstacles (woof.core.obstacles): every key at its
     # default is what every earlier header ran, so each is echoed only when
     # it differs; obstacle_opt = 1 always echoes with its file.
@@ -6320,6 +6323,7 @@ _RESTART_ABSENT_RUN_DEFAULTS = {
     'wdm7_rain_fall_conserves_water': False,
     'nest_keeps_parent_ice': False,
     'gf_thin_layer_downdraft': False,
+    'gf_grid_cloud': False,
     'obstacle_opt': 0,
     'obstacle_file': '',
     'obstacle_solid_fraction': 0.5,
@@ -7160,6 +7164,7 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "wdm7_rain_fall_conserves_water": False,
                           "nest_keeps_parent_ice": False,
                           "gf_thin_layer_downdraft": False,
+                          "gf_grid_cloud": False,
                           "obstacle_opt": 0, "obstacle_file": "",
                           "obstacle_solid_fraction": 0.5,
                           "obstacle_relax_factor": 10.0,

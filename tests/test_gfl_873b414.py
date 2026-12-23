@@ -133,6 +133,10 @@ def test_lane_placement_changes_no_operation():
     source = gfl_lanes.lower(gfl._SUPPORT, gfl._SCHEME_SOURCE, gfl._ENTRY)
     assert lane in source and 'gfl_lane_columns' in source
     assert gfl.LANES == gfl_lanes.LANES and gfl.CHARACTER_BYTES == gfl_lanes.CHARACTER_BYTES
+    # RunConfig.gf_grid_cloud edits the driver's two zeroing statements and nothing else of the scheme.
+    cloud = gfl_lanes.lower(gfl._SUPPORT, gfl._SCHEME_SOURCE, gfl._ENTRY, grid_cloud=True)
+    changed = [(a, b) for a, b in zip(lane.splitlines(), cloud[cloud.index(lane[:200]):].splitlines()) if a != b]
+    assert [(a.strip(), b.strip()) for a, b in changed] == list(gfl_lanes._CLOUD_ZERO)
 
 
 def test_lane_scratch_admission_matches_the_kernel_bounds():

@@ -32,6 +32,11 @@ Outputs: RTHCUTEN, RQVCUTEN, RQCCUTEN, RQICUTEN, RUCUTEN, RVCUTEN, RAINCV
 ktop/xmb words. Unlike GFDRV, GFL has no four-cell edge band and convects in
 every column of the tile, so no edge mask is applied.
 
+WRF's driver zeroes the grid cloud the deep scheme asks for (qc3d = qi3d = 0,
+module_cu_gfl_wrf.F90:180-181), and the scheme then takes its size factor as 1 in
+every cell under 6.5 km.  ``RunConfig.gf_grid_cloud`` (FQ26, on in correct mode)
+passes the model's cloud water and ice.
+
 Not carried by WRF v4.8.0's GFL:
   * SPP (``spp_conv``): the GFL call passes no pattern. validate_spp_config
     refuses spp_conv unless cu_gf_version = "wrf_461" (binding SPP never
@@ -181,8 +186,11 @@ class GrellFreitasLi:
         kme = nz + 1
         # Level fields in the kernel's lane placement ([slab][level][lane], gfl_lanes); the
         # top mass-level word, absent lanes and the pad columns stay 0.
-        level = cp.zeros((len(_LEVEL_IN) + len(_LEVEL_OUT),) + gfl.lane_shape(n, kme), dtype=DTYPE)
-        f = {name: level[i] for i, name in enumerate(_LEVEL_IN + _LEVEL_OUT)}
+        from woof.quirk_corrections import run_reads
+        grid_cloud = run_reads(cfg, "gf_grid_cloud")
+        level_in = _LEVEL_IN + (gfl.CLOUD_FIELDS if grid_cloud else ())
+        level = cp.zeros((len(level_in) + len(_LEVEL_OUT),) + gfl.lane_shape(n, kme), dtype=DTYPE)
+        f = {name: level[i] for i, name in enumerate(level_in + _LEVEL_OUT)}
         zeros_lev = _ABSENT
         sources = {}
         if self._driver is not None:
@@ -202,11 +210,14 @@ class GrellFreitasLi:
         sources["p8w"] = atmosphere["p_interface"]          # p_hyd_w at the nz+1 faces
         sources["dz8w"] = atmosphere["dz"]
         sources["rthraten"] = rthraten
+        if grid_cloud:
+            sources["qc3d"] = atmosphere["qc"]
+            sources["qi3d"] = atmosphere["qi"]              # zeros where the microphysics has no ice
         for name, lane in self._lanes(state=state, cfg=cfg, nz=nz, ny=ny, nx=nx,
                                       cols=cols, zeros_lev=zeros_lev).items():
             if lane is not _ABSENT:
                 sources[name] = lane
-        _pack_lanes(level, _LEVEL_IN, sources, ncol=ncol, n=n, index=index, nz=nz)
+        _pack_lanes(level, level_in, sources, ncol=ncol, n=n, index=index, nz=nz)
         surf = cp.zeros((len(_SURF_IN) + len(_SURF_OUT), n), dtype=DTYPE)
         for i, name in enumerate(_SURF_IN + _SURF_OUT):
             f[name] = surf[i]
@@ -238,12 +249,12 @@ class GrellFreitasLi:
                    "ishallow_g3": (int(cfg.ishallow), cp.int32)}
         for name, (value, dtype) in scalars.items():
             f[name] = self._scalar(name, value, dtype)
-        from woof.quirk_corrections import run_reads
         gfl.launch_lane_columns(f, ncol=n, nz=nz,
-                                thin_layer_downdraft=run_reads(cfg, "gf_thin_layer_downdraft"))
+                                thin_layer_downdraft=run_reads(cfg, "gf_thin_layer_downdraft"),
+                                grid_cloud=grid_cloud)
 
         # Every level output back to WRF's [nz, ny, nx] in one fused unpack (inactive columns 0).
-        lev = _unpack_lanes(level, len(_LEVEL_IN), _LEVEL_OUT, ncol=ncol, n=n, index=index,
+        lev = _unpack_lanes(level, len(level_in), _LEVEL_OUT, ncol=ncol, n=n, index=index,
                             nz=nz, ny=ny, nx=nx)
         sca = {name: f[name] for name in _SURF_OUT}
 

@@ -1,0 +1,16 @@
+Grell-Freitas-Li given the model's cloud (RunConfig.gf_grid_cloud, FQ26): 59 columns, words of WRF 4.8.1's own scheme.
+
+Input: a WOOF forecast on a 4,579-cell regional MPAS mesh, 3.3 to 21 km cells, 55 levels, GFS start 2026-07-15 18 UTC
+  (public), mp_thompson, MYNN, Noah, cu_physics = 3, ishallow = 0, step 18 s; steps 400, 500 and 600. Columns were
+  drawn with a fixed seed from cells under 3.5 km, 3.5 to 6.5 km and above.
+Referee: WRF 4.8.1's phys/ objects (GNU Fortran 13.3.0, glibc 2.39, -O2 -fno-fast-math -ffp-contract=off
+  -fno-tree-vectorize), tgammaf_cr.c (libquadmath tgammaq rounded once to binary32), one column a run through
+  tools/gfl_873b414/gfl_replay_native.F90.
+columns.npz:
+  the scheme's inputs ([column] or [column, level], the kme = 56 storage of WRF), and qc3d, qi3d: the model's cloud
+  zero_cloud   the output words as WRF ships it
+  grid_cloud   the same with module_cu_gfl_wrf.F90 reading qc3d and qi3d after line 181 instead of zeroing them; nothing
+               else of WRF is changed. 32 of the 59 columns move.
+  Word order: htop hbot xmb_shallow raincv pratec k22_shallow kbcon_shallow ktop_shallow, then
+  gdc gdc2 rthcuten rqvcuten rqccuten rqicuten rucuten rvcuten on 56 levels each.
+sha256 columns.npz d78d2421d4ff6bf266a9d66ee678c430b2927f7468de48202188cc51714ab18e

@@ -3230,6 +3230,15 @@ class RunConfig:
     # physics.mode = 'exact'.
     gf_thin_layer_downdraft: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    # Correction of a WRF quirk, appended.  Below 6.5 km Grell-Freitas scales a
+    # column down with its cell size only where the grid itself holds cloud
+    # between the updraft's origin and the cloud top, and WRF's driver passes
+    # it zero cloud water and ice, so no such column is ever scaled down.  True
+    # passes the model's own; False is WRF's zeros.  Read where cu_physics = 3
+    # with cu_gf_version "gfl_873b414". Correct-mode finding FQ26: on by
+    # default, off in physics.mode = 'exact'.
+    gf_grid_cloud: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):
@@ -3542,7 +3551,7 @@ CORRECT_MODE_RESTART_BREAK_NOTICE = (
     "noah_snow_series_conductivity, mynn_sfclay_q2_land_cap, "
     "kf_capped_downdraft_rain_floor, "
     "wdm7_rain_fall_conserves_water, nest_keeps_parent_ice, "
-    "gf_thin_layer_downdraft); otherwise "
+    "gf_thin_layer_downdraft, gf_grid_cloud); otherwise "
     "restart from t = 0.")
 
 #: The same accuracy for the 2.8.9 WRF-folder default (D8): a fixed-step
@@ -11110,6 +11119,8 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ConfigurationRefused("nest_keeps_parent_ice must be true or false")
     if type(cfg.gf_thin_layer_downdraft) is not bool:
         raise ConfigurationRefused("gf_thin_layer_downdraft must be true or false")
+    if type(cfg.gf_grid_cloud) is not bool:
+        raise ConfigurationRefused("gf_grid_cloud must be true or false")
     _validate_blowing_snow(cfg)
     from woof.core import cumulus_cell_dx, physics_cell_dx
     for switch in (cumulus_cell_dx, physics_cell_dx):
@@ -11118,7 +11129,7 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             raise ConfigurationRefused(why)
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
-    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23)
+    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ26)
     # are on by default and read only where their scheme runs (correct_mode.KEY_SCOPE,
     # KEY_GENERATIONS, KEY_UNREAD: YSU's not with BEP/BEM, MYNN's only at
     # wrf_461), so an unread one is inert, not refused.

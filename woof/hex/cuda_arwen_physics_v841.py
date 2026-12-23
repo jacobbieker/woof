@@ -3145,6 +3145,19 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
             },
         }
 
+    def _restart_differences(self, payload: Mapping[str, Any], expected: Mapping[str, Any]) -> str:
+        """What differs, by name: the identity's fields, and the physics settings where both sides record them."""
+        written = payload["identity"] if isinstance(payload["identity"], Mapping) else {}
+        fields = [k for k in sorted(set(written) | set(expected)) if written.get(k) != expected.get(k)]
+        seam = payload["seam"] if isinstance(payload["seam"], Mapping) else {}
+        old = (seam.get("identity") or {}).get("physics")
+        new = (getattr(self._seam, "_identity", None) or {}).get("physics")
+        settings = []
+        if isinstance(old, Mapping) and isinstance(new, Mapping):
+            settings = [f"{k}: {old.get(k, 'not recorded')} in the checkpoint, {new.get(k, 'not recorded')} in this run"
+                        for k in sorted(set(old) | set(new)) if old.get(k) != new.get(k)]
+        return f" ({', '.join(fields)})" + (f"; physics settings that differ: {'; '.join(settings)}" if settings else "")
+
     def restore_restart_state(self, payload: Mapping[str, Any]) -> None:
         if self._phase != "boundary":
             raise RuntimeError("restore_restart_state is legal only at a step boundary")
@@ -3177,7 +3190,7 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
         ):
             raise ValueError("backend restart schema mismatch")
         if not restart_identity_matches(payload["schema"], payload["identity"], expected):
-            raise ValueError("backend restart identity mismatch")
+            raise ValueError("backend restart identity mismatch" + self._restart_differences(payload, expected))
         adapter = payload["adapter"]
         if not isinstance(adapter, Mapping) or set(adapter) != {
             "gwdo_calls",

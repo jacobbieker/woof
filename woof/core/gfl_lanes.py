@@ -304,12 +304,23 @@ def _pointer_plus(scheme):
     return ''.join(out), count
 
 
-def lower(support, scheme, entry, metal=False):
+#: WRF's driver zeroes the grid cloud the deep scheme reads (module_cu_gfl_wrf.F90:180-181); with ``grid_cloud``
+#: it copies the caller's fields 46 and 47 there (RunConfig.gf_grid_cloud, FQ26).
+_CLOUD_ZERO = (('qc3d[S_1410 + D_6939] = 0.0f;', 'qc3d[S_1410 + D_6939] = workspace.grid_qc[S_1410 + D_6939];'),
+               ('qi3d[S_1413 + D_6954] = 0.0f;', 'qi3d[S_1413 + D_6954] = workspace.grid_qi[S_1413 + D_6954];'))
+_WORKSPACE_LANE = 'char* bytes;unsigned long long bcapacity,bposition;unsigned int lane;'
+_CLOUD_CALL = ' cu_grell_freitas_li(workspace, @ARGUMENTS@);'
+_CLOUD_FIELDS = (' workspace.grid_qc=GFP((GFReal*)gfl_field(ptrs,strides,46,col));\n'
+                 ' workspace.grid_qi=GFP((GFReal*)gfl_field(ptrs,strides,47,col));\n')
+
+
+def lower(support, scheme, entry, metal=False, grid_cloud=False):
     """Return the lane-interleaved CUDA source (support, scheme, lane entry) from the pinned pieces.
 
     ``metal``: the Metal lowering (:func:`metal_locals`), the same operations in
     the same order with every local whose address is passed on held in device
     memory; the CUDA text is unchanged by it.
+    ``grid_cloud``: the caller's qc3d and qi3d instead of WRF's zeros; the text is unchanged without it.
     """
     assert support.count(_WORKSPACE_OLD) == 1, 'GFL workspace support changed'
     support = support.replace(_WORKSPACE_OLD, _WORKSPACE_NEW)
@@ -322,6 +333,14 @@ def lower(support, scheme, entry, metal=False):
     assert count == 46, count
     defines, lane_entry = _DEFINES, _ENTRY.replace('@ARGUMENTS@', arguments)
     lowered = lane_scheme(scheme)
+    if grid_cloud:
+        for zero, copy in _CLOUD_ZERO:
+            assert lowered.count(zero) == 1, zero
+            lowered = lowered.replace(zero, copy)
+        assert support.count(_WORKSPACE_LANE) == 1
+        support = support.replace(_WORKSPACE_LANE, _WORKSPACE_LANE + 'GFP grid_qc,grid_qi;')
+        lane_entry = _ENTRY.replace(_CLOUD_CALL, _CLOUD_FIELDS + _CLOUD_CALL).replace('@ARGUMENTS@', arguments)
+        assert lane_entry.count(_CLOUD_FIELDS) == 1
     if metal:
         lowered, need = metal_locals(lowered)
         lane_entry, bounds = _metal_bounds(lane_entry)

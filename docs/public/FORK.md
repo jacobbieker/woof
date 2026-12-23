@@ -1149,7 +1149,7 @@ dicts).
   `rhs_ph_specified_x_fourth`, `afwa_ptype_cloud_top_intent`,
   `rrtm_lw_cold_cloud_ice`, `diff_6th_rate_per_second`,
   `wdm7_rain_fall_conserves_water`,
-  `nest_keeps_parent_ice` and `gf_thin_layer_downdraft` (WRF route);
+  `nest_keeps_parent_ice`, `gf_thin_layer_downdraft` and `gf_grid_cloud` (WRF route);
   `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
   flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
   `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1329,6 +1329,11 @@ dicts).
   test, it moved tendencies by about 2e-5 of the column's largest value at 49
   levels and by up to 3e-4 on deep grids. Off (exact mode) it is WRF's
   arithmetic (finding FQ23).
+- `gf_grid_cloud` (the same scheme, WRF route and hex column route). Below
+  6.5 km Grell-Freitas does less in smaller cells only where the grid already
+  holds cloud, and WRF's driver passes it zero cloud water and ice, so there it
+  never does less. The option passes the model's own (finding FQ26; numbers in
+  PHYSICS.md). `--physics-correct-skip FQ26` turns it off on the hex route.
 - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).
   WRF's sixth-order filter removes the fraction `diff_6th_factor` of the
   2dx mode every step, so its damping per second goes as `1/dt` and the

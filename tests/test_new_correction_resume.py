@@ -6,7 +6,8 @@ import pytest
 from woof.quirk_corrections import RESUME_KEPT_KEYS, keep_checkpoint_corrections
 
 #: What runs each correction's scheme.
-SCHEME = {"gf_thin_layer_downdraft": "moist = true\nmp_physics = 8\ncu_physics = 3\ncudt_minutes = 0.0\nbl_pbl_physics = 1\nsf_sfclay_physics = 1\nsf_surface_physics = 2"}
+_GRELL_FREITAS = "moist = true\nmp_physics = 8\ncu_physics = 3\ncudt_minutes = 0.0\nbl_pbl_physics = 1\nsf_sfclay_physics = 1\nsf_surface_physics = 2"
+SCHEME = {"gf_thin_layer_downdraft": _GRELL_FREITAS, "gf_grid_cloud": _GRELL_FREITAS}
 
 
 def _loaded(tmp_path, key, shared=""):

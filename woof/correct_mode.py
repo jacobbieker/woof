@@ -111,7 +111,7 @@ MY1  WRF 4.6.1's MYNN (and every MYNN-EDMF before NCAR/MYNN-EDMF f3c9d9e,
      MY1 as uncorrected; GSD MYNN 4.1 (gsd_41) adds the flux with its sign
      and does not carry it.
 
-FQ1-FQ13 and FQ16-FQ23 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
+FQ1-FQ13, FQ16-FQ23 and FQ26 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
 ``woof_quirk_corrections``): corrections of WRF 4.7.1 arithmetic that
 contradicts itself, each with its own key.  Like the findings above they are
 on in correct mode and off in exact mode (and in a strict WRF process).
@@ -244,6 +244,15 @@ FQ23 Grell-Freitas scales the downdraft's mass-flux profile with a constant,
      finite constant gives the same one to rounding: the key takes
      a (a + 1) (a + 2) (a + 3) / 6 where WRF's is not finite, and nowhere
      else (``gf_thin_layer_downdraft``).
+FQ26 Grell-Freitas' deep scheme multiplies a column's mass flux by
+     (1 - f)^2, f the share of the cell its updraft fills, and undoes that
+     below 6.5 km where the grid holds no cloud water or ice between the
+     updraft's origin and the cloud top (module_cu_gfl_deep.F90,
+     cu_gfl_deep_run). WRF's driver sets both to zero
+     (module_cu_gfl_wrf.F90:180-181), so no cell under 6.5 km is ever scaled
+     and the parameterised rain is counted beside the resolved rain in the
+     same column. The key passes the model's cloud water and ice, as MPAS's
+     driver of the same scheme does (``gf_grid_cloud``).
 
 MY2  MYNN's vertical transport loses or makes column water on three of its
      four generations.  GSD MYNN 4.1 (bl_mynn_version gsd_41, the HRRR
@@ -658,6 +667,15 @@ CORRECTIONS: tuple[Correction, ...] = (
         carriers=(("cu_physics", (3,)),),
     ),
     Correction(
+        finding="FQ26",
+        keys=("gf_grid_cloud",),
+        summary=(
+            "Grell-Freitas reads the model's cloud water and ice where WRF's "
+            "driver passes zeros, so it scales down with cell size below "
+            "6.5 km in columns the grid already clouds"),
+        carriers=(("cu_physics", (3,)),),
+    ),
+    Correction(
         finding="MY2",
         keys=("mynn_column_mass",),
         summary=(
@@ -723,6 +741,7 @@ KEY_GENERATIONS: Mapping[str, tuple[str, str, tuple[str, ...]]] = {
     "mynn_column_mass": ("bl_mynn_version", "wrf_461", ("gsd_41", "wrf_471", "wrf_480")),
     "wdm7_rain_fall_conserves_water": ("wdm7_version", "wrf_461", ("wrf_481",)),
     "gf_thin_layer_downdraft": ("cu_gf_version", "wrf_461", ("gfl_873b414",)),
+    "gf_grid_cloud": ("cu_gf_version", "wrf_461", ("gfl_873b414",)),
 }
 
 #: Key -> ``(selector, values)``: the scheme selection under which the key is
@@ -794,6 +813,8 @@ KEY_SCOPE: Mapping[str, tuple[str, tuple[int, ...]]] = {
     "nest_keeps_parent_ice": ("mp_physics", (1, 4)),
     # FQ23: Grell-Freitas' thin-layer downdraft.
     "gf_thin_layer_downdraft": ("cu_physics", (3,)),
+    # FQ26: the grid cloud Grell-Freitas reads.
+    "gf_grid_cloud": ("cu_physics", (3,)),
     # MY2: the MYNN PBL, off wrf_461 (KEY_GENERATIONS).
     "mynn_column_mass": ("bl_pbl_physics", (5,)),
     # MY3: the tendency kernel of the wrf_461/gsd_41 MYNN unit.

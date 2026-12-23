@@ -158,7 +158,7 @@ MOVED = {
              cudt_minutes=0.0, moist=True),
         {"gf_deep_rain_evaporation_booking", "cu_gf_version", "ysu_version",
          "ysu_surface_heat_exner",
-         "gf_thin_layer_downdraft"}),
+         "gf_thin_layer_downdraft", "gf_grid_cloud"}),
     "ysu_surface_heat_exner": (
         dict(bl_pbl_physics=1, sf_sfclay_physics=1, ysu_surface_heat_exner=True),
         {"ysu_surface_heat_exner", "ysu_version"}),
@@ -261,7 +261,14 @@ MOVED = {
              cudt_minutes=0.0, moist=True),
         {"gf_deep_rain_evaporation_booking", "cu_gf_version", "ysu_version",
          "ysu_surface_heat_exner",
-         "gf_thin_layer_downdraft"}),
+         "gf_thin_layer_downdraft", "gf_grid_cloud"}),
+    # Correct-mode FQ26 (on by default).
+    "gf_grid_cloud": (
+        dict(cu_physics=3, bl_pbl_physics=1, sf_sfclay_physics=1,
+             cudt_minutes=0.0, moist=True),
+        {"gf_deep_rain_evaporation_booking", "cu_gf_version", "ysu_version",
+         "ysu_surface_heat_exner",
+         "gf_thin_layer_downdraft", "gf_grid_cloud"}),
     # WRF 4.8.1 R1: echoed at 'wrf_481' where a lateral relaxation runs.
     "mu_relax_generation": (
         dict(specified=True),
@@ -706,6 +713,8 @@ DEFAULT_OFF = frozenset({
     "nest_keeps_parent_ice",
     # Grell-Freitas' thin-layer downdraft (FQ23), absent unless cu_physics == 3.
     "gf_thin_layer_downdraft",
+    # The grid cloud Grell-Freitas reads (FQ26), likewise.
+    "gf_grid_cloud",
     "rrtmg_spectral_output", "radtran_wavelengths",
     "radtran_interval_s", "radtran_umu", "radtran_phi",
     "radtran_mol_abs_param", "radtran_solver", "radtran_streams",
@@ -1059,7 +1068,8 @@ def _with_handover(cfg, kept):
 
 #: MOVED rows that run a cumulus scheme, which the fake checkpoint state
 #: here carries no callable for; the digest test still covers their echo.
-_NEEDS_CUMULUS_CALLABLE = frozenset({"gf_deep_rain_evaporation_booking", "gf_thin_layer_downdraft"})
+_NEEDS_CUMULUS_CALLABLE = frozenset({"gf_deep_rain_evaporation_booking", "gf_thin_layer_downdraft",
+                                     "gf_grid_cloud"})
 #: MOVED rows that run RUC, whose checkpoint writer needs the RUC parameter
 #: bundle initialize_physics builds; the digest test still covers their echo.
 _NEEDS_RUC_BUNDLE = frozenset({"ruc_generation"})

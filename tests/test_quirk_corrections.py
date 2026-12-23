@@ -197,6 +197,7 @@ _WRF_SCHEMES = {
     "wdm7_rain_fall_conserves_water": dict(mp_physics=26, moist=True),
     "nest_keeps_parent_ice": dict(mp_physics=1, moist=True, nested=True),
     "gf_thin_layer_downdraft": dict(cu_physics=3, bl_pbl_physics=1, sf_sfclay_physics=1, moist=True, cudt_minutes=0),
+    "gf_grid_cloud": dict(cu_physics=3, bl_pbl_physics=1, sf_sfclay_physics=1, moist=True, cudt_minutes=0),
     "eps_deng_w_factor": dict(nx=16, ny=16, shcu_physics=5, bl_pbl_physics=2, sf_sfclay_physics=2, moist=True, icloud=1, icloud_bl=0,
                               multi_perturb=1, pert_deng=True, pert_deng_w=1.0),
 }
@@ -259,7 +260,7 @@ def test_the_default_is_correct_mode():
     assert qc.apply_run_corrections(kw) is kw
     run = validate_run_config(_base(bl_pbl_physics=1, sf_sfclay_physics=1, cu_physics=3, moist=True, cudt_minutes=0))
     assert qc.run_corrections_due(run) == (
-        ("gf_deep_rain_evaporation_booking", "ysu_surface_heat_exner", "gf_thin_layer_downdraft") if correct_mode.CORRECT_KEYS_DEFAULT else ())
+        ("gf_deep_rain_evaporation_booking", "ysu_surface_heat_exner", "gf_thin_layer_downdraft", "gf_grid_cloud") if correct_mode.CORRECT_KEYS_DEFAULT else ())
     for key in qc.keys("mpas_ocean") + qc.keys("mali"):
         assert qc.option({}, key) == qc.BY_KEY[key].corrected
         assert qc.option({qc.MODE_KEY: "exact"}, key) == qc.BY_KEY[key].exact

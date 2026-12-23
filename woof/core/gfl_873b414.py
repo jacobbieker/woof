@@ -43613,10 +43613,15 @@ _DOWNDRAFT_NORM_THIN = (_DOWNDRAFT_NORM + ' if (!(fabsf(fzu.value) <= 3.40282346
     'fzu = alpha2 * (alpha2 + 1.0e+0f) * (alpha2 + 2.0e+0f) * (alpha2 + 3.0e+0f) / 6.0e+0f;')
 
 
-def cuda_source(thin_layer_downdraft=False):
+#: The level fields a launch takes after FIELDS with ``grid_cloud`` (RunConfig.gf_grid_cloud, FQ26).
+CLOUD_FIELDS = ('qc3d', 'qi3d')
+
+
+def cuda_source(thin_layer_downdraft=False, grid_cloud=False):
     """The kernel source: the engine's float32 maths, the support header, the transcription, the entry.
 
     ``thin_layer_downdraft``: RunConfig.gf_thin_layer_downdraft; False is WRF's source unchanged.
+    ``grid_cloud``: RunConfig.gf_grid_cloud; the driver copies the caller's qc3d and qi3d where WRF's zeroes them.
 
     expf/logf/powf/sinf are the engine's glibc transcriptions (the same words as
     the referee's glibc 2.39). gamma() is the engine's correctly rounded
@@ -43646,7 +43651,7 @@ def cuda_source(thin_layer_downdraft=False):
         assert scheme.count(_DOWNDRAFT_NORM) == 1
         scheme = scheme.replace(_DOWNDRAFT_NORM, _DOWNDRAFT_NORM_THIN)
     return (header + '\n' + double + '\n' + extra + '\n' + trig + '\n' + log10 + '\n'
-            + gfl_lanes.lower(_SUPPORT, scheme, _ENTRY, metal=_metal()))
+            + gfl_lanes.lower(_SUPPORT, scheme, _ENTRY, metal=_metal(), grid_cloud=grid_cloud))
 
 
 def _metal():
@@ -43655,7 +43660,7 @@ def _metal():
 
 
 @lru_cache(maxsize=None)
-def _module(device, thin_layer_downdraft=False):
+def _module(device, thin_layer_downdraft=False, grid_cloud=False):
     """The transcription through the engine's cached no-FTZ loader (disk cache, kernel packs, manifest).
 
     Every operation is spelled with an _rn intrinsic (GFReal), so fast and strict
@@ -43664,7 +43669,7 @@ def _module(device, thin_layer_downdraft=False):
     import cupy as cp
     from woof.core.kernels import compile_no_ftz
     with cp.cuda.Device(device):
-        return compile_no_ftz(cuda_source(thin_layer_downdraft), module_key=MODULE_KEY, filename='gfl_873b414_lanes.cu', device=device)
+        return compile_no_ftz(cuda_source(thin_layer_downdraft, grid_cloud), module_key=MODULE_KEY, filename='gfl_873b414_lanes.cu', device=device)
 
 
 MODULE_KEY = 'woof.core.gfl_873b414.lanes'
@@ -43733,7 +43738,8 @@ def _saved_fct_error(device):
         return cp.zeros(1, dtype=cp.uint32)
 
 
-def launch_columns(fields, *, ncol, nz, saved_fct_error=None, vertical=None, thin_layer_downdraft=False):
+def launch_columns(fields, *, ncol, nz, saved_fct_error=None, vertical=None, thin_layer_downdraft=False,
+                   grid_cloud=False):
     """Run WRF v4.8.0's cu_grell_freitas_li once per column, one column per thread.
 
     Arrays are column-major batches: surface [ncol], level [ncol, nz+1] (WRF's
@@ -43751,7 +43757,7 @@ def launch_columns(fields, *, ncol, nz, saved_fct_error=None, vertical=None, thi
     import cupy as cp
     vertical = (1, nz + 1, 1, nz + 1, 1, nz) if vertical is None else tuple(int(v) for v in vertical)
     levels = vertical[1] - vertical[0] + 1
-    names = [n for n in FIELDS if fields.get(n) is not None and _is_level(n)]
+    names = [n for n in FIELDS + (CLOUD_FIELDS if grid_cloud else ()) if fields.get(n) is not None and _is_level(n)]
     for name in names:
         array = fields[name]
         if (not isinstance(array, cp.ndarray) or array.dtype != cp.float32 or not array.flags.c_contiguous
@@ -43766,7 +43772,7 @@ def launch_columns(fields, *, ncol, nz, saved_fct_error=None, vertical=None, thi
     if names and ncol:
         _relayout(device, table, store, ncol, levels, to_lanes=True)
     out = launch_lane_columns(lane_fields, ncol=ncol, nz=nz, saved_fct_error=saved_fct_error, vertical=vertical,
-                              thin_layer_downdraft=thin_layer_downdraft)
+                              thin_layer_downdraft=thin_layer_downdraft, grid_cloud=grid_cloud)
     if names and ncol:
         _relayout(device, table, store, ncol, levels, to_lanes=False)
     return out
@@ -43781,7 +43787,8 @@ def lane_shape(ncol, levels):
     return (-(-max(ncol, 1) // LANES), levels, LANES)
 
 
-def launch_lane_columns(fields, *, ncol, nz, saved_fct_error=None, vertical=None, thin_layer_downdraft=False):
+def launch_lane_columns(fields, *, ncol, nz, saved_fct_error=None, vertical=None, thin_layer_downdraft=False,
+                        grid_cloud=False):
     """:func:`launch_columns` on level fields already in the lane placement (:func:`lane_shape`).
 
     Surface fields are [ncol] words and scalars one word, as for launch_columns.
@@ -43799,7 +43806,8 @@ def launch_lane_columns(fields, *, ncol, nz, saved_fct_error=None, vertical=None
         saved_fct_error = _saved_fct_error(device)
     shape = lane_shape(ncol, levels)
     pointers, strides = [], []
-    for name in FIELDS:
+    names = FIELDS + (CLOUD_FIELDS if grid_cloud else ())
+    for name in names:
         array = fields.get(name)
         if array is None and name in ('gdc', 'gdc2', 'rthften', 'rqvften'):
             pointers.append(0); strides.append(0); continue
@@ -43824,7 +43832,7 @@ def launch_lane_columns(fields, *, ncol, nz, saved_fct_error=None, vertical=None
     if ncol == 0:
         return {'diagnostics': diagnostics, 'scratch_highwater': highwater, 'saved_fct_error': saved_fct_error}
     capacity = _share_bytes(levels, vertical[5] - vertical[4] + 1)
-    kernel = _module(device, thin_layer_downdraft).get_function('gfl_lane_columns')
+    kernel = _module(device, thin_layer_downdraft, grid_cloud).get_function('gfl_lane_columns')
     # The spill pool first, so the scratch is sized from the memory left after it.
     spill_bytes = SPILL_SHARES * capacity
     spill, entries = _spill_pool(device, spill_bytes, -(-ncol // LANES))
@@ -43833,7 +43841,7 @@ def launch_lane_columns(fields, *, ncol, nz, saved_fct_error=None, vertical=None
     if _metal() and ncol + 32 * (LANES // 32) * blocks >= 1 << 32:
         raise ValueError(f'GFL launch of {ncol} columns passes its 32-bit column counter')
     table = cp.asarray(np.asarray(pointers + strides, dtype=np.uint64))
-    kernel((blocks,), (LANES,), (np.int64(ncol), table[:len(FIELDS)], table[len(FIELDS):], scratch,
+    kernel((blocks,), (LANES,), (np.int64(ncol), table[:len(names)], table[len(names):], scratch,
            np.uint64(capacity), np.uint64(spill_bytes), diagnostics, highwater,
            _vertical_words(device, vertical), saved_fct_error, _next_column(device), spill, np.uint64(entries),
            _spill_map(device, entries)))

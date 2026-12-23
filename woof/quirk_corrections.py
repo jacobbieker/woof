@@ -25,7 +25,7 @@ The rules, the same on every route:
   coupling, the MPAS-Seaice ``ice_velocity_at_cell`` without the
   velocity solver's pools) it stays off; the WRF route's run receipt
   lists such a finding as uncorrected (woof.correct_mode.uncorrected).
-* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13 and FQ16-FQ23
+* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13, FQ16-FQ23 and FQ26
   of woof.correct_mode: their defaults are ``CORRECT_KEYS_DEFAULT``,
   exact mode authors them off with every other correct-mode key, and the
   checkpoint echo binds one only where it is on and read.
@@ -193,6 +193,11 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "gf_thin_layer_downdraft", "wrf", False, True, 'cu_physics = 3 with cu_gf_version = "gfl_873b414"',
         "Grell-Freitas scales the downdraft's profile with a constant that does not overflow where WRF's gamma "
         "function does and returns NaN tendencies on thin layers",
+        active=lambda get: int(get("cu_physics") or 0) == 3 and get("cu_gf_version") == "gfl_873b414"),
+    QuirkCorrection(
+        "gf_grid_cloud", "wrf", False, True, 'cu_physics = 3 with cu_gf_version = "gfl_873b414"',
+        "Grell-Freitas reads the model's cloud water and ice where WRF's driver passes zeros, so it scales down "
+        "with cell size below 6.5 km in columns the grid already clouds",
         active=lambda get: int(get("cu_physics") or 0) == 3 and get("cu_gf_version") == "gfl_873b414"),
     # hex (MPAS) regional route
     QuirkCorrection(
@@ -607,7 +612,7 @@ def apply_run_corrections(kw: dict) -> dict:
 
 #: Corrections added on by default after checkpoints existed that ran without
 #: them.  A checkpoint without the key resumes without the correction.
-RESUME_KEPT_KEYS = ("gf_thin_layer_downdraft",)
+RESUME_KEPT_KEYS = ("gf_thin_layer_downdraft", "gf_grid_cloud")
 
 
 def keep_checkpoint_corrections(experiment, restart):
@@ -653,6 +658,8 @@ def keep_checkpoint_corrections(experiment, restart):
             warn(f"{said} and the resumed run stays without it.")
             dc = replace(dc, run=replace(dc.run, **{key: False}))
         domains.append(dc)
+    if all(new is old for new, old in zip(domains, experiment.domains)):
+        return experiment
     return replace(experiment, domains=tuple(domains))
 
 
