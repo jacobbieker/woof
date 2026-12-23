@@ -1045,7 +1045,7 @@ woof var ... --fgat-obs ob01.ascii --fgat-first-guess fg01 --fgat-radar-obs ob01
 - **4D-Var** (`--4dvar`, with `--fgat-radar-obs`). A slot's radar sees the TL model's state at that slot: its winds, its
   vertical velocity `w` and, with `--cloud-cv-options` 2 or 3, its rain, snow and graupel (`da_transfer_wrftltoxa`). Rain
   the model does not carry (WSM3's snow and graupel, for one) has no gradient there. On woof's own forecast trajectory the slots carry the
-  forecast's hydrometeors and 2 m fields. RADAR4D_TABLE
+  forecast's hydrometeors and 2 m fields. The comparison with WRFDA is [below](#radar-in-4d-var-against-wrfda).
 - **Refused.** `--multi-inc` with radar, retrieved humidity with several outer loops, retrieved hydrometeors in 4D-Var
   with several outer loops (radial velocity is taken in every loop), one file for FGAT or one per
   slot for 3D-Var, and a slot count other than the observation files'. The reflectivity operators (`use_radar_rf`), the
@@ -1122,6 +1122,28 @@ conventional data and `--radar-null-echo`, in the same way:
 |---|---|---|
 | hybrid 3DEnVar | 35858.942 | 25372.904 (37) |
 | 4DEnVar, 7 slots, first outer loop | 69990.148 | 44972.212 (38) |
+
+### Radar in 4D-Var against WRFDA
+
+The full 4D-Var tutorial (90x60x41, 6 h window, 7 slots, `cloud_cv_options = 3`) against compiled WRFDA + WRFPLUS 4.8.1, with
+synthetic radar data made for the test, all three observed quantities and `--radar-null-echo`. The hybrid has ten members and
+`--alpha-hydrometeors`. woof's slots come from its own forecast and WRFDA's from WRF's, so these agree to a tolerance
+and not word for word:
+
+| run | `J0`, woof / WRFDA | first gradient norm | final `J`, woof / WRFDA | iterations |
+|---|---|---|---|---|
+| hybrid, no radar | 57236.80 / 57214.72 (+0.04%) | +11.8% | 35392.39 / 35379.89 (+0.04%) | 45 / 41 |
+| radar | 69702.37 / 69675.91 (+0.04%) | +9.7% | 47543.30 / 47553.45 (-0.02%) | 42 / 35 |
+| hybrid and radar | HYBRADAR_ROW |
+
+The gradient's difference is the plain 4D-Var's too (8.6% without radar or ensemble): it comes from the linear model, not
+the observations. The increments correlate with WRFDA's as follows:
+
+| run | wind, temperature, pressure | water vapour | cloud and rain |
+|---|---|---|---|
+| hybrid, no radar | 0.998 to 0.999 | 0.957 | 0.989 |
+| radar | 0.997 to 0.999 | 0.974 | 0.991 to 1.000 |
+| hybrid and radar | HYBRADAR_CORR |
 
 ## Multi-incremental (opt-in, experimental)
 
@@ -1604,7 +1626,8 @@ through the ensemble's covariances, and a hydrometeor observation changes the ot
   `qcloud.e001` .. `qgraup.eNNN` (written for `mp_physics` 6 and most later ones).
 
 It works in the hybrid 3DEnVar, the FGAT hybrid and 4DEnVar (each slot its own perturbations). Hybrid 4D-Var
-takes it by the same code at the window's start, with no WRFDA comparison.
+takes it by the same code at the window's start; its comparison with WRFDA is in
+[Radar in 4D-Var against WRFDA](#radar-in-4d-var-against-wrfda).
 
 Against WRFDA 4.8.1 (`ah3-*` in `tests/test_var_cloud_cv.py`; option 3, ten perturbed WSM6 forecasts as members,
 200 km, `alpha_vertloc_opt = 2`): a snow observation with
