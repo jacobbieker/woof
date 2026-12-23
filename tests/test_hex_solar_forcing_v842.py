@@ -55,6 +55,18 @@ def test_what_the_forcing_cannot_serve_is_refused(physics, message):
         _route(physics)
 
 
+def test_an_eclipse_goes_with_the_forcing_but_not_with_a_shortwave_formed_between_calls(tmp_path):
+    """The eclipse dims RRTMG's solar input and the TSI factor scales its output, so the two multiply."""
+    on = _route(["solar_tsi_opt=1", f"solar_tsi_source={_csv(tmp_path)}", "alb_sol=1", "ra_sw_eclipse=1"])
+    assert on.solar_tsi is not None and on.wrf_radiation.eclipse
+    assert str(on.service_backends["solar_albedo"]) == "hex-cuda"
+    for physics, service in (("swint_opt=1", "swint_sw"), ("swint_opt=2", "farms_sw"),
+                             ("couple_farms=.true.", "farms_")):
+        extra = ["swint_opt=2"] if service == "farms_" else []
+        with pytest.raises(ValueError, match=service):
+            _route(["ra_sw_eclipse=1", physics, *extra])
+
+
 def test_mpas_own_shortwave_is_refused(tmp_path):
     native = "config_radt_sw_backend=native-cpu"
     assert str(_route([native]).backends["radiation_sw"]) == "native-cpu"
