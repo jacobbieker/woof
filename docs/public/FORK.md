@@ -3181,7 +3181,7 @@ First hour of a summer case (5 km, 149 levels, 3,531 cells, start 18 UTC, CUDA),
 |---|---|---|
 | slab | 1.47 mm | 0.57 mm |
 | Pleim-Xiu | 2.36 mm | 0.68 mm |
-| Pleim-Xiu, `pxlsm_smois_init = 0` | not run | 0.31 mm |
+| Pleim-Xiu, `pxlsm_smois_init = 0` | not run | 0.32 mm |
 | Noah-MP, for comparison | 0.16 mm | 0.16 mm |
 
 Both still evaporate more than Noah-MP there. For Pleim-Xiu about half of what is left comes from
