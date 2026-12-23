@@ -94,6 +94,20 @@ def test_the_series_is_read_on_mpas_clock_and_must_cover_the_run(tmp_path):
     with pytest.raises(SolarForcingError, match="outside"):
         sf.variability(_session(path, "2026-06-25_00:00:00"))
     assert sf.variability(SimpleNamespace(config=SimpleNamespace())) is None
+    native = SimpleNamespace(config=session.config, native=SimpleNamespace())
+    with pytest.raises(ValueError, match="ported framework's clock"):
+        sf.variability(native)
+
+
+def test_a_gap_inside_the_run_is_refused_at_the_start(tmp_path):
+    """Both ends of the run are covered; the days between are not."""
+    from woof.spacewx.solar_irradiance import SolarForcingError
+    path = tmp_path / "gap.csv"
+    path.write_text("2026-06-20,1360.0\n2026-06-21,1361.0\n2026-06-25,1363.0\n2026-06-26,1363.0\n")
+    for stop in ("2026-06-25_12:00:00", "2026-06-26_06:00:00"):
+        with pytest.raises(SolarForcingError, match="4-day gap"):
+            sf.variability(_session(path, stop))
+    assert sf.variability(_session(path, "2026-06-21_12:00:00")).factor(0.0) > 0     # a gap after the run
 
 
 
