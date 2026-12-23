@@ -6088,6 +6088,13 @@ def _consumer_rows(registry: dict) -> None:
         "THOMPSON_AEROSOL_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
         "UDM_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
         "RCON_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
+        # The WSM and WDM families, raised the same way (fork, 1.2.10).
+        "WSM3_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
+        "WSM5_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
+        "WSM6_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
+        "WSM7_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
+        "WDM5_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
+        "WDM6_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
     }
 
     def bounds_row(component_id: str, option_id: str):
@@ -6119,6 +6126,9 @@ def _consumer_rows(registry: dict) -> None:
             # under, so its preparations still resolve (physics_compat.
             # physics_selection_differences, vertical_bounds_were_widened).
             option["compatible_previous_vertical_level_bounds"] = widened
+        else:
+            # An option built as a copy of another one brings its bound along.
+            option.pop("compatible_previous_vertical_level_bounds", None)
         if mp in transition.PORTED_MP_PHYSICS:
             rows["nest_transition"] = {
                 "mixed_edge_ported": True,

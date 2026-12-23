@@ -82,8 +82,8 @@ def test_the_adapter_keeps_the_column_route_when_a_merge_applies(merge):
 @pytest.mark.gpu
 @requires_gpu
 def test_dudhia_adapter_in_place_equals_column_route_word_for_word(monkeypatch):
-    adapter, atmosphere, fields, state, cfg, dudhia = _adapter_case()
     import cupy as cp
+    adapter, atmosphere, fields, state, cfg, dudhia = _adapter_case(cp)
     assert dudhia.in_place_applies(cfg, atmosphere, icloud=adapter.icloud)
     out_ip = adapter(atmosphere=atmosphere, fields=fields, state=state, cfg=cfg)
     monkeypatch.setattr(dudhia, "in_place_applies", lambda *a, **k: False)
@@ -100,7 +100,7 @@ def test_dudhia_adapter_in_place_equals_column_route_word_for_word(monkeypatch):
 def test_dudhia_adapter_dims_inside_the_kernel_on_both_routes(monkeypatch):
     """ecobsc reaches the kernel as obscur: zero is the no-eclipse words, 1 is night."""
     import cupy as cp
-    adapter, atmosphere, fields, state, cfg, dudhia = _adapter_case()
+    adapter, atmosphere, fields, state, cfg, dudhia = _adapter_case(cp)
     assert adapter.native_eclipse
     ny, nx = fields["albedo"].shape
 
@@ -126,10 +126,9 @@ def test_dudhia_adapter_dims_inside_the_kernel_on_both_routes(monkeypatch):
         assert a.tobytes() == b.tobytes()
 
 
-def _adapter_case():
+def _adapter_case(cp):
     from datetime import datetime
     from pathlib import Path
-    import cupy as cp
     from woof.core import dudhia
 
     data = np.load(Path(__file__).resolve().parent / "fixtures" / "fast_physics_columns.npz")

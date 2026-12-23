@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from pathlib import Path
 import threading
 import time
@@ -105,6 +106,11 @@ def _readmit_until_free(readmit, require, timeout_seconds: float | None = None, 
     require(verdict)
 
 
+def seal_path(directory, model_seconds: float) -> Path:
+    """The recovery seal of ``model_seconds``; a run on rate classes keeps their own state in ``<seal>.lts``."""
+    return Path(directory) / f"seal-{int(model_seconds):08d}.pkl"
+
+
 class MovingControl:
     def __init__(self, directory: Path, seal_every_seconds: float = 0.0):
         self.directory = Path(directory)
@@ -148,6 +154,18 @@ class MovingControl:
             return None
         return request
 
+    @staticmethod
+    def _controller_gone(controller: Any) -> bool:
+        """True when the process ``controller`` names (:func:`woof.proc_identity.identify`) no longer runs: its PID and
+        its start time, so a later holder of the PID is not taken for it. False when the request names none."""
+        if not isinstance(controller, dict):
+            return False
+        if os.name == "posix" and os.getppid() == controller.get("pid"):
+            return False   # its own child: a parent that ended is not the parent any more
+        from ..proc_identity import alive
+
+        return not alive(controller)
+
     def _await_verdict(self, model_seconds: float) -> dict[str, Any] | None:
         """Hold at this frame for the controller's verdict, only while it has asked for that.
 
@@ -160,6 +178,10 @@ class MovingControl:
         step boundary, and no verdict is taken. THE BREAKAGE THIS PREVENTS (E4 moving case, 17 Dec 2026): the
         controller stopped the first forecast of a start over while its class thread waited here for the 0.5 h
         verdict the controller would never write; the wait outlived the controller's 60 s grace.
+
+        A request that names its ``controller`` also ends the wait when that process is gone. THE BREAKAGE THIS
+        PREVENTS (22 Dec 2026): a controller killed outright left its forecast waiting here, on the card, for the
+        6 h an [hex_amr] preparation may take.
         """
         from .stop_signal import requested as stop_requested, wait as stop_wait
 
@@ -174,8 +196,10 @@ class MovingControl:
             return None
         answer = self.directory / f"verdict-{int(model_seconds):08d}.json"
         deadline = time.monotonic() + float(request.get("timeout_seconds", 300.0))
-        began = time.monotonic()
+        began, gone = time.monotonic(), 0
         while time.monotonic() < deadline:
+            # before the answer is read, which may be its last; one unread process table is no sign that it ended
+            gone = gone + 1 if self._controller_gone(request.get("controller")) else 0
             if stop_requested():
                 self._append(PROGRESS_NAME, {"verdict": None, "model_seconds": float(model_seconds),
                                              "waited_seconds": time.monotonic() - began,
@@ -190,6 +214,14 @@ class MovingControl:
                     self._append(PROGRESS_NAME, {"verdict": verdict, "model_seconds": float(model_seconds),
                                                  "waited_seconds": time.monotonic() - began})
                     return verdict
+            if gone >= 3:
+                self._append(PROGRESS_NAME, {"verdict": None, "model_seconds": float(model_seconds),
+                                             "waited_seconds": time.monotonic() - began,
+                                             "reason": "the controller is gone; refusing to advance"})
+                why = (f"the controller (process {request['controller'].get('pid')}) ended before it answered the frame at "
+                       f"{model_seconds:g} s; the forecast stops here, and its frames and checkpoints stay")
+                print(f"woof hex: {why}", flush=True)
+                raise RuntimeError(why)
             stop_wait(0.5)
         self._append(PROGRESS_NAME, {"verdict": None, "model_seconds": float(model_seconds),
                                      "waited_seconds": time.monotonic() - began, "reason": "timeout; refusing to advance"})
@@ -227,7 +259,7 @@ class MovingControl:
             return True
         cadence = self.seal_every_seconds
         if cadence and float(model_seconds) % cadence == 0:
-            path = self.directory / f"seal-{int(model_seconds):08d}.pkl"
+            path = seal_path(self.directory, model_seconds)
             receipt = seal(path)
             row = {"model_seconds": float(model_seconds), "path": str(path),
                    "bytes": receipt.get("bytes"), "sha256": receipt.get("sha256"),
@@ -241,6 +273,7 @@ class MovingControl:
                         item.unlink()
                         self._append(SEALS_NAME, {"removed": str(item), "bytes": size,
                                                   "reason": "a newer recovery seal of this process closed"})
+                shutil.rmtree(older.with_name(older.name + ".lts"), ignore_errors=True)   # its rate classes' state
             self._own_seals = [path]
         return False
 

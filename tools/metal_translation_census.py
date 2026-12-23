@@ -27,6 +27,11 @@ non-zero when any unit is ``refused``, ``metal_error``, ``crash`` or
 ``timeout``; ``source_error`` is the documented class of units that are only
 ever compiled with their loader's defines, and does not fail the gate.
 
+``--tiers`` takes each level-tiered unit at every depth it is compiled at
+(:func:`tier_units`), named ``tier:<unit>[<define>=<value>,...]``: a kernel
+that builds at its default depth can still crash Metal's compiler at a
+deeper one.
+
 Failures are grouped by a normalised message so the most common construct
 is fixed first.  ``--retain`` translates with subnormal retention (``f32s``)
 as GPUWM_WRF_EXACT=1 would.  Writes JSON (``--out``) and prints a summary.
@@ -127,6 +132,118 @@ def composed_units() -> list[str]:
     return out
 
 
+#: Level macros a kernel declares that :func:`tier_units` leaves out, and why.
+UNTIERED_LEVEL_MACROS = {
+    "KF_KMAX": "the frames are sized by the run-time nz (woof/core/kf.py)",
+    "MYJ_KMAX": "one build serves every admitted depth",
+    "DENG_KMAX": "one build serves every admitted depth",
+    "CAM_LEVELS": "CAM radiation is refused by name on Metal (woof/core/cam3.py)",
+    "RUC_NZS": "soil levels, not atmosphere levels",
+}
+
+
+def tier_units() -> dict[str, tuple]:
+    """``{name: (unit, defines)}``: every level-tiered unit at every depth its
+    loader compiles, with the integer defines a default (correct-mode) run
+    adds.  A unit compiled at exactly ``nz`` is taken at a few depths up to
+    its cap, or up to 1024 when it has none."""
+    from woof.core import column_workspace, ieva_constants, morrison_aero, ntu, sase_limits
+    from woof.core import wdm6_constants as wdm, wsm_family, wsm3_constants as wsm3, wsm6_constants as wsm
+    from woof.core.boulac import BOULAC_DOWN_SIGN_DEFINE
+    from woof.core.flg_levels import nvx_defines
+    from woof.core.kf import CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES
+    from woof.ingest import vert
+    exact = (64, 128, 256, 512, 1024)
+    hail = (("WDM_HAIL", 1), ("WDM7_POSITIVE_RAIN_TRANSPORT", 1), ("WDM7_WRF481", 1),
+            ("WDM7_CONSERVING_RAIN_FALL", 1))
+    surface = {name: ((f"{name.upper()}_PLM_SURFACE", 1),) for name in ("wsm3", "wsm5", "wsm6", "wsm7", "wdm6")}
+    mskf = (("GPUWM_MSKF_NO_AEROSOL", 1),) + CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES
+    rows = [
+        ("acoustic", "WPHI_MAX_LEV", (129, 193, 257, 385, 513, 769, 1025), ()),
+        ("ieva", "IEVA_KMAX", ieva_constants.IEVA_LEVEL_TIERS, ()),
+        ("wsm3", "WSM3_KMAX", wsm3.WSM3_KERNEL_LEVEL_TIERS, surface["wsm3"]),
+        ("wsm5", "WSM5_KMAX", wsm.WSM5_KERNEL_LEVEL_TIERS, surface["wsm5"]),
+        ("wsm6", "WSM6_KMAX", (256, 1024), surface["wsm6"]),
+        ("wsm7", "WSM7_KMAX", wsm_family.row(24).level_tiers, surface["wsm7"]),
+        ("wdm5", "WDM5_KMAX", wdm.WDM5_KERNEL_LEVEL_TIERS, ()),
+        ("wdm6", "WDM6_KMAX", (256, 1024), surface["wdm6"]),
+        ("wdm7", "WDM6_KMAX", wdm.WDM6_KERNEL_LEVEL_TIERS, (("WDM_HAIL", 1),)),
+        ("wdm7", "WDM6_KMAX", wdm.WDM6_KERNEL_LEVEL_TIERS, hail),
+        ("refl", "REFL_KMAX", exact[:3], ()),
+        ("wdm6_refl", "REFL_KMAX", exact[:3], ()),
+        ("wdm7_refl", "REFL_KMAX", (256,), ()),
+        ("gsfcgce_refl", "REFL_KMAX", exact, ()),
+        ("thompson", "THOMPSON_KMAX_GENERIC", (256, 512, 1024), ()),
+        ("thompson_aerosol_sed", "THOMPSON_AA_KMAX_GENERIC", (256, 512, 1024), ()),
+        ("lin", "LIN_KMAX", (128, 256, 512), ()),
+        ("lin_refl", "REFL_KMAX", (64, 256, 512), ()),
+        ("morrison_aero", "MA_KMAX", morrison_aero.KMAX_TIERS, (("MA_T0_MILLIKELVIN", 300000),)),
+        ("morrison_aero", "MA_KMAX", morrison_aero.KMAX_TIERS,
+         (("MA_T0_MILLIKELVIN", 300000), ("MA_POSITIVE_SEDIMENTATION", 1))),
+        ("morrison_aero_refl", "REFL_KMAX", (64, 256), ()),
+        ("ntu", "NTU_KMAX", ntu.KMAX_TIERS, ()),
+        ("sbu_ylin", "SBU_KMAX", (64, 128, 256), ()),
+        ("boulac", "BOULAC_KMAX", (128, 256), tuple(BOULAC_DOWN_SIGN_DEFINE)),
+        ("qnsepbl", "QNSE_KMAX", (128, 256), ()),
+        ("sase", "SASE_KMAX", sase_limits.KMAX_TIERS, (("SASE_TPB", sase_limits.THREADS_PER_BLOCK),)),
+        ("ysu", "YSU_KMAX", (256, 512, 1024), ()),
+        ("ysu_480", "YSU_KMAX", (256, 512, 1024), ()),
+        ("eeps", "EEPS_NZ", exact, ()),
+        ("mskf", "MSKF_KMAX", (160, 256, 512, 1024), mskf),
+        ("gf", "GF_KMAX", (40,) + exact, (("GF_DEEP_EVAP_BOOKING", 1),)),
+        ("gsfcsw", "GSFC_KMAX", (128, 256), ()),
+        ("gsfcgce4ice_aux", "G4_AUX_KMAX", exact, ()),
+        ("goddard", "GDD_MAX_LEVELS", (32, 64, 128, 256), ()),  # 256 in frame: CUDA only
+        ("rrtmgp_rte", "RRTMGP_MAX_LAYERS", exact, ()),
+        ("rrtmg_lw", "RLW_MAXLAY", exact[1:], ()),
+        ("gfs_rrtmgp", "MAXLAY", (64, 128, 256), ()),
+        ("chem_vertmx", "CHEM_NZ", (64, 128, 256), ()),
+        ("vert_interp", vert._WRF_VI_DEFINE, vert.WRF_VERT_INTERP_LEVEL_TIERS, ()),
+        ("tempo_v3.2.5", "TEMPO_NZ_MAX", (64, 128, 256), (("TEMPO_GEN", 325),)),
+    ]
+    units = [(unit, ((macro, int(depth)),) + tuple(extra)) for unit, macro, depths, extra in rows for depth in depths]
+    units += [("flg_column", (("FLG_NV1", nz + 1),) + tuple(nvx_defines(nz))) for nz in (64, 100, 128, 256)]
+    units += [(unit, column_workspace.unit_defines(unit, nz)) for unit in column_workspace.UNITS for nz in exact]
+    units += [("goddard", (("GDD_MAX_LEVELS", nz), (column_workspace.WORKSPACE_DEFINE, 1)))
+              for nz in (160, 256)]  # Metal takes the workspace above 128
+    for unit, macro in column_workspace.FRAME_UNITS.items():
+        for nz in exact[3:]:  # Metal keeps two of them in thread memory
+            deep = (((macro, nz),) if unit in column_workspace.METAL_THREAD_MEMORY
+                    else column_workspace.unit_defines(unit, nz))
+            units.append((unit, deep + (hail if unit == "wdm7" else surface.get(unit, ()))))
+    return {f"tier:{unit}[" + ",".join(f"{k}={v}" for k, v in defines) + "]": (unit, defines)
+            for unit, defines in units}
+
+
+def _tier_unit(name: str):
+    """(source, options) of a :func:`tier_units` row, as its loader composes it."""
+    unit, defines = tier_units()[name]
+    from woof.core import kernels
+    values = dict(defines)
+    if unit in ("morrison_aero", "morrison_aero_refl", "mskf"):
+        from woof.core.kernels.no_ftz import module_recipe_no_ftz
+        return module_recipe_no_ftz(unit, defines)
+    if unit == "ntu":
+        from woof.core import ntu
+        return ntu.module_source(values["NTU_KMAX"]), ntu.compile_options()
+    if unit == "udm":
+        from woof.core import udm
+        return udm.module_source(values["UDM_COLUMN_KMAX"]), kernels.module_options("udm")
+    if unit == "rrtmg_lw":
+        from woof.core import rrtmg_lw
+        return rrtmg_lw._float_math(rrtmg_lw._gpu_source(values["RLW_MAXLAY"])), ("-std=c++17", "--ftz=false")
+    if unit == "gfs_rrtmgp":
+        source, options = _loader_unit(unit)
+        return source, tuple(f"-DMAXLAY={values['MAXLAY']}" if o.startswith("-DMAXLAY") else o for o in options)
+    if unit.startswith("tempo_"):
+        from woof.core import tempo_fast, tempo_runtime
+        directory = tempo_runtime.kernel_dir(unit.removeprefix("tempo_"))
+        return tempo_fast.kernel_source(directory), (
+            "-std=c++17", f"-I{Path(directory).resolve()}", *(f"-D{k}={v}" for k, v in defines), "--fmad=false")
+    options = (kernels.UNFLUSHED_OPTIONS if unit in ("wsm5", "wsm7") else kernels.module_options(unit))
+    return kernels.module_source_int_defines(unit, defines), options
+
+
 def hex_inventory() -> list[dict]:
     """The hex lane's translation units: source and options, named."""
     import hashlib
@@ -189,10 +306,15 @@ def census_one(name: str, retain: bool, translate_only: bool = False) -> dict:
     from woof.backend.translate import TranslationError
     from woof.core import kernels
     t0 = time.perf_counter()
+    label = name.replace(":", "_")
     try:
         if name.startswith("hex:"):
             row = _hex_row(name)
             source, options = row["source"], tuple(row["options"])
+        elif name.startswith("tier:"):
+            source, options = _tier_unit(name)
+            # the unit's own name: the translator's per-unit policies read it
+            label = name.split(":", 1)[1]
         elif name.startswith("composed:"):
             import importlib
             stem = name.split(":", 1)[1]
@@ -206,17 +328,18 @@ def census_one(name: str, retain: bool, translate_only: bool = False) -> dict:
         return {"unit": name, "class": "source_error", "message": f"{type(exc).__name__}: {exc}"[:400]}
     try:
         if translate_only:
-            unit = translate_unit(name.replace(":", "_"), source, options=options)
+            unit = translate_unit(label, source, options=options)
             return {"unit": name, "class": "translated", "kernels": sorted(unit.kernels),
                     "seconds": round(time.perf_counter() - t0, 2)}
-        module = load_unit(name.replace(":", "_"), source, options=options)
+        module = load_unit(label, source, options=options)
         module.build_all()
     except TranslationError as exc:
         text = str(exc)
         cls = "source_error" if "does not parse" in text or "preprocessing failed" in text else "refused"
         return {"unit": name, "class": cls, "message": text[:600], "key": _normalise(text.splitlines()[-1] if cls == "refused" else text.splitlines()[1] if len(text.splitlines()) > 1 else text)}
     except CompileError as exc:
-        lines = [l for l in str(exc).splitlines() if "error:" in l]
+        # no "error:" line: the compiler service died (XPC_ERROR_CONNECTION_INTERRUPTED)
+        lines = [l for l in str(exc).splitlines() if "error:" in l] or str(exc).splitlines()[1:]
         first = lines[0] if lines else str(exc)
         return {"unit": name, "class": "metal_error", "message": "\n".join(lines[:6])[:800],
                 "key": _normalise(first)}
@@ -258,6 +381,8 @@ def main(argv=None) -> int:
                         help="translate to MSL and stop: no Metal device is touched")
     parser.add_argument("--hex", action="store_true",
                         help="the hex lane's kernel units (woof.hex's kernel pack inventory)")
+    parser.add_argument("--tiers", action="store_true",
+                        help="each level-tiered unit at every depth it is compiled at")
     parser.add_argument("--gate", action="store_true",
                         help="exit 1 if any unit is refused, metal_error, crash or timeout")
     args = parser.parse_args(argv)
@@ -266,7 +391,7 @@ def main(argv=None) -> int:
         return 0
     done = {}
     stamp = fingerprint()
-    all_units = units()
+    all_units = list(tier_units()) if args.tiers else units()
     if args.hex:
         import hashlib
         rows = hex_inventory()

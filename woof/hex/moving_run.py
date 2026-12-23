@@ -389,10 +389,10 @@ def history_fields(st, path: Path, guess, radius_km: float, object_field: str | 
     field. Breakage it prevents: the object field was never read, so an object-mode tracker answered 'no object
     field in the state' at every frame and the moving region never moved (derecho 1 km run, box 2026-10-17
     01:41Z, refl10cm >= 40 dBZ on 6,256 cells inside the search radius)."""
-    import netCDF4
+    from woof.io.netcdf_serialization import open_written
     import numpy as np
     from .netcdf_lock import NETCDF
-    with NETCDF, netCDF4.Dataset(path) as d:
+    with NETCDF, open_written(path) as d:
         d.set_auto_mask(False)
         lat = np.asarray(d['latCell'][:], np.float64)
         lon = np.asarray(d['lonCell'][:], np.float64)
@@ -1902,6 +1902,7 @@ class Controller:
             if item.exists():
                 self.state['deleted'].append(dict(path=str(item), bytes=item.stat().st_size, reason=reason))
                 item.unlink()
+        shutil.rmtree(path.with_name(path.name + '.lts'), ignore_errors=True)   # a seal's rate-class state
 
     def retire_stale_members(self):
         """Bound member storage after a sealed segment, retaining restart geometry.
@@ -2065,15 +2066,25 @@ class Controller:
         return 'move'
 
     def newest_seal(self, control):
-        seals = sorted(control.glob('seal-*.pkl'))
-        seals = [s for s in seals if s.with_suffix('.pkl.json').is_file()]
-        return seals[-1] if seals else None
+        for seal in sorted(control.glob('seal-*.pkl'), reverse=True):
+            try:
+                record = json.loads(seal.with_suffix('.pkl.json').read_text())
+                if math.isfinite(float(record['time_seconds'])) and record.get('bytes') in (None, seal.stat().st_size):
+                    return seal
+            except (OSError, ValueError, KeyError, TypeError):
+                pass   # cut short by the kill: an older one still holds
+        return None
 
     def run(self):
         retries = 0
         kind = 'resume' if self.a.resume else 'start'
         from .moving_recovery import recover_lost_resident, retain_latest_two
-        recovered_resident = self.a.resume and recover_lost_resident(self)
+        own_seal = None
+        if self.a.resume and self.state['segments'] and 'rc' not in self.state['segments'][-1]:
+            own_seal = self.newest_seal(Path(self.state['segments'][-1]['path']) / 'control')
+        # The interrupted segment's own seal is later than the hand-over it started from, so it is used even when
+        # that hand-over was held in the lost process.
+        recovered_resident = self.a.resume and own_seal is None and recover_lost_resident(self)
         trailing = []
         for record in reversed(self.state['segments']):
             if record.get('rc') in (None, 0):
@@ -2091,10 +2102,9 @@ class Controller:
             # The controller died mid-segment: recover like a crash.
             last = self.state['segments'][-1]
             last['rc'] = 'controller-lost'
-            seal = self.newest_seal(Path(last['path']) / 'control')
-            if seal is not None:
-                self.state.update(boundary=str(seal), operator=None, source_grid=None,
-                                  t=float(json.loads(seal.with_suffix('.pkl.json').read_text())['time_seconds']))
+            if own_seal is not None:
+                self.state.update(boundary=str(own_seal), operator=None, source_grid=None,
+                                  t=float(json.loads(own_seal.with_suffix('.pkl.json').read_text())['time_seconds']))
             # The recovered segment re-reaches the frames after its carrier: they are decided again
             # (rewind_tracking_to_carrier below forgets them, resets t_seen and the pending move,
             # and records how many frames it discarded).

@@ -1797,7 +1797,7 @@ def load_module_int_defines(
         tier = ",".join(f"{key}={value}" for key, value in normalized)
         return _translated_module(name, src, key=f"{name}[{tier}]")
     if (name in _NO_FTZ_MODULES | _PORT_IEEE_DIVISION_MODULES
-            or _strict_noftz_route(name)):
+            or name == "pxsfclay" or _strict_noftz_route(name)):
         tier = ",".join(f"{key}={value}" for key, value in normalized)
         return compile_noftz_module(name, src, f"{MODULE_KEY_ROOT}:{name}[{tier}]")
     if name in _DIFFUSION_MODULES:
@@ -1956,8 +1956,8 @@ def _watch(function, name: str, func: str):
     return launch_observer.observed(function, f"{MODULE_KEY_ROOT}:{name}" if name else MODULE_KEY_ROOT, func)
 
 
-# Headers that consume the loader integer tier.
-_HEADERS_NEED_INT_DEFINES = frozenset({'goddard', 'cu_osas', 'km5_geometry', 'flg_column', 'flg', 'flg_gases', 'flg_streams', 'cammgmp', 'lin'})
+# Headers that consume the loader integer tier.  pxsfclay's atan header reads the unit's constants, which its prefix defines.
+_HEADERS_NEED_INT_DEFINES = frozenset({'goddard', 'cu_osas', 'km5_geometry', 'flg_column', 'flg', 'flg_gases', 'flg_streams', 'cammgmp', 'lin', 'pxsfclay'})
 
 def module_source_int_defines(
         name: str, defines: tuple[tuple[str, int], ...],
@@ -1972,6 +1972,12 @@ def module_source_int_defines(
     """
     if prefix is None:
         prefix = "\n".join(f"#define {key} {value}" for key, value in defines)
+    if name == "pxsfclay":
+        # The unit's constants, as module_source supplies them.
+        from woof.core.pxsfclay import source_constant_prefix
+        prefix = source_constant_prefix(
+            None if Path(kernel_dir).resolve() == _KDIR.resolve()
+            else Path(kernel_dir).resolve().parents[1] / "data" / "pxsfclay") + prefix
     time_reversed_upwind_unit(name, defines)
     vinterp_ground_floor_unit(name, defines)
     if name == "smag2d_wfaces":
@@ -2002,6 +2008,15 @@ def module_source_int_defines(
                 text, name, int(given[column_workspace.UNITS[name]]))[0]
         return _preamble(kernel_dir) + prefix + "\n" + text
     if name in _HEADERS_NEED_INT_DEFINES:
+        from woof.core import column_workspace
+        given = dict(defines)
+        if (given.get(column_workspace.WORKSPACE_DEFINE)
+                and name in column_workspace.FRAME_UNITS):
+            return (_preamble(kernel_dir) + prefix + "\n"
+                    + column_workspace.unit_to_workspace(
+                        _extra_header_text(name, kernel_dir, fast_libm=use_fast_libm)
+                        + _unit_text(name, kernel_dir, fast_libm=use_fast_libm),
+                        name, int(given[column_workspace.FRAME_UNITS[name]]))[0])
         return (_preamble(kernel_dir) + prefix + "\n"
                 + _extra_header_text(name, kernel_dir, fast_libm=use_fast_libm)
                 + _unit_text(name, kernel_dir, fast_libm=use_fast_libm))
@@ -2011,7 +2026,17 @@ def module_source_int_defines(
                   acoustic_deep_text(name, _unit_text(name, kernel_dir, fast_libm=use_fast_libm), defines),
                   defines), defines), defines))
     from woof.core.kernel_shape import specialize_source
-    return specialize_source(name, source, tuple(defines))
+    source = specialize_source(name, source, tuple(defines))
+    given = dict(defines)
+    if "GPUWM_COLUMN_WORKSPACE" in given:
+        from woof.core import column_workspace
+        head = _preamble(kernel_dir)
+        if name not in column_workspace.FRAME_UNITS or not source.startswith(head):
+            raise ValueError(f"{name} has no column workspace route")
+        return head + column_workspace.unit_to_workspace(
+            source[len(head):], name,
+            int(given[column_workspace.FRAME_UNITS[name]]))[0]
+    return source
 
 
 #: The deepest acoustic tier whose unit keeps ``advance_w_phi_msf_kpar``.

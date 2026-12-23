@@ -859,9 +859,9 @@ ROLLBACK_ARMED_BYTES_PER_CELL = (24_070_131_576 + 7_462.6 * MIB) / 655_362
 #: direction for a gate.
 WIDEST_LAUNCHED_LOCAL_FRAME_BYTES = 7_216
 
-#: The deepest column the engine's WSM6 runs (``woof.core.wsm6_constants.
-#: WSM6_MAX_LEVELS``), restated so this module stays stdlib-only; a test holds
-#: them equal.  Until 2026-10-12 WSM6 compiled a 64 or an 80 ``WSM6_KMAX``
+#: The deepest column the hex suite runs WSM6 at (``woof.core.
+#: wsm6_constants.WSM6_SHIPPED_KMAX``; the regional engine goes deeper),
+#: restated so this module stays stdlib-only; a test holds them equal.  Until 2026-10-12 WSM6 compiled a 64 or an 80 ``WSM6_KMAX``
 #: tier, refused deeper columns, and the 80 tier's frame was 1,792 B wider
 #: than the 64 tier's (``local_store_extra_bytes``).  The workspace cut
 #: retired both the ceiling and the tier: the frame no longer follows the

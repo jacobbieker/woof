@@ -7,6 +7,8 @@ import threading
 import time
 import subprocess
 
+from woof.io.netcdf_serialization import run_process
+
 from .lbc_stream import atomic_json, checked_marker, file_name, FORMAT, READY, SERIES, sha256
 
 #: ``--physics-mode`` of the boundary door (physics.mode, the shared key of woof.hex.correct_mode).
@@ -164,7 +166,7 @@ def run_stream(arguments, engine):
                     *physics, "--receipt", str(staging / "receipt.json")]
             attrs = {"hour": hour, "valid_time": moment.strftime(FORMAT)}
             time_ledger.emit("prep.lbc.hour", "begin", attrs=attrs)
-            completed = subprocess.run(argv, capture_output=True, text=True)
+            completed = run_process(argv, capture_output=True, text=True)
             (output / f"lbc-hour-{hour:04d}.log").write_text(
                 "$ " + " ".join(argv) + f"\nexit {completed.returncode}\n" + completed.stdout + completed.stderr)
             if completed.returncode:

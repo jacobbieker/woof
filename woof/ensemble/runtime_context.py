@@ -24,6 +24,8 @@ class MemberOutputCapture:
     #: checkpoint it branches from ([ensemble] branch_at_hours); None
     #: everywhere else, so an ordinary restore is untouched.
     restored_callback: object = field(default=None, compare=False, repr=False, kw_only=True)
+    #: True for the control and every branched member of a branch_at_hours run.
+    branch_run: bool = field(default=False, compare=False, kw_only=True)
 
     def submit_hydro(self, *, valid_time, reach_ids, discharge, stream=None,
                      channel_depth_m=None):
@@ -161,6 +163,21 @@ def apply_current_member_branch(model, restart_info, *, start_time=None):
     if start_time is not None:
         # The rain endpoint at h belongs to the restored, perturbed state.
         capture.observe_model_counters(model, start_time=start_time)
+
+
+def refuse_branch_on_host_state(grid_ids):
+    """Stop a branched run whose tree keeps a domain's state on the host, before the control runs.
+
+    The perturbation applied at h needs the domain's arrays on the card. The
+    control takes the same road as its members, so it refuses here.
+    """
+    capture = current_capture()
+    if capture is None or not capture.branch_run or not grid_ids:
+        return
+    named = ", ".join(f"d{int(grid_id):02d}" for grid_id in sorted(grid_ids))
+    raise ValueError(f"[ensemble] branch_at_hours cannot perturb a streamed or split domain ({named}): "
+                     "its state is in host memory. Next: set [tiles] off and remove [devices] for it, "
+                     "or drop branch_at_hours")
 
 
 def bind_current_member_model(model):

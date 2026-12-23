@@ -364,12 +364,19 @@ def mynn_pbl_step(
         from woof.core import arwen_plus_mynn
         if arwen_plus_mynn.applies(options, source, initflag=initflag, stochastic=bool(stochastic)):
             fused = arwen_plus_mynn.columns
+    # One spacing per column under RunConfig.physics_cell_dx, else the one dx.
+    column_dx = None
+    if getattr(dx, "ndim", 0):
+        if dx.size != ncol or dx.dtype != DTYPE:
+            raise ValueError(f"a per-column dx must be {ncol} float32 values, got {dx.dtype} {dx.shape}")
+        column_dx = dx.reshape(-1)
     for lo in range(0, ncol, piece):
         hi = min(lo + piece, ncol)
         n = hi - lo
         if fused is not None:
             fused(lo, hi, work=work, source=source, flat_columns=flat_columns, out_state=out_state,
-                  flat_tendencies=flat_tendencies, fields=fields, dx=dx, delt=delt, options=options,
+                  flat_tendencies=flat_tendencies, fields=fields,
+                  dx=dx if column_dx is None else column_dx[lo:hi], delt=delt, options=options,
                   scalars=((qn_source, qn_out, MYNN_MIXSCALARS_QN, scalar_work)
                            if scalar_diffusion_on else None))
             continue
@@ -400,7 +407,7 @@ def mynn_pbl_step(
         )
 
         spacing = work.one(SLOT_STAGE_DX, (n,))
-        spacing[...] = DTYPE(dx)
+        spacing[...] = DTYPE(dx) if column_dx is None else column_dx[lo:hi]
         zeros_column = work.one(SLOT_ZERO_COLUMN, (n,))
         values = {name: stage[name] for name in ("sqv", "sqc", "sqi", "sqs")}
         values.update({name: staged(name) for name in

@@ -121,6 +121,7 @@ def _ice_mask(f, threshold):
 
 def _surface_layer(driver, a, cfg, backend, original):
     import cupy as cp
+    from woof.core.physics_cell_dx import physics_dx
     from woof.core.sfclay import sfclay
 
     f = driver.fields
@@ -153,7 +154,8 @@ def _surface_layer(driver, a, cfg, backend, original):
         cp.full_like(f["xland"], 2),
         **{name: f[_PREFIX+name] for name in _INOUT if name != "znt"},
         lakemask=cp.zeros_like(f["lakemask"]), option=int(cfg.sf_sfclay_physics),
-        dx=cfg.dx, isfflx=bool(cfg.isfflx), isftcflx=cfg.isftcflx,
+        dx=physics_dx(cfg, driver, f["pblh"].shape),
+        isfflx=bool(cfg.isfflx), isftcflx=cfg.isftcflx,
         iz0tlnd=cfg.iz0tlnd)
     for name in dict.fromkeys((*_SEA, *_INOUT)):
         f[_PREFIX+name][...] = getattr(sea, name)

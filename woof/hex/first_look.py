@@ -584,11 +584,11 @@ def frame_points(path) -> int | None:
     if key not in _FRAME_POINTS:
         points = None
         try:
-            import netCDF4
+            from woof.io.netcdf_serialization import open_written
 
             from .netcdf_lock import NETCDF
 
-            with NETCDF, netCDF4.Dataset(str(path)) as dataset:
+            with NETCDF, open_written(str(path)) as dataset:
                 sizes = [len(dataset.dimensions[name]) for name in FRAME_DIMENSIONS]
             points = sizes[0] * sizes[1] * sizes[2]
         except Exception:  # noqa: BLE001 - an unreadable header prices nothing; the default stands

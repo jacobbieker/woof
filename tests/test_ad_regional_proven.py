@@ -230,3 +230,31 @@ def test_the_generated_ysu_adjoint_is_not_refused_on_metal(monkeypatch):
     assert not hasattr(session, "refuse_generated_ysu_adjoint_on_metal")
     assert not hasattr(session, "YSU_AD_METAL_REFUSAL")
     assert not hasattr(gates, "metal_ysu_held")
+
+
+def test_an_unmeasured_card_warns_by_name_and_a_recorded_one_does_not(monkeypatch, capsys):
+    """Since 3.0.10 the record says where the checks ran and refuses no card: an unlisted architecture, or an
+    unlisted CUDA major on a listed one, gets one line naming it.  The record's answers and the card are named
+    here, so no card is needed."""
+    from woof.ad import kernels
+    from woof.ad.regional import proven, session
+    monkeypatch.setattr(kernels, "card_arch", lambda: "sm_999")
+    monkeypatch.setattr(proven, "proven_with", lambda fam, arch: (13,) if arch == "sm_999" else None)
+    monkeypatch.setattr(proven, "nvrtc_major", lambda: 13)
+    monkeypatch.setattr(proven, "kernels_not_proven", lambda fam, arch: {})
+
+    def said(listed, call):
+        monkeypatch.setattr(proven, "proven_on", lambda fam: listed)
+        monkeypatch.setattr(kernels, "_UNMEASURED_NOTED", set())
+        capsys.readouterr()
+        assert call() == "sm_999"
+        return capsys.readouterr().err
+
+    for call in (lambda: proven.require(["diff_lbc"]),
+                 lambda: session.require_proven_families(None, families=("diff_lbc",))):
+        unmeasured = said(("sm_89",), call)
+        assert "diff_lbc" in unmeasured and "sm_999 is not among the measured ones (sm_89)" in unmeasured
+        assert said(("sm_999",), call) == ""
+        monkeypatch.setattr(proven, "nvrtc_major", lambda: 12)
+        assert "sm_999 under CUDA 12's NVRTC is not among the measured ones" in said(("sm_999",), call)
+        monkeypatch.setattr(proven, "nvrtc_major", lambda: 13)

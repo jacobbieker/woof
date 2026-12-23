@@ -1199,10 +1199,11 @@ def adjoint_test(case: str = "storm32", steps=(1, 6), *, directions=DEFAULT_DIRE
     (``single_window``).
 
     A case whose derivative families were not proven on this card's
-    architecture (the large-eddy cases: the ``les`` family in
-    ``woof/ad/regional/PROVEN.json``) is refused by name before it is built
-    (``UnprovenArchitecture``), unless ``allow_unproven_arch=True``: its gates
-    on this card are then this card's own proof.
+    architecture runs with one log line naming the measured ones; its gates on
+    this card are then this card's own proof.  A large-eddy configuration that
+    launches a kernel the record leaves out on the architecture
+    (``kernels_not_proven`` in ``woof/ad/regional/PROVEN.json``) is refused by
+    name (``UnprovenArchitecture``), unless ``allow_unproven_arch=True``.
 
     ``regularisation`` (a :class:`woof.ad.regional.Regularisation`; None is the
     exact derivative) runs every gate with those derivative-only options.  G1,

@@ -578,8 +578,10 @@ deck** (one receipt per `bdyMask` digest, shipped or presented through
 configuration class, keyed on zone width, column count, finest edge,
 timestep and kernel set. The finest minted classes are
 `graded-869m-dt5-z7` and `graded-711m-dt5-z7`, so a 100 m corridor at
-dt 0.5 s (`graded-117m-dt0.5-z7` in the same grammar) holds no mint and is
-refused.
+dt 0.5 s (`graded-117m-dt0.5-z7` in the same grammar) holds no mint. The
+forecast records that (`"matched": false` in its receipt) and runs on: no
+recorded comparison shows these kernels reproduce it. The deck receipt tool
+refuses it.
 
 With the experimental lane open (`WOOF_HEX_EXPERIMENTAL_DT=1`, which the
 forecast door's experimental-timestep flag also sets), such a class is
@@ -602,9 +604,11 @@ it reuses a receipt that instrument already wrote. Either way it
 cross-checks the deck against the measured geometry and stamps it with the
 measured class. The deck's verdicts are never edited, so a failing deck
 stays refused. An unminted class is stamped only with `--experimental-dt`.
-`woof hex forecast --preflight` runs the same regional gate on the files
-before the dycore starts, prints a `REGIONAL class=... evidence=...` line,
-and records the verdict under `regional_admission` in the receipt.
+`woof hex forecast --preflight` asks the same regional check on the files
+before the dycore starts, prints a `REGIONAL ...` line and records the answer
+under `regional_admission` in the receipt. A setup no proven class admits is a
+`PREFLIGHT WARNING` (listed in `preflight_warnings`) and exit 0, as the
+forecast itself runs; files it cannot measure still refuse.
 
 ## 6.9 Cycling: following weather from one cycle to the next
 

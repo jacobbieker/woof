@@ -316,8 +316,8 @@ def table_minted_kernel_set() -> list[Drift]:
     through, framed name-then-payload.  Because the NAME is framed in, the
     0.2.0 package rename moved it with no arithmetic having changed -- the
     cost a name-framed digest is designed to charge.  It is read at ADMISSION
-    time, so a stale value here refuses every limited-area run at the door of
-    the shipped package rather than failing a test.
+    time, so a stale value here lapses every admitted class in the shipped
+    package (forecasts run unmatched; preflight reports a refusal).
     """
 
     path = PKG / "cuda_backend" / "regional_admission.py"

@@ -106,6 +106,28 @@ def bind_native_pools(provider, call):
     if call.options["config_microp_scheme"] == "mp_thompson_aerosols":
         sounding.update(nwfa=prepared["nwfa_p"][:nl], nifa=prepared["nifa_p"][:nl],
                         aerosol_qv=prepared["qv_p"][:nl], ht=provider["mesh"]["zgrid"][0])
+    # --physics aer_opt=1|2 (aerosol_rad_v842): WRF's aerosol optics on this sounding; None without the key.
+    if getattr(getattr(provider.session, "config", None), "aerosol_radiation", None) is not None:
+        from .aerosol_rad_v842 import source
+        sounding.update(aerosol_source=source(provider, call), aerosol_qv=prepared["qv_p"][:nl],
+                        ht=provider["mesh"]["zgrid"][0])
+    # --physics solar_tsi_opt=1 (solar_forcing_v842): TSI(t)/reference at the call; None without the key.
+    if getattr(getattr(provider.session, "config", None), "solar_tsi", None) is not None:
+        from .solar_forcing_v842 import call_factor
+        sounding["solar_factor"] = call_factor(provider.session, call)
+    # --physics ra_sw_eclipse=1 / ghg_input=1 (wrf_radiation_v842): nothing is added without the keys.
+    from . import wrf_radiation_v842 as _wrf_radiation
+    wrf = _wrf_radiation.inputs(provider.session)
+    if wrf is not None:
+        if wrf.eclipse:
+            nc = int(provider.session.layout.dimensions["nCellsSolve"])
+            degrad = np.float32(constants["degrad"])
+            mesh = provider["mesh"]
+            controls["obscur"] = _wrf_radiation.obscuration(
+                provider.session, mesh["latCell"][:nc] / degrad, mesh["lonCell"][:nc] / degrad,
+                xtime=controls["xtime"], radt=controls["radt"], gmt=controls["gmt"])
+        if wrf.ghg:
+            controls["gases"] = _wrf_radiation.camtr_gases(provider.session)
     provider.values.update(nCellsSolve=provider.session.layout.dimensions["nCellsSolve"],
                            rrtmg_sw_engine=engine, radiation_sw_input=sounding)
     return provider
@@ -134,6 +156,8 @@ def shortwave_slot(call):
     aerosols = {n: sounding[n][:, :nc] for n in ("nwfa", "nifa", "aerosol_qv") if n in sounding}
     if "ht" in sounding:
         aerosols["ht"] = sounding["ht"][:nc]
+    if "aerosol_source" in sounding:
+        aerosols["aerosol_source"] = sounding["aerosol_source"]
     # WOOF's &radiation config_rrtmg_spectral_output (radiation_spectral_v842): [band, cell] fields.
     from .radiation_spectral_v842 import OPTION, slot_fields
     spectral = call.options.get(OPTION, "none")
@@ -155,6 +179,9 @@ def shortwave_slot(call):
     out = real() if stand_in is None else stand_in(
         fields=fields, surface=surface, lat_cell=mesh["latCell"][:nc], lon_cell=mesh["lonCell"][:nc],
         options=options, real=real, aerosols=aerosols, time_seconds=call.time_seconds)
+    if "solar_factor" in sounding:
+        from .solar_forcing_v842 import scale_shortwave
+        out = scale_shortwave(out, sounding["solar_factor"])
     for name in SCALAR_OUTPUTS:
         diag[name][:nc] = out[name]
     for name in slot_fields("sw", spectral):
@@ -657,10 +684,13 @@ class MPASShortwave(CudaSW):
                     degrad, declin, solcon, icloud, cldovrlp, idcor, o3input,
                     pin, o3clim, has_reqc=0, has_reqi=0, has_reqs=0,
                     aer_opt=0, aerosol=None, column_chunk=None, spectral_output="none",
-                    consume_fields=False, mcica_seed=None, corrections=()):
+                    consume_fields=False, mcica_seed=None, corrections=(), obscur=None, gases=None):
         """``spectral_output`` "bands"/"gpoints" adds the boundary fluxes' spectral split
         (radiation_spectral_v842.slot_fields) as (count, column) slabs, zero in night columns
-        as the broadband outputs are; the broadband words do not depend on it."""
+        as the broadband outputs are; the broadband words do not depend on it.
+
+        ``obscur`` (column,) and ``gases`` (name -> REAL(8) mole fraction) are WRF's ra_sw_eclipse and
+        ghg_input=1 (wrf_radiation_v842); None, the default, runs MPAS's own solar input and gases."""
         from .radiation_spectral_v842 import slot_fields
         cp = self.cp
         nc, nz = fields["p3d"].shape
@@ -705,6 +735,15 @@ class MPASShortwave(CudaSW):
                      tuple(np.int32(v) for v in (nc, nz, icloud, o3input, has_reqc, has_reqi, has_reqs, nozn))
                      + tuple(np.float32(v) for v in (xtime, gmt, radt, degrad, declin))
                      + (f, s, p8w, t8w, pin, o3clim, layers, interfaces, height, cosine))
+        if gases is not None:
+            # WRF RRTMG_SWRAD under ghg_input=1: co2vmr(ncol,k) = co2 (and ch4, n2o) on every layer, REAL(4).
+            from .wrf_radiation_v842 import SW_CAMTR_ROWS
+            for name, row in SW_CAMTR_ROWS.items():
+                layers[row].fill(np.float32(gases[name]))
+        scon = None
+        if obscur is not None:
+            # WRF RRTMG_SWRAD under ra_sw_eclipse: scon = solcon*(1.-obscur(i,j)), REAL(4).
+            scon = np.float32(solcon) * (np.float32(1.0) - self._array("obscur", obscur, (nc,)))
         if ozone_level_check is not None:
             level, ozone = ozone_level_check
             at_level = layers[0] == level
@@ -769,7 +808,7 @@ class MPASShortwave(CudaSW):
                 engine._sunlit_batches(day, nd, width, layers, interfaces, height, s, sources, nz, nl,
                                        cldovrlp, idcor, julday, cloudflag, iceflag, solcon,
                                        cosine, column_chunk, profiles, direct, heat,
-                                       spectral_output, spectral, mcica_seed)
+                                       spectral_output, spectral, mcica_seed, scon=scon)
             del engine, sources
             # The batched chain's workspace is used on radiation calls only;
             # hand it back so it is not held through the steps in between
@@ -788,7 +827,8 @@ class MPASShortwave(CudaSW):
 
     def _sunlit_batches(self, day, nd, width, layers, interfaces, height, s, sources, nz, nl,
                         cldovrlp, idcor, julday, cloudflag, iceflag, solcon, cosine, column_chunk,
-                        profiles, direct, heat, spectral_output="none", spectral=None, mcica_seed=None):
+                        profiles, direct, heat, spectral_output="none", spectral=None, mcica_seed=None,
+                        scon=None):
         """MPAS module_ra_rrtmg_sw.F:10026-10664: the sunlit wrapper batches of rrtmg_swrad.
 
         ``spectral`` (field -> (count, column)) takes each batch's surface and top slabs of the
@@ -836,7 +876,8 @@ class MPASShortwave(CudaSW):
                     n, nl, max(1, cldovrlp), l[0], it[0], l[1], it[1], cp.ascontiguousarray(s[3, cols]),
                     l[2], l[3], l[4], l[5], l[6], l[7], albedo, albedo, albedo, albedo,
                     cp.ascontiguousarray(cosine[cols]), cp.ones(n, dtype=cp.float32), 0,
-                    cp.full(n, solcon, dtype=cp.float32), cloudflag, iceflag, 1,
+                    cp.full(n, solcon, dtype=cp.float32) if scon is None else cp.ascontiguousarray(scon[cols]),
+                    cloudflag, iceflag, 1,
                     m[0], m[4], m[5], m[6], m[7], m[1], m[2], m[3], l[12], l[13], l[14],
                     aer_opt=3 if optics is not None else 0, column_chunk=column_chunk or n, mcica_layout="column", aerosol=optics)
             finally:
@@ -961,7 +1002,8 @@ class MPASShortwave(CudaSW):
 
     # MPAS mpas_atmphys_driver_radiation_sw.F:355-624,714-794.
     def radiation_sw_from_MPAS(self, fields, surface, p8w, t8w, *, lat_cell, lon_cell,
-                               microp_scheme, config_microp_re, nwfa=None, nifa=None, ht=None, aerosol_qv=None, **options):
+                               microp_scheme, config_microp_re, nwfa=None, nifa=None, ht=None, aerosol_qv=None,
+                               aerosol_source=None, **options):
         """Driver slice. MPAS vertical arrays have shape (level, cell).
 
         Fields are already the driver's radiation sounding (p3d, t3d, etc.).
@@ -988,6 +1030,13 @@ class MPASShortwave(CudaSW):
         else:
             aer = None
             options.update(aer_opt=0)
+            if aerosol_source is not None:
+                # WOOF-only: caller-supplied per-band optics, entered where Thompson's are (aerosol_rad_v842).
+                contiguous = cp.ascontiguousarray
+                options.update(aer_opt=2, aerosol=aerosol_source(
+                    cp, p=contiguous(converted["p3d"]), t=contiguous(converted["t3d"]), qv=contiguous(aerosol_qv.T),
+                    dz=contiguous(converted["dz8w"]), ht=ht, p8w=contiguous(p8w.T),
+                    latitude=surfaces["xlat"], longitude=surfaces["xlong"]))
         if "o3clim" in options:
             options["o3clim"] = cp.ascontiguousarray(options["o3clim"].T)
         out = self.rrtmg_swrad(converted, surfaces, cp.ascontiguousarray(p8w.T), cp.ascontiguousarray(t8w.T),

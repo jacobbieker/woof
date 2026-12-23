@@ -1184,6 +1184,7 @@ tests/test_mpas_tracker_frame_setup.py
 tests/test_physics_default.py
 # Full-step LTS: a default step moves onto the class clock (2c56994f from feat/multi-zoom-door), host-only.
 tests/test_lts_class_clock.py
+tests/test_lts_class_seal.py
 # Hex init thread pools held to the container CPU quota (R-H1 48c32452), host-only.
 tests/test_cpu_budget.py
 # Storm-following ocean-ice roles of moved sea points (polar remap, 009fe1bc2 port), host-only.
@@ -1225,6 +1226,9 @@ tests/test_mpas_rrtmg_spectral_output.py
 tests/test_mpas_shcu_deng_v842.py
 tests/test_mpas_solar_diagnostics.py
 tests/test_mpas_wrfsolar_eps_v842.py
+tests/test_mpas_madwrf_v842.py
+tests/test_mpas_wrf_radiation_v842.py
+tests/test_mpas_wrf_eclipse_history_v842.py
 tests/test_partial_nest_config_v841.py
 tests/test_partial_nest_envelope_v841.py
 tests/test_partial_nest_kernels_v841.py

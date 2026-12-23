@@ -560,10 +560,17 @@ void mynn_surface_column(
     const real* __restrict__ ocean_z0,
 #endif
     const real* __restrict__ psi_tab,
+#ifdef PHYSICS_CELL_DX
+    const real* __restrict__ dx_column, int itimestep, int isfflx, int isftcflx, int n)
+#else
     real dx, int itimestep, int isfflx, int isftcflx, int n)
+#endif
 {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= n) return;
+#ifdef PHYSICS_CELL_DX
+    const real dx = dx_column[idx];  // RunConfig.physics_cell_dx
+#endif
 
     const real cp = 1004.5f, grav = 9.81f, r = 287.0f, rv = 461.6f;
     const real rovcp = r / cp, xlv = 2.5e6f;

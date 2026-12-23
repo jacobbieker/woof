@@ -611,7 +611,7 @@ def kernel_cache_platform(cache: Any) -> dict[str, Any]:
 
     Read here, not as a ``KernelCache`` method: ``cuda_backend/runtime.py`` is one of the sources the regional kernel
     set digests (``regional_admission.MINTED_KERNEL_SET_SHA256``), so a method added there lapses every minted
-    regional class and refuses every limited-area CUDA run.  THE BREAKAGE THIS PREVENTS: fix/hex-host-bound 6ce2da3e
+    regional class.  THE BREAKAGE THIS PREVENTS: fix/hex-host-bound 6ce2da3e
     added ``KernelCache.compile_platform`` and nine regional-mint / wheel-reach tests went red (2026-10-27).
     """
 

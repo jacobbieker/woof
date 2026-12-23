@@ -1,7 +1,7 @@
 """``physics_cell_dx`` on the device: the two orographic drags, through the generic column seam.
 
 * Unset and on against off with every spacing equal to the nominal: identical words.
-* Unset on a graded mesh: the words of on for the YSU drag, of off for GSL's.
+* Unset on a graded mesh: the words of on.
 * Graded: the drag's launch is recorded with the seam's own inputs and
   replayed once per spacing with one scalar ``dx``; a column's words must be
   those of the replay at its own spacing.
@@ -14,7 +14,7 @@ import pytest
 cp = pytest.importorskip("cupy")
 
 import mpas_column_physics_cases as cases  # noqa: E402
-from woof.core import terrain_drag  # noqa: E402
+from woof.core import physics, physics_cell_dx, terrain_drag  # noqa: E402
 
 NCOL = 13
 STEPS = 2
@@ -41,16 +41,16 @@ def test_a_uniform_mesh_keeps_every_word(drag):
         _same(off, cases.run(cp, _seam(drag, value, uniform), STEPS, NCOL), f"{drag} {value}")
 
 
-@pytest.mark.parametrize("drag,default", [("ysu-wrf471", "true"), ("gsl", "false")])
-def test_unset_a_graded_mesh_runs_the_drags_default(drag, default):
+@pytest.mark.parametrize("drag", sorted(DRAGS))
+def test_unset_a_graded_mesh_runs_the_per_cell_drag(drag, monkeypatch):
+    # True also moves the gust; hold it, so that only the drag is compared.
+    monkeypatch.setattr(physics, "physics_dx", lambda cfg, driver, shape: cfg.dx)
     unset, true, false = (_seam(drag, value, SPACING) for value in (None, True, False))
-    assert [seam.drag_spacing for seam in (unset, true, false)] == [
-        "per cell" if default == "true" else "one", "per cell", "one"]
+    assert [seam.drag_spacing for seam in (unset, true, false)] == ["per cell", "per cell", "one"]
     unset, true, false = (cases.run(cp, seam, STEPS, NCOL) for seam in (unset, true, false))
-    same, other = (true, false) if default == "true" else (false, true)
-    _same(same, unset, drag)
+    _same(true, unset, drag)
     with pytest.raises(AssertionError):
-        _same(other, unset, drag)
+        _same(false, unset, drag)
 
 
 def test_a_state_from_before_the_per_cell_drag_is_refused_by_name():
@@ -63,7 +63,7 @@ def test_a_state_from_before_the_per_cell_drag_is_refused_by_name():
         unset.restore_state(older)
     # Where nothing changed, the identity did not either.
     uniform = np.full(NCOL, 12000.0, np.float32)
-    for seam in (_seam("ysu-wrf471", None, uniform), _seam("gsl", None, SPACING)):
+    for seam in (_seam("ysu-wrf471", None, uniform), _seam("gsl", None, uniform)):
         assert "orographic_drag_spacing" not in seam.export_state()["identity"]
 
 
@@ -77,6 +77,73 @@ def _same(off, on, label):
                         f"{label} step {step} {name}")
 
 
+SURFACES = {
+    "revised-mm5": ("revised-mm5", {}), "mm5": ("classic-mm5", {}), "px": ("pleim-xiu", {}), "mynn": ("mynn", {}),
+}
+
+
+def _surface_run(surface, spacing, on=True, chunk=None):
+    name, extra = SURFACES[surface]
+    physics_keys = dict(cases.selections(("surface_layer",))[f"surface_layer.{name}"], **extra,
+                        **({"physics_cell_dx": True} if on else {}))
+    seam = cases.build(physics_keys, ncol=NCOL, dx_column_m=spacing,
+                       extra_surface=cases.SURFACE_PARTNERS.get(f"surface_layer.{name}"))
+    if chunk is not None:
+        seam._driver.state._mynn_rank_column_chunk = chunk
+    return cases.run(cp, seam, STEPS, NCOL)
+
+
+def _arrays(frame):
+    for group, value in frame.items():
+        for name, array in (value.items() if isinstance(value, dict) else ((group, value),)):
+            if isinstance(array, np.ndarray) and array.ndim and array.shape[-1] == NCOL:
+                yield f"{group}:{name}", array
+
+
+@pytest.mark.parametrize("surface", sorted(SURFACES))
+def test_a_uniform_mesh_keeps_every_surface_word(surface):
+    uniform = np.full(NCOL, 12000.0, np.float32)
+    off, on = _surface_run(surface, uniform, on=False), _surface_run(surface, uniform)
+    for step, (a, b) in enumerate(zip(off, on)):
+        right = dict(_arrays(b))
+        for name, value in _arrays(a):
+            assert value.tobytes() == right[name].tobytes(), f"{surface} step {step} {name}"
+
+
+@pytest.mark.parametrize("surface", sorted(SURFACES))
+def test_a_graded_surface_column_is_the_run_at_its_own_spacing(surface, monkeypatch):
+    graded = [dict(_arrays(frame)) for frame in _surface_run(surface, SPACING)]
+    spread = 0
+    for column in (0, 4, 8, NCOL - 1):
+        # The same run with one scalar where the switch hands the column array; every other reader keeps dx_m.
+        spacing = float(SPACING[column])
+        with monkeypatch.context() as patch:
+            for module in (physics, physics_cell_dx):
+                patch.setattr(module, "physics_dx", lambda cfg, driver, shape: spacing)
+            single = [dict(_arrays(frame)) for frame in _surface_run(surface, SPACING)]
+        for step, (a, b) in enumerate(zip(graded, single)):
+            for name, value in a.items():
+                assert value[..., column].tobytes() == b[name][..., column].tobytes(), f"{surface} {step} {name}"
+                spread += int(value.tobytes() != b[name].tobytes())
+    assert spread, "the spacing reached nothing"
+
+
+def test_the_mynn_boundary_layer_reads_the_columns_in_any_piece(monkeypatch):
+    step, seen = physics.mynn_pbl_step, []
+
+    def record(*args, **kwargs):
+        seen.append(cp.asnumpy(kwargs["dx"]).ravel())
+        return step(*args, **kwargs)
+
+    monkeypatch.setattr(physics, "mynn_pbl_step", record)
+    whole, pieces = _surface_run("mynn", SPACING), _surface_run("mynn", SPACING, chunk=5)
+    assert seen and all(np.array_equal(dx, SPACING) for dx in seen)
+    for a, b in zip(whole, pieces):
+        right = dict(_arrays(b))
+        for name, value in _arrays(a):
+            assert value.tobytes() == right[name].tobytes(), name
+
+
 def _copy(value):
     if isinstance(value, cp.ndarray):
         return value.copy()
@@ -85,6 +152,33 @@ def _copy(value):
     if isinstance(value, (tuple, list)):
         return type(value)(_copy(item) for item in value)
     return value
+
+
+def test_the_perturbed_mynn_surface_layer_reads_each_spacing(monkeypatch):
+    """spp_pbl builds its unit from edited source, so it is launched here on the seam's own inputs."""
+    from woof.core.mynn_sfclay import MYNN_SURFACE_OUTPUTS
+    launch, calls = physics.launch_mynn_surface_layer, []
+
+    def record(inputs, mol, ustm, result, **kwargs):
+        calls.append((_copy(inputs), mol.copy(), ustm.copy(), type(result), kwargs))
+        launch(inputs, mol, ustm, result, **kwargs)
+
+    monkeypatch.setattr(physics, "launch_mynn_surface_layer", record)
+    _surface_run("mynn", SPACING)
+    inputs, mol, ustm, kind, kwargs = calls[-1]
+    pattern = cp.asarray(np.linspace(-0.4, 0.4, NCOL), cp.float32).reshape(mol.shape)
+
+    def run(dx):
+        result = kind(**{name: cp.zeros_like(mol) for name in MYNN_SURFACE_OUTPUTS})
+        launch(_copy(inputs), mol.copy(), ustm.copy(), result,
+               **dict(kwargs, dx=dx, spp_pbl=1, pattern_spp_pbl=pattern))
+        return np.stack([cp.asnumpy(getattr(result, name)).ravel() for name in MYNN_SURFACE_OUTPUTS])
+
+    graded = run(cp.asarray(SPACING).reshape(mol.shape))
+    single = [run(float(spacing)) for spacing in SPACING]
+    for column, alone in enumerate(single):
+        assert graded[:, column].tobytes() == alone[:, column].tobytes(), column
+    assert (graded != single[0]).any(), "the spacing reached nothing"
 
 
 @pytest.mark.parametrize("drag", sorted(DRAGS))

@@ -1,13 +1,8 @@
 # Moving nests: a fine region that follows a storm
 
-**Known problem, with an opt-in fix (22 Dec 2026).** The time stepping a moving region runs on grows grid-scale noise where cells of
-two time steps meet, near the model top. It was seen on a 120 km global mesh with 55 levels and steps of 90 and
-180 s: over the top five levels, cell-to-cell noise in theta on the rings of cells at the boundary
-reached 0.94 K rms after 1 h (0.73 K with one step for all cells) and 3.7 K after 3 h (0.4 K), with single values up to
-39 K and 46 m/s. The fine class of that mesh was many small patches. With
-an MPAS suite, `--cards 2` or more gives every cell one step and has no such boundaries; with the WOOF physics a
-moving region has no such option. `WOOF_HEX_LTS_INTERFACE_DAMPING=off` takes away the cause on either; see
-`fullstep-local-timestep.md`. It has not been run on a moving region yet.
+A moving region runs on time-step classes. Since 23 Dec 2026 the divergence damping is off on the edges between two
+classes, which took away grid-scale noise there near the model top; runs from before have it. Figures, and which earlier
+results it touches: `fullstep-local-timestep.md`.
 
 `woof hex moving` keeps a fine region (for example 3 km, about 450 km in radius) inside a coarse
 global mesh (for example 48 km) on a moving storm. It is something MPAS-Atmosphere does not have.
@@ -96,7 +91,9 @@ woof hex moving fixed   --case CASE.json --casedir case/ --out fixed/ --hours 48
   `physics_args`; `--cards` refuses that by name.
 - `--scripted-track` replaces the tracker's fixes, never the policy. It is for machinery tests, and
   the receipt says so.
-- `--resume` continues a run whose controller died.
+- `--resume` continues a run whose controller died. It starts from the newest recovery seal
+  (`--seal-every-hours`) of the forecast that was running. Without one it starts from the state the last move left on
+  disk or, when that move stayed in memory (a resident process), from the newest state on disk before it.
 - `--engine` runs a woof checkout instead of the installed engine.
 
 **Outputs.** In the run folder:
@@ -146,6 +143,19 @@ convection_permitting with every scheme on the GPU, 2 h, one 357 km move at 1 h)
   convection_permitting, 600 s step, a seal at 13:10 resumed to 14:00: every history and diag word after
   the seal equals the uninterrupted run, on one card and on two same-host ranks (31.6 M words each,
   0 different). Exact mode keeps native MPAS's restart (its physics clock starts again).
+  That mesh has one time step. On time-step classes the seal also keeps each class's own copies and physics, in
+  `seal-SSSSSSSS.pkl.lts/`, and a recovery is word for word there too. Before, it held the global state alone and a
+  recovery was 0.024 K rms off in theta after 30 min.
+  Measured on a 240/60 km member of 16,798 cells with steps of 75, 150 and 300 s: a run killed at 4 h, resumed from its
+  3 h seal and moved twice after it, to 6 h: every history, diag and tracker word equals the uninterrupted run. The
+  class state adds 238 MB to a 525 MB seal and about 2 s to its writing (2 s without it).
+  A seal written before that still resumes; the forecast log says in one line that it holds no class state and that the
+  run does not match the uninterrupted one word for word. A run with one time step writes no class files.
+- **Move times can vary between runs.** A move that can wait is put off to the next check while its member is still
+  being prepared, and that depends on how busy the machine is. So two runs of one case, or a run and its recovery, can
+  move at different frames, and from then on their words differ. Repeatable move times today need the members, with
+  their overlap operators, prepared beforehand in `--members`: those are ready at once. A `move-deferred` line in
+  `controller.log` names a member that was not.
 - `woof hex moving check` (the same remap and dycore) passes: worst jolt 1.017.
 - Post-move jolt against a fixed-region run of the same case, per 225 s step: the largest surface
   pressure tendency is 1.38 times the fixed run's over the first 15 minutes and 0.69 times over

@@ -75,6 +75,11 @@ def wsm3_kernel(func: str, nz: int, conservative_surface: bool = False):
     compiled before the key existed (the matched WRF arithmetic).
     """
     capacity = _kernel_capacity(nz)
+    if capacity > _KMAX:
+        # Column arrays in a device workspace (woof.core.column_workspace).
+        from woof.core.column_workspace import unit_defines
+        return get_kernel_int_defines("wsm3", func, unit_defines("wsm3", nz) + (
+            (("WSM3_PLM_SURFACE", 1),) if conservative_surface else ()))
     if conservative_surface:
         defines = (() if capacity == _SHALLOW_KMAX
                    else (("WSM3_KMAX", capacity),))
@@ -115,10 +120,10 @@ def launch_wsm3(theta, qv, qc, qr, w, rho, pii, pressure, dz,
             "rainnc": rainnc, "rainncv": rainncv,
             "snownc": snownc, "snowncv": snowncv, "sr": sr}, (ny, nx))
     ncol = ny * nx
-    blocks = (ncol + _COLUMN_TPB - 1) // _COLUMN_TPB
     kernel = wsm3_kernel("wsm3_column", nz, conservative_surface)
-    kernel(
-        (blocks,), (_COLUMN_TPB,),
+    from woof.core.column_workspace import launch_columns
+    launch_columns(
+        kernel, "wsm3", nz, ncol,
         (theta, qv, qc, qr, w, rho, pressure, pii, dz,
          rainnc, rainncv, snownc, snowncv, sr,
          effc, effi, effs, _init_words_on_device(), DTYPE(dt),

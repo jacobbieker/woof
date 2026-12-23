@@ -34,7 +34,9 @@ from woof.core.wsm_family import (check_surface, check_volume, finish_fields,
 
 from woof.core.device_cache import cuda_cache
 from woof.core.wsm6_constants import (WSM6_BLOCK, WSM6_MAX_LEVELS,
+                                       WSM6_SHIPPED_KMAX,
                                        WSM6_TILE_BLOCKS_PER_SM,
+                                       wsm6_tile_limit,
                                        WSM6_VERTICAL_LEVEL_BOUNDS,
                                        WSM6R_RADII_F32,
                                        WSM6R_VERTICAL_LEVEL_BOUNDS,
@@ -93,12 +95,19 @@ def wsm6_radar_words_on_device(hail_opt: int, *, initialization="column_oracle")
     return words
 
 
+def _deep_defines(nz: int) -> tuple[tuple[str, int], ...]:
+    """The raised ``WSM6_KMAX`` ceiling a column above 256 levels needs."""
+    return ((("WSM6_KMAX", WSM6_MAX_LEVELS),)
+            if int(nz) > WSM6_SHIPPED_KMAX else ())
+
+
 def wsm6_kernel(func: str, nz: int, conservative_surface: bool = False):
     """``func`` from ``kernels/wsm6.cu`` for an ``nz``-level column.
 
-    One unit serves every admitted level count (2 <= nz <= 256): the column
-    arrays live in the launcher's workspace, so ``WSM6_KMAX`` is a refusal
-    ceiling and nothing is compiled per level count.  ``nz`` outside the
+    One unit serves 2 <= nz <= 256 and one more, the same statements with
+    the ceiling raised, serves 257 to 1,024: the column arrays live in the
+    launcher's workspace, so ``WSM6_KMAX`` is a refusal ceiling and nothing
+    is compiled per level count.  ``nz`` outside the
     bounds is refused here, by name, before anything compiles.
 
     ``conservative_surface`` is correct-mode finding WB5
@@ -106,10 +115,11 @@ def wsm6_kernel(func: str, nz: int, conservative_surface: bool = False):
     ``WSM6_PLM_SURFACE``.  False compiles exactly the unit this function
     compiled before the key existed.
     """
-    wsm6_workspace_extent(nz)               # the 2 <= nz <= 256 refusal
-    if conservative_surface:
-        return get_kernel_int_defines(
-            "wsm6", func, (("WSM6_PLM_SURFACE", 1),))
+    wsm6_workspace_extent(nz)               # the 2 <= nz <= 1024 refusal
+    defines = _deep_defines(nz) + (
+        (("WSM6_PLM_SURFACE", 1),) if conservative_surface else ())
+    if defines:
+        return get_kernel_int_defines("wsm6", func, defines)
     return get_kernel("wsm6", func)
 
 
@@ -201,7 +211,7 @@ def launch_wsm6(theta, qv, qc, qr, qi, qs, qg, rho, pii, pressure, dz,
     # launched with the same one-thread-one-column mapping, the tile passed
     # as a column OFFSET because a column tile of (nz, ny, nx) fields is
     # not contiguous.  The workspace returns to the pool with the call.
-    tile = wsm6_tile_columns(kernel, ncol)
+    tile = min(wsm6_tile_columns(kernel, ncol), wsm6_tile_limit(nz) or ncol)
     if tile < ncol and tile % _COLUMN_TPB:
         # The last block of a partial tile would run the next tile's first
         # columns as well, so they would be stepped twice (measured: 2.4 %
@@ -425,13 +435,13 @@ def _launch_wsm6_fast_graph(
     dev_id = int(cp.cuda.Device().id)
     ncol = ny * nx
     # One unit serves every admitted level count (the fork's workspace is runtime-nz):
-    # no WSM6_KMAX tier.
-    defs = (("WSM6_FAST_F32", 1), ("WSM6_MIN_BLOCKS", 5))
+    # no WSM6_KMAX tier, only its raised ceiling above 256 levels.
+    defs = (("WSM6_FAST_F32", 1), ("WSM6_MIN_BLOCKS", 5)) + _deep_defines(nz)
     if conservative_surface:
         defs = defs + (("WSM6_PLM_SURFACE", 1),)
     from woof.core import physics_fast
     kernel = physics_fast.get_kernel("wsm6", "wsm6_column_fast_dtptr", defs)
-    tile = wsm6_tile_columns(kernel, ncol)
+    tile = min(wsm6_tile_columns(kernel, ncol), wsm6_tile_limit(nz) or ncol)
     if tile < ncol and tile % _COLUMN_TPB:
         raise ValueError(f"WSM6 tile {tile} must be a multiple of "
                          f"{_COLUMN_TPB} columns when it splits the mesh")

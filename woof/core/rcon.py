@@ -17,6 +17,23 @@ SURFACE = "nwfa2d nifa2d nbca2d rainnc rainncv cloudnc snownc snowncv graupelnc 
 DIAGNOSTIC = "refl_10cm re_cloud re_ice re_snow".split()
 
 
+#: Where the stream comes from, for every refusal that names it.
+TABLE_SOURCE = (
+    "woof does not ship this file, no download exists and no shipped tool builds it: it is the "
+    "scheme's lookup tables as a native WRF 4.7.1 build holds them after initialization "
+    "(docs/public/misc-wrf471.md, woof/data/rcon/table-schema.json)")
+
+
+def metal_refusal() -> str | None:
+    """Why RCON does not run on the Metal backend, or None on another."""
+    from woof import backend
+    if (backend._active or backend.requested()) != "mlx":
+        return None
+    return ("RCON microphysics (mp_physics=29) is not available on the Metal backend: its column "
+            "kernel does not compile there and its results are unchecked; run it on CUDA, or "
+            "select mp_physics=28")
+
+
 def table_root():
     return Path(os.environ.get("WOOF_RCON_TABLE_ROOT", Path.home()/".woof/tables/rcon"))
 
@@ -65,6 +82,9 @@ def module(device, capacity):
 def launch_driver(fields,dt,*,aer=1,wif=1,do_refl=False,do_radii=True,ke_diag=None,root=None):
     """Complete native driver boundary; arrays are C-order (k,j,i), radii m."""
     import cupy as cp
+    if (refusal:=metal_refusal()) is not None:
+        from woof.config import ConfigurationRefused
+        raise ConfigurationRefused(refusal)
     nz=int(fields["qv"].shape[0]);columns=int(fields["qv"].size//nz)
     from woof.core import column_workspace
     if not 1 <= nz <= column_workspace.MAX_LEVELS:

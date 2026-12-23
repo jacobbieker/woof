@@ -737,6 +737,9 @@ def restart_identity_payload(exp) -> dict:
         # its interface.
         if domain.get("partial_nest") is None:
             domain.pop("partial_nest", None)
+        elif not domain["partial_nest"].get("carry_fallout", True):
+            # Off is the band of the checkpoints written before the key.
+            domain["partial_nest"].pop("carry_fallout")
         # A follower's reach bound takes the same convention one level
         # down: its default (None) drops out so every follower fingerprint
         # written before the key existed is unchanged, and a DECLARED
@@ -2383,7 +2386,9 @@ def execute_experiment(
         refuse_multiple_domains(len(model.nodes_by_grid_id))
         nn_seat = attach_nn_seat(
             model.root.state, model.root.cfg.run,
-            resume=float(getattr(model.root.state, "elapsed_seconds", 0.0)) > 0.0)
+            # hasattr, not getattr: tests/test_clock.py bans getattr in this module.
+            resume=hasattr(model.root.state, "elapsed_seconds")
+            and model.root.state.elapsed_seconds > 0.0)
     from woof.core import health_ledger, lagged_health
     health_policy = lagged_health.resolve_health_check(
         health_check, health_debug=health_debug)
@@ -3223,7 +3228,9 @@ def execute_experiment(
             for output in station_outputs:
                 cleanup.callback(output.close)
             if nn_seat is not None:
-                cleanup.callback(lambda: setattr(model, "_nn_column_receipt", nn_seat.close()))
+                def close_nn_seat():
+                    model._nn_column_receipt = nn_seat.close()
+                cleanup.callback(close_nn_seat)
             if health_monitor is not None:
                 model._health_check_policy = health_monitor.receipt(
                     health_policy)

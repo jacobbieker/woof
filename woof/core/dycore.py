@@ -1522,8 +1522,7 @@ def _smag_deform_hat_enabled() -> bool:
     forced = os.environ.get("WOOF_SMAG_DEFORM_HAT", "").strip().lower()
     if forced:
         return forced not in ("0", "false", "no", "off")
-    from woof.core import launch_observer
-    if launch_observer.OBSERVER is not None:
+    if _launch_stream_recorded():
         # a recording adjoint (woof.ad.regional) has handlers for wrf_smag_deform, not the
         # stored-hat pair; the words are the same either way (tests/test_smag_deform_hat.py)
         return False
@@ -1855,7 +1854,7 @@ def launch_wrf_tke_km(state: DomainState, cfg: RunConfig,
     # statements on the stored words.
     faces = []
     rhs_name, rhs_module = "wrf_tke_rhs", "smag2d"
-    if _tke_faces_enabled():
+    if _tke_faces_enabled() and not _launch_stream_recorded():
         d13 = state.scratch((nz, ny, nx + 1), "smag_fx_1")
         d23 = state.scratch((nz, ny + 1, nx), "smag_fy_1")
         get_kernel("smag2d_tke_faces", "wrf_tke_defor_faces")(
@@ -1990,7 +1989,7 @@ def _smag_vd_s_multi_rows(rows, khv, nz, ny, nx) -> bool:
     arrays of the mass shape, no two rows adding into one buffer, and no
     row reading another row's tendency (the per-row launches would have
     seen the earlier rows' increments)."""
-    if not rows or not SMAG_VD_MULTI_ENABLED:
+    if not rows or not SMAG_VD_MULTI_ENABLED or _launch_stream_recorded():
         return False
     shape = (nz, ny, nx)
     arrays = [a for f, tend, _full in rows for a in (f, tend)] + [khv]

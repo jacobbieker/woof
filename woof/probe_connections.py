@@ -64,7 +64,8 @@ REUSE_BODY_BYTES = 64 * 1024
 _STALE = (http.client.RemoteDisconnected, http.client.BadStatusLine,
           ConnectionResetError, ConnectionAbortedError, BrokenPipeError)
 
-_lock = threading.Lock()
+# Re-entrant: a response's __del__ can return its connection on a thread already inside the pool.
+_lock = threading.RLock()
 _idle: dict[tuple[str, str, int], list[tuple[float, http.client.HTTPConnection]]] = {}
 _context: ssl.SSLContext | None = None
 
@@ -186,9 +187,10 @@ def _finish(key, connection, response) -> bytes:
 def close_idle() -> None:
     """Close every idle probe connection (tests, and a process winding down)."""
 
+    stacks = []
     with _lock:
-        stacks = list(_idle.values())
-        _idle.clear()
+        while _idle:     # one at a time: a connection returned meanwhile is closed too, not cleared away
+            stacks.append(_idle.popitem()[1])
     for stack in stacks:
         for _, connection in stack:
             connection.close()

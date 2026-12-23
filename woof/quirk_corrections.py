@@ -184,10 +184,11 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "what that level still holds and loses the rest",
         active=lambda get: int(get("mp_physics") or 0) == 26 and get("wdm7_version") == "wrf_481"),
     QuirkCorrection(
-        "nest_keeps_parent_ice", "wrf", False, True, "mp_physics = 1 on a nest (nested = true)",
-        "a two-way Kessler nest leaves its Thompson parent's ice alone and holds the parent's microphysics "
-        "on the columns it feeds back, where its zero ice was written over the parent's",
-        active=lambda get: int(get("mp_physics") or 0) == 1 and bool(get("nested")) and bool(get("moist"))),
+        "nest_keeps_parent_ice", "wrf", False, True, "mp_physics = 1 or 4 on a nest (nested = true)",
+        "a two-way Kessler nest leaves its Thompson parent's ice alone, and a WSM5 nest its parent's graupel and "
+        "hail, with the parent's microphysics held on the columns it feeds back, where the zero of a species it "
+        "lacks was written over the parent's",
+        active=lambda get: int(get("mp_physics") or 0) in (1, 4) and bool(get("nested")) and bool(get("moist"))),
     # hex (MPAS) regional route
     QuirkCorrection(
         "undriven_species_boundary", "hex", "free", "wrf-flow-dependent", "regional mesh (--lbc-dir)",
@@ -358,6 +359,12 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "config_use_gotm with len_scale_method = 6 (E3SM v3.2.0 ocean)",
         "a parcel's rise that GOTM makes negative, where a layer is thicker than those the parcel crossed before it, "
         "ends inside that layer, where its energy is used up; E3SM's length is the root of a negative number there"),
+    QuirkCorrection(
+        "woof_e3sm_gotm_length_search", "mpas_ocean", "gotm", "energy",
+        "config_use_gotm with len_scale_method = 6 (E3SM v3.2.0 ocean)",
+        "the distances a parcel can rise and sink both end where its energy is used up, or with the last layer; E3SM's rise leaves out the "
+        "layer it ends in, and its search downwards has the wrong sign and starts one layer too low, so that in "
+        "stable water it runs almost to the bottom"),
     QuirkCorrection(
         "woof_e3sm_filter_btr_tend", "mpas_ocean", "e3sm", "column",
         "config_filter_btr_mode with 'RK4' (E3SM v3.2.0 ocean)",

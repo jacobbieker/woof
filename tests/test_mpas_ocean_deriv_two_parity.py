@@ -1,7 +1,7 @@
 """MPAS-Ocean's ``mpas_initialize_deriv_two`` on spheres, word for word against v8.4.2, at RKIND 4 and 8.
 
 The reference is v8.4.2's routine with the polynomial fit and sphere geometry it calls cut verbatim (gfortran -O0
--ffp-contract=off), driven by ``tools/mpas_ocean_oracle/run_deriv_two.F90`` on closed spherical Voronoi meshes (unit
+-ffp-contract=off -ffrontend-optimize, default reals promoted at RKIND 8 as MPAS's Makefile does), driven by ``tools/mpas_ocean_oracle/run_deriv_two.F90`` on closed spherical Voronoi meshes (unit
 and Earth radius, zoomed, and one with a halo the fit skips); fixture tests/data/oracles/mpas_ocean_deriv_two. The
 port is ``woof.hex.mpas_ocean.mesh_init_v842.initialize_deriv_two``.
 
@@ -76,18 +76,6 @@ def _gpu(precision):
 
 
 @requires_gpu
-@pytest.mark.parametrize("precision, bound", [("r4", 1.0e-5), ("r8", 1.0e-13)])
-def test_gpu_agrees_with_the_v842_oracle_to_rounding(precision, bound):
-    """The fit's conditioning amplifies a last-bit difference (asin and the sphere geometry) to ~20 ulp of the
-    largest word, so the bound is on the error relative to the largest word of the case."""
-    for name, got, want in _gpu(precision):
-        assert np.abs(got - want).max() <= bound * np.abs(want).max(), name
-
-
-@requires_gpu
-@pytest.mark.xfail(reason="the sphere fit is not word for word with the Fortran's glibc asin/sin/cos (measured on "
-                          "Metal, RKIND 4 and 8, 2026-12-21; the CUDA words are unmeasured): the fixture is the "
-                          "reference a port of the fit is graded against", strict=False)
 @pytest.mark.parametrize("precision", BOTH)
 def test_gpu_matches_the_v842_oracle_word_for_word(precision):
     bad = {name: n for name, got, want in _gpu(precision) if (n := oo.word_mismatches(got, want))}

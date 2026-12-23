@@ -374,7 +374,7 @@ def read_orographic_statistics(
             f"'*{spec['file_suffix']}' statistics file",
             f"the mesh's {spec['file_suffix']} file",
         )
-    if spec["file"] == "surface_statics":
+    if spec.get("file") == "surface_statics":
         # A statistic that rides in the surface statics file (topo_wind = 1's
         # VAR_SSO) is held to this run's cells and static as every input of
         # that file is (woof.hex.surface_inputs.verify_sidecar).
@@ -1879,11 +1879,19 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         (woof.core.fast_sbm_runtime.apply refuses a due frame; obsop's cited
         absence), and a 1 h hex run stopped at its history step (3570 s) of
         the option matrix: its frames carry the allocated default.
+        Eta (95) and MAD-WRF (96) are WRF's cited absences
+        (woof.core.refl.SCHEME_ABSENT_REFL_10CM): neither scheme stashes a
+        field, and an Eta hour stopped at its first radar step (1500 s) on
+        "no microphysics-time field is stashed".  CAM-MG (11) is a cited
+        absence too, but its scheme stashes WRF's zero field itself.
         """
 
         if self._constructor.physics is None:
             return super().computes_reflectivity()
-        return int(dict(self._constructor.physics).get("mp_physics", 1)) not in (0, 30)
+        from woof.core.refl import SCHEME_ABSENT_REFL_10CM
+
+        mp_physics = int(dict(self._constructor.physics).get("mp_physics", 1))
+        return mp_physics != 30 and (mp_physics == 11 or mp_physics not in SCHEME_ABSENT_REFL_10CM)
 
     def runs_microphysics(self) -> bool:
         """False only on the generic seam with microphysics off (mp_physics=0).

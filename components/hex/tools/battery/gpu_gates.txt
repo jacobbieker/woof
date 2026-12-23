@@ -272,6 +272,9 @@ tests/test_mpas_rrtmg_spectral_output.py
 tests/test_mpas_shcu_deng_v842.py
 tests/test_mpas_solar_diagnostics.py
 tests/test_mpas_wrfsolar_eps_v842.py
+tests/test_mpas_madwrf_v842.py
+tests/test_mpas_wrf_radiation_v842.py
+tests/test_mpas_wrf_eclipse_history_v842.py
 tests/test_partial_nest_envelope_v841.py
 tests/test_partial_nest_kernels_v841.py
 tests/test_partial_nest_oracle_v841.py
@@ -463,3 +466,7 @@ tests/test_ocean_coupled_mevp_fused_brackish.py
 
 # 0.7.8: the Wave-5 fast kernels (WOOF_HEX_FAST_WAVE5) word for word against the kernels they replace (CuPy, a card).
 tests/test_fast_wave5_gpu.py
+
+# The column route on a card: the cumulus moisture forcing, and the mountain drag on each cell's own spacing.
+tests/test_column_route_moisture_forcing_gpu.py
+tests/test_physics_cell_dx_mpas_gpu.py

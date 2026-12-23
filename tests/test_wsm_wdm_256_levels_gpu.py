@@ -328,7 +328,7 @@ def test_the_deeper_tiers_move_no_bits_at_or_below_the_old_ceiling(
 # 3. Bounds, registry, preflight
 # ---------------------------------------------------------------------------
 
-def test_the_contract_registry_and_ladders_say_256():
+def test_the_in_frame_ladders_end_at_256():
     import json
     from pathlib import Path
 
@@ -339,12 +339,10 @@ def test_the_contract_registry_and_ladders_say_256():
     from woof.core import wsm_family
     from woof import physics_vertical_contract as contract
 
-    assert wsm3.WSM3_VERTICAL_LEVEL_BOUNDS == (2, DEEP)
-    assert wsm6.WSM5_VERTICAL_LEVEL_BOUNDS == (2, DEEP)
-    assert wdm.WDM5_VERTICAL_LEVEL_BOUNDS == (2, DEEP)
-    assert wdm.WDM7_VERTICAL_LEVEL_BOUNDS == (2, DEEP)
-    assert contract.WSM7_VERTICAL_LEVEL_BOUNDS == (2, DEEP)
-    assert wdm.WDM_SCHEMES[26].vertical_level_bounds == (2, DEEP)
+    # The ceilings moved on to 1,024 (test_wsm_wdm_1024_levels_gpu.py); the
+    # in-frame ladders still end at 256.
+    assert contract.WSM7_VERTICAL_LEVEL_BOUNDS == (2, 1024)
+    assert wdm.WDM_SCHEMES[26].vertical_level_bounds == (2, 1024)
     for ladder in (wsm3.WSM3_KERNEL_LEVEL_TIERS,
                    wsm6.WSM5_KERNEL_LEVEL_TIERS,
                    wdm.WDM5_KERNEL_LEVEL_TIERS,
@@ -357,21 +355,21 @@ def test_the_contract_registry_and_ladders_say_256():
     for fn in (wsm3.wsm3_level_tier, wsm6.wsm5_level_tier,
                wdm.wdm5_level_tier, wdm.wdm6_level_tier):
         with pytest.raises(ValueError):
-            fn(DEEP + 1)
+            fn(1025)
     registry = json.loads((Path(woof.__file__).parent
                            / "physics_registry_v2.json").read_text())
     options = registry["components"]["microphysics"]["options"]
     for key in ("wsm3-mp3", "wsm5-mp4", "wsm7-mp24", "wdm5-mp14",
                 "wdm7-mp26"):
         assert options[key]["consumers"]["vertical_level_bounds"][
-            "maximum"] == DEEP, key
+            "maximum"] == 1024, key
 
 
 def test_hex_follows_the_new_bounds():
     """Hex runs these through the generic column seam (``engine_validated``):
     its own ceiling term is the structural 256 and the seam's resolved-physics
-    vertical preflight, which reads the contract rows, admits 256 levels and
-    refuses 257 for each scheme."""
+    vertical preflight, which reads the contract rows, admits 1,024 levels
+    and refuses 1,025 for each scheme."""
     from woof.hex.vertical_spec import (
         hex_column_level_ceiling, hex_column_level_terms)
     from woof.physics_compat import validate_resolved_physics_vertical_levels
@@ -382,10 +380,10 @@ def test_hex_follows_the_new_bounds():
         microphysics="wsm5-mp4", pbl=None, engine_validated=True) == (
             ("the hex column (dycore and YSU-GWDO)", DEEP),)
     for mp in (3, 4, 14, 24, 26):
-        validate_resolved_physics_vertical_levels({"mp_physics": mp, "nz": DEEP})
+        validate_resolved_physics_vertical_levels({"mp_physics": mp, "nz": 1024})
         with pytest.raises(PhysicsVerticalPreflightError):
             validate_resolved_physics_vertical_levels(
-                {"mp_physics": mp, "nz": DEEP + 1})
+                {"mp_physics": mp, "nz": 1025})
 
 
 def test_preflight_prices_the_deeper_frames():

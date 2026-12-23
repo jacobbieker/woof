@@ -123,3 +123,26 @@ def test_resolved_native_defaults_are_consumed_without_dropping_explicit_fire_va
 def test_native_eta_sentinel_uses_procedural_vertical_grid(tmp_path):
     path = write(tmp_path, NATIVE.replace("sr_x=2", "eta_levels=-1., sr_x=2"))
     assert load_native_configuration(path).eta_levels is None
+
+
+@pytest.mark.parametrize("run_seconds,resume_step", [(8.0, 0), (7.0, 0), (8.0, 6)])
+def test_firebrand_landing_alarm_rings_in_the_step_before_each_frame(tmp_path, run_seconds, resume_step):
+    """The alarm against the frames run_ideal writes, WRF's Is_alarm_tstep and woof run's rule."""
+    from woof.fire_ideal import _history_after_step
+    from woof.runtime import refl_10cm_due
+
+    cfg = replace(load_native_configuration(write(tmp_path)), run_seconds=run_seconds, output_interval_s=2.0)
+    clock = _make_clock(cfg, datetime(1, 1, 1))
+    steps, every = round(run_seconds / cfg.dt), round(cfg.output_interval_s / cfg.dt)
+    clock.ticks, clock.step_count = resume_step * clock.step_ticks, resume_step
+    previous_ring = resume_step // every * every
+    for number in range(resume_step, steps):
+        due = _history_after_step(clock)
+        # module_domain.F: PrevRingTime + RingInterval <= CurrTime + TimeStep.
+        wrf = previous_ring + every <= number + 1
+        previous_ring = number + 1 if wrf else previous_ring
+        clock.advance()
+        assert due == (clock.history_due() or clock.at_stop_time)
+        assert due == refl_10cm_due(number, 0, every, 1, final_outer_step=steps)
+        assert due == (wrf or number + 1 == steps)
+    assert clock.at_stop_time

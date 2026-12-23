@@ -6,10 +6,10 @@ read the per-column spacing the cumulus schemes already have instead (the
 driver's ``gf_dx_column``, metres).  Their kernels then compile with
 :data:`CELL_DX_DEFINE`; without it each unit is the program it was.
 
-* unset (the default): the YSU drag (``gwd_opt = 1``) reads each cell's spacing
-  wherever the columns differ from ``dx``, in correct and exact mode;
-* ``false``: one spacing for every cell, the rule before 2026-12-22;
-* ``true``: every selected scheme it serves, the GSL drag included.  Refused where there is none.
+* unset (the default): the orographic drag reads each cell's spacing wherever
+  the columns differ from ``dx``, in correct and exact mode;
+* ``false``: one spacing for every cell, the rule before 2026-12-23;
+* ``true``: every selected scheme it serves.  Refused where there is none.
 
 Only the hex column route has ``gf_dx_column``, so nothing changes on a
 lat-lon grid; on a uniform mesh the drag keeps the one ``dx`` and its unit.
@@ -18,8 +18,10 @@ This is what MPAS does: v8.4.2 hands both drags ``dx_p = len_disp /
 meshDensity**0.25`` per cell (mpas_atmphys_driver_gwdo.F:533,765,788).  WRF
 hands ``gwdo`` an array, ``dx2d``, but fills it with the one DX
 (module_physics_init.F:5870-5892 at v4.8.1), and ``gwdo_gsl`` the scalar,
-which is right on its own uniform grid.  Cumulus has its own switch,
-``cumulus_cell_dx`` (:mod:`woof.core.cumulus_cell_dx`).
+which is right on its own uniform grid.  MPAS also hands its MM5, revised
+MM5 and MYNN surface layers and its MYNN PBL each cell's spacing.  Pleim-Xiu is not in MPAS:
+there ``true`` leaves WRF's words in exact mode too.  Cumulus has its own
+switch, ``cumulus_cell_dx`` (:mod:`woof.core.cumulus_cell_dx`).
 """
 from __future__ import annotations
 
@@ -30,10 +32,20 @@ CELL_DX_DEFINE = "#define PHYSICS_CELL_DX 1\n"
 SERVED = {
     ("gwd_opt", 1): "the KIM/YSU orographic drag",
     ("gwd_opt", 3): "the GSL orographic drag",
+    ("bl_pbl_physics", 5): "the MYNN boundary layer and its mass flux",
+    ("sf_sfclay_physics", 1): "the revised MM5 surface layer's subgrid gust",
+    ("sf_sfclay_physics", 5): "the MYNN surface layer's subgrid gust",
+    ("sf_sfclay_physics", 7): "the Pleim-Xiu surface layer's subgrid gust",
+    ("sf_sfclay_physics", 91): "the MM5 surface layer's subgrid gust",
 }
 
 #: The ``gwd_opt`` values whose drag reads each cell's spacing when the key is unset.
-DRAG_DEFAULT = (1,)
+DRAG_DEFAULT = (1, 3)
+
+
+def _own_physics(cfg) -> bool:
+    """GFS v17's physics group runs in place of the driver's, with its own drag on each cell's spacing."""
+    return getattr(cfg, "physics_order", "wrf") == "gfs_v17_group"
 
 
 def cell_dx_refusal(cfg) -> str | None:
@@ -43,11 +55,17 @@ def cell_dx_refusal(cfg) -> str | None:
         return "physics_cell_dx must be true or false (or left unset)"
     if not value:
         return None
+    if _own_physics(cfg):
+        return ("physics_cell_dx = true with the gfs_v17 suite: it runs its own physics, which reads each cell's "
+                "spacing already, so the switch would change nothing")
     if not any(int(getattr(cfg, key, 0) or 0) == number for key, number in SERVED):
         served = ", ".join(f"{key} = {number} ({what})"
                            for (key, number), what in SERVED.items())
         return ("physics_cell_dx = true, but no selected scheme reads it, so "
                 f"the switch would change nothing. It serves {served}")
+    if int(getattr(cfg, "pbl3d_opt", 0) or 0):
+        return ("physics_cell_dx = true with pbl3d_opt = 1: its TKE step still "
+                "reads the one nominal dx, so MYNN would mix the two")
     return None
 
 
@@ -62,7 +80,7 @@ def drag_spacing(cfg) -> str | None:
 
     The rule and not its effect, so every rank and time-step class of a run names the same one."""
     option = int(getattr(cfg, "gwd_opt", 0) or 0)
-    if ("gwd_opt", option) not in SERVED:
+    if ("gwd_opt", option) not in SERVED or _own_physics(cfg):
         return None
     value = getattr(cfg, "physics_cell_dx", None)
     wanted = option in DRAG_DEFAULT if value is None else value
