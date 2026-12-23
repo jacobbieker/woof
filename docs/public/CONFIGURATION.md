@@ -1638,8 +1638,9 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 A checkpoint resumes only under the arithmetic it was written with; a
 mismatch is refused, and the refusal names the key to set. A checkpoint from
 before `gf_thin_layer_downdraft` or `temf_calm_exchange_floor` existed resumes
-without that correction, with one line saying so; a configuration that turns the
-key on itself is refused.
+without that correction, with one line saying so, also under
+`woof_quirk_corrections = "all"`; a configuration that names the key and turns
+it on is refused.
 
 Data assimilation (`woof var`, docs/var.md) takes its WRFDA quirks as
 options, not `[shared]` keys. Hybrid 4D-Var (`--4dvar` with an ensemble,

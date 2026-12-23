@@ -213,6 +213,8 @@ def run_ideal(config, *, sounding, input_directory, outdir, namelist=False,
         if run_seconds is not None:
             changes["run_seconds"] = float(run_seconds)
         cfg = validate_run_config(replace(cfg, **changes), native_fire_ideal=True)
+    from woof.quirk_corrections import keep_run_checkpoint_corrections
+    cfg = keep_run_checkpoint_corrections(cfg, restart, config)
     if cfg.use_adaptive_time_step:
         raise ValueError(
             "fire-ideal uses the native fixed ideal clock; adaptive nested "
