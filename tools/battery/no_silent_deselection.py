@@ -26,9 +26,11 @@ and contributed nothing to the CPU leg.  A reader trained to accept exit 5
 cannot see a third one arrive.  Both were moved to
 ``tools/battery/gpu_shard_files.txt`` in the commit that added this plugin,
 so they needed no ``ZERO_COLLECT_ALLOWED`` row and every listed file must
-speak.  Two exceptions, each named when it is used: a row of that table, and a
-file that cannot be imported because this tree leaves its subject out
-(tests/_woof_left_out.txt; the root conftest.py reports the file and the rule).
+speak.  Two exceptions in this tree, each named when it is used: a row of that
+table, and a file that cannot be imported because this tree leaves its subject
+out (tests/_woof_left_out.txt; the root conftest.py reports the file and the
+rule).  On an install without cupy, tests/conftest.py also adds the modules
+that need it, for that session only.
 
 So the mark that silently retires a whole suite was invisible, and the way to
 retire any suite was to add one line.
@@ -79,7 +81,7 @@ ZERO_COLLECT_ALLOWED: dict[str, str] = {
     "tests/test_publish_dist_shape_agreement.py":
         "skips itself as a whole: it pins the engine's four-wheel PyPI publication, and Recast WOOF publishes "
         "through its own workflows; it runs in the engine's tree",
-    # NOTHING ELSE, AND THAT IS THE POINT.  The two files that would have been here
+    # NOTHING ELSE IS WRITTEN HERE, AND THAT IS THE POINT.  The two files that would have been here
     # -- tests/test_anisotropic_mixing_w_stability.py (0 of 2 collected on the
     # CPU leg) and tests/test_dycore_advective_forcing_export.py (0 of 9) --
     # were moved to tools/battery/gpu_shard_files.txt in the same commit that
@@ -88,9 +90,12 @@ ZERO_COLLECT_ALLOWED: dict[str, str] = {
     # leg's name in the reason, and delete the entry when the move happens.
 }
 
+#: The rows written above; tests/conftest.py may add others while a session runs.
+DECLARED_HERE = frozenset(ZERO_COLLECT_ALLOWED)
+
 CENSUS_RELATIVE = "tools/battery/list_census.json"
 
-#: How the guard names a file that may collect nothing here; the census recorder reads these lines.
+#: How the guard names a file that this tree, on any install, cannot collect; the census recorder reads these lines.
 EXCUSED = "NOT COLLECTED IN THIS TREE  "
 
 
@@ -185,8 +190,11 @@ class _Guard:
         absent = self.requested - set(self.contributed)
         excused = {rel: reason for rel, reason in {**ZERO_COLLECT_ALLOWED, **self.left_out}.items()
                    if rel in absent}
-        if excused:
-            print("\n" + "\n".join(f"{EXCUSED}{rel}: {excused[rel]}" for rel in sorted(excused)))
+        # A row tests/conftest.py adds for an install without cupy is a fact of the install, not of the tree: it
+        # keeps the leg from failing, but it is not printed, so the census recorder still refuses that file's zero.
+        of_this_tree = sorted(set(excused) & (DECLARED_HERE | set(self.left_out)))
+        if of_this_tree:
+            print("\n" + "\n".join(f"{EXCUSED}{rel}: {excused[rel]}" for rel in of_this_tree))
         silent = sorted(absent - set(excused))
         if silent:
             lines += ["", "SILENT DESELECTION -- these files were run and "

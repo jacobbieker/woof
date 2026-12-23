@@ -153,6 +153,42 @@ def test_the_guard_excuses_a_left_out_file_and_no_other(excused, capsys):
     assert ("SILENT DESELECTION" in said) is not excused
 
 
+def test_a_module_dropped_for_want_of_cupy_is_not_a_fact_of_the_tree(capsys, monkeypatch):
+    """The leg may pass without it; the recorder must not keep an old count for it."""
+    from types import SimpleNamespace
+    from tools.battery import no_silent_deselection as module
+
+    monkeypatch.setitem(module.ZERO_COLLECT_ALLOWED, "tests/test_x.py", "no cupy in this install")
+    guard = module._Guard()
+    guard.requested = {"tests/test_x.py"}
+    session = SimpleNamespace(exitstatus=0)
+    guard.pytest_sessionfinish(session, 0)
+    assert session.exitstatus == 0
+    assert module.EXCUSED not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("body, silent", [
+    ("import woof.gui\n", False),
+    ("try:\n    import woof.gui\nexcept ImportError:\n    raise RuntimeError('a defect')\n", True),
+])
+def test_a_defect_raised_beside_a_left_out_import_is_not_excused(tmp_path, body, silent):
+    import subprocess
+    import sys
+
+    sys.path.insert(0, str(REPOSITORY_ROOT / "tests"))
+    from _woof_snapshot import left_out
+    if not left_out("woof/gui"):
+        pytest.skip("this tree carries woof/gui")
+    path = tmp_path / "test_probe.py"
+    path.write_text(body + "def test_a(): pass\n", encoding="utf-8")
+    run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "conftest",
+                          "-p", "tools.battery.no_silent_deselection", "--collect-only",
+                          f"--rootdir={REPOSITORY_ROOT}", str(path)],
+                         cwd=REPOSITORY_ROOT, capture_output=True, text=True)
+    assert "Skipped" in run.stdout or "skipped" in run.stdout or "no tests" in run.stdout, run.stderr[-2000:]
+    assert ("SILENT DESELECTION" in run.stdout) is silent, run.stdout[-3000:] + run.stderr[-2000:]
+
+
 def test_a_file_whose_subject_this_tree_leaves_out_is_named_and_does_not_fail_the_leg():
     import os
     import subprocess

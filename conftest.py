@@ -146,6 +146,9 @@ if pytest is not None:
                     report.longrepr = (str(collector.path), 0, f"Skipped: {reason}")
                     report.result = []
                     guard = collector.config.pluginmanager.get_plugin("no_silent_deselection_guard")
-                    if guard is not None:
+                    # Only a failed import or read itself (pytest wraps an import's in CollectError): another
+                    # error raised while handling one is a defect.
+                    origin = failure.__cause__ if isinstance(failure, collector.CollectError) else failure
+                    if guard is not None and isinstance(origin, (ImportError, OSError)):
                         guard.leave_out(collector.path, reason)
         return report
