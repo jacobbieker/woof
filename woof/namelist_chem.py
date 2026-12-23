@@ -482,12 +482,15 @@ def _refuse_defaulted_switch(chem_set, switches, entries, error) -> None:
 #: aer_drydep_opt = 1 is GOCART's driver for gocart sets and sorgam_depdriver
 #: (VDVG_2) for RADM2SORG (dry_dep_driver.F:494-534); phot_opt = 3 is
 #: Fast-TUV (PHOTOLYSIS_FTUV); emiss_opt = 3 is the eradmsorg package
-#: (registry.chem:4055).
+#: (registry.chem:4055); emiss_opt = 6 is gocart_ecptec (registry.chem:4073),
+#: whose GOCART_SIMPLE block (emissions_driver.F:1631-1652, WRF 4.8.1) is
+#: emission.inventory.
 PROCESS_SWITCH_CARRIERS = {"gas_drydep_opt": {"drydep.wesely": 1},
                            "aer_drydep_opt": {"drydep.gocart": 1,
                                               "drydep.sorgam": 1},
                            "phot_opt": {"photolysis.ftuv": 3},
-                           "emiss_opt": {"emission.radm2": 3},
+                           "emiss_opt": {"emission.radm2": 3,
+                                         "emission.inventory": 6},
                            "gas_ic_opt": {"chem.radm2": 1},
                            "aer_ic_opt": {"aerosol.sorgam": 1}}
 CHEM_PROCESS_PATH = {"drydep.wesely": "core/chem_drydep_gas.py",
@@ -495,6 +498,7 @@ CHEM_PROCESS_PATH = {"drydep.wesely": "core/chem_drydep_gas.py",
                      "drydep.sorgam": "core/chem_sorgam_drydep.py",
                      "photolysis.ftuv": "core/chem_ftuv.py",
                      "emission.radm2": "core/chem_radm2_emiss.py",
+                     "emission.inventory": "core/chem_inventory.py",
                      "chem.radm2": "core/chem_radm2.py (cold_start: "
                                    "make_chem_profile)",
                      "aerosol.sorgam": "core/chem_sorgam.py (cold_start: "
@@ -502,7 +506,7 @@ CHEM_PROCESS_PATH = {"drydep.wesely": "core/chem_drydep_gas.py",
 #: Carried emission processes that emit only from the inventory sources the
 #: switch enables (_sources_for): with the switch at 0 nothing is enabled and
 #: nothing is emitted, WRF's own emiss_opt = 0.
-SOURCE_GATED_PROCESSES = frozenset({"emission.radm2"})
+SOURCE_GATED_PROCESSES = frozenset({"emission.radm2", "emission.inventory"})
 
 
 def _runs(chem_set: str, process: str) -> bool:
@@ -550,8 +554,11 @@ EMISSION_SWITCHES = {"emission.fire": "biomass_burn_opt",
 #: of one species are never both on.
 #: The smoke row's fire sources likewise (rave-3km first, the operational
 #: HRRR/RRFS namelists' fire product; gbbepx is the smoke set's default when
-#: a hand-written config names none): one fire source per row.
-FIRST_SOURCE_ONLY = frozenset({"emission.radm2", "emission.fire"})
+#: a hand-written config names none): one fire source per row.  The GOCART
+#: inventory rows (emission.inventory: so2, bc1, oc1, p25, p10) likewise:
+#: edgar-v81 first, the others named in chem_sources by hand.
+FIRST_SOURCE_ONLY = frozenset({"emission.radm2", "emission.fire",
+                               "emission.inventory"})
 
 
 def _process_entries(process, row):

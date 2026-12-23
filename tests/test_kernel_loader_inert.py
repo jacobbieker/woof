@@ -352,7 +352,8 @@ def test_lake_compile_options_do_not_change_existing_modules(monkeypatch, strict
     # A global option change must still fail for every other actual module.
     no_fmad = {"soil_points", "gsfcsw", "gsfcgce", "gsfcgce_refl", "lake", "g3", "ysu", "shinhong", "shinhong_480", "mynn_pbl", "mynn_dmp_sibling",
                "wsm6", "kessler", "myjpbl", "milbrandt2", "milbrandt2_zet",
-               "wdm6", "wdm6_refl", "wsm3", "wsm6r", "noah", "climate_diagnostics", "pxlsm"}
+               "wdm6", "wdm6_refl", "wsm3", "wsm6r", "noah", "climate_diagnostics", "pxlsm",
+               "morrison_refl_dry"}
     if strict:
         no_fmad |= {"morrison", "rrtmgp_rte", "noah_init", "wdm6",
             "milbrandt2_zet", "wdm6_refl", "rrtmgp_gas", "milbrandt2",

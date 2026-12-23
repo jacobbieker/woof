@@ -308,3 +308,63 @@ def test_every_registry_option_runs_on_the_column_state(name):
         else 0)
     assert set(seam.accumulated_precipitation()) == set(
         seam.plan.surface_accumulators) | {"RAINC"}
+
+
+def _madwrf_species(seam, rng):
+    """MAD-WRF waters and tracers that differ, so a nudge moves every word."""
+    fields, species = cases.profile(cp, seam.plan)
+    for name in ("qc", "qi", "qs", "tr_qc", "tr_qi", "tr_qs"):
+        species[name] = cp.asarray(rng.uniform(0.0, 2.0e-4, (NZ, NCOL)).astype(np.float32))
+    return fields, species
+
+
+def _step(seam, fields, theta, species):
+    seam.run_phase1(dt=DT, u=fields["u"], v=fields["v"], theta=theta, pressure=fields["pressure"],
+                    pressure_interface=fields["pressure_interface"], z_interface=fields["z_interface"],
+                    w=fields["w"], rho_dry=fields["rho_dry"], species=species)
+    seam.run_phase2(theta=theta, pressure=fields["pressure"], z_interface=fields["z_interface"],
+                    w=fields["w"], rho_dry=fields["rho_dry"], species=species)
+
+
+def test_mad_wrf_tracers_nudge_the_waters_before_the_microphysics():
+    """madwrf_opt=2 on the column seam: the WRF route's Cloud_tracer_nudge,
+    word for word against WRF's NumPy mirror (the kernel on CUDA, translated
+    on Metal), while the step starts before
+    madwrf_dt_nudge minutes (here 2: steps 0 and 1 of 60 s, not step 2).
+    MAD-WRF's own microphysics (mp_physics=96) is empty, so phase two is the
+    nudge alone; with tracer_pblmix=0 phase one leaves the tracers alone."""
+    from woof.core.madwrf import cloud_tracer_nudge_np
+
+    physics = dict(suite.MPAS_DEFAULT_PHYSICS, mp_physics=96, madwrf_opt=2, tracer_pblmix=0,
+                   madwrf_dt_relax=150.0, madwrf_dt_nudge=2.0)
+    seam = cases.build(physics)
+    assert seam.plan.species == ("qv", "qc", "qi", "qs", "tr_qc", "tr_qi", "tr_qs")
+    fields, species = _madwrf_species(seam, np.random.default_rng(5))
+    theta = fields["theta"].copy()
+    for step in range(3):
+        host = {name: cp.asnumpy(value) for name, value in species.items()}
+        nudged = cloud_tracer_nudge_np(host["qc"], host["qi"], host["qs"], host["tr_qc"], host["tr_qi"],
+                                       host["tr_qs"], DT, 150.0, 2.0, step * DT / 60.0)
+        assert nudged is (step < 2)
+        _step(seam, fields, theta, species)
+        for name, value in host.items():
+            np.testing.assert_array_equal(cp.asnumpy(species[name]), value, f"step {step} {name}")
+    # Off (madwrf_opt=1, use_mp_re=0: WRF's mp_physics=96 alone) the waters are untouched.
+    seam = cases.build(dict(suite.MPAS_DEFAULT_PHYSICS, mp_physics=96, madwrf_opt=1, use_mp_re=0))
+    fields, species = cases.profile(cp, seam.plan)
+    before = {name: cp.asnumpy(value) for name, value in species.items()}
+    _step(seam, fields, fields["theta"].copy(), species)
+    for name in ("qc", "qi", "qs"):
+        np.testing.assert_array_equal(cp.asnumpy(species[name]), before[name], name)
+
+
+@pytest.mark.parametrize("cumulus,partner", [(1, {}), (3, {"ishallow": 1})])
+def test_mad_wrf_runs_under_kain_fritsch_and_grell_freitas(cumulus, partner):
+    """WRF pairs both with mp_physics=96; the engine refused the pairing
+    ("KF has no verified phase-output contract") until the separate-ice-snow,
+    no-QR contract was admitted.  KF folds its rain into qc (F_QR false)."""
+    physics = dict(suite.MPAS_DEFAULT_PHYSICS, mp_physics=96, cu_physics=cumulus, **partner)
+    seam = cases.build(physics)
+    frames = cases.run(cp, seam, 3)
+    assert not cases._finite(frames)
+    assert all(not frame["dqr"].any() for frame in frames)

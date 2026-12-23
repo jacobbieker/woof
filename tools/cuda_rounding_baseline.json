@@ -2078,11 +2078,11 @@
     "status": "unresolved"
    },
    {
-    "file": "woof/core/gfl_873b414.py",
+    "call_sha256": "b69d2d720f78c20d1b38e6d96058d814e5a1ec6e29db07315604798e181d18b7",
     "constructor": "RawKernel",
     "factory": "_relayout_kernel",
-    "call_sha256": "b69d2d720f78c20d1b38e6d96058d814e5a1ec6e29db07315604798e181d18b7",
     "factory_sha256": "c7e7d464ff5d21de2a782787778cd0051f575d6ea75182130486ba249cab732e",
+    "file": "woof/core/gfl_873b414.py",
     "status": "resolved_literal"
    },
    {
@@ -4364,6 +4364,10 @@
     "sha256": "23c88a2e00f6002187c62550162760c4deebb5a8eabbbda6c2f29c605a91ca37"
    },
    {
+    "file": "woof/core/kernels/morrison_refl_dry.cu",
+    "sha256": "423483d0e3e64d58d8557fb8d11ca741bc966c268d78caac52e9faaaf9734d57"
+   },
+   {
     "file": "woof/core/kernels/mrf.cu",
     "sha256": "dbb0e6d235c9a8fd9295ddec39d889ebac975a6805295cfaf228bed4421b0feb"
    },
@@ -6099,7 +6103,7 @@
    },
    {
     "file": "woof/ad/regional/recorder.py",
-    "sha256": "6a1b4f5eeae389372a7b7b6d63f6c75ede1475e28edb1a47f1cae9e659d5a1f1"
+    "sha256": "3a9b24854891dbe652f38add54bd72f32c0c4cd1bb8b3e2594bb16f795d8b550"
    },
    {
     "file": "woof/ad/regional/reference.py",
@@ -6371,11 +6375,11 @@
    },
    {
     "file": "woof/core/kernel_frame_recordings.py",
-    "sha256": "77aba17c4a0039631f792df43d15a815115b8f239ab81f2d7776f2eb0dbd81cc"
+    "sha256": "b5024d6407bbf1a881dae554aab7bb5312cb72d6d542f2caac407ba4e96bf2fe"
    },
    {
     "file": "woof/core/kernels/__init__.py",
-    "sha256": "fbc857215b1ab110333711553cb79ef48207a9057d9b08be95c48774b998fd45"
+    "sha256": "156c2f7d07ef0d65b1972e8a5d729d66683c0a0d99e54cd35531262a7ff2f51e"
    },
    {
     "file": "woof/core/kernels/no_ftz.py",
@@ -6383,7 +6387,7 @@
    },
    {
     "file": "woof/core/kf.py",
-    "sha256": "fcc6f854059f71680ee5bc402514f6d6fa8aa1b18f57966a5b4ee04bccc7249a"
+    "sha256": "5dd29a7659f798dcccd062cfeacf45a7de10104b750800310bbafb2bd0840b3e"
    },
    {
     "file": "woof/core/lbc_nest_units.py",
@@ -6535,11 +6539,11 @@
    },
    {
     "file": "woof/core/preflight.py",
-    "sha256": "a7b2e70d2face8764df9f1d1ea0fafd90b64e31bd8897fcfa333a8cd6c8932b2"
+    "sha256": "e7889524e05bea6bf2365f6e20ca4e504e0101019075948c1ce99131ee697f46"
    },
    {
     "file": "woof/core/refl.py",
-    "sha256": "0e1938a886896ab085083995e62ceec127e7818f368ffe7d446a54aa137d23a7"
+    "sha256": "4b2ccfcabf55d0295203d781a351e5557819bf057e158f9dc190f3599265a629"
    },
    {
     "file": "woof/core/regional_speed.py",
@@ -19692,6 +19696,55 @@
     ]
    },
    "source_sha256": "bccd5322d4539d7d6f3aa13606b758d18fb2156da168a3e88f33f9f2284c269d"
+  },
+  "kernels:morrison_refl_dry": {
+   "assessment": "static_diagnostic_only",
+   "coverage": "compiled",
+   "dataflow_differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "errors": {},
+   "native_dataflow_differences": {
+    "sha256": "825e675c0907902685bad6bbee0d439a7ce583f474670620aabb5ed4fd7492a5",
+    "sites": {
+     "100": 6
+    }
+   },
+   "native_differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "native_errors": {},
+   "options": {
+    "100": [
+     "-std=c++17",
+     "--fmad=false",
+     "-ftz=true",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_100"
+    ],
+    "120": [
+     "-std=c++17",
+     "--fmad=false",
+     "-ftz=true",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_120"
+    ]
+   },
+   "source_sha256": "90b1ceff1febd89f097dcc406974568f7fc64fa6dae00fb27cb55541a8ff042a"
   },
   "kernels:mrf": {
    "assessment": "static_diagnostic_only",

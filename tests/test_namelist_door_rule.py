@@ -271,6 +271,54 @@ def test_gocart_simple_maps_with_the_oxidant_source_its_sulfur_rows_read(tmp_pat
     assert "cams-oxidants" in shared["chem_sources"]
 
 
+def test_gocart_simple_with_emiss_opt_6_maps_onto_the_inventory_rows(tmp_path):
+    # emiss_opt = 6 (gocart_ecptec) is the GOCART_SIMPLE block of
+    # emissions_driver that emission.inventory runs: the door enables each
+    # inventory row's first source (edgar-v81) once, beside the oxidants.
+    from woof.experiment import build_experiment
+    from woof.namelist_chem import _sources_for
+    assert _sources_for("gocart_simple", {"emiss_opt": 6}) == (
+        "edgar-v81", "cams-oxidants")
+    text, report = _import(tmp_path, _with_chem(
+        " chem_opt = 300, 300,\n emiss_opt = 6, 6,\n emiss_inpt_opt = 1, 1,\n"
+        " kemit = 1,\n chem_conv_tr = 0, 0,\n aer_ra_feedback = 0, 0,\n"
+        " dust_opt = 1,\n seas_opt = 1,\n gas_drydep_opt = 1, 1,\n"
+        " aer_drydep_opt = 1, 1,\n"))
+    shared = tomllib.loads(text)["shared"]
+    assert shared["chem_sets"] == "gocart_simple"
+    assert shared["chem_sources"] == "edgar-v81,cams-oxidants"
+    assert "emiss_opt" in {row.key for row in report.fixed}
+    experiment = build_experiment(tomllib.loads(text), source="gocart namelist")
+    assert all(domain.run.chem_sets == "gocart_simple"
+               for domain in experiment.domains)
+
+
+@pytest.mark.parametrize("chem_opt,value,why", [
+    (300, 5, "only 6, emission.inventory"),
+    (300, 3, "only 6, emission.inventory"),
+    (1, 6, "only 3, emission.radm2"),
+    (401, 6, "'dust' does not run"),
+])
+def test_emiss_opt_values_a_set_does_not_run_are_refused(tmp_path, chem_opt,
+                                                         value, why):
+    with pytest.raises(NamelistRefusal) as caught:
+        _import(tmp_path, _with_chem(
+            f" chem_opt = {chem_opt}, {chem_opt},\n emiss_opt = {value}, {value},\n"
+            " chem_conv_tr = 0, 0,\n dust_opt = 1,\n"))
+    assert why in str(caught.value)
+
+
+def test_hex_emiss_opt_6_enables_what_the_wrf_door_enables():
+    from woof.hex import chem_wrf
+    from woof.namelist_chem import _sources_for
+    assert (chem_wrf.chem_sources("gocart_simple", {"emiss_opt": 6})
+            == _sources_for("gocart_simple", {"emiss_opt": 6}))
+    with pytest.raises(ValueError, match="answers \\[6\\]"):
+        chem_wrf.chem_sources("gocart_simple", {"emiss_opt": 3})
+    with pytest.raises(ValueError, match="answers \\[3\\]"):
+        chem_wrf.chem_sources("radm2", {"emiss_opt": 6})
+
+
 def test_dust_only_maps_onto_woofs_dust_set(tmp_path):
     text, _ = _import(tmp_path, _with_chem(
         " chem_opt = 401, 401,\n chem_conv_tr = 0, 0,\n dust_opt = 1,\n"))
