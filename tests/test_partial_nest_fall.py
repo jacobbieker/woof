@@ -19,7 +19,9 @@ PAIRS = {"thompson": (8, 8), "kessler": (1, 1), "kessler_under_thompson": (8, 1)
          "wdm5": (14, 14), "wdm6": (16, 16), "wdm7": (26, 26),
          "wsm3": (3, 3), "wsm5": (4, 4), "wsm7": (24, 24),
          "milbrandt": (9, 9), "nssl": (18, 18),
-         "lin": (2, 2), "goddard": (7, 7), "sbu_ylin": (13, 13), "goddard_3ice": (97, 97)}
+         "lin": (2, 2), "goddard": (7, 7), "sbu_ylin": (13, 13), "goddard_3ice": (97, 97),
+         **{f"p3_{mp}": (mp, mp) for mp in (50, 51, 52, 53)}}
+P3 = (50, 51, 52, 53)
 INLINE = (2, 3, 4, 6, 7, 13, 14, 16, 24, 26, 97)
 #: Their remap loses what falls in a column's top two levels.
 OPEN_TOP = (6, 14, 16, 26)
@@ -30,12 +32,15 @@ NUMBER_PER_MASS = {8: {"qr": 1.5e6, "qi": 1e9},
                    10: {"qr": 1.5e6, "qi": 1e9, "qs": 1e7, "qg": 1e6},
                    9: {"qr": 1.5e6, "qi": 1e9, "qs": 1e7, "qg": 1e6, "qh": 1e5},
                    18: {"qr": 1.5e6, "qi": 1e9, "qs": 1e7, "qg": 1e6, "qh": 1e5, "qc": 1e11},
+                   50: {"qr": 1.5e6, "qi": 1e7},
+                   **{mp: {"qr": 1.5e6, "qi": 1e7, "qc": 1e11} for mp in (51, 53)},
+                   52: {"qr": 1.5e6, "qi": 1e7, "qi2": 1e6, "qc": 1e11},
                    2: {}, 3: {}, 4: {}, 6: {}, 7: {}, 13: {}, 24: {}, 97: {},
                    14: {"qr": 1.5e6}, 16: {"qr": 1.5e6}, 26: {"qr": 1.5e6}}
 SURFACE = {3: "wsm3_conservative_surface", 4: "wsm5_conservative_surface",
            24: "wsm7_conservative_surface", 6: "wsm6_conservative_surface", 16: "wdm6_conservative_surface"}
-WATER = ("qv", "qc", "qr", "qi", "qs", "qg", "qh")
-ICE = ("qi", "qs", "qg", "qh")
+WATER = ("qv", "qc", "qr", "qi", "qi2", "qs", "qg", "qh")
+ICE = ("qi", "qi2", "qs", "qg", "qh")
 
 
 def _water(state):
@@ -54,25 +59,30 @@ def falling_band(parent_mp, child_mp, *, build=None, **band):
     p, k = nest.parent, nest.k
     above = slice(k - 2, k + 4)
     p.qr[above] = 2e-3
-    for name, q in {"qs": 5e-4, "qi": 1e-4, "qg": 1e-3, "qh": 5e-4}.items():
+    for name, q in {"qs": 5e-4, "qi": 1e-3 if parent_mp in P3 else 1e-4, "qi2": 5e-4, "qg": 1e-3, "qh": 5e-4}.items():
         if name in FALLING[parent_mp]:
             getattr(p, name)[above] = q
-    if parent_mp in (9, 18):
+    if parent_mp in (9, 18) + P3:
         for name, number in NUMBER_OF[parent_mp].items():
             getattr(p, number)[above] = NUMBER_PER_MASS[parent_mp][name] * getattr(p, name)[above]
         if parent_mp == 18:
             p.qvolg[above], p.qvolh[above] = p.qg[above] / 500.0, p.qh[above] / 800.0
+        for c in ("", "2")[:(parent_mp in P3) + (parent_mp == 52)]:     # half rime, 400 kg/m3
+            getattr(p, "qir" + c)[above] = 0.5 * getattr(p, "qi" + c)[above]
+            getattr(p, "qib" + c)[above] = getattr(p, "qir" + c)[above] / 400.0
+        if parent_mp == 53:                      # (N Z)**0.5 of exponential spheres, 500 kg/m3
+            p.qzi[above] = 0.0171 * p.qi[above]
     elif "qr" in NUMBER_OF[parent_mp]:
         p.nr[above] = 2e3
     if parent_mp == 3:                           # its cloud water is ice, and falls, below 0 C
         p.qc[above] = 1e-4
-    if parent_mp not in (1, 9, 18) + INLINE:
+    if parent_mp not in (1, 9, 18) + INLINE + P3:
         p.ni[above] = 1e5
     if parent_mp == 10:
         p.ns[above], p.ng[above] = 5e3, 1e3
     if parent_mp == 38:
         p.ng[above], p.qvolg[above] = 1e3, 2e-6
-    if parent_mp in (10, 18, 28, 38):            # cloud water falls there too, in cloudy air
+    if parent_mp in (10, 18, 28, 38) + P3:            # cloud water falls there too, in cloudy air
         import cupy as cp
         thb = p.thb if p.thb.ndim == 3 else p.thb[:, None, None]
         theta, sat = (thb + p.thp)[above], 0.0
@@ -82,7 +92,8 @@ def falling_band(parent_mp, child_mp, *, build=None, **band):
             sat = 0.622 * es / (p.p[above] - es)
         p.qv[above] = sat
         p.qc[above] = 1e-3
-        getattr(p, NUMBER_OF[parent_mp].get("qc", "nc"))[above] = 1e8
+        if parent_mp != 50:                      # its droplet number is a constant
+            getattr(p, NUMBER_OF[parent_mp].get("qc", "nc"))[above] = 1e8
     p.qr[above, :, ::2] *= np.float32(0.5)       # not uniform, in x or in y
     p.qr[above, ::3] *= np.float32(0.7)
     return nest
@@ -124,6 +135,8 @@ def test_what_is_not_measured_is_refused_by_name():
     from woof.core.partial_nest_fall import refuse
     with pytest.raises(PartialNestRefused, match="wrf_39_noaa"):
         refuse(*(NS(mp_physics=28, thompson_version="wrf_39_noaa"),) * 2)
+    with pytest.raises(PartialNestRefused, match="p3_backend"):
+        refuse(*(NS(mp_physics=50, p3_backend="reference"),) * 2)
     for pair in PAIRS.values():
         refuse(NS(mp_physics=pair[0]), NS(mp_physics=pair[1]))
     for pair in ((5, 5), (4, 6), (28, 8), (1, 8)):
@@ -338,7 +351,10 @@ def test_the_band_gains_what_the_parent_drops(pair):
         if parent_mp == 18:                      # filled at 500 and 800 kg/m3
             np.testing.assert_allclose(flux["qvolg"] * 500.0, flux["qg"], rtol=0.15)
             np.testing.assert_allclose(flux["qvolh"] * 800.0, flux["qh"], rtol=0.15)
-        if parent_mp in (10, 18):
+        if parent_mp in P3:                      # filled as half rime
+            np.testing.assert_allclose(flux["qir"], 0.5 * flux["qi"], rtol=0.3)
+            np.testing.assert_allclose(flux["qib"] * 400.0, flux["qir"], rtol=0.3)
+        if parent_mp in (10, 18) + P3:
             assert flux["qc"].max() > 0.0
 
     top, r = nest.k - 1, nest.band.parent_grid_ratio
@@ -359,6 +375,10 @@ def test_the_band_gains_what_the_parent_drops(pair):
     np.testing.assert_allclose(got[inner], entered[inner], rtol=2e-3)
     if child_mp == parent_mp:
         assert not gain["thp"].any()
+        if parent_mp == 53:                      # held as (N Z)**0.5; Z is what enters
+            ni, was = _host(c.ni), old["ni"]
+            assert flux["qzi"].min() > 0.0
+            gain["qzi"] = _host(c.qzi) ** 2 / np.maximum(ni, 1e-14) - old["qzi"] ** 2 / np.maximum(was, 1e-14)
         for n in fields_of(parent_mp):
             np.testing.assert_allclose((gain[n][top] * mass)[inner],
                                        np.kron(flux[n], np.ones((r, r)))[inner],

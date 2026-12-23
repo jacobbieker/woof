@@ -2151,6 +2151,7 @@ def apply(state, cfg, dt: float, *, refl_10cm_due: bool = False):
                          "omit ice-ice collection, category merge and category-2 sedimentation")
     from woof.core import constants as c
     from woof.core import p3_device as PD
+    from woof.core import partial_nest_fall
     from woof.core.microphysics import (MicrophysicsDiagnostics,
                                          moist_physics_finish,
                                          save_pre_mp_theta)
@@ -2254,6 +2255,9 @@ def apply(state, cfg, dt: float, *, refl_10cm_due: bool = False):
         {k: v.reshape(ncol) for k, v in surf.items()},
         workspace=ws, tables=tables, dt=float(dt), it=it,
         log_predictNc=log_predict_nc, log_3momentIce=log_3moment_ice, n_cat=n_cat,
+        # A band's interface below: the fallout is what this launch removes.
+        around_fallout=((lambda: partial_nest_fall.before(state), lambda: partial_nest_fall.after(state))
+                        if getattr(state, partial_nest_fall.ATTR, ()) else None),
         arm=PD.CONFIG_ARM[str(getattr(cfg, "p3_backend", "cuda"))])
 
     # P3 returns effective radii in METRES; the state carries the

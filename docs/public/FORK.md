@@ -4607,8 +4607,9 @@ volume) that fall with them. It runs with Thompson (`mp_physics` 8, 28 or 38),
 Morrison (10), WSM6 (6) or Kessler (1) in band and parent, and with Kessler under
 Thompson 8, where everything enters as rain and the band's top level gives up
 the heat of fusion. WSM3 (3), WSM5 (4), WSM7 (24), WDM5 (14), WDM6 (16),
-WDM7 (26), Lin (2), Goddard (7 and 97), SBU-YLin (13), Milbrandt-Yau (9) and
-NSSL two-moment (18) also take it when the key is set; the default is off
+WDM7 (26), Lin (2), Goddard (7 and 97), SBU-YLin (13), Milbrandt-Yau (9),
+NSSL two-moment (18) and P3 (50 to 53, with the rime mass, the rime volume and
+the sixth moment) also take it when the key is set; the default is off
 there, and loading such a band says so. With any other scheme, and with Thompson 28's
 `thompson_version = "wrf_39_noaa"`, the default is off and `carry_fallout =
 true` is refused by name. **Use a full-depth nest for those schemes in

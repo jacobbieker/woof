@@ -71,7 +71,7 @@ releases and is kept as upstream wrote it.
   shortwave. No default change.
 - Fix (Metal): device arrays have `.flat`, as CuPy's do. Seven tests of the physics driver use it.
 - `carry_fallout = true` in a `partial_nest` table now also works with Lin (2), Goddard (7 and 97), SBU-YLin (13),
-  Milbrandt-Yau (9) and NSSL two-moment (18). Off by default there.
+  Milbrandt-Yau (9), NSSL two-moment (18) and P3 (50 to 53). Off by default there.
 - `carry_fallout = true` in a `partial_nest` table now also works with WSM3, WSM5, WSM7, WDM5, WDM6 and WDM7 (3, 4,
   24, 14, 16, 26). Off by default there. FORK.md lists the schemes that a partial-depth nest does not support.
 - **Default change:** `carry_fallout` in a `partial_nest` table now also supports WSM6 (6), on by default there in

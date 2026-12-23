@@ -566,7 +566,7 @@ def run_p3_device(fields: dict, diag: dict, surf: dict, *,
                   clbfact_dep: float = 1.0, clbfact_sub: float = 1.0,
                   arm: str = "unfused", block: int = DEFAULT_BLOCK,
                   options: tuple[str, ...] = DEFAULT_OPTIONS,
-                  module=None, n_cat: int = 1) -> None:
+                  module=None, n_cat: int = 1, around_fallout=None) -> None:
     """Run one P3 step in place on device arrays.
 
     ``fields``/``diag``/``surf`` map the slot names above to cupy arrays
@@ -581,7 +581,8 @@ def run_p3_device(fields: dict, diag: dict, surf: dict, *,
     (module_mp_p3.F:822-823): it needs ``fields["qzi"]`` (the advected
     (N*Z)**0.5), three-moment tables and a three-moment workspace, and each
     missing piece is refused here by name rather than read as a null
-    pointer on the card.
+    pointer on the card.  ``around_fallout``: two callables, called right
+    before and right after the sedimentation launches.
     """
     if arm not in ARM_KERNELS:
         raise ValueError(
@@ -665,7 +666,11 @@ def run_p3_device(fields: dict, diag: dict, surf: dict, *,
             np.int32(1 if log_3momentIce else 0),
             np.float32(clbfact_dep), np.float32(clbfact_sub))
     grid = ((ncol + block - 1) // block,)
-    for name in ARM_KERNELS[arm]:
+    launches = ARM_KERNELS[arm]
+    falling = [name for name in launches if "_sed" in name]
+    for name in launches:
+        if around_fallout is not None and name == falling[0]:
+            around_fallout[0]()
         entry = module.get_function(kernel_name(name, n_cat))
         if name == "p3k_levels_finish":
             entry((grid[0], nk), (block,), args)
@@ -676,6 +681,8 @@ def run_p3_device(fields: dict, diag: dict, surf: dict, *,
                   (level_block, groups), args)
         else:
             entry(grid, (block,), args)
+        if around_fallout is not None and name == falling[-1]:
+            around_fallout[1]()
 
 
 # ---------------------------------------------------------------------------
