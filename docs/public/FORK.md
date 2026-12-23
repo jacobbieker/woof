@@ -1304,7 +1304,8 @@ dicts).
   loses none. The option hands on what the level above gave up; off
   (exact mode) it is WRF's arithmetic (finding FQ21).
 - `nest_keeps_parent_ice` (a two-way Kessler nest under a Thompson parent,
-  WRF route). WRF has no such pair. The option leaves the parent its ice
+  or a WSM5 nest under a parent with graupel or hail, WRF route). WRF has no
+  such pair. The option leaves the parent the ice the nest cannot carry
   and holds the parent's microphysics on the columns the nest feeds back;
   off (exact mode) the nest's zero ice is written over the parent's
   (finding FQ22).
@@ -2812,20 +2813,20 @@ Details: [mpas-seam.md](../mpas-seam.md).
 
 ### Per-cell spacing for the orographic drag on hex meshes (on by default, changes results)
 
-On a graded mesh the column seam's YSU drag (`gwd_opt = 1`) reads each cell's own spacing, as MPAS v8.4.2's
-does. Before, it read the mesh's finest spacing in every cell, and its stress, which goes as 1/dx, was too
-strong in coarse cells. `physics_cell_dx = false` gives the old drag.
+On a graded mesh the column seam's YSU and GSL drags (`gwd_opt` 1 and 3) read each cell's own spacing, as MPAS
+v8.4.2's do. Before, they read the mesh's finest spacing in every cell. The YSU stress goes as 1/dx, so it was
+too strong in coarse cells; the GSL drag's large-scale and blocking parts, off at 3 km, were off everywhere on a
+mesh with 3 km cells. `physics_cell_dx = false` gives the old drag.
 
-| run | YSU drag's spacing |
+| run | drag's spacing |
 |---|---|
 | MPAS suites (`mesoscale_reference`, `convection_permitting`, `hrrrv5`) | each cell's, before and now |
 | plain `--physics-suite arwen_mpas_column` | each cell's, before and now (MPAS's own drag) |
 | the same with any `--physics` option (the general column path), graded mesh | was the finest; now each cell's |
-| the same on a uniform mesh | same words as before |
+| `rrfs_v2_dev`, `rrfs_v2_tempo_candidate`, `tempo_edmf` (GSL drag), graded mesh | was the finest; now each cell's |
+| `gfs_v17` | each cell's, before and now (its own drag) |
+| all of these on a uniform mesh | same words as before |
 | WRF route | one `dx`, same words as before |
-
-The GSL drag (`gwd_opt = 3`) still reads the finest spacing unless `physics_cell_dx = true`. Its large-scale
-drag and blocking, off at 3 km, are then off everywhere on a mesh with 3 km cells.
 
 Correct and exact mode do the same. A checkpoint whose drag read the other spacing is refused by name.
 
@@ -2840,7 +2841,21 @@ MPAS is the port of MPAS's own drag:
 | 8-12 km | 2.19 / 7.16 / 2.19 | 5.69 / 4.07 / 5.66 |
 | 12-16 km | 1.44 / 6.48 / 1.44 | 6.16 / 3.77 / 6.19 |
 
-The case was compared with MPAS's drag, not with observations.
+The same case for 6 h with the GSL drag. MPAS is the port of MPAS's own GSL drag, run in its place:
+
+| cell size | first-call stress, N/m²: MPAS / one spacing / each cell's | wind error against MPAS in the lowest 500 m, hours 3-6, m/s: one spacing / each cell's | the same at 10 m |
+|---|---|---|---|
+| under 3.5 km | 0.108 / 0.072 / 0.079 | 0.27 / 0.24 | 0.30 / 0.33 |
+| 3.5-5 km | 0.114 / 0.081 / 0.094 | 0.36 / 0.35 | 0.46 / 0.55 |
+| 5-8 km | 0.153 / 0.101 / 0.136 | 0.52 / 0.47 | 0.57 / 0.61 |
+| 8-12 km | 0.224 / 0.127 / 0.206 | 0.96 / 0.76 | 1.16 / 1.04 |
+| 12-16 km | 0.172 / 0.098 / 0.147 | 1.04 / 0.79 | 1.37 / 1.11 |
+
+The stress moves towards MPAS's in every size. The 10 m wind in cells under 8 km moves slightly away from it.
+The two GSL codes are not the same: MPAS v8.4.2 no longer reduces the small-scale and turbulent form drag with
+the spacing, and WRF's, which this seam runs, does between 12 and 1 km.
+
+Each is one case, compared with MPAS's drag, not with observations.
 Details: [mpas-seam.md](../mpas-seam.md).
 
 ### Blowing-snow sublimation (opt-in, not WRF)
@@ -4246,6 +4261,18 @@ Thompson in the nest; an ice cloud without rain closed to 3e-6 of its water
 in 90 min. Use Thompson in a nest that must close the water budget of a deep
 storm.
 
+A two-way WSM5 nest (`mp_physics = 4`) has the same rule for the graupel and
+hail of its parent. Water error under Thompson, as a share of the rain:
+
+| | supercell, 2 h | second storm, 90 min |
+|---|---|---|
+| graupel kept and microphysics held | +1.6% | +5.7% |
+| graupel zeroed (exact mode, and before) | -1.1% | -10.8% |
+
+With the graupel kept but the parent's microphysics still running, the
+supercell went non-finite after 130 steps. The ice cloud without rain closed
+to 5e-7 of its water.
+
 ### Chem kept out of resolved buildings (`obstacle_opt = 2`, opt-in)
 
 This is `obstacle_opt = 1` plus chem moved out of solid cells at every
@@ -4260,8 +4287,20 @@ no value goes negative.
 
 ### Height-dependent resolution
 
+**Known loss: rain and ice that fall through a band's interface (WRF route).**
+A `partial_nest` band covers the column below its interface. What falls from
+the parent's levels above never enters the band. With `feedback = 1` the band
+then overwrites the parent's levels below, so that water is gone. In a 2 h
+supercell (1 km parent, 333 m band, interface at 8.6 km, Thompson in both) the
+domain lost 1.8e10 kg of water, 22% of its rain; a full-depth nest lost 0.3%.
+With `feedback = 0` the parent keeps its water, but the band's own rain at the
+ground misses what fell from above. Where rain or snow forms above the
+interface, use a full-depth nest. Hex bands run no column physics, so nothing
+falls in them.
+
 a partial-depth two-way nest, fine near
-the ground and coarser aloft, on WRF and (dry dynamics only) on MPAS; and
+the ground and coarser aloft, on WRF and (dynamics only, dry or moist,
+no column physics) on MPAS; and
 WRF's live vertical nesting (`vert_refine_method = 2`).  On WRF the band
 (`partial_nest = { k_top = ... }` on a child `[[domain]]`) runs on the
 idealized tree and on `woof go`'s real-data domain tree: map factors, the
@@ -5930,7 +5969,11 @@ history. An MPAS v8.4.2 suite (`--physics-suite convection_permitting`, RRTMG
 shortwave, one card, a mesh that does not move) takes the same two keys and
 writes the same sidecar from its own surface words; its shortwave is held
 between radiation calls, its checkpoints carry the open window, and `solar_history=1` adds `swdnb`, `swddir`,
-`swddni`, `swddif`, `coszr` and `swdnbc` to the `output` stream. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
+`swddni`, `swddif`, `coszr` and `swdnbc` to the `output` stream.
+The suite also takes WRF's `--physics swint_opt=1` (the same swint kernels
+at MPAS's zenith cosine, `gsw` included, so Noah follows the sun),
+`swint_opt=2` (its FARMS service) and `couple_farms=.true.` (FARMS's
+shortwave for Noah and the sea ice). The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
 run WRF-Solar's physics on a variable-resolution mesh.
 
 ### Precipitation-type algorithms and the Cobb snow ratio
