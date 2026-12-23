@@ -62,8 +62,11 @@ With firebrand spotting (`fs_firebrand_gen_lim > 0`) the landing risk and
 likelihood are computed in the step that ends on a history time, on WRF's
 history alarm, and the landing count for history then starts again. The last
 step also counts as one, because this command always writes a final frame;
-WRF writes none when the run stops between history times. Continue from a
-checkpoint taken at such a stop and the landing count starts from there.
+WRF writes none when the run stops between history times. A run continued
+from a checkpoint taken at such a stop counts landings from the stop, so its
+next frame's landing fields differ from an uninterrupted run's. The risk and
+likelihood are zero where no ember landed outside the fire since the last
+frame.
 
 When moisture evolution is enabled with every surface-layer and land-surface
 scheme disabled, the original allocated T2/Q2 values have no producer and T2
