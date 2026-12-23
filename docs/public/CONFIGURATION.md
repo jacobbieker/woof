@@ -1613,7 +1613,9 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 | `diff_6th_rate_per_second` | sixth-order filter (`diff_6th_opt = 1, 2`) | FQ20 | the filter factor is the fraction removed per step at WRF's step guideline (6 s per km) and is composed over the run's `dt`, so the damping per second does not depend on `dt` (WRF's per-step fraction damps as `1/dt`) |
 
 A checkpoint resumes only under the arithmetic it was written with; a
-mismatch is refused, and the refusal names the key to set.
+mismatch is refused, and the refusal names the key to set. A checkpoint from
+before `gf_thin_layer_downdraft` existed resumes without the correction, with
+one line saying so; a configuration that turns the key on itself is refused.
 
 Data assimilation (`woof var`, docs/var.md) takes its WRFDA quirks as
 options, not `[shared]` keys. Hybrid 4D-Var (`--4dvar` with an ensemble,

@@ -1876,6 +1876,11 @@ class ExperimentConfig:
     #: sealed-extension identities.  The empty default keeps every
     #: code-constructed experiment on explicit semantics.
     auto_epssm: tuple[int, ...] = ()
+    #: ``(grid_id, key)`` of each correction in
+    #: :data:`woof.quirk_corrections.RESUME_KEPT_KEYS` this configuration
+    #: sets itself.  A resume reads it to tell a written value from a
+    #: default (``keep_checkpoint_corrections``); in no document or identity.
+    set_corrections: tuple = ()
     #: The validated [spectral_numerics] block
     #: (:class:`woof.spectral_ops.config.SpectralNumericsConfig`), or
     #: ``None`` when the config does not carry one.  ``None`` is the OFF
@@ -4539,6 +4544,7 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
     domains: list[DomainConfig] = []
     auto_mix_ids: list[int] = []
     auto_epssm_ids: list[int] = []
+    set_corrections: list = []
     by_id: dict[int, DomainConfig] = {}
     dt_by_id: dict[int, Fraction] = {}
     # Each built domain's adaptive-clock step bounds (exact), so a child whose
@@ -5401,7 +5407,10 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
             kw["diff_6th_rate_per_second"] = False
         # an explicit woof_quirk_corrections ('all' / 'none') sets every
         # correction key the domain does not set itself (quirk_corrections).
-        from woof.quirk_corrections import apply_run_corrections
+        from woof.quirk_corrections import RESUME_KEPT_KEYS, UMBRELLA, apply_run_corrections
+        set_corrections.extend(
+            (grid_id, key) for key in RESUME_KEPT_KEYS
+            if key in dom or key in shared or kw.get(UMBRELLA) is not None)
         kw = apply_run_corrections(kw)
         # G3-only shared controls reach only G3 domains. Explicit domain
         # controls remain validated, so an off-scheme value is not discarded.
@@ -5717,6 +5726,7 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
         spectral_numerics=spectral_numerics,
         nudging=_nudging_from_tables(raw, domains),
         auto_epssm=tuple(sorted(auto_epssm_ids)),
+        set_corrections=tuple(set_corrections),
         physics_params=physics_params)
     from woof.static.terrain_smoothing import refuse_moving_reach
     refuse_moving_reach(domain_tables, experiment, source=source)
@@ -7125,6 +7135,7 @@ def _nudging_boundary_cells(options, row, domains):
 def experiment_config_document(exp: ExperimentConfig) -> dict[str, object]:
     """Resolved experiment fields, preserving the domain document contract."""
     document = _public_config_value(exp)
+    document.pop("set_corrections", None)
     for domain in document.get("domains") or ():
         _drop_off_domain_controls(domain)
     if getattr(exp, 'nudging', None) is None:
