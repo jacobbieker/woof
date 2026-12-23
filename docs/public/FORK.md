@@ -2036,7 +2036,12 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   default (no eclipse, MPAS's fixed gases) is unchanged; `ghg_input = 0`
   (WRF's year-curve gases), either key in an MPAS namelist, a non-RRTMG or
   CPU radiation slot, and the eclipse beside FARMS, swint or couple_farms
-  are refused by name;
+  are refused by name. With `ra_sw_eclipse=1` every history frame also
+  carries WRF's eclipse fields (WRF 4.8.1 Registry package `eclipsescheme`):
+  `ECMASK` (integer), `ECOBSC`, `ELON_TRACK` and `ELAT_TRACK`, with WRF's
+  units and description text, the last shortwave call's words (ECOBSC is
+  the obscuration that call used, word for word); one-card hex checkpoints
+  carry them, as WRF's restart does; same-host ranks do not write them;
 - stochastic physics: SPP (`spp_conv`, `spp_pbl`, `spp_lsm`) on the WOOF
   column route, and `spp_pbl` on the MPAS v8.4.2 suite route (R2, opt-in
   `&spp config_spp_pbl`, `--physics config_spp_pbl=true`), which switches
@@ -2053,19 +2058,24 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   suite's `hpbl`;
 - WRF-Solar MAD-WRF's hydrometeor tracers (`madwrf_opt = 2`) on the MPAS
   v8.4.2 suite route (R2, one card, global mesh, CUDA or Metal; opt-in `&madwrf
-  config_madwrf_opt = 2` with `config_tracer_pblmix = 0`, or `--physics
-  config_madwrf_opt=2 --physics config_tracer_pblmix=0`). `tr_qc`, `tr_qi`
+  config_madwrf_opt = 2`, or `--physics config_madwrf_opt=2`). `tr_qc`, `tr_qi`
   and `tr_qs` are rows after the Registry scalars that ride MPAS's scalar
   transport. They start as the forecast's qc/qi/qs, which come from the first
   guess when it carries them. While the run is younger than
   `config_madwrf_dt_nudge` minutes, the WRF route's `Cloud_tracer_nudge`
-  kernel relaxes qc/qi/qs toward them before each microphysics call. Each
-  history frame carries the tracers. Refused by name: `madwrf_opt = 1`
-  (needs `mp_physics = 96`), `madwrf_cldinit` (metgrid's cloud
-  observations), WRF's default `tracer_pblmix = 1` (the post-PBL tracer
-  mixing is not run on the appended rows), Kessler or no microphysics, and
-  limited-area, multi-card, checkpointed, local-time-stepping, chemistry,
-  LES, SPPT/SKEB, IAU and nudging runs;
+  kernel relaxes qc/qi/qs toward them before each microphysics call. With
+  `config_tracer_pblmix = 1` (WRF's default), right after each PBL call
+  the WRF route's tracer `diff4d` (WRF's post-PBL tracer mixing) mixes the
+  tracer rows with the PBL's exchange coefficient (`kzh`), on the PBL's
+  `dz_p`, `rho_p` and step. The rates are held between PBL calls and enter
+  the tracer rows' sources as MPAS couples a PBL moisture rate
+  (`rate * rho_zz`). `config_tracer_pblmix = 0` leaves the tracers
+  advected only. Each history frame carries the tracers. Refused by name:
+  `madwrf_opt = 1` (needs `mp_physics = 96`), `madwrf_cldinit` (metgrid's
+  cloud observations), `tracer_pblmix = 1` with no PBL scheme, Kessler or
+  no microphysics, and limited-area, multi-card, checkpointed,
+  local-time-stepping, chemistry, LES, SPPT/SKEB, IAU, nudging and
+  runs on a backend without a GPU device (host);
 - WRF diffusion and advection settings (`diff_opt`, `khdif`, `kvdif`,
   `c_s`, `mix_full_fields` and the `*_adv_order` options) pass on hex
   only where MPAS-A runs the same operator (`diff_opt=0` with
@@ -2342,7 +2352,9 @@ looked only at states up to that move, so it went back past the move, or refused
 On time-step classes a moving run's recovery seals now keep each class's own state, so a killed run resumes word for word
 (it was 0.024 K rms off in theta after 30 min). A checkpoint's class files hold only the words that differ from the
 global carrier and leave out the mesh. On a 16,800-cell run with
-three classes that is 238 MB beside a 525 MB carrier, where the full form took 1.7 GB. Class files written before are still read; older versions refuse the new ones.
+three classes that is 238 MB beside a 525 MB carrier, where the full form took 1.7 GB. Class files written before are still read; older versions refuse the new ones. A run on
+time-step classes still resumes from a seal or checkpoint without class files, and says in one line that it does not
+continue word for word.
 
 ### Moving the hex fine region on conditions
 
@@ -2707,6 +2719,8 @@ and `use_oceanuv`, all off (GFS v17 runs uncoupled), and the binary64 surface gr
 Defaults are unchanged. Only the surface-group kernels read them: the `gfs_v17` suite host builds its settings
 with all three off (the binary32 group refuses them on), because NSST, the PBL and `GFS_surface_generic_post` do not read them yet, and the NSST
 state and its `xlon`/`sinlat` inputs stay in `woof.ocean.nsst`, not in the surface buffer.
+The switches also run on Metal; `tests/test_gfs_surface.py` checks the flux switches and the ocean current
+against words recorded on CUDA (strict numerics), on either backend.
 
 ### Binary32 words of the GFS v17 physics kernels (reference fixtures)
 
@@ -4590,7 +4604,10 @@ bands whose ice stays above them: parent snow that melts below the interface is 
 next feedback, and the band's radiation does not see the parent's ice
 cloud above it. A tree with bands
 writes checkpoints and resumes (`--restart`) word for word; it does not
-start from a WRF restart file (wrfrst).
+start from a WRF restart file (wrfrst). `woof check` and the memory
+preflight price what a band holds beside its nest: the shortened state, the
+radiation's full-depth column, the interface coupling and the fallout below.
+Before, a band was priced as a full-depth nest, which was too low.
 
 **Rain and ice that fall through a band's interface (WRF route):
 `carry_fallout` in the band's `partial_nest` table, on by default in correct
@@ -6275,7 +6292,8 @@ The suite also takes WRF's `--physics swint_opt=1` (the same swint kernels
 at MPAS's zenith cosine, `gsw` included, so Noah follows the sun),
 `swint_opt=2` (its FARMS service) and `couple_farms=.true.` (FARMS's
 shortwave for Noah and the sea ice), the `solar_tsi_opt` keys, and HRRR's
-`alb_sol=1`, where `sfc_albedo` becomes the sun-angle albedo. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
+`alb_sol=1`, where `sfc_albedo` becomes the sun-angle albedo. `aer_opt=1`
+and `2` give its RRTMG shortwave the WRF route's Tegen or user aerosol. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
 run WRF-Solar's physics on a variable-resolution mesh.
 
 ### Precipitation-type algorithms and the Cobb snow ratio
