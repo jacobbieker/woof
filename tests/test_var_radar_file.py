@@ -15,8 +15,10 @@ DATE = "2026-08-01_11:30:00"
 
 
 @pytest.fixture(autouse=True)
-def _reference_superobs(monkeypatch):
-    monkeypatch.setenv("WOOF_SUPEROB_PYTHON", "1")   # the grid file is an input here: no compiled bridge needed
+def _python_grid_file(monkeypatch):
+    """The grid file is an input here: no compiled library is needed to write it."""
+    monkeypatch.setenv("WOOF_SUPEROB_PYTHON", "1")
+    monkeypatch.setenv("WOOF_OBS_GRID_WRITER", "python")
 
 
 def _file(tmp_path):
