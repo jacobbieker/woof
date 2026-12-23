@@ -817,12 +817,13 @@ def test_landuse_mavail_is_hexs_own_switch():
         return resolve_physics("arwen_mpas_column", {**extra}).engine_physics
 
     slab = {"sf_surface_physics": "1", "num_soil_layers": 5}
-    assert physics(**slab, landuse_mavail=False)["landuse_mavail"] is False
+    for value in (False, "false"):      # the command line hands it over as text
+        assert physics(**slab, landuse_mavail=value)["landuse_mavail"] is False
     assert "landuse_mavail" not in physics(**slab)
     with pytest.raises(PhysicsSelectionRefusal, match="uses neither"):
         physics(landuse_mavail=True)
     with pytest.raises(PhysicsSelectionRefusal, match="switch"):
-        physics(**slab, landuse_mavail="yes")
+        physics(**slab, landuse_mavail="maybe")
 
 
 def _mavail_backend(before, asked=False):
