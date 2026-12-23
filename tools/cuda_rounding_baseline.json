@@ -358,11 +358,11 @@
     "status": "unresolved"
    },
    {
-    "file": "woof/core/microphysics.py",
+    "call_sha256": "2ba7cb81159204a6c02d961481523d54d3f86e2bef7da48ef717c3c7b12032aa",
     "constructor": "ElementwiseKernel",
     "factory": "_mp_zero_out_kernel",
-    "call_sha256": "2ba7cb81159204a6c02d961481523d54d3f86e2bef7da48ef717c3c7b12032aa",
     "factory_sha256": "99b732a5f3c5ebcc37cf1d6e0af3a42302ca8b913496480cf01e194619a8d09f",
+    "file": "woof/core/microphysics.py",
     "status": "unresolved"
    },
    {
@@ -462,11 +462,11 @@
     "status": "unresolved"
    },
    {
-    "file": "woof/core/kernels/__init__.py",
+    "call_sha256": "37881c729e420089c69ce148522a221aa377f85c9859b3682246bf6d9b7d85ed",
     "constructor": "RawModule",
     "factory": "_load_keps_register_limited",
-    "call_sha256": "37881c729e420089c69ce148522a221aa377f85c9859b3682246bf6d9b7d85ed",
     "factory_sha256": "6ba4972bf1acd0b5ef64b0c2744dc27c9f9d1022b1ebd7d9a5e60c8299dbe887",
+    "file": "woof/core/kernels/__init__.py",
     "status": "unresolved"
    },
    {
@@ -974,11 +974,11 @@
     "status": "unresolved"
    },
    {
-    "file": "woof/core/microphysics.py",
+    "call_sha256": "6bddb1fa9c9696d163f3a297ffab7c8069ad998d5e03671a34944f1cff7c8608",
     "constructor": "RawModule",
     "factory": "thompson_negative_vapour_fill",
-    "call_sha256": "6bddb1fa9c9696d163f3a297ffab7c8069ad998d5e03671a34944f1cff7c8608",
     "factory_sha256": "39a07b5cc2e084677d2bee5a66350a08540b70647ddc867f2e7f7d350fa31988",
+    "file": "woof/core/microphysics.py",
     "status": "resolved_literal"
    },
    {
@@ -1022,19 +1022,19 @@
     "status": "unresolved"
    },
    {
-    "file": "woof/core/kernels/__init__.py",
+    "call_sha256": "6f4b93a99c25509f9a760d1a193478b24be051deac9270a27b73ee7c2f13cbda",
     "constructor": "compile_using_nvrtc",
     "factory": "_load_module_preserving_subnormals",
-    "call_sha256": "6f4b93a99c25509f9a760d1a193478b24be051deac9270a27b73ee7c2f13cbda",
     "factory_sha256": "a63ad8daf52eb4c556bff9de92661f45c9a3fe8f123bcda5284384833691ba6c",
+    "file": "woof/core/kernels/__init__.py",
     "status": "unresolved"
    },
    {
-    "file": "woof/core/kernels/__init__.py",
+    "call_sha256": "6f4b93a99c25509f9a760d1a193478b24be051deac9270a27b73ee7c2f13cbda",
     "constructor": "compile_using_nvrtc",
     "factory": "load_module",
-    "call_sha256": "6f4b93a99c25509f9a760d1a193478b24be051deac9270a27b73ee7c2f13cbda",
     "factory_sha256": "5b77b2d33af52c030651f567a3292231b205c91fa716c5e1c4ed45e5b93dfd75",
+    "file": "woof/core/kernels/__init__.py",
     "status": "unresolved"
    },
    {
@@ -1054,11 +1054,11 @@
     "status": "unresolved"
    },
    {
-    "file": "woof/core/kernels/__init__.py",
+    "call_sha256": "728c08832a08a2f705458d4ae9ee1c50b8479f9eef2e955448e90d4bd6293e4a",
     "constructor": "RawModule",
     "factory": "_load_urban_module_without_ftz",
-    "call_sha256": "728c08832a08a2f705458d4ae9ee1c50b8479f9eef2e955448e90d4bd6293e4a",
     "factory_sha256": "805c80b726ce00c51c88d549722ce87a981a5183c68d98c3b92588f48c7988c3",
+    "file": "woof/core/kernels/__init__.py",
     "status": "unresolved"
    },
    {
@@ -1070,11 +1070,11 @@
     "status": "unresolved"
    },
    {
-    "file": "woof/core/kernels/__init__.py",
+    "call_sha256": "728c08832a08a2f705458d4ae9ee1c50b8479f9eef2e955448e90d4bd6293e4a",
     "constructor": "RawModule",
     "factory": "load_module_int_defines",
-    "call_sha256": "728c08832a08a2f705458d4ae9ee1c50b8479f9eef2e955448e90d4bd6293e4a",
     "factory_sha256": "ed382b26d2eddcf785a9a73b709a5c92353bce59fd5944dbea335942159f5b6a",
+    "file": "woof/core/kernels/__init__.py",
     "status": "unresolved"
    },
    {
@@ -1486,11 +1486,11 @@
     "status": "unresolved"
    },
    {
-    "file": "woof/core/kernels/__init__.py",
+    "call_sha256": "827adb9b7a21c8dee61d31e3b95d7ff1655246e6830af9ac6ee908dcea701421",
     "constructor": "compile_using_nvrtc",
     "factory": "load_module_unflushed",
-    "call_sha256": "827adb9b7a21c8dee61d31e3b95d7ff1655246e6830af9ac6ee908dcea701421",
     "factory_sha256": "4849c1a47c612bfafcada0be19d8b824aa84ca96d1a60e23334cc48446d9b19c",
+    "file": "woof/core/kernels/__init__.py",
     "status": "unresolved"
    },
    {
@@ -1518,11 +1518,11 @@
     "status": "unresolved"
    },
    {
-    "file": "woof/core/microphysics.py",
+    "call_sha256": "8448b705c18edc5b97b44b2e21958ec814f827e496f2c906ec0318252e5319d9",
     "constructor": "ElementwiseKernel",
     "factory": "_mp_zero_out_kernel",
-    "call_sha256": "8448b705c18edc5b97b44b2e21958ec814f827e496f2c906ec0318252e5319d9",
     "factory_sha256": "99b732a5f3c5ebcc37cf1d6e0af3a42302ca8b913496480cf01e194619a8d09f",
+    "file": "woof/core/microphysics.py",
     "status": "unresolved"
    },
    {
@@ -1726,19 +1726,19 @@
     "status": "unresolved"
    },
    {
-    "file": "woof/core/kernels/__init__.py",
+    "call_sha256": "94fc74c619b11b54e099de381ce10a55867bf82b5f2451d8748c597dca06b3ff",
     "constructor": "RawModule",
     "factory": "_load_module_int_defines_without_fmad",
-    "call_sha256": "94fc74c619b11b54e099de381ce10a55867bf82b5f2451d8748c597dca06b3ff",
     "factory_sha256": "a9311e4697d010e470ae2b0dbb475b74738c22bc604af23464d55792e707c580",
+    "file": "woof/core/kernels/__init__.py",
     "status": "unresolved"
    },
    {
-    "file": "woof/core/kernels/__init__.py",
+    "call_sha256": "94fc74c619b11b54e099de381ce10a55867bf82b5f2451d8748c597dca06b3ff",
     "constructor": "RawModule",
     "factory": "_load_module_without_fmad",
-    "call_sha256": "94fc74c619b11b54e099de381ce10a55867bf82b5f2451d8748c597dca06b3ff",
     "factory_sha256": "54ff59cc35cddc56fcf2d106860673313c1850875f004a69719ef549f9af0729",
+    "file": "woof/core/kernels/__init__.py",
     "status": "unresolved"
    },
    {
@@ -1894,11 +1894,11 @@
     "status": "unresolved"
    },
    {
-    "file": "woof/core/kernels/__init__.py",
+    "call_sha256": "a827609733b28057f988e4b0232798a3a934ce161481c400be075ea455e559ce",
     "constructor": "compile_using_nvrtc",
     "factory": "compile_diffusion_source",
-    "call_sha256": "a827609733b28057f988e4b0232798a3a934ce161481c400be075ea455e559ce",
     "factory_sha256": "2e82e23be2ce7605e8c412b1ab954642cf0e8c6e8c3e7190a41118a2785d50e9",
+    "file": "woof/core/kernels/__init__.py",
     "status": "unresolved"
    },
    {
@@ -1918,11 +1918,11 @@
     "status": "unresolved"
    },
    {
-    "file": "woof/core/kernels/__init__.py",
+    "call_sha256": "aaf775bc6df67d6cc07ae07ab69683a79008e2c2f00a7f16963329cf5f3f8182",
     "constructor": "compile_using_nvrtc",
     "factory": "compile_noftz_module",
-    "call_sha256": "aaf775bc6df67d6cc07ae07ab69683a79008e2c2f00a7f16963329cf5f3f8182",
     "factory_sha256": "d85fd1df675a6f5dc22f69e96c824e2df68c4d3e8a29001b5a55a96dd3a4e568",
+    "file": "woof/core/kernels/__init__.py",
     "status": "unresolved"
    },
    {
@@ -2078,11 +2078,11 @@
     "status": "unresolved"
    },
    {
-    "file": "woof/core/gfl_873b414.py",
+    "call_sha256": "b69d2d720f78c20d1b38e6d96058d814e5a1ec6e29db07315604798e181d18b7",
     "constructor": "RawKernel",
     "factory": "_relayout_kernel",
-    "call_sha256": "b69d2d720f78c20d1b38e6d96058d814e5a1ec6e29db07315604798e181d18b7",
     "factory_sha256": "c7e7d464ff5d21de2a782787778cd0051f575d6ea75182130486ba249cab732e",
+    "file": "woof/core/gfl_873b414.py",
     "status": "resolved_literal"
    },
    {
@@ -2134,11 +2134,11 @@
     "status": "resolved_literal"
    },
    {
-    "file": "woof/core/refl.py",
+    "call_sha256": "bd69bd7d661eb6e026243da52a709c62684d2c7e1a0a1dbd60389796f809c742",
     "constructor": "ElementwiseKernel",
     "factory": "_thompson_dry_kernel",
-    "call_sha256": "bd69bd7d661eb6e026243da52a709c62684d2c7e1a0a1dbd60389796f809c742",
     "factory_sha256": "655418836806b711ccbb2971e5cabf71344924589f9d713856783753b9c55dda",
+    "file": "woof/core/refl.py",
     "status": "unresolved"
    },
    {
@@ -2182,11 +2182,11 @@
     "status": "unresolved"
    },
    {
-    "file": "woof/core/microphysics.py",
+    "call_sha256": "c2e17b920959a4b6458b54ba4a753c92b9ba45dd242c5ef159f1180bc6431bed",
     "constructor": "ElementwiseKernel",
     "factory": "_transported_ice_number_kernel",
-    "call_sha256": "c2e17b920959a4b6458b54ba4a753c92b9ba45dd242c5ef159f1180bc6431bed",
     "factory_sha256": "914445fad80373fcfff1c0c3d133bec43a1ef977e33187c16670dbbba4960c58",
+    "file": "woof/core/microphysics.py",
     "status": "unresolved"
    },
    {
@@ -2390,11 +2390,11 @@
     "status": "unresolved"
    },
    {
-    "file": "woof/core/microphysics.py",
+    "call_sha256": "d52c17a0be2a78db0741d461207cab6d2adef7d2d7982f2346139fce78974d61",
     "constructor": "ElementwiseKernel",
     "factory": "_mp_zero_out_kernel",
-    "call_sha256": "d52c17a0be2a78db0741d461207cab6d2adef7d2d7982f2346139fce78974d61",
     "factory_sha256": "99b732a5f3c5ebcc37cf1d6e0af3a42302ca8b913496480cf01e194619a8d09f",
+    "file": "woof/core/microphysics.py",
     "status": "unresolved"
    },
    {
@@ -2502,27 +2502,27 @@
     "status": "resolved_literal"
    },
    {
-    "file": "woof/core/kernels/__init__.py",
+    "call_sha256": "e8f9bff7c74e40c9e0ca691fd78f079098fbd80d6f61792f44ce06fc86740478",
     "constructor": "compile_using_nvrtc",
     "factory": "compile_cam_module_no_ftz",
-    "call_sha256": "e8f9bff7c74e40c9e0ca691fd78f079098fbd80d6f61792f44ce06fc86740478",
     "factory_sha256": "446808b4998cb13052dbcae49cba7296c041eebfabb08df3da03ad726a2509e3",
+    "file": "woof/core/kernels/__init__.py",
     "status": "unresolved"
    },
    {
-    "file": "woof/core/kernels/__init__.py",
+    "call_sha256": "e8f9bff7c74e40c9e0ca691fd78f079098fbd80d6f61792f44ce06fc86740478",
     "constructor": "compile_using_nvrtc",
     "factory": "compile_ishmael_no_ftz",
-    "call_sha256": "e8f9bff7c74e40c9e0ca691fd78f079098fbd80d6f61792f44ce06fc86740478",
     "factory_sha256": "5c577a179e99e0df6efe92b3e443b7a364d0fd8c3b03402e5a80a6667d1393bd",
+    "file": "woof/core/kernels/__init__.py",
     "status": "unresolved"
    },
    {
-    "file": "woof/core/kernels/__init__.py",
+    "call_sha256": "e92f46fbb962891ccc36dd7483d212f84381e0ea3efb241bd7aad04146833f45",
     "constructor": "compile_using_nvrtc",
     "factory": "compile_no_ftz",
-    "call_sha256": "e92f46fbb962891ccc36dd7483d212f84381e0ea3efb241bd7aad04146833f45",
     "factory_sha256": "2616648049b7cff1db77ec772c1e077aea0dbb6ca90d3cff26a88c15c05d57b5",
+    "file": "woof/core/kernels/__init__.py",
     "status": "unresolved"
    },
    {
@@ -2662,11 +2662,11 @@
     "status": "unresolved"
    },
    {
-    "file": "woof/core/kernels/__init__.py",
+    "call_sha256": "f3da1c0fd4188ed24512c77b878aeb315d7328c3b5ec71ed8ba1a4a7b47bed19",
     "constructor": "RawModule",
     "factory": "load_module",
-    "call_sha256": "f3da1c0fd4188ed24512c77b878aeb315d7328c3b5ec71ed8ba1a4a7b47bed19",
     "factory_sha256": "5b77b2d33af52c030651f567a3292231b205c91fa716c5e1c4ed45e5b93dfd75",
+    "file": "woof/core/kernels/__init__.py",
     "status": "unresolved"
    },
    {
@@ -2678,11 +2678,11 @@
     "status": "unresolved"
    },
    {
-    "file": "woof/core/kernels/__init__.py",
+    "call_sha256": "f71ae07c12449fb5f0325d7a8ef9e1b697f0c2abff8353d5080e4874aced44c8",
     "constructor": "compile_using_nvrtc",
     "factory": "load_module_no_ftz",
-    "call_sha256": "f71ae07c12449fb5f0325d7a8ef9e1b697f0c2abff8353d5080e4874aced44c8",
     "factory_sha256": "4a3d10d6ad3d06a4c21d45d833c9e837f43a77e1ef0bd4bd89cf0121a3817411",
+    "file": "woof/core/kernels/__init__.py",
     "status": "unresolved"
    },
    {
@@ -2694,11 +2694,11 @@
     "status": "unresolved"
    },
    {
-    "file": "woof/core/wsm_family.py",
+    "call_sha256": "f7aa9962a47b3c6029abf24949a0cd3d0672abc9dbd45ffe0aa165347c019d26",
     "constructor": "compile_using_nvrtc",
     "factory": "_module",
-    "call_sha256": "f7aa9962a47b3c6029abf24949a0cd3d0672abc9dbd45ffe0aa165347c019d26",
     "factory_sha256": "9a1a25fded1ba8658b5e333ccd20a3d2ec6c155e47999d7c02318bdb5a2a658a",
+    "file": "woof/core/wsm_family.py",
     "status": "unresolved"
    },
    {
@@ -4358,6 +4358,10 @@
    {
     "file": "woof/core/kernels/morrison_constants.cuh",
     "sha256": "23c88a2e00f6002187c62550162760c4deebb5a8eabbbda6c2f29c605a91ca37"
+   },
+   {
+    "file": "woof/core/kernels/morrison_refl_dry.cu",
+    "sha256": "423483d0e3e64d58d8557fb8d11ca741bc966c268d78caac52e9faaaf9734d57"
    },
    {
     "file": "woof/core/kernels/mrf.cu",
@@ -6095,7 +6099,7 @@
    },
    {
     "file": "woof/ad/regional/recorder.py",
-    "sha256": "6a1b4f5eeae389372a7b7b6d63f6c75ede1475e28edb1a47f1cae9e659d5a1f1"
+    "sha256": "3a9b24854891dbe652f38add54bd72f32c0c4cd1bb8b3e2594bb16f795d8b550"
    },
    {
     "file": "woof/ad/regional/reference.py",
@@ -6367,11 +6371,11 @@
    },
    {
     "file": "woof/core/kernel_frame_recordings.py",
-    "sha256": "77aba17c4a0039631f792df43d15a815115b8f239ab81f2d7776f2eb0dbd81cc"
+    "sha256": "b5024d6407bbf1a881dae554aab7bb5312cb72d6d542f2caac407ba4e96bf2fe"
    },
    {
     "file": "woof/core/kernels/__init__.py",
-    "sha256": "15517d91fe4a24f94f2a3ee973db4e28cbe6072c335df6d52f880c2aa2076857"
+    "sha256": "87e5259bcdcffba45bf78b3b9f638e4e2be8526e21738e251072598191d00742"
    },
    {
     "file": "woof/core/kernels/no_ftz.py",
@@ -6379,7 +6383,7 @@
    },
    {
     "file": "woof/core/kf.py",
-    "sha256": "fcc6f854059f71680ee5bc402514f6d6fa8aa1b18f57966a5b4ee04bccc7249a"
+    "sha256": "5dd29a7659f798dcccd062cfeacf45a7de10104b750800310bbafb2bd0840b3e"
    },
    {
     "file": "woof/core/lbc_nest_units.py",
@@ -6531,11 +6535,11 @@
    },
    {
     "file": "woof/core/preflight.py",
-    "sha256": "a7b2e70d2face8764df9f1d1ea0fafd90b64e31bd8897fcfa333a8cd6c8932b2"
+    "sha256": "e7889524e05bea6bf2365f6e20ca4e504e0101019075948c1ce99131ee697f46"
    },
    {
     "file": "woof/core/refl.py",
-    "sha256": "0e1938a886896ab085083995e62ceec127e7818f368ffe7d446a54aa137d23a7"
+    "sha256": "4b2ccfcabf55d0295203d781a351e5557819bf057e158f9dc190f3599265a629"
    },
    {
     "file": "woof/core/regional_speed.py",
@@ -19643,6 +19647,55 @@
     ]
    },
    "source_sha256": "bccd5322d4539d7d6f3aa13606b758d18fb2156da168a3e88f33f9f2284c269d"
+  },
+  "kernels:morrison_refl_dry": {
+   "assessment": "static_diagnostic_only",
+   "coverage": "compiled",
+   "dataflow_differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "errors": {},
+   "native_dataflow_differences": {
+    "sha256": "825e675c0907902685bad6bbee0d439a7ce583f474670620aabb5ed4fd7492a5",
+    "sites": {
+     "100": 6
+    }
+   },
+   "native_differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "native_errors": {},
+   "options": {
+    "100": [
+     "-std=c++17",
+     "--fmad=false",
+     "-ftz=true",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_100"
+    ],
+    "120": [
+     "-std=c++17",
+     "--fmad=false",
+     "-ftz=true",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_120"
+    ]
+   },
+   "source_sha256": "90b1ceff1febd89f097dcc406974568f7fc64fa6dae00fb27cb55541a8ff042a"
   },
   "kernels:mrf": {
    "assessment": "static_diagnostic_only",

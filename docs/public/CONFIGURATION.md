@@ -1558,7 +1558,9 @@ FARMS, which only writes `swdnb`, `swddir`, `swddni` and `swddif` unless
 `couple_farms = .true.` hands its shortwave to the land surface and sea
 ice too. `solar_tsi_opt = 1` (with `solar_tsi_source` and
 `solar_tsi_mode`) scales the shortwave by the measured solar irradiance,
-and `alb_sol = 1` gives snow-free land HRRR's sun-angle albedo. The `woof hex regional` rows
+and `alb_sol = 1` gives snow-free land HRRR's sun-angle albedo.
+`aer_opt = 1` and `2`, with the `aer_*` keys, add WRF's shortwave aerosol;
+gridded fields need a positive `aer_auxinput15_interval`. The `woof hex regional` rows
 `solarfarm-1km` and `solarfarm-3km` carry WRF-Solar's physics on a
 variable-resolution cut centred on the point:
 - Thompson microphysics;
