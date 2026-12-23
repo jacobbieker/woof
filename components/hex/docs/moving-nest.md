@@ -96,7 +96,8 @@ woof hex moving fixed   --case CASE.json --casedir case/ --out fixed/ --hours 48
   `physics_args`; `--cards` refuses that by name.
 - `--scripted-track` replaces the tracker's fixes, never the policy. It is for machinery tests, and
   the receipt says so.
-- `--resume` continues a run whose controller died.
+- `--resume` continues a run whose controller died. It starts from the newest recovery seal
+  (`--seal-every-hours`) of the forecast that was running, else from the newest one before the last move.
 - `--engine` runs a woof checkout instead of the installed engine.
 
 **Outputs.** In the run folder:

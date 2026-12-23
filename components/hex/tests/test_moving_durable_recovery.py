@@ -114,3 +114,31 @@ def test_resume_marks_the_lost_controller_before_launch(tmp_path):
     c.launch = launch
     with pytest.raises(ReachedLaunch):
         c.run()
+
+
+@pytest.mark.parametrize('earlier_seal', [False, True])
+def test_resume_uses_the_interrupted_segments_own_seal_after_a_resident_move(tmp_path, earlier_seal):
+    """A run killed at 9 h that had moved at 8 h in memory and sealed at 9 h restarts at 9 h on the moved member."""
+    c, folders = controller(tmp_path)
+    if earlier_seal:
+        carrier(folders[2], 6, seal=True)
+    carrier(folders[3], 8, resident=True)
+    running = tmp_path / 'segment-004'
+    seal = carrier(running, 9, seal=True)
+    c.state['segments'].append(dict(index=4, path=str(running), member='b', begin_seconds=8.))
+    c.a = SimpleNamespace(resume=True, member_fallback=False)
+    c.duration = 20
+    c.request_startup_member = lambda: None
+    class ReachedLaunch(Exception):
+        pass
+    def launch(kind):
+        assert kind == 'recover'
+        assert c.state['segments'][-1]['rc'] == 'controller-lost'
+        assert c.state['boundary'] == str(seal)
+        assert c.state['t'] == 9 and c.state['current'] == 'b'
+        assert c.state['operator'] is None and c.state['source_grid'] is None
+        assert [m['at_seconds'] for m in c.state['moves']] == [5, 8]
+        raise ReachedLaunch
+    c.launch = launch
+    with pytest.raises(ReachedLaunch):
+        c.run()
