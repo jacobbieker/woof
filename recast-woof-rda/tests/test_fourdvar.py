@@ -1264,3 +1264,19 @@ def test_tier1_plan_sizes_from_the_measured_adjoint_reserve(monkeypatch):
     m.begin_reserve_measurement()
     assert (m._hbm_ring_n, m._hbm_ring, eng.excluded_bytes, m._tier3_plan_cache) == (0, [], 0, {})
     assert m._resolve_3tier_plan(36, True) == (0, 0)
+
+
+def test_the_cumulus_rates_of_the_transport_step_do_not_stop_the_adjoint():
+    """THE BREAKAGE THIS PREVENTS: the transport step launches two kernels for the cumulus schemes, which the 4D-Var's
+    physics does not run, and every regional 4D-Var stopped at its first adjoint step (Unhandled kernels)."""
+    from types import SimpleNamespace
+
+    M = pytest.importorskip("woof_rda.engines.fourdvar.compiled_hrrrv5_model")
+    from woof.hex.moisture_forcing_v841 import RATE_KERNELS
+
+    model = object.__new__(M.RegionalCompiledHrrrv5Model)
+    model.metrics = {"wengert_hits": 0, "host_snap_spills": 0, "hbm_snap_hits": 0, "unhandled_kernels": []}
+    model._record_engine_stats(SimpleNamespace(unhandled_kernels=sorted(RATE_KERNELS)))
+    assert model.metrics["unhandled_kernels"] == []
+    with pytest.raises(RuntimeError, match="some_kernel_f32"):
+        model._record_engine_stats(SimpleNamespace(unhandled_kernels=[*RATE_KERNELS, "some_kernel_f32"]))
