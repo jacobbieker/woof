@@ -23,6 +23,7 @@ partial nest.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from typing import ClassVar
 
 import numpy as np
 
@@ -146,6 +147,9 @@ class PartialNestBand:
     mass_correction: bool = True
     feedback_fields: tuple = DEFAULT_FEEDBACK_FIELDS
     carry_fallout: bool = False
+    #: Whether the configuration sets ``carry_fallout`` itself.  Not a field: it
+    #: decides what a resume may keep and reaches no document or identity.
+    fallout_set: ClassVar[bool] = False
 
     @property
     def relax_zone(self) -> int:
@@ -354,20 +358,33 @@ def validate_partial_nest(band, parent_cfg, parent_coord: VerticalCoord, *,
     return band
 
 
+def band_holds_parent(band, parent_cfg, child_cfg) -> bool:
+    """Whether the parent's microphysics is held under this band: a two-way
+    Kessler band under Thompson that takes the parent's falling rain and ice
+    (``carry_fallout``) and leaves it its own ice (``nest_keeps_parent_ice``)."""
+    return ((int(child_cfg.mp_physics), int(parent_cfg.mp_physics)) == (1, 8)
+            and bool(int(band.feedback)) and "t" in tuple(band.feedback_fields)
+            and bool(band.carry_fallout)
+            and bool(getattr(child_cfg, "nest_keeps_parent_ice", False)))
+
+
 def two_way_kept_ice_note(band, parent_cfg, child_cfg):
     """``(sentence, why)`` for a two-way Kessler band under Thompson, else
     ``None``.  The parent keeps its ice under such a band
     (partial_nest_run, "A different scheme in the band")."""
     if (int(child_cfg.mp_physics), int(parent_cfg.mp_physics)) != (1, 8) \
-            or not int(band.feedback) or "t" not in tuple(band.feedback_fields):
+            or not int(band.feedback) or "t" not in tuple(band.feedback_fields) \
+            or band_holds_parent(band, parent_cfg, child_cfg):
         return None
     return (
         "this two-way band runs Kessler (mp_physics = 1) under a Thompson "
         "parent (mp_physics = 8). Do not use it where cloud or rain in the "
         "band can be colder than 0 C: the parent freezes that water every "
         "step and the band puts it back, so water is created and the parent "
-        "can blow up. In deep convection set the band's feedback = 0, or run "
-        "the parent's scheme in the band.",
+        "can blow up. In deep convection set " + (
+            "nest_keeps_parent_ice = true on the band" if band.carry_fallout
+            else "the band's carry_fallout = true") +
+        " or its feedback = 0, or run the parent's scheme in the band.",
         "the parent keeps its own ice, snow and graupel under the band while "
         "the band's feedback overwrites its liquid water and temperature.")
 
