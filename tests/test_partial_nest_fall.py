@@ -43,7 +43,10 @@ def _host(a):
 def _water_above(nest):
     """Dry-mass weighted water above the interface per footprint cell (Pa)."""
     p, w = nest.parent, nest.fall.window
-    mass = _host(nest.fall.mass)
+    # The parent's own dry layer mass, not the one the flux is formed with.
+    mu = (_host(p.mub2d) + _host(p.mup))[w[1:]]
+    mass = ((_host(p.c1h)[w[0], None, None] * mu + _host(p.c2h)[w[0], None, None])
+            * np.abs(_host(p.dnw))[w[0], None, None])
     return sum((mass * _host(getattr(p, n)[w])).sum(axis=0) for n in WATER
                if getattr(p, n, None) is not None)
 
@@ -123,7 +126,7 @@ def test_the_band_gains_what_the_parent_drops(pair):
     names = [n for n in WATER + ("ni", "nr", "thp") if getattr(c, n, None) is not None]
     old = {n: _host(getattr(c, n)) for n in names}
     exner = (_host(c.p[top]) / P0) ** RCP
-    for _ in range(fall.ratio):
+    for _ in range(fall.ratio + 1):               # one too many adds nothing
         fall.enter()
     gain = {n: _host(getattr(c, n)) - old[n] for n in names}
     for n in names:                               # the top level alone, no ring
