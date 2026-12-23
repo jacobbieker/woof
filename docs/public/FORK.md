@@ -2128,6 +2128,20 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   cases (graded, terrain-driven and a global 120-30 km mesh) and the
   transition-band diagnostics. The step is set by the smallest cell, so
   a graded mesh costs about what its finest cells cost;
+- TKE that a boundary layer transports itself now reaches the hex dynamics:
+  EEPS (`bl_pbl_physics = 16`) and MYNN with `bl_mynn_tkeadvect = true`.
+  Both write it on the model state, which WRF's dynamics then transports.
+  Hex's physics works on a copy, and the change was not handed back, so
+  the transported TKE stayed at zero and the scheme started again from it
+  every step. MYNN's option has therefore weakened the mixing on hex
+  instead of adding transport in every release since 1.1.0, the first
+  that had it there, and EEPS has mixed too little on hex since it
+  arrived in 1.1.6. The fields K-epsilon-theta2 (`17`) carries reach the
+  dynamics too; its mixing does not read them. In a test of eight columns over 20
+  one-minute steps the exchange coefficient was 17 times (EEPS) and 9
+  times (MYNN) too small. The WRF route and MYNN's default (`false`) are
+  not affected. A column-route checkpoint made by an earlier build is
+  refused, as after any change to the physics seam;
 - an option matrix that runs generic-seam column options through a real
   hex forecast on CUDA and Metal. Every row runs, is refused by name
   with its reason, or records its failure: CAM radiation is refused on
@@ -2170,7 +2184,7 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   rows run within the baseline's budget tolerances, 10 are refused by name and one stops. New against the first file:
   KF-CuP, RUC (on the case's four soil levels) and mp38 run.
   Five rows were run later and are compared with their own baseline run: `pbl.eeps`, which
-  stopped with non-finite fields after 34 minutes until its TKE went back to the dynamics;
+  stopped with non-finite fields after 34 minutes until its transported TKE went back to the dynamics (see above);
   Rcongen (mp29), with its coefficient table; `drag.gsl`; `topo_wind.jimenez`; and `urban.slucm`, which
   stops at the first step with WRF's own error, because this case's lowest layer is too thin for the
   city's displacement height and roughness.
