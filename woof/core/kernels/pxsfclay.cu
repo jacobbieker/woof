@@ -243,8 +243,16 @@ __device__ void px_column(const PxIn& in, PxState& s, const PxConst& c,
     float* psim, float* psih, float* znt, float* zol, float* ust, float* cpm, \
     float* chs2, float* cqs2, float* chs, float* flhc, float* flqc,           \
     float* qgh, float* u10, float* v10
+// RunConfig.physics_cell_dx: each column's own spacing.
+#ifdef PHYSICS_CELL_DX
+#define PX_DX_ARG const float* dx_column
+#define PX_DX dx_column[k]
+#else
+#define PX_DX_ARG float dx
+#define PX_DX dx
+#endif
 #define PX_ARGS_CONST                                                         \
-    float cp, float g, float rovcp, float r, float xlv, float dx,             \
+    float cp, float g, float rovcp, float r, float xlv, PX_DX_ARG,            \
     float svp1, float svp2, float svp3, float svpt0, float ep1, float ep2,    \
     float karman, int itimestep, int n
 
@@ -267,7 +275,7 @@ extern "C" __global__ void pxsfclay_column(PX_ARGS_IN, PX_ARGS_STATE,
 {
     const int k = blockIdx.x * blockDim.x + threadIdx.x;
     if (k >= n) return;
-    const PxConst c = px_const(cp, g, rovcp, r, xlv, dx, svp1, svp2, svp3,
+    const PxConst c = px_const(cp, g, rovcp, r, xlv, PX_DX, svp1, svp2, svp3,
                                svpt0, ep1, ep2, karman);
     PxIn in;
     in.us = us[k]; in.vs = vs[k]; in.t1 = t1[k]; in.theta1 = th1[k];
@@ -299,7 +307,7 @@ extern "C" __global__ void pxsfclay_seaice_column(PX_ARGS_IN,
 {
     const int k = blockIdx.x * blockDim.x + threadIdx.x;
     if (k >= n) return;
-    const PxConst c = px_const(cp, g, rovcp, r, xlv, dx, svp1, svp2, svp3,
+    const PxConst c = px_const(cp, g, rovcp, r, xlv, PX_DX, svp1, svp2, svp3,
                                svpt0, ep1, ep2, karman);
     const float ice = xice[k];
     const bool icecell = (ice >= xice_threshold) && (ice <= 1.0f);

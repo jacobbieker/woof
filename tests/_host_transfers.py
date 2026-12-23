@@ -18,6 +18,8 @@ _READS = ("get", "item", "tolist", "__float__", "__int__", "__bool__", "__index_
 
 
 _BACKEND = _ROOT + "backend/facade/"
+#: The facade files whose own array calls are raw memory copies or an array method, not a host fallback.
+_COPIES = (_BACKEND + "cuda.py", _BACKEND + "_array.py")
 
 
 def _path(frame) -> str:
@@ -36,7 +38,8 @@ def _site() -> str:
 
 @contextmanager
 def count_transfers():
-    """Yield a Counter of ``(direction, site)``: "read" waits for the device, "upload" copies host data to it.
+    """Yield a Counter of ``(direction, site)``: "read" waits for the device, "upload" copies host data to it,
+    "fallback" is a facade operation with no device form: it reads its operands and runs in NumPy (Metal).
 
     Only the array calls patched below are seen: not event or stream waits, ``asanyarray`` or raw pointer copies.
 
@@ -49,10 +52,15 @@ def count_transfers():
         original = getattr(owner, name)
 
         def counted(*args, **kwargs):
-            if getattr(inside, "on", False) or _path(sys._getframe(1)).startswith(_BACKEND):
+            if getattr(inside, "on", False):
                 return original(*args, **kwargs)
+            kind, caller = direction, _path(sys._getframe(1))
+            if caller.startswith(_BACKEND):
+                if direction != "read" or caller in _COPIES:
+                    return original(*args, **kwargs)
+                kind = "fallback"
             if is_transfer(args):
-                counts[direction, _site()] += 1
+                counts[kind, _site()] += 1
             inside.on = True
             try:
                 return original(*args, **kwargs)

@@ -366,6 +366,8 @@ def regime_fields(mesh, histories) -> "dict | None":
         import numpy as np
         from netCDF4 import Dataset
 
+        from woof.io.netcdf_serialization import open_written
+
         from .netcdf_lock import NETCDF
 
         frames = [Path(histories[0]), Path(histories[-1])] if histories else []
@@ -377,7 +379,7 @@ def regime_fields(mesh, histories) -> "dict | None":
         ice = np.zeros(lat.shape, dtype=bool)
         water = None
         for frame in frames:
-            with NETCDF, Dataset(frame) as data:
+            with NETCDF, open_written(frame) as data:
                 names = data.variables
 
                 def read(name):

@@ -1522,8 +1522,7 @@ def _smag_deform_hat_enabled() -> bool:
     forced = os.environ.get("WOOF_SMAG_DEFORM_HAT", "").strip().lower()
     if forced:
         return forced not in ("0", "false", "no", "off")
-    from woof.core import launch_observer
-    if launch_observer.OBSERVER is not None:
+    if _launch_stream_recorded():
         # a recording adjoint (woof.ad.regional) has handlers for wrf_smag_deform, not the
         # stored-hat pair; the words are the same either way (tests/test_smag_deform_hat.py)
         return False
@@ -1855,7 +1854,7 @@ def launch_wrf_tke_km(state: DomainState, cfg: RunConfig,
     # statements on the stored words.
     faces = []
     rhs_name, rhs_module = "wrf_tke_rhs", "smag2d"
-    if _tke_faces_enabled():
+    if _tke_faces_enabled() and not _launch_stream_recorded():
         d13 = state.scratch((nz, ny, nx + 1), "smag_fx_1")
         d23 = state.scratch((nz, ny + 1, nx), "smag_fy_1")
         get_kernel("smag2d_tke_faces", "wrf_tke_defor_faces")(
@@ -1942,12 +1941,8 @@ def launch_wrf_smag3d_km(state: DomainState, cfg: RunConfig,
     return d11, d22, d12
 
 
-#: Scalar rows per multi-row Smagorinsky launch: diff6_x/y plus
-#: SMAG_MULTI_ROWS - 1 preflight-registered face pairs (smag_fx_n/smag_fy_n)
-#: hold a chunk's H1/H2 fluxes.  Bounded by kernels/smag2d.cu
-#: SMAG_MULTI_MAX_ROWS.  A forecast that does not fit its card at this
-#: count runs at fewer (woof.core.smag_rows).
-SMAG_MULTI_ROWS = 4
+#: Scalar rows per multi-row Smagorinsky launch (re-exported).
+from woof.core.smag_rows import SMAG_MULTI_ROWS  # noqa: E402
 #: ``WOOF_SMAG_MULTI=0`` keeps one flux and one divergence launch per
 #: scalar row (A/B and byte-identity checks).
 SMAG_MULTI_ENABLED = os.environ.get("WOOF_SMAG_MULTI", "1") != "0"
@@ -1994,7 +1989,7 @@ def _smag_vd_s_multi_rows(rows, khv, nz, ny, nx) -> bool:
     arrays of the mass shape, no two rows adding into one buffer, and no
     row reading another row's tendency (the per-row launches would have
     seen the earlier rows' increments)."""
-    if not rows or not SMAG_VD_MULTI_ENABLED:
+    if not rows or not SMAG_VD_MULTI_ENABLED or _launch_stream_recorded():
         return False
     shape = (nz, ny, nx)
     arrays = [a for f, tend, _full in rows for a in (f, tend)] + [khv]
