@@ -89,7 +89,7 @@ woof hex regional --point 41.5,-75.0 --radius-km 220 --fine-dx-m 3000 --backgrou
   door then reads its frames from there (`--earth2-input`, verified by SHA-256, member and seed), so no lead
   runs inference again and no ML job runs beside the physics forecasts. This batching is the default (it was
   one solo inference per member and lead). Batched and solo output are not promised to be bit-identical: the
-  Earth2Studio 1.0 pin work (E2DA-0) recorded an FCN3 batch-vs-solo drift. On the ML-1 gate case (FCN3,
+  The work pinning Earth2Studio 1.0 (E2DA-0) recorded an FCN3 batch-vs-solo drift. On the ML-1 gate case (FCN3,
   2025-06-14T18 inference cycle, pb, the pinned 0.19 stack), member 0 alone matched member 0 of the two-member
   batch bit for bit in all 72 fields at every frame (f000-f018).
 - Precomputed batches. `--earth2-input DIR` (repeatable) hands the ensemble, or one region, completed

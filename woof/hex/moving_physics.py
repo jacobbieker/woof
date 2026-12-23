@@ -423,11 +423,15 @@ def restore_remapped_backend(backend, payload, weights, layout, *, base_dt, rate
     sources=payload['backends']
     # Only the sealed column census changes. Never bypass an engine/physics
     # contract mismatch by manufacturing a fresh identity around old data.
+    check_drag=getattr(backend,'_check_drag_spacing',None)
     for source in sources:
+        if check_drag is not None:
+            check_drag(source['identity'])
         if {k:v for k,v in source['identity'].items() if k!='constructor_identity_sha256'} != {
                 k:v for k,v in fresh['identity'].items() if k!='constructor_identity_sha256'}:
             raise ValueError('remapped physics engine or contract changed')
-        changed={'n_columns','dt','stepra','stepbl','stepcu'}
+        # The drag's spacing was checked by its rule above; the seam names it only where its own columns differ.
+        changed={'n_columns','dt','stepra','stepbl','stepcu','orographic_drag_spacing'}
         old_selection={k:v for k,v in source['seam']['identity'].items() if k not in changed}
         new_selection={k:v for k,v in fresh['seam']['identity'].items() if k not in changed}
         if old_selection != new_selection:

@@ -1722,7 +1722,8 @@ def test_a_streamed_parent_reserves_its_children_before_it_picks_a_tile(
     parent, child = _starving_tree_nodes()
     stub = _types.ModuleType("woof.core.dycore")
     stub.step = lambda *a, **kw: None
-    stub.SMAG_MULTI_ROWS, stub._smag_uv_faces_enabled = 1, lambda: False  # what the memory price reads
+    stub._smag_uv_faces_enabled = lambda: False  # what the memory price reads
+    monkeypatch.setattr("woof.core.smag_rows.SMAG_MULTI_ROWS", 1)
     monkeypatch.setitem(sys.modules, "woof.core.dycore", stub)
 
     built: list = []
@@ -1783,7 +1784,9 @@ def test_the_reservation_reaches_the_receipt_an_operator_reads():
     parent, child = _starving_tree_nodes()
     stub = _types.ModuleType("woof.core.dycore")
     stub.step = lambda *a, **kw: None
-    stub.SMAG_MULTI_ROWS, stub._smag_uv_faces_enabled = 1, lambda: False  # what the memory price reads
+    stub._smag_uv_faces_enabled = lambda: False  # what the memory price reads
+    from woof.core import smag_rows
+    full_rows, smag_rows.SMAG_MULTI_ROWS = smag_rows.SMAG_MULTI_ROWS, 1
     sys.modules.setdefault("woof.core.dycore", stub)
 
     model = _types.SimpleNamespace(
@@ -1798,6 +1801,7 @@ def test_the_reservation_reaches_the_receipt_an_operator_reads():
             builders={1: lambda s, c, d: _fake_streamed()},
             decisions=decisions)
     finally:
+        smag_rows.SMAG_MULTI_ROWS = full_rows
         if sys.modules.get("woof.core.dycore") is stub:
             del sys.modules["woof.core.dycore"]
 
@@ -1900,7 +1904,8 @@ def _decide_poland(monkeypatch, vram_gib=15.245):
     nodes = _poland_tree_nodes()
     stub = _types.ModuleType("woof.core.dycore")
     stub.step = lambda *a, **kw: None
-    stub.SMAG_MULTI_ROWS, stub._smag_uv_faces_enabled = 1, lambda: False  # what the memory price reads
+    stub._smag_uv_faces_enabled = lambda: False  # what the memory price reads
+    monkeypatch.setattr("woof.core.smag_rows.SMAG_MULTI_ROWS", 1)
     monkeypatch.setitem(sys.modules, "woof.core.dycore", stub)
     model = _types.SimpleNamespace(walk_parent_first=lambda: nodes)
     machine = Machine(vram_bytes=int(vram_gib * (1024 ** 3)),
@@ -2046,7 +2051,8 @@ def test_a_tree_with_no_radiation_reserves_nothing_for_it(monkeypatch):
     parent, child = _tree_nodes()               # dry rung, no radiation
     stub = _types.ModuleType("woof.core.dycore")
     stub.step = lambda *a, **kw: None
-    stub.SMAG_MULTI_ROWS, stub._smag_uv_faces_enabled = 1, lambda: False  # what the memory price reads
+    stub._smag_uv_faces_enabled = lambda: False  # what the memory price reads
+    monkeypatch.setattr("woof.core.smag_rows.SMAG_MULTI_ROWS", 1)
     monkeypatch.setitem(sys.modules, "woof.core.dycore", stub)
     model = _types.SimpleNamespace(walk_parent_first=lambda: [parent, child])
     machine = Machine(vram_bytes=8 << 30, host_bytes=64 << 30)
@@ -2085,7 +2091,8 @@ def test_the_receipt_records_every_grid_of_the_tree_with_its_road(
     parent, child = _tree_nodes()
     stub = _types.ModuleType("woof.core.dycore")
     stub.step = lambda *a, **kw: None
-    stub.SMAG_MULTI_ROWS, stub._smag_uv_faces_enabled = 1, lambda: False  # what the memory price reads
+    stub._smag_uv_faces_enabled = lambda: False  # what the memory price reads
+    monkeypatch.setattr("woof.core.smag_rows.SMAG_MULTI_ROWS", 1)
     monkeypatch.setitem(sys.modules, "woof.core.dycore", stub)
 
     model = _types.SimpleNamespace(
@@ -3533,6 +3540,7 @@ def test_the_gather_carries_the_derived_setup_arrays_over_terrain():
             "so the tile keeps its own")
 
 
+@pytest.mark.gpu
 def test_the_offline_setup_gate_can_see_the_derived_setup_arrays():
     """The gate that CHECKS the tile==domain claim must cover them too."""
     cp = pytest.importorskip("cupy")

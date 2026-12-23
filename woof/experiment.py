@@ -378,8 +378,8 @@ _DOMAIN_RUN_OVERRIDES = (
     # WDM7's conserving rain fall (FQ21), on the same terms: a [shared]
     # value reaches the mp_physics = 26 domains only.
     "wdm7_rain_fall_conserves_water",
-    # The ice a Kessler nest leaves its parent (FQ22), on the same terms: a
-    # [shared] value reaches the mp_physics = 1 domains only.
+    # The ice a Kessler or WSM5 nest leaves its parent (FQ22), on the same
+    # terms: a [shared] value reaches the mp_physics = 1 or 4 domains only.
     "nest_keeps_parent_ice",
     # The umbrella over the opt-in quirk corrections (woof.quirk_corrections):
     # per domain like the corrections it turns on, each where its scheme runs.
@@ -4661,11 +4661,11 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
             dom.get("mp_physics",
                     shared.get("mp_physics", RunConfig.mp_physics))) == 26
         for dom in domain_tables)
-    tree_runs_kessler = any(
+    tree_runs_iceless = any(
         physics_mode.settings.get(
             "mp_physics",
             dom.get("mp_physics",
-                    shared.get("mp_physics", RunConfig.mp_physics))) == 1
+                    shared.get("mp_physics", RunConfig.mp_physics))) in (1, 4)
         for dom in domain_tables)
     tree_runs_diff6 = any(
         physics_mode.settings.get(
@@ -5367,8 +5367,8 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
                 and kw.get("mp_physics", RunConfig.mp_physics) != 26
                 and "wdm7_rain_fall_conserves_water" not in dom):
             kw["wdm7_rain_fall_conserves_water"] = False
-        if (tree_runs_kessler
-                and kw.get("mp_physics", RunConfig.mp_physics) != 1
+        if (tree_runs_iceless
+                and kw.get("mp_physics", RunConfig.mp_physics) not in (1, 4)
                 and "nest_keeps_parent_ice" not in dom):
             kw["nest_keeps_parent_ice"] = False
         if (tree_runs_diff6
@@ -5447,12 +5447,8 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
         # RunConfig (p5t1 review F1): same checks, same messages as
         # load_config.
         run = validate_run_config(RunConfig(**kw))
-        if run.cumulus_cell_dx:
-            from woof.config import ConfigurationRefused
-            raise ConfigurationRefused(
-                "cumulus_cell_dx = true is for hex meshes, whose cells differ "
-                "in size (woof hex forecast --physics cumulus_cell_dx=true); a "
-                "lat-lon domain has one dx. Leave it false.")
+        from woof.config import refuse_hex_only_spacing
+        refuse_hex_only_spacing(run)
         bounds = {}
         for bound_key in ("starting_time_step", "max_time_step", "min_time_step"):
             num = getattr(run, bound_key, None)
