@@ -158,6 +158,12 @@ releases and is kept as upstream wrote it.
   overwrites it with zero), and an empty `diversions_file` is read. The default stays WRF 4.7.1's words.
 - Licences: the MIT notice of Fraunhofer IWES, for WRF's wind-farm induction and thrust lines, now ships with the
   wheels (`licenses/LICENSE-FraunhoferIWES-MIT.txt`, named in NOTICE). It was only in the source tree before.
+- **Results change** (Metal, fast numerics): Morrison's reflectivity (`mp_physics` 10 and 40, without the melting
+  term) is one GPU launch instead of a loop over levels. On Metal in fast numerics 3 of 7,642,018 values differ, by at
+  most 2 ulp (7.5e-9 dBZ), and a call on 49x300x300 points takes 15 ms instead of 1.35 s. On CUDA (9.6 ms
+  instead of 137 ms) and on Metal in strict numerics every number is the same. A point that is NaN stays NaN; its
+  payload bits can differ where an input is one no air has (infinite, 1e30, 0 K, 1e-30 Pa). The model's own equations
+  do not read it; output, storm-following nests and radar tools do. The host keeps the array form.
 - Fix (Metal): writing into a sparse matrix's `data`, `indices` or `indptr` changes the matrix, as in CuPy.
   The write was lost without an error.
 - **Results change** for a full-depth Kessler nest under a Thompson parent (`mp_physics` 1 under 8)

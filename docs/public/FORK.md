@@ -1072,6 +1072,15 @@ rolled back by the step that produced it (Edinburgh 3 km on Metal: 257
 to 247 ms per step, byte-identical; `WOOF_HEALTH_READBACK=immediate`
 restores the per-check reads).
 
+Morrison (`mp_physics` 10 and 40): the reflectivity without the melting
+term is one GPU launch on CUDA and Metal instead of a loop over levels.
+CUDA and Metal's strict numerics keep the words. Metal's fast numerics
+(the default there) change 3 of 7,642,018 values, by at most 2 ulp (7.5e-9
+dBZ). In fast numerics a call on 49x300x300 points takes 15 ms instead of
+1.35 s on a Mac and 9.6 ms instead of 137 ms on an A6000; in strict, 525 ms
+instead of 1.19 s and 9.8 ms instead of 102 ms. The model's own equations do not
+read it; output, storm-following nests and radar tools do.
+
 ### sm_86 kernel images for the DA lanes
 
 The shipped kernel packs hold sm_89, sm_90, sm_100 and sm_120, so an Ampere
