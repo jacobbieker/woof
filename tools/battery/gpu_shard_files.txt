@@ -2360,6 +2360,7 @@ tests/test_lake_new_snow_layer_gpu.py
 # 3.0.18: Thompson fallout and generated units deeper than 256 levels, on the card (audit rows 25 and 26).
 tests/test_deep_columns_gpu.py
 tests/test_core_1024_levels_gpu.py
+tests/test_goddard_1024_levels_gpu.py
 # 3.0.18: solar diagnostics on a Kessler state take zero ice and snow (prevents AttributeError on state.qi in the
 # first physics call of mp_physics = 1 with solar_diagnostics = 1; a user report).
 # 3.0.18: a kernel a test built in fast numerics is not handed to the next strict test (prevents a strict comparison
@@ -2784,6 +2785,7 @@ tests/test_wrf_hydro_diffusive_parity.py
 tests/test_wrf_hydro_grid_transform_parity.py
 tests/test_wrf_hydro_gw2d_parity.py
 tests/test_wrf_hydro_reservoir_da_parity.py
+tests/test_wrf_hydro_restart_parity.py
 tests/test_wrf_hydro_subsurface_parity.py
 tests/test_wrfchem_pnnl_activate_parity.py
 
@@ -2792,6 +2794,7 @@ tests/test_binary32_words.py
 tests/test_cam_rad_v842_tables.py
 tests/test_cr_trig64.py
 tests/test_cumulus_cell_dx_gpu.py
+tests/test_ensemble_branch_nest_gpu.py
 tests/test_ensemble_wind_components.py
 tests/test_gf_convtrans_diag.py
 tests/test_hex_dfi_gpu.py
@@ -2800,6 +2803,7 @@ tests/test_hex_ice_regime.py
 tests/test_hex_lam_eddy_sponge.py
 tests/test_hex_noah_wrf_hydro_v842_gpu.py
 tests/test_hex_sfdda.py
+tests/test_hex_solar_forcing_v842.py
 tests/test_hex_swint_v842.py
 tests/test_hex_var_window.py
 tests/test_hex_wrf_hydro_r2.py
