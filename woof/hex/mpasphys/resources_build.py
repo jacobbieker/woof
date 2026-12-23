@@ -1111,6 +1111,14 @@ def stage_pool_reader(cache: Path, log: Callable[[str], None] = _log, *,
     if not (target.is_file() and sha256_file(target) == digest):
         _copy_verified(path, target, digest)
         target.chmod(0o755)
+    if named is not None:
+        try:
+            check_named_pool_reader(target)
+        except PhysicsResourceError as error:
+            # A wrapper script, or a binary that loads libraries beside itself: later runs would find a copy
+            # that does not run.
+            raise PhysicsResourceError(f"the MPAS Registry pool reader this run names, {path}, does not work as "
+                                       f"a copy in the resource cache: {error}") from error
     return {"path": str(target), "sha256": digest}
 
 
@@ -1323,11 +1331,12 @@ def ensure_route_resources(keys: tuple[str, ...], *, cache: Path | None = None,
                            log: Callable[[str], None] = _log, pin_set: str = "v8.4.2") -> dict[str, Path]:
     """Resolve installed keys, fetching the pinned release if any are missing."""
     out, missing = {}, []
-    if 'pool-reader' in keys and wheel_pool_reader().is_file():
+    if 'pool-reader' in keys and (wheel_pool_reader().is_file() or _engine_pool_reader() is not None):
         # THE BREAKAGE THIS PREVENTS (U-H3): the installed record kept the reader copied when the cache was
         # first filled (a first run or `physics-resources fetch`), so upgrading the wheel left every forecast on
         # the old binary; hex 0.4.8's reader ran the whole pool transport on one thread.  The reader is a pure
-        # transport of this wheel's request format, so the route always takes the one this wheel carries.
+        # transport of this wheel's request format, so the route always takes the one this wheel carries
+        # (or this checkout built), also over one that an earlier run named.
         root = Path(cache if cache is not None else default_cache()).resolve()
         staged = stage_pool_reader(root, log)
         if read_installed(root)["resources"].get('pool-reader', {}).get('sha256') != staged['sha256']:
@@ -1738,6 +1747,11 @@ def name_run_pool_reader(reader: str | Path | None) -> None:
     """
     global _RUN_POOL_READER
     _RUN_POOL_READER = Path(reader).absolute() if reader else None
+
+
+def run_pool_reader() -> Path | None:
+    """What name_run_pool_reader recorded, for a run's rank processes."""
+    return _RUN_POOL_READER
 
 
 def ensure_packet(*, landuse: str | None = None, cache: Path | None = None,

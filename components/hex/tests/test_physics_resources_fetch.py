@@ -436,3 +436,34 @@ def test_a_named_reader_that_does_not_fit_is_refused_by_its_path_before_the_down
             rb.ensure_packet()
         assert str(path) in str(refused.value) and why in str(refused.value)
         assert '--native-pool-reader' not in str(refused.value)
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='the stand-in reader is a shell script')
+def test_a_reader_that_only_runs_in_its_own_folder_is_not_kept(tmp_path, monkeypatch):
+    _checkout_without_reader(tmp_path, monkeypatch)
+    (tmp_path/'abi').write_text(rb.POOL_READER_ABI)
+    wrapper = tmp_path/'wrapper'
+    wrapper.write_text('#!/bin/sh\ncat "$(dirname "$0")/abi"\n')
+    wrapper.chmod(0o755)
+    rb.name_run_pool_reader(wrapper)
+    with pytest.raises(rb.PhysicsResourceError, match='does not work as a copy') as refused:
+        rb.ensure_packet()
+    assert str(wrapper) in str(refused.value)
+
+
+def test_a_rank_process_learns_the_reader_its_run_names(tmp_path, monkeypatch):
+    """Only the parent runs run_forecast; each rank process may be the one that fills the cache."""
+    from woof.hex import rank_processes
+    from woof.hex.mpasphys import process_ranks_v842
+    monkeypatch.setattr(rb, '_RUN_POOL_READER', None)
+    reader = tmp_path/'site-reader'
+    request = {'out': str(tmp_path), 'devices': [0, 1], 'pool_reader': reader}
+    monkeypatch.setattr(rank_processes, 'set_parent_death_signal', lambda: None)
+    monkeypatch.setattr(rank_processes, 'install_parent_kernel_store', lambda: None)
+    monkeypatch.setattr(rank_processes, 'Link', lambda *a, **k: SimpleNamespace(recv=lambda resolve: request))
+    monkeypatch.setattr(process_ranks_v842.socket, 'socket', lambda **k: None)
+    def stop(*a, **k):
+        raise RuntimeError('far enough')
+    monkeypatch.setattr(rank_processes, 'ProcessComm', stop)
+    assert process_ranks_v842.worker('job', 1, json.dumps({'step': 0, 'output': 0, 'halo': {}})) == 1
+    assert rb.run_pool_reader() == reader
