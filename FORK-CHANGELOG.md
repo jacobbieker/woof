@@ -11,6 +11,12 @@ releases and is kept as upstream wrote it.
   with the sun on every step, on the WRF route's kernels), `swint_opt=2` (FARMS) and
   `couple_farms=.true.` (FARMS's shortwave for Noah and the sea ice). Opt-in; needs the RRTMG
   shortwave. No default change.
+- WRF-Hydro opt-in: lake_option 3's persistence/level-pool hybrid and RFC reservoirs run on Route_Link reaches
+  (channel_option 1/2) too, graded bitwise against WRF 4.7.1's and 4.8.1's coupled `hydro/`. Before this they ran
+  only with the diffusive wave, and the reach case was refused.
+- WRF-Hydro opt-in: `compound_channel = .true.` runs on Route_Link reaches (channel_option 1/2). Route_Link's
+  TopWdth, TopWdthCC and nCC are read and Muskingum-Cunge routes the compound section above bankfull. It is graded
+  bitwise against WRF 4.7.1's coupled `hydro/`. Before this the option was refused.
 - Container images (`deploy/Dockerfile`) no longer carry the opt-in glibc 2.39 libm (LGPL) or the transcriptions of
   NVIDIA's `powf` and binary64 libm. In an image, `WOOF_GLIBC239_LIBM64=1`, `WOOF_STRICT_POWF=cuda` and
   `pixi run build-native-glibc239` are refused by name; mount the sources from a checkout to use the first two.
