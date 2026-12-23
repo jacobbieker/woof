@@ -230,8 +230,9 @@ def test_upstream_recipes_keep_goes():
         assert levels.satellite_terms(cfg["observations"]) == {"wv": "goes_abi", "lightning": "goes_glm"}
 
 
-def test_the_multi_card_driver_refuses_mtg(tmp_path):
+def test_the_multi_card_driver_refuses_mtg(tmp_path, monkeypatch):
     D = pytest.importorskip("woof_rda.engines.fourdvar.distributed_4dvar")
+    monkeypatch.setattr(D, "refuse_on_metal", lambda *a, **k: None)     # Metal refuses every multi-card run before this
     with pytest.raises(RefusedInputError, match="run on one card"):
         D.run_distributed_phase_da(routing={}, obs_win_dir=tmp_path, aux_obs_root=None, gpu_ids=[0, 1],
                                    cfg={"observations": {"goes_glm_lightning": False, "mtg_li_lightning": True}},

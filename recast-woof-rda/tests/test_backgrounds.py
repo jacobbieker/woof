@@ -198,8 +198,9 @@ def test_column_levels(tmp_path):
         levels.column_levels({"column_levels": "pressure"}, bare)
 
 
-def test_the_multi_card_driver_refuses_pressure_levels(tmp_path):
+def test_the_multi_card_driver_refuses_pressure_levels(tmp_path, monkeypatch):
     D = pytest.importorskip("woof_rda.engines.fourdvar.distributed_4dvar")
+    monkeypatch.setattr(D, "refuse_on_metal", lambda *a, **k: None)     # Metal refuses every multi-card run before this
     with pytest.raises(RefusedInputError, match="runs on one card"):
         D.run_distributed_phase_da(routing={}, obs_win_dir=tmp_path, aux_obs_root=None, gpu_ids=[0, 1],
                                    cfg={"observations": {"column_levels": "pressure"}}, run_dir=tmp_path / "r")

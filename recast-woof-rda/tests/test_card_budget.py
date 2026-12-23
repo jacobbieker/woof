@@ -65,7 +65,8 @@ class _Arr:
 
 
 def _place(eng, pool, card, outside, gib=0.1):
-    with mock.patch.object(H, "cp", _cp(pool, card, outside)):
+    # the made-up card's driver does not say whose memory it holds (on Metal the real answer is MLX's own count)
+    with mock.patch.object(H, "cp", _cp(pool, card, outside)), mock.patch.object(H, "card_bytes_of_this_process", lambda: None):
         return eng._copy_to_hbm(_Arr(gib))
 
 

@@ -113,8 +113,9 @@ def test_the_fci_proxy_reads_its_layers_in_the_runs_frame(tmp_path):
         levels.fci_proxy(o, {**lv, "mode": "pressure"}, bg)
 
 
-def test_the_multi_card_driver_names_pressure_agl(tmp_path):
+def test_the_multi_card_driver_names_pressure_agl(tmp_path, monkeypatch):
     D = pytest.importorskip("woof_rda.engines.fourdvar.distributed_4dvar")
+    monkeypatch.setattr(D, "refuse_on_metal", lambda *a, **k: None)     # Metal refuses every multi-card run before this
     with pytest.raises(RefusedInputError, match="pressure_agl runs on one card"):
         D.run_distributed_phase_da(routing={}, obs_win_dir=tmp_path, aux_obs_root=None, gpu_ids=[0, 1],
                                    cfg={"observations": {"column_levels": "pressure_agl"}}, run_dir=tmp_path / "r")
