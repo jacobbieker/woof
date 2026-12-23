@@ -2861,7 +2861,18 @@ when the files are absent or the domain leaves Europe. CAMS-REG has no
 BC/OC fields, so its whole PM2.5 goes to the unspeciated rows. The reader
 follows ECCAD's documented format and has not been checked against a
 real file.
-Namelists with `chem_opt = 1, 2` import. Aerosol feedback on radiation
+Namelists with `chem_opt = 1, 2` import. With `bio_emiss_opt = 1` (opt-in, `[shared]` or the namelist), RADM2 and
+RADM2SORG add WRF-Chem's simple Guenther biogenic emissions:
+isoprene, terpenes as OLI, other VOCs and soil NO, from the USGS land
+class, the lowest level's temperature and the surface sunlight. The
+fluxes are recomputed every `bioemdt` minutes, which is WRF's
+`stepbioe`. These are WRF's `module_bioemi_simple.F` and
+`add_biogenics`, word for word against WRF v4.8.1 (5 cases, every USGS
+class, summer and winter factors). WRF's double add of `ket` is kept.
+The scheme needs USGS land use, and other datasets are refused, because
+WRF reads the class number through USGS tables whatever the dataset. It
+reads no input data. BEIS (2) and MEGAN (3, 4) need input datasets and
+are refused by name. Aerosol feedback on radiation
 (`aer_ra_feedback`, legacy RRTMG only) uses optical properties, and
 multimode aerosol activation uses a solver, both written clean-room from
 the published methods and checked black-box. `so2so4_qc_threshold` is an
