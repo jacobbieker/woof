@@ -54,11 +54,20 @@ def test_measured_host_store_guard_refuses_without_allocating(monkeypatch, capsy
     assert "Traceback" not in error
 
 
-@pytest.mark.parametrize("error", [MemoryError("actual allocation failed"),
-                                     RuntimeError("unrelated runtime defect")])
-def test_unrelated_failures_are_not_masked(monkeypatch, error):
+def test_unrelated_failures_are_not_masked(monkeypatch):
+    error = RuntimeError("unrelated runtime defect")
+
     def dispatch(args):
         raise error
     monkeypatch.setattr(cli, "_dispatch", dispatch)
-    with pytest.raises(type(error), match=str(error)):
+    with pytest.raises(RuntimeError, match=str(error)):
         cli.main(["version"])
+
+
+def test_a_plain_memory_error_is_named_as_running_out_of_memory(monkeypatch, capsys):
+    def dispatch(args):
+        raise MemoryError("actual allocation failed")
+    monkeypatch.setattr(cli, "_dispatch", dispatch)
+    assert cli.main(["version"]) == 2
+    error = capsys.readouterr().err
+    assert "OUT_OF_MEMORY" in error and "actual allocation failed" in error and "Traceback" not in error
