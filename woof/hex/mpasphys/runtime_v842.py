@@ -2311,10 +2311,13 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
     base_driver_type = driver_type
     if dfi_backward is not None:
         # The DDFI/TDFI backward leg (woof.hex.dfi.BackwardLeg): the dycore is built on the reversed analysis
-        # (velocities, Coriolis and reference winds reversed), so its forward step integrates backward in time.
+        # (velocities, Coriolis and reference winds reversed), so its forward step integrates backward in time,
+        # with WRF's dfi_bck_init diffusion and damping off.
+        dycore_config=dfi_backward.dycore_config(dycore_config)
         mesh,state,saved,profiles=dfi_backward.reverse(
             mesh=mesh,state=state,saved=saved,profiles=profiles,resumed=resumed,execution=execution,
-            limited_area=bool(layout.configs.get('config_apply_lbcs',False)),fork_dycore=row.get('dycore'))
+            limited_area=bool(layout.configs.get('config_apply_lbcs',False)),fork_dycore=row.get('dycore'),
+            scalar_names=names)
     if str(layout.configs.get('config_IAU_option','off')).strip()!='off':
         driver_type=with_stage_density(driver_type)
     les=None
@@ -2834,6 +2837,12 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             # Carried physics state into the pools before the physics init, which runs in MPAS's restart mode
             # (config_do_restart), as a native restart reads its restart stream before physics_init.
             receipt['moving_physics']=moving.restore_physics(session,layout,physics_map,mesh)
+        if dfi_filter is not None:
+            # A forward DFI pass keeps WRF's reset surface fields at its start (woof.hex.dfi).
+            dfi_filter.capture_surface(session,layout)
+        if dfi_insert is not None:
+            # The filtered start's land: WRF's surface reset, before the physics init reads it (woof.hex.dfi).
+            dfi_insert.reset_surface(session,layout)
         stopped_at=steps
         with native_working_directory(out):
             # The ported framework loads no native library: its stages are GPU work issued by one host thread.
@@ -2935,6 +2944,9 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             if callable(restore_continuation):
                 # After the physics init and the writer: the scheme SAVE flags and the running accumulators.
                 receipt['checkpoint_continuation']=restore_continuation(session=session,diagnostics=diagnostics,dt=dt)
+            if dfi_insert is not None:
+                # The first frame's surface pressure from the filtered state (woof.hex.dfi).
+                dfi_insert.diagnose_surface_pressure(session,layout)
             # What the physics init formed in the pools (Thompson's aerosol profiles), before the chemistry's start
             # coupling writes its own numbers over the rows it feeds.
             initialized_scalars = native.get_field('state','scalars')[...,:-1]
@@ -3360,7 +3372,7 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             output.close()
             if dfi_filter is not None:
                 # After every frame and the midpoint seal: the filtered state never reaches this leg's output.
-                dfi_filter.finish(dycore, mesh=mesh, scalar_names=names)
+                dfi_filter.finish(dycore, mesh=mesh, scalar_names=names, session=session, layout=layout)
                 receipt['dfi_filter'] = dfi_filter.receipt()
             if dfi_insert is not None:
                 receipt['dfi_insert'] = dfi_insert.receipt()
