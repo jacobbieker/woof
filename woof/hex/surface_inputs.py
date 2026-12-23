@@ -150,9 +150,9 @@ def _unstaged(keyword, variable, dtype, needs, kind="cell"):
     return SurfaceInput(keyword, variable, kind, dtype, False, "not staged", needs)
 
 
-def _derive_thermal_inertia(cfg, context):
-    """THC = LANDUSE.TBL THERIN/100 of the cell's own category, as WRF's
-    landuse_init sets it (module_physics_init.F; woof.core.landuse): the season
+def _landuse_row(context, column: int, reads: str) -> np.ndarray:
+    """One LANDUSE.TBL column at each cell's own category, as WRF's
+    landuse_init reads it (module_physics_init.F; woof.core.landuse): the season
     from the start's julian day (winter before day 105 or after 288), reversed
     south of the equator.  WRF reverses by the domain's CEN_LAT; a mesh, which
     can span both hemispheres, takes each cell's own latitude."""
@@ -160,7 +160,7 @@ def _derive_thermal_inertia(cfg, context):
 
     if not context.get("mminlu"):
         raise ValueError(
-            "the slab's THC is LANDUSE.TBL's row for the init's own land-use "
+            f"{reads} is LANDUSE.TBL's row for the init's own land-use "
             "inventory (MMINLU), and the run named none; ivgtyp's categories "
             "mean nothing without it")
     table = load_landuse_table(str(context["mminlu"]), None)
@@ -173,8 +173,18 @@ def _derive_thermal_inertia(cfg, context):
         season[:] = 1
     if np.any(ivgtyp < 1) or np.any(ivgtyp > table.lucats):
         raise ValueError("an ivgtyp category lies outside LANDUSE.TBL")
-    therin = np.asarray(table.values[season - 1, ivgtyp - 1, 4], np.float32)
+    return np.asarray(table.values[season - 1, ivgtyp - 1, column], np.float32)
+
+
+def _derive_thermal_inertia(cfg, context):
+    """THC = LANDUSE.TBL THERIN/100."""
+    therin = _landuse_row(context, 4, "the slab's THC")
     return (therin / np.float32(100.0)).astype(np.float32)
+
+
+def _derive_mavail(cfg, context):
+    """MAVAIL = LANDUSE.TBL SLMO."""
+    return _landuse_row(context, 1, "MAVAIL")
 
 
 _THERMAL_INERTIA = SurfaceInput(
@@ -182,6 +192,15 @@ _THERMAL_INERTIA = SurfaceInput(
     "LANDUSE.TBL THERIN/100 of each cell's own category and season, derived at "
     "forecast time as WRF's landuse_init sets it", bounds=(0.0, 1.0e3),
     derive=_derive_thermal_inertia)
+#: The slab's evaporation is FLQC (which carries MAVAIL) times the saturation
+#: deficit, and Pleim-Xiu's first step sets both soil moistures from MAVAIL
+#: (pxlsm_smois_init).  Without this row both ran with initialize_physics' own
+#: 1.0, a saturated surface: 40 to 50 times Noah-MP's evaporation in summer.
+_MAVAIL = SurfaceInput(
+    "mavail", "MAVAIL", "derived", "float32", True,
+    "LANDUSE.TBL SLMO (moisture availability) of each cell's own category and "
+    "season, derived at forecast time as WRF's landuse_init sets it",
+    bounds=(0.0, 1.0), derive=_derive_mavail)
 _LANDUSEF = _unstaged(
     "landusef", "LANDUSEF", "float32",
     "per-cell land-use category FRACTIONS from the static builder (the MPAS "
@@ -360,10 +379,10 @@ CONTRACT: tuple[SchemeInputs, ...] = (
                  _lake_inputs),
     SchemeInputs("slab", "sf_surface_physics=1",
                  lambda cfg: int(_value(cfg, "sf_surface_physics")) == 1,
-                 lambda cfg: (_THERMAL_INERTIA,)),
+                 lambda cfg: (_THERMAL_INERTIA, _MAVAIL)),
     SchemeInputs("pleim_xiu_lsm", "sf_surface_physics=7",
                  lambda cfg: int(_value(cfg, "sf_surface_physics")) == 7,
-                 lambda cfg: (_LANDUSEF_MOSAIC, _SOILCBOT_STAGED)),
+                 lambda cfg: (_LANDUSEF_MOSAIC, _SOILCBOT_STAGED, _MAVAIL)),
     SchemeInputs("ruc_mosaic", "sf_surface_physics=3 with mosaic_lu/mosaic_soil",
                  lambda cfg: int(_value(cfg, "sf_surface_physics")) == 3
                  and (int(_value(cfg, "mosaic_lu")) or int(_value(cfg, "mosaic_soil"))),

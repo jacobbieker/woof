@@ -606,6 +606,8 @@ class SealedSuiteConstructorV841:
     host_array_bytes: int
     n_soil_levels: int
     _seal: object = field(repr=False, compare=False)
+    #: this run's digest without its MAVAIL (None when it reads none)
+    identity_before_mavail: str | None = None
 
     @classmethod
     def from_mapping(cls, values: Mapping[str, Any]) -> "SealedSuiteConstructorV841":
@@ -1035,6 +1037,13 @@ class SealedSuiteConstructorV841:
             return value
 
         identity = {name: identity_of(value) for name, value in sorted(sealed.items())}
+        # The digest of the same run by a build that did not hand the slab and
+        # Pleim-Xiu their moisture availability: its checkpoints carry this one.
+        before_mavail = None
+        if "mavail" in surface_extra:
+            rest = {name: value for name, value in identity["surface_inputs"].items()
+                    if name != "mavail"}
+            before_mavail = _json_digest({**identity, "surface_inputs": rest})
         host_bytes = sum(int(value.nbytes) for value in arrays.values())
         host_bytes += sum(int(value.nbytes) for value in oro.values())
         host_bytes += sum(int(value.nbytes) for value in surface_extra.values()
@@ -1042,6 +1051,7 @@ class SealedSuiteConstructorV841:
         return cls(
             _values=MappingProxyType(sealed),
             identity_sha256=_json_digest(identity),
+            identity_before_mavail=before_mavail,
             host_array_bytes=host_bytes,
             n_soil_levels=n_soil,
             _seal=_CONSTRUCTOR_SEAL,
@@ -2275,7 +2285,7 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         if not isinstance(payload, Mapping) or payload.get("schema") != CUDA_SUITE_PHYSICS_V841_SCHEMA:
             raise ValueError("backend restart schema is not the column suite's")
         self._check_drag_spacing(payload.get("identity"))
-        frozen = dict(payload)
+        frozen = self._with_mavail(payload)
         frozen["schema"] = "mpas-port.cuda-woof-physics-v841/v3"
         spp_state = frozen.pop("spp", None)
         spp = getattr(self, "spp_patterns", None)
@@ -2285,6 +2295,26 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         super().restore_restart_state(frozen)
         if spp is not None:
             spp.restore(spp_state)
+
+    def _with_mavail(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        """A checkpoint of this run written before the slab and Pleim-Xiu read
+        MAVAIL, under this run's identity.  Its own MAVAIL (1 in every cell) is
+        among its arrays, so the forecast goes on as it was started."""
+        frozen = dict(payload)
+        before = self._constructor.identity_before_mavail
+        identity = frozen.get("identity")
+        if (before is None or not isinstance(identity, Mapping)
+                or identity.get("constructor_identity_sha256") != before):
+            return frozen
+        frozen["identity"] = {
+            **identity, "constructor_identity_sha256": self._constructor.identity_sha256}
+        seam = dict(frozen["seam"])
+        surface = seam["identity"]["surface"]
+        seam["identity"] = {**seam["identity"], "surface": sorted({*surface, "mavail"})}
+        frozen["seam"] = seam
+        print("note: this checkpoint was written before hex gave the slab and Pleim-Xiu LANDUSE.TBL's moisture "
+              "availability; the forecast goes on with the 1.0 it was started with", flush=True)
+        return frozen
 
     def _drag_spacing(self) -> str | None:
         """The engine's orographic drag's rule for ``dx``: "per cell", "one", or None without a drag."""

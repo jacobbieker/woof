@@ -280,6 +280,7 @@ def test_the_contract_table_lists_every_scheme():
                       ("ruc_mosaic", "landusef"), ("ruc_mosaic", "soilctop"),
                       ("pleim_xiu_lsm", "landusef"), ("pleim_xiu_lsm", "soilcbot"),
                       ("slab", "thermal_inertia"), ("urban", "ivgtyp"),
+                      ("slab", "mavail"), ("pleim_xiu_lsm", "mavail"),
                       ("user_aerosol", "aerosol_frames"),
                       ("user_aerosol", "aerosol_frame_offsets"),
                       ("slope_rad", "topo_slope"), ("slope_rad", "topo_slope_azimuth"),
@@ -596,8 +597,9 @@ def test_the_slab_thermal_inertia_is_derived_from_the_runs_own_cells():
     from woof.core.landuse import load_landuse_table
 
     cfg = _cfg(sf_surface_physics=1)
-    [need] = si.required_inputs(cfg)
-    assert need.input.keyword == "thermal_inertia" and need.input.kind == "derived"
+    needs = si.required_inputs(cfg)
+    assert [(need.input.keyword, need.input.kind) for need in needs] == [
+        ("thermal_inertia", "derived"), ("mavail", "derived")]
     context = {"ivgtyp": np.array([10, 13, 17, 10]),
                "latitude_deg": np.array([40.0, 40.0, 40.0, -40.0]),
                "start_time": datetime.datetime(2025, 5, 31),  # julian 151: summer north
@@ -607,6 +609,11 @@ def test_the_slab_thermal_inertia_is_derived_from_the_runs_own_cells():
     want = [table.values[season - 1, category - 1, 4] / np.float32(100.0)
             for category, season in ((10, 1), (13, 1), (17, 1), (10, 2))]
     np.testing.assert_array_equal(thc, np.float32(want))
+    mavail = si._derive_mavail(cfg, context)
+    np.testing.assert_array_equal(mavail, np.float32(
+        [table.values[season - 1, category - 1, 1]
+         for category, season in ((10, 1), (13, 1), (17, 1), (10, 2))]))
+    assert mavail[2] == 1.0 and mavail[0] < 0.5 and mavail[1] < 0.5
     # No sidecar is read for a selection whose inputs are all derived.
     physics = dict(_lake_physics(), sf_lake_physics=0, sf_surface_physics=1,
                    num_soil_layers=5)
@@ -614,6 +621,7 @@ def test_the_slab_thermal_inertia_is_derived_from_the_runs_own_cells():
     inputs, receipt = si.bind(physics, None, latitude_rad=np.radians(context["latitude_deg"]),
                               longitude_rad=np.zeros(4), context=context)
     np.testing.assert_array_equal(inputs["thermal_inertia"], thc)
+    np.testing.assert_array_equal(inputs["mavail"], mavail)
     assert receipt["path"] is None
     with pytest.raises(ConfigurationRefusal, match="never read"):
         si.bind(physics, "x.nc", latitude_rad=np.zeros(4), longitude_rad=np.zeros(4),
