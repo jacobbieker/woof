@@ -85,17 +85,17 @@ def test_rrfs_fork_route_still_refuses():
 
 
 ADMITTED = dict(splits=False, moving=None, physics_map=None, cycles=False, native_restart=False,
-                limited_area=False, chemistry=False, les=False, device="cupy")
+                limited_area=False, chemistry=False, les=False, device="cuda")
 
 
 @pytest.mark.parametrize("change, match", [
     (dict(splits=True), "one card"), (dict(moving=object()), "checkpoints"),
     (dict(physics_map={}), "one card"), (dict(native_restart=True), "native restart"),
     (dict(cycles=True), "analysis cycle"), (dict(limited_area=True), "lateral boundary"),
-    (dict(chemistry=True), "chemistry"), (dict(les=True), "LES"), (dict(device="mlx"), "CUDA"),
+    (dict(chemistry=True), "chemistry"), (dict(les=True), "LES"), (dict(device="numpy"), "CUDA"),
 ])
 def test_runs_that_cannot_carry_the_rows_are_refused(change, match):
-    assert mad.admission_refusal(**ADMITTED) is None
+    assert mad.admission_refusal(**ADMITTED) is None and mad.admission_refusal(**{**ADMITTED, "device": "mlx"}) is None
     assert match in mad.admission_refusal(**{**ADMITTED, **change})
 
 
