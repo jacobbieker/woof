@@ -30,7 +30,7 @@ routing level-pool or pass-through lakes, or lake_option 3's reservoirs, in
 the reach branch's reservoir call; with UDMP_OPT = 1 the NWM user-defined
 mapping, woof_wrf_hydro.udmp: RunOffDisag, drive_CHANNEL_RSL's lateral
 inflow from udmap_file's weights and its reach loop, and the NHDPlus bucket
-simp_gw_buck_nhd for GWBASESWCRT 1, 2 and 4), channel_option 3
+simp_gw_buck_nhd for GWBASESWCRT 1 and 4), channel_option 3
 with level-pool or pass-through lakes or lake_option 3's persistence/level-pool
 hybrid and RFC-forecast reservoirs (woof_wrf_hydro.reservoir_da), GWBASESWCRT
 0, 1, 2 and 3.  GWBASESWCRT = 3 is the 2-D aquifer (woof_wrf_hydro.gw2d):
@@ -265,7 +265,7 @@ class WrfHydroCoupled:
                 from .nudging import StreamNudging
 
                 self.nudging = StreamNudging(self.groups, base=path.parent, reaches=dom.reaches,
-                                             dt=int(round(float(hydro_dt))),
+                                             dt=int(F(hydro_dt)),   # lsmDt = nlst%dt
                                              channel_option=cfg.channel_option)
             if dom.nhd_buckets is not None:
                 B = dom.nhd_buckets
@@ -710,7 +710,8 @@ class WrfHydroCoupled:
                    routing_shape=list(self.rt_shape), nsoil=int(self.dom.nsoil),
                    hydro_dt=float(self.dt), dtrt_ter=float(self.dtrt_ter),
                    dtrt_ch=float(self.dtrt_ch), start=self.start.isoformat(),
-                   domain_sha256=self._fingerprint)
+                   domain_sha256=self._fingerprint,
+                   nudging=self.nudging.fingerprint() if self.nudging is not None else None)
         return json.loads(json.dumps(out, default=str))
 
     def _static_fingerprint(self) -> str:

@@ -309,6 +309,20 @@ class StreamNudging:
                      d(np.asarray(cols[4], F)), d(np.asarray(cols[5], np.int32)),
                      d(np.asarray(cols[6], F)))
 
+    def fingerprint(self) -> str:
+        """A digest of the static nudging set-up (gauges, parameters, affected
+        reaches and weights), which a resumed run must share."""
+        import hashlib
+
+        h = hashlib.sha256()
+        h.update("|".join(self.ids).encode())
+        for a in (self.R, self.G, self.tau, np.asarray(self.cell, np.int64)):
+            h.update(np.ascontiguousarray(a).tobytes())
+        for cells, ws in self.affected:
+            h.update(np.asarray(cells, np.int64).tobytes())
+            h.update(np.ascontiguousarray(ws, F).tobytes())
+        return h.hexdigest()
+
     def state(self) -> dict:
         """The observation window a woof checkpoint carries (JSON), so that a
         resumed run reads no timeslice the straight run had not, and none again."""

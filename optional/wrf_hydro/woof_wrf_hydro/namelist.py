@@ -14,7 +14,7 @@ nudges only with UDMP_OPT = 1, so with UDMP_OPT = 0 the group is refused.
 
 ``UDMP_OPT = 1`` (the NWM user-defined mapping: udmap_file's spatial
 weights, drive_CHANNEL_RSL's reach routing, the NHDPlus bucket with
-``GWBASESWCRT`` 1, 2 or 4 and ``bucket_loss``) maps with channel_option 1
+``GWBASESWCRT`` 1 or 4 and ``bucket_loss``) maps with channel_option 1
 or 2; read_rt_nlst's own checks stop the rest.
 
 ``version`` names the WRF-Hydro tree the run follows: ``"wrf_481"`` (WRF
@@ -282,6 +282,10 @@ def map_hydro_nlist(groups: dict[str, dict], version: str = VERSIONS[0]) -> Hydr
             raise ValueError(f"UDMP_OPT = 1 with channel_option = {channel_option}: "
                              "drive_CHANNEL_RSL routes Route_Link reaches only and stops "
                              "(\"no channel option selected\") otherwise")
+        if gw == 2:
+            refuse("GWBASESWCRT", 2, "with UDMP_OPT = 1: simp_gw_buck_nhd adds qout_spill, which "
+                   "it sets only for GWBASESWCRT 1 and 4, so the pass-through bucket's outflow "
+                   "takes whatever the previous bucket (or the stack) left there")
         if gw == 3:
             refuse("GWBASESWCRT", 3, "with UDMP_OPT = 1: the 2-D groundwater model is not "
                    "wired to the user-defined mapping's reaches (its channel exchange is "

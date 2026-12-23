@@ -335,7 +335,7 @@ Metal, and refuses what it does not port by name.
    gridded reach branch does except that only upstream flows above zero
    are summed, a lake's internal reaches (TYPEL = 2) gather none, and a
    reservoir's outflow is committed in both trees; the bucket is
-   simp_gw_buck_nhd (GWBASESWCRT 1, 2 and 4, bucket_loss).  Graded bitwise
+   simp_gw_buck_nhd (GWBASESWCRT 1 and 4, bucket_loss; 2 is refused: WRF adds a spill term it never sets there).  Graded bitwise
    against the coupled oracle's udmp, udmpmusk and udmpsub variants (WRF
    4.8.1) and udmp471 (WRF 4.7.1), every field of four coupling cycles.
    WRF quirk kept: coupled to WRF, HYDRO_ini never runs

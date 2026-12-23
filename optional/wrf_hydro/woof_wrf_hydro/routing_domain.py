@@ -865,19 +865,21 @@ def _udmp(dom, cfg, udmap_file, route_link_f):
     # calculate_start_p, so local_startx_rt and local_starty_rt keep their
     # initial 0: an entry (i, j) lands on cell (i + 1, j + 1), and entries in
     # the last column or row are dropped.  WRF's words, kept.
-    on &= (bi <= dom.ixrt - 1) & (bj <= dom.jxrt - 1)
-    bi, bj, bw, bufid = bi[on] + 1, bj[on] + 1, bw[on], bufid[on]
+    bi, bj, bw, bufid = bi[on], bj[on], bw[on], bufid[on]
+    keep = (bi <= dom.ixrt - 1) & (bj <= dom.jxrt - 1)
+    bi, bj = bi + 1, bj + 1
     ter = cfg.overland or cfg.subsurface
-    groups = []                          # UDMP2LOCAL: a new reach at each change of id
-    prev = None
+    # UDMP2LOCAL: a new reach where an entry's id differs from the previous
+    # packed entry's (kept or not); each kept entry sets the reach's id
+    groups = []
     for e in range(len(bufid)):
-        if bufid[e] > 0:
-            if not groups or bufid[e] != prev:
+        if bufid[e] > 0 and keep[e]:
+            if not groups or bufid[e] != bufid[e - 1]:
                 groups.append(dict(myid=int(bufid[e]), cells=[], grids=[]))
+            groups[-1]["myid"] = int(bufid[e])
             groups[-1]["cells"].append(e)
             if ter and dom.ch_netrt[bj[e] - 1, bi[e] - 1] >= 0:
                 groups[-1]["grids"].append(e)
-        prev = bufid[e]
     ids = [g["myid"] for g in groups]
     if len(set(ids)) != len(ids):
         raise NotImplementedError(f"{what}: a polygon's entries are not contiguous on the "

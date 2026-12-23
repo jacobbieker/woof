@@ -103,9 +103,10 @@ def test_the_user_defined_mapping_maps_with_its_checks():
         '!udmap_file = "./DOMAIN/spatialweights.nc"', 'udmap_file = "./DOMAIN/spatialweights.nc"')
     cfg = nl.map_hydro_nlist(nl.parse(udmp))
     assert cfg.udmp and cfg.bucket_loss == 0 and cfg.gwbaseswcrt == 1
-    for gw in (2, 4):
-        assert nl.map_hydro_nlist(nl.parse(udmp.replace(
-            "GWBASESWCRT = 1", f"GWBASESWCRT = {gw}"))).gwbaseswcrt == gw
+    assert nl.map_hydro_nlist(nl.parse(udmp.replace(
+        "GWBASESWCRT = 1", "GWBASESWCRT = 4"))).gwbaseswcrt == 4
+    with pytest.raises(nl.UnportedOption, match="qout_spill"):
+        nl.map_hydro_nlist(nl.parse(udmp.replace("GWBASESWCRT = 1", "GWBASESWCRT = 2")))
     assert nl.map_hydro_nlist(nl.parse(udmp.replace(
         "bucket_loss = 0", "bucket_loss = 1"))).bucket_loss == 1
     assert not nl.map_hydro_nlist(nl.parse(text)).udmp
