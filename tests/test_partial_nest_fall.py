@@ -163,6 +163,27 @@ def test_a_resume_keeps_the_checkpoints_setting(tmp_path, monkeypatch):
             keep_checkpoint_fallout(asked, tmp_path / "c.npz")
 
 
+def test_a_resume_without_the_fallout_warns_of_the_kept_ice(tmp_path, monkeypatch):
+    from woof import explain
+    from woof.core.model import restart_identity_payload
+    from woof.core.partial_nest_fall import keep_checkpoint_fallout
+    from woof.io import restart
+    said = []
+    monkeypatch.setattr(explain, "warn", lambda text, **k: said.append(text))
+    child = "mp_physics = 1\nnest_keeps_parent_ice = true"
+    on = _loaded(tmp_path, d02=child)
+    assert on.domain(2).partial_nest.carry_fallout and int(on.domain(2).partial_nest.feedback)
+    parts = {"experiment_identity": restart_identity_payload(
+        _loaded(tmp_path, "k_top = 21, carry_fallout = false", d02=child))}
+    monkeypatch.setattr(restart, "read_restart_header",
+                        lambda path: {"experiment_fingerprint_components": parts})
+    for two_way in (0, 1):                        # [experiment] feedback
+        said.clear()
+        keep_checkpoint_fallout(replace(on, feedback=two_way), tmp_path / "c.npz")
+        assert "the resumed run keeps it" in said[0] and len(said) == 1 + two_way
+    assert "keeps its own ice" in said[1]
+
+
 def test_woof_go_resumes_a_run_recorded_with_the_other_setting(tmp_path):
     from woof.experiment import experiment_config_document
     from woof.go_cli import _setting_differences
@@ -170,9 +191,6 @@ def test_woof_go_resumes_a_run_recorded_with_the_other_setting(tmp_path):
     _loaded(tmp_path)
     (config,) = tmp_path.glob("*.toml")
     assert _setting_differences(config, recorded) == []
-    _loaded(tmp_path, "k_top = 21, carry_fallout = true")
-    assert [d.split(":")[0] for d in _setting_differences(config, recorded)] == [
-        "domains[1].partial_nest.carry_fallout"]
     _loaded(tmp_path, "k_top = 20")
     assert [d.split(":")[0] for d in _setting_differences(config, recorded)] == [
         "domains[1].partial_nest.k_top"]

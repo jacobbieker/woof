@@ -35,7 +35,7 @@ from __future__ import annotations
 import numpy as np
 
 from woof.core.constants import CP, P0, RCP, RVOVRD
-from woof.core.partial_nest import PartialNestRefused
+from woof.core.partial_nest import PartialNestRefused, two_way_kept_ice_note
 from woof.core.state import DTYPE
 
 #: The parent-state attribute the microphysics adapters read.
@@ -132,6 +132,11 @@ def keep_checkpoint_fallout(experiment, restart):
                 from woof.explain import warn
                 warn(f"{said} and the resumed run keeps it.")
                 dc = replace(dc, partial_nest=replace(band, carry_fallout=kept))
+                parent = next(d for d in experiment.domains if d.grid_id == dc.parent_id)
+                # The loader asked this of the other setting.
+                note = two_way_kept_ice_note(dc.partial_nest, parent.run, dc.run)
+                if note is not None and experiment.feedback:
+                    warn(f"domain grid_id = {dc.grid_id}: {'; '.join(note)}")
         domains.append(dc)
     return replace(experiment, domains=tuple(domains))
 
