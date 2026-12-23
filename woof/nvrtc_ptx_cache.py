@@ -45,6 +45,44 @@ def _external_dependencies(source: str, options: tuple[str, ...]) -> bool:
         for option in options)
 
 
+def _process_start() -> float:
+    """When this process began (Unix seconds); at the latest when this module was read."""
+    try:
+        stat = Path("/proc/self/stat").read_text().rsplit(")", 1)[1].split()
+        boot = next(int(line.split()[1]) for line in Path("/proc/stat").read_text().splitlines()
+                    if line.startswith("btime "))
+        # A container may count its boot time and the process's ticks from different starts.
+        return min(_IMPORTED, boot + int(stat[19]) / os.sysconf("SC_CLK_TCK"))
+    except (OSError, ValueError, IndexError, StopIteration, AttributeError):
+        return _IMPORTED
+
+
+_IMPORTED = time.time()
+_NO_TRACE = re.compile(r"^(?:-include|--include(?!-path)|--?(?:imacros|isystem|iquote|idirafter|pre-include))")
+#: ``#`` or ``%:`` with a comment or a line end before its word: the tracer does not read those.
+_ODD_DIRECTIVE = re.compile(r"(?:#|%:)[^\S\n]*(?:/\*|\\?\r?\n)[^#]*?\binclude")
+_INCLUDE_LINE = re.compile(r"""^[^\S\n]*(?:\#|%:)[^\S\n]*include[^\S\n]*(?:"([^"\n]+)"|<([^>\n]+)>)""", re.M)
+
+
+def _untraced(text: str, folders, traced: set[str]):
+    """Why the headers ``text`` names may not be the ones traced, or None."""
+    from woof.kernel_dependencies import _BUILTIN
+    if _ODD_DIRECTIVE.search(text):
+        return "an include line is split over lines or comments"
+    for quoted, angled in _INCLUDE_LINE.findall(text):
+        name = quoted or angled
+        found = [folder / name for folder in folders if (folder / name).is_file()]
+        if not found and angled in _BUILTIN:
+            continue
+        # A link: the compiler looks for nested headers beside the link, the tracer beside its target.
+        if any(os.path.normpath(os.path.join(os.path.realpath(folder), name)) != os.path.realpath(folder / name)
+               for folder in folders if (folder / name).is_file()):
+            return f"{name} is reached through a link"
+        if not found or not all(str(path.resolve()) in traced for path in found):
+            return f"{name} could not be traced"
+    return None
+
+
 def _bound_headers(source: str, options: tuple[str, ...], filename: str):
     """``(rows, None)``: the path and SHA-256 of every header ``source`` reads, or ``(None, reason)``.
 
@@ -54,21 +92,46 @@ def _bound_headers(source: str, options: tuple[str, ...], filename: str):
     if not _external_dependencies(source, options):
         return (), None
     from woof.kernel_dependencies import header_dependencies, include_roots
-    if any(re.match(r"^(?:-include|-imacros|-isystem|-iquote|-idirafter|--pre-include)", option)
-           for option in options):
+    if any(_NO_TRACE.match(option) for option in options):
         return None, "its options name headers this cache does not trace"
-    if not all(root.is_absolute() for root in include_roots(options)):
+    roots = include_roots(options)
+    if not all(root.is_absolute() for root in roots):
         return None, "its include folder depends on the working directory"
-    if re.search(r"(?:#|%:)[^\S\n]*\n\s*include", source):
-        return None, "an include line is split over two lines"
+    path = Path(str(filename))
+    folders = ([path.parent] if path.is_absolute() else []) + [Path.cwd(), *roots]
     try:
-        rows = header_dependencies(source, options, filename)
-        for row in rows:
-            if re.search(rb"__(?:DATE|TIME|TIMESTAMP)__", Path(row["path"]).read_bytes()):
-                return None, f"{Path(row['path']).name} reads the time of the compile"
+        rows = tuple((row["path"], row["sha256"]) for row in header_dependencies(source, options, filename))
+        traced = {row[0] for row in rows}
+        reason = _untraced(source, folders, traced)
+        for name, digest in rows:
+            data = Path(name).read_bytes()
+            if hashlib.sha256(data).hexdigest() != digest:
+                return None, f"{Path(name).name} changed while it was read"
+            if re.search(rb"__(?:DATE|TIME|TIMESTAMP)__", data):
+                return None, f"{Path(name).name} reads the time of the compile"
+            reason = reason or _untraced(data.decode("utf-8", "replace"), [Path(name).parent, *folders], traced)
     except (OSError, ValueError) as error:
         return None, str(error)
-    return tuple((row["path"], row["sha256"]) for row in rows), None
+    return (None, reason) if reason else (rows, None)
+
+
+def _why_not_store(headers, source, options, filename):
+    """Why an image just compiled may hold other header text than ``headers``, or None.
+
+    The layers below keep images for the life of the process under keys without the headers' bytes
+    (woof.kernel_plan's shared compiles, the shipped pack's folder digests). After an edit they can hand back
+    the image of the old text, so a header changed since the process began is never stored.
+    """
+    if not headers:
+        return None
+    try:
+        for name, _ in headers:
+            stat = os.stat(name)
+            if max(stat.st_ctime, stat.st_mtime) > _process_start() - 2.0:
+                return f"{Path(name).name} was changed after this run started"
+    except OSError as error:
+        return str(error)
+    return None if _bound_headers(source, options, filename)[0] == headers else "a header changed during the compile"
 
 
 def _with_headers(identity, headers):
@@ -85,8 +148,8 @@ def _say_uncached(filename, reason, seconds):
             return
         _NAMED_UNCACHED.add(filename)
     import sys
-    print(f"woof: the kernel {filename} took {seconds:.0f} s to compile and is not kept on disk, so every start "
-          f"compiles it again ({reason})", file=sys.stderr, flush=True)
+    print(f"woof: the kernel {filename} took {seconds:.0f} s to compile and is not kept on disk, so the next "
+          f"start compiles it again ({reason})", file=sys.stderr, flush=True)
 
 
 def cache_events(*, clear: bool = False) -> list[dict]:
@@ -306,12 +369,16 @@ def _compile_and_store(compiler, source, options, arch, filename, path, identity
         result = compiler.compile_using_nvrtc(
             source, options, arch, filename, **kwargs)
     event["compile_seconds"] = time.perf_counter() - started
-    # A header edited during the compile: the image may hold either text, so it is not stored.
-    if path is not None and _bound_headers(source, options, filename)[0] == tuple(
-            map(tuple, identity.get("headers", ()))):
+    if path is not None:
+        reason = _why_not_store(tuple(map(tuple, identity.get("headers", ()))), source, options, filename)
         started = time.perf_counter()
-        event["cache_written"] = _write_entry(path, identity, *result)
+        if reason is None:
+            event["cache_written"] = _write_entry(path, identity, *result)
+            if not event["cache_written"]:
+                reason = "its cache file could not be written"
         event["write_seconds"] = time.perf_counter() - started
+        if reason is not None:
+            _say_uncached(filename, reason, event["compile_seconds"])
     return result
 
 
@@ -358,7 +425,7 @@ def compile_using_nvrtc(source, options=(), arch=None, filename="kern.cu",
               and os.environ.get("CUPY_CACHE_IN_MEMORY", "0") != "1")
     if name_expressions is not None:
         reason = "it is compiled for named template instances"
-    elif any(word in source for word in ("__FILE__", "__DATE__", "__TIME__")):
+    elif any(word in source for word in ("__FILE__", "__DATE__", "__TIME__", "__TIMESTAMP__")):
         reason = "its source reads its file name or the time of the compile"
     else:
         headers, reason = _bound_headers(source, options, filename)

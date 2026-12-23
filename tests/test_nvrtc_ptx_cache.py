@@ -374,7 +374,9 @@ def test_native_image_cache_retains_subnormal_words_and_recovers_corruption(
 # --- sources that include headers ---------------------------------------------------------------------------------
 
 @pytest.fixture
-def headers(tmp_path):
+def headers(tmp_path, monkeypatch):
+    # The header was there before the run began, as an installed one is.
+    monkeypatch.setattr(cache, "_process_start", lambda: cache.time.time() + 60.0)
     folder = tmp_path / "headers"
     folder.mkdir()
     (folder / "outer.cuh").write_text('#include <cstdint>\n#include "inner.cuh"\n')
@@ -403,6 +405,97 @@ def test_an_edited_header_is_compiled_again(runtime, headers, name):
     (headers / name).write_text((headers / name).read_text() + "two\n")
     _compile_with(headers)
     assert _statuses() == ["miss", "miss"]
+
+
+def test_a_header_written_after_the_run_began_is_not_kept(runtime, headers, monkeypatch):
+    began = cache.time.time() - 60.0
+    monkeypatch.setattr(cache, "_process_start", lambda: began)
+    _compile_with(headers)
+    assert not cache.cache_events()[-1]["cache_written"]
+
+
+def test_the_run_began_before_now_and_not_before_the_machine():
+    assert 0.0 <= cache.time.time() - cache._process_start() < 30 * 86400.0
+
+
+_PLAN_CHILD = """
+import sys
+from pathlib import Path
+import cupy
+from cupy.cuda import compiler
+from woof import backend, kernel_plan, local_gpu, nvrtc_ptx_cache as cache
+folder, edit = Path(sys.argv[1]), sys.argv[2:]
+header = folder / "a.cuh"
+def compile_(source, options=(), arch=None, filename="kern.cu", *args, **kwargs):
+    return ("image of " + header.read_text()).encode(), None
+compiler._compile_using_nvrtc_no_warning = compile_
+compiler._get_arch = lambda: "120"
+compiler._get_arch_for_options_for_nvrtc = lambda arch=None: ("-arch=sm_120", "cubin")
+kernel_plan._device_arch = lambda: "120"
+cupy.cuda.runtime.getDevice = lambda: 0
+assert kernel_plan.install(folder / "plan")
+local_gpu.no_local_gpu = lambda: False
+backend.active = lambda: "cuda"
+cache._compiler_runtime = lambda: (None, compiler)
+cache._cache_identity = lambda c, k, source, options, arch, name: {"s": source, "o": list(options), "a": arch}
+cache._cache_directory = lambda k: folder / "cache"
+def load():
+    return cache.compile_using_nvrtc('#include "a.cuh"\\n', (f"-I{folder}",), "120", "u.cu")[0].decode()
+load()
+for text in edit:
+    header.write_text(text)
+    load()
+print("LOADED", load())
+"""
+
+
+def test_a_shared_compile_of_the_old_header_is_not_kept_for_the_new_one(tmp_path):
+    """woof.kernel_plan hands back an earlier image of the process under a key without the header's text: stored
+    under the new text's key, that old image was loaded by every later start."""
+    pytest.importorskip("cupy")
+    import subprocess
+    import sys
+    (tmp_path / "a.cuh").write_text("one")
+
+    def run(*edit):
+        done = subprocess.run([sys.executable, "-c", _PLAN_CHILD, str(tmp_path), *edit],
+                              capture_output=True, text=True, timeout=300)
+        assert done.returncode == 0, done.stderr[-2000:]
+        return done.stdout.rsplit("LOADED ", 1)[1].strip()
+
+    run("two")
+    assert run() == "image of two"
+
+
+@pytest.mark.parametrize("line", ['#/* a\nb */include "inner.cuh"', '#\\\ninclude "inner.cuh"'])
+def test_a_split_include_line_is_not_kept(runtime, headers, line):
+    (headers / "outer.cuh").write_text(line + "\n")
+    _compile_with(headers)
+    assert _statuses() == ["bypass"]
+
+
+@pytest.mark.parametrize("before", ["int n = 1'000;", "// don't"])
+def test_a_header_after_an_apostrophe_is_bound_or_refused(runtime, headers, before):
+    (headers / "outer.cuh").write_text(before + '\n#include "inner.cuh"\nchar c = \'x\';\n')
+    _compile_with(headers)
+    (headers / "inner.cuh").write_text("two\n")
+    _compile_with(headers)
+    assert "hit" not in _statuses()
+
+
+@pytest.mark.parametrize("option", ["--isystem=", "--include-directory=", "-isystem", "-include"])
+def test_an_untraced_include_option_is_not_kept(runtime, headers, option):
+    cache.compile_using_nvrtc('#include "outer.cuh"\n', (f"-I{headers}", f"{option}{headers}"), None, "unit.cu")
+    assert _statuses() == ["bypass"]
+
+
+def test_a_header_reached_through_a_link_is_not_kept(runtime, headers, tmp_path):
+    real = tmp_path / "elsewhere"
+    real.mkdir()
+    (headers / "outer.cuh").rename(real / "outer.cuh")
+    (headers / "outer.cuh").symlink_to(real / "outer.cuh")
+    _compile_with(headers)
+    assert _statuses() == ["bypass"]
 
 
 def test_an_image_whose_header_changed_during_the_compile_is_not_stored(runtime, headers, monkeypatch):
