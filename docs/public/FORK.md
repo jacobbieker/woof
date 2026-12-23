@@ -2017,7 +2017,8 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   CFC-11/12 at the call's year and day. MPAS-A has neither, so the route's
   default (no eclipse, MPAS's fixed gases) is unchanged; `ghg_input = 0`
   (WRF's year-curve gases), either key in an MPAS namelist, a non-RRTMG or
-  CPU radiation slot, and the eclipse beside FARMS are refused by name;
+  CPU radiation slot, and the eclipse beside FARMS, swint or couple_farms
+  are refused by name;
 - stochastic physics: SPP (`spp_conv`, `spp_pbl`, `spp_lsm`) on the WOOF
   column route, and `spp_pbl` on the MPAS v8.4.2 suite route (R2, opt-in
   `&spp config_spp_pbl`, `--physics config_spp_pbl=true`), which switches

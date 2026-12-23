@@ -54,6 +54,7 @@ def test_off_by_default_and_on_with_the_keys():
     (("ra_sw_eclipse=1", "config_radt_sw_scheme=cam_sw"), "dims the RRTMG shortwave"),
     (("ra_sw_eclipse=1", "config_radt_sw_backend=native-cpu"), "needs radiation_sw on hex-cuda"),
     (("ra_sw_eclipse=1", "config_farms_sw_backend=hex-cuda"), "farms_sw service"),
+    (("ra_sw_eclipse=1", "config_swint_backend=hex-cuda"), "swint_sw service"),
     (("ghg_input=1", "config_radt_lw_scheme=cam_lw"), "radiation_lw is 'cam_lw'"),
     (("ghg_input=1", "config_radt_lw_backend=native-cpu"), "needs radiation_lw on hex-cuda"),
     (("ghg_input=1", "config_radt_lw_scheme=off", "config_radt_sw_scheme=off"), "no radiation"),
