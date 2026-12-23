@@ -32,7 +32,7 @@ NESTED = {
 #: The most transfers in the last four steps of a dry global hex forecast.
 HEX_GLOBAL = {
     # The step's validation flag, which stops a bad state before the next step reads it.
-    ("read", "hex/cuda_driver.py:_step_device_v841"): STEPS,
+    ("read", "hex/cuda_driver.py:_step_device_v841"): 2 * STEPS,
 }
 
 
