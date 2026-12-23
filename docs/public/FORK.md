@@ -48,6 +48,7 @@ specifics here.
   - [Inventory temporal profiles](#inventory-temporal-profiles)
   - [WRF-Chem gas and aerosol chemistry](#wrf-chem-gas-and-aerosol-chemistry)
   - [Chemistry on the hex mesh](#chemistry-on-the-hex-mesh)
+  - [Crown fire (opt-in, non-WRF)](#crown-fire-opt-in-non-wrf)
   - [SFIRE on the hex mesh: a fire patch (in progress, opt-in)](#sfire-on-the-hex-mesh-a-fire-patch-in-progress-opt-in)
 - [Coupled components (hydrology, ocean, sea ice, land ice)](#coupled-components-hydrology-ocean-sea-ice-land-ice)
   - [WRF-Hydro and NEMO coupling, as explicit opt-ins](#wrf-hydro-and-nemo-coupling-as-explicit-opt-ins)
@@ -3120,6 +3121,41 @@ Runs with a plan write `FIRE_SUPP_MASK` and `FIRE_SUPP_BREACH_T` to history. Hea
 so the coupled plume responds. No level-set kernel changes. With no plan,
 results are byte-identical; exact mode refuses a plan. Details:
 [docs/fire-suppression.md](../fire-suppression.md).
+
+### Crown fire (opt-in, non-WRF)
+
+WRF has no crown fire. WRF 4.8.1 sets the canopy fluxes `canhfx` and `canqfx` to zero, and it reads the
+canopy rows of the fuel table but never uses them. Opt-in `fire_crown` is a woof extension that fills those
+fluxes on the coupled fire grid (`ifire = 2`). It is labelled non-WRF in the namelist docs, in the history
+attributes (`FIRE_CROWN_MODEL`, `FIRE_CROWN_WRF`), in the restart setup identity and in the `fire-ideal`
+receipt.
+
+- **Initiation.** A node's canopy ignites once:
+  - `fire_crown = 1`: when the surface fire-line intensity exceeds Van Wagner's (1977) critical intensity,
+    `(0.010 z (460 + 25.9 m))^1.5` kW m-1. `z` is the canopy base height, from the `CANOPY_BASE_HEIGHT` plane
+    or `fire_crown_cbh`. `m` is the foliar moisture, `100 fuelmc_c`.
+  - `fire_crown = 2`: when the surface heat flux exceeds `hfgl`, the Clark-Coen rule (Clark et al. 2004;
+    Coen 2005).
+- **Consumption.** WRF's canopy fuel `fci_d` then burns at `fcbr = fci_d / fct`.
+- **Release.**
+  - Heat is `cmbcnst` per kg of dry canopy fuel.
+  - Water is the canopy fuel's moisture `fuelmc_c` plus 0.56 kg of combustion water per kg, as WRF's surface
+    flux counts it.
+  - The coupler sums the fluxes as it sums the surface fluxes. WRF's crown profile (`fire_crwn_hgt`,
+    `fire_ext_crwn`) puts them in the column.
+- **Tests.**
+  - A host test holds the module to an independent NumPy statement of the equations.
+  - The device gates check four things on the fire grid. Crowning starts only where the front's intensity
+    exceeds `I0`. The heat released equals the canopy fuel consumed times `cmbcnst`, with or without fire
+    substeps. The water released equals the fuel's moisture plus the water of combustion. A restart
+    continues the crown fire word for word.
+- **Defaults and limits.**
+  - With `fire_crown = 0` (the default) nothing is attached, and the fire and atmosphere words are unchanged.
+  - Exact mode refuses the option.
+  - Canopy burning adds no smoke.
+  - The hex fire patch does not carry it yet.
+
+Details: [docs/fire-crown.md](../fire-crown.md).
 
 ### SFIRE on the hex mesh: a fire patch (in progress, opt-in)
 
