@@ -10,7 +10,8 @@ reasons in the table).
 
 ArWen physics stays selectable and unchanged: ``--physics-suite arwen_mpas_column`` takes the road a bare run took
 before 0.4.6, byte for byte (``forecast_door.resolve_door_physics``).  Any other hex suite, a ``--physics
-KEY=VALUE`` override (except a service backend selector, :func:`service_backend_keys`), an explicit ``--convection`` scheme or an explicit ``--physics-backend`` row names physics
+KEY=VALUE`` override (except a service backend selector, :func:`service_backend_keys`, or a WRF add-on option
+that stacks on any suite, :data:`WRF_ADDON_KEYS`), an explicit ``--convection`` scheme or an explicit ``--physics-backend`` row names physics
 on its own and is never overridden by this default.
 
 Regional cold-start doors also supply a context to ``ensure``. First-match recipe rows
@@ -165,13 +166,21 @@ def service_backend_keys() -> frozenset[str]:
 #: counts only keys the default route's service rows list.  On a run that names no lake service they are refused
 #: by name at configuration, never read as physics.
 LAKE_SERVICE_KEYS = frozenset({"lake_state_source", "lake_state_path", "lake_state_accept_licence"})
+#: WRF ``&physics`` options that the MPAS suite route lays on top of whatever suite runs, choosing none of its schemes
+#: (user decision 2026-12-23): slope_rad / topo_shading / shadlen (mpasphys.topo_shortwave_v842.KEYS), ra_sw_eclipse /
+#: ghg_input (mpasphys.wrf_radiation_v842.KEYS) and swint_opt / couple_farms (mpasphys.swint_v842.KEYS, the WRF
+#: spellings of the swint/FARMS services whose backend selectors already name no physics).  ``--physics slope_rad=1``
+#: alone keeps the default MPAS suite, as a service selector does; beside any other physics choice nothing changes.
+WRF_ADDON_KEYS = frozenset({"slope_rad", "topo_shading", "shadlen", "ra_sw_eclipse", "ghg_input",
+                            "swint_opt", "couple_farms"})
 
 
 def override_names_physics(text: Any) -> bool:
-    """Whether one ``--physics KEY=VALUE`` override names physics: every key but a service backend selector does."""
+    """Whether one ``--physics KEY=VALUE`` override names physics: every key but a service backend selector, a lake
+    service key and a WRF add-on option (:data:`WRF_ADDON_KEYS`) does."""
     key = str(text).split("=", 1)[0].strip().casefold()
     # The CLM lake service's initial-state keys ride on it the same way (clm_lake_v842.KEYS): they choose no scheme.
-    return key not in service_backend_keys() and key not in LAKE_SERVICE_KEYS
+    return key not in service_backend_keys() and key not in LAKE_SERVICE_KEYS and key not in WRF_ADDON_KEYS
 
 
 def _flag_value(items: Sequence[str], index: int) -> str:

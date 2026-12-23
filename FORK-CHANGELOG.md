@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Hex: WRF's add-on options `slope_rad`, `topo_shading`, `shadlen`, `ra_sw_eclipse`, `ghg_input`, `swint_opt` and
+  `couple_farms` no longer count as naming the run's physics. `--physics slope_rad=1` alone (or any of them alone)
+  now runs the default MPAS suite with the option on; before, it took the WOOF column route. A run that names its
+  physics any other way (a suite, a scheme key, a namelist, `--convection`, a backend) is unchanged.
 - `solar_tsi_opt = 1`, both routes: a TSI series with a gap inside the run is refused at the start (the run
   stopped when it reached the gap), and a run may end on the last noon before a gap.
 - Hex MPAS suite route: `--physics solar_tsi_opt=1` (time-varying solar irradiance, the WRF
