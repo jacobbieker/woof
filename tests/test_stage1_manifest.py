@@ -497,20 +497,27 @@ def _leaves_no_cpu_case(path: Path) -> bool:
 
     if not re.search(rb"cupy|gpu|slow|network", path.read_bytes()):
         return False
-    marked = re.compile(r"\brequires_gpu\b|\bmark\.(gpu|slow|network)\b")
+
+    def marked(node) -> bool:
+        # A mark applied directly, or a list of them; a mark on one parametrized case leaves the others.
+        if isinstance(node, (ast.List, ast.Tuple)):
+            return any(marked(item) for item in node.elts)
+        name = ast.unparse(node.func if isinstance(node, ast.Call) else node)
+        return bool(re.search(r"(^|\.)(requires_gpu|mark\.(gpu|slow|network))$", name))
+
     whole, functions = _cupy_scope(str(path))
     if whole:
         return True
     tests = []
     for node in ast.parse(path.read_text(encoding="utf-8")).body:
-        if (isinstance(node, ast.Assign) and marked.search(ast.unparse(node.value))
+        if (isinstance(node, ast.Assign) and marked(node.value)
                 and any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in node.targets)):
             return True
         inside = isinstance(node, ast.ClassDef) and node.name.startswith("Test")
         for test in node.body if inside else [node]:
             if isinstance(test, (ast.FunctionDef, ast.AsyncFunctionDef)) and test.name.startswith("test"):
                 decorators = test.decorator_list + (node.decorator_list if inside else [])
-                tests.append(test.name in functions or any(marked.search(ast.unparse(d)) for d in decorators))
+                tests.append(test.name in functions or any(marked(d) for d in decorators))
     return bool(tests) and all(tests)
 
 
@@ -531,7 +538,9 @@ def test_the_cpu_case_check_sees_a_helper_that_imports_cupy(tmp_path: Path) -> N
             ("def _case():\n    import cupy\n" + host, True),
             ("def test_card():\n    import cupy\n" + host, False),
             ("def test_card():\n    import cupy\n", True),
-            ("import pytest\npytestmark = pytest.mark.gpu\n" + host, True)):
+            ("import pytest\n@pytest.mark.parametrize('b', ['host', pytest.param('card', marks=pytest.mark.gpu)])\n"
+             "def test_both(b): pass\n", False),
+            ("import pytest\npytestmark = [pytest.mark.gpu]\n" + host, True)):
         path = tmp_path / f"test_{abs(hash(body))}.py"
         path.write_text(body, encoding="utf-8")
         assert _leaves_no_cpu_case(path) is silent, body
