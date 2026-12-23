@@ -10,6 +10,12 @@ releases and is kept as upstream wrote it.
 - Fix: a `--nn` tap store that cannot be written (a full disk) now says which store, why, and that the recording
   is incomplete. It raised the storage library's own error. No result changes.
 
+
+- Hex MPAS suite route: WRF's `--physics swint_opt=1` (surface shortwave and `gsw` interpolated
+  with the sun on every step, on the WRF route's kernels), `swint_opt=2` (FARMS) and
+  `couple_farms=.true.` (FARMS's shortwave for Noah and the sea ice). Opt-in; needs the RRTMG
+  shortwave. No default change.
+- Fix (Metal): device arrays have `.flat`, as CuPy's do. Seven tests of the physics driver use it.
 - Docs: a partial-depth band (`partial_nest`) loses the rain and ice that fall through its interface, 22% of the rain
   in a 2 h supercell. FORK.md says when it matters and what to use instead. No result changes.
 - Fix: two places where a finaliser could land inside the code it calls back into: the multi-GPU history

@@ -103,6 +103,42 @@ def test_repeat_by_one_count_stays_on_the_device(cp, monkeypatch):
     assert cp.repeat(device[0], 0, axis=0).shape == (0, 3)
 
 
+def test_flat_reads_and_writes_the_arrays_own_memory(cp):
+    want = np.arange(24, dtype=np.float32).reshape(2, 3, 4)
+    whole = cp.asarray(want)
+    views = [(whole, want), (whole[:, 1:, ::2], want[:, 1:, ::2]), (whole.T, want.T)]
+    for n, (got, ref) in enumerate(views):
+        assert len(got.flat) == ref.size and np.array_equal([float(x) for x in got.flat], ref.ravel(), equal_nan=True)
+        for i in (0, 5, -1):
+            assert cp.asnumpy(got.flat[i]).tobytes() == ref.flat[i].tobytes()
+        got.flat[5] = cp.float32(-n - 1)
+        ref.flat[5] = -n - 1
+        got.flat[-1] = cp.nan
+        ref.flat[-1] = np.nan
+        assert cp.asnumpy(whole).tobytes() == want.tobytes()
+        with pytest.raises(IndexError):
+            got.flat[ref.size]
+    whole.flat[3:9:2] = 7
+    want.flat[3:9:2] = 7
+    assert cp.asnumpy(whole).tobytes() == want.tobytes()
+    assert cp.asnumpy(whole.flat[2:5]).tobytes() == want.flat[2:5].tobytes()
+    # values run in C order and repeat, on views too; what was read stays as it was
+    first, part, items = whole.flat[0], whole.flat[:3], list(whole.flat)
+    old = want.copy()
+    for got, ref in ((whole, want), (whole[:, 1:, ::2], want[:, 1:, ::2]), (whole.T, want.T)):
+        for key, value in ((slice(None), np.float32([[1, 2], [3, 4]])), (slice(1, None, 3), [8, 9]), (..., 5),
+                           (slice(None), ref.copy() * 2)):
+            got.flat[key] = cp.asarray(value) if isinstance(value, np.ndarray) else value
+            ref.flat[key] = value
+            assert cp.asnumpy(whole).tobytes() == want.tobytes()
+        assert cp.asnumpy(got.flat[::-2]).tobytes() == ref.flat[::-2].tobytes()
+    whole.flat = cp.asarray(old.T)
+    want.flat = old.T
+    assert cp.asnumpy(whole).tobytes() == want.tobytes()
+    assert float(first) == old.flat[0] and cp.asnumpy(part).tobytes() == old.flat[:3].tobytes()
+    assert cp.asnumpy(items[4]).tobytes() == old.flat[4].tobytes()
+
+
 def test_repeat_takes_device_counts(cp):
     counts = np.array([2, 0, 3], dtype=np.int64)
     out = cp.repeat(cp.arange(3, dtype=cp.int64), cp.asarray(counts))

@@ -1523,8 +1523,14 @@ same two keys with the RRTMG shortwave. The window samples `swdnb`,
 `swdnbc` after every step; the irradiance is the last radiation call's.
 `solar_history = 1` adds `swdnb`, `swddir`, `swddni`, `swddif`, `coszr`
 and `swdnbc` to the default `output` stream; a streams file of your own
-names them itself. `solar_sites` is refused by
-name with same-host cards, local time stepping and a moving region. The `woof hex regional` rows
+names them itself. `solar_sites` is refused by name with same-host cards, local time stepping and a moving region.
+
+The suite also takes `swint_opt` and `couple_farms` with the RRTMG
+shortwave, off by default. `swint_opt = 1` moves the surface shortwave
+with the sun on every step, Noah's `gsw` included. `swint_opt = 2` is
+FARMS, which only writes `swdnb`, `swddir`, `swddni` and `swddif` unless
+`couple_farms = .true.` hands its shortwave to the land surface and sea
+ice too. The `woof hex regional` rows
 `solarfarm-1km` and `solarfarm-3km` carry WRF-Solar's physics on a
 variable-resolution cut centred on the point:
 - Thompson microphysics;
