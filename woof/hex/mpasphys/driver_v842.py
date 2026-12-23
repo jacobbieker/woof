@@ -457,6 +457,9 @@ class DriverConfig:
     #: WOOF's &spp group (spp_v842): WRF's spp_pbl pattern for the MYNN PBL and surface layer, or None.
     #: Not a Registry option.
     spp: Any = None
+    #: WRF's --physics ra_sw_eclipse / ghg_input keys (wrf_radiation_v842): the eclipse dimming and CAMtr gases of the
+    #: RRTMG slots (a wrf_radiation_v842.WrfRadiationInputs), or None.  Not Registry options.
+    wrf_radiation: Any = None
     #: WOOF's &madwrf group (madwrf_v842): WRF-Solar MAD-WRF's hydrometeor tracers and their nudge
     #: (madwrf_opt = 2), or None.  Not a Registry option.
     madwrf: Any = None
@@ -661,6 +664,9 @@ class DriverConfig:
                                           **{k: v for k, v in sorted(o.values.items())})
         if self.spp is not None:
             result["spp"] = dict(schemes=list(self.spp.schemes))
+        if getattr(self, "wrf_radiation", None) is not None:
+            # Only runs that name a key carry it: every other receipt is word for word what it was.
+            result["wrf_radiation"] = self.wrf_radiation.receipt()
         if self.madwrf is not None:
             result["madwrf"] = self.madwrf.receipt()
         return result
@@ -892,6 +898,10 @@ def resolve_namelist(text: str, *, backends: Mapping[str, str] | None = None,
     groups = parse_fortran_namelist(text)
     madwrf = _madwrf.resolve(groups)    # MAD-WRF keys outside &madwrf, by name, before the generic Registry refusal
     _spp.refuse_wrf_keys(groups)        # WRF's spp_* switches, by name, with this route's spelling
+    from .wrf_radiation_v842 import namelist_refusal as _wrf_radiation_refusal
+    refusal = _wrf_radiation_refusal([key for options in groups.values() for key in options])
+    if refusal is not None:             # WRF's ra_sw_eclipse / ghg_input: --physics only (wrf_radiation_v842)
+        raise ValueError(refusal)
     supplied = groups.get("physics", {})
     for name, value in supplied.items():
         key = name.casefold()

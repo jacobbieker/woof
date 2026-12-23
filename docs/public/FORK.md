@@ -2009,6 +2009,16 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   v8.4.2 suite route (R2, one card; hex checkpoints resume it, a native MPAS
   restart file alone does not), which reads WRF's PBL
   and surface-layer inputs from the suite's own fields;
+- WRF's solar eclipse and CAMtr greenhouse gases on the MPAS v8.4.2 suite
+  route's RRTMG (R2, opt-in, `woof.hex.mpasphys.wrf_radiation_v842`):
+  `--physics ra_sw_eclipse=1` sets each column's solar input to
+  `solcon * (1 - obscur)` with WRF 4.6.1's Besselian obscuration at WRF's
+  hour, and `--physics ghg_input=1` runs WRF's CAMtr CO2, N2O, CH4 and
+  CFC-11/12 at the call's year and day. MPAS-A has neither, so the route's
+  default (no eclipse, MPAS's fixed gases) is unchanged; `ghg_input = 0`
+  (WRF's year-curve gases), either key in an MPAS namelist, a non-RRTMG or
+  CPU radiation slot, and the eclipse beside FARMS, swint or couple_farms
+  are refused by name;
 - stochastic physics: SPP (`spp_conv`, `spp_pbl`, `spp_lsm`) on the WOOF
   column route, and `spp_pbl` on the MPAS v8.4.2 suite route (R2, opt-in
   `&spp config_spp_pbl`, `--physics config_spp_pbl=true`), which switches
