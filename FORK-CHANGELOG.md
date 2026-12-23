@@ -146,11 +146,15 @@ releases and is kept as upstream wrote it.
   `couple_farms=.true.` (FARMS's shortwave for Noah and the sea ice). Opt-in; needs the RRTMG
   shortwave. No default change.
 - Fix (Metal): device arrays have `.flat`, as CuPy's do. Seven tests of the physics driver use it.
+- **Default change:** `carry_fallout` in a `partial_nest` table now also supports WSM6 (6), on by default there in
+  correct mode. A two-way band lost 77% and 185% of the rain in two test storms; now the water error is 2.4% and 2.2%
+  (full-depth nest: 0.5% and 2.8%). The band's WSM6 call then also keeps what falls in its top two levels, which WRF's
+  remap deletes. `carry_fallout = false` restores the old results; exact mode and every other WSM6 run are unchanged.
 - **Default change:** `carry_fallout` in a `partial_nest` table now also supports Morrison (10) and Thompson 28 and 38,
   and is on by default there in correct mode. A two-way band lost 18 to 79% of the rain in two test storms with them;
   now the water error is 0.2 to 3.1%. `carry_fallout = false` restores the old results; exact mode is unchanged. For
-  schemes that are not supported the load warning now gives the measured size of the loss (WSM6: 77% and 185% of the
-  rain) and names the alternative, a full-depth nest.
+  schemes that are not supported the load warning now gives the size of the loss measured with WSM6 (77% and 185% of
+  the rain) and names the alternative, a full-depth nest.
 - Fix: the memory preflight counts the arrays of a partial-depth band (`partial_nest`), all but a few of one level. It priced the band as a
   full-depth nest: 51 MB against 57 MB really held in a small case with radiation, now 66 MB. A band that fits only
   without that memory is now refused at the start instead of running out later. No results change.

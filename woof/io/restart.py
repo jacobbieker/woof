@@ -508,7 +508,7 @@ STATE_REBUILT_ATTRS = frozenset({
     "_mp_held_windows",
     # The bands that measure this parent's fallout through their interface:
     # bound when the band is built, empty between its parent's steps.
-    "_mp_fall_through",
+    "_mp_fall_through", "_mp_fall_inline", "_mp_fall_open_top",
     # The receipt's count of a mixed-scheme nest's start conversion, set when
     # the nest is built (woof.ingest.nest_init): no model state.  Without the
     # row a parent-started mixed-microphysics nest could write no checkpoint.
