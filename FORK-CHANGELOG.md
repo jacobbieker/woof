@@ -7,6 +7,26 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `woof hex forecast` on the column route admits Eta (`mp_physics = 95`) and MAD-WRF (`mp_physics = 96`),
+  which were refused because their species rows do not begin qv, qc, qr. Each reads the init species it has a
+  slot for and starts the rest at zero; neither forms a reflectivity (WRF writes none), so a radar step no longer
+  stops the run. No other row changes.
+- Hex MPAS suite route: WRF's `slope_rad`, `topo_shading` and `shadlen`, opt-in as `--physics slope_rad=1`
+  (`topo_shading=1`, `shadlen=METRES`). The land surface, sea ice and CLM lake read the shortwave on each
+  cell's slope, and with `topo_shading=1` only the diffuse part where terrain hides the sun. It uses the
+  WOOF column route's mesh slope fit and shadow march. MPAS v8.4.2 has no such option, so the receipt marks
+  them as WRF options. Off by default; no default result changes.
+- A netCDF file opened just after it was written no longer fails at random with "[Errno -101] NetCDF: HDF error"
+  (Linux and macOS). HDF5 locks a file while it writes it, and a process started by another thread in that moment
+  kept the lock for a few milliseconds after the file was closed. The readers of just-written frames now wait up to 5 s
+  for such a lock, and the most frequent process starts of a live run (the Metal translator, product renders, memory
+  probes, the hex pool readers) wait up to 0.5 s for this process's netCDF writes to end. A
+  damaged file is still refused at once. With `WOOF_WRFOUT_WRITER=python` this error stopped the run and set the
+  good frame aside; the default writer was not affected. The hex route and the UKV reader now share the WRF route's
+  netCDF lock instead of having their own, and one unlocked open in a moving run takes it. No output changes.
+- Tests: a nested step and a global hex step fail when they make a host transfer that is not on a list with its reason,
+  and on Metal when an operation falls back to NumPy. The guard found one: `cupy.putmask` with one value, which clips
+  negative scalars in each hex step, now runs on the GPU. Same words.
 - Fix: a `--nn` tap store that cannot be written (a full disk) now says which store, why, and that the recording
   is incomplete. It raised the storage library's own error. No result changes.
 
@@ -16,8 +36,10 @@ releases and is kept as upstream wrote it.
   `couple_farms=.true.` (FARMS's shortwave for Noah and the sea ice). Opt-in; needs the RRTMG
   shortwave. No default change.
 - Fix (Metal): device arrays have `.flat`, as CuPy's do. Seven tests of the physics driver use it.
-- Docs: a partial-depth band (`partial_nest`) loses the rain and ice that fall through its interface, 22% of the rain
-  in a 2 h supercell. FORK.md says when it matters and what to use instead. No result changes.
+- New, off by default: `carry_fallout = true` in a `partial_nest` table gives a partial-depth band the rain and ice
+  its parent drops through the band's interface (Thompson or Kessler in both, or Kessler under Thompson). Without it
+  a two-way band loses that water: 22% of the rain in a 2 h supercell and 40% in a second storm, against 1.7% in
+  each with the key. Off, results are unchanged. FORK.md has the table.
 - Fix: two places where a finaliser could land inside the code it calls back into: the multi-GPU history
   receiver could leave a lease unsent, and a dropped publication-probe response could hang its thread. Found by
   reading; neither has been seen in a run. No result changes.
@@ -207,6 +229,10 @@ releases and is kept as upstream wrote it.
   Thompson at the mesh bind ("has no vertical-bound row for the hex column"), the `held_suarez`,
   `rrfs_v2_tempo_candidate` and `tempo_edmf` suites included. A scheme on the generic column seam
   is bounded by the engine's own vertical preflight again; TEMPO is held to its 256 levels at the bind.
+- `physics_cell_dx = true` (hex meshes) also gives the MYNN boundary layer (`bl_pbl_physics = 5`) each cell's own
+  spacing, as MPAS does. Refused with `pbl3d_opt = 1`. Off unless `true`. No default change.
+- `physics_cell_dx = true` (hex meshes) also gives the subgrid gust of `sf_sfclay_physics` 1, 5, 7 and 91 each
+  cell's own spacing, as MPAS does for its surface layers. Off unless `true`. No default change.
 - **Changes results** on graded hex meshes: the GSL orographic drag (`gwd_opt = 3`) of the column seam reads each
   cell's own spacing by default too, in correct and exact mode. It runs in the suites `rrfs_v2_dev`,
   `rrfs_v2_tempo_candidate` and `tempo_edmf`, and where `config_gwdo_scheme=bl_ugwp_gwdo` is given to a column suite.

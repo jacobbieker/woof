@@ -1700,7 +1700,10 @@ def _driver(read, species, surface_in, out_state, tendencies, stage, work, lo, p
     xland, ts, ps, ust, hfx, qfx, wspd, rmol_in = (
         surface_in[name] for name in ("xland", "ts", "ps", "ust", "hfx", "qfx", "wspd", "rmol"))
     dx_col = work.one(SLOT_STAGE_DX, (ncol,))
-    dx_col.fill(f32(dx))
+    if getattr(dx, "ndim", 0):
+        dx_col[...] = dx
+    else:
+        dx_col.fill(f32(dx))
     delt_column = work.one(g.SLOT_DELT, (ncol,))
     delt_column.fill(f32(delt))
     zero = work.group(g.SLOT_ZERO_LAYER, ("zero", "snow"), (ncol, nz))["zero"]

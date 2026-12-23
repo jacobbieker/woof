@@ -4415,6 +4415,8 @@ def run_prepared_tree(
     store_ids = ({gid for gid, decision in cold_decisions.items() if decision.stream}
                  if store_direct else set()) | set(split_ids)
     refuse_streamed_parent_birth(exp, store_ids)
+    from woof.ensemble.runtime_context import refuse_branch_on_host_state
+    refuse_branch_on_host_state(store_ids)
     resident_domains = tuple(dc for dc in exp.domains if dc.grid_id not in store_ids)
     started = time.perf_counter()
     # The estimator and core.model allocate shared arenas only for a tree.
