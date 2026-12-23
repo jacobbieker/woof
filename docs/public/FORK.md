@@ -1157,8 +1157,8 @@ dicts).
   `woof_e3sm_tidal_reference_day`,
   `woof_e3sm_tidal_ssh`, `woof_e3sm_tidal_source_tracers`, `woof_e3sm_wave_drag_depth`,
   `woof_e3sm_pp_background`, `woof_e3sm_langmuir_calm`,
-  `woof_e3sm_gotm_redi`, `woof_e3sm_gotm_surface`, `woof_e3sm_gotm_length` and
-  `woof_e3sm_filter_btr_tend` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
+  `woof_e3sm_gotm_redi`, `woof_e3sm_gotm_surface`, `woof_e3sm_gotm_length`,
+  `woof_e3sm_gotm_length_search` and `woof_e3sm_filter_btr_tend` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed`, `woof_statistics_extrema` and
   `woof_analysis_empty` (MALI); the MPAS-Seaice column's
   `set_sfcflux_order`, `ice_velocity_at_cell`,
@@ -2052,7 +2052,7 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   route and the MPAS v8.4.2 suite route (R2), where the depth is the
   suite's `hpbl`;
 - WRF-Solar MAD-WRF's hydrometeor tracers (`madwrf_opt = 2`) on the MPAS
-  v8.4.2 suite route (R2, one card, global mesh, CUDA; opt-in `&madwrf
+  v8.4.2 suite route (R2, one card, global mesh, CUDA or Metal; opt-in `&madwrf
   config_madwrf_opt = 2` with `config_tracer_pblmix = 0`, or `--physics
   config_madwrf_opt=2 --physics config_tracer_pblmix=0`). `tr_qc`, `tr_qi`
   and `tr_qs` are rows after the Registry scalars that ride MPAS's scalar
@@ -2065,7 +2065,7 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   observations), WRF's default `tracer_pblmix = 1` (the post-PBL tracer
   mixing is not run on the appended rows), Kessler or no microphysics, and
   limited-area, multi-card, checkpointed, local-time-stepping, chemistry,
-  LES, SPPT/SKEB, IAU, nudging and non-CUDA runs;
+  LES, SPPT/SKEB, IAU and nudging runs;
 - WRF diffusion and advection settings (`diff_opt`, `khdif`, `kvdif`,
   `c_s`, `mix_full_fields` and the `*_adv_order` options) pass on hex
   only where MPAS-A runs the same operator (`diff_opt=0` with
@@ -2324,6 +2324,11 @@ of input decides that, in the kernel too. Runs on a card are unchanged.
 A moving run killed after a move that stayed in memory resumes from the seal its forecast wrote since. Before, `--resume`
 looked only at states up to that move, so it went back past the move, or refused when there was none.
 
+On time-step classes a moving run's recovery seals now keep each class's own state, so a killed run resumes word for word
+(it was 0.024 K rms off in theta after 30 min). A checkpoint's class files hold only the words that differ from the
+global carrier and leave out the mesh. On a 16,800-cell run with
+three classes that is 238 MB beside a 525 MB carrier, where the full form took 1.7 GB. Class files written before are still read; older versions refuse the new ones.
+
 ### Moving the hex fine region on conditions
 
 `[hex_refine]` (`woof/hex/refine_policy.py`) decides when a moving run's one fine region should move onto a storm
@@ -2533,7 +2538,7 @@ global run is unchanged, word for word.
 MPAS-A has no digital filter initialisation (DFI); hex now runs WRF's
 (`share/dfi.F`, byte-identical in WRF 4.6.1, 4.7.1 and 4.8.1), off by
 default. It runs DFL (`dfi_opt = 1`, digital filter launch), DDFI (2) and
-TDFI (3) on the MPAS suite route, the hex default, on one CUDA card at a fixed
+TDFI (3) on the MPAS suite route, the hex default, on one card (CUDA, or Metal through the backend facade) at a fixed
 step from a fresh start (`woof/hex/dfi.py`):
 
 - **Setting it:** `woof hex forecast --dfi-opt 1 [--dfi-nfilter N]
@@ -2593,7 +2598,7 @@ step from a fresh start (`woof/hex/dfi.py`):
   (`woof.core.advection.time_direction`). A non-finite state stops the leg
   with the time it was reached.
 - **Refused by name (later phases):** `dfi_savehydmeteors = 1`, the WOOF
-  column route, Metal and host backends, the adaptive step, LTS, same-host
+  column route, the host backend, the adaptive step, LTS, same-host
   ranks, moving regions, IAU, and a run that is itself a restart or a DA
   insert; for DDFI and TDFI also limited-area runs (no boundary values precede
   the analysis) and `--chemistry-config`.
@@ -2888,8 +2893,35 @@ grid (an ARW twin in the same fire-grid wind): the same fire cells burn,
 one-way and coupled (measured on CUDA: identical burnt cells and head after
 two minutes), and the columns receive the fire's power and water to 2e-4. Everything
 phase 1 does not carry (fuel-moisture model, terrain, real fuel, crown fire,
-spotting, suppression, smoke, limited-area meshes, Metal) is refused by name.
-A forecast-door flag with restart, then crown fire, follow.
+spotting, suppression, smoke, limited-area meshes) is refused by name.
+
+On the forecast door: `woof hex forecast --fire-patch FIRE.toml` (opt-in) runs
+the patch on the MPAS suite route (the hex default physics), one card
+(CUDA, or Metal through the hex lane's translation), fixed step.
+The TOML has two tables. `[fire_patch]` places the fire grid:
+`centre_lat`, `centre_lon`, `nx`, `ny`, `dx`, and optionally `dy` (default
+`dx`) and `z0` (the roughness for the fire-wind log law, default 0.1 m).
+`[fire]` holds WRF's &fire namelist keys, with `ifire = 2`. On this route the
+fire's heat joins the physics theta source (MPAS's `tend_rtheta_physics`), as
+WRF adds RTHFRTEN to the physics forcing. So the resolved forcing that GF and
+New Tiedtke read (`rthdynten`) stays the dynamics alone. The water goes into
+the transport's qv tendency.
+- The fire grid is written to `fire-patch.nc` at the history cadence, under
+  WRF's SFIRE names (`LFN`, `TIGN_G`, `FUEL_FRAC`, `FGRNHFX`, ... with
+  `FXLAT`/`FXLONG`). Its receipt is `fire-patch-receipt.json`.
+- `--checkpoint-hours` carries the fire grid word for word, and
+  `--restart-from` continues it. On CUDA a run resumed at 1 h is bitwise the
+  straight run, in both the atmosphere history and the fire grid. With
+  `fire_atm_feedback = 0` the atmosphere words are those of the run without
+  a patch.
+- A resume whose `--fire-patch` differs from the checkpoint's is refused,
+  naming each differing key. So is a resume that drops the flag, and one that
+  adds a patch to a checkpoint without one.
+- Refused by name: the other forecast routes, ranks and moving regions, local
+  and adaptive time steps, `--dfi-opt` and native-file restarts. Phase 1's
+  refusals still hold: terrain under the patch, real fuel, the fuel-moisture
+  model, crown fire, spotting, smoke and limited-area meshes. Crown fire
+  follows.
 
 ## Coupled components (hydrology, ocean, sea ice, land ice)
 
@@ -2911,6 +2943,26 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   wired into the forecast route (`--wrf-hydro`, `[wrf_hydro]`), and into
   hex through a conservative cell-to-routing-grid exchange. Unported
   `hydro.namelist` options are refused by name.
+- Restarts of the coupled routing, on the WRF route. A woof checkpoint
+  (`restart_interval_s > 0`) carries the exchange planes and every array the
+  routing keeps between coupling calls, under `wrf_hydro/`, with the
+  routing's clocks and counters. A resumed forecast takes the same words as
+  one never stopped (on CUDA and on the host). A resume is refused by name
+  when the checkpoint's WRF-Hydro tree, routing options, grids, steps, start
+  or static domain differ from the run's. It is also refused when a
+  checkpoint with routing state resumes a run without `--wrf-hydro`, and
+  when one without it resumes a coupled run whose `hydro.namelist` names no
+  `RESTART_FILE`. WRF-Hydro's own restart works as WRF-Hydro does it. Every
+  `rst_dt` minutes (with `rst_dt <= 0`, at 00:00 on the first of a month)
+  the run writes `HYDRO_RST.<date>_DOMAIN<igrid>` into the output directory.
+  A `RESTART_FILE` is read at the start, with `rst_typ`, `GW_RESTART` and
+  `RSTRT_SWC` as WRF-Hydro reads them. Files written and runs restarted from
+  the Fortran's files are bitwise against WRF 4.7.1's and 4.8.1's
+  `hydro/` (gridded and Route_Link channels, lakes, the bucket, the 2-D
+  aquifer, lake_option 3). `rst_bi_in`/`rst_bi_out = 1` (per-process binary
+  files), WRF restart (`wrfrst`) warm starts with `--wrf-hydro` and hex
+  checkpoints with WRF-Hydro stay refused. Checkpoints of runs without
+  `--wrf-hydro` are unchanged.
 - `--wrf-hydro-version wrf_481` (`[wrf_hydro] version = "wrf_481"`,
   opt-in) follows WRF 4.8.1's `hydro/` instead. Only one routed word
   differs from 4.7.1: on Route_Link reaches (`channel_option` 1 or 2) a
@@ -3836,8 +3888,8 @@ friends). So far:
   `woof_e3sm_tidal_reference_day`,
   `woof_e3sm_tidal_ssh`, `woof_e3sm_tidal_source_tracers`, `woof_e3sm_wave_drag_depth`,
   `woof_e3sm_pp_background`, `woof_e3sm_langmuir_calm`,
-  `woof_e3sm_gotm_redi`, `woof_e3sm_gotm_surface`, `woof_e3sm_gotm_length` and
-  `woof_e3sm_filter_btr_tend` are on in correct mode. E3SM's
+  `woof_e3sm_gotm_redi`, `woof_e3sm_gotm_surface`, `woof_e3sm_gotm_length`,
+  `woof_e3sm_gotm_length_search` and `woof_e3sm_filter_btr_tend` are on in correct mode. E3SM's
   added equations of state, pressure gradients and drags (plan E1) are
   word-exact too, case by case: the 'linear' and 'wright' equations of
   state, the 'ssh_gradient' and 'constant_forced' pressure gradients
@@ -3970,10 +4022,10 @@ friends). So far:
   which is under the GNU GPL: with `WOOF_ENABLE_GOTM=1` the combined program is subject to the GPL if you pass
   it on to others. Without it the option is refused by name. Every closure E3SM's GOTM runs is covered
   (k-epsilon, Mellor-Yamada, the generic length scale, the algebraic ones), word-exact against E3SM's step in
-  exact mode in 21 cases. Correct mode adds `woof_e3sm_gotm_redi`, `woof_e3sm_gotm_surface` and
-  `woof_e3sm_gotm_length` (`len_scale_method = 6` gives no NaN where a layer is thicker than those below it).
-  Two more faults of that method stay in both modes: upward distances that are too short but positive, and a
-  downward search that in stable water runs almost to the bottom (CONFIGURATION.md says what they do). CVMix
+  exact mode in 21 cases. Correct mode adds `woof_e3sm_gotm_redi`, `woof_e3sm_gotm_surface`,
+  `woof_e3sm_gotm_length_search` and `woof_e3sm_gotm_length` (`len_scale_method = 6` gives no NaN where a layer is thicker than those below it).
+  `woof_e3sm_gotm_length_search` ends that method's two searches where the parcel's energy is used up, or with the last layer; GOTM's
+  rise is too short and its search downwards runs almost to the bottom (CONFIGURATION.md has the figures). CVMix
   beside it and columns of fewer than three levels are refused.
   Correction `woof_e3sm_outside_columns` (`woof/hex/mpas_ocean_e3sm/outside_columns.py`)
   clears the velocity fill E3SM's start-up leaves below the sea bed and its
@@ -4491,13 +4543,13 @@ runs two-way (`feedback = 1`, in `[experiment]` and in the band's own
 table, where it is the default): it feeds back vapour, cloud and rain, the
 parent's rain number is diagnosed from the band's rain, and the parent
 keeps its own ice, snow, graupel and ice number. **Do not run that pair
-two-way without `carry_fallout = true` (below) where cloud or rain in the
+two-way with `carry_fallout = false` (below) where cloud or rain in the
 band can be colder than 0 °C.** The
 parent freezes that water every step and keeps the ice, and the band's
 next feedback puts the water back, so water is created: in a supercell
 with the interface at 8.6 km, graupel reached 0.2 kg/kg and the run went
 non-finite after 8 minutes. Loading such a band prints a warning. In deep
-convection set `carry_fallout = true` or `feedback = 0` on the band, or run
+convection leave `carry_fallout` on, set `feedback = 0` on the band, or run
 the parent's scheme in it. Without the key the two-way pair is meant for
 bands whose ice stays above them: parent snow that melts below the interface is overwritten by the band's rain at the
 next feedback, and the band's radiation does not see the parent's ice
@@ -4505,17 +4557,23 @@ cloud above it. A tree with bands
 writes checkpoints and resumes (`--restart`) word for word; it does not
 start from a WRF restart file (wrfrst).
 
-**Rain and ice that fall through a band's interface (WRF route): set
-`carry_fallout = true` in the band's `partial_nest` table.** A band covers the
-column below its interface. By default what falls from the parent's levels
+**Rain and ice that fall through a band's interface (WRF route):
+`carry_fallout` in the band's `partial_nest` table, on by default in correct
+mode with the schemes below.** A band covers the
+column below its interface. Without the key what falls from the parent's levels
 above never enters the band, and with `feedback = 1` the band then overwrites
 the parent's levels below, so that water is gone. With the key the parent's
 fallout through the interface enters the band's top level during the same
 parent step, species by species with the ice and rain numbers. It runs with
 Thompson (`mp_physics = 8`) or Kessler (1) in band and parent, and with
 Kessler under Thompson, where everything enters as rain and the band's top
-level gives up the heat of fusion. Other schemes are refused by name with the
-key. Off, results are unchanged.
+level gives up the heat of fusion. With any other scheme the default is off
+and the run logs one line saying that this water is lost; `carry_fallout =
+true` there is refused by name. In exact mode, or with
+`woof_quirk_corrections = "none"`, the default is off.
+`carry_fallout = false` turns it off. With the key unset, a resumed run
+keeps the setting its checkpoint was written with; a configuration that sets the
+other value is refused.
 
 | two-way Thompson band, 333 m under 1 km, interface at 8.6 km | water error, share of the rain | rain at the ground under the band |
 |---|---|---|
@@ -4532,7 +4590,7 @@ key misses. With `feedback = 0` the parent keeps its water, but the band's own
 rain is too low without the key (1.38e10 against 1.93e10 kg in the supercell).
 Hex bands run no column physics, so nothing falls in them.
 
-A two-way Kessler band under Thompson that sets the key also holds the
+A two-way Kessler band under Thompson with the key on also holds the
 parent's microphysics on the levels and columns it feeds back, as a
 full-depth Kessler nest does (`nest_keeps_parent_ice`, on in correct mode).
 The pair then runs through deep convection, and closes the water as well as

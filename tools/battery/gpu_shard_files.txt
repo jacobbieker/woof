@@ -2785,6 +2785,7 @@ tests/test_wrf_hydro_diffusive_parity.py
 tests/test_wrf_hydro_grid_transform_parity.py
 tests/test_wrf_hydro_gw2d_parity.py
 tests/test_wrf_hydro_reservoir_da_parity.py
+tests/test_wrf_hydro_restart_parity.py
 tests/test_wrf_hydro_subsurface_parity.py
 tests/test_wrfchem_pnnl_activate_parity.py
 
@@ -2793,6 +2794,7 @@ tests/test_binary32_words.py
 tests/test_cam_rad_v842_tables.py
 tests/test_cr_trig64.py
 tests/test_cumulus_cell_dx_gpu.py
+tests/test_ensemble_branch_nest_gpu.py
 tests/test_ensemble_wind_components.py
 tests/test_gf_convtrans_diag.py
 tests/test_hex_dfi_gpu.py
