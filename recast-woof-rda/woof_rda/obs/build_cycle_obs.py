@@ -1025,12 +1025,17 @@ def build_surface_obs(
         if rows:
             used = src
             break
-    label = {"wis2": "WIS2_SYNOP_METAR_SHIP_BUOY", "prepbufr": "NCEP_GDAS_PREPBUFR_ADPSFC_SFCSHP"}.get(used, "NONE")
+    written = write_surface_obs_files(rows, out_dir, t0_dt, window_min, {"wis2": "WIS2_SYNOP_METAR_SHIP_BUOY", "prepbufr": "NCEP_GDAS_PREPBUFR_ADPSFC_SFCSHP"}.get(used, "NONE"), used)
+    note = None
+    if not written["n_train_obs"]:      # the fast engine goes on with radar when the receipt says why there is no station
+        note = f"No station reports were available for the analysis (surface source {source}). This set has radar only."
+        print(f"woof rda: {note}", file=sys.stderr, flush=True)
     return {
         "surface_source": used,
         "surface_sources_tried": tried,
         "fetch_mode": used,
-        **write_surface_obs_files(rows, out_dir, t0_dt, window_min, label, used),
+        **written,
+        "note": note,
         "wall_s": round(time.time() - t0_wall, 2),
     }
 

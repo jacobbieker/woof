@@ -399,6 +399,10 @@ def div(x: Any, y: Any) -> FF:
     return add(FF(q1, q2), q3)
 
 
+#: ln 2 as a pair of Python floats, each a float32
+LN2_PARTS = (float(np.float32(np.log(2.0))), float(np.float32(np.log(2.0) - float(np.float32(np.log(2.0))))))
+
+
 def sqrt(x: FF) -> FF:
     """Double-float square root (one correction of the float32 root); 0 at 0, NaN below 0 (as float64's)."""
     import torch
@@ -410,6 +414,33 @@ def sqrt(x: FF) -> FF:
     hi, lo = quick_two_sum(s, r.hi / (2.0 * s))
     z = torch.where(x.hi < 0, torch.full_like(hi, float("nan")), torch.zeros_like(hi))
     return FF(torch.where(pos, hi, z), torch.where(pos, lo, z))
+
+
+def exp(x: FF) -> FF:
+    """``exp(x)``: x = k ln 2 + 16 s, Taylor's series of exp(s) - 1 to s**9, four doublings of that (which keep its
+    relative error), and the power of two."""
+    import torch
+
+    k = torch.round(x.hi / float(np.log(2.0)))
+    s = mul(add(x, neg(FF(torch.full_like(k, LN2_PARTS[0]), torch.full_like(k, LN2_PARTS[1])) * FF(k))), 0.0625)
+    e = as_ff(1.0 / 362880.0, s)
+    for n in (40320.0, 5040.0, 720.0, 120.0, 24.0, 6.0, 2.0, 1.0):
+        e = add(mul(e, s), 1.0 / n)
+    e = mul(e, s)
+    for _ in range(4):
+        e = add(mul(e, 2.0), mul(e, e))
+    e = add(e, 1.0)
+    two_k = torch.exp2(k)
+    return FF(e.hi * two_k, e.lo * two_k)
+
+
+def log(x: FF) -> FF:
+    """``log(x)`` for x > 0: float32's value corrected once by 2 (x - e) / (x + e), e = exp(float32's value)."""
+    import torch
+
+    y = FF(torch.log(x.hi))
+    e = exp(y)
+    return add(y, div(mul(add(x, neg(e)), 2.0), add(x, e)))
 
 
 def _out(s, e) -> FF:

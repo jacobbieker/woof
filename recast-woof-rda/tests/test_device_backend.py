@@ -283,3 +283,18 @@ def test_the_budget_pool_holds_on_the_metal_gpu():
     finally:
         keeper.hold(0)
     assert keeper.pool.get_limit() == 0
+
+
+@pytest.mark.skipif(os.environ.get("WOOF_BACKEND") != "mlx", reason="needs the Metal backend")
+def test_a_private_pools_limit_is_not_the_default_pools():
+    import cupy as cp
+
+    pool, private = cp.get_default_memory_pool(), cp.cuda.MemoryPool()
+    private.set_limit(size=1 << 30)
+    assert pool.get_limit() == 0
+    try:
+        pool.set_limit(size=8 << 30)
+        private.set_limit(size=1 << 30)
+        assert pool.get_limit() == 8 << 30
+    finally:
+        pool.set_limit(size=0)

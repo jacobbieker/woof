@@ -234,7 +234,7 @@ def run_preconditioned_lbfgs_window(
 
                     j_ce, j_cc = eval_composite_dbz_and_cotangent(
                         model, st_pad, cot, ob["composite"], w_composite, w_composite_clear,
-                        atm_base.n0r_cnz, atm_base.n0g_cnz, atm_base.rhog_cnz)
+                        atm_base.n0r_cnz, atm_base.n0g_cnz, atm_base.rhog_cnz, atm_base.hail_cnz)
                     jo_parts["Jo_composite_dbz"] += j_ce
                     jo_parts["Jo_composite_clear"] += j_cc
                     jo_tot += j_ce + j_cc

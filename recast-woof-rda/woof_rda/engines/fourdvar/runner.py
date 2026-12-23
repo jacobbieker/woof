@@ -28,7 +28,7 @@ import threading
 import time
 import warnings
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 warnings.filterwarnings(
     "ignore",
@@ -978,10 +978,21 @@ def _row_identity(cols: Mapping[str, np.ndarray]) -> np.ndarray:
     return m.view(np.dtype((np.void, m.shape[1]))).ravel()
 
 
-def _merge_point_files(paths: Sequence[Path], keys: Sequence[str], optional: Mapping[str, Any] = {}) -> Optional[Dict[str, np.ndarray]]:
+def _dense_surface_vapour(path: Path, key: str, column: np.ndarray) -> np.ndarray:
+    """Fork: the 2 m vapour of the fork's own builders' files (``build-wis2``, ``build-prepbufr``) is specific humidity;
+    the station term compares mixing ratios."""
+    if key != "qv2m" or not path.name.startswith(("surface_dense_wis2_", "surface_dense_prepbufr_")):
+        return column
+    q = np.asarray(column, np.float64)
+    return q / (1.0 - q)
+
+
+def _merge_point_files(paths: Sequence[Path], keys: Sequence[str], optional: Mapping[str, Any] = {},
+                       fix: Optional[Callable[[Path, str, np.ndarray], np.ndarray]] = None) -> Optional[Dict[str, np.ndarray]]:
     """The rows of every file of one point family, concatenated; a row repeated across files counts once.
 
     ``optional`` columns come along where a file has them; where it has not, the rows hold the value given with the name.
+    ``fix(path, key, column)`` gives the column to use in place of the file's.
     """
     if not paths:
         return None
@@ -997,7 +1008,7 @@ def _merge_point_files(paths: Sequence[Path], keys: Sequence[str], optional: Map
                 a = np.asarray(d[k])
                 if a.shape[:1] != (n,):
                     raise MissingDataError(f"observation file {p}: column {k} has {a.shape[:1]} rows, {keys[0]} has {n}")
-                cols[k].append(a)
+                cols[k].append(a if fix is None else fix(p, k, a))
             for k, blank in optional.items():
                 extra[k].append(np.asarray(d[k]).astype(type(blank)) if k in d.files and len(d[k]) == n else np.full(n, blank))
     merged = {k: np.concatenate(v) for k, v in cols.items()}
@@ -1463,7 +1474,8 @@ def _load_optional_aux_obs(
         sfc_files = [p_sfc] if p_sfc is not None else []
     else:
         sfc_files = _find_all(aux_obs_root, SURFACE_DENSE_PATTERNS)
-    sfc_d = _merge_point_files(sfc_files, SURFACE_DENSE_KEYS, optional={"source_net": "", "elev_m": float("nan")}) if sfc_files else None
+    sfc_d = _merge_point_files(sfc_files, SURFACE_DENSE_KEYS, optional={"source_net": "", "elev_m": float("nan")},
+                               fix=_dense_surface_vapour) if sfc_files else None
     if sfc_d is not None:
         sfc_d["elev"] = sfc_d.pop("elev_m")      # these files too: a station far above or below the model's ground is left out
     sfc_source = [str(p) for p in sfc_files]
@@ -1780,7 +1792,7 @@ def _source_path(aux_obs_root: Any, stem: str, o_cfg: Mapping[str, Any]) -> Opti
 
 
 def _load_gnss_ro(aux_obs_root: Optional[Path], geom: Any, tree_deg: Any, t0_dt: dt.datetime,
-                  o_cfg: Mapping[str, Any]) -> Any:
+                  o_cfg: Mapping[str, Any], bg_nc: Path) -> Any:
     """Fork ("RDA anywhere" A4): radio-occultation refractivity (``ro_*.npz`` of ``woof rda build-wis2`` or
     ``build-prepbufr``, the recipe's ``observations.sources.ro``) for a recipe with ``observations.gnss_ro``;
     ``None`` otherwise or when no profile falls in the window and the domain."""
@@ -1792,9 +1804,15 @@ def _load_gnss_ro(aux_obs_root: Optional[Path], geom: Any, tree_deg: Any, t0_dt:
     if path is None:
         return None
     t0_ep = t0_dt.timestamp()
+    import netCDF4 as nc
+
+    with nc.Dataset(str(bg_nc), "r") as ds:
+        col = lambda k: np.asarray(ds[k][0], np.float64)
+        p = col("pressure") if "pressure" in ds.variables else col("pressure_base") + col("pressure_p")
+        background = {"p": p, "T": col("theta") * (p / 1.0e5) ** (287.0 / 1004.5), "qv": col("qv")}
     ro = load_gnss_ro(path, geom, tree_deg, t0_ep - 60.0 * float(o_cfg.get("ro_window_min", 180)), t0_ep,
                       heights_m=tuple(o_cfg.get("ro_heights_m", RO_DEFAULT_HEIGHTS_M)),
-                      thin_m=float(o_cfg.get("ro_thin_m", 300.0)))
+                      thin_m=float(o_cfg.get("ro_thin_m", 300.0)), background=background)
     if ro is not None:
         ro.counts["file"] = path.name
     return ro
@@ -1973,7 +1991,7 @@ def run_phase_da(
         aux["sfc_slots"], geom, station_network_settings(o_cfg), t0_epoch=t0_dt.timestamp(),
         table_files=_find_all(aux_obs_root, ("station_offsets_*.csv",)))
     wis2_upper = _load_wis2_upper_air(aux_obs_root, geom, tree_deg, t_beg_ep, t0_dt, o_cfg, h_end, slot_eps)
-    gnss_ro = _load_gnss_ro(aux_obs_root, geom, tree_deg, t0_dt, o_cfg)
+    gnss_ro = _load_gnss_ro(aux_obs_root, geom, tree_deg, t0_dt, o_cfg, h_end)
     comp_slots, comp_counts = _load_composite(aux_obs_root, geom, tree_deg, slot_eps, o_cfg)
     stage_times["obs_load_s"] = round(time.perf_counter() - t_obs0, 2)
 
