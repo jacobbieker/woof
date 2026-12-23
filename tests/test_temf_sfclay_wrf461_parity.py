@@ -176,6 +176,36 @@ def test_mavail_zero_is_the_limit_not_wrfs_nan(got):
     assert (got["qfx"][:, cols] == 0).all()
 
 
+def _launch_calm_floor(inputs, carried, outputs):
+    from woof.core.temf_sfclay import launch_temf_sfclay
+    launch_temf_sfclay(inputs, carried, outputs, calm_exchange_floor=True)
+
+
+@pytest.mark.gpu
+def test_the_calm_exchange_floor_moves_only_columns_below_it(got):
+    """RunConfig.temf_calm_exchange_floor (FQ24), on every regime of the oracle.
+
+    A column whose velocity scale stays above 0.01 m/s keeps every word; the calm ones, where WRF's exchange
+    coefficients are zero (and Noah divides by them), get those of the floored scale.
+    """
+    floored = replay(_launch_calm_floor)
+    first = load("wrf")["in:wm"][:1]
+    before = (got["ust"] + np.concatenate([first, got["wm"][:-1]])) / np.float32(2)
+    windy = (before > np.float32(1e-2)).all(axis=0)
+    calm = ~windy
+    assert windy.sum() > 40 and calm.any()
+    for name in OUTPUT_NAMES:
+        assert np.array_equal(floored[name][:, windy].view(np.uint32), got[name][:, windy].view(np.uint32)), name
+        assert np.isfinite(floored[name]).all(), name
+    still = (got["chs"] == 0).any(axis=0)
+    assert still.any() and not (still & windy).any()
+    assert (floored["chs"] > 0).all()
+    # nothing but the scale moves on the first call: the coefficients are WRF's times floor / scale
+    moving = calm & (before[0] > 0)
+    assert np.allclose(floored["flhc"][0, moving], got["flhc"][0, moving] * (np.maximum(before[0], 1e-2) / before[0])[moving],
+                       rtol=1e-5)
+
+
 def _compile_unit(source: str):
     import cupy as cp
 

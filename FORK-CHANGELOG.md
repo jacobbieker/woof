@@ -140,6 +140,10 @@ releases and is kept as upstream wrote it.
   cumulus (`cu_physics = 3`) returns NaN when the layers near its downdraft's start are thinner than about a tenth, in
   pressure, of the depth below. The same formula, written so that it cannot overflow, is now used in those columns.
   Columns that WRF finishes keep every word: checked on nine grids of 72 real columns, 49 to 1,024 levels.
+- New correction `temf_calm_exchange_floor` (correct-mode FQ24, default on; off in exact mode). In still air WRF's
+  TEMF surface layer (`sf_sfclay_physics = 10`) gives zero exchange coefficients on the first step, and the land surface
+  then returns NaN. The coefficients now use the scheme's own 0.01 m/s floor, which WRF applies only to the value it
+  carries to the next step. Points whose velocity scale is above the floor keep every word.
 - Fix: Fu-Liou-Gu radiation (`ra_lw_physics = ra_sw_physics = 7`) wrote outside its workspace once that passed
   8 GiB: domains over about 140,000 columns at 50 levels, 88,000 at 80, 70,000 at 100 or 27,800 at 256.
   Do not trust earlier runs that large with this scheme. It now launches its columns in chunks of about

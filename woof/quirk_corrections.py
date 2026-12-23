@@ -25,7 +25,7 @@ The rules, the same on every route:
   coupling, the MPAS-Seaice ``ice_velocity_at_cell`` without the
   velocity solver's pools) it stays off; the WRF route's run receipt
   lists such a finding as uncorrected (woof.correct_mode.uncorrected).
-* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13 and FQ16-FQ23
+* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13 and FQ16-FQ24
   of woof.correct_mode: their defaults are ``CORRECT_KEYS_DEFAULT``,
   exact mode authors them off with every other correct-mode key, and the
   checkpoint echo binds one only where it is on and read.
@@ -194,6 +194,11 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "Grell-Freitas forms the downdraft's normalisation gamma(a + 4) / (6 gamma(a)) as a (a + 1) (a + 2) (a "
         "+ 3) / 6 where the gamma function overflows, where WRF returns NaN tendencies on thin layers",
         active=lambda get: int(get("cu_physics") or 0) == 3 and get("cu_gf_version") == "gfl_873b414"),
+    QuirkCorrection(
+        "temf_calm_exchange_floor", "wrf", False, True, 'sf_sfclay_physics = 10',
+        "the TEMF surface layer's exchange coefficients take the velocity scale with its 0.01 m/s floor, where "
+        "WRF floors only the carried value and still air gives zero coefficients and NaN over land",
+        active=lambda get: int(get("sf_sfclay_physics") or 0) == 10),
     # hex (MPAS) regional route
     QuirkCorrection(
         "undriven_species_boundary", "hex", "free", "wrf-flow-dependent", "regional mesh (--lbc-dir)",

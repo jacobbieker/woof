@@ -262,6 +262,10 @@ MOVED = {
         {"gf_deep_rain_evaporation_booking", "cu_gf_version", "ysu_version",
          "ysu_surface_heat_exner",
          "gf_thin_layer_downdraft"}),
+    # Correct-mode FQ24 (on by default).
+    "temf_calm_exchange_floor": (
+        dict(bl_pbl_physics=10, sf_sfclay_physics=10),
+        {"temf_calm_exchange_floor"}),
     # WRF 4.8.1 R1: echoed at 'wrf_481' where a lateral relaxation runs.
     "mu_relax_generation": (
         dict(specified=True),
@@ -706,6 +710,8 @@ DEFAULT_OFF = frozenset({
     "nest_keeps_parent_ice",
     # Grell-Freitas' thin-layer downdraft (FQ23), absent unless cu_physics == 3.
     "gf_thin_layer_downdraft",
+    # TEMF's calm-air exchange floor (FQ24), absent unless sf_sfclay_physics == 10.
+    "temf_calm_exchange_floor",
     "rrtmg_spectral_output", "radtran_wavelengths",
     "radtran_interval_s", "radtran_umu", "radtran_phi",
     "radtran_mol_abs_param", "radtran_solver", "radtran_streams",

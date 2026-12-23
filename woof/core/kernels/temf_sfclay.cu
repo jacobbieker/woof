@@ -167,6 +167,11 @@ extern "C" __global__ void temf_sfclay_column(
     // :333-340
     real wm = FDIV(FADD(ust, wm_prev), 2.0f);
     const real wm_out = (wm > 1e-2f) ? wm : 1e-2f;
+#ifdef TEMF_CALM_EXCHANGE_FLOOR
+    // RunConfig.temf_calm_exchange_floor (FQ24): WRF floors only the carried
+    // value, and still air then gives zero exchange coefficients
+    wm = wm_out;
+#endif
 
     // :349-352 exchange coefficients
     const real logt = gfk_log(FDIV(zm, z0t));
