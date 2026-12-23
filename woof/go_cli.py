@@ -5608,7 +5608,8 @@ def _setting_differences(config: Path, recorded: dict) -> list[str] | None:
     checkpoint resolved (its ``resolved_plan`` event).  The comparison is
     of what the model runs, so a comment, the order of keys or a table
     spelled another way is no difference; each differing setting is named
-    with the run's value and the configuration's.  ``None`` when
+    with the run's value and the configuration's, but for a band's
+    ``carry_fallout``, which a resume takes from its checkpoint.  ``None`` when
     ``config`` does not load (the load error is the run plan's to say).
     """
 
@@ -5623,7 +5624,9 @@ def _setting_differences(config: Path, recorded: dict) -> list[str] | None:
     return [f"{key}: the run had {ran.get(key, absent)!r}, {config.name} has "
             f"{now.get(key, absent)!r}"
             for key in sorted(set(ran) | set(now))
-            if ran.get(key, absent) != now.get(key, absent)]
+            if ran.get(key, absent) != now.get(key, absent)
+            # A resume keeps its checkpoint's (partial_nest_fall.keep_checkpoint_fallout).
+            and not key.endswith(".partial_nest.carry_fallout")]
 
 
 def _bundle_authority_candidates(prepared: Path, plan: dict, options: dict,

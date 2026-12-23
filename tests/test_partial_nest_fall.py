@@ -104,7 +104,8 @@ def test_the_default_follows_the_mode_and_the_schemes(tmp_path, monkeypatch):
     assert default_choice(band, kessler, kessler) == (True, None)
     assert default_choice(band, thompson, kessler) == (True, None)
     zeroed = replace(kessler, nest_keeps_parent_ice=False)
-    assert default_choice(band, thompson, zeroed) == (False, None)
+    on, note = default_choice(band, thompson, zeroed)
+    assert not on and "nest_keeps_parent_ice = false" in note
     assert default_choice(_band(feedback=0), thompson, zeroed) == (True, None)
     on, note = default_choice(band, wsm6, wsm6)
     assert not on and "are lost" in note and "from the parent too" in note
@@ -134,15 +135,31 @@ def test_a_resume_keeps_the_checkpoints_setting(tmp_path, monkeypatch):
     from woof.core.model import restart_identity_payload
     from woof.core.partial_nest_fall import keep_checkpoint_fallout
     from woof.io import restart
+    from woof.prepared_domain_tree_forecast import sealed_extension_identity_components
     off = _loaded(tmp_path, "k_top = 21, carry_fallout = false")
     on = _loaded(tmp_path, "k_top = 21, carry_fallout = true")
     assert keep_checkpoint_fallout(on, None) is on
+    sealed = sealed_extension_identity_components
     for written, asked in ((off, on), (on, off), (on, on)):
-        header = {"experiment_fingerprint_components": {
-            "experiment_identity": restart_identity_payload(written)}}
-        monkeypatch.setattr(restart, "read_restart_header", lambda path: header)
-        kept = keep_checkpoint_fallout(asked, tmp_path / "c.npz")
-        assert restart_identity_payload(kept) == restart_identity_payload(written)
+        for parts in ({"experiment_identity": restart_identity_payload(written)},
+                      sealed(written, {})):
+            monkeypatch.setattr(restart, "read_restart_header",
+                                lambda path: {"experiment_fingerprint_components": parts})
+            kept = keep_checkpoint_fallout(asked, tmp_path / "c.npz")
+            assert restart_identity_payload(kept) == restart_identity_payload(written)
+            assert sealed(kept, {}) == sealed(written, {})
+
+
+def test_woof_go_resumes_a_run_recorded_with_the_other_setting(tmp_path):
+    from woof.experiment import experiment_config_document
+    from woof.go_cli import _setting_differences
+    recorded = experiment_config_document(_loaded(tmp_path, "k_top = 21, carry_fallout = false"))
+    _loaded(tmp_path)
+    (config,) = tmp_path.glob("*.toml")
+    assert _setting_differences(config, recorded) == []
+    _loaded(tmp_path, "k_top = 20")
+    assert [d.split(":")[0] for d in _setting_differences(config, recorded)] == [
+        "domains[1].partial_nest.k_top"]
 
 
 def test_a_bundle_serves_either_setting(tmp_path):
