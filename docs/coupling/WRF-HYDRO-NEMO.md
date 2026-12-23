@@ -235,7 +235,7 @@ Metal, and refuses what it does not port by name.
    right after the land-surface block, on the land surface's steps.
    `tests/test_hex_wrf_hydro_r2.py` runs the closed loop (Noah, exchange,
    routing) on the same cells on both hex routes. It requires the same words
-   over the first cycle, at most 64 ulp after it (the port's GRDFLX differs
+   over the first cycle, at most 4 ulp after it (1 measured, the skin only) (the port's GRDFLX differs
    from WRF's by up to 2 ulp on one oracle column), and R1's water budget.
 4. **Routing**, in this order, each from the pinned WRF-Hydro source with its
    own oracle: subsurface (`Routing/Noah_distr_routing_subsurface.F90`,

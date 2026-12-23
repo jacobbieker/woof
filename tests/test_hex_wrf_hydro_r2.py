@@ -31,7 +31,7 @@ from woof import optin
 REASON = optin.unavailable_reason("wrf_hydro")
 F32 = np.float32
 #: the bound on the two routes' difference after the first cycle (see the closed-loop test)
-ROUTE_ULP = 64
+ROUTE_ULP = 4
 
 
 def _on_cuda() -> bool:
