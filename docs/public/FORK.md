@@ -2095,11 +2095,15 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   `dz_p`, `rho_p` and step. The rates are held between PBL calls and enter
   the tracer rows' sources as MPAS couples a PBL moisture rate
   (`rate * rho_zz`). `config_tracer_pblmix = 0` leaves the tracers
-  advected only. Each history frame carries the tracers. Refused by name:
+  advected only. Each history frame carries the tracers. This route's own
+  checkpoints (`--checkpoint-hours`, `--restart-from`) carry the tracer
+  rows, the nudge clock and the held PBL rates, so a split run equals the
+  straight run word for word; a resume that drops, adds or changes `&madwrf`
+  is refused by name. Refused by name:
   `madwrf_opt = 1` (needs `mp_physics = 96`), `madwrf_cldinit` (metgrid's
   cloud observations), `tracer_pblmix = 1` with no PBL scheme, Kessler or
-  no microphysics, and limited-area, multi-card, checkpointed,
-  local-time-stepping, chemistry, LES, SPPT/SKEB, IAU, nudging and
+  no microphysics, and limited-area, multi-card, moving-region, native
+  MPAS restart, local-time-stepping, chemistry, LES, SPPT/SKEB, IAU, nudging and
   runs on a backend without a GPU device (host);
 - WRF diffusion and advection settings (`diff_opt`, `khdif`, `kvdif`,
   `c_s`, `mix_full_fields` and the `*_adv_order` options) pass on hex
@@ -2538,6 +2542,70 @@ notice (MPAS `physics_wrf/LICENSE`, `woof/data/cam3/README.md`). They are
 fetched, never redistributed. The decoder is Apache-2.0 with no new
 dependencies.
 
+### Hex MPAS CAM radiation on the GPU (R2 suite route)
+
+`config_radt_lw_scheme = 'cam_lw'` and `config_radt_sw_scheme = 'cam_sw'` now
+run on CUDA on the MPAS v8.4.2 suite route without the native MPAS library
+(the ported framework and its resident GPU glue). Before, the route refused
+them by name. The numerics are `cam_rad_v842`, the existing transcription
+of MPAS-A v8.4.2 `module_ra_cam.F`, `module_ra_cam_support.F` and the CAM
+branches of the radiation drivers. `woof.hex.mpasphys.cam_rad_resident_v842`
+binds it to the route:
+
+- camradinit runs once from physics_init, after the ozone climatology, as
+  MPAS orders it. It reads the rw-mpas decoder's raw tables and writes
+  the pools camradinit writes (`pin`, `ozmixm`, `m_hybi`, `m_ps` and both
+  time levels of `aerosols`).
+- Each radiation call builds MPAS's driver frame from the device pools.
+- The absorptivity and emissivity carriers (`abstot`, `absnxt`, `emstot`)
+  stay on the card for the whole run, as MPAS keeps them in driver arrays.
+
+When a native MPAS library is given, the same table entry hands over to the
+native-pool binding that was already there.
+
+On Metal the unit goes through the facade's translator. Its six
+oracle-local SAVE hooks are bound to their defaults there, because Metal
+cannot hold one reference that may be device or thread memory; a forecast
+never sets them. The Metal gate runs after merging (see the PR).
+
+The CAM unit compiles with NVRTC `--Ofast-compile=min`. NVRTC's default
+optimisation of this one 14,000-line unit needed 13-15 GB of host memory
+and more than 15 minutes; `min` takes about 0.6 GB and 3 minutes, and it
+changes no word.
+
+What is refused:
+
+- A CAM run that restarts from a checkpoint. MPAS v8.4.2 never writes the
+  carriers to its restart pools.
+- A CAM run on a mesh with halo cells.
+
+Evidence: with `WOOF_HEX_CAM_CAPTURE=DIR`, a forecast writes camradinit's
+pool words and every camrad call's complete inputs and outputs.
+`components/hex/tests/cam_rad_oracle/replay_native.py` builds gfortran
+MPAS v8.4.2, using the pinned unmodified sources and the witness capture's
+flags. It runs camradinit on the forecast's own mesh words, then runs
+`camrad` on every captured input record in order, and compares every word.
+On x1.2562 (2,562 cells, 55 levels) a 3 h strict, exact-mode forecast made
+12 CAM calls, 6 shortwave and 6 longwave, with `config_camrad_abs_update =
+'01:00:00'`. The comparison was BITWISE: 0 of 192,769,469 words differ.
+That count covers the module words after camradinit (2,745,381),
+camradinit's pool writes (3,673,967), every camrad argument after every
+call (183,604,740) and the module words after the last call. On the
+gfortran witness's 30 synthetic records, `cam_rad_oracle/replay_cuda.py`
+also has 0 differing defined words on CUDA. A default (fast) 1 h forecast
+runs to the end.
+
+What is not covered:
+
+- The pool-to-driver copies (`radiation_*_from_MPAS` and `_to_MPAS`) are
+  the transcription's own. The replay starts at camrad's argument list.
+- In a longwave call, MPAS's `taucldc`/`taucldi` hold an uninitialized
+  native allocation's words. No pool receives them, so they are counted
+  apart and never compared.
+
+`cam_lw`/`cam_sw` take the GPU like every other ported scheme. The default
+suites select RRTMG, so no default changed.
+
 ### Hex warm-pool cumulus bias and the New Tiedtke opt-in
 
 The default hex `convection_permitting` suite's Grell-Freitas cumulus is a known regional bias over warm-pool
@@ -2649,10 +2717,24 @@ TDFI (3) on the MPAS suite route, the hex default, on one card (CUDA, or Metal t
 step from a fresh start (`woof/hex/dfi.py`):
 
 - **Setting it:** `woof hex forecast --dfi-opt 1 [--dfi-nfilter N]
-  [--dfi-cutoff-seconds S] [--dfi-fwdstop-seconds S]`; WRF's defaults
-  (filter 7, Dolph; 3600 s cutoff; a 3600 s window). WRF's limits on the
-  controls apply (`woof.dfi_control`), and the window midpoint must be a
-  whole number of steps.
+  [--dfi-cutoff-seconds S] [--dfi-fwdstop-seconds S] [--dfi-savehydmeteors 1]`;
+  WRF's defaults (filter 7, Dolph; 3600 s cutoff; a 3600 s window). WRF's
+  limits on the controls apply (`woof.dfi_control`), and the window midpoint
+  must be a whole number of steps. The same controls come from a WRF
+  namelist: `--dfi-namelist namelist.input` reads `&dfi_control` (dfi_opt,
+  dfi_nfilter, dfi_cutoff_seconds, dfi_savehydmeteors and the
+  `dfi_bckstop_*`/`dfi_fwdstop_*` dates) with WRF's own importer, reading the
+  dates against `&time_control`'s `start_*` or, without them, the run's
+  analysis (a namelist whose start differs from the analysis is refused).
+  `woof go` with `[model] engine = "hex"` reads WRF's DFI keys from `[shared]`
+  or the `[[domain]]` and passes them to the forecast door; a hex go run is a
+  limited-area region, so it runs DFL, and `dfi_opt` 2 and 3 are refused there
+  by name. WRF's other DFI keys are read only where hex does what they say:
+  `time_step_dfi = -1`, `moist_adv_dfi_opt = 0` and `dfi_constant_bc = false`
+  (anything else is refused by name); `dfi_write_filtered_input`,
+  `dfi_write_dfi_history` and `dfi_time_dim` take any value, because every hex
+  run keeps its filtered start (`dfi-filtered.pkl`, and the forecast's first
+  frame) and its legs' frames.
 - **What runs:** a filter leg integrates forward over the window, summing
   hex's prognostic state (rho_zz, rho_zz theta_m, rho_zz u, rho_zz w and every
   scalar, the scalars floored at zero as WRF floors moisture) after every
@@ -2668,11 +2750,36 @@ step from a fresh start (`woof/hex/dfi.py`):
   schedule come from the Rust DFI runtime (`tools/dfi-runtime`), which is
   word-checked against compiled WRF `dfi.F` for every `dfi_nfilter`; the sums
   and the normalisation run in the WRF route's `dfi.cu` row kernels.
+- **The surface after the filter (WRF's `dfi_array_reset`):** the filtered
+  start takes WRF's reset surface fields, from the forward pass's start (the
+  analysis) and its end, by WRF's rule (the WRF route's `dfi_reset.cu`): snow,
+  snow depth, snow cover and canopy water are the larger of the two; skin
+  temperature, soil temperature and soil moisture (RUC also qvg, tsnav,
+  soilt1, smfr3d and keepfr3d) are the analysis's wherever the reset snow
+  cover is zero, and keep the pass's end value under snow. With
+  `dfi_savehydmeteors = 1` every one is the analysis's. The reset goes into the
+  physics pools before the physics initialisation reads them.
+- **`dfi_savehydmeteors = 1`:** as WRF's `dfi_save_arrays` and
+  `dfi_array_reset`, only water vapour among the scalars is filtered; every
+  other scalar (hydrometeors, number concentrations, aerosols) is the
+  analysis's, floored at zero, at the start of the forward filter pass and in
+  the filtered state. For DDFI and TDFI the backward leg also records where the
+  analysis was saturated (relative humidity 1, or cloud water or ice above
+  1e-6), and the filtered vapour is raised to saturation there, with WRF's
+  saturation formula at hex's temperature and pressure; theta_m is held, as
+  WRF holds its moist theta.
+- **The first frame's `surface_pressure`:** a filtered start writes MPAS's
+  surface pressure diagnostic (the microphysics driver's formula) from the
+  filtered state into the pools after the physics initialisation, so the
+  forecast's first frame carries the surface pressure of the state it
+  starts from.
 - **Differences from WRF:** WRF filters its own variables (u, v, w, theta,
-  geopotential, mu, moisture); hex filters its prognostics. WRF resets snow,
-  canopy water, skin and soil fields to the analysis after the filter; here
-  they, and the physics, chemistry, stochastic and coupled-component state,
-  continue from the unfiltered integration at the midpoint.
+  geopotential, mu, moisture); hex filters its prognostics. After DFL the
+  fields WRF does not reset (the rest of the land, physics, chemistry,
+  stochastic and coupled-component state) continue from the unfiltered
+  integration at the window midpoint, where WRF carries them from the end of
+  its forward pass. WRF's hydrostatic rebalance after the reset is the
+  dycore's own diagnostic rebuild (MPAS's equation of state).
 - **DDFI and TDFI:** `woof hex forecast --dfi-opt 2|3
   [--dfi-bckstop-seconds -S] [--dfi-fwdstop-seconds S]`, global meshes. The
   backward stop defaults to -3600 s and the forward stop to the one that
@@ -2688,39 +2795,45 @@ step from a fresh start (`woof/hex/dfi.py`):
      from that state, its clock started where the state is valid (before the
      analysis), filtered over the forward window.
   3. *forecast*: a fresh start from the analysis with the filtered state in
-     place of the analysis's dycore state; land, physics and clocks start from
-     the analysis. Each hand-over is bound to the run's init file (sha256) and
-     to the time it is valid at.
+     place of the analysis's dycore state and WRF's reset surface fields; the
+     other land and physics fields and the clocks start from the analysis.
+     Each hand-over is bound to the run's init file (sha256) and to the time
+     it is valid at.
 - **The backward integration:** MPAS's adiabatic, inviscid equations are
   reversible, so integrating backward by `dt` is integrating forward by `dt`
   the state with its velocities reversed (rho_zz u, rho_zz w and the saved
   normal and vertical velocities) on a sphere turning the other way (fEdge,
   fVertex, fCell, and u_init/v_init, negated), then reversing the velocities
   back. The backward leg does that with the dycore's own kernels and a
-  positive step, so no kernel or step assertion changes, and every
-  dissipative term (the third-order upwinding and the monotonic limiter in
-  transport, divergence damping, acoustic off-centering, mixing, the damping
-  layers) damps in the direction the pass marches: the sign of the step on
-  the upwind dissipation that the WRF route's negative step carries
-  (`woof.core.advection.time_direction`). A non-finite state stops the leg
-  with the time it was reached.
-- **Refused by name (later phases):** `dfi_savehydmeteors = 1`, the WOOF
-  column route, the host backend, the adaptive step, LTS, same-host
-  ranks, moving regions, IAU, and a run that is itself a restart or a DA
-  insert; for DDFI and TDFI also limited-area runs (no boundary values precede
-  the analysis) and `--chemistry-config`.
-- **More differences from WRF (DDFI and TDFI):** WRF's backward pass turns
-  diffusion and damping off and moves water vapour with `moist_adv_dfi_opt`;
-  hex keeps the dycore's mixing and damping (each damping in the marching
-  direction) and transports every scalar with its own transport. The
-  forecast's land and physics are the analysis's throughout (WRF resets snow,
-  canopy water, skin and soil to the analysis and carries the rest from its
-  forward pass).
-- **The first frame's `surface_pressure`:** the route publishes MPAS's own
-  diagnostic, which at the start is the init file's until the first physics
-  call re-diagnoses it. A DDFI or TDFI forecast's first frame therefore
-  carries the analysis's surface pressure beside the filtered state; every
-  later frame is diagnosed from the run.
+  positive step, so no kernel or step assertion changes. As WRF's
+  `dfi_bck_init` sets `damp_opt = 0`, `diff_opt = 0`, `diff_6th_opt = 0` and
+  `km_opt = 1`, the backward leg's dycore runs with MPAS's switches for those
+  terms off: horizontal mixing (`config_horiz_mixing`, the Smagorinsky and
+  fourth-order viscosities), the CAM upper viscosity (`config_mpas_cam_coef`),
+  the upper w and u Rayleigh layers (`config_xnutr`,
+  `config_rayleigh_damp_u`), the eddy sponge and LES diffusion; the leg's
+  receipt lists what it switched. What WRF keeps, the leg keeps, each damping
+  in the direction the pass marches: the third-order upwinding and the
+  monotonic limiter in transport (the sign of the step on the upwind
+  dissipation that the WRF route's negative step carries,
+  `woof.core.advection.time_direction`), divergence damping (`config_smdiv`,
+  WRF's smdiv) and the acoustic off-centering (WRF's epssm). A non-finite
+  state stops the leg with the time it was reached. On the x1.2562 global case (`--dt 300`), a 1 h backward leg
+  followed by a 1 h forward dycore-only return misses the analysis by
+  RMS(miss)/RMS(1 h change) rho 0.45, rho_zz theta_m 0.87, rho_zz u 0.69,
+  rho_zz w 0.98, scalars 0.31 with these switches, against 0.50, 0.88, 0.77,
+  0.99 and 0.31 with the mixing and damping kept; what remains is the
+  dissipation WRF also keeps, and the forward return's own mixing.
+- **Refused by name (later phases):** the WOOF column route, the host backend,
+  the adaptive step, LTS, same-host ranks, moving regions, IAU, and
+  a run that is itself a restart or a DA insert; for DDFI and TDFI also
+  limited-area runs (no boundary values precede the analysis) and
+  `--chemistry-config`.
+- **More differences from WRF (DDFI and TDFI):** WRF moves water vapour in
+  its backward pass with `moist_adv_dfi_opt`; hex transports every scalar with
+  the dycore's own transport. The fields WRF does not reset after the forward
+  pass are the analysis's in the forecast (WRF carries them from the end of
+  its forward pass).
 
 ### Thompson cloud-collection table overrun (OB1)
 
@@ -5515,6 +5628,8 @@ Sources and licences. Nothing is uploaded or mirrored; sources outside `bkr/obs`
 - Cells: 4-connected composite reflectivity >= 30 dBZ, >= 2 pixels. Width: area-equivalent diameter of the cell, or (model) of the w >= 1 m/s points at the most-unstable parcel's LCL height inside the cell. Depth: 10 dBZ echo-top height (or, model, cloud top minus LCL). Environment: the mean profile over clear points 5-20 km beyond the cell's equivalent radius from its centroid; MUCAPE (as sqrt(2 CAPE)), RH at 5 km ASL, 0-6 km bulk wind difference. Narrow < 12 km, wide > 16 km. Tracks that split off, merge, touch the edge or run past either end of the series are excluded. Every threshold is a field of `CellGrowthConfig`.
 - Radar: `--radar {mrms,opera,norway}` reads `bkr/mrms/mrms.icechunk` (rain rate, Z = 200 R^1.6), `bkr/precipradar/opera_dbz.icechunk` or `norway_radar.icechunk` anonymously and averages in linear Z onto the model grid; `--radar-npz` takes a composite already on the grid. Radar environment comes from the run itself.
 - Limitation: the `bkr` stores hold 2-D composites only, with no volume or echo-top product, so radar depth needs `--radar-eth` (echo tops on the model grid); without it the scores refuse. The ESSOAr preprint and the paper's full text were not retrievable: the definitions follow the abstract and Varble et al. (2024). Both papers are CC BY-NC-ND; no text or code from them, or from PyFLEXTRKR, is used.
+
+- Correctly rounded atan2f: the hex variational `WindDirAngleDiff` filter takes the binary32 angle correctly rounded (`woof/core/atan2f_cr.py`: binary64 `atan2` rounded once, decimal evaluation within 4 binary64 ulps of a rounding midpoint), so its words no longer change with the host libm or NumPy loop. NumPy's float32 `arctan2` differed from it by 1 ulp on 2.2% of random wind pairs (0 after). Exact mode keeps the host's `arctan2`. Host code, so CUDA, Metal and CPU runs agree.
 
 ## Ensembles and machine learning
 

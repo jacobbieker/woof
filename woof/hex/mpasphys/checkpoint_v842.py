@@ -272,6 +272,12 @@ class CheckpointRoute(MovingRoute):
             if topo_refused is not None:
                 raise ValueError(topo_refused)
             if _scheme_identity(physics) != _scheme_identity(carried):
+                # &madwrf (madwrf_v842): a resume that drops, adds or changes the group is refused by its name.
+                from .madwrf_v842 import resume_refusal
+                madwrf = resume_refusal(((carried or {}).get('config') or {}).get('madwrf'),
+                                        physics['config'].get('madwrf'))
+                if madwrf is not None:
+                    raise ValueError(madwrf)
                 raise ValueError('native checkpoint physics configuration or numerics differ')
             before = (carried or {}).get('config', {}).get('corrections', [])
             after = physics['config'].get('corrections', [])
