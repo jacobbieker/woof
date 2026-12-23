@@ -59,6 +59,8 @@ import numpy as np
 
 from . import pbl_admission as _pbl_admission
 from . import engine_pin
+from . import numerics as hex_numerics
+from . import other_build
 from .diagnostic_export import diagnostic_export
 from .cuda_backend.containers import require_resident_array
 from .cuda_backend.runtime import KernelCache
@@ -959,6 +961,14 @@ def restart_identity_matches(
     if schema != CUDA_ARWEN_PHYSICS_V841_SCHEMA:
         return False
     return identity == dict(expected)
+
+
+def adapter_contract_of(identity: Mapping[str, Any]) -> str:
+    """The adapter contract digest of this build's contract text with ``identity``'s engine digests in it."""
+
+    return _json_digest({**_ADAPTER_AUTHORITY, "engine_commit": identity.get("arwen_commit"),
+                         "engine_sources": dict(identity.get("arwen_source_manifest") or {}),
+                         "glacier_composed_tu_sha256": identity.get("glacier_composed_tu_sha256")})
 
 
 def _verify_checkout_root(root: Path) -> engine_pin.EngineIdentity:
@@ -3126,6 +3136,8 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
         carry = self._lagged_diabatic_theta
         return {
             "schema": CUDA_ARWEN_PHYSICS_V841_SCHEMA,
+            "numerics": hex_numerics.mode(),
+            **({"other_builds": other_build.history()} if other_build.history() else {}),
             **({"surface_updates": self._surface_updates.state()}
                if getattr(self, "_surface_updates", None) is not None else {}),
             **({"waves": self.wave_binding.service.snapshot()}
@@ -3153,7 +3165,7 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
         # "lagged_heating" key and resumes with no carry for its first step
         # (recorded as restored_from_restart False); one that has it must
         # carry a plane of this backend's shape.
-        if not isinstance(payload, Mapping) or set(payload) - {"lagged_heating", "surface_updates", "waves"} != expected_keys:
+        if not isinstance(payload, Mapping) or set(payload) - {"lagged_heating", "surface_updates", "waves", "numerics", "other_builds"} != expected_keys:
             raise ValueError(
                 "backend restart payload must contain "
                 "schema/identity/seam/adapter (and optionally lagged_heating) exactly"
@@ -3175,9 +3187,14 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
         if payload["schema"] not in (
             CUDA_ARWEN_PHYSICS_V841_SCHEMA, WOOF_1_0_0_CONTRACT_IDS["schema"]
         ):
+            if str(payload["schema"]).startswith("mpas-port.cuda-suite-physics"):
+                raise ValueError(other_build.other_backend(payload["identity"], run_is_suite=False))
             raise ValueError("backend restart schema mismatch")
         if not restart_identity_matches(payload["schema"], payload["identity"], expected):
-            raise ValueError("backend restart identity mismatch")
+            other_build.admit(payload["identity"], expected, contract=adapter_contract_of,
+                              physics_mode=getattr(self._constructor, "physics_mode", "exact"))
+            other_build.check_numerics(payload.get("numerics"), hex_numerics.mode())
+        other_build.remember(payload.get("other_builds"))
         adapter = payload["adapter"]
         if not isinstance(adapter, Mapping) or set(adapter) != {
             "gwdo_calls",

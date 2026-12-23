@@ -32,6 +32,12 @@ R, RS = "radm2", "radm2sorg"
 BOTH = [R, RS]
 EMIS, PHOT, WES, VERTMX = "emission.radm2", "photolysis.ftuv", "drydep.wesely", "mixing.vertmx"
 GAS, AER, AERDEP = "chem.radm2", "aerosol.sorgam", "drydep.sorgam"
+#: bio_emiss_opt = 1 (WRF's simple Guenther biogenics): the rows
+#: add_biogenics adds to (chem/module_emissions_anthropogenics.F:317-353,
+#: woof.core.chem_bioemi.ROWS).  The process acts only with bio_emiss_opt = 1.
+BIO = "emission.biogenic"
+BIO_ROWS = ("iso", "oli", "xyl", "olt", "ket", "ald", "hcho", "ora2", "no",
+            "hc3")
 EPSILC = 1.0e-16
 
 #: registry.chem:3929-3930 (package radm2 / radm2sorg), in package order.
@@ -180,6 +186,8 @@ def wesely_block(name):
 
 def gas_processes(name):
     out = [EMIS]
+    if name in BIO_ROWS:
+        out.append(BIO)
     if name == "o3":
         out.append(PHOT)
     out += [WES, VERTMX, GAS]

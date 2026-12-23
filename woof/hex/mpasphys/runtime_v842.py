@@ -402,6 +402,10 @@ class ResidentNativeCoupling:
                 scalar_sources = scalar_sources.copy()
             if self.appended_rows() is not None:
                 scalar_sources=self.appended_rows().pad_sources(self.cp,scalar_sources)
+            if getattr(self, 'madwrf', None) is not None and self.madwrf.options.tracer_pblmix:
+                # &madwrf config_tracer_pblmix = 1: the held post-PBL tracer rates, coupled as MPAS couples a
+                # PBL moisture rate (madwrf_v842.SuiteMadwrf.add_pbl_sources).
+                scalar_sources=self.madwrf.add_pbl_sources(scalar_sources,mass=state.rho)
             self.sources=CudaMpasStageSourcesV842(*(self.cp.ascontiguousarray(self.cp.asarray(value))
                               for value in (sources.rho,sources.rho_u,sources.rho_theta)),scalar_sources,
                               diabatic_theta=diabatic)
@@ -2508,6 +2512,13 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
         session.output_config_snapshot=output_config_snapshot
         if getattr(session,'topo_shortwave',None) is not None:
             session.topo_shortwave.bind_mesh(mesh)
+        if resumed:
+            # WRF's slope_rad (topo_shortwave_v842): the checkpoint's held radiation call, which the surface reads
+            # until the next shortwave call; a carrier and a run that disagree on slope_rad are refused by name.
+            from .topo_shortwave_v842 import restore_carried as _restore_topo_shortwave
+            topo_restored=_restore_topo_shortwave(session,moving.carrier)
+            if topo_restored is not None:
+                receipt['topo_shortwave_restore']=topo_restored
         if getattr(config,'wrfsolar_eps',None) is not None:
             # WOOF's &wrfsolar_eps (wrfsolar_eps_v842): the STOCHPERT.TBL fields on the mesh's harmonics
             # (a regional mesh's boundary zone carries none, as SPPT/SKEB).
@@ -2570,6 +2581,10 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             if refusal is not None:
                 raise ValueError(f'&madwrf config_madwrf_opt = 2 on the MPAS suite route: {refusal}')
             coupling.madwrf=madwrf
+            if madwrf.options.tracer_pblmix:
+                # config_tracer_pblmix = 1: the driver mixes the tracer rows right after its PBL slot.
+                madwrf.bind(lambda: dycore.atmosphere.state.scalars)
+                session.madwrf=madwrf
         from ..stochastic import route_options, StochasticPhysics
         stochastic_path = getattr(arguments, 'physics_namelist', None)
         # Every RRFS suite row (hrrrv5 runs on mpasphys_rrfs_44c0849) resolves --sppt/--skeb from NOAA's RRFS v2
@@ -2616,6 +2631,13 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             session.iau_window = coupling.iau
             receipt['iau']=coupling.iau.receipt()
             print(json.dumps({'iau':receipt['iau']}),flush=True)
+        if getattr(config, 'aerosol_radiation', None) is not None:
+            from .aerosol_rad_v842 import attach_run
+            staged = attach_run(session, arguments=arguments, layout=layout, mesh=mesh, execution=execution,
+                                moving=moving, steps=steps, dt=dt)
+            if staged is not None:
+                receipt['aerosol_inputs'] = staged
+                print(json.dumps({'aerosol_inputs': staged}), flush=True)
         from . import ice_regime
         if ice_regime.wanted(config, surface_analyses=bool(getattr(arguments, 'nudging_surface_analysis', None)),
                              observations=getattr(arguments, 'obs_nudging', None) is not None):
@@ -2903,6 +2925,15 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             if callable(restore_continuation):
                 # After the physics init and the writer: the scheme SAVE flags and the running accumulators.
                 receipt['checkpoint_continuation']=restore_continuation(session=session,diagnostics=diagnostics,dt=dt)
+            # What the physics init formed in the pools (Thompson's aerosol profiles), before the chemistry's start
+            # coupling writes its own numbers over the rows it feeds.
+            initialized_scalars = native.get_field('state','scalars')[...,:-1]
+            registry_scalars = coupling._registry_rows(dycore.atmosphere.state.scalars)
+            if limited_area:
+                # The garbage column (the last) keeps the regional dycore's own word.
+                registry_scalars = registry_scalars[..., :initialized_scalars.shape[-1]]
+            _upload_initialized_scalars(dycore.cp, registry_scalars, initialized_scalars)
+            del initialized_scalars, registry_scalars
             if chemistry is not None:
                 chemistry.bind(dycore=dycore,cache=coupling.physics_cache,coupling=coupling)
                 output.extra_history=chemistry.history_fields
@@ -2911,6 +2942,12 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                 previous_history=getattr(output,'extra_history',None)
                 output.extra_history=lambda: {**(previous_history() if previous_history else {}),
                                               **madwrf.history_fields(dycore.atmosphere.state.scalars)}
+            from .wrf_radiation_v842 import attach_history as _attach_eclipse_history
+            # --physics ra_sw_eclipse=1 (wrf_radiation_v842): WRF's ECMASK, ECOBSC and track on the history frames.
+            eclipse_history=_attach_eclipse_history(session,output,ncells=int(layout.dimensions['nCells']),halo=halo,
+                resumed=bool(resumed),carrier=moving.carrier if resumed else None)
+            if eclipse_history is not None:
+                receipt['wrf_eclipse_history']=eclipse_history
             solar=None
             if getattr(config,'solar_diagnostics',False):
                 # WOOF's &diagnostics config_solar_diagnostics: WRF-Solar's 26 fields after
@@ -2921,13 +2958,6 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                 from .solar_diagnostics_v842 import MpasSolarDiagnostics
                 solar=MpasSolarDiagnostics(session,coupling,dycore)
             receipt['output_metadata']=getattr(output,'metadata_receipt',None)
-            initialized_scalars = native.get_field('state','scalars')[...,:-1]
-            registry_scalars = coupling._registry_rows(dycore.atmosphere.state.scalars)
-            if limited_area:
-                # The garbage column (the last) keeps the regional dycore's own word.
-                registry_scalars = registry_scalars[..., :initialized_scalars.shape[-1]]
-            _upload_initialized_scalars(dycore.cp, registry_scalars, initialized_scalars)
-            del initialized_scalars, registry_scalars
             if madwrf is not None:
                 # Init_madwrf_tracers (module_initialize_real.F:4868-4873) on the state the forecast starts from.
                 madwrf.initialize(dycore.atmosphere.state.scalars)

@@ -1930,6 +1930,7 @@ tests/test_tiled_hail_size_gpu.py
 tests/test_tiled_first_step_gpu.py
 tests/test_tiled_two_boundary_intervals_gpu.py
 tests/test_step_host_transfers_gpu.py
+tests/test_morrison_refl_dry_gpu.py
 # 1.2.10: a whole domain's RTE-RRTMGP longwave is a tile's, word for word
 # (--tiles on was not the whole run through 1.2.9), and the host store a plan
 # claims covers every array each suite's store holds (P3 with RUC and MYJ with
@@ -2392,6 +2393,7 @@ tests/test_chem_micm_gpu.py
 tests/test_chem_modal_optics.py
 tests/test_chem_prep_wrf481_parity.py
 tests/test_chem_radm2_emiss_wrf471_parity.py
+tests/test_chem_bioemi_wrf481_parity.py
 tests/test_chem_radm2_wrf471_parity.py
 tests/test_chem_radm2sorg_chain_gpu.py
 tests/test_chem_so2so4_qc_threshold.py
@@ -2797,6 +2799,7 @@ tests/test_cumulus_cell_dx_gpu.py
 tests/test_ensemble_branch_nest_gpu.py
 tests/test_ensemble_wind_components.py
 tests/test_gf_convtrans_diag.py
+tests/test_hex_aerosol_rad_v842.py
 tests/test_hex_dfi_gpu.py
 tests/test_hex_fire_patch_gpu.py
 tests/test_hex_ice_regime.py
