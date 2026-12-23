@@ -1757,6 +1757,21 @@ before, so their output words do not move. Lifted so far:
   its file did not compile: the opt-in `WOOF_ACOUSTIC_KPAR` kernel in it needs
   more shared memory than CUDA allows. Those depths now compile without it.
 - Eta ladders in `woof domain` and in a nest's own `eta_levels`.
+- WSM3, WSM5, WSM6, WSM7, WDM5, WDM6 and WDM7 microphysics with their
+  reflectivity (256 before). Past 256 levels the column arrays sit in a
+  device workspace instead of the thread's frame, a chunk of columns at a
+  time near 2 GiB, which preflight prices.
+  On Metal, WSM7 and WDM7 keep them in thread memory at every depth: in the
+  workspace they gave some copies of a column other words (cause not known).
+  WDM7's reflectivity is a separate kernel and uses the workspace.
+
+Not yet on Metal: default Thompson (`mp_physics` 8) and the aerosol-aware
+fallout (28 and 38) do not compile for columns of 769 to 1,024 levels;
+Apple's compiler stops. Nothing refuses such a run before it starts: it fails
+when the scheme's kernels are first built. The deepest column of these
+schemes tested on Metal is 300 levels; builds for up to 512 levels (and for default Thompson
+768) compile, but no column that deep has been run there. The WRF 4.4
+Thompson generation is a separate kernel and compiles at 1,024.
 
 A scheme that is not lifted yet still refuses a deeper column by name in
 `woof check`; [the level table](LES.md) lists each bound. The deep per-thread
@@ -1775,8 +1790,9 @@ fewer compiles the unchanged source (every output word is the same), a
 deeper column compiles the same source at the next tier, and preflight
 prices the deeper per-thread frame (WSM3 and WSM5 22,560 B, WSM7 28,720 B,
 WDM5 36,896 B and WDM7 38,960 B at 256, against 7,000-12,000 B at 80).
-Past 256 is refused by name. Hex runs these through the generic column
-seam and follows the same bound. WSM6 and WDM6 already ran 256 levels on
+On the WRF route a column past 256 levels, to 1,024, keeps the arrays in a
+device workspace instead (WSM6 and WDM6 always did), with the same words.
+Hex runs these through the generic column seam and stops at its own 256. WSM6 and WDM6 already ran 256 levels on
 a column workspace; the five here keep the per-thread arrays, so a
 256-level run reserves several GiB of local memory on a large card
 ([the frame table](../kernel_local_memory_bounds.md)). On the hex

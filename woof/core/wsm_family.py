@@ -49,6 +49,9 @@ class FamilyRow:
     refl_kernel: str
     kmax_define: str
     level_tiers: tuple[int, ...]
+    #: Deepest column: above the last tier the arrays sit in a device
+    #: workspace (woof.core.column_workspace).
+    workspace_levels: int
     min_levels: int
     local_frame_bytes: tuple[tuple[int, int], ...]
     kernel_species: tuple[str, ...]
@@ -68,7 +71,7 @@ class FamilyRow:
 
     @property
     def vertical_level_bounds(self) -> tuple[int, int]:
-        return (self.min_levels, max(self.level_tiers))
+        return (self.min_levels, self.workspace_levels)
 
     @property
     def state_species(self) -> tuple[str, ...]:
@@ -86,6 +89,7 @@ def _table() -> dict[int, FamilyRow]:
             unit=r["unit"], column_kernel=r["column_kernel"],
             refl_kernel=r["refl_kernel"], kmax_define=r["kmax_define"],
             level_tiers=tuple(int(v) for v in r["level_tiers"]),
+            workspace_levels=int(r["workspace_levels"]),
             min_levels=int(r["min_levels"]),
             local_frame_bytes=tuple((int(k), int(v)) for k, v in
                                     r["local_frame_bytes"].items()),
@@ -174,6 +178,9 @@ def level_tier(mp_physics: int, nz: int) -> int:
     lo, hi = r.vertical_level_bounds
     if not lo <= nz <= hi:
         raise ValueError(f"{r.label} requires {lo} <= nz <= {hi}, got {nz}")
+    if nz > max(r.level_tiers):
+        from woof.core.column_workspace import capacity
+        return capacity(nz)
     tier = next(t for t in sorted(r.level_tiers) if nz <= t)
     if _FORCED_TIER is not None:
         if _FORCED_TIER not in r.level_tiers:
@@ -184,9 +191,18 @@ def level_tier(mp_physics: int, nz: int) -> int:
     return tier
 
 
-def local_frame_bytes(mp_physics: int, nz: int) -> int:
+def local_frame_bytes(mp_physics: int, nz: int, backend: str | None = None) -> int:
     """Driver-measured ceiling for the tier this domain launches."""
-    return dict(row(mp_physics).local_frame_bytes)[level_tier(mp_physics, nz)]
+    r = row(mp_physics)
+    tier = level_tier(mp_physics, nz)
+    if tier > max(r.level_tiers):
+        from woof.core.column_workspace import WORKSPACE_FRAME_BYTES, uses_workspace
+        if uses_workspace(nz, r.unit, backend):
+            return WORKSPACE_FRAME_BYTES[r.unit]
+        # Metal keeps WSM7 in thread memory: the last two tiers' slope.
+        (low, less), (high, more) = sorted(dict(r.local_frame_bytes).items())[-2:]
+        return more + (more - less) * (tier - high) // (high - low)
+    return dict(r.local_frame_bytes)[tier]
 
 
 def preparation_slots(mp_physics: int) -> tuple[str, ...]:
@@ -219,7 +235,10 @@ def _module(unit: str, kmax_define: str, tier: int, device: int,
     # (WSM6_FAST_F32) compiled with contraction, under its own key.
     if fast_f32:
         key = key + ":fast_f32"
-    defines = ((kmax_define, int(tier)),) + (
+    from woof.core import column_workspace
+    defines = (column_workspace.unit_defines(unit, tier)
+               if column_workspace.uses_workspace(tier, unit) else
+               ((kmax_define, int(tier)),)) + (
         ((extra_define, 1),) if extra_define else ()) + (
         (("WSM6_FAST_F32", 1),) if fast_f32 else ())
     source = module_source_int_defines(unit, defines)
@@ -298,14 +317,14 @@ def launch_column(mp_physics: int, *, theta, qv, species: dict, rho, pii,
     surface_names = [f"{c}nc{v}" for c in r.precip for v in ("", "v")] + ["sr"]
     _check({n: surface.get(n) for n in surface_names}, (ny, nx))
     coef, _rf, _rd = _device_words(r.mp_physics, cp.cuda.runtime.getDevice())
-    blocks = (ny * nx + _COLUMN_TPB - 1) // _COLUMN_TPB
     args = ((theta, qv) + tuple(species[n] for n in r.kernel_species)
             + (rho, pressure, pii, dz)
             + tuple(surface[n] for n in surface_names)
             + (effc, effi, effs, coef, np.float32(dt),
                np.int32(nz), np.int32(ny), np.int32(nx)))
-    _function(r, r.column_kernel, nz, conservative_surface)(
-        (blocks,), (_COLUMN_TPB,), args)
+    from woof.core.column_workspace import launch_columns
+    launch_columns(_function(r, r.column_kernel, nz, conservative_surface),
+                   r.unit, nz, ny * nx, args, block=_COLUMN_TPB)
 
 
 def launch_refl10cm(mp_physics: int, *, qv, species: dict, t, pressure,
@@ -321,11 +340,12 @@ def launch_refl10cm(mp_physics: int, *, qv, species: dict, t, pressure,
     fields.update({n: species.get(n) for n in r.refl_species})
     _check(fields, shape)
     coef, rf, rd = _device_words(r.mp_physics, cp.cuda.runtime.getDevice())
-    blocks = (ny * nx + _COLUMN_TPB - 1) // _COLUMN_TPB
     args = ((qv,) + tuple(species[n] for n in r.refl_species)
             + (t, pressure, coef, rf, rd, refl,
                np.int32(nz), np.int32(ny), np.int32(nx)))
-    _function(r, r.refl_kernel, nz)((blocks,), (_COLUMN_TPB,), args)
+    from woof.core.column_workspace import launch_columns
+    launch_columns(_function(r, r.refl_kernel, nz), r.unit, nz, ny * nx, args,
+                   block=_COLUMN_TPB)
 
 
 def check_volume(fields, shape):
