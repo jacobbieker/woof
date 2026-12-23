@@ -162,8 +162,8 @@ releases and is kept as upstream wrote it.
   returns NaN in some of them at 400 levels or more. No other column changes.
 - Fix: the RRFS physics' Grell-Freitas cumulus on hex meshes (suite `hrrrv5`) could return NaN on thin layers in columns the native
   MPAS driver finishes, the same fault as the WRF-route fix above. In 72 real columns it happened in 2 with 95 levels,
-  80 of them in the lowest 1.3 km, and in 2 at 400 even levels; at 49 and 256 even levels no word changes. All five
-  now match the native driver word for word.
+  80 of them in the lowest 1.3 km, and in 2 at 400 even levels. At 49 and 256 even levels no word changes. Every
+  column now matches the native driver word for word, the ones where it returns NaN itself included.
 - Fix: Fu-Liou-Gu radiation (`ra_lw_physics = ra_sw_physics = 7`) wrote outside its workspace once that passed
   8 GiB: domains over about 140,000 columns at 50 levels, 88,000 at 80, 70,000 at 100 or 27,800 at 256.
   Do not trust earlier runs that large with this scheme. It now launches its columns in chunks of about

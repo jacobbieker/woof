@@ -5,6 +5,8 @@ the second. The downdraft's gamma function overflows on thin layers, and two of 
 MPAS, came back NaN. The same edits as woof/core/gfl_873b414.py carry them.
 """
 from pathlib import Path
+import os
+import subprocess
 import sys
 
 import numpy as np
@@ -67,3 +69,20 @@ def test_thin_layers_give_the_native_drivers_words():
             wrong[name] = np.argwhere(~same)[:4].tolist()
     assert at == words.size
     assert not wrong
+
+
+@pytest.mark.gpu
+def test_the_native_words_hold_in_fast_numerics():
+    """Fast is the production default and conftest.py forces strict: the same words from a fast child process."""
+    pytest.importorskip("cupy")
+    code = ("import os, conftest, woof\n"
+            "os.environ['GPUWM_NUMERICS'] = os.environ['WOOF_NUMERICS'] = 'fast'\n"
+            "from woof.hex import numerics\n"
+            "numerics.set_mode('fast', source='test')\n"
+            "import test_rrfs_gfl_thin_layers_gpu as t\n"
+            "t.test_thin_layers_give_the_native_drivers_words()\n"
+            "print('ran', numerics.mode())\n")
+    here = str(Path(__file__).parent)
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join((here, str(ROOT), os.environ.get("PYTHONPATH", ""))))
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, cwd=ROOT, timeout=1800)
+    assert done.returncode == 0 and done.stdout.split()[-2:] == ["ran", "fast"], (done.stdout + done.stderr)[-4000:]
