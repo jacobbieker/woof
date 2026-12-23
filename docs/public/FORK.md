@@ -2109,7 +2109,10 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   specified rings 6-7, bound for the tracer rows whatever that flag says;
   the relaxation rings take nothing, as WRF relaxes no tracer on an outer
   domain. The nudge skips the specified rings as WRF's skips its specified
-  zone. A global run is unchanged word for word. Refused by name:
+  zone, and after each step's transport the tracer rows take MPAS's
+  post-transport clamp (negative words to 0), as native MPAS clamps every
+  scalar it transports; without it the undershoot next to the boundary
+  left them negative in the outer rings. A global run is unchanged word for word. Refused by name:
   `madwrf_opt = 1` (needs `mp_physics = 96`), `madwrf_cldinit` (metgrid's
   cloud observations), `tracer_pblmix = 1` with no PBL scheme, Kessler or
   no microphysics, a limited-area fork-dycore row, and multi-card, moving-region, native

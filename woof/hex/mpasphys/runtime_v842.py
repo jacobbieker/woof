@@ -660,6 +660,9 @@ class ResidentNativeCoupling:
             convection_scheme=convection,monotonic=self.dycore.config.config_monotonic,
             dt=self.dycore.config.config_dt,n_cells_solve=self.solve_cells(),
             kernel_cache=self.physics_cache)
+        if getattr(self, 'madwrf', None) is not None:
+            # &madwrf on a limited-area mesh: the same post-transport clamp on the tracer rows (madwrf_v842.clamp).
+            self.madwrf.clamp(state.scalars)
         boundary = self.boundary_forcing_columns()
         if getattr(self, "budget", None):
             self.budget.storage("prepared", state)

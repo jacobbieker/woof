@@ -371,3 +371,25 @@ def test_the_checkpoint_identity_check_names_a_madwrf_change():
     assert "config_madwrf_dt_nudge = 90.0" in mad.resume_refusal(live, mad.MadwrfOptions(dt_nudge=60.0).receipt())
     assert "resume it with the &madwrf" in mad.resume_refusal(live, None)
     assert "carries no MAD-WRF tracer rows" in mad.resume_refusal(None, live)
+
+
+def test_a_limited_area_run_clamps_the_tracer_rows_as_mpas_clamps_its_scalars():
+    cp = pytest.importorskip("cupy")
+    rows = mad.SuiteMadwrf(mad.MadwrfOptions(), registry_names=NAMES, ncells=6)
+    state = _state(seed=2)
+    rows.extend_state(state)
+    state.scalars[NAMES.index("qc"), 0, 0] = -1.0e-5
+    state.scalars[len(NAMES):, 1, :] = np.float32(-2.0e-6)
+    state.scalars[len(NAMES), 2, 3] = np.float32(-0.0)
+    state.scalars[len(NAMES) + 1, 2, 4] = np.float32(3.0e-4)
+    device = cp.asarray(state.scalars)
+    rows.clamp(device)                                    # global: untouched
+    assert np.array_equal(cp.asnumpy(device).view(np.uint32), state.scalars.view(np.uint32))
+    rows.spec_cells = cp.asarray(np.array([0], np.int64))
+    rows.clamp(device)
+    out = cp.asnumpy(device)
+    expect = state.scalars.copy()
+    tail = expect[len(NAMES):]
+    tail[tail < 0] = 0.0
+    assert np.array_equal(out.view(np.uint32), expect.view(np.uint32))  # -0.0 kept, Registry rows not touched
+    assert out[NAMES.index("qc"), 0, 0] == np.float32(-1.0e-5) and rows.clamped_steps == 1

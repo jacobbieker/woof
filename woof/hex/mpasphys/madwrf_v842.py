@@ -94,7 +94,11 @@ outer domain).  WRF's nudge skips the specified zone (solve_em.F:3797-3818:
 ``sz = spec_zone`` under specified boundaries narrows the tile the nudge
 loops over), so on a limited-area mesh the nudge leaves qc, qi and qs of the
 specified rings 6-7 as the boundary set them; it does reach the relaxation
-rings, as WRF's does.  A fork-dycore suite row on a limited-area mesh is
+rings, as WRF's does.  After each step's transport the tracer rows take
+MPAS's own post-transport clamp (negative words to 0, as native MPAS clamps
+every scalar it transports; :meth:`SuiteMadwrf.clamp`): without it the
+undershoot next to the boundary left them negative in rings 3-7, where WRF's
+positive-definite tracer advection keeps them nonnegative.  A fork-dycore suite row on a limited-area mesh is
 refused by name (its driver does not stage the mass flux the rule reads).
 A global mesh builds none of this and runs word for word as before.
 
@@ -307,6 +311,7 @@ class SuiteMadwrf:
         #: WRF's does; None on a global mesh (:meth:`attach_limited_area`).
         self.spec_cells = None
         self.boundary = None
+        self.clamped_steps = 0
 
     # ------------------------------------------------------------------ before the dycore exists
     def extend_state(self, state):
@@ -410,6 +415,23 @@ class SuiteMadwrf:
         self.spec_cells = rule.geometry["spec"]
         return receipt
 
+    def clamp(self, scalars):
+        """MPAS's post-transport clamp (mpas_atm_time_integration.F:2781-2802, ``WHERE (scalars < 0) = 0`` over
+        every transported species) on the tracer rows, on a limited-area mesh only.
+
+        The suite route hands the clamp the Registry rows; native MPAS would clamp an appended scalar too.  Near a
+        limited-area boundary the transport undershoots (the specified rings' values jump between the inner copy
+        and the zero inflow), and without the clamp the tracer rows went negative in rings 3-7 (to -8e-5 kg/kg on
+        a 1 h 5 km run) where qc/qi/qs are clamped.  WRF's positive-definite tracer advection keeps them
+        nonnegative there.  A global mesh is left as before (no clamp, word for word)."""
+        if self.spec_cells is None:
+            return
+        import cupy as cp
+        rows = scalars[self.tracer_rows[0]:self.tracer_rows[-1] + 1]
+        # ``< 0`` is false for -0.0 and NaN, which native's WHERE keeps as well.
+        scalars[self.tracer_rows[0]:self.tracer_rows[-1] + 1] = cp.where(rows < 0, cp.float32(0.0), rows)
+        self.clamped_steps += 1
+
     # ------------------------------------------------------------------ module_initialize_real.F:4868-4873
     def initialize(self, scalars):
         """Init_madwrf_tracers: tr_qc/tr_qi/tr_qs = qc/qi/qs of the state the forecast starts from."""
@@ -495,5 +517,5 @@ class SuiteMadwrf:
                         + ")"}
         if self.boundary is not None:
             rule, label = self.boundary
-            out["boundary"] = rule.rows_receipt(label)
+            out["boundary"] = {**rule.rows_receipt(label), "clamped_steps": self.clamped_steps}
         return out
