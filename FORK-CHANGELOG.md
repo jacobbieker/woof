@@ -7,6 +7,14 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- A netCDF file opened just after it was written no longer fails at random with "[Errno -101] NetCDF: HDF error"
+  (Linux and macOS). HDF5 locks a file while it writes it, and a process started by another thread in that moment
+  kept the lock for a few milliseconds after the file was closed. The readers of just-written frames now wait up to 5 s
+  for such a lock, and the most frequent process starts of a live run (the Metal translator, product renders, memory
+  probes, the hex pool readers) wait up to 0.5 s for this process's netCDF writes to end. A
+  damaged file is still refused at once. With `WOOF_WRFOUT_WRITER=python` this error stopped the run and set the
+  good frame aside; the default writer was not affected. The hex route and the UKV reader now share the WRF route's
+  netCDF lock instead of having their own, and one unlocked open in a moving run takes it. No output changes.
 - WRF-Hydro opt-in: lake_option 3's persistence/level-pool hybrid and RFC reservoirs run on Route_Link reaches
   (channel_option 1/2) too, graded bitwise against WRF 4.7.1's and 4.8.1's coupled `hydro/`. Before this they ran
   only with the diffusive wave, and the reach case was refused.

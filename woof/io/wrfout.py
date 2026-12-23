@@ -929,7 +929,8 @@ def _validation_reader(path):
     if os.name == "nt" and not os.path.abspath(os.fspath(path)).isascii():
         from woof.netcdf_bridge import open_dataset, resolve_netcdf_bin
         return partial(open_dataset, executable=resolve_netcdf_bin()), True
-    return netCDF4.Dataset, False
+    from woof.io.netcdf_serialization import open_written
+    return open_written, False
 
 
 def validate_wrfout_file(path, *, inventory, shapes, times):

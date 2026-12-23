@@ -43,7 +43,6 @@ import pickle
 import re
 import shutil
 import struct
-import subprocess
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -195,7 +194,8 @@ def _index():
 def preprocess(source: str, defines=(), include_dirs=()) -> str:
     """``defines``: the -D macros the unit's NVRTC options carry;
     ``include_dirs``: its -I directories, searched before woof's kernels."""
-    result = subprocess.run(
+    from woof.io.netcdf_serialization import run_process   # the prefetch thread starts this beside netCDF writes
+    result = run_process(
         [_clang(), "-E", "-P", "-x", "c++", "-std=c++17", "-nostdinc", "-nostdinc++",
          "-isystem", str(INCLUDE), *[f"-I{d}" for d in (*include_dirs, *KERNEL_INCLUDE_DIRS)],
          "-Wno-pragma-once-outside-header", *PARSE_DEFINES, *[f"-D{d}" for d in defines], "-"],
