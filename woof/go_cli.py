@@ -5608,7 +5608,8 @@ def _setting_differences(config: Path, recorded: dict) -> list[str] | None:
     checkpoint resolved (its ``resolved_plan`` event).  The comparison is
     of what the model runs, so a comment, the order of keys or a table
     spelled another way is no difference; each differing setting is named
-    with the run's value and the configuration's.  ``None`` when
+    with the run's value and the configuration's, but for a band's
+    ``carry_fallout``, which the runner compares with the checkpoint.  ``None`` when
     ``config`` does not load (the load error is the run plan's to say).
     """
 
@@ -5623,7 +5624,10 @@ def _setting_differences(config: Path, recorded: dict) -> list[str] | None:
     return [f"{key}: the run had {ran.get(key, absent)!r}, {config.name} has "
             f"{now.get(key, absent)!r}"
             for key in sorted(set(ran) | set(now))
-            if ran.get(key, absent) != now.get(key, absent)]
+            if ran.get(key, absent) != now.get(key, absent)
+            # The runner checks this against the checkpoint itself, which can differ
+            # from the plan (partial_nest_fall.keep_checkpoint_fallout).
+            and not key.endswith(".partial_nest.carry_fallout")]
 
 
 def _bundle_authority_candidates(prepared: Path, plan: dict, options: dict,
@@ -7268,6 +7272,19 @@ def _hydro_fabric_pending() -> bool:
         return False
 
 
+def _repeat_kernel_failures(plan: dict) -> None:
+    """Print the kernels the pre-warm child could not build, from its log."""
+    from woof.kernel_plan import WARM_UP_FAILURE
+
+    try:
+        text = (Path(plan["root"]) / "kernel-prewarm.log").read_text(encoding="utf-8", errors="replace")
+    except (KeyError, OSError, TypeError):
+        return
+    for line in text.splitlines():
+        if line.startswith(WARM_UP_FAILURE):
+            print(line, flush=True)
+
+
 def _join_kernel_prewarm(plan: dict) -> None:
     """Wait (bounded) for the spawned kernel pre-warm of this run, then forget it."""
 
@@ -7288,10 +7305,12 @@ def _join_kernel_prewarm(plan: dict) -> None:
                                    f"({time.monotonic() - started:.0f} s in all); its stacks are in "
                                    "kernel-prewarm.log and the forecast compiles its plan on every core",
                                    wall_seconds=time.monotonic() - started)
+            _repeat_kernel_failures(plan)
             return
         _kernel_prewarm_status(plan, "finished" if code in (0, None) else "failed",
                                None if code in (0, None) else f"child exited {code}; see kernel-prewarm.log",
                                returncode=code, wall_seconds=time.monotonic() - started)
+        _repeat_kernel_failures(plan)   # a recorded kernel that failed does not fail the child
         if time.monotonic() - waited > 1.0:
             print(f"  .. waited {time.monotonic() - waited:.0f} s for the kernel pre-warm "
                   f"({time.monotonic() - started:.0f} s in all)", flush=True)

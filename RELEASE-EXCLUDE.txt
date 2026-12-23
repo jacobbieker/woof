@@ -577,6 +577,8 @@ optional/gsi_lightning/**
 optional/bump/**
 # GOTM's turbulence closures, GNU GPL (a program that loads them is GPL as a whole).
 optional/gotm/**
+# Noah-MP v5.0, UCAR's Noah-MP terms (no sale or transfer for a fee of it or of any work that contains it).
+optional/noahmp_v5/**
 # The PPR add-on (branch addon/ppr) is never in this tree; a copy placed here stays out of every build.
 optional/ppr/**
 

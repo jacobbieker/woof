@@ -101,9 +101,9 @@ def _urban(directory, **kw):
     return (nest,)
 
 
-def _falling(directory, child_mp):
+def _falling(directory, child_mp, parent_mp=8):
     from test_partial_nest_fall import falling_band
-    nest = falling_band(8, child_mp, carry_fallout=True,
+    nest = falling_band(parent_mp, child_mp, carry_fallout=True,
                         build=lambda **kw: _urban(directory, **kw))
     assert nest.fall is not None
     return (nest,)
@@ -127,6 +127,8 @@ CASES = {
     # Rain and ice falling through the interface (carry_fallout).
     "falling": (lambda directory: _falling(directory, 8), 6.0, 3.0, 0, (3, 10)),
     "falling_mixed": (lambda directory: _falling(directory, 1), 6.0, 3.0, 0, (3, 10)),
+    "falling_morrison": (lambda directory: _falling(directory, 10, 10), 6.0, 3.0, 0, (3, 10)),
+    "falling_aerosol": (lambda directory: _falling(directory, 28, 28), 6.0, 3.0, 0, (3, 10)),
 }
 
 

@@ -1,5 +1,7 @@
 """Cache reuse cannot substitute another source, compiler or option set."""
+import os
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -369,3 +371,327 @@ def test_native_image_cache_retains_subnormal_words_and_recovers_corruption(
     assert [row["status"] for row in events] == ["miss", "hit", "miss"]
     assert all(isinstance(row["key"], str) and len(row["key"]) == 64 for row in events)
     assert events[1]["compile_seconds"] == 0.0
+
+
+# --- sources that include headers ---------------------------------------------------------------------------------
+
+@pytest.fixture
+def headers(tmp_path, monkeypatch):
+    # The header was there before the run began, as an installed one is.
+    monkeypatch.setattr(cache, "_process_start", lambda: cache.time.time() + 60.0)
+    folder = tmp_path / "headers"
+    folder.mkdir()
+    (folder / "outer.cuh").write_text('#include <cstdint>\n#include "inner.cuh"\n')
+    (folder / "inner.cuh").write_text("one\n")
+    return folder
+
+
+def _compile_with(folder, source='#include "outer.cuh"\n'):
+    return cache.compile_using_nvrtc(source, (f"-I{folder}",), None, "unit.cu")
+
+
+def _statuses():
+    return [row["status"] for row in cache.cache_events()]
+
+
+def test_a_source_with_headers_is_kept(runtime, headers):
+    compiler, _ = runtime
+    assert _compile_with(headers) == _compile_with(headers)
+    assert _statuses() == ["miss", "hit"]
+    assert compiler.calls == [('#include "outer.cuh"\n', (f"-I{headers}",), None, "unit.cu", {})]
+
+
+@pytest.mark.parametrize("name", ["outer.cuh", "inner.cuh"])
+def test_an_edited_header_is_compiled_again(runtime, headers, name):
+    _compile_with(headers)
+    (headers / name).write_text((headers / name).read_text() + "two\n")
+    _compile_with(headers)
+    assert _statuses() == ["miss", "miss"]
+
+
+def test_a_header_written_after_the_run_began_is_not_kept(runtime, headers, monkeypatch):
+    began = cache.time.time() - 60.0
+    monkeypatch.setattr(cache, "_process_start", lambda: began)
+    _compile_with(headers)
+    assert not cache.cache_events()[-1]["cache_written"]
+
+
+def test_the_run_began_before_now_and_not_before_the_machine():
+    assert 0.0 <= cache.time.time() - cache._process_start() < 30 * 86400.0
+
+
+_PLAN_CHILD = """
+import sys
+from pathlib import Path
+import cupy
+from cupy.cuda import compiler
+from woof import backend, kernel_plan, local_gpu, nvrtc_ptx_cache as cache
+folder, edit = Path(sys.argv[1]), sys.argv[2:]
+header = folder / "a.cuh"
+def compile_(source, options=(), arch=None, filename="kern.cu", *args, **kwargs):
+    return ("image of " + header.read_text()).encode(), None
+compiler._compile_using_nvrtc_no_warning = compile_
+compiler._get_arch = lambda: "120"
+compiler._get_arch_for_options_for_nvrtc = lambda arch=None: ("-arch=sm_120", "cubin")
+kernel_plan._device_arch = lambda: "120"
+cupy.cuda.runtime.getDevice = lambda: 0
+assert kernel_plan.install(folder / "plan")
+local_gpu.no_local_gpu = lambda: False
+backend.active = lambda: "cuda"
+cache._compiler_runtime = lambda: (None, compiler)
+cache._cache_identity = lambda c, k, source, options, arch, name: {"s": source, "o": list(options), "a": arch}
+cache._cache_directory = lambda k: folder / "cache"
+def load():
+    return cache.compile_using_nvrtc('#include "a.cuh"\\n', (f"-I{folder}",), "120", "u.cu")[0].decode()
+load()
+for text in edit:
+    header.write_text(text)
+    load()
+print("LOADED", load())
+"""
+
+
+def test_a_shared_compile_of_the_old_header_is_not_kept_for_the_new_one(tmp_path):
+    """woof.kernel_plan hands back an earlier image of the process under a key without the header's text: stored
+    under the new text's key, that old image was loaded by every later start."""
+    pytest.importorskip("cupy")
+    import subprocess
+    import sys
+    (tmp_path / "a.cuh").write_text("one")
+
+    def run(*edit):
+        done = subprocess.run([sys.executable, "-c", _PLAN_CHILD, str(tmp_path), *edit],
+                              capture_output=True, text=True, timeout=300)
+        assert done.returncode == 0, done.stderr[-2000:]
+        return done.stdout.rsplit("LOADED ", 1)[1].strip()
+
+    run("two")
+    assert run() == "image of two"
+
+
+def test_a_header_deleted_after_the_run_began_is_noticed(runtime, headers, monkeypatch):
+    """Its folder tells: the header of the same name found instead is an old file."""
+    import os
+    real, began = os.stat, os.stat(headers).st_ctime + 100.0
+    monkeypatch.setattr(cache, "_process_start", lambda: began)
+
+    def stat(path, *args, **kwargs):
+        row = real(path, *args, **kwargs)
+        return SimpleNamespace(st_ctime=began + 5.0, st_mtime=began + 5.0) if str(path) == str(headers) else row
+
+    source, options = '#include "outer.cuh"\n', (f"-I{headers}",)
+    rows, _ = cache._bound_headers(source, options, "unit.cu")
+    assert cache._why_not_store(rows, source, options, "unit.cu") is None
+    monkeypatch.setattr(cache, "os", SimpleNamespace(stat=stat, lstat=stat, path=os.path))
+    assert "headers was changed" in cache._why_not_store(rows, source, options, "unit.cu")
+
+
+def test_an_include_between_comment_marks_is_seen():
+    assert cache._external_dependencies('// see src/*\n#include "/abs/x.cuh"\n/* x */\n', ())
+
+
+@pytest.mark.parametrize("line", ['#/* a\nb */include "inner.cuh"', '#\\\ninclude "inner.cuh"'])
+def test_a_split_include_line_is_not_kept(runtime, headers, line):
+    (headers / "outer.cuh").write_text(line + "\n")
+    _compile_with(headers)
+    assert _statuses() == ["bypass"]
+
+
+@pytest.mark.parametrize("before", ["int n = 1'000;", "// don't"])
+def test_a_header_after_an_apostrophe_is_bound_or_refused(runtime, headers, before):
+    (headers / "outer.cuh").write_text(before + '\n#include "inner.cuh"\nchar c = \'x\';\n')
+    _compile_with(headers)
+    (headers / "inner.cuh").write_text("two\n")
+    _compile_with(headers)
+    assert "hit" not in _statuses()
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _old_images(folder, count, size):
+    folder.mkdir(parents=True, exist_ok=True)
+    for day in range(count):
+        entry = folder / f"{day}.image"
+        entry.write_bytes(b"x" * size)
+        os.utime(entry, (1e9 + 86400 * day,) * 2)
+    return folder
+
+
+def test_the_folder_stays_within_its_limit_and_loses_the_longest_unused(runtime, monkeypatch):
+    compiler, _ = runtime
+    folder = _old_images(compiler.directory / "gpuwm-direct-nvrtc", 10, 1000)
+    os.utime(folder / "0.image", (2e9, 1e9))    # old, and read since
+    monkeypatch.setattr(cache, "_WRITTEN", {})
+    monkeypatch.setenv("WOOF_NVRTC_CACHE_MAX_GB", str(5000 / 2**30))
+    compile_unit()
+    left = {entry.name for entry in folder.iterdir()}
+    assert sum(entry.stat().st_size for entry in folder.iterdir()) <= 5000
+    assert "0.image" in left and "9.image" in left and "1.image" not in left
+    compile_unit()
+    assert _statuses() == ["miss", "hit"]
+
+
+_TRIM = """
+import sys, time
+from pathlib import Path
+from woof import nvrtc_ptx_cache as cache
+path = Path(sys.argv[1]) / (sys.argv[2] + "-new.image")
+path.write_bytes(b"x" * 1000)
+print("ready", flush=True)
+sys.stdin.readline()
+cache._keep_within_limit(path)
+"""
+
+
+def test_processes_that_trim_together_do_not_empty_the_folder(tmp_path):
+    import subprocess
+    import sys
+
+    folder = _old_images(tmp_path / "images", 3000, 1000)
+    env = dict(os.environ, WOOF_NVRTC_CACHE_MAX_GB=str(2_500_000 / 2**30),
+               PYTHONPATH=os.pathsep.join([str(ROOT), os.environ.get("PYTHONPATH", "")]))
+    runs = [subprocess.Popen([sys.executable, "-c", _TRIM, str(folder), str(number)], env=env, text=True,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE) for number in range(6)]
+    for run in runs:
+        assert run.stdout.readline() == "ready\n"
+    for run in runs:
+        run.stdin.write("go\n")
+        run.stdin.flush()
+    for run in runs:
+        run.communicate()
+        assert run.returncode == 0
+    left = {entry.name for entry in folder.iterdir()}
+    # one trimmer leaves 2250; a file seen by only some of them may cost a few more
+    assert 2200 <= len(left) <= 2500
+    assert {f"{number}-new.image" for number in range(6)} <= left
+
+
+def test_a_deleted_image_does_not_hide_a_compile(runtime, monkeypatch):
+    from woof import kernel_compile_notice as notice
+    from woof import progress
+
+    compiler, _ = runtime
+    folder = _old_images(compiler.directory / "gpuwm-direct-nvrtc", 10, 1000)
+    monkeypatch.setattr(cache, "_WRITTEN", {})
+    monkeypatch.setenv("WOOF_NVRTC_CACHE_MAX_GB", str(5000 / 2**30))
+    monkeypatch.setattr(notice, "cupy_kernel_cache_dir", lambda: compiler.directory)
+    monkeypatch.setattr(notice, "_bridge_counts", lambda: None)
+    monkeypatch.setattr(progress, "event_sinks_installed", lambda: True)
+    published = []
+    monkeypatch.setattr(notice, "_publish_compile", lambda key, seconds, **row: published.append((key, row)))
+    with notice.observe_module_compile("unit"):
+        compile_unit()
+    assert len(list(folder.iterdir())) < 10
+    assert published == [("unit", {"written": 1})]
+
+
+def test_a_used_image_is_marked_as_used(runtime):
+    compiler, _ = runtime
+    compile_unit()
+    entry = next((compiler.directory / "gpuwm-direct-nvrtc").iterdir())
+    os.utime(entry, (1e9, 1e9))
+    compile_unit()
+    assert entry.stat().st_mtime > 1.5e9
+
+
+@pytest.mark.parametrize("text,limit", [("inf", float("inf")), ("-1", float("inf")), ("0", float("inf")),
+                                        ("nan", 4 * 2**30), ("4GB", 4 * 2**30), ("0.5", 2**29)])
+def test_the_limit_is_read_from_the_environment(monkeypatch, text, limit):
+    monkeypatch.setenv("WOOF_NVRTC_CACHE_MAX_GB", text)
+    assert cache._limit_bytes() == limit
+
+
+@pytest.mark.parametrize("limit", ["0", ""])
+def test_nothing_is_deleted_under_the_default_limit_or_without_one(runtime, monkeypatch, limit):
+    compiler, _ = runtime
+    folder = _old_images(compiler.directory / "gpuwm-direct-nvrtc", 10, 1000)
+    monkeypatch.setattr(cache, "_WRITTEN", {})
+    monkeypatch.setenv("WOOF_NVRTC_CACHE_MAX_GB", limit)
+    compile_unit()
+    assert len(list(folder.iterdir())) == 11
+
+
+def test_the_folder_is_added_up_again_after_enough_new_images(runtime, monkeypatch):
+    compiler, _ = runtime
+    monkeypatch.setattr(cache, "_WRITTEN", {})
+    monkeypatch.setattr(cache, "_SCAN_BYTES", 1)
+    monkeypatch.setenv("WOOF_NVRTC_CACHE_MAX_GB", str(2000 / 2**30))
+    for number in range(30):
+        cache.compile_using_nvrtc(f"unit {number}", (), None, "unit.cu")
+    folder = compiler.directory / "gpuwm-direct-nvrtc"
+    assert sum(entry.stat().st_size for entry in folder.iterdir()) <= 2000
+
+
+@pytest.mark.parametrize("option", ["--isystem=", "--include-directory=", "-isystem", "-include"])
+def test_an_untraced_include_option_is_not_kept(runtime, headers, option):
+    cache.compile_using_nvrtc('#include "outer.cuh"\n', (f"-I{headers}", f"{option}{headers}"), None, "unit.cu")
+    assert _statuses() == ["bypass"]
+
+
+@pytest.mark.parametrize("line", ['#include "outer.cuh"', '/**/#include "outer.cuh"', '#incl\\\nude "outer.cuh"'])
+def test_a_header_reached_through_a_link_is_not_kept(runtime, headers, tmp_path, line):
+    real = tmp_path / "elsewhere"
+    real.mkdir()
+    (headers / "outer.cuh").rename(real / "outer.cuh")
+    (headers / "outer.cuh").symlink_to(real / "outer.cuh")
+    _compile_with(headers, line + "\n")
+    assert _statuses() == ["bypass"]
+
+
+def test_an_image_whose_header_changed_during_the_compile_is_not_stored(runtime, headers, monkeypatch):
+    compiler, _ = runtime
+    real = compiler.compile_using_nvrtc
+
+    def slow(*args, **kwargs):
+        (headers / "inner.cuh").write_text("edited meanwhile\n")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(compiler, "compile_using_nvrtc", slow)
+    _compile_with(headers)
+    assert not cache.cache_events()[-1]["cache_written"]
+
+
+@pytest.mark.parametrize("word", ["__DATE__", "__TIME__", "__TIMESTAMP__"])
+def test_a_header_that_reads_the_time_is_not_kept(runtime, headers, word):
+    (headers / "inner.cuh").write_text(word)
+    _compile_with(headers)
+    assert _statuses() == ["bypass"]
+
+
+def test_a_missing_header_is_not_kept(runtime, headers):
+    _compile_with(headers, '#include "absent.cuh"\n')
+    assert _statuses() == ["bypass"]
+
+
+def test_the_kernel_plan_finds_the_entry_of_a_source_with_headers(runtime, headers):
+    from pathlib import Path
+    _compile_with(headers)
+    arguments = dict(source='#include "outer.cuh"\n', options=[f"-I{headers}"], filename="unit.cu")
+    assert Path(cache.plan_probe(arguments, "120")).is_file()
+
+
+def test_a_slow_kernel_that_cannot_be_kept_is_named_once(runtime, monkeypatch, capsys):
+    monkeypatch.setattr(cache, "_NAMED_UNCACHED", set())
+    ticks = iter(range(0, 100000, 7))
+    monkeypatch.setattr(cache.time, "perf_counter", lambda: float(next(ticks)))
+    for _ in range(2):
+        cache.compile_using_nvrtc("__DATE__", (), None, "slow.cu")
+    said = capsys.readouterr().err
+    assert said.count("slow.cu") == 1
+    assert "not kept on disk" in said
+
+
+def test_a_quick_or_cached_kernel_says_nothing(runtime, monkeypatch, capsys):
+    monkeypatch.setattr(cache, "_NAMED_UNCACHED", set())
+    cache.compile_using_nvrtc("__DATE__", (), None, "quick.cu")
+    compile_unit()
+    assert capsys.readouterr().err == ""
+
+
+def test_fast_sbm_can_be_kept():
+    from woof.core import fast_sbm_cuda as sbm
+    rows, reason = cache._bound_headers((sbm.KERNEL_DIR / "fast_sbm.cu").read_text(encoding="utf-8"),
+                                        sbm.CUDA_OPTIONS + (f"-I{sbm.KERNEL_DIR}",), "fast_sbm.cu")
+    assert reason is None
+    assert len(rows) == 9
