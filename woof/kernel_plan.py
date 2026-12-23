@@ -684,6 +684,42 @@ COMPILE_FAILURE_EXIT = 70
 _abort = os._exit
 
 
+#: What a printed warm-up failure starts with (woof.go_cli repeats the child's lines).
+WARM_UP_FAILURE = "woof: the kernel warm-up could not build"
+_reported: set[str] = set()
+
+
+def kernel_names(source: str) -> str:
+    """The first kernels a source defines, to name a unit that carries no name."""
+    names = re.findall(r"__global__\s+void\s+(\w+)", source)
+    return ", ".join(names[:3]) + (", ..." if len(names) > 3 else "") if names else "a generated kernel"
+
+
+def report_warm_up_failure(name: str, error: BaseException) -> None:
+    """Print, once per process, which kernel a warm-up could not build and why.
+
+    A warm-up compiles beside the input read and never ends the run: the run
+    may not launch that kernel, and one it launches is compiled again, where a
+    failure stops it.  Unprinted, that stop was the first anyone heard of it.
+    """
+    with _lock:
+        if name in _reported:
+            return
+        _reported.add(name)
+    lines = [line.strip() for line in str(error).splitlines() if line.strip()]
+    try:
+        sys.stderr.write(f"{WARM_UP_FAILURE} {name}: {type(error).__name__}: {' | '.join(lines[:3])[:600]}. "
+                         "A run that launches it stops there.\n")
+        sys.stderr.flush()
+    except (OSError, ValueError):  # a closed stderr
+        pass
+
+
+def _is_compile_failure(error: BaseException) -> bool:
+    return "[woof.backend.metal]" in str(error) or any(
+        "Compile" in kind.__name__ or "NVRTC" in kind.__name__ for kind in type(error).__mro__)
+
+
 def _fail_fast_on_unrecoverable(error: BaseException) -> None:
     """End the process, non-zero, on a compile failure that cannot be cured.
 
@@ -1014,10 +1050,12 @@ def start(device_id: int | None = None) -> dict[str, Any] | None:
                               arch if arguments["arch"] == "device" else arguments["arch"],
                               arguments["filename"], arguments["name_expressions"], None,
                               arguments["cache_in_memory"], None, arguments["method"])
-        except BaseException:
+        except BaseException as error:
             with _lock:
                 record["pool_failed"] += 1
                 record["last_done"] = time.monotonic()
+            if not isinstance(error, concurrent.futures.BrokenExecutor):
+                report_warm_up_failure(kernel_names(arguments["source"]), error)
             raise
         with _lock:
             record["pool_compiled"] += 1
@@ -1134,7 +1172,10 @@ def ahead(call, *args: Any, **kwargs: Any) -> str:
         call(*args, **kwargs)
     except _Captured as request:
         captured = request
-    except Exception:
+    except Exception as error:
+        if _is_compile_failure(error):  # anything else (an absent table) is the run's to report
+            report_warm_up_failure(" ".join([getattr(call, "__name__", "a kernel"),
+                                             *[a for a in args if isinstance(a, str)]]), error)
         return "failed"
     finally:
         _capture.on = previous
@@ -1187,6 +1228,8 @@ def ahead(call, *args: Any, **kwargs: Any) -> str:
                 _flight.pop(key, None)
             if record is not None:
                 record["static_failed"] = record.get("static_failed", 0) + 1
+        if not isinstance(error, concurrent.futures.BrokenExecutor):
+            report_warm_up_failure(kernel_names(arguments["source"]), error)
         owner.set_exception(error)
         return "failed"
     with _lock:

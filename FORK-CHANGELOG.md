@@ -70,6 +70,8 @@ releases and is kept as upstream wrote it.
   cloud or rain in the band is colder than 0 °C the pair creates water and can blow up: in a supercell it went
   non-finite after 8 minutes. Set the band's `feedback = 0` there, or run the parent's scheme in the band. No result
   changes.
+- Fix: the kernel warm-up prints the name and the compiler's error of a kernel it could not build, on CUDA and
+  Metal, and `woof go` repeats it. It failed quietly before, and the run stopped at its first step.
 - Fix: on Metal, default Thompson (mp_physics 8) and the aerosol-aware fallout (28, 38) compile for columns of
   769 to 1,024 levels. Apple's compiler crashed on them before. Shallower columns compile as they did.
 - WSM3, WSM5, WSM6, WSM7, WDM5, WDM6 and WDM7 microphysics run to 1,024 model levels on the WRF route (was

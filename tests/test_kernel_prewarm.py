@@ -116,7 +116,10 @@ def test_every_warmed_unit_is_a_diffusion_route_unit():
     assert set(kernel_prewarm.DIFFUSION_ROUTE_MODULES) <= set(kernels._DIFFUSION_MODULES)
 
 
-def test_a_failed_compile_is_recorded_not_raised(monkeypatch):
+def test_a_failed_compile_is_recorded_and_printed_not_raised(monkeypatch, capsys):
+    from woof import kernel_plan
+
+    monkeypatch.setattr(kernel_plan, "_reported", set())
     _fake_cupy(monkeypatch)
     from woof.core import kernels
 
@@ -126,6 +129,68 @@ def test_a_failed_compile_is_recorded_not_raised(monkeypatch):
     monkeypatch.setattr(kernels, "_load_diffusion_module", boom)
     receipt = kernel_prewarm.Prewarm(("smag2d",)).start().join(30)
     assert receipt["errors"]["smag2d"] == "RuntimeError: nvrtc said no"
+    said = capsys.readouterr().err
+    assert said.startswith(kernel_plan.WARM_UP_FAILURE + " smag2d: RuntimeError: nvrtc said no"), said
+
+
+def test_a_static_warm_up_names_the_kernel_it_could_not_build(monkeypatch, capsys):
+    """Breakage it prevents: a kernel the card's compiler refuses failed quietly in the warm-up and
+    ended the run at step 1; a loader that only lacks its table says nothing."""
+    from woof import kernel_plan
+
+    class CompileError(RuntimeError):
+        pass
+
+    def thompson(name):
+        raise CompileError("[woof.backend.metal] cannot build the pipeline of ice_256:\nXPC_ERROR")
+
+    def rcon(name):
+        raise FileNotFoundError("no table")
+
+    monkeypatch.setattr(kernel_plan, "_reported", set())
+    monkeypatch.setitem(kernel_plan._state, "installed", True)
+    for call in (thompson, thompson, rcon):
+        assert kernel_plan.ahead(call, "unit") == "failed"
+    said = capsys.readouterr().err.splitlines()
+    assert len(said) == 1 and "could not build thompson unit: CompileError: " in said[0]
+    assert "ice_256: | XPC_ERROR" in said[0]
+
+
+def test_go_repeats_the_kernels_its_pre_warm_child_could_not_build(tmp_path, capsys):
+    from woof import go_cli, kernel_plan
+
+    line = f"{kernel_plan.WARM_UP_FAILURE} thompson: CompileError: refused."
+    (tmp_path / "kernel-prewarm.log").write_text(f"kernel-prewarm: noah 1.0 s\n{line}\n", encoding="utf-8")
+    go_cli._repeat_kernel_failures({"root": tmp_path})
+    assert capsys.readouterr().out == line + "\n"
+    go_cli._repeat_kernel_failures({"root": tmp_path / "absent"})
+
+
+def test_the_metal_prefetch_names_a_unit_it_could_not_build(monkeypatch, tmp_path, capsys):
+    import queue
+    from woof import kernel_plan
+    from woof.backend.metal import loader, prefetch
+
+    def refuse(name, *args, **kwargs):
+        raise loader.CompileError("[woof.backend.metal] refused")
+
+    monkeypatch.setattr(kernel_plan, "_reported", set())
+    monkeypatch.setattr(loader, "translate_unit", refuse)
+    monkeypatch.setitem(prefetch._state, "failed", 0)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / f"{prefetch._digest('x')}.cu").write_text("x", encoding="utf-8")
+    rows = [{"name": "thompson", "source": prefetch._digest("x"), "options": [], "kernels": []},
+            {"name": "noah", "source": "absent", "options": [], "kernels": []}]
+    prefetch._translate(rows, tmp_path, queue.Queue(), 1)
+    said = capsys.readouterr().err
+    assert prefetch.status()["failed"] == 2 and "could not build thompson" in said and "noah" not in said
+
+
+def test_a_generated_unit_is_named_by_its_kernels():
+    from woof.kernel_plan import kernel_names
+
+    assert kernel_names('extern "C" __global__ void a_col(int n) {} extern "C" __global__  void b(') == "a_col, b"
+    assert kernel_names("int x;") == "a generated kernel"
 
 
 def test_more_than_one_visible_card_is_not_warmed(monkeypatch):

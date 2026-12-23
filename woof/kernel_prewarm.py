@@ -138,6 +138,8 @@ class Prewarm:
                         kernels._load_diffusion_module(name)
                     except Exception as error:  # noqa: BLE001 - step 1 reports it
                         self.errors[name] = f"{type(error).__name__}: {error}"
+                        from woof.kernel_plan import report_warm_up_failure
+                        report_warm_up_failure(name, error)
                     self.seconds[name] = round(time.perf_counter() - began, 3)
         except Exception as error:  # noqa: BLE001 - nothing here may fail a run
             self.errors["*"] = f"{type(error).__name__}: {error}"
@@ -1035,8 +1037,11 @@ def warm_static(experiment, *, say=None, preparation=False, forecast=False, hydr
             receipt["loaded"] += 1
         except Exception as error:  # noqa: BLE001 - a module that refuses is the run's to report
             receipt["errors"][label] = f"{type(error).__name__}: {error}"
+            if not isinstance(error, OSError):  # an absent table is not a failed build
+                kernel_plan.report_warm_up_failure(label, error)
         if say is not None:
-            say(f"kernel-prewarm: {label} {time.perf_counter() - started:.1f} s")
+            say(f"kernel-prewarm: {label} {'failed ' if label in receipt['errors'] else ''}"
+                f"{time.perf_counter() - started:.1f} s")
     if prep_pool is not None:
         receipt["preparation"] = {"groups": len(prep_jobs), "loaded": 0}
         for label, future in prep_jobs.items():
