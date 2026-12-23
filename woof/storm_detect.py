@@ -207,4 +207,4 @@ def main(args):
 if __name__=='__main__':
     import argparse
     parser=argparse.ArgumentParser();sub=parser.add_subparsers(required=True);register_cli(sub)
-    args=parser.parse_args();raise SystemExit(args.func(args))
+    args=parser.parse_args();args._argv=sys.argv[1:];raise SystemExit(args.func(args))
