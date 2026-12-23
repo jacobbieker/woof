@@ -1641,9 +1641,9 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 
 A checkpoint resumes only under the arithmetic it was written with; a
 mismatch is refused, and the refusal names the key to set. A checkpoint from
-before `gf_thin_layer_downdraft` or `temf_calm_exchange_floor` existed resumes
-without that correction, with one line saying so; a configuration that turns the
-key on itself is refused.
+before `gf_thin_layer_downdraft`, `temf_calm_exchange_floor` or
+`morrison_aero_vapour_limit` existed resumes without that correction, with one
+line saying so; a configuration that turns the key on itself is refused.
 
 Data assimilation (`woof var`, docs/var.md) takes its WRFDA quirks as
 options, not `[shared]` keys. Hybrid 4D-Var (`--4dvar` with an ensemble,
