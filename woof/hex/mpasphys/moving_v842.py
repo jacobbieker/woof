@@ -1213,6 +1213,10 @@ class MovingRoute:
             # (check_restart_identity).  Absent from every other carrier, whose words are unchanged.
             from ..obstacles import checkpoint_identity
             payload['obstacles'] = checkpoint_identity(dycore)
+        if getattr(dycore, 'fire_patch', None) is not None:
+            # --fire-patch (woof.hex.fire_patch): the settings and the fire grid word for word; a resume restores
+            # it (HexFirePatch.restore) and refuses another patch.  Absent from every other carrier.
+            payload['fire_patch'] = dycore.fire_patch.checkpoint_state()
         return payload, dict(
             physics_fields=len(rows), physics_words=int(sum(np.asarray(v).size for v in pools.values())),
             state={k: list(v.shape) for k, v in state.items()})
