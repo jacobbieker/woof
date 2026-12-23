@@ -3173,7 +3173,8 @@ Details: [mpas-seam.md](../mpas-seam.md).
 On a graded mesh in correct mode the subgrid gust of the MM5, revised MM5, MYNN and Pleim-Xiu surface layers reads
 each cell's own spacing on the column route. `--physics physics_cell_dx=false` gives the mesh's finest spacing
 everywhere, as before (and moves the orographic drag back too); exact mode and `pbl3d_opt = 1` keep it. A checkpoint
-written before this goes on with one spacing and says so in one line. The gust is 0 up to 5 km and grows with the spacing (0.32 m/s at 10 km, 0.46 m/s
+written before this goes on with one spacing and says so in one line, if this build resumes it at all: as before, one
+from a build with other physics source files is refused. The gust is 0 up to 5 km and grows with the spacing (0.32 m/s at 10 km, 0.46 m/s
 at 20 km), so on a mesh with 3 km cells it is otherwise 0 everywhere. MPAS v8.4.2 passes its surface layers each
 cell's spacing; Pleim-Xiu is not in MPAS.
 In the 12 h Rockies case above (a winter night) it changed the mean 10 m wind of no cell size by more than 0.015 m/s.
