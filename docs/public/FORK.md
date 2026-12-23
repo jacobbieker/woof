@@ -3315,8 +3315,9 @@ from the land type. Set it to 0 when the init has soil moisture you trust, such 
 case and one hour; not compared with observations.
 
 A checkpoint written before this goes on with its 1, in exact mode too, and says so in one line. Where its build's
-engine source files differ from this one's it also needs `--restart-other-build`, which exact mode refuses. A checkpoint
-that contradicts a named `landuse_mavail` is refused by name, and a run started with the key resumes with the same key.
+version or engine source files differ from this one's it also needs `--restart-other-build`, which exact mode refuses. A
+checkpoint that contradicts a named `landuse_mavail` is refused (on several cards without naming the key), and a run
+started with the key resumes with the same key.
 
 ### Per-cell spacing for the surface-layer gust on hex meshes (opt-in)
 
