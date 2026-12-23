@@ -1166,6 +1166,9 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # The fire diurnal profile shapes the fire process's hourly emission at
     # forecast time (woof/core/chem_fire.py); preparation never reads it.
     "run.fire_diurnal_profile",
+    # bio_emiss_opt = 1 and bioemdt are read by the chem step's biogenic
+    # process only (woof/core/chem_bioemi.py); preparation never reads them.
+    "run.bio_emiss_opt", "run.bioemdt",
     # Snow light-absorbing particles (clean-snicar-lap) are read by the
     # Noah-MP radiation stage only; preparation never reads them.
     "run.snicar_lap_opt", "run.snicar_lap_table", "run.snicar_lap_series",

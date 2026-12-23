@@ -63,6 +63,13 @@ def test_the_plan_replays_the_policy_along_the_path(tmp_path):
     assert all(p['at_seconds'] < controller.duration for p in plan)
 
 
+def test_repeatable_moves_plan_nothing_along_a_known_path(tmp_path):
+    controller = _controller(tmp_path)
+    assert controller.plan_known_path()
+    controller.repeatable = object()
+    assert controller.plan_known_path() is None
+
+
 def test_a_planned_member_is_requested_at_launch_and_the_move_lands_on_its_frame(tmp_path):
     controller = _controller(tmp_path)
     controller.plan = controller.plan_known_path()
