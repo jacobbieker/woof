@@ -141,3 +141,16 @@ def test_the_driver_holds_the_radiation_call_and_scales_around_the_surface_schem
     off, hooks_off = _driver(resolve_namelist(deck()))
     off.begin_step(itimestep=1, time_seconds=0, pools=None)
     assert not any(op.startswith("topo_sw") for op in hooks_off.operations)
+
+
+def test_the_slope_flux_sits_inside_couple_farms():
+    coupled = ("\n&hex_mpasphys\nconfig_farms_sw_backend = 'hex-cuda'\n"
+               "config_couple_farms_backend = 'hex-cuda'\n/\n")
+    config = topo.configure(resolve_namelist(deck() + coupled), {"slope_rad": "1"})
+    driver, hooks = _driver(config)
+    driver.begin_step(itimestep=1, time_seconds=0, pools=None)
+    ops = hooks.operations
+    assert ops.index("topo_sw_radiation") < ops.index("farms_sw")
+    land = ops.index("land_surface")
+    assert (ops.index("farms_couple") < ops.index("topo_sw_adjust") < land
+            < ops.index("topo_sw_restore") < ops.index("farms_uncouple"))
