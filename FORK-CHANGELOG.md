@@ -72,7 +72,7 @@ releases and is kept as upstream wrote it.
 - Fix (Metal): device arrays have `.flat`, as CuPy's do. Seven tests of the physics driver use it.
 - **Default change:** `carry_fallout` in a `partial_nest` table now also supports Morrison (10) and Thompson 28 and 38,
   and is on by default there in correct mode. A two-way band lost 18 to 79% of the rain in two test storms with them;
-  now the water error is 0.4 to 3.1%. `carry_fallout = false` restores the old results; exact mode is unchanged. For
+  now the water error is 0.2 to 3.1%. `carry_fallout = false` restores the old results; exact mode is unchanged. For
   schemes that are not supported the load warning now gives the measured size of the loss (WSM6: 77% and 185% of the
   rain) and names the alternative, a full-depth nest.
 - Fix: the memory preflight counts the arrays of a partial-depth band (`partial_nest`), all but a few of one level. It priced the band as a

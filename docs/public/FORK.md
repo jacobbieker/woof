@@ -4631,7 +4631,7 @@ The other schemes in the same two storms, water error as a share of the rain:
 |---|---|---|
 | Morrison (10) | -31.9% / +2.3% / -0.4% | -63.4% / +3.1% / -0.1% |
 | aerosol-aware Thompson (28) | -17.6% / -2.2% / -0.4% | -31.7% / +0.8% / -0.9% |
-| hail-aware Thompson (38) | -36.4% / -1.1% / -0.1% | -79.4% / -0.4% / +1.4% |
+| hail-aware Thompson (38) | -36.4% / -0.2% / -0.1% | -79.4% / +0.9% / +1.4% |
 
 With Thompson 8, graupel is 98% of what falls through in the supercell, and 79% in the second
 storm (snow 20%). Its melting also cools the band, which a band without the
