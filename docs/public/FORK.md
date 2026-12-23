@@ -2881,8 +2881,9 @@ day WRF's chem driver hands dry deposition, `ijulian`: the clock's current
 day of year counted from 0, so it advances through the run and a restart
 reads the straight run's day. Until December 2026 woof read the run's start
 day counted from 1 for the whole run, which kept the start season across
-1 April and 29 September and picked the wrong season on 31 March and
-28 September starts; that change moves chem results on those runs. It is
+1 April and 29 September and picked the wrong season on runs that start
+the day before either edge (31 March or 28 September, a day earlier in
+leap years); that change moves chem results on those runs. It is
 word for word against WRF v4.8.1's own clock and `module_dep_simple.F`,
 step by step, across both season edges, a leap year, the year's end and a
 restart (tests/test_chem_wesely_wrf481_clock.py).
