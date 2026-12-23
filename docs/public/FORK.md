@@ -137,6 +137,10 @@ Notes on the 1.2.0 to 1.2.11 syncs:
   `observations.column_levels` now sets the layers of the MTG FCI
   water-vapour term only. GOES channels use upstream's new
   radiative-transfer operator; FCI keeps the fork's layer proxy.
+  `--max-vram-gib` also holds on Metal: MLX's own count takes the place
+  of NVIDIA's driver library, and past the limit MLX first gives its
+  cached buffers back. Composite reflectivity, occultations and the 2 m
+  humidity of WIS2 and PrepBUFR carry upstream's corrections too.
 
 - Upstream 1.2.10 (gpuwm 3.0.18, gpuwm-hex 0.7.13) comes in as shipped,
   its default-forecast changes included (the MYNN, RUC, HRRR-start, soil
