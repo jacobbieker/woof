@@ -3145,7 +3145,7 @@ def _verify_backend_rollback_boundary(
     # its exact public schema prevents an automatic_rollback receipt alone
     # from being mistaken for a successfully restored seam.
     restart = backend.restart_state()
-    if not isinstance(restart, Mapping) or set(restart) - {"lagged_heating", "surface_updates"} != {
+    if not isinstance(restart, Mapping) or set(restart) - {"lagged_heating", "surface_updates", "numerics", "other_builds"} != {
         "schema",
         "identity",
         "seam",
