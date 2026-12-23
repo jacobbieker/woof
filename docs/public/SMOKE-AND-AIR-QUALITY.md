@@ -565,9 +565,11 @@ OpenAQ reader, in the seam variable `pm25_mass_concentration` (ug m-3).
 - With a cumulus scheme on (grids coarser than about 4 km), set
   `chem_conv_tr = 0`: convective transport of the species is not
   transcribed, and leaving it at WRF's default 1 is refused.
-- Anthropogenic emissions are annual means (no time profile), and a
-  namelist import does not yet map `emiss_opt = 6` onto them: name the
-  inventory in `chem_sources`.
+- Anthropogenic emissions are annual means (no time profile).  A WRF-Chem
+  namelist with `chem_opt = 300` and `emiss_opt = 6` imports with the
+  GOCART inventory rows on their first source (`edgar-v81`).  Other
+  `emiss_opt` values are refused on GOCART.  To use another inventory,
+  name it in `chem_sources`.
 - MYNN's own chem mixing (`mynn_chem_vertmx`) is refused; species mix
   through WRF-Chem's `vertmx` with any boundary-layer scheme.
 - Tile streaming is refused for chem runs.
