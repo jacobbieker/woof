@@ -1363,6 +1363,7 @@ tests/test_ad_regen.py
 # sources, every file in kernels/reach/ is accounted for, offered means every check passed, and
 # load() refuses a refused kernel by name.
 tests/test_ad_reach.py
+tests/test_ad_recorded_launches.py
 # 3.0.7: the regional adjoint (seams inert until attached, refusals by name, generated-kernel
 # source pins and wording, written-down kernel outputs).
 tests/test_ad_regional_seams.py

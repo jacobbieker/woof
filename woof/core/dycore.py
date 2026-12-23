@@ -1519,6 +1519,8 @@ _SMAG_HAT_DEFINES = (("GPUWM_SMAG_STORED_HAT", 1),)
 
 
 def _smag_deform_hat_enabled() -> bool:
+    if _launch_stream_recorded():
+        return False   # recorders have no handler for the stored-hat pair, forced or not
     forced = os.environ.get("WOOF_SMAG_DEFORM_HAT", "").strip().lower()
     if forced:
         return forced not in ("0", "false", "no", "off")
@@ -1855,7 +1857,7 @@ def launch_wrf_tke_km(state: DomainState, cfg: RunConfig,
     # statements on the stored words.
     faces = []
     rhs_name, rhs_module = "wrf_tke_rhs", "smag2d"
-    if _tke_faces_enabled():
+    if _tke_faces_enabled() and not _launch_stream_recorded():
         d13 = state.scratch((nz, ny, nx + 1), "smag_fx_1")
         d23 = state.scratch((nz, ny + 1, nx), "smag_fy_1")
         get_kernel("smag2d_tke_faces", "wrf_tke_defor_faces")(
