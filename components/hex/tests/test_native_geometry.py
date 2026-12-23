@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime
 import hashlib
 import json
+import os
 from types import SimpleNamespace
 import numpy as np
 import pytest
@@ -166,6 +167,44 @@ def test_rebound_transport_locators_preserve_science_but_settings_changes_refuse
     new_request.write_text(json.dumps(settings))
     with pytest.raises(ValueError, match='binding differs'):
         ng.validate(arrays, evidence, new_request, valid)
+
+
+@pytest.mark.parametrize('resumed', [False, True])
+def test_files_named_by_a_pattern_or_a_list_are_bound_by_content(native, tmp_path, monkeypatch, resumed):
+    """--physics aer_auxinput15 (WRF's <domain> and <date>) and a solar_tsi_source list are not one file each.  A
+    resumed run's records are counted from the original start, whose file also gives the donor grid."""
+    from datetime import timedelta
+    arrays, request, valid = native
+    settings = json.loads(request.read_text())
+    start, stop = (datetime.strptime(settings[k], ng.CLOCK) for k in ('start', 'stop'))
+    step = timedelta(seconds=max(1, int((stop - start).total_seconds()) // 2))
+    origin = start - 3 * step if resumed else start
+    aux = lambda when: tmp_path/f'aux_d01_{when:%Y-%m-%d_%H:%M:%S}.nc'
+    read = [origin + k * step for k in range(int((stop - origin) / step) + 1) if origin + k * step < stop]
+    for when in (*read, origin - step, stop + step):
+        aux(when).write_bytes(str(when).encode())
+    years = [tmp_path/'tsi_2025.csv', tmp_path/'tsi_2026.csv']
+    for path in years:
+        path.write_text(path.name)
+    monkeypatch.setenv('HOME', str(tmp_path))  # the reader expands ~ in each part
+    settings['initial_time'] = origin.strftime(ng.CLOCK)
+    settings['physics'] = {'aerosol_radiation': {'aer_auxinput15': str(tmp_path/'aux_d<domain>_<date>.nc'),
+                                                 'aer_auxinput15_interval': int(step.total_seconds())},
+                           'solar_tsi': {'solar_tsi_source': f'{years[0]}{os.pathsep}~/{years[1].name}'}}
+    request.write_text(json.dumps(settings))
+    evidence = ng.seal(arrays, request, valid, 3)
+    bound = evidence['scientific_identity']['request']['physics']
+    assert bound['aerosol_radiation']['aer_auxinput15'] == [
+        {'sha256': hashlib.sha256(str(when).encode()).hexdigest()} for when in read]
+    assert len(bound['solar_tsi']['solar_tsi_source']) == 2 and len(read) > 1
+    aux(stop + step).write_bytes(b'not read by this run')
+    ng.validate(arrays, evidence, request, valid)
+    for path in (aux(origin), years[1]):
+        kept = path.read_bytes()
+        path.write_bytes(b'changed')
+        with pytest.raises(ValueError, match='binding differs'):
+            ng.validate(arrays, evidence, request, valid)
+        path.write_bytes(kept)
 
 
 def test_native_reader_bytes_are_bound_after_relocation(native):

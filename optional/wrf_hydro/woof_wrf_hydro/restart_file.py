@@ -38,6 +38,8 @@ from pathlib import Path
 
 import numpy as np
 
+from woof.io.netcdf_serialization import NETCDF4_IO_LOCK, open_written
+
 F = np.float32
 
 
@@ -60,6 +62,8 @@ def _sizes(c):
     else:
         links = int(len(dom.network["chanxi"]))
     basns = int(len(dom.buckets["basnsind"])) if c.bucket is not None else 0
+    if cfg.udmp and cfg.gwbaseswcrt >= 1:      # LandRT_ini: numbasns = gnumbasns = NLINKSL
+        basns = int(dom.reaches["nlinksl"])
     lakes = int(c.channel.lakes.n) if c.channel is not None else 0
     return dict(depth=dom.nsoil, ix=dom.ix, iy=dom.jx, ixrt=dom.ixrt, iyrt=dom.jxrt,
                 links=links, basns=basns, lakes=lakes)
@@ -129,14 +133,17 @@ def write(c, path) -> None:
                          ("qlakeo", ("lakes",), _host(L.qlakeo)),
                          ("qlakei", ("lakes",), _host(L.qlakei))]
             rows.append(("lake_inflort", rt, _host(c.ostate.to_lake)))
-        if c.cfg.gwbaseswcrt == 1:      # GWBASESWCRT 1 (or >= 4, not ported); not 2
+        if c.cfg.udmp and c.nhd is not None and c.cfg.gwbaseswcrt in (1, 4):
+            # UDMP_OPT = 1: w_rst_crt_reach, the NHD buckets on the links
+            rows.append(("z_gwsubbas", ("links",), _host(c.z_nhd)[:s["links"]]))
+        elif c.cfg.gwbaseswcrt == 1:    # GWBASESWCRT 1 (4 is UDMP_OPT = 1's); not 2
             # w_rst_gwbucket_real: buf(basnsInd(k)) = z_gwsubbas(k)
             buf = np.zeros(s["basns"], F)
             buf[np.asarray(c.dom.buckets["basnsind"], np.int64) - 1] = _host(c.z_gw)
             rows.append(("z_gwsubbas", ("basns",), buf))
         if c.gw2d is not None:
             rows.append(("HEAD", rt, _host(c.gw2d.ho)))
-    with netCDF4.Dataset(str(path), "w", format="NETCDF4") as ds:
+    with NETCDF4_IO_LOCK, netCDF4.Dataset(str(path), "w", format="NETCDF4") as ds:
         for name in ("depth", "ix", "iy", "ixrt", "iyrt", "links", "basns"):
             ds.createDimension(name, s[name] or None)
         if s["lakes"] > 0:
@@ -163,7 +170,7 @@ def read(c, path, *, rst_typ, gw_restart) -> dict:
 
     cfg, s = c.cfg, _sizes(c)
     path = Path(path)
-    with netCDF4.Dataset(str(path), "r") as ds:
+    with open_written(str(path), "r") as ds:
         ds.set_auto_maskandscale(False)
         attrs = ds.ncattrs()
         if "channel_only" in attrs:
@@ -255,7 +262,18 @@ def read(c, path, *, rst_typ, gw_restart) -> dict:
                         put(target, get(name, s["lakes"]))
                 if cfg.subsurface or cfg.overland:
                     put(c.ostate.to_lake, get("lake_inflort"))
-            if c.cfg.gwbaseswcrt == 1 and int(gw_restart) != 0 and s["basns"] > 0:
+            if (c.cfg.udmp and c.nhd is not None and c.cfg.gwbaseswcrt in (1, 4)
+                    and int(gw_restart) != 0 and s["basns"] > 0):
+                # read_rst_crt_reach_nc: the links' levels, scale_factor and add_offset applied
+                data = get("z_gwsubbas", s["links"])
+                if data is not None:
+                    v = ds.variables["z_gwsubbas"]
+                    if "scale_factor" in v.ncattrs():
+                        data = (data * F(v.getncattr("scale_factor"))).astype(F)
+                    if "add_offset" in v.ncattrs():
+                        data = (data + F(v.getncattr("add_offset"))).astype(F)
+                    put(c.z_nhd[:s["links"]], data)
+            elif c.cfg.gwbaseswcrt == 1 and int(gw_restart) != 0 and s["basns"] > 0:
                 data = get("z_gwsubbas", s["basns"])
                 if data is not None:
                     idx = np.asarray(c.dom.buckets["basnsind"], np.int64) - 1

@@ -103,3 +103,4 @@ def test_variable_tracer_bank_matches_native_column_rates(names):
         for rate in rates.values():
             np.testing.assert_array_equal(cp.asnumpy(rate).view(np.uint32),
                 values["tendency"][:, :, col:col+1].copy().view(np.uint32))
+

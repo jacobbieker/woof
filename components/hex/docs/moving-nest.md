@@ -149,6 +149,8 @@ convection_permitting with every scheme on the GPU, 2 h, one 357 km move at 1 h)
   Measured on a 240/60 km member of 16,798 cells with steps of 75, 150 and 300 s: a run killed at 4 h, resumed from its
   3 h seal and moved twice after it, to 6 h: every history, diag and tracker word equals the uninterrupted run. The
   class state adds 238 MB to a 525 MB seal and about 2 s to its writing (2 s without it).
+  A seal written before that still resumes; the forecast log says in one line that it holds no class state and that the
+  run does not match the uninterrupted one word for word. A run with one time step writes no class files.
 - **Move times can vary between runs.** A move that can wait is put off to the next check while its member is still
   being prepared, and that depends on how busy the machine is. So two runs of one case, or a run and its recovery, can
   move at different frames, and from then on their words differ. Repeatable move times today need the members, with

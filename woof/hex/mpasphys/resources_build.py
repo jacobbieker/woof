@@ -1056,10 +1056,40 @@ def wheel_pool_reader() -> Path:
     return helper_path(POOL_READER + (".exe" if sys.platform == "win32" else ""))
 
 
-def stage_pool_reader(cache: Path, log: Callable[[str], None] = _log) -> dict[str, str]:
-    """The wheel's rw_mpas_physics_pool (else built from a checkout's crate), copied under its SHA-256."""
-    path = wheel_pool_reader()
-    name = path.name
+def check_named_pool_reader(path: Path) -> Path:
+    """The reader a run named (--native-pool-reader or MPAS_NATIVE_POOL_READER), refused by its path if it
+    does not speak this install's request format."""
+    path = Path(path).absolute()
+    why = None
+    if not path.is_file():
+        why = "is not a file"
+    else:
+        try:
+            ran = subprocess.run([str(path), "--abi"], capture_output=True, text=True, errors="replace",
+                                 check=False)
+        except OSError as error:
+            why = f"does not run ({error.strerror or error})"
+        else:
+            abi = ran.stdout.strip()
+            if abi != POOL_READER_ABI:
+                why = (f"answers ABI {abi[:80]!r}, not {POOL_READER_ABI!r}" if abi else
+                       f"answers no ABI (exit {ran.returncode}: {ran.stderr.strip()[:200] or 'no message'}), "
+                       f"not {POOL_READER_ABI!r}")
+    if why:
+        raise PhysicsResourceError(f"the MPAS Registry pool reader this run names, {path}, {why}")
+    return path
+
+
+def stage_pool_reader(cache: Path, log: Callable[[str], None] = _log, *,
+                      named: Path | None = None) -> dict[str, str]:
+    """The run's ``named`` reader, else the wheel's rw_mpas_physics_pool (else built from a checkout's crate),
+    copied under its SHA-256."""
+    if named is not None:
+        path = check_named_pool_reader(named)
+        name = POOL_READER + (".exe" if sys.platform == "win32" else "")
+    else:
+        path = wheel_pool_reader()
+        name = path.name
     if not path.is_file() and _engine_pool_reader() is not None:
         path = _engine_pool_reader()
     if not path.is_file():
@@ -1081,6 +1111,18 @@ def stage_pool_reader(cache: Path, log: Callable[[str], None] = _log) -> dict[st
     if not (target.is_file() and sha256_file(target) == digest):
         _copy_verified(path, target, digest)
         target.chmod(0o755)
+    if named is not None:
+        try:
+            check_named_pool_reader(target)
+        except PhysicsResourceError as error:
+            # A wrapper script, or a binary that loads libraries beside itself: later runs would find a copy
+            # that does not run. This run uses the original; the cache takes the install's own reader if it has one.
+            if wheel_pool_reader().is_file() or _engine_pool_reader() is not None:
+                log(f"the pool reader this run names, {path}, does not work as a copy, so the resource cache keeps "
+                    f"this install's own: {error}")
+                return stage_pool_reader(cache, log)
+            raise PhysicsResourceError(f"the MPAS Registry pool reader this run names, {path}, does not work as "
+                                       f"a copy in the resource cache: {error}") from error
     return {"path": str(target), "sha256": digest}
 
 
@@ -1254,11 +1296,12 @@ def resolve_resource(key: str, cache: Path | None = None) -> Path:
     return path
 
 
-def assemble_framework_resources(directory: Path, *, log: Callable[[str], None] = _log) -> dict:
+def assemble_framework_resources(directory: Path, *, log: Callable[[str], None] = _log,
+                                 pool_reader: Path | None = None) -> dict:
     """Bind verified DATA to this wheel's maths, decoders and Registry reader."""
     receipt = build_packet(directory, offline=True, include_mynnedmf=False, data_only=True, log=log)
     return {'physics-resources': {'path': receipt['packet'], 'sha256': receipt['packet_sha256']},
-            'pool-reader': stage_pool_reader(directory, log)}
+            'pool-reader': stage_pool_reader(directory, log, named=pool_reader)}
 
 
 def source_tables_missing(path: Path, pin_set: str = "v8.4.2") -> list[str]:
@@ -1292,11 +1335,12 @@ def ensure_route_resources(keys: tuple[str, ...], *, cache: Path | None = None,
                            log: Callable[[str], None] = _log, pin_set: str = "v8.4.2") -> dict[str, Path]:
     """Resolve installed keys, fetching the pinned release if any are missing."""
     out, missing = {}, []
-    if 'pool-reader' in keys and wheel_pool_reader().is_file():
+    if 'pool-reader' in keys and (wheel_pool_reader().is_file() or _engine_pool_reader() is not None):
         # THE BREAKAGE THIS PREVENTS (U-H3): the installed record kept the reader copied when the cache was
         # first filled (a first run or `physics-resources fetch`), so upgrading the wheel left every forecast on
         # the old binary; hex 0.4.8's reader ran the whole pool transport on one thread.  The reader is a pure
-        # transport of this wheel's request format, so the route always takes the one this wheel carries.
+        # transport of this wheel's request format, so the route always takes the one this wheel carries
+        # (or this checkout built), also over one that an earlier run named.
         root = Path(cache if cache is not None else default_cache()).resolve()
         staged = stage_pool_reader(root, log)
         if read_installed(root)["resources"].get('pool-reader', {}).get('sha256') != staged['sha256']:
@@ -1695,6 +1739,25 @@ def build_packet(cache: Path | None = None, *, mpas_source: Path | None = None, 
     return receipt
 
 
+#: The reader the current run names, for the packet its first use may fetch (name_run_pool_reader).
+_RUN_POOL_READER: Path | None = None
+
+
+def name_run_pool_reader(reader: str | Path | None) -> None:
+    """Record the run's own pool reader (None: it names none), as an absolute path: a run changes directory.
+
+    THE BREAKAGE THIS PREVENTS: a checkout without a built reader, an empty cache and --native-pool-reader. The
+    first-use fetch of the packet looked for the wheel's reader only, and refused with the advice to pass the flag.
+    """
+    global _RUN_POOL_READER
+    _RUN_POOL_READER = Path(reader).absolute() if reader else None
+
+
+def run_pool_reader() -> Path | None:
+    """What name_run_pool_reader recorded, for a run's rank processes."""
+    return _RUN_POOL_READER
+
+
 def ensure_packet(*, landuse: str | None = None, cache: Path | None = None,
                   include_mynnedmf: bool = True) -> Path:
     """First use from the MPAS route: build or reuse this install's packet, loudly."""
@@ -1710,7 +1773,7 @@ def ensure_packet(*, landuse: str | None = None, cache: Path | None = None,
         raise PhysicsResourceError("no --physics-resources packet was given and first-use fetching is off "
                                    "(WOOF_HEX_PHYSICS_RESOURCES_FIRST_USE=off); run `woof hex physics-resources "
                                    "fetch` (or an explicit `woof hex physics-resources build`)")
-    fetch(cache, pin_sets=("v8.4.2",))
+    fetch(cache, pin_sets=("v8.4.2",), pool_reader=_RUN_POOL_READER)
     return packet_path(cache, landuse=landuse)
 
 

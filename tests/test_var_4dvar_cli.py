@@ -132,6 +132,8 @@ def test_var4d_kwargs_jcdfi(tmp_path):
     (("--4dvar", "--max-ext-its", "2"), "--4dvar needs --boundary and --namelist"),
     (("--4dvar",), "--4dvar needs --boundary and --namelist"),
     (("--4dvar", "--tl", "identity", "--nl-model", "window"), "--nl-model window"),
+    (("--4dvar", "--nl-model", "window", "--radar-use", "rqv", *("--fgat-radar-obs", "ob.radar") * 7),
+     "--radar-cloud-base level1"),
     (("--4dvar", "--trajectory", "forecast"), "drop --fgat-first-guess"),
     (("--tl", "identity"), "--tl need --4dvar"),
     (("--wrfvar-output", "x.nc"), "--wrfvar-output need --4dvar"),

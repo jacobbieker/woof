@@ -433,26 +433,66 @@ def launch_refl10cm_morrison_dry(qv, qr, nr, qs, ns, qg, ng, t, p, refl, *,
 
     ``refl10cm_hm``'s rain, dry snow and dry graupel Rayleigh sums
     (module_mp_morr_two_moment.F:4536-4620, :4670) with the wrapper's -35
-    floor (:916), in float64 on the arrays' own device (CuPy or NumPy), one
-    model level at a time so the transient memory is a few 2-D planes.  An
+    floor (:916), in float64 on the arrays' own device (CuPy or NumPy).  An
     active mass with a zero, negative or non-finite number is left NaN, as
     the WRF-path kernel leaves it.  ``xam_*`` are the scheme's m = am D^3
     coefficients and ``gamma4`` / ``gamma7`` its Gamma(4) and Gamma(7)
     (``radar_init``'s xcrg(3), xcrg(4)).
+
+    On a CUDA or HIP device this is one launch of
+    ``kernels/morrison_refl_dry.cu``, which writes the words of the array
+    arithmetic below.  Metal launches it too: the same words in strict
+    numerics, at most 2 ulp apart in fast.  NumPy arrays and the host facade
+    take the array arithmetic.
     """
-    xp = _array_module(refl)
-    dry = (0.176 / 0.93) * (6.0 / _PI) * (6.0 / _PI)
-    species = ((qr, nr, float(xam_r), 1.0),
-               (qs, ns, float(xam_s), dry * (float(xam_s) / 900.0) ** 2),
-               (qg, ng, float(xam_g), dry * (float(xam_g) / 900.0) ** 2))
+    species = _morrison_dry_species(xam_r, xam_s, xam_g)
     a4, g7 = float(gamma4), float(gamma7)
+    if not _one_kernel(refl, (qv, qr, nr, qs, ns, qg, ng, t, p)):
+        _refl10cm_morrison_dry_arrays(
+            qv, ((qr, nr), (qs, ns), (qg, ng)), t, p, refl, species, a4, g7)
+        return
+    import cupy as cp
+    from woof.core.kernels import get_kernel
+    points = int(refl.size)
+    get_kernel("morrison_refl_dry", "morrison_refl_dry")(
+        ((points + 127) // 128,), (128,),
+        (*map(cp.ascontiguousarray, (qv, qr, nr, qs, ns, qg, ng, t, p)),
+         np.float64(_R), np.float64(g7),
+         *(np.float64(am * a4) for am, _dielectric in species),
+         np.float64(species[1][1]), np.float64(species[2][1]),
+         refl, np.int64(points)))
+
+
+def _morrison_dry_species(xam_r, xam_s, xam_g):
+    """``(am, dielectric factor)`` of rain, dry snow and dry graupel."""
+    dry = (0.176 / 0.93) * (6.0 / _PI) * (6.0 / _PI)
+    return ((float(xam_r), 1.0),
+            (float(xam_s), dry * (float(xam_s) / 900.0) ** 2),
+            (float(xam_g), dry * (float(xam_g) / 900.0) ** 2))
+
+
+def _one_kernel(refl, inputs=()) -> bool:
+    if isinstance(refl, np.ndarray):
+        return False
+    import cupy as cp
+    if getattr(cp, "__woof_facade__", False):
+        from woof import backend
+        if backend.active() != "mlx":
+            return False
+    return (refl.dtype == np.float32 and bool(refl.flags.c_contiguous)
+            and all(a.dtype == np.float32 and a.shape == refl.shape for a in inputs))
+
+
+def _refl10cm_morrison_dry_arrays(qv, moments, t, p, refl, species, a4, g7) -> None:
+    """:func:`launch_refl10cm_morrison_dry` as array arithmetic, one level at a time."""
+    xp = _array_module(refl)
     for k in range(refl.shape[0]):
         qvk = xp.maximum(qv[k].astype(xp.float64), 1.0e-10)
         rho = 0.622 * p[k].astype(xp.float64) / (
             _R * t[k].astype(xp.float64) * (qvk + 0.622))
         ze = xp.full(rho.shape, 3.0e-22)          # the three 1e-22 floors
         bad = xp.zeros(rho.shape, dtype=bool)
-        for q, n, am, dielectric in species:
+        for (q, n), (am, dielectric) in zip(moments, species):
             active = q[k] > 1.0e-9
             number = n[k].astype(xp.float64) * rho
             valid = active & (number > 0.0) & xp.isfinite(number)

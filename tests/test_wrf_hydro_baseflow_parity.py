@@ -45,7 +45,7 @@ def test_fixtures_are_the_ones_the_build_hashed():
 
 def test_unported_bucket_options_are_refused_by_name():
     mod = optin.load("wrf_hydro")
-    for sw, err, word in ((3, ValueError, "Gw2d"), (4, NotImplementedError, "simp_gw_buck_nhd")):
+    for sw, err, word in ((3, ValueError, "Gw2d"), (4, ValueError, "simp_gw_buck_nhd")):
         with pytest.raises(err, match=word):
             mod.GroundwaterBucket(gwbaseswcrt=sw, gwsubbasmsk=None, basnsind=None,
                                   gw_strm_msk_lind=None, basns_area=None, c=None, ex=None,

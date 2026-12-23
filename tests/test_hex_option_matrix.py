@@ -144,6 +144,90 @@ def test_budgets_on_a_synthetic_pair(tmp_path):
     # Vapour fell by exactly what rained, plus cell 2's inflowing moisture.
     assert out["water_residual_rel_interior"] == pytest.approx(0.0, abs=1e-5)
     assert out["evap_estimate_kg"] == 0.0
+    assert out["evap_from"] == "first and last frame"
+    # The steps' own flux: 0.5 kg m-2 left the ground that no frame shows.
+    kept = tmp_path / "qfx.npz"
+    # A limited-area run's file has one padding cell more than the mesh; it is not counted.
+    np.savez(kept, evap=np.array([0.5, 0.5, 9.0, 9.0]), seconds=3600.0, qfx=np.array([0.0, 0.0, 0.0, 7.0]))
+    summed = matrix.history_budgets(
+        [tmp_path / "h.00.nc", tmp_path / "h.01.nc"], static, 1.0, kept)
+    assert summed["evap_from"] == "every step"
+    assert summed["evap_estimate_kg"] == pytest.approx(0.5 * 3 + 9.0)
+    assert summed["water_residual_rel_interior"] == pytest.approx(
+        -1.5 / (3 * 300.0 * 0.01), rel=1e-5)
+    # Half the run, or a flux that history does not hold: not used.
+    for seconds, end in ((1800.0, np.zeros(3)), (3600.0, np.ones(3))):
+        np.savez(kept, evap=np.ones(3), seconds=seconds, qfx=end)
+        other = matrix.history_budgets(
+            [tmp_path / "h.00.nc", tmp_path / "h.01.nc"], static, 1.0, kept)
+        assert other["evap_from"] == "first and last frame" and other["evap_estimate_kg"] == 0.0
+    np.savez(kept, evap=np.array([0.0, np.nan, 0.0]), seconds=3600.0, qfx=np.zeros(3))
+    assert matrix.history_budgets([tmp_path / "h.00.nc", tmp_path / "h.01.nc"], static, 1.0,
+                                  kept)["nonfinite"] == ["qfx during the run"]
+
+
+def test_the_door_sums_every_steps_flux_and_counts_a_repeated_step_once(tmp_path, monkeypatch):
+    import types
+
+    import woof.cli
+    from woof.core import mpas_column_suite as suite
+
+    class Seam:
+        _dt, _cp = 60.0, types.SimpleNamespace(asnumpy=np.asarray)
+
+        def __init__(self):
+            self._step_index = 0
+            self._driver = types.SimpleNamespace(fields={"qfx": np.zeros((1, 2), np.float32)})
+
+        def run_phase2(self):
+            self._step_index += 1
+
+    Seam.__module__ = suite.__name__
+    monkeypatch.setattr(suite, "FakeSeam", Seam, raising=False)
+    for cls in {c for m in ("mpas_column_batch", "mpas_column_suite")
+                for c in vars(__import__(f"woof.core.{m}", fromlist=[m])).values()
+                if isinstance(c, type) and "run_phase2" in vars(c)}:
+        monkeypatch.setattr(cls, "run_phase2", vars(cls)["run_phase2"])  # put back afterwards
+
+    def main(argv):
+        seam = Seam()
+        if argv == ["two"]:  # one seam a card: their steps share numbers, not columns
+            other = Seam()
+            other._driver.fields["qfx"] = np.zeros((1, 5), np.float32)
+            for one in (seam, other, other, seam):
+                one.run_phase2()
+            return 0
+        for step, flux in ((0, 1.0), (1, 9.0), (1, 2.0), (2, 3.0)):  # step 1 ran again
+            if flux == 2.0:
+                seam = Seam()  # a rollback builds a new seam
+            seam._step_index = step
+            seam._driver.fields["qfx"][...] = flux
+            seam.run_phase2()
+        return 0
+
+    monkeypatch.setattr(woof.cli, "main", main)
+    assert matrix.door(str(tmp_path / "q.npz"), []) == 0
+    with np.load(tmp_path / "q.npz") as kept:
+        np.testing.assert_allclose(kept["evap"], 60.0 * 6.0)
+        assert kept["seconds"] == 180.0 and kept["qfx"].tolist() == [3.0, 3.0]
+    assert matrix.door(str(tmp_path / "two.npz"), ["two"]) == 0
+    assert not (tmp_path / "two.npz").exists()
+
+
+def test_a_row_and_a_baseline_with_other_evaporation_are_not_compared():
+    rows = {matrix.BASELINE: _ran(0.0, 0.0), "a": _ran(0.0, 0.0)}
+    rows["a"]["budgets"]["evap_from"] = "every step"
+    graded = matrix.grade({"rows": rows})["rows"]["a"]
+    assert graded["outcome"] == "ungraded" and "run both again" in graded["reason"]
+    # Its dry mass is still held to the baseline's.
+    rows["a"] = _ran(2 * matrix.DRY_TOL, 0.0)
+    rows["a"]["budgets"]["evap_from"] = "every step"
+    graded = matrix.grade({"rows": rows})["rows"]["a"]
+    assert graded["outcome"] == "budget" and "dry mass" in graded["reason"]
+    # No entry is the two-frame estimate, by its name or without it.
+    rows["a"] = _ran(0.0, 0.0)
+    rows["a"]["budgets"]["evap_from"] = "first and last frame"
+    assert matrix.grade({"rows": rows})["rows"]["a"]["outcome"] == "ran"
 
 
 def test_a_nonfinite_history_field_is_named(tmp_path):

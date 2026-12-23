@@ -2415,6 +2415,13 @@ class MpasColumnPhysics(MpasColumnBatchPhysics):
         first_contact = _FIRST_CONTACT.get(int(cfg.mp_physics))
         if first_contact is not None and self._aerosol_init is None:
             self._aerosol_init = getattr(self, first_contact)(z_interface)
+        # MAD-WRF's hydrometeor nudge (madwrf_opt = 2), the WRF route's own
+        # call at the same place in the step (dycore.py, solve_em.F:3641-3656:
+        # after the RK loop, before the microphysics): qc, qi and qs relax
+        # toward the advected tr_qc, tr_qi and tr_qs while the step starts
+        # earlier than madwrf_dt_nudge minutes.  Off, it returns at once.
+        from woof.core.madwrf_runtime import nudge as nudge_madwrf
+        nudge_madwrf(state, cfg)
         if int(cfg.mp_physics) == 96:
             # MADWRF_MP's scheme CASE is empty (dycore.py, the solve_em
             # order): only the common mp_zero_out hook acts, and no
