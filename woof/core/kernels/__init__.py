@@ -2237,7 +2237,7 @@ WSM6_FALL_EDITS = (
      "        fallout[col + 3 * stride] = fell_i;\n", 1, 1),
     ("    float *ws, int col0)\n",
      "    float *ws, int col0, const int *fall_level, const float *fall_mass,\n"
-     "    float *fallout)\n", 1, 0),
+     "    float *fallout)\n", 1, 1),
     ("int nz, int ny, int nx, float *ws, int col0)\n",
      "int nz, int ny, int nx, float *ws, int col0,\n"
      "    const int *fall_level, const float *fall_mass, float *fallout)\n", 0, 1),
