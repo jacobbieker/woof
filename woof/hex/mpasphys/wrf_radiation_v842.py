@@ -23,8 +23,27 @@ Both stay that way unless the run names the WRF key on the command line:
 
 Both need the RRTMG slots on hex-cuda (MPAS's own Fortran reads neither), and are refused by name on the RRFS
 table, beside FARMS and the other services that form the surface shortwave between radiation calls (eclipse:
-it dims the call only), and in an MPAS namelist (the Registry has no such option).  Neither carries state: a resumed run recomputes both at its
-first radiation call, so a checkpoint carries only the receipt.
+it dims the call only), and in an MPAS namelist (the Registry has no such option).  Neither carries model state: a
+resumed run recomputes both at its first radiation call.
+
+History.  With ``ra_sw_eclipse=1`` every history frame (the ``output`` stream) also carries WRF's eclipse fields,
+the rows WRF v4.8.1's package ``eclipsescheme`` (Registry.EM_COMMON:1004-1007, 3190) writes, under WRF's netCDF
+names (the Registry data names upper-cased, tools/gen_wrf_io.c), its units and its description text (as
+``long_name`` and ``description``)::
+
+    ECMASK      integer [nCells]  0 none, 1 partial, 2 total, 3 annular   "ECLIPSE MASK"       dimensionless
+    ECOBSC      real    [nCells]  the obscuration the shortwave used       "ECLIPSE OBSCURITY"  dimensionless
+    ELON_TRACK  real    [Time]    the centre line's longitude              "ECLIPSE LON"        degrees
+    ELAT_TRACK  real    [Time]    the centre line's latitude               "ECLIPSE LAT"        degrees
+
+They are the last shortwave call's words, as WRF's state holds them between radiation calls: ECOBSC is, word for
+word, the obscuration that call's ``scon`` was formed from; the track is 1e30 (module_ra_eclipse.F MISSING) outside
+an eclipse window.  Before the first shortwave call they are WRF's Registry initial words (zeros).  WRF carries
+them in its restart ("rh"); a one-card hex checkpoint carries them too (``wrf_eclipse``), so a resumed run's frames
+before its first shortwave call hold the straight run's words (an LTS class checkpoint does not: its resume holds
+zeros until that call, and the receipt's ``resume`` row says so).  They are written on one card and on the LTS class
+executor (class 0 gathers the classes' cells); same-host ranks do not write them (the receipt says so).  Without
+the key nothing here is built and every frame is word for word what it was.
 """
 from __future__ import annotations
 
@@ -192,3 +211,88 @@ def obscuration(session, latitude_deg, longitude_deg, *, xtime, radt, gmt):
         # A moving region re-points its cells: the shadow follows the live grid.
         geometry.locate(latitude_deg, longitude_deg)
     return geometry.at(current_time(session), native_hour=wrf_eclipse_hour(gmt, xtime, radt)).copy()
+
+
+#: WRF v4.8.1 Registry/Registry.EM_COMMON:1004-1007 (package eclipsescheme, ra_sw_eclipse==1, line 3190; all "rh"),
+#: in the Registry's order: netCDF name -> (Registry type, axes without Time, units, description).
+HISTORY = {
+    "ECMASK": ("integer", ("nCells",), "dimensionless", "ECLIPSE MASK"),
+    "ECOBSC": ("real", ("nCells",), "dimensionless", "ECLIPSE OBSCURITY"),
+    "ELON_TRACK": ("real", (), "degrees", "ECLIPSE LON"),
+    "ELAT_TRACK": ("real", (), "degrees", "ECLIPSE LAT"),
+}
+#: The checkpoint payload key (moving_v842.carrier_payload).
+CARRIER_KEY = "wrf_eclipse"
+
+
+class EclipseHistory:
+    """WRF's eclipse fields for the history frames: the last shortwave call's words (module docstring)."""
+
+    def __init__(self, session, ncells: int):
+        self.session, self.ncells = session, int(ncells)
+        self.held = None                    # a checkpoint's words, until the first shortwave call
+
+    def words(self) -> dict[str, np.ndarray]:
+        """name -> host words: ECMASK int32 [nCells], ECOBSC float32 [nCells], the tracks float32 scalars.
+
+        The geometry (obscuration) exists from the first shortwave call on; before it, a checkpoint's words or
+        zeros."""
+        geometry = getattr(self.session, "_wrf_eclipse_geometry", None)
+        if geometry is None:
+            if self.held is not None:
+                return {name: value.copy() for name, value in self.held.items()}
+            # Before the first call: WRF's Registry initial words.
+            return {"ECMASK": np.zeros(self.ncells, np.int32), "ECOBSC": np.zeros(self.ncells, np.float32),
+                    "ELON_TRACK": np.zeros((), np.float32), "ELAT_TRACK": np.zeros((), np.float32)}
+        import cupy as cp
+        solve = int(geometry.obscuration.size)
+        if solve > self.ncells:
+            raise ValueError(f"the eclipse geometry holds {solve} cells, the history frame {self.ncells}")
+        mask, obscur = np.zeros(self.ncells, np.int32), np.zeros(self.ncells, np.float32)
+        mask[:solve] = cp.asnumpy(geometry.mask).reshape(-1)
+        obscur[:solve] = cp.asnumpy(geometry.obscuration).reshape(-1)
+        return {"ECMASK": mask, "ECOBSC": obscur,
+                "ELON_TRACK": np.asarray(cp.asnumpy(geometry.track_longitude).reshape(-1)[0], np.float32),
+                "ELAT_TRACK": np.asarray(cp.asnumpy(geometry.track_latitude).reshape(-1)[0], np.float32)}
+
+    def history_fields(self) -> dict[str, tuple]:
+        """The writer's extra fields: name -> (words, axes, units, attributes)."""
+        words = self.words()
+        return {name: (words[name], dims, units, {"long_name": text, "description": text})
+                for name, (_, dims, units, text) in HISTORY.items()}
+
+    def restart_state(self) -> dict[str, Any]:
+        return {"ncells": self.ncells, **self.words()}
+
+    def restore(self, state) -> str:
+        """A checkpoint's words, held until the first shortwave call; how the resume took them."""
+        if state is None:
+            return "the checkpoint carries no eclipse fields: zeros until the first shortwave call"
+        if int(state.get("ncells", -1)) != self.ncells:
+            return (f"the checkpoint's eclipse fields cover {state.get('ncells')} cells, this mesh "
+                    f"{self.ncells}: zeros until the first shortwave call")
+        self.held = {"ECMASK": np.asarray(state["ECMASK"], np.int32).reshape(self.ncells),
+                     "ECOBSC": np.asarray(state["ECOBSC"], np.float32).reshape(self.ncells),
+                     "ELON_TRACK": np.asarray(state["ELON_TRACK"], np.float32).reshape(()),
+                     "ELAT_TRACK": np.asarray(state["ELAT_TRACK"], np.float32).reshape(())}
+        return "restored from the checkpoint until the first shortwave call"
+
+
+def attach_history(session, output, *, ncells: int, halo=None, resumed: bool = False, carrier=None):
+    """Put WRF's eclipse fields on the history frames of an ``ra_sw_eclipse=1`` run; its receipt row, or None.
+
+    Nothing is built without the key."""
+    wrf = inputs(session)
+    if wrf is None or not wrf.eclipse:
+        return None
+    names = list(HISTORY)
+    if halo is not None:
+        return {"fields": names, "written": False,
+                "reason": "same-host ranks: the writer's extra fields are written from one card's cells"}
+    history = session._wrf_eclipse_history = EclipseHistory(session, ncells)
+    row = {"fields": names, "written": True, "source": "WRF v4.8.1 Registry.EM_COMMON:1004-1007"}
+    if resumed:
+        row["resume"] = history.restore(None if carrier is None else carrier.get(CARRIER_KEY))
+    previous = getattr(output, "extra_history", None)
+    output.extra_history = lambda: {**(previous() if previous else {}), **history.history_fields()}
+    return row

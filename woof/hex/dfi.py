@@ -20,8 +20,8 @@ DFL (``dfi_opt = 1``, digital filter launch; ``run_dfl``):
    checkpoint at the window midpoint.  At its end it normalises the sums, rebuilds the saved diagnostics from the
    filtered state on the card and writes both to ``dfi-filtered.pkl``;
 2. the forecast leg resumes from the midpoint checkpoint (physics, land and clocks continue from there) with the
-   dycore state replaced by the filtered one (``FilteredInsert``).  As in WRF's DFL the forecast starts at the
-   window midpoint (``lifecycle``'s forecast start).
+   dycore state replaced by the filtered one and WRF's reset surface fields (``FilteredInsert``).  As in WRF's
+   DFL the forecast starts at the window midpoint (``lifecycle``'s forecast start).
 
 DDFI and TDFI (``dfi_opt = 2`` and ``3``; ``run_backward_forward``) begin with WRF's backward pass, then filter
 forward and start the forecast at the analysis, in three legs:
@@ -32,34 +32,50 @@ forward and start the forecast at the analysis, in three legs:
 2. the forward filter leg is the ordinary forecast from that state, its clock started at the backward leg's
    result time, filtering over the window to ``dfi_fwdstop_seconds`` with physics on (WRF's dfi_fwd);
 3. the forecast leg starts fresh from the analysis with the dycore state replaced by the filtered one
-   (``StartInsert``); land, physics and clocks start from the analysis, as WRF's forecast after DDFI/TDFI starts
-   at the analysis time.
+   (``StartInsert``) and WRF's reset surface fields; the other land and physics fields and the clocks start
+   from the analysis, as WRF's forecast after DDFI/TDFI starts at the analysis time.
 
 The backward integration.  MPAS's adiabatic, inviscid equations are reversible: integrating them backward by
 ``dt`` is integrating forward by ``dt`` the state with every velocity reversed (rho_zz*u, rho_zz*w and the saved
 normal and vertical velocities) on a sphere turning the other way (fEdge, fVertex and fCell negated, and the
 perturbation-Coriolis reference winds u_init and v_init with them), then reversing the velocities back.  The
-backward leg integrates that way, with the dycore's own kernels and step, so every dissipative term of the
-dycore -- the third-order upwind part of transport, the monotonic limiter, divergence damping, the acoustic
-off-centering, explicit mixing and the damping layers -- damps in the direction the pass marches.  That is the
-sign of the step on the upwind dissipation that the WRF route carries for its negative step
-(``woof.core.advection.time_direction``), and it keeps the step positive everywhere the dycore asserts it.
+backward leg integrates that way, with the dycore's own kernels and step.  As WRF's dfi_bck_init sets damp_opt = 0,
+diff_opt = 0, diff_6th_opt = 0 and km_opt = 1 for its backward pass, the backward leg's dycore runs with MPAS's
+switches for the same terms off (``BACKWARD_DYCORE_SWITCHES``: horizontal mixing and the Smagorinsky and fourth-order
+viscosities, the CAM upper viscosity, the upper w and u Rayleigh layers, the eddy sponge, LES diffusion).  What WRF
+keeps there the leg keeps too, each damping in the direction the pass marches: the third-order upwind part of
+transport and the monotonic limiter (the sign of the step on the upwind dissipation that the WRF route carries for
+its negative step, ``woof.core.advection.time_direction``), divergence damping (WRF's smdiv) and the acoustic
+off-centering (WRF's epssm).  The step stays positive everywhere the dycore asserts it.
 
 Filtered fields are hex's prognostic variables: rho_zz, rho_zz*theta_m, rho_zz*u (edges), rho_zz*w and every
-scalar, the scalars floored at zero as WRF floors its moisture and scalar arrays (``dfi_savehydmeteors = 0``,
-WRF's default).  Declared differences from WRF: DFL keeps the model's own snow, canopy water, skin and soil values
-at the window midpoint where WRF resets them to the analysis; the backward pass keeps the dycore's mixing and
-damping (each damping in the marching direction) where WRF's dfi_bck_init turns diffusion and damping off, and
-it transports every scalar with the dycore's own transport where WRF's moves water vapour with
-``moist_adv_dfi_opt``.
+scalar, the scalars floored at zero as WRF floors its moisture and scalar arrays.  With ``dfi_savehydmeteors = 1``
+(WRF's dfi_save_arrays and dfi_array_reset, ``woof.core.kernels.dfi_reset``) only water vapour among the scalars is
+filtered: every other scalar (hydrometeors and number concentrations) is the analysis's, floored at zero, at the
+start of the forward filter pass and in the filtered state; DDFI and TDFI then raise the filtered vapour to
+saturation wherever the analysis was saturated or cloudy (qc or qi above 1e-6), with WRF's saturation formula.
 
-Refused by name (later phases): ``dfi_savehydmeteors = 1``, and every run shape the legs do not cover
-(``door_refusal``): DDFI and TDFI also need a global mesh (no boundary values precede a limited-area analysis).
+After the forward filter pass the filtered start takes WRF's surface fields (``reset_surface``): snow, snow depth,
+snow cover and canopy water are the larger of the pass's end value and the analysis's, and skin temperature, soil
+temperature and soil moisture (RUC: also qvg, tsnav, soilt1, smfr3d, keepfr3d) are the analysis's wherever the
+reset snow cover is zero; with ``dfi_savehydmeteors = 1`` every one is the analysis's.  The forecast's first frame
+carries the surface pressure diagnosed from the filtered state (MPAS's microphysics diagnostic).
+
+Declared differences from WRF: DFL's other land and physics fields continue from the window midpoint, DDFI's and
+TDFI's from the analysis (WRF carries them from the end of its forward pass); the backward pass transports every
+scalar with the dycore's own transport where WRF moves water vapour with ``moist_adv_dfi_opt``; WRF's hydrostatic
+rebalance after the reset is the dycore's own diagnostic rebuild (the equation of state); the filtered state is not
+written as a separate input file (``dfi_write_filtered_input``): it is ``dfi-filtered.pkl`` and the forecast's first
+frame.
+
+The controls also come from a WRF namelist's &dfi_control (``--dfi-namelist``, ``options_from_namelist``) and from
+``woof go``'s experiment TOML (``woof.go_hex``).  Refused by name: every run shape the legs do not cover
+(``door_refusal``); DDFI and TDFI also need a global mesh (no boundary values precede a limited-area analysis).
 """
 from __future__ import annotations
 
 from copy import copy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from fractions import Fraction
 import hashlib
 import json
@@ -99,6 +115,38 @@ DEFAULT_FWDSTOP_SECONDS = 3600
 #: DDFI and TDFI: one hour backward by default (WRF's guide's TDFI window); the forward stop then defaults to the
 #: one that centres the forward filter window on the analysis, where the forecast starts.
 DEFAULT_BCKSTOP_SECONDS = -3600
+
+#: WRF's dfi_bck_init turns diffusion and damping off for the backward pass (damp_opt = 0, diff_opt = 0,
+#: diff_6th_opt = 0, km_opt = 1; the WRF route's woof.core.dfi_model.backward_configuration).  MPAS's switches for
+#: the same terms, each set only where the dycore's configuration carries it.  Divergence damping (WRF's smdiv),
+#: the acoustic off-centering (epssm), the third-order upwinding and the monotonic limiter stay, as in WRF.
+BACKWARD_DYCORE_SWITCHES = (
+    ("config_horiz_mixing", "off"),             # 2nd/4th-order and Smagorinsky mixing (diff_opt, diff_6th_opt)
+    ("config_len_disp", 0.0),                   # the Smagorinsky knobs, inactive with the mixing off
+    ("config_smagorinsky_coef", 0.0),
+    ("config_visc4_2dsmag", 0.0),               # fourth-order background viscosity (diff_6th_opt)
+    ("config_mpas_cam_coef", 0.0),              # CAM upper-level viscosity (damp_opt)
+    ("config_xnutr", 0.0),                      # upper w Rayleigh layer (damp_opt = 3)
+    ("config_rayleigh_damp_u", False),          # upper u Rayleigh layer (damp_opt = 2)
+    ("config_rayleigh_damp_eddy_levels", 0),    # the eddy sponge (damping)
+    ("config_les_model", "none"),               # LES diffusion (diff_opt = 2, km_opt = 2/3)
+    ("config_mix_scalars", False),
+    ("config_vertical_mixing", False),          # explicit vertical mixing (diff_opt)
+)
+
+#: WRF's surface fields reset after the forward filter pass (dfi_array_reset; the WRF route's dfi_reset.cu
+#: SURFACE_WATER, SURFACE_SOIL and RUC_SURFACE), each with its MPAS pool name.
+SURFACE_WATER = (("snow", "snow"), ("snowh", "snowh"), ("snowc", "snowc"), ("canwat", "canwat"))
+SURFACE_SOIL = (("tsk", "skintemp"), ("tslb", "tslb"), ("smois", "smois"))
+RUC_SOIL = (("qvg", "qvg"), ("tsnav", "tsnav"), ("soilt1", "soilt1"), ("smfr3d", "smfr3d"),
+            ("keepfr3dflag", "keepfr3d"))
+SURFACE_POOLS = ("sfc_input", "diag_physics")
+
+#: MPAS's constants (mpas_constants.F) and WRF's saturation over liquid (dfi_reset.cu dfi_rslf, Thompson's RSLF).
+CP_OVER_RGAS = 1004.5 / 287.0
+P0 = 1.0e5
+GRAVITY = 9.80616
+RVORD = np.float32(461.6 / 287.0)
 
 
 def forward_start(selector: int, bckstop: int) -> int:
@@ -153,6 +201,85 @@ class DfiOptions:
 #: The door's filter controls beside --dfi-opt (forecast_door.add_forecast_arguments).
 CONTROL_KEYS = ("dfi_nfilter", "dfi_cutoff_seconds", "dfi_bckstop_seconds", "dfi_fwdstop_seconds",
                 "dfi_savehydmeteors")
+#: WRF's other DFI keys, as hex reads them from a namelist or a go TOML: the value(s) a hex run matches, and why.
+#: dfi_write_filtered_input and dfi_write_dfi_history take either value: every hex run keeps its filtered start
+#: (dfi-filtered.pkl, and the forecast's first frame) and its legs' frames (dfi-backward/, dfi-filter/).
+INERT_KEYS: dict[str, tuple[tuple[Any, ...], str]] = {
+    "time_step_dfi": ((-1,), "the hex legs step at the run's own --dt"),
+    "moist_adv_dfi_opt": ((0,), "hex's backward pass moves every scalar with the dycore's own transport"),
+    "dfi_constant_bc": ((False,), "a hex limited-area filter leg reads its boundary series as the forecast does"),
+}
+OUTPUT_KEYS = ("dfi_write_filtered_input", "dfi_write_dfi_history", "dfi_time_dim")
+
+
+def inert_refusal(key: str, value: Any) -> str | None:
+    """Why a WRF DFI key at this value is not run on hex; None when hex runs it as WRF would."""
+
+    if key in OUTPUT_KEYS:
+        return None
+    allowed, why = INERT_KEYS[key]
+    if value in allowed and type(value) is type(allowed[0]):
+        return None
+    return f"{key} = {value!r} is not run on hex ({why}); hex runs {allowed[0]!r}"
+
+
+def options_from_namelist(path: Path, *, analysis: Any) -> "DfiOptions | None":
+    """The filter controls of a WRF namelist's &dfi_control (``woof.dfi_control.import_dfi``).
+
+    The stop dates are WRF's absolute dates, read against &time_control's start_*; a namelist without start_* is
+    read against this run's analysis, and one whose start differs from it is refused.  None when dfi_opt is 0."""
+
+    from datetime import datetime
+
+    from woof.dfi_control import import_dfi
+    from woof.fortran_namelist import parse_namelist_text
+
+    path = Path(path).expanduser()
+    sections = parse_namelist_text(path.read_text(), source=str(path))
+    if "dfi_control" not in sections:
+        raise ValueError(f"{path} has no &dfi_control group")
+    time = dict(sections.get("time_control", {}))
+    if (time.get("restart") or [False])[0] and (sections["dfi_control"].get("dfi_opt") or [0])[0]:
+        raise ValueError(f"{path}: &time_control restart = .true. with dfi_opt: the hex digital filter runs from a "
+                         "fresh analysis")
+    units = ("year", "month", "day", "hour", "minute", "second")
+    given = [time.get("start_" + unit) for unit in units]
+    if any(value is not None for value in given):
+        start = datetime(*[(value or [default])[0] for value, default in zip(given, (2004, 1, 1, 0, 0, 0))])
+        if analysis is not None and start != analysis:
+            raise ValueError(f"{path}: &time_control starts at {start:%Y-%m-%d_%H:%M:%S}, this run's analysis is "
+                             f"{analysis:%Y-%m-%d_%H:%M:%S}; the DFI stop dates are read against the start")
+    elif analysis is not None:
+        time.update({"start_" + unit: [getattr(analysis, unit)] for unit in units})
+        sections = dict(sections, time_control=time)
+
+    def error(section, key, value, why):
+        return ValueError(f"{path}: &{section} {key} = {value!r}: {why}")
+
+    values = import_dfi(sections, error=error)
+    if not values:
+        return None
+    for key in (*INERT_KEYS, *OUTPUT_KEYS):
+        refusal = inert_refusal(key, values[key]) if key in values else None
+        if refusal is not None:
+            raise ValueError(f"{path}: {refusal}")
+    selector = int(values["dfi_opt"])
+    # DFL integrates forward only: WRF reads no backward stop for it (its date is the Registry default's).
+    keys = [key for key in CONTROL_KEYS if not (selector == 1 and key == "dfi_bckstop_seconds")]
+    return DfiOptions(dfi_opt=selector, **{key: int(values[key]) for key in keys})
+
+
+def resolve_options(arguments: Any, native_text: str) -> "DfiOptions | None":
+    """The run's filter controls: --dfi-namelist's &dfi_control, or the --dfi-* flags (one source, not both)."""
+
+    namelist = getattr(arguments, "dfi_namelist", None)
+    if namelist is None:
+        return DfiOptions.from_arguments(arguments)
+    flags = [key for key in ("dfi_opt", *CONTROL_KEYS) if getattr(arguments, key, None) is not None]
+    if flags:
+        raise ValueError(f"--dfi-namelist names the filter's controls; drop "
+                         f"{', '.join('--' + key.replace('_', '-') for key in flags)} (one source, not two)")
+    return options_from_namelist(Path(namelist), analysis=analysis_start(arguments, native_text))
 
 
 def validate(options: DfiOptions, *, dt: Any = None, run_seconds: Any = None) -> None:
@@ -162,10 +289,6 @@ def validate(options: DfiOptions, *, dt: Any = None, run_seconds: Any = None) ->
 
     if options.dfi_opt not in SELECTOR_NAMES:
         raise ValueError("dfi_opt must be 0 (off), 1 (DFL), 2 (DDFI) or 3 (TDFI) on hex")
-    if options.dfi_savehydmeteors != 0:
-        raise ValueError(
-            "dfi_savehydmeteors = 1 (keep the analysis hydrometeors and rebalance the vapour to their relative "
-            "humidity) is not run on hex yet; hex filters every scalar (dfi_savehydmeteors = 0, WRF's default)")
     if options.dfi_opt == 1 and options.dfi_bckstop_seconds != 0:
         raise ValueError("dfi_bckstop_seconds sets the backward window of dfi_opt 2 (DDFI) and 3 (TDFI); "
                          "dfi_opt = 1 (DFL) integrates forward only")
@@ -220,6 +343,189 @@ def _module(strict: bool):
     return compile_module_preserving_subnormals("dfi", module_source("dfi"), options)
 
 
+def backward_dycore_config(config: Any) -> tuple[Any, dict[str, list[Any]]]:
+    """The backward leg's dycore configuration: ``config`` with WRF's dfi_bck_init diffusion and damping off.
+
+    Returns the configuration and the switches it changed (name: [run's value, backward value]).  A configuration
+    without one of the switches keeps it as it is (that term does not exist there)."""
+
+    present = {f.name for f in fields(config)}
+    changes = {name: value for name, value in BACKWARD_DYCORE_SWITCHES
+               if name in present and getattr(config, name) != value}
+    switched = {name: [getattr(config, name), value] for name, value in changes.items()}
+    return (replace(config, **changes) if changes else config), switched
+
+
+def _host(value: Any) -> np.ndarray:
+    return value.get() if hasattr(value, "get") else np.asarray(value)
+
+
+def _rslf(p: np.ndarray, t: np.ndarray) -> np.ndarray:
+    """WRF's saturation mixing ratio over liquid (dfi_reset.cu dfi_rslf), in float32."""
+
+    f = np.float32
+    x = np.maximum(f(-80.0), t - f(273.16))
+    es = f(.611583699e3) + x * (f(.444606896e2) + x * (f(.143177157e1) + x * (f(.264224321e-1) + x * (
+        f(.299291081e-3) + x * (f(.203154182e-5) + x * (f(.702620698e-8) + x * (f(.379534310e-11)
+                                                                                 + x * f(-.321582393e-13))))))))
+    es = np.minimum(es, p * f(.15))
+    return f(.622) * es / (p - es)
+
+
+def _saturation(theta_m: np.ndarray, exner: np.ndarray, qv: np.ndarray) -> np.ndarray:
+    """Saturation mixing ratio at hex's state: T from the moist theta and Exner, p from Exner (MPAS's constants)."""
+
+    f = np.float32
+    theta_m, exner, qv = (np.asarray(a, dtype=np.float32) for a in (theta_m, exner, qv))
+    temperature = theta_m / (f(1) + RVORD * qv) * exner
+    pressure = f(P0) * np.power(exner, f(CP_OVER_RGAS))
+    return _rslf(pressure, temperature)
+
+
+def saturated_at(theta_m: Any, exner: Any, qv: Any, qc: Any = None, qi: Any = None) -> np.ndarray:
+    """WRF's dfi_save_relative_humidity flag: relative humidity 1 (saturated, or cloud water or ice above 1e-6)."""
+
+    qv = _host(qv).astype(np.float32)
+    rh = np.minimum(np.float32(1), np.maximum(np.float32(0), qv / _saturation(_host(theta_m), _host(exner), qv)))
+    cloud = np.zeros(qv.shape, bool)
+    for q in (qc, qi):
+        if q is not None:
+            cloud |= _host(q) > np.float32(1.e-6)
+    return (rh == np.float32(1)) | cloud
+
+
+def saturate_vapour(theta_m: np.ndarray, exner: np.ndarray, qv: np.ndarray, saturated: np.ndarray) -> np.ndarray:
+    """WRF's dfi_restore_saturated_vapour: qv raised to saturation where the analysis was saturated."""
+
+    qv = np.asarray(qv, dtype=np.float32)
+    if saturated.shape != qv.shape:
+        raise ValueError(f"the analysis saturation flags have shape {saturated.shape}, the filtered vapour {qv.shape}")
+    return np.where(saturated, np.maximum(qv, _saturation(theta_m, exner, qv)), qv).astype(np.float32)
+
+
+def scalar_index(scalar_names: Any, name: str) -> int | None:
+    names = list(scalar_names)
+    return names.index(name) if name in names else None
+
+
+def keep_analysis_scalars(filtered: Any, kept: Any, qv: int) -> Any:
+    """dfi_savehydmeteors = 1: every scalar but water vapour is the analysis's (kept, floored at zero)."""
+
+    out = kept.copy()
+    out[qv] = filtered[qv]
+    return out
+
+
+def surface_fields(session: Any, layout: Any) -> dict[str, tuple[str, str]]:
+    """WRF's reset fields this run's pools carry: WRF name -> (pool, MPAS name)."""
+
+    configs = getattr(layout, "configs", {}) or {}
+    ruc = str(configs.get("config_lsm_scheme", "")).strip() == "sf_ruc"
+    known = getattr(getattr(session, "native", None), "_fields", {})
+    found: dict[str, tuple[str, str]] = {}
+    for wrf, name in SURFACE_WATER + SURFACE_SOIL + (RUC_SOIL if ruc else ()):
+        pool = next((p for p in SURFACE_POOLS if (p, name) in known), None)
+        if pool is not None:
+            found[wrf] = (pool, name)
+    if found and "snowc" not in found:
+        raise ValueError("the digital filter's surface reset keys the soil fields on the snow cover, and this run's "
+                         "pools carry no snowc")
+    return found
+
+
+def capture_surface(session: Any, layout: Any) -> dict[str, np.ndarray]:
+    """The reset fields' current words (solve cells), as host copies."""
+
+    return {wrf: np.array(_host(session.field(pool, name)), copy=True)
+            for wrf, (pool, name) in surface_fields(session, layout).items()}
+
+
+def reset_surface(analysis: dict[str, np.ndarray], end: dict[str, np.ndarray], *,
+                  save_hydrometeors: bool) -> dict[str, np.ndarray]:
+    """WRF's dfi_array_reset of the surface (dfi_reset.cu dfi_reset_surface_water / dfi_reset_surface_soil).
+
+    ``end`` holds the forward pass's last words, ``analysis`` the words saved at its start.  Snow, snow depth, snow
+    cover and canopy water take the larger of the two (the analysis's with ``save_hydrometeors``); the soil fields
+    take the analysis's where the reset snow cover is zero (everywhere with ``save_hydrometeors``) and keep the
+    pass's end value under snow."""
+
+    if set(analysis) != set(end):
+        raise ValueError(f"the surface reset holds {sorted(analysis)} at the pass start and {sorted(end)} at its end")
+    out: dict[str, np.ndarray] = {}
+    water = [wrf for wrf, _ in SURFACE_WATER if wrf in analysis]
+    for wrf in water:
+        out[wrf] = (analysis[wrf].copy() if save_hydrometeors
+                    else np.maximum(end[wrf], analysis[wrf]).astype(analysis[wrf].dtype))
+    bare = None if save_hydrometeors else (out["snowc"] == 0)
+    for wrf in analysis:
+        if wrf in out:
+            continue
+        a, e = analysis[wrf], end[wrf]
+        out[wrf] = a.copy() if bare is None else np.where(np.broadcast_to(bare, a.shape), a, e).astype(a.dtype)
+    return out
+
+
+def diagnosed_surface_pressure(*, rho_zz: Any, zz: Any, zgrid: Any, qv: Any, pressure_p: Any,
+                               pressure_base: Any) -> np.ndarray:
+    """MPAS's surface pressure diagnostic (mpas_atmphys_driver_microphysics.F, as hex's microphysics forms it)."""
+
+    f = np.float32
+    rho_zz, zz, zgrid, qv, pressure_p, pressure_base = (
+        _host(a).astype(np.float32) for a in (rho_zz, zz, zgrid, qv, pressure_p, pressure_base))
+    tem1 = zgrid[1] - zgrid[0]
+    tem2 = zgrid[2] - zgrid[1]
+    rho1 = rho_zz[0] * zz[0] * (f(1) + qv[0])
+    rho2 = rho_zz[1] * zz[1] * (f(1) + qv[1])
+    surface = f(0.5) * f(GRAVITY) * tem1 * (rho1 - f(0.5) * (rho2 - rho1) * tem1 / (tem1 + tem2))
+    return (surface + pressure_p[0] + pressure_base[0]).astype(np.float32)
+
+
+class _StartHooks:
+    """What a filtered start does to the physics pools: WRF's surface reset before the physics init, and the
+    first frame's surface pressure from the filtered state after it."""
+
+    payload: dict[str, Any]
+    receipt_block: dict[str, Any]
+
+    def reset_surface(self, session: Any, layout: Any) -> None:
+        block = self.payload.get("surface")
+        if not block:
+            return
+        fields_found = surface_fields(session, layout)
+        values = reset_surface(block["analysis"], block["end"],
+                               save_hydrometeors=bool(self.payload["options"].get("dfi_savehydmeteors")))
+        missing = sorted(set(values) - set(fields_found))
+        if missing:
+            raise ValueError(f"the filtered state resets {missing}, which this run's pools do not carry")
+        for wrf, value in values.items():
+            pool, name = fields_found[wrf]
+            current = _host(session.field(pool, name))
+            if current.shape != value.shape:
+                raise ValueError(f"the surface reset's {wrf} has shape {value.shape}, this run's {pool}.{name} "
+                                 f"{current.shape}")
+            session.put(pool, name, value.astype(current.dtype, copy=False))
+        snowc = values.get("snowc")
+        self.receipt_block["surface_reset"] = dict(
+            fields=sorted(values), rule="analysis" if self.payload["options"].get("dfi_savehydmeteors") else
+            "snow fields max(end, analysis); soil fields the analysis's where snow cover is zero",
+            snow_covered_cells=None if snowc is None else int(np.count_nonzero(snowc)))
+
+    def diagnose_surface_pressure(self, session: Any, layout: Any) -> None:
+        indices = getattr(layout, "indices", {}) or {}
+        if ("state", "index_qv") not in indices:
+            return
+        qv = int(indices["state", "index_qv"]) - 1
+        value = diagnosed_surface_pressure(
+            rho_zz=session.field("state", "rho_zz"), zz=session.field("mesh", "zz"),
+            zgrid=session.field("mesh", "zgrid"), qv=_host(session.field("state", "scalars"))[qv],
+            pressure_p=session.field("diag", "pressure_p"), pressure_base=session.field("diag", "pressure_base"))
+        if not np.isfinite(value).all():
+            raise RuntimeError("the surface pressure diagnosed from the filtered state is not finite")
+        session.put("diag", "surface_pressure", value)
+        self.receipt_block["surface_pressure"] = dict(diagnosed="from the filtered state",
+                                                      mean_pa=float(np.mean(value, dtype=np.float64)))
+
+
 class DflFilter:
     """A filter pass's weighted sums on the card (``dfi.cu``'s row kernels on hex's prognostic arrays).
 
@@ -231,10 +537,18 @@ class DflFilter:
     ``valid_seconds`` from the analysis.  ``backward`` marks TDFI's backward pass, which samples the reversed
     integration (``BackwardLeg``): the coefficients are WRF's for its negative step, and the filtered velocities
     are reversed back before they are written.
+
+    With ``dfi_savehydmeteors = 1`` the first sample (the pass's start, whose non-vapour scalars are the
+    analysis's) keeps every scalar floored at zero, and the filtered state takes them in place of their filtered
+    values (WRF's dfi_save_arrays and dfi_array_reset); ``saturated`` (DDFI and TDFI's forward pass) then raises the
+    filtered vapour to saturation where the analysis was saturated.  A forward pass also records WRF's reset
+    surface fields at its start (``capture_surface``, from the physics pools before the physics init) and at its
+    end (``finish``), for the forecast's ``reset_surface``.
     """
 
     def __init__(self, options: DfiOptions, out: Path, *, window_seconds: int | None = None,
-                 valid_seconds: Any = None, backward: bool = False, name: str = FILTERED_NAME):
+                 valid_seconds: Any = None, backward: bool = False, name: str = FILTERED_NAME,
+                 saturated: np.ndarray | None = None):
         self.options = options
         self.out = Path(out)
         self.window_seconds = int(options.dfi_fwdstop_seconds if window_seconds is None else window_seconds)
@@ -247,6 +561,16 @@ class DflFilter:
         self.steps = None
         self.samples = 0
         self.receipt_block: dict[str, Any] = {}
+        self.saturated = saturated
+        self.kept = None
+        self.surface_start: dict[str, np.ndarray] | None = None
+        self.extra_payload: dict[str, Any] = {}
+
+    def capture_surface(self, session: Any, layout: Any) -> None:
+        """The reset fields at the pass's start (WRF's dfi_save_arrays), before the physics init."""
+
+        if not self.backward:
+            self.surface_start = capture_surface(session, layout)
 
     def bind(self, *, dt: float, steps: int, cp: Any, adaptive: Any = None, execution: Any = None) -> None:
         from .mpasphys.features_v842 import splits_mesh
@@ -305,6 +629,9 @@ class DflFilter:
         arrays = self._arrays(atmosphere.state)
         if not self.sums:
             self.sums = {name: cp.zeros_like(value) for name, value in arrays.items()}
+        if step == 0 and self.options.dfi_savehydmeteors:
+            # dfi_save_arrays' snapshot of the hydrometeors and scalars, floored at zero (dfi_snapshot_fields).
+            self.kept = cp.maximum(arrays["scalars"], cp.float32(0))
         pairs = [(arrays[name], self.sums[name], int(name in FLOORED)) for name in STATE_FIELDS]
         rows, grid = self._rows(pairs)
         self.kernels["accumulate_fields"](grid, (256,), (rows, self.weights, self.cursor,
@@ -332,15 +659,30 @@ class DflFilter:
         self.receipt_block["coefficient_sum_float32"] = float(self.total.get()[0])
         return out
 
-    def finish(self, dycore: Any, *, mesh: Any, scalar_names: Any) -> Path:
+    def finish(self, dycore: Any, *, mesh: Any, scalar_names: Any, session: Any = None, layout: Any = None) -> Path:
         """Write the filtered state and its rebuilt saved diagnostics (solve extent, as the carrier holds)."""
 
         values = self.filtered()
+        adjust = None
+        extra = dict(self.extra_payload)
+        if self.options.dfi_savehydmeteors:
+            qv = scalar_index(scalar_names, "qv")
+            if qv is None or self.kept is None:
+                raise ValueError("dfi_savehydmeteors = 1 filters water vapour only, and this run has no qv scalar")
+            values = dict(values, scalars=keep_analysis_scalars(values["scalars"], self.kept, qv))
+            if self.saturated is not None:
+                adjust = _vapour_adjustment(qv, self.saturated)
+            self.receipt_block["savehydmeteors"] = dict(
+                filtered="dynamics and qv", kept="every other scalar, from the pass's start",
+                saturated_points=None if self.saturated is None else int(np.count_nonzero(self.saturated)))
         if self.backward:
             values = reverse_velocities(values)
+        elif session is not None and self.surface_start is not None:
+            extra["surface"] = dict(analysis=self.surface_start, end=capture_surface(session, layout))
+            self.receipt_block["surface_fields"] = sorted(self.surface_start)
         path = write_state(dycore, values, cp=self.cp, mesh=mesh, scalar_names=scalar_names, options=self.options,
                            valid_seconds=self.valid_seconds, filter_block=dict(self.receipt_block),
-                           path=self.out / self.name)
+                           path=self.out / self.name, adjust=adjust, extra=extra)
         self.receipt_block.update(samples=self.samples, path=str(path))
         return path
 
@@ -354,8 +696,22 @@ def reverse_velocities(values: dict[str, Any]) -> dict[str, Any]:
     return {name: (-value if name in REVERSED_STATE else value) for name, value in values.items()}
 
 
+def _vapour_adjustment(qv: int, saturated: np.ndarray) -> Callable[[dict[str, np.ndarray]], dict[str, np.ndarray]]:
+    """WRF's dfi_restore_saturated_vapour on a written state (theta_m and Exner from its rebuilt diagnostics)."""
+
+    def adjust(host: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+        scalars = host["scalars"].copy()
+        scalars[qv] = saturate_vapour(host["theta_m"], host["exner"], scalars[qv], saturated)
+        # theta_m (rho_zz*theta_m) is held, as WRF holds t_2: the saved diagnostics do not read the vapour.
+        return dict(host, scalars=scalars)
+
+    return adjust
+
+
 def write_state(dycore: Any, values: dict[str, Any], *, cp: Any, mesh: Any, scalar_names: Any,
-                options: DfiOptions, valid_seconds: Any, filter_block: dict[str, Any], path: Path) -> Path:
+                options: DfiOptions, valid_seconds: Any, filter_block: dict[str, Any], path: Path,
+                adjust: Callable[[dict[str, np.ndarray]], dict[str, np.ndarray]] | None = None,
+                extra: dict[str, Any] | None = None) -> Path:
     """A dycore state (device arrays) and the saved diagnostics rebuilt from it, as a start for another leg."""
 
     atmosphere = dycore.atmosphere
@@ -365,9 +721,11 @@ def write_state(dycore: Any, values: dict[str, Any], *, cp: Any, mesh: Any, scal
     host.update({name: cp.asnumpy(getattr(saved, name)) for name in SAVED_FIELDS})
     if getattr(dycore, "regional_v841", None) is not None:
         host = solve_extent(host, n_cells=int(mesh.dimensions["nCells"]), n_edges=int(mesh.dimensions["nEdges"]))
+    if adjust is not None:
+        host = adjust(host)
     payload = dict(schema=SCHEMA, options=options.receipt(), scalar_names=list(scalar_names),
                    valid_seconds=str(Fraction(str(valid_seconds))), fields=host, filter=filter_block,
-                   checkpoint=None)
+                   checkpoint=None, **(extra or {}))
     _write(path, payload)
     return path
 
@@ -401,7 +759,7 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-class FilteredInsert:
+class FilteredInsert(_StartHooks):
     """The forecast leg's swap: the resumed carrier's dycore state for the filtered one (same mesh, same instant)."""
 
     def __init__(self, path: Path):
@@ -446,7 +804,7 @@ class FilteredInsert:
         return dict(self.receipt_block)
 
 
-class StartInsert:
+class StartInsert(_StartHooks):
     """A fresh start's swap: the run's dycore state for a leg's result (DDFI/TDFI; same mesh, same init).
 
     The backward leg's result starts the forward filter leg, and the filtered state starts the forecast.  Each
@@ -549,9 +907,18 @@ class BackwardLeg:
                                  valid_seconds=self.valid_seconds, backward=True, name=BACKWARD_NAME)
                        if options.dfi_opt == 3 else None)
         self.receipt_block: dict[str, Any] = {}
+        self.switched: dict[str, list[Any]] = {}
+        self.kept = None
+        self.saturated = None
+
+    def dycore_config(self, config: Any) -> Any:
+        """The backward leg's dycore configuration: WRF's dfi_bck_init diffusion and damping off."""
+
+        config, self.switched = backward_dycore_config(config)
+        return config
 
     def reverse(self, *, mesh: Any, state: Any, saved: Any, profiles: Any, limited_area: bool, resumed: bool,
-                execution: Any, fork_dycore: Any = None) -> tuple[Any, Any, Any, Any]:
+                execution: Any, fork_dycore: Any = None, scalar_names: Any = None) -> tuple[Any, Any, Any, Any]:
         from .mpasphys.features_v842 import splits_mesh
         from .turbo_controls import fwd_speed_enabled
 
@@ -568,6 +935,17 @@ class BackwardLeg:
             raise ValueError("the digital filter's backward pass needs the start's saved diagnostics")
         if fwd_speed_enabled():
             raise ValueError("the digital filter's backward pass runs the plain dycore; unset GPUWM_FWD_SPEED")
+        if self.options.dfi_savehydmeteors:
+            # WRF's dfi_save_arrays at the backward pass's start: the scalars (floored at zero) and the analysis's
+            # relative-humidity flag, from its moist theta and Exner (dfi_save_relative_humidity).
+            names = list(scalar_names or ())
+            qv = scalar_index(names, "qv")
+            if qv is None:
+                raise ValueError("dfi_savehydmeteors = 1 filters water vapour only, and this run has no qv scalar")
+            scalars = _host(state.scalars)
+            self.kept = np.maximum(scalars, np.float32(0))
+            row = {name: scalars[i] for i, name in enumerate(names)}
+            self.saturated = saturated_at(saved.theta_m, saved.exner, row["qv"], row.get("qc"), row.get("qi"))
         return reversed_inputs(mesh=mesh, state=state, saved=saved, profiles=profiles)
 
     def run(self, dycore: Any, *, dt: float, steps: int, scalar_names: Any, mass_loading: int, mesh: Any) -> int:
@@ -596,19 +974,28 @@ class BackwardLeg:
                     "forward only")
             if self.filter is not None:
                 self.filter.sample(step, dycore.atmosphere)
+        extra = {} if self.saturated is None else dict(saturated=self.saturated)
         if self.filter is not None:
+            self.filter.extra_payload = extra
             path = self.filter.finish(dycore, mesh=mesh, scalar_names=scalar_names)
             block = self.filter.receipt()
         else:
             state = dycore.atmosphere.state
             values = reverse_velocities({name: getattr(state, name) for name in STATE_FIELDS})
             block = dict(options=self.options.receipt(), samples=0)
+            if self.kept is not None:
+                # The forward pass starts from the analysis's hydrometeors and scalars (restore_hydrometeors).
+                values["scalars"] = keep_analysis_scalars(values["scalars"], cp.asarray(self.kept),
+                                                          scalar_index(scalar_names, "qv"))
             path = write_state(dycore, values, cp=cp, mesh=mesh, scalar_names=scalar_names, options=self.options,
                                valid_seconds=self.valid_seconds, filter_block=dict(block),
-                               path=self.out / BACKWARD_NAME)
+                               path=self.out / BACKWARD_NAME, extra=extra)
         self.receipt_block = dict(block, steps=int(steps), dt=float(dt), window_seconds=self.window_seconds,
                                   valid_seconds=str(self.valid_seconds), path=str(path),
-                                  integration="reversed velocities and Coriolis, forward step (adiabatic dycore)")
+                                  integration="reversed velocities and Coriolis, forward step (adiabatic dycore)",
+                                  dycore_switched_off=self.switched,
+                                  dycore_kept=["divergence damping (config_smdiv)", "acoustic off-centering",
+                                               "third-order upwinding and the monotonic limiter"])
         (self.out / "dfi-backward-receipt.json").write_text(json.dumps(self.receipt_block, indent=2,
                                                                        default=str) + "\n")
         return 0
@@ -654,7 +1041,7 @@ def door_refusal(arguments: Any, options: DfiOptions | None = None) -> str | Non
 def run_dfi(arguments: Any, native_config: Any, native_text: str, run: Callable[..., int]) -> int:
     """``woof hex forecast --dfi-opt N``: the selector's legs, then the forecast; without --dfi-opt, ``run``."""
 
-    options = DfiOptions.from_arguments(arguments)
+    options = resolve_options(arguments, native_text)
     if options is None:
         return run(arguments, native_config, native_text)
     refusal = door_refusal(arguments, options)
@@ -721,10 +1108,13 @@ def _run_dfl(arguments: Any, native_config: Any, native_text: str, run: Callable
                    forecast_start_seconds=forecast_start, filter_leg=str(leg.out), checkpoint=payload["checkpoint"],
                    filter=payload["filter"], forecast_rc=rc,
                    differences_from_wrf=[
-                       "snow, canopy water, skin and soil fields keep the model's own values at the window "
-                       "midpoint (WRF resets them to the analysis)",
-                       "physics, chemistry, stochastic and coupled-component state continue from the unfiltered "
-                       "integration at the midpoint (the route's checkpoint carries them)",
+                       "WRF's reset surface fields (snow, snow depth and cover, canopy water, skin temperature, soil "
+                       "temperature and moisture) follow WRF's rule from the pass's end and the analysis; every "
+                       "other land, physics, chemistry, stochastic and coupled-component field continues from the "
+                       "unfiltered integration at the midpoint (the route's checkpoint carries it; WRF carries it "
+                       "from the end of its forward pass)",
+                       "WRF's hydrostatic rebalance after the reset is the dycore's diagnostic rebuild (MPAS's "
+                       "equation of state)",
                        "filtered variables are hex's prognostics (rho_zz, rho_zz*theta_m, rho_zz*u, rho_zz*w, "
                        "scalars), not WRF's (u, v, w, theta, ph, mu, moisture)"])
     out.mkdir(parents=True, exist_ok=True)
@@ -805,6 +1195,8 @@ def run_backward_forward(arguments: Any, native_config: Any, native_text: str, r
     if not started.is_file():
         raise RuntimeError(f"the {name} backward leg left no state in {leg.out}")
     _bind_init(started, init)
+    with started.open("rb") as stream:
+        saturated = pickle.load(stream).get("saturated")
 
     # 2. Forward with physics over the filter window, its clock started where the backward result is valid.
     filter_leg, filter_text = shifted_start(arguments, native_text, analysis, forward["start"])
@@ -815,7 +1207,7 @@ def run_backward_forward(arguments: Any, native_config: Any, native_text: str, r
     filter_leg.dfi_opt = None
     filter_leg._hex_dfi_insert = StartInsert(started, init=init, offset_seconds=forward["start"])
     filter_leg._hex_dfi_filter = DflFilter(options, filter_leg.out, window_seconds=forward["stop"] - forward["start"],
-                                           valid_seconds=forecast_start)
+                                           valid_seconds=forecast_start, saturated=saturated)
     (filter_leg.out / FILTERED_NAME).unlink(missing_ok=True)
     print(f"digital-filter initialization: forward {forward['start']} s to {forward['stop']} s (filtered) in "
           f"{filter_leg.out}", flush=True)
@@ -844,18 +1236,19 @@ def run_backward_forward(arguments: Any, native_config: Any, native_text: str, r
                    backward=(json.loads(backward_receipt.read_text()) if backward_receipt.is_file() else None),
                    filter=payload["filter"], forecast_rc=rc,
                    differences_from_wrf=[
-                       "the backward pass integrates the reversed state forward (velocities and Coriolis reversed), "
-                       "so every dissipative term of the dycore damps in the marching direction; WRF steps "
-                       "backward with the step's sign on its upwind dissipation and turns diffusion and damping off",
+                       "the backward pass integrates the reversed state forward (velocities and Coriolis reversed) "
+                       "with the dycore's mixing and damping layers off, as WRF's dfi_bck_init; its upwind "
+                       "transport, divergence damping and off-centering damp in the marching direction, as WRF's "
+                       "do with the step's sign",
                        "the backward pass transports every scalar with the dycore's own transport (WRF moves water "
                        "vapour with moist_adv_dfi_opt)",
                        "filtered variables are hex's prognostics (rho_zz, rho_zz*theta_m, rho_zz*u, rho_zz*w, "
                        "scalars), not WRF's (u, v, w, theta, ph, mu, moisture)",
-                       "the first frame's surface_pressure is the init's diagnostic (MPAS re-diagnoses it at the "
-                       "first physics call); the rest of the frame is the filtered state",
-                       "the forecast starts fresh from the analysis, so every land and physics field is the "
-                       "analysis's (WRF resets snow, canopy water, skin and soil to the analysis and carries the "
-                       "rest from its forward pass)"])
+                       "WRF's hydrostatic rebalance after the reset is the dycore's diagnostic rebuild (MPAS's "
+                       "equation of state)",
+                       "the forecast starts fresh from the analysis: WRF's reset surface fields follow WRF's rule "
+                       "from the forward pass's end and the analysis, and every other land and physics field is the "
+                       "analysis's (WRF carries those from the end of its forward pass)"])
     out.mkdir(parents=True, exist_ok=True)
     (out / RECEIPT_NAME).write_text(json.dumps(receipt, indent=2, default=str) + "\n")
     return rc

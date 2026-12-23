@@ -262,26 +262,27 @@ def test_the_cli_flag_reaches_the_launch():
     assert parser.parse_args(["--no-wrf-hydro-gpu-exchange"]).wrf_hydro_gpu_exchange is False
     assert parser.parse_args([]).wrf_hydro_version is None
     assert parser.parse_args(["--wrf-hydro-version", "wrf_481"]).wrf_hydro_version == "wrf_481"
+    assert parser.parse_args(["--wrf-hydro-version", "wrf_471"]).wrf_hydro_version == "wrf_471"
     with pytest.raises(SystemExit):
         parser.parse_args(["--wrf-hydro-version", "wrf_480"])
 
 
-def test_the_wrf_hydro_version_is_wrf_471_unless_asked(clean_env, tmp_path, monkeypatch):
+def test_the_wrf_hydro_version_is_wrf_481_unless_asked(clean_env, tmp_path, monkeypatch):
     route = clean_env
-    assert route.version() == "wrf_471"
+    assert route.version() == "wrf_481"
     with route.launch_scope(namelist=tmp_path / "hydro.namelist"):
-        assert route.version() == "wrf_471"
-    with route.launch_scope(namelist=tmp_path / "hydro.namelist", version="wrf_481"):
         assert route.version() == "wrf_481"
-    assert route.version() == "wrf_471"
+    with route.launch_scope(namelist=tmp_path / "hydro.namelist", version="wrf_471"):
+        assert route.version() == "wrf_471"
+    assert route.version() == "wrf_481"
     toml = tmp_path / "case.toml"
-    toml.write_text('[wrf_hydro]\nnamelist = "hydro.namelist"\nversion = "wrf_481"\n')
+    toml.write_text('[wrf_hydro]\nnamelist = "hydro.namelist"\nversion = "wrf_471"\n')
     with route.launch_scope(config=toml):
-        assert route.version() == "wrf_481"
-    with route.launch_scope(config=toml, version="wrf_471"):         # the flag overrides the table
         assert route.version() == "wrf_471"
+    with route.launch_scope(config=toml, version="wrf_481"):         # the flag overrides the table
+        assert route.version() == "wrf_481"
     with pytest.raises(ValueError, match="without --wrf-hydro"):
-        with route.launch_scope(version="wrf_481"):
+        with route.launch_scope(version="wrf_471"):
             pass
     with pytest.raises(ValueError, match="use one of"):
         with route.launch_scope(namelist=tmp_path / "hydro.namelist", version="wrf_480"):

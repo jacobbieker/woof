@@ -76,6 +76,8 @@ PORTED_PROCESSES = frozenset((
     # RADM2 / RADM2SORG (chem_opt 1/2): WRF-Chem's gas phase, Fast-TUV photolysis, anthropogenic emissions
     # (emiss_opt 3) and the MADE/SORGAM aerosol with its deposition, the WRF path's own modules.
     "emission.radm2", "photolysis.ftuv", "chem.radm2", "drydep.sorgam", "aerosol.sorgam",
+    # bio_emiss_opt = 1: WRF-Chem's simple Guenther biogenics on the RADM2 rows (the WRF path's module).
+    "emission.biogenic",
     # GOCART sulfur (gocart_simple, gocart_lite) on its prescribed background oxidant rows.
     "chem.sulfur"))
 #: Process keys the hex mesh cannot run yet, and why.
@@ -85,8 +87,8 @@ UNPORTED_PROCESSES = {
 #: ``&chem`` keys carried with their WRF meaning, and their Python types.
 INT_KEYS = ("dust_opt", "seas_opt", "dmsemis_opt", "wetscav_onoff", "vertmix_onoff", "aer_op_opt",
             "kemit", "chem_conv_tr", "aer_drydep_opt", "aer_ra_feedback", "biomass_burn_opt",
-            "plumerisefire_frq", "spacewx_epp_opt")
-FLOAT_KEYS = ("chemdt", "dust_alpha", "dust_gamma", "dust_smtune", "dust_ustune")
+            "plumerisefire_frq", "spacewx_epp_opt", "bio_emiss_opt")
+FLOAT_KEYS = ("chemdt", "dust_alpha", "dust_gamma", "dust_smtune", "dust_ustune", "bioemdt")
 #: WOOF's fire keys (woof.config.RunConfig), strings.
 STR_KEYS = ("fire_emission_mode", "plume_fire_properties", "spacewx_epp_source", "fire_diurnal_profile")
 #: WOOF's solar-proton NOx/HOx source (woof.spacewx.epp_chem) in the RADM2 rows: set here, beside the rows it
@@ -106,8 +108,9 @@ HEX_KEYS = ("chem_opt", "chem_sets", "geog_root", "aerosol_mp_coupling")
 #: WRF switches that ask for input chemistry from the rows' declared sources (woof.namelist_chem.SOURCE_KEYS).
 SOURCE_SWITCHES = ("chem_in_opt", "have_bcs_chem")
 #: WRF's anthropogenic-emission switch: emiss_opt = 3 (the eradmsorg package) enables each emission.radm2 row's
-#: first inventory, as the WRF namelist door does (woof.namelist_chem EMISSION_SWITCHES, FIRST_SOURCE_ONLY).
-EMISSION_SWITCHES = {"emiss_opt": {"emission.radm2": 3}}
+#: first inventory, and emiss_opt = 6 (gocart_ecptec) each emission.inventory (GOCART) row's, as the WRF namelist
+#: door does (woof.namelist_chem EMISSION_SWITCHES, FIRST_SOURCE_ONLY).
+EMISSION_SWITCHES = {"emiss_opt": {"emission.radm2": 3, "emission.inventory": 6}}
 #: Every key a wrf_chem block may carry.  ``chem_sources`` is WOOF's RunConfig key: a comma list that names the
 #: run's sources by hand (another inventory than a row's first, e.g. the offline ``synthetic-anthro``) and
 #: replaces the switches' choice, under the same chem law (woof.config.validate_chem_config).

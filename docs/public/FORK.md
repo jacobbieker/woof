@@ -1072,6 +1072,15 @@ rolled back by the step that produced it (Edinburgh 3 km on Metal: 257
 to 247 ms per step, byte-identical; `WOOF_HEALTH_READBACK=immediate`
 restores the per-check reads).
 
+Morrison (`mp_physics` 10 and 40): the reflectivity without the melting
+term is one GPU launch on CUDA and Metal instead of a loop over levels.
+CUDA and Metal's strict numerics keep the words. Metal's fast numerics
+(the default there) change 3 of 7,642,018 values, by at most 2 ulp (7.5e-9
+dBZ). In fast numerics a call on 49x300x300 points takes 15 ms instead of
+1.35 s on a Mac and 9.6 ms instead of 137 ms on an A6000; in strict, 525 ms
+instead of 1.19 s and 9.8 ms instead of 102 ms. The model's own equations do not
+read it; output, storm-following nests and radar tools do.
+
 ### sm_86 kernel images for the DA lanes
 
 The shipped kernel packs hold sm_89, sm_90, sm_100 and sm_120, so an Ampere
@@ -1157,8 +1166,8 @@ dicts).
   `woof_e3sm_tidal_reference_day`,
   `woof_e3sm_tidal_ssh`, `woof_e3sm_tidal_source_tracers`, `woof_e3sm_wave_drag_depth`,
   `woof_e3sm_pp_background`, `woof_e3sm_langmuir_calm`,
-  `woof_e3sm_gotm_redi`, `woof_e3sm_gotm_surface`, `woof_e3sm_gotm_length` and
-  `woof_e3sm_filter_btr_tend` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
+  `woof_e3sm_gotm_redi`, `woof_e3sm_gotm_surface`, `woof_e3sm_gotm_length`,
+  `woof_e3sm_gotm_length_search` and `woof_e3sm_filter_btr_tend` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed`, `woof_statistics_extrema` and
   `woof_analysis_empty` (MALI); the MPAS-Seaice column's
   `set_sfcflux_order`, `ice_velocity_at_cell`,
@@ -1770,13 +1779,15 @@ before, so their output words do not move. Lifted so far:
   workspace. On CUDA, 256 levels or fewer still keep them per thread, about
   1.5 KB a level: an 8 GB card runs out of memory at 128 levels.
 
-Not yet on Metal: default Thompson (`mp_physics` 8) and the aerosol-aware
-fallout (28 and 38) do not compile for columns of 769 to 1,024 levels;
-Apple's compiler stops. Nothing refuses such a run before it starts: it fails
-when the scheme's kernels are first built. The deepest column of these
-schemes tested on Metal is 300 levels; builds for up to 512 levels (and for default Thompson
-768) compile, but no column that deep has been run there. The WRF 4.4
-Thompson generation is a separate kernel and compiles at 1,024.
+On Metal, default Thompson (`mp_physics` 8) and the aerosol-aware fallout
+(28 and 38) did not compile for columns of 769 to 1,024 levels: Apple's
+compiler crashed. That one size now keeps its
+larger functions out of line. Shallower sizes compile as before. Copies of the
+same columns side by side gave the same words at 500, 750 and 1,000 levels, in
+six processes each, beside a case known to fail there.
+
+When the kernel warm-up cannot build a kernel, it now prints the kernel's name
+and the compiler's error. The run goes on until it needs that kernel.
 
 A scheme that is not lifted yet still refuses a deeper column by name in
 `woof check`; [the level table](LES.md) lists each bound. The deep per-thread
@@ -1935,7 +1946,14 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   route's `&diagnostics`. A `--physics-namelist` holding only
   `&diagnostics` keeps the default MPAS suite, from `woof hex forecast`
   and from `woof hex regional --forecast-arg`. The WOOF column route
-  refuses `&diagnostics` by name and says how to fix the request;
+  refuses `&diagnostics` by name and says how to fix the request.
+  WRF's add-on options that stack on any suite (`slope_rad`,
+  `topo_shading`, `shadlen`, `ra_sw_eclipse`, `ghg_input`, `swint_opt`,
+  `couple_farms`, `aer_opt` and its `aer_*` knobs, `solar_tsi_opt`,
+  `solar_tsi_source`, `solar_tsi_mode`; not `alb_sol`, which needs
+  `config_sfc_albedo`) also keep the default MPAS suite: `--physics slope_rad=1`
+  alone runs that suite with it, and beside any other physics choice
+  nothing changes;
 - surface inputs on the generic column seam: CLM lake, SLUCM urban on
   per-cell fractions, WUDAPT LCZ classes, Noah and RUC mosaic, Pleim-Xiu
   and the slab with their soil inits, irrigation and `topo_wind = 1`
@@ -1966,10 +1984,17 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   diffuse flux), sun and shadow are held; `swdnb` and `gsw` take the slope
   flux around the land surface, sea ice and the CLM lake service, and the
   flat flux returns after them, so history keeps it. MPAS's ocean mixed
-  layer, which runs before the land surface, reads the flat flux. The
-  RRTMG shortwave, a longwave scheme and a land surface are required;
-  checkpoints and restarts, moving regions and runs split across ranks or
-  LTS classes are refused by name;
+  layer (and the PWP columns in its slot) reads the slope flux too, as
+  WRF's ocean driver runs inside the same bracket (WRF 4.8.1
+  `module_surface_driver.F`); MPAS calls it before the land surface, so it
+  gets a bracket of its own. The RRTMG shortwave, a longwave scheme and a
+  land surface are required. Limited-area meshes run on one card, with
+  the march ending at the cut as on the column route. A checkpoint
+  (`--checkpoint-hours`, the continuation beside a correct-mode native
+  restart file) carries the held call, and a split run is bit for bit the straight run; a resume that
+  adds, drops or changes `slope_rad`/`topo_shading`/`shadlen` is refused
+  by name. An exact-mode native restart (no continuation), moving regions
+  and runs split across ranks or LTS classes are refused by name;
 - CCPP TKE-EDMF on the column seam;
 - diagnostics: `nwp_diagnostics` maxima, `p_lev`/`z_lev` levels, `tslist`
   station series, `prec_acc_dt` windows and `acc_phy_tend`, AFWA
@@ -2036,7 +2061,12 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   default (no eclipse, MPAS's fixed gases) is unchanged; `ghg_input = 0`
   (WRF's year-curve gases), either key in an MPAS namelist, a non-RRTMG or
   CPU radiation slot, and the eclipse beside FARMS, swint or couple_farms
-  are refused by name;
+  are refused by name. With `ra_sw_eclipse=1` every history frame also
+  carries WRF's eclipse fields (WRF 4.8.1 Registry package `eclipsescheme`):
+  `ECMASK` (integer), `ECOBSC`, `ELON_TRACK` and `ELAT_TRACK`, with WRF's
+  units and description text, the last shortwave call's words (ECOBSC is
+  the obscuration that call used, word for word); one-card hex checkpoints
+  carry them, as WRF's restart does; same-host ranks do not write them;
 - stochastic physics: SPP (`spp_conv`, `spp_pbl`, `spp_lsm`) on the WOOF
   column route, and `spp_pbl` on the MPAS v8.4.2 suite route (R2, opt-in
   `&spp config_spp_pbl`, `--physics config_spp_pbl=true`), which switches
@@ -2052,20 +2082,29 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   route and the MPAS v8.4.2 suite route (R2), where the depth is the
   suite's `hpbl`;
 - WRF-Solar MAD-WRF's hydrometeor tracers (`madwrf_opt = 2`) on the MPAS
-  v8.4.2 suite route (R2, one card, global mesh, CUDA; opt-in `&madwrf
-  config_madwrf_opt = 2` with `config_tracer_pblmix = 0`, or `--physics
-  config_madwrf_opt=2 --physics config_tracer_pblmix=0`). `tr_qc`, `tr_qi`
+  v8.4.2 suite route (R2, one card, global mesh, CUDA or Metal; opt-in `&madwrf
+  config_madwrf_opt = 2`, or `--physics config_madwrf_opt=2`). `tr_qc`, `tr_qi`
   and `tr_qs` are rows after the Registry scalars that ride MPAS's scalar
   transport. They start as the forecast's qc/qi/qs, which come from the first
   guess when it carries them. While the run is younger than
   `config_madwrf_dt_nudge` minutes, the WRF route's `Cloud_tracer_nudge`
-  kernel relaxes qc/qi/qs toward them before each microphysics call. Each
-  history frame carries the tracers. Refused by name: `madwrf_opt = 1`
-  (needs `mp_physics = 96`), `madwrf_cldinit` (metgrid's cloud
-  observations), WRF's default `tracer_pblmix = 1` (the post-PBL tracer
-  mixing is not run on the appended rows), Kessler or no microphysics, and
-  limited-area, multi-card, checkpointed, local-time-stepping, chemistry,
-  LES, SPPT/SKEB, IAU, nudging and non-CUDA runs;
+  kernel relaxes qc/qi/qs toward them before each microphysics call. With
+  `config_tracer_pblmix = 1` (WRF's default), right after each PBL call
+  the WRF route's tracer `diff4d` (WRF's post-PBL tracer mixing) mixes the
+  tracer rows with the PBL's exchange coefficient (`kzh`), on the PBL's
+  `dz_p`, `rho_p` and step. The rates are held between PBL calls and enter
+  the tracer rows' sources as MPAS couples a PBL moisture rate
+  (`rate * rho_zz`). `config_tracer_pblmix = 0` leaves the tracers
+  advected only. Each history frame carries the tracers. This route's own
+  checkpoints (`--checkpoint-hours`, `--restart-from`) carry the tracer
+  rows, the nudge clock and the held PBL rates, so a split run equals the
+  straight run word for word; a resume that drops, adds or changes `&madwrf`
+  is refused by name. Refused by name:
+  `madwrf_opt = 1` (needs `mp_physics = 96`), `madwrf_cldinit` (metgrid's
+  cloud observations), `tracer_pblmix = 1` with no PBL scheme, Kessler or
+  no microphysics, and limited-area, multi-card, moving-region, native
+  MPAS restart, local-time-stepping, chemistry, LES, SPPT/SKEB, IAU, nudging and
+  runs on a backend without a GPU device (host);
 - WRF diffusion and advection settings (`diff_opt`, `khdif`, `kvdif`,
   `c_s`, `mix_full_fields` and the `*_adv_order` options) pass on hex
   only where MPAS-A runs the same operator (`diff_opt=0` with
@@ -2102,6 +2141,20 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   cases (graded, terrain-driven and a global 120-30 km mesh) and the
   transition-band diagnostics. The step is set by the smallest cell, so
   a graded mesh costs about what its finest cells cost;
+- TKE that a boundary layer transports itself now reaches the hex dynamics:
+  EEPS (`bl_pbl_physics = 16`) and MYNN with `bl_mynn_tkeadvect = true`.
+  Both write it on the model state, which WRF's dynamics then transports.
+  Hex's physics works on a copy, and the change was not handed back, so
+  the transported TKE stayed at zero and the scheme started again from it
+  every step. MYNN's option has therefore weakened the mixing on hex
+  instead of adding transport in every release since 1.1.0, the first
+  that had it there, and EEPS has mixed too little on hex since it
+  arrived in 1.1.6. The fields K-epsilon-theta2 (`17`) carries reach the
+  dynamics too; its mixing does not read them. In a test of eight columns over 20
+  one-minute steps the exchange coefficient was 17 times (EEPS) and 9
+  times (MYNN) too small. The WRF route and MYNN's default (`false`) are
+  not affected. A column-route checkpoint made by an earlier build is
+  refused, as after any change to the physics seam;
 - an option matrix that runs generic-seam column options through a real
   hex forecast on CUDA and Metal. Every row runs, is refused by name
   with its reason, or records its failure: CAM radiation is refused on
@@ -2139,6 +2192,32 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   (5) and RUC (9) run on both backends, ungraded because the baseline
   has no run on that init; Pleim-Xiu (no `landusef` in the surface
   statics) and SSiB (3 levels) are refused by name.
+  A third file (`option-matrix-summer.json`) has the CUDA rows again on a
+  5 km, 149-level summer convection case (3,531 cells, 1 h). 94 of its 105
+  rows run within the baseline's budget tolerances, 10 are refused by name and one stops. New against the first file:
+  KF-CuP, RUC (on the case's four soil levels) and mp38 run.
+  Five rows were run later and are compared with their own baseline run (`later_baseline` in the file): `pbl.eeps`, which
+  stopped with non-finite fields after 34 minutes until its transported TKE went back to the dynamics (see above);
+  Rcongen (mp29), with its coefficient table; `drag.gsl`; `topo_wind.jimenez`; and `urban.slucm`, which
+  stops at the first step with WRF's own error, because this case's lowest layer is too thin for the
+  city's displacement height and roughness.
+  Eta (mp95) and MAD-WRF (mp96) are left out: they were refused when the
+  file was made and are admitted since. Slab and Pleim-Xiu
+  are refused there, for the soil levels. Run separately on their own soil levels (not in the file), both
+  put far too much water into the air: over the hour, water in the air
+  plus rain rose by 0.8 mm (slab) and 1.5 mm (Pleim-Xiu) more than with
+  the baseline's Noah-MP. (An earlier version of this page said they evaporate 47 and
+  38 times what Noah-MP does. That was wrong: the matrix took the mean of
+  the first and last frame's flux, and the first step's is far too
+  large.) The hex route gives them no moisture availability, so both take
+  the default of 1. For slab that is a wet surface everywhere; whether it
+  explains Pleim-Xiu too is not shown. Treat both as not usable on hex
+  over land.
+  Their failure of the matrix's water budget came from that estimate too.
+  The matrix now sums evaporation over every step. No row in the evidence
+  files had failed on water, so no verdict there turns into a pass;
+  the published water residuals still hold the old estimate, and rows are
+  only compared with a baseline counted the same way.
   Eta (mp95, species row qv, qt) and MAD-WRF (mp96, qv, qc, qi, qs) are
   no longer refused for their species row, which the recorded rows above
   predate. A row that does not begin qv, qc, qr reads the init species it
@@ -2147,8 +2226,20 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   Neither scheme writes a reflectivity in WRF, so their history frames
   carry the allocated zero `refl10cm`. On a 2,562-cell global case (55
   levels, 1 h, CUDA) both run, and a resume from the 30 min checkpoint
-  matches the straight run word for word. MAD-WRF over Grell-Freitas or
-  Kain-Fritsch convection is still refused by the cumulus pairing.
+  matches the straight run word for word. MAD-WRF runs under Grell-Freitas
+  and Kain-Fritsch convection too, on this route and on the WRF route, with
+  WRF's KF contract for its package (qi and qs separate, no qr: KF folds its
+  rain into qc).
+  WRF-Solar's MAD-WRF options run as WRF runs them (`--physics madwrf_opt=1
+  --physics use_mp_re=0`, WRF's `mp_physics = 96` rule; `--physics
+  madwrf_opt=2`, opt-in). Under `madwrf_opt = 2` the engine's `tr_qc`,
+  `tr_qi` and `tr_qs` ride the species row, start equal to the starting qc,
+  qi and qs (real.exe's `Init_madwrf_tracers`, on the init the door
+  augments), and the column seam calls the WRF route's `Cloud_tracer_nudge`
+  before each step's microphysics while the run is younger than
+  `madwrf_dt_nudge` minutes (the WRF route's kernel; Metal runs it through
+  woof's translator, as it runs the WRF route's). `madwrf_cldinit = 1`, and `madwrf_opt = 2`
+  on a limited-area mesh, are refused by name.
 
 Limits: the MPAS v8.4.2 suite route (R2) takes a subset of these, and
 refuses the rest by name. WRF's adaptive time step (`--adaptive-timestep`)
@@ -2324,6 +2415,21 @@ of input decides that, in the kernel too. Runs on a card are unchanged.
 A moving run killed after a move that stayed in memory resumes from the seal its forecast wrote since. Before, `--resume`
 looked only at states up to that move, so it went back past the move, or refused when there was none.
 
+On time-step classes a moving run's recovery seals now keep each class's own state, so a killed run resumes word for word
+(it was 0.024 K rms off in theta after 30 min). A checkpoint's class files hold only the words that differ from the
+global carrier and leave out the mesh. On a 16,800-cell run with
+three classes that is 238 MB beside a 525 MB carrier, where the full form took 1.7 GB. Class files written before are still read; older versions refuse the new ones. A run on
+time-step classes still resumes from a seal or checkpoint without class files, and says in one line that it does not
+continue word for word.
+
+`woof hex moving run --repeatable-moves` (off by default) makes the region's moves depend on the forecast alone: a wanted
+move lands `--move-lead-checks` checks later and the forecast waits there for its member. By default a move that can wait
+is put off while its member is being prepared, so a busy machine can change when the region moves. There is
+no `--member-fallback` in this mode, because it picks among the members that happen to be prepared. A numerical failure
+is retried from the last seal `--max-retries` times; then the run ends with
+`segment N failed M times; stopping (--repeatable-moves has no member fallback)`. A member that fails or takes longer than `--hold-for-member-seconds` ends it with a line naming the member, the move's
+time and the reason. `--resume` continues either from the last seal.
+
 ### Moving the hex fine region on conditions
 
 `[hex_refine]` (`woof/hex/refine_policy.py`) decides when a moving run's one fine region should move onto a storm
@@ -2436,6 +2542,70 @@ notice (MPAS `physics_wrf/LICENSE`, `woof/data/cam3/README.md`). They are
 fetched, never redistributed. The decoder is Apache-2.0 with no new
 dependencies.
 
+### Hex MPAS CAM radiation on the GPU (R2 suite route)
+
+`config_radt_lw_scheme = 'cam_lw'` and `config_radt_sw_scheme = 'cam_sw'` now
+run on CUDA on the MPAS v8.4.2 suite route without the native MPAS library
+(the ported framework and its resident GPU glue). Before, the route refused
+them by name. The numerics are `cam_rad_v842`, the existing transcription
+of MPAS-A v8.4.2 `module_ra_cam.F`, `module_ra_cam_support.F` and the CAM
+branches of the radiation drivers. `woof.hex.mpasphys.cam_rad_resident_v842`
+binds it to the route:
+
+- camradinit runs once from physics_init, after the ozone climatology, as
+  MPAS orders it. It reads the rw-mpas decoder's raw tables and writes
+  the pools camradinit writes (`pin`, `ozmixm`, `m_hybi`, `m_ps` and both
+  time levels of `aerosols`).
+- Each radiation call builds MPAS's driver frame from the device pools.
+- The absorptivity and emissivity carriers (`abstot`, `absnxt`, `emstot`)
+  stay on the card for the whole run, as MPAS keeps them in driver arrays.
+
+When a native MPAS library is given, the same table entry hands over to the
+native-pool binding that was already there.
+
+On Metal the unit goes through the facade's translator. Its six
+oracle-local SAVE hooks are bound to their defaults there, because Metal
+cannot hold one reference that may be device or thread memory; a forecast
+never sets them. The Metal gate runs after merging (see the PR).
+
+The CAM unit compiles with NVRTC `--Ofast-compile=min`. NVRTC's default
+optimisation of this one 14,000-line unit needed 13-15 GB of host memory
+and more than 15 minutes; `min` takes about 0.6 GB and 3 minutes, and it
+changes no word.
+
+What is refused:
+
+- A CAM run that restarts from a checkpoint. MPAS v8.4.2 never writes the
+  carriers to its restart pools.
+- A CAM run on a mesh with halo cells.
+
+Evidence: with `WOOF_HEX_CAM_CAPTURE=DIR`, a forecast writes camradinit's
+pool words and every camrad call's complete inputs and outputs.
+`components/hex/tests/cam_rad_oracle/replay_native.py` builds gfortran
+MPAS v8.4.2, using the pinned unmodified sources and the witness capture's
+flags. It runs camradinit on the forecast's own mesh words, then runs
+`camrad` on every captured input record in order, and compares every word.
+On x1.2562 (2,562 cells, 55 levels) a 3 h strict, exact-mode forecast made
+12 CAM calls, 6 shortwave and 6 longwave, with `config_camrad_abs_update =
+'01:00:00'`. The comparison was BITWISE: 0 of 192,769,469 words differ.
+That count covers the module words after camradinit (2,745,381),
+camradinit's pool writes (3,673,967), every camrad argument after every
+call (183,604,740) and the module words after the last call. On the
+gfortran witness's 30 synthetic records, `cam_rad_oracle/replay_cuda.py`
+also has 0 differing defined words on CUDA. A default (fast) 1 h forecast
+runs to the end.
+
+What is not covered:
+
+- The pool-to-driver copies (`radiation_*_from_MPAS` and `_to_MPAS`) are
+  the transcription's own. The replay starts at camrad's argument list.
+- In a longwave call, MPAS's `taucldc`/`taucldi` hold an uninitialized
+  native allocation's words. No pool receives them, so they are counted
+  apart and never compared.
+
+`cam_lw`/`cam_sw` take the GPU like every other ported scheme. The default
+suites select RRTMG, so no default changed.
+
 ### Hex warm-pool cumulus bias and the New Tiedtke opt-in
 
 The default hex `convection_permitting` suite's Grell-Freitas cumulus is a known regional bias over warm-pool
@@ -2519,8 +2689,18 @@ global run is unchanged, word for word.
   cell on both routes.
 - **Refused by name:** a turbine beyond the cut (more than two equal-area
   radii from its nearest centre) or in the specified/relaxation zone; there is
-  no silent move to the nearest edge cell. Trim the table to the region: the
-  national `uswtdb` inventory is not cropped, so on a region it is refused.
+  no silent move to the nearest edge cell, so trim a TABLE to the region.
+- **Inventory cropped:** `--wind-farms uswtdb` (the national inventory) is
+  cropped to the region first, as the WRF route keeps a domain's interior
+  turbines of an inventory: a turbine is kept exactly when the placement
+  above would accept it (nearest cell interior, within two equal-area radii;
+  a turbine equidistant from two centres goes to the lower-numbered cell,
+  as in placement), and every other is dropped. The run's `WIND_FARMS`
+  attribute and `wind-farms.json` carry `inventory_crop` with
+  `input_turbine_count`, `turbine_count` (kept), `outside_domain_count`
+  (dropped), `beyond_mesh_count` and `boundary_zone_count`; a region with no
+  inventory turbine runs without farms and says so there. A global run is
+  unchanged.
 - **Still refused:** a partitioned or multi-rank run (no rank owns a turbine's
   column across a partition), a PBL other than MYNN, and `--wind-farms` on a
   regional WOOF-ArWen run.
@@ -2537,10 +2717,24 @@ TDFI (3) on the MPAS suite route, the hex default, on one card (CUDA, or Metal t
 step from a fresh start (`woof/hex/dfi.py`):
 
 - **Setting it:** `woof hex forecast --dfi-opt 1 [--dfi-nfilter N]
-  [--dfi-cutoff-seconds S] [--dfi-fwdstop-seconds S]`; WRF's defaults
-  (filter 7, Dolph; 3600 s cutoff; a 3600 s window). WRF's limits on the
-  controls apply (`woof.dfi_control`), and the window midpoint must be a
-  whole number of steps.
+  [--dfi-cutoff-seconds S] [--dfi-fwdstop-seconds S] [--dfi-savehydmeteors 1]`;
+  WRF's defaults (filter 7, Dolph; 3600 s cutoff; a 3600 s window). WRF's
+  limits on the controls apply (`woof.dfi_control`), and the window midpoint
+  must be a whole number of steps. The same controls come from a WRF
+  namelist: `--dfi-namelist namelist.input` reads `&dfi_control` (dfi_opt,
+  dfi_nfilter, dfi_cutoff_seconds, dfi_savehydmeteors and the
+  `dfi_bckstop_*`/`dfi_fwdstop_*` dates) with WRF's own importer, reading the
+  dates against `&time_control`'s `start_*` or, without them, the run's
+  analysis (a namelist whose start differs from the analysis is refused).
+  `woof go` with `[model] engine = "hex"` reads WRF's DFI keys from `[shared]`
+  or the `[[domain]]` and passes them to the forecast door; a hex go run is a
+  limited-area region, so it runs DFL, and `dfi_opt` 2 and 3 are refused there
+  by name. WRF's other DFI keys are read only where hex does what they say:
+  `time_step_dfi = -1`, `moist_adv_dfi_opt = 0` and `dfi_constant_bc = false`
+  (anything else is refused by name); `dfi_write_filtered_input`,
+  `dfi_write_dfi_history` and `dfi_time_dim` take any value, because every hex
+  run keeps its filtered start (`dfi-filtered.pkl`, and the forecast's first
+  frame) and its legs' frames.
 - **What runs:** a filter leg integrates forward over the window, summing
   hex's prognostic state (rho_zz, rho_zz theta_m, rho_zz u, rho_zz w and every
   scalar, the scalars floored at zero as WRF floors moisture) after every
@@ -2556,11 +2750,36 @@ step from a fresh start (`woof/hex/dfi.py`):
   schedule come from the Rust DFI runtime (`tools/dfi-runtime`), which is
   word-checked against compiled WRF `dfi.F` for every `dfi_nfilter`; the sums
   and the normalisation run in the WRF route's `dfi.cu` row kernels.
+- **The surface after the filter (WRF's `dfi_array_reset`):** the filtered
+  start takes WRF's reset surface fields, from the forward pass's start (the
+  analysis) and its end, by WRF's rule (the WRF route's `dfi_reset.cu`): snow,
+  snow depth, snow cover and canopy water are the larger of the two; skin
+  temperature, soil temperature and soil moisture (RUC also qvg, tsnav,
+  soilt1, smfr3d and keepfr3d) are the analysis's wherever the reset snow
+  cover is zero, and keep the pass's end value under snow. With
+  `dfi_savehydmeteors = 1` every one is the analysis's. The reset goes into the
+  physics pools before the physics initialisation reads them.
+- **`dfi_savehydmeteors = 1`:** as WRF's `dfi_save_arrays` and
+  `dfi_array_reset`, only water vapour among the scalars is filtered; every
+  other scalar (hydrometeors, number concentrations, aerosols) is the
+  analysis's, floored at zero, at the start of the forward filter pass and in
+  the filtered state. For DDFI and TDFI the backward leg also records where the
+  analysis was saturated (relative humidity 1, or cloud water or ice above
+  1e-6), and the filtered vapour is raised to saturation there, with WRF's
+  saturation formula at hex's temperature and pressure; theta_m is held, as
+  WRF holds its moist theta.
+- **The first frame's `surface_pressure`:** a filtered start writes MPAS's
+  surface pressure diagnostic (the microphysics driver's formula) from the
+  filtered state into the pools after the physics initialisation, so the
+  forecast's first frame carries the surface pressure of the state it
+  starts from.
 - **Differences from WRF:** WRF filters its own variables (u, v, w, theta,
-  geopotential, mu, moisture); hex filters its prognostics. WRF resets snow,
-  canopy water, skin and soil fields to the analysis after the filter; here
-  they, and the physics, chemistry, stochastic and coupled-component state,
-  continue from the unfiltered integration at the midpoint.
+  geopotential, mu, moisture); hex filters its prognostics. After DFL the
+  fields WRF does not reset (the rest of the land, physics, chemistry,
+  stochastic and coupled-component state) continue from the unfiltered
+  integration at the window midpoint, where WRF carries them from the end of
+  its forward pass. WRF's hydrostatic rebalance after the reset is the
+  dycore's own diagnostic rebuild (MPAS's equation of state).
 - **DDFI and TDFI:** `woof hex forecast --dfi-opt 2|3
   [--dfi-bckstop-seconds -S] [--dfi-fwdstop-seconds S]`, global meshes. The
   backward stop defaults to -3600 s and the forward stop to the one that
@@ -2576,39 +2795,45 @@ step from a fresh start (`woof/hex/dfi.py`):
      from that state, its clock started where the state is valid (before the
      analysis), filtered over the forward window.
   3. *forecast*: a fresh start from the analysis with the filtered state in
-     place of the analysis's dycore state; land, physics and clocks start from
-     the analysis. Each hand-over is bound to the run's init file (sha256) and
-     to the time it is valid at.
+     place of the analysis's dycore state and WRF's reset surface fields; the
+     other land and physics fields and the clocks start from the analysis.
+     Each hand-over is bound to the run's init file (sha256) and to the time
+     it is valid at.
 - **The backward integration:** MPAS's adiabatic, inviscid equations are
   reversible, so integrating backward by `dt` is integrating forward by `dt`
   the state with its velocities reversed (rho_zz u, rho_zz w and the saved
   normal and vertical velocities) on a sphere turning the other way (fEdge,
   fVertex, fCell, and u_init/v_init, negated), then reversing the velocities
   back. The backward leg does that with the dycore's own kernels and a
-  positive step, so no kernel or step assertion changes, and every
-  dissipative term (the third-order upwinding and the monotonic limiter in
-  transport, divergence damping, acoustic off-centering, mixing, the damping
-  layers) damps in the direction the pass marches: the sign of the step on
-  the upwind dissipation that the WRF route's negative step carries
-  (`woof.core.advection.time_direction`). A non-finite state stops the leg
-  with the time it was reached.
-- **Refused by name (later phases):** `dfi_savehydmeteors = 1`, the WOOF
-  column route, the host backend, the adaptive step, LTS, same-host
-  ranks, moving regions, IAU, and a run that is itself a restart or a DA
-  insert; for DDFI and TDFI also limited-area runs (no boundary values precede
-  the analysis) and `--chemistry-config`.
-- **More differences from WRF (DDFI and TDFI):** WRF's backward pass turns
-  diffusion and damping off and moves water vapour with `moist_adv_dfi_opt`;
-  hex keeps the dycore's mixing and damping (each damping in the marching
-  direction) and transports every scalar with its own transport. The
-  forecast's land and physics are the analysis's throughout (WRF resets snow,
-  canopy water, skin and soil to the analysis and carries the rest from its
-  forward pass).
-- **The first frame's `surface_pressure`:** the route publishes MPAS's own
-  diagnostic, which at the start is the init file's until the first physics
-  call re-diagnoses it. A DDFI or TDFI forecast's first frame therefore
-  carries the analysis's surface pressure beside the filtered state; every
-  later frame is diagnosed from the run.
+  positive step, so no kernel or step assertion changes. As WRF's
+  `dfi_bck_init` sets `damp_opt = 0`, `diff_opt = 0`, `diff_6th_opt = 0` and
+  `km_opt = 1`, the backward leg's dycore runs with MPAS's switches for those
+  terms off: horizontal mixing (`config_horiz_mixing`, the Smagorinsky and
+  fourth-order viscosities), the CAM upper viscosity (`config_mpas_cam_coef`),
+  the upper w and u Rayleigh layers (`config_xnutr`,
+  `config_rayleigh_damp_u`), the eddy sponge and LES diffusion; the leg's
+  receipt lists what it switched. What WRF keeps, the leg keeps, each damping
+  in the direction the pass marches: the third-order upwinding and the
+  monotonic limiter in transport (the sign of the step on the upwind
+  dissipation that the WRF route's negative step carries,
+  `woof.core.advection.time_direction`), divergence damping (`config_smdiv`,
+  WRF's smdiv) and the acoustic off-centering (WRF's epssm). A non-finite
+  state stops the leg with the time it was reached. On the x1.2562 global case (`--dt 300`), a 1 h backward leg
+  followed by a 1 h forward dycore-only return misses the analysis by
+  RMS(miss)/RMS(1 h change) rho 0.45, rho_zz theta_m 0.87, rho_zz u 0.69,
+  rho_zz w 0.98, scalars 0.31 with these switches, against 0.50, 0.88, 0.77,
+  0.99 and 0.31 with the mixing and damping kept; what remains is the
+  dissipation WRF also keeps, and the forward return's own mixing.
+- **Refused by name (later phases):** the WOOF column route, the host backend,
+  the adaptive step, LTS, same-host ranks, moving regions, IAU, and
+  a run that is itself a restart or a DA insert; for DDFI and TDFI also
+  limited-area runs (no boundary values precede the analysis) and
+  `--chemistry-config`.
+- **More differences from WRF (DDFI and TDFI):** WRF moves water vapour in
+  its backward pass with `moist_adv_dfi_opt`; hex transports every scalar with
+  the dycore's own transport. The fields WRF does not reset after the forward
+  pass are the analysis's in the forecast (WRF carries them from the end of
+  its forward pass).
 
 ### Thompson cloud-collection table overrun (OB1)
 
@@ -2687,6 +2912,8 @@ and `use_oceanuv`, all off (GFS v17 runs uncoupled), and the binary64 surface gr
 Defaults are unchanged. Only the surface-group kernels read them: the `gfs_v17` suite host builds its settings
 with all three off (the binary32 group refuses them on), because NSST, the PBL and `GFS_surface_generic_post` do not read them yet, and the NSST
 state and its `xlon`/`sinlat` inputs stay in `woof.ocean.nsst`, not in the surface buffer.
+The switches also run on Metal; `tests/test_gfs_surface.py` checks the flux switches and the ocean current
+against words recorded on CUDA (strict numerics), on either backend.
 
 ### Binary32 words of the GFS v17 physics kernels (reference fixtures)
 
@@ -2708,6 +2935,18 @@ The words are fast-numerics words of one card architecture (recorded in each fil
 `tests/test_binary32_words.py` checks them on CUDA cards of that architecture and skips them elsewhere.
 Nothing in a forecast changes. The entries still take the one nominal cell spacing they read today (SA-TKE-EDMF's
 `dx_dy` with a per-column map factor; SAMF reads the cell area).
+
+## Resuming a hex checkpoint on another woof build
+
+- A hex checkpoint from the column route (`--physics-suite arwen_*`,
+  `tempo_edmf` or `--physics`) resumes on the build that wrote it. Another
+  build's is refused, naming the engine source files that differ.
+- `--restart-other-build` (off by default) goes on from it, moving regions
+  included. Fields, shapes, mesh, physics options and the recorded numerics
+  mode still have to match; exact mode refuses even with the option. Older
+  checkpoints do not record a numerics mode, and the run says so.
+- Results may differ from an uninterrupted run. The receipt and later
+  checkpoints record both builds and the files that differ.
 
 ## Chemistry, smoke and fire
 
@@ -2734,7 +2973,8 @@ values, equilibrium, Wesely and SORGAM dry deposition, and Fast-TUV
 photolysis (`phot_opt = 3`). Anthropogenic emissions (`emiss_opt = 3`)
 take EDGAR v8.1 AP inventory frames (CC-BY-4.0), speciated onto RADM2.
 The bulk GOCART rows take the same inventory through WRF's `emiss_opt = 6`
-arithmetic (BC, OC, SO2, and PM2.5/PM10 split so the PM outputs close on
+arithmetic, and a WRF namelist with `chem_opt = 300, emiss_opt = 6` imports
+onto them (BC, OC, SO2, and PM2.5/PM10 split so the PM outputs close on
 the inventory); the key-free `anthro_pm` set adds them to
 `gocart_primary` and `smoke` for urban PM2.5 and takes EDGAR by default
 when `chem_sources` names no inventory. Inventory frames are averaged over
@@ -2749,7 +2989,18 @@ when the files are absent or the domain leaves Europe. CAMS-REG has no
 BC/OC fields, so its whole PM2.5 goes to the unspeciated rows. The reader
 follows ECCAD's documented format and has not been checked against a
 real file.
-Namelists with `chem_opt = 1, 2` import. Aerosol feedback on radiation
+Namelists with `chem_opt = 1, 2` import. With `bio_emiss_opt = 1` (opt-in, `[shared]` or the namelist), RADM2 and
+RADM2SORG add WRF-Chem's simple Guenther biogenic emissions:
+isoprene, terpenes as OLI, other VOCs and soil NO, from the USGS land
+class, the lowest level's temperature and the surface sunlight. The
+fluxes are recomputed every `bioemdt` minutes, which is WRF's
+`stepbioe`. These are WRF's `module_bioemi_simple.F` and
+`add_biogenics`, word for word against WRF v4.8.1 (5 cases, every USGS
+class, summer and winter factors). WRF's double add of `ket` is kept.
+The scheme needs USGS land use, and other datasets are refused, because
+WRF reads the class number through USGS tables whatever the dataset. It
+reads no input data. BEIS (2) and MEGAN (3, 4) need input datasets and
+are refused by name. Aerosol feedback on radiation
 (`aer_ra_feedback`, legacy RRTMG only) uses optical properties, and
 multimode aerosol activation uses a solver, both written clean-room from
 the published methods and checked black-box. `so2so4_qc_threshold` is an
@@ -2821,8 +3072,12 @@ regional model: dust, sea salt, dry deposition, vertical mixing, settling,
 ageing, wet deposition, optics and GOCART sulfur on its prescribed
 background oxidants (also with `chem_in_opt = 0`). RADM2 and RADM2SORG (`chem_opt = 1, 2`)
 run there with their emissions, input chemistry, regional boundary
-values, fire smoke and plume rise, aerosol feedback on radiation and
-Thompson aerosol coupling, also on the MPAS v8.4.2 suite route. An MICM
+values, fire smoke and plume rise and aerosol feedback on radiation,
+also on the MPAS v8.4.2 suite route, except the radiation feedback and
+regional boundary values. The GOCART and dust sets (`chem_opt = 300, 401`,
+`gocart_primary`, `gocart_lite`) can set the Thompson aerosol numbers
+(`aerosol_mp_coupling = "diagnose"`); on the suite route that needs
+`mp_thompson_aerosols` and `chem_in_opt = 1`. An MICM
 gas-phase option (NCAR MUSICA's Rosenbrock solver) is word-exact to its
 oracle; its photolysis is the `j_max` form by default, or a port of NCAR
 TUV-x v0.17.0 under `"photolysis": "tuvx"` (input files are fetched,
@@ -2930,11 +3185,19 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   land-model grid and the routing grid, subsurface and overland routing,
   Muskingum-Cunge and diffusive-wave channels, the groundwater bucket,
   level-pool reservoirs and `hydro.namelist`. Each piece is bitwise against
-  WRF 4.7.1's `hydro/`.
+  WRF 4.7.1's `hydro/`, and the routing against WRF 4.8.1's where they
+  differ (the next item).
   Also ported: the 2-D groundwater model (`GWBASESWCRT = 3`),
   `rt_option = 2`, reservoir `lake_option 3` (on the diffusive wave and on
   Route_Link reaches), Route_Link reaches and their compound channels
-  (`compound_channel`), and `IMPERV_ADJ` (impervious retention depth). It is
+  (`compound_channel`), `IMPERV_ADJ` (impervious retention depth) and
+  `UDMP_OPT = 1`, the National Water Model's user-defined mapping
+  (udmap_file's spatial weights, drive_CHANNEL_RSL and the NHDPlus bucket
+  with `GWBASESWCRT` 1 or 4 and `bucket_loss`, bitwise against WRF
+  4.8.1's and 4.7.1's `hydro/`; as in WRF, each udmap_file entry lands one
+  routing cell north-east of its index under the WRF coupling) with
+  streamflow nudging (`&NUDGING_nlist`, without temporal persistence,
+  bitwise against WRF 4.8.1 built with `WRF_HYDRO_NUDGING`). It is
   wired into the forecast route (`--wrf-hydro`, `[wrf_hydro]`), and into
   hex through a conservative cell-to-routing-grid exchange. Unported
   `hydro.namelist` options are refused by name.
@@ -2958,15 +3221,20 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   files), WRF restart (`wrfrst`) warm starts with `--wrf-hydro` and hex
   checkpoints with WRF-Hydro stay refused. Checkpoints of runs without
   `--wrf-hydro` are unchanged.
-- `--wrf-hydro-version wrf_481` (`[wrf_hydro] version = "wrf_481"`,
-  opt-in) follows WRF 4.8.1's `hydro/` instead. Only one routed word
-  differs from 4.7.1: on Route_Link reaches (`channel_option` 1 or 2) a
-  lake's reservoir reach passes its outflow downstream. WRF 4.7.1 overwrites
-  that outflow with zero, so the lake's water never leaves it. The 4.8.1
-  route also reads an empty `diversions_file`. A named one is refused,
-  because diversions act only under `UDMP_OPT = 1`. The default stays
-  `wrf_471`, word for word. Graded bitwise against WRF 4.8.1's `hydro/`
-  compiled whole (reach routing and the coupled reach variants).
+- The routing follows WRF 4.8.1's `hydro/` by default
+  (`--wrf-hydro-version wrf_481`, `[wrf_hydro] version = "wrf_481"`,
+  `WOOF_WRF_HYDRO_VERSION`; the default since 2026-12-23, by user
+  decision). Only one routed word differs from 4.7.1: on Route_Link reaches
+  (`channel_option` 1 or 2) a lake's reservoir reach passes its outflow
+  downstream. WRF 4.7.1 overwrites that outflow with zero, so the lake's
+  water never leaves it (a WRF 4.7.1 quirk, fixed upstream in 4.8.1).
+  4.8.1 also reads an empty `diversions_file`. A named one is refused,
+  because diversions act only under `UDMP_OPT = 1`. `--wrf-hydro-version
+  wrf_471` keeps WRF 4.7.1's words, word for word (the default before
+  2026-12-23). Runs without `--wrf-hydro`, and coupled runs without
+  Route_Link lakes, are unchanged. Graded bitwise against WRF 4.8.1's
+  `hydro/` compiled whole (reach routing and the coupled reach variants,
+  which run on the default).
 - Hex's cell-to-grid exchange runs on the GPU by default. The overlap
   weights stay on the device and nothing goes through the host at the LSM
   step. Its words match the host route's on the same machine: it sums in
@@ -2978,7 +3246,9 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   and the whole coupling cycle from 528 to 196 ms. On the M3 Max it went
   from 15-27 ms to 4 ms; there the routing (about 650 ms) dominates.
 - Hex's MPAS v8.4.2 suite route (the default) couples WRF-Hydro to Noah
-  (`config_lsm_scheme = 'sf_noah'` on hex-cuda) with the same `--wrf-hydro`.
+  (`config_lsm_scheme = 'sf_noah'` on hex-cuda) with the same `--wrf-hydro`,
+  on CUDA and on Metal (the facade translates the WRF_HYDRO build as it
+  does the default one).
   MPAS ships WRF's Noah with its `#ifdef WRF_HYDRO` blocks, so the route's
   Noah port has a WRF_HYDRO build, compiled only for a coupled run: the
   ponded head joins the water offered for infiltration, the infiltration
@@ -3083,7 +3353,25 @@ In the 12 h Rockies case above (a winter night) it changed the mean 10 m wind of
 does: its scale-aware weights, plume widths and count, the 3 to 12 km taper of its mass flux, its TKE decay
 time and, in the `gsd_41` version, the length its subgrid cloud uses. Unset, it reads the mesh's finest spacing, so coarse cells get a fine cell's plumes. In the Rockies case
 above (6 h of a winter night, with little convection) MYNN and the gust together changed the mean 10 m wind of no cell size by more than
-0.002 m/s. A daytime convective case has not been compared. Refused with `pbl3d_opt = 1`.
+0.002 m/s. Refused with `pbl3d_opt = 1`.
+
+A daytime case, 6 h from local noon in July on the same Rockies mesh (cells of 3.3-21.8 km), mean
+sensible heat flux 220-350 W/m2, a 1.7-2.6 km deep boundary layer and convective rain, shows no clear effect either. "Noise" is the same run with
+its one spacing changed by a millionth. Root-mean-square change from the run with one spacing, hourly over the 6 h:
+
+| cells | 10 m wind, m/s: gust and MYNN / noise | 2 m temperature, K | boundary-layer height, m |
+|---|---|---|---|
+| under 3.5 km | 0.47 / 0.42 | 0.40 / 0.35 | 190 / 171 |
+| 3.5-5 km | 0.44 / 0.41 | 0.42 / 0.40 | 202 / 221 |
+| 5-8 km | 0.40 / 0.36 | 0.42 / 0.39 | 212 / 203 |
+| 8-12 km | 0.30 / 0.24 | 0.36 / 0.29 | 147 / 118 |
+| 12-16 km | 0.21 / 0.18 | 0.28 / 0.23 | 159 / 127 |
+
+Most changes are 5 to 25 % larger than the one noise run's. The means move little and with no pattern in the cell size:
+the 10 m wind by at most 0.022 m/s, the heat flux by 0.4 W/m2, the 2 m temperature by 0.034 K, the boundary-layer
+height by 17 m (under 3.5 km, where the spacing hardly changes; noise 5 m). MPAS's own MYNN and surface layer, run
+with each cell's spacing and with 3 km everywhere, do the same: up to 1.6 times their noise, means within 0.004 m/s
+and 3 m. With one noise run, a small effect cannot be ruled out.
 
 ### Blowing-snow sublimation (opt-in, not WRF)
 
@@ -3883,8 +4171,8 @@ friends). So far:
   `woof_e3sm_tidal_reference_day`,
   `woof_e3sm_tidal_ssh`, `woof_e3sm_tidal_source_tracers`, `woof_e3sm_wave_drag_depth`,
   `woof_e3sm_pp_background`, `woof_e3sm_langmuir_calm`,
-  `woof_e3sm_gotm_redi`, `woof_e3sm_gotm_surface`, `woof_e3sm_gotm_length` and
-  `woof_e3sm_filter_btr_tend` are on in correct mode. E3SM's
+  `woof_e3sm_gotm_redi`, `woof_e3sm_gotm_surface`, `woof_e3sm_gotm_length`,
+  `woof_e3sm_gotm_length_search` and `woof_e3sm_filter_btr_tend` are on in correct mode. E3SM's
   added equations of state, pressure gradients and drags (plan E1) are
   word-exact too, case by case: the 'linear' and 'wright' equations of
   state, the 'ssh_gradient' and 'constant_forced' pressure gradients
@@ -4017,10 +4305,10 @@ friends). So far:
   which is under the GNU GPL: with `WOOF_ENABLE_GOTM=1` the combined program is subject to the GPL if you pass
   it on to others. Without it the option is refused by name. Every closure E3SM's GOTM runs is covered
   (k-epsilon, Mellor-Yamada, the generic length scale, the algebraic ones), word-exact against E3SM's step in
-  exact mode in 21 cases. Correct mode adds `woof_e3sm_gotm_redi`, `woof_e3sm_gotm_surface` and
-  `woof_e3sm_gotm_length` (`len_scale_method = 6` gives no NaN where a layer is thicker than those below it).
-  Two more faults of that method stay in both modes: upward distances that are too short but positive, and a
-  downward search that in stable water runs almost to the bottom (CONFIGURATION.md says what they do). CVMix
+  exact mode in 21 cases. Correct mode adds `woof_e3sm_gotm_redi`, `woof_e3sm_gotm_surface`,
+  `woof_e3sm_gotm_length_search` and `woof_e3sm_gotm_length` (`len_scale_method = 6` gives no NaN where a layer is thicker than those below it).
+  `woof_e3sm_gotm_length_search` ends that method's two searches where the parcel's energy is used up, or with the last layer; GOTM's
+  rise is too short and its search downwards runs almost to the bottom (CONFIGURATION.md has the figures). CVMix
   beside it and columns of fewer than three levels are refused.
   Correction `woof_e3sm_outside_columns` (`woof/hex/mpas_ocean_e3sm/outside_columns.py`)
   clears the velocity fill E3SM's start-up leaves below the sea bed and its
@@ -4538,31 +4826,40 @@ runs two-way (`feedback = 1`, in `[experiment]` and in the band's own
 table, where it is the default): it feeds back vapour, cloud and rain, the
 parent's rain number is diagnosed from the band's rain, and the parent
 keeps its own ice, snow, graupel and ice number. **Do not run that pair
-two-way without `carry_fallout = true` (below) where cloud or rain in the
+two-way with `carry_fallout = false` (below) where cloud or rain in the
 band can be colder than 0 °C.** The
 parent freezes that water every step and keeps the ice, and the band's
 next feedback puts the water back, so water is created: in a supercell
 with the interface at 8.6 km, graupel reached 0.2 kg/kg and the run went
 non-finite after 8 minutes. Loading such a band prints a warning. In deep
-convection set `carry_fallout = true` or `feedback = 0` on the band, or run
+convection leave `carry_fallout` on, set `feedback = 0` on the band, or run
 the parent's scheme in it. Without the key the two-way pair is meant for
 bands whose ice stays above them: parent snow that melts below the interface is overwritten by the band's rain at the
 next feedback, and the band's radiation does not see the parent's ice
 cloud above it. A tree with bands
 writes checkpoints and resumes (`--restart`) word for word; it does not
-start from a WRF restart file (wrfrst).
+start from a WRF restart file (wrfrst). `woof check` and the memory
+preflight price what a band holds beside its nest: the shortened state, the
+radiation's full-depth column, the interface coupling and the fallout below.
+Before, a band was priced as a full-depth nest, which was too low.
 
-**Rain and ice that fall through a band's interface (WRF route): set
-`carry_fallout = true` in the band's `partial_nest` table.** A band covers the
-column below its interface. By default what falls from the parent's levels
+**Rain and ice that fall through a band's interface (WRF route):
+`carry_fallout` in the band's `partial_nest` table, on by default in correct
+mode with the schemes below.** A band covers the
+column below its interface. Without the key what falls from the parent's levels
 above never enters the band, and with `feedback = 1` the band then overwrites
 the parent's levels below, so that water is gone. With the key the parent's
 fallout through the interface enters the band's top level during the same
 parent step, species by species with the ice and rain numbers. It runs with
 Thompson (`mp_physics = 8`) or Kessler (1) in band and parent, and with
 Kessler under Thompson, where everything enters as rain and the band's top
-level gives up the heat of fusion. Other schemes are refused by name with the
-key. Off, results are unchanged.
+level gives up the heat of fusion. With any other scheme the default is off
+and the run logs one line saying that this water is lost; `carry_fallout =
+true` there is refused by name. In exact mode, or with
+`woof_quirk_corrections = "none"`, the default is off.
+`carry_fallout = false` turns it off. With the key unset, a resumed run
+keeps the setting its checkpoint was written with; a configuration that sets the
+other value is refused.
 
 | two-way Thompson band, 333 m under 1 km, interface at 8.6 km | water error, share of the rain | rain at the ground under the band |
 |---|---|---|
@@ -4579,7 +4876,7 @@ key misses. With `feedback = 0` the parent keeps its water, but the band's own
 rain is too low without the key (1.38e10 against 1.93e10 kg in the supercell).
 Hex bands run no column physics, so nothing falls in them.
 
-A two-way Kessler band under Thompson that sets the key also holds the
+A two-way Kessler band under Thompson with the key on also holds the
 parent's microphysics on the levels and columns it feeds back, as a
 full-depth Kessler nest does (`nest_keeps_parent_ice`, on in correct mode).
 The pair then runs through deep convection, and closes the water as well as
@@ -4990,9 +5287,10 @@ namelist, also WRFDA's mixed boundary tables for the next loop).
 (cloud water, rain, ice, snow, graupel; 2: statistics from `be.dat`, 3: fixed)
 to 3D-Var, FGAT, 4D-Var (through the window's tangent-linear physics) and their hybrids;
 its pseudo-observation tests match WRFDA 4.8.1's cost and gradient to 1e-12.
-No real observation operator reads them yet.
+Of the real observations, radar reads them (below).
 `--alpha-hydrometeors` (opt-in, with the option above) adds the ensemble members' hydrometeors to the hybrid
-3DEnVar and 4DEnVar, so any observation can change them; the analyses match WRFDA 4.8.1's.
+3DEnVar and 4DEnVar, so any observation can change them; the analyses match WRFDA 4.8.1's. Hybrid 4D-Var takes them
+too: against WRFDA its starting and final costs agree to 0.04%.
 Multi-incremental 4D-Var (`--multi-inc 1|2`) runs the innovations at
 full resolution and the minimisation on a thinned grid (docs/var.md),
 with `--var4d-lbc`, the hybrid and lightning too.
@@ -5026,10 +5324,12 @@ Magnus factor on kelvin instead of Celsius; woof corrects it by default. On a sy
 oracle needs a patch, because WRFDA cannot read lightning per slot.
 WRFDA's radar radial velocity (experimental; `woof var --radar-obs ob.radar`, or
 `--fgat-radar-obs` per slot): WRFDA's file, operator and QC for 3D-Var,
-FGAT, the hybrid 3DEnVar and 4DEnVar, ported from WRFDA 4.8.1. `--radar-use rv,rhv` adds rain, snow and
+FGAT, the hybrid 3DEnVar, 4DEnVar, 4D-Var and hybrid 4D-Var, ported from WRFDA 4.8.1. `--radar-use rv,rhv` adds rain, snow and
 graupel retrieved from reflectivity, `rqv` humidity in cloud, and `--radar-null-echo` removes rain
-the radar does not see. In exact mode it matches compiled WRFDA to 1e-12 in the
-cost on a synthetic case and on WRFDA's own radar tutorial.
+the radar does not see. `woof var-radar-obs` writes WRFDA's file from woof's radar grid
+file and NOAA's MRMS 3-D reflectivity. In exact mode the analysis matches compiled WRFDA to 1e-12 in the
+cost on a synthetic case and on WRFDA's own radar tutorial; in 4D-Var, where woof's own forecast supplies the
+window, the starting and final costs agree to 0.04%.
 `woof.da.var.gen_be` (experimental, Python API, host binary64) makes a
 `be.dat` from woof or WRF history files (NMC 24 h minus 12 h pairs, or
 ensemble members minus their mean): WRFDA's gen_be stages for
@@ -6229,7 +6529,8 @@ The suite also takes WRF's `--physics swint_opt=1` (the same swint kernels
 at MPAS's zenith cosine, `gsw` included, so Noah follows the sun),
 `swint_opt=2` (its FARMS service) and `couple_farms=.true.` (FARMS's
 shortwave for Noah and the sea ice), the `solar_tsi_opt` keys, and HRRR's
-`alb_sol=1`, where `sfc_albedo` becomes the sun-angle albedo. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
+`alb_sol=1`, where `sfc_albedo` becomes the sun-angle albedo. `aer_opt=1`
+and `2` give its RRTMG shortwave the WRF route's Tegen or user aerosol. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
 run WRF-Solar's physics on a variable-resolution mesh.
 
 ### Precipitation-type algorithms and the Cobb snow ratio
