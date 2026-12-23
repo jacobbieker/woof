@@ -2459,6 +2459,19 @@ Convective rain after 1 h (CUDA, 3,531 cells at 5 km, 149 levels, limited area, 
 With `cu_physics = 0` every word of the history files is the same as before (33,787,023 compared). These runs were not compared with
 observations.
 
+### Hex MPAS route: cld_incidence and cld_fraction_thompson on the resident GPU glue (opt-in)
+
+`--physics config_radt_cld_scheme=cld_incidence` and `--physics config_radt_cld_scheme=cld_fraction_thompson`
+(MPAS's `cal_cldfra3`, WRF `icloud = 3`) now run on the resident GPU glue of the MPAS v8.4.2 suite route. Before,
+the ported framework refused them ("its scheme driver entry is not bound to the resident GPU glue"), and a run
+with the native library left the resident path. Both use the same hex-cuda cloudiness slot
+(`radshared_v842.cloudiness_slot`) that `cld_fraction` uses. The suites keep `cld_fraction`, so no default changed.
+Evidence: three resident 2 h x1.2562 forecasts on CUDA (RTX 3070, sm_86), one per scheme, captured every
+cloudiness call. Native MPAS v8.4.2's `driver_cloudiness` gives the same words on those inputs: 0 of 10,207,008
+words differ (cldfrac, the q*rad_p copies, dx and xland). `components/hex/tools/build_native_cloudiness_deck.sh`
+links the native build's own objects. `tests/fixtures/native_cloudiness_v842` keeps 64 columns of two calls per
+scheme, which `test_mpasphys_resident_cloudiness_v842.py` replays on the device.
+
 ### Eddy sponge on a limited-area mesh (opt-in)
 
 `config_rayleigh_damp_eddy_reference = "boundary"` (with
