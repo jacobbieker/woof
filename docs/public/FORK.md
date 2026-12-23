@@ -3189,7 +3189,8 @@ Both still evaporate more than Noah-MP there. For Pleim-Xiu about half of what i
 from the land type. Set it to 0 when the init has soil moisture you trust, such as GFS's or a land analysis. One
 case and one hour; not compared with observations.
 
-A checkpoint written before this goes on with its 1 and says so in one line. A checkpoint that contradicts a named
+A checkpoint written before this goes on with its 1 and says so in one line, if this build resumes it at all: as
+before, one from a build with other physics source files is refused. A checkpoint that contradicts a named
 `landuse_mavail` is refused by name.
 
 ### Per-cell spacing for the surface-layer gust on hex meshes (opt-in)
