@@ -105,6 +105,13 @@ def read_outputs(fields, raw: bytes, case: dict) -> dict[str, np.ndarray]:
     return out
 
 
+def run_configs(case: dict) -> dict:
+    """The case's configs as MPAS's double build reads its default-real literals (binary64, as the oracle is
+    built; ``vmix_v842.DEFAULT_REAL_8``). A case that sets the key itself wins. Not part of the input bytes."""
+    from woof.hex.mpas_ocean.vmix_v842 import DEFAULT_REAL_8
+    return {DEFAULT_REAL_8: True, **case["config"]}
+
+
 def on_device(fields, case: dict) -> dict[str, dict]:
     """The case's pools as device arrays (dimensions stay host values, absent fields None)."""
     import cupy as cp

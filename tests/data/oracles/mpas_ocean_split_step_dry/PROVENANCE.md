@@ -15,3 +15,8 @@ repository's glibc transcriptions (`expf`, `cosf`, `sinf`); these cases call no 
 Dry columns (`maxLevelCell` 0) were tried first: v8.4.2 reads before the array there (SIGBUS at RKIND 8), so
 they are not a reference. The words are all finite. Hex (`split_step_v842`) matches them word for word
 (`tests/test_mpas_ocean_split_step_dry_parity.py`).
+
+RKIND 8 was rebuilt on 2026-12-23 (pb) with `-fdefault-real-8 -fdefault-double-8`, `FFLAGS_PROMOTION` of the MPAS
+Makefile's `PRECISION=double`; the first build left them out. The fills `-1e34` and `-9.e30` are default-real literals,
+so they were binary32 words widened. 834 of 132,412 words changed: 694 fills, 0 sums over a fill, 140 words of the
+normalised vorticities, which divide by a fill thickness, and no other. RKIND 4 is unchanged.

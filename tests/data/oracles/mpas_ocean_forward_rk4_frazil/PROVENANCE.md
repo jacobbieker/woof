@@ -44,3 +44,8 @@ The forward-frazil oracle's cold start (temperature about the freezing point, th
 `woof.hex.mpas_ocean.forward_v842` (`cold_start`, `advance`, which calls
 `rk4_v842.rk4_step`) and every word must be bit-identical, in exact physics
 mode; `woof hex ocean verify` runs it too.
+
+RKIND 8 was rebuilt on 2026-12-23 (pb) with `-fdefault-real-8 -fdefault-double-8`, `FFLAGS_PROMOTION` of the MPAS
+Makefile's `PRECISION=double`; the first build left them out. The fills `-1e34` and `-9.e30` are default-real literals,
+so they were binary32 words widened. 1,503 of 136,658 words changed: 704 fills, 175 sums over a fill, 624 words of the
+normalised vorticities, which divide by a fill thickness, and no other. RKIND 4 is unchanged.

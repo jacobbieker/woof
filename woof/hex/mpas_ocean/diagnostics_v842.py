@@ -29,7 +29,8 @@ and 8 (``tools/mpas_ocean_oracle/run_diagnostics.F90``,
 
 v8.4.2's own behaviours kept as written:
 
-- the missing-neighbour sentinels are the single-precision ``-1e34`` widened;
+- the ``-1e34`` missing-neighbour and ``-9.e30`` surface-layer sentinels are default-real literals: binary32
+  words widened unless ``default_real_8`` (MPAS's double build);
 - below ``maxLevelCell`` only ``vertVelocityTop`` is set to 0 before the
   upward sums; the transport and GM-bolus sums start from the words there;
 - KPP weighs its partial layer by ``FRACTION`` (the significand) of the layer
@@ -84,7 +85,7 @@ _BLOCK = 128
 
 
 def module_source(precision: str = "r4", default_real_8: bool = False) -> str:
-    """The kernels at ``precision``; ``default_real_8``: the -1e34 sentinels
+    """The kernels at ``precision``; ``default_real_8``: the sentinels
     as MPAS's double build writes them (binary64; :data:`vmix_v842.DEFAULT_REAL_8`)."""
     if precision not in PRECISIONS:
         raise ValueError(f"precision must be one of {sorted(PRECISIONS)}")
@@ -178,9 +179,10 @@ def diagnostic_solve(*, dt: float, mesh: dict, state: dict, tracers: dict, diagn
     _launch(precision, "ocn_diag_layer_thickness_edge_v842", n_edges * nl, (
         d["layerThicknessEdge"], h, m["cellsOnEdge"], m["maxLevelEdgeTop"], i32(n_edges), i32(nl)))
     # binary64 at RKIND 8 when the run door builds as MPAS's double build does (vmix_v842.DEFAULT_REAL_8)
+    promoted = precision == "r8" and bool(configs.get("build:default_real_8", False))
     _launch(precision, "ocn_diag_sentinels_v842", nl, (u, h, act, i32(n_edges), i32(n_cells), i32(nl), i32(nt),
                                                        i32(it), i32(isal)),
-            default_real_8=precision == "r8" and bool(configs.get("build:default_real_8", False)))
+            default_real_8=promoted)
     _launch(precision, "ocn_diag_vorticity_circulation_v842", int(m["nVertices"]) * nl, (
         d["relativeVorticity"], d["circulation"], u, m["dcEdge"], m["areaTriangle"], m["edgesOnVertex"],
         m["edgeSignOnVertex"], m["maxLevelVertexBot"], i32(m["nVertices"]), i32(nl), i32(vd)))
@@ -285,7 +287,7 @@ def diagnostic_solve(*, dt: float, mesh: dict, state: dict, tracers: dict, diagn
         depth = real(configs["config_cvmix_kpp_surface_layer_averaging"])
         _launch(precision, "ocn_diag_kpp_cells_v842", cells[0], (
             d["tracersSurfaceLayerValue"], d["indexSurfaceLayerDepth"], act, h, m["maxLevelCell"], i32(cells[0]),
-            i32(nl), i32(nt), depth))
+            i32(nl), i32(nt), depth), default_real_8=promoted)
         _launch(precision, "ocn_diag_kpp_edges_v842", edges[0], (
             d["normalVelocitySurfaceLayer"], u, d["layerThicknessEdge"], m["maxLevelEdgeTop"], i32(edges[0]),
             i32(nl), depth))

@@ -35,3 +35,8 @@ of a previous step's GM as input:
 
 `tests/test_mpas_ocean_split_step_gm_parity.py` and `woof hex ocean verify`
 run `woof.hex.mpas_ocean.split_step_v842`, and every word must be bit-identical.
+
+RKIND 8 was rebuilt on 2026-12-23 (pb) with `-fdefault-real-8 -fdefault-double-8`, `FFLAGS_PROMOTION` of the MPAS
+Makefile's `PRECISION=double`; the first build left them out. The fills `-1e34` and `-9.e30` are default-real literals,
+so they were binary32 words widened. 1,364 of 201,763 words changed: 832 fills, 312 sums over a fill, 220 words of the
+normalised vorticities, which divide by a fill thickness, and no other. RKIND 4 is unchanged.

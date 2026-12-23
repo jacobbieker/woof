@@ -41,3 +41,8 @@ Del4 mixing is not exercised: the forward stream carries no del4 scratch.
 `tests/test_mpas_ocean_forward_mesh_scaling_parity.py` and `woof hex ocean
 verify` run `woof.hex.mpas_ocean.forward_v842`, and every word must be
 bit-identical.
+
+RKIND 8 was rebuilt on 2026-12-23 (pb) with `-fdefault-real-8 -fdefault-double-8`, `FFLAGS_PROMOTION` of the MPAS
+Makefile's `PRECISION=double`; the first build left them out. The fills `-1e34` and `-9.e30` are default-real literals,
+so they were binary32 words widened. 2,493 of 130,425 words changed: 980 fills, 221 sums over a fill, 1,292 words of the
+normalised vorticities, which divide by a fill thickness, and no other. RKIND 4 is unchanged.

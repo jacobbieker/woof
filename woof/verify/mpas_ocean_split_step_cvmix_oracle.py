@@ -167,7 +167,7 @@ def run_gpu(case: dict) -> dict[str, np.ndarray]:
     from woof.hex.mpas_ocean import split_step_v842 as ss
 
     dev = _stream.on_device(FIELDS, case)
-    config = case["config"]
+    config = _stream.run_configs(case)
     st, tr = dev["state"], dev["tracers"]
     dg.diagnostic_solve(dt=case["dt"], mesh=dev["mesh"],
                         state={n: st[n] for n in ("layerThickness", "normalVelocity", "ssh")},

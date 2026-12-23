@@ -48,3 +48,8 @@ writes `C(0)`, outside its array. Velocities are zero below `maxLevelEdgeTop`.
 `woof.hex.mpas_ocean.vmix_v842`, and every word must be bit-identical.
 The opt-in `woof_redi_k33 = 'kappa'` (not v8.4.2) is checked against
 `config_Redi_kappa * k33` added to the diffusivity without it.
+
+RKIND 8 was rebuilt on 2026-12-23 (pb) with `-fdefault-real-8 -fdefault-double-8`, `FFLAGS_PROMOTION` of the MPAS
+Makefile's `PRECISION=double`; the first build left them out. The fills `-1e34` and `-9.e30` are default-real literals,
+so they were binary32 words widened. 6,130 of 124,472 words changed: 4,346 fills, 1,784 sums over a fill, 0 words of the
+normalised vorticities, which divide by a fill thickness, and no other. RKIND 4 is unchanged.

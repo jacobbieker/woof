@@ -58,7 +58,7 @@ def test_fixture_covers_the_branches(precision):
     fixture = oo.load_fixture(precision)
     cases = {case["name"]: case for case in oo.cases(precision)}
     assert set(fixture) == set(cases)
-    sentinel = np.float32(-1e34).astype(oo.PRECISIONS[precision])
+    sentinel = oo.PRECISIONS[precision](-1e34)  # MPAS's double build promotes the default-real literal
     positive = negative = one_level_edges = 0
     for name, out in fixture.items():
         case = cases[name]
@@ -144,8 +144,8 @@ def test_gpu_matches_the_v842_oracle_word_for_word(precision):
      "                           invAreaCell)",
      "D(M(M(M(C(0.5), dcEdge[iEdge]), dvEdge[iEdge]), du2TopOfEdge[iEdge * (nl + 1) + k]),\n"
      "                           areaCell[iCell])", "rich_budgets", "diagnostics/RiTopOfCell", BOTH),
-    # the sentinel below a column as an RKIND literal: RKIND 8 widens the binary32 -1e34
-    ("#define SENTINEL_DEFAULT ((rk)-1e34f)", "#define SENTINEL_DEFAULT C(-1e34)", "const", TRACERS, ("r8",)),
+    # the sentinel below a column as a binary32 literal widened, without the double build's promotion
+    ("#define SENTINEL_DEFAULT C(-1e34)", "#define SENTINEL_DEFAULT ((rk)-1e34f)", "const", TRACERS, ("r8",)),
     # Redi's k33 scaled by config_Redi_kappa by default ("fixing" v8.4.2)
     ("kappaScaled ? M(kappa, k33[t]) : k33[t]", "M(kappa, k33[t])", "redi_const",
      "diagnostics/vertDiffTopOfCell", BOTH),
@@ -164,6 +164,25 @@ def test_a_mutated_port_is_caught(monkeypatch, precision, original, mutated, cas
         assert oo.word_mismatches(got[field], oo.load_fixture(precision)[case_name][field]) > 0
     finally:
         vmix_v842._module_on.cache_clear()
+
+
+@requires_gpu
+@pytest.mark.parametrize("case_name", ["const"])
+def test_the_unpromoted_build_writes_the_binary32_fills(case_name):
+    """``build:default_real_8`` off (the routines compiled without MPAS's promotion): the fills are the binary32
+    literals widened and every other word is the promoted build's."""
+    from woof.hex.mpas_ocean.vmix_v842 import DEFAULT_REAL_8
+    case = next(c for c in oo.cases("r8") if c["name"] == case_name)
+    got = oo.run_gpu(dict(case, config={**case["config"], DEFAULT_REAL_8: False}))
+    fills = 0
+    for name, want in oo.load_fixture("r8")[case_name].items():
+        want = want.copy()
+        for fill in (-1e34, -9.e30):
+            at = want == fill
+            fills += int(at.sum())
+            want[at] = np.float32(fill)
+        assert oo.word_mismatches(got[name], want) == 0, name
+    assert fills
 
 
 def _oracle_toolchain() -> tuple[str, Path] | None:
