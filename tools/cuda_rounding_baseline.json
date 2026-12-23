@@ -6371,7 +6371,7 @@
    },
    {
     "file": "woof/core/kernels/__init__.py",
-    "sha256": "15517d91fe4a24f94f2a3ee973db4e28cbe6072c335df6d52f880c2aa2076857"
+    "sha256": "7bd0d7624a7efe01ca1ee67fad942eebadfaa3acd4ed1dab14575d1befffb3a5"
    },
    {
     "file": "woof/core/kernels/no_ftz.py",
@@ -6527,7 +6527,7 @@
    },
    {
     "file": "woof/core/physics_fast.py",
-    "sha256": "65d7fc18ed0d65fac775eeb7181bbe62c090bb6ec1c4460e1772c3b8cc2d1570"
+    "sha256": "12227bad9d71d60e28b750857619cdc5e9d331ccbfee368c76bfda9bc76a7f12"
    },
    {
     "file": "woof/core/preflight.py",
