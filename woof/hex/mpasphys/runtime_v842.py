@@ -2166,7 +2166,13 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                                                      target_grid=getattr(arguments,'grid',None) or arguments.init)
     dfi_insert=getattr(arguments,'_hex_dfi_insert',None)
     dfi_filter=getattr(arguments,'_hex_dfi_filter',None)
-    if dfi_insert is not None:
+    dfi_backward=getattr(arguments,'_hex_dfi_backward',None)
+    if dfi_insert is not None and getattr(dfi_insert,'fresh_start',False):
+        # DDFI/TDFI (woof.hex.dfi): the backward leg's state starts the filter leg, the filtered state the forecast.
+        if resumed or splits_mesh(execution):
+            raise ValueError('the DFI start state goes into a one-card fresh start only')
+        state,saved=dfi_insert.apply(state,saved,names=names,init_path=getattr(arguments,'init',None))
+    elif dfi_insert is not None:
         # The DFL forecast leg (woof.hex.dfi): the filtered state at the window midpoint replaces the carrier's.
         if not resumed or physics_map is not None or splits_mesh(execution):
             raise ValueError('the filtered DFI state goes into a one-card same-mesh resume only')
@@ -2227,6 +2233,12 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
         if config.moist_physics and absent:
             raise RuntimeError('selected fork dycore lacks the post-transport physics boundary: '+', '.join(sorted(absent)))
     base_driver_type = driver_type
+    if dfi_backward is not None:
+        # The DDFI/TDFI backward leg (woof.hex.dfi.BackwardLeg): the dycore is built on the reversed analysis
+        # (velocities, Coriolis and reference winds reversed), so its forward step integrates backward in time.
+        mesh,state,saved,profiles=dfi_backward.reverse(
+            mesh=mesh,state=state,saved=saved,profiles=profiles,resumed=resumed,execution=execution,
+            limited_area=bool(layout.configs.get('config_apply_lbcs',False)),fork_dycore=row.get('dycore'))
     if str(layout.configs.get('config_IAU_option','off')).strip()!='off':
         driver_type=with_stage_density(driver_type)
     les=None
@@ -2297,6 +2309,10 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
         # a regional dycore is left as it is.
         from .. import scalar_substep as _ss_rt
         _ss_rt.install(dycore)
+    if dfi_backward is not None:
+        # The backward leg ends here: the dycore alone, no physics session, no output (WRF's dfi_bck_init).
+        return dfi_backward.run(dycore,dt=dt,steps=steps,scalar_names=names,mesh=mesh,
+                                mass_loading=layout.indices['state','moist_end'])
     from woof.hip_backend import active as hip_active
     if hip_active():
         # from_host has finished uploading these initial conditions. No later
