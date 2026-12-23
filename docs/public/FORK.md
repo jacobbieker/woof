@@ -6976,7 +6976,7 @@ on it:
 - **`woof hydro` on the CPU gave wrong results from `metal-v1.1.6.1` until
   this fix: rerun such results.** The river routing records its steps as a
   graph, and replaying a graph did nothing on this backend, without an error,
-  so every reach kept its starting state. The opt-in graph speed switches
+  so every reach stayed at its state after the first step. The opt-in graph speed switches
   (`WOOF_ACOUSTIC_GRAPH` and the like) had the same fault. Forecasts with
   default settings, `woof hydro calibrate`'s routing, CUDA and Metal did not.
   A graph now runs its recorded steps at every launch.

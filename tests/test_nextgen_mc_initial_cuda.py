@@ -46,10 +46,9 @@ class PreparedInitialTests(unittest.TestCase):
             reach_output=router.reach_output())
         return driver
 
-    def assert_moved(self, arrays):
-        # a graph replayed as nothing leaves the start, equal on both sides
-        start = self.packet().arrays["routing_state"].get()
-        self.assertTrue((arrays["state"].get()[:, 0] != start[:, 0]).all(), "the river did not move")
+    def assert_moved(self, router, start):
+        # two routers whose graphs replay nothing would agree
+        self.assertTrue((router.arrays["state"].get() != start).any(axis=1).all(), "no launch moved the river")
 
     def advance(self, driver):
         driver.before_lsm(); driver.advance()
@@ -67,8 +66,9 @@ class PreparedInitialTests(unittest.TestCase):
     def test_default_first_step_matches_explicit_prepared_state(self):
         default = self.prepare(self.packet())
         explicit = self.prepare(self.packet(), initial_state_component="network")
+        start = default.arrays["state"].get()
         default.launch(300); explicit.launch(300)
-        self.assert_moved(default.arrays)
+        self.assert_moved(default, start)
         for key in ("state", "previous", "diagnostics", "published"):
             self.assertEqual(default.arrays[key].get().tobytes(), explicit.arrays[key].get().tobytes(), key)
 
@@ -116,7 +116,10 @@ class PreparedInitialTests(unittest.TestCase):
                          router.arrays["published"].data.ptr)
 
     def test_serialized_continuation_keeps_all_carriers_and_pointers(self):
-        full = self.driver(); self.advance(full); self.advance(full)
+        full = self.driver()
+        start = full.components["routing"].arrays["state"].get()
+        self.advance(full); self.advance(full)
+        self.assert_moved(full.components["routing"], start)
         partial = self.driver(); self.advance(partial)
         resumed = self.driver()
         pointers = {key: a.data.ptr for key, a in resumed.arrays.items()}
@@ -132,7 +135,6 @@ class PreparedInitialTests(unittest.TestCase):
                              resumed.reach_output()[field].get().tobytes(), field)
         self.advance(resumed)
         self.assertEqual(resumed.steps, 2)
-        self.assert_moved({"state": resumed.components["routing"].arrays["state"]})
         for key, a in full.arrays.items():
             self.assertEqual(a.get().tobytes(), resumed.arrays[key].get().tobytes(), key)
         self.assertEqual(pointers, {key: a.data.ptr for key, a in resumed.arrays.items()})

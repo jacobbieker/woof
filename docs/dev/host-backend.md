@@ -96,7 +96,7 @@ back during a capture raises `GraphCaptureError`.
 
 `woof hydro` on the CPU gave wrong results from `metal-v1.1.6.1` until this
 fix: the work ran at capture and a launch did nothing, without an error, so
-the river routing kept its starting state. Rerun such results.
+the river routing stood still after its first step. Rerun such results.
 
 ## Numerics: what each CUDA arithmetic rule becomes
 
