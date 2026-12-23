@@ -50,9 +50,9 @@ OUTPUT_NAMES = {"ust": "ust", "hfx": "hfx", "qfx": "qfx", "lh": "lh",
 CRLOG10_MAX_ULP = {name: 0 for name in OUTPUT_NAMES}
 
 
-def _launch_product(inputs, carried, outputs):
+def _launch_product(inputs, carried, outputs, **options):
     from woof.core.temf_sfclay import launch_temf_sfclay
-    launch_temf_sfclay(inputs, carried, outputs)
+    launch_temf_sfclay(inputs, carried, outputs, **options)
 
 
 def replay(launch=_launch_product) -> dict[str, np.ndarray]:
@@ -402,7 +402,8 @@ def test_ieee_loader_keeps_a_subnormal_result():
     assert int(cp.asnumpy(y).view(np.uint32)[0]) == 512
 
 @pytest.mark.gpu
-def test_driver_uses_shared_pbl_storage_and_carries_surface_state():
+@pytest.mark.parametrize("floor", (False, True))
+def test_driver_uses_shared_pbl_storage_and_carries_surface_state(floor):
     """Run the actual driver method, without replacing its kernel."""
     import cupy as cp
     from types import SimpleNamespace
@@ -421,7 +422,8 @@ def test_driver_uses_shared_pbl_storage_and_carries_surface_state():
     driver.fields = f
     driver.state = SimpleNamespace()
     f["temf_tskold"] = cp.zeros((1,ncol), np.float32)
-    cfg = RunConfig(nx=8, ny=8, nz=4, dx=1000., dy=1000., ztop=4000., dt=1., run_seconds=8., sf_sfclay_physics=10, bl_pbl_physics=10)
+    cfg = RunConfig(nx=8, ny=8, nz=4, dx=1000., dy=1000., ztop=4000., dt=1., run_seconds=8., sf_sfclay_physics=10, bl_pbl_physics=10,
+                    temf_calm_exchange_floor=floor)
     expected_wm = f["wm_temf"].copy()
     expected_hfx = f["hfx"].copy()
     wm_storage, te_storage = f["wm_temf"].data.ptr, f["te_temf"].data.ptr
@@ -449,7 +451,7 @@ def test_driver_uses_shared_pbl_storage_and_carries_surface_state():
                     for name in TEMF_SFCLAY_COLUMN_OUTPUTS}
         expected_carried = {"te1":f["te_temf"][0].copy(),
                             "hfx":expected_hfx, "wm_temf":expected_wm}
-        _launch_product(inputs, expected_carried, expected)
+        _launch_product(inputs, expected_carried, expected, calm_exchange_floor=floor)
         driver._run_temf_sfclay(atmosphere,cfg)
         expected_pool = {**expected, **expected_carried}
 
