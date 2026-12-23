@@ -274,9 +274,9 @@ releases and is kept as upstream wrote it.
   `config_convection_scheme = cu_grell_freitas_li`) could return NaN on thin layers in columns the native MPAS driver
   finishes, the same fault as the WRF-route fix above. In 72 real columns it happened in 2 with 95 levels, 80 of them
   in the lowest 1.3 km, and in 2 at 400 even levels. At 49 and 256 even levels no word changed. The scheme now matches
-  the native driver word for word in these columns, NaN included, except two diagnostics (in-cloud fraction and
-  reflectivity) whose last digits follow the math library. The scheme also runs on Metal now; before, its
-  kernel did not compile there.
+  the native driver word for word in these columns, NaN included. Two diagnostics (in-cloud fraction and
+  reflectivity) follow another math library and are checked only for being finite where the native ones are. The
+  scheme also runs on Metal now; before, its kernel did not compile there.
 - Fix: Fu-Liou-Gu radiation (`ra_lw_physics = ra_sw_physics = 7`) wrote outside its workspace once that passed
   8 GiB: domains over about 140,000 columns at 50 levels, 88,000 at 80, 70,000 at 100 or 27,800 at 256.
   Do not trust earlier runs that large with this scheme. It now launches its columns in chunks of about
