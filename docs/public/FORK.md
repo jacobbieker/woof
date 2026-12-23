@@ -2335,15 +2335,18 @@ segments and the move itself follow (R2, R3).
 
 ### In-run adaptive mesh refinement on the hex mesh (in progress)
 
-**Known problem, with an opt-in fix (22 Dec 2026).** The time stepping an adapting run uses grows grid-scale noise where cells of
-two time steps meet, near the model top. It was seen on a 120 km global mesh with 55 levels and steps of 90 and
-180 s: over the top five levels, cell-to-cell noise in theta on the rings of cells at the boundary
-reached 0.94 K rms after 1 h (0.73 K with one step for all cells) and 3.7 K after 3 h (0.4 K), with single values up to
-39 K and 46 m/s. The fine class of that mesh was many small patches. To avoid it, run with
-`--forecast-arg=--adaptive-timestep=on`: every cell then takes one step, at up to `dx_max / dx_min` times the cell steps. Or take the
-cause away with `WOOF_HEX_LTS_INTERFACE_DAMPING=off`; cause and figures are in
-`components/hex/docs/fullstep-local-timestep.md`. That option has been run with the dynamics alone on fixed meshes; it has not been
-run with full physics, on a moving region or in an `[hex_amr]` run yet.
+**Damping between two time steps (default change, 23 Dec 2026).** Active full-step local time stepping, which moving regions
+on one card and `[hex_amr]` runs use, now leaves the acoustic divergence damping off the edges where cells of two time steps meet
+(`WOOF_HEX_LTS_INTERFACE_DAMPING=off`). With it on, those edges grew grid-scale noise near the model top: 12 to 16 K rms in
+theta after 24 h with full physics on a 240 to 60 km mesh, against 0.2 to 0.7 K now and 0.2 to 0.5 K with one step for all
+cells. No jump at four moves of a moving region or at an `[hex_amr]` refinement. Runs with one step are unchanged, in exact mode
+too. `=on` brings the earlier scheme back, with a warning. A resume continues with its checkpoint's setting; asking for the
+other is refused. Receipts record it (`interface_damping`).
+
+Earlier results from the old scheme: the word-identity, restart and decision results of #1584, #1590 and #1596 stand, but
+the upper levels of the 4 h run in #1590 were not checked. The moving-region and storm-following runs were judged on strongest wind and mass:
+conservation, restart and stability stand, and they say nothing about this noise. `woof hex moving check --lts` runs without
+damping, so it could not show it. Full tables: `components/hex/docs/fullstep-local-timestep.md`.
 
 `[hex_amr]` (`woof/hex/refine_amr.py`) will add, grow and drop refined patches of the hex Voronoi mesh inside one
 run (patch re-optimisation; every generator outside a patch is kept bit for bit). C0, merged: the table and its
@@ -2944,7 +2947,10 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   from WRF's `lsm` (GRDFLX, at most 2 ulp on one oracle column). Refused by name:
   Noah-MP (its hooks are on the WOOF column route), MPAS's Fortran land
   slot, `config_pbl_interval`, restarts, checkpoints, moving regions,
-  same-host ranks, local time stepping and DA cycling.
+  same-host ranks, local time stepping and DA cycling. On both hex routes,
+  a mesh stored in binary32 is accepted when its areaCell agrees with
+  its cell polygons to within what its stored vertices and areas can
+  resolve. Binary64 meshes are held to FP32 rounding, as before.
 - NEMO 5.0.2: the equation of state, TKE mixing, vertical and lateral
   tracer diffusion, FCT advection and solar penetration. A coupled column
   ocean is driven by WRF's ocean-coupler exchange (SST only for now); a
@@ -3220,8 +3226,12 @@ friends). So far:
   exact mode). At RKIND 8 the run is MPAS's double build, which promotes
   the default real: the `-1e34` the vertical mixing writes below a
   column's bottom is binary64 (a default output change at RKIND 8 on land
-  levels only; the routine oracles, the hybrid ocean and the E3SM lane
-  keep the binary32 word widened, as the routines compile verbatim).
+  levels only; the hybrid ocean's fixture and the E3SM lane keep the
+  binary32 word widened, as the routines compile verbatim, which is how
+  coupled E3SM builds them). `indexSurfaceLayerDepth`'s `-9.e30` (KPP's
+  surface layer deeper than the column) follows the same rule: a default
+  output change at RKIND 8 of 2.6e-8 relative in that fill, seen only when
+  the output stream names the field or the `diagnostics` struct.
   The compass standard cases (baroclinic channel 10 km, lock exchange
   0.5 km, overflow 10 km, internal waves 5 km, sea mount 6.7 km), built
   and initialised by v8.4.2's own init mode at their compass resolutions
