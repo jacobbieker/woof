@@ -186,8 +186,19 @@ def register_cli(sub):
     p.set_defaults(func=main)
 
 
+def _rerun_on_host(args):
+    """``woof storm-detect`` on Metal, for now: some of the diagnostics' binary64 array operations give wrong numbers
+    there (a warm-core medicane came out unclassified, 2026-12-23).  A process has one backend, so the command reruns
+    in a child process on the host backend, its output and exit status this command's.  Goes when that is fixed."""
+    argv=getattr(args,'_argv',None)
+    if not argv:raise ValueError('storm detection is wrong on the Metal backend for now; set WOOF_BACKEND=host')
+    print('woof storm-detect: storm detection is wrong on the Metal GPU for now, so this command runs on the CPU (WOOF_BACKEND=host)',file=sys.stderr,flush=True)
+    return subprocess.run([sys.executable,'-m','woof',*argv],env=dict(os.environ,WOOF_BACKEND='host')).returncode
+
+
 def main(args):
-    try:return execute(args)
+    from woof import backend
+    try:return _rerun_on_host(args) if backend.active()=='mlx' else execute(args)
     except (ValueError,OSError,subprocess.CalledProcessError) as error:
         print(f'woof storm-detect: {error}',file=sys.stderr);return 2
 

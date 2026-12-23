@@ -33,7 +33,25 @@ def cuda():
     cp=pytest.importorskip('cupy')
     try:cp.cuda.runtime.getDeviceCount()
     except Exception as e:pytest.skip(str(e))
+    from woof import backend
+    if backend.active()=='mlx':pytest.skip('storm detection runs on the host backend on Metal: test_on_metal_the_command_reruns_on_the_cpu')
     return cp
+
+
+def test_on_metal_the_command_reruns_on_the_cpu(monkeypatch,capsys):
+    from types import SimpleNamespace
+    from woof import backend,storm_detect,storm_detect_gpu
+    ran=[]
+    monkeypatch.setattr(backend,'active',lambda:'mlx')
+    monkeypatch.setattr(storm_detect,'execute',lambda args:pytest.fail('ran on Metal'))
+    monkeypatch.setattr(storm_detect.subprocess,'run',lambda argv,env:ran.append((argv[1:],env['WOOF_BACKEND'])) or SimpleNamespace(returncode=3))
+    assert storm_detect.main(SimpleNamespace(_argv=['storm-detect','--basin','b']))==3
+    assert ran==[(['-m','woof','storm-detect','--basin','b'],'host')]
+    assert 'runs on the CPU' in capsys.readouterr().err
+    assert storm_detect.main(SimpleNamespace())==2 and len(ran)==1
+    assert 'WOOF_BACKEND=host' in capsys.readouterr().err
+    pytest.importorskip('cupy')
+    with pytest.raises(RuntimeError,match='WOOF_BACKEND=host'):storm_detect_gpu.Detector({},{})
 
 
 def fixture_detector(cp,kind='medicane'):

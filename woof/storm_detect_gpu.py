@@ -11,6 +11,10 @@ from pathlib import Path
 class Detector:
     def __init__(self, grid, row):
         import cupy as cp
+        from woof import backend
+        if backend.active() == 'mlx':
+            # woof.storm_detect._rerun_on_host says why
+            raise RuntimeError('storm detection is wrong on the Metal backend for now; set WOOF_BACKEND=host')
         self.cp, self.row = cp, row
         self.lat_host = grid['lat']
         self.lon_host = grid['lon']
