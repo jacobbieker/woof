@@ -288,3 +288,62 @@ def test_door_seat_refusal_names_the_fire_patch(tmp_path):
     arguments = SimpleNamespace(fire_patch_settings=object(), samehost_devices=[0, 1])
     assert "--fire-patch acts in the one-card resident dycore" in suite_route_seat_refusal(arguments, environ={})
     assert suite_route_seat_refusal(SimpleNamespace(fire_patch_settings=object()), environ={}) is None
+
+
+# ------------------------------------------------------------------------------- crown fire (opt-in)
+
+def test_door_toml_takes_the_opt_in_crown_fire(tmp_path):
+    from woof.hex.fire_patch import load_door_config
+    assert load_door_config(_door(tmp_path)).fire_fields().fire_crown == 0
+    s = load_door_config(_door(tmp_path, _DOOR_TOML.replace(
+        "fire_fuel_cat = 3", "fire_fuel_cat = 4\nfire_crown = 1\nfire_crown_cbh = 2.5", 1)))
+    cfg = s.fire_fields()
+    assert (cfg.fire_crown, cfg.fire_crown_cbh) == (1, 2.5)
+    assert load_door_config(_door(tmp_path, _DOOR_TOML.replace(
+        "fire_fuel_cat = 3", "fire_fuel_cat = 4\nfire_crown = 2", 1), "h.toml")).fire_fields().fire_crown == 2
+
+
+@pytest.mark.parametrize("keys, message", [
+    ("fire_crown = 3", "fire_crown must be"),
+    ("fire_crown = true", "fire_crown must be"),
+    ("fire_crown = 1", "needs fire_crown_cbh > 0"),
+    ("fire_crown = 2\nfire_crown_cbh = -1.0", "fire_crown_cbh must be"),
+    ("fire_crown = 1\nfire_crown_cbh = nan", "fire_crown_cbh must be"),
+])
+def test_door_toml_refuses_a_crown_fire_it_cannot_run(tmp_path, keys, message):
+    from woof.hex.fire_patch import load_door_config
+    with pytest.raises(ValueError, match=message):
+        load_door_config(_door(tmp_path, _DOOR_TOML.replace("fire_fuel_cat = 3", f"fire_fuel_cat = 3\n{keys}", 1)))
+
+
+def test_a_resume_with_another_fire_crown_is_refused_by_name(tmp_path):
+    from woof.hex.fire_patch import check_carried, load_door_config
+    off = load_door_config(_door(tmp_path))
+    crown = load_door_config(_door(tmp_path, _DOOR_TOML.replace("fire_fuel_cat = 3", "fire_fuel_cat = 3\nfire_crown = 2"),
+                                   "c.toml"))
+    check_carried(crown, dict(identity=crown.identity()))
+    for written, now, named in ((off, crown, "[fire] fire_crown (checkpoint 0, now 2)"),
+                                (crown, off, "[fire] fire_crown (checkpoint 2, now 0)")):
+        with pytest.raises(ValueError, match="differs from the fire patch this checkpoint") as info:
+            check_carried(now, dict(identity=written.identity()))
+        assert named in str(info.value)
+    # A checkpoint written before the crown keys existed is the crown-off fire.
+    legacy = off.identity()
+    legacy["fire"] = {k: v for k, v in legacy["fire"].items() if k not in ("fire_crown", "fire_crown_cbh")}
+    check_carried(off, dict(identity=legacy))
+    with pytest.raises(ValueError, match=r"\[fire\] fire_crown \(checkpoint 0, now 2\)"):
+        check_carried(crown, dict(identity=legacy))
+
+
+def test_exact_mode_refuses_the_crown_fire_on_the_patch(tmp_path):
+    from woof.hex.fire_patch import load_door_config, refuse_crown_in_exact_mode
+    off = load_door_config(_door(tmp_path))
+    crown = load_door_config(_door(tmp_path, _DOOR_TOML.replace("fire_fuel_cat = 3", "fire_fuel_cat = 3\nfire_crown = 2"),
+                                   "c.toml"))
+    for mode in ("exact", "correct", None):
+        refuse_crown_in_exact_mode(off, mode)
+        refuse_crown_in_exact_mode(None, mode)
+    refuse_crown_in_exact_mode(crown, "correct")
+    for mode in ("exact", None):
+        with pytest.raises(ValueError, match="fire_crown is refused in physics mode exact"):
+            refuse_crown_in_exact_mode(crown, mode)
