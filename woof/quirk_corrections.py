@@ -606,7 +606,7 @@ def apply_run_corrections(kw: dict) -> dict:
 
 #: Corrections added on by default after checkpoints existed that ran without
 #: them.  A checkpoint without the key resumes without the correction.
-RESUME_KEPT_KEYS = ("gf_thin_layer_downdraft",)
+RESUME_KEPT_KEYS = ("gf_thin_layer_downdraft", "temf_calm_exchange_floor")
 
 
 def keep_checkpoint_corrections(experiment, restart):
