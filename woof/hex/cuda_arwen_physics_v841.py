@@ -3187,6 +3187,8 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
         if payload["schema"] not in (
             CUDA_ARWEN_PHYSICS_V841_SCHEMA, WOOF_1_0_0_CONTRACT_IDS["schema"]
         ):
+            if str(payload["schema"]).startswith("mpas-port.cuda-suite-physics"):
+                raise ValueError(other_build.other_backend(payload["identity"], run_is_suite=False))
             raise ValueError("backend restart schema mismatch")
         if not restart_identity_matches(payload["schema"], payload["identity"], expected):
             other_build.admit(payload["identity"], expected, contract=adapter_contract_of,

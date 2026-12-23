@@ -95,3 +95,11 @@ def test_a_recorded_numerics_mode_must_match_and_an_absent_one_is_said(capsys):
     other_build.check_numerics(None, "strict")
     assert "does not record its own numerics mode" in capsys.readouterr().out
 
+
+def test_a_checkpoint_from_the_other_column_backend_names_the_setting():
+    text = other_build.other_backend({"orographic_drag_spacing": "one"}, run_is_suite=False)
+    assert "written on the column suite backend" in text and "--physics physics_cell_dx=false, give that again" in text
+    text = other_build.other_backend({}, run_is_suite=True)
+    assert "written on the column batch backend" in text and "give the same settings" in text
+    assert "give that again" not in text
+

@@ -64,6 +64,18 @@ def check_numerics(then: str | None, now: str) -> None:
         raise ValueError(f"this checkpoint ran {then} numerics and this run is {now}; {OPTION} does not cover that")
 
 
+def other_backend(identity: object, *, run_is_suite: bool) -> str:
+    """The refusal for a checkpoint the other column backend wrote: the run's --physics settings chose this one."""
+    wrote, runs = ("column batch", "column suite") if run_is_suite else ("column suite", "column batch")
+    one = (" Its orographic drag used one mesh spacing: if it was run with --physics physics_cell_dx=false, "
+           "give that again.") if (not run_is_suite and isinstance(identity, Mapping)
+                                   and identity.get("orographic_drag_spacing") == "one") else ""
+    return (f"backend restart schema mismatch: this checkpoint was written on the {wrote} backend and this run "
+            f"selects the {runs}. The --physics settings choose the backend (a generation selector such as "
+            f"physics_cell_dx=false, or a scheme the batch does not carry, selects the suite): give the same "
+            f"settings as the run that wrote it.{one}")
+
+
 def changed_files(identity: Mapping, expected: Mapping) -> list[str]:
     names: set[str] = set()
     for key in _MANIFESTS:

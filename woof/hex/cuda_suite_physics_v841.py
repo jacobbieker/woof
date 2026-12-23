@@ -2273,6 +2273,9 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
 
     def restore_restart_state(self, payload: Mapping[str, Any]) -> None:
         if not isinstance(payload, Mapping) or payload.get("schema") != CUDA_SUITE_PHYSICS_V841_SCHEMA:
+            if isinstance(payload, Mapping) and str(payload.get("schema")).startswith("mpas-port.cuda-woof-physics"):
+                from .other_build import other_backend
+                raise ValueError(other_backend(payload.get("identity"), run_is_suite=True))
             raise ValueError("backend restart schema is not the column suite's")
         self._resume_drag_spacing(payload.get("identity"))
         frozen = dict(payload)

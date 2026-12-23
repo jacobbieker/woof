@@ -924,7 +924,7 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     # Re-frozen 2026-12-15 (a radiation interval the timestep does not divide runs at WRF's nearest whole step): this
     # proof's interval divides its timestep, so its steps are unmoved. No card run of this proof.
     "src/hexcore/cuda_arwen_physics_v841.py": (
-        "13a8bee2391af7fff00390c5ca03861bb7cad8e1b965280608f99b3a70e26bd0"
+        "339c17fa03dfe61e10cef79ad98b0ae8e669b9530b75b6027284af1941610c0a"
     ),
     # New pin 2026-10-05: the New Tiedtke row's seam (the frozen column-batch
     # class subclassed, driver built at cu_physics=16, raw cumulus momentum
