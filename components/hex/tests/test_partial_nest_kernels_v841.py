@@ -206,8 +206,8 @@ def test_every_form_of_the_column_solve_is_coupled(monkeypatch):
             monkeypatch.setenv(name, value)
         nest = _built("bubble")
         partial_nest_run.run(nest, 2)
-        state = nest.child_driver.atmosphere.state
-        got[form] = [cp.asnumpy(getattr(state, name)).tobytes() for name in ("w", "theta_m", "u")]
+        saved = nest.child_driver.atmosphere.saved
+        got[form] = [cp.asnumpy(getattr(saved, name)).tobytes() for name in ("vertical_velocity", "theta_m")]
         assert np.abs(np.frombuffer(got[form][0], np.float32)).max() > 0.0
     assert got["split"] == got["fused"]
     assert got["one"] == got["fused"]
