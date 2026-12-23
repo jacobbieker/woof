@@ -4,8 +4,8 @@
   "allowed": 114,
   "allowed_with_gradient": 18,
   "customer": 64,
-  "in_track": 544,
-  "options": 4197,
+  "in_track": 545,
+  "options": 4202,
   "with_gradient": 24
  },
  "engine": {
@@ -59554,6 +59554,35 @@
    },
    "why": "set by the bench runner (paths, cards, output, the case's cycle and length)"
   },
+  "forecast.dfi_bckstop_seconds": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "where the backward leg of --dfi-opt 2 or 3 stops, negative seconds from the analysis, WRF's dfi_bckstop (default -3600)",
+   "gradient": {
+    "available": false
+   },
+   "id": "forecast.dfi_bckstop_seconds",
+   "in_track": "yes",
+   "kind": "int",
+   "metavar": "S",
+   "source": {
+    "dest": "dfi_bckstop_seconds",
+    "door": "woof hex forecast",
+    "flag": "--dfi-bckstop-seconds",
+    "flags": [
+     "--dfi-bckstop-seconds"
+    ],
+    "table": "argparse"
+   },
+   "why": "unreviewed for the bench: a forecast-door flag no rule in woof.hex.hillclimb.options.RULES names yet; not allowed until one classes it"
+  },
   "forecast.dfi_cutoff_seconds": {
    "allowed": false,
    "class": "control",
@@ -59593,7 +59622,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "the DFL window length after the analysis, WRF's dfi_fwdstop (default 3600); the forecast starts at half of it; with --dfi-opt",
+   "description": "where the forward filter window stops, seconds after the analysis, WRF's dfi_fwdstop (DFL default 3600, its forecast starting at half of it; DDFI and TDFI default: the stop that centres the forward window on the analysis); with --dfi-opt",
    "gradient": {
     "available": false
    },
@@ -59657,7 +59686,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default): 1 runs DFL on the MPAS suite route (one card, CUDA, fixed step, fresh start): a forward filter leg over --dfi-fwdstop-seconds with WRF's filter coefficients, then the forecast from the filtered state at the window midpoint. 2 (DDFI) and 3 (TDFI) are refused by name",
+   "description": "digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route (one card, CUDA, fixed step, fresh start) with WRF's filter coefficients. 1 (DFL): a forward filter leg over --dfi-fwdstop-seconds, then the forecast from the filtered state at the window midpoint. 2 (DDFI) and 3 (TDFI), global meshes: an adiabatic dycore-only backward leg to --dfi-bckstop-seconds (TDFI filters it), a forward filter leg with physics, then the forecast from the filtered state at the analysis",
    "gradient": {
     "available": false
    },
@@ -82703,6 +82732,35 @@
    },
    "why": "an option of a door the track does not run"
   },
+  "moving.run.move_lead_checks": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "with --repeatable-moves: checks between a decision and its move (default 1)",
+   "gradient": {
+    "available": false
+   },
+   "id": "moving.run.move_lead_checks",
+   "in_track": "no",
+   "kind": "int",
+   "metavar": "N",
+   "source": {
+    "dest": "move_lead_checks",
+    "door": "woof hex moving run",
+    "flag": "--move-lead-checks",
+    "flags": [
+     "--move-lead-checks"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
   "moving.run.out": {
    "allowed": false,
    "class": "control",
@@ -82872,6 +82930,36 @@
      "--prep-tile-workers"
     ],
     "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "moving.run.repeatable_moves": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "when and where the region moves depends on the forecast alone, never on how long a member takes to prepare: a wanted move lands --move-lead-checks checks later and the forecast waits there for its member (default off; a resume keeps the run's setting)",
+   "gradient": {
+    "available": false
+   },
+   "id": "moving.run.repeatable_moves",
+   "in_track": "no",
+   "kind": "bool",
+   "source": {
+    "dest": "repeatable_moves",
+    "door": "woof hex moving run",
+    "false_flag": "--no-repeatable-moves",
+    "flags": [
+     "--no-repeatable-moves",
+     "--repeatable-moves"
+    ],
+    "table": "argparse",
+    "true_flag": "--repeatable-moves"
    },
    "why": "an option of a door the track does not run"
   },
@@ -86278,6 +86366,35 @@
    },
    "why": "an option of a door the track does not run"
   },
+  "pair.dfi_bckstop_seconds": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "where the backward leg of --dfi-opt 2 or 3 stops, negative seconds from the analysis, WRF's dfi_bckstop (default -3600)",
+   "gradient": {
+    "available": false
+   },
+   "id": "pair.dfi_bckstop_seconds",
+   "in_track": "no",
+   "kind": "int",
+   "metavar": "S",
+   "source": {
+    "dest": "dfi_bckstop_seconds",
+    "door": "woof hex pair",
+    "flag": "--dfi-bckstop-seconds",
+    "flags": [
+     "--dfi-bckstop-seconds"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
   "pair.dfi_cutoff_seconds": {
    "allowed": false,
    "class": "control",
@@ -86317,7 +86434,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "the DFL window length after the analysis, WRF's dfi_fwdstop (default 3600); the forecast starts at half of it; with --dfi-opt",
+   "description": "where the forward filter window stops, seconds after the analysis, WRF's dfi_fwdstop (DFL default 3600, its forecast starting at half of it; DDFI and TDFI default: the stop that centres the forward window on the analysis); with --dfi-opt",
    "gradient": {
     "available": false
    },
@@ -86381,7 +86498,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default): 1 runs DFL on the MPAS suite route (one card, CUDA, fixed step, fresh start): a forward filter leg over --dfi-fwdstop-seconds with WRF's filter coefficients, then the forecast from the filtered state at the window midpoint. 2 (DDFI) and 3 (TDFI) are refused by name",
+   "description": "digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route (one card, CUDA, fixed step, fresh start) with WRF's filter coefficients. 1 (DFL): a forward filter leg over --dfi-fwdstop-seconds, then the forecast from the filtered state at the window midpoint. 2 (DDFI) and 3 (TDFI), global meshes: an adiabatic dycore-only backward leg to --dfi-bckstop-seconds (TDFI filters it), a forward filter leg with physics, then the forecast from the filtered state at the analysis",
    "gradient": {
     "available": false
    },
@@ -99181,6 +99298,35 @@
     "flag": "--waves-options",
     "flags": [
      "--waves-options"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "regional.wind_farms": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "opt-in Fitch turbine drag and TKE on the region's interior cells (MPAS suite route, MYNN, one card); a turbine beyond the cut or in the boundary zone is refused by name, so give a table trimmed to the region (the national uswtdb inventory is refused on a region)",
+   "gradient": {
+    "available": false
+   },
+   "id": "regional.wind_farms",
+   "in_track": "no",
+   "kind": "string",
+   "metavar": "uswtdb|TABLE|off",
+   "source": {
+    "dest": "wind_farms",
+    "door": "woof hex regional",
+    "flag": "--wind-farms",
+    "flags": [
+     "--wind-farms"
     ],
     "table": "argparse"
    },
@@ -117570,7 +117716,7 @@
  },
  "schema": "gpuwm-hex.hillclimb-options/1",
  "sources": {
-  "argparse": 2374,
+  "argparse": 2379,
   "arwen_namelist": 933,
   "constants": 6,
   "dynamics": 49,

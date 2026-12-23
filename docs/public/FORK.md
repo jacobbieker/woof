@@ -2329,6 +2329,10 @@ On time-step classes a moving run's recovery seals now keep each class's own sta
 global carrier and leave out the mesh. On a 16,800-cell run with
 three classes that is 238 MB beside a 525 MB carrier, where the full form took 1.7 GB. Class files written before are still read; older versions refuse the new ones.
 
+`woof hex moving run --repeatable-moves` (off by default) makes the region's moves depend on the forecast alone: a wanted
+move lands `--move-lead-checks` checks later and the forecast waits there for its member. By default a move that can wait
+is put off while its member is being prepared, so a busy machine can change when the region moves.
+
 ### Moving the hex fine region on conditions
 
 `[hex_refine]` (`woof/hex/refine_policy.py`) decides when a moving run's one fine region should move onto a storm
