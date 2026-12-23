@@ -234,13 +234,7 @@ def test_species_slack_refuses_both_ways():
 #: the sweep recorded.  A row leaves this table when its option runs; the
 #: test below fails if a listed option starts passing, so the table cannot
 #: go stale.
-NOT_YET = {
-    # NAMED GAP RCON-SPEED-01 (3.0.0): woof.config refuses mp_physics=29
-    # for every forecast, not only this seam, until a qualified speed
-    # handoff clears the measured 1.885x-MP28 microphysics stage.  Owner:
-    # the RCON speed lane; this row leaves with that guard.
-    "microphysics.rcon-mp29": "RCON-SPEED-01 speed refusal",
-}
+NOT_YET = {}
 
 
 def _absent_operator_tables(name) -> list:
@@ -300,6 +294,13 @@ def test_every_registry_option_runs_on_the_column_state(name):
         with pytest.raises(MissingTableAssets, match=absent[0]):
             cases.build_named(name)
         return
+    if name == "microphysics.rcon-mp29":
+        from woof.config import ConfigurationRefused
+        from woof.core.rcon import metal_refusal
+        if metal_refusal() is not None:
+            with pytest.raises(ConfigurationRefused, match="mp_physics=29"):
+                cases.run(cp, cases.build_named(name), 3)
+            return
     seam = cases.build_named(name)
     frames = cases.run(cp, seam, 3)
     assert not cases._finite(frames)
