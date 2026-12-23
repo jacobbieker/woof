@@ -2965,6 +2965,21 @@
         ],
         "woof_only": "WRF swint_opt = 1 (phys/module_radiation_driver.F update_swinterp_parameters / interp_sw_radiation, woof.core.swint): every step after the radiation slots, rewrites diag_physics swdnb/swddir/swddni/swddif and gsw with the sun; MPAS v8.4.2 holds the radiation call's"
       },
+      "solar_albedo": {
+        "backend_selector": "config_alb_sol_backend",
+        "default_backend": "off",
+        "backends": [
+          "off",
+          "hex-cuda"
+        ],
+        "module": "woof.hex.mpasphys.solar_forcing_v842",
+        "operations": [
+          "solar_albedo",
+          "solar_albedo_land",
+          "solar_albedo_land_end"
+        ],
+        "woof_only": "NOAA-EMC/HRRR v4.1.21 alb_sol = 1 (module_radiation_driver.F:1038-1063, woof.core.solar_albedo): snow-free, ice-free sunlit land takes a sun-angle albedo at each shortwave call, and Noah its background; MPAS v8.4.2 has no such option"
+      },
       "farms_couple": {
         "backend_selector": "config_couple_farms_backend",
         "default_backend": "off",

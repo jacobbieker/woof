@@ -5151,3 +5151,36 @@ tests/test_hex_renderer_map_work.py
 tests/test_go_fetches_its_geography.py
 tests/test_hex_offsets_64bit.py
 tests/test_column_offsets_64bit.py
+# Host tests that were on no list until 23 Dec 2026 (found by tests/test_every_test_file_is_listed.py); each was run
+# alone on Linux and macOS before it was listed.
+tests/test_aifs_dynamical_intermediate.py
+tests/test_branch_key.py
+tests/test_cell_growth.py
+tests/test_column_workspace_units.py
+tests/test_core_1024_levels.py
+tests/test_cumulus_cell_dx.py
+tests/test_earth2_members_analysis_ic.py
+tests/test_ensemble_spread_skill_weights.py
+tests/test_ensemble_training_archive.py
+tests/test_globe_exchange_oracle.py
+tests/test_hex_dfi.py
+tests/test_hex_fire_patch.py
+tests/test_hex_kf_start_state.py
+tests/test_hex_one_card_checkpoints.py
+tests/test_hex_regional_kernel_pin.py
+tests/test_hex_var_4dvar.py
+tests/test_hex_var_fourd.py
+tests/test_hex_var_fulltl.py
+tests/test_hex_var_h2e.py
+tests/test_metal_tier_census.py
+tests/test_ml_da_members.py
+tests/test_nn_run_receipt.py
+tests/test_physics_cell_dx.py
+tests/test_probe_connections_reentry.py
+tests/test_radtran_parametric_aerosol.py
+tests/test_radtran_twostream_lambert.py
+tests/test_rcon_metal_refusal.py
+tests/test_restart_seam_slope_absent.py
+tests/test_var_adaptive_forecast.py
+tests/test_weighted_scores.py
+tests/test_hex_topo_shortwave_v842.py
