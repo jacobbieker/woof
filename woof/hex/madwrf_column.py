@@ -27,7 +27,8 @@ initialization on the init's columns, which the column route's physics never
 sees: its engine state is built on placeholder columns), and ``madwrf_opt = 2``
 on a limited-area mesh (the column seam would nudge the specified rings that
 WRF's kernel skips, and WRF's boundary treatment of the undriven tracers is not
-ported), or off CUDA (the nudge is the WRF route's NVRTC kernel).
+ported).  On CUDA the nudge is the WRF route's no-FTZ kernel; on Metal the
+same FP32 arithmetic runs as array operations (woof.core.madwrf).
 """
 from __future__ import annotations
 
@@ -42,8 +43,7 @@ def _setting(physics: Mapping[str, Any] | None, name: str) -> int:
     return int((physics or {}).get(name, 0) or 0)
 
 
-def refusals(physics: Mapping[str, Any] | None, *, limited_area: bool,
-             device: str | None = None) -> list[tuple[str, Any, str, str]]:
+def refusals(physics: Mapping[str, Any] | None, *, limited_area: bool) -> list[tuple[str, Any, str, str]]:
     """``(knob, value, reason, follow_up)`` for each MAD-WRF request this run cannot honour."""
 
     found: list[tuple[str, Any, str, str]] = []
@@ -63,12 +63,6 @@ def refusals(physics: Mapping[str, Any] | None, *, limited_area: bool,
                 "WRF's Cloud_tracer_nudge skips (its spec_zone), and WRF's boundary treatment of the undriven "
                 "tr_qc/tr_qi/tr_qs is not ported to the mesh",
                 "a global mesh for madwrf_opt=2, or madwrf_opt=1 / mp_physics=96 on this one"))
-        if device is not None and device != "cuda":
-            found.append((
-                "madwrf_opt", 2,
-                f"the nudge is the WRF route's CUDA kernel (kernels/madwrf.cu, compiled by NVRTC with no flush to "
-                f"zero), and this run's device is {device}",
-                "a CUDA card for madwrf_opt=2"))
     return found
 
 

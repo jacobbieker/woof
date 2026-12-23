@@ -165,6 +165,5 @@ def test_mad_wrf_tracers_start_at_the_starting_waters():
     assert np.array_equal(state.scalars[6], block[6])
     with pytest.raises(ValueError, match="tr_qc"):
         madwrf_column.initialize_tracers(state, names[:4], {"madwrf_opt": 2})
-    assert [r[0] for r in madwrf_column.refusals({"madwrf_opt": 2}, limited_area=False, device="metal")] == [
-        "madwrf_opt"]
-    assert madwrf_column.refusals({"madwrf_opt": 2}, limited_area=False, device="cuda") == []
+    # Every backend runs it (CUDA's no-FTZ kernel, Metal's array path): only the limited area refuses.
+    assert madwrf_column.refusals({"madwrf_opt": 2}, limited_area=False) == []
