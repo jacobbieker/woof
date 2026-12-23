@@ -273,6 +273,8 @@ tests/test_mpas_shcu_deng_v842.py
 tests/test_mpas_solar_diagnostics.py
 tests/test_mpas_wrfsolar_eps_v842.py
 tests/test_mpas_madwrf_v842.py
+tests/test_mpas_wrf_radiation_v842.py
+tests/test_mpas_wrf_eclipse_history_v842.py
 tests/test_partial_nest_envelope_v841.py
 tests/test_partial_nest_kernels_v841.py
 tests/test_partial_nest_oracle_v841.py

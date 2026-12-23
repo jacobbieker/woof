@@ -1212,6 +1212,11 @@ class MovingRoute:
         if getattr(session, 'solar_sites', None) is not None:
             # --physics solar_sites: the open window and the panels' snow.  Absent from every other carrier.
             payload['solar_sites'] = session.solar_sites.restart_state()
+        if getattr(session, '_wrf_eclipse_history', None) is not None:
+            # --physics ra_sw_eclipse=1 (wrf_radiation_v842): WRF's eclipse fields, as WRF's restart carries them.
+            # Absent from every other carrier.
+            from .wrf_radiation_v842 import CARRIER_KEY
+            payload[CARRIER_KEY] = session._wrf_eclipse_history.restart_state()
         if getattr(dycore, 'obstacles', None) is not None:
             # --obstacle-opt (woof.hex.obstacles): the settings and the product's sha256; a resume checks them
             # (check_restart_identity).  Absent from every other carrier, whose words are unchanged.
