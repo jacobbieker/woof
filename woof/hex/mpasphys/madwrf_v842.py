@@ -27,6 +27,18 @@ On this route:
   WRF's operation order, no FMA, no flush to zero) relaxes the Registry's
   qc, qi and qs rows toward them while ``minutesSinceSimulationStart <
   madwrf_dt_nudge`` at the step's start;
+* with ``config_tracer_pblmix = 1`` (WRF's default), right after each PBL call
+  the WRF route's own tracer ``diff4d`` (``woof.core.tracer_pblmix``,
+  kernels/tracer_pblmix.cu: WRF's module_pbl_driver.F ``diff4d``/``diff``/
+  ``invert``, byte-identical in WRF 4.6.1 and 4.8.1, where
+  module_pbl_driver.F:2305-2313 calls it with ``SCALAR=tracer``) mixes the
+  tracer rows with the PBL's exchange coefficient for heat (MPAS's ``kzh``,
+  the scheme's EXCH_H), the PBL's layer depths ``dz_p`` (WRF's dz8w), the
+  density the PBL reads (``rho_p``) and the PBL's step ``dt_pbl`` (WRF's
+  dtbl).  The rates are held between PBL calls like the PBL's own
+  ``rq*blten``, and every step they enter the tracer rows' physics scalar
+  sources exactly as MPAS couples a PBL moisture rate
+  (mpas_atmphys_todynamics.F, ``rate * rho_zz`` on the owned cells);
 * each history frame carries ``tr_qc``, ``tr_qi`` and ``tr_qs``.
 
 What the hydrometeors start from is the init's: ``woof hex init`` starts
@@ -51,10 +63,11 @@ byte-identical to one before it existed):
     real.exe step reading metgrid's CLDMASK/BRTEMP/CLDTOPZ/CLDBASEZ, which no
     hex init door carries.
 ``config_tracer_pblmix``
-    WRF's ``tracer_pblmix``, default 1 as in WRF.  1 is refused by name: WRF
-    then mixes the tracers with the PBL scheme's EXCH_H (its post-PBL
-    ``diff4d``), which this route does not yet run on the appended rows.  Set
-    0 for WRF's ``tracer_pblmix = 0`` (tracers advected only).
+    WRF's ``tracer_pblmix``, default 1 as in WRF: the tracers are mixed after
+    each PBL call (above).  It needs a PBL scheme (``config_pbl_scheme =
+    'off'`` is refused by name, as the WRF route refuses tracer_pblmix = 1
+    without an EXCH_H producer).  0 is WRF's ``tracer_pblmix = 0`` (tracers
+    advected only).
 
 Refused by name: microphysics without qc, qi and qs (off, Kessler); a
 limited-area mesh (the suite route drives no lateral boundary for the
@@ -65,8 +78,10 @@ checkpoints and restarts (they carry the Registry scalars only); chemistry
 module mixes the Registry scalars only); SPPT/SKEB, IAU, analysis or
 observation nudging and an applying --nn seat (they add into the scalar
 sources by the Registry rows); active local time stepping (its class
-executor carries the Registry scalars only); a backend other than CUDA and
-Metal (the nudge is the WRF route's GPU kernel).
+executor carries the Registry scalars only); a backend without a GPU device
+(host, cpu): the nudge and the mixing are the WRF route's device kernels
+(kernels/madwrf.cu, kernels/tracer_pblmix.cu), which run on a CUDA card and,
+through woof's Metal translator, on an Apple GPU.
 """
 from __future__ import annotations
 
@@ -102,10 +117,11 @@ class MadwrfOptions:
     madwrf_opt: int = 2
     dt_relax: float = 60.0
     dt_nudge: float = 60.0
+    tracer_pblmix: int = 1
 
     def receipt(self) -> dict[str, Any]:
         return {"madwrf_opt": self.madwrf_opt, "madwrf_dt_relax": self.dt_relax,
-                "madwrf_dt_nudge": self.dt_nudge, "madwrf_cldinit": 0, "tracer_pblmix": 0,
+                "madwrf_dt_nudge": self.dt_nudge, "madwrf_cldinit": 0, "tracer_pblmix": self.tracer_pblmix,
                 "tracers": list(TRACER_NAMES)}
 
 
@@ -156,20 +172,26 @@ def resolve(groups: Mapping[str, Mapping[str, Any]]) -> MadwrfOptions | None:
         raise ValueError(f"&{GROUP} config_madwrf_dt_relax must be positive seconds, not {relax!r}")
     if nudge < 0.0:
         raise ValueError(f"&{GROUP} config_madwrf_dt_nudge must be nonnegative minutes, not {nudge!r}")
-    if pblmix:
-        raise ValueError(f"&{GROUP} config_tracer_pblmix = 1 (WRF's default): WRF mixes the MAD-WRF tracers with "
-                         "the PBL scheme's EXCH_H after the PBL (diff4d), which the suite route does not run on "
-                         "its appended tracer rows; set config_tracer_pblmix = 0 (WRF's tracer_pblmix = 0, "
-                         "tracers advected only)")
-    return MadwrfOptions(madwrf_opt=opt, dt_relax=relax, dt_nudge=nudge)
+    return MadwrfOptions(madwrf_opt=opt, dt_relax=relax, dt_nudge=nudge, tracer_pblmix=pblmix)
 
 
 def check(config: Any) -> None:
-    """Refuse microphysics that carry no cloud ice or snow (the tracers would track nothing)."""
+    """Refuse microphysics that carry no cloud ice or snow (the tracers would track nothing), and tracer
+    PBL mixing without a PBL (no exchange coefficient to mix with)."""
     scheme = config.selectors.get("microphysics")
     if scheme in (None, "off", "mp_kessler"):
         raise ValueError(f"&{GROUP} config_madwrf_opt = 2 nudges qc, qi and qs: it needs a microphysics scheme "
                          f"that carries all three (config_microp_scheme = {scheme!r} does not)")
+    pbl = config.selectors.get("pbl")
+    if config.madwrf.tracer_pblmix and pbl not in (None, "off") and config.selectors.get("surface_layer") in (None, "off"):
+        # The driver runs the PBL slot only beside a surface layer (driver_v842 begin_step), so the mixing would
+        # never run.
+        raise ValueError(f"&{GROUP} config_tracer_pblmix = 1 mixes the tracers after each PBL call, and without a "
+                         "surface layer the suite route calls no PBL; set config_tracer_pblmix = 0")
+    if config.madwrf.tracer_pblmix and pbl in (None, "off"):
+        raise ValueError(f"&{GROUP} config_tracer_pblmix = 1 mixes the tracers with the PBL scheme's exchange "
+                         f"coefficient (WRF's EXCH_H, MPAS's kzh), and config_pbl_scheme = {pbl!r} has none; "
+                         "set config_tracer_pblmix = 0 (tracers advected only)")
 
 
 def array_device(xp) -> str:
@@ -221,6 +243,11 @@ class SuiteMadwrf:
         self.water_rows = tuple(names.index(water) for water, _ in TRACER_PAIRS)
         self.tracer_rows = tuple(self.n_registry + i for i in range(len(TRACER_NAMES)))
         self.nudged_steps = 0
+        #: config_tracer_pblmix = 1: the last PBL call's raw diff4d rates (tracer, level, owned cell), held
+        #: between PBL calls as the PBL's rq*blten are; None before the first call.
+        self.pbl_rates = None
+        self.mixed_steps = 0
+        self._mix_state = None
 
     # ------------------------------------------------------------------ before the dycore exists
     def extend_state(self, state):
@@ -239,9 +266,70 @@ class SuiteMadwrf:
                                                  scalars=atmosphere.state.scalars[:self.n_registry]))
 
     def pad_sources(self, cp, scalars):
-        """Physics scalar sources with zero rows for the tracers (no physics source; tracer_pblmix = 0)."""
+        """Physics scalar sources with zero rows for the tracers (their PBL rates, if any, are
+        :meth:`add_pbl_sources`'s)."""
         extra = cp.zeros((len(self.names),) + tuple(scalars.shape[1:]), dtype=scalars.dtype)
         return cp.ascontiguousarray(cp.concatenate([scalars, extra], axis=0))
+
+    # ------------------------------------------------------------------ module_pbl_driver.F:2305-2313 (tracer_pblmix)
+    def after_pbl(self, pools, *, dt):
+        """WRF's post-PBL tracer diff4d, right after the PBL slot, on the words the PBL read and wrote.
+
+        ``pools`` is the physics session: its device pool views hold the prepared ``dz_p`` and ``rho_p``
+        (kme storage; the PBL reads levels 1..nVertLevels) and ``diag_physics.kzh``, which the PBL glue
+        has just written from its EXCH_H (mpas_atmphys_driver_pbl.F).  The tracer rows are read from the
+        dycore's scalars, which have not moved since the step began (WRF mixes the tracer it hands the
+        PBL).  The solve is the WRF route's (woof.core.tracer_pblmix.tracer_pblmix_rates) on the owned
+        cells as ``(level, 1, cell)`` columns.
+        """
+        if not self.options.tracer_pblmix:
+            return None
+        import cupy as cp
+        from types import SimpleNamespace
+        from woof.core.tracer_pblmix import tracer_pblmix_rates
+        views = pools.device_pools
+        kzh = views.field('diag_physics', 'kzh')
+        nz, ncs = int(kzh.shape[0]), int(kzh.shape[-1])
+        columns = lambda a: cp.ascontiguousarray(a[:nz].reshape(nz, 1, ncs), dtype=cp.float32)
+        dz = columns(views.prepared('dz_p'))
+        rho = columns(views.prepared('rho_p'))
+        exch_h = columns(kzh)
+        scalars = self.scalars()
+        if self._mix_state is None or self._mix_state.shape != (nz, 1, ncs):
+            scratch = {}
+
+            def held(shape, slot):
+                # The WRF route's state.scratch contract: one array per slot, allocated once.
+                if slot not in scratch:
+                    scratch[slot] = cp.zeros(shape, cp.float32)
+                return scratch[slot]
+            self._mix_state = SimpleNamespace(
+                shape=(nz, 1, ncs), scratch=held,
+                **{name: cp.empty((nz, 1, ncs), cp.float32) for name in self.names})
+        state = self._mix_state
+        for name, row in zip(self.names, self.tracer_rows):
+            getattr(state, name)[...] = scalars[row][:nz, :ncs].reshape(nz, 1, ncs)
+        rates = tracer_pblmix_rates(state, dz, rho, exch_h, float(dt))
+        self.pbl_rates = cp.stack([rates[name].reshape(nz, ncs) for name in self.names])
+        self.mixed_steps += 1
+        return self.pbl_rates
+
+    def add_pbl_sources(self, sources, *, mass):
+        """The held PBL rates into the tracer rows of the stage's scalar sources, as MPAS couples a PBL
+        moisture rate (mpas_atmphys_todynamics.F; mpas_rk_cells_v842_f32: ``0 + rate * mass`` on the owned
+        cells, mass = rho_zz at time level 2).  Before the first PBL call there is nothing to add."""
+        if self.pbl_rates is None:
+            return sources
+        import cupy as cp
+        ncs = self.pbl_rates.shape[-1]
+        nz = self.pbl_rates.shape[1]
+        for i, row in enumerate(self.tracer_rows):
+            sources[row][:nz, :ncs] = cp.multiply(self.pbl_rates[i], mass[:nz, :ncs]) + cp.float32(0.0)
+        return sources
+
+    def bind(self, scalars):
+        """``scalars()`` returns the dycore's live scalar block (the rows the PBL mixing reads)."""
+        self.scalars = scalars
 
     # ------------------------------------------------------------------ module_initialize_real.F:4868-4873
     def initialize(self, scalars):
@@ -268,6 +356,7 @@ class SuiteMadwrf:
                 for name, row in zip(self.names, self.tracer_rows)}
 
     def receipt(self) -> dict[str, Any]:
-        return {**self.options.receipt(), "nudged_steps": self.nudged_steps,
+        return {**self.options.receipt(), "nudged_steps": self.nudged_steps, "pbl_mixed_calls": self.mixed_steps,
                 "route": "mpas-suite (tracer rows after the Registry scalars; MPAS scalar transport; "
-                         "WRF Cloud_tracer_nudge before the microphysics)"}
+                         "WRF Cloud_tracer_nudge before the microphysics"
+                         + ("; WRF post-PBL tracer diff4d on kzh" if self.options.tracer_pblmix else "") + ")"}
