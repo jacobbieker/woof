@@ -3,14 +3,15 @@
 import json
 import math
 import os
+import signal
 import subprocess
 import sys
-import threading
 import time
 
 import numpy as np
 import pytest
 
+from woof import proc_identity
 from woof.hex import moving_case, moving_run, refine_live, refine_run
 from woof.hex import nest_triggers as nt
 from woof.hex.refine_amr import AmrRefusal
@@ -258,31 +259,101 @@ def test_a_look_joins_the_cells_that_touch(tmp_path):
     assert [sorted(row) for row in geometry.neighbours.tolist()] == [sorted([(i - 1) % n, (i + 1) % n]) for i in range(n)]
 
 
-@pytest.mark.skipif(os.name != "posix", reason="POSIX process ids")
-def test_a_forecast_stops_waiting_for_a_controller_that_was_killed(tmp_path):
+LOST = """
+import signal, sys
+from pathlib import Path
+from types import SimpleNamespace
+from woof.hex import moving_case, moving_run, refine_live, refine_run
+root = Path(sys.argv[1])
+moving_case.load_case = lambda path: {}
+refine_live.Looks = lambda *a: None
+
+def busy(self, launch, control, t_s, frame):   # no answer yet, as while a patch is prepared
+    (root / "busy").write_text("x")
+
+refine_live.Live._answer = busy
+moving_run.segment_command = lambda *a, **k: [sys.executable, "-u", str(root / "forecast.py"), "epoch-000", "10800.0", "[]"]
+refine_run._run(SimpleNamespace(case=root / "case.json", casedir=root / "case", out=root / "out", hours=3, device=None,
+                                history_every_minutes=15, forecast_arg=[], resident=True, seal_every_hours=0.0, resume=False,
+                                nest_triggers=None))
+"""
+
+
+def _gone(pid, seconds):
+    until = time.monotonic() + seconds
+    while proc_identity.running(pid) and time.monotonic() < until:
+        time.sleep(0.1)
+    return not proc_identity.running(pid)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX signals and terminals")
+@pytest.mark.parametrize("how", ["kill -9", "closed terminal", "closed terminal, nohup"])
+def test_a_forecast_does_not_outlive_a_lost_controller(run, tmp_path, how):
+    import pty
+
+    (tmp_path / "lost.py").write_text(LOST)
+    command = [sys.executable, "-u", str(tmp_path / "lost.py"), str(tmp_path)]
+    pid, terminal = pty.fork()   # the controller leads the terminal's session, as a command in an ssh session does
+    if pid == 0:
+        os.chdir(tmp_path)
+        signal.signal(signal.SIGHUP, signal.SIG_DFL)
+        os.execvp(*(("nohup", ["nohup", *command]) if "nohup" in how else (command[0], command)))
+    child = None
+    try:
+        until = time.monotonic() + 60
+        while not (tmp_path / "busy").exists() and time.monotonic() < until:
+            time.sleep(0.1)
+        child = json.loads((tmp_path / "out" / "segment-000" / "ran.json").read_text())["pid"]
+        assert proc_identity.running(child)
+        if how == "kill -9":
+            os.kill(pid, signal.SIGKILL)
+        else:
+            os.close(terminal)
+        if "nohup" in how:
+            time.sleep(4.0)
+            assert os.waitpid(pid, os.WNOHANG) == (0, 0) and proc_identity.running(child)
+            return
+        status = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+        assert status == (-signal.SIGKILL if how == "kill -9" else 128 + signal.SIGHUP)
+        assert _gone(child, 30.0)
+        if how == "kill -9":
+            log = (tmp_path / "out" / "segment-000" / "forecast.log").read_text()
+            assert f"the controller (process {pid}) ended before it answered the frame at 900 s" in log
+    finally:
+        for lost in filter(None, (pid, child)):
+            if proc_identity.running(lost):
+                os.kill(lost, signal.SIGKILL)
+        try:
+            os.waitpid(pid, 0)
+        except ChildProcessError:
+            pass
+
+
+def test_only_the_controller_itself_counts_as_alive(tmp_path, monkeypatch):
     from woof.hex.moving_control import MovingControl
 
-    # the controller is killed outright while its forecast waits: no signal handler and no ``finally`` of its own runs
-    controller = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
-    control = tmp_path / "segment-000" / "control"
-    refine_run._open(dict(path=control.parent, stop=dict(stop_at_seconds=9e9), hold=dict(from_seconds=0.0, timeout_seconds=refine_live.VERDICT_TIMEOUT_S)))
-    request = json.loads((control / "await-verdict.json").read_text())
-    assert request["controller_pid"] == os.getpid()
-    (control / "await-verdict.json").write_text(json.dumps(dict(request, controller_pid=controller.pid)))
-    timer = threading.Timer(1.5, lambda: (controller.kill(), controller.wait()))
-    timer.start()
-    began = time.monotonic()
-    with pytest.raises(RuntimeError, match=f"process {controller.pid}.* ended before it answered frame 900 s"):
-        MovingControl(control).at_frame(model_seconds=900.0, final=False, seal=lambda path: {})
-    assert 1.0 < time.monotonic() - began < 30.0   # it waited while the controller lived, and not the 6 h after it
-    # the answer a controller gave before it went is still taken
-    (control / "verdict-00001800.json").write_text(json.dumps(dict(stop=True)))
-    assert MovingControl(control).at_frame(model_seconds=1800.0, final=False, seal=lambda path: {})
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+    try:
+        named = proc_identity.identify(other.pid)
+        assert not MovingControl._controller_gone(named) and not MovingControl._controller_gone(None)
+        # the same number, given to a process started at another time
+        assert MovingControl._controller_gone(dict(named, start="0"))
+        control = tmp_path / "control"
+        control.mkdir()
+        (control / "await-verdict.json").write_text(json.dumps(dict(timeout_seconds=600, controller=dict(named, start="0"))))
+        # an answer left behind is still taken, and a process table that could not be read once is no loss
+        (control / "verdict-00001800.json").write_text(json.dumps(dict(stop=True)))
+        assert MovingControl(control).at_frame(model_seconds=1800.0, final=False, seal=lambda path: {})
+        answers = iter([True, True, False, True, True, False])
 
+        def gone(_):
+            found = next(answers, None)
+            if found is None:
+                (control / "verdict-00002700.json").write_text(json.dumps(dict(stop=False)))
+            return bool(found)
 
-@pytest.mark.skipif(os.name != "posix", reason="POSIX signals")
-def test_nohup_keeps_a_run_going_when_its_terminal_closes():
-    code = "import signal; from woof.hex import refine_run; {}refine_run._stop_on_sigterm(); print(signal.getsignal(signal.SIGHUP) == signal.SIG_IGN)"
-    for ignored in (True, False):
-        line = code.format("signal.signal(signal.SIGHUP, signal.SIG_IGN); " if ignored else "")
-        assert subprocess.run([sys.executable, "-c", line], capture_output=True, text=True, check=True).stdout.split() == [str(ignored)]
+        monkeypatch.setattr(MovingControl, "_controller_gone", staticmethod(gone))
+        assert not MovingControl(control).at_frame(model_seconds=2700.0, final=False, seal=lambda path: {})
+    finally:
+        other.kill()
+        other.wait()

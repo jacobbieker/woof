@@ -359,10 +359,11 @@ def test_a_signal_to_the_controller_stops_the_forecast_too(tmp_path, name):
     (tmp_path / "forecast.py").write_text(FORECAST)
     _case(tmp_path)
     driver = textwrap.dedent(f"""
-        import json, sys
+        import json, signal, sys
         from pathlib import Path
         from types import SimpleNamespace
         from woof.hex import moving_case, moving_run, refine_run
+        signal.signal(signal.SIGHUP, signal.SIG_DFL)   # a test run under nohup hands its ignored SIGHUP on
         root = Path({str(tmp_path)!r})
         case, folder = refine_run.load_case(root / "case.json"), root / "case"
         folder.mkdir()

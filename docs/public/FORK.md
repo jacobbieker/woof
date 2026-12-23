@@ -2280,7 +2280,8 @@ quiet area cannot hold two ramps or when the cumulus scheme is off past 10 km; t
 
 If the controller of `woof hex amr run` ends, its forecast ends too: on Ctrl-C, `kill` or a closed terminal (`nohup` keeps the run
 going) the controller stops it. After a `kill -9` or an out-of-memory kill, a forecast that waits for the controller's answer stops
-by itself instead of holding the card for up to 6 h; a run on a fixed schedule goes on to the end of its segments.
+by itself, and says so in its `forecast.log`, instead of holding the card for up to 6 h; a run on a fixed schedule ends with the
+meshes its forecast had been given.
 
 Nests run beside an adapting parent. `woof hex amr run --nest-triggers FILE` arms a `[hex_nests]` table: the run's controller looks
 at each frame on the mesh that wrote it and keeps one count of firings, held looks and cooldowns for the whole run.
