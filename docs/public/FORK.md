@@ -3083,7 +3083,23 @@ In the 12 h Rockies case above (a winter night) it changed the mean 10 m wind of
 does: its scale-aware weights, plume widths and count, the 3 to 12 km taper of its mass flux, its TKE decay
 time and, in the `gsd_41` version, the length its subgrid cloud uses. Unset, it reads the mesh's finest spacing, so coarse cells get a fine cell's plumes. In the Rockies case
 above (6 h of a winter night, with little convection) MYNN and the gust together changed the mean 10 m wind of no cell size by more than
-0.002 m/s. A daytime convective case has not been compared. Refused with `pbl3d_opt = 1`.
+0.002 m/s. Refused with `pbl3d_opt = 1`.
+
+A daytime case tells the same: 6 h from local noon in July on the same Rockies mesh (cells of 3.3-21.8 km), mean
+sensible heat flux 220-350 W/m2, a 1.7-2.6 km deep boundary layer and convective rain. "Noise" is the same run with
+its one spacing changed by a millionth. Root-mean-square change from the run with one spacing, hourly over the 6 h:
+
+| cells | 10 m wind, m/s: gust and MYNN / noise | 2 m temperature, K | boundary-layer height, m |
+|---|---|---|---|
+| under 3.5 km | 0.47 / 0.42 | 0.40 / 0.35 | 190 / 171 |
+| 3.5-5 km | 0.44 / 0.41 | 0.42 / 0.40 | 202 / 221 |
+| 5-8 km | 0.40 / 0.36 | 0.42 / 0.39 | 212 / 203 |
+| 8-12 km | 0.30 / 0.24 | 0.36 / 0.29 | 147 / 118 |
+| 12-16 km | 0.21 / 0.18 | 0.28 / 0.23 | 159 / 127 |
+
+The mean 10 m wind changed by at most 0.022 m/s, the heat flux by 0.4 W/m2, the 2 m temperature by 0.034 K. MPAS's own
+MYNN and surface layer, run with each cell's spacing and with 3 km everywhere, differ no more than that either. So the
+option follows MPAS, but neither case shows that it changes a forecast.
 
 ### Blowing-snow sublimation (opt-in, not WRF)
 
