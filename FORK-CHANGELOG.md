@@ -41,7 +41,11 @@ releases and is kept as upstream wrote it.
   `couple_farms=.true.` (FARMS's shortwave for Noah and the sea ice). Opt-in; needs the RRTMG
   shortwave. No default change.
 - Fix (Metal): device arrays have `.flat`, as CuPy's do. Seven tests of the physics driver use it.
-- New, off by default: `carry_fallout = true` in a `partial_nest` table gives a partial-depth band the rain and ice
+- **Default change:** `carry_fallout` in a `partial_nest` table is now on in correct mode for the schemes it supports
+  (Thompson or Kessler in both, or Kessler under Thompson), so a band no longer loses the rain and ice that fall
+  through its interface. Other schemes: off, with one log line saying that the water is lost. Exact mode: off.
+  `carry_fallout = false` restores the old results; a resumed run keeps its checkpoint's setting.
+- New: `carry_fallout = true` in a `partial_nest` table gives a partial-depth band the rain and ice
   its parent drops through the band's interface (Thompson or Kessler in both, or Kessler under Thompson). Without it
   a two-way band loses that water: 22% of the rain in a 2 h supercell and 40% in a second storm, against 1.7% in
   each with the key. Off, results are unchanged. FORK.md has the table.
