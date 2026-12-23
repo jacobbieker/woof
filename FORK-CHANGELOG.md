@@ -29,6 +29,10 @@ releases and is kept as upstream wrote it.
 - Hex MPAS suite route: `--physics solar_tsi_opt=1` (time-varying solar irradiance, the WRF
   route's series and scaling) and `alb_sol=1` (HRRR's sun-angle land albedo, also Noah's
   background). Opt-in; needs the RRTMG shortwave. No default change.
+- MPAS-Ocean E3SM lane with the GOTM add-on, correct mode: Bougeault and Andre's length (`len_scale_method = 6`) takes
+  the distances at which a parcel's energy is used up, up and down, or to the last layer (`woof_e3sm_gotm_length_search = 'energy'`). GOTM's
+  rise is one layer short and its search downwards has the wrong sign. With GOTM's length limit off, lengths in stable
+  water become much shorter. Exact mode keeps E3SM's words.
 - `woof hex forecast` on the column route admits Eta (`mp_physics = 95`) and MAD-WRF (`mp_physics = 96`),
   which were refused because their species rows do not begin qv, qc, qr. Each reads the init species it has a
   slot for and starts the rest at zero; neither forms a reflectivity (WRF writes none), so a radar step no longer
@@ -160,6 +164,10 @@ releases and is kept as upstream wrote it.
   to 1,024 levels.
 - RCON microphysics (`mp_physics = 29`) is refused by name on Metal, where its kernel does not compile.
   Without its lookup table file, `woof fetch-tables` now says what the file is and that no download exists.
+- Fix: default Grell-Freitas (`cu_physics = 3`) could return NaN in columns that WRF leaves finite. It happens
+  where layers are thin around the start of the downdraft: in 2 to 4 of 72 test columns with 80 layers below
+  1.3 to 2 km, and from 400 evenly spaced levels. WRF's own formula overflows in these columns, and it still
+  returns NaN in some of them at 400 levels or more. No other column changes.
 - Fix: Fu-Liou-Gu radiation (`ra_lw_physics = ra_sw_physics = 7`) wrote outside its workspace once that passed
   8 GiB: domains over about 140,000 columns at 50 levels, 88,000 at 80, 70,000 at 100 or 27,800 at 256.
   Do not trust earlier runs that large with this scheme. It now launches its columns in chunks of about
