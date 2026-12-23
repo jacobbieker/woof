@@ -2863,6 +2863,24 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   hex mesh: on pb the exchange went from 230 ms (host) to 0.4 ms (A6000),
   and the whole coupling cycle from 528 to 196 ms. On the M3 Max it went
   from 15-27 ms to 4 ms; there the routing (about 650 ms) dominates.
+- Hex's MPAS v8.4.2 suite route (the default) couples WRF-Hydro to Noah
+  (`config_lsm_scheme = 'sf_noah'` on hex-cuda) with the same `--wrf-hydro`.
+  MPAS ships WRF's Noah with its `#ifdef WRF_HYDRO` blocks, so the route's
+  Noah port has a WRF_HYDRO build, compiled only for a coupled run: the
+  ponded head joins the water offered for infiltration, the infiltration
+  excess and soil drainage go to the routing, and the bottom layer's surplus
+  is pushed back up the profile. Graded word for word against WRF's
+  `lsm` built `-DWRF_HYDRO` (the WRF Noah oracle's 80 columns, five ponded
+  heads); the plain build stays word for word MPAS's. After the land
+  surface, on the land surface's steps, the owned cells exchange with the
+  routing through the cell-to-grid exchange above. On the same cells and
+  columns the coupled loop matches the WOOF column route's (WRF's Noah)
+  word for word over the first cycle and conserves water as that route
+  does. After that the routes carry the port's one known difference
+  from WRF's `lsm` (GRDFLX, at most 2 ulp on one oracle column). Refused by name:
+  Noah-MP (its hooks are on the WOOF column route), MPAS's Fortran land
+  slot, `config_pbl_interval`, restarts, checkpoints, moving regions,
+  same-host ranks, local time stepping and DA cycling.
 - NEMO 5.0.2: the equation of state, TKE mixing, vertical and lateral
   tracer diffusion, FCT advection and solar penetration. A coupled column
   ocean is driven by WRF's ocean-coupler exchange (SST only for now); a
