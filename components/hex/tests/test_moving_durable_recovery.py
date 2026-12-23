@@ -144,6 +144,34 @@ def test_resume_uses_the_interrupted_segments_own_seal_after_a_resident_move(tmp
         c.run()
 
 
+def test_a_recovery_seals_class_state_is_due_with_it_and_removed_with_it(tmp_path):
+    from woof.hex.moving_control import MovingControl, seal_path
+    from woof.hex.mpasphys.lts_v842 import ClassMoving, class_checkpoint_dir
+    hooks = object.__new__(ClassMoving)
+    hooks._seal_control = dict(directory=tmp_path, seal_every_seconds=3600.)
+    due = lambda step, seconds, frame=True: hooks._recovery_seal(step, seconds, frame)
+    assert due(48, 7200.) == class_checkpoint_dir(seal_path(tmp_path, 7200.))
+    assert due(48, 5400.) is None and due(48, 7200., False) is None and due(0, 7200.) is None
+    hooks._seal_control = None
+    assert due(48, 7200.) is None
+
+    def seal(path):
+        path.write_bytes(b'state')
+        path.with_suffix('.pkl.json').write_text('{}')
+        return {}
+    control = MovingControl(tmp_path, 3600.)
+    control._await_verdict = lambda seconds: None
+    for seconds in (3600., 7200.):
+        folder = class_checkpoint_dir(seal_path(tmp_path, seconds))
+        folder.mkdir()
+        assert control.at_frame(model_seconds=seconds, final=False, seal=seal) is False
+    assert sorted(p.name for p in tmp_path.glob('seal-*')) == [
+        'seal-00007200.pkl', 'seal-00007200.pkl.json', 'seal-00007200.pkl.lts']
+    c, folders = controller(tmp_path)
+    c.delete_owned(seal_path(tmp_path, 7200.), 'superseded')
+    assert not list(tmp_path.glob('seal-*'))
+
+
 def test_a_seal_cut_short_is_passed_over(tmp_path):
     c, folders = controller(tmp_path)
     control = folders[3] / 'control'
