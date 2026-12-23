@@ -1935,7 +1935,14 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   route's `&diagnostics`. A `--physics-namelist` holding only
   `&diagnostics` keeps the default MPAS suite, from `woof hex forecast`
   and from `woof hex regional --forecast-arg`. The WOOF column route
-  refuses `&diagnostics` by name and says how to fix the request;
+  refuses `&diagnostics` by name and says how to fix the request.
+  WRF's add-on options that stack on any suite (`slope_rad`,
+  `topo_shading`, `shadlen`, `ra_sw_eclipse`, `ghg_input`, `swint_opt`,
+  `couple_farms`, `aer_opt` and its `aer_*` knobs, `solar_tsi_opt`,
+  `solar_tsi_source`, `solar_tsi_mode`; not `alb_sol`, which needs
+  `config_sfc_albedo`) also keep the default MPAS suite: `--physics slope_rad=1`
+  alone runs that suite with it, and beside any other physics choice
+  nothing changes;
 - surface inputs on the generic column seam: CLM lake, SLUCM urban on
   per-cell fractions, WUDAPT LCZ classes, Noah and RUC mosaic, Pleim-Xiu
   and the slab with their soil inits, irrigation and `topo_wind = 1`
@@ -2058,19 +2065,24 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   suite's `hpbl`;
 - WRF-Solar MAD-WRF's hydrometeor tracers (`madwrf_opt = 2`) on the MPAS
   v8.4.2 suite route (R2, one card, global mesh, CUDA or Metal; opt-in `&madwrf
-  config_madwrf_opt = 2` with `config_tracer_pblmix = 0`, or `--physics
-  config_madwrf_opt=2 --physics config_tracer_pblmix=0`). `tr_qc`, `tr_qi`
+  config_madwrf_opt = 2`, or `--physics config_madwrf_opt=2`). `tr_qc`, `tr_qi`
   and `tr_qs` are rows after the Registry scalars that ride MPAS's scalar
   transport. They start as the forecast's qc/qi/qs, which come from the first
   guess when it carries them. While the run is younger than
   `config_madwrf_dt_nudge` minutes, the WRF route's `Cloud_tracer_nudge`
-  kernel relaxes qc/qi/qs toward them before each microphysics call. Each
-  history frame carries the tracers. Refused by name: `madwrf_opt = 1`
-  (needs `mp_physics = 96`), `madwrf_cldinit` (metgrid's cloud
-  observations), WRF's default `tracer_pblmix = 1` (the post-PBL tracer
-  mixing is not run on the appended rows), Kessler or no microphysics, and
-  limited-area, multi-card, checkpointed, local-time-stepping, chemistry,
-  LES, SPPT/SKEB, IAU and nudging runs;
+  kernel relaxes qc/qi/qs toward them before each microphysics call. With
+  `config_tracer_pblmix = 1` (WRF's default), right after each PBL call
+  the WRF route's tracer `diff4d` (WRF's post-PBL tracer mixing) mixes the
+  tracer rows with the PBL's exchange coefficient (`kzh`), on the PBL's
+  `dz_p`, `rho_p` and step. The rates are held between PBL calls and enter
+  the tracer rows' sources as MPAS couples a PBL moisture rate
+  (`rate * rho_zz`). `config_tracer_pblmix = 0` leaves the tracers
+  advected only. Each history frame carries the tracers. Refused by name:
+  `madwrf_opt = 1` (needs `mp_physics = 96`), `madwrf_cldinit` (metgrid's
+  cloud observations), `tracer_pblmix = 1` with no PBL scheme, Kessler or
+  no microphysics, and limited-area, multi-card, checkpointed,
+  local-time-stepping, chemistry, LES, SPPT/SKEB, IAU, nudging and
+  runs on a backend without a GPU device (host);
 - WRF diffusion and advection settings (`diff_opt`, `khdif`, `kvdif`,
   `c_s`, `mix_full_fields` and the `*_adv_order` options) pass on hex
   only where MPAS-A runs the same operator (`diff_opt=0` with
@@ -2347,7 +2359,9 @@ looked only at states up to that move, so it went back past the move, or refused
 On time-step classes a moving run's recovery seals now keep each class's own state, so a killed run resumes word for word
 (it was 0.024 K rms off in theta after 30 min). A checkpoint's class files hold only the words that differ from the
 global carrier and leave out the mesh. On a 16,800-cell run with
-three classes that is 238 MB beside a 525 MB carrier, where the full form took 1.7 GB. Class files written before are still read; older versions refuse the new ones.
+three classes that is 238 MB beside a 525 MB carrier, where the full form took 1.7 GB. Class files written before are still read; older versions refuse the new ones. A run on
+time-step classes still resumes from a seal or checkpoint without class files, and says in one line that it does not
+continue word for word.
 
 ### Moving the hex fine region on conditions
 

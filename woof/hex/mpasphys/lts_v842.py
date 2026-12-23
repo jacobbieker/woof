@@ -737,6 +737,20 @@ def class_checkpoint_dir(carrier_path) -> Path:
     return path.with_name(path.name + '.lts')
 
 
+def sealed_class_state(moving, same_mesh_resume):
+    """(the class state beside the carrier a same-mesh resume starts from, None), or (None, a line saying it has none).
+    (None, None) for a start or a move, which need none."""
+    if moving.carrier is None or not (
+            same_mesh_resume or (getattr(moving, 'moving_resume', False) and not moving.operator)):
+        return None, None
+    folder = class_checkpoint_dir(moving.carrier_path)
+    if (folder / 'interface.pkl').is_file():
+        return dict(folder=folder, interface=load_interface(folder / 'interface.pkl'),
+                    reference=moving.carrier), None      # the slim class files are read against the carrier
+    return None, (f'LTS resume: {moving.carrier_path} has no class state beside it ({folder.name}). Every class '
+                  'starts from the global state, so this run continues but does not match the uninterrupted one word for word.')
+
+
 def sealed_class_dir(out, seconds) -> Path:
     """The class state a run sealed in ``out`` at ``seconds``.  A native restart instant names its global carrier after
     the restart file, its class state by the clock."""
@@ -1418,7 +1432,7 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
         if name in mesh.arrays:
             declarations.setdefault(name, ('nCells', 'maxEdges'))
     mesh.variable_dimensions = declarations
-    moving_state = alarm_phase = class_resume = None
+    moving_state = alarm_phase = class_resume = no_class_state = None
     # A same-mesh resume (--restart-from) steps the straight run's classes, which come from the init and the LTS
     # options, never from the restored state (admit_mesh_rates reads its winds and temperatures).
     checkpointing = moving is not None and hasattr(moving, 'restore_continuation')
@@ -1429,12 +1443,7 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
     if moving is not None:
         if not moving_admitted(moving):
             raise ValueError('a native DA analysis does not ride the LTS class executor')
-        if ((same_mesh_resume or (getattr(moving, 'moving_resume', False) and not moving.operator))
-                and moving.carrier is not None):
-            folder = class_checkpoint_dir(moving.carrier_path)
-            if (folder / 'interface.pkl').is_file():
-                class_resume = dict(folder=folder, interface=load_interface(folder / 'interface.pkl'),
-                                    reference=moving.carrier)      # what the slim class files are read against
+        class_resume, no_class_state = sealed_class_state(moving, same_mesh_resume)
         if class_resume is not None:
             # Every class restores its own sealed carrier (ClassMoving): no global restore or projection here.
             moving_state = prepare_class_resume(moving, inputs, config, layout)
@@ -1490,6 +1499,8 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
                                            start, stop, dt, steps, out)
     stage_seconds['rates'] = time.perf_counter() - began - sum(stage_seconds.values())
     top = int(rates.max())
+    if no_class_state is not None:
+        print(no_class_state, file=sys.stderr, flush=True)
     # A native restart (config_do_restart) resumes from the global carrier alone; its class state lies beside it.
     damping, damping_source, damping_note = resumed_interface_damping(
         carried_damping, classes_sealed=class_resume is not None or (carried_damping is not None and (
