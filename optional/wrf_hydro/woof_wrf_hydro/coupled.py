@@ -27,7 +27,10 @@ coupled run: SUBRTSWCRT and OVRTSWCRT (rt_option 1 and 2), channel_option 1
 and 2 (Route_Link reaches, Muskingum and Muskingum-Cunge, woof_wrf_hydro.channel:
 the reach branch of drive_CHANNEL with UDMP_OPT = 0, lake outlet reaches
 routing level-pool or pass-through lakes, or lake_option 3's reservoirs, in
-the reach branch's reservoir call), channel_option 3
+the reach branch's reservoir call; with UDMP_OPT = 1 the NWM user-defined
+mapping, woof_wrf_hydro.udmp: RunOffDisag, drive_CHANNEL_RSL's lateral
+inflow from udmap_file's weights and its reach loop, and the NHDPlus bucket
+simp_gw_buck_nhd for GWBASESWCRT 1, 2 and 4), channel_option 3
 with level-pool or pass-through lakes or lake_option 3's persistence/level-pool
 hybrid and RFC-forecast reservoirs (woof_wrf_hydro.reservoir_da), GWBASESWCRT
 0, 1, 2 and 3.  GWBASESWCRT = 3 is the 2-D aquifer (woof_wrf_hydro.gw2d):
@@ -40,9 +43,8 @@ get_basn_area runs for every GWBASESWCRT > 0 and writes the bucket's
 basns_area, which only GWBASESWCRT 1/2 allocate, and stops with a
 segmentation fault.  This driver computes what follows (the oracle stands in
 zero-length bucket arrays; none of it is read by the aquifer).  Refused by
-name here or in the namelist mapper: UDMP_OPT = 1 (the NWM user-defined
-mapping, drive_CHANNEL_RSL),
-GWBASESWCRT = 3 with AGGFACTRT > 1 or gwsoilcpl > 0
+name here or in the namelist mapper: UDMP_OPT = 1 with channel_option 3
+or GWBASESWCRT = 3, diversions_file, GWBASESWCRT = 3 with AGGFACTRT > 1 or gwsoilcpl > 0
 without SUBRTSWCRT/OVRTSWCRT, restarts (RESTART_FILE,
 rst_typ = 1), sys_cpl other than 2, rtFlag = 0 (no SUBRTSWCRT, OVRTSWCRT
 or GWBASESWCRT), channel-only modes.
@@ -200,7 +202,25 @@ class WrfHydroCoupled:
         self.qstrm_ts, self.qstrm_acc, self.lake_ts = z(), z(), z()
         self.qinflowbase = z()
         self.bucket = None
-        if cfg.gwbaseswcrt in (1, 2):
+        self.udmap = self.nhd = None
+        if cfg.udmp:
+            # UDMP_OPT = 1: udmap_file's mapping and the NHDPlus bucket (woof_wrf_hydro.udmp)
+            from .udmp import NhdBucket, UserDefinedMapping
+
+            self.udmap = UserDefinedMapping(
+                dom.udmp, nlinksl=dom.reaches["nlinksl"], ix=ix, jx=jx, agg=dom.aggfactrt,
+                area_lsm=self.static["area_lsm"], dist9=self.static["dist9"],
+                infxswgt=self.infxswgt, overland=cfg.overland, subsurface=cfg.subsurface)
+            nl_ = dom.reaches["nlinksl"]
+            self.qout_nhd = cp.zeros(nl_, cp.float32)   # qout_gwsubbas, 0 without a bucket
+            if dom.nhd_buckets is not None:
+                B = dom.nhd_buckets
+                self.nhd = NhdBucket(B, mapping=self.udmap, basns_area=dom.udmp["basns_area"],
+                                     gwbaseswcrt=cfg.gwbaseswcrt, bucket_loss=cfg.bucket_loss)
+                self.z_nhd = d(B["z_init"])
+                self.qin_nhd = cp.zeros(nl_, cp.float32)
+                self.qloss_nhd = cp.zeros(nl_, cp.float32)
+        elif cfg.gwbaseswcrt in (1, 2):
             b = dom.buckets
             self.bucket = baseflow.GroundwaterBucket(
                 gwbaseswcrt=cfg.gwbaseswcrt, gwsubbasmsk=b["gwsubbasmsk"],
@@ -285,7 +305,11 @@ class WrfHydroCoupled:
 
         R, net = dom.reaches, dom.network
         nl = R["nlinksl"]
-        ns = max(len(net["chanxi"]), nl)
+        udmp = self.cfg.udmp
+        # rt_allocate's nlinksize; under UDMP_OPT = 1 NLINKS counts the channel
+        # pixels and is raised to NLINKSL (module_RT.F90 :77-81)
+        nnodes = net["nnodes"] if udmp else len(net["chanxi"])
+        ns = max(nnodes, nl)
 
         def pad(a, t=np.float32, fill=0):
             out = np.full(ns, fill, t)
@@ -298,13 +322,20 @@ class WrfHydroCoupled:
                                          "bw", "tw", "tw_cc", "n_cc", "channk")}
         # node pixels to reaches through LLINKIDINDX (routing_domain._reaches),
         # on the lake mask disaggregateDomain leaves
-        lake_reach = np.where(lake_mask > 0, R["lake_reach"], -9999)
+        if udmp:
+            nodes = dict(ch_lnkrt_sl=np.zeros((1, 1), np.int64),
+                         lake_mskrt=np.zeros((1, 1), np.int32), chanxi=np.ones(ns, np.int64),
+                         chanyj=np.ones(ns, np.int64), node_area=cp.zeros(ns, cp.float32))
+        else:
+            nodes = dict(ch_lnkrt_sl=R["reach_sl"],
+                         lake_mskrt=np.where(lake_mask > 0, R["lake_reach"], -9999),
+                         chanxi=net["chanxi"], chanyj=net["chanyj"],
+                         node_area=pad(net["node_area"]))
         self.channel = channel.ReachRouting(
-            channel_option=self.cfg.channel_option, ch_lnkrt_sl=R["reach_sl"],
-            lake_mskrt=lake_reach, chanxi=net["chanxi"], chanyj=net["chanyj"],
-            node_area=pad(net["node_area"]), linkid=R["linkid"], to_node=R["to_node"],
-            nlinksl=nl, typel=pad(R["typel"], np.int32), lakes=lakes, lake_lookup=lake_of,
-            version=self.cfg.version, reservoir_da=self.reservoir_da, **props)
+            channel_option=self.cfg.channel_option, **nodes, linkid=R["linkid"],
+            to_node=R["to_node"], nlinksl=nl, typel=pad(R["typel"], np.int32), lakes=lakes,
+            lake_lookup=lake_of, version=self.cfg.version, reservoir_da=self.reservoir_da,
+            rsl=udmp, **props)
         self.qlink1, self.qlink2 = pad(R["qlink1"]), pad(R["qlink2"])
         self.hlink = pad(R["hlink"], fill=-999.0)        # rt_allocate's HLINK = -999
         self.cvol = cp.zeros(ns, cp.float32)
@@ -345,6 +376,8 @@ class WrfHydroCoupled:
                 dist9=s["dist9"], infxswgt=self.infxswgt, lksatfac=s["lksatfac"],
                 ch_netrt=s["ch_netrt"], sh2owgt=self.sh2owgt, elrt=s["elrt"],
                 soiltyp=s["soiltyp"], lake_mskrt=self.lake_mask, out=self.gt_out)
+        if self.udmap is not None and self.ov is None:
+            self.udmap.disaggregate(self.infxsrt, self.udmap.landrunoff)   # RunOffDisag
         infx = self.gt_out["infxsubrt"]
         if self.sub is not None:
             g = self.gt_out
@@ -354,7 +387,12 @@ class WrfHydroCoupled:
             self.ov.route(o, infx, self.qx, self.qy, dt=self.dt, dtrt_ter=self.dtrt_ter)
             infx.fill(0)
         else:
-            if self.sub is not None:
+            if self.udmap is not None:
+                # UDMP_OPT = 1: landRunOff takes the subsurface's spill; INFXSRT
+                # is not re-aggregated (HYDRO_exe :643-650)
+                if self.sub is not None:
+                    cp.copyto(self.udmap.landrunoff, infx)
+            elif self.sub is not None:
                 ix, jx = self.dom.ix, self.dom.jx
                 _k("hyd_runoff_aggregate")((((ix * jx) + 127) // 128,), (128,), (
                     infx, self.infxsrt, np.int32(ix), np.int32(jx),
@@ -364,6 +402,9 @@ class WrfHydroCoupled:
         cp.copyto(self.qstrm_ts, o.to_channel)
         self.qstrm_acc += self.qstrm_ts
         cp.subtract(o.to_lake, lake_dum, out=self.lake_ts)
+        if self.nhd is not None:
+            self.nhd.step(z=self.z_nhd, qin=self.qin_nhd, qout=self.qout_nhd,
+                          qloss=self.qloss_nhd, soldrain=self.soldrain, dt=self.dt)
         if self.bucket is not None:
             self.bucket.step(z=self.z_gw, qin=self.qin_gw, qout=self.qout_gw,
                              qinflowbase=self.qinflowbase, infxsrt=self.infxsrt,
@@ -376,7 +417,14 @@ class WrfHydroCoupled:
             gw.hydro_step(surface_head=o.head, gwsoilcpl=cfg.gwsoilcpl, elrt=s["elrt"],
                           soiltyp=g["soiltyprt"], smcrt=g["smcrt"], smcmaxrt=g["smcmaxrt"],
                           sldpth=self.dom.sldpth, zsoil=self.dom.zsoil)
-        if self.reaches:
+        if self.udmap is not None:
+            # drive_CHANNEL_RSL
+            self.udmap.lateral(qlateral=self.qlateral, qstrmvolrt=self.qstrm_ts,
+                               qout_bucket=self.qout_nhd, dt=self.dt)
+            self.channel.route_rsl(qlink1=self.qlink1, qlink2=self.qlink2, hlink=self.hlink,
+                                   qlateral=self.qlateral, velocity=self.velocity,
+                                   qloss=self.qloss, dt=self.dt, dtrt_ch=self.dtrt_ch)
+        elif self.reaches:
             self.channel.route(qlink1=self.qlink1, qlink2=self.qlink2, hlink=self.hlink,
                                qlateral=self.qlateral, velocity=self.velocity, qloss=self.qloss,
                                qstrmvolrt=self.qstrm_ts, qinflowbase=self.qinflowbase,
@@ -418,6 +466,9 @@ class WrfHydroCoupled:
                      qstrm_acc=self.qstrm_acc, qinflowbase=self.qinflowbase)
         if self.bucket is not None:
             named.update(z_gw=self.z_gw, qin_gw=self.qin_gw, qout_gw=self.qout_gw)
+        if self.nhd is not None:
+            named.update(z_gw=self.z_nhd, qin_gw=self.qin_nhd, qout_gw=self.qout_nhd,
+                         qloss_gw=self.qloss_nhd)
         if self.gw2d is not None:
             g = self.gw2d
             named.update(gw_head=g.ho, gw_excess=g.excess, qsgwrt=g.qsgwrt, qdarcyrt=g.qdarcyrt,
@@ -459,6 +510,8 @@ class WrfHydroCoupled:
         if self.bucket is not None:
             # a bucket holds z (mm) over its basin's cells, ct * the mean cell area
             st["bucket"] = self._sum(self.z_gw * self.bucket_cells, self.bucket.area) / 1000.0
+        if self.nhd is not None:      # z (m) over the reach's basin area, where it has a bucket
+            st["bucket"] = self._sum(self.z_nhd * (self.nhd.mask == 1), self.nhd.area)
         if self.gw2d is not None:
             # the active aquifer's drainable water above its bottom (LTYPE = 1)
             g = self.gw2d
@@ -482,6 +535,10 @@ class WrfHydroCoupled:
             boundary_ov=-(after["boundary_ov"] - before["boundary_ov"]),
             boundary_sub=-(after["boundary_sub"] - before["boundary_sub"]),
             soldrain=before["soldrain"])
+        if self.nhd is not None:
+            terms["bucket_in"] = self._sum(self.qin_nhd)
+            terms["bucket_out"] = self._sum(self.qout_nhd + self.qloss_nhd) * float(self.dt)
+            terms["bucket_change"] = after["bucket"] - before["bucket"]
         if self.bucket is not None:
             terms["bucket_in"] = self._sum(self.qin_gw) * float(self.dt)
             terms["bucket_out"] = self._sum(self.qout_gw) * float(self.dt)

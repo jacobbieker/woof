@@ -87,17 +87,25 @@ VARIANTS = {"": ("coupled-steps.csv", "coupled-sha256sums.txt", "coupled-static.
             "reach481": ("coupled-reach481-steps.csv", "coupled-reach481-sha256sums.txt",
                          "coupled-reach-static.csv"),
             "musk481": ("coupled-musk481-steps.csv", "coupled-musk481-sha256sums.txt",
-                        "coupled-reach-static.csv")}
+                        "coupled-reach-static.csv"),
+            **{v: (f"coupled-{v}-steps.csv", f"coupled-{v}-sha256sums.txt",
+                   f"coupled-{v}-static.csv") for v in ("udmp", "udmpmusk", "udmpsub", "udmp471")}}
 #: the WRF 4.8.1 builds: the synthetic case they share with a 4.7.1 variant
 WRF_481 = {"reach481": "reach", "musk481": "musk", "reachda481": "reachda"}
-REACHES = ("reach", "musk", "compound", "reachda", *WRF_481)
+#: UDMP_OPT = 1 (drive_CHANNEL_RSL, the same in both trees): WRF 4.8.1 builds,
+#: and "udmp471", "udmp" built from WRF 4.7.1's hydro/ and run with version wrf_471
+UDMP = ("udmp", "udmpmusk", "udmpsub")
+UDMP_471 = {"udmp471": "udmp"}
+#: the variants run on the default tree (wrf_481); the rest pass version wrf_471
+DEFAULT_TREE = (*WRF_481, *UDMP)
+REACHES = ("reach", "musk", "compound", "reachda", *WRF_481, *UDMP, *UDMP_471)
 #: the variants whose lake is lake_option 3's hybrid
 DA = ("da", "reachda", "reachda481")
 
 
 def _case(variant):
     """The synthetic case (gen_coupled_inputs' variant) a fixture variant runs."""
-    return WRF_481.get(variant, variant)
+    return {**WRF_481, **UDMP_471}.get(variant, variant)
 
 
 def _sums(variant=""):
@@ -115,7 +123,7 @@ def test_fixtures_are_the_ones_the_build_hashed(tmp_path, variant):
     for name in ("coupled_harness.F90", "coupled_wrf_stubs.F90", "build_coupled.sh",
                  "gen_coupled_inputs.py"):
         assert sums[name] == hashlib.sha256((ORACLE / name).read_bytes()).hexdigest(), name
-    if variant in WRF_481:
+    if variant in DEFAULT_TREE:
         assert any("<wrf-4.8.1-checkout>" in line for line in
                    (FIX / VARIANTS[variant][1]).read_text().splitlines())
     # the inputs regenerate byte for byte
@@ -140,7 +148,7 @@ def _coupled(tmp_path_factory, variant):
                                   zs=soil_centres(g.DZS), vegtyp=veg, soltyp=sol,
                                   hydro_dt=g.HYDRO_DT, start=datetime.datetime(2020, 1, 1),
                                   # the 4.8.1 variants run on the default tree (wrf_481)
-                                  **({} if variant in WRF_481 else {"version": "wrf_471"}))
+                                  **({} if variant in DEFAULT_TREE else {"version": "wrf_471"}))
 
 
 @pytest.mark.gpu
@@ -181,7 +189,16 @@ def test_hydro_ini_is_bitwise_against_wrf_hydro(tmp_path_factory, variant):
     want = _static(variant)
     net = c.dom.network
     bits = lambda a: np.ascontiguousarray(a, np.float32).ravel().view(np.int32)  # noqa: E731
-    if variant in REACHES:
+    if variant in (*UDMP, *UDMP_471):
+        # UDMP_OPT = 1 builds no node network and reads no LINKID grid
+        R = c.dom.reaches
+        got = dict(linkid=R["linkid"], to_node=R["to_node"], typel=R["typel"],
+                   lakeidx=R["lake_lookup"], order=R["order"])
+        for name, arr in got.items():
+            assert np.array_equal(arr, want[name]), name
+        for name in ("chanlen", "musk", "musx", "so", "mannn", "chsslp", "bw", "channk"):
+            assert np.array_equal(bits(R[name]), want[name].astype(np.int32)), name
+    elif variant in REACHES:
         R = c.dom.reaches
         for name in ("chanxi", "chanyj"):
             assert np.array_equal(net[name], want[name]), name
@@ -243,6 +260,8 @@ def test_coupling_cycles_are_bitwise_against_wrf_hydro(tmp_path_factory, variant
             got.update(cvol=c.cvol, dtct=c.channel.dtct)
         if c.bucket is not None:
             got.update(z_gwsubbas=c.z_gw, qout_gwsubbas=c.qout_gw)
+        if c.nhd is not None:
+            got.update(z_gwsubbas=c.z_nhd, qout_gwsubbas=c.qout_nhd)
         if c.gw2d is not None:
             got.update(gw_head=c.gw2d.ho, gw_excess=c.gw2d.excess, qsgwrt=c.gw2d.qsgwrt,
                        qgw_chanrt=c.gw2d.qgw_chanrt, smcrt=c.gt_out["smcrt"])

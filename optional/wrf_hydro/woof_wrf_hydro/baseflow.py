@@ -7,8 +7,9 @@ overland routing is off), discharges by the exponential bucket
 (GWBASESWCRT = 1, with overflow spill) or passes it through
 (GWBASESWCRT = 2), and the outflow is spread over the basin's stream pixels
 as QINFLOWBASE for the channel.  GWBASESWCRT = 3 is the 2-D groundwater
-model (:class:`woof_wrf_hydro.gw2d.Gw2d`); 4 (the area-normalised bucket,
-simp_gw_buck_nhd, UDMP) is refused by name.
+model (:class:`woof_wrf_hydro.gw2d.Gw2d`); UDMP_OPT = 1's buckets, with 4
+(the area-normalised bucket), are simp_gw_buck_nhd
+(:class:`woof_wrf_hydro.udmp.NhdBucket`).
 
 Basin masks are host data, read once: ``gwsubbasmsk`` (jx, ix) of basin ids,
 ``basnsind`` (the ids, in bucket order), ``gw_strm_msk_lind`` (jxrt, ixrt) of
@@ -57,8 +58,8 @@ class GroundwaterBucket:
             raise ValueError("GWBASESWCRT = 3 is the 2-D groundwater model, not a bucket: "
                              "use Gw2d")
         if gwbaseswcrt == 4:
-            raise NotImplementedError("GWBASESWCRT = 4 (the area-normalised exponential "
-                                      "bucket of simp_gw_buck_nhd, UDMP) is not ported")
+            raise ValueError("GWBASESWCRT = 4 is simp_gw_buck_nhd's (UDMP_OPT = 1): use "
+                             "woof_wrf_hydro.udmp.NhdBucket")
         if gwbaseswcrt not in (1, 2):
             raise ValueError("the WRF-Hydro bucket is GWBASESWCRT 1 or 2 here")
         self.sw = int(gwbaseswcrt)

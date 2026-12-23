@@ -11,6 +11,11 @@ as unknown.  File names and output switches are recorded for the caller and
 not acted on here.  A ``&NUDGING_nlist`` group (streamflow nudging) is
 refused: nudging is not ported.
 
+``UDMP_OPT = 1`` (the NWM user-defined mapping: udmap_file's spatial
+weights, drive_CHANNEL_RSL's reach routing, the NHDPlus bucket with
+``GWBASESWCRT`` 1, 2 or 4 and ``bucket_loss``) maps with channel_option 1
+or 2; read_rt_nlst's own checks stop the rest.
+
 ``version`` names the WRF-Hydro tree the run follows: ``"wrf_481"`` (WRF
 4.8.1's hydro/, the default) or ``"wrf_471"`` (WRF 4.7.1's, selectable).
 The 4.8.1 read_rt_nlst also reads ``diversions_file`` (config.F90 :633
@@ -101,6 +106,8 @@ class HydroConfig:
     reservoir: dict = field(default_factory=dict)   # lake_option 3's reservoir_nlist, when on
     version: str = "wrf_481"  # the WRF-Hydro tree followed: "wrf_481" (default) or "wrf_471"
     imperv_adj: int = 0       # > 0: IMPERVFRAC read; != 0: the retention depth scaled by it
+    udmp: bool = False        # UDMP_OPT = 1: udmap_file's mapping, drive_CHANNEL_RSL, NHD bucket
+    bucket_loss: int = 0      # UDMP_OPT = 1: the NHD bucket's Loss fraction (bucket_loss = 1)
 
 
 def _value(text: str):
@@ -169,8 +176,8 @@ def map_hydro_nlist(groups: dict[str, dict], version: str = VERSIONS[0]) -> Hydr
     if str(nl.get("diversions_file", "") or "").strip():
         raise UnportedOption(
             f"diversions_file = {nl['diversions_file']!r}: WRF 4.8.1 applies diversions only in "
-            "drive_CHANNEL_RSL (UDMP_OPT = 1, the NWM user-defined mapping), which is not "
-            "ported; leave it empty")
+            "drive_CHANNEL_RSL (UDMP_OPT = 1, the NWM user-defined mapping), whose diversions "
+            "(Routing/Diversions) are not ported; leave it empty")
     lake_option = int(nl["lake_option"])
     if lake_option == 3:                              # :711-714, then :762-769
         reservoir = groups.get("reservoir_nlist")
@@ -190,11 +197,11 @@ def map_hydro_nlist(groups: dict[str, dict], version: str = VERSIONS[0]) -> Hydr
         refuse("sys_cpl", nl["sys_cpl"], "only sys_cpl = 1 (HRLDAS's offline Noah, the "
                                          "template's value) and 2 (WRF, which the coupled "
                                          "driver requires) map; 3 (LIS) and 4 (CLM) do not")
-    if nl.get("udmp_opt") == 1:
-        refuse("UDMP_OPT", 1, "the NWM user-defined mapping (UDMP) is not ported: it is "
-               "its own network and code path (udmap_file's spatial weights, UDMP_ini, "
-               "RunOffDisag, drive_CHANNEL_RSL, the NHDPlus bucket simp_gw_buck_nhd), not "
-               "the gridded LINKID -> Route_Link mapping the reach routing runs with")
+    udmp = int(nl.get("udmp_opt", 0) or 0)
+    if udmp not in (0, 1):                            # config.F90 :447-449
+        raise ValueError(f"UDMP_OPT = {udmp}: WRF-Hydro stops (\"hydro.namelist ERROR: "
+                         "Invalid UDMP_OPT specified\")")
+    udmp = udmp == 1
     # lake_option 3 (reservoir DA): read_rt_nlst sets reservoir_type_specified
     # when a DA flag is on and lake_option to 1 either way (:762-769); the
     # hybrid and RFC reservoirs are woof_wrf_hydro.reservoir_da
@@ -207,8 +214,13 @@ def map_hydro_nlist(groups: dict[str, dict], version: str = VERSIONS[0]) -> Hydr
         lake_option = 1                               # :768 "set to 1 either way"
     if lake_option == -99:                            # :771-778
         lake_option = 1 if nl.get("route_lake_f", "") != "" else 0
-    if nl.get("bucket_loss") == 1:
-        refuse("bucket_loss", 1, "bucket loss (UDMP only) is not ported")
+    bucket_loss = int(nl.get("bucket_loss", 0) or 0)
+    if bucket_loss not in (0, 1):                     # config.F90 :417-423
+        raise ValueError(f"bucket_loss = {bucket_loss}: WRF-Hydro stops (\"hydro.namelist "
+                         "ERROR: Invalid bucket_loss specified\")")
+    if bucket_loss == 1 and not udmp:
+        raise ValueError("bucket_loss = 1 without UDMP_OPT = 1: WRF-Hydro stops (\"hydro.namelist "
+                         "ERROR: Bucket loss only available when UDMP=1\")")
     if nl.get("teradj_solar", 0) != 0:
         refuse("TERADJ_SOLAR", nl["teradj_solar"], "terrain-adjusted solar radiation is not ported")
     rt_option = int(nl.get("rt_option", 1))
@@ -216,6 +228,9 @@ def map_hydro_nlist(groups: dict[str, dict], version: str = VERSIONS[0]) -> Hydr
         raise ValueError(f"rt_option = {rt_option}: must be 1 or 2 (config.F90 :387)")
     channel = int(nl.get("chanrtswcrt", 0)) == 1
     channel_option = int(nl.get("channel_option", 3))
+    if channel and channel_option == 5:                # config.F90 :399-402
+        refuse("channel_option", 5, "channel_bypass (channel_option 2 with drive_CHANNEL_RSL's "
+               "reach loop skipped, UDMP_OPT = 1) is not ported")
     if channel and channel_option not in (1, 2, 3):
         raise ValueError(f"channel_option = {channel_option} is not a WRF-Hydro option")
     if channel_option == 3 and bool(nl.get("compound_channel")):
@@ -228,10 +243,28 @@ def map_hydro_nlist(groups: dict[str, dict], version: str = VERSIONS[0]) -> Hydr
         raise ValueError(f"imperv_adj = {nl['imperv_adj']!r}: WRF-Hydro stops "
                          "(\"hydro.namelist ERROR: Invalid imperv_adj specified\")")
     gw = int(nl.get("gwbaseswcrt", 0))
-    if gw == 4:
-        refuse("GWBASESWCRT", 4, "the area-normalised UDMP bucket is not ported")
-    if gw not in (0, 1, 2, 3):
+    if gw not in (0, 1, 2, 3, 4):                     # config.F90 :425-427
         raise ValueError(f"GWBASESWCRT = {gw} is not a WRF-Hydro option")
+    if gw == 4 and not udmp:
+        refuse("GWBASESWCRT", 4, "the area-normalised bucket runs only in simp_gw_buck_nhd "
+               "(UDMP_OPT = 1); with UDMP_OPT = 0 WRF-Hydro's simp_gw_buck leaves it without "
+               "an outflow")
+    if udmp:
+        # config.F90 :451-462, then what drive_CHANNEL_RSL and LandRT_ini run
+        if not str(nl.get("udmap_file", "") or "").strip():
+            raise ValueError("UDMP_OPT = 1 with an empty udmap_file: WRF-Hydro stops "
+                             "(\"hydro.namelist ERROR: Please specify a udmap_file file.\")")
+        if not channel:
+            raise ValueError("UDMP_OPT = 1 with CHANRTSWCRT = 0: WRF-Hydro stops "
+                             "(\"User-defined mapping requires channel routing on.\")")
+        if channel_option not in (1, 2):
+            raise ValueError(f"UDMP_OPT = 1 with channel_option = {channel_option}: "
+                             "drive_CHANNEL_RSL routes Route_Link reaches only and stops "
+                             "(\"no channel option selected\") otherwise")
+        if gw == 3:
+            refuse("GWBASESWCRT", 3, "with UDMP_OPT = 1: the 2-D groundwater model is not "
+                   "wired to the user-defined mapping's reaches (its channel exchange is "
+                   "drive_CHANNEL's gridded nodes)")
     nsoil = int(nl["nsoil"])
     zsoil = tuple(float(z) for z in nl["zsoil8"])
     if len(zsoil) != nsoil or any(z is None for z in zsoil):
@@ -247,7 +280,7 @@ def map_hydro_nlist(groups: dict[str, dict], version: str = VERSIONS[0]) -> Hydr
         gw_chan_cond_const_in=float(nl.get("gwchancondconstin", 0.0)),
         gw_chan_cond_const_out=float(nl.get("gwchancondconstout", 0.0)),
         gw_ih_shift=float(nl.get("gwihshift", 0.0)), version=version,
-        imperv_adj=int(nl.get("imperv_adj", 0)),
+        imperv_adj=int(nl.get("imperv_adj", 0)), udmp=udmp, bucket_loss=bucket_loss,
         io={k: v for k, v in groups["hydro_nlist"].items() if k in IO_KEYS
             and not (lake_option == 0 and k in ("route_lake_f", "outlake"))},
         reservoir=reservoir)

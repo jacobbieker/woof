@@ -288,6 +288,28 @@ Metal, and refuses what it does not port by name.
    Routing/Diversions and utils/fortglob).  WRF 4.8's Noah-MP is the v5
    refactor (UCAR licence), which WOOF does not read; the Noah-MP hooks stay
    those of the v4.x submodule.
+4c. **UDMP_OPT = 1, the NWM user-defined mapping** (opt-in through the
+   namelist, **done**: `woof_wrf_hydro.udmp`, `routing_domain._udmp`,
+   `channel.cu`'s drive_CHANNEL_RSL mode).  udmap_file's spatial weights
+   map routing cells to Route_Link reaches (UDMP_ini on one MPP_LAND
+   process); RunOffDisag spreads INFXSRT onto the routing grid without
+   overland routing; drive_CHANNEL_RSL forms each reach's lateral inflow
+   from its weighted cells (landRunOff) and channel pixels (QSTRMVOLRT)
+   plus its NHDPlus bucket's outflow, and routes the reaches as the
+   gridded reach branch does except that only upstream flows above zero
+   are summed, a lake's internal reaches (TYPEL = 2) gather none, and a
+   reservoir's outflow is committed in both trees; the bucket is
+   simp_gw_buck_nhd (GWBASESWCRT 1, 2 and 4, bucket_loss).  Graded bitwise
+   against the coupled oracle's udmp, udmpmusk and udmpsub variants (WRF
+   4.8.1) and udmp471 (WRF 4.7.1), every field of four coupling cycles.
+   WRF quirk kept: coupled to WRF, HYDRO_ini never runs
+   calculate_start_p, so UDMP2LOCAL's local_startx_rt / local_starty_rt
+   stay 0 and every udmap_file entry lands one routing cell north-east of
+   its (i_index, j_index), the last column and row dropped.  Not ported,
+   refused by name: diversions_file, channel_option 5 (channel_bypass),
+   GWBASESWCRT = 3 with UDMP, streamflow nudging (only drive_CHANNEL_RSL
+   nudges, so it is the next step on this path); GWBASESWCRT = 2's spill
+   term, which WRF leaves from the previous bucket, is 0 here.
 5. **Configuration** (**done** in the opt-in: `woof_wrf_hydro.namelist`,
    `tests/test_wrf_hydro_namelist.py`, held to WRF 4.7.1's template and
    read_rt_nlst): `hydro.namelist` (`SUBRTSWCRT`, `OVRTSWCRT`,
