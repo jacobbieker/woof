@@ -169,31 +169,36 @@ def test_rebound_transport_locators_preserve_science_but_settings_changes_refuse
         ng.validate(arrays, evidence, new_request, valid)
 
 
-def test_files_named_by_a_pattern_or_a_list_are_bound_by_content(native, tmp_path):
-    """--physics aer_auxinput15 (WRF's <domain> and <date>) and a solar_tsi_source list are not one file each."""
+@pytest.mark.parametrize('resumed', [False, True])
+def test_files_named_by_a_pattern_or_a_list_are_bound_by_content(native, tmp_path, resumed):
+    """--physics aer_auxinput15 (WRF's <domain> and <date>) and a solar_tsi_source list are not one file each.  A
+    resumed run's records are counted from the original start, whose file also gives the donor grid."""
     from datetime import timedelta
     arrays, request, valid = native
     settings = json.loads(request.read_text())
     start, stop = (datetime.strptime(settings[k], ng.CLOCK) for k in ('start', 'stop'))
+    step = timedelta(seconds=max(1, int((stop - start).total_seconds()) // 2))
+    origin = start - 3 * step if resumed else start
     aux = lambda when: tmp_path/f'aux_d01_{when:%Y-%m-%d_%H:%M:%S}.nc'
-    read = [start - timedelta(minutes=59), start + (stop - start) / 2]
-    unread = [start - timedelta(hours=1), stop, stop + timedelta(hours=1)]
-    for when in (*read, *unread):
-        aux(when.replace(microsecond=0)).write_bytes(str(when).encode())
+    read = [origin + k * step for k in range(int((stop - origin) / step) + 1) if origin + k * step < stop]
+    for when in (*read, origin - step, stop + step):
+        aux(when).write_bytes(str(when).encode())
     years = [tmp_path/'tsi_2025.csv', tmp_path/'tsi_2026.csv']
     for path in years:
         path.write_text(path.name)
+    settings['initial_time'] = origin.strftime(ng.CLOCK)
     settings['physics'] = {'aerosol_radiation': {'aer_auxinput15': str(tmp_path/'aux_d<domain>_<date>.nc'),
-                                                 'aer_auxinput15_interval': 3600},
+                                                 'aer_auxinput15_interval': int(step.total_seconds())},
                            'solar_tsi': {'solar_tsi_source': os.pathsep.join(map(str, years))}}
     request.write_text(json.dumps(settings))
     evidence = ng.seal(arrays, request, valid, 3)
     bound = evidence['scientific_identity']['request']['physics']
-    assert len(bound['aerosol_radiation']['aer_auxinput15']) == len(bound['solar_tsi']['solar_tsi_source']) == 2
-    for when in unread:
-        aux(when).write_bytes(b'not read by this run')
+    assert bound['aerosol_radiation']['aer_auxinput15'] == [
+        {'sha256': hashlib.sha256(str(when).encode()).hexdigest()} for when in read]
+    assert len(bound['solar_tsi']['solar_tsi_source']) == 2 and len(read) > 1
+    aux(stop + step).write_bytes(b'not read by this run')
     ng.validate(arrays, evidence, request, valid)
-    for path in (aux(read[0]), years[1]):
+    for path in (aux(origin), years[1]):
         kept = path.read_bytes()
         path.write_bytes(b'changed')
         with pytest.raises(ValueError, match='binding differs'):

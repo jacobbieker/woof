@@ -38,29 +38,16 @@ def run_offsets(cfg, run_seconds: float) -> list[float]:
     return [float(k * interval) for k in range(int(last // interval) + 1)]
 
 
-def record_files(pattern, interval, start, stop):
-    """The files on disk that ``aer_auxinput15`` names for ``start``..``stop``, in time order: the last record before
-    the start is still in force then."""
-    import glob
-    import re
-    from datetime import datetime
+def record_files(settings, origin, stop) -> list[str]:
+    """The files :func:`stage_user_aerosol` reads for a run that began at ``origin`` and ends at ``stop``: the first
+    is also the donor grid's, a resumed run's included."""
+    from types import SimpleNamespace
 
-    name = str(pattern).replace("<domain>", "01")
-    if "<date>" not in name:
-        return [name]
-    stamp = re.compile("(.+)".join(re.escape(part) for part in name.split("<date>")))
-    found = []
-    for path in glob.glob(glob.escape(name).replace("<date>", "*")):
-        dates = set(stamp.fullmatch(path).groups())
-        try:
-            when = datetime.strptime(dates.pop(), "%Y-%m-%d_%H:%M:%S")
-        except ValueError:
-            continue
-        if not dates and start - timedelta(seconds=int(interval)) < when < stop:
-            found.append((when, path))
-    if not found:
-        raise FileNotFoundError(f"{pattern}: no auxinput15 file for {start:%Y-%m-%d_%H:%M:%S} to {stop:%Y-%m-%d_%H:%M:%S}")
-    return [path for _, path in sorted(found)]
+    from woof.core.aer_opt2 import auxinput15_name
+    cfg = SimpleNamespace(**settings, grid_id=1)
+    names = (auxinput15_name(cfg, origin, offset)[0]
+             for offset in run_offsets(cfg, (stop - origin).total_seconds()))
+    return list(dict.fromkeys(names))
 
 
 def _one_record(value, name, path):
