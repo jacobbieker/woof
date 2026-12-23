@@ -177,7 +177,9 @@ seam = run_mpas_column_batch(
     each cell's spacing; Pleim-Xiu is not in MPAS.
   - `True` also gives it to the MYNN boundary layer (`bl_pbl_physics = 5`):
     its scale-aware weights, its plume widths and count, the 3 to 12 km
-    taper of its mass flux and its TKE decay time. Unset it reads `dx_m`.
+    taper of its mass flux, its TKE decay time and, in `gsd_41`, the length
+    its subgrid cloud uses. Unset it reads `dx_m`. Refused with
+    `pbl3d_opt = 1`.
     MPAS v8.4.2 passes it each cell's spacing.
   - `gwd_opt = 1`: the wave stress, its saturation limit and the flow
     blocking all go as 1/dx, so the profile keeps its shape and the stress
