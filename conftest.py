@@ -145,4 +145,7 @@ if pytest is not None:
                     report.outcome = "skipped"
                     report.longrepr = (str(collector.path), 0, f"Skipped: {reason}")
                     report.result = []
+                    guard = collector.config.pluginmanager.get_plugin("no_silent_deselection_guard")
+                    if guard is not None:
+                        guard.leave_out(collector.path, reason)
         return report

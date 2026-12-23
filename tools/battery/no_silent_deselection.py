@@ -25,7 +25,10 @@ was already normal on this list, because two entries
 and contributed nothing to the CPU leg.  A reader trained to accept exit 5
 cannot see a third one arrive.  Both were moved to
 ``tools/battery/gpu_shard_files.txt`` in the commit that added this plugin,
-so ``ZERO_COLLECT_ALLOWED`` is empty and every listed file must speak.
+so they needed no ``ZERO_COLLECT_ALLOWED`` row and every listed file must
+speak.  Two exceptions, each named when it is used: a row of that table, and a
+file that cannot be imported because this tree leaves its subject out
+(tests/_woof_left_out.txt; the root conftest.py reports the file and the rule).
 
 So the mark that silently retires a whole suite was invisible, and the way to
 retire any suite was to add one line.
@@ -73,7 +76,10 @@ from collections import Counter
 #: An entry here is a claim that the file's coverage lives on another leg.
 #: Anything not listed is a failure, which is the point.
 ZERO_COLLECT_ALLOWED: dict[str, str] = {
-    # EMPTY, AND THAT IS THE POINT.  The two files that would have been here
+    "tests/test_publish_dist_shape_agreement.py":
+        "skips itself as a whole: it pins the engine's four-wheel PyPI publication, and Recast WOOF publishes "
+        "through its own workflows; it runs in the engine's tree",
+    # NOTHING ELSE, AND THAT IS THE POINT.  The two files that would have been here
     # -- tests/test_anisotropic_mixing_w_stability.py (0 of 2 collected on the
     # CPU leg) and tests/test_dycore_advective_forcing_export.py (0 of 9) --
     # were moved to tools/battery/gpu_shard_files.txt in the same commit that
@@ -83,6 +89,9 @@ ZERO_COLLECT_ALLOWED: dict[str, str] = {
 }
 
 CENSUS_RELATIVE = "tools/battery/list_census.json"
+
+#: How the guard names a file that may collect nothing here; the census recorder reads these lines.
+EXCUSED = "NOT COLLECTED IN THIS TREE  "
 
 
 def _rel(path: str, root: pathlib.Path) -> str:
@@ -122,6 +131,7 @@ class _Guard:
     def __init__(self) -> None:
         self.requested: set[str] = set()
         self.contributed: Counter[str] = Counter()
+        self.left_out: dict[str, str] = {}
         self.root = pathlib.Path(os.getcwd()).resolve()
         self.floors: dict[str, tuple[str, int]] = {}
         self.subset_run = False
@@ -149,6 +159,10 @@ class _Guard:
                 "items, so the silent-deselection guard and the census floor "
                 "did not run on this leg")
 
+    def leave_out(self, path, reason: str) -> None:
+        """Record a file whose import failed on an input a rule of this tree leaves out."""
+        self.left_out[_rel(str(path), self.root)] = reason
+
     def pytest_collection_finish(self, session) -> None:
         """After every deselection, never during one.
 
@@ -168,8 +182,12 @@ class _Guard:
             print("\n" + self.blind)
             return
         lines: list[str] = []
-        silent = sorted(self.requested - set(self.contributed)
-                        - set(ZERO_COLLECT_ALLOWED))
+        absent = self.requested - set(self.contributed)
+        excused = {rel: reason for rel, reason in {**ZERO_COLLECT_ALLOWED, **self.left_out}.items()
+                   if rel in absent}
+        if excused:
+            print("\n" + "\n".join(f"{EXCUSED}{rel}: {excused[rel]}" for rel in sorted(excused)))
+        silent = sorted(absent - set(excused))
         if silent:
             lines += ["", "SILENT DESELECTION -- these files were run and "
                           "contributed no tests:"]
@@ -184,7 +202,7 @@ class _Guard:
 
         shrunk = []
         for rel in sorted(self.requested):
-            if rel in silent or rel not in self.floors:
+            if rel in silent or rel in excused or rel not in self.floors:
                 continue
             leg, floor = self.floors[rel]
             got = self.contributed.get(rel, 0)

@@ -121,6 +121,56 @@ def test_a_refused_collection_names_the_silent_file(monkeypatch, capsys):
     assert "tests/silent.py" in capsys.readouterr().err
 
 
+def test_only_an_excused_file_keeps_its_recorded_count(monkeypatch):
+    from subprocess import CompletedProcess
+    from tools.battery import record_list_census as recorder
+
+    out = ("tests/a.py::test_one\n" + recorder.EXCUSED + "tests/gui.py: reads woof/gui, which this tree leaves out\n"
+           + recorder.EXCUSED + "tests/new.py: reads woof/gui, which this tree leaves out\n")
+    monkeypatch.setattr(recorder.subprocess, "run", lambda *a, **kw: CompletedProcess([], 0, out, ""))
+    # tests/quiet.py collected nothing unexcused and tests/new.py was never counted: both stay 0, which _record refuses.
+    assert recorder._collect(["tests/a.py", "tests/gui.py", "tests/new.py", "tests/quiet.py"], "not gpu", {},
+                             {"tests/a.py": 9, "tests/gui.py": 7, "tests/quiet.py": 5}) == {
+        "tests/a.py": 1, "tests/gui.py": 7, "tests/new.py": 0, "tests/quiet.py": 0}
+
+
+@pytest.mark.parametrize("excused", [True, False])
+def test_the_guard_excuses_a_left_out_file_and_no_other(excused, capsys):
+    from types import SimpleNamespace
+    from tools.battery.no_silent_deselection import EXCUSED, _Guard
+
+    guard = _Guard()
+    guard.root = REPOSITORY_ROOT
+    guard.requested = {"tests/test_x.py"}
+    guard.floors = {"tests/test_x.py": ("stage1", 4)}
+    if excused:
+        guard.leave_out(REPOSITORY_ROOT / "tests" / "test_x.py", "reads woof/gui, which this tree leaves out")
+    session = SimpleNamespace(exitstatus=0)
+    guard.pytest_sessionfinish(session, 0)
+    said = capsys.readouterr().out
+    assert (session.exitstatus == 0) is excused
+    assert (EXCUSED + "tests/test_x.py: reads woof/gui" in said) is excused
+    assert ("SILENT DESELECTION" in said) is not excused
+
+
+def test_a_file_whose_subject_this_tree_leaves_out_is_named_and_does_not_fail_the_leg():
+    import os
+    import subprocess
+    import sys
+
+    sys.path.insert(0, str(REPOSITORY_ROOT / "tests"))
+    from _woof_snapshot import left_out
+    if not left_out("tools/gui_basemap.py"):
+        pytest.skip("this tree carries tools/gui_basemap.py")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")}
+    run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--collect-only",
+                          "-m", "not gpu and not slow and not network",
+                          "tests/test_gui_basemap.py", "tests/test_release_version_declaration.py"],
+                         cwd=REPOSITORY_ROOT, env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stdout[-3000:] + run.stderr[-3000:]
+    assert "NOT COLLECTED IN THIS TREE  tests/test_gui_basemap.py: reads tools/gui_basemap.py" in run.stdout
+
+
 def test_recorder_counts_only_complete_collection(monkeypatch):
     from subprocess import CompletedProcess
     from tools.battery import record_list_census as recorder
