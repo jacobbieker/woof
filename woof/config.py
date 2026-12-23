@@ -3238,6 +3238,15 @@ class RunConfig:
     # Correct-mode finding FQ24: on by default, off in physics.mode = 'exact'.
     temf_calm_exchange_floor: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    # Correction of a WRF quirk, appended.  Aerosol-aware Morrison can
+    # nucleate more ice than the cell has vapour in air near 160 K, and leaves
+    # vapour negative.  True scales nucleation and deposition, with the ice
+    # and heat they make, to the vapour there; False is WRF's arithmetic.  A
+    # cell whose vapour would not turn negative keeps every word.  Read where
+    # mp_physics = 40. Correct-mode finding FQ25: on by default, off in
+    # physics.mode = 'exact'.
+    morrison_aero_vapour_limit: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):
@@ -3549,7 +3558,8 @@ CORRECT_MODE_RESTART_BREAK_NOTICE = (
     "kf_capped_downdraft_rain_floor, "
     "wdm7_rain_fall_conserves_water, nest_keeps_parent_ice, "
     "gf_thin_layer_downdraft, "
-    "temf_calm_exchange_floor); otherwise "
+    "temf_calm_exchange_floor, "
+    "morrison_aero_vapour_limit); otherwise "
     "restart from t = 0.")
 
 #: The same accuracy for the 2.8.9 WRF-folder default (D8): a fixed-step
@@ -11119,6 +11129,8 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ConfigurationRefused("gf_thin_layer_downdraft must be true or false")
     if type(cfg.temf_calm_exchange_floor) is not bool:
         raise ConfigurationRefused("temf_calm_exchange_floor must be true or false")
+    if type(cfg.morrison_aero_vapour_limit) is not bool:
+        raise ConfigurationRefused("morrison_aero_vapour_limit must be true or false")
     _validate_blowing_snow(cfg)
     from woof.core import cumulus_cell_dx, physics_cell_dx
     for switch in (cumulus_cell_dx, physics_cell_dx):
@@ -11127,7 +11139,7 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             raise ConfigurationRefused(why)
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
-    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ24)
+    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ25)
     # are on by default and read only where their scheme runs (correct_mode.KEY_SCOPE,
     # KEY_GENERATIONS, KEY_UNREAD: YSU's not with BEP/BEM, MYNN's only at
     # wrf_461), so an unread one is inert, not refused.

@@ -1744,6 +1744,69 @@ label300:
                 EPRDG = EPRDG * RATIO;
             }
 
+#ifdef MA_VAPOUR_LIMIT
+            // RunConfig.morrison_aero_vapour_limit (FQ25).  The limiter of
+            // :3632-3658 leaves nucleation alone below ice saturation, where
+            // it can take more vapour than there is.  Where the call would
+            // end with negative vapour, scale what vapour becomes to what
+            // the cell holds, then conserve ice, snow and graupel again as
+            // above, because they gain less.
+            {
+            const real sink = PRD + PRDS + PRDG + MNUCCD;
+            // the vapour the call would end with: the tendencies and the
+            // saturation adjustment below, which cloud water may refill
+            const real tten = T3DTEN + DIV(PRE * XXLV
+                     + (PRD + PRDS + MNUCCD + EPRD + EPRDS + PRDG + EPRDG) * XXLS
+                     + (PSACWS + PSACWI + MNUCCC + MNUCCR + QMULTS + QMULTG + QMULTR
+                        + QMULTRG + PRACS + PSACWG + PRACG + PGSACW + PGRACS + PIACR
+                        + PIACRS) * XLF, CPM);
+            const real vten = QV3DTEN + (-PRE - PRD - PRDS - MNUCCD - EPRD - EPRDS - PRDG - EPRDG);
+            const real dumt = T3D + DT * tten;
+            const real dumqv = QV3D + DT * vten;
+            const real es = ma_min2(0.99f * PRES, ma_polysvp(dumt, 0));
+            const real dumqss = DIV(MA_EP_2 * es, PRES - es);
+            const real dumqc = ma_maxc(0.0f, QC3D + DT * (QC3DTEN + (-PRA - PRC - MNUCCC + PCC - PSACWS
+                                             - PSACWI - QMULTS - QMULTG - PSACWG - PGSACW)));
+            real adjust = DIV(DIV(dumqv - dumqss, 1.0f + DIV(ma_powi(XXLV, 2) * dumqss,
+                                                CPM * MA_RV * ma_powi(dumt, 2))), DT);
+            if (adjust * DT + dumqc < 0.0f) adjust = DIV(-dumqc, DT);
+            if (sink > 0.0f && QV3D + (vten - adjust) * DT < 0.0f) {
+                RATIO = DIV(DIV(FUDGEF * ma_max2(QV3D, 0.0f), DT), sink);
+                RATIO = ma_min2(RATIO, 1.0f);
+                PRD = PRD * RATIO;
+                PRDS = PRDS * RATIO;
+                PRDG = PRDG * RATIO;
+                MNUCCD = MNUCCD * RATIO;
+                DUM = (-PRD - MNUCCC + PRCI + PRAI - QMULTS - QMULTG - QMULTR - QMULTRG
+                       - MNUCCD + PRACI + PRACIS - EPRD - PSACWI) * DT;
+                if (DUM > QI3D && QI3D >= QSMALL) {
+                    RATIO = DIV(DIV(QI3D, DT) + PRD + MNUCCC + QMULTS + QMULTG + QMULTR + QMULTRG
+                                + MNUCCD + PSACWI,
+                                PRCI + PRAI + PRACI + PRACIS - EPRD);
+                    PRCI = PRCI * RATIO;
+                    PRAI = PRAI * RATIO;
+                    PRACI = PRACI * RATIO;
+                    PRACIS = PRACIS * RATIO;
+                    EPRD = EPRD * RATIO;
+                }
+                DUM = (-PRDS - PSACWS - PRAI - PRCI - PRACS - EPRDS + PSACR - PIACRS - PRACIS) * DT;
+                if (DUM > QNI3D && QNI3D >= QSMALL) {
+                    RATIO = DIV(DIV(QNI3D, DT) + PRDS + PSACWS + PRAI + PRCI + PRACS + PIACRS + PRACIS,
+                                -EPRDS + PSACR);
+                    EPRDS = EPRDS * RATIO;
+                    PSACR = PSACR * RATIO;
+                }
+                DUM = (-PSACWG - PRACG - PGSACW - PGRACS - PRDG - MNUCCR - EPRDG - PIACR
+                       - PRACI - PSACR) * DT;
+                if (DUM > QG3D && QG3D >= QSMALL) {
+                    RATIO = DIV(DIV(QG3D, DT) + PSACWG + PRACG + PGSACW + PGRACS + PRDG + MNUCCR
+                                + PSACR + PIACR + PRACI, -EPRDG);
+                    EPRDG = EPRDG * RATIO;
+                }
+            }
+            }
+#endif
+
             // tendencies :3821-3872
             QV3DTEN = QV3DTEN + (-PRE - PRD - PRDS - MNUCCD - EPRD - EPRDS - PRDG - EPRDG);
             T3DTEN = T3DTEN + DIV(PRE * XXLV
@@ -2217,6 +2280,24 @@ extern "C" __global__ void morrison_aero_finalize(
                 QG3D = 0.0f;
             }
         }
+#ifdef MA_VAPOUR_LIMIT
+        // RunConfig.morrison_aero_vapour_limit (FQ25).  A rounding residue of
+        // the sums above can still leave vapour just below zero: the cell's
+        // largest condensate gives it back, with its latent heat.
+        if (QV3D < 0.0f) {
+            real *q = &QI3D;
+            real L = XXLS;
+            if (QNI3D > *q) q = &QNI3D;
+            if (QG3D > *q) q = &QG3D;
+            if (QC3D > *q) { q = &QC3D; L = XXLV; }
+            if (QR3D > *q) { q = &QR3D; L = XXLV; }
+            if (*q >= -QV3D) {
+                T3D = T3D + DIV(QV3D * L, CPM);
+                *q = *q + QV3D;
+                QV3D = 0.0f;
+            }
+        }
+#endif
         // :4710-4734
         if (QC3D < QSMALL) { QC3D = 0.0f; NC3D = 0.0f; }
         if (QR3D < QSMALL) { QR3D = 0.0f; NR3D = 0.0f; }

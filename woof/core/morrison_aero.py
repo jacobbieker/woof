@@ -101,11 +101,12 @@ def _device_constants(morr_rimed_ice: int, activation_temperature: str):
     return cp.asarray(constant_words(morr_rimed_ice, activation_temperature).view(np.float32))
 
 
-def _kernel(func: str, nz: int, activation_temperature: str, positive_sedimentation=False):
+def _kernel(func: str, nz: int, activation_temperature: str, positive_sedimentation=False, vapour_limit=False):
     from woof.core.kernels.no_ftz import get_kernel_no_ftz
     tier = next(t for t in KMAX_TIERS if nz <= t)
     return get_kernel_no_ftz("morrison_aero", func, (("MA_KMAX", tier), ("MA_T0_MILLIKELVIN", 300000 if activation_temperature == "wrf" else 273150))
-                             + ((("MA_POSITIVE_SEDIMENTATION", 1),) if positive_sedimentation else ()))
+                             + ((("MA_POSITIVE_SEDIMENTATION", 1),) if positive_sedimentation else ())
+                             + ((("MA_VAPOUR_LIMIT", 1),) if vapour_limit else ()))
 
 
 def refuse_aercu_opt(aercu_opt: int, *, cu_physics: int = 0, mp_physics: int = 40) -> None:
@@ -136,12 +137,15 @@ def launch_morrison_aero(th, qv, qc, qr, qi, qs, qg, ni, ns, nr, ng, nc,
                          qicuten=None, effc=None, effi=None, effs=None,
                          effr=None, ccn=None, efcg=None, efig=None,
                          efsg=None, wact=None, scratch=None,
-                         positive_sedimentation=False):
+                         positive_sedimentation=False, vapour_limit=False):
     """One WRF ``MP_MORR_TWO_MOMENT_AERO`` call over a batch of columns.
 
     Default ``activation_temperature="wrf"`` retains the public T0=300 K.
     ``"melting-point"`` is an explicit diagnostic arm with SVPT0=273.15 K,
     graded against t0fix.patch and never selected by a forecast default.
+
+    ``vapour_limit`` is RunConfig.morrison_aero_vapour_limit (finding FQ25);
+    False is WRF's arithmetic.
 
     ``th`` through ``nc`` and the seven surface fields are updated in place
     exactly as the WRF wrapper updates them.  ``kzh_up`` is the eddy
@@ -225,9 +229,9 @@ def launch_morrison_aero(th, qv, qc, qr, qi, qs, qg, ni, ns, nr, ng, nc,
     kc = _device_constants(morr_rimed_ice, activation_temperature)
     f32 = np.float32
 
-    process = _kernel("morrison_aero_process", nz, activation_temperature)
+    process = _kernel("morrison_aero_process", nz, activation_temperature, vapour_limit=vapour_limit)
     sediment = _kernel("morrison_aero_sediment", nz, activation_temperature, positive_sedimentation)
-    finalize = _kernel("morrison_aero_finalize", nz, activation_temperature)
+    finalize = _kernel("morrison_aero_finalize", nz, activation_temperature, vapour_limit=vapour_limit)
     cell_blocks = (ncell + _CELL_TPB - 1) // _CELL_TPB
     warps = (ncol + _COLUMNS_PER_WARP - 1) // _COLUMNS_PER_WARP
     sediment_blocks = (warps * 32 + _SEDIMENT_TPB - 1) // _SEDIMENT_TPB
@@ -363,7 +367,8 @@ def apply(state, cfg, dt, *, refl_10cm_due=False):
         kzh_up[-1]=0
 
 
-    launch_morrison_aero(theta,state.qv,state.qc,state.qr,state.qi,state.qs,state.qg,state.ni,state.ns,state.nr,state.ng,state.nc,pii,state.p,dz,rainnc,rainncv,snownc,snowncv,graupelnc,graupelncv,sr,dt,morr_rimed_ice=cfg.morr_rimed_ice,aercu_opt=cfg.aercu_opt,aercu_fct=cfg.aercu_fct,w=cp.ascontiguousarray(state.w[:nz]),kzh_up=kzh_up,aerocu=getattr(state,"aerocu",None),ccn=ccn,efcg=getattr(state,"efcg",None),efig=getattr(state,"efig",None),efsg=getattr(state,"efsg",None),wact=getattr(state,"wact",None),effc=state.effc,effi=state.effi,effs=state.effs,effr=state.effr,scratch=work,positive_sedimentation=True,qrcuten=None if rates is None else rates["rqrcuten"],qscuten=None if rates is None else rates["rqscuten"],qicuten=None if rates is None else rates["rqicuten"])
+    from woof.quirk_corrections import run_reads
+    launch_morrison_aero(theta,state.qv,state.qc,state.qr,state.qi,state.qs,state.qg,state.ni,state.ns,state.nr,state.ng,state.nc,pii,state.p,dz,rainnc,rainncv,snownc,snowncv,graupelnc,graupelncv,sr,dt,morr_rimed_ice=cfg.morr_rimed_ice,aercu_opt=cfg.aercu_opt,aercu_fct=cfg.aercu_fct,w=cp.ascontiguousarray(state.w[:nz]),kzh_up=kzh_up,aerocu=getattr(state,"aerocu",None),ccn=ccn,efcg=getattr(state,"efcg",None),efig=getattr(state,"efig",None),efsg=getattr(state,"efsg",None),wact=getattr(state,"wact",None),effc=state.effc,effi=state.effi,effs=state.effs,effr=state.effr,scratch=work,positive_sedimentation=True,vapour_limit=run_reads(cfg,"morrison_aero_vapour_limit"),qrcuten=None if rates is None else rates["rqrcuten"],qscuten=None if rates is None else rates["rqscuten"],qicuten=None if rates is None else rates["rqicuten"])
     if ccn is not None:
         for index in range(7):
             getattr(state,f"ccn{index+1}_gs")[...]=ccn[index]

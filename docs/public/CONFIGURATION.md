@@ -397,7 +397,7 @@ mass and its transported number concentration. The default is `false`.
 At 320 m the effect varied by storm. In the second trial both 1 km
 reflectivity power scores moved farther from the WRF values.
 
-**Which keys a `[[domain]]` table may override.** Exactly these 507,
+**Which keys a `[[domain]]` table may override.** Exactly these 508,
 and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
 
     madwrf_opt  madwrf_cldinit  madwrf_dt_relax  madwrf_dt_nudge  ra_call_offset
@@ -434,6 +434,7 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     eps_deng_w_factor  rhs_ph_specified_x_fourth  afwa_ptype_cloud_top_intent
     rrtm_lw_cold_cloud_ice  diff_6th_rate_per_second  wdm7_rain_fall_conserves_water
     nest_keeps_parent_ice  gf_thin_layer_downdraft  temf_calm_exchange_floor
+    morrison_aero_vapour_limit
     woof_quirk_corrections  mynn_sfclay_psih_zolzt  urban_param_file  obstacle_opt
     obstacle_file  obstacle_solid_fraction  obstacle_relax_factor
     obstacle_drag_coefficient  obstacle_wall_z0  obstacle_heat_opt
@@ -784,6 +785,17 @@ NaN. With `true` the exchange uses the floored scale. Points whose scale is
 above 0.01 m/s keep WRF's words. Off, and in exact mode, the arithmetic is
 WRF's. It is not a WRF namelist key; set it in the TOML.
 
+`morrison_aero_vapour_limit` (default `true` in correct mode, `false` in exact
+mode or with the correction umbrella off; finding FQ25) is a correction to
+WRF's aerosol-aware Morrison microphysics (`mp_physics = 40`), per domain on
+the same terms. In air near 160 K, WRF can form more new ice in one step than
+the cell has vapour, and leaves the vapour negative (about -4e-6 kg/kg in the
+test case). With `true` the new ice and the heat it releases are scaled to the
+vapour that is there, so water and energy still balance. It acts only where
+vapour would end the call negative; a column where it would not keeps WRF's words. Off,
+and in exact mode, the arithmetic is WRF's. It is not a WRF namelist key; set
+it in the TOML.
+
 `rhs_ph_specified_x_fourth` (default `true` in correct mode, `false` in exact mode or with the correction umbrella off; finding FQ17) is a correction
 to WRF's `rhs_ph` geopotential advection (`h_sca_adv_order = 5` or `6`) on
 a specified or nested domain, per domain on the same terms. WRF starts the
@@ -910,8 +922,9 @@ likewise. In correct mode, or under `"all"`, these are on:
   (`mp_physics = 26`, `wdm7_version = "wrf_481"`),
   `nest_keeps_parent_ice = true` (`mp_physics = 1` or `4` on a nest),
   `gf_thin_layer_downdraft = true` (`cu_physics = 3`,
-  `cu_gf_version = "gfl_873b414"`) and
-  `temf_calm_exchange_floor = true` (`sf_sfclay_physics = 10`).
+  `cu_gf_version = "gfl_873b414"`),
+  `temf_calm_exchange_floor = true` (`sf_sfclay_physics = 10`) and
+  `morrison_aero_vapour_limit = true` (`mp_physics = 40`).
 - Hex regional route: `--undriven-species-boundary wrf-flow-dependent`
   (a regional run, `--lbc-dir`, on the WOOF-physics one-card drivers; it
   stays off on local time stepping, partial nest and the partitioned
@@ -1618,6 +1631,7 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 | `nest_keeps_parent_ice` | two-way Kessler nest (`mp_physics = 1`, `nested = true`) under Thompson (`mp_physics = 8`), or WSM5 nest (`mp_physics = 4`) under a parent with graupel or hail | FQ22 | the nest leaves the parent its ice, and the parent's microphysics is held on the columns the nest feeds back; off, the nest's zero ice is written over the parent's |
 | `gf_thin_layer_downdraft` | Grell-Freitas (`cu_physics = 3`, `cu_gf_version = "gfl_873b414"`) | FQ23 | Grell-Freitas forms the downdraft's normalisation gamma(a + 4) / (6 gamma(a)) as a (a + 1) (a + 2) (a + 3) / 6 where the gamma function overflows, where WRF returns NaN tendencies on thin layers |
 | `temf_calm_exchange_floor` | TEMF surface layer (`sf_sfclay_physics = 10`) | FQ24 | the TEMF surface layer's exchange coefficients take the velocity scale with its 0.01 m/s floor, where WRF floors only the carried value and still air gives zero coefficients and NaN over land |
+| `morrison_aero_vapour_limit` | aerosol-aware Morrison (`mp_physics = 40`) | FQ25 | aerosol-aware Morrison scales ice nucleation and deposition to the vapour a cell holds where they would take more, where WRF leaves vapour negative in very cold air |
 | `diff_6th_rate_per_second` | sixth-order filter (`diff_6th_opt = 1, 2`) | FQ20 | the filter factor is the fraction removed per step at WRF's step guideline (6 s per km) and is composed over the run's `dt`, so the damping per second does not depend on `dt` (WRF's per-step fraction damps as `1/dt`) |
 
 A checkpoint resumes only under the arithmetic it was written with; a

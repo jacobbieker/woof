@@ -1,0 +1,108 @@
+"""RunConfig.morrison_aero_vapour_limit (FQ25): aerosol-aware Morrison never takes more vapour than a cell holds."""
+import numpy as np
+import pytest
+
+SPECIES = "th qv qc qr qi qs qg ni ns nr ng nc".split()
+NZ, NCOL, DZ = 32, 4096, 500.0
+
+
+def _saturation(temperature, pressure):
+    """Goff-Gratch mixing ratios over water and ice; ice capped at water, as the scheme does."""
+    log10 = np.log10
+    water = 100 * 10 ** (-7.90298 * (373.16 / temperature - 1) + 5.02808 * log10(373.16 / temperature)
+                         - 1.3816e-7 * (10 ** (11.344 * (1 - temperature / 373.16)) - 1)
+                         + 8.1328e-3 * (10 ** (-3.49149 * (373.16 / temperature - 1)) - 1) + log10(1013.246))
+    ice = 100 * 10 ** (-9.09718 * (273.16 / temperature - 1) - 3.56654 * log10(273.16 / temperature)
+                       + 0.876793 * (1 - temperature / 273.16) + log10(6.1071))
+    water = np.minimum(water, 0.5 * pressure)
+    ice = np.minimum(np.where(temperature < 273.16, ice, water), water)
+    return tuple(0.622 * e / (pressure - e) for e in (water, ice))
+
+
+def _columns():
+    """Cold air near saturation above a mixed-phase and warm layer; column 0's top cell is the reported failure."""
+    rng = np.random.default_rng(1)
+    shape = (NZ, 1, NCOL)
+    pressure = np.geomspace(90000, 2000, NZ)[:, None, None] * np.ones(shape)
+    temperature = rng.uniform(140, 235, shape)
+    temperature[:12] = rng.uniform(235, 300, (12, 1, NCOL))
+    water, ice = _saturation(temperature, pressure)
+    near = np.where(rng.random(shape) < 0.4, rng.uniform(0.997, 1.003, shape), rng.uniform(0.2, 1.6, shape))
+
+    def some(low, high, share):
+        return np.where(rng.random(shape) < share, 10 ** rng.uniform(low, high, shape), 0.0)
+    a = {"qv": np.where(rng.random(shape) < 0.5, water, ice) * near,
+         "qc": np.where(temperature > 233, some(-9, -3, 0.4), some(-13, -6, 0.1)),
+         "qr": np.where(temperature > 250, some(-9, -3, 0.3), 0.0),
+         "qi": some(-13, -4, 0.6), "qs": some(-13, -4, 0.4), "qg": some(-13, -4, 0.3),
+         "nc": np.full(shape, 2.5e8)}
+    for number, mass, low, high in (("ni", "qi", 2, 7), ("ns", "qs", 1, 5), ("nr", "qr", 1, 5), ("ng", "qg", 1, 4)):
+        a[number] = np.where(a[mass] > 0, 10 ** rng.uniform(low, high, shape), 0.0)
+    a["pres"], a["pii"], a["dz"] = pressure, (pressure / 1e5) ** (287 / 1004.5), np.full(shape, DZ)
+    a["th"] = temperature / a["pii"]
+    cell = (NZ - 1, 0, 0)
+    for name in ("qc", "qr", "qs", "qg", "nr", "ns", "ng"):
+        a[name][cell] = 0.0
+    for name, value in (("th", 379.0826110839844), ("pii", 0.41714218258857727), ("pres", 4688.0732421875),
+                        ("qv", 5.928347590611338e-09), ("qi", 5.827779659739463e-06), ("ni", 2904201.25)):
+        a[name][cell] = value
+    return {name: value.astype(np.float32) for name, value in a.items()}
+
+
+def _run(columns, limit, dt):
+    import cupy as cp
+    from woof.core.morrison_aero import launch_morrison_aero
+    fields = {name: cp.asarray(value) for name, value in columns.items()}
+    surface = [cp.zeros((1, NCOL), cp.float32) for _ in range(7)]
+    launch_morrison_aero(*(fields[n] for n in SPECIES + ["pii", "pres", "dz"]), *surface, dt,
+                         positive_sedimentation=True, vapour_limit=limit)
+    out = {name: cp.asnumpy(fields[name]) for name in SPECIES}
+    out["rain"] = cp.asnumpy(surface[0])
+    return out
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("dt", [5.0, 20.0, 60.0])
+def test_vapour_stays_non_negative_and_only_columns_that_went_negative_move(dt):
+    columns = _columns()
+    wrf, limited = _run(columns, False, dt), _run(columns, True, dt)
+    negative = wrf["qv"] < 0
+    assert negative.sum() > 500
+    # native WRF 4.6.1 gives -4.049e-06 in this cell
+    assert wrf["qv"][NZ - 1, 0, 0] == pytest.approx(-4.049e-6, rel=1e-3)
+    assert (limited["qv"] >= 0).all()
+    untouched = ~negative.any(axis=0)
+    assert untouched.sum() > 2000
+    for name in SPECIES + ["rain"]:
+        assert np.isfinite(limited[name]).all(), name
+        assert np.array_equal(limited[name][..., untouched].view(np.uint32),
+                              wrf[name][..., untouched].view(np.uint32)), name
+
+    # water: the column's total and the rain it lost add up as well as they do in WRF
+    mass = (columns["pres"] / (287 * columns["th"] * columns["pii"])).astype(np.float64) * DZ
+
+    def water(state):
+        return sum(state[n].astype(np.float64) for n in ("qv", "qc", "qr", "qi", "qs", "qg")) * mass
+    start = water(columns).sum(0)
+
+    def water_error(state):
+        return np.abs((water(state).sum(0) + state["rain"] - start) / start).max()
+    assert water_error(limited) < 1.05 * water_error(wrf) < 1e-6
+
+    # energy: in a cell of ice and vapour only, warming is the latent heat of the vapour lost
+    dry = negative & (columns["qc"] == 0) & (columns["qr"] == 0)
+    before = columns["th"].astype(np.float64) * columns["pii"]
+
+    def energy_error(state):
+        warming = state["th"].astype(np.float64) * columns["pii"] - before
+        latent = 3.15e6 - 2370 * before + 0.3337e6
+        return np.abs(1004.5 * (1 + 0.887 * columns["qv"]) * warming
+                      + latent * (state["qv"].astype(np.float64) - columns["qv"]))[dry].max()
+    assert energy_error(limited) < 1.2 * energy_error(wrf)
+
+
+@pytest.mark.gpu
+def test_the_same_holds_in_fast_numerics():
+    """The production default: the battery pins strict, and fast lets the two variants contract differently."""
+    from _numerics_child import run
+    run(__file__, ["test_vapour_stays_non_negative_and_only_columns_that_went_negative_move"], "fast", "0")

@@ -180,6 +180,8 @@ def tier_units() -> dict[str, tuple]:
         ("morrison_aero", "MA_KMAX", morrison_aero.KMAX_TIERS, (("MA_T0_MILLIKELVIN", 300000),)),
         ("morrison_aero", "MA_KMAX", morrison_aero.KMAX_TIERS,
          (("MA_T0_MILLIKELVIN", 300000), ("MA_POSITIVE_SEDIMENTATION", 1))),
+        ("morrison_aero", "MA_KMAX", morrison_aero.KMAX_TIERS,
+         (("MA_T0_MILLIKELVIN", 300000), ("MA_VAPOUR_LIMIT", 1))),
         ("morrison_aero_refl", "REFL_KMAX", (64, 256), ()),
         ("ntu", "NTU_KMAX", ntu.KMAX_TIERS, ()),
         ("sbu_ylin", "SBU_KMAX", (64, 128, 256), ()),

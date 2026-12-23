@@ -144,6 +144,10 @@ releases and is kept as upstream wrote it.
   TEMF surface layer (`sf_sfclay_physics = 10`) gives zero exchange coefficients on the first step, and the land surface
   then returns NaN. The coefficients now use the scheme's own 0.01 m/s floor, which WRF applies only to the value it
   carries to the next step. Points whose velocity scale is above the floor keep every word.
+- New correction `morrison_aero_vapour_limit` (correct-mode FQ25, default on; off in exact mode). In air near 160 K,
+  WRF's aerosol-aware Morrison (`mp_physics = 40`) can form more ice in one step than the cell has vapour, and leaves
+  the vapour negative. The new ice and its heat are now scaled to the vapour there, so water and energy still balance.
+  Columns whose vapour never went negative keep every word.
 - Fix: Fu-Liou-Gu radiation (`ra_lw_physics = ra_sw_physics = 7`) wrote outside its workspace once that passed
   8 GiB: domains over about 140,000 columns at 50 levels, 88,000 at 80, 70,000 at 100 or 27,800 at 256.
   Do not trust earlier runs that large with this scheme. It now launches its columns in chunks of about

@@ -387,6 +387,9 @@ _DOMAIN_RUN_OVERRIDES = (
     # TEMF's calm-air exchange floor (FQ24), on the same terms: a [shared]
     # value reaches the sf_sfclay_physics == 10 domains only.
     "temf_calm_exchange_floor",
+    # Aerosol-aware Morrison's vapour limit (FQ25), on the same terms: a
+    # [shared] value reaches the mp_physics == 40 domains only.
+    "morrison_aero_vapour_limit",
     # The umbrella over the opt-in quirk corrections (woof.quirk_corrections):
     # per domain like the corrections it turns on, each where its scheme runs.
     "woof_quirk_corrections",
@@ -4686,6 +4689,12 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
             dom.get("sf_sfclay_physics",
                     shared.get("sf_sfclay_physics", RunConfig.sf_sfclay_physics))) == 10
         for dom in domain_tables)
+    tree_runs_morrison_aero = any(
+        physics_mode.settings.get(
+            "mp_physics",
+            dom.get("mp_physics",
+                    shared.get("mp_physics", RunConfig.mp_physics))) == 40
+        for dom in domain_tables)
     tree_runs_diff6 = any(
         physics_mode.settings.get(
             "diff_6th_opt",
@@ -5398,6 +5407,10 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
                 and kw.get("sf_sfclay_physics", RunConfig.sf_sfclay_physics) != 10
                 and "temf_calm_exchange_floor" not in dom):
             kw["temf_calm_exchange_floor"] = False
+        if (tree_runs_morrison_aero
+                and kw.get("mp_physics", RunConfig.mp_physics) != 40
+                and "morrison_aero_vapour_limit" not in dom):
+            kw["morrison_aero_vapour_limit"] = False
         if (tree_runs_diff6
                 and kw.get("diff_6th_opt", RunConfig.diff_6th_opt) not in (1, 2)
                 and "diff_6th_rate_per_second" not in dom):
@@ -6801,6 +6814,7 @@ def _drop_inert_public_run_keys(run_document: dict) -> None:
                           ("nest_keeps_parent_ice", False),
                           ("gf_thin_layer_downdraft", False),
                           ("temf_calm_exchange_floor", False),
+                          ("morrison_aero_vapour_limit", False),
                           *OBSTACLE_RUN_DEFAULTS.items(),
                           *OBSTACLE_HEAT_RUN_DEFAULTS.items()):
         value = run_document.get(name, default)

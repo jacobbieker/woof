@@ -198,6 +198,7 @@ _WRF_SCHEMES = {
     "nest_keeps_parent_ice": dict(mp_physics=1, moist=True, nested=True),
     "gf_thin_layer_downdraft": dict(cu_physics=3, bl_pbl_physics=1, sf_sfclay_physics=1, moist=True, cudt_minutes=0),
     "temf_calm_exchange_floor": dict(bl_pbl_physics=10, sf_sfclay_physics=10),
+    "morrison_aero_vapour_limit": dict(mp_physics=40, moist=True),
     "eps_deng_w_factor": dict(nx=16, ny=16, shcu_physics=5, bl_pbl_physics=2, sf_sfclay_physics=2, moist=True, icloud=1, icloud_bl=0,
                               multi_perturb=1, pert_deng=True, pert_deng_w=1.0),
 }

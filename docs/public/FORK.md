@@ -1141,7 +1141,8 @@ dicts).
   `rrtm_lw_cold_cloud_ice`, `diff_6th_rate_per_second`,
   `wdm7_rain_fall_conserves_water`,
   `nest_keeps_parent_ice`,
-  `gf_thin_layer_downdraft` and `temf_calm_exchange_floor` (WRF route);
+  `gf_thin_layer_downdraft`,
+  `temf_calm_exchange_floor` and `morrison_aero_vapour_limit` (WRF route);
   `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
   flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
   `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1324,6 +1325,13 @@ dicts).
   NaN over land, in native WRF too. The option uses the floored scale in the
   coefficients; points above the floor keep every word. Off (exact mode) it is
   WRF's arithmetic (finding FQ24).
+- `morrison_aero_vapour_limit` (aerosol-aware Morrison, `mp_physics = 40`, WRF
+  route). In air near 160 K, WRF's ice nucleation takes more vapour than the
+  cell holds: native 4.6.1 turns 5.9e-9 kg/kg into -4.05e-6 on the test
+  column. The option scales nucleation and deposition to the vapour there,
+  with the ice and heat they make, so nothing is created or lost; columns
+  whose vapour stays positive keep every word. Off (exact mode) it is WRF's
+  arithmetic (finding FQ25).
 - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).
   WRF's sixth-order filter removes the fraction `diff_6th_factor` of the
   2dx mode every step, so its damping per second goes as `1/dt` and the
