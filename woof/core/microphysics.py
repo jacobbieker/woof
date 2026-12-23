@@ -626,8 +626,11 @@ def _apply_kessler(state: DomainState, cfg: RunConfig, dt: float, *,
     rainnc = state.scratch((ny, nx), "mp_rainnc")
     rainncv = state.scratch((ny, nx), "mp_rainncv")
     save_pre_mp_theta(state)                     # WRF moist_physics_prep_em
+    from woof.core import partial_nest_fall
+    partial_nest_fall.before(state)              # a band's interface below
     launch_kessler(th, state.qv, state.qc, state.qr, rho, pii, zh, dz8w,
                    rainnc, rainncv, dt)
+    partial_nest_fall.after(state)
     if refl_10cm_due:
         # Kessler has no native refl10cm routine; keep woof's documented
         # fallback on the same prepared-p/post-scheme-T timing as Morrison.
@@ -863,6 +866,8 @@ def _apply_thompson_default(
         graupel_melt_marker=graupel_melt_marker,
         source_density=frozen_reference_density, condensation_marker=th,
         density_carries_rain_presence=True)
+    from woof.core import partial_nest_fall
+    partial_nest_fall.before(state)              # a band's interface below
     # WRF solve_em passes the physical, full-level grid%w_2 field unchanged
     # through microphysics_driver; Thompson copies w(i,k,j) directly into
     # w1d(k).  woof's matching kts:kte view is the lower full-level slice,
@@ -915,6 +920,7 @@ def _apply_thompson_default(
         state.qr, state.nr, temperature, state.p, state.qv, dz,
         rainnc, rainncv, dt, reference_density=rain_reference_density,
         accumulate_surface=True, density_carries_rain_presence=True)
+    partial_nest_fall.after(state)
     launch_final_phase_cleanup(
         state.qc, state.qi, state.ni, temperature, state.p, state.qv,
         micro_columns=micro_columns)
@@ -1034,6 +1040,10 @@ def column_scheme_kernel(row: ColumnSchemeRow, func: str, nz: int,
     from woof.core.kernels import get_kernel_unflushed
     tier = row.level_tier(nz)
     defines = () if tier == row.shallow_tier else ((row.tier_define, tier),)
+    if tier > 256:
+        # Column arrays in a device workspace (woof.core.column_workspace).
+        from woof.core.column_workspace import unit_defines
+        defines = unit_defines(row.unit, nz)
     if conservative_surface:
         if not row.conservative_surface_define:
             raise ValueError(f"{row.label} has no conservative surface arm")
@@ -1081,10 +1091,11 @@ def launch_column_scheme(row: ColumnSchemeRow, theta, species, den, p, pii,
     ncol = ny * nx
     kernel = column_scheme_kernel(row, row.column_entry, nz,
                                   conservative_surface)
-    kernel(((ncol + _TPB - 1) // _TPB,), (_TPB,),
+    from woof.core.column_workspace import launch_columns
+    launch_columns(kernel, row.unit, nz, ncol,
            (theta, *species, den, p, pii, dz, *surface, effc, effi, effs,
             _column_words(row, "init"), DTYPE(dt),
-            np.int32(nz), np.int32(ny), np.int32(nx)))
+            np.int32(nz), np.int32(ny), np.int32(nx)), block=_TPB)
 
 
 def launch_column_refl(row: ColumnSchemeRow, refl_species, t, p, refl) -> None:
@@ -1097,9 +1108,10 @@ def launch_column_refl(row: ColumnSchemeRow, refl_species, t, p, refl) -> None:
     f32, f64 = _column_words(row, "radar")
     ncol = ny * nx
     kernel = column_scheme_kernel(row, row.refl_entry, nz)
-    kernel(((ncol + _TPB - 1) // _TPB,), (_TPB,),
+    from woof.core.column_workspace import launch_columns
+    launch_columns(kernel, row.unit, nz, ncol,
            (*refl_species, t, p, f32, f64, refl,
-            np.int32(nz), np.int32(ny), np.int32(nx)))
+            np.int32(nz), np.int32(ny), np.int32(nx)), block=_TPB)
 
 
 def _apply_column_scheme(state: DomainState, cfg: RunConfig, dt: float,

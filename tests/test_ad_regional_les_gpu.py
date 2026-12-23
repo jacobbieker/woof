@@ -26,19 +26,27 @@ def test_les_options_compose_with_held_switches_and_regularisation():
         rec = regional.attach(allow_unproven_arch=True)
         st0, cfg = C.build_case("les48-smag-thompson")
         snap = C.snapshot(st0)
-        proven = arch in P.proven_on("les")
-        if not proven:
-            try:
+        # An unmeasured card runs and says so once by name; a card with an entry says nothing.  Both are asked on
+        # whatever card this is, by naming the record's answer.
+        import contextlib, io
+        recorded = P.proven_on, P.proven_with
+        P.proven_with = lambda fam, a: None
+        said = {}
+        for name, listed in (("unmeasured", ()), ("listed", (arch,))):
+            P.proven_on = lambda fam: listed
+            kernels._UNMEASURED_NOTED.clear()
+            out = io.StringIO()
+            with contextlib.redirect_stderr(out):
                 session.Adjoint(C.snapshot(snap), cfg)
-                raise SystemExit("an LES adjoint ran on an unproven architecture without the override")
-            except kernels.UnprovenArchitecture as e:
-                assert "large-eddy" in str(e) and arch in str(e), e
-        allow = not proven
+            said[name] = out.getvalue()
+        P.proven_on, P.proven_with = recorded
+        assert "large-eddy" in said["unmeasured"] and f"{arch} is not among the measured ones" in said["unmeasured"], said
+        assert "is not among the measured ones" not in said["listed"], said
         rng = np.random.default_rng(5)
         seeds = {f: rng.standard_normal(getattr(st0, f).shape) for f in ("u", "w", "thp")}
 
         def grad(n=2, slots=None, **kw):
-            a = session.Adjoint(C.snapshot(snap), cfg, allow_unproven_arch=allow, **kw)
+            a = session.Adjoint(C.snapshot(snap), cfg, **kw)
             g = a.gradient(n, seeds, slots=slots)
             return {f: v.get() for f, v in g.items()}, a.info
 
@@ -72,7 +80,7 @@ def test_les_options_compose_with_held_switches_and_regularisation():
         ck, ick = grad(slots=1, **stab, **held, regularisation=reg)
         assert same(gall, ck), "the composed gradient differs through the checkpoint schedule"
         assert rec.handlers is session.attached().handlers
-        print("ok", arch, "proven" if proven else "allowed")
+        print("ok", arch)
     """)
     proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=1800)
     assert proc.returncode == 0, proc.stdout[-4000:] + proc.stderr[-4000:]

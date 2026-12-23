@@ -160,7 +160,8 @@ class MpasSolarDiagnostics:
         from woof.core.solar_diagnostics_wrf471 import run_solar_diag, species_flags
         cp, s, c = self.cp, self.session, self.coupling
         atmosphere = self.dycore.atmosphere
-        chemistry = getattr(c, "chemistry", None)
+        # The rows after the Registry's scalars (chemistry_v842 or madwrf_v842) stay out of the preparation.
+        chemistry = getattr(c, "chemistry", None) or getattr(c, "madwrf", None)
         if chemistry is not None:
             atmosphere = chemistry.registry_view(atmosphere)
         columns = prepare_mpas_to_phys_cuda_v841(

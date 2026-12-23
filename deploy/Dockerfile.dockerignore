@@ -3,6 +3,11 @@
 # their own src/target directories, so only the crates' build outputs are
 # excluded, never **/target.  optional/ holds the opt-ins whose licences the
 # default distributions cannot carry (woof/optin.py): no image gets them.
+# Nor does any get the opt-ins under tools/: glibc 2.39's libm (LGPL), its
+# proof and disassemblies, and the transcriptions of NVIDIA's libm (NOTICE).
+# The glibc crate keeps its manifest, which is WOOF's own: cargo reads the
+# manifest of an optional dependency even when it is off.
+# tests/test_optin_wheel_contents.py finds such files by their licence.
 .git
 .pixi
 .claude
@@ -14,3 +19,10 @@ build
 dist
 out
 optional
+tools/glibc239_libm_gpu
+tools/glibc239_libm_proof
+tools/rustwx/crates/glibc239-libm/src
+tools/glibc_trig_flt32_proof/trig_prefix.txt
+**/*.objdump.txt
+tools/cuda_powf
+tools/cuda_libm64
