@@ -10,7 +10,7 @@ cp = pytest.importorskip("cupy")
 from conftest import requires_gpu
 from woof.core import refl as R
 
-SHAPE = (24, 40, 50)
+SHAPE = (23, 41, 49)      # not a whole number of thread blocks
 NAMES = ("qv", "qr", "nr", "qs", "ns", "qg", "ng", "t", "p")
 # The mass threshold and its neighbours, both zeros, subnormals, negatives, NaN, infinities, huge and tiny values.
 LIMIT = np.float32(1.0e-9)
@@ -53,11 +53,14 @@ def both_routes(host, morr_rimed_ice):
 @pytest.mark.parametrize("morr_rimed_ice", (0, 1))
 @pytest.mark.parametrize("edges", (False, True))
 def test_the_kernel_writes_the_words_of_the_array_arithmetic(edges, morr_rimed_ice):
-    got, want = both_routes(fields(edges), morr_rimed_ice)
+    host = fields(edges)
+    got, want = both_routes(host, morr_rimed_ice)
     nan = np.isnan(want)
     np.testing.assert_array_equal(np.isnan(got), nan)
-    # A NaN's payload is not a value: only an infinite input gives one that is not the flagged NaN.
-    np.testing.assert_array_equal(got.view(np.uint32)[~nan], want.view(np.uint32)[~nan])
+    # Every word is equal but the payload of a NaN that an infinite input gives.
+    same = ~nan | np.all([np.isfinite(a) for a in host], axis=0)
+    np.testing.assert_array_equal(got.view(np.uint32)[same], want.view(np.uint32)[same])
+    assert (nan & same).any() == edges
     assert (want > 0).any() and (want == -35).any() and nan.any() == edges
 
 
@@ -66,3 +69,6 @@ def test_cuda_takes_the_kernel_and_the_facades_do_not():
     facade = bool(getattr(cp, "__woof_facade__", False))
     assert R._one_kernel(cp.empty(SHAPE, cp.float32)) is not facade
     assert R._one_kernel(np.empty(SHAPE, np.float32)) is False
+    out = cp.empty(SHAPE, cp.float32)
+    assert R._one_kernel(out, (out, cp.empty(SHAPE, cp.float64))) is False
+    assert R._one_kernel(out, (out, cp.empty(SHAPE[1:], cp.float32))) is False

@@ -440,7 +440,7 @@ def launch_refl10cm_morrison_dry(qv, qr, nr, qs, ns, qg, ng, t, p, refl, *,
     """
     species = _morrison_dry_species(xam_r, xam_s, xam_g)
     a4, g7 = float(gamma4), float(gamma7)
-    if not _one_kernel(refl):
+    if not _one_kernel(refl, (qv, qr, nr, qs, ns, qg, ng, t, p)):
         _refl10cm_morrison_dry_arrays(
             qv, ((qr, nr), (qs, ns), (qg, ng)), t, p, refl, species, a4, g7)
         return
@@ -449,7 +449,7 @@ def launch_refl10cm_morrison_dry(qv, qr, nr, qs, ns, qg, ng, t, p, refl, *,
     points = int(refl.size)
     get_kernel("morrison_refl_dry", "morrison_refl_dry")(
         ((points + 127) // 128,), (128,),
-        (*(cp.ascontiguousarray(a) for a in (qv, qr, nr, qs, ns, qg, ng, t, p)),
+        (*map(cp.ascontiguousarray, (qv, qr, nr, qs, ns, qg, ng, t, p)),
          np.float64(_R), np.float64(g7),
          *(np.float64(am * a4) for am, _dielectric in species),
          np.float64(species[1][1]), np.float64(species[2][1]),
@@ -464,12 +464,13 @@ def _morrison_dry_species(xam_r, xam_s, xam_g):
             (float(xam_g), dry * (float(xam_g) / 900.0) ** 2))
 
 
-def _one_kernel(refl) -> bool:
+def _one_kernel(refl, inputs=()) -> bool:
     if isinstance(refl, np.ndarray):
         return False
     import cupy as cp
     return (not getattr(cp, "__woof_facade__", False)
-            and refl.dtype == np.float32 and bool(refl.flags.c_contiguous))
+            and refl.dtype == np.float32 and bool(refl.flags.c_contiguous)
+            and all(a.dtype == np.float32 and a.shape == refl.shape for a in inputs))
 
 
 def _refl10cm_morrison_dry_arrays(qv, moments, t, p, refl, species, a4, g7) -> None:
