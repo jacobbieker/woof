@@ -1069,8 +1069,9 @@ Morrison (`mp_physics` 10 and 40): the reflectivity without the melting
 term is one GPU launch on CUDA and Metal instead of a loop over levels.
 CUDA and Metal's strict numerics keep the words. Metal's fast numerics
 (the default there) change 3 of 7,642,018 values, by at most 2 ulp (7.5e-9
-dBZ); a call takes 9-10 ms instead of 0.9-1.4 s. The model's own
-equations do not read it; output, storm-following nests and radar tools do.
+dBZ); a call on 49x300x300 points took 551 ms instead of 2.5 s on a loaded
+Mac (13 ms instead of 91 ms on an A6000). The model's own equations do not
+read it; output, storm-following nests and radar tools do.
 
 ### sm_86 kernel images for the DA lanes
 
