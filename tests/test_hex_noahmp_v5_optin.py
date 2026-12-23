@@ -46,6 +46,17 @@ def _arguments(*opt_in: str) -> SimpleNamespace:
 def _no_ambient_opt_in(monkeypatch):
     monkeypatch.delenv(licence_gate.ENVIRONMENT, raising=False)
     monkeypatch.delenv("WOOF_OPTIONAL_ROOT", raising=False)
+    # optin.load puts the package's directory on sys.path; keep that, and any module it imports, in this test
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    before = set(sys.modules)
+    import woof.hex.mpasphys as mpasphys
+    had = hasattr(mpasphys, "noahmp_v842")
+    yield
+    for name in set(sys.modules) - before:
+        if name == "woof_noahmp_v5" or name.startswith("woof_noahmp_v5.") or name == "woof.hex.mpasphys.noahmp_v842":
+            sys.modules.pop(name, None)
+    if not had and hasattr(mpasphys, "noahmp_v842"):
+        delattr(mpasphys, "noahmp_v842")
 
 
 def test_the_licence_is_ucars_file_byte_for_byte():
@@ -116,11 +127,9 @@ def test_a_port_the_package_carries_is_what_cuda_entries_resolve_to(monkeypatch,
     monkeypatch.setenv("WOOF_OPTIONAL_ROOT", str(tmp_path))
     for name in [n for n in sys.modules if n == "woof_noahmp_v5" or n.startswith("woof_noahmp_v5.")]:
         monkeypatch.delitem(sys.modules, name)
-    monkeypatch.syspath_prepend(str(tmp_path / "noahmp_v5"))
     qualified = "woof.hex.mpasphys.noahmp_v842"
-    monkeypatch.delitem(sys.modules, qualified, raising=False)
     import woof.hex.mpasphys as mpasphys
-    monkeypatch.delattr(mpasphys, "noahmp_v842", raising=False)
+    assert qualified not in sys.modules and not hasattr(mpasphys, "noahmp_v842")
 
     assert licence_gate.optional_port("noahmp_v842", "ucar-noahmp-v5") == "core"
     with pytest.raises(licence_gate.LicenceRefusal):
@@ -132,6 +141,12 @@ def test_a_port_the_package_carries_is_what_cuda_entries_resolve_to(monkeypatch,
     assert sys.modules[qualified].STAND_IN and mpasphys.noahmp_v842 is sys.modules[qualified]
     assert "the hex-cuda port in this build" in stream.getvalue()
     assert admitted.receipt()["licence_opt_in"][0]["backend"] == "hex-cuda"
-    for name in [n for n in sys.modules if n == "woof_noahmp_v5" or n.startswith("woof_noahmp_v5.")]:
-        monkeypatch.delitem(sys.modules, name)
-    monkeypatch.delitem(sys.modules, qualified)
+
+
+def test_a_package_whose_ports_are_not_a_literal_is_refused_by_name(monkeypatch, tmp_path):
+    package = tmp_path / "noahmp_v5" / "woof_noahmp_v5"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("# WOOF-OPTIN: noahmp-v5\nPORTS = dict(noahmp_v842='core')\n")
+    monkeypatch.setenv("WOOF_OPTIONAL_ROOT", str(tmp_path))
+    with pytest.raises(licence_gate.LicenceRefusal, match="PORTS as a literal"):
+        licence_gate.admit(_config("config_lsm_backend='hex-cuda'\n"), _arguments("ucar-noahmp"), environ={})

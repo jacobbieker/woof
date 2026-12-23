@@ -179,11 +179,15 @@ def optional_port(module: str, hold: str | None) -> str | None:
     import ast
 
     ports: dict[str, str] = {}
-    for node in ast.parse(init.read_text(encoding="utf-8")).body:  # PORTS is a literal; nothing runs
-        target = node.target if isinstance(node, ast.AnnAssign) else (
-            node.targets[0] if isinstance(node, ast.Assign) and len(node.targets) == 1 else None)
-        if isinstance(target, ast.Name) and target.id == "PORTS" and node.value is not None:
-            ports = dict(ast.literal_eval(node.value))
+    try:
+        for node in ast.parse(init.read_text(encoding="utf-8")).body:  # PORTS is a literal; nothing runs
+            target = node.target if isinstance(node, ast.AnnAssign) else (
+                node.targets[0] if isinstance(node, ast.Assign) and len(node.targets) == 1 else None)
+            if isinstance(target, ast.Name) and target.id == "PORTS" and node.value is not None:
+                ports = dict(ast.literal_eval(node.value))
+    except (SyntaxError, ValueError, TypeError) as error:
+        raise LicenceRefusal(f"LICENCE: refused. {init} does not state its PORTS as a literal dict "
+                             f"({type(error).__name__}: {error}); the gate reads it without importing it") from None
     return ports.get(module)
 
 
@@ -320,10 +324,12 @@ def admit(config: Any, arguments: Any, *, stream: TextIO | None = None,
             continue
         module = cuda_module(row_key, hit["slot"], hit["scheme"])
         hold = hit["hex_port_hold"]
-        if module is not None and optional_port(module, hold) is not None:
+        if module is None or port_present(module):
+            pass  # a build that carries the port in-tree keeps it
+        elif optional_port(module, hold) is not None:
             # The run named the terms (above), so the source checkout's optional package may load.
             install_optional_port(module, hold)
-        elif module is not None and not port_present(module):
+        else:
             where = ""
             if hold in HOLD_OPT_INS:
                 from woof import optin
