@@ -234,8 +234,9 @@ Metal, and refuses what it does not port by name.
    `noah-lsm.csv`). The `wrf_hydro` glue runs R1's seam on the owned cells
    right after the land-surface block, on the land surface's steps.
    `tests/test_hex_wrf_hydro_r2.py` runs the closed loop (Noah, exchange,
-   routing) on the same cells on both hex routes and requires the same words
-   and R1's water budget.
+   routing) on the same cells on both hex routes. It requires the same words
+   over the first cycle, at most 64 ulp after it (the port's GRDFLX differs
+   from WRF's by up to 2 ulp on one oracle column), and R1's water budget.
 4. **Routing**, in this order, each from the pinned WRF-Hydro source with its
    own oracle: subsurface (`Routing/Noah_distr_routing_subsurface.F90`,
    **done** in the opt-in), overland (`Routing/Overland/`,

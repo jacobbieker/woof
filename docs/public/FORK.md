@@ -2738,7 +2738,9 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   surface, on the land surface's steps, the owned cells exchange with the
   routing through the cell-to-grid exchange above. On the same cells and
   columns the coupled loop matches the WOOF column route's (WRF's Noah)
-  word for word and conserves water as that route does. Refused by name:
+  word for word over the first cycle and conserves water as that route
+  does. After that the routes carry the port's one known difference
+  from WRF's `lsm` (GRDFLX, at most 2 ulp on one oracle column). Refused by name:
   Noah-MP (its hooks are on the WOOF column route), MPAS's Fortran land
   slot, `config_pbl_interval`, restarts, checkpoints, moving regions,
   same-host ranks, local time stepping and DA cycling.
