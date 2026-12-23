@@ -404,6 +404,9 @@ linalg.norm = _norm
 
 
 def putmask(a, mask, values):
+    if np.ndim(values) == 0 and isinstance(mask, ndarray) and mask.shape == a.shape:
+        copyto(a, where(mask.astype(np.bool_), asarray(values, dtype=a.dtype), a))
+        return
     host = asnumpy(a)
     np.putmask(host, asnumpy(mask), asnumpy(values) if isinstance(values, ndarray) else values)
     copyto(a, asarray(host))

@@ -2474,8 +2474,9 @@ cell's own grid spacing, not the mesh's finest one:
 - **unset** (the default): the orographic drag (`gwd_opt` 1 and 3), as in MPAS, in correct and exact mode;
 - **`false`**: none. Every cell reads the finest spacing, as this path did before 2026-12-23. Use it to
   compare with an older run;
-- **`true`**: every selected scheme that has the option: the drag, and the subgrid gust of `sf_sfclay_physics`
-  1, 5, 7 and 91. Refused where none is selected.
+- **`true`**: every selected scheme that has the option: the drag, the subgrid gust of `sf_sfclay_physics`
+  1, 5, 7 and 91, and the MYNN boundary layer (`bl_pbl_physics = 5`). Refused where none is selected and with
+  `pbl3d_opt = 1`.
 
 It acts on graded meshes, in runs on the general column path and in the suites `rrfs_v2_dev`,
 `rrfs_v2_tempo_candidate` and `tempo_edmf`. A run with this key set takes the general column path. There a

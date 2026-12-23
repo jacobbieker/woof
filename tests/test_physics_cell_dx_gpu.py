@@ -82,12 +82,14 @@ SURFACES = {
 }
 
 
-def _surface_run(surface, spacing, on=True):
+def _surface_run(surface, spacing, on=True, chunk=None):
     name, extra = SURFACES[surface]
     physics_keys = dict(cases.selections(("surface_layer",))[f"surface_layer.{name}"], **extra,
                         **({"physics_cell_dx": True} if on else {}))
     seam = cases.build(physics_keys, ncol=NCOL, dx_column_m=spacing,
                        extra_surface=cases.SURFACE_PARTNERS.get(f"surface_layer.{name}"))
+    if chunk is not None:
+        seam._driver.state._mynn_rank_column_chunk = chunk
     return cases.run(cp, seam, STEPS, NCOL)
 
 
@@ -124,6 +126,22 @@ def test_a_graded_surface_column_is_the_run_at_its_own_spacing(surface, monkeypa
                 assert value[..., column].tobytes() == b[name][..., column].tobytes(), f"{surface} {step} {name}"
                 spread += int(value.tobytes() != b[name].tobytes())
     assert spread, "the spacing reached nothing"
+
+
+def test_the_mynn_boundary_layer_reads_the_columns_in_any_piece(monkeypatch):
+    step, seen = physics.mynn_pbl_step, []
+
+    def record(*args, **kwargs):
+        seen.append(cp.asnumpy(kwargs["dx"]).ravel())
+        return step(*args, **kwargs)
+
+    monkeypatch.setattr(physics, "mynn_pbl_step", record)
+    whole, pieces = _surface_run("mynn", SPACING), _surface_run("mynn", SPACING, chunk=5)
+    assert seen and all(np.array_equal(dx, SPACING) for dx in seen)
+    for a, b in zip(whole, pieces):
+        right = dict(_arrays(b))
+        for name, value in _arrays(a):
+            assert value.tobytes() == right[name].tobytes(), name
 
 
 def _copy(value):
