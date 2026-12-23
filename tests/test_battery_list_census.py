@@ -170,6 +170,7 @@ def test_a_module_dropped_for_want_of_cupy_is_not_a_fact_of_the_tree(capsys, mon
 @pytest.mark.parametrize("body, silent", [
     ("import woof.gui\n", False),
     ("try:\n    import woof.gui\nexcept ImportError:\n    raise RuntimeError('a defect')\n", True),
+    ("try:\n    import woof.gui\nexcept ImportError:\n    import no_such_dependency\n", True),
 ])
 def test_a_defect_raised_beside_a_left_out_import_is_not_excused(tmp_path, body, silent):
     import subprocess
