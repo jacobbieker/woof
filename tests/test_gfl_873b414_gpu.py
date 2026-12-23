@@ -214,3 +214,12 @@ def test_the_thin_layer_downdraft_changes_only_the_columns_wrf_loses(levels):
         assert np.array_equal(got[n][..., ~lost].view(np.uint32), want[n][..., ~lost].view(np.uint32)), n
     if lost.any():
         assert (got["pratec"][..., lost] > 0).all()
+
+
+def test_the_native_words_hold_in_fast_numerics():
+    """Fast is the production default and the battery pins strict: the same words, NaN columns included, in a fast child."""
+    pytest.importorskip("cupy")
+    from _numerics_child import run
+    run(__file__, ["test_gfl_replays_the_native_wrf480_columns_word_for_word",
+                   "test_gfl_follows_the_referee_after_its_downdraft_gamma_overflows",
+                   "test_the_thin_layer_downdraft_changes_only_the_columns_wrf_loses"], "fast", "0")
