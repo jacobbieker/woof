@@ -15,6 +15,10 @@ releases and is kept as upstream wrote it.
   damaged file is still refused at once. With `WOOF_WRFOUT_WRITER=python` this error stopped the run and set the
   good frame aside; the default writer was not affected. The hex route and the UKV reader now share the WRF route's
   netCDF lock instead of having their own, and one unlocked open in a moving run takes it. No output changes.
+- Fix: a `--nn` tap store that cannot be written (a full disk) now says which store, why, and that the recording
+  is incomplete. It raised the storage library's own error. No result changes.
+
+
 - Hex MPAS suite route: WRF's `--physics swint_opt=1` (surface shortwave and `gsw` interpolated
   with the sun on every step, on the WRF route's kernels), `swint_opt=2` (FARMS) and
   `couple_farms=.true.` (FARMS's shortwave for Noah and the sea ice). Opt-in; needs the RRTMG
@@ -211,6 +215,11 @@ releases and is kept as upstream wrote it.
   Thompson at the mesh bind ("has no vertical-bound row for the hex column"), the `held_suarez`,
   `rrfs_v2_tempo_candidate` and `tempo_edmf` suites included. A scheme on the generic column seam
   is bounded by the engine's own vertical preflight again; TEMPO is held to its 256 levels at the bind.
+- **Changes results** on graded hex meshes: the GSL orographic drag (`gwd_opt = 3`) of the column seam reads each
+  cell's own spacing by default too, in correct and exact mode. It runs in the suites `rrfs_v2_dev`,
+  `rrfs_v2_tempo_candidate` and `tempo_edmf`, and where `config_gwdo_scheme=bl_ugwp_gwdo` is given to a column suite.
+  With one spacing its large-scale and blocking parts were off everywhere on a mesh with 3 km cells.
+  `physics_cell_dx = false` gives the old drag. Uniform meshes and the WRF route keep their words.
 - **Changes results** on graded hex meshes: the YSU orographic drag (`gwd_opt = 1`) of the general column path
   reads each cell's own spacing, as MPAS's does, instead of the mesh's finest one, in correct and exact mode.
   That path is `--physics-suite arwen_mpas_column` with any `--physics` option. In a 12 h Rockies case the old

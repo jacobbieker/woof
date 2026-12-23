@@ -37,9 +37,16 @@ def test_unset_the_drag_follows_the_per_cell_rule(gwd_opt, strict, monkeypatch):
     no_drag = _cfg(gwd_opt=0, physics_cell_dx=None)
     monkeypatch.setattr(correct_mode, "STRICT", strict)
     assert cell.cell_dx_refusal(unset) is None
-    assert [cell.drag_spacing(cfg) for cfg in (unset, false, true)] == [
-        "per cell" if gwd_opt == 1 else "one", "one", "per cell"]
+    assert [cell.drag_spacing(cfg) for cfg in (unset, false, true)] == ["per cell", "one", "per cell"]
     assert cell.drag_spacing(no_drag) is None
+
+
+def test_gfs_v17_runs_its_own_drag_and_follows_no_rule():
+    # Its group replaces the driver's physics, so an older checkpoint has nothing to refuse.
+    cfg = _cfg(gwd_opt=3, physics_cell_dx=None, physics_order="gfs_v17_group")
+    assert cell.drag_spacing(cfg) is None and cell.cell_dx_refusal(cfg) is None
+    cell.refuse_other_drag({}, cell.drag_spacing(cfg), True)
+    assert "its own physics" in cell.cell_dx_refusal(dataclasses.replace(cfg, physics_cell_dx=True))
 
 
 def test_unset_only_the_drag_moves():
