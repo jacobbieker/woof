@@ -162,7 +162,7 @@ class PartialTopKernelCache(KernelCache):
     #: The column solves (one launch an acoustic substep) and the scalars' vertical flux (one a tracer group and RK
     #: stage), in every form the regional step launches; :meth:`ChildTop.check_hooks` stops a run that uses another.
     COLUMN = frozenset({
-        "acoustic_column_solve_v841", "acoustic_column_pre_v841",
+        "acoustic_column_solve_v841", "acoustic_column_pre_v841", "acoustic_column_pre_regional_v841",
         "acoustic_column_solve_regional_v841", "acoustic_column_solve_fused_regional_v841",
     })
     SCALAR_FLUX = frozenset({"transport_vertical_flux", "transport_vertical_flux_hoist"})

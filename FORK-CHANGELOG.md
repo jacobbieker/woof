@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fix: hex partial-depth bands ran with no vertical wind from the parent at the band's top. The band acts on the
+  regional step's kernels by name, and the faster column solves that came with upstream 1.1.6 were not on its list.
+  Every release from `metal-v1.1.6.1` (2026-11-08) has the fault. It was reachable from the Python API only: no
+  forecast command starts such a band. In the envelope the child's theta' error was 0.093 K, where it should be
+  0.004 K (gravity wave) and 0.050 K (bubble); both are back to those values. Since the 1.2.0 sync the
+  scalars' flux through the interface was missing too. A run now stops if the step uses a kernel the band
+  does not act on.
 - `solar_tsi_opt = 1`, both routes: a TSI series with a gap inside the run is refused at the start (the run
   stopped when it reached the gap), and a run may end on the last noon before a gap.
 - Hex MPAS suite route: `--physics solar_tsi_opt=1` (time-varying solar irradiance, the WRF

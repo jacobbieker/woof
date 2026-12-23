@@ -8,7 +8,9 @@
   the RTX A6000 (sm_86, NVRTC 12.9) in both numerics modes (fast and strict);
 * the allocation inventory of the band runner, per function;
 * the restart classification covers every attribute the band holds, and the
-  "rebuilt" buffers are what a restart rebuilds, word for word.
+  "rebuilt" buffers are what a restart rebuilds, word for word;
+* the interface sees every column solve and scalar flux launch, in each form
+  the regional step has, and a run that launches an unhooked one stops.
 """
 
 from __future__ import annotations
@@ -163,3 +165,49 @@ def test_rebuilt_buffers_are_what_a_restart_rebuilds():
     frame = nest.frame(when)
     for key, value in frame.fields.items():
         assert np.array_equal(cp.asnumpy(value), cp.asnumpy(nest.pool.frames[when].fields[key])), key
+
+
+def _built(case):
+    _device()
+    from woof.verify import hex_partial_nest_envelope as envelope
+    try:
+        envelope.ensure_meshes()
+    except FileNotFoundError as error:
+        pytest.skip(str(error))
+    return envelope.build(case)[0]
+
+
+@pytest.mark.parametrize("case, kernel, what", [
+    ("bubble", "acoustic_column_solve_fused_regional_v841", "column solve"),
+    ("humid_bubble", "transport_vertical_flux_hoist", "scalar flux"),
+])
+def test_a_run_with_an_unhooked_kernel_stops(monkeypatch, case, kernel, what):
+    """The kernels the step launches by default; without the stop the child
+    runs on with no parent above it."""
+    cache = partial_nest_run.PartialTopKernelCache
+    assert kernel in cache.HOOKED
+    monkeypatch.setattr(cache, "HOOKED", cache.HOOKED - {kernel})
+    nest = _built(case)
+    with pytest.raises(RuntimeError, match=f"interface saw 0 {what} launches"):
+        partial_nest_run.run(nest, 1)
+
+
+def test_every_form_of_the_column_solve_is_coupled(monkeypatch):
+    """The fused, split and one-kernel solves give the child the same words,
+    each through its own hooked kernel."""
+    _device()
+    import cupy as cp
+    got = {}
+    for form, env in (("fused", {}), ("split", {"WOOF_HEX_FUSED_COL_SOLVE": "0"}),
+                      ("one", {"WOOF_HEX_FUSED_COL_SOLVE": "0", "WOOF_HEX_REGIONAL_ACOUSTIC_SPLIT": "0"})):
+        for name in ("WOOF_HEX_FUSED_COL_SOLVE", "WOOF_HEX_REGIONAL_ACOUSTIC_SPLIT"):
+            monkeypatch.delenv(name, raising=False)
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        nest = _built("bubble")
+        partial_nest_run.run(nest, 2)
+        state = nest.child_driver.atmosphere.state
+        got[form] = [cp.asnumpy(getattr(state, name)).tobytes() for name in ("w", "theta_m", "u")]
+        assert np.abs(np.frombuffer(got[form][0], np.float32)).max() > 0.0
+    assert got["split"] == got["fused"]
+    assert got["one"] == got["fused"]
