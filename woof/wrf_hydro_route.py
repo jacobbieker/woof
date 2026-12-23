@@ -23,14 +23,15 @@ or a ``[wrf_hydro]`` table in the run TOML::
     namelist = "hydro.namelist"      # relative to the TOML
     output_dir = "wrf_hydro_output"  # optional; frxst_pts_out.txt, CHRTOUT, RTOUT
     gpu_exchange = false             # optional, hex only: the host exchange; see below
-    version = "wrf_481"              # optional: WRF-Hydro as in WRF 4.8.1; see below
+    version = "wrf_471"              # optional: WRF-Hydro as in WRF 4.7.1; see below
 
 ``--wrf-hydro-version`` (``version``, ``WOOF_WRF_HYDRO_VERSION``) names the
-WRF-Hydro tree the routing follows: ``wrf_471`` (WRF 4.7.1's hydro/, the
-default, unchanged words) or ``wrf_481`` (WRF 4.8.1's, opt-in).  4.8.1 keeps
-the outflow of a reservoir reach on Route_Link reaches (channel_option 1/2
-with lakes), which 4.7.1 overwrites with zero, and reads an empty
-``diversions_file``; nothing else in the routing differs.
+WRF-Hydro tree the routing follows: ``wrf_481`` (WRF 4.8.1's hydro/, the
+default) or ``wrf_471`` (WRF 4.7.1's, the default before 2026-12-23, its
+words unchanged).  4.8.1 keeps the outflow of a reservoir reach on
+Route_Link reaches (channel_option 1/2 with lakes), which 4.7.1 overwrites
+with zero, and reads an empty ``diversions_file``; nothing else in the
+routing differs.
 
 Either sets ``WOOF_WRF_HYDRO_NAMELIST`` (and ``WOOF_WRF_HYDRO_OUTPUT``) for
 the launch and every process it starts.  Without them nothing here runs: no
@@ -81,7 +82,7 @@ ENV_VERSION = "WOOF_WRF_HYDRO_VERSION"
 TABLE = "wrf_hydro"
 TABLE_KEYS = frozenset({"namelist", "output_dir", "gpu_exchange", "version"})
 #: the WRF-Hydro trees the routing can follow; the first is the default
-VERSIONS = ("wrf_471", "wrf_481")
+VERSIONS = ("wrf_481", "wrf_471")
 #: LSMs with ported WRF_HYDRO hooks: sf_surface_physics -> exchange planes
 LSM_PLANES = {2: ("sfcheadrt", "infxsrt", "soldrain"),
               4: ("sfcheadrt", "infxsrt", "soldrain", "qtiledrain")}
@@ -103,9 +104,9 @@ def add_arguments(parser) -> None:
              "GPU backend; the host route's words); --no-wrf-hydro-gpu-exchange keeps it on the host")
     parser.add_argument(
         "--wrf-hydro-version", default=None, choices=VERSIONS,
-        help="the WRF-Hydro tree --wrf-hydro follows: wrf_471 (WRF 4.7.1's hydro/, the default) or "
-             "wrf_481 (WRF 4.8.1's: a reservoir reach on Route_Link reaches passes its outflow "
-             "downstream, which 4.7.1 overwrites with zero)")
+        help="the WRF-Hydro tree --wrf-hydro follows: wrf_481 (WRF 4.8.1's hydro/, the default: a reservoir "
+             "reach on Route_Link reaches passes its outflow downstream) or wrf_471 (WRF 4.7.1's, which "
+             "overwrites that outflow with zero)")
 
 
 def read_table(path) -> dict | None:
@@ -223,9 +224,9 @@ def gpu_exchange() -> bool:
 
 
 def version() -> str:
-    """The WRF-Hydro tree this launch's routing follows: ``wrf_471`` (the
+    """The WRF-Hydro tree this launch's routing follows: ``wrf_481`` (the
     default) unless ``--wrf-hydro-version`` (``version``,
-    ``WOOF_WRF_HYDRO_VERSION``) names ``wrf_481``."""
+    ``WOOF_WRF_HYDRO_VERSION``) names ``wrf_471``."""
     value = (os.environ.get(ENV_VERSION) or VERSIONS[0]).strip().lower()
     if value not in VERSIONS:
         raise ValueError(f"{ENV_VERSION}={value!r}: use one of {list(VERSIONS)}")

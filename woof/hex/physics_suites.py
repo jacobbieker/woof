@@ -992,6 +992,10 @@ def resolve_physics(
             if profile is not None:
                 backend = profile["backend_row"]
                 notes.extend(engine_notes)
+            # MAD-WRF requests the column route cannot honour (woof.hex.madwrf_column).
+            from .madwrf_column import refusals as _madwrf_refusals
+            for knob, value, reason, follow_up in _madwrf_refusals(engine_physics, limited_area=limited_area):
+                refusals.append(OptionRefusal(knob, value, reason, follow_up))
     solar = solar_requested(recorded)
     if solar and not refusals and seam != "engine":
         for key in solar:

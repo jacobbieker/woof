@@ -42,6 +42,9 @@ def _case(tmp_path, monkeypatch, *, finest_m, free_gib=15):
     monkeypatch.setattr(door, "_bind", lambda binding, driver, request: {
         "rebound": True, "timestep_admission": {"requested_dt_seconds": DT}})
     monkeypatch.setattr(door, "measure_device_memory", lambda: (free_gib * GIB, 16 * GIB))
+    card = door.card_profile_from_attributes(
+        "stand-in", {"MultiProcessorCount": 84, "MaxThreadsPerMultiProcessor": 2048})
+    monkeypatch.setattr(door, "read_card_profile", lambda device=0: card)
     monkeypatch.setattr(door, "admit_architecture", lambda: {"sm": "12.0", "basis": "stand-in"})
     resolve = door.resolve_request
 

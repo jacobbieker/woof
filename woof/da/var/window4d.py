@@ -24,10 +24,10 @@ starts the window's ``qv`` from ``g_qv`` and reads each slot's ``g_qv``
 back, as WRFDA's TL model advects ``g_moist``.  The hydrometeors start at
 zero with ``cloud_cv_options = 0`` (WRFDA's transfer gives them no
 perturbation) and from the TL state's ``qc qr qi qs qg`` with 2 or 3, those
-the window carries (WRFDA's ``f_g_qc`` ..; a dry window has none).  They are
-not handed back at the slots: nothing here observes them there, and they
+the window carries (WRFDA's ``f_g_qc`` ..; a dry window has none).  They
 reach the observations through the model (the simplified physics, the
-moist density).  On a dry window ``moisture="persist"`` (the default
+moist density), and are handed back at the slots, with their forcing taken
+there, only when an observation reads them (``hydro_slots``: radar).  On a dry window ``moisture="persist"`` (the default
 there, and the only option) holds the ``qv`` perturbation constant over the
 window (its adjoint sums the slots' forcings): not WRFDA's moist TL, meant
 for the dry OSSE (L2).  Each option is refused on the other kind of
@@ -483,6 +483,8 @@ class WindowModel:
                       if moisture == "advect" and getattr(window, "physics", None) is not None
                       and getattr(window, "mp_physics", 1) else ())
         self.hydro_adjoint = False
+        #: Whether the slots' states and forcings have the hydrometeors (radar: FourDObsTerm sets it).
+        self.hydro_slots = False
         if to_device is None:
             _refuse_metal()
         self.window = window
@@ -848,6 +850,8 @@ class WindowModel:
             g["p"] = from_window(self._host(d["p_pert"]))
             g["qv"] = (from_window(self._host(d["qv"])) if self.moisture == "advect"
                        else np.array(g0["qv"], dtype=np.float64))
+            if self.hydro_slots:
+                g.update({h: from_window(self._host(d[h])) for h in self.hydro})
             res.append(g)
         return res, acc
 
@@ -871,6 +875,9 @@ class WindowModel:
                 dk["p_pert"] = self._dev(to_window(f["p"]))
             if self.moisture == "advect" and "qv" in f:
                 dk["qv"] = self._dev(to_window(f["qv"]))
+            for h in self.hydro if self.hydro_slots else ():
+                if h in f:
+                    dk[h] = self._dev(to_window(f[h]))
             forcing[k] = dk
             if self.moisture == "persist" and "qv" in f:
                 qv = np.array(f["qv"], dtype=np.float64) if qv is None else qv + f["qv"]

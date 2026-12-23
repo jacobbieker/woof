@@ -24,7 +24,8 @@ import gen_coupled_inputs  # noqa: E402
 
 #: case -> (gen_coupled_inputs variant, rst_typ, GW_RESTART, RSTRT_SWC)
 CASES = {"grid-t0": ("", 0, 1, 0), "grid-t1": ("", 1, 0, 1), "reach-t0": ("reach", 0, 1, 0),
-         "reach-t1": ("reach", 1, 1, 1), "gw2d-t0": ("gw2d", 0, 0, 0), "da-t0": ("da", 0, 0, 0)}
+         "reach-t1": ("reach", 1, 1, 1), "gw2d-t0": ("gw2d", 0, 0, 0), "da-t0": ("da", 0, 0, 0),
+         "udmp-t0": ("udmp", 0, 1, 0), "udmpnudge-t1": ("udmpnudge", 1, 1, 0)}
 #: the case a build runs, and the cycles and clock of its two runs
 RESTART_AT, LAST = 2, 4
 START = "2020-01-01_00:00:00"

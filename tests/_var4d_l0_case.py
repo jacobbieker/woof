@@ -41,7 +41,7 @@ if GENERATION not in ("wrf_471", "wrf_481"):
     raise SystemExit(f"WOOF_VAR4D_GENERATION must be wrf_471 or wrf_481, not {GENERATION!r}")
 
 #: &groups the woof importer does not know (WRFDA's, WRFPLUS's and the SCM/TC ones).
-_DROP_GROUPS = re.compile(r"^&(wrfvar\d+|perturbation|scm|tc)\b", re.I)
+_DROP_GROUPS = re.compile(r"^&(wrfvar\d+|radar_da|perturbation|scm|tc)\b", re.I)
 #: real.exe / WRFDA keys the importer refuses or does not map.
 _DROP_KEYS = {"t_extrap_type", "interp_type", "smooth_option", "nproc_x", "mp_physics_ad", "real_data_init_type",
               "io_form_auxhist7", "io_form_auxhist8", "frames_per_auxhist7", "frames_per_auxhist8",
@@ -89,6 +89,7 @@ class Case:
     window: object
     states: list         #: the trajectory: state k (window inputs) at index k, 0..nsteps
     interval_seconds: float
+    radar: dict          #: every ``every`` steps, the hydrometeors and 2 m fields radar slots read
 
 
 def _first_interval(bounds):
@@ -152,11 +153,12 @@ def xland_of(state):
     return xl
 
 
-def build_window(case_dir: Path, work: Path, nsteps: int = 60) -> Case:
+def build_window(case_dir: Path, work: Path, nsteps: int = 60, every: int = 0) -> Case:
     """The lane's binary64 window (``physics="wrfplus"``) on woof's forecast of
     :func:`prepare_case`'s directory: every step's state is the window's trajectory."""
     import cupy as cp
 
+    from woof.da.var.nlmodel4d import _slot_hydro
     from woof.grad.wrfplus import model as M
     from woof.grad.wrfplus import window as W
     from woof.ingest.lateral_bc import attach_lateral_boundaries
@@ -177,11 +179,13 @@ def build_window(case_dir: Path, work: Path, nsteps: int = 60) -> Case:
         if k == 0:
             wstate.physics = types.SimpleNamespace(fields={"xland": cp.asarray(xland_of(state)).copy()})
             box["win"] = W.Window(wstate, cfg, nsteps, dtype=np.float64, physics="wrfplus")
-            box["states"] = []
+            box["states"], box["radar"] = [], {}
         x = box["win"].trajectory_state(state, cfg)
         if k == 0:   # WRFPLUS's start: the mu halo is the edge row (WindowModel halo_start)
             x[M.HALO][...] = x["mup"]
         box["states"].append(x)
+        if every and k % every == 0:
+            box["radar"][k] = {w: cp.asnumpy(a).copy() for w, a in _slot_hydro(state).items()}
 
     forecast(inputs, nsteps, on_step)
     win = box["win"]
@@ -189,4 +193,4 @@ def build_window(case_dir: Path, work: Path, nsteps: int = 60) -> Case:
     iv = inputs.boundaries.intervals[0]
     cp.get_default_memory_pool().free_all_blocks()
     return Case(cfg=cfg, window=win, states=box["states"],
-                interval_seconds=float(iv.end_seconds - iv.start_seconds))
+                interval_seconds=float(iv.end_seconds - iv.start_seconds), radar=box["radar"])

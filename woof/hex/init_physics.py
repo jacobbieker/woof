@@ -248,6 +248,7 @@ def init_selection(suite, land_surface, *, profile=None, pin_set=None, overrides
         required = table["options"]["config_microp_scheme"][selectors["config_microp_scheme"]].get("carried", {}).get("requires_aerosol_climatology", False)
         return {"land_surface": land_surface or carried.get("land_surface_scheme", "noah"), "scalar_names": names,
                 "requires_climatology": required, "scalar_fill": fill,
+                "madwrf_tracers": int((resolved.engine_physics or {}).get("madwrf_opt", 0) or 0) == 2,
                 "choices": {"suite": suite, "overrides": dict(resolved.overrides),
                             "config_microp_scheme": selectors["config_microp_scheme"],
                             "config_lsm_scheme": selectors["config_lsm_scheme"]}}
@@ -378,6 +379,13 @@ def initialize_species(engine, output, selection, arguments):
                     "whose rw_mpas_init takes --scalar-fill")
         raise ValueError("native physics initialization failed: " + completed.stderr.rstrip() + hint)
     receipt = json.loads(completed.stdout)
+    if selection.get("madwrf_tracers"):
+        # MAD-WRF's tracers (madwrf_opt=2) start equal to qc, qi and qs, as real.exe starts them.
+        from .madwrf_column import initialize_init_tracers
+        if "species_created" not in receipt:
+            raise ValueError("madwrf_opt=2: rw_mpas_init's --augment-init receipt names no species_created, so "
+                             "the tracers it created cannot be told from ones the init carried")
+        receipt["madwrf_tracers"] = initialize_init_tracers(output, receipt["species_created"])
     receipt["resolution"] = resolution_receipt
     receipt["argv"] = argv
     if selection.get("profile"):
@@ -605,7 +613,8 @@ def _prepare_ordinary_init(init, destination, physics, start_time, *, in_place=F
                      "force_climatology": synthetic_source,
                      "scalar_fill": source_absent_fill(
                          names, _forecast_row(physics, selectors).mp_physics,
-                         physics.get("engine_physics"))}
+                         physics.get("engine_physics")),
+                     "madwrf_tracers": int((physics.get("engine_physics") or {}).get("madwrf_opt", 0) or 0) == 2}
         receipt = initialize_species(engine, target, selection,
             Namespace(start_time=start_time, wif_climatology=None))
         receipt.update(source_init=str(provenance_source), soil_levels=land["n_soil_levels"], replay_argv=replay)

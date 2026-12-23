@@ -43,7 +43,7 @@ if GENERATION not in ("wrf_471", "wrf_481"):
     raise SystemExit(f"WOOF_VAR4D_GENERATION must be wrf_471 or wrf_481, not {GENERATION!r}")
 
 #: &groups the woof importer does not know (WRFDA's, WRFPLUS's and the SCM/TC ones).
-_DROP_GROUPS = re.compile(r"^&(wrfvar\d+|perturbation|scm|tc)\b", re.I)
+_DROP_GROUPS = re.compile(r"^&(wrfvar\d+|radar_da|perturbation|scm|tc)\b", re.I)
 #: real.exe / WRFDA keys the importer refuses or does not map.
 _DROP_KEYS = {"t_extrap_type", "interp_type", "smooth_option", "nproc_x", "mp_physics_ad", "real_data_init_type",
               "io_form_auxhist7", "io_form_auxhist8", "frames_per_auxhist7", "frames_per_auxhist8", "km_opt",

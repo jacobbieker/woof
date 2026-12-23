@@ -259,13 +259,14 @@ def run_process_ranks(*, arguments, config, layout, streams, start, stop, dt, st
             group.peer_visibility = p2p_plan['peer_visibility']
             p2p_rank_configs = p2p_plan['rank_configs']
             receipt['p2p_halo_plan'] = p2p_plan['summary']
+    from .resources_build import run_pool_reader
     shared = dict(arguments=arguments, config=config, partitions=partitions, field_indices=indices,
                   streams=streams, start=start, stop=stop, dt=dt, steps=steps, out=out, devices=list(devices),
                   numerics=numerics.mode(), moving=moving_state, global_layout=layout,
                   analysis_receipt=analysis_receipt, timeout=timeout, halo=halo, nccl_uid=nccl_uid, hosts=hosts,
                   card_ranks=card_ranks, card_share_dir=str(Path(job) / 'card-share'),
                   multihost_connect=session.connect_spec() if joined else None,
-                  p2p_rank_configs=p2p_rank_configs)
+                  p2p_rank_configs=p2p_rank_configs, pool_reader=run_pool_reader())
     if os.environ.get('WOOF_HEX_LEARNED_CORRECTION'):
         # Child ranks have fresh interpreters. Only the parent ran the forecast door.
         from ..ad.learned_correction import rank_settings
@@ -472,6 +473,10 @@ def worker(job, rank, spec_text):
         shared = spec.get('shared')
         request = request_link.recv(None if shared is None else SharedObjectsView(int(shared)).resolve)
         out_dir = request['out']
+        # A first use here may fill the resource cache, and only the parent ran run_forecast. Absolute, so it also
+        # stands in for a relative MPAS_NATIVE_POOL_READER once this process changes directory.
+        from .resources_build import name_run_pool_reader
+        name_run_pool_reader(request.get('pool_reader'))
         if 'learned_correction' in request:
             from ..ad.learned_correction import install_on_rank
             install_on_rank(request['learned_correction'])

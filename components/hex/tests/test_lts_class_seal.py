@@ -76,3 +76,58 @@ def test_interface_arrays_keep_their_words():
     back = class_seal.dense(packed)
     assert back['tick'] == 36 and back['lanes'][0]['hold'].shape == (40, 900)
     assert bits(back['lanes'][0]['G']) == bits(planes) and not back['lanes'][0]['hold'].any()
+
+
+def test_a_seal_without_class_state_resumes_and_says_so(tmp_path):
+    """Recovery seals written before they kept class state: the global carrier and its receipt, nothing beside them."""
+    from woof.hex.mpasphys import lts_v842
+    seal = tmp_path / 'seal-00010800.pkl'
+    seal.write_bytes(b'carrier')
+    route = NS(carrier={}, carrier_path=str(seal), moving_resume=True, operator=None)
+    state, line = lts_v842.sealed_class_state(route, False)
+    assert state is None and str(seal) in line and 'does not match' in line and 'word for word' in line
+    route.moving_resume = False
+    assert lts_v842.sealed_class_state(route, True)[1] == line           # --restart-from
+    assert lts_v842.sealed_class_state(route, False) == (None, None)
+    route.moving_resume, route.operator = True, 'op.npz'                 # a move needs none
+    assert lts_v842.sealed_class_state(route, False) == (None, None)
+    route.carrier = None
+    assert lts_v842.sealed_class_state(route, True) == (None, None)
+
+
+@pytest.mark.parametrize('top, devices', [(1, None), (1, '0,1'), (2, None)])
+def test_only_time_step_classes_reach_the_class_state(monkeypatch, tmp_path, capfd, top, devices):
+    """A mesh with one rate leaves for the ordinary route, on one card or several, before anything writes or misses
+    class files (ClassMoving alone writes them); a mesh with two says that this carrier has none."""
+    from woof.hex import fullstep_lts_admission
+    from woof.hex.mpasphys import features_v842, lts_v842, moving_mpi_v842, moving_resident_v842, runtime_v842, samehost_v842
+    from woof.hex.mpasphys.checkpoint_v842 import CheckpointRoute
+    from woof.hex.mpasphys.moving_v842 import MovingRoute
+
+    class Classes(Exception):
+        pass
+
+    def built(*a, **k):
+        raise Classes
+    inputs = (NS(arrays={}), NS(vertical_grid=None)) + (None,) * 5
+    monkeypatch.setattr(runtime_v842, 'keeps_initialized_deformation', lambda row: False)
+    monkeypatch.setattr(moving_resident_v842, 'class_inputs', lambda *a: (inputs, None))
+    monkeypatch.setattr(moving_mpi_v842, 'prepare_moving', lambda *a: (inputs, dict(route=NS())))
+    monkeypatch.setattr(fullstep_lts_admission, 'admit_mesh_rates', lambda *a, **k: (np.array([1, top]), {}))
+    monkeypatch.setattr(fullstep_lts_admission, 'resumed_interface_damping', built)     # the first step only classes take
+    monkeypatch.setattr(features_v842, 'run_native_dynamics', lambda args, *a, moving: ('one step', args, moving))
+    monkeypatch.setattr(samehost_v842, 'run_samehost_ranks', lambda args, *a, moving: ('ranks', args, moving))
+    # a moving region on several cards never enters the class executor; a fixed mesh with checkpoints does
+    route = CheckpointRoute(fixed_mesh=True, cli_restart=True) if devices else MovingRoute()
+    route.carrier, route.carrier_path, route.moving_resume = {}, tmp_path / 'seal-00010800.pkl', True
+    call = lambda: lts_v842.run_lts_classes(NS(fullstep_lts_mode='active', samehost_devices=devices), NS(), NS(dimensions={}, configs=dict(
+        config_number_of_sub_steps=2)), tmp_path, [], '2025-05-19_12:00:00', None, 75., 10, tmp_path, moving=route)
+    if top == 1:
+        name, arguments, moving = call()
+        assert name == ('ranks' if devices else 'one step') and moving is route
+        assert devices or arguments.fullstep_lts_mode is None
+        assert 'no class state' not in capfd.readouterr().err
+    else:
+        with pytest.raises(Classes):
+            call()
+        assert capfd.readouterr().err.count('seal-00010800.pkl has no class state') == 1

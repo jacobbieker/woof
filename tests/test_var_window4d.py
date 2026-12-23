@@ -555,6 +555,15 @@ def test_hydrometeors_start_the_window_with_cloud_cv_options():
     lhs = sum(_dot(g, x) for g, x in zip(gs, f))
     rhs = _dot(g0, a) + sum(float(np.sum(cloud[k] * a[k])) for k in ("qc", "qr"))
     assert abs(lhs) > 1.0 and lhs == pytest.approx(rhs, rel=1e-12) and set(a) == set(g0) | {"qc", "qr"}
+    # with radar the slots hand qc and qr back, and take their forcing (hydro_slots)
+    assert not {"qc", "qr"} & set(gs[1])
+    model.hydro_slots = True
+    gs = model.tl({**g0, **cloud}, 3)
+    f = [{**x, **{k: rng.normal(size=(5, 4, 3)) for k in ("qc", "qr")}} for x in f]
+    b = model.ad(f)
+    lhs = sum(_dot(g, x) + sum(float(np.sum(g[k] * x[k])) for k in ("qc", "qr")) for g, x in zip(gs, f))
+    rhs = _dot(g0, b) + sum(float(np.sum(cloud[k] * b[k])) for k in ("qc", "qr"))
+    assert lhs == pytest.approx(rhs, rel=1e-12) and np.any(b["qr"] != a["qr"])
     # WRFPLUS without microphysics has g_qv only
     dry = w4.WindowModel(FakeWindow(5, 4, 3, 4, moist=True), 2, to_device=np.asarray, to_host=np.asarray)
     assert dry.hydro == ()

@@ -150,7 +150,7 @@ def _parent_cfg(**kw) -> RunConfig:
 
 
 def _init(cfg, coord, base, case: Case, x_origin: float, y_origin: float,
-          *, cells: int = 1):
+          *, cells: int = 1, seed=None):
     """The case's state on ``cfg``'s grid, the theta' on ABSOLUTE
     coordinates (the domain's own origin added back):
     ``woof.core.state.init_theta_perturbation``, or for a moist case
@@ -158,7 +158,10 @@ def _init(cfg, coord, base, case: Case, x_origin: float, y_origin: float,
 
     ``cells`` > 1 (a coarser grid) takes each cell's theta' as the mean of
     the finest grid's ``cells x cells`` sub-cell values -- the coarse grid
-    starts as the restriction of the fine field (WRF's initial feedback)."""
+    starts as the restriction of the fine field (WRF's initial feedback).
+
+    ``seed``: noise of 1e-7 m/s in u (each value -1, 0 or 1 times that), for
+    the scatter of the resting cases."""
     sub = (np.arange(cells) + 0.5) / cells - 0.5
 
     def thp(xc, z):
@@ -181,6 +184,10 @@ def _init(cfg, coord, base, case: Case, x_origin: float, y_origin: float,
         from woof.core.state import init_theta_perturbation
         s = init_theta_perturbation(cfg, coord, base, thp)
     s.u[...] = case.u0
+    if seed is not None:
+        import cupy as cp
+        draw = np.random.default_rng(seed).integers(-1, 2, s.u.shape)
+        s.u[...] = cp.asarray(np.float32(case.u0) + (draw * np.float32(1e-7)).astype(np.float32))
     return s
 
 
@@ -241,11 +248,12 @@ def _set_map_factors(state, cfg, map_factor, x0: float, y0: float) -> None:
                            msfv=map_factor(xm[None, :], yv[:, None]))
 
 
-def build_chain(case_name: str, *, band_overrides=None, map_factor=None):
+def build_chain(case_name: str, *, band_overrides=None, map_factor=None, seed=None):
     """``(nests, root_only, allfine)``: the coupled chain (coarse to fine),
     and factories for the two references.  ``band_overrides`` (a dict, or
     one dict per band) replaces band fields.  ``map_factor(x, y)`` (absolute
-    metres) gives every grid map factors (the references keep none)."""
+    metres) gives every grid map factors (the references keep none).
+    ``seed``: :func:`_init`'s noise, in every grid."""
     from woof.core.grid import make_base_state, make_vertical_coord
     from woof.core.partial_nest import truncated_vertical_coord, validate_band_chain
     from woof.core.partial_nest_dyn import truncate_state
@@ -263,7 +271,7 @@ def build_chain(case_name: str, *, band_overrides=None, map_factor=None):
     validate_band_chain(bands, rcfg, coord)
     ratios = [b.parent_grid_ratio for b in bands]
     total = int(np.prod(ratios))
-    root = _init(rcfg, coord, base, case, 0.0, 0.0, cells=total)
+    root = _init(rcfg, coord, base, case, 0.0, 0.0, cells=total, seed=seed)
     if map_factor is not None:
         _set_map_factors(root, rcfg, map_factor, 0.0, 0.0)
     _attach_physics(root, rcfg)
@@ -276,7 +284,7 @@ def build_chain(case_name: str, *, band_overrides=None, map_factor=None):
         cfull_cfg = child_config(pcfg, band, nz=rcfg.nz)
         x0 += (band.i_parent_start - 1) * pcfg.dx
         y0 += (band.j_parent_start - 1) * pcfg.dy
-        cfull = _init(cfull_cfg, coord, base, case, x0, y0, cells=cells)
+        cfull = _init(cfull_cfg, coord, base, case, x0, y0, cells=cells, seed=seed)
         if map_factor is not None:
             _set_map_factors(cfull, cfull_cfg, map_factor, x0, y0)
         child, ccfg = truncate_state(cfull, cfull_cfg, band.k_top, coord=coord)
@@ -289,7 +297,7 @@ def build_chain(case_name: str, *, band_overrides=None, map_factor=None):
         pcoord = truncated_vertical_coord(coord, band.k_top)
 
     def root_only():
-        s = _init(rcfg, coord, base, case, 0.0, 0.0, cells=total)
+        s = _init(rcfg, coord, base, case, 0.0, 0.0, cells=total, seed=seed)
         _attach_physics(s, rcfg)
         return s, rcfg
 
@@ -297,7 +305,7 @@ def build_chain(case_name: str, *, band_overrides=None, map_factor=None):
         fcfg = dataclasses.replace(rcfg, nx=rcfg.nx * total, ny=rcfg.ny * total,
                                    dx=rcfg.dx / total, dy=rcfg.dy / total,
                                    dt=float(nests[-1].ccfg.dt))
-        s = _init(fcfg, coord, base, case, 0.0, 0.0)
+        s = _init(fcfg, coord, base, case, 0.0, 0.0, seed=seed)
         _attach_physics(s, fcfg)
         return s, fcfg
 
@@ -352,7 +360,7 @@ def _footprint(nests):
 
 def run_case(case_name: str, *, seconds: float | None = None,
              band_overrides=None, references: bool = True,
-             disabled=(), configure=None, timing: bool = True) -> dict:
+             disabled=(), configure=None, timing: bool = True, seed=None) -> dict:
     """Run one case three ways and measure it (module docstring)."""
     import cupy as cp
     from woof.core import dycore
@@ -362,7 +370,8 @@ def run_case(case_name: str, *, seconds: float | None = None,
     g = CHAIN_GEOMETRY if case.chain else GEOMETRY
 
     def fresh():
-        nests, root_only, allfine = build_chain(case_name, band_overrides=band_overrides)
+        nests, root_only, allfine = build_chain(case_name, band_overrides=band_overrides,
+                                                  seed=seed)
         for n in nests:
             n.disabled = set(disabled)
             if configure is not None:

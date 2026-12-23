@@ -1227,6 +1227,8 @@ tests/test_mpas_shcu_deng_v842.py
 tests/test_mpas_solar_diagnostics.py
 tests/test_mpas_wrfsolar_eps_v842.py
 tests/test_mpas_madwrf_v842.py
+tests/test_mpas_wrf_radiation_v842.py
+tests/test_mpas_wrf_eclipse_history_v842.py
 tests/test_partial_nest_config_v841.py
 tests/test_partial_nest_envelope_v841.py
 tests/test_partial_nest_kernels_v841.py
@@ -2306,3 +2308,25 @@ tests/test_refine_transfer.py
 tests/test_fullstep_lts_readmission.py
 tests/test_fullstep_lts_interface_damping.py
 tests/test_mpas_lts_physics_step.py
+
+# Listed 2026-12-23: these were on no tier list, so no leg ran them.
+tests/test_bind_vertical_bound_engine_schemes.py
+tests/test_branch_ensemble.py
+tests/test_cell_map.py
+tests/test_coupled_ocean_wake_basin.py
+tests/test_frame_transport_release_reentry.py
+tests/test_frame_transport_return_reentry.py
+tests/test_ifs_0p1_ladder_top.py
+tests/test_ml_members.py
+tests/test_moving_corridor_seam_finish.py
+tests/test_mpasphys_ob1_thompson_efrw_v842.py
+tests/test_mpasphys_ob2_kf_table_clamp_v842.py
+tests/test_mpasphys_resident_cloudiness_v842.py
+tests/test_mpas_spp_v842.py
+tests/test_nest_triggers_bytes.py
+tests/test_parallel_buffer_views.py
+tests/test_preflight_predicts_run.py
+tests/test_rrfs_ruc_spp_lsm.py
+tests/test_stochastic_t1.py
+tests/test_stop_process_tree.py
+tests/test_sw_trisk.py
