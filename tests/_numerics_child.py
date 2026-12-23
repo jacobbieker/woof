@@ -43,6 +43,8 @@ if conftest._MPAS_PARITY_MODULE.search({module!r}):  # the MPAS oracle parity mo
     from woof import correct_mode
     correct_mode.PHYSICS_MODE_DEFAULT = correct_mode.PHYSICS_MODE_EXACT
 os.environ["GPUWM_NUMERICS"] = os.environ["WOOF_NUMERICS"] = {numerics!r}
+for name in {unset!r}:
+    os.environ.pop(name, None)
 from woof import numerics
 assert numerics.mode() == {numerics!r}, numerics.mode()
 # The hex units read their own knob (woof.hex.numerics, WOOF_HEX_NUMERICS, default fast); without
@@ -92,8 +94,9 @@ print("SUMMARY ran=%d failed=%d skipped=%d" % (ran, failed, skipped), flush=True
 '''
 
 
-def run(test_file, names, numerics, exact, *, env=None, timeout=1800):
-    """Run ``names`` from ``test_file`` in a child under ``numerics``/``exact``."""
+def run(test_file, names, numerics, exact, *, env=None, unset=(), timeout=1800):
+    """Run ``names`` from ``test_file`` in a child under ``numerics``/``exact``, without the variables ``unset``
+    names (the ones conftest sets for the battery)."""
     if numerics == "fast" and exact == "1":
         pytest.skip("GPUWM_WRF_EXACT=1 is strict numerics")
     path = Path(test_file).resolve()
@@ -113,7 +116,7 @@ def run(test_file, names, numerics, exact, *, env=None, timeout=1800):
         child_env.pop(name)
     child_env.update(env or {})
     code = _CHILD.format(here=str(path.parent), module=path.stem, numerics=numerics,
-                         names=list(names))
+                         names=list(names), unset=list(unset))
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                             env=child_env, timeout=timeout, cwd=str(path.parent.parent))
     out = result.stdout + result.stderr
