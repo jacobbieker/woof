@@ -7,6 +7,17 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Hex MPAS suite route: WRF's `--physics swint_opt=1` (surface shortwave and `gsw` interpolated
+  with the sun on every step, on the WRF route's kernels), `swint_opt=2` (FARMS) and
+  `couple_farms=.true.` (FARMS's shortwave for Noah and the sea ice). Opt-in; needs the RRTMG
+  shortwave. No default change.
+- Fix (Metal): device arrays have `.flat`, as CuPy's do. Seven tests of the physics driver use it.
+- Docs: a partial-depth band (`partial_nest`) loses the rain and ice that fall through its interface, 22% of the rain
+  in a 2 h supercell. FORK.md says when it matters and what to use instead. No result changes.
+- Fix: two places where a finaliser could land inside the code it calls back into: the multi-GPU history
+  receiver could leave a lease unsent, and a dropped publication-probe response could hang its thread. Found by
+  reading; neither has been seen in a run. No result changes.
+
 - Hex partial-depth bands run the moist dycore (`config_moist_physics` on the parent and the child, no
   column physics), which was refused before. The child forms its own `qtot`/`cqw`/`cqu` below the interface;
   the parent's moisture above enters through its `theta_m` and qv's interface flux, as on WRF's partial-depth
@@ -55,6 +66,10 @@ releases and is kept as upstream wrote it.
   such pair (it gives every domain the innermost `mp_physics`). Other pairs, one-way nests and
   partial-depth bands are unchanged. To resume an older checkpoint of a tree with a Kessler nest, set
   the key to `false` on that nest.
+- **Results change** for a two-way WSM5 nest (`mp_physics = 4`) under a parent that carries graupel or hail: the
+  parent keeps them under the nest, at the start and at every feedback, and its microphysics is held there. They
+  were set to zero, though WSM5 carries neither. The same key, `nest_keeps_parent_ice`, controls it; exact mode keeps
+  the zero. To resume an older checkpoint of a tree with a WSM5 nest, set the key to `false` on that nest.
 - Fix: a nest that runs another `mp_physics` than its parent and starts from the parent's state can write
   checkpoints. They were refused with "not classified in the restart manifest".
 - Fix: the multi-GPU history receiver could wait for itself if one buffer finaliser of a shared frame ran inside
