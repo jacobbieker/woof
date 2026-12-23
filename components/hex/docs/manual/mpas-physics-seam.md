@@ -60,7 +60,30 @@ MPAS shortwave reads them, `sfc_albedo`, and no aerosol. In v8.4.2 nothing reads
 four between radiation calls (Noah takes `gsw`, untouched), so the service is
 diagnostic. The FARMS column words are WRF's own
 (`components/hex/tests/test_mpas_farms_v842.py`). Without the key nothing runs and the
-receipt is unchanged.
+receipt is unchanged. `--physics swint_opt=2` is WRF's spelling of the same service.
+
+WOOF-only FARMS coupling. `config_couple_farms_backend='hex-cuda'` (service
+`farms_couple`, default `off`; `--physics couple_farms=.true.`) is WRF's
+`couple_farms = .true.` and needs `farms_sw`. WRF hands its land surface and sea ice
+FARMS's `SWDOWN`; MPAS's Noah and sea ice form theirs as `gsw/(1 - sfc_albedo)`, so
+around those two slots, and around the CLM lake service, which reads it the same way,
+`gsw` is `swdnb*(1 - sfc_albedo)` of FARMS's `swdnb`, and the
+radiation call's `gsw` returns after them (WRF leaves GSW alone, which the ocean mixed
+layer and the skin SST read). The schemes' shortwave is FARMS's to the rounding of that
+product and quotient (`woof.hex.mpasphys.swint_v842`).
+
+WOOF-only shortwave interpolation. `config_swint_backend='hex-cuda'` (service
+`swint_sw`, default `off`; `--physics swint_opt=1`) is WRF's `swint_opt = 1`. A
+radiation step fits each column's direct and global flux as powers of the zenith
+cosine, and every step, radiation steps included, rewrites `swdnb`, `swddir`, `swddni`,
+`swddif` and `gsw` from the fit at the step's own sun (MPAS's radiation geometry) and
+live `sfc_albedo`, before the surface layer. It is prognostic through `gsw`; the heating
+rates stay the radiation call's. The seven fit fields (`swddir_ref`, `swdown_ref`,
+`coszen_ref`, `swint_bx`, `swint_bb`, `swint_gx`, `swint_gg`) are allocated only with the
+service and join the restart stream, as they are restart state in WRF. The kernels are
+the WRF route's (`woof/core/kernels/swint.cu`). It needs `rrtmg_sw` and excludes FARMS.
+With `config_bucket_update` on, `acswdnb` is summed before the service runs, so between
+radiation steps it adds the previous step's `swdnb`.
 
 WOOF-only Deng shallow cumulus and cumulus-radiation feedback
 (`woof.hex.mpasphys.shcu_deng_v842`; MPAS v8.4.2 has no shallow-convection scheme and

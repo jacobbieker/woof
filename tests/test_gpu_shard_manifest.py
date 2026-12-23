@@ -353,24 +353,27 @@ def test_extra_gpu_selection(tmp_path):
         "tests/test_mixed.py::test_device"]
 
 
+#: Every case in these files needs live inputs. The normal release
+#: expression deselects the whole file, which fails no_silent_deselection.
+LIVE_INPUT_FILES = frozenset({
+    "tests/test_ensemble_go_door_gpu.py",
+    "tests/test_ensemble_member_inputs_gpu.py",
+    "tests/test_ensemble_packing_launch_gpu.py",
+    "tests/test_ensemble_recipe_door_gpu.py",
+    "tests/test_icechunk_door_gpu.py",
+})
+
+
 def test_requires_gpu_has_a_device_shard() -> None:
     """A CPU list entry cannot exercise a requires_gpu case on its own."""
     listed = set(_entries())
-    # Every case in these files needs live inputs. The normal release
-    # expression deselects the whole file, which fails no_silent_deselection.
-    live = {
-        "tests/test_ensemble_go_door_gpu.py",
-        "tests/test_ensemble_member_inputs_gpu.py",
-        "tests/test_ensemble_packing_launch_gpu.py",
-        "tests/test_ensemble_recipe_door_gpu.py",
-        "tests/test_icechunk_door_gpu.py",
-    }
+    live = LIVE_INPUT_FILES
     manual = REPOSITORY_ROOT / "tools/battery/must_run_gates.txt"
     declared = {line.split()[0] for line in manual.read_text(encoding="utf-8").splitlines()
                 if line.strip() and not line.startswith("#")}
     assert live <= declared
     assert not live & listed
-    listed.update(live)
+    listed |= live
     missing = []
     for path in (REPOSITORY_ROOT / "tests").rglob("test_*.py"):
         entry = path.relative_to(REPOSITORY_ROOT).as_posix()

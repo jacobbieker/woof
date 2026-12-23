@@ -1707,7 +1707,7 @@
    "environment": {
     "GPUWM_NO_LOCAL_GPU": "1"
    },
-   "collected_total": 74886,
+   "collected_total": 74902,
    "files": {
     "tests/test_rrtmg_fast_sw_own_kernels.py": 4,
     "tests/test_fast_defaults_scope.py": 12,
@@ -2438,7 +2438,7 @@
     "tests/test_sfire_debug_runtime.py": 6,
     "tests/test_sfire_fuel_table.py": 8,
     "tests/test_sfire_inactive_restart_identity.py": 2,
-    "tests/test_sfire_ideal_door.py": 13,
+    "tests/test_sfire_ideal_door.py": 16,
     "tests/test_sfire_ideal_inputs.py": 2,
     "tests/test_sfire_namelist.py": 5,
     "tests/test_sfire_native_input.py": 4,
@@ -4355,6 +4355,7 @@
     "tests/test_zarr_reader_contract.py": 5,
     "tests/test_nextgen_configuration.py": 4,
     "tests/test_every_test_file_is_listed.py": 3,
+    "tests/test_record_gpu_shard.py": 13,
     "tests/test_cyclone_acquisition.py": 5,
     "tests/test_cyclone_tracks_setup.py": 21,
     "tests/test_forecast_gpu.py": 14,
