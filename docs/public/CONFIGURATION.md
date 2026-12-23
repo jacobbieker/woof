@@ -2495,6 +2495,18 @@ uniform mesh gives the same words with every value, and a lat-lon domain has one
 checkpoint whose drag read the other spacing is refused by name. The numbers: [FORK.md](FORK.md). What it
 covers: [mpas-seam.md](../mpas-seam.md).
 
+## Land-type moisture for slab and Pleim-Xiu on hex meshes
+
+`landuse_mavail` (`woof hex forecast --physics landuse_mavail=...`) says where the slab (`sf_surface_physics = 1`)
+and Pleim-Xiu (`7`) land surfaces take their moisture availability from: `true`, LANDUSE.TBL's value for each
+cell's land type and season, as on the WRF route; `false`, 1 (a wet surface) in every cell, the rule before
+2026-12-23. Unset, it is `true` in correct mode and `false` in exact mode. It is refused by name with any other
+land surface. An older checkpoint keeps its 1 with one line, and one that contradicts a named value is refused.
+
+`pxlsm_smois_init = 1`, WRF's default, makes Pleim-Xiu replace the init's soil moisture on the first step by one
+computed from the land type. Set `--physics pxlsm_smois_init=0` when the init has soil moisture you trust. The
+numbers: [FORK.md](FORK.md).
+
 ## Blowing-snow sublimation (opt-in, not WRF)
 
 `blowing_snow = "dery-yau"` (`[run]` or `[[domain]]`; hex: `--physics blowing_snow=dery-yau`) sublimates

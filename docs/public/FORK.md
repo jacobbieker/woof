@@ -2180,10 +2180,10 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   the baseline's Noah-MP. (An earlier version of this page said they evaporate 47 and
   38 times what Noah-MP does. That was wrong: the matrix took the mean of
   the first and last frame's flux, and the first step's is far too
-  large.) The hex route gives them no moisture availability, so both take
-  the default of 1. For slab that is a wet surface everywhere; whether it
-  explains Pleim-Xiu too is not shown. Treat both as not usable on hex
-  over land.
+  large.) The cause was their moisture availability, 1 (a wet surface) in
+  every cell. In correct mode each cell now takes its land type's own value
+  from LANDUSE.TBL, as on the WRF route; see "Land-type moisture for slab
+  and Pleim-Xiu on hex" below.
   Their failure of the matrix's water budget came from that estimate too.
   The matrix now sums evaporation over every step. No row in the evidence
   files had failed on water, so no verdict there turns into a pass;
@@ -3167,6 +3167,30 @@ the spacing, and WRF's, which this seam runs, does between 12 and 1 km.
 
 Each is one case, compared with MPAS's drag, not with observations.
 Details: [mpas-seam.md](../mpas-seam.md).
+
+### Land-type moisture for slab and Pleim-Xiu on hex (default change)
+
+On the hex column route the slab (`sf_surface_physics = 1`) and Pleim-Xiu (`7`) land surfaces ran with a moisture
+availability of 1, a wet surface, in every cell. In correct mode they now take each land type's own value from
+LANDUSE.TBL for the season, as WRF does. `--physics landuse_mavail=false` goes back. Exact mode is unchanged and
+keeps 1; `landuse_mavail=true` gives it WRF's table. Runs with other land surfaces do not change.
+
+First hour of a summer case (5 km, 149 levels, 3,531 cells, start 18 UTC, CUDA), mean over the mesh:
+
+| land surface | evaporation before | now |
+|---|---|---|
+| slab | 1.47 mm | 0.57 mm |
+| Pleim-Xiu | 2.36 mm | 0.68 mm |
+| Pleim-Xiu, `pxlsm_smois_init = 0` | not run | 0.31 mm |
+| Noah-MP, for comparison | 0.16 mm | 0.16 mm |
+
+Both still evaporate more than Noah-MP there. For Pleim-Xiu about half of what is left comes from
+`pxlsm_smois_init = 1`, WRF's default, which replaces the init's soil moisture on the first step by one computed
+from the land type. Set it to 0 when the init has soil moisture you trust, such as GFS's or a land analysis. One
+case and one hour; not compared with observations.
+
+A checkpoint written before this goes on with its 1 and says so in one line. A checkpoint that contradicts a named
+`landuse_mavail` is refused by name.
 
 ### Per-cell spacing for the surface-layer gust on hex meshes (opt-in)
 

@@ -192,10 +192,13 @@ _THERMAL_INERTIA = SurfaceInput(
     "LANDUSE.TBL THERIN/100 of each cell's own category and season, derived at "
     "forecast time as WRF's landuse_init sets it", bounds=(0.0, 1.0e3),
     derive=_derive_thermal_inertia)
+#: Hex's own setting (``--physics landuse_mavail=``), never an engine one: whether
+#: the slab and Pleim-Xiu read this row.  Unset is true in correct mode and
+#: false in exact mode.  False leaves initialize_physics' 1.0, a wet surface.
+MAVAIL_KEY = "landuse_mavail"
 #: The slab's evaporation is FLQC (which carries MAVAIL) times the saturation
 #: deficit, and Pleim-Xiu's first step sets both soil moistures from MAVAIL
-#: (pxlsm_smois_init).  Without this row both ran with initialize_physics' own
-#: 1.0, a saturated surface: 40 to 50 times Noah-MP's evaporation in summer.
+#: (pxlsm_smois_init).
 _MAVAIL = SurfaceInput(
     "mavail", "MAVAIL", "derived", "float32", True,
     "LANDUSE.TBL SLMO (moisture availability) of each cell's own category and "
@@ -428,7 +431,22 @@ class RequiredInput:
     input: SurfaceInput
 
 
-def required_inputs(cfg) -> tuple[RequiredInput, ...]:
+def takes_table_mavail(physics: Mapping[str, Any], correct: bool) -> bool:
+    """:data:`MAVAIL_KEY` as ``physics`` sets it, else the mode's default."""
+    value = physics.get(MAVAIL_KEY)
+    if value is None:
+        return bool(correct)
+    if type(value) is not bool:
+        raise ValueError(f"{MAVAIL_KEY} must be true or false, got {value!r}")
+    return value
+
+
+def engine_physics(physics: Mapping[str, Any]) -> dict[str, Any]:
+    """``physics`` without the setting only hex reads."""
+    return {key: value for key, value in physics.items() if key != MAVAIL_KEY}
+
+
+def required_inputs(cfg, *, table_mavail: bool = True) -> tuple[RequiredInput, ...]:
     """The per-cell inputs the resolved selection ``cfg`` reads, in order."""
 
     out: list[RequiredInput] = []
@@ -437,7 +455,7 @@ def required_inputs(cfg) -> tuple[RequiredInput, ...]:
         if not row.active(cfg):
             continue
         for item in row.inputs(cfg):
-            if item.keyword in seen:
+            if item.keyword in seen or (item is _MAVAIL and not table_mavail):
                 continue
             seen.add(item.keyword)
             out.append(RequiredInput(row.scheme, row.selector, item))
@@ -463,7 +481,7 @@ def plan_config(physics: Mapping[str, Any]):
 
     # The selection carries no cumulus (the bind decides it); a setting
     # only one cumulus reads is probed with that scheme.
-    return column_physics_plan(probe_cumulus(physics)).config
+    return column_physics_plan(probe_cumulus(engine_physics(physics))).config
 
 
 def reads_surface_statics(physics: Mapping[str, Any] | None) -> bool:
@@ -611,8 +629,10 @@ def _derived(item: SurfaceInput, cfg, context, n_cells: int):
 def bind(physics: Mapping[str, Any] | None, path: str | Path | None, *,
          latitude_rad, longitude_rad,
          static_path: str | Path | None = None,
-         context: Mapping[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The surface keywords a generic selection reads, from the sidecar.
+         context: Mapping[str, Any] | None = None,
+         correct: bool = False) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The surface keywords a generic selection reads, from the sidecar
+    (``correct``: the run is in correct mode, :data:`MAVAIL_KEY`'s default).
 
     Returns ``(inputs, receipt)``.  ``inputs`` is empty, and ``receipt`` says
     so, for a selection that reads none; ``path`` is then refused if given.
@@ -628,7 +648,7 @@ def bind(physics: Mapping[str, Any] | None, path: str | Path | None, *,
                 "be accepted and never read", "no --surface-statics")
         return {}, {"required": []}
     cfg = plan_config(physics)
-    required = required_inputs(cfg)
+    required = required_inputs(cfg, table_mavail=takes_table_mavail(physics, correct))
     if not required:
         if path is not None:
             raise ConfigurationRefusal(
@@ -827,8 +847,8 @@ def verify_sidecar(path: str | Path, *, latitude_rad, longitude_rad,
         return _verify_open(dataset, source, lat, lon, static_path)
 
 
-def seal(cfg, given: Mapping[str, Any] | None, *, n_columns: int
-         ) -> dict[str, Any]:
+def seal(cfg, given: Mapping[str, Any] | None, *, n_columns: int,
+         table_mavail: bool = True) -> dict[str, Any]:
     """Hold a constructor's surface inputs to exactly the selection's set.
 
     The sealed constructor's half of the contract: what ``cfg`` reads must be
@@ -838,7 +858,7 @@ def seal(cfg, given: Mapping[str, Any] | None, *, n_columns: int
     """
 
     given = {} if given is None else dict(given)
-    required = required_inputs(cfg)
+    required = required_inputs(cfg, table_mavail=table_mavail)
     names = [need.input.keyword for need in required]
     missing = [name for name in names if name not in given]
     extra = sorted(name for name in given if name not in names)
