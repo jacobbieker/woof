@@ -211,11 +211,13 @@ def unported_switch_refusal(key: str, value, chem_sets) -> str | None:
             fire = BIOMASS_BURN_PACKAGES.get(value)
             what = (f"WRF's {fire} package reads the fire input "
                     "(wrffirechemi ebu_in), lifts it with plumerise_driver "
-                    f"and add_emis_burn adds it to the {package} species"
+                    f"and add_emis_burn adds it to the {package} species "
+                    "that package's ebu fields carry"
                     + (", and sorgam_addemiss adds the fire aerosol"
-                       if package == "RADM2SORG" else "")
+                       if package == "RADM2SORG" and value == 1 else "")
                     if fire else
-                    f"{value} is not a WRF biomass_burn_opt package (1-5)")
+                    f"{value} is not a WRF biomass_burn_opt package (1-5; "
+                    "WRF's emissions driver would take no fire branch)")
             return (f"biomass_burn_opt={value} on '{name}' (WRF-Chem "
                     f"{package}): {what}.  WOOF does not port fire emission "
                     f"into '{name}' (the set has no emission.fire row), so "

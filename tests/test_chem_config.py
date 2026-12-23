@@ -454,7 +454,10 @@ def test_chem_prep_version_echo_and_restart_rule():
 @pytest.mark.parametrize("sets,key,value,why", [
     ("gocart_simple", "biomass_burn_opt", 1, "WOOF does not port fire"),
     ("radm2", "biomass_burn_opt", 2, "WOOF does not port fire"),
-    ("radm2sorg", "biomass_burn_opt", 4, "sorgam_addemiss adds the fire"),
+    ("radm2sorg", "biomass_burn_opt", 1, "sorgam_addemiss adds the fire"),
+    ("radm2sorg", "biomass_burn_opt", 4, "WOOF does not port fire"),
+    ("gocart_simple", "biomass_burn_opt", 7, "not a WRF biomass_burn_opt"),
+    ("radm2,smoke", "biomass_burn_opt", 1, "on .radm2."),
     ("radm2sorg", "seas_opt", 2, "sorgam_seasalt_emiss"),
 ])
 def test_values_wrf_acts_on_and_the_set_does_not_are_refused(sets, key,
