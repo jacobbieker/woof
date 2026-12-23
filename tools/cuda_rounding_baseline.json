@@ -6939,7 +6939,7 @@
    },
    {
     "file": "woof/kernel_plan.py",
-    "sha256": "8defa75625149a2e48967739ecfafc2e6f1f246a862cbb43c244e08d62d9fe90"
+    "sha256": "f8ecfbe4d239c5b44d8efeb94f0d64c3e7c79a45fa3e41a14fa3f335edb1f4a0"
    },
    {
     "file": "woof/kernel_prebuild.py",
@@ -8673,7 +8673,7 @@
    },
    {
     "file": "woof/kernel_plan.py",
-    "sha256": "90dc14e1d807afcf69bd1b2885c34c664cba4f3f761a25516418011c62cd56a3"
+    "sha256": "14ce913f111e3b80baa4b9c3dc3e332783fa7914a9616a5b394e4152c1bc8235"
    },
    {
     "file": "woof/knobs/physics.py",
