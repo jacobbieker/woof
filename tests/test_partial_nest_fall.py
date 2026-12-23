@@ -16,13 +16,14 @@ PAIRS = {"thompson": (8, 8), "kessler": (1, 1), "kessler_under_thompson": (8, 1)
 WATER = ("qv", "qc", "qr", "qi", "qs", "qg")
 
 
-def falling_band(parent_mp, child_mp, **band):
-    """The urban LES band with rain (and ice) in the parent above and below
-    its interface."""
+def falling_band(parent_mp, child_mp, *, build=None, **band):
+    """The urban LES band (``build``'s, a function that returns it) with rain
+    and ice in the parent above and below its interface."""
     from woof.verify.partial_nest_envelope import build_urban_les
-    nest, _ = build_urban_les(physics=dict(moist=True, moist_cq=True, mp_physics=parent_mp),
-                              child_physics=dict(mp_physics=child_mp),
-                              band_overrides=dict(dict(feedback=1), **band))
+    nest = (build or build_urban_les)(
+        physics=dict(moist=True, moist_cq=True, mp_physics=parent_mp),
+        child_physics=dict(mp_physics=child_mp),
+        band_overrides=dict(dict(feedback=1), **band))[0]
     p, k = nest.parent, nest.k
     above = slice(k - 2, k + 4)
     p.qr[above] = 2e-3
