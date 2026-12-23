@@ -33,6 +33,7 @@ from ..mpasdiag import reduction_diag_v842 as _reduce
 from . import swint_v842 as _swint
 from . import wrfsolar_eps_v842 as _eps
 from . import spp_v842 as _spp
+from . import madwrf_v842 as _madwrf
 from . import clm_lake_v842 as _clm_lake
 
 SCHEMA = "mpas-port.physics-driver-v842/v1"
@@ -459,6 +460,9 @@ class DriverConfig:
     #: WRF's --physics ra_sw_eclipse / ghg_input keys (wrf_radiation_v842): the eclipse dimming and CAMtr gases of the
     #: RRTMG slots (a wrf_radiation_v842.WrfRadiationInputs), or None.  Not Registry options.
     wrf_radiation: Any = None
+    #: WOOF's &madwrf group (madwrf_v842): WRF-Solar MAD-WRF's hydrometeor tracers and their nudge
+    #: (madwrf_opt = 2), or None.  Not a Registry option.
+    madwrf: Any = None
     # Engine extension; never insert these keys into the native Registry.
     tc_surface: Mapping[str, str] = field(default_factory=dict)
     #: --ocean-mode pwp on this route (woof.hex.mpasphys.ocean_pwp_v842): the PWP column table the OML slot runs.
@@ -663,6 +667,8 @@ class DriverConfig:
         if getattr(self, "wrf_radiation", None) is not None:
             # Only runs that name a key carry it: every other receipt is word for word what it was.
             result["wrf_radiation"] = self.wrf_radiation.receipt()
+        if self.madwrf is not None:
+            result["madwrf"] = self.madwrf.receipt()
         return result
 
 
@@ -890,7 +896,7 @@ def resolve_namelist(text: str, *, backends: Mapping[str, str] | None = None,
         if row["type"] == "real":
             options[key] = float(options[key])
     groups = parse_fortran_namelist(text)
-    _eps.refuse_madwrf(groups)          # MAD-WRF, by name, before the generic Registry refusal
+    madwrf = _madwrf.resolve(groups)    # MAD-WRF keys outside &madwrf, by name, before the generic Registry refusal
     _spp.refuse_wrf_keys(groups)        # WRF's spp_* switches, by name, with this route's spelling
     from .wrf_radiation_v842 import namelist_refusal as _wrf_radiation_refusal
     refusal = _wrf_radiation_refusal([key for options in groups.values() for key in options])
@@ -1033,6 +1039,9 @@ def resolve_namelist(text: str, *, backends: Mapping[str, str] | None = None,
         if spp is not None:
             config = _replace(config, spp=spp)
             _spp.check(config)
+        if madwrf is not None:
+            config = _replace(config, madwrf=madwrf)
+            _madwrf.check(config)
         if library:
             return config
         return _replace(config, cpu_slots=cpu_slot_record(config, "mpasphys_v842", cpu_reasons, explicit))
