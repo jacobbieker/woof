@@ -6531,7 +6531,7 @@
    },
    {
     "file": "woof/core/preflight.py",
-    "sha256": "a7b2e70d2face8764df9f1d1ea0fafd90b64e31bd8897fcfa333a8cd6c8932b2"
+    "sha256": "d7c54554c4a985a349b721f180813f7569cb2a4ae981b2b6a202e057bab07614"
    },
    {
     "file": "woof/core/refl.py",
