@@ -7,6 +7,8 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Hex MPAS suite route: `aerosol_mp_coupling = "diagnose"` runs beside `mp_thompson_aerosols`; the
+  chemistry's aerosol mass sets the suite's `nwfa` and `nifa`. It was refused before. Opt-in. No default change.
 - `woof hex forecast` on the column route runs WRF-Solar's MAD-WRF hydrometeor tracers (`--physics madwrf_opt=2`,
   opt-in) as WRF does. Before, the option was accepted and only half applied: `tr_qc`, `tr_qi` and `tr_qs` were
   transported but started at zero, and qc, qi and qs were never nudged toward them. The tracers now start equal
