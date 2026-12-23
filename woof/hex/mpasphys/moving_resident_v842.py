@@ -427,8 +427,10 @@ def process_rss_bytes() -> int | None:
         pass
     if sys.platform == 'darwin':
         import subprocess
+
+        from woof.io.netcdf_serialization import run_process
         try:
-            out = subprocess.run(['ps', '-o', 'rss=', '-p', str(os.getpid())], capture_output=True, text=True,
+            out = run_process(['ps', '-o', 'rss=', '-p', str(os.getpid())], capture_output=True, text=True,
                                  timeout=10).stdout.strip()
             return int(out) * 1024 if out else None
         except (OSError, ValueError, subprocess.SubprocessError):
