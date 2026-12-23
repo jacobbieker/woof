@@ -2530,7 +2530,7 @@ global run is unchanged, word for word.
 MPAS-A has no digital filter initialisation (DFI); hex now runs WRF's
 (`share/dfi.F`, byte-identical in WRF 4.6.1, 4.7.1 and 4.8.1), off by
 default. It runs DFL (`dfi_opt = 1`, digital filter launch), DDFI (2) and
-TDFI (3) on the MPAS suite route, the hex default, on one CUDA card at a fixed
+TDFI (3) on the MPAS suite route, the hex default, on one card (CUDA, or Metal through the backend facade) at a fixed
 step from a fresh start (`woof/hex/dfi.py`):
 
 - **Setting it:** `woof hex forecast --dfi-opt 1 [--dfi-nfilter N]
@@ -2590,7 +2590,7 @@ step from a fresh start (`woof/hex/dfi.py`):
   (`woof.core.advection.time_direction`). A non-finite state stops the leg
   with the time it was reached.
 - **Refused by name (later phases):** `dfi_savehydmeteors = 1`, the WOOF
-  column route, Metal and host backends, the adaptive step, LTS, same-host
+  column route, the host backend, the adaptive step, LTS, same-host
   ranks, moving regions, IAU, and a run that is itself a restart or a DA
   insert; for DDFI and TDFI also limited-area runs (no boundary values precede
   the analysis) and `--chemistry-config`.
