@@ -382,7 +382,10 @@ def initialize_species(engine, output, selection, arguments):
     if selection.get("madwrf_tracers"):
         # MAD-WRF's tracers (madwrf_opt=2) start equal to qc, qi and qs, as real.exe starts them.
         from .madwrf_column import initialize_init_tracers
-        receipt["madwrf_tracers"] = initialize_init_tracers(output, receipt.get("species_created") or ())
+        if "species_created" not in receipt:
+            raise ValueError("madwrf_opt=2: rw_mpas_init's --augment-init receipt names no species_created, so "
+                             "the tracers it created cannot be told from ones the init carried")
+        receipt["madwrf_tracers"] = initialize_init_tracers(output, receipt["species_created"])
     receipt["resolution"] = resolution_receipt
     receipt["argv"] = argv
     if selection.get("profile"):

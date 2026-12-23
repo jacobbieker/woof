@@ -2756,8 +2756,10 @@ def prepare_forecast_host(
     from woof.hex import madwrf_column
     from woof.hex.metal_lane import installed as _metal_lane_installed
     _engine = getattr(physics, "engine_physics", None)
+    _backend = os.environ.get("WOOF_BACKEND", "").strip().lower()
+    _device = "metal" if _metal_lane_installed() else (_backend if _backend in ("mlx", "cpu", "host") else "cuda")
     for knob, value, reason, follow_up in madwrf_column.refusals(
-            _engine, limited_area=is_regional, device="metal" if _metal_lane_installed() else "cuda"):
+            _engine, limited_area=is_regional, device=_device):
         raise ConfigurationRefusal(knob, value, reason, follow_up)
     scalar_receipt.update(madwrf_column.initialize_tracers(
         state, scalar_names, _engine, source_names=source_scalar_names))

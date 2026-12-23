@@ -95,6 +95,13 @@ def initialize_tracers(state: Any, scalar_names: Sequence[str],
     for water, tracer in TRACER_PAIRS:
         if tracer in source_names:
             kept.append(tracer)
+            if not block[names.index(tracer)].any() and block[names.index(water)].any():
+                import warnings
+                warnings.warn(
+                    f"madwrf_opt=2: the init carries {tracer} at zero everywhere while {water} is not; the nudge "
+                    f"will relax {water} toward zero for madwrf_dt_nudge minutes.  An init augmented by a run "
+                    "without madwrf_opt=2 holds such tracers; re-augment it with madwrf_opt=2", RuntimeWarning,
+                    stacklevel=2)
             continue
         block[names.index(tracer)] = block[names.index(water)]
         copied.append(tracer)
