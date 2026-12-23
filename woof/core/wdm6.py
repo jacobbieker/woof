@@ -59,7 +59,7 @@ from woof.core.wdm6_constants import (WDM6_BLOCK, WDM6_MAX_LEVELS,
                                        WDM6_TILE_BLOCKS_PER_SM,
                                        WDM6_VERTICAL_LEVEL_BOUNDS,
                                        wdm6_workspace_extent,
-                                       wdm6_workspace_floats)
+                                       wdm6_tile_limit, wdm6_workspace_floats)
 
 _COLUMN_TPB = WDM6_BLOCK
 _KMAX = WDM6_MAX_LEVELS
@@ -144,13 +144,19 @@ def launch_wdm6(theta, qv, qc, qr, qi, qs, qg, nn, nc, nr,
     count_status.fill(cp.uint32(0))
     # One unit for every admitted level count (WDM6_KMAX is a refusal
     # ceiling); correct mode compiles its own with WDM6_PLM_SURFACE.
-    kernel = (get_kernel_int_defines(
-                  "wdm6", "wdm6_column", (("WDM6_PLM_SURFACE", 1),))
-              if conservative_surface else get_kernel("wdm6", "wdm6_column"))
+    # Above WDM6_SHIPPED_KMAX levels the same statements compile with the
+    # ceiling raised.
+    limit = wdm6_tile_limit(nz)
+    defines = ((("WDM6_KMAX", WDM6_MAX_LEVELS),) if limit else ()) + (
+        (("WDM6_PLM_SURFACE", 1),) if conservative_surface else ())
+    kernel = (get_kernel_int_defines("wdm6", "wdm6_column", defines)
+              if defines else get_kernel("wdm6", "wdm6_column"))
     # The column arrays live in a global workspace sized to the columns in
     # flight and to this call's nz (kernels/wdm6.cu says why); columns go in
     # tiles offset by `col0`.  Every tile ORs into the one status word.
     tile = wdm6_tile_columns(kernel, ncol)
+    if limit:
+        tile = min(tile, limit)
     ws = cp.empty(wdm6_workspace_floats(nz, tile), dtype=DTYPE)
     try:
         for col0 in range(0, ncol, tile):
@@ -337,14 +343,18 @@ def _launch(theta, qv, qc, qr, qi, qs, qg, qh, nn, nc, nr,
     count_status.fill(cp.uint32(0))
     if hail:
         # Independent WDM7 unit at the requested column tier.
+        from woof.core import column_workspace
+        tier = (column_workspace.unit_defines("wdm7", nz)
+                if column_workspace.uses_workspace(nz, "wdm7")
+                else (("WDM6_KMAX", column_workspace.capacity(nz) if nz > 256 else capacity),))
         kernel = get_kernel_int_defines(
             "wdm7", "wdm7_column",
-            (("WDM6_KMAX", capacity), ("WDM_HAIL", 1))
+            tier + (("WDM_HAIL", 1),)
             + ((("WDM7_POSITIVE_RAIN_TRANSPORT", 1),) if positive_rain_transport else ())
             + ((("WDM7_WRF481", 1),) if wdm7_wrf481 else ())
             + ((("WDM7_CONSERVING_RAIN_FALL", 1),) if wdm7_conserving else ()))
-        kernel(
-            (blocks,), (_COLUMN_TPB,),
+        column_workspace.launch_columns(
+            kernel, "wdm7", nz, ncol,
             (theta, qv, qc, qi, qr, qs, qg, qh, nn, nc, nr,
              rho, pressure, pii, dz, xland,
              rainnc, rainncv, snownc, snowncv, graupelnc, graupelncv,
@@ -416,18 +426,21 @@ def launch_wdm5(theta, qv, qc, qr, qi, qs, nn, nc, nr,
         if not value.flags.c_contiguous:
             raise ValueError(f"{name} must be C-contiguous")
     ncol = ny * nx
-    blocks = (ncol + _COLUMN_TPB - 1) // _COLUMN_TPB
     if count_status is None:
         count_status = cp.empty((1,), dtype=cp.uint32)
     if count_status.shape != (1,) or count_status.dtype != np.dtype('uint32'):
         raise ValueError('WDM5 count status must be one uint32 word')
     count_status.fill(cp.uint32(0))
+    from woof.core import column_workspace
     kernel = (get_kernel("wdm5", "wdm5_column")
               if capacity == WDM5_SHALLOW_KMAX else
               get_kernel_int_defines(
-                  "wdm5", "wdm5_column", (("WDM5_KMAX", capacity),)))
-    kernel(
-        (blocks,), (_COLUMN_TPB,),
+                  "wdm5", "wdm5_column",
+                  column_workspace.unit_defines("wdm5", nz)
+                  if column_workspace.uses_workspace(nz)
+                  else (("WDM5_KMAX", capacity),)))
+    column_workspace.launch_columns(
+        kernel, "wdm5", nz, ncol,
         (theta, qv, qc, qi, qr, qs, nn, nc, nr,
          rho, pressure, pii, dz,
          rainnc, rainncv, snownc, snowncv, sr,

@@ -293,7 +293,27 @@ gwChanCondConstOut = {chan_cond[1]}
     nl.write_text(text)
 
 
-def write_route_link(directory, *, channel_option=2):
+def write_impervious(directory):
+    """Give a written domain an IMPERVFRAC grid in Fulldom_hires.nc (a ramp
+    from 0 to 0.9 across the routing grid, one value below 0, which
+    READ_ROUTING_seq resets to 0) and set imperv_adj = 1."""
+    import netCDF4
+
+    d = Path(directory)
+    with netCDF4.Dataset(d / "Fulldom_hires.nc", "a") as ds:
+        jxrt, ixrt = ds.variables["TOPOGRAPHY"].shape
+        f = np.float32
+        frac = (np.arange(jxrt * ixrt, dtype=f).reshape(jxrt, ixrt)
+                * f(0.9) / f(jxrt * ixrt - 1)).astype(f)
+        frac[0, 0] = f(-0.5)
+        ds.createVariable("IMPERVFRAC", "f4", ("y", "x"))[:] = frac
+    nl = d / "hydro.namelist"
+    text = nl.read_text()
+    assert "imperv_adj" not in text.lower()
+    nl.write_text(text.replace("&HYDRO_nlist\n", "&HYDRO_nlist\nimperv_adj = 1\n", 1))
+
+
+def write_route_link(directory, *, channel_option=2, compound=False):
     """Turn a written domain's channel into Route_Link reaches
     (channel_option 1 or 2): Route_Link.nc and a LINKID grid in
     Fulldom_hires.nc.  The valley's channel is two reaches above the lake
@@ -306,7 +326,11 @@ def write_route_link(directory, *, channel_option=2):
     zero (readLinkSL's order-based start) and one So is below the floor.
     Every reach Muskingum-Cunge routes always has water: with none,
     SUBMUSKINGCUNGE computes QLOSS from WPk, D and C4 it never set (whatever
-    the previous call left on the stack)."""
+    the previous call left on the stack).  ``compound``: Route_Link also
+    carries TopWdth, TopWdthCC and nCC and the namelist sets
+    compound_channel; the bankfull depths are a few centimetres, so the
+    reaches overflow into the compound section, except reach 7 (TopWdthCC
+    = 0: no compound section) and reach 8 (Bw > Tw: no bankfull)."""
     import netCDF4
 
     d = Path(directory)
@@ -347,11 +371,25 @@ def write_route_link(directory, *, channel_option=2):
                 "i4" if name == "order" else "f4")
             ds.createVariable(name, t, ("feature_id",))[:] = np.asarray(
                 values, np.int64 if t != "f4" else f)
+        if compound:
+            # bankfull depth bfd = (Tw - Bw) / (2 z) (SUBMUSKINGCUNGE)
+            bw, z = np.asarray(rows["BtmWdth"], f), np.asarray(rows["ChSlp"], f)
+            bfd = np.asarray([0.03, 0.05, 0.02, 0.02, 0.04, 0.06, 0.03, 0.0], f)
+            tw = (bw + f(2.0) * z * bfd).astype(f)
+            tw[7] = f(0.5)                               # Bw > Tw
+            twcc = (f(3.0) * tw).astype(f)
+            twcc[6] = f(0.0)                             # no compound section
+            ncc = (f(2.0) * np.asarray(rows["n"], f)).astype(f)
+            for name, values in (("TopWdth", tw), ("TopWdthCC", twcc), ("nCC", ncc)):
+                ds.createVariable(name, "f4", ("feature_id",))[:] = values
         gages = ["", "07654321", "", "", "", "01234567", "", ""]
         ds.createVariable("gages", "S1", ("feature_id", "IDLength"))[:] = np.array(
             [[c.encode() for c in g.rjust(15)] for g in gages], "S1")
     nl = d / "hydro.namelist"
     text = nl.read_text().replace("channel_option = 3\n",
                                   f"channel_option = {channel_option}\n")
+    if compound:
+        text = text.replace(f"channel_option = {channel_option}\n",
+                            f"channel_option = {channel_option}\ncompound_channel = .true.\n")
     nl.write_text(text.replace('route_lake_f = "LAKEPARM.nc"\n',
                                'route_lake_f = "LAKEPARM.nc"\nroute_link_f = "Route_Link.nc"\n'))

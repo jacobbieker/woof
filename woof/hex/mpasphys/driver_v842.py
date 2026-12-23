@@ -30,9 +30,12 @@ from ..mpasdiag import afwa_diag_v842 as _afwa
 from ..mpasdiag import lightning_diag_v842 as _lightning
 from ..mpasdiag import hailcast_diag_v842 as _hailcast
 from ..mpasdiag import reduction_diag_v842 as _reduce
+from . import swint_v842 as _swint
 from . import wrfsolar_eps_v842 as _eps
 from . import spp_v842 as _spp
+from . import madwrf_v842 as _madwrf
 from . import clm_lake_v842 as _clm_lake
+from . import topo_shortwave_v842 as _topo
 
 SCHEMA = "mpas-port.physics-driver-v842/v1"
 _RELEASED_TENDENCIES = object()
@@ -455,6 +458,12 @@ class DriverConfig:
     #: WOOF's &spp group (spp_v842): WRF's spp_pbl pattern for the MYNN PBL and surface layer, or None.
     #: Not a Registry option.
     spp: Any = None
+    #: WRF's --physics ra_sw_eclipse / ghg_input keys (wrf_radiation_v842): the eclipse dimming and CAMtr gases of the
+    #: RRTMG slots (a wrf_radiation_v842.WrfRadiationInputs), or None.  Not Registry options.
+    wrf_radiation: Any = None
+    #: WOOF's &madwrf group (madwrf_v842): WRF-Solar MAD-WRF's hydrometeor tracers and their nudge
+    #: (madwrf_opt = 2), or None.  Not a Registry option.
+    madwrf: Any = None
     # Engine extension; never insert these keys into the native Registry.
     tc_surface: Mapping[str, str] = field(default_factory=dict)
     #: --ocean-mode pwp on this route (woof.hex.mpasphys.ocean_pwp_v842): the PWP column table the OML slot runs.
@@ -480,6 +489,9 @@ class DriverConfig:
     #: path, accept_licence); None, nothing named, is lakeini from the skin temperature.  Engine extension;
     #: never written into the native Registry.
     lake_state: Mapping[str, Any] | None = None
+    #: WRF's slope_rad / topo_shading / shadlen (topo_shortwave_v842.configure), or None (off, the default).
+    #: Engine extension; never written into the native Registry.
+    topo_shortwave: Mapping[str, Any] | None = None
 
     def cpu_warning(self) -> str | None:
         """The loud start-up lines naming each active slot that runs on the CPU, or None when none does."""
@@ -571,7 +583,10 @@ class DriverConfig:
         defaults = {name: Backend(row["default_backend"])
                     for name, row in load_table()["mpasphys_v842"].get("services", {}).items()}
         if any(b != defaults.get(s, Backend.NATIVE_CPU) for s, b in self.service_backends.items()):
-            result["service_backends"] = {s: str(b) for s, b in self.service_backends.items()}
+            # LATE_SERVICES joined the table after receipts listed it whole: named only when on, so an older
+            # checkpoint of a run with another service moved still resumes.
+            result["service_backends"] = {s: str(b) for s, b in self.service_backends.items()
+                                          if not (s in _swint.LATE_SERVICES and b == defaults.get(s))}
         if self.cpu_slots:
             result["cpu_slots"] = [item.as_dict() for item in self.cpu_slots]
         if self.tc_surface:
@@ -594,6 +609,9 @@ class DriverConfig:
         if self.lake_state:
             # Only runs that name a source carry it: every other receipt is word for word what it was.
             result["lake_state"] = dict(self.lake_state)
+        if self.topo_shortwave:
+            # Only runs with slope_rad on carry it: every other receipt is word for word what it was.
+            result["topo_shortwave"] = _topo.receipt(self)
         if self.closure:
             # Only runs with a closure on carry it: an off receipt is word for word what it was before the options.
             result["closure"] = dict(self.closure)
@@ -653,6 +671,11 @@ class DriverConfig:
                                           **{k: v for k, v in sorted(o.values.items())})
         if self.spp is not None:
             result["spp"] = dict(schemes=list(self.spp.schemes))
+        if getattr(self, "wrf_radiation", None) is not None:
+            # Only runs that name a key carry it: every other receipt is word for word what it was.
+            result["wrf_radiation"] = self.wrf_radiation.receipt()
+        if self.madwrf is not None:
+            result["madwrf"] = self.madwrf.receipt()
         return result
 
 
@@ -880,8 +903,12 @@ def resolve_namelist(text: str, *, backends: Mapping[str, str] | None = None,
         if row["type"] == "real":
             options[key] = float(options[key])
     groups = parse_fortran_namelist(text)
-    _eps.refuse_madwrf(groups)          # MAD-WRF, by name, before the generic Registry refusal
+    madwrf = _madwrf.resolve(groups)    # MAD-WRF keys outside &madwrf, by name, before the generic Registry refusal
     _spp.refuse_wrf_keys(groups)        # WRF's spp_* switches, by name, with this route's spelling
+    from .wrf_radiation_v842 import namelist_refusal as _wrf_radiation_refusal
+    refusal = _wrf_radiation_refusal([key for options in groups.values() for key in options])
+    if refusal is not None:             # WRF's ra_sw_eclipse / ghg_input: --physics only (wrf_radiation_v842)
+        raise ValueError(refusal)
     supplied = groups.get("physics", {})
     for name, value in supplied.items():
         key = name.casefold()
@@ -986,6 +1013,7 @@ def resolve_namelist(text: str, *, backends: Mapping[str, str] | None = None,
     def record(config: DriverConfig) -> DriverConfig:
         _check_convective_cloud(config)
         _clm_lake.check(config)
+        _swint.check(config)
         if radtran is not None:
             config = _replace(config, radtran=radtran)
         if spectral != "none":
@@ -1018,6 +1046,9 @@ def resolve_namelist(text: str, *, backends: Mapping[str, str] | None = None,
         if spp is not None:
             config = _replace(config, spp=spp)
             _spp.check(config)
+        if madwrf is not None:
+            config = _replace(config, madwrf=madwrf)
+            _madwrf.check(config)
         if library:
             return config
         return _replace(config, cpu_slots=cpu_slot_record(config, "mpasphys_v842", cpu_reasons, explicit))
@@ -1505,10 +1536,16 @@ class NativeDriverHooks:
                 operations.add("update_convection_step2")
             if farms_enabled(config):
                 operations.add("farms_sw")
+            if _swint.enabled(config, "swint_sw"):
+                operations.add("swint_sw")
+            if _swint.enabled(config, "farms_couple"):
+                operations.update(("farms_couple", "farms_uncouple"))
             if shcu_deng_enabled(config):
                 operations.update(("shcu_deng", "shcu_deng_tend"))
             if clm_lake_enabled(config):
                 operations.update(("clm_lake_init", "clm_lake"))
+            if _topo.enabled(config):
+                operations.update(_topo.OPERATIONS)
         if config.active("ngw") and not config.native_embedded("ngw"):
             operations.add("snapshot_gwdo_tendencies")
         return tuple(sorted(op for op in operations if op not in self.external
@@ -1702,11 +1739,19 @@ class PhysicsDriver:
         for slot in ("radiation_sw", "radiation_lw"):
             if c.active(slot):
                 glue("deallocate_" + slot)
+        # WOOF-only: WRF's slope_rad (topo_shortwave_v842): the shortwave call's sun, diffuse fraction and shadow,
+        # held for the surface, before an every-step shortwave service rewrites the surface flux.
+        topo = _topo.enabled(c)
+        if topo and flags.radiation_sw:
+            glue("topo_sw_radiation")
         # WOOF-only: WRF-Solar FARMS (services.farms_sw, woof.hex.mpasphys.farms_v842) on EVERY step,
         # radiation steps included, after the radiation slots, as WRF's radiation driver runs it after
         # ENDIF Radiation_step under swint_opt = 2.  Off (the default) calls nothing.
         if farms_enabled(c):
             glue("farms_sw")
+        # WOOF-only: WRF's swint_opt = 1 (services.swint_sw, woof.hex.mpasphys.swint_v842) at the same seat.
+        if _swint.enabled(c, "swint_sw"):
+            glue("swint_sw")
         # RP6: pbl_due is False only in correct mode, between the calls config_pbl_interval sets.
         due = self.manager.pbl_due
         # RP6 (correct mode with config_pbl_interval): every step's precipitation is added to the window the
@@ -1723,6 +1768,13 @@ class PhysicsDriver:
         if c.active("land_surface") and due:
             if window:
                 glue("open_surface_precipitation_window")
+            # WOOF-only: WRF's couple_farms (services.farms_couple): FARMS's shortwave for the land and sea ice.
+            coupled = _swint.enabled(c, "farms_couple")
+            if coupled:
+                glue("farms_couple")
+            # slope_rad scales the flux the surface schemes read, FARMS's when coupled (inside the coupling).
+            if topo:
+                glue("topo_sw_adjust")
             if c.selectors["land_surface"] == "sf_noah":
                 glue("allocate_lsm")
             run("land_surface")
@@ -1732,6 +1784,10 @@ class PhysicsDriver:
                 glue("allocate_seaice")
                 run("seaice")
                 glue("deallocate_seaice")
+            if topo:
+                glue("topo_sw_restore")
+            if coupled:
+                glue("farms_uncouple")
             if window:
                 glue("close_surface_precipitation_window")
             glue("atmphys_sfc_diagnostics")
@@ -1741,7 +1797,18 @@ class PhysicsDriver:
         # sea ice and surface diagnostics and before the PBL, on the lake cells, on the land surface's steps, as
         # WRF's surface driver runs Lake after its LSM blocks (module_surface_driver.F:4394-4426).
         if clm_lake_enabled(c) and c.active("land_surface") and due:
+            # couple_farms: WRF's Lake reads the same SWDOWN as its land surface; gsw at the albedo Noah left.
+            coupled = _swint.enabled(c, "farms_couple")
+            if coupled:
+                glue("farms_couple")
+            # slope_rad: WRF's Lake reads the slope flux too (it runs before the restore, module_surface_driver.F).
+            if topo:
+                glue("topo_sw_adjust")
             glue("clm_lake")
+            if topo:
+                glue("topo_sw_restore")
+            if coupled:
+                glue("farms_uncouple")
         if c.active("pbl") and c.active("surface_layer") and due:
             glue("allocate_pbl")
             run("pbl")
