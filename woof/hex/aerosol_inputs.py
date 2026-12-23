@@ -38,6 +38,31 @@ def run_offsets(cfg, run_seconds: float) -> list[float]:
     return [float(k * interval) for k in range(int(last // interval) + 1)]
 
 
+def record_files(pattern, interval, start, stop):
+    """The files on disk that ``aer_auxinput15`` names for ``start``..``stop``, in time order: the last record before
+    the start is still in force then."""
+    import glob
+    import re
+    from datetime import datetime
+
+    name = str(pattern).replace("<domain>", "01")
+    if "<date>" not in name:
+        return [name]
+    stamp = re.compile("(.+)".join(re.escape(part) for part in name.split("<date>")))
+    found = []
+    for path in glob.glob(glob.escape(name).replace("<date>", "*")):
+        dates = set(stamp.fullmatch(path).groups())
+        try:
+            when = datetime.strptime(dates.pop(), "%Y-%m-%d_%H:%M:%S")
+        except ValueError:
+            continue
+        if not dates and start - timedelta(seconds=int(interval)) < when < stop:
+            found.append((when, path))
+    if not found:
+        raise FileNotFoundError(f"{pattern}: no auxinput15 file for {start:%Y-%m-%d_%H:%M:%S} to {stop:%Y-%m-%d_%H:%M:%S}")
+    return [path for _, path in sorted(found)]
+
+
 def _one_record(value, name, path):
     """One horizontal plane of a coordinate that may carry a Time dimension.  The grid does not move between
     records, so a multi-record file's records must agree; the first is the grid."""

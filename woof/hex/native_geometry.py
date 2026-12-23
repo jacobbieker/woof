@@ -158,9 +158,24 @@ def scientific_identity(request, manifest, request_path, original_request=None):
         with path.open('rb') as stream:
             return {'sha256': hashlib.file_digest(stream, 'sha256').hexdigest()}
 
+    def named_files(value):
+        """The files behind the --physics values that name several: the aerosol records from the one in force at the
+        start to the stop, and a list of irradiance files."""
+        found = {}
+        if str(value.get('aer_auxinput15', '')).startswith('/'):
+            from .aerosol_inputs import record_files
+            found['aer_auxinput15'] = record_files(value['aer_auxinput15'], value['aer_auxinput15_interval'],
+                                                   *(datetime.strptime(request[k], CLOCK) for k in ('start', 'stop')))
+        source = str(value.get('solar_tsi_source', ''))
+        if source.startswith('/') and os.pathsep in source:
+            found['solar_tsi_source'] = [part for part in source.split(os.pathsep) if part]
+        return found
+
     def walk(value, keys=()):
         if isinstance(value, dict):
-            return {k: walk(v, (*keys, k)) for k, v in value.items()}
+            several = named_files(value)
+            return {k: [file_pin(name) for name in several[k]] if k in several else walk(v, (*keys, k))
+                    for k, v in value.items()}
         if isinstance(value, list):
             return [walk(v, keys) for v in value]
         if not isinstance(value, str):

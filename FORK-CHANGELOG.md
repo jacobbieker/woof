@@ -13,6 +13,8 @@ releases and is kept as upstream wrote it.
 - Hex `aer_opt=2`: a global latitude-longitude `auxinput15` file is accepted on a global mesh. Its
   extrapolated edges left a sliver at the date line and the poles, so every such file was refused.
   A mesh whose sphere radius is not 6371229 m is accepted too; it was refused as not covered.
+- Hex MPAS suite route: a run with `solar_tsi_source` naming several files no longer fails when it writes its
+  first diagnostics. The history identity now binds each file by content.
 - `solar_tsi_opt = 1`, both routes: a TSI series with a gap inside the run is refused at the start (the run
   stopped when it reached the gap), and a run may end on the last noon before a gap.
 - Hex MPAS suite route: `--physics solar_tsi_opt=1` (time-varying solar irradiance, the WRF

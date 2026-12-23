@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime
 import hashlib
 import json
+import os
 from types import SimpleNamespace
 import numpy as np
 import pytest
@@ -166,6 +167,38 @@ def test_rebound_transport_locators_preserve_science_but_settings_changes_refuse
     new_request.write_text(json.dumps(settings))
     with pytest.raises(ValueError, match='binding differs'):
         ng.validate(arrays, evidence, new_request, valid)
+
+
+def test_files_named_by_a_pattern_or_a_list_are_bound_by_content(native, tmp_path):
+    """--physics aer_auxinput15 (WRF's <domain> and <date>) and a solar_tsi_source list are not one file each."""
+    from datetime import timedelta
+    arrays, request, valid = native
+    settings = json.loads(request.read_text())
+    start, stop = (datetime.strptime(settings[k], ng.CLOCK) for k in ('start', 'stop'))
+    aux = lambda when: tmp_path/f'aux_d01_{when:%Y-%m-%d_%H:%M:%S}.nc'
+    read = [start - timedelta(minutes=59), start + (stop - start) / 2]
+    unread = [start - timedelta(hours=1), stop, stop + timedelta(hours=1)]
+    for when in (*read, *unread):
+        aux(when.replace(microsecond=0)).write_bytes(str(when).encode())
+    years = [tmp_path/'tsi_2025.csv', tmp_path/'tsi_2026.csv']
+    for path in years:
+        path.write_text(path.name)
+    settings['physics'] = {'aerosol_radiation': {'aer_auxinput15': str(tmp_path/'aux_d<domain>_<date>.nc'),
+                                                 'aer_auxinput15_interval': 3600},
+                           'solar_tsi': {'solar_tsi_source': os.pathsep.join(map(str, years))}}
+    request.write_text(json.dumps(settings))
+    evidence = ng.seal(arrays, request, valid, 3)
+    bound = evidence['scientific_identity']['request']['physics']
+    assert len(bound['aerosol_radiation']['aer_auxinput15']) == len(bound['solar_tsi']['solar_tsi_source']) == 2
+    for when in unread:
+        aux(when).write_bytes(b'not read by this run')
+    ng.validate(arrays, evidence, request, valid)
+    for path in (aux(read[0]), years[1]):
+        kept = path.read_bytes()
+        path.write_bytes(b'changed')
+        with pytest.raises(ValueError, match='binding differs'):
+            ng.validate(arrays, evidence, request, valid)
+        path.write_bytes(kept)
 
 
 def test_native_reader_bytes_are_bound_after_relocation(native):
