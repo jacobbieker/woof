@@ -19,7 +19,7 @@ pressure as the physics interface extrapolates it.
 
 The tangent linear follows the branch the run took at each limiter and is about the binary32 trajectory.
 MPAS-JEDI has no tangent-linear MPAS, so nothing external checks this model: dot products, finite differences
-and twin experiments do.  CUDA only, closed (global) meshes only.  Every step's start state is kept in host
+and twin experiments do.  CUDA (Metal opt-in, experimental: ``WOOF_VAR4D_METAL=1``), closed (global) meshes only.  Every step's start state is kept in host
 memory for the adjoint.
 """
 from __future__ import annotations
@@ -270,6 +270,18 @@ def _reference_winds(files, nlev: int):
     return V841ReferenceWindProfiles(u_init=np.zeros(nlev, dtype=np.float32), v_init=np.zeros(nlev, dtype=np.float32))
 
 
+def refuse_backend() -> None:
+    """CUDA runs the window model; Metal only when ``WOOF_VAR4D_METAL=1`` asks for it (its binary64 is in software)."""
+    from woof import backend
+    from woof.da.var.window4d import METAL_ENV, metal_opt_in
+
+    name = backend.active()
+    if name == "cuda" or (name == "mlx" and metal_opt_in()):
+        return
+    raise FourDRefusal(f"the window model's binary64 reverse runs on CUDA only, not on {name}"
+                       + (f" ({METAL_ENV}=1 opts in; experimental)" if name == "mlx" else ""))
+
+
 class HexWindowModel:
     """The dry dynamical core over ``slots`` (see the module docstring).
 
@@ -286,10 +298,7 @@ class HexWindowModel:
         per = slots.tstep / float(dt) if float(dt) > 0 else 0.0
         if per < 1 or per != int(per):
             raise FourDRefusal(f"the slot spacing {slots.tstep} s is not a whole number of {dt} s steps")
-        from woof import backend
-
-        if backend.active() != "cuda":
-            raise FourDRefusal(f"the window model's binary64 reverse runs on CUDA only, not on {backend.active()}")
+        refuse_backend()
         from ..acoustic import edge_signs_on_cells
         from ..ad.compiled import engine
         from ..config_v841 import V841DryDycoreConfig

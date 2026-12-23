@@ -12,7 +12,7 @@ from _grad_backends import BACKENDS
 from test_grad_wrfplus_spec_step import _run
 
 
-@pytest.mark.parametrize("backend", [b for b in BACKENDS if b.values[0] != "mlx"])  # the window is binary64
+@pytest.mark.parametrize("backend", [b for b in BACKENDS if b.values[0] not in ("mlx", "mlx64")])  # the window is binary64
 def test_adaptive_forecast_and_its_window(backend, tmp_path):
     """- The CFL chooses unequal steps and every slot is a step's end.
     - The binary32 window on those steps has the forecast's words.

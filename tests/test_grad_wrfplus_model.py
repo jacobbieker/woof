@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pytest
 
-from _grad_backends import BACKENDS
+from _grad_backends import BACKENDS, child_backend
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -62,7 +62,7 @@ CASES = [(v, 1, 2) for v in VARIANTS + MOIST] + CHAINS
 
 
 def _run(backend, body, tmp_path):
-    env = dict(os.environ, WOOF_BACKEND=backend, PYTHONPATH=str(ROOT),
+    env = dict(os.environ, WOOF_BACKEND=child_backend(backend), PYTHONPATH=str(ROOT),
                WOOF_HOST_CACHE=str(tmp_path / "hostcache"), WOOF_HOST_THREADS="4", **STRICT)
     prelude = (
         "import dataclasses, json, numpy as np, woof\nimport cupy as cp\n"

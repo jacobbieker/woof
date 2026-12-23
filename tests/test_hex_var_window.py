@@ -136,6 +136,20 @@ def test_the_start_transfer_is_the_derivative_of_add_incr(column, monkeypatch, c
     assert _rel(_dot(tl, y), _dot(dx, start.ad(y))) < DOT
 
 
+@pytest.mark.parametrize(("name", "opt", "runs"), [("cuda", "", True), ("mlx", "", False), ("mlx", "0", False),
+                                                   ("mlx", "1", True), ("host", "1", False)])
+def test_the_backends_the_model_runs_on(monkeypatch, name, opt, runs):
+    from woof import backend
+
+    monkeypatch.setattr(backend, "active", lambda: name)
+    monkeypatch.setenv("WOOF_VAR4D_METAL", opt)
+    if runs:
+        W.refuse_backend()
+    else:
+        with pytest.raises(FourDRefusal, match="CUDA only"):
+            W.refuse_backend()
+
+
 def test_refusals_before_any_card():
     geom = SimpleNamespace(is_regional=True, zgrid=np.zeros((1, 4)), n_levels=3)
     slots = Slots(0, 10800, 3600)
@@ -148,11 +162,13 @@ def test_refusals_before_any_card():
 
 
 # ---------------------------------------------------------------------------------------------
-# the model on x1.2562 (CUDA)
+# the model on x1.2562 (CUDA, or Metal with WOOF_VAR4D_METAL=1)
 # ---------------------------------------------------------------------------------------------
 def _cuda() -> bool:
     from woof import backend
 
+    if backend.active() == "mlx":
+        return os.environ.get("WOOF_VAR4D_METAL") == "1"
     if backend.active() != "cuda":
         return False
     try:
@@ -172,7 +188,7 @@ def window():
     if not DATA:
         pytest.skip("WOOF_MPASJEDI_H7_DATA names no oracle directory")
     if not _cuda():
-        pytest.skip("the window model runs on CUDA")
+        pytest.skip("the window model runs on CUDA (on Metal with WOOF_VAR4D_METAL=1)")
     from netCDF4 import Dataset
 
     root = Path(DATA)

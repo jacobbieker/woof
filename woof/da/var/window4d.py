@@ -123,6 +123,7 @@ transpose to about 1e-6, and the minimiser needs 1e-12.
 from __future__ import annotations
 
 import math
+import os
 from collections.abc import Sequence
 
 import numpy as np
@@ -377,17 +378,30 @@ def _step_inputs() -> tuple:
     return M.STEP_INPUTS
 
 
+#: Opt-in (1): the window in a Metal process, its binary64 in software on the GPU.
+METAL_ENV = "WOOF_VAR4D_METAL"
+
+
+def metal_opt_in() -> bool:
+    """:data:`METAL_ENV`: unset or 0 is off, 1 is on, anything else is refused."""
+    raw = os.environ.get(METAL_ENV, "").strip()
+    if raw not in ("", "0", "1"):
+        raise ValueError(f"{METAL_ENV} must be 0 or 1, not {raw!r}")
+    return raw == "1"
+
+
 def _refuse_metal() -> None:
-    """The window in a Metal process: refused, as the window is binary64 only
-    and its kernels do not run on Metal's soft binary64 yet
+    """The window in a Metal process: refused unless :data:`METAL_ENV` asks
+    for it, as Metal has binary64 in software only
     (docs/dev/WRFDA-4DVAR-PLAN.md, 4D.6.M4 step 2).  ``woof var --4dvar``
-    on Metal reruns itself in a host-backend child (step 1)."""
+    on Metal reruns itself in a host-backend child with or without it."""
     from woof import backend
 
-    if backend.active() == "mlx":
-        raise NotImplementedError("4D-Var's window model on Metal: the window must be binary64 and its kernels do "
-                                  "not run on Metal's soft binary64 yet; run it on CUDA or the host backend "
-                                  "(WOOF_BACKEND=host; `woof var --4dvar` on Metal reruns in a host-backend child)")
+    if backend.active() == "mlx" and not metal_opt_in():
+        raise NotImplementedError("4D-Var's window model on Metal: the window is binary64, which Metal has in "
+                                  "software only; run it on CUDA or the host backend (WOOF_BACKEND=host; `woof var "
+                                  f"--4dvar` on Metal reruns in a host-backend child), or set {METAL_ENV}=1 "
+                                  "(experimental)")
 
 
 def _default_to_device(a: np.ndarray, dtype):
@@ -457,7 +471,7 @@ class WindowModel:
     loop's :class:`~woof.da.var.outer4d.Trajectory`, through
     ``Window.forward(trajectory=...)``, or the window's own rerun from
     ``Trajectory.start``).  Binary64 only: refused on Metal
-    when ``to_device`` is the default.
+    when ``to_device`` is the default, unless :data:`METAL_ENV` is 1.
     """
 
     def __init__(self, window, steps_per_slot: int | None, *, moisture: str | None = None, to_device=None, to_host=None,

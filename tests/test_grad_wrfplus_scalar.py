@@ -26,7 +26,7 @@ from pathlib import Path
 
 import pytest
 
-from _grad_backends import BACKENDS
+from _grad_backends import BACKENDS, child_backend
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -48,7 +48,7 @@ STRICT_ENV = {"GPUWM_WRF_EXACT": "1", "WOOF_WRF_EXACT_DIAGNOSTICS": "1",
 
 
 def _run(backend, body, tmp_path, extra_env=None):
-    env = dict(os.environ, WOOF_BACKEND=backend, PYTHONPATH=str(ROOT),
+    env = dict(os.environ, WOOF_BACKEND=child_backend(backend), PYTHONPATH=str(ROOT),
                WOOF_HOST_CACHE=str(tmp_path / "hostcache"), WOOF_HOST_THREADS="4")
     env.update(extra_env or {})
     prelude = (

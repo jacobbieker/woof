@@ -252,6 +252,12 @@ def test_window_model_is_refused_on_metal(monkeypatch):
     with pytest.raises(NotImplementedError, match="Metal"):
         w4.WindowModel(win, 2)
     w4.WindowModel(win, 2, to_device=np.asarray, to_host=np.asarray)   # host arrays: no device, no refusal
+    monkeypatch.setenv(w4.METAL_ENV, "1")
+    w4._refuse_metal()   # the opt-in
+    monkeypatch.setenv(w4.METAL_ENV, "yes")
+    with pytest.raises(ValueError, match="0 or 1"):
+        w4._refuse_metal()
+    monkeypatch.delenv(w4.METAL_ENV)
     monkeypatch.setattr(backend, "active", lambda: "host")
     w4._refuse_metal()
 
