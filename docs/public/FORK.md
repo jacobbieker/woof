@@ -2052,7 +2052,7 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   route and the MPAS v8.4.2 suite route (R2), where the depth is the
   suite's `hpbl`;
 - WRF-Solar MAD-WRF's hydrometeor tracers (`madwrf_opt = 2`) on the MPAS
-  v8.4.2 suite route (R2, one card, global mesh, CUDA; opt-in `&madwrf
+  v8.4.2 suite route (R2, one card, global mesh, CUDA or Metal; opt-in `&madwrf
   config_madwrf_opt = 2`, or `--physics config_madwrf_opt=2`). `tr_qc`, `tr_qi`
   and `tr_qs` are rows after the Registry scalars that ride MPAS's scalar
   transport. They start as the forecast's qc/qi/qs, which come from the first
@@ -2070,7 +2070,7 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   cloud observations), `tracer_pblmix = 1` with no PBL scheme, Kessler or
   no microphysics, and limited-area, multi-card, checkpointed,
   local-time-stepping, chemistry, LES, SPPT/SKEB, IAU, nudging and
-  non-CUDA runs;
+  runs on a backend without a GPU device (host);
 - WRF diffusion and advection settings (`diff_opt`, `khdif`, `kvdif`,
   `c_s`, `mix_full_fields` and the `*_adv_order` options) pass on hex
   only where MPAS-A runs the same operator (`diff_opt=0` with

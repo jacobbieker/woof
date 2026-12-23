@@ -74,6 +74,12 @@ def commit_outer_scalar_groups(session, atmosphere, cp):
         target[first:last, :, :source.shape[-1]] = cp.asarray(source[first:last])
 
 
+def _woof_backend_name() -> str:
+    """The process's woof backend (cuda, mlx for Metal, host, ...)."""
+    from woof import backend
+    return backend.active()
+
+
 def forcing_writes_scalar_sources(coupling) -> bool:
     """Whether a forcing (SPPT/SKEBS, IAU, analysis nudging or an applying --nn seat) adds into the stage's scalar
     sources in place.
@@ -2250,7 +2256,7 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             native_restart=bool(layout.configs.get('config_do_restart')),
             limited_area=bool(layout.configs.get('config_apply_lbcs',False)),chemistry=chemistry is not None,
             les=(str(layout.configs.get('config_les_model','none')).strip()!='none'
-                 or bool(layout.configs.get('config_mix_scalars',False))),device='cupy')
+                 or bool(layout.configs.get('config_mix_scalars',False))),device=_woof_backend_name())
         if refusal is not None:
             raise ValueError(f'&madwrf config_madwrf_opt = 2 on the MPAS suite route: {refusal}')
         madwrf=SuiteMadwrf(config.madwrf,registry_names=names,ncells=mesh.n_cells)
@@ -2548,7 +2554,7 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
         if madwrf is not None:
             from .madwrf_v842 import admission_refusal
             refusal=admission_refusal(splits=False,moving=None,physics_map=None,cycles=False,native_restart=False,
-                limited_area=False,chemistry=False,les=False,device=getattr(dycore.cp,'__name__',None))
+                limited_area=False,chemistry=False,les=False,device=_woof_backend_name())
             if refusal is not None:
                 raise ValueError(f'&madwrf config_madwrf_opt = 2 on the MPAS suite route: {refusal}')
             coupling.madwrf=madwrf
