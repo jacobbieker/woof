@@ -27,6 +27,29 @@ class FieldBinding:
     held_tendency: object = None
 
 
+#: cuComplex.h is NVRTC's; a facade backend (Metal, host) compiles the same
+#: entry points with float2 standing in for cuFloatComplex, without the timing
+#: stamp (PTX %globaltimer).
+_COMPLEX_SHIM = ("typedef float2 cuFloatComplex;\n"
+                 "__device__ inline cuFloatComplex make_cuFloatComplex(float r, float i) "
+                 "{ return make_float2(r, i); }\n"
+                 "__device__ inline float cuCrealf(cuFloatComplex z) { return z.x; }\n")
+_TIMING_MARK = "// Device-side timing samples"
+
+
+def kernel_source() -> str:
+    """kernels.cu as the active backend compiles it."""
+    from woof import backend
+
+    source = Path(__file__).with_name("kernels.cu").read_text()
+    if backend.active() in backend.FACADE_BACKENDS:
+        head, mark, _ = source.partition(_TIMING_MARK)
+        if not mark or "#include <cuComplex.h>" not in head:
+            raise RuntimeError("woof/spectral_nudging/kernels.cu changed layout; update kernel_source")
+        source = head.replace("#include <cuComplex.h>", _COMPLEX_SHIM)
+    return source
+
+
 class SpectralNudger:
     def __init__(self, config: NudgingConfig, bindings, *, elapsed_seconds,
                  dt_seconds, interval_start, interval_end,
@@ -79,13 +102,17 @@ class SpectralNudger:
         self.stage_count = cp.zeros(1, dtype=cp.uint64)
         self.stream = cp.cuda.Stream(non_blocking=True)
         self.pool = cp.cuda.MemoryPool()
-        source = Path(__file__).with_name("kernels.cu").read_text()
+        source = kernel_source()
+        #: The timing samples are CUDA's global timer; a facade backend has none
+        #: and leaves ``stage_sums_ns`` zero.
+        self.stamped = "void stamp(" in source
         self.module = cp.RawModule(code=source, options=("--std=c++11",))
         from woof.certify.kernel_manifest import record_module
         record_module("woof.spectral_nudging.gpu:kernels", source=source,
                       options=("--std=c++11",), module=self.module)
         self.kernels = {name: self.module.get_function(name)
-                        for name in ("difference", "truncate_modes", "relax", "tick", "stamp")}
+                        for name in ("difference", "truncate_modes", "relax", "tick",
+                                     *(("stamp",) if self.stamped else ()))}
         # Warm plans only on scratch. No model values change during construction.
         cp.cuda.get_current_stream().synchronize()
         with self.stream, cp.cuda.using_allocator(self.pool.malloc):
@@ -135,6 +162,10 @@ class SpectralNudger:
         self.config.check_step(dt)
         self.clock_metadata = (elapsed, dt, start, end)
 
+    def _stamp(self, slot):
+        if self.stamped:
+            self.kernels["stamp"]((1,), (1,), (self.stage_times_ns, self.stage_sums_ns, np.int32(slot)))
+
     def _record(self):
         cfg = self.config
         wrf = np.int32(cfg.convention == "wrf")
@@ -142,7 +173,7 @@ class SpectralNudger:
         end = np.float64(-1 if cfg.gfdda_end_h is None else cfg.gfdda_end_h * 3600.)
         ramp = np.float64(cfg.dtramp_min * 60. if cfg.if_ramping else 0.)
         for stage, (name, binding) in enumerate(self.bindings.items()):
-            self.kernels["stamp"]((1,), (1,), (self.stage_times_ns, self.stage_sums_ns, np.int32(2*stage)))
+            self._stamp(2*stage)
             shape = binding.values.shape
             ny, nx = shape[-2:]
             n = binding.values.size
@@ -169,7 +200,7 @@ class SpectralNudger:
                 np.float32(1.0 / cfg.coefficient(name)),
                 binding.vertical_weight if binding.vertical_weight is not None else binding.height_agl_m,
                 self.held[name], wrf, cadence, np.int32(cfg.fgdtzero), end, ramp))
-            self.kernels["stamp"]((1,), (1,), (self.stage_times_ns, self.stage_sums_ns, np.int32(2*stage+1)))
+            self._stamp(2*stage+1)
         self.kernels["tick"]((1,), (1,), (self.clock, self.error, self.stage_count))
 
     def enqueue(self, stream=None):

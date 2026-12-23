@@ -324,30 +324,15 @@ def read_analysis(frame: AnalysisFrame, *, n_cells: int, n_edges: int, n_levels:
 # kernels: woof's WRF FDDA sources
 # ----------------------------------------------------------------------------
 
-_FDDA_SOURCE = Path(__file__).resolve().parents[1] / "spectral_nudging" / "kernels.cu"
 _WEIGHT_SOURCE = Path(__file__).resolve().parents[1] / "spectral_nudging" / "forecast.cu"
-#: cuComplex.h is NVRTC's; a facade backend (Metal, host) compiles the same
-#: entry points with float2 standing in for cuFloatComplex.  The device timing
-#: stamp (PTX %globaltimer) is not one of the entry points hex launches.
-_COMPLEX_SHIM = ("typedef float2 cuFloatComplex;\n"
-                 "__device__ inline cuFloatComplex make_cuFloatComplex(float r, float i) "
-                 "{ return make_float2(r, i); }\n"
-                 "__device__ inline float cuCrealf(cuFloatComplex z) { return z.x; }\n")
-_TIMING_MARK = "// Device-side timing samples"
 _MODULES: dict[Any, Any] = {}
 
 
 def fdda_sources() -> tuple[str, str]:
     """The two WRF FDDA sources as this backend compiles them."""
-    from woof import backend
+    from woof.spectral_nudging.gpu import kernel_source
 
-    fdda, weights = _FDDA_SOURCE.read_text(), _WEIGHT_SOURCE.read_text()
-    if backend.active() in backend.FACADE_BACKENDS:
-        head, mark, _ = fdda.partition(_TIMING_MARK)
-        if not mark or "#include <cuComplex.h>" not in head:
-            raise RuntimeError("woof/spectral_nudging/kernels.cu changed layout; update the hex facade shim")
-        fdda = head.replace("#include <cuComplex.h>", _COMPLEX_SHIM)
-    return fdda, weights
+    return kernel_source(), _WEIGHT_SOURCE.read_text()
 
 
 def fdda_kernels():
