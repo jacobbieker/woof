@@ -2461,13 +2461,8 @@ other cumulus scheme, with Deng shallow convection, on a lat-lon domain and in e
 `physics_cell_dx` (`woof hex forecast --physics physics_cell_dx=...`) says which column physics reads each
 cell's own grid spacing, not the mesh's finest one:
 
-<<<<<<< HEAD
 - **unset** (the default): the orographic drag (`gwd_opt` 1 and 3), as in MPAS, in correct and exact mode;
-- **`false`**: none. Every cell reads the finest spacing, as this path did before 2026-12-22. Use it to
-=======
-- **unset** (the default): the YSU drag (`gwd_opt = 1`), as in MPAS, in correct and exact mode;
 - **`false`**: none. Every cell reads the finest spacing, as this path did before 2026-12-23. Use it to
->>>>>>> hex-dragdx
   compare with an older run;
 - **`true`**: every selected scheme that has the option, today the same drags. Refused where none is selected.
 
