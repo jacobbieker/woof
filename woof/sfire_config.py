@@ -177,6 +177,10 @@ class FireRunFields:
     fire_fuel_namelist: str = ""
     #: Suppression plan TOML (woof.core.sfire_suppression); empty runs no suppression.
     fire_suppression: str = ""
+    #: Crown fire (woof.core.sfire_crown; non-WRF, WRF has none): 0 off, 1 Van Wagner (1977), 2 hfgl threshold.
+    fire_crown: int = 0
+    #: Canopy base height (m) for fire_crown = 1 when no CANOPY_BASE_HEIGHT plane is admitted.
+    fire_crown_cbh: float = 0.0
     fire_smoke: bool = False
 
 
@@ -218,6 +222,10 @@ def validate_fire_config(cfg):
     for key in ("fire_atm_feedback", "fire_heat_peak", "fire_smk_peak", "fire_const_time", "fire_const_grnhfx", "fire_const_grnqfx", "fire_tracer_smoke"):
         if not math.isfinite(getattr(cfg, key)):
             raise ValueError(f"{key} must be finite to keep fire forcing finite")
+    if isinstance(cfg.fire_crown, bool) or cfg.fire_crown not in (0, 1, 2):
+        raise ValueError("fire_crown must be 0 (off, as WRF), 1 (Van Wagner 1977 crown initiation) or 2 (hfgl heat-flux threshold)")
+    if not math.isfinite(cfg.fire_crown_cbh) or cfg.fire_crown_cbh < 0:
+        raise ValueError("fire_crown_cbh must be a finite, nonnegative canopy base height in metres")
     if cfg.ifire == 2 and not cfg.moist:
         raise ValueError("SFIRE moisture flux needs moist=True so water enters a prognostic vapor field")
 

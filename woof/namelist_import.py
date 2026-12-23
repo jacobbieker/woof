@@ -2524,7 +2524,8 @@ def _fmt(value) -> str:
 #: live in ``&domains`` (read below), and the static, fuel-table and
 #: smoke switches are woof extensions WRF has no key for.
 _FIRE_NON_FIRE_GROUP_FIELDS = frozenset(
-    {"sr_x", "sr_y", "fire_static", "fire_fuel_namelist", "fire_suppression", "fire_smoke"})
+    {"sr_x", "sr_y", "fire_static", "fire_fuel_namelist", "fire_suppression", "fire_crown",
+     "fire_crown_cbh", "fire_smoke"})
 
 
 def imported_fire_fields() -> tuple[str, ...]:

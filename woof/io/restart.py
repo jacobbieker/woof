@@ -7966,7 +7966,8 @@ def _terrain_clock_default_flip(stored, live, *, to="local_face") -> bool:
 #: configuration match does, see CHEM_FORK_RUN_DEFAULTS).
 LATE_DEFAULT_RUN_FIELDS = {"photdt": 0.0, "so2so4_qc_threshold": 0.0,
                            "inventory_temporal_profiles": "edgar",
-                           "fire_diurnal_profile": "solar"}
+                           "fire_diurnal_profile": "solar",
+                           "fire_crown": 0, "fire_crown_cbh": 0.0}
 
 
 def _identity_matches_under_current_rules(header, model) -> bool:
