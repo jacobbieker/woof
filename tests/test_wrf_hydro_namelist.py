@@ -107,6 +107,26 @@ def test_diversions_file_is_a_wrf_481_key_and_must_be_empty():
         nl.map_hydro_nlist(nl.parse(text), version="wrf_480")
 
 
+def test_compound_channel_maps_for_reaches_and_stops_the_diffusive_wave():
+    nl = _nl()
+    text = _drop_nudging(_text()).replace("UDMP_OPT = 0", "UDMP_OPT = 0\ncompound_channel = .true.")
+    cfg = nl.map_hydro_nlist(nl.parse(text.replace("channel_option = 3", "channel_option = 2")))
+    assert cfg.compound_channel and cfg.channel_option == 2
+    with pytest.raises(ValueError, match="diffusive wave"):         # config.F90 :475-476
+        nl.map_hydro_nlist(nl.parse(text))
+
+
+@pytest.mark.parametrize("value,ok", [(0, True), (1, True), (2, False), (-1, False)])
+def test_imperv_adj_is_0_or_1(value, ok):
+    nl = _nl()
+    text = _drop_nudging(_text()).replace("UDMP_OPT = 0", f"UDMP_OPT = 0\nimperv_adj = {value}")
+    if ok:
+        assert nl.map_hydro_nlist(nl.parse(text)).imperv_adj == value
+    else:
+        with pytest.raises(ValueError, match="Invalid imperv_adj"):
+            nl.map_hydro_nlist(nl.parse(text))
+
+
 def _lakes(text, option):
     return text.replace("lake_option = 1", option)
 
