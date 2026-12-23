@@ -50,6 +50,10 @@ def rimed_ice_constants(morr_rimed_ice: int = 1) -> RimedIceConstants:
 #: column slot.
 NWORK = 21
 WORK_T3D = 12
+#: The WORK planes the sedimentation adds to, by state field: the split-step
+#: mass tendencies (MO_QCSTEN ...) and the number tendencies (MO_NR3DTEN ...).
+WORK_FALLOUT = {"qc": 19, "qi": 17, "qs": 18, "qg": 20, "qr": 16,
+                "ni": 6, "ns": 7, "ng": 10, "nr": 8}
 SCRATCH_VOLUME_SLOTS = ("morr_theta", "morr_rho", "morr_pii", "morr_dz")
 SCRATCH_WORK_SLOT = "morr_work"
 SCRATCH_INT_SURFACE_SLOTS = ("morr_ltrue",)
@@ -113,6 +117,7 @@ def work_slot_shape(nz: int, ncol: int) -> tuple[int]:
 
 
 __all__ = ["RimedIceConstants", "rimed_ice_constants", "NWORK", "WORK_T3D",
+           "WORK_FALLOUT",
            "SCRATCH_VOLUME_SLOTS", "SCRATCH_WORK_SLOT",
            "SCRATCH_INT_SURFACE_SLOTS", "WORK_FLOOR_BYTES", "work_chunk_columns",
            "work_slot_shape"]

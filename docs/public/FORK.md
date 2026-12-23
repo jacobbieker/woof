@@ -4850,12 +4850,15 @@ column below its interface. Without the key what falls from the parent's levels
 above never enters the band, and with `feedback = 1` the band then overwrites
 the parent's levels below, so that water is gone. With the key the parent's
 fallout through the interface enters the band's top level during the same
-parent step, species by species with the ice and rain numbers. It runs with
-Thompson (`mp_physics = 8`) or Kessler (1) in band and parent, and with
-Kessler under Thompson, where everything enters as rain and the band's top
-level gives up the heat of fusion. With any other scheme the default is off
-and the run logs one line saying that this water is lost; `carry_fallout =
-true` there is refused by name. In exact mode, or with
+parent step, species by species with the numbers (and, for 38, the graupel
+volume) that fall with them. It runs with Thompson (`mp_physics` 8, 28 or 38),
+Morrison (10) or Kessler (1) in band and parent, and with Kessler under
+Thompson 8, where everything enters as rain and the band's top level gives up
+the heat of fusion. With any other scheme, and with Thompson 28's
+`thompson_version = "wrf_39_noaa"`, the default is off and `carry_fallout =
+true` is refused by name. **Use a full-depth nest for those schemes in
+storms**: loading such a band prints a warning with the size of the loss,
+which for a two-way WSM6 band was 77% and 185% of the rain in the two storms below. In exact mode, or with
 `woof_quirk_corrections = "none"`, the default is off.
 `carry_fallout = false` turns it off. With the key unset, a resumed run
 keeps the setting its checkpoint was written with; a configuration that sets the
@@ -4870,7 +4873,15 @@ other value is refused.
 | second storm, 90 min: key on | +1.7% | 9.30e9 kg |
 | second storm, 90 min: full-depth nest | -0.8% | 9.37e9 kg |
 
-Graupel is 98% of what falls through in the supercell, and 79% in the second
+The other schemes in the same two storms, water error as a share of the rain:
+
+| two-way band | supercell: off / on / full-depth nest | second storm: off / on / full-depth nest |
+|---|---|---|
+| Morrison (10) | -31.9% / +2.3% / -0.4% | -63.4% / +3.1% / -0.1% |
+| aerosol-aware Thompson (28) | -17.6% / -2.2% / -0.4% | -31.7% / +0.8% / -0.9% |
+| hail-aware Thompson (38) | -36.4% / -0.2% / -0.1% | -79.4% / +0.9% / +1.4% |
+
+With Thompson 8, graupel is 98% of what falls through in the supercell, and 79% in the second
 storm (snow 20%). Its melting also cools the band, which a band without the
 key misses. With `feedback = 0` the parent keeps its water, but the band's own
 rain is too low without the key (1.38e10 against 1.93e10 kg in the supercell).
