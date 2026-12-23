@@ -279,7 +279,7 @@ def door(path: str, argv: list[str]) -> int:
     from woof.core import mpas_column_batch, mpas_column_suite  # noqa: PLC0415
 
     steps: dict[int, tuple[float, np.ndarray]] = {}
-    seams = set()
+    seams, split = [], []  # a mark for each seam in the order they first ran; whether two alternate
 
     def keep(cls):
         inner = cls.run_phase2
@@ -289,7 +289,12 @@ def door(path: str, argv: list[str]) -> int:
             result = inner(self, *args, **kwargs)
             qfx = self._driver.fields.get("qfx")
             if qfx is not None:
-                seams.add(id(self))
+                # A rollback builds a new seam and the old one never runs again; one seam a card take turns.
+                mark = vars(self).setdefault("_matrix_mark", object())
+                if mark not in seams:
+                    seams.append(mark)
+                elif mark is not seams[-1]:
+                    split.append(step)
                 steps[step] = (float(self._dt), np.array(
                     self._cp.asnumpy(qfx), np.float64).reshape(-1))
             return result
@@ -304,7 +309,7 @@ def door(path: str, argv: list[str]) -> int:
     try:
         return int(main(argv) or 0)
     finally:
-        if steps and len(seams) == 1:
+        if steps and not split:
             np.savez(path, evap=sum(dt * qfx for dt, qfx in steps.values()),
                      seconds=sum(dt for dt, _ in steps.values()),
                      qfx=steps[max(steps)][1])

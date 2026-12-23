@@ -198,6 +198,8 @@ def test_the_door_sums_every_steps_flux_and_counts_a_repeated_step_once(tmp_path
                 one.run_phase2()
             return 0
         for step, flux in ((0, 1.0), (1, 9.0), (1, 2.0), (2, 3.0)):  # step 1 ran again
+            if flux == 2.0:
+                seam = Seam()  # a rollback builds a new seam
             seam._step_index = step
             seam._driver.fields["qfx"][...] = flux
             seam.run_phase2()
