@@ -1942,12 +1942,8 @@ def launch_wrf_smag3d_km(state: DomainState, cfg: RunConfig,
     return d11, d22, d12
 
 
-#: Scalar rows per multi-row Smagorinsky launch: diff6_x/y plus
-#: SMAG_MULTI_ROWS - 1 preflight-registered face pairs (smag_fx_n/smag_fy_n)
-#: hold a chunk's H1/H2 fluxes.  Bounded by kernels/smag2d.cu
-#: SMAG_MULTI_MAX_ROWS.  A forecast that does not fit its card at this
-#: count runs at fewer (woof.core.smag_rows).
-SMAG_MULTI_ROWS = 4
+#: Scalar rows per multi-row Smagorinsky launch (re-exported).
+from woof.core.smag_rows import SMAG_MULTI_ROWS  # noqa: E402
 #: ``WOOF_SMAG_MULTI=0`` keeps one flux and one divergence launch per
 #: scalar row (A/B and byte-identity checks).
 SMAG_MULTI_ENABLED = os.environ.get("WOOF_SMAG_MULTI", "1") != "0"

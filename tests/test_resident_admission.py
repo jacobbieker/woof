@@ -789,6 +789,10 @@ def test_the_override_lets_every_resident_door_reach_its_constructor(
         _Sentinel, _drive_the_runner_to_its_decision)
 
     _override(monkeypatch)
+    # The override is the question here; a card one byte short would take the
+    # Smagorinsky ladder instead (test_the_next_forecast...).
+    from woof.core import preflight
+    monkeypatch.setattr(preflight, "fit_resident_smag_rung", lambda *a: None)
 
     exp = _cyclone("off")
     _stand_in_card(monkeypatch, _envelope(exp, forcing_intervals=24) - 1)

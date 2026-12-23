@@ -397,7 +397,7 @@ mass and its transported number concentration. The default is `false`.
 At 320 m the effect varied by storm. In the second trial both 1 km
 reflectivity power scores moved farther from the WRF values.
 
-**Which keys a `[[domain]]` table may override.** Exactly these 504,
+**Which keys a `[[domain]]` table may override.** Exactly these 505,
 and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
 
     madwrf_opt  madwrf_cldinit  madwrf_dt_relax  madwrf_dt_nudge  ra_call_offset
@@ -922,7 +922,8 @@ likewise. In correct mode, or under `"all"`, these are on:
   `woof_e3sm_tidal_reference_day = 'calendar'`, `woof_e3sm_tidal_ssh = 'once'`,
   `woof_e3sm_tidal_source_tracers = 'carry'`, `woof_e3sm_wave_drag_depth = 'column'`,
   `woof_e3sm_pp_background = 'keep'`, `woof_e3sm_langmuir_calm = 'no waves'`,
-  `woof_e3sm_gotm_redi = 'keep'`, `woof_e3sm_gotm_surface = 'zero'` and
+  `woof_e3sm_gotm_redi = 'keep'`, `woof_e3sm_gotm_surface = 'zero'`,
+  `woof_e3sm_gotm_length = 'layer'` and
   `woof_e3sm_filter_btr_tend = 'column'`.
 - MALI: `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed` and `woof_analysis_empty` at `'corrected'`,
@@ -1199,6 +1200,29 @@ Redi's vertical flux is missing.
 `turb_method = 3`): the mixing coefficients at the surface itself are zero.
 E3SM (`'module'`) writes those of another column, the last deeper one GOTM ran.
 No solve reads them; only the output changes.
+`woof_e3sm_gotm_length`, `'layer'` in correct mode (`config_use_gotm` with
+`len_scale_method = 6`, Bougeault and Andre): how far a parcel can rise is where
+its energy is used up inside a layer, and never negative. E3SM (`'negative'`)
+leaves out that layer's own thickness, so where it is thicker than the ones the
+parcel crossed before it the distance can be negative and the length not a
+number, which then spreads through the column. (At the lowest interface, where
+the length is zero in every other column, E3SM's is then very large; correct
+mode gives zero.) Only interfaces where that distance is zero or negative change; a
+grid whose layers never thicken towards the surface has none.
+Two more faults of method 6 are kept in both modes. First, a rise that leaves
+out that layer but is still positive stays short by the layer's thickness.
+Second, the search downwards has the wrong sign and starts one layer too low.
+In stable water it therefore runs almost to the bottom, and at the lowest
+interface the length is zero and the dissipation infinite. The length is the
+root of the two distances multiplied, so the first fault makes it too short and
+the second, in stable water, mostly too long, more so the higher above the
+bottom. GOTM's length limit (`length_lim = .true.`, off by default) can hide
+this: in a test with stable synthetic columns it set the length at every
+interface where the length is not zero. Without it, the length there was mostly
+4 to 40 times what a repaired search gives. That is a rough estimate, on
+synthetic columns only. The limit does not act in a mixed layer without
+stratification: 10 m down in one 20 m deep, over a stable layer in 100 m of
+water, GOTM gives 29.8 m and a repaired search 12.2 m.
 `config_use_gotm` needs the add-on `optional/gotm` and `WOOF_ENABLE_GOTM=1`.
 It is under the GNU GPL: the combined program is subject to the GPL if you pass
 it on to others.
@@ -2431,6 +2455,22 @@ read one nominal `dx` each cell's own spacing, the one Grell-Freitas and New Tie
 `ishallow = 1`), 7, 10, 11, 14, 96 (with `nsas_dx_factor = 1`) and 99, and is refused by name with any
 other cumulus scheme, with Deng shallow convection, on a lat-lon domain and in exact mode. What it covers:
 [mpas-seam.md](../mpas-seam.md).
+
+## Per-cell spacing for the orographic drag on hex meshes (on by default)
+
+`physics_cell_dx` (`woof hex forecast --physics physics_cell_dx=...`) says which column physics reads each
+cell's own grid spacing, not the mesh's finest one:
+
+- **unset** (the default): the YSU drag (`gwd_opt = 1`), as in MPAS, in correct and exact mode;
+- **`false`**: none. Every cell reads the finest spacing, as this path did before 2026-12-23. Use it to
+  compare with an older run;
+- **`true`**: every selected scheme that has the option: the YSU drag and the GSL drag (`gwd_opt = 3`).
+  Refused where neither is selected.
+
+It acts on graded meshes, in runs on the general column path. A run with this key set takes that path. There a
+uniform mesh gives the same words with every value, and a lat-lon domain has one `dx` and refuses the key. A
+checkpoint whose drag read the other spacing is refused by name. The numbers: [FORK.md](FORK.md). What it
+covers: [mpas-seam.md](../mpas-seam.md).
 
 ## Blowing-snow sublimation (opt-in, not WRF)
 

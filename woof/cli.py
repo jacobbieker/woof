@@ -1626,7 +1626,8 @@ def _dispatch_argv(argv: list[str] | None = None) -> int:
                                             and Path(str(_config)).suffix == ".toml"
                                             and Path(str(_config)).is_file()) else None,
                                 members=getattr(args, "members", None),
-                                gpu_exchange=getattr(args, "wrf_hydro_gpu_exchange", None)), \
+                                gpu_exchange=getattr(args, "wrf_hydro_gpu_exchange", None),
+                                version=getattr(args, "wrf_hydro_version", None)), \
                 nn_scope(getattr(args, "nn", None) if args.command in ("run", "go") else None,
                          members=getattr(args, "members", None),
                          resume=bool(getattr(args, "restart_from", None)
