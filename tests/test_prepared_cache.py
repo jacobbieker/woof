@@ -1393,7 +1393,8 @@ def _live_tolerant_run_paths_at_default(live) -> list[str]:
     not_in_use = _undelayed()
     return sorted(
         path for path in _run_paths(DEFAULT_TOLERANT_IDENTITY_FIELDS)
-        if live["run"].get(path[4:]) == not_in_use[path])
+        # A key the live identity omits while unset is absent on both sides: there is nothing to tolerate.
+        if path[4:] in live["run"] and live["run"][path[4:]] == not_in_use[path])
 
 
 def test_the_walk_tolerates_every_nested_run_entry_absent_from_a_header():
