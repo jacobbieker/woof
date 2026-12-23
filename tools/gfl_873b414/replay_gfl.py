@@ -116,7 +116,7 @@ def main():
                    ('dt', cp.float32), ('dxcell', cp.float32), ('xlv', cp.float32), ('cp', cp.float32),
                    ('g', cp.float32), ('r_v', cp.float32)):
         f[n] = cp.asarray([d[n]], dtype=typ)
-    gfl._module(cp.cuda.runtime.getDevice())  # compile outside the timed call
+    gfl._module(cp.cuda.runtime.getDevice(), False)  # compile outside the timed call
     cp.cuda.Device().synchronize()
     t0 = time.perf_counter()
     info = gfl.launch_columns(f, ncol=ncol, nz=nz, vertical=vertical)

@@ -574,7 +574,8 @@ def test_the_prepared_cache_identity_needs_no_scheme_entry():
     fq = ({"gf_deep_rain_evaporation_booking": True,
            "ysu_surface_heat_exner": True, "noah_smc_floor_booking": True,
            "noah_land_ice_rain_runoff": True,
-           "noah_snow_series_conductivity": True}
+           "noah_snow_series_conductivity": True,
+           "gf_thin_layer_downdraft": True}
           if correct_mode.CORRECT_KEYS_DEFAULT else {})
     expected_run.update(fq)
     # Keys added after this test that the identity leaves out at their
@@ -601,7 +602,8 @@ def test_the_prepared_cache_identity_needs_no_scheme_entry():
     # identity whose cumulus is not Grell-Freitas.
     assert new_scheme["run"] == {**{k: v for k, v in expected_run.items()
                                     if k not in ("cu_gf_version",
-                                                 "gf_deep_rain_evaporation_booking")},
+                                                 "gf_deep_rain_evaporation_booking",
+                                                 "gf_thin_layer_downdraft")},
                                  "cu_physics": 16, **wb4}
     # The WB4 key is bound in the identity but preparation-inert since 3.0.17
     # (prepared_cache.PREPARATION_INERT_RUN_FIELDS), as is the fork's FQ1

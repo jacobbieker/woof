@@ -138,7 +138,7 @@ releases and is kept as upstream wrote it.
   returns NaN in some of them at 400 levels or more. No other column changes.
 - New correction `gf_thin_layer_downdraft` (correct-mode FQ23, default on; off in exact mode). WRF's Grell-Freitas
   cumulus (`cu_physics = 3`) returns NaN when the layers near its downdraft's start are thinner than about a tenth, in
-  pressure, of the depth below. The same formula, written so that it cannot overflow, is now used in those columns.
+  pressure, of the depth below. A scaling constant that cannot overflow is now used in those columns.
   Columns that WRF finishes keep every word: checked on nine grids of 72 real columns, 49 to 1,024 levels.
 - Fix: Fu-Liou-Gu radiation (`ra_lw_physics = ra_sw_physics = 7`) wrote outside its workspace once that passed
   8 GiB: domains over about 140,000 columns at 50 levels, 88,000 at 80, 70,000 at 100 or 27,800 at 256.

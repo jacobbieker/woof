@@ -3219,11 +3219,12 @@ class RunConfig:
     #: lat-lon grid has one dx and takes neither value.  Appended last,
     #: keyword-only, absent from every identity when unset.
     physics_cell_dx: bool | None = _config_field(default=None, kw_only=True)
-    # Correction of a WRF quirk, appended.  Grell-Freitas normalises its
-    # downdraft with gamma(a + 4) / (6 gamma(a)), whose binary32 gamma
+    # Correction of a WRF quirk, appended.  Grell-Freitas scales its
+    # downdraft's profile with a constant whose binary32 gamma function
     # overflows on thin layers near the downdraft's start, and the column's
-    # tendencies are NaN.  True takes a (a + 1) (a + 2) (a + 3) / 6 there, the
-    # same ratio; False is WRF's arithmetic.  A finite column's words are the
+    # tendencies are NaN.  True takes a (a + 1) (a + 2) (a + 3) / 6 there; the
+    # profile is then divided by its maximum, so the constant's value does not
+    # matter.  False is WRF's arithmetic.  A finite column's words are the
     # same either way.  Read where cu_physics = 3 with cu_gf_version
     # "gfl_873b414". Correct-mode finding FQ23: on by default, off in
     # physics.mode = 'exact'.

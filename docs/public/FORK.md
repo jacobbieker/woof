@@ -1314,7 +1314,8 @@ dicts).
   `cu_gf_version = "gfl_873b414"`, WRF route). WRF's downdraft formula
   overflows on thin layers and returns NaN: on 72 real columns, native 4.8.0
   gave NaN in 3 at 400 and 512 evenly spaced levels and in 2 at 1,024. The
-  option computes the same ratio without the overflow, in those columns only;
+  option uses a constant that does not overflow, in those columns only (the
+  profile is divided by its maximum afterwards, so its size does not matter);
   no word changes in a column WRF finishes. Off (exact mode) it is WRF's
   arithmetic (finding FQ23).
 - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).

@@ -191,8 +191,8 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         active=lambda get: int(get("mp_physics") or 0) in (1, 4) and bool(get("nested")) and bool(get("moist"))),
     QuirkCorrection(
         "gf_thin_layer_downdraft", "wrf", False, True, 'cu_physics = 3 with cu_gf_version = "gfl_873b414"',
-        "Grell-Freitas forms the downdraft's normalisation gamma(a + 4) / (6 gamma(a)) as a (a + 1) (a + 2) (a "
-        "+ 3) / 6 where the gamma function overflows, where WRF returns NaN tendencies on thin layers",
+        "Grell-Freitas scales the downdraft's profile with a constant that does not overflow where WRF's gamma "
+        "function does and returns NaN tendencies on thin layers",
         active=lambda get: int(get("cu_physics") or 0) == 3 and get("cu_gf_version") == "gfl_873b414"),
     # hex (MPAS) regional route
     QuirkCorrection(

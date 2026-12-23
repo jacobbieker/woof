@@ -768,9 +768,10 @@ WRF's Grell-Freitas cumulus (`cu_physics = 3` with `cu_gf_version =
 "gfl_873b414"`), per domain on the same terms. WRF scales the downdraft's
 profile with a gamma function that overflows once the layers near the
 downdraft's start are thinner than about a tenth, in pressure, of the depth
-below it, and the column's tendencies are then NaN. With `true` the same ratio
-is computed as a product that does not overflow, only in those columns; every
-other column keeps WRF's words. Off, and in exact mode, the column is NaN as
+below it, and the column's tendencies are then NaN. With `true` a
+product that does not overflow takes its place, only in those columns; every
+other column keeps WRF's words. The profile is divided by its maximum
+afterwards, so the size of the constant does not matter. Off, and in exact mode, the column is NaN as
 in WRF. It is not a WRF namelist key; set it in the TOML.
 
 `rhs_ph_specified_x_fourth` (default `true` in correct mode, `false` in exact mode or with the correction umbrella off; finding FQ17) is a correction
@@ -1604,7 +1605,7 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 | `rrtm_lw_cold_cloud_ice` | RRTM longwave (`ra_lw_physics = 1`) under WSM3 or Eta Ferrier | FQ19 | cloud below 273.15 K is radiated as ice, not dropped (WRF overwrites the re-phased ice with the zero dummy `QI3D`) |
 | `wdm7_rain_fall_conserves_water` | WDM7 (`mp_physics = 26`, `wdm7_version = "wrf_481"`) | FQ21 | the rain fall hands each level the rain the level above gave up, where WRF 4.8.1 caps it by what that level still holds and loses the rest |
 | `nest_keeps_parent_ice` | two-way Kessler nest (`mp_physics = 1`, `nested = true`) under Thompson (`mp_physics = 8`), or WSM5 nest (`mp_physics = 4`) under a parent with graupel or hail | FQ22 | the nest leaves the parent its ice, and the parent's microphysics is held on the columns the nest feeds back; off, the nest's zero ice is written over the parent's |
-| `gf_thin_layer_downdraft` | Grell-Freitas (`cu_physics = 3`, `cu_gf_version = "gfl_873b414"`) | FQ23 | Grell-Freitas forms the downdraft's normalisation gamma(a + 4) / (6 gamma(a)) as a (a + 1) (a + 2) (a + 3) / 6 where the gamma function overflows, where WRF returns NaN tendencies on thin layers |
+| `gf_thin_layer_downdraft` | Grell-Freitas (`cu_physics = 3`, `cu_gf_version = "gfl_873b414"`) | FQ23 | Grell-Freitas scales the downdraft's profile with a constant that does not overflow where WRF's gamma function does and returns NaN tendencies on thin layers |
 | `diff_6th_rate_per_second` | sixth-order filter (`diff_6th_opt = 1, 2`) | FQ20 | the filter factor is the fraction removed per step at WRF's step guideline (6 s per km) and is composed over the run's `dt`, so the damping per second does not depend on `dt` (WRF's per-step fraction damps as `1/dt`) |
 
 A checkpoint resumes only under the arithmetic it was written with; a
