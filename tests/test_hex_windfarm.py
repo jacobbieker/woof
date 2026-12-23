@@ -760,7 +760,10 @@ def _native_session(mesh, tmp_path):
     a = mesh.arrays
     n = a["latCell"].size
     zgrid = np.broadcast_to(np.arange(41, dtype=np.float32)[:, None] * 10, (41, n)).copy()
-    fields = {"latCell": a["latCell"], "lonCell": a["lonCell"], "areaCell": a["areaCell"], "zgrid": zgrid}
+    import cupy as cp   # the pools hold device arrays
+
+    fields = {name: cp.asarray(value) for name, value in
+              (("latCell", a["latCell"]), ("lonCell", a["lonCell"]), ("areaCell", a["areaCell"]), ("zgrid", zgrid))}
     session = SimpleNamespace(
         config=SimpleNamespace(selectors={"pbl": "bl_mynn"}, options={}),
         device_pools=SimpleNamespace(field=lambda group, name: fields[name]),
