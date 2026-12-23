@@ -151,10 +151,14 @@ convection_permitting with every scheme on the GPU, 2 h, one 357 km move at 1 h)
   That mesh has one time step. On time-step classes the seal also keeps each class's own copies and physics, in
   `seal-SSSSSSSS.pkl.lts/`, and a recovery is word for word there too. Before, it held the global state alone and a
   recovery was 0.024 K rms off in theta after 30 min.
-@@EVIDENCE@@
-- **When a move happens is not part of that.** A move waits until its member is ready, and preparing a member takes wall
-  time. So two runs of one case, or a run and its recovery, can move at different frames, and their words differ from
-  then on. Members already prepared in `--members` make the move times repeatable.
+  Measured on a 240/60 km member of 16,798 cells with steps of 75, 150 and 300 s: a run killed at 4 h, resumed from its
+  3 h seal and moved twice after it, to 6 h: every history, diag and tracker word equals the uninterrupted run. The
+  class state adds 238 MB to a 525 MB seal and about 2 s to its writing (2 s without it).
+- **Move times can vary between runs.** A move that can wait is put off to the next check while its member is still
+  being prepared, and that depends on how busy the machine is. So two runs of one case, or a run and its recovery, can
+  move at different frames, and from then on their words differ. Repeatable move times today need the members, with
+  their overlap operators, prepared beforehand in `--members`: those are ready at once. A `move-deferred` line in
+  `controller.log` names a member that was not.
 - `woof hex moving check` (the same remap and dycore) passes: worst jolt 1.017.
 - Post-move jolt against a fixed-region run of the same case, per 225 s step: the largest surface
   pressure tendency is 1.38 times the fixed run's over the first 15 minutes and 0.69 times over
