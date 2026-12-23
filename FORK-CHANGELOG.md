@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `woof hex forecast` on the column route admits Eta (`mp_physics = 95`) and MAD-WRF (`mp_physics = 96`),
+  which were refused because their species rows do not begin qv, qc, qr. Each reads the init species it has a
+  slot for and starts the rest at zero; neither forms a reflectivity (WRF writes none), so a radar step no longer
+  stops the run. No other row changes.
 - A netCDF file opened just after it was written no longer fails at random with "[Errno -101] NetCDF: HDF error"
   (Linux and macOS). HDF5 locks a file while it writes it, and a process started by another thread in that moment
   kept the lock for a few milliseconds after the file was closed. The readers of just-written frames now wait up to 5 s

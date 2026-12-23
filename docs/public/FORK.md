@@ -2121,6 +2121,16 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   (5) and RUC (9) run on both backends, ungraded because the baseline
   has no run on that init; Pleim-Xiu (no `landusef` in the surface
   statics) and SSiB (3 levels) are refused by name.
+  Eta (mp95, species row qv, qt) and MAD-WRF (mp96, qv, qc, qi, qs) are
+  no longer refused for their species row, which the recorded rows above
+  predate. A row that does not begin qv, qc, qr reads the init species it
+  has a slot for (qv; qv and qc) and starts the rest at zero when the init
+  carries none of them, as WRF does; a partly carried row is still refused.
+  Neither scheme writes a reflectivity in WRF, so their history frames
+  carry the allocated zero `refl10cm`. On a 2,562-cell global case (55
+  levels, 1 h, CUDA) both run, and a resume from the 30 min checkpoint
+  matches the straight run word for word. MAD-WRF over Grell-Freitas or
+  Kain-Fritsch convection is still refused by the cumulus pairing.
 
 Limits: the MPAS v8.4.2 suite route (R2) takes a subset of these, and
 refuses the rest by name. WRF's adaptive time step (`--adaptive-timestep`)
