@@ -151,13 +151,14 @@ def test_ported_route_refuses_suites_without_ported_glue_by_name():
         admitted = resolve_namelist('&physics\nconfig_physics_suite="mesoscale_reference"\n'
                                     f'{namelist}\n/', backends=backends, physics_mode='correct')
         assert ported_route_refusal(admitted) is None
-    # CAM radiation has never run a whole forecast: refused by name.
-    cam = resolve_namelist('&physics\nconfig_physics_suite="mesoscale_reference"\n'
-                           'config_radt_lw_scheme="cam_lw"\nconfig_radt_sw_scheme="cam_sw"\n/',
-                           backends=backends, physics_mode='correct')
-    message = ported_route_refusal(cam)
-    assert message is not None
-    assert 'cam_lw' in message and 'cam_sw' in message and 'standalone column witnesses' in message
+    # CAM radiation runs on the resident glue (cam_rad_resident_v842): camradinit on the ported framework, every
+    # camrad call of a forecast replayed bitwise through gfortran MPAS v8.4.2 (cam_rad_oracle/replay_native.py).
+    for lw, sw in (('cam_lw', 'cam_sw'), ('cam_lw', 'rrtmg_sw'), ('rrtmg_lw', 'cam_sw')):
+        cam = resolve_namelist('&physics\nconfig_physics_suite="mesoscale_reference"\n'
+                               f'config_radt_lw_scheme="{lw}"\nconfig_radt_sw_scheme="{sw}"\n/',
+                               backends=backends, physics_mode='correct')
+        assert ported_route_refusal(cam) is None
+        assert resident_requested(cam, dict(nCells=3, nCellsSolve=3, nEdges=6, nEdgesSolve=6))
 
 
 def test_snapshot_releases_only_output_inputs_and_preserves_accumulating_fields(monkeypatch):

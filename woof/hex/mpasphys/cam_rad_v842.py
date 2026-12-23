@@ -14024,15 +14024,15 @@ def _module(device):
         module.load(binary)
         return module
 
-def workspace_bytes(arguments: Mapping[str, object]) -> int:
-    """Storage upper bound for the complete nested CAM call stack."""
-    nc = min(1024, int(arguments['ite']) - int(arguments['its']) + 1)
+def workspace_bytes(arguments: Mapping[str, object], chunk: int = 1024) -> int:
+    """Storage upper bound for the complete nested CAM call stack, ``chunk`` columns per launch."""
+    nc = min(chunk, int(arguments['ite']) - int(arguments['its']) + 1)
     nv = int(arguments['kte']) - int(arguments['kts']) + 1
     no, nm = int(arguments['levsiz']), int(arguments['num_months'])
     na, ns = int(arguments['paerlev']), int(arguments['naer_c'])
     return nc*(4096 + 256*(nv+1)**2 + 8192*(nv+1) + 512*no*nm + 128*na*ns)
 
-def launch_boundary(arguments: Mapping[str, object], state: Mapping[str, object], *, workspace=None, local_state=None, utility_state=None):
+def launch_boundary(arguments: Mapping[str, object], state: Mapping[str, object], *, workspace=None, local_state=None, utility_state=None, chunk=1024):
     """Complete module_ra_cam.F:179-823 native boundary, in place.
 
     All single-precision fields, flags and persistent absorption caches are
@@ -14048,7 +14048,7 @@ def launch_boundary(arguments: Mapping[str, object], state: Mapping[str, object]
     with cp.cuda.Device(device):
         meta=_pack(ARGUMENT_FIELDS,arguments,device)
         global_meta=_state_metadata(state,device)
-        needed=workspace_bytes(arguments)
+        needed=workspace_bytes(arguments,chunk)
         if workspace is None:
             workspace=cp.zeros(needed,dtype=cp.uint8)
         if (not isinstance(workspace,cp.ndarray) or workspace.dtype!=cp.uint8 or
@@ -14072,11 +14072,12 @@ def launch_boundary(arguments: Mapping[str, object], state: Mapping[str, object]
                     descriptor=_pack(((name,kind,rank or 1),),{name:local_state[name]},device)
                     local_meta[index*18:(index+1)*18]=descriptor
         kernel=module.get_function('cam_boundary')
-        for start in range(0,columns,1024):
-            kernel(((min(1024,columns-start)+31)//32,),(32,),
+        # Columns are independent; ``chunk`` only bounds the per-launch arena (workspace_bytes).
+        for start in range(0,columns,chunk):
+            kernel(((min(chunk,columns-start)+31)//32,),(32,),
                    (meta,global_meta,workspace,
                     # MPAS module_ra_cam.F:364-365,678-679: preserve arena addresses.
-                    np.uint64(((workspace.nbytes//min(1024,columns))&~7)*min(1024,columns-start)),
+                    np.uint64(((workspace.nbytes//min(chunk,columns))&~7)*min(chunk,columns-start)),
                     error,np.int32(start),local_meta))
     return BoundaryResult(meta,error,workspace,DOABSEMS_OFFSET,global_meta,(arguments,state,local_meta,local_state,utility_state))
 
@@ -14125,6 +14126,8 @@ class DriverFrame:
     solar: Mapping[str, object]
     clock: Mapping[str, object]
     utility_state: Mapping[str, object] | None = None
+    #: Columns per boundary launch (launch_boundary); the resident route bounds its arena with it.
+    chunk: int = 1024
 
 def run_driver(call, frame: DriverFrame):
     """MPAS LW:804-960 and SW:834-1006 driver slices, with shared prep external.
@@ -14154,7 +14157,7 @@ def run_driver(call, frame: DriverFrame):
     for result in stages:
         error=int(result.error.get()[0])
         if error:raise RuntimeError(f'MPAS CAM driver fatal source line {error}')
-    boundary=launch_boundary(arguments,frame.state,utility_state=frame.utility_state)
+    boundary=launch_boundary(arguments,frame.state,utility_state=frame.utility_state,chunk=frame.chunk)
     error=int(boundary.error.get()[0])
     if error:raise RuntimeError(f'MPAS CAM fatal source line {error}')
     copied=launch_stage('radiation_'+suffix+'_to_mpas',frame.to_mpas,device=device)

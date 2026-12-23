@@ -675,6 +675,8 @@ tests/test_radshared_forecast_inventory_v842.py
 tests/test_radshared_owner_context_packets_v842.py
 # cam-rad
 tests/test_cam_rad_v842.py
+# cam-rad on the ported framework: descriptors, routing, capture layout, Metal refusal
+tests/test_cam_rad_resident_v842.py
 # rrtmg-sw: MPAS v8.4.2 complete shortwave module.
 tests/test_mpas_rrtmg_sw_provenance.py
 tests/test_mpas_rrtmg_sw_tables.py

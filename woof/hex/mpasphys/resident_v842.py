@@ -38,8 +38,10 @@ RESIDENT_SCHEMES = dict(
     pbl=('bl_mynn', 'bl_ysu'),
     # bl_kim_gwdo (MPAS PR #1409) runs the v8.4.2 YSU slot's resident binding (kim_gwdo_2026.bind_forecast).
     gwdo=('bl_ysu_gwdo', 'bl_kim_gwdo'),
-    radiation_lw=('rrtmg_lw',),
-    radiation_sw=('rrtmg_sw',),
+    # cam_lw/cam_sw: camradinit runs on the ported framework (cam_rad_resident_v842); every camrad call of a
+    # forecast is replayed bitwise through gfortran MPAS v8.4.2 (cam_rad_oracle/replay_native.py).
+    radiation_lw=('rrtmg_lw', 'cam_lw'),
+    radiation_sw=('rrtmg_sw', 'cam_sw'),
     cloudiness=('cld_fraction',),
     surface_layer=('sf_mynn', 'sf_monin_obukhov', 'sf_monin_obukhov_rev'),
     land_surface=('sf_noah',),
@@ -48,18 +50,21 @@ RESIDENT_SCHEMES = dict(
     oml=('oml1d',),
 )
 
-#: CAM radiation (cam_rad_v842) is a transcription qualified only by standalone column witnesses: its raw tables
-#: come from the rw-mpas decoder (rw_mpas_cam_tables_*, cam_tables_v842; gfortran-identical) or the native
-#: library (NativeCAMWords), but initialization is not on the ported framework and no whole forecast has run on it.
-_CAM_GAP = ('its port has run only standalone column witnesses: camradinit/aer_optics_initialize/aerosol_init/'
-            'oznini are not on the ported framework (the rw-mpas CAM table decoder supplies raw tables to '
-            'cam_rad_v842.initialize only), and no whole forecast has run on it')
-
 #: What still stops a slot choice on the ported framework, by name (gate law).
-_NOT_RESIDENT = dict(
-    cam_lw=_CAM_GAP,
-    cam_sw=_CAM_GAP,
-)
+_NOT_RESIDENT = dict()
+
+#: Resident schemes whose port runs on CUDA only, and why (the Metal backend refuses them by name).
+_CAM_METAL = ('CAM radiation is not ported to the Metal backend: its driver hands raw device pointers to the '
+              'column kernels, which MLX arrays do not expose; run it on CUDA')
+_CUDA_ONLY = dict(cam_lw=_CAM_METAL, cam_sw=_CAM_METAL)
+
+
+def _metal():
+    try:
+        from woof import backend
+        return backend.active() == 'mlx'
+    except Exception:  # noqa: BLE001 -- no backend layer: not Metal
+        return False
 
 
 def _profile_selectors(config):
@@ -112,6 +117,8 @@ def _resident_gaps(config):
             if scheme not in RESIDENT_SCHEMES.get(slot, ()):
                 why = _NOT_RESIDENT.get(scheme, 'its scheme driver entry is not bound to the resident GPU glue')
                 gaps.append(f'{slot}={scheme} ({why})')
+            elif scheme in _CUDA_ONLY and _metal():
+                gaps.append(f'{slot}={scheme} ({_CUDA_ONLY[scheme]})')
     else:
         gaps += list(_target_gaps(config) or ())
     return gaps

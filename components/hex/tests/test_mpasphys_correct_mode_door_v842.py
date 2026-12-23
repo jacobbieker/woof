@@ -123,7 +123,22 @@ def test_a_bare_mpas_suite_runs_every_slot_on_the_gpu(tmp_path, native_preflight
     assert mode_lines(capsys.readouterr().err) == []
 
 
-def test_a_slot_without_a_gpu_port_runs_native_and_says_so(tmp_path, native_preflight, capsys):
+def test_cam_radiation_runs_on_the_gpu_by_default(tmp_path, native_preflight, capsys):
+    physics = run_door(door_arguments(tmp_path, "--physics-suite", "mesoscale_reference", "--physics-mode",
+                                      "exact", "--physics", "config_radt_lw_scheme='cam_lw'",
+                                      "--physics", "config_radt_sw_scheme='cam_sw'"))
+    assert physics["backends"]["radiation_lw"] == physics["backends"]["radiation_sw"] == "hex-cuda"
+    assert "cpu_slots" not in physics
+    assert "PHYSICS ON CPU" not in capsys.readouterr().err
+
+
+def test_a_slot_without_a_gpu_port_runs_native_and_says_so(tmp_path, native_preflight, capsys, monkeypatch):
+    # Every MPAS v8.4.2 scheme has a GPU port now; stand in for a release without the CAM one.
+    from woof.hex.mpasphys import driver_v842
+    original = driver_v842.gpu_port_absence
+    monkeypatch.setattr(driver_v842, "gpu_port_absence", lambda row, slot, scheme: (
+        f"this release has no GPU slot for {scheme}" if scheme in ("cam_lw", "cam_sw")
+        else original(row, slot, scheme)))
     physics = run_door(door_arguments(tmp_path, "--physics-suite", "mesoscale_reference", "--physics-mode",
                                       "exact", "--physics", "config_radt_lw_scheme='cam_lw'",
                                       "--physics", "config_radt_sw_scheme='cam_sw'"))
