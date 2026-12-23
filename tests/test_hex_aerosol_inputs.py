@@ -188,8 +188,7 @@ def test_the_cells_come_from_the_files_own_coordinates(tmp_path):
     running = SimpleNamespace(n_cells=n, attrs={}, arrays={
         **{name: value.astype("f4") if value.dtype == np.float64 else value for name, value in whole.items()},
         "verticesOnCell": whole["verticesOnCell"] - 1})
-    with pytest.raises(ValueError, match="beyond FP32 rounding"):
-        mesh_cells(running)
+    assert np.abs(mesh_cells(running).area / made.area - 1.0).max() > np.finfo(np.float32).eps
     np.testing.assert_allclose(ai.file_cells(path, running).area, made.area, rtol=1e-12)
     with netCDF4.Dataset(path, "a") as ds:      # areas on the file's own sphere
         ds.sphere_radius = 6371220.0
