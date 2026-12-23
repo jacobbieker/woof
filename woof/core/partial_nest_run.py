@@ -598,6 +598,8 @@ class PartialNest:
         self.w_top_coupled = z(ny, nx) if child.has_msf else None
         #: The radiation call's extended column (partial_nest_physics).
         self.extended = None
+        #: The parent's microphysics is held under this band.
+        self.holds_parent = band_holds_parent(band, pcfg, ccfg)
         #: The parent's rain and ice through the interface, or None.
         self.fall = None
         if band.carry_fallout and self.species:
@@ -1073,6 +1075,14 @@ class ChildTop:
             return
         c, cfg = n.child, n.ccfg
         n2 = cfg.ny * cfg.nx
+        if n.holds_parent:
+            # The parent has frozen the rain above, so the mean with it is half
+            # of what the parent lifts out of the band, and the rest would be
+            # made from nothing: an outgoing face carries the band's own value.
+            cp, out = _xp(), ww_m[cfg.nz] < DTYPE(0.0)
+            for i, name in enumerate(n.species):
+                if name in ("qc", "qr"):
+                    n.q_above[i] = cp.where(out, getattr(c, name)[cfg.nz - 1], n.q_above[i])
         kernel = _kernel_d4("nest_top_scalar_face_flux")
         for i, name in enumerate(n.species):
             kernel(_blocks(n2), (_THREADS,),
@@ -1172,7 +1182,7 @@ def run(nests, *, run_seconds: float, time_step: int,
     for n in range(1, len(nests)):
         if nests[n].parent is not nests[n - 1].child:
             raise PartialNestRefused("a chain's band n must be band n-1's child")
-    if any(band_holds_parent(n.band, n.pcfg, n.ccfg) for n in nests):
+    if any(n.holds_parent for n in nests):
         raise PartialNestRefused(
             "a band that holds its parent's microphysics (Kessler under Thompson "
             "with carry_fallout) steps through woof.core.model.execute_experiment")
@@ -1229,8 +1239,7 @@ class PartialNestCoupler:
         self.child_node = node
         #: woof.core.nest_held's edge protocol: the parent's scheme is held
         #: on the levels and columns the band feeds back.
-        self.holds_parent_microphysics = band_holds_parent(
-            nest.band, nest.pcfg, nest.ccfg)
+        self.holds_parent_microphysics = nest.holds_parent
         self.held_levels = slice(0, nest.k)
         self.registrations = {"m": nest.regs[""]}
         self.force_count = 0

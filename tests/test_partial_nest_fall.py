@@ -74,7 +74,9 @@ def test_a_kessler_band_that_takes_the_fallout_holds_its_parent():
                         (on, NS(mp_physics=8, nest_keeps_parent_ice=True)),
                         (on, NS(mp_physics=1, nest_keeps_parent_ice=False))):
         assert not band_holds_parent(band, thompson, child)
-    assert two_way_kept_ice_note(_band(), thompson, kessler) is not None
+    assert "carry_fallout = true" in two_way_kept_ice_note(_band(), thompson, kessler)[0]
+    zeroed = NS(mp_physics=1, nest_keeps_parent_ice=False)
+    assert "nest_keeps_parent_ice = true" in two_way_kept_ice_note(on, thompson, zeroed)[0]
 
 
 def test_the_key_is_off_and_leaves_old_checkpoints_their_identity(tmp_path):
@@ -183,3 +185,40 @@ def test_the_held_parent_keeps_its_words_below_the_interface():
     assert not end[True]["rain"][js, is_].any()
     for n in flux[True]:
         assert (flux[True][n] == flux[False][n]).all(), n
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_the_parents_rain_under_a_holding_band_is_the_bands():
+    """Through execute_experiment: RAINNC under the band is the mean of the
+    band's, and RAINNCV what the band rained in the last parent step."""
+    _skip_strict()
+    from test_partial_nest_restart import _tree
+    from woof.core.model import execute_experiment
+    from woof.core.nest_held import surface_window
+    nest = falling_band(8, 1, carry_fallout=True)
+    nest.child.qr[:3] = 2e-3
+    totals = []
+    model = _tree((nest,), name="held", seconds=6.0, restart_s=6.0, time_step=0, fract=(3, 10))
+    coupler = model.node(2).coupler
+    commit = coupler.feedback_commit
+
+    def noted(node):
+        commit(node)
+        totals.append(_host(nest.child.existing_scratch("mp_rainnc")))
+    coupler.feedback_commit = noted
+    execute_experiment(model, validate_state=False, pool_trim_per_period=False)
+    slc = surface_window(coupler)
+    r = nest.band.parent_grid_ratio
+
+    def mean(a):
+        a = a.reshape(a.shape[0] // r, r, a.shape[1] // r, r).mean(axis=(1, 3))
+        j0, i0 = nest.band.j_parent_start - 1, nest.band.i_parent_start - 1
+        whole = np.zeros((nest.pcfg.ny, nest.pcfg.nx))
+        whole[j0:j0 + a.shape[0], i0:i0 + a.shape[1]] = a
+        return whole[slc]
+    rain = _host(nest.parent.existing_scratch("mp_rainnc"))[slc]
+    assert rain.min() > 0.0
+    np.testing.assert_allclose(rain, mean(totals[-1]), rtol=1e-5)
+    np.testing.assert_allclose(_host(nest.parent.existing_scratch("mp_rainncv"))[slc],
+                               mean(totals[-1] - totals[-2]), rtol=1e-3, atol=1e-6)

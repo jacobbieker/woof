@@ -377,8 +377,10 @@ def two_way_kept_ice_note(band, parent_cfg, child_cfg):
         "parent (mp_physics = 8). Do not use it where cloud or rain in the "
         "band can be colder than 0 C: the parent freezes that water every "
         "step and the band puts it back, so water is created and the parent "
-        "can blow up. In deep convection set the band's carry_fallout = true "
-        "or feedback = 0, or run the parent's scheme in the band.",
+        "can blow up. In deep convection set " + (
+            "nest_keeps_parent_ice = true on the band" if band.carry_fallout
+            else "the band's carry_fallout = true") +
+        " or its feedback = 0, or run the parent's scheme in the band.",
         "the parent keeps its own ice, snow and graupel under the band while "
         "the band's feedback overwrites its liquid water and temperature.")
 
