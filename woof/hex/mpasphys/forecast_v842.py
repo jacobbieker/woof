@@ -672,6 +672,8 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
             raise ValueError(refusal)
     spacewx = {}
     solar = {}
+    from . import wrf_radiation_v842 as _wrf_radiation
+    wrf_radiation_explicit = {}
     from . import mmm_version as _mmm
     mmm_explicit = {}
     from . import gwdo_version as _gwdo
@@ -712,6 +714,10 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
                 continue
             if _solar_sites.is_key(option):
                 solar[option] = value
+                continue
+            if _wrf_radiation.is_key(option):
+                # WRF's eclipse and CAMtr gases for the RRTMG slots (wrf_radiation_v842), never a Registry key.
+                wrf_radiation_explicit[option] = value
                 continue
             if option in _mmm.KEYS:
                 # Engine extension (mmm_version.py): selects the MMM-physics generation, never a Registry key.
@@ -765,6 +771,8 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
     if config is not None and solar:
         from ..mpasdiag.solar_sites_v842 import configure as configure_solar
         config = configure_solar(config, solar)
+    if config is not None and wrf_radiation_explicit:
+        config = _wrf_radiation.configure(config, wrf_radiation_explicit)
     if config is not None:
         config = _mmm.configure(config, mmm_explicit)
         config = _gwdo.configure(config, gwdo_explicit, text)

@@ -455,6 +455,9 @@ class DriverConfig:
     #: WOOF's &spp group (spp_v842): WRF's spp_pbl pattern for the MYNN PBL and surface layer, or None.
     #: Not a Registry option.
     spp: Any = None
+    #: WRF's --physics ra_sw_eclipse / ghg_input keys (wrf_radiation_v842): the eclipse dimming and CAMtr gases of the
+    #: RRTMG slots (a wrf_radiation_v842.WrfRadiationInputs), or None.  Not Registry options.
+    wrf_radiation: Any = None
     # Engine extension; never insert these keys into the native Registry.
     tc_surface: Mapping[str, str] = field(default_factory=dict)
     #: --ocean-mode pwp on this route (woof.hex.mpasphys.ocean_pwp_v842): the PWP column table the OML slot runs.
@@ -653,6 +656,9 @@ class DriverConfig:
                                           **{k: v for k, v in sorted(o.values.items())})
         if self.spp is not None:
             result["spp"] = dict(schemes=list(self.spp.schemes))
+        if getattr(self, "wrf_radiation", None) is not None:
+            # Only runs that name a key carry it: every other receipt is word for word what it was.
+            result["wrf_radiation"] = self.wrf_radiation.receipt()
         return result
 
 
@@ -882,6 +888,10 @@ def resolve_namelist(text: str, *, backends: Mapping[str, str] | None = None,
     groups = parse_fortran_namelist(text)
     _eps.refuse_madwrf(groups)          # MAD-WRF, by name, before the generic Registry refusal
     _spp.refuse_wrf_keys(groups)        # WRF's spp_* switches, by name, with this route's spelling
+    from .wrf_radiation_v842 import namelist_refusal as _wrf_radiation_refusal
+    refusal = _wrf_radiation_refusal([key for options in groups.values() for key in options])
+    if refusal is not None:             # WRF's ra_sw_eclipse / ghg_input: --physics only (wrf_radiation_v842)
+        raise ValueError(refusal)
     supplied = groups.get("physics", {})
     for name, value in supplied.items():
         key = name.casefold()
