@@ -96,10 +96,12 @@ def test_diversions_file_is_a_wrf_481_key_and_must_be_empty():
     text = _drop_nudging(_text()).replace("channel_option = 3", "channel_option = 2")
     empty = text.replace("UDMP_OPT = 0", "UDMP_OPT = 0\ndiversions_file = \"\"")
     with pytest.raises(ValueError, match="select version wrf_481"):
-        nl.map_hydro_nlist(nl.parse(empty))
-    cfg = nl.map_hydro_nlist(nl.parse(empty), version="wrf_481")
+        nl.map_hydro_nlist(nl.parse(empty), version="wrf_471")
+    cfg = nl.map_hydro_nlist(nl.parse(empty))                  # wrf_481 is the default
     assert cfg.version == "wrf_481" and "diversions_file" not in cfg.io
-    assert nl.map_hydro_nlist(nl.parse(text)).version == "wrf_471"
+    assert nl.map_hydro_nlist(nl.parse(empty), version="wrf_481").version == "wrf_481"
+    assert nl.map_hydro_nlist(nl.parse(text)).version == "wrf_481"
+    assert nl.map_hydro_nlist(nl.parse(text), version="wrf_471").version == "wrf_471"
     named = empty.replace('diversions_file = ""', 'diversions_file = "diversions.nc"')
     with pytest.raises(nl.UnportedOption, match="drive_CHANNEL_RSL"):
         nl.map_hydro_nlist(nl.parse(named), version="wrf_481")

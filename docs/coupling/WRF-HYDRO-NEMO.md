@@ -302,9 +302,13 @@ Metal, and refuses what it does not port by name.
    `tests/test_wrf_hydro_gw2d_parity.py`, with its exchange with the
    diffusive channel (the gwOption block of drive_CHANNEL and HYDRO_drv's
    head correction, `tests/test_wrf_hydro_diffusive_parity.py`); 4 remains).
-4b. **WRF 4.8.1's hydro/** (opt-in, `--wrf-hydro-version wrf_481`,
-   `[wrf_hydro] version`, `WOOF_WRF_HYDRO_VERSION`; the default stays
-   `wrf_471`).  `diff -r` of the two trees: besides the build system, 4.8.1
+4b. **WRF 4.8.1's hydro/** (the default since 2026-12-23, by user
+   decision: `--wrf-hydro-version wrf_481`, `[wrf_hydro] version`,
+   `WOOF_WRF_HYDRO_VERSION`; `wrf_471` keeps WRF 4.7.1's words and stays
+   selectable).  WRF 4.7.1's quirk, kept only under `wrf_471`: on
+   Route_Link reaches with lakes, the reach commit overwrites a reservoir
+   reach's level-pool outflow with zero, so no lake water reaches the next
+   reach (QLAKEO is recorded and lost).  `diff -r` of the two trees: besides the build system, 4.8.1
    (a) commits every Route_Link reach but TYPEL = 1 after routing
    (module_channel_routing.F90 :879), so a reservoir reach keeps the outflow
    its reservoir wrote, where 4.7.1 commits every reach but TYPEL = 2 and

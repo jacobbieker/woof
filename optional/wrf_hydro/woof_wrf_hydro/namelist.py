@@ -11,12 +11,13 @@ as unknown.  File names and output switches are recorded for the caller and
 not acted on here.  A ``&NUDGING_nlist`` group (streamflow nudging) is
 refused: nudging is not ported.
 
-``version`` names the WRF-Hydro tree the run follows: ``"wrf_471"`` (WRF
-4.7.1's hydro/, the default) or ``"wrf_481"`` (WRF 4.8.1's, opt-in).  The
-4.8.1 read_rt_nlst also reads ``diversions_file`` (config.F90 :633 there),
-which is accepted empty under ``"wrf_481"``; a named file is refused, since
-diversions act only in drive_CHANNEL_RSL (UDMP_OPT = 1), which is not
-ported.  Under ``"wrf_471"`` the key is unknown, as it is to WRF 4.7.1.
+``version`` names the WRF-Hydro tree the run follows: ``"wrf_481"`` (WRF
+4.8.1's hydro/, the default) or ``"wrf_471"`` (WRF 4.7.1's, selectable).
+The 4.8.1 read_rt_nlst also reads ``diversions_file`` (config.F90 :633
+there), which is accepted empty under ``"wrf_481"``; a named file is
+refused, since diversions act only in drive_CHANNEL_RSL (UDMP_OPT = 1),
+which is not ported.  Under ``"wrf_471"`` the key is unknown, as it is to
+WRF 4.7.1.
 """
 
 from __future__ import annotations
@@ -41,8 +42,8 @@ io_form_outputs hydrotbl_f t0OutputFlag output_channelBucket_influx imperv_adj""
 HYDRO_NLIST_KEYS_481 = frozenset({"diversions_file"})
 
 #: The WRF-Hydro trees a hydro.namelist is read as (woof.wrf_hydro_route's
-#: ``version``): WRF 4.7.1's hydro/ (the default) and WRF 4.8.1's.
-VERSIONS = ("wrf_471", "wrf_481")
+#: ``version``): WRF 4.8.1's hydro/ (the first, the default) and WRF 4.7.1's.
+VERSIONS = ("wrf_481", "wrf_471")
 
 #: reservoir_nlist (config.F90 :640-644), read only when lake_option = 3.
 RESERVOIR_NLIST_KEYS = frozenset(k.lower() for k in """
@@ -98,7 +99,7 @@ class HydroConfig:
     gw_ih_shift: float = 0.0  # GWBASESWCRT = 3: readGW2d's shift of the initial head (m)
     io: dict = field(default_factory=dict)
     reservoir: dict = field(default_factory=dict)   # lake_option 3's reservoir_nlist, when on
-    version: str = "wrf_471"  # the WRF-Hydro tree followed: "wrf_471" or "wrf_481"
+    version: str = "wrf_481"  # the WRF-Hydro tree followed: "wrf_481" (default) or "wrf_471"
     imperv_adj: int = 0       # > 0: IMPERVFRAC read; != 0: the retention depth scaled by it
 
 
@@ -149,7 +150,7 @@ def parse(text: str) -> dict[str, dict]:
     return groups
 
 
-def map_hydro_nlist(groups: dict[str, dict], version: str = "wrf_471") -> HydroConfig:
+def map_hydro_nlist(groups: dict[str, dict], version: str = VERSIONS[0]) -> HydroConfig:
     """Map a parsed hydro.namelist; raise UnportedOption naming the first
     option that selects something not ported."""
     if version not in VERSIONS:
@@ -252,7 +253,7 @@ def map_hydro_nlist(groups: dict[str, dict], version: str = "wrf_471") -> HydroC
         reservoir=reservoir)
 
 
-def read(path, version: str = "wrf_471") -> HydroConfig:
+def read(path, version: str = VERSIONS[0]) -> HydroConfig:
     from pathlib import Path
 
     return map_hydro_nlist(parse(Path(path).read_text(encoding="utf-8", errors="replace")),

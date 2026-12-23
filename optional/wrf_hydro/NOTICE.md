@@ -40,7 +40,7 @@ work: a CUDA transcription with a Python launcher, not the original source.
 
 The WRF-Hydro tree WRF 4.7.1 ships under `hydro/` (WRF pinned at
 `f52c197ed39d12e087d02c50f412d90d418f6186`, tag v4.7.1), upstream WOOF's
-WRF baseline.  The opt-in `version = "wrf_481"` follows the tree WRF 4.8.1
+WRF baseline.  The default `version = "wrf_481"` follows the tree WRF 4.8.1
 ships under `hydro/` (WRF `e209f84a1a811424990a8f2f373a0b77c0d35f0d`, tag
 v4.8.1; same licence statement as 4.7.1, `LICENSE.txt` differs only by a
 trailing newline): its reach commit in `module_channel_routing.F90`

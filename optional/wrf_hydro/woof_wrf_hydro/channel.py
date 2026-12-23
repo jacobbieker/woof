@@ -12,12 +12,13 @@ routes it through the reservoir (``lakes``, a
 :class:`~woof_wrf_hydro.levelpool.LevelPool`: level pool or pass-through, or
 with ``reservoir_da`` lake_option 3's hybrid or RFC reservoir) with
 its upstream inflow and no lateral inflow, recording RESHT, QLAKEI and QLAKEO,
-and then, as in WRF 4.7.1 (``version = "wrf_471"``, the default), takes the
+and then, as in WRF 4.8.1 (``version = "wrf_481"``, the default), commits
+every reach but TYPEL = 1, so a reservoir reach passes its outflow downstream
+and a TYPEL = 2 reach takes its routed flow (module_channel_routing.F90 :879
+in 4.8.1).  WRF 4.7.1 (``version = "wrf_471"``, selectable) instead takes the
 zero routed flow every reservoir reach holds, so the lake's outflow never
-reaches the next reach; a TYPEL = 2 reach keeps its flow (the commit skips
-it).  WRF 4.8.1 (``version = "wrf_481"``, opt-in) commits every reach but
-TYPEL = 1, so a reservoir reach passes its outflow downstream and a TYPEL = 2
-reach takes its routed flow (module_channel_routing.F90 :879 in 4.8.1).
+reaches the next reach, and a TYPEL = 2 reach keeps its flow (the commit
+skips it).
 channel_option 3 (the diffusive wave on nodes) is
 :mod:`woof_wrf_hydro.diffusive`.
 
@@ -37,8 +38,8 @@ import numpy as np
 from ._compile import raw_module
 
 _TPB = 128
-#: the WRF-Hydro trees the reach commit follows (WRF 4.7.1's is the default)
-VERSIONS = ("wrf_471", "wrf_481")
+#: the WRF-Hydro trees the reach commit follows; the first (WRF 4.8.1's) is the default
+VERSIONS = ("wrf_481", "wrf_471")
 _MODULE = None
 _ERRORS = {1: "Error in channel coefficients -> Muskingum cunge", 2: "D is 0 in MUSKINGCUNGE",
            4: "Musk Cunge: failure to converge",
@@ -62,7 +63,7 @@ class ReachRouting:
     def __init__(self, *, channel_option, ch_lnkrt_sl, lake_mskrt, chanxi, chanyj, node_area,
                  linkid, to_node, nlinksl, typel, musk, musx, so, chanlen, mannn, chsslp,
                  bw, tw, tw_cc, n_cc, channk, lakes=None, lake_lookup=None,
-                 version="wrf_471", reservoir_da=None):
+                 version=VERSIONS[0], reservoir_da=None):
         import cupy as cp
 
         from .levelpool import LevelPool
