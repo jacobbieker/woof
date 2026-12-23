@@ -220,6 +220,8 @@ class SolarSitesDiagnostic:
         self.series = None
         if sampled is not None:
             self._bind(sampled)
+        #: What GHI/DNI/DHI are between radiation calls, where the route's differ from WRF's.
+        self.irradiance_source = None
         self.window_s = 0.0
         self.window_steps = 0
         #: Per-system panel-snow state carried from window to window.
@@ -516,8 +518,9 @@ def write_solar_sidecar(diagnostic: SolarSitesDiagnostic, *, valid_time,
                 "window_seconds": seconds,
                 "swint_opt": np.int32(diagnostic.swint_opt),
                 "irradiance_between_radiation_calls": (
-                    "swint fit every step" if diagnostic.swint_opt == 1 else
-                    "held from the last radiation call"),
+                    diagnostic.irradiance_source or
+                    ("swint fit every step" if diagnostic.swint_opt == 1 else
+                     "held from the last radiation call")),
                 "sites_source": str(diagnostic.request.source or ""),
                 "sites_outside_domain": ",".join(diagnostic.outside),
                 "pv_methods": "; ".join(f"{k}={v}" for k, v in

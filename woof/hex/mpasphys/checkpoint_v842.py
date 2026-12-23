@@ -33,6 +33,10 @@ def persistent_names(config):
     from ..physics_suites import load_table
     slots = load_table().get(getattr(config, 'table_key', 'mpasphys_v842'), {}).get('slots', {})
     names = {('tend_physics', name) for name in getattr(config, 'held_mynn_rates', ())}
+    if str(getattr(config, 'service_backends', {}).get('farms_sw', 'off')) != 'off':
+        # FARMS reads the last radiation call's cloud fraction on every step.  THE BREAKAGE THIS PREVENTS: a run
+        # resumed between two radiation calls had FARMS see a clear sky until the next one.
+        names.add(('diag_physics', 'cldfrac'))
     for slot, scheme in (getattr(config, 'selectors', None) or {}).items():
         if not config.active(slot):
             continue

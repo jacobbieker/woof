@@ -13,9 +13,21 @@ coefficients at the surface are zero (`woof_e3sm_gotm_surface`).
 thickness is in it. Where the layer is thicker than those the parcel crossed first, `lu` can be negative and the
 length `sqrt(lu*ld)` not a number, in E3SM and in GOTM's master of December 2026. In correct mode
 (`woof_e3sm_gotm_length = 'layer'`) such an `lu`, and no other, gets the layer's thickness: the distance at which the
-energy is used up. Left as GOTM has them, in both modes: an `lu` that is short by that layer but positive, and the
-downward search, whose sum has the other sign and starts a layer too low, so that in stable water `ld` is the
-thickness of all layers under the one below the interface.
+energy is used up.
+
+Two more faults are left as GOTM has them, in both modes:
+
+- An `lu` that is short by that layer but positive stays short.
+- The downward search has the wrong sign and starts a layer too low. In stable water it runs almost to the bottom:
+  `ld` is the thickness of all layers under the one below the interface, and zero at the lowest interface, where the
+  length is then zero and the dissipation infinite.
+
+The first makes the length too short, the second, in stable water, mostly too long, more so the higher above the
+bottom. `length_lim = .true.` can hide this: in the stable columns of `oracle/cases.py` the limit sets the length at
+all 134 interfaces where it is not zero, with or without a repair. With the limit off, a repaired length there is 2 to
+25 % of GOTM's (5th to 95th percentile, median 7 %). That is a rough estimate, on synthetic columns only. The limit
+does not act where the stratification is zero: 10 m down in a mixed layer 20 m deep, over `N2 = 1e-4` in 100 m of water
+with a turbulent energy of `1e-3`, GOTM's own routine gives 29.8 m and a repaired one 12.2 m.
 
 Refused by name: a namelist GOTM stops at, CVMix beside GOTM, and columns of fewer than three levels.
 
