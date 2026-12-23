@@ -43,7 +43,10 @@ def _host(a):
 def _water_above(nest):
     """Dry-mass weighted water above the interface per footprint cell (Pa)."""
     p, w = nest.parent, nest.fall.window
-    mass = _host(nest.fall.mass)
+    # The parent's own dry layer mass, not the one the flux is formed with.
+    mu = (_host(p.mub2d) + _host(p.mup))[w[1:]]
+    mass = ((_host(p.c1h)[w[0], None, None] * mu + _host(p.c2h)[w[0], None, None])
+            * np.abs(_host(p.dnw))[w[0], None, None])
     return sum((mass * _host(getattr(p, n)[w])).sum(axis=0) for n in WATER
                if getattr(p, n, None) is not None)
 
