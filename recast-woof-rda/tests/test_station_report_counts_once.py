@@ -38,6 +38,7 @@ def window(tmp_path, monkeypatch):
     cp.asarray, cp.float32, cp.int32 = (lambda a, dtype=None: np.asarray(a, dtype=dtype)), np.float32, np.int32
     fast, ops = ModuleType("multi_radar_obs_gpu"), ModuleType("all7_obs_operators_gpu")
     fast.build_obs_interp3d, fast.station_on_model_ground = None, lambda elev, geom, cells: np.ones(len(cells), dtype=bool)
+    fast.query_deg = lambda tree, lats, lons, cos_ref, k=1: tree.query(np.column_stack([lats, lons * cos_ref]), k=k)
     for name in ("DenseSurfaceObs", "GoesGlmSlotObs", "UpperAir3DObs"):
         setattr(ops, name, lambda **kw: NS(**kw))
     monkeypatch.setitem(sys.modules, "cupy", cp)

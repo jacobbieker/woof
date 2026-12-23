@@ -167,7 +167,7 @@ def _question(monkeypatch, answers):
               if isinstance(n, ast.FunctionDef) and n.name == "card_bytes_of_this_process")
     clock = types.SimpleNamespace(now=100.0)
     clock.monotonic = lambda: clock.now
-    ns = {"_NVML": {}, "time": clock, "os": os, "Any": object,
+    ns = {"_NVML": {}, "time": clock, "os": os, "Any": object, "is_metal": lambda: False,
           "cp": types.SimpleNamespace(cuda=types.SimpleNamespace(Device=lambda: types.SimpleNamespace(pci_bus_id="0")))}
     exec(compile(ast.fix_missing_locations(ast.Module([ast.ImportFrom("__future__", [ast.alias("annotations")], 0), fn], [])),
                  "question", "exec"), ns)

@@ -34,7 +34,8 @@ CONUS_MEDIAN_HPA = [979.7, 977.5, 975.0, 972.3, 969.1, 965.6, 961.7, 957.2, 952.
 
 def test_the_upstream_lock_table_is_upstreams():
     up = json.loads(CONFIG_LOCK_FILE.read_text(encoding="utf-8"))["configs"]
-    assert sorted(up) == ["4dvar_hrrr_2026-12-07.yaml", "4dvar_rrfs_2026-12-07.yaml", "fast_2026-12-07.yaml"]
+    assert sorted(up) == ["4dvar_hrrr_2025-table_daytime.yaml", "4dvar_hrrr_2025-table_morning.yaml",
+                          "4dvar_hrrr_2026-12-07.yaml", "4dvar_rrfs_2026-12-07.yaml", "fast_2026-12-07.yaml"]
     merged = load_config_lock_table()
     assert {k: merged[k] for k in up} == up
     assert set(merged) - set(up) == set(FORK_RECIPES.values())

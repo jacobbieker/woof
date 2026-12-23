@@ -135,7 +135,7 @@ class ObservationGradients(unittest.TestCase):
                    fzm_d=cp.full(nz+1, .35, "f"), fzp_d=cp.full(nz+1, .65, "f"),
                    w0_e_d=one, w1_e_d=one*0, coe_c0_d=ci, coe_c1_d=ci,
                    edge_to_cell_uv=lambda x: (x[:, :n], x[:, :n]))
-        if term in ("abi_wv", "fci_wv"):        # a channel needs a column that cools with height
+        if term == "abi_wv":        # a channel needs a column that cools with height
             model.zz_d = cp.asarray(np.repeat(np.linspace(1.2, .3, nz, dtype="f")[:, None], n, 1))
         mixed = cp.zeros((nz, n), "f")
         mixed[16:30] = 1 / 14

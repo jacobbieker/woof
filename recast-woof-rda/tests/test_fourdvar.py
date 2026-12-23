@@ -255,7 +255,7 @@ def test_lbfgs_solver_segment_steps_uses_segmented_replay_and_matches():
         block_slices = [(0, n)]
         block_scale_rel = (1.0,)
         cfg = types.SimpleNamespace(jb_weight=0.0)
-        base = types.SimpleNamespace(n0r_cnz=None, n0g_cnz=None, rhog_cnz=None)
+        base = types.SimpleNamespace(n0r_cnz=None, n0g_cnz=None, rhog_cnz=None, hail_cnz=None)
 
         def forward(self, v_vec):
             return {"v": v_vec.copy()}, {}

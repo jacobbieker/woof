@@ -44,7 +44,7 @@ MEASURED = ("RTX 5090, 125,667 cells x 59 levels, 16 Dec 2026: 7 to 8 GiB live b
 def stack_gib(card_threads: Optional[int] = None, n_levels: int = REFERENCE_LEVELS) -> float:
     """Card memory (GiB) the driver reserves for the reverse's largest kernel on a card of so many threads."""
     levels = max(1, int(n_levels)) / float(REFERENCE_LEVELS)
-    return STACK_FRAME_BYTES * levels * int(card_threads or UNKNOWN_CARD_THREADS) / 1024.0 ** 3
+    return STACK_FRAME_BYTES * levels * int(UNKNOWN_CARD_THREADS if card_threads is None else card_threads) / 1024.0 ** 3
 
 
 def threads_of(cores: int, compute_cap: str) -> Optional[int]:
@@ -61,7 +61,10 @@ def threads_of(cores: int, compute_cap: str) -> Optional[int]:
 
 
 def card_threads(uuid: Optional[str], compute_cap: str) -> Optional[int]:
-    """threads_of the card with this uuid, asked of the driver's library (NVML): no CUDA context is made for it."""
+    """threads_of the card with this uuid, asked of the driver's library (NVML): no CUDA context is made for it.
+    0 for a Metal GPU: Metal keeps no such stack."""
+    if compute_cap == "metal":
+        return 0
     if not uuid:
         return None
     import ctypes

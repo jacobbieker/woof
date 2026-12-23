@@ -188,8 +188,13 @@ def test_the_fci_loader_fills_two_bands(tmp_path):
     fake_cp.log = lambda a: wrap(np.log(np.asarray(a)))
     fake_all7 = types.ModuleType("woof_rda.engines.fourdvar.all7_obs_operators_gpu")
     fake_all7.GoesAbiClearWvObs = lambda **kw: types.SimpleNamespace(**kw)
-    fake_ob = types.ModuleType("woof_rda.engines.fourdvar.obs_and_b_gpu")
-    fake_ob.compute_qvs_gpu = lambda t, p: wrap(np.full_like(np.asarray(t), 0.01))
+
+    def calibrate(ob, temp, qv, pres):                          # saturation 0.01 everywhere
+        t, rh = np.asarray(temp)[:, ob.cell_idx], np.asarray(qv)[:, ob.cell_idx] / 0.01
+        got = {c: float(np.sum(getattr(ob, "tb_" + c) - (t - a * np.log(rh))[k0:k1].mean(axis=0))) for c, k0, k1, a in ob.proxy}
+        return np.array([got.get(c, 0.0) for c in ("c08", "c09", "c10")])
+
+    fake_all7.calibrate_abi = calibrate
 
     class _Tree:
         def query(self, pts, k=1):
@@ -198,8 +203,7 @@ def test_the_fci_loader_fills_two_bands(tmp_path):
     geom = types.SimpleNamespace(bdyWeight=wrap(np.ones(4, dtype=np.float32)))
     temp = wrap(np.repeat(np.arange(40, dtype=np.float32)[:, None] + 275.0, 4, axis=1))
     proxy = {"a": [9.0, 11.5], "k_ranges": [[30, 38], [15, 22]]}
-    with mock.patch.dict(sys.modules, {"cupy": fake_cp, "woof_rda.engines.fourdvar.all7_obs_operators_gpu": fake_all7,
-                                       "woof_rda.engines.fourdvar.obs_and_b_gpu": fake_ob}):
+    with mock.patch.dict(sys.modules, {"cupy": fake_cp, "woof_rda.engines.fourdvar.all7_obs_operators_gpu": fake_all7}):
         ob = R._load_fci_wv_closest(tmp_path, geom, _Tree(), T0, 45.0, temp, wrap(np.full((40, 4), 0.005, np.float32)),
                                     wrap(np.full((40, 4), 50000.0, np.float32)), proxy, stride=1)
         late = R._load_fci_wv_closest(tmp_path, geom, _Tree(), T0 + dt.timedelta(minutes=30), 45.0, temp,
