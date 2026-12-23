@@ -401,3 +401,21 @@ def test_a_tapped_run_is_byte_identical_and_its_targets_recouple(tmp_path):
         error = np.linalg.norm(a - b) / max(np.linalg.norm(b), 1e-30)
         print(f"{name} recoupled relative error {error:.3e}")
         assert error < 0.25, (name, error)
+
+
+def test_a_write_that_fails_at_close_names_the_store(tmp_path, monkeypatch):
+    rng = np.random.default_rng(0)
+    path = tmp_path / "rec.zarr"
+    tap = TendencyTap(path, inputs=SPECS_IN, outputs=SPECS_OUT, columns=5,
+                      attrs={"scheme": "pbl", "grid": [3, 4, 5]}, chunk=8)
+    x, y, idx = _sample(rng)
+    tap.append(x, y, time_seconds=0.0, step=0, column_index=idx)
+
+    def full(mode):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(tap, "_open_group", full)
+    with pytest.raises(TapError, match="rec.zarr could not be written .*No space left.*incomplete"):
+        tap.close()
+    monkeypatch.undo()
+    tap.close()

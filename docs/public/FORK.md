@@ -2009,6 +2009,16 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   v8.4.2 suite route (R2, one card; hex checkpoints resume it, a native MPAS
   restart file alone does not), which reads WRF's PBL
   and surface-layer inputs from the suite's own fields;
+- WRF's solar eclipse and CAMtr greenhouse gases on the MPAS v8.4.2 suite
+  route's RRTMG (R2, opt-in, `woof.hex.mpasphys.wrf_radiation_v842`):
+  `--physics ra_sw_eclipse=1` sets each column's solar input to
+  `solcon * (1 - obscur)` with WRF 4.6.1's Besselian obscuration at WRF's
+  hour, and `--physics ghg_input=1` runs WRF's CAMtr CO2, N2O, CH4 and
+  CFC-11/12 at the call's year and day. MPAS-A has neither, so the route's
+  default (no eclipse, MPAS's fixed gases) is unchanged; `ghg_input = 0`
+  (WRF's year-curve gases), either key in an MPAS namelist, a non-RRTMG or
+  CPU radiation slot, and the eclipse beside FARMS, swint or couple_farms
+  are refused by name;
 - stochastic physics: SPP (`spp_conv`, `spp_pbl`, `spp_lsm`) on the WOOF
   column route, and `spp_pbl` on the MPAS v8.4.2 suite route (R2, opt-in
   `&spp config_spp_pbl`, `--physics config_spp_pbl=true`), which switches
@@ -2023,6 +2033,21 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   `--w-damping` and `--inflow-perturbation` run on both the WOOF column
   route and the MPAS v8.4.2 suite route (R2), where the depth is the
   suite's `hpbl`;
+- WRF-Solar MAD-WRF's hydrometeor tracers (`madwrf_opt = 2`) on the MPAS
+  v8.4.2 suite route (R2, one card, global mesh, CUDA; opt-in `&madwrf
+  config_madwrf_opt = 2` with `config_tracer_pblmix = 0`, or `--physics
+  config_madwrf_opt=2 --physics config_tracer_pblmix=0`). `tr_qc`, `tr_qi`
+  and `tr_qs` are rows after the Registry scalars that ride MPAS's scalar
+  transport. They start as the forecast's qc/qi/qs, which come from the first
+  guess when it carries them. While the run is younger than
+  `config_madwrf_dt_nudge` minutes, the WRF route's `Cloud_tracer_nudge`
+  kernel relaxes qc/qi/qs toward them before each microphysics call. Each
+  history frame carries the tracers. Refused by name: `madwrf_opt = 1`
+  (needs `mp_physics = 96`), `madwrf_cldinit` (metgrid's cloud
+  observations), WRF's default `tracer_pblmix = 1` (the post-PBL tracer
+  mixing is not run on the appended rows), Kessler or no microphysics, and
+  limited-area, multi-card, checkpointed, local-time-stepping, chemistry,
+  LES, SPPT/SKEB, IAU, nudging and non-CUDA runs;
 - WRF diffusion and advection settings (`diff_opt`, `khdif`, `kvdif`,
   `c_s`, `mix_full_fields` and the `*_adv_order` options) pass on hex
   only where MPAS-A runs the same operator (`diff_opt=0` with
@@ -2303,6 +2328,11 @@ plus a test-only shallow-water TRiSK stepper. C0b: coarsening below the base mes
 (`dx_max_km`, `[hex_amr.quiet]` with its own hysteresis; quiet tests are "stays below"), refused by name when the
 quiet area cannot hold two ramps or when the cumulus scheme is off past 10 km; the LTS ladder spans `dx_min` to
 `dx_max`, and an epoch coarser than `dx_max` is refused. C2: `rw_mpas_patch --generate` builds a patched epoch from a density change (midpoint seeding to refine, independent-set deletion to coarsen below the base, Lloyd and a sliver polish on the band only, the quality gates refused by name), and releasing a patch returns the base epoch word for word. Each adapt has a `woof.hex.amr_schedule/1` row (`woof/hex/refine_schedule.py`) carrying the lineage, footprint, density and epoch hashes needed for gradients through when and where the mesh adapts. AMR ramps default to 32 cells per doubling and are refused below 24 (the mesh door's bounds are unchanged); `near_miss_margin` and a pure `indicator_value` are added. C3: `rw_mpas_static --patch-from OLD.static.nc --patch-maps DIR` builds the static of a patched epoch: geography is read, on the original source pixels, only for the cells whose polygon changed, and every other row is the old static's, so the file holds the words of a full build (the design note's stored atlas at `dx_min` is not needed). The sampling factors must be the ones the old static was built with; an old static from another stream, nominal length, grid or land-use archive is refused. A patched epoch's grid now keeps the base grid's binary64 coordinate declaration, which it lost before. C4: `woof hex amr stage|prepare|run --case CASE.json` integrates a scripted list of refinements and removals. Each mesh is prepared before the run; at an adapt the forecast stops on a history frame, seals its state, and the next segment resumes on the next mesh. `woof/hex/refine_transfer.py` carries every cell and face the patch did not touch word for word and remaps only the rest; the mass left over from a terrain change is closed in the changed columns only. `woof hex moving check --family amr` measures the budgets and the pressure jolt of an epoch change on cell-mean terrain, which is what `rw_mpas_static` writes. A remapped resume no longer cuts the old mesh's running output accumulators with the new mesh's cell ids; that stopped any move onto a mesh with more cells. C5, first part: one forecast process runs every mesh of the case on one card. It prepares the next mesh beside the running one and hands the state over in memory; `--no-resident` starts a process per mesh, with the same words. Every mesh's time-step classes are measured from the finest cell of the whole run, so the far field keeps its step when a patch arrives. Each adapt row holds the state's hashes before and after the change, and history files name their mesh in the `mesh_epoch` attribute. `--seal-every-hours H` writes the state to disk on the way, and `--resume` continues an interrupted run from the newest state there, giving the uninterrupted run's words. `--physics-mode exact` is allowed: each epoch runs MPAS's exact physics (the dynamics keep a time step per cell class, which MPAS does not have), the remap between epochs has no MPAS counterpart, and the epoch after it, like a `--resume` in this mode, rings every physics alarm again, as an MPAS restart does; so an exact run resumed inside an epoch does not give the uninterrupted run's words. C6, first part: a case with `amr.when` and `amr.patch` instead of `schedule` decides its own adapts from composite reflectivity. It refines where the test has held for `sustain_looks`, moves a patch with its storm, joins patches that touch, splits one whose storms have parted, and releases one whose storms have gone, within `max_patches` and `max_cells`. A change decided at a look is made `adapt_lead_s` later; the forecast waits there if the new mesh is not ready, so adapt times never depend on the machine's speed. `amr-schedule.jsonl` records every look: each indicator, its threshold and margin, near misses, and for each adapt the last look before its indicator crossed and the first one after. Not yet: other look fields, coarsening below the base by the policy, and `--resume` of such a run. The 4 h test run of this part (#1590) placed its patch at the centre of an echo object joined from the wrong neighbours (fixed in #1640), so its patch position is not to be relied on; it will be rerun once the class-boundary noise below is fixed. `--adaptive-timestep on` is allowed: it replaces the time-step classes, as on a fixed mesh, so every cell takes the one step the Courant numbers allow; the step starts over from `dt_seconds` on each new mesh, which runs in a process of its own. Such a run takes no `--seal-every-hours` or `--resume` yet. `woof/hex/cell_map.py` takes any other per-cell field (a parameter map, a mask, weights) from one mesh to another through the same overlap operator: shared cells keep their words, the others get the area mean or, for categories, the largest donor; maps of successive adapts multiply, and the transpose is the adjoint. A run with no `[hex_amr]` table is unchanged.
+
+If the controller of `woof hex amr run` ends, its forecast ends too: on Ctrl-C, `kill` or a closed terminal (`nohup` keeps the run
+going) the controller stops it. After a `kill -9` or an out-of-memory kill, a forecast that waits for the controller's answer stops
+by itself, and says so in its `forecast.log`, instead of holding the card for up to 6 h; a run on a fixed schedule ends with the
+meshes its forecast had been given.
 
 Nests run beside an adapting parent. `woof hex amr run --nest-triggers FILE` arms a `[hex_nests]` table: the run's controller looks
 at each frame on the mesh that wrote it and keeps one count of firings, held looks and cooldowns for the whole run.
@@ -2813,20 +2843,20 @@ Details: [mpas-seam.md](../mpas-seam.md).
 
 ### Per-cell spacing for the orographic drag on hex meshes (on by default, changes results)
 
-On a graded mesh the column seam's YSU drag (`gwd_opt = 1`) reads each cell's own spacing, as MPAS v8.4.2's
-does. Before, it read the mesh's finest spacing in every cell, and its stress, which goes as 1/dx, was too
-strong in coarse cells. `physics_cell_dx = false` gives the old drag.
+On a graded mesh the column seam's YSU and GSL drags (`gwd_opt` 1 and 3) read each cell's own spacing, as MPAS
+v8.4.2's do. Before, they read the mesh's finest spacing in every cell. The YSU stress goes as 1/dx, so it was
+too strong in coarse cells; the GSL drag's large-scale and blocking parts, off at 3 km, were off everywhere on a
+mesh with 3 km cells. `physics_cell_dx = false` gives the old drag.
 
-| run | YSU drag's spacing |
+| run | drag's spacing |
 |---|---|
 | MPAS suites (`mesoscale_reference`, `convection_permitting`, `hrrrv5`) | each cell's, before and now |
 | plain `--physics-suite arwen_mpas_column` | each cell's, before and now (MPAS's own drag) |
 | the same with any `--physics` option (the general column path), graded mesh | was the finest; now each cell's |
-| the same on a uniform mesh | same words as before |
+| `rrfs_v2_dev`, `rrfs_v2_tempo_candidate`, `tempo_edmf` (GSL drag), graded mesh | was the finest; now each cell's |
+| `gfs_v17` | each cell's, before and now (its own drag) |
+| all of these on a uniform mesh | same words as before |
 | WRF route | one `dx`, same words as before |
-
-The GSL drag (`gwd_opt = 3`) still reads the finest spacing unless `physics_cell_dx = true`. Its large-scale
-drag and blocking, off at 3 km, are then off everywhere on a mesh with 3 km cells.
 
 Correct and exact mode do the same. A checkpoint whose drag read the other spacing is refused by name.
 
@@ -2841,8 +2871,30 @@ MPAS is the port of MPAS's own drag:
 | 8-12 km | 2.19 / 7.16 / 2.19 | 5.69 / 4.07 / 5.66 |
 | 12-16 km | 1.44 / 6.48 / 1.44 | 6.16 / 3.77 / 6.19 |
 
-The case was compared with MPAS's drag, not with observations.
+The same case for 6 h with the GSL drag. MPAS is the port of MPAS's own GSL drag, run in its place:
+
+| cell size | first-call stress, N/m²: MPAS / one spacing / each cell's | wind error against MPAS in the lowest 500 m, hours 3-6, m/s: one spacing / each cell's | the same at 10 m |
+|---|---|---|---|
+| under 3.5 km | 0.108 / 0.072 / 0.079 | 0.27 / 0.24 | 0.30 / 0.33 |
+| 3.5-5 km | 0.114 / 0.081 / 0.094 | 0.36 / 0.35 | 0.46 / 0.55 |
+| 5-8 km | 0.153 / 0.101 / 0.136 | 0.52 / 0.47 | 0.57 / 0.61 |
+| 8-12 km | 0.224 / 0.127 / 0.206 | 0.96 / 0.76 | 1.16 / 1.04 |
+| 12-16 km | 0.172 / 0.098 / 0.147 | 1.04 / 0.79 | 1.37 / 1.11 |
+
+The stress moves towards MPAS's in every size. The 10 m wind in cells under 8 km moves slightly away from it.
+The two GSL codes are not the same: MPAS v8.4.2 no longer reduces the small-scale and turbulent form drag with
+the spacing, and WRF's, which this seam runs, does between 12 and 1 km.
+
+Each is one case, compared with MPAS's drag, not with observations.
 Details: [mpas-seam.md](../mpas-seam.md).
+
+### Per-cell spacing for the surface-layer gust on hex meshes (opt-in)
+
+`--physics physics_cell_dx=true` also gives the subgrid gust of the MM5, revised MM5, MYNN and Pleim-Xiu surface
+layers each cell's own spacing. The gust is 0 up to 5 km and grows with the spacing (0.32 m/s at 10 km, 0.46 m/s
+at 20 km), so on a mesh with 3 km cells it is otherwise 0 everywhere. MPAS v8.4.2 passes its surface layers each
+cell's spacing; Pleim-Xiu is not in MPAS. Unset, the gust reads the mesh's finest spacing, as before.
+In the 12 h Rockies case above (a winter night) it changed the mean 10 m wind of no cell size by more than 0.015 m/s.
 
 ### Blowing-snow sublimation (opt-in, not WRF)
 
@@ -5093,6 +5145,8 @@ their raw mean and spread and calibrates each with an untruncated normal
 (the marginal form of the bivariate EMOS of Schuhen et al. 2012).
 `python -m woof.ensemble.calibration archive` builds the training pairs for
 `fit` from finished product trees and the WIS2 archive's station reports.
+`[ensemble] branch_at_hours` on a domain that streams or splits is refused
+before the control runs.
 `python -m woof.ensemble.calibration apply` also runs it on any finished
 product tree, including hex trees
 ([docs/public/ENSEMBLE.md](ENSEMBLE.md#calibrated-products-opt-in)).
