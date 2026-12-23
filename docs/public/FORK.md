@@ -2317,6 +2317,9 @@ kernel's words and the rest agree to rounding, except a parcel whose
 saturation step does not settle: it keeps the CAPE summed so far, and one ulp
 of input decides that, in the kernel too. Runs on a card are unchanged.
 
+A moving run killed after a move that stayed in memory resumes from the seal its forecast wrote since. Before, `--resume`
+looked only at states up to that move, so it went back past the move, or refused when there was none.
+
 ### Moving the hex fine region on conditions
 
 `[hex_refine]` (`woof/hex/refine_policy.py`) decides when a moving run's one fine region should move onto a storm
