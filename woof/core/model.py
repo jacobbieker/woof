@@ -737,6 +737,9 @@ def restart_identity_payload(exp) -> dict:
         # its interface.
         if domain.get("partial_nest") is None:
             domain.pop("partial_nest", None)
+        elif not domain["partial_nest"].get("carry_fallout", True):
+            # Off is the band of the checkpoints written before the key.
+            domain["partial_nest"].pop("carry_fallout")
         # A follower's reach bound takes the same convention one level
         # down: its default (None) drops out so every follower fingerprint
         # written before the key existed is unchanged, and a DECLARED

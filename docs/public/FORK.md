@@ -4379,17 +4379,6 @@ no value goes negative.
 
 ### Height-dependent resolution
 
-**Known loss: rain and ice that fall through a band's interface (WRF route).**
-A `partial_nest` band covers the column below its interface. What falls from
-the parent's levels above never enters the band. With `feedback = 1` the band
-then overwrites the parent's levels below, so that water is gone. In a 2 h
-supercell (1 km parent, 333 m band, interface at 8.6 km, Thompson in both) the
-domain lost 1.8e10 kg of water, 22% of its rain; a full-depth nest lost 0.3%.
-With `feedback = 0` the parent keeps its water, but the band's own rain at the
-ground misses what fell from above. Where rain or snow forms above the
-interface, use a full-depth nest. Hex bands run no column physics, so nothing
-falls in them.
-
 a partial-depth two-way nest, fine near
 the ground and coarser aloft, on WRF and (dynamics only, dry or moist,
 no column physics) on MPAS; and
@@ -4426,6 +4415,33 @@ next feedback, and the band's radiation does not see the parent's ice
 cloud above it. A tree with bands
 writes checkpoints and resumes (`--restart`) word for word; it does not
 start from a WRF restart file (wrfrst).
+
+**Rain and ice that fall through a band's interface (WRF route): set
+`carry_fallout = true` in the band's `partial_nest` table.** A band covers the
+column below its interface. By default what falls from the parent's levels
+above never enters the band, and with `feedback = 1` the band then overwrites
+the parent's levels below, so that water is gone. With the key the parent's
+fallout through the interface enters the band's top level during the same
+parent step, species by species with the ice and rain numbers. It runs with
+Thompson (`mp_physics = 8`) or Kessler (1) in band and parent, and with
+Kessler under Thompson, where everything enters as rain and the band's top
+level gives up the heat of fusion. Other schemes are refused by name with the
+key. Off, results are unchanged.
+
+| two-way Thompson band, 333 m under 1 km, interface at 8.6 km | water error, share of the rain | rain at the ground under the band |
+|---|---|---|
+| supercell, 2 h: key off | -21.8% | 1.23e10 kg |
+| supercell, 2 h: key on | -1.7% | 1.96e10 kg |
+| supercell, 2 h: full-depth nest | -0.3% | 2.06e10 kg |
+| second storm (straight wind shear), 90 min: key off | -40.0% | 5.98e9 kg |
+| second storm, 90 min: key on | +1.7% | 9.30e9 kg |
+| second storm, 90 min: full-depth nest | -0.8% | 9.37e9 kg |
+
+Graupel is 98% of what falls through in the supercell, and 79% in the second
+storm (snow 20%). Its melting also cools the band, which a band without the
+key misses. With `feedback = 0` the parent keeps its water, but the band's own
+rain is too low without the key (1.38e10 against 1.93e10 kg in the supercell).
+Hex bands run no column physics, so nothing falls in them.
 
 ### Terrain drag on nests
 
