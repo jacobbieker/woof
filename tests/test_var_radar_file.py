@@ -14,6 +14,11 @@ from woof.da.var import radar_wrfda as rw
 DATE = "2026-08-01_11:30:00"
 
 
+@pytest.fixture(autouse=True)
+def _reference_superobs(monkeypatch):
+    monkeypatch.setenv("WOOF_SUPEROB_PYTHON", "1")   # the grid file is an input here: no compiled bridge needed
+
+
 def _file(tmp_path):
     import test_obs_radar_grid_v2 as v2
 
