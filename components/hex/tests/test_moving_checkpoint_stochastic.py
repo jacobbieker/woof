@@ -45,7 +45,7 @@ def test_sealed_boundary_carries_member_stochastic_snapshot(tmp_path, monkeypatc
         plan=SimpleNamespace(classes=[tables], rates=np.array([1]), cell_class=np.array([0, 0])),
         G_cell=np.zeros(2), G_face=np.zeros(2), G_edge=np.zeros(2),
         stochastic=SimpleNamespace(snapshot=snapshot) if enabled else None,
-        ntr=0, blocks=[SimpleNamespace(gid=0, device=0, tables=tables, index=0)], lanes={})
+        interface_damping='off', ntr=0, blocks=[SimpleNamespace(gid=0, device=0, tables=tables, index=0)], lanes={})
     path = tmp_path/'boundary.pkl'
     export = checkpoint.export_boundary_blocks if blocks else checkpoint.export_boundary
     export(path, active=active, stacks=[stack], previous=[None], forcing=[None],
