@@ -31,7 +31,9 @@ Physics selectors written in ``[shared]`` or the ``[[domain]]``
 (``mp_physics``, ``cu_physics``, ... and the hex generation selectors) go to
 ``hex physics resolve`` as ``--physics KEY=VALUE``, so WRF namelist names work
 unchanged; with none written the run takes the hex default (the MPAS v8.4.2
-suite route, by mesh spacing and regional recipe).
+suite route, by mesh spacing and regional recipe).  WRF's digital-filter keys
+(``dfi_opt``, ``dfi_nfilter``, ...) go to the forecast door's ``--dfi-*``
+flags (:mod:`woof.hex.dfi`): DFL on the region, the MPAS suite route.
 
 WHAT IS REFUSED.  Every other key and table is refused by name, with the
 parity-matrix item (``HEX-WRF-PARITY.md``) that will add it: a key hex does

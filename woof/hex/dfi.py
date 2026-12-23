@@ -19,8 +19,8 @@ DFL (``dfi_opt = 1``, digital filter launch; ``run_dfl``):
    checkpoint at the window midpoint.  At its end it normalises the sums, rebuilds the saved diagnostics from the
    filtered state on the card and writes both to ``dfi-filtered.pkl``;
 2. the forecast leg resumes from the midpoint checkpoint (physics, land and clocks continue from there) with the
-   dycore state replaced by the filtered one (``FilteredInsert``).  As in WRF's DFL the forecast starts at the
-   window midpoint (``lifecycle``'s forecast start).
+   dycore state replaced by the filtered one and WRF's reset surface fields (``FilteredInsert``).  As in WRF's
+   DFL the forecast starts at the window midpoint (``lifecycle``'s forecast start).
 
 DDFI and TDFI (``dfi_opt = 2`` and ``3``; ``run_backward_forward``) begin with WRF's backward pass, then filter
 forward and start the forecast at the analysis, in three legs:
@@ -31,8 +31,8 @@ forward and start the forecast at the analysis, in three legs:
 2. the forward filter leg is the ordinary forecast from that state, its clock started at the backward leg's
    result time, filtering over the window to ``dfi_fwdstop_seconds`` with physics on (WRF's dfi_fwd);
 3. the forecast leg starts fresh from the analysis with the dycore state replaced by the filtered one
-   (``StartInsert``); land, physics and clocks start from the analysis, as WRF's forecast after DDFI/TDFI starts
-   at the analysis time.
+   (``StartInsert``) and WRF's reset surface fields; the other land and physics fields and the clocks start
+   from the analysis, as WRF's forecast after DDFI/TDFI starts at the analysis time.
 
 The backward integration.  MPAS's adiabatic, inviscid equations are reversible: integrating them backward by
 ``dt`` is integrating forward by ``dt`` the state with every velocity reversed (rho_zz*u, rho_zz*w and the saved
