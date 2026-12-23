@@ -4,8 +4,8 @@
   "allowed": 114,
   "allowed_with_gradient": 18,
   "customer": 64,
-  "in_track": 546,
-  "options": 4204,
+  "in_track": 548,
+  "options": 4208,
   "with_gradient": 24
  },
  "engine": {
@@ -52156,6 +52156,34 @@
    },
    "why": "unreviewed for the bench: a generic engine word (speed, memory or validation) with no stated effect on the gfs_v17 forecast; a rule in woof.hex.hillclimb.options.RULES allows it"
   },
+  "env.WOOF_HEX_RESTART_OTHER_BUILD": {
+   "allowed": false,
+   "choices": [
+    "0",
+    "1"
+   ],
+   "class": "io",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "unmeasured"
+   },
+   "customer": false,
+   "default": null,
+   "description": "read by woof/hex/other_build.py",
+   "gradient": {
+    "available": false
+   },
+   "id": "env.WOOF_HEX_RESTART_OTHER_BUILD",
+   "in_track": "runner",
+   "kind": "enum",
+   "source": {
+    "read_in": "woof/hex/other_build.py",
+    "table": "environment",
+    "word": "WOOF_HEX_RESTART_OTHER_BUILD"
+   },
+   "why": "paths, cards, output, logging, fetching or test words: set by the runner or not at all; none changes the scored fields"
+  },
   "env.WOOF_HEX_RRTMGP_CHUNK": {
    "allowed": true,
    "choices": [
@@ -57313,6 +57341,34 @@
     "word": "WOOF_UGWP_NTHR"
    },
    "why": "a gfs_v17 physics, numerics or speed switch the forecast reads"
+  },
+  "env.WOOF_WRF_EXACT": {
+   "allowed": false,
+   "choices": [
+    "0",
+    "1"
+   ],
+   "class": "numerics",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "unmeasured"
+   },
+   "customer": false,
+   "default": null,
+   "description": "read by woof/hex/other_build.py",
+   "gradient": {
+    "available": false
+   },
+   "id": "env.WOOF_WRF_EXACT",
+   "in_track": "generic",
+   "kind": "enum",
+   "source": {
+    "read_in": "woof/hex/other_build.py",
+    "table": "environment",
+    "word": "WOOF_WRF_EXACT"
+   },
+   "why": "unreviewed for the bench: a generic engine word (speed, memory or validation) with no stated effect on the gfs_v17 forecast; a rule in woof.hex.hillclimb.options.RULES allows it"
   },
   "examples.copy": {
    "allowed": false,
@@ -63548,6 +63604,34 @@
     "table": "argparse"
    },
    "why": "brings data into the run (analysis, increments, nudging, restarts, files): the bench allows no nudging and no data beyond the case's own start"
+  },
+  "forecast.restart_other_build": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": false,
+   "description": "with --restart-from, go on from a column-route checkpoint that another woof build wrote (off by default; not in exact mode); results may differ from an uninterrupted run",
+   "gradient": {
+    "available": false
+   },
+   "id": "forecast.restart_other_build",
+   "in_track": "yes",
+   "kind": "string",
+   "source": {
+    "dest": "restart_other_build",
+    "door": "woof hex forecast",
+    "flag": "--restart-other-build",
+    "flags": [
+     "--restart-other-build"
+    ],
+    "table": "argparse"
+   },
+   "why": "unreviewed for the bench: a forecast-door flag no rule in woof.hex.hillclimb.options.RULES names yet; not allowed until one classes it"
   },
   "forecast.samehost_column_cost_model": {
    "allowed": false,
@@ -90337,6 +90421,34 @@
     "flag": "--restart-from",
     "flags": [
      "--restart-from"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "pair.restart_other_build": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": false,
+   "description": "with --restart-from, go on from a column-route checkpoint that another woof build wrote (off by default; not in exact mode); results may differ from an uninterrupted run",
+   "gradient": {
+    "available": false
+   },
+   "id": "pair.restart_other_build",
+   "in_track": "no",
+   "kind": "string",
+   "source": {
+    "dest": "restart_other_build",
+    "door": "woof hex pair",
+    "flag": "--restart-other-build",
+    "flags": [
+     "--restart-other-build"
     ],
     "table": "argparse"
    },
@@ -117774,11 +117886,11 @@
  },
  "schema": "gpuwm-hex.hillclimb-options/1",
  "sources": {
-  "argparse": 2381,
+  "argparse": 2383,
   "arwen_namelist": 933,
   "constants": 6,
   "dynamics": 49,
-  "environment": 710,
+  "environment": 712,
   "ml": 11,
   "multipliers": 13,
   "suite": 101
