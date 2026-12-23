@@ -2052,7 +2052,7 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   route and the MPAS v8.4.2 suite route (R2), where the depth is the
   suite's `hpbl`;
 - WRF-Solar MAD-WRF's hydrometeor tracers (`madwrf_opt = 2`) on the MPAS
-  v8.4.2 suite route (R2, one card, global mesh, CUDA; opt-in `&madwrf
+  v8.4.2 suite route (R2, one card, global mesh, CUDA or Metal; opt-in `&madwrf
   config_madwrf_opt = 2` with `config_tracer_pblmix = 0`, or `--physics
   config_madwrf_opt=2 --physics config_tracer_pblmix=0`). `tr_qc`, `tr_qi`
   and `tr_qs` are rows after the Registry scalars that ride MPAS's scalar
@@ -2065,7 +2065,7 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   observations), WRF's default `tracer_pblmix = 1` (the post-PBL tracer
   mixing is not run on the appended rows), Kessler or no microphysics, and
   limited-area, multi-card, checkpointed, local-time-stepping, chemistry,
-  LES, SPPT/SKEB, IAU, nudging and non-CUDA runs;
+  LES, SPPT/SKEB, IAU and nudging runs;
 - WRF diffusion and advection settings (`diff_opt`, `khdif`, `kvdif`,
   `c_s`, `mix_full_fields` and the `*_adv_order` options) pass on hex
   only where MPAS-A runs the same operator (`diff_opt=0` with
@@ -2324,6 +2324,11 @@ of input decides that, in the kernel too. Runs on a card are unchanged.
 A moving run killed after a move that stayed in memory resumes from the seal its forecast wrote since. Before, `--resume`
 looked only at states up to that move, so it went back past the move, or refused when there was none.
 
+On time-step classes a moving run's recovery seals now keep each class's own state, so a killed run resumes word for word
+(it was 0.024 K rms off in theta after 30 min). A checkpoint's class files hold only the words that differ from the
+global carrier and leave out the mesh. On a 16,800-cell run with
+three classes that is 238 MB beside a 525 MB carrier, where the full form took 1.7 GB. Class files written before are still read; older versions refuse the new ones.
+
 ### Moving the hex fine region on conditions
 
 `[hex_refine]` (`woof/hex/refine_policy.py`) decides when a moving run's one fine region should move onto a storm
@@ -2533,7 +2538,7 @@ global run is unchanged, word for word.
 MPAS-A has no digital filter initialisation (DFI); hex now runs WRF's
 (`share/dfi.F`, byte-identical in WRF 4.6.1, 4.7.1 and 4.8.1), off by
 default. It runs DFL (`dfi_opt = 1`, digital filter launch), DDFI (2) and
-TDFI (3) on the MPAS suite route, the hex default, on one CUDA card at a fixed
+TDFI (3) on the MPAS suite route, the hex default, on one card (CUDA, or Metal through the backend facade) at a fixed
 step from a fresh start (`woof/hex/dfi.py`):
 
 - **Setting it:** `woof hex forecast --dfi-opt 1 [--dfi-nfilter N]
@@ -2593,7 +2598,7 @@ step from a fresh start (`woof/hex/dfi.py`):
   (`woof.core.advection.time_direction`). A non-finite state stops the leg
   with the time it was reached.
 - **Refused by name (later phases):** `dfi_savehydmeteors = 1`, the WOOF
-  column route, Metal and host backends, the adaptive step, LTS, same-host
+  column route, the host backend, the adaptive step, LTS, same-host
   ranks, moving regions, IAU, and a run that is itself a restart or a DA
   insert; for DDFI and TDFI also limited-area runs (no boundary values precede
   the analysis) and `--chemistry-config`.
@@ -4538,13 +4543,13 @@ runs two-way (`feedback = 1`, in `[experiment]` and in the band's own
 table, where it is the default): it feeds back vapour, cloud and rain, the
 parent's rain number is diagnosed from the band's rain, and the parent
 keeps its own ice, snow, graupel and ice number. **Do not run that pair
-two-way without `carry_fallout = true` (below) where cloud or rain in the
+two-way with `carry_fallout = false` (below) where cloud or rain in the
 band can be colder than 0 °C.** The
 parent freezes that water every step and keeps the ice, and the band's
 next feedback puts the water back, so water is created: in a supercell
 with the interface at 8.6 km, graupel reached 0.2 kg/kg and the run went
 non-finite after 8 minutes. Loading such a band prints a warning. In deep
-convection set `carry_fallout = true` or `feedback = 0` on the band, or run
+convection leave `carry_fallout` on, set `feedback = 0` on the band, or run
 the parent's scheme in it. Without the key the two-way pair is meant for
 bands whose ice stays above them: parent snow that melts below the interface is overwritten by the band's rain at the
 next feedback, and the band's radiation does not see the parent's ice
@@ -4552,17 +4557,23 @@ cloud above it. A tree with bands
 writes checkpoints and resumes (`--restart`) word for word; it does not
 start from a WRF restart file (wrfrst).
 
-**Rain and ice that fall through a band's interface (WRF route): set
-`carry_fallout = true` in the band's `partial_nest` table.** A band covers the
-column below its interface. By default what falls from the parent's levels
+**Rain and ice that fall through a band's interface (WRF route):
+`carry_fallout` in the band's `partial_nest` table, on by default in correct
+mode with the schemes below.** A band covers the
+column below its interface. Without the key what falls from the parent's levels
 above never enters the band, and with `feedback = 1` the band then overwrites
 the parent's levels below, so that water is gone. With the key the parent's
 fallout through the interface enters the band's top level during the same
 parent step, species by species with the ice and rain numbers. It runs with
 Thompson (`mp_physics = 8`) or Kessler (1) in band and parent, and with
 Kessler under Thompson, where everything enters as rain and the band's top
-level gives up the heat of fusion. Other schemes are refused by name with the
-key. Off, results are unchanged.
+level gives up the heat of fusion. With any other scheme the default is off
+and the run logs one line saying that this water is lost; `carry_fallout =
+true` there is refused by name. In exact mode, or with
+`woof_quirk_corrections = "none"`, the default is off.
+`carry_fallout = false` turns it off. With the key unset, a resumed run
+keeps the setting its checkpoint was written with; a configuration that sets the
+other value is refused.
 
 | two-way Thompson band, 333 m under 1 km, interface at 8.6 km | water error, share of the rain | rain at the ground under the band |
 |---|---|---|
@@ -4579,7 +4590,7 @@ key misses. With `feedback = 0` the parent keeps its water, but the band's own
 rain is too low without the key (1.38e10 against 1.93e10 kg in the supercell).
 Hex bands run no column physics, so nothing falls in them.
 
-A two-way Kessler band under Thompson that sets the key also holds the
+A two-way Kessler band under Thompson with the key on also holds the
 parent's microphysics on the levels and columns it feeds back, as a
 full-depth Kessler nest does (`nest_keeps_parent_ice`, on in correct mode).
 The pair then runs through deep convection, and closes the water as well as
