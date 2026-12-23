@@ -76,6 +76,22 @@ def struct_bytes(text, name):
     return (total + align - 1) // align * align
 
 
+def per_thread_pairs(text):
+    """Move what one level pair writes from the shared init state to the thread's own GDClock,
+    so gd_fill_co2_profiles can integrate the pairs in parallel. No statement or layout changes."""
+    clock = 'real r1, rsin1, rcos1, rcos2;\n} GDClock;'
+    weights = 'real *wt=work->quadsr_wt;'
+    if text.count(clock) != 1 or text.count(weights) != 1:
+        raise ValueError('CO2 initialization: GDClock or the quadrature weights changed')
+    text = text.replace(clock, 'real r1, rsin1, rcos1, rcos2;\n    real sexp, p1, p2, trnslo, wt[101];\n'
+                               '    integer ia, ja, n;\n} GDClock;')
+    text = text.replace(weights, 'real *wt=clock->wt;')
+    text, moved = re.subn(r'\bgd_init_state__1\s*\.\s*(sexp|p1|p2|trnslo|ia|ja|n)\b', r'clock->\1', text)
+    if moved != 70:
+        raise ValueError(f'CO2 initialization: {moved} per-pair references, expected 70')
+    return text
+
+
 def co2_launch_unit(text):
     """The CO2 launch unit's per-column storage at MAXL, every edit counted."""
     lp1 = MAXL + 1
@@ -86,6 +102,8 @@ def co2_launch_unit(text):
         ('low[q+6724]', f'low[q+{lp1 * lp1}]', 1), ('low[q+13448]', f'low[q+{2 * lp1 * lp1}]', 1),
         ('k=i+82*j;', f'k=i+{lp1}*j;', 1),
         ('q+82*(q+1)', f'q+{lp1}*(q+1)', 1),
+        ('t15a[83+k]', f't15a[{lp1 + 1}+k]', 1), ('co2o3_t22+6724*temperature', f'co2o3_t22+{lp1 * lp1}*temperature', 1),
+        ('a+82*b', f'a+{lp1}*b', 1),
         ('co2o3_sgtemp[q+82]', f'co2o3_sgtemp[q+{lp1}]', 1),
         ('q*82,', f'q*{lp1},', 2),
     ]
@@ -133,7 +151,7 @@ def main():
         text, n = re.subn(r'(GD_DEVICE )(int ' + fn + r'\()', r'\1GD_NOINLINE \2', text)
         if not n:
             raise ValueError('missing ' + fn)
-    icuh.write_text(NOINLINE_NOTE + text.rstrip('\n') + '\n')
+    icuh.write_text(NOINLINE_NOTE + per_thread_pairs(text).rstrip('\n') + '\n')
     shipped = ROOT / 'woof/core/kernels/gfdleta_co2_init.cu'
     unit = shipped.read_text() if MAXL == 81 else co2_launch_unit(shipped.read_text())
     (kernels / f'gfdleta_co2_init{TIER}.cu').write_text(unit)

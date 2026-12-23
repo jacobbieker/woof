@@ -36,6 +36,8 @@ typedef struct {
 } GDTable;
 typedef struct {
     real r1, rsin1, rcos1, rcos2;
+    real sexp, p1, p2, trnslo, wt[101];
+    integer ia, ja, n;
 } GDClock;
 
 typedef struct {
@@ -629,7 +631,7 @@ GD_DEVICE doublereal co2int_c_b5 = .033333333333333333;
 		fact30;
 
     }
-    gd_init_state__1.n = 25;
+    clock->n = 25;
     nlv = *nlevls;
     nlp1v = *nlp1;
     nlp2v = *nlp2;
@@ -695,8 +697,8 @@ L505:
 
 	}
 L506:
-	gd_init_state__1.ia = 108;
-	iap = gd_init_state__1.ia + 1;
+	clock->ia = 108;
+	iap = clock->ia + 1;
 	if (ntap == 1) {
 	    gd_load_transmission__(itape, &kkk, gt, clock, work, init);
 	}
@@ -723,10 +725,10 @@ L506:
 		if (i__ == j) {
 		    goto L20;
 		}
-		gd_init_state__1.p1 = p[j - 1];
-		gd_init_state__1.p2 = p[i__ - 1];
+		clock->p1 = p[j - 1];
+		clock->p2 = p[i__ - 1];
 		sintr2_(gt, clock, work, init);
-		trns[j + i__ * 257 - 258] = gd_init_state__1.trnslo;
+		trns[j + i__ * 257 - 258] = clock->trnslo;
 L20:
 		;
 	    }
@@ -747,11 +749,11 @@ L20:
 	for (j = 1; j <= i__2; ++j) {
 	    i__3 = *nlp1;
 	    for (i__ = 2; i__ <= i__3; ++i__) {
-		gd_init_state__1.ia = i__;
-		gd_init_state__1.ja = j;
-		gd_init_state__1.n = 25;
+		clock->ia = i__;
+		clock->ja = j;
+		clock->n = 25;
 		if (i__ != j) {
-		    gd_init_state__1.n = 3;
+		    clock->n = 3;
 		}
 		quadsr_(&nlv, &nlp1v, &nlp2v, p, pd, trns, gt, clock, work, init);
 
@@ -1202,14 +1204,14 @@ GD_DEVICE real coeint_c_b8 = 0.f;
     }
     for (np = 1; np <= 10; ++np) {
 	for (i__ = 3; i__ <= 109; ++i__) {
-	    gd_init_state__1.sexp = gd_init_state__1.sexpv[i__ -
+	    clock->sexp = gd_init_state__1.sexpv[i__ -
 		    1];
 	    r__ = (1. - gd_init_state__1.transa[i__ + (i__ - 2) * 109 -
 		    110]) / (1. - gd_init_state__1.transa[i__ + (i__ -
 		    1) * 109 - 110]);
 	    d__1 = (doublereal) r__;
 	    d__2 = (doublereal) (gd_init_state__1.uexp /
-		    gd_init_state__1.sexp);
+		    clock->sexp);
 	    rexp = (real)pow_dd(&d__1, &d__2);
 	    arg1 = (real)path_(&gd_init_state__1.pa[i__ - 1], &
 		    gd_init_state__1.pa[i__ - 3], &
@@ -1249,7 +1251,7 @@ GD_DEVICE real coeint_c_b8 = 0.f;
 	    d__1 = 1. - gd_init_state__1.transa[i__ + (i__ - 2) * 109 -
 		    110];
 	    d__2 = (doublereal) (gd_init_state__1.uexp /
-		    gd_init_state__1.sexp);
+		    clock->sexp);
 	    gd_init_state__1.ca[i__ - 1] = gd_pow_double_ptr(&d__1, &d__2) / (gd_log(
 		    xx * patha + 1.) + 1e-20);
 	    gd_init_state__1.xa[i__ - 1] = xx;
@@ -1270,11 +1272,11 @@ GD_DEVICE real coeint_c_b8 = 0.f;
 
 	}
 	for (i__ = 1; i__ <= 109; ++i__) {
-	    gd_init_state__1.sexp = gd_init_state__1.sexpv[i__ -
+	    clock->sexp = gd_init_state__1.sexpv[i__ -
 		    1];
 	    etap[i__ - 1] = gd_init_state__1.eta[i__ - 1];
 	    d__1 = (doublereal) (sinv[*ir - 1] / *rat);
-	    d__2 = (doublereal) (1.f / gd_init_state__1.sexp);
+	    d__2 = (doublereal) (1.f / clock->sexp);
 	    d__3 = (doublereal) (gd_init_state__1.ca[i__ - 1] *
 		    gd_init_state__1.xa[i__ - 1]);
 	    d__4 = (doublereal) (1.f / gd_init_state__1.uexp);
@@ -1662,7 +1664,7 @@ GD_DEVICE real path_(real *a, real *b, real *c__, real *e, GDTable *gt, GDClock 
 
     real pexp;
 
-    pexp = 1.f / gd_init_state__1.sexp;
+    pexp = 1.f / clock->sexp;
     d__1 = (doublereal) (*a - *b);
     d__2 = (doublereal) pexp;
     r__1 = *a + *b;
@@ -1737,7 +1739,7 @@ GD_DEVICE real path_(real *a, real *b, real *c__, real *e, GDTable *gt, GDClock 
     real dp;
     integer kk;
 
-    real *wt=work->quadsr_wt;
+    real *wt=clock->wt;
     integer n2p;
     real pfix, pvary;
     extern GD_DEVICE int sintr2_(GDTable *gt, GDClock *clock, GDScratch *work, GDInitState *init);
@@ -1749,50 +1751,50 @@ GD_DEVICE real path_(real *a, real *b, real *c__, real *e, GDTable *gt, GDClock 
     --p;
 
 
-    n2 = gd_init_state__1.n << 1;
-    n2p = (gd_init_state__1.n << 1) + 1;
+    n2 = clock->n << 1;
+    n2p = (clock->n << 1) + 1;
     wt[0] = 1.f;
-    i__1 = gd_init_state__1.n;
+    i__1 = clock->n;
     for (i__ = 1; i__ <= i__1; ++i__) {
 	wt[(i__ << 1) - 1] = 4.f;
 	wt[i__ * 2] = 1.f;
 
     }
-    if (gd_init_state__1.n == 1) {
+    if (clock->n == 1) {
 	goto L25;
     }
-    i__1 = gd_init_state__1.n;
+    i__1 = clock->n;
     for (i__ = 2; i__ <= i__1; ++i__) {
 	wt[(i__ << 1) - 2] = 2.f;
 
     }
 L25:
     trnsnb = 0.f;
-    dp = (pd[gd_init_state__1.ia] - pd[gd_init_state__1.ia - 1]) /
+    dp = (pd[clock->ia] - pd[clock->ia - 1]) /
 	     n2;
-    pfix = p[gd_init_state__1.ja];
+    pfix = p[clock->ja];
     i__1 = n2p;
     for (kk = 1; kk <= i__1; ++kk) {
-	pvary = pd[gd_init_state__1.ia - 1] + (kk - 1) * dp;
+	pvary = pd[clock->ia - 1] + (kk - 1) * dp;
 	if (pvary >= pfix) {
-	    gd_init_state__1.p2 = pvary;
+	    clock->p2 = pvary;
 	}
 	if (pvary >= pfix) {
-	    gd_init_state__1.p1 = pfix;
+	    clock->p1 = pfix;
 	}
 	if (pvary < pfix) {
-	    gd_init_state__1.p1 = pvary;
+	    clock->p1 = pvary;
 	}
 	if (pvary < pfix) {
-	    gd_init_state__1.p2 = pfix;
+	    clock->p2 = pfix;
 	}
 	sintr2_(gt, clock, work, init);
-	trnsnb += gd_init_state__1.trnslo * wt[kk - 1];
+	trnsnb += clock->trnslo * wt[kk - 1];
 
     }
-    trns[gd_init_state__1.ia + gd_init_state__1.ja * 257] =
-	    trnsnb * dp / ((pd[gd_init_state__1.ia] - pd[
-	    gd_init_state__1.ia - 1]) * 3.f);
+    trns[clock->ia + clock->ja * 257] =
+	    trnsnb * dp / ((pd[clock->ia] - pd[
+	    clock->ia - 1]) * 3.f);
     return 0;
 }
 
@@ -2034,7 +2036,7 @@ L708:
 
     for (l = 1; l <= 109; ++l) {
 	ip1 = l;
-	if (gd_init_state__1.p2 - gd_init_state__1.pa[l - 1] <=
+	if (clock->p2 - gd_init_state__1.pa[l - 1] <=
 		0.f) {
 	    goto L65;
 	} else {
@@ -2053,7 +2055,7 @@ L65:
     }
     for (l = 1; l <= 109; ++l) {
 	jp1 = l;
-	if (gd_init_state__1.p1 - gd_init_state__1.pa[l - 1] <=
+	if (clock->p1 - gd_init_state__1.pa[l - 1] <=
 		0.f) {
 	    goto L75;
 	} else {
@@ -2076,7 +2078,7 @@ L75:
     jp1 = j + 1;
     i__ = iii;
     ip1 = i__ + 1;
-    peta = gd_init_state__1.p2;
+    peta = clock->p2;
     for (l = 1; l <= 109; ++l) {
 	ietap1 = l;
 	if (peta - gd_init_state__1.pa[l - 1] <= 0.f) {
@@ -2101,7 +2103,7 @@ L85:
 	    gd_init_state__1.eta[ieta - 1]) / (
 	    gd_init_state__1.pa[ietap1 - 1] - gd_init_state__1.pa[
 	    ieta - 1]);
-    gd_init_state__1.sexp = gd_init_state__1.sexpv[ieta - 1] + (
+    clock->sexp = gd_init_state__1.sexpv[ieta - 1] + (
 	    peta - gd_init_state__1.pa[ieta - 1]) * (
 	    gd_init_state__1.sexpv[ietap1 - 1] -
 	    gd_init_state__1.sexpv[ieta - 1]) / (
@@ -2109,8 +2111,8 @@ L85:
 	    ieta - 1]);
     pipmpi = gd_init_state__1.pa[ip1 - 1] - gd_init_state__1.pa[
 	    i__ - 1];
-    d__1 = (doublereal) (real)path_(&gd_init_state__1.p2, &
-	    gd_init_state__1.p1, &gd_init_state__1.core, &etap, gt, clock, work, init);
+    d__1 = (doublereal) (real)path_(&clock->p2, &
+	    clock->p1, &gd_init_state__1.core, &etap, gt, clock, work, init);
     d__2 = (doublereal) gd_init_state__1.uexp;
     up2p1 = (real)pow_dd(&d__1, &d__2);
     if (i__ - j <= 0) {
@@ -2121,16 +2123,16 @@ L85:
 L126:
     d__1 = gd_init_state__1.ca[ip1 - 1] * gd_log(gd_init_state__1.xa[
 	    ip1 - 1] * up2p1 + 1.);
-    d__2 = (doublereal) (gd_init_state__1.sexp /
+    d__2 = (doublereal) (clock->sexp /
 	    gd_init_state__1.uexp);
     trip = gd_pow_double_ptr(&d__1, &d__2);
     d__1 = gd_init_state__1.ca[i__ - 1] * gd_log(gd_init_state__1.xa[
 	    i__ - 1] * up2p1 + 1.);
-    d__2 = (doublereal) (gd_init_state__1.sexp /
+    d__2 = (doublereal) (clock->sexp /
 	    gd_init_state__1.uexp);
     tri = gd_pow_double_ptr(&d__1, &d__2);
-    gd_init_state__1.trnslo = 1. - ((gd_init_state__1.pa[ip1 - 1]
-	    - gd_init_state__1.p2) * tri + (gd_init_state__1.p2 -
+    clock->trnslo = 1. - ((gd_init_state__1.pa[ip1 - 1]
+	    - clock->p2) * tri + (clock->p2 -
 	    gd_init_state__1.pa[i__ - 1]) * trip) / pipmpi;
     goto L128;
 L127:
@@ -2161,28 +2163,28 @@ L127:
     prodi = gd_init_state__1.ca[i__ - 1] * gd_init_state__1.xa[
 	    i__ - 1];
     prodip = gd_init_state__1.ca[i__] * gd_init_state__1.xa[i__];
-    prod = ((gd_init_state__1.pa[i__] - gd_init_state__1.p2) *
-	    prodi + (gd_init_state__1.p2 - gd_init_state__1.pa[
+    prod = ((gd_init_state__1.pa[i__] - clock->p2) *
+	    prodi + (clock->p2 - gd_init_state__1.pa[
 	    i__ - 1]) * prodip) / pipmpi;
-    xint = ((gd_init_state__1.pa[i__] - gd_init_state__1.p2) *
-	    gd_init_state__1.xa[i__ - 1] + (gd_init_state__1.p2 -
+    xint = ((gd_init_state__1.pa[i__] - clock->p2) *
+	    gd_init_state__1.xa[i__ - 1] + (clock->p2 -
 	    gd_init_state__1.pa[i__ - 1]) * gd_init_state__1.xa[
 	    i__]) / pipmpi;
     cint = prod / xint;
     d__1 = cint * gd_log(xint * uij + 1.);
-    d__2 = (doublereal) (gd_init_state__1.sexp /
+    d__2 = (doublereal) (clock->sexp /
 	    gd_init_state__1.uexp);
     aij = gd_pow_double_ptr(&d__1, &d__2);
     d__1 = cint * gd_log(xint * uijp + 1.);
-    d__2 = (doublereal) (gd_init_state__1.sexp /
+    d__2 = (doublereal) (clock->sexp /
 	    gd_init_state__1.uexp);
     aijp = gd_pow_double_ptr(&d__1, &d__2);
     d__1 = cint * gd_log(xint * uipj + 1.);
-    d__2 = (doublereal) (gd_init_state__1.sexp /
+    d__2 = (doublereal) (clock->sexp /
 	    gd_init_state__1.uexp);
     aipj = gd_pow_double_ptr(&d__1, &d__2);
     d__1 = cint * gd_log(xint * uipjp + 1.);
-    d__2 = (doublereal) (gd_init_state__1.sexp /
+    d__2 = (doublereal) (clock->sexp /
 	    gd_init_state__1.uexp);
     aipjp = gd_pow_double_ptr(&d__1, &d__2);
     eij = tij + aij;
@@ -2193,17 +2195,17 @@ L127:
 	    gd_init_state__1.pa[j - 1]);
     dtdpj = (eipjp - eipj) / (gd_init_state__1.pa[j] -
 	    gd_init_state__1.pa[j - 1]);
-    epip1 = eij + dtdj * (gd_init_state__1.p1 -
+    epip1 = eij + dtdj * (clock->p1 -
 	    gd_init_state__1.pa[j - 1]);
-    epipp1 = eipj + dtdpj * (gd_init_state__1.p1 -
+    epipp1 = eipj + dtdpj * (clock->p1 -
 	    gd_init_state__1.pa[j - 1]);
-    epp2p1 = ((gd_init_state__1.pa[i__] - gd_init_state__1.p2) *
-	    epip1 + (gd_init_state__1.p2 - gd_init_state__1.pa[
+    epp2p1 = ((gd_init_state__1.pa[i__] - clock->p2) *
+	    epip1 + (clock->p2 - gd_init_state__1.pa[
 	    i__ - 1]) * epipp1) / pipmpi;
     d__1 = cint * gd_log(xint * up2p1 + 1.);
-    d__2 = (doublereal) (gd_init_state__1.sexp /
+    d__2 = (doublereal) (clock->sexp /
 	    gd_init_state__1.uexp);
-    gd_init_state__1.trnslo = epp2p1 - gd_pow_double_ptr(&d__1, &d__2);
+    clock->trnslo = epp2p1 - gd_pow_double_ptr(&d__1, &d__2);
     if (i__ >= 108 || j >= 108) {
 	goto L350;
     }
@@ -2244,23 +2246,23 @@ L355:
     d__2 = (doublereal) gd_init_state__1.uexp;
     uip2jp = (real)pow_dd(&d__1, &d__2);
     d__1 = cint * gd_log(xint * uijp2 + 1.);
-    d__2 = (doublereal) (gd_init_state__1.sexp /
+    d__2 = (doublereal) (clock->sexp /
 	    gd_init_state__1.uexp);
     aijp2 = gd_pow_double_ptr(&d__1, &d__2);
     d__1 = cint * gd_log(xint * uipjp2 + 1.);
-    d__2 = (doublereal) (gd_init_state__1.sexp /
+    d__2 = (doublereal) (clock->sexp /
 	    gd_init_state__1.uexp);
     aipjp2 = gd_pow_double_ptr(&d__1, &d__2);
     d__1 = cint * gd_log(xint * uip2j + 1.);
-    d__2 = (doublereal) (gd_init_state__1.sexp /
+    d__2 = (doublereal) (clock->sexp /
 	    gd_init_state__1.uexp);
     aip2j = gd_pow_double_ptr(&d__1, &d__2);
     d__1 = cint * gd_log(xint * uip2jp + 1.);
-    d__2 = (doublereal) (gd_init_state__1.sexp /
+    d__2 = (doublereal) (clock->sexp /
 	    gd_init_state__1.uexp);
     aip2jp = gd_pow_double_ptr(&d__1, &d__2);
     d__1 = cint * gd_log(xint * ui2j2 + 1.);
-    d__2 = (doublereal) (gd_init_state__1.sexp /
+    d__2 = (doublereal) (clock->sexp /
 	    gd_init_state__1.uexp);
     ai2j2 = gd_pow_double_ptr(&d__1, &d__2);
     eip2j = tip2j + aip2j;
@@ -2270,20 +2272,20 @@ L355:
     ei2j2 = ti2j2 + ai2j2;
     qintrp_(&gd_init_state__1.pa[j - 1], &gd_init_state__1.pa[j],
 	    &gd_init_state__1.pa[j + 1], &eij, &eijp, &eijp2, &
-	    gd_init_state__1.p1, &ei, gt, clock, work, init);
+	    clock->p1, &ei, gt, clock, work, init);
     qintrp_(&gd_init_state__1.pa[j - 1], &gd_init_state__1.pa[j],
 	    &gd_init_state__1.pa[j + 1], &eipj, &eipjp, &eipjp2, &
-	    gd_init_state__1.p1, &ep, gt, clock, work, init);
+	    clock->p1, &ep, gt, clock, work, init);
     qintrp_(&gd_init_state__1.pa[j - 1], &gd_init_state__1.pa[j],
 	    &gd_init_state__1.pa[j + 1], &eip2j, &eip2jp, &ei2j2, &
-	    gd_init_state__1.p1, &ep2, gt, clock, work, init);
+	    clock->p1, &ep2, gt, clock, work, init);
     qintrp_(&gd_init_state__1.pa[i__ - 1], &gd_init_state__1.pa[
 	    i__], &gd_init_state__1.pa[i__ + 1], &ei, &ep, &ep2, &
-	    gd_init_state__1.p2, &epsil, gt, clock, work, init);
+	    clock->p2, &epsil, gt, clock, work, init);
     d__1 = cint * gd_log(xint * up2p1 + 1.);
-    d__2 = (doublereal) (gd_init_state__1.sexp /
+    d__2 = (doublereal) (clock->sexp /
 	    gd_init_state__1.uexp);
-    gd_init_state__1.trnslo = epsil - gd_pow_double_ptr(&d__1, &d__2);
+    clock->trnslo = epsil - gd_pow_double_ptr(&d__1, &d__2);
 L350:
 L128:
 

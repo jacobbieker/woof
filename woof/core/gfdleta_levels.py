@@ -26,6 +26,8 @@ SHIPPED_MAXL = 81
 DEEP_MAXL = 256
 TIERS = (SHIPPED_MAXL, DEEP_MAXL)
 VERTICAL_LEVEL_BOUNDS = (1, DEEP_MAXL)
+#: Level pairs of the CO2 tables one launch integrates: short launches, for Metal's limit on long commands.
+CO2_PAIRS_PER_LAUNCH = 65536
 
 _ROOT = Path(__file__).parent
 

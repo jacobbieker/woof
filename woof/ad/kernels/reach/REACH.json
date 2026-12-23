@@ -3709,6 +3709,20 @@
   },
   {
    "module": "gfdleta_co2_init",
+   "kernel": "gd_fill_co2_profiles",
+   "family": "convection",
+   "status": "refused",
+   "reason": "the generator refuses the module: cast of active value `x` to double (its derivative would be dropped) @L1509"
+  },
+  {
+   "module": "gfdleta_co2_init",
+   "kernel": "gd_fit_co2_profiles",
+   "family": "convection",
+   "status": "refused",
+   "reason": "the generator refuses the module: cast of active value `x` to double (its derivative would be dropped) @L1509"
+  },
+  {
+   "module": "gfdleta_co2_init",
    "kernel": "gd_initialize_climatology",
    "family": "convection",
    "status": "refused",
@@ -3723,13 +3737,6 @@
   },
   {
    "module": "gfdleta_co2_init",
-   "kernel": "gd_initialize_co2_profiles",
-   "family": "convection",
-   "status": "refused",
-   "reason": "the generator refuses the module: cast of active value `x` to double (its derivative would be dropped) @L1509"
-  },
-  {
-   "module": "gfdleta_co2_init",
    "kernel": "gd_merge_co2_profiles",
    "family": "convection",
    "status": "refused",
@@ -3738,6 +3745,13 @@
   {
    "module": "gfdleta_co2_init",
    "kernel": "gd_prepare_co2_profiles",
+   "family": "convection",
+   "status": "refused",
+   "reason": "the generator refuses the module: cast of active value `x` to double (its derivative would be dropped) @L1509"
+  },
+  {
+   "module": "gfdleta_co2_init",
+   "kernel": "gd_start_co2_profiles",
    "family": "convection",
    "status": "refused",
    "reason": "the generator refuses the module: cast of active value `x` to double (its derivative would be dropped) @L1509"

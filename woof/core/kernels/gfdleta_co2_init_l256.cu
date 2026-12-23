@@ -83,9 +83,10 @@ extern "C" __global__ void gd_prepare_co2_profiles(const float *raw,GDInitState 
  if(q<8*106929)states[q/106929].raw[q%106929]=raw[q%106929];
 }
 
-// Eight independent native transmission profiles. The hydrostatic recurrence
-// stays ordered within each profile, while bands and methods run concurrently.
-extern "C" __global__ void gd_initialize_co2_profiles(GDTable *tables,const float *sf,const float *sh,float ptop,int n,GDScratch *works,GDInitState *states,int *status){
+// Eight native transmission profiles, by band, method and surface pressure: CO2INT split where its level pairs
+// become independent. The hydrostatic recurrence and COEINT's fit stay ordered within a profile.
+__device__ int gd_co2_band(int profile){return profile<4?1:(profile<6?2:3);}
+extern "C" __global__ void gd_start_co2_profiles(GDTable *tables,const float *sf,const float *sh,float ptop,int n,GDScratch *works,GDInitState *states){
  int profile=blockIdx.x;
  if(threadIdx.x||profile>=8)return;
  GDTable *t=tables+profile;GDScratch *w=works+profile;GDInitState *s=states+profile;
@@ -95,11 +96,43 @@ extern "C" __global__ void gd_initialize_co2_profiles(GDTable *tables,const floa
  for(int k=0;k<n;k++)half[k]=sh[k];
  s->status=0;
  co2ptz_(w->co2o3_sgtemp,w->co2o3_t41,w->co2o3_t42,w->co2o3_t43,w->co2o3_t44,w->co2o3_sglvnu,w->co2o3_siglnu,full,half,&ptop,&lread,&n,&np,&npp,t,&clock,w,s);
- int band=profile<4?1:(profile<6?2:3),ir=band,method=(profile==1||profile==3)?1:2;
- bool low=(profile==2||profile==3||profile==5||profile==7);
- float ratio=1.f;
- co2int_(&band,low?w->co2o3_t43:w->co2o3_t41,low?w->co2o3_t44:w->co2o3_t42,w->co2o3_t22,&ratio,&ir,&method,&n,&np,&npp,t,&clock,w,s);
+ bool centres=(profile==1||profile==3),low=(profile==2||profile==3||profile==5||profile==7);
+ const float *t15a=low?w->co2o3_t43:w->co2o3_t41,*t15b=low?w->co2o3_t44:w->co2o3_t42;
+ for(int k=0;k<np;k++){w->co2int_p[k]=centres?t15b[k]:t15a[258+k];w->co2int_pd[k]=t15a[k+1];}
+ float fact15=(real)pow_dd(&co2int_c_b2,&co2int_c_b3),fact30=(real)pow_dd(&co2int_c_b2,&co2int_c_b5);
+ s->pa[0]=0.f;s->pa[1]=.001f;
+ for(int k=2;k<109;k++)s->pa[k]=s->pa[k-1]*(k<=76?fact15:fact30);
+}
+extern "C" __global__ void gd_fit_co2_profiles(GDTable *tables,GDScratch *works,GDInitState *states,int temperature,int *status){
+ int profile=blockIdx.x;
+ if(threadIdx.x||profile>=8)return;
+ GDInitState *s=states+profile;GDClock clock={0.f,0.f,0.f,0.f};
+ int band=gd_co2_band(profile),kkk=temperature+1;float ratio=1.f;
+ gd_load_transmission__(&band,&kkk,tables+profile,&clock,works+profile,s);
+ for(int k=0;k<109;k++)s->transa[k*110]=1.f;
+ coeint_(&ratio,&band,tables+profile,&clock,works+profile,s);
  status[profile]=s->status;
+}
+// One level pair per thread, only those gd_merge_co2_profiles reads: every pair of profiles 0 and 2, the
+// neighbouring layer centres of 1 and 3, the top row of 4 to 7.
+extern "C" __global__ void gd_fill_co2_profiles(GDTable *tables,GDScratch *works,GDInitState *states,int n,int temperature,int first,int count){
+ int q=blockIdx.x*blockDim.x+threadIdx.x,np=n+1,profile,a,b;
+ if(q>=count)return;
+ q+=first;
+ if(q<2*np*np){profile=q/(np*np)*2;q%=np*np;a=q%np;b=q/np;}
+ else if((q-=2*np*np)<2*n){profile=q/n*2+1;a=q%n;b=a+1;}
+ else{q-=2*n;if(q>=4*np)return;profile=4+q/np;a=0;b=q%np;}
+ GDTable *t=tables+profile;GDScratch *w=works+profile;GDInitState *s=states+profile;
+ GDClock clock={0.f,0.f,0.f,0.f};float *out=w->co2o3_t22+66049*temperature;
+ if(a==0||profile==1||profile==3){
+  float value=1.f;
+  if(a!=b){clock.p1=w->co2int_p[a];clock.p2=w->co2int_p[b];sintr2_(t,&clock,w,s);value=clock.trnslo;}
+  out[a+257*b]=value;
+ }else{
+  int npp=n+2;
+  clock.ia=a+1;clock.ja=b+1;clock.n=a==b?25:3;
+  quadsr_(&n,&np,&npp,w->co2int_p,w->co2int_pd,out,t,&clock,w,s);
+ }
 }
 
 __device__ void gd_co2_coefficients(const float *high,const float *low,int q,float c1,float c2,float *v){

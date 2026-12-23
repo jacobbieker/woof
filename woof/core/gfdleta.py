@@ -69,8 +69,15 @@ class GFDLTables:
             private_tables=cp.empty((8,tier.table_count),cp.uint32)
             status=cp.empty(8,cp.int32)
             get_kernel(init,'gd_prepare_co2_profiles')(((8*106929+255)//256,),(256,),(raw,state))
-            get_kernel(init,'gd_initialize_co2_profiles')((8,),(32,),(
-                private_tables,sf,sh,np.float32(p_top/1000.),np.int32(n),work,state,status))
+            get_kernel(init,'gd_start_co2_profiles')((8,),(32,),(
+                private_tables,sf,sh,np.float32(p_top/1000.),np.int32(n),work,state))
+            pairs=2*(n+1)**2+2*n+4*(n+1)
+            for temperature in range(3):
+                get_kernel(init,'gd_fit_co2_profiles')((8,),(32,),(private_tables,work,state,np.int32(temperature),status))
+                for first in range(0,pairs,levels.CO2_PAIRS_PER_LAUNCH):
+                    count=min(levels.CO2_PAIRS_PER_LAUNCH,pairs-first)
+                    get_kernel(init,'gd_fill_co2_profiles')(((count+127)//128,),(128,),(
+                        private_tables,work,state,np.int32(n),np.int32(temperature),np.int32(first),np.int32(count)))
             get_kernel(init,'gd_merge_co2_profiles')((((n+1)*(n+1)+255)//256,),(256,),(self.words,work,np.int32(n)))
             # Initialization validates the asset/grid once, before stepping.
             if np.any(cp.asnumpy(status)):
