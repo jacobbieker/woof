@@ -125,7 +125,7 @@ def test_resident_assembly_uses_level_two_mass_and_both_radiation_rates(monkeypa
     assert ('adopted', 'scalars_tend') in reads
 
 
-def test_ported_route_refuses_suites_without_ported_glue_by_name():
+def test_ported_route_refuses_suites_without_ported_glue_by_name(monkeypatch):
     slots = ('microphysics', 'convection', 'pbl', 'gwdo', 'radiation_lw',
              'radiation_sw', 'cloudiness', 'surface_layer', 'land_surface', 'seaice')
     backends = {slot: 'hex-cuda' for slot in slots}
@@ -153,6 +153,9 @@ def test_ported_route_refuses_suites_without_ported_glue_by_name():
         assert ported_route_refusal(admitted) is None
     # CAM radiation runs on the resident glue (cam_rad_resident_v842): camradinit on the ported framework, every
     # camrad call of a forecast replayed bitwise through gfortran MPAS v8.4.2 (cam_rad_oracle/replay_native.py).
+    # (CUDA only: on Metal they are refused by name, test_cam_rad_resident_v842.)
+    import woof.hex.mpasphys.resident_v842 as resident_module
+    monkeypatch.setattr(resident_module, '_metal', lambda: False)
     for lw, sw in (('cam_lw', 'cam_sw'), ('cam_lw', 'rrtmg_sw'), ('rrtmg_lw', 'cam_sw')):
         cam = resolve_namelist('&physics\nconfig_physics_suite="mesoscale_reference"\n'
                                f'config_radt_lw_scheme="{lw}"\nconfig_radt_sw_scheme="{sw}"\n/',

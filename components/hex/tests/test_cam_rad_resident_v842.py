@@ -129,6 +129,7 @@ def test_metal_refuses_cam_by_name(monkeypatch):
     config = resolve_namelist('&physics\nconfig_physics_suite="mesoscale_reference"\n'
                               'config_radt_lw_scheme="cam_lw"\nconfig_radt_sw_scheme="cam_sw"\n/',
                               backends=dict.fromkeys(slots, 'hex-cuda'), physics_mode='correct')
+    monkeypatch.setattr(resident_v842, '_metal', lambda: False)
     assert resident_v842._resident_gaps(config) == []
     monkeypatch.setattr(resident_v842, '_metal', lambda: True)
     gaps = resident_v842._resident_gaps(config)
