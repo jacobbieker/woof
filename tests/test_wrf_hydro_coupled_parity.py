@@ -272,3 +272,44 @@ def test_coupling_cycles_are_bitwise_against_wrf_hydro(tmp_path_factory, variant
             expect = np.array([w[i] for i in range(len(w))], np.int64).astype(np.int32)
             have = np.ascontiguousarray(arr.get(), np.float32).ravel().view(np.int32)
             assert np.array_equal(have[:len(expect)], expect), (n, name)
+
+
+@pytest.mark.gpu
+@requires_gpu
+@pytest.mark.parametrize("variant", ["udmp", "udmpnudge"])
+def test_a_udmp_run_resumed_from_a_checkpoint_is_word_for_word(tmp_path_factory, variant):
+    """A woof checkpoint of a UDMP_OPT = 1 run carries the NHD buckets, the
+    reaches' last nudges and the nudging observation window: two cycles,
+    checkpoint, two more equal four straight."""
+    import cupy as cp
+
+    def drive(c, cycles):
+        g = _gen()
+        nx, ny, _ = g.GRIDS[variant]
+        smois = cp.zeros((g.NSOIL, ny, nx), cp.float32)
+        sh2o = cp.zeros_like(smois)
+        head = cp.zeros((ny, nx), cp.float32)
+        for n, (sm, sh, infx, sold) in enumerate(g.cycles(variant), start=1):
+            if n in cycles:
+                smois[...] = cp.asarray(sm)
+                sh2o[...] = cp.asarray(sh)
+                c.exchange(smois=smois, sh2o=sh2o, infxsrt=cp.asarray(infx),
+                           soldrain=cp.asarray(sold), sfcheadrt=head)
+
+    _, straight = _coupled(tmp_path_factory, variant)
+    drive(straight, (1, 2, 3, 4))
+    _, first = _coupled(tmp_path_factory, variant)
+    drive(first, (1, 2))
+    arrays = {k: v.get() for k, v in first.checkpoint_arrays().items()}
+    meta = first.checkpoint_metadata()
+    assert ("nudge" in arrays) == (variant == "udmpnudge") and "z_nhd" in arrays
+    _, resumed = _coupled(tmp_path_factory, variant)
+    resumed.validate_checkpoint(meta, arrays)
+    resumed.restore_checkpoint(meta, arrays)
+    drive(resumed, (3, 4))
+    a, b = straight.digest_arrays(), resumed.digest_arrays()
+    assert set(a) == set(b)
+    for k in a:
+        x = np.atleast_1d(np.asarray(cp.asnumpy(cp.asarray(a[k]))))
+        y = np.atleast_1d(np.asarray(cp.asnumpy(cp.asarray(b[k]))))
+        assert x.dtype == y.dtype and np.array_equal(x.view(np.uint8), y.view(np.uint8)), k

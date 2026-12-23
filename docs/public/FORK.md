@@ -2945,7 +2945,9 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   (udmap_file's spatial weights, drive_CHANNEL_RSL and the NHDPlus bucket
   with `GWBASESWCRT` 1, 2 or 4 and `bucket_loss`, bitwise against WRF
   4.8.1's and 4.7.1's `hydro/`; as in WRF, each udmap_file entry lands one
-  routing cell north-east of its index under the WRF coupling). It is
+  routing cell north-east of its index under the WRF coupling) with
+  streamflow nudging (`&NUDGING_nlist`, without temporal persistence,
+  bitwise against WRF 4.8.1 built with `WRF_HYDRO_NUDGING`). It is
   wired into the forecast route (`--wrf-hydro`, `[wrf_hydro]`), and into
   hex through a conservative cell-to-routing-grid exchange. Unported
   `hydro.namelist` options are refused by name.

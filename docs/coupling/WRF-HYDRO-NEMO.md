@@ -343,9 +343,28 @@ Metal, and refuses what it does not port by name.
    stay 0 and every udmap_file entry lands one routing cell north-east of
    its (i_index, j_index), the last column and row dropped.  Not ported,
    refused by name: diversions_file, channel_option 5 (channel_bypass),
-   GWBASESWCRT = 3 with UDMP, streamflow nudging (only drive_CHANNEL_RSL
-   nudges, so it is the next step on this path); GWBASESWCRT = 2's spill
-   term, which WRF leaves from the previous bucket, is 0 here.
+   GWBASESWCRT = 3 with UDMP; GWBASESWCRT = 2's spill term, which WRF
+   leaves from the previous bucket, is 0 here.  HYDRO_RST files carry the
+   NHD buckets on the links (udmp-t0-481 restart oracle) and woof
+   checkpoints carry the UDMP state.
+4d. **Streamflow nudging** (`&NUDGING_nlist`, **done** with UDMP_OPT = 1:
+   `woof_wrf_hydro.nudging`, `nudging.cu`).  WRF-Hydro nudges only in
+   drive_CHANNEL_RSL, so the group is refused with UDMP_OPT = 0 (it would do
+   nothing).  The group stands for a WRF_HYDRO_NUDGING build:
+   init_stream_nudging (Route_Link's gauges, nudgingParamFile's R, G, tau,
+   netwkReExFile's up/down traversal when any R reaches half its reach,
+   Cressman weights), setup_stream_nudging's 15-minute observation window
+   read from `timeSlicePath` once per time, nudge_term_all after every
+   substep (time weights 1e10 * 0.1^(|dt|/(tau/10)), glibc powf) and the
+   last nudge added to a gauged Muskingum-Cunge reach's upstream inflow.
+   Graded bitwise against WRF 4.8.1's hydro/ built with
+   -DWRF_HYDRO_NUDGING: the coupled oracle's udmpnudge (spatial,
+   Muskingum-Cunge) and udmpnudgemusk (gauge reaches only, Muskingum)
+   variants, four cycles; and a woof checkpoint resume (the nudges and the
+   observation window carried) equals a straight run.  Refused by name:
+   `temporalPersistence = .true.` (read_rt_nlst's default) with its bias
+   persistence and nudgingLastObs files.  Station ids with NUL padding are
+   read as blank-padded.
 5. **Configuration** (**done** in the opt-in: `woof_wrf_hydro.namelist`,
    `tests/test_wrf_hydro_namelist.py`, held to WRF 4.7.1's template and
    read_rt_nlst): `hydro.namelist` (`SUBRTSWCRT`, `OVRTSWCRT`,

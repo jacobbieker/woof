@@ -41,10 +41,17 @@ for run in a b; do
     fi
 done
 hydro="${source_root}/hydro"
+# a case with a &NUDGING_nlist group builds with WRF_HYDRO_NUDGING (build_coupled.sh)
+nudging_dirs=()
+nudging_flag=()
+if grep -qi '^ *&NUDGING_nlist' "${build_dir}/a/hydro.namelist" 2> /dev/null; then
+    nudging_dirs=(nudging/io nudging)
+    nudging_flag=(-DWRF_HYDRO_NUDGING)
+fi
 dirs=(MPP utils IO OrchestratorLayer Debug_Utilities Routing/Overland Routing/Subsurface
       Routing/Reservoirs Routing/Reservoirs/Level_Pool
       Routing/Reservoirs/Persistence_Level_Pool_Hybrid Routing/Reservoirs/RFC_Forecasts
-      Data_Rec "${extra_dirs[@]}" Routing HYDRO_drv)
+      Data_Rec "${extra_dirs[@]}" "${nudging_dirs[@]}" Routing HYDRO_drv)
 sources=()
 for d in "${dirs[@]}"; do
     while read -r f; do sources+=("${d}/${f}"); done < <(
@@ -58,7 +65,7 @@ if ! git -C "${source_root}" diff --quiet HEAD -- \
 fi
 mkdir -p "${build_dir}/obj"
 cd "${build_dir}/obj"
-flags=(-c -O0 -cpp -DMPP_LAND -ffree-form -ffree-line-length-none
+flags=(-c -O0 -cpp -DMPP_LAND "${nudging_flag[@]}" -ffree-form -ffree-line-length-none
        "-DWRF_HYDRO_VERSION=\"v5.4.0-${label/wrf-/wrf}\"" "-DNWM_VERSION=\"undefined\""
        $(nf-config --fflags) -I .)
 mpif90 "${flags[@]}" "${script_dir}/coupled_wrf_stubs.F90"
