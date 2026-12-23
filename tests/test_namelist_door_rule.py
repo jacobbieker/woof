@@ -383,6 +383,53 @@ def test_radm2sorg_refuses_switch_values_it_does_not_run(tmp_path, key, value, w
     assert why in str(caught.value)
 
 
+@pytest.mark.parametrize("chem_opt,chem_set", [(1, "radm2"), (2, "radm2sorg")])
+def test_radm2_packages_carry_the_guenther_biogenics(tmp_path, chem_opt, chem_set):
+    # bio_emiss_opt = 1 (GUNTHER1) and its cadence bioemdt are carried as
+    # written; the chem law admits them with the RADM2 rows.
+    from woof.experiment import build_experiment
+    body = RADM2SORG_CHEM.replace("chem_opt = 2, 2", f"chem_opt = {chem_opt}, {chem_opt}")
+    body = body.replace(" bio_emiss_opt = 0, 0,\n",
+                        " bio_emiss_opt = 1, 1,\n bioemdt = 30., 30.,\n ne_area = 41,\n")
+    if chem_opt == 1:
+        body = body.replace(" aer_drydep_opt = 1, 1,\n", "")
+    text, _ = _import(tmp_path, _with_chem(body))
+    shared = tomllib.loads(text)["shared"]
+    assert shared["chem_sets"] == chem_set
+    assert shared["bio_emiss_opt"] == 1 and shared["bioemdt"] == 30.0
+    experiment = build_experiment(tomllib.loads(text), source="radm2 biogenic namelist")
+    assert all(domain.run.bio_emiss_opt == 1 and domain.run.bioemdt == 30.0
+               for domain in experiment.domains)
+
+
+@pytest.mark.parametrize("edit,why", [
+    ((" bio_emiss_opt = 0, 0,\n", " bio_emiss_opt = 3, 3,\n"), "MEGAN"),
+    ((" bio_emiss_opt = 0, 0,\n", " bio_emiss_opt = 2, 2,\n"), "BEIS"),
+    ((" emiss_inpt_opt = 1, 1,\n", " emiss_inpt_opt = 3, 3,\n bio_emiss_opt = 1,\n"),
+     "emiss_inpt_opt"),
+])
+def test_biogenic_values_woof_does_not_run_are_refused(tmp_path, edit, why):
+    from woof.config import ConfigurationRefused
+    from woof.experiment import build_experiment
+    body = RADM2SORG_CHEM.replace(*edit)
+    if "emiss_inpt_opt = 3" in body:
+        body = body.replace(" bio_emiss_opt = 0, 0,\n", "")
+    with pytest.raises((NamelistRefusal, ConfigurationRefused)) as caught:
+        text, _ = _import(tmp_path, _with_chem(body))
+        build_experiment(tomllib.loads(text), source="refused")
+    assert why in str(caught.value)
+
+
+def test_gocart_refuses_the_guenther_biogenics(tmp_path):
+    from woof.config import ConfigurationRefused
+    from woof.experiment import build_experiment
+    with pytest.raises(ConfigurationRefused, match="emission.biogenic"):
+        text, _ = _import(tmp_path, _with_chem(
+            " chem_opt = 300, 300,\n chem_conv_tr = 0, 0,\n dust_opt = 1,\n"
+            " seas_opt = 1,\n bio_emiss_opt = 1,\n"))
+        build_experiment(tomllib.loads(text), source="gocart biogenic")
+
+
 def test_radm2_set_keeps_gocart_and_cams_namelists_unchanged():
     from woof.namelist_chem import _sources_for
     assert _sources_for("cams_aq", {"emiss_opt": 3}) == _sources_for("cams_aq", {"emiss_opt": 1})
