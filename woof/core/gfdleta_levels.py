@@ -93,3 +93,8 @@ def column_slots(ncol: int, column_chunk: int, maxl: int) -> int:
         budget = (budget * column_layout(SHIPPED_MAXL)["scratch_bytes"]
                   // column_layout(maxl)["scratch_bytes"])
     return max(1, min(int(ncol), budget))
+
+
+def rounds_per_launch(maxl: int) -> int:
+    """Columns each slot runs in one launch: one in the deep tier, where a column takes seconds."""
+    return 8 if _check(maxl) == SHIPPED_MAXL else 1

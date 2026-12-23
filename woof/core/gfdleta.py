@@ -196,8 +196,12 @@ class GFDLEtaRadiation:
         chunk=levels.column_slots(ncol,self.column_chunk,tier.maxl)
         work=cp.empty((chunk,layout['scratch_bytes']),cp.uint8)
         kernel=get_kernel(tier.column_module,'gd_radiation_columns_pooled')
-        kernel(((chunk+31)//32,),(32,),
-               (self.tables.words,f,ints,work,np.int32(ncol),np.int32(chunk),np.int32(self.longwave),np.int32(self.shortwave)))
+        # Whole rounds of slots per launch: a deep grid in one launch runs for minutes, past Metal's limit.
+        per_launch=chunk*levels.rounds_per_launch(tier.maxl)
+        for first in range(0,ncol,per_launch):
+            count=min(per_launch,ncol-first);slots=min(chunk,count)
+            kernel(((slots+31)//32,),(32,),
+                   (self.tables.words,f[first:first+count],ints[first:first+count],work,np.int32(count),np.int32(slots),np.int32(self.longwave),np.int32(self.shortwave)))
         def take(name):
             d=descriptors[name];a=f if d['kind']=='real' else ints
             if d['count']>1:return cp.ascontiguousarray(a[:,d['offset']:d['offset']+nz].T.reshape(nz,ny,nx))
