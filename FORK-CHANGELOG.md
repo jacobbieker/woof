@@ -7,6 +7,14 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WRF-Chem Wesely gas dry deposition now takes its season from the day WRF hands it: the clock's current day
+  of year counted from 0 (`ijulian`), advancing through the run and the same after a restart. woof read the
+  run's start day counted from 1 and held it all run. **This changes chem results** wherever the two disagree on
+  the season (winter is day < 90 or > 270): runs that cross 1 April or 29 September (31 March and 28 September
+  in leap years) at 00Z, and runs that start on the day before either (31 March or 28 September, a day earlier in
+  leap years). Word for word against WRF v4.8.1's
+  clock (`external/esmf_time_f90`) and `module_dep_simple.F`, step by step over six cases.
+
 - WRF-Hydro opt-in: streamflow nudging with temporal and bias persistence (`temporalPersistence`, WRF-Hydro's
   default, and `persistBias` with `maxAgePairsBiasPersist`, `minNumPairsBiasPersist`, `invDistTimeWeightBias`,
   `biasWindowBeforeT0`, `noConstInterfBias`), as WRF-Hydro's nudging build runs them: each gauge keeps its last

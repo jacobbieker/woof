@@ -2993,6 +2993,17 @@ when the files are absent or the domain leaves Europe. CAMS-REG has no
 BC/OC fields, so its whole PM2.5 goes to the unspeciated rows. The reader
 follows ECCAD's documented format and has not been checked against a
 real file.
+Wesely's season (winter when the day is below 90 or above 270) reads the
+day WRF's chem driver hands dry deposition, `ijulian`: the clock's current
+day of year counted from 0, so it advances through the run and a restart
+reads the straight run's day. Until December 2026 woof read the run's start
+day counted from 1 for the whole run, which kept the start season across
+1 April and 29 September and picked the wrong season on runs that start
+the day before either edge (31 March or 28 September, a day earlier in
+leap years); that change moves chem results on those runs. It is
+word for word against WRF v4.8.1's own clock and `module_dep_simple.F`,
+step by step, across both season edges, a leap year, the year's end and a
+restart (tests/test_chem_wesely_wrf481_clock.py).
 Namelists with `chem_opt = 1, 2` import. With `bio_emiss_opt = 1` (opt-in, `[shared]` or the namelist), RADM2 and
 RADM2SORG add WRF-Chem's simple Guenther biogenic emissions:
 isoprene, terpenes as OLI, other VOCs and soil NO, from the USGS land
