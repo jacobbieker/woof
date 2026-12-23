@@ -335,11 +335,17 @@ class FallThrough:
             here = cp.maximum(self.saved[2, 0], parent.qr[self.window][0]) > zero
             self.flux["qr"][...] = cp.maximum(cp.where(here, lost, zero), zero)
             return
-        weight = self.mass
-        if int(self.nest.pcfg.mp_physics) in PER_VOLUME:      # per m3 to per kg
+        weight, per_volume = self.mass, int(self.nest.pcfg.mp_physics) in PER_VOLUME
+        if per_volume:                                        # per m3 to per kg
             weight = weight * parent.alt[self.window]
         for name in self.falling:
-            self.flux[name][...] = cp.maximum(self._lost(name, planes), zero)
+            lost = self._lost(name, planes)
+            if per_volume:
+                # Milbrandt-Yau divides by the next level's depth, so a little
+                # is lost between levels: no flux where the interface has none.
+                here = self.saved[self.fields.index(name), 0] + self._now(planes, name)[0]
+                lost = cp.where(here > zero, lost, zero)
+            self.flux[name][...] = cp.maximum(lost, zero)
         for name in self.carried:
             self.flux[name][...] = cp.maximum(self._lost(name, planes, weight), zero)
         for name, number in self.numbers.items():

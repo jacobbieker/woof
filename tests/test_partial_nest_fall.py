@@ -95,10 +95,11 @@ def _freeze(nest):
         nest.parent.thp[nest.k - 2:] -= 60.0
     if int(nest.pcfg.mp_physics) == 9:
         # WRF loses cloud ice above 0 C: it empties qi, then limits the melt to what
-        # qi holds (module_mp_milbrandt2mom.F:2042 and 2607-2615).  So -5 C, every level.
+        # qi holds (module_mp_milbrandt2mom.F:2042 and 2607-2615).  So -1.5 C, every level:
+        # above the -3 to -8 C where riming makes splinters.
         p, above = nest.parent, slice(nest.k - 2, None)
         thb = p.thb if p.thb.ndim == 3 else p.thb[:, None, None]
-        cold = 268.15 / (p.p[above] / 1e5) ** 0.2857
+        cold = 271.65 / (p.p[above] / 1e5) ** 0.2857
         if nest.pcfg.use_theta_m:
             cold = cold * (1.0 + 1.608 * p.qv[above])
         p.thp[above] = cold - thb[above]
@@ -341,7 +342,11 @@ def test_the_band_gains_what_the_parent_drops(pair):
             # Each number falls with its own species: a few times off its
             # number per mass above at most, where the species differ by tens.
             here = flux[q] > 1e-3 * flux[q].max()
-            ratio = flux[n][here] / flux[q][here] / NUMBER_PER_MASS[parent_mp][q]
+            per_mass = NUMBER_PER_MASS[parent_mp][q]
+            if (parent_mp, q) == (9, "qi"):      # new crystals and riming change it before they fall
+                at = (nest.k,) + nest.fall.window[1:]
+                per_mass = (_host(getattr(nest.parent, n)[at]) / _host(getattr(nest.parent, q)[at]))[here]
+            ratio = flux[n][here] / flux[q][here] / per_mass
             assert 0.1 < ratio.min() and ratio.max() < 10.0, (q, n, ratio.min(), ratio.max())
         if parent_mp == 38:
             np.testing.assert_allclose(flux["qvolg"], 2e-3 * flux["qg"], rtol=0.1)
