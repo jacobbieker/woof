@@ -610,10 +610,29 @@ def apply_run_corrections(kw: dict) -> dict:
 RESUME_KEPT_KEYS = ("gf_thin_layer_downdraft",)
 
 
+def _without_newer_corrections(run, stored, written, said):
+    """``run`` with each correction its checkpoint's echo ``stored`` lacks off."""
+    from dataclasses import replace
+
+    from woof.config import ConfigurationRefused
+    from woof.explain import warn
+    for key in RESUME_KEPT_KEYS:
+        if stored.get(key, False) or not getattr(run, key) or not run_scheme_active(key, run):
+            continue
+        if key in written:
+            raise ConfigurationRefused(
+                f"{said} was written without {key} and this configuration turns it on; set "
+                f"{key} = false, leave the key out, or start a new forecast")
+        warn(f"{said} was written without {key} and the resumed run stays without it.")
+        run = replace(run, **{key: False})
+    return run
+
+
 def keep_checkpoint_corrections(experiment, restart):
     """The experiment a resume runs: a correction in RESUME_KEPT_KEYS that is
-    on by default stays off where the checkpoint ran without it.  A
-    configuration that turns it on itself is refused by name."""
+    on by default, or by ``woof_quirk_corrections = "all"``, stays off where
+    the checkpoint ran without it.  A configuration that names the key and
+    turns it on is refused."""
     if restart is None or not any(
             getattr(dc.run, key) and run_scheme_active(key, dc.run)
             for dc in experiment.domains for key in RESUME_KEPT_KEYS):
@@ -621,8 +640,6 @@ def keep_checkpoint_corrections(experiment, restart):
     from dataclasses import replace
     from pathlib import Path
 
-    from woof.config import ConfigurationRefused
-    from woof.explain import warn
     from woof.io.restart import read_restart_header
     try:
         header = read_restart_header(Path(restart))
@@ -639,21 +656,32 @@ def keep_checkpoint_corrections(experiment, restart):
         # The restart guard reads the same file and names what is wrong.
         return experiment
     written = set(getattr(experiment, "set_corrections", ()))
-    domains = []
-    for dc in experiment.domains:
-        for key in RESUME_KEPT_KEYS:
-            if (dc.grid_id not in stored or stored[dc.grid_id].get(key, False)
-                    or not getattr(dc.run, key) or not run_scheme_active(key, dc.run)):
-                continue
-            said = f"domain grid_id = {dc.grid_id}: {restart} was written without {key}"
-            if (dc.grid_id, key) in written:
-                raise ConfigurationRefused(
-                    f"{said} and this configuration turns it on; set {key} = false, leave "
-                    "the key out, or start a new forecast")
-            warn(f"{said} and the resumed run stays without it.")
-            dc = replace(dc, run=replace(dc.run, **{key: False}))
-        domains.append(dc)
-    return replace(experiment, domains=tuple(domains))
+    return replace(experiment, domains=tuple(
+        dc if dc.grid_id not in stored else replace(dc, run=_without_newer_corrections(
+            dc.run, stored[dc.grid_id], {key for grid, key in written if grid == dc.grid_id},
+            f"domain grid_id = {dc.grid_id}: {restart}"))
+        for dc in experiment.domains))
+
+
+def keep_run_checkpoint_corrections(cfg, restart, config_path):
+    """:func:`keep_checkpoint_corrections` for the routes that run one
+    RunConfig from a file (``woof downscale --restart``, ``fire-ideal``)."""
+    if restart is None or not any(
+            getattr(cfg, key) and run_scheme_active(key, cfg) for key in RESUME_KEPT_KEYS):
+        return cfg
+    import re
+    from pathlib import Path
+
+    from woof.io.restart import read_restart_header
+    try:
+        stored = read_restart_header(Path(restart))["config"]
+        text = Path(config_path).read_text(encoding="utf-8")
+    except (OSError, ValueError, KeyError, TypeError):
+        # The restart guard reads the same file and names what is wrong.
+        return cfg
+    # TOML or Fortran namelist: a key is set on its own "key = value" line.
+    written = {key for key in RESUME_KEPT_KEYS if re.search(rf"(?mi)^[ \t]*{key}[ \t]*=", text)}
+    return _without_newer_corrections(cfg, stored, written, str(restart))
 
 
 def run_scheme_active(key: str, cfg, defaults=None) -> bool:

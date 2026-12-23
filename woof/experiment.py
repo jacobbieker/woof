@@ -5407,10 +5407,10 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
             kw["diff_6th_rate_per_second"] = False
         # an explicit woof_quirk_corrections ('all' / 'none') sets every
         # correction key the domain does not set itself (quirk_corrections).
-        from woof.quirk_corrections import RESUME_KEPT_KEYS, UMBRELLA, apply_run_corrections
+        from woof.quirk_corrections import RESUME_KEPT_KEYS, apply_run_corrections
         set_corrections.extend(
             (grid_id, key) for key in RESUME_KEPT_KEYS
-            if key in dom or key in shared or kw.get(UMBRELLA) is not None)
+            if key in dom or key in shared)
         kw = apply_run_corrections(kw)
         # G3-only shared controls reach only G3 domains. Explicit domain
         # controls remain validated, so an off-scheme value is not discarded.

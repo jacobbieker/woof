@@ -3,7 +3,8 @@ from dataclasses import replace
 
 import pytest
 
-from woof.quirk_corrections import RESUME_KEPT_KEYS, keep_checkpoint_corrections
+from woof.quirk_corrections import (RESUME_KEPT_KEYS, keep_checkpoint_corrections,
+                                    keep_run_checkpoint_corrections)
 
 #: What runs each correction's scheme.
 SCHEME = {"gf_thin_layer_downdraft": "moist = true\nmp_physics = 8\ncu_physics = 3\ncudt_minutes = 0.0\nbl_pbl_physics = 1\nsf_sfclay_physics = 1\nsf_surface_physics = 2"}
@@ -28,6 +29,12 @@ def _header(monkeypatch, experiment, door):
     monkeypatch.setattr(restart, "read_restart_header", lambda path: header)
 
 
+def _echo(run):
+    """The configuration a checkpoint of ``run`` carries."""
+    from dataclasses import asdict
+    return asdict(run)
+
+
 def test_every_kept_key_is_an_on_by_default_correction():
     from woof.config import RunConfig
     assert set(SCHEME) == set(RESUME_KEPT_KEYS)
@@ -42,9 +49,10 @@ def test_an_older_checkpoint_resumes_without_the_correction(tmp_path, monkeypatc
     from woof.core.model import restart_identity_payload
     said = []
     monkeypatch.setattr(explain, "warn", lambda text, **k: said.append(text))
-    unset, off, on = (_loaded(tmp_path, key, value)[1] for value in ("", f"{key} = false", f"{key} = true"))
+    unset, off, on, umbrella = (_loaded(tmp_path, key, value)[1] for value in (
+        "", f"{key} = false", f"{key} = true", 'woof_quirk_corrections = "all"'))
     if door == "single":                          # a header with no experiment identity is one domain's
-        unset, off, on = (replace(e, domains=e.domains[:1]) for e in (unset, off, on))
+        unset, off, on, umbrella = (replace(e, domains=e.domains[:1]) for e in (unset, off, on, umbrella))
     assert getattr(unset.domains[0].run, key) is True
     # Absent while off, as in every checkpoint from before the key.
     assert key not in restart_identity_payload(off)["domains"][0]["run"]
@@ -58,11 +66,50 @@ def test_an_older_checkpoint_resumes_without_the_correction(tmp_path, monkeypatc
     assert len(said) == len(unset.domains) and key in said[0] and "stays without it" in said[0]
     with pytest.raises(ConfigurationRefused, match=f"{key} = false"):
         keep_checkpoint_corrections(on, tmp_path / "c.npz")
+    # "all" does not name the key: the file the older run was started with still resumes it.
+    kept = keep_checkpoint_corrections(umbrella, tmp_path / "c.npz")
+    assert not any(getattr(dc.run, key) for dc in kept.domains)
     assert keep_checkpoint_corrections(off, tmp_path / "c.npz") is off
 
     _header(monkeypatch, on, door)
     said.clear()
     assert keep_checkpoint_corrections(unset, tmp_path / "c.npz") == unset and not said
+
+
+@pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
+def test_a_downscaled_child_resumes_without_the_correction(tmp_path, monkeypatch, key):
+    """`woof downscale --restart` and `fire-ideal` run one RunConfig, held to the checkpoint's by the same comparison."""
+    from woof import explain
+    from woof.config import ConfigurationRefused
+    from woof.io import restart
+    run = _loaded(tmp_path, key)[1].domains[0].run
+    stored = {k: v for k, v in _echo(run).items() if k != key}
+    echo = {"config": stored}
+    monkeypatch.setattr(restart, "read_restart_header", lambda path: echo)
+    said = []
+    monkeypatch.setattr(explain, "warn", lambda text, **k: said.append(text))
+    config = tmp_path / "child.toml"
+    config.write_text(f"[run]\n# {key} = true\n")
+    with pytest.raises(restart.RestartMismatchError, match=key):
+        restart._require_config_match(stored, run, "c.npz")
+    kept = keep_run_checkpoint_corrections(run, "c.npz", config)
+    assert getattr(kept, key) is False and len(said) == 1
+    restart._require_config_match(stored, kept, "c.npz")
+    config.write_text(f"[run]\n{key} = true\n")
+    with pytest.raises(ConfigurationRefused, match=f"{key} = false"):
+        keep_run_checkpoint_corrections(run, "c.npz", config)
+    assert keep_run_checkpoint_corrections(run, None, config) is run
+    echo["config"] = dict(stored, **{key: True})
+    assert keep_run_checkpoint_corrections(run, "c.npz", config) is run
+
+
+def test_both_single_domain_routes_keep_the_checkpoints_corrections():
+    import inspect
+    from woof import fire_ideal, offline_child_run
+    for module, before in ((fire_ideal, "build_state("), (offline_child_run, "admit_child_checkpoint(")):
+        text = inspect.getsource(module)
+        call = text.index("cfg = keep_run_checkpoint_corrections(cfg,")
+        assert text.index(before, call) > call, module.__name__
 
 
 @pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
