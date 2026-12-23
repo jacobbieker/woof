@@ -1707,7 +1707,7 @@
    "environment": {
     "GPUWM_NO_LOCAL_GPU": "1"
    },
-   "collected_total": 77345,
+   "collected_total": 77368,
    "files": {
     "tests/test_rrtmg_fast_sw_own_kernels.py": 4,
     "tests/test_fast_defaults_scope.py": 12,
@@ -1775,7 +1775,7 @@
     "tests/test_gfs_v17_no_machine_paths.py": 13,
     "tests/test_owner_identity_scan.py": 8,
     "tests/test_release_snapshot_modes.py": 3,
-    "tests/test_stage1_manifest.py": 5532,
+    "tests/test_stage1_manifest.py": 5534,
     "tests/test_publish_workflow_state_machine.py": 45,
     "tests/test_prepared_publication.py": 92,
     "tests/test_on_demand_artifacts.py": 35,
@@ -1903,7 +1903,7 @@
     "tests/test_p3_restart_manifest.py": 5,
     "tests/test_kernel_source_freeze_per_module.py": 538,
     "tests/test_cuda_libm_table_copies.py": 39,
-    "tests/test_battery_list_census.py": 11287,
+    "tests/test_battery_list_census.py": 11291,
     "tests/test_fastfix_batched_durations.py": 6,
     "tests/test_tracked_file_writers_keep_lf.py": 34,
     "tests/test_p3_legacy_rrtmg_radii.py": 6,
@@ -3749,7 +3749,7 @@
     "tests/test_multi_run.py": 56,
     "tests/test_multi_run_card_sharing.py": 12,
     "tests/test_multihost.py": 23,
-    "tests/test_must_run_gates.py": 372,
+    "tests/test_must_run_gates.py": 373,
     "tests/test_mynn_column_chunk_derivation.py": 20,
     "tests/test_mynn_front_door_reachability.py": 5,
     "tests/test_mynn_gsd41_columns_oracle.py": 1,
@@ -4458,7 +4458,8 @@
     "tests/test_rcon_metal_refusal.py": 2,
     "tests/test_restart_seam_slope_absent.py": 6,
     "tests/test_var_adaptive_forecast.py": 2,
-    "tests/test_weighted_scores.py": 8
+    "tests/test_weighted_scores.py": 8,
+    "tests/test_hex_topo_shortwave_v842.py": 16
    }
   },
   "always": {
@@ -4467,12 +4468,12 @@
    "environment": {
     "GPUWM_NO_LOCAL_GPU": "1"
    },
-   "collected_total": 19101,
+   "collected_total": 19107,
    "files": {
-    "tests/test_stage1_manifest.py": 5532,
+    "tests/test_stage1_manifest.py": 5534,
     "tests/test_cargo_gate_manifest.py": 323,
     "tests/test_tiles_gate_manifest.py": 45,
-    "tests/test_battery_list_census.py": 11287,
+    "tests/test_battery_list_census.py": 11291,
     "tests/test_licence_notices_ship.py": 63,
     "tests/test_shipped_licence_scan.py": 4,
     "tests/test_line_ending_stability.py": 14,
