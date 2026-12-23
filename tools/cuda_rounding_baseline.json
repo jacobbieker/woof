@@ -6155,7 +6155,7 @@
    },
    {
     "file": "woof/backend/facade/cuda.py",
-    "sha256": "9c418fdf0fc3d78b7e531340353a6ce9a6a5d73ec9929b53c0988fe43923340e"
+    "sha256": "5c905683ad73e298d33e13d059b7c8203bc53a5b831d392be6135fa21cf55f44"
    },
    {
     "file": "woof/backend/host/loader.py",
