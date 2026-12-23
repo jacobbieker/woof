@@ -42,9 +42,10 @@ __device__ inline bool operator>=(GFReal a,GFReal b){return a.value>=b.value;}
 __device__ inline bool operator==(GFReal a,GFReal b){return a.value==b.value;}
 __device__ inline bool operator!=(GFReal a,GFReal b){return a.value!=b.value;}
 // Typed CUDA support for GFL support (WRF v4.8.0 phys/GFL 873b414)
-template<class A,class B> __device__ inline auto gf_max(A a,B b)->decltype(a+b){return b>a?decltype(a+b)(b):decltype(a+b)(a);}
+// maxss/minss: b when either is NaN, as the referee compiles them.
+template<class A,class B> __device__ inline auto gf_max(A a,B b)->decltype(a+b){return a>b?decltype(a+b)(a):decltype(a+b)(b);}
 // Typed CUDA support for GFL support (WRF v4.8.0 phys/GFL 873b414)
-template<class A,class B> __device__ inline auto gf_min(A a,B b)->decltype(a+b){return b<a?decltype(a+b)(b):decltype(a+b)(a);}
+template<class A,class B> __device__ inline auto gf_min(A a,B b)->decltype(a+b){return a<b?decltype(a+b)(a):decltype(a+b)(b);}
 // Native ABS_EXPR semantics, including -0: WRF v4.8.0 phys/GFL 873b414 module_cu_gfl_deep.F90:3389-3585
 __device__ inline GFReal gf_abs(GFReal a){return fabsf(a.value);}
 // Typed CUDA support for GFL support (WRF v4.8.0 phys/GFL 873b414)
