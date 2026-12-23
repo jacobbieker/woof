@@ -1982,10 +1982,17 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   diffuse flux), sun and shadow are held; `swdnb` and `gsw` take the slope
   flux around the land surface, sea ice and the CLM lake service, and the
   flat flux returns after them, so history keeps it. MPAS's ocean mixed
-  layer, which runs before the land surface, reads the flat flux. The
-  RRTMG shortwave, a longwave scheme and a land surface are required;
-  checkpoints and restarts, moving regions and runs split across ranks or
-  LTS classes are refused by name;
+  layer (and the PWP columns in its slot) reads the slope flux too, as
+  WRF's ocean driver runs inside the same bracket (WRF 4.8.1
+  `module_surface_driver.F`); MPAS calls it before the land surface, so it
+  gets a bracket of its own. The RRTMG shortwave, a longwave scheme and a
+  land surface are required. Limited-area meshes run on one card, with
+  the march ending at the cut as on the column route. A checkpoint
+  (`--checkpoint-hours`, the continuation beside a correct-mode native
+  restart file) carries the held call, and a split run is bit for bit the straight run; a resume that
+  adds, drops or changes `slope_rad`/`topo_shading`/`shadlen` is refused
+  by name. An exact-mode native restart (no continuation), moving regions
+  and runs split across ranks or LTS classes are refused by name;
 - CCPP TKE-EDMF on the column seam;
 - diagnostics: `nwp_diagnostics` maxima, `p_lev`/`z_lev` levels, `tslist`
   station series, `prec_acc_dt` windows and `acc_phy_tend`, AFWA
