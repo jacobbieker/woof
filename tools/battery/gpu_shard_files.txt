@@ -2798,9 +2798,11 @@ tests/test_hex_dfi_gpu.py
 tests/test_hex_fire_patch_gpu.py
 tests/test_hex_ice_regime.py
 tests/test_hex_lam_eddy_sponge.py
+tests/test_hex_noah_wrf_hydro_v842_gpu.py
 tests/test_hex_sfdda.py
 tests/test_hex_swint_v842.py
 tests/test_hex_var_window.py
+tests/test_hex_wrf_hydro_r2.py
 tests/test_lts_interface_damping_gpu.py
 tests/test_mpas_ocean_deriv_two_parity.py
 tests/test_mpas_ocean_split_step_dry_parity.py
