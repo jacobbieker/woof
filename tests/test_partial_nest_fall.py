@@ -15,12 +15,15 @@ from conftest import requires_gpu
 from test_partial_nest_run import _skip_strict
 
 PAIRS = {"thompson": (8, 8), "kessler": (1, 1), "kessler_under_thompson": (8, 1),
-         "thompson_aerosol": (28, 28), "thompson_hail": (38, 38), "morrison": (10, 10), "wsm6": (6, 6)}
+         "thompson_aerosol": (28, 28), "thompson_hail": (38, 38), "morrison": (10, 10), "wsm6": (6, 6),
+         "wdm6": (16, 16)}
 #: falling_band's numbers per kg of their species.
 NUMBER_PER_MASS = {8: {"qr": 1.5e6, "qi": 1e9},
                    28: {"qr": 1.5e6, "qi": 1e9, "qc": 1e11},
                    38: {"qr": 1.5e6, "qi": 1e9, "qc": 1e11, "qg": 1e6},
-                   10: {"qr": 1.5e6, "qi": 1e9, "qs": 1e7, "qg": 1e6}, 6: {}}
+                   10: {"qr": 1.5e6, "qi": 1e9, "qs": 1e7, "qg": 1e6}, 6: {},
+                   16: {"qr": 1.5e6}}
+SURFACE = {6: "wsm6_conservative_surface", 16: "wdm6_conservative_surface"}
 WATER = ("qv", "qc", "qr", "qi", "qs", "qg")
 
 
@@ -38,7 +41,9 @@ def falling_band(parent_mp, child_mp, *, build=None, **band):
     if parent_mp != 1:
         p.qs[above], p.qg[above], p.qi[above] = 5e-4, 1e-3, 1e-4
     if parent_mp not in (1, 6):
-        p.nr[above], p.ni[above] = 2e3, 1e5
+        p.nr[above] = 2e3
+    if parent_mp not in (1, 6, 16):
+        p.ni[above] = 1e5
     if parent_mp == 10:
         p.ns[above], p.ng[above] = 5e3, 1e3
     if parent_mp == 38:
@@ -152,6 +157,9 @@ def test_the_default_follows_the_mode_and_the_schemes(tmp_path, monkeypatch):
     for other in (beside, replace(first, carry_fallout=False), replace(first, k_top=band.k_top)):
         assert default_choice(band, wsm6, wsm6, (other,)) == (True, None)
     assert default_choice(band, thompson, thompson, (first,)) == (True, None)
+    wdm6 = replace(thompson, mp_physics=16)
+    on, note = default_choice(band, wdm6, wdm6)
+    assert not on and "carry_fallout = true turns it on" in note
     for mp in (6, 10, 28, 38):
         scheme = replace(thompson, mp_physics=mp)
         assert default_choice(band, scheme, scheme) == (True, None)
@@ -351,9 +359,12 @@ def test_wsm6_compiles_its_own_text_without_a_band():
 @pytest.mark.gpu
 @pytest.mark.parametrize("fast", [False, True])
 @pytest.mark.parametrize("dt", [None, 300.0])
-def test_measuring_wsm6_leaves_its_words(fast, dt, monkeypatch):
+@pytest.mark.parametrize("mp", [6, 16])
+def test_measuring_an_inline_scheme_leaves_its_words(mp, fast, dt, monkeypatch):
     """With and without the band's measurement, one step and one of several
     minor steps, in the ordinary and the fast unit."""
+    if mp == 16 and fast:
+        pytest.skip("WDM6 has no fast unit")
     _skip_strict()
     from woof.core import regional_speed
     from woof.core.microphysics import apply as apply_microphysics
@@ -361,7 +372,7 @@ def test_measuring_wsm6_leaves_its_words(fast, dt, monkeypatch):
     monkeypatch.setattr(regional_speed, "fast_libm_enabled", lambda *a, **k: fast)
     end = []
     for measured in (True, False):
-        nest = falling_band(6, 6, carry_fallout=measured)
+        nest = falling_band(mp, mp, carry_fallout=measured)
         p = nest.parent
         assert hasattr(p, ATTR) is hasattr(p, INLINE_ATTR) is measured
         apply_microphysics(p, nest.pcfg, dt or float(nest.pcfg.dt))
@@ -375,13 +386,14 @@ def test_measuring_wsm6_leaves_its_words(fast, dt, monkeypatch):
 
 @requires_gpu
 @pytest.mark.gpu
-def test_each_species_of_wsm6_is_booked_as_itself():
+@pytest.mark.parametrize("mp", [6, 16])
+def test_each_species_of_an_inline_scheme_is_booked_as_itself(mp):
     """Parent columns that hold one falling species each: that species is
     what falls there.  And the band's own call runs the open-top unit."""
     _skip_strict()
     from woof.core.microphysics import apply as apply_microphysics
     from woof.core.partial_nest_fall import OPEN_TOP_ATTR
-    nest = falling_band(6, 6, carry_fallout=True)
+    nest = falling_band(mp, mp, carry_fallout=True)
     assert getattr(nest.child, OPEN_TOP_ATTR) and not hasattr(nest.parent, OPEN_TOP_ATTR)
     p, above, species = nest.parent, slice(nest.k - 2, nest.k + 4), ("qr", "qs", "qg", "qi")
     for n, name in enumerate(species):
@@ -390,11 +402,29 @@ def test_each_species_of_wsm6_is_booked_as_itself():
         q[above, :, n::4] = 1e-3
     apply_microphysics(p, nest.pcfg, float(nest.pcfg.dt))
     flux = {n: _host(v) for n, v in nest.fall.flux.items()}
-    total, first = sum(flux.values()), nest.fall.window[2].start
+    total, first = sum(flux[n] for n in species), nest.fall.window[2].start
     for n, name in enumerate(species):
         mine = slice((n - first) % 4, None, 4)
         assert (flux[name][:, mine] > 0.9 * total[:, mine]).all(), name
         assert total[:, mine].min() > 0.0, name
+
+
+def test_wdm6_compiles_its_own_text_without_a_band():
+    from woof.core import kernels
+    fall, top = ((kernels.WDM_FALL_DEFINE, 1),), ((kernels.WDM_OPEN_TOP_DEFINE, 1),)
+    for tier in ((), (("WDM6_PLM_SURFACE", 1),)):
+        text = kernels.module_source_int_defines("wdm6", tier)
+        assert "kfall" not in text and text.count(kernels.WDM_OPEN_TOP_EDIT[0]) == 1
+        both = kernels.module_source_int_defines("wdm6", tier + fall + top)
+        gone = {line.strip() for line in text.splitlines()} - {
+            line.strip() for line in both.splitlines()}
+        # Two signatures, a call and the remap's search.
+        assert gone == {"const Wdm6Ws &ws)", "delt, hail_opt, nz, stride, col, lane);",
+                        "unsigned int *count_status, float *ws, int wskp, int col0)",
+                        "for (int kk = kt; kk < nz; ++kk) {",
+                        "if (zi[k + 1] <= za[kk]) { kt = kk; break; }"}
+    with pytest.raises(ValueError, match="not a tier"):
+        kernels.module_source_int_defines("wsm6", fall)
 
 
 def test_only_the_open_top_tier_changes_wsm6s_remap():
@@ -413,10 +443,13 @@ def test_only_the_open_top_tier_changes_wsm6s_remap():
 @pytest.mark.gpu
 @pytest.mark.parametrize("fast", [False, True])
 @pytest.mark.parametrize("filled", [True, False])
-def test_a_wsm6_column_with_an_open_top_keeps_its_water(fast, filled, monkeypatch):
+@pytest.mark.parametrize("mp", [6, 16])
+def test_an_open_top_keeps_the_columns_water(mp, fast, filled, monkeypatch):
     """Graupel up to the last level: WRF's remap loses what falls in the top
     two levels and the tier keeps it.  With those levels empty the tier gives
     WRF's words."""
+    if mp == 16 and fast:
+        pytest.skip("WDM6 has no fast unit")
     _skip_strict()
     from woof.core import regional_speed
     from woof.core.microphysics import apply as apply_microphysics
@@ -424,8 +457,8 @@ def test_a_wsm6_column_with_an_open_top_keeps_its_water(fast, filled, monkeypatc
     monkeypatch.setattr(regional_speed, "fast_libm_enabled", lambda *a, **k: fast)
     end = []
     for open_top in (False, True):
-        nest = falling_band(6, 6, carry_fallout=False)
-        c, cfg = nest.child, replace(nest.ccfg, wsm6_conservative_surface=True)
+        nest = falling_band(mp, mp, carry_fallout=False)
+        c, cfg = nest.child, replace(nest.ccfg, **{SURFACE[mp]: True})
         c.qg[...] = 2e-3
         c.qs[...] = 5e-4
         if not filled:

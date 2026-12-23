@@ -2020,9 +2020,9 @@ def module_source_int_defines(
                 + _unit_text(name, kernel_dir, fast_libm=use_fast_libm))
     source = (_preamble(kernel_dir)
               + _extra_header_text(name, kernel_dir, fast_libm=use_fast_libm)
-              + prefix + "\n" + wsm6_open_top_text(name, wsm6_fall_text(name, vinterp_ground_floor_text(name, time_reversed_upwind(name, lift_in_file_limits(
+              + prefix + "\n" + wdm_band_text(name, wsm6_open_top_text(name, wsm6_fall_text(name, vinterp_ground_floor_text(name, time_reversed_upwind(name, lift_in_file_limits(
                   acoustic_deep_text(name, _unit_text(name, kernel_dir, fast_libm=use_fast_libm), defines),
-                  defines), defines), defines), defines), defines))
+                  defines), defines), defines), defines), defines), defines))
     from woof.core.kernel_shape import specialize_source
     source = specialize_source(name, source, tuple(defines))
     given = dict(defines)
@@ -2260,6 +2260,99 @@ WSM6_OPEN_TOP_EDIT = (
     "            for (int kk = kt; kk <= km; ++kk)\n"
     "                if (zi[k + 1] <= za[kk]) { kn = kk; break; }\n"
     "            kt = kn - 1;\n")
+
+
+#: The WDM family's two tiers, as WSM6's: what each species loses by falling
+#: out of the levels at and above ``fall_level[col]``, and a remap that keeps
+#: what falls in a band's top two levels.
+WDM_FALL_DEFINE = "WDM_FALL_LEVEL"
+WDM_OPEN_TOP_DEFINE = "WDM_OPEN_TOP"
+
+#: ``wdm_fall_sum``: the column's mass-weighted sum above the level, taken off
+#: ``fell`` before a fallout pass and added after it with the sign turned.
+#: Rain number falls without the 1/rho its mass has, so what adds up is dz:
+#: it is weighted at the density of the level it falls out of.
+_WDM_FALL_SUM = (
+    "template <class Q, class DEN>\n"
+    "__device__ __forceinline__ float wdm_fall_sum(\n"
+    "    Q q, DEN den, const float *mass, int kfall, int nz, bool number)\n"
+    "{\n"
+    "    float sum = 0.0f;\n"
+    "    for (int k = kfall; k < nz; ++k)\n"
+    "        sum += mass[k] * q[k] * (number ? den[kfall] / den[k] : 1.0f);\n"
+    "    return sum;\n"
+    "}\n\n")
+_WDM_FALL_ARGS = "const int *fall_level, const float *fall_mass, float *fallout"
+
+
+def _wdm_fall(sign: str, *species: tuple[int, str]) -> str:
+    return "".join(
+        f"        fell[{n}] {sign}= wdm_fall_sum({q}, den, fall_mass, kfall, nz, "
+        f"{'true' if q == 'nr' else 'false'});\n" for n, q in species)
+
+
+#: ``unit -> (text, replacement)``: each text stands once in the unit.
+WDM_FALL_EDITS = {"wdm6": (
+    ("__device__ unsigned int wdm6_column_impl(\n    float *theta, float *qv_g, float *qc_g,"
+     " float *qi_g, float *qr_g,\n    float *qs_g, float *qg_g, float *nn_g, float *nc_g,"
+     " float *nr_g,\n",
+     _WDM_FALL_SUM
+     + "__device__ unsigned int wdm6_column_impl(\n    float *theta, float *qv_g, float *qc_g,"
+     " float *qi_g, float *qr_g,\n    float *qs_g, float *qg_g, float *nn_g, float *nc_g,"
+     " float *nr_g,\n"),
+    ("    const Wdm6Ws &ws)\n{\n    if (!isfinite(delt)",
+     f"    const Wdm6Ws &ws, {_WDM_FALL_ARGS})\n{{\n"
+     "    const int kfall = fall_level[col];\n"
+     "    float fell[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};\n"
+     "    if (!isfinite(delt)"),
+    ("        float fall_r_sfc = 0.0f;                   // fall(i,kts,1)\n",
+     _wdm_fall("+", (0, "qr"), (4, "nr"))
+     + "        float fall_r_sfc = 0.0f;                   // fall(i,kts,1)\n"),
+    ("        float ps_sfc_mass, pg_sfc_mass;\n",
+     _wdm_fall("-", (0, "qr"), (4, "nr")) + _wdm_fall("+", (1, "qs"), (2, "qg"))
+     + "        float ps_sfc_mass, pg_sfc_mass;\n"),
+    ("        float fall2_sfc = ps_sfc_mass / delz[0] / dtcld;   // :881-884\n",
+     _wdm_fall("-", (1, "qs"), (2, "qg"))
+     + "        float fall2_sfc = ps_sfc_mass / delz[0] / dtcld;   // :881-884\n"),
+    ("            float pi_ice = wdm6_sediment_ice(",
+     _wdm_fall("+", (3, "qi")) + "            float pi_ice = wdm6_sediment_ice("),
+    ("            float fallc_sfc = pi_ice / delz[0] / dtcld;    // :981-983\n",
+     _wdm_fall("-", (3, "qi"))
+     + "        for (int n = 0; n < 5; ++n) fallout[col + n * stride] = fell[n];\n"
+     + "            float fallc_sfc = pi_ice / delz[0] / dtcld;    // :981-983\n"),
+    ("    unsigned int *count_status, float *ws, int wskp, int col0)\n",
+     "    unsigned int *count_status, float *ws, int wskp, int col0,\n"
+     f"    {_WDM_FALL_ARGS})\n"),
+    ("                     delt, hail_opt, nz, stride, col, lane);\n",
+     "                     delt, hail_opt, nz, stride, col, lane,\n"
+     "                     fall_level, fall_mass, fallout);\n"),
+)}
+WDM_OPEN_TOP_EDIT = (
+    "        for (int kk = kt; kk < nz; ++kk) {\n"
+    "            if (zi[k + 1] <= za[kk]) { kt = kk; break; }\n"
+    "        }\n",
+    "        int kn = nz + 1;\n"
+    "        for (int kk = kt; kk <= nz; ++kk) {\n"
+    "            if (zi[k + 1] <= za[kk]) { kn = kk; break; }\n"
+    "        }\n"
+    "        kt = kn;\n")
+
+
+def wdm_band_text(name: str, text: str, defines) -> str:
+    """``text`` with the WDM tiers that ``defines`` asks for, else unchanged."""
+    asked = {str(key) for key, _ in defines} & {WDM_FALL_DEFINE, WDM_OPEN_TOP_DEFINE}
+    if not asked:
+        return text
+    if name not in WDM_FALL_EDITS:
+        raise ValueError(f"{sorted(asked)}: not a tier of kernel unit {name!r}")
+    edits = (WDM_FALL_EDITS[name] if WDM_FALL_DEFINE in asked else ()) + (
+        (WDM_OPEN_TOP_EDIT,) if WDM_OPEN_TOP_DEFINE in asked else ())
+    for old, new in edits:
+        if text.count(old) != 1:
+            raise ValueError(f"{sorted(asked)}: expected one {old!r} in kernel unit "
+                             f"{name!r}, found {text.count(old)}")
+        text = text.replace(old, new)
+    return text
 
 
 def wsm6_open_top_text(name: str, text: str, defines) -> str:
