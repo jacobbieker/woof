@@ -32,6 +32,11 @@ Written by `tools/mpas_ocean_oracle/build.sh`, then
   time levels shifted; then the export). o2x is MCT's persistent vector.
   It writes o2x after the init and each window, then every field.
 
+RKIND 8 was rebuilt on 2026-12-23 (pb) over the ocean oracle's objects compiled with `-fdefault-real-8
+-fdefault-double-8`, as MPAS's Makefile compiles a double build; the coupler's own sources keep E3SM's flags, without
+them. 3,927 of 281,417 words changed: 1,672 fills (`-1e34`), 435 sums over a fill and 1,820 words of the normalised
+vorticities, which divide by a fill thickness. None of the 6,525 o2x words, all that the ocean sends the coupler, changed.
+
 ## RKIND 4
 
 `oracle-r4.npz` and `inputs-r4.sha256` (2026-12-21, `make_fixture.py --oracle
@@ -40,7 +45,7 @@ same sources with `-DSINGLE_PRECISION` over the v8.4.2 oracle's r4 objects.
 Every real input, x2o included, is the r8 case's rounded once to binary32;
 x2o and o2x are RKIND, as `ocn_import_mct` and `ocn_export_mct` declare them.
 E3SM runs its ocean at RKIND 8 only: this is a reference for
-single-precision ports. The r8 fixture regenerated unchanged.
+single-precision ports. The r8 fixture regenerated unchanged then.
 
 ## Cases
 

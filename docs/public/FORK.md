@@ -3226,9 +3226,8 @@ friends). So far:
   exact mode). At RKIND 8 the run is MPAS's double build, which promotes
   the default real: the `-1e34` the vertical mixing writes below a
   column's bottom is binary64 (a default output change at RKIND 8 on land
-  levels only; the hybrid ocean's fixture and the E3SM lane keep the
-  binary32 word widened, as the routines compile verbatim; coupled E3SM's
-  build does not promote either). `indexSurfaceLayerDepth`'s `-9.e30` (KPP's
+  levels only; the E3SM lane keeps the binary32 word widened, since coupled
+  E3SM's build does not promote). `indexSurfaceLayerDepth`'s `-9.e30` (KPP's
   surface layer deeper than the column) follows the same rule: a default
   output change at RKIND 8 of 1.7e-9 relative in that fill, seen only when
   the output stream names the field or the `diagnostics` struct.
