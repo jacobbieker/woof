@@ -1707,7 +1707,7 @@
    "environment": {
     "GPUWM_NO_LOCAL_GPU": "1"
    },
-   "collected_total": 74902,
+   "collected_total": 74904,
    "files": {
     "tests/test_rrtmg_fast_sw_own_kernels.py": 4,
     "tests/test_fast_defaults_scope.py": 12,
@@ -1947,6 +1947,7 @@
     "tests/test_ad_generated_pins.py": 7,
     "tests/test_ad_regen.py": 1,
     "tests/test_ad_reach.py": 60,
+    "tests/test_ad_recorded_launches.py": 2,
     "tests/test_ad_regional_seams.py": 8,
     "tests/test_ad_regional_rank_exchange.py": 4,
     "tests/test_ad_regional_suite.py": 46,

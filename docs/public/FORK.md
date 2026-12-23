@@ -2890,6 +2890,22 @@ the spacing, and WRF's, which this seam runs, does between 12 and 1 km.
 Each is one case, compared with MPAS's drag, not with observations.
 Details: [mpas-seam.md](../mpas-seam.md).
 
+### Per-cell spacing for the surface-layer gust on hex meshes (opt-in)
+
+`--physics physics_cell_dx=true` also gives the subgrid gust of the MM5, revised MM5, MYNN and Pleim-Xiu surface
+layers each cell's own spacing. The gust is 0 up to 5 km and grows with the spacing (0.32 m/s at 10 km, 0.46 m/s
+at 20 km), so on a mesh with 3 km cells it is otherwise 0 everywhere. MPAS v8.4.2 passes its surface layers each
+cell's spacing; Pleim-Xiu is not in MPAS. Unset, the gust reads the mesh's finest spacing, as before.
+In the 12 h Rockies case above (a winter night) it changed the mean 10 m wind of no cell size by more than 0.015 m/s.
+
+### Per-cell spacing for the MYNN boundary layer on hex meshes (opt-in)
+
+`--physics physics_cell_dx=true` also gives MYNN (`bl_pbl_physics = 5`) each cell's own spacing, as MPAS v8.4.2
+does: its scale-aware weights, plume widths and count, the 3 to 12 km taper of its mass flux, its TKE decay
+time and, in the `gsd_41` version, the length its subgrid cloud uses. Unset, it reads the mesh's finest spacing, so coarse cells get a fine cell's plumes. In the Rockies case
+above (6 h of a winter night, with little convection) MYNN and the gust together changed the mean 10 m wind of no cell size by more than
+0.002 m/s. A daytime convective case has not been compared. Refused with `pbl3d_opt = 1`.
+
 ### Blowing-snow sublimation (opt-in, not WRF)
 
 `blowing_snow = "dery-yau"` adds the Dery and Yau (2001, 2002) column
