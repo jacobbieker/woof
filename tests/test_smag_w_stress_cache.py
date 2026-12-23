@@ -131,10 +131,8 @@ def test_the_face_route_writes_the_reference_words(monkeypatch, shape, mode):
     assert np.count_nonzero(want != got) == 0
 
 
-def _identity(boundary_mode):
+def _identity(boundary_mode, cp):
     """Child-process body: both routes on sloped terrain with WRF-like vertical weights."""
-    import cupy as cp
-
     import test_smag2d_uv_faces as faces
     from woof.core import dycore
     from woof.core.dycore import launch_wrf_smag2d_hd, launch_wrf_smag2d_km
@@ -171,7 +169,7 @@ def test_both_routes_write_the_same_words_in_each_numerics_mode(boundary_mode, n
     # conftest pins strict at import; the child sets its mode after that import and before the first compile.
     code = (f"import os, sys; sys.path.insert(0, {str(here)!r}); import test_smag_w_stress_cache as t; "
             f"os.environ['GPUWM_NUMERICS'] = {numerics!r}; from woof import numerics; "
-            f"assert numerics.mode() == {numerics!r}; t._identity({boundary_mode!r})")
+            f"assert numerics.mode() == {numerics!r}; import cupy; t._identity({boundary_mode!r}, cupy)")
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=600,
                           cwd=here.parent, env=dict(os.environ))
     assert done.returncode == 0 and "IDENTICAL" in done.stdout, done.stdout[-2000:] + done.stderr[-4000:]

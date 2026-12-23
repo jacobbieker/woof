@@ -176,8 +176,9 @@ class TransientProbeError(RuntimeError):
 
 
 def _run_nvidia_smi_text(arguments: list[str]) -> str:
+    from woof.io.netcdf_serialization import run_process   # sampled beside history writes
     try:
-        result = subprocess.run(
+        result = run_process(
             [*__import__('woof.gpu_smi', fromlist=['command']).command(), *arguments], check=False, capture_output=True,
             text=True, encoding="utf-8", errors="replace",
             timeout=NVIDIA_SMI_TIMEOUT_SECONDS)
