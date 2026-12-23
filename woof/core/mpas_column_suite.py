@@ -1947,6 +1947,10 @@ class MpasColumnPhysics(MpasColumnBatchPhysics):
         #: created the first time a phase-one scheme forces one.  Not on
         #: the restart manifest: every phase 1 rewrites them before a read.
         self._scalar_out = {}
+        #: the boundary layer's own transported scalars (run_phase1)
+        from woof.core.physics_inventory import PBL_SCALAR_NAMES
+        self._pbl_scalars = tuple(name for name in self._species
+                                  if name in (*PBL_SCALAR_NAMES, "qke_adv"))
         self.last_scalar_rates = MappingProxyType({})
         self._thompson_inner_seconds = float(
             thompson_inner_seconds or getattr(cfg, "thompson_inner_seconds", 0.0) or 0.0
@@ -2285,6 +2289,24 @@ class MpasColumnPhysics(MpasColumnBatchPhysics):
                     (nz, ncol), dtype=cp.float32)
             buffer[...] = value.reshape(nz, ncol)
             rates[name] = buffer
+        # A boundary layer that owns a transported TKE (EEPS, K-epsilon-theta2,
+        # MYNN's bl_mynn_tkeadvect) writes it in place, on the ARW state the
+        # dycore then transports.  Here the state is a copy, so the change
+        # goes back as this step's rate.  Without it the caller's array stayed
+        # at its initial zero and the scheme restarted from its floor on every
+        # step: almost no mixing, and a summer afternoon forecast that blew up.
+        if ran["ysu"]:
+            for name in self._pbl_scalars:
+                if name in rates:
+                    continue
+                buffer = self._scalar_out.get(name)
+                if buffer is None:
+                    buffer = self._scalar_out[name] = cp.zeros(
+                        (nz, ncol), dtype=cp.float32)
+                cp.subtract(getattr(state, name).reshape(nz, ncol),
+                            scalars[name], out=buffer)
+                cp.divide(buffer, cp.float32(self._dt), out=buffer)
+                rates[name] = buffer
         if self._photochem is not None:
             self._run_photochemistry(dt=dt, scalars=scalars, rates=rates)
         self.last_scalar_rates = MappingProxyType(rates)
@@ -2417,6 +2439,13 @@ class MpasColumnPhysics(MpasColumnBatchPhysics):
         first_contact = _FIRST_CONTACT.get(int(cfg.mp_physics))
         if first_contact is not None and self._aerosol_init is None:
             self._aerosol_init = getattr(self, first_contact)(z_interface)
+        # MAD-WRF's hydrometeor nudge (madwrf_opt = 2), the WRF route's own
+        # call at the same place in the step (dycore.py, solve_em.F:3641-3656:
+        # after the RK loop, before the microphysics): qc, qi and qs relax
+        # toward the advected tr_qc, tr_qi and tr_qs while the step starts
+        # earlier than madwrf_dt_nudge minutes.  Off, it returns at once.
+        from woof.core.madwrf_runtime import nudge as nudge_madwrf
+        nudge_madwrf(state, cfg)
         if int(cfg.mp_physics) == 96:
             # MADWRF_MP's scheme CASE is empty (dycore.py, the solve_em
             # order): only the common mp_zero_out hook acts, and no

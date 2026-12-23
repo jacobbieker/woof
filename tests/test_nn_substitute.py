@@ -407,6 +407,7 @@ def test_hex_attach_refuses_exact_mode_and_other_slots(tmp_path):
                                                                              n_levels=NZ)
     # The driver's own physics mode, and the aerosol-aware shortwave call, refuse too.
     for config, message in ((SimpleNamespace(mode="exact"), "physics mode is exact"),
+                            (SimpleNamespace(aerosol_radiation=object()), "aer_opt = 1 or 2"),
                             (SimpleNamespace(options={"config_microp_scheme": "mp_thompson_aerosols"}),
                              "aerosol-aware")):
         refused = SimpleNamespace(driver=SimpleNamespace(registry=native.driver.registry, config=config))
