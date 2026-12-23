@@ -7,6 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Tests: a nested step and a global hex step fail when they make a host transfer that is not on a list with its reason,
+  and on Metal when an operation falls back to NumPy. The guard found one: `cupy.putmask` with one value, which clips
+  negative scalars in each hex step, now runs on the GPU. Same words.
 - Fix: a `--nn` tap store that cannot be written (a full disk) now says which store, why, and that the recording
   is incomplete. It raised the storage library's own error. No result changes.
 
