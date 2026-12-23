@@ -192,3 +192,12 @@ def test_gfl_follows_the_referee_after_its_downdraft_gamma_overflows(levels):
             same |= np.isnan(x) & np.isnan(y)
         assert same.all(), (n, np.argwhere(~same)[:4].tolist())
     assert bool(np.isnan(want["rthcuten"]).any()) == (levels == 400)
+
+
+@pytest.mark.gpu
+def test_the_native_words_hold_in_fast_numerics():
+    """Fast is the production default and the battery pins strict: the same words, NaN columns included, in a fast child."""
+    pytest.importorskip("cupy")
+    from _numerics_child import run
+    run(__file__, ["test_gfl_replays_the_native_wrf480_columns_word_for_word",
+                   "test_gfl_follows_the_referee_after_its_downdraft_gamma_overflows"], "fast", "0")

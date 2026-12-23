@@ -51,10 +51,20 @@ device, so the switch changes nothing there.
 Refused by name: an LSM other than Noah (2) or Noah-MP (4); Noah's mosaic;
 an adaptive time step; an ensemble of more than one member; a run with more
 than one domain (WRF couples only a domain without nests, and WRF-Hydro
-holds one routing domain); checkpoints (``restart_interval_s > 0``: the
-routing state is not checkpointed), refused before the first step as #235
-does for the external ocean; Noah with urban physics (noah_column_hydro has
-no urban hand-over); the NextGen coupling at the same time.
+holds one routing domain); Noah with urban physics (noah_column_hydro has
+no urban hand-over); the NextGen coupling at the same time; a streamed
+([tiles]) inventory.
+
+Checkpoints carry the routing (woof.io.restart, ``wrf_hydro/``): the
+exchange planes and every array the routing keeps between exchanges
+(:meth:`WrfHydroSeam.checkpoint_arrays`), with its clocks and counters, so a
+forecast resumed from a checkpoint takes the same words as one never
+stopped.  A resume refuses, by name, a checkpoint whose WRF-Hydro tree,
+routing options, grids, steps, start or static domain differ from the
+run's, one that carries routing state into a run without ``--wrf-hydro``,
+and one without it into a run with ``--wrf-hydro`` unless the
+hydro.namelist names a RESTART_FILE (WRF's own way to restart the routing,
+which woof_wrf_hydro.restart_file reads and, every rst_dt minutes, writes).
 """
 
 from __future__ import annotations
@@ -260,11 +270,59 @@ class WrfHydroSeam:
 
     def exchange(self, fields) -> None:
         """wrf_drv_HYDRO after the surface driver: the routing reads SMOIS, SH2O,
-        INFXSRT and SOLDRAIN and writes SMOIS, SH2O and SFCHEADRT."""
+        INFXSRT and SOLDRAIN (and TSLB, which only its HYDRO_RST files carry)
+        and writes SMOIS, SH2O and SFCHEADRT."""
         p = self.planes
         self.routing.exchange(smois=fields["smois"], sh2o=fields["sh2o"],
                               infxsrt=p["infxsrt"], soldrain=p["soldrain"],
-                              sfcheadrt=p["sfcheadrt"])
+                              sfcheadrt=p["sfcheadrt"], tslb=fields.get("tslb"))
+
+    # -- checkpoints (woof.io.restart's ``wrf_hydro/`` namespace) -----------
+    def checkpoint_arrays(self) -> dict:
+        out = {f"lsm/{k}": v for k, v in self.planes.items()}
+        out.update({f"routing/{k}": v for k, v in self.routing.checkpoint_arrays().items()})
+        return out
+
+    def checkpoint_metadata(self) -> dict:
+        return {"lsm": self.lsm, "planes": sorted(self.planes),
+                "routing": self.routing.checkpoint_metadata()}
+
+    def validate_checkpoint(self, metadata, arrays) -> None:
+        """Raise ValueError naming what the checkpoint and this run do not share."""
+        if not isinstance(metadata, dict) or "routing" not in metadata:
+            raise ValueError("the checkpoint has no WRF-Hydro metadata")
+        if metadata.get("lsm") != self.lsm:
+            raise ValueError(f"the checkpoint couples sf_surface_physics = {metadata.get('lsm')}, "
+                             f"this run {self.lsm}")
+        for name in self.planes:
+            got = arrays.get(f"lsm/{name}")
+            if got is None or tuple(got.shape) != tuple(self.planes[name].shape):
+                raise ValueError(f"the checkpoint's WRF-Hydro exchange plane {name} is missing or "
+                                 "of another shape")
+        extra = sorted(k for k in arrays if k.startswith("lsm/")
+                       and k[4:] not in self.planes)
+        if extra:
+            raise ValueError(f"the checkpoint carries WRF-Hydro exchange planes {extra} this run "
+                             "does not")
+        self.routing.validate_checkpoint(
+            metadata["routing"], {k[8:]: v for k, v in arrays.items() if k.startswith("routing/")})
+
+    def restore_checkpoint(self, metadata, arrays, asarray) -> None:
+        for name, plane in self.planes.items():
+            plane[...] = asarray(arrays[f"lsm/{name}"])
+        self.routing.restore_checkpoint(
+            metadata["routing"], {k[8:]: v for k, v in arrays.items() if k.startswith("routing/")},
+            asarray)
+
+    def resume_from_file(self, elapsed_seconds) -> None:
+        """A resumed forecast whose checkpoint holds no routing state, the
+        routing restarted from its RESTART_FILE: its clock starts at the
+        resume time."""
+        self.routing.resume_clock(elapsed_seconds)
+
+    def restarts_from_file(self) -> bool:
+        """Whether the hydro.namelist names a RESTART_FILE (HYDRO_RST)."""
+        return bool(self.routing.restart_file)
 
     def history_fields(self) -> dict:
         """WRF's WRF_HYDRO history rows on the mass grid (Registry: SFCHEADRT,
@@ -297,11 +355,6 @@ def attach(driver, state, cfg, *, start_time=None, dzs=None) -> WrfHydroSeam | N
     if int(getattr(cfg, "grid_id", 1)) != 1:
         raise NotImplementedError("--wrf-hydro on a nest: WRF couples one domain without "
                                   "nests (refuse_multiple_domains)")
-    if float(getattr(cfg, "restart_interval_s", 0.0) or 0.0) > 0.0:
-        raise NotImplementedError(
-            "restart checkpoints of a run coupled to WRF-Hydro are not ported (the routing "
-            "state -- soil and surface heads on the routing grid, channel, lakes and "
-            "buckets -- is not checkpointed): set restart_interval_s = 0 in [experiment]")
     if lsm == 2 and int(getattr(cfg, "sf_surface_mosaic", 0) or 0) == 1:
         raise NotImplementedError("--wrf-hydro with Noah and sf_surface_mosaic = 1: the mosaic "
                                   "path (_run_noah_mosaic) has no WRF_HYDRO exchange")
