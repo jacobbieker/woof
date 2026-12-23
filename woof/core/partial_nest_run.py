@@ -59,8 +59,10 @@ updated top level, ``dt*(-rdnw*F)/C(mu_new)`` (``nest_top_scalar_face_flux``,
 ``nest_top_scalar_apply``), so q = const telescopes against the mass the
 acoustic loop moved through the interface.  The lateral frame carries every
 moist scalar (:func:`woof.core.nest_fields.nest_field_kinds`); the top zone
-relaxes the dynamics only.  NOT carried: hydrometeor sedimentation through
-the interface (the child's microphysics sees a lid there).
+relaxes the dynamics only.  Hydrometeor sedimentation through the interface
+is carried with ``carry_fallout`` (:mod:`woof.core.partial_nest_fall`);
+without it the child's microphysics sees a lid there, and a two-way band
+loses that water.
 
 Mass budget (``mass_correction``)
 ---------------------------------
@@ -203,6 +205,11 @@ temperature; an LES leaf whose interface lies below the melting level has
 none there.  Supercooled water in the band makes this unstable: the parent
 freezes it, keeps the ice, and the next feedback restores the water
 (:func:`woof.core.partial_nest.two_way_kept_ice_note` warns at load).
+With ``carry_fallout`` and ``nest_keeps_parent_ice`` the parent's
+microphysics is held on the levels and columns the band feeds back
+(:mod:`woof.core.nest_held`): the ice kept there moves with the wind only,
+what falls from above enters the band as rain, and the band's rain is the
+parent's at the ground.
 A full-depth Kessler nest under Thompson keeps the same species, with the
 parent's microphysics held under it (:mod:`woof.core.nest_held`).
 
@@ -251,7 +258,7 @@ from woof.config import RunConfig
 from woof.core.kernels import get_kernel
 from woof.core.microphysics_transition import FEEDBACK_KEPT_SPECIES
 from woof.core.partial_nest import (PartialNestBand, PartialNestRefused,
-                                    interface_pressure, validate_partial_nest)
+                                    band_holds_parent, interface_pressure, validate_partial_nest)
 from woof.core.partial_nest_dyn import (Interface, TopForcing, add_top_face_flux,
                                         calc_ww_top, prepare_top_substep)
 from woof.core.state import DTYPE, DomainState
@@ -591,6 +598,13 @@ class PartialNest:
         self.w_top_coupled = z(ny, nx) if child.has_msf else None
         #: The radiation call's extended column (partial_nest_physics).
         self.extended = None
+        #: The parent's microphysics is held under this band.
+        self.holds_parent = band_holds_parent(band, pcfg, ccfg)
+        #: The parent's rain and ice through the interface, or None.
+        self.fall = None
+        if band.carry_fallout and self.species:
+            from woof.core.partial_nest_fall import attach
+            self.fall = attach(self)
         self.stats = {"forces": 0, "child_steps": 0, "feedbacks": 0,
                       "parent_seconds": 0.0, "child_seconds": 0.0,
                       "coupling_seconds": 0.0}
@@ -852,6 +866,8 @@ class PartialNest:
         from woof.core import dycore
         t0 = time.perf_counter()
         top = ChildTop(self, child_clock)
+        if self.fall is not None:
+            self.fall.enter()
         self.frac_now = top.into
         dycore.step(self.child, self.ccfg, partial_top=top, **step_kwargs)
         self.frac_now = top.into + float(self.ccfg.dt) / float(self.pcfg.dt)
@@ -1059,6 +1075,14 @@ class ChildTop:
             return
         c, cfg = n.child, n.ccfg
         n2 = cfg.ny * cfg.nx
+        if n.holds_parent:
+            # The parent has frozen the rain above, so the mean with it is half
+            # of what the parent lifts out of the band, and the rest would be
+            # made from nothing: an outgoing face carries the band's own value.
+            cp, out = _xp(), ww_m[cfg.nz] < DTYPE(0.0)
+            for i, name in enumerate(n.species):
+                if name in ("qc", "qr"):
+                    n.q_above[i] = cp.where(out, getattr(c, name)[cfg.nz - 1], n.q_above[i])
         kernel = _kernel_d4("nest_top_scalar_face_flux")
         for i, name in enumerate(n.species):
             kernel(_blocks(n2), (_THREADS,),
@@ -1158,6 +1182,10 @@ def run(nests, *, run_seconds: float, time_step: int,
     for n in range(1, len(nests)):
         if nests[n].parent is not nests[n - 1].child:
             raise PartialNestRefused("a chain's band n must be band n-1's child")
+    if any(n.holds_parent for n in nests):
+        raise PartialNestRefused(
+            "a band that holds its parent's microphysics (Kessler under Thompson "
+            "with carry_fallout) steps through woof.core.model.execute_experiment")
     root = nests[0]
     exp = chain_experiment(root.pcfg, [(n.band, n.ccfg) for n in nests],
                            run_seconds=run_seconds, time_step=time_step,
@@ -1209,12 +1237,20 @@ class PartialNestCoupler:
         #: The band's node, as NestCoupler holds its own: a run resumed at
         #: its stop tick writes its receipt without a FORCE.
         self.child_node = node
+        #: woof.core.nest_held's edge protocol: the parent's scheme is held
+        #: on the levels and columns the band feeds back.
+        self.holds_parent_microphysics = nest.holds_parent
+        self.held_levels = slice(0, nest.k)
+        self.registrations = {"m": nest.regs[""]}
         self.force_count = 0
         self.first_parent_ticks = self.last_parent_ticks = None
         self.first_parent_step = self.last_parent_step = None
 
     def force(self, node) -> None:
         self.nest.force(node.clock, node.parent.clock)
+        if self.holds_parent_microphysics:
+            from woof.core.nest_held import mark_rain
+            mark_rain(self)
         node.clock.mark_force()
         ticks, step = int(node.parent.clock.ticks), int(node.parent.clock.step_count)
         if self.first_parent_ticks is None:
@@ -1307,6 +1343,21 @@ class PartialNestCoupler:
         self.nest.feedback()
         if self.surface is not None and self.nest.band.feedback:
             self._surface_feedback(node)
+        if self.holds_parent_microphysics:
+            from woof.core.nest_held import deliver_rain
+            if self.surface is None:
+                self._rain_total(node)
+            deliver_rain(self)
+
+    def _rain_total(self, node) -> None:
+        """RAINNC under a holding band without surface feedback (the
+        idealized tree): the band's, as WRF feeds it back."""
+        from woof.core.nest_interp import copy_fcn
+        total = node.state.existing_scratch("mp_rainnc")
+        target = node.parent.state.existing_scratch("mp_rainnc")
+        if total is not None and target is not None:
+            copy_fcn(target, total, self.registrations["m"],
+                     spec_zone=node.cfg.run.spec_zone)
 
     def _surface_feedback(self, node) -> None:
         """The full-depth coupler's non-atmospheric feedback (its

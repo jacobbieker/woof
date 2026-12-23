@@ -737,6 +737,9 @@ def restart_identity_payload(exp) -> dict:
         # its interface.
         if domain.get("partial_nest") is None:
             domain.pop("partial_nest", None)
+        elif not domain["partial_nest"].get("carry_fallout", True):
+            # Off is the band of the checkpoints written before the key.
+            domain["partial_nest"].pop("carry_fallout")
         # A follower's reach bound takes the same convention one level
         # down: its default (None) drops out so every follower fingerprint
         # written before the key existed is unchanged, and a DECLARED
@@ -999,6 +1002,9 @@ def restart_identity_payload(exp) -> dict:
         # Per-cell cumulus spacing (opt-in): false is every earlier fingerprint.
         if run.get("cumulus_cell_dx", False) is False:
             run.pop("cumulus_cell_dx", None)
+        # Per-cell spacing on hex meshes: unset on every lat-lon run.
+        if run.get("physics_cell_dx") is None:
+            run.pop("physics_cell_dx", None)
         # The solar generation: wrf_461 is what every earlier fingerprint
         # ran, so it is omitted; the WRF 4.8 default is bound by name.
         if run.get("solar_generation", "wrf_461") == "wrf_461":

@@ -184,7 +184,7 @@ def test_the_length_is_a_number_in_correct_mode(tmp_path, reference, monkeypatch
         nn = np.append(0.0, given["nn"][c, :n][::-1])
         tke = out["state/gotmTKETopOfCell@2"][c, k]
         up, down = _up_and_down(nn, h, tke, n - k)
-        limit = np.sqrt(2.0 * 0.27**2 * tke / nn[n - k]) if nn[n - k] > 0.0 else np.inf
+        limit = np.sqrt(2.0 * 0.53**2 * tke / nn[n - k]) if nn[n - k] > 0.0 else np.inf
         assert out[key][c, k] == pytest.approx(min(np.sqrt(up * down), limit), rel=1e-6)
 
 

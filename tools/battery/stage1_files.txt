@@ -1363,6 +1363,7 @@ tests/test_ad_regen.py
 # sources, every file in kernels/reach/ is accounted for, offered means every check passed, and
 # load() refuses a refused kernel by name.
 tests/test_ad_reach.py
+tests/test_ad_recorded_launches.py
 # 3.0.7: the regional adjoint (seams inert until attached, refusals by name, generated-kernel
 # source pins and wording, written-down kernel outputs).
 tests/test_ad_regional_seams.py
@@ -1466,6 +1467,8 @@ tests/test_single_domain_runtime_source_identity_recheck.py
 # source audit rather than a race, because 3 in 8 is green most of the
 # time for the wrong reason.  CPU-only, no cupy, ~1 s.
 tests/test_netcdf_session_serialization.py
+# A process started beside a netCDF write kept HDF5's lock on the finished file (Errno -101).  CPU-only, ~10 s.
+tests/test_netcdf_process_start_race.py
 # The per-domain wrfout writers.  The adaptive-timestep cut added
 # `configured_dt` to the writer's global attributes -- the only place the
 # step a run was ASKED for survives, since the live one moves every root
@@ -5010,6 +5013,8 @@ tests/test_zarr_http_timeout.py
 tests/test_zarr_reader_contract.py
 tests/test_nextgen_configuration.py
 tests/test_every_test_file_is_listed.py
+# The program that writes the device shard's missing rows (tools/battery/record_gpu_shard.py): rows placed in shard 1, sorted.
+tests/test_record_gpu_shard.py
 # 3.0.16: green on Linux, red in the emulated Windows CPU job (no natives, no cupy) on 15 Dec 2026: a case
 # needing cupy says so (requires_cupy), one needing a native is on stage1_windows_known.txt.
 tests/test_cyclone_acquisition.py
@@ -5146,3 +5151,36 @@ tests/test_hex_renderer_map_work.py
 tests/test_go_fetches_its_geography.py
 tests/test_hex_offsets_64bit.py
 tests/test_column_offsets_64bit.py
+# Host tests that were on no list until 23 Dec 2026 (found by tests/test_every_test_file_is_listed.py); each was run
+# alone on Linux and macOS before it was listed.
+tests/test_aifs_dynamical_intermediate.py
+tests/test_branch_key.py
+tests/test_cell_growth.py
+tests/test_column_workspace_units.py
+tests/test_core_1024_levels.py
+tests/test_cumulus_cell_dx.py
+tests/test_earth2_members_analysis_ic.py
+tests/test_ensemble_spread_skill_weights.py
+tests/test_ensemble_training_archive.py
+tests/test_globe_exchange_oracle.py
+tests/test_hex_dfi.py
+tests/test_hex_fire_patch.py
+tests/test_hex_kf_start_state.py
+tests/test_hex_one_card_checkpoints.py
+tests/test_hex_regional_kernel_pin.py
+tests/test_hex_var_4dvar.py
+tests/test_hex_var_fourd.py
+tests/test_hex_var_fulltl.py
+tests/test_hex_var_h2e.py
+tests/test_metal_tier_census.py
+tests/test_ml_da_members.py
+tests/test_nn_run_receipt.py
+tests/test_physics_cell_dx.py
+tests/test_probe_connections_reentry.py
+tests/test_radtran_parametric_aerosol.py
+tests/test_radtran_twostream_lambert.py
+tests/test_rcon_metal_refusal.py
+tests/test_restart_seam_slope_absent.py
+tests/test_var_adaptive_forecast.py
+tests/test_weighted_scores.py
+tests/test_hex_topo_shortwave_v842.py
