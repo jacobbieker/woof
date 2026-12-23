@@ -750,8 +750,10 @@ is WRF's. It is not a WRF namelist key; set it in the TOML.
 `nest_keeps_parent_ice` (default `true` in correct mode, `false` in exact
 mode or with the correction umbrella off; finding FQ22) is set on a two-way
 Kessler nest (`mp_physics = 1`) whose parent runs Thompson
-(`mp_physics = 8`), a pair WRF does not allow. It must cover the full depth;
-a partial-depth band ignores the key. The nest carries no ice. With
+(`mp_physics = 8`), or on a two-way WSM5 nest (`mp_physics = 4`) whose parent
+carries graupel or hail. WRF allows neither pair. The nest
+must cover the full depth; a partial-depth band ignores the key. A Kessler nest carries no
+ice, and a WSM5 nest no graupel, so there "ice" below means graupel and hail. With
 `true` its feedback leaves the parent's cloud ice, snow and graupel alone,
 and the parent's microphysics is held on exactly the columns the nest feeds
 back, because the parent would otherwise freeze the nest's supercooled water
@@ -884,7 +886,7 @@ likewise. In correct mode, or under `"all"`, these are on:
   (`ra_lw_physics = 1`), `diff_6th_rate_per_second = true`
   (`diff_6th_opt = 1` or `2`), `wdm7_rain_fall_conserves_water = true`
   (`mp_physics = 26`, `wdm7_version = "wrf_481"`) and
-  `nest_keeps_parent_ice = true` (`mp_physics = 1` on a nest).
+  `nest_keeps_parent_ice = true` (`mp_physics = 1` or `4` on a nest).
 - Hex regional route: `--undriven-species-boundary wrf-flow-dependent`
   (a regional run, `--lbc-dir`, on the WOOF-physics one-card drivers; it
   stays off on local time stepping, partial nest and the partitioned
@@ -1580,7 +1582,7 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 | `afwa_ptype_cloud_top_intent` | AFWA precipitation type (`afwa_ptype_opt = 1`) | FQ18 | the cloud top is the first level from the top above 80% RH (re-taken only after a level at or below 70% ends the layer), not WRF's `.and./.eqv.` reading that re-takes it at every level that is not a saturated continuation |
 | `rrtm_lw_cold_cloud_ice` | RRTM longwave (`ra_lw_physics = 1`) under WSM3 or Eta Ferrier | FQ19 | cloud below 273.15 K is radiated as ice, not dropped (WRF overwrites the re-phased ice with the zero dummy `QI3D`) |
 | `wdm7_rain_fall_conserves_water` | WDM7 (`mp_physics = 26`, `wdm7_version = "wrf_481"`) | FQ21 | the rain fall hands each level the rain the level above gave up, where WRF 4.8.1 caps it by what that level still holds and loses the rest |
-| `nest_keeps_parent_ice` | two-way Kessler nest (`mp_physics = 1`, `nested = true`) under Thompson (`mp_physics = 8`) | FQ22 | the nest leaves the parent its ice, and the parent's microphysics is held on the columns the nest feeds back; off, the nest's zero ice is written over the parent's |
+| `nest_keeps_parent_ice` | two-way Kessler nest (`mp_physics = 1`, `nested = true`) under Thompson (`mp_physics = 8`), or WSM5 nest (`mp_physics = 4`) under a parent with graupel or hail | FQ22 | the nest leaves the parent its ice, and the parent's microphysics is held on the columns the nest feeds back; off, the nest's zero ice is written over the parent's |
 | `diff_6th_rate_per_second` | sixth-order filter (`diff_6th_opt = 1, 2`) | FQ20 | the filter factor is the fraction removed per step at WRF's step guideline (6 s per km) and is composed over the run's `dt`, so the damping per second does not depend on `dt` (WRF's per-step fraction damps as `1/dt`) |
 
 A checkpoint resumes only under the arithmetic it was written with; a

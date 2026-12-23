@@ -248,7 +248,7 @@ def test_a_full_depth_kessler_leaf_with_obstacles_under_thompson(feedback):
     assert float(root.qi.min()) == 0.0
 
 
-def test_only_a_kessler_child_of_thompson_leaves_parent_species_alone():
+def test_a_kessler_child_leaves_only_thompsons_species_alone():
     from woof.config import RunConfig
     from woof.core.microphysics_transition import (
         PORTED_MP_PHYSICS, feedback_kept_species)
@@ -257,7 +257,8 @@ def test_only_a_kessler_child_of_thompson_leaves_parent_species_alone():
     cfg = {mp: RunConfig(**base, mp_physics=mp) for mp in PORTED_MP_PHYSICS}
     got = {(child, parent): feedback_kept_species(cfg[parent], cfg[child])
            for child in cfg for parent in cfg}
-    assert {pair: kept for pair, kept in got.items() if kept} == {
+    # (WSM5, mp_physics = 4, lacks graupel: tests/test_nest_held.py.)
+    assert {pair: kept for pair, kept in got.items() if kept and pair[0] != 4} == {
         (1, 8): ("qi", "qs", "qg", "ni")}
 
 
