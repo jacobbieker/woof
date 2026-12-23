@@ -6243,7 +6243,7 @@
    },
    {
     "file": "woof/core/column_workspace.py",
-    "sha256": "8c7d89b8607292fd419d800dc7c7ce322659629421e8782710806baafeda9870"
+    "sha256": "95a6886ae0b4d7b5620da126c495a9536d0f1a6c564c77306ec3e7e8c241610c"
    },
    {
     "file": "woof/core/cr_cbrt.py",
@@ -6371,7 +6371,7 @@
    },
    {
     "file": "woof/core/kernels/__init__.py",
-    "sha256": "5f4651db072357a6056458214aa57aa3b218725eb29df5c0c7d51b84cd140d67"
+    "sha256": "de1418c0e6bf4f76e4ef069bbeeb06ddbc00d6e4c3a2301dce017a0d3af84838"
    },
    {
     "file": "woof/core/kernels/no_ftz.py",
@@ -6531,7 +6531,7 @@
    },
    {
     "file": "woof/core/preflight.py",
-    "sha256": "98388088b0f70ec601c8d278e61ef53ce3499292f872a0c28f2e58c989a6625f"
+    "sha256": "e7d8fd9cefd563d30e1b87767e47f007db344ed038a581315729e4f8305cc31d"
    },
    {
     "file": "woof/core/refl.py",
