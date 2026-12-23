@@ -13991,6 +13991,26 @@ def _pack(fields, values, device):
         metadata[offset:offset+1]=value.storage[value.offset:value.offset+1]
     return metadata
 
+_ORACLE_LOCAL_REFERENCE = None
+
+
+def metal_source():
+    """CUDA_SOURCE for the Metal translator: the oracle-local SAVE hooks bind to their defaults.
+
+    ``diff = (oracle_locals && oracle_locals[N]) ? *(T*)oracle_locals[N] : default`` lets a column-witness
+    replay seed a SAVE local from an oracle table (launch_boundary's ``local_state``); a forecast passes none,
+    so it is always ``default``.  Metal cannot hold one reference that may name a device word or a thread
+    word, so the Metal unit binds the default directly.  The forecast's words are unchanged.
+    """
+    import re
+    global _ORACLE_LOCAL_REFERENCE
+    if _ORACLE_LOCAL_REFERENCE is None:
+        _ORACLE_LOCAL_REFERENCE = re.compile(
+            r'\(oracle_locals && oracle_locals\[(\d+)\]\) \? \*reinterpret_cast<[\w ]+\*>'
+            r'\(oracle_locals\[\1\]\) : (\w+)')
+    return _ORACLE_LOCAL_REFERENCE.sub(lambda m: m.group(2), CUDA_SOURCE)
+
+
 @lru_cache(maxsize=None)
 def _module(device):
     import cupy as cp
@@ -14001,7 +14021,7 @@ def _module(device):
         # Metal: the facade translates the unit to Metal Shading Language (docs/dev/mlx-backend.md)
         # and its RawModule keeps the requested numeric flags; the descriptor tables carry
         # device addresses, which the facade resolves at launch.
-        return cp.RawModule(code=CUDA_SOURCE,options=_hex_numerics.options(COMPILE_OPTIONS)+('-I'+str(directory),))
+        return cp.RawModule(code=metal_source(),options=_hex_numerics.options(COMPILE_OPTIONS)+('-I'+str(directory),))
     with cp.cuda.Device(device):
         import os
         artifact=os.environ.get('HEX_CAM_CUDA_ARTIFACT')
