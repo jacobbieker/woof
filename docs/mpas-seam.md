@@ -170,6 +170,11 @@ seam = run_mpas_column_batch(
   2026-12-23; `True` gives `dx_column_m` to every selected scheme that has
   the option. This seam carries no ELVMAX, so `gwd_opt = 1` runs here with
   `gwdo_version = "wrf_471"` only.
+  - `True` also gives `dx_column_m` to the subgrid gust of the surface layers
+    `sf_sfclay_physics` 1, 5, 7 and 91; unset they read `dx_m`. The gust is 0
+    up to 5 km and grows with the spacing (0.32 m/s at 10 km, 0.46 m/s at
+    20 km). MPAS v8.4.2 passes the MM5, revised MM5 and MYNN surface layers
+    each cell's spacing; Pleim-Xiu is not in MPAS.
   - `gwd_opt = 1`: the wave stress, its saturation limit and the flow
     blocking all go as 1/dx, so the profile keeps its shape and the stress
     scales with the cell. `gwd_opt = 3` (GSL) also tapers its large-scale

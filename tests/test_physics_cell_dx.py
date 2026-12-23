@@ -126,9 +126,16 @@ def test_both_drags_are_admitted(gwd_opt):
     assert suite.column_physics_plan(_physics(gwd_opt=gwd_opt)).config.physics_cell_dx is True
 
 
+@pytest.mark.parametrize("option", ["revised-mm5", "classic-mm5", "mynn", "pleim-xiu"])
+def test_the_surface_layers_with_a_gust_are_admitted(option):
+    physics = dict(cases.selections(("surface_layer",))[f"surface_layer.{option}"], physics_cell_dx=True)
+    assert suite.column_physics_plan(physics).config.physics_cell_dx is True
+
+
 def test_a_run_where_nothing_reads_it_is_refused():
+    physics = dict(cases.selections(("surface_layer",))["surface_layer.gfs"], physics_cell_dx=True)
     with pytest.raises(ValueError, match="no selected scheme reads it"):
-        suite.column_physics_plan(_physics(gwd_opt=0))
+        suite.column_physics_plan(physics)
 
 
 def test_a_value_that_is_not_a_bool_is_refused():
@@ -146,6 +153,20 @@ def test_exact_mode_takes_it(monkeypatch):
 def test_the_scalar_is_returned_untouched_when_off():
     cfg = _cfg(physics_cell_dx=False)
     assert cell.physics_dx(cfg, None, (1, 4)) is cfg.dx
+
+
+def test_the_perturbed_mynn_surface_unit_takes_a_column_spacing():
+    from woof.core.spp_kernel_sources import specialized_source
+    source = specialized_source("mynn_surface", defines=(("PHYSICS_CELL_DX", 1),))
+    for arm in ("dx_column, int itimestep", "real dx, int itimestep"):
+        assert "pattern_spp_pbl)" in source.split(arm, 1)[1][:160], arm
+
+
+def test_the_open_water_pass_on_sea_ice_reads_the_column_spacing():
+    import inspect
+
+    from woof.hex import arwen_seaice
+    assert "cfg.dx" not in inspect.getsource(arwen_seaice)
 
 
 def test_the_switch_without_a_column_spacing_is_refused():

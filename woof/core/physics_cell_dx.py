@@ -18,8 +18,10 @@ This is what MPAS does: v8.4.2 hands both drags ``dx_p = len_disp /
 meshDensity**0.25`` per cell (mpas_atmphys_driver_gwdo.F:533,765,788).  WRF
 hands ``gwdo`` an array, ``dx2d``, but fills it with the one DX
 (module_physics_init.F:5870-5892 at v4.8.1), and ``gwdo_gsl`` the scalar,
-which is right on its own uniform grid.  Cumulus has its own switch,
-``cumulus_cell_dx`` (:mod:`woof.core.cumulus_cell_dx`).
+which is right on its own uniform grid.  MPAS also hands its MM5, revised
+MM5 and MYNN surface layers each cell's spacing.  Pleim-Xiu is not in MPAS:
+there ``true`` leaves WRF's words in exact mode too.  Cumulus has its own
+switch, ``cumulus_cell_dx`` (:mod:`woof.core.cumulus_cell_dx`).
 """
 from __future__ import annotations
 
@@ -30,6 +32,10 @@ CELL_DX_DEFINE = "#define PHYSICS_CELL_DX 1\n"
 SERVED = {
     ("gwd_opt", 1): "the KIM/YSU orographic drag",
     ("gwd_opt", 3): "the GSL orographic drag",
+    ("sf_sfclay_physics", 1): "the revised MM5 surface layer's subgrid gust",
+    ("sf_sfclay_physics", 5): "the MYNN surface layer's subgrid gust",
+    ("sf_sfclay_physics", 7): "the Pleim-Xiu surface layer's subgrid gust",
+    ("sf_sfclay_physics", 91): "the MM5 surface layer's subgrid gust",
 }
 
 #: The ``gwd_opt`` values whose drag reads each cell's spacing when the key is unset.

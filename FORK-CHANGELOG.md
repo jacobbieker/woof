@@ -207,6 +207,8 @@ releases and is kept as upstream wrote it.
   Thompson at the mesh bind ("has no vertical-bound row for the hex column"), the `held_suarez`,
   `rrfs_v2_tempo_candidate` and `tempo_edmf` suites included. A scheme on the generic column seam
   is bounded by the engine's own vertical preflight again; TEMPO is held to its 256 levels at the bind.
+- `physics_cell_dx = true` (hex meshes) also gives the subgrid gust of `sf_sfclay_physics` 1, 5, 7 and 91 each
+  cell's own spacing, as MPAS does for its surface layers. Off unless `true`. No default change.
 - **Changes results** on graded hex meshes: the GSL orographic drag (`gwd_opt = 3`) of the column seam reads each
   cell's own spacing by default too, in correct and exact mode. It runs in the suites `rrfs_v2_dev`,
   `rrfs_v2_tempo_candidate` and `tempo_edmf`, and where `config_gwdo_scheme=bl_ugwp_gwdo` is given to a column suite.
