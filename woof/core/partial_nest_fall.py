@@ -71,6 +71,10 @@ def refuse(pcfg, ccfg) -> None:
             f"carry_fallout with mp_physics {pair[1]} in the band under {pair[0]}: "
             "carried for Thompson (8, 28, 38), Morrison (10) or Kessler (1) in both, "
             "and for Kessler under Thompson (8)")
+    if pair[0] in (28, 38) and getattr(pcfg, "thompson_version", "wrf_461") == "wrf_39_noaa":
+        raise PartialNestRefused(
+            "carry_fallout with thompson_version = 'wrf_39_noaa' and mp_physics 28: its "
+            "rain and ice fall in place and are not measured")
     if pair[0] == 8:
         from woof.thompson_generations import CLASSIC_GENERATIONS
         version = getattr(pcfg, "thompson_version", "wrf_461")
@@ -100,8 +104,8 @@ def default_choice(band, pcfg, ccfg):
         why = "carry_fallout is off with nest_keeps_parent_ice = false"
     try:
         refuse(pcfg, ccfg)
-    except PartialNestRefused:
-        why = f"carry_fallout does not support mp_physics {pair[1]} in the band under {pair[0]}"
+    except PartialNestRefused as error:
+        why = str(error)
     if why is not None:
         return False, (
             f"rain and ice that fall through the top of this partial-depth band are lost "
@@ -298,13 +302,13 @@ def after(state) -> None:
 
 def before_tendencies(state, planes, col0=0) -> None:
     """:func:`before` for a fallout pass that adds to tendencies."""
-    for fall in getattr(state, ATTR, ()):
+    for fall in getattr(state, ATTR, ()) if planes else ():
         fall.before_tendencies(planes, col0)
 
 
 def after_tendencies(state, planes, dt, col0=0, active=None) -> None:
     """The call behind :func:`before_tendencies`."""
-    for fall in getattr(state, ATTR, ()):
+    for fall in getattr(state, ATTR, ()) if planes else ():
         fall.after_tendencies(planes, col0, dt, active)
 
 

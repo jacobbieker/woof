@@ -34,11 +34,11 @@ import numpy as np
 import cupy as cp
 
 from woof.config import RunConfig
-from woof.core import constants as c
+from woof.core import constants as c, partial_nest_fall
 from woof.core.kernels import get_kernel
 from woof.core.morrison_constants import (NWORK, SCRATCH_INT_SURFACE_SLOTS,
                                            SCRATCH_VOLUME_SLOTS,
-                                           SCRATCH_WORK_SLOT, WORK_T3D,
+                                           SCRATCH_WORK_SLOT, WORK_FALLOUT, WORK_T3D,
                                            rimed_ice_constants,
                                            work_chunk_columns,
                                            work_slot_shape)
@@ -124,7 +124,8 @@ def launch_morrison(theta, qv, qc, qr, qi, qs, qg,
                     qrcuten=None, qscuten=None, qicuten=None,
                     morr_rimed_ice: int = 1,
                     columns_per_call=None, t1d_out=None,
-                    _work_scratch=None, _ltrue_scratch=None):
+                    _work_scratch=None, _ltrue_scratch=None,
+                    fallout_state=None):
     """Launch one WRF Morrison call over an FP32 column batch.
 
     Atmospheric and hydrometeor arrays are ``(nz, ny, nx)``; accumulated,
@@ -145,6 +146,9 @@ def launch_morrison(theta, qv, qc, qr, qi, qs, qg,
     WORK stack holds NWORK (nz, columns) planes for one call's columns.
     ``t1d_out``, an (nz, ny, nx) array, receives the post-call
     temperature (WRF's T1D, WORK plane ``WORK_T3D``) of every column.
+
+    ``fallout_state``: the state whose partial-depth bands measure this
+    call's fallout (woof.core.partial_nest_fall), or ``None``.
 
     Returns the WORK stack of the last call; for a one-call launch it is
     shaped ``(NWORK * nz, ny, nx)`` and its plane ``WORK_T3D`` holds T1D.
@@ -230,12 +234,19 @@ def launch_morrison(theta, qv, qc, qr, qi, qs, qg,
             (theta, pii, pressure, qv, qc, qr, qi, qs, qg, nc, nr, ni, ns,
              ng, qrcu, qscu, qicu, np.int32(has_cu), rho, flat_work, ltrue,
              DTYPE(dt), rimed) + span)
+        falling = {}
+        if fallout_state is not None:
+            falling = {name: flat_work[p * nlocal:(p + 1) * nlocal]
+                       for name, p in WORK_FALLOUT.items()}
+            partial_nest_fall.before_tendencies(fallout_state, falling, col0)
         sediment(
             (column_blocks,), (_SEDIMENT_TPB,),
             (pressure, dz, rho, qc, qr, qi, qs, qg, nc, nr, ni, ns, ng,
              flat_work, ltrue, rainnc, rainncv, snownc, snowncv, graupelnc,
              graupelncv, sr, DTYPE(dt), rimed, np.int32(nz), np.int32(ncol),
              np.int32(col0), np.int32(ccols)))
+        if falling:
+            partial_nest_fall.after_tendencies(fallout_state, falling, dt, col0, ltrue)
         finalize(
             (cell_blocks,), (_CELL_TPB,),
             (theta, pii, pressure, rho, qv, qc, qr, qi, qs, qg, nc, nr, ni,
@@ -337,7 +348,9 @@ def apply(state: DomainState, cfg: RunConfig, dt: float, *,
                     morr_rimed_ice=cfg.morr_rimed_ice,
                     columns_per_call=work_chunk_columns(ny * nx, nz),
                     t1d_out=t1d,
-                    _work_scratch=work, _ltrue_scratch=ltrue)
+                    _work_scratch=work, _ltrue_scratch=ltrue,
+                    fallout_state=(state if getattr(state, partial_nest_fall.ATTR, ())
+                                   else None))
     if refl_10cm_due:
         from woof.core.refl import (launch_refl10cm_morrison,
                                      morrison_refl_melting_for,

@@ -14,7 +14,8 @@ import pytest
 from conftest import requires_gpu
 from test_partial_nest_run import _skip_strict
 
-PAIRS = {"thompson": (8, 8), "kessler": (1, 1), "kessler_under_thompson": (8, 1)}
+PAIRS = {"thompson": (8, 8), "kessler": (1, 1), "kessler_under_thompson": (8, 1),
+         "thompson_aerosol": (28, 28), "thompson_hail": (38, 38), "morrison": (10, 10)}
 WATER = ("qv", "qc", "qr", "qi", "qs", "qg")
 
 
@@ -29,10 +30,14 @@ def falling_band(parent_mp, child_mp, *, build=None, **band):
     p, k = nest.parent, nest.k
     above = slice(k - 2, k + 4)
     p.qr[above] = 2e-3
-    if parent_mp == 8:
+    if parent_mp != 1:
         p.nr[above] = 2e3
         p.qs[above], p.qg[above] = 5e-4, 1e-3
         p.qi[above], p.ni[above] = 1e-4, 1e5
+    if parent_mp == 10:
+        p.ns[above], p.ng[above] = 5e3, 1e3
+    if parent_mp == 38:
+        p.ng[above], p.qvolg[above] = 1e3, 2e-6
     p.qr[above, :, ::2] *= np.float32(0.5)       # not uniform
     return nest
 
@@ -57,9 +62,11 @@ def test_what_is_not_measured_is_refused_by_name():
     from types import SimpleNamespace as NS
     from woof.core.partial_nest import PartialNestRefused
     from woof.core.partial_nest_fall import refuse
+    with pytest.raises(PartialNestRefused, match="wrf_39_noaa"):
+        refuse(*(NS(mp_physics=28, thompson_version="wrf_39_noaa"),) * 2)
     for pair in PAIRS.values():
         refuse(NS(mp_physics=pair[0]), NS(mp_physics=pair[1]))
-    for pair in ((6, 6), (10, 10), (1, 8)):
+    for pair in ((6, 6), (28, 8), (1, 8)):
         with pytest.raises(PartialNestRefused, match="carry_fallout"):
             refuse(NS(mp_physics=pair[0]), NS(mp_physics=pair[1]))
 
@@ -188,7 +195,7 @@ def test_the_band_gains_what_the_parent_drops(pair):
     _skip_strict()
     from woof.core.constants import CP, P0, RCP
     from woof.core.microphysics import apply as apply_microphysics
-    from woof.core.partial_nest_fall import LFUS
+    from woof.core.partial_nest_fall import LFUS, NUMBER_OF, fields_of
     parent_mp, child_mp = PAIRS[pair]
     nest = falling_band(parent_mp, child_mp, carry_fallout=True)
     fall, c = nest.fall, nest.child
@@ -196,18 +203,18 @@ def test_the_band_gains_what_the_parent_drops(pair):
     apply_microphysics(nest.parent, nest.pcfg, float(nest.pcfg.dt))
     lost = before - _water_above(nest)
     flux = {n: _host(v) for n, v in fall.flux.items()}
-    fell = sum(v for n, v in flux.items() if n.startswith("q"))
+    fell = sum(v for n, v in flux.items() if n in WATER)
     # Columns only exchange water through their faces: the levels above lost
     # what fell, whatever changed phase there.
     assert fell.min() > 0.0
     np.testing.assert_allclose(fell, lost, rtol=2e-3)
-    if parent_mp == 8:
+    if parent_mp != 1:
         assert all(flux[n].max() > 0.0 for n in ("qr", "qs", "qg", "qi"))
-        for q, n in (("qr", "nr"), ("qi", "ni")):
+        for q, n in NUMBER_OF[parent_mp].items():
             assert (flux[n][flux[q] > 0] > 0).all()
 
     top, r = nest.k - 1, nest.band.parent_grid_ratio
-    names = [n for n in WATER + ("ni", "nr", "thp") if getattr(c, n, None) is not None]
+    names = [n for n in dict.fromkeys(WATER + fields_of(parent_mp) + ("thp",)) if getattr(c, n, None) is not None]
     old = {n: _host(getattr(c, n)) for n in names}
     exner = (_host(c.p[top]) / P0) ** RCP
     for _ in range(fall.ratio + 1):               # one too many adds nothing
@@ -220,14 +227,37 @@ def test_the_band_gains_what_the_parent_drops(pair):
             * abs(float(c.dnw[top])))
     inner = (slice(1, -1), slice(1, -1))
     entered = np.kron(fell, np.ones((r, r)))
-    got = sum(gain[n][top] for n in names if n.startswith("q")) * mass
+    got = sum(gain[n][top] for n in names if n in WATER) * mass
     np.testing.assert_allclose(got[inner], entered[inner], rtol=2e-3)
     if child_mp == parent_mp:
         assert not gain["thp"].any()
+        for n in fields_of(parent_mp):
+            np.testing.assert_allclose((gain[n][top] * mass)[inner],
+                                       np.kron(flux[n], np.ones((r, r)))[inner],
+                                       rtol=2e-2, atol=1e-6 * max(flux[n].max(), 1e-30))
         return
     ice = np.kron(sum(flux[n] for n in ("qi", "qs", "qg")), np.ones((r, r)))
     heat = -gain["thp"][top] * exner * CP * mass
     np.testing.assert_allclose(heat[inner], LFUS * ice[inner], rtol=2e-2)
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_morrisons_fallout_does_not_depend_on_its_column_chunks(monkeypatch):
+    _skip_strict()
+    from woof.core import morrison, morrison_constants
+    from woof.core.microphysics import apply as apply_microphysics
+    flux = []
+    for chunk in (None, 37):
+        if chunk:
+            for module in (morrison, morrison_constants):
+                monkeypatch.setattr(module, "work_chunk_columns", lambda ncol, nz=None: chunk)
+        nest = falling_band(10, 10, carry_fallout=True)
+        apply_microphysics(nest.parent, nest.pcfg, float(nest.pcfg.dt))
+        flux.append({n: _host(v) for n, v in nest.fall.flux.items()})
+    for n, whole in flux[0].items():
+        assert whole.max() > 0.0 or n == "qc", n
+        np.testing.assert_array_equal(whole, flux[1][n])
 
 
 @requires_gpu
