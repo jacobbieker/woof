@@ -2813,6 +2813,7 @@ tests/test_mpas_ocean_split_step_dry_parity.py
 tests/test_mpas_ocean_units_parity.py
 tests/test_nest_held.py
 tests/test_partial_nest_fall.py
+tests/test_partial_nest_memory.py
 tests/test_physics_cell_dx_gpu.py
 tests/test_radtran_refusals.py
 tests/test_route_host_transfers_gpu.py

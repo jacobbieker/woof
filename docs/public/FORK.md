@@ -2139,6 +2139,21 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   (5) and RUC (9) run on both backends, ungraded because the baseline
   has no run on that init; Pleim-Xiu (no `landusef` in the surface
   statics) and SSiB (3 levels) are refused by name.
+  A third file (`option-matrix-summer.json`) has the CUDA rows again on a
+  5 km, 149-level summer convection case (3,531 cells, 1 h). 90 of its 102
+  rows run within the baseline's budget tolerances and 11 are refused by name. New against the first file:
+  KF-CuP, RUC (on the case's four soil levels) and mp38 run.
+  EEPS stops with non-finite fields after 34 minutes; the cause is not
+  known. Rcongen (mp29) had no coefficient table on that machine.
+  Eta (mp95) and MAD-WRF (mp96) are left out: they were refused when the
+  file was made and are admitted since. `drag.gsl`,
+  `topo_wind.jimenez` and `urban.slucm` are left out too: the test machine lacked the memory. Slab and Pleim-Xiu
+  are refused there, for the soil levels. Run separately on their own soil levels (not in the file), they
+  fail the water budget: they evaporate about 47 and 38
+  times what the baseline's Noah-MP does. The hex route gives them no
+  moisture availability, so slab takes the default of 1, a wet surface
+  everywhere; that this explains Pleim-Xiu too is not shown. Treat both as
+  not usable on hex over land.
   Eta (mp95, species row qv, qt) and MAD-WRF (mp96, qv, qc, qi, qs) are
   no longer refused for their species row, which the recorded rows above
   predate. A row that does not begin qv, qc, qr reads the init species it
@@ -2692,6 +2707,8 @@ and `use_oceanuv`, all off (GFS v17 runs uncoupled), and the binary64 surface gr
 Defaults are unchanged. Only the surface-group kernels read them: the `gfs_v17` suite host builds its settings
 with all three off (the binary32 group refuses them on), because NSST, the PBL and `GFS_surface_generic_post` do not read them yet, and the NSST
 state and its `xlon`/`sinlat` inputs stay in `woof.ocean.nsst`, not in the surface buffer.
+The switches also run on Metal; `tests/test_gfs_surface.py` checks the flux switches and the ocean current
+against words recorded on CUDA (strict numerics), on either backend.
 
 ### Binary32 words of the GFS v17 physics kernels (reference fixtures)
 
@@ -3088,7 +3105,25 @@ In the 12 h Rockies case above (a winter night) it changed the mean 10 m wind of
 does: its scale-aware weights, plume widths and count, the 3 to 12 km taper of its mass flux, its TKE decay
 time and, in the `gsd_41` version, the length its subgrid cloud uses. Unset, it reads the mesh's finest spacing, so coarse cells get a fine cell's plumes. In the Rockies case
 above (6 h of a winter night, with little convection) MYNN and the gust together changed the mean 10 m wind of no cell size by more than
-0.002 m/s. A daytime convective case has not been compared. Refused with `pbl3d_opt = 1`.
+0.002 m/s. Refused with `pbl3d_opt = 1`.
+
+A daytime case, 6 h from local noon in July on the same Rockies mesh (cells of 3.3-21.8 km), mean
+sensible heat flux 220-350 W/m2, a 1.7-2.6 km deep boundary layer and convective rain, shows no clear effect either. "Noise" is the same run with
+its one spacing changed by a millionth. Root-mean-square change from the run with one spacing, hourly over the 6 h:
+
+| cells | 10 m wind, m/s: gust and MYNN / noise | 2 m temperature, K | boundary-layer height, m |
+|---|---|---|---|
+| under 3.5 km | 0.47 / 0.42 | 0.40 / 0.35 | 190 / 171 |
+| 3.5-5 km | 0.44 / 0.41 | 0.42 / 0.40 | 202 / 221 |
+| 5-8 km | 0.40 / 0.36 | 0.42 / 0.39 | 212 / 203 |
+| 8-12 km | 0.30 / 0.24 | 0.36 / 0.29 | 147 / 118 |
+| 12-16 km | 0.21 / 0.18 | 0.28 / 0.23 | 159 / 127 |
+
+Most changes are 5 to 25 % larger than the one noise run's. The means move little and with no pattern in the cell size:
+the 10 m wind by at most 0.022 m/s, the heat flux by 0.4 W/m2, the 2 m temperature by 0.034 K, the boundary-layer
+height by 17 m (under 3.5 km, where the spacing hardly changes; noise 5 m). MPAS's own MYNN and surface layer, run
+with each cell's spacing and with 3 km everywhere, do the same: up to 1.6 times their noise, means within 0.004 m/s
+and 3 m. With one noise run, a small effect cannot be ruled out.
 
 ### Blowing-snow sublimation (opt-in, not WRF)
 
@@ -4555,7 +4590,10 @@ bands whose ice stays above them: parent snow that melts below the interface is 
 next feedback, and the band's radiation does not see the parent's ice
 cloud above it. A tree with bands
 writes checkpoints and resumes (`--restart`) word for word; it does not
-start from a WRF restart file (wrfrst).
+start from a WRF restart file (wrfrst). `woof check` and the memory
+preflight price what a band holds beside its nest: the shortened state, the
+radiation's full-depth column, the interface coupling and the fallout below.
+Before, a band was priced as a full-depth nest, which was too low.
 
 **Rain and ice that fall through a band's interface (WRF route):
 `carry_fallout` in the band's `partial_nest` table, on by default in correct
