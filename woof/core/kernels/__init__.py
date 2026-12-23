@@ -1805,8 +1805,9 @@ def load_module_int_defines(
         return compile_noftz_module(name, src, f"{MODULE_KEY_ROOT}:{name}[{tier}]")
     if name in _DIFFUSION_MODULES:
         return _load_diffusion_module(name, normalized)
-    if name == "chem_ftuv":
-        # solar_ssi_opt's GPUWM_FTUV_ETF tier: the default module's options and
+    if name in ("chem_ftuv", "chem_bioemi"):
+        # solar_ssi_opt's GPUWM_FTUV_ETF tier and the biogenics'
+        # BIOEMI_KET_ONCE (finding FQ23): the default module's options and
         # direct NVRTC route (no FMA contraction, subnormals kept).
         tier = ",".join(f"{key}={value}" for key, value in normalized)
         return _load_module_preserving_subnormals(
