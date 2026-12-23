@@ -287,7 +287,7 @@ def _thompson44(nz, fields):
                                     cw.unit_defines("thompson_column", nz))
     cw.launch_columns(kernel, "thompson_column", nz, n, (
         *(d[k] for k in ("qv", "qc", "qi", "qr", "qs", "qg", "ni", "nr")), d["t"],
-        d["pressure"], d["w"], d["dz"], *surface.values(), *column.values(), np.int32(0),
+        d["pressure"], d["w"], d["dz"], *surface.values(), *column.values(), np.int32(1),  # 1: with reflectivity
         np.int32(nz), np.int32(n), np.float32(60.0), *tables))
     return {k: cp.asnumpy(v) for k, v in {**d, **surface, **column}.items()}
 
