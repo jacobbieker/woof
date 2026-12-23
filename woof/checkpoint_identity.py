@@ -72,6 +72,9 @@ CAMPAIGN_IMPLICIT_RUN_KEYS = {
     "blowing_snow": "off",
     # Per-cell cumulus spacing on hex meshes (opt-in): off in every earlier run.
     "cumulus_cell_dx": False,
+    # Per-cell spacing on hex meshes: unset on every lat-lon run, which has one
+    # dx.  A hex checkpoint names its drag's spacing itself (cuda_suite_physics_v841).
+    "physics_cell_dx": None,
     # The lateral-boundary hydrometeor envelope (fix/door-10): 25 km is the
     # constant every earlier run served with, so it is absent there; any
     # other value (0 serves the linear table) binds.
