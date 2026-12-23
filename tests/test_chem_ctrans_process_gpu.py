@@ -1,6 +1,6 @@
 """The convection.grell process (chem_conv_tr = 1) through the chem driver's
-context: the rows of a WRF package's set, the run's own met and the cumulus
-scheme's RAINCV give WRF 4.8.1's words (the oracle columns of
+context: the rows of a WRF package's set, the run's own met and the physics
+driver's RAINCV_B give WRF 4.8.1's words (the oracle columns of
 tests/test_chem_ctrans_wrf481_parity.py), on the set's own row order.
 """
 from __future__ import annotations
@@ -16,7 +16,7 @@ from test_chem_ctrans_wrf481_parity import PACKAGES, ROOT, _engine, _plane
 from woof.verify.chem_oracle import load
 
 
-def _context(package, *, cu_physics, wetscav, aqchem, raincv_on_driver=False):
+def _context(package, *, cu_physics, wetscav, aqchem):
     import cupy as cp
     from woof.chem_table import load_sets
     from woof.core.chem_context import ChemClock, ChemContext
@@ -36,11 +36,8 @@ def _context(package, *, cu_physics, wetscav, aqchem, raincv_on_driver=False):
            ("t_phy", "p_phy", "qv", "u_phy", "v_phy")}
     met["z_at_w"] = cp.asarray(_engine(data["z_at_w"]))
     raincv = cp.asarray(_plane(data["raincv"]))
-    fields = {}
-    if raincv_on_driver:
-        state.physics = SimpleNamespace(fields={}, cu_raincv=raincv)
-    else:
-        fields["cu_raincv"] = raincv
+    # RAINCV_B, the physics driver's convtrans_prep average (woof.core.g3.run_g3_diag).
+    fields = {"raincv_b": raincv}
     cfg = SimpleNamespace(chem_sets=package, chem_sources="", cu_physics=cu_physics,
                           chem_conv_tr=1, conv_tr_wetscav=wetscav,
                           conv_tr_aqchem=aqchem, ishallow=0)
@@ -52,13 +49,13 @@ def _context(package, *, cu_physics, wetscav, aqchem, raincv_on_driver=False):
 
 @requires_gpu
 @pytest.mark.parametrize("package", ["radm2sorg", "gocart_simple"])
-@pytest.mark.parametrize("on_driver", [False, True], ids=["fields", "driver"])
-def test_the_process_step_is_wrfs_grelldrvct(package, on_driver):
+@pytest.mark.parametrize("cu_physics", [5, 93])
+def test_the_process_step_is_wrfs_grelldrvct(package, cu_physics):
     import cupy as cp
     from woof.core import chem_ctrans
 
-    ctx, data, species, nz = _context(package, cu_physics=1, wetscav=1, aqchem=0,
-                                      raincv_on_driver=on_driver)
+    ctx, data, species, nz = _context(package, cu_physics=cu_physics, wetscav=1, aqchem=0)
+    ctx.cfg.cu_diag = 1
     chem_ctrans.init(ctx)
     chem_ctrans.step(ctx, float(data["dt"]), 1)
     want = data["chem_ws1"]
@@ -88,7 +85,7 @@ def test_a_run_without_raincv_is_refused_at_init():
         import cupy  # noqa: F401
     except ImportError:
         pytest.skip("needs the device facade for the context arrays")
-    ctx, _data, _species, _nz = _context("dust", cu_physics=1, wetscav=1, aqchem=1)
+    ctx, _data, _species, _nz = _context("dust", cu_physics=93, wetscav=1, aqchem=1)
     ctx.physics_fields.clear()
     with pytest.raises(ValueError, match="RAINCV"):
         chem_ctrans.init(ctx)

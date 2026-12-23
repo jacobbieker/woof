@@ -2,8 +2,8 @@
 
 The hex chem step hands grelldrvct the same column bytes the WRF path's chem_step reads (the harness of
 tests/test_hex_chem_wrf_gpu.py: the column-batch seam's columns, shuffled into a WRF grid), with the
-column physics' per-step cumulus rain (the WRF PhysicsDriver's cu_raincv, which woof.hex.chem_backend
-passes as ``cu_raincv``) under a Kain-Fritsch configuration.  Every row must match word for word, column by
+column physics' time-averaged cumulus rain (the WRF PhysicsDriver's ``raincv_b``, which woof.hex.chem_backend
+hands over in the driver's fields) under a Grell-Devenyi configuration.  Every row must match word for word, column by
 column, at every step, and the transport must have moved something.
 """
 
@@ -23,7 +23,7 @@ from test_hex_chem_wrf_gpu import (  # noqa: E402
 NZ = 40
 
 STEPS = 4
-#: per-step convective rain (mm) of the hex columns; two columns dry
+#: time-averaged convective rain RAINCV_B (mm per step) of the hex columns; two columns dry
 RAIN = np.array([1.5, 0.0, 2.0, 0.8, 0.0, 3.0, 1.0, 0.5], dtype=np.float32)
 
 
@@ -57,7 +57,7 @@ def _run(conv):
     inputs["theta"] += cp.maximum(z - np.float32(11000.0), np.float32(0.0)) * np.float32(0.02)
     state2 = {name: inputs[name].copy() for name in
               ("theta", "qv", "qc", "qr", "qi", "qs", "qg", "pressure", "rho_dry", "z_interface")}
-    runtime = _runtime(seam, block, cu_physics=1)
+    runtime = _runtime(seam, block, cu_physics=93)
     scalars = cp.zeros((len(runtime.rows), NZ, NCOL), dtype=cp.float32)
     # A dust column to move: the rows start from a profile, not from zero.
     for i in range(len(runtime.rows)):
@@ -75,7 +75,7 @@ def _run(conv):
         driver = seam._driver
         columns = _columns(inputs, state2)
         micro = getattr(driver, "microphysics", None)
-        fields = {**driver.fields, "cu_raincv": rain}
+        fields = {**driver.fields, "raincv_b": rain}
         runtime.step(scalars, columns, dt=DT, elapsed_seconds=step * DT, physics_fields=fields,
                      microphysics=micro)
         runtime.commit()

@@ -12,10 +12,14 @@ What WRF does (WRF 4.8.1):
 * grelldrvct re-diagnoses one Grell-Devenyi deep cloud per column from the
   chem step's met (CUP_ct, the phys/module_cu_gd.F cloud routines) and
   closes it on the cumulus scheme's rain: ``pret = RAINCV_B/dt``.
-  RAINCV_B is RAINCV when cu_diag = 0 (chem_driver.F:441).  cu_diag is
-  forced to 1 for the Grell schemes 3, 5, 10 and 93 (share/
-  module_check_a_mundo.F:2290-2300), whose RAINCV_B is convtrans_prep's
-  convtrans_avglen_m average instead.
+* chemics_init stops a chem run with chem_conv_tr = 1 and cu_diag = 0
+  ("chem_conv_tr=1 requires cu_diag=1", chem/chemics_init.F:406-409), and
+  check_a_mundo forces cu_diag = 1 for the Grell schemes 3, 5, 10 and 93 and
+  0 for every other scheme (share/module_check_a_mundo.F:2290-2300).  With
+  3 and 10 excluded from the call, grelldrvct runs in WRF only under Grell
+  3D (5) and Grell-Devenyi (93), where RAINCV_B is convtrans_prep's
+  convtrans_avglen_m-averaged rain (dyn_em/module_convtrans_prep.F, the
+  physics driver's ``raincv_b``: woof.core.g3.run_g3_diag).
 * every species of the package's chem array (nv = 2..num_chem) goes up the
   updraft and down the downdraft (cup_up_tracer, cup_dd_tracer), and the
   column's tendency (cup_dellabot_tr, cup_dellas_tr), limited by neg_check_ct
@@ -38,8 +42,9 @@ What the chem law refuses (:func:`refusal_reason`), each by name:
 
 * cu_physics 3 (GF's in-scheme chem transport) and 10 (KF-CuP's
   chem_cup_driver): not ported;
-* cu_physics 5 and 93: their RAINCV_B is convtrans_prep's time average,
-  which is not ported;
+* every other scheme but 5 and 93: WRF stops the run (cu_diag = 0);
+* Grell 3D with cu_diag = 0 (WRF forces 1; the physics driver writes
+  raincv_b only with it);
 * ``conv_tr_aqchem = 1`` on a SORGAM set: AQCHEM in the updraft is not
   ported (set it to 0);
 * a selection with no WRF package (smoke, gocart_primary, ...): grelldrvct
@@ -65,13 +70,9 @@ CU_REFUSED = {
         "transport is not ported"),
     10: ("KF-CuP transports the chem species in chem_cup_driver, which is "
          "not ported"),
-    5: ("with Grell 3D WRF forces cu_diag = 1, and grelldrvct closes on "
-        "convtrans_prep's convtrans_avglen_m-averaged rain (RAINCV_B), "
-        "which is not ported"),
-    93: ("with Grell-Devenyi WRF forces cu_diag = 1, and grelldrvct closes on "
-         "convtrans_prep's convtrans_avglen_m-averaged rain (RAINCV_B), "
-         "which is not ported"),
 }
+#: The schemes WRF runs grelldrvct under (cu_diag = 1, not 3 or 10).
+CU_CARRIED = frozenset({5, 93})
 
 #: The chem arrays of the WRF packages WOOF's sets carry, in package order
 #: (Registry/registry.chem:3944, 3945, 4037, 4046, WRF 4.8.1), and each
@@ -159,6 +160,20 @@ def refusal_reason(cfg, table) -> str | None:
     if cu in CU_REFUSED:
         return (f"{head}, and {CU_REFUSED[cu]}.  Set chem_conv_tr = 0 to run "
                 "without it")
+    if cu not in CU_CARRIED:
+        return (f"chem_conv_tr=1 with cu_physics={cu}: WRF-Chem 4.8.1 stops "
+                "this run ('chem_conv_tr=1 requires cu_diag=1', "
+                "chem/chemics_init.F:406), because check_a_mundo sets "
+                "cu_diag = 0 for every scheme but the Grell ones; its "
+                "convective transport (grelldrvct) runs under Grell 3D (5) and "
+                "Grell-Devenyi (93) only.  Set chem_conv_tr = 0, WRF's way to "
+                "run chemistry under this scheme")
+    if cu == 5 and not (int(getattr(cfg, "cu_diag", 0) or 0) == 1
+                        or bool(getattr(cfg, "cu_rad_feedback", False))):
+        return (f"{head} (grelldrvct), which closes on convtrans_prep's "
+                "time-averaged rain RAINCV_B; WRF forces cu_diag = 1 for Grell "
+                "3D (module_check_a_mundo.F:2290-2300), and with cu_diag = 0 "
+                "this run averages none.  Set cu_diag = 1")
     if int(getattr(cfg, "ishallow", 0) or 0) != 0:
         return (f"{head}; with ishallow = 1 grelldrvct also runs the shallow "
                 "cloud on Grell 3D's k22/kbcon/ktop/xmb_shallow, which is not "
@@ -289,10 +304,9 @@ def refusal(cfg):
 
 
 def _raincv(ctx):
-    value = ctx.physics_fields.get("cu_raincv")
-    if value is None:
-        value = getattr(getattr(ctx.state, "physics", None), "cu_raincv", None)
-    return value
+    """RAINCV_B: the physics driver's convtrans_prep average (woof.core.g3
+    run_g3_diag, after G3 and Grell-Devenyi), on both routes."""
+    return ctx.physics_fields.get("raincv_b")
 
 
 def init(ctx):
@@ -303,8 +317,9 @@ def init(ctx):
         raise ValueError(reason)
     if _raincv(ctx) is None:
         raise ValueError(
-            "chem_conv_tr = 1: the cumulus scheme publishes no per-step "
-            "convective rain (RAINCV), which grelldrvct closes on")
+            "chem_conv_tr = 1: the cumulus scheme publishes no time-averaged "
+            "convective rain (RAINCV_B, convtrans_prep's raincv_b), which "
+            "grelldrvct closes on")
 
 
 def _contiguous(value):

@@ -7,12 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
-- WRF-Chem `chem_conv_tr = 1` (WRF's default) under a cumulus scheme now runs WRF-Chem's subgrid convective
-  transport of the chem species (`grelldrvct`, `module_ctrans_grell.F`, with `conv_tr_wetscav` 0 or 1) on `radm2`,
-  `radm2sorg`, `gocart_simple` and `dust`, on the WRF route and the hex `wrf_chem` block, on CUDA and Metal. Word
-  for word against WRF v4.8.1 compiled unmodified. It was refused before. Still refused by name: Grell-Freitas, Grell
-  3D, KF-CuP and Grell-Devenyi (their WRF transport is another code path), `conv_tr_aqchem = 1` on `radm2sorg`
-  (AQCHEM in the updrafts), `ishallow = 1`, and sets with no WRF package. New `[shared]` keys `conv_tr_wetscav`
+- WRF-Chem `chem_conv_tr = 1` (WRF's default) under Grell-Devenyi (93) or Grell 3D (5, `cu_diag = 1`) now runs
+  WRF-Chem's subgrid convective transport of the chem species (`grelldrvct`, `module_ctrans_grell.F`, with
+  `conv_tr_wetscav` 0 or 1, closed on convtrans_prep's averaged rain `raincv_b`) on `radm2`, `radm2sorg`,
+  `gocart_simple` and `dust`, on the WRF route and the hex `wrf_chem` block, on CUDA and Metal. Word for word against
+  WRF v4.8.1 compiled unmodified. It was refused before. Refused by name: every other cumulus scheme (WRF 4.8.1 stops
+  that run: `chem_conv_tr=1 requires cu_diag=1`; GF and KF-CuP move chem in their own unported code),
+  `conv_tr_aqchem = 1` on `radm2sorg` (AQCHEM in the updrafts), `ishallow = 1`, and sets with no WRF package. New `[shared]` keys `conv_tr_wetscav`
   and `conv_tr_aqchem` (WRF defaults 1).
 - WRF-Chem namelists and chem configs: `biomass_burn_opt != 0` on `gocart_simple`, `radm2` or `radm2sorg`, and
   `seas_opt = 2` on `radm2sorg`, are now refused by name. They used to import and run with no fire and no sea salt,

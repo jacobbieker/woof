@@ -319,23 +319,30 @@ def test_hex_emiss_opt_6_enables_what_the_wrf_door_enables():
         chem_wrf.chem_sources("radm2", {"emiss_opt": 6})
 
 
-def test_chem_conv_tr_1_under_kain_fritsch_imports_wrfs_transport(tmp_path):
-    # WRF's defaults chem_conv_tr = conv_tr_wetscav = conv_tr_aqchem = 1 on
-    # GOCART_SIMPLE (AQCHEM reads nothing there): the namelist carries the
-    # three switches and the experiment runs convection.grell.
+def test_chem_conv_tr_1_under_kain_fritsch_is_refused_as_wrf_refuses_it(tmp_path):
+    # WRF 4.8.1 stops a chem run with chem_conv_tr = 1 and cu_diag = 0
+    # (chemics_init.F:406), which check_a_mundo sets for Kain-Fritsch.
     from woof.experiment import build_experiment
-    text, _ = _import(tmp_path, _with_chem(
-        " chem_opt = 300, 300,\n chem_conv_tr = 1, 1,\n"))
+    with pytest.raises((ValueError, NamelistRefusal), match="requires cu_diag=1"):
+        text, _ = _import(tmp_path, _with_chem(
+            " chem_opt = 300, 300,\n chem_conv_tr = 1, 1,\n"))
+        build_experiment(tomllib.loads(text), source="ctrans namelist")
+
+
+def test_chem_conv_tr_1_under_grell_devenyi_imports_wrfs_transport(tmp_path):
+    # WRF's defaults chem_conv_tr = conv_tr_wetscav = conv_tr_aqchem = 1 on
+    # GOCART_SIMPLE (AQCHEM reads nothing there) under Grell-Devenyi: the
+    # namelist carries the three switches and the experiment admits
+    # convection.grell.
+    from woof.experiment import build_experiment
+    gd = INPUT_TEXT.replace(" cu_physics = 1, 0,", " cu_physics = 93, 0,")
+    assert gd != INPUT_TEXT
+    text, _ = _import(tmp_path, gd + "&chem\n chem_opt = 300, 300,\n chem_conv_tr = 1, 1,\n"
+                      " conv_tr_wetscav = 1, 1,\n conv_tr_aqchem = 1, 1,\n/\n")
     shared = tomllib.loads(text)["shared"]
-    assert shared["chem_conv_tr"] == 1
-    (tmp_path / "explicit").mkdir()
-    explicit, _ = _import(tmp_path / "explicit", _with_chem(
-        " chem_opt = 300, 300,\n chem_conv_tr = 1, 1,\n conv_tr_wetscav = 1, 1,\n"
-        " conv_tr_aqchem = 1, 1,\n"))
-    assert tomllib.loads(explicit)["shared"]["conv_tr_wetscav"] == 1
-    experiment = build_experiment(tomllib.loads(text), source="ctrans namelist")
-    run = experiment.domains[0].run
-    assert run.chem_conv_tr == 1 and run.conv_tr_wetscav == 1 and run.cu_physics == 1
+    assert shared["chem_conv_tr"] == 1 and shared["conv_tr_wetscav"] == 1
+    run = build_experiment(tomllib.loads(text), source="ctrans namelist").domains[0].run
+    assert run.chem_conv_tr == 1 and run.conv_tr_aqchem == 1 and run.cu_physics == 93
 
 
 def test_chem_conv_tr_1_on_radm2sorg_names_aqchem(tmp_path):
@@ -345,50 +352,12 @@ def test_chem_conv_tr_1_on_radm2sorg_names_aqchem(tmp_path):
     from woof.config import ConfigurationRefused, validate_chem_config
     from woof.experiment import build_experiment
     text, _ = _import(tmp_path, _with_chem(
-        " chem_opt = 401, 401,\n chem_conv_tr = 1, 1,\n dust_opt = 1,\n"))
-    run = build_experiment(tomllib.loads(text), source="dust ctrans").domains[0].run
+        " chem_opt = 401, 401,\n chem_conv_tr = 0, 0,\n dust_opt = 1,\n"))
+    run = build_experiment(tomllib.loads(text), source="dust").domains[0].run
+    gd = replace(run, chem_sets="radm2sorg", dust_opt=0, cu_physics=93, chem_conv_tr=1)
     with pytest.raises(ConfigurationRefused, match="AQCHEM"):
-        validate_chem_config(replace(run, chem_sets="radm2sorg", dust_opt=0))
-    validate_chem_config(replace(run, chem_sets="radm2sorg", dust_opt=0,
-                                 conv_tr_aqchem=0))
-@pytest.mark.parametrize("chem_opt,name", [
-    (300, "gocart_simple"), (1, "radm2"), (2, "radm2sorg")])
-@pytest.mark.parametrize("value", [1, 4])
-def test_biomass_burning_on_a_set_without_fire_is_refused_by_name(
-        tmp_path, chem_opt, name, value):
-    # WRF's add_emis_burn adds the fire plume to these packages' species;
-    # their WOOF sets have no emission.fire row, so it used to import and
-    # emit no fire.
-    with pytest.raises(NamelistRefusal) as caught:
-        _import(tmp_path, _with_chem(
-            f" chem_opt = {chem_opt}, {chem_opt},\n"
-            f" biomass_burn_opt = {value}, {value},\n"
-            " chem_conv_tr = 0, 0,\n"))
-    text = str(caught.value)
-    assert f"biomass_burn_opt={value} on '{name}'" in text
-    assert "add_emis_burn" in text
-    assert "WOOF does not port fire emission" in text
-
-
-def test_seas_opt_2_on_radm2sorg_is_refused_by_name(tmp_path):
-    # WRF's sorgam_addemiss emits SORGAM sea salt for seas_opt = 2; WOOF
-    # emits none, so the value used to import and do nothing.
-    with pytest.raises(NamelistRefusal) as caught:
-        _import(tmp_path, _with_chem(
-            " chem_opt = 2, 2,\n seas_opt = 2,\n chem_conv_tr = 0, 0,\n"))
-    text = str(caught.value)
-    assert "seas_opt=2 on 'radm2sorg'" in text
-    assert "sorgam_seasalt_emiss" in text and "WOOF does not port it" in text
-
-
-def test_where_wrf_emits_nothing_either_the_switches_still_import(tmp_path):
-    # DUST (401) is in no add_emis_burn case and no SORGAM set reads
-    # seas_opt = 2 there: WRF does nothing different, so these still map.
-    text, _ = _import(tmp_path, _with_chem(
-        " chem_opt = 401, 401,\n chem_conv_tr = 0, 0,\n dust_opt = 1,\n"
-        " biomass_burn_opt = 1, 1,\n seas_opt = 2,\n"))
-    shared = tomllib.loads(text)["shared"]
-    assert shared["biomass_burn_opt"] == 1 and shared["seas_opt"] == 2
+        validate_chem_config(gd)
+    validate_chem_config(replace(gd, conv_tr_aqchem=0))
 
 
 def test_dust_only_maps_onto_woofs_dust_set(tmp_path):

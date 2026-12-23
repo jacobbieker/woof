@@ -53,8 +53,8 @@ centres feed the sulfur process's solar geometry (szangle), and the column's ``q
 carries it, joins ``qc`` in WRF's cloud fraction.
 
 ``chem_conv_tr = 1`` under the column physics' cumulus scheme runs WRF-Chem's grelldrvct (convection.grell), which
-is column-local: the hex chem step hands it the same met and the WRF PhysicsDriver's per-step cumulus rain
-(``cu_raincv``, passed by woof.hex.chem_backend), so it runs on the same terms as on a WRF grid.
+is column-local: the hex chem step hands it the same met and the WRF PhysicsDriver's ``raincv_b`` (convtrans_prep's
+average after Grell 3D or Grell-Devenyi, in the driver's fields), so it runs on the same terms as on a WRF grid.
 
 Processes that need a source the hex mesh cannot yet sample (SFIRE) and options whose coupling hex does not
 yet carry (aerosol-microphysics coupling) are refused by name rather than run
@@ -82,8 +82,8 @@ PORTED_PROCESSES = frozenset((
     "emission.radm2", "photolysis.ftuv", "chem.radm2", "drydep.sorgam", "aerosol.sorgam",
     # bio_emiss_opt = 1: WRF-Chem's simple Guenther biogenics on the RADM2 rows (the WRF path's module).
     "emission.biogenic",
-    # chem_conv_tr = 1: WRF-Chem's grelldrvct, column-local, closed on the column physics' RAINCV (the WRF
-    # PhysicsDriver's cu_raincv, handed over by chem_backend).
+    # chem_conv_tr = 1: WRF-Chem's grelldrvct, column-local, closed on the column physics' RAINCV_B (the WRF
+    # PhysicsDriver's raincv_b).
     "convection.grell",
     # GOCART sulfur (gocart_simple, gocart_lite) on its prescribed background oxidant rows.
     "chem.sulfur"))

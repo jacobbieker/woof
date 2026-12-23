@@ -19,7 +19,7 @@
 // are not chem and are not computed).
 //
 // GRELLDRVCT reads, per column (chem/chem_driver.F:1158): pret =
-// raincv/dt (RAINCV_B is RAINCV when cu_diag = 0, :441), psur =
+// RAINCV_B/dt (convtrans_prep's average; the launcher's raincv), psur =
 // p_phy(kts)*.01, z1 = z_at_w(kts), p = p_phy*.01, t_phy, qv floored at
 // 1e-8, U_phy and V_phy.  Its k_end is the patch top kpe = kde = nz + 1, so
 // neg_check_ct's extrema run over k = 1..nz and every column array has

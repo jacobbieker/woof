@@ -3557,7 +3557,7 @@
    },
    {
     "file": "woof/core/kernels/chem_ctrans_grell.cu",
-    "sha256": "52c90223a8f8b88a6d9ec40b62a28e1ef0ac44d1e18f4634a2a733e2c5aeb148"
+    "sha256": "760e05e5e24fc296ec71fe2041bb5c5fab7795f9e9f50e00ff20217f8bd9d395"
    },
    {
     "file": "woof/core/kernels/chem_drydep_gocart.cu",
@@ -13242,7 +13242,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "e7b341fc87537101813621864e82e8583dfb4a9de6fa4c70484cdb9564d72849"
+   "source_sha256": "f094df5618eb90a500548cc3f135c100b5a61ff94387b7035df888a39d8074db"
   },
   "kernels:chem_drydep_gocart": {
    "assessment": "static_diagnostic_only",
