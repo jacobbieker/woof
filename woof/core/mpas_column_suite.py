@@ -731,6 +731,7 @@ class MpasColumnSuitePhysics(MpasColumnBatchPhysics):
         from woof.core.physics_cell_dx import DRAG_KEY, columns_differ, drag_spacing
         self._driver.column_dx_differs = columns_differ(dx_column, cfg.dx)
         self.drag_spacing = drag_spacing(cfg)
+        self.drag_setting = getattr(cfg, "physics_cell_dx", None)
         if self._driver.column_dx_differs and self.drag_spacing == "per cell":
             # Only where it changes a word, so every other identity is as it was.
             self._identity[DRAG_KEY] = self.drag_spacing
@@ -862,15 +863,15 @@ class MpasColumnSuitePhysics(MpasColumnBatchPhysics):
         return result
 
     def restore_state(self, payload: dict) -> None:
-        _refuse_other_drag(self, payload)
+        _resume_drag(self, payload)
         super().restore_state(payload)
 
 
-def _refuse_other_drag(seam, payload) -> None:
-    """A state whose drag read another grid spacing is refused by name, before the generic comparison."""
-    from woof.core.physics_cell_dx import refuse_other_drag
+def _resume_drag(seam, payload) -> None:
+    """The checkpoint's drag spacing rule, before the generic identity comparison."""
+    from woof.core.physics_cell_dx import resume_drag
     if isinstance(payload, dict) and isinstance(payload.get("identity"), dict):
-        refuse_other_drag(payload["identity"], seam.drag_spacing, seam._driver.column_dx_differs)
+        resume_drag(seam, payload["identity"])
 
 
 def _capturing_momentum_cumulus():
@@ -1913,6 +1914,7 @@ class MpasColumnPhysics(MpasColumnBatchPhysics):
         from woof.core.physics_cell_dx import DRAG_KEY, columns_differ, drag_spacing
         self._driver.column_dx_differs = columns_differ(dx_column, cfg.dx)
         self.drag_spacing = drag_spacing(cfg)
+        self.drag_setting = getattr(cfg, "physics_cell_dx", None)
         if self._driver.column_dx_differs and self.drag_spacing == "per cell":
             # Only where it changes a word, so every other identity is as it was.
             self._identity[DRAG_KEY] = self.drag_spacing
@@ -2560,7 +2562,7 @@ class MpasColumnPhysics(MpasColumnBatchPhysics):
         return payload
 
     def restore_state(self, payload: dict) -> None:
-        _refuse_other_drag(self, payload)
+        _resume_drag(self, payload)
         gfs_payload = None
         if isinstance(payload, dict) and isinstance(payload.get("scalars"), dict) and "gfs_v17_host" in payload["scalars"]:
             scalars = dict(payload["scalars"])
