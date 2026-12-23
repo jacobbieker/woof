@@ -265,6 +265,12 @@ class CheckpointRoute(MovingRoute):
                         config.pop(key, None)
                 return value
             carried = self.restart_metadata.get('physics')
+            # WRF's slope_rad (topo_shortwave_v842) by name: its held radiation call belongs to the checkpoint's
+            # slope settings.
+            from .topo_shortwave_v842 import resume_refusal as _topo_resume_refusal
+            topo_refused = _topo_resume_refusal((carried or {}).get('config'), physics['config'])
+            if topo_refused is not None:
+                raise ValueError(topo_refused)
             if _scheme_identity(physics) != _scheme_identity(carried):
                 raise ValueError('native checkpoint physics configuration or numerics differ')
             before = (carried or {}).get('config', {}).get('corrections', [])
