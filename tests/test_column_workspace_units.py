@@ -15,6 +15,13 @@ import pytest
 
 from woof.core import column_workspace as cw
 
+
+@pytest.fixture(autouse=True)
+def _cuda_card(monkeypatch):
+    """The card these prices and sources are for; a Metal case names its own."""
+    from woof import backend
+    monkeypatch.setattr(backend, "active", lambda: "cuda")
+
 DEEP = 1024
 #: Defines a unit always compiles with.
 _EXTRA = {"wdm7": (("WDM_HAIL", 1),), "wdm7_refl": (("WDM_HAIL", 1),)}
