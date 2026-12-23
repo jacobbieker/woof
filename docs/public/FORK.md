@@ -2888,8 +2888,35 @@ grid (an ARW twin in the same fire-grid wind): the same fire cells burn,
 one-way and coupled (measured on CUDA: identical burnt cells and head after
 two minutes), and the columns receive the fire's power and water to 2e-4. Everything
 phase 1 does not carry (fuel-moisture model, terrain, real fuel, crown fire,
-spotting, suppression, smoke, limited-area meshes, Metal) is refused by name.
-A forecast-door flag with restart, then crown fire, follow.
+spotting, suppression, smoke, limited-area meshes) is refused by name.
+
+On the forecast door: `woof hex forecast --fire-patch FIRE.toml` (opt-in) runs
+the patch on the MPAS suite route (the hex default physics), one card
+(CUDA, or Metal through the hex lane's translation), fixed step.
+The TOML has two tables. `[fire_patch]` places the fire grid:
+`centre_lat`, `centre_lon`, `nx`, `ny`, `dx`, and optionally `dy` (default
+`dx`) and `z0` (the roughness for the fire-wind log law, default 0.1 m).
+`[fire]` holds WRF's &fire namelist keys, with `ifire = 2`. On this route the
+fire's heat joins the physics theta source (MPAS's `tend_rtheta_physics`), as
+WRF adds RTHFRTEN to the physics forcing. So the resolved forcing that GF and
+New Tiedtke read (`rthdynten`) stays the dynamics alone. The water goes into
+the transport's qv tendency.
+- The fire grid is written to `fire-patch.nc` at the history cadence, under
+  WRF's SFIRE names (`LFN`, `TIGN_G`, `FUEL_FRAC`, `FGRNHFX`, ... with
+  `FXLAT`/`FXLONG`). Its receipt is `fire-patch-receipt.json`.
+- `--checkpoint-hours` carries the fire grid word for word, and
+  `--restart-from` continues it. On CUDA a run resumed at 1 h is bitwise the
+  straight run, in both the atmosphere history and the fire grid. With
+  `fire_atm_feedback = 0` the atmosphere words are those of the run without
+  a patch.
+- A resume whose `--fire-patch` differs from the checkpoint's is refused,
+  naming each differing key. So is a resume that drops the flag, and one that
+  adds a patch to a checkpoint without one.
+- Refused by name: the other forecast routes, ranks and moving regions, local
+  and adaptive time steps, `--dfi-opt` and native-file restarts. Phase 1's
+  refusals still hold: terrain under the patch, real fuel, the fuel-moisture
+  model, crown fire, spotting, smoke and limited-area meshes. Crown fire
+  follows.
 
 ## Coupled components (hydrology, ocean, sea ice, land ice)
 
