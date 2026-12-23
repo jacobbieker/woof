@@ -5259,6 +5259,7 @@ def kernel_local_frame_bytes(
     # Above 256 levels the FRAME_UNITS keep their column arrays in a device
     # workspace (generated_column_workspace_bytes prices it).
     from woof.core import column_workspace as _deep
+    priced_backend = None if profile is None else profile.backend
     for dc in exp.domains:
         levels = int(dc.run.nz)
         for module in domain_kernel_modules(dc, prices_refl=prices_refl):
@@ -5266,7 +5267,7 @@ def kernel_local_frame_bytes(
             if specialized is None:
                 continue
             frame = (_deep.WORKSPACE_FRAME_BYTES[module]
-                     if module in _deep.FRAME_UNITS and _deep.uses_workspace(levels, module)
+                     if module in _deep.FRAME_UNITS and _deep.uses_workspace(levels, module, priced_backend)
                      else specialized.frame_bytes(levels))
             if frame > frames.get(module, -1):
                 frames[module] = frame
@@ -5312,7 +5313,7 @@ def kernel_local_frame_bytes(
     for dc in exp.domains:
         selected = domain_kernel_modules(dc, prices_refl=prices_refl)
         if (GODDARD_LEVEL_FRAME.module in selected
-                and _deep.uses_workspace(int(dc.run.nz), "goddard")):
+                and _deep.uses_workspace(int(dc.run.nz), "goddard", priced_backend)):
             frames[GODDARD_LEVEL_FRAME.module] = max(
                 frames[GODDARD_LEVEL_FRAME.module],
                 _deep.WORKSPACE_FRAME_BYTES["goddard"])
@@ -5352,7 +5353,7 @@ def kernel_local_frame_bytes(
             if spec.module not in modules:
                 continue
             frame = (_deep.WORKSPACE_FRAME_BYTES[spec.module]
-                     if _deep.uses_workspace(int(dc.run.nz), spec.module)
+                     if _deep.uses_workspace(int(dc.run.nz), spec.module, priced_backend)
                      else spec.frame_bytes(level_tier(int(dc.run.nz))))
             if frame > frames.get(spec.module, -1):
                 frames[spec.module] = frame
@@ -5373,7 +5374,7 @@ def kernel_local_frame_bytes(
         if mp not in family_selectors():
             continue
         unit = family_row(mp).unit
-        frame = family_frame_bytes(mp, int(dc.run.nz))
+        frame = family_frame_bytes(mp, int(dc.run.nz), priced_backend)
         frames[unit] = max(frames.get(unit, -1), frame)
     # MP13 uses ten column arrays at its selected compiled capacity.
     # Driver-read strict frames on sm_120 / NVRTC 13.4.92, 2026-11-01.
@@ -5704,7 +5705,7 @@ def column_workspace_bytes(
             + keps_column_workspace_bytes(exp, profile=profile)
             + wsm6_column_workspace_bytes(exp, profile=profile)
             + wdm6_column_workspace_bytes(exp, profile=profile)
-            + generated_column_workspace_bytes(exp))
+            + generated_column_workspace_bytes(exp, profile=profile))
 
 
 def wsm6_column_workspace_bytes(
@@ -5787,7 +5788,9 @@ GENERATED_WORKSPACE_FRAMES = {
 }
 
 
-def generated_column_workspace_bytes(exp: ExperimentConfig) -> int:
+def generated_column_workspace_bytes(
+        exp: ExperimentConfig, *,
+        profile: DeviceLocalMemoryProfile | None = None) -> int:
     """Device bytes of the generated units' column workspace, or zero.
 
     Only a domain deeper than 256 levels running the generated Thompson
@@ -5820,7 +5823,8 @@ def generated_column_workspace_bytes(exp: ExperimentConfig) -> int:
             columns = int(dc.run.nx) * int(dc.run.ny)
             if unit == "goddard":  # launched one radiation chunk at a time
                 columns = min(columns, int(exp.column_chunk))
-            worst = max(worst, cw.workspace_bytes(unit, nz, columns))
+            worst = max(worst, cw.workspace_bytes(
+                unit, nz, columns, None if profile is None else profile.backend))
     return int(worst)
 
 
