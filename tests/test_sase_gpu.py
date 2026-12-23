@@ -411,7 +411,7 @@ def test_sase_tpb_single_source():
                for v in (*sase_limits.KMAX_TIERS, sase._TPB))
 
 
-def _column_tier_probe(nz, ny=12, nx=16, seed=20261012, steps=2):
+def _column_tier_probe(nz, ny=12, nx=16, seed=20261012, steps=2, faces=None):
     """Every SASE column kernel on one ``nz``-level moist tile, twice.
 
     The five kernels whose per-thread frame ``SASE_KMAX`` sizes -- the BL89
@@ -428,7 +428,7 @@ def _column_tier_probe(nz, ny=12, nx=16, seed=20261012, steps=2):
                                 launch_plume_vent_flux, launch_sase_step)
     from woof.verify import sase_ref as sr
     s = np.linspace(0.0, 1.0, nz + 1)
-    zf = 30000.0 * s ** 1.6
+    zf = 30000.0 * s ** 1.6 if faces is None else faces(nz, 30000.0)
     thick = np.diff(zf)
     z = (0.5 * (zf[:-1] + zf[1:]))[:, None, None]
     rng = np.random.default_rng(seed)

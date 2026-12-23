@@ -55,6 +55,23 @@ def _temperature(z):
     return np.where(z >= 47000.0, 282.5, t)
 
 
+def thin_faces(nz, top, low=1600.0):
+    """Layer faces (m) with 80 of every 95 layers in the lowest ``low`` m and the rest stretched to ``top``: the
+    kind of grid on which Grell-Freitas' downdraft overflowed."""
+    n = round(nz * 80 / 95)
+    dz, rest = low / n, nz - n
+    lo, hi = 1.0 + 1e-9, 10.0
+    for _ in range(200):
+        mid = 0.5 * (lo + hi)
+        lo, hi = (mid, hi) if low + dz * np.cumsum(mid ** np.arange(1, rest + 1))[-1] < top else (lo, mid)
+    return np.concatenate([np.linspace(0.0, low, n + 1), low + dz * np.cumsum(lo ** np.arange(1, rest + 1))])
+
+
+def _faces(nz, top):
+    s = np.linspace(0.0, 1.0, nz + 1)
+    return top * (0.35 * s + 0.65 * s ** 2.2)
+
+
 def _atmosphere(nz, ncol, *, seed=11):
     """``(nz, 1, ncol)`` float64 fields, p_interface from 1000 hPa to 1 hPa.
 
@@ -69,8 +86,7 @@ def _atmosphere(nz, ncol, *, seed=11):
         [0.0], np.cumsum(9.81 / (287.0 * _temperature(0.5 * (zf[1:] + zf[:-1])))
                          * np.diff(zf))))
     z_top = float(np.interp(-np.log(P_TOP_PA), -lnp, zf))
-    s = np.linspace(0.0, 1.0, nz + 1)
-    z_ifc = z_top * (0.35 * s + 0.65 * s ** 2.2)
+    z_ifc = _faces(nz, z_top)
     p_ifc = np.exp(np.interp(z_ifc, zf, lnp))
     p_ifc[-1] = P_TOP_PA
     z = 0.5 * (z_ifc[1:] + z_ifc[:-1])

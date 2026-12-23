@@ -186,14 +186,15 @@ def test_preflight_prices_the_workspace_instead_of_the_frame():
 # ---------------------------------------------------------------------------
 # column builders
 # ---------------------------------------------------------------------------
-def _columns(nz, ny, nx, *, seed, ztop=None):
+def _columns(nz, ny, nx, *, seed, ztop=None, faces=None):
     """Randomised but physical bottom-up columns, one regime per column.
 
     Neighbouring lanes take different branches (stable / convective /
     cloudy / iced / water / snow), so warp divergence and every MIXLEN
     and PRODQ2 arm are exercised.  ``ztop`` sets the model top; by default
     it follows nz the way a real stretched grid does (~20 km at 49 levels,
-    ~48 km -- p_top ~ 1 hPa -- at 256).
+    ~48 km -- p_top ~ 1 hPa -- at 256).  ``faces(nz, ztop)`` replaces the
+    stretched grid.
     """
     rng = np.random.default_rng(seed)
     n = ny * nx
@@ -211,6 +212,8 @@ def _columns(nz, ny, nx, *, seed, ztop=None):
         ratio[i] = 0.5 * (lo + hi)
     k = np.arange(nz)[:, None]
     dz = dz0[None, :] * ratio[None, :] ** k
+    if faces is not None:
+        dz = np.repeat(np.diff(faces(nz, ztop))[:, None], n, axis=1)
     z = np.cumsum(dz, axis=0) - 0.5 * dz
     hpbl = rng.uniform(150.0, 2500.0, n)
     gamma_pbl = rng.choice([-0.003, 0.0, 0.002, 0.008], n) \

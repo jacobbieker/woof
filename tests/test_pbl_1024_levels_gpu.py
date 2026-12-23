@@ -6,7 +6,9 @@ BouLac and SASE move their column arrays from the thread's frame to a device
 workspace above 256 levels (woof.core.column_workspace).  Per scheme:
 
 1. a 1,024-level column to a 1 hPa top runs, finite and moving;
-2. the deep build gives the words of the shipped one: at 260 levels the
+2. the same on a grid with 80 of every 95 layers in the lowest 1.6 km, at 95
+   and 1,024 levels, in this process' numerics and in fast numerics;
+3. the deep build gives the words of the shipped one: at 260 levels the
    workspace build against the same arrays left in the frame, and at 49 the
    raised guard or profile against the shipped source.
 """
@@ -66,8 +68,8 @@ def _shinhong(nz):
         **base._surface(cp, 64, shinhong=True), dt=30.0, dx=1000.0, dy=1000.0))
 
 
-def _myj(nz, urban):
-    host = myj._columns(nz, 6, 21, seed=256)
+def _myj(nz, urban, faces=None):
+    host = myj._columns(nz, 6, 21, seed=256, faces=faces)
     out = (myj._run_myjurb_new(host, myj._bep(host, seed=256), flag_bep=True)
            if urban else myj._run_myjpbl_new(host, flqi=True))
     return {k: np.asarray(v.get()) for k, v in out.items()}
@@ -83,9 +85,9 @@ def _boulac(nz):
     return qb._run_boulac(cp, nz, 300)  # wider than two of its 128-column blocks
 
 
-def _sase(nz):
+def _sase(nz, faces=None):
     from test_sase_gpu import _column_tier_probe
-    return _column_tier_probe(nz)
+    return _column_tier_probe(nz, faces=faces)
 
 
 def _drag(nz, gwd_opt):
@@ -164,6 +166,31 @@ def test_the_workspace_gives_the_frame_words(scheme, monkeypatch):
 def test_a_1024_level_column_runs(scheme):
     run, moved = _WORKSPACE[scheme]
     base._assert_ran(run(DEEP), moved)
+
+
+_THIN = {
+    "shinhong": (_shinhong, ("du", "dtheta")),
+    "myj": (lambda nz: _myj(nz, False, base.thin_faces), ("rthblten",)),
+    "myjurb": (lambda nz: _myj(nz, True, base.thin_faces), ("rthblten",)),
+    "drag1": (lambda nz: _drag(nz, 1), ("du",)),
+    "drag3": (lambda nz: _drag(nz, 3), ("du",)),
+    **_WORKSPACE,
+    "sase": (lambda nz: _sase(nz, base.thin_faces), ("kv_1",)),
+}
+
+
+@pytest.mark.parametrize("nz", [95, DEEP])
+@pytest.mark.parametrize("scheme", sorted(_THIN))
+def test_thin_layers_near_the_ground_stay_finite(scheme, nz, monkeypatch):
+    run, moved = _THIN[scheme]
+    monkeypatch.setattr(base, "_faces", base.thin_faces)
+    base._assert_ran(run(nz), moved)
+
+
+def test_thin_layers_stay_finite_in_fast_numerics():
+    """Fast is the production default, and the battery pins strict."""
+    from _numerics_child import run
+    run(__file__, ["test_thin_layers_near_the_ground_stay_finite"], "fast", "0")
 
 
 def test_the_priced_frames_cover_the_driver_readings():
