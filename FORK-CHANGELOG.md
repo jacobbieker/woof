@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fix: two places where a finaliser could land inside the code it calls back into: the multi-GPU history
+  receiver could leave a lease unsent, and a dropped publication-probe response could hang its thread. Found by
+  reading; neither has been seen in a run. No result changes.
+
 - Hex partial-depth bands run the moist dycore (`config_moist_physics` on the parent and the child, no
   column physics), which was refused before. The child forms its own `qtot`/`cqw`/`cqu` below the interface;
   the parent's moisture above enters through its `theta_m` and qv's interface flux, as on WRF's partial-depth
