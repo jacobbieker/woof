@@ -506,6 +506,9 @@ STATE_REBUILT_ATTRS = frozenset({
     # The columns this parent's microphysics leaves to its nests: published
     # from the live edges before every step (woof.core.nest_held.bind).
     "_mp_held_windows",
+    # The bands that measure this parent's fallout through their interface:
+    # bound when the band is built, empty between its parent's steps.
+    "_mp_fall_through",
     # The receipt's count of a mixed-scheme nest's start conversion, set when
     # the nest is built (woof.ingest.nest_init): no model state.  Without the
     # row a parent-started mixed-microphysics nest could write no checkpoint.
@@ -1402,9 +1405,9 @@ REBUILT_SCRATCH_PREFIXES = (
     # Spec-zone ring-guard snapshots live only between the capture and
     # restore inside ONE microphysics.apply call (core/microphysics.py);
     # their contents are dead at any restart boundary.
-    # nest_held_rain_mark lives from a nest's FORCE to its feedback, inside
+    # nest_held_*_mark live from a nest's FORCE to its feedback, inside
     # one parent step (core/nest_held.py).
-    "mp_ring_save_", "nest_held_rain_mark",
+    "mp_ring_save_", "nest_held_rain_mark", "nest_held_snow_mark",
     # The km_opt=2 TKE budget's own slots (woof/core/tke_budget.py).  The
     # per-term 3-D fields and the mu totals are rewritten inside every step
     # before anything reads them.  The slab accumulator and its step counter

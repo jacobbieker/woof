@@ -378,8 +378,8 @@ _DOMAIN_RUN_OVERRIDES = (
     # WDM7's conserving rain fall (FQ21), on the same terms: a [shared]
     # value reaches the mp_physics = 26 domains only.
     "wdm7_rain_fall_conserves_water",
-    # The ice a Kessler nest leaves its parent (FQ22), on the same terms: a
-    # [shared] value reaches the mp_physics = 1 domains only.
+    # The ice a Kessler or WSM5 nest leaves its parent (FQ22), on the same
+    # terms: a [shared] value reaches the mp_physics = 1 or 4 domains only.
     "nest_keeps_parent_ice",
     # The umbrella over the opt-in quirk corrections (woof.quirk_corrections):
     # per domain like the corrections it turns on, each where its scheme runs.
@@ -596,7 +596,8 @@ _DOMAIN_KEY_ROWS = key_rows(
            "a partial-depth nest (height-dependent resolution): this child "
            "covers its footprint from the surface to the root's full level "
            "k_top only (k_top, spec_levels, relax_levels, feedback, "
-           "feedback_fields, smooth_option, mass_correction); absent, the "
+           "feedback_fields, smooth_option, mass_correction, "
+           "carry_fallout); absent, the "
            "child is full depth.  Runs on the idealized tree and on woof "
            "go's prepared domain tree (fixed clock)"),
     KeyRow("quicklook", "table", None,
@@ -4661,11 +4662,11 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
             dom.get("mp_physics",
                     shared.get("mp_physics", RunConfig.mp_physics))) == 26
         for dom in domain_tables)
-    tree_runs_kessler = any(
+    tree_runs_iceless = any(
         physics_mode.settings.get(
             "mp_physics",
             dom.get("mp_physics",
-                    shared.get("mp_physics", RunConfig.mp_physics))) == 1
+                    shared.get("mp_physics", RunConfig.mp_physics))) in (1, 4)
         for dom in domain_tables)
     tree_runs_diff6 = any(
         physics_mode.settings.get(
@@ -5367,8 +5368,8 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
                 and kw.get("mp_physics", RunConfig.mp_physics) != 26
                 and "wdm7_rain_fall_conserves_water" not in dom):
             kw["wdm7_rain_fall_conserves_water"] = False
-        if (tree_runs_kessler
-                and kw.get("mp_physics", RunConfig.mp_physics) != 1
+        if (tree_runs_iceless
+                and kw.get("mp_physics", RunConfig.mp_physics) not in (1, 4)
                 and "nest_keeps_parent_ice" not in dom):
             kw["nest_keeps_parent_ice"] = False
         if (tree_runs_diff6

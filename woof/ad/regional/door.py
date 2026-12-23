@@ -127,9 +127,12 @@ def sensitivity(case: str, steps: int, measure: str, *, slots: int | None = None
     ``stabilisers`` are the large-eddy cases' (``sgs_k``, ``eddy_viscosity``,
     ``filter6``, ``lowpass``, ``damping``; ``woof.ad.regional.les``).
     ``allow_unproven_arch``: run on a card architecture the derivative kernels were
-    not proven on (refused by name otherwise; ``woof.ad.regional.proven``).
-    A large-eddy case also needs the ``les`` family proven on this card; it is
-    refused by name before it is built otherwise.
+    not proven on.  An unmeasured card runs with one log line naming the measured
+    ones whether or not it is set; it only bypasses the left-out-kernel refusal
+    below (``woof.ad.regional.proven``).
+    A large-eddy case also rests on the ``les`` family; a configuration that
+    launches a kernel the record leaves out on this card's architecture
+    (``kernels_not_proven``) is refused by name unless ``allow_unproven_arch``.
     """
     from woof.ad.regional.suite import HELD_SWITCHES
     unknown = sorted(set(held) - set(HELD_SWITCHES))

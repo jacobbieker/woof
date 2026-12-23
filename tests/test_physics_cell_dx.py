@@ -37,9 +37,16 @@ def test_unset_the_drag_follows_the_per_cell_rule(gwd_opt, strict, monkeypatch):
     no_drag = _cfg(gwd_opt=0, physics_cell_dx=None)
     monkeypatch.setattr(correct_mode, "STRICT", strict)
     assert cell.cell_dx_refusal(unset) is None
-    assert [cell.drag_spacing(cfg) for cfg in (unset, false, true)] == [
-        "per cell" if gwd_opt == 1 else "one", "one", "per cell"]
+    assert [cell.drag_spacing(cfg) for cfg in (unset, false, true)] == ["per cell", "one", "per cell"]
     assert cell.drag_spacing(no_drag) is None
+
+
+def test_gfs_v17_runs_its_own_drag_and_follows_no_rule():
+    # Its group replaces the driver's physics, so an older checkpoint has nothing to refuse.
+    cfg = _cfg(gwd_opt=3, physics_cell_dx=None, physics_order="gfs_v17_group")
+    assert cell.drag_spacing(cfg) is None and cell.cell_dx_refusal(cfg) is None
+    cell.refuse_other_drag({}, cell.drag_spacing(cfg), True)
+    assert "its own physics" in cell.cell_dx_refusal(dataclasses.replace(cfg, physics_cell_dx=True))
 
 
 def test_unset_only_the_drag_moves():
@@ -119,9 +126,16 @@ def test_both_drags_are_admitted(gwd_opt):
     assert suite.column_physics_plan(_physics(gwd_opt=gwd_opt)).config.physics_cell_dx is True
 
 
+@pytest.mark.parametrize("option", ["revised-mm5", "classic-mm5", "mynn", "pleim-xiu"])
+def test_the_surface_layers_with_a_gust_are_admitted(option):
+    physics = dict(cases.selections(("surface_layer",))[f"surface_layer.{option}"], physics_cell_dx=True)
+    assert suite.column_physics_plan(physics).config.physics_cell_dx is True
+
+
 def test_a_run_where_nothing_reads_it_is_refused():
+    physics = dict(cases.selections(("surface_layer",))["surface_layer.gfs"], physics_cell_dx=True)
     with pytest.raises(ValueError, match="no selected scheme reads it"):
-        suite.column_physics_plan(_physics(gwd_opt=0))
+        suite.column_physics_plan(physics)
 
 
 def test_a_value_that_is_not_a_bool_is_refused():
@@ -139,6 +153,24 @@ def test_exact_mode_takes_it(monkeypatch):
 def test_the_scalar_is_returned_untouched_when_off():
     cfg = _cfg(physics_cell_dx=False)
     assert cell.physics_dx(cfg, None, (1, 4)) is cfg.dx
+
+
+def test_the_perturbed_mynn_surface_unit_takes_a_column_spacing():
+    from woof.core.spp_kernel_sources import specialized_source
+    source = specialized_source("mynn_surface", defines=(("PHYSICS_CELL_DX", 1),))
+    for arm in ("dx_column, int itimestep", "real dx, int itimestep"):
+        assert "pattern_spp_pbl)" in source.split(arm, 1)[1][:160], arm
+
+
+def test_the_open_water_pass_on_sea_ice_reads_the_column_spacing():
+    import inspect
+
+    from woof.hex import arwen_seaice
+    assert "cfg.dx" not in inspect.getsource(arwen_seaice)
+
+
+def test_the_3d_tke_step_beside_mynn_is_refused():
+    assert "pbl3d_opt" in cell.cell_dx_refusal(_cfg(pbl3d_opt=1))
 
 
 def test_the_switch_without_a_column_spacing_is_refused():

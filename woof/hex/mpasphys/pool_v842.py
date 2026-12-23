@@ -22,6 +22,8 @@ from .driver_v842 import DriverConfig
 from . import radiation_spectral_v842 as _spectral
 from . import radtran_v842 as _radtran
 from . import solar_diagnostics_v842 as _solar
+from . import solar_forcing_v842 as _forcing
+from . import swint_v842 as _swint
 from ..mpasdiag import nwp_diag_v842 as _nwp
 from ..mpasdiag import plevel_diag_v842 as _plevel
 from ..mpasdiag import acc_diag_v842 as _acc
@@ -158,6 +160,10 @@ def active_packages(config: DriverConfig, configs: Mapping[str, Any]) -> set[str
     packages.update(_hailcast.packages(config))
     # WRF's --physics spacewx_* history keys (mpasdiag.spacewx_diag_v842).
     packages.update(_spacewx.packages(config))
+    # WOOF's config_swint_backend, WRF's swint_opt = 1 (swint_v842).
+    packages.update(_swint.packages(config))
+    # WOOF's config_alb_sol_backend, HRRR's alb_sol = 1 (solar_forcing_v842).
+    packages.update(_forcing.packages(config))
     # --physics solar_history (mpasdiag.solar_sites_v842).
     packages.update(_solar_sites.packages(config))
     # WOOF's &diagnostics CLWRF / RASM / surface_energy_diag options (mpasdiag.reduction_diag_v842).
@@ -213,6 +219,8 @@ class RegistryLayout:
         _lightning.extend_registry(self.root, _lightning.packages(config))
         _hailcast.extend_registry(self.root, _hailcast.packages(config))
         _spacewx.extend_registry(self.root, _spacewx.packages(config))
+        _swint.extend_registry(self.root, _swint.packages(config))
+        _forcing.extend_registry(self.root, _forcing.packages(config))
         _solar_sites.extend_registry(self.root, _solar_sites.packages(config))
         _reduce.extend_registry(self.root, _reduce.packages(config))
         # MPAS-Model PR #1409 (elvmax, config_gwdo_factor/_nonhyd) only when the run selects bl_kim_gwdo.
@@ -234,7 +242,8 @@ class RegistryLayout:
         canonical = {key.casefold(): key for key in self.config_kinds}
         for group, options in parse_fortran_namelist(namelist).items():
             # WOOF's own groups (slot backends, &radiation's spectral output) are not native configs.
-            if group not in ("hex_mpasphys", _spectral.GROUP, _radtran.GROUP, _solar.GROUP, "wrfsolar_eps", "spp"):
+            if group not in ("hex_mpasphys", _spectral.GROUP, _radtran.GROUP, _solar.GROUP, "wrfsolar_eps", "spp",
+                             "madwrf"):
                 self.configs.update({canonical.get(key.casefold(), key): value
                                      for key, value in options.items()})
         self.configs.update({canonical.get(key.casefold(), key): value
@@ -707,14 +716,16 @@ def run_pool_reader(reader: Path, request: Path, output: Path, workers: int) -> 
     """
     import os
     import shutil
+
+    from woof.io.netcdf_serialization import run_process, start_process
     request = Path(request)
     output = Path(output)
     full = json.loads(request.read_text())
     fields = full["fields"]
     processes = pool_reader_processes(workers, len(fields))
     if processes <= 1:
-        subprocess.run([str(reader), str(request), str(output)], check=True,
-                       env={**os.environ, "RAYON_NUM_THREADS": str(workers)})
+        run_process([str(reader), str(request), str(output)], check=True,
+                    env={**os.environ, "RAYON_NUM_THREADS": str(workers)})
         return
     # Balance the parts by payload bytes, largest field first; each part keeps request order.
     sizes = [int(np.prod(f.get("shape") or [1], dtype=np.int64)) for f in fields]
@@ -735,7 +746,7 @@ def run_pool_reader(reader: Path, request: Path, output: Path, workers: int) -> 
             directory.mkdir(parents=True)
             part_request = directory / "request.json"
             part_request.write_text(json.dumps({**full, "fields": [fields[i] for i in part]}))
-            launched.append(subprocess.Popen(
+            launched.append(start_process(
                 [str(reader), str(part_request), str(directory / "out")],
                 env={**os.environ, "RAYON_NUM_THREADS": str(each)},
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
@@ -746,8 +757,8 @@ def run_pool_reader(reader: Path, request: Path, output: Path, workers: int) -> 
             # The single reader reports the first refusal in request order, as before.
             for directory in directories:
                 shutil.rmtree(directory, ignore_errors=True)
-            subprocess.run([str(reader), str(request), str(output)], check=True,
-                           env={**os.environ, "RAYON_NUM_THREADS": str(workers)})
+            run_process([str(reader), str(request), str(output)], check=True,
+                        env={**os.environ, "RAYON_NUM_THREADS": str(workers)})
             return
         records: list[Any] = [None] * len(fields)
         for part, directory in zip(parts, directories):
@@ -781,13 +792,14 @@ def decode_registry_pools(reader: Path, source: Path, config: DriverConfig,
     only the source files, never the payload, while the reader processes run (runtime_v842.start_regional_inputs).
     """
     import os
-    abi = subprocess.check_output([str(reader), "--abi"], text=True).strip()
+    from woof.io.netcdf_serialization import run_process
+    capture = dict(check=True, stdout=subprocess.PIPE, text=True)
+    abi = run_process([str(reader), "--abi"], **capture).stdout.strip()
     if abi != "gpuwm-rw-mpas-physics-pool-v1":
         raise ValueError("unexpected Rust physics-pool transport ABI")
     dimensions = {}
     for path in sources:
-        dimensions.update(json.loads(subprocess.check_output(
-            [str(reader), "--inspect", str(path)], text=True)))
+        dimensions.update(json.loads(run_process([str(reader), "--inspect", str(path)], **capture).stdout))
     layout = RegistryLayout(source, config, namelist, dimensions)
     from woof.hex.cycle.land_state import warm_land_fields, admit_warm_configuration
     layout.land_state_fields = warm_land_fields(
