@@ -728,6 +728,12 @@ class MpasColumnSuitePhysics(MpasColumnBatchPhysics):
         if dx_column is not None:
             self._driver.gf_dx_column = cp.asarray(
                 dx_column.reshape(1, ncol))
+        from woof.core.physics_cell_dx import DRAG_KEY, columns_differ, drag_spacing
+        self._driver.column_dx_differs = columns_differ(dx_column, cfg.dx)
+        self.drag_spacing = drag_spacing(cfg)
+        if self._driver.column_dx_differs and self.drag_spacing == "per cell":
+            # Only where it changes a word, so every other identity is as it was.
+            self._identity[DRAG_KEY] = self.drag_spacing
         if active_column is not None:
             self._driver.gf_active_column = cp.asarray(
                 active_column.reshape(1, ncol))
@@ -854,6 +860,17 @@ class MpasColumnSuitePhysics(MpasColumnBatchPhysics):
         self.last_scalar_rates = getattr(
             result, "scalar_rates", MappingProxyType({}))
         return result
+
+    def restore_state(self, payload: dict) -> None:
+        _refuse_other_drag(self, payload)
+        super().restore_state(payload)
+
+
+def _refuse_other_drag(seam, payload) -> None:
+    """A state whose drag read another grid spacing is refused by name, before the generic comparison."""
+    from woof.core.physics_cell_dx import refuse_other_drag
+    if isinstance(payload, dict) and isinstance(payload.get("identity"), dict):
+        refuse_other_drag(payload["identity"], seam.drag_spacing, seam._driver.column_dx_differs)
 
 
 def _capturing_momentum_cumulus():
@@ -1893,6 +1910,12 @@ class MpasColumnPhysics(MpasColumnBatchPhysics):
         if dx_column is not None:
             self._driver.gf_dx_column = cp.asarray(
                 dx_column.reshape(1, ncol))
+        from woof.core.physics_cell_dx import DRAG_KEY, columns_differ, drag_spacing
+        self._driver.column_dx_differs = columns_differ(dx_column, cfg.dx)
+        self.drag_spacing = drag_spacing(cfg)
+        if self._driver.column_dx_differs and self.drag_spacing == "per cell":
+            # Only where it changes a word, so every other identity is as it was.
+            self._identity[DRAG_KEY] = self.drag_spacing
         if active_column is not None:
             self._driver.gf_active_column = cp.asarray(
                 active_column.reshape(1, ncol))
@@ -2508,6 +2531,7 @@ class MpasColumnPhysics(MpasColumnBatchPhysics):
         return payload
 
     def restore_state(self, payload: dict) -> None:
+        _refuse_other_drag(self, payload)
         gfs_payload = None
         if isinstance(payload, dict) and isinstance(payload.get("scalars"), dict) and "gfs_v17_host" in payload["scalars"]:
             scalars = dict(payload["scalars"])

@@ -155,6 +155,12 @@ def tile(a, reps):
 
 
 def repeat(a, repeats, axis=None):
+    if isinstance(a, ndarray) and a.size and isinstance(repeats, (int, np.integer)) and repeats > 0:
+        import mlx.core as mx
+        from woof.backend.facade import _ops
+        a, axis = (a.ravel(), 0) if axis is None else (a, axis)
+        if -a.ndim <= axis < a.ndim:
+            return _ops._wrap(mx.repeat(a._values(), int(repeats), axis=axis % a.ndim), a.dtype)
     if isinstance(repeats, ndarray):
         repeats = asnumpy(repeats)
     return asarray(np.repeat(asnumpy(a), repeats, axis=axis))
@@ -665,37 +671,57 @@ class _HostSparse:
                 return asnumpy(x)
             if isinstance(x, (list, tuple)):
                 return type(x)(down(y) for y in x)
-            return x._m if isinstance(x, _HostSparse) else x
+            return x._host_matrix() if isinstance(x, _HostSparse) else x
         self._m = getattr(sp, self._kind)(down(arg), shape=shape, dtype=dtype, copy=copy)
 
     shape = property(lambda self: self._m.shape)
-    dtype = property(lambda self: self._m.dtype)
-    nnz = property(lambda self: self._m.nnz)
-    # CuPy's compressed parts are device arrays; a caller that walks the
-    # matrix in its own kernels gets copies of the host words.
-    data = property(lambda self: asarray(self._m.data))
-    indices = property(lambda self: asarray(self._m.indices))
-    indptr = property(lambda self: asarray(self._m.indptr))
+    dtype = property(lambda self: self.__dict__.get("_parts", {}).get("data", self._m).dtype)
+    nnz = property(lambda self: self._host_matrix().nnz)
+    # CuPy's compressed parts are the matrix's own device arrays.  Each is
+    # made from the host words on first use and kept, and ``_host_matrix``
+    # takes its words back, so ``A.data[:] = ...`` changes the matrix.
+    data = property(lambda self: self._part("data"), lambda self, value: self._set_part("data", value))
+    indices = property(lambda self: self._part("indices"), lambda self, value: self._set_part("indices", value))
+    indptr = property(lambda self: self._part("indptr"), lambda self, value: self._set_part("indptr", value))
+
+    def _part(self, name):
+        parts = self.__dict__.setdefault("_parts", {})
+        if name not in parts:
+            parts[name] = asarray(getattr(self._m, name))
+        return parts[name]
+
+    def _set_part(self, name, value):
+        self.__dict__.setdefault("_parts", {})[name] = asarray(value)
+
+    def _host_matrix(self):
+        """The SciPy matrix, with the words of the parts handed out (new
+        arrays: SciPy may share the ones the caller built it from)."""
+        for name, part in list(self.__dict__.get("_parts", {}).items()):
+            setattr(self._m, name, asnumpy(part))
+            if name != "data":      # SciPy's cached index order
+                for flag in ("_has_sorted_indices", "_has_canonical_format"):
+                    self._m.__dict__.pop(flag, None)
+        return self._m
 
     def dot(self, other):
         if isinstance(other, _HostSparse):
             out = type(self).__new__(type(self))
-            out._m = self._m @ other._m
+            out._m = self._host_matrix() @ other._host_matrix()
             return out
         host = asnumpy(other) if isinstance(other, ndarray) else np.asarray(other)
-        return asarray(np.asarray(self._m @ host))
+        return asarray(np.asarray(self._host_matrix() @ host))
 
     __matmul__ = dot
 
     def toarray(self):
-        return asarray(self._m.toarray())
+        return asarray(self._host_matrix().toarray())
 
     def get(self):
-        return self._m
+        return self._host_matrix()
 
     def transpose(self):
         out = _HostSparse.__new__(_HostSparse)
-        out._m = self._m.transpose().tocsr()
+        out._m = self._host_matrix().transpose().tocsr()
         return out
 
     T = property(transpose)

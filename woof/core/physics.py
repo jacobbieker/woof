@@ -2871,6 +2871,8 @@ class PhysicsDriver:
                 shared if shared is not None
                 else cp.zeros(state.p.shape, dtype=DTYPE))
         self.gf_dx_column: cp.ndarray | None = None
+        # Whether any of them is not cfg.dx (woof.core.physics_cell_dx).
+        self.column_dx_differs = False
         # gf_active_column optionally marks the columns the Grell-Freitas
         # adapter runs in ([ny, nx], bool; static, like gf_dx_column);
         # None runs every column.
@@ -5432,6 +5434,7 @@ class PhysicsDriver:
                 atmosphere["u"], atmosphere["v"], atmosphere["theta"],
                 dz_col=atmosphere["dz"])
             kpbl = pbl_top_from_height(atmosphere["dz"], pblh)
+        from woof.core.physics_cell_dx import drag_dx
         # module_pbl_driver.F hands gwdo_gsl spp_pbl and pattern_spp_pbl;
         # the scheme perturbs its variances by the pattern's lowest level.
         rstoch = None
@@ -5440,7 +5443,7 @@ class PhysicsDriver:
         drag.apply_gwd(
             atmosphere, targets[0], targets[1], sina=self.state.sina,
             cosa=self.state.cosa, xland=f["xland"], br=f["br"],
-            pblh=pblh, kpbl=kpbl, dx=physics_dx(cfg, self, pblh.shape),
+            pblh=pblh, kpbl=kpbl, dx=drag_dx(cfg, self, pblh.shape),
             dt=float(self.bldt_seconds), rstoch=rstoch)
 
     def _run_myj_pbl(self, atmosphere: Mapping[str, cp.ndarray],

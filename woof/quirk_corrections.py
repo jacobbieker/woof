@@ -183,6 +183,11 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "WDM7's rain fall hands each level the rain the level above gave up, where WRF 4.8.1 caps it by "
         "what that level still holds and loses the rest",
         active=lambda get: int(get("mp_physics") or 0) == 26 and get("wdm7_version") == "wrf_481"),
+    QuirkCorrection(
+        "nest_keeps_parent_ice", "wrf", False, True, "mp_physics = 1 on a nest (nested = true)",
+        "a two-way Kessler nest leaves its Thompson parent's ice alone and holds the parent's microphysics "
+        "on the columns it feeds back, where its zero ice was written over the parent's",
+        active=lambda get: int(get("mp_physics") or 0) == 1 and bool(get("nested")) and bool(get("moist"))),
     # hex (MPAS) regional route
     QuirkCorrection(
         "undriven_species_boundary", "hex", "free", "wrf-flow-dependent", "regional mesh (--lbc-dir)",
@@ -333,6 +338,26 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "PP shear mixing with CVMix (E3SM v3.2.0 ocean)",
         "nothing is taken out of the shear mixing; E3SM takes out a constant background it never had, which cancels "
         "the 'constant' one and can leave a negative diffusivity beside the others"),
+    QuirkCorrection(
+        "woof_e3sm_langmuir_calm", "mpas_ocean", "e3sm", "no waves",
+        "config_cvmix_kpp_use_theory_wave with 'LF17' or 'RWHGK16' entrainment, or config_cvmix_kpp_use_active_wave "
+        "(E3SM v3.2.0 ocean)",
+        "a cell without friction velocity has no Langmuir turbulence; E3SM's Langmuir number is zero there, the "
+        "unresolved shear not a number and a wave model's enhancement infinite"),
+    QuirkCorrection(
+        "woof_e3sm_gotm_redi", "mpas_ocean", "lost", "keep",
+        "config_use_gotm with config_use_Redi (E3SM v3.2.0 ocean)",
+        "Redi's implicit vertical term is added after GOTM's diffusivity; E3SM adds it first and GOTM then zeroes it"),
+    QuirkCorrection(
+        "woof_e3sm_gotm_surface", "mpas_ocean", "module", "zero",
+        "config_use_gotm with a second-order closure (E3SM v3.2.0 ocean)",
+        "the mixing coefficients at the surface itself are zero; E3SM's come from another column, the last deeper "
+        "one GOTM ran (no solve reads them, the output does)"),
+    QuirkCorrection(
+        "woof_e3sm_gotm_length", "mpas_ocean", "negative", "layer",
+        "config_use_gotm with len_scale_method = 6 (E3SM v3.2.0 ocean)",
+        "a parcel's rise that GOTM makes negative, where a layer is thicker than those the parcel crossed before it, "
+        "ends inside that layer, where its energy is used up; E3SM's length is the root of a negative number there"),
     QuirkCorrection(
         "woof_e3sm_filter_btr_tend", "mpas_ocean", "e3sm", "column",
         "config_filter_btr_mode with 'RK4' (E3SM v3.2.0 ocean)",

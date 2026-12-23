@@ -1,19 +1,26 @@
 #!/usr/bin/env bash
 # Build and run the WRF-Hydro reach channel routing oracle (MUSKING,
 # SUBMUSKINGCUNGE and the reach branch of drive_CHANNEL) from the WRF-Hydro
-# tree WRF 4.7.1 ships under hydro/.  Part of the WRF-Hydro opt-in (see
+# tree WRF 4.7.1 ships under hydro/ or, with VERSION wrf_481, the one WRF
+# 4.8.1 ships (same cut lengths; its reach commit keeps a reservoir reach's
+# outflow, and SUBMUSKINGCUNGE's warning print moved).  Part of the WRF-Hydro opt-in (see
 # ../LICENSE): the pinned source is read at build time and none of it is
 # copied into the tree.  Pin check, byte-for-byte cuts with pinned lengths,
 # -O0, MPP_LAND against one-process exchanges, no HYDRO_D, no libmvec.
 set -euo pipefail
-if [[ $# -ne 2 ]]; then
-    echo "usage: build_channel.sh WRF_SOURCE_ROOT BUILD_DIR" >&2
+if [[ $# -ne 2 && $# -ne 3 ]]; then
+    echo "usage: build_channel.sh WRF_SOURCE_ROOT BUILD_DIR [wrf_471|wrf_481]" >&2
     exit 2
 fi
+version="${3:-wrf_471}"
 source_root=$(realpath "$1")
 build_dir=$(realpath -m "$2")
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-pinned_commit="f52c197ed39d12e087d02c50f412d90d418f6186"
+case "${version}" in
+    wrf_471) pinned_commit="f52c197ed39d12e087d02c50f412d90d418f6186"; label="wrf-4.7.1" ;;
+    wrf_481) pinned_commit="e209f84a1a811424990a8f2f373a0b77c0d35f0d"; label="wrf-4.8.1" ;;
+    *) echo "VERSION is wrf_471 or wrf_481, not ${version}" >&2; exit 2 ;;
+esac
 sources=(hydro/utils/module_hydro_stop.F90 hydro/Routing/module_channel_routing.F90
          hydro/Routing/Reservoirs/module_reservoir.F90
          hydro/Routing/Reservoirs/Level_Pool/module_levelpool_properties.F90
@@ -64,6 +71,6 @@ sha256sum "${sources[@]/#/${source_root}/}" musking.inc submuskingcunge.inc reac
     "${script_dir}/channel_harness.F90" "${script_dir}/run_channel.F90" \
     "${script_dir}/build_channel.sh" \
     channel-network.csv channel-pixels.csv channel-forcing.csv channel-steps.csv channel-lakes.csv \
-    | sed "s#${source_root}/#<wrf-4.7.1-checkout>/#; s#${script_dir}/#<oracle-workspace>/optional/wrf_hydro/oracle/#" \
+    | sed "s#${source_root}/#<${label}-checkout>/#; s#${script_dir}/#<oracle-workspace>/optional/wrf_hydro/oracle/#" \
     > channel-sha256sums.txt
 echo "oracle built in ${build_dir}"

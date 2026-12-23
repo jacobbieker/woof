@@ -3201,12 +3201,23 @@ class RunConfig:
     #: mode, on a lat-lon grid and with a scheme it does not serve.  Appended
     #: last, keyword-only, absent from the restart identity when false.
     cumulus_cell_dx: bool = _config_field(default=False, kw_only=True)
-    #: Hex meshes: the orographic drag reads each cell's own spacing instead
-    #: of the mesh's one nominal ``dx``, as MPAS passes it
-    #: (woof.core.physics_cell_dx).  Refused on a lat-lon grid and where
-    #: nothing reads it.
-    #: Appended last, keyword-only, absent from the restart identity when false.
-    physics_cell_dx: bool = _config_field(default=False, kw_only=True)
+    # A two-way Kessler nest carries no ice, so its feedback wrote its
+    # Thompson parent's ice as zero inside the nest.  True leaves the parent
+    # its ice and holds the parent's microphysics on the fed-back columns
+    # (woof/core/nest_held.py), or it would freeze the nest's supercooled
+    # water every step, keep it as ice and be handed the water again.  WRF
+    # has no such pair (it gives every domain the innermost mp_physics).
+    # Set on the nest.  Correct-mode finding FQ22: on by default, off in
+    # physics.mode = 'exact', which writes the zero.
+    nest_keeps_parent_ice: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    #: Hex meshes: which column physics reads each cell's own spacing instead
+    #: of the mesh's one nominal ``dx`` (woof.core.physics_cell_dx).  Unset:
+    #: the orographic drag, as MPAS does, in correct and exact mode.  False:
+    #: none, the rule before 2026-12-23.  True: every scheme it serves.  A
+    #: lat-lon grid has one dx and takes neither value.  Appended last,
+    #: keyword-only, absent from every identity when unset.
+    physics_cell_dx: bool | None = _config_field(default=None, kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):
@@ -3509,7 +3520,7 @@ CORRECT_MODE_RESTART_BREAK_NOTICE = (
     "thompson_lamc_updated_rc, noah_land_ice_rain_runoff, "
     "noah_snow_series_conductivity, mynn_sfclay_q2_land_cap, "
     "kf_capped_downdraft_rain_floor, "
-    "wdm7_rain_fall_conserves_water); otherwise "
+    "wdm7_rain_fall_conserves_water, nest_keeps_parent_ice); otherwise "
     "restart from t = 0.")
 
 #: The same accuracy for the 2.8.9 WRF-folder default (D8): a fixed-step
@@ -3549,8 +3560,14 @@ def validate_g3_dimensions(maxiens, maxens, maxens2, maxens3, ensdim, avedx=1):
 def drop_inert_g3_fields(values: dict) -> None:
     """Scheme-only fields cannot change unrelated configuration identities."""
     if values.get("cu_physics", 0) != 5:
+        gf = values.get("cu_physics") == 3
         for name in G3_RUN_DEFAULTS:
-            if name == "convtrans_avglen_m" and values.get("cu_physics") == 3 and values.get("cu_rad_feedback"):
+            if name == "convtrans_avglen_m" and gf and values.get("cu_rad_feedback"):
+                continue
+            # GF's diagnostics without feedback: both settings shape their words.
+            # Under feedback cu_diag moves nothing (one convtrans_prep either way).
+            if (name in ("cu_diag", "convtrans_avglen_m") and gf and values.get("cu_diag")
+                    and not values.get("cu_rad_feedback")):
                 continue
             values.pop(name, None)
 
@@ -7001,8 +7018,21 @@ def load_config(path: str | Path, *, accept_epssm_auto: bool = False,
     apply_chem_set_defaults(merged)
     from woof.quirk_corrections import apply_run_corrections
     merged = apply_run_corrections(merged)
-    return validate_run_config(RunConfig(**merged),
-                               native_fire_ideal=native_fire_ideal)
+    run = validate_run_config(RunConfig(**merged),
+                              native_fire_ideal=native_fire_ideal)
+    refuse_hex_only_spacing(run)
+    return run
+
+
+def refuse_hex_only_spacing(run) -> None:
+    """Refuse on a lat-lon domain, which has one dx, the keys that choose a hex mesh's per-cell spacing."""
+    for switch, leave in (("cumulus_cell_dx", False), ("physics_cell_dx", None)):
+        if getattr(run, switch) is not leave:
+            value = str(getattr(run, switch)).lower()
+            raise ConfigurationRefused(
+                f"{switch} = {value} is for hex meshes, whose cells differ "
+                f"in size (woof hex forecast --physics {switch}={value}); a "
+                f"lat-lon domain has one dx. Leave it {'unset' if leave is None else 'false'}.")
 
 
 #: RunConfig's chem name lists: comma-separated strings on RunConfig, and
@@ -11052,6 +11082,8 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ConfigurationRefused("diff_6th_rate_per_second must be true or false")
     if type(cfg.wdm7_rain_fall_conserves_water) is not bool:
         raise ConfigurationRefused("wdm7_rain_fall_conserves_water must be true or false")
+    if type(cfg.nest_keeps_parent_ice) is not bool:
+        raise ConfigurationRefused("nest_keeps_parent_ice must be true or false")
     _validate_blowing_snow(cfg)
     from woof.core import cumulus_cell_dx, physics_cell_dx
     for switch in (cumulus_cell_dx, physics_cell_dx):
@@ -11060,7 +11092,7 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             raise ConfigurationRefused(why)
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
-    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ21)
+    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ22)
     # are on by default and read only where their scheme runs (correct_mode.KEY_SCOPE,
     # KEY_GENERATIONS, KEY_UNREAD: YSU's not with BEP/BEM, MYNN's only at
     # wrf_461), so an unread one is inert, not refused.
