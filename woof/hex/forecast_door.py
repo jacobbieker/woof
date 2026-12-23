@@ -987,11 +987,11 @@ class driver_experimental_environment:
     The frozen regional opener (``open_regional_forecast_v841``) asks
     ``require_regional_anchor`` with no ``experimental`` argument, so it
     reads the lane from ``WOOF_HEX_EXPERIMENTAL_DT`` and from nowhere else.
-    A run opened by ``--experimental-dt`` alone was therefore admitted here,
-    as experimental-unminted, and then refused inside the driver as an
-    unminted class -- the flag and the switch the help calls equivalent were
-    not.  This scope sets the switch for the driver call only and restores
-    whatever was there; a closed lane changes nothing.
+    Without the switch, a run opened by ``--experimental-dt`` alone is admitted
+    here as experimental-unminted and recorded by the driver as an unmatched
+    class, although the help calls the flag and the switch equivalent.  This
+    scope sets the switch for the driver call only and restores whatever was
+    there; a closed lane changes nothing.
     """
 
     def __init__(self, experimental: bool) -> None:
@@ -7397,9 +7397,9 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
 
     binding, driver = _load_drivers(request.repo)
     bind_receipt = _bind(binding, driver, request)
-    # Recorded, not enforced: the regional forecast opener runs the same gate
-    # before a byte reaches the device and refuses there by name.  The block
-    # is what puts the class (and an experimental lane's
+    # Recorded, not enforced: the regional forecast opener asks the same check,
+    # records a refusal as {"matched": false} and runs on.
+    # The block is what puts the class (and an experimental lane's
     # "experimental-unminted" label) into this run's receipt.
     regional = _regional_admission_block(request)
     if regional is not None:
