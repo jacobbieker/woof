@@ -5,6 +5,46 @@
  "baseline": "microphysics.wsm6-mp6",
  "case": "5 km regional cull, 149 levels, summer convection, GFS-driven, 1 h",
  "hours": 1,
+ "later_baseline": {
+  "budgets": {
+   "dry_rel_change": -0.0006275486730869138,
+   "dry_rel_change_interior": -0.0006815566504473716,
+   "evap_estimate_kg": 17705897444.395485,
+   "evap_from": "every step",
+   "precip_kg": 18538156035.978558,
+   "q_min_end": {
+    "qc": 0.0,
+    "qg": 0.0,
+    "qi": 0.0,
+    "qr": 0.0,
+    "qs": 0.0,
+    "qv": 0.0
+   },
+   "species": [
+    "qv",
+    "qc",
+    "qr",
+    "qi",
+    "qs",
+    "qg"
+   ],
+   "water_atm_kg": [
+    4238469602738.157,
+    4268670787039.8525
+   ],
+   "water_residual_rel": 0.0073218509985844915,
+   "water_residual_rel_interior": 0.0029734023428912466
+  },
+  "option": "microphysics.wsm6-mp6",
+  "rows": [
+   "drag.gsl",
+   "microphysics.rcon-mp29",
+   "pbl.eeps",
+   "topo_wind.jimenez",
+   "urban.slucm"
+  ],
+  "wall_seconds": 877.8
+ },
  "mesh": {
   "cells": 3531,
   "spacing_km": [

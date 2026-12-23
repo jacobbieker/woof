@@ -294,6 +294,13 @@ def test_every_registry_option_runs_on_the_column_state(name):
         with pytest.raises(MissingTableAssets, match=absent[0]):
             cases.build_named(name)
         return
+    if name == "microphysics.rcon-mp29":
+        from woof.config import ConfigurationRefused
+        from woof.core.rcon import metal_refusal
+        if metal_refusal() is not None:
+            with pytest.raises(ConfigurationRefused, match="mp_physics=29"):
+                cases.run(cp, cases.build_named(name), 3)
+            return
     seam = cases.build_named(name)
     frames = cases.run(cp, seam, 3)
     assert not cases._finite(frames)

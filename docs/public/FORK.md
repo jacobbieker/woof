@@ -2192,7 +2192,7 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   5 km, 149-level summer convection case (3,531 cells, 1 h). 94 of its 105
   rows run within the baseline's budget tolerances, 10 are refused by name and one stops. New against the first file:
   KF-CuP, RUC (on the case's four soil levels) and mp38 run.
-  Five rows were run later and are compared with their own baseline run: `pbl.eeps`, which
+  Five rows were run later and are compared with their own baseline run (`later_baseline` in the file): `pbl.eeps`, which
   stopped with non-finite fields after 34 minutes until its transported TKE went back to the dynamics (see above);
   Rcongen (mp29), with its coefficient table; `drag.gsl`; `topo_wind.jimenez`; and `urban.slucm`, which
   stops at the first step with WRF's own error, because this case's lowest layer is too thin for the
