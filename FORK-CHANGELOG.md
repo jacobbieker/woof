@@ -44,7 +44,8 @@ releases and is kept as upstream wrote it.
 - **Default change:** `carry_fallout` in a `partial_nest` table is now on in correct mode for the schemes it supports
   (Thompson or Kessler in both, or Kessler under Thompson), so a band no longer loses the rain and ice that fall
   through its interface. Other schemes: off, with one log line saying that the water is lost. Exact mode: off.
-  `carry_fallout = false` restores the old results; a resumed run keeps its checkpoint's setting.
+  `carry_fallout = false` restores the old results. A resumed run keeps its checkpoint's setting unless the file
+  sets the other one, which is refused.
 - New: `carry_fallout = true` in a `partial_nest` table gives a partial-depth band the rain and ice
   its parent drops through the band's interface (Thompson or Kessler in both, or Kessler under Thompson). Without it
   a two-way band loses that water: 22% of the rain in a 2 h supercell and 40% in a second storm, against 1.7% in

@@ -5609,24 +5609,28 @@ def _setting_differences(config: Path, recorded: dict) -> list[str] | None:
     of what the model runs, so a comment, the order of keys or a table
     spelled another way is no difference; each differing setting is named
     with the run's value and the configuration's, but for a band's
-    ``carry_fallout``, which a resume takes from its checkpoint.  ``None`` when
+    ``carry_fallout`` where ``config`` does not set it.  ``None`` when
     ``config`` does not load (the load error is the run plan's to say).
     """
 
     from woof.experiment import experiment_config_document, load_experiment
 
     try:
-        launched = _json_document(experiment_config_document(load_experiment(config)))
+        experiment = load_experiment(config)
+        launched = _json_document(experiment_config_document(experiment))
     except Exception:  # noqa: BLE001 - the run plan refuses it in its own words
         return None
     ran, now = _flat_settings(_json_document(recorded)), _flat_settings(launched)
     absent = "(not set)"
+    # A resume takes these from its checkpoint (partial_nest_fall.keep_checkpoint_fallout).
+    kept = {f"domains[{n}].partial_nest.carry_fallout"
+            for n, dc in enumerate(experiment.domains)
+            if dc.partial_nest is not None and not dc.partial_nest.fallout_set}
     return [f"{key}: the run had {ran.get(key, absent)!r}, {config.name} has "
             f"{now.get(key, absent)!r}"
             for key in sorted(set(ran) | set(now))
             if ran.get(key, absent) != now.get(key, absent)
-            # A resume keeps its checkpoint's (partial_nest_fall.keep_checkpoint_fallout).
-            and not key.endswith(".partial_nest.carry_fallout")]
+            and key not in kept]
 
 
 def _bundle_authority_candidates(prepared: Path, plan: dict, options: dict,

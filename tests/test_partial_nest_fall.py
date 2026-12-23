@@ -133,21 +133,34 @@ def test_the_default_follows_the_mode_and_the_schemes(tmp_path, monkeypatch):
 
 def test_a_resume_keeps_the_checkpoints_setting(tmp_path, monkeypatch):
     from woof.core.model import restart_identity_payload
+    from woof.core.partial_nest import PartialNestRefused
     from woof.core.partial_nest_fall import keep_checkpoint_fallout
     from woof.io import restart
     from woof.prepared_domain_tree_forecast import sealed_extension_identity_components
     off = _loaded(tmp_path, "k_top = 21, carry_fallout = false")
     on = _loaded(tmp_path, "k_top = 21, carry_fallout = true")
     assert keep_checkpoint_fallout(on, None) is on
+    unset = _loaded(tmp_path)                     # on by default
+    unset_off = _loaded(tmp_path, d02='woof_quirk_corrections = "none"')
+    assert unset.domain(2).partial_nest == on.domain(2).partial_nest
     sealed = sealed_extension_identity_components
-    for written, asked in ((off, on), (on, off), (on, on)):
+    for written, asked in ((off, unset), (on, unset_off), (on, on), (on, unset), (off, off)):
         for parts in ({"experiment_identity": restart_identity_payload(written)},
                       sealed(written, {})):
             monkeypatch.setattr(restart, "read_restart_header",
                                 lambda path: {"experiment_fingerprint_components": parts})
             kept = keep_checkpoint_fallout(asked, tmp_path / "c.npz")
-            assert restart_identity_payload(kept) == restart_identity_payload(written)
-            assert sealed(kept, {}) == sealed(written, {})
+            assert (kept.domain(2).partial_nest.carry_fallout
+                    is written.domain(2).partial_nest.carry_fallout)
+            if asked is not unset_off:
+                assert restart_identity_payload(kept) == restart_identity_payload(written)
+                assert sealed(kept, {}) == sealed(written, {})
+    for written, asked in ((off, on), (on, off)):
+        header = {"experiment_identity": restart_identity_payload(written)}
+        monkeypatch.setattr(restart, "read_restart_header",
+                            lambda path: {"experiment_fingerprint_components": header})
+        with pytest.raises(PartialNestRefused, match="sets carry_fallout"):
+            keep_checkpoint_fallout(asked, tmp_path / "c.npz")
 
 
 def test_woof_go_resumes_a_run_recorded_with_the_other_setting(tmp_path):
@@ -157,6 +170,9 @@ def test_woof_go_resumes_a_run_recorded_with_the_other_setting(tmp_path):
     _loaded(tmp_path)
     (config,) = tmp_path.glob("*.toml")
     assert _setting_differences(config, recorded) == []
+    _loaded(tmp_path, "k_top = 21, carry_fallout = true")
+    assert [d.split(":")[0] for d in _setting_differences(config, recorded)] == [
+        "domains[1].partial_nest.carry_fallout"]
     _loaded(tmp_path, "k_top = 20")
     assert [d.split(":")[0] for d in _setting_differences(config, recorded)] == [
         "domains[1].partial_nest.k_top"]

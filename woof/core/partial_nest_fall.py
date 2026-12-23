@@ -99,7 +99,8 @@ def default_choice(band, pcfg, ccfg):
 
 def keep_checkpoint_fallout(experiment, restart):
     """The experiment a resume runs: each band keeps the ``carry_fallout`` its
-    checkpoint was written with (a checkpoint without the key ran without it)."""
+    checkpoint was written with (a checkpoint without the key ran without it).
+    A configuration that sets the other value itself is refused."""
     if restart is None or not any(dc.partial_nest is not None for dc in experiment.domains):
         return experiment
     from dataclasses import replace
@@ -121,10 +122,15 @@ def keep_checkpoint_fallout(experiment, restart):
         if band is not None and was is not None:
             kept = bool(was.get("carry_fallout", False))
             if kept != bool(band.carry_fallout):
+                said = (f"domain grid_id = {dc.grid_id}: {restart} was written with "
+                        f"carry_fallout = {str(kept).lower()}")
+                if band.fallout_set:
+                    raise PartialNestRefused(
+                        f"{said} and this configuration sets carry_fallout = "
+                        f"{str(bool(band.carry_fallout)).lower()}; set the checkpoint's "
+                        "value, leave the key out, or start a new forecast")
                 from woof.explain import warn
-                warn(f"domain grid_id = {dc.grid_id}: {restart} was written with "
-                     f"carry_fallout = {str(kept).lower()} and the resumed run keeps it; "
-                     "start a new forecast to change it.")
+                warn(f"{said} and the resumed run keeps it.")
                 dc = replace(dc, partial_nest=replace(band, carry_fallout=kept))
         domains.append(dc)
     return replace(experiment, domains=tuple(domains))
