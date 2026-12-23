@@ -227,12 +227,13 @@ def test_the_grid_cloud_gives_the_words_of_wrf_handed_the_same_cloud(key):
     from woof import wrf_exact
     from woof.core import gfl_873b414 as gfl
 
-    if wrf_exact.ENABLED and not wrf_exact.referee_correctly_rounded_trig():
-        pytest.skip("the referee's gamma is the correctly rounded one")
+    # As in _replay: strict takes glibc 2.39's tgammaf, fast the correctly rounded one; the oracle holds WRF with each.
+    gamma = "_glibc239" if wrf_exact.ENABLED and not wrf_exact.referee_correctly_rounded_trig() else ""
     data = np.load(ORACLE.with_name("gfl_wrf481_grid_cloud") / "columns.npz")
     surface = ("htop", "hbot", "xmb_shallow", "raincv", "pratec", "k22_shallow", "kbcon_shallow", "ktop_shallow")
     levels = ("gdc", "gdc2", "rthcuten", "rqvcuten", "rqccuten", "rqicuten", "rucuten", "rvcuten")
-    assert (data["zero_cloud"] != data["grid_cloud"]).any(axis=1).sum() == 32
+    moved = (data["zero_cloud" + gamma] != data["grid_cloud" + gamma]).any(axis=1)
+    assert moved.sum() == (31 if gamma else 32)
     for step in np.unique(data["itimestep"]):
         columns = np.flatnonzero(data["itimestep"] == step)
         shape = (columns.size, data["u"].shape[1])
@@ -249,7 +250,7 @@ def test_the_grid_cloud_gives_the_words_of_wrf_handed_the_same_cloud(key):
                 f[n] = cp.asarray(data[n][columns], dtype=dtype)
         gfl.launch_columns(f, ncol=columns.size, nz=shape[1] - 1, grid_cloud=key == "grid_cloud")
         got = np.concatenate([cp.asnumpy(f[n]).reshape(columns.size, -1).view(np.uint32) for n in surface + levels], axis=1)
-        assert np.array_equal(got, data[key][columns])
+        assert np.array_equal(got, data[key + gamma][columns])
 
 
 @pytest.mark.gpu
