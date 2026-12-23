@@ -131,9 +131,10 @@ def refusal(arguments, config, layout, *, moving, execution) -> str | None:
     if not enabled(config):
         return None
     lead = "--physics slope_rad=1 on the MPAS suite route"
-    if layout.configs.get("config_do_restart"):
-        # A correct-mode native restart with its continuation is a carrier route (checkpoint_v842.resolve_route
-        # turns config_do_restart off); this is one with none: exact mode, or a file another engine wrote.
+    if layout.configs.get("config_do_restart") and getattr(moving, "carrier", None) is None:
+        # A resume from a carrier (--restart-from, or a correct-mode native restart's continuation) marks the layout
+        # as a restart itself (moving_v842.MovingRoute.mark_restart) and carries the held call; this is a native
+        # restart file with no carrier: exact mode, or a file another engine wrote.
         return (f"{lead}: a native-file restart with no continuation beside it has no carrier for the radiation "
                 "call's sun, diffuse fraction and shadow the surface reads between shortwave calls; resume a "
                 "correct-mode continuation or --restart-from checkpoint, or run it from a cold start")

@@ -88,6 +88,10 @@ def test_runs_that_carry_no_slope_state_are_refused_by_name():
                         execution=None) is None
     assert "native-file restart" in topo.refusal(arguments, config, SimpleNamespace(
         configs={"config_do_restart": True}), moving=None, execution=None)
+    # a carrier resume marks its layout as a restart (MovingRoute.mark_restart) and carries the held call
+    assert topo.refusal(arguments, config, SimpleNamespace(configs={"config_do_restart": True}),
+                        moving=SimpleNamespace(carrier={}, fixed_mesh=True, cli_restart=True),
+                        execution=SimpleNamespace(single_card=True)) is None
     # a checkpoint, restart or DA analysis on the run's own mesh carries the held call; a move does not
     assert topo.refusal(arguments, config, layout, moving=SimpleNamespace(
         checkpoint_seconds=(3600.0,), fixed_mesh=True), execution=None) is None
