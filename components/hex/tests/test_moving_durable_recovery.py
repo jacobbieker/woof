@@ -142,3 +142,19 @@ def test_resume_uses_the_interrupted_segments_own_seal_after_a_resident_move(tmp
     c.launch = launch
     with pytest.raises(ReachedLaunch):
         c.run()
+
+
+def test_a_seal_cut_short_is_passed_over(tmp_path):
+    c, folders = controller(tmp_path)
+    control = folders[3] / 'control'
+    assert c.newest_seal(control) is None
+    whole = carrier(folders[3], 8, seal=True)
+    short = carrier(folders[3], 9, seal=True)
+    assert c.newest_seal(control) == short
+    receipt = short.with_suffix('.pkl.json').read_text()
+    for broken in (receipt[:20], '{}'):
+        short.with_suffix('.pkl.json').write_text(broken)
+        assert c.newest_seal(control) == whole
+    short.with_suffix('.pkl.json').write_text(receipt)
+    short.write_bytes(b'cut')
+    assert c.newest_seal(control) == whole

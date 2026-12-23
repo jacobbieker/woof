@@ -2065,9 +2065,14 @@ class Controller:
         return 'move'
 
     def newest_seal(self, control):
-        seals = sorted(control.glob('seal-*.pkl'))
-        seals = [s for s in seals if s.with_suffix('.pkl.json').is_file()]
-        return seals[-1] if seals else None
+        for seal in sorted(control.glob('seal-*.pkl'), reverse=True):
+            try:
+                record = json.loads(seal.with_suffix('.pkl.json').read_text())
+                if math.isfinite(float(record['time_seconds'])) and record.get('bytes') in (None, seal.stat().st_size):
+                    return seal
+            except (OSError, ValueError, KeyError, TypeError):
+                pass   # cut short by the kill: an older one still holds
+        return None
 
     def run(self):
         retries = 0

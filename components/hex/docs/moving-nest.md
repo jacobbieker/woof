@@ -97,7 +97,8 @@ woof hex moving fixed   --case CASE.json --casedir case/ --out fixed/ --hours 48
 - `--scripted-track` replaces the tracker's fixes, never the policy. It is for machinery tests, and
   the receipt says so.
 - `--resume` continues a run whose controller died. It starts from the newest recovery seal
-  (`--seal-every-hours`) of the forecast that was running, else from the newest one before the last move.
+  (`--seal-every-hours`) of the forecast that was running. Without one it starts from the state the last move left on
+  disk or, when that move stayed in memory (a resident process), from the newest state on disk before it.
 - `--engine` runs a woof checkout instead of the installed engine.
 
 **Outputs.** In the run folder:
