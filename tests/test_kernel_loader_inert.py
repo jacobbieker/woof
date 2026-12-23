@@ -543,6 +543,9 @@ def test_lake_compile_options_do_not_change_existing_modules(monkeypatch, strict
     # RADM2/SORGAM anthropogenic emissions, likewise
     # (tests/test_chem_radm2_emiss_wrf471_parity.py).
     expected["chem_radm2_emiss"] = ("-std=c++17", "--fmad=false", "--ftz=false")
+    # WRF-Chem's Guenther biogenics, word for word against WRF v4.8.1
+    # (tests/test_chem_bioemi_wrf481_parity.py).
+    expected["chem_bioemi"] = ("-std=c++17", "--fmad=false", "--ftz=false")
     names = _module_names()
     assert set(expected) <= set(names), sorted(set(expected) - set(names))
     mismatches = {name: (kernel_loader.module_options(name),

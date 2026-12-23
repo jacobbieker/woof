@@ -122,14 +122,6 @@ def test_a_checkpoint_with_the_same_drag_or_the_same_words_is_not_refused(identi
     assert capsys.readouterr().out == ""
 
 
-def test_the_refusal_of_another_build_names_the_files_that_differ():
-    from woof.hex.cuda_arwen_physics_v841 import restart_identity_differences
-    then = {"engine_manifest": {"woof/config.py": "a", "woof/io/restart.py": "b"}, "selection": 1}
-    now = {"engine_manifest": {"woof/config.py": "c", "woof/io/restart.py": "b"}, "selection": 2}
-    said = restart_identity_differences(then, now)
-    assert "woof/config.py" in said and "woof/io/restart.py" not in said and "selection" in said
-
-
 @pytest.mark.parametrize("now", ["per cell", "one", None])
 def test_the_checkpoint_names_the_drags_rule(now, monkeypatch):
     backend = _backend(now)

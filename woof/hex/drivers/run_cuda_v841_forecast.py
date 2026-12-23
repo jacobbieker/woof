@@ -160,7 +160,7 @@ import hashlib
 import json
 import math
 import os
-from woof.hex import card_queue
+from woof.hex import card_queue, other_build
 from woof.hex.checkpoint_io import checkpoint_time
 import re
 from pathlib import Path
@@ -6263,6 +6263,10 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--restart-other-build", action=other_build.Allow,
+        help="go on from a column-route checkpoint that another woof build wrote (off by default; not in exact "
+             "mode); results may differ from an uninterrupted run")
+    parser.add_argument(
         "--restart-from",
         type=Path,
         default=None,
@@ -7390,6 +7394,8 @@ def _main(args: argparse.Namespace, decision: Mapping[str, Any] | None) -> int:
         ),
         "arwen_git": {"before": arwen_git_before, "after": arwen_git_after},
         "arwen_checkout_unchanged": True,
+        # Both builds and the differing files of every --restart-other-build resume in this state's past.
+        **({"restart_other_builds": other_build.history()} if other_build.history() else {}),
         # Which host-preparation results this run computed and which it was
         # served (woof.hex.prep_cache), with each call's key, so a reader can
         # tell a cold run from a warm one and find the stored arrays.
