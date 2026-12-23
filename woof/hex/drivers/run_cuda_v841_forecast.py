@@ -160,7 +160,7 @@ import hashlib
 import json
 import math
 import os
-from woof.hex import card_queue
+from woof.hex import card_queue, other_build
 from woof.hex.checkpoint_io import checkpoint_time
 import re
 from pathlib import Path
@@ -2751,6 +2751,14 @@ def prepare_forecast_host(
         state, source_names=source_scalar_names, model_names=scalar_names,
         negative_qv=relaxation["negative_qv"],
     )
+    # MAD-WRF (madwrf_opt=2): refused by name where the column route cannot run it, and its tracers start
+    # equal to the starting qc/qi/qs (real.exe's Init_madwrf_tracers; woof.hex.madwrf_column).
+    from woof.hex import madwrf_column
+    _engine = getattr(physics, "engine_physics", None)
+    for knob, value, reason, follow_up in madwrf_column.refusals(_engine, limited_area=is_regional):
+        raise ConfigurationRefusal(knob, value, reason, follow_up)
+    scalar_receipt.update(madwrf_column.initialize_tracers(
+        state, scalar_names, _engine, source_names=source_scalar_names))
     les_theta_initial = None
     if arwen_les.active(config):
         from woof.netcdf_bridge import open_dataset
@@ -6254,6 +6262,10 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--restart-other-build", action=other_build.Allow,
+        help="go on from a column-route checkpoint that another woof build wrote (off by default; not in exact "
+             "mode); results may differ from an uninterrupted run")
+    parser.add_argument(
         "--restart-from",
         type=Path,
         default=None,
@@ -7381,6 +7393,8 @@ def _main(args: argparse.Namespace, decision: Mapping[str, Any] | None) -> int:
         ),
         "arwen_git": {"before": arwen_git_before, "after": arwen_git_after},
         "arwen_checkout_unchanged": True,
+        # Both builds and the differing files of every --restart-other-build resume in this state's past.
+        **({"restart_other_builds": other_build.history()} if other_build.history() else {}),
         # Which host-preparation results this run computed and which it was
         # served (woof.hex.prep_cache), with each call's key, so a reader can
         # tell a cold run from a warm one and find the stored arrays.

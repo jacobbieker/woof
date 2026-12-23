@@ -273,6 +273,10 @@ Metal, and refuses what it does not port by name.
    routing) on the same cells on both hex routes. It requires the same words
    over the first cycle, at most 4 ulp after it (1 measured, the skin only) (the port's GRDFLX differs
    from WRF's by up to 2 ulp on one oracle column), and R1's water budget.
+   The WRF_HYDRO build is compiled as the default build is, so it runs on
+   Metal too: woof's CuPy facade translates the same unit to Metal Shading
+   Language (`woof.hex.metal_lane`), and both tests run under
+   `WOOF_BACKEND=mlx` against the same references and bounds as on CUDA.
 4. **Routing**, in this order, each from the pinned WRF-Hydro source with its
    own oracle: subsurface (`Routing/Noah_distr_routing_subsurface.F90`,
    **done** in the opt-in), overland (`Routing/Overland/`,

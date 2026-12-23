@@ -348,8 +348,8 @@ def test_the_p3_translation_unit_is_priced_not_refused():
     assert "p3" in pf.UNMEASURED_KERNEL_MODULES
     row = pf.CHAINED_TRANSLATION_UNIT_FRAMES["p3_composed"]
     assert row.covers == frozenset({"p3"})
-    # e7d3e91b566: 72 B read on sm_120 with the multi-category kernels.
-    assert row.max_local_size_bytes == 72
+    # The widest of four compilers and five targets: NVRTC 12.8.93, sm_100, strict.
+    assert row.max_local_size_bytes == 376
     assert "p3_composed" in pf._MICROPHYSICS_KERNEL_MODULES[50]
     assert "p3" not in pf._MICROPHYSICS_KERNEL_MODULES[50]
 

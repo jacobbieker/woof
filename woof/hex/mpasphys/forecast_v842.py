@@ -1547,6 +1547,8 @@ def run_forecast(arguments: Any, config: Any, text: str) -> int:
         _learned_correction.install_from_env(getattr(arguments, 'init'), getattr(arguments, 'dt', None))
     pin_set = getattr(config, 'pin_set', None) or 'v8.4.2'
     reader = getattr(arguments, 'native_pool_reader', None) or os.environ.get('MPAS_NATIVE_POOL_READER')
+    from .resources_build import name_run_pool_reader
+    name_run_pool_reader(reader)
     source = getattr(arguments, 'mpas_source', None) or os.environ.get('MPAS_SOURCE')
     named_source = source
     from .runtime_v842 import framework_only

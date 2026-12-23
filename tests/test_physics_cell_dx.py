@@ -45,7 +45,7 @@ def test_gfs_v17_runs_its_own_drag_and_follows_no_rule():
     # Its group replaces the driver's physics, so an older checkpoint has nothing to refuse.
     cfg = _cfg(gwd_opt=3, physics_cell_dx=None, physics_order="gfs_v17_group")
     assert cell.drag_spacing(cfg) is None and cell.cell_dx_refusal(cfg) is None
-    cell.refuse_other_drag({}, cell.drag_spacing(cfg), True)
+    cell.resume_drag(types.SimpleNamespace(drag_spacing=cell.drag_spacing(cfg)), {})
     assert "its own physics" in cell.cell_dx_refusal(dataclasses.replace(cfg, physics_cell_dx=True))
 
 
@@ -79,27 +79,47 @@ def _backend(now, differ=True):
 OLD, ONE, PER_CELL = {}, {"orographic_drag_spacing": "one"}, {"orographic_drag_spacing": "per cell"}
 
 
-@pytest.mark.parametrize("identity,now", [(OLD, "per cell"), (ONE, "per cell"), (PER_CELL, "one")])
-def test_a_checkpoint_with_the_other_drag_is_refused_by_name(identity, now):
-    from woof.hex.cuda_suite_physics_v841 import CUDA_SUITE_PHYSICS_V841_SCHEMA as schema
+def _remap(backend, identity):
     from woof.hex.moving_physics import restore_remapped_backend
-    match = "orographic drag read .*checkpoint was written with .true, false or unset..$"
-    if identity is OLD:
-        match = "orographic drag read .*needs the woof build that wrote it"
+    payload = {"backends": [{"identity": identity}]}
+    backend.restart_state = lambda: {"identity": {"orographic_drag_spacing": backend._seam.drag_spacing}}
+    restore_remapped_backend(backend, payload, None, None, base_dt=1., rate=1,
+                             mapped_cache={"ice_complete_payload": payload})
+
+
+@pytest.mark.parametrize("identity,now,setting", [(OLD, "per cell", True), (ONE, "per cell", True),
+                                                  (PER_CELL, "one", False)])
+def test_a_set_value_that_contradicts_the_checkpoint_is_refused_by_name(identity, now, setting):
+    from woof.hex.cuda_suite_physics_v841 import CUDA_SUITE_PHYSICS_V841_SCHEMA as schema
+    match = f"orographic drag read .*physics_cell_dx = {str(setting).lower()} asks for .*Leave physics_cell_dx unset"
     backend = _backend(now)
+    backend._seam.drag_setting = setting
     with pytest.raises(ValueError, match=match):
         backend.restore_restart_state({"schema": schema, "identity": identity})
-    backend.restart_state = lambda: {"identity": {"orographic_drag_spacing": now}}
-    payload = {"backends": [{"identity": identity}]}
     with pytest.raises(ValueError, match=match):
-        restore_remapped_backend(backend, payload, None, None, base_dt=1., rate=1,
-                                 mapped_cache={"ice_complete_payload": payload})
+        _remap(backend, identity)
+
+
+@pytest.mark.parametrize("identity", [OLD, ONE])
+def test_unset_a_checkpoint_goes_on_with_the_drag_it_was_made_with_and_says_so(identity, capsys):
+    from woof.core import physics_cell_dx as cell
+    cell._say_kept.cache_clear()
+    backend = _backend("per cell")
+    backend._resume_drag_spacing(identity)
+    backend._resume_drag_spacing(identity)
+    assert backend._seam.drag_spacing == "one" and backend._seam._driver.drag_keeps_one_spacing is True
+    assert capsys.readouterr().out.count("goes on with it") == 1
+    cfg = _cfg(gwd_opt=1, physics_cell_dx=None)
+    assert cell.drag_dx(cfg, backend._seam._driver, (1, 4)) is cfg.dx
 
 
 @pytest.mark.parametrize("identity,now,differ", [
     (OLD, "one", True), (PER_CELL, "per cell", True), (OLD, None, True), (OLD, "per cell", False)])
-def test_a_checkpoint_with_the_same_drag_is_not_refused(identity, now, differ):
-    _backend(now, differ)._check_drag_spacing(identity)
+def test_a_checkpoint_with_the_same_drag_or_the_same_words_is_not_refused(identity, now, differ, capsys):
+    backend = _backend(now, differ)
+    backend._seam.drag_setting = True
+    backend._resume_drag_spacing(identity)
+    assert capsys.readouterr().out == ""
 
 
 @pytest.mark.parametrize("now", ["per cell", "one", None])
