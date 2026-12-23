@@ -96,6 +96,17 @@ def nudging_clock(layout, moving, *, resumed, steps, dt) -> tuple[str, float]:
     return layout.configs['config_start_time'], span
 
 
+def carried_obs_nudging(arguments, moving, *, resumed):
+    """The resumed checkpoint's observation-nudging report book, or None.  A resume that drops --obs-nudging is refused,
+    as on the WOOF column route: it would run on unforced under the checkpoint's name."""
+    carried = moving.carrier.get('obs_nudging') if resumed else None
+    if carried is not None and getattr(arguments, 'obs_nudging', None) is None:
+        from ..obs_nudging import HexObsNudgingRefusal
+        raise HexObsNudgingRefusal('HEX_OBS_NUDGING_RESTART', 'the checkpoint carries observation nudging; pass '
+                                   '--obs-nudging with the config it was written with')
+    return carried
+
+
 def chemistry_admitted(arguments, execution, moving, physics_map) -> bool:
     """Whether the run keeps the chemistry rows whole: one card on its own mesh, checkpoints included, and no analysis
     cycle (its update of the scalars knows no species rows)."""
@@ -2542,14 +2553,19 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                 surface_state=lambda: (session.field('diag_physics', 'znt'), ice_regime.nudging_regime(session)))
             receipt['nudging'] = coupling.nudging.receipt()
             print(json.dumps({'nudging': receipt['nudging']}, default=str), flush=True)
+        obs_nudging_carried = carried_obs_nudging(arguments, moving, resumed=resumed)
         if getattr(arguments, 'obs_nudging', None) is not None:
             from ..obs_nudging import attach_v842 as attach_obs_nudging
+            # No steps added: the start the reports' times count from, and the seconds run before this segment.
+            obs_start, obs_seconds = nudging_clock(layout, moving, resumed=resumed, steps=0, dt=dt)
             coupling.obs_nudging = attach_obs_nudging(
                 arguments, session=session, config=config, mesh=mesh, prep_geometry=geometry,
                 geometry_mesh=geometry_mesh, zgrid=grid.vertical_grid.zgrid, names=names, dt=dt, cache=dycore.cache,
-                start_time=layout.configs['config_start_time'], partitioned=nudging_partitioned(execution, moving),
+                start_time=obs_start, partitioned=nudging_partitioned(execution, moving),
                 resumed=bool(resumed) or bool(layout.configs.get('config_do_restart', False)),
-                physics_geometry=getattr(coupling.nudging, 'physics_geometry', None))
+                physics_geometry=getattr(coupling.nudging, 'physics_geometry', None),
+                carried=obs_nudging_carried, restart_seconds=obs_seconds)
+            dycore.obs_nudging = coupling.obs_nudging   # the checkpoint's carrier reads it (moving_v842.carrier_payload)
             receipt['obs_nudging'] = coupling.obs_nudging.receipt()
             print(json.dumps({'obs_nudging': receipt['obs_nudging']}, default=str), flush=True)
         # --w-damping and --inflow-perturbation (the door resolved them: forecast_door._resolve_w_damping /
