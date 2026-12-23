@@ -1,7 +1,7 @@
 """``physics_cell_dx`` on the device: the two orographic drags, through the generic column seam.
 
 * Unset and on against off with every spacing equal to the nominal: identical words.
-* Unset on a graded mesh: the words of on for the YSU drag, of off for GSL's.
+* Unset on a graded mesh: the words of on.
 * Graded: the drag's launch is recorded with the seam's own inputs and
   replayed once per spacing with one scalar ``dx``; a column's words must be
   those of the replay at its own spacing.
@@ -41,16 +41,14 @@ def test_a_uniform_mesh_keeps_every_word(drag):
         _same(off, cases.run(cp, _seam(drag, value, uniform), STEPS, NCOL), f"{drag} {value}")
 
 
-@pytest.mark.parametrize("drag,default", [("ysu-wrf471", "true"), ("gsl", "false")])
-def test_unset_a_graded_mesh_runs_the_drags_default(drag, default):
+@pytest.mark.parametrize("drag", sorted(DRAGS))
+def test_unset_a_graded_mesh_runs_the_per_cell_drag(drag):
     unset, true, false = (_seam(drag, value, SPACING) for value in (None, True, False))
-    assert [seam.drag_spacing for seam in (unset, true, false)] == [
-        "per cell" if default == "true" else "one", "per cell", "one"]
+    assert [seam.drag_spacing for seam in (unset, true, false)] == ["per cell", "per cell", "one"]
     unset, true, false = (cases.run(cp, seam, STEPS, NCOL) for seam in (unset, true, false))
-    same, other = (true, false) if default == "true" else (false, true)
-    _same(same, unset, drag)
+    _same(true, unset, drag)
     with pytest.raises(AssertionError):
-        _same(other, unset, drag)
+        _same(false, unset, drag)
 
 
 def test_a_state_from_before_the_per_cell_drag_is_refused_by_name():
@@ -63,7 +61,7 @@ def test_a_state_from_before_the_per_cell_drag_is_refused_by_name():
         unset.restore_state(older)
     # Where nothing changed, the identity did not either.
     uniform = np.full(NCOL, 12000.0, np.float32)
-    for seam in (_seam("ysu-wrf471", None, uniform), _seam("gsl", None, SPACING)):
+    for seam in (_seam("ysu-wrf471", None, uniform), _seam("gsl", None, uniform)):
         assert "orographic_drag_spacing" not in seam.export_state()["identity"]
 
 
