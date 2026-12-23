@@ -9,6 +9,9 @@ releases and is kept as upstream wrote it.
 
 - Fix (Metal): a finished run exits at once instead of waiting for kernels being compiled ahead. One such wait held
   the GPU for about 12 minutes after a forecast had ended. No result changes.
+- **Results change** for `woof fire-ideal` with firebrand spotting (`fs_firebrand_gen_lim > 0`): the landing risk
+  and likelihood are now filled at each history time, as in `woof run` and WRF. They stayed zero. The landing count
+  for history now covers one history interval instead of the whole run. Runs without spotting keep their words.
 - WRF-Hydro opt-in: `IMPERV_ADJ = 1` runs. Fulldom's IMPERVFRAC scales the overland retention depth by
   1 - IMPERVFRAC, as WRF-Hydro does. It is graded bitwise against WRF 4.7.1's coupled `hydro/`. Before this the
   option was refused.

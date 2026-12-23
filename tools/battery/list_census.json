@@ -2439,7 +2439,7 @@
     "tests/test_sfire_debug_runtime.py": 6,
     "tests/test_sfire_fuel_table.py": 8,
     "tests/test_sfire_inactive_restart_identity.py": 2,
-    "tests/test_sfire_ideal_door.py": 13,
+    "tests/test_sfire_ideal_door.py": 16,
     "tests/test_sfire_ideal_inputs.py": 2,
     "tests/test_sfire_namelist.py": 5,
     "tests/test_sfire_native_input.py": 4,
