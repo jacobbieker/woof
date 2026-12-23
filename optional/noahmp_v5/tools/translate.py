@@ -107,8 +107,7 @@ def _kind_base(d: F.Decl) -> str:
 class Program:
     def __init__(self, root: Path):
         self.root = root
-        files = (sorted((root / NOAHMP / "utility").glob("*.F90")) + sorted((root / NOAHMP / "src").glob("*.F90"))
-                 + sorted((root / NOAHMP / "drivers/mpas").glob("*.F90")))
+        files = [f for d in ("utility", "src", "drivers/mpas") for f in mpas_objects(root / NOAHMP / d)]
         self.modules: dict[str, F.Module] = {}
         for path in files:
             mod = F.parse_module(path)
@@ -236,6 +235,13 @@ class Program:
     def dim_value(self, text: str) -> int:
         node = F.parse_expr(text)
         return int(ConstFolder(self, None, dims=True).const(node)[0])
+
+
+def mpas_objects(directory: Path) -> list[Path]:
+    """The sources MPAS's own Makefile in ``directory`` compiles (its OBJS list), as the oracle builds them."""
+    text = (directory / "Makefile").read_text().replace("\\\n", " ")
+    m = re.search(r"^OBJS\s*=\s*(.*)$", text, re.M)
+    return [directory / (o[:-2] + ".F90") for o in m.group(1).split() if o.endswith(".o")]
 
 
 def convert_const(value, kind_from: str, kind_to: str):
