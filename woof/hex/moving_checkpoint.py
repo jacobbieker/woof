@@ -63,6 +63,7 @@ def export_boundary(path, *, active, stacks, previous, forcing, host, physics_sc
                    rates=np.asarray(active.plan.rates)[active.plan.cell_class],
                    vertical=host["prepared"].vertical,
                    mesh=host["prepared"].mesh,
+                   lts_interface_damping=active.interface_damping,
                    scalar_names=host["scalar_names"])
     return _seal(path, payload, backends, state, started)
 
@@ -152,6 +153,7 @@ def export_boundary_blocks(path, *, active, stacks, previous, forcing, host, phy
                    rates=np.asarray(plan.rates)[plan.cell_class],
                    vertical=host["prepared"].vertical,
                    mesh=host["prepared"].mesh,
+                   lts_interface_damping=active.interface_damping,
                    scalar_names=host["scalar_names"])
     return _seal(path, payload, backends, state, started)
 
