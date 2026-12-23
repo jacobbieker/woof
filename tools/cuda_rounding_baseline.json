@@ -6203,7 +6203,7 @@
    },
    {
     "file": "woof/core/arwen_plus_mynn.py",
-    "sha256": "3e7fa7bd57a326f009f9170f3c34416d5a470fc9def6d6a514c80e3c4cc064dc"
+    "sha256": "39f6e40615a417b69a854c4fbc614b72aafbe0e14c379a61afb83094cd991b05"
    },
    {
     "file": "woof/core/arwen_plus_rk3_slow.py",
@@ -6523,7 +6523,7 @@
    },
    {
     "file": "woof/core/physics.py",
-    "sha256": "d978b48415efcec9a078fdeb6e87a52744b57d6bfa6c408bf0e141defa319c7b"
+    "sha256": "e60637794994d0403665d01c0fa85569e3f0a928fb7c9a650d17f4d56bfad410"
    },
    {
     "file": "woof/core/physics_fast.py",
