@@ -72,6 +72,8 @@ def test_mpas_own_shortwave_is_refused(tmp_path):
     assert str(_route([native]).backends["radiation_sw"]) == "native-cpu"
     with pytest.raises(ValueError, match="needs radiation_sw on hex-cuda"):
         _route(["solar_tsi_opt=1", f"solar_tsi_source={_csv(tmp_path)}", native])
+    with pytest.raises(ValueError, match="alb_sol=1 needs radiation_sw on hex-cuda"):
+        _route(["alb_sol=1", native])
 
 
 def _session(path, stop, mode="absolute"):
@@ -130,7 +132,7 @@ def test_a_calls_words_are_scaled_as_the_wrf_route_scales_them(tmp_path):
 
 
 def test_the_albedo_runs_before_the_shortwave_and_brackets_noah_alone():
-    plain, on = _driver({})(), _driver({"config_alb_sol_backend": "hex-cuda"})()
+    plain, on = _driver({})(), _driver({"config_alb_sol_backend": "hex-cuda", "config_radt_sw_backend": "hex-cuda"})()
     for step, (ops, before) in enumerate(zip(on, plain)):
         assert ("solar_albedo" in ops) == ("radiation_sw" in ops) == (step == 0)
         if step == 0:

@@ -6150,8 +6150,8 @@ instead of WRF's fixed 1370 W m-2. `solar_tsi_mode = "absolute"` uses the
 measured TSI (about -0.6 % shortwave); `"relative"` keeps 1370 and adds only
 the solar-cycle and sunspot variability (TSI fell by about 2 W m-2
 between 1 and 8 May 2024). It works on the WRF route and on hex's generic column seam
-(`--physics solar_tsi_opt=1`), but not yet on hex's MPAS-native
-radiation suite, and it is refused with FARMS (`swint_opt = 2`).
+and MPAS-native radiation suite
+(`--physics solar_tsi_opt=1`), and it is refused with FARMS (`swint_opt = 2`).
 `solar_ssi_opt = 1` adds the spectral change: the NOAA CDR's daily solar
 spectrum moves RRTMG SW's source between its 14 bands (200-263 nm about
 +2.5 % in 2024 against the cycle-24 mean) with the total unchanged, for

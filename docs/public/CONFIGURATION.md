@@ -2641,9 +2641,8 @@ each one off, the run executes no new code. The design and the planned layers
 since they would do nothing. `solar_tsi_opt = 1` is refused without a
 shortwave scheme, and with `swint_opt = 2` (FARMS computes the surface
 shortwave every step from its own solar constant). On hex, the generic column
-seam takes the same keys (`woof hex forecast --physics solar_tsi_opt=1
---physics solar_tsi_source=nrlssi2`). The MPAS-native radiation suite does not
-take them yet. The NOAA CDR lags real time by a few months, so a forecast for
+seam and the MPAS-native radiation suite take the same keys (`woof hex forecast
+--physics solar_tsi_opt=1 --physics solar_tsi_source=nrlssi2`). The NOAA CDR lags real time by a few months, so a forecast for
 the coming days needs a CSV, for example the last measured value carried
 forward.
 
