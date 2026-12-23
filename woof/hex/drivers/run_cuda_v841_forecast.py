@@ -1651,6 +1651,11 @@ def _select_initial_names_off_triple(
     missing_source = [name for name in lead if name not in variables]
     if missing_source:
         raise ValueError(f"init is missing required source species {missing_source}")
+    # A PBL-owned advected scalar the init lacks starts from its scheme's own value, as for the leading-triple
+    # rows (prepare_initial_scalar_block seeds it); it does not make the row partial.
+    owned = _pbl_owned_initial_values()
+    if len(names) > len(lead) and names[-1] in owned and names[-1] not in variables:
+        return _select_initial_names_off_triple(variables, names[:-1])
     rest = names[len(lead):]
     carried = [name for name in rest if name in variables]
     if not carried:

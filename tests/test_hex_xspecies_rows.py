@@ -93,6 +93,9 @@ def test_rows_without_the_leading_triple_read_their_own_species_from_the_init():
         forecast.select_initial_scalar_names({"qv": None, "qi": None, "qs": None}, mad)
     with pytest.raises(Exception, match="begin with qv"):
         forecast.select_initial_scalar_names({"qc": None}, ("qc", "qv"))
+    # A trailing PBL-owned scalar the init lacks starts from its own value and does not make the row partial.
+    owned = next(iter(forecast._pbl_owned_initial_values()))
+    assert forecast.select_initial_scalar_names(rich, (*mad, owned)) == ("qv", "qc", "qi", "qs")
 
 
 def test_rows_without_the_leading_triple_append_cold_planes_after_their_init_species():
