@@ -84,8 +84,8 @@ def refuse_other_drag(identity, now: str | None, differ: bool) -> None:
     then = identity.get(DRAG_KEY, "one")
     if now is None or not differ or then == now:
         return
-    older = ("" if DRAG_KEY in identity else " A checkpoint from before 2026-12-22 needs the woof build that wrote "
-             "it, or a new start; physics_cell_dx = false gives a new run its drag.")
+    older = ("" if DRAG_KEY in identity else " If it was written before 2026-12-23, it needs the woof build that "
+             "wrote it, or a new start; physics_cell_dx = false gives a new run its drag.")
     raise ValueError(
         f"this checkpoint's orographic drag read {_WORDS[then]}, and this run's would read {_WORDS[now]}, so the "
         "drag would change in the middle of the forecast. Go on with the physics_cell_dx the checkpoint was "
