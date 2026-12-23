@@ -204,7 +204,7 @@ def test_the_workspace_route_moves_every_column_array_and_nothing_else(unit):
     import difflib
     shipped_lines = shipped.splitlines()
     deep_lines = deep.splitlines()
-    helper = deep_lines.index("__shared__ char* gpuwm_cws_shared;")
+    helper = deep_lines.index("__shared__ char* gpuwm_cws_shared[1];")
     helper_end = deep_lines.index("}", helper)
     deep_lines = deep_lines[:helper - 2] + deep_lines[helper_end + 1:]
     removed, added = [], []

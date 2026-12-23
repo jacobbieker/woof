@@ -158,7 +158,7 @@ def test_the_column_ceiling_is_within_the_engines_wsm6_ceiling():
     from woof.hex.vertical_spec import HEX_MAX_COLUMN_LEVELS
 
     assert HEX_MAX_COLUMN_LEVELS <= wsm6_constants.WSM6_MAX_LEVELS
-    assert device_admission.WSM6_MAX_LEVELS == wsm6_constants.WSM6_MAX_LEVELS == 256
+    assert device_admission.WSM6_MAX_LEVELS == wsm6_constants.WSM6_SHIPPED_KMAX == 256
     for levels in (55, 64, 70, 80, 128, 256):
         assert device_admission.wsm6_local_frame_bytes(levels) == (
             device_admission.WIDEST_LAUNCHED_LOCAL_FRAME_BYTES

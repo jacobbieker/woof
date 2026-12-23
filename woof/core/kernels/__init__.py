@@ -2015,7 +2015,17 @@ def module_source_int_defines(
                   acoustic_deep_text(name, _unit_text(name, kernel_dir, fast_libm=use_fast_libm), defines),
                   defines), defines), defines))
     from woof.core.kernel_shape import specialize_source
-    return specialize_source(name, source, tuple(defines))
+    source = specialize_source(name, source, tuple(defines))
+    given = dict(defines)
+    if "GPUWM_COLUMN_WORKSPACE" in given:
+        from woof.core import column_workspace
+        head = _preamble(kernel_dir)
+        if name not in column_workspace.FRAME_UNITS or not source.startswith(head):
+            raise ValueError(f"{name} has no column workspace route")
+        return head + column_workspace.unit_to_workspace(
+            source[len(head):], name,
+            int(given[column_workspace.FRAME_UNITS[name]]))[0]
+    return source
 
 
 #: The deepest acoustic tier whose unit keeps ``advance_w_phi_msf_kpar``.

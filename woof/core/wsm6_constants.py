@@ -629,7 +629,10 @@ WSM6_TILE_BLOCKS_PER_SM = 16
 #: The deepest column the kernel admits.  A REFUSAL CEILING only: it sizes
 #: nothing, because the workspace extent is the runtime ``nz``.  256 matches
 #: the other column microphysics (Thompson, Morrison, NSSL, Kessler).
-WSM6_MAX_LEVELS = 256
+WSM6_MAX_LEVELS = 1024
+#: The ceiling the unspecialized ``kernels/wsm6.cu`` compiles.  A deeper
+#: column compiles the same statements with a raised ``WSM6_KMAX``.
+WSM6_SHIPPED_KMAX = 256
 #: Retained name for :data:`WSM6_MAX_LEVELS`.  It used to be the deepest
 #: compiled tier (80); the hex column cap and its tests read it.
 WSM6_DEEP_KMAX = WSM6_MAX_LEVELS
@@ -673,6 +676,19 @@ def wsm6_workspace_floats(nz: int, columns: int) -> int:
     """
     blocks = (int(columns) + WSM6_BLOCK - 1) // WSM6_BLOCK
     return blocks * WSM6WS_SLOTS * wsm6_workspace_extent(nz) * WSM6_BLOCK
+
+
+#: Above :data:`WSM6_SHIPPED_KMAX` levels the tile is held near this many
+#: workspace bytes; at or below it the tile is the resident set, as before.
+WSM6_DEEP_WORKSPACE_BYTES = 2 << 30
+
+
+def wsm6_tile_limit(nz: int) -> int | None:
+    """Most columns one tile of a deep column may hold, or None."""
+    if int(nz) <= WSM6_SHIPPED_KMAX:
+        return None
+    per = wsm6_workspace_bytes_per_column(nz) * WSM6_BLOCK
+    return max(1, WSM6_DEEP_WORKSPACE_BYTES // per) * WSM6_BLOCK
 
 
 def wsm6_workspace_bytes_per_column(nz: int) -> int:
@@ -730,7 +746,7 @@ WSM5_DEEP_KMAX = 256
 WSM5_KERNEL_LEVEL_TIERS = (WSM5_SHALLOW_KMAX, 80, 128, WSM5_DEEP_KMAX)
 #: ``(minimum, maximum)`` levels WSM5 admits: 2 (nislfv_rain_plm needs an
 #: interface above and below) up to the deepest compiled tier.
-WSM5_VERTICAL_LEVEL_BOUNDS = (2, WSM5_DEEP_KMAX)
+WSM5_VERTICAL_LEVEL_BOUNDS = (2, 1024)
 
 
 def wsm5_level_tier(nz: int) -> int:
@@ -740,6 +756,10 @@ def wsm5_level_tier(nz: int) -> int:
     if not minimum <= nz <= maximum:
         raise ValueError(
             f"WSM5 requires {minimum} <= nz <= {maximum}, got {nz}")
+    if nz > WSM5_DEEP_KMAX:
+        # The column workspace route (woof.core.column_workspace).
+        from woof.core.column_workspace import capacity
+        return capacity(nz)
     return next(tier for tier in WSM5_KERNEL_LEVEL_TIERS if nz <= tier)
 
 
@@ -864,7 +884,7 @@ __all__ = ["WRF_INIT_F32", "WRF_INIT_NAMES", "WRF_RADAR_F32", "WRF_RADAR_F64",
            "WSM5_VERTICAL_LEVEL_BOUNDS", "WSM6Coefficients", "WSM6R_INIT_F32",
            "WSM6R_RADII_F32", "WSM6R_VERTICAL_LEVEL_BOUNDS",
            "WSM6RimedIceConstants", "WSM6WS_SLOTS", "WSM6_BLOCK",
-           "WSM6_DEEP_KMAX", "WSM6_MAX_LEVELS", "WSM6_TILE_BLOCKS_PER_SM",
+           "WSM6_DEEP_KMAX", "WSM6_MAX_LEVELS", "WSM6_SHIPPED_KMAX", "wsm6_tile_limit", "WSM6_TILE_BLOCKS_PER_SM",
            "WSM6_VERTICAL_LEVEL_BOUNDS", "coefficients", "rimed_ice_constants",
            "wrf_init_words", "wrf_radar_words", "wsm5_init_words",
            "wsm5_level_tier", "wsm5_radar_words", "wsm6_workspace_bytes_per_column",
