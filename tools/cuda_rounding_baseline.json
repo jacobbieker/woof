@@ -3553,7 +3553,7 @@
    },
    {
     "file": "woof/core/kernels/chem_bioemi.cu",
-    "sha256": "335f7aa58b4b6eba1ceb79b6a7c0448c62461b24d0fe135bec728595bea82109"
+    "sha256": "04a27ae6f33f45060349427caf692cf0a60088cd0d95a70697c326ddd495821b"
    },
    {
     "file": "woof/core/kernels/chem_drydep_gocart.cu",
@@ -13193,7 +13193,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "987d75de72ad9373fb2124db8237c003fcc7b91b5112553fe16c6a244bbee7d4"
+   "source_sha256": "5b1c530ee09c7491823ea147c82814155b86b241d5646bb02b34074c9088b89e"
   },
   "kernels:chem_drydep_gocart": {
    "assessment": "static_diagnostic_only",

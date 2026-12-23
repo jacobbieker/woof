@@ -3816,6 +3816,10 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # which every earlier header ran.
     if values.get("nest_keeps_parent_ice", False) is False:
         values.pop("nest_keeps_parent_ice", None)
+    # The biogenic ket added once (FQ23): absent while off, which every
+    # earlier header ran.
+    if values.get("bioemi_ket_added_once", False) is False:
+        values.pop("bioemi_ket_added_once", None)
     # The opt-in resolved obstacles (woof.core.obstacles): every key at its
     # default is what every earlier header ran, so each is echoed only when
     # it differs; obstacle_opt = 1 always echoes with its file.
@@ -6322,6 +6326,7 @@ _RESTART_ABSENT_RUN_DEFAULTS = {
     'diff_6th_rate_per_second': False,
     'wdm7_rain_fall_conserves_water': False,
     'nest_keeps_parent_ice': False,
+    'bioemi_ket_added_once': False,
     'obstacle_opt': 0,
     'obstacle_file': '',
     'obstacle_solid_fraction': 0.5,
@@ -7161,6 +7166,7 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "diff_6th_rate_per_second": False,
                           "wdm7_rain_fall_conserves_water": False,
                           "nest_keeps_parent_ice": False,
+                          "bioemi_ket_added_once": False,
                           "obstacle_opt": 0, "obstacle_file": "",
                           "obstacle_solid_fraction": 0.5,
                           "obstacle_relax_factor": 10.0,
