@@ -39,6 +39,14 @@ def _case(seed=0):
     return src, dst
 
 
+def _pinned(shape):
+    """A page-locked array; skips on a backend that has none (WOOF_BACKEND=host)."""
+    probe = np.frombuffer(cp.cuda.alloc_pinned_memory(16), np.float32)
+    if not G.is_pinned(probe):
+        pytest.skip("this backend has no page-locked host memory")
+    return G.pinned_empty(shape, np.float32)
+
+
 def _check(src, dst):
     cp.cuda.Device().synchronize()
     for name in src:
@@ -96,7 +104,7 @@ def test_a_pinned_plan_follows_its_host_arrays_and_still_refuses_pageable():
     rng = np.random.default_rng(3)
     plans = set()
     for _ in range(2):          # the second pass holds other arrays of the same kind
-        store = {"t": G.pinned_empty((3, n, n), np.float32)}
+        store = {"t": _pinned((3, n, n))}
         tile = {"t": cp.zeros((3, spec.cny, spec.cnx), dtype=np.float32)}
         for _again in range(2):
             store["t"][:] = rng.random((3, n, n), dtype=np.float32)
@@ -122,12 +130,12 @@ def test_replaced_ring_carriers_are_saved_and_patched(home):
     from tilestream import rings
 
     host = home == "host"
-    empty = G.pinned_empty if host else cp.empty
+    empty = _pinned if host else lambda shape: cp.empty(shape, np.float32)
     kind = {"save": G._memcpy_kind(True, not host), "patch": G._memcpy_kind(not host, True)}
     shapes = {"a": (3, 5, 8), "b": (2, 5, 9)}
     # Two bands of "a", one of "b".
     bands = [("a", 0, 2), ("a", 6, 2), ("b", 4, 3)]
-    views = [empty((shapes[n][0], 5, w), np.float32) for n, _x, w in bands]
+    views = [empty((shapes[n][0], 5, w)) for n, _x, w in bands]
     lists = {d: rings._BlockList(d, [(name, shape, [
         rings._Blk(view, shape, 4, kind[d], 0, x, 0, 0, 5, w, shape[0])
         for view, (n, x, w) in zip(views, bands) if n == name])
