@@ -2264,18 +2264,27 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
     elif resumed and moving.carrier.get('chemistry') is not None:
         raise ValueError('this checkpoint carries chemistry: restart it with the same --chemistry-config')
     madwrf=None
+    madwrf_carried=moving.carrier.get('madwrf') if resumed else None
+    if madwrf_carried is not None and getattr(config,'madwrf',None) is None:
+        # THE BREAKAGE THIS PREVENTS: the sealed scalar block holds the tracer rows after the Registry's, which a run
+        # without &madwrf would neither size nor carry on.
+        raise ValueError('this checkpoint carries MAD-WRF tracer rows (&madwrf): resume it with the &madwrf it was '
+                         'written with')
     if getattr(config,'madwrf',None) is not None:
         # WOOF's &madwrf (madwrf_v842): MAD-WRF's hydrometeor tracers as rows after the Registry scalars.
         from .madwrf_v842 import SuiteMadwrf, admission_refusal
         refusal=admission_refusal(splits=splits_mesh(execution),moving=moving,physics_map=physics_map,
             cycles=getattr(arguments,'jedi_background',False) or getattr(arguments,'da_analysis',None),
-            native_restart=bool(layout.configs.get('config_do_restart')),
+            native_restart=bool(layout.configs.get('config_do_restart')) and not resumed,  # a checkpoint resume sets it too
             limited_area=bool(layout.configs.get('config_apply_lbcs',False)),chemistry=chemistry is not None,
             les=(str(layout.configs.get('config_les_model','none')).strip()!='none'
                  or bool(layout.configs.get('config_mix_scalars',False))),device='cuda')
         if refusal is not None:
             raise ValueError(f'&madwrf config_madwrf_opt = 2 on the MPAS suite route: {refusal}')
         madwrf=SuiteMadwrf(config.madwrf,registry_names=names,ncells=mesh.n_cells)
+        if resumed:
+            # This route's checkpoint: the options, the nudge clock and the held PBL rates (madwrf_v842.restore).
+            madwrf.restore(madwrf_carried,offset_seconds=float(getattr(moving,'route',moving).offset_seconds))
         state=madwrf.extend_state(state)
     options={f.name:layout.configs[f.name] for f in fields(NativeMpasDycoreConfigV842)
              if f.init and f.name in layout.configs}
@@ -2581,6 +2590,7 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             if refusal is not None:
                 raise ValueError(f'&madwrf config_madwrf_opt = 2 on the MPAS suite route: {refusal}')
             coupling.madwrf=madwrf
+            dycore.madwrf=madwrf     # the checkpoint's carrier reads it (moving_v842.carrier_payload)
             if madwrf.options.tracer_pblmix:
                 # config_tracer_pblmix = 1: the driver mixes the tracer rows right after its PBL slot.
                 madwrf.bind(lambda: dycore.atmosphere.state.scalars)
@@ -2958,7 +2968,12 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                 from .solar_diagnostics_v842 import MpasSolarDiagnostics
                 solar=MpasSolarDiagnostics(session,coupling,dycore)
             receipt['output_metadata']=getattr(output,'metadata_receipt',None)
-            if madwrf is not None:
+            if madwrf is not None and resumed:
+                # A resume continues the straight run: the tracers come from the sealed scalar block, the held
+                # PBL rates from the carrier, and the nudge runs on the simulation's clock (WRF's restart xtime).
+                madwrf.restore_device(dycore.cp)
+                madwrf.clock_offset=float(getattr(moving,'route',moving).offset_seconds)-float(physics_seconds_offset)
+            elif madwrf is not None:
                 # Init_madwrf_tracers (module_initialize_real.F:4868-4873) on the state the forecast starts from.
                 madwrf.initialize(dycore.atmosphere.state.scalars)
             if resident:

@@ -2095,11 +2095,15 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   `dz_p`, `rho_p` and step. The rates are held between PBL calls and enter
   the tracer rows' sources as MPAS couples a PBL moisture rate
   (`rate * rho_zz`). `config_tracer_pblmix = 0` leaves the tracers
-  advected only. Each history frame carries the tracers. Refused by name:
+  advected only. Each history frame carries the tracers. This route's own
+  checkpoints (`--checkpoint-hours`, `--restart-from`) carry the tracer
+  rows, the nudge clock and the held PBL rates, so a split run equals the
+  straight run word for word; a resume that drops, adds or changes `&madwrf`
+  is refused by name. Refused by name:
   `madwrf_opt = 1` (needs `mp_physics = 96`), `madwrf_cldinit` (metgrid's
   cloud observations), `tracer_pblmix = 1` with no PBL scheme, Kessler or
-  no microphysics, and limited-area, multi-card, checkpointed,
-  local-time-stepping, chemistry, LES, SPPT/SKEB, IAU, nudging and
+  no microphysics, and limited-area, multi-card, moving-region, native
+  MPAS restart, local-time-stepping, chemistry, LES, SPPT/SKEB, IAU, nudging and
   runs on a backend without a GPU device (host);
 - WRF diffusion and advection settings (`diff_opt`, `khdif`, `kvdif`,
   `c_s`, `mix_full_fields` and the `*_adv_order` options) pass on hex
