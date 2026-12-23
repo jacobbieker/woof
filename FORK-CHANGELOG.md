@@ -12,6 +12,7 @@ releases and is kept as upstream wrote it.
   Opt-in. No default change.
 - Hex `aer_opt=2`: a global latitude-longitude `auxinput15` file is accepted on a global mesh. Its
   extrapolated edges left a sliver at the date line and the poles, so every such file was refused.
+  A mesh whose sphere radius is not 6371229 m is accepted too; it was refused as not covered.
 - Hex MPAS suite route: `--physics solar_tsi_opt=1` (time-varying solar irradiance, the WRF
   route's series and scaling) and `alb_sol=1` (HRRR's sun-angle land albedo, also Noah's
   background). Opt-in; needs the RRTMG shortwave. No default change.
