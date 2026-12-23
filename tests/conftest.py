@@ -860,13 +860,18 @@ def pytest_pycollect_makemodule(module_path, parent):
     return _ModuleNeedingCupy.from_parent(parent, path=module_path)
 
 
-def pytest_terminal_summary(terminalreporter, exitstatus, config):
-    """Say what was dropped for want of cupy, and which numerics were asked for in vain."""
+def say_numerics_overridden(terminalreporter):
+    """One line when the run was asked for other numerics than the strict set above."""
     if _NUMERICS_OVERRIDDEN:
         terminalreporter.write_sep("=", "these tests ran in STRICT numerics")
         terminalreporter.write_line(
             f"  tests/conftest.py overrides {', '.join(_NUMERICS_OVERRIDDEN)}. To run a case in fast "
             "numerics, use tests/_numerics_child.py.")
+
+
+def pytest_terminal_summary(terminalreporter, exitstatus, config):
+    """Say what was dropped for want of cupy, and which numerics were asked for in vain."""
+    say_numerics_overridden(terminalreporter)
     if _SKIPPED_AT_CALL_WITHOUT_CUPY:
         terminalreporter.write_sep(
             "=", f"{len(_SKIPPED_AT_CALL_WITHOUT_CUPY)} test(s) SKIPPED at "

@@ -5,6 +5,8 @@ import subprocess
 import sys
 import types
 
+import pytest
+
 
 def _fresh(monkeypatch, **env):
     for name in ("GPUWM_NUMERICS", "GPUWM_WRF_EXACT"):
@@ -170,16 +172,18 @@ def test_hip_rawmodule_matches_cupy_ftz_append_but_direct_compile_does_not(monke
     assert seen == [options + ('-ftz=true',), options]
 
 
-def test_a_run_asked_for_fast_says_it_ran_strict(tmp_path):
+@pytest.mark.parametrize("suite", ("tests", "tilestream", "components/hex/tests"))
+def test_a_run_asked_for_fast_says_it_ran_strict(suite):
     """GPUWM_NUMERICS=fast in front of pytest does nothing; the summary has to say so."""
     import os
     from pathlib import Path
     root = Path(__file__).resolve().parents[1]
-    case = "tests/test_numerics_default.py::test_default_is_fast_and_drops_only_the_no_contraction_request"
-    for asked, says in (("fast", True), ("strict", False)):
+    for asked, said in (("fast", 1), ("strict", 0)):
         env = dict(os.environ, GPUWM_NUMERICS=asked, WOOF_NUMERICS=asked, WOOF_HEX_NUMERICS="strict")
-        out = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
-                              f"--basetemp={tmp_path / asked}", case],
-                             cwd=root, env=env, capture_output=True, text=True, timeout=600).stdout
-        assert "1 passed" in out, out[-2000:]
-        assert ("these tests ran in STRICT numerics" in out) is says, out[-2000:]
+        env.pop("PYTEST_ADDOPTS", None)
+        run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                              f"{suite}/conftest.py"], cwd=root, env=env, text=True, timeout=600,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        # no test in a conftest: 5, or 1 where the suite refuses an empty run; a crash or a bad path is 3 or 4
+        assert run.returncode in (1, 5), run.stdout[-2000:]
+        assert run.stdout.count("these tests ran in STRICT numerics") == said, run.stdout[-2000:]
