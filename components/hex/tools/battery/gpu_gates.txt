@@ -468,3 +468,6 @@ tests/test_fast_wave5_gpu.py
 # The column route on a card: the cumulus moisture forcing, and the mountain drag on each cell's own spacing.
 tests/test_column_route_moisture_forcing_gpu.py
 tests/test_physics_cell_dx_mpas_gpu.py
+
+# The RRFS Grell-Freitas copy on thin layers, against its native MPAS driver.
+tests/test_rrfs_gfl_thin_layers_gpu.py
