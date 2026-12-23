@@ -539,4 +539,6 @@ build-bridges = { cmd = "bash tools/build_hex_helpers.sh", depends-on = ["build-
 # LGPL-2.1-or-later in part; NOTICE), so host math, the projections and the
 # reference mirrors compute glibc 2.39's words on any host.  Never used by
 # the default build, the wheels or the release bridges.
-build-native-glibc239 = "pixi run build-native && cd tools/grib1_bridge && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline --features glibc239 && cd ../rustwx && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline --features static-fields/glibc239"
+build-native-glibc239 = { cmd = "pixi run build-native && cd tools/grib1_bridge && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline --features glibc239 && cd ../rustwx && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline --features static-fields/glibc239", depends-on = ["glibc239-source"] }
+# a container image has no copy of those sources (deploy/Dockerfile.dockerignore)
+glibc239-source = "test -f tools/rustwx/crates/glibc239-libm/src/lib.rs || (echo 'build-native-glibc239 needs the opt-in glibc 2.39 libm transcription (tools/rustwx/crates/glibc239-libm/src, LGPL-2.1-or-later in part), which only a source checkout carries (no wheel or container image does; see NOTICE)' && exit 1)"

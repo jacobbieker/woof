@@ -254,10 +254,16 @@ void ch_lateral(const int* __restrict__ start, const int* __restrict__ pix,
 // before the loop under MPP_LAND).  A reservoir reach (TYPEL = 1) with a lake
 // (lake_lookup >= 0) routes it through run() with no lateral inflow -- here
 // the level pool or the pass-through, levelpool.cu -- recording QLAKEO and
-// QLAKEI; its own routed flow stays the zero tmpQLINK holds, which the commit
-// below then writes into QLINK (as WRF 4.7.1 does).
+// QLAKEI (lake_option 3: the lake's hybrid or RFC reservoir, reservoir_da.cu,
+// in place of the level pool when its kind is set).  run() writes the outflow
+// into QLINK(k,2) itself.  WRF 4.7.1
+// (wrf481 = 0): the reach's routed flow stays the zero tmpQLINK holds, which
+// the commit below then writes over QLINK(k,2), so the outflow never leaves
+// the lake.  WRF 4.8.1 (wrf481 = 1): the commit skips TYPEL = 1, so QLINK(k,2)
+// keeps the outflow; it is held in tmp here (no other reach reads QLINK(k,2)
+// before the commit, as under MPP_LAND, where upstream flows come from gQLINK).
 extern "C" __global__
-void ch_reach(int option, const int* __restrict__ ustart, const int* __restrict__ ups,
+void ch_reach(int option, int wrf481, const int* __restrict__ ustart, const int* __restrict__ ups,
               const float* __restrict__ qlink1, const float* __restrict__ qlink2,
               const float* __restrict__ qlateral, const int* __restrict__ typel,
               const float* __restrict__ musk, const float* __restrict__ musx,
@@ -270,7 +276,10 @@ void ch_reach(int option, const int* __restrict__ ustart, const int* __restrict_
               float* __restrict__ hlink, int* __restrict__ err,
               const int* __restrict__ lake_of, const float* __restrict__ lprops,
               const int* __restrict__ lopt, float* __restrict__ resht,
-              float* __restrict__ qlakei, float* __restrict__ qlakeo, int nlinksl)
+              float* __restrict__ qlakei, float* __restrict__ qlakeo,
+              int nlakes, int* __restrict__ res_ri, float* __restrict__ res_rf,
+              const float* __restrict__ res_tab, const float* __restrict__ res_obs_q,
+              const int* __restrict__ res_obs_lb, int res_nev, int nlinksl)
 {
     int k = blockIdx.x * blockDim.x + threadIdx.x;
     if (k >= nlinksl) return;
@@ -286,11 +295,16 @@ void ch_reach(int option, const int* __restrict__ ustart, const int* __restrict_
         if (l >= 0) {
             const float* p = lprops + (size_t)l * 9;
             float H = resht[l], qo;
-            levelpool_physics(lopt[l], qup, quc, qo, 0.0f, dtrt, H, p[0], p[1], p[8], p[2],
-                              p[3], p[4], p[5], p[6], p[7]);
+            if (res_ri[(size_t)l * RES_NI + RI_KIND] == 0)
+                levelpool_physics(lopt[l], qup, quc, qo, 0.0f, dtrt, H, p[0], p[1], p[8], p[2],
+                                  p[3], p[4], p[5], p[6], p[7]);
+            else      // lake_option 3's hybrid or RFC reservoir (reservoir_da.cu), the same run()
+                reservoir_run(l, nlakes, lopt[l], res_ri, res_rf, res_tab, res_obs_q, res_obs_lb,
+                              res_nev, lprops, qup, quc, 0.0f, H, qo, dtrt, err);
             resht[l] = H;
             qlakeo[l] = qo;
             qlakei[l] = quc;
+            if (wrf481) tmp[k] = qo;
         }
         return;
     }
@@ -310,12 +324,21 @@ void ch_reach(int option, const int* __restrict__ ustart, const int* __restrict_
     }
 }
 
+// The commit after every reach has routed (:877-882).  WRF 4.7.1: every reach
+// but TYPEL = 2 takes tmpQLINK (a reservoir reach's zero).  WRF 4.8.1: every
+// reach but TYPEL = 1 takes it, and a reservoir reach keeps what run() wrote
+// (its outflow, held in tmp; a TYPEL = 1 reach without a lake keeps its flow).
 extern "C" __global__
-void ch_commit(const int* __restrict__ typel, const float* __restrict__ tmp,
-               float* __restrict__ qlink1, float* __restrict__ qlink2, int nlinksl)
+void ch_commit(int wrf481, const int* __restrict__ typel, const int* __restrict__ lake_of,
+               const float* __restrict__ tmp, float* __restrict__ qlink1,
+               float* __restrict__ qlink2, int nlinksl)
 {
     int k = blockIdx.x * blockDim.x + threadIdx.x;
     if (k >= nlinksl) return;
-    if (typel[k] != 2) qlink2[k] = tmp[k];   // :877-882
+    if (wrf481) {
+        if (typel[k] != 1 || lake_of[k] >= 0) qlink2[k] = tmp[k];
+    } else if (typel[k] != 2) {
+        qlink2[k] = tmp[k];
+    }
     qlink1[k] = qlink2[k];
 }

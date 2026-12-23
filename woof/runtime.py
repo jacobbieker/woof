@@ -4191,6 +4191,8 @@ def _detach_retired_children(model, grid_ids, writers, steppers) -> list[int]:
         node = nodes.get(gid)
         if node is None or node.parent is None:
             continue
+        from woof.core.nest_held import retire
+        retire(node.coupler)
         if writers is not None:
             writers.remove_domain(gid)
         if steppers is not None:
@@ -4396,6 +4398,11 @@ def _leg_boundary_pass(model, spawn_runner, *, elapsed, writers,
                 model, record["experiment"], record,
                 writers, spawn_runner.on_child_built, lbc_interval_s,
                 coupler_factory)
+            from woof.core.nest_held import start_rain
+            for gid in attached:            # the parent has read its own rain here
+                coupler = model.node(gid).coupler
+                if getattr(coupler, "holds_parent_microphysics", False):
+                    start_rain(coupler)
             execute_kwargs["steppers"] = _adjudicate_newborn_steppers(
                 execute_kwargs.get("steppers"), model, attached,
                 spawned_stepper_factory)

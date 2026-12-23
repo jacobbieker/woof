@@ -49,6 +49,12 @@
 # CVMIX_SOURCES.sha256), the RKIND 8 oracle compiles it and E3SM's own
 # mpas_ocn_vmix_cvmix.F in place of their stand-in.
 #
+# With GOTM_SOURCE set to a checkout of https://github.com/E3SM-Project/GOTMcode
+# at cbdc189c27335be253bc0b9f2bde359a3586c9bf (E3SM's submodule; GPL;
+# GOTM_SOURCES.sha256), the RKIND 8 oracle compiles its turbulence library and
+# E3SM's own mpas_ocn_vmix_gotm.F in place of their stand-in.  Do not pass that
+# binary on under other terms than the GPL's.
+#
 # gfortran, cpp and the C compiler are the mpas-oracle pixi environment's
 # unless GFORTRAN / CPP / CC name others.
 set -euo pipefail
@@ -59,6 +65,7 @@ fi
 e3sm=$(cd "$1" && pwd)
 ppr=${PPR_ROOT:+$(cd "${PPR_ROOT}" && pwd)}
 cvmix=${CVMIX_SOURCE:+$(cd "${CVMIX_SOURCE}" && pwd)}
+gotm=${GOTM_SOURCE:+$(cd "${GOTM_SOURCE}" && pwd)}
 mkdir -p "$2"
 build_dir=$(cd "$2" && pwd)
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -84,6 +91,13 @@ fi
 if [[ -n ${cvmix} ]]; then
     ( cd "${cvmix}" && grep -v '^#' "${script_dir}/CVMIX_SOURCES.sha256" | "${sha[@]}" -c --quiet - ) || {
         echo "a CVMix source differs from CVMIX_SOURCES.sha256; refusing to build" >&2
+        exit 3
+    }
+fi
+
+if [[ -n ${gotm} ]]; then
+    ( cd "${gotm}" && grep -v '^#' "${script_dir}/GOTM_SOURCES.sha256" | "${sha[@]}" -c --quiet - ) || {
+        echo "a GOTM source differs from GOTM_SOURCES.sha256; refusing to build" >&2
         exit 3
     }
 fi
@@ -155,6 +169,8 @@ remap=  # PPR's arrays are real(8), so RKIND 4 keeps the stand-in
 [[ -n ${ppr} && ${precision} == r8 ]] && remap=1 && flags+=(-DE3SM_VERTICAL_REMAP)
 mixing=  # CVMix's reals are real(8), as PPR's
 [[ -n ${cvmix} && ${precision} == r8 ]] && mixing=1 && flags+=(-DE3SM_CVMIX)
+closure=  # and GOTM's
+[[ -n ${gotm} && ${precision} == r8 ]] && closure=1 && flags+=(-DE3SM_GOTM)
 "${fc[@]}" "${flags[@]}" "${framework}/framework/mpas_kind_types.F"
 "${fc[@]}" "${flags[@]}" -DMPAS_OCEAN_OPERATORS_VERBATIM -DMPAS_HASH_SORT_VERBATIM "${v842_dir}/stubs.F90"
 "${fc[@]}" "${flags[@]}" "${framework}/framework/mpas_hash.F"
@@ -177,6 +193,15 @@ for unit in "${units[@]}"; do
                 "${fc[@]}" "${flags[@]}" "${cvmix}/cvmix_${source}.F90"
             done
             "${fc[@]}" "${flags[@]}" "${ocean}/shared/mpas_ocn_vmix_cvmix.F"
+        fi
+        if [[ -n ${closure} ]]; then
+            for source in util/util util/tridiagonal util/diff_face turbulence/turbulence \
+                    $(sed -n 's|.* src/\(turbulence/.*\)\.F90$|\1|p' "${script_dir}/GOTM_SOURCES.sha256" \
+                      | grep -v '^turbulence/turbulence$'); do
+                "${fc[@]}" "${flags[@]}" -I"${gotm}/include" -o "gotm_$(basename "${source}").o" \
+                    "${gotm}/src/${source}.F90"
+            done
+            "${fc[@]}" "${flags[@]}" "${ocean}/shared/mpas_ocn_vmix_gotm.F"
         fi
         if [[ -n ${remap} ]]; then
             "${fc[@]}" "${flags[@]}" -I"${ppr}/src" -o ppr_1d.o "${ppr}/src/ppr_1d.f90"

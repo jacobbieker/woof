@@ -32,3 +32,11 @@ lake_option 3's persistence/level-pool hybrid and RFC-forecast reservoirs
 Route_Link reaches in the coupled driver.  `woof_wrf_hydro.namelist.read("hydro.namelist")` maps
 WRF-Hydro's namelist to these pieces and refuses unported options by name
 (docs/coupling/WRF-HYDRO-NEMO.md).
+
+Two WRF-Hydro trees: WRF 4.7.1's `hydro/` (the default) and, opt-in,
+WRF 4.8.1's (`version = "wrf_481"`; `--wrf-hydro-version wrf_481` on the
+forecast route).  Their routing differs in one place: 4.8.1's reach commit
+keeps a reservoir reach's outflow (module_channel_routing.F90 :879), which
+4.7.1 overwrites with zero.  `oracle/build_channel.sh` and
+`oracle/build_coupled.sh` take `wrf_481` as a third argument to build the
+4.8.1 oracle (`fixtures/channel481`, `fixtures/coupled/coupled-*481-*`).

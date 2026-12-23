@@ -51,7 +51,7 @@ template<class T> struct FArray {
 struct Arena {
     float *p; int used, stride;
     template<class T> KFDEV FArray<T> alloc(int lo, int hi) {
-        T *v = reinterpret_cast<T*>(p+used*stride); used += hi-lo+1;
+        T *v = reinterpret_cast<T*>(p+(long long)used*stride); used += hi-lo+1;
         return {v,lo,1,1,stride,0,0};
     }
 };
