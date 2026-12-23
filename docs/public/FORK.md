@@ -2146,8 +2146,8 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   EEPS stops with non-finite fields after 34 minutes; the cause is not
   known. Rcongen (mp29) had no coefficient table on that machine.
   Eta (mp95) and MAD-WRF (mp96) are left out: they were refused when the
-  file was made and are admitted since. So are `drag.gsl`,
-  `topo_wind.jimenez` and `urban.slucm`, for want of memory on the test machine. On their own soil levels, slab and
+  file was made and are admitted since. `drag.gsl`,
+  `topo_wind.jimenez` and `urban.slucm` are left out too: the test machine lacked the memory. On their own soil levels, slab and
   Pleim-Xiu run but fail the water budget: they evaporate about 47 and 38
   times what the baseline's Noah-MP does. The hex route gives them no
   moisture availability, so slab takes the default of 1, a wet surface
@@ -3116,7 +3116,8 @@ its one spacing changed by a millionth. Root-mean-square change from the run wit
 | 8-12 km | 0.30 / 0.24 | 0.36 / 0.29 | 147 / 118 |
 | 12-16 km | 0.21 / 0.18 | 0.28 / 0.23 | 159 / 127 |
 
-The mean 10 m wind changed by at most 0.022 m/s, the heat flux by 0.4 W/m2, the 2 m temperature by 0.034 K. MPAS's own
+The mean 10 m wind changed by at most 0.022 m/s, the heat flux by 0.4 W/m2, the 2 m temperature by 0.034 K,
+the boundary-layer height by 17 m (in the cells under 3.5 km, where the spacing hardly changes; noise 6 m). MPAS's own
 MYNN and surface layer, run with each cell's spacing and with 3 km everywhere, differ no more than that either. So the
 option follows MPAS, but neither case shows that it changes a forecast.
 
