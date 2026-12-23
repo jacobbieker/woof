@@ -1,0 +1,11 @@
+julday i4 0
+dtstep f4 0
+ivgtyp i4 2 25 8
+t_phy f4 3 25 2 8
+p_phy f4 3 25 2 8
+gsw f4 2 25 8
+dz8w f4 3 25 2 8
+chem_in f4 4 25 2 8 81
+e_bio f4 3 25 8 41
+chem_step1 f4 4 25 2 8 81
+chem_step2 f4 4 25 2 8 81

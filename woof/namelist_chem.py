@@ -98,6 +98,7 @@ CARRIED_KEYS: dict[str, type] = {
     "vertmix_onoff": int, "aer_ra_feedback": int, "aer_op_opt": int,
     "dust_alpha": float, "dust_gamma": float, "dust_smtune": float,
     "dust_ustune": float, "mynn_chem_vertmx": bool, "photdt": float,
+    "bio_emiss_opt": int, "bioemdt": float,
 }
 
 #: ``&dynamics`` switches of the chem array, carried under the same names.
@@ -126,7 +127,6 @@ UNCARRIED_PROCESS_SWITCHES = {
     "emiss_opt": "anthropogenic emission inventory input",
     "emiss_opt_vol": "volcanic emissions",
     "aircraft_emiss_opt": "aircraft emissions",
-    "bio_emiss_opt": "biogenic emissions",
     "phot_opt": "photolysis",
     "gas_bc_opt": "gas-phase lateral boundary profiles",
     "gas_ic_opt": "gas-phase initial profiles",
@@ -148,7 +148,7 @@ UNCARRIED_PROCESS_SWITCHES = {
 #: Controls read only by one process; when that process is off in the
 #: namelist the control is inert whatever its value.  key -> (switch, off).
 READ_ONLY_UNDER = {
-    "bioemdt": ("bio_emiss_opt", 0), "ne_area": ("bio_emiss_opt", 0),
+    "ne_area": ("bio_emiss_opt", 0),
     "nmegan": ("bio_emiss_opt", 0), "photdt": ("phot_opt", 0),
     "kemit_aircraft": ("aircraft_emiss_opt", 0),
     "emiss_inpt_opt": ("emiss_opt", 0), "emiss_ash_hgt": ("emiss_opt_vol", 0),
@@ -339,7 +339,12 @@ def import_chem_section(entries: dict, *, max_dom: int, fork: bool,
                  "chem sources and writes its own chem history, so the "
                  "chemistry computed is the same")
             continue
-        if key in READ_ONLY_UNDER:
+        if key == "emiss_inpt_opt" and switches.get("bio_emiss_opt", 0) != 0:
+            # emiss_inpt_opt = 3 also skips add_biogenics
+            # (emissions_driver.F:1116): with biogenics on it is read, so it
+            # takes the Registry-default rule below, not the inert drop.
+            pass
+        elif key in READ_ONLY_UNDER:
             switch, off = READ_ONLY_UNDER[key]
             if switches.get(switch, _registry_default(switch)) == off:
                 drop("chem", key, values,

@@ -4019,7 +4019,10 @@ CHEM_FORK_RUN_DEFAULTS = {"simple_dir_fdb": 0, "enh_vermix": False,
                           "inventory_temporal_profiles": "edgar",
                           # The fire diurnal profile at its default (the
                           # solar curve, every run before the key).
-                          "fire_diurnal_profile": "solar"}
+                          "fire_diurnal_profile": "solar",
+                          # WRF's biogenic switch at its default (none, every
+                          # run before the key) and its cadence.
+                          "bio_emiss_opt": 0, "bioemdt": 0.0}
 
 
 def _drop_inert_fire_block(values: dict) -> None:
@@ -7966,7 +7969,8 @@ def _terrain_clock_default_flip(stored, live, *, to="local_face") -> bool:
 #: configuration match does, see CHEM_FORK_RUN_DEFAULTS).
 LATE_DEFAULT_RUN_FIELDS = {"photdt": 0.0, "so2so4_qc_threshold": 0.0,
                            "inventory_temporal_profiles": "edgar",
-                           "fire_diurnal_profile": "solar"}
+                           "fire_diurnal_profile": "solar",
+                           "bio_emiss_opt": 0, "bioemdt": 0.0}
 
 
 def _identity_matches_under_current_rules(header, model) -> bool:
