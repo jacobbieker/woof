@@ -837,8 +837,8 @@ tests/test_mapped_authoring.py
 # rather than a second implementation -- the latter BROKE on merge and
 # was caught only because integration ran the full suite.
 # All nine are CPU-only and fast; measured together at 163 tests.
-# (test_publish_dist_shape_agreement.py skips as a whole in this tree: off_list_files.txt.)
 tests/test_release_version_declaration.py
+tests/test_publish_dist_shape_agreement.py
 tests/test_configs_are_packaged.py
 tests/test_stage_seams.py
 tests/test_progress_log.py
@@ -4167,6 +4167,7 @@ tests/test_gsfcgce_constants.py
 tests/test_gsfcgce_theta_carrier.py
 tests/test_gsfcsw_columns.py
 tests/test_gui_assistant.py
+tests/test_gui_basemap.py
 tests/test_gui_dom_append_nulls.py
 tests/test_gui_downscale.py
 tests/test_gui_follow_recovery.py
