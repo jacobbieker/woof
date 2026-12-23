@@ -8,6 +8,8 @@ releases and is kept as upstream wrote it.
 ## Unreleased
 
 - Fix (Metal): device arrays have `.flat`, as CuPy's do. Seven tests of the physics driver use it.
+- Fix (Metal): a finished run exits at once instead of waiting for kernels being compiled ahead. One such wait held
+  the GPU for about 12 minutes after a forecast had ended. No result changes.
 - WRF-Hydro opt-in: `IMPERV_ADJ = 1` runs. Fulldom's IMPERVFRAC scales the overland retention depth by
   1 - IMPERVFRAC, as WRF-Hydro does. It is graded bitwise against WRF 4.7.1's coupled `hydro/`. Before this the
   option was refused.
@@ -168,6 +170,13 @@ releases and is kept as upstream wrote it.
   Thompson at the mesh bind ("has no vertical-bound row for the hex column"), the `held_suarez`,
   `rrfs_v2_tempo_candidate` and `tempo_edmf` suites included. A scheme on the generic column seam
   is bounded by the engine's own vertical preflight again; TEMPO is held to its 256 levels at the bind.
+- **Changes results** on graded hex meshes: the YSU orographic drag (`gwd_opt = 1`) of the general column path
+  reads each cell's own spacing, as MPAS's does, instead of the mesh's finest one, in correct and exact mode.
+  That path is `--physics-suite arwen_mpas_column` with any `--physics` option. In a 12 h Rockies case the old
+  drag's first-call stress was 4.5 times MPAS's in 12-16 km cells and the wind in the lowest 500 m there 39%
+  slower; both now match. New key `physics_cell_dx`: unset is this, `false` the old drag, `true` gives the GSL drag
+  (`gwd_opt = 3`) each cell's spacing too. A checkpoint with the other drag is refused by name. Named suites, uniform
+  meshes and the WRF route keep their words.
 - Fix (changes results): the hex column suites handed cumulus schemes a zero moisture-advection rate under
   the default `config_monotonic`, where MPAS v8.4.2 forms `(qv_new - qv_old)/dt`. `cu_physics` 3, 5, 6, 16 and
   93 now read the real rate, and the dry-theta rate its matching correction. Both are zero in a region's
