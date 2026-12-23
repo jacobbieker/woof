@@ -86,6 +86,7 @@
     "bmj": [
       "glibc_flt32.cuh"
     ],
+    "chem_bioemi": "335f7aa58b4b6eba1ceb79b6a7c0448c62461b24d0fe135bec728595bea82109",
     "chem_ftuv": [
       "glibc_flt32.cuh",
       "glibc_flt64.cuh",

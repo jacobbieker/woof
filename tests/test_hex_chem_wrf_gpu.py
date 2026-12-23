@@ -117,7 +117,7 @@ class _Frames:
         return self.to_grid(values)
 
 
-def _seam(water=False):
+def _seam(water=False, ivgtyp=16):
     extra = {"xland": np.where(WATER, 2.0, 1.0), "landmask": np.where(WATER, 0.0, 1.0)} if water else {}
     return mcb.run_mpas_column_batch(**extra,
         n_levels=NZ, n_columns=NCOL, dt=DT, radiation_seconds=600.0, surface_pbl_seconds=DT,
@@ -125,7 +125,7 @@ def _seam(water=False):
         longitude_deg=np.linspace(-10.0, 5.0, NCOL), terrain_height_m=np.zeros(NCOL),
         z_interface_nominal_m=np.linspace(0.0, 16000.0, NZ + 1),
         p_top_pa=float(101325.0 * np.exp(-2.0)), dx_m=15000.0,
-        soil_moisture=0.05, vegfra=5.0, isltyp=1, ivgtyp=16)
+        soil_moisture=0.05, vegfra=5.0, isltyp=1, ivgtyp=ivgtyp)
 
 
 def _statics():

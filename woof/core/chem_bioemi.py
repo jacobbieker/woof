@@ -264,7 +264,7 @@ def init(ctx):
         raise ValueError(
             f"bio_emiss_opt = 1 with the {dataset} land-use dataset: WRF's "
             "Guenther biogenics read ivgtyp through USGS tables "
-            "(chem/module_bioemi_simple.F:9, luse_typ = 'USGS') whatever the "
+            "(chem/module_bioemi_simple.F:11, luse_typ = 'USGS') whatever the "
             "dataset, so each class would take another class's emission "
             "factors.  Use USGS land use, or bio_emiss_opt = 0")
     missing = [name for name in REQUIRES if not ctx.has(name)]
