@@ -2810,6 +2810,7 @@ KERNEL_MAX_LOCAL_SIZE_BYTES: dict[str, int] = {
     "milbrandt2_zet": 0,
     "mono_advection": 0,
     "morrison": 5120,
+    "morrison_refl_dry": 0,  # one point per thread, no local array
     "microphysics_validation": 0,
     "wsm5": 7072,  # sm_120, NVRTC 12.9.86, unflushed WSM5_KMAX=80, 2026-10-08.
     # MYJ.  0 B since 2026-10-12, on every compiler that could re-read it
@@ -4363,8 +4364,9 @@ _MICROPHYSICS_KERNEL_MODULES: dict[int, tuple[str, ...]] = {
     # its own diagnostics kernel and only stashes the array
     # (woof/core/milbrandt2.py:291-296), so no refl kernel is ever loaded.
     9: ("milbrandt2", "microphysics_validation"),
-    10: ("morrison", "microphysics_validation"),
-    40: ("morrison_aero", "morrison_aero_refl", "microphysics_validation"),
+    10: ("morrison", "morrison_refl_dry", "microphysics_validation"),
+    40: ("morrison_aero", "morrison_aero_refl", "morrison_refl_dry",
+         "microphysics_validation"),
     # WDM6 launches ONE column kernel plus the shared moisture validation
     # pass; its cold half is transcribed inside wdm6.cu rather than shared
     # with wsm6.cu, so mp=16 never loads the WSM6 translation unit.

@@ -1097,7 +1097,9 @@ _NO_FMAD_MODULES = frozenset({"gfs_photochem", "deng", "thompson_collision", "so
                               "radtran_disort",
                               "mynn_dmp_sibling", "wsm6", "kessler", "myjpbl",
                               "milbrandt2", "milbrandt2_zet", "wdm6",
-                              "wdm6_refl", "wsm3", "wsm6r", "noah", "pxlsm", "mskf", "mskf_aerosol_replay", "cumulus_feedback", "cumulus_aerosol"})
+                              "wdm6_refl", "wsm3", "wsm6r", "noah", "pxlsm", "mskf", "mskf_aerosol_replay", "cumulus_feedback", "cumulus_aerosol",
+                              # the words of uncontracted array arithmetic (woof.core.refl)
+                              "morrison_refl_dry"})
 
 
 #: Modules whose strict-replay (``GPUWM_WRF_EXACT``) build, and only that
