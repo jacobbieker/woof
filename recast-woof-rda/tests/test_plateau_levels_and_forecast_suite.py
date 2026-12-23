@@ -42,7 +42,7 @@ def _plateau(scale: float) -> np.ndarray:
 def test_pressure_agl_gives_upstreams_indices_on_the_conus_case(tmp_path):
     bg = _write_column(tmp_path / "conus.nc", np.tile(CONUS_MEDIAN_HPA, (3, 1)))
     lv = levels.column_levels({"column_levels": "pressure_agl"}, bg)
-    assert lv == {"mode": "pressure_agl", "wv": levels.UPSTREAM_WV_LEVELS, "glm": levels.UPSTREAM_GLM_LEVELS}
+    assert lv == {"mode": "pressure_agl", "wv": levels.UPSTREAM_WV_LEVELS}
     assert levels.AGL_REFERENCE_HPA == CONUS_MEDIAN_HPA[0]
     rec = levels.as_receipt(lv)
     assert rec["mode"] == "pressure_agl" and rec["agl_reference_hpa"] == levels.AGL_REFERENCE_HPA
@@ -55,7 +55,7 @@ def test_pressure_refuses_on_a_plateau_and_pressure_agl_does_not(tmp_path):
         levels.column_levels({"column_levels": "pressure"}, bg)
     lv = levels.column_levels({"column_levels": "pressure_agl"}, bg)
     # a terrain-following column keeps its level-to-ground ratios: the layers are upstream's levels
-    assert lv["wv"] == levels.UPSTREAM_WV_LEVELS and lv["glm"] == levels.UPSTREAM_GLM_LEVELS
+    assert lv["wv"] == levels.UPSTREAM_WV_LEVELS
 
 
 def test_pressure_agl_on_a_mixed_domain_follows_the_median_ratio(tmp_path):
@@ -71,7 +71,7 @@ def test_pressure_agl_on_a_mixed_domain_follows_the_median_ratio(tmp_path):
     lv = levels.column_levels({"column_levels": "pressure_agl"}, bg)
     # the plateau columns are the median: terrain-following below level 20 (the lowest layers start where
     # upstream's do), stretched above it, so the upper layers lie at higher levels
-    assert lv == {"mode": "pressure_agl", "wv": ((34, 42), (25, 34), (15, 25)), "glm": (16, 34)}
+    assert lv == {"mode": "pressure_agl", "wv": ((34, 42), (25, 34), (15, 25))}
     # deterministic: the same file gives the same levels
     assert levels.column_levels({"column_levels": "pressure_agl"}, bg) == lv
 

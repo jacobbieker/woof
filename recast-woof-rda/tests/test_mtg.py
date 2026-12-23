@@ -144,7 +144,7 @@ def test_satellite_terms():
 
 
 def test_fci_proxy_defaults_and_overrides(tmp_path):
-    lv = {"mode": "indices", "wv": levels.UPSTREAM_WV_LEVELS, "glm": levels.UPSTREAM_GLM_LEVELS}
+    lv = {"mode": "indices", "wv": levels.UPSTREAM_WV_LEVELS}
     px = levels.fci_proxy({}, lv, tmp_path / "unused.nc")
     assert px == {"a": [9.0, 11.5], "k_ranges": [[30, 38], [15, 22]], "layers_hpa": None}
     with pytest.raises(RefusedInputError, match="fci_wv_proxy.a"):
@@ -206,16 +206,10 @@ def test_the_fci_loader_fills_two_bands(tmp_path):
                                       wrap(np.full((40, 4), 0.005, np.float32)),
                                       wrap(np.full((40, 4), 50000.0, np.float32)), proxy, stride=1)
     assert late is None
-    assert ob.n_obs == 3 and ob.tb_c09 is None and ob.coeffs == (9.0, 0.0, 11.5)
-    assert ob.k_ranges == ((30, 38), (30, 38), (15, 22))
+    assert ob.n_obs == 3 and ob.tb_c09 is None and ob.path is None
+    assert ob.proxy == (("c08", 30, 38, 9.0), ("c10", 15, 22, 11.5))
     assert ob.bias_c08 == pytest.approx(235.0 - (275.0 + 33.5 - 9.0 * np.log(0.5)), abs=1e-3)
     assert ob.bias_c10 == pytest.approx(255.0 - (275.0 + 18.0 - 11.5 * np.log(0.5)), abs=1e-3)
-
-
-def test_the_operator_keeps_upstreams_coefficients_and_skips_a_missing_band():
-    src = (Path(R.__file__).parent / "all7_obs_operators_gpu.py").read_text(encoding="utf-8")
-    assert "coeffs: Tuple[float, float, float] = (9.0, 10.5, 11.5)" in src
-    assert "if tb_obs is None:\n                continue" in src
 
 
 @pytest.mark.parametrize("region", ["europe", "southern_africa"])

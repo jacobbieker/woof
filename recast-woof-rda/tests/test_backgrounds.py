@@ -163,7 +163,6 @@ def test_check_anchor():
 def test_pressure_layers_give_upstreams_indices_on_the_conus_case():
     p = CONUS_MEDIAN_HPA
     assert tuple(levels.layer_levels(p, b, t) for b, t in levels.WV_LAYERS_HPA) == levels.UPSTREAM_WV_LEVELS
-    assert levels.layer_levels(p, *levels.GLM_LAYER_HPA) == levels.UPSTREAM_GLM_LEVELS
 
 
 def test_pressure_layers_move_over_a_plateau():
@@ -178,7 +177,7 @@ def test_pressure_layers_move_over_a_plateau():
 
 def test_column_levels(tmp_path):
     lv = levels.column_levels({}, tmp_path / "unread.nc")         # indices mode never opens the file
-    assert lv == {"mode": "indices", "wv": levels.UPSTREAM_WV_LEVELS, "glm": levels.UPSTREAM_GLM_LEVELS}
+    assert lv == {"mode": "indices", "wv": levels.UPSTREAM_WV_LEVELS}
     bg = tmp_path / "bg.nc"
     with nc.Dataset(str(bg), "w") as ds:
         ds.createDimension("Time", 1)
@@ -187,7 +186,7 @@ def test_column_levels(tmp_path):
         v = ds.createVariable("pressure", "f4", ("Time", "nCells", "nVertLevels"))
         v[0] = np.tile(np.asarray(CONUS_MEDIAN_HPA, np.float32) * 100.0, (3, 1))
     lv = levels.column_levels({"column_levels": "pressure"}, bg)
-    assert lv["mode"] == "pressure" and lv["wv"] == levels.UPSTREAM_WV_LEVELS and lv["glm"] == levels.UPSTREAM_GLM_LEVELS
+    assert lv["mode"] == "pressure" and lv["wv"] == levels.UPSTREAM_WV_LEVELS
     assert levels.as_receipt(lv)["wv"] == [[30, 38], [22, 30], [15, 22]]
     with pytest.raises(RefusedInputError, match="column_levels"):
         levels.mode({"column_levels": "sigma"})
@@ -196,47 +195,6 @@ def test_column_levels(tmp_path):
         ds.createDimension("Time", 1)
     with pytest.raises(RefusedInputError, match="pressure_base and pressure_p"):
         levels.column_levels({"column_levels": "pressure"}, bare)
-
-
-def test_the_operators_default_to_upstreams_indices():
-    src = (Path(R.__file__).parent / "all7_obs_operators_gpu.py").read_text(encoding="utf-8")
-    assert "k_ranges: Tuple[Tuple[int, int], ...] = ((30, 38), (22, 30), (15, 22))" in src
-    assert "k_range: Tuple[int, int] = (16, 30)" in src
-    assert levels.UPSTREAM_WV_LEVELS == ((30, 38), (22, 30), (15, 22)) and levels.UPSTREAM_GLM_LEVELS == (16, 30)
-
-
-def test_the_abi_bias_follows_the_levels(tmp_path):
-    """The WV proxy's background bias reads the levels it is given (upstream's by default)."""
-    from test_fourdvar import _make_numpy_cupy_shim
-
-    ny = nx = 2
-    np.savez(tmp_path / "goes19_abi_x.npz", slots=np.array(["12:00Z"]), lat=np.zeros((ny, nx)), lon=np.zeros((ny, nx)),
-             clear_sky_mask=np.ones((1, ny, nx)), box_mask=np.ones((ny, nx)),
-             tb_C08=np.full((1, ny, nx), 235.0, np.float32), tb_C09=np.full((1, ny, nx), 245.0, np.float32),
-             tb_C10=np.full((1, ny, nx), 255.0, np.float32))
-    fake_cp, wrap = _make_numpy_cupy_shim()
-    fake_cp.log = lambda a: wrap(np.log(np.asarray(a)))
-    fake_all7 = types.ModuleType("woof_rda.engines.fourdvar.all7_obs_operators_gpu")
-    fake_all7.GoesAbiClearWvObs = lambda **kw: types.SimpleNamespace(**kw)
-    fake_ob = types.ModuleType("woof_rda.engines.fourdvar.obs_and_b_gpu")
-    fake_ob.compute_qvs_gpu = lambda t, p: wrap(np.full_like(np.asarray(t), 0.01))
-
-    class _Tree:
-        def query(self, pts, k=1):
-            return np.zeros(len(pts)), np.zeros(len(pts), dtype=np.int32)
-
-    geom = types.SimpleNamespace(bdyWeight=wrap(np.ones(4, dtype=np.float32)))
-    temp = wrap(np.repeat(np.arange(40, dtype=np.float32)[:, None] + 200.0, 4, axis=1))
-    args = (tmp_path, geom, _Tree(), dt.datetime(2026, 2, 9, 12, 0, tzinfo=UTC), 35.0, temp,
-            wrap(np.full((40, 4), 0.005, np.float32)), wrap(np.full((40, 4), 50000.0, np.float32)))
-    with mock.patch.dict(sys.modules, {"cupy": fake_cp, "woof_rda.engines.fourdvar.all7_obs_operators_gpu": fake_all7,
-                                       "woof_rda.engines.fourdvar.obs_and_b_gpu": fake_ob}):
-        up = R._load_goes_abi_closest(*args, stride=1)
-        moved = R._load_goes_abi_closest(*args, stride=1, k_ranges=((20, 28), (12, 20), (5, 12)))
-    assert up.k_ranges == levels.UPSTREAM_WV_LEVELS
-    log_rh = 9.0 * np.log(0.5)
-    assert up.bias_c08 == pytest.approx(235.0 - (200.0 + 33.5 - log_rh), abs=1e-3)   # levels 30..37
-    assert moved.bias_c08 == pytest.approx(235.0 - (200.0 + 23.5 - log_rh), abs=1e-3)  # levels 20..27
 
 
 def test_the_multi_card_driver_refuses_pressure_levels(tmp_path):

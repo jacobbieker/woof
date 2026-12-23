@@ -135,7 +135,7 @@ class ObservationGradients(unittest.TestCase):
                    fzm_d=cp.full(nz+1, .35, "f"), fzp_d=cp.full(nz+1, .65, "f"),
                    w0_e_d=one, w1_e_d=one*0, coe_c0_d=ci, coe_c1_d=ci,
                    edge_to_cell_uv=lambda x: (x[:, :n], x[:, :n]))
-        if term == "abi_wv":        # a channel needs a column that cools with height
+        if term in ("abi_wv", "fci_wv"):        # a channel needs a column that cools with height
             model.zz_d = cp.asarray(np.repeat(np.linspace(1.2, .3, nz, dtype="f")[:, None], n, 1))
         mixed = cp.zeros((nz, n), "f")
         mixed[16:30] = 1 / 14
@@ -149,8 +149,7 @@ class ObservationGradients(unittest.TestCase):
                   rh_target=one*.95, inv_sigma=one, bias_c08=0., bias_c09=0., bias_c10=0.,
                   tb_c08=one*220, tb_c09=one*220, tb_c10=one*220,
                   is_clear_air=ci < 0, z_obs=one*10,
-                  # fork (woof_rda.levels): the ABI and GLM layers are slot fields; upstream's fixed layers
-                  k_ranges=((30, 38), (22, 30), (15, 22)), coeffs=(9.0, 10.5, 11.5), k_range=(16, 30),
+                  proxy=(("c08", 30, 38, 9.0), ("c10", 15, 22, 11.5)) if term == "fci_wv" else None,   # fork: MTG FCI
                   interp=GpuObsInterp3D(n, nz, ci, ci, ci, one, one*0, one*0, ci*0+21, ci*0+22,
                                         one*.75, one*.25))
         args = dict(z_slot=None, rh_slot=None, vr_slot=None, asos_slot=None,
@@ -161,9 +160,9 @@ class ObservationGradients(unittest.TestCase):
 
         def evaluate(step):
             target[:] = start + step
-            if term in ("abi_wv", "glm_slot"):
+            if term in ("abi_wv", "fci_wv", "glm_slot"):
                 g = {k: cp.zeros_like(v) for k, v in state.items()}
-                costs = eval_all7_extra_obs_and_cotangent(model, state, g, **{term: slot})
+                costs = eval_all7_extra_obs_and_cotangent(model, state, g, **{{"fci_wv": "abi_wv"}.get(term, term): slot})
             else:
                 args[term] = slot
                 costs, g = eval_prog_state_obs_and_cotangent(model, state, **args)
@@ -247,6 +246,15 @@ class ObservationGradients(unittest.TestCase):
 
     def test_abi_density(self):
         self.probe("abi_wv", "rho", .004, q=.0005)
+
+    def test_fci_saturation(self):
+        self.probe("fci_wv", "rho_theta", .125, q=.00008)
+
+    def test_fci_vapour(self):
+        self.probe("fci_wv", 0, .00002, q=.002)
+
+    def test_fci_density(self):
+        self.probe("fci_wv", "rho", .004, q=.0005)
 
     def test_z_snow(self):
         self.probe("z_slot", "rho_theta", .25)

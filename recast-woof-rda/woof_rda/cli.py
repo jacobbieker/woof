@@ -249,7 +249,7 @@ def _cmd_run(argv: Sequence[str]) -> int:
                          "4dvar_area[_spherical]_ro_radar_ifs_2026-12-15)")
     ap.add_argument("--column-levels", type=str, default=None, metavar="MODE",
                     help="4dvar engine, not on upstream's recipes: observations.column_levels for this run (woof_rda.levels): "
-                         "pressure (the any-area recipes' own) or pressure_agl, the water-vapour and lightning "
+                         "pressure (the any-area recipes' own) or pressure_agl, the MTG FCI water-vapour "
                          "layers relative to the ground, for high plateaus (Tibet, the Andes, the ice sheets) where "
                          "pressure refuses; recorded in the receipt's run_selections")
     ap.add_argument("--forecast-suite", type=str, default=None, metavar="NAME",

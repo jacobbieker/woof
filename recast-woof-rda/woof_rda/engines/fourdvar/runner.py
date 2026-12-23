@@ -1832,7 +1832,7 @@ def _load_composite(aux_obs_root: Optional[Path], geom: Any, tree_deg: Any, slot
 
 def _load_clear_wv(
     sat: Mapping[str, Any], aux_obs_root: Optional[Path], geom: Any, tree_deg: Any, t0_dt: dt.datetime,
-    center_lat: float, t_g: Any, qv_g: Any, p_g: Any, o_cfg: Mapping[str, Any], col_levels: Mapping[str, Any],
+    center_lat: float, t_g: Any, qv_g: Any, p_g: Any, o_cfg: Mapping[str, Any],
     fci: Optional[Mapping[str, Any]],
 ) -> Any:
     """The water-vapour term's observations from the recipe's instrument (``rda_levels.satellite_terms``)."""
@@ -1911,9 +1911,9 @@ def run_phase_da(
     t_obs0 = time.perf_counter()
     # the WV proxy's and lightning term's levels (woof_rda.levels): upstream's indices unless the recipe asks for
     # pressure layers, which read the window-end background's pressure
-    col_levels = rda_levels.column_levels(o_cfg, h_end)
     sat_terms = rda_levels.satellite_terms(o_cfg)
-    fci = rda_levels.fci_proxy(o_cfg, col_levels, h_end) if sat_terms["wv"] == "mtg_fci" else None
+    col_levels = rda_levels.column_levels(o_cfg, h_end) if sat_terms["wv"] == "mtg_fci" else None
+    fci = rda_levels.fci_proxy(o_cfg, col_levels, h_end) if col_levels is not None else None
     geom = MpasGpuGeometry.from_mpas_nc(routing["init_nc"])
     tree_deg = build_obs_tree(geom, rda_locator.locator(o_cfg))
 
@@ -2059,7 +2059,7 @@ def run_phase_da(
         xform1.block_scale_rel = tuple(float(x) for x in s1_cfg["block_scale_rel"])
         t0_g, qv0, p0_g = _bg_thermo(xform1.base.bg_pad)
         abi_obs = _load_clear_wv(sat_terms, aux_obs_root, geom, tree_deg, t0_dt, aux["center_lat"], t0_g, qv0, p0_g,
-                                 o_cfg, col_levels, fci)
+                                 o_cfg, fci)
         # a recipe may let the wide first stage hear the stations (weights.w_dense_sfc; 0 in the shipped ones)
         sfc_in_s1 = float(s1_cfg["weights"].get("w_dense_sfc", 0.0)) > 0.0
         obs_s1 = {
@@ -2171,7 +2171,7 @@ def run_phase_da(
     if abi_obs is None and sat_terms["wv"] is not None:
         t0_g, qv0, p0_g = _bg_thermo(xform2.base.bg_pad)
         abi_obs = _load_clear_wv(sat_terms, aux_obs_root, geom, tree_deg, t0_dt, aux["center_lat"], t0_g, qv0, p0_g,
-                                 o_cfg, col_levels, fci)
+                                 o_cfg, fci)
 
     obs_s2 = {
         slot_steps[i]: {
@@ -2267,7 +2267,7 @@ def run_phase_da(
     da_out = {
         "background": routing["background"],
         "lbc_source": routing["lbc_source"],
-        "column_levels": rda_levels.as_receipt(col_levels),
+        **({"column_levels": rda_levels.as_receipt(col_levels)} if col_levels is not None else {}),
         **({"wis2_upper_air": _upper_air_counts(wis2_upper)} if wis2_upper is not None else {}),
         **({"gnss_ro": dict(gnss_ro.counts) if gnss_ro is not None else {"assimilated": 0}}
            if bool(o_cfg.get("gnss_ro", False)) else {}),

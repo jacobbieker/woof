@@ -473,8 +473,8 @@ Notes on the 1.2.0 to 1.2.11 syncs:
   `--phase da` called directly uses the same default. The any-area
   recipes' floor is 40 GiB (it was 80): on a 48 GB A6000 their 3 km
   stage 2 peaked at 17.6-18.2 GB with a 40 or 44 GiB budget. Separately, `observations.column_levels: pressure` puts
-  the water-vapour and lightning operators on pressure layers instead of
-  upstream's level indices (which upstream's recipes keep). On a high
+  the MTG FCI water-vapour term on pressure layers instead of
+  fixed level indices. On a high
   plateau (Tibet, the Andes, the ice sheets) the lower layers lie under the
   ground and `pressure` refuses; `woof rda run --column-levels pressure_agl`
   puts them relative to the ground instead (each level's median ratio to
