@@ -1002,7 +1002,7 @@ RESTART_SCRATCH = {
     "ChildTop": {
         **dict.fromkeys((
             "stage_planes", "stage_edges", "stage_q", "saved_th", "_tmp_cells", "rw_save",
-            "schedule", "stage", "coefficient_calls", "small_step", "scalar_stage", "sub_start",
+            "schedule", "stage", "coefficient_calls", "column_calls", "small_step", "scalar_stage", "sub_start",
             "step_frac0", "step_span", "sub_frac0"), "transient"),
         **dict.fromkeys(("nest", "k", "nc", "ne", "ns", "kernels", "cache", "scheme",
                          "disabled"), "host"),
