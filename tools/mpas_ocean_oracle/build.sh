@@ -18,7 +18,8 @@
 #
 # MPAS_SOURCE_ROOT is an MPAS-Model v8.4.2 tree (f34984b2).  The ocean modules
 # and the kind module are compiled verbatim (checked against SOURCES.sha256)
-# with gfortran at -O0 -ffp-contract=off, twice: MPAS's default single
+# with gfortran at -O0 -ffp-contract=off (deriv_two's cut adds flags, below),
+# twice: MPAS's default single
 # precision (-DSINGLE_PRECISION, RKIND = 4 -> run_oracle_r4) and its double
 # build (RKIND = 8 -> run_oracle_r8), the precision MPAS-Ocean is run at in
 # practice.  stubs.F90 supplies the framework types the routines walk;
