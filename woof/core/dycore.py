@@ -1990,7 +1990,7 @@ def _smag_vd_s_multi_rows(rows, khv, nz, ny, nx) -> bool:
     arrays of the mass shape, no two rows adding into one buffer, and no
     row reading another row's tendency (the per-row launches would have
     seen the earlier rows' increments)."""
-    if not rows or not SMAG_VD_MULTI_ENABLED:
+    if not rows or not SMAG_VD_MULTI_ENABLED or _launch_stream_recorded():
         return False
     shape = (nz, ny, nx)
     arrays = [a for f, tend, _full in rows for a in (f, tend)] + [khv]
