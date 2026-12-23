@@ -30,22 +30,31 @@ HELD_OUT_CASES = (25,)
 #: The one word the MPAS route's Noah port does not share with WRF's lsm on these fixtures, MEASURED on aero
 #: (RTX 3070, 2026-12-23) with the default and the WRF_HYDRO build alike: GRDFLX (= SSOIL) on one column per
 #: fixture, at most 2 ulp.  It is the port's own (the plain build shows it, the WRF_HYDRO edits touch no SSOIL
-#: line); every other output word, the soil and the three exchange planes are WRF's.
+#: line); every other output word, the soil and the three exchange planes are WRF's.  Metal (WOOF_BACKEND=mlx, the
+#: facade's translation of the same unit) is held to the same list and bound.
 KNOWN_ULP = {"noah-lsm.csv": {"grdflx": [60]}, "noah-lsm-wrf-hydro.csv": {"grdflx": [2]}}
 MAX_KNOWN_ULP = 2
 
 
-def _on_cuda() -> bool:
+#: The backends the route's Noah slot (its hex-cuda port) runs on: CUDA, and Metal through woof's CuPy facade,
+#: which translates the same unit (default and WRF_HYDRO builds) to Metal Shading Language.
+DEVICE_BACKENDS = ("cuda", "mlx")
+
+
+def _on_device() -> bool:
     try:
         from woof import backend
-        return backend.active() == "cuda"
+        return backend.active() in DEVICE_BACKENDS
     except Exception:  # noqa: BLE001
         return False
 
 
-#: The route's Noah slot runs on hex-cuda only, and the words are glibc's: on another backend (the Mac host
-#: facade) the WRF oracle's words are not the reference (tests/test_noah_wrf_hydro_parity.py differs there too).
-requires_cuda = pytest.mark.skipif(not _on_cuda(), reason="the MPAS route's Noah words are graded on CUDA")
+#: The words are graded on CUDA and on Metal, against the same references (WRF's Noah oracle, R1's words; WRF's
+#: own Noah on R1 is bitwise to that oracle on Metal too, tests/test_noah_wrf_hydro_parity.py).  On the Mac host
+#: facade the device kernels run as host C++ and the WRF oracle's words are not the reference (the R1 parity
+#: test differs there too), so it is skipped there.
+requires_device = pytest.mark.skipif(not _on_device(),
+                                     reason="the MPAS route's Noah words are graded on CUDA and Metal")
 F32 = np.float32
 
 #: the driver entry's float slots (noah_v842.COLUMN_LAYOUTS['driver']) -> the fixture column (input side)
@@ -146,7 +155,7 @@ def _compare(rows, x, slot, extra=(), fixture=None):
 
 
 @requires_gpu
-@requires_cuda
+@requires_device
 def test_the_default_driver_is_wrf_lsm_on_the_same_arguments():
     """The control: MPAS's own build on WRF's plain fixture, every output word."""
     import cupy as cp
@@ -160,7 +169,7 @@ def test_the_default_driver_is_wrf_lsm_on_the_same_arguments():
 
 
 @requires_gpu
-@requires_cuda
+@requires_device
 def test_the_wrf_hydro_driver_is_wrf_lsm_built_with_wrf_hydro():
     """The WRF_HYDRO build on WRF's -DWRF_HYDRO fixture: every output word and the three exchange planes."""
     import cupy as cp
@@ -180,7 +189,7 @@ def test_the_wrf_hydro_driver_is_wrf_lsm_built_with_wrf_hydro():
 
 
 @requires_gpu
-@requires_cuda
+@requires_device
 def test_the_cell_planes_go_in_and_come_back_on_the_slice_the_slot_runs():
     """run_mpas_surface's plane path (noah_v842.replay_driver_planes): the planes are cell rows of the whole
     pool, the slot runs cells ``start:start+count``; their slice comes back with the exchange buffer's words,

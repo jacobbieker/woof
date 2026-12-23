@@ -9,7 +9,10 @@ v8.4.2 suite route (R2) for Noah, the hex port of MPAS's ``physics_wrf`` Noah:
 
 * the land-surface slot runs WRF's ``-DWRF_HYDRO`` build of that Noah (woof.hex.mpasphys.noah_wrf_hydro_v842,
   graded word for word against WRF's ``-DWRF_HYDRO`` lsm by tests/test_hex_noah_wrf_hydro_v842_gpu.py) on
-  the coupling's planes (``noah_v842.bind_native_pools`` hands them over);
+  the coupling's planes (``noah_v842.bind_native_pools`` hands them over).  It is compiled as the default
+  build is: NVRTC on CUDA, and on Metal (``WOOF_BACKEND=mlx``) woof's CuPy facade translates the same unit to
+  Metal Shading Language (woof.hex.metal_lane, docs/dev/mlx-backend.md), so the slot's ``hex-cuda`` port and
+  this coupling run on either card;
 * right after the land-surface block (Noah, sea ice, the surface diagnostics; driver_v842.begin_step, glue
   ``wrf_hydro``), on the steps the land surface runs, the planes and the owned cells' SMOIS/SH2O cross to the
   routing domain's LSM grid and back through R1's conservative cell <-> grid exchange
@@ -50,8 +53,8 @@ def refusal(arguments, config, layout, *, moving, execution) -> str | None:
                 f"{scheme!r} carries no WRF_HYDRO hook here (Noah-MP's are on the hex WOOF route, "
                 "--physics-suite arwen_mpas_column)")
     if config.backends.get("land_surface") != Backend.HEX_CUDA:
-        return ("--wrf-hydro needs the land-surface slot on hex-cuda: the WRF_HYDRO Noah build is the CUDA port's "
-                f"(this run has {config.backends.get('land_surface')})")
+        return ("--wrf-hydro needs the land-surface slot on its GPU port (hex-cuda, CUDA or Metal): the WRF_HYDRO "
+                f"Noah build is that port's (this run has {config.backends.get('land_surface')})")
     if interval_seconds(config.options.get("config_pbl_interval", "none")) is not None:
         return ("--wrf-hydro with config_pbl_interval is refused: WRF-Hydro routes on the land surface's step, "
                 "and this route couples it only where that is the dynamics step")
@@ -139,8 +142,8 @@ def attach(session, mesh, *, start, scheme, solve_cells=None) -> dict | None:
     if namelist is None:
         return None
     if getattr(session, "device_pools", None) is None:
-        raise RuntimeError("--wrf-hydro on the MPAS suite route runs on the CUDA device pool views; this session "
-                           "has none")
+        raise RuntimeError("--wrf-hydro on the MPAS suite route runs on the device pool views (CUDA or Metal); "
+                           "this session has none")
     from woof import optin
     optin.load("wrf_hydro")  # the opt-in's refusal, by name, before the first step
     from ..hydro_remap import mesh_cells
