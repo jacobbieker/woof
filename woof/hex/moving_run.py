@@ -478,6 +478,8 @@ def scripted_fix(st, track, seconds):
 # --------------------------------------------------------------------------- controller
 
 class Controller:
+    repeatable = None       # RepeatableMoves under --repeatable-moves
+
     def __init__(self, a):
         self.a = a
         a.case = str(Path(a.case).expanduser().absolute())
@@ -614,8 +616,7 @@ class Controller:
         from .moving_members import read_stage
         self.init_source = read_stage(Path(a.casedir)).get('source', 'staged')
         self.rotation_source = self.member_rotation_source()
-        # repeatable moves choose their own centres, a known path's too (RepeatableMoves.anticipate)
-        self.plan = self.plan_known_path() if self.repeatable is None else None
+        self.plan = self.plan_known_path()
         if self.plan:
             self.event('path-plan', moves=[dict(at_seconds=p['at_seconds'], centre=p['centre']) for p in self.plan],
                        why='every frame of this target is known before the forecast runs; its members are '
@@ -769,6 +770,8 @@ class Controller:
         the same frame times, each planned member counted as available once planned) and their members are
         prepared from launch on host cores while segment 0 runs.  Re-planned at every frame, so a deferred or
         different move re-plans from what actually happened."""
+        if self.repeatable is not None:
+            return None     # its own look-ahead chooses the centres (RepeatableMoves.anticipate)
         if (not self.known_future() or self.session.policy is None
                 or getattr(self.a, 'anticipate_moves', 1) <= 0):
             return None     # no known future: the anticipation chain predicts from the fixes instead
@@ -2533,7 +2536,7 @@ def summarize(state, interior_km, mode=None):
         integration_basis=sorted({s.get('integration_basis') or 'forecast macro table' for s in closed}) or None,
         overhead_seconds=total - integration if measured else None,
         overhead_fraction=((total - integration) / total if measured and total else None),
-        held_for_member_seconds=held_seconds, repeatable_moves=state.get('repeatable_moves'),
+        held_for_member_seconds=held_seconds, **({'repeatable_moves': state['repeatable_moves']} if state.get('repeatable_moves') else {}),
         moves=len(state['moves']), moves_decided=decided, pending_move=state.get('pending_move'),
         storm_to_edge_km_min=min(edges) if edges else None, frames_core_past_safe_edge=past_edge,
         segments=len(segments),

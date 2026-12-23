@@ -153,8 +153,9 @@ convection_permitting with every scheme on the GPU, 2 h, one 357 km move at 1 h)
   run does not match the uninterrupted one word for word. A run with one time step writes no class files.
 - **Move times can vary between runs.** A move that can wait is put off to the next check while its member is still
   being prepared, and that depends on how busy the machine is. So two runs of one case, or a run and its recovery, can
-  move at different frames, and from then on their words differ. Repeatable move times today need the members, with
-  their overlap operators, prepared beforehand in `--members`: those are ready at once. A `move-deferred` line in
+  move at different frames, and from then on their words differ. `--repeatable-moves` (below) prevents it.
+  Without that option, prepare the members and their overlap operators beforehand in `--members`: those are ready at
+  once. A `move-deferred` line in
   `controller.log` names a member that was not.
 - **`--repeatable-moves`** (off by default) makes when and where the region moves depend on the forecast alone. A
   wanted move picks its member from the placement policy's centre and the centres already asked for, never from which
