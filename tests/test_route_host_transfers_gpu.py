@@ -31,8 +31,9 @@ NESTED = {
 }
 #: The most transfers in the last four steps of a dry global hex forecast.
 HEX_GLOBAL = {
-    # The step's validation flag, which stops a bad state before the next step reads it.
-    ("read", "hex/cuda_driver.py:_step_device_v841"): 2 * STEPS,
+    # The step's validation flag, which stops a bad state before the next step reads it.  The clip of negative
+    # scalars reads once more inside CuPy's own putmask; the Metal facade's does not.
+    ("read", "hex/cuda_driver.py:_step_device_v841"): (1 if getattr(cp, "__woof_facade__", False) else 2) * STEPS,
 }
 
 
