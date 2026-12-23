@@ -2,6 +2,7 @@
 import argparse,gzip,json,struct
 from pathlib import Path
 import numpy as np
+import woof  # noqa: F401  (installs the backend's cupy)
 import cupy as cp
 from woof.core.kernels import get_kernel_int_defines
 from woof.core.radiation_tables import radiation_table_words

@@ -1201,6 +1201,10 @@ class MovingRoute:
             # --nn (woof.nn.hex_seat): an applying seat's settings and artefact hashes; a resume checks them
             # (hex_seat.check_carried).  Absent from every other carrier, whose words are unchanged.
             payload['nn'] = nn_seat.identity()
+        if getattr(self, 'lts_interface_damping', None) is not None:
+            # Rate classes: the setting a resume continues with (fullstep_lts_admission.resumed_interface_damping).
+            # Absent from a one-step carrier, whose words are unchanged.
+            payload['lts_interface_damping'] = self.lts_interface_damping
         if getattr(session, 'solar_sites', None) is not None:
             # --physics solar_sites: the open window and the panels' snow.  Absent from every other carrier.
             payload['solar_sites'] = session.solar_sites.restart_state()
