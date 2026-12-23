@@ -2,7 +2,7 @@
 
 THE BREAKAGE THIS PREVENTS: gf_max and gf_min kept a NaN first operand where the native build's maxss/minss return
 the second. The downdraft's gamma function overflows on thin layers, and two of these six columns, finite in native
-MPAS, came back NaN. The same edits as woof/core/gfl_873b414.py carry them.
+MPAS, came back NaN. At 400 even levels native returns NaN itself in three, and the port returns it in the same three. The same edits as woof/core/gfl_873b414.py carry them.
 """
 from pathlib import Path
 import os
@@ -15,7 +15,7 @@ import pytest
 from woof.hex.mpasphys.rrfs import cu_gfl_bf6a4b0 as gfl
 
 ROOT = Path(__file__).resolve().parents[3]
-POST = Path(__file__).parent / "data/oracles/gfl_rrfs_overflow/post_95_crgamma.bin"
+ORACLE = Path(__file__).parent / "data/oracles/gfl_rrfs_overflow"
 #: log10f and atanf words of these two follow the engine's newer glibc, not the native build's 2.39.
 OTHER_LIBRARY_WORDS = ("cldfrac_cu", "refl10cm_cu")
 
@@ -29,12 +29,12 @@ def test_it_runs_the_same_max_min_as_the_wrf_copy():
     assert gfl._SCHEME_SOURCE.count(site) == wrf._SCHEME_SOURCE.count(site) == 1
 
 
-@pytest.mark.gpu
-def test_thin_layers_give_the_native_drivers_words():
+def _columns(levels):
+    """The scheme's output fields on the six columns, as NumPy arrays."""
     cp = pytest.importorskip("cupy")
     sys.path.insert(0, str(ROOT / "tools/gfl_873b414"))
     from replay_gfl import read_pre
-    d, a, (ncol, levels, _) = read_pre(ROOT / "tests/data/oracles/gfl_wrf480_overflow/pre_95.bin")
+    d, a, (ncol, levels, _) = read_pre(ROOT / f"tests/data/oracles/gfl_wrf480_overflow/pre_{levels}.bin")
     f = {}
     for name in gfl.FIELDS:
         kind = np.int32 if name in gfl.INTEGER_FIELDS else np.float32
@@ -50,15 +50,18 @@ def test_thin_layers_give_the_native_drivers_words():
             f[name] = cp.zeros(ncol if name in gfl.SURFACE_FIELDS else (ncol, levels), dtype=kind)
     gfl.launch_columns(f, ncol=ncol, nz=levels - 1, pbl_scheme="bl_ysu",
                        row_dx_first=cp.asarray([d["dxcell"]], dtype=cp.float32))
-    words = np.fromfile(POST, "<u4")
+    return {name: cp.asnumpy(f[name]) for name in gfl.FIELDS
+            if name not in gfl.SCALAR_FIELDS and name not in ("chem3d_in", "dxcell", "areacell")}
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("levels", (95, 400))
+def test_thin_layers_give_the_native_drivers_words(levels):
+    words = np.fromfile(ORACLE / f"post_{levels}_crgamma.bin", "<u4")
     at, wrong = 0, {}
-    for name in gfl.FIELDS:
-        if name in gfl.SCALAR_FIELDS or name in ("chem3d_in", "dxcell", "areacell"):
-            continue
-        shape = (ncol,) if name in gfl.SURFACE_FIELDS else (ncol, levels)
-        want = words[at:at + int(np.prod(shape))].reshape(shape)
+    for name, got in _columns(levels).items():
+        want = words[at:at + got.size].reshape(got.shape)
         at += want.size
-        got = cp.asnumpy(f[name])
         same = got.view(np.uint32) == want
         if name not in gfl.INTEGER_FIELDS:
             want = want.view(np.float32)
@@ -80,7 +83,7 @@ def test_the_native_words_hold_in_fast_numerics():
             "from woof.hex import numerics\n"
             "numerics.set_mode('fast', source='test')\n"
             "import test_rrfs_gfl_thin_layers_gpu as t\n"
-            "t.test_thin_layers_give_the_native_drivers_words()\n"
+            "[t.test_thin_layers_give_the_native_drivers_words(n) for n in (95, 400)]\n"
             "print('ran', numerics.mode())\n")
     here = str(Path(__file__).parent)
     env = dict(os.environ, PYTHONPATH=os.pathsep.join((here, str(ROOT), os.environ.get("PYTHONPATH", ""))))
