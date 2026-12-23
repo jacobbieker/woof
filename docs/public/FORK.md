@@ -2262,6 +2262,23 @@ Accuracy against source WRF and MPAS over day-long runs is not
 yet measured, and several options have unit and oracle evidence but no
 live forecast yet.
 
+### SMS-3DTKE (`km_opt = 5`) on the hex mesh (in progress, non-MPAS)
+
+MPAS-A v8.4.2 has no SMS-3DTKE, so on hex it is a woof extension: correct
+mode only, labelled non-MPAS, and exact mode refuses it by name. It follows
+WRF 4.8.1's closure (4.7.1 selectable), and the design maps each WRF routine
+to an MPAS mesh operator (`docs/hex-km5.md`). Landed: the device operators
+(`woof/hex/sms3dtke_hex.py`, `woof/core/kernels/km5_hex.cu`). These are the
+WRF route's own column kernels (nonlocal flux, BouLac and mesoscale lengths)
+on a level-major cell workspace, plus hex forms of the coefficients, TKE
+source and implicit vertical solves (scalars, theta_m, vapour, TKE, w and
+edge-normal momentum) and a horizontal scalar diffusion. On horizontally
+uniform columns they match WRF's km5 kernels to float32 rounding. The
+deformation matches the host LES authority, and the slope is exact on a
+regular hexagon. The solves conserve the column and stay bounded and
+non-negative. `km_opt = 5` on hex is still refused until the wiring PR
+lands.
+
 ### Hex initial and boundary conditions from AIFS archives (opt-in)
 
 `woof hex intermediate --source aifs-dynamical` (AIFS Single) and
