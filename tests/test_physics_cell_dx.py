@@ -169,6 +169,10 @@ def test_the_open_water_pass_on_sea_ice_reads_the_column_spacing():
     assert "cfg.dx" not in inspect.getsource(arwen_seaice)
 
 
+def test_the_3d_tke_step_beside_mynn_is_refused():
+    assert "pbl3d_opt" in cell.cell_dx_refusal(_cfg(pbl3d_opt=1))
+
+
 def test_the_switch_without_a_column_spacing_is_refused():
     with pytest.raises(ValueError, match="physics_cell_dx = true needs one spacing per column"):
         cell.physics_dx(_cfg(), None, (1, 4))
