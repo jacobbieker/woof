@@ -94,3 +94,14 @@ def test_what_the_user_set_is_in_no_document(tmp_path):
     assert on.set_corrections == ((1, key), (2, key))
     assert "set_corrections" not in experiment_config_document(on)
     assert experiment_config_document(on) == experiment_config_document(replace(on, set_corrections=()))
+
+
+def test_a_hex_checkpoint_of_other_physics_is_refused_by_setting():
+    """The hex column route resumes only under the physics it was written with, and now says which setting differs."""
+    from types import SimpleNamespace
+    from woof.hex.cuda_arwen_physics_v841 import PersistentTwoPhaseCudaPhysicsBackendV841 as Backend
+    run = SimpleNamespace(_seam=SimpleNamespace(_identity={"physics": {"cu_physics": 3, "gf_grid_cloud": True}}))
+    said = Backend._restart_differences(
+        run, {"identity": {"a": 1, "b": 2}, "seam": {"identity": {"physics": {"cu_physics": 3}}}}, {"a": 1, "b": 3})
+    assert said == " (b); physics settings that differ: gf_grid_cloud: not recorded in the checkpoint, True in this run"
+    assert Backend._restart_differences(run, {"identity": None, "seam": None}, {"b": 3}) == " (b)"
