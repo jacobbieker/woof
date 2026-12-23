@@ -29,6 +29,10 @@ releases and is kept as upstream wrote it.
 - Hex MPAS suite route: `--physics solar_tsi_opt=1` (time-varying solar irradiance, the WRF
   route's series and scaling) and `alb_sol=1` (HRRR's sun-angle land albedo, also Noah's
   background). Opt-in; needs the RRTMG shortwave. No default change.
+- MPAS-Ocean E3SM lane with the GOTM add-on, correct mode: Bougeault and Andre's length (`len_scale_method = 6`) takes
+  the distances at which a parcel's energy is used up, up and down, or to the last layer (`woof_e3sm_gotm_length_search = 'energy'`). GOTM's
+  rise is one layer short and its search downwards has the wrong sign. With GOTM's length limit off, lengths in stable
+  water become much shorter. Exact mode keeps E3SM's words.
 - `woof hex forecast` on the column route admits Eta (`mp_physics = 95`) and MAD-WRF (`mp_physics = 96`),
   which were refused because their species rows do not begin qv, qc, qr. Each reads the init species it has a
   slot for and starts the rest at zero; neither forms a reflectivity (WRF writes none), so a radar step no longer
