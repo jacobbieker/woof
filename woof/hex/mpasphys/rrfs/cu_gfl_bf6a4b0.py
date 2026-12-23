@@ -43885,8 +43885,6 @@ struct GFS {
   __device__ __forceinline__ bool operator!=(decltype(nullptr)) const {return p!=nullptr;}
   template<class I> __device__ __forceinline__ GFReal& operator[](I i) const {return p[(long long)i*stride];}
 };
-// A contiguous array held on the thread's stack (the fixed zuh2 of the source), never a lane array.
-typedef GFReal* GFRawP;
 '''
 
 _WORKSPACE_START = 'struct GFWorkspace {'
@@ -44022,6 +44020,8 @@ def lower(support: str, scheme: str, entry: str) -> str:
     scheme = re.sub(r'\bint \*', 'GIP ', scheme)
     if before < 1000 or re.search(r'\bGFReal \*|\bint \*', scheme):
         raise ValueError(f"GF-Li pointers: {before}")
+    # Spelled out, not a typedef: Metal needs the pointer's address space at its use.
+    scheme = scheme.replace('GFRawP zuh2', 'GFReal * zuh2')
     return _DEFINES + support + "\n" + scheme + "\n" + entry
 
 
