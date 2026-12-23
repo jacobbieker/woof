@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `woof hex forecast` on the column route admits Eta (`mp_physics = 95`) and MAD-WRF (`mp_physics = 96`),
+  which were refused because their species rows do not begin qv, qc, qr. Each reads the init species it has a
+  slot for and starts the rest at zero; neither forms a reflectivity (WRF writes none), so a radar step no longer
+  stops the run. No other row changes.
 - Hex MPAS suite route: WRF's `slope_rad`, `topo_shading` and `shadlen`, opt-in as `--physics slope_rad=1`
   (`topo_shading=1`, `shadlen=METRES`). The land surface, sea ice and CLM lake read the shortwave on each
   cell's slope, and with `topo_shading=1` only the diffuse part where terrain hides the sun. It uses the
