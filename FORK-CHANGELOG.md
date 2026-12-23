@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- RADM2/RADM2SORG: `bio_emiss_opt = 1` (WRF-Chem's simple Guenther biogenic emissions) and `bioemdt`, on the WRF
+  route and the hex `wrf_chem` block, from `[shared]` or a WRF namelist. Opt-in: the default 0 adds nothing.
+  Word for word against WRF v4.8.1's `module_bioemi_simple.F` and `add_biogenics`. The scheme needs USGS land use.
+  BEIS and MEGAN (2-4) stay refused by name.
 - WRF route output metadata: `ECOBSC` and `ECMASK` now carry WRF 4.8.x's Registry text, `ECLIPSE OBSCURITY` and
   `ECLIPSE MASK`, both with units `dimensionless` (they said `SOLAR ECLIPSE OBSCURATION FRACTION` and an expanded
   mask description, with units `1`). Attributes only; no values change.
@@ -232,6 +236,10 @@ releases and is kept as upstream wrote it.
   cloud or rain in the band is colder than 0 °C the pair creates water and can blow up: in a supercell it went
   non-finite after 8 minutes. Set the band's `feedback = 0` there, or run the parent's scheme in the band. No result
   changes.
+- Fix: the kernel warm-up prints the name and the compiler's error of a kernel it could not build, on CUDA and
+  Metal, and `woof go` repeats it. It failed quietly before, and the run stopped at its first step.
+- Fix: on Metal, default Thompson (mp_physics 8) and the aerosol-aware fallout (28, 38) compile for columns of
+  769 to 1,024 levels. Apple's compiler crashed on them before. Shallower columns compile as they did.
 - New Goddard radiation runs to 1,024 model levels. Its column arrays now sit in a device workspace above
   256 levels, and above 128 on Metal, where its kernel did not compile at 256. On CUDA, 256 levels or fewer
   still keep them per thread (1.5 KB a level): an 8 GB card runs out of memory at 128.
