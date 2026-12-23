@@ -644,13 +644,17 @@ class HexFirePatch:
         cp = self.cp
         return dict(identity=self.settings.identity(),
                     arrays={name: cp.asnumpy(value) for name, value in self.state.arrays().items()},
-                    metadata=self.state.metadata(), steps=int(self.steps), launches=int(self.launches),
+                    metadata=self.state.metadata(), dt=float(self.dt), steps=int(self.steps),
+                    launches=int(self.launches),
                     history_frames=int(self.history_frames))
 
     def restore(self, carried: dict) -> dict:
         """Continue the fire grid a checkpoint carries; refuses one that is not this patch's."""
         from woof.core.sfire import FireState
         check_carried(self.settings, carried)
+        if carried.get("dt") is not None and float(carried["dt"]) != self.dt:
+            raise ValueError(f"this checkpoint's fire grid stepped by {carried['dt']} s; this run steps by {self.dt} s, "
+                             "and the fire patch advances by the model step: resume with the checkpoint's --dt")
         arrays, metadata = carried.get("arrays"), carried.get("metadata")
         if not isinstance(arrays, dict) or not isinstance(metadata, dict):
             raise ValueError("this checkpoint's fire patch record holds no fire grid")

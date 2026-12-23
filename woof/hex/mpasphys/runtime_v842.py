@@ -2113,7 +2113,8 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             if (getattr(arguments,'adaptive_timestep','off') or 'off')!='off':
                 raise ValueError('--fire-patch advances the fire grid by the fixed model step; --adaptive-timestep '
                                  'changes the step, which the patch does not follow yet')
-        check_carried(fire_settings, fire_carried)
+        if resumed:
+            check_carried(fire_settings, fire_carried)
     signature=inspect.signature(CudaDryDycoreDriver._step_device_v841).parameters
     missing={'physics_post_transport_callback','physics_mass_loading_count'}-set(signature)
     if config.moist_physics and missing:
