@@ -1,21 +1,21 @@
-"""WRF Fu-Liou-Gu (ra_lw_physics = ra_sw_physics = 7) on 256-layer columns.
+"""WRF Fu-Liou-Gu (ra_lw_physics = ra_sw_physics = 7) on 256- and 1,024-layer columns.
 
 WRF sizes FLG's level scratch by PARA_FILE's ``nvx = 100``. The generated
 CUDA keeps that bound as ``FLG_NVX`` with the stock 100 as its ``#ifndef``
 default, so a column of at most 100 layers compiles stock WRF's bound and a
-101 to 256 layer column adds ``-D FLG_NVX=256`` (woof.core.flg_levels).
+deeper column adds ``-D FLG_NVX=256`` or ``1024`` (woof.core.flg_levels).
 Claims:
 
 1. The ladder, the contract bound, the config refusal, the registry row and
    every kernel source's own default agree, and the patch that defines the
    deep oracle is the one recorded (no GPU).
-2. At nz in {32, 100} the column takes the stock tier, and forcing the 256
+2. At nz in {32, 100} the column takes the stock tier, and forcing a deep
    tier reproduces every output word (raw bits); the component oracles at
-   the 256 tier still reproduce their pristine-WRF fixture words.
-3. Strict (GPUWM_WRF_EXACT=1): a 256-layer column matches WRF's
-   module_ra_flg.F with only nvx raised to 256 (tools/flg_wrf461_oracle/
-   nvx256.patch, built by build_nvx256.sh) word for word.
-4. Any mode: the 256-layer column is finite, its layer heating closes the
+   the deep tiers still reproduce their pristine-WRF fixture words.
+3. Strict (GPUWM_WRF_EXACT=1): a deep column matches WRF's
+   module_ra_flg.F with only nvx raised to its tier (tools/flg_wrf461_oracle/
+   nvx256.patch, nvx1024.patch, built by build_nvx.sh) word for word.
+4. Any mode: the deep column is finite, its layer heating closes the
    flux budget, it stays near the oracle, and with WOOF_FLG256_XBACKEND_DIR
    set each backend's outputs are written there and compared with the other
    backend's file when present.
@@ -35,8 +35,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 KERNELS = ROOT / "woof/core/kernels"
 ORACLE = ROOT / "tools/flg_wrf461_oracle"
-FIXTURE = Path(__file__).parent / "fixtures/flg/nvx256-columns.npz"
-DEEP, SHIPPED = 256, 100
+DEEP_TIERS = (256, 1024)
+DEEP, SHIPPED = 1024, 100
 DEFAULT = "#ifndef FLG_NVX\n#define FLG_NVX 100\n#endif\n"
 SOURCES = ("flg.cu", "flg_column_generated.cuh", "flg_gases_generated.cuh",
            "flg_streams_generated.cuh", "flg_workspace_generated.cuh")
@@ -48,9 +48,10 @@ def test_the_tier_ladder_contract_and_kernel_defaults_agree():
 
     assert (lv.SHIPPED_NVX, lv.DEEP_NVX) == (SHIPPED, DEEP)
     assert FLG_VERTICAL_LEVEL_BOUNDS == lv.VERTICAL_LEVEL_BOUNDS == (4, DEEP)
-    assert [lv.nvx_tier(n) for n in (4, 32, 100, 101, 256)] == [100, 100, 100, 256, 256]
+    assert [lv.nvx_tier(n) for n in (4, 32, 100, 101, 256, 257, 1024)] == [
+        100, 100, 100, 256, 256, 1024, 1024]
     with pytest.raises(ValueError):
-        lv.nvx_tier(257)
+        lv.nvx_tier(1025)
     assert lv.nvx_defines(100) == () and lv.nvx_defines(101) == (("FLG_NVX", 256),)
     with pytest.raises(ValueError):
         lv.tier_defines(128)
@@ -74,10 +75,10 @@ def test_the_registry_row_is_the_contract():
     row = registry["components"]["radiation"]["options"]["fu-liou-gu"]
     contract = row["extensions"]["column_contract"]
     assert contract["layers"] == list(FLG_VERTICAL_LEVEL_BOUNDS)
-    assert contract["nvx_tiers"] == [SHIPPED, DEEP]
+    assert contract["nvx_tiers"] == [SHIPPED, *DEEP_TIERS]
 
 
-def test_the_config_admits_256_layers_and_refuses_257_and_3():
+def test_the_config_admits_1024_layers_and_refuses_1025_and_3():
     from woof.config import ConfigurationRefused, RunConfig, validate_run_config
 
     def cfg(nz):
@@ -87,7 +88,7 @@ def test_the_config_admits_256_layers_and_refuses_257_and_3():
 
     validate_run_config(cfg(SHIPPED + 1))
     validate_run_config(cfg(DEEP))
-    with pytest.raises(ConfigurationRefused, match="WRF FLG needs 4 to 256"):
+    with pytest.raises(ConfigurationRefused, match="WRF FLG needs 4 to 1024"):
         validate_run_config(cfg(DEEP + 1))
     with pytest.raises(ConfigurationRefused, match="FLG|nz must"):
         validate_run_config(cfg(3))
@@ -105,20 +106,26 @@ def test_admission_prices_the_workspace_of_the_column_it_launches(nz):
                               + 4 * nz + 17 + 36 * (nz + 1))
 
 
-def test_the_deep_oracle_patch_is_the_recorded_one():
-    patch = (ORACLE / "nvx256.patch").read_bytes()
+def _fixture(nvx):
+    return Path(__file__).parent / f"fixtures/flg/nvx{nvx}-columns.npz"
+
+
+@pytest.mark.parametrize("nvx", DEEP_TIERS)
+def test_the_deep_oracle_patch_is_the_recorded_one(nvx):
+    patch = (ORACLE / f"nvx{nvx}.patch").read_bytes()
     digest = hashlib.sha256(patch).hexdigest()
     removed = [l for l in patch.decode().splitlines() if l.startswith("-") and not l.startswith("---")]
     added = [l for l in patch.decode().splitlines() if l.startswith("+") and not l.startswith("+++")]
     assert removed == ["-   &                      nvx    = 100,      &"]
-    assert added == ["+   &                      nvx    = 256,      &"]
-    assert f"patch_sha={digest}" in (ORACLE / "build_nvx256.sh").read_text()
+    assert added == [f"+   &                      nvx    = {str(nvx) + ',':<10}&"]
+    assert f"patch_sha={digest}" in (ORACLE / "build_nvx.sh").read_text()
     provenance = (ROOT / "woof/data/wrf_radiation/flg/PROVENANCE.md").read_text()
-    assert digest in provenance and patch.decode() in provenance
-    receipt = json.loads(FIXTURE.with_suffix(".json").read_text())
+    assert digest in provenance
+    assert nvx != 256 or patch.decode() in provenance
+    receipt = json.loads(_fixture(nvx).with_suffix(".json").read_text())
     assert receipt["patch_sha256"] == digest
-    assert hashlib.sha256(FIXTURE.read_bytes()).hexdigest() == receipt["fixture_sha256"]
-    assert receipt["layers"] == DEEP and receipt["patch_inert_words"] == {"24": 1632, "100": 6648}
+    assert hashlib.sha256(_fixture(nvx).read_bytes()).hexdigest() == receipt["fixture_sha256"]
+    assert receipt["layers"] == nvx and receipt["patch_inert_words"] == {"24": 1632, "100": 6648}
 
 
 # ---------------------------------------------------------------------------
@@ -126,7 +133,7 @@ def test_the_deep_oracle_patch_is_the_recorded_one():
 # ---------------------------------------------------------------------------
 
 def _deck(nz):
-    from tools.flg_wrf461_oracle.make_nvx256_fixture import deck
+    from tools.flg_wrf461_oracle.make_nvx_fixture import deck
     return deck(nz)
 
 
@@ -141,28 +148,30 @@ def _run(cp, fields, **kw):
 
 
 @pytest.mark.gpu
+@pytest.mark.parametrize("nvx", DEEP_TIERS)
 @pytest.mark.parametrize("nz", [32, SHIPPED])
-def test_the_256_tier_reproduces_the_stock_tier(nz):
+def test_a_deep_tier_reproduces_the_stock_tier(nz, nvx):
     import cupy as cp
 
     fields = _deck(nz)
     column, shipped = _run(cp, fields)
     assert column.nvx == SHIPPED, "nz <= 100 must take the stock nvx tier"
     assert np.any(shipped["dts"] != 0) and np.any(shipped["dtir"] != 0)
-    deep_column, deep = _run(cp, fields, nvx=DEEP)
-    assert deep_column.nvx == DEEP
+    deep_column, deep = _run(cp, fields, nvx=nvx)
+    assert deep_column.nvx == nvx
     for name in shipped:
         np.testing.assert_array_equal(deep[name].view(np.uint32), shipped[name].view(np.uint32),
-                                      err_msg=f"FLG_NVX 100 -> 256 at nz={nz}: {name}")
+                                      err_msg=f"FLG_NVX 100 -> {nvx} at nz={nz}: {name}")
 
 
 @pytest.mark.gpu
-def test_component_oracles_at_the_256_tier_keep_pristine_wrf_words(monkeypatch):
+@pytest.mark.parametrize("nvx", DEEP_TIERS)
+def test_component_oracles_at_a_deep_tier_keep_pristine_wrf_words(nvx, monkeypatch):
     import cupy as cp
 
     from woof.core import flg
 
-    monkeypatch.setattr(flg, "nvx_defines", lambda layers: (("FLG_NVX", DEEP),))
+    monkeypatch.setattr(flg, "nvx_defines", lambda layers: (("FLG_NVX", nvx),))
     root = Path(__file__).parent / "fixtures/flg"
     with np.load(root / "gas_helpers.npz") as f:
         got = cp.asnumpy(flg.continuum_depth(f["pressure"], f["temperature"], f["humidity"]))
@@ -179,25 +188,26 @@ def test_component_oracles_at_the_256_tier_keep_pristine_wrf_words(monkeypatch):
             np.testing.assert_array_equal(cp.asnumpy(value).view(np.uint32), f[key].view(np.uint32), err_msg=key)
 
 
-def _oracle():
-    with np.load(FIXTURE) as f:
+def _oracle(nvx):
+    with np.load(_fixture(nvx)) as f:
         fields = {k[3:]: f[k] for k in f.files if k.startswith("in_")}
         reference = {k[4:]: f[k] for k in f.files if k.startswith("out_")}
     return fields, reference
 
 
 @pytest.mark.gpu
-def test_a_256_layer_column_matches_the_patched_nvx_oracle_word_for_word():
+@pytest.mark.parametrize("nvx, words", [(256, 16944), (1024, 67632)])
+def test_a_deep_column_matches_the_patched_nvx_oracle_word_for_word(nvx, words):
     import cupy as cp
 
     from woof import wrf_exact
 
     if not wrf_exact.ENABLED:
         pytest.skip("word comparison with the Fortran oracle requires GPUWM_WRF_EXACT=1")
-    fields, reference = _oracle()
+    fields, reference = _oracle(nvx)
     column, out = _run(cp, fields)
-    assert column.nvx == DEEP
-    assert sum(v.size for v in reference.values()) == 16944
+    assert column.nvx == nvx
+    assert sum(v.size for v in reference.values()) == words
     for name, expected in reference.items():
         misses = np.argwhere(out[name].view(np.uint32) != expected.view(np.uint32))
         assert not len(misses), f"{name}: {len(misses)} words differ; first {misses[:1].tolist()}"
@@ -236,12 +246,13 @@ def _check_xbackend(label, result, dp):
 
 
 @pytest.mark.gpu
-def test_a_256_layer_column_is_finite_conserves_energy_and_tracks_the_oracle():
+@pytest.mark.parametrize("nvx", DEEP_TIERS)
+def test_a_deep_column_is_finite_conserves_energy_and_tracks_the_oracle(nvx):
     import cupy as cp
 
-    fields, reference = _oracle()
+    fields, reference = _oracle(nvx)
     column, out = _run(cp, fields)
-    assert column.nvx == DEEP
+    assert column.nvx == nvx
     for name, value in out.items():
         assert np.isfinite(value).all(), name
     mu = fields["coszen"].astype(np.float64)
@@ -269,11 +280,11 @@ def test_a_256_layer_column_is_finite_conserves_energy_and_tracks_the_oracle():
     got, want = _watts(out, dp), _watts(reference, dp)
     for name in reference:
         np.testing.assert_allclose(got[name], want[name], rtol=0, atol=0.5, err_msg=name)
-    _check_xbackend("flg256", out, dp)
+    _check_xbackend(f"flg{nvx}", out, dp)
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("layers", [SHIPPED, DEEP])
+@pytest.mark.parametrize("layers", [SHIPPED, *DEEP_TIERS])
 def test_the_deep_tier_frame_is_the_priced_frame(layers):
     import cupy as cp  # noqa: F401  (GPU test; the CPU tests above stay unmarked)
 

@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 
-@pytest.mark.parametrize("nz", [50, 80, 100, 256])
+@pytest.mark.parametrize("nz", [50, 80, 100, 256, 1024])
 def test_no_launch_passes_the_kernels_int_offset(nz):
     from woof.core.flg_levels import WORKSPACE_BUDGET_BYTES, launch_columns
 
@@ -33,7 +33,7 @@ def test_the_price_holds_one_launch_of_workspace():
 @pytest.mark.gpu
 def test_chunks_give_the_words_of_one_launch(monkeypatch):
     import cupy as cp
-    from tools.flg_wrf461_oracle.make_nvx256_fixture import deck
+    from tools.flg_wrf461_oracle.make_nvx_fixture import deck
     from woof.core import flg_levels
     from woof.core.flg import FLGColumn
 

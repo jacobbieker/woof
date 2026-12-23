@@ -2359,6 +2359,7 @@ tests/test_cupy_import_paths.py
 tests/test_lake_new_snow_layer_gpu.py
 # 3.0.18: Thompson fallout and generated units deeper than 256 levels, on the card (audit rows 25 and 26).
 tests/test_deep_columns_gpu.py
+tests/test_deng_1024_levels_gpu.py
 tests/test_core_1024_levels_gpu.py
 tests/test_goddard_1024_levels_gpu.py
 # 3.0.18: solar diagnostics on a Kessler state take zero ice and snow (prevents AttributeError on state.qi in the

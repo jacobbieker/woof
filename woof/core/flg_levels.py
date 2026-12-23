@@ -4,9 +4,9 @@ WRF's ``module_ra_flg.F`` sizes its level scratch by ``PARA_FILE``'s
 ``nvx = 100`` (``nv1x = nvx + 1``).  The generated CUDA keeps that bound as
 the compile-time macro ``FLG_NVX``, whose ``#ifndef`` default is the stock
 100: a column of at most 100 layers compiles stock WRF's bound, word for word
-the pre-tier kernel.  A 101 to 256 layer column adds ``-D FLG_NVX=256``, the
+the pre-tier kernel.  A deeper column adds ``-D FLG_NVX=256`` or ``1024``, the
 bound of the patched-``nvx`` oracle it is verified against
-(``tools/flg_wrf461_oracle/nvx256.patch``).
+(``tools/flg_wrf461_oracle/nvx256.patch``, ``nvx1024.patch``).
 
 In the forecast column (``flg_column``) every per-level array already lives
 in the global workspace sized by ``FLG_NV1`` (the column's interface count),
@@ -31,8 +31,9 @@ def launch_columns(columns: int, words: int) -> int:
 
 #: The ``#ifndef`` default of ``FLG_NVX``: stock WRF's ``nvx``.
 SHIPPED_NVX = 100
-#: The deep tier, the dynamical core's level ceiling.
-DEEP_NVX = 256
+#: The deep tiers; the last is the dynamical core's level ceiling.
+NVX_TIERS = (SHIPPED_NVX, 256, 1024)
+DEEP_NVX = NVX_TIERS[-1]
 #: Model layers FLG admits: its three maximum-random cloud groups need a
 #: layer each above the surface layer, and the deep tier is the ceiling.
 VERTICAL_LEVEL_BOUNDS = (4, DEEP_NVX)
@@ -41,10 +42,9 @@ VERTICAL_LEVEL_BOUNDS = (4, DEEP_NVX)
 def nvx_tier(layers: int) -> int:
     """``FLG_NVX`` a column of ``layers`` layers compiles at."""
     layers = int(layers)
-    if layers <= SHIPPED_NVX:
-        return SHIPPED_NVX
-    if layers <= DEEP_NVX:
-        return DEEP_NVX
+    for tier in NVX_TIERS:
+        if layers <= tier:
+            return tier
     raise ValueError(
         f"WRF FLG holds at most {DEEP_NVX} layers per column (FLG_NVX tier); "
         f"this column has {layers}")
@@ -54,8 +54,8 @@ def tier_defines(nvx: int) -> tuple[tuple[str, int], ...]:
     """Loader integer defines for an ``FLG_NVX = nvx`` build: none at the
     shipped tier, so it compiles the unchanged source."""
     nvx = int(nvx)
-    if nvx not in (SHIPPED_NVX, DEEP_NVX):
-        raise ValueError(f"FLG_NVX tiers are {SHIPPED_NVX} and {DEEP_NVX}, not {nvx}")
+    if nvx not in NVX_TIERS:
+        raise ValueError(f"FLG_NVX tiers are {NVX_TIERS}, not {nvx}")
     return () if nvx == SHIPPED_NVX else (("FLG_NVX", nvx),)
 
 

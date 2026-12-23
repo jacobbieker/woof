@@ -155,6 +155,12 @@ releases and is kept as upstream wrote it.
   cloud or rain in the band is colder than 0 °C the pair creates water and can blow up: in a supercell it went
   non-finite after 8 minutes. Set the band's `feedback = 0` there, or run the parent's scheme in the band. No result
   changes.
+- Fu-Liou-Gu radiation (`ra_lw_physics = ra_sw_physics = 7`) runs to 1,024 model levels (was 256), checked word for
+  word against WRF with only its `nvx` bound raised to 1,024. Stock WRF stops at 100 layers, so no stock reference
+  exists above that. Words at or below 256 levels do not change.
+- GSFC shortwave (`ra_sw_physics = 2`) runs to 1,024 model levels on the WRF route (was 256). Deng shallow
+  cumulus now takes the columns of a large domain in several launches, so its workspace stays near 2 GiB.
+  Words at or below 256 levels do not change.
 - Shin-Hong, MYJ (and its urban form), QNSE, BouLac and SASE boundary layers, and terrain drag, run to
   1,024 model levels on the WRF route (was 256). Words at or below 256 levels do not change.
 - New Goddard radiation runs to 1,024 model levels. Its column arrays now sit in a device workspace above

@@ -528,7 +528,7 @@ from woof.core.gfdleta_levels import VERTICAL_LEVEL_BOUNDS as GFDLETA_VERTICAL_L
 
 # GSFC shortwave (ra_sw_physics = 2): its device arena is compiled at
 # GSFC_KMAX 128 (the unchanged source, every column of at most 128 layers)
-# or 256.  The ceiling is the deep tier of the CuPy-free ladder.
+# or 256, 512 or 1024.  The ceiling is the CuPy-free ladder's last tier.
 from woof.core.gsfcsw_levels import VERTICAL_LEVEL_BOUNDS as GSFCSW_VERTICAL_LEVEL_BOUNDS
 
 # WRF Fu-Liou-Gu (ra_lw_physics = ra_sw_physics = 7): WRF's nvx scratch bound

@@ -1777,6 +1777,10 @@ before, so their output words do not move. Lifted so far:
 - Morrison, aerosol-aware Morrison, Milbrandt-Yau and NTU microphysics.
   These keep their arrays per thread in a longer frame, so a deep column
   reserves more local memory on a large card; preflight prices it per level.
+- GSFC shortwave (`ra_sw_physics=2`, 256 before). Past 256 layers it takes
+  fewer columns at a time, so the arena does not grow with the depth.
+- Deng shallow cumulus. Its arena used to hold the whole domain; past about
+  2 GiB it now takes the columns in several launches.
 
 Not yet on Metal: default Thompson (`mp_physics` 8) and the aerosol-aware
 fallout (28 and 38) do not compile for columns of 769 to 1,024 levels;
@@ -1823,7 +1827,8 @@ source (the oracle fixture words and a raw-bit comparison at nz = 49 and
 128 are identical) and a deeper column adds `-D GSFC_KMAX=256`. The
 local frame stays 0 B at both tiers; the arena grows from 32,677 to 62,885
 words per column (535 MB to 1.03 GB for the 4,096-column chunk) and
-preflight prices it by tier. Past 256 is refused by name. Hex does not
+preflight prices it by tier. The WRF route now has 512 and 1,024 tiers too,
+run in smaller column chunks; past 1,024 is refused by name. Hex does not
 offer `ra_sw_physics=2`, so only the WRF route is affected
 ([the record](../kernel_local_memory_bounds.md)).
 
@@ -1866,9 +1871,11 @@ arithmetic are in `woof/data/wrf_radiation/flg/PROVENANCE.md`). In the
 forecast column the per-level storage was already a global workspace
 sized by the column, so the local frame does not grow (928 B on sm_86 at
 both tiers); the workspace grows from 30,301 to 77,101 words per column
-at 100 and 256 layers. Columns are launched in chunks of about 2 GiB of
-workspace, which admission prices; one launch over 8 GiB overflowed the
-kernel's 32-bit offset. Past 256 is refused by name. The hex option-matrix row runs on CUDA at 149
+at 100 and 256 layers. The column now runs to 1,024 layers, checked the same
+way against `nvx = 1024`; no stock-WRF reference exists above 100 layers.
+Columns are launched in chunks of about 2 GiB of workspace, which admission
+prices; one launch over 8 GiB overflowed the kernel's 32-bit offset. Past
+1,024 is refused by name. The hex option-matrix row runs on CUDA at 149
 levels ([the record](../kernel_local_memory_bounds.md)).
 
 ### KF-family capped-downdraft rain floor is a quirk correction

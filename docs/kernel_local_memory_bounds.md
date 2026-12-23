@@ -1531,7 +1531,7 @@ generated headers (`flg_column_generated.cuh`, `flg_gases_generated.cuh`,
 component units `flg.cu` and `flg_gases.cu` now carry that bound as
 `FLG_NVX` (`woof/core/flg_levels.py`), `#ifndef` default 100. A column of at
 most 100 layers compiles the stock tier; a 101 to 256 layer column adds
-`-D FLG_NVX=256`.
+`-D FLG_NVX=256`, and a deeper one, to 1,024, `-D FLG_NVX=1024`.
 
 The forecast unit (`flg_column`) already kept every per-level array in the
 warp-interleaved global workspace, `300 x FLG_NV1 + 1` float words per

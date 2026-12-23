@@ -7740,7 +7740,7 @@ def physics_array_shapes(cfg: RunConfig, *, cam_ozone: bool = False,
         from woof.core.gsfcsw import workspace_columns, TABLE_ASSET
         from woof.core.gsfcsw_levels import workspace_words as _gsfc_words
         # validate_run_config refuses nz outside the GSFC bounds; kmax_tier raises there too.
-        shapes['radiation/gsfc_workspace']=(workspace_columns(int(cfg.nx)*int(cfg.ny)),_gsfc_words(int(cfg.nz)))
+        shapes['radiation/gsfc_workspace']=(workspace_columns(int(cfg.nx)*int(cfg.ny),int(cfg.nz)),_gsfc_words(int(cfg.nz)))
         shapes['radiation/gsfc_coefficients']=(TABLE_ASSET.bytes//4,)
 
     from woof.core.cam5_coupling import field_shapes as cam_field_shapes

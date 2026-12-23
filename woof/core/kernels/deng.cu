@@ -1,9 +1,16 @@
 // WRF 4.7.1 Deng shallow driver, independent GPU columns.
 
 extern "C" __global__ void deng_column(int nz,int ncol,float* workspace,int arena_slots,
-float* tables,float dt,int ktau,float dx,float xtime,float gmt,float xlv,float xls,float xlv0,float xlv1,float xls0,float xls1,float cp,float r,float g,float svp1,float svp2,float svp3,float svpt0,bool adapt_step_flag,float* dsigma,float* xlong,float* ht,float* pblh,float* u,float* v,float* w,float* th,float* t,float* qv,float* qc,float* qr,float* dz8w,float* pcps,float* rho,float* z_at_w,float* pi,float* tke,float* kth,float* bbls,float* ten_radl,float* ten_rads,float* rainsh,float* rainshv,float* rainshvb,float* pblmax,float* capesave,float* xtime1,float* radsave,float* clddpthb,float* cldtopb,float* mavail,float* pblhavg,float* ainckfsa,int* ltopb,int* kdcldtop,int* kdcldbas,float* w0avg,float* tkeavg,float* cldareaa,float* cldareab,float* cldliqa,float* cldliqb,float* cldfra_sh,float* ca_rad,float* cw_rad,float* wub,float* rushten,float* rvshten,float* rthshten,float* rqvshten,float* rqcshten,float* rqrshten,float* rdcashten,float* rqcdcshten,int* status) {
+float* tables,float dt,int ktau,float dx,float xtime,float gmt,float xlv,float xls,float xlv0,float xlv1,float xls0,float xls1,float cp,float r,float g,float svp1,float svp2,float svp3,float svpt0,bool adapt_step_flag,float* dsigma,float* xlong,float* ht,float* pblh,float* u,float* v,float* w,float* th,float* t,float* qv,float* qc,float* qr,float* dz8w,float* pcps,float* rho,float* z_at_w,float* pi,float* tke,float* kth,float* bbls,float* ten_radl,float* ten_rads,float* rainsh,float* rainshv,float* rainshvb,float* pblmax,float* capesave,float* xtime1,float* radsave,float* clddpthb,float* cldtopb,float* mavail,float* pblhavg,float* ainckfsa,int* ltopb,int* kdcldtop,int* kdcldbas,float* w0avg,float* tkeavg,float* cldareaa,float* cldareab,float* cldliqa,float* cldliqb,float* cldfra_sh,float* ca_rad,float* cw_rad,float* wub,float* rushten,float* rvshten,float* rthshten,float* rqvshten,float* rqcshten,float* rqrshten,float* rdcashten,float* rqcdcshten,int* status
+#ifdef DENG_CHUNKS  // columns from `first` on, through an arena that holds `held`
+,int first,int held) {
+ int slot=blockIdx.x*blockDim.x+threadIdx.x,col=first+slot;if(slot>=held||col>=ncol)return;
+ DengColumn d;d.error=0;d.arena={workspace+slot,held,0,arena_slots,status};
+#else
+) {
  int col=blockIdx.x*blockDim.x+threadIdx.x;if(col>=ncol)return;
  DengColumn d;d.error=0;d.arena={workspace+col,ncol,0,arena_slots,status};
+#endif
  d.ttab={tables,1,1,250,1,220};d.qstab={tables+55000,1,1,250,1,220};
  d.the0k={tables+110000,1,1,220};d.alu={tables+110220,1,1,200};
  d.rdpr=tables[110420];d.rdthk=tables[110421];d.plutop=tables[110422];

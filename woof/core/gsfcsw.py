@@ -19,12 +19,17 @@ from woof.core.gsfcsw_levels import DEEP_KMAX as MAX_LAYERS, SHIPPED_KMAX, kmax_
 WORKSPACE_WORDS = workspace_words(SHIPPED_KMAX)
 COLUMN_CHUNK = 4096
 
-def workspace_columns(columns):
-    return min((int(columns)+31)//32*32,COLUMN_CHUNK)
+def column_chunk(nlay=SHIPPED_KMAX):
+    """Columns per launch: fewer above 256 layers, so that the arena stays
+    near its 1 GB at the 256 tier."""
+    return COLUMN_CHUNK*256//max(kmax_tier(nlay),256)
+
+def workspace_columns(columns,nlay=SHIPPED_KMAX):
+    return min((int(columns)+31)//32*32,column_chunk(nlay))
 
 def workspace_bytes(columns,nlay=SHIPPED_KMAX):
     """Bounded call workspace, also charged by forecast preflight."""
-    return workspace_columns(columns)*workspace_words(nlay)*4
+    return workspace_columns(columns,nlay)*workspace_words(nlay)*4
 
 def gsfcsw_kernel(tier):
     """The column kernel at one GSFC_KMAX tier: the plain loader (the
@@ -54,7 +59,7 @@ def packed_columns(inputs,nlay,*,warm_rain=False,f_qi=True,f_qndrop=False,
     """
     import cupy as cp
     if isinstance(nlay,bool) or not isinstance(nlay,(int,np.integer)) or not 2<=nlay<=MAX_LAYERS:
-        raise ValueError('GSFC shortwave requires 2 to 256 layers')
+        raise ValueError('GSFC shortwave requires 2 to 1024 layers')
     if not 1<=int(julday)<=366: raise ValueError('julday must be 1 to 366')
     if not np.isfinite(solcon) or solcon<=0 or not np.isfinite(center_lat) or abs(center_lat)>90:
         raise ValueError('solcon must be positive and center_lat must be a valid latitude')
@@ -72,11 +77,11 @@ def packed_columns(inputs,nlay,*,warm_rain=False,f_qi=True,f_qndrop=False,
         out[:,:nlay]=incoming
     tier=kmax_tier(nlay)
     kernel=gsfcsw_kernel(tier)
-    width=min(a.shape[0],COLUMN_CHUNK)
+    width=min(a.shape[0],column_chunk(nlay))
     words=tier_workspace_words(tier)
     if workspace is None:
-        workspace=cp.empty((workspace_columns(width),words),dtype=cp.float32)
-    if workspace.dtype!=cp.float32 or not workspace.flags.c_contiguous or workspace.size<workspace_columns(width)*words:
+        workspace=cp.empty((workspace_columns(width,nlay),words),dtype=cp.float32)
+    if workspace.dtype!=cp.float32 or not workspace.flags.c_contiguous or workspace.size<workspace_columns(width,nlay)*words:
         raise ValueError('GSFC workspace is too small or not contiguous float32')
     for first in range(0,a.shape[0],width):
         count=min(width,a.shape[0]-first)

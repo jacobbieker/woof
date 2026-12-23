@@ -95,6 +95,6 @@ def workspace_bytes(cfg):
             # Full-grid upper bound on the bounded 22-plane tiled arena.
             total += 22*nz*((n+127)//128)*128*4 + s + 4
     if getattr(cfg, 'shcu_physics', 0) == 5:
-        from woof.core.deng_contract import arena_slots, MASS, SURFACE
-        total += 4*arena_slots(nz)*n + (len(MASS)+8)*m + (len(SURFACE)+101)*s + 441696
+        from woof.core.deng_contract import arena_slots, chunk_columns, MASS, SURFACE
+        total += 4*arena_slots(nz)*chunk_columns(nz, n) + (len(MASS)+8)*m + (len(SURFACE)+101)*s + 441696
     return total

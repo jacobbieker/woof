@@ -3,13 +3,13 @@ from pathlib import Path
 import hashlib
 import cupy as cp
 import numpy as np
-from woof.core.deng_contract import ARGUMENTS, arena_slots
+from woof.core.deng_contract import ARGUMENTS, arena_slots, chunk_columns
 
 
 def step(driver, a, state, cfg):
     from woof.core.cam5_runtime import workspace
     from woof.core.physics import couple_column_tendencies
-    from woof.core.kernels import load_module
+    from woof.core.kernels import get_kernel_int_defines, load_module
     f=driver.fields;owner=workspace(driver)
     nz,ny,nx=state.p.shape;ncol=ny*nx
     table_path=Path(__file__).parents[1]/'data/deng_tables.bin'
@@ -34,8 +34,8 @@ def step(driver, a, state, cfg):
     dsigma=owner.array('deng/dsigma',(nz+1,),cp.float32)
     dsigma[:nz]=state.dnw;dsigma[nz]=np.float32(0.)
     inputs['dsigma']=dsigma
-    slots=arena_slots(nz)
-    arena=owner.array('deng/arena',(slots,ncol),cp.float32)
+    slots=arena_slots(nz);held=chunk_columns(nz,ncol)
+    arena=owner.array('deng/arena',(slots,held),cp.float32)
     status=owner.array('deng/status',(1,),cp.int32,clear=True)
     args=tuple(inputs[n] if n in inputs else f[n] for n in ARGUMENTS)
     # WRF-Solar EPS (pert_deng): Add_/Remove_multi_perturb_shcu_perturbations
@@ -50,8 +50,13 @@ def step(driver, a, state, cfg):
         eps_fields=dict(th=a['theta'],qv=a['qv'],qc=a['qc'],w=state.w)
         _eps.deng_add(eps_pats,eps_fac,**eps_fields,
                       w_factor_fix=run_reads(cfg,'eps_deng_w_factor'))
-    load_module('deng').get_function('deng_column')(((ncol+63)//64,),(64,),
-        (np.int32(nz),np.int32(ncol),arena,np.int32(slots),driver._deng_tables,*args,status))
+    launch=(np.int32(nz),np.int32(ncol),arena,np.int32(slots),driver._deng_tables,*args,status)
+    if held==ncol:
+        load_module('deng').get_function('deng_column')(((ncol+63)//64,),(64,),launch)
+    else:
+        kernel=get_kernel_int_defines('deng','deng_column',(('DENG_CHUNKS',1),))
+        for first in range(0,ncol,held):
+            kernel((held//64,),(64,),(*launch,np.int32(first),np.int32(held)))
     if eps_fac is not None:
         _eps.deng_remove(eps_pats,eps_fac,**eps_fields)
     from woof.core import health_ledger

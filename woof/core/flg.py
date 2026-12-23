@@ -260,7 +260,7 @@ class FLGColumn:
             raise ValueError(f'FLG needs positive columns and {low} to {high} layers: its three cloud groups '
                              f'need a layer each and its deepest FLG_NVX tier is {high}')
         # The FLG_NVX tier: the shipped (stock nvx=100) source through 100
-        # layers, 256 beyond. ``nvx`` forces a tier at least as deep, for proof.
+        # layers, 256 or 1024 beyond. ``nvx`` forces a tier at least as deep, for proof.
         tier=nvx_tier(layers) if nvx is None else int(nvx)
         defines=tier_defines(tier)
         if tier<layers:

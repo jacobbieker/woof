@@ -1,19 +1,19 @@
-"""GSFC shortwave (ra_sw_physics=2) on 256-level columns.
+"""GSFC shortwave (ra_sw_physics=2) on 256- to 1,024-level columns.
 
 ``kernels/gsfcsw.cu`` and ``gsfcsw_fast.cuh`` size every per-level array of
 their per-column arena from ``GSFC_KMAX``.  The source's own ``#ifndef``
 default (128) is the shipped tier, so a column of at most 128 layers
-compiles the unchanged text; a 129 to 256 layer column adds
-``-D GSFC_KMAX=256`` (woof.core.gsfcsw_levels).  Claims:
+compiles the unchanged text; a deeper column adds
+``-D GSFC_KMAX=256``, 512 or 1024 (woof.core.gsfcsw_levels).  Claims:
 
 1. The ladder, the contract bound, the arena formula and the kernel source's
    own ``GSFC_WORKSPACE_WORDS`` expression agree (no GPU).
-2. A 256-level column to a 1 hPa top runs through the shipped door: finite,
+2. A 256- or 1,024-level column to a 1 hPa top runs through the shipped door: finite,
    physically bounded heating and fluxes, and the column's net top minus
    net surface flux equals its absorption.  WRF's oracle harness is not
    available at 256 levels, so this is conservation, not a word comparison.
 3. At nz in {49, 128} the shipped door takes the unchanged-source tier, and
-   forcing the 256 tier onto the same column reproduces every output word
+   forcing a deeper tier onto the same column reproduces every output word
    (raw bits).
 4. Optional CUDA-vs-Metal agreement: with ``WOOF_GSFC256_XBACKEND_DIR`` set
    each backend's 256-level outputs are written there and compared with the
@@ -37,7 +37,7 @@ for _p in (os.path.dirname(_HERE), _HERE):
 
 from test_physics_256_levels_gpu import _assert_bitwise, _atmosphere  # noqa: E402
 
-DEEP = 256
+DEEP = 1024
 SHIPPED = 128
 NCOL = 8
 SOLCON = 1361.0
@@ -49,10 +49,10 @@ def test_the_tier_ladder_contract_and_arena_formula_agree():
     from woof.core import gsfcsw_levels as lv
     from woof.physics_vertical_contract import GSFCSW_VERTICAL_LEVEL_BOUNDS
 
-    assert [lv.kmax_tier(n) for n in (2, 49, 128, 129, 256)] == [
-        128, 128, 128, 256, 256]
+    assert [lv.kmax_tier(n) for n in (2, 49, 128, 129, 256, 257, 513, 1024)] == [
+        128, 128, 128, 256, 256, 512, 1024, 1024]
     with pytest.raises(ValueError):
-        lv.kmax_tier(257)
+        lv.kmax_tier(1025)
     assert GSFCSW_VERTICAL_LEVEL_BOUNDS == (2, DEEP)
     assert lv.workspace_words(128) == 32677
     assert lv.workspace_words(129) == lv.workspace_words(256) == 62885
@@ -72,6 +72,8 @@ def test_the_door_bound_and_the_priced_arena_are_the_tier_arena():
     assert MAX_LAYERS == DEEP
     assert workspace_bytes(4096, 128) == 4096 * 32677 * 4
     assert workspace_bytes(4096, 256) == 4096 * 62885 * 4
+    # Deeper tiers launch fewer columns, so the arena stays near that.
+    assert workspace_bytes(4096, 1024) == 1024 * 244133 * 4
 
 
 # ---------------------------------------------------------------------------
@@ -139,13 +141,14 @@ def _check_xbackend(label, result):
 
 
 @pytest.mark.gpu
-def test_a_256_level_column_to_1_hpa_is_finite_bounded_and_conserves_energy():
+@pytest.mark.parametrize("nz", [256, DEEP])
+def test_a_deep_column_to_1_hpa_is_finite_bounded_and_conserves_energy(nz):
     import cupy as cp
 
-    data, out = _run(DEEP, cp)
+    data, out = _run(nz, cp)
     for name, value in out.items():
         assert np.isfinite(value).all(), name
-    assert out["rthraten"].shape == (NCOL, DEEP)
+    assert out["rthraten"].shape == (NCOL, nz)
     mu = data["coszen"].astype(np.float64)
     day = mu > 0
     incoming = SOLCON * mu
@@ -174,12 +177,13 @@ def test_a_256_level_column_to_1_hpa_is_finite_bounded_and_conserves_energy():
     net_top = incoming + rswtoa
     np.testing.assert_allclose((net_top - gsw)[day], absorbed[day], rtol=1.5e-2,
                                atol=1e-3)
-    _check_xbackend("gsfcsw256", out)
+    _check_xbackend(f"gsfcsw{nz}", out)
 
 
 @pytest.mark.gpu
+@pytest.mark.parametrize("tier", [256, 512, DEEP])
 @pytest.mark.parametrize("nz", [49, SHIPPED])
-def test_the_256_tier_reproduces_the_unchanged_kernel(nz, monkeypatch):
+def test_a_deeper_tier_reproduces_the_unchanged_kernel(nz, tier, monkeypatch):
     import cupy as cp
 
     from woof.core import gsfcsw
@@ -191,9 +195,9 @@ def test_the_256_tier_reproduces_the_unchanged_kernel(nz, monkeypatch):
     _, shipped = _run(nz, cp)
     assert set(calls) == {SHIPPED}, "nz <= 128 must take the unchanged tier"
     assert np.any(shipped["rthraten"] != 0)
-    monkeypatch.setattr(gsfcsw, "kmax_tier", lambda n: DEEP)
+    monkeypatch.setattr(gsfcsw, "kmax_tier", lambda n: tier)
     _, deep = _run(nz, cp)
-    _assert_bitwise(deep, shipped, f"GSFC_KMAX 128 -> 256 at nz={nz}")
+    _assert_bitwise(deep, shipped, f"GSFC_KMAX 128 -> {tier} at nz={nz}")
 
 
 @pytest.mark.gpu
@@ -206,7 +210,7 @@ def test_the_deep_tier_has_no_larger_local_frame_than_priced():
     assert frame <= pf.KERNEL_MAX_LOCAL_SIZE_BYTES["gsfcsw"]
 
 
-def test_the_config_admits_256_layers_and_refuses_257():
+def test_the_config_admits_1024_layers_and_refuses_1025():
     from woof.config import ConfigurationRefused, RunConfig, validate_run_config
 
     def cfg(nz):
@@ -215,11 +219,11 @@ def test_the_config_admits_256_layers_and_refuses_257():
                          ra_physics=0, ra_lw_physics=0, ra_sw_physics=2)
 
     validate_run_config(cfg(DEEP))
-    with pytest.raises(ConfigurationRefused, match="GSFC shortwave requires 2 to 256"):
+    with pytest.raises(ConfigurationRefused, match="GSFC shortwave requires 2 to 1024"):
         validate_run_config(cfg(DEEP + 1))
 
 
-@pytest.mark.parametrize("nz,words", [(49, 32677), (128, 32677), (129, 62885), (256, 62885)])
+@pytest.mark.parametrize("nz,words", [(49, 32677), (128, 32677), (129, 62885), (256, 62885), (1024, 244133)])
 def test_preflight_prices_the_arena_at_the_tier_it_launches(nz, words):
     from woof.config import RunConfig
     from woof.core.preflight import physics_array_shapes

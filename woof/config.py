@@ -11182,7 +11182,7 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             raise ConfigurationRefused(
                 f"WRF FLG needs {_flg_bounds[0]} to {_flg_bounds[1]} model layers: its three "
                 "cloud groups need a layer each, and its nvx scratch bound is compiled "
-                "at the stock 100 or the 256 tier.")
+                "at the stock 100, the 256 or the 1024 tier.")
     if 14 in (ra_lw_physics, ra_sw_physics):
         validate_rrtmgk_config(cfg, ra_lw_physics, ra_sw_physics)
     if 99 in (ra_lw_physics, ra_sw_physics) and (type(cfg.co2tf) is not int or cfg.co2tf not in (0, 1)):
@@ -11193,7 +11193,7 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
     if ra_sw_physics == 2:
         from woof.physics_vertical_contract import GSFCSW_VERTICAL_LEVEL_BOUNDS as _gsfc_bounds
         if not _gsfc_bounds[0] <= cfg.nz <= _gsfc_bounds[1]:
-            raise ConfigurationRefused(f'GSFC shortwave requires {_gsfc_bounds[0]} to {_gsfc_bounds[1]} layers; its column arena is compiled at the 128 or 256 level tier')
+            raise ConfigurationRefused(f'GSFC shortwave requires {_gsfc_bounds[0]} to {_gsfc_bounds[1]} layers; its column arena is compiled at the 128, 256, 512 or 1024 level tier')
     if 99 in (ra_lw_physics, ra_sw_physics):
         from woof.physics_vertical_contract import GFDLETA_VERTICAL_LEVEL_BOUNDS as _gfdl_bounds
         if not _gfdl_bounds[0] <= cfg.nz <= _gfdl_bounds[1]:
