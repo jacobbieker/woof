@@ -130,11 +130,15 @@ def run_captured(call, frame, directory):
 def write_init(directory, sizes, inputs, outputs):
     """camradinit's pool inputs and outputs (init-inputs.bin, init-outputs.bin), Fortran order, big-endian.
 
-    sizes: nc, nv, na, no, nm, ns and the nine aerosol indices (int32); inputs: lat, lon, pressure_base;
+    sizes: nc, nv, na, no, nm, ns and the nine aerosol indices (int32); inputs: lat, lon, pressure_base and
+    the two initial aerosols time levels;
     outputs: pin, ozmixm, m_hybi, m_ps, aerosols level 1 and level 2 (float32), as camradinit leaves them.
     """
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
+    if any(directory.iterdir()):
+        # Records append call by call: a reused directory would pair one run's state with another's calls.
+        raise ValueError(f'CAM capture directory {directory} is not empty')
     with (directory / 'init-inputs.bin').open('wb') as stream:
         stream.write(np.asarray(sizes, dtype='>i4').tobytes())
         for value in inputs:

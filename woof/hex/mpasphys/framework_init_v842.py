@@ -280,10 +280,12 @@ class FrameworkInitialization:
             self.initialize_thompson_aerosols()
         if c['config_lsm_scheme'] == 'sf_noah':
             self.initialize_noah()
-        from .cam_rad_resident_v842 import selected as cam_selected, session_cam
-        if cam_selected(self.session.config):
-            # physics_init.F:425-450: camradinit once for cam_sw and/or cam_lw, after init_o3climatology.
-            session_cam(self.session.device_pools).initialize(self)
+        if 'cam_lw' in (c['config_radt_lw_scheme'], c['config_radt_sw_scheme']) or \
+                'cam_sw' in (c['config_radt_lw_scheme'], c['config_radt_sw_scheme']):
+            from .cam_rad_resident_v842 import selected as cam_selected, session_cam
+            if cam_selected(self.session.config):
+                # physics_init.F:425-450: camradinit once for cam_sw and/or cam_lw, after init_o3climatology.
+                session_cam(self.session.device_pools).initialize(self)
         # MYNN and SF_MYNN initialization constants are already bound in their
         # CUDA modules; RRTMG's resources include its CUDA initialization pass.
         self.native._initialized = True

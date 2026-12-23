@@ -121,3 +121,22 @@ def test_replay_generator_matches_the_pinned_interface(tmp_path):
     replay_native.generate(tmp_path)
     assert (tmp_path / 'Makefile').read_text().count('cam_forecast_replay:') == 1
 
+
+
+def test_pool_bindings_resolve_the_registry_spelling():
+    # NATIVE_POOL_BINDINGS spell latcell as the Fortran source does; the Registry's field is latCell.
+    seen = []
+    rows = [dict(pool='mesh', name='latCell', pool_name='latCell')]
+    provider = SimpleNamespace(native=SimpleNamespace(), cp=None,
+                               field=lambda pool, name: seen.append((pool, name)) or np.zeros(3, np.float32),
+                               session=SimpleNamespace(layout=SimpleNamespace(fields=rows, dimensions={})))
+    owner = resident.ResidentCAM(provider)
+    owner.argument('latcell', SimpleNamespace())
+    assert seen == [('mesh', 'latCell')]
+    assert owner.argument('aer_opt', SimpleNamespace()) == 0
+
+
+def test_capture_refuses_a_used_directory(tmp_path):
+    (tmp_path / 'cam-before.bin').write_bytes(b'x')
+    with pytest.raises(ValueError, match='not empty'):
+        capture.write_init(tmp_path, (1,), (), ())

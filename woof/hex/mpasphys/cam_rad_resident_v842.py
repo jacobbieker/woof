@@ -68,8 +68,10 @@ def f_descriptor(array, lower=None):
         raise ValueError('CAM owned arrays are Fortran ordered')
     shape = tuple(int(n) for n in array.shape)
     stride = tuple(math.prod(shape[:d]) for d in range(len(shape)))
-    return cam.DeviceArray(array.ravel(order='K') if array.ndim else array, tuple(lower or (1,) * len(shape)),
-                           shape, stride)
+    flat = array.reshape(-1, order='F') if array.ndim else array
+    if array.ndim and hasattr(array.data, 'ptr') and flat.data.ptr != array.data.ptr:
+        raise ValueError('CAM owned arrays must be bound in place')
+    return cam.DeviceArray(flat, tuple(lower or (1,) * len(shape)), shape, stride)
 
 
 def prepared_descriptor(provider, name):
@@ -120,7 +122,9 @@ class ResidentCAM:
                          ep_2=constant('ep_2'), stbolt=constant('stbolt'))
         index = {name: int(native._dimension_values['state', 'index_' + name])
                  for name in ('sul', 'sslt', 'dust1', 'ocpho', 'bcpho', 'ocphi', 'bcphi', 'bg', 'volc')}
-        aerosol_levels = native.get_field('state', 'aerosols', level=1).shape[1]
+        initial_aerosols = (native.get_field('state', 'aerosols', level=1),
+                            native.get_field('state', 'aerosols', level=2))
+        aerosol_levels = initial_aerosols[0].shape[1]
         aerosols = dict(naerlevels=aerosol_levels, ncells=nc, ncellssolve=ns, nvertlevels=int(d['nVertLevels']),
                         m_hybi=device_array(init.field('diag_physics', 'm_hybi')),
                         m_psp=device_array(init.field('diag_physics', 'm_ps')),
@@ -164,7 +168,7 @@ class ResidentCAM:
                                  int(levels.shape[0]), index['sul'], index['sslt'], index['dust1'], index['ocpho'],
                                  index['bcpho'], index['ocphi'], index['bcphi'], index['bg'], index['volc']),
                        (init.field('mesh', 'latCell')[:nc], init.field('mesh', 'lonCell')[:nc],
-                        init.field('diag', 'pressure_base')),
+                        init.field('diag', 'pressure_base'), initial_aerosols[0], initial_aerosols[1]),
                        (init.field('atm_input', 'pin'), init.field('atm_input', 'ozmixm'),
                         init.field('diag_physics', 'm_hybi'), init.field('diag_physics', 'm_ps'),
                         levels, native.get_field('state', 'aerosols', level=2)))
@@ -192,13 +196,17 @@ class ResidentCAM:
             return self._owned(name)
         if name in cam.NATIVE_POOL_BINDINGS:
             pool, field = cam.NATIVE_POOL_BINDINGS[name]
+            # The bindings carry the Fortran source's spelling (latcell); the Registry's is latCell.
+            field = next((row['pool_name'] for row in p.session.layout.fields
+                          if row['pool'] == pool and field.casefold() in
+                          (row['name'].casefold(), row['pool_name'].casefold())), field)
             return c_descriptor(p.field(pool, field))
         if name in ('curr_julday', 'gmt', 'julday', 'year'):
             return native.get_table('mpas_atmphys_manager.' + name)[0][()]
         if name in ('degrad', 'dpd', 'solcon_0'):
             return native.get_constant(name)
-        if name not in native.abi['variables']:
-            return 0     # a driver-local word the stage itself sets (aer_opt, driver_radiation_sw.F:471)
+        if name == 'aer_opt':
+            return 0     # a driver-local word the stage itself sets (driver_radiation_sw.F:471)
         row = native.abi['variables'][name]
         if row['rank'] == 0:
             value = native.variable_storage(name)
