@@ -2538,6 +2538,70 @@ notice (MPAS `physics_wrf/LICENSE`, `woof/data/cam3/README.md`). They are
 fetched, never redistributed. The decoder is Apache-2.0 with no new
 dependencies.
 
+### Hex MPAS CAM radiation on the GPU (R2 suite route)
+
+`config_radt_lw_scheme = 'cam_lw'` and `config_radt_sw_scheme = 'cam_sw'` now
+run on CUDA on the MPAS v8.4.2 suite route without the native MPAS library
+(the ported framework and its resident GPU glue). Before, the route refused
+them by name. The numerics are `cam_rad_v842`, the existing transcription
+of MPAS-A v8.4.2 `module_ra_cam.F`, `module_ra_cam_support.F` and the CAM
+branches of the radiation drivers. `woof.hex.mpasphys.cam_rad_resident_v842`
+binds it to the route:
+
+- camradinit runs once from physics_init, after the ozone climatology, as
+  MPAS orders it. It reads the rw-mpas decoder's raw tables and writes
+  the pools camradinit writes (`pin`, `ozmixm`, `m_hybi`, `m_ps` and both
+  time levels of `aerosols`).
+- Each radiation call builds MPAS's driver frame from the device pools.
+- The absorptivity and emissivity carriers (`abstot`, `absnxt`, `emstot`)
+  stay on the card for the whole run, as MPAS keeps them in driver arrays.
+
+When a native MPAS library is given, the same table entry hands over to the
+native-pool binding that was already there.
+
+On Metal the unit goes through the facade's translator. Its six
+oracle-local SAVE hooks are bound to their defaults there, because Metal
+cannot hold one reference that may be device or thread memory; a forecast
+never sets them. The Metal gate runs after merging (see the PR).
+
+The CAM unit compiles with NVRTC `--Ofast-compile=min`. NVRTC's default
+optimisation of this one 14,000-line unit needed 13-15 GB of host memory
+and more than 15 minutes; `min` takes about 0.6 GB and 3 minutes, and it
+changes no word.
+
+What is refused:
+
+- A CAM run that restarts from a checkpoint. MPAS v8.4.2 never writes the
+  carriers to its restart pools.
+- A CAM run on a mesh with halo cells.
+
+Evidence: with `WOOF_HEX_CAM_CAPTURE=DIR`, a forecast writes camradinit's
+pool words and every camrad call's complete inputs and outputs.
+`components/hex/tests/cam_rad_oracle/replay_native.py` builds gfortran
+MPAS v8.4.2, using the pinned unmodified sources and the witness capture's
+flags. It runs camradinit on the forecast's own mesh words, then runs
+`camrad` on every captured input record in order, and compares every word.
+On x1.2562 (2,562 cells, 55 levels) a 3 h strict, exact-mode forecast made
+12 CAM calls, 6 shortwave and 6 longwave, with `config_camrad_abs_update =
+'01:00:00'`. The comparison was BITWISE: 0 of 192,769,469 words differ.
+That count covers the module words after camradinit (2,745,381),
+camradinit's pool writes (3,673,967), every camrad argument after every
+call (183,604,740) and the module words after the last call. On the
+gfortran witness's 30 synthetic records, `cam_rad_oracle/replay_cuda.py`
+also has 0 differing defined words on CUDA. A default (fast) 1 h forecast
+runs to the end.
+
+What is not covered:
+
+- The pool-to-driver copies (`radiation_*_from_MPAS` and `_to_MPAS`) are
+  the transcription's own. The replay starts at camrad's argument list.
+- In a longwave call, MPAS's `taucldc`/`taucldi` hold an uninitialized
+  native allocation's words. No pool receives them, so they are counted
+  apart and never compared.
+
+`cam_lw`/`cam_sw` take the GPU like every other ported scheme. The default
+suites select RRTMG, so no default changed.
+
 ### Hex warm-pool cumulus bias and the New Tiedtke opt-in
 
 The default hex `convection_permitting` suite's Grell-Freitas cumulus is a known regional bias over warm-pool
