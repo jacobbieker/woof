@@ -124,7 +124,7 @@ def mpas_geometry_tables(init_nc_path: str) -> dict:
     )
 
 
-def regional_synoptic_tables(geom, *, dx_km: float = 25.0) -> dict:
+def regional_synoptic_tables(geom, *, dx_km: float = 25.0, corr_km: float = 240.0) -> dict:
     """``SynopticCoarseB``'s coarse grid: its size, the three binary32 Gaussian
     matrices and the bilinear cell-to-grid reads. ``geom`` gives ``nVert``,
     ``lat_deg`` and ``lon_deg``."""
@@ -149,7 +149,7 @@ def regional_synoptic_tables(geom, *, dx_km: float = 25.0) -> dict:
         mean_l1 = float(np.mean(np.sum(S, axis=1)))
         return (S / max(1e-12, mean_l1)).astype(np.float32)
 
-    sigma_h_pts = 240.0 / dx_km / math.sqrt(2.0)  # B = B^{1/2} B^{1/2} has exact Gaussian length scale L = 240 km!
+    sigma_h_pts = corr_km / dx_km / math.sqrt(2.0)  # B = B^{1/2} B^{1/2} has exact Gaussian length scale L = corr_km!
     sigma_v_pts = 4.5 / math.sqrt(2.0)            # ~4.5 model levels (~1.5-2.5 km vertical correlation)
     fy = (geom.lat_deg - lat_min) / dlat
     fx = (geom.lon_deg - lon_min) / dlon

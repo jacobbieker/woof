@@ -26,7 +26,7 @@ WRF and MPAS are developed at NCAR; WOOF is not affiliated with or endorsed
 by NCAR or UCAR.
 
 Each engine keeps its own version number. WOOF-ArWen is also released on its
-own as the `gpuwm` package, and WOOF-HEX-A as `gpuwm-hex`; WOOF 1.2.10
+own as the `gpuwm` package, and WOOF-HEX-A as `gpuwm-hex`; WOOF 1.2.11
 carries gpuwm 3.0.18 and gpuwm-hex 0.7.13. In one environment install either
 `recast-woof`, or the pair `gpuwm` and `gpuwm-hex`, never `recast-woof`
 beside either of them: they install the same top-level packages and the same
@@ -103,6 +103,10 @@ pixi install -e cuda12
 On a source checkout, `pixi run setup` builds the native Rust tools locally.
 `woof fetch-bridges` may report that no bundle pins are present; that is normal
 outside a published wheel install.
+
+Give WOOF an environment of its own, as the block does. It carries its own
+engines (gpuwm 3.0.18 and gpuwm-hex 0.7.13) and pins that version's kernel
+packages, so `gpuwm` and `gpuwm-hex` go into another environment.
 
 ```bash
 python3 -m venv ~/woof-env

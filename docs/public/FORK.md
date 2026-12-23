@@ -112,7 +112,7 @@ specifics here.
 ## Sync notes
 
 Everything above describes Recast WOOF, and is kept as upstream wrote it.
-This section is the fork's own. The fork carries upstream WOOF 1.2.10 and adds
+This section is the fork's own. The fork carries upstream WOOF 1.2.11 and adds
 the work below on top of it. It does not change upstream's defaults: each new
 option is off until selected, and a configuration that selects none of them
 runs as upstream's does. The section is grouped by area, and where
@@ -127,7 +127,16 @@ and sea ice, coupled hydrology over a NextGen hydrofabric, HRRR-Smoke and
 aerosol transport, and its own wiring of `use_theta_m`, FARMS, MAD-WRF and
 Deng shallow cumulus. Where both existed, upstream's keys are the ones to use.
 
-Notes on the 1.2.0 to 1.2.10 syncs:
+Notes on the 1.2.0 to 1.2.11 syncs:
+
+- Upstream 1.2.11 (WOOF-RDA; the engines are 1.2.10's) comes in as shipped,
+  its changed default analyses included. The fork's own recipes follow it:
+  they write the forecast's state plus the change (`write_mode:
+  incremental`), WIS2 and PrepBUFR aircraft go to the slot nearest their
+  own time, and lightning reads the levels between -10 and -30 C, so
+  `observations.column_levels` now sets the layers of the MTG FCI
+  water-vapour term only. GOES channels use upstream's new
+  radiative-transfer operator; FCI keeps the fork's layer proxy.
 
 - Upstream 1.2.10 (gpuwm 3.0.18, gpuwm-hex 0.7.13) comes in as shipped,
   its default-forecast changes included (the MYNN, RUC, HRRR-start, soil
