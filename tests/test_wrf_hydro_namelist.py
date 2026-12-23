@@ -107,6 +107,15 @@ def test_diversions_file_is_a_wrf_481_key_and_must_be_empty():
         nl.map_hydro_nlist(nl.parse(text), version="wrf_480")
 
 
+def test_compound_channel_maps_for_reaches_and_stops_the_diffusive_wave():
+    nl = _nl()
+    text = _drop_nudging(_text()).replace("UDMP_OPT = 0", "UDMP_OPT = 0\ncompound_channel = .true.")
+    cfg = nl.map_hydro_nlist(nl.parse(text.replace("channel_option = 3", "channel_option = 2")))
+    assert cfg.compound_channel and cfg.channel_option == 2
+    with pytest.raises(ValueError, match="diffusive wave"):         # config.F90 :475-476
+        nl.map_hydro_nlist(nl.parse(text))
+
+
 def _lakes(text, option):
     return text.replace("lake_option = 1", option)
 

@@ -3540,6 +3540,7 @@ def test_the_gather_carries_the_derived_setup_arrays_over_terrain():
             "so the tile keeps its own")
 
 
+@pytest.mark.gpu
 def test_the_offline_setup_gate_can_see_the_derived_setup_arrays():
     """The gate that CHECKS the tile==domain claim must cover them too."""
     cp = pytest.importorskip("cupy")

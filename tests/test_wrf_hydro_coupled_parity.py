@@ -17,7 +17,12 @@ routed by Muskingum-Cunge (channel_option 2) and Muskingum (1), the lake an
 outlet reach's level pool; the two reach variants are also built from WRF
 4.8.1's hydro/ (``build_coupled.sh ... wrf_481``: variants "reach481" and
 "musk481", run with ``version = "wrf_481"``), whose reach commit passes the
-lake's outflow on downstream.  Graded: the network, slopes,
+lake's outflow on downstream; and once (variant "compound") as "reach" with
+compound_channel, Route_Link's TopWdth, TopWdthCC and nCC giving bankfull
+depths of a few centimetres, so the reaches overflow into the compound
+section; and as "reachda" (also WRF 4.8.1's "reachda481"): the reaches with
+"da"'s lake_option 3 hybrid in the reach branch's reservoir call.  Graded:
+the network, slopes,
 steepest-descent indices, retention depths and lake mask HYDRO_ini built;
 after every cycle the SMOIS, SH2O and SFCHEADRT handed back to WRF and the
 routing state (routing-grid head, water table, QSTRMVOLRT, QINFLOWBASE,
@@ -69,13 +74,21 @@ VARIANTS = {"": ("coupled-steps.csv", "coupled-sha256sums.txt", "coupled-static.
                       "coupled-reach-static.csv"),
             "musk": ("coupled-musk-steps.csv", "coupled-musk-sha256sums.txt",
                      "coupled-reach-static.csv"),
+            "compound": ("coupled-compound-steps.csv", "coupled-compound-sha256sums.txt",
+                         "coupled-reach-static.csv"),
+            "reachda": ("coupled-reachda-steps.csv", "coupled-reachda-sha256sums.txt",
+                        "coupled-reach-static.csv"),
+            "reachda481": ("coupled-reachda481-steps.csv", "coupled-reachda481-sha256sums.txt",
+                           "coupled-reach-static.csv"),
             "reach481": ("coupled-reach481-steps.csv", "coupled-reach481-sha256sums.txt",
                          "coupled-reach-static.csv"),
             "musk481": ("coupled-musk481-steps.csv", "coupled-musk481-sha256sums.txt",
                         "coupled-reach-static.csv")}
 #: the WRF 4.8.1 builds: the synthetic case they share with a 4.7.1 variant
-WRF_481 = {"reach481": "reach", "musk481": "musk"}
-REACHES = ("reach", "musk", *WRF_481)
+WRF_481 = {"reach481": "reach", "musk481": "musk", "reachda481": "reachda"}
+REACHES = ("reach", "musk", "compound", "reachda", *WRF_481)
+#: the variants whose lake is lake_option 3's hybrid
+DA = ("da", "reachda", "reachda481")
 
 
 def _case(variant):
@@ -125,6 +138,28 @@ def _coupled(tmp_path_factory, variant):
                                   version="wrf_481" if variant in WRF_481 else "wrf_471")
 
 
+@pytest.mark.gpu
+@requires_gpu
+def test_compound_channel_needs_route_links_compound_variables(tmp_path):
+    from importlib import import_module
+
+    import netCDF4
+
+    from woof.wrf_hydro_route import soil_centres
+
+    g = _gen()
+    g.write(tmp_path, "compound")
+    with netCDF4.Dataset(tmp_path / "Route_Link.nc", "a") as ds:
+        ds.renameVariable("TopWdthCC", "TopWdthCC_unused")
+    veg, sol = g.vegsoil("compound")
+    nx, ny, _ = g.GRIDS["compound"]
+    mod = import_module(optin.load("wrf_hydro").__name__ + ".coupled")
+    with pytest.raises(FileNotFoundError, match="TopWdthCC"):
+        mod.WrfHydroCoupled(tmp_path / "hydro.namelist", ix=nx, jx=ny, zs=soil_centres(g.DZS),
+                            vegtyp=veg, soltyp=sol, hydro_dt=g.HYDRO_DT,
+                            start=datetime.datetime(2020, 1, 1))
+
+
 def _static(variant):
     out = defaultdict(dict)
     with (FIX / VARIANTS[variant][2]).open(newline="") as fh:
@@ -172,7 +207,7 @@ def test_coupling_cycles_are_bitwise_against_wrf_hydro(tmp_path_factory, variant
     import cupy as cp
 
     g, c = _coupled(tmp_path_factory, variant)
-    assert (c.reservoir_da is not None) == (variant == "da")
+    assert (c.reservoir_da is not None) == (variant in DA)
     assert (c.gw2d is not None) == (variant == "gw2d")
     want = defaultdict(dict)
     with (FIX / VARIANTS[variant][0]).open(newline="") as fh:
