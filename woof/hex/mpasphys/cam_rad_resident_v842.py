@@ -168,10 +168,12 @@ class ResidentCAM:
                                  int(levels.shape[0]), index['sul'], index['sslt'], index['dust1'], index['ocpho'],
                                  index['bcpho'], index['ocphi'], index['bcphi'], index['bg'], index['volc']),
                        (init.field('mesh', 'latCell')[:nc], init.field('mesh', 'lonCell')[:nc],
-                        init.field('diag', 'pressure_base'), initial_aerosols[0], initial_aerosols[1]),
-                       (init.field('atm_input', 'pin'), init.field('atm_input', 'ozmixm'),
-                        init.field('diag_physics', 'm_hybi'), init.field('diag_physics', 'm_ps'),
-                        levels, native.get_field('state', 'aerosols', level=2)))
+                        init.field('diag', 'pressure_base')[..., :nc], initial_aerosols[0][..., :nc],
+                        initial_aerosols[1][..., :nc]),
+                       # The pools' cell dimension is nCells+1 (MPAS's garbage cell); camradinit writes 1..nCells.
+                       (init.field('atm_input', 'pin'), init.field('atm_input', 'ozmixm')[..., :nc],
+                        init.field('diag_physics', 'm_hybi')[..., :nc], init.field('diag_physics', 'm_ps')[..., :nc],
+                        levels[..., :nc], native.get_field('state', 'aerosols', level=2)[..., :nc]))
 
     def _owned(self, name):
         """Persistent device copy of a driver array, zero like its first native allocation."""
