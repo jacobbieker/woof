@@ -76,6 +76,22 @@ def test_season_and_cadence_are_wrfs():
     assert [bio_due(k, 2.0, 60.0) for k in (1, 2, 3, 4, 5)] == [True, True, False, True, False]
 
 
+def test_the_season_day_is_chem_drivers_ijulian():
+    """bio_emissions reads ifix(grid%julian): the current day of year from 0,
+    advancing through the run (chem/chem_driver.F:349)."""
+    from datetime import datetime
+    from types import SimpleNamespace
+    from woof.core.chem_bioemi import wrf_ijulian
+
+    def ctx(start, secs):
+        return SimpleNamespace(cfg=SimpleNamespace(start_time=start), state=SimpleNamespace(),
+                               clock=SimpleNamespace(curr_secs=secs, julday=0, gmt=0.0))
+    assert wrf_ijulian(ctx(datetime(2026, 1, 1, 0), 0.0)) == 0
+    assert wrf_ijulian(ctx(datetime(2026, 3, 31, 18), 0.0)) == 89      # day 90, winter
+    assert wrf_ijulian(ctx(datetime(2026, 3, 31, 18), 6 * 3600.0)) == 90  # next day: summer
+    assert wrf_ijulian(ctx(datetime(2026, 6, 21, 12), 0.0)) == 171
+
+
 def test_rows_are_the_add_biogenics_rows():
     from woof import chem_table
     from woof.core.chem_bioemi import KEY, ROWS

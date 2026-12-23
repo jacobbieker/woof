@@ -18,7 +18,11 @@ except module_emissions_anthropogenics.F, whose add_biogenics is unchanged):
   - ``bioemiin`` (:152-949) sets the USGS emission-factor tables.  WRF
     hard-codes ``luse_typ = 'USGS'`` (:11, :83).  ``vegflag`` is always false
     (:838-850), so the winter factors (:852-916) apply whenever ``julday < 90``
-    or ``julday > 270`` (:86-90).  ``julday`` is the run's start day.
+    or ``julday > 270`` (:86-90).  The ``julday`` chem_driver hands it is
+    ``ijulian = ifix(grid%julian)`` (chem/chem_driver.F:349, :825): the
+    CURRENT day of year, counted from 0 at 0Z on 1 January
+    (frame/module_domain.F:2165, advanced every step), not the start day.
+    :func:`wrf_ijulian` forms it.
   - ``biogen`` (:953-1151) applies the Guenther and Schoenemeyer temperature
     and light factors.
   - ``biosplit`` (:1155-1374, the RADM2/RACM branch) splits the result into
@@ -120,6 +124,28 @@ ALLOCATES = (
 def winter(julday: int) -> bool:
     """bio_emissions' season (chem/module_bioemi_simple.F:86-90)."""
     return julday < 90 or julday > 270
+
+
+def wrf_ijulian(ctx) -> int:
+    """chem_driver's ``ijulian = ifix(grid%julian)`` (chem/chem_driver.F:349)
+    at this step's start: ``grid%julian = REAL(dayOfYear_r8) - 1.0``
+    (frame/module_domain.F:2159-2165), the clock's fractional day of year,
+    0 at 0Z on 1 January."""
+    from datetime import datetime, timedelta
+
+    clock = ctx.clock
+    start = (getattr(ctx.cfg, "start_time", None)
+             or getattr(getattr(ctx.state, "chem", None), "start_time", None))
+    if isinstance(start, datetime):
+        now = start + timedelta(seconds=float(clock.curr_secs))
+        seconds = (now.hour * 3600 + now.minute * 60 + now.second
+                   + now.microsecond / 1e6)
+        day = now.timetuple().tm_yday + seconds / 86400.0
+    else:
+        day = (int(clock.julday)
+               + (float(clock.gmt) * 3600.0 + float(clock.curr_secs)) / 86400.0)
+    julian = np.float32(np.float32(day) - np.float32(1.0))
+    return int(julian)
 
 
 def factor_tables(julday: int) -> np.ndarray:
@@ -285,7 +311,7 @@ def step(ctx, dt, ktau):
 
     chem = ctx.state.chem
     cache = getattr(chem, "bioemi_tables", None)
-    julday = int(ctx.clock.julday)
+    julday = wrf_ijulian(ctx)
     if cache is None or cache[0] != julday:
         cache = chem.bioemi_tables = (julday, _device_tables(julday))
     compute = bio_due(ktau, getattr(ctx.cfg, "bioemdt", 0.0), dt)
