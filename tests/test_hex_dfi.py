@@ -231,8 +231,10 @@ def test_door_refuses_run_shapes_the_legs_do_not_cover(monkeypatch, key, value, 
 
 def test_door_refuses_other_backends(monkeypatch):
     from woof import backend
+    monkeypatch.setattr(backend, "active", lambda: "host")
+    assert "runs on CUDA or Metal" in dfi.door_refusal(Namespace(dfi_opt=1))
     monkeypatch.setattr(backend, "active", lambda: "mlx")
-    assert "runs on CUDA" in dfi.door_refusal(Namespace(dfi_opt=1))
+    assert dfi.door_refusal(Namespace(dfi_opt=1)) is None
 
 
 def test_two_legs(monkeypatch, tmp_path):
