@@ -181,6 +181,11 @@ def check(config: Any) -> None:
         raise ValueError(f"&{GROUP} config_madwrf_opt = 2 nudges qc, qi and qs: it needs a microphysics scheme "
                          f"that carries all three (config_microp_scheme = {scheme!r} does not)")
     pbl = config.selectors.get("pbl")
+    if config.madwrf.tracer_pblmix and pbl not in (None, "off") and config.selectors.get("surface_layer") in (None, "off"):
+        # The driver runs the PBL slot only beside a surface layer (driver_v842 begin_step), so the mixing would
+        # never run.
+        raise ValueError(f"&{GROUP} config_tracer_pblmix = 1 mixes the tracers after each PBL call, and without a "
+                         "surface layer the suite route calls no PBL; set config_tracer_pblmix = 0")
     if config.madwrf.tracer_pblmix and pbl in (None, "off"):
         raise ValueError(f"&{GROUP} config_tracer_pblmix = 1 mixes the tracers with the PBL scheme's exchange "
                          f"coefficient (WRF's EXCH_H, MPAS's kzh), and config_pbl_scheme = {pbl!r} has none; "
@@ -283,9 +288,14 @@ class SuiteMadwrf:
         scalars = self.scalars()
         if self._mix_state is None or self._mix_state.shape != (nz, 1, ncs):
             scratch = {}
+
+            def held(shape, slot):
+                # The WRF route's state.scratch contract: one array per slot, allocated once.
+                if slot not in scratch:
+                    scratch[slot] = cp.zeros(shape, cp.float32)
+                return scratch[slot]
             self._mix_state = SimpleNamespace(
-                shape=(nz, 1, ncs),
-                scratch=lambda shape, slot: scratch.setdefault(slot, cp.zeros(shape, cp.float32)),
+                shape=(nz, 1, ncs), scratch=held,
                 **{name: cp.empty((nz, 1, ncs), cp.float32) for name in self.names})
         state = self._mix_state
         for name, row in zip(self.names, self.tracer_rows):

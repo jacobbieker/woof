@@ -249,3 +249,12 @@ def test_tracer_pblmix_rates_enter_the_sources_as_mpas_couples_a_pbl_rate():
         want = cp.asnumpy(out["scalars_tend"][NAMES.index("qc")])
         assert np.array_equal(cp.asnumpy(sources[row]).view(np.uint32), want.view(np.uint32))
     assert not cp.asnumpy(sources[:len(NAMES)]).any()          # the Registry rows are the physics' own
+
+
+def test_tracer_pblmix_needs_a_pbl_call():
+    """The driver runs the PBL slot only beside a surface layer: a PBL without one would leave the tracers unmixed."""
+    config = SimpleNamespace(selectors={"microphysics": "mp_wsm6", "pbl": "bl_ysu", "surface_layer": "off"},
+                             madwrf=mad.MadwrfOptions())
+    with pytest.raises(ValueError, match="calls no PBL"):
+        mad.check(config)
+    mad.check(SimpleNamespace(selectors=config.selectors, madwrf=mad.MadwrfOptions(tracer_pblmix=0)))
