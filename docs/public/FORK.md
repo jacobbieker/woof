@@ -2114,7 +2114,9 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   the transported TKE stayed at zero and the scheme started again from it
   every step. MYNN's option has therefore weakened the mixing on hex
   instead of adding transport in every release since 1.1.0, the first
-  that had it there; EEPS likewise. In a test of eight columns over 20
+  that had it there, and EEPS has mixed too little on hex since it
+  arrived in 1.1.6. The fields K-epsilon-theta2 (`17`) carries reach the
+  dynamics too; its mixing does not read them. In a test of eight columns over 20
   one-minute steps the exchange coefficient was 17 times (EEPS) and 9
   times (MYNN) too small. The WRF route and MYNN's default (`false`) are
   not affected. A column-route checkpoint made by an earlier build is
