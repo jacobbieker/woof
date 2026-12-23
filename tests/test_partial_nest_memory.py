@@ -52,7 +52,7 @@ def _domains(nests, nz):
 @requires_gpu
 @pytest.mark.gpu
 @pytest.mark.parametrize("name", ("chain", "one_way_map_factors", "moist_radiation",
-                                  "falling", "falling_morrison", "falling_mixed"))
+                                  "falling", "falling_morrison", "falling_wsm6", "falling_mixed"))
 def test_a_band_is_priced_at_what_it_allocates(name, tmp_path):
     _skip_strict()
     from woof.core.partial_nest_memory import coupling_shapes, extended_column_shapes
@@ -137,6 +137,10 @@ def test_the_fallout_arrays_are_priced_with_the_key_only():
         scheme = dataclasses.replace(wet, mp_physics=mp)
         shapes = coupling_shapes(scheme, scheme, dataclasses.replace(band, carry_fallout=True))
         assert shapes["fallout_saved"][0] == shapes["fallout_flux"][0] == count, mp
+    wsm6 = dataclasses.replace(wet, mp_physics=6)
+    shapes = coupling_shapes(wsm6, wsm6, dataclasses.replace(band, carry_fallout=True))
+    assert shapes["fallout_saved"][0] == 0 and shapes["fallout_flux"][0] == 4
+    assert shapes["fallout_inline"] == (5, 30, 30)
 
 
 def test_the_columns_rebuilt_arrays_are_priced_without_radiation():

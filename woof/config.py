@@ -2109,6 +2109,10 @@ class RunConfig:
     fire_fuel_namelist: str = ""
     #: Suppression plan TOML (woof.core.sfire_suppression); empty runs no suppression.
     fire_suppression: str = ""
+    #: Crown fire (woof.core.sfire_crown; non-WRF, WRF has none): 0 off, 1 Van Wagner (1977), 2 hfgl threshold.
+    fire_crown: int = 0
+    #: Canopy base height (m) for fire_crown = 1 when no CANOPY_BASE_HEIGHT plane is admitted.
+    fire_crown_cbh: float = 0.0
     fire_smoke: bool = False
     # Ocean door TOML; empty preserves uncoupled configurations.
     ocean_config: str = ""

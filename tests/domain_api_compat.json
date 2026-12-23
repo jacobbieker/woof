@@ -651,6 +651,8 @@
       "fire_static",
       "fire_fuel_namelist",
       "fire_suppression",
+      "fire_crown",
+      "fire_crown_cbh",
       "fire_smoke"
     ]
   },
