@@ -22,7 +22,7 @@ from woof_noahmp_v5 import column  # noqa: E402
 def main(argv):
     bad = 0
     for case in map(Path, argv[1:]):
-        steps = sorted(int(p.stem[2:]) for p in case.glob("in*.dump"))
+        steps = sorted(int(p.name[2:].split(".")[0]) for p in case.glob("in*.dump*"))
         words = zeros = 0
         for n in steps:
             state = dump.read(case / f"in{n}.dump")

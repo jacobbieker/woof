@@ -22,7 +22,13 @@ class Member:
 
 
 def read(path) -> dict[str, Member]:
-    data = Path(path).read_bytes()
+    path = Path(path)
+    if not path.exists() and path.with_name(path.name + ".gz").exists():
+        path = path.with_name(path.name + ".gz")
+    data = path.read_bytes()
+    if path.suffix == ".gz":
+        import gzip
+        data = gzip.decompress(data)
     pos, out = 0, {}
     while pos < len(data):
         (nlen,) = struct.unpack_from("<I", data, pos)
