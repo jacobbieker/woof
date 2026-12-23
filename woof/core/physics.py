@@ -6531,7 +6531,8 @@ class PhysicsDriver:
                 qc=atmosphere["qc"],
                 qke=f["qke_adv"] if cfg.bl_mynn_tkeadvect else f["qke"])
         out = mynn_pbl_step(
-            atmosphere, f, w=self.state.w, dx=physics_dx(cfg, self, f["pblh"].shape),
+            atmosphere, f, w=self.state.w,
+            dx=physics_dx(cfg, self, f["pblh"].shape) if cfg.physics_cell_dx else cfg.dx,
             delt=self.bldt_seconds, itimestep=itimestep,
             mp_physics=cfg.mp_physics,
             qn_scalars=qn_scalars,
