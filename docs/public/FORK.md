@@ -2794,7 +2794,8 @@ values, equilibrium, Wesely and SORGAM dry deposition, and Fast-TUV
 photolysis (`phot_opt = 3`). Anthropogenic emissions (`emiss_opt = 3`)
 take EDGAR v8.1 AP inventory frames (CC-BY-4.0), speciated onto RADM2.
 The bulk GOCART rows take the same inventory through WRF's `emiss_opt = 6`
-arithmetic (BC, OC, SO2, and PM2.5/PM10 split so the PM outputs close on
+arithmetic, and a WRF namelist with `chem_opt = 300, emiss_opt = 6` imports
+onto them (BC, OC, SO2, and PM2.5/PM10 split so the PM outputs close on
 the inventory); the key-free `anthro_pm` set adds them to
 `gocart_primary` and `smoke` for urban PM2.5 and takes EDGAR by default
 when `chem_sources` names no inventory. Inventory frames are averaged over
@@ -2995,7 +2996,14 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   Also ported: the 2-D groundwater model (`GWBASESWCRT = 3`),
   `rt_option = 2`, reservoir `lake_option 3` (on the diffusive wave and on
   Route_Link reaches), Route_Link reaches and their compound channels
-  (`compound_channel`), and `IMPERV_ADJ` (impervious retention depth). It is
+  (`compound_channel`), `IMPERV_ADJ` (impervious retention depth) and
+  `UDMP_OPT = 1`, the National Water Model's user-defined mapping
+  (udmap_file's spatial weights, drive_CHANNEL_RSL and the NHDPlus bucket
+  with `GWBASESWCRT` 1 or 4 and `bucket_loss`, bitwise against WRF
+  4.8.1's and 4.7.1's `hydro/`; as in WRF, each udmap_file entry lands one
+  routing cell north-east of its index under the WRF coupling) with
+  streamflow nudging (`&NUDGING_nlist`, without temporal persistence,
+  bitwise against WRF 4.8.1 built with `WRF_HYDRO_NUDGING`). It is
   wired into the forecast route (`--wrf-hydro`, `[wrf_hydro]`), and into
   hex through a conservative cell-to-routing-grid exchange. Unported
   `hydro.namelist` options are refused by name.

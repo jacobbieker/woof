@@ -44,10 +44,23 @@ def test_every_template_key_is_one_wrf_hydro_reads():
     assert groups["hydro_nlist"]["zsoil8"] == [-0.10, -0.40, -1.00, -2.00]
 
 
-def test_nudging_group_is_refused_by_name():
+def test_nudging_needs_the_user_defined_mapping():
+    # only drive_CHANNEL_RSL (UDMP_OPT = 1) nudges; with UDMP_OPT = 0 the group
+    # would do nothing in WRF-Hydro, so it is refused with that reason
     nl = _nl()
-    with pytest.raises(nl.UnportedOption, match="NUDGING_nlist"):
+    with pytest.raises(nl.UnportedOption, match="drive_CHANNEL_RSL"):
         nl.map_hydro_nlist(nl.parse(_text()))
+    udmp = _text().replace("channel_option = 3", "channel_option = 2").replace(
+        "UDMP_OPT = 0", "UDMP_OPT = 1").replace(
+        '!udmap_file = "./DOMAIN/spatialweights.nc"', 'udmap_file = "./DOMAIN/spatialweights.nc"')
+    cfg = nl.map_hydro_nlist(nl.parse(udmp))
+    assert cfg.udmp and cfg.nudging
+    assert not nl.map_hydro_nlist(nl.parse(_drop_nudging(udmp))).nudging
+    with pytest.raises(nl.UnportedOption, match="temporalPersistence"):
+        nl.map_hydro_nlist(nl.parse(udmp.replace("temporalPersistence = .FALSE.",
+                                                 "temporalPersistence = .TRUE.")))
+    with pytest.raises(nl.UnportedOption, match="temporalPersistence"):    # its default
+        nl.map_hydro_nlist(nl.parse(udmp.replace("temporalPersistence = .FALSE.", "")))
 
 
 def test_template_with_the_diffusive_wave_maps():
@@ -69,9 +82,7 @@ def test_template_with_muskingum_cunge_maps():
 
 
 @pytest.mark.parametrize("edit,word", [
-    (("GWBASESWCRT = 1", "GWBASESWCRT = 4"), "UDMP bucket"),
-    (("UDMP_OPT = 0", "UDMP_OPT = 1"), "UDMAP|UDMP"),
-    (("bucket_loss = 0", "bucket_loss = 1"), "bucket loss"),
+    (("GWBASESWCRT = 1", "GWBASESWCRT = 4"), "simp_gw_buck_nhd"),
     (("sys_cpl = 1", "sys_cpl = 3"), "sys_cpl"),
 ])
 def test_unported_options_are_refused_by_name(edit, word):
@@ -80,6 +91,38 @@ def test_unported_options_are_refused_by_name(edit, word):
     assert edit[0] in text
     with pytest.raises(nl.UnportedOption, match=word):
         nl.map_hydro_nlist(nl.parse(text.replace(*edit)))
+
+
+def test_the_user_defined_mapping_maps_with_its_checks():
+    # UDMP_OPT = 1 (drive_CHANNEL_RSL, udmap_file, the NHD bucket and
+    # bucket_loss) maps for Route_Link reaches; read_rt_nlst's checks
+    # (config.F90 :417-462) and drive_CHANNEL_RSL's channel options stop the rest
+    nl = _nl()
+    text = _drop_nudging(_text()).replace("channel_option = 3", "channel_option = 2")
+    udmp = text.replace("UDMP_OPT = 0", "UDMP_OPT = 1").replace(
+        '!udmap_file = "./DOMAIN/spatialweights.nc"', 'udmap_file = "./DOMAIN/spatialweights.nc"')
+    cfg = nl.map_hydro_nlist(nl.parse(udmp))
+    assert cfg.udmp and cfg.bucket_loss == 0 and cfg.gwbaseswcrt == 1
+    assert nl.map_hydro_nlist(nl.parse(udmp.replace(
+        "GWBASESWCRT = 1", "GWBASESWCRT = 4"))).gwbaseswcrt == 4
+    with pytest.raises(nl.UnportedOption, match="qout_spill"):
+        nl.map_hydro_nlist(nl.parse(udmp.replace("GWBASESWCRT = 1", "GWBASESWCRT = 2")))
+    assert nl.map_hydro_nlist(nl.parse(udmp.replace(
+        "bucket_loss = 0", "bucket_loss = 1"))).bucket_loss == 1
+    assert not nl.map_hydro_nlist(nl.parse(text)).udmp
+    with pytest.raises(ValueError, match="Bucket loss only available when UDMP=1"):
+        nl.map_hydro_nlist(nl.parse(text.replace("bucket_loss = 0", "bucket_loss = 1")))
+    with pytest.raises(ValueError, match="Invalid UDMP_OPT"):
+        nl.map_hydro_nlist(nl.parse(text.replace("UDMP_OPT = 0", "UDMP_OPT = 2")))
+    with pytest.raises(ValueError, match="channel_option = 3"):
+        nl.map_hydro_nlist(nl.parse(udmp.replace("channel_option = 2", "channel_option = 3")))
+    with pytest.raises(nl.UnportedOption, match="2-D groundwater"):
+        nl.map_hydro_nlist(nl.parse(udmp.replace("GWBASESWCRT = 1", "GWBASESWCRT = 3")))
+    with pytest.raises(ValueError, match="udmap_file"):
+        nl.map_hydro_nlist(nl.parse("\n".join(
+            line for line in udmp.splitlines() if not line.strip().lower().startswith("udmap_file"))))
+    with pytest.raises(ValueError, match="channel routing on"):
+        nl.map_hydro_nlist(nl.parse(udmp.replace("CHANRTSWCRT = 1", "CHANRTSWCRT = 0")))
 
 
 def test_unknown_key_is_refused():

@@ -7,6 +7,19 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WRF namelist import: `chem_opt = 300` with `emiss_opt = 6` (WRF-Chem's stock GOCART emissions) now imports.
+  It runs WOOF's GOCART inventory rows, which are WRF's `emiss_opt = 6` block, on their first source
+  (`edgar-v81`), and the hex `wrf_chem` block accepts the same switch. It was refused before. `emiss_opt = 0`
+  still emits nothing.
+- WRF-Hydro opt-in: `UDMP_OPT = 1` runs (the National Water Model's user-defined mapping on Route_Link reaches,
+  `channel_option` 1 or 2): udmap_file's spatial weights, RunOffDisag, drive_CHANNEL_RSL and the NHDPlus bucket
+  (`GWBASESWCRT` 1 or 4, `bucket_loss`). Graded bitwise against WRF 4.8.1's and 4.7.1's coupled `hydro/`. Before
+  this `UDMP_OPT = 1`, `GWBASESWCRT = 4` and `bucket_loss = 1` were refused. `UDMP_OPT = 0` runs are unchanged.
+- WRF-Hydro opt-in: streamflow nudging (`&NUDGING_nlist`) runs with `UDMP_OPT = 1`, as WRF-Hydro's nudging build
+  does: gauge observations from 15-minute USGS timeslice files nudge the Route_Link reaches, spread along the channel
+  when a gauge's radius reaches past half its reach. Graded bitwise against WRF 4.8.1's `hydro/` built with nudging.
+  `temporalPersistence = .true.` (WRF-Hydro's default) is refused by name; with `UDMP_OPT = 0` the group is refused,
+  since WRF-Hydro never applies a nudge there. Checkpoints carry the nudges and the observation window.
 - WRF-Hydro opt-in: the routing now follows WRF 4.8.1's `hydro/` by default (`--wrf-hydro-version wrf_481`).
   On Route_Link reaches (`channel_option` 1 or 2) with lakes, a reservoir reach passes its outflow downstream;
   under WRF 4.7.1's tree it was overwritten with zero, so no lake water left the lake. An empty `diversions_file`

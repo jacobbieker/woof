@@ -37,6 +37,14 @@ whole routing state (`WrfHydroCoupled.checkpoint_arrays`).
 WRF-Hydro's namelist to these pieces and refuses unported options by name
 (docs/coupling/WRF-HYDRO-NEMO.md).
 
+`UDMP_OPT = 1` (the NWM user-defined mapping on Route_Link reaches) is
+`woof_wrf_hydro.udmp`: udmap_file's weights, RunOffDisag,
+drive_CHANNEL_RSL's lateral inflow and reach loop, and the NHDPlus bucket;
+the coupled oracle's udmp variants grade it.  Streamflow nudging
+(`&NUDGING_nlist`, `woof_wrf_hydro.nudging`) runs on that path, as WRF-Hydro's
+nudging build does; `build_coupled.sh` builds with `WRF_HYDRO_NUDGING` when
+the case's hydro.namelist has the group.
+
 Two WRF-Hydro trees: WRF 4.8.1's `hydro/` (`version = "wrf_481"`, the
 default) and WRF 4.7.1's (`version = "wrf_471"`; `--wrf-hydro-version
 wrf_471` on the forecast route), the tree the port was transcribed from.

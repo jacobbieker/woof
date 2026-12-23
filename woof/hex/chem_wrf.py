@@ -106,8 +106,9 @@ HEX_KEYS = ("chem_opt", "chem_sets", "geog_root", "aerosol_mp_coupling")
 #: WRF switches that ask for input chemistry from the rows' declared sources (woof.namelist_chem.SOURCE_KEYS).
 SOURCE_SWITCHES = ("chem_in_opt", "have_bcs_chem")
 #: WRF's anthropogenic-emission switch: emiss_opt = 3 (the eradmsorg package) enables each emission.radm2 row's
-#: first inventory, as the WRF namelist door does (woof.namelist_chem EMISSION_SWITCHES, FIRST_SOURCE_ONLY).
-EMISSION_SWITCHES = {"emiss_opt": {"emission.radm2": 3}}
+#: first inventory, and emiss_opt = 6 (gocart_ecptec) each emission.inventory (GOCART) row's, as the WRF namelist
+#: door does (woof.namelist_chem EMISSION_SWITCHES, FIRST_SOURCE_ONLY).
+EMISSION_SWITCHES = {"emiss_opt": {"emission.radm2": 3, "emission.inventory": 6}}
 #: Every key a wrf_chem block may carry.  ``chem_sources`` is WOOF's RunConfig key: a comma list that names the
 #: run's sources by hand (another inventory than a row's first, e.g. the offline ``synthetic-anthro``) and
 #: replaces the switches' choice, under the same chem law (woof.config.validate_chem_config).
