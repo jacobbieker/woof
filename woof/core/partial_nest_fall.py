@@ -12,12 +12,14 @@ enters the band's top level instead (on by default in correct mode for the pairs
   took out of the levels above (the schemes are column-wise), per species,
   with the layers' dry mass.  Kessler has no separate pass: only its rain
   falls, so the flux is what qv + qc + qr lost there.
+  Thompson 28 and 38 and Morrison drop rain and ice through tendencies, so
+  there it is what the pass took out of those.
 * The parent steps first, so the flux of its step is known before the band's
   steps over the same interval: each of the ``parent_time_step_ratio`` steps
   starts by adding an equal part.  A parent cell's flux enters its child cells
   uniformly, which conserves it (SINT would not).  Nothing is left at the end
   of the parent's step, so a checkpoint has nothing to store.
-* Rain and ice numbers go with their mass.  The fallout launches also bound
+* Rain and ice numbers go with their mass.  Thompson 8's fallout launches also bound
   the mean size, which changes number without moving it, so the number flux is
   held between 1/4 and 1 of the mass flux times the number per mass at the
   interface: the limits for an exponential size distribution whose fall speed
@@ -42,8 +44,26 @@ from woof.core.state import DTYPE
 ATTR = "_mp_fall_through"
 
 #: Species that fall, per scheme that can be measured, and their numbers.
-FALLING = {1: ("qr",), 8: ("qc", "qi", "qs", "qg", "qr")}
-NUMBER_OF = {"qi": "ni", "qr": "nr"}
+_ALL = ("qc", "qi", "qs", "qg", "qr")
+FALLING = {1: ("qr",), 8: _ALL, 10: _ALL, 28: _ALL, 38: _ALL}
+#: Morrison's droplet number is a constant of the scheme and does not fall.
+NUMBER_OF = {1: {}, 8: {"qi": "ni", "qr": "nr"},
+             10: {"qi": "ni", "qs": "ns", "qg": "ng", "qr": "nr"},
+             28: {"qc": "nc", "qi": "ni", "qr": "nr"},
+             38: {"qc": "nc", "qi": "ni", "qg": "ng", "qr": "nr"}}
+#: What else is carried by the falling mass (graupel volume).
+CARRIED = {38: ("qvolg",)}
+
+
+def fields_of(mp: int) -> tuple:
+    """What falls in scheme ``mp``: masses, numbers and the graupel volume."""
+    return FALLING[mp] + tuple(NUMBER_OF[mp].values()) + CARRIED.get(mp, ())
+
+
+#: Measured without the fallout, as a share of the rain at the ground: a 2 h
+#: supercell and a second storm (two-way, 1 km / 333 m, interface at 8.6 km).
+LOST_IN_STORMS = {6: ("WSM6", "77% and 185%")}
+
 _FROZEN = ("qi", "qs", "qg")
 #: Thompson's heat of fusion, lsub - lvap0 (J/kg).
 LFUS = 2.834e6 - 2.5e6
@@ -52,11 +72,15 @@ LFUS = 2.834e6 - 2.5e6
 def refuse(pcfg, ccfg) -> None:
     """Refuse, by name, a pair whose fallout is not measured or not taken."""
     pair = (int(pcfg.mp_physics), int(ccfg.mp_physics))
-    if pair not in ((1, 1), (8, 8), (8, 1)):
+    if pair not in ((1, 1), (8, 8), (8, 1), (10, 10), (28, 28), (38, 38)):
         raise PartialNestRefused(
             f"carry_fallout with mp_physics {pair[1]} in the band under {pair[0]}: "
-            "carried for Thompson (8) or Kessler (1) in both, and for Kessler "
-            "under Thompson")
+            "carried for Thompson (8, 28, 38), Morrison (10) or Kessler (1) in both, "
+            "and for Kessler under Thompson (8)")
+    if pair[0] in (28, 38) and getattr(pcfg, "thompson_version", "wrf_461") == "wrf_39_noaa":
+        raise PartialNestRefused(
+            "carry_fallout with thompson_version = 'wrf_39_noaa' and mp_physics 28: its "
+            "rain and ice fall in place and are not measured")
     if pair[0] == 8:
         from woof.thompson_generations import CLASSIC_GENERATIONS
         version = getattr(pcfg, "thompson_version", "wrf_461")
@@ -86,15 +110,22 @@ def default_choice(band, pcfg, ccfg):
         why = "carry_fallout is off with nest_keeps_parent_ice = false"
     try:
         refuse(pcfg, ccfg)
-    except PartialNestRefused:
-        why = f"carry_fallout does not support mp_physics {pair[1]} in the band under {pair[0]}"
+    except PartialNestRefused as error:
+        why = str(error)
     if why is not None:
         return False, (
             f"rain and ice that fall through the top of this partial-depth band are lost "
-            f"to it: {why}"
-            + (", and the band's feedback removes that water from the parent too"
-               if two_way else ""))
+            f"to it ({why})."
+            + (" The band's feedback removes that water from the parent too"
+               + _measured_loss(pair[1]) + "." if two_way else "")
+            + " A full-depth nest (no partial_nest table) does not lose it.")
     return True, None
+
+
+def _measured_loss(mp) -> str:
+    name, share = LOST_IN_STORMS.get(mp, LOST_IN_STORMS[6])
+    unmeasured = "" if mp in LOST_IN_STORMS else f"; not measured for mp_physics {mp}"
+    return f" ({name}: {share} of the rain in two test storms{unmeasured})"
 
 
 def keep_checkpoint_fallout(experiment, restart):
@@ -155,22 +186,78 @@ class FallThrough:
         self.window = (slice(k, None), slice(j0, j0 + band.ny // r),
                        slice(i0, i0 + band.nx // r))
         self.kessler = int(nest.pcfg.mp_physics) == 1
-        self.falling = FALLING[int(nest.pcfg.mp_physics)]
-        self.numbers = {} if self.kessler else NUMBER_OF
+        mp = int(nest.pcfg.mp_physics)
+        self.falling, self.numbers = FALLING[mp], NUMBER_OF[mp]
+        self.carried = CARRIED.get(mp, ())
         #: What is saved ahead of the pass.
-        self.fields = (("qv", "qc", "qr") if self.kessler
-                       else self.falling + tuple(self.numbers.values()))
+        self.fields = ("qv", "qc", "qr") if self.kessler else fields_of(mp)
         shape = (nest.pcfg.nz - k, band.ny // r, band.nx // r)
         self.saved = cp.zeros((len(self.fields),) + shape, dtype=DTYPE)
         #: Pa kg/kg (numbers: Pa /kg) per parent step, on the parent's cells.
         self.flux = {n: cp.zeros(shape[1:], dtype=DTYPE)
-                     for n in self.falling + tuple(self.numbers.values())}
+                     for n in fields_of(mp)}
         #: Child steps that still take their part: none on a parent step whose
         #: scheme did not run (a multirate run).
         self.left = 0
         # The levels above a pure-pressure interface have a constant dry mass.
         c2h, dnw = (np.asarray(cp.asnumpy(v)) for v in (nest.parent.c2h, nest.parent.dnw))
         self.mass = cp.asarray((c2h * np.abs(dnw))[k:nest.pcfg.nz, None, None], dtype=DTYPE)
+
+        #: The footprint's columns in the parent's flat (ny*nx) order.
+        jj, ii = np.arange(int(nest.pcfg.ny)), np.arange(int(nest.pcfg.nx))
+        self.columns = (jj[self.window[1]][:, None] * int(nest.pcfg.nx)
+                        + ii[self.window[2]][None, :]).ravel()
+        self._picked = {}
+
+    def _pick(self, col0, count):
+        """The footprint's columns among ``col0 .. col0 + count``: their place
+        in that run of columns and in the footprint, or ``None``."""
+        import cupy as cp
+        if (col0, count) not in self._picked:
+            at = np.flatnonzero((self.columns >= col0) & (self.columns < col0 + count))
+            self._picked[col0, count] = None if at.size == 0 else (
+                cp.asarray(self.columns[at] - col0), cp.asarray(at))
+        return self._picked[col0, count]
+
+    def _tendency(self, plane, src):
+        return plane.reshape(self.nest.pcfg.nz, -1)[self.nest.k:][:, src]
+
+    def before_tendencies(self, planes, col0) -> None:
+        """Save the pass's tendencies (``name -> (nz, columns)``), for schemes
+        whose fallout adds to a tendency applied later."""
+        count = next(iter(planes.values())).size // self.nest.pcfg.nz
+        pick = self._pick(col0, count)
+        if pick is None:
+            return
+        src, at = pick
+        nz = self.saved.shape[1]
+        for name, plane in planes.items():
+            row = self.saved[self.fields.index(name)].reshape(nz, -1)
+            row[:, at] = self._tendency(plane, src)
+
+    def after_tendencies(self, planes, col0, dt, active=None) -> None:
+        """The flux of those tendencies over ``dt``; ``active``: the columns
+        (flat, the parent's) whose planes the scheme wrote."""
+        import cupy as cp
+        count = next(iter(planes.values())).size // self.nest.pcfg.nz
+        pick = self._pick(col0, count)
+        if pick is None:
+            return
+        self.left = self.ratio
+        src, at = pick
+        nz, zero = self.saved.shape[1], DTYPE(0.0)
+        for name, plane in planes.items():
+            was = self.saved[self.fields.index(name)].reshape(nz, -1)[:, at]
+            weight = self.mass[:, :, 0]
+            if name == "qvolg":
+                # Its fallout has no 1/rho (thompson_aerosol_sed.cu): what adds
+                # up over the levels is dz, taken at the interface's density.
+                alt = self._tendency(self.nest.parent.alt, src + col0)
+                weight = weight * alt / alt[0]
+            lost = (weight * (was - self._tendency(plane, src))).sum(axis=0)
+            if active is not None:
+                lost = cp.where(active.reshape(-1)[src + col0] != 0, lost, zero)
+            self.flux[name].reshape(-1)[at] = cp.maximum(lost * DTYPE(dt), zero)
 
     def before(self) -> None:
         for n, name in enumerate(self.fields):
@@ -241,6 +328,18 @@ def after(state) -> None:
     """The adapters' call behind it."""
     for fall in getattr(state, ATTR, ()):
         fall.after()
+
+
+def before_tendencies(state, planes, col0=0) -> None:
+    """:func:`before` for a fallout pass that adds to tendencies."""
+    for fall in getattr(state, ATTR, ()) if planes else ():
+        fall.before_tendencies(planes, col0)
+
+
+def after_tendencies(state, planes, dt, col0=0, active=None) -> None:
+    """The call behind :func:`before_tendencies`."""
+    for fall in getattr(state, ATTR, ()) if planes else ():
+        fall.after_tendencies(planes, col0, dt, active)
 
 
 def attach(nest) -> FallThrough:

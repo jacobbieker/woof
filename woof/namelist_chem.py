@@ -178,6 +178,65 @@ FORK_CARRIED_KEYS = {"simple_dir_fdb": int, "enh_vermix": bool,
                      "flam_part": float}
 
 
+#: WRF-Chem packages whose emissions add the biomass-burning plume
+#: (add_emis_burn's CASE lists, chem/module_add_emiss_burn.F:165, 219 and
+#: 297, WRF 4.8.1; for RADM2SORG sorgam_addemiss adds the fire aerosol too),
+#: keyed by chem_opt.
+FIRE_EMITTING_CHEM_OPT = {1: "RADM2", 2: "RADM2SORG", 300: "GOCART_SIMPLE"}
+#: biomass_burn_opt values with a WRF fire package (Registry/registry.chem
+#: :4129-4135, WRF 4.8.1).
+BIOMASS_BURN_PACKAGES = {1: "biomassb", 2: "biomassb_mozc", 3: "biomassb_moz",
+                         4: "biomassb_t1_mozcart", 5: "biomassb_ghg"}
+
+
+def unported_switch_refusal(key: str, value, chem_sets) -> str | None:
+    """Why a carried &chem value would be accepted and not acted on.
+
+    Some values import as carried keys, and WRF acts on them where WOOF's
+    set does nothing: biomass_burn_opt on a set with no emission.fire row,
+    and seas_opt = 2 on a SORGAM set.  The refusal names what WRF would
+    emit; None when the value is honoured (or WRF does nothing either)."""
+    from woof.chem_table import catalog
+
+    sets = catalog().sets
+    if key == "biomass_burn_opt" and value != 0:
+        for name in chem_sets:
+            package = FIRE_EMITTING_CHEM_OPT.get(
+                getattr(sets.get(name), "wrf_chem_opt", None))
+            if package is None or _runs(name, "emission.fire"):
+                continue
+            fire = BIOMASS_BURN_PACKAGES.get(value)
+            what = (f"WRF's {fire} package reads the fire input "
+                    "(wrffirechemi ebu_in), lifts it with plumerise_driver "
+                    f"and add_emis_burn adds it to the {package} species "
+                    "that package's ebu fields carry"
+                    + (", and sorgam_addemiss adds the fire aerosol"
+                       if package == "RADM2SORG" and value == 1 else "")
+                    if fire else
+                    f"{value} is not a WRF biomass_burn_opt package (1-5; "
+                    "WRF's emissions driver would take no fire branch)")
+            return (f"biomass_burn_opt={value} on '{name}' (WRF-Chem "
+                    f"{package}): {what}.  WOOF does not port fire emission "
+                    f"into '{name}' (the set has no emission.fire row), so "
+                    "the forecast would emit no fire at all.  Next: set "
+                    "biomass_burn_opt = 0, or run fire smoke on the 'smoke' "
+                    "set.")
+    if key == "seas_opt" and value == 2:
+        for name in chem_sets:
+            if not _runs(name, "aerosol.sorgam"):
+                continue
+            return (f"seas_opt=2 on '{name}': WRF's sorgam_addemiss emits "
+                    "sea salt into the SORGAM modes (sodium and chloride in "
+                    "the Aitken and accumulation modes, coarse sea salt; "
+                    "sorgam_seasalt_emiss, module_aerosols_sorgam.F:8030, "
+                    "WRF 4.8.1).  WOOF does not port it (it reads MOSAIC's "
+                    "seasalt_emitfactors_1bin, whose source carries "
+                    "Battelle/PNNL terms of use rather than a licence "
+                    "grant), so the forecast would emit no sea salt.  Next: "
+                    "set seas_opt = 0.")
+    return None
+
+
 #: The other way through every refusal of a chemistry companion key.
 CHEM_OFF_WAY_OUT = ("  (Or set chem_opt = 0 to import the meteorology "
                     "without chemistry.)")
@@ -443,6 +502,11 @@ def import_chem_section(entries: dict, *, max_dom: int, fork: bool,
                     f"Registry default {row['default']}): the value would "
                     "not be honoured.  Next: set it to the default or "
                     "remove it.")
+    for key in ("biomass_burn_opt", "seas_opt"):
+        if key in shared:
+            why = unported_switch_refusal(key, shared[key], (chem_set,))
+            if why:
+                raise error("chem", key, entries[key], why + CHEM_OFF_WAY_OUT)
     _refuse_defaulted_switch(chem_set, switches, entries, error)
     return ChemImport(chem_set, shared, _sources_for(chem_set, switches))
 

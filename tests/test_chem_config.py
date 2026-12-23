@@ -13,8 +13,8 @@ import pytest
 from woof.config import MULTI_PERTURB_PBL_LSM_RUN_DEFAULTS, MULTI_PERTURB_RUN_DEFAULTS
 NEW_TAIL = [*MULTI_PERTURB_RUN_DEFAULTS]
 
-from woof.config import (RunConfig, load_config, validate_chem_config,
-                          validate_run_config)
+from woof.config import (ConfigurationRefused, RunConfig, load_config,
+                          validate_chem_config, validate_run_config)
 
 
 def _cfg(**overrides) -> RunConfig:
@@ -490,3 +490,20 @@ def test_without_a_cumulus_scheme_the_switches_are_inert():
     conv_tr_aqchem = 1 (the default) runs as before."""
     validate_chem_config(_cfg(chem_sets="radm2sorg", cu_physics=0,
                               bl_pbl_physics=1))
+@pytest.mark.parametrize("sets,key,value,why", [
+    ("gocart_simple", "biomass_burn_opt", 1, "WOOF does not port fire"),
+    ("radm2", "biomass_burn_opt", 2, "WOOF does not port fire"),
+    ("radm2sorg", "biomass_burn_opt", 1, "sorgam_addemiss adds the fire"),
+    ("radm2sorg", "biomass_burn_opt", 4, "WOOF does not port fire"),
+    ("gocart_simple", "biomass_burn_opt", 7, "not a WRF biomass_burn_opt"),
+    ("radm2,smoke", "biomass_burn_opt", 1, "on .radm2."),
+    ("radm2sorg", "seas_opt", 2, "sorgam_seasalt_emiss"),
+])
+def test_values_wrf_acts_on_and_the_set_does_not_are_refused(sets, key,
+                                                             value, why):
+    # Every config door (namelist, TOML, hex wrf_chem) goes through the chem
+    # law: a switch WRF would act on and these sets would not is refused by
+    # name, not accepted and ignored.
+    with pytest.raises(ConfigurationRefused, match=why):
+        validate_chem_config(_cfg(chem_sets=sets, chem_conv_tr=0,
+                                  **{key: value}))
