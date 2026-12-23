@@ -67,9 +67,11 @@ def test_the_kernel_writes_the_words_of_the_array_arithmetic(edges, morr_rimed_i
 
 
 @requires_gpu
-def test_cuda_takes_the_kernel_and_the_facades_do_not():
-    facade = bool(getattr(cp, "__woof_facade__", False))
-    assert R._one_kernel(cp.empty(SHAPE, cp.float32)) is not facade
+def test_cuda_and_strict_metal_take_the_kernel():
+    from woof import backend, numerics
+    kernel = (not getattr(cp, "__woof_facade__", False)
+              or (backend.active() == "mlx" and numerics.is_strict()))
+    assert R._one_kernel(cp.empty(SHAPE, cp.float32)) is kernel
     assert R._one_kernel(np.empty(SHAPE, np.float32)) is False
     out = cp.empty(SHAPE, cp.float32)
     assert R._one_kernel(out, (out, cp.empty(SHAPE, cp.float64))) is False
