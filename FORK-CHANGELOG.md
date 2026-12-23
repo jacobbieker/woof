@@ -7,6 +7,12 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Hex MPAS suite route, `--physics-mode exact` with `wrf_chem` chemistry: the chemistry now takes exact mode's settings.
+  It always ran with correct mode's; with `chem_in_opt = 1` that includes how the start composition's lowest levels
+  are read. MICM chemistry had the same gap: its TUV-x photolysis ran on the GPU in exact mode, and now takes the
+  host route as documented. An exact-mode chemistry run changes; default runs do not.
+- Hex MPAS suite route: `aerosol_mp_coupling = "diagnose"` runs beside `mp_thompson_aerosols`; the
+  chemistry's aerosol mass sets the suite's `nwfa` and `nifa`. It was refused before. Opt-in. No default change.
 - `woof hex forecast` on the column route runs WRF-Solar's MAD-WRF hydrometeor tracers (`--physics madwrf_opt=2`,
   opt-in) as WRF does. Before, the option was accepted and only half applied: `tr_qc`, `tr_qi` and `tr_qs` were
   transported but started at zero, and qc, qi and qs were never nudged toward them. The tracers now start equal
