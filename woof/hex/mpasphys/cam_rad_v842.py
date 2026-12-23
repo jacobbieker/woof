@@ -13793,7 +13793,14 @@ from pathlib import Path
 from typing import Mapping
 
 COMPILE_OPTIONS = ('--std=c++17', '--fmad=false', '--ftz=false',
-                   '--prec-div=true', '--prec-sqrt=true')
+                   '--prec-div=true', '--prec-sqrt=true',
+                   # NVRTC's default optimisation of this one 14k-line unit takes 13-15 GB of host memory and
+                   # 15+ minutes (the forecast host was OOM-killed); fast-compile "min" takes about 560 MB and
+                   # 3 minutes. Optimisation level changes no IEEE result here (no contraction, no FTZ, IEEE
+                   # division and square root), and the gfortran replay of a forecast checks every word.
+                   '--Ofast-compile=min')
+#: Options the Metal translator is not handed (NVRTC-only).
+_NVRTC_ONLY_OPTIONS = ('--Ofast-compile=min',)
 ACCEPTANCE = 'unqualified: standalone host witness only'
 
 class RustTables:
@@ -14021,7 +14028,8 @@ def _module(device):
         # Metal: the facade translates the unit to Metal Shading Language (docs/dev/mlx-backend.md)
         # and its RawModule keeps the requested numeric flags; the descriptor tables carry
         # device addresses, which the facade resolves at launch.
-        return cp.RawModule(code=metal_source(),options=_hex_numerics.options(COMPILE_OPTIONS)+('-I'+str(directory),))
+        options=tuple(o for o in _hex_numerics.options(COMPILE_OPTIONS) if o not in _NVRTC_ONLY_OPTIONS)
+        return cp.RawModule(code=metal_source(),options=options+('-I'+str(directory),))
     with cp.cuda.Device(device):
         import os
         artifact=os.environ.get('HEX_CAM_CUDA_ARTIFACT')
