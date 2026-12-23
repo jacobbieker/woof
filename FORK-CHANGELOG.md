@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Hex MPAS suite route: WRF-Solar MAD-WRF's cloud tracers (`config_madwrf_opt = 2`) now run on a limited-area
+  mesh. The tracer rows take WRF's rule for a tracer without boundary data, `flow_dep_bdy` in the specified rings
+  after each RK scalar update (outflow copies the first cell inside, inflow is 0), and the nudge skips the
+  specified rings as WRF's skips its specified zone. Global runs are unchanged word for word; before, a
+  limited-area run was refused.
 - RADM2/RADM2SORG: `bio_emiss_opt = 1` (WRF-Chem's simple Guenther biogenic emissions) and `bioemdt`, on the WRF
   route and the hex `wrf_chem` block, from `[shared]` or a WRF namelist. Opt-in: the default 0 adds nothing.
   Word for word against WRF v4.8.1's `module_bioemi_simple.F` and `add_biogenics`. The scheme needs USGS land use.

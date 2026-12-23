@@ -2082,7 +2082,7 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   route and the MPAS v8.4.2 suite route (R2), where the depth is the
   suite's `hpbl`;
 - WRF-Solar MAD-WRF's hydrometeor tracers (`madwrf_opt = 2`) on the MPAS
-  v8.4.2 suite route (R2, one card, global mesh, CUDA or Metal; opt-in `&madwrf
+  v8.4.2 suite route (R2, one card, global or limited-area mesh, CUDA or Metal; opt-in `&madwrf
   config_madwrf_opt = 2`, or `--physics config_madwrf_opt=2`). `tr_qc`, `tr_qi`
   and `tr_qs` are rows after the Registry scalars that ride MPAS's scalar
   transport. They start as the forecast's qc/qi/qs, which come from the first
@@ -2099,10 +2099,19 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   checkpoints (`--checkpoint-hours`, `--restart-from`) carry the tracer
   rows, the nudge clock and the held PBL rates, so a split run equals the
   straight run word for word; a resume that drops, adds or changes `&madwrf`
-  is refused by name. Refused by name:
+  is refused by name. On a limited-area mesh the tracer rows take WRF's rule
+  for a tracer without boundary data (WRF's real.exe writes none): under
+  specified boundaries WRF 4.8.1 applies `flow_dep_bdy` to every tracer after
+  each RK scalar update (`dyn_em/solve_em.F`), outflow copying the first
+  point inside the specified zone and inflow setting 0. On the mesh that is
+  the `--undriven-species-boundary wrf-flow-dependent` rule on MPAS's
+  specified rings 6-7, bound for the tracer rows whatever that flag says;
+  the relaxation rings take nothing, as WRF relaxes no tracer on an outer
+  domain. The nudge skips the specified rings as WRF's skips its specified
+  zone. A global run is unchanged word for word. Refused by name:
   `madwrf_opt = 1` (needs `mp_physics = 96`), `madwrf_cldinit` (metgrid's
   cloud observations), `tracer_pblmix = 1` with no PBL scheme, Kessler or
-  no microphysics, and limited-area, multi-card, moving-region, native
+  no microphysics, a limited-area fork-dycore row, and multi-card, moving-region, native
   MPAS restart, local-time-stepping, chemistry, LES, SPPT/SKEB, IAU, nudging and
   runs on a backend without a GPU device (host);
 - WRF diffusion and advection settings (`diff_opt`, `khdif`, `kvdif`,

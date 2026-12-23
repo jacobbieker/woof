@@ -75,10 +75,30 @@ byte-identical to one before it existed):
     without an EXCH_H producer).  0 is WRF's ``tracer_pblmix = 0`` (tracers
     advected only).
 
-Refused by name: microphysics without qc, qi and qs (off, Kessler); a
-limited-area mesh (the suite route drives no lateral boundary for the
-tracer rows; WRF's real.exe writes none either, and WRF's own treatment of
-an undriven tracer boundary is not ported); several cards, a moving region
+On a limited-area mesh (``config_apply_lbcs``) the tracer rows take WRF's
+own rule for a tracer without boundary data.  WRF's real.exe writes no
+tracer boundary (main/real_em.F has none), and under ``specified``
+boundaries every tracer takes ``flow_dep_bdy`` right after each RK
+scalar update, unconditionally (WRF 4.8.1 dyn_em/solve_em.F:2884-2938,
+the build without WRF-Chem; ``relax_bdy_scalar``/``spec_bdy_scalar`` run
+only on a nest, :2845-2876): at a specified-zone point, outflow through
+the outer face copies the first point inside the specified zone, inflow (a
+zero flux included) sets 0 (share/module_bc.F:2335-2456).  On the mesh that
+is the ``--undriven-species-boundary wrf-flow-dependent`` rule
+(woof.hex.undriven_species_boundary): MPAS's specified rings 6-7, inner cell
+``nearestRelaxationCell``, the sign of the stage's net outward ``ruAvg``,
+applied after each RK stage's ``bdy_adjust_scalars``.  It is bound whatever
+``--undriven-species-boundary`` says, since the tracer rows have no boundary
+data at all; the relaxation rings take nothing (WRF relaxes no tracer on an
+outer domain).  WRF's nudge skips the specified zone (solve_em.F:3797-3818:
+``sz = spec_zone`` under specified boundaries narrows the tile the nudge
+loops over), so on a limited-area mesh the nudge leaves qc, qi and qs of the
+specified rings 6-7 as the boundary set them; it does reach the relaxation
+rings, as WRF's does.  A fork-dycore suite row on a limited-area mesh is
+refused by name (its driver does not stage the mass flux the rule reads).
+A global mesh builds none of this and runs word for word as before.
+
+Refused by name: microphysics without qc, qi and qs (off, Kessler); several cards, a moving region
 and a native MPAS restart file (they carry the Registry scalars only); chemistry
 (which appends its own rows); LES or ``config_mix_scalars`` (the dissipation
 module mixes the Registry scalars only); SPPT/SKEB, IAU, analysis or
@@ -209,7 +229,7 @@ def array_device(xp) -> str:
 
 
 def admission_refusal(*, splits, moving, physics_map, cycles, native_restart, limited_area, chemistry,
-                      les, device) -> str | None:
+                      les, device, fork_dycore=False) -> str | None:
     """Why this run cannot carry the tracer rows, or None.  ``moving`` is the run's moving or checkpoint route:
     a checkpoint route on the run's own mesh (``fixed_mesh``) carries them; a moving region does not."""
     if splits or physics_map is not None or (moving is not None and not getattr(moving, 'fixed_mesh', False)):
@@ -221,9 +241,9 @@ def admission_refusal(*, splits, moving, physics_map, cycles, native_restart, li
         return "it cannot restart from a native restart file, which holds no tracer rows"
     if cycles:
         return "an analysis cycle's update of the scalars knows no tracer rows"
-    if limited_area:
-        return ("the suite route drives no lateral boundary for the tracer rows on a limited-area mesh (WRF's "
-                "real.exe writes none, and WRF's treatment of an undriven tracer boundary is not ported)")
+    if limited_area and fork_dycore:
+        return ("on a limited-area mesh the tracer rows take WRF's flow-dependent specified zone, which reads the "
+                "mass flux the MPAS-A v8.4.2 regional dycore stages; this suite row's fork dycore does not stage it")
     if chemistry:
         return "chemistry appends its own rows after the Registry scalars; the two are not composed"
     if les:
@@ -283,6 +303,10 @@ class SuiteMadwrf:
         self.clock_offset = 0.0
         #: The checkpoint's ``madwrf`` entry on a resume (:meth:`restore`), or None.
         self.restart = None
+        #: A limited-area mesh's specified cells (bdyMaskCell > nRelaxZone) on the card, which the nudge skips as
+        #: WRF's does; None on a global mesh (:meth:`attach_limited_area`).
+        self.spec_cells = None
+        self.boundary = None
 
     # ------------------------------------------------------------------ before the dycore exists
     def extend_state(self, state):
@@ -369,6 +393,23 @@ class SuiteMadwrf:
         """``scalars()`` returns the dycore's live scalar block (the rows the PBL mixing reads)."""
         self.scalars = scalars
 
+    # ------------------------------------------------------------------ the limited-area specified zone
+    def boundary_rules(self):
+        """WRF's ``flow_dep_bdy`` (inflow 0) for each tracer row (woof.hex.undriven_species_boundary)."""
+        from ..undriven_species_boundary import SpeciesRule, ZERO_INFLOW
+        return tuple(SpeciesRule(row, name, ZERO_INFLOW, 0.0) for name, row in zip(self.names, self.tracer_rows))
+
+    def attach_limited_area(self, dycore) -> dict[str, Any]:
+        """Bind WRF's flow-dependent specified zone to the tracer rows on the route's one-card regional runtime and
+        take the specified cells the nudge skips; the receipt's ``boundary`` entry."""
+        from ..undriven_species_boundary import attach_rows_v842
+        label = f"&{GROUP} tracer rows"
+        receipt = attach_rows_v842(dycore, label, self.boundary_rules())
+        rule = dycore.regional_v841.undriven_species_boundary
+        self.boundary = (rule, label)
+        self.spec_cells = rule.geometry["spec"]
+        return receipt
+
     # ------------------------------------------------------------------ module_initialize_real.F:4868-4873
     def initialize(self, scalars):
         """Init_madwrf_tracers: tr_qc/tr_qi/tr_qs = qc/qi/qs of the state the forecast starts from."""
@@ -377,12 +418,23 @@ class SuiteMadwrf:
 
     # ------------------------------------------------------------------ solve_em.F:3641-3656
     def nudge(self, scalars, *, dt, seconds_since_start):
-        """Cloud_tracer_nudge on the Registry's qc/qi/qs rows; True when the step was inside the window."""
+        """Cloud_tracer_nudge on the Registry's qc/qi/qs rows; True when the step was inside the window.
+
+        On a limited-area mesh the specified cells keep their words: WRF's nudge loops over the tile narrowed by
+        ``sz = spec_zone`` (solve_em.F:3797-3818), and the kernel is pointwise, so holding those cells' words
+        across the launch is the same as skipping them."""
         from woof.core.madwrf import cloud_tracer_nudge_device, minutes_since_start
+        spec = self.spec_cells
+        held = None
+        if spec is not None and int(spec.size):
+            held = [scalars[row][:, spec].copy() for row in self.water_rows]
         applied = cloud_tracer_nudge_device(
             *(scalars[row] for row in self.water_rows), *(scalars[row] for row in self.tracer_rows),
             dt, self.options.dt_relax, self.options.dt_nudge,
             minutes_since_start(seconds_since_start + self.clock_offset))
+        if held is not None and applied:
+            for row, words in zip(self.water_rows, held):
+                scalars[row][:, spec] = words
         self.nudged_steps += int(bool(applied))
         return applied
 
@@ -435,7 +487,13 @@ class SuiteMadwrf:
             self.pbl_rates = cp.asarray(np.ascontiguousarray(rates))
 
     def receipt(self) -> dict[str, Any]:
-        return {**self.options.receipt(), "nudged_steps": self.nudged_steps, "pbl_mixed_calls": self.mixed_steps,
-                "route": "mpas-suite (tracer rows after the Registry scalars; MPAS scalar transport; "
-                         "WRF Cloud_tracer_nudge before the microphysics"
-                         + ("; WRF post-PBL tracer diff4d on kzh" if self.options.tracer_pblmix else "") + ")"}
+        out = {**self.options.receipt(), "nudged_steps": self.nudged_steps, "pbl_mixed_calls": self.mixed_steps,
+               "route": "mpas-suite (tracer rows after the Registry scalars; MPAS scalar transport; "
+                        "WRF Cloud_tracer_nudge before the microphysics"
+                        + ("; WRF post-PBL tracer diff4d on kzh" if self.options.tracer_pblmix else "")
+                        + ("; WRF flow_dep_bdy specified zone, nudge skips it" if self.boundary is not None else "")
+                        + ")"}
+        if self.boundary is not None:
+            rule, label = self.boundary
+            out["boundary"] = rule.rows_receipt(label)
+        return out
