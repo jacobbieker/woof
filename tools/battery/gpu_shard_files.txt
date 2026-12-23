@@ -2499,6 +2499,7 @@ tests/test_hex_simplified_numerics.py
 tests/test_hex_spp_gpu.py
 tests/test_hex_surface_inputs_gpu.py
 tests/test_hex_topo_shading.py
+tests/test_hex_topo_shortwave_v842_gpu.py
 tests/test_hex_var_h3.py
 tests/test_hex_var_h4a.py
 tests/test_hex_var_h7.py
