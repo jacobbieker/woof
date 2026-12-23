@@ -134,7 +134,7 @@ _CONFIGS = {
 }
 
 
-def _gpu(columns: np.ndarray, cfg: dict, precision: str, dump: Path):
+def _gpu(columns: np.ndarray, cfg: dict, precision: str, dump: Path, **switches):
     cp = pytest.importorskip("cupy")
     st = gs.GfsSurfaceSettings(
         frac_grid=bool(cfg["frac_grid"]), ivegsrc=cfg["ivegsrc"], isot=cfg["isot"],
@@ -142,7 +142,7 @@ def _gpu(columns: np.ndarray, cfg: dict, precision: str, dump: Path):
         lseaspray=bool(cfg["lseaspray"]), nstf_name1=cfg["nstf_name1"], lheatstrg=bool(cfg["lheatstrg"]),
         h0facu=cfg["h0facu"], h0facs=cfg["h0facs"], min_seaice=cfg["min_seaice"],
         min_lakeice=cfg["min_lakeice"], opt_diag=cfg["opt_diag"], lsm_is_noahmp=bool(cfg["lsm_is_noahmp"]),
-        precision=precision)
+        precision=precision, **switches)
     n = columns.shape[1]
     g = gs.GfsSurface(n, st)
     g.S[...] = cp.asarray(columns, dtype=g.dtype)
@@ -205,3 +205,17 @@ def test_binary32_path_stays_inside_its_precision(tmp_path):
         big = np.abs(r[ok]) > 1e-3 * np.abs(r[ok]).max()
         rel = np.abs(g[ok] - r[ok])[big] / np.abs(r[ok])[big]
         assert rel.max() < tol, (name, float(rel.max()))
+
+
+@pytest.mark.parametrize("coupled", (False, True))
+@pytest.mark.parametrize("config", sorted(_CONFIGS))
+def test_coupling_switches_give_the_recorded_cuda_words(tmp_path, config, coupled):
+    """Final-stage binary64 words, switches off and on, equal those recorded on CUDA; also on Metal."""
+    pytest.importorskip("cupy")
+    with np.load(Path(__file__).parent / "data" / "gfs_surface_coupling_words.npz") as z:
+        columns, expected, other = z["columns"], z[f"{config}_{int(coupled)}"], z[f"{config}_{int(not coupled)}"]
+    assert not np.array_equal(expected, other, equal_nan=True)
+    got = _gpu(columns, _CONFIGS[config], "double", tmp_path, cplflx=coupled, cplice=coupled, use_oceanuv=coupled)
+    got = got[max(got)]
+    diff = [f for i, f in enumerate(gs.FIELDS) if not np.array_equal(got[i], expected[i], equal_nan=True)]
+    assert not diff, f"fields differ from CUDA's words: {diff}"
