@@ -46,6 +46,9 @@ def test_the_rule_picks_convection_permitting_on_every_mesh_and_says_why():
     (["--physics=slope_rad=1", "--physics=config_pbl_scheme=bl_ysu"], False),
     (["--physics=slope_rad=1", "--physics-suite=arwen_mpas_column"], False),
     (["--physics=ghg_input=1", "--convection=gf"], False),
+    (["--physics=aer_opt=1"], True),
+    (["--physics=solar_tsi_opt=1", "--physics=solar_tsi_mode=absolute"], True),
+    (["--physics=aer_opt=1", "--physics-namelist=namelist.atmosphere"], False),
 ])
 def test_ensure_adds_the_default_only_when_no_physics_is_named(flags, defaulted):
     out = physics_default.ensure(flags)
@@ -363,11 +366,19 @@ def test_door_step_keeps_a_suite_deck_step_only_under_the_mesh_limit():
 def test_wrf_addon_keys_are_the_routes_own_add_on_keys_and_keep_the_default_suite():
     """WRF options the MPAS suite route lays on any suite name no physics (user decision 2026-12-23): the list is the
     route's own key sets, so a key added there must be added here on purpose."""
-    from woof.hex.mpasphys import swint_v842, topo_shortwave_v842, wrf_radiation_v842
+    from woof.hex.mpasphys import (aerosol_rad_v842, solar_forcing_v842, swint_v842, topo_shortwave_v842,
+                                   wrf_radiation_v842)
     from woof.hex.mpasphys.forecast_v842 import native_route
 
     assert physics_default.WRF_ADDON_KEYS == {*topo_shortwave_v842.KEYS, *wrf_radiation_v842.KEYS,
-                                              *swint_v842.KEYS}
+                                              *swint_v842.KEYS, *aerosol_rad_v842.KEYS,
+                                              *solar_forcing_v842.TSI_KEYS}
+    # alb_sol needs config_sfc_albedo, which the default suite does not carry: it still names physics
+    assert physics_default.names_physics(["--physics=alb_sol=1"])
+    run = _forecast_namespace("--physics", "aer_opt=1")
+    assert physics_default.apply(run)["suite"] == "convection_permitting"
+    config, _ = native_route(run, default_mode="correct")
+    assert config is not None
     run = _forecast_namespace("--physics", "slope_rad=1")
     assert physics_default.apply(run)["suite"] == "convection_permitting"
     config, _ = native_route(run, default_mode="correct")

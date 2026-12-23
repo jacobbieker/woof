@@ -168,11 +168,18 @@ def service_backend_keys() -> frozenset[str]:
 LAKE_SERVICE_KEYS = frozenset({"lake_state_source", "lake_state_path", "lake_state_accept_licence"})
 #: WRF ``&physics`` options that the MPAS suite route lays on top of whatever suite runs, choosing none of its schemes
 #: (user decision 2026-12-23): slope_rad / topo_shading / shadlen (mpasphys.topo_shortwave_v842.KEYS), ra_sw_eclipse /
-#: ghg_input (mpasphys.wrf_radiation_v842.KEYS) and swint_opt / couple_farms (mpasphys.swint_v842.KEYS, the WRF
-#: spellings of the swint/FARMS services whose backend selectors already name no physics).  ``--physics slope_rad=1``
-#: alone keeps the default MPAS suite, as a service selector does; beside any other physics choice nothing changes.
+#: ghg_input (mpasphys.wrf_radiation_v842.KEYS), swint_opt / couple_farms (mpasphys.swint_v842.KEYS, the WRF
+#: spellings of the swint/FARMS services whose backend selectors already name no physics), the RRTMG aerosol keys
+#: aer_opt and its aer_* knobs (mpasphys.aerosol_rad_v842.KEYS) and solar_tsi_opt with its source and mode
+#: (mpasphys.solar_forcing_v842.TSI_KEYS).  ``--physics slope_rad=1`` alone keeps the default MPAS suite, as a service
+#: selector does; beside any other physics choice nothing changes.  HRRR's alb_sol is not one: it needs
+#: config_sfc_albedo, a scheme setting the default suite does not carry, so it still names physics.
 WRF_ADDON_KEYS = frozenset({"slope_rad", "topo_shading", "shadlen", "ra_sw_eclipse", "ghg_input",
-                            "swint_opt", "couple_farms"})
+                            "swint_opt", "couple_farms",
+                            "aer_opt", "aer_type", "aer_aod550_opt", "aer_angexp_opt", "aer_ssa_opt", "aer_asy_opt",
+                            "aer_auxinput15_interval", "aer_aod550_val", "aer_angexp_val", "aer_ssa_val",
+                            "aer_asy_val", "aer_auxinput15",
+                            "solar_tsi_opt", "solar_tsi_source", "solar_tsi_mode"})
 
 
 def override_names_physics(text: Any) -> bool:

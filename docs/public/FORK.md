@@ -1938,7 +1938,9 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   refuses `&diagnostics` by name and says how to fix the request.
   WRF's add-on options that stack on any suite (`slope_rad`,
   `topo_shading`, `shadlen`, `ra_sw_eclipse`, `ghg_input`, `swint_opt`,
-  `couple_farms`) also keep the default MPAS suite: `--physics slope_rad=1`
+  `couple_farms`, `aer_opt` and its `aer_*` knobs, `solar_tsi_opt`,
+  `solar_tsi_source`, `solar_tsi_mode`; not `alb_sol`, which needs
+  `config_sfc_albedo`) also keep the default MPAS suite: `--physics slope_rad=1`
   alone runs that suite with it, and beside any other physics choice
   nothing changes;
 - surface inputs on the generic column seam: CLM lake, SLUCM urban on

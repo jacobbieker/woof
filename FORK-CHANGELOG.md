@@ -7,8 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
-- Hex: WRF's add-on options `slope_rad`, `topo_shading`, `shadlen`, `ra_sw_eclipse`, `ghg_input`, `swint_opt` and
-  `couple_farms` no longer count as naming the run's physics. `--physics slope_rad=1` alone (or any of them alone)
+- Hex: WRF's add-on options `slope_rad`, `topo_shading`, `shadlen`, `ra_sw_eclipse`, `ghg_input`, `swint_opt`,
+  `couple_farms`, `aer_opt` (with its `aer_*` knobs) and `solar_tsi_opt` (with `solar_tsi_source`, `solar_tsi_mode`)
+  no longer count as naming the run's physics. `--physics slope_rad=1` alone (or any of them alone)
   now runs the default MPAS suite with the option on; before, it took the WOOF column route. A run that names its
   physics any other way (a suite, a scheme key, a namelist, `--convection`, a backend) is unchanged.
 - Hex MPAS suite route: `--physics aer_opt=1` (Tegen climatology) and `aer_opt=2` (user aerosol,
