@@ -523,7 +523,7 @@ def _normalize_shape(shape):
 
 
 class _Flat:
-    """``a.flat``: the elements in C order, read and written by one integer or a slice."""
+    """``a.flat``: the elements in C order, read (as copies) and written by one integer or a slice."""
 
     def __init__(self, base):
         self.base = base
@@ -532,28 +532,42 @@ class _Flat:
         return self.base.size
 
     def __iter__(self):
-        return iter(self.base.ravel())
+        return iter(self.base.ravel().copy())
 
-    def _view(self, key):
-        """(array, key) that name the elements in the base's own memory."""
-        import operator
+    def _index(self, key):
+        """A slice as it is, an integer as an index of the base."""
+        if key is Ellipsis:
+            return slice(None)
         if isinstance(key, slice):
-            if not self.base.is_c_contiguous():
-                raise NotImplementedError("a slice of .flat needs a C-contiguous array")
-            return self.base.reshape(-1), key
+            return key
         n = operator.index(key)
         if not -self.base.size <= n < self.base.size:
             raise IndexError(f"index {n} is out of bounds for size {self.base.size}")
-        return self.base, tuple(int(i) for i in np.unravel_index(n % self.base.size, self.base.shape))
+        return tuple(int(i) for i in np.unravel_index(n % self.base.size, self.base.shape))
 
     def __getitem__(self, key):
-        array, key = self._view(key)
-        out = array[key]
-        return out.copy() if isinstance(key, slice) else out
+        key = self._index(key)
+        return (self.base.ravel() if isinstance(key, slice) else self.base)[key].copy()
 
     def __setitem__(self, key, value):
-        array, key = self._view(key)
-        array[key] = value
+        key = self._index(key)
+        if not isinstance(key, slice):
+            self.base[key] = value
+            return
+        count = len(range(*key.indices(self.base.size)))
+        if count == 0:
+            return
+        if np.ndim(value):                      # in C order, repeated or cut to the slice's length
+            from woof.backend import facade as cp
+            value = cp.asarray(value).ravel()
+            if value.size != count:
+                value = value[cp.asarray(np.arange(count) % value.size)]
+        if self.base.is_c_contiguous():
+            self.base.reshape(-1)[key] = value
+        else:
+            line = self.base.ravel().copy()
+            line[key] = value
+            self.base[...] = line.reshape(self.base.shape)
 
 
 class ndarray:

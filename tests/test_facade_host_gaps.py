@@ -122,6 +122,21 @@ def test_flat_reads_and_writes_the_arrays_own_memory(cp):
     want.flat[3:9:2] = 7
     assert cp.asnumpy(whole).tobytes() == want.tobytes()
     assert cp.asnumpy(whole.flat[2:5]).tobytes() == want.flat[2:5].tobytes()
+    # values run in C order and repeat, on views too; what was read stays as it was
+    first, part, items = whole.flat[0], whole.flat[:3], list(whole.flat)
+    old = want.copy()
+    for got, ref in ((whole, want), (whole[:, 1:, ::2], want[:, 1:, ::2]), (whole.T, want.T)):
+        for key, value in ((slice(None), np.float32([[1, 2], [3, 4]])), (slice(1, None, 3), [8, 9]), (..., 5),
+                           (slice(None), ref.copy() * 2)):
+            got.flat[key] = cp.asarray(value) if isinstance(value, np.ndarray) else value
+            ref.flat[key] = value
+            assert cp.asnumpy(whole).tobytes() == want.tobytes()
+        assert cp.asnumpy(got.flat[::-2]).tobytes() == ref.flat[::-2].tobytes()
+    whole.flat = cp.asarray(old.T)
+    want.flat = old.T
+    assert cp.asnumpy(whole).tobytes() == want.tobytes()
+    assert float(first) == old.flat[0] and cp.asnumpy(part).tobytes() == old.flat[:3].tobytes()
+    assert cp.asnumpy(items[4]).tobytes() == old.flat[4].tobytes()
 
 
 def test_repeat_takes_device_counts(cp):
