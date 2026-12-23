@@ -2102,6 +2102,18 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   cases (graded, terrain-driven and a global 120-30 km mesh) and the
   transition-band diagnostics. The step is set by the smallest cell, so
   a graded mesh costs about what its finest cells cost;
+- TKE that a boundary layer transports itself now reaches the hex dynamics:
+  EEPS (`bl_pbl_physics = 16`) and MYNN with `bl_mynn_tkeadvect = true`.
+  Both write it on the model state, which WRF's dynamics then transports.
+  Hex's physics works on a copy, and the change was not handed back, so
+  the transported TKE stayed at zero and the scheme started again from it
+  every step. MYNN's option has therefore weakened the mixing on hex
+  instead of adding transport in every release since 1.1.0, the first
+  that had it there; EEPS likewise. In a test of eight columns over 20
+  one-minute steps the exchange coefficient was 17 times (EEPS) and 9
+  times (MYNN) too small. The WRF route and MYNN's default (`false`) are
+  not affected. A column-route checkpoint made by an earlier build is
+  refused, as after any change to the physics seam;
 - an option matrix that runs generic-seam column options through a real
   hex forecast on CUDA and Metal. Every row runs, is refused by name
   with its reason, or records its failure: CAM radiation is refused on
