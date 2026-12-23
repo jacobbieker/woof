@@ -5446,6 +5446,11 @@ def _validate_wrf_hydro_payload(stored, header, driver):
         return
     if not incoming and metadata is None:
         if seam.restarts_from_file():
+            if getattr(seam.routing, "reservoir_da", None) is not None:
+                raise RestartMismatchError(
+                    "WRF-Hydro (--wrf-hydro) restart cannot continue: lake_option 3 reservoirs "
+                    "restarted from RESTART_FILE into a resumed forecast are not ported (their "
+                    "observation clock is the forecast's start)")
             return
         raise RestartMismatchError(
             "this run is coupled to WRF-Hydro (--wrf-hydro) but the restart carries no routing "
@@ -11026,6 +11031,9 @@ def _restore_driver(stored, header, state, driver, elapsed, asarray,
 
     wrf_hydro = getattr(driver, "wrf_hydro", None)
     wrf_hydro_meta = (header.get("driver") or {}).get("wrf_hydro")
+    if wrf_hydro is not None and wrf_hydro_meta is None:
+        # RESTART_FILE restarts the routing at the resume time (validated)
+        wrf_hydro.resume_from_file(elapsed)
     if wrf_hydro is not None and wrf_hydro_meta is not None:
         wrf_hydro.restore_checkpoint(
             wrf_hydro_meta,

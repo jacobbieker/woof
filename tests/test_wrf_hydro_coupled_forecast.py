@@ -730,7 +730,11 @@ def test_a_mismatched_resume_is_refused_by_name(tmp_path, monkeypatch):
     path.write_text(path.read_text().replace("RESTART_FILE = ''", "RESTART_FILE = 'HYDRO_RST.g'"))
     state, cfg, driver = _driver_run(tmp_path, monkeypatch, "h", namelist=path)
     assert driver.wrf_hydro.restarts_from_file()
+    start = driver.wrf_hydro.routing.start
     restart.restore_restart(uncoupled, state, cfg)
+    # WRF-Hydro's clock starts at the resume time, as a WRF restart's does
+    elapsed = restart.read_restart_header(uncoupled)["elapsed_seconds"]
+    assert driver.wrf_hydro.routing.now() == start + datetime.timedelta(seconds=round(elapsed))
 
 
 @pytest.mark.gpu

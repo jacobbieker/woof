@@ -13,7 +13,7 @@ the identity there):
   infxswgt, sfcheadsubrt, sh2owgt per layer and qstrmvolrt; with
   CHANRTSWCRT = 1 hlink, qlink1, qlink2 (and cvol for channel_option 3) on
   the links, resht, qlakeo and qlakei on the lakes and lake_inflort; the
-  bucket's z_gwsubbas (GWBASESWCRT 1/2) or the aquifer's HEAD
+  bucket's z_gwsubbas (GWBASESWCRT = 1 only, as WRF-Hydro) or the aquifer's HEAD
   (GWBASESWCRT = 3); and the global attributes his_out_counts,
   Restart_Time, Since_Date, DTCT, channel_only and channelBucket_only.  A
   dimension of length 0 is defined unlimited, as nf90_def_dim does with 0.
@@ -129,7 +129,7 @@ def write(c, path) -> None:
                          ("qlakeo", ("lakes",), _host(L.qlakeo)),
                          ("qlakei", ("lakes",), _host(L.qlakei))]
             rows.append(("lake_inflort", rt, _host(c.ostate.to_lake)))
-        if c.bucket is not None:
+        if c.cfg.gwbaseswcrt == 1:      # GWBASESWCRT 1 (or >= 4, not ported); not 2
             # w_rst_gwbucket_real: buf(basnsInd(k)) = z_gwsubbas(k)
             buf = np.zeros(s["basns"], F)
             buf[np.asarray(c.dom.buckets["basnsind"], np.int64) - 1] = _host(c.z_gw)
@@ -255,7 +255,7 @@ def read(c, path, *, rst_typ, gw_restart) -> dict:
                         put(target, get(name, s["lakes"]))
                 if cfg.subsurface or cfg.overland:
                     put(c.ostate.to_lake, get("lake_inflort"))
-            if c.bucket is not None and int(gw_restart) != 0 and s["basns"] > 0:
+            if c.cfg.gwbaseswcrt == 1 and int(gw_restart) != 0 and s["basns"] > 0:
                 data = get("z_gwsubbas", s["basns"])
                 if data is not None:
                     idx = np.asarray(c.dom.buckets["basnsind"], np.int64) - 1

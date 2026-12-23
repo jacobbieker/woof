@@ -348,6 +348,22 @@ class WrfHydroCoupled:
                            if since else self.start)
         self.out_counts = 1              # RESTART_IN_nc's MPP_LAND "temporary fix"
 
+    def resume_clock(self, elapsed_seconds) -> None:
+        """A forecast resumed from a checkpoint without routing state, the
+        routing restarted from RESTART_FILE: WRF-Hydro's clock starts at the
+        resume time, as a WRF restart's does (startdate = olddate = the
+        restart time).  lake_option 3's reservoirs read their observations
+        from the start they were built with, and are refused here."""
+        if self.reservoir_da is not None:
+            raise ValueError("lake_option 3 reservoirs (reservoir_da) restarted from RESTART_FILE "
+                             "into a resumed forecast: their observation clock is the forecast's "
+                             "start, not the resume time")
+        if not self.initial_output_pending or self.elapsed:
+            raise ValueError("the routing has already run; its clock cannot move")
+        self.start = self.start + timedelta(seconds=int(round(float(elapsed_seconds))))
+        if self.since_date < self.start and not self.restart_file:
+            self.since_date = self.start
+
     def dtct(self) -> np.float32:
         """nlst%DTCT: the diffusive wave's adaptive channel step, else DTRT_CH."""
         if self.channel is not None and not self.reaches:

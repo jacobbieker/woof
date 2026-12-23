@@ -311,6 +311,12 @@ class WrfHydroSeam:
             metadata["routing"], {k[8:]: v for k, v in arrays.items() if k.startswith("routing/")},
             asarray)
 
+    def resume_from_file(self, elapsed_seconds) -> None:
+        """A resumed forecast whose checkpoint holds no routing state, the
+        routing restarted from its RESTART_FILE: its clock starts at the
+        resume time."""
+        self.routing.resume_clock(elapsed_seconds)
+
     def restarts_from_file(self) -> bool:
         """Whether the hydro.namelist names a RESTART_FILE (HYDRO_RST)."""
         return bool(self.routing.restart_file)

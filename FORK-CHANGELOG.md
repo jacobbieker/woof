@@ -13,7 +13,9 @@ releases and is kept as upstream wrote it.
   stopped. A resume whose WRF-Hydro tree, routing options, grids, steps or domain differ is refused by name.
   WRF-Hydro's own `HYDRO_RST` files are written every `rst_dt` minutes and read from `RESTART_FILE`
   (`rst_typ`, `GW_RESTART`, `RSTRT_SWC`), bitwise against WRF 4.7.1's and 4.8.1's `hydro/`. Before this,
-  checkpoints of coupled runs and `RESTART_FILE` were refused. Runs without `--wrf-hydro` are unchanged.
+  checkpoints of coupled runs and `RESTART_FILE` were refused. A coupled run with `rst_dt > 0` (or `rst_dt <= 0`
+  across the first of a month) now writes those `HYDRO_RST` files into its output directory, as WRF-Hydro does;
+  `rst_bi_in`/`rst_bi_out = 1` are refused by name. Runs without `--wrf-hydro` are unchanged.
 
 - Fix: a `--nn` tap store that cannot be written (a full disk) now says which store, why, and that the recording
   is incomplete. It raised the storage library's own error. No result changes.
