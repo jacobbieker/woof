@@ -7,6 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- **Results change** for `woof fire-ideal` with firebrand spotting (`fs_firebrand_gen_lim > 0`): the landing risk
+  and likelihood are now filled at each history time, as in `woof run` and WRF. They stayed zero. The landing count
+  for history now covers one history interval instead of the whole run. Runs without spotting keep their words.
 - Metal: `cupy.repeat` by one count runs on the GPU instead of the host; RRTMG's shortwave uses it for the solar
   flux of the bands. Same words; a 6 h global hex forecast takes the same time.
 - WRF-Hydro opt-in: `--wrf-hydro-version wrf_481` (`[wrf_hydro] version`, `WOOF_WRF_HYDRO_VERSION`) follows WRF

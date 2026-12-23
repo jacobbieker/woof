@@ -58,6 +58,13 @@ and output cadence follow the existing restart compatibility contract.
 physics construction. Fixed-clock run length and history/restart alarms must
 lie on the configured timestep lattice.
 
+With firebrand spotting (`fs_firebrand_gen_lim > 0`) the landing risk and
+likelihood are computed in the step that ends on a history time, on WRF's
+history alarm, and the landing count for history then starts again. The last
+step also counts as one, because this command always writes a final frame;
+WRF writes none when the run stops between history times. Continue from a
+checkpoint taken at such a stop and the landing count starts from there.
+
 When moisture evolution is enabled with every surface-layer and land-surface
 scheme disabled, the original allocated T2/Q2 values have no producer and T2
 remains 0K. The corrected default supplies a near-ground atmospheric proxy:

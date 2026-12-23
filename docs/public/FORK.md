@@ -1012,6 +1012,13 @@ fields (area, burn mask, risk, likelihood) also ran on one GPU thread;
 they now run on parallel launches with the serial kernels' words. A
 138 x 138 x 60 fire case with firebrands steps in 22.6 to 24.4 ms instead
 of 31.2 to 32.4 ms on an A6000 (four interleaved pairs, same output words).
+`woof fire-ideal` now fills the landing risk and likelihood
+(`FS_FUEL_SPOTTING_RISK`, `FS_SPOTTING_LKHD`) at each history time, as
+`woof run` does; they stayed zero before. The fields that belong to them
+change too: `FS_COUNT_LANDED_HIST` and `FS_GEN_INST` start again after each
+frame, and `FS_FRAC_LANDED`, `FS_LANDING_MASK`, `FS_FIRE_AREA` and
+`FS_COUNT_RESET` are set. All other fields, and runs without spotting, keep
+their words.
 `woof.radtran`'s two-stream solver can opt in to an energy-conserving
 Lambert surface (`twostream_lambert flux`). By default it keeps libRadtran
 twostr's surface condition, which reflects 2/sqrt(3)*A*F; the opt-in reflects
