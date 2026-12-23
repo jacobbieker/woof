@@ -141,10 +141,14 @@ def _check_xbackend(label, result):
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("nz", [256, DEEP])
-def test_a_deep_column_to_1_hpa_is_finite_bounded_and_conserves_energy(nz):
+@pytest.mark.parametrize("nz, thin", [(256, False), (DEEP, False), (95, True), (DEEP, True)])
+def test_a_deep_column_to_1_hpa_is_finite_bounded_and_conserves_energy(nz, thin, monkeypatch):
+    """``thin``: 80 of every 95 layers in the lowest 1.6 km."""
     import cupy as cp
+    import test_physics_256_levels_gpu as columns
 
+    if thin:
+        monkeypatch.setattr(columns, "_faces", columns.thin_faces)
     data, out = _run(nz, cp)
     for name, value in out.items():
         assert np.isfinite(value).all(), name
@@ -177,7 +181,7 @@ def test_a_deep_column_to_1_hpa_is_finite_bounded_and_conserves_energy(nz):
     net_top = incoming + rswtoa
     np.testing.assert_allclose((net_top - gsw)[day], absorbed[day], rtol=1.5e-2,
                                atol=1e-3)
-    _check_xbackend(f"gsfcsw{nz}", out)
+    _check_xbackend(f"gsfcsw{nz}" + "-thin" * thin, out)
 
 
 @pytest.mark.gpu
