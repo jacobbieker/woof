@@ -2058,19 +2058,24 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   suite's `hpbl`;
 - WRF-Solar MAD-WRF's hydrometeor tracers (`madwrf_opt = 2`) on the MPAS
   v8.4.2 suite route (R2, one card, global mesh, CUDA or Metal; opt-in `&madwrf
-  config_madwrf_opt = 2` with `config_tracer_pblmix = 0`, or `--physics
-  config_madwrf_opt=2 --physics config_tracer_pblmix=0`). `tr_qc`, `tr_qi`
+  config_madwrf_opt = 2`, or `--physics config_madwrf_opt=2`). `tr_qc`, `tr_qi`
   and `tr_qs` are rows after the Registry scalars that ride MPAS's scalar
   transport. They start as the forecast's qc/qi/qs, which come from the first
   guess when it carries them. While the run is younger than
   `config_madwrf_dt_nudge` minutes, the WRF route's `Cloud_tracer_nudge`
-  kernel relaxes qc/qi/qs toward them before each microphysics call. Each
-  history frame carries the tracers. Refused by name: `madwrf_opt = 1`
-  (needs `mp_physics = 96`), `madwrf_cldinit` (metgrid's cloud
-  observations), WRF's default `tracer_pblmix = 1` (the post-PBL tracer
-  mixing is not run on the appended rows), Kessler or no microphysics, and
-  limited-area, multi-card, checkpointed, local-time-stepping, chemistry,
-  LES, SPPT/SKEB, IAU and nudging runs;
+  kernel relaxes qc/qi/qs toward them before each microphysics call. With
+  `config_tracer_pblmix = 1` (WRF's default), right after each PBL call
+  the WRF route's tracer `diff4d` (WRF's post-PBL tracer mixing) mixes the
+  tracer rows with the PBL's exchange coefficient (`kzh`), on the PBL's
+  `dz_p`, `rho_p` and step. The rates are held between PBL calls and enter
+  the tracer rows' sources as MPAS couples a PBL moisture rate
+  (`rate * rho_zz`). `config_tracer_pblmix = 0` leaves the tracers
+  advected only. Each history frame carries the tracers. Refused by name:
+  `madwrf_opt = 1` (needs `mp_physics = 96`), `madwrf_cldinit` (metgrid's
+  cloud observations), `tracer_pblmix = 1` with no PBL scheme, Kessler or
+  no microphysics, and limited-area, multi-card, checkpointed,
+  local-time-stepping, chemistry, LES, SPPT/SKEB, IAU, nudging and
+  runs on a backend without a GPU device (host);
 - WRF diffusion and advection settings (`diff_opt`, `khdif`, `kvdif`,
   `c_s`, `mix_full_fields` and the `*_adv_order` options) pass on hex
   only where MPAS-A runs the same operator (`diff_opt=0` with
