@@ -10,8 +10,11 @@ the hex mesh with the WRF route's own pieces rather than copies of them:
   ``dfi_accumulate_fields``, ``dfi_advance_coefficient``, ``dfi_reset_fields``), which are layout free;
 * the controls are held to WRF's limits (``woof.dfi_control.validate_dfi_controls``).
 
-Every selector runs on one card (CUDA, or Metal through the backend facade), fixed step, from a fresh start,
-as legs of the ordinary forecast.
+Every selector runs on one card (CUDA, or Metal through the backend facade), at a fixed step over the filter
+window, from a fresh start, as legs of the ordinary forecast, on the MPAS suite route (``run_dfi``) and on the
+column route (``--physics-suite arwen_*``, ``run_column_dfi``; see the section at the end).  With
+``--adaptive-timestep`` DDFI's and TDFI's forecast, which starts fresh from the analysis, takes the adaptive step
+after the fixed-step legs (``fixed_step``), as WRF's DFI holds its step over the window.
 
 DFL (``dfi_opt = 1``, digital filter launch; ``run_dfl``):
 
@@ -825,12 +828,18 @@ class StartInsert(_StartHooks):
         self.receipt_block: dict[str, Any] = {}
 
     def apply(self, state: Any, saved: Any, *, names: Any, init_path: Any):
+        if init_path is None or str(Path(init_path).resolve()) != self.init.get("path"):
+            raise ValueError(f"{self.path} starts a run from {self.init.get('path')}, not from {init_path}")
+        return self.apply_state(state, saved, names=names)
+
+    def apply_state(self, state: Any, saved: Any, *, names: Any):
+        """The swap without the init path check: the column route's door binds the leg's init itself (its
+        forward filter leg reads a copy of the init whose start is moved to the leg's clock)."""
+
         from .driver import DrySavedDiagnostics
         from .state import PrognosticState
 
         payload = self.payload
-        if init_path is None or str(Path(init_path).resolve()) != self.init.get("path"):
-            raise ValueError(f"{self.path} starts a run from {self.init.get('path')}, not from {init_path}")
         if (payload.get("init") or {}).get("sha256") != self.init.get("sha256"):
             raise ValueError(f"{self.path} was not formed from the init {self.init.get('path')}")
         if Fraction(payload["valid_seconds"]) != self.offset_seconds:
@@ -1003,28 +1012,81 @@ class BackwardLeg:
     def receipt(self) -> dict[str, Any]:
         return dict(self.receipt_block)
 
+    def run_column(self, *, host: Any, cache: Any, dt: float, steps: int) -> dict[str, Any]:
+        """The column route's backward leg: the dycore alone on the reversed analysis, built from the column run's
+        prepared host state (its physics is never built), then ``run``."""
+
+        import time
+
+        from .cuda_driver import CudaDryDycoreDriver
+        from .species_row import species_row_for_names
+        from .turbo_controls import fast_dycore_enabled
+
+        if fast_dycore_enabled():
+            raise ValueError("the digital filter's backward pass runs the plain dycore; unset the fast dycore switch")
+        prepared = host["prepared"]
+        names = list(host["scalar_names"])
+        config = self.dycore_config(column_dycore_config(host["config"]))
+        mesh, state, saved, profiles = self.reverse(
+            mesh=prepared.mesh, state=prepared.state, saved=prepared.saved_diagnostics,
+            profiles=prepared.reference_wind_profiles, limited_area=host.get("regional") is not None, resumed=False,
+            execution=None, scalar_names=names)
+        dycore = CudaDryDycoreDriver.from_host(
+            mesh, state, prepared.vertical, prepared.reference, config, saved_diagnostics=saved,
+            terrain_metrics=prepared.terrain_metrics, advection_coefficients=prepared.advection_coefficients,
+            kernel_cache=cache, reference_wind_profiles=profiles)
+        # The large-step recovery and the scalar sub-steps the route's own dycore takes (none at or above the anchors).
+        from .cuda_compensated_recovery import attach_compensated_recovery
+        from . import scalar_substep
+
+        attach_compensated_recovery(dycore)
+        scalar_substep.install(dycore)
+        started = time.perf_counter()
+        self.run(dycore, dt=dt, steps=steps, scalar_names=names, mesh=mesh,
+                 mass_loading=int(species_row_for_names(names).n_mass_loading))
+        self.receipt_block["route"] = "column (MPAS-A v8.4.1 dycore alone; the column physics is not built)"
+        seconds = time.perf_counter() - started
+        return {"dfi_backward": self.receipt(), "walls": {"integration_seconds": seconds, "steps": int(steps)},
+                "snapshot_files": {}}
+
 
 def door_refusal(arguments: Any, options: DfiOptions | None = None) -> str | None:
     """Why this run cannot take the filter's legs; None when it can."""
 
+    adaptive = getattr(arguments, "adaptive_timestep", None) not in (None, False, (), "", "off")
+    if adaptive and (options is None or options.dfi_opt == 1):
+        # DDFI's and TDFI's forecast starts fresh from the analysis and takes the adaptive step (adaptive_legs).
+        return ("--adaptive-timestep with dfi_opt = 1 (DFL): DFL's forecast resumes the filter leg's checkpoint at "
+                "the window midpoint, and an adaptive run does not resume a fixed-step checkpoint; use dfi_opt = 2 "
+                "(DDFI) or 3 (TDFI), whose filter legs run at the fixed step and whose forecast starts fresh from the "
+                "analysis on the adaptive step, as WRF's DFI runs its window at a fixed step")
     named = [(flag, key) for flag, key in (
         ("--restart-from", "restart_from"), ("--da-analysis", "da_analysis"),
-        ("--adaptive-timestep", "adaptive_timestep"), ("--iau-increment", "iau_increment"),
-        ("--iau-analysis", "iau_analysis"), ("--iau-window-seconds", "iau_window_seconds"),
-        ("--samehost-devices", "samehost_devices"), ("--hosts", "hosts"),
-        ("--fullstep-local-timestep", "fullstep_local_timestep"), ("--local-timestep", "local_timestep"))
+        ("--iau-increment", "iau_increment"),
+        ("--iau-analysis", "iau_analysis"), ("--iau-window-seconds", "iau_window_seconds"))
         if getattr(arguments, key, None) not in (None, False, (), "", "off")]
     if named:
         flags = ", ".join(flag for flag, _ in named)
-        return (f"the hex digital filter (--dfi-opt) runs from a fresh analysis on one card at a fixed step; "
-                f"{flags} is not run with it yet")
+        return (f"the hex digital filter (--dfi-opt) runs from a fresh analysis; {flags} is not run with it yet")
+    for flag, key in (("--samehost-devices", "samehost_devices"), ("--hosts", "hosts")):
+        if getattr(arguments, key, None) not in (None, False, (), "", "off"):
+            return (f"the hex digital filter runs on one card: {flag} splits the mesh into ranks with halos, and the "
+                    "filter's sums, the filtered start and DFL's midpoint checkpoint are formed on one card's whole "
+                    "mesh (the route's checkpoints are one-card only); drop " + flag)
+    for flag, key in (("--fullstep-local-timestep", "fullstep_local_timestep"), ("--local-timestep", "local_timestep")):
+        if getattr(arguments, key, None) not in (None, False, (), "", "off"):
+            return (f"the hex digital filter weighs one state per step on one clock, as WRF's filter does; {flag} "
+                    "advances each rate class on its own step, so between the shared landings the classes are at "
+                    "different times and no step's state exists to weigh; drop " + flag)
     from woof import backend
     name = backend.active() if hasattr(backend, "active") else "cuda"
     if name not in GPU_BACKENDS:
         return f"the hex digital filter runs on CUDA or Metal (mlx); this run's backend is {name}"
     from .fullstep_lts_admission import moving_region_requested
     if moving_region_requested():
-        return "the hex digital filter does not run with a moving region"
+        return ("the hex digital filter forms its state on one fixed mesh and inserts it into the same mesh; a moving "
+                "region remaps the run onto another mesh as it moves, so neither the filter's sums nor the start "
+                "survive a move; run the filter without the moving region")
     if options is not None and options.dfi_opt in (2, 3):
         if getattr(arguments, "lbc_dir", None) is not None:
             return (f"dfi_opt = {options.dfi_opt} ({SELECTOR_NAMES[options.dfi_opt]}) integrates backward from the "
@@ -1036,6 +1098,32 @@ def door_refusal(arguments: Any, options: DfiOptions | None = None) -> str | Non
         if getattr(arguments, "init", None) is None:
             return f"dfi_opt = {options.dfi_opt} starts every leg from the run's --init file, and this run names none"
     return None
+
+
+def fixed_step(leg: Any) -> Any:
+    """A filter or backward leg runs at the run's fixed step, as WRF's DFI holds its step over the filter window
+    (time_step_dfi); with --adaptive-timestep only DDFI's and TDFI's forecast, which starts fresh from the
+    analysis, takes the adaptive step."""
+
+    if getattr(leg, "adaptive_timestep", None) not in (None, "off"):
+        leg.adaptive_timestep = "off"
+        # An adaptive run names no --dt (woof.hex.adaptive_dt.refusal); its legs step at the adaptive step's first
+        # step (--adaptive-starting-dt), WRF's time_step, or else at the mesh row's step.
+        start = getattr(leg, "adaptive_starting_dt", None)
+        if getattr(leg, "dt", None) in (None, "auto", "row") and start not in (None, "", "auto"):
+            leg.dt = start
+    return leg
+
+
+def fixed_step_text(native_text: str, leg: Any) -> str:
+    """The MPAS suite route's namelist for a leg ``fixed_step`` gave a step: its config_dt is that step."""
+
+    dt = getattr(leg, "dt", None)
+    if dt in (None, "auto", "row") or getattr(leg, "adaptive_starting_dt", None) in (None, "", "auto") \
+            or str(dt) != str(leg.adaptive_starting_dt):
+        return native_text
+    from .mpasphys.forecast_v842 import set_namelist_options
+    return set_namelist_options(native_text, {"nhyd_model": {"config_dt": float(Fraction(str(dt)))}})
 
 
 def run_dfi(arguments: Any, native_config: Any, native_text: str, run: Callable[..., int]) -> int:
@@ -1181,6 +1269,8 @@ def run_backward_forward(arguments: Any, native_config: Any, native_text: str, r
     leg.checkpoint_hours = None
     leg.receipt = None
     leg.dfi_opt = None
+    fixed_step(leg)
+    leg_text = fixed_step_text(native_text, leg)
     # TDFI's backward result is the filtered state at the forward pass's start (the backward window's midpoint).
     leg._hex_dfi_backward = BackwardLeg(options, leg.out,
                                         valid_seconds=forward["start"] if options.dfi_opt == 3 else None)
@@ -1188,7 +1278,7 @@ def run_backward_forward(arguments: Any, native_config: Any, native_text: str, r
     print(f"digital-filter initialization: dfi_opt = {options.dfi_opt} ({name}), filter {options.dfi_nfilter}, "
           f"cutoff {options.dfi_cutoff_seconds} s: backward 0 s to {options.dfi_bckstop_seconds} s (dycore only"
           f"{', filtered' if options.dfi_opt == 3 else ''}) in {leg.out}", flush=True)
-    rc = run(leg, native_config, native_text)
+    rc = run(leg, native_config, leg_text)
     if rc:
         return rc
     started = leg.out / BACKWARD_NAME
@@ -1205,6 +1295,8 @@ def run_backward_forward(arguments: Any, native_config: Any, native_text: str, r
     filter_leg.checkpoint_hours = None
     filter_leg.receipt = None
     filter_leg.dfi_opt = None
+    fixed_step(filter_leg)
+    filter_text = fixed_step_text(filter_text, filter_leg)
     filter_leg._hex_dfi_insert = StartInsert(started, init=init, offset_seconds=forward["start"])
     filter_leg._hex_dfi_filter = DflFilter(options, filter_leg.out, window_seconds=forward["stop"] - forward["start"],
                                            valid_seconds=forecast_start, saturated=saturated)
@@ -1251,4 +1343,439 @@ def run_backward_forward(arguments: Any, native_config: Any, native_text: str, r
                        "analysis's (WRF carries those from the end of its forward pass)"])
     out.mkdir(parents=True, exist_ok=True)
     (out / RECEIPT_NAME).write_text(json.dumps(receipt, indent=2, default=str) + "\n")
+    return rc
+
+
+# ---------------------------------------------------------------------------
+# The column route (--physics-suite arwen_*: WOOF's column physics over MPAS-A's v8.4.1 dycore)
+# ---------------------------------------------------------------------------
+#
+# The same legs on the route's own driver (woof.hex.drivers.run_cuda_v841_forecast).  The route binds its mesh
+# constants once per process, so each filter or backward leg is a child ``woof hex forecast`` process
+# (``run_leg_process``) and the forecast after them is the door's own run.  Each leg's driver reads its pieces from
+# ``column_leg`` (a pickle named by COLUMN_LEG_ENV in a child; None on every run without the filter, which then
+# runs exactly as before):
+#
+# * DFL: the filter leg is the route's ordinary forecast over the window with its checkpoint at the midpoint
+#   (``--checkpoint-hours``), sampled after every committed step (``DflFilter``); the forecast leg resumes that
+#   checkpoint (``--restart-from``) with the dycore state swapped for the filtered one (``column_resume``).
+# * DDFI and TDFI: the backward leg builds the dycore alone on the reversed analysis (``BackwardLeg.run_column``:
+#   the column physics config's dycore settings, WRF's dfi_bck_init switches off) and writes no frames; the forward
+#   filter leg starts from a copy of the init whose start time is the backward result's valid time
+#   (``shifted_init``: the route reads its clock from the init), with the dycore state swapped at the fresh start
+#   (``column_fresh_start``); the forecast starts fresh from the analysis with the filtered state.
+#
+# The legs write beside --out, in ``<out>.dfi/`` (the route's driver creates its own output directory, so a leg
+# cannot sit inside the forecast's).  Declared differences from the MPAS suite route's legs: WRF's surface reset is
+# not applied (the column physics holds its land state inside the engine seam; DFL's land continues from the window
+# midpoint, DDFI's and TDFI's is the analysis's), and the forecast's first frame diagnoses its surface pressure from
+# the filtered state as every column-route frame does from the model state.
+
+COLUMN_LEGS_SUFFIX = ".dfi"
+#: Run shapes the column route's legs do not take (beside ``door_refusal``'s): each would be read differently by a
+#: leg than by the forecast it starts.
+COLUMN_REFUSED = (
+    ("--analysis", "analysis"), ("--jedi-background", "jedi_background"),
+    ("--background-hours", "background_hours"), ("--nudging", "nudging"),
+    ("--obs-nudging", "obs_nudging"), ("--tc-climate", "tc_climate"),
+)
+
+
+@dataclass
+class ColumnLeg:
+    """What one leg of the column route's filter hands the route's driver."""
+
+    filter: "DflFilter | None" = None
+    insert: Any = None
+    backward: "BackwardLeg | None" = None
+
+    @property
+    def writes_frames(self) -> bool:
+        """The backward leg integrates the dycore alone and writes no history frame."""
+
+        return self.backward is None
+
+
+_COLUMN_LEG: ColumnLeg | None = None
+
+
+#: The leg a child process of the column route's door runs: a pickle of its ``ColumnLeg`` (run_leg_process).
+COLUMN_LEG_ENV = "WOOF_HEX_DFI_COLUMN_LEG"
+
+
+def column_leg() -> ColumnLeg | None:
+    """The column-route DFI leg this process is running; None on every other run."""
+
+    global _COLUMN_LEG
+    if _COLUMN_LEG is None and os.environ.get(COLUMN_LEG_ENV):
+        with Path(os.environ[COLUMN_LEG_ENV]).open("rb") as stream:
+            leg = pickle.load(stream)
+        if not isinstance(leg, ColumnLeg):
+            raise ValueError(f"{os.environ[COLUMN_LEG_ENV]} is not a column-route digital-filter leg")
+        _COLUMN_LEG = leg
+    return _COLUMN_LEG
+
+
+class _ColumnLegScope:
+    def __init__(self, leg: ColumnLeg):
+        self.leg = leg
+
+    def __enter__(self) -> ColumnLeg:
+        global _COLUMN_LEG
+        if _COLUMN_LEG is not None:
+            raise RuntimeError("a column-route digital-filter leg is already running in this process")
+        _COLUMN_LEG = self.leg
+        return self.leg
+
+    def __exit__(self, *exc) -> None:
+        global _COLUMN_LEG
+        _COLUMN_LEG = None
+
+
+def column_leg_scope(leg: ColumnLeg) -> _ColumnLegScope:
+    return _ColumnLegScope(leg)
+
+
+def column_resume(leg: ColumnLeg, state: Any, saved: Any, *, checkpoint_path: Any, names: Any) -> tuple[Any, Any]:
+    """The DFL forecast leg's resume: the checkpoint's dycore state for the filtered one (host arrays)."""
+
+    if not isinstance(leg.insert, FilteredInsert):
+        raise ValueError("a digital-filter start state goes into a fresh start: this leg resumes a checkpoint")
+    return leg.insert.apply(state, saved, carrier_path=checkpoint_path,
+                            carrier=dict(time_seconds=float(state.time_seconds)), names=names)
+
+
+def column_fresh_start(leg: ColumnLeg, prepared: Any, *, names: Any) -> tuple[Any, Any]:
+    """DDFI's and TDFI's fresh starts: the prepared dycore state for the leg's (the door bound its init)."""
+
+    if not isinstance(leg.insert, StartInsert):
+        raise ValueError("the filtered DFL state goes into the forecast leg's resume, not a fresh start")
+    return leg.insert.apply_state(prepared.state, prepared.saved_diagnostics, names=names)
+
+
+def column_dycore_config(config: Any) -> Any:
+    """The column physics config's dycore settings as the plain v8.4.x dycore configuration.
+
+    The column config is the column physics' contract (its dycore step takes held physics tendencies every step);
+    the backward leg steps the dycore alone, as the MPAS suite route's backward leg does, so it takes the same
+    configuration class with the column run's own dycore settings."""
+
+    from dataclasses import fields as config_fields
+
+    from .mpasphys.config_v842 import NativeMpasDycoreConfigV842
+
+    values = {f.name: getattr(config, f.name) for f in config_fields(NativeMpasDycoreConfigV842)
+              if f.init and hasattr(config, f.name)}
+    return NativeMpasDycoreConfigV842(**values)
+
+
+
+
+def column_analysis_start(init: Any):
+    """The column route's analysis time: the init's config_start_time, else its first xtime (the route's rule)."""
+
+    from datetime import datetime
+
+    import netCDF4
+
+    from .netcdf_lock import NETCDF
+
+    with NETCDF, netCDF4.Dataset(str(init), "r") as dataset:
+        text = str(getattr(dataset, "config_start_time", "")).strip()
+        if not text and "xtime" in dataset.variables:
+            text = str(netCDF4.chartostring(np.asarray(dataset.variables["xtime"][0]))).strip()
+    if not text:
+        raise ValueError(f"the digital filter's legs start at times relative to the analysis, and {init} names no "
+                         "start (config_start_time or xtime)")
+    return datetime.strptime(text, "%Y-%m-%d_%H:%M:%S")
+
+
+def shifted_init(init: Path, target: Path, analysis: Any, offset_seconds: int) -> Path:
+    """A copy of ``init`` whose start (config_start_time and xtime) is ``offset_seconds`` from the analysis.
+
+    The column route reads its clock from the init; the forward filter leg of DDFI and TDFI starts at the backward
+    result's valid time, as WRF's forward pass starts at dfi_bckstop (TDFI: its midpoint)."""
+
+    import shutil
+    from datetime import timedelta
+
+    import netCDF4
+
+    from .netcdf_lock import NETCDF
+
+    when = (analysis + timedelta(seconds=int(offset_seconds))).strftime("%Y-%m-%d_%H:%M:%S")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_name(target.name + ".partial")
+    shutil.copyfile(init, partial)
+    with NETCDF, netCDF4.Dataset(str(partial), "a") as dataset:
+        if "config_start_time" in dataset.ncattrs():
+            dataset.setncattr("config_start_time", when)
+        if "xtime" in dataset.variables:
+            xtime = dataset.variables["xtime"]
+            width = int(xtime.shape[-1])
+            dataset.set_auto_chartostring(False)
+            row = np.zeros(width, dtype="S1")
+            row[:len(when)] = np.frombuffer(when.encode(), dtype="S1")
+            for index in range(int(xtime.shape[0])):
+                xtime[index] = row
+    os.replace(partial, target)
+    return target
+
+
+def column_refusal(arguments: Any, options: DfiOptions) -> str | None:
+    """Why the column route's legs cannot run this request; None when they can."""
+
+    named = [flag for flag, key in COLUMN_REFUSED if getattr(arguments, key, None) not in (None, False, (), "", "off")]
+    if named:
+        return (f"the hex digital filter on the column route (--physics-suite arwen_*) runs a plain forecast from "
+                f"its --init; {', '.join(named)} is not run with it yet")
+    legs = Path(str(Path(arguments.out).expanduser().absolute()) + COLUMN_LEGS_SUFFIX)
+    if legs.exists():
+        return (f"{legs} exists: the column route's digital-filter legs write there (beside --out); move it aside "
+                "or give another --out")
+    return None
+
+
+def _leg_arguments(arguments: Any, out: Path, *, hours: float, checkpoint_hours: Any) -> Any:
+    leg = copy(arguments)
+    leg.out = out
+    leg.scratch = None              # its own sibling scratch (<leg>.forecast-scratch)
+    leg.hours = hours
+    leg.checkpoint_hours = checkpoint_hours
+    leg.receipt = None
+    leg.no_products = True
+    leg.restart_from = None
+    leg._door_argv_source = getattr(arguments, "_door_argv", None)
+    leg._door_argv = None           # a leg is not the run `woof resume` continues
+    fixed_step(leg)
+    for key in ("dfi_opt", "dfi_namelist", *CONTROL_KEYS):
+        setattr(leg, key, None)
+    return leg
+
+
+def _forecast_arguments(arguments: Any) -> Any:
+    forecast = copy(arguments)
+    for key in ("dfi_opt", "dfi_namelist", *CONTROL_KEYS):
+        setattr(forecast, key, None)
+    return forecast
+
+
+#: The door flags a leg's command line drops from the run's (each takes one value): the filter's own, and what the
+#: leg names for itself.
+LEG_DROPPED_FLAGS = ("--dfi-opt", "--dfi-namelist", *("--" + key.replace("_", "-") for key in CONTROL_KEYS),
+                     "--out", "--scratch", "--receipt", "--hours", "--checkpoint-hours", "--restart-from", "--init",
+                     "--dt", "--adaptive-timestep", "--start-time")
+
+
+def leg_argv(argv: Any, leg: Any) -> list[str]:
+    """A leg's door command line: the run's, without the flags it names for itself, then the leg's own."""
+
+    if not argv:
+        raise ValueError("the column route's digital-filter legs run as child processes of the door's command "
+                         "line, and this run carries none")
+    out: list[str] = []
+    tokens = list(argv)
+    skip = False
+    for index, token in enumerate(tokens):
+        if skip:
+            skip = False
+            continue
+        name = token.split("=", 1)[0]
+        if name in LEG_DROPPED_FLAGS:
+            skip = "=" not in token
+            continue
+        if name == "--no-products":
+            continue
+        out.append(token)
+    out += ["--out", str(leg.out), "--hours", repr(float(leg.hours)), "--no-products"]
+    if getattr(leg, "checkpoint_hours", None):
+        out += ["--checkpoint-hours", str(leg.checkpoint_hours)]
+    if getattr(leg, "init", None) is not None:
+        out += ["--init", str(leg.init)]
+    if getattr(leg, "dt", None) not in (None, "auto", "row"):
+        out += ["--dt", str(leg.dt)]
+    if getattr(leg, "adaptive_timestep", None) is not None:
+        out += ["--adaptive-timestep", str(leg.adaptive_timestep)]
+    if getattr(leg, "start_time", None) is not None:
+        out += ["--start-time", str(leg.start_time)]
+    return out
+
+
+def run_leg_process(leg: Any, pieces: ColumnLeg) -> int:
+    """One leg of the column route's filter in a child process of the door.
+
+    THE BREAKAGE THIS PREVENTS: the column route binds its mesh by rebinding its driver's module constants once per
+    process (woof.hex.drivers.mpas_mesh_binding), so a second run in one process is refused ("the fingerprint did
+    not move").  Each leg is therefore its own ``woof hex forecast`` process, handed its pieces through
+    ``COLUMN_LEG_ENV``; the forecast after the legs is the door's own run."""
+
+    import subprocess
+    import sys
+
+    argv = leg_argv(getattr(leg, "_door_argv_source", None), leg)
+    carrier = Path(str(Path(leg.out)) + ".leg.pkl")
+    carrier.parent.mkdir(parents=True, exist_ok=True)
+    with carrier.open("wb") as stream:
+        pickle.dump(pieces, stream, protocol=pickle.HIGHEST_PROTOCOL)
+    env = dict(os.environ, **{COLUMN_LEG_ENV: str(carrier)})
+    print(f"digital-filter leg: {' '.join(argv)}", flush=True)
+    return int(subprocess.run([sys.executable, "-m", "woof.hex.cli", *argv], env=env, check=False).returncode)
+
+
+def run_column_dfi(arguments: Any, run: Callable[[Any], int],
+                   run_leg: Callable[[Any, ColumnLeg], int] = run_leg_process) -> int:
+    """``woof hex forecast --physics-suite arwen_* --dfi-opt N``: the selector's legs on the column route."""
+
+    init = getattr(arguments, "init", None)
+    namelist = getattr(arguments, "dfi_namelist", None)
+    if namelist is not None:
+        flags = [key for key in ("dfi_opt", *CONTROL_KEYS) if getattr(arguments, key, None) is not None]
+        if flags:
+            raise ValueError(f"--dfi-namelist names the filter's controls; drop "
+                             f"{', '.join('--' + key.replace('_', '-') for key in flags)} (one source, not two)")
+        options = options_from_namelist(Path(namelist), analysis=None if init is None else column_analysis_start(init))
+    else:
+        options = DfiOptions.from_arguments(arguments)
+    if options is None:
+        return run(_forecast_arguments(arguments))
+    if getattr(arguments, "preflight", False):
+        # A preflight reads the start and prices the card; the legs read the same start.
+        return run(_forecast_arguments(arguments))
+    refusal = door_refusal(arguments, options) or column_refusal(arguments, options)
+    if refusal is not None:
+        raise ValueError(refusal)
+    hours = getattr(arguments, "hours", None)
+    # The route resolves its step from the mesh row; the legs check the whole-step rules against it (bind).
+    validate(options, dt=None, run_seconds=None if hours is None else Fraction(str(hours)) * 3600)
+    legs = Path(str(Path(arguments.out).expanduser().absolute()) + COLUMN_LEGS_SUFFIX)
+    legs.mkdir(parents=True)
+    if options.dfi_opt == 1:
+        return _run_column_dfl(arguments, run, run_leg, options, legs)
+    return _run_column_backward_forward(arguments, run, run_leg, options, legs)
+
+
+def _column_receipt(arguments: Any, receipt: dict[str, Any]) -> None:
+    out = Path(arguments.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / RECEIPT_NAME).write_text(json.dumps(receipt, indent=2, default=str) + "\n")
+
+
+COLUMN_DIFFERENCES = [
+    "the column route holds its land state inside the column physics: WRF's surface reset (snow, canopy water, "
+    "skin, soil) is not applied; DFL's land continues from the window midpoint, DDFI's and TDFI's is the analysis's",
+    "WRF's hydrostatic rebalance after the reset is the dycore's diagnostic rebuild (MPAS's equation of state)",
+    "filtered variables are hex's prognostics (rho_zz, rho_zz*theta_m, rho_zz*u, rho_zz*w, scalars), not WRF's "
+    "(u, v, w, theta, ph, mu, moisture)",
+]
+
+
+def _run_column_dfl(arguments: Any, run: Callable[[Any], int], run_leg: Callable[[Any, ColumnLeg], int],
+                    options: DfiOptions, legs: Path) -> int:
+    passes, forecast_start = schedule(options)
+    leg = _leg_arguments(arguments, legs / FILTER_LEG, hours=options.dfi_fwdstop_seconds / 3600.0,
+                         checkpoint_hours=repr(forecast_start / 3600.0))
+    print(f"digital-filter initialization (column route): dfi_opt = 1 (DFL), filter {options.dfi_nfilter}, cutoff "
+          f"{options.dfi_cutoff_seconds} s: forward 0 s to {options.dfi_fwdstop_seconds} s in {leg.out}", flush=True)
+    rc = run_leg(leg, ColumnLeg(filter=DflFilter(options, leg.out)))
+    if rc:
+        return rc
+    carriers = sorted(Path(leg.out).glob("checkpoint.*.pkl"))
+    filtered = Path(leg.out) / FILTERED_NAME
+    if len(carriers) != 1 or not filtered.is_file():
+        raise RuntimeError(f"the DFL filter leg left {len(carriers)} checkpoints and "
+                           f"{'a' if filtered.is_file() else 'no'} filtered state in {leg.out}")
+    with filtered.open("rb") as stream:
+        payload = pickle.load(stream)
+    payload["checkpoint"] = dict(path=str(carriers[0].resolve()), sha256=_sha256(carriers[0]))
+    _write(filtered, payload)
+    forecast = _forecast_arguments(arguments)
+    forecast.restart_from = carriers[0]
+    print(f"digital-filter initialization: the forecast starts from the filtered state at +{forecast_start} s",
+          flush=True)
+    with column_leg_scope(ColumnLeg(insert=FilteredInsert(filtered))):
+        rc = run(forecast)
+    _column_receipt(arguments, dict(
+        schema="woof-hex-dfi-initialization/v1", route="column", options=options.receipt(), passes=passes,
+        forecast_start_seconds=forecast_start, legs=str(legs), filter_leg=str(leg.out),
+        checkpoint=payload["checkpoint"], filter=payload["filter"], forecast_rc=rc,
+        differences_from_wrf=["every other land, physics, stochastic and coupled-component field continues from "
+                              "the unfiltered integration at the midpoint (the route's checkpoint carries it)",
+                              *COLUMN_DIFFERENCES]))
+    return rc
+
+
+def _run_column_backward_forward(arguments: Any, run: Callable[[Any], int],
+                                 run_leg: Callable[[Any, ColumnLeg], int], options: DfiOptions, legs: Path) -> int:
+    passes, forecast_start = schedule(options)
+    if [p["backward"] for p in passes] != [True, False]:
+        raise RuntimeError(f"dfi_opt = {options.dfi_opt} has the passes {passes}; hex runs one backward and one "
+                           "forward pass")
+    backward, forward = passes
+    name = SELECTOR_NAMES[options.dfi_opt]
+    init_path = Path(arguments.init).resolve()
+    init = dict(path=str(init_path), sha256=_sha256(init_path))
+    analysis = column_analysis_start(init_path)
+
+    # 1. Backward: the dycore alone, from the analysis; no frames.
+    leg = _leg_arguments(arguments, legs / BACKWARD_LEG, hours=-options.dfi_bckstop_seconds / 3600.0,
+                         checkpoint_hours=None)
+    back = BackwardLeg(options, leg.out, valid_seconds=forward["start"] if options.dfi_opt == 3 else None)
+    print(f"digital-filter initialization (column route): dfi_opt = {options.dfi_opt} ({name}), filter "
+          f"{options.dfi_nfilter}, cutoff {options.dfi_cutoff_seconds} s: backward 0 s to "
+          f"{options.dfi_bckstop_seconds} s (dycore only{', filtered' if options.dfi_opt == 3 else ''}) in "
+          f"{leg.out}", flush=True)
+    rc = run_leg(leg, ColumnLeg(backward=back))
+    if rc:
+        return rc
+    started = Path(leg.out) / BACKWARD_NAME
+    if not started.is_file():
+        raise RuntimeError(f"the {name} backward leg left no state in {leg.out}")
+    _bind_init(started, init)
+    with started.open("rb") as stream:
+        saturated = pickle.load(stream).get("saturated")
+
+    # 2. Forward with physics over the filter window, from an init copy whose start is the backward result's time.
+    filter_leg = _leg_arguments(arguments, legs / FILTER_LEG, hours=(forward["stop"] - forward["start"]) / 3600.0,
+                                checkpoint_hours=None)
+    filter_leg.init = shifted_init(init_path, legs / f"init.start{forward['start']:+d}s.nc", analysis,
+                                   forward["start"])
+    filter_leg.start_time = None
+    filt = DflFilter(options, filter_leg.out, window_seconds=forward["stop"] - forward["start"],
+                     valid_seconds=forecast_start, saturated=saturated)
+    print(f"digital-filter initialization: forward {forward['start']} s to {forward['stop']} s (filtered) in "
+          f"{filter_leg.out}", flush=True)
+    rc = run_leg(filter_leg, ColumnLeg(filter=filt, insert=StartInsert(started, init=init,
+                                                                       offset_seconds=forward["start"])))
+    if rc:
+        return rc
+    filtered = Path(filter_leg.out) / FILTERED_NAME
+    if not filtered.is_file():
+        raise RuntimeError(f"the {name} filter leg left no filtered state in {filter_leg.out}")
+    _bind_init(filtered, init)
+    with filtered.open("rb") as stream:
+        payload = pickle.load(stream)
+
+    # 3. The forecast from the analysis, with the filtered state.
+    forecast = _forecast_arguments(arguments)
+    print(f"digital-filter initialization: the forecast starts from the filtered state at +{forecast_start} s",
+          flush=True)
+    with column_leg_scope(ColumnLeg(insert=StartInsert(filtered, init=init, offset_seconds=forecast_start))):
+        rc = run(forecast)
+    backward_receipt = Path(leg.out) / "dfi-backward-receipt.json"
+    _column_receipt(arguments, dict(
+        schema="woof-hex-dfi-initialization/v1", route="column", options=options.receipt(), passes=passes,
+        forecast_start_seconds=forecast_start, analysis=analysis.strftime("%Y-%m-%d_%H:%M:%S"),
+        window_centre_seconds=str(Fraction(forward["start"] + forward["stop"], 2)), legs=str(legs),
+        backward_leg=str(leg.out), filter_leg=str(filter_leg.out), init=init,
+        backward=(json.loads(backward_receipt.read_text()) if backward_receipt.is_file() else None),
+        filter=payload["filter"], forecast_rc=rc,
+        differences_from_wrf=[
+            "the backward pass integrates the reversed state forward (velocities and Coriolis reversed) with the "
+            "dycore's mixing and damping layers off, as WRF's dfi_bck_init; the column route's other dycore "
+            "attachments (w damping, obstacles, chemistry transport) are not built for it",
+            "the backward pass transports every scalar with the dycore's own transport (WRF moves water vapour "
+            "with moist_adv_dfi_opt)",
+            "the forecast starts fresh from the analysis; every land and physics field is the analysis's (WRF "
+            "carries them from the end of its forward pass)",
+            *COLUMN_DIFFERENCES]))
     return rc
