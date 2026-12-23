@@ -1707,7 +1707,7 @@
    "environment": {
     "GPUWM_NO_LOCAL_GPU": "1"
    },
-   "collected_total": 74893,
+   "collected_total": 74894,
    "files": {
     "tests/test_rrtmg_fast_sw_own_kernels.py": 4,
     "tests/test_fast_defaults_scope.py": 12,
@@ -1987,7 +1987,7 @@
     "tests/test_runtime_source_identity_recheck.py": 19,
     "tests/test_single_domain_runtime_source_identity_recheck.py": 40,
     "tests/test_netcdf_session_serialization.py": 27,
-    "tests/test_netcdf_process_start_race.py": 7,
+    "tests/test_netcdf_process_start_race.py": 8,
     "tests/test_wrfout.py": 33,
     "tests/test_vertical_remap.py": 28,
     "tests/test_offline_child_vertical.py": 16,

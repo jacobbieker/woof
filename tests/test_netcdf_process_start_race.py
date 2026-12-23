@@ -53,6 +53,19 @@ def test_the_wrfout_check_waits_too(tmp_path):
         child.wait()
 
 
+def test_a_frame_that_stays_locked_is_not_swept_aside(tmp_path, monkeypatch):
+    from woof.io import wrfout
+    frame = tmp_path / "wrfout_d01_2026-12-20_00:00:00"
+    _write(frame)                                # no completion attribute: unlocked, the sweep moves it
+    monkeypatch.setitem(ns.open_written.__kwdefaults__, "wait_s", 0.2)
+    with open(frame, "rb") as holder:
+        fcntl.flock(holder, fcntl.LOCK_EX)
+        with pytest.warns(RuntimeWarning, match="left in place, not checked.*still locked"):
+            assert wrfout.quarantine_orphan_wrfouts(tmp_path) == ()
+        assert frame.exists()
+    assert len(wrfout.quarantine_orphan_wrfouts(tmp_path)) == 1 and not frame.exists()
+
+
 def test_a_damaged_file_is_refused_at_once_and_a_lock_not_waited_for_without_end(tmp_path):
     path = tmp_path / "cut.nc"
     _write(path)
@@ -65,7 +78,7 @@ def test_a_damaged_file_is_refused_at_once_and_a_lock_not_waited_for_without_end
     _write(whole)
     with open(whole, "rb") as holder:
         fcntl.flock(holder, fcntl.LOCK_EX)
-        with pytest.raises(OSError, match=r"locked\.nc is still locked by another process after 0\.2 s") as error:
+        with pytest.raises(ns.StillLocked, match=r"locked\.nc is still locked by another process after 0\.2 s") as error:
             ns.open_written(whole, wait_s=0.2)
         assert error.value.errno == ns._HDF_ERROR
     with pytest.raises(FileNotFoundError):

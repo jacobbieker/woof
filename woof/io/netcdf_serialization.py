@@ -117,6 +117,10 @@ OPEN_WAIT_S = 5.0
 _HDF_ERROR = -101
 
 
+class StillLocked(OSError):
+    """A file another process kept locked for the whole wait: no evidence that the file is damaged."""
+
+
 def start_process(*args, **kwargs) -> subprocess.Popen:
     """``subprocess.Popen``, started between this process's netCDF sessions; the lock is not held while it runs."""
     held = NETCDF4_IO_LOCK.acquire(timeout=START_WAIT_S)
@@ -176,10 +180,10 @@ def open_written(path, *args, wait_s: float = OPEN_WAIT_S, **kwargs):
             if not _write_locked(path):
                 break
             if time.monotonic() >= deadline:
-                raise OSError(
+                raise StillLocked(
                     error.errno,
                     f"{path} is still locked by another process after {wait_s:g} s, so HDF5 will not open it. The "
-                    "file itself may be fine: open it again once that process has ended", str(path)) from error
+                    "file itself may be fine: open it again once that process has ended") from error
         time.sleep(0.01)
     # Not locked now; the lock may have gone between the open and the look at it, so this open decides.
     return netCDF4.Dataset(path, *args, **kwargs)
