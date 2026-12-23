@@ -11,6 +11,9 @@ releases and is kept as upstream wrote it.
   the distances at which a parcel's energy is used up, up and down, or to the last layer (`woof_e3sm_gotm_length_search = 'energy'`). GOTM's
   rise is one layer short and its search downwards has the wrong sign. With GOTM's length limit off, lengths in stable
   water become much shorter. Exact mode keeps E3SM's words.
+- Hex MPAS suite route: WRF-Solar MAD-WRF's cloud tracers (`config_madwrf_opt = 2`) also run on the Metal GPU.
+  They were refused on Metal by name.
+
 - WRF-Hydro opt-in: a forecast coupled to WRF-Hydro (`--wrf-hydro`) writes checkpoints and resumes from them.
   The checkpoint carries the whole routing state (soil and heads on the routing grid, channels, lakes and
   reservoirs, bucket and aquifer, accumulators, clocks). A resumed run takes the same words as one never
