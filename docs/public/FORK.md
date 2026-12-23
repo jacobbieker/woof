@@ -4154,7 +4154,8 @@ no value goes negative.
 ### Height-dependent resolution
 
 a partial-depth two-way nest, fine near
-the ground and coarser aloft, on WRF and (dry dynamics only) on MPAS; and
+the ground and coarser aloft, on WRF and (dynamics only, dry or moist,
+no column physics) on MPAS; and
 WRF's live vertical nesting (`vert_refine_method = 2`).  On WRF the band
 (`partial_nest = { k_top = ... }` on a child `[[domain]]`) runs on the
 idealized tree and on `woof go`'s real-data domain tree: map factors, the
