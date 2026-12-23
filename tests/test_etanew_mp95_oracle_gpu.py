@@ -53,8 +53,6 @@ def _compare_module():
 def _run_port(out: Path, *extra: str, strict: bool = True) -> None:
     env = dict(os.environ)
     env["GPUWM_WRF_EXACT"] = "1" if strict else "0"
-    # The suite pins strict in this process's environment; the port runs outside pytest and reads it.
-    env["GPUWM_NUMERICS"] = env["WOOF_NUMERICS"] = "strict" if strict else "fast"
     env["PYTHONPATH"] = os.pathsep.join(
         [str(ROOT)] + [p for p in env.get("PYTHONPATH", "").split(os.pathsep)
                        if p])
