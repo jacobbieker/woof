@@ -320,6 +320,7 @@ tests/test_wrf_hydro_gw2d_parity.py  needs the WRF-Hydro opt-in (WOOF_ENABLE_WRF
 tests/test_wrf_hydro_namelist.py  needs the WRF-Hydro opt-in (WOOF_ENABLE_WRF_HYDRO=1 and the UCAR-licensed source under optional/wrf_hydro, which no default build or wheel carries); a leg that opts in runs it (84a1aa221).
 tests/test_wrf_hydro_overland_parity.py  needs the WRF-Hydro opt-in (WOOF_ENABLE_WRF_HYDRO=1 and the UCAR-licensed source under optional/wrf_hydro, which no default build or wheel carries); a leg that opts in runs it (a4bef7971).
 tests/test_wrf_hydro_reservoir_da_parity.py  needs the WRF-Hydro opt-in (WOOF_ENABLE_WRF_HYDRO=1 and the UCAR-licensed source under optional/wrf_hydro, which no default build or wheel carries); a leg that opts in runs it (e13e752ac).
+tests/test_wrf_hydro_restart_parity.py  needs the WRF-Hydro opt-in (WOOF_ENABLE_WRF_HYDRO=1 and the UCAR-licensed source under optional/wrf_hydro, which no default build or wheel carries); a leg that opts in runs it against the opt-in's committed oracle fixtures.
 tests/test_wrf_hydro_subsurface_parity.py  needs the WRF-Hydro opt-in (WOOF_ENABLE_WRF_HYDRO=1 and the UCAR-licensed source under optional/wrf_hydro, which no default build or wheel carries); a leg that opts in runs it (edd7ade39).
 
 # woof go on the hex engine (woof.go_hex), end to end.
@@ -377,3 +378,6 @@ tests/test_streamed_analysis_refl_melting.py  is skipped under GPUWM_WRF_EXACT=1
 tests/test_lts_interface_damping_gpu.py  needs a CUDA device or Metal and WOOF_BACKEND=cuda or =mlx set before import; the device shard lists it, and it skips there unless the leg sets WOOF_BACKEND.
 tests/test_hex_var_window.py  its window cases need a CUDA device and WOOF_MPASJEDI_H7_DATA naming the oracle directory; the device shard lists it for its other cases, and the window cases skip there without the data.
 tests/test_cam_rad_v842_tables.py  its kernel case needs a CUDA device, a built librw_cam_tables, the pinned CAM tables, and either WOOF_CAM_V842_CAPTURE or gfortran with WOOF_MPAS_V842_SOURCE; the device shard lists it, and the case skips there without them.
+tests/test_nest_look_lts_metal.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (c0fae422a).
+tests/test_radtran_twostream_lambert.py  needs a host C++ compiler (clang++, g++ or c++) to build woof.radtran's host solver; any leg on a host with one runs it (c0b70ab4b).
+tests/test_netcdf_process_start_race.py  skips as a whole on Windows only: the race it tests needs the flock HDF5 takes on POSIX systems; every Linux and macOS leg runs it (23a11c848).

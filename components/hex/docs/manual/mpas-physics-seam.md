@@ -107,7 +107,9 @@ WRF route's per-band optics on MPAS's sounding (`woof.hex.mpasphys.aerosol_rad_v
 A global latitude-longitude file covers a global mesh, poles and date line included.
 Gridded records are put on the cells before the run starts, on one card and a fixed mesh,
 and a resumed run keeps the straight run's record times. `mp_thompson_aerosols` (MPAS's
-own `aer_opt = 3`) and FARMS are refused with them. No AOD diagnostic is published.
+own `aer_opt = 3`) and FARMS are refused with them, as is an `--nn` shortwave substitute. No AOD diagnostic is published.
+The optics take about 9.4 kB of device memory per cell at 55 levels during the shortwave call,
+and `aer_opt=1` keeps another 3.5 kB per cell for the run. Memory admission does not count them.
 
 WOOF-only Deng shallow cumulus and cumulus-radiation feedback
 (`woof.hex.mpasphys.shcu_deng_v842`; MPAS v8.4.2 has no shallow-convection scheme and

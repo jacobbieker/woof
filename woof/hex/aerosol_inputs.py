@@ -38,6 +38,18 @@ def run_offsets(cfg, run_seconds: float) -> list[float]:
     return [float(k * interval) for k in range(int(last // interval) + 1)]
 
 
+def record_files(settings, origin, stop) -> list[str]:
+    """The files :func:`stage_user_aerosol` reads for a run that began at ``origin`` and ends at ``stop``: the first
+    is also the donor grid's, a resumed run's included."""
+    from types import SimpleNamespace
+
+    from woof.core.aer_opt2 import auxinput15_name
+    cfg = SimpleNamespace(**settings, grid_id=1)
+    names = (auxinput15_name(cfg, origin, offset)[0]
+             for offset in run_offsets(cfg, (stop - origin).total_seconds()))
+    return list(dict.fromkeys(names))
+
+
 def _one_record(value, name, path):
     """One horizontal plane of a coordinate that may carry a Time dimension.  The grid does not move between
     records, so a multi-record file's records must agree; the first is the grid."""

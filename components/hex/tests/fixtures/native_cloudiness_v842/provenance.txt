@@ -1,0 +1,25 @@
+Native MPAS-A v8.4.2 driver_cloudiness words on cloudiness calls captured from resident hex forecasts.
+
+Captures (2026-12-23, RTX 3070 sm_86, woof branch hex-r2-thompson-cloudfrac): three resident CUDA forecasts of the x1.2562
+mesh (2,562 cells, 55 levels, GFS 0.25 analysis 2026-12-20 00Z), --physics-suite convection_permitting (correct mode),
+--dt 300 --hours 2, WOOF_HEX_MPAS_RESIDENT=1, one per --physics config_radt_cld_scheme = cld_incidence, cld_fraction,
+cld_fraction_thompson.  Radiation every 30 min: 4 cloudiness calls per run (itimestep 1, 7, 13, 19).
+components/hex/tools/native_cloudiness_fixture.py capture saved each hex-cuda cloudiness slot call (inputs and outputs).
+
+Native words: components/hex/tools/build_native_cloudiness_deck.sh in the wrf-oracle:u2404 container
+(GNU Fortran 13.3.0, the MPAS-8.4.2 tree built by `build.sh mpas`, single precision), linked against that build's own
+module_mp_thompson_cldfra3.o and libdycore.a; the private driver_cloudiness pieces are MPAS's unchanged lines.
+  mpas_atmphys_driver_cloudiness.F   f7615eafc362e806184378c26404d6cf0b82f070b2c13e0b0801ed84232e6ac9
+  module_mp_thompson_cldfra3.F       81bfff2bec510bb6e88f328ee4e2aa83e7c00209c52041521c81342cbaef940c
+  module_mp_thompson_cldfra3.o       6397e8e98ee640c4d485d969aecb264994e61e30926cdc5e92e4ba167d9feba9
+  mpas_atmphys_functions.F           2cf3763c2781468ed59134acecfeb04a903859356ab30c18d48e595e5688e37e
+
+Whole calls: 12 calls x 850,584 words (diag cldfrac, cldfrac_p, qvrad/qcrad/qirad/qsrad, dx, xland over all 2,562
+cells), 0 differing words for each scheme (native_cloudiness_fixture.py compare).
+
+The fixture keeps 64 columns of the second and last call of each scheme (the most partial cloud, cloud and
+cal_cldfra3 condensate adjustment, plus land and seeded random columns), inputs and native words
+(native_cloudiness_fixture.py fixture).
+  cld_incidence.npz          41511ca07bcadd515b4eca8de51b8fc47d1c4108fb687d2ee1982b8666b43c71
+  cld_fraction.npz           c5bca7615faa7131291ea9bc17cfb0cc4bc0acc77bd45ae8dc0a70881df70c2d
+  cld_fraction_thompson.npz  bb76ba6825ba734711f2711a687fff4a043c3893058df0d789ee6d19aebc6365
