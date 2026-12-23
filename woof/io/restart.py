@@ -1937,6 +1937,10 @@ RADIATION_CALLABLE_CONTAINERS = frozenset({
     # call workspaces. inputs is the adapter's fully overwritten pack.
     "column", "inputs",
     "chunk_workspace",
+    # RTE+RRTMGP's table-bounded pressure and temperature columns inside a
+    # captured graph (RRTMGPRadiation._gas_bound_out): scratch, overwritten by
+    # every firing before the kernels read it; eager radiation never makes it.
+    "_gas_bound_buffers",
     # Legacy-RRTMG adapter containers, all rebuild-on-load: _C (the LW
     # coefficient dict) and _sw_tables/_cuda_sw/_ozone_climo are
     # digest-checked deterministic loads of packaged assets performed at
