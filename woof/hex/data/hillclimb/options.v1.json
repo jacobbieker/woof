@@ -99371,7 +99371,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "opt-in Fitch turbine drag and TKE on the region's interior cells (MPAS suite route, MYNN, one card); a turbine beyond the cut or in the boundary zone is refused by name, so give a table trimmed to the region (the national uswtdb inventory is refused on a region)",
+   "description": "opt-in Fitch turbine drag and TKE on the region's interior cells (MPAS suite route, MYNN, one card); the national uswtdb inventory is cropped to those cells (the counts kept and dropped are in the run's WIND_FARMS receipt), while a TABLE's turbine beyond the cut or in the boundary zone is refused by name",
    "gradient": {
     "available": false
    },

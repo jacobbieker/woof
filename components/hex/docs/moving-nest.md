@@ -168,7 +168,9 @@ convection_permitting with every scheme on the GPU, 2 h, one 357 km move at 1 h)
   the landing check. Members on disk are reused only at exactly the chosen centre. The setting is kept in
   `controller.json` with `--check-minutes`, `--reuse-km`, `--anticipate-moves` and `--anticipate-hours`; a resume
   continues with it and refuses others.
-@@REP@@
+  Measured on CUDA (A6000; 16,798 cells, steps of 75, 150 and 300 s, 4.5 h, moves at 0.5, 1.5, 2.5 and 3.5 h):
+  with members ready at once and with members made 60 s late, all 30 frames are identical; the late run waited
+  47, 54, 64 and 58 s.
 - `woof hex moving check` (the same remap and dycore) passes: worst jolt 1.017.
 - Post-move jolt against a fixed-region run of the same case, per 225 s step: the largest surface
   pressure tendency is 1.38 times the fixed run's over the first 15 minutes and 0.69 times over
