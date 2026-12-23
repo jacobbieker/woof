@@ -782,7 +782,7 @@ Tests:
 - The L1 gate, `test_l1_two_outer_loops_against_wrfda`
   (`WOOF_WRFDA481_4DVAR_L1_DIR` or `WOOF_WRFDA471_4DVAR_L1_DIR` =
   `tools/wrfda_oracle/run_4dvar.sh l1`'s run
-  directory (`VER=4.8.1` or `4.7.1`), `MAX_EXT_ITS` 1 or 2; CUDA, `WOOF_TEST_VAR4D_BACKEND=cuda`;
+  directory (`VER=4.8.1` or `4.7.1`), `MAX_EXT_ITS` 1 or 2; `WOOF_TEST_VAR4D_BACKEND` `cuda`, `host` or `mlx` (a host child);
   `tests/_var4d_l1.py`). L1 is the tutorial case (2008-02-05 12-18Z, 7
   slots) with no physics and `diff_opt 0`, on WRF's default dynamics
   (`damp_opt 3`, `emdiv 0.01`, `moist_adv_opt 1`), which P3a's window
