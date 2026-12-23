@@ -97,6 +97,9 @@ CHEM_CHANGED_VALUES = {
     "inventory_temporal_profiles": "none",
     # The fire diurnal profile from geostationary FRP (default "solar").
     "fire_diurnal_profile": "geo_frp",
+    # WRF's simple Guenther biogenics on (default 0) and their cadence.
+    "bio_emiss_opt": 1,
+    "bioemdt": 30.0,
 }
 
 
