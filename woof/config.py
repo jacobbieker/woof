@@ -9165,6 +9165,11 @@ def validate_chem_config(cfg) -> None:
         if isinstance(value, bool) or not isinstance(value, int):
             raise ConfigurationRefused(f"{name} must be an integer (WRF declares it an "
                              f"integer namelist key), got {value!r}.")
+    from woof.namelist_chem import unported_switch_refusal
+    for name in ("biomass_burn_opt", "seas_opt"):
+        why = unported_switch_refusal(name, getattr(cfg, name), sets)
+        if why:
+            raise ConfigurationRefused(why)
     option = cfg.chem_adv_opt
     if option not in CHEM_ADV_OPT_MODULES:
         raise ConfigurationRefused(
