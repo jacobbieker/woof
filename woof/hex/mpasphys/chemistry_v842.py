@@ -348,6 +348,10 @@ class SuiteChemistry:
                                   _prepare=lambda atmosphere, names, post_rk: self._columns(atmosphere))
         host = {'regional': None, 'prepared': SimpleNamespace(mesh=self.mesh), 'start_time_text': self.start_text}
         module.attach(backend, host, SimpleNamespace(atmosphere=dycore.atmosphere))
+        if self.restart is None and getattr(runtime, "coupling", "none") != "none":
+            # The start's state went to the physics pools before the chemistry existed, and the first history frame
+            # reads them: publish the numbers the coupling just wrote.
+            coupling.synchronize(dycore.atmosphere)
 
     def _attach_inputs(self):
         """The WOOF-ArWen route's attach (chem_transport.attach), on this route's grid authority."""

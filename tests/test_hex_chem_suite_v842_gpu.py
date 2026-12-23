@@ -99,7 +99,10 @@ def _suite(tmp_path, raw, area, *, restart=None, water=False, registry=REGISTRY,
     # ``columns``: the start's preparation, which attach reads when it fills prescribed rows
     holder = SimpleNamespace(columns=columns)
     chem._columns = lambda atmosphere: _prepared(holder.columns)
-    chem.bind(dycore=dycore, cache=None, coupling=SimpleNamespace(session=session, names=registry))
+    chem.published = []
+    chem.bind(dycore=dycore, cache=None, coupling=SimpleNamespace(
+        session=session, names=registry,
+        synchronize=lambda atmosphere: chem.published.append(cp.asnumpy(atmosphere.state.scalars))))
     if chem.mode == "wrf_chem":
         # the cells' own terrain, the lowest row of the (nVertLevels + 1, nCells) interfaces
         np.testing.assert_array_equal(cp.asnumpy(chem.runtime.state.ht).ravel(), TERRAIN)
@@ -384,6 +387,7 @@ def test_the_diagnose_coupling_writes_the_suites_thompson_numbers(tmp_path, monk
     check("start")
     start = cp.asnumpy(scalars[registry.index("nifa")])
     assert (start > 0).all()
+    assert [p[registry.index("nifa")].tobytes() for p in chem.published] == [start.tobytes()], "the first frame's pools"
     session.publish(seam._driver.fields, albedo=cp.full(NCOL, 0.2, cp.float32))
     session.pools["diag_physics", "gsw"] = cp.full(NCOL, 300.0, cp.float32)
     session.pools["diag_physics", "rainncv"] = cp.zeros(NCOL, cp.float32)
