@@ -100,6 +100,12 @@ def skip_fast_under_exact(numerics="fast"):
         pytest.skip("GPUWM_WRF_EXACT=1 is strict numerics")
 
 
+def modes():
+    """The modes a two-mode test compares: strict alone under GPUWM_WRF_EXACT=1."""
+    exact = "1" in (os.environ.get("GPUWM_WRF_EXACT"), os.environ.get("WOOF_WRF_EXACT"))
+    return ("strict",) if exact else ("fast", "strict")
+
+
 def select(numerics):
     """For a test's own child, after it has imported the test module (conftest pins strict there) and before
     its first compile: select the mode and prove it from inside."""
