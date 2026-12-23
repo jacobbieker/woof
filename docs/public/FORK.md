@@ -4647,9 +4647,9 @@ the parent's levels below, so that water is gone. With the key the parent's
 fallout through the interface enters the band's top level during the same
 parent step, species by species with the numbers (and, for 38, the graupel
 volume) that fall with them. It runs with Thompson (`mp_physics` 8, 28 or 38),
-Morrison (10), WSM6 (6), WSM7 (24), WDM7 (26) or Kessler (1) in band and parent, and with Kessler under
+Morrison (10), WSM6 (6), WSM7 (24), WDM6 (16), WDM7 (26) or Kessler (1) in band and parent, and with Kessler under
 Thompson 8, where everything enters as rain and the band's top level gives up
-the heat of fusion. WSM3 (3), WSM5 (4), WDM5 (14) and WDM6 (16) also take it
+the heat of fusion. WSM3 (3), WSM5 (4) and WDM5 (14) also take it
 when the key is set; the default is off there, and loading such a band says so. With any other scheme, and with Thompson 28's
 `thompson_version = "wrf_39_noaa"`, the default is off and `carry_fallout =
 true` is refused by name. **Use a full-depth nest for those schemes in
@@ -4679,6 +4679,7 @@ The other schemes in the same two storms, water error as a share of the rain:
 | hail-aware Thompson (38) | -36.4% / -0.2% / -0.1% | -79.4% / +0.9% / +1.4% |
 | WSM6 (6) | -77% / -2.4% / +0.5% | -185% / +2.2% / +2.8% |
 | WSM7 (24) | -23.9% / -1.9% / -0.1% | -61.2% / +1.0% / +0.5% |
+| WDM6 (16) | -19.4% / -0.9% / +0.5% | -196% / +6.0% / +5.1% |
 | WDM7 (26) | -22.7% / -0.04% / +0.2% | -111% / +3.4% / +3.0% |
 | WSM3 (3), off by default | -8.9% / +9.9% / +1.4% | -355% / -3.5% / +2.3% |
 | WSM5 (4), off by default | -5.6% / +4.6% / +0.7% | -191% / +5.6% / -8.8% |

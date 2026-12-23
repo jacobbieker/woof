@@ -72,9 +72,9 @@ def fields_of(mp: int) -> tuple:
 
 #: Schemes whose own column kernel sums the fallout, in :func:`fields_of`'s order.
 INLINE = (3, 4, 6, 14, 16, 24, 26)
-#: Carried when the key is set, and not by default: with 3, 4 and 14 a storm's
-#: water budget does not close, and 16 has no storm budget yet.
-NOT_BY_DEFAULT = (3, 4, 14, 16)
+#: Carried when the key is set, and not by default: a storm's water budget does
+#: not close with them.
+NOT_BY_DEFAULT = (3, 4, 14)
 #: The parent-state attribute that holds that kernel's arrays.
 INLINE_ATTR = "_mp_fall_inline"
 #: Set on a band's state when that kernel must keep what falls in its top levels.
@@ -84,7 +84,7 @@ OPEN_TOP_ATTR = "_mp_fall_open_top"
 #: supercell and a second storm (two-way, 1 km / 333 m, interface at 8.6 km).
 LOST_IN_STORMS = {
     3: ("WSM3", "9% and 355%"), 4: ("WSM5", "6% and 191%"), 6: ("WSM6", "77% and 185%"),
-    24: ("WSM7", "24% and 61%"), 26: ("WDM7", "23% and 111%")}
+    16: ("WDM6", "19% and 196%"), 24: ("WSM7", "24% and 61%"), 26: ("WDM7", "23% and 111%")}
 
 _TWO_LEVELS = ("carry_fallout with mp_physics {}: two bands with different k_top share columns "
                "of one parent, and its kernel measures at one level per column")
