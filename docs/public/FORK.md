@@ -2139,6 +2139,20 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   (5) and RUC (9) run on both backends, ungraded because the baseline
   has no run on that init; Pleim-Xiu (no `landusef` in the surface
   statics) and SSiB (3 levels) are refused by name.
+  A third file (`option-matrix-summer.json`) has the CUDA rows again on a
+  5 km, 149-level summer convection case (3,531 cells, 1 h). 90 of its 102
+  rows run within the baseline's budget tolerances and 11 are refused by name. New against the first file:
+  KF-CuP, RUC (on four soil levels, and on its own nine) and mp38 run.
+  EEPS stops with non-finite fields after 34 minutes; the cause is not
+  known. Rcongen (mp29) had no coefficient table on that machine.
+  Eta (mp95) and MAD-WRF (mp96) are left out: they were refused when the
+  file was made and are admitted since. So are `drag.gsl`,
+  `topo_wind.jimenez` and `urban.slucm`, for want of memory on the test machine. On their own soil levels, slab and
+  Pleim-Xiu run but fail the water budget: they evaporate about 47 and 38
+  times what the baseline's Noah-MP does. The hex route gives them no
+  moisture availability, so slab takes the default of 1, a wet surface
+  everywhere; that this explains Pleim-Xiu too is not shown. Treat both as
+  not usable on hex over land.
   Eta (mp95, species row qv, qt) and MAD-WRF (mp96, qv, qc, qi, qs) are
   no longer refused for their species row, which the recorded rows above
   predate. A row that does not begin qv, qc, qr reads the init species it
