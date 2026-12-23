@@ -571,7 +571,7 @@ def test_the_held_parent_keeps_its_words_below_the_interface():
     from woof.core.microphysics import apply as apply_microphysics
     from woof.core.nest_held import ATTR, window
     from woof.core.partial_nest_run import PartialNestCoupler
-    names = [n for n in WATER + ("ni", "nr", "thp")]
+    names = [n for n in WATER if n != "qh"] + ["ni", "nr", "thp"]      # Thompson 8 has no hail
     end, flux, start = {}, {}, {}
     for held in (False, True):
         nest = falling_band(8, 1, carry_fallout=True)
