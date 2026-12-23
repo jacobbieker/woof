@@ -614,7 +614,8 @@ class Controller:
         from .moving_members import read_stage
         self.init_source = read_stage(Path(a.casedir)).get('source', 'staged')
         self.rotation_source = self.member_rotation_source()
-        self.plan = self.plan_known_path()
+        # repeatable moves choose their own centres, a known path's too (RepeatableMoves.anticipate)
+        self.plan = self.plan_known_path() if self.repeatable is None else None
         if self.plan:
             self.event('path-plan', moves=[dict(at_seconds=p['at_seconds'], centre=p['centre']) for p in self.plan],
                        why='every frame of this target is known before the forecast runs; its members are '
