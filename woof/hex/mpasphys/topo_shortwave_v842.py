@@ -346,7 +346,9 @@ class TopoShortwaveService:
             raise RuntimeError("slope_rad=1: a checkpoint was sealed with the surface shortwave still adjusted")
         held = None
         if self.held is not None:
-            held = {name: np.array(self.held[name].get(), copy=True) for name in self.HELD_ARRAYS}
+            # The pool views' array module (CuPy, or the Metal and host facades): host copies for the carrier.
+            cp = self.session.device_pools.cp
+            held = {name: np.array(cp.asnumpy(self.held[name]), copy=True) for name in self.HELD_ARRAYS}
             held["declin"] = float(self.held["declin"])
         return dict(settings=dict(self.settings), held=held)
 
