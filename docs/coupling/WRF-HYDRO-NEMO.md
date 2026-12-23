@@ -205,7 +205,15 @@ Metal, and refuses what it does not port by name.
    checks that a run without the table calls the LSM exactly as before.
    On hex (`woof.hex.wrf_hydro_hex`) the routing keeps its LSM grid. The
    hex cells cross to it through a first-order conservative exchange
-   (`woof.hex.hydro_remap`), which uses exact great-circle overlaps. Grid
+   (`woof.hex.hydro_remap`), which uses exact great-circle overlaps. The
+   cells' areas are their polygons' areas. A mesh's declared `areaCell` must
+   agree with them to FP32 rounding. On a mesh stored in binary32 (such as
+   the distributed x1.2562 grid, where they differ by up to 3e-6), each
+   cell may differ by as much as its stored precision allows instead: a
+   first-order bound on how far the polygon area moves when each vertex
+   moves by half an ulp of its stored latVertex/lonVertex, plus half an ulp
+   of the stored areaCell. On a binary64 mesh that bound is about 1e-14, so
+   FP32 rounding still decides. Grid
    values are overlap-weighted means of the cells, and soil returns as the
    cells' share of the routing's change, so
    `sum_c A_c q_c = sum_g A_g q_g`. On a GPU backend the exchange runs on
