@@ -611,12 +611,16 @@ def test_hex_ruc_mosaic_columns_are_wrf_ruc_twin_columns():
         key: value for key, value in summary["step_words_differing"].items() if value}
 
 
+MAVAIL = np.float32([0.15, 0.3, 0.25, 0.1, 0.5, 0.3, 0.02, 1.0])
+
+
 def _slab_mapping(inputs=True):
     physics = dict(suite.MPAS_DEFAULT_PHYSICS, sf_surface_physics=1,
                    num_soil_layers=5)
     thc = np.float32([0.03, 0.04, 0.03, 0.05, 0.04, 0.03, 0.04, 0.05])
-    values = _mapping(physics, {"thermal_inertia": thc} if inputs else None)
+    values = _mapping(physics, {"thermal_inertia": thc, "mavail": MAVAIL} if inputs else None)
     values["land_surface_scheme"] = "slab"
+    values["physics"] = {**physics, "landuse_mavail": True}
     return values
 
 
@@ -629,9 +633,10 @@ def _px_mapping(inputs=True):
     soilcbot = np.zeros((16, NCOL), np.float32)
     soilcbot[5] = [0.5, 1.0, 0.25, 0.75, 0.5, 0.0, 1.0, 0.6]
     soilcbot[2] = 1.0 - soilcbot[5]
-    values = _mapping(physics, {"landusef": landusef, "soilcbot": soilcbot}
-                      if inputs else None)
+    values = _mapping(physics, {"landusef": landusef, "soilcbot": soilcbot,
+                                "mavail": MAVAIL} if inputs else None)
     values["land_surface_scheme"] = "pleim_xiu"
+    values["physics"] = {**physics, "landuse_mavail": True}
     values["surface_layer_scheme"] = "pleim_xiu"
     values["pbl_scheme"] = "acm2"
     return values

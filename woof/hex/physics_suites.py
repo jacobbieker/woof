@@ -689,6 +689,7 @@ def resolve_physics(
 
     from . import engine_registry
     from .solar_sites import SOLAR_KEYS, requested as solar_requested, solar_value
+    from .surface_inputs import MAVAIL_KEY
 
     table = load_table()
     options = table["options"]
@@ -743,6 +744,13 @@ def resolve_physics(
                                               f"{key}=true or false"))
             else:
                 recorded[key] = value
+        elif key == MAVAIL_KEY:
+            # Hex's own (woof.hex.surface_inputs): kept in the selection, never handed to the engine.
+            if not isinstance(value, bool):
+                refusals.append(OptionRefusal(key, value, "it is a switch", f"{key}=true or false"))
+                continue
+            settings[key] = value
+            recorded[key] = value
         elif key in SOLAR_KEYS:
             # Hex's own output switches (woof.hex.solar_sites): recorded,
             # never handed to the engine, whose RunConfig has no such field.
@@ -1140,7 +1148,13 @@ def _engine_profile(*, table, selectors, rows, settings, generation, frac_seaice
     # the constructor name and the receipt label exist for it.
     cumulus = rows["config_convection_scheme"]
     carried_cu = (cumulus.get("carried") or {}).get("convection")
-    plan_physics = dict(physics)
+    from .surface_inputs import MAVAIL_KEY, engine_physics
+    if MAVAIL_KEY in physics and int(physics.get("sf_surface_physics", 0)) not in (1, 7):
+        refusals.append(OptionRefusal(
+            MAVAIL_KEY, physics[MAVAIL_KEY],
+            "only the slab (sf_surface_physics = 1) and Pleim-Xiu (7) read it, and this run uses neither",
+            "one of those land surfaces, or leave it out"))
+    plan_physics = engine_physics(physics)
     if carried_cu is not None:
         convection = carried_cu
         decided = carried_cu

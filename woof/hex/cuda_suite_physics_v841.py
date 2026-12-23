@@ -597,6 +597,13 @@ def unnumbered_convective_ice(physics: Mapping[str, Any]) -> str | None:
     return refusal(int(physics.get("mp_physics") or 0), "on" if cu else "off")
 
 
+#: A checkpoint of a run that takes MAVAIL from LANDUSE.TBL says which rule its
+#: arrays hold, and the digest of the same run with ``landuse_mavail = false``.
+MAVAIL_RULE_KEY = "moisture_availability"
+MAVAIL_WITHOUT_KEY = "constructor_identity_without_mavail"
+MAVAIL_TABLE, MAVAIL_ONE = "LANDUSE.TBL", "1.0"
+
+
 @dataclass(frozen=True, slots=True)
 class SealedSuiteConstructorV841:
     """Complete, immutable constructor mapping for the selectable suite."""
@@ -606,6 +613,10 @@ class SealedSuiteConstructorV841:
     host_array_bytes: int
     n_soil_levels: int
     _seal: object = field(repr=False, compare=False)
+    #: this run's digest without its LANDUSE.TBL MAVAIL (None when it takes none)
+    identity_before_mavail: str | None = None
+    #: the run named ``landuse_mavail = true`` itself, not the mode's default
+    mavail_asked: bool = False
 
     @classmethod
     def from_mapping(cls, values: Mapping[str, Any]) -> "SealedSuiteConstructorV841":
@@ -825,7 +836,8 @@ class SealedSuiteConstructorV841:
         radiation_seconds = _positive_real("radiation_seconds", values["radiation_seconds"])
         surface_pbl_seconds = _positive_real("surface_pbl_seconds", values["surface_pbl_seconds"])
         scheme = values["cumulus_scheme"]
-        physics = dict(values["physics"])
+        from . import surface_inputs as _surface_inputs
+        physics = _surface_inputs.engine_physics(values["physics"])
         physics["cu_physics"] = convection_admission.cu_physics_for_constructor_scheme(scheme)
         notice = unnumbered_convective_ice(physics)
         if notice:
@@ -877,8 +889,6 @@ class SealedSuiteConstructorV841:
         # held to exactly the contract's set (woof.hex.surface_inputs): never
         # defaulted, never carried unread.  Empty for every selection that
         # reads none, and then absent from the sealed values and the digest.
-        from . import surface_inputs as _surface_inputs
-
         plan_config = getattr(plan, "config", None)
         if plan_config is None:
             # An engine plan that carries no resolved RunConfig (an older
@@ -891,7 +901,8 @@ class SealedSuiteConstructorV841:
             surface_extra: dict[str, Any] = {}
         else:
             surface_extra = _surface_inputs.seal(
-                plan_config, values.get("surface_inputs"), n_columns=ncol)
+                plan_config, values.get("surface_inputs"), n_columns=ncol,
+                table_mavail=_surface_inputs.takes_table_mavail(values["physics"], bool(correct)))
         # THE BREAKAGE THIS PREVENTS, both ways: a land surface sealed without
         # its soil column, and a soil column sealed for a selection with no
         # land surface (accepted and never read).  Land surface off
@@ -1035,6 +1046,13 @@ class SealedSuiteConstructorV841:
             return value
 
         identity = {name: identity_of(value) for name, value in sorted(sealed.items())}
+        # The digest of the same run with landuse_mavail = false, and by a build
+        # that had no such setting: checkpoints of both carry this one.
+        before_mavail = None
+        if "mavail" in surface_extra:
+            rest = {name: value for name, value in identity["surface_inputs"].items()
+                    if name != "mavail"}
+            before_mavail = _json_digest({**identity, "surface_inputs": rest})
         host_bytes = sum(int(value.nbytes) for value in arrays.values())
         host_bytes += sum(int(value.nbytes) for value in oro.values())
         host_bytes += sum(int(value.nbytes) for value in surface_extra.values()
@@ -1042,6 +1060,8 @@ class SealedSuiteConstructorV841:
         return cls(
             _values=MappingProxyType(sealed),
             identity_sha256=_json_digest(identity),
+            identity_before_mavail=before_mavail,
+            mavail_asked=values["physics"].get(_surface_inputs.MAVAIL_KEY) is True,
             host_array_bytes=host_bytes,
             n_soil_levels=n_soil,
             _seal=_CONSTRUCTOR_SEAL,
@@ -2277,7 +2297,7 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
             raise ValueError("backend restart schema is not the column suite's")
         self._check_drag_spacing(payload.get("identity"))
         scheme_rule = self._scheme_rule_of(payload.get("identity"))
-        frozen = dict(payload)
+        frozen, mavail_rule = self._with_mavail(payload)
         if scheme_rule is not None and isinstance(frozen.get("identity"), Mapping):
             from woof.core.physics_cell_dx import SCHEME_KEY
             # Its rule was checked above; the arrays are the same under both.
@@ -2290,8 +2310,64 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
                              + ("carries" if spp is None else "lacks") + " SPP pattern state")
         super().restore_restart_state(frozen)
         self._follow_scheme_rule(scheme_rule)
+        if mavail_rule is not None:
+            self._mavail_carried = mavail_rule
         if spp is not None:
             spp.restore(spp_state)
+
+    def _with_mavail(self, payload: Mapping[str, Any]) -> tuple[dict[str, Any], str | None]:
+        """``payload`` under this run's identity where only the land surface's
+        moisture availability tells them apart, and the rule it ran with.
+
+        Its own MAVAIL is among its arrays, so a forecast started with 1.0 in
+        every cell goes on with it; a run whose ``landuse_mavail`` says
+        otherwise is refused by name."""
+        from .surface_inputs import MAVAIL_KEY
+        frozen = dict(payload)
+        identity = frozen.get("identity")
+        own, before = self._constructor.identity_sha256, self._constructor.identity_before_mavail
+        if not isinstance(identity, Mapping):
+            return frozen, self._mavail_rule
+        written = identity.get("constructor_identity_sha256")
+        then = identity.get(MAVAIL_RULE_KEY)
+        if before is not None and then is None and written == before:
+            then = MAVAIL_ONE            # landuse_mavail = false, or a build without the setting
+        elif before is None and then is not None and identity.get(MAVAIL_WITHOUT_KEY) == own:
+            pass                         # this run is the same but for the setting
+        elif before is None or then is None or written != own:
+            return frozen, self._mavail_rule
+        if (then == MAVAIL_TABLE and before is None) or (
+                then == MAVAIL_ONE and self._constructor.mavail_asked):
+            words = {MAVAIL_ONE: "1.0 (a wet surface) in every cell", MAVAIL_TABLE: "each land type's own value"}
+            now = MAVAIL_TABLE if before is not None else MAVAIL_ONE
+            raise ValueError(
+                f"this checkpoint's land surface ran with moisture availability {words[then]}, and this run asks for "
+                f"{words[now]}, so evaporation would change in the middle of the forecast. "
+                + (f"Leave {MAVAIL_KEY} out to go on as it started, or start a new forecast."
+                   if then == MAVAIL_ONE else f"Drop {MAVAIL_KEY}=false to go on, or start a new forecast."))
+        changed = {**identity, "constructor_identity_sha256": own}
+        changed.pop(MAVAIL_RULE_KEY, None)
+        changed.pop(MAVAIL_WITHOUT_KEY, None)
+        if before is not None:
+            changed.update({MAVAIL_RULE_KEY: self._mavail_rule, MAVAIL_WITHOUT_KEY: before})
+        frozen["identity"] = changed
+        seam = dict(frozen["seam"])
+        surface = set(seam["identity"]["surface"]) - {"mavail"}
+        seam["identity"] = {**seam["identity"],
+                            "surface": sorted(surface | ({"mavail"} if before is not None else set()))}
+        frozen["seam"] = seam
+        if then == MAVAIL_ONE and before is not None and self._mavail_rule != then:
+            print("note: this checkpoint's land surface ran with moisture availability 1.0 in every cell, and the "
+                  f"forecast goes on with it; a new forecast takes each land type's own ({MAVAIL_KEY})", flush=True)
+        return frozen, then if before is not None else None
+
+    @property
+    def _mavail_rule(self) -> str | None:
+        """The moisture availability a run of the table setting has: the
+        table's, or the 1.0 of the checkpoint it went on from."""
+        if self._constructor.identity_before_mavail is None:
+            return None
+        return getattr(self, "_mavail_carried", MAVAIL_TABLE)
 
     def _drag_spacing(self) -> str | None:
         """The engine's orographic drag's rule for ``dx``: "per cell", "one", or None without a drag."""
@@ -2364,6 +2440,9 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         if self._scheme_spacing() is not None:
             from woof.core.physics_cell_dx import SCHEME_KEY
             identity[SCHEME_KEY] = self._scheme_spacing()
+        if self._mavail_rule is not None:
+            identity[MAVAIL_RULE_KEY] = self._mavail_rule
+            identity[MAVAIL_WITHOUT_KEY] = self._constructor.identity_before_mavail
         return identity
 
 
