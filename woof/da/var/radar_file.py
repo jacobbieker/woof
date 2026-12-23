@@ -56,6 +56,17 @@ class _Blocks:
         ok = (jb >= 0) & (jb < self.ny) & (ib >= 0) & (ib < self.nx)
         return np.where(ok, jb * self.nx + ib, -1)
 
+    def count(self, grid, lat, lon):
+        """The cells each block would hold if the mosaic went on past its edges."""
+        x, y = grid.mass_index(lat, lon)
+        pad = []
+        for axis in (0, 1):
+            step = np.median(np.hypot(np.diff(x, axis=axis), np.diff(y, axis=axis)))
+            pad.append((int(np.ceil(1.5 * self.cells / step)) + 1,) * 2)
+        x, y = grid.mass_index(*(np.pad(a, pad, mode="reflect", reflect_type="odd") for a in (lat, lon)))
+        block = self.of(np.floor(y + 0.5).astype(np.int64), np.floor(x + 0.5).astype(np.int64))
+        return np.bincount(block[block >= 0], minlength=self.n).astype(np.float64)
+
     def sum(self, block, values, where):
         """``values`` ``(nlev, ...)`` summed per block where ``where``, ``(nlev, n)``."""
         out = np.zeros((len(where), self.n))
@@ -175,7 +186,7 @@ def mosaic_sites(dbz, observed, lat, lon, grid, date: str, *, heights_km=MRMS_LE
     blocks = _Blocks(grid, cells, edge)
     x, y = grid.mass_index(lat, lon)
     block = blocks.of(np.floor(y + 0.5).astype(np.int64), np.floor(x + 0.5).astype(np.int64))
-    size = np.bincount(block[block >= 0], minlength=blocks.n).astype(np.float64)
+    size = blocks.count(grid, lat, lon)
     echo = observed & (dbz > no_echo_dbz)
     mean, have = _mean_dbz(blocks, block, dbz, echo, observed & ~echo, min_fraction, size, min_dbz)
     height = 1000.0 * np.asarray(heights_km, dtype=np.float64)[:, None]
@@ -194,7 +205,7 @@ def read_mosaic(root, valid_time: str, bbox: str, *, window_seconds: int = 240, 
     object and time).  Fetch and decode are ``rw_mrms``'s (:mod:`woof.obs.mrms_fetch`); levels from different
     volumes are refused.
     """
-    from woof.obs.mrms_fetch import MrmsCompositeCache
+    from woof.obs.mrms_fetch import MrmsArchiveUnavailable, MrmsCompositeCache
     from woof.obs.obspack import read_geo_pack, read_grid_pack
 
     dbz, observed, frames, geometry = [], [], [], None
@@ -202,7 +213,13 @@ def read_mosaic(root, valid_time: str, bbox: str, *, window_seconds: int = 240, 
         product = f"MergedReflectivityQC_{km:05.2f}"
         cache = MrmsCompositeCache(Path(root) / product, bbox=bbox, window_seconds=window_seconds, product=product,
                                    offline=offline, binary=binary)
-        frame = cache.ensure(valid_time)
+        try:
+            frame = cache.ensure(valid_time)
+        except MrmsArchiveUnavailable as exc:
+            if "no decoded quantity metadata" in str(exc):
+                raise ValueError(f"this rw_mrms is older than the 3-D mosaic products ({product}): rebuild it from "
+                                 "tools/rustwx (cargo build --release -p rw-obs --bin rw_mrms)") from exc
+            raise
         pack = read_grid_pack(frame.pack_path)
         lat, lon = read_geo_pack(cache.geometry_path)
         if geometry is None:

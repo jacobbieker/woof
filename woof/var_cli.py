@@ -885,6 +885,8 @@ def radar_obs_main(args) -> int:
             m = read_mosaic(args.mrms, stamp, bbox_around(grid.lat, grid.lon), offline=args.mrms_offline)
             sites += mosaic_sites(m["dbz"], m["observed"], m["lat"], m["lon"], grid, date, **block)
             record["mrms"] = [f["archive_object_uri"] for f in m["frames"]]
+        if not sites:
+            raise ValueError(f"no block of the first guess has enough observations at {date}: nothing written")
     except (ValueError, MrmsArchiveUnavailable, MrmsFrameAbsent) as exc:
         return stop(exc)
     args.out.parent.mkdir(parents=True, exist_ok=True)

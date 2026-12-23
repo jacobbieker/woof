@@ -1139,7 +1139,10 @@ fn canonical_field(
     }
 
     let observed = no_echo_cells + echo_cells;
-    if observed == 0 {
+    if observed == 0 && spec.quantity == "reflectivity" {
+        // One level of the 3-D mosaic: below ground everywhere, say. The other levels still count.
+        (value_min, value_max) = (spec.fill, spec.fill);
+    } else if observed == 0 {
         return Err(err(
             "every cell of the selected MRMS region is unobserved; a field with no observation \
              in it cannot be scored, and scoring it as all-missing would silently contribute \
@@ -1878,6 +1881,22 @@ mod tests {
         assert_eq!(spec.normalize(-999.0, -35.0), (MASKED_FILL_DBZ, false, false));
         assert_eq!(spec.normalize(-99.0, -35.0), (-35.0, true, true));
         assert_eq!(spec.normalize(42.5, -35.0), (42.5, true, false));
+    }
+
+    #[test]
+    fn only_a_mosaic_level_may_be_wholly_unobserved() {
+        let field = || DecodedField {
+            units: "dBZ".to_string(),
+            grid: LatLonGrid {shape: GridShape {nx: 2, ny: 1}, lat_deg: vec![35.0; 2], lon_deg: vec![-100.0, -99.0]},
+            values: vec![-999.0; 2],
+            native_coordinates: None,
+        };
+        let level = decode_spec("MergedReflectivityQC_00.50").unwrap();
+        let result = canonical_field(field(), None, DEFAULT_NO_ECHO_DBZ, &level).unwrap();
+        assert_eq!(result.valid, vec![false, false]);
+        assert_eq!((result.value_min, result.value_max), (MASKED_FILL_DBZ, MASKED_FILL_DBZ));
+        let composite = decode_spec(DEFAULT_PRODUCT).unwrap();
+        assert!(canonical_field(field(), None, DEFAULT_NO_ECHO_DBZ, &composite).is_err());
     }
 
     #[test]

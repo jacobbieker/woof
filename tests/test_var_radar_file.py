@@ -61,6 +61,40 @@ def test_grid_file_blocks_are_plain_means(tmp_path):
         rf.grid_sites(path, grid, "2026-08-01_12:30:00")
 
 
+def test_merged_reflectivity_is_a_mean_of_z(tmp_path):
+    from woof.obs.radar_grid import read_radar_grid
+
+    grid, path = _file(tmp_path)
+    var = {k: np.ma.filled(v, 0.0).astype(np.float64) for k, v in read_radar_grid(path)["variables"].items()
+           if k in ("z_obs", "z_mask", "z_err", "z0_mask", "z0_err")}
+    site = rf.grid_sites(path, grid, DATE, cells=3, edge=1, min_dbz=5.0)[-1]
+    z = 0.5 * (grid.z_w[:-1] + grid.z_w[1:])
+    want, kinds = [], set()
+    for sl, (jc, ic) in _by_block(grid, 3, 1):
+        column = []
+        for k in range(z.shape[0]):
+            c = (k,) + sl[1:]
+            echo = var["z_mask"][c] == 1
+            clear = (var["z0_mask"][c] == 1) & ~echo
+            seen = echo | clear
+            if seen.sum() < 5:
+                continue
+            mean = np.where(echo, 10.0 ** (var["z_obs"][c] / 10.0), 0.0)[seen].mean()
+            dbz = 10.0 * np.log10(mean) if mean > 0.0 else -np.inf
+            kinds |= {"echo"} if dbz >= 5.0 else {"none"}
+            err = np.where(echo, var["z_err"][c], var["z0_err"][c])[seen]
+            column.append((z[c][seen].mean(), dbz if dbz >= 5.0 else rf.NULL_ECHO, np.sqrt((err ** 2).mean())))
+        if column:
+            want.append((grid.lat[jc, ic], grid.lon[jc, ic], np.array(column).T))
+    assert site.name == "MERGED" and kinds == {"echo", "none"} and len(want) == len(site.reports)
+    for rep, (lat, lon, (h, v, e)) in zip(site.reports, want):
+        assert (rep.lat, rep.lon) == (lat, lon)
+        np.testing.assert_allclose(rep.height, h, rtol=1e-12)
+        np.testing.assert_allclose(rep.rf, v, rtol=1e-6)
+        np.testing.assert_allclose(rep.rf_error, e, rtol=1e-6)
+        assert (rep.rv == rf.MISSING).all() and (rep.rf_qc == 0).all()
+
+
 def _shifted(grid):
     import dataclasses
 
@@ -105,6 +139,63 @@ def test_mosaic_blocks():
         rf.mosaic_sites(dbz, seen, lat, lon, grid, DATE, heights_km=km, cells=grid.ny)
     with pytest.raises(ValueError, match="min_fraction"):
         rf.mosaic_sites(dbz, seen, lat, lon, grid, DATE, heights_km=km, min_fraction=2.0)
+
+
+def test_a_block_past_the_mosaics_edge_is_partly_observed():
+    import test_obs_radar_grid_v2 as v2
+
+    grid = v2._grid()
+    dbz, seen, lat, lon = _mosaic(grid)
+    seen[:] = True
+    ground = float(grid.terrain_m.max())
+    km = [ground / 1000.0 + n for n in (1.0, 2.0, 3.0)]
+
+    def sites(cut):   # the mosaic starts `cut` of its cells into the grid; the first block is cells 2 to 7
+        (site,) = rf.mosaic_sites(dbz[..., cut:], seen[..., cut:], lat[:, cut:], lon[:, cut:], grid, DATE,
+                                  heights_km=km, cells=3, edge=1)
+        return {(r.lat, r.lon) for r in site.reports}
+
+    first = [(grid.lat[c], grid.lon[c]) for _, c in _by_block(grid, 3, 1) if c[1] == 2]
+    assert set(first) <= sites(0) and sites(5) == sites(0)
+    assert sites(6) == sites(0) - set(first)
+
+
+class _Cache:
+    """The mosaic's cache without a network: level 0 wholly unobserved, or a refusal."""
+
+    refusal = None
+
+    def __init__(self, root, *, product, **_):
+        self.product, self.geometry_path = product, "geometry"
+
+    def ensure(self, valid_time):
+        from woof.obs.mrms_fetch import MrmsArchiveUnavailable
+
+        if self.refusal:
+            raise MrmsArchiveUnavailable(self.refusal)
+        return SimpleNamespace(pack_path=self.product, record=lambda: dict(
+            valid_time="2026-08-01T11:30:00", archive_object_uri=self.product))
+
+
+def test_read_mosaic(tmp_path, monkeypatch):
+    from woof.obs import mrms_fetch, obspack
+
+    def pack(product):
+        km = float(product.rsplit("_", 1)[1])
+        return SimpleNamespace(array=lambda k: dict(values=np.full((2, 3), km), valid=np.full((2, 3), km > 0.5))[k])
+
+    monkeypatch.setattr(mrms_fetch, "MrmsCompositeCache", _Cache)
+    monkeypatch.setattr(obspack, "read_grid_pack", pack)
+    monkeypatch.setattr(obspack, "read_geo_pack", lambda p: (np.zeros((2, 3)), np.ones((2, 3))))
+    m = rf.read_mosaic(tmp_path, "2026-08-01T11:30:00", "0,0,1,1")
+    np.testing.assert_array_equal(m["dbz"][:, 0, 0], rf.MRMS_LEVELS_KM)
+    assert not m["observed"][0].any() and m["observed"][1:].all() and len(m["frames"]) == 33
+    monkeypatch.setattr(_Cache, "refusal", "rw_mrms decode: no decoded quantity metadata for product")
+    with pytest.raises(ValueError, match="older than the 3-D mosaic"):
+        rf.read_mosaic(tmp_path, "2026-08-01T11:30:00", "0,0,1,1")
+    monkeypatch.setattr(_Cache, "refusal", "offline")
+    with pytest.raises(mrms_fetch.MrmsArchiveUnavailable, match="offline"):
+        rf.read_mosaic(tmp_path, "2026-08-01T11:30:00", "0,0,1,1")
 
 
 def test_mosaic_levels():
@@ -161,3 +252,7 @@ def test_cli(tmp_path, monkeypatch, capsys):
                     (dict(first_guess=tmp_path / "no"), "not a file")):
         code, _, err = run(**kw)
         assert code == 2 and why in err
+    monkeypatch.setattr(rf, "read_mosaic", lambda *a, **k: dict(
+        dbz=np.zeros((33,) + lat.shape), observed=np.zeros((33,) + lat.shape, dtype=bool), lat=lat, lon=lon, frames=[]))
+    code, _, err = run(radar_grid=[], mrms=tmp_path, out=tmp_path / "none")
+    assert code == 2 and "nothing written" in err and not (tmp_path / "none").exists()
