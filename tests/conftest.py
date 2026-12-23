@@ -158,6 +158,14 @@ def _nvrtc_frames_measurable() -> bool:
 #: NVRTC local frames (``local_size_bytes``) and the CUDA stack limit exist
 #: only on CUDA; the Metal facade reports 0, so a frame assertion has
 #: nothing to compare there.
+def _records_graphs() -> bool:
+    from woof import backend
+    return backend.active() != "host"
+
+
+#: The CPU backend launches every step directly (tests/test_host_records_no_graph.py).
+requires_graphs = pytest.mark.skipif(not _records_graphs(), reason="WOOF_BACKEND=host records no CUDA graph")
+
 requires_nvrtc_frames = pytest.mark.skipif(
     not _nvrtc_frames_measurable(),
     reason="NVRTC local frames are measured on CUDA only")

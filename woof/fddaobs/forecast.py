@@ -200,8 +200,12 @@ def attach(state, cfg, driver, *, start_time, latitude, longitude):
     # mutate report QC before the first actual model step.
     stream=cp.cuda.Stream(non_blocking=True)
     cp.cuda.get_current_stream().synchronize()
-    with stream:
-        stream.begin_capture();record();graph=stream.end_capture()
+    from woof.hip_backend import DirectSteps, supports_graphs
+    if supports_graphs():
+        with stream:
+            stream.begin_capture();record();graph=stream.end_capture()
+    else:
+        graph=DirectSteps(record)
     state._fddaobs_graph=graph
     state._fddaobs_owner=dict(module=module,work=work,rows=rows,vif=vif,heights=heights,surface_top=surface_top,controls=controls,metadata=metadata,graph=graph,
         timer_start=timer_start,timer_sum=timer_sum,timer_count=timer_count,labels=labels,launches=launches,error=error,published=published,publish=publish)

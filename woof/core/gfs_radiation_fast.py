@@ -885,8 +885,9 @@ def _v2_chunk_width(nrank: int, nlay: int) -> int:
 
 
 def _v2_graph_enabled() -> bool:
+    from woof.hip_backend import supports_graphs
     raw = os.environ.get("WOOF_RRTMGP_V2_GRAPH", "1").strip().lower()
-    return raw not in ("0", "false", "no", "off")
+    return raw not in ("0", "false", "no", "off") and supports_graphs()
 
 
 class _PoolRadArenaV2:

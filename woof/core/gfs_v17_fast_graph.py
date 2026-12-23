@@ -417,7 +417,8 @@ class GfsPhaseOneGraphRunner:
         phys_stream.wait_event(self._caller_ready)
 
         if self._graph is None or self._graph_key != key:
-            if not hasattr(phys_stream, "begin_capture") or not hasattr(phys_stream, "end_capture"):
+            from woof.hip_backend import supports_graphs
+            if not supports_graphs() or not hasattr(phys_stream, "begin_capture") or not hasattr(phys_stream, "end_capture"):
                 self._disabled_reason = "cupy_stream_capture_unavailable"
                 return False
             self._graph = None

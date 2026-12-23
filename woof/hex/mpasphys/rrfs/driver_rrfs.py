@@ -2927,7 +2927,8 @@ class ResidentDriverPreparation:
 
     def run(self):
         from ...turbo_controls import fwd_speed_enabled as _fwd_prep_g
-        if not _fwd_prep_g():
+        from woof.hip_backend import supports_graphs
+        if not _fwd_prep_g() or not supports_graphs():
             self._run_eager()
             return
         g = getattr(self, '_prep_graph', None)
@@ -3341,7 +3342,8 @@ class ResidentDriverTendencies:
             self._run_core_eager()
             return self.result
         from ...turbo_controls import fwd_speed_enabled as _fwd_tend_g
-        if not _fwd_tend_g():
+        from woof.hip_backend import supports_graphs
+        if not _fwd_tend_g() or not supports_graphs():
             self._run_core_eager()
             return self.result
         self._sync_table_if_rebound()

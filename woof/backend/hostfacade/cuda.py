@@ -92,6 +92,10 @@ def _attributes() -> dict:
     }
 
 
+class GraphCaptureUnsupported(RuntimeError):
+    """A CUDA graph was asked for on the host backend."""
+
+
 class Stream:
     _current: "Stream | None" = None
 
@@ -132,11 +136,14 @@ class Stream:
         return False
 
     def begin_capture(self, mode=None):
-        self._capturing = True
+        # A capture once ran the work here and its graph then launched
+        # nothing: a caller that would replay one must launch its steps.
+        raise GraphCaptureUnsupported(
+            "WOOF_BACKEND=host records no CUDA graph: launch the steps directly "
+            "(woof.hip_backend.supports_graphs() is False here)")
 
     def end_capture(self):
-        self._capturing = False
-        return _Graph()
+        raise GraphCaptureUnsupported("WOOF_BACKEND=host records no CUDA graph")
 
     def launch_host_func(self, callback, arg):
         callback(arg)
@@ -567,11 +574,10 @@ class MemoryHook:
 
 
 class _Graph:
-    def launch(self, stream=None):
-        return None
+    """``cupy.cuda.Graph``, for ``hasattr`` and ``isinstance``; the host backend makes none."""
 
-    def upload(self, stream=None):
-        return None
+    def launch(self, stream=None):
+        raise GraphCaptureUnsupported("WOOF_BACKEND=host records no CUDA graph")
 
 
 def is_available():
