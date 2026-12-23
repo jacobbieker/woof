@@ -7,7 +7,8 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
-- `woof hex forecast --physics-suite rrfs_v2_dev` and `rrfs_v2_tempo_candidate` start again on the column route.
+- `woof hex forecast --physics-suite rrfs_v2_dev` and `rrfs_v2_tempo_candidate`, and the other
+  column suites that share their GSL drag file, start again on the column route.
   Since 2026-11-13 they stopped with `KeyError: 'file'` while reading the mesh's `ugwp_oro_data` file.
 - WRF-Hydro opt-in: a forecast coupled to WRF-Hydro (`--wrf-hydro`) writes checkpoints and resumes from them.
   The checkpoint carries the whole routing state (soil and heads on the routing grid, channels, lakes and

@@ -202,7 +202,11 @@ def test_a_named_suite_reads_its_gsl_statistics_file(tmp_path):
         data.createDimension("nCells", NCOL)
         for index, name in enumerate(sorted(set(spec["variables"].values()))):
             data.createVariable(name, "f4", ("nCells",))[:] = index + 0.25
-    values, _ = suite.read_orographic_statistics(source, row_name=ROW, n_cells=NCOL)
+    from woof.netcdf_bridge import NetcdfBridgeMissing
+    try:
+        values, _ = suite.read_orographic_statistics(source, row_name=ROW, n_cells=NCOL)
+    except NetcdfBridgeMissing as missing:
+        pytest.skip(str(missing))
     assert sorted(values) == sorted(_oro())
     order = sorted(set(spec["variables"].values()))
     for engine, name in spec["variables"].items():
