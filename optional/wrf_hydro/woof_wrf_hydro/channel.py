@@ -145,19 +145,23 @@ class ReachRouting:
                        velocity=velocity, qloss=qloss, dt=dt, dtrt_ch=dtrt_ch)
 
     def route_rsl(self, *, qlink1, qlink2, hlink, qlateral, velocity, qloss, dt,
-                  dtrt_ch, nudging=None) -> None:
+                  dtrt_ch, nudging=None, diversions=None) -> None:
         """drive_CHANNEL_RSL's substeps (UDMP_OPT = 1) on a ``qlateral``
         already formed (woof_wrf_hydro.udmp.UserDefinedMapping.lateral);
         ``nudging`` (woof_wrf_hydro.nudging.StreamNudging, set up for this
         step) nudges after each substep and its last nudges feed the
-        Muskingum-Cunge reaches' upstream inflows."""
+        Muskingum-Cunge reaches' upstream inflows; ``diversions`` (the
+        device tables of woof_wrf_hydro.diversions.Diversions.tables:
+        kind, value, destination flow) divert the Muskingum-Cunge reaches'
+        upstream inflows (WRF 4.8.1)."""
         if not self.rsl:
             raise ValueError("route_rsl is drive_CHANNEL_RSL's: build with rsl=True")
         self._substeps(qlink1=qlink1, qlink2=qlink2, hlink=hlink, qlateral=qlateral,
-                       velocity=velocity, qloss=qloss, dt=dt, dtrt_ch=dtrt_ch, nudging=nudging)
+                       velocity=velocity, qloss=qloss, dt=dt, dtrt_ch=dtrt_ch, nudging=nudging,
+                       diversions=diversions)
 
     def _substeps(self, *, qlink1, qlink2, hlink, qlateral, velocity, qloss, dt, dtrt_ch,
-                  nudging=None):
+                  nudging=None, diversions=None):
         g = lambda n: ((n + _TPB - 1) // _TPB,)  # noqa: E731
         self._err.fill(0)
         nsteps = int((np.float32(dt) + np.float32(0.5)) / np.float32(dtrt_ch))
@@ -174,19 +178,24 @@ class ReachRouting:
             ng = (self._res_none[2], self._res_none[4], np.int32(0))
         else:
             ng = (nudging.nudge, nudging.d_gaged, np.int32(1))
+        if diversions is None:
+            dv = (self._res_none[4], self._res_none[2], self._res_none[3], np.int32(0))
+        else:
+            dv = (*diversions, np.int32(1))
         for nt in range(1, nsteps + 1):
             _k("ch_reach")(g(self.nlinksl), (_TPB,), (
                 np.int32(self.option), self._mode, self._ustart, self._ups, qlink1, qlink2, qlateral,
                 *self.props, np.float32(dtrt_ch), self._tmp, velocity, qloss, hlink,
                 self._err, self._lake_of, self.lakes.props, self.lakes.lake_opt,
                 self.lakes.resht, self.lakes.qlakei, self.lakes.qlakeo, np.int32(self.lakes.n),
-                ri, rf, tab, oq, ol, nev, np.int32(self.nlinksl), *ng))
+                ri, rf, tab, oq, ol, nev, np.int32(self.nlinksl), *ng, *dv))
             _k("ch_commit")(g(self.nlinksl), (_TPB,), (
                 self._mode, typel, self._lake_of, self._tmp, qlink1, qlink2,
-                np.int32(self.nlinksl)))
+                np.int32(self.nlinksl), dv[2], dv[3]))
             if nudging is not None:             # nudge_term_all(qlink, nudge, int(nt*dtrt_ch))
                 nudging.nudge_all(qlink1=qlink1, qlink2=qlink2,
-                                  hydro_adv=int(np.float32(nt) * np.float32(dtrt_ch)))
+                                  hydro_adv=int(np.float32(nt) * np.float32(dtrt_ch)),
+                                  dtrt_ch=dtrt_ch)
         code = int(self._err.get()[0])
         if self.da is not None:
             self.da.time += float(dt)
