@@ -7,6 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- **Changes results** of hex column-route runs with EEPS (`bl_pbl_physics = 16`) or with MYNN's
+  `bl_mynn_tkeadvect = true`: the TKE they transport goes back to the dynamics. Before, it restarted from zero every
+  step, and an EEPS summer case stopped with non-finite fields. Exact mode too. No default change.
 - Hex MPAS suite route, `--physics-mode exact` with `wrf_chem` chemistry: the chemistry now takes exact mode's settings.
   It always ran with correct mode's; with `chem_in_opt = 1` that includes how the start composition's lowest levels
   are read. MICM chemistry had the same gap: its TUV-x photolysis ran on the GPU in exact mode, and now takes the
