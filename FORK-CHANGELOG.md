@@ -19,6 +19,17 @@ releases and is kept as upstream wrote it.
   diversions' gauge names are read from the first's (netCDF-Fortran applies `start=(/i/)` to the string), and a name
   read past the string length turns all diversions off; woof warns. Graded bitwise against WRF 4.8.1's `hydro/`.
   Before this a named `diversions_file` was refused.
+- SFIRE crown fire, opt-in and non-WRF: `fire_crown = 1` ignites a fire-grid node's canopy when the surface
+  fire-line intensity exceeds Van Wagner's (1977) critical intensity (canopy base height from
+  `CANOPY_BASE_HEIGHT` or `fire_crown_cbh`, foliar moisture `fuelmc_c`). `fire_crown = 2` ignites it when the
+  surface heat flux exceeds `hfgl`. The canopy then burns WRF's canopy fuel (`fci_d` at `fcbr = fci_d / fct`)
+  and fills CANHFX/CANQFX, which WRF leaves zero, with heat `cmbcnst` per kg and water `fuelmc_c + 0.56` per
+  kg. New history fields `FIRE_CROWN_TIGN` and `FIRE_CROWN_FUEL`. Exact mode refuses it. No default change.
+
+- WRF-Chem namelists and chem configs: `biomass_burn_opt != 0` on `gocart_simple`, `radm2` or `radm2sorg`, and
+  `seas_opt = 2` on `radm2sorg`, are now refused by name. They used to import and run with no fire and no sea salt,
+  where WRF would emit both (`add_emis_burn`, and SORGAM's `sorgam_seasalt_emiss`). Fire smoke runs on the `smoke`
+  set. On sets where WRF does nothing different either (e.g. `dust`), both values still import.
 - RADM2/RADM2SORG: `bio_emiss_opt = 1` (WRF-Chem's simple Guenther biogenic emissions) and `bioemdt`, on the WRF
   route and the hex `wrf_chem` block, from `[shared]` or a WRF namelist. Opt-in: the default 0 adds nothing.
   Word for word against WRF v4.8.1's `module_bioemi_simple.F` and `add_biogenics`. The scheme needs USGS land use.
@@ -65,6 +76,9 @@ releases and is kept as upstream wrote it.
   when a gauge's radius reaches past half its reach. Graded bitwise against WRF 4.8.1's `hydro/` built with nudging.
   `temporalPersistence = .true.` (WRF-Hydro's default) is refused by name; with `UDMP_OPT = 0` the group is refused,
   since WRF-Hydro never applies a nudge there. Checkpoints carry the nudges and the observation window.
+- `mp_physics = 38` without its hail table: the refusal now also names the command that builds it,
+  `woof fetch-tables --schemes thompson38`, what that needs (Linux x86_64, gfortran and dpkg-deb), and
+  `--from FOLDER` for other hosts.
 - WRF-Hydro opt-in: the routing now follows WRF 4.8.1's `hydro/` by default (`--wrf-hydro-version wrf_481`).
   On Route_Link reaches (`channel_option` 1 or 2) with lakes, a reservoir reach passes its outflow downstream;
   under WRF 4.7.1's tree it was overwritten with zero, so no lake water left the lake. An empty `diversions_file`
@@ -151,6 +165,15 @@ releases and is kept as upstream wrote it.
   `couple_farms=.true.` (FARMS's shortwave for Noah and the sea ice). Opt-in; needs the RRTMG
   shortwave. No default change.
 - Fix (Metal): device arrays have `.flat`, as CuPy's do. Seven tests of the physics driver use it.
+- **Default change:** `carry_fallout` in a `partial_nest` table now also supports WSM6 (6), on by default there in
+  correct mode. A two-way band lost 77% and 185% of the rain in two test storms; now the water error is 2.4% and 2.2%
+  (full-depth nest: 0.5% and 2.8%). The band's WSM6 call then also keeps what falls in its top two levels, which WRF's
+  remap deletes. `carry_fallout = false` restores the old results; exact mode and every other WSM6 run are unchanged.
+- **Default change:** `carry_fallout` in a `partial_nest` table now also supports Morrison (10) and Thompson 28 and 38,
+  and is on by default there in correct mode. A two-way band lost 18 to 79% of the rain in two test storms with them;
+  now the water error is 0.2 to 3.1%. `carry_fallout = false` restores the old results; exact mode is unchanged. For
+  schemes that are not supported the load warning now gives the size of the loss measured with WSM6 (77% and 185% of
+  the rain) and names the alternative, a full-depth nest.
 - Fix: the memory preflight counts the arrays of a partial-depth band (`partial_nest`), all but a few of one level. It priced the band as a
   full-depth nest: 51 MB against 57 MB really held in a small case with radiation, now 66 MB. A band that fits only
   without that memory is now refused at the start instead of running out later. No results change.
@@ -270,6 +293,13 @@ releases and is kept as upstream wrote it.
   where layers are thin around the start of the downdraft: in 2 to 4 of 72 test columns with 80 layers below
   1.3 to 2 km, and from 400 evenly spaced levels. WRF's own formula overflows in these columns, and it still
   returns NaN in some of them at 400 levels or more. No other column changes.
+- Fix: the RRFS physics' Grell-Freitas cumulus on hex meshes (suite `hrrrv5` with
+  `config_convection_scheme = cu_grell_freitas_li`) could return NaN on thin layers in columns the native MPAS driver
+  finishes, the same fault as the WRF-route fix above. In 72 real columns it happened in 2 with 95 levels, 80 of them
+  in the lowest 1.3 km, and in 2 at 400 even levels. At 49 and 256 even levels no word changed. The scheme now matches
+  the native driver word for word in these columns, NaN included. Two diagnostics (in-cloud fraction and
+  reflectivity) follow another math library and are checked only for being finite where the native ones are. The
+  scheme also runs on Metal now; before, its kernel did not compile there.
 - Fix: Fu-Liou-Gu radiation (`ra_lw_physics = ra_sw_physics = 7`) wrote outside its workspace once that passed
   8 GiB: domains over about 140,000 columns at 50 levels, 88,000 at 80, 70,000 at 100 or 27,800 at 256.
   Do not trust earlier runs that large with this scheme. It now launches its columns in chunks of about

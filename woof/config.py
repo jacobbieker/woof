@@ -2101,6 +2101,10 @@ class RunConfig:
     fire_fuel_namelist: str = ""
     #: Suppression plan TOML (woof.core.sfire_suppression); empty runs no suppression.
     fire_suppression: str = ""
+    #: Crown fire (woof.core.sfire_crown; non-WRF, WRF has none): 0 off, 1 Van Wagner (1977), 2 hfgl threshold.
+    fire_crown: int = 0
+    #: Canopy base height (m) for fire_crown = 1 when no CANOPY_BASE_HEIGHT plane is admitted.
+    fire_crown_cbh: float = 0.0
     fire_smoke: bool = False
     # Ocean door TOML; empty preserves uncoupled configurations.
     ocean_config: str = ""
@@ -6493,7 +6497,9 @@ def microphysics_lookup_table_precondition(cfg) -> str | None:
                     + ", ".join(sorted(missing)))
         if HAIL_MP38_TABLE_FILE in missing and not getattr(cfg, "write_thompson_mp38table", False):
             return (f"mp_physics=38 needs {HAIL_MP38_TABLE_FILE} in {root}; "
-                    "stage the verified native table with WOOF_THOMPSON_HAIL_TABLE_ROOT "
+                    "build it with woof fetch-tables --schemes thompson38 (Linux x86_64 with gfortran and dpkg-deb), "
+                    "copy it with the same command and --from FOLDER, "
+                    "name a folder that holds it with WOOF_THOMPSON_HAIL_TABLE_ROOT, "
                     "or set write_thompson_mp38table=true to generate it during preparation")
     return None
 
@@ -9165,6 +9171,11 @@ def validate_chem_config(cfg) -> None:
         if isinstance(value, bool) or not isinstance(value, int):
             raise ConfigurationRefused(f"{name} must be an integer (WRF declares it an "
                              f"integer namelist key), got {value!r}.")
+    from woof.namelist_chem import unported_switch_refusal
+    for name in ("biomass_burn_opt", "seas_opt"):
+        why = unported_switch_refusal(name, getattr(cfg, name), sets)
+        if why:
+            raise ConfigurationRefused(why)
     option = cfg.chem_adv_opt
     if option not in CHEM_ADV_OPT_MODULES:
         raise ConfigurationRefused(

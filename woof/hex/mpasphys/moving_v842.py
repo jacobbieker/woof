@@ -1192,6 +1192,10 @@ class MovingRoute:
         ice = getattr(session, 'ice_regime', None)
         if ice is not None and ice.value is not None:
             payload['nudging_ice_regime'] = ice.snapshot()      # correction RP10; absent from every other carrier
+        if getattr(dycore, 'madwrf', None) is not None:
+            # &madwrf (madwrf_v842): the options, the nudge clock and the held PBL rates; the tracer rows ride in
+            # state.scalars.  Absent from every other carrier, whose words are unchanged.
+            payload['madwrf'] = dycore.madwrf.restart_state(seconds_since_start=float(model_seconds))
         if getattr(dycore, 'obs_nudging', None) is not None:
             # --obs-nudging: WRF's report book (reports, weights, ratios, step clock), which a resume continues.
             # Absent from every other carrier, whose words are unchanged.
