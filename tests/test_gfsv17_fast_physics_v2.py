@@ -401,6 +401,7 @@ def test_p0_and_p1_contracts_cpu():
 
 def test_graph_runner_retains_inputs_and_disables_on_capture_error(monkeypatch):
     """Verify P0.1 retained_refs lifecycle and P1.9 permanent disable + exception preservation."""
+    monkeypatch.setattr("woof.hip_backend.supports_graphs", lambda: True)  # the graphs here are stand-ins
     synced_events = []
 
     class _FakeEvent:
@@ -475,6 +476,7 @@ def test_graph_runner_retains_inputs_and_disables_on_capture_error(monkeypatch):
 
 def test_graph_runner_capture_replay_invalidation_mocked(monkeypatch):
     """End-to-end CPU lifecycle test of GfsPhaseOneGraphRunner with mocked CuPy stream/graph."""
+    monkeypatch.setattr("woof.hip_backend.supports_graphs", lambda: True)  # the graphs here are stand-ins
     events_log = []
 
     class _FakeEvent:
