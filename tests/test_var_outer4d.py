@@ -694,14 +694,13 @@ L0_LANES = [("4.8.1", "wrf_481"), ("4.7.1", "wrf_471")]
 
 
 def _lane_backend(lane: str) -> str:
-    """The backend ``lane``'s child runs on, from ``WOOF_TEST_VAR4D_BACKEND``: ``cuda``, the ``host``, or
-    ``mlx`` (a Metal Mac: the binary64 window runs in a host-backend child, as ``woof var --4dvar`` reruns
-    itself there, docs/dev/WRFDA-4DVAR-PLAN.md 4D.6.M4 step 1).  Skips otherwise."""
+    """The backend ``lane``'s child runs on, from ``WOOF_TEST_VAR4D_BACKEND``: ``cuda`` or the
+    ``host``.  Skips otherwise, ``mlx`` too: the window does not run on the Metal GPU yet, and a host child
+    would test the CPU."""
     backend = os.environ.get("WOOF_TEST_VAR4D_BACKEND")
-    if backend not in ("cuda", "host", "mlx"):
-        pytest.skip(f"the {lane} gate runs on CUDA, the host or a Metal Mac's host child "
-                    "(WOOF_TEST_VAR4D_BACKEND=cuda|host|mlx)")
-    return "host" if backend == "mlx" else backend
+    if backend not in ("cuda", "host"):
+        pytest.skip(f"the {lane} gate runs on CUDA or the host backend (WOOF_TEST_VAR4D_BACKEND=cuda|host)")
+    return backend
 
 
 def _lane_child(script: str, lane: str, *argv, **env_extra) -> dict:
