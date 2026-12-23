@@ -172,6 +172,47 @@ def test_go_repeats_the_kernels_its_pre_warm_child_could_not_build(tmp_path, cap
     go_cli._repeat_kernel_failures({"root": tmp_path / "absent"})
 
 
+@pytest.mark.parametrize("ending", [0, 1, "timeout"])
+def test_go_repeats_them_however_the_child_ended(monkeypatch, tmp_path, capsys, ending):
+    import subprocess
+    import time
+    from woof import go_cli, kernel_plan
+
+    class Child:
+        def wait(self, timeout=None):
+            if ending == "timeout":
+                raise subprocess.TimeoutExpired("prewarm", timeout)
+            return ending
+
+    line = f"{kernel_plan.WARM_UP_FAILURE} thompson: CompileError: refused."
+    (tmp_path / "kernel-prewarm.log").write_text(line + "\n", encoding="utf-8")
+    monkeypatch.setattr(go_cli, "_stop_kernel_prewarm", lambda process: None)
+    monkeypatch.setattr(go_cli, "_kernel_prewarm_status", lambda *args, **kwargs: None)
+    with open(tmp_path / "log", "w") as log:
+        monkeypatch.setitem(go_cli._KERNEL_PREWARM, str(tmp_path), (Child(), log, time.monotonic()))
+        go_cli._join_kernel_prewarm({"root": tmp_path})
+    assert capsys.readouterr().out.count(line) == 1
+
+
+def test_a_closed_pool_says_nothing_and_one_failure_prints_once(monkeypatch, capsys):
+    import concurrent.futures
+    from woof import kernel_plan
+    from woof.backend.translate import TranslationError
+
+    monkeypatch.setattr(kernel_plan, "_reported", set())
+    for error in (concurrent.futures.CancelledError(),
+                  RuntimeError("cannot schedule new futures after shutdown")):
+        kernel_plan.report_warm_up_failure("a", error, compiling=True)
+    assert capsys.readouterr().err == ""
+    # The compile request names the kernel; the loader's own retry adds nothing.
+    kernel_plan.report_warm_up_failure("ice_col", ValueError("/tmp/x1/k.cu(3): error: no"), compiling=True)
+    kernel_plan.report_warm_up_failure("static thompson", type("CompileException", (Exception,), {})(
+        "/tmp/x2/k.cu(3): error: no"))
+    kernel_plan.report_warm_up_failure("noah unit", TranslationError("no such construct"))
+    said = capsys.readouterr().err.splitlines()
+    assert ["ice_col" in said[0], "noah unit" in said[1], len(said)] == [True, True, 2]
+
+
 def test_the_metal_prefetch_names_a_unit_it_could_not_build(monkeypatch, tmp_path, capsys):
     import queue
     from woof import kernel_plan

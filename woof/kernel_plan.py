@@ -687,7 +687,7 @@ _abort = os._exit
 #: What a printed warm-up failure starts with.  ``warning:`` is what the launch output shows on the
 #: terminal (woof.command_output.AdvisoryLines); woof.go_cli repeats its pre-warm child's lines.
 WARM_UP_FAILURE = "warning: the kernel warm-up could not build"
-_reported: set[str] = set()
+_reported: set = set()
 
 
 def kernel_names(source: str) -> str:
@@ -706,13 +706,19 @@ def report_warm_up_failure(name: str, error: BaseException, *, compiling: bool =
     run's to report and prints nothing; ``compiling`` says ``error`` came from
     a compile request, whatever its type.  Never raises.
     """
-    if isinstance(error, concurrent.futures.BrokenExecutor) or not (compiling or _is_compile_failure(error)):
+    # A pool that died, or was closed with the job still waiting, says nothing about the kernel.
+    if isinstance(error, (concurrent.futures.BrokenExecutor, concurrent.futures.CancelledError)) \
+            or "cannot schedule new futures" in str(error) or not (compiling or _is_compile_failure(error)):
         return
+    lines = [line.strip() for line in str(error).splitlines() if line.strip()]
+    # A loader that asks again for a refused compile is one failure: same words but the scratch file's name.
+    said = re.sub(r"/\S*/", "", " ".join(lines))
     with _lock:
-        if name in _reported:
+        if name in _reported or (not compiling and ("compile", said) in _reported):
             return
         _reported.add(name)
-    lines = [line.strip() for line in str(error).splitlines() if line.strip()]
+        if compiling:
+            _reported.add(("compile", said))
     try:
         sys.stderr.write(f"{WARM_UP_FAILURE} {name}: {type(error).__name__}: {' | '.join(lines[:3])[:600]}. "
                          "A run that launches it stops there.\n")
@@ -723,7 +729,7 @@ def report_warm_up_failure(name: str, error: BaseException, *, compiling: bool =
 
 def _is_compile_failure(error: BaseException) -> bool:
     return "[woof.backend.metal]" in str(error) or any(
-        "Compile" in kind.__name__ or "NVRTC" in kind.__name__ for kind in type(error).__mro__)
+        any(word in kind.__name__ for word in ("Compile", "NVRTC", "Translation")) for kind in type(error).__mro__)
 
 
 def _fail_fast_on_unrecoverable(error: BaseException) -> None:

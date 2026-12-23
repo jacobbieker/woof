@@ -7306,8 +7306,7 @@ def _join_kernel_prewarm(plan: dict) -> None:
         _kernel_prewarm_status(plan, "finished" if code in (0, None) else "failed",
                                None if code in (0, None) else f"child exited {code}; see kernel-prewarm.log",
                                returncode=code, wall_seconds=time.monotonic() - started)
-        if code not in (0, None):
-            _repeat_kernel_failures(plan)
+        _repeat_kernel_failures(plan)   # a recorded kernel that failed does not fail the child
         if time.monotonic() - waited > 1.0:
             print(f"  .. waited {time.monotonic() - waited:.0f} s for the kernel pre-warm "
                   f"({time.monotonic() - started:.0f} s in all)", flush=True)
