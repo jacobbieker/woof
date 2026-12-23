@@ -2697,7 +2697,7 @@
     "call_sha256": "f7aa9962a47b3c6029abf24949a0cd3d0672abc9dbd45ffe0aa165347c019d26",
     "constructor": "compile_using_nvrtc",
     "factory": "_module",
-    "factory_sha256": "9a1a25fded1ba8658b5e333ccd20a3d2ec6c155e47999d7c02318bdb5a2a658a",
+    "factory_sha256": "6d6f94e840dcef721fd78b22e0fa34aa3e8053f996b5ea052199ec4a0b4ed3e8",
     "file": "woof/core/wsm_family.py",
     "status": "unresolved"
    },
@@ -8001,6 +8001,10 @@
    },
    {
     "file": "woof/core/kernels/__init__.py",
+    "sha256": "0e5b99414ce0e9c0d620837ea333631c4f52dd706bbee5eee577e788e1570633"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
     "sha256": "444fe130d3c3c7f975928377a213f7e164783bcb39bcd44762bc18de82e20000"
    },
    {
@@ -8010,6 +8014,38 @@
    {
     "file": "woof/core/kernels/__init__.py",
     "sha256": "8c5126984c1be5464390ffa5891298fc3596069a04969bb5b671ba5357492842"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "8f4b61b467bb8650a77f15498d35910b6ee847ef77d815cf9e4e42373c29f082"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "8f4b61b467bb8650a77f15498d35910b6ee847ef77d815cf9e4e42373c29f082"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "9d4fc492fa21bce77e1a9e5ef2f115dd4d5a95ca5b7016b5adc0b6cdb0a2d9af"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "9d4fc492fa21bce77e1a9e5ef2f115dd4d5a95ca5b7016b5adc0b6cdb0a2d9af"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "efb2b422421fec2425c95e7a8f07f822df71a4983de38667d51e74fd5364325d"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "efb2b422421fec2425c95e7a8f07f822df71a4983de38667d51e74fd5364325d"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "fa250e8bd7a0b37e5e3f028a49fbf8a341a8229c420eac7b258ae375a2aa0360"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "fa250e8bd7a0b37e5e3f028a49fbf8a341a8229c420eac7b258ae375a2aa0360"
    },
    {
     "file": "woof/core/lbc_nest_units.py",
