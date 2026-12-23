@@ -2317,6 +2317,9 @@ kernel's words and the rest agree to rounding, except a parcel whose
 saturation step does not settle: it keeps the CAPE summed so far, and one ulp
 of input decides that, in the kernel too. Runs on a card are unchanged.
 
+A moving run killed after a move that stayed in memory resumes from the seal its forecast wrote since. Before, `--resume`
+looked only at states up to that move, so it went back past the move, or refused when there was none.
+
 ### Moving the hex fine region on conditions
 
 `[hex_refine]` (`woof/hex/refine_policy.py`) decides when a moving run's one fine region should move onto a storm
@@ -2863,6 +2866,24 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   hex mesh: on pb the exchange went from 230 ms (host) to 0.4 ms (A6000),
   and the whole coupling cycle from 528 to 196 ms. On the M3 Max it went
   from 15-27 ms to 4 ms; there the routing (about 650 ms) dominates.
+- Hex's MPAS v8.4.2 suite route (the default) couples WRF-Hydro to Noah
+  (`config_lsm_scheme = 'sf_noah'` on hex-cuda) with the same `--wrf-hydro`.
+  MPAS ships WRF's Noah with its `#ifdef WRF_HYDRO` blocks, so the route's
+  Noah port has a WRF_HYDRO build, compiled only for a coupled run: the
+  ponded head joins the water offered for infiltration, the infiltration
+  excess and soil drainage go to the routing, and the bottom layer's surplus
+  is pushed back up the profile. Graded word for word against WRF's
+  `lsm` built `-DWRF_HYDRO` (the WRF Noah oracle's 80 columns, five ponded
+  heads); the plain build stays word for word MPAS's. After the land
+  surface, on the land surface's steps, the owned cells exchange with the
+  routing through the cell-to-grid exchange above. On the same cells and
+  columns the coupled loop matches the WOOF column route's (WRF's Noah)
+  word for word over the first cycle and conserves water as that route
+  does. After that the routes carry the port's one known difference
+  from WRF's `lsm` (GRDFLX, at most 2 ulp on one oracle column). Refused by name:
+  Noah-MP (its hooks are on the WOOF column route), MPAS's Fortran land
+  slot, `config_pbl_interval`, restarts, checkpoints, moving regions,
+  same-host ranks, local time stepping and DA cycling.
 - NEMO 5.0.2: the equation of state, TKE mixing, vertical and lateral
   tracer diffusion, FCT advection and solar penetration. A coupled column
   ocean is driven by WRF's ocean-coupler exchange (SST only for now); a
@@ -4379,17 +4400,6 @@ no value goes negative.
 
 ### Height-dependent resolution
 
-**Known loss: rain and ice that fall through a band's interface (WRF route).**
-A `partial_nest` band covers the column below its interface. What falls from
-the parent's levels above never enters the band. With `feedback = 1` the band
-then overwrites the parent's levels below, so that water is gone. In a 2 h
-supercell (1 km parent, 333 m band, interface at 8.6 km, Thompson in both) the
-domain lost 1.8e10 kg of water, 22% of its rain; a full-depth nest lost 0.3%.
-With `feedback = 0` the parent keeps its water, but the band's own rain at the
-ground misses what fell from above. Where rain or snow forms above the
-interface, use a full-depth nest. Hex bands run no column physics, so nothing
-falls in them.
-
 a partial-depth two-way nest, fine near
 the ground and coarser aloft, on WRF and (dynamics only, dry or moist,
 no column physics) on MPAS; and
@@ -4426,6 +4436,33 @@ next feedback, and the band's radiation does not see the parent's ice
 cloud above it. A tree with bands
 writes checkpoints and resumes (`--restart`) word for word; it does not
 start from a WRF restart file (wrfrst).
+
+**Rain and ice that fall through a band's interface (WRF route): set
+`carry_fallout = true` in the band's `partial_nest` table.** A band covers the
+column below its interface. By default what falls from the parent's levels
+above never enters the band, and with `feedback = 1` the band then overwrites
+the parent's levels below, so that water is gone. With the key the parent's
+fallout through the interface enters the band's top level during the same
+parent step, species by species with the ice and rain numbers. It runs with
+Thompson (`mp_physics = 8`) or Kessler (1) in band and parent, and with
+Kessler under Thompson, where everything enters as rain and the band's top
+level gives up the heat of fusion. Other schemes are refused by name with the
+key. Off, results are unchanged.
+
+| two-way Thompson band, 333 m under 1 km, interface at 8.6 km | water error, share of the rain | rain at the ground under the band |
+|---|---|---|
+| supercell, 2 h: key off | -21.8% | 1.23e10 kg |
+| supercell, 2 h: key on | -1.7% | 1.96e10 kg |
+| supercell, 2 h: full-depth nest | -0.3% | 2.06e10 kg |
+| second storm (straight wind shear), 90 min: key off | -40.0% | 5.98e9 kg |
+| second storm, 90 min: key on | +1.7% | 9.30e9 kg |
+| second storm, 90 min: full-depth nest | -0.8% | 9.37e9 kg |
+
+Graupel is 98% of what falls through in the supercell, and 79% in the second
+storm (snow 20%). Its melting also cools the band, which a band without the
+key misses. With `feedback = 0` the parent keeps its water, but the band's own
+rain is too low without the key (1.38e10 against 1.93e10 kg in the supercell).
+Hex bands run no column physics, so nothing falls in them.
 
 ### Terrain drag on nests
 
