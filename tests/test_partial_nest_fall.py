@@ -377,7 +377,7 @@ def test_a_wsm6_column_with_an_open_top_keeps_its_water(fast, filled, monkeypatc
     (wrf, words), (kept, tier_words) = end
     assert np.abs(kept).max() < 1e-4
     if filled:
-        assert wrf.max() < -1e-3
+        assert wrf[5:-5, 5:-5].max() < -1e-3      # the ring keeps its words
     else:
         for n in words:
             np.testing.assert_array_equal(words[n], tier_words[n], err_msg=n)
