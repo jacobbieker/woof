@@ -59,6 +59,21 @@ def test_what_is_not_measured_is_refused_by_name():
             refuse(NS(mp_physics=pair[0]), NS(mp_physics=pair[1]))
 
 
+def test_a_kessler_band_that_takes_the_fallout_holds_its_parent():
+    from types import SimpleNamespace as NS
+    from woof.core.partial_nest import band_holds_parent, two_way_kept_ice_note
+    from test_partial_nest_run import _band
+    kessler, thompson = NS(mp_physics=1, nest_keeps_parent_ice=True), NS(mp_physics=8)
+    on = _band(carry_fallout=True)
+    assert band_holds_parent(on, thompson, kessler)
+    assert two_way_kept_ice_note(on, thompson, kessler) is None
+    for band, child in ((_band(), kessler), (_band(carry_fallout=True, feedback=0), kessler),
+                        (on, NS(mp_physics=8, nest_keeps_parent_ice=True)),
+                        (on, NS(mp_physics=1, nest_keeps_parent_ice=False))):
+        assert not band_holds_parent(band, thompson, child)
+    assert two_way_kept_ice_note(_band(), thompson, kessler) is not None
+
+
 def test_the_key_is_off_and_leaves_old_checkpoints_their_identity(tmp_path):
     from test_partial_nest_d4 import _load
     from woof.core.model import restart_identity_payload
@@ -126,3 +141,42 @@ def test_the_band_gains_what_the_parent_drops(pair):
     ice = np.kron(sum(flux[n] for n in ("qi", "qs", "qg")), np.ones((r, r)))
     heat = -gain["thp"][top] * exner * CP * mass
     np.testing.assert_allclose(heat[inner], LFUS * ice[inner], rtol=2e-2)
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_the_held_parent_keeps_its_words_below_the_interface():
+    """The parent's scheme leaves the levels and columns a Kessler band feeds
+    back as they were, runs above them and beside them as without the hold,
+    and drops the same water through the interface."""
+    _skip_strict()
+    from types import SimpleNamespace as NS
+    from woof.core.microphysics import apply as apply_microphysics
+    from woof.core.nest_held import ATTR, window
+    from woof.core.partial_nest_run import PartialNestCoupler
+    names = [n for n in WATER + ("ni", "nr", "thp")]
+    end, flux, start = {}, {}, {}
+    for held in (False, True):
+        nest = falling_band(8, 1, carry_fallout=True)
+        p = nest.parent
+        node = NS(state=nest.child, cfg=NS(grid_id=2, run=nest.ccfg))
+        coupler = PartialNestCoupler(nest, node=node)
+        assert coupler.holds_parent_microphysics
+        k, js, is_ = window(coupler)[1]
+        assert k == slice(0, nest.k)
+        if held:
+            setattr(p, ATTR, (window(coupler),))
+        start = {n: _host(getattr(p, n)) for n in names}
+        apply_microphysics(p, nest.pcfg, float(nest.pcfg.dt))
+        end[held] = {n: _host(getattr(p, n)) for n in names}
+        end[held]["rain"] = _host(p.existing_scratch("mp_rainnc"))
+        flux[held] = {n: _host(v) for n, v in nest.fall.flux.items()}
+    for n in names:
+        inside = np.zeros(start[n].shape, bool)
+        inside[k, js, is_] = True
+        assert (end[True][n][inside] == start[n][inside]).all(), n
+        assert (end[True][n][~inside] == end[False][n][~inside]).all(), n
+    assert (end[False]["qr"][k, js, is_] != start["qr"][k, js, is_]).any()
+    assert not end[True]["rain"][js, is_].any()
+    for n in flux[True]:
+        assert (flux[True][n] == flux[False][n]).all(), n

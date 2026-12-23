@@ -236,7 +236,7 @@ def _launch_ring_rows(rows, *, direction: int, owner) -> bool:
 from woof.core.nest_held import (
     ATTR as _HELD_ATTR, BOOKED as _HELD_BOOKED,
     BOOKED_CALL as _HELD_BOOKED_CALL, DIAGNOSED as _HELD_DIAGNOSED,
-    save_buffer as _held_buffer)
+    save_buffer as _held_buffer, section as _held_section)
 
 
 def _capture_spec_zone_ring(state: DomainState, slices, held=()):
@@ -262,6 +262,7 @@ def _capture_spec_zone_ring(state: DomainState, slices, held=()):
             windows = ring + (() if key in _HELD_DIAGNOSED else held)
         for window in windows:
             index, slc, extent = window
+            slc = _held_section(arr, slc)
             part = arr[slc]
             if part.size == 0:
                 continue
@@ -322,6 +323,7 @@ def _restore_spec_zone_ring(state: DomainState, slices, saved,
             arr[slc] = buf
 
     def put(arr, slc, buf):
+        slc = _held_section(arr, slc)
         row = _ring_row(arr, slc, buf)
         if row is not None:
             fused.append(row)
