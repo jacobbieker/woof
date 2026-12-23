@@ -76,3 +76,23 @@ def test_in_place_maths_that_would_truncate_is_refused():
     f = cp.asarray(np.array([1.0, 2.0], np.float32))
     f /= cp.asarray(np.array([2, 4], np.int32))
     _same(f, np.array([0.5, 0.5], np.float32))
+
+
+@pytest.mark.parametrize("kind", ["int32", "uint32", "int64"])
+def test_large_integers_compare_exactly_with_floats(kind):
+    """Above 2**24 a binary32 comparison cannot tell neighbours apart."""
+    import cupy as cp
+    top = {"int32": 2_000_000_011, "uint32": 4_000_000_007, "int64": 2 ** 40 + 1}[kind]
+    a = (top - np.arange(6)).astype(kind)
+    for name in ("less", "less_equal", "greater", "greater_equal", "equal", "not_equal"):
+        for other in (float(top - 2), np.full(6, 2.0 ** 31, np.float32)):
+            b = cp.asarray(other) if isinstance(other, np.ndarray) else other
+            _same(getattr(cp, name)(cp.asarray(a), b), getattr(np, name)(a, other))
+            _same(getattr(cp, name)(b, cp.asarray(a)), getattr(np, name)(other, a))
+
+
+def test_negative_integer_powers_are_cupys():
+    import cupy as cp
+    a = cp.asarray(np.array([1, 2, -1, 0, -3], np.int32))
+    _same(a ** -1, np.array([1, 0, -1, 0, 0], np.int32))
+    _same(a ** -2, np.array([1, 0, 1, 0, 0], np.int32))

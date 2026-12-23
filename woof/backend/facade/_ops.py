@@ -422,6 +422,26 @@ def _float_result(np_name, kinds):
     return rdt if rdt.kind == "f" else None
 
 
+_ORDER = frozenset(("less", "less_equal", "greater", "greater_equal", "equal", "not_equal"))
+
+
+def _wide_integer_against_float(hints) -> bool:
+    """An integer array of 32 bits or more with a binary32 array or a float:
+    NumPy and CuPy compare them in binary64, MLX in binary32, where integers
+    above 2**24 run together."""
+    kinds = [h.kind if isinstance(h, np.dtype) else type(h) for h in hints]
+    return (any(k in ("i", "u") and h.itemsize >= 4 for k, h in zip(kinds, hints) if isinstance(k, str))
+            and any(k in ("f", float) for k in kinds))
+
+
+def _negative_power(a, b, dtype):
+    """``a ** b`` of integers for a negative scalar ``b``, as CuPy's: 1 stays 1, -1
+    keeps its parity, any other base gives 0."""
+    one, zero = np.array(1, dtype), np.array(0, dtype)
+    return where_(UFUNCS["equal"](a, 1), one,
+                  where_(UFUNCS["equal"](a, -1), -one if int(b) % 2 else one, zero))
+
+
 def _apply(np_name, mx_name, *args, out=None, dtype=None, result_dtype=None):
     if out is not None:
         from woof.backend.facade import _capture
@@ -443,7 +463,15 @@ def _apply(np_name, mx_name, *args, out=None, dtype=None, result_dtype=None):
     if dtype is not None:
         result_dtype = np.dtype(dtype)
     involves_f64 = (on_host(np.dtype(result_dtype))
-                    or any(on_host(h) for h in hints))
+                    or any(on_host(h) for h in hints)
+                    or np_name in _ORDER and _wide_integer_against_float(hints))
+    if (np_name == "power" and dtype is None and np.dtype(result_dtype).kind == "i"
+            and isinstance(args[1], (int, np.integer)) and args[1] < 0):
+        result = _negative_power(args[0], args[1], np.dtype(result_dtype))
+        if out is not None:
+            copyto(out, result)
+            return out
+        return result
     mx = _mx()
     if (not involves_f64 and _keeps_subnormals()
             and ((np_name in _SUBNORMAL_ARITH or np_name in _SUBNORMAL_EXPR
