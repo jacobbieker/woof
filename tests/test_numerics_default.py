@@ -168,3 +168,18 @@ def test_hip_rawmodule_matches_cupy_ftz_append_but_direct_compile_does_not(monke
     compiler._compile_module_with_cache('src', options)
     compiler._compile_using_nvrtc_no_warning('src', options)
     assert seen == [options + ('-ftz=true',), options]
+
+
+def test_a_run_asked_for_fast_says_it_ran_strict(tmp_path):
+    """GPUWM_NUMERICS=fast in front of pytest does nothing; the summary has to say so."""
+    import os
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    case = "tests/test_numerics_default.py::test_default_is_fast_and_drops_only_the_no_contraction_request"
+    for asked, says in (("fast", True), ("strict", False)):
+        env = dict(os.environ, GPUWM_NUMERICS=asked, WOOF_NUMERICS=asked, WOOF_HEX_NUMERICS="strict")
+        out = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                              f"--basetemp={tmp_path / asked}", case],
+                             cwd=root, env=env, capture_output=True, text=True, timeout=600).stdout
+        assert "1 passed" in out, out[-2000:]
+        assert ("these tests ran in STRICT numerics" in out) is says, out[-2000:]
