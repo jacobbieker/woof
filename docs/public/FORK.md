@@ -2188,8 +2188,20 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   Neither scheme writes a reflectivity in WRF, so their history frames
   carry the allocated zero `refl10cm`. On a 2,562-cell global case (55
   levels, 1 h, CUDA) both run, and a resume from the 30 min checkpoint
-  matches the straight run word for word. MAD-WRF over Grell-Freitas or
-  Kain-Fritsch convection is still refused by the cumulus pairing.
+  matches the straight run word for word. MAD-WRF runs under Grell-Freitas
+  and Kain-Fritsch convection too, on this route and on the WRF route, with
+  WRF's KF contract for its package (qi and qs separate, no qr: KF folds its
+  rain into qc).
+  WRF-Solar's MAD-WRF options run as WRF runs them (`--physics madwrf_opt=1
+  --physics use_mp_re=0`, WRF's `mp_physics = 96` rule; `--physics
+  madwrf_opt=2`, opt-in). Under `madwrf_opt = 2` the engine's `tr_qc`,
+  `tr_qi` and `tr_qs` ride the species row, start equal to the starting qc,
+  qi and qs (real.exe's `Init_madwrf_tracers`, on the init the door
+  augments), and the column seam calls the WRF route's `Cloud_tracer_nudge`
+  before each step's microphysics while the run is younger than
+  `madwrf_dt_nudge` minutes (the WRF route's kernel; Metal runs it through
+  woof's translator, as it runs the WRF route's). `madwrf_cldinit = 1`, and `madwrf_opt = 2`
+  on a limited-area mesh, are refused by name.
 
 Limits: the MPAS v8.4.2 suite route (R2) takes a subset of these, and
 refuses the rest by name. WRF's adaptive time step (`--adaptive-timestep`)

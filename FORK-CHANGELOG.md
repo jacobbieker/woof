@@ -7,6 +7,17 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `woof hex forecast` on the column route runs WRF-Solar's MAD-WRF hydrometeor tracers (`--physics madwrf_opt=2`,
+  opt-in) as WRF does. Before, the option was accepted and only half applied: `tr_qc`, `tr_qi` and `tr_qs` were
+  transported but started at zero, and qc, qi and qs were never nudged toward them. The tracers now start equal
+  to the starting qc, qi and qs (real.exe's `Init_madwrf_tracers`), and each step before the microphysics the
+  WRF route's own `Cloud_tracer_nudge` relaxes the waters toward them while the run is younger than
+  `madwrf_dt_nudge` minutes. `madwrf_opt=1` is WRF's `mp_physics=96` with `use_mp_re=0` and already ran.
+  Refused by name: `madwrf_cldinit=1`, and `madwrf_opt=2` on a limited-area mesh or off CUDA.
+- MAD-WRF (`mp_physics = 96`) now runs under Kain-Fritsch and Grell-Freitas convection, on the WRF route and on
+  the hex column route; the engine refused both pairings ("KF has no verified phase-output contract"). WRF
+  pairs them: MAD-WRF's package carries qi and qs and no qr, so KF returns separate ice and snow and folds its
+  rain into qc. No other scheme's results change.
 - WRF namelist import: `chem_opt = 300` with `emiss_opt = 6` (WRF-Chem's stock GOCART emissions) now imports.
   It runs WOOF's GOCART inventory rows, which are WRF's `emiss_opt = 6` block, on their first source
   (`edgar-v81`), and the hex `wrf_chem` block accepts the same switch. It was refused before. `emiss_opt = 0`
