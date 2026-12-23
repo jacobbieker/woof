@@ -37,14 +37,39 @@ COLUMN = ("tke", "eps", "l", "kb", "epsb", "num", "nuh", "tkeo", "p", "b", "pb",
           "xrf", "nn", "ss", "h", "au", "bu", "cu", "du", "ru", "qu")
 LOCALS = 6  # the most local column arrays any routine has
 DROPPED = ("nus",)
-#: file -> a translated line and what woof adds after it, behind a scalar only correct mode sets
-CORRECTIONS = {"turbulence/potentialml": ("""\
+#: file -> (a translated line, woof's text for it); each differs behind a scalar only correct mode sets
+CORRECTIONS = {"turbulence/potentialml": (
+    ("""\
+    const rk eps_min = g[G_EPS_MIN];
+""", """\
+    const rk eps_min = g[G_EPS_MIN];
+    // woof, 2026: woof_e3sm_gotm_length_search. Both searches end where the parcel's energy is used up
+    const bool energy = g[G_LENGTH_SEARCH] != 0.0;
+"""), ("""\
                         V(F_LOCAL + 2, i) = S(V(F_LOCAL + 2, i), D(S(integral, V(F_TKE, i)), buoydiff));
 """, """\
+                        V(F_LOCAL + 2, i) = S(V(F_LOCAL + 2, i), D(S(integral, V(F_TKE, i)), buoydiff));
                         // woof, 2026: woof_e3sm_gotm_length. The level sought is in layer j, whose thickness lu lacks
-                        if (g[G_LENGTH_LAYER] != 0.0 && V(F_LOCAL + 2, i) <= 0.0)
+                        if (energy || (g[G_LENGTH_LAYER] != 0.0 && V(F_LOCAL + 2, i) <= 0.0))
                             V(F_LOCAL + 2, i) = A(V(F_LOCAL + 2, i), V(F_H, j));
-""")}
+"""), ("""\
+        for (j = i - 1; j >= 1; --j) {
+""", """\
+        for (j = energy ? i : i - 1; j >= 1; --j) {  // woof: layer i is the first below interface i
+"""), ("""\
+            integral = S(integral, M(buoydiff, V(F_H, j)));
+""", """\
+            integral = energy ? A(integral, M(buoydiff, V(F_H, j))) : S(integral, M(buoydiff, V(F_H, j)));
+"""), ("""\
+                if (j != 0) {
+                    if (j != i - 1) {
+                        V(F_LOCAL + 3, i) = S(V(F_LOCAL + 3, i), D(S(integral, V(F_TKE, i)), buoydiff));
+""", """\
+                if (j != (energy ? 1 : 0)) {
+                    if (j != (energy ? i : i - 1)) {
+                        V(F_LOCAL + 3, i) = S(V(F_LOCAL + 3, i), D(S(integral, V(F_TKE, i)), buoydiff));
+                        if (energy) V(F_LOCAL + 3, i) = A(V(F_LOCAL + 3, i), V(F_H, j));
+"""))}
 
 
 # --- the source ---------------------------------------------------------------------------------------------------
@@ -606,14 +631,14 @@ def build(source: Path) -> dict[str, str]:
         text = header(texts[f], f)
         if f == "turbulence/turbulence":
             text += "\n// the module's scalars, in g\nenum {\n" + wrapped(
-                [f"G_{n.upper()}" for n in module.scalars] + ["G_L_MIN", "G_LENGTH_LAYER", "G_STATUS", "G_COUNT"]) + "};\nenum {\n" + wrapped(
+                [f"G_{n.upper()}" for n in module.scalars] + ["G_L_MIN", "G_LENGTH_LAYER", "G_LENGTH_SEARCH", "G_STATUS", "G_COUNT"]) + "};\nenum {\n" + wrapped(
                 [f"GOTM_{n.upper()} = {v}" for n, v in module.parameters.items()]) + "};\n"
         for r in parts[f]:
             text += "\n" + Routine(module, r, functions).translate()
         if f in CORRECTIONS:
-            line, added = CORRECTIONS[f]
-            assert text.count(line) == 1, f
-            text = text.replace(line, line + added)
+            for line, corrected in CORRECTIONS[f]:
+                assert text.count(line) == 1, (f, line)
+                text = text.replace(line, corrected)
         out[Path(f).name + ".cuh"] = text
     out["declarations.cuh"] = header(texts["turbulence/turbulence"], "*/*") + "\n" + "".join(
         re.search(r"^(__device__ .*)\n\{", Routine(module, r, functions).translate(), re.M).group(1) + ";\n"

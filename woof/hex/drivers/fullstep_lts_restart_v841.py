@@ -248,6 +248,7 @@ def download_checkpoint(*, active: Any, stacks: Sequence[Mapping[str, Any]], for
         "classes": classes,
         "interface": interface,
         "scalar_interface": scalars,
+        "lts_interface_damping": active.interface_damping,
         # the owned-union state in global order: what a DA system reads, and
         # the bytes the restart identity line hashes
         "global_state": dict(global_state),

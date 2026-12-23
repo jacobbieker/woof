@@ -65,8 +65,8 @@ checkpoints and restarts (they carry the Registry scalars only); chemistry
 module mixes the Registry scalars only); SPPT/SKEB, IAU, analysis or
 observation nudging and an applying --nn seat (they add into the scalar
 sources by the Registry rows); active local time stepping (its class
-executor carries the Registry scalars only); a device that is not CUDA (the
-nudge is the WRF route's CUDA kernel).
+executor carries the Registry scalars only); a backend other than CUDA and
+Metal (the nudge is the WRF route's GPU kernel).
 """
 from __future__ import annotations
 
@@ -172,6 +172,12 @@ def check(config: Any) -> None:
                          f"that carries all three (config_microp_scheme = {scheme!r} does not)")
 
 
+def array_device(xp) -> str:
+    """The backend that holds the dycore's arrays: ``numpy``, or the process's GPU backend."""
+    from woof import backend
+    return "numpy" if getattr(xp, "__name__", None) == "numpy" else backend.active()
+
+
 def admission_refusal(*, splits, moving, physics_map, cycles, native_restart, limited_area, chemistry,
                       les, device) -> str | None:
     """Why this run cannot carry the tracer rows, or None."""
@@ -189,8 +195,9 @@ def admission_refusal(*, splits, moving, physics_map, cycles, native_restart, li
         return "chemistry appends its own rows after the Registry scalars; the two are not composed"
     if les:
         return "the LES / config_mix_scalars dissipation module mixes the Registry scalars only"
-    if device != "cupy":
-        return "the nudge is the WRF route's CUDA kernel (kernels/madwrf.cu); run on a CUDA card"
+    if device not in ("cuda", "hip", "hip-nvidia", "mlx"):
+        return ("the nudge is the WRF route's GPU kernel (kernels/madwrf.cu), graded on CUDA and Metal; this run's "
+                f"arrays are on {device}")
     return None
 
 

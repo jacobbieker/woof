@@ -15,6 +15,13 @@ import pytest
 
 from woof.core import column_workspace as cw
 
+
+@pytest.fixture(autouse=True)
+def _cuda_card(monkeypatch):
+    """The card these prices and sources are for; a Metal case names its own."""
+    from woof import backend
+    monkeypatch.setattr(backend, "active", lambda: "cuda")
+
 DEEP = 1024
 #: Defines a unit always compiles with.
 _EXTRA = {"wdm7": (("WDM_HAIL", 1),), "wdm7_refl": (("WDM_HAIL", 1),)}
@@ -36,6 +43,12 @@ def test_only_the_storage_changes_in_the_deep_source(unit):
     # column index or the prelude.
     allowed = re.compile(r"gpuwm_c|GPUWM_C|__shared__ char|^\{$|^\}$|column arrays in|"
                          r"contiguous slot|blockIdx\.x \* blockDim\.x")
+    # Goddard's views are declared one per statement; joined again they are
+    # the shipped line.
+    joined = re.compile(r"\};GArray<\w+,\d> (?=\w+=\{)")
+    added = [line for line in added
+             if joined.sub("},", line) == line
+             or joined.sub("},", line) not in set(before)]
     assert deep.count("=gpuwm_cws_param;") >= 1 and "gpuwm_cws(0ull)" in deep
     assert added and all(allowed.search(line) for line in added), [
         line for line in added if not allowed.search(line)][:3]
@@ -135,6 +148,52 @@ def test_the_deep_wsm6_and_wdm6_tiles_stay_near_two_gib(mp):
     limit = wsm6_tile_limit if mp == 6 else wdm6_tile_limit
     assert limit(256) is None and limit(DEEP) % 32 == 0
     assert 0 < price(_experiment(DEEP, mp)) <= 2 << 30
+
+
+def test_goddards_zeroed_arrays_still_start_from_zero():
+    from woof.core.kernels import module_source_int_defines as source
+
+    deep = source("goddard", cw.unit_defines("goddard", DEEP))
+    assert deep.count("gpuwm_z = 0") == 3 and "sf[4]={0};" in deep
+
+
+def test_the_memory_gate_prices_goddards_workspace():
+    from datetime import datetime
+    from woof.config import RunConfig
+    from woof.core import preflight as pf
+    from woof.experiment import experiment_from_run_config
+
+    def exp(nz, nx=8):
+        return experiment_from_run_config(RunConfig(
+            nx=nx, ny=6, nz=nz, dx=3000.0, dy=3000.0, ztop=20000.0, dt=10.0,
+            run_seconds=10.0, ra_lw_physics=5, ra_sw_physics=5),
+            datetime(2026, 1, 1))
+    assert pf.generated_column_workspace_bytes(exp(256)) == 0
+    assert pf.kernel_local_frame_bytes(exp(256))["goddard"] > 256 * 1500
+    assert pf.generated_column_workspace_bytes(exp(DEEP)) == cw.workspace_bytes(
+        "goddard", DEEP, 48)
+    assert pf.kernel_local_frame_bytes(exp(DEEP))["goddard"] < 65536
+    # One radiation chunk is resident, however wide the domain.
+    from dataclasses import replace
+    # A route that hands the adapter no chunk launches 128, so no less is priced.
+    wide = exp(DEEP, nx=80)
+    for chunk, launched in ((8, 128), (200, 200), (3125, 480)):
+        assert pf.generated_column_workspace_bytes(replace(wide, column_chunk=chunk)) == cw.workspace_bytes(
+            "goddard", DEEP, launched)
+
+
+def test_goddard_takes_the_workspace_sooner_on_metal(monkeypatch):
+    from woof import backend
+    from woof.core import preflight as pf  # noqa: F401  (imports before the switch)
+
+    assert not cw.uses_workspace(200, "goddard") and cw.uses_workspace(257, "goddard")
+    assert cw.workspace_bytes("goddard", 200, 64) == 0
+    monkeypatch.setattr(backend, "active", lambda: "mlx")
+    assert not cw.uses_workspace(128, "goddard") and cw.uses_workspace(129, "goddard")
+    assert cw.unit_defines("goddard", 200) == (("GDD_MAX_LEVELS", 256), (cw.WORKSPACE_DEFINE, 1))
+    assert cw.workspace_bytes("goddard", 200, 64) == 64 * cw.stride_bytes("goddard", 256)
+    assert cw.workspace_bytes("goddard", 200, 64, "cuda") == 0  # a Mac that sizes a CUDA card
+    assert not cw.uses_workspace(1024, "wsm7") and not cw.uses_workspace(200, "wsm5")
 
 
 def test_metal_prices_thread_memory_for_wsm7_and_wdm7(monkeypatch):

@@ -1201,6 +1201,10 @@ class MovingRoute:
             # --nn (woof.nn.hex_seat): an applying seat's settings and artefact hashes; a resume checks them
             # (hex_seat.check_carried).  Absent from every other carrier, whose words are unchanged.
             payload['nn'] = nn_seat.identity()
+        if getattr(self, 'lts_interface_damping', None) is not None:
+            # Rate classes: the setting a resume continues with (fullstep_lts_admission.resumed_interface_damping).
+            # Absent from a one-step carrier, whose words are unchanged.
+            payload['lts_interface_damping'] = self.lts_interface_damping
         if getattr(session, 'solar_sites', None) is not None:
             # --physics solar_sites: the open window and the panels' snow.  Absent from every other carrier.
             payload['solar_sites'] = session.solar_sites.restart_state()
@@ -1209,6 +1213,10 @@ class MovingRoute:
             # (check_restart_identity).  Absent from every other carrier, whose words are unchanged.
             from ..obstacles import checkpoint_identity
             payload['obstacles'] = checkpoint_identity(dycore)
+        if getattr(dycore, 'fire_patch', None) is not None:
+            # --fire-patch (woof.hex.fire_patch): the settings and the fire grid word for word; a resume restores
+            # it (HexFirePatch.restore) and refuses another patch.  Absent from every other carrier.
+            payload['fire_patch'] = dycore.fire_patch.checkpoint_state()
         return payload, dict(
             physics_fields=len(rows), physics_words=int(sum(np.asarray(v).size for v in pools.values())),
             state={k: list(v.shape) for k, v in state.items()})
