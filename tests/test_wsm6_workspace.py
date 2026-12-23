@@ -19,7 +19,7 @@ to 256 levels (2026-10-12).  The breakage each gate prevents, named:
 5. ``test_the_tiled_launch_matches_the_single_launch`` (GPU) -- tiles are
    offset by a column index; a boundary that dropped or doubled a column
    shows up here.
-6. ``test_a_256_level_column_runs_and_conserves_water`` (GPU) -- the point
+6. ``test_a_deep_column_runs_and_conserves_water`` (GPU) -- the point
    of the ceiling: a column to about 1 hPa runs, stays finite and
    non-negative, and conserves water substance to the precipitation it
    reports.
@@ -56,7 +56,8 @@ def _define(name: str) -> int:
 def test_the_python_side_mirrors_the_kernels_workspace_geometry():
     from woof.core import wsm6_constants
 
-    assert _define("WSM6_KMAX") == WSM6_MAX_LEVELS == 256
+    assert _define("WSM6_KMAX") == wsm6_constants.WSM6_SHIPPED_KMAX == 256
+    assert WSM6_MAX_LEVELS == 1024
     assert wsm6_constants.WSM6_VERTICAL_LEVEL_BOUNDS == (2, WSM6_MAX_LEVELS)
     assert "#define WSM6_WS_ROWS(nz) (17 * (nz) + 8 * ((nz) + 1))" in _source()
     for nz in (2, 40, 80, 81, 128, 256):
@@ -70,8 +71,8 @@ def test_the_python_side_mirrors_the_kernels_workspace_geometry():
                 blocks * WSM6WS_SLOTS * (nz + 1) * WSM6_BLOCK)
             assert wsm6_workspace_floats(nz, columns) >= (
                 blocks * WSM6_BLOCK * wsm6_workspace_rows(nz))
-    for nz in (1, 257):
-        with pytest.raises(ValueError, match="2 <= nz <= 256"):
+    for nz in (1, 1025):
+        with pytest.raises(ValueError, match="2 <= nz <= 1024"):
             wsm6_workspace_extent(nz)
 
 
@@ -177,8 +178,8 @@ def test_the_tiled_launch_matches_the_single_launch():
 
 
 @requires_gpu
-def test_a_256_level_column_runs_and_conserves_water():
-    nz = WSM6_MAX_LEVELS
+@pytest.mark.parametrize("nz", [256, WSM6_MAX_LEVELS])
+def test_a_deep_column_runs_and_conserves_water(nz):
     fields = soundings(nz, 512, seed=256)
     assert float(np.median(fields["pressure"][-1])) < 150.0   # ~1 hPa top
     before = column_water(fields)
@@ -212,5 +213,5 @@ def test_a_256_level_column_runs_and_conserves_water():
     assert 9.99 <= out["effs"].min() and out["effs"].max() <= 999.0
     # And the launcher refuses one level more, before any kernel runs.
     from woof.core.wsm6_constants import wsm6_workspace_extent
-    with pytest.raises(ValueError, match="2 <= nz <= 256"):
-        wsm6_workspace_extent(nz + 1)
+    with pytest.raises(ValueError, match="2 <= nz <= 1024"):
+        wsm6_workspace_extent(WSM6_MAX_LEVELS + 1)
