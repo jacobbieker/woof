@@ -604,6 +604,13 @@ MAVAIL_WITHOUT_KEY = "constructor_identity_without_mavail"
 MAVAIL_TABLE, MAVAIL_ONE = "LANDUSE.TBL", "1.0"
 
 
+@lru_cache(maxsize=None)
+def _say_mavail_kept() -> None:
+    from .surface_inputs import MAVAIL_KEY
+    print("note: this checkpoint's land surface ran with moisture availability 1.0 in every cell, and the forecast "
+          f"goes on with it; a new forecast takes each land type's own ({MAVAIL_KEY})", flush=True)
+
+
 @dataclass(frozen=True, slots=True)
 class SealedSuiteConstructorV841:
     """Complete, immutable constructor mapping for the selectable suite."""
@@ -1226,6 +1233,9 @@ class SealedSuiteConstructorV841:
         return MappingProxyType(
             {
                 "identity_sha256": self.identity_sha256,
+                # Present only for a land surface that takes MAVAIL from LANDUSE.TBL.
+                **({"identity_sha256_without_mavail": self.identity_before_mavail}
+                   if self.identity_before_mavail is not None else {}),
                 "physics": self.physics,
                 "n_levels": self.n_levels,
                 "n_columns": self.n_columns,
@@ -2311,6 +2321,7 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
                              + ("carries" if spp is None else "lacks") + " SPP pattern state")
         super().restore_restart_state(frozen)
         if mavail_rule is not None:
+            self._note_carried_mavail(mavail_rule)
             self._mavail_carried = mavail_rule
         if spp is not None:
             spp.restore(spp_state)
@@ -2347,7 +2358,6 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         seam["identity"] = {**seam["identity"],
                             "surface": sorted(surface | ({"mavail"} if before is not None else set()))}
         frozen["seam"] = seam
-        self._note_carried_mavail(then)
         return frozen, then if before is not None else None
 
     def _refuse_other_mavail(self, then: str) -> None:
@@ -2363,10 +2373,8 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
                 "or start a new forecast.")
 
     def _note_carried_mavail(self, then: str) -> None:
-        from .surface_inputs import MAVAIL_KEY
         if then == MAVAIL_ONE and self._mavail_rule == MAVAIL_TABLE:
-            print("note: this checkpoint's land surface ran with moisture availability 1.0 in every cell, and the "
-                  f"forecast goes on with it; a new forecast takes each land type's own ({MAVAIL_KEY})", flush=True)
+            _say_mavail_kept()
 
     def _adopt_mavail(self, source: Mapping[str, Any]) -> bool:
         """On a move, take the rule of the state from the old mesh, whose digests are of other columns; whether

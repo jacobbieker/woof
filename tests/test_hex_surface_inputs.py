@@ -856,16 +856,23 @@ def test_a_checkpoint_keeps_the_moisture_availability_it_ran_with(capsys):
     old, table, carried = (_mavail_payload("one"), _mavail_payload("table", "LANDUSE.TBL"),
                            _mavail_payload("table", "1.0"))
     default, asked, off = _mavail_backend("one"), _mavail_backend("one", asked=True), _mavail_backend(None)
+    from woof.hex import cuda_suite_physics_v841 as suite
+    suite._say_mavail_kept.cache_clear()
 
     # An older checkpoint goes on with its 1.0 under the default, says so once, and stays marked.
     payload, rule = default._with_mavail(old)
     assert rule == "1.0" and payload["identity"] == table["identity"]
     assert payload["seam"]["identity"]["surface"] == ["mavail", "tsk"]
+    assert capsys.readouterr().out == ""        # nothing is said before the checkpoint is accepted
+    default._note_carried_mavail(rule)
+    _mavail_backend("one")._note_carried_mavail(rule)     # another card's or class's backend
     assert capsys.readouterr().out.count("note:") == 1
     default._mavail_carried = rule
     payload, rule = default._with_mavail(carried)
     assert rule == "1.0" and payload["identity"] == carried["identity"]
-    assert capsys.readouterr().out == ""        # a rollback of the same run
+    suite._say_mavail_kept.cache_clear()
+    default._note_carried_mavail(rule)          # a rollback of the same run
+    assert capsys.readouterr().out == ""
     # The table's checkpoint under the table.
     assert _mavail_backend("one")._with_mavail(table) == (
         {**table, "seam": {"identity": {"surface": ["mavail", "tsk"]}}}, "LANDUSE.TBL")

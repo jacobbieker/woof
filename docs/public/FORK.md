@@ -3250,9 +3250,9 @@ Both still evaporate more than Noah-MP there. For Pleim-Xiu about two thirds of 
 from the land type. Set it to 0 when the init has soil moisture you trust, such as GFS's or a land analysis. One
 case and one hour; not compared with observations.
 
-A checkpoint written before this comes from another woof build, so it needs `--restart-other-build` and correct mode.
-It then goes on with its 1 and says so in one line. A checkpoint that contradicts a named `landuse_mavail` is refused
-by name.
+A checkpoint written before this goes on with its 1, in exact mode too, and says so in one line. Where its build's
+engine source files differ from this one's it also needs `--restart-other-build`, which exact mode refuses. A checkpoint
+that contradicts a named `landuse_mavail` is refused by name, and a run started with the key resumes with the same key.
 
 ### Per-cell spacing for the surface-layer gust on hex meshes (on by default in correct mode, changes results)
 
