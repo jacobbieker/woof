@@ -103,3 +103,9 @@ def test_a_checkpoint_from_the_other_column_backend_names_the_setting():
     assert "written on the column batch backend" in text and "give the same settings" in text
     assert "give that again" not in text
 
+
+def test_a_different_physics_profile_names_the_setting(monkeypatch):
+    with pytest.raises(ValueError, match="give the same ones.*physics_cell_dx=false, give that"):
+        other_build.admit({**THERE, "profile": "a", "orographic_drag_spacing": "one"},
+                          {**HERE, "profile": "b", "orographic_drag_spacing": "one"}, physics_mode="correct")
+

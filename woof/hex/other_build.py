@@ -111,6 +111,10 @@ def admit(identity: object, expected: Mapping[str, Any], *, physics_mode: str,
     named = (" Engine source files that differ: " + ", ".join(files) + ".") if files else ""
     if differ - build or not build:
         what = ", ".join(sorted(differ - build)) or "the adapter schema"
+        if "profile" in differ:
+            what += " (the --physics settings are not those of the run that wrote it: give the same ones)"
+            if identity.get("orographic_drag_spacing") == "one":
+                what += " (its drag used one mesh spacing: if it ran with --physics physics_cell_dx=false, give that)"
         raise ValueError(f"{refused}the checkpoint differs from this run in {what}; {OPTION} does not cover "
                          f"that.{named}")
     written = (f"{refused}a hex checkpoint resumes on the build that wrote it, and another woof build wrote this "
