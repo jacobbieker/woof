@@ -37,4 +37,6 @@ to 80 km by graph distance from the first ocean cell (`_resolution`
 RKIND 8 was rebuilt on 2026-12-23 (pb) with `-fdefault-real-8 -fdefault-double-8`, `FFLAGS_PROMOTION` of the MPAS
 Makefile's `PRECISION=double`; the first build left them out. The fills `-1e34` and `-9.e30` are default-real literals,
 so they were binary32 words widened. 8,654 of 564,484 words changed: 4,180 fills, 1,160 sums over a fill, 3,314 words of the
-normalised vorticities, which divide by a fill thickness, and no other. RKIND 4 is unchanged.
+normalised vorticities, which divide by a fill thickness, and no other. 6 of the sums are
+`relativeVorticityCell` at wet levels, where the old fills did not cancel (4e21) and the new ones do (below 1e-5).
+RKIND 4 is unchanged.

@@ -3229,8 +3229,9 @@ friends). So far:
   levels only; the E3SM lane keeps the binary32 word widened, since coupled
   E3SM's build does not promote). `indexSurfaceLayerDepth`'s `-9.e30` (KPP's
   surface layer deeper than the column) follows the same rule: a default
-  output change at RKIND 8 of 1.7e-9 relative in that fill, seen only when
-  the output stream names the field or the `diagnostics` struct.
+  output change at RKIND 8 of 1.7e-9 relative in that fill. The output
+  carries the field when it holds the `diagnostics` struct, as the built-in
+  output does without a streams file.
   The compass standard cases (baroclinic channel 10 km, lock exchange
   0.5 km, overflow 10 km, internal waves 5 km, sea mount 6.7 km), built
   and initialised by v8.4.2's own init mode at their compass resolutions

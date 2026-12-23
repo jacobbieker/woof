@@ -22,7 +22,7 @@ THE BREAKAGES THESE PREVENT
 4. A port that "fixes" v8.4.2: the transport and GM-bolus vertical
    velocities start from the words below the column, the surface velocity
    copy runs over the cell count, KPP weighs by FRACTION, the sentinels are
-   the single-precision -1e34, and layerThicknessEdge reads a boundary edge's
+   -1e34 at the default real, and layerThicknessEdge reads a boundary edge's
    missing cell before its sentinel is written.
 5. A gate that cannot fail. Mutating one evaluation order must produce
    mismatches.
