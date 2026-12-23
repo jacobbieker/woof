@@ -275,10 +275,12 @@ def test_the_budget_pool_holds_on_the_metal_gpu():
     try:
         keeper.hold(room)
         assert keeper.pool.get_limit() == room
-        for _ in range(12):                              # 64 MiB each, dropped: MLX's cache must not pass the room
-            a = cp.ones(16 << 20, dtype=cp.float32)
+        for i in range(12):          # 64 to 108 MiB, each larger than any freed before: only the limit bounds the cache
+            a = cp.ones((16 + i) << 20, dtype=cp.float32)
             float(a.sum())
             del a
+            H.card_bytes_of_this_process()
+        cp.cuda.Stream.null.synchronize()
         assert H.card_bytes_of_this_process() <= room + (64 << 20)
     finally:
         keeper.hold(0)

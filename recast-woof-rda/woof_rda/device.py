@@ -117,7 +117,13 @@ def metal_used_mib() -> float:
 
 
 def metal_process_bytes() -> int:
-    """What this process holds of the Metal GPU's memory: MLX's buffers in use and those it keeps for reuse."""
+    """What this process holds of the Metal GPU's memory: MLX's buffers in use and those it keeps for reuse.
+
+    The facade holds an array until its value is encoded, also one already dropped: those are encoded first, as the
+    pool's own count does."""
+    arrays = sys.modules.get("woof.backend.facade._array")
+    if arrays is not None and arrays.PENDING:
+        arrays.flush_pending()
     mx = _mlx()
     return int(mx.get_active_memory()) + int(mx.get_cache_memory())
 
