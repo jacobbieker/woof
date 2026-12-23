@@ -370,13 +370,16 @@ def history_budgets(frames: list[Path], static: Path, hours: float,
     if fluxes is not None and Path(fluxes).is_file():
         with np.load(fluxes) as kept:
             total, covered, end = kept["evap"], float(kept["seconds"]), kept["qfx"]
-        if abs(covered - seconds) > 1.0:
-            raise ValueError(f"the steps' fluxes cover {covered:g} s of a {seconds:g} s run")
-        if not np.array_equal(end.astype(np.float32), qfx.astype(np.float32)):
-            raise ValueError("the last step's qfx is not the last frame's: another cell order")
-        evap, evap_from = float(np.sum(area * total)), "every step"
-        if interior is not None:
-            evap_interior = float(np.sum(area[interior] * total[interior]))
+        if not np.all(np.isfinite(total)):
+            nonfinite.append("qfx during the run")
+        # Fluxes that miss a step, or that are not the ones history holds
+        # (another cell order, or a suite whose surface is not the seam's),
+        # are not used; the row then differs from its baseline and is ungraded.
+        if abs(covered - seconds) <= 1.0 and np.array_equal(
+                end.astype(np.float32), qfx.astype(np.float32), equal_nan=True):
+            evap, evap_from = float(np.sum(area * total)), "every step"
+            if interior is not None:
+                evap_interior = float(np.sum(area[interior] * total[interior]))
     out = {
         "frames": [path.name for path in frames],
         "nonfinite": nonfinite[:20],
@@ -534,11 +537,11 @@ def grade(results: dict) -> dict:
             continue
         if row.get("outcome") == "ungraded":
             row.pop("reason", None)
-        if budgets.get("evap_from") != b.get("evap_from"):
+        ours, theirs = (x.get("evap_from", "first and last frame") for x in (budgets, b))
+        if ours != theirs:
             row.pop("graded", None)
             row["outcome"], row["reason"] = "ungraded", (
-                f"its evaporation is from {budgets.get('evap_from', 'first and last frame')}, the baseline's "
-                f"from {b.get('evap_from', 'first and last frame')}: run both again")
+                f"its evaporation is from {ours}, the baseline's from {theirs}: run both again")
             continue
         dry = budgets[dry_key] - b[dry_key]
         water = budgets[water_key] - b[water_key]

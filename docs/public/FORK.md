@@ -2163,8 +2163,9 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   the default of 1. For slab that is a wet surface everywhere; whether it
   explains Pleim-Xiu too is not shown. Treat both as not usable on hex
   over land.
-  The matrix now sums evaporation over every step. None of the rows
-  published before had failed on water, so no verdict turns into a pass;
+  Their failure of the matrix's water budget came from that estimate too.
+  The matrix now sums evaporation over every step. No row in the evidence
+  files had failed on water, so no verdict there turns into a pass;
   the published water residuals still hold the old estimate, and rows are
   only compared with a baseline counted the same way.
   Eta (mp95, species row qv, qt) and MAD-WRF (mp96, qv, qc, qi, qs) are

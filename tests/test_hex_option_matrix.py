@@ -154,12 +154,15 @@ def test_budgets_on_a_synthetic_pair(tmp_path):
     assert summed["evap_estimate_kg"] == pytest.approx(0.5 * 3 + 9.0)
     assert summed["water_residual_rel_interior"] == pytest.approx(
         -1.5 / (3 * 300.0 * 0.01), rel=1e-5)
-    np.savez(kept, evap=np.zeros(3), seconds=1800.0, qfx=np.zeros(3))
-    with pytest.raises(ValueError, match="cover 1800 s"):
-        matrix.history_budgets([tmp_path / "h.00.nc", tmp_path / "h.01.nc"], static, 1.0, kept)
-    np.savez(kept, evap=np.zeros(3), seconds=3600.0, qfx=np.ones(3))
-    with pytest.raises(ValueError, match="cell order"):
-        matrix.history_budgets([tmp_path / "h.00.nc", tmp_path / "h.01.nc"], static, 1.0, kept)
+    # Half the run, or a flux that history does not hold: not used.
+    for seconds, end in ((1800.0, np.zeros(3)), (3600.0, np.ones(3))):
+        np.savez(kept, evap=np.ones(3), seconds=seconds, qfx=end)
+        other = matrix.history_budgets(
+            [tmp_path / "h.00.nc", tmp_path / "h.01.nc"], static, 1.0, kept)
+        assert other["evap_from"] == "first and last frame" and other["evap_estimate_kg"] == 0.0
+    np.savez(kept, evap=np.array([0.0, np.nan, 0.0]), seconds=3600.0, qfx=np.zeros(3))
+    assert matrix.history_budgets([tmp_path / "h.00.nc", tmp_path / "h.01.nc"], static, 1.0,
+                                  kept)["nonfinite"] == ["qfx during the run"]
 
 
 def test_the_door_sums_every_steps_flux_and_counts_a_repeated_step_once(tmp_path, monkeypatch):
@@ -205,6 +208,10 @@ def test_a_row_and_a_baseline_with_other_evaporation_are_not_compared():
     rows["a"]["budgets"]["evap_from"] = "every step"
     graded = matrix.grade({"rows": rows})["rows"]["a"]
     assert graded["outcome"] == "ungraded" and "run both again" in graded["reason"]
+    # No entry is the two-frame estimate, by its name or without it.
+    rows["a"] = _ran(0.0, 0.0)
+    rows["a"]["budgets"]["evap_from"] = "first and last frame"
+    assert matrix.grade({"rows": rows})["rows"]["a"]["outcome"] == "ran"
 
 
 def test_a_nonfinite_history_field_is_named(tmp_path):
