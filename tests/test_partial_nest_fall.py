@@ -410,7 +410,7 @@ def test_measuring_an_inline_scheme_leaves_its_words(mp, fast, dt, monkeypatch):
         p = nest.parent
         assert hasattr(p, ATTR) is hasattr(p, INLINE_ATTR) is measured
         apply_microphysics(p, nest.pcfg, dt or float(nest.pcfg.dt))
-        end.append({n: _host(getattr(p, n)) for n in _water(p) + ["thp", "effc", "effi", "effs"]}
+        end.append({n: _host(getattr(p, n)) for n in _water(p) + ["thp"] + [r for r in ("effc", "effi", "effs") if hasattr(p, r)]}
                    | {n: _host(v) for n, v in p._scratch.items() if n.startswith("mp_")})
         if measured:
             assert all(v.max() > 0.0 for v in nest.fall.flux.values())
