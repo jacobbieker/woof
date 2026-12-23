@@ -397,7 +397,7 @@ mass and its transported number concentration. The default is `false`.
 At 320 m the effect varied by storm. In the second trial both 1 km
 reflectivity power scores moved farther from the WRF values.
 
-**Which keys a `[[domain]]` table may override.** Exactly these 504,
+**Which keys a `[[domain]]` table may override.** Exactly these 505,
 and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
 
     madwrf_opt  madwrf_cldinit  madwrf_dt_relax  madwrf_dt_nudge  ra_call_offset
@@ -922,7 +922,8 @@ likewise. In correct mode, or under `"all"`, these are on:
   `woof_e3sm_tidal_reference_day = 'calendar'`, `woof_e3sm_tidal_ssh = 'once'`,
   `woof_e3sm_tidal_source_tracers = 'carry'`, `woof_e3sm_wave_drag_depth = 'column'`,
   `woof_e3sm_pp_background = 'keep'`, `woof_e3sm_langmuir_calm = 'no waves'`,
-  `woof_e3sm_gotm_redi = 'keep'`, `woof_e3sm_gotm_surface = 'zero'` and
+  `woof_e3sm_gotm_redi = 'keep'`, `woof_e3sm_gotm_surface = 'zero'`,
+  `woof_e3sm_gotm_length = 'layer'` and
   `woof_e3sm_filter_btr_tend = 'column'`.
 - MALI: `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed` and `woof_analysis_empty` at `'corrected'`,
@@ -1199,6 +1200,15 @@ Redi's vertical flux is missing.
 `turb_method = 3`): the mixing coefficients at the surface itself are zero.
 E3SM (`'module'`) writes those of another column, the last deeper one GOTM ran.
 No solve reads them; only the output changes.
+`woof_e3sm_gotm_length`, `'layer'` in correct mode (`config_use_gotm` with
+`len_scale_method = 6`, Bougeault and Andre): how far a parcel can rise is where
+its energy is used up inside a layer, and never negative. E3SM (`'negative'`)
+leaves out that layer's own thickness, so where it is thicker than the ones the
+parcel crossed before it the distance can be negative and the length not a
+number, which then spreads through the column. (At the lowest interface, where
+the length is zero in every other column, E3SM's is then very large; correct
+mode gives zero.) Only interfaces where that distance is zero or negative change; a
+grid whose layers never thicken towards the surface has none.
 `config_use_gotm` needs the add-on `optional/gotm` and `WOOF_ENABLE_GOTM=1`.
 It is under the GNU GPL: the combined program is subject to the GPL if you pass
 it on to others.

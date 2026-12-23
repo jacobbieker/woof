@@ -22,6 +22,11 @@ from woof.hex.hillclimb import recipe as R
 ROOT = Path(__file__).resolve().parents[1]
 
 
+#: What to run, from the repository root, after adding, removing or re-defaulting an option.
+REGENERATE = ("PYTHONPATH=. python components/hex/tools/build_hillclimb_options.py "
+              "and commit woof/hex/data/hillclimb/options.v1.json")
+
+
 @pytest.fixture(scope="module")
 def live():
     pytest.importorskip("woof")
@@ -47,9 +52,9 @@ def test_packaged_catalogue_has_every_option_the_engine_has(live):
     gained = sorted(set(live["options"]) - set(packaged["options"]) - other)
     lost = sorted(set(packaged["options"]) - set(live["options"]) - other)
     assert not gained, (f"the engine has {len(gained)} options the packaged catalogue lacks ({gained[:12]}); run "
-                        "PYTHONPATH=src python tools/build_hillclimb_options.py")
+                        + REGENERATE)
     assert not lost, (f"the packaged catalogue names {len(lost)} options the engine no longer has ({lost[:12]}); "
-                      "run PYTHONPATH=src python tools/build_hillclimb_options.py")
+                      "run " + REGENERATE)
 
 
 def test_packaged_catalogue_equals_a_fresh_generation(live):
@@ -63,7 +68,7 @@ def test_packaged_catalogue_equals_a_fresh_generation(live):
 
     other = _other_engines_rows(live, packaged)
     differ = sorted(k for k in live["options"] if k not in other and not same(k))
-    assert not differ, f"{len(differ)} rows changed ({differ[:8]}); regenerate with tools/build_hillclimb_options.py"
+    assert not differ, f"{len(differ)} rows changed ({differ[:8]}); run " + REGENERATE
     schema = json.loads((ROOT / "../../woof/hex/data/hillclimb/recipe.schema.v1.json").read_text(encoding="utf-8"))
     assert schema == O.recipe_json_schema(packaged)
 
@@ -72,7 +77,7 @@ def test_the_packaged_catalogue_names_the_release_it_ships_in():
     """THE BREAKAGE THIS PREVENTS (woof hex 0.7.13, 20 Dec 2026): the generator wrote the version of the woof hex
     installed beside the checkout, so the catalogue of 0.7.13 said it came from 0.7.11."""
     version = re.search(r'^version = "([^"]+)"', (ROOT.parents[1] / "pyproject.toml").read_text(encoding="utf-8"), re.M)[1]
-    assert O.load()["engine"]["woof hex"] == version, "run PYTHONPATH=src python tools/build_hillclimb_options.py"
+    assert O.load()["engine"]["woof hex"] == version, "run " + REGENERATE
 
 
 #: A home folder in any form a machine writes one: POSIX homes and root's, macOS, Windows.
@@ -98,8 +103,7 @@ def test_no_default_names_a_machine_path():
     named = {option_id: text for option_id, row in O.load()["options"].items() for text in _strings(row.get("default"))
              if Path(text).is_absolute() or HOME_PATH.search(text)}
     assert not named, (f"{len(named)} defaults name a machine path ({sorted(named.items())[:6]}); the generator writes "
-                       "them from their root (options._portable): run PYTHONPATH=src python "
-                       "tools/build_hillclimb_options.py")
+                       "them from their root (options._portable): run " + REGENERATE)
 
 
 def test_a_path_default_is_written_from_its_root():
