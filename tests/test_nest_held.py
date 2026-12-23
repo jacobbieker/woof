@@ -184,6 +184,7 @@ def test_the_scheme_leaves_a_held_column_alone_and_the_rest_unchanged(monkeypatc
 @pytest.mark.gpu
 @pytest.mark.parametrize("root_mp", (6, 9, 10, 16))
 def test_a_wsm5_nest_holds_other_graupel_parents(monkeypatch, root_mp):
+    import cupy as cp
     from woof.core import microphysics
     from woof.core.microphysics_transition import feedback_kept_species
     from woof.core.model import execute_experiment
@@ -204,7 +205,7 @@ def test_a_wsm5_nest_holds_other_graupel_parents(monkeypatch, root_mp):
     assert not bool((root.state.qr == was["qr"]).all())
     execute_experiment(case.model, experiment=case.exp, pool_trim_per_period=False)
     assert float(root.state.qg[slc].max()) > 0
-    assert all(bool((getattr(root.state, n) < float("inf")).all()) for n in names)
+    assert all(bool(cp.isfinite(getattr(root.state, n)).all()) for n in names)
 
 
 @pytest.mark.gpu
@@ -218,32 +219,40 @@ def test_the_parents_rain_under_the_nest_is_the_nests(monkeypatch, mp):
     leaf.state.qr[...] = 2e-3
     if mp == 4:
         leaf.state.qs[...] = 2e-3
-    totals, snow = [], []
+    totals, snows = [], []
+
+    def nests_mean(slot, slc):
+        mean = cp.zeros(root.qv.shape[1:], cp.float32)
+        copy_fcn(mean, leaf.state.existing_scratch(slot),
+                 leaf.coupler.registrations["m"], spec_zone=leaf.cfg.run.spec_zone)
+        return mean[slc]
+
     finalize = leaf.coupler.feedback_finalize
 
     def after(node, **kwargs):
         finalize(node, **kwargs)
         slc = nest_held.window(leaf.coupler)[1]
-        mean = cp.zeros(root.qv.shape[1:], cp.float32)
-        copy_fcn(mean, leaf.state.existing_scratch("mp_rainnc"),
-                 leaf.coupler.registrations["m"], spec_zone=leaf.cfg.run.spec_zone)
-        assert bool((root.existing_scratch("mp_rainnc")[slc] == mean[slc]).all())
-        totals.append((mean[slc].get(), root.existing_scratch("mp_rainncv")[slc].get()))
+        mean = nests_mean("mp_rainnc", slc)
+        assert bool((root.existing_scratch("mp_rainnc")[slc] == mean).all())
+        totals.append((mean.get(), root.existing_scratch("mp_rainncv")[slc].get()))
         part = {name: root.existing_scratch(name)[slc]
                 for name in ("mp_snowncv", "mp_graupelncv", "mp_sr")}
         assert not bool(part["mp_graupelncv"].any())
         assert 0 <= float(part["mp_sr"].min()) and float(part["mp_sr"].max()) <= 1
-        snow.append(float(part["mp_snowncv"].max()))
-        assert bool((part["mp_snowncv"] <= root.existing_scratch("mp_rainncv")[slc] * 1.0001).all())
+        if mp == 4:
+            snows.append((nests_mean("mp_snownc", slc).get(), part["mp_snowncv"].get()))
+        else:                                   # Kessler has none
+            assert not bool(part["mp_snowncv"].any())
 
     leaf.coupler.feedback_finalize = after
     execute_experiment(case.model, experiment=case.exp, pool_trim_per_period=False)
     assert len(totals) == 4 and totals[-1][0].max() > 0
-    assert (max(snow) > 0) == (mp == 4)         # Kessler has none
-    previous = np.zeros_like(totals[0][0])
-    for total, step in totals:                  # the per-step rain sums to the total
-        np.testing.assert_allclose(step, total - previous, atol=2e-6 + 1e-6 * total.max())
-        previous = total
+    assert mp == 1 or snows[-1][0].max() > 0
+    for series in (totals, snows):              # the per-step amounts sum to the total
+        previous = 0.0
+        for total, step in series:
+            np.testing.assert_allclose(step, total - previous, atol=2e-6 + 1e-6 * total.max())
+            previous = total
 
 
 @pytest.mark.gpu
@@ -275,6 +284,10 @@ def test_a_moved_nests_rain_is_read_once(monkeypatch):
     microphysics.apply(root, case.model.root.cfg.run, 6.0)
     rain, pending = root.existing_scratch("mp_rainncv"), root.physics._pending_rainbl
     rain[...], pending[...] = 3.0, 0.0
+    import cupy as cp
+    snow = root.existing_scratch("mp_snowncv")
+    fallen = root.physics.fields.setdefault("surface_snowncv", cp.zeros_like(pending))
+    snow[...], fallen[...] = 1.0, 0.0
     before = nest_held.window(leaf.coupler)[1]
     leaf.cfg = replace(leaf.cfg, i_parent_start=leaf.cfg.i_parent_start + 2)
     leaf.coupler.remember_rain_window()
@@ -285,6 +298,7 @@ def test_a_moved_nests_rain_is_read_once(monkeypatch):
     was[before], now[after] = True, True
     np.testing.assert_array_equal(pending.get(), np.where(was & ~now, 3.0, 0.0))
     np.testing.assert_array_equal(rain.get(), np.where(now & ~was, 0.0, 3.0))
+    np.testing.assert_array_equal(fallen.get(), np.where(was & ~now, 1.0, 0.0))
     # A checkpoint's rebuild is no move: nothing is read or cleared.
     pending[...] = 0.0
     leaf.coupler.relocate()
@@ -302,8 +316,9 @@ def test_a_moved_nests_rain_is_read_once(monkeypatch):
     np.testing.assert_array_equal(pending.get(), np.where(old & ~now, 3.0, 0.0))
     np.testing.assert_array_equal(rain.get(), np.where(now & ~old, 0.0, 3.0))
     # A nest that ends hands over its last delivery.
-    rain[...], pending[...] = 3.0, 0.0
+    rain[...], pending[...], snow[...], fallen[...] = 3.0, 0.0, 1.0, 0.0
     nest_held.retire(leaf.coupler)
+    np.testing.assert_array_equal(fallen.get(), np.where(now, 1.0, 0.0))
     np.testing.assert_array_equal(pending.get(), np.where(now, 3.0, 0.0))
     np.testing.assert_array_equal(rain.get(), np.where(now, 0.0, 3.0))
     rain[...], pending[...] = 3.0, 0.0

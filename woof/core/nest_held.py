@@ -213,8 +213,8 @@ def settle_move(coupler, old) -> None:
     was[old[1]] = True
     now[window(coupler)[1]] = True
     whole = (Ellipsis, slice(None), slice(None))
-    left = cp.where(was & ~now, _device(rain), cp.float32(0))
-    for target in _surface_rain(parent):
+    for name, target in _surface_fall(parent):
+        left = cp.where(was & ~now, _device(_carrier(parent, name)), cp.float32(0))
         _put(target, whole, _device(target) + left)
     for name in ("mp_rainncv",) + _NCV:
         value = _carrier(parent, name)
@@ -244,8 +244,9 @@ def retire(coupler) -> None:
     rain = _carrier(parent, "mp_rainncv")
     if rain is None:
         return
-    for target in _surface_rain(parent):
-        _put(target, held[1], _device(target[held[1]]) + _device(rain[held[1]]))
+    for name, target in _surface_fall(parent):
+        fell = _carrier(parent, name)[held[1]]
+        _put(target, held[1], _device(target[held[1]]) + _device(fell))
     start_rain(coupler)
 
 
@@ -253,26 +254,26 @@ def read_skipped(state) -> None:
     """A step without the scheme (a multirate run): the surface still reads
     the nest's delivery, which the step then clears."""
     held = getattr(state, ATTR, ())
-    rain = state.existing_scratch("mp_rainncv") if held else None
-    if rain is not None:
+    for name, target in _surface_fall(state) if held else ():
         for _, slc, _ in held:
-            for target in _surface_rain(state):
-                target[slc] += rain[slc]
+            target[slc] += state.existing_scratch(name)[slc]
 
 
-def _surface_rain(state):
-    """What accumulates RAINNCV for the parent's surface
+def _surface_fall(state):
+    """``(per-step slot, what accumulates it for the parent's surface)``
     (PhysicsDriver.accept_microphysics)."""
     owner = getattr(state, "_streamed_domain", None)
     if owner is not None:
-        found = (owner.store.get("driver/pending_rainbl"),
-                 owner.store.get("fields/surface_rainncv"))
+        pending, fields = owner.store.get("driver/pending_rainbl"), {
+            n: owner.store.get(f"fields/{n}") for n in ("surface_rainncv", "surface_snowncv")}
     elif getattr(state, "physics", None) is None:
-        found = ()
+        return []
     else:
-        found = (state.physics._pending_rainbl,
-                 getattr(state.physics, "fields", {}).get("surface_rainncv"))
-    return [value for value in found if value is not None]
+        pending, fields = state.physics._pending_rainbl, getattr(state.physics, "fields", {})
+    return [(slot, target) for slot, target in (
+        ("mp_rainncv", pending), ("mp_rainncv", fields.get("surface_rainncv")),
+        ("mp_snowncv", fields.get("surface_snowncv")))
+        if target is not None and _carrier(state, slot) is not None]
 
 
 def _put(target, slc, value) -> None:
