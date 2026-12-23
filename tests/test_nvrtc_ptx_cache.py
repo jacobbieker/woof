@@ -1,6 +1,7 @@
 """Cache reuse cannot substitute another source, compiler or option set."""
 import os
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -505,6 +506,9 @@ def test_a_header_after_an_apostrophe_is_bound_or_refused(runtime, headers, befo
     assert "hit" not in _statuses()
 
 
+ROOT = Path(__file__).resolve().parents[1]
+
+
 def _old_images(folder, count, size):
     folder.mkdir(parents=True, exist_ok=True)
     for day in range(count):
@@ -526,6 +530,76 @@ def test_the_folder_stays_within_its_limit_and_loses_the_longest_unused(runtime,
     assert "0.image" in left and "9.image" in left and "1.image" not in left
     compile_unit()
     assert _statuses() == ["miss", "hit"]
+
+
+_TRIM = """
+import sys, time
+from pathlib import Path
+from woof import nvrtc_ptx_cache as cache
+path = Path(sys.argv[1]) / (sys.argv[2] + "-new.image")
+path.write_bytes(b"x" * 1000)
+print("ready", flush=True)
+sys.stdin.readline()
+cache._keep_within_limit(path)
+"""
+
+
+def test_processes_that_trim_together_do_not_empty_the_folder(tmp_path):
+    import subprocess
+    import sys
+
+    folder = _old_images(tmp_path / "images", 3000, 1000)
+    env = dict(os.environ, WOOF_NVRTC_CACHE_MAX_GB=str(2_500_000 / 2**30),
+               PYTHONPATH=os.pathsep.join([str(ROOT), os.environ.get("PYTHONPATH", "")]))
+    runs = [subprocess.Popen([sys.executable, "-c", _TRIM, str(folder), str(number)], env=env, text=True,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE) for number in range(6)]
+    for run in runs:
+        assert run.stdout.readline() == "ready\n"
+    for run in runs:
+        run.stdin.write("go\n")
+        run.stdin.flush()
+    for run in runs:
+        run.communicate()
+        assert run.returncode == 0
+    left = {entry.name for entry in folder.iterdir()}
+    # one trimmer leaves 2250; a file seen by only some of them may cost a few more
+    assert 2200 <= len(left) <= 2500
+    assert {f"{number}-new.image" for number in range(6)} <= left
+
+
+def test_a_deleted_image_does_not_hide_a_compile(runtime, monkeypatch):
+    from woof import kernel_compile_notice as notice
+    from woof import progress
+
+    compiler, _ = runtime
+    folder = _old_images(compiler.directory / "gpuwm-direct-nvrtc", 10, 1000)
+    monkeypatch.setattr(cache, "_WRITTEN", {})
+    monkeypatch.setenv("WOOF_NVRTC_CACHE_MAX_GB", str(5000 / 2**30))
+    monkeypatch.setattr(notice, "cupy_kernel_cache_dir", lambda: compiler.directory)
+    monkeypatch.setattr(notice, "_bridge_counts", lambda: None)
+    monkeypatch.setattr(progress, "event_sinks_installed", lambda: True)
+    published = []
+    monkeypatch.setattr(notice, "_publish_compile", lambda key, seconds, **row: published.append((key, row)))
+    with notice.observe_module_compile("unit"):
+        compile_unit()
+    assert len(list(folder.iterdir())) < 10
+    assert published == [("unit", {"written": 1})]
+
+
+def test_a_used_image_is_marked_as_used(runtime):
+    compiler, _ = runtime
+    compile_unit()
+    entry = next((compiler.directory / "gpuwm-direct-nvrtc").iterdir())
+    os.utime(entry, (1e9, 1e9))
+    compile_unit()
+    assert entry.stat().st_mtime > 1.5e9
+
+
+@pytest.mark.parametrize("text,limit", [("inf", float("inf")), ("-1", float("inf")), ("0", float("inf")),
+                                        ("nan", 4 * 2**30), ("4GB", 4 * 2**30), ("0.5", 2**29)])
+def test_the_limit_is_read_from_the_environment(monkeypatch, text, limit):
+    monkeypatch.setenv("WOOF_NVRTC_CACHE_MAX_GB", text)
+    assert cache._limit_bytes() == limit
 
 
 @pytest.mark.parametrize("limit", ["0", ""])

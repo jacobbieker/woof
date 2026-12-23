@@ -29,6 +29,8 @@ _LIMIT_GB = 4.0
 _SCAN_BYTES = 64 * 1024 * 1024
 #: Bytes this process wrote per folder since it last added the folder up.
 _WRITTEN: dict[str, int] = {}
+#: Images this process deleted to stay within the limit (woof.kernel_compile_notice counts files).
+_deleted = 0
 _EVENT_LOCK = threading.Lock()
 _EVENTS: list[dict] = []
 _NAMED_UNCACHED: set[str] = set()
@@ -363,12 +365,20 @@ def _write_entry(path: Path, identity, image, mapping):
                 pass
 
 
-def _limit_bytes() -> int:
+def images_deleted() -> int:
+    """How many images this process has deleted to stay within the limit."""
+    return _deleted
+
+
+def _limit_bytes() -> float:
+    """The limit in bytes; infinite for 0, below 0 and ``inf``; the default for text that is no number."""
     try:
         size = float(os.environ.get(_LIMIT_ENV, "") or _LIMIT_GB)
-        return int(max(size, 0.0) * 2**30)
-    except (ValueError, OverflowError):
-        return int(_LIMIT_GB * 2**30)
+    except ValueError:
+        size = _LIMIT_GB
+    if size != size:
+        size = _LIMIT_GB
+    return size * 2**30 if size > 0 else float("inf")
 
 
 def _keep_within_limit(path: Path) -> None:
@@ -376,14 +386,17 @@ def _keep_within_limit(path: Path) -> None:
 
     Adds the folder up at a process's first write and after each further 64 MiB, not at every write. ``path``
     itself stays. A deleted image is only compiled again; a reader that has it open keeps its bytes.
+    Processes that start together trim together: an image another one deleted first counts as freed here too.
+    Without that, eight at once emptied the folder.
     """
+    global _deleted
     limit, folder = _limit_bytes(), str(path.parent)
     try:
         size = path.stat().st_size
         with _EVENT_LOCK:
             seen = _WRITTEN.get(folder)
             _WRITTEN[folder] = (seen or 0) + size
-            if not limit or (seen is not None and _WRITTEN[folder] < _SCAN_BYTES):
+            if limit == float("inf") or (seen is not None and _WRITTEN[folder] < _SCAN_BYTES):
                 return
             _WRITTEN[folder] = 0
         rows = []
@@ -399,10 +412,17 @@ def _keep_within_limit(path: Path) -> None:
         for _, size, name in sorted(rows):
             if total <= 0.9 * limit:
                 return
-            if name != str(path):
-                with contextlib.suppress(OSError):
-                    os.unlink(name)
-                    total -= size
+            if name == str(path):
+                continue
+            try:
+                os.unlink(name)
+                with _EVENT_LOCK:
+                    _deleted += 1
+            except FileNotFoundError:
+                pass
+            except OSError:
+                continue
+            total -= size
     except OSError:
         return
 
@@ -512,6 +532,8 @@ def compile_using_nvrtc(source, options=(), arch=None, filename="kern.cu",
         event["lookup_seconds"] = time.perf_counter() - lookup
         if hit is not None:
             event["status"] = "hit"
+            with contextlib.suppress(OSError):
+                os.utime(path)    # last used, also on a disk mounted without access times
             result = hit
         else:
             event["status"] = "miss"
