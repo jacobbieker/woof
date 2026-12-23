@@ -26,6 +26,19 @@ from woof.verify.noah_oracle import (FIXTURE_DT, FIXTURE_DZS, FIXTURE_ISICE, FIX
                                      FIXTURE_ITIMESTEP, FIXTURE_XICE_THRESHOLD, load_noah_oracle)
 
 HELD_OUT_CASES = (25,)
+
+
+def _on_cuda() -> bool:
+    try:
+        from woof import backend
+        return backend.active() == "cuda"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+#: The route's Noah slot runs on hex-cuda only, and the words are glibc's: on another backend (the Mac host
+#: facade) the WRF oracle's words are not the reference (tests/test_noah_wrf_hydro_parity.py differs there too).
+requires_cuda = pytest.mark.skipif(not _on_cuda(), reason="the MPAS route's Noah words are graded on CUDA")
 F32 = np.float32
 
 #: the driver entry's float slots (noah_v842.COLUMN_LAYOUTS['driver']) -> the fixture column (input side)
@@ -118,6 +131,7 @@ def _compare(rows, x, slot, extra=()):
 
 
 @requires_gpu
+@requires_cuda
 def test_the_default_driver_is_wrf_lsm_on_the_same_arguments():
     """The control: MPAS's own build on WRF's plain fixture, every output word."""
     import cupy as cp
@@ -131,6 +145,7 @@ def test_the_default_driver_is_wrf_lsm_on_the_same_arguments():
 
 
 @requires_gpu
+@requires_cuda
 def test_the_wrf_hydro_driver_is_wrf_lsm_built_with_wrf_hydro():
     """The WRF_HYDRO build on WRF's -DWRF_HYDRO fixture: every output word and the three exchange planes."""
     import cupy as cp
@@ -150,6 +165,7 @@ def test_the_wrf_hydro_driver_is_wrf_lsm_built_with_wrf_hydro():
 
 
 @requires_gpu
+@requires_cuda
 def test_the_cell_planes_go_in_and_come_back_on_the_slice_the_slot_runs():
     """run_mpas_surface's plane path (noah_v842.replay_driver_planes): the planes are cell rows of the whole
     pool, the slot runs cells ``start:start+count``; their slice comes back with the exchange buffer's words,

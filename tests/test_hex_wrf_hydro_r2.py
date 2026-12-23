@@ -32,6 +32,19 @@ REASON = optin.unavailable_reason("wrf_hydro")
 F32 = np.float32
 
 
+def _on_cuda() -> bool:
+    try:
+        from woof import backend
+        return backend.active() == "cuda"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+#: The route's Noah slot runs on hex-cuda only, and the words are glibc's: on another backend (the Mac host
+#: facade) the WRF oracle's words are not the reference (tests/test_noah_wrf_hydro_parity.py differs there too).
+requires_cuda = pytest.mark.skipif(not _on_cuda(), reason="the MPAS route's Noah words are graded on CUDA")
+
+
 # ------------------------------------------------------------------------------------------------- host
 
 def _config(scheme="sf_noah", backend=None, pbl_interval="none", active=True):
@@ -122,6 +135,7 @@ class _Pools:
 
 
 @requires_gpu
+@requires_cuda
 @pytest.mark.skipif(REASON is not None, reason=f"opt-in rule: {REASON}")
 def test_the_closed_loop_agrees_with_the_hex_woof_route_and_conserves(tmp_path, monkeypatch):
     cp = pytest.importorskip("cupy")
