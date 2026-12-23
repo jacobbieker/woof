@@ -1902,6 +1902,7 @@ class Controller:
             if item.exists():
                 self.state['deleted'].append(dict(path=str(item), bytes=item.stat().st_size, reason=reason))
                 item.unlink()
+        shutil.rmtree(path.with_name(path.name + '.lts'), ignore_errors=True)   # a seal's rate-class state
 
     def retire_stale_members(self):
         """Bound member storage after a sealed segment, retaining restart geometry.

@@ -864,6 +864,8 @@ class ClassMoving:
             self._own = copy(self.route)
             if class_carrier is not None:
                 self._own.carrier = class_carrier
+        # A moving segment's recovery seals (WOOF_HEX_MOVING_CONTROL) hold every class's own state too.
+        self._seal_control = prepared['control'] if identity is not None else None
         self._class_resume = class_carrier is not None
         self._identity = identity      # the class plan this run steps, sealed with the interface (run_lts_classes)
         self._rates = rates            # each cell's rate, sealed with it for a moving segment
@@ -894,6 +896,15 @@ class ClassMoving:
         """Whether a checkpoint seals after this class step (``runtime_v842.moving_publication_due`` reads it)."""
         due = getattr(self.route, 'checkpoint_due', None)
         return bool(due is not None and self._macro_boundary(step) and due(step, dt))
+
+    def _recovery_seal(self, step, model_seconds, frame):
+        """The class state folder of the recovery seal due at this frame (moving_control.MovingControl.at_frame), or None."""
+        control = self._seal_control
+        cadence = float(control['seal_every_seconds']) if control else 0.0
+        if not frame or not step or not cadence or model_seconds % cadence:
+            return None
+        from ..moving_control import seal_path
+        return class_checkpoint_dir(seal_path(control['directory'], model_seconds))
 
     # The resume hooks: the global remap ran once before the class projection, or (a resume from sealed class
     # state) this class's own carrier holds its local words.
@@ -1076,8 +1087,11 @@ class ClassMoving:
             return False
         macro_dt = self.top * self.base_dt
         macro, macros = round(elapsed / macro_dt), round(int(values['steps']) * dt / macro_dt)
+        recovery = self._recovery_seal(step, model_seconds, frame)
         if due:
             self._seal_class(step, values)
+        if recovery is not None:
+            self._seal_class(step, values, recovery)
         snapshot = (self._snapshot(values['session'], values['dycore'], values['columns'], continuation=due)
                     if frame or due else self._shock_snapshot(values['dycore'], values['columns']))
         self._frame_snapshot = (int(step), snapshot) if frame else None
@@ -1088,6 +1102,10 @@ class ClassMoving:
                                                'dycore': dycore, 'columns': columns, 'mesh': self.prepared['mesh'],
                                                'vertical': self.prepared['vertical'],
                                                'layout': self.prepared['layout']})
+            if result and recovery is not None:
+                # The frame's verdict stopped the segment: its end carrier follows, and no seal was written here.
+                import shutil
+                shutil.rmtree(recovery, ignore_errors=True)
         result, self._receipt = self.comm.bcast((bool(result), route.receipt()), root=0)
         if result:
             with self.board.lock:
@@ -1095,8 +1113,8 @@ class ClassMoving:
                 self.board.lock.notify_all()
         return result
 
-    def _seal_class(self, step, values):
-        """At a due checkpoint: this class's own carrier and (class 0) the coordinator's interface, before the global
+    def _seal_class(self, step, values, folder=None):
+        """At a due checkpoint, or a moving segment's recovery seal (``folder``): this class's own carrier and (class 0) the coordinator's interface, before the global
         carrier, whose receipt (written last, after the gather every class enters once sealed) marks it complete.
 
         THE BREAKAGE THIS FIXES: the global carrier holds owned words only, while the next macro reads more: a finer
@@ -1114,9 +1132,10 @@ class ClassMoving:
             publish()
         seconds = Fraction(str(self.route.offset_seconds)) + int(step) * Fraction(str(values['dt']))
         label = (f'f{int(seconds) // 3600:03d}' if seconds % 3600 == 0 else f't{int(seconds):08d}')
-        folder = class_checkpoint_dir(Path(values['out']) / f'checkpoint.{label}.pkl')
+        folder = folder or class_checkpoint_dir(Path(values['out']) / f'checkpoint.{label}.pkl')
         rank = self.comm.Get_rank()
-        self._own.export(folder / f'class{rank}.pkl', step=int(step),
+        # A segment without a carrier, or just remapped, has a plain MovingRoute and no copy of its own.
+        (self._own or self.route).export(folder / f'class{rank}.pkl', step=int(step),
                          **{key: values[key] for key in ('session', 'dycore', 'mesh', 'vertical', 'names', 'layout',
                                                          'dt')})
         if rank == 0:
@@ -1358,7 +1377,7 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
     if moving is not None:
         if not moving_admitted(moving):
             raise ValueError('a native DA analysis does not ride the LTS class executor')
-        if same_mesh_resume and moving.carrier is not None:
+        if (same_mesh_resume or getattr(moving, 'moving_resume', False)) and moving.carrier is not None:
             folder = class_checkpoint_dir(moving.carrier_path)
             if (folder / 'interface.pkl').is_file():
                 class_resume = dict(folder=folder, interface=load_interface(folder / 'interface.pkl'))
@@ -1479,7 +1498,9 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
     unit_devices = ([int(tables.device) for tables in units] if bplan is not None
                     else [int(cp.cuda.Device().id)] * len(units))
     identity = class_carriers = None
-    if checkpointing:
+    sealing = checkpointing or bool(moving_state is not None and moving_state['control']
+                                    and moving_state['control']['seal_every_seconds'])
+    if sealing:
         import hashlib
         from ..drivers.fullstep_lts_restart_v841 import plan_digest
         # The class decomposition every sealed local array is indexed by (the ArWen route's checkpoint law).
@@ -1682,7 +1703,7 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
                 comms[index], moving_state, partitions, executions[index], board=board, rate=rate, top=top,
                 base_dt=base_dt, alarm_phase=alarm_phase, restored=restored_words[index],
                 class_carrier=None if class_carriers is None else class_carriers[index], identity=identity,
-                rates=rates if checkpointing and not moving.fixed_mesh else None)
+                rates=rates if sealing and not getattr(moving, 'fixed_mesh', False) else None)
             if class_carriers is not None:
                 class_carriers[index] = None   # the class holds it until restored (ClassMoving.restore_continuation)
             with device:
