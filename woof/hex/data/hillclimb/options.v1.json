@@ -4,8 +4,8 @@
   "allowed": 114,
   "allowed_with_gradient": 18,
   "customer": 64,
-  "in_track": 546,
-  "options": 4202,
+  "in_track": 550,
+  "options": 4211,
   "with_gradient": 24
  },
  "engine": {
@@ -41707,6 +41707,34 @@
    },
    "why": "paths, cards, output, logging, fetching or test words: set by the runner or not at all; none changes the scored fields"
   },
+  "env.WOOF_HEX_CAM_CAPTURE": {
+   "allowed": false,
+   "choices": [
+    "0",
+    "1"
+   ],
+   "class": "numerics",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "unmeasured"
+   },
+   "customer": false,
+   "default": null,
+   "description": "read by woof/hex/mpasphys/cam_rad_resident_v842.py",
+   "gradient": {
+    "available": false
+   },
+   "id": "env.WOOF_HEX_CAM_CAPTURE",
+   "in_track": "generic",
+   "kind": "enum",
+   "source": {
+    "read_in": "woof/hex/mpasphys/cam_rad_resident_v842.py",
+    "table": "environment",
+    "word": "WOOF_HEX_CAM_CAPTURE"
+   },
+   "why": "unreviewed for the bench: a generic engine word (speed, memory or validation) with no stated effect on the gfs_v17 forecast; a rule in woof.hex.hillclimb.options.RULES allows it"
+  },
   "env.WOOF_HEX_CARD_GATE": {
    "allowed": false,
    "choices": [
@@ -52156,6 +52184,34 @@
    },
    "why": "unreviewed for the bench: a generic engine word (speed, memory or validation) with no stated effect on the gfs_v17 forecast; a rule in woof.hex.hillclimb.options.RULES allows it"
   },
+  "env.WOOF_HEX_RESTART_OTHER_BUILD": {
+   "allowed": false,
+   "choices": [
+    "0",
+    "1"
+   ],
+   "class": "io",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "unmeasured"
+   },
+   "customer": false,
+   "default": null,
+   "description": "read by woof/hex/other_build.py",
+   "gradient": {
+    "available": false
+   },
+   "id": "env.WOOF_HEX_RESTART_OTHER_BUILD",
+   "in_track": "runner",
+   "kind": "enum",
+   "source": {
+    "read_in": "woof/hex/other_build.py",
+    "table": "environment",
+    "word": "WOOF_HEX_RESTART_OTHER_BUILD"
+   },
+   "why": "paths, cards, output, logging, fetching or test words: set by the runner or not at all; none changes the scored fields"
+  },
   "env.WOOF_HEX_RRTMGP_CHUNK": {
    "allowed": true,
    "choices": [
@@ -57314,6 +57370,34 @@
    },
    "why": "a gfs_v17 physics, numerics or speed switch the forecast reads"
   },
+  "env.WOOF_WRF_EXACT": {
+   "allowed": false,
+   "choices": [
+    "0",
+    "1"
+   ],
+   "class": "numerics",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "unmeasured"
+   },
+   "customer": false,
+   "default": null,
+   "description": "read by woof/hex/other_build.py",
+   "gradient": {
+    "available": false
+   },
+   "id": "env.WOOF_WRF_EXACT",
+   "in_track": "generic",
+   "kind": "enum",
+   "source": {
+    "read_in": "woof/hex/other_build.py",
+    "table": "environment",
+    "word": "WOOF_WRF_EXACT"
+   },
+   "why": "unreviewed for the bench: a generic engine word (speed, memory or validation) with no stated effect on the gfs_v17 forecast; a rule in woof.hex.hillclimb.options.RULES allows it"
+  },
   "examples.copy": {
    "allowed": false,
    "class": "control",
@@ -59641,6 +59725,35 @@
    },
    "why": "unreviewed for the bench: a forecast-door flag no rule in woof.hex.hillclimb.options.RULES names yet; not allowed until one classes it"
   },
+  "forecast.dfi_namelist": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "the filter's controls from a WRF namelist.input &dfi_control (dfi_opt, dfi_nfilter, dfi_cutoff_seconds, dfi_savehydmeteors and the dfi_bckstop_*/dfi_fwdstop_* dates, read against &time_control's start_* or, without them, this run's analysis); instead of the --dfi-* flags",
+   "gradient": {
+    "available": false
+   },
+   "id": "forecast.dfi_namelist",
+   "in_track": "yes",
+   "kind": "path",
+   "metavar": "NAMELIST",
+   "source": {
+    "dest": "dfi_namelist",
+    "door": "woof hex forecast",
+    "flag": "--dfi-namelist",
+    "flags": [
+     "--dfi-namelist"
+    ],
+    "table": "argparse"
+   },
+   "why": "unreviewed for the bench: a forecast-door flag no rule in woof.hex.hillclimb.options.RULES names yet; not allowed until one classes it"
+  },
   "forecast.dfi_nfilter": {
    "allowed": false,
    "class": "control",
@@ -59686,7 +59799,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route (one card, CUDA, fixed step, fresh start) with WRF's filter coefficients. 1 (DFL): a forward filter leg over --dfi-fwdstop-seconds, then the forecast from the filtered state at the window midpoint. 2 (DDFI) and 3 (TDFI), global meshes: an adiabatic dycore-only backward leg to --dfi-bckstop-seconds (TDFI filters it), a forward filter leg with physics, then the forecast from the filtered state at the analysis",
+   "description": "digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route (one card, CUDA or Metal, fixed step, fresh start) with WRF's filter coefficients. 1 (DFL): a forward filter leg over --dfi-fwdstop-seconds, then the forecast from the filtered state at the window midpoint. 2 (DDFI) and 3 (TDFI), global meshes: an adiabatic dycore-only backward leg to --dfi-bckstop-seconds (TDFI filters it), a forward filter leg with physics, then the forecast from the filtered state at the analysis",
    "gradient": {
     "available": false
    },
@@ -59719,7 +59832,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "WRF's dfi_savehydmeteors; 0 (default) filters every scalar, 1 is refused by name on hex",
+   "description": "WRF's dfi_savehydmeteors; 0 (default) filters every scalar; 1 filters water vapour only, keeps the analysis's hydrometeors and other scalars and (DDFI, TDFI) restores saturation where the analysis was saturated",
    "gradient": {
     "available": false
    },
@@ -63549,6 +63662,34 @@
    },
    "why": "brings data into the run (analysis, increments, nudging, restarts, files): the bench allows no nudging and no data beyond the case's own start"
   },
+  "forecast.restart_other_build": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": false,
+   "description": "with --restart-from, go on from a column-route checkpoint that another woof build wrote (off by default; not in exact mode); results may differ from an uninterrupted run",
+   "gradient": {
+    "available": false
+   },
+   "id": "forecast.restart_other_build",
+   "in_track": "yes",
+   "kind": "string",
+   "source": {
+    "dest": "restart_other_build",
+    "door": "woof hex forecast",
+    "flag": "--restart-other-build",
+    "flags": [
+     "--restart-other-build"
+    ],
+    "table": "argparse"
+   },
+   "why": "unreviewed for the bench: a forecast-door flag no rule in woof.hex.hillclimb.options.RULES names yet; not allowed until one classes it"
+  },
   "forecast.samehost_column_cost_model": {
    "allowed": false,
    "choices": [
@@ -64800,8 +64941,8 @@
   "forecast.wrf_hydro_version": {
    "allowed": false,
    "choices": [
-    "wrf_471",
-    "wrf_481"
+    "wrf_481",
+    "wrf_471"
    ],
    "class": "control",
    "conflicts": [],
@@ -64811,7 +64952,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "the WRF-Hydro tree --wrf-hydro follows: wrf_471 (WRF 4.7.1's hydro/, the default) or wrf_481 (WRF 4.8.1's: a reservoir reach on Route_Link reaches passes its outflow downstream, which 4.7.1 overwrites with zero)",
+   "description": "the WRF-Hydro tree --wrf-hydro follows: wrf_481 (WRF 4.8.1's hydro/, the default: a reservoir reach on Route_Link reaches passes its outflow downstream) or wrf_471 (WRF 4.7.1's, which overwrites that outflow with zero)",
    "gradient": {
     "available": false
    },
@@ -79465,7 +79606,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 4,
+   "default": 8,
    "description": "",
    "gradient": {
     "available": false
@@ -81797,7 +81938,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 16,
+   "default": 32,
    "description": "Rust tool threads",
    "gradient": {
     "available": false
@@ -81825,7 +81966,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 16,
+   "default": 32,
    "description": "static tile decode workers",
    "gradient": {
     "available": false
@@ -81937,7 +82078,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 16,
+   "default": 32,
    "description": "Rust tool threads",
    "gradient": {
     "available": false
@@ -81965,7 +82106,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 16,
+   "default": 32,
    "description": "static tile decode workers",
    "gradient": {
     "available": false
@@ -82761,6 +82902,35 @@
    },
    "why": "an option of a door the track does not run"
   },
+  "moving.run.move_lead_checks": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "with --repeatable-moves: checks between a decision and its move (default 1)",
+   "gradient": {
+    "available": false
+   },
+   "id": "moving.run.move_lead_checks",
+   "in_track": "no",
+   "kind": "int",
+   "metavar": "N",
+   "source": {
+    "dest": "move_lead_checks",
+    "door": "woof hex moving run",
+    "flag": "--move-lead-checks",
+    "flags": [
+     "--move-lead-checks"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
   "moving.run.out": {
    "allowed": false,
    "class": "control",
@@ -82886,7 +83056,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 16,
+   "default": 32,
    "description": "",
    "gradient": {
     "available": false
@@ -82914,7 +83084,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 16,
+   "default": 32,
    "description": "",
    "gradient": {
     "available": false
@@ -82930,6 +83100,36 @@
      "--prep-tile-workers"
     ],
     "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "moving.run.repeatable_moves": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "when and where the region moves depends on the forecast alone, never on how long a member takes to prepare: a wanted move lands --move-lead-checks checks later and the forecast waits there for its member (default off; a resume keeps the run's setting). No --member-fallback: when a segment still fails after --max-retries retries, or when a member fails or is late, the run stops with the reason and --resume continues it",
+   "gradient": {
+    "available": false
+   },
+   "id": "moving.run.repeatable_moves",
+   "in_track": "no",
+   "kind": "bool",
+   "source": {
+    "dest": "repeatable_moves",
+    "door": "woof hex moving run",
+    "false_flag": "--no-repeatable-moves",
+    "flags": [
+     "--no-repeatable-moves",
+     "--repeatable-moves"
+    ],
+    "table": "argparse",
+    "true_flag": "--repeatable-moves"
    },
    "why": "an option of a door the track does not run"
   },
@@ -83794,7 +83994,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 16,
+   "default": 32,
    "description": "Rust tool threads",
    "gradient": {
     "available": false
@@ -86423,6 +86623,35 @@
    },
    "why": "an option of a door the track does not run"
   },
+  "pair.dfi_namelist": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "the filter's controls from a WRF namelist.input &dfi_control (dfi_opt, dfi_nfilter, dfi_cutoff_seconds, dfi_savehydmeteors and the dfi_bckstop_*/dfi_fwdstop_* dates, read against &time_control's start_* or, without them, this run's analysis); instead of the --dfi-* flags",
+   "gradient": {
+    "available": false
+   },
+   "id": "pair.dfi_namelist",
+   "in_track": "no",
+   "kind": "path",
+   "metavar": "NAMELIST",
+   "source": {
+    "dest": "dfi_namelist",
+    "door": "woof hex pair",
+    "flag": "--dfi-namelist",
+    "flags": [
+     "--dfi-namelist"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
   "pair.dfi_nfilter": {
    "allowed": false,
    "class": "control",
@@ -86468,7 +86697,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route (one card, CUDA, fixed step, fresh start) with WRF's filter coefficients. 1 (DFL): a forward filter leg over --dfi-fwdstop-seconds, then the forecast from the filtered state at the window midpoint. 2 (DDFI) and 3 (TDFI), global meshes: an adiabatic dycore-only backward leg to --dfi-bckstop-seconds (TDFI filters it), a forward filter leg with physics, then the forecast from the filtered state at the analysis",
+   "description": "digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route (one card, CUDA or Metal, fixed step, fresh start) with WRF's filter coefficients. 1 (DFL): a forward filter leg over --dfi-fwdstop-seconds, then the forecast from the filtered state at the window midpoint. 2 (DDFI) and 3 (TDFI), global meshes: an adiabatic dycore-only backward leg to --dfi-bckstop-seconds (TDFI filters it), a forward filter leg with physics, then the forecast from the filtered state at the analysis",
    "gradient": {
     "available": false
    },
@@ -86501,7 +86730,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "WRF's dfi_savehydmeteors; 0 (default) filters every scalar, 1 is refused by name on hex",
+   "description": "WRF's dfi_savehydmeteors; 0 (default) filters every scalar; 1 filters water vapour only, keeps the analysis's hydrometeors and other scalars and (DDFI, TDFI) restores saturation where the analysis was saturated",
    "gradient": {
     "available": false
    },
@@ -90283,6 +90512,34 @@
    },
    "why": "an option of a door the track does not run"
   },
+  "pair.restart_other_build": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": false,
+   "description": "with --restart-from, go on from a column-route checkpoint that another woof build wrote (off by default; not in exact mode); results may differ from an uninterrupted run",
+   "gradient": {
+    "available": false
+   },
+   "id": "pair.restart_other_build",
+   "in_track": "no",
+   "kind": "string",
+   "source": {
+    "dest": "restart_other_build",
+    "door": "woof hex pair",
+    "flag": "--restart-other-build",
+    "flags": [
+     "--restart-other-build"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
   "pair.samehost_column_cost_model": {
    "allowed": false,
    "choices": [
@@ -91534,8 +91791,8 @@
   "pair.wrf_hydro_version": {
    "allowed": false,
    "choices": [
-    "wrf_471",
-    "wrf_481"
+    "wrf_481",
+    "wrf_471"
    ],
    "class": "control",
    "conflicts": [],
@@ -91545,7 +91802,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "the WRF-Hydro tree --wrf-hydro follows: wrf_471 (WRF 4.7.1's hydro/, the default) or wrf_481 (WRF 4.8.1's: a reservoir reach on Route_Link reaches passes its outflow downstream, which 4.7.1 overwrites with zero)",
+   "description": "the WRF-Hydro tree --wrf-hydro follows: wrf_481 (WRF 4.8.1's hydro/, the default: a reservoir reach on Route_Link reaches passes its outflow downstream) or wrf_471 (WRF 4.7.1's, which overwrites that outflow with zero)",
    "gradient": {
     "available": false
    },
@@ -99312,7 +99569,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "opt-in Fitch turbine drag and TKE on the region's interior cells (MPAS suite route, MYNN, one card); a turbine beyond the cut or in the boundary zone is refused by name, so give a table trimmed to the region (the national uswtdb inventory is refused on a region)",
+   "description": "opt-in Fitch turbine drag and TKE on the region's interior cells (MPAS suite route, MYNN, one card); the national uswtdb inventory is cropped to those cells (the counts kept and dropped are in the run's WIND_FARMS receipt), while a TABLE's turbine beyond the cut or in the boundary zone is refused by name",
    "gradient": {
     "available": false
    },
@@ -117715,11 +117972,11 @@
  },
  "schema": "gpuwm-hex.hillclimb-options/1",
  "sources": {
-  "argparse": 2379,
+  "argparse": 2385,
   "arwen_namelist": 933,
   "constants": 6,
   "dynamics": 49,
-  "environment": 710,
+  "environment": 713,
   "ml": 11,
   "multipliers": 13,
   "suite": 101

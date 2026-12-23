@@ -1,0 +1,52 @@
+# Noah-MP v5.0 opt-in: terms and provenance
+
+Everything under `optional/noahmp_v5/` is an **opt-in** under **UCAR's Noah-MP terms**, not the Apache License
+2.0 that covers the rest of WOOF. It is off by default. It is in no wheel (`metal-woof`, `recast-woof`), no sdist,
+no container image, no release snapshot (`RELEASE-EXCLUDE.txt`) and no default build. The source repository, and
+so the source archives GitHub makes of its tags, do hold this folder.
+
+It loads only in a source checkout, and only for a run that names the terms: `--licence-opt-in ucar-noahmp` (or
+`WOOF_HEX_LICENCE_OPT_IN=ucar-noahmp`) on an MPAS suite run that selects `config_lsm_scheme='sf_noahmp'`. No
+second switch is needed, and no default selects it.
+
+## Licence, as found
+
+The code here is a port of NCAR's community Noah-MP land surface model, version 5.0, as MPAS-Model v8.4.2 carries
+it in `src/core_atmosphere/physics/physics_noahmp` (MPAS-Dev/MPAS-Model commit
+`f34984b2c89353cf31c235b08d3b4acd96b37bb3`). `LICENSE` in this directory is that tree's
+`physics_noahmp/LICENSE.txt`, unchanged (sha256
+`bd58c64131e08711ea7eb436f7a9520187626e6dcd0550fd6947f3060697d212`; the RRFSx MPAS-Model fork carries the same
+file). Note its clause 1: **you may not sell, license or transfer for a fee the Software, or any work that in any
+manner contains the Software.** A build or a product that contains this directory may therefore not be sold, and
+the sale-safe distributions above do not contain it.
+
+Notice required by clause 9 of the terms:
+
+> The source of this material is the Research Applications Laboratory at the National Center for Atmospheric
+> Research, a program of the University Corporation for Atmospheric Research (UCAR) pursuant to a Cooperative
+> Agreement with the National Science Foundation; ©2007 University Corporation for Atmospheric Research. All
+> Rights Reserved.
+
+Scholarly works associated with, related to or derived from it must display:
+
+> The Noah-MP modeling system was developed at the National Center for Atmospheric Research (NCAR) with
+> collaborations from university partners. NCAR is sponsored by the United States National Science Foundation.
+
+This is not the version available from UCAR or from LANS and UCAR's MPAS distribution, and neither UCAR, NCAR,
+LANS nor their contributors endorse it or support it. Clause 5 of the terms forbids using the names UCAR/NCAR to
+endorse or promote a product.
+
+## What is here
+
+| here (`woof_noahmp_v5/`) | what it is | status |
+| --- | --- | --- |
+| `__init__.py` | the package door: names the upstream pin and the ports it carries | present |
+| `noahmp_v842` | the hex MPAS v8.4.2 suite route's (R2) resident Noah-MP v5.0 land surface | not yet ported |
+| `urban_v842` | the urban canopy that composes with it | not yet ported |
+| `rrfs.noahmp` | the RRFS fork's Noah-MP v5.0 | not yet ported |
+
+Until a port is present, `config_lsm_backend='hex-cuda'` with `sf_noahmp` is refused by name, and the native-cpu
+backend runs Noah-MP from the user's own MPAS build (`woof hex physics-resources build --licence-opt-in
+ucar-noahmp`), as without this package.
+
+Each ported file names the upstream file it transcribes and keeps UCAR's terms; none of it is Apache-2.0.

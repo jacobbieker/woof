@@ -98,6 +98,7 @@ CARRIED_KEYS: dict[str, type] = {
     "vertmix_onoff": int, "aer_ra_feedback": int, "aer_op_opt": int,
     "dust_alpha": float, "dust_gamma": float, "dust_smtune": float,
     "dust_ustune": float, "mynn_chem_vertmx": bool, "photdt": float,
+    "bio_emiss_opt": int, "bioemdt": float,
 }
 
 #: ``&dynamics`` switches of the chem array, carried under the same names.
@@ -126,7 +127,6 @@ UNCARRIED_PROCESS_SWITCHES = {
     "emiss_opt": "anthropogenic emission inventory input",
     "emiss_opt_vol": "volcanic emissions",
     "aircraft_emiss_opt": "aircraft emissions",
-    "bio_emiss_opt": "biogenic emissions",
     "phot_opt": "photolysis",
     "gas_bc_opt": "gas-phase lateral boundary profiles",
     "gas_ic_opt": "gas-phase initial profiles",
@@ -148,7 +148,7 @@ UNCARRIED_PROCESS_SWITCHES = {
 #: Controls read only by one process; when that process is off in the
 #: namelist the control is inert whatever its value.  key -> (switch, off).
 READ_ONLY_UNDER = {
-    "bioemdt": ("bio_emiss_opt", 0), "ne_area": ("bio_emiss_opt", 0),
+    "ne_area": ("bio_emiss_opt", 0),
     "nmegan": ("bio_emiss_opt", 0), "photdt": ("phot_opt", 0),
     "kemit_aircraft": ("aircraft_emiss_opt", 0),
     "emiss_inpt_opt": ("emiss_opt", 0), "emiss_ash_hgt": ("emiss_opt_vol", 0),
@@ -179,6 +179,65 @@ FORK_KEYS = {
 #: same way; every other aer_drydep_opt keeps the stock switch handling.
 FORK_CARRIED_KEYS = {"simple_dir_fdb": int, "enh_vermix": bool,
                      "flam_part": float}
+
+
+#: WRF-Chem packages whose emissions add the biomass-burning plume
+#: (add_emis_burn's CASE lists, chem/module_add_emiss_burn.F:165, 219 and
+#: 297, WRF 4.8.1; for RADM2SORG sorgam_addemiss adds the fire aerosol too),
+#: keyed by chem_opt.
+FIRE_EMITTING_CHEM_OPT = {1: "RADM2", 2: "RADM2SORG", 300: "GOCART_SIMPLE"}
+#: biomass_burn_opt values with a WRF fire package (Registry/registry.chem
+#: :4129-4135, WRF 4.8.1).
+BIOMASS_BURN_PACKAGES = {1: "biomassb", 2: "biomassb_mozc", 3: "biomassb_moz",
+                         4: "biomassb_t1_mozcart", 5: "biomassb_ghg"}
+
+
+def unported_switch_refusal(key: str, value, chem_sets) -> str | None:
+    """Why a carried &chem value would be accepted and not acted on.
+
+    Some values import as carried keys, and WRF acts on them where WOOF's
+    set does nothing: biomass_burn_opt on a set with no emission.fire row,
+    and seas_opt = 2 on a SORGAM set.  The refusal names what WRF would
+    emit; None when the value is honoured (or WRF does nothing either)."""
+    from woof.chem_table import catalog
+
+    sets = catalog().sets
+    if key == "biomass_burn_opt" and value != 0:
+        for name in chem_sets:
+            package = FIRE_EMITTING_CHEM_OPT.get(
+                getattr(sets.get(name), "wrf_chem_opt", None))
+            if package is None or _runs(name, "emission.fire"):
+                continue
+            fire = BIOMASS_BURN_PACKAGES.get(value)
+            what = (f"WRF's {fire} package reads the fire input "
+                    "(wrffirechemi ebu_in), lifts it with plumerise_driver "
+                    f"and add_emis_burn adds it to the {package} species "
+                    "that package's ebu fields carry"
+                    + (", and sorgam_addemiss adds the fire aerosol"
+                       if package == "RADM2SORG" and value == 1 else "")
+                    if fire else
+                    f"{value} is not a WRF biomass_burn_opt package (1-5; "
+                    "WRF's emissions driver would take no fire branch)")
+            return (f"biomass_burn_opt={value} on '{name}' (WRF-Chem "
+                    f"{package}): {what}.  WOOF does not port fire emission "
+                    f"into '{name}' (the set has no emission.fire row), so "
+                    "the forecast would emit no fire at all.  Next: set "
+                    "biomass_burn_opt = 0, or run fire smoke on the 'smoke' "
+                    "set.")
+    if key == "seas_opt" and value == 2:
+        for name in chem_sets:
+            if not _runs(name, "aerosol.sorgam"):
+                continue
+            return (f"seas_opt=2 on '{name}': WRF's sorgam_addemiss emits "
+                    "sea salt into the SORGAM modes (sodium and chloride in "
+                    "the Aitken and accumulation modes, coarse sea salt; "
+                    "sorgam_seasalt_emiss, module_aerosols_sorgam.F:8030, "
+                    "WRF 4.8.1).  WOOF does not port it (it reads MOSAIC's "
+                    "seasalt_emitfactors_1bin, whose source carries "
+                    "Battelle/PNNL terms of use rather than a licence "
+                    "grant), so the forecast would emit no sea salt.  Next: "
+                    "set seas_opt = 0.")
+    return None
 
 
 #: The other way through every refusal of a chemistry companion key.
@@ -339,7 +398,12 @@ def import_chem_section(entries: dict, *, max_dom: int, fork: bool,
                  "chem sources and writes its own chem history, so the "
                  "chemistry computed is the same")
             continue
-        if key in READ_ONLY_UNDER:
+        if key == "emiss_inpt_opt" and switches.get("bio_emiss_opt", 0) != 0:
+            # emiss_inpt_opt = 3 also skips add_biogenics
+            # (emissions_driver.F:1116): with biogenics on it is read, so it
+            # takes the Registry-default rule below, not the inert drop.
+            pass
+        elif key in READ_ONLY_UNDER:
             switch, off = READ_ONLY_UNDER[key]
             if switches.get(switch, _registry_default(switch)) == off:
                 drop("chem", key, values,
@@ -441,6 +505,11 @@ def import_chem_section(entries: dict, *, max_dom: int, fork: bool,
                     f"Registry default {row['default']}): the value would "
                     "not be honoured.  Next: set it to the default or "
                     "remove it.")
+    for key in ("biomass_burn_opt", "seas_opt"):
+        if key in shared:
+            why = unported_switch_refusal(key, shared[key], (chem_set,))
+            if why:
+                raise error("chem", key, entries[key], why + CHEM_OFF_WAY_OUT)
     _refuse_defaulted_switch(chem_set, switches, entries, error)
     return ChemImport(chem_set, shared, _sources_for(chem_set, switches))
 
@@ -477,12 +546,15 @@ def _refuse_defaulted_switch(chem_set, switches, entries, error) -> None:
 #: aer_drydep_opt = 1 is GOCART's driver for gocart sets and sorgam_depdriver
 #: (VDVG_2) for RADM2SORG (dry_dep_driver.F:494-534); phot_opt = 3 is
 #: Fast-TUV (PHOTOLYSIS_FTUV); emiss_opt = 3 is the eradmsorg package
-#: (registry.chem:4055).
+#: (registry.chem:4055); emiss_opt = 6 is gocart_ecptec (registry.chem:4073),
+#: whose GOCART_SIMPLE block (emissions_driver.F:1631-1652, WRF 4.8.1) is
+#: emission.inventory.
 PROCESS_SWITCH_CARRIERS = {"gas_drydep_opt": {"drydep.wesely": 1},
                            "aer_drydep_opt": {"drydep.gocart": 1,
                                               "drydep.sorgam": 1},
                            "phot_opt": {"photolysis.ftuv": 3},
-                           "emiss_opt": {"emission.radm2": 3},
+                           "emiss_opt": {"emission.radm2": 3,
+                                         "emission.inventory": 6},
                            "gas_ic_opt": {"chem.radm2": 1},
                            "aer_ic_opt": {"aerosol.sorgam": 1}}
 CHEM_PROCESS_PATH = {"drydep.wesely": "core/chem_drydep_gas.py",
@@ -490,6 +562,7 @@ CHEM_PROCESS_PATH = {"drydep.wesely": "core/chem_drydep_gas.py",
                      "drydep.sorgam": "core/chem_sorgam_drydep.py",
                      "photolysis.ftuv": "core/chem_ftuv.py",
                      "emission.radm2": "core/chem_radm2_emiss.py",
+                     "emission.inventory": "core/chem_inventory.py",
                      "chem.radm2": "core/chem_radm2.py (cold_start: "
                                    "make_chem_profile)",
                      "aerosol.sorgam": "core/chem_sorgam.py (cold_start: "
@@ -497,7 +570,7 @@ CHEM_PROCESS_PATH = {"drydep.wesely": "core/chem_drydep_gas.py",
 #: Carried emission processes that emit only from the inventory sources the
 #: switch enables (_sources_for): with the switch at 0 nothing is enabled and
 #: nothing is emitted, WRF's own emiss_opt = 0.
-SOURCE_GATED_PROCESSES = frozenset({"emission.radm2"})
+SOURCE_GATED_PROCESSES = frozenset({"emission.radm2", "emission.inventory"})
 
 
 def _runs(chem_set: str, process: str) -> bool:
@@ -545,8 +618,11 @@ EMISSION_SWITCHES = {"emission.fire": "biomass_burn_opt",
 #: of one species are never both on.
 #: The smoke row's fire sources likewise (rave-3km first, the operational
 #: HRRR/RRFS namelists' fire product; gbbepx is the smoke set's default when
-#: a hand-written config names none): one fire source per row.
-FIRST_SOURCE_ONLY = frozenset({"emission.radm2", "emission.fire"})
+#: a hand-written config names none): one fire source per row.  The GOCART
+#: inventory rows (emission.inventory: so2, bc1, oc1, p25, p10) likewise:
+#: edgar-v81 first, the others named in chem_sources by hand.
+FIRST_SOURCE_ONLY = frozenset({"emission.radm2", "emission.fire",
+                               "emission.inventory"})
 
 
 def _process_entries(process, row):

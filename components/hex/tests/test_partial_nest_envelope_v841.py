@@ -112,15 +112,17 @@ def test_case_stays_inside_its_measured_envelope(case):
 #: WHY these numbers: the band's departure from the full-depth run is the
 #: band's own approximation -- a parent at twice the spacing above the
 #: interface, barycentric interface planes and the top relaxation zone --
-#: which moisture does not change.  MEASURED (RTX 3070, sm_86, 720 s): w
-#: 0.36, theta_m' 0.35, u 0.39, qv 0.029.  The bound leaves 1.3x headroom on
-#: the dynamics; a moist parent over a DRY child (what the pairing refusal
-#: keeps out) measures w 1.27, theta_m' 2.0, u 1.64, qv 0.087 on the same
-#: bubble (measured with the pairing refusal bypassed), above every
-#: dynamics bound by 2.5x or more and above the qv bound by 1.7x.  qv is
-#: relative to the rms of total qv.  Dry-mass drift: the child measures 7.7e-7 (the
-#: dry child 2.4e-4), bounded at 1e-5.
-MOIST_RELATIVE_RMSE = {"w": 0.5, "theta_p": 0.5, "u": 0.5, "qv": 0.05}
+#: which moisture does not change.  MEASURED (RTX A6000, 720 s, fast and
+#: strict alike): w 0.190, theta_m' 0.202, u 0.234, qv 0.0143.  The bounds
+#: are 1.3x those.  A band with no parent wind at its top measures w 0.36,
+#: theta_m' 0.35, u 0.39, qv 0.029, and a moist parent over a DRY child (what
+#: the pairing refusal keeps out; measured with it bypassed) w 1.30, theta_m'
+#: 1.94, u 1.48, qv 0.092: both above every bound.  qv is relative to the rms
+#: of total qv.  Dry-mass drift: the child measures 3.1e-6 (the dry child
+#: 2.8e-4), bounded at 1e-5.  It is exchange through the interface, not a
+#: leak: the all-fine run's mass below the interface moves alike (within
+#: 8e-7 to 840 s), and the child's stays under 3.5e-6 over 1428 s.
+MOIST_RELATIVE_RMSE = {"w": 0.25, "theta_p": 0.27, "u": 0.31, "qv": 0.019}
 
 
 def test_moist_band_matches_the_full_depth_run_over_its_levels():
