@@ -188,6 +188,13 @@ def sort(a, axis=-1, kind=None):
     return asarray(np.sort(asnumpy(a), axis=axis, kind=kind))
 
 
+def partition(a, kth, axis=-1):
+    """``a`` with its ``kth`` entries where a sort puts them (WOOF-RDA's 4dvar gradient clip)."""
+    from woof.backend.facade._indexglue import stable_sort
+    r = stable_sort(a, axis) if isinstance(a, ndarray) else None
+    return asarray(np.partition(asnumpy(a), kth, axis=axis)) if r is None else r
+
+
 def median(a, axis=None, out=None, overwrite_input=False, keepdims=False):
     # a host reduction like sort/unique above (woof.ad.gfs_v17.check gates, hex ad_doors spacing)
     r = asarray(np.median(asnumpy(a), axis=axis, keepdims=keepdims))

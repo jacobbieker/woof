@@ -488,6 +488,17 @@ def argsort(a, axis=-1, kind=None):
     return None if order is None else _wrap(order, np.int64)
 
 
+def stable_sort(a, axis=-1):
+    """The values in their stable order, on the card, or None; one of the results ``partition`` may give."""
+    order = argsort(a, axis, "stable")
+    if order is None:
+        return None
+    mx = _mx()
+    if axis is None:
+        return _wrap(mx.take(a._values().reshape(-1), order._values()), a.dtype)
+    return _wrap(mx.take_along_axis(a._values(), order._values(), axis=int(axis) % a.ndim), a.dtype)
+
+
 def sort(a, axis=-1, kind=None):
     """``sort`` of integers and bool (their words are the values, so any
     order of ties gives NumPy's), in fast mode of floats too (the words in
@@ -497,13 +508,7 @@ def sort(a, axis=-1, kind=None):
     if a.dtype.kind == "f":
         if not _real(a) or not _fast_float_default(a, kind):
             return None
-        order = argsort(a, axis, "stable")
-        if order is None:
-            return None
-        mx = _mx()
-        if axis is None:
-            return _wrap(mx.take(a._values().reshape(-1), order._values()), a.dtype)
-        return _wrap(mx.take_along_axis(a._values(), order._values(), axis=int(axis) % a.ndim), a.dtype)
+        return stable_sort(a, axis)
     if a.dtype.kind not in "biu":
         return None
     mx = _mx()
