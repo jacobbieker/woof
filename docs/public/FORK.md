@@ -2707,6 +2707,8 @@ and `use_oceanuv`, all off (GFS v17 runs uncoupled), and the binary64 surface gr
 Defaults are unchanged. Only the surface-group kernels read them: the `gfs_v17` suite host builds its settings
 with all three off (the binary32 group refuses them on), because NSST, the PBL and `GFS_surface_generic_post` do not read them yet, and the NSST
 state and its `xlon`/`sinlat` inputs stay in `woof.ocean.nsst`, not in the surface buffer.
+The switches also run on Metal; `tests/test_gfs_surface.py` checks the flux switches and the ocean current
+against words recorded on CUDA (strict numerics), on either backend.
 
 ### Binary32 words of the GFS v17 physics kernels (reference fixtures)
 
