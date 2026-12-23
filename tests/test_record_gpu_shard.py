@@ -38,6 +38,8 @@ SKIP = 'pytest.mark.skipif(importlib.util.find_spec("mlx") is None'
     ("mx = pytest.importorskip('mlx.core')\ndef test_a(): pass\n", True),
     (f"_mlx = {SKIP}, reason='mlx')\n@_mlx\ndef test_a(): pass\n", True),
     (f"_mlx = {SKIP}, reason='mlx')\n@_mlx\ndef test_a(): pass\ndef test_b(): pass\n", False),
+    (f"@pytest.mark.parametrize('b', [pytest.param('mlx', marks={SKIP}, reason='mlx')), 'cuda'])\n"
+     "def test_a(b): pass\n", False),
     ("import cupy\ndef test_a(): pass\n", False),
 ])
 def test_a_metal_only_file_is_told_from_a_device_file(tmp_path, body, expected):

@@ -24,6 +24,7 @@ import argparse
 import ast
 import importlib.util
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -58,11 +59,15 @@ def missing_files(guard) -> list[str]:
 def metal_only(path: Path) -> bool:
     """Whether every test of the module skips where the mlx package is absent."""
     def needs_mlx(node) -> bool:
-        return any(isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
-                   and call.func.attr == "skipif" and call.args
-                   and "find_spec('mlx') is None" in ast.unparse(call.args[0])
-                   and " and " not in ast.unparse(call.args[0])
-                   for call in ast.walk(node))
+        # The mark itself or a list of marks; a mark on one parametrized case leaves the others.
+        if isinstance(node, (ast.List, ast.Tuple)):
+            return any(needs_mlx(item) for item in node.elts)
+        if isinstance(node, ast.Name):
+            return node.id in marks
+        return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "skipif" and bool(node.args)
+                and "find_spec('mlx') is None" in ast.unparse(node.args[0])
+                and not re.search(r"\b(and|not)\b", ast.unparse(node.args[0])))
 
     marks, tests = set(), []
     for node in ast.parse(path.read_text(encoding="utf-8")).body:
@@ -70,13 +75,11 @@ def metal_only(path: Path) -> bool:
                 ast.unparse(call).startswith(("pytest.importorskip('mlx'", "pytest.importorskip('mlx."))
                 for call in ast.walk(node) if isinstance(call, ast.Call)):
             return True
-        if isinstance(node, ast.Assign) and (needs_mlx(node.value) or any(
-                isinstance(n, ast.Name) and n.id in marks for n in ast.walk(node.value))):
+        if isinstance(node, ast.Assign) and needs_mlx(node.value):
             marks.update(t.id for t in node.targets if isinstance(t, ast.Name))
         if (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test")
                 or isinstance(node, ast.ClassDef) and node.name.startswith("Test")):
-            tests.append(any(needs_mlx(d) or isinstance(d, ast.Name) and d.id in marks
-                             for d in node.decorator_list))
+            tests.append(any(needs_mlx(d) for d in node.decorator_list))
     return "pytestmark" in marks or (bool(tests) and all(tests))
 
 
