@@ -87,8 +87,11 @@ class _Array:
 def test_every_guarded_route_stands_down_while_a_window_is_recorded(monkeypatch):
     shape = (4, 5, 6)
     monkeypatch.setattr(dycore, "cp", type("Cupy", (), {"ndarray": _Array}))
-    for name in ("WOOF_SMAG_UV_FACES", "WOOF_SMAG_DEFORM_HAT", "GPUWM_SMAG_W_STRESS_CACHE"):
+    for name in ("WOOF_SMAG_UV_FACES", "GPUWM_SMAG_W_STRESS_CACHE"):
         monkeypatch.setenv(name, "1")
+    # the hats' own switch forces them on even while observed (test_smag_deform_hat), so ask the default
+    monkeypatch.delenv("WOOF_SMAG_DEFORM_HAT", raising=False)
+    monkeypatch.setattr("woof.backend.active", lambda: "mlx")
     f, xk, tend, khv = (_Array(shape, 10_000 * i) for i in range(1, 5))
     asks = {
         "smag rows": lambda: dycore._smag_multi_rows([(f, xk, tend, False)], *shape),
