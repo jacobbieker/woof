@@ -5,6 +5,7 @@ import dataclasses
 import re
 import types
 
+import numpy as np
 import pytest
 
 from woof import config
@@ -252,6 +253,22 @@ def _scheme_backend(mode="correct", differ=True, **extra):
     backend._bind_scheme_spacing(seam)
     backend._seam = seam
     return backend
+
+
+@pytest.mark.parametrize("columns, differ", [([3000.0, 9000.0], True), ([3000.0, 3000.0], False), (None, False)])
+@pytest.mark.parametrize("mode", ["correct", "exact"])
+def test_the_plain_column_seam_gets_the_rule_from_its_own_columns(mode, columns, differ):
+    """The plain suite's seam has no drag_spacing and does not say whether its columns differ."""
+    from woof.hex.cuda_arwen_physics_v841 import PersistentTwoPhaseCudaPhysicsBackendV841 as Backend
+    backend = object.__new__(Backend)
+    backend._constructor = types.SimpleNamespace(physics_mode=mode)
+    column = None if columns is None else types.SimpleNamespace(get=lambda: np.asarray(columns, np.float32))
+    cfg = _cfg(sf_sfclay_physics=1, physics_cell_dx=None, dx=3000.0)
+    seam = types.SimpleNamespace(_cfg=cfg, _driver=types.SimpleNamespace(
+        gf_dx_column=column, column_dx_differs=False, scheme_column_dx=None))
+    backend._bind_scheme_spacing(seam)
+    assert seam._driver.column_dx_differs is differ
+    assert seam._driver.scheme_column_dx is (differ and mode == "correct")
 
 
 def test_an_older_checkpoint_keeps_one_spacing_and_says_so_once(capsys):

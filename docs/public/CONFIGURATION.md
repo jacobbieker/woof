@@ -2490,7 +2490,9 @@ cell's own grid spacing, not the mesh's finest one:
 - **`true`**: all of these, in exact mode too. Refused where none is selected and with `pbl3d_opt = 1`.
 
 It acts on graded meshes, in runs on the general column path and in the suites `rrfs_v2_dev`,
-`rrfs_v2_tempo_candidate` and `tempo_edmf`; the gust also in the plain `arwen_mpas_column` suite. A run with this key set takes the general column path. There a
+`rrfs_v2_tempo_candidate` and `tempo_edmf`; the gust also in the plain `arwen_mpas_column` suite. A run with this key set takes the general column path, so
+`false` does not repeat an older run of the plain suite, whose drag read each cell's, and a checkpoint of the plain
+suite does not resume with the key. On that path a
 uniform mesh gives the same words with every value, and a lat-lon domain has one `dx` and refuses the key. A
 checkpoint whose drag read the other spacing is refused by name. One written before the gust and MYNN read each
 cell's (`--restart-other-build`, correct mode) goes on with one spacing for them and says so; one that contradicts a named value is refused. The numbers: [FORK.md](FORK.md). What it

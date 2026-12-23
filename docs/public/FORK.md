@@ -3322,8 +3322,11 @@ started with the key resumes with the same key.
 ### Per-cell spacing for the surface-layer gust on hex meshes (on by default in correct mode, changes results)
 
 On a graded mesh in correct mode the subgrid gust of the MM5, revised MM5, MYNN and Pleim-Xiu surface layers reads
-each cell's own spacing on the column route, the plain `arwen_mpas_column` suite included. `--physics physics_cell_dx=false` gives the mesh's finest spacing
-everywhere, as before (and moves the orographic drag back too); exact mode and `pbl3d_opt = 1` keep it. One spacing
+each cell's own spacing on the column route, the plain `arwen_mpas_column` suite included.
+`--physics physics_cell_dx=false` gives the mesh's finest spacing everywhere, as before, and moves the orographic drag
+back too. The plain suite has no exact way back in correct mode: any `--physics` option puts it on the general column
+path, where `false` also gives one spacing to the drag, which read each cell's before. A checkpoint of the plain suite
+does not resume with the key. Exact mode and `pbl3d_opt = 1` keep one spacing. One spacing
 is what WRF passes these schemes, on its uniform grid; `physics_cell_dx=true` gives exact mode each cell's, as MPAS does. A checkpoint
 written before this comes from another woof build, so it needs `--restart-other-build` and correct mode. It then goes on
 with one spacing and says so in one line. The gust is 0 up to 5 km and grows with the spacing (0.32 m/s at 10 km, 0.46 m/s
