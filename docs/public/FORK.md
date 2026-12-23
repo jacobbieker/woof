@@ -2459,6 +2459,28 @@ gated on its properties.
 - **Graphs:** the run's dynamics subcycles stay eager (no CUDA subcycle
   graph replay), since the host forms the driving wind at each stage.
 
+### Fitch wind farms on a limited-area mesh, MPAS suite route (opt-in)
+
+`--wind-farms TABLE` (upstream's Fitch turbines in MPAS's MYNN) now runs on a
+limited-area MPAS suite run (`config_apply_lbcs`); it was refused there. A
+global run is unchanged, word for word.
+
+- **Placement:** the turbines go to the interior cells only (`bdyMaskCell ==
+  0`), each to its nearest cell centre in binary64, by the rule the WOOF
+  route's regional `fitch_wrf` uses (`woof.hex.wind_farm.interior_columns`,
+  `woof.windfarm.cells.place_on_cells`): the same turbine lands in the same
+  cell on both routes.
+- **Refused by name:** a turbine beyond the cut (more than two equal-area
+  radii from its nearest centre) or in the specified/relaxation zone; there is
+  no silent move to the nearest edge cell. Trim the table to the region: the
+  national `uswtdb` inventory is not cropped, so on a region it is refused.
+- **Still refused:** a partitioned or multi-rank run (no rank owns a turbine's
+  column across a partition), a PBL other than MYNN, and `--wind-farms` on a
+  regional WOOF-ArWen run.
+- **`woof hex regional --wind-farms TABLE`** passes the table to the forecast
+  door and refuses a multi-card region, a missing table, a non-MYNN suite or
+  the ArWen route before the mesh is built or anything is downloaded.
+
 ### Digital filter initialisation on hex (opt-in, DFL first)
 
 MPAS-A has no digital filter initialisation (DFI); hex now runs WRF's
