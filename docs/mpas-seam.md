@@ -163,6 +163,7 @@ seam = run_mpas_column_batch(
   - Not covered: the call interval (`cudt`, STEPCU) and KF's running-mean
     window, which come from the time step and not from `dx`, and every
     other non-cumulus reader of `dx_m` (surface layer, PBL, mixing).
+<<<<<<< HEAD
 - The orographic drag, `gwd_opt = 1` and `gwd_opt = 3`, reads
   `dx_column_m` where a column's spacing differs from `dx_m`.
   `physics={"physics_cell_dx": False, ...}` (hex forecasts: `--physics
@@ -170,6 +171,15 @@ seam = run_mpas_column_batch(
   2026-12-22; `True` gives `dx_column_m` to every selected scheme that has
   the option. This seam carries no ELVMAX, so `gwd_opt = 1` runs here with
   `gwdo_version = "wrf_471"` only.
+=======
+- The YSU orographic drag, `gwd_opt = 1`, reads `dx_column_m` where a
+  column's spacing differs from `dx_m`. `physics={"physics_cell_dx":
+  False, ...}` (hex forecasts: `--physics physics_cell_dx=false`) gives it
+  `dx_m` in every column, the rule before 2026-12-23; `True` gives
+  `dx_column_m` to every selected scheme that has the option, the GSL drag
+  (`gwd_opt = 3`) included. This seam carries no ELVMAX, so `gwd_opt = 1`
+  runs here with `gwdo_version = "wrf_471"` only.
+>>>>>>> hex-dragdx
   - `gwd_opt = 1`: the wave stress, its saturation limit and the flow
     blocking all go as 1/dx, so the profile keeps its shape and the stress
     scales with the cell. `gwd_opt = 3` (GSL) also tapers its large-scale
@@ -182,8 +192,8 @@ seam = run_mpas_column_batch(
   - `True` is refused by name where no selected scheme reads it and without
     `dx_column_m`; a lat-lon domain refuses both values.
   - The seam's `drag_spacing` says which rule the drag follows ("per cell"
-    or "one"). A restart state carries it; on a graded mesh another value is
-    refused by name.
+    or "one"). On a graded mesh a restart state carries "per cell", and no
+    entry means "one"; a state of the other rule is refused by name.
 - `z_interface_nominal_m` is the 1-D nominal vertical mesh. It supplies
   the WRF `fnm/fnp` interface-interpolation weights the legacy RRTMG
   temperature prep consumes.

@@ -3214,7 +3214,7 @@ class RunConfig:
     #: Hex meshes: which column physics reads each cell's own spacing instead
     #: of the mesh's one nominal ``dx`` (woof.core.physics_cell_dx).  Unset:
     #: the orographic drag, as MPAS does, in correct and exact mode.  False:
-    #: none, the rule before 2026-12-22.  True: every scheme it serves.  A
+    #: none, the rule before 2026-12-23.  True: every scheme it serves.  A
     #: lat-lon grid has one dx and takes neither value.  Appended last,
     #: keyword-only, absent from every identity when unset.
     physics_cell_dx: bool | None = _config_field(default=None, kw_only=True)
