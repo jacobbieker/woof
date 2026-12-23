@@ -2493,7 +2493,7 @@ It acts on graded meshes, in runs on the general column path and in the suites `
 `rrfs_v2_tempo_candidate` and `tempo_edmf`; the gust also in the plain `arwen_mpas_column` suite. A run with this key set takes the general column path. There a
 uniform mesh gives the same words with every value, and a lat-lon domain has one `dx` and refuses the key. A
 checkpoint whose drag read the other spacing is refused by name. One written before the gust and MYNN read each
-cell's goes on with one spacing for them and says so; one that contradicts a named value is refused. The numbers: [FORK.md](FORK.md). What it
+cell's (`--restart-other-build`, correct mode) goes on with one spacing for them and says so; one that contradicts a named value is refused. The numbers: [FORK.md](FORK.md). What it
 covers: [mpas-seam.md](../mpas-seam.md).
 
 ## Land-type moisture for slab and Pleim-Xiu on hex meshes

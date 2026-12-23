@@ -242,7 +242,7 @@ def test_frozen_source_hashes_and_adapter_contract_are_exact() -> None:
         # (SWDDNI/SWDDIF/COSZR selected from the export's diag/ keys); the
         # rationale lives beside the runner's pin.
         "src/hexcore/cuda_arwen_physics_v841.py": (
-            "339c17fa03dfe61e10cef79ad98b0ae8e669b9530b75b6027284af1941610c0a"
+            "b347e369e15267583de5f8e40e1898f56c5ae61429e689c4254a1421ee8b645e"
         ),
         # New pin 2026-10-05 (New Tiedtke row); the rationale lives beside the
         # runner's pin.

@@ -261,7 +261,7 @@ def test_an_older_checkpoint_keeps_one_spacing_and_says_so_once(capsys):
         backend._follow_scheme_rule(backend._scheme_rule_of(identity))
         assert backend._scheme_spacing() == "one" and backend._seam._driver.scheme_column_dx is False
     assert capsys.readouterr().out.count("note:") == 1
-    rebuilt = types.SimpleNamespace(_cfg=backend._seam._cfg, _driver=types.SimpleNamespace(
+    rebuilt = types.SimpleNamespace(_cfg=backend._seam._cfg, drag_spacing=None, _driver=types.SimpleNamespace(
         column_dx_differs=True, scheme_column_dx=None))
     backend._bind_scheme_spacing(rebuilt)       # a rollback's new seam
     assert rebuilt._driver.scheme_column_dx is False

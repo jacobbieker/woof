@@ -923,8 +923,11 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     # Re-derived for the merge of the fork onto WOOF 1.2.0: digest of the merged file.
     # Re-frozen 2026-12-15 (a radiation interval the timestep does not divide runs at WRF's nearest whole step): this
     # proof's interval divides its timestep, so its steps are unmoved. No card run of this proof.
+    # Re-frozen 2026-12-23 (each cell's own spacing for the surface gust and MYNN): in exact mode, this proof's
+    # default, both keep the mesh's one spacing and its steps are unmoved. In correct mode a graded mesh's gust
+    # changes. No card run of this proof.
     "src/hexcore/cuda_arwen_physics_v841.py": (
-        "339c17fa03dfe61e10cef79ad98b0ae8e669b9530b75b6027284af1941610c0a"
+        "b347e369e15267583de5f8e40e1898f56c5ae61429e689c4254a1421ee8b645e"
     ),
     # New pin 2026-10-05: the New Tiedtke row's seam (the frozen column-batch
     # class subclassed, driver built at cu_physics=16, raw cumulus momentum
