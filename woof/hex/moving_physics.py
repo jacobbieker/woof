@@ -420,19 +420,21 @@ def restore_remapped_backend(backend, payload, weights, layout, *, base_dt, rate
         mapped_cache['ice_complete_payload'] = complete_source_ice(payload)
     payload = mapped_cache['ice_complete_payload']
     sources=payload['backends']
-    check_drag=getattr(backend,'_check_drag_spacing',None)
-    for source in sources:
-        if check_drag is not None:
-            check_drag(source['identity'])
-    # Before the target's identity is read: it goes on with the moisture availability rule its land surface had.
+    # Before the target's own state is read: it goes on with the drag spacing rule the sources were made with.
+    resume_drag=getattr(backend,'_resume_drag_spacing',None)
+    if resume_drag is not None:
+        for source in sources:
+            resume_drag(source['identity'])
+    # ... and with the moisture availability rule its land surface had.
     adopt=getattr(backend,'_adopt_mavail',None)
     table_mavail=bool(adopt is not None and sources and adopt(sources[0]))
     of_columns={'constructor_identity_sha256','constructor_identity_without_mavail','moisture_availability'}
     fresh=backend.restart_state()
     # Only the sealed column census changes. Never bypass an engine/physics
     # contract mismatch by manufacturing a fresh identity around old data.
+    unnamed={'orographic_drag_spacing':'one'} if 'orographic_drag_spacing' in fresh['identity'] else {}
     for source in sources:
-        if {k:v for k,v in source['identity'].items() if k not in of_columns} != {
+        if {k:v for k,v in {**unnamed,**source['identity']}.items() if k not in of_columns} != {
                 k:v for k,v in fresh['identity'].items() if k not in of_columns}:
             raise ValueError('remapped physics engine or contract changed')
         # The drag's spacing was checked by its rule above; the seam names it only where its own columns differ.
