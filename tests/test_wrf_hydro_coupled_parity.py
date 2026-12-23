@@ -89,12 +89,13 @@ VARIANTS = {"": ("coupled-steps.csv", "coupled-sha256sums.txt", "coupled-static.
             "musk481": ("coupled-musk481-steps.csv", "coupled-musk481-sha256sums.txt",
                         "coupled-reach-static.csv"),
             **{v: (f"coupled-{v}-steps.csv", f"coupled-{v}-sha256sums.txt",
-                   f"coupled-{v}-static.csv") for v in ("udmp", "udmpmusk", "udmpsub", "udmp471")}}
+                   f"coupled-{v}-static.csv") for v in ("udmp", "udmpmusk", "udmpsub", "udmp471",
+                                                        "udmpnudge", "udmpnudgemusk")}}
 #: the WRF 4.8.1 builds: the synthetic case they share with a 4.7.1 variant
 WRF_481 = {"reach481": "reach", "musk481": "musk", "reachda481": "reachda"}
 #: UDMP_OPT = 1 (drive_CHANNEL_RSL, the same in both trees): WRF 4.8.1 builds,
 #: and "udmp471", "udmp" built from WRF 4.7.1's hydro/ and run with version wrf_471
-UDMP = ("udmp", "udmpmusk", "udmpsub")
+UDMP = ("udmp", "udmpmusk", "udmpsub", "udmpnudge", "udmpnudgemusk")
 UDMP_471 = {"udmp471": "udmp"}
 #: the variants run on the default tree (wrf_481); the rest pass version wrf_471
 DEFAULT_TREE = (*WRF_481, *UDMP)

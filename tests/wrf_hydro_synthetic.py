@@ -405,8 +405,9 @@ def write_udmp(directory, *, gw=1, bucket_loss=0):
     tributary 7 (weights 0.6 / 0.4, so those cells are in two polygons) and
     tributary 8 takes the south rows of reach 6's band at weight 1/3.  The
     file also has a polygon that is no Route_Link link (dropped) and an entry
-    off the routing grid (dropped).  GWBUCKPARM has no row for reach 8 (no
-    bucket), a second row for reach 2 (ignored: the first wins) and one for a
+    off the routing grid (dropped).  GWBUCKPARM has no row for reach 1 (no
+    bucket; its lateral inflow keeps it wet, so Muskingum-Cunge never takes
+    the branch whose QLOSS WRF leaves undefined), a second row for reach 2 (ignored: the first wins) and one for a
     ComID that is no link; reach 6's bucket starts above its Zmax (spill).
     ``gw`` is GWBASESWCRT (1, 2 or 4) and ``bucket_loss`` the namelist's."""
     import netCDF4
@@ -447,7 +448,7 @@ def write_udmp(directory, *, gw=1, bucket_loss=0):
         ds.createVariable("i_index", "i4", ("data",))[:] = ii
         ds.createVariable("j_index", "i4", ("data",))[:] = jj
         ds.createVariable("regridweight", "f8", ("data",))[:] = ww
-    rows = dict(ComID=[1, 2, 3, 4, 5, 6, 7, 2, 77],
+    rows = dict(ComID=[8, 2, 3, 4, 5, 6, 7, 2, 77],
                 Coeff=[0.8, 0.6, 0.5, 0.4, 0.9, 0.7, 0.3, 9.0, 9.0],
                 Expon=[3.0, 2.5, 3.0, 2.0, 3.5, 3.0, 2.0, 9.0, 9.0],
                 Zmax=[50.0, 40.0, 60.0, 30.0, 50.0, 0.5, 45.0, 9.0, 9.0],
@@ -467,3 +468,102 @@ def write_udmp(directory, *, gw=1, bucket_loss=0):
     text = text.replace("UDMP_OPT = 0\n", f'UDMP_OPT = 1\nudmap_file = "spatialweights.nc"\n'
                         f"bucket_loss = {bucket_loss}\n")
     nl.write_text(text)
+
+
+def write_nudging(directory, *, start, spatial=True):
+    """Give a UDMP domain (write_udmp) streamflow nudging: a &NUDGING_nlist
+    group (temporalPersistence off), nudgingParams.nc for Route_Link's two
+    gauges plus one gauge the domain does not have, netwkReExFile.nc (each
+    reach's up- and downstream reaches from Route_Link's ``to``) and
+    15-minute USGS timeslices around ``start``: one time has no file, one
+    station is off the domain, one observation has quality 50 and one a
+    discharge of 0 (quality set to 0); each station's own time is a little
+    off the slice centre.  ``spatial``: gauge 6's R (3000 m) reaches past
+    half its reach, so nudging spreads along the channel with Cressman
+    weights; otherwise both gauges nudge their own reach only."""
+    from datetime import timedelta
+
+    import netCDF4
+
+    d = Path(directory)
+    width = 15
+
+    def chars(values, n):
+        return np.array([[c.encode() for c in v.rjust(n)[:n]] for v in values], "S1")
+
+    ids = ["07654321", "01234567", "09999999"]           # links 2 and 6, and off the domain
+    with netCDF4.Dataset(d / "nudgingParams.nc", "w") as ds:
+        ds.createDimension("stationIdInd", 3)
+        ds.createDimension("stationIdStrLen", width)
+        ds.createVariable("stationId", "S1", ("stationIdInd", "stationIdStrLen"))[:] = chars(
+            ["09999999", "01234567", "07654321"], width)
+        ds.createVariable("R", "f4", ("stationIdInd",))[:] = [
+            1000.0, 3000.0 if spatial else 500.0, 500.0]
+        ds.createVariable("G", "f4", ("stationIdInd",))[:] = [1.0, 0.5, 0.8]
+        ds.createVariable("tau", "f4", ("stationIdInd",))[:] = [30.0, 30.0, 20.0]
+    with netCDF4.Dataset(d / "Route_Link.nc") as ds:
+        link = [int(v) for v in ds.variables["link"][:]]
+        to = [int(v) for v in ds.variables["to"][:]]
+    idx = {v: i + 1 for i, v in enumerate(link)}
+    down = [[idx[t]] if t in idx else [] for t in to]
+    up = [[i + 1 for i, t in enumerate(to) if t == v] for v in link]
+
+    def flat(lists):
+        go, s, e, k = [], [], [], 1
+        for x in lists:
+            if x:
+                s.append(k)
+                e.append(k + len(x) - 1)
+                go += x
+                k += len(x)
+            else:
+                s.append(0)
+                e.append(0)
+        return go, s, e
+
+    ug, us, ue = flat(up)
+    dg, dsr, de = flat(down)
+    with netCDF4.Dataset(d / "netwkReExFile.nc", "w") as ds:
+        ds.createDimension("upDim", len(ug))
+        ds.createDimension("downDim", len(dg))
+        ds.createDimension("baseDim", len(link))
+        for name, values, dim in (("upGo", ug, "upDim"), ("upStart", us, "baseDim"),
+                                  ("upEnd", ue, "baseDim"), ("downGo", dg, "downDim"),
+                                  ("downStart", dsr, "baseDim"), ("downEnd", de, "baseDim")):
+            ds.createVariable(name, "i4", (dim,))[:] = values
+    sl = d / "nudgingTimeSliceObs"
+    sl.mkdir(exist_ok=True)
+    for k in range(-2, 4):                               # -30 .. +45 minutes
+        t = start + timedelta(minutes=15 * k)
+        if k == 2:
+            continue                                     # no file at +30
+        stamp = t.strftime("%Y-%m-%d_%H:%M:%S")
+        with netCDF4.Dataset(sl / f"{stamp}.15min.usgsTimeSlice.ncdf", "w") as ds:
+            ds.sliceCenterTimeUTC = stamp
+            ds.fileUpdateTimeUTC = (t + timedelta(minutes=20)).strftime("%Y-%m-%d_%H:%M:%S")
+            ds.sliceTimeResolutionMinutes = "15"
+            ds.createDimension("stationIdInd", 3)
+            ds.createDimension("stationIdStrLen", width)
+            ds.createDimension("timeStrLen", 19)
+            ds.createVariable("stationId", "S1", ("stationIdInd", "stationIdStrLen"))[:] = \
+                chars([ids[1], ids[2], ids[0]], width)
+            times = [(t + timedelta(seconds=s)).strftime("%Y-%m-%d_%H:%M:%S")
+                     for s in (-90 + 20 * k, 0, 45 - 10 * k)]
+            ds.createVariable("time", "S1", ("stationIdInd", "timeStrLen"))[:] = chars(times, 19)
+            q = [3.2 + 0.3 * k, 7.0, 1.5 + 0.1 * k]
+            if k == 1:
+                q[2] = 0.0
+            ds.createVariable("discharge", "f4", ("stationIdInd",))[:] = q
+            ds.createVariable("discharge_quality", "i2", ("stationIdInd",))[:] = [
+                100, 100, 50 if k == 0 else 100]
+    nl = d / "hydro.namelist"
+    nl.write_text(nl.read_text() + """&NUDGING_nlist
+timeSlicePath = "./nudgingTimeSliceObs/"
+nudgingParamFile = "nudgingParams.nc"
+netwkReExFile = "netwkReExFile.nc"
+readTimesliceParallel = .TRUE.
+temporalPersistence = .FALSE.
+persistBias = .FALSE.
+nLastObs = 960
+/
+""")

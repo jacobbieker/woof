@@ -285,7 +285,8 @@ void ch_reach(int option, int mode, const int* __restrict__ ustart, const int* _
               float* __restrict__ qlakei, float* __restrict__ qlakeo,
               int nlakes, int* __restrict__ res_ri, float* __restrict__ res_rf,
               const float* __restrict__ res_tab, const float* __restrict__ res_obs_q,
-              const int* __restrict__ res_obs_lb, int res_nev, int nlinksl)
+              const int* __restrict__ res_obs_lb, int res_nev, int nlinksl,
+              const float* __restrict__ nudge, const int* __restrict__ gaged, int nudging)
 {
     int k = blockIdx.x * blockDim.x + threadIdx.x;
     if (k >= nlinksl) return;
@@ -327,6 +328,12 @@ void ch_reach(int option, int mode, const int* __restrict__ ustart, const int* _
     } else {
         float qdc = tmp[k], v = velocity[k], ql = qloss[k], d = hlink[k];
         int nonconv = 0;
+        if (nudging && gaged[k]) {
+            // drive_CHANNEL_RSL :2004: nudge_apply_upstream_muskingumCunge, the
+            // reach's own last nudge added to its upstream inflows
+            qup = __fadd_rn(qup, nudge[k]);
+            quc = __fadd_rn(quc, nudge[k]);
+        }
         int e = mc_cunge(qdc, v, ql, qup, quc, qlink1[k], qlateral[k], dtrt, so[k], chanlen[k],
                          mannn[k], chsslp[k], bw[k], tw[k], tw_cc[k], n_cc[k], d, channk[k], nonconv);
         if (e) atomicOr(err, e);

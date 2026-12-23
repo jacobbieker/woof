@@ -213,6 +213,13 @@ class WrfHydroCoupled:
                 infxswgt=self.infxswgt, overland=cfg.overland, subsurface=cfg.subsurface)
             nl_ = dom.reaches["nlinksl"]
             self.qout_nhd = cp.zeros(nl_, cp.float32)   # qout_gwsubbas, 0 without a bucket
+            self.nudging = None
+            if cfg.nudging:
+                from .nudging import StreamNudging
+
+                self.nudging = StreamNudging(self.groups, base=path.parent, reaches=dom.reaches,
+                                             dt=int(round(float(hydro_dt))),
+                                             channel_option=cfg.channel_option)
             if dom.nhd_buckets is not None:
                 B = dom.nhd_buckets
                 self.nhd = NhdBucket(B, mapping=self.udmap, basns_area=dom.udmp["basns_area"],
@@ -419,11 +426,14 @@ class WrfHydroCoupled:
                           sldpth=self.dom.sldpth, zsoil=self.dom.zsoil)
         if self.udmap is not None:
             # drive_CHANNEL_RSL
+            if self.nudging is not None:        # setup_stream_nudging(0) at nlst%olddate
+                self.nudging.setup(self.start + timedelta(seconds=self.elapsed))
             self.udmap.lateral(qlateral=self.qlateral, qstrmvolrt=self.qstrm_ts,
                                qout_bucket=self.qout_nhd, dt=self.dt)
             self.channel.route_rsl(qlink1=self.qlink1, qlink2=self.qlink2, hlink=self.hlink,
                                    qlateral=self.qlateral, velocity=self.velocity,
-                                   qloss=self.qloss, dt=self.dt, dtrt_ch=self.dtrt_ch)
+                                   qloss=self.qloss, dt=self.dt, dtrt_ch=self.dtrt_ch,
+                                   nudging=self.nudging)
         elif self.reaches:
             self.channel.route(qlink1=self.qlink1, qlink2=self.qlink2, hlink=self.hlink,
                                qlateral=self.qlateral, velocity=self.velocity, qloss=self.qloss,
@@ -469,6 +479,8 @@ class WrfHydroCoupled:
         if self.nhd is not None:
             named.update(z_gw=self.z_nhd, qin_gw=self.qin_nhd, qout_gw=self.qout_nhd,
                          qloss_gw=self.qloss_nhd)
+        if getattr(self, "nudging", None) is not None:
+            named.update(nudge=self.nudging.nudge)
         if self.gw2d is not None:
             g = self.gw2d
             named.update(gw_head=g.ho, gw_excess=g.excess, qsgwrt=g.qsgwrt, qdarcyrt=g.qdarcyrt,

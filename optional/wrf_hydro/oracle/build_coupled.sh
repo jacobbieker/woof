@@ -16,7 +16,9 @@
 # VERSION wrf_481 builds WRF 4.8.1's hydro/ instead (its CMake adds
 # Routing/Diversions and utils/fortglob, whose C half is compiled with mpicc;
 # HYDRO_ini calls init_diversions, which reads nothing with diversions_file
-# empty).
+# empty).  A BUILD_DIR whose hydro.namelist (gen_coupled_inputs.py writes it
+# first) has a &NUDGING_nlist group is built with WRF_HYDRO_NUDGING, adding
+# nudging/io and nudging/, as WRF's own nudging build does.
 set -euo pipefail
 if [[ $# -ne 2 && $# -ne 3 ]]; then
     echo "usage: build_coupled.sh WRF_SOURCE_ROOT BUILD_DIR [wrf_471|wrf_481]" >&2
@@ -38,10 +40,16 @@ if [[ "$(git -C "${source_root}" rev-parse HEAD)" != "${pinned_commit}" ]]; then
     exit 3
 fi
 hydro="${source_root}/hydro"
+nudging_dirs=()
+nudging_flag=()
+if grep -qi '^ *&NUDGING_nlist' "${build_dir}/hydro.namelist" 2> /dev/null; then
+    nudging_dirs=(nudging/io nudging)
+    nudging_flag=(-DWRF_HYDRO_NUDGING)
+fi
 dirs=(MPP utils IO OrchestratorLayer Debug_Utilities Routing/Overland Routing/Subsurface
       Routing/Reservoirs Routing/Reservoirs/Level_Pool
       Routing/Reservoirs/Persistence_Level_Pool_Hybrid Routing/Reservoirs/RFC_Forecasts
-      Data_Rec "${extra_dirs[@]}" Routing HYDRO_drv)
+      Data_Rec "${extra_dirs[@]}" "${nudging_dirs[@]}" Routing HYDRO_drv)
 sources=()
 for d in "${dirs[@]}"; do
     while read -r f; do sources+=("${d}/${f}"); done < <(
@@ -55,7 +63,7 @@ if ! git -C "${source_root}" diff --quiet HEAD -- \
 fi
 mkdir -p "${build_dir}/obj"
 cd "${build_dir}/obj"
-flags=(-c -O0 -cpp -DMPP_LAND -ffree-form -ffree-line-length-none
+flags=(-c -O0 -cpp -DMPP_LAND "${nudging_flag[@]}" -ffree-form -ffree-line-length-none
        "-DWRF_HYDRO_VERSION=\"v5.4.0-${label/wrf-/wrf}\"" "-DNWM_VERSION=\"undefined\""
        $(nf-config --fflags) -I .)
 mpif90 "${flags[@]}" "${script_dir}/coupled_wrf_stubs.F90"

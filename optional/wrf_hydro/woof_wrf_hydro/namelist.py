@@ -8,8 +8,9 @@ when lake_option = 3, the ``&reservoir_nlist`` group (:640-644, read at
 the ported pieces take.  An option whose value selects something not ported
 is refused by name with the reason; a key WRF-Hydro does not read is refused
 as unknown.  File names and output switches are recorded for the caller and
-not acted on here.  A ``&NUDGING_nlist`` group (streamflow nudging) is
-refused: nudging is not ported.
+not acted on here.  A ``&NUDGING_nlist`` group turns streamflow nudging on
+(woof_wrf_hydro.nudging, as a WRF_HYDRO_NUDGING build reads it); WRF-Hydro
+nudges only with UDMP_OPT = 1, so with UDMP_OPT = 0 the group is refused.
 
 ``UDMP_OPT = 1`` (the NWM user-defined mapping: udmap_file's spatial
 weights, drive_CHANNEL_RSL's reach routing, the NHDPlus bucket with
@@ -108,6 +109,7 @@ class HydroConfig:
     imperv_adj: int = 0       # > 0: IMPERVFRAC read; != 0: the retention depth scaled by it
     udmp: bool = False        # UDMP_OPT = 1: udmap_file's mapping, drive_CHANNEL_RSL, NHD bucket
     bucket_loss: int = 0      # UDMP_OPT = 1: the NHD bucket's Loss fraction (bucket_loss = 1)
+    nudging: bool = False     # &NUDGING_nlist (UDMP_OPT = 1): streamflow nudging (woof_wrf_hydro.nudging)
 
 
 def _value(text: str):
@@ -162,8 +164,6 @@ def map_hydro_nlist(groups: dict[str, dict], version: str = VERSIONS[0]) -> Hydr
     option that selects something not ported."""
     if version not in VERSIONS:
         raise ValueError(f"version = {version!r}: must be one of {VERSIONS}")
-    if "nudging_nlist" in groups:
-        raise UnportedOption("&NUDGING_nlist: streamflow nudging is not ported")
     if "hydro_nlist" not in groups:
         raise ValueError("hydro.namelist has no &HYDRO_nlist group")
     nl = {**DEFAULTS, **groups["hydro_nlist"]}
@@ -202,6 +202,27 @@ def map_hydro_nlist(groups: dict[str, dict], version: str = VERSIONS[0]) -> Hydr
         raise ValueError(f"UDMP_OPT = {udmp}: WRF-Hydro stops (\"hydro.namelist ERROR: "
                          "Invalid UDMP_OPT specified\")")
     udmp = udmp == 1
+    nudging = "nudging_nlist" in groups
+    if nudging and not udmp:
+        # init_stream_nudging reads the gauges in any WRF_HYDRO_NUDGING build, but
+        # only drive_CHANNEL_RSL nudges (module_channel_routing.F90 :1857, :2073),
+        # which HYDRO_drv runs only with UDMP_OPT = 1 (module_HYDRO_drv.F90 :909)
+        raise UnportedOption(
+            "&NUDGING_nlist with UDMP_OPT = 0: WRF-Hydro nudges streamflow only in "
+            "drive_CHANNEL_RSL, the UDMP_OPT = 1 reach routing; the gridded and UDMP_OPT = 0 "
+            "reach routing never apply a nudge, so the group would do nothing")
+    if nudging:
+        from .nudging import KEYS as NUDGING_KEYS
+
+        group = groups["nudging_nlist"]
+        unknown = sorted(set(group) - set(NUDGING_KEYS))
+        if unknown:
+            raise ValueError(f"keys WRF-Hydro's NUDGING_nlist does not read: {unknown}")
+        if bool(group.get("temporalpersistence", NUDGING_KEYS["temporalpersistence"])):
+            raise UnportedOption(
+                "temporalPersistence = .true. (NUDGING_nlist; also read_rt_nlst's default): the "
+                "persistence and bias-persistence branches of nudge_term_link and the "
+                "nudgingLastObs files are not ported; set temporalPersistence = .false.")
     # lake_option 3 (reservoir DA): read_rt_nlst sets reservoir_type_specified
     # when a DA flag is on and lake_option to 1 either way (:762-769); the
     # hybrid and RFC reservoirs are woof_wrf_hydro.reservoir_da
@@ -281,6 +302,7 @@ def map_hydro_nlist(groups: dict[str, dict], version: str = VERSIONS[0]) -> Hydr
         gw_chan_cond_const_out=float(nl.get("gwchancondconstout", 0.0)),
         gw_ih_shift=float(nl.get("gwihshift", 0.0)), version=version,
         imperv_adj=int(nl.get("imperv_adj", 0)), udmp=udmp, bucket_loss=bucket_loss,
+        nudging=nudging,
         io={k: v for k, v in groups["hydro_nlist"].items() if k in IO_KEYS
             and not (lake_option == 0 and k in ("route_lake_f", "outlake"))},
         reservoir=reservoir)

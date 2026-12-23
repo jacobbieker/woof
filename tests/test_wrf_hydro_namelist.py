@@ -44,10 +44,23 @@ def test_every_template_key_is_one_wrf_hydro_reads():
     assert groups["hydro_nlist"]["zsoil8"] == [-0.10, -0.40, -1.00, -2.00]
 
 
-def test_nudging_group_is_refused_by_name():
+def test_nudging_needs_the_user_defined_mapping():
+    # only drive_CHANNEL_RSL (UDMP_OPT = 1) nudges; with UDMP_OPT = 0 the group
+    # would do nothing in WRF-Hydro, so it is refused with that reason
     nl = _nl()
-    with pytest.raises(nl.UnportedOption, match="NUDGING_nlist"):
+    with pytest.raises(nl.UnportedOption, match="drive_CHANNEL_RSL"):
         nl.map_hydro_nlist(nl.parse(_text()))
+    udmp = _text().replace("channel_option = 3", "channel_option = 2").replace(
+        "UDMP_OPT = 0", "UDMP_OPT = 1").replace(
+        '!udmap_file = "./DOMAIN/spatialweights.nc"', 'udmap_file = "./DOMAIN/spatialweights.nc"')
+    cfg = nl.map_hydro_nlist(nl.parse(udmp))
+    assert cfg.udmp and cfg.nudging
+    assert not nl.map_hydro_nlist(nl.parse(_drop_nudging(udmp))).nudging
+    with pytest.raises(nl.UnportedOption, match="temporalPersistence"):
+        nl.map_hydro_nlist(nl.parse(udmp.replace("temporalPersistence = .FALSE.",
+                                                 "temporalPersistence = .TRUE.")))
+    with pytest.raises(nl.UnportedOption, match="temporalPersistence"):    # its default
+        nl.map_hydro_nlist(nl.parse(udmp.replace("temporalPersistence = .FALSE.", "")))
 
 
 def test_template_with_the_diffusive_wave_maps():
