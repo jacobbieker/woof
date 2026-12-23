@@ -609,7 +609,7 @@ def gather_extra_history(execution, key, extras):
     own local UH words to the global writer.
     """
     board = execution.board
-    words = {name: (np.array(array, copy=True), tuple(dims), units) for name, (array, dims, units) in extras.items()}
+    words = {name: (np.array(entry[0], copy=True), tuple(entry[1]), *entry[2:]) for name, entry in extras.items()}
     with board.lock:
         board.deposits.setdefault(key, {})[execution.index] = words
         board.lock.notify_all()
@@ -620,17 +620,24 @@ def gather_extra_history(execution, key, extras):
         slot = board.deposits.pop(key)
     cells = int(execution.global_layout.dimensions['nCells'])
     gathered = {}
-    for name, (_, dims, units) in slot[0].items():
+    for name, (first, dims, *meta) in slot[0].items():
+        if dims == () and len(meta) > 1:
+            # A domain scalar with its attributes (WRF's eclipse track, wrf_radiation_v842): every class holds the
+            # same word, so class 0's is written.
+            gathered[name] = (first, dims, *meta)
+            continue
         if dims != ('nCells',):
             raise ValueError(f'{name}: an extra history field on the class executor must be (nCells,), not {dims}')
-        out = np.zeros(cells, dtype=np.float32)
+        # With attributes (a fourth item) an integer field keeps its int32 words (restart_v842.write_stream).
+        integer = len(meta) > 1 and first.dtype.kind in 'iu'
+        out = np.zeros(cells, dtype=np.int32 if integer else np.float32)
         seen = np.zeros(cells, dtype=np.bool_)
         for index in range(board.classes):
             if name not in slot[index]:
                 raise ValueError(f'{name}: class {index} wrote no words of this extra history field')
             part = execution.partitions[index]
             owned = int(part.n_owned_cells)
-            values = np.asarray(slot[index][name][0], dtype=np.float32).reshape(-1)
+            values = np.asarray(slot[index][name][0], dtype=out.dtype).reshape(-1)
             if values.size < owned:
                 raise ValueError(f'{name}: class {index} holds {values.size} words for {owned} owned cells')
             ids = np.asarray(part.cell_l2g)[:owned]
@@ -640,7 +647,7 @@ def gather_extra_history(execution, key, extras):
             out[ids] = values[:owned]
         if not np.all(seen):
             raise ValueError(f'{name}: the class owners do not cover the global nCells')
-        gathered[name] = (out, dims, units)
+        gathered[name] = (out, dims, *meta)
     return gathered
 
 

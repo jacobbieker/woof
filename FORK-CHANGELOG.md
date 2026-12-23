@@ -80,6 +80,9 @@ releases and is kept as upstream wrote it.
   `couple_farms=.true.` (FARMS's shortwave for Noah and the sea ice). Opt-in; needs the RRTMG
   shortwave. No default change.
 - Fix (Metal): device arrays have `.flat`, as CuPy's do. Seven tests of the physics driver use it.
+- Fix: the memory preflight counts the arrays of a partial-depth band (`partial_nest`), all but a few of one level. It priced the band as a
+  full-depth nest: 51 MB against 57 MB really held in a small case with radiation, now 66 MB. A band that fits only
+  without that memory is now refused at the start instead of running out later. No results change.
 - **Default change:** `carry_fallout` in a `partial_nest` table is now on in correct mode for the schemes it supports
   (Thompson or Kessler in both, or Kessler under Thompson), so a band no longer loses the rain and ice that fall
   through its interface. Other schemes: off, with one log line saying that the water is lost. Exact mode: off.

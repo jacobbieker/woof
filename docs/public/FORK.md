@@ -2036,7 +2036,12 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   default (no eclipse, MPAS's fixed gases) is unchanged; `ghg_input = 0`
   (WRF's year-curve gases), either key in an MPAS namelist, a non-RRTMG or
   CPU radiation slot, and the eclipse beside FARMS, swint or couple_farms
-  are refused by name;
+  are refused by name. With `ra_sw_eclipse=1` every history frame also
+  carries WRF's eclipse fields (WRF 4.8.1 Registry package `eclipsescheme`):
+  `ECMASK` (integer), `ECOBSC`, `ELON_TRACK` and `ELAT_TRACK`, with WRF's
+  units and description text, the last shortwave call's words (ECOBSC is
+  the obscuration that call used, word for word); one-card hex checkpoints
+  carry them, as WRF's restart does; same-host ranks do not write them;
 - stochastic physics: SPP (`spp_conv`, `spp_pbl`, `spp_lsm`) on the WOOF
   column route, and `spp_pbl` on the MPAS v8.4.2 suite route (R2, opt-in
   `&spp config_spp_pbl`, `--physics config_spp_pbl=true`), which switches
@@ -2707,6 +2712,8 @@ and `use_oceanuv`, all off (GFS v17 runs uncoupled), and the binary64 surface gr
 Defaults are unchanged. Only the surface-group kernels read them: the `gfs_v17` suite host builds its settings
 with all three off (the binary32 group refuses them on), because NSST, the PBL and `GFS_surface_generic_post` do not read them yet, and the NSST
 state and its `xlon`/`sinlat` inputs stay in `woof.ocean.nsst`, not in the surface buffer.
+The switches also run on Metal; `tests/test_gfs_surface.py` checks the flux switches and the ocean current
+against words recorded on CUDA (strict numerics), on either backend.
 
 ### Binary32 words of the GFS v17 physics kernels (reference fixtures)
 
@@ -4590,7 +4597,10 @@ bands whose ice stays above them: parent snow that melts below the interface is 
 next feedback, and the band's radiation does not see the parent's ice
 cloud above it. A tree with bands
 writes checkpoints and resumes (`--restart`) word for word; it does not
-start from a WRF restart file (wrfrst).
+start from a WRF restart file (wrfrst). `woof check` and the memory
+preflight price what a band holds beside its nest: the shortened state, the
+radiation's full-depth column, the interface coupling and the fallout below.
+Before, a band was priced as a full-depth nest, which was too low.
 
 **Rain and ice that fall through a band's interface (WRF route):
 `carry_fallout` in the band's `partial_nest` table, on by default in correct
