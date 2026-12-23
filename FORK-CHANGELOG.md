@@ -7,6 +7,14 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Hex MPAS suite route: `--physics aer_opt=1` (Tegen climatology) and `aer_opt=2` (user aerosol,
+  fixed or from `auxinput15`) in the RRTMG shortwave, on the WRF route's optics kernels.
+  Opt-in. No default change.
+- Hex `aer_opt=2`: a global latitude-longitude `auxinput15` file is accepted on a global mesh. Its
+  extrapolated edges left a sliver at the date line and the poles, so every such file was refused.
+  A mesh whose sphere radius is not 6371229 m is accepted too; it was refused as not covered.
+- Hex MPAS suite route: a run with `solar_tsi_source` naming several files no longer fails when it writes its
+  first diagnostics. The history identity now binds each file by content.
 - `woof hex forecast --physics-suite rrfs_v2_dev` and `rrfs_v2_tempo_candidate`, and the other
   column suites that share their GSL drag file, start again on the column route.
   Since 2026-11-13 they stopped with `KeyError: 'file'` while reading the mesh's `ugwp_oro_data` file.
@@ -29,6 +37,18 @@ releases and is kept as upstream wrote it.
 - Hex MPAS suite route: `--physics solar_tsi_opt=1` (time-varying solar irradiance, the WRF
   route's series and scaling) and `alb_sol=1` (HRRR's sun-angle land albedo, also Noah's
   background). Opt-in; needs the RRTMG shortwave. No default change.
+- Fix: hex partial-depth bands ran with no vertical wind from the parent at the band's top. The band acts on the
+  regional step's kernels by name, and the faster column solves that came with upstream 1.1.6 were not on its list.
+  Every release from `metal-v1.1.6.1` (2026-11-08) has the fault. It was reachable from the Python API only: no
+  forecast command starts such a band. In the envelope the child's theta' error was 0.093 K, where it should be
+  0.004 K (gravity wave) and 0.050 K (bubble); both are back to those values. Since the 1.2.0 sync the
+  scalars' flux through the interface was missing too. With several scalars cut into tracer groups
+  the flux was always missing; each group now gets it. A run now stops if its column solve or scalar flux uses a
+  kernel the band does not act on.
+- MPAS-Ocean E3SM lane with the GOTM add-on, correct mode: Bougeault and Andre's length (`len_scale_method = 6`) takes
+  the distances at which a parcel's energy is used up, up and down, or to the last layer (`woof_e3sm_gotm_length_search = 'energy'`). GOTM's
+  rise is one layer short and its search downwards has the wrong sign. With GOTM's length limit off, lengths in stable
+  water become much shorter. Exact mode keeps E3SM's words.
 - `woof hex forecast` on the column route admits Eta (`mp_physics = 95`) and MAD-WRF (`mp_physics = 96`),
   which were refused because their species rows do not begin qv, qc, qr. Each reads the init species it has a
   slot for and starts the rest at zero; neither forms a reflectivity (WRF writes none), so a radar step no longer
@@ -58,6 +78,9 @@ releases and is kept as upstream wrote it.
   `couple_farms=.true.` (FARMS's shortwave for Noah and the sea ice). Opt-in; needs the RRTMG
   shortwave. No default change.
 - Fix (Metal): device arrays have `.flat`, as CuPy's do. Seven tests of the physics driver use it.
+- Fix: the memory preflight counts the arrays of a partial-depth band (`partial_nest`), all but a few of one level. It priced the band as a
+  full-depth nest: 51 MB against 57 MB really held in a small case with radiation, now 66 MB. A band that fits only
+  without that memory is now refused at the start instead of running out later. No results change.
 - **Default change:** `carry_fallout` in a `partial_nest` table is now on in correct mode for the schemes it supports
   (Thompson or Kessler in both, or Kessler under Thompson), so a band no longer loses the rain and ice that fall
   through its interface. Other schemes: off, with one log line saying that the water is lost. Exact mode: off.
@@ -79,7 +102,7 @@ releases and is kept as upstream wrote it.
   the parent's moisture above enters through its `theta_m` and qv's interface flux, as on WRF's partial-depth
   child. A moist side over a dry one and a moist band carrying any scalar but qv are refused by name, and
   column physics in the band stays refused. New envelope case `humid_bubble`: against the full-depth moist
-  run the band's rmse is 0.36 (w), 0.35 (theta_m') and 0.39 (u) of the signal, and 0.029 for qv. Dry
+  run the band's rmse is 0.19 (w), 0.20 (theta_m') and 0.23 (u) of the signal, and 0.014 for qv. Dry
   bands are unchanged word for word.
 - Fix: `woof hex forecast --preflight` exited 1 on a limited-area setup that no proven class admits, while the
   forecast records that and runs. Preflight now warns and exits 0, and the run says that no recorded comparison
@@ -160,6 +183,10 @@ releases and is kept as upstream wrote it.
   to 1,024 levels.
 - RCON microphysics (`mp_physics = 29`) is refused by name on Metal, where its kernel does not compile.
   Without its lookup table file, `woof fetch-tables` now says what the file is and that no download exists.
+- Fix: default Grell-Freitas (`cu_physics = 3`) could return NaN in columns that WRF leaves finite. It happens
+  where layers are thin around the start of the downdraft: in 2 to 4 of 72 test columns with 80 layers below
+  1.3 to 2 km, and from 400 evenly spaced levels. WRF's own formula overflows in these columns, and it still
+  returns NaN in some of them at 400 levels or more. No other column changes.
 - Fix: Fu-Liou-Gu radiation (`ra_lw_physics = ra_sw_physics = 7`) wrote outside its workspace once that passed
   8 GiB: domains over about 140,000 columns at 50 levels, 88,000 at 80, 70,000 at 100 or 27,800 at 256.
   Do not trust earlier runs that large with this scheme. It now launches its columns in chunks of about
