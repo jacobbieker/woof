@@ -2166,14 +2166,16 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   has no run on that init; Pleim-Xiu (no `landusef` in the surface
   statics) and SSiB (3 levels) are refused by name.
   A third file (`option-matrix-summer.json`) has the CUDA rows again on a
-  5 km, 149-level summer convection case (3,531 cells, 1 h). 90 of its 102
-  rows run within the baseline's budget tolerances and 11 are refused by name. New against the first file:
+  5 km, 149-level summer convection case (3,531 cells, 1 h). 94 of its 105
+  rows run within the baseline's budget tolerances, 10 are refused by name and one stops. New against the first file:
   KF-CuP, RUC (on the case's four soil levels) and mp38 run.
-  EEPS stops with non-finite fields after 34 minutes; the cause is not
-  known. Rcongen (mp29) had no coefficient table on that machine.
+  Five rows were run later and are compared with their own baseline run: `pbl.eeps`, which
+  stopped with non-finite fields after 34 minutes until its TKE went back to the dynamics;
+  Rcongen (mp29), with its coefficient table; `drag.gsl`; `topo_wind.jimenez`; and `urban.slucm`, which
+  stops at the first step with WRF's own error, because this case's lowest layer is too thin for the
+  city's displacement height and roughness.
   Eta (mp95) and MAD-WRF (mp96) are left out: they were refused when the
-  file was made and are admitted since. `drag.gsl`,
-  `topo_wind.jimenez` and `urban.slucm` are left out too: the test machine lacked the memory. Slab and Pleim-Xiu
+  file was made and are admitted since. Slab and Pleim-Xiu
   are refused there, for the soil levels. Run separately on their own soil levels (not in the file), both
   put far too much water into the air: over the hour, water in the air
   plus rain rose by 0.8 mm (slab) and 1.5 mm (Pleim-Xiu) more than with

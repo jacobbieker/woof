@@ -2806,20 +2806,6 @@ and not verified against WRF. A value outside 0 to 16 is refused:
 above 16 reads past the 16-member closure array, and a negative value
 takes neither of WRF's two branches.
 
-Cells under 6.5 km are not scaled down. WRF v4.8's Grell-Freitas (the
-default, `cu_gf_version = "gfl_873b414"`) is meant to cut its convection
-as the cell shrinks, but it drops the cut in a cell under 6.5 km that
-holds no grid-scale cloud, and WRF's own driver passes it zero cloud
-water and ice in every cell. So below 6.5 km it rains as if the updraft
-covered none of the cell. WRF v4.8.1's Fortran gives the same words as
-WOOF on 581 columns taken from a 3 km regional hex forecast. When the
-Fortran is given the real cloud instead, the mean rain of the sampled
-columns falls to between 4 and 6 per cent below 3.5 km, falls by about
-half (49 to 58 per cent) from 3.5 to 6.5 km, and does not change above. Those are
-single calls on fixed inputs, not forecasts. WOOF keeps WRF's behaviour
-on both routes; `cu_gf_version = "wrf_461"` and the MPAS suite's
-Grell-Freitas do not have it.
-
 Historical measurement before advective forcing was coupled (2026-08-17, 12 km
 single-domain 6 h real-case twins against a Kain-Fritsch control that
 differs only in the cumulus selection): under strong synoptic forcing
