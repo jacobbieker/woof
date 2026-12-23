@@ -225,7 +225,8 @@ def test_the_deep_frames_are_what_preflight_prices():
                 try:
                     readings.append(frame(get_kernel_int_defines(unit, f, ((define, cap),))))
                 except Exception as exc:  # a symbol another route compiles
-                    if "NOT_FOUND" not in str(exc) and "not found" not in str(exc):
+                    # CUDA's wording, CuPy's, Metal's
+                    if not any(said in str(exc) for said in ("NOT_FOUND", "not found", f"no kernel '{f}'")):
                         raise
             assert readings
             assert max(readings) <= pf.thompson_deep_frame_bytes(unit, cap), (unit, cap, max(readings))
