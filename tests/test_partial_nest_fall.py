@@ -385,8 +385,8 @@ def test_wsm6_compiles_its_own_text_without_a_band():
 def test_measuring_an_inline_scheme_leaves_its_words(mp, fast, dt, monkeypatch):
     """With and without the band's measurement, one step and one of several
     minor steps, in the ordinary and the fast unit."""
-    if mp not in (4, 6, 24) and fast:
-        pytest.skip("WSM3 and the WDM schemes have no fast unit")
+    if mp not in (6, 24) and fast:
+        pytest.skip("only WSM6 and WSM7 have a fast unit")
     _skip_strict()
     from woof.core import regional_speed
     from woof.core.microphysics import apply as apply_microphysics
@@ -477,8 +477,8 @@ def test_an_open_top_keeps_the_columns_water(mp, fast, filled, monkeypatch):
     """Graupel up to the last level: WRF's remap loses what falls in the top
     two levels and the tier keeps it.  With those levels empty the tier gives
     WRF's words."""
-    if mp not in (4, 6, 24) and fast:
-        pytest.skip("WSM3 and the WDM schemes have no fast unit")
+    if mp not in (6, 24) and fast:
+        pytest.skip("only WSM6 and WSM7 have a fast unit")
     _skip_strict()
     from woof.core import regional_speed
     from woof.core.microphysics import apply as apply_microphysics
