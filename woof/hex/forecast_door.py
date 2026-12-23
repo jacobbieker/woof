@@ -8230,7 +8230,7 @@ def add_forecast_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--dfi-opt", type=int, choices=(0, 1, 2, 3), default=None, metavar="N",
         help="digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route "
-             "(one card, CUDA, fixed step, fresh start) with WRF's filter coefficients.  1 (DFL): a forward filter "
+             "(one card, CUDA or Metal, fixed step, fresh start) with WRF's filter coefficients.  1 (DFL): a forward filter "
              "leg over --dfi-fwdstop-seconds, then the forecast from the filtered state at the window midpoint.  "
              "2 (DDFI) and 3 (TDFI), global meshes: an adiabatic dycore-only backward leg to "
              "--dfi-bckstop-seconds (TDFI filters it), a forward filter leg with physics, then the forecast from "
