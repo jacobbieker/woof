@@ -109,7 +109,6 @@ def admit(identity: object, expected: Mapping[str, Any], *, physics_mode: str,
         raise ValueError(f"{written} {OPTION} goes on from it; results may then differ from an uninterrupted run.")
     record = {"written_by": _build_of(identity), "resumed_by": _build_of(expected), "files": files}
     if record not in _history:
-        print(f"resume: {OPTION}: another woof build wrote this checkpoint "
-              f"(version {identity.get('engine_version')} to {expected.get('engine_version')}); files that differ: "
+        print(f"resume: {OPTION}: another woof build wrote this checkpoint; files that differ: "
               f"{', '.join(files) or 'none'}. Results may differ from an uninterrupted run.", flush=True)
     remember([record])
