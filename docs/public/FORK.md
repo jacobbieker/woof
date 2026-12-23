@@ -1779,13 +1779,15 @@ before, so their output words do not move. Lifted so far:
   workspace. On CUDA, 256 levels or fewer still keep them per thread, about
   1.5 KB a level: an 8 GB card runs out of memory at 128 levels.
 
-Not yet on Metal: default Thompson (`mp_physics` 8) and the aerosol-aware
-fallout (28 and 38) do not compile for columns of 769 to 1,024 levels;
-Apple's compiler stops. Nothing refuses such a run before it starts: it fails
-when the scheme's kernels are first built. The deepest column of these
-schemes tested on Metal is 300 levels; builds for up to 512 levels (and for default Thompson
-768) compile, but no column that deep has been run there. The WRF 4.4
-Thompson generation is a separate kernel and compiles at 1,024.
+On Metal, default Thompson (`mp_physics` 8) and the aerosol-aware fallout
+(28 and 38) did not compile for columns of 769 to 1,024 levels: Apple's
+compiler crashed. That one size now keeps its
+larger functions out of line. Shallower sizes compile as before. Copies of the
+same columns side by side gave the same words at 500, 750 and 1,000 levels, in
+six processes each, beside a case known to fail there.
+
+When the kernel warm-up cannot build a kernel, it now prints the kernel's name
+and the compiler's error. The run goes on until it needs that kernel.
 
 A scheme that is not lifted yet still refuses a deeper column by name in
 `woof check`; [the level table](LES.md) lists each bound. The deep per-thread
