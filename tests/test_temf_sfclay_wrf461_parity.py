@@ -206,6 +206,17 @@ def test_the_calm_exchange_floor_moves_only_columns_below_it(got):
                        rtol=1e-5)
 
 
+def the_calm_exchange_floor_in_this_process():
+    test_the_calm_exchange_floor_moves_only_columns_below_it(replay())
+
+
+@pytest.mark.gpu
+def test_the_calm_exchange_floor_holds_in_fast_numerics():
+    """Fast is the production default; the battery pins strict."""
+    from _numerics_child import run
+    run(__file__, ["the_calm_exchange_floor_in_this_process"], "fast", "0")
+
+
 def _compile_unit(source: str):
     import cupy as cp
 
