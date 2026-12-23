@@ -4025,8 +4025,9 @@ def run_prepared_tree(
         # A resume continues its checkpoint's TEMPO generation.
         from dataclasses import replace as _replace_inputs
         from woof.core.tempo import adopt_checkpoint_generation
-        inputs = _replace_inputs(inputs, experiment=adopt_checkpoint_generation(
-            inputs.experiment, restart))
+        from woof.core.partial_nest_fall import keep_checkpoint_fallout
+        inputs = _replace_inputs(inputs, experiment=keep_checkpoint_fallout(
+            adopt_checkpoint_generation(inputs.experiment, restart), restart))
 
     from woof.ensemble.runtime_context import current_session
     ensemble_session = current_session()
