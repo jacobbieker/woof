@@ -140,7 +140,7 @@ def publish_native_identity(streams, layout):
 
 
 @functools.lru_cache(maxsize=4096)
-def _held_digest(path, inode, size, mtime_ns):
+def _held_digest(path, inode, size, mtime_ns, ctime_ns):
     """A record file's SHA-256, read again only when the file changed: each history write binds all of them."""
     with open(path, 'rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
@@ -165,7 +165,7 @@ def scientific_identity(request, manifest, request_path, original_request=None):
                 pass
         if several:
             now = path.stat()
-            return {'sha256': _held_digest(str(path), now.st_ino, now.st_size, now.st_mtime_ns)}
+            return {'sha256': _held_digest(str(path), now.st_ino, now.st_size, now.st_mtime_ns, now.st_ctime_ns)}
         with path.open('rb') as stream:
             return {'sha256': hashlib.file_digest(stream, 'sha256').hexdigest()}
 
@@ -179,7 +179,7 @@ def scientific_identity(request, manifest, request_path, original_request=None):
                                                             for k in ('initial_time', 'stop')))
         source = str(value.get('solar_tsi_source', ''))
         if source.startswith('/') and os.pathsep in source:
-            found['solar_tsi_source'] = [part for part in source.split(os.pathsep) if part]
+            found['solar_tsi_source'] = [os.path.expanduser(part) for part in source.split(os.pathsep) if part]
         return found
 
     def walk(value, keys=()):

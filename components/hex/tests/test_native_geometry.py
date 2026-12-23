@@ -170,7 +170,7 @@ def test_rebound_transport_locators_preserve_science_but_settings_changes_refuse
 
 
 @pytest.mark.parametrize('resumed', [False, True])
-def test_files_named_by_a_pattern_or_a_list_are_bound_by_content(native, tmp_path, resumed):
+def test_files_named_by_a_pattern_or_a_list_are_bound_by_content(native, tmp_path, monkeypatch, resumed):
     """--physics aer_auxinput15 (WRF's <domain> and <date>) and a solar_tsi_source list are not one file each.  A
     resumed run's records are counted from the original start, whose file also gives the donor grid."""
     from datetime import timedelta
@@ -186,10 +186,11 @@ def test_files_named_by_a_pattern_or_a_list_are_bound_by_content(native, tmp_pat
     years = [tmp_path/'tsi_2025.csv', tmp_path/'tsi_2026.csv']
     for path in years:
         path.write_text(path.name)
+    monkeypatch.setenv('HOME', str(tmp_path))  # the reader expands ~ in each part
     settings['initial_time'] = origin.strftime(ng.CLOCK)
     settings['physics'] = {'aerosol_radiation': {'aer_auxinput15': str(tmp_path/'aux_d<domain>_<date>.nc'),
                                                  'aer_auxinput15_interval': int(step.total_seconds())},
-                           'solar_tsi': {'solar_tsi_source': os.pathsep.join(map(str, years))}}
+                           'solar_tsi': {'solar_tsi_source': f'{years[0]}{os.pathsep}~/{years[1].name}'}}
     request.write_text(json.dumps(settings))
     evidence = ng.seal(arrays, request, valid, 3)
     bound = evidence['scientific_identity']['request']['physics']
