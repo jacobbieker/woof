@@ -21,3 +21,21 @@ def test_g3_fields_bind_the_selected_scheme():
     cfg = RunConfig(nx=16, ny=16, nz=30, dx=12000., dy=12000., ztop=16000., dt=60., run_seconds=0., cu_physics=5)
     assert configuration_echo(cfg)["cugd_avedx"] == 1
     assert _public_config_value(replace(cfg, cugd_avedx=3))["cugd_avedx"] == 3
+
+
+def _gf(**kw):
+    return RunConfig(nx=16, ny=16, nz=30, dx=12000., dy=12000., ztop=16000., dt=60., run_seconds=0.,
+                     cu_physics=3, **kw)
+
+
+def test_gf_diagnostics_without_feedback_bind_their_settings():
+    for document in (configuration_echo, _public_config_value):
+        a, b = document(_gf(cu_diag=1)), document(_gf(cu_diag=1, convtrans_avglen_m=60.))
+        assert a["cu_diag"] == 1 and a != b
+
+
+def test_gf_default_and_feedback_identities_are_unchanged():
+    for document in (configuration_echo, _public_config_value):
+        assert not {"cu_diag", "convtrans_avglen_m"} & set(document(_gf()))
+        fed = document(_gf(cu_diag=1, cu_rad_feedback=True))
+        assert "cu_diag" not in fed and fed["convtrans_avglen_m"] == 30.

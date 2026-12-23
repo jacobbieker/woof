@@ -1402,9 +1402,9 @@ REBUILT_SCRATCH_PREFIXES = (
     # Spec-zone ring-guard snapshots live only between the capture and
     # restore inside ONE microphysics.apply call (core/microphysics.py);
     # their contents are dead at any restart boundary.
-    # nest_held_rain_mark lives from a nest's FORCE to its feedback, inside
+    # nest_held_*_mark live from a nest's FORCE to its feedback, inside
     # one parent step (core/nest_held.py).
-    "mp_ring_save_", "nest_held_rain_mark",
+    "mp_ring_save_", "nest_held_rain_mark", "nest_held_snow_mark",
     # The km_opt=2 TKE budget's own slots (woof/core/tke_budget.py).  The
     # per-term 3-D fields and the mu totals are rewritten inside every step
     # before anything reads them.  The slab accumulator and its step counter
@@ -1809,7 +1809,7 @@ DRIVER_REBUILT_ATTRS = frozenset({
     # Dynamics forcing is integrator-owned: the restart-carried state pair
     # on ARW, or buffers refilled before phase 1 on MPAS. Column spacing is
     # static constructor input. Raw PBL forcing is serialized above.
-    "gf_rthdynten", "gf_rqvdynten", "gf_dx_column", "gf_active_column",
+    "gf_rthdynten", "gf_rqvdynten", "gf_dx_column", "column_dx_differs", "gf_active_column",
     # The Shin-Hong passenger-repair advisory latch (task #206): a
     # print-once flag, not state.  Rebuilt False at driver init, so a
     # resumed run that needs the repair says so once again -- an
