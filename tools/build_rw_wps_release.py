@@ -1013,6 +1013,12 @@ _OPTIONAL_STAGED_IMPORTS = {
         "prepare_launch authors a forecast configuration for the woof go "
         "door, which is excluded from the standalone preparation wheel; "
         "fetch and verification never call this forecast-only function",
+    ("woof/io/run_config.py", "woof.supervisor"):
+        "the run-config record asks the supervisor for the install identity only while a forecast writes its store; the import is inside a try that records \"unavailable\", and preparation calls no writer",
+    ("woof/core/microphysics.py", "woof.core.dycore"):
+        "microphysics_zero_out reads the dycore's boundary-forcing test only after a forecast microphysics step; preparation steps no scheme",
+    ("woof/core/physics_continuation.py", "woof.io.restart"):
+        "continuation_slots reads the restart writer's slot list only when a forecast relocates a nest or checkpoints; preparation does neither",
     ("woof/certify/pins.py", "woof.supervisor"):
         "the installed-code fingerprint is resolved only when a forecast "
         "capsule asks resolve_pins; the preparation wheel imports the "

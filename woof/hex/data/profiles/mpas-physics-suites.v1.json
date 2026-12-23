@@ -1361,7 +1361,7 @@
         "MYNN-EDMF at the engine's wrf_461 identity instead of NCAR/MYNN-EDMF c942418 (6.0.0-pre); aerosol mixing off in this row (RRFS v2 sets config_mynn_mixaerosols=1): the engine carries it as the generation selector bl_mynn_mixaerosols=1, which rrfs_v2_tempo_candidate and an imported RRFS namelist select, and selecting it here moves this row off its anchored mynn_ruc_gsl_column backend onto a synthesized one; qke is not advected (RRFS advects it)",
         "MYNN surface layer at the engine's wrf_461 variant instead of NCAR/MYNN-SFC v6.0.0",
         "RUC at the engine's WRF soil properties and snow instead of NOAA-GSL/RUCLSM 8c9f1a8; monthly LAI and albedo off",
-        "drag: WRF's GSL drag suite (module_bl_gwdo_gsl.F, gwd_opt=3) instead of UGWP MPAS_20241223; scale awareness from one nominal dx per mesh, not len_disp/meshDensity**0.25 per cell; kpblmax from a standard-atmosphere coordinate of the nominal column",
+        "drag: WRF's GSL drag suite (module_bl_gwdo_gsl.F, gwd_opt=3) instead of UGWP MPAS_20241223; kpblmax from a standard-atmosphere coordinate of the nominal column",
         "radiation: legacy RRTMG as WOOF ports it; its cadence is the run's --radiation-seconds (RRFS v2: 15 min at 3 km, 30 min at 12 km)",
         "12 km meshes: RRFS v2 runs New Tiedtke there; the suite selects the engine's New Tiedtke (cu_physics=16) on those meshes, whose source and coupling are WOOF's, not the workflow-pinned implementation",
         "stochastic physics: deterministic forecasts default off; GPU spherical-harmonic SPPT/SKEB (synthesised at each point, any mesh) are per-member options, default on for every ensemble of more than one member",
@@ -2911,6 +2911,13 @@
         "config_spp_pbl",
         "config_spp_conv",
         "config_spp_lsm"
+      ],
+      "madwrf": [
+        "config_madwrf_opt",
+        "config_madwrf_dt_relax",
+        "config_madwrf_dt_nudge",
+        "config_madwrf_cldinit",
+        "config_tracer_pblmix"
       ]
     },
     "services": {
@@ -2944,6 +2951,48 @@
           "farms_sw"
         ],
         "woof_only": "WRF-Solar FARMS (WRF swint_opt = 2, phys/module_ra_farms.F v4.7.1): every step after the radiation slots, overwrites diag_physics swdnb/swddir/swddni/swddif; MPAS v8.4.2 has no FARMS"
+      },
+      "swint_sw": {
+        "backend_selector": "config_swint_backend",
+        "default_backend": "off",
+        "backends": [
+          "off",
+          "hex-cuda"
+        ],
+        "module": "woof.hex.mpasphys.swint_v842",
+        "operations": [
+          "swint_sw"
+        ],
+        "woof_only": "WRF swint_opt = 1 (phys/module_radiation_driver.F update_swinterp_parameters / interp_sw_radiation, woof.core.swint): every step after the radiation slots, rewrites diag_physics swdnb/swddir/swddni/swddif and gsw with the sun; MPAS v8.4.2 holds the radiation call's"
+      },
+      "solar_albedo": {
+        "backend_selector": "config_alb_sol_backend",
+        "default_backend": "off",
+        "backends": [
+          "off",
+          "hex-cuda"
+        ],
+        "module": "woof.hex.mpasphys.solar_forcing_v842",
+        "operations": [
+          "solar_albedo",
+          "solar_albedo_land",
+          "solar_albedo_land_end"
+        ],
+        "woof_only": "NOAA-EMC/HRRR v4.1.21 alb_sol = 1 (module_radiation_driver.F:1038-1063, woof.core.solar_albedo): snow-free, ice-free sunlit land takes a sun-angle albedo at each shortwave call, and Noah its background; MPAS v8.4.2 has no such option"
+      },
+      "farms_couple": {
+        "backend_selector": "config_couple_farms_backend",
+        "default_backend": "off",
+        "backends": [
+          "off",
+          "hex-cuda"
+        ],
+        "module": "woof.hex.mpasphys.swint_v842",
+        "operations": [
+          "farms_couple",
+          "farms_uncouple"
+        ],
+        "woof_only": "WRF couple_farms = .true. (with farms_sw): the land-surface and sea-ice slots read FARMS's surface shortwave through gsw, which returns to the radiation call's word after them; MPAS v8.4.2 has no FARMS"
       },
       "shcu_deng": {
         "backend_selector": "config_shcu_deng_backend",

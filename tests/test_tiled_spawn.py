@@ -73,7 +73,7 @@ def test_the_store_holds_the_resident_newborns_words(monkeypatch):
     assert differ == []
 
 
-def _physics_experiment(parent_mp):
+def _physics_experiment(parent_mp, feedback=1):
     exp = micro._experiment()
     scheme = dict(ra_lw_physics=1, ra_sw_physics=1, radt=1.0,
                   mp_physics=1, sf_sfclay_physics=1, sf_surface_physics=2,
@@ -82,7 +82,7 @@ def _physics_experiment(parent_mp):
                    for dc in exp.domains)
     # Large enough that a 24-cell tile and its halo fit inside the nest.
     # The nest is Kessler; under Thompson (8) the parent holds its ice.
-    return replace(exp, feedback=1, domains=(
+    return replace(exp, feedback=feedback, domains=(
         replace(root, run=replace(root.run, mp_physics=parent_mp)),
         replace(child, run=replace(child.run, nx=72, ny=72))))
 
@@ -179,8 +179,11 @@ def _born(exp, *, decision, peak=None):
     return tree, preparer
 
 
-@pytest.mark.parametrize("parent_mp", [1, 8], ids=["kessler", "thompson-keeps-ice"])
-def test_a_streamed_newborn_steps_to_the_resident_newborns_words(monkeypatch, parent_mp):
+# Two-way under a Thompson parent is not word-equal: a tile-streamed child of
+# another scheme feeds back only the fields both carry (the coupler warns).
+@pytest.mark.parametrize("parent_mp, feedback", [(1, 1), (8, 0), (8, 1)],
+                         ids=["kessler", "thompson-one-way", "thompson-keeps-ice"])
+def test_a_streamed_newborn_steps_to_the_resident_newborns_words(monkeypatch, parent_mp, feedback):
     """Real per-window land, radiation and physics preparation, then 6 nest steps."""
     import cupy as cp
     from woof.core import streaming
@@ -193,7 +196,7 @@ def test_a_streamed_newborn_steps_to_the_resident_newborns_words(monkeypatch, pa
     # parent, and probes a resident method a host store does not carry.
     monkeypatch.setattr(nest_ideal_common, "_preserve_parent_map_policy",
                         lambda *_states: None)
-    exp = _physics_experiment(parent_mp)
+    exp = _physics_experiment(parent_mp, feedback)
     exp = replace(exp, run_seconds=120.0, domains=tuple(
         replace(dc, history_interval_s=120.0, run=replace(
             dc.run, run_seconds=120.0, output_interval_s=120.0))
@@ -225,10 +228,14 @@ def test_a_streamed_newborn_steps_to_the_resident_newborns_words(monkeypatch, pa
     with stepping:
         execute_experiment(tree, steppers={2: stepper}, validate_state=False,
                            pool_trim_per_period=False)
-    assert bool(getattr(tree.root.state, "_mp_held_windows", ())) == (parent_mp == 8)
+    holds = parent_mp == 8 and feedback == 1
+    assert bool(getattr(tree.root.state, "_mp_held_windows", ())) == holds
     print("birth peak", birth.peak, "stepping peak", stepping.peak)
     assert birth.peak <= stepping.peak
     store = stepper.store
+    if holds:
+        assert all(np.isfinite(cp.asnumpy(store[n])).all() for n in want)
+        return
     assert [n for n, v in want.items()
             if cp.asnumpy(store[n]).tobytes() != v.tobytes()] == []
     assert [n for n, v in take(tree.root.state).items()

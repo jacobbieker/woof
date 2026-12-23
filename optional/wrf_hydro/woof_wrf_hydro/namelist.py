@@ -99,6 +99,7 @@ class HydroConfig:
     io: dict = field(default_factory=dict)
     reservoir: dict = field(default_factory=dict)   # lake_option 3's reservoir_nlist, when on
     version: str = "wrf_471"  # the WRF-Hydro tree followed: "wrf_471" or "wrf_481"
+    imperv_adj: int = 0       # > 0: IMPERVFRAC read; != 0: the retention depth scaled by it
 
 
 def _value(text: str):
@@ -216,6 +217,15 @@ def map_hydro_nlist(groups: dict[str, dict], version: str = "wrf_471") -> HydroC
     channel_option = int(nl.get("channel_option", 3))
     if channel and channel_option not in (1, 2, 3):
         raise ValueError(f"channel_option = {channel_option} is not a WRF-Hydro option")
+    if channel_option == 3 and bool(nl.get("compound_channel")):
+        # config.F90 :475-476
+        raise ValueError("compound_channel = .true. with channel_option = 3: WRF-Hydro stops "
+                         "(\"Compound channel option not available for diffusive wave "
+                         "routing.\")")
+    if int(nl.get("imperv_adj", 0)) not in (0, 1):
+        # config.F90 :530-531
+        raise ValueError(f"imperv_adj = {nl['imperv_adj']!r}: WRF-Hydro stops "
+                         "(\"hydro.namelist ERROR: Invalid imperv_adj specified\")")
     gw = int(nl.get("gwbaseswcrt", 0))
     if gw == 4:
         refuse("GWBASESWCRT", 4, "the area-normalised UDMP bucket is not ported")
@@ -236,6 +246,7 @@ def map_hydro_nlist(groups: dict[str, dict], version: str = "wrf_471") -> HydroC
         gw_chan_cond_const_in=float(nl.get("gwchancondconstin", 0.0)),
         gw_chan_cond_const_out=float(nl.get("gwchancondconstout", 0.0)),
         gw_ih_shift=float(nl.get("gwihshift", 0.0)), version=version,
+        imperv_adj=int(nl.get("imperv_adj", 0)),
         io={k: v for k, v in groups["hydro_nlist"].items() if k in IO_KEYS
             and not (lake_option == 0 and k in ("route_lake_f", "outlake"))},
         reservoir=reservoir)

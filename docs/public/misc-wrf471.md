@@ -106,4 +106,8 @@ native WRF 4.7.1 build holds them after initialization. woof does not
 ship it and no shipped tool builds it. Without it the run refuses by
 name before any step, and plan review reports the same file and the
 places it looked. `woof fetch-tables --schemes rcon --from DIR`
-verifies a copy and installs it.
+verifies a copy and installs it. The file is the arrays of
+`woof/data/rcon/table-schema.json`, in name order, end to end.
+
+RCON runs on CUDA only. On Metal the run refuses by name: the column
+kernel does not compile there and its results are unchecked.

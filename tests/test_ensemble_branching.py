@@ -400,6 +400,32 @@ def test_branch_progress_hides_the_restored_parent_but_not_its_own_checkpoints(t
     assert seen == [None, own]
 
 
+def test_a_branched_run_with_host_state_domains_is_refused_before_the_control_runs():
+    """The control takes its members' road, so the runner refuses there, before any step."""
+    import inspect
+    from woof import prepared_domain_tree_forecast as tree
+    from woof.ensemble import runtime_context
+    capture = runtime_context.MemberOutputCapture(None, 0, branch_run=True)
+    token = runtime_context._CAPTURE.set(capture)
+    try:
+        runtime_context.refuse_branch_on_host_state(set())
+        with pytest.raises(ValueError, match=r"streamed or split domain \(d02\)"):
+            runtime_context.refuse_branch_on_host_state({2})
+    finally:
+        runtime_context._CAPTURE.reset(token)
+    # an ordinary run keeps streaming
+    token = runtime_context._CAPTURE.set(runtime_context.MemberOutputCapture(None, 0))
+    try:
+        runtime_context.refuse_branch_on_host_state({2})
+    finally:
+        runtime_context._CAPTURE.reset(token)
+    from woof import prepared_single_domain_forecast as single
+    for module, call in ((tree, "refuse_branch_on_host_state(store_ids)"),
+                         (single, "refuse_branch_on_host_state(steppers)")):
+        source = inspect.getsource(module)
+        assert 0 < source.index(call) < source.index("apply_current_member_branch(model")
+
+
 # --------------------------------------------------------------------------- branch trees
 def tree_request(hours=(10 / 3600, 20 / 3600), fanout=(2, 2), members=4):
     return {"members": members, "base_seed": 73, "perturbation": SURFACE, "branch_at_hours": list(hours),

@@ -273,14 +273,15 @@ def write_columns(run, out, *, domain=None, threads=None, tile=16, every_minutes
                     **({"domain": str(as_domain)} if as_domain is not None else {})} for row in sources]
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
+    from woof.io.netcdf_serialization import run_process   # a product thread's, beside history writes
     request = {"sources": sources, "out": str(out.resolve()), "tile": tile, "exact": bool(exact),
                **({"threads": threads} if threads else {})}
     with tempfile.TemporaryDirectory(prefix="gpuwm-columns-") as temporary:
         path = Path(temporary) / "request.json"
         path.write_text(json.dumps(request), encoding="utf-8")
         try:
-            result = subprocess.run([str(exe), "--columns", str(path)], capture_output=True, text=True,
-                                    timeout=timeout)
+            result = run_process([str(exe), "--columns", str(path)], capture_output=True, text=True,
+                                 timeout=timeout)
         except subprocess.TimeoutExpired:  # subprocess.run has killed and reaped the writer
             raise RuntimeError(f"column store not written: rw_soundings --columns did not finish in {timeout:g} s; "
                                "it was stopped") from None
