@@ -2911,6 +2911,13 @@
         "config_spp_pbl",
         "config_spp_conv",
         "config_spp_lsm"
+      ],
+      "madwrf": [
+        "config_madwrf_opt",
+        "config_madwrf_dt_relax",
+        "config_madwrf_dt_nudge",
+        "config_madwrf_cldinit",
+        "config_tracer_pblmix"
       ]
     },
     "services": {
