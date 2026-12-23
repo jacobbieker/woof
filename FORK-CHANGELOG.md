@@ -101,8 +101,11 @@ releases and is kept as upstream wrote it.
   `couple_farms=.true.` (FARMS's shortwave for Noah and the sea ice). Opt-in; needs the RRTMG
   shortwave. No default change.
 - Fix (Metal): device arrays have `.flat`, as CuPy's do. Seven tests of the physics driver use it.
-- `carry_fallout = true` in a `partial_nest` table now also works with WSM3, WSM5, WSM7, WDM5, WDM6 and WDM7 (3, 4,
-  24, 14, 16, 26). Off by default there. FORK.md lists the schemes that a partial-depth nest does not support.
+- **Default change:** `carry_fallout` in a `partial_nest` table now also supports WSM7 (24) and WDM7 (26), on by default
+  there in correct mode. A two-way band lost 23 to 111% of the rain in two test storms; now the water error is 0.04 to
+  3.4%. `carry_fallout = false` restores the old results; exact mode is unchanged.
+- `carry_fallout = true` in a `partial_nest` table now also works with WSM3, WSM5, WDM5 and WDM6 (3, 4, 14, 16). Off by
+  default there. FORK.md lists the schemes that a partial-depth nest does not support.
 - **Default change:** `carry_fallout` in a `partial_nest` table now also supports WSM6 (6), on by default there in
   correct mode. A two-way band lost 77% and 185% of the rain in two test storms; now the water error is 2.4% and 2.2%
   (full-depth nest: 0.5% and 2.8%). The band's WSM6 call then also keeps what falls in its top two levels, which WRF's
