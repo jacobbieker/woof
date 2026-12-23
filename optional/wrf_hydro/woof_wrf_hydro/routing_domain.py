@@ -282,6 +282,12 @@ def build(cfg, groups, *, base: Path, ix, jx, zs, vegtyp, soltyp):
         latval = _var(ds, "LATITUDE", shape, flip=True, fill=F(-9999.9), what=what)
         lonval = _var(ds, "LONGITUDE", shape, flip=True, fill=F(-9999.9), what=what)
         chan_depth = _var(ds, "CHAN_DEPTH", shape, flip=True, fill=F(-9999.9), what=what)
+        # READ_ROUTING_seq :5684-5693 (WRF 4.7.1 and 4.8.1): IMPERVFRAC is read,
+        # fatal if absent, only when imperv_adj > 0; negative values become 0
+        impervfrac = np.zeros(shape, F)
+        if cfg.imperv_adj > 0:
+            impervfrac = _var(ds, "IMPERVFRAC", shape, flip=True, what=what)
+            impervfrac = np.where(impervfrac < F(0.0), F(0.0), impervfrac).astype(F)
         ch_lnkrt = None
         if cfg.channel and cfg.channel_option != 3:
             # READ_ROUTING_seq's nreadRT2d_int8, fatal for channel_option 1/2
@@ -293,6 +299,10 @@ def build(cfg, groups, *, base: Path, ix, jx, zs, vegtyp, soltyp):
 
     rt_option = int(cfg.rt_option)
     slope, sdir, retention, sox, soy = _terrain(elrt, dist, rt_option)
+    if cfg.imperv_adj != 0:
+        # LandRT_ini (module_RT.F90 :1198-1201), before RETDEPRTFAC; the
+        # IMPERVFRAC disaggregateDomain takes is not read there
+        retention = (retention * (F(1.0) - impervfrac)).astype(F)
     retention = (retention * retdeprtfac).astype(F)
     roughness = (roughness * ovroughrtfac).astype(F)
     retention[ch_netrt >= 0] = F(5.0)
