@@ -89,6 +89,33 @@ def test_unknown_key_is_refused():
         nl.map_hydro_nlist(nl.parse(text.replace("UDMP_OPT = 0", "UDMP_OPT = 0\nSPEED_HACK = 1")))
 
 
+def test_diversions_file_is_a_wrf_481_key_and_must_be_empty():
+    # WRF 4.8.1's read_rt_nlst reads diversions_file (config.F90 :633 there);
+    # 4.7.1's template is 4.8.1's byte for byte (sha256 72d1017f...)
+    nl = _nl()
+    text = _drop_nudging(_text()).replace("channel_option = 3", "channel_option = 2")
+    empty = text.replace("UDMP_OPT = 0", "UDMP_OPT = 0\ndiversions_file = \"\"")
+    with pytest.raises(ValueError, match="select version wrf_481"):
+        nl.map_hydro_nlist(nl.parse(empty))
+    cfg = nl.map_hydro_nlist(nl.parse(empty), version="wrf_481")
+    assert cfg.version == "wrf_481" and "diversions_file" not in cfg.io
+    assert nl.map_hydro_nlist(nl.parse(text)).version == "wrf_471"
+    named = empty.replace('diversions_file = ""', 'diversions_file = "diversions.nc"')
+    with pytest.raises(nl.UnportedOption, match="drive_CHANNEL_RSL"):
+        nl.map_hydro_nlist(nl.parse(named), version="wrf_481")
+    with pytest.raises(ValueError, match="one of"):
+        nl.map_hydro_nlist(nl.parse(text), version="wrf_480")
+
+
+def test_compound_channel_maps_for_reaches_and_stops_the_diffusive_wave():
+    nl = _nl()
+    text = _drop_nudging(_text()).replace("UDMP_OPT = 0", "UDMP_OPT = 0\ncompound_channel = .true.")
+    cfg = nl.map_hydro_nlist(nl.parse(text.replace("channel_option = 3", "channel_option = 2")))
+    assert cfg.compound_channel and cfg.channel_option == 2
+    with pytest.raises(ValueError, match="diffusive wave"):         # config.F90 :475-476
+        nl.map_hydro_nlist(nl.parse(text))
+
+
 def _lakes(text, option):
     return text.replace("lake_option = 1", option)
 

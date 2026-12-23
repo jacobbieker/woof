@@ -26,7 +26,8 @@ The static state is :mod:`woof_wrf_hydro.routing_domain`.  Ported for the
 coupled run: SUBRTSWCRT and OVRTSWCRT (rt_option 1 and 2), channel_option 1
 and 2 (Route_Link reaches, Muskingum and Muskingum-Cunge, woof_wrf_hydro.channel:
 the reach branch of drive_CHANNEL with UDMP_OPT = 0, lake outlet reaches
-routing level-pool or pass-through lakes), channel_option 3
+routing level-pool or pass-through lakes, or lake_option 3's reservoirs, in
+the reach branch's reservoir call), channel_option 3
 with level-pool or pass-through lakes or lake_option 3's persistence/level-pool
 hybrid and RFC-forecast reservoirs (woof_wrf_hydro.reservoir_da), GWBASESWCRT
 0, 1, 2 and 3.  GWBASESWCRT = 3 is the 2-D aquifer (woof_wrf_hydro.gw2d):
@@ -40,11 +41,17 @@ basns_area, which only GWBASESWCRT 1/2 allocate, and stops with a
 segmentation fault.  This driver computes what follows (the oracle stands in
 zero-length bucket arrays; none of it is read by the aquifer).  Refused by
 name here or in the namelist mapper: UDMP_OPT = 1 (the NWM user-defined
-mapping, drive_CHANNEL_RSL), lake_option 3 with Route_Link reaches,
+mapping, drive_CHANNEL_RSL),
 GWBASESWCRT = 3 with AGGFACTRT > 1 or gwsoilcpl > 0
 without SUBRTSWCRT/OVRTSWCRT, IMPERV_ADJ, restarts (RESTART_FILE,
 rst_typ = 1), sys_cpl other than 2, rtFlag = 0 (no SUBRTSWCRT, OVRTSWCRT
 or GWBASESWCRT), channel-only modes.
+
+``version = "wrf_481"`` (opt-in; the default ``"wrf_471"`` keeps WRF 4.7.1's
+words) follows WRF 4.8.1's hydro/, which differs from 4.7.1's in one routed
+word: the reach commit keeps a Route_Link reservoir reach's outflow
+(woof_wrf_hydro.channel), where 4.7.1 overwrites it with zero; it also reads
+an empty ``diversions_file`` (woof_wrf_hydro.namelist).
 
 Output, at out_dt as HYDRO_out schedules it (with the t0 frame when
 t0OutputFlag = 1): ``frxst_pts_out.txt`` in output_chrt's channel_option 3
@@ -104,32 +111,24 @@ def refusals(cfg, groups):
     if str(nl.get("restart_file", "") or "") or int(nl.get("rst_typ", 0)) == 1:
         raise namelist.UnportedOption("RESTART_FILE / rst_typ = 1: restarting WRF-Hydro's "
                                       "routing state is not ported")
-    if cfg.channel and cfg.channel_option != 3 and cfg.reservoir:
-        raise namelist.UnportedOption(
-            f"lake_option = 3 with channel_option = {cfg.channel_option}: the persistence and "
-            "RFC reservoirs are wired into the diffusive wave's lake loop only; the reach "
-            "routing runs level-pool and pass-through lakes")
     if cfg.gwbaseswcrt == 3 and cfg.gwsoilcpl > 0 and not (cfg.subsurface or cfg.overland):
         raise namelist.UnportedOption(
             "gwsoilcpl > 0 without SUBRTSWCRT or OVRTSWCRT: gwSoilFlux reads the routing "
             "grid's soil moisture, which only disaggregateDomain fills")
-    if cfg.compound_channel:
-        raise namelist.UnportedOption("compound_channel: Muskingum-Cunge's compound channel "
-                                      "is a Route_Link option")
 
 
 class WrfHydroCoupled:
     """HYDRO_ini, then one :meth:`exchange` per LSM step."""
 
     def __init__(self, namelist_path, *, ix, jx, zs, vegtyp, soltyp, hydro_dt, start,
-                 output_dir=None):
+                 output_dir=None, version="wrf_471"):
         import cupy as cp
 
         from . import baseflow, diffusive, levelpool, overland, subsurface
 
         path = Path(namelist_path).resolve()
         self.groups = namelist.parse(path.read_text(encoding="utf-8", errors="replace"))
-        self.cfg = cfg = namelist.map_hydro_nlist(self.groups)
+        self.cfg = cfg = namelist.map_hydro_nlist(self.groups, version=version)
         refusals(cfg, self.groups)
         nl = self.groups["hydro_nlist"]
         self.dom = dom = routing_domain.build(cfg, self.groups, base=path.parent, ix=ix,
@@ -308,7 +307,7 @@ class WrfHydroCoupled:
             lake_mskrt=lake_reach, chanxi=net["chanxi"], chanyj=net["chanyj"],
             node_area=pad(net["node_area"]), linkid=R["linkid"], to_node=R["to_node"],
             nlinksl=nl, typel=pad(R["typel"], np.int32), lakes=lakes, lake_lookup=lake_of,
-            **props)
+            version=self.cfg.version, reservoir_da=self.reservoir_da, **props)
         self.qlink1, self.qlink2 = pad(R["qlink1"]), pad(R["qlink2"])
         self.hlink = pad(R["hlink"], fill=-999.0)        # rt_allocate's HLINK = -999
         self.cvol = cp.zeros(ns, cp.float32)

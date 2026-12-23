@@ -355,6 +355,11 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "the mixing coefficients at the surface itself are zero; E3SM's come from another column, the last deeper "
         "one GOTM ran (no solve reads them, the output does)"),
     QuirkCorrection(
+        "woof_e3sm_gotm_length", "mpas_ocean", "negative", "layer",
+        "config_use_gotm with len_scale_method = 6 (E3SM v3.2.0 ocean)",
+        "a parcel's rise that GOTM makes negative, where a layer is thicker than those the parcel crossed before it, "
+        "ends inside that layer, where its energy is used up; E3SM's length is the root of a negative number there"),
+    QuirkCorrection(
         "woof_e3sm_filter_btr_tend", "mpas_ocean", "e3sm", "column",
         "config_filter_btr_mode with 'RK4' (E3SM v3.2.0 ocean)",
         "RK4's filtered velocity tendency loses its thickness-weighted mean over the whole column; E3SM's sums "

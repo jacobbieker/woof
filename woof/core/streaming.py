@@ -4399,9 +4399,10 @@ class _WindowedIntervals(Sequence):
     slot whenever the interval's ``id`` changes.
     """
 
-    def __init__(self, bnd, spec, *, seam, snapshot):
+    def __init__(self, bnd, spec, *, seam, snapshot, packed=None):
         self._bnd = bnd
         self._spec = spec
+        self._packed = packed  # (PackedIntervals, this tile's index) or None
         self._seam = seam
         self._snapshot = snapshot
         self._windowed: dict[int, Any] = {}
@@ -4450,6 +4451,8 @@ class _WindowedIntervals(Sequence):
             limit = getattr(self._bnd.intervals, "window_cache_size", None)
             if limit and len(self._windowed) >= limit:
                 del self._windowed[next(iter(self._windowed))]
+            if self._packed is not None:
+                object.__setattr__(hit, "packed_host", self._packed + (position,))
             self._windowed[position] = hit
         return hit
 
@@ -4506,6 +4509,8 @@ class TileBoundaryTables(Sequence):
         self._seam = seam
         self._snapshot = snapshot
         self._held = weakref.WeakValueDictionary()
+        from woof.ingest.lateral_bc import PackedIntervals
+        self._packed = PackedIntervals()
 
     @property
     def domain(self):
@@ -4529,7 +4534,8 @@ class TileBoundaryTables(Sequence):
             bnd = self._bnd
             tile = _tile_lateral_boundaries_type()(
                 _WindowedIntervals(bnd, self._specs[position],
-                                   seam=self._seam, snapshot=self._snapshot),
+                                   seam=self._seam, snapshot=self._snapshot,
+                                   packed=(self._packed, position)),
                 bnd.spec_bdy_width, bnd.spec_zone, bnd.relax_zone,
                 seam_sides=self._seam_sides[position])
             self._held[position] = tile
