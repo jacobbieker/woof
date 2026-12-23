@@ -7,6 +7,7 @@ import pytest
 
 cp = pytest.importorskip("cupy")
 
+import _numerics_child
 from conftest import requires_gpu
 from woof.core import refl as R
 
@@ -70,6 +71,13 @@ def test_the_kernel_writes_the_words_of_the_array_arithmetic(edges, morr_rimed_i
         np.testing.assert_array_equal(got.view(np.uint32)[same], want.view(np.uint32)[same])
     assert (nan & same).any() == edges
     assert (want > 0).any() and (want == -35).any() and nan.any() == edges
+
+
+@requires_gpu
+@pytest.mark.parametrize(*_numerics_child.MODES)
+def test_the_words_hold_under_each_numerics(numerics, exact):
+    """The battery runs strict whatever GPUWM_NUMERICS says; forecasts run fast by default."""
+    _numerics_child.run(__file__, ["test_the_kernel_writes_the_words_of_the_array_arithmetic"], numerics, exact)
 
 
 @requires_gpu
