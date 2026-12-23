@@ -161,10 +161,10 @@ from woof.io.netcdf_serialization import NETCDF4_IO_LOCK as _NETCDF_LOCK  # noqa
 
 @contextlib.contextmanager
 def _netcdf_read(path):
-    import netCDF4
+    from woof.io.netcdf_serialization import open_written
 
     with _NETCDF_LOCK:
-        with netCDF4.Dataset(path) as dataset:
+        with open_written(path) as dataset:
             yield dataset
 
 def default_source_label() -> str:

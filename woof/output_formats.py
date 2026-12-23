@@ -376,13 +376,14 @@ class HistoryOutputs:
     def _invoke(self, row, binary, store, inputs, mode):
         receipt_dir = self.root / "output-formats"
         receipt_dir.mkdir(parents=True, exist_ok=True)
+        from woof.io.netcdf_serialization import run_process   # this writer's thread runs beside history writes
         request = writer_request(row, mode, store, inputs, self._config_for(inputs))
         with tempfile.TemporaryDirectory(prefix="request-", dir=receipt_dir) as directory:
             path = Path(directory) / "request.json"
             path.write_text(json.dumps(request), encoding="utf-8")
             started = time.monotonic()
             command, launch = writer_launch(row, [str(binary), "--request", str(path)])
-            result = subprocess.run(command, capture_output=True, text=True, **launch)
+            result = run_process(command, capture_output=True, text=True, **launch)
             for line in result.stdout.splitlines():
                 event = json.loads(line)
                 event["format"] = row["id"]

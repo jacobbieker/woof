@@ -1456,7 +1456,7 @@ where the port says so:
 ### WRF 4.8.1 as the reference (in progress)
 
 `wrf_reference` accepts
-`"4.8.1"` (the default), `"4.8.0"` and `"4.7.1"`. The 4.8.1 pin is the
+`"4.8.1"` (the default), `"4.8.0"` and `"4.7.1"`. The pin for 4.8.1 is the
 `v4.8.1` tag commit plus its submodule commits, because the release
 tarball ships the submodules empty. `tools/wrf481_source` records the
 sha256 of every WRF file the repository cites, in 4.8.1 and in 4.8.0, and
@@ -1467,7 +1467,7 @@ Until a family lands, a run receipt that says `"4.8.1"` also lists the
 changes the engine does not run yet (`wrf_reference_pending`). Of the 43
 dycore, advection, nesting and diffusion oracle lanes, 22 are re-pinned to
 4.8.1 with their fixtures as they are: no routine they exercise differs
-from their 4.6.1, 4.7.1 or 4.8.0 pin (`tools/wrf481_source/lanes-v4.8.1.json`,
+from what they are pinned to, 4.6.1, 4.7.1 or 4.8.0 (`tools/wrf481_source/lanes-v4.8.1.json`,
 built by `python -m tools.wrf481_source.lanes`). Two are built against
 native 4.8.1: `tools/wrf481_dycore_confirm`, and a second SMS-3DTKE tile
 record (`tools/sms3dtke_wrf471_oracle`). The other 19 wait for the port
@@ -2462,6 +2462,28 @@ gated on its properties.
   the clock.
 - **Graphs:** the run's dynamics subcycles stay eager (no CUDA subcycle
   graph replay), since the host forms the driving wind at each stage.
+
+### Fitch wind farms on a limited-area mesh, MPAS suite route (opt-in)
+
+`--wind-farms TABLE` (upstream's Fitch turbines in MPAS's MYNN) now runs on a
+limited-area MPAS suite run (`config_apply_lbcs`); it was refused there. A
+global run is unchanged, word for word.
+
+- **Placement:** the turbines go to the interior cells only (`bdyMaskCell ==
+  0`), each to its nearest cell centre in binary64, by the rule the WOOF
+  route's regional `fitch_wrf` uses (`woof.hex.wind_farm.interior_columns`,
+  `woof.windfarm.cells.place_on_cells`): the same turbine lands in the same
+  cell on both routes.
+- **Refused by name:** a turbine beyond the cut (more than two equal-area
+  radii from its nearest centre) or in the specified/relaxation zone; there is
+  no silent move to the nearest edge cell. Trim the table to the region: the
+  national `uswtdb` inventory is not cropped, so on a region it is refused.
+- **Still refused:** a partitioned or multi-rank run (no rank owns a turbine's
+  column across a partition), a PBL other than MYNN, and `--wind-farms` on a
+  regional WOOF-ArWen run.
+- **`woof hex regional --wind-farms TABLE`** passes the table to the forecast
+  door and refuses a multi-card region, a missing table, a non-MYNN suite or
+  the ArWen route before the mesh is built or anything is downloaded.
 
 ### Digital filter initialisation on hex (opt-in, DFL first)
 
