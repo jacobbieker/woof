@@ -163,9 +163,9 @@ def test_the_memory_gate_prices_goddards_workspace():
     from woof.core import preflight as pf
     from woof.experiment import experiment_from_run_config
 
-    def exp(nz):
+    def exp(nz, nx=8):
         return experiment_from_run_config(RunConfig(
-            nx=8, ny=6, nz=nz, dx=3000.0, dy=3000.0, ztop=20000.0, dt=10.0,
+            nx=nx, ny=6, nz=nz, dx=3000.0, dy=3000.0, ztop=20000.0, dt=10.0,
             run_seconds=10.0, ra_lw_physics=5, ra_sw_physics=5),
             datetime(2026, 1, 1))
     assert pf.generated_column_workspace_bytes(exp(256)) == 0
@@ -175,10 +175,11 @@ def test_the_memory_gate_prices_goddards_workspace():
     assert pf.kernel_local_frame_bytes(exp(DEEP))["goddard"] < 65536
     # One radiation chunk is resident, however wide the domain.
     from dataclasses import replace
-    wide = exp(DEEP)
-    wide = replace(wide, column_chunk=8)
-    assert pf.generated_column_workspace_bytes(wide) == cw.workspace_bytes(
-        "goddard", DEEP, 8)
+    # A route that hands the adapter no chunk launches 128, so no less is priced.
+    wide = exp(DEEP, nx=80)
+    for chunk, launched in ((8, 128), (200, 200), (3125, 480)):
+        assert pf.generated_column_workspace_bytes(replace(wide, column_chunk=chunk)) == cw.workspace_bytes(
+            "goddard", DEEP, launched)
 
 
 def test_goddard_takes_the_workspace_sooner_on_metal(monkeypatch):

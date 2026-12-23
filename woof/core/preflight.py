@@ -5824,8 +5824,9 @@ def generated_column_workspace_bytes(
             units.discard("refl")
         for unit in units:
             columns = int(dc.run.nx) * int(dc.run.ny)
-            if unit == "goddard":  # launched one radiation chunk at a time
-                columns = min(columns, int(exp.column_chunk))
+            if unit == "goddard":
+                # One radiation chunk at a time; a route that hands the adapter no chunk launches 128.
+                columns = min(columns, max(int(exp.column_chunk), 128))
             worst = max(worst, cw.workspace_bytes(
                 unit, nz, columns, backend))
     return int(worst)
