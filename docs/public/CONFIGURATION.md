@@ -752,7 +752,8 @@ mode or with the correction umbrella off; finding FQ22) is set on a two-way
 Kessler nest (`mp_physics = 1`) whose parent runs Thompson
 (`mp_physics = 8`), or on a two-way WSM5 nest (`mp_physics = 4`) whose parent
 carries graupel or hail. WRF allows neither pair. The nest
-must cover the full depth; a partial-depth band ignores the key. A Kessler nest carries no
+must cover the full depth, or be a Kessler partial-depth band with
+`carry_fallout = true`; any other band ignores the key. A Kessler nest carries no
 ice, and a WSM5 nest no graupel, so there "ice" below means graupel and hail. With
 `true` its feedback leaves the parent's cloud ice, snow and graupel alone,
 and the parent's microphysics is held on exactly the columns the nest feeds
@@ -1530,7 +1531,9 @@ shortwave, off by default. `swint_opt = 1` moves the surface shortwave
 with the sun on every step, Noah's `gsw` included. `swint_opt = 2` is
 FARMS, which only writes `swdnb`, `swddir`, `swddni` and `swddif` unless
 `couple_farms = .true.` hands its shortwave to the land surface and sea
-ice too. The `woof hex regional` rows
+ice too. `solar_tsi_opt = 1` (with `solar_tsi_source` and
+`solar_tsi_mode`) scales the shortwave by the measured solar irradiance,
+and `alb_sol = 1` gives snow-free land HRRR's sun-angle albedo. The `woof hex regional` rows
 `solarfarm-1km` and `solarfarm-3km` carry WRF-Solar's physics on a
 variable-resolution cut centred on the point:
 - Thompson microphysics;
@@ -2464,7 +2467,7 @@ read one nominal `dx` each cell's own spacing, the one Grell-Freitas and New Tie
 other cumulus scheme, with Deng shallow convection, on a lat-lon domain and in exact mode. What it covers:
 [mpas-seam.md](../mpas-seam.md).
 
-## Per-cell spacing for the orographic drag on hex meshes (on by default)
+## Per-cell spacing for column physics on hex meshes (drag on by default)
 
 `physics_cell_dx` (`woof hex forecast --physics physics_cell_dx=...`) says which column physics reads each
 cell's own grid spacing, not the mesh's finest one:
@@ -2472,7 +2475,9 @@ cell's own grid spacing, not the mesh's finest one:
 - **unset** (the default): the orographic drag (`gwd_opt` 1 and 3), as in MPAS, in correct and exact mode;
 - **`false`**: none. Every cell reads the finest spacing, as this path did before 2026-12-23. Use it to
   compare with an older run;
-- **`true`**: every selected scheme that has the option, today the same drags. Refused where none is selected.
+- **`true`**: every selected scheme that has the option: the drag, the subgrid gust of `sf_sfclay_physics`
+  1, 5, 7 and 91, and the MYNN boundary layer (`bl_pbl_physics = 5`). Refused where none is selected and with
+  `pbl3d_opt = 1`.
 
 It acts on graded meshes, in runs on the general column path and in the suites `rrfs_v2_dev`,
 `rrfs_v2_tempo_candidate` and `tempo_edmf`. A run with this key set takes the general column path. There a
@@ -2638,9 +2643,8 @@ each one off, the run executes no new code. The design and the planned layers
 since they would do nothing. `solar_tsi_opt = 1` is refused without a
 shortwave scheme, and with `swint_opt = 2` (FARMS computes the surface
 shortwave every step from its own solar constant). On hex, the generic column
-seam takes the same keys (`woof hex forecast --physics solar_tsi_opt=1
---physics solar_tsi_source=nrlssi2`). The MPAS-native radiation suite does not
-take them yet. The NOAA CDR lags real time by a few months, so a forecast for
+seam and the MPAS-native radiation suite take the same keys (`woof hex forecast
+--physics solar_tsi_opt=1 --physics solar_tsi_source=nrlssi2`). The NOAA CDR lags real time by a few months, so a forecast for
 the coming days needs a CSV, for example the last measured value carried
 forward.
 

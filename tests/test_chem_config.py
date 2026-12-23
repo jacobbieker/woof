@@ -198,7 +198,11 @@ def test_the_chem_block_is_appended_after_every_older_field():
             "eps_deng_w_factor", "wdm7_version", "rhs_ph_specified_x_fourth",
             "afwa_ptype_cloud_top_intent", "chem_prep_version",
             "rrtm_lw_cold_cloud_ice", "diff_6th_rate_per_second",
-            "blowing_snow"]
+            "blowing_snow", "ruc_snow_closure", "pbl3d_opt",
+            "cloud_shadow_3d", "p3_wet_ice_refl", "qv_relaxation_mass",
+            "rain_mix6_off", "relax_theta_inflow_only",
+            "vinterp_ground_floor", "wdm7_rain_fall_conserves_water",
+            "cumulus_cell_dx", "nest_keeps_parent_ice", "physics_cell_dx"]
     assert names[-len(tail):] == tail
     names = names[:-len(tail)]
     # Appended last after the campaign, keyword-only: sea ice's real.exe

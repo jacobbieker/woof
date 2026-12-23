@@ -84,8 +84,10 @@ and a native MPAS restart file (they carry the Registry scalars only); chemistry
 module mixes the Registry scalars only); SPPT/SKEB, IAU, analysis or
 observation nudging and an applying --nn seat (they add into the scalar
 sources by the Registry rows); active local time stepping (its class
-executor carries the Registry scalars only); a device that is not CUDA (the
-nudge is the WRF route's CUDA kernel).
+executor carries the Registry scalars only); a backend without a GPU device
+(host, cpu): the nudge and the mixing are the WRF route's device kernels
+(kernels/madwrf.cu, kernels/tracer_pblmix.cu), which run on a CUDA card and,
+through woof's Metal translator, on an Apple GPU.
 """
 from __future__ import annotations
 
@@ -98,6 +100,8 @@ import numpy as np
 GROUP = "madwrf"
 #: The checkpoint carrier's ``madwrf`` entry (SuiteMadwrf.restart_state).
 RESTART_SCHEMA = "woof.hex.madwrf-suite-carrier/v1"
+#: woof backends (woof.backend.active()) whose device runs the WRF route's kernels: CUDA, and Metal (mlx).
+DEVICE_BACKENDS = ("cuda", "mlx")
 
 #: option -> (WRF name, default)
 OPTIONS: dict[str, tuple[str, Any]] = {
@@ -220,8 +224,9 @@ def admission_refusal(*, splits, moving, physics_map, cycles, native_restart, li
         return "chemistry appends its own rows after the Registry scalars; the two are not composed"
     if les:
         return "the LES / config_mix_scalars dissipation module mixes the Registry scalars only"
-    if device != "cupy":
-        return "the nudge is the WRF route's CUDA kernel (kernels/madwrf.cu); run on a CUDA card"
+    if device not in DEVICE_BACKENDS:
+        return (f"the nudge and the tracer mixing are the WRF route's device kernels (kernels/madwrf.cu, "
+                f"kernels/tracer_pblmix.cu); backend {device!r} has no GPU device (run on CUDA or Metal)")
     return None
 
 
