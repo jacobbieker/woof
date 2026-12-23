@@ -2847,7 +2847,7 @@ In the 12 h Rockies case above (a winter night) it changed the mean 10 m wind of
 `--physics physics_cell_dx=true` also gives MYNN (`bl_pbl_physics = 5`) each cell's own spacing, as MPAS v8.4.2
 does: its scale-aware weights, plume widths and count, the 3 to 12 km taper of its mass flux and its TKE decay
 time. Unset, it reads the mesh's finest spacing, so coarse cells get a fine cell's plumes. In the Rockies case
-above (6 h of a winter night, with little convection) it changed the mean 10 m wind of no cell size by more than
+above (6 h of a winter night, with little convection) MYNN and the gust together changed the mean 10 m wind of no cell size by more than
 0.002 m/s. A daytime convective case has not been compared. Refused with `pbl3d_opt = 1`.
 
 ### Blowing-snow sublimation (opt-in, not WRF)
