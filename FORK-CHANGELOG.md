@@ -11,7 +11,7 @@ releases and is kept as upstream wrote it.
   each cell takes its land type's moisture availability from LANDUSE.TBL, as WRF does, not 1 (a wet surface). In a
   summer case the first hour's evaporation fell from 1.47 to 0.57 mm (slab) and from 2.36 to 0.68 mm (Pleim-Xiu).
   New hex setting `landuse_mavail`: `false` goes back, in correct mode. Older checkpoints
-  keep their 1; they need `--restart-other-build`.
+  keep their 1.
 - RADM2/RADM2SORG: `bio_emiss_opt = 1` (WRF-Chem's simple Guenther biogenic emissions) and `bioemdt`, on the WRF
   route and the hex `wrf_chem` block, from `[shared]` or a WRF namelist. Opt-in: the default 0 adds nothing.
   Word for word against WRF v4.8.1's `module_bioemi_simple.F` and `add_biogenics`. The scheme needs USGS land use.
