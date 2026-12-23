@@ -435,8 +435,9 @@ def launch_refl10cm_morrison_dry(qv, qr, nr, qs, ns, qg, ng, t, p, refl, *,
 
     On a CUDA or HIP device this is one launch of
     ``kernels/morrison_refl_dry.cu``, which writes the words of the array
-    arithmetic below, and so it is on Metal in strict numerics.  NumPy arrays,
-    the host facade and Metal in fast numerics take the array arithmetic.
+    arithmetic below.  Metal launches it too: the same words in strict
+    numerics, at most 2 ulp apart in fast.  NumPy arrays and the host facade
+    take the array arithmetic.
     """
     species = _morrison_dry_species(xam_r, xam_s, xam_g)
     a4, g7 = float(gamma4), float(gamma7)
@@ -469,9 +470,8 @@ def _one_kernel(refl, inputs=()) -> bool:
         return False
     import cupy as cp
     if getattr(cp, "__woof_facade__", False):
-        from woof import backend, numerics
-        # Metal's fast numerics round 3 words of 7.6 million differently (2 ulp).
-        if backend.active() != "mlx" or not numerics.is_strict():
+        from woof import backend
+        if backend.active() != "mlx":
             return False
     return (refl.dtype == np.float32 and bool(refl.flags.c_contiguous)
             and all(a.dtype == np.float32 and a.shape == refl.shape for a in inputs))
