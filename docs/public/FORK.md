@@ -1970,9 +1970,10 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   WRF's ocean driver runs inside the same bracket (WRF 4.8.1
   `module_surface_driver.F`); MPAS calls it before the land surface, so it
   gets a bracket of its own. The RRTMG shortwave, a longwave scheme and a
-  land surface are required. A checkpoint (`--checkpoint-hours`, the
-  continuation beside a correct-mode native restart file) carries the held
-  call, and a split run is bit for bit the straight run; a resume that
+  land surface are required. Limited-area meshes run on one card, with
+  the march ending at the cut as on the column route. A checkpoint
+  (`--checkpoint-hours`, the continuation beside a correct-mode native
+  restart file) carries the held call, and a split run is bit for bit the straight run; a resume that
   adds, drops or changes `slope_rad`/`topo_shading`/`shadlen` is refused
   by name. An exact-mode native restart (no continuation), moving regions
   and runs split across ranks or LTS classes are refused by name;

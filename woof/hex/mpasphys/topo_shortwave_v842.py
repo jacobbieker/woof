@@ -37,6 +37,11 @@ ocean driver inside the same bracket, after the land surface and before the rest
 it reads the slope flux; MPAS calls the OML before the land surface, so the driver brackets the OML slot on its
 own (``topo_sw_adjust`` / ``topo_sw_restore`` around it) and it reads the same slope flux as in WRF.
 
+Limited-area meshes: one card owns every cell of a cull (the pools' garbage column comes after them), so the slope
+fit and the march run on those cells.  The fit uses the neighbours present at the outer ring, and the march ends
+at the boundary as WRF's ends at its domain edge: a cull's missing neighbours become ``OUTSIDE`` in the march's
+table (woof.hex.topo_shading), exactly as on the column route.
+
 Checkpoints: the held radiation call (diffuse fraction, zenith cosine, hour angle, declination, shadow mask) is
 what the surface reads between two shortwave calls, so a checkpoint carrier holds it (``topo_shortwave``,
 :meth:`TopoShortwaveService.restart_state`) and a resume puts it back (:func:`restore_carried`), as WRF's
@@ -238,8 +243,10 @@ class TopoShortwaveService:
         from woof.hex.cuda_physics_v841 import _mesh_value
         cells = int(np.asarray(_mesh_value(self.mesh, "latCell")).size)
         if cells != nc:
+            # A limited-area mesh on one card owns all its cells (nCellsSolve = nCells; the pools' garbage column
+            # comes after them), so this is a mesh split across cards or ranks.
             raise ValueError(f"slope_rad=1: the mesh has {cells} cells and this card owns {nc}; the slope fit and "
-                             "shadow march read one card's whole mesh (limited-area meshes are not carried yet)")
+                             "shadow march read one card's whole mesh, which a split run does not hold")
         mesh_pool, constants = provider["mesh"], provider["constants"]
         # The fit reads the host mesh and the pool's terrain: both must hold the cells in one order.
         host_lat = np.asarray(_mesh_value(self.mesh, "latCell"), dtype=np.float32).reshape(-1)
