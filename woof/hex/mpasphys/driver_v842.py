@@ -451,6 +451,8 @@ class DriverConfig:
     solar_output: Any = None
     #: WRF-route solar_tsi_opt keys (--physics; a solar_forcing_v842.TsiConfig), or None.  Not Registry options.
     solar_tsi: Any = None
+    #: WRF-route aer_opt 1 and 2 keys (--physics; an aerosol_rad_v842.AerosolConfig), or None.
+    aerosol_radiation: Any = None
     #: WOOF's &diagnostics config_output_diagnostics / config_auxhist3_interval / config_mean_diag / config_mean_freq /
     #: config_mean_interval / config_diurnal_diag / config_surface_energy_diag (mpasdiag.reduction_diag_v842): WRF's
     #: CLWRF, RASM and surface-energy reductions (a reduction_diag_v842.ReductionConfig), or None.  Not Registry options.
@@ -661,6 +663,8 @@ class DriverConfig:
             result["solar_output"] = self.solar_output.receipt()
         if self.solar_tsi is not None:
             result["solar_tsi"] = self.solar_tsi.receipt()
+        if self.aerosol_radiation is not None:
+            result["aerosol_radiation"] = self.aerosol_radiation.receipt()
         if self.acc_diagnostics is not None:
             o = self.acc_diagnostics
             result["acc_diagnostics"] = dict(prec_acc_dt=o.prec_acc_dt, acc_phy_tend=o.acc_phy_tend,
@@ -1777,7 +1781,14 @@ class PhysicsDriver:
             run("surface_layer")
             glue("deallocate_sfclayer")
         if c.active("oml") and due:
+            # slope_rad: WRF's ocean driver (OML and PWP) runs inside the surface driver's slope bracket and reads
+            # the slope flux (module_surface_driver.F:4486-4506, between :1987 and :4575 in WRF 4.8.1); MPAS calls
+            # the OML before the land surface, so it takes a bracket of its own.
+            if topo:
+                glue("topo_sw_adjust")
             run("oml")
+            if topo:
+                glue("topo_sw_restore")
         if c.active("land_surface") and due:
             if window:
                 glue("open_surface_precipitation_window")
@@ -1834,6 +1845,11 @@ class PhysicsDriver:
         if c.active("pbl") and c.active("surface_layer") and due:
             glue("allocate_pbl")
             run("pbl")
+            # WOOF's &madwrf config_tracer_pblmix = 1 (madwrf_v842): WRF's post-PBL tracer diff4d on the
+            # PBL's own EXCH_H (module_pbl_driver.F:2305-2313).  Absent otherwise.
+            mixer = getattr(pools, "madwrf", None)
+            if mixer is not None:
+                mixer.after_pbl(pools, dt=float(self.manager.scheme_dt["pbl"]))
             glue("deallocate_pbl")
         # GWDO adds to the PBL tendencies (mpas_atmphys_driver_gwdo.F:540-547), so it follows the PBL.
         if c.active("gwdo") and due:

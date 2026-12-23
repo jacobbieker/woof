@@ -324,6 +324,14 @@ def _run_arguments(r: argparse.ArgumentParser) -> None:
     r.add_argument('--hold-for-member-seconds', type=float, default=1800.0,
                    help='when a move is decided and its member is still being prepared, hold the forecast '
                         'at that frame up to this long so the move lands on the decided frame (0: do not hold)')
+    r.add_argument('--repeatable-moves', action=argparse.BooleanOptionalAction, default=None,
+                   help='when and where the region moves depends on the forecast alone, never on how long a member '
+                        'takes to prepare: a wanted move lands --move-lead-checks checks later and the forecast waits '
+                        'there for its member (default off; a resume keeps the run\'s setting). No --member-fallback: '
+                        'when a segment still fails after --max-retries retries, or when a member fails or is late, the run stops '
+                        'with the reason and --resume continues it')
+    r.add_argument('--move-lead-checks', type=int, metavar='N',
+                   help='with --repeatable-moves: checks between a decision and its move (default 1)')
     r.add_argument('--segment-timeout', type=float, default=6 * 3600)
     r.add_argument('--max-retries', type=int, default=2)
     r.add_argument('--resume', action='store_true')

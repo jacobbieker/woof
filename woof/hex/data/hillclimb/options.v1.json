@@ -5,7 +5,7 @@
   "allowed_with_gradient": 18,
   "customer": 64,
   "in_track": 546,
-  "options": 4202,
+  "options": 4204,
   "with_gradient": 24
  },
  "engine": {
@@ -59686,7 +59686,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route (one card, CUDA, fixed step, fresh start) with WRF's filter coefficients. 1 (DFL): a forward filter leg over --dfi-fwdstop-seconds, then the forecast from the filtered state at the window midpoint. 2 (DDFI) and 3 (TDFI), global meshes: an adiabatic dycore-only backward leg to --dfi-bckstop-seconds (TDFI filters it), a forward filter leg with physics, then the forecast from the filtered state at the analysis",
+   "description": "digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route (one card, CUDA or Metal, fixed step, fresh start) with WRF's filter coefficients. 1 (DFL): a forward filter leg over --dfi-fwdstop-seconds, then the forecast from the filtered state at the window midpoint. 2 (DDFI) and 3 (TDFI), global meshes: an adiabatic dycore-only backward leg to --dfi-bckstop-seconds (TDFI filters it), a forward filter leg with physics, then the forecast from the filtered state at the analysis",
    "gradient": {
     "available": false
    },
@@ -64800,8 +64800,8 @@
   "forecast.wrf_hydro_version": {
    "allowed": false,
    "choices": [
-    "wrf_471",
-    "wrf_481"
+    "wrf_481",
+    "wrf_471"
    ],
    "class": "control",
    "conflicts": [],
@@ -64811,7 +64811,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "the WRF-Hydro tree --wrf-hydro follows: wrf_471 (WRF 4.7.1's hydro/, the default) or wrf_481 (WRF 4.8.1's: a reservoir reach on Route_Link reaches passes its outflow downstream, which 4.7.1 overwrites with zero)",
+   "description": "the WRF-Hydro tree --wrf-hydro follows: wrf_481 (WRF 4.8.1's hydro/, the default: a reservoir reach on Route_Link reaches passes its outflow downstream) or wrf_471 (WRF 4.7.1's, which overwrites that outflow with zero)",
    "gradient": {
     "available": false
    },
@@ -79465,7 +79465,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 4,
+   "default": 8,
    "description": "",
    "gradient": {
     "available": false
@@ -81797,7 +81797,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 16,
+   "default": 32,
    "description": "Rust tool threads",
    "gradient": {
     "available": false
@@ -81825,7 +81825,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 16,
+   "default": 32,
    "description": "static tile decode workers",
    "gradient": {
     "available": false
@@ -81937,7 +81937,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 16,
+   "default": 32,
    "description": "Rust tool threads",
    "gradient": {
     "available": false
@@ -81965,7 +81965,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 16,
+   "default": 32,
    "description": "static tile decode workers",
    "gradient": {
     "available": false
@@ -82761,6 +82761,35 @@
    },
    "why": "an option of a door the track does not run"
   },
+  "moving.run.move_lead_checks": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "with --repeatable-moves: checks between a decision and its move (default 1)",
+   "gradient": {
+    "available": false
+   },
+   "id": "moving.run.move_lead_checks",
+   "in_track": "no",
+   "kind": "int",
+   "metavar": "N",
+   "source": {
+    "dest": "move_lead_checks",
+    "door": "woof hex moving run",
+    "flag": "--move-lead-checks",
+    "flags": [
+     "--move-lead-checks"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
   "moving.run.out": {
    "allowed": false,
    "class": "control",
@@ -82886,7 +82915,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 16,
+   "default": 32,
    "description": "",
    "gradient": {
     "available": false
@@ -82914,7 +82943,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 16,
+   "default": 32,
    "description": "",
    "gradient": {
     "available": false
@@ -82930,6 +82959,36 @@
      "--prep-tile-workers"
     ],
     "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "moving.run.repeatable_moves": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "when and where the region moves depends on the forecast alone, never on how long a member takes to prepare: a wanted move lands --move-lead-checks checks later and the forecast waits there for its member (default off; a resume keeps the run's setting). No --member-fallback: when a segment still fails after --max-retries retries, or when a member fails or is late, the run stops with the reason and --resume continues it",
+   "gradient": {
+    "available": false
+   },
+   "id": "moving.run.repeatable_moves",
+   "in_track": "no",
+   "kind": "bool",
+   "source": {
+    "dest": "repeatable_moves",
+    "door": "woof hex moving run",
+    "false_flag": "--no-repeatable-moves",
+    "flags": [
+     "--no-repeatable-moves",
+     "--repeatable-moves"
+    ],
+    "table": "argparse",
+    "true_flag": "--repeatable-moves"
    },
    "why": "an option of a door the track does not run"
   },
@@ -83794,7 +83853,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 16,
+   "default": 32,
    "description": "Rust tool threads",
    "gradient": {
     "available": false
@@ -86468,7 +86527,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route (one card, CUDA, fixed step, fresh start) with WRF's filter coefficients. 1 (DFL): a forward filter leg over --dfi-fwdstop-seconds, then the forecast from the filtered state at the window midpoint. 2 (DDFI) and 3 (TDFI), global meshes: an adiabatic dycore-only backward leg to --dfi-bckstop-seconds (TDFI filters it), a forward filter leg with physics, then the forecast from the filtered state at the analysis",
+   "description": "digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route (one card, CUDA or Metal, fixed step, fresh start) with WRF's filter coefficients. 1 (DFL): a forward filter leg over --dfi-fwdstop-seconds, then the forecast from the filtered state at the window midpoint. 2 (DDFI) and 3 (TDFI), global meshes: an adiabatic dycore-only backward leg to --dfi-bckstop-seconds (TDFI filters it), a forward filter leg with physics, then the forecast from the filtered state at the analysis",
    "gradient": {
     "available": false
    },
@@ -91534,8 +91593,8 @@
   "pair.wrf_hydro_version": {
    "allowed": false,
    "choices": [
-    "wrf_471",
-    "wrf_481"
+    "wrf_481",
+    "wrf_471"
    ],
    "class": "control",
    "conflicts": [],
@@ -91545,7 +91604,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "the WRF-Hydro tree --wrf-hydro follows: wrf_471 (WRF 4.7.1's hydro/, the default) or wrf_481 (WRF 4.8.1's: a reservoir reach on Route_Link reaches passes its outflow downstream, which 4.7.1 overwrites with zero)",
+   "description": "the WRF-Hydro tree --wrf-hydro follows: wrf_481 (WRF 4.8.1's hydro/, the default: a reservoir reach on Route_Link reaches passes its outflow downstream) or wrf_471 (WRF 4.7.1's, which overwrites that outflow with zero)",
    "gradient": {
     "available": false
    },
@@ -99312,7 +99371,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "opt-in Fitch turbine drag and TKE on the region's interior cells (MPAS suite route, MYNN, one card); a turbine beyond the cut or in the boundary zone is refused by name, so give a table trimmed to the region (the national uswtdb inventory is refused on a region)",
+   "description": "opt-in Fitch turbine drag and TKE on the region's interior cells (MPAS suite route, MYNN, one card); the national uswtdb inventory is cropped to those cells (the counts kept and dropped are in the run's WIND_FARMS receipt), while a TABLE's turbine beyond the cut or in the boundary zone is refused by name",
    "gradient": {
     "available": false
    },
@@ -117715,7 +117774,7 @@
  },
  "schema": "gpuwm-hex.hillclimb-options/1",
  "sources": {
-  "argparse": 2379,
+  "argparse": 2381,
   "arwen_namelist": 933,
   "constants": 6,
   "dynamics": 49,

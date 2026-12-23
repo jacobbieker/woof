@@ -2810,6 +2810,7 @@ KERNEL_MAX_LOCAL_SIZE_BYTES: dict[str, int] = {
     "milbrandt2_zet": 0,
     "mono_advection": 0,
     "morrison": 5120,
+    "morrison_refl_dry": 0,  # one point per thread, no local array
     "microphysics_validation": 0,
     "wsm5": 7072,  # sm_120, NVRTC 12.9.86, unflushed WSM5_KMAX=80, 2026-10-08.
     # MYJ.  0 B since 2026-10-12, on every compiler that could re-read it
@@ -4363,8 +4364,9 @@ _MICROPHYSICS_KERNEL_MODULES: dict[int, tuple[str, ...]] = {
     # its own diagnostics kernel and only stashes the array
     # (woof/core/milbrandt2.py:291-296), so no refl kernel is ever loaded.
     9: ("milbrandt2", "microphysics_validation"),
-    10: ("morrison", "microphysics_validation"),
-    40: ("morrison_aero", "morrison_aero_refl", "microphysics_validation"),
+    10: ("morrison", "morrison_refl_dry", "microphysics_validation"),
+    40: ("morrison_aero", "morrison_aero_refl", "morrison_refl_dry",
+         "microphysics_validation"),
     # WDM6 launches ONE column kernel plus the shared moisture validation
     # pass; its cold half is transcribed inside wdm6.cu rather than shared
     # with wsm6.cu, so mp=16 never loads the WSM6 translation unit.
@@ -10445,6 +10447,11 @@ SCRATCH_SLOT_LIFETIME_AUDIT = (
         "woof/core/nest_interp.py:NestRegistration.device_tables",
         "setup geometry is bound once and reused by every force"),
     ScratchSlotLifetime(
+        ("band/*",), "carrying",
+        "woof/core/partial_nest_run.py:PartialNest; woof/core/partial_nest_physics.py:ExtendedColumn",
+        "A partial-depth band's own state, coupling arrays and radiation column "
+        "belong to its grid pair and stay allocated between its steps"),
+    ScratchSlotLifetime(
         ("nest_held_rain_mark", "nest_held_snow_mark"), "carrying",
         "woof/core/nest_held.py:mark_rain,deliver_rain",
         "the nest's rain total at FORCE is read at its feedback, after its "
@@ -11779,6 +11786,9 @@ def estimate_domain(dc: DomainConfig, *, spec_bdy_width: int | None = None,
         if parent is not None:
             from woof.core.nest_held import save_shapes
             items += _items("scratch", save_shapes(dc, parent))
+            if dc.partial_nest is not None:
+                from woof.core.partial_nest_memory import band_shapes
+                items += _items("nest", band_shapes(dc, parent, state_array_shapes))
     for child in held_children:         # a tile buffer's own save columns
         from woof.core.nest_held import save_shapes
         items += _items("scratch", save_shapes(child, dc, tile_columns=run.ny * run.nx))

@@ -470,8 +470,11 @@ class FourDObsTerm:
     and returned under that key by :meth:`ad`.
 
     ``cloud_cv_options`` 2 or 3: ``x`` also has the hydrometeors
-    (:data:`~woof.da.var.be_dat.HYDRO_KEYS`), which start the TL model's; no
-    slot's ``H'`` reads them.
+    (:data:`~woof.da.var.be_dat.HYDRO_KEYS`), which start the TL model's.
+
+    ``radar``: FGAT's radar innovations (:func:`~woof.da.var.radar_wrfda.innovations_fgat`), after each
+    slot's other observations: ``H'`` about the slot's own first guess, on the TL model's ``w`` and,
+    with ``cloud_cv_options``, the hydrometeors the model carries.
 
     ``device_obs`` (default :func:`device_obs_default`: a CUDA device or
     Metal) runs each slot's conventional ``H'`` and ``H'^T`` on the device
@@ -481,7 +484,7 @@ class FourDObsTerm:
 
 
     def __init__(self, iv, slots: Sequence, start: tuple, *, model: TLModel | None = None, press: str = "wrfda",
-                 ph: str = "zero", libm: str = "correctly-rounded", lightning=None,
+                 ph: str = "zero", libm: str = "correctly-rounded", lightning=None, radar=None,
                  lbc_end: tuple | None = None, jcdfi=None, jc_coef=None, radiance=None,
                  device_obs: bool | None = None, cloud_cv_options: int = 0):
         from . import fgat as fm
@@ -502,6 +505,10 @@ class FourDObsTerm:
         self.hydro_keys = HYDRO_KEYS if cloud_cv_options else ()
         if hasattr(self.model, "hydro_adjoint"):
             self.model.hydro_adjoint = bool(cloud_cv_options)
+        #: the slots' states carry the hydrometeors only for radar, the one type that reads them
+        self.slot_cloud = cloud_cv_options if radar is not None else 0
+        if hasattr(self.model, "hydro_slots"):
+            self.model.hydro_slots = bool(self.slot_cloud)
         for xb, grid in self.slots:
             t4.check_supported(xb, grid)
             if xb["t"].shape != xb0["t"].shape:
@@ -519,6 +526,16 @@ class FourDObsTerm:
             if len(lightning.plocal["lightning"]) - 1 != self.nslots:
                 raise ValueError(f"{self.nslots} slots but {len(lightning.plocal['lightning']) - 1} lightning slots")
             self.terms = [_SlotTerm([t, LightningTerm(fm.slot(lightning, n), self.slots[n][0], with_w=True)])
+                          for n, t in enumerate(self.terms)]
+        if radar is not None:   # WRFDA's radar (obNN.radar): each slot's H' about its own xb, xa%w live
+            from .radar_wrfda import RadarTerm
+
+            n = 1 if radar.plocal is None else len(radar.plocal["radar"]) - 1
+            if n != self.nslots:
+                raise ValueError(f"{self.nslots} slots but {n} radar slots")
+            self.terms = [_SlotTerm([*getattr(t, "parts", [t]),
+                                     RadarTerm(fm.slot(radar, n), self.slots[n][0], with_w=True,
+                                               with_hydro=bool(cloud_cv_options))])
                           for n, t in enumerate(self.terms)]
         self.offsets = np.concatenate([[0], np.cumsum([t.size for t in self.terms])]).astype(np.int64)
         #: The radiances (:func:`~woof.da.var.radiance.radiance_term_slots`'s term,
@@ -663,7 +680,7 @@ class FourDObsTerm:
         xas = [None] * self.nslots
         for n in range(self.nslots - 1, -1, -1):  # WRFDA's slot loop, last to first
             xb, grid = self.slots[n]
-            xa = t4.tl_to_xa(gs[n], xb, grid)
+            xa = t4.tl_to_xa(gs[n], xb, grid, cloud_cv_options=self.slot_cloud)
             xa["rho"] = pt_to_rho_lin(xa, xb)
             out[self.offsets[n]:self.offsets[n + 1]] = self.terms[n].tl(xa)
             if self.radiance is not None:   # only the radiance term reads the slots' states
@@ -686,13 +703,13 @@ class FourDObsTerm:
             a = self.terms[n].ad(y[self.offsets[n]:self.offsets[n + 1]])
             nx, ny, nz = xb["t"].shape
             a = {k: _host64(a[k]) if k in a else np.zeros((nx, ny) if k == "psfc" else (nx, ny, nz))
-                 for k in ("u", "v", "t", "q", "psfc", "p", "rho") + (("w",) if "w" in a else ())}
+                 for k in ("u", "v", "t", "q", "psfc", "p", "rho") + tuple(k for k in ("w",) + HYDRO_KEYS if k in a)}
             if rad is not None:   # da_transform_xtoy_crtm_adj in the slot's xtoy_adj
                 for k in rad[n]:   # t, q (and psfc with the surface-pressure Jacobian)
                     a[k] = a[k] + rad[n][k]
             a = pt_to_rho_adj(a, xb)
             del a["rho"]
-            forcings[n] = t4.tl_to_xa_adj(a, xb, grid)
+            forcings[n] = t4.tl_to_xa_adj(a, xb, grid, cloud_cv_options=self.slot_cloud)
         if self.jcdfi is not None and self.jc_use:   # da_transform_vtoy_adj.inc:60-86, then jcdfi_add_forcing
             a0 = dict(self.model.ad(forcings, jcdfi=self._jc_adjoint(y)))
         else:
