@@ -1243,8 +1243,11 @@ def rrtmg_lwrad_device(model, interfaces, surface, tables, *, icloud,
                        has_reqs=0, o3input=0, pin=None, ozone=None,
                        has_qc3d=True, has_qi3d=True, has_qs3d=True,
                        has_cldfra3d=True, column_chunk=None, retain_profiles=True,
-                       spectral_output="none", time_seconds=None, mcica_seed=None):
+                       spectral_output="none", time_seconds=None, mcica_seed=None, gases=None):
     """MPAS: module_ra_rrtmg_lw.F:11574-12305.
+
+    ``gases`` (name -> REAL(8) mole fraction) is WRF's ghg_input=1 (wrf_radiation_v842): CO2, CH4, N2O, CFC-11
+    and CFC-12 take the CAMtr values, narrowed to REAL(4) per layer; None, the default, runs MPAS's fixed gases.
 
     ``mcica_seed``: None draws each column's sub-columns from MPAS's pressure-digit seeds; a
     mcica_seed_rule.Held (the ``cell`` rule of config_radt_mcica_seed, keyed in this call's column order)
@@ -1319,6 +1322,9 @@ def rrtmg_lwrad_device(model, interfaces, surface, tables, *, icloud,
     iceflag=5 if has_reqs else 4 if has_reqi else 3
     dummy=cp.zeros(2,dtype=cp.float32)
     constant_gases={}
+    # co2, ch4, n2o, o2, cfc11, cfc12, cfc22, ccl4: MPAS's, or WRF's CAMtr ones under ghg_input=1.
+    from .wrf_radiation_v842 import lw_gases
+    gas_values=lw_gases(gases)
     batches=((nl,indices[first:first+chunk],
               None if members is None else members[first:first+chunk])
              for nl,indices,members in groups
@@ -1347,15 +1353,14 @@ def rrtmg_lwrad_device(model, interfaces, surface, tables, *, icloud,
         # threads per SM. Chunk width is workspace shape only (solve_device's contract).
         # Read-only gas profiles (the solver copies them into its own slabs): one set per shape
         # per call, not eight fills per batch.
-        gases=constant_gases.get((ng,nl))
-        if gases is None:
-            gases=constant_gases[(ng,nl)]={value:cp.full((ng,nl),value,dtype=cp.float32)
-                for value in (379.e-6,1774.e-9,319.e-9,.209488,.251e-9,.538e-9,.169e-9,.093e-9)}
-        const=gases.__getitem__
+        profiles_by_value=constant_gases.get((ng,nl))
+        if profiles_by_value is None:
+            profiles_by_value=constant_gases[(ng,nl)]={value:cp.full((ng,nl),value,dtype=cp.float32)
+                for value in gas_values}
+        const=profiles_by_value.__getitem__
         out=solve_device(ng,nl,cldovrlp,a[:,0,:],lev[:,0,:],a[:,1,:],lev[:,1,:],
-            s[:,0],a[:,3,:],a[:,4,:],const(379.e-6),const(1774.e-9),
-            const(319.e-9),const(.209488),const(.251e-9),const(.538e-9),
-            const(.169e-9),const(.093e-9),cp.broadcast_to(s[:,1:2],(ng,16)).copy(),
+            s[:,0],a[:,3,:],a[:,4,:],*(const(value) for value in gas_values),
+            cp.broadcast_to(s[:,1:2],(ng,16)).copy(),
             inflag,iceflag,1,cloud,cp.zeros_like(cloud),ice,liquid,snow,
             a[:,10,:],a[:,9,:],a[:,11,:],cp.zeros((ng,nl,16),dtype=cp.float32),
             tables,column_chunk=ng,mcica_layout='column',
@@ -1509,7 +1514,15 @@ def bind_native_pools(provider, call):
                                  for name in ('has_reqc', 'has_reqi', 'has_reqs')),
             # config_radt_mcica_seed = 'cell' only (mcica_seed_rule): the solve cells' global indices.
             'cell_ids': lambda: provider['mesh']['indexToCellID'][:int(
-                provider.session.layout.dimensions['nCellsSolve'])]}
+                provider.session.layout.dimensions['nCellsSolve'])],
+            # --physics ghg_input=1 (wrf_radiation_v842): WRF's CAMtr gases at this call; None runs MPAS's own.
+            'wrf_gases': _camtr_gases(provider.session)}
+
+
+def _camtr_gases(session):
+    from . import wrf_radiation_v842 as _wrf_radiation
+    wrf = _wrf_radiation.inputs(session)
+    return _wrf_radiation.camtr_gases(session) if wrf is not None and wrf.ghg else None
 
 
 def radiation_lw_slot(call):
@@ -1574,7 +1587,8 @@ def radiation_lw_slot(call):
             has_reqi=opts.has_reqi,has_reqs=opts.has_reqs,o3input=opts.o3input,
             pin=pin,ozone=ozone,retain_profiles=pools.get('retain_lw_profiles', True),
             spectral_output=spectral,time_seconds=call.time_seconds,
-            mcica_seed=_held_seed(call.options, lambda: pools['cell_ids'](), call.itimestep))
+            mcica_seed=_held_seed(call.options, lambda: pools['cell_ids'](), call.itimestep),
+            gases=pools.get('wrf_gases'))
     # --nn mode = "substitute" (woof.nn.substitute): a column model stands in for the engine call; empty by default.
     from woof.core import emulator_seam
     stand_in=emulator_seam.get('hex.radiation_lw')
