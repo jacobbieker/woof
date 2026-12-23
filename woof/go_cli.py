@@ -7301,6 +7301,7 @@ def _join_kernel_prewarm(plan: dict) -> None:
                                    f"({time.monotonic() - started:.0f} s in all); its stacks are in "
                                    "kernel-prewarm.log and the forecast compiles its plan on every core",
                                    wall_seconds=time.monotonic() - started)
+            _repeat_kernel_failures(plan)
             return
         _kernel_prewarm_status(plan, "finished" if code in (0, None) else "failed",
                                None if code in (0, None) else f"child exited {code}; see kernel-prewarm.log",

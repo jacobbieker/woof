@@ -123,14 +123,17 @@ def test_a_failed_compile_is_recorded_and_printed_not_raised(monkeypatch, capsys
     _fake_cupy(monkeypatch)
     from woof.core import kernels
 
+    class CompileException(Exception):
+        pass
+
     def boom(name):
-        raise RuntimeError("nvrtc said no")
+        raise CompileException("nvrtc said no")
 
     monkeypatch.setattr(kernels, "_load_diffusion_module", boom)
     receipt = kernel_prewarm.Prewarm(("smag2d",)).start().join(30)
-    assert receipt["errors"]["smag2d"] == "RuntimeError: nvrtc said no"
+    assert receipt["errors"]["smag2d"] == "CompileException: nvrtc said no"
     said = capsys.readouterr().err
-    assert said.startswith(kernel_plan.WARM_UP_FAILURE + " smag2d: RuntimeError: nvrtc said no"), said
+    assert said.startswith(kernel_plan.WARM_UP_FAILURE + " smag2d: CompileException: nvrtc said no"), said
 
 
 def test_a_static_warm_up_names_the_kernel_it_could_not_build(monkeypatch, capsys):
@@ -162,7 +165,10 @@ def test_go_repeats_the_kernels_its_pre_warm_child_could_not_build(tmp_path, cap
     line = f"{kernel_plan.WARM_UP_FAILURE} thompson: CompileError: refused."
     (tmp_path / "kernel-prewarm.log").write_text(f"kernel-prewarm: noah 1.0 s\n{line}\n", encoding="utf-8")
     go_cli._repeat_kernel_failures({"root": tmp_path})
-    assert capsys.readouterr().out == line + "\n"
+    said = capsys.readouterr().out
+    assert said == line + "\n"
+    from woof.command_output import AdvisoryLines
+    assert AdvisoryLines().shown(line) == line, "the launch output keeps the line off the terminal"
     go_cli._repeat_kernel_failures({"root": tmp_path / "absent"})
 
 
@@ -184,6 +190,31 @@ def test_the_metal_prefetch_names_a_unit_it_could_not_build(monkeypatch, tmp_pat
     prefetch._translate(rows, tmp_path, queue.Queue(), 1)
     said = capsys.readouterr().err
     assert prefetch.status()["failed"] == 2 and "could not build thompson" in said and "noah" not in said
+
+
+def test_a_pool_compile_that_fails_is_named_and_a_broken_pool_is_not(monkeypatch, capsys):
+    import concurrent.futures.process
+    from woof import kernel_plan
+
+    monkeypatch.setattr(kernel_plan, "_reported", set())
+    source = 'extern "C" __global__ void ice_col(int n) {}'
+    for error in (concurrent.futures.process.BrokenProcessPool("gone"), RuntimeError("refused")):
+        record = {"pool_failed": 0, "last_done": 0.0}
+        done = concurrent.futures.Future()
+        proxy = kernel_plan._ProcessCompileFuture(done, record, source=source)
+        done.set_exception(error)
+        proxy.completed(done)
+        assert proxy.exception() is error and record["pool_failed"] == 1
+    said = capsys.readouterr().err.splitlines()
+    assert len(said) == 1 and "could not build ice_col: RuntimeError: refused" in said[0]
+
+
+def test_a_failure_line_that_cannot_be_written_raises_nothing(monkeypatch):
+    from woof import kernel_plan
+
+    monkeypatch.setattr(kernel_plan, "_reported", set())
+    monkeypatch.setattr(sys, "stderr", None)
+    kernel_plan.report_warm_up_failure("ice_col", RuntimeError("refused"), compiling=True)
 
 
 def test_a_generated_unit_is_named_by_its_kernels():

@@ -684,8 +684,9 @@ COMPILE_FAILURE_EXIT = 70
 _abort = os._exit
 
 
-#: What a printed warm-up failure starts with (woof.go_cli repeats the child's lines).
-WARM_UP_FAILURE = "woof: the kernel warm-up could not build"
+#: What a printed warm-up failure starts with.  ``warning:`` is what the launch output shows on the
+#: terminal (woof.command_output.AdvisoryLines); woof.go_cli repeats its pre-warm child's lines.
+WARM_UP_FAILURE = "warning: the kernel warm-up could not build"
 _reported: set[str] = set()
 
 
@@ -695,13 +696,18 @@ def kernel_names(source: str) -> str:
     return ", ".join(names[:3]) + (", ..." if len(names) > 3 else "") if names else "a generated kernel"
 
 
-def report_warm_up_failure(name: str, error: BaseException) -> None:
+def report_warm_up_failure(name: str, error: BaseException, *, compiling: bool = False) -> None:
     """Print, once per process, which kernel a warm-up could not build and why.
 
     A warm-up compiles beside the input read and never ends the run: the run
     may not launch that kernel, and one it launches is compiled again, where a
     failure stops it.  Unprinted, that stop was the first anyone heard of it.
+    Anything but a compile failure (an absent table, a refused setting) is the
+    run's to report and prints nothing; ``compiling`` says ``error`` came from
+    a compile request, whatever its type.  Never raises.
     """
+    if isinstance(error, concurrent.futures.BrokenExecutor) or not (compiling or _is_compile_failure(error)):
+        return
     with _lock:
         if name in _reported:
             return
@@ -711,7 +717,7 @@ def report_warm_up_failure(name: str, error: BaseException) -> None:
         sys.stderr.write(f"{WARM_UP_FAILURE} {name}: {type(error).__name__}: {' | '.join(lines[:3])[:600]}. "
                          "A run that launches it stops there.\n")
         sys.stderr.flush()
-    except (OSError, ValueError):  # a closed stderr
+    except Exception:  # noqa: BLE001 - stderr closed, absent, or a log that refuses the line
         pass
 
 
@@ -835,8 +841,9 @@ def _workers() -> int:
 class _ProcessCompileFuture(concurrent.futures.Future):
     """The shared hex compiler proxy: cancellation must reach the real job."""
 
-    def __init__(self, pending, record, *, request_sha256=None, arch=None, key=None):
+    def __init__(self, pending, record, *, request_sha256=None, arch=None, key=None, source=""):
         super().__init__()
+        self.source = source
         self.pending = pending
         self.record = record
         self.request_sha256 = request_sha256
@@ -847,6 +854,7 @@ class _ProcessCompileFuture(concurrent.futures.Future):
         return self.pending.cancel() and super().cancel()
 
     def completed(self, pending):
+        source, self.source = self.source, ""   # the finished job stays in the table; its text need not
         if pending.cancelled():
             super().cancel()
             return
@@ -857,6 +865,7 @@ class _ProcessCompileFuture(concurrent.futures.Future):
                 self.record["pool_failed"] += 1
                 self.record["last_done"] = time.monotonic()
             self.set_exception(error)
+            report_warm_up_failure(kernel_names(source), error, compiling=True)
             return
         with _lock:
             record = self.record
@@ -937,7 +946,7 @@ def _submit_compile(arguments, arch, record, *, key=None):
         future = _ProcessCompileFuture(
             pending, record,
             request_sha256=(_key(arguments) if "compile_intervals" in record else None),
-            arch=str(arch), key=key)
+            arch=str(arch), key=key, source=arguments["source"])
         if key is not None:
             _flight[key] = future
     # A completed job invokes callbacks immediately. Publish its proxy first,
@@ -1054,8 +1063,7 @@ def start(device_id: int | None = None) -> dict[str, Any] | None:
             with _lock:
                 record["pool_failed"] += 1
                 record["last_done"] = time.monotonic()
-            if not isinstance(error, concurrent.futures.BrokenExecutor):
-                report_warm_up_failure(kernel_names(arguments["source"]), error)
+            report_warm_up_failure(kernel_names(arguments["source"]), error, compiling=True)
             raise
         with _lock:
             record["pool_compiled"] += 1
@@ -1173,9 +1181,8 @@ def ahead(call, *args: Any, **kwargs: Any) -> str:
     except _Captured as request:
         captured = request
     except Exception as error:
-        if _is_compile_failure(error):  # anything else (an absent table) is the run's to report
-            report_warm_up_failure(" ".join([getattr(call, "__name__", "a kernel"),
-                                             *[a for a in args if isinstance(a, str)]]), error)
+        report_warm_up_failure(" ".join([getattr(call, "__name__", "a kernel"),
+                                         *[a for a in args if isinstance(a, str)]]), error)
         return "failed"
     finally:
         _capture.on = previous
@@ -1228,9 +1235,8 @@ def ahead(call, *args: Any, **kwargs: Any) -> str:
                 _flight.pop(key, None)
             if record is not None:
                 record["static_failed"] = record.get("static_failed", 0) + 1
-        if not isinstance(error, concurrent.futures.BrokenExecutor):
-            report_warm_up_failure(kernel_names(arguments["source"]), error)
         owner.set_exception(error)
+        report_warm_up_failure(kernel_names(arguments["source"]), error, compiling=True)
         return "failed"
     with _lock:
         _compiled_ahead(key, "static_compiles")   # before the result: a run's request joining it is credited

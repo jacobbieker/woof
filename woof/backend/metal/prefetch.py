@@ -168,7 +168,7 @@ def _translate(rows, root: Path, builds: queue.Queue, workers: int) -> None:
 
 def _report(name: str, error: Exception) -> None:
     from woof.kernel_plan import report_warm_up_failure
-    report_warm_up_failure(name, error)
+    report_warm_up_failure(name, error, compiling=True)
 
 
 def _build(builds: queue.Queue) -> None:

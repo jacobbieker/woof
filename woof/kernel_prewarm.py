@@ -1026,6 +1026,7 @@ def warm_static(experiment, *, say=None, preparation=False, forecast=False, hydr
             column_deferred = True  # a physics table not staged yet: after the static loads
         except Exception as error:  # noqa: BLE001 - the forecast owns refusals
             receipt["errors"]["forecast:column"] = f"{type(error).__name__}: {error}"
+            kernel_plan.report_warm_up_failure("forecast:column", error)
         if say is not None and not column_deferred:
             say(f"kernel-prewarm: forecast:column "
                 f"{'failed' if 'forecast:column' in receipt['errors'] else 'cached'} "
@@ -1037,8 +1038,7 @@ def warm_static(experiment, *, say=None, preparation=False, forecast=False, hydr
             receipt["loaded"] += 1
         except Exception as error:  # noqa: BLE001 - a module that refuses is the run's to report
             receipt["errors"][label] = f"{type(error).__name__}: {error}"
-            if not isinstance(error, OSError):  # an absent table is not a failed build
-                kernel_plan.report_warm_up_failure(label, error)
+            kernel_plan.report_warm_up_failure(label, error)
         if say is not None:
             say(f"kernel-prewarm: {label} {'failed ' if label in receipt['errors'] else ''}"
                 f"{time.perf_counter() - started:.1f} s")
@@ -1050,6 +1050,7 @@ def warm_static(experiment, *, say=None, preparation=False, forecast=False, hydr
                 receipt["preparation"]["loaded"] += 1
             except Exception as error:  # noqa: BLE001 - preparation owns refusals
                 receipt["errors"][label] = f"{type(error).__name__}: {error}"
+                kernel_plan.report_warm_up_failure(label, error)
             if say is not None:
                 say(f"kernel-prewarm: {label} {'failed' if label in receipt['errors'] else 'cached'}")
         prep_pool.shutdown(wait=True)
@@ -1059,6 +1060,7 @@ def warm_static(experiment, *, say=None, preparation=False, forecast=False, hydr
             receipt["forecast_columns"] = warm_forecast_columns(experiment, reductions=False)
         except Exception as error:  # noqa: BLE001 - the forecast owns refusals
             receipt["errors"]["forecast:column"] = f"{type(error).__name__}: {error}"
+            kernel_plan.report_warm_up_failure("forecast:column", error)
         if say is not None:
             say(f"kernel-prewarm: forecast:column "
                 f"{'failed' if 'forecast:column' in receipt['errors'] else 'cached'} "
@@ -1068,6 +1070,7 @@ def warm_static(experiment, *, say=None, preparation=False, forecast=False, hydr
             reductions_job.result()
         except Exception as error:  # noqa: BLE001 - the forecast owns refusals
             receipt["errors"]["forecast:column-reductions"] = f"{type(error).__name__}: {error}"
+            kernel_plan.report_warm_up_failure("forecast:column-reductions", error)
         reductions_pool.shutdown(wait=True)
     # Dynamic array factories also use the process compiler: closing it after
     # static capture forced CuPy's first encounters back onto the main core.
