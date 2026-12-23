@@ -1707,7 +1707,7 @@
    "environment": {
     "GPUWM_NO_LOCAL_GPU": "1"
    },
-   "collected_total": 77374,
+   "collected_total": 77389,
    "files": {
     "tests/test_rrtmg_fast_sw_own_kernels.py": 4,
     "tests/test_fast_defaults_scope.py": 12,
@@ -3547,6 +3547,7 @@
     "tests/test_heat_eval_decide.py": 16,
     "tests/test_heat_eval_families.py": 2,
     "tests/test_held_zero_tendencies.py": 3,
+    "tests/test_hex_restart_other_build.py": 15,
     "tests/test_hex_source_doc_route_parses.py": 9,
     "tests/test_hf_fetch.py": 5,
     "tests/test_hierarchy_ack_threading.py": 2,
