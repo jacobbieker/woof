@@ -91,7 +91,9 @@ woof hex moving fixed   --case CASE.json --casedir case/ --out fixed/ --hours 48
   `physics_args`; `--cards` refuses that by name.
 - `--scripted-track` replaces the tracker's fixes, never the policy. It is for machinery tests, and
   the receipt says so.
-- `--resume` continues a run whose controller died.
+- `--resume` continues a run whose controller died. It starts from the newest recovery seal
+  (`--seal-every-hours`) of the forecast that was running. Without one it starts from the state the last move left on
+  disk or, when that move stayed in memory (a resident process), from the newest state on disk before it.
 - `--engine` runs a woof checkout instead of the installed engine.
 
 **Outputs.** In the run folder:
@@ -141,6 +143,9 @@ convection_permitting with every scheme on the GPU, 2 h, one 357 km move at 1 h)
   convection_permitting, 600 s step, a seal at 13:10 resumed to 14:00: every history and diag word after
   the seal equals the uninterrupted run, on one card and on two same-host ranks (31.6 M words each,
   0 different). Exact mode keeps native MPAS's restart (its physics clock starts again).
+  That mesh has one time step. On time-step classes a recovery is not word for word: the seal holds the global state, not each
+  class's own copies and physics. Measured on a 240/60 km member of 16,798 cells with steps of 75, 150 and 300 s, 30 min after
+  a restart from a 3 h seal: theta 0.024 K rms, surface pressure 0.7 Pa rms, 2 m temperature 0.31 K rms (largest 5.2 K).
 - `woof hex moving check` (the same remap and dycore) passes: worst jolt 1.017.
 - Post-move jolt against a fixed-region run of the same case, per 225 s step: the largest surface
   pressure tendency is 1.38 times the fixed run's over the first 15 minutes and 0.69 times over
