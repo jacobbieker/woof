@@ -95,11 +95,13 @@ def test_a_seal_without_class_state_resumes_and_says_so(tmp_path):
     assert lts_v842.sealed_class_state(route, True) == (None, None)
 
 
-@pytest.mark.parametrize('top', [1, 2])
-def test_a_mesh_with_one_time_step_never_reaches_the_class_seals(monkeypatch, tmp_path, top):
-    """Class files come from ClassMoving alone, which a run with one rate does not build: its seals stay as they were."""
+@pytest.mark.parametrize('top, devices', [(1, None), (1, '0,1'), (2, None)])
+def test_only_time_step_classes_reach_the_class_state(monkeypatch, tmp_path, capfd, top, devices):
+    """A mesh with one rate leaves for the ordinary route, on one card or several, before anything writes or misses
+    class files (ClassMoving alone writes them); a mesh with two says that this carrier has none."""
     from woof.hex import fullstep_lts_admission
-    from woof.hex.mpasphys import features_v842, lts_v842, moving_mpi_v842, moving_resident_v842, runtime_v842
+    from woof.hex.mpasphys import features_v842, lts_v842, moving_mpi_v842, moving_resident_v842, runtime_v842, samehost_v842
+    from woof.hex.mpasphys.checkpoint_v842 import CheckpointRoute
     from woof.hex.mpasphys.moving_v842 import MovingRoute
 
     class Classes(Exception):
@@ -114,12 +116,18 @@ def test_a_mesh_with_one_time_step_never_reaches_the_class_seals(monkeypatch, tm
     monkeypatch.setattr(fullstep_lts_admission, 'admit_mesh_rates', lambda *a, **k: (np.array([1, top]), {}))
     monkeypatch.setattr(fullstep_lts_admission, 'resumed_interface_damping', built)     # the first step only classes take
     monkeypatch.setattr(features_v842, 'run_native_dynamics', lambda args, *a, moving: ('one step', args, moving))
-    route = MovingRoute()
-    call = lambda: lts_v842.run_lts_classes(NS(fullstep_lts_mode='active'), NS(), NS(dimensions={}, configs=dict(
+    monkeypatch.setattr(samehost_v842, 'run_samehost_ranks', lambda args, *a, moving: ('ranks', args, moving))
+    # a moving region on several cards never enters the class executor; a fixed mesh with checkpoints does
+    route = CheckpointRoute(fixed_mesh=True, cli_restart=True) if devices else MovingRoute()
+    route.carrier, route.carrier_path, route.moving_resume = {}, tmp_path / 'seal-00010800.pkl', True
+    call = lambda: lts_v842.run_lts_classes(NS(fullstep_lts_mode='active', samehost_devices=devices), NS(), NS(dimensions={}, configs=dict(
         config_number_of_sub_steps=2)), tmp_path, [], '2025-05-19_12:00:00', None, 75., 10, tmp_path, moving=route)
     if top == 1:
         name, arguments, moving = call()
-        assert name == 'one step' and arguments.fullstep_lts_mode is None and moving is route
+        assert name == ('ranks' if devices else 'one step') and moving is route
+        assert devices or arguments.fullstep_lts_mode is None
+        assert 'no class state' not in capfd.readouterr().err
     else:
         with pytest.raises(Classes):
             call()
+        assert capfd.readouterr().err.count('seal-00010800.pkl has no class state') == 1
