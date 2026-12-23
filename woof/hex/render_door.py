@@ -887,12 +887,12 @@ def mesh_median_spacing_m(mesh: Path) -> float | None:
 def _mesh_terrain(path: Path) -> tuple[int | None, bool | None]:
     """(nCells, whether the file carries ``ter``) of an MPAS netCDF, or (None, None) when it cannot be read."""
 
-    import netCDF4
+    from woof.io.netcdf_serialization import open_written
 
     from .netcdf_lock import NETCDF
 
     try:
-        with NETCDF, netCDF4.Dataset(str(path)) as dataset:
+        with NETCDF, open_written(str(path)) as dataset:
             cells = len(dataset.dimensions["nCells"]) if "nCells" in dataset.dimensions else None
             return cells, "ter" in dataset.variables
     except OSError:
@@ -2377,12 +2377,12 @@ def write_graticule_overlays(frame: Path, scratch: Path, *,
     wrfout-shaped file) into ``scratch``; ``(None, None)`` when the frame
     carries no usable XLAT/XLONG."""
 
-    import netCDF4
+    from woof.io.netcdf_serialization import open_written
 
     from .netcdf_lock import NETCDF
 
     try:
-        with NETCDF, netCDF4.Dataset(str(frame)) as dataset:
+        with NETCDF, open_written(str(frame)) as dataset:
             if "XLAT" not in dataset.variables or "XLONG" not in dataset.variables:
                 return None, None
             lat = dataset.variables["XLAT"][:]

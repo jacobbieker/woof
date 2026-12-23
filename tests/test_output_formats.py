@@ -33,7 +33,7 @@ def test_writer_spawn_has_background_priority_and_bounded_pools(tmp_path, monkey
     def run(command, **kwargs):
         launches.append((command, kwargs))
         return subprocess.CompletedProcess(command, 0, '', '')
-    monkeypatch.setattr(formats.subprocess, 'run', run)
+    monkeypatch.setattr('woof.io.netcdf_serialization.run_process', run)
     worker = formats.HistoryOutputs(tmp_path, [row])
     worker._invoke(row, Path('/writer'), '/store', [], 'finalize')
     command, kwargs = launches[0]

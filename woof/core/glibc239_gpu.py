@@ -85,7 +85,7 @@ def header_text(kind: str | None = None) -> str:
     if not path.is_file():
         raise RuntimeError(
             f"{VARIABLE}=1 needs the opt-in glibc 2.39 transcription, {path}, which only a source "
-            f"checkout carries (no wheel does; see NOTICE); {SOURCE_VARIABLE} names another copy")
+            f"checkout carries (no wheel or container image does; see NOTICE); {SOURCE_VARIABLE} names another copy")
     return f"#define {MACRO} 1\n" + path.read_text(encoding="utf-8") + "\n"
 
 
@@ -96,7 +96,8 @@ def atan2_text(kind: str) -> str:
         return CR_ATAN2
     path = header_path().with_name("glibc239_atan2_flt64.cuh")
     if not path.is_file():
-        raise RuntimeError(f"{VARIABLE}=1 needs {path}, which only a source checkout carries (no wheel does; see NOTICE)")
+        raise RuntimeError(f"{VARIABLE}=1 needs {path}, which only a source checkout carries "
+                           "(no wheel or container image does; see NOTICE)")
     return path.read_text(encoding="utf-8")
 
 

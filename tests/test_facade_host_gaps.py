@@ -86,6 +86,74 @@ def test_writes_to_sparse_parts_change_the_matrix(cp):
     assert a.dtype == np.float32 and cp.asnumpy(a @ x).tolist() == [820.0, 120.0]
 
 
+def test_repeat_by_one_count_stays_on_the_device(cp, monkeypatch):
+    """The radiation's band fluxes: a host copy here waited for every kernel queued before it."""
+    rng = np.random.default_rng(5)
+    arrays = [rng.standard_normal((4, 3)).astype(t) for t in (np.float32, np.float64, np.int32, np.complex128)]
+    arrays += [np.array([[True, False], [False, True]]), np.float32(rng.standard_normal((6, 5)))[::2, 1:4]]
+    device = [cp.asarray(a) for a in arrays]
+    with monkeypatch.context() as m:
+        m.setattr(cp.ndarray, "get", lambda *a, **k: pytest.fail("repeat read the array back"))
+        out = [[cp.repeat(d, 14, axis=axis) for axis in (None, 0, 1, -1)] for d in device]
+    for a, per_axis in zip(arrays, out):
+        for axis, got in zip((None, 0, 1, -1), per_axis):
+            want = np.repeat(a, 14, axis=axis)
+            got = cp.asnumpy(got)
+            assert got.dtype == want.dtype and got.shape == want.shape and got.tobytes() == want.tobytes()
+    assert cp.repeat(device[0], 0, axis=0).shape == (0, 3)
+
+
+def test_putmask_with_one_value_stays_on_the_device(cp, monkeypatch):
+    """The hex step clips negative scalars with it once a step: the whole block went to the host and back."""
+    rng = np.random.default_rng(6)
+    for dtype, value in ((np.float32, 0), (np.float64, -0.0), (np.int32, 7)):
+        want = (rng.standard_normal((3, 5, 4)) * 9).astype(dtype)
+        want[0, 0] = np.array([-0.0, 1e-40, -1e-40, 3], dtype=np.float64).astype(dtype)
+        got = cp.asarray(want)
+        with monkeypatch.context() as m:
+            m.setattr(cp.ndarray, "get", lambda *a, **k: pytest.fail("putmask read the array back"))
+            mask = got < 0
+            cp.putmask(got, mask, value)
+        np.putmask(want, cp.asnumpy(mask), value)
+        assert cp.asnumpy(got).tobytes() == want.tobytes()
+
+
+def test_flat_reads_and_writes_the_arrays_own_memory(cp):
+    want = np.arange(24, dtype=np.float32).reshape(2, 3, 4)
+    whole = cp.asarray(want)
+    views = [(whole, want), (whole[:, 1:, ::2], want[:, 1:, ::2]), (whole.T, want.T)]
+    for n, (got, ref) in enumerate(views):
+        assert len(got.flat) == ref.size and np.array_equal([float(x) for x in got.flat], ref.ravel(), equal_nan=True)
+        for i in (0, 5, -1):
+            assert cp.asnumpy(got.flat[i]).tobytes() == ref.flat[i].tobytes()
+        got.flat[5] = cp.float32(-n - 1)
+        ref.flat[5] = -n - 1
+        got.flat[-1] = cp.nan
+        ref.flat[-1] = np.nan
+        assert cp.asnumpy(whole).tobytes() == want.tobytes()
+        with pytest.raises(IndexError):
+            got.flat[ref.size]
+    whole.flat[3:9:2] = 7
+    want.flat[3:9:2] = 7
+    assert cp.asnumpy(whole).tobytes() == want.tobytes()
+    assert cp.asnumpy(whole.flat[2:5]).tobytes() == want.flat[2:5].tobytes()
+    # values run in C order and repeat, on views too; what was read stays as it was
+    first, part, items = whole.flat[0], whole.flat[:3], list(whole.flat)
+    old = want.copy()
+    for got, ref in ((whole, want), (whole[:, 1:, ::2], want[:, 1:, ::2]), (whole.T, want.T)):
+        for key, value in ((slice(None), np.float32([[1, 2], [3, 4]])), (slice(1, None, 3), [8, 9]), (..., 5),
+                           (slice(None), ref.copy() * 2)):
+            got.flat[key] = cp.asarray(value) if isinstance(value, np.ndarray) else value
+            ref.flat[key] = value
+            assert cp.asnumpy(whole).tobytes() == want.tobytes()
+        assert cp.asnumpy(got.flat[::-2]).tobytes() == ref.flat[::-2].tobytes()
+    whole.flat = cp.asarray(old.T)
+    want.flat = old.T
+    assert cp.asnumpy(whole).tobytes() == want.tobytes()
+    assert float(first) == old.flat[0] and cp.asnumpy(part).tobytes() == old.flat[:3].tobytes()
+    assert cp.asnumpy(items[4]).tobytes() == old.flat[4].tobytes()
+
+
 def test_repeat_takes_device_counts(cp):
     counts = np.array([2, 0, 3], dtype=np.int64)
     out = cp.repeat(cp.arange(3, dtype=cp.int64), cp.asarray(counts))
@@ -246,3 +314,13 @@ def test_cupyx_scatter_add_with_leading_slices_matches_numpy(cp, monkeypatch):
         d = cp.asarray(a.astype(dtype))
         cupyx.scatter_add(d, (slice(None), slice(None), cp.asarray(idx)), cp.asarray(v.astype(dtype)))
         assert np.allclose(cp.asnumpy(d), want, rtol=1e-5, atol=1e-5), dtype
+
+
+def test_the_transfer_recorder_names_a_numpy_fallback(cp):
+    from _host_transfers import count_transfers
+    a = cp.asarray(np.float32([2.0, 1.0, 2.0]))
+    with count_transfers() as seen:
+        a = a + 1.0                 # on the device
+        assert not seen
+        cp.unique(a)                # in NumPy
+    assert seen["fallback", "outside woof"] == 1

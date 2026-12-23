@@ -282,6 +282,12 @@ def build(cfg, groups, *, base: Path, ix, jx, zs, vegtyp, soltyp):
         latval = _var(ds, "LATITUDE", shape, flip=True, fill=F(-9999.9), what=what)
         lonval = _var(ds, "LONGITUDE", shape, flip=True, fill=F(-9999.9), what=what)
         chan_depth = _var(ds, "CHAN_DEPTH", shape, flip=True, fill=F(-9999.9), what=what)
+        # READ_ROUTING_seq :5684-5693 (WRF 4.7.1 and 4.8.1): IMPERVFRAC is read,
+        # fatal if absent, only when imperv_adj > 0; negative values become 0
+        impervfrac = np.zeros(shape, F)
+        if cfg.imperv_adj > 0:
+            impervfrac = _var(ds, "IMPERVFRAC", shape, flip=True, what=what)
+            impervfrac = np.where(impervfrac < F(0.0), F(0.0), impervfrac).astype(F)
         ch_lnkrt = None
         if cfg.channel and cfg.channel_option != 3:
             # READ_ROUTING_seq's nreadRT2d_int8, fatal for channel_option 1/2
@@ -293,6 +299,10 @@ def build(cfg, groups, *, base: Path, ix, jx, zs, vegtyp, soltyp):
 
     rt_option = int(cfg.rt_option)
     slope, sdir, retention, sox, soy = _terrain(elrt, dist, rt_option)
+    if cfg.imperv_adj != 0:
+        # LandRT_ini (module_RT.F90 :1198-1201), before RETDEPRTFAC; the
+        # IMPERVFRAC disaggregateDomain takes is not read there
+        retention = (retention * (F(1.0) - impervfrac)).astype(F)
     retention = (retention * retdeprtfac).astype(F)
     roughness = (roughness * ovroughrtfac).astype(F)
     retention[ch_netrt >= 0] = F(5.0)
@@ -365,6 +375,20 @@ def _reaches(dom, cfg, ch_lnkrt, route_link_f, route_lake_f):
             v = ds.variables[var]
             v.set_auto_maskandscale(False)
             r[key] = np.asarray(v[...]).reshape(-1).astype(t)
+        # read_route_link_netcdf (module_HYDRO_io.F90 :8975-8986): with
+        # compound_channel the three compound variables are fatal-required;
+        # without it Tw = 0 (Bw > Tw: an effectively infinite bankfull depth)
+        # and Tw_CC, n_CC keep rt_allocate's zeros
+        n0 = np.zeros(nl_, F)
+        r["tw"], r["tw_cc"], r["n_cc"] = n0, n0.copy(), n0.copy()
+        if cfg.compound_channel:
+            for key, var in (("tw", "TopWdth"), ("tw_cc", "TopWdthCC"), ("n_cc", "nCC")):
+                if var not in ds.variables:
+                    raise MissingInput(f"{what} has no variable {var} (compound_channel = "
+                                       ".true. reads TopWdth, TopWdthCC and nCC)")
+                v = ds.variables[var]
+                v.set_auto_maskandscale(False)
+                r[key] = np.asarray(v[...]).reshape(-1).astype(F)
         lakeida = None
         if "NHDWaterbodyComID" in ds.variables:
             v = ds.variables["NHDWaterbodyComID"]
@@ -456,8 +480,8 @@ def _reaches(dom, cfg, ch_lnkrt, route_link_f, route_lake_f):
         nlinksl=n, linkid=r["linkid"], to_node=to_node, typel=typel, lake_lookup=lakeidx,
         order=r["order"], chlon=r["chlon"], chlat=r["chlat"], zelev=r["zelev"],
         musk=r["musk"], musx=r["musx"], chanlen=r["chanlen"], mannn=r["mannn"], so=so,
-        chsslp=r["chsslp"], bw=r["bw"], tw=np.zeros(n, F), tw_cc=np.zeros(n, F),
-        n_cc=np.zeros(n, F), channk=r["channk"], qlink1=q1, qlink2=q2,
+        chsslp=r["chsslp"], bw=r["bw"], tw=r["tw"], tw_cc=r["tw_cc"],
+        n_cc=r["n_cc"], channk=r["channk"], qlink1=q1, qlink2=q2,
         hlink=np.full(n, F(-999.0), F), ch_lnkrt_sl=sl, llinkidindx=llinkidindx,
         reach_sl=reach_sl, lake_reach=lake_reach, gages=gages, lakeida=lakeida)
 
