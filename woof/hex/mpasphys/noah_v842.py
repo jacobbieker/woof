@@ -3302,7 +3302,9 @@ def _module_for(device: int, shared: bool, hydro: bool = False):
     """One module per card: the stack limit is a per-device setting, so a
     process-wide cache reserved 8 KiB only on the first card and the second
     card faulted at the 1 KiB default with shared tables off.  ``hydro`` is
-    the WRF_HYDRO build (noah_wrf_hydro_v842), compiled only when asked for."""
+    the WRF_HYDRO build (noah_wrf_hydro_v842), compiled only when asked for,
+    through the same compile as the default build: NVRTC on CUDA, the
+    facade's Metal translation on WOOF_BACKEND=mlx (woof.hex.metal_lane)."""
     import cupy as cp
     source = _urban_thermal_source(
         _device_math_source() + _CORE_CUDA + _ENTRY_CUDA + _LANDUSE_CUDA + _MPAS_IO_CUDA + _STATE_CUDA)

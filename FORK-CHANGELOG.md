@@ -19,6 +19,20 @@ releases and is kept as upstream wrote it.
   diversions' gauge names are read from the first's (netCDF-Fortran applies `start=(/i/)` to the string), and a name
   read past the string length turns all diversions off; woof warns. Graded bitwise against WRF 4.8.1's `hydro/`.
   Before this a named `diversions_file` was refused.
+- RADM2/RADM2SORG: `bio_emiss_opt = 1` (WRF-Chem's simple Guenther biogenic emissions) and `bioemdt`, on the WRF
+  route and the hex `wrf_chem` block, from `[shared]` or a WRF namelist. Opt-in: the default 0 adds nothing.
+  Word for word against WRF v4.8.1's `module_bioemi_simple.F` and `add_biogenics`. The scheme needs USGS land use.
+  BEIS and MEGAN (2-4) stay refused by name.
+- WRF route output metadata: `ECOBSC` and `ECMASK` now carry WRF 4.8.x's Registry text, `ECLIPSE OBSCURITY` and
+  `ECLIPSE MASK`, both with units `dimensionless` (they said `SOLAR ECLIPSE OBSCURATION FRACTION` and an expanded
+  mask description, with units `1`). Attributes only; no values change.
+- Hex MPAS suite route, `--physics slope_rad=1`: checkpoints and `--restart-from` (and a correct-mode native
+  restart's continuation) now carry the held radiation call, so a split run equals the straight run bit for bit;
+  a resume that changes the slope options is refused by name. MPAS's ocean mixed layer now reads the slope flux,
+  as WRF's does. Off by default; no default result changes.
+- **Changes results** of hex column-route runs with EEPS (`bl_pbl_physics = 16`) or with MYNN's
+  `bl_mynn_tkeadvect = true`: the TKE they transport goes back to the dynamics. Before, it restarted from zero every
+  step, and an EEPS summer case stopped with non-finite fields. Exact mode too. No default change.
 - Hex MPAS suite route, `--physics-mode exact` with `wrf_chem` chemistry: the chemistry now takes exact mode's settings.
   It always ran with correct mode's; with `chem_in_opt = 1` that includes how the start composition's lowest levels
   are read. MICM chemistry had the same gap: its TUV-x photolysis ran on the GPU in exact mode, and now takes the
@@ -44,6 +58,8 @@ releases and is kept as upstream wrote it.
   `channel_option` 1 or 2): udmap_file's spatial weights, RunOffDisag, drive_CHANNEL_RSL and the NHDPlus bucket
   (`GWBASESWCRT` 1 or 4, `bucket_loss`). Graded bitwise against WRF 4.8.1's and 4.7.1's coupled `hydro/`. Before
   this `UDMP_OPT = 1`, `GWBASESWCRT = 4` and `bucket_loss = 1` were refused. `UDMP_OPT = 0` runs are unchanged.
+- A tiled run that replays a captured radiation step (`use_graph`, off by default and set by no command) with RTE+RRTMGP
+  runs again. Since 7 December it stopped with `RestartManifestError` on RRTMGP's captured-graph buffers.
 - WRF-Hydro opt-in: streamflow nudging (`&NUDGING_nlist`) runs with `UDMP_OPT = 1`, as WRF-Hydro's nudging build
   does: gauge observations from 15-minute USGS timeslice files nudge the Route_Link reaches, spread along the channel
   when a gauge's radius reaches past half its reach. Graded bitwise against WRF 4.8.1's `hydro/` built with nudging.
@@ -74,6 +90,11 @@ releases and is kept as upstream wrote it.
 - Hex MPAS suite route: WRF-Solar MAD-WRF's cloud tracers (`config_madwrf_opt = 2`) also run on the Metal GPU.
   They were refused on Metal by name.
 
+- Tests, tools and direct library calls no longer compile 29 of WOOF's 136 directly compiled CUDA kernels again in
+  every process, among them Fast-SBM (8 to 11 minutes on a loaded A6000), WSM5, MSKF and WDM7. The cache refused any
+  source that includes a header; it now keeps them, keyed by the bytes of every header. Forecast commands had a second
+  store and gain nothing. This cache folder is now limited to 4 GiB, longest unused images deleted first
+  (`WOOF_NVRTC_CACHE_MAX_GB`, 0 for no limit). No image changes.
 - WRF-Hydro opt-in: a forecast coupled to WRF-Hydro (`--wrf-hydro`) writes checkpoints and resumes from them.
   The checkpoint carries the whole routing state (soil and heads on the routing grid, channels, lakes and
   reservoirs, bucket and aquifer, accumulators, clocks). A resumed run takes the same words as one never
@@ -232,6 +253,10 @@ releases and is kept as upstream wrote it.
   cloud or rain in the band is colder than 0 °C the pair creates water and can blow up: in a supercell it went
   non-finite after 8 minutes. Set the band's `feedback = 0` there, or run the parent's scheme in the band. No result
   changes.
+- Fix: the kernel warm-up prints the name and the compiler's error of a kernel it could not build, on CUDA and
+  Metal, and `woof go` repeats it. It failed quietly before, and the run stopped at its first step.
+- Fix: on Metal, default Thompson (mp_physics 8) and the aerosol-aware fallout (28, 38) compile for columns of
+  769 to 1,024 levels. Apple's compiler crashed on them before. Shallower columns compile as they did.
 - New Goddard radiation runs to 1,024 model levels. Its column arrays now sit in a device workspace above
   256 levels, and above 128 on Metal, where its kernel did not compile at 256. On CUDA, 256 levels or fewer
   still keep them per thread (1.5 KB a level): an 8 GB card runs out of memory at 128.

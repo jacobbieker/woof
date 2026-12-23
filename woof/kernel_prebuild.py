@@ -168,6 +168,8 @@ def build(record_paths, arches, *, cache_dir) -> dict:
     """
     if "cupy" not in sys.modules:
         os.environ["CUPY_CACHE_DIR"] = str(cache_dir)
+    # Every image of the build stays, however many architectures it covers.
+    os.environ["WOOF_NVRTC_CACHE_MAX_GB"] = "0"
     import cupy.cuda.compiler as compiler
 
     from woof import nvrtc_ptx_cache
