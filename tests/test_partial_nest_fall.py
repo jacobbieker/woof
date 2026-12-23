@@ -43,7 +43,15 @@ def falling_band(parent_mp, child_mp, *, build=None, **band):
         p.ns[above], p.ng[above] = 5e3, 1e3
     if parent_mp == 38:
         p.ng[above], p.qvolg[above] = 1e3, 2e-6
-    if parent_mp in (10, 28, 38):                # cloud water falls there too
+    if parent_mp in (10, 28, 38):                # cloud water falls there too, in cloudy air
+        import cupy as cp
+        thb = p.thb if p.thb.ndim == 3 else p.thb[:, None, None]
+        theta, sat = (thb + p.thp)[above], 0.0
+        for _ in range(3):                       # thp holds theta_m where the run does
+            t = theta / (1.0 + 1.608 * sat * bool(nest.pcfg.use_theta_m)) * (p.p[above] / 1e5) ** 0.2857
+            es = 611.2 * cp.exp(17.67 * (t - 273.15) / (t - 29.65))
+            sat = 0.622 * es / (p.p[above] - es)
+        p.qv[above] = sat
         p.qc[above] = 1e-3
         p.nc[above] = 1e8
     p.qr[above, :, ::2] *= np.float32(0.5)       # not uniform, in x or in y
@@ -260,6 +268,10 @@ def test_the_band_gains_what_the_parent_drops(pair):
     if parent_mp != 1:
         assert all(flux[n].max() > 0.0 for n in ("qr", "qs", "qg", "qi"))
         for q, n in NUMBER_OF[parent_mp].items():
+            if q == "qc" and parent_mp in (28, 38):
+                # Thompson's cloud water settles in the lowest 500 m only.
+                assert not flux[q].any() and not flux[n].any()
+                continue
             assert (flux[n][flux[q] > 0] > 0).all()
             # Each number falls with its own species: a few times off its
             # number per mass above at most, where the species differ by tens.
@@ -268,7 +280,7 @@ def test_the_band_gains_what_the_parent_drops(pair):
             assert 0.1 < ratio.min() and ratio.max() < 10.0, (q, n, ratio.min(), ratio.max())
         if parent_mp == 38:
             np.testing.assert_allclose(flux["qvolg"], 2e-3 * flux["qg"], rtol=0.1)
-        if parent_mp in (10, 28, 38):
+        if parent_mp == 10:
             assert flux["qc"].max() > 0.0
 
     top, r = nest.k - 1, nest.band.parent_grid_ratio
