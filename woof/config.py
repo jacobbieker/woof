@@ -3242,7 +3242,7 @@ class RunConfig:
     # nucleate more ice than the cell has vapour in air near 160 K, and leaves
     # vapour negative.  True scales nucleation and deposition, with the ice
     # and heat they make, to the vapour there; False is WRF's arithmetic.  A
-    # cell whose vapour would not turn negative keeps every word.  Read where
+    # column whose vapour would not turn negative keeps every word.  Read where
     # mp_physics = 40. Correct-mode finding FQ25: on by default, off in
     # physics.mode = 'exact'.
     morrison_aero_vapour_limit: bool = _config_field(
