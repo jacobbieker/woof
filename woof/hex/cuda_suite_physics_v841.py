@@ -374,7 +374,7 @@ def read_orographic_statistics(
             f"'*{spec['file_suffix']}' statistics file",
             f"the mesh's {spec['file_suffix']} file",
         )
-    if spec["file"] == "surface_statics":
+    if spec.get("file") == "surface_statics":
         # A statistic that rides in the surface statics file (topo_wind = 1's
         # VAR_SSO) is held to this run's cells and static as every input of
         # that file is (woof.hex.surface_inputs.verify_sidecar).

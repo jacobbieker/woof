@@ -188,17 +188,87 @@ def test_the_length_is_a_number_in_correct_mode(tmp_path, reference, monkeypatch
         assert out[key][c, k] == pytest.approx(min(np.sqrt(up * down), limit), rel=1e-6)
 
 
+@pytest.mark.parametrize("search", ["gotm", "energy"])
 @pytest.mark.parametrize("name", ["bougeault_andre", gotm.NEGATIVE])
-def test_the_length_stays_a_number_step_after_step(tmp_path, name):
+def test_the_length_stays_a_number_step_after_step(tmp_path, name, search):
     """Without the correction NaN spreads through both runs, the stable columns' too from the second step."""
     case = gotm.make_case(name)
     pools = case["pools"]
     for _ in range(4):
-        out = gotm.run_woof(case, tmp_path, woof_e3sm_gotm_length="layer")
+        out = gotm.run_woof(case, tmp_path, woof_e3sm_gotm_length="layer", woof_e3sm_gotm_length_search=search)
         assert not any(np.isnan(out[field][:-1]).any() for field in gotm.KEEP)
         for field in (*gotm.STATE, "normalVelocity", "layerThickness"):
             pools["state"][field] = out[f"state/{field}@2"].copy()
         pools["tracers"]["activeTracers"] = out["tracers/activeTracers@2"].copy()
+
+
+def _by_energy(nn, h, tke, i):
+    """How far a parcel at interface ``i`` (from the bottom) can go up and down: in each direction until its energy is
+    used up, with the buoyancy held through each layer. Two rules are GOTM's: the last layer is taken whole, and a
+    parcel stopped in its first layer goes sqrt(2 tke / N2), or that layer where there is no stratification."""
+    out = []
+    for layers, last, step in ((range(i + 1, len(h)), len(h) - 1, -1), (range(i, 0, -1), 1, 1)):
+        far = work = buoyancy = 0.0
+        for j in layers:
+            face = j - 1 if step < 0 else j  # the interface the parcel enters layer j through
+            buoyancy += nn[face] * 0.5 * (h[j] + h[j + step])
+            if work + buoyancy * h[j] >= tke and j != last:
+                if j != layers[0]:
+                    far += (tke - work) / buoyancy
+                else:
+                    far = np.sqrt(2.0 * tke / nn[i]) if nn[i] > 1e-8 else h[i]
+                break
+            work += buoyancy * h[j]
+            far += h[j]
+        out.append(far)
+    return out
+
+
+@pytest.mark.parametrize("limited", [True, False])
+@pytest.mark.parametrize("name", ["bougeault_andre", gotm.NEGATIVE])
+def test_the_length_is_the_parcels_reach_in_correct_mode(tmp_path, monkeypatch, name, limited):
+    """woof_e3sm_gotm_length_search: every interface's length against the two searches done here."""
+    import cupy as cp
+    woof_gotm = optin.load("gotm")
+    from woof_gotm import mixing
+    build, given = woof_gotm.coefs_build, {}
+
+    def coefs_build(**kw):
+        given["h"], given["nn"] = (cp.asnumpy(x).copy() for x in (kw["layer_thickness"],
+                                                                 kw["diagnostics"]["BruntVaisalaFreqTop"]))
+        build(**kw)
+        given["scalars"] = mixing.model(kw["configs"], kw["length_layer"], kw["length_search"])[1]
+    monkeypatch.setattr(woof_gotm, "coefs_build", coefs_build)
+    case = gotm.make_case(name)
+    if not limited:
+        assert "length_lim = .true." in case["namelist"]
+        case["namelist"] = case["namelist"].replace("length_lim = .true.", "length_lim = .false.")
+    out = gotm.run_woof(case, tmp_path, woof_e3sm_gotm_length="layer", woof_e3sm_gotm_length_search="energy")
+    assert all(np.isfinite(out[field][:-1]).all() for field in gotm.KEEP)
+    v, seen = given["scalars"], 0
+    assert bool(v["length_lim"]) == limited
+    for c in range(case["dims"]["nCells"]):
+        n = int(case["pools"]["mesh"]["maxLevelCell"][c])
+        h, nn = (np.append(0.0, given[key][c, :n][::-1]) for key in ("h", "nn"))
+        for i in range(1, n):
+            tke = out["state/gotmTKETopOfCell@2"][c, n - i]
+            length = np.sqrt(np.prod(_by_energy(nn, h, tke, i)))
+            assert length > 0.0
+            if limited and nn[i] > 0.0:
+                length = min(length, np.sqrt(2.0 * v["galp"]**2 * tke / nn[i]))
+            length = min(length, v["cde"] * tke**1.5 / v["eps_min"])
+            assert out["state/gotmLengthTopOfCell@2"][c, n - i] == pytest.approx(length, rel=1e-6), (c, i)
+            seen += 1
+    assert seen > 100
+
+
+def test_both_searches_agree_in_an_even_column():
+    """The test's own rule: sqrt(2 tke / N2) either way at mid-depth, and never past the ends."""
+    n, dz = 400, 0.1
+    h, nn = np.full(n + 1, dz), np.full(n + 1, 1e-4)
+    up, down = _by_energy(nn, h, 1.25e-3, n // 2)
+    assert up == pytest.approx(down) == pytest.approx(5.0, abs=dz)
+    assert _by_energy(nn, h, 1.25e-3, 1)[1] == pytest.approx(dz)
 
 
 def test_the_length_correction_leaves_sound_columns_alone(tmp_path, reference):
@@ -209,7 +279,8 @@ def test_the_length_correction_leaves_sound_columns_alone(tmp_path, reference):
 def test_the_corrections_are_on_in_correct_mode():
     from woof import quirk_corrections
     for key, exact, correct in (("woof_e3sm_gotm_surface", "module", "zero"), ("woof_e3sm_gotm_redi", "lost", "keep"),
-                                ("woof_e3sm_gotm_length", "negative", "layer")):
+                                ("woof_e3sm_gotm_length", "negative", "layer"),
+                                ("woof_e3sm_gotm_length_search", "gotm", "energy")):
         assert quirk_corrections.option({"config_physics_mode": "exact"}, key) == exact
         assert quirk_corrections.option({}, key) == correct
 
@@ -245,7 +316,8 @@ def test_refusals_by_name(tmp_path):
             ("config_gotm_namelist_file", config(config_gotm_namelist_file=str(tmp_path / "none.nml"))),
             ("woof_e3sm_gotm_surface", config(woof_e3sm_gotm_surface="other")),
             ("woof_e3sm_gotm_redi", config(woof_e3sm_gotm_redi="other")),
-            ("woof_e3sm_gotm_length", config(woof_e3sm_gotm_length="other"))):
+            ("woof_e3sm_gotm_length", config(woof_e3sm_gotm_length="other")),
+            ("woof_e3sm_gotm_length_search", config(woof_e3sm_gotm_length_search="other"))):
         with pytest.raises(ConfigurationRefusal, match=match):
             split_step.check_config(bad)
     keps = gotm.CASES["keps_canuto_a"][0]
