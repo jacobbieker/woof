@@ -51,7 +51,7 @@ import cupy as cp
 
 from woof.config import RunConfig
 from woof.core import partial_nest_fall
-from woof.core.kernels import (WDM_FALL_DEFINE, WDM_OPEN_TOP_DEFINE, get_kernel,
+from woof.core.kernels import (BAND_FALL_DEFINE, BAND_OPEN_TOP_DEFINE, get_kernel,
                                get_kernel_int_defines)
 from woof.core.state import DTYPE, DomainState
 from woof.core.wsm_family import (check_surface, check_volume, finish_fields,
@@ -154,8 +154,8 @@ def launch_wdm6(theta, qv, qc, qr, qi, qs, qg, nn, nc, nr,
     limit = wdm6_tile_limit(nz)
     defines = ((("WDM6_KMAX", WDM6_MAX_LEVELS),) if limit else ()) + (
         (("WDM6_PLM_SURFACE", 1),) if conservative_surface else ()) + (
-        ((WDM_FALL_DEFINE, 1),) if fallout is not None else ()) + (
-        ((WDM_OPEN_TOP_DEFINE, 1),) if open_top else ())
+        ((BAND_FALL_DEFINE, 1),) if fallout is not None else ()) + (
+        ((BAND_OPEN_TOP_DEFINE, 1),) if open_top else ())
     kernel = (get_kernel_int_defines("wdm6", "wdm6_column", defines)
               if defines else get_kernel("wdm6", "wdm6_column"))
     # The column arrays live in a global workspace sized to the columns in
@@ -399,8 +399,8 @@ def _launch(theta, qv, qc, qr, qi, qs, qg, qh, nn, nc, nr,
 
 def _band_tiers(fallout, open_top) -> tuple:
     """A partial-depth band's defines (:mod:`woof.core.partial_nest_fall`)."""
-    return ((((WDM_FALL_DEFINE, 1),) if fallout is not None else ())
-            + (((WDM_OPEN_TOP_DEFINE, 1),) if open_top else ()))
+    return ((((BAND_FALL_DEFINE, 1),) if fallout is not None else ())
+            + (((BAND_OPEN_TOP_DEFINE, 1),) if open_top else ()))
 
 
 def launch_wdm5(theta, qv, qc, qr, qi, qs, nn, nc, nr,

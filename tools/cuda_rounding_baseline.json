@@ -6371,7 +6371,7 @@
    },
    {
     "file": "woof/core/kernels/__init__.py",
-    "sha256": "e7abbad61aaf2ef84bf665dc7f36e0f2345248341506d82b9aa3c1e40fafae9a"
+    "sha256": "85595bbbd6bbb244df1e67fce476c0ab3dcab5e3c895239150cf308842385744"
    },
    {
     "file": "woof/core/kernels/no_ftz.py",
@@ -6743,7 +6743,7 @@
    },
    {
     "file": "woof/core/wsm_family.py",
-    "sha256": "031046a52421798be334175c8d3c0a216cceab8a57ab25ddc41894075c05d826"
+    "sha256": "bb584ebb7494e1b3a96fef8dff02cf3824f5834e3a350e8cb959cae5ba6bdb52"
    },
    {
     "file": "woof/da/fixed_order_gemm.py",
