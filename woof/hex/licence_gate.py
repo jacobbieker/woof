@@ -22,7 +22,10 @@ MPAS suite route (v8.4.2 and the RRFS fork):
 * a gated selection without an opt-in naming its terms: :class:`LicenceRefusal`, naming each selection, its terms,
   the permissive alternative and the exact opt-in;
 * a hex-cuda gated selection whose port is not in this distribution (the public export withholds it,
-  tools/licence_holds.json): :class:`LicenceRefusal` naming the licence, never a silent swap to another scheme;
+  tools/licence_holds.json): :class:`LicenceRefusal` naming the licence, never a silent swap to another scheme.
+  A held port lives only in a source checkout's optional package (``HOLD_OPT_INS``: optional/noahmp_v5 for
+  Noah-MP v5.0, woof.optin); naming the terms is what loads it, and it is then registered as
+  ``woof.hex.mpasphys.<module>`` so the suite table's cuda_entries resolve to it;
 * otherwise one ``LICENCE OPT-IN`` line per selection on stderr, and the physics receipt gains
   ``licence_opt_in`` (receipts of runs without a gated selection are unchanged, byte for byte).
 
@@ -155,6 +158,55 @@ def port_present(module: str) -> bool:
         return False
 
 
+#: licence hold -> the woof opt-in (optional/<name>, woof.optin) whose package carries that hold's hex ports.
+#: Nothing under woof/ carries a held port; a source checkout's optional package does, under the hold's terms.
+HOLD_OPT_INS = {"ucar-noahmp-v5": "noahmp_v5"}
+
+
+def optional_port(module: str, hold: str | None) -> str | None:
+    """The optional package's submodule that carries ``woof.hex.mpasphys.<module>`` for ``hold``, or None.
+
+    None when the hold has no optional package, the package is not in this tree (every distribution), or it
+    does not carry that port yet.  Only file reads: nothing is imported until :func:`install_optional_port`.
+    """
+    from woof import optin
+
+    name = HOLD_OPT_INS.get(hold or "")
+    if name is None or not optin.present(name):
+        return None
+    package = optin.OPT_INS[name][1]
+    init = optin.optional_root() / name / package / "__init__.py"
+    import ast
+
+    ports: dict[str, str] = {}
+    try:
+        for node in ast.parse(init.read_text(encoding="utf-8")).body:  # PORTS is a literal; nothing runs
+            target = node.target if isinstance(node, ast.AnnAssign) else (
+                node.targets[0] if isinstance(node, ast.Assign) and len(node.targets) == 1 else None)
+            if isinstance(target, ast.Name) and target.id == "PORTS" and node.value is not None:
+                ports = dict(ast.literal_eval(node.value))
+    except (SyntaxError, ValueError, TypeError) as error:
+        raise LicenceRefusal(f"LICENCE: refused. {init} does not state its PORTS as a literal dict "
+                             f"({type(error).__name__}: {error}); the gate reads it without importing it") from None
+    return ports.get(module)
+
+
+def install_optional_port(module: str, hold: str) -> Any:
+    """Load the optional package (the run named the hold's terms) and register its port as
+    ``woof.hex.mpasphys.<module>``, so the suite table's cuda_entries resolve to it.  Returns the module."""
+    from woof import optin
+
+    name = HOLD_OPT_INS[hold]
+    package = optin.load(name, licence_named=True)
+    submodule = package.PORTS[module]
+    port = importlib.import_module(f"{package.__name__}.{submodule}")
+    qualified = f"woof.hex.mpasphys.{module}"
+    sys.modules[qualified] = port
+    parent, _, leaf = qualified.rpartition(".")
+    setattr(importlib.import_module(parent), leaf, port)
+    return port
+
+
 def _terms_line(terms_id: str) -> str:
     terms = load_table()["terms"][terms_id]
     clause = f': "{terms["clause"]}"' if terms.get("clause") else ""
@@ -177,10 +229,13 @@ def refusal_text(config: Any, found: list[dict[str, Any]], missing: list[str]) -
         lines.append(f"LICENCE:     permissive alternative: {component['alternative']}")
     if any(hit["component"] == "noahmp-v5-mpas" for hit in found):
         lines.append("LICENCE:   Noah-MP: WRF-lineage v4.x (permissive) runs on the WOOF-ArWen suite; not MPAS-bitwise; "
-                     "the MPAS v5.0 port is withheld for licence from the public distribution.")
+                     "the MPAS v5.0 port is withheld for licence from the public distribution (wheels, sdist, "
+                     "container, releases); a source checkout carries it as the optional package optional/noahmp_v5, "
+                     "under UCAR's terms.")
     lines.append(f"LICENCE:   to run it under those terms anyway, opt in by name: --licence-opt-in "
                  f"{','.join(missing)} (or {ENVIRONMENT}={','.join(missing)}). With native-cpu it runs from your own "
-                 "MPAS build; a hex-cuda port of it ships only in private builds.")
+                 "MPAS build; a hex-cuda port of it runs only from a source checkout's optional package under those "
+                 "terms, never from a distribution.")
     return "\n".join(lines)
 
 
@@ -268,15 +323,29 @@ def admit(config: Any, arguments: Any, *, stream: TextIO | None = None,
         if hit["backend"] != "hex-cuda":
             continue
         module = cuda_module(row_key, hit["slot"], hit["scheme"])
-        if module is not None and not port_present(module):
-            hold = hit["hex_port_hold"]
+        hold = hit["hex_port_hold"]
+        if module is None or port_present(module):
+            pass  # a build that carries the port in-tree keeps it
+        elif optional_port(module, hold) is not None:
+            # The run named the terms (above), so the source checkout's optional package may load.
+            install_optional_port(module, hold)
+        else:
+            where = ""
+            if hold in HOLD_OPT_INS:
+                from woof import optin
+                name = HOLD_OPT_INS[hold]
+                where = (f"; a source checkout carries held ports in the optional package optional/{name}, "
+                         + ("which does not carry this one yet" if optin.present(name)
+                            else "which this tree does not have (no distribution carries it)"))
             raise LicenceRefusal(
                 f"LICENCE: refused. {hit['slot']}={hit['scheme']} on hex-cuda needs the hex port "
                 f"woof.hex.mpasphys.{module}, which is not in this distribution"
                 + (f": the public export withholds it for licence (tools/licence_holds.json hold {hold})"
                    if hold else "")
+                + where
                 + f". It runs {hit['what']} under {_terms_line(hit['terms'])}. Run it from your own MPAS build "
-                f"with the native-cpu backend for that slot, or from a private build that carries the port.")
+                f"with the native-cpu backend for that slot, or from a source checkout whose optional package "
+                f"carries the port.")
     stream = sys.stderr if stream is None else stream
     record = []
     for hit in found:
