@@ -28,7 +28,7 @@ NZ, NY, NX = 24, 2, 3
 CHAIN_SHA256 = "b5db957cf98a4a614cea8a489786c0ce7de8fdcf9554f97fb1aa01096c0fe3b3"
 #: The same with bio_emiss_opt = 1 (emission.biogenic, bioemdt = 2 minutes:
 #: recomputed at steps 1, 2 and 4), on the land classes of LAND.
-CHAIN_BIO_SHA256 = None
+CHAIN_BIO_SHA256 = "f274ccf1f813ebe139c0a5896c028b0c94f8a2a113b9d61e5315d45c19399483"
 #: USGS classes of the (NY, NX) columns: deciduous broadleaf, dryland
 #: cropland, grassland / evergreen needleleaf, water, cropland/grassland.
 LAND = ((11, 2, 7), (14, 16, 5))
