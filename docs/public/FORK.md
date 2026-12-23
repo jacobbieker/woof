@@ -4468,7 +4468,8 @@ full-depth Kessler nest does (`nest_keeps_parent_ice`, on in correct mode).
 The pair then runs through deep convection, and closes the water as well as
 the full-depth Kessler nest: +4.4% of the rain against +4.6% in the
 supercell, +10% against +10% in the second storm. Use Thompson in a band that
-must close the water budget of a deep storm.
+must close the water budget of a deep storm. The parent's radar reflectivity
+under the band stays its own scheme's.
 
 ### Terrain drag on nests
 

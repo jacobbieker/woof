@@ -65,6 +65,13 @@ def section(arr, slc):
     return slc if slc[0] is Ellipsis or arr.ndim > 2 else (Ellipsis,) + slc[1:]
 
 
+def diagnosed(name, slc) -> bool:
+    """Whether the call's ``name`` stays in ``slc``.  A full-depth nest feeds
+    its reflectivity back over the parent's; a band's 3-D diagnostics have
+    other levels and stay its own, so there the parent keeps its scheme's."""
+    return name in DIAGNOSED or (name == "refl_10cm" and slc[0] is not Ellipsis)
+
+
 def surface_window(coupler):
     """The columns of :func:`window` on a surface field."""
     return (Ellipsis,) + window(coupler)[1][1:]
@@ -92,7 +99,8 @@ def save_shapes(dc, parent, *, tile_columns=None) -> dict[str, tuple[int, ...]]:
         return {}
     columns = ny * nx if tile_columns is None else min(ny * nx, int(tile_columns))
     row, tag = ring_guard_row(int(parent.run.mp_physics)), f"_nest{int(dc.grid_id)}"
-    volumes = [n for n in row["state_fields"] if n not in DIAGNOSED] + ["refl_10cm"]
+    volumes = [n for n in row["state_fields"] if n not in DIAGNOSED] + (
+        ["refl_10cm"] if band is None else [])
     slots = {f"mp_ring_save_{n}{tag}": (nz * columns,) for n in volumes}
     slots.update({f"mp_ring_save_{n}{tag}": (columns,)
                   for n in tuple(row["surface_slots"]) + (BOOKED,)})

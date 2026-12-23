@@ -222,3 +222,50 @@ def test_the_parents_rain_under_a_holding_band_is_the_bands():
     np.testing.assert_allclose(rain, mean(totals[-1]), rtol=1e-5)
     np.testing.assert_allclose(_host(nest.parent.existing_scratch("mp_rainncv"))[slc],
                                mean(totals[-1] - totals[-2]), rtol=1e-3, atol=1e-6)
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_the_parents_reflectivity_under_a_band_is_its_schemes():
+    """A band feeds no 3-D diagnostic back, so the parent's REFL_10CM is not
+    held, whether its slot existed before the call or not."""
+    _skip_strict()
+    from woof.core.microphysics import _capture_spec_zone_ring, _restore_spec_zone_ring
+    nest = falling_band(8, 1, carry_fallout=True)
+    p, k = nest.parent, nest.k
+    held = (("nest2", (slice(0, k), slice(2, 4), slice(2, 5)), (2, 3)),)
+    qr = _host(p.qr)
+    for _ in range(2):                            # no slot at first, then one
+        saved, slots = _capture_spec_zone_ring(p, (), held)
+        p.qr[...] = 7.0
+        p.scratch(p.qr.shape, "refl_10cm")[...] = 7.0
+        _restore_spec_zone_ring(p, (held[0][1],), saved, slots)
+        assert (_host(p.existing_scratch("refl_10cm")) == 7.0).all()
+        now = _host(p.qr)
+        assert (now[held[0][1]] == qr[held[0][1]]).all()
+        assert (now[k:] == 7.0).all()
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_rain_rising_out_of_a_holding_band_leaves_at_the_bands_value():
+    _skip_strict()
+    from types import SimpleNamespace as NS
+    import cupy as cp
+    from woof.core.partial_nest_run import ChildTop
+    for child_mp in (1, 8):
+        nest = falling_band(8, child_mp, carry_fallout=True)
+        c, top = nest.child, nest.k - 1
+        assert nest.holds_parent is (child_mp == 1)
+        ww = cp.full((nest.k + 1,) + c.mup.shape, -2.0, dtype=cp.float32)
+        ww[:, :, ::2] = 3.0                       # every other column sinks
+        for name in ("qv", "qr"):
+            getattr(c, name)[top] = 2e-3
+        nest.q_above[...] = 0.0                   # frozen above
+        ChildTop.scalars_before(NS(nest=nest), 0, ww)
+        mean = float(nest.iface.fnp) * np.float32(2e-3)
+        up = {n: _host(nest.q_flux[nest.species.index(n)])[:, 1::2] / -2.0 for n in ("qv", "qr")}
+        down = _host(nest.q_flux[nest.species.index("qr")])[:, ::2] / 3.0
+        np.testing.assert_allclose(up["qv"], mean, rtol=1e-5)
+        np.testing.assert_allclose(up["qr"], 2e-3 if child_mp == 1 else mean, rtol=1e-5)
+        np.testing.assert_allclose(down, mean, rtol=1e-5)

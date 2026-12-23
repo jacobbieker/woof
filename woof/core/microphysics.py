@@ -235,7 +235,7 @@ def _launch_ring_rows(rows, *, direction: int, owner) -> bool:
 
 from woof.core.nest_held import (
     ATTR as _HELD_ATTR, BOOKED as _HELD_BOOKED,
-    BOOKED_CALL as _HELD_BOOKED_CALL, DIAGNOSED as _HELD_DIAGNOSED,
+    BOOKED_CALL as _HELD_BOOKED_CALL, diagnosed as _held_diagnosed,
     save_buffer as _held_buffer, section as _held_section)
 
 
@@ -259,7 +259,7 @@ def _capture_spec_zone_ring(state: DomainState, slices, held=()):
 
     def snap(arr, key, windows=None):
         if windows is None:
-            windows = ring + (() if key in _HELD_DIAGNOSED else held)
+            windows = ring + tuple(w for w in held if not _held_diagnosed(key, w[1]))
         for window in windows:
             index, slc, extent = window
             slc = _held_section(arr, slc)
@@ -342,7 +342,8 @@ def _restore_spec_zone_ring(state: DomainState, slices, saved,
         if arr is None:
             continue
         for slc in slices:
-            put(arr, slc, None)
+            if not _held_diagnosed(slot, slc):
+                put(arr, slc, None)
     # P3 writes these diagnostics afresh on each call. WRF clips the
     # microphysics tile (solve_em.F:3618-3639), so their specified strip
     # stays at its allocated zero. No previous value needs a snapshot.
