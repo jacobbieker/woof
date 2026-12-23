@@ -69,7 +69,7 @@ STATIONS = [
     ("s1", "2024-01-01T12:09:00", 40.21, -95.69, 300.0, 299.0, 9.0, 270.0),  # farther in time
     ("s2", TIME, 40.5, -95.4, 900.0, 280.0, 2.0, 180.0),                     # point (5, 6), too high
     ("s3", "2024-01-01T12:30:00", 40.0, -96.0, 300.0, 281.0, 2.0, 180.0),    # outside the tolerance
-    ("far", TIME, 40.3, -95.0, 300.0, 282.0, 2.0, 180.0),                    # in the box, off the grid
+    ("far", TIME, 40.57, -95.31, 300.0, 282.0, 2.0, 180.0),                  # in the box, off the grid
 ]
 
 
@@ -127,7 +127,7 @@ def test_the_archive_is_what_fit_reads_and_recovers_a_known_bias(tmp_path, monke
 def test_date_line_box_and_refusals(tmp_path):
     lat, lon = np.meshgrid([10.0, 10.1], [179.9, -180.0, -179.9], indexing="ij")
     south, north, west, east = training.station_box(lat, lon)
-    assert east - west == pytest.approx(1.2) and west % 360.0 == pytest.approx(179.4, abs=1e-6)
+    assert 0.2 < east - west < 0.5 and 179.7 < west % 360.0 < 179.9
     with pytest.raises(ValueError, match="no station observation"):
         training.build_archive([tmp_path], tmp_path / "a", fields=("rain_total",), store={})
     with pytest.raises(ValueError, match="ensemble-manifest"):
@@ -138,3 +138,67 @@ def test_date_line_box_and_refusals(tmp_path):
         dataset.createDimension("x", 1)
     with pytest.raises(ValueError, match="has no XLAT"):
         training.build_archive([tmp_path / "run"], tmp_path / "a", store=_store(STATIONS), grid_files={"d01": grid})
+
+
+@pytest.mark.parametrize("latitude, spacing", [(40.0, 2.0), (78.0, 0.3)])
+def test_the_box_holds_every_station_the_matching_accepts(latitude, spacing):
+    """A station just inside the matching distance of an edge point: a coarse grid, and a high latitude."""
+    from woof.obs.wis2 import in_box
+    lat, lon = np.meshgrid(latitude + spacing * np.arange(4), 10.0 + spacing * np.arange(5), indexing="ij")
+    reach = 0.7 * spacing
+    west = (float(lat[-1, 0]), 10.0 - reach / np.cos(np.radians(lat[-1, 0])))
+    south = (latitude - reach, float(lon[0, 2]))
+    station_lat, station_lon = [west[0], south[0]], [west[1], south[1]]
+    assert (training.nearest_points(lat, lon, station_lat, station_lon) >= 0).all()
+    assert in_box(station_lat, station_lon, training.station_box(lat, lon)).all()
+
+
+def test_each_field_takes_the_nearest_report_that_has_it(tmp_path):
+    nan = float("nan")
+    _tree(tmp_path / "run", {"temperature2": _plane(270.0), "wind10": _plane(3.0)})
+    stations = [("s1", "2024-01-01T11:59:00", 40.21, -95.69, 300.0, nan, 5.0, 270.0),
+                ("s1", "2024-01-01T12:06:00", 40.21, -95.69, 300.0, 275.0, 8.0, 270.0)]
+    receipt = training.build_archive([tmp_path / "run"], tmp_path / "archive", store=_store(stations))
+    with np.load(tmp_path / "archive" / "temperature2.npz") as t, np.load(tmp_path / "archive" / "wind10.npz") as w:
+        assert t["observation"].tolist() == [275.0] and w["observation"].tolist() == [5.0]
+    assert receipt["report_counts"]["temperature2_from_a_farther_report"] == 1
+
+
+def test_a_different_height_screen_is_refused_by_name_and_nothing_is_written(tmp_path):
+    _tree(tmp_path / "run", {"temperature2": _plane(270.0)})
+    grid = tmp_path / "grid.nc"
+    _grid_file(grid, 310.0, 0.0)
+    out = tmp_path / "archive"
+    training.build_archive([tmp_path / "run"], out, store=_store(STATIONS))
+    before = (out / "temperature2.npz").read_bytes()
+    with pytest.raises(ValueError, match=r"temperature2.npz holds 2 d01 pairs added with no height screen"):
+        training.build_archive([tmp_path / "run"], out, store=_store(STATIONS), grid_files={"d01": grid})
+    assert (out / "temperature2.npz").read_bytes() == before
+    screened = tmp_path / "screened"
+    training.build_archive([tmp_path / "run"], screened, store=_store(STATIONS), grid_files={"d01": grid})
+    for arguments in ({}, {"grid_files": {"d01": grid}, "max_height_difference": 700.0}):
+        with pytest.raises(ValueError, match="a 100 m height screen"):
+            training.build_archive([tmp_path / "run"], screened, store=_store(STATIONS), **arguments)
+    path = screened / "temperature2.npz"
+    with np.load(path) as data:
+        np.savez(path, **{name: data[name] for name in data.files if name != "height_limit"})
+    with pytest.raises(ValueError, match="before the height screen of each pair was recorded"):
+        training.build_archive([tmp_path / "run"], screened, store=_store(STATIONS), grid_files={"d01": grid})
+
+
+def test_a_long_period_read_in_windows_gives_the_pairs_of_one_read(tmp_path):
+    stations = []
+    for day in range(1, 6):
+        _tree(tmp_path / f"run{day}", {"temperature2": _plane(270.0 + day)}, valid=f"2024-01-0{day}_00:00:00")
+        # reports either side of midnight, so a window edge cuts between a frame's candidates
+        stations += [("s1", f"2024-01-0{day}T00:04:00", 40.21, -95.69, 300.0, 270.0 + day, 1.0, 90.0),
+                     ("s2", f"2024-01-0{day}T00:02:00", 40.0, -96.0, 300.0, 260.0 + day, 1.0, 90.0)]
+    roots = [tmp_path / f"run{day}" for day in (3, 1, 5, 2, 4)]
+    pairs = {}
+    for name, hours, reads in (("one", 1000.0, 1), ("windows", 24.0, 3)):
+        receipt = training.build_archive(roots, tmp_path / name, store=_store(stations), window_hours=hours)
+        assert receipt["reads"] == reads
+        with np.load(tmp_path / name / "temperature2.npz") as data:
+            pairs[name] = sorted(zip(data["valid_time"].tolist(), data["station"].tolist(),
+                                     data["observation"].tolist(), data["mean"].tolist()))
+    assert len(pairs["one"]) == 10 and pairs["one"] == pairs["windows"]

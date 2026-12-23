@@ -293,6 +293,7 @@ tests/test_healda_torch.py  # fork-only test; runs on the fork legs, on no upstr
 tests/test_hex_adaptive_dt.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hex_adaptive_dt_v842.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hex_aerosol_inputs.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_aerosol_rad_v842.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hex_arwen_lightning.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hex_chem_profile_boundary.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hex_continuation.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
@@ -312,8 +313,10 @@ tests/test_hex_option_matrix_smoke.py  # fork-only test; runs on the fork legs, 
 tests/test_hex_physics_refusals.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hex_shared_kernel_images.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hex_snow_tinit_default.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_solar_forcing_v842.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hex_solar_run_length.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hex_solar_sites.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_solar_sites_v842.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hex_solar_varres_gpu.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hex_spacewx_history_writer.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hex_subcycle_graph_keys.py  # fork-only test; runs on the fork legs, on no upstream battery list yet

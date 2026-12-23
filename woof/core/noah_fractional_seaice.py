@@ -85,20 +85,22 @@ def mm5(driver, atmosphere, cfg):
     """The native SFCLAY and SFCLAYREV two-call wrapper; option off never enters."""
     import cupy as cp
     from woof.core.sfclay import launch_sfclay, SFClayResult
+    from woof.core.physics_cell_dx import physics_dx
     from woof.core.physics_inventory import SFCLAY_OUTPUTS
     f=driver.fields; F=np.float32
     step=int(np.floor(float(driver.state.elapsed_seconds)/cfg.dt+.5))+1
     local=ice_temperature(f,step)
     mask=(f['xice']>=F(.02)) & (f['xice']<=F(1))
     hold_regime=f['regime'].copy()
+    dx=physics_dx(cfg,driver,f['pblh'].shape)
     for n in SFCLAY_OUTPUTS: f[n+'_sea'][...] = f[n]
     def call(tsk, xland, mavail, result):
         launch_sfclay(atmosphere['u'][0],atmosphere['v'][0],
             atmosphere['temperature'][0],atmosphere['qv'][0],
             atmosphere['pressure'][0],atmosphere['dz'][0],
             atmosphere['p_interface'][0],tsk,f['pblh'],mavail,xland,
-            f['lakemask'],result,option=int(cfg.sf_sfclay_physics),dx=cfg.dx,
-            dx_field=f.get('dx2d') if int(cfg.sf_sfclay_physics)==1 else None,
+            f['lakemask'],result,option=int(cfg.sf_sfclay_physics),dx=dx,
+            dx_field=f.get('dx2d') if int(cfg.sf_sfclay_physics)==1 and dx is cfg.dx else None,
             isfflx=bool(cfg.isfflx),isftcflx=cfg.isftcflx,iz0tlnd=cfg.iz0tlnd,
             **driver._sfclay_form_drag(cfg))
     call(local,f['xland'],f['mavail'],driver.sfclay_result)

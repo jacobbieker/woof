@@ -49,6 +49,26 @@ def test_gfs_v17_values():
     assert (s.nstf_name1, s.min_seaice, s.opt_diag, s.lsm_is_noahmp) == (2, 0.15, 2, True)
 
 
+def test_coupling_switches_default_off_and_reach_the_kernel_launches():
+    d = gs.GfsSurfaceSettings()
+    assert (d.cplflx, d.cplice, d.use_oceanuv) == (False, False, False)
+    def launches(settings):
+        g = object.__new__(gs.GfsSurface)
+        g.settings, g._err, g.table, seen = settings, np.zeros(1, np.int32), 0, {}
+        g._launch = lambda name, *a: seen.__setitem__(name, [int(x) if np.ndim(x) == 0 else x for x in a])
+        g.composites_pre(3), g.sfc_diff(), g.sfc_diag(), g.sfc_ocean()
+        return seen
+    off = launches(d)
+    assert off["gfs_composites_pre"][1:3] == [0, 0] and off["gfs_sfc_diff"][3] == 0
+    assert off["gfs_sfc_diag"][0] == 0 and off["gfs_sfc_ocean"][1] == 0
+    on = launches(gs.GfsSurfaceSettings(cplflx=True, cplice=True, use_oceanuv=True))
+    assert on["gfs_composites_pre"][1:3] == [1, 1] and on["gfs_sfc_diff"][3] == 1
+    assert on["gfs_sfc_diag"][0] == 1 and on["gfs_sfc_ocean"][1] == 1
+    with pytest.raises(ValueError, match="binary64"):
+        gs.GfsSurfaceSettings(precision="single", cplflx=True)
+
+
+
 def _synthetic_columns(n: int, seed: int = 7) -> np.ndarray:
     """Columns spanning land, open sea, fractional and full sea ice, calm and strong wind."""
     rng = np.random.default_rng(seed)

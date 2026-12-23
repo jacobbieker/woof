@@ -228,7 +228,9 @@ class MynnSfcB66187f:
         self.n = int(np.prod(self.shape))
         f32 = cp.float32
         self.absent = cp.zeros(self.shape, dtype=f32)   # absent optionals
-        self.dx = cp.full(self.shape, np.float32(dx), dtype=f32)  # dx2d = dx
+        # dx2d: the one dx, or each column's (RunConfig.physics_cell_dx).
+        self.dx = (cp.array(dx, dtype=f32, order="C") if getattr(dx, "ndim", 0)
+                   else cp.full(self.shape, np.float32(dx), dtype=f32))
         self.cqs = cp.zeros(self.shape, dtype=f32)       # surface_driver local
         self.water_depth = cp.zeros(self.shape, dtype=f32)
         self.ch_land = cp.empty(self.shape, dtype=f32)

@@ -1,7 +1,9 @@
 """Host only: the regional kernel set on disk is the one the admitted classes name.
 
-A stale hash refuses every limited-area CUDA forecast that does not pass
-``--experimental-dt``, and no card test is needed to see it.
+A stale hash lapses every admitted class. A limited-area CUDA forecast still
+runs, but its receipt says ``"matched": false``, the contract stage mints a
+class again and ``--preflight`` reports a refusal. No card test is needed to
+see it.
 """
 from dataclasses import replace
 

@@ -21,9 +21,11 @@ FIXTURE = HERE.parent / "tests" / "fixtures" / "oracle-gotm.npz"
 STATE = ("gotmVertViscTopOfCell", "gotmVertDiffTopOfCell", "gotmTKETopOfCell", "gotmDissTopOfCell",
          "gotmLengthTopOfCell", "gotmKbTopOfCell", "gotmEpsbTopOfCell")
 GROUPS = ("turbulence", "bc", "turb_param", "generic", "keps", "my", "scnd", "iw")
-#: cases whose columns are stably stratified. In the others' random ones Bougeault and Andre's length is the root of a
-#: negative number at a few interfaces, in E3SM as here (it takes a buoyancy that grows with distance for granted)
+#: cases whose columns are stably stratified
 STABLE = ("bougeault_andre",)
+#: the same closure in the other cases' random columns, layers of any thickness stratified either way: at a few
+#: interfaces E3SM's length is the root of a negative number (``woof_e3sm_gotm_length``)
+NEGATIVE = "bougeault_andre_negative"
 #: what the fixture keeps of a step: all GOTM writes, and what the solves make of it
 KEEP = tuple(f"state/{name}{level}" for name in STATE for level in ("", "@2")) + (
     "diagnostics/vertViscTopOfCell", "diagnostics/vertDiffTopOfCell", "diagnostics/vertViscTopOfEdge",
@@ -103,7 +105,7 @@ def namelist(groups: dict) -> str:
 
 def make_case(name: str) -> dict:
     from woof.verify import e3sm_ocean_split_step_oracle as oo
-    groups, options = CASES[name]
+    groups, options = CASES["bougeault_andre" if name == NEGATIVE else name]
     options = oo.REDI_BASE if options == "redi" else options
     case = oo.make_case(f"gotm_{name}", "split_defaults", {**_GOTM, **options})
     case["namelist"] = namelist(groups)
@@ -186,7 +188,7 @@ def load() -> dict[str, dict[str, np.ndarray]]:
 
 def main() -> int:
     arrays = {}
-    for name in CASES:
+    for name in (*CASES, NEGATIVE):
         case = make_case(name)
         out = run_e3sm(Path(sys.argv[1]) / "run_split_step_r8", case)
         arrays[f"{name}/digest"] = np.array(digest(case))

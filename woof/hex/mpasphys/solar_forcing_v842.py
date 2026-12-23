@@ -4,7 +4,7 @@
     The WRF route's TSI forcing (woof.spacewx.solar_irradiance.SolarVariability): every flux and heating rate of an
     RRTMG shortwave call is multiplied by ``TSI(t) / reference`` at the call's time.  MPAS's ``solcon`` is WRF's
     ``1370 * eccfac``, so the two modes mean what they mean there.  A series that misses the run is refused before
-    the first step.
+    the first step; a moving run checks each segment as it starts.  The ``&radtran`` diagnostic is not scaled.
 
 ``--physics alb_sol=1`` (service ``solar_albedo``, ``config_alb_sol_backend``)
     NOAA-EMC/HRRR v4.1.21's sun-angle land albedo (woof.core.solar_albedo): at each shortwave call, snow-free,
@@ -12,6 +12,7 @@
     fork keeps two extra fields, ALBSOL and ALBBCKSOL, which its shortwave and RUC take as ALBEDO and ALBBCK.  Here
     ``sfc_albedo`` is that live albedo itself (every reader of ``gsw`` forms its shortwave with it), and
     ``albbcksol`` is Noah's background albedo during its slot; ``sfc_albbck`` keeps the overhead-sun background.
+    The fork caps ALBSOL at 0.9 in every column, snow and ice included, so ``sfc_albedo`` is capped too.
     ``albbcksol`` is allocated, and joins the restart stream, only with the service.
 """
 from __future__ import annotations
@@ -39,13 +40,13 @@ class TsiConfig:
         return {"solar_tsi_opt": 1, "solar_tsi_source": self.solar_tsi_source, "solar_tsi_mode": self.solar_tsi_mode}
 
 
-def require_cuda_shortwave(config, name: str) -> None:
-    """Refuse ``name`` when the shortwave slot runs MPAS's own Fortran, which would never read it."""
+def require_cuda_shortwave(config, name: str, why: str = "does not read it") -> None:
+    """Refuse ``name`` when the shortwave slot runs MPAS's own Fortran."""
     from .driver_v842 import Backend
     backend = config.backends["radiation_sw"]
     if backend != Backend.HEX_CUDA:
         raise ValueError(f"--physics {name} needs radiation_sw on hex-cuda: MPAS's own Fortran RRTMG ({backend}) "
-                         "does not read it")
+                         f"{why}")
 
 
 def configure(config, given: Mapping[str, str]):
@@ -142,6 +143,7 @@ def check(config) -> None:
                               ("land_surface", "sf_noah", "hands Noah its background albedo")):
         if config.selectors.get(slot) != wanted:
             raise ValueError(f"alb_sol=1 ({SELECTOR}) {why}; this run has {slot}={config.selectors.get(slot)!r}")
+    require_cuda_shortwave(config, "alb_sol=1", "has not been tested with the refreshed albedo")
     if not config.options.get("config_sfc_albedo", True):
         raise ValueError("alb_sol=1 needs config_sfc_albedo = true: without it Noah takes its background albedo from "
                          "the land-use table on every step and the sun-angle one would be dropped")

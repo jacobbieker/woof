@@ -23,6 +23,14 @@ or a ``[wrf_hydro]`` table in the run TOML::
     namelist = "hydro.namelist"      # relative to the TOML
     output_dir = "wrf_hydro_output"  # optional; frxst_pts_out.txt, CHRTOUT, RTOUT
     gpu_exchange = false             # optional, hex only: the host exchange; see below
+    version = "wrf_481"              # optional: WRF-Hydro as in WRF 4.8.1; see below
+
+``--wrf-hydro-version`` (``version``, ``WOOF_WRF_HYDRO_VERSION``) names the
+WRF-Hydro tree the routing follows: ``wrf_471`` (WRF 4.7.1's hydro/, the
+default, unchanged words) or ``wrf_481`` (WRF 4.8.1's, opt-in).  4.8.1 keeps
+the outflow of a reservoir reach on Route_Link reaches (channel_option 1/2
+with lakes), which 4.7.1 overwrites with zero, and reads an empty
+``diversions_file``; nothing else in the routing differs.
 
 Either sets ``WOOF_WRF_HYDRO_NAMELIST`` (and ``WOOF_WRF_HYDRO_OUTPUT``) for
 the launch and every process it starts.  Without them nothing here runs: no
@@ -56,8 +64,11 @@ from pathlib import Path
 ENV_NAMELIST = "WOOF_WRF_HYDRO_NAMELIST"
 ENV_OUTPUT = "WOOF_WRF_HYDRO_OUTPUT"
 ENV_GPU_EXCHANGE = "WOOF_WRF_HYDRO_GPU_EXCHANGE"
+ENV_VERSION = "WOOF_WRF_HYDRO_VERSION"
 TABLE = "wrf_hydro"
-TABLE_KEYS = frozenset({"namelist", "output_dir", "gpu_exchange"})
+TABLE_KEYS = frozenset({"namelist", "output_dir", "gpu_exchange", "version"})
+#: the WRF-Hydro trees the routing can follow; the first is the default
+VERSIONS = ("wrf_471", "wrf_481")
 #: LSMs with ported WRF_HYDRO hooks: sf_surface_physics -> exchange planes
 LSM_PLANES = {2: ("sfcheadrt", "infxsrt", "soldrain"),
               4: ("sfcheadrt", "infxsrt", "soldrain", "qtiledrain")}
@@ -77,6 +88,11 @@ def add_arguments(parser) -> None:
         "--wrf-hydro-gpu-exchange", action=argparse.BooleanOptionalAction, default=None,
         help="on hex, run --wrf-hydro's conservative cell <-> LSM grid exchange on the GPU (the default on a "
              "GPU backend; the host route's words); --no-wrf-hydro-gpu-exchange keeps it on the host")
+    parser.add_argument(
+        "--wrf-hydro-version", default=None, choices=VERSIONS,
+        help="the WRF-Hydro tree --wrf-hydro follows: wrf_471 (WRF 4.7.1's hydro/, the default) or "
+             "wrf_481 (WRF 4.8.1's: a reservoir reach on Route_Link reaches passes its outflow "
+             "downstream, which 4.7.1 overwrites with zero)")
 
 
 def read_table(path) -> dict | None:
@@ -102,7 +118,9 @@ def read_table(path) -> dict | None:
         raise ValueError(f"[{TABLE}] in {path} needs namelist = \"hydro.namelist\"")
     if not isinstance(table.get("gpu_exchange", False), bool):
         raise ValueError(f"[{TABLE}] gpu_exchange in {path} must be true or false")
-    out = {"gpu_exchange": table.get("gpu_exchange")}
+    if table.get("version", VERSIONS[0]) not in VERSIONS:
+        raise ValueError(f"[{TABLE}] version in {path} must be one of {list(VERSIONS)}")
+    out = {"gpu_exchange": table.get("gpu_exchange"), "version": table.get("version")}
     for key in ("namelist", "output_dir"):
         if key in table:
             value = Path(table[key])
@@ -120,7 +138,7 @@ def consume_table(raw: dict, source) -> dict:
     if not isinstance(table, dict) or sorted(set(table) - TABLE_KEYS) or not isinstance(
             table.get("namelist"), str):
         raise ValueError(f"[{TABLE}] in {source} takes namelist = \"hydro.namelist\" and "
-                         f"optionally output_dir and gpu_exchange; got {table!r}")
+                         f"optionally output_dir, gpu_exchange and version; got {table!r}")
     if configured() is None:
         raise ValueError(
             f"{source} carries [{TABLE}], which `woof run` and `woof go` read at launch "
@@ -130,7 +148,8 @@ def consume_table(raw: dict, source) -> dict:
 
 
 @contextmanager
-def launch_scope(namelist=None, output=None, config=None, members=None, gpu_exchange=None):
+def launch_scope(namelist=None, output=None, config=None, members=None, gpu_exchange=None,
+                 version=None):
     """Set the environment a coupled launch reads, for its duration.  The
     command line wins over a ``[wrf_hydro]`` table in ``config``.  An ensemble
     (``members`` > 1) is refused: every member would write the one output
@@ -140,21 +159,29 @@ def launch_scope(namelist=None, output=None, config=None, members=None, gpu_exch
         namelist, output = table["namelist"], output or table.get("output_dir")
     if gpu_exchange is None and table is not None:
         gpu_exchange = table["gpu_exchange"]
+    if version is None and table is not None:
+        version = table["version"]
     if namelist is None:
         if gpu_exchange is not None:
             raise ValueError("--[no-]wrf-hydro-gpu-exchange without --wrf-hydro: there is no exchange to place")
+        if version is not None:
+            raise ValueError("--wrf-hydro-version without --wrf-hydro: there is no routing to select")
         yield
         return
+    if version is not None and version not in VERSIONS:
+        raise ValueError(f"--wrf-hydro-version {version!r}: use one of {list(VERSIONS)}")
     if members is not None and int(members) > 1:
         raise NotImplementedError(
             f"--wrf-hydro with {int(members)} ensemble members: the members would share one "
             "WRF-Hydro output directory; run the coupled forecast as a single member")
-    saved = {k: os.environ.get(k) for k in (ENV_NAMELIST, ENV_OUTPUT, ENV_GPU_EXCHANGE)}
+    saved = {k: os.environ.get(k) for k in (ENV_NAMELIST, ENV_OUTPUT, ENV_GPU_EXCHANGE, ENV_VERSION)}
     os.environ[ENV_NAMELIST] = str(Path(namelist).resolve())
     if output is not None:
         os.environ[ENV_OUTPUT] = str(Path(output).resolve())
     if gpu_exchange is not None:
         os.environ[ENV_GPU_EXCHANGE] = "1" if gpu_exchange else "0"
+    if version is not None:
+        os.environ[ENV_VERSION] = version
     try:
         yield
     finally:
@@ -180,6 +207,16 @@ def gpu_exchange() -> bool:
     if value in ("0", "false", "no", "off"):
         return False
     raise ValueError(f"{ENV_GPU_EXCHANGE}={value!r}: use 1 or 0")
+
+
+def version() -> str:
+    """The WRF-Hydro tree this launch's routing follows: ``wrf_471`` (the
+    default) unless ``--wrf-hydro-version`` (``version``,
+    ``WOOF_WRF_HYDRO_VERSION``) names ``wrf_481``."""
+    value = (os.environ.get(ENV_VERSION) or VERSIONS[0]).strip().lower()
+    if value not in VERSIONS:
+        raise ValueError(f"{ENV_VERSION}={value!r}: use one of {list(VERSIONS)}")
+    return value
 
 
 def refuse_multiple_domains(count: int) -> None:
@@ -294,7 +331,8 @@ def attach(driver, state, cfg, *, start_time=None, dzs=None) -> WrfHydroSeam | N
     routing = coupled.WrfHydroCoupled(
         namelist, ix=shape[1], jx=shape[0], zs=soil_centres(dzs), vegtyp=ivgtyp.get(),
         soltyp=isltyp.get(), hydro_dt=float(driver.bldt_seconds), start=start_time,
-        output_dir=os.environ.get(ENV_OUTPUT) or str(Path.cwd() / "wrf_hydro_output"))
+        output_dir=os.environ.get(ENV_OUTPUT) or str(Path.cwd() / "wrf_hydro_output"),
+        version=version())
     seam = WrfHydroSeam(routing, shape, lsm)
     driver.wrf_hydro = seam
     return seam
