@@ -500,8 +500,9 @@ def _apply(np_name, mx_name, *args, out=None, dtype=None, result_dtype=None):
 #: fixed by IEEE 754 (tools/f64_soft_grade.py grades them word for word
 #: against the host's hardware), so the words are NumPy's; a binary32
 #: operand converts to binary64 exactly first, as NumPy's promotion does.
-#: Transcendentals, max/min (NaN and signed-zero rules), integer operands
-#: and reductions stay on the host.  ``WOOF_METAL_F64_HOST=1`` keeps every
+#: Transcendentals, max/min (NaN and signed-zero rules) and reductions stay
+#: on the host; an integer operand converts to binary64 on the GPU first.
+#: ``WOOF_METAL_F64_HOST=1`` keeps every
 #: binary64 operation on the host (the old route).
 _F64_DEVICE = {
     "add": "(double)a + (double)b", "subtract": "(double)a - (double)b",
@@ -575,7 +576,7 @@ def _f64_astype(a, dtype):
 def _f64_device(np_name, args, result_dtype):
     """``np_name`` of ``args`` as one translated binary64 kernel on the GPU,
     or None when it is not one of :data:`_F64_DEVICE`'s operations on
-    facade float arrays and float (or exactly representable int) scalars."""
+    facade float or integer arrays and float (or exactly representable int) scalars."""
     expr = _F64_DEVICE.get(np_name)
     rdt = np.dtype(result_dtype)
     if expr is None and rdt == np.float64 and np_name in _F64_DEVICE_FAST and _f64_fast():
@@ -586,7 +587,10 @@ def _f64_device(np_name, args, result_dtype):
     for x in args:
         if isinstance(x, ndarray):
             if x.dtype not in _F64_FLOATS:
-                return None
+                from woof.backend.facade import _f64words
+                if x.dtype not in _f64words._INTS:
+                    return None
+                x = _f64words.from_int(x)       # (NumPy's promotion: rounded to nearest even)
             operands.append(x)
         elif isinstance(x, (float, np.floating)) and not isinstance(x, np.longdouble):
             operands.append(np.float64(x))
