@@ -961,6 +961,29 @@ def restart_identity_matches(
     return identity == dict(expected)
 
 
+def restart_identity_differences(identity: object, expected: Mapping[str, Any]) -> str:
+    """The identity entries, and the engine source files, that differ between a checkpoint and this build."""
+
+    if not isinstance(identity, Mapping):
+        return "the checkpoint has no identity"
+    files: set[str] = set()
+    fields: list[str] = []
+    for key in sorted(set(identity) | set(expected)):
+        then, now = identity.get(key), expected.get(key)
+        if then == now:
+            continue
+        if isinstance(then, Mapping) and isinstance(now, Mapping) and key.endswith("manifest"):
+            files.update(name for name in set(then) | set(now) if then.get(name) != now.get(name))
+        else:
+            fields.append(key)
+    parts = []
+    if files:
+        parts.append("engine source files that differ from the build that wrote it: " + ", ".join(sorted(files)))
+    if fields:
+        parts.append("identity entries that differ: " + ", ".join(fields))
+    return "; ".join(parts) or "the checkpoint was written under another adapter schema"
+
+
 def _verify_checkout_root(root: Path) -> engine_pin.EngineIdentity:
     """Say which engine ``root`` is: a measured row's, or the tree as found.
 
@@ -3228,7 +3251,8 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
         ):
             raise ValueError("backend restart schema mismatch")
         if not restart_identity_matches(payload["schema"], payload["identity"], expected):
-            raise ValueError("backend restart identity mismatch")
+            raise ValueError("backend restart identity mismatch: a hex checkpoint resumes on the build that wrote it. "
+                             + restart_identity_differences(payload["identity"], expected))
         adapter = payload["adapter"]
         if not isinstance(adapter, Mapping) or set(adapter) != {
             "gwdo_calls",

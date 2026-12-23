@@ -1475,6 +1475,7 @@ tests/test_moving_durable_recovery.py
 tests/test_moving_host_publication.py
 tests/test_moving_member_retirement.py
 tests/test_moving_pwp_snapshot.py
+tests/test_moving_repeatable.py
 tests/test_moving_startup_member.py
 tests/test_mpas_longwave_memory_budget.py
 tests/test_ocean_snapshot_contract.py

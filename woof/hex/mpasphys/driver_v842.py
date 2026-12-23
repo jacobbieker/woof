@@ -1781,7 +1781,14 @@ class PhysicsDriver:
             run("surface_layer")
             glue("deallocate_sfclayer")
         if c.active("oml") and due:
+            # slope_rad: WRF's ocean driver (OML and PWP) runs inside the surface driver's slope bracket and reads
+            # the slope flux (module_surface_driver.F:4486-4506, between :1987 and :4575 in WRF 4.8.1); MPAS calls
+            # the OML before the land surface, so it takes a bracket of its own.
+            if topo:
+                glue("topo_sw_adjust")
             run("oml")
+            if topo:
+                glue("topo_sw_restore")
         if c.active("land_surface") and due:
             if window:
                 glue("open_surface_precipitation_window")

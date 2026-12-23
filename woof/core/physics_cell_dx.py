@@ -26,6 +26,8 @@ switch, ``cumulus_cell_dx`` (:mod:`woof.core.cumulus_cell_dx`).
 """
 from __future__ import annotations
 
+import functools
+
 #: The line the drag's per-column units start with; their compiler options stay the same.
 CELL_DX_DEFINE = "#define PHYSICS_CELL_DX 1\n"
 
@@ -94,21 +96,33 @@ DRAG_KEY = "orographic_drag_spacing"
 _WORDS = {"one": "the mesh's finest grid spacing in every cell", "per cell": "each cell's own grid spacing"}
 
 
-def refuse_other_drag(identity, now: str | None, differ: bool) -> None:
-    """Refuse by name a checkpoint whose drag followed another rule than ``now``.
+@functools.cache
+def _say_kept() -> None:
+    print("resume: this checkpoint's orographic drag read the mesh's finest grid spacing in every cell, and this "
+          "run goes on with it (physics_cell_dx = true on a new run reads each cell's own)", flush=True)
 
-    Nothing to refuse without a drag, or where every column has the nominal
-    spacing (both rules give the same words).  An identity without
-    :data:`DRAG_KEY` ran one spacing."""
-    then = identity.get(DRAG_KEY, "one")
-    if now is None or not differ or then == now:
+
+def resume_drag(seam, identity) -> None:
+    """Give the resuming ``seam`` the drag spacing rule its checkpoint was made with.
+
+    An identity without :data:`DRAG_KEY` ran one spacing. With ``physics_cell_dx`` unset the run goes on with that
+    rule and says so; a set value that asks for the other rule is refused by name. Where every column has the
+    nominal spacing both rules give the same words, so only the name is carried."""
+    then, now = identity.get(DRAG_KEY, "one"), seam.drag_spacing
+    if now is None or then == now:
         return
-    older = ("" if DRAG_KEY in identity else " If it was written before 2026-12-23, it needs the woof build that "
-             "wrote it, or a new start; physics_cell_dx = false gives a new run its drag.")
-    raise ValueError(
-        f"this checkpoint's orographic drag read {_WORDS[then]}, and this run's would read {_WORDS[now]}, so the "
-        "drag would change in the middle of the forecast. Go on with the physics_cell_dx the checkpoint was "
-        f"written with (true, false or unset).{older}")
+    if seam._driver.column_dx_differs:
+        setting = getattr(seam, "drag_setting", None)
+        if setting is not None:
+            raise ValueError(
+                f"this checkpoint's orographic drag read {_WORDS[then]}, and physics_cell_dx = "
+                f"{str(setting).lower()} asks for {_WORDS[now]}, so the drag would change in the middle of the "
+                "forecast. Leave physics_cell_dx unset to go on with the checkpoint's, or give the value it was "
+                "written with.")
+        _say_kept()
+    seam.drag_spacing = then
+    seam._driver.drag_keeps_one_spacing = then == "one"
+    getattr(seam, "_identity", {}).pop(DRAG_KEY, None)
 
 
 def scheme_spacing(cfg, correct: bool) -> str | None:
@@ -168,6 +182,7 @@ def drag_dx(cfg, driver, shape):
     """The orographic drag's ``dx``: the column spacing with the key true, and by default where it varies."""
     if getattr(cfg, "physics_cell_dx", None):
         return _column_dx(driver, shape)
-    if drag_spacing(cfg) == "per cell" and getattr(driver, "column_dx_differs", False):
+    if (drag_spacing(cfg) == "per cell" and getattr(driver, "column_dx_differs", False)
+            and not getattr(driver, "drag_keeps_one_spacing", False)):
         return _column_dx(driver, shape)
     return cfg.dx
