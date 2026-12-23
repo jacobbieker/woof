@@ -6939,7 +6939,7 @@
    },
    {
     "file": "woof/kernel_plan.py",
-    "sha256": "3633e7d4cca474d9fc81da3f5177689e8469c6e4817e05289a33eddc2cce3deb"
+    "sha256": "8defa75625149a2e48967739ecfafc2e6f1f246a862cbb43c244e08d62d9fe90"
    },
    {
     "file": "woof/kernel_prebuild.py",
