@@ -32,6 +32,7 @@ import threading
 from time import perf_counter
 import time
 import traceback
+import warnings
 
 import numpy as np
 from woof.io.netcdf_serialization import netCDF4  # first use only (D-10)
@@ -929,7 +930,8 @@ def _validation_reader(path):
     if os.name == "nt" and not os.path.abspath(os.fspath(path)).isascii():
         from woof.netcdf_bridge import open_dataset, resolve_netcdf_bin
         return partial(open_dataset, executable=resolve_netcdf_bin()), True
-    return netCDF4.Dataset, False
+    from woof.io.netcdf_serialization import open_written
+    return open_written, False
 
 
 def validate_wrfout_file(path, *, inventory, shapes, times):
@@ -991,6 +993,7 @@ def quarantine_orphan_wrfouts(directory):
     for path in iter_wrfout_files(directory):
         if ".tmp" in path.name:
             continue
+        from woof.io.netcdf_serialization import StillLocked
         from woof.netcdf_bridge import NetcdfInputError
         reader, native = _validation_reader(path)
         try:
@@ -1001,6 +1004,10 @@ def quarantine_orphan_wrfouts(directory):
                     complete = False
         except NetcdfInputError:
             complete = False
+        except StillLocked as error:
+            # Another process holds it: nothing is known about the frame, so it stays where it is.
+            warnings.warn(f"frame left in place, not checked: {error.strerror}", RuntimeWarning, stacklevel=2)
+            continue
         except Exception:
             # Crashes, timeouts and malformed reader replies are not evidence
             # that this frame is corrupt. Leave it untouched and report them.

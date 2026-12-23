@@ -1456,7 +1456,7 @@ where the port says so:
 ### WRF 4.8.1 as the reference (in progress)
 
 `wrf_reference` accepts
-`"4.8.1"` (the default), `"4.8.0"` and `"4.7.1"`. The 4.8.1 pin is the
+`"4.8.1"` (the default), `"4.8.0"` and `"4.7.1"`. The pin for 4.8.1 is the
 `v4.8.1` tag commit plus its submodule commits, because the release
 tarball ships the submodules empty. `tools/wrf481_source` records the
 sha256 of every WRF file the repository cites, in 4.8.1 and in 4.8.0, and
@@ -1467,7 +1467,7 @@ Until a family lands, a run receipt that says `"4.8.1"` also lists the
 changes the engine does not run yet (`wrf_reference_pending`). Of the 43
 dycore, advection, nesting and diffusion oracle lanes, 22 are re-pinned to
 4.8.1 with their fixtures as they are: no routine they exercise differs
-from their 4.6.1, 4.7.1 or 4.8.0 pin (`tools/wrf481_source/lanes-v4.8.1.json`,
+from what they are pinned to, 4.6.1, 4.7.1 or 4.8.0 (`tools/wrf481_source/lanes-v4.8.1.json`,
 built by `python -m tools.wrf481_source.lanes`). Two are built against
 native 4.8.1: `tools/wrf481_dycore_confirm`, and a second SMS-3DTKE tile
 record (`tools/sms3dtke_wrf471_oracle`). The other 19 wait for the port
@@ -2909,6 +2909,22 @@ the spacing, and WRF's, which this seam runs, does between 12 and 1 km.
 
 Each is one case, compared with MPAS's drag, not with observations.
 Details: [mpas-seam.md](../mpas-seam.md).
+
+### Per-cell spacing for the surface-layer gust on hex meshes (opt-in)
+
+`--physics physics_cell_dx=true` also gives the subgrid gust of the MM5, revised MM5, MYNN and Pleim-Xiu surface
+layers each cell's own spacing. The gust is 0 up to 5 km and grows with the spacing (0.32 m/s at 10 km, 0.46 m/s
+at 20 km), so on a mesh with 3 km cells it is otherwise 0 everywhere. MPAS v8.4.2 passes its surface layers each
+cell's spacing; Pleim-Xiu is not in MPAS. Unset, the gust reads the mesh's finest spacing, as before.
+In the 12 h Rockies case above (a winter night) it changed the mean 10 m wind of no cell size by more than 0.015 m/s.
+
+### Per-cell spacing for the MYNN boundary layer on hex meshes (opt-in)
+
+`--physics physics_cell_dx=true` also gives MYNN (`bl_pbl_physics = 5`) each cell's own spacing, as MPAS v8.4.2
+does: its scale-aware weights, plume widths and count, the 3 to 12 km taper of its mass flux, its TKE decay
+time and, in the `gsd_41` version, the length its subgrid cloud uses. Unset, it reads the mesh's finest spacing, so coarse cells get a fine cell's plumes. In the Rockies case
+above (6 h of a winter night, with little convection) MYNN and the gust together changed the mean 10 m wind of no cell size by more than
+0.002 m/s. A daytime convective case has not been compared. Refused with `pbl3d_opt = 1`.
 
 ### Blowing-snow sublimation (opt-in, not WRF)
 
@@ -5159,6 +5175,8 @@ their raw mean and spread and calibrates each with an untruncated normal
 (the marginal form of the bivariate EMOS of Schuhen et al. 2012).
 `python -m woof.ensemble.calibration archive` builds the training pairs for
 `fit` from finished product trees and the WIS2 archive's station reports.
+`[ensemble] branch_at_hours` on a domain that streams or splits is refused
+before the control runs.
 `python -m woof.ensemble.calibration apply` also runs it on any finished
 product tree, including hex trees
 ([docs/public/ENSEMBLE.md](ENSEMBLE.md#calibrated-products-opt-in)).
