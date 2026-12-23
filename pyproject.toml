@@ -442,8 +442,8 @@ recast-woof-rda = { path = "recast-woof-rda", editable = true, extras = ["dev"] 
 # runs the same files on whatever card the environment sees (pb's A6000 included; `-e rda-mlx` the Mac's Metal GPU).  The GPU-only tests inside
 # them skip without cupy and a device; test_adjoint_checks_gpu.py also needs WOOF_RDA_TEST_INIT_NC.
 [tool.pixi.feature.rda.tasks]
-test-rda-host = { cmd = "python -m pytest -q -p no:cacheprovider recast-woof-rda/tests tests/test_rda_door.py tests/test_rda_packaging.py tests/test_rda_contract.py", env = { CUDA_VISIBLE_DEVICES = "", WOOF_BACKEND = "host" } }
-test-rda = "python -m pytest -q -p no:cacheprovider recast-woof-rda/tests tests/test_rda_door.py tests/test_rda_packaging.py tests/test_rda_contract.py"
+test-rda-host = { cmd = "python -m pytest -q -p no:cacheprovider recast-woof-rda/tests tests/test_rda_door.py tests/test_rda_packaging.py tests/test_rda_contract.py tests/test_rda_4dvar_short_gpu.py", env = { CUDA_VISIBLE_DEVICES = "", WOOF_BACKEND = "host" } }
+test-rda = "python -m pytest -q -p no:cacheprovider recast-woof-rda/tests tests/test_rda_door.py tests/test_rda_packaging.py tests/test_rda_contract.py tests/test_rda_4dvar_short_gpu.py"
 
 # libRadtran's uvspec as an ORACLE only (woof/radtran is a clean-room
 # implementation; libRadtran is GPL-2 and never linked or imported by woof).
