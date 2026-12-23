@@ -238,7 +238,8 @@ def test_a_short_regional_4dvar_runs_from_start_to_analysis(tmp_path):
     receipt, recipe = _write_case(tmp_path), _recipe(tmp_path)
     (tmp_path / "obs").mkdir()
     out = tmp_path / "out"
-    env = dict(os.environ)
+    # tests/conftest.py puts strict numerics in the environment; the command runs in its default, fast
+    env = {k: v for k, v in os.environ.items() if k not in ("GPUWM_NUMERICS", "WOOF_NUMERICS", "WOOF_HEX_NUMERICS")}
     env["PYTHONPATH"] = os.pathsep.join(
         [str(ROOT), str(ROOT / "recast-woof-rda"), *filter(None, [env.get("PYTHONPATH")])])
     env["WOOF_HEX_EDGE_HOIST"] = "1"   # the kernels of a mesh of 15,000 edges or more, which the adjoint has rules for
