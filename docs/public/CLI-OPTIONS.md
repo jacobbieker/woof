@@ -5168,6 +5168,22 @@ Takes no options of its own.
 | `--w-base` | w profile base, m (default 1000) |
 | `--w-top` | w profile top, m (default 15000) |
 
+## `woof var-radar-obs`
+
+| option | what it does |
+|---|---|
+| `--cells` | block size, model columns a side (default 3; an odd size puts the report at its centre) |
+| `--edge` | leave out this many columns at the edges (default 1) |
+| `--explain` | print the full reasoning, alternate routes and per-item evidence behind this command's output, instead of the default one-line-per-item summary |
+| `--first-guess` | the WRF first guess of the analysis (the grid) |
+| `--min-dbz` | a weaker mean is written as echo-free (default 0) |
+| `--min-fraction` | the part of a block's cells a level needs (default 0.5) |
+| `--mrms CACHE` | take reflectivity from MRMS, fetched into this directory (33 objects), not from --radar-grid |
+| `--mrms-offline` | read --mrms's directory only |
+| `--out` | the file to write (ob.radar, ob01.radar, ...) |
+| `--radar-grid` | a gpuwm-obs.radar-grid file on the first guess's grid; repeatable |
+| `--time` | the observations' time, UTC (e.g. 2026-05-20T21:00Z) |
+
 ## `woof verify`
 
 | argument | what it does |
