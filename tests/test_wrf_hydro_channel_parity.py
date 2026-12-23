@@ -63,11 +63,19 @@ def test_wrf_481_fixtures_are_the_ones_its_build_hashed():
 
 def test_an_unknown_version_is_refused():
     mod = optin.load("wrf_hydro")
-    with pytest.raises(ValueError, match="wrf_471 or wrf_481"):
+    with pytest.raises(ValueError, match="wrf_481 or wrf_471"):
         mod.ReachRouting(channel_option=1, version="wrf_480", **{k: None for k in (
             "ch_lnkrt_sl", "lake_mskrt", "chanxi", "chanyj", "node_area", "linkid", "to_node",
             "nlinksl", "typel", "musk", "musx", "so", "chanlen", "mannn", "chsslp", "bw", "tw",
             "tw_cc", "n_cc", "channk")})
+
+
+def test_the_reach_commit_follows_wrf_481_unless_asked():
+    import inspect
+
+    mod = optin.load("wrf_hydro")
+    assert mod.channel.VERSIONS == ("wrf_481", "wrf_471")
+    assert inspect.signature(mod.ReachRouting).parameters["version"].default == "wrf_481"
 
 
 def test_diffusive_channel_option_is_refused_by_name():

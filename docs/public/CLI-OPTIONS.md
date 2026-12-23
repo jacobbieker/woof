@@ -1669,7 +1669,7 @@ Takes no options of its own.
 | `--wps-namelist PATH` | with --prepared-root: the exact WPS authority required by a single-domain portable bundle |
 | `--wrf-hydro HYDRO.NAMELIST` | couple WRF-Hydro's routing (the opt-in under optional/wrf_hydro, WOOF_ENABLE_WRF_HYDRO=1) to the LSM as WRF built with WRF_HYDRO does, from this hydro.namelist; distinct from --hydro (NextGen) |
 | `--wrf-hydro-output DIR` | where --wrf-hydro writes frxst_pts_out.txt and its CHRTOUT/RTOUT files (default: wrf_hydro_output in the working directory) |
-| `--wrf-hydro-version {wrf_471,wrf_481}` | the WRF-Hydro tree --wrf-hydro follows: wrf_471 (WRF 4.7.1's hydro/, the default) or wrf_481 (WRF 4.8.1's: a reservoir reach on Route_Link reaches passes its outflow downstream, which 4.7.1 overwrites with zero) |
+| `--wrf-hydro-version {wrf_481,wrf_471}` | the WRF-Hydro tree --wrf-hydro follows: wrf_481 (WRF 4.8.1's hydro/, the default: a reservoir reach on Route_Link reaches passes its outflow downstream) or wrf_471 (WRF 4.7.1's, which overwrites that outflow with zero) |
 | `--wrfinput DIR` | run a stock real.exe directory containing namelist.input, wrfinput_d0N and wrfbdy_d01 through the shared WRF forecast route |
 
 ## `woof ensemble-products`
@@ -2186,7 +2186,7 @@ Takes no options of its own.
 | `--wps-namelist PATH` | with --prepared-root: the exact WPS authority required by a single-domain portable bundle |
 | `--wrf-hydro HYDRO.NAMELIST` | couple WRF-Hydro's routing (the opt-in under optional/wrf_hydro, WOOF_ENABLE_WRF_HYDRO=1) to the LSM as WRF built with WRF_HYDRO does, from this hydro.namelist; distinct from --hydro (NextGen) |
 | `--wrf-hydro-output DIR` | where --wrf-hydro writes frxst_pts_out.txt and its CHRTOUT/RTOUT files (default: wrf_hydro_output in the working directory) |
-| `--wrf-hydro-version {wrf_471,wrf_481}` | the WRF-Hydro tree --wrf-hydro follows: wrf_471 (WRF 4.7.1's hydro/, the default) or wrf_481 (WRF 4.8.1's: a reservoir reach on Route_Link reaches passes its outflow downstream, which 4.7.1 overwrites with zero) |
+| `--wrf-hydro-version {wrf_481,wrf_471}` | the WRF-Hydro tree --wrf-hydro follows: wrf_481 (WRF 4.8.1's hydro/, the default: a reservoir reach on Route_Link reaches passes its outflow downstream) or wrf_471 (WRF 4.7.1's, which overwrites that outflow with zero) |
 | `--wrfinput DIR` | run a stock real.exe directory containing namelist.input, wrfinput_d0N and wrfbdy_d01 through the shared WRF forecast route |
 
 ## `woof go-job`
@@ -4155,7 +4155,7 @@ Takes no options of its own.
 | `--waves-options JSON` | wave source_pack, nf, nd, coarsening, interval_seconds, render_interval_seconds, roughness_feedback and stations |
 | `--wrf-hydro HYDRO.NAMELIST` | couple WRF-Hydro's routing (the opt-in under optional/wrf_hydro, WOOF_ENABLE_WRF_HYDRO=1) to the LSM as WRF built with WRF_HYDRO does, from this hydro.namelist; distinct from --hydro (NextGen) |
 | `--wrf-hydro-output DIR` | where --wrf-hydro writes frxst_pts_out.txt and its CHRTOUT/RTOUT files (default: wrf_hydro_output in the working directory) |
-| `--wrf-hydro-version {wrf_471,wrf_481}` | the WRF-Hydro tree --wrf-hydro follows: wrf_471 (WRF 4.7.1's hydro/, the default) or wrf_481 (WRF 4.8.1's: a reservoir reach on Route_Link reaches passes its outflow downstream, which 4.7.1 overwrites with zero) |
+| `--wrf-hydro-version {wrf_481,wrf_471}` | the WRF-Hydro tree --wrf-hydro follows: wrf_481 (WRF 4.8.1's hydro/, the default: a reservoir reach on Route_Link reaches passes its outflow downstream) or wrf_471 (WRF 4.7.1's, which overwrites that outflow with zero) |
 | `--wrfinput DIR` | WRF real.exe directory containing wrfinput_d0*, wrfbdy_d01 and producing namelist.input (instead of CONFIG) |
 
 ## `woof run-plan`

@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WRF-Hydro opt-in: the routing now follows WRF 4.8.1's `hydro/` by default (`--wrf-hydro-version wrf_481`).
+  On Route_Link reaches (`channel_option` 1 or 2) with lakes, a reservoir reach passes its outflow downstream;
+  under WRF 4.7.1's tree it was overwritten with zero, so no lake water left the lake. An empty `diversions_file`
+  is read by default. `--wrf-hydro-version wrf_471` (`[wrf_hydro] version = "wrf_471"`) keeps the 4.7.1 words.
+  Runs without `--wrf-hydro` are unchanged.
 - `solar_tsi_opt = 1`, both routes: a TSI series with a gap inside the run is refused at the start (the run
   stopped when it reached the gap), and a run may end on the last noon before a gap.
 - Hex MPAS suite route: `--physics solar_tsi_opt=1` (time-varying solar irradiance, the WRF

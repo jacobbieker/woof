@@ -47,11 +47,11 @@ without SUBRTSWCRT/OVRTSWCRT, restarts (RESTART_FILE,
 rst_typ = 1), sys_cpl other than 2, rtFlag = 0 (no SUBRTSWCRT, OVRTSWCRT
 or GWBASESWCRT), channel-only modes.
 
-``version = "wrf_481"`` (opt-in; the default ``"wrf_471"`` keeps WRF 4.7.1's
-words) follows WRF 4.8.1's hydro/, which differs from 4.7.1's in one routed
-word: the reach commit keeps a Route_Link reservoir reach's outflow
-(woof_wrf_hydro.channel), where 4.7.1 overwrites it with zero; it also reads
-an empty ``diversions_file`` (woof_wrf_hydro.namelist).
+``version`` names the WRF-Hydro tree: ``"wrf_481"`` (the default) follows
+WRF 4.8.1's hydro/, ``"wrf_471"`` (selectable) WRF 4.7.1's.  They differ in
+one routed word: 4.8.1's reach commit keeps a Route_Link reservoir reach's
+outflow (woof_wrf_hydro.channel), where 4.7.1 overwrites it with zero; 4.8.1
+also reads an empty ``diversions_file`` (woof_wrf_hydro.namelist).
 
 Output, at out_dt as HYDRO_out schedules it (with the t0 frame when
 t0OutputFlag = 1): ``frxst_pts_out.txt`` in output_chrt's channel_option 3
@@ -118,7 +118,7 @@ class WrfHydroCoupled:
     """HYDRO_ini, then one :meth:`exchange` per LSM step."""
 
     def __init__(self, namelist_path, *, ix, jx, zs, vegtyp, soltyp, hydro_dt, start,
-                 output_dir=None, version="wrf_471"):
+                 output_dir=None, version=namelist.VERSIONS[0]):
         import cupy as cp
 
         from . import baseflow, diffusive, levelpool, overland, subsurface

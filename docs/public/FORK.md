@@ -2900,7 +2900,8 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   land-model grid and the routing grid, subsurface and overland routing,
   Muskingum-Cunge and diffusive-wave channels, the groundwater bucket,
   level-pool reservoirs and `hydro.namelist`. Each piece is bitwise against
-  WRF 4.7.1's `hydro/`.
+  WRF 4.7.1's `hydro/`, and the routing against WRF 4.8.1's where they
+  differ (the next item).
   Also ported: the 2-D groundwater model (`GWBASESWCRT = 3`),
   `rt_option = 2`, reservoir `lake_option 3` (on the diffusive wave and on
   Route_Link reaches), Route_Link reaches and their compound channels
@@ -2908,15 +2909,20 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   wired into the forecast route (`--wrf-hydro`, `[wrf_hydro]`), and into
   hex through a conservative cell-to-routing-grid exchange. Unported
   `hydro.namelist` options are refused by name.
-- `--wrf-hydro-version wrf_481` (`[wrf_hydro] version = "wrf_481"`,
-  opt-in) follows WRF 4.8.1's `hydro/` instead. Only one routed word
-  differs from 4.7.1: on Route_Link reaches (`channel_option` 1 or 2) a
-  lake's reservoir reach passes its outflow downstream. WRF 4.7.1 overwrites
-  that outflow with zero, so the lake's water never leaves it. The 4.8.1
-  route also reads an empty `diversions_file`. A named one is refused,
-  because diversions act only under `UDMP_OPT = 1`. The default stays
-  `wrf_471`, word for word. Graded bitwise against WRF 4.8.1's `hydro/`
-  compiled whole (reach routing and the coupled reach variants).
+- The routing follows WRF 4.8.1's `hydro/` by default
+  (`--wrf-hydro-version wrf_481`, `[wrf_hydro] version = "wrf_481"`,
+  `WOOF_WRF_HYDRO_VERSION`; the default since 2026-12-23, by user
+  decision). Only one routed word differs from 4.7.1: on Route_Link reaches
+  (`channel_option` 1 or 2) a lake's reservoir reach passes its outflow
+  downstream. WRF 4.7.1 overwrites that outflow with zero, so the lake's
+  water never leaves it (a WRF 4.7.1 quirk, fixed upstream in 4.8.1).
+  4.8.1 also reads an empty `diversions_file`. A named one is refused,
+  because diversions act only under `UDMP_OPT = 1`. `--wrf-hydro-version
+  wrf_471` keeps WRF 4.7.1's words, word for word (the default before
+  2026-12-23). Runs without `--wrf-hydro`, and coupled runs without
+  Route_Link lakes, are unchanged. Graded bitwise against WRF 4.8.1's
+  `hydro/` compiled whole (reach routing and the coupled reach variants,
+  which run on the default).
 - Hex's cell-to-grid exchange runs on the GPU by default. The overlap
   weights stay on the device and nothing goes through the host at the LSM
   step. Its words match the host route's on the same machine: it sums in

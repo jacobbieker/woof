@@ -16,7 +16,8 @@ arrays WRF 4.7.1's HYDRO_ini otherwise faults on), and twice (variants
 routed by Muskingum-Cunge (channel_option 2) and Muskingum (1), the lake an
 outlet reach's level pool; the two reach variants are also built from WRF
 4.8.1's hydro/ (``build_coupled.sh ... wrf_481``: variants "reach481" and
-"musk481", run with ``version = "wrf_481"``), whose reach commit passes the
+"musk481", run on the default ``version = "wrf_481"``; the 4.7.1 variants
+pass ``version = "wrf_471"``), whose reach commit passes the
 lake's outflow on downstream; and once (variant "compound") as "reach" with
 compound_channel, Route_Link's TopWdth, TopWdthCC and nCC giving bankfull
 depths of a few centimetres, so the reaches overflow into the compound
@@ -138,7 +139,8 @@ def _coupled(tmp_path_factory, variant):
     return g, mod.WrfHydroCoupled(d / "hydro.namelist", ix=nx, jx=ny,
                                   zs=soil_centres(g.DZS), vegtyp=veg, soltyp=sol,
                                   hydro_dt=g.HYDRO_DT, start=datetime.datetime(2020, 1, 1),
-                                  version="wrf_481" if variant in WRF_481 else "wrf_471")
+                                  # the 4.8.1 variants run on the default tree (wrf_481)
+                                  **({} if variant in WRF_481 else {"version": "wrf_471"}))
 
 
 @pytest.mark.gpu

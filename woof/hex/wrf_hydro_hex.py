@@ -250,12 +250,12 @@ def _device_exchange(exchange, asked, fields=None):
 
 
 def attach(driver, cells, *, namelist, start_time, dzs, lsm, output_dir=None, gpu_exchange=True,
-           version="wrf_471"):
+           version="wrf_481"):
     """Couple the routing named by ``namelist`` to the hex column ``driver`` (cells ``cells``, a
     :class:`woof.hex.moving_remap.SphericalCells`); None, touching nothing, without a namelist.
     The exchange runs on the device (woof.hex.hydro_remap_gpu) unless ``gpu_exchange`` is false or no device
     route is available, which the log says.  ``version`` is the WRF-Hydro tree the routing follows
-    (woof.wrf_hydro_route.version: ``wrf_471``, the default, or ``wrf_481``)."""
+    (woof.wrf_hydro_route.version: ``wrf_481``, the default, or ``wrf_471``)."""
     if namelist is None:
         return None
     if int(lsm) not in LSM_PLANES:
