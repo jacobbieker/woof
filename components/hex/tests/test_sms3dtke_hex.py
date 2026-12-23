@@ -8,6 +8,8 @@ conservation, boundedness and positivity of the implicit solves.
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -20,6 +22,7 @@ from woof.hex.sms3dtke_hex import Sms3dtkeHex, Sms3dtkeSettings  # noqa: E402
 
 NZ = 24
 G = np.float32(9.81)
+SLOPE = np.float32(0.05)
 
 
 @pytest.fixture(scope="module")
@@ -124,15 +127,13 @@ def test_coefficients_and_tke_source_match_wrf_on_uniform_columns(mesh, geom):
     nlflux = np.zeros(NZ + 1, np.float32)
     nlflux[:6] = np.linspace(0.02, 0.0, 6)
     hpbl, ust, hfx, rho_zz = 1000.0, 0.35, 150.0, 1.1
-    fzm = np.full(NZ, 0.5, np.float32)
-    fzp = np.full(NZ, 0.5, np.float32)
     # Hex.
     for name in ("theta", "grad", "dlk", "d11", "d22", "d12", "d33", "d13", "d23"):
         x = np.asarray(prof[name])
         ws[name][:x.size] = _d(np.repeat(x[:, None], nc, axis=1))
     ws["rdzw"][:NZ] = _d(np.repeat(rdzw[:, None], nc, axis=1))
     ws["rdz"][...] = _d(np.repeat(rdz[:, None], nc, axis=1))
-    ws["slope"].fill(0)
+    ws["slope"].fill(SLOPE)  # a uniform tilt: WRF's face average equals the hex magnitude
     ws["hpbl"].fill(hpbl)
     ws["hfx"].fill(hfx)
     ws["nlflux"][...] = _d(np.repeat(nlflux[:, None], nc, axis=1))
@@ -143,8 +144,8 @@ def test_coefficients_and_tke_source_match_wrf_on_uniform_columns(mesh, geom):
     ucell, vcell = _d(col["u"]), _d(col["v"])
     tend = cp.zeros((NZ, nc), cp.float32)
     ops.tke_source(tke=tke, bn2=_d(np.repeat(prof["bn2"][:, None], nc, axis=1)), ucell=ucell,
-                   vcell=vcell, rho_zz=cp.full((NZ, nc), rho_zz, cp.float32), fzm=_d(fzm),
-                   fzp=_d(fzp), ust=cp.full(nc, ust, cp.float32), tend=tend, dt=10.0)
+                   vcell=vcell, rho_zz=cp.full((NZ, nc), rho_zz, cp.float32),
+                   ust=cp.full(nc, ust, cp.float32), tend=tend, dt=10.0)
     # WRF on a 3 x 3 periodic grid of the same column.
     ny = nx = 3
     def full(x):
@@ -155,7 +156,7 @@ def test_coefficients_and_tke_source_match_wrf_on_uniform_columns(mesh, geom):
 
     out = {n: cp.zeros((NZ, ny, nx), cp.float32) for n in ("kmh", "khh", "kmv", "khv", "meso")}
     msft = cp.ones((ny, nx), cp.float32)
-    zx = cp.zeros((NZ + 1, ny, nx + 1), cp.float32)
+    zx = cp.full((NZ + 1, ny, nx + 1), SLOPE, cp.float32)
     zy = cp.zeros((NZ + 1, ny + 1, nx), cp.float32)
     hp = cp.full((ny, nx), hpbl, cp.float32)
     get_kernel("km5", "km5_coefficients")(*_wrf_grid(nx, ny, NZ), (
@@ -416,6 +417,50 @@ def test_implicit_w_matches_wrf_for_the_same_rho_dz(mesh, geom):
     assert np.abs(expected).max() > 0
     np.testing.assert_allclose(_h(tend), np.repeat(expected[:, None], nc, axis=1), rtol=1e-4,
                                atol=1e-5 * np.abs(expected).max())
+    # Height-varying rho_zz: the w-level coupling is fzm rho_zz(k) + fzp rho_zz(k-1).
+    rzz = 1.0 + 0.3 * (-1.0) ** np.arange(NZ)
+    kr = kmh.astype(np.float64) * col["rho"][:, 0]
+
+    def reference(rzw):
+        n = NZ - 1
+        m = np.zeros((n, n))
+        for i, k in enumerate(range(1, NZ)):
+            rz = rdzu[k] / rzw[k]
+            lo, hi = rz * rdzw[k - 1] * kr[k - 1] * dt, rz * rdzw[k] * kr[k] * dt
+            m[i, i] = 1 + lo + hi
+            if i > 0:
+                m[i, i - 1] = -lo
+            if i < n - 1:
+                m[i, i + 1] = -hi
+        out = np.zeros(NZ + 1)
+        out[1:NZ] = rzw[1:NZ] * (np.linalg.solve(m, wv[1:NZ].astype(np.float64)) - wv[1:NZ]) / dt
+        return out
+
+    ref = reference(np.r_[0.0, fzm[1:NZ] * rzz[1:] + fzp[1:NZ] * rzz[:-1], 0.0])
+    swapped = reference(np.r_[0.0, fzp[1:NZ] * rzz[1:] + fzm[1:NZ] * rzz[:-1], 0.0])
+    tend = cp.zeros((NZ + 1, nc), cp.float32)
+    ops.implicit_w(rep(wv), tend, rho_zz=rep(rzz), rdzu_zeta=_d(rdzu), fzm=_d(fzm), fzp=_d(fzp), dt=dt)
+    got = _h(tend)[:, 0]
+    # float32 x_new - x cancels where the tendency is small: the tolerance is on the column maximum.
+    atol = 5e-4 * np.abs(ref).max()
+    np.testing.assert_allclose(_h(tend), np.repeat(ref[:, None], nc, axis=1), rtol=1e-4, atol=atol)
+    assert np.abs(got - swapped).max() > 20 * atol  # the weights' order is visible
+
+
+def test_closed_mesh_and_edge_sign(mesh, geom):
+    a = dict(mesh.arrays)
+    a.setdefault("angleEdge", _angle_edge(a))
+    ops = _ops(mesh, geom)
+    coe, eoc, nec = a["cellsOnEdge"], a["edgesOnCell"], a["nEdgesOnCell"]
+    sign = _h(ops.edge_sign)
+    for c in range(nec.size):
+        for s in range(nec[c]):
+            assert sign[c, s] == (1.0 if coe[eoc[c, s], 0] == c else -1.0)
+        assert np.all(sign[c, nec[c]:] == 0)
+    open_mesh = SimpleNamespace(arrays={**a, "cellsOnEdge": np.where(
+        np.arange(coe.shape[0])[:, None] == eoc[0, 0], np.array([[0, -1]]), coe)})
+    with pytest.raises(ValueError, match="closed"):
+        _ops(open_mesh, geom)
 
 
 def test_horizontal_scalar_is_the_mpas_del2_form_and_conserves(mesh, geom):

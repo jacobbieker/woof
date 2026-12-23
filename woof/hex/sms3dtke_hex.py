@@ -165,13 +165,13 @@ class Sms3dtkeHex:
             self.msft, w["hpbl"], w["dlk"], w["kmh"], w["khh"], w["kmv"], w["khv"], w["kmv_meso"],
             F32(s.c_s), F32(s.c_k), F32(1 / 3), F32(s.tke_seed), I32(self.nz), I32(self.nc)))
 
-    def tke_source(self, *, tke, bn2, ucell, vcell, rho_zz, fzm, fzp, ust, tend, dt):
+    def tke_source(self, *, tke, bn2, ucell, vcell, rho_zz, ust, tend, dt):
         """Adds rho_zz times shear + buoyancy production into ``tend`` (nz, nc)."""
         s, w = self.settings, self.ws
         grid, block = self._cells(self.nz)
         _hex("km5h_tke_source")(grid, block, (
             w["theta"], tke, bn2, *(w[x] for x in ("d11", "d22", "d33", "d12", "d13", "d23")),
-            ucell, vcell, w["kmh"], w["kmv"], w["khv"], rho_zz, w["rdzw"], fzm, fzp, self.msft,
+            ucell, vcell, w["kmh"], w["kmv"], w["khv"], rho_zz, w["rdzw"], self.msft,
             ust, w["hfx"], w["qv"], w["rho"], w["nlflux"], w["hpbl"], w["dlk"], w["l_diss"], tend,
             F32(dt), F32(s.c_k), F32(s.tke_drag_coefficient), F32(s.tke_heat_flux), I32(s.isfflx),
             I32(self.nz), I32(self.nc)))
@@ -217,8 +217,8 @@ class Sms3dtkeHex:
         self.columns(tke=tke, ust=ust, hfx=hfx, br=br, rmol=rmol, wspd=wspd)
         self.deformation(u=u, v=v, w=w, ucell=ucell, vcell=vcell, zgrid=zgrid)
         self.coefficients(tke=tke)
-        self.tke_source(tke=tke, bn2=bn2, ucell=ucell, vcell=vcell, rho_zz=rho_zz, fzm=fzm,
-                        fzp=fzp, ust=ust, tend=tke_tend, dt=dt)
+        self.tke_source(tke=tke, bn2=bn2, ucell=ucell, vcell=vcell, rho_zz=rho_zz, ust=ust,
+                        tend=tke_tend, dt=dt)
 
 
 __all__ = ["Sms3dtkeHex", "Sms3dtkeSettings", "UNMIXED_SCALARS"]

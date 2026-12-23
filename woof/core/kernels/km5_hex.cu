@@ -135,14 +135,14 @@ extern "C" __global__ void km5h_coefficients(
 
 // tke_rhs (km5_tke_source) on the cell: the mass coupling is rho_zz. WRF
 // holds d13/d23 at w-levels (zero at the surface and top planes) and averages
-// the squares of planes k and k+1; hex forms those planes from its mass-level
-// values with fzm/fzp. The k = 0 drag term reads w-level 1, as WRF's does.
+// the squares of planes k and k+1; hex's km5h_deform writes the same planes.
+// The k = 0 drag term reads w-level 1, as WRF's does.
 extern "C" __global__ void km5h_tke_source(
     const float* theta,const float* tke,const float* bn2,
     const float* d11,const float* d22,const float* d33,const float* d12,
     const float* d13,const float* d23,const float* ucell,const float* vcell,
     const float* kmh,const float* kmv,const float* khv,const float* rho_zz,
-    const float* rdzw,const float* fzm,const float* fzp,const float* msft,
+    const float* rdzw,const float* msft,
     const float* ust,const float* hfx,const float* qv,const float* rho,
     const float* nlflux,const float* hpbl,const float* dlk,float* l_diss,
     float* tend,float dt,float c_k,float cd0,float heat_flux,int isfflx,

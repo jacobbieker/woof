@@ -68,7 +68,8 @@ No MPAS oracle exists, so nothing here is word-exact against a reference.
 2. Horizontally uniform columns. With no horizontal gradients the C-grid
    averages equal the cell values, so the hex coefficients, TKE source and
    implicit solves must match the WRF kernels on the same column to float32
-   rounding of the metric (rtol 1e-5), given the same rho dz per layer.
+   rounding of the metric (rtol 2e-5 for coefficients and the TKE source,
+   1e-4 for the implicit solves), given the same rho dz per layer.
 3. Analytic operators. Deformation of linear winds on a planar hexagonal
    mesh is exact; `|grad z|` of a tilted plane is exact; the implicit
    tridiagonal solves preserve a uniform profile with zero fluxes, conserve
