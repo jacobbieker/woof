@@ -50,9 +50,11 @@ ATTR = "_mp_fall_through"
 
 #: Species that fall, per scheme that can be measured, and their numbers.
 _ALL = ("qc", "qi", "qs", "qg", "qr")
-FALLING = {1: ("qr",), 6: ("qr", "qs", "qg", "qi"), 16: ("qr", "qs", "qg", "qi"), 8: _ALL, 10: _ALL, 28: _ALL, 38: _ALL}
+FALLING = {1: ("qr",), 6: ("qr", "qs", "qg", "qi"), 16: ("qr", "qs", "qg", "qi"),
+           14: ("qr", "qs", "qi"), 26: ("qr", "qs", "qg", "qh", "qi"), 8: _ALL, 10: _ALL, 28: _ALL, 38: _ALL}
 #: Morrison's droplet number is a constant of the scheme and does not fall.
-NUMBER_OF = {1: {}, 6: {}, 16: {"qr": "nr"}, 8: {"qi": "ni", "qr": "nr"},
+NUMBER_OF = {1: {}, 6: {}, 14: {"qr": "nr"}, 16: {"qr": "nr"}, 26: {"qr": "nr"},
+             8: {"qi": "ni", "qr": "nr"},
              10: {"qi": "ni", "qs": "ns", "qg": "ng", "qr": "nr"},
              28: {"qc": "nc", "qi": "ni", "qr": "nr"},
              38: {"qc": "nc", "qi": "ni", "qg": "ng", "qr": "nr"}}
@@ -66,9 +68,9 @@ def fields_of(mp: int) -> tuple:
 
 
 #: Schemes whose own column kernel sums the fallout, in :func:`fields_of`'s order.
-INLINE = (6, 16)
+INLINE = (6, 14, 16, 26)
 #: Carried when the key is set, and not by default: no storm budget yet.
-NOT_BY_DEFAULT = (16,)
+NOT_BY_DEFAULT = (14, 16, 26)
 #: The parent-state attribute that holds that kernel's arrays.
 INLINE_ATTR = "_mp_fall_inline"
 #: Set on a band's state when that kernel must keep what falls in its top levels.
@@ -89,11 +91,11 @@ LFUS = 2.834e6 - 2.5e6
 def refuse(pcfg, ccfg) -> None:
     """Refuse, by name, a pair whose fallout is not measured or not taken."""
     pair = (int(pcfg.mp_physics), int(ccfg.mp_physics))
-    if pair not in ((1, 1), (6, 6), (8, 8), (8, 1), (10, 10), (16, 16), (28, 28), (38, 38)):
+    if pair not in ((1, 1), (6, 6), (8, 8), (8, 1), (10, 10), (14, 14), (16, 16), (26, 26), (28, 28), (38, 38)):
         raise PartialNestRefused(
             f"carry_fallout with mp_physics {pair[1]} in the band under {pair[0]}: "
-            "carried for Thompson (8, 28, 38), Morrison (10), WSM6 (6), WDM6 (16) or Kessler (1) in both, "
-            "and for Kessler under Thompson (8)")
+            "carried for Thompson (8, 28, 38), Morrison (10), WSM6 (6), WDM5 (14), "
+            "WDM6 (16), WDM7 (26) or Kessler (1) in both, and for Kessler under Thompson (8)")
     if pair[0] in (28, 38) and getattr(pcfg, "thompson_version", "wrf_461") == "wrf_39_noaa":
         raise PartialNestRefused(
             "carry_fallout with thompson_version = 'wrf_39_noaa' and mp_physics 28: its "

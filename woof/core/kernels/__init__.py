@@ -2020,9 +2020,10 @@ def module_source_int_defines(
                 + _unit_text(name, kernel_dir, fast_libm=use_fast_libm))
     source = (_preamble(kernel_dir)
               + _extra_header_text(name, kernel_dir, fast_libm=use_fast_libm)
-              + prefix + "\n" + wdm_band_text(name, wsm6_open_top_text(name, wsm6_fall_text(name, vinterp_ground_floor_text(name, time_reversed_upwind(name, lift_in_file_limits(
+              + prefix + "\n" + wsm6_open_top_text(name, wsm6_fall_text(name, vinterp_ground_floor_text(name, time_reversed_upwind(name, lift_in_file_limits(
                   acoustic_deep_text(name, _unit_text(name, kernel_dir, fast_libm=use_fast_libm), defines),
-                  defines), defines), defines), defines), defines), defines))
+                  defines), defines), defines), defines), defines))
+    source = wdm_band_text(name, source, defines)
     from woof.core.kernel_shape import specialize_source
     source = specialize_source(name, source, tuple(defines))
     given = dict(defines)
@@ -2325,6 +2326,64 @@ WDM_FALL_EDITS = {"wdm6": (
      f"    {_WDM_FALL_ARGS})\n"),
     ("                     delt, hail_opt, nz, stride, col, lane);\n",
      "                     delt, hail_opt, nz, stride, col, lane,\n"
+     "                     fall_level, fall_mass, fallout);\n"),
+), "wdm5": (
+    ("__device__ unsigned int wdm5_column_impl(\n",
+     _WDM_FALL_SUM + "__device__ unsigned int wdm5_column_impl(\n"),
+    ("    float delt, int nz, int stride, int col)\n{\n    if (!isfinite(delt)",
+     f"    float delt, int nz, int stride, int col, {_WDM_FALL_ARGS})\n{{\n"
+     "    const int kfall = fall_level[col];\n"
+     "    float fell[4] = {0.0f, 0.0f, 0.0f, 0.0f};\n"
+     "    if (!isfinite(delt)"),
+    ("        float fall_r = 0.0f;                           // fall(i,1,1)\n",
+     _wdm_fall("+", (0, "qr"), (3, "nr"))
+     + "        float fall_r = 0.0f;                           // fall(i,1,1)\n"),
+    ("        float delqrs2 = wdm5_sediment_snow<WDM5_KMAX>(\n",
+     _wdm_fall("-", (0, "qr"), (3, "nr")) + _wdm_fall("+", (1, "qs"))
+     + "        float delqrs2 = wdm5_sediment_snow<WDM5_KMAX>(\n"),
+    ("        float fall_s = delqrs2 / delz[0] / dtcld;     // :781\n",
+     _wdm_fall("-", (1, "qs"))
+     + "        float fall_s = delqrs2 / delz[0] / dtcld;     // :781\n"),
+    ("        float delqi = wdm_sediment_ice<WDM5_KMAX>(",
+     _wdm_fall("+", (2, "qi")) + "        float delqi = wdm_sediment_ice<WDM5_KMAX>("),
+    ("        float fall_c = delqi / delz[0] / dtcld;       // :865\n",
+     _wdm_fall("-", (2, "qi"))
+     + "        for (int n = 0; n < 4; ++n) fallout[col + n * stride] = fell[n];\n"
+     + "        float fall_c = delqi / delz[0] / dtcld;       // :865\n"),
+    ("    float delt, int nz, int ny, int nx, unsigned int *count_status)\n",
+     "    float delt, int nz, int ny, int nx, unsigned int *count_status,\n"
+     f"    {_WDM_FALL_ARGS})\n"),
+    ("        delt, nz, stride, col);\n",
+     "        delt, nz, stride, col, fall_level, fall_mass, fallout);\n"),
+), "wdm7": (
+    ("__device__ unsigned int wdm6_column_impl(\n",
+     _WDM_FALL_SUM + "__device__ unsigned int wdm6_column_impl(\n"),
+    ("    float delt, int hail_opt, int nz, int stride, int col)\n{\n",
+     "    float delt, int hail_opt, int nz, int stride, int col,\n"
+     f"    {_WDM_FALL_ARGS})\n{{\n"
+     "    const int kfall = fall_level[col];\n"
+     "    float fell[6] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};\n"),
+    ("        float fall_r_sfc = 0.0f;                   // fall(i,kts,1)\n",
+     _wdm_fall("+", (0, "qr"), (5, "nr"))
+     + "        float fall_r_sfc = 0.0f;                   // fall(i,kts,1)\n"),
+    ("        float ps_sfc_mass, pg_sfc_mass;\n",
+     _wdm_fall("-", (0, "qr"), (5, "nr"))
+     + _wdm_fall("+", (1, "qs"), (2, "qg"), (3, "qh"))
+     + "        float ps_sfc_mass, pg_sfc_mass;\n"),
+    ("                        / delz[0] / dtcld;                  // wdm7:897\n",
+     "                        / delz[0] / dtcld;                  // wdm7:897\n"
+     + _wdm_fall("-", (1, "qs"), (2, "qg"), (3, "qh"))),
+    ("            float pi_ice = wdm6_sediment_ice(",
+     _wdm_fall("+", (4, "qi")) + "            float pi_ice = wdm6_sediment_ice("),
+    ("            float fallc_sfc = pi_ice / delz[0] / dtcld;    // :981-983\n",
+     _wdm_fall("-", (4, "qi"))
+     + "        for (int n = 0; n < 6; ++n) fallout[col + n * stride] = fell[n];\n"
+     + "            float fallc_sfc = pi_ice / delz[0] / dtcld;    // :981-983\n"),
+    ("    float delt, int nz, int ny, int nx, unsigned int *count_status)\n",
+     "    float delt, int nz, int ny, int nx, unsigned int *count_status,\n"
+     f"    {_WDM_FALL_ARGS})\n"),
+    ("                     effc, effi, effs, delt, 0, nz, stride, col);\n",
+     "                     effc, effi, effs, delt, 0, nz, stride, col,\n"
      "                     fall_level, fall_mass, fallout);\n"),
 )}
 WDM_OPEN_TOP_EDIT = (
