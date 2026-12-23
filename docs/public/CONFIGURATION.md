@@ -770,8 +770,11 @@ profile with a gamma function that overflows once the layers near the
 downdraft's start are thinner than about a tenth, in pressure, of the depth
 below it, and the column's tendencies are then NaN. With `true` a
 product that does not overflow takes its place, only in those columns; every
-other column keeps WRF's words. The profile is divided by its maximum
-afterwards, so the size of the constant does not matter. Off, and in exact mode, the column is NaN as
+other column keeps WRF's words. It is not WRF's constant, but the profile is
+divided by its maximum afterwards, so its size cancels to rounding. Used in
+every column as a test, it moved the tendencies of columns that WRF finishes by
+about 2e-5 of the column's largest value at 49 levels and by up to 3e-4 on
+grids of 256 to 1,024. Off, and in exact mode, the column is NaN as
 in WRF. It is not a WRF namelist key; set it in the TOML.
 
 `rhs_ph_specified_x_fourth` (default `true` in correct mode, `false` in exact mode or with the correction umbrella off; finding FQ17) is a correction
