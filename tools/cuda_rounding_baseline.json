@@ -6243,7 +6243,7 @@
    },
    {
     "file": "woof/core/column_workspace.py",
-    "sha256": "611ab0d1cf175b1b964adf5db3f81beb79e923bbcfea0392ae6431eec8dcc4bf"
+    "sha256": "8c7d89b8607292fd419d800dc7c7ce322659629421e8782710806baafeda9870"
    },
    {
     "file": "woof/core/cr_cbrt.py",
@@ -6531,7 +6531,7 @@
    },
    {
     "file": "woof/core/preflight.py",
-    "sha256": "96580b4a466a86801c7cc069998befebab0ae849d27ce16f3f37c380e4d4db28"
+    "sha256": "98388088b0f70ec601c8d278e61ef53ce3499292f872a0c28f2e58c989a6625f"
    },
    {
     "file": "woof/core/refl.py",
@@ -6743,7 +6743,7 @@
    },
    {
     "file": "woof/core/wsm_family.py",
-    "sha256": "167532446cb83ad643703c860ee3fa8ba748fafcf8f36563b26b729ac80a4d7c"
+    "sha256": "031046a52421798be334175c8d3c0a216cceab8a57ab25ddc41894075c05d826"
    },
    {
     "file": "woof/da/fixed_order_gemm.py",
