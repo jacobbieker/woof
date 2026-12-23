@@ -150,19 +150,35 @@ def test_the_wrf_hydro_driver_is_wrf_lsm_built_with_wrf_hydro():
 
 
 @requires_gpu
-def test_run_mpas_surface_updates_the_planes_in_place_on_land_only():
-    """The pool-level entry: planes go in as cell rows and come back written on land, untouched on water."""
+def test_the_cell_planes_go_in_and_come_back_on_the_slice_the_slot_runs():
+    """run_mpas_surface's plane path (noah_v842.replay_driver_planes): the planes are cell rows of the whole
+    pool, the slot runs cells ``start:start+count``; their slice comes back with the exchange buffer's words,
+    the cells outside it and the land-less columns are untouched."""
     import cupy as cp
     from woof.hex.mpasphys import noah_v842
     rows = _rows("noah-lsm-wrf-hydro.csv")
     x, ix, slot = _pack(rows)
-    hydro = cp.asarray(np.asarray([[F32(row[k]) for k in ("sfcheadrt_in", "infxsrt_in", "soldrain_in")]
-                                   for row in rows], F32))
-    expected = hydro.copy()
-    noah_v842.replay_columns("driver", cp.asarray(x), cp.asarray(ix), _tables(), hydro=expected)
+    n, start = len(rows), 7
+    inputs = np.asarray([[F32(row[k]) for k in ("sfcheadrt_in", "infxsrt_in", "soldrain_in")] for row in rows], F32)
+    # the reference: the exchange buffer straight through the entry
+    buffer = cp.asarray(inputs)
+    noah_v842.replay_columns("driver", cp.asarray(x), cp.asarray(ix), _tables(), hydro=buffer)
+    want = cp.asnumpy(buffer)
+    # the planes: (1, start + n + 3) rows with sentinels outside the slot's cells
+    total = start + n + 3
+    planes = {}
+    for k, name in enumerate(("sfcheadrt", "infxsrt", "soldrain")):
+        row = np.full((1, total), F32(-99.0 - k), F32)
+        row[0, start:start + n] = inputs[:, k]
+        planes[name] = cp.asarray(row)
+    status = noah_v842.replay_driver_planes(cp.asarray(x), cp.asarray(ix), _tables(), planes, ncells=total,
+                                            start=start, count=n)
+    assert not cp.asnumpy(status)[_graded(rows)].any()
+    for k, name in enumerate(("sfcheadrt", "infxsrt", "soldrain")):
+        got = cp.asnumpy(planes[name])[0]
+        assert got[start:start + n].tobytes() == want[:, k].tobytes(), name
+        assert np.all(got[:start] == F32(-99.0 - k)) and np.all(got[start + n:] == F32(-99.0 - k)), name
     land = np.asarray([F32(r["xland"]) < 1.5 and F32(r["xice"]) < 0.5 and int(r["ivgtyp"]) != FIXTURE_ISICE
                        for r in rows])
-    got = cp.asnumpy(expected)
-    sentinel = cp.asnumpy(hydro)
-    assert np.array_equal(got[~land], sentinel[~land])
-    assert np.all(got[land & _graded(rows), 1:] >= 0.0)
+    assert np.array_equal(want[~land], inputs[~land])
+    assert not np.array_equal(want[land], inputs[land])

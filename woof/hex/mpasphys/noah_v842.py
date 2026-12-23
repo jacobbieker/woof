@@ -3679,6 +3679,18 @@ def run_mpas_surface(fields, tables, *, dt_pbl, itimestep, isurban, isice,
             locations = cp.empty((count,2),dtype=cp.int32)
             locations[:,0] = cp.arange(start+1,start+count+1,dtype=cp.int32)
             locations[:,1] = 1
+    status = replay_driver_planes(x, ix, tables, wrf_hydro, ncells=ncells, start=start, count=count,
+                                  stream=stream, locations=locations, module_locations=module_locations)
+    _module().get_function('noah_to_mpas')(grid,(64,),
+        (x,status,*(fields[k] for k in _MPAS_OUTPUT_FIELDS),np.int32(start),np.int32(count)),stream=stream)
+    return status
+
+
+def replay_driver_planes(x, ix, tables, wrf_hydro, *, ncells, start, count, stream=None,
+                         locations=None, module_locations=None):
+    """The driver entry on packed columns ``start:start+count`` of ``ncells`` cells; with ``wrf_hydro`` (the
+    WRF_HYDRO cell planes) the planes' slice is packed into the exchange buffer and written back after."""
+    import cupy as cp
     hydro = None
     if wrf_hydro is not None:
         from .noah_wrf_hydro_v842 import HYDRO_COLUMNS
@@ -3691,8 +3703,6 @@ def run_mpas_surface(fields, tables, *, dt_pbl, itimestep, isurban, isice,
         with stream or cp.cuda.get_current_stream():
             for column, plane in enumerate(planes):
                 plane[start:start+count] = hydro[:, column]
-    _module().get_function('noah_to_mpas')(grid,(64,),
-        (x,status,*(fields[k] for k in _MPAS_OUTPUT_FIELDS),np.int32(start),np.int32(count)),stream=stream)
     return status
 
 

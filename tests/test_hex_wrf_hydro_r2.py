@@ -129,7 +129,7 @@ def test_the_closed_loop_agrees_with_the_hex_woof_route_and_conserves(tmp_path, 
     import test_hex_wrf_hydro_gpu as r1
     from woof.core.noah import launch_noah, load_tables, pack_params
     from woof.hex.hydro_remap import mesh_cells
-    from woof.hex.mpasphys.noah_v842 import replay_columns
+    from woof.hex.mpasphys.noah_v842 import replay_driver_planes
     from woof.hex.mpasphys.wrf_hydro_v842 import WrfHydroService
     from woof.hex.wrf_hydro_hex import attach
     from woof.verify.noah_oracle import (FIXTURE_DT, FIXTURE_DZS, FIXTURE_ISICE, FIXTURE_ISURBAN,
@@ -181,12 +181,8 @@ def test_the_closed_loop_agrees_with_the_hex_woof_route_and_conserves(tmp_path, 
         if first:
             assert set(planes) == {"sfcheadrt", "infxsrt", "soldrain"}
             first = False
-        hydro = cp.ascontiguousarray(cp.stack([planes[n].reshape(-1) for n in ("sfcheadrt", "infxsrt", "soldrain")],
-                                              axis=1))
-        status = replay_columns("driver", x, ix, tables, hydro=hydro)
+        status = replay_driver_planes(x, ix, tables, planes, ncells=nc, start=0, count=nc)
         assert not cp.asnumpy(status).any()
-        for k, name in enumerate(("sfcheadrt", "infxsrt", "soldrain")):
-            planes[name][0, :] = hydro[:, k]
         for name in ("smois", "sh2o"):
             pools[name][...] = x[:, soil(name.upper())].T
         service.step(SimpleNamespace(slot=None))

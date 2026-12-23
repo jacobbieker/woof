@@ -2484,7 +2484,8 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
         # --wrf-hydro (opt-in): the routing coupled to Noah through the conservative cell <-> grid exchange.
         from .wrf_hydro_v842 import attach as attach_wrf_hydro
         wrf_hydro = attach_wrf_hydro(session, mesh, start=start,
-                                     scheme=str(config.selectors.get('land_surface', 'off')))
+                                     scheme=str(config.selectors.get('land_surface', 'off')),
+                                     solve_cells=layout.dimensions['nCellsSolve'])
         if wrf_hydro is not None:
             receipt['wrf_hydro'] = wrf_hydro
         if limited_area:

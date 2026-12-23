@@ -131,7 +131,7 @@ class WrfHydroService:
         return {OPERATION: self.step}
 
 
-def attach(session, mesh, *, start, scheme) -> dict | None:
+def attach(session, mesh, *, start, scheme, solve_cells=None) -> dict | None:
     """Put the coupling on ``session`` (its ``wrf_hydro_service`` and the ``wrf_hydro`` glue) when the launch
     asks for it (woof.wrf_hydro_route.configured); None, touching nothing, otherwise."""
     from woof.wrf_hydro_route import configured
@@ -144,8 +144,13 @@ def attach(session, mesh, *, start, scheme) -> dict | None:
     from woof import optin
     optin.load("wrf_hydro")  # the opt-in's refusal, by name, before the first step
     from ..hydro_remap import mesh_cells
+    cells = mesh_cells(mesh)
+    if solve_cells is not None and int(solve_cells) not in (len(cells.area), len(cells.area) + 1):
+        raise ValueError(f"--wrf-hydro: the land surface runs on {int(solve_cells)} owned cells and the exchange "
+                         f"is built on the mesh's {len(cells.area)}; a limited-area mesh whose owned cells are not "
+                         "its cells is not coupled yet")
     when = datetime.strptime(str(start).strip(), "%Y-%m-%d_%H:%M:%S")
-    service = WrfHydroService(session, mesh_cells(mesh), namelist=namelist, start=when,
+    service = WrfHydroService(session, cells, namelist=namelist, start=when,
                               lsm=SCHEMES[scheme])
     session.wrf_hydro_service = service
     session.hooks.external.update(service.callbacks())
