@@ -68,38 +68,85 @@ def test_a_new_array_at_a_freed_address_is_copied():
     plan = _plan(src, dst)
     plan.execute(src, dst)
     _check(src, dst)
-    address = src["a"].data.ptr
-    del src["a"]
+    address = src.pop("a").data.ptr
     kept = []                   # the pool gives the block back to a request of its size
-    while True:
+    for _ in range(64):
         fresh = cp.full((3, 5, 8), 7.0, dtype=np.float32)
-        if fresh.data.ptr == address or len(kept) == 64:
+        if fresh.data.ptr == address:
             break
         kept.append(fresh)
+    assert fresh.data.ptr == address
     src["a"] = fresh
     plan.execute(src, dst)
     _check(src, dst)
 
 
 @requires_gpu
-def test_a_replaced_ring_carrier_is_saved_and_patched():
+def test_a_pinned_plan_follows_its_host_arrays_and_still_refuses_pageable():
+    from tilestream.spec import plan_tiles
+
+    n, tile_n, halo = 144, 48, 16
+    spec = next(s for s in plan_tiles(n, n, tile_n, tile_n, halo=halo)
+                if (s.i0, s.j0) == (tile_n, tile_n))        # no window edge on the domain's
+    window = (slice(None), slice(spec.cj0, spec.cj0 + spec.cny),
+              slice(spec.ci0, spec.ci0 + spec.cnx))
+    whole = (slice(None), slice(spec.j0, spec.j1), slice(spec.i0, spec.i1))
+    inner = (slice(None), slice(spec.j0 - spec.cj0, spec.j1 - spec.cj0),
+             slice(spec.i0 - spec.ci0, spec.i1 - spec.ci0))
+    rng = np.random.default_rng(3)
+    plans = set()
+    for _ in range(2):          # the second pass holds other arrays of the same kind
+        store = {"t": G.pinned_empty((3, n, n), np.float32)}
+        tile = {"t": cp.zeros((3, spec.cny, spec.cnx), dtype=np.float32)}
+        for _again in range(2):
+            store["t"][:] = rng.random((3, n, n), dtype=np.float32)
+            plan = G.make_plan(store, tile, spec, "gather")
+            plan.execute(store, tile)
+            cp.cuda.Device().synchronize()
+            assert cp.asnumpy(tile["t"]).tobytes() == store["t"][window].tobytes()
+            plans.add(id(plan))
+        want = store["t"].copy()
+        tile["t"] += 1
+        want[whole] = cp.asnumpy(tile["t"])[inner]
+        G.make_plan(tile, store, spec, "scatter").execute(tile, store)
+        cp.cuda.Device().synchronize()
+        assert store["t"].tobytes() == want.tobytes()
+    assert len(plans) == 1
+    with pytest.raises(G.PageableHostMemoryError):
+        G.make_plan({"t": want}, tile, spec, "gather")
+
+
+@requires_gpu
+@pytest.mark.parametrize("home", ["host", "device"])
+def test_replaced_ring_carriers_are_saved_and_patched(home):
     from tilestream import rings
 
-    band = G.pinned_empty((3, 5, 2), np.float32)
-    kind = {"save": G._memcpy_kind(True, False), "patch": G._memcpy_kind(False, True)}
-    lists = {d: rings._BlockList(d, [("a", (3, 5, 8), [
-        rings._Blk(band, (3, 5, 8), 4, kind[d], 0, 6, 0, 0, 5, 2, 3)])]) for d in kind}
+    host = home == "host"
+    empty = G.pinned_empty if host else cp.empty
+    kind = {"save": G._memcpy_kind(True, not host), "patch": G._memcpy_kind(not host, True)}
+    shapes = {"a": (3, 5, 8), "b": (2, 5, 9)}
+    # Two bands of "a", one of "b".
+    bands = [("a", 0, 2), ("a", 6, 2), ("b", 4, 3)]
+    views = [empty((shapes[n][0], 5, w), np.float32) for n, _x, w in bands]
+    lists = {d: rings._BlockList(d, [(name, shape, [
+        rings._Blk(view, shape, 4, kind[d], 0, x, 0, 0, 5, w, shape[0])
+        for view, (n, x, w) in zip(views, bands) if n == name])
+        for name, shape in shapes.items()]) for d in kind}
     stream = cp.cuda.get_current_stream()
     for seed in (1, 2):         # the second pass holds other arrays
-        first, second = _case(seed)[0], {"a": cp.zeros((3, 5, 8), dtype=np.float32)}
+        rng = np.random.default_rng(seed)
+        first = {n: cp.asarray(rng.random(s, dtype=np.float32)) for n, s in shapes.items()}
+        second = {n: cp.zeros(s, dtype=np.float32) for n, s in shapes.items()}
         lists["save"].execute(first, stream)
         lists["patch"].execute(second, stream)
         stream.synchronize()
-        want = np.zeros((3, 5, 8), np.float32)
-        want[..., 6:] = cp.asnumpy(first["a"])[..., 6:]
-        assert cp.asnumpy(second["a"]).tobytes() == want.tobytes()
+        want = {n: np.zeros(s, np.float32) for n, s in shapes.items()}
+        for n, x, w in bands:
+            want[n][..., x:x + w] = cp.asnumpy(first[n])[..., x:x + w]
+        for n in shapes:
+            assert cp.asnumpy(second[n]).tobytes() == want[n].tobytes(), n
     with pytest.raises(rings.RingError, match="no longer holds"):
-        lists["save"].execute({}, stream)
+        lists["save"].execute({"a": first["a"]}, stream)
 
 
 def test_the_table_holds_the_words_of_the_driver_struct():
