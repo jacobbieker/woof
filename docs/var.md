@@ -1134,7 +1134,7 @@ and not word for word:
 | run | `J0`, woof / WRFDA | first gradient norm | final `J`, woof / WRFDA | iterations |
 |---|---|---|---|---|
 | hybrid, no radar | 57236.80 / 57214.72 (+0.04%) | +11.8% | 35392.39 / 35379.89 (+0.04%) | 45 / 41 |
-| radar | 69702.37 / 69675.91 (+0.04%) | +9.7% | 47543.30 / 47553.45 (-0.02%) | 42 / 35 |
+| radar | 69698.03 / 69675.91 (+0.03%) | +9.7% | 47539.29 / 47553.45 (-0.03%) | 42 / 35 |
 | hybrid and radar | HYBRADAR_ROW |
 
 The gradient's difference is the plain 4D-Var's too (8.6% without radar or ensemble): it comes from the linear model, not
