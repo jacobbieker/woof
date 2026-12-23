@@ -229,23 +229,31 @@ def launch_morrison_aero(th, qv, qc, qr, qi, qs, qg, ni, ns, nr, ng, nc,
     kc = _device_constants(morr_rimed_ice, activation_temperature)
     f32 = np.float32
 
-    process = _kernel("morrison_aero_process", nz, activation_temperature, vapour_limit=vapour_limit)
+    process = _kernel("morrison_aero_process", nz, activation_temperature)
     sediment = _kernel("morrison_aero_sediment", nz, activation_temperature, positive_sedimentation)
-    finalize = _kernel("morrison_aero_finalize", nz, activation_temperature, vapour_limit=vapour_limit)
+    finalize = _kernel("morrison_aero_finalize", nz, activation_temperature)
     cell_blocks = (ncell + _CELL_TPB - 1) // _CELL_TPB
     warps = (ncol + _COLUMNS_PER_WARP - 1) // _COLUMNS_PER_WARP
     sediment_blocks = (warps * 32 + _SEDIMENT_TPB - 1) // _SEDIMENT_TPB
 
-    process((cell_blocks,), (_CELL_TPB,),
-            (th, qv, qc, qr, qi, qs, qg, ni, ns, nr, ng, nc, pii, pres,
-             w if w is not None else dummy,
-             kzh_up if kzh_up is not None else dummy,
-             qrcuten if has_cu else dummy, qscuten if has_cu else dummy,
-             qicuten if has_cu else dummy,
-             aerocu if aerocu is not None else dummy,
-             ccn if ccn is not None else dummy, scratch, kc,
-             f32(dt), f32(aercu_fct), np.int32(aercu_opt),
-             np.int32(has_cu), np.int32(ncell)))
+    def run_process(kernel, cumulus):
+        kernel((cell_blocks,), (_CELL_TPB,),
+               (th, qv, qc, qr, qi, qs, qg, ni, ns, nr, ng, nc, pii, pres,
+                w if w is not None else dummy,
+                kzh_up if kzh_up is not None else dummy,
+                qrcuten if cumulus else dummy, qscuten if cumulus else dummy,
+                qicuten if cumulus else dummy,
+                aerocu if aerocu is not None else dummy,
+                ccn if ccn is not None else dummy, scratch, kc,
+                f32(dt), f32(aercu_fct), np.int32(aercu_opt),
+                np.int32(cumulus), np.int32(ncell)))
+
+    run_process(process, has_cu)
+    if vapour_limit:
+        # WRF's kernels are the same with the limit on or off; these passes
+        # touch only cells with negative vapour.  The first pass has already
+        # added the cumulus numbers.
+        run_process(_kernel("morrison_aero_process", nz, activation_temperature, vapour_limit=True), False)
     if aercu_opt == 2:
         _check_activation_status(scratch[21])
     sediment((sediment_blocks,), (_SEDIMENT_TPB,),
@@ -260,6 +268,9 @@ def launch_morrison_aero(th, qv, qc, qr, qi, qs, qg, ni, ns, nr, ng, nc,
               outputs["effr"], radiation["efcg"], radiation["efig"],
               radiation["efsg"], radiation["wact"], scratch, kc,
               f32(dt), np.int32(aercu_opt), np.int32(ncell), np.int32(ncol)))
+    if vapour_limit:
+        _kernel("morrison_aero_vapour_residue", nz, activation_temperature, vapour_limit=True)(
+            (cell_blocks,), (_CELL_TPB,), (th, qv, qc, qr, qi, qs, qg, pii, scratch, np.int32(ncell)))
     return scratch
 
 
