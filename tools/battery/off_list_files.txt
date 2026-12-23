@@ -314,6 +314,7 @@ tests/test_hex_shared_kernel_images.py  # fork-only test; runs on the fork legs,
 tests/test_hex_snow_tinit_default.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hex_solar_run_length.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hex_solar_sites.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_solar_sites_v842.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hex_solar_varres_gpu.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hex_spacewx_history_writer.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hex_subcycle_graph_keys.py  # fork-only test; runs on the fork legs, on no upstream battery list yet

@@ -10444,7 +10444,7 @@ SCRATCH_SLOT_LIFETIME_AUDIT = (
         "woof/core/nest_interp.py:NestRegistration.device_tables",
         "setup geometry is bound once and reused by every force"),
     ScratchSlotLifetime(
-        ("nest_held_rain_mark",), "carrying",
+        ("nest_held_rain_mark", "nest_held_snow_mark"), "carrying",
         "woof/core/nest_held.py:mark_rain,deliver_rain",
         "the nest's rain total at FORCE is read at its feedback, after its "
         "own steps"),

@@ -3202,8 +3202,9 @@ class RunConfig:
     #: last, keyword-only, absent from the restart identity when false.
     cumulus_cell_dx: bool = _config_field(default=False, kw_only=True)
     # A two-way Kessler nest carries no ice, so its feedback wrote its
-    # Thompson parent's ice as zero inside the nest.  True leaves the parent
-    # its ice and holds the parent's microphysics on the fed-back columns
+    # Thompson parent's ice as zero inside the nest; a WSM5 nest did the same
+    # to any parent's graupel and hail.  True leaves the parent
+    # its own and holds the parent's microphysics on the fed-back columns
     # (woof/core/nest_held.py), or it would freeze the nest's supercooled
     # water every step, keep it as ice and be handed the water again.  WRF
     # has no such pair (it gives every domain the innermost mp_physics).
@@ -3213,8 +3214,8 @@ class RunConfig:
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
     #: Hex meshes: which column physics reads each cell's own spacing instead
     #: of the mesh's one nominal ``dx`` (woof.core.physics_cell_dx).  Unset:
-    #: the YSU drag (gwd_opt = 1), as MPAS does, in correct and exact mode.  False:
-    #: none, the rule before 2026-12-22.  True: every scheme it serves.  A
+    #: the orographic drag, as MPAS does, in correct and exact mode.  False:
+    #: none, the rule before 2026-12-23.  True: every scheme it serves.  A
     #: lat-lon grid has one dx and takes neither value.  Appended last,
     #: keyword-only, absent from every identity when unset.
     physics_cell_dx: bool | None = _config_field(default=None, kw_only=True)
