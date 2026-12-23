@@ -1,13 +1,8 @@
 # Moving nests: a fine region that follows a storm
 
-**Known problem, with an opt-in fix (22 Dec 2026).** The time stepping a moving region runs on grows grid-scale noise where cells of
-two time steps meet, near the model top. It was seen on a 120 km global mesh with 55 levels and steps of 90 and
-180 s: over the top five levels, cell-to-cell noise in theta on the rings of cells at the boundary
-reached 0.94 K rms after 1 h (0.73 K with one step for all cells) and 3.7 K after 3 h (0.4 K), with single values up to
-39 K and 46 m/s. The fine class of that mesh was many small patches. With
-an MPAS suite, `--cards 2` or more gives every cell one step and has no such boundaries; with the WOOF physics a
-moving region has no such option. `WOOF_HEX_LTS_INTERFACE_DAMPING=off` takes away the cause on either; see
-`fullstep-local-timestep.md`. It has not been run on a moving region yet.
+A moving region runs on time-step classes. Since 23 Dec 2026 the divergence damping is off on the edges between two
+classes, which took away grid-scale noise there near the model top; runs from before have it. Figures, and which earlier
+results it touches: `fullstep-local-timestep.md`.
 
 `woof hex moving` keeps a fine region (for example 3 km, about 450 km in radius) inside a coarse
 global mesh (for example 48 km) on a moving storm. It is something MPAS-Atmosphere does not have.
@@ -96,7 +91,9 @@ woof hex moving fixed   --case CASE.json --casedir case/ --out fixed/ --hours 48
   `physics_args`; `--cards` refuses that by name.
 - `--scripted-track` replaces the tracker's fixes, never the policy. It is for machinery tests, and
   the receipt says so.
-- `--resume` continues a run whose controller died.
+- `--resume` continues a run whose controller died. It starts from the newest recovery seal
+  (`--seal-every-hours`) of the forecast that was running. Without one it starts from the state the last move left on
+  disk or, when that move stayed in memory (a resident process), from the newest state on disk before it.
 - `--engine` runs a woof checkout instead of the installed engine.
 
 **Outputs.** In the run folder:
@@ -146,6 +143,9 @@ convection_permitting with every scheme on the GPU, 2 h, one 357 km move at 1 h)
   convection_permitting, 600 s step, a seal at 13:10 resumed to 14:00: every history and diag word after
   the seal equals the uninterrupted run, on one card and on two same-host ranks (31.6 M words each,
   0 different). Exact mode keeps native MPAS's restart (its physics clock starts again).
+  That mesh has one time step. On time-step classes a recovery is not word for word: the seal holds the global state, not each
+  class's own copies and physics. Measured on a 240/60 km member of 16,798 cells with steps of 75, 150 and 300 s, 30 min after
+  a restart from a 3 h seal: theta 0.024 K rms, surface pressure 0.7 Pa rms, 2 m temperature 0.31 K rms (largest 5.2 K).
 - `woof hex moving check` (the same remap and dycore) passes: worst jolt 1.017.
 - Post-move jolt against a fixed-region run of the same case, per 225 s step: the largest surface
   pressure tendency is 1.38 times the fixed run's over the first 15 minutes and 0.69 times over
