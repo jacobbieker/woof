@@ -2911,8 +2911,12 @@ regional model: dust, sea salt, dry deposition, vertical mixing, settling,
 ageing, wet deposition, optics and GOCART sulfur on its prescribed
 background oxidants (also with `chem_in_opt = 0`). RADM2 and RADM2SORG (`chem_opt = 1, 2`)
 run there with their emissions, input chemistry, regional boundary
-values, fire smoke and plume rise, aerosol feedback on radiation and
-Thompson aerosol coupling, also on the MPAS v8.4.2 suite route. An MICM
+values, fire smoke and plume rise and aerosol feedback on radiation,
+also on the MPAS v8.4.2 suite route, except the radiation feedback and
+regional boundary values. The GOCART and dust sets (`chem_opt = 300, 401`,
+`gocart_primary`, `gocart_lite`) can set the Thompson aerosol numbers
+(`aerosol_mp_coupling = "diagnose"`); on the suite route that needs
+`mp_thompson_aerosols` and `chem_in_opt = 1`. An MICM
 gas-phase option (NCAR MUSICA's Rosenbrock solver) is word-exact to its
 oracle; its photolysis is the `j_max` form by default, or a port of NCAR
 TUV-x v0.17.0 under `"photolysis": "tuvx"` (input files are fetched,

@@ -556,7 +556,9 @@ One that is not bound comes from this install (`woof hex physics-resources
 build`, built on first use; docs/physics-resources.md). Every suite needs all
 three, the all-GPU ones too: the library hosts the pools, clock, streams and
 driver glue. The native library is test-only; the reader is the owned Rust
-`rw_mpas_physics_pool` ABI gpuwm-rw-mpas-physics-pool-v1. Stream field list files
+`rw_mpas_physics_pool` ABI gpuwm-rw-mpas-physics-pool-v1. When the first run
+fills an empty resource cache, the reader it names is checked and kept there, so
+later runs need not name it. Stream field list files
 resolve beside streams.atmosphere, or under --stream-list-directory. Native table
 directories can be supplied repeatedly through --native-physics-tables.
 
