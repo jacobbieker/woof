@@ -1757,6 +1757,14 @@ before, so their output words do not move. Lifted so far:
   workspace they gave some copies of a column other words (cause not known).
   WDM7's reflectivity is a separate kernel and uses the workspace.
 
+Not yet on Metal: default Thompson (`mp_physics` 8) and the aerosol-aware
+fallout (28 and 38) do not compile for columns of 769 to 1,024 levels;
+Apple's compiler stops. Nothing refuses such a run before it starts: it fails
+when the scheme's kernels are first built. The deepest Thompson column tested
+on Metal is 300 levels; builds for up to 512 levels (and for default Thompson
+768) compile, but no column that deep has been run there. The WRF 4.4
+Thompson generation is a separate kernel and compiles at 1,024.
+
 A scheme that is not lifted yet still refuses a deeper column by name in
 `woof check`; [the level table](LES.md) lists each bound. The deep per-thread
 frames are priced by preflight and are large on a large card. The exception is
