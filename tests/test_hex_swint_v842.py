@@ -75,11 +75,13 @@ def test_a_checkpoint_carries_the_cloud_fraction_farms_reads():
     assert cloud not in persistent_names(_route([])) and cloud not in persistent_names(_route(["swint_opt=1"]))
 
 
-def _driver(services):
+def _driver(services, **changes):
+    from dataclasses import replace
     from woof.hex.mpasphys.driver_v842 import PhysicsDriver, PhysicsManager, SlotRegistry, resolve_namelist
     group = "".join(f" {key} = '{value}'\n" for key, value in services.items())
     config = resolve_namelist("&physics\n config_physics_suite='mesoscale_reference'\n/\n"
                               + (f"&hex_mpasphys\n{group}/\n" if group else ""))
+    config = replace(config, **changes) if changes else config
     operations = []
     hooks = SimpleNamespace(invoke=lambda operation, call: operations.append(operation),
                             restart_state=dict, restore_restart_state=lambda payload: None)

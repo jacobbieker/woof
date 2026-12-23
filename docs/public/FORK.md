@@ -1765,6 +1765,10 @@ before, so their output words do not move. Lifted so far:
   On Metal, WSM7 and WDM7 keep them in thread memory at every depth: in the
   workspace they gave some copies of a column other words (cause not known).
   WDM7's reflectivity is a separate kernel and uses the workspace.
+- New Goddard longwave and shortwave (`ra_lw_physics` and `ra_sw_physics`
+  = 5). Past 256 levels (128 on Metal) the column arrays sit in the same
+  workspace. On CUDA, 256 levels or fewer still keep them per thread, about
+  1.5 KB a level: an 8 GB card runs out of memory at 128 levels.
 
 Not yet on Metal: default Thompson (`mp_physics` 8) and the aerosol-aware
 fallout (28 and 38) do not compile for columns of 769 to 1,024 levels;
@@ -2331,15 +2335,18 @@ segments and the move itself follow (R2, R3).
 
 ### In-run adaptive mesh refinement on the hex mesh (in progress)
 
-**Known problem, with an opt-in fix (22 Dec 2026).** The time stepping an adapting run uses grows grid-scale noise where cells of
-two time steps meet, near the model top. It was seen on a 120 km global mesh with 55 levels and steps of 90 and
-180 s: over the top five levels, cell-to-cell noise in theta on the rings of cells at the boundary
-reached 0.94 K rms after 1 h (0.73 K with one step for all cells) and 3.7 K after 3 h (0.4 K), with single values up to
-39 K and 46 m/s. The fine class of that mesh was many small patches. To avoid it, run with
-`--forecast-arg=--adaptive-timestep=on`: every cell then takes one step, at up to `dx_max / dx_min` times the cell steps. Or take the
-cause away with `WOOF_HEX_LTS_INTERFACE_DAMPING=off`; cause and figures are in
-`components/hex/docs/fullstep-local-timestep.md`. That option has been run with the dynamics alone on fixed meshes; it has not been
-run with full physics, on a moving region or in an `[hex_amr]` run yet.
+**Damping between two time steps (default change, 23 Dec 2026).** Active full-step local time stepping, which moving regions
+on one card and `[hex_amr]` runs use, now leaves the acoustic divergence damping off the edges where cells of two time steps meet
+(`WOOF_HEX_LTS_INTERFACE_DAMPING=off`). With it on, those edges grew grid-scale noise near the model top: 12 to 16 K rms in
+theta after 24 h with full physics on a 240 to 60 km mesh, against 0.2 to 0.7 K now and 0.2 to 0.5 K with one step for all
+cells. No jump at four moves of a moving region or at an `[hex_amr]` refinement. Runs with one step are unchanged, in exact mode
+too. `=on` brings the earlier scheme back, with a warning. A resume continues with its checkpoint's setting; asking for the
+other is refused. Receipts record it (`interface_damping`).
+
+Earlier results from the old scheme: the word-identity, restart and decision results of #1584, #1590 and #1596 stand, but
+the upper levels of the 4 h run in #1590 were not checked. The moving-region and storm-following runs were judged on strongest wind and mass:
+conservation, restart and stability stand, and they say nothing about this noise. `woof hex moving check --lts` runs without
+damping, so it could not show it. Full tables: `components/hex/docs/fullstep-local-timestep.md`.
 
 `[hex_amr]` (`woof/hex/refine_amr.py`) will add, grow and drop refined patches of the hex Voronoi mesh inside one
 run (patch re-optimisation; every generator outside a patch is kept bit for bit). C0, merged: the table and its
@@ -2458,6 +2465,19 @@ Convective rain after 1 h (CUDA, 3,531 cells at 5 km, 149 levels, limited area, 
 
 With `cu_physics = 0` every word of the history files is the same as before (33,787,023 compared). These runs were not compared with
 observations.
+
+### Hex MPAS route: cld_incidence and cld_fraction_thompson on the resident GPU glue (opt-in)
+
+`--physics config_radt_cld_scheme=cld_incidence` and `--physics config_radt_cld_scheme=cld_fraction_thompson`
+(MPAS's `cal_cldfra3`, WRF `icloud = 3`) now run on the resident GPU glue of the MPAS v8.4.2 suite route. Before,
+the ported framework refused them ("its scheme driver entry is not bound to the resident GPU glue"), and a run
+with the native library left the resident path. Both use the same hex-cuda cloudiness slot
+(`radshared_v842.cloudiness_slot`) that `cld_fraction` uses. The suites keep `cld_fraction`, so no default changed.
+Evidence: three resident 2 h x1.2562 forecasts on CUDA (RTX 3070, sm_86), one per scheme, captured every
+cloudiness call. Native MPAS v8.4.2's `driver_cloudiness` gives the same words on those inputs: 0 of 10,207,008
+words differ (cldfrac, the q*rad_p copies, dx and xland). `components/hex/tools/build_native_cloudiness_deck.sh`
+links the native build's own objects. `tests/fixtures/native_cloudiness_v842` keeps 64 columns of two calls per
+scheme, which `test_mpasphys_resident_cloudiness_v842.py` replays on the device.
 
 ### Eddy sponge on a limited-area mesh (opt-in)
 
@@ -2947,7 +2967,10 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   from WRF's `lsm` (GRDFLX, at most 2 ulp on one oracle column). Refused by name:
   Noah-MP (its hooks are on the WOOF column route), MPAS's Fortran land
   slot, `config_pbl_interval`, restarts, checkpoints, moving regions,
-  same-host ranks, local time stepping and DA cycling.
+  same-host ranks, local time stepping and DA cycling. On both hex routes,
+  a mesh stored in binary32 is accepted when its areaCell agrees with
+  its cell polygons to within what its stored vertices and areas can
+  resolve. Binary64 meshes are held to FP32 rounding, as before.
 - NEMO 5.0.2: the equation of state, TKE mixing, vertical and lateral
   tracer diffusion, FCT advection and solar penetration. A coupled column
   ocean is driven by WRF's ocean-coupler exchange (SST only for now); a
@@ -3287,8 +3310,8 @@ friends). So far:
   step with edges that have no levels (both cells outside the mesh) and
   `mpas_initialize_deriv_two` on spherical meshes, both generated by v8.4.2's
   own routines (`tools/mpas_ocean_oracle`, `--piece split_step_dry` and
-  `--piece deriv_two`). Hex matches the step word for word; its sphere
-  `deriv_two` agrees to rounding, not word for word (measured on Metal).
+  `--piece deriv_two`). Hex matches both word for word (RKIND 8 on a sphere needs
+  `WOOF_GLIBC239_LIBM64=1`).
 - MPAS-Ocean mesh geography for straits and variable resolution
   (`woof.hex.mpas_ocean.geography`, plan S1; woof-original, no upstream
   oracle, no model numerics touched). Density builders for `woof mesh
@@ -4488,14 +4511,15 @@ runs two-way (`feedback = 1`, in `[experiment]` and in the band's own
 table, where it is the default): it feeds back vapour, cloud and rain, the
 parent's rain number is diagnosed from the band's rain, and the parent
 keeps its own ice, snow, graupel and ice number. **Do not run that pair
-two-way where cloud or rain in the band can be colder than 0 °C.** The
+two-way without `carry_fallout = true` (below) where cloud or rain in the
+band can be colder than 0 °C.** The
 parent freezes that water every step and keeps the ice, and the band's
 next feedback puts the water back, so water is created: in a supercell
 with the interface at 8.6 km, graupel reached 0.2 kg/kg and the run went
 non-finite after 8 minutes. Loading such a band prints a warning. In deep
-convection set the band's `feedback = 0`, or run the parent's scheme in
-the band. The two-way pair is meant for bands whose ice stays above
-them: parent snow that melts below the interface is overwritten by the band's rain at the
+convection set `carry_fallout = true` or `feedback = 0` on the band, or run
+the parent's scheme in it. Without the key the two-way pair is meant for
+bands whose ice stays above them: parent snow that melts below the interface is overwritten by the band's rain at the
 next feedback, and the band's radiation does not see the parent's ice
 cloud above it. A tree with bands
 writes checkpoints and resumes (`--restart`) word for word; it does not
@@ -4527,6 +4551,15 @@ storm (snow 20%). Its melting also cools the band, which a band without the
 key misses. With `feedback = 0` the parent keeps its water, but the band's own
 rain is too low without the key (1.38e10 against 1.93e10 kg in the supercell).
 Hex bands run no column physics, so nothing falls in them.
+
+A two-way Kessler band under Thompson that sets the key also holds the
+parent's microphysics on the levels and columns it feeds back, as a
+full-depth Kessler nest does (`nest_keeps_parent_ice`, on in correct mode).
+The pair then runs through deep convection, and closes the water as well as
+the full-depth Kessler nest: +4.4% of the rain against +4.6% in the
+supercell, +10% against +10% in the second storm. Use Thompson in a band that
+must close the water budget of a deep storm. The parent's radar reflectivity
+under the band stays its own scheme's.
 
 ### Terrain drag on nests
 
@@ -6168,7 +6201,8 @@ between radiation calls, its checkpoints carry the open window, and `solar_histo
 The suite also takes WRF's `--physics swint_opt=1` (the same swint kernels
 at MPAS's zenith cosine, `gsw` included, so Noah follows the sun),
 `swint_opt=2` (its FARMS service) and `couple_farms=.true.` (FARMS's
-shortwave for Noah and the sea ice). The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
+shortwave for Noah and the sea ice), the `solar_tsi_opt` keys, and HRRR's
+`alb_sol=1`, where `sfc_albedo` becomes the sun-angle albedo. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
 run WRF-Solar's physics on a variable-resolution mesh.
 
 ### Precipitation-type algorithms and the Cobb snow ratio
@@ -6304,8 +6338,8 @@ instead of WRF's fixed 1370 W m-2. `solar_tsi_mode = "absolute"` uses the
 measured TSI (about -0.6 % shortwave); `"relative"` keeps 1370 and adds only
 the solar-cycle and sunspot variability (TSI fell by about 2 W m-2
 between 1 and 8 May 2024). It works on the WRF route and on hex's generic column seam
-(`--physics solar_tsi_opt=1`), but not yet on hex's MPAS-native
-radiation suite, and it is refused with FARMS (`swint_opt = 2`).
+and MPAS-native radiation suite
+(`--physics solar_tsi_opt=1`), and it is refused with FARMS (`swint_opt = 2`).
 `solar_ssi_opt = 1` adds the spectral change: the NOAA CDR's daily solar
 spectrum moves RRTMG SW's source between its 14 bands (200-263 nm about
 +2.5 % in 2024 against the cycle-24 mean) with the total unchanged, for
