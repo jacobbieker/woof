@@ -164,7 +164,7 @@ def _write_locked(path) -> bool:
 def open_written(path, *args, wait_s: float = OPEN_WAIT_S, **kwargs):
     """``netCDF4.Dataset(path)`` for reading a file this run has just written.
 
-    Waits, at most ``wait_s``, only while the file is locked.  A file that is not locked and does not open is
+    Waits, at most ``wait_s``, only while the file is locked, and then names the file and the wait.  A file that is not locked and does not open is
     damaged: its error is raised at once."""
     deadline = time.monotonic() + wait_s
     while True:
@@ -176,7 +176,10 @@ def open_written(path, *args, wait_s: float = OPEN_WAIT_S, **kwargs):
             if not _write_locked(path):
                 break
             if time.monotonic() >= deadline:
-                raise
+                raise OSError(
+                    error.errno,
+                    f"{path} is still locked by another process after {wait_s:g} s, so HDF5 will not open it. The "
+                    "file itself may be fine: open it again once that process has ended", str(path)) from error
         time.sleep(0.01)
     # Not locked now; the lock may have gone between the open and the look at it, so this open decides.
     return netCDF4.Dataset(path, *args, **kwargs)

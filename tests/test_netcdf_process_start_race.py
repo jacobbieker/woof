@@ -65,8 +65,9 @@ def test_a_damaged_file_is_refused_at_once_and_a_lock_not_waited_for_without_end
     _write(whole)
     with open(whole, "rb") as holder:
         fcntl.flock(holder, fcntl.LOCK_EX)
-        with pytest.raises(OSError):
+        with pytest.raises(OSError, match=r"locked\.nc is still locked by another process after 0\.2 s") as error:
             ns.open_written(whole, wait_s=0.2)
+        assert error.value.errno == ns._HDF_ERROR
     with pytest.raises(FileNotFoundError):
         ns.open_written(tmp_path / "absent.nc")
 
