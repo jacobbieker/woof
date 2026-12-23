@@ -1935,7 +1935,14 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   route's `&diagnostics`. A `--physics-namelist` holding only
   `&diagnostics` keeps the default MPAS suite, from `woof hex forecast`
   and from `woof hex regional --forecast-arg`. The WOOF column route
-  refuses `&diagnostics` by name and says how to fix the request;
+  refuses `&diagnostics` by name and says how to fix the request.
+  WRF's add-on options that stack on any suite (`slope_rad`,
+  `topo_shading`, `shadlen`, `ra_sw_eclipse`, `ghg_input`, `swint_opt`,
+  `couple_farms`, `aer_opt` and its `aer_*` knobs, `solar_tsi_opt`,
+  `solar_tsi_source`, `solar_tsi_mode`; not `alb_sol`, which needs
+  `config_sfc_albedo`) also keep the default MPAS suite: `--physics slope_rad=1`
+  alone runs that suite with it, and beside any other physics choice
+  nothing changes;
 - surface inputs on the generic column seam: CLM lake, SLUCM urban on
   per-cell fractions, WUDAPT LCZ classes, Noah and RUC mosaic, Pleim-Xiu
   and the slab with their soil inits, irrigation and `topo_wind = 1`
