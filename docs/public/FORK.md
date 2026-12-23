@@ -2331,7 +2331,11 @@ three classes that is 238 MB beside a 525 MB carrier, where the full form took 1
 
 `woof hex moving run --repeatable-moves` (off by default) makes the region's moves depend on the forecast alone: a wanted
 move lands `--move-lead-checks` checks later and the forecast waits there for its member. By default a move that can wait
-is put off while its member is being prepared, so a busy machine can change when the region moves.
+is put off while its member is being prepared, so a busy machine can change when the region moves. There is
+no `--member-fallback` in this mode, because it picks among the members that happen to be prepared. A numerical failure
+is retried from the last seal `--max-retries` times; then the run ends with
+`segment N failed M times; stopping (--repeatable-moves has no member fallback)`. A member that fails or takes longer than `--hold-for-member-seconds` ends it with a line naming the member, the move's
+time and the reason. `--resume` continues either from the last seal.
 
 ### Moving the hex fine region on conditions
 

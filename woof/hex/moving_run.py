@@ -2243,7 +2243,8 @@ class Controller:
                 self.event('segment-failed', index=record['index'], rc=rc, retries=retries, failure=failure)
                 if retries > self.a.max_retries:
                     self.save()
-                    raise SystemExit(f'segment {record["index"]} failed {retries} times; stopping')
+                    raise SystemExit(f'segment {record["index"]} failed {retries} times; stopping' + (
+                        '' if self.repeatable is None else ' (--repeatable-moves has no member fallback)'))
                 recovered_resident = False
                 seal = self.newest_seal(control)
                 if seal is not None:
