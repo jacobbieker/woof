@@ -39,8 +39,9 @@ names (the Registry data names upper-cased, tools/gen_wrf_io.c), its units and i
 They are the last shortwave call's words, as WRF's state holds them between radiation calls: ECOBSC is, word for
 word, the obscuration that call's ``scon`` was formed from; the track is 1e30 (module_ra_eclipse.F MISSING) outside
 an eclipse window.  Before the first shortwave call they are WRF's Registry initial words (zeros).  WRF carries
-them in its restart ("rh"); a hex checkpoint carries them too (``wrf_eclipse``), so a resumed run's frames before
-its first shortwave call hold the straight run's words.  They are written on one card and on the LTS class
+them in its restart ("rh"); a one-card hex checkpoint carries them too (``wrf_eclipse``), so a resumed run's frames
+before its first shortwave call hold the straight run's words (an LTS class checkpoint does not: its resume holds
+zeros until that call, and the receipt's ``resume`` row says so).  They are written on one card and on the LTS class
 executor (class 0 gathers the classes' cells); same-host ranks do not write them (the receipt says so).  Without
 the key nothing here is built and every frame is word for word what it was.
 """
