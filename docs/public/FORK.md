@@ -38,7 +38,7 @@ specifics here.
   - [Moving the hex fine region on conditions](#moving-the-hex-fine-region-on-conditions)
   - [SPPT/SKEB on the simplified (T1) physics step (opt-in)](#spptskeb-on-the-simplified-t1-physics-step-opt-in)
   - [Hex warm-pool cumulus bias and the New Tiedtke opt-in](#hex-warm-pool-cumulus-bias-and-the-new-tiedtke-opt-in)
-  - [Digital filter initialisation on hex (opt-in, DFL first)](#digital-filter-initialisation-on-hex-opt-in-dfl-first)
+  - [Digital filter initialisation on hex (opt-in: DFL, DDFI, TDFI)](#digital-filter-initialisation-on-hex-opt-in-dfl-ddfi-tdfi)
   - [Moisture advection for the column suites' cumulus schemes (default change)](#moisture-advection-for-the-column-suites-cumulus-schemes-default-change)
   - [Thompson cloud-collection table overrun (OB1)](#thompson-cloud-collection-table-overrun-ob1)
   - [Kain-Fritsch lookup-table overrun (OB2)](#kain-fritsch-lookup-table-overrun-ob2)
@@ -2317,6 +2317,9 @@ kernel's words and the rest agree to rounding, except a parcel whose
 saturation step does not settle: it keeps the CAPE summed so far, and one ulp
 of input decides that, in the kernel too. Runs on a card are unchanged.
 
+A moving run killed after a move that stayed in memory resumes from the seal its forecast wrote since. Before, `--resume`
+looked only at states up to that move, so it went back past the move, or refused when there was none.
+
 ### Moving the hex fine region on conditions
 
 `[hex_refine]` (`woof/hex/refine_policy.py`) decides when a moving run's one fine region should move onto a storm
@@ -2456,6 +2459,19 @@ Convective rain after 1 h (CUDA, 3,531 cells at 5 km, 149 levels, limited area, 
 With `cu_physics = 0` every word of the history files is the same as before (33,787,023 compared). These runs were not compared with
 observations.
 
+### Hex MPAS route: cld_incidence and cld_fraction_thompson on the resident GPU glue (opt-in)
+
+`--physics config_radt_cld_scheme=cld_incidence` and `--physics config_radt_cld_scheme=cld_fraction_thompson`
+(MPAS's `cal_cldfra3`, WRF `icloud = 3`) now run on the resident GPU glue of the MPAS v8.4.2 suite route. Before,
+the ported framework refused them ("its scheme driver entry is not bound to the resident GPU glue"), and a run
+with the native library left the resident path. Both use the same hex-cuda cloudiness slot
+(`radshared_v842.cloudiness_slot`) that `cld_fraction` uses. The suites keep `cld_fraction`, so no default changed.
+Evidence: three resident 2 h x1.2562 forecasts on CUDA (RTX 3070, sm_86), one per scheme, captured every
+cloudiness call. Native MPAS v8.4.2's `driver_cloudiness` gives the same words on those inputs: 0 of 10,207,008
+words differ (cldfrac, the q*rad_p copies, dx and xland). `components/hex/tools/build_native_cloudiness_deck.sh`
+links the native build's own objects. `tests/fixtures/native_cloudiness_v842` keeps 64 columns of two calls per
+scheme, which `test_mpasphys_resident_cloudiness_v842.py` replays on the device.
+
 ### Eddy sponge on a limited-area mesh (opt-in)
 
 `config_rayleigh_damp_eddy_reference = "boundary"` (with
@@ -2505,13 +2521,13 @@ global run is unchanged, word for word.
   door and refuses a multi-card region, a missing table, a non-MYNN suite or
   the ArWen route before the mesh is built or anything is downloaded.
 
-### Digital filter initialisation on hex (opt-in, DFL first)
+### Digital filter initialisation on hex (opt-in: DFL, DDFI, TDFI)
 
 MPAS-A has no digital filter initialisation (DFI); hex now runs WRF's
 (`share/dfi.F`, byte-identical in WRF 4.6.1, 4.7.1 and 4.8.1), off by
-default. Phase 1 is DFL (`dfi_opt = 1`, digital filter launch) on the MPAS
-suite route, the hex default, on one CUDA card at a fixed step from a fresh
-start (`woof/hex/dfi.py`):
+default. It runs DFL (`dfi_opt = 1`, digital filter launch), DDFI (2) and
+TDFI (3) on the MPAS suite route, the hex default, on one CUDA card at a fixed
+step from a fresh start (`woof/hex/dfi.py`):
 
 - **Setting it:** `woof hex forecast --dfi-opt 1 [--dfi-nfilter N]
   [--dfi-cutoff-seconds S] [--dfi-fwdstop-seconds S]`; WRF's defaults
@@ -2538,10 +2554,54 @@ start (`woof/hex/dfi.py`):
   canopy water, skin and soil fields to the analysis after the filter; here
   they, and the physics, chemistry, stochastic and coupled-component state,
   continue from the unfiltered integration at the midpoint.
-- **Refused by name (later phases):** `dfi_opt` 2 and 3 (DDFI and TDFI need a
-  backward integration), `dfi_savehydmeteors = 1`, the WOOF column route,
-  Metal and host backends, the adaptive step, LTS, same-host ranks, moving
-  regions, IAU, and a run that is itself a restart or a DA insert.
+- **DDFI and TDFI:** `woof hex forecast --dfi-opt 2|3
+  [--dfi-bckstop-seconds -S] [--dfi-fwdstop-seconds S]`, global meshes. The
+  backward stop defaults to -3600 s and the forward stop to the one that
+  centres the forward filter window on the analysis (DDFI: -3600 s to 3600 s;
+  TDFI: backward to -3600 s, forward -1800 s to 1800 s); the pass schedule is
+  the WRF route's (`lifecycle`). Three legs:
+  1. *backward* (`dfi-backward/`): the dycore alone from the analysis to the
+     backward stop, with no physics and no output, as WRF's `dfi_bck_init`
+     turns physics off. TDFI filters it with WRF's coefficients for the
+     negative step and keeps the state at the window midpoint; DDFI keeps the
+     state at the backward stop.
+  2. *forward filter* (`dfi-filter/`): the ordinary forecast, with physics,
+     from that state, its clock started where the state is valid (before the
+     analysis), filtered over the forward window.
+  3. *forecast*: a fresh start from the analysis with the filtered state in
+     place of the analysis's dycore state; land, physics and clocks start from
+     the analysis. Each hand-over is bound to the run's init file (sha256) and
+     to the time it is valid at.
+- **The backward integration:** MPAS's adiabatic, inviscid equations are
+  reversible, so integrating backward by `dt` is integrating forward by `dt`
+  the state with its velocities reversed (rho_zz u, rho_zz w and the saved
+  normal and vertical velocities) on a sphere turning the other way (fEdge,
+  fVertex, fCell, and u_init/v_init, negated), then reversing the velocities
+  back. The backward leg does that with the dycore's own kernels and a
+  positive step, so no kernel or step assertion changes, and every
+  dissipative term (the third-order upwinding and the monotonic limiter in
+  transport, divergence damping, acoustic off-centering, mixing, the damping
+  layers) damps in the direction the pass marches: the sign of the step on
+  the upwind dissipation that the WRF route's negative step carries
+  (`woof.core.advection.time_direction`). A non-finite state stops the leg
+  with the time it was reached.
+- **Refused by name (later phases):** `dfi_savehydmeteors = 1`, the WOOF
+  column route, Metal and host backends, the adaptive step, LTS, same-host
+  ranks, moving regions, IAU, and a run that is itself a restart or a DA
+  insert; for DDFI and TDFI also limited-area runs (no boundary values precede
+  the analysis) and `--chemistry-config`.
+- **More differences from WRF (DDFI and TDFI):** WRF's backward pass turns
+  diffusion and damping off and moves water vapour with `moist_adv_dfi_opt`;
+  hex keeps the dycore's mixing and damping (each damping in the marching
+  direction) and transports every scalar with its own transport. The
+  forecast's land and physics are the analysis's throughout (WRF resets snow,
+  canopy water, skin and soil to the analysis and carries the rest from its
+  forward pass).
+- **The first frame's `surface_pressure`:** the route publishes MPAS's own
+  diagnostic, which at the start is the init file's until the first physics
+  call re-diagnoses it. A DDFI or TDFI forecast's first frame therefore
+  carries the analysis's surface pressure beside the filtered state; every
+  later frame is diagnosed from the run.
 
 ### Thompson cloud-collection table overrun (OB1)
 
@@ -6111,7 +6171,8 @@ between radiation calls, its checkpoints carry the open window, and `solar_histo
 The suite also takes WRF's `--physics swint_opt=1` (the same swint kernels
 at MPAS's zenith cosine, `gsw` included, so Noah follows the sun),
 `swint_opt=2` (its FARMS service) and `couple_farms=.true.` (FARMS's
-shortwave for Noah and the sea ice). The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
+shortwave for Noah and the sea ice), the `solar_tsi_opt` keys, and HRRR's
+`alb_sol=1`, where `sfc_albedo` becomes the sun-angle albedo. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
 run WRF-Solar's physics on a variable-resolution mesh.
 
 ### Precipitation-type algorithms and the Cobb snow ratio
@@ -6247,8 +6308,8 @@ instead of WRF's fixed 1370 W m-2. `solar_tsi_mode = "absolute"` uses the
 measured TSI (about -0.6 % shortwave); `"relative"` keeps 1370 and adds only
 the solar-cycle and sunspot variability (TSI fell by about 2 W m-2
 between 1 and 8 May 2024). It works on the WRF route and on hex's generic column seam
-(`--physics solar_tsi_opt=1`), but not yet on hex's MPAS-native
-radiation suite, and it is refused with FARMS (`swint_opt = 2`).
+and MPAS-native radiation suite
+(`--physics solar_tsi_opt=1`), and it is refused with FARMS (`swint_opt = 2`).
 `solar_ssi_opt = 1` adds the spectral change: the NOAA CDR's daily solar
 spectrum moves RRTMG SW's source between its 14 bands (200-263 nm about
 +2.5 % in 2024 against the cycle-24 mean) with the total unchanged, for
