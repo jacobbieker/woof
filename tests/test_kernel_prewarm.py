@@ -219,6 +219,8 @@ def test_the_metal_prefetch_names_a_unit_it_could_not_build(monkeypatch, tmp_pat
     from woof.backend.metal import loader, prefetch
 
     def refuse(name, *args, **kwargs):
+        if name == "setting":
+            raise ValueError("this setting is refused in exact mode")
         raise loader.CompileError("[woof.backend.metal] refused")
 
     monkeypatch.setattr(kernel_plan, "_reported", set())
@@ -227,10 +229,12 @@ def test_the_metal_prefetch_names_a_unit_it_could_not_build(monkeypatch, tmp_pat
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / f"{prefetch._digest('x')}.cu").write_text("x", encoding="utf-8")
     rows = [{"name": "thompson", "source": prefetch._digest("x"), "options": [], "kernels": []},
-            {"name": "noah", "source": "absent", "options": [], "kernels": []}]
+            {"name": "noah", "source": "absent", "options": [], "kernels": []},
+            {"name": "setting", "source": prefetch._digest("x"), "options": [], "kernels": []}]
     prefetch._translate(rows, tmp_path, queue.Queue(), 1)
     said = capsys.readouterr().err
-    assert prefetch.status()["failed"] == 2 and "could not build thompson" in said and "noah" not in said
+    assert prefetch.status()["failed"] == 3 and "could not build thompson" in said
+    assert "noah" not in said and "setting" not in said
 
 
 def test_a_pool_compile_that_fails_is_named_and_a_broken_pool_is_not(monkeypatch, capsys):

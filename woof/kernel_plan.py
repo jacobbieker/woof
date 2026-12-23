@@ -720,7 +720,7 @@ def report_warm_up_failure(name: str, error: BaseException, *, compiling: bool =
         _reported.update((name, (name, said), said) if compiling else (name, (name, said)))
     try:
         sys.stderr.write(f"{WARM_UP_FAILURE} {name}: {type(error).__name__}: {' | '.join(lines[:3])[:600]}. "
-                         "A run that launches it stops there.\n")
+                         "The run builds it again if it needs it, and stops if that fails too.\n")
         sys.stderr.flush()
     except Exception:  # noqa: BLE001 - stderr closed, absent, or a log that refuses the line
         pass

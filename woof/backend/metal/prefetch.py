@@ -160,15 +160,16 @@ def _translate(rows, root: Path, builds: queue.Queue, workers: int) -> None:
                 builds.put((f"woof:{row['name']}:{unit.key[:24]}", unit.msl, list(row["kernels"])))
             except Exception as error:  # noqa: BLE001 -- the forecast's own load stops on it
                 _state["failed"] += 1
-                _report(row["name"], error)
+                # A setting the loader refuses is the run's to report, not a kernel that failed to build.
+                _report(row["name"], error, compiling=False)
     finally:
         for _ in range(workers):
             builds.put(None)
 
 
-def _report(name: str, error: Exception) -> None:
+def _report(name: str, error: Exception, compiling: bool = True) -> None:
     from woof.kernel_plan import report_warm_up_failure
-    report_warm_up_failure(name, error, compiling=True)
+    report_warm_up_failure(name, error, compiling=compiling)
 
 
 def _build(builds: queue.Queue) -> None:
