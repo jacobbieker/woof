@@ -14,6 +14,22 @@ releases and is kept as upstream wrote it.
   WRF-Hydro's own `HYDRO_RST` files are written every `rst_dt` minutes and read from `RESTART_FILE`
   (`rst_typ`, `GW_RESTART`, `RSTRT_SWC`), bitwise against WRF 4.7.1's and 4.8.1's `hydro/`. Before this,
   checkpoints of coupled runs and `RESTART_FILE` were refused. Runs without `--wrf-hydro` are unchanged.
+
+- Fix: a `--nn` tap store that cannot be written (a full disk) now says which store, why, and that the recording
+  is incomplete. It raised the storage library's own error. No result changes.
+
+
+- Hex MPAS suite route: WRF's `--physics swint_opt=1` (surface shortwave and `gsw` interpolated
+  with the sun on every step, on the WRF route's kernels), `swint_opt=2` (FARMS) and
+  `couple_farms=.true.` (FARMS's shortwave for Noah and the sea ice). Opt-in; needs the RRTMG
+  shortwave. No default change.
+- Fix (Metal): device arrays have `.flat`, as CuPy's do. Seven tests of the physics driver use it.
+- Docs: a partial-depth band (`partial_nest`) loses the rain and ice that fall through its interface, 22% of the rain
+  in a 2 h supercell. FORK.md says when it matters and what to use instead. No result changes.
+- Fix: two places where a finaliser could land inside the code it calls back into: the multi-GPU history
+  receiver could leave a lease unsent, and a dropped publication-probe response could hang its thread. Found by
+  reading; neither has been seen in a run. No result changes.
+
 - Hex partial-depth bands run the moist dycore (`config_moist_physics` on the parent and the child, no
   column physics), which was refused before. The child forms its own `qtot`/`cqw`/`cqu` below the interface;
   the parent's moisture above enters through its `theta_m` and qv's interface flux, as on WRF's partial-depth
@@ -62,6 +78,10 @@ releases and is kept as upstream wrote it.
   such pair (it gives every domain the innermost `mp_physics`). Other pairs, one-way nests and
   partial-depth bands are unchanged. To resume an older checkpoint of a tree with a Kessler nest, set
   the key to `false` on that nest.
+- **Results change** for a two-way WSM5 nest (`mp_physics = 4`) under a parent that carries graupel or hail: the
+  parent keeps them under the nest, at the start and at every feedback, and its microphysics is held there. They
+  were set to zero, though WSM5 carries neither. The same key, `nest_keeps_parent_ice`, controls it; exact mode keeps
+  the zero. To resume an older checkpoint of a tree with a WSM5 nest, set the key to `false` on that nest.
 - Fix: a nest that runs another `mp_physics` than its parent and starts from the parent's state can write
   checkpoints. They were refused with "not classified in the restart manifest".
 - Fix: the multi-GPU history receiver could wait for itself if one buffer finaliser of a shared frame ran inside
@@ -195,6 +215,11 @@ releases and is kept as upstream wrote it.
   Thompson at the mesh bind ("has no vertical-bound row for the hex column"), the `held_suarez`,
   `rrfs_v2_tempo_candidate` and `tempo_edmf` suites included. A scheme on the generic column seam
   is bounded by the engine's own vertical preflight again; TEMPO is held to its 256 levels at the bind.
+- **Changes results** on graded hex meshes: the GSL orographic drag (`gwd_opt = 3`) of the column seam reads each
+  cell's own spacing by default too, in correct and exact mode. It runs in the suites `rrfs_v2_dev`,
+  `rrfs_v2_tempo_candidate` and `tempo_edmf`, and where `config_gwdo_scheme=bl_ugwp_gwdo` is given to a column suite.
+  With one spacing its large-scale and blocking parts were off everywhere on a mesh with 3 km cells.
+  `physics_cell_dx = false` gives the old drag. Uniform meshes and the WRF route keep their words.
 - **Changes results** on graded hex meshes: the YSU orographic drag (`gwd_opt = 1`) of the general column path
   reads each cell's own spacing, as MPAS's does, instead of the mesh's finest one, in correct and exact mode.
   That path is `--physics-suite arwen_mpas_column` with any `--physics` option. In a 12 h Rockies case the old

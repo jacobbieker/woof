@@ -1344,6 +1344,9 @@ class _WithPolicy:
 #: every domain's mp_physics to the innermost domain's, and its feedback
 #: loops over every ``moist`` member (tools/gen_interp.c:291).
 FEEDBACK_KEPT_SPECIES = {(1, 8): ("qi", "qs", "qg", "ni")}
+#: A WSM5 child has ice and snow but no graupel or hail, so under any parent
+#: with either it leaves those, their numbers and their volumes alone.
+_RIMED_SPECIES = ("qg", "qh", "ng", "nh", "qng", "qnh", "qvolg", "qvolh")
 
 
 def feedback_kept_species(parent_cfg, child_cfg) -> tuple[str, ...]:
@@ -1351,9 +1354,12 @@ def feedback_kept_species(parent_cfg, child_cfg) -> tuple[str, ...]:
     (none with ``nest_keeps_parent_ice`` off: exact mode)."""
     if not getattr(child_cfg, "nest_keeps_parent_ice", False):
         return ()
-    return FEEDBACK_KEPT_SPECIES.get(
-        (int(getattr(child_cfg, "mp_physics", 0)),
-         int(getattr(parent_cfg, "mp_physics", 0))), ())
+    child, parent = (int(getattr(cfg, "mp_physics", 0))
+                     for cfg in (child_cfg, parent_cfg))
+    if child == 4 and parent in PORTED_MP_PHYSICS:
+        held = _MASS_FIELDS[parent] + _MOMENT_FIELDS[parent]
+        return tuple(name for name in _RIMED_SPECIES if name in held)
+    return FEEDBACK_KEPT_SPECIES.get((child, parent), ())
 
 
 def transition_handles_field(

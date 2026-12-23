@@ -103,7 +103,9 @@ ADMITTED = [
     # driver_v842.py) and d79449e2f reworded the RP3 gap owner "p18-seaice" -> "hex sea-ice port
     # (seaice slot)".  Putting both back reproduces a9ad2bdd717af479 byte for byte.
     ([], "48966f4a26b4c702"),
-    (["--physics-suite", "rrfs_v2_dev"], "b2fa7a27c16f90d8"),
+    # Re-recorded from b2fa7a27c16f90d8: the GSL drag reads each cell's spacing by default, so "scale
+    # awareness from one nominal dx per mesh" left the suite's differences.  Putting it back reproduces the old one.
+    (["--physics-suite", "rrfs_v2_dev"], "5c5dd9a71d0018df"),
     (["--physics", "ifire=0"], "761f1b8678879127"),
     (["--physics", "slope_rad=0", "--physics", "topo_shading=0"], "03e7ae03a4e6387d"),
     (["--physics", "lightning_option=0"], "816e254d88bc4052"),
