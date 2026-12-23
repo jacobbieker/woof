@@ -1,5 +1,5 @@
 """The 4D.5 L0 gate's woof side (docs/dev/WRFDA-4DVAR-PLAN.md, "4D.5 (L0)"), run as a
-child process by tests/test_var_outer4d.py (``test_l0_tutorial_against_wrfda``) on CUDA.
+child process by tests/test_var_outer4d.py (``test_l0_tutorial_against_wrfda``), on its ``_lane_backend``.
 
 ``python tests/_var4d_l0.py LANE_DIR WORK_DIR`` runs ``analyse(var4d=...)`` on the lane's
 files with the window of :mod:`tests._var4d_l0_case` (``physics="wrfplus"``, linearised
@@ -64,7 +64,7 @@ def radar_inputs(lane: Path) -> dict:
 
 def main(lane: Path, work: Path) -> dict:
     case = prepare_case(lane, work / "case")
-    c = build_window(case, work / "prepared", NSLOTS * SPS - SPS)
+    c = build_window(case, work / "prepared", NSLOTS * SPS - SPS, every=SPS)
     win = c.window
     model = w4.WindowModel(win, SPS, lbc=os.environ.get("WOOF_L0_LBC", "wrfda"))
     assert model.moisture == "advect"
@@ -73,7 +73,7 @@ def main(lane: Path, work: Path) -> dict:
     rad = radar_inputs(lane)
     fg = read_first_guess(lane / "fg", hydrometeors=bool(cloud or rad))
     hyb = hybrid_inputs(lane, fg)
-    slots = slot_states(fg, {k: c.states[k] for k in range(0, win.nsteps + 1, SPS)})
+    slots = slot_states(fg, {k: c.states[k] for k in range(0, win.nsteps + 1, SPS)}, radar=c.radar if rad else None)
 
     def nl_model(it, state):
         raise NotImplementedError("L0 runs one outer loop (the tutorial's max_ext_its 1)")
@@ -93,6 +93,7 @@ def main(lane: Path, work: Path) -> dict:
     out["increments"] = {"final": increment_agreement(fg, final, lane / "wrfvar_output")}
     if rad:
         out["radar"] = r.radar
+        out["radar_slot_fields"] = sorted(c.radar[SPS])
     if hyb:
         out["hybrid"] = {"ne": hyb["ensemble"].ne, "alpha_hydrometeors": hyb["hybrid"].alpha_hydrometeors}
     out["dot"] = dot_check(model, np.random.default_rng(7))

@@ -21,9 +21,9 @@ Breakage this prevents:
   ``WOOF_TEST_VAR4D_BACKEND=cuda``).
 
 Against WRFDA itself: the 4D.4 L1 gate, lane L1 with ``max_ext_its`` 1 or 2
-(``WOOF_WRFDA471_4DVAR_L1_DIR``, CUDA; tests/_var4d_l1.py).
+(``WOOF_WRFDA471_4DVAR_L1_DIR``; tests/_var4d_l1.py).
 The 4D.5 L0 gate, the tutorial as shipped with full physics, WRFPLUS's
-simplified physics in the TL/AD (``WOOF_WRFDA471_4DVAR_L0_DIR``, CUDA;
+simplified physics in the TL/AD (``WOOF_WRFDA471_4DVAR_L0_DIR``;
 tests/_var4d_l0.py).
 """
 
@@ -693,13 +693,33 @@ L1_LANES = [("4.8.1", "wrf_481"), ("4.7.1", "wrf_471"), ("4.7.1", "wrf_481")]
 L0_LANES = [("4.8.1", "wrf_481"), ("4.7.1", "wrf_471")]
 
 
+def _lane_backend(lane: str) -> str:
+    """The backend ``lane``'s child runs on, from ``WOOF_TEST_VAR4D_BACKEND``: ``cuda`` or the
+    ``host``.  Skips otherwise, ``mlx`` too: the window does not run on the Metal GPU yet, and a host child
+    would test the CPU."""
+    backend = os.environ.get("WOOF_TEST_VAR4D_BACKEND")
+    if backend not in ("cuda", "host"):
+        pytest.skip(f"the {lane} gate runs on CUDA or the host backend (WOOF_TEST_VAR4D_BACKEND=cuda|host)")
+    return backend
+
+
+def _lane_child(script: str, lane: str, *argv, **env_extra) -> dict:
+    """``tests/<script>`` in a child process on ``lane``'s backend: its RESULT.  The tolerances are CUDA's
+    on every backend; the time limit is not (L0 takes over 4 h on the Mac's host backend)."""
+    backend = _lane_backend(lane)
+    env = dict(os.environ, WOOF_BACKEND=backend, PYTHONPATH=str(ROOT), **STRICT, **env_extra)
+    done = subprocess.run([sys.executable, str(ROOT / "tests" / script), *map(str, argv)], capture_output=True,
+                          text=True, env=env, timeout=7200 if backend == "cuda" else 8 * 3600)
+    assert done.returncode == 0, done.stderr[-4000:]
+    return json.loads([ln for ln in done.stdout.splitlines() if ln.startswith("RESULT ")][-1][7:])
+
+
 def _lane_dir(lane: str, oracle: str) -> Path:
     env = f"WOOF_WRFDA{oracle.replace('.', '')}_4DVAR_{lane}_DIR"
     d = os.environ.get(env)
     if not d:
         pytest.skip(f"{env} is not set")
-    if os.environ.get("WOOF_TEST_VAR4D_BACKEND") != "cuda":
-        pytest.skip(f"the {lane} gate runs the lane's window on CUDA (WOOF_TEST_VAR4D_BACKEND=cuda)")
+    _lane_backend(lane)
     return Path(d)
 
 
@@ -716,8 +736,8 @@ def test_l1_two_outer_loops_against_wrfda(tmp_path, oracle, generation):
     ``tools/wrfda_oracle/run_4dvar.sh l1``'s run directory with ``VER=4.8.1`` (4.7.1) and
     ``MAX_EXT_ITS`` 1 or 2 (``namelist.input``, ``fg``,
     ``wrfbdy_d01``, ``be.dat``, ``ob01.ascii`` .. ``ob07.ascii``, ``wrfda.out``,
-    ``wrfvar_output`` and, for two loops, ``wrfvar_output_01``).  CUDA only
-    (``WOOF_TEST_VAR4D_BACKEND=cuda``): tests/_var4d_l1.py runs P3a's binary64
+    ``wrfvar_output`` and, for two loops, ``wrfvar_output_01``).  The backend is
+    ``WOOF_TEST_VAR4D_BACKEND`` (:func:`_lane_backend`): tests/_var4d_l1.py runs P3a's binary64
     window as both models.  WRFPLUS's trajectory is not readable from this
     WRFDA build, so woof runs its own: the gate is tolerance-level, not word
     for word (tests/_var4d_l1.py's docstring), and checks per loop the
@@ -752,13 +772,8 @@ def _lane_lbc(d: Path) -> bool:
 
 
 def _l1_child(d: Path, tmp_path, generation: str, loops: int, **env_extra) -> dict:
-    """tests/_var4d_l1.py on lane ``d`` in a CUDA child process: its RESULT."""
-    env = dict(os.environ, WOOF_BACKEND="cuda", PYTHONPATH=str(ROOT), WOOF_VAR4D_GENERATION=generation,
-               **STRICT, **env_extra)
-    done = subprocess.run([sys.executable, str(ROOT / "tests" / "_var4d_l1.py"), str(d), str(tmp_path),
-                           str(loops)], capture_output=True, text=True, env=env, timeout=7200)
-    assert done.returncode == 0, done.stderr[-4000:]
-    out = json.loads([ln for ln in done.stdout.splitlines() if ln.startswith("RESULT ")][-1][7:])
+    """tests/_var4d_l1.py on lane ``d`` in a child process (:func:`_lane_child`): its RESULT."""
+    out = _lane_child("_var4d_l1.py", "L1", d, tmp_path, loops, WOOF_VAR4D_GENERATION=generation, **env_extra)
     assert out["generation"] == generation
     assert out["dot"]["rel"] < 1e-10
     return out
@@ -885,7 +900,7 @@ def test_l1_jcdfi_against_wrfda(tmp_path, oracle, generation):
     ``WOOF_WRFDA481_4DVAR_L1_JCDFI_DIR`` (``WOOF_WRFDA471_4DVAR_L1_JCDFI_DIR``) is
     ``tools/wrfda_oracle/run_4dvar.sh l1``'s run directory with ``VER=4.8.1`` (4.7.1) and
     ``JCDFI_USE=1`` (``jcdfi_use = .true.``, ``jcdfi_penalty = 1000``, the default filter)
-    and ``MAX_EXT_ITS`` 1 or 2.  CUDA only, as the L1 gate.  Per
+    and ``MAX_EXT_ITS`` 1 or 2.  The backend as in the L1 gate.  Per
     loop: ``J0``, the final ``J`` and its ``Jc`` (``Final value of Jc``), the
     iteration count and the increments, to L1's tolerances (``Jc``: ``L1_JC_RTOL``);
     the window's dot product with the boundary tables, and with the DFI accumulation
@@ -895,12 +910,8 @@ def test_l1_jcdfi_against_wrfda(tmp_path, oracle, generation):
     assert re.search(r"jcdfi_use\s*=\s*\.true\.", nml, re.I), "the run directory is not a jcdfi_use run"
     m = re.search(r"max_ext_its\s*=\s*(\d+)", nml, re.I)
     loops = int(m.group(1)) if m else 1
-    env = dict(os.environ, WOOF_BACKEND="cuda", PYTHONPATH=str(ROOT), WOOF_VAR4D_GENERATION=generation,
-               WOOF_L1_JCDFI="use", **STRICT)
-    done = subprocess.run([sys.executable, str(ROOT / "tests" / "_var4d_l1.py"), str(d), str(tmp_path),
-                           str(loops)], capture_output=True, text=True, env=env, timeout=7200)
-    assert done.returncode == 0, done.stderr[-4000:]
-    out = json.loads([ln for ln in done.stdout.splitlines() if ln.startswith("RESULT ")][-1][7:])
+    out = _lane_child("_var4d_l1.py", "L1_JCDFI", d, tmp_path, loops, WOOF_VAR4D_GENERATION=generation,
+                      WOOF_L1_JCDFI="use")
     assert out["dot"]["rel"] < 1e-10
     assert out["dot_jcdfi"]["rel"] < 1e-10
     woof, wrfda = out["woof_cg"], out["wrfda_cg"]
@@ -933,12 +944,12 @@ def test_l0_tutorial_against_wrfda(tmp_path, oracle, generation):
     one outer loop).
 
     ``WOOF_WRFDA481_4DVAR_L0_DIR`` (``WOOF_WRFDA471_4DVAR_L0_DIR``) is
-    ``tools/wrfda_oracle/run_4dvar.sh l0``'s run directory.  CUDA only
-    (``WOOF_TEST_VAR4D_BACKEND=cuda``): tests/_var4d_l0.py runs
+    ``tools/wrfda_oracle/run_4dvar.sh l0``'s run directory.  The backend is
+    ``WOOF_TEST_VAR4D_BACKEND`` (:func:`_lane_backend`): tests/_var4d_l0.py runs
     woof's full-physics forecast of the lane and P3a's binary64 window
     (``physics="wrfplus"``) linearised about it, both following ``generation``.
     Tolerance-level like L1, and looser: the slots are woof's physics, not WRF's (L0_* below)."""
-    _l0_gate(_lane_dir("L0", oracle), tmp_path, oracle, generation)
+    _l0_gate("L0", tmp_path, oracle, generation)
 
 
 @pytest.mark.parametrize("lane", ["L0HYB", "L0RADAR", "L0HYBRADAR"])
@@ -946,7 +957,7 @@ def test_l0_with_ensemble_hydrometeors_and_radar_against_wrfda(tmp_path, lane):
     """L0 with ``cloud_cv_options = 3`` and, by lane (``WOOF_WRFDA481_4DVAR_<lane>_DIR``), the hybrid with
     ``alpha_hydrometeors`` (``run_4dvar.sh`` with ``ENS=10``), radar (``run_radar.sh`` on the plain lane: radial
     velocity, retrieved hydrometeors and humidity) or both.  The bounds are the plain lane's."""
-    out = _l0_gate(_lane_dir(lane, "4.8.1"), tmp_path, "4.8.1", "wrf_481")
+    out = _l0_gate(lane, tmp_path, "4.8.1", "wrf_481")
     assert out["cloud_cv_options"] == 3
     if "HYB" in lane:
         assert out["hybrid"] == {"ne": 10, "alpha_hydrometeors": True}
@@ -954,12 +965,8 @@ def test_l0_with_ensemble_hydrometeors_and_radar_against_wrfda(tmp_path, lane):
         assert all(out["radar"][k]["used"] > 0 for k in ("rv", "rrn", "rqv"))
 
 
-def _l0_gate(d, tmp_path, oracle, generation) -> dict:
-    env = dict(os.environ, WOOF_BACKEND="cuda", PYTHONPATH=str(ROOT), WOOF_VAR4D_GENERATION=generation, **STRICT)
-    done = subprocess.run([sys.executable, str(ROOT / "tests" / "_var4d_l0.py"), str(d), str(tmp_path)],
-                          capture_output=True, text=True, env=env, timeout=7200)
-    assert done.returncode == 0, done.stderr[-4000:]
-    out = json.loads([ln for ln in done.stdout.splitlines() if ln.startswith("RESULT ")][-1][7:])
+def _l0_gate(lane, tmp_path, oracle, generation) -> dict:
+    out = _lane_child("_var4d_l0.py", lane, _lane_dir(lane, oracle), tmp_path, WOOF_VAR4D_GENERATION=generation)
     assert out["generation"] == generation
     assert out["dot"]["rel"] < 1e-10
     w, f = out["woof_cg"], out["wrfda_cg"]
@@ -998,6 +1005,8 @@ L0_INC_CORR = 0.985
 L0_INC_RMS = 0.05
 L0_QV_CORR = 0.9
 #: With cloud_cv_options = 3 against 4.8.1 (2026-12-22): correlation 0.990, rms 3.2% low; the other bounds hold as they are.
+#: Radar without the ensemble (2026-12-23): J0 3.2e-4, |grad J0| 9.7e-2, final J 3.0e-4, 42 iterations against 35, QCLOUD rms 2.5% low;
+#: with the ensemble too J0 3.2e-4, |grad J0| 1.3e-1, final J 2.8e-4, 47 against 43.
 L0_HYDRO_CORR = 0.98
 L0_HYDRO_RMS = 0.07
 
@@ -1008,9 +1017,9 @@ def test_multi_inc_against_wrfda(tmp_path):
     88x58 and thinned by 3 to 30x20.
 
     ``WOOF_WRFDA_MULTI_INC_RUN`` is ``tools/wrfda_oracle/run_multi_inc.sh NAME``'s
-    ``$W/run/NAME`` (``NAME-prep``, ``NAME-s1``, ``NAME-s2``).  CUDA only
-    (``WOOF_TEST_VAR4D_BACKEND=cuda``); the window follows ``WOOF_VAR4D_GENERATION``
-    (wrf_471 by default; wrf_481 for a 4.8.1 lane).  tests/_var4d_mi.py runs the three
+    ``$W/run/NAME`` (``NAME-prep``, ``NAME-s1``, ``NAME-s2``).  The backend is
+    ``WOOF_TEST_VAR4D_BACKEND`` (:func:`_lane_backend`); the window follows ``WOOF_VAR4D_GENERATION``
+    (wrf_481 by default; wrf_471 for a 4.7.1 lane).  tests/_var4d_mi.py runs the three
     stages: stage 1's ``gts_omb`` files (the same reports, the QC flags, the first slot's
     O-B word for word, later slots through two models from one start), stage 2's
     ``minimize_cg`` lines and low-resolution increment, and the high-resolution increment
@@ -1018,13 +1027,7 @@ def test_multi_inc_against_wrfda(tmp_path):
     d = os.environ.get("WOOF_WRFDA_MULTI_INC_RUN")
     if not d:
         pytest.skip("WOOF_WRFDA_MULTI_INC_RUN is not set")
-    if os.environ.get("WOOF_TEST_VAR4D_BACKEND") != "cuda":
-        pytest.skip("the multi_inc gate runs the lane's window on CUDA (WOOF_TEST_VAR4D_BACKEND=cuda)")
-    env = dict(os.environ, WOOF_BACKEND="cuda", PYTHONPATH=str(ROOT), **STRICT)
-    done = subprocess.run([sys.executable, str(ROOT / "tests" / "_var4d_mi.py"), d, str(tmp_path)],
-                          capture_output=True, text=True, env=env, timeout=7200)
-    assert done.returncode == 0, done.stderr[-4000:]
-    out = json.loads([ln for ln in done.stdout.splitlines() if ln.startswith("RESULT ")][-1][7:])
+    out = _lane_child("_var4d_mi.py", "multi_inc", d, tmp_path)
     omb = out["stage1"]["omb"]
     assert omb, "no gts_omb files compared"
     for name, r in omb.items():

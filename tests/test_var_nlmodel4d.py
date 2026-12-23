@@ -50,6 +50,9 @@ LANE = """&time_control
  diff_opt = {diff},
  km_opt = 4,
 /
+&radar_da
+ radar_non_precip_opt = 1,
+/
 &perturbation
  trajectory_io = .true.,
 /
@@ -60,7 +63,7 @@ def test_namelist_drops_the_da_groups_and_keys():
     text = LANE.format(mp=3, ra=1, diff=1)
     assert N.lane_overrides(text) == {"diff_opt0": False, "mp_physics0": False}
     out = N.woof_namelist(text, N.lane_overrides(text))
-    assert "wrfvar" not in out and "perturbation" not in out and "trajectory_io" not in out
+    assert "wrfvar" not in out and "radar" not in out and "perturbation" not in out and "trajectory_io" not in out
     assert "mp_physics_ad" not in out and "io_form_auxhist7" not in out
     assert "history_interval=60," in out and "history_interval = 360" not in out
     assert "mp_physics = 3" in out and "diff_opt = 1" in out and "km_opt = 4" in out

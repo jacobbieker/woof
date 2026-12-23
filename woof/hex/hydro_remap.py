@@ -36,7 +36,8 @@ DEFAULT_RADIUS_M = 6371229.0
 
 def mesh_cells(mesh, *, radius_m=None) -> SphericalCells:
     """The hex cells of ``mesh`` (zero-based ``verticesOnCell``, angles in radians) as convex spherical
-    polygons.  Each cell's area is its polygon's; a declared ``areaCell`` must agree with it to FP32 rounding."""
+    polygons.  Each cell's area is its polygon's; a declared ``areaCell`` must agree with it to FP32 rounding, or,
+    on a mesh stored in less than binary64, to what its stored vertices and areas can tell (:func:`area_tolerance`)."""
     a = mesh.arrays
     radius = float(radius_m if radius_m is not None else
                    getattr(mesh, "attrs", {}).get("sphere_radius_m", DEFAULT_RADIUS_M))
@@ -48,18 +49,58 @@ def mesh_cells(mesh, *, radius_m=None) -> SphericalCells:
     if np.any(index[np.arange(index.shape[1])[None, :] < counts[:, None]] < 0):
         raise ValueError("a hex cell names an absent vertex")
     vertices = vertex[np.maximum(index, 0)]
-    area = np.array([spherical_area(v[:k]) for v, k in zip(vertices, counts)]) * radius ** 2
+    unit_area = np.array([spherical_area(v[:k]) for v, k in zip(vertices, counts)])
+    area = unit_area * radius ** 2
     if "areaCell" in a:
         # The exchange conserves on the polygon areas; the dynamics count water on areaCell.  A mesh whose
-        # declared areas differ beyond FP32 rounding would make the two budgets disagree.
-        declared = np.asarray(a["areaCell"], np.float64)[:n]
+        # declared areas differ beyond what its stored precision can tell would make the two budgets disagree.
+        stored = np.asarray(a["areaCell"])[:n]
+        declared = np.asarray(stored, np.float64)
         if float(declared.sum()) < 4 * np.pi * 1.001:
             declared = declared * radius ** 2      # a unit-sphere mesh stores areas in radians squared
         mismatch = np.abs(declared / area - 1.0)
-        if not np.all(np.isfinite(mismatch)) or float(mismatch.max()) > float(np.finfo(np.float32).eps):
+        tolerance = np.maximum(float(np.finfo(np.float32).eps),
+                               area_tolerance(vertices, counts, unit_area, a["latVertex"], a["lonVertex"],
+                                              index, stored))
+        if not np.all(np.isfinite(mismatch)) or bool(np.any(mismatch > tolerance)):
+            worst = int(np.nanargmax(np.where(np.isfinite(mismatch), mismatch / tolerance, np.inf)))
             raise ValueError(f"areaCell differs from the cell polygons' spherical areas by "
-                             f"{float(np.nanmax(mismatch)):.3g} (beyond FP32 rounding)")
+                             f"{float(mismatch[worst]):.3g} on cell {worst}, beyond its tolerance "
+                             f"{float(tolerance[worst]):.3g} (FP32 rounding, or the rounding of the mesh's "
+                             "stored vertices and areas)")
     return SphericalCells(centers, vertices, counts, area, radius)
+
+
+def area_tolerance(vertices, counts, unit_area, lat_vertex, lon_vertex, vertex_index, area_cell):
+    """Per cell, the relative error a polygon area and a declared ``areaCell`` can differ by because of how the
+    mesh is stored: a first-order bound on the polygon area's change when each vertex moves by half a unit in
+    the last place of its stored ``latVertex``/``lonVertex``, plus half a unit in the last place of the stored
+    ``areaCell``, plus the polygon sum's own binary64 rounding.
+
+    Moving vertex ``i`` of a small spherical polygon by ``d`` changes its area by at most
+    ``|v[i+1] - v[i-1]| |d| / 2`` (the shoelace gradient); ``|d| <= hypot(h_lat, cos(lat) h_lon)`` on the unit
+    sphere with ``h`` the half ulps of the stored angles.  On a binary64 mesh every term is ~1e-16 and FP32
+    rounding (the caller's floor) decides, as it did before; on a binary32 mesh (e.g. x1.2562 as distributed,
+    up to 3e-6 between areaCell and the polygon) the bound follows the stored precision."""
+    def half_ulp(values):
+        stored = np.asarray(values)
+        if not np.issubdtype(stored.dtype, np.floating):
+            return np.zeros(stored.shape)
+        return np.spacing(np.abs(stored)).astype(np.float64) / 2
+
+    lat = np.asarray(lat_vertex, np.float64)
+    shift = np.hypot(half_ulp(lat_vertex), np.cos(lat) * half_ulp(lon_vertex))[np.maximum(vertex_index, 0)]
+    k = np.arange(vertices.shape[1])[None, :]
+    live = k < counts[:, None]
+    rows = np.arange(len(counts))[:, None]
+    after = vertices[rows, np.where(k + 1 < counts[:, None], k + 1, 0)]
+    before = vertices[rows, np.where(k > 0, k - 1, counts[:, None] - 1)]
+    span = np.linalg.norm(after - before, axis=-1)
+    moved = 0.5 * np.sum(np.where(live, span * shift, 0.0), axis=1) / unit_area
+    stored_area = np.asarray(area_cell)
+    magnitude = np.abs(stored_area.astype(np.float64))
+    rounding = half_ulp(stored_area) / np.where(magnitude > 0, magnitude, 1.0)
+    return moved + rounding + 8.0 * counts * float(np.finfo(np.float64).eps)
 
 
 def grid_cells(lat_corner_deg, lon_corner_deg, *, radius_m=DEFAULT_RADIUS_M) -> SphericalCells:

@@ -597,7 +597,7 @@ _DOMAIN_KEY_ROWS = key_rows(
            "covers its footprint from the surface to the root's full level "
            "k_top only (k_top, spec_levels, relax_levels, feedback, "
            "feedback_fields, smooth_option, mass_correction, "
-           "carry_fallout); absent, the "
+           "carry_fallout, on by default in correct mode for the schemes it supports); absent, the "
            "child is full depth.  Runs on the idealized tree and on woof "
            "go's prepared domain tree (fixed clock)"),
     KeyRow("quicklook", "table", None,
@@ -3938,6 +3938,16 @@ def _partial_nest_band(dom: dict, *, grid_id, source, is_root, ratio, tratio,
         raise ValueError(
             f"partial_nest on {where}: k_top {band.k_top} must lie below its "
             f"parent band's ({parent_band.k_top})")
+    if "carry_fallout" in table:
+        object.__setattr__(band, "fallout_set", True)
+    else:
+        from dataclasses import replace
+
+        from woof.core.partial_nest_fall import default_choice
+        on, note = default_choice(band, parent.run, run)
+        band = replace(band, carry_fallout=on)
+        if note is not None:
+            warn_once(f"band-fallout-lost-{grid_id}", f"domain grid_id = {grid_id}: {note}")
     return band
 
 

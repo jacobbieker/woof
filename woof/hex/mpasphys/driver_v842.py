@@ -30,6 +30,7 @@ from ..mpasdiag import afwa_diag_v842 as _afwa
 from ..mpasdiag import lightning_diag_v842 as _lightning
 from ..mpasdiag import hailcast_diag_v842 as _hailcast
 from ..mpasdiag import reduction_diag_v842 as _reduce
+from . import solar_forcing_v842 as _forcing
 from . import swint_v842 as _swint
 from . import wrfsolar_eps_v842 as _eps
 from . import spp_v842 as _spp
@@ -448,6 +449,8 @@ class DriverConfig:
     #: --physics solar_sites / solar_history (mpasdiag.solar_sites_v842): the per-site PV window and the solar
     #: history fields (a solar_sites_v842.SolarConfig), or None.  Not Registry options.
     solar_output: Any = None
+    #: WRF-route solar_tsi_opt keys (--physics; a solar_forcing_v842.TsiConfig), or None.  Not Registry options.
+    solar_tsi: Any = None
     #: WOOF's &diagnostics config_output_diagnostics / config_auxhist3_interval / config_mean_diag / config_mean_freq /
     #: config_mean_interval / config_diurnal_diag / config_surface_energy_diag (mpasdiag.reduction_diag_v842): WRF's
     #: CLWRF, RASM and surface-energy reductions (a reduction_diag_v842.ReductionConfig), or None.  Not Registry options.
@@ -656,6 +659,8 @@ class DriverConfig:
             result["spacewx_diagnostics"] = self.spacewx_diagnostics.receipt()
         if self.solar_output is not None:
             result["solar_output"] = self.solar_output.receipt()
+        if self.solar_tsi is not None:
+            result["solar_tsi"] = self.solar_tsi.receipt()
         if self.acc_diagnostics is not None:
             o = self.acc_diagnostics
             result["acc_diagnostics"] = dict(prec_acc_dt=o.prec_acc_dt, acc_phy_tend=o.acc_phy_tend,
@@ -1014,6 +1019,7 @@ def resolve_namelist(text: str, *, backends: Mapping[str, str] | None = None,
         _check_convective_cloud(config)
         _clm_lake.check(config)
         _swint.check(config)
+        _forcing.check(config)
         if radtran is not None:
             config = _replace(config, radtran=radtran)
         if spectral != "none":
@@ -1540,6 +1546,8 @@ class NativeDriverHooks:
                 operations.add("swint_sw")
             if _swint.enabled(config, "farms_couple"):
                 operations.update(("farms_couple", "farms_uncouple"))
+            if _forcing.albedo_enabled(config):
+                operations.update(("solar_albedo", "solar_albedo_land", "solar_albedo_land_end"))
             if shcu_deng_enabled(config):
                 operations.update(("shcu_deng", "shcu_deng_tend"))
             if clm_lake_enabled(config):
@@ -1726,6 +1734,11 @@ class PhysicsDriver:
             if c.active("cloudiness"):
                 glue("allocate_cloudiness")
                 run("cloudiness")
+        # WOOF-only: HRRR's alb_sol (services.solar_albedo, woof.hex.mpasphys.solar_forcing_v842): the land albedo at
+        # the call's sun, before the shortwave reads it, and its background for Noah below.
+        sun_albedo = _forcing.albedo_enabled(c)
+        if flags.radiation_sw and sun_albedo:
+            glue("solar_albedo")
         if flags.radiation_sw:
             glue("allocate_radiation_sw")
             run("radiation_sw")
@@ -1772,6 +1785,8 @@ class PhysicsDriver:
             coupled = _swint.enabled(c, "farms_couple")
             if coupled:
                 glue("farms_couple")
+            if sun_albedo:
+                glue("solar_albedo_land")
             # slope_rad scales the flux the surface schemes read, FARMS's when coupled (inside the coupling).
             if topo:
                 glue("topo_sw_adjust")
@@ -1780,6 +1795,8 @@ class PhysicsDriver:
             run("land_surface")
             if c.selectors["land_surface"] == "sf_noah":
                 glue("deallocate_lsm")
+            if sun_albedo:
+                glue("solar_albedo_land_end")
             if c.active("seaice"):
                 glue("allocate_seaice")
                 run("seaice")

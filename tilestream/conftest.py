@@ -63,6 +63,10 @@ def pytest_collection_modifyitems(config, items):
     _authority.pytest_collection_modifyitems(config, items)
 
 
+def pytest_terminal_summary(terminalreporter):
+    _authority.say_numerics_overridden(terminalreporter)
+
+
 @functools.lru_cache(maxsize=None)
 def _has_pytest_tests(path: str) -> bool:
     """Whether a ``test_*.py`` module defines any top-level ``test_`` function.

@@ -7,6 +7,40 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `woof hex forecast --physics-suite rrfs_v2_dev` and `rrfs_v2_tempo_candidate`, and the other
+  column suites that share their GSL drag file, start again on the column route.
+  Since 2026-11-13 they stopped with `KeyError: 'file'` while reading the mesh's `ugwp_oro_data` file.
+
+- Hex MPAS suite route: WRF-Solar MAD-WRF's cloud tracers (`config_madwrf_opt = 2`) also run on the Metal GPU.
+  They were refused on Metal by name.
+
+- WRF-Hydro opt-in: a forecast coupled to WRF-Hydro (`--wrf-hydro`) writes checkpoints and resumes from them.
+  The checkpoint carries the whole routing state (soil and heads on the routing grid, channels, lakes and
+  reservoirs, bucket and aquifer, accumulators, clocks). A resumed run takes the same words as one never
+  stopped. A resume whose WRF-Hydro tree, routing options, grids, steps or domain differ is refused by name.
+  WRF-Hydro's own `HYDRO_RST` files are written every `rst_dt` minutes and read from `RESTART_FILE`
+  (`rst_typ`, `GW_RESTART`, `RSTRT_SWC`), bitwise against WRF 4.7.1's and 4.8.1's `hydro/`. Before this,
+  checkpoints of coupled runs and `RESTART_FILE` were refused. A coupled run with `rst_dt > 0` (or `rst_dt <= 0`
+  across the first of a month) now writes those `HYDRO_RST` files into its output directory, as WRF-Hydro does;
+  `rst_bi_in`/`rst_bi_out = 1` are refused by name. Runs without `--wrf-hydro` are unchanged.
+
+- `solar_tsi_opt = 1`, both routes: a TSI series with a gap inside the run is refused at the start (the run
+  stopped when it reached the gap), and a run may end on the last noon before a gap.
+- Hex MPAS suite route: `--physics solar_tsi_opt=1` (time-varying solar irradiance, the WRF
+  route's series and scaling) and `alb_sol=1` (HRRR's sun-angle land albedo, also Noah's
+  background). Opt-in; needs the RRTMG shortwave. No default change.
+- Fix: hex partial-depth bands ran with no vertical wind from the parent at the band's top. The band acts on the
+  regional step's kernels by name, and the faster column solves that came with upstream 1.1.6 were not on its list.
+  Every release from `metal-v1.1.6.1` (2026-11-08) has the fault. It was reachable from the Python API only: no
+  forecast command starts such a band. In the envelope the child's theta' error was 0.093 K, where it should be
+  0.004 K (gravity wave) and 0.050 K (bubble); both are back to those values. Since the 1.2.0 sync the
+  scalars' flux through the interface was missing too. With several scalars cut into tracer groups
+  the flux was always missing; each group now gets it. A run now stops if its column solve or scalar flux uses a
+  kernel the band does not act on.
+- MPAS-Ocean E3SM lane with the GOTM add-on, correct mode: Bougeault and Andre's length (`len_scale_method = 6`) takes
+  the distances at which a parcel's energy is used up, up and down, or to the last layer (`woof_e3sm_gotm_length_search = 'energy'`). GOTM's
+  rise is one layer short and its search downwards has the wrong sign. With GOTM's length limit off, lengths in stable
+  water become much shorter. Exact mode keeps E3SM's words.
 - `woof hex forecast` on the column route admits Eta (`mp_physics = 95`) and MAD-WRF (`mp_physics = 96`),
   which were refused because their species rows do not begin qv, qc, qr. Each reads the init species it has a
   slot for and starts the rest at zero; neither forms a reflectivity (WRF writes none), so a radar step no longer
@@ -36,10 +70,18 @@ releases and is kept as upstream wrote it.
   `couple_farms=.true.` (FARMS's shortwave for Noah and the sea ice). Opt-in; needs the RRTMG
   shortwave. No default change.
 - Fix (Metal): device arrays have `.flat`, as CuPy's do. Seven tests of the physics driver use it.
-- New, off by default: `carry_fallout = true` in a `partial_nest` table gives a partial-depth band the rain and ice
+- **Default change:** `carry_fallout` in a `partial_nest` table is now on in correct mode for the schemes it supports
+  (Thompson or Kessler in both, or Kessler under Thompson), so a band no longer loses the rain and ice that fall
+  through its interface. Other schemes: off, with one log line saying that the water is lost. Exact mode: off.
+  `carry_fallout = false` restores the old results. A resumed run keeps its checkpoint's setting unless the file
+  sets the other one, which is refused.
+- New: `carry_fallout = true` in a `partial_nest` table gives a partial-depth band the rain and ice
   its parent drops through the band's interface (Thompson or Kessler in both, or Kessler under Thompson). Without it
   a two-way band loses that water: 22% of the rain in a 2 h supercell and 40% in a second storm, against 1.7% in
   each with the key. Off, results are unchanged. FORK.md has the table.
+- With that key a two-way Kessler band under Thompson also holds its parent's microphysics on the levels it feeds
+  back, so the pair no longer goes non-finite in deep convection. Its water error matches a full-depth Kessler
+  nest's (+4.4% and +10% of the rain in two storms). Without the key nothing changes.
 - Fix: two places where a finaliser could land inside the code it calls back into: the multi-GPU history
   receiver could leave a lease unsent, and a dropped publication-probe response could hang its thread. Found by
   reading; neither has been seen in a run. No result changes.
@@ -49,7 +91,7 @@ releases and is kept as upstream wrote it.
   the parent's moisture above enters through its `theta_m` and qv's interface flux, as on WRF's partial-depth
   child. A moist side over a dry one and a moist band carrying any scalar but qv are refused by name, and
   column physics in the band stays refused. New envelope case `humid_bubble`: against the full-depth moist
-  run the band's rmse is 0.36 (w), 0.35 (theta_m') and 0.39 (u) of the signal, and 0.029 for qv. Dry
+  run the band's rmse is 0.19 (w), 0.20 (theta_m') and 0.23 (u) of the signal, and 0.014 for qv. Dry
   bands are unchanged word for word.
 - Fix: `woof hex forecast --preflight` exited 1 on a limited-area setup that no proven class admits, while the
   forecast records that and runs. Preflight now warns and exits 0, and the run says that no recorded comparison
@@ -121,12 +163,19 @@ releases and is kept as upstream wrote it.
   cloud or rain in the band is colder than 0 °C the pair creates water and can blow up: in a supercell it went
   non-finite after 8 minutes. Set the band's `feedback = 0` there, or run the parent's scheme in the band. No result
   changes.
+- New Goddard radiation runs to 1,024 model levels. Its column arrays now sit in a device workspace above
+  256 levels, and above 128 on Metal, where its kernel did not compile at 256. On CUDA, 256 levels or fewer
+  still keep them per thread (1.5 KB a level): an 8 GB card runs out of memory at 128.
 - WSM3, WSM5, WSM6, WSM7, WDM5, WDM6 and WDM7 microphysics run to 1,024 model levels on the WRF route (was
   256), with their reflectivity. Words at or below 256 levels do not change.
 - Fix (Metal): the generated (WRF 4.4) Thompson column and UDM did not compile above 256 levels. They now run
   to 1,024 levels.
 - RCON microphysics (`mp_physics = 29`) is refused by name on Metal, where its kernel does not compile.
   Without its lookup table file, `woof fetch-tables` now says what the file is and that no download exists.
+- Fix: default Grell-Freitas (`cu_physics = 3`) could return NaN in columns that WRF leaves finite. It happens
+  where layers are thin around the start of the downdraft: in 2 to 4 of 72 test columns with 80 layers below
+  1.3 to 2 km, and from 400 evenly spaced levels. WRF's own formula overflows in these columns, and it still
+  returns NaN in some of them at 400 levels or more. No other column changes.
 - Fix: Fu-Liou-Gu radiation (`ra_lw_physics = ra_sw_physics = 7`) wrote outside its workspace once that passed
   8 GiB: domains over about 140,000 columns at 50 levels, 88,000 at 80, 70,000 at 100 or 27,800 at 256.
   Do not trust earlier runs that large with this scheme. It now launches its columns in chunks of about

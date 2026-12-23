@@ -33,7 +33,7 @@ import numpy as np
 
 F = np.float32
 #: Default-off services a receipt names only when they are on (PhysicsConfig.receipt).
-LATE_SERVICES = ("swint_sw", "farms_couple")
+LATE_SERVICES = ("swint_sw", "farms_couple", "solar_albedo")
 #: woof.core.swint field -> the MPAS diag_physics field it overwrites.
 OVERWRITES = (("swdown", "swdnb"), ("swddir", "swddir"), ("swddni", "swddni"), ("swddif", "swddif"), ("gsw", "gsw"))
 #: ``--physics`` spelling of WRF's options -> the services they select here.
@@ -61,25 +61,37 @@ def packages(config) -> set[str]:
     return {PACKAGE} if str(getattr(config, "service_backends", {}).get("swint_sw", "off")) != "off" else set()
 
 
-def extend_registry(root, active: set[str]) -> None:
-    """Add :data:`STATE` to the diag_physics struct and the restart stream when the package is active."""
+def add_restart_fields(root, fields, package: str) -> None:
+    """Add ``fields`` (name -> units, description), [nCells] and gated on ``package``, to the diag_physics struct and
+    the restart stream of a parsed Registry."""
     import xml.etree.ElementTree as ET
-    if PACKAGE not in active:
-        return
     struct = root.find("./var_struct[@name='diag_physics']")
     stream = root.find("./streams/stream[@name='restart']")
-    for name, (units, description) in STATE.items():
+    for name, (units, description) in fields.items():
         if struct.find(f"./var[@name='{name}']") is None:
             ET.SubElement(struct, "var", {"name": name, "type": "real", "dimensions": "nCells Time", "units": units,
-                                          "description": description, "default_value": "0.0", "packages": PACKAGE})
+                                          "description": description, "default_value": "0.0", "packages": package})
         if stream is not None and stream.find(f"./var[@name='{name}']") is None:
-            ET.SubElement(stream, "var", {"name": name, "packages": PACKAGE})
+            ET.SubElement(stream, "var", {"name": name, "packages": package})
+
+
+def extend_registry(root, active: set[str]) -> None:
+    """Add :data:`STATE` when the package is active."""
+    if PACKAGE in active:
+        add_restart_fields(root, STATE, PACKAGE)
 
 
 def enabled(config, service: str) -> bool:
     """Whether a WOOF-only shortwave service is selected, with a shortwave to sit beside."""
     backend = getattr(config, "service_backends", {}).get(service, "off")
     return str(backend) != "off" and config.active("radiation_sw")
+
+
+def turn_on(key: str, asked: str, explicit) -> dict[str, str]:
+    """``{key: on}`` for the option ``asked``, refused when the run's own ``key`` says otherwise."""
+    if explicit.get(key, _ON).strip().strip("\"'") != _ON:
+        raise ValueError(f"--physics {asked} turns {key} on and this run sets it to {explicit[key]}: give one of them")
+    return {key: _ON}
 
 
 def wrf_options(given, explicit={}) -> dict[str, str]:
@@ -89,10 +101,7 @@ def wrf_options(given, explicit={}) -> dict[str, str]:
     out = {}
 
     def select(key, asked):
-        if explicit.get(key, _ON).strip().strip("\"'") != _ON:
-            raise ValueError(f"--physics {asked} turns {key} on and this run sets it to {explicit[key]}: give one of "
-                             "them")
-        out[key] = _ON
+        out.update(turn_on(key, asked, explicit))
 
     if "swint_opt" in given:
         value = str(given["swint_opt"]).strip().strip("\"'")

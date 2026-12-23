@@ -3325,6 +3325,7 @@ def frame_ceiling() -> dict[str, int]:
 #: ``cam3_memory.local_frame_bound(nz)`` (33,872 B at nz = 32), which already
 #: covers its 19,648 B; its row is recorded so the driver gate compares
 #: against a reading rather than the 2,048 B row.
+#: ``deng`` (64-bit array positions) and strict ``kfcup`` were read again 2026-12-23.
 #:
 #: The first recording is the battery's (``GPUWM_NUMERICS=strict``, with its
 #: ``GPUWM_WRF_EXACT=1`` sibling), selected by
@@ -3337,8 +3338,8 @@ ARCHITECTURE_FRAME_RECORDINGS: tuple[KernelFrameRecording, ...] = (
         platform_family="linux", measured="2026-11-28", complete=False,
         frames=MappingProxyType({
             "cam3_emissivity": 19648, "cammgmp": 4720, "camzm": 1560,
-            "deng": 208, "flg_gases": 8088, "flg_streams": 48912,
-            "kfcup": 1360, "mskf": 672, "noah": 480,
+            "deng": 680, "flg_gases": 8088, "flg_streams": 48912,
+            "kfcup": 1264, "mskf": 672, "noah": 480,
             "nssl2_shape_gs": 864, "sbu_ylin": 2816, "shcu_deng": 544,
             "snow_papers": 1984, "udm": 40864, "uwshcu": 4272,
             "wrf_stock_aer3": 24,
@@ -3349,7 +3350,7 @@ ARCHITECTURE_FRAME_RECORDINGS: tuple[KernelFrameRecording, ...] = (
             platform_family="linux", measured="2026-11-28", complete=False,
             frames=MappingProxyType({
                 "cam3_emissivity": 17984, "cammgmp": 4720, "camzm": 1560,
-                "deng": 208, "flg_gases": 8088, "flg_streams": 48912,
+                "deng": 680, "flg_gases": 8088, "flg_streams": 48912,
                 "kfcup": 1264, "mskf": 672, "noah": 480,
                 "nssl2_fused_gs": 864, "nssl2_shape_gs": 864,
                 "sbu_ylin": 2816, "shcu_deng": 544, "snow_papers": 1984,
@@ -3364,7 +3365,7 @@ ARCHITECTURE_FRAME_RECORDINGS: tuple[KernelFrameRecording, ...] = (
         platform_family="linux", measured="2026-11-28", complete=False,
         frames=MappingProxyType({
             "cam3_emissivity": 19648, "cammgmp": 4736, "camzm": 1536,
-            "deng": 216, "flg_gases": 8088, "flg_streams": 48912,
+            "deng": 696, "flg_gases": 8088, "flg_streams": 48912,
             "kfcup": 1360, "mskf": 1760, "noah": 480,
             "nssl2_shape_gs": 864, "sbu_ylin": 2816, "shcu_deng": 544,
             "snow_papers": 1984, "udm": 40864, "uwshcu": 4320,

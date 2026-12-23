@@ -1,5 +1,5 @@
 """The 4D.4 L1 gate's woof side (docs/dev/WRFDA-4DVAR-PLAN.md section 4), run as a child
-process by tests/test_var_outer4d.py (``test_l1_two_outer_loops_against_wrfda``) on CUDA.
+process by tests/test_var_outer4d.py (``test_l1_two_outer_loops_against_wrfda``), on its ``_lane_backend``.
 
 ``python tests/_var4d_l1.py LANE_DIR WORK_DIR MAX_EXT_ITS`` runs
 ``analyse(var4d=..., max_ext_its=MAX_EXT_ITS)`` on the lane's files with P3a's window
@@ -64,6 +64,7 @@ from woof.da.var import fourd as f4  # noqa: E402
 from woof.da.var import transfer4d as t4  # noqa: E402
 from woof.da.var import window4d as w4  # noqa: E402
 from woof.da.var.analysis import FirstGuess, WRF_FIELDS, analyse, read_first_guess  # noqa: E402
+from woof.da.var.nlmodel4d import RADAR_FIELDS  # noqa: E402
 from woof.da.var.outer4d import Trajectory  # noqa: E402
 
 NSLOTS, SPS, VAR4D_BIN, TIME_STEP = 7, 10, 3600, 360
@@ -77,18 +78,20 @@ def _stamp(times: str, n: int) -> str:
     return f"{times[:11]}{12 + n:02d}{times[13:]}"
 
 
-def slot_states(base: FirstGuess, states: dict, surface_pressure: bool = False) -> list:
+def slot_states(base: FirstGuess, states: dict, surface_pressure: bool = False, radar: dict | None = None) -> list:
     """``fg01`` .. ``fg07``: the window's states every SPS steps on ``base``'s other fields
-    (``surface_pressure``: ``PSFC`` moved with the lowest level's ``P``, for the radiance lane)."""
+    (``surface_pressure``: ``PSFC`` moved with the lowest level's ``P``, for the radiance lane;
+    ``radar``: the forecast's hydrometeors and 2 m fields by step, as ``ForecastModel(hydrometeors=True)``'s slots)."""
     out = []
     for n in range(NSLOTS):
         st = states[n * SPS]
         fields = dict(base.fields)
         for k, w in SLOT.items():
             fields[k] = w4.from_window(cp.asnumpy(st[w]))
-        for k, w in (("QCLOUD", "qc"), ("QRAIN", "qr")):   # read by radar's H' alone
-            if k in fields and w in st:
-                fields[k] = w4.from_window(cp.asnumpy(st[w]))
+        if radar and n:
+            fields = {k: v for k, v in fields.items() if k not in RADAR_FIELDS}
+            fields.update({k: np.asarray(radar[n * SPS][w]).transpose().astype(np.float64)
+                           for k, w in RADAR_FIELDS.items() if w in radar[n * SPS]})
         if surface_pressure:
             # The window carries no PSFC; a slot on base's PSFC keeps 12Z's surface pressure under a
             # moved column, and the radiances' columns (interfaces from p to PSFC) then fail woof's

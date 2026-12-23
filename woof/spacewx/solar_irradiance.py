@@ -102,7 +102,7 @@ class TsiSeries:
             return float(self.tsi[-1])
         k = int(np.searchsorted(self.days, day, side="right")) - 1
         span = self.days[k + 1] - self.days[k]
-        if span > 1.5:
+        if span > 1.5 and day > self.days[k]:
             raise SolarForcingError(
                 f"{valid_time:%Y-%m-%d %H:%M} falls in a {span:.0f}-day gap of the TSI series {self.source}")
         w = (day - self.days[k]) / span
@@ -294,6 +294,11 @@ class SolarVariability:
         out = cls(series, start, getattr(cfg, "solar_tsi_mode", "absolute"))
         out.factor(0.0)       # refuse a series that misses the start now, not mid-run
         out.factor(float(cfg.run_seconds))
+        first, last = ((t - _EPOCH_1610).total_seconds() / 86400.0
+                       for t in (start, start + timedelta(seconds=float(cfg.run_seconds))))
+        for before, after in zip(series.days[:-1], series.days[1:]):
+            if after - before > 1.5 and before < last and after > first:
+                series.at(_EPOCH_1610 + timedelta(days=(max(before, first) + min(after, last)) / 2))      # refuses
         return out
 
     def factor(self, elapsed_seconds: float) -> float:

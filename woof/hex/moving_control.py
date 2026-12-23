@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from pathlib import Path
 import threading
 import time
@@ -103,6 +104,11 @@ def _readmit_until_free(readmit, require, timeout_seconds: float | None = None, 
     print(json.dumps({"moving_prelaunch_admission": {"admitted": bool(verdict.admitted),
                                                      "waited_seconds": time.monotonic() - began}}), flush=True)
     require(verdict)
+
+
+def seal_path(directory, model_seconds: float) -> Path:
+    """The recovery seal of ``model_seconds``; a run on rate classes keeps their own state in ``<seal>.lts``."""
+    return Path(directory) / f"seal-{int(model_seconds):08d}.pkl"
 
 
 class MovingControl:
@@ -253,7 +259,7 @@ class MovingControl:
             return True
         cadence = self.seal_every_seconds
         if cadence and float(model_seconds) % cadence == 0:
-            path = self.directory / f"seal-{int(model_seconds):08d}.pkl"
+            path = seal_path(self.directory, model_seconds)
             receipt = seal(path)
             row = {"model_seconds": float(model_seconds), "path": str(path),
                    "bytes": receipt.get("bytes"), "sha256": receipt.get("sha256"),
@@ -267,6 +273,7 @@ class MovingControl:
                         item.unlink()
                         self._append(SEALS_NAME, {"removed": str(item), "bytes": size,
                                                   "reason": "a newer recovery seal of this process closed"})
+                shutil.rmtree(older.with_name(older.name + ".lts"), ignore_errors=True)   # its rate classes' state
             self._own_seals = [path]
         return False
 

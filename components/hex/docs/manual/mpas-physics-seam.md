@@ -85,6 +85,22 @@ the WRF route's (`woof/core/kernels/swint.cu`). It needs `rrtmg_sw` and excludes
 With `config_bucket_update` on, `acswdnb` is summed before the service runs, so between
 radiation steps it adds the previous step's `swdnb`.
 
+WOOF-only sun-angle land albedo. `config_alb_sol_backend='hex-cuda'` (service
+`solar_albedo`, default `off`; `--physics alb_sol=1`) is NOAA-EMC/HRRR v4.1.21's
+`alb_sol = 1` (`woof.core.solar_albedo`, `woof.hex.mpasphys.solar_forcing_v842`). Before
+each shortwave call, snow-free, ice-free, sunlit land takes
+`sfc_albbck*(1 + 2d)/(1 + 2d cos z)`, `d` from its MODIS class. `sfc_albedo` is then the
+sun-angle albedo (the fork's ALBSOL); Noah reads `albbcksol` as its background, and
+`sfc_albbck` keeps the overhead-sun one. `albbcksol` is allocated and restart-carried only
+with the service. As in the fork, the refreshed albedo is capped at 0.9 in every column,
+snow and ice included. It needs `rrtmg_sw` on `hex-cuda`, `sf_noah`, `config_sfc_albedo` and MODIS classes.
+
+WOOF-only solar irradiance. `--physics solar_tsi_opt=1`, `solar_tsi_source` and
+`solar_tsi_mode` are the WRF route's keys: every flux and heating rate of a shortwave call
+is multiplied by `TSI(t)/reference` at the call's time. A series that misses the run is
+refused before the first step (on a moving run, when the segment that needs it starts), and
+FARMS is refused with it. The `&radtran` spectral diagnostic is not scaled.
+
 WOOF-only Deng shallow cumulus and cumulus-radiation feedback
 (`woof.hex.mpasphys.shcu_deng_v842`; MPAS v8.4.2 has no shallow-convection scheme and
 its radiation reads no convective cloud). `config_shcu_deng_backend='hex-cuda'`

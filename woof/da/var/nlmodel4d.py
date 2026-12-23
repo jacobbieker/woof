@@ -92,7 +92,7 @@ SLOT_FIELDS = {"U": "u", "V": "v", "W": "w", "PH": "php", "T": "thp", "MU": "mup
 RADAR_FIELDS = {"QCLOUD": "qc", "QRAIN": "qr", "QICE": "qi", "QSNOW": "qs", "QGRAUP": "qg", "T2": "t2", "Q2": "q2"}
 
 #: &groups woof's namelist importer does not know (WRFDA's, WRFPLUS's and the SCM/TC ones).
-_DROP_GROUPS = re.compile(r"^&(wrfvar\d+|perturbation|scm|tc)\b", re.I)
+_DROP_GROUPS = re.compile(r"^&(wrfvar\d+|radar_da|perturbation|scm|tc)\b", re.I)
 #: real.exe / WRFDA keys the importer refuses or does not map; the history is hourly.
 _DROP_KEYS = {"t_extrap_type", "interp_type", "smooth_option", "nproc_x", "mp_physics_ad", "real_data_init_type",
               "io_form_auxhist7", "io_form_auxhist8", "frames_per_auxhist7", "frames_per_auxhist8",

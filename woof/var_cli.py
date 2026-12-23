@@ -1078,6 +1078,10 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
     jcdfi = _jcdfi(args)
     if args.nl_model == "window" and args.tl != "window":
         raise ValueError("--nl-model window runs the TL window's own base: it needs --tl window")
+    if args.nl_model == "window" and args.fgat_radar_obs and "rqv" in str(args.radar_use) \
+            and args.radar_cloud_base != "level1":
+        raise ValueError("--radar-use rqv takes the cloud base from each slot's 2 m fields, which --nl-model window "
+                         "does not have: give --radar-cloud-base level1 or --nl-model forecast")
     forecast = args.tl == "window" or trajectory == "forecast" or args.max_ext_its > 1
     if args.var4d_adaptive_step:
         if args.tl != "window" and trajectory != "forecast":

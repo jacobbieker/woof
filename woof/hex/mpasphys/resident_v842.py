@@ -40,7 +40,12 @@ RESIDENT_SCHEMES = dict(
     gwdo=('bl_ysu_gwdo', 'bl_kim_gwdo'),
     radiation_lw=('rrtmg_lw',),
     radiation_sw=('rrtmg_sw',),
-    cloudiness=('cld_fraction',),
+    # cld_incidence and cld_fraction_thompson (MPAS icloud=3, cal_cldfra3) run the same hex-cuda cloudiness slot
+    # (radshared_v842.cloudiness_slot) on the prepared carriers the glue already publishes; opt-in through
+    # config_radt_cld_scheme, the suites keep cld_fraction.  Every slot call of a resident x1.2562 forecast with
+    # each scheme equals native v8.4.2's driver_cloudiness on the captured inputs, 0 of 10,207,008 words different
+    # (components/hex/tests/test_mpasphys_resident_cloudiness_v842.py, fixtures/native_cloudiness_v842).
+    cloudiness=('cld_fraction', 'cld_incidence', 'cld_fraction_thompson'),
     surface_layer=('sf_mynn', 'sf_monin_obukhov', 'sf_monin_obukhov_rev'),
     land_surface=('sf_noah',),
     seaice=('sf_noah',),
