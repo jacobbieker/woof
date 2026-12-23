@@ -8,8 +8,25 @@ releases and is kept as upstream wrote it.
 ## Unreleased
 
 - Fix (Metal): device arrays have `.flat`, as CuPy's do. Seven tests of the physics driver use it.
+- Fix: two places where a finaliser could land inside the code it calls back into: the multi-GPU history
+  receiver could leave a lease unsent, and a dropped publication-probe response could hang its thread. Found by
+  reading; neither has been seen in a run. No result changes.
+
+- Hex partial-depth bands run the moist dycore (`config_moist_physics` on the parent and the child, no
+  column physics), which was refused before. The child forms its own `qtot`/`cqw`/`cqu` below the interface;
+  the parent's moisture above enters through its `theta_m` and qv's interface flux, as on WRF's partial-depth
+  child. A moist side over a dry one and a moist band carrying any scalar but qv are refused by name, and
+  column physics in the band stays refused. New envelope case `humid_bubble`: against the full-depth moist
+  run the band's rmse is 0.36 (w), 0.35 (theta_m') and 0.39 (u) of the signal, and 0.029 for qv. Dry
+  bands are unchanged word for word.
+- Fix: `woof hex forecast --preflight` exited 1 on a limited-area setup that no proven class admits, while the
+  forecast records that and runs. Preflight now warns and exits 0, and the run says that no recorded comparison
+  covers the setup instead of printing `REFUSED`. The deck receipt tool stays strict. No result changes.
 - Fix (Metal): a finished run exits at once instead of waiting for kernels being compiled ahead. One such wait held
   the GPU for about 12 minutes after a forecast had ended. No result changes.
+- **Results change** for `woof fire-ideal` with firebrand spotting (`fs_firebrand_gen_lim > 0`): the landing risk
+  and likelihood are now filled at each history time, as in `woof run` and WRF. They stayed zero. The landing count
+  for history now covers one history interval instead of the whole run. Runs without spotting keep their words.
 - WRF-Hydro opt-in: `IMPERV_ADJ = 1` runs. Fulldom's IMPERVFRAC scales the overland retention depth by
   1 - IMPERVFRAC, as WRF-Hydro does. It is graded bitwise against WRF 4.7.1's coupled `hydro/`. Before this the
   option was refused.
@@ -68,6 +85,12 @@ releases and is kept as upstream wrote it.
   cloud or rain in the band is colder than 0 °C the pair creates water and can blow up: in a supercell it went
   non-finite after 8 minutes. Set the band's `feedback = 0` there, or run the parent's scheme in the band. No result
   changes.
+- WSM3, WSM5, WSM6, WSM7, WDM5, WDM6 and WDM7 microphysics run to 1,024 model levels on the WRF route (was
+  256), with their reflectivity. Words at or below 256 levels do not change.
+- Fix (Metal): the generated (WRF 4.4) Thompson column and UDM did not compile above 256 levels. They now run
+  to 1,024 levels.
+- RCON microphysics (`mp_physics = 29`) is refused by name on Metal, where its kernel does not compile.
+  Without its lookup table file, `woof fetch-tables` now says what the file is and that no download exists.
 - Fix: Fu-Liou-Gu radiation (`ra_lw_physics = ra_sw_physics = 7`) wrote outside its workspace once that passed
   8 GiB: domains over about 140,000 columns at 50 levels, 88,000 at 80, 70,000 at 100 or 27,800 at 256.
   Do not trust earlier runs that large with this scheme. It now launches its columns in chunks of about

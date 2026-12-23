@@ -33,7 +33,7 @@ status word, and the CPU mirror keeps its pre-workspace entry point.
    and 80 equals the pre-cut kernel's, compiled from git at the tier its
    launcher chose, with a perturbed-kernel control proving the comparison
    can fail.
-8. ``test_a_256_level_column_runs_and_conserves_water`` (GPU) -- the point
+8. ``test_a_deep_column_runs_and_conserves_water`` (GPU) -- the point
    of the cut: a column to about 1 hPa runs, stays finite and non-negative,
    and conserves water substance to the precipitation it reports.
 """
@@ -109,7 +109,8 @@ def test_the_python_side_mirrors_the_kernels_workspace_geometry():
 
     assert _define("WDM6WS_SLOTS") == WDM6WS_SLOTS
     assert _define("WDM6WS_LANES") == WDM6_BLOCK == 32
-    assert _define("WDM6_KMAX") == WDM6_MAX_LEVELS == 256
+    assert _define("WDM6_KMAX") == wdm6_constants.WDM6_SHIPPED_KMAX == 256
+    assert WDM6_MAX_LEVELS == 1024
     assert wdm6_constants.WDM6_VERTICAL_LEVEL_BOUNDS == (2, WDM6_MAX_LEVELS)
     # One block's region: SLOTS x (nz + 1) x LANES, whole blocks only.
     assert wdm6_workspace_floats(80, 1) == WDM6WS_SLOTS * 81 * WDM6_BLOCK
@@ -268,8 +269,8 @@ def test_the_workspace_kernel_is_bit_identical_to_the_pre_cut_kernel(nz):
 
 
 @requires_gpu
-def test_a_256_level_column_runs_and_conserves_water():
-    nz = WDM6_MAX_LEVELS
+@pytest.mark.parametrize("nz", [256, WDM6_MAX_LEVELS])
+def test_a_deep_column_runs_and_conserves_water(nz):
     fields = soundings(nz, 512, seed=256, number_moments=True)
     assert float(np.median(fields["pressure"][-1])) < 150.0   # ~1 hPa top
     before = column_water(fields)
@@ -303,5 +304,5 @@ def test_a_256_level_column_runs_and_conserves_water():
     assert 9.99 <= out["effs"].min() and out["effs"].max() <= 999.0
     # And the launcher refuses one level more, before any kernel runs.
     from woof.core.wdm6_constants import wdm6_workspace_extent
-    with pytest.raises(ValueError, match="2 <= nz <= 256"):
-        wdm6_workspace_extent(nz + 1)
+    with pytest.raises(ValueError, match="2 <= nz <= 1024"):
+        wdm6_workspace_extent(WDM6_MAX_LEVELS + 1)

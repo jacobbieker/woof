@@ -138,19 +138,14 @@ def refuse_unsupported_config(config: Any, *, role: str = "child") -> None:
     from woof.hex.cuda_acoustic_fusion_v841 import fusion_enabled
     if getattr(config, "source_release", None) != "v8.4.1":
         raise PartialNestRefused("the partial band runs the v8.4.1 CUDA dycore")
-    if bool(getattr(config, "config_moist_physics", False)):
-        raise PartialNestRefused(
-            "config_moist_physics: the moist acoustic coefficients (cqw, qtot) at the "
-            "interface row would need the parent's moisture above the interface, which "
-            "the band does not carry into pn_coefficients_top_v841; the band runs the "
-            "dry dynamics (scalars are transported and fed back)")
     if getattr(config, "config_physics_suite", "none") not in ("none", None):
         raise PartialNestRefused(
             "config_physics_suite / column physics: a partial band's radiation must see "
             "the extended column (its own levels below the interface, the parent's "
             "above), and the hex column physics (cuda_arwen_physics_v841 run_phase1) "
             "takes the dycore column with one scalar p_top -- no seam carries a "
-            "column taller than the dycore's.  The band runs the dry dycore")
+            "column taller than the dycore's.  The band runs the dycore alone (dry, "
+            "or moist with config_moist_physics)")
     if bool(getattr(config, "config_rayleigh_damp_u", False)):
         raise PartialNestRefused(
             "config_rayleigh_damp_u counts its levels from the model top, which "
@@ -183,6 +178,50 @@ def refuse_unsupported_config(config: Any, *, role: str = "child") -> None:
             "specifies its top face in; unset it")
     if bool(getattr(config, "config_apply_lbcs", True)) is False and role == "child":
         raise PartialNestRefused("the child's lateral zones need config_apply_lbcs")
+
+
+def refuse_moist_pairing(parent_config: Any, child_config: Any, n_scalars: int) -> None:
+    """The moist dycore at the interface, by name.
+
+    With ``config_moist_physics`` the child forms ``qtot``/``cqw``/``cqu`` from
+    its own scalars (the regional runtime's ``moist_coefficients``,
+    MPAS ``atm_compute_moist_coefficients``).  Nothing at the interface needs
+    the parent's ``qtot`` above it: ``cqw`` lives on the interior faces only
+    (MPAS assigns it for ``k = 2..nVertLevels``, WRF's ``calc_cq`` for
+    ``k = kts+1..kde-1``) and the interface row of the implicit w solve is
+    specified from the parent (``pn_column_top_v841``), so the top
+    coefficients (``pn_coefficients_top_v841``) read the child's own
+    ``cofwz``/``cofwt`` below the interface and the parent's ``theta_m``
+    above it -- the parent's moisture enters there, through
+    ``theta_m = theta*(1 + Rv/Rd*qv)``, and through each scalar's interface
+    flux, as WRF's partial-depth child takes ``t_above``/``p_above`` and the
+    moist scalars above from its parent.
+
+    What must agree for that to be the full-depth column's arithmetic:
+
+    * parent and child both run the moist dycore (a dry side would weigh the
+      same theta_m and qv with qtot = 0 on one side of the face only);
+    * the band carries one scalar, qv: the regional moist coefficients are a
+      one-species block (``scalars[0]``), while a global parent loads every
+      carried species, so with more species the two sides' qtot would differ.
+
+    Not checked here: a global v8.4.1 parent forms its moist coefficients from
+    its scalars whatever its flag says, so a "dry" pair whose parent carries
+    nonzero qv runs a moist parent over a dry child (as it did before this
+    check existed).  Set ``config_moist_physics`` on both when qv is nonzero.
+    """
+    parent_moist = bool(getattr(parent_config, "config_moist_physics", False))
+    child_moist = bool(getattr(child_config, "config_moist_physics", False))
+    if parent_moist != child_moist:
+        raise PartialNestRefused(
+            f"config_moist_physics differs between the parent ({parent_moist}) and the "
+            f"child ({child_moist}): the interface face would join a moist column to a "
+            "dry one (qtot/cqw/cqu on one side only); run both moist or both dry")
+    if child_moist and int(n_scalars) != 1:
+        raise PartialNestRefused(
+            f"config_moist_physics with {n_scalars} carried scalars: the band's moist "
+            "dycore carries qv alone (the regional moist coefficients are a one-species "
+            "block, the global parent's load every carried species)")
 
 
 def refuse_damping_below(config: Any, interface_height_m: float) -> None:
@@ -316,6 +355,7 @@ def configs_from_namelist(text: str):
 __all__ = [
     "FACE_SCHEMES", "configs_from_namelist", "FEEDBACK_FIELDS", "HexPartialNestBand", "MAX_RELAX_LEVELS",
     "NAMELIST_GROUP", "PartialNestRefused", "band_from_mapping", "band_from_namelist",
-    "interface_height", "refuse_damping_below", "refuse_unsupported_config", "truncate",
+    "interface_height", "refuse_damping_below", "refuse_moist_pairing",
+    "refuse_unsupported_config", "truncate",
     "validate_band",
 ]
