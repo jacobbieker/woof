@@ -7,7 +7,8 @@ driver's ``gf_dx_column``, metres).  Their kernels then compile with
 :data:`CELL_DX_DEFINE`; without it each unit is the program it was.
 
 * unset (the default): the orographic drag reads each cell's spacing wherever
-  the columns differ from ``dx``, in correct and exact mode;
+  the columns differ from ``dx``, in correct and exact mode; in the hex route's
+  correct mode so do the gust and MYNN, unless ``pbl3d_opt = 1``;
 * ``false``: one spacing for every cell, the rule before 2026-12-23;
 * ``true``: every selected scheme it serves.  Refused where there is none.
 
@@ -110,18 +111,63 @@ def refuse_other_drag(identity, now: str | None, differ: bool) -> None:
         f"written with (true, false or unset).{older}")
 
 
+def scheme_spacing(cfg, correct: bool) -> str | None:
+    """:func:`drag_spacing` for the surface layer's gust and MYNN on the hex route; None where neither runs.
+
+    Unset, it is per cell in correct mode (``correct``), and one spacing in
+    exact mode and beside ``pbl3d_opt = 1``, whose TKE step reads one ``dx``."""
+    if _own_physics(cfg) or not any(
+            key != "gwd_opt" and int(getattr(cfg, key, 0) or 0) == number for key, number in SERVED):
+        return None
+    value = getattr(cfg, "physics_cell_dx", None)
+    if value is None:
+        value = bool(correct) and not int(getattr(cfg, "pbl3d_opt", 0) or 0)
+    return "per cell" if value else "one"
+
+
+#: The identity entry of a checkpoint that says which rule its gust and MYNN followed.
+SCHEME_KEY = "gust_and_mynn_spacing"
+
+
+def scheme_spacing_of(identity, cfg, now: str | None, differ: bool) -> str | None:
+    """The rule a run that goes on from a checkpoint with ``identity`` follows: the checkpoint's.
+
+    ``now`` is this run's own.  A named ``physics_cell_dx`` that says otherwise
+    is refused, and so is a per-cell checkpoint in a run without that rule.  An
+    identity without :data:`SCHEME_KEY` ran one spacing unless the key was true."""
+    if now is None:
+        return None
+    value = getattr(cfg, "physics_cell_dx", None)
+    then = identity.get(SCHEME_KEY, "per cell" if value else "one")
+    if not differ or then == now:
+        return now
+    if value is None and then == "one":
+        return then
+    raise ValueError(
+        f"this checkpoint's surface gust and MYNN read {_WORDS[then]}, and this run's would read {_WORDS[now]}, so "
+        "they would change in the middle of the forecast. Go on with the physics_cell_dx and the physics mode the "
+        "checkpoint was written with.")
+
+
 def physics_dx(cfg, driver, shape):
-    """``cfg.dx``, or with ``physics_cell_dx = true`` the driver's ``[ny, nx]`` column spacing."""
-    if not getattr(cfg, "physics_cell_dx", None):
-        return cfg.dx
+    """The gust's and MYNN's ``dx``: ``cfg.dx``, or the driver's ``[ny, nx]`` column spacing.
+
+    ``driver.scheme_column_dx`` (the hex backend's :func:`scheme_spacing`) decides; None leaves it to the key."""
+    per_cell = getattr(driver, "scheme_column_dx", None)
+    if per_cell is None:
+        per_cell = getattr(cfg, "physics_cell_dx", None)
+    return _column_dx(driver, shape) if per_cell else cfg.dx
+
+
+def _column_dx(driver, shape):
     from woof.core.cumulus_cell_dx import driver_column
     return driver_column(driver, shape, "physics_cell_dx")
 
 
 def drag_dx(cfg, driver, shape):
-    """The orographic drag's ``dx``: :func:`physics_dx`, or by default the column spacing where it varies."""
-    if (getattr(cfg, "physics_cell_dx", None) is not None or drag_spacing(cfg) != "per cell"
-            or not getattr(driver, "column_dx_differs", False)):
-        return physics_dx(cfg, driver, shape)
-    from woof.core.cumulus_cell_dx import driver_column
-    return driver_column(driver, shape, "physics_cell_dx")
+    """The orographic drag's ``dx``: the column spacing with the key true, and by default where it varies."""
+    if getattr(cfg, "physics_cell_dx", None):
+        return _column_dx(driver, shape)
+    if drag_spacing(cfg) == "per cell" and getattr(driver, "column_dx_differs", False):
+        return _column_dx(driver, shape)
+    return cfg.dx

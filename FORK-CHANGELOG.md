@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- **Changes results** on graded hex meshes, column route, correct mode: the subgrid gust of `sf_sfclay_physics` 1, 5,
+  7 and 91 and the MYNN boundary layer (`bl_pbl_physics = 5`) read each cell's own spacing by default, as in MPAS,
+  not the mesh's finest one. In two 6-12 h Rockies cases the means hardly moved. `physics_cell_dx = false` goes
+  back (drag included); exact mode, uniform meshes and `pbl3d_opt = 1` keep one spacing. Older checkpoints keep theirs.
 - Hex MPAS suite route, `--physics-mode exact` with `wrf_chem` chemistry: the chemistry now takes exact mode's settings.
   It always ran with correct mode's; with `chem_in_opt = 1` that includes how the start composition's lowest levels
   are read. MICM chemistry had the same gap: its TUV-x photolysis ran on the GPU in exact mode, and now takes the

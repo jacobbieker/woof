@@ -209,3 +209,34 @@ def test_a_graded_column_is_the_run_at_its_own_spacing(drag, monkeypatch):
         spread += int((du != nominal).any(axis=0).sum())
     assert dragged, "no column was dragged, so nothing was compared"
     assert spread, "the spacing reached nothing"
+
+
+@pytest.mark.parametrize("surface", ["mynn", "revised-mm5"])
+def test_unset_the_hex_backend_runs_the_gust_and_mynn_per_cell_in_correct_mode(surface):
+    from types import SimpleNamespace
+
+    from woof.hex.cuda_suite_physics_v841 import PersistentSuiteCudaPhysicsBackendV841 as Backend
+
+    def run(value, mode=None, spacing=SPACING, checkpoint=None):
+        name, extra = SURFACES[surface]
+        keys = dict(cases.selections(("surface_layer",))[f"surface_layer.{name}"], **extra,
+                    **({} if value is None else {"physics_cell_dx": value}))
+        seam = cases.build(keys, ncol=NCOL, dx_column_m=spacing,
+                           extra_surface=cases.SURFACE_PARTNERS.get(f"surface_layer.{name}"))
+        if mode is not None:
+            backend = object.__new__(Backend)
+            backend._constructor = SimpleNamespace(physics_mode=mode)
+            backend._bind_scheme_spacing(seam)
+            backend._seam = seam
+            if checkpoint is not None:
+                backend._follow_scheme_rule(backend._scheme_rule_of(checkpoint))
+        return cases.run(cp, seam, STEPS, NCOL)
+
+    on, off = run(True), run(False)
+    with pytest.raises(AssertionError):
+        _same(on, off, surface)
+    _same(on, run(None, "correct"), surface)
+    _same(off, run(None, "exact"), surface)
+    _same(off, run(None, "correct", checkpoint={}), surface)
+    uniform = np.full(NCOL, 12000.0, np.float32)
+    _same(run(None, spacing=uniform), run(None, "correct", spacing=uniform), surface)

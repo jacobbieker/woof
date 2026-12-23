@@ -419,8 +419,12 @@ def restore_remapped_backend(backend, payload, weights, layout, *, base_dt, rate
     if 'ice_complete_payload' not in mapped_cache:
         mapped_cache['ice_complete_payload'] = complete_source_ice(payload)
     payload = mapped_cache['ice_complete_payload']
-    fresh=backend.restart_state()
     sources=payload['backends']
+    # Before the target's identity is read: it goes on with the spacing rule its gust and MYNN had.
+    scheme_rule=getattr(backend,'_scheme_rule_of',None)
+    if scheme_rule is not None and sources:
+        backend._follow_scheme_rule(scheme_rule(sources[0]['identity']))
+    fresh=backend.restart_state()
     # Only the sealed column census changes. Never bypass an engine/physics
     # contract mismatch by manufacturing a fresh identity around old data.
     check_drag=getattr(backend,'_check_drag_spacing',None)
