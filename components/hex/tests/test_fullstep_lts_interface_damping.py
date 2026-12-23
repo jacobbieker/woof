@@ -86,6 +86,13 @@ def test_a_checkpoint_from_before_the_record(clean):
     assert resumed({}, classes_sealed=True)[:2] == ("off", admission.INTERFACE_DAMPING_ENV)
 
 
+def test_class_state_is_named_by_the_clock():
+    from fractions import Fraction
+    from woof.hex.mpasphys.lts_v842 import class_checkpoint_dir, sealed_class_dir
+    for seconds, name in ((1800, "checkpoint.t00001800.pkl"), (Fraction(7200), "checkpoint.f002.pkl"), (10800.0, "checkpoint.f003.pkl")):
+        assert sealed_class_dir("run", seconds) == class_checkpoint_dir(f"run/{name}")
+
+
 def test_every_checkpoint_of_a_class_run_records_it():
     from woof.hex import moving_checkpoint
     from woof.hex.drivers import fullstep_lts_forecast_v841 as arwen, fullstep_lts_restart_v841 as restart

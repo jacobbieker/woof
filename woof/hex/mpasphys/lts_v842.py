@@ -728,6 +728,13 @@ def class_checkpoint_dir(carrier_path) -> Path:
     return path.with_name(path.name + '.lts')
 
 
+def sealed_class_dir(out, seconds) -> Path:
+    """The class state a run sealed in ``out`` at ``seconds``.  A native restart instant names its global carrier after
+    the restart file, its class state by the clock."""
+    label = f'f{int(seconds) // 3600:03d}' if seconds % 3600 == 0 else f't{int(seconds):08d}'
+    return class_checkpoint_dir(Path(out) / f'checkpoint.{label}.pkl')
+
+
 def seal_interface(path, active, *, identity, model_seconds, valid_time, rates=None):
     """The coordinator's state at a macro boundary, sealed: what the next macro reads besides the class states.
 
@@ -1113,8 +1120,7 @@ class ClassMoving:
         if callable(publish):
             publish()
         seconds = Fraction(str(self.route.offset_seconds)) + int(step) * Fraction(str(values['dt']))
-        label = (f'f{int(seconds) // 3600:03d}' if seconds % 3600 == 0 else f't{int(seconds):08d}')
-        folder = class_checkpoint_dir(Path(values['out']) / f'checkpoint.{label}.pkl')
+        folder = sealed_class_dir(values['out'], seconds)
         rank = self.comm.Get_rank()
         self._own.export(folder / f'class{rank}.pkl', step=int(step),
                          **{key: values[key] for key in ('session', 'dycore', 'mesh', 'vertical', 'names', 'layout',
@@ -1420,11 +1426,10 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
                                            start, stop, dt, steps, out)
     stage_seconds['rates'] = time.perf_counter() - began - sum(stage_seconds.values())
     top = int(rates.max())
-    # A native restart (config_do_restart) reads the global carrier alone, but its class state lies beside it too.
-    sealed_path = None if moving is None else getattr(moving, 'carrier_path', None)
+    # A native restart (config_do_restart) resumes from the global carrier alone; its class state lies beside it.
     damping, damping_source, damping_note = resumed_interface_damping(
-        carried_damping, classes_sealed=class_resume is not None or (
-            sealed_path is not None and (class_checkpoint_dir(sealed_path) / 'interface.pkl').is_file()))
+        carried_damping, classes_sealed=class_resume is not None or (carried_damping is not None and (
+            sealed_class_dir(Path(moving.carrier_path).parent, moving.offset_seconds) / 'interface.pkl').is_file()))
     if damping_note is not None:
         print(damping_note, file=sys.stderr, flush=True)
     if moving_state is not None:
