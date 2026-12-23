@@ -383,6 +383,9 @@ def _refuse(report):
                 companion = (f" Packaged copies come from {data_assets.COMPANION_DISTRIBUTION}; "
                              "repair an incomplete installation with `"
                              + data_assets.companion_reinstall_command() + "`.")
+        if item.scheme == "rcon":
+            from woof.core.rcon import TABLE_SOURCE
+            companion = f" {TABLE_SOURCE}."
         raise MissingTableAssets(
             f"{item.scheme} needs missing or unreadable physics table {item.path}; "
             f"refusing to advance the selected scheme without coefficients. Run `{_remedy(item)}` "
@@ -508,7 +511,11 @@ def stage_schemes(schemes, *, source_dir=None, replace_damaged=False):
         candidates += [source_root / item.scheme / item.path.name, source_root / item.path.name]
         source = next((p for p in candidates if p.is_file()), candidates[-1])
         if not source.is_file():
-            raise MissingTableAssets(f"{item.scheme} needs {item.path.name}: absent from --from directory {source_root}")
+            note = ""
+            if item.scheme == "rcon":
+                from woof.core.rcon import TABLE_SOURCE
+                note = f". {TABLE_SOURCE}"
+            raise MissingTableAssets(f"{item.scheme} needs {item.path.name}: absent from --from directory {source_root}{note}")
         _copy(item, source, replace_damaged)
     report = status(schemes)
     _refuse(report)
