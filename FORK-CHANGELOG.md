@@ -168,8 +168,8 @@ releases and is kept as upstream wrote it.
   where layers are thin around the start of the downdraft: in 2 to 4 of 72 test columns with 80 layers below
   1.3 to 2 km, and from 400 evenly spaced levels. WRF's own formula overflows in these columns, and it still
   returns NaN in some of them at 400 levels or more. No other column changes.
-- Fix: the RRFS physics' Grell-Freitas cumulus on hex meshes (suite `hrrrv5`) could return NaN on thin layers in columns the native
-  MPAS driver finishes, the same fault as the WRF-route fix above. In 72 real columns it happened in 2 with 95 levels,
+- Fix: the RRFS physics' Grell-Freitas cumulus on hex meshes (suite `hrrrv5` with
+  `config_convection_scheme = cu_grell_freitas_li`) could return NaN on thin layers in columns the native MPAS driver finishes, the same fault as the WRF-route fix above. In 72 real columns it happened in 2 with 95 levels,
   80 of them in the lowest 1.3 km, and in 2 at 400 even levels. At 49 and 256 even levels no word changes. Every
   column now matches the native driver word for word, the ones where it returns NaN itself included.
 - Fix: Fu-Liou-Gu radiation (`ra_lw_physics = ra_sw_physics = 7`) wrote outside its workspace once that passed
