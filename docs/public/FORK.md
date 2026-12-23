@@ -2822,6 +2822,18 @@ The words are fast-numerics words of one card architecture (recorded in each fil
 Nothing in a forecast changes. The entries still take the one nominal cell spacing they read today (SA-TKE-EDMF's
 `dx_dy` with a per-column map factor; SAMF reads the cell area).
 
+## Resuming a hex checkpoint on another woof build
+
+- A hex checkpoint from the column route (`--physics-suite arwen_*`,
+  `tempo_edmf` or `--physics`) resumes on the build that wrote it. Another
+  build's is refused, naming the engine source files that differ.
+- `--restart-other-build` (off by default) goes on from it, moving regions
+  included. Fields, shapes, mesh, physics options and the recorded numerics
+  mode still have to match; exact mode refuses even with the option. Older
+  checkpoints do not record a numerics mode, and the run says so.
+- Results may differ from an uninterrupted run. The receipt and later
+  checkpoints record both builds and the files that differ.
+
 ## Chemistry, smoke and fire
 
 ### Inventory temporal profiles
