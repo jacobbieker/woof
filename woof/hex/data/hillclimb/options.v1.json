@@ -4,8 +4,8 @@
   "allowed": 114,
   "allowed_with_gradient": 18,
   "customer": 64,
-  "in_track": 544,
-  "options": 4197,
+  "in_track": 545,
+  "options": 4199,
   "with_gradient": 24
  },
  "engine": {
@@ -59850,6 +59850,35 @@
    },
    "why": "set by the bench runner (paths, cards, output, the case's cycle and length)"
   },
+  "forecast.fire_patch": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "SFIRE on a regular fire grid under a region of the mesh (woof.hex.fire_patch; off by default), on the MPAS suite route, one CUDA card, fixed step: [fire_patch] centre_lat, centre_lon, nx, ny, dx (dy, z0) place the grid; [fire] holds WRF's &fire keys, ifire = 2. The fire's heat and water enter the cells above it; the fire grid goes to fire-patch.nc at the history cadence and into checkpoints, and a resume continues it",
+   "gradient": {
+    "available": false
+   },
+   "id": "forecast.fire_patch",
+   "in_track": "yes",
+   "kind": "path",
+   "metavar": "TOML",
+   "source": {
+    "dest": "fire_patch",
+    "door": "woof hex forecast",
+    "flag": "--fire-patch",
+    "flags": [
+     "--fire-patch"
+    ],
+    "table": "argparse"
+   },
+   "why": "unreviewed for the bench: a forecast-door flag no rule in woof.hex.hillclimb.options.RULES names yet; not allowed until one classes it"
+  },
   "forecast.fullstep_local_timestep": {
    "allowed": false,
    "class": "control",
@@ -79407,7 +79436,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 8,
+   "default": 4,
    "description": "",
    "gradient": {
     "available": false
@@ -81739,7 +81768,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 32,
+   "default": 16,
    "description": "Rust tool threads",
    "gradient": {
     "available": false
@@ -81767,7 +81796,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 32,
+   "default": 16,
    "description": "static tile decode workers",
    "gradient": {
     "available": false
@@ -81879,7 +81908,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 32,
+   "default": 16,
    "description": "Rust tool threads",
    "gradient": {
     "available": false
@@ -81907,7 +81936,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 32,
+   "default": 16,
    "description": "static tile decode workers",
    "gradient": {
     "available": false
@@ -82828,7 +82857,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 32,
+   "default": 16,
    "description": "",
    "gradient": {
     "available": false
@@ -82856,7 +82885,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 32,
+   "default": 16,
    "description": "",
    "gradient": {
     "available": false
@@ -83736,7 +83765,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 32,
+   "default": 16,
    "description": "Rust tool threads",
    "gradient": {
     "available": false
@@ -86543,6 +86572,35 @@
     "flag": "--fingerprint-every",
     "flags": [
      "--fingerprint-every"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "pair.fire_patch": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "SFIRE on a regular fire grid under a region of the mesh (woof.hex.fire_patch; off by default), on the MPAS suite route, one CUDA card, fixed step: [fire_patch] centre_lat, centre_lon, nx, ny, dx (dy, z0) place the grid; [fire] holds WRF's &fire keys, ifire = 2. The fire's heat and water enter the cells above it; the fire grid goes to fire-patch.nc at the history cadence and into checkpoints, and a resume continues it",
+   "gradient": {
+    "available": false
+   },
+   "id": "pair.fire_patch",
+   "in_track": "no",
+   "kind": "path",
+   "metavar": "TOML",
+   "source": {
+    "dest": "fire_patch",
+    "door": "woof hex pair",
+    "flag": "--fire-patch",
+    "flags": [
+     "--fire-patch"
     ],
     "table": "argparse"
    },
@@ -117570,7 +117628,7 @@
  },
  "schema": "gpuwm-hex.hillclimb-options/1",
  "sources": {
-  "argparse": 2374,
+  "argparse": 2376,
   "arwen_namelist": 933,
   "constants": 6,
   "dynamics": 49,
