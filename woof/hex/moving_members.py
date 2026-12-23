@@ -341,7 +341,9 @@ def _grid_geometry(grid: Path) -> int:
     """The generator geometry in a grid's receipt (1 when none is)."""
     from netCDF4 import Dataset
 
-    with Dataset(grid) as ds:
+    from .netcdf_lock import NETCDF
+
+    with NETCDF, Dataset(grid) as ds:
         text = ds.getncattr("rw_mesh_receipt_json") if "rw_mesh_receipt_json" in ds.ncattrs() else "{}"
     return int((json.loads(text).get("finishing") or {}).get("geometry", 1))
 

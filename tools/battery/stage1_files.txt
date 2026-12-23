@@ -1363,6 +1363,7 @@ tests/test_ad_regen.py
 # sources, every file in kernels/reach/ is accounted for, offered means every check passed, and
 # load() refuses a refused kernel by name.
 tests/test_ad_reach.py
+tests/test_ad_recorded_launches.py
 # 3.0.7: the regional adjoint (seams inert until attached, refusals by name, generated-kernel
 # source pins and wording, written-down kernel outputs).
 tests/test_ad_regional_seams.py
@@ -1466,6 +1467,8 @@ tests/test_single_domain_runtime_source_identity_recheck.py
 # source audit rather than a race, because 3 in 8 is green most of the
 # time for the wrong reason.  CPU-only, no cupy, ~1 s.
 tests/test_netcdf_session_serialization.py
+# A process started beside a netCDF write kept HDF5's lock on the finished file (Errno -101).  CPU-only, ~10 s.
+tests/test_netcdf_process_start_race.py
 # The per-domain wrfout writers.  The adaptive-timestep cut added
 # `configured_dt` to the writer's global attributes -- the only place the
 # step a run was ASKED for survives, since the live one moves every root
