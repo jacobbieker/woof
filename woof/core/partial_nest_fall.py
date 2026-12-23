@@ -84,6 +84,7 @@ OPEN_TOP_ATTR = "_mp_fall_open_top"
 #: supercell and a second storm (two-way, 1 km / 333 m, interface at 8.6 km).
 LOST_IN_STORMS = {
     3: ("WSM3", "9% and 355%"), 4: ("WSM5", "6% and 191%"), 6: ("WSM6", "77% and 185%"),
+    14: ("WDM5", "a gain of 16% and a loss of 1052%"),
     16: ("WDM6", "19% and 196%"), 24: ("WSM7", "24% and 61%"), 26: ("WDM7", "23% and 111%")}
 
 _TWO_LEVELS = ("carry_fallout with mp_physics {}: two bands with different k_top share columns "
@@ -106,6 +107,11 @@ def refuse(pcfg, ccfg) -> None:
         raise PartialNestRefused(
             "carry_fallout with thompson_version = 'wrf_39_noaa' and mp_physics 28: its "
             "rain and ice fall in place and are not measured")
+    if (pair[0] == 26 and getattr(pcfg, "wdm7_version", None) == "wrf_481"
+            and getattr(pcfg, "wdm7_rain_fall_conserves_water", True) is not True):
+        raise PartialNestRefused(
+            "carry_fallout with wdm7_rain_fall_conserves_water = false: WRF 4.8.1's WDM7 "
+            "destroys rain as it falls, and the band would get it as fallout")
     if pair[0] == 8:
         from woof.thompson_generations import CLASSIC_GENERATIONS
         version = getattr(pcfg, "thompson_version", "wrf_461")

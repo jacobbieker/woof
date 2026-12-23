@@ -4742,8 +4742,9 @@ volume) that fall with them. It runs with Thompson (`mp_physics` 8, 28 or 38),
 Morrison (10), WSM6 (6), WSM7 (24), WDM6 (16), WDM7 (26) or Kessler (1) in band and parent, and with Kessler under
 Thompson 8, where everything enters as rain and the band's top level gives up
 the heat of fusion. WSM3 (3), WSM5 (4) and WDM5 (14) also take it
-when the key is set; the default is off there, and loading such a band says so. With any other scheme, and with Thompson 28's
-`thompson_version = "wrf_39_noaa"`, the default is off and `carry_fallout =
+when the key is set; the default is off there, and loading such a band says so. With any other scheme, with Thompson 28's
+`thompson_version = "wrf_39_noaa"`, and with WDM7's
+`wdm7_rain_fall_conserves_water = false` under `wdm7_version = "wrf_481"`, the default is off and `carry_fallout =
 true` is refused by name. **Use a full-depth nest for those schemes in
 storms**: loading such a band prints a warning with the size of the loss,
 which for a two-way WSM6 band, before WSM6 was supported, was 77% and 185% of
@@ -4792,8 +4793,8 @@ delete the same water in their top two levels and get the same change with the
 key; WSM3, WSM5 and WSM7 do not delete it. Each of the seven sums its fallout
 in a kernel unit of its own, compiled only for a parent with such a band.
 
-Not supported in a partial-depth nest, so rain and ice that fall through its top
-are lost: UDM (27), spectral bin (30), Jensen-Ishmael (55), NTU (56),
+No other scheme is supported in a partial-depth nest: rain and ice that fall
+through its top are lost. Among them are UDM (27), spectral bin (30), Jensen-Ishmael (55), NTU (56),
 CAM-MG (11), NSSL one-moment (19 and 21), Ferrier (5, 15 and 95). Use a
 full-depth nest with them.
 
