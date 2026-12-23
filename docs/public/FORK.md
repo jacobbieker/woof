@@ -2558,8 +2558,18 @@ global run is unchanged, word for word.
   cell on both routes.
 - **Refused by name:** a turbine beyond the cut (more than two equal-area
   radii from its nearest centre) or in the specified/relaxation zone; there is
-  no silent move to the nearest edge cell. Trim the table to the region: the
-  national `uswtdb` inventory is not cropped, so on a region it is refused.
+  no silent move to the nearest edge cell, so trim a TABLE to the region.
+- **Inventory cropped:** `--wind-farms uswtdb` (the national inventory) is
+  cropped to the region first, as the WRF route keeps a domain's interior
+  turbines of an inventory: a turbine is kept exactly when the placement
+  above would accept it (nearest cell interior, within two equal-area radii;
+  a turbine equidistant from two centres goes to the lower-numbered cell,
+  as in placement), and every other is dropped. The run's `WIND_FARMS`
+  attribute and `wind-farms.json` carry `inventory_crop` with
+  `input_turbine_count`, `turbine_count` (kept), `outside_domain_count`
+  (dropped), `beyond_mesh_count` and `boundary_zone_count`; a region with no
+  inventory turbine runs without farms and says so there. A global run is
+  unchanged.
 - **Still refused:** a partitioned or multi-rank run (no rank owns a turbine's
   column across a partition), a PBL other than MYNN, and `--wind-farms` on a
   regional WOOF-ArWen run.
