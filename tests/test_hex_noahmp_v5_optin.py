@@ -13,6 +13,8 @@ THE BREAKAGES THESE PREVENT
    (mpasphys_rrfs) the same: rrfs.noahmp, its init on the ported RRFS framework and its resident targets (the row's
    Noah targets with sf_noahmp in their place) exist only after the opted-in load; the 44c0849 row's resident glue
    still refuses sf_noahmp by name.
+6. --wrf-hydro couples Noah-MP v5.0 on the MPAS v8.4.2 row only when the package loads (its -DWRF_HYDRO
+   translation); without it the coupling refuses sf_noahmp by name as before, and an RRFS row stays refused.
 4. optional/noahmp_v5/LICENSE stops being UCAR's file byte for byte.
 
 CPU only: configuration resolution and file reads.
@@ -61,6 +63,9 @@ def _no_ambient_opt_in(monkeypatch):
     had = hasattr(mpasphys, "noahmp_v842")
     had_rrfs = hasattr(rrfs, "noahmp")
     monkeypatch.setattr(route_table, "REGISTERED_TARGETS", dict(route_table.REGISTERED_TARGETS))
+    from woof.hex.mpasphys import wrf_hydro_v842
+    monkeypatch.setattr(wrf_hydro_v842, "SCHEMES", dict(wrf_hydro_v842.SCHEMES))
+    monkeypatch.setattr(wrf_hydro_v842, "BUILDS", dict(wrf_hydro_v842.BUILDS))
     monkeypatch.setattr(framework_init_rrfs, "LAND_SURFACE_INITIALIZERS",
                         dict(framework_init_rrfs.LAND_SURFACE_INITIALIZERS))
     # the package registers its resident slot and its init as it loads: each test starts and ends without them
@@ -239,3 +244,21 @@ def test_the_rrfs_fork_header_is_the_forks_translation():
     # the fork's Q2MXY (EnergyVarOutTransferMod.F90:139): the mixing ratio of the 2 m specific humidity
     assert "NMP_FDIV(noahmp.energy.state.spechumidity2m, NMP_FSUB(1.0f, noahmp.energy.state.spechumidity2m))" in fork
     assert "spechumidity2m, NMP_FSUB" not in column.HEADERS["mpas-v842"].read_text()
+
+
+def test_wrf_hydro_couples_noahmp_only_when_the_package_loads():
+    if not optin.present("noahmp_v5"):
+        pytest.skip("optional/ is only in a source checkout")
+    from woof.hex.mpasphys import wrf_hydro_v842
+    layout = SimpleNamespace(configs={})
+    config = _config("config_lsm_backend='hex-cuda'\n")
+    refused = wrf_hydro_v842.refusal(None, config, layout, moving=None, execution=None)
+    assert refused is not None and "'sf_noahmp' carries no WRF_HYDRO hook" in refused
+    licence_gate.admit(config, _arguments("ucar-noahmp"), stream=io.StringIO(), environ={})
+    assert wrf_hydro_v842.SCHEMES["sf_noahmp"] == 4 and "-DWRF_HYDRO" in wrf_hydro_v842.BUILDS["sf_noahmp"]
+    assert wrf_hydro_v842.refusal(None, config, layout, moving=None, execution=None) is None
+    rrfs = _rrfs_config()
+    licence_gate.admit(rrfs, _arguments("ucar-noahmp"), stream=io.StringIO(), environ={})
+    assert "mpasphys_rrfs" in wrf_hydro_v842.refusal(None, rrfs, layout, moving=None, execution=None)
+    from woof_noahmp_v5 import column, noahmp_v842
+    assert noahmp_v842.HYDRO_TREES[0] in column.HEADERS

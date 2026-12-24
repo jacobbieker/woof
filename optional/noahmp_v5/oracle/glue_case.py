@@ -152,7 +152,14 @@ def run(path, capture, *, cells=64, steps=3, seed=0, options=None, dt=300.0, urb
         values = port._glue_values(configs, xice_threshold=0.02,
                                    calendar=dict(calendar, curr_julday=np.float32(353.0 + step * dt / 86400.0)),
                                    itimestep=step, dt=dt, index_qv=1, nsoilcomps=dims["nSoilComps"])
-        stops = port.driver_lsm_noahmp(state, device, values)
+        hydro = None
+        if tree in port.HYDRO_TREES:
+            # the routing's ponded head for this step (mm; zero on about half the cells), and fresh output planes
+            rng = np.random.default_rng(seed + 1000 + step)
+            head = np.where(rng.uniform(size=case.n) < 0.5, 0.0, rng.uniform(0.0, 40.0, case.n)).astype(np.float32)
+            hydro = {"sfcheadrt": cp.asarray(head)}
+            hydro.update({name: cp.zeros(case.n, cp.float32) for name in port.HYDRO_OUT})
+        stops = port.driver_lsm_noahmp(state, device, values, hydro=hydro)
         # the next step's atmosphere and fluxes, as MPAS's other schemes would leave them
         for ident, a in device.items():
             row = port.glue_table(tree)["pools"][ident]
@@ -173,10 +180,12 @@ def main(argv=None):
     ap.add_argument("--option", action="append", default=[])
     ap.add_argument("--urban", action="store_true", help="config_urban_physics = true (sf_urban_physics = 1)")
     ap.add_argument("--tree", default="mpas-v842", help="the translation (woof_noahmp_v5.column.HEADERS)")
+    ap.add_argument("--wrf-hydro", action="store_true",
+                    help="the -DWRF_HYDRO translation, with a drawn ponded head (sfcheadrt) each step")
     a = ap.parse_args(argv)
     options = {k.replace("iopt_", ""): int(v) for k, v in (o.split("=") for o in a.option)}
     stops = run(a.init, a.capture, cells=a.cells, steps=a.steps, seed=a.seed, options=options,
-                urban=a.urban, tree=a.tree)
+                urban=a.urban, tree="mpas-v842-wrf-hydro" if a.wrf_hydro else a.tree)
     print(f"{a.capture}: stops {int(stops.max()) if stops is not None else 0}")
 
 
