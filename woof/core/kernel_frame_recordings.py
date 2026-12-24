@@ -4741,6 +4741,19 @@ KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
     nvrtc_build="13.4.92", platform_family="linux", measured="2026-12-23",
     complete=False, frames=MappingProxyType({"morrison_refl_dry": 0})),)
 
+# chem_ctrans_grell (chem_conv_tr = 1, convection.grell): its column arrays
+# live in a launcher-sized global workspace, so no local frame.  Production
+# loader (woof.core.kernels.load_module), aero's RTX 3070 Laptop sm_86, NVRTC
+# 13.4.92 (CuPy 14.2.0), 2026-12-23, both GPUWM_WRF_EXACT modes: 0 B, 254
+# registers.
+KERNEL_LOCAL_FRAME_RECORDINGS = tuple(
+    replace(row, complete=False) if "chem_ctrans_grell" not in row.frames else row
+    for row in KERNEL_LOCAL_FRAME_RECORDINGS)
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="aero", device="NVIDIA GeForce RTX 3070 Laptop GPU", compute_capability="86",
+    nvrtc_build="13.4.92", platform_family="linux", measured="2026-12-23",
+    complete=False, frames=MappingProxyType({"chem_ctrans_grell": 0})),)
+
 # km5_hex (hex SMS-3DTKE operators): every export read through get_kernel and
 # CU_FUNC_ATTRIBUTE_LOCAL_SIZE_BYTES in a fresh process, fast and strict
 # (GPUWM_WRF_EXACT=1) alike, 2026-12-24.

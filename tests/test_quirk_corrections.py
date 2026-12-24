@@ -196,6 +196,7 @@ _WRF_SCHEMES = {
     "diff_6th_rate_per_second": dict(diff_6th_opt=2),
     "wdm7_rain_fall_conserves_water": dict(mp_physics=26, moist=True),
     "nest_keeps_parent_ice": dict(mp_physics=1, moist=True, nested=True),
+    "bioemi_ket_added_once": dict(chem_sets="radm2", chem_conv_tr=0, bio_emiss_opt=1, bl_pbl_physics=1, sf_sfclay_physics=1),
     "eps_deng_w_factor": dict(nx=16, ny=16, shcu_physics=5, bl_pbl_physics=2, sf_sfclay_physics=2, moist=True, icloud=1, icloud_bl=0,
                               multi_perturb=1, pert_deng=True, pert_deng_w=1.0),
 }

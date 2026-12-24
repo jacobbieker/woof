@@ -47,6 +47,15 @@ checkpoint carries :meth:`HexFirePatch.checkpoint_state` (the settings, ``FireSt
 ``--fire-patch`` differs from the checkpoint's (or drops it, or adds one) is refused by name
 (:func:`check_carried`).
 
+CROWN FIRE (opt-in, non-WRF).  ``[fire] fire_crown = 1`` (Van Wagner 1977) or ``2`` (the ``hfgl``
+heat-flux threshold), with ``fire_crown_cbh``, runs :mod:`woof.core.sfire_crown` on the fire grid as the
+WRF route does: its canopy fluxes ``fcanhfx``/``fcanqfx`` are summed into the owner cells as the ground
+fluxes are and handed to ``fire_tendency`` as CANHFX/CANQFX, which releases them above ``fire_crwn_hgt``
+(WRF hard-zeroes them; ``fire_crown = 0``, the default, keeps that word for word).  The patch has no
+CANOPY_BASE_HEIGHT plane, so ``fire_crown = 1`` takes ``fire_crown_cbh``.  The crown fields travel in
+the checkpoint with the fire grid; the receipt and fire-patch.nc carry the non-WRF label; physics
+mode exact refuses it (:func:`refuse_crown_in_exact_mode`).
+
 OFF.  No dycore code changes: :func:`attach` wraps three methods of the one driver instance it is
 given (the step, the stage theta tendency, the transport's scalar source).  A driver without a
 patch runs the class's own methods; nothing is imported, allocated or launched.  Flat ground, fuel
@@ -142,6 +151,15 @@ class FirePatchSettings:
             raise ValueError("fire patch: fire_atm_feedback must be finite and nonnegative")
         if cfg.fire_sfc_flx not in (0, 1):
             raise ValueError("fire patch: fire_sfc_flx must be 0 (exponential) or 1 (truncated Gaussian)")
+        if not isinstance(cfg.fire_crown, int) or isinstance(cfg.fire_crown, bool) or cfg.fire_crown not in (0, 1, 2):
+            raise ValueError("fire patch: fire_crown must be 0 (off, as WRF), 1 (Van Wagner 1977) or 2 (hfgl "
+                             "heat-flux threshold)")
+        if (isinstance(cfg.fire_crown_cbh, bool) or not isinstance(cfg.fire_crown_cbh, (int, float))
+                or not math.isfinite(cfg.fire_crown_cbh) or cfg.fire_crown_cbh < 0):
+            raise ValueError("fire patch: fire_crown_cbh must be a finite, nonnegative canopy base height in metres")
+        if cfg.fire_crown == 1 and not cfg.fire_crown_cbh > 0:
+            raise ValueError("fire patch: fire_crown = 1 (Van Wagner) needs fire_crown_cbh > 0 (m); the patch "
+                             "has no CANOPY_BASE_HEIGHT plane")
         return cfg
 
     def identity(self) -> dict:
@@ -155,6 +173,16 @@ class FirePatchSettings:
 
 #: The checkpoint record's schema (HexFirePatch.checkpoint_state).
 CHECKPOINT_SCHEMA = "woof-hex-fire-patch-v1"
+
+
+def refuse_crown_in_exact_mode(settings: FirePatchSettings | None, physics_mode: str | None) -> None:
+    """Exact mode runs WRF-SFIRE word for word, and WRF has no crown fire: refuse ``fire_crown`` there."""
+    if settings is None or not settings.fire_fields().fire_crown:
+        return
+    if (physics_mode or "exact") != "correct":
+        raise ValueError("--fire-patch [fire] fire_crown is refused in physics mode exact: exact mode runs "
+                         "WRF-SFIRE word for word, and WRF 4.8.1 has no crown fire (canhfx = canqfx = 0); run it "
+                         "in the correct mode (--physics-mode correct)")
 
 #: The [fire_patch] table of the --fire-patch TOML: key -> (FirePatchSettings field, required).
 _DOOR_PATCH_KEYS = {"centre_lat": ("centre_lat_deg", True), "centre_lon": ("centre_lon_deg", True),
@@ -231,7 +259,11 @@ def check_carried(requested: FirePatchSettings | None, carried: dict | None) -> 
     differ = []
     for key in sorted(set(now) | set(identity)):
         if key == "fire":
-            a, b = identity.get("fire") or {}, now.get("fire") or {}
+            from dataclasses import asdict
+            from woof.sfire_config import FireRunFields
+            # A key newer than the checkpoint (fire_crown before the crown fire) reads as its default.
+            a = {**asdict(FireRunFields()), **(identity.get("fire") or {})}
+            b = now.get("fire") or {}
             differ += [f"[fire] {k} (checkpoint {a.get(k)!r}, now {b.get(k)!r})"
                        for k in sorted(set(a) | set(b)) if a.get(k) != b.get(k)]
         elif identity.get(key) != now.get(key):
@@ -499,6 +531,7 @@ class HexFirePatch:
         self.steps = 0
         self.launches = 0
         self.power_w = None
+        self.canopy_power_w = None
         #: True while a step with a physics stage callback runs: the heat then joins the callback's
         #: theta source (stage_sources), not the stage's dynamics tendency.
         self.physics_step = False
@@ -512,6 +545,8 @@ class HexFirePatch:
                              fire_atm_feedback=float(self.cfg.fire_atm_feedback), z0_m=float(settings.z0),
                              centre_lat_deg=float(settings.centre_lat_deg),
                              centre_lon_deg=float(settings.centre_lon_deg))
+        if self.state.crown is not None:
+            self._receipt["non_wrf"] = {"fire_crown": self.state.crown.identity()}
 
     def _fire_state(self, time_start):
         """``FireState`` as the WRF route's coupler builds it: halo 1, flat, constant fuel."""
@@ -529,10 +564,16 @@ class HexFirePatch:
         lines, geographic = ignition_lines(cfg)
         if geographic:
             raise ValueError("fire patch: geographic ignitions are a later phase")
-        return FireState.from_static(cat, zsf, cp.zeros_like(zsf), cp.zeros_like(zsf),
-                                     np.float32(self.geometry.dx), np.float32(self.geometry.dy), halo=1,
-                                     options=fire_options(cfg), table=table, ignitions=lines,
-                                     time_start=time_start)
+        state = FireState.from_static(cat, zsf, cp.zeros_like(zsf), cp.zeros_like(zsf),
+                                      np.float32(self.geometry.dx), np.float32(self.geometry.dy), halo=1,
+                                      options=fire_options(cfg), table=table, ignitions=lines,
+                                      time_start=time_start)
+        if cfg.fire_crown:
+            # Opt-in, non-WRF crown fire (woof.core.sfire_crown), as the WRF route's coupler binds it; the patch
+            # has no CANOPY_BASE_HEIGHT plane, so the base height is fire_crown_cbh.
+            from woof.core import sfire_crown
+            state.attach_crown(sfire_crown.CrownModel.from_config(cfg, table, base_height_plane=False))
+        return state
 
     # -- winds down ---------------------------------------------------------------------------
 
@@ -554,16 +595,30 @@ class HexFirePatch:
 
     # -- fluxes up ----------------------------------------------------------------------------
 
+    def _owner_sum(self, fine_field):
+        """Owner-cell flux W m-2 of a fire-grid flux: the owned fire cells' sum times dx_f dy_f / areaCell,
+        times fire_atm_feedback (fixed order)."""
+        cp = self.cp
+        fine = cp.concatenate([fine_field[1:-1, 1:-1].ravel(), cp.zeros(1, cp.float32)])
+        total = fine[self.members].sum(axis=1)
+        return np.float32(self.cfg.fire_atm_feedback) * (total * self.area_ratio)
+
     def cell_fluxes(self, outputs):
         """Owner-cell (heat, water) fluxes W m-2, feedback applied, and the fire's power (W, device)."""
         cp = self.cp
-        result = []
-        for name in ("fgrnhfx", "fgrnqfx"):
-            fine = cp.concatenate([outputs[name][1:-1, 1:-1].ravel(), cp.zeros(1, cp.float32)])
-            total = fine[self.members].sum(axis=1)
-            result.append(np.float32(self.cfg.fire_atm_feedback) * (total * self.area_ratio))
+        result = [self._owner_sum(outputs[name]) for name in ("fgrnhfx", "fgrnqfx")]
         power = outputs["fgrnhfx"][1:-1, 1:-1].sum(dtype=cp.float64) * (self.geometry.dx * self.geometry.dy)
         return result[0], result[1], power
+
+    def canopy_fluxes(self, outputs):
+        """Owner-cell (CANHFX, CANQFX) W m-2 of the opt-in crown fire, summed as :meth:`cell_fluxes` sums the
+        ground fluxes (:func:`woof.core.sfire_crown.coarse_canopy_fluxes` on a regular grid), and the canopy's
+        power (W, device); None when the crown fire is off (WRF's zero canopy fluxes)."""
+        if self.state.crown is None:
+            return None
+        cp = self.cp
+        power = outputs["fcanhfx"][1:-1, 1:-1].sum(dtype=cp.float64) * (self.geometry.dx * self.geometry.dy)
+        return self._owner_sum(outputs["fcanhfx"]), self._owner_sum(outputs["fcanqfx"]), power
 
     def before_step(self, driver) -> None:
         """Advance the fire over the coming step and hold its coupled sources for it."""
@@ -573,6 +628,9 @@ class HexFirePatch:
         vx, vy = self.fire_winds(atm.saved.normal_velocity)
         outputs = self.state.advance(np.float32(self.dt), vx, vy)
         heat, water, self.power_w = self.cell_fluxes(outputs)
+        canopy = self.canopy_fluxes(outputs)
+        if canopy is not None:
+            canopy_heat, canopy_water, self.canopy_power_w = canopy
         self.steps += 1
         self._history_due()
         if self.cfg.fire_atm_feedback == 0:
@@ -581,9 +639,10 @@ class HexFirePatch:
         rho_zz = atm.state.rho[:, self.owners]
         rho = (rho_zz * self.zz)[:, None, :]
         self._last_rho = rho
-        zeros = cp.zeros_like(heat)
+        if canopy is None:
+            canopy_heat = canopy_water = cp.zeros_like(heat)
         th, qv = sfire_atm.fire_tendency(
-            heat[None], water[None], zeros[None], zeros[None], terrain=self.terrain, z_at_w=self.z_at_w,
+            heat[None], water[None], canopy_heat[None], canopy_water[None], terrain=self.terrain, z_at_w=self.z_at_w,
             dz8w=self.dz, mu=self.mu, c1h=self.c1h, c2h=self.c2h, rho=rho,
             fire_ext_grnd=self.cfg.fire_ext_grnd, fire_ext_crwn=self.cfg.fire_ext_crwn,
             crown_height=self.cfg.fire_crwn_hgt, fire_sfc_flx=self.cfg.fire_sfc_flx,
@@ -661,6 +720,9 @@ class HexFirePatch:
         if not isinstance(arrays, dict) or not isinstance(metadata, dict):
             raise ValueError("this checkpoint's fire patch record holds no fire grid")
         fresh_arrays, fresh = self.state.arrays(), self.state.metadata()
+        if metadata.get("crown") != fresh.get("crown"):
+            raise ValueError("this checkpoint's fire grid crown fire ([fire] fire_crown) differs from this patch's: "
+                             f"checkpoint {metadata.get('crown')!r}, now {fresh.get('crown')!r}")
         if set(arrays) != set(fresh_arrays):
             raise ValueError("this checkpoint's fire grid fields differ from this patch's: "
                              f"{sorted(set(arrays) ^ set(fresh_arrays))}")
@@ -693,12 +755,13 @@ class HexFirePatch:
         cells (``south_north_subgrid x west_east_subgrid``), FXLAT/FXLONG, and XTIME (minutes of fire time)."""
         from pathlib import Path
         from netCDF4 import Dataset
-        from woof.io.sfire_schema import SFIRE_GRID_FIELD_MAP
+        from woof.io.sfire_schema import SFIRE_CROWN_FIELD_MAP, SFIRE_GRID_FIELD_MAP
         cp = self.cp
         path = Path(path)
         data = self.state.data
         interior = self.state.interior
-        fields = {name: cp.asnumpy(data[key][interior]) for name, key in SFIRE_GRID_FIELD_MAP.items() if key in data}
+        names = dict(SFIRE_GRID_FIELD_MAP, **(SFIRE_CROWN_FIELD_MAP if self.state.crown is not None else {}))
+        fields = {name: cp.asnumpy(data[key][interior]) for name, key in names.items() if key in data}
         ny, nx = self.geometry.shape
         fresh = not path.exists()
         with Dataset(path, "w" if fresh else "a") as out:
@@ -710,6 +773,10 @@ class HexFirePatch:
                 out.FIRE_PATCH_JSON = json.dumps(self.settings.identity(), sort_keys=True, default=str)
                 out.DX_FIRE = float(self.geometry.dx)
                 out.DY_FIRE = float(self.geometry.dy)
+                if self.state.crown is not None:
+                    crown = self.state.crown.identity()
+                    out.FIRE_CROWN_MODEL = crown["name"]
+                    out.FIRE_CROWN_WRF = crown["wrf"]
                 for name, value in (("FXLAT", self.geometry.lat_deg), ("FXLONG", self.geometry.lon_deg)):
                     var = out.createVariable(name, "f4", ("south_north_subgrid", "west_east_subgrid"))
                     var[:] = np.asarray(value, np.float32)
@@ -727,7 +794,13 @@ class HexFirePatch:
     def receipt(self) -> dict:
         cp = self.cp
         burnt = int(cp.asnumpy((self.state.data["fuel_frac"][self.state.interior] < 1.0).sum()))
-        return dict(self._receipt, steps=self.steps, fire_seconds=float(self.state.time_seconds),
+        crown = {}
+        if self.state.crown is not None:
+            from woof.core.sfire_crown import UNIGNITED
+            crown = dict(crowned_fire_cells=int(cp.asnumpy(
+                             (self.state.data["crown_tign"][self.state.interior] < UNIGNITED).sum())),
+                         canopy_power_w=None if self.canopy_power_w is None else float(self.canopy_power_w))
+        return dict(self._receipt, **crown, steps=self.steps, fire_seconds=float(self.state.time_seconds),
                     burnt_fire_cells=burnt, history_frames=self.history_frames,
                     power_w=None if self.power_w is None else float(self.power_w),
                     heat_route=("physics theta source (tend_rtheta_physics)" if self.physics_step
@@ -802,4 +875,4 @@ def attach(driver, mesh, settings: FirePatchSettings, *, qv_index: int | None = 
 
 
 __all__ = ["CHECKPOINT_SCHEMA", "FirePatchGeometry", "FirePatchSettings", "HexFirePatch", "attach",
-           "build_geometry", "check_carried", "load_door_config", "refuse_driver"]
+           "build_geometry", "check_carried", "load_door_config", "refuse_crown_in_exact_mode", "refuse_driver"]

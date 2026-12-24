@@ -1169,6 +1169,9 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # bio_emiss_opt = 1 and bioemdt are read by the chem step's biogenic
     # process only (woof/core/chem_bioemi.py); preparation never reads them.
     "run.bio_emiss_opt", "run.bioemdt",
+    # The convective chem transport's updraft switches are read by the chem
+    # step only (woof/core/chem_ctrans.py); preparation never reads them.
+    "run.conv_tr_wetscav", "run.conv_tr_aqchem",
     # Snow light-absorbing particles (clean-snicar-lap) are read by the
     # Noah-MP radiation stage only; preparation never reads them.
     "run.snicar_lap_opt", "run.snicar_lap_table", "run.snicar_lap_series",
@@ -1303,6 +1306,9 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     "run.wdm7_rain_fall_conserves_water",
     # The parent's ice under a Kessler nest (FQ22): feedback only.
     "run.nest_keeps_parent_ice",
+    # The biogenic ket added once (FQ23): a step-time chem emission;
+    # preparation never reads it.
+    "run.bioemi_ket_added_once",
     # cycling decides only what the first MYNN call keeps from the loaded
     # start; preparation computes nothing from it.
     "run.cycling",

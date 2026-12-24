@@ -38,15 +38,28 @@ endorse or promote a product.
 
 ## What is here
 
-| here (`woof_noahmp_v5/`) | what it is | status |
+| here | what it is | status |
 | --- | --- | --- |
-| `__init__.py` | the package door: names the upstream pin and the ports it carries | present |
-| `noahmp_v842` | the hex MPAS v8.4.2 suite route's (R2) resident Noah-MP v5.0 land surface | not yet ported |
-| `urban_v842` | the urban canopy that composes with it | not yet ported |
-| `rrfs.noahmp` | the RRFS fork's Noah-MP v5.0 | not yet ported |
+| `woof_noahmp_v5/__init__.py` | the package door: names the upstream pin and the ports it carries (`PORTS`) | present |
+| `tools/fortran.py`, `tools/translate.py` | the translator: physics_noahmp's Fortran into CUDA C++ word for word | present |
+| `woof_noahmp_v5/kernels/noahmp_v5.cuh` | its output: NoahmpDriverMain's step (137 routines), generated | present |
+| `woof_noahmp_v5/column.py` | that step on the GPU: CUDA through NVRTC, Metal through woof's translator | present |
+| `oracle/` | the gfortran oracle (physics_noahmp at the native library's flags), its harness and cases | present |
+| `tests/` | the grades, and fixtures the oracle wrote | present |
+| `tools/mpas_glue.py`, `tools/translate_init.py` | MPAS's Noah-MP glue (driver_lsm_noahmp, init_lsm_noahmp) and the host init's generator | present |
+| `woof_noahmp_v5/host_init.py`, `kernels/noahmp_v5_init.py`, `data/NoahmpTable.TBL` | NoahmpIOVarInitDefault and NoahmpReadTable on the host, and UCAR's table | present |
+| `woof_noahmp_v5/noahmp_v842.py` (`noahmp_v842`) | the hex MPAS v8.4.2 suite route's (R2) resident binding | present |
+| `urban_v842` | `config_urban_physics` with Noah-MP: MPAS v8.4.2 sets sf_urban_physics = 1, so urban cells take the table's natural vegetation (ConfigVarInTransfer) and keep their vegetation at init (NoahmpInitMain); MPAS v8.4.2 couples no urban canopy model to Noah-MP | present (in `noahmp_v842`) |
+| `woof_noahmp_v5/rrfs_noahmp.py` (`rrfs.noahmp`), `kernels/noahmp_v5_rrfs_1d6e370e.cuh` | the RRFS fork's Noah-MP v5.0 (RRFSx/MPAS-Model 1d6e370e7b43a332074809f170532a216c2212fb: its own translation, which differs from v8.4.2's in Q2MXY and toMPAS's zsnsoxy copy; 44c084944e17f7098668bef6d1e353d12e3c2d1a: v8.4.2's translation, the same routines word for word) on the RRFS fork route's resident path | present (1d6e370e row; the 44c0849 row's resident glue admits no Noah-MP selection yet) |
+| `kernels/noahmp_v5_wrf_hydro.cuh` (in `noahmp_v842`) | `--wrf-hydro` with `sf_noahmp` on the R2 resident path: MPAS v8.4.2's physics_noahmp as a -DWRF_HYDRO build compiles it (WaterVarInTransfer's sfcheadrt and zwatble2d, WaterMain's ponded head, WaterVarOutTransfer's infxsrt, soldrain and qtiledrain; the balance-error stops that build drops), coupled through woof.hex.mpasphys.wrf_hydro_v842 | present |
 
-Until a port is present, `config_lsm_backend='hex-cuda'` with `sf_noahmp` is refused by name, and the native-cpu
-backend runs Noah-MP from the user's own MPAS build (`woof hex physics-resources build --licence-opt-in
-ucar-noahmp`), as without this package.
+The translator reads woof's tools/chem_f2cu for its exact-arithmetic helpers (IEEE rounding of folded constants,
+literals); it changes nothing there, and tests/test_chem_f2cu_outputs_regenerate.py holds every kernel chem_f2cu
+generates to its committed bytes.  The fixtures and the generated header are derived from UCAR's code and are under
+its terms with the rest of this directory.
+
+With the opt-in, `config_lsm_backend='hex-cuda'` with `sf_noahmp` runs `noahmp_v842` on the R2 resident path; a tree
+without this package refuses it by name, and the native-cpu backend runs Noah-MP from the user's own MPAS build
+(`woof hex physics-resources build --licence-opt-in ucar-noahmp`), as without this package.
 
 Each ported file names the upstream file it transcribes and keeps UCAR's terms; none of it is Apache-2.0.

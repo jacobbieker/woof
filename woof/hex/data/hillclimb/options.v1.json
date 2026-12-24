@@ -4,8 +4,8 @@
   "allowed": 114,
   "allowed_with_gradient": 18,
   "customer": 64,
-  "in_track": 550,
-  "options": 4211,
+  "in_track": 551,
+  "options": 4216,
   "with_gradient": 24
  },
  "engine": {
@@ -29839,6 +29839,38 @@
    },
    "why": "an option of a door the track does not run"
   },
+  "country.aerosol_inputs": {
+   "allowed": false,
+   "choices": [
+    "rrfs-a",
+    "gefs-aerosols"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "opt-in: gefs-aerosols makes the init and boundary smoke and dust from GEFS-Aerosols fields (SULPH, OMHO, OMHI, BCHO, BCHI, DUST1-DUST5, kg/kg on the met levels) as ufs-community/MPAS-Model 85a3243e (pull request 320) does; an intermediate without them gets WOOF's own conversion of NOAA's GEFS-Aerosols output (fetched; not the fork's recipe, which it lacks); default: the producer's own (no smoke or dust)",
+   "gradient": {
+    "available": false
+   },
+   "id": "country.aerosol_inputs",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "dest": "aerosol_inputs",
+    "door": "woof hex country",
+    "flag": "--aerosol-inputs",
+    "flags": [
+     "--aerosol-inputs"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
   "country.background_fit": {
    "allowed": false,
    "choices": [
@@ -42492,6 +42524,34 @@
     "word": "WOOF_HEX_DEFER_RUC_SYNC"
    },
    "why": "leaves the gfs_v17 global track (another route or a shape the bench does not run)"
+  },
+  "env.WOOF_HEX_DFI_COLUMN_LEG": {
+   "allowed": false,
+   "choices": [
+    "0",
+    "1"
+   ],
+   "class": "numerics",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "unmeasured"
+   },
+   "customer": false,
+   "default": null,
+   "description": "read by woof/hex/dfi.py",
+   "gradient": {
+    "available": false
+   },
+   "id": "env.WOOF_HEX_DFI_COLUMN_LEG",
+   "in_track": "generic",
+   "kind": "enum",
+   "source": {
+    "read_in": "woof/hex/dfi.py",
+    "table": "environment",
+    "word": "WOOF_HEX_DFI_COLUMN_LEG"
+   },
+   "why": "unreviewed for the bench: a generic engine word (speed, memory or validation) with no stated effect on the gfs_v17 forecast; a rule in woof.hex.hillclimb.options.RULES allows it"
   },
   "env.WOOF_HEX_DIAG_KEEP_INITIAL_SNAPSHOT": {
    "allowed": false,
@@ -59799,7 +59859,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route (one card, CUDA or Metal, fixed step, fresh start) with WRF's filter coefficients. 1 (DFL): a forward filter leg over --dfi-fwdstop-seconds, then the forecast from the filtered state at the window midpoint. 2 (DDFI) and 3 (TDFI), global meshes: an adiabatic dycore-only backward leg to --dfi-bckstop-seconds (TDFI filters it), a forward filter leg with physics, then the forecast from the filtered state at the analysis",
+   "description": "digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route and the column route (--physics-suite arwen_*; one card, CUDA or Metal, a fixed step over the filter window, fresh start) with WRF's filter coefficients. 1 (DFL): a forward filter leg over --dfi-fwdstop-seconds, then the forecast from the filtered state at the window midpoint. 2 (DDFI) and 3 (TDFI), global meshes: an adiabatic dycore-only backward leg to --dfi-bckstop-seconds (TDFI filters it), a forward filter leg with physics, then the forecast from the filtered state at the analysis",
    "gradient": {
     "available": false
    },
@@ -71794,6 +71854,38 @@
    },
    "why": "an option of a door the track does not run"
   },
+  "init.aerosol_inputs": {
+   "allowed": false,
+   "choices": [
+    "rrfs-a",
+    "gefs-aerosols"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "opt-in: gefs-aerosols makes the init and boundary smoke and dust from GEFS-Aerosols fields (SULPH, OMHO, OMHI, BCHO, BCHI, DUST1-DUST5, kg/kg on the met levels) as ufs-community/MPAS-Model 85a3243e (pull request 320) does; an intermediate without them gets WOOF's own conversion of NOAA's GEFS-Aerosols output (fetched; not the fork's recipe, which it lacks); default: the producer's own (no smoke or dust)",
+   "gradient": {
+    "available": false
+   },
+   "id": "init.aerosol_inputs",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "dest": "aerosol_inputs",
+    "door": "woof hex init",
+    "flag": "--aerosol-inputs",
+    "flags": [
+     "--aerosol-inputs"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
   "init.boundary_recipe": {
    "allowed": false,
    "choices": [
@@ -74793,6 +74885,38 @@
     "flag": "--timeout",
     "flags": [
      "--timeout"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "lbc.aerosol_inputs": {
+   "allowed": false,
+   "choices": [
+    "rrfs-a",
+    "gefs-aerosols"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "opt-in: gefs-aerosols makes the init and boundary smoke and dust from GEFS-Aerosols fields (SULPH, OMHO, OMHI, BCHO, BCHI, DUST1-DUST5, kg/kg on the met levels) as ufs-community/MPAS-Model 85a3243e (pull request 320) does; an intermediate without them gets WOOF's own conversion of NOAA's GEFS-Aerosols output (fetched; not the fork's recipe, which it lacks); default: the producer's own (no smoke or dust)",
+   "gradient": {
+    "available": false
+   },
+   "id": "lbc.aerosol_inputs",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "dest": "aerosol_inputs",
+    "door": "woof hex lbc",
+    "flag": "--aerosol-inputs",
+    "flags": [
+     "--aerosol-inputs"
     ],
     "table": "argparse"
    },
@@ -79606,7 +79730,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 8,
+   "default": 4,
    "description": "",
    "gradient": {
     "available": false
@@ -81938,7 +82062,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 32,
+   "default": 16,
    "description": "Rust tool threads",
    "gradient": {
     "available": false
@@ -81966,7 +82090,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 32,
+   "default": 16,
    "description": "static tile decode workers",
    "gradient": {
     "available": false
@@ -82078,7 +82202,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 32,
+   "default": 16,
    "description": "Rust tool threads",
    "gradient": {
     "available": false
@@ -82106,7 +82230,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 32,
+   "default": 16,
    "description": "static tile decode workers",
    "gradient": {
     "available": false
@@ -83056,7 +83180,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 32,
+   "default": 16,
    "description": "",
    "gradient": {
     "available": false
@@ -83084,7 +83208,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 32,
+   "default": 16,
    "description": "",
    "gradient": {
     "available": false
@@ -83994,7 +84118,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 32,
+   "default": 16,
    "description": "Rust tool threads",
    "gradient": {
     "available": false
@@ -86697,7 +86821,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route (one card, CUDA or Metal, fixed step, fresh start) with WRF's filter coefficients. 1 (DFL): a forward filter leg over --dfi-fwdstop-seconds, then the forecast from the filtered state at the window midpoint. 2 (DDFI) and 3 (TDFI), global meshes: an adiabatic dycore-only backward leg to --dfi-bckstop-seconds (TDFI filters it), a forward filter leg with physics, then the forecast from the filtered state at the analysis",
+   "description": "digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route and the column route (--physics-suite arwen_*; one card, CUDA or Metal, a fixed step over the filter window, fresh start) with WRF's filter coefficients. 1 (DFL): a forward filter leg over --dfi-fwdstop-seconds, then the forecast from the filtered state at the window midpoint. 2 (DDFI) and 3 (TDFI), global meshes: an adiabatic dycore-only backward leg to --dfi-bckstop-seconds (TDFI filters it), a forward filter leg with physics, then the forecast from the filtered state at the analysis",
    "gradient": {
     "available": false
    },
@@ -96615,6 +96739,38 @@
     "flag": "--accept-licence",
     "flags": [
      "--accept-licence"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "regional.aerosol_inputs": {
+   "allowed": false,
+   "choices": [
+    "rrfs-a",
+    "gefs-aerosols"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "opt-in: gefs-aerosols makes the init and boundary smoke and dust from GEFS-Aerosols fields (SULPH, OMHO, OMHI, BCHO, BCHI, DUST1-DUST5, kg/kg on the met levels) as ufs-community/MPAS-Model 85a3243e (pull request 320) does; an intermediate without them gets WOOF's own conversion of NOAA's GEFS-Aerosols output (fetched; not the fork's recipe, which it lacks); default: the producer's own (no smoke or dust)",
+   "gradient": {
+    "available": false
+   },
+   "id": "regional.aerosol_inputs",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "dest": "aerosol_inputs",
+    "door": "woof hex regional",
+    "flag": "--aerosol-inputs",
+    "flags": [
+     "--aerosol-inputs"
     ],
     "table": "argparse"
    },
@@ -117972,11 +118128,11 @@
  },
  "schema": "gpuwm-hex.hillclimb-options/1",
  "sources": {
-  "argparse": 2385,
+  "argparse": 2389,
   "arwen_namelist": 933,
   "constants": 6,
   "dynamics": 49,
-  "environment": 713,
+  "environment": 714,
   "ml": 11,
   "multipliers": 13,
   "suite": 101

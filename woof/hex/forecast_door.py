@@ -7009,6 +7009,12 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
                     local_timestep=bool(getattr(arguments, "local_timestep", False)),
                     fullstep_local_timestep=bool(getattr(arguments, "fullstep_local_timestep", False)),
                 )
+            # Upstream code under restricted terms (Noah-MP v5.0: UCAR forbids sale) runs only by an opt-in that names
+            # its terms (woof.hex.licence_gate).  No default selects it.  UGWP and the RRFS
+            # fork's NOAA GSL physics are not gated (treated as US Government code).  Admitted before the route's
+            # own refusals: an opted-in run's port (optional/noahmp_v5) registers its resident slot as it loads.
+            from . import licence_gate
+            native_config = licence_gate.admit(native_config, arguments)
             from .mpasphys.resident_v842 import ported_route_refusal
             from .mpasphys.forecast_v842 import named_library_route
             suite_refusal = ported_route_refusal(native_config)
@@ -7060,11 +7066,6 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
             if getattr(arguments, "iau_window_seconds", None) is not None:
                 from .mpasphys.forecast_v842 import bind_door_iau
                 native_text = bind_door_iau(arguments, native_text)
-            # Upstream code under restricted terms (Noah-MP v5.0: UCAR forbids sale) runs only by an opt-in that names
-            # its terms (woof.hex.licence_gate).  No default selects it.  UGWP and the RRFS
-            # fork's NOAA GSL physics are not gated (treated as US Government code).
-            from . import licence_gate
-            native_config = licence_gate.admit(native_config, arguments)
             # A preflight reads the start whatever the card answers (the ArWen route's _run_preflight does the same).
             # THE BREAKAGE THIS PREVENTS (single-thread fixes, 30 Nov 2026, section 4 item 3; and the ce970daa start,
             # 3 Dec): on a host with no card the MPAS route's preflight stopped at the footprint row ("no CUDA-capable
@@ -7162,10 +7163,28 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
     if any(getattr(arguments, key, None) for key in (
             "dfi_opt", "dfi_nfilter", "dfi_cutoff_seconds", "dfi_bckstop_seconds", "dfi_fwdstop_seconds",
             "dfi_savehydmeteors", "dfi_namelist")):
-        # THE BREAKAGE THIS PREVENTS: this route never reads the filter flags, so the run would start from the
-        # unfiltered analysis under a request that asked for the filter.
-        raise _refuse("--dfi-opt (digital filter initialisation) runs on the MPAS suite route (the hex default "
-                      "physics) only; drop --dfi-opt or run the MPAS suite")
+        # --dfi-opt N on this route: the filter's legs, each a run of this route, then the forecast (woof.hex.dfi).
+        from .dfi import run_column_dfi
+        try:
+            return run_column_dfi(arguments, _run_column_route)
+        except ForecastDoorRefusal:
+            raise
+        except (ValueError, OSError) as error:
+            raise _refuse(str(error)) from error
+    return _run_column_route(arguments)
+
+
+def _writes_frames() -> bool:
+    """False only inside the digital filter's backward leg on the column route (woof.hex.dfi.column_leg)."""
+
+    from .dfi import column_leg
+    leg = column_leg()
+    return leg is None or leg.writes_frames
+
+
+def _run_column_route(arguments: argparse.Namespace) -> int:
+    """The column (WOOF-physics, ``--physics-suite arwen_*``) route of ``woof hex forecast``: one run."""
+
     started = time.monotonic()
     request = resolve_request(arguments)
     from .fullstep_lts_admission import forecast_moving_route, moving_route_refusal
@@ -7571,6 +7590,9 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
         run_default_products(request, history, arguments)
     elif command is not None:
         print("NEXT " + " ".join(command), flush=True)
+    elif rc == 0 and not _writes_frames():
+        # The digital filter's backward leg integrates the dycore alone and writes no frame (woof.hex.dfi).
+        pass
     elif rc == 0:
         print(
             "DOOR the driver exited 0 but wrote no history frame; the "
@@ -8234,7 +8256,8 @@ def add_forecast_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--dfi-opt", type=int, choices=(0, 1, 2, 3), default=None, metavar="N",
         help="digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route "
-             "(one card, CUDA or Metal, fixed step, fresh start) with WRF's filter coefficients.  1 (DFL): a forward filter "
+             "and the column route (--physics-suite arwen_*; one card, CUDA or Metal, a fixed step over the filter "
+             "window, fresh start) with WRF's filter coefficients.  1 (DFL): a forward filter "
              "leg over --dfi-fwdstop-seconds, then the forecast from the filtered state at the window midpoint.  "
              "2 (DDFI) and 3 (TDFI), global meshes: an adiabatic dycore-only backward leg to "
              "--dfi-bckstop-seconds (TDFI filters it), a forward filter leg with physics, then the forecast from "

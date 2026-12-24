@@ -2344,12 +2344,7 @@
             "call": "forecast_callback",
             "corrections": [
               "RP6"
-            ],
-            "resources": {
-              "module": "noahmp_v842",
-              "call": "load_cuda_resources",
-              "attribute": "noahmp_v842_resources"
-            }
+            ]
           }
         }
       },
@@ -3347,11 +3342,7 @@
             "module": "rrfs.noahmp",
             "bind": "bind_forecast",
             "call": "forecast_callback",
-            "resources": {
-              "module": "rrfs.noahmp",
-              "call": "load_cuda_resources",
-              "attribute": "rrfs_noahmp_resources"
-            }
+            "post_lsm_diagnostics": "run_native_diagnostics"
           },
           "sf_noah": {
             "module": "rrfs.noah",
@@ -3390,6 +3381,27 @@
             "bind": "bind_native_pools"
           },
           "sf_noah": {
+            "module": "rrfs.noah_seaice",
+            "call": "launch_slot",
+            "profile_pools": {
+              "seaice_shared": {
+                "t3d": "t_p",
+                "qv3d": "qv_p",
+                "p8w3d": "pres2_hyd_p",
+                "dz8w": "dz_p",
+                "cpm_sea": "cpm_sea",
+                "chs_sea": "chs_sea",
+                "chs2_sea": "chs2_sea",
+                "cqs2_sea": "cqs2_sea",
+                "hfx_sea": "hfx_sea",
+                "lh_sea": "lh_sea",
+                "qfx_sea": "qfx_sea",
+                "qgh_sea": "qgh_sea",
+                "qsfc_sea": "qsfc_sea"
+              }
+            }
+          },
+          "sf_noahmp": {
             "module": "rrfs.noah_seaice",
             "call": "launch_slot",
             "profile_pools": {
@@ -6920,11 +6932,7 @@
             "module": "rrfs.noahmp",
             "bind": "bind_forecast",
             "call": "forecast_callback",
-            "resources": {
-              "module": "rrfs.noahmp",
-              "call": "load_cuda_resources",
-              "attribute": "rrfs_noahmp_resources"
-            }
+            "post_lsm_diagnostics": "run_native_diagnostics"
           }
         }
       },

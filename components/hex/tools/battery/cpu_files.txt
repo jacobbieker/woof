@@ -742,6 +742,7 @@ tests/test_kain_fritsch_v842.py
 tests/test_mpas_ntiedtke_v842.py
 # gfl: exact native capture ownership and forecast image provenance
 tests/test_rrfs_gfl_forecast_sheets.py
+tests/test_rrfs_gfl_thin_layers_gpu.py
 # streams-restart: stream contracts and staged Rust bridge resolution.
 tests/test_streams_restart_v842.py
 # dycore-options: owned complete module and proof metadata tests.

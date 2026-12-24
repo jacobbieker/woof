@@ -1824,7 +1824,7 @@ class RunConfig:
     #: washout (wetdep_ls), 1 aqueous scavenging (refused: needs a mechanism).
     wetscav_onoff: int = 0
     #: WRF ``&chem chem_conv_tr`` (registry.chem:3816, default 1): subgrid
-    #: convective transport of chem.  Read only with a cumulus scheme on.
+    #: convective transport of chem.  1 with no cumulus scheme is refused, as WRF 4.8.1 stops it.
     chem_conv_tr: int = 1
     #: WRF ``&chem vertmix_onoff`` (registry.chem:3832, default 1).
     vertmix_onoff: int = 1
@@ -1912,6 +1912,14 @@ class RunConfig:
     #: bio_emiss_opt = 1 recomputes its fluxes, ``stepbioe =
     #: max(nint(bioemdt*60/dt), 1)`` (chem/chemics_init.F:642-647).
     bioemdt: float = _config_field(default=0.0, kw_only=True)
+    #: WRF ``&chem conv_tr_wetscav`` / ``conv_tr_aqchem`` (registry.chem
+    #: :3832-3833, default 1 each): wet scavenging and aqueous chemistry in
+    #: the updrafts of chem_conv_tr = 1's convective transport
+    #: (chem/module_ctrans_grell.F, process convection.grell).  Read only when
+    #: that transport runs (chem_conv_tr = 1 under a cumulus scheme); AQCHEM
+    #: (conv_tr_aqchem = 1 on a SORGAM set) is refused.
+    conv_tr_wetscav: int = _config_field(default=1, kw_only=True)
+    conv_tr_aqchem: int = _config_field(default=1, kw_only=True)
     # The WRF v4.7.1 fire (SFIRE) namelist, appended keyword-only so the
     # positional API and the order of every field above are unchanged.
     # Names, types and defaults are woof.sfire_config.FireRunFields'
@@ -3232,6 +3240,16 @@ class RunConfig:
     #: lat-lon grid has one dx and takes neither value.  Appended last,
     #: keyword-only, absent from every identity when unset.
     physics_cell_dx: bool | None = _config_field(default=None, kw_only=True)
+    # Correction of a WRF quirk, appended.  WRF-Chem's add_biogenics
+    # (GUNTHER1, chem/module_emissions_anthropogenics.F:317-384) adds the
+    # biogenic ket flux in its common block (:325) and again in its
+    # CRIMECH-only block (:351-353), whose guard p_ket >= param_first_scalar
+    # RADM2 also passes, so RADM2's ket gets twice its biogenic emission.
+    # True adds it once; False is WRF's double add.  Read where
+    # bio_emiss_opt = 1.  Correct-mode finding FQ23: on by default, off in
+    # physics.mode = 'exact'.
+    bioemi_ket_added_once: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):
@@ -3543,7 +3561,8 @@ CORRECT_MODE_RESTART_BREAK_NOTICE = (
     "thompson_lamc_updated_rc, noah_land_ice_rain_runoff, "
     "noah_snow_series_conductivity, mynn_sfclay_q2_land_cap, "
     "kf_capped_downdraft_rain_floor, "
-    "wdm7_rain_fall_conserves_water, nest_keeps_parent_ice); otherwise "
+    "wdm7_rain_fall_conserves_water, nest_keeps_parent_ice, "
+    "bioemi_ket_added_once); otherwise "
     "restart from t = 0.")
 
 #: The same accuracy for the 2.8.9 WRF-folder default (D8): a fixed-step
@@ -7187,7 +7206,7 @@ CHEM_RUN_FIELDS = (
     "aerosol_mp_coupling", "simple_dir_fdb", "enh_vermix", "flam_part",
     "aer_drydep_opt", "photdt", "so2so4_qc_threshold",
     "inventory_temporal_profiles", "fire_diurnal_profile", "bio_emiss_opt",
-    "bioemdt")
+    "bioemdt", "conv_tr_wetscav", "conv_tr_aqchem")
 
 #: Every RunConfig field of the fire (SFIRE) block, in declaration order,
 #: appended keyword-only after CHEM_RUN_FIELDS: inert while ``ifire`` is 0
@@ -9189,13 +9208,10 @@ def validate_chem_config(cfg) -> None:
             f"chem_adv_opt={option}: option {option}'s kernel is not in this "
             f"build ({module} is absent), so the monotonic limiter would be "
             "silently replaced by the positive-definite one.")
-    if cfg.chem_conv_tr != 0 and int(getattr(cfg, "cu_physics", 0)) != 0:
-        raise ConfigurationRefused(
-            f"chem_conv_tr={cfg.chem_conv_tr} with cu_physics="
-            f"{cfg.cu_physics}: WRF-Chem's subgrid convective transport of "
-            "chem (grelldrvct) is not transcribed, so with a cumulus scheme "
-            "on, chem would stay under the cloud base the scheme vents.  Set "
-            "chem_conv_tr = 0 (WRF's own option) to run without it.")
+    from woof.core.chem_ctrans import refusal_reason as ctrans_refusal
+    why = ctrans_refusal(cfg, table)
+    if why:
+        raise ConfigurationRefused(why + ".")
     if cfg.wetscav_onoff > 0:
         raise ConfigurationRefused(
             f"wetscav_onoff={cfg.wetscav_onoff}: aqueous scavenging needs a "
@@ -11135,6 +11151,8 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ConfigurationRefused("wdm7_rain_fall_conserves_water must be true or false")
     if type(cfg.nest_keeps_parent_ice) is not bool:
         raise ConfigurationRefused("nest_keeps_parent_ice must be true or false")
+    if type(cfg.bioemi_ket_added_once) is not bool:
+        raise ConfigurationRefused("bioemi_ket_added_once must be true or false")
     _validate_blowing_snow(cfg)
     from woof.core import cumulus_cell_dx, physics_cell_dx
     for switch in (cumulus_cell_dx, physics_cell_dx):
@@ -11143,7 +11161,7 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             raise ConfigurationRefused(why)
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
-    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ22)
+    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23)
     # are on by default and read only where their scheme runs (correct_mode.KEY_SCOPE,
     # KEY_GENERATIONS, KEY_UNREAD: YSU's not with BEP/BEM, MYNN's only at
     # wrf_461), so an unread one is inert, not refused.
