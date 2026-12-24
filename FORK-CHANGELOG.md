@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- New correction `bioemi_ket_added_once` (correct-mode FQ23, default on; off in exact mode). WRF-Chem's
+  `add_biogenics` (`bio_emiss_opt = 1`) adds RADM2's biogenic ketone (`ket`) flux twice: in its common block and
+  again in its CRIMECH-only block, whose guard RADM2 also passes. It is now added once. `bio_emiss_opt = 1` results
+  change in `ket` only, by exactly one add of its biogenic flux per step. Exact mode keeps WRF's double add, word
+  for word against WRF v4.8.1.
 - WRF-Chem Wesely gas dry deposition now takes its season from the day WRF hands it: the clock's current day
   of year counted from 0 (`ijulian`), advancing through the run and the same after a restart. woof read the
   run's start day counted from 1 and held it all run. **This changes chem results** wherever the two disagree on

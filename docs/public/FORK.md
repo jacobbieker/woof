@@ -1149,7 +1149,8 @@ dicts).
   `pd_adv_west_courant`, `eps_deng_w_factor`,
   `rhs_ph_specified_x_fourth`, `afwa_ptype_cloud_top_intent`,
   `rrtm_lw_cold_cloud_ice`, `diff_6th_rate_per_second`,
-  `wdm7_rain_fall_conserves_water` and `nest_keeps_parent_ice` (WRF route);
+  `wdm7_rain_fall_conserves_water`, `nest_keeps_parent_ice` and
+  `bioemi_ket_added_once` (WRF route);
   `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
   flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
   `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1319,6 +1320,12 @@ dicts).
   and holds the parent's microphysics on the columns the nest feeds back;
   off (exact mode) the nest's zero ice is written over the parent's
   (finding FQ22).
+- `bioemi_ket_added_once` (WRF-Chem's simple Guenther biogenics,
+  `bio_emiss_opt = 1`, WRF route and the hex `wrf_chem` block). WRF's
+  `add_biogenics` adds RADM2's biogenic ketone flux in its common block
+  and again in its CRIMECH-only block, whose guard RADM2 passes too. The
+  option adds it once; off (exact mode) it is WRF's double add, word for
+  word (finding FQ23). No other species changes.
 - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).
   WRF's sixth-order filter removes the fraction `diff_6th_factor` of the
   2dx mode every step, so its damping per second goes as `1/dt` and the
@@ -3046,7 +3053,9 @@ class, the lowest level's temperature and the surface sunlight. The
 fluxes are recomputed every `bioemdt` minutes, which is WRF's
 `stepbioe`. These are WRF's `module_bioemi_simple.F` and
 `add_biogenics`, word for word against WRF v4.8.1 (5 cases, every USGS
-class, summer and winter factors). WRF's double add of `ket` is kept.
+class, summer and winter factors). WRF adds the biogenic `ket` twice; the
+default corrections add it once (`bioemi_ket_added_once`, FQ23) and exact
+mode keeps WRF's double add.
 The scheme needs USGS land use, and other datasets are refused, because
 WRF reads the class number through USGS tables whatever the dataset. It
 reads no input data. BEIS (2) and MEGAN (3, 4) need input datasets and

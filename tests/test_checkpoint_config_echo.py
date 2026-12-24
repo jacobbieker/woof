@@ -254,6 +254,10 @@ MOVED = {
         dict(mp_physics=1, moist=True, nested=True),
         {"nest_keeps_parent_ice", "nest_accumulation_archive",
          "mu_relax_generation", "pd_adv_west_courant"}),
+    # Correct-mode FQ23 (on by default): echoed where bio_emiss_opt = 1.
+    "bioemi_ket_added_once": (
+        dict(chem_sets="radm2", bio_emiss_opt=1),
+        {"bioemi_ket_added_once", "chem_prep_version"}),
     # WRF 4.8.1 R1: echoed at 'wrf_481' where a lateral relaxation runs.
     "mu_relax_generation": (
         dict(specified=True),
@@ -696,6 +700,8 @@ DEFAULT_OFF = frozenset({
     "wdm7_rain_fall_conserves_water",
     # The ice a Kessler nest leaves its parent (FQ22), absent off a nest.
     "nest_keeps_parent_ice",
+    # The biogenic ket added once (FQ23), absent unless bio_emiss_opt = 1.
+    "bioemi_ket_added_once",
     "rrtmg_spectral_output", "radtran_wavelengths",
     "radtran_interval_s", "radtran_umu", "radtran_phi",
     "radtran_mol_abs_param", "radtran_solver", "radtran_streams",
