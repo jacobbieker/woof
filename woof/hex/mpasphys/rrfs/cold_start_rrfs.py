@@ -111,7 +111,6 @@ def add_boundary_recipe_argument(parser: Any) -> None:
     parser.add_argument("--boundary-recipe", choices=("default", *load_producers()["boundary_recipes"]),
                         default=None, help="boundary hydrometeors by parent model (default: the producer's "
                         "existing recipe); noaa follows exrrfs_lbc.sh and can produce edge echoes with GFS")
-    add_aerosol_inputs_argument(parser)
 
 
 #: ``--aerosol-inputs``: where the producer's smoke and dust come from (rw-mpas ``scalars::AerosolInputs``).

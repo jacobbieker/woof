@@ -48,12 +48,16 @@ def test_gefs_aerosols_reaches_both_cases(producer):
     assert row["case7"]["smoke"] is False, "the table row itself is not changed"
 
 
-def test_flag_rides_with_the_boundary_recipe_flag():
+def test_flag_is_only_on_the_doors_that_pass_it_to_the_producer():
     parser = argparse.ArgumentParser()
-    cs.add_boundary_recipe_argument(parser)
+    cs.add_aerosol_inputs_argument(parser)
     assert parser.parse_args([]).aerosol_inputs is None
     assert parser.parse_args(["--aerosol-inputs", "gefs-aerosols"]).aerosol_inputs == "gefs-aerosols"
     with pytest.raises(SystemExit):
         parser.parse_args(["--aerosol-inputs", "cams"])
     with pytest.raises(cs.RrfsInitError):
         cs.aerosol_inputs(cs.load_producers()["producers"]["rrfs-mpas-44c0849"], "cams")
+    # woof hex regional/country do not forward it to their init and boundary children, so they do not take it.
+    other = argparse.ArgumentParser()
+    cs.add_boundary_recipe_argument(other)
+    assert not hasattr(other.parse_args([]), "aerosol_inputs")

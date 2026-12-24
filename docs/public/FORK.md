@@ -2347,9 +2347,11 @@ not name it runs exact, so replays of the fork stay word-exact.
 
 ### RRFS-producer smoke and dust from GEFS-Aerosols (opt-in)
 
-The RRFS init and boundaries (`woof hex init --physics-suite hrrrv5`,
-`woof hex regional` on a producer suite, the lead-stream boundaries) take
-`--aerosol-inputs gefs-aerosols`. It turns the producer's smoke and dust on
+The RRFS init and boundaries (`woof hex init --physics-suite hrrrv5` and
+`woof hex lbc --physics-suite hrrrv5`, including its lead stream) take
+`--aerosol-inputs gefs-aerosols`. `woof hex regional` and `woof hex country`
+do not take it yet: they would have to pass it to their init and boundary
+steps. It turns the producer's smoke and dust on
 in case 7 and case 9 and reads them as ufs-community/MPAS-Model 85a3243e
 (pull request 320) does, from fields in the same intermediates as the
 meteorology (kg/kg, on its levels):
