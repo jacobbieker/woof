@@ -47,6 +47,9 @@ def _registries(monkeypatch):
     monkeypatch.setattr(resident_v842, "RESIDENT_SCHEMES", dict(resident_v842.RESIDENT_SCHEMES))
     monkeypatch.setattr(framework_init_v842, "LAND_SURFACE_INITIALIZERS",
                         dict(framework_init_v842.LAND_SURFACE_INITIALIZERS))
+    from woof.hex.mpasphys import wrf_hydro_v842
+    monkeypatch.setattr(wrf_hydro_v842, "SCHEMES", dict(wrf_hydro_v842.SCHEMES))
+    monkeypatch.setattr(wrf_hydro_v842, "BUILDS", dict(wrf_hydro_v842.BUILDS))
     yield
     for name in ("woof_noahmp_v5.noahmp_v842",):
         sys.modules.pop(name, None)
