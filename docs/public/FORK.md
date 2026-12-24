@@ -3443,7 +3443,7 @@ the transport's qv tendency.
 - Refused by name: the other forecast routes, ranks and moving regions, local
   and adaptive time steps, `--dfi-opt` and native-file restarts. Phase 1's
   refusals still hold: terrain under the patch, real fuel, the fuel-moisture
-  model, spotting, smoke and limited-area meshes.
+  model, spotting and limited-area meshes.
 - Crown fire (opt-in, non-WRF): `[fire] fire_crown = 1` (Van Wagner 1977,
   with `fire_crown_cbh` as the canopy base height; the patch has no
   `CANOPY_BASE_HEIGHT` plane) or `2` (the `hfgl` heat-flux threshold) runs
@@ -3457,6 +3457,30 @@ the transport's qv tendency.
   `FIRE_CROWN_MODEL` and `FIRE_CROWN_WRF`) carry the non-WRF label. Physics
   mode exact refuses it. With `fire_crown = 0` (the default) nothing is
   attached, and every atmosphere and fire word is unchanged.
+- Smoke (opt-in, WRF's `tracer_opt = 3`): `[fire] fire_smoke = true` emits
+  WRF-SFIRE's bulk smoke into the WRF route's own `fire_smoke` row. The row
+  comes from `--chemistry-config` with a `wrf_chem` block whose `chem_sets` is
+  `sfire_smoke` (or `sfire_smoke_mixed`, which adds the PBL mixing), in ug per
+  kg of dry air, transported by the hex scalar transport. Each step, after the
+  fire advances and before the step's transport (where WRF's fire driver calls
+  `add_fire_tracer_emissions`), each owner cell takes its fire cells' consumed
+  fuel `burnt_area_dt * fgip` times `dx_f dy_f / areaCell` (WRF's `avgw`, as for
+  the heat) times `fire_tracer_smoke`, divided by `rho dz8w`. It goes into the
+  first layer (`fire_smk_scheme = 0`) or by the WRF route's conserved
+  truncated Gaussian (`1`, with `fire_smk_peak`, `fire_smk_ext`,
+  `fire_tg_ub`), and is converted once to ug/kg dry air, as the WRF route's
+  `emission.sfire` does. As in WRF, `fire_atm_feedback` does not scale it. The
+  chemistry's `SFIRE_SMOKE_FUEL_SOURCE`/`_INJECTED`/`_EMITTED` records and its
+  ledger (`emitted`) take the same mass. `fire-patch-receipt.json` adds
+  `smoke` (`fuel_source_kg`, `injected_kg`), and the accumulators travel in
+  the checkpoint. The two come as a pair: `fire_smoke = true` without the
+  smoke row, or the smoke row without `fire_smoke = true` (its only source is
+  the patch), is refused by name. The hex WOOF-physics route refuses the
+  `sfire_smoke` sets. Measured on CUDA: the smoke is passive (every other
+  atmosphere word and every fire-grid word is the smoke-off run's), and the
+  row holds `fire_tracer_smoke` times the consumed fuel mass. With
+  `fire_smoke = false` (the default) nothing is emitted and every word is
+  unchanged.
 
 ## Coupled components (hydrology, ocean, sea ice, land ice)
 

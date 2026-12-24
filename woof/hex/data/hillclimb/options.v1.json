@@ -60062,7 +60062,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "SFIRE on a regular fire grid under a region of the mesh (woof.hex.fire_patch; off by default), on the MPAS suite route, one CUDA card, fixed step: [fire_patch] centre_lat, centre_lon, nx, ny, dx (dy, z0) place the grid; [fire] holds WRF's &fire keys, ifire = 2. The fire's heat and water enter the cells above it; the fire grid goes to fire-patch.nc at the history cadence and into checkpoints, and a resume continues it",
+   "description": "SFIRE on a regular fire grid under a region of the mesh (woof.hex.fire_patch; off by default), on the MPAS suite route, one CUDA card, fixed step: [fire_patch] centre_lat, centre_lon, nx, ny, dx (dy, z0) place the grid; [fire] holds WRF's &fire keys, ifire = 2. The fire's heat and water enter the cells above it; the fire grid goes to fire-patch.nc at the history cadence and into checkpoints, and a resume continues it. [fire] fire_smoke = true (WRF's tracer_opt = 3) emits its bulk smoke into the fire_smoke row of --chemistry-config's wrf_chem chem_sets = \"sfire_smoke\"",
    "gradient": {
     "available": false
    },
@@ -86998,7 +86998,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "SFIRE on a regular fire grid under a region of the mesh (woof.hex.fire_patch; off by default), on the MPAS suite route, one CUDA card, fixed step: [fire_patch] centre_lat, centre_lon, nx, ny, dx (dy, z0) place the grid; [fire] holds WRF's &fire keys, ifire = 2. The fire's heat and water enter the cells above it; the fire grid goes to fire-patch.nc at the history cadence and into checkpoints, and a resume continues it",
+   "description": "SFIRE on a regular fire grid under a region of the mesh (woof.hex.fire_patch; off by default), on the MPAS suite route, one CUDA card, fixed step: [fire_patch] centre_lat, centre_lon, nx, ny, dx (dy, z0) place the grid; [fire] holds WRF's &fire keys, ifire = 2. The fire's heat and water enter the cells above it; the fire grid goes to fire-patch.nc at the history cadence and into checkpoints, and a resume continues it. [fire] fire_smoke = true (WRF's tracer_opt = 3) emits its bulk smoke into the fire_smoke row of --chemistry-config's wrf_chem chem_sets = \"sfire_smoke\"",
    "gradient": {
     "available": false
    },
