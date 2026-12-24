@@ -1499,6 +1499,8 @@ def forecast_args_slot_refusal(flags: Any) -> str | None:
         config = licence_gate.admit(config, arguments, stream=io.StringIO())
     except licence_gate.LicenceRefusal as refusal:
         return str(refusal)
+    except Exception:  # noqa: BLE001 - a port that cannot load: the forecast door decides, as for unread flags
+        return None
     from .resident_v842 import ported_route_refusal
     refusal = ported_route_refusal(config)
     if refusal is not None and not named_library_route(arguments, config):

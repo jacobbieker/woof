@@ -7008,8 +7008,18 @@ carry none of the following. Each is off until selected:
   into CUDA C++ that runs on CUDA and, through woof's translator, on Metal,
   and a gfortran oracle at the native library's flags grades it word for
   word (every config_noahmp_iopt_* value MPAS allows, one at a time, 12
-  steps on x1.2562's 786 land columns: every word equal). The R2 binding
-  that runs it in a forecast lands next.
+  steps on x1.2562's 786 land columns: every word equal). On the hex MPAS
+  v8.4.2 suite route (R2) it runs in the forecast with
+  `config_lsm_backend='hex-cuda'`: MPAS's own glue (init_lsm_noahmp,
+  driver_lsm_noahmp's lsm_noahmp_fromMPAS/toMPAS) is translated with it and
+  NoahmpIOVarInitDefault and the NoahmpTable.TBL reader run on the host; it
+  registers with the resident land-surface slot (and the derived sea-ice
+  row) only when the opt-in loads the package. Every Noah-MP call of a
+  2 h x1.2562 forecast, replayed through MPAS's own code compiled by
+  gfortran at the native flags, leaves every NoahmpIO and pool word equal
+  on CUDA and on Metal. MPAS's init refusals (iopt_soil = 4, crop,
+  irrigation, tile drainage) stay, and config_urban_physics is refused by
+  name until the urban coupling lands.
 - WRF routines that are not freely licensed come from your own WRF tree
   (`WOOF_WRF_SOURCE`).
 - GEM-15 terrain is CC-BY-4.0 and needs its attribution.

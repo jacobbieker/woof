@@ -34,6 +34,19 @@ CASES = sorted(p.name for p in FIXTURES.iterdir() if p.is_dir())
 SCRATCH = ("i", "j", "ice")
 
 
+@pytest.fixture(autouse=True)
+def _registries(monkeypatch):
+    """Importing noahmp_v842 registers sf_noahmp with the resident slot and the framework's init (as the licence
+    gate's load does): keep that inside each test, so the rest of the session sees woof's own tables."""
+    from woof.hex.mpasphys import framework_init_v842, resident_v842
+    monkeypatch.setattr(resident_v842, "RESIDENT_SCHEMES", dict(resident_v842.RESIDENT_SCHEMES))
+    monkeypatch.setattr(framework_init_v842, "LAND_SURFACE_INITIALIZERS",
+                        dict(framework_init_v842.LAND_SURFACE_INITIALIZERS))
+    yield
+    for name in ("woof_noahmp_v5.noahmp_v842",):
+        sys.modules.pop(name, None)
+
+
 def _device():
     from woof import backend
     if backend.active() not in ("cuda", "mlx"):

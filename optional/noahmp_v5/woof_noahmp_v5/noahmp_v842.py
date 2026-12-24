@@ -509,9 +509,7 @@ def _capture(kind, *, state, pools, after, values, itimestep=0, extra=None):
     directory = _capture_dir()
     if directory is None:
         return
-    import sys
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "oracle"))
-    import dump
+    dump = _dump_module()
     directory.mkdir(parents=True, exist_ok=True)
     tag = f"{kind}{itimestep:06d}-{'after' if after else 'before'}"
     if state is not None:
@@ -527,6 +525,17 @@ def _capture(kind, *, state, pools, after, values, itimestep=0, extra=None):
     record = {k: (v.item() if hasattr(v, "item") else v) for k, v in values.items()}
     record.update(extra or {})
     (directory / f"{tag}.settings.json").write_text(json.dumps(record, indent=1, default=float) + "\n")
+
+
+@lru_cache(maxsize=1)
+def _dump_module():
+    """oracle/dump.py, loaded by its path (the oracle directory is not put on sys.path)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("woof_noahmp_v5_oracle_dump",
+                                                  Path(__file__).resolve().parents[1] / "oracle" / "dump.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _asnumpy(a):
