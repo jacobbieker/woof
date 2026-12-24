@@ -317,7 +317,9 @@ def update(state,cfg):
 
 def set_turb_layers(bot,top):
     """WRF's hard-coded afwa_tlyrbot / afwa_tlyrtop (module_diag_afwa.F, the afwa_turb_opt branch)."""
-    bot[...]=np.asarray(TURB_LAYER_BOT,np.float32);top[...]=np.asarray(TURB_LAYER_TOP,np.float32)
+    # Scalar stores: a device array refuses a host array as its fill.
+    for k in range(TURB_LAYERS):
+        bot[k]=np.float32(TURB_LAYER_BOT[k]);top[k]=np.float32(TURB_LAYER_TOP[k])
 
 
 def launch_icing(args):
