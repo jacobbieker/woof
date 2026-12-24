@@ -4754,6 +4754,18 @@ KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
     nvrtc_build="13.4.92", platform_family="linux", measured="2026-12-23",
     complete=False, frames=MappingProxyType({"chem_ctrans_grell": 0})),)
 
+# km5_hex (hex SMS-3DTKE operators): every export read through get_kernel and
+# CU_FUNC_ATTRIBUTE_LOCAL_SIZE_BYTES in a fresh process, fast and strict
+# (GPUWM_WRF_EXACT=1) alike, 2026-12-24.
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="aero", device="NVIDIA GeForce RTX 3070 Laptop GPU", compute_capability="86",
+    nvrtc_build="13.4.92", platform_family="linux", measured="2026-12-24",
+    complete=False, frames=MappingProxyType({"km5_hex": 0}),
+    strict_recording=KernelFrameRecording(
+        box="aero", device="NVIDIA GeForce RTX 3070 Laptop GPU", compute_capability="86",
+        nvrtc_build="13.4.92", platform_family="linux", measured="2026-12-24",
+        complete=False, frames=MappingProxyType({"km5_hex": 0}))),)
+
 # 2026-11-09, test host B (RTX 5090, sm_120, NVRTC 12.9.86), read with
 # `tools/measure_noahmp_frames.py measure` (fresh process, no launch).  The
 # Noah-MP snowmelt-reset correction (correct-mode SN1,

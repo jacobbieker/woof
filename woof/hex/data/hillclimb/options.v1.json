@@ -5,7 +5,7 @@
   "allowed_with_gradient": 18,
   "customer": 64,
   "in_track": 551,
-  "options": 4212,
+  "options": 4216,
   "with_gradient": 24
  },
  "engine": {
@@ -29834,6 +29834,38 @@
     "flag": "--valid-time",
     "flags": [
      "--valid-time"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "country.aerosol_inputs": {
+   "allowed": false,
+   "choices": [
+    "rrfs-a",
+    "gefs-aerosols"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "opt-in: gefs-aerosols makes the init and boundary smoke and dust from GEFS-Aerosols fields (SULPH, OMHO, OMHI, BCHO, BCHI, DUST1-DUST5, kg/kg on the met levels) as ufs-community/MPAS-Model 85a3243e (pull request 320) does; an intermediate without them gets WOOF's own conversion of NOAA's GEFS-Aerosols output (fetched; not the fork's recipe, which it lacks); default: the producer's own (no smoke or dust)",
+   "gradient": {
+    "available": false
+   },
+   "id": "country.aerosol_inputs",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "dest": "aerosol_inputs",
+    "door": "woof hex country",
+    "flag": "--aerosol-inputs",
+    "flags": [
+     "--aerosol-inputs"
     ],
     "table": "argparse"
    },
@@ -60030,7 +60062,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "SFIRE on a regular fire grid under a region of the mesh (woof.hex.fire_patch; off by default), on the MPAS suite route, one CUDA card, fixed step: [fire_patch] centre_lat, centre_lon, nx, ny, dx (dy, z0) place the grid; [fire] holds WRF's &fire keys, ifire = 2. The fire's heat and water enter the cells above it; the fire grid goes to fire-patch.nc at the history cadence and into checkpoints, and a resume continues it",
+   "description": "SFIRE on a regular fire grid under a region of the mesh (woof.hex.fire_patch; off by default), on the MPAS suite route, one CUDA card, fixed step: [fire_patch] centre_lat, centre_lon, nx, ny, dx (dy, z0) place the grid; [fire] holds WRF's &fire keys, ifire = 2. The fire's heat and water enter the cells above it; the fire grid goes to fire-patch.nc at the history cadence and into checkpoints, and a resume continues it. [fire] fire_smoke = true (WRF's tracer_opt = 3) emits its bulk smoke into the fire_smoke row of --chemistry-config's wrf_chem chem_sets = \"sfire_smoke\"",
    "gradient": {
     "available": false
    },
@@ -61159,7 +61191,8 @@
    "choices": [
     "off",
     "3d_smagorinsky",
-    "prognostic_tke"
+    "prognostic_tke",
+    "sms_3dtke"
    ],
    "class": "control",
    "conflicts": [],
@@ -61169,7 +61202,7 @@
    },
    "customer": false,
    "default": "off",
-   "description": "MPAS-A v8.4.1 LES closure applied as explicit u/w/theta tendencies at the 2-D Smagorinsky mixing seam: '3d_smagorinsky' (diagnostic K from the 3-D strain and N^2) or 'prognostic_tke' (native 'prognostic_1.5_order', K = c_k l sqrt(e)). Needs --pbl off. The run and its history are labelled les_model=... (default: off)",
+   "description": "MPAS-A v8.4.1 LES closure applied as explicit u/w/theta tendencies at the 2-D Smagorinsky mixing seam: '3d_smagorinsky' (diagnostic K from the 3-D strain and N^2) or 'prognostic_tke' (native 'prognostic_1.5_order', K = c_k l sqrt(e)), or 'sms_3dtke' (WRF 4.8.1 km_opt=5 SMS-3DTKE on the MPAS mesh, a woof extension and not MPAS-A; correct mode only; --physics km_opt=5 selects it). Needs --pbl off. The run and its history are labelled les_model=... (default: off)",
    "gradient": {
     "available": false
    },
@@ -71822,6 +71855,38 @@
    },
    "why": "an option of a door the track does not run"
   },
+  "init.aerosol_inputs": {
+   "allowed": false,
+   "choices": [
+    "rrfs-a",
+    "gefs-aerosols"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "opt-in: gefs-aerosols makes the init and boundary smoke and dust from GEFS-Aerosols fields (SULPH, OMHO, OMHI, BCHO, BCHI, DUST1-DUST5, kg/kg on the met levels) as ufs-community/MPAS-Model 85a3243e (pull request 320) does; an intermediate without them gets WOOF's own conversion of NOAA's GEFS-Aerosols output (fetched; not the fork's recipe, which it lacks); default: the producer's own (no smoke or dust)",
+   "gradient": {
+    "available": false
+   },
+   "id": "init.aerosol_inputs",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "dest": "aerosol_inputs",
+    "door": "woof hex init",
+    "flag": "--aerosol-inputs",
+    "flags": [
+     "--aerosol-inputs"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
   "init.boundary_recipe": {
    "allowed": false,
    "choices": [
@@ -74821,6 +74886,38 @@
     "flag": "--timeout",
     "flags": [
      "--timeout"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "lbc.aerosol_inputs": {
+   "allowed": false,
+   "choices": [
+    "rrfs-a",
+    "gefs-aerosols"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "opt-in: gefs-aerosols makes the init and boundary smoke and dust from GEFS-Aerosols fields (SULPH, OMHO, OMHI, BCHO, BCHI, DUST1-DUST5, kg/kg on the met levels) as ufs-community/MPAS-Model 85a3243e (pull request 320) does; an intermediate without them gets WOOF's own conversion of NOAA's GEFS-Aerosols output (fetched; not the fork's recipe, which it lacks); default: the producer's own (no smoke or dust)",
+   "gradient": {
+    "available": false
+   },
+   "id": "lbc.aerosol_inputs",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "dest": "aerosol_inputs",
+    "door": "woof hex lbc",
+    "flag": "--aerosol-inputs",
+    "flags": [
+     "--aerosol-inputs"
     ],
     "table": "argparse"
    },
@@ -86902,7 +86999,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "SFIRE on a regular fire grid under a region of the mesh (woof.hex.fire_patch; off by default), on the MPAS suite route, one CUDA card, fixed step: [fire_patch] centre_lat, centre_lon, nx, ny, dx (dy, z0) place the grid; [fire] holds WRF's &fire keys, ifire = 2. The fire's heat and water enter the cells above it; the fire grid goes to fire-patch.nc at the history cadence and into checkpoints, and a resume continues it",
+   "description": "SFIRE on a regular fire grid under a region of the mesh (woof.hex.fire_patch; off by default), on the MPAS suite route, one CUDA card, fixed step: [fire_patch] centre_lat, centre_lon, nx, ny, dx (dy, z0) place the grid; [fire] holds WRF's &fire keys, ifire = 2. The fire's heat and water enter the cells above it; the fire grid goes to fire-patch.nc at the history cadence and into checkpoints, and a resume continues it. [fire] fire_smoke = true (WRF's tracer_opt = 3) emits its bulk smoke into the fire_smoke row of --chemistry-config's wrf_chem chem_sets = \"sfire_smoke\"",
    "gradient": {
     "available": false
    },
@@ -88031,7 +88128,8 @@
    "choices": [
     "off",
     "3d_smagorinsky",
-    "prognostic_tke"
+    "prognostic_tke",
+    "sms_3dtke"
    ],
    "class": "control",
    "conflicts": [],
@@ -88041,7 +88139,7 @@
    },
    "customer": false,
    "default": "off",
-   "description": "MPAS-A v8.4.1 LES closure applied as explicit u/w/theta tendencies at the 2-D Smagorinsky mixing seam: '3d_smagorinsky' (diagnostic K from the 3-D strain and N^2) or 'prognostic_tke' (native 'prognostic_1.5_order', K = c_k l sqrt(e)). Needs --pbl off. The run and its history are labelled les_model=... (default: off)",
+   "description": "MPAS-A v8.4.1 LES closure applied as explicit u/w/theta tendencies at the 2-D Smagorinsky mixing seam: '3d_smagorinsky' (diagnostic K from the 3-D strain and N^2) or 'prognostic_tke' (native 'prognostic_1.5_order', K = c_k l sqrt(e)), or 'sms_3dtke' (WRF 4.8.1 km_opt=5 SMS-3DTKE on the MPAS mesh, a woof extension and not MPAS-A; correct mode only; --physics km_opt=5 selects it). Needs --pbl off. The run and its history are labelled les_model=... (default: off)",
    "gradient": {
     "available": false
    },
@@ -96643,6 +96741,38 @@
     "flag": "--accept-licence",
     "flags": [
      "--accept-licence"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "regional.aerosol_inputs": {
+   "allowed": false,
+   "choices": [
+    "rrfs-a",
+    "gefs-aerosols"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "opt-in: gefs-aerosols makes the init and boundary smoke and dust from GEFS-Aerosols fields (SULPH, OMHO, OMHI, BCHO, BCHI, DUST1-DUST5, kg/kg on the met levels) as ufs-community/MPAS-Model 85a3243e (pull request 320) does; an intermediate without them gets WOOF's own conversion of NOAA's GEFS-Aerosols output (fetched; not the fork's recipe, which it lacks); default: the producer's own (no smoke or dust)",
+   "gradient": {
+    "available": false
+   },
+   "id": "regional.aerosol_inputs",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "dest": "aerosol_inputs",
+    "door": "woof hex regional",
+    "flag": "--aerosol-inputs",
+    "flags": [
+     "--aerosol-inputs"
     ],
     "table": "argparse"
    },
@@ -118000,7 +118130,7 @@
  },
  "schema": "gpuwm-hex.hillclimb-options/1",
  "sources": {
-  "argparse": 2385,
+  "argparse": 2389,
   "arwen_namelist": 933,
   "constants": 6,
   "dynamics": 49,

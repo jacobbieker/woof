@@ -1,5 +1,5 @@
 # WOOF-OPTIN: noahmp-v5
-"""MPAS's Noah-MP glue on the device against MPAS v8.4.2's own, word for word (UCAR's Noah-MP terms).
+"""MPAS's Noah-MP glue on the device against MPAS v8.4.2's own (and the RRFSx fork's), word for word (UCAR's terms).
 
 THE BREAKAGES THESE PREVENT
 ---------------------------
@@ -11,7 +11,15 @@ THE BREAKAGES THESE PREVENT
 
 The fixtures (glue_fixtures/<case>) are calls of oracle/glue_case.py on 64 x1.2562 cells (glacier, snow, sea ice,
 land and open water, by a fixed rule) under MPAS's defaults and three option rows, with the oracle's words from
-oracle/replay.py (nmp_glue_oracle, oracle/build_glue.py).  Device only (CUDA, or Metal through woof's translator):
+oracle/replay.py (nmp_glue_oracle, oracle/build_glue.py).  The rrfs-1d6e370e-* fixtures are the same calls of the
+RRFSx fork's translation (glue_case.py --tree rrfs-1d6e370e), graded by the glue oracle built from the fork's tree
+(RRFSx/MPAS-Model 1d6e370e: its EnergyVarOutTransfer Q2MXY and toMPAS zsnsoxy copy, rrfs_noahmp.py).  The
+wrf-hydro-* fixtures are MPAS v8.4.2's physics_noahmp built with -DWRF_HYDRO (glue_case.py --wrf-hydro: a drawn
+ponded head each step), graded by the glue oracle built the same way (build_glue.py --wrf-hydro); the test hands the
+port the head the oracle read and grades the infiltration excess, drainage and tile drainage planes it hands back.
+runsrf-8-rain-10 (glue_case.py --option iopt_runsrf=8 --option iopt_runsub=8 --rain-scale 10) and wrf-hydro-runsrf-8
+(--wrf-hydro --option iopt_runsrf=8) run dynamic VIC under heavy inflow, where RunoffSurfaceDynamicVic reads DepthYTmp
+before setting it and gfortran's frame decides the branch (tools/translate.py DYNAMIC_VIC_WORD).  Device only (CUDA, or Metal through woof's translator):
 the host build is graded the same way by running glue_case.py with WOOF_BACKEND=host and replay.py.
 """
 from __future__ import annotations
@@ -42,6 +50,9 @@ def _registries(monkeypatch):
     monkeypatch.setattr(resident_v842, "RESIDENT_SCHEMES", dict(resident_v842.RESIDENT_SCHEMES))
     monkeypatch.setattr(framework_init_v842, "LAND_SURFACE_INITIALIZERS",
                         dict(framework_init_v842.LAND_SURFACE_INITIALIZERS))
+    from woof.hex.mpasphys import wrf_hydro_v842
+    monkeypatch.setattr(wrf_hydro_v842, "SCHEMES", dict(wrf_hydro_v842.SCHEMES))
+    monkeypatch.setattr(wrf_hydro_v842, "BUILDS", dict(wrf_hydro_v842.BUILDS))
     yield
     for name in ("woof_noahmp_v5.noahmp_v842",):
         sys.modules.pop(name, None)
@@ -55,11 +66,11 @@ def _device():
     return cp
 
 
-def _pools(path, values):
+def _pools(path, values, tree="mpas-v842"):
     """A fixture's pools as the port binds them: NMPPOOL_ id -> array (qv's plane of state/scalars)."""
     from woof_noahmp_v5 import noahmp_v842 as port
     members = dump.read(path)
-    table = port.glue_table()
+    table = port.glue_table(tree)
     out = {}
     for ident, row in table["pools"].items():
         name = f"{row['pool']}/{row['field']}" + (f"/{row['component']}" if row["component"] else "")
@@ -73,9 +84,9 @@ def _fortran_pools(path, values):
     return ported_pools(dump.read(path), values)
 
 
-def _ours(fields):
+def _ours(fields, tree="mpas-v842"):
     from woof_noahmp_v5 import noahmp_v842 as port
-    table = port.glue_table()
+    table = port.glue_table(tree)
     out = {}
     for ident, a in fields.items():
         row = table["pools"][ident]
@@ -91,13 +102,15 @@ def test_the_glue_gives_mpas_words_on_the_device(case):
     from woof_noahmp_v5 import noahmp_v842 as port
     directory = FIXTURES / case
     init = json.loads((directory / "init000000-before.settings.json").read_text())
+    # the translation the fixture's calls ran (glue_case.py --tree; the RRFSx fork's for rrfs-* fixtures)
+    tree = init.get("tree", "mpas-v842")
     configs = {f"config_noahmp_{k}": v for k, v in init["options"].items()}
     configs.update(config_do_restart=bool(init["config_do_restart"]),
                    config_urban_physics=bool(init["config_urban_physics"]),
                    config_microp_scheme=init["config_microp_scheme"],
                    config_convection_scheme=init["config_convection_scheme"], __index_qv=int(init["index_qv"]))
-    host = _pools(directory / "init000000-before.pools.dump.gz", init)
-    table = port.glue_table()
+    host = _pools(directory / "init000000-before.pools.dump.gz", init, tree)
+    table = port.glue_table(tree)
 
     def get(pool, field):
         for ident, row in table["pools"].items():
@@ -108,25 +121,36 @@ def test_the_glue_gives_mpas_words_on_the_device(case):
     calendar = {k: init[k] for k in ("year", "month", "day", "curr_julday")}
     state = port.init_lsm_noahmp(get, configs, dims=init["dims"], llanduse=init["llanduse"],
                                  dt=np.float32(init["dt"]), calendar=calendar,
-                                 xice_threshold=np.float32(init["xice_threshold"]), cp=cp)
+                                 xice_threshold=np.float32(init["xice_threshold"]), cp=cp, tree=tree)
     differ = dump.compare(dump.read(directory / "init000000-fortran.noahmpio.dump.gz"), state.members(),
                           skip=SCRATCH, zero_sign=False)
     assert not differ, f"init NoahmpIO: {differ}"
     differ = dump.compare(_fortran_pools(directory / "init000000-fortran.pools.dump.gz", init),
-                          _ours({k: v for k, v in host.items() if k in port.glue_table()["reads"]["noahmp_init"]}),
+                          _ours({k: v for k, v in host.items() if k in table["reads"]["noahmp_init"]}, tree),
                           zero_sign=False)
     assert not differ, f"init pools: {differ}"
     steps = sorted(p.name.split("-")[0] for p in directory.glob("step*-before.settings.json"))
     assert steps, "a fixture has its land-surface steps"
     for tag in steps:
         values = json.loads((directory / f"{tag}-before.settings.json").read_text())
-        fields = {k: cp.asarray(v) for k, v in _pools(directory / f"{tag}-before.pools.dump.gz", values).items()}
-        stops = port.driver_lsm_noahmp(state, fields, values)
+        fields = {k: cp.asarray(v)
+                  for k, v in _pools(directory / f"{tag}-before.pools.dump.gz", values, tree).items()}
+        fortran = dump.read(directory / f"{tag}-fortran.noahmpio.dump.gz")
+        hydro = None
+        if tree in port.HYDRO_TREES:
+            # the routing's ponded head the call read (the column reads sfcheadrt and leaves it), fresh out planes
+            hydro = {"sfcheadrt": cp.asarray(np.asarray(fortran["sfcheadrt"].value, np.float32))}
+            hydro.update({name: cp.zeros(hydro["sfcheadrt"].size, cp.float32) for name in port.HYDRO_OUT})
+        stops = port.driver_lsm_noahmp(state, fields, values, hydro=hydro)
         assert int(cp.asnumpy(stops).max()) == 0
-        differ = dump.compare(dump.read(directory / f"{tag}-fortran.noahmpio.dump.gz"), state.members(),
-                              skip=SCRATCH, zero_sign=False)
+        differ = dump.compare(fortran, state.members(), skip=SCRATCH, zero_sign=False)
         assert not differ, f"{tag} NoahmpIO: {differ}"
-        differ = dump.compare(_fortran_pools(directory / f"{tag}-fortran.pools.dump.gz", values), _ours(fields),
+        if hydro is not None:
+            for name in port.HYDRO_OUT:
+                want = np.asarray(fortran[name].value, np.float32).view(np.uint32)
+                assert np.array_equal(cp.asnumpy(hydro[name]).view(np.uint32), want), f"{tag} plane {name}"
+            assert float(cp.asnumpy(hydro["infxsrt"]).max()) > 0, "a ponded head makes infiltration excess"
+        differ = dump.compare(_fortran_pools(directory / f"{tag}-fortran.pools.dump.gz", values), _ours(fields, tree),
                               zero_sign=False)
         assert not differ, f"{tag} pools: {differ}"
 

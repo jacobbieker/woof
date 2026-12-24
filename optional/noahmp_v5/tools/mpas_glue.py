@@ -61,6 +61,21 @@ _CELL_LOOP = re.compile(r"^do\s*i\s*=\s*(?:(?:mpas_noahmp|noahmpio)%)?its\s*,\s*
                         re.I)
 
 
+def _implicit_locals(mod, imported) -> None:
+    """Fortran's implicit typing (I-N integer, else default real) for the undeclared scalars a routine assigns or
+    loops over, in a glue module without ``implicit none``.  The RRFS fork's noahmp_init (1d6e370e) drops ``n``
+    from its declarations and still assigns it (gfortran types it integer); MPAS v8.4.2 declares every one."""
+    for r in mod.routines.values():
+        for st in r.body:
+            m = re.match(r"^(?:do\s+)?(\w+)\s*=(?!=)", st.text, re.I)
+            if not m:
+                continue
+            name = m.group(1).lower()
+            if name in r.decls or name in mod.decls or name in r.args or name in imported:
+                continue
+            r.decls[name] = F.Decl(name, "integer" if name[0] in "ijklmn" else "real")
+
+
 def _ctype(d: F.Decl) -> str:
     base = T._kind_base(d)
     return {"float": "float", "double": "double", "int": "int", "bool": "int", "char": "char"}[base]
@@ -86,6 +101,8 @@ class Glue:
                         local, _, original = item.partition("=>")
                         renames[local.strip().lower()] = (original or local).strip().lower()
             self.uses[mod.name] = renames
+            if not re.search(r"^\s*implicit\s+none\b", text, re.I | re.M):
+                _implicit_locals(mod, renames)
         self.routines = {name: r for mod in self.modules.values() for name, r in mod.routines.items()}
         self.pools: dict[str, dict] = {}            # NMPPOOL_ id -> {pool, field, component, kind, rank}
         self.glue: dict[str, str] = {}               # NmpGlue member -> C type

@@ -39,6 +39,28 @@ data/).  MPAS's init refusals (iopt_soil = 4, crop, irrigation, tile drainage) a
 (MODIS 13, or above urbtype_beg) take the table's natural vegetation with gvfmax 96 % and keep their vegetation at
 init; MPAS v8.4.2 couples no urban canopy model to Noah-MP, and neither does this port.
 
+On the RRFS fork route the same opt-in runs `woof_noahmp_v5/rrfs_noahmp.py` (`rrfs.noahmp`), e.g. `--physics-pin-set
+rrfs --physics-suite rrfs_convection_permitting --physics "config_lsm_scheme='sf_noahmp'" --physics
+"config_lsm_backend='hex-cuda'" --licence-opt-in ucar-noahmp`.  Fork 1d6e370e runs its own translation
+(`kernels/noahmp_v5_rrfs_1d6e370e.cuh`), graded by the glue oracle built from the fork's tree; fork 44c0849 runs
+v8.4.2's, which its tree translates to routine for routine:
+
+```
+python optional/noahmp_v5/tools/translate.py RRFS_1d6e370e optional/noahmp_v5/woof_noahmp_v5/kernels/noahmp_v5_rrfs_1d6e370e.cuh --tree rrfs-1d6e370e --check
+python optional/noahmp_v5/tools/translate.py RRFS_44c0849 optional/noahmp_v5/woof_noahmp_v5/kernels/noahmp_v5.cuh --tree rrfs-44c0849 --check-code
+pixi run -e mpas-oracle python optional/noahmp_v5/oracle/build_glue.py RRFS_1d6e370e BUILD_RRFS --commit 1d6e370e7b43a332074809f170532a216c2212fb
+WOOF_BACKEND=host python optional/noahmp_v5/oracle/glue_case.py x1.2562.init.nc CAP --tree rrfs-1d6e370e
+python optional/noahmp_v5/oracle/replay.py BUILD_RRFS/nmp_glue_oracle CAP
+```
+
+With `--wrf-hydro HYDRO.NAMELIST` (the WRF-Hydro opt-in, `WOOF_ENABLE_WRF_HYDRO=1`) on the R2 route, sf_noahmp
+couples to the routing as WRF's Noah-MP does (sf_surface_physics = 4): the slot runs physics_noahmp's -DWRF_HYDRO
+translation (`kernels/noahmp_v5_wrf_hydro.cuh`, `translate.py ... --wrf-hydro`), reads the routing's ponded head
+(sfcheadrt) and hands back infxsrt, soldrain and qtiledrain through woof.hex.mpasphys.wrf_hydro_v842's exchange.
+MPAS never builds Noah-MP with WRF_HYDRO, and its HRLDAS namelist reader does not compile with it, so the oracle
+(`build_glue.py --wrf-hydro`) compiles that one unreached unit without the macro; `glue_case.py --wrf-hydro` draws a
+ponded head each step.
+
 The glue is graded against MPAS's own, compiled with physics_noahmp at the native flags (oracle/build_glue.py), on
 every call: the init and each step, every NoahmpIO word and every pool word the glue binds:
 
@@ -54,4 +76,12 @@ Two gfortran -O3 behaviours the translation follows, because the words depend on
 GCC folds cos(atan(x)) into 1/sqrt(x*x+1) (CanopyRadiationTwoStream, iopt_rad = 1), and MAX/MIN return their
 constant operand on a tie or a NaN (Transpiration's MAX(x, 0.) of -0. is +0.; the pedotransfer's MIN(NaN, 12.)
 is 12. for very sandy soils, iopt_soil = 3).  MAX/MIN of two variables on a tie or a NaN are left to gfortran's
-register allocation; no case has met one.
+register allocation; one case has met one (below).
+
+Under heavy inflow, dynamic VIC (iopt_runsrf = 8) reads RunoffSurfaceDynamicVic's DepthYTmp before setting it, and the
+branch it takes depends on the word gfortran's frame holds there: +0 on SoilWaterMain's first call, the value the
+previous call left on the loop's first, and SoilMoistureSolver's spill (a NaN) on every later one, measured on the
+oracle under gdb.  The translation carries that word (translate.py DYNAMIC_VIC_WORD), keeps the NaN through
+``min(RunoffSurface, SoilSfcInflowMean)`` as gfortran's minss does (the inflow is returned), and gives glibc's
+negative NaN for powf of a negative base (noahmp_v5_math_device.cuh).  Reproduce with ``glue_case.py ... --option
+iopt_runsrf=8 --rain-scale 10`` (or ``--wrf-hydro``) and replay.py.

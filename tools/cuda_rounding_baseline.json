@@ -4268,6 +4268,10 @@
     "sha256": "f911474824adf48fb97ed58cb2f07519514663d114373c2b6c7a03ba821744ed"
    },
    {
+    "file": "woof/core/kernels/km5_hex.cu",
+    "sha256": "f71de56643745424327c8354cd2141f1f17673d1f4a77ead7d9b90be469c5d4e"
+   },
+   {
     "file": "woof/core/kernels/km5_math.cuh",
     "sha256": "d3c096f002a8bca46a3fe4dcf762256f3b80fbb29ec7aa3fe72dd4b0b50fbcab"
    },
@@ -6182,8 +6186,12 @@
     "sha256": "e0b09a103c3dcc306132da6d9deccf8a97753cc42c6e2dbde573cc8db1d51c91"
    },
    {
+    "file": "woof/backend/metal/workarounds.py",
+    "sha256": "6e14092bb638ee5bb00a3c69e060b51599b1b38f7bd08cdd0bffcb853bcb6e7b"
+   },
+   {
     "file": "woof/backend/translate/__init__.py",
-    "sha256": "52244a4918d3bd13097f30a89fa3d6b75ed0f926c05ec933e6e0cb681ecb03f2"
+    "sha256": "1312011d39ef98aee3acca772eca68c4953d0b551a7b2ebd813cda1977a7b7cd"
    },
    {
     "file": "woof/chem_micm.py",
@@ -6379,11 +6387,11 @@
    },
    {
     "file": "woof/core/kernel_frame_recordings.py",
-    "sha256": "959a83179a1a3896a525b0f2657bd60e2f05a8feb1f308dae56f1885e36b9905"
+    "sha256": "00203b1cf7913095df7beb8af367e0ab73690ad399db5fea0d01df530d1f3e5c"
    },
    {
     "file": "woof/core/kernels/__init__.py",
-    "sha256": "e6b686735074e5cc6f4afe052740d703089afa73582dba8fc88e47862b7094fc"
+    "sha256": "791dfe51eb39a554b29fc0260e534bebdce098d0dffc74b7f94e835e0adccffd"
    },
    {
     "file": "woof/core/kernels/no_ftz.py",
@@ -6543,7 +6551,7 @@
    },
    {
     "file": "woof/core/preflight.py",
-    "sha256": "eb29dac1054ff9ade610da8a28ce2ef2c06cc9dd1491d5458bf96696ee51ce20"
+    "sha256": "e33320425dd04d41c36f983bacb8f1f44279c942c192f7e359711fc10bdd69bf"
    },
    {
     "file": "woof/core/refl.py",
@@ -7426,6 +7434,10 @@
    {
     "file": "woof/backend/host/loader.py",
     "sha256": "e15272fa6e0ff425f2e4e96f6cbbd5e3641a68fa5eb766718d53c52441af989e"
+   },
+   {
+    "file": "woof/backend/metal/workarounds.py",
+    "sha256": "60b42b15e0bbd22162ba83ffa161fbcee3b41c056684835455579563ef1bdbf7"
    },
    {
     "file": "woof/backend/translate/__init__.py",
@@ -18948,6 +18960,57 @@
     ]
    },
    "source_sha256": "bab262aaf5b39410062a60ccbc5dd30a4516595ca03b6ef719131e79cbaf2894"
+  },
+  "kernels:km5_hex": {
+   "assessment": "static_diagnostic_only",
+   "coverage": "compiled",
+   "dataflow_differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "errors": {},
+   "native_dataflow_differences": {
+    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "sites": {}
+   },
+   "native_differences": {
+    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "sites": {}
+   },
+   "native_errors": {},
+   "options": {
+    "100": [
+     "-std=c++17",
+     "--fmad=false",
+     "--ftz=false",
+     "--prec-div=true",
+     "--prec-sqrt=true",
+     "-DGPUWM_WRF_EXACT_C_DIFFUSION=1",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_100"
+    ],
+    "120": [
+     "-std=c++17",
+     "--fmad=false",
+     "--ftz=false",
+     "--prec-div=true",
+     "--prec-sqrt=true",
+     "-DGPUWM_WRF_EXACT_C_DIFFUSION=1",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_120"
+    ]
+   },
+   "source_sha256": "44a15e4245b154a97b2ce4e60d2ff949b25c77830f826d70cf6e57d12a7f3c01"
   },
   "kernels:lake": {
    "assessment": "static_diagnostic_only",

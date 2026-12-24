@@ -2,14 +2,15 @@
 """A Noah-MP glue case from an MPAS init file: the pools init_lsm_noahmp and driver_lsm_noahmp read, on chosen cells,
 with seeded atmospheric forcing (UCAR's Noah-MP terms, ../LICENSE).
 
-    python glue_case.py INIT.nc CAPTURE_DIR [--cells 64] [--steps 3] [--seed 0] [--option iopt_x=v ...]
+    python glue_case.py INIT.nc CAPTURE_DIR [--cells 64] [--steps 3] [--seed 0] [--option iopt_x=v ...] [--tree T]
     python replay.py nmp_glue_oracle CAPTURE_DIR
 
 runs the port (woof_noahmp_v5.noahmp_v842: init, then ``--steps`` land-surface steps) with
 WOOF_NOAHMP_V5_CAPTURE=CAPTURE_DIR, so replay.py grades every call against MPAS's own glue.  The surface state
 (soil, snow, ice, land use, the mesh) is the init file's; the atmosphere and the fluxes MPAS's other schemes would
 leave in diag_physics are drawn from fixed ranges.  ``--cells`` picks land, glacier, sea-ice, snow, urban and open-water
-cells in proportion, by a fixed rule, so a case is reproducible from the file alone.
+cells in proportion, by a fixed rule, so a case is reproducible from the file alone.  ``--tree`` runs another tree's
+translation (woof_noahmp_v5.column.HEADERS, e.g. rrfs-1d6e370e), graded by the glue oracle built from that tree.
 """
 from __future__ import annotations
 
@@ -51,7 +52,8 @@ def choose_cells(d, count: int) -> np.ndarray:
 class Case:
     """The pools of one case, in MPAS's Fortran dimension order (fields (k, cell), lower bounds 1)."""
 
-    def __init__(self, path, cells, seed=0, urban=False):
+    def __init__(self, path, cells, seed=0, urban=False, tree="mpas-v842", rain_scale=1.0):
+        self.tree = tree
         import netCDF4
         self.d = netCDF4.Dataset(path)
         self.cells = np.asarray(cells)
@@ -60,6 +62,7 @@ class Case:
         self.rng = np.random.default_rng(seed)
         self.host = {}
         self.urban = urban
+        self.rain_scale = rain_scale
 
     def _file(self, name):
         v = self.d.variables.get(name)
@@ -106,6 +109,8 @@ class Case:
                      graupelncv=rng.uniform(0, .2, n) * (wet > .95), sfc_emiss=rng.uniform(.9, 1, n),
                      qsfc=rng.uniform(.001, .02, n), z0=rng.uniform(.01, 1, n), znt=rng.uniform(.01, 1, n),
                      lai=rng.uniform(0, 5, n))
+        drawn["raincv"] = drawn["raincv"] * self.rain_scale
+        drawn["rainncv"] = drawn["rainncv"] * self.rain_scale
         if field in drawn:
             return drawn[field].astype(f)
         return np.zeros(n, np.int32 if field == "isnowxy" else f)
@@ -115,7 +120,7 @@ class Case:
         from woof_noahmp_v5 import noahmp_v842
         key = (pool, field)
         if key not in self.host:
-            row = next(r for r in noahmp_v842.glue_table()["pools"].values()
+            row = next(r for r in noahmp_v842.glue_table(self.tree)["pools"].values()
                        if r["pool"] == pool and r["field"] == field)
             a = None if pool in ("diag_physics", "diag_physics_noahmp", "output_noahmp", "diag", "state") \
                 else self._file(field)
@@ -125,14 +130,15 @@ class Case:
         return self.host[key]
 
 
-def run(path, capture, *, cells=64, steps=3, seed=0, options=None, dt=300.0, urban=False):
+def run(path, capture, *, cells=64, steps=3, seed=0, options=None, dt=300.0, urban=False, tree="mpas-v842",
+        rain_scale=1.0):
     """The port on the case, capturing every call to ``capture``; returns the stop words of the last step."""
     os.environ["WOOF_NOAHMP_V5_CAPTURE"] = str(capture)
     import woof  # noqa: F401  (installs the array backend before cupy)
     import cupy as cp
     from woof_noahmp_v5 import noahmp_v842 as port
     d0 = __import__("netCDF4").Dataset(path)
-    case = Case(path, choose_cells(d0, cells), seed, urban=urban)
+    case = Case(path, choose_cells(d0, cells), seed, urban=urban, tree=tree, rain_scale=rain_scale)
     opts = dict(DEFAULT_OPTIONS, **(options or {}))
     configs = {f"config_noahmp_iopt_{k}": v for k, v in opts.items()}
     configs.update(config_do_restart=False, config_urban_physics=bool(urban), config_microp_scheme="mp_thompson",
@@ -142,18 +148,25 @@ def run(path, capture, *, cells=64, steps=3, seed=0, options=None, dt=300.0, urb
     mminlu = b"".join(x for x in case.d.variables["mminlu"][:].tolist() if x).decode().strip()
     calendar = dict(year=2026, month=12, day=20, curr_julday=np.float32(353.0))
     state = port.init_lsm_noahmp(case.get, configs, dims=dims, llanduse=mminlu, dt=np.float32(dt),
-                                 calendar=calendar, xice_threshold=np.float32(0.02), cp=cp)
-    fields = port._pool_fields(case.get, configs, entries=("lsm_noahmp_frommpas", "lsm_noahmp_tompas"))
+                                 calendar=calendar, xice_threshold=np.float32(0.02), cp=cp, tree=tree)
+    fields = port._pool_fields(case.get, configs, entries=("lsm_noahmp_frommpas", "lsm_noahmp_tompas"), tree=tree)
     device = {k: cp.asarray(v) for k, v in fields.items()}
     stops = None
     for step in range(1, steps + 1):
         values = port._glue_values(configs, xice_threshold=0.02,
                                    calendar=dict(calendar, curr_julday=np.float32(353.0 + step * dt / 86400.0)),
                                    itimestep=step, dt=dt, index_qv=1, nsoilcomps=dims["nSoilComps"])
-        stops = port.driver_lsm_noahmp(state, device, values)
+        hydro = None
+        if tree in port.HYDRO_TREES:
+            # the routing's ponded head for this step (mm; zero on about half the cells), and fresh output planes
+            rng = np.random.default_rng(seed + 1000 + step)
+            head = np.where(rng.uniform(size=case.n) < 0.5, 0.0, rng.uniform(0.0, 40.0, case.n)).astype(np.float32)
+            hydro = {"sfcheadrt": cp.asarray(head)}
+            hydro.update({name: cp.zeros(case.n, cp.float32) for name in port.HYDRO_OUT})
+        stops = port.driver_lsm_noahmp(state, device, values, hydro=hydro)
         # the next step's atmosphere and fluxes, as MPAS's other schemes would leave them
         for ident, a in device.items():
-            row = port.glue_table()["pools"][ident]
+            row = port.glue_table(tree)["pools"][ident]
             if row["pool"] in ("diag", "state") or row["field"] in ("coszr", "glw", "gsw", "swddir", "swddif", "sr",
                                                                     "raincv", "rainncv", "snowncv", "graupelncv"):
                 fresh = case._drawn(row["field"], a.ndim + (1 if row["component"] else 0))
@@ -170,10 +183,15 @@ def main(argv=None):
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--option", action="append", default=[])
     ap.add_argument("--urban", action="store_true", help="config_urban_physics = true (sf_urban_physics = 1)")
+    ap.add_argument("--tree", default="mpas-v842", help="the translation (woof_noahmp_v5.column.HEADERS)")
+    ap.add_argument("--wrf-hydro", action="store_true",
+                    help="the -DWRF_HYDRO translation, with a drawn ponded head (sfcheadrt) each step")
+    ap.add_argument("--rain-scale", type=float, default=1.0,
+                    help="scale the drawn convective and grid-scale rain (heavy inflow: 10 saturates iopt_runsrf = 8)")
     a = ap.parse_args(argv)
     options = {k.replace("iopt_", ""): int(v) for k, v in (o.split("=") for o in a.option)}
     stops = run(a.init, a.capture, cells=a.cells, steps=a.steps, seed=a.seed, options=options,
-                urban=a.urban)
+                urban=a.urban, tree="mpas-v842-wrf-hydro" if a.wrf_hydro else a.tree, rain_scale=a.rain_scale)
     print(f"{a.capture}: stops {int(stops.max()) if stops is not None else 0}")
 
 

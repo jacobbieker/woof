@@ -492,11 +492,38 @@ def test_chem_conv_tr_refusals_name_what_is_not_ported(overrides, match):
         validate_chem_config(_cfg(**overrides))
 
 
-def test_without_a_cumulus_scheme_the_switches_are_inert():
-    """WRF calls grelldrvct only with cu_physics > 0: radm2sorg with
-    conv_tr_aqchem = 1 (the default) runs as before."""
+def test_without_a_cumulus_scheme_chem_conv_tr_zero_leaves_the_switches_inert():
+    """WRF calls grelldrvct only with cu_physics > 0: with chem_conv_tr = 0 and
+    no cumulus scheme, radm2sorg with conv_tr_aqchem = 1 (the default) runs."""
     validate_chem_config(_cfg(chem_sets="radm2sorg", cu_physics=0,
-                              bl_pbl_physics=1))
+                              chem_conv_tr=0, bl_pbl_physics=1))
+
+
+@pytest.mark.parametrize("sets", ["gocart_simple", "radm2", "radm2sorg", "dust",
+                                  "radm2,smoke"])
+def test_chem_conv_tr_one_without_a_cumulus_scheme_is_refused_as_wrf_stops(sets):
+    """WRF 4.8.1 chemics_init.F:406-409 stops chem_opt /= 0, chem_conv_tr = 1,
+    cu_diag = 0, and check_a_mundo gives cu_physics = 0 cu_diag = 0.  WRF's
+    default chem_conv_tr is 1, so the default config is refused too."""
+    for overrides in ({}, {"chem_conv_tr": 1}):
+        with pytest.raises(ConfigurationRefused,
+                           match="chem_conv_tr=1 requires cu_diag=1"):
+            validate_chem_config(_cfg(chem_sets=sets, cu_physics=0,
+                                      **overrides))
+
+
+@pytest.mark.parametrize("sets", ["tracer_test", "smoke", "cams_aq"])
+def test_chem_conv_tr_one_without_a_cumulus_scheme_keeps_sets_with_no_chem_opt(sets):
+    """The sets with no WRF chem_opt are not a WRF-Chem run: WRF's stop reads
+    chem_opt, so these keep the no-op."""
+    validate_chem_config(_cfg(chem_sets=sets, cu_physics=0, bl_pbl_physics=1))
+
+
+def test_chem_conv_tr_one_without_a_cumulus_scheme_is_inert_with_chem_off():
+    """WRF reads none of &chem with chem_opt = 0."""
+    validate_chem_config(_cfg(cu_physics=0, chem_conv_tr=1))
+
+
 @pytest.mark.parametrize("sets,key,value,why", [
     ("gocart_simple", "biomass_burn_opt", 1, "WOOF does not port fire"),
     ("radm2", "biomass_burn_opt", 2, "WOOF does not port fire"),

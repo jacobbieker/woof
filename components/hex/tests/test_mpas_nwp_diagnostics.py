@@ -445,7 +445,7 @@ def test_resident_provider_folds_resets_and_carries_the_module(cp):
     state = provider.accumulator_state()
     assert {nwp.STATE_PREFIX + n for n in nwp.NAMES} <= set(state)
     provider.resume_accumulators(state)
-    assert set(provider._resume) == {nwp.STATE_PREFIX + n for n in (*nwp.NAMES, 'g_wspd')}
+    assert set(provider._resume) == {nwp.STATE_PREFIX + n for n in (*nwp.NAMES, 'g_wspd', nwp.W_MEAN_STEPS)}
     utils.written = {"wspd10max"}
     provider.after_snapshot()
     assert calls == ["convective", "reset"] and not cp.asnumpy(module.acc["wspd10max"]).any()
@@ -653,3 +653,186 @@ def test_rel_vort_max_e2_hex_and_the_wrf_route_converge_to_the_analytic_vortex(c
     assert abs(wrf / peak - 1) < 0.01, (wrf, peak)
     assert abs(fine / wrf - 1) < 0.01, (fine, wrf)
     assert abs(coarse - peak) / abs(fine - peak) > 3.0, (coarse, fine, peak)
+
+
+# ---------------------------------------------------------------------------
+# W_MEAN: a WOOF definition (p/psfc 0.5-0.8 for WRF's eta 0.5-0.8), WRF's fold and interval mean
+# ---------------------------------------------------------------------------
+def _w_mean_inputs(col):
+    """The module's own words for the fold: p = pressure_base + pressure_p, PHB = 9.81 * zgrid (float32)."""
+    f = np.float32
+    p = ((col["p"] - f(37.0)) + f(37.0)).astype(f)
+    return p, (col["zgrid"] * f(9.81)).astype(f), col["fzm"][:NL], col["fzp"][:NL]
+
+
+@pytest.mark.gpu
+def test_w_mean_equals_the_host_reference_word_for_word(cp):
+    module, owner, utils, col = _module(cp)
+    p, phb, fnm, fnp = _w_mean_inputs(col)
+    rng = np.random.default_rng(31)
+    acc = np.zeros(NC, np.float32)
+    published = []
+    for interval in (4, 3):
+        for _ in range(interval):
+            inputs = _step_inputs(rng)
+            _feed(owner, inputs)
+            module.update()
+            pw, acc = nwp.w_mean_reference(p, phb, fnm, fnp, inputs["w"], acc)
+            got_pw = cp.asnumpy(module.w_mean_pw)
+            np.testing.assert_array_equal(got_pw[:NL].view(np.uint32), pw[:NL].view(np.uint32))
+            # the top interface goes through the device's logf/expf (Metal's differ from NumPy's in the last
+            # places); it is far above the layer, so the published words stay exact
+            np.testing.assert_allclose(got_pw[NL], pw[NL], rtol=1e-5)
+            np.testing.assert_array_equal(cp.asnumpy(module.acc["w_mean"]).view(np.uint32), acc.view(np.uint32))
+        ratio = pw / pw[0]
+        inside = ((ratio >= 0.5) & (ratio <= 0.8)).sum(axis=0)
+        assert inside.min() >= 2 and not ((ratio[NL] >= 0.5) & (ratio[NL] <= 0.8)).any()
+        assert module.w_mean_steps == interval
+        utils.written = {"w_mean"}
+        module.compute()
+        want = (acc / np.float32(interval)).astype(np.float32)
+        got = cp.asnumpy(owner.buffers["diag", "w_mean"])[:NC]
+        np.testing.assert_array_equal(got.view(np.uint32), want.view(np.uint32))
+        published.append(got.copy())
+        checkpoint = module.state()
+        assert (checkpoint[nwp.STATE_PREFIX + nwp.W_MEAN_STEPS] == interval).all()
+        module.reset()
+        assert module.w_mean_steps == 0 and not cp.asnumpy(module.acc["w_mean"]).any()
+        acc = np.zeros(NC, np.float32)
+    assert not np.array_equal(published[0], published[1])
+
+
+@pytest.mark.gpu
+def test_w_mean_continues_from_a_checkpoint_mid_interval(cp):
+    module, owner, utils, col = _module(cp)
+    rng = np.random.default_rng(41)
+    steps = [_step_inputs(rng) for _ in range(5)]
+    for inputs in steps[:2]:
+        _feed(owner, inputs)
+        module.update()
+    checkpoint = module.state()
+    for inputs in steps[2:]:
+        _feed(owner, inputs)
+        module.update()
+    utils.written = {"w_mean"}
+    module.compute()
+    straight = cp.asnumpy(owner.buffers["diag", "w_mean"])[:NC].copy()
+    fresh, f_owner, f_utils, _ = _module(cp)
+    fresh.resume(checkpoint)
+    assert fresh.w_mean_steps == 2
+    for inputs in steps[2:]:
+        _feed(f_owner, inputs)
+        fresh.update()
+    f_utils.written = {"w_mean"}
+    fresh.compute()
+    np.testing.assert_array_equal(cp.asnumpy(f_owner.buffers["diag", "w_mean"])[:NC].view(np.uint32),
+                                  straight.view(np.uint32))
+
+
+@pytest.mark.gpu
+def test_w_mean_keeps_its_interval_through_a_frame_that_does_not_carry_it(cp):
+    module, owner, utils, col = _module(cp)
+    p, phb, fnm, fnp = _w_mean_inputs(col)
+    rng = np.random.default_rng(61)
+    acc = np.zeros(NC, np.float32)
+    for frame in range(2):
+        inputs = _step_inputs(rng)
+        _feed(owner, inputs)
+        module.update()
+        _, acc = nwp.w_mean_reference(p, phb, fnm, fnp, inputs["w"], acc)
+        if frame == 0:
+            utils.written = {"wspd10max"}          # a due stream without w_mean: no publication, no reset
+            module.compute()
+            module.reset()
+    assert module.w_mean_steps == 2
+    utils.written = {"w_mean"}
+    module.compute()
+    want = (acc / np.float32(2)).astype(np.float32)
+    np.testing.assert_array_equal(cp.asnumpy(owner.buffers["diag", "w_mean"])[:NC].view(np.uint32), want.view(np.uint32))
+
+
+@pytest.mark.gpu
+def test_w_mean_resumes_a_checkpoint_without_its_step_count_as_a_fresh_interval(cp):
+    module, owner, utils, col = _module(cp)
+    # a checkpoint from before W_MEAN: no step count (and no w_mean words)
+    state = {k: v for k, v in module.state().items() if not k.endswith(("w_mean", nwp.W_MEAN_STEPS))}
+    fresh, _, f_utils, _ = _module(cp)
+    fresh.resume(state)
+    assert fresh.w_mean_steps == 0
+    f_utils.written = {"w_mean"}
+    fresh.compute()                            # no step folded: publishes 0, not 0/0
+    assert not cp.asnumpy(fresh.owner.buffers["diag", "w_mean"]).any()
+
+
+@pytest.mark.gpu
+def test_w_mean_is_off_unless_a_stream_carries_it(cp):
+    col = _columns(7)
+    owner = _owner(cp, col)
+
+    class Utils(_Utils):
+        def stream_inclusion_count(self, name, direction=None, **kw):
+            return 0 if name == "w_mean" else 1
+
+    module = nwp.NwpDiagnosticsModule(owner)
+    module.setup(Utils())
+    assert module.w_mean_kernel is None
+    _feed(owner, _step_inputs(np.random.default_rng(3)))
+    module.update()
+    assert module.w_mean_steps == 0 and not cp.asnumpy(module.acc["w_mean"]).any()
+    assert nwp.STATE_PREFIX + nwp.W_MEAN_STEPS not in module.state()
+
+
+@pytest.mark.gpu
+def test_w_mean_averaging_and_reset_equal_the_wrf_route_kernel(cp):
+    """The WRF route's own W_MEAN window (woof/core/kernels/nwp_windows.cu, WRF 4.7.1 module_diag_nwp.F) on the same
+    step sequence, one column at a time with ``znw`` marking the levels this route's layer selects: the per-step
+    fold, the division by the interval's steps (idump) and the reset at the next interval give the same words.
+    WRF's own interface pressure (phy_prep, nwp_prepare) is this route's to the last places (no contraction here)."""
+    from woof.core.kernels import get_kernel
+    from woof.core.nwp_windows import update as wrf_windows, FIELDS
+    module, owner, utils, col = _module(cp)
+    st = _structured(col, None, cp)
+    ny, nx, sh = st["ny"], st["nx"], st["sh"]
+    D, f = cp.asarray, np.float32
+    rho, pw, full_phb = (cp.zeros((NL, ny, nx), cp.float32), cp.zeros((NL + 1, ny, nx), cp.float32),
+                         cp.zeros((NL + 1, ny, nx), cp.float32))
+    get_kernel("nwp_windows", "nwp_prepare")(((ny * nx + 127) // 128,), (128,),
+        (D(st["p"]), D(st["alt"]), D(st["qv"]), D(st["php"]), D(st["phb"]), D(st["fnm"]), D(st["fnp"]),
+         rho, pw, full_phb, np.int32(NL), np.int32(ny * nx), np.int32(1)))
+    wrf_pw = cp.asnumpy(pw).reshape(NL + 1, NC)
+    p, phb, fnm, fnp = _w_mean_inputs(col)
+    ours_pw, _ = nwp.w_mean_reference(p, phb, fnm, fnp, np.zeros((NL + 1, NC), f), np.zeros(NC, f))
+    # the same formula; the WRF route's build may contract a product and a sum into one rounding (FMA), where this
+    # route rounds each on its own (as WRF's Fortran without contraction), so the words agree to a few last places
+    np.testing.assert_array_max_ulp(ours_pw[:NL], wrf_pw[:NL], maxulp=4)
+    ratio = ours_pw / ours_pw[0]
+    znw = np.where((ratio >= f(0.5)) & (ratio <= f(0.8)), f(0.65), f(0)).astype(f)      # (NL + 1, NC)
+    col1 = lambda a, c: np.ascontiguousarray(a.reshape(a.shape[:-1] + (NC,))[..., c].reshape(a.shape[:-1] + (1, 1)))
+    outs = [cp.zeros((len(FIELDS), 1, 1), cp.float32) for _ in range(NC)]
+    rng = np.random.default_rng(51)
+    idump, dt, history_minutes = 3, 60.0, 3
+    for interval in range(2):
+        for i in range(idump):
+            step = interval * idump + i + 1
+            inputs = _step_inputs(rng)
+            _feed(owner, inputs)
+            module.update()
+            for c in range(NC):
+                wrf_windows(D(col1(inputs["w"], c)), D(col1(wrf_pw, c)), D(znw[:, c].copy()),
+                            D(col1(col["qg"], c)), D(col1(cp.asnumpy(rho).reshape(NL, NC), c)),
+                            D(np.zeros((NL + 1, 1, 1), f)), D(col1(phb, c)),
+                            D(col1(inputs["u10"], c)), D(col1(inputs["v10"], c)), D(col1(inputs["refl"], c)),
+                            outs[c], dt=dt, xtime=step * dt / 60.0, history_minutes=history_minutes, step=step)
+        utils.written = {"w_mean"}
+        module.compute()
+        module.reset()
+        want = np.array([cp.asnumpy(o[FIELDS.index("W_MEAN")]).reshape(-1)[0] for o in outs], f)
+        got = cp.asnumpy(owner.buffers["diag", "w_mean"])[:NC]
+        np.testing.assert_array_equal(got.view(np.uint32), want.view(np.uint32), err_msg=f"interval {interval}")
+
+
+def test_w_mean_is_labelled_a_woof_definition():
+    d = nwp.field_definition("w_mean")
+    assert d["attrs"]["wrf_name"] == "W_MEAN" and d["attrs"]["units"] == "m s-1"
+    assert "WOOF definition" in d["attrs"]["long_name"] and "not MPAS" in d["attrs"]["definition"]
+    assert d["gates"] == [nwp.PACKAGE]

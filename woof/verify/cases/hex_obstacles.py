@@ -176,7 +176,7 @@ def neutral_profile(z, theta=THETA_NEUTRAL):
     return exner, pressure, pressure / (287.0 * theta * exner)
 
 
-def _case_state(mesh, nz: int, ztop: float, stratification: str = "isothermal"):
+def _case_state(mesh, nz: int, ztop: float, stratification: str = "isothermal", n_scalars: int = 1):
     """Flat, hydrostatic and at rest on uniform levels: isothermal
     (make_synthetic_x1_case's 288 K, stably stratified: theta rises 0.98 K
     per 100 m) or neutral (uniform theta, as phase 1's cases)."""
@@ -197,7 +197,7 @@ def _case_state(mesh, nz: int, ztop: float, stratification: str = "isothermal"):
     try:
         case = hex_driver.make_synthetic_x1_case(
             mesh, n_vert_levels=nz, ztop=ztop, perturbation_amplitude=0.0,
-            wind_speed=0.0, n_scalars=1)
+            wind_speed=0.0, n_scalars=n_scalars)
     finally:
         hex_driver.build_vertical_grid = original
     if stratification == "isothermal":
@@ -226,7 +226,8 @@ def mesh_radius(mesh) -> float:
 
 
 def build(level=4, zoom=1.0, *, nz=40, ztop=5 * H, dt=0.1, sub_steps=8,
-          smagorinsky=True, radius=RADIUS, balanced=True, stratification="isothermal", kernel_cache=None):
+          smagorinsky=True, radius=RADIUS, balanced=True, stratification="isothermal", kernel_cache=None,
+          n_scalars=1):
     """``(mesh, driver, frames)``: the resident driver with the solid-body
     wind ``U_REF cos(lat)`` everywhere.
 
@@ -239,7 +240,7 @@ def build(level=4, zoom=1.0, *, nz=40, ztop=5 * H, dt=0.1, sub_steps=8,
     as 1/R.
 
     ``stratification`` is ``"isothermal"`` (stable) or ``"neutral"``
-    (:func:`_case_state`)."""
+    (:func:`_case_state`); ``n_scalars`` rows of scalars, all zero."""
     from woof.hex.config_v841 import V841DryDycoreConfig
     from woof.hex.cuda_driver import CudaDryDycoreDriver
     from woof.hex.driver import TerrainMetrics
@@ -253,7 +254,7 @@ def build(level=4, zoom=1.0, *, nz=40, ztop=5 * H, dt=0.1, sub_steps=8,
             mesh.arrays[name] = (2.0 * omega * np.sin(np.asarray(mesh.arrays[lat], np.float64))
                                  ).astype(np.asarray(mesh.arrays[name]).dtype)
     nc, mx = mesh.dimensions["nCells"], mesh.dimensions["maxEdges"]
-    case = _case_state(mesh, nz, ztop, stratification)
+    case = _case_state(mesh, nz, ztop, stratification, n_scalars)
     normal, east, _ = edge_frames(mesh)
     lat_e = np.asarray(mesh.arrays["latEdge"], np.float64)
     pattern = np.sum(normal * east, 1) * np.cos(lat_e)
