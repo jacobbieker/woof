@@ -3321,10 +3321,11 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                                      'cards':int(publish),'host_threads':1}) as timing:
                     timing['state_published'] = publish
                     columns = None
-                    if publish and sms_les and les is not None:
-                        # SMS-3DTKE's PBLH and KPBL (one-based) into the history fields, from the frame's
-                        # last substep (woof.hex.sms3dtke_frame); written at publication only, so the surface
-                        # layer never reads them back.
+                    if sms_les and les is not None and les.counts["sms3dtke_closure"]:
+                        # SMS-3DTKE's PBLH and KPBL (one-based) from the step's last substep
+                        # (woof.hex.sms3dtke_frame) are the run's: every step, as WRF km_opt = 5 writes PBLH
+                        # and KPBL each step, so history carries them and the next step's surface layer reads
+                        # this PBLH (WRF sfclay's convective velocity), as WRF's does.
                         from ..sms3dtke_frame import write_history_boundary_layer
                         write_history_boundary_layer(
                             les, lambda name, value: session.put('diag_physics', name, value),

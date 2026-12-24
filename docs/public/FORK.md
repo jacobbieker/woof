@@ -2297,7 +2297,9 @@ To select it, use any of these, each with `--pbl off`:
 
 Its PBL height and top level are written to history as `hpbl`/`kpbl` (MPAS
 suite route) or `pblh`/`kpbl` (ArWen route); `kpbl` is the one-based level, as
-PBL schemes write it. Runs without SMS-3DTKE are unchanged.
+PBL schemes write it. On the MPAS suite route they are written every step, so
+the next step's surface layer reads this PBL height, as WRF's sfclay reads
+km_opt = 5's. Runs without SMS-3DTKE are unchanged.
 
 It runs in the resident LES frame at RK stage 1 (`woof/hex/sms3dtke_frame.py`):
 - MPAS's u and w dissipation carry the horizontal stress with Kmh;
@@ -2330,8 +2332,7 @@ and `varying` are accepted and mean the same here. Scalars are always mixed;
 Not yet shown:
 - a forecast run through the door, the ArWen driver or the MPAS suite runtime
   (the frame's construction and those hooks are not exercised by a test);
-- a whole-run comparison with the WRF route;
-- PBLH/KPBL written to history (the frame holds them, via `boundary_layer()`).
+- a whole-run comparison with the WRF route.
 
 ### Hex initial and boundary conditions from AIFS archives (opt-in)
 
