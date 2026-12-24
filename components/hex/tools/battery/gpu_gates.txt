@@ -475,3 +475,5 @@ tests/test_physics_cell_dx_mpas_gpu.py
 tests/test_ad_pieced_tape_gpu.py
 tests/test_w09_correct_definitions_v842.py
 tests/test_w09_oob_refusals_v842.py
+# k5-sms3dtke: hex SMS-3DTKE (km_opt=5) mesh operators vs the WRF-route km5 kernels.
+tests/test_sms3dtke_hex.py
