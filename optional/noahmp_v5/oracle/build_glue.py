@@ -31,12 +31,15 @@ def main(argv=None):
     ap.add_argument("build", type=Path)
     ap.add_argument("--fc", default=shutil.which("gfortran") or "gfortran")
     ap.add_argument("--commit", default=build.PIN, help="the tree's commit, for the receipt (an RRFSx fork tree's)")
+    ap.add_argument("--wrf-hydro", action="store_true", help="physics_noahmp with -DWRF_HYDRO (build.py)")
     a = ap.parse_args(argv)
-    build.main([str(a.mpas_source), str(a.build), "--fc", a.fc, "--commit", a.commit])
+    build.main([str(a.mpas_source), str(a.build), "--fc", a.fc, "--commit", a.commit]
+               + (["--wrf-hydro"] if a.wrf_hydro else []))
     obj = a.build.resolve() / "objects"
-    units = ([(a.mpas_source / u, build.STRICT + build.MACROS) for u in MPAS_UNITS]
+    macros = build.MACROS     # build.main's, with -DWRF_HYDRO when asked
+    units = ([(a.mpas_source / u, build.STRICT + macros) for u in MPAS_UNITS]
              + [(HERE / "mpas_glue_stubs.F90", build.HARNESS)]
-             + [(a.mpas_source / u, build.STRICT + build.MACROS) for u in GLUE_UNITS]
+             + [(a.mpas_source / u, build.STRICT + macros) for u in GLUE_UNITS]
              + [(HERE / "glue_oracle.F90", build.HARNESS)])
     extra = []
     for path, flags in units:

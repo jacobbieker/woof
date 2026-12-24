@@ -3,7 +3,7 @@
 
 Part of the opt-in under UCAR's Noah-MP terms (../LICENSE); its output is too.
 
-    python optional/noahmp_v5/tools/translate.py MPAS_SOURCE OUT.cuh [--tree NAME] [--check]
+    python optional/noahmp_v5/tools/translate.py MPAS_SOURCE OUT.cuh [--tree NAME] [--wrf-hydro] [--check]
 
 MPAS_SOURCE is an MPAS-Model tree at f34984b2c89353cf31c235b08d3b4acd96b37bb3, or (``--tree``, TREES) the
 RRFSx fork's tree that carries the same physics_noahmp with its own changes.  The output is one header: the
@@ -1738,6 +1738,11 @@ def main(argv):
     root, out = Path(argv[1]), Path(argv[2])
     tree = argv[argv.index("--tree") + 1] if "--tree" in argv else "mpas-v842"
     what, commit = TREES[tree]
+    if "--wrf-hydro" in argv:
+        # physics_noahmp's WRF_HYDRO side (the WRF-Hydro exchange planes sfcheadrt, infxsrt, soldrain), as a
+        # -DWRF_HYDRO build compiles it; MPAS itself never defines it
+        F.DEFINES = (*F.DEFINES, "-DWRF_HYDRO")
+        what += " built with -DWRF_HYDRO"
     program = Program(root)
     tr = Translator(program)
     entries = ["configvarinitdefault", "forcingvarinitdefault", "energyvarinitdefault", "watervarinitdefault",

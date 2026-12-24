@@ -13,7 +13,10 @@ The fixtures (glue_fixtures/<case>) are calls of oracle/glue_case.py on 64 x1.25
 land and open water, by a fixed rule) under MPAS's defaults and three option rows, with the oracle's words from
 oracle/replay.py (nmp_glue_oracle, oracle/build_glue.py).  The rrfs-1d6e370e-* fixtures are the same calls of the
 RRFSx fork's translation (glue_case.py --tree rrfs-1d6e370e), graded by the glue oracle built from the fork's tree
-(RRFSx/MPAS-Model 1d6e370e: its EnergyVarOutTransfer Q2MXY and toMPAS zsnsoxy copy, rrfs_noahmp.py).  Device only (CUDA, or Metal through woof's translator):
+(RRFSx/MPAS-Model 1d6e370e: its EnergyVarOutTransfer Q2MXY and toMPAS zsnsoxy copy, rrfs_noahmp.py).  The
+wrf-hydro-* fixtures are MPAS v8.4.2's physics_noahmp built with -DWRF_HYDRO (glue_case.py --wrf-hydro: a drawn
+ponded head each step), graded by the glue oracle built the same way (build_glue.py --wrf-hydro); the test hands the
+port the head the oracle read and grades the infiltration excess, drainage and tile drainage planes it hands back.  Device only (CUDA, or Metal through woof's translator):
 the host build is graded the same way by running glue_case.py with WOOF_BACKEND=host and replay.py.
 """
 from __future__ import annotations
@@ -126,11 +129,21 @@ def test_the_glue_gives_mpas_words_on_the_device(case):
         values = json.loads((directory / f"{tag}-before.settings.json").read_text())
         fields = {k: cp.asarray(v)
                   for k, v in _pools(directory / f"{tag}-before.pools.dump.gz", values, tree).items()}
-        stops = port.driver_lsm_noahmp(state, fields, values)
+        fortran = dump.read(directory / f"{tag}-fortran.noahmpio.dump.gz")
+        hydro = None
+        if tree in port.HYDRO_TREES:
+            # the routing's ponded head the call read (the column reads sfcheadrt and leaves it), fresh out planes
+            hydro = {"sfcheadrt": cp.asarray(np.asarray(fortran["sfcheadrt"].value, np.float32))}
+            hydro.update({name: cp.zeros(hydro["sfcheadrt"].size, cp.float32) for name in port.HYDRO_OUT})
+        stops = port.driver_lsm_noahmp(state, fields, values, hydro=hydro)
         assert int(cp.asnumpy(stops).max()) == 0
-        differ = dump.compare(dump.read(directory / f"{tag}-fortran.noahmpio.dump.gz"), state.members(),
-                              skip=SCRATCH, zero_sign=False)
+        differ = dump.compare(fortran, state.members(), skip=SCRATCH, zero_sign=False)
         assert not differ, f"{tag} NoahmpIO: {differ}"
+        if hydro is not None:
+            for name in port.HYDRO_OUT:
+                want = np.asarray(fortran[name].value, np.float32).view(np.uint32)
+                assert np.array_equal(cp.asnumpy(hydro[name]).view(np.uint32), want), f"{tag} plane {name}"
+            assert float(cp.asnumpy(hydro["infxsrt"]).max()) > 0, "a ponded head makes infiltration excess"
         differ = dump.compare(_fortran_pools(directory / f"{tag}-fortran.pools.dump.gz", values), _ours(fields, tree),
                               zero_sign=False)
         assert not differ, f"{tag} pools: {differ}"

@@ -32,6 +32,11 @@ STRICT = ["-O3", "-ffree-line-length-none", "-fconvert=big-endian", "-ffree-form
           "-fno-tree-vectorize", "-fno-unsafe-math-optimizations", "-fPIC"]
 MACROS = ["-Dmpas", "-DSINGLE_PRECISION"]
 HARNESS = [f for f in STRICT if f != "-fconvert=big-endian"]
+#: physics_noahmp units no MPAS entry reaches, compiled without -DWRF_HYDRO in a --wrf-hydro build: HRLDAS's namelist
+#: reader names undeclared WRF_HYDRO variables (snow_assim, ...) and does not compile with it; MPAS reads its own
+#: namelist (mpas_atmphys_lsm_noahmpinit.F noahmp_read_namelist) and never calls this one
+UNREACHED = ("NoahmpReadNamelistMod.F90",)
+MACROS_UNREACHED = MACROS
 #: modules outside physics_noahmp that its WRF/HRLDAS-only code paths name (not reached on MPAS)
 EXTERNAL = {"mpas_kind_types", "mpas_log", "netcdf", "module_comm_dm", "module_dm", "module_domain",
             "module_mpp_land"}
@@ -80,12 +85,21 @@ def main(argv=None):
     ap.add_argument("build", type=Path)
     ap.add_argument("--fc", default=shutil.which("gfortran") or "gfortran")
     ap.add_argument("--commit", default=PIN, help="the tree's commit, for the receipt (an RRFSx fork tree's)")
+    ap.add_argument("--wrf-hydro", action="store_true",
+                    help="compile physics_noahmp (and the harness's NoahmpIO dump) with -DWRF_HYDRO")
     a = ap.parse_args(argv)
+    global MACROS, MACROS_UNREACHED
+    MACROS_UNREACHED = MACROS
+    if a.wrf_hydro:
+        import fortran
+        MACROS = [*MACROS, "-DWRF_HYDRO"]
+        fortran.DEFINES = (*fortran.DEFINES, "-DWRF_HYDRO")
     build = a.build.resolve()
     obj = build / "objects"
     obj.mkdir(parents=True, exist_ok=True)
     (build / "nmp_oracle_io.F90").write_text(gen_io.generate(a.mpas_source))
-    units = [(HERE / "stubs.F90", HARNESS)] + [(f, STRICT + MACROS) for f in sources(a.mpas_source)] + \
+    units = [(HERE / "stubs.F90", HARNESS)] + [(f, STRICT + (MACROS_UNREACHED if f.name in UNREACHED else MACROS))
+                                               for f in sources(a.mpas_source)] + \
         [(build / "nmp_oracle_io.F90", HARNESS), (HERE / "oracle.F90", HARNESS)]
     objects = []
     for path, flags in units:

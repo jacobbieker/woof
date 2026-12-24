@@ -22,7 +22,10 @@ KERNELS = HERE / "kernels"
 GENERATED = KERNELS / "noahmp_v5.cuh"
 #: the translation of each upstream tree (tools/translate.py --tree): MPAS v8.4.2's, and the RRFSx fork's where its
 #: physics_noahmp or glue differs in words (rrfs_noahmp.py says which fork commit runs which)
-HEADERS = {"mpas-v842": GENERATED, "rrfs-1d6e370e": KERNELS / "noahmp_v5_rrfs_1d6e370e.cuh"}
+HEADERS = {"mpas-v842": GENERATED, "rrfs-1d6e370e": KERNELS / "noahmp_v5_rrfs_1d6e370e.cuh",
+           # MPAS v8.4.2's physics_noahmp built with -DWRF_HYDRO (tools/translate.py --wrf-hydro): the WRF-Hydro
+           # exchange planes in NoahmpIO (noahmp_v842's --wrf-hydro coupling)
+           "mpas-v842-wrf-hydro": KERNELS / "noahmp_v5_wrf_hydro.cuh"}
 #: woof's shared math headers, in the order they depend on each other
 SHARED_HEADERS = ("glibc_flt32.cuh", "glibc_trig_flt32.cuh", "glibc_flt64.cuh", "sfire_libm.cuh", "corem_log10f.cuh")
 CUDA_OPTIONS = ("--std=c++17", "--fmad=false", "--prec-div=true", "--prec-sqrt=true", "--ftz=false")
