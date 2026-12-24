@@ -329,13 +329,13 @@ THOMPSON_AEROSOLS = {**CONFIGS, "config_microp_scheme": "mp_thompson_aerosols"}
 
 
 @pytest.mark.parametrize("block, message, registry, configs", [
-    ({"chem_opt": 401, "aer_ra_feedback": 1}, "aer_ra_feedback", REGISTRY, CONFIGS),
-    ({"chem_opt": 401, "chem_in_opt": 1, "aerosol_mp_coupling": "diagnose"}, "this run has 'mp_wsm6'",
+    ({"chem_opt": 401, "chem_conv_tr": 0, "aer_ra_feedback": 1}, "aer_ra_feedback", REGISTRY, CONFIGS),
+    ({"chem_opt": 401, "chem_conv_tr": 0, "chem_in_opt": 1, "aerosol_mp_coupling": "diagnose"}, "this run has 'mp_wsm6'",
      (*REGISTRY, "nifa", "nwfa"), CONFIGS),
-    ({"chem_opt": 401, "chem_in_opt": 1, "aerosol_mp_coupling": "diagnose"}, "and no .*nwfa",
+    ({"chem_opt": 401, "chem_conv_tr": 0, "chem_in_opt": 1, "aerosol_mp_coupling": "diagnose"}, "and no .*nwfa",
      REGISTRY, THOMPSON_AEROSOLS),
     # a source named by hand passes the shared refusal, but fills nothing when the start is not read from it
-    ({"chem_opt": 401, "chem_sources": "cams-global", "aerosol_mp_coupling": "diagnose"}, "needs chem_in_opt = 1",
+    ({"chem_opt": 401, "chem_conv_tr": 0, "chem_sources": "cams-global", "aerosol_mp_coupling": "diagnose"}, "needs chem_in_opt = 1",
      (*REGISTRY, "nifa", "nwfa"), THOMPSON_AEROSOLS),
 ])
 def test_couplings_the_suite_does_not_share_are_refused(tmp_path, block, message, registry, configs):
@@ -368,7 +368,7 @@ def test_the_diagnose_coupling_writes_the_suites_thompson_numbers(tmp_path, monk
     registry = (*REGISTRY, "nifa", "nwfa")      # not the WOOF row's order: the rows are found by name
     configs = {**CONFIGS, "config_microp_scheme": "mp_thompson_aerosols"}
     raw = {"schema": "gpuwm-hex.chemistry/v1",
-           "wrf_chem": {"chem_opt": 401, "chem_in_opt": 1, "aerosol_mp_coupling": "diagnose"}}
+           "wrf_chem": {"chem_opt": 401, "chem_conv_tr": 0, "chem_in_opt": 1, "aerosol_mp_coupling": "diagnose"}}
     held = np.random.default_rng(7).uniform(1e-6, 1e-3, (len(registry), NZ, NCOL)).astype(np.float32)
     chem, dycore, session, holder = _suite(tmp_path, raw, np.full(NCOL, 2.25e8), registry=registry, configs=configs,
                                             columns=columns)

@@ -296,7 +296,7 @@ def test_a_coupling_block_runs_beside_the_thompson_aerosol_row(tmp_path):
     from woof.hex import chem_transport
     from woof.hex.species_row import THOMPSON_AEROSOL_SPECIES_ROW
     raw = {"schema": "gpuwm-hex.chemistry/v1",
-           "wrf_chem": {"chem_opt": 401, "chem_in_opt": 1, "aerosol_mp_coupling": "diagnose"}}
+           "wrf_chem": {"chem_opt": 401, "chem_conv_tr": 0, "chem_in_opt": 1, "aerosol_mp_coupling": "diagnose"}}
     assert chem_wrf.physics_row(raw) == "thompson_aero_column"
     assert chem_wrf.physics_row(_raw()) == "wsm6_column"
     path = tmp_path / "chemistry.json"
@@ -358,7 +358,7 @@ def test_the_coupled_start_diagnoses_the_numbers_from_the_source_composition(mon
         z_interface_nominal_m=np.linspace(0.0, 16000.0, NZ + 1), p_top_pa=float(101325.0 * np.exp(-2.0)),
         dx_m=15000.0, soil_moisture=0.2, vegfra=50.0, isltyp=4, ivgtyp=10, microphysics_scheme="thompson_aero")
     raw = {"schema": "gpuwm-hex.chemistry/v1",
-           "wrf_chem": {"chem_opt": 401, "chem_in_opt": 1, "aerosol_mp_coupling": "diagnose"}}
+           "wrf_chem": {"chem_opt": 401, "chem_conv_tr": 0, "chem_in_opt": 1, "aerosol_mp_coupling": "diagnose"}}
     runtime = HexWrfChemistry("chemistry.json", raw, "0" * 64, cfg=seam._cfg, area=np.full(NCOL, 2.25e8),
                               nlev=NZ, ncells=NCOL, offset=11, start_time=start, fnm=seam._state.fnm,
                               fnp=seam._state.fnp, terrain=seam._state.ht)

@@ -335,7 +335,7 @@ def test_chem_conv_tr_1_under_grell_devenyi_imports_wrfs_transport(tmp_path):
     # namelist carries the three switches and the experiment admits
     # convection.grell.
     from woof.experiment import build_experiment
-    gd = INPUT_TEXT.replace(" cu_physics = 1, 0,", " cu_physics = 93, 0,")
+    gd = INPUT_TEXT.replace(" cu_physics = 1, 0,", " cu_physics = 93, 93,")
     assert gd != INPUT_TEXT
     text, _ = _import(tmp_path, gd + "&chem\n chem_opt = 300, 300,\n chem_conv_tr = 1, 1,\n"
                       " conv_tr_wetscav = 1, 1,\n conv_tr_aqchem = 1, 1,\n/\n")
