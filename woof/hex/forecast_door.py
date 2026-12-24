@@ -6916,6 +6916,13 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
             arguments.obstacle_settings = _resolve_obstacles(arguments)
             # --fire-patch (woof.hex.fire_patch): a fire grid under a region of cells, in the same resident dycore.
             arguments.fire_patch_settings = _resolve_fire_patch(arguments)
+            if arguments.fire_patch_settings is not None or getattr(arguments, "chemistry_config", None) is not None:
+                # [fire] fire_smoke and the chemistry's SFIRE smoke row come as a pair (woof.hex.fire_patch).
+                from .fire_patch import smoke_pairing_refusal, smoke_rows
+                smoke_refusal = smoke_pairing_refusal(arguments.fire_patch_settings,
+                                                      smoke_rows(getattr(arguments, "chemistry_config", None)))
+                if smoke_refusal is not None:
+                    raise ValueError(smoke_refusal)
             seat_refusal = suite_route_seat_refusal(arguments)
             if seat_refusal is not None:
                 raise ValueError(seat_refusal)
@@ -8252,7 +8259,8 @@ def add_forecast_arguments(parser: argparse.ArgumentParser) -> None:
              "the MPAS suite route, one CUDA card, fixed step: [fire_patch] centre_lat, centre_lon, nx, ny, dx "
              "(dy, z0) place the grid; [fire] holds WRF's &fire keys, ifire = 2.  The fire's heat and water "
              "enter the cells above it; the fire grid goes to fire-patch.nc at the history cadence and into "
-             "checkpoints, and a resume continues it")
+             "checkpoints, and a resume continues it.  [fire] fire_smoke = true (WRF's tracer_opt = 3) emits its "
+             "bulk smoke into the fire_smoke row of --chemistry-config's wrf_chem chem_sets = \"sfire_smoke\"")
     parser.add_argument(
         "--dfi-opt", type=int, choices=(0, 1, 2, 3), default=None, metavar="N",
         help="digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route "

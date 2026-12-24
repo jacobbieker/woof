@@ -56,8 +56,13 @@ carries it, joins ``qc`` in WRF's cloud fraction.
 is column-local: the hex chem step hands it the same met and the WRF PhysicsDriver's ``raincv_b`` (convtrans_prep's
 average after Grell 3D or Grell-Devenyi, in the driver's fields), so it runs on the same terms as on a WRF grid.
 
-Processes that need a source the hex mesh cannot yet sample (SFIRE) and options whose coupling hex does not
-yet carry (aerosol-microphysics coupling) are refused by name rather than run
+SFIRE's bulk smoke (``emission.sfire``, the ``sfire_smoke`` and ``sfire_smoke_mixed`` sets' ``fire_smoke`` row) takes
+its source from the fire patch (``woof.hex.fire_patch``, ``--fire-patch`` with ``[fire] fire_smoke = true`` on the
+MPAS suite route): the patch emits into the row before the step's transport, as WRF's fire driver does, and books
+the mass here (:meth:`HexWrfChemistry.fire_patch_smoke`: the SFIRE_SMOKE_* source records and the ``emitted``
+ledger).  A run whose set carries it without a fire patch to feed it is refused by name.
+
+Options whose coupling hex does not yet carry (aerosol-microphysics coupling) are refused by name rather than run
 without their input.
 """
 from __future__ import annotations
@@ -88,9 +93,12 @@ PORTED_PROCESSES = frozenset((
     # GOCART sulfur (gocart_simple, gocart_lite) on its prescribed background oxidant rows.
     "chem.sulfur"))
 #: Process keys the hex mesh cannot run yet, and why.
-UNPORTED_PROCESSES = {
-    "emission.sfire": "SFIRE needs the WRF fire grid, which a Voronoi mesh does not have",
-}
+UNPORTED_PROCESSES = {}
+#: Process keys whose source is the fire patch (woof.hex.fire_patch, [fire] fire_smoke = true): it emits before
+#: the transport and books the mass through HexWrfChemistry.fire_patch_smoke; the column step does not run them.
+FIRE_PATCH_PROCESSES = frozenset(("emission.sfire",))
+FIRE_PATCH_REFUSAL = ("emission.sfire (WRF-SFIRE's bulk fire smoke) takes its source from the fire patch: run the "
+                      "MPAS suite route with --fire-patch whose [fire] sets fire_smoke = true")
 #: ``&chem`` keys carried with their WRF meaning, and their Python types.
 INT_KEYS = ("dust_opt", "seas_opt", "dmsemis_opt", "wetscav_onoff", "vertmix_onoff", "aer_op_opt",
             "kemit", "chem_conv_tr", "aer_drydep_opt", "aer_ra_feedback", "biomass_burn_opt",
@@ -280,7 +288,7 @@ def load_table(raw):
     for key in table.processes:
         if key in UNPORTED_PROCESSES:
             raise ValueError(f"wrf_chem set {name!r} runs {key}: {UNPORTED_PROCESSES[key]}")
-        if key not in PORTED_PROCESSES:
+        if key not in PORTED_PROCESSES and key not in FIRE_PATCH_PROCESSES:
             raise ValueError(f"wrf_chem set {name!r} runs {key}, which the hex route does not carry")
     unserved = [row.name for row in table.prescribed if not _prescribed_source(table, row)]
     if unserved:
@@ -500,8 +508,15 @@ class HexWrfChemistry:
         self.reads_qi = bool(self.table.rows_for("chem.sulfur"))
         s.qi = None
         seen = set()
+        #: True once a fire patch feeds the FIRE_PATCH_PROCESSES rows (fire_patch_smoke); without one the first
+        #: step refuses them by name.
+        self.fire_patch_bound = False
+        self.patch_sourced = frozenset(key for key, _ in chem_processes(self.table) if key in FIRE_PATCH_PROCESSES)
+        if self.patch_sourced and any(row.units != "ug kg-1" for row in self.table.rows_for("emission.sfire")):
+            # emission.sfire's own init check, which the skipped column init would have made.
+            raise ValueError("emission.sfire rows must carry ug kg-1 of dry air")
         for key, module in chem_processes(self.table):
-            if getattr(module, "TIMING", "post_step") != "post_step":
+            if getattr(module, "TIMING", "post_step") != "post_step" and key not in FIRE_PATCH_PROCESSES:
                 raise ValueError(f"wrf_chem process {key} runs before transport, which hex does not schedule")
             nrows = len(module.rows(self.table))
             for alloc in getattr(module, "ALLOCATES", ()):
@@ -697,8 +712,12 @@ class HexWrfChemistry:
         getattr(s, ledger_attr("transport"))[...] += mass - current
         ctx = self.context(ktau, dt)
         self.ddvel[...] = 0
+        if self.patch_sourced and not self.fire_patch_bound:
+            raise ValueError(f"wrf_chem set {self.set_name!r}: {FIRE_PATCH_REFUSAL}")
         if not s.chem.initialized:
             for key, module in self.processes:
+                if key in self.patch_sourced:
+                    continue
                 missing = [name for name in getattr(module, "REQUIRES", ()) if not ctx.has(name)]
                 if missing:
                     raise RuntimeError(f"chem process {key} reads {missing}, which neither chem_prep nor "
@@ -706,7 +725,9 @@ class HexWrfChemistry:
                 module.init(ctx)
             s.chem.initialized = True
         index = {row.name: i for i, row in enumerate(self.rows)}
-        for _key, module in self.processes:
+        for key, module in self.processes:
+            if key in self.patch_sourced:
+                continue
             acted = [row for row in module.rows(self.table) if row.name in index]
             module.step(ctx, dt, ktau)
             if acted:
@@ -723,6 +744,29 @@ class HexWrfChemistry:
     def commit(self):
         self.pending = None
         self.steps += 1
+
+    def fire_patch_smoke(self, cells, expected_kg, injected_kg, injected_areal):
+        """Book the fire patch's smoke of this step (woof.hex.fire_patch.HexFirePatch.emit_smoke), emitted into the
+        emission.sfire row before the transport: per cell the fuel-derived source and the mass added (kg, float64)
+        and the areal mass added (kg m-2) into the SFIRE_SMOKE_FUEL_SOURCE / _INJECTED / _EMITTED records, as the
+        WRF route's chem_sfire_apply accumulates them, and the mass into the ``emitted`` ledger (and the ledger's
+        current mass, so the step's transport bucket stays the transport)."""
+        import cupy as cp
+        from woof.core.chem_state import ledger_attr, process_attr
+        from woof.core import chem_sfire
+        s = self.state
+        alloc = {item.name: item for item in chem_sfire.ALLOCATES}
+        acted = chem_sfire.rows(self.table)
+        if len(acted) != 1:
+            raise ValueError("the fire patch's smoke feeds one emission.sfire row")
+        index = [row.name for row in self.rows].index(acted[0].name)
+        getattr(s, process_attr(alloc["sfire_source_expected"]))[0, 0, cells] += expected_kg
+        getattr(s, process_attr(alloc["sfire_source_injected"]))[0, 0, cells] += injected_kg
+        areal = getattr(s, process_attr(alloc["sfire_source_areal"]))
+        areal[0, 0, cells] += (injected_areal * 1.0e9).astype(cp.float32)
+        total = injected_kg.sum()
+        getattr(s, ledger_attr("emitted"))[index] += total
+        getattr(s, ledger_attr("current"))[index] += total
 
     def set_geography(self, latitude_deg, longitude_deg):
         import cupy as cp

@@ -56,6 +56,19 @@ CANOPY_BASE_HEIGHT plane, so ``fire_crown = 1`` takes ``fire_crown_cbh``.  The c
 the checkpoint with the fire grid; the receipt and fire-patch.nc carry the non-WRF label; physics
 mode exact refuses it (:func:`refuse_crown_in_exact_mode`).
 
+SMOKE (opt-in, as WRF's ``tracer_opt = 3``).  ``[fire] fire_smoke = true`` emits WRF-SFIRE's bulk smoke into a
+transported scalar row, the WRF route's own ``fire_smoke`` row (``chem_sets = "sfire_smoke"``, ug per kg of dry
+air): on the MPAS suite route, ``--chemistry-config`` with a ``wrf_chem`` block whose set carries it.  Once per step,
+after the fire has advanced and before the step's transport (WRF's ``add_fire_tracer_emissions`` in the fire
+driver), each owner cell takes its fire cells' consumed fuel ``sum(burnt_area_dt fgip)`` times
+``dx_f dy_f / areaCell`` (the ``avgw`` average, as for the heat) times ``fire_tracer_smoke``, released into its
+first layer (``fire_smk_scheme = 0``) or by the WRF route's conserved truncated Gaussian (``fire_smk_scheme = 1``,
+``fire_smk_peak``, ``fire_smk_ext``, ``fire_tg_ub``), divided by the layer's air mass ``rho dz8w`` (WRF's
+g_smoke/kg_air, ``rho`` the hex chemistry's chem_prep density, dry as WRF 4.8.x) and converted once to ug/kg dry
+air, as the WRF route's emission.sfire does (``woof.core.chem_sfire``).  ``fire_atm_feedback`` does not scale it
+(WRF's smoke ignores it).  The chemistry's SFIRE_SMOKE_* source records and its mass ledger (``emitted``) take the
+same mass.  ``fire_smoke = false``, the default, emits nothing and reads no row.
+
 OFF.  No dycore code changes: :func:`attach` wraps three methods of the one driver instance it is
 given (the step, the stage theta tendency, the transport's scalar source).  A driver without a
 patch runs the class's own methods; nothing is imported, allocated or launched.  Flat ground, fuel
@@ -79,7 +92,6 @@ _PHASE1_REFUSALS = {
     "fire_is_real_perim": "observed perimeters need the fire static builders on the patch (later phase)",
     "fire_lsm_zcoupling": "the z-coupled fire wind is a later phase",
     "fire_suppression": "suppression on a patch is a later phase",
-    "fire_smoke": "fire smoke on hex is a later phase",
     "fire_static": "fire static bundles on a patch are a later phase",
     "fire_test_steps": "the fire test-step mode belongs to the WRF route",
     "fire_print_msg": "the fire print belongs to the WRF route",
@@ -160,6 +172,20 @@ class FirePatchSettings:
         if cfg.fire_crown == 1 and not cfg.fire_crown_cbh > 0:
             raise ValueError("fire patch: fire_crown = 1 (Van Wagner) needs fire_crown_cbh > 0 (m); the patch "
                              "has no CANOPY_BASE_HEIGHT plane")
+        if not isinstance(cfg.fire_smoke, bool):
+            raise ValueError("fire patch: fire_smoke must be true or false")
+        if cfg.fire_smoke:
+            if isinstance(cfg.fire_smk_scheme, bool) or cfg.fire_smk_scheme not in (0, 1):
+                raise ValueError("fire patch: fire_smk_scheme must be 0 (first layer) or 1 (truncated Gaussian), as "
+                                 "WRF's add_fire_tracer_emissions")
+            for key in ("fire_tracer_smoke", "fire_smk_peak", "fire_smk_ext"):
+                value = getattr(cfg, key)
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                    raise ValueError(f"fire patch: {key} must be a finite number")
+            if cfg.fire_tracer_smoke < 0:
+                raise ValueError("fire patch: fire_tracer_smoke (smoke per unit of burnt fuel) must be nonnegative")
+            if cfg.fire_smk_ext <= 0:
+                raise ValueError("fire patch: fire_smk_ext must be positive")
         return cfg
 
     def identity(self) -> dict:
@@ -183,6 +209,35 @@ def refuse_crown_in_exact_mode(settings: FirePatchSettings | None, physics_mode:
         raise ValueError("--fire-patch [fire] fire_crown is refused in physics mode exact: exact mode runs "
                          "WRF-SFIRE word for word, and WRF 4.8.1 has no crown fire (canhfx = canqfx = 0); run it "
                          "in the correct mode (--physics-mode correct)")
+
+def smoke_rows(chemistry_config) -> tuple:
+    """The emission.sfire rows (WRF-SFIRE's bulk ``fire_smoke``) a ``--chemistry-config`` carries: a ``wrf_chem``
+    block whose set is ``sfire_smoke`` or ``sfire_smoke_mixed``; () for none (host only)."""
+    if chemistry_config is None:
+        return ()
+    from .chem_transport import load_config
+    _path, raw, _species = load_config(chemistry_config)
+    if "wrf_chem" not in raw:
+        return ()
+    from . import chem_wrf
+    _name, table, _values = chem_wrf.load_table(raw)
+    return tuple(row.name for row in table.rows_for("emission.sfire"))
+
+
+def smoke_pairing_refusal(settings: FirePatchSettings | None, rows) -> str | None:
+    """Why a fire patch and a chemistry config cannot run together for the smoke, or None: ``[fire] fire_smoke``
+    needs the one SFIRE smoke row to emit into, and that row has no other source than the patch."""
+    smoke = settings is not None and settings.fire_fields().fire_smoke
+    rows = tuple(rows)
+    if smoke and len(rows) != 1:
+        return ("--fire-patch [fire] fire_smoke = true emits WRF-SFIRE's bulk smoke into the fire_smoke row (WRF's "
+                "tracer_opt = 3): give --chemistry-config a wrf_chem block with chem_sets = \"sfire_smoke\" (or "
+                "\"sfire_smoke_mixed\")")
+    if rows and not smoke:
+        return (f"--chemistry-config carries the SFIRE smoke row {list(rows)}, whose only source is the fire patch: "
+                "run --fire-patch with [fire] fire_smoke = true (WRF's tracer_opt = 3), or drop the sfire_smoke set")
+    return None
+
 
 #: The [fire_patch] table of the --fire-patch TOML: key -> (FirePatchSettings field, required).
 _DOOR_PATCH_KEYS = {"centre_lat": ("centre_lat_deg", True), "centre_lon": ("centre_lon_deg", True),
@@ -473,7 +528,7 @@ class HexFirePatch:
     """One fire grid coupled to the resident hex dycore (``driver.fire_patch``)."""
 
     def __init__(self, driver, mesh, settings: FirePatchSettings, *, qv_index: int | None = None,
-                 time_start: float = 0.0):
+                 smoke_index: int | None = None, time_start: float = 0.0):
         refuse_driver(driver)
         cp = driver.cp
         self.cp = cp
@@ -525,6 +580,32 @@ class HexFirePatch:
         self.c1h = cp.zeros(nlev, cp.float32)
         self.c2h = cp.ones(nlev, cp.float32)
         self.zz = cp.ascontiguousarray(driver.atmosphere.vertical.zz[:, self.owners])
+        self.smoke_index = None
+        nrows = int(driver.atmosphere.state.scalars.shape[0])
+        if self.cfg.fire_smoke:
+            if smoke_index is None:
+                raise ValueError("fire patch: [fire] fire_smoke = true needs a transported smoke row: on the MPAS "
+                                 "suite route, --chemistry-config with a wrf_chem block whose chem_sets carries "
+                                 "sfire_smoke (the WRF route's fire_smoke row)")
+            smoke_index = int(smoke_index)
+            if not 0 <= smoke_index < nrows or smoke_index == self.qv_index:
+                raise ValueError(f"fire patch: smoke row {smoke_index} is not a scalar row of its own in the "
+                                 f"{nrows}-row block")
+            if not bool(getattr(driver.config, "config_scalar_advection", True)):
+                raise ValueError("fire patch: the fire's smoke is a transported row, and this run switches the "
+                                 "scalar transport off (config_scalar_advection = false)")
+            self.smoke_index = smoke_index
+            # Accumulated per owner cell (kg, float64): the fuel-derived source fire_tracer_smoke x consumed fuel
+            # mass, and the mass the rows took (the chemistry's SFIRE_SMOKE_FUEL_SOURCE / SFIRE_SMOKE_INJECTED).
+            self.smoke_expected_kg = cp.zeros(g.n_owner, cp.float64)
+            self.smoke_injected_kg = cp.zeros(g.n_owner, cp.float64)
+            self.owner_area = cp.asarray(np.ascontiguousarray(g.dx * g.dy / np.asarray(g.area_ratio, np.float64)))
+        elif smoke_index is not None:
+            raise ValueError("fire patch: a smoke row was given, but [fire] fire_smoke is false (WRF's tracer_opt "
+                             "= 0): the row would never take the fire's smoke")
+        #: Called once per step with the owner cells' (expected kg, injected kg, injected kg m-2) when the smoke
+        #: row belongs to a chemistry runtime that books it (woof.hex.chem_wrf.HexWrfChemistry.fire_patch_smoke).
+        self.smoke_sink = None
         self.state = self._fire_state(time_start)
         self.held_theta = None
         self.held_qv = None
@@ -547,6 +628,10 @@ class HexFirePatch:
                              centre_lon_deg=float(settings.centre_lon_deg))
         if self.state.crown is not None:
             self._receipt["non_wrf"] = {"fire_crown": self.state.crown.identity()}
+        if self.smoke_index is not None:
+            self._receipt["smoke"] = dict(row=self.smoke_index, fire_tracer_smoke=float(self.cfg.fire_tracer_smoke),
+                                          fire_smk_scheme=int(self.cfg.fire_smk_scheme),
+                                          units="ug kg-1 dry air (WRF's g_smoke/kg_air x 1e6)")
 
     def _fire_state(self, time_start):
         """``FireState`` as the WRF route's coupler builds it: halo 1, flat, constant fuel."""
@@ -633,6 +718,9 @@ class HexFirePatch:
             canopy_heat, canopy_water, self.canopy_power_w = canopy
         self.steps += 1
         self._history_due()
+        if self.smoke_index is not None:
+            # WRF emits the smoke in the fire driver, before the step's transport, whatever fire_atm_feedback.
+            self.emit_smoke(atm)
         if self.cfg.fire_atm_feedback == 0:
             self.held_theta = self.held_qv = None
             return
@@ -661,6 +749,49 @@ class HexFirePatch:
             self.held_theta = cp.ascontiguousarray(rho_zz * th)
             self.held_qv = None
         self.last_tendencies = (th, qv)
+
+    def emit_smoke(self, atm) -> None:
+        """WRF-SFIRE's smoke of the step just burnt into the owner cells' smoke row (before the transport).
+
+        WRF's ``add_fire_tracer_emissions`` (module_fr_fire_atm.F, the WRF route's sfire_smoke_emissions):
+        ``avgw fire_tracer_smoke burnt_area_dt fgip 1000 / (rho dz8w)`` g_smoke/kg_air per fire cell into the
+        first layer, or times the truncated Gaussian's layer fraction; ``avgw`` is the owner's
+        ``dx_f dy_f / areaCell``.  The WRF route's emission.sfire then adds ``1e6 rho / rho_dry`` of it to the
+        ug/kg-dry row (woof.core.kernels.chem_sfire.cu, chem_sfire_apply); ``rho`` is the hex chemistry's
+        chem_prep density, which at WRF 4.8.x is the dry density, so the factor is 1."""
+        cp = self.cp
+        from woof.core import sfire_atm
+        cfg = self.cfg
+        interior = self.state.interior
+        consumed_fine = self.state.data["burnt_area_dt"][interior] * self.state.data["fgip"][interior]
+        fine = cp.concatenate([consumed_fine.ravel(), cp.zeros(1, cp.float32)])
+        consumed = fine[self.members].sum(axis=1)                                   # kg m-2 per owner, f32
+        dryrho = atm.state.rho[:, self.owners] * self.zz                            # the hex prep's rho_dry
+        dz = self.dz[:, 0, :]
+        weight = self.area_ratio * np.float32(cfg.fire_tracer_smoke)                # avgw * fire_tracer_smoke
+        native = cp.zeros((self.nlev, consumed.size), cp.float32)
+        if cfg.fire_smk_scheme == 0:
+            native[0] = (weight * consumed * np.float32(1000.0)) / (dryrho[0] * dz[0])
+        else:
+            prop = sfire_atm.truncated_gaussian(self.dz, self.z_at_w, self.terrain, peak=cfg.fire_smk_peak,
+                                                upper=cfg.fire_tg_ub, extinction=cfg.fire_smk_ext,
+                                                domain=(0, int(consumed.size) - 1, 0, 0))[:, 0, :]
+            native[...] = ((prop * self.area_ratio[None] * np.float32(cfg.fire_tracer_smoke)) * consumed[None]
+                           * np.float32(1000.0)) / (dryrho * dz)
+        increment = native * np.float32(1.0e6)
+        row = atm.state.scalars[self.smoke_index]
+        old = row[:, self.owners]
+        # Only where smoke arrives: a zero increment leaves the word as it is (a subnormal stays subnormal).
+        new = cp.where(increment != 0, old + increment, old)
+        row[:, self.owners] = new
+        added = ((new.astype(cp.float64) - old.astype(cp.float64)) * dryrho.astype(cp.float64)
+                 * dz.astype(cp.float64)).sum(axis=0) * 1.0e-9                         # kg m-2
+        injected = added * self.owner_area
+        expected = consumed.astype(cp.float64) * float(cfg.fire_tracer_smoke) * (self.geometry.dx * self.geometry.dy)
+        self.smoke_expected_kg += expected
+        self.smoke_injected_kg += injected
+        if self.smoke_sink is not None:
+            self.smoke_sink(self.owners, expected, injected, added)
 
     # -- dycore hooks -------------------------------------------------------------------------
 
@@ -707,7 +838,10 @@ class HexFirePatch:
                     arrays={name: cp.asnumpy(value) for name, value in self.state.arrays().items()},
                     metadata=self.state.metadata(), dt=float(self.dt), steps=int(self.steps),
                     launches=int(self.launches),
-                    history_frames=int(self.history_frames))
+                    history_frames=int(self.history_frames),
+                    **({} if self.smoke_index is None else dict(
+                        smoke_expected_kg=cp.asnumpy(self.smoke_expected_kg),
+                        smoke_injected_kg=cp.asnumpy(self.smoke_injected_kg))))
 
     def restore(self, carried: dict) -> dict:
         """Continue the fire grid a checkpoint carries; refuses one that is not this patch's."""
@@ -738,6 +872,13 @@ class HexFirePatch:
         self.steps = int(carried.get("steps", 0))
         self.launches = int(carried.get("launches", 0))
         self.history_frames = int(carried.get("history_frames", 0))
+        if self.smoke_index is not None:
+            cp = self.cp
+            for name in ("smoke_expected_kg", "smoke_injected_kg"):
+                value = np.asarray(carried.get(name))
+                if value.shape != (self.geometry.n_owner,) or value.dtype != np.float64:
+                    raise ValueError(f"this checkpoint's fire patch carries no {name} for its smoke")
+                setattr(self, name, cp.asarray(value))
         return dict(restored_fire_seconds=float(self.state.time_seconds), restored_steps=self.steps)
 
     # -- history ---------------------------------------------------------------------------------
@@ -800,7 +941,12 @@ class HexFirePatch:
             crown = dict(crowned_fire_cells=int(cp.asnumpy(
                              (self.state.data["crown_tign"][self.state.interior] < UNIGNITED).sum())),
                          canopy_power_w=None if self.canopy_power_w is None else float(self.canopy_power_w))
-        return dict(self._receipt, **crown, steps=self.steps, fire_seconds=float(self.state.time_seconds),
+        smoke = {}
+        if self.smoke_index is not None:
+            smoke = dict(smoke=dict(self._receipt["smoke"],
+                                    fuel_source_kg=float(cp.asnumpy(self.smoke_expected_kg.sum())),
+                                    injected_kg=float(cp.asnumpy(self.smoke_injected_kg.sum()))))
+        return dict(self._receipt, **crown, **smoke, steps=self.steps, fire_seconds=float(self.state.time_seconds),
                     burnt_fire_cells=burnt, history_frames=self.history_frames,
                     power_w=None if self.power_w is None else float(self.power_w),
                     heat_route=("physics theta source (tend_rtheta_physics)" if self.physics_step
@@ -827,7 +973,7 @@ class _FireStageSources:
 
 
 def attach(driver, mesh, settings: FirePatchSettings, *, qv_index: int | None = None,
-           time_start: float = 0.0) -> dict:
+           smoke_index: int | None = None, time_start: float = 0.0) -> dict:
     """Build the patch, bind it to this one driver instance and return its receipt.
 
     The dycore's code is not changed: three of the instance's own methods are wrapped, so a
@@ -839,7 +985,8 @@ def attach(driver, mesh, settings: FirePatchSettings, *, qv_index: int | None = 
     """
     if "fire_patch" in vars(driver):
         raise ValueError("fire patch: this driver already carries one; one patch per driver in phase 1")
-    patch = HexFirePatch(driver, mesh, settings, qv_index=qv_index, time_start=time_start)
+    patch = HexFirePatch(driver, mesh, settings, qv_index=qv_index, smoke_index=smoke_index,
+                         time_start=time_start)
     step, theta_tendency, scalar_source = (driver._step_device_v841, driver._theta_tendency,
                                            driver._scalar_eddy_source)
 
@@ -875,4 +1022,5 @@ def attach(driver, mesh, settings: FirePatchSettings, *, qv_index: int | None = 
 
 
 __all__ = ["CHECKPOINT_SCHEMA", "FirePatchGeometry", "FirePatchSettings", "HexFirePatch", "attach",
-           "build_geometry", "check_carried", "load_door_config", "refuse_crown_in_exact_mode", "refuse_driver"]
+           "build_geometry", "check_carried", "load_door_config", "refuse_crown_in_exact_mode", "refuse_driver",
+           "smoke_pairing_refusal", "smoke_rows"]
