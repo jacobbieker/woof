@@ -6985,8 +6985,14 @@ carry none of the following. Each is off until selected:
   `--licence-opt-in ucar-noahmp` (or `WOOF_HEX_LICENCE_OPT_IN=ucar-noahmp`)
   loads it in a source checkout. Without the opt-in the selection is refused
   by name, as before; on hex-cuda, a tree whose package does not carry the
-  port yet refuses it by name too. The package now holds UCAR's licence
-  (byte for byte), its notices and the loader; the ports land after it.
+  port yet refuses it by name too. The package holds UCAR's licence
+  (byte for byte), its notices, the loader and the column port: a translator
+  turns MPAS v8.4.2's physics_noahmp step (NoahmpDriverMain, 137 routines)
+  into CUDA C++ that runs on CUDA and, through woof's translator, on Metal,
+  and a gfortran oracle at the native library's flags grades it word for
+  word (every config_noahmp_iopt_* value MPAS allows, one at a time, 12
+  steps on x1.2562's 786 land columns: every word equal). The R2 binding
+  that runs it in a forecast lands next.
 - WRF routines that are not freely licensed come from your own WRF tree
   (`WOOF_WRF_SOURCE`).
 - GEM-15 terrain is CC-BY-4.0 and needs its attribution.

@@ -38,12 +38,22 @@ endorse or promote a product.
 
 ## What is here
 
-| here (`woof_noahmp_v5/`) | what it is | status |
+| here | what it is | status |
 | --- | --- | --- |
-| `__init__.py` | the package door: names the upstream pin and the ports it carries | present |
-| `noahmp_v842` | the hex MPAS v8.4.2 suite route's (R2) resident Noah-MP v5.0 land surface | not yet ported |
+| `woof_noahmp_v5/__init__.py` | the package door: names the upstream pin and the ports it carries (`PORTS`) | present |
+| `tools/fortran.py`, `tools/translate.py` | the translator: physics_noahmp's Fortran into CUDA C++ word for word | present |
+| `woof_noahmp_v5/kernels/noahmp_v5.cuh` | its output: NoahmpDriverMain's step (137 routines), generated | present |
+| `woof_noahmp_v5/column.py` | that step on the GPU: CUDA through NVRTC, Metal through woof's translator | present |
+| `oracle/` | the gfortran oracle (physics_noahmp at the native library's flags), its harness and cases | present |
+| `tests/` | the grades, and fixtures the oracle wrote | present |
+| `noahmp_v842` | the hex MPAS v8.4.2 suite route's (R2) resident binding | not yet ported |
 | `urban_v842` | the urban canopy that composes with it | not yet ported |
 | `rrfs.noahmp` | the RRFS fork's Noah-MP v5.0 | not yet ported |
+
+The translator reads woof's tools/chem_f2cu for its exact-arithmetic helpers (IEEE rounding of folded constants,
+literals); it changes nothing there, and tests/test_chem_f2cu_outputs_regenerate.py holds every kernel chem_f2cu
+generates to its committed bytes.  The fixtures and the generated header are derived from UCAR's code and are under
+its terms with the rest of this directory.
 
 Until a port is present, `config_lsm_backend='hex-cuda'` with `sf_noahmp` is refused by name, and the native-cpu
 backend runs Noah-MP from the user's own MPAS build (`woof hex physics-resources build --licence-opt-in
