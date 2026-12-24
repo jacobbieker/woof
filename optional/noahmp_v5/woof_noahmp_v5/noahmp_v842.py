@@ -331,7 +331,16 @@ def _table(native, name):
 
 
 def _calendar(native) -> dict:
-    return {name: _table(native, name) for name in ("year", "month", "day", "curr_julday")}
+    """mpas_atmphys_manager's year, month, day and curr_julday.  Before the first step (init_lsm_noahmp, which reads
+    none of them) month and day are not set yet: the start's are given, as MPAS's clock holds them."""
+    out = {}
+    for name in ("year", "month", "day", "curr_julday"):
+        try:
+            out[name] = _table(native, name)
+        except KeyError:
+            start = native.clock_state.start_time
+            out[name] = getattr(start, name)
+    return out
 
 
 def _pool_fields(get, configs, *, entries) -> dict:
