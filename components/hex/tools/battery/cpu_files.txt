@@ -2334,3 +2334,6 @@ tests/test_rrfs_ruc_spp_lsm.py
 tests/test_stochastic_t1.py
 tests/test_stop_process_tree.py
 tests/test_sw_trisk.py
+
+# The RRFS producer opt-in --aerosol-inputs gefs-aerosols (no card; added by #1838 to no tier list).
+tests/test_rrfs_aerosol_inputs.py

@@ -6292,11 +6292,13 @@ def _single_lane_plumes():
     lanes gone; Metal has no counted barrier, and its threadgroup barrier
     needs every thread of the group.  A spinning one between the master's
     and the workers' SIMD groups relies on scheduling Metal does not
-    promise.  The single-lane routine keeps native arithmetic and loop
-    order (smoke_columns.source)."""
+    promise.  The host backend (WOOF_BACKEND=host) has no <cuda/barrier>
+    either.  The single-lane routine keeps native arithmetic and loop
+    order (smoke_columns.source); tests/test_rrfs_smoke_device_words_gpu.py
+    holds it to CUDA's words."""
     from woof.hip_backend import requested
     from woof import backend
-    return requested() == 'hip' or backend.requested() == 'mlx'
+    return requested() == 'hip' or backend.requested() in backend.FACADE_BACKENDS
 
 
 def cuda_options(*, columns=False):
