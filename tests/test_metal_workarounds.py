@@ -21,6 +21,20 @@ def test_noah_unit_takes_the_sstep_rewrite():
     assert len(rewritten.splitlines()) == len(source.splitlines()) + 2
 
 
+def test_the_ua_unit_rewrites_only_the_sstep_that_carries_the_marker():
+    source = K.module_source("noah_ua")
+    assert source.count("__device__ static void noah_sstep(") == 2
+    rewritten = workarounds.apply(source)
+    assert rewritten.count("smc[k] = sm[k];") == 1
+    assert len(rewritten.splitlines()) == len(source.splitlines()) + 2
+
+
+@pytest.mark.parametrize("unit", ["noah_init", "noah_seaice_options", "pxlsm_init"])
+def test_every_unit_that_prepends_noah_takes_the_rewrite(unit):
+    rewritten = workarounds.apply(K.module_source(unit))
+    assert rewritten.count("smc[k] = sm[k];") == 1
+
+
 def test_units_without_the_marker_are_unchanged():
     source = K.module_source("wsm6")
     assert workarounds.apply(source) == source

@@ -1,9 +1,10 @@
 """Source rewrites for Metal compiler faults, applied to a CUDA unit before translation.
 
-Each entry names the fault, the unit text it rewrites (``anchor``) and the text that replaces it. A rewrite
-spells the same arithmetic in a form the Metal compiler builds correctly; the CUDA unit, its pins and every
-other backend keep the original text.  A unit that carries an entry's ``marker`` but no longer carries its
-anchor is refused by name, so an edit to the CUDA source cannot silently drop a workaround.
+Each entry names the fault, the function it rewrites (``scope``: the definition that carries ``marker``) and
+the edits inside that function.  A rewrite spells the same arithmetic in a form the Metal compiler builds
+correctly; the CUDA unit, its pins and every other backend keep the original text.  A unit that carries an
+entry's ``marker`` but whose function no longer carries the text an edit replaces is refused by name, so an
+edit to the CUDA source cannot silently drop a workaround.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ class WorkaroundDrift(RuntimeError):
 @dataclass(frozen=True)
 class Rewrite:
     name: str
+    scope: str
     marker: str
     edits: tuple[tuple[str, str], ...]
 
@@ -31,6 +33,7 @@ class Rewrite:
 # every word of the CUDA unit (0 ULP on the WRF -DWRF_HYDRO oracle, both numerics modes).
 _NOAH_SSTEP = Rewrite(
     name="noah_sstep local SMC",
+    scope="__device__ static void noah_sstep(",
     marker="noah_wplus_up(s0, wplus, smcmax, -zsoil[0], 0, infxs1rt);",
     edits=(
         ("    real wplus = 0.0f;\n    real ddz = -zsoil[0];\n",
@@ -65,15 +68,30 @@ REWRITES: tuple[Rewrite, ...] = (_NOAH_SSTEP,)
 
 
 def apply(source: str) -> str:
-    """``source`` with every rewrite whose marker it carries; unchanged otherwise."""
+    """``source`` with every rewrite whose marker it carries; unchanged otherwise.
+
+    Each rewrite edits only the function that carries its marker (from the last ``scope`` before the marker
+    to the first line holding a lone ``}`` after it), so another definition of the same name in the unit (the
+    UA unit's own noah_sstep) keeps its text."""
     for rewrite in REWRITES:
-        if rewrite.marker not in source:
-            continue
-        for old, new in rewrite.edits:
-            if source.count(old) != 1:
-                raise WorkaroundDrift(
-                    f"Metal workaround {rewrite.name!r}: the unit carries {rewrite.marker!r} but "
-                    f"{source.count(old)} copies of the text it rewrites ({old.strip().splitlines()[0]!r}); "
-                    "update woof/backend/metal/workarounds.py with the CUDA source")
-            source = source.replace(old, new)
+        start = 0
+        while True:
+            at = source.find(rewrite.marker, start)
+            if at < 0:
+                break
+            head = source.rfind(rewrite.scope, 0, at)
+            tail = source.find("\n}\n", at)
+            if head < 0 or tail < 0:
+                raise WorkaroundDrift(f"Metal workaround {rewrite.name!r}: {rewrite.marker!r} is not inside a "
+                                      f"{rewrite.scope!r} definition; update woof/backend/metal/workarounds.py")
+            body = source[head:tail]
+            for old, new in rewrite.edits:
+                if body.count(old) != 1:
+                    raise WorkaroundDrift(
+                        f"Metal workaround {rewrite.name!r}: the function carrying {rewrite.marker!r} has "
+                        f"{body.count(old)} copies of the text it rewrites ({old.strip().splitlines()[0]!r}); "
+                        "update woof/backend/metal/workarounds.py with the CUDA source")
+                body = body.replace(old, new)
+            source = source[:head] + body + source[tail:]
+            start = head + len(body)
     return source
