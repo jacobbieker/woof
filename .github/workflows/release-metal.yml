@@ -70,12 +70,13 @@ jobs:
           : > "$plan"
           previous="$(git tag --list 'metal-v*' --sort=-v:refname | head -n1 || true)"
           for sha in $(git rev-list --first-parent --reverse "$range"); do
-            if git log -1 --format=%B "$sha" | grep -qF '[skip release]'; then
+            msg="$(git log -1 --format=%B "$sha")"
+            if grep -qF '[skip release]' <<< "$msg"; then
               echo "skipping ${sha::12}: [skip release]"
               continue
             fi
             base="$(git show "$sha:pyproject.toml" | python3 -c 'import sys, tomllib; print(tomllib.loads(sys.stdin.read())["project"]["version"])')"
-            if ! printf '%s' "$base" | grep -Eq '^[0-9]+(\.[0-9]+)*$'; then
+            if ! grep -Eq '^[0-9]+(\.[0-9]+)*$' <<< "$base"; then
               echo "::error::pyproject version '$base' at ${sha::12} is not a release number"
               exit 1
             fi
