@@ -297,8 +297,12 @@ def fetch_lead(cycle: datetime, lead: int, *, root: Path | None = None, progress
                        "why": "the records WOOF's GEFS-Aerosols conversion reads"}
         record = None
         if path.is_file() and sidecar.is_file():
-            record = json.loads(sidecar.read_text(encoding="utf-8"))
-            if record.get("sha256") != _sha256(path) or record.get("select") != wanted["select"]:
+            try:
+                record = json.loads(sidecar.read_text(encoding="utf-8"))
+            except ValueError:
+                record = None
+            if not isinstance(record, dict) or record.get("sha256") != _sha256(path) \
+                    or record.get("select") != wanted["select"]:
                 record = None
         if record is None:
             if progress:
@@ -373,7 +377,9 @@ def crop_for(lat: np.ndarray, lon: np.ndarray, latitude_axis: np.ndarray, longit
     if width + 2 * (margin + 1) * dlon >= 360.0 - dlon:
         first, count = 0, nx
     else:
-        first = int(math.floor(((west - margin * dlon) % 360.0) / dlon))
+        edge = (west - margin * dlon) % 360.0
+        below = np.nonzero(longitude_axis <= edge + 1e-9)[0]
+        first = int(below[np.argmax(longitude_axis[below])]) if below.size else int(np.argmax(longitude_axis))
         count = int(math.ceil((width + 2 * margin * dlon) / dlon)) + 2
     columns = tuple(int((first + k) % nx) for k in range(min(count, nx)))
     start = float(longitude_axis[columns[0]])
@@ -453,6 +459,16 @@ def decode_lead(files: Mapping[str, Mapping[str, Any]], work: Path, mesh_lat: np
 # --------------------------------------------------------------------------------------------------------------
 # the intermediate
 # --------------------------------------------------------------------------------------------------------------
+def receipt_cycle(receipt: Path) -> datetime | None:
+    """The GEFS-Aerosols cycle an init's receipt records (``aerosol_inputs.conversion.cycle``), or None."""
+    try:
+        document = json.loads(Path(receipt).read_text(encoding="utf-8"))
+        text = document["aerosol_inputs"]["conversion"]["cycle"]
+        return datetime.strptime(text, "%Y-%m-%dT%HZ")
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def intermediate_levels(met: Path) -> dict[str, Any]:
     """The intermediate's byte order, date, isobaric levels and the GEFS-Aerosols fields it already carries."""
     from .wps_intermediate import WpsIntermediateReader
@@ -516,6 +532,9 @@ class GefsAerosolSource:
     fetch: Callable[..., dict[str, Any]] = fetch_lead
     decode: Callable[..., tuple[LeadFields, Crop]] = decode_lead
     cycle: datetime | None = None
+    #: A cycle an earlier step of the same run chose (the init's, read from its receipt): kept when it still covers
+    #: every time and is published, so a start and its boundaries come from one GEFS-Aerosols run.
+    pinned_cycle: datetime | None = None
     attached: list[dict[str, Any]] = field(default_factory=list)
     _leads: dict[int, tuple[LeadFields, Crop, dict[str, Any]]] = field(default_factory=dict)
     _mesh: tuple[np.ndarray, np.ndarray] | None = None
@@ -531,6 +550,19 @@ class GefsAerosolSource:
                 if kept != lead:
                     del self._leads[kept]
         return self._leads[lead]
+
+    def _pinned(self, first: datetime, last: datetime) -> datetime | None:
+        cycle = self.pinned_cycle
+        if cycle is None or cycle > first:
+            return None
+        try:
+            lead = max(leads_for(cycle, last)[:2])
+        except GefsAerosolsError:
+            return None
+        table = load_table()
+        if all(self.exists(_index_url(kind, cycle, lead, table)) for kind in ("chem", "atmos_a", "atmos_b")):
+            return cycle
+        return None
 
     def attach(self, when: str, met: Path) -> Path:
         met = Path(met)
@@ -550,7 +582,8 @@ class GefsAerosolSource:
                 "); WOOF's GEFS-Aerosols conversion writes its fields on the intermediate's own pressure levels")
         if self.cycle is None:
             moments = [parse_time(t) for t in self.times] or [parse_time(when)]
-            self.cycle = choose_cycle(min(moments), max(moments), exists=self.exists)
+            self.cycle = self._pinned(min(moments), max(moments)) or choose_cycle(
+                min(moments), max(moments), exists=self.exists)
         lead0, lead1, weight = leads_for(self.cycle, parse_time(when))
         first, crop, files0 = self._lead(lead0)
         ratios = mixing_ratios(first, inventory["levels"])
@@ -563,7 +596,8 @@ class GefsAerosolSource:
             ratios = {name: (1.0 - weight) * ratios[name] + weight * later[name] for name in ratios}
             objects = sorted(set(objects) | {item["url"] for item in files1.values()})
         Path(self.work).mkdir(parents=True, exist_ok=True)
-        out = Path(self.work) / met.name
+        out = Path(self.work) / when.replace(":", "") / met.name
+        out.parent.mkdir(parents=True, exist_ok=True)
         if out.resolve() == met.resolve():
             raise GefsAerosolsError(f"{met} is already in {self.work}; WOOF would overwrite its own input")
         append_records(met, out, ratios, inventory["levels"], crop, inventory, self.cycle)

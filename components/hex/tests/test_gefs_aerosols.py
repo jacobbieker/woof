@@ -365,3 +365,26 @@ def test_the_opt_in_start_declares_its_smoke_and_dust_and_the_default_does_not(p
     assert prepare(cs.aerosol_inputs(row, "rrfs-a")[0]) == plain
     opted = [item["name"] for item in prepare(cs.aerosol_inputs(row, "gefs-aerosols")[0])["variables"]]
     assert opted[:len(names)] == names and opted[len(names):] == ["smoke_fine", "dust_fine", "dust_coarse"]
+
+
+def test_a_boundary_series_keeps_its_inits_cycle(tmp_path):
+    receipt = tmp_path / "init.nc.provenance.json"
+    receipt.write_text(json.dumps({"aerosol_inputs": {"name": "gefs-aerosols",
+                                                      "conversion": {"cycle": "2026-12-22T00Z"}}}))
+    assert G.receipt_cycle(receipt) == datetime(2026, 12, 22, 0)
+    assert G.receipt_cycle(tmp_path / "absent.json") is None
+    everything = G.GefsAerosolSource(mesh=tmp_path, times=[], work=tmp_path, exists=lambda url: True,
+                                     pinned_cycle=datetime(2026, 12, 22, 0))
+    # the 06Z run is published too, but the init's 00Z run still covers 07-13Z: it is kept
+    assert everything._pinned(datetime(2026, 12, 22, 7), datetime(2026, 12, 22, 13)) == datetime(2026, 12, 22, 0)
+    late = G.GefsAerosolSource(mesh=tmp_path, times=[], work=tmp_path, exists=lambda url: True,
+                               pinned_cycle=datetime(2026, 12, 22, 12))
+    assert late._pinned(datetime(2026, 12, 22, 7), datetime(2026, 12, 22, 13)) is None
+
+
+def test_rrfs_a_reuses_a_default_series(tmp_path):
+    from woof.hex.regional_door import _aerosol_inputs_made
+
+    receipt = tmp_path / "lbc-door-receipt.json"
+    receipt.write_text("{}")
+    assert _aerosol_inputs_made(receipt, argparse.Namespace(aerosol_inputs="rrfs-a"))

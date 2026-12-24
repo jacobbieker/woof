@@ -159,7 +159,11 @@ def gefs_aerosol_source(record: Mapping[str, Any], *, mesh: Path, times: Sequenc
     import sys
     from ...gefs_aerosols import GefsAerosolSource
 
-    return GefsAerosolSource(mesh=Path(mesh), times=list(times), work=Path(work),
+    from ...gefs_aerosols import receipt_cycle
+
+    # A boundary series on an init made with the opt-in keeps that init's cycle where it can (its receipt).
+    pinned = receipt_cycle(Path(str(mesh) + ".provenance.json"))
+    return GefsAerosolSource(mesh=Path(mesh), times=list(times), work=Path(work), pinned_cycle=pinned,
                              progress=lambda line: print(line, file=sys.stderr, flush=True))
 
 
@@ -171,7 +175,7 @@ def attach_gefs_aerosols(source: Any, when: str, met: Path) -> Path:
 
     try:
         return source.attach(when, met)
-    except (GefsAerosolsError, OSError) as error:
+    except (GefsAerosolsError, OSError, ValueError, KeyError, RuntimeError) as error:
         raise RrfsInitError(f"--aerosol-inputs gefs-aerosols: {error}") from error
 
 

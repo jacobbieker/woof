@@ -2771,12 +2771,15 @@ def _aerosol_inputs_made(receipt: Path, args) -> bool:
     THE BREAKAGE IT PREVENTS: a rerun with ``--aerosol-inputs gefs-aerosols`` over a folder made without it kept the
     smoke-free init and boundaries as "already written". A receipt names the choice only when one was given, so a
     missing receipt or a missing key is the default."""
-    wanted = getattr(args, "aerosol_inputs", None) or "default"
+    def same(name):  # rrfs-a leaves every job as the default does (cold_start_rrfs.aerosol_inputs)
+        return "default" if name in (None, "rrfs-a") else name
+
+    wanted = same(getattr(args, "aerosol_inputs", None))
     try:
-        made = (json.loads(Path(receipt).read_text()).get("aerosol_inputs") or {}).get("name", "default")
-    except (OSError, ValueError):
-        made = "default"
-    return made == wanted
+        made = (json.loads(Path(receipt).read_text()).get("aerosol_inputs") or {}).get("name")
+    except (OSError, ValueError, AttributeError):
+        made = None
+    return same(made) == wanted
 
 
 def _stage_lbc(args, value, status) -> dict[str, Any]:
