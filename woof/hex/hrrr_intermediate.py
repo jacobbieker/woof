@@ -2281,6 +2281,8 @@ def add_lbc_parser(commands: Any) -> None:
                           help="source pin set of the suite route whose producer writes the boundaries")
     from .mpasphys.rrfs.cold_start_rrfs import add_boundary_recipe_argument
     add_boundary_recipe_argument(producer)
+    from .mpasphys.rrfs.cold_start_rrfs import add_aerosol_inputs_argument
+    add_aerosol_inputs_argument(producer)
     producer.add_argument("--rrfs-worker", type=Path, default=None,
                           help="rw_mpas_init_v831 (default $WOOF_HEX_RW_MPAS_INIT_V831, then the engine ladder)")
     producer.add_argument("--wif-climatology", type=Path, default=None,
@@ -2341,6 +2343,7 @@ def _run_producer_lbc(arguments: argparse.Namespace, producer, grid: Path) -> in
                               worker=getattr(arguments, "rrfs_worker", None),
                               wif_climatology=getattr(arguments, "wif_climatology", None),
                               recipe=getattr(arguments, "boundary_recipe", None),
+                              aerosol=getattr(arguments, "aerosol_inputs", None),
                               physics_mode=getattr(arguments, "physics_mode", None))
     except RrfsInitError as error:
         raise IntermediateRefusal(str(error)) from error

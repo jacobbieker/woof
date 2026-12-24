@@ -2345,6 +2345,52 @@ not name it runs exact, so replays of the fork stay word-exact.
   31 km) and from 0.491 to 0.479 (LI flashes, 35 km).
   Exact mode keeps the fork's numbers.
 
+### RRFS-producer smoke and dust from GEFS-Aerosols (opt-in)
+
+The RRFS init and boundaries (`woof hex init --physics-suite hrrrv5` and
+`woof hex lbc --physics-suite hrrrv5`, including its lead stream) take
+`--aerosol-inputs gefs-aerosols`. `woof hex regional` and `woof hex country`
+do not take it yet: they would have to pass it to their init and boundary
+steps. It turns the producer's smoke and dust on
+in case 7 and case 9 and reads them as ufs-community/MPAS-Model 85a3243e
+(pull request 320) does, from fields in the same intermediates as the
+meteorology (kg/kg, on its levels):
+- fine smoke = SMKF + SULPH + OMHO + OMHI + BCHO + BCHI, each floored at zero;
+- fine dust = DUST1 + 0.286 DUST2, coarse dust = 0.714 DUST2 + DUST3 + DUST4
+  + DUST5 (the five GOCART bins, 0.2-2, 2-3.6, 3.6-6, 6-12 and 12-20 um),
+  replacing DSTF/DSTC;
+- with `config_anthro_scheme` on in a job, UNSF becomes unspc_fine and
+  lbc_unspc_fine (the job switch `anthro`; the door does not set it).
+
+The worker refuses an intermediate without DUST1..DUST5. The fork would set
+the dust to zero there, because its five bin arrays exist (zeroed) whenever
+dust is on and overwrite an RRFS-A start's DSTF/DSTC. Without the flag (the
+default), or with `rrfs-a`, every init and boundary job is what it was: the
+producer pins (44c0849, 1d6e370e) run with no smoke or dust. The receipt
+records `aerosol_inputs` only when the flag is given.
+
+Every word of the smoke, dust and unspc_fine columns, case 7 and case 9,
+equals the fork's own lines (mpas_init_atm_cases.F:7519-7600 and
+9026-9176 at 85a3243e, with its vertical_interp and mpas_quicksort),
+compiled unchanged with the fork's gfortran flags
+(tools/rustwx/crates/rw-mpas/tests/gefs_aerosol_oracle; 80,640 words over
+three first guesses with negative and signed-zero values, columns
+below the first guess and a non-monotonic column).
+
+Not done: woof does not yet fetch GEFS-Aerosols. Its public output
+(noaa-gefs-pds `chem/pgrb2ap5/gefs.chem.tHHz.a3d_0p50`) is in µg/m3 on 64
+FV3 hybrid levels with no pressure or temperature, so making these
+intermediates needs the hybrid pressures and air density from elsewhere.
+The fork ships no recipe for that step.
+
+The rest of 85a3243e's smoke changes need nothing new on the hex route:
+mpas_atmphys_driver_smoke.F and the physics registry.chemistry.xml are
+byte-identical to 44c0849's. SMOKE 5d2c71e2..05cd754 only replaces
+`isnan(kvh)` with `ieee_is_nan(kvh)` in dust_fengsha_mod.F90, which gives the same
+words under the fork's flags, so no smoke_05cd754 graph is added. Pull
+requests 215 (anthropogenic emissions) and 169 (RRFS-A smoke and dust
+starts) are in both producer pins already.
+
 ### RUC hydraulic SPP on the RRFS route (`&spp config_spp_lsm`, correct mode)
 
 RUC 8c9f1a8, as the RRFS fork runs it, copies `pattern_spp_lsm` into
@@ -2695,6 +2741,35 @@ gated on its properties.
   the clock.
 - **Graphs:** the run's dynamics subcycles stay eager (no CUDA subcycle
   graph replay), since the host forms the driving wind at each stage.
+
+### Hex MPAS route: W_MEAN under config_nwp_diagnostics (WOOF definition, opt-in)
+
+With `&diagnostics config_nwp_diagnostics = .true.` (off by default) the
+MPAS suite route also writes `w_mean` (WRF's `W_MEAN`, m s-1) in the
+`diagnostics` stream. MPAS-A v8.4.2 has no W_MEAN, and WRF picks its
+layer by eta (full levels with `znw` in [0.5, 0.8]), which a height-coordinate
+mesh does not have. So the layer here is a WOOF definition: the full levels
+where `p8w(k) / p8w(surface)` is in [0.5, 0.8], with `p8w` being WRF phy_prep's
+interface pressure on the mesh column. This is the closest match to WRF's
+dry hydrostatic eta. The history variable's `long_name` and its `definition`
+attribute say that it is WOOF's.
+
+Apart from the layer it follows WRF 4.7.1 `module_diag_nwp.F`. Each step adds
+that step's column mean of w over the layer. The written value is the
+interval's sum divided by the number of steps folded in the interval (WRF's
+`w_mean / idump`). Because the steps are counted, this also holds under an
+adaptive step. The field is reset after the frame that carries it, and a
+checkpoint continues a half-finished interval. It is computed only when a
+stream due in the run carries `w_mean`. Without `config_nwp_diagnostics`
+nothing is allocated, and default history is unchanged.
+
+The other nwp_diagnostics fields keep their values. WRF's `UP_HELI_MAX` is
+not repeated: the route's `updraft_helicity_max` is MPAS's own 2-5 km field.
+Tests (`components/hex/tests/test_mpas_nwp_diagnostics.py`):
+- the device fold matches a NumPy reference word for word (`w_mean_reference`);
+- the interface pressure is WRF's `nwp_prepare` value word for word;
+- the interval mean and reset match the WRF route's own `nwp_windows` kernel
+  run on the same step sequence.
 
 ### Fitch wind farms on a limited-area mesh, MPAS suite route (opt-in)
 

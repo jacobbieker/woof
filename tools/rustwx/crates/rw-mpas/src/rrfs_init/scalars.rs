@@ -18,7 +18,7 @@ pub fn input_index(name:&str)->Option<usize> {
 /// RRFSx/MPAS-Model src/core_init_atmosphere/mpas_init_atm_cases.F:7244-8850 at 1d6e370e.
 pub fn interpolate(fg:&[Vec<Vec<f32>>],levels:&[f32],height:&[Vec<f32>],grid:&[Vec<f32>],lbc:bool,smoke:bool,dust:bool)->MpasResult<Vec<Vec<f32>>> {
     let nc=grid.len();let nf=levels.len();
-    if nf<3 || fg.len()!=COUNT || height.len()!=nc || grid.iter().any(|g|g.len()!=grid[0].len()) {
+    if nf<3 || fg.len()<COUNT || height.len()!=nc || grid.iter().any(|g|g.len()!=grid[0].len()) {
         return Err(MpasError::Refusal("RRFS scalar interpolation needs matching cell/level arrays and at least two atmospheric levels plus surface".into()));
     }
     // One zeroed allocation per species (vec![v; n] would copy the first 14 times on one core).
@@ -33,28 +33,112 @@ pub fn interpolate(fg:&[Vec<Vec<f32>>],levels:&[f32],height:&[Vec<f32>],grid:&[V
         // number slots; neither has a first-guess interpolation call.
         if s==8 || s==9 {continue;}
         if (s==12 && !smoke) || (s>=13 && !dust) {continue;}
-        // The shape check the serial loop made at each cell, made for every
-        // cell first; the refusal names no cell, so it is the same refusal.
         let absent=fg[s].is_empty();
-        if (!absent && fg[s].len()!=nc) || (0..nc).into_par_iter().any(|c| height[c].len()<nf || (!absent && fg[s][c].len()<nf)) {
-            return Err(MpasError::Refusal("RRFS scalar first-guess shape differs from level table".into()));
-        }
         if absent && absent_is_positive_zero {continue;}
-        // Every cell's column is independent of every other's: one core per run of cells.
-        field.par_chunks_mut(nz.max(1)).enumerate().for_each(|(c,column)| {
-            let mut z=Vec::with_capacity(nf);let mut q=Vec::with_capacity(nf);
-            for k in 0..nf {z.push(if levels[k]==SURFACE_LEVEL_TAG {SURFACE_SENTINEL} else {height[c][k]});q.push(if absent {0.} else {fg[s][c][k].max(0.)});}
-            sorted_column(&mut z,&mut q);
-            for k in (0..nz).rev() {
-                let target=0.5*(grid[c][k]+grid[c][k+1]);
-                let v=vertical_interp(target,&z[..nf-1],&q[..nf-1],Extrap::Constant).expect("constant interpolation cannot request lapse-rate extrapolation");
-                column[k]=if s>=12 {v*1.0e9} else {v};
-                if lbc && target<height[c][0] && k<nz-1 {column[k]=column[k+1];}
-            }
-        });
+        interpolate_species(&fg[s],field,levels,height,grid,lbc,s>=12)?;
         if absent && field.par_iter().all(|v|v.to_bits()==0) {absent_is_positive_zero=true;}
     }
     Ok(out)
+}
+/// One species' column interpolation (fork cases.F:7244-7302,8468-8712 at
+/// 1d6e370e; the same lines carry unspc_fine at ufs-community 85a3243e
+/// cases.F:7366-7599,8856-9175). An empty `fg` is the fork's zeroed
+/// first-guess array. `chemistry` scales by conv_aer_kg2ug = 1.e9.
+pub fn interpolate_species(fg:&[Vec<f32>],field:&mut [f32],levels:&[f32],height:&[Vec<f32>],grid:&[Vec<f32>],lbc:bool,chemistry:bool)->MpasResult<()> {
+    let nc=grid.len();let nf=levels.len();let nz=grid[0].len()-1;
+    // The shape check the serial loop made at each cell, made for every
+    // cell first; the refusal names no cell, so it is the same refusal.
+    let absent=fg.is_empty();
+    if (!absent && fg.len()!=nc) || (0..nc).into_par_iter().any(|c| height[c].len()<nf || (!absent && fg[c].len()<nf)) {
+        return Err(MpasError::Refusal("RRFS scalar first-guess shape differs from level table".into()));
+    }
+    // Every cell's column is independent of every other's: one core per run of cells.
+    field.par_chunks_mut(nz.max(1)).enumerate().for_each(|(c,column)| {
+        let mut z=Vec::with_capacity(nf);let mut q=Vec::with_capacity(nf);
+        for k in 0..nf {z.push(if levels[k]==SURFACE_LEVEL_TAG {SURFACE_SENTINEL} else {height[c][k]});q.push(if absent {0.} else {fg[c][k].max(0.)});}
+        sorted_column(&mut z,&mut q);
+        for k in (0..nz).rev() {
+            let target=0.5*(grid[c][k]+grid[c][k+1]);
+            let v=vertical_interp(target,&z[..nf-1],&q[..nf-1],Extrap::Constant).expect("constant interpolation cannot request lapse-rate extrapolation");
+            column[k]=if chemistry {v*1.0e9} else {v};
+            if lbc && target<height[c][0] && k<nz-1 {column[k]=column[k+1];}
+        }
+    });
+    Ok(())
+}
+/// Where a boundary or initial state's smoke and dust come from.
+/// `RrfsA` (the default) is the producer pin's own case 7/9: SMKF, DSTF and
+/// DSTC as RRFS-A carries them (ufs-community/MPAS-Model pull request 169).
+/// `GefsAerosols` is ufs-community/MPAS-Model 85a3243e (pull request 320,
+/// bff0cd0b6) init_atm_cases.F:7520-7543 (case 7) and 9025-9050 (case 9):
+/// GEFS-Aerosols sulphate, organic matter and black carbon add to the fine
+/// smoke, its five dust bins make the fine and coarse dust, and UNSF is the
+/// fine anthropogenic aerosol.
+#[derive(Clone,Copy,Debug,Default,PartialEq,Eq,serde::Deserialize)]
+pub enum AerosolInputs {
+    #[default]
+    #[serde(rename="rrfs-a")]
+    RrfsA,
+    #[serde(rename="gefs-aerosols")]
+    GefsAerosols,
+}
+/// The first-guess fields 85a3243e cases.F:5159-5172,8347-8360 adds to the
+/// level table, in the slots after [`COUNT`].
+pub const GEFS_INPUTS:[&str;11]=["SULPH","OMHO","OMHI","BCHO","BCHI","DUST1","DUST2","DUST3","DUST4","DUST5","UNSF"];
+/// Every first-guess scalar slot a reader allocates.
+pub const INPUT_COUNT:usize=COUNT+GEFS_INPUTS.len();
+/// The slot UNSF (unspc_fine's first guess) is read into.
+pub const UNSF:usize=COUNT+10;
+/// [`input_index`], plus the GEFS-Aerosols fields when they are the source.
+pub fn input_index_for(name:&str,inputs:AerosolInputs)->Option<usize> {
+    input_index(name).or_else(|| match inputs {
+        AerosolInputs::RrfsA=>None,
+        AerosolInputs::GefsAerosols=>GEFS_INPUTS.iter().position(|n|*n==name).map(|p|COUNT+p),
+    })
+}
+/// 85a3243e cases.F:7520-7543 and 9025-9050, before the sort: the smoke
+/// slot becomes max(0,smk) then max(0,sum)+max(0,x) for sulphate, OM
+/// hydrophobic/hydrophilic and BC hydrophobic/hydrophilic, in that order;
+/// with dust on, the fine dust is max(0, dust1 + 0.286 dust2) and the coarse
+/// max(0, 0.714 dust2 + dust3 + dust4 + dust5), replacing DSTF/DSTC. An
+/// absent field is the fork's zeroed array. The fork's own result with dust
+/// on and no DUST1..DUST5 is zero dust (its RRFS-A dust is overwritten);
+/// that is refused here instead of carried silently.
+pub fn combine_gefs_aerosols(fg:&mut [Vec<Vec<f32>>],nc:usize,nf:usize,smoke:bool,dust:bool)->MpasResult<()> {
+    if fg.len()!=INPUT_COUNT {
+        return Err(MpasError::Refusal("GEFS-Aerosols first guess needs every input slot".into()));
+    }
+    if dust {
+        let missing:Vec<&str>=(5..10).filter(|&i|fg[COUNT+i].is_empty()).map(|i|GEFS_INPUTS[i]).collect();
+        if !missing.is_empty() {
+            return Err(MpasError::Refusal(format!(
+                "the GEFS-Aerosols dust boundary needs DUST1..DUST5 in the intermediate; missing {}. \
+                 ufs-community/MPAS-Model 85a3243e would set the fine and coarse dust to zero here",
+                missing.join(", "))));
+        }
+    }
+    let zeros=|v:&mut Vec<Vec<f32>>| if v.is_empty() {*v=vec![vec![0.;nf];nc];};
+    if smoke {
+        let parts:Vec<Vec<Vec<f32>>>=(0..5).map(|i|std::mem::take(&mut fg[COUNT+i])).collect();
+        if parts.iter().any(|p|!p.is_empty()) || !fg[12].is_empty() {
+            zeros(&mut fg[12]);
+            fg[12].par_iter_mut().enumerate().for_each(|(c,column)| for k in 0..nf {
+                let mut q=column[k].max(0.);
+                for p in &parts {q=q.max(0.)+if p.is_empty() {0.} else {p[c][k].max(0.)};}
+                column[k]=q;
+            });
+        }
+    }
+    if dust {
+        let d:Vec<Vec<Vec<f32>>>=(5..10).map(|i|std::mem::take(&mut fg[COUNT+i])).collect();
+        let (mut fine,mut coarse)=(vec![vec![0f32;nf];nc],vec![vec![0f32;nf];nc]);
+        fine.par_iter_mut().zip(coarse.par_iter_mut()).enumerate().for_each(|(c,(f,co))| for k in 0..nf {
+            f[k]=(d[0][c][k]+0.286f32*d[1][c][k]).max(0.);
+            co[k]=(0.714f32*d[1][c][k]+d[2][c][k]+d[3][c][k]+d[4][c][k]).max(0.);
+        });
+        fg[13]=fine;fg[14]=coarse;
+    }
+    Ok(())
 }
 /// Fork cases.F:10495-10561. Caller reduces maxima across its solve cells
 /// before invoking this selector in distributed execution; serial owns all.

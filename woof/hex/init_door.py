@@ -1102,6 +1102,8 @@ def add_init_parser(commands: Any) -> None:
     rrfs.add_argument("--lbc-dir", type=Path, default=None, help="where lbc.*.nc go (default: beside --out)")
     from .mpasphys.rrfs.cold_start_rrfs import add_boundary_recipe_argument
     add_boundary_recipe_argument(rrfs)
+    from .mpasphys.rrfs.cold_start_rrfs import add_aerosol_inputs_argument
+    add_aerosol_inputs_argument(rrfs)
     rrfs.add_argument("--ugwp-oro", choices=("gsl-oro", "hex-ugwp-oro"), default=None,
                       help="who makes ugwp_oro_data.nc (default: the producer row's, the GSL generator)")
     rrfs.add_argument("--deep-soil-temperature", choices=("era5", "islscp-i"), default=None,
