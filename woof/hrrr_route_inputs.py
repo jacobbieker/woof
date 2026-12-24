@@ -1814,6 +1814,7 @@ ROUTE_FORECAST_TOML_FIELDS: Mapping[str, str] = MappingProxyType({
     "wdm7_rain_fall_conserves_water": "woof/core/wdm6.py, WDM7 rain fall",
     "nest_keeps_parent_ice": (
         "woof/core/nest_held.py, a Kessler or WSM5 nest's feedback"),
+    "bioemi_ket_added_once": "woof/core/chem_bioemi.py, the biogenic ket add",
     "rhs_ph_specified_x_fourth": "woof/core/dycore.py, rhs_ph",
     "pd_adv_west_courant": "woof/core/moist.py, positive-definite advection",
     "eps_deng_w_factor": "woof/core/deng.py, the Deng shallow cumulus",

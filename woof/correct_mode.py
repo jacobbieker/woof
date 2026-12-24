@@ -111,7 +111,7 @@ MY1  WRF 4.6.1's MYNN (and every MYNN-EDMF before NCAR/MYNN-EDMF f3c9d9e,
      MY1 as uncorrected; GSD MYNN 4.1 (gsd_41) adds the flux with its sign
      and does not carry it.
 
-FQ1-FQ13 and FQ16-FQ22 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
+FQ1-FQ13 and FQ16-FQ23 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
 ``woof_quirk_corrections``): corrections of WRF 4.7.1 arithmetic that
 contradicts itself, each with its own key.  Like the findings above they are
 on in correct mode and off in exact mode (and in a strict WRF process).
@@ -235,6 +235,12 @@ FQ22 A two-way Kessler nest (mp_physics = 1) in a Thompson parent has no ice
      mp_physics).  The key leaves the parent what the nest lacks and holds the
      parent's microphysics on the fed-back columns
      (``nest_keeps_parent_ice``, woof.core.nest_held).
+FQ23 WRF-Chem's add_biogenics (bio_emiss_opt = 1, GUNTHER1) adds RADM2's
+     biogenic ket flux twice: once in its common block
+     (chem/module_emissions_anthropogenics.F:325) and again in the
+     CRIMECH-only block (:351-353), whose guard ``p_ket >=
+     param_first_scalar`` RADM2 also passes.  The key adds it once
+     (``bioemi_ket_added_once``, woof.core.chem_bioemi).
 
 MY2  MYNN's vertical transport loses or makes column water on three of its
      four generations.  GSD MYNN 4.1 (bl_mynn_version gsd_41, the HRRR
@@ -640,6 +646,15 @@ CORRECTIONS: tuple[Correction, ...] = (
         carriers=(("mp_physics", (1, 4)),),
     ),
     Correction(
+        finding="FQ23",
+        keys=("bioemi_ket_added_once",),
+        summary=(
+            "WRF-Chem's simple Guenther biogenics add RADM2's ket flux once, "
+            "where WRF's add_biogenics adds it in its common block and again "
+            "in its CRIMECH block"),
+        carriers=(("bio_emiss_opt", (1,)),),
+    ),
+    Correction(
         finding="MY2",
         keys=("mynn_column_mass",),
         summary=(
@@ -773,6 +788,8 @@ KEY_SCOPE: Mapping[str, tuple[str, tuple[int, ...]]] = {
     # FQ22: a Kessler or WSM5 nest (KEY_READ_WHEN); inert unless the nest
     # feeds back to a parent whose ice it cannot hold.
     "nest_keeps_parent_ice": ("mp_physics", (1, 4)),
+    # FQ23: the simple Guenther biogenics (bio_emiss_opt = 1, RADM2 sets).
+    "bioemi_ket_added_once": ("bio_emiss_opt", (1,)),
     # MY2: the MYNN PBL, off wrf_461 (KEY_GENERATIONS).
     "mynn_column_mass": ("bl_pbl_physics", (5,)),
     # MY3: the tendency kernel of the wrf_461/gsd_41 MYNN unit.

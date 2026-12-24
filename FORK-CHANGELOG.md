@@ -12,6 +12,31 @@ releases and is kept as upstream wrote it.
   through WRF's crown release; it is carried in checkpoints, labelled non-WRF in `fire-patch-receipt.json` and
   `fire-patch.nc`, and refused in exact mode. It used to be accepted and ignored. No default change.
 
+- New correction `bioemi_ket_added_once` (correct-mode FQ23, default on; off in exact mode). WRF-Chem's
+  `add_biogenics` (`bio_emiss_opt = 1`) adds RADM2's biogenic ketone (`ket`) flux twice: in its common block and
+  again in its CRIMECH-only block, whose guard RADM2 also passes. It is now added once. `bio_emiss_opt = 1` results
+  change in `ket` only, by exactly one add of its biogenic flux per step. Exact mode keeps WRF's double add, word
+  for word against WRF v4.8.1.
+- WRF-Chem Wesely gas dry deposition now takes its season from the day WRF hands it: the clock's current day
+  of year counted from 0 (`ijulian`), advancing through the run and the same after a restart. woof read the
+  run's start day counted from 1 and held it all run. **This changes chem results** wherever the two disagree on
+  the season (winter is day < 90 or > 270): runs that cross 1 April or 29 September (31 March and 28 September
+  in leap years) at 00Z, and runs that start on the day before either (31 March or 28 September, a day earlier in
+  leap years). Word for word against WRF v4.8.1's
+  clock (`external/esmf_time_f90`) and `module_dep_simple.F`, step by step over six cases.
+
+- WRF-Hydro opt-in: streamflow nudging with temporal and bias persistence (`temporalPersistence`, WRF-Hydro's
+  default, and `persistBias` with `maxAgePairsBiasPersist`, `minNumPairsBiasPersist`, `invDistTimeWeightBias`,
+  `biasWindowBeforeT0`, `noConstInterfBias`), as WRF-Hydro's nudging build runs them: each gauge keeps its last
+  `nLastObs` observations with the modelled flow, and a gauge's reach with no observation in reach takes the decaying
+  persisted nudge. The `nudgingLastObs` file is read at the start and written beside each HYDRO_RST file; woof
+  checkpoints carry the window. Graded bitwise against WRF 4.8.1's `hydro/` built with nudging (four coupled
+  variants and a restart case). Before this `temporalPersistence = .true.` was refused.
+- WRF-Hydro opt-in (WRF 4.8.1 tree): a named `diversions_file` is read as HYDRO_ini reads it, and `UDMP_OPT = 1`
+  Muskingum-Cunge reaches divert their upstream inflow as drive_CHANNEL_RSL does. As in WRF, the second and later
+  diversions' gauge names are read from the first's (netCDF-Fortran applies `start=(/i/)` to the string), and a name
+  read past the string length turns all diversions off; woof warns. Graded bitwise against WRF 4.8.1's `hydro/`.
+  Before this a named `diversions_file` was refused.
 - SFIRE crown fire, opt-in and non-WRF: `fire_crown = 1` ignites a fire-grid node's canopy when the surface
   fire-line intensity exceeds Van Wagner's (1977) critical intensity (canopy base height from
   `CANOPY_BASE_HEIGHT` or `fire_crown_cbh`, foliar moisture `fuelmc_c`). `fire_crown = 2` ignites it when the
@@ -286,6 +311,13 @@ releases and is kept as upstream wrote it.
   where layers are thin around the start of the downdraft: in 2 to 4 of 72 test columns with 80 layers below
   1.3 to 2 km, and from 400 evenly spaced levels. WRF's own formula overflows in these columns, and it still
   returns NaN in some of them at 400 levels or more. No other column changes.
+- Fix: the RRFS physics' Grell-Freitas cumulus on hex meshes (suite `hrrrv5` with
+  `config_convection_scheme = cu_grell_freitas_li`) could return NaN on thin layers in columns the native MPAS driver
+  finishes, the same fault as the WRF-route fix above. In 72 real columns it happened in 2 with 95 levels, 80 of them
+  in the lowest 1.3 km, and in 2 at 400 even levels. At 49 and 256 even levels no word changed. The scheme now matches
+  the native driver word for word in these columns, NaN included. Two diagnostics (in-cloud fraction and
+  reflectivity) follow another math library and are checked only for being finite where the native ones are. The
+  scheme also runs on Metal now; before, its kernel did not compile there.
 - Fix: Fu-Liou-Gu radiation (`ra_lw_physics = ra_sw_physics = 7`) wrote outside its workspace once that passed
   8 GiB: domains over about 140,000 columns at 50 levels, 88,000 at 80, 70,000 at 100 or 27,800 at 256.
   Do not trust earlier runs that large with this scheme. It now launches its columns in chunks of about
