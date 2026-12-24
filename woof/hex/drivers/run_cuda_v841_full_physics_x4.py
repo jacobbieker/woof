@@ -923,8 +923,10 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     # Re-derived for the merge of the fork onto WOOF 1.2.0: digest of the merged file.
     # Re-frozen 2026-12-15 (a radiation interval the timestep does not divide runs at WRF's nearest whole step): this
     # proof's interval divides its timestep, so its steps are unmoved. No card run of this proof.
+    # Re-frozen 2026-12-24 (refresh_les keys on the LES frame's closure_model for SMS-3DTKE, #1846): this proof runs
+    # config_les_model='none' and never calls refresh_les, so its steps are unmoved. No card run of this proof.
     "src/hexcore/cuda_arwen_physics_v841.py": (
-        "339c17fa03dfe61e10cef79ad98b0ae8e669b9530b75b6027284af1941610c0a"
+        "d8b39b66d44cc238a63c16a8bba5f54f5903ce976544a2430d8ee491cd8de7b3"
     ),
     # New pin 2026-10-05: the New Tiedtke row's seam (the frozen column-batch
     # class subclassed, driver built at cu_physics=16, raw cumulus momentum
@@ -992,8 +994,10 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     # config_les_model through les_v841.validate_les_selection, and the
     # forecast stack attaches cuda_les_v841 whenever a configuration selects
     # it, so the frozen lane's admission and execution depend on these bytes.
+    # Re-frozen 2026-12-24 (the sms_3dtke selector and label, #1846): this proof runs config_les_model='none',
+    # which validates and executes as before. No card run of this proof.
     "src/hexcore/les_v841.py": (
-        "cc828e44ba9a14739fa475c138ae09272fa3c33b89b9bafdbe2eaff7a84b78fb"
+        "d324b774fb1145c8bff030cd0c965b403a1c275a50cec0eeaa305ca6e7f6745a"
     ),
     "src/hexcore/cuda_les_v841.py": (
         "95a3560a9f3f4535a752f252bbf3f86d2acb2f5aa7fcadedc89b82bc82f5059b"
