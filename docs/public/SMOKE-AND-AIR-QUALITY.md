@@ -562,6 +562,10 @@ OpenAQ reader, in the seam variable `pm25_mass_concentration` (ug m-3).
   mass to option 4 RRTMG or RRTMGP radiation, including clear-sky fluxes.
   See [chemistry radiation feedback](../chem-radiation-feedback.md) for
   spectral assumptions, bulk-smoke composition and event qualification.
+- On the four WRF package sets (`radm2`, `radm2sorg`, `gocart_simple`, `dust`),
+  `chem_conv_tr = 1` (WRF's default) with no cumulus scheme (`cu_physics = 0`)
+  is refused by name, as WRF 4.8.1 stops that run (`chem_conv_tr=1 requires
+  cu_diag=1`): set `chem_conv_tr = 0`.
 - With a cumulus scheme on (grids coarser than about 4 km), set
   `chem_conv_tr = 0` as WRF requires, except under Grell-Devenyi (93) and
   Grell 3D (5, `cu_diag = 1`): there `chem_conv_tr = 1` (WRF's default) runs

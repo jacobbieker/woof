@@ -107,10 +107,14 @@ extern "C" __global__ void nmp_v842_col(int which, const NoahmpIOScalars* sc, co
 
 
 # ---------------------------------------------------------------------------------------------- the header's glue
-@lru_cache(maxsize=1)
-def glue_table() -> dict:
+#: the tree whose translation this module runs (column.HEADERS); rrfs_noahmp runs the same binding on the RRFSx fork's
+TREE = "mpas-v842"
+
+
+@lru_cache(maxsize=None)
+def glue_table(tree: str = TREE) -> dict:
     """The glue's pool fields (NMPPOOL_ ids, in enum order), NmpGlue members and the fields each entry writes."""
-    text = column.GENERATED.read_text()
+    text = column.HEADERS[tree].read_text()
     table = json.loads(re.search(r"^// NMP_GLUE_TABLE (.*)$", text, re.M).group(1))
     enum = text[text.index("enum NmpPoolField {"):]
     order = [m.group(1) for m in re.finditer(r"(NMPPOOL_\w+) = \d+,", enum[:enum.index("};")])]
@@ -132,9 +136,9 @@ def glue_table() -> dict:
     return table
 
 
-def glue_bytes(values: dict) -> np.ndarray:
+def glue_bytes(values: dict, tree: str = TREE) -> np.ndarray:
     """NmpGlue as bytes, from ``values`` (every member named; char members blank-padded as Fortran's)."""
-    table = glue_table()
+    table = glue_table(tree)
     out = bytearray(table["glue_size"])
     for name, ctype, count, offset in table["glue_layout"]:
         if name not in values:
@@ -149,17 +153,22 @@ def glue_bytes(values: dict) -> np.ndarray:
     return np.frombuffer(bytes(out), dtype=np.uint8)
 
 
-def kernels(device: int = 0):
-    return column.module(device, KERNELS)
+def kernels(device: int = 0, tree: str = TREE):
+    return column.module(device, KERNELS, column.HEADERS[tree])
+
+
+@lru_cache(maxsize=None)
+def layout(tree: str = TREE) -> column.Layout:
+    return column.Layout(column.HEADERS[tree].read_text())
 
 
 # ---------------------------------------------------------------------------------------------- NoahmpIO on the device
 class NoahmpState:
     """MPAS's mpas_noahmp for the run: NoahmpIO's scalars, arenas and descriptors on the device."""
 
-    def __init__(self, members: dict, cp):
-        self.cp = cp
-        lay = self.layout = column.Layout()
+    def __init__(self, members: dict, cp, tree: str = TREE):
+        self.cp, self.tree = cp, tree
+        lay = self.layout = layout(tree)
         scalars = bytearray(lay.size)
         from .kernels.noahmp_v5_init import STATIC
         for name, (offset, ctype, count) in lay.offsets.items():
@@ -232,9 +241,9 @@ def _member(name, kind, lb, value):
 class PoolArenas:
     """The glue's pool fields as NoahmpIO-layout arenas: Fortran order, lower bounds 1 (``NmpPools``)."""
 
-    def __init__(self, fields: dict, cp):
+    def __init__(self, fields: dict, cp, tree: str = TREE):
         """``fields``: NMPPOOL_ id -> the field's array (Fortran dimension order, any memory order), or None."""
-        table = glue_table()
+        table = glue_table(tree)
         self.cp, self.fields = cp, fields
         desc = np.zeros((max(len(table["order"]), 1), 7), dtype=np.int32)
         sizes = {"f": 0, "i": 0}
@@ -279,7 +288,7 @@ def _launch(state: NoahmpState, pools: PoolArenas, glue: np.ndarray, *, entry: s
     """One glue entry on the device: 'init' (noahmp_init), 'from' (lsm_noahmp_fromMPAS) or 'step' (prologue,
     columns, toMPAS).  Returns the device stop words (one per column, 0: none)."""
     cp = state.cp
-    mod = kernels()
+    mod = kernels(tree=state.tree)
     ncol = state.ite - state.its + 1
     g = cp.asarray(glue)
     common = (state.scalars, state.desc, state.f, state.i, state.d, pools.desc, pools.f, pools.i, g)
@@ -325,7 +334,11 @@ def _glue_values(configs, *, xice_threshold, calendar, itimestep, dt, index_qv, 
 
 
 def _table(native, name):
-    return native.get_table("mpas_atmphys_manager." + name)[0][()]
+    found = native.get_table("mpas_atmphys_manager." + name)
+    if found is None:
+        # the RRFS fork's framework returns None for a table not set yet (v8.4.2's raises KeyError)
+        raise KeyError(name)
+    return found[0][()]
 
 
 def _calendar(native) -> dict:
@@ -341,9 +354,9 @@ def _calendar(native) -> dict:
     return out
 
 
-def _pool_fields(get, configs, *, entries) -> dict:
+def _pool_fields(get, configs, *, entries, tree: str = TREE) -> dict:
     """NMPPOOL_ id -> array, through ``get(pool, field)`` (None when absent), for the glue ``entries``."""
-    table = glue_table()
+    table = glue_table(tree)
     wanted = set()
     for entry in entries:
         wanted |= set(table["reads"].get(entry, ())) | set(table["written"].get(entry, ()))
@@ -367,7 +380,7 @@ def _pool_fields(get, configs, *, entries) -> dict:
     return out
 
 
-def init_lsm_noahmp(get, configs, *, dims, llanduse, dt, calendar, xice_threshold, cp) -> NoahmpState:
+def init_lsm_noahmp(get, configs, *, dims, llanduse, dt, calendar, xice_threshold, cp, tree: str = TREE) -> NoahmpState:
     """init_lsm_noahmp (mpas_atmphys_lsm_noahmpinit.F:31-95) on the pools ``get(pool, field)`` returns (arrays in
     Fortran dimension order, solve cells; None when absent), which it updates in place.  Returns MPAS's mpas_noahmp.
 
@@ -385,42 +398,89 @@ def init_lsm_noahmp(get, configs, *, dims, llanduse, dt, calendar, xice_threshol
     members = host_init.default_state(its=1, ite=ncs, kts=1, kte=int(dims["nVertLevels"]),
                                       nsoil=int(dims["nSoilLevels"]), nsnow=int(dims["nSnowLevels"]),
                                       options=options, llanduse=llanduse, undefined_locals={"irri": 0.0},
-                                      allocated_undefined="zero")
-    state = NoahmpState(members, cp)
+                                      allocated_undefined="zero", wrf_hydro=tree in HYDRO_TREES)
+    state = NoahmpState(members, cp, tree)
     values = _glue_values(configs, xice_threshold=xice_threshold, calendar=calendar, itimestep=0, dt=dt,
                           index_qv=configs["__index_qv"], nsoilcomps=dims.get("nSoilComps", 0))
-    fields = _pool_fields(get, configs, entries=("noahmp_init",))
-    pools = PoolArenas(fields, cp)
+    fields = _pool_fields(get, configs, entries=("noahmp_init",), tree=tree)
+    pools = PoolArenas(fields, cp, tree)
     pools.gather()
-    extra = dict(dims=dict(dims), options=options, llanduse=llanduse)
-    _capture("init", state=None, pools=fields, after=False, values=values, extra=extra)
-    stops = _launch(state, pools, glue_bytes(values), entry="init")
+    extra = dict(dims=dict(dims), options=options, llanduse=llanduse, tree=tree)
+    _capture("init", state=None, pools=fields, after=False, values=values, extra=extra, tree=tree)
+    stops = _launch(state, pools, glue_bytes(values, tree), entry="init")
     words = cp.asnumpy(stops)
     if words.any():
         raise RuntimeError(f"MPAS Noah-MP init stopped (NoahmpInitMain STOP word {int(words.max())})")
-    pools.scatter(glue_table()["written"]["noahmp_init"])
-    _capture("init", state=state, pools=fields, after=True, values=values, extra=extra)
+    pools.scatter(glue_table(tree)["written"]["noahmp_init"])
+    _capture("init", state=state, pools=fields, after=True, values=values, extra=extra, tree=tree)
     return state
 
 
-def driver_lsm_noahmp(state: NoahmpState, fields: dict, values: dict):
+def driver_lsm_noahmp(state: NoahmpState, fields: dict, values: dict, hydro: dict | None = None):
     """driver_lsm_noahmp (mpas_atmphys_driver_lsm_noahmp.F:1050-1080): lsm_noahmp_fromMPAS, NoahmpDriverMain,
-    lsm_noahmp_toMPAS on ``fields`` (NMPPOOL_ id -> array, updated in place).  Returns the device stop words."""
-    cp = state.cp
-    pools = PoolArenas(fields, cp)
+    lsm_noahmp_toMPAS on ``fields`` (NMPPOOL_ id -> array, updated in place).  Returns the device stop words.
+
+    ``hydro`` (the -DWRF_HYDRO translation only): the WRF-Hydro exchange planes (woof.wrf_hydro_route.LSM_PLANES[4],
+    float32 rows over the solve cells).  sfcheadrt is NoahmpIO's before the step (WaterVarInTransfer reads it); the
+    step's infxsrt, soldrain and qtiledrain (WaterVarOutTransfer) are handed back.  MPAS's glue binds none of them
+    to a pool: the planes are the coupling's, as WRF's are its driver's."""
+    cp, tree = state.cp, state.tree
+    if (hydro is not None) != (tree in HYDRO_TREES):
+        raise ValueError(f"WRF-Hydro planes need the -DWRF_HYDRO translation and it needs them (tree {tree!r}, "
+                         f"planes {'given' if hydro is not None else 'absent'})")
+    if hydro is not None:
+        _hydro_in(state, hydro)
+    pools = PoolArenas(fields, cp, tree)
     pools.gather()
     step = int(values["itimestep"])
-    _capture("step", state=state, pools=fields, after=False, values=values, itimestep=step)
-    glue = glue_bytes(values)
+    _capture("step", state=state, pools=fields, after=False, values=values, itimestep=step, tree=tree)
+    glue = glue_bytes(values, tree)
     stops = _launch(state, pools, glue, entry="from")
     stops = cp.maximum(stops, _launch(state, pools, glue, entry="step"))
-    pools.scatter(glue_table()["written"]["lsm_noahmp_tompas"])
-    _capture("step", state=state, pools=fields, after=True, values=values, itimestep=step)
+    pools.scatter(glue_table(tree)["written"]["lsm_noahmp_tompas"])
+    if hydro is not None:
+        _hydro_out(state, hydro)
+    _capture("step", state=state, pools=fields, after=True, values=values, itimestep=step, tree=tree)
     return stops
 
 
-def initialize(framework) -> None:
+#: the translations built with -DWRF_HYDRO, and the NoahmpIO arrays each plane is
+HYDRO_TREES = ("mpas-v842-wrf-hydro",)
+HYDRO_IN = ("sfcheadrt",)
+HYDRO_OUT = ("infxsrt", "soldrain", "qtiledrain")
+
+
+def _hydro_word(state, name, ncells):
+    which, offset, shape, _lb, _kind = state.arrays[name]
+    if which != "f" or shape != (ncells,):
+        raise ValueError(f"NoahmpIO%{name}: {which} {shape}, not a binary32 row of {ncells} cells")
+    return state.f[offset:offset + ncells]
+
+
+def _hydro_plane(hydro, name, ncells):
+    plane = hydro[name].reshape(-1)
+    if plane.size < ncells:
+        raise ValueError(f"WRF-Hydro plane {name} has {plane.size} cells, the land surface {ncells}")
+    return plane[:ncells]
+
+
+def _hydro_in(state, hydro):
+    ncells = state.ite - state.its + 1
+    for name in HYDRO_IN:
+        _hydro_word(state, name, ncells)[...] = state.cp.asarray(_hydro_plane(hydro, name, ncells), state.cp.float32)
+
+
+def _hydro_out(state, hydro):
+    ncells = state.ite - state.its + 1
+    for name in HYDRO_OUT:
+        _hydro_plane(hydro, name, ncells)[...] = _hydro_word(state, name, ncells)
+
+
+def initialize(framework, *, tree: str = TREE, dt=None) -> None:
     """init_lsm_noahmp on the ported framework (FrameworkInitialization.physics_init's land-surface step).
+
+    ``tree`` names the translation (rrfs_noahmp: the RRFSx fork's); ``dt`` the step noahmp_init stores as dtbl when
+    the caller decides it (None: this route's, below).
 
     THE BREAKAGE THIS PREVENTS: without it the resident land-surface slot would start from an unset NoahmpIO
     (MPAS's mpas_noahmp), and the Noah-MP pools (diag_physics_noahmp, output_noahmp) would hold the init file's
@@ -428,9 +488,15 @@ def initialize(framework) -> None:
     fi = framework
     c, d = fi.configs, fi.dimensions
     ncs = int(d["nCellsSolve"])
-    # noahmpinit.F:289 dtbl = the clock's time step; RP6 (correct mode): dt_pbl, the land surface's interval
-    dt = (fi.native.get_variable("dt_pbl")[0][()] if fi.session.config.correct("RP6")
-          else np.float32(float(fi.native.clock_state.dt)))
+    if tree == TREE:
+        from woof.wrf_hydro_route import configured
+        if configured() is not None:
+            # --wrf-hydro: physics_noahmp as a -DWRF_HYDRO build compiles it (the exchange planes in NoahmpIO)
+            tree = HYDRO_TREES[0]
+    if dt is None:
+        # noahmpinit.F:289 dtbl = the clock's time step; RP6 (correct mode): dt_pbl, the land surface's interval
+        dt = (fi.native.get_variable("dt_pbl")[0][()] if fi.session.config.correct("RP6")
+              else np.float32(float(fi.native.clock_state.dt)))
     configs = dict(c)
     configs["__index_qv"] = int(fi.session.layout.indices["state", "index_qv"])
     host = {}
@@ -448,9 +514,10 @@ def initialize(framework) -> None:
     provider = fi.session.device_pools
     state = init_lsm_noahmp(get, configs, dims=dims, llanduse=fi.native.get_text_field("sfc_input", "mminlu").strip(),
                             dt=dt, calendar=_calendar(fi.native),
-                            xice_threshold=fi.native.get_variable("xice_threshold")[0][()], cp=provider.cp)
-    for ident in glue_table()["written"]["noahmp_init"]:
-        row = glue_table()["pools"][ident]
+                            xice_threshold=fi.native.get_variable("xice_threshold")[0][()], cp=provider.cp,
+                            tree=tree)
+    for ident in glue_table(tree)["written"]["noahmp_init"]:
+        row = glue_table(tree)["pools"][ident]
         if (row["pool"], row["field"]) in host:
             fi.write(row["pool"], row["field"], host[row["pool"], row["field"]], count=ncs)
     provider.noahmp_v842_state = state
@@ -472,12 +539,20 @@ def bind_forecast(provider, call) -> dict:
         except KeyError:
             return None
 
-    fields = _pool_fields(get, configs, entries=("lsm_noahmp_frommpas", "lsm_noahmp_tompas"))
+    fields = _pool_fields(get, configs, entries=("lsm_noahmp_frommpas", "lsm_noahmp_tompas"), tree=state.tree)
     values = _glue_values(configs, xice_threshold=provider["scalar_state"]["xice_threshold"],
                           calendar=_calendar(provider.native), itimestep=call.itimestep, dt=state_dt(state),
                           index_qv=configs["__index_qv"],
                           nsoilcomps=provider.session.layout.dimensions.get("nSoilComps", 0))
-    return dict(state=state, fields=fields, values=values)
+    bound = dict(state=state, fields=fields, values=values)
+    coupling = getattr(provider.session, "wrf_hydro_service", None)
+    if coupling is not None:
+        # --wrf-hydro (woof.hex.mpasphys.wrf_hydro_v842): the routing's planes, attached at the first call on the
+        # pools as they stand (MPAS's soil layers, the dominant land use and soil class)
+        soil = {name: get("sfc_input", name) for name in ("smois", "sh2o", "ivgtyp", "isltyp", "dzs")}
+        soil = {name: a for name, a in soil.items() if a is not None}   # dzs is optional to the attach
+        bound["hydro"] = coupling.planes(provider, soil)
+    return bound
 
 
 def state_dt(state):
@@ -489,7 +564,7 @@ def state_dt(state):
 def forecast_callback(call):
     """The land-surface slot: driver_lsm_noahmp on the bound resident pools; a STOP refuses the run (deferred)."""
     bound = call.pools
-    stops = driver_lsm_noahmp(bound["state"], bound["fields"], bound["values"])
+    stops = driver_lsm_noahmp(bound["state"], bound["fields"], bound["values"], hydro=bound.get("hydro"))
     from woof.hex.mpasphys.deferred_checks_v842 import defer
     defer(stops, "MPAS Noah-MP stopped a column (STOP word {value})", error=RuntimeError)
     return stops
@@ -501,7 +576,7 @@ def _capture_dir():
     return Path(path) if path else None
 
 
-def _capture(kind, *, state, pools, after, values, itimestep=0, extra=None):
+def _capture(kind, *, state, pools, after, values, itimestep=0, extra=None, tree: str = TREE):
     """WOOF_NOAHMP_V5_CAPTURE=DIR: NoahmpIO, the glue's pools and NmpGlue's values around each call, in
     oracle/dump.py's format, for the oracle replay (oracle/replay.py).  Off by default: nothing is read back."""
     directory = _capture_dir()
@@ -512,7 +587,7 @@ def _capture(kind, *, state, pools, after, values, itimestep=0, extra=None):
     tag = f"{kind}{itimestep:06d}-{'after' if after else 'before'}"
     if state is not None:
         dump.write(directory / f"{tag}.noahmpio.dump", state.members())
-    table = glue_table()
+    table = glue_table(tree)
     out = {}
     for ident, a in pools.items():
         row = table["pools"][ident]
@@ -552,6 +627,10 @@ def _register():
     # driver_seaice's sf_noahmp case (mpas_atmphys_driver_seaice.F:519), the derived seaice row's existing slot
     resident_v842.register_resident_scheme("seaice", SCHEME)
     framework_init_v842.register_land_surface_init(SCHEME, initialize)
+    # --wrf-hydro on this route (wrf_hydro_v842): WRF's Noah-MP planes (sf_surface_physics = 4) on the -DWRF_HYDRO
+    # translation
+    from woof.hex.mpasphys import wrf_hydro_v842
+    wrf_hydro_v842.register_scheme(SCHEME, 4, "sf_noahmp (Noah-MP v5.0, MPAS v8.4.2's physics_noahmp, -DWRF_HYDRO)")
 
 
 _register()

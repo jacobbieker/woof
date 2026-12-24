@@ -22,6 +22,7 @@ Fields (MPAS style lower case of WRF's name)::
     rel_vort_max01 REL_VORT_MAX01 s-1  the same below 1 km AGL
     t2max      T2MAX       K       max 2 m temperature
     t2min      T2MIN       K       min 2 m temperature
+    w_mean     W_MEAN      m s-1   interval mean of the column-mean w over p/psfc 0.5-0.8 (a WOOF definition)
 
 Nothing is re-derived: the WRF 4.7.1 module_diag_nwp.F windows run through the WRF route's own kernels
 (woof/core/kernels/nwp_windows.cu via ``nwp_prepare_resident``/``nwp_window_resident``, and
@@ -52,7 +53,19 @@ Definitional differences from the WRF route:
   (vertex vorticity kite-averaged to the cell, mpas_convective_diagnostics.F) and WRF's finite-difference
   ``cal_helicity`` needs the structured grid's staggered metrics; the optional 0-1/0-2/0-3 km layers are
   woof.hex.uh_layers.
-* W_MEAN is not published: WRF averages w over eta 0.5-0.8 and MPAS has no eta coordinate.
+* W_MEAN is a WOOF definition, not MPAS's (MPAS-A v8.4.2 has no W_MEAN) and not WRF's word for word (WRF selects
+  its full levels by eta, which a height-coordinate mesh does not have).  WRF 4.7.1 module_diag_nwp.F:315-365
+  sums w over the full levels with ``znw`` in [0.5, 0.8], adds that column mean to W_MEAN every step and divides by
+  the interval's step count on the step before the write.  Here the full levels are the ones whose interface pressure
+  over the column's surface interface pressure, ``p8w(k) / p8w(1)``, is in [0.5, 0.8] (both ends included, the
+  comparison WRF makes on ``znw``): the closest match to WRF's dry hydrostatic eta.  ``p8w`` is WRF's phy_prep
+  interface pressure on the mesh column (module_big_step_utilities_em.F:4861-4936: the ``fzm``/``fzp`` weights
+  inside, the height extrapolations at the surface and the top; every product and sum rounded on its own).  The rest
+  is WRF's: each step adds ``(sum of w over the layer, bottom up) / (number of levels in it)``, and the published
+  word is that sum divided by the number of steps folded in the interval (WRF's ``w_mean / idump``; counted, so it
+  holds under an adaptive step too), reset after the frame that carries it.  A column with no level in the layer
+  takes WRF's 0/0.  The history attribute ``definition`` says it is WOOF's.  Computed only when a stream due in the
+  run carries ``w_mean``.
 * REFDM10C_MAX is the WRF route's gsd diagnostics kernel (woof/core/kernels/gsd_diagnostics.cu ``gsd_columns``,
   HRRR module_diag_gsd.F) run on the mesh columns, one cell per column, written word for word as WRF's: the
   reflectivity is the kernel's own Rayleigh sum of qr, qs and qg (``gd_refl``, not ``refl10cm``), interpolated
@@ -111,6 +124,8 @@ _ROWS = (
     ("hail_max2d", "HAIL_MAX2D", "m", "Maximum PSD hail diameter in column"),
     ("t2max", "T2MAX", "K", "Maximum 2 m temperature in history interval"),
     ("t2min", "T2MIN", "K", "Minimum 2 m temperature in history interval"),
+    ("w_mean", "W_MEAN", "m s-1",
+     "Mean vertical velocity between p/psfc 0.5 and 0.8 in history interval (WOOF definition, not MPAS)"),
 )
 FIELDS: dict[str, dict[str, Any]] = {
     name: {"type": "real", "dimensions": ["nCells", "Time"],
@@ -119,6 +134,10 @@ FIELDS: dict[str, dict[str, Any]] = {
            "gates": [PACKAGE + (";afwa_severe_opt" if name in ("wspd10max", "w_up_max", "w_dn_max") else "")]}
     for name, wrf, units, description in _ROWS}
 NAMES = tuple(FIELDS)
+#: W_MEAN's layer is WOOF's, so its history attributes say so (module docstring).
+W_MEAN_DEFINITION = ("WOOF definition (not MPAS-A v8.4.2, which has no W_MEAN): WRF 4.7.1 nwp_diagnostics W_MEAN "
+                     "with the full levels where p8w/p8w(surface) is in [0.5, 0.8] in place of WRF's eta 0.5-0.8")
+FIELDS["w_mean"]["attrs"]["definition"] = W_MEAN_DEFINITION
 
 #: MPAS config_microp_scheme -> the mp_physics number WRF's PSD hail leaf (nwp_hail.py) takes.
 HAIL_MP = {"mp_thompson": 8, "mp_thompson_aerosols": 28, "mp_wsm6": 6}
@@ -130,6 +149,85 @@ _NO_RESET_MINUTES = 1_000_000
 _G = np.float32(9.81)
 #: The fields of the relative-vorticity fold (WRF's two outputs of gsd_vorticity_fold).
 REL_VORT_NAMES = ("rel_vort_max", "rel_vort_max01")
+#: The checkpoint key of W_MEAN's step count (the interval's folds so far).
+W_MEAN_STEPS = "w_mean_steps"
+
+# W_MEAN (module docstring): WRF phy_prep's interface pressure on the mesh column (PH = 0, PHB = 9.81 * zgrid), the
+# full levels with p8w(k) / p8w(1) in [0.5, 0.8], and WRF's per-step fold of the layer's column mean.  Every operation
+# rounds on its own (no contraction), so the host reference (w_mean_reference) is word for word.
+W_MEAN_SOURCE = r'''
+extern "C" __global__ void nwp_w_mean_fold(
+    const int n, const int nl, const float* __restrict__ p, const float* __restrict__ phb,
+    const float* __restrict__ fnm, const float* __restrict__ fnp, const float* __restrict__ w,
+    float* __restrict__ pw, float* __restrict__ acc)
+{
+    const int c = blockDim.x * blockIdx.x + threadIdx.x;
+    if (c >= n) return;
+    const float g = 9.81f;
+    const long long N = n;
+    // the surface interface: phy_prep's height extrapolation from the two lowest mass levels
+    float z0 = __fdiv_rn(phb[c], g);
+    float za = __fdiv_rn(phb[N + c], g), zb = __fdiv_rn(phb[2 * N + c], g);
+    float z1 = __fmul_rn(0.5f, __fadd_rn(z0, za)), z2 = __fmul_rn(0.5f, __fadd_rn(za, zb));
+    float w1 = __fdiv_rn(__fsub_rn(z0, z2), __fsub_rn(z1, z2)), w2 = __fsub_rn(1.0f, w1);
+    const float bottom = __fadd_rn(__fmul_rn(w1, p[c]), __fmul_rn(w2, p[N + c]));
+    pw[c] = bottom;
+    for (int k = 1; k < nl; k++)
+        pw[k * N + c] = __fadd_rn(__fmul_rn(fnm[k], p[k * N + c]), __fmul_rn(fnp[k], p[(k - 1) * N + c]));
+    // the top interface: the log-linear extrapolation from the two highest mass levels
+    z0 = __fdiv_rn(phb[nl * N + c], g);
+    za = __fdiv_rn(phb[(nl - 1) * N + c], g);
+    zb = __fdiv_rn(phb[(nl - 2) * N + c], g);
+    z1 = __fmul_rn(0.5f, __fadd_rn(z0, za));
+    z2 = __fmul_rn(0.5f, __fadd_rn(za, zb));
+    w1 = __fdiv_rn(__fsub_rn(z0, z2), __fsub_rn(z1, z2));
+    w2 = __fsub_rn(1.0f, w1);
+    pw[nl * N + c] = expf(__fadd_rn(__fmul_rn(w1, logf(p[(nl - 1) * N + c])),
+                                    __fmul_rn(w2, logf(p[(nl - 2) * N + c]))));
+    float mean = 0.0f, count = 0.0f;
+    for (int k = 0; k <= nl; k++) {
+        const float r = __fdiv_rn(pw[k * N + c], bottom);
+        if (r >= 0.5f && r <= 0.8f) {
+            mean = __fadd_rn(mean, w[k * N + c]);
+            count = __fadd_rn(count, 1.0f);
+        }
+    }
+    acc[c] = __fadd_rn(acc[c], __fdiv_rn(mean, count));
+}
+'''
+
+
+def w_mean_reference(p, phb, fnm, fnp, w, acc):
+    """The host words of one ``nwp_w_mean_fold`` step: (interface pressure (nl + 1, n), the new accumulator).
+
+    ``p`` (nl, n), ``phb`` and ``w`` (nl + 1, n), ``fnm``/``fnp`` (nl,), ``acc`` (n,), all float32.  The top
+    interface uses NumPy's float32 log/exp (a device's ``logf``/``expf`` may differ there in the last places, Metal's
+    by tens of units; the top is far above any layer of 0.5-0.8 of the surface pressure, so the W_MEAN words do not
+    depend on it)."""
+    f = np.float32
+    p, phb, w = (np.asarray(a, dtype=f) for a in (p, phb, w))
+    fnm, fnp, acc = (np.asarray(a, dtype=f) for a in (fnm, fnp, acc))
+    nl = p.shape[0]
+    g = f(9.81)
+    z = phb / g
+    pw = np.empty((nl + 1, p.shape[1]), f)
+    z1, z2 = f(0.5) * (z[0] + z[1]), f(0.5) * (z[1] + z[2])
+    w1 = (z[0] - z2) / (z1 - z2)
+    bottom = w1 * p[0] + (f(1) - w1) * p[1]
+    pw[0] = bottom
+    pw[1:nl] = fnm[1:nl, None] * p[1:nl] + fnp[1:nl, None] * p[:nl - 1]
+    z1, z2 = f(0.5) * (z[nl] + z[nl - 1]), f(0.5) * (z[nl - 1] + z[nl - 2])
+    w1 = (z[nl] - z2) / (z1 - z2)
+    pw[nl] = np.exp(w1 * np.log(p[nl - 1]) + (f(1) - w1) * np.log(p[nl - 2]))
+    mean = np.zeros(p.shape[1], f)
+    count = np.zeros(p.shape[1], f)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        for k in range(nl + 1):
+            r = pw[k] / bottom
+            inside = (r >= f(0.5)) & (r <= f(0.8))
+            mean = np.where(inside, mean + w[k], mean)
+            count = np.where(inside, count + f(1), count)
+        return pw, (acc + mean / count).astype(f)
 
 # gsd_vorticity_fold (woof/core/kernels/gsd_helicity.cu, HRRR cal_helicity) on MPAS's cell vorticity: the vertex
 # relative vorticity kite-averaged to the cell (woof.hex.uh_layers' average, its CSR plan), then WRF's fold with
@@ -263,7 +361,7 @@ class NwpDiagnosticsModule:
         self.rho = cp.zeros((self.nl, nc), dtype=f32)
         self.fnm = cp.ascontiguousarray(self._get("mesh", "fzm")[:self.nl], dtype=f32)
         self.fnp = cp.ascontiguousarray(self._get("mesh", "fzp")[:self.nl], dtype=f32)
-        self.znw = cp.zeros(self.nl + 1, dtype=f32)     # no eta: W_MEAN is not published
+        self.znw = cp.zeros(self.nl + 1, dtype=f32)     # no eta: W_MEAN is this module's own fold (w_mean_fold)
         self.ph = cp.zeros((self.nl + 1, nc), dtype=f32)
         self.m10 = utils.stream_inclusion_count("refdm10c_max", Direction.OUTPUT) > 0
         if self.m10:
@@ -273,6 +371,11 @@ class NwpDiagnosticsModule:
             self.gsd_msft = cp.ones(nc, dtype=f32)
             self.gsd_pw = cp.zeros((self.nl + 1, nc), dtype=f32)
             self.gsd_out = [cp.zeros(nc, dtype=f32) for _ in range(21)]
+        # W_MEAN: the fold's kernel and its interface-pressure words, only when a stream carries the field
+        self.w_mean_kernel, self.w_mean_steps = None, 0
+        if utils.stream_inclusion_count("w_mean", Direction.OUTPUT) > 0:
+            self.w_mean_kernel = cp.RawKernel(W_MEAN_SOURCE, "nwp_w_mean_fold")
+            self.w_mean_pw = cp.zeros((self.nl + 1, nc), dtype=f32)
         self.rel_vort = None
         if any(utils.stream_inclusion_count(n, Direction.OUTPUT) > 0 for n in REL_VORT_NAMES):
             self.rel_vort = self._rel_vort_fold()
@@ -376,6 +479,10 @@ class NwpDiagnosticsModule:
                        **{k: v.reshape(nl, 1, nc) for k, v in kw.items() if v is not None})
         if self.m10:
             self._minus10c(w, phb, p, alt, qv, u10, v10)
+        if self.w_mean_kernel is not None:
+            self.w_mean_kernel(grid, (128,), (i32(nc), i32(nl), p, phb, self.fnm, self.fnp, w, self.w_mean_pw,
+                                              acc["w_mean"]))
+            self.w_mean_steps += 1
         if self.rel_vort is not None:
             # the step's vertex vorticity: the owner solves it before every fold (flush / before_write)
             self.rel_vort.fold(self.owner.buffer("diag", "vorticity")[:nl], zgrid, acc["rel_vort_max"],
@@ -427,6 +534,9 @@ class NwpDiagnosticsModule:
             value = self.acc[name]
             if name in ("t2max", "t2min"):
                 value = cp.where(cp.isfinite(value), cp.add(value, f32(273)), f32(0))
+            elif name == "w_mean":
+                # WRF's w_mean / idump: the interval's sum over the steps folded in it
+                value = cp.divide(value, f32(self.w_mean_steps)) if self.w_mean_steps else cp.zeros_like(value)
             self.owner.buffer("diag", name)[:nc] = value
 
     def reset(self):
@@ -437,12 +547,18 @@ class NwpDiagnosticsModule:
             self.acc[name][...] = (-np.inf if name == "t2max" else np.inf if name == "t2min" else 0.0)
         if {"u10max", "v10max", "wspd10max"} & set(names):
             self.scratch["g_wspd"][...] = f32(0)
+        if "w_mean" in names:
+            self.w_mean_steps = 0
 
     # -- checkpoint continuation -----------------------------------------------------------------------
     def state(self):
         cp = self.cp
         out = {STATE_PREFIX + name: cp.asnumpy(value) for name, value in self.acc.items()}
         out[STATE_PREFIX + "g_wspd"] = cp.asnumpy(self.scratch["g_wspd"])
+        if self.w_mean_kernel is not None:
+            # one word per cell (the same count everywhere), so a partitioned run's continuation assembles it
+            # like every other accumulator
+            out[STATE_PREFIX + W_MEAN_STEPS] = np.full(self.nc, self.w_mean_steps, dtype=np.int32)
         return out
 
     def resume(self, state):
@@ -450,6 +566,10 @@ class NwpDiagnosticsModule:
             if not key.startswith(STATE_PREFIX):
                 continue
             name = key[len(STATE_PREFIX):]
+            if name == W_MEAN_STEPS:
+                words = np.asarray(value).reshape(-1)
+                self.w_mean_steps = int(words[0]) if words.size else 0
+                continue
             target = self.acc.get(name, self.scratch.get(name))
             if target is not None:
                 target[...] = self.cp.asarray(value).reshape(target.shape)

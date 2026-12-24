@@ -1824,7 +1824,7 @@ class RunConfig:
     #: washout (wetdep_ls), 1 aqueous scavenging (refused: needs a mechanism).
     wetscav_onoff: int = 0
     #: WRF ``&chem chem_conv_tr`` (registry.chem:3816, default 1): subgrid
-    #: convective transport of chem.  Read only with a cumulus scheme on.
+    #: convective transport of chem.  1 with no cumulus scheme is refused, as WRF 4.8.1 stops it.
     chem_conv_tr: int = 1
     #: WRF ``&chem vertmix_onoff`` (registry.chem:3832, default 1).
     vertmix_onoff: int = 1

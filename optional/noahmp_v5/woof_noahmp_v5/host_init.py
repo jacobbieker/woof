@@ -619,9 +619,13 @@ def table_text(table: Path | None = None) -> str:
     return raw.decode("ascii")
 
 
+#: NoahmpIO's WRF_HYDRO arrays (NoahmpIOVarType.F90:106-112), allocated on its:ite and zeroed only in that build
+WRF_HYDRO_ARRAYS = ("infxsrt", "sfcheadrt", "soldrain", "qtiledrain", "zwatble2d")
+
+
 def default_state(*, its: int, ite: int, kts: int, kte: int, nsoil: int, nsnow: int, options: dict[str, int],
                   llanduse: str, table: Path | None = None, undefined_locals: Mapping[str, object] | None = None,
-                  allocated_undefined: str = "raise") -> dict[str, Member]:
+                  allocated_undefined: str = "raise", wrf_hydro: bool = False) -> dict[str, Member]:
     """NoahmpIO after MPAS's noahmp_read_dimensions, noahmp_read_namelist, NoahmpIOVarInitDefault,
     ``llanduse = mminlu`` and NoahmpReadTable, as gfortran leaves it: every member the routines name (allocated
     arrays with their Fortran lower bounds; scalars, the *_TABLE scalars and llanduse), name -> :class:`Member`.
@@ -638,6 +642,10 @@ def default_state(*, its: int, ite: int, kts: int, kte: int, nsoil: int, nsnow: 
     allocates gddxy, grainxy, nonriverxy, rechclim and rivermask and assigns none of their words: their contents
     are ALLOCATE's memory): "raise" (the default) raises :class:`Undefined` naming them, "omit" leaves them out of
     the result, "zero" returns them as zero words.
+
+    ``wrf_hydro``: NoahmpIOVarInitDefault as a -DWRF_HYDRO build compiles it, which also allocates infxsrt,
+    sfcheadrt, soldrain, qtiledrain and zwatble2d on its:ite and sets them to 0.0 (NoahmpIOVarInitMod.F90:457-463,
+    842-848).
     """
     if allocated_undefined not in ("raise", "omit", "zero"):
         raise ValueError(f"allocated_undefined={allocated_undefined!r}")
@@ -670,6 +678,9 @@ def default_state(*, its: int, ite: int, kts: int, kte: int, nsoil: int, nsnow: 
     if never and allocated_undefined == "raise":
         raise Undefined(f"allocated but never assigned by NoahmpIOVarInitDefault/NoahmpReadTable: {never} "
                         "(allocated_undefined='omit' or 'zero' to accept)")
+    if wrf_hydro:
+        for name in WRF_HYDRO_ARRAYS:
+            out[name] = Member(name, 1, [its], np.zeros(ite - its + 1, np.float32))
     unused = set(m.undefined_locals) - m.used_undefined
     if unused:
         raise ValueError(f"undefined_locals names {sorted(unused)}, which the table defines or nothing copies")

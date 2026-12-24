@@ -20,6 +20,12 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 KERNELS = HERE / "kernels"
 GENERATED = KERNELS / "noahmp_v5.cuh"
+#: the translation of each upstream tree (tools/translate.py --tree): MPAS v8.4.2's, and the RRFSx fork's where its
+#: physics_noahmp or glue differs in words (rrfs_noahmp.py says which fork commit runs which)
+HEADERS = {"mpas-v842": GENERATED, "rrfs-1d6e370e": KERNELS / "noahmp_v5_rrfs_1d6e370e.cuh",
+           # MPAS v8.4.2's physics_noahmp built with -DWRF_HYDRO (tools/translate.py --wrf-hydro): the WRF-Hydro
+           # exchange planes in NoahmpIO (noahmp_v842's --wrf-hydro coupling)
+           "mpas-v842-wrf-hydro": KERNELS / "noahmp_v5_wrf_hydro.cuh"}
 #: woof's shared math headers, in the order they depend on each other
 SHARED_HEADERS = ("glibc_flt32.cuh", "glibc_trig_flt32.cuh", "glibc_flt64.cuh", "sfire_libm.cuh", "corem_log10f.cuh")
 CUDA_OPTIONS = ("--std=c++17", "--fmad=false", "--prec-div=true", "--prec-sqrt=true", "--ftz=false")
@@ -56,11 +62,11 @@ def _shared(name: str) -> str:
     return (Path(woof.__file__).resolve().parent / "core" / "kernels" / name).read_text()
 
 
-def unit_source(extra: str = "") -> str:
-    """The translation unit: woof's math headers, the generated header, its kernels and ``extra`` kernels."""
+def unit_source(extra: str = "", header: Path = GENERATED) -> str:
+    """The translation unit: woof's math headers, the generated ``header``, its kernels and ``extra`` kernels."""
     parts = [_shared(name) for name in SHARED_HEADERS]
     parts.append((KERNELS / "noahmp_v5_math_device.cuh").read_text())
-    generated = GENERATED.read_text()
+    generated = Path(header).read_text()
     parts.append(generated)
     parts.append(zero_function(generated))
     parts.append(KERNEL_WRAPPERS)
@@ -76,24 +82,24 @@ def zero_function(generated: str) -> str:
 
 
 @lru_cache(maxsize=None)
-def module(device: int = 0, extra: str = ""):
+def module(device: int = 0, extra: str = "", header: Path = GENERATED):
     import cupy as cp
     from woof import backend
     from woof.hex import numerics
     options = numerics.options(CUDA_OPTIONS, keep_ftz=True)
-    source = unit_source(extra)
+    source = unit_source(extra, header)
     if backend.active() in ("mlx", "host"):
         # Metal: woof's translator; host (WOOF_BACKEND=host): the host C++ compiler, through the facade's RawModule
         return cp.RawModule(code=source, options=options)
     from woof.backend import compilation_target
     with cp.cuda.Device(device):
-        path = compiled(compilation_target(device, xp=cp), extra)
+        path = compiled(compilation_target(device, xp=cp), extra, header)
         mod = cp.cuda.function.Module()
         mod.load(path.read_bytes())
         return mod
 
 
-def compiled(arch: str, extra: str = "") -> Path:
+def compiled(arch: str, extra: str = "", header: Path = GENERATED) -> Path:
     """The cached device image for ``arch`` (e.g. '86'), compiled now if absent; NVRTC alone, no device."""
     import hashlib
     import os
@@ -102,7 +108,7 @@ def compiled(arch: str, extra: str = "") -> Path:
     from woof.hex import numerics
     from woof.hex.cuda_backend.aot import cache_identity
     options = numerics.options(CUDA_OPTIONS, keep_ftz=True)
-    source = unit_source(extra)
+    source = unit_source(extra, header)
     key = hashlib.sha256((repr((options, str(arch), cache_identity())) + source).encode()).hexdigest()
     directory = Path(os.environ.get("CUPY_CACHE_DIR", Path.home() / ".cupy/kernel_cache")) / "hex-noahmp-v5"
     directory.mkdir(parents=True, exist_ok=True)

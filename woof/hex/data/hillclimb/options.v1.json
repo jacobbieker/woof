@@ -5,7 +5,7 @@
   "allowed_with_gradient": 18,
   "customer": 64,
   "in_track": 551,
-  "options": 4212,
+  "options": 4216,
   "with_gradient": 24
  },
  "engine": {
@@ -29834,6 +29834,38 @@
     "flag": "--valid-time",
     "flags": [
      "--valid-time"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "country.aerosol_inputs": {
+   "allowed": false,
+   "choices": [
+    "rrfs-a",
+    "gefs-aerosols"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "opt-in: gefs-aerosols makes the init and boundary smoke and dust from GEFS-Aerosols fields (SULPH, OMHO, OMHI, BCHO, BCHI, DUST1-DUST5, kg/kg on the met levels) as ufs-community/MPAS-Model 85a3243e (pull request 320) does; an intermediate without them gets WOOF's own conversion of NOAA's GEFS-Aerosols output (fetched; not the fork's recipe, which it lacks); default: the producer's own (no smoke or dust)",
+   "gradient": {
+    "available": false
+   },
+   "id": "country.aerosol_inputs",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "dest": "aerosol_inputs",
+    "door": "woof hex country",
+    "flag": "--aerosol-inputs",
+    "flags": [
+     "--aerosol-inputs"
     ],
     "table": "argparse"
    },
@@ -71822,6 +71854,38 @@
    },
    "why": "an option of a door the track does not run"
   },
+  "init.aerosol_inputs": {
+   "allowed": false,
+   "choices": [
+    "rrfs-a",
+    "gefs-aerosols"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "opt-in: gefs-aerosols makes the init and boundary smoke and dust from GEFS-Aerosols fields (SULPH, OMHO, OMHI, BCHO, BCHI, DUST1-DUST5, kg/kg on the met levels) as ufs-community/MPAS-Model 85a3243e (pull request 320) does; an intermediate without them gets WOOF's own conversion of NOAA's GEFS-Aerosols output (fetched; not the fork's recipe, which it lacks); default: the producer's own (no smoke or dust)",
+   "gradient": {
+    "available": false
+   },
+   "id": "init.aerosol_inputs",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "dest": "aerosol_inputs",
+    "door": "woof hex init",
+    "flag": "--aerosol-inputs",
+    "flags": [
+     "--aerosol-inputs"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
   "init.boundary_recipe": {
    "allowed": false,
    "choices": [
@@ -74821,6 +74885,38 @@
     "flag": "--timeout",
     "flags": [
      "--timeout"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "lbc.aerosol_inputs": {
+   "allowed": false,
+   "choices": [
+    "rrfs-a",
+    "gefs-aerosols"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "opt-in: gefs-aerosols makes the init and boundary smoke and dust from GEFS-Aerosols fields (SULPH, OMHO, OMHI, BCHO, BCHI, DUST1-DUST5, kg/kg on the met levels) as ufs-community/MPAS-Model 85a3243e (pull request 320) does; an intermediate without them gets WOOF's own conversion of NOAA's GEFS-Aerosols output (fetched; not the fork's recipe, which it lacks); default: the producer's own (no smoke or dust)",
+   "gradient": {
+    "available": false
+   },
+   "id": "lbc.aerosol_inputs",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "dest": "aerosol_inputs",
+    "door": "woof hex lbc",
+    "flag": "--aerosol-inputs",
+    "flags": [
+     "--aerosol-inputs"
     ],
     "table": "argparse"
    },
@@ -96648,6 +96744,38 @@
    },
    "why": "an option of a door the track does not run"
   },
+  "regional.aerosol_inputs": {
+   "allowed": false,
+   "choices": [
+    "rrfs-a",
+    "gefs-aerosols"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "opt-in: gefs-aerosols makes the init and boundary smoke and dust from GEFS-Aerosols fields (SULPH, OMHO, OMHI, BCHO, BCHI, DUST1-DUST5, kg/kg on the met levels) as ufs-community/MPAS-Model 85a3243e (pull request 320) does; an intermediate without them gets WOOF's own conversion of NOAA's GEFS-Aerosols output (fetched; not the fork's recipe, which it lacks); default: the producer's own (no smoke or dust)",
+   "gradient": {
+    "available": false
+   },
+   "id": "regional.aerosol_inputs",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "dest": "aerosol_inputs",
+    "door": "woof hex regional",
+    "flag": "--aerosol-inputs",
+    "flags": [
+     "--aerosol-inputs"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
   "regional.background_km": {
    "allowed": false,
    "class": "control",
@@ -118000,7 +118128,7 @@
  },
  "schema": "gpuwm-hex.hillclimb-options/1",
  "sources": {
-  "argparse": 2385,
+  "argparse": 2389,
   "arwen_namelist": 933,
   "constants": 6,
   "dynamics": 49,
