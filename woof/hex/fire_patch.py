@@ -781,8 +781,9 @@ class HexFirePatch:
         increment = native * np.float32(1.0e6)
         row = atm.state.scalars[self.smoke_index]
         old = row[:, self.owners]
-        row[:, self.owners] += increment
-        new = old + increment
+        # Only where smoke arrives: a zero increment leaves the word as it is (a subnormal stays subnormal).
+        new = cp.where(increment != 0, old + increment, old)
+        row[:, self.owners] = new
         added = ((new.astype(cp.float64) - old.astype(cp.float64)) * dryrho.astype(cp.float64)
                  * dz.astype(cp.float64)).sum(axis=0) * 1.0e-9                         # kg m-2
         injected = added * self.owner_area
