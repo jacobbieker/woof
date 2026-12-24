@@ -63,7 +63,8 @@ Crown fire changes neither the surface spread nor the level set. Canopy burning 
 ## Limits
 
 - A fire grid split across devices refuses `fire_crown`.
-- The hex fire patch does not carry it yet.
+- The hex fire patch (`woof.hex.fire_patch`, `woof hex forecast --fire-patch`) carries it with
+  `fire_crown_cbh` only (it has no `CANOPY_BASE_HEIGHT` plane); see docs/public/FORK.md.
 
 ## References
 

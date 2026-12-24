@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Hex fire patch: the opt-in, non-WRF crown fire (`fire_crown`, `fire_crown_cbh`) now runs on the patch's fire
+  grid (`[fire]` of `woof hex forecast --fire-patch FIRE.toml`). Its canopy fluxes reach the cells above it
+  through WRF's crown release; it is carried in checkpoints, labelled non-WRF in `fire-patch-receipt.json` and
+  `fire-patch.nc`, and refused in exact mode. It used to be accepted and ignored. No default change.
+
 - Hex MPAS suite route: WRF-Solar MAD-WRF's cloud tracers (`config_madwrf_opt = 2`) now run on a limited-area
   mesh. The tracer rows take WRF's rule for a tracer without boundary data, `flow_dep_bdy` in the specified rings
   after each RK scalar update (outflow copies the first cell inside, inflow is 0), and the nudge skips the

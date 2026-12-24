@@ -3225,7 +3225,7 @@ receipt.
   - With `fire_crown = 0` (the default) nothing is attached, and the fire and atmosphere words are unchanged.
   - Exact mode refuses the option.
   - Canopy burning adds no smoke.
-  - The hex fire patch does not carry it yet.
+  - The hex fire patch carries it too (`[fire] fire_crown` in `--fire-patch FIRE.toml`; see below).
 
 Details: [docs/fire-crown.md](../fire-crown.md).
 
@@ -3281,8 +3281,20 @@ the transport's qv tendency.
 - Refused by name: the other forecast routes, ranks and moving regions, local
   and adaptive time steps, `--dfi-opt` and native-file restarts. Phase 1's
   refusals still hold: terrain under the patch, real fuel, the fuel-moisture
-  model, crown fire, spotting, smoke and limited-area meshes. Crown fire
-  follows.
+  model, spotting, smoke and limited-area meshes.
+- Crown fire (opt-in, non-WRF): `[fire] fire_crown = 1` (Van Wagner 1977,
+  with `fire_crown_cbh` as the canopy base height; the patch has no
+  `CANOPY_BASE_HEIGHT` plane) or `2` (the `hfgl` heat-flux threshold) runs
+  the WRF route's crown model (`woof.core.sfire_crown`) on the fire grid. Its
+  canopy fluxes are summed into the owner cells as the ground fluxes are and
+  handed to WRF's crown release (`fire_crwn_hgt`, `fire_ext_crwn`) as
+  CANHFX/CANQFX. The crown fields travel in the checkpoint; a resume with
+  another `fire_crown` is refused by name. `fire-patch-receipt.json`
+  (`non_wrf.fire_crown`, `crowned_fire_cells`, `canopy_power_w`) and
+  `fire-patch.nc` (`FIRE_CROWN_TIGN`, `FIRE_CROWN_FUEL`, attributes
+  `FIRE_CROWN_MODEL` and `FIRE_CROWN_WRF`) carry the non-WRF label. Physics
+  mode exact refuses it. With `fire_crown = 0` (the default) nothing is
+  attached, and every atmosphere and fire word is unchanged.
 
 ## Coupled components (hydrology, ocean, sea ice, land ice)
 
