@@ -297,6 +297,10 @@ BASELINE_PINNED: dict[str, str] = {
     # downward linear length's sign); the 4.7.1 record at gen481 = 0 and a
     # byte-unmodified WRF 4.8.1 record at gen481 = 1 are both word-exact.
     "sms3dtke": "f19dce51427f351d0877d2e553f4c9086620f3447b224f7088b14625d21fc3c6",
+    # AFWA turbulence (afwa_turb_opt): WRF v4.8.1 turbulence_diagnostics, word
+    # for word against the gfortran -O0 record (tests/test_afwa_turbulence_wrf481.py,
+    # tools/afwa_turb_wrf481_oracle), plus the hex route's mesh deformation.
+    "afwa_turbulence": "2802a3a895b2ca018408a84391cd250983367c55a37408cc2eb28beb5917e633",
     # WRF-Solar EPS (multi_perturb): the drivers' Add_/Remove_ hooks, 634,368
     # words equal to the gfortran -O0 x86-64 record, and module_stoch's
     # pattern arithmetic (tests/test_wrfsolar_eps_wrf471_oracle.py,

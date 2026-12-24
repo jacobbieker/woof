@@ -1316,6 +1316,9 @@ SCRATCH_REBUILT = MappingProxyType({
                  'afwa_rho', 'afwa_dz', 'afwa_t1', 'afwa_z1', 'afwa_zero', 'afwa_dust_mix',
                  'afwa_temperature', 'afwa_z', 'afwa_u', 'afwa_v', 'afwa_ze',
                  'afwa_theta', 'afwa_bad_status', 'afwa_buoy_w', 'afwa_buoy_dtv', 'afwa_buoy_b', 'afwa_buoy_meta')},
+    **{name: "AFWA turbulence deformation work, recomputed on every due "
+             "output step before the turbulence read" for name in (
+                 'afwa_d11', 'afwa_d22', 'afwa_d12')},
     "level_pl": "pressure-level outputs are not restart fields in WRF "
                 "(registry.diags h{23}); start_em calls PLD again, and the "
                 "level writer initializes them before any output or step",

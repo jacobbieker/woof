@@ -3256,6 +3256,8 @@ KERNEL_MAX_LOCAL_SIZE_BYTES: dict[str, int] = {
     'km5': 0,
     'km5_geometry': 0,
     'km5_hex': 0,
+    # AFWA turbulence: 0 B fast and strict on sm_86 (kernel_frame_recordings, 2026-12-24).
+    'afwa_turbulence': 0,
     'mrf': 0,
     'mrf_validation': 0,
     'temf_sfclay': 0,
