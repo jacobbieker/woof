@@ -3026,6 +3026,18 @@ c581499 (v6.0.5): "Copyright 2026, NOAA, UCAR/NCAR CU/CIRES". The licence text
 is licenses/LICENSE-MYNN-EDMF-Apache-2.0.txt. The port is a CUDA translation of
 that release; the pinned MYNN-EDMF c6d08709 port is unchanged.
 
+NOAA-GSL/SMOKE 05cd754fb116198bfeb74b08874450856457faf8 (the pin of
+ufs-community/MPAS-Model noaa/develop 85a3243e) still has no LICENSE,
+LICENCE or COPYING file and no copyright header. Its one change since
+5d2c71e2 (dust_fengsha_mod.F90, ieee_is_nan) is recorded, not ported,
+because it gives the same words. The RRFS producer's GEFS-Aerosols
+smoke and dust option (rw-mpas rrfs_init/scalars.rs) ports
+ufs-community/MPAS-Model 85a3243e src/core_init_atmosphere/mpas_init_atm_cases.F
+(pull request 320) under that repository's LICENSE, the Los Alamos
+National Security and UCAR MPAS licence (BSD-3-Clause style, retained with
+the MPAS sections of this file). GitHub reports it as NOASSERTION only
+because its text is not a stock one.
+
 SMOKE 9652bbf152f8b946bf04f72a2b48ff67e15d7973 has no standalone LICENSE.
 Its module_plumerise.F90:10-11 attributes the plume-rise work to INPE/UFJS
 (Brazil) and NOAA (USA); seas_ngac_mod.F90:5-6 credits NASA/GSFC and says

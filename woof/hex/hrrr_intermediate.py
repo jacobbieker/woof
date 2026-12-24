@@ -2341,6 +2341,7 @@ def _run_producer_lbc(arguments: argparse.Namespace, producer, grid: Path) -> in
                               worker=getattr(arguments, "rrfs_worker", None),
                               wif_climatology=getattr(arguments, "wif_climatology", None),
                               recipe=getattr(arguments, "boundary_recipe", None),
+                              aerosol=getattr(arguments, "aerosol_inputs", None),
                               physics_mode=getattr(arguments, "physics_mode", None))
     except RrfsInitError as error:
         raise IntermediateRefusal(str(error)) from error

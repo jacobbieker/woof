@@ -230,6 +230,8 @@ def run_producer_stream(arguments, producer, grid):
     shutil.rmtree(work, ignore_errors=True)
     key, row = producer
     row = dict(row, lbc=dict(row["lbc"], fg_interval_seconds=every))
+    from .mpasphys.rrfs.cold_start_rrfs import aerosol_inputs
+    row, _ = aerosol_inputs(row, getattr(arguments, "aerosol_inputs", None))
     recipe = getattr(arguments, "boundary_recipe", None)
     began = time.monotonic()
     chosen = record = worker = aerosols = None

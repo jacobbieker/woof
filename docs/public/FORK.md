@@ -2345,6 +2345,50 @@ not name it runs exact, so replays of the fork stay word-exact.
   31 km) and from 0.491 to 0.479 (LI flashes, 35 km).
   Exact mode keeps the fork's numbers.
 
+### RRFS-producer smoke and dust from GEFS-Aerosols (opt-in)
+
+The RRFS init and boundaries (`woof hex init --physics-suite hrrrv5`,
+`woof hex regional` on a producer suite, the lead-stream boundaries) take
+`--aerosol-inputs gefs-aerosols`. It turns the producer's smoke and dust on
+in case 7 and case 9 and reads them as ufs-community/MPAS-Model 85a3243e
+(pull request 320) does, from fields in the same intermediates as the
+meteorology (kg/kg, on its levels):
+- fine smoke = SMKF + SULPH + OMHO + OMHI + BCHO + BCHI, each floored at zero;
+- fine dust = DUST1 + 0.286 DUST2, coarse dust = 0.714 DUST2 + DUST3 + DUST4
+  + DUST5 (the five GOCART bins, 0.2-2, 2-3.6, 3.6-6, 6-12 and 12-20 um),
+  replacing DSTF/DSTC;
+- with `config_anthro_scheme` on in a job, UNSF becomes unspc_fine and
+  lbc_unspc_fine (the job switch `anthro`; the door does not set it).
+
+The worker refuses an intermediate without DUST1..DUST5. The fork would set
+the dust to zero there, because its five bin arrays exist (zeroed) whenever
+dust is on and overwrite an RRFS-A start's DSTF/DSTC. Without the flag (the
+default), or with `rrfs-a`, every init and boundary job is what it was: the
+producer pins (44c0849, 1d6e370e) run with no smoke or dust. The receipt
+records `aerosol_inputs` only when the flag is given.
+
+Every word of the smoke, dust and unspc_fine columns, case 7 and case 9,
+equals the fork's own lines (mpas_init_atm_cases.F:7519-7600 and
+9026-9176 at 85a3243e, with its vertical_interp and mpas_quicksort),
+compiled unchanged with the fork's gfortran flags
+(tools/rustwx/crates/rw-mpas/tests/gefs_aerosol_oracle; 80,640 words over
+three first guesses with negative and signed-zero values, columns
+below the first guess and a non-monotonic column).
+
+Not done: woof does not yet fetch GEFS-Aerosols. Its public output
+(noaa-gefs-pds `chem/pgrb2ap5/gefs.chem.tHHz.a3d_0p50`) is in µg/m3 on 64
+FV3 hybrid levels with no pressure or temperature, so making these
+intermediates needs the hybrid pressures and air density from elsewhere.
+The fork ships no recipe for that step.
+
+The rest of 85a3243e's smoke changes need nothing new on the hex route:
+mpas_atmphys_driver_smoke.F and the physics registry.chemistry.xml are
+byte-identical to 44c0849's. SMOKE 5d2c71e2..05cd754 only replaces
+`isnan(kvh)` with `ieee_is_nan(kvh)` in dust_fengsha_mod.F90, which gives the same
+words under the fork's flags, so no smoke_05cd754 graph is added. Pull
+requests 215 (anthropogenic emissions) and 169 (RRFS-A smoke and dust
+starts) are in both producer pins already.
+
 ### RUC hydraulic SPP on the RRFS route (`&spp config_spp_lsm`, correct mode)
 
 RUC 8c9f1a8, as the RRFS fork runs it, copies `pattern_spp_lsm` into
