@@ -5169,6 +5169,7 @@ tests/test_hex_fire_patch.py
 tests/test_hex_kf_start_state.py
 tests/test_hex_one_card_checkpoints.py
 tests/test_hex_regional_kernel_pin.py
+tests/test_hex_rrfs_smoke_timed_inputs.py
 tests/test_hex_var_4dvar.py
 tests/test_hex_var_fourd.py
 tests/test_hex_var_fulltl.py

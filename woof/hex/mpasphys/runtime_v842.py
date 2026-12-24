@@ -2059,6 +2059,21 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
     receipt_path = (out/'native-physics-receipt.json' if execution is None
                     else execution.receipt_path(out))
     resumed = moving is not None and moving.carrier is not None
+    # Recurring deck input streams besides surface and lbc_in (the RRFS smoke_retro_input fire files): read on
+    # their own alarms before the step, as the core's time loop reads them (timed_inputs_v842).  Every file the
+    # run will read is found here, before any setup, or the run is refused naming it.
+    from .timed_inputs_v842 import TimedInputs, admission_refusal as timed_input_refusal
+    timed_inputs = TimedInputs(streams, layout, start=start,
+                               roots=getattr(arguments, '_timed_input_roots', None) or ())
+    if timed_inputs:
+        refusal = timed_input_refusal(execution=execution, resumed=resumed, moving=moving)
+        if refusal is not None:
+            raise ValueError(refusal)
+        if (getattr(arguments, 'adaptive_timestep', 'off') or 'off') == 'off':
+            step_dt = Fraction(str(dt))
+            timed_inputs.schedule((step, (step - 1) * step_dt) for step in range(1, steps + 1))
+    else:
+        timed_inputs = None
     if (getattr(config, 'mynn_cadence_seconds', None) is not None
             and layout.configs['config_do_restart'] and not resumed):
         raise ValueError('MYNN cadence requires a continuation checkpoint to restore the held rates and call phase')
@@ -3208,6 +3223,11 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                             # A bracket per physics half was measured slower on a 24 GB card (G6, an
                             # RTX 4090, zoom: outer physics 0.82 -> 1.91 s/step): with no slot boundary
                             # inside the half, the pool grew to the half's peak and CuPy freed and retried.
+                            if timed_inputs is not None:
+                                # mpas_atm_core.F:813-840: the input streams whose alarms ring, before the timestep.
+                                timed_inputs.before_step(session, step, Fraction(adaptive.exact_time[step - 1])
+                                                         if adaptive is not None else (step - 1) * Fraction(str(dt)))
+                                receipt['timed_inputs'] = timed_inputs.receipt()
                             # Keyed by the physics call's itimestep (tempo_v303.radii_due), the continued one on a resume.
                             session.pool_readers_after_step = (step+physics_step_offset, physics_pool_readers_due(
                                 output, step=step, steps=steps, dt=dt, moving=moving if adaptive is None else None,

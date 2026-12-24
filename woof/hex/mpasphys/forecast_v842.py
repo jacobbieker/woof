@@ -1881,6 +1881,10 @@ def run_forecast(arguments: Any, config: Any, text: str) -> int:
         resolved.parent.mkdir(parents=True, exist_ok=True)
         resolved.write_text(text)
         arguments.resolved_physics_namelist = resolved
+    # Where native finds a recurring deck input stream's later files (timed_inputs_v842): the run directory, which
+    # is the deck's, then the init's, as deck_stream_inputs searches for the start-time ones.
+    arguments._timed_input_roots = tuple(dict.fromkeys(
+        Path(p).absolute().parent for p in (streams_path, getattr(arguments, 'init', None)) if p is not None))
     from .features_v842 import run_native_dynamics
     parallelism = {'device':'GPU plus Python framework' if library is None else 'GPU plus native CPU','cards':1,
                    'requested_omp_threads':int(os.environ.get('OMP_NUM_THREADS','1'))}
