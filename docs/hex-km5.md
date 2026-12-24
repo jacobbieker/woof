@@ -103,8 +103,9 @@ No MPAS oracle exists, so nothing here is word-exact against a reference.
    the hex arm is a small non-rotating sphere (icosahedral level 5, 10242
    cells, radius set for a mean cell area of dx^2; dcEdge 0.69-1.29 dx), the
    WRF arm a doubly periodic 32 x 32 grid at dx. Both: dry, at rest, theta
-   300 K + 3 K/km on 40 levels of 100 m, the same random +-0.25 K in the
-   lowest 4 levels, the same prescribed uniform surface (hfx 100 W m-2,
+   300 K + 3 K/km on 40 levels of 100 m, the same seed and distribution of
+   +-0.25 K perturbations in the lowest 4 levels (not the same realisation:
+   the meshes differ), the same prescribed uniform surface (hfx 100 W m-2,
    ust 0.25 m/s, rmol -0.05, no surface layer), w damping in the top 40 %,
    no Coriolis, 2 h. Horizontally (area-)averaged at 2 h, hex / WRF:
 
@@ -112,20 +113,27 @@ No MPAS oracle exists, so nothing here is word-exact against a reference.
    |---|---|---|
    | max abs theta difference below 2 km | 0.012 K | 0.010 K |
    | surface-level theta | 302.137 / 302.135 K | 302.138 / 302.132 K |
-   | inversion height (largest dtheta/dz) | 900 / 900 m | 900 / 900 m |
+   | inversion height (largest dtheta/dz, quantised to the 100 m levels) | 900 / 900 m | 900 / 900 m |
    | closure PBL height | 907.7 / 906.6 m | 905.7 / 905.3 m |
    | max TKE | 0.653 / 0.656 m2 s-2 | 0.628 / 0.632 m2 s-2 |
    | column TKE below 2 km | 350.5 / 350.6 m3 s-2 | 335.2 / 337.1 m3 s-2 |
    | max vertical diffusivity | 61.8 / 61.6 m2/s | 62.9 / 63.0 m2/s |
-   | heat gain (integral of theta - theta0 dz) | 516.9 / 527.9 K m | 515.5 / 528.1 K m |
+   | heat gain (integral of theta - theta0 dz from the ground) | 616.2 / 627.1 K m | 614.9 / 627.2 K m |
 
    At 30, 60 and 90 min the PBL heights agree within 1.3 m and the TKE
-   maxima within 4 %. Tolerances met: theta 0.05 K, PBL height 2 %, TKE and
-   K 5 %. The one larger gap is the integrated heat gain: hex gains 2.1 %
-   (4 km) and 2.4 % (1 km) less than WRF over 2 h. It is not resolved here.
-   Candidates are the surface flux entering rho*theta_m on hex against mu*theta
-   on WRF, and the WRF arm's eta levels being only approximately at the hex
-   heights. The mean state agrees; nothing here is point-wise.
+   maxima within 4 %. The stated tolerances (theta 0.05 K, PBL height 2 %, TKE
+   and K maxima 5 %) are met. Heat gain is outside that set. The 100 W m-2
+   flux over 2 h gives hfx t / (cp rho) = 620 K m at the lowest level's
+   density (1.156 kg m-3). Hex gains 616 K m (-0.6 %) and WRF 627 K m
+   (+1.1 %), a gap of 1.8 % (2.0 % at 1 km). The gap is not resolved.
+   Candidates:
+   - the surface flux enters rho*theta_m on hex and mu*theta on WRF;
+   - the WRF eta levels sit only approximately at the hex heights;
+   - the filter length differs (hex config_len_disp is the smallest cell's
+     sqrt(area), WRF uses dx), and hex cells span 0.69-1.29 dx.
+   Each arm is one realisation on a 32-column-wide domain (32 km at 1 km
+   against a 900 m PBL), so differences under about 1 % in TKE are within
+   sampling noise. The mean state agrees; nothing here is point-wise.
    Reproduce: `python -m woof.verify.cases.hex_km5_cbl --route hex --level 5
    --dx 4000 --dt 10 --out hex.npz`, `--route wrf --nx 32 --dx 4000 --dt 10
    --out wrf.npz`, then `--route compare --hex hex.npz --wrf wrf.npz --out

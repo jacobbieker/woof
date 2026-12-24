@@ -2320,12 +2320,14 @@ Evidence so far:
   (`woof/verify/cases/hex_km5_cbl.py`; hex on a small sphere, WRF on a
   periodic grid, the same sounding and prescribed surface, 2 h at dx 4 km and
   1 km). The horizontal means agree: theta within 0.012 K below 2 km, PBL
-  height within 1.1 m (about 905 m), TKE and K maxima within 1 %. Hex gains
-  2.1-2.4 % less integrated heat; that gap is not resolved. Numbers are in
-  `docs/hex-km5.md`, item 4.
-- 1 h forecasts on x1.2562 through the door (CUDA, aero), with the frame
-  built by its real constructor. Both the MPAS suite route and the ArWen
-  column route completed. TKE stayed finite and non-negative.
+  height within 1.1 m (about 905 m), TKE and K maxima within 1 %. Over 2 h,
+  hex gains 1.8-2.0 % less integrated heat than WRF; that gap is not
+  resolved. The flux alone gives 620 K m; hex gains 616 K m and WRF 627 K m.
+  The numbers are in `docs/hex-km5.md`, item 4.
+- 1 h forecasts on x1.2562 through the door (CUDA, aero, 2026-12-24), with
+  the frame built by its real constructor. Both the MPAS suite route and the
+  ArWen column route completed; the runs are recorded in #1850 and #1852.
+  TKE stayed finite and non-negative.
 
 Refused: exact mode, a running PBL scheme, `--les-surface specified` and its
 flux and drag flags (the closure reads ust, hfx, qfx, br, rmol and wspd from

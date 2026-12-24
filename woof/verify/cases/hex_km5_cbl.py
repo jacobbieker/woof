@@ -213,6 +213,7 @@ def run_wrf(*, nx, dx, dt, sound, hours, sample_minutes, seed):
     pert[:PERTURBED] = _perturbation((PERTURBED, nx, nx), seed)
     state.thp[...] += cp.asarray(pert, dtype=state.thp.dtype)
     phb = np.asarray(cp.asnumpy(state.phb), np.float64)
+    # WRF's base-state geopotential is built with its own g (9.81), so its heights divide by that g.
     z_face = (phb if phb.ndim == 1 else phb.reshape(NZ + 1, -1)[:, 0]) / 9.81
     zmid = 0.5 * (z_face[:-1] + z_face[1:])
     thb = np.asarray(cp.asnumpy(state.thb), np.float64).reshape(-1)[:NZ]
@@ -225,9 +226,7 @@ def run_wrf(*, nx, dx, dt, sound, hours, sample_minutes, seed):
         tke = np.asarray(cp.asnumpy(state.tke), np.float64).reshape(-1, nx * nx)[:NZ]
         kh = state.scratch((NZ, nx, nx), "smag_khv")
         kh = np.asarray(cp.asnumpy(kh), np.float64).reshape(NZ, -1)
-        hpbl = fields.get("pblh")
-        if hpbl is None:
-            hpbl = state.scratch((nx, nx), "km5_hpbl")
+        hpbl = fields["pblh"]
         mth, mtke, mkh = _mean_profiles(th, tke, kh)
         samples.append(dict(step=step, seconds=step * dt, theta=mth, tke=mtke, kh=mkh,
                             pblh=float(np.asarray(cp.asnumpy(hpbl)).mean()),
@@ -262,6 +261,11 @@ def mixed_layer_top(z, theta):
     return float(0.5 * (z[k] + z[k + 1]))
 
 
+def column_warming(z, warming):
+    """Integral of the theta change over height (K m), from the ground: the lowest level's change holds below it."""
+    return float(np.trapezoid(warming, z) + warming[0] * z[0])
+
+
 def compare(hex_path, wrf_path):
     a, b = np.load(hex_path), np.load(wrf_path)
     z = a["z"]
@@ -282,8 +286,8 @@ def compare(hex_path, wrf_path):
             tke_column=(float(np.trapezoid(a["tke"][i][below], z[below])),
                         float(np.trapezoid(tkeb[below], z[below]))),
             kh_max=(float(a["kh"][i][below].max()), float(khb[below].max())),
-            heat_gain=(float(np.trapezoid(a["theta"][i] - a["theta"][0], z)),
-                       float(np.trapezoid(thb - np.interp(z, b["z"], b["theta"][0]), z))),
+            heat_gain=(column_warming(z, a["theta"][i] - a["theta"][0]),
+                       column_warming(z, thb - np.interp(z, b["z"], b["theta"][0]))),
             w_max=(float(a["w_max"][i]), float(b["w_max"][j]))))
     return out
 

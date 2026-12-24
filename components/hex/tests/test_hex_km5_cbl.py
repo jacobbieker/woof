@@ -1,4 +1,4 @@
-"""Host checks of the km_opt=5 hex-against-WRF planar CBL comparison (woof/verify/cases/hex_km5_cbl.py)."""
+"""Host checks of the comparison helpers of woof/verify/cases/hex_km5_cbl.py (the two arms need a GPU)."""
 from __future__ import annotations
 
 import numpy as np
@@ -17,6 +17,11 @@ def test_mixed_layer_top_is_the_inversion():
     theta = np.where(z < 800.0, 300.0, 300.0 + 0.01 * (z - 800.0))
     theta[8] += 1.0
     assert case.mixed_layer_top(z, theta) == 0.5 * (z[7] + z[8])
+
+
+def test_column_warming_counts_the_layer_below_the_lowest_level():
+    z = np.array([50.0, 150.0, 250.0])
+    assert case.column_warming(z, np.array([1.0, 1.0, 0.0])) == 50.0 + 100.0 + 50.0
 
 
 def test_identical_runs_compare_equal_and_differences_are_reported(tmp_path):
