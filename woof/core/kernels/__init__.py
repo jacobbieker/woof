@@ -84,6 +84,7 @@ _EXTRA_HEADERS: dict[str, tuple[str, ...]] = {
     "afwa_buoyancy": ("glibc_flt32.cuh",),
     "afwa_severe": ("glibc_flt32.cuh",),
     "afwa_diagnostics": ("glibc_flt32.cuh", "log10_flt32.cuh"),
+    "afwa_turbulence": ("glibc_trig_flt32.cuh",),
     "nwp_windows": ("glibc_flt32.cuh",),
     "native_surface_diagnostics": ("glibc_flt32.cuh", "glibc_trig_flt32.cuh"),
     "nwp_hail": ("glibc_flt32.cuh", "glibc_flt32_extra.cuh", "glibc_flt64.cuh", "nwp_hail_bins.cuh"),
@@ -1102,7 +1103,9 @@ _NO_FMAD_MODULES = frozenset({"gfs_photochem", "deng", "thompson_collision", "so
                               "milbrandt2", "milbrandt2_zet", "wdm6",
                               "wdm6_refl", "wsm3", "wsm6r", "noah", "pxlsm", "mskf", "mskf_aerosol_replay", "cumulus_feedback", "cumulus_aerosol",
                               # the words of uncontracted array arithmetic (woof.core.refl)
-                              "morrison_refl_dry"})
+                              "morrison_refl_dry",
+                              # WRF 4.8.1 AFWA turbulence (tools/afwa_turb_wrf481_oracle), as gfortran -O0
+                              "afwa_turbulence"})
 
 
 #: Modules whose strict-replay (``GPUWM_WRF_EXACT``) build, and only that
@@ -1157,7 +1160,7 @@ _NO_FTZ_MODULES = frozenset({"deng", "grims", "shcu_nscv", "wind_mav", "wind_leg
                              "aer_opt2", "oml", "kf_old", "clwrf", "fogdes",
                              "farms_wrf471", "cldfra3_wrf471", "solar_diag",
                              "theta_m", "theta_m_cumulus", "wrfsolar_eps",
-                             "sms3dtke"}) | _SOLAR_NO_FTZ_MODULES
+                             "sms3dtke", "afwa_turbulence"}) | _SOLAR_NO_FTZ_MODULES
 
 # The exact chain's strict intake contracts (GPUWM_WRF_EXACT=1): these units
 # also compile without contraction in a strict process.  A default process
@@ -1189,7 +1192,7 @@ _PORT_IEEE_DIVISION_MODULES = _GFDLETA_MODULES | frozenset({
     'pxsfclay', 'ssib', 'trajectory', 'tslist', 'wrf_stock_aer3',
     # New port quotients retain IEEE division through direct NVRTC.
     'gfs_photochem',
-    'afwa_diagnostics', 'dfi_reset', 'global_advection', 'global_geometry', 'global_hydrostatic', 'global_polar', 'level_diagnostics', 'nwp_windows', 'nssl2_shape_gs',
+    'afwa_diagnostics', 'afwa_turbulence', 'dfi_reset', 'global_advection', 'global_geometry', 'global_hydrostatic', 'global_polar', 'level_diagnostics', 'nwp_windows', 'nssl2_shape_gs',
 })
 
 

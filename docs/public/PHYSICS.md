@@ -4103,13 +4103,50 @@ on the same RTX 4090. Live check/AFWA-reflectivity means are 0.021867/0.025579 m
 with no independent weather-skill claim.
 
 Radar/VIL/visibility require native QR/QS/QG carriers. Visibility with active
-chemistry is refused because the five-bin dust coupling is not wired. Severe,
-icing, cloud, turbulence and buoyancy packages remain explicitly refused;
-their production algorithms are incomplete. Native cloud ceiling also reads
-undefined `ceil_min`, and native turbulence reads undefined `terrain_dx/dy`.
-The public source, strict replay tools, exact commands, figures, remaining gaps
+chemistry is refused because the five-bin dust coupling is not wired. The
+cloud package remains explicitly refused: native cloud ceiling reads undefined
+`ceil_min`. The public source, strict replay tools, exact commands, figures, remaining gaps
 and qualification limits are in `tools/diag_wrf471_oracle/README.md` and the
 lane report. No substitute diagnostic is selected under an unfinished option.
+
+### AFWA turbulence
+
+`afwa_turb_opt = 1` (opt-in, off by default; it needs `afwa_diag_opt`, which
+any AFWA sub-option switches on as native WRF does) runs WRF 4.8.1
+`turbulence_diagnostics` (phys/module_diag_afwa.F, with CATTurbulence,
+lin_interp and the LLT_* routines of phys/module_diag_functions.F; the text is
+the same in 4.7.1). It writes the Knapp-Ellrod clear-air index `AFWA_TURB` on
+WRF's seven AGL layers (`num_turb_layers`, bottoms 1500, 3000, 4600, 6100,
+7600, 9100, 10700 m and tops 3000 ... 12700 m, written as `AFWA_TLYRBOT` and
+`AFWA_TLYRTOP`), and the 0-1500 m low-level index `AFWA_LLTURB` with its light,
+moderate and severe probabilities (`AFWA_LLTURBLGT/MDT/SVR`). The kernel is
+`woof/core/kernels/afwa_turbulence.cu`, one column per thread on CUDA, Metal and
+the host. It is compiled without contraction or flush-to-zero and with IEEE
+division, and it uses glibc's `sinf`.
+`tests/test_afwa_turbulence_wrf481.py` grades it word for word against the
+byte-unmodified Fortran, built by `tools/afwa_turb_wrf481_oracle`, on 48
+synthetic columns.
+
+The inputs are the ones WRF's driver hands over: the start-of-step mass-point
+winds and temperature, total pressure, and the mid-level heights less the
+terrain. The deformation tensors `defor11/22/12` are WRF's
+`cal_deform_and_div` words of the step's first RK stage. woof recomputes them
+on output steps with the same `wrf_smag_deform` kernel that diff_opt 1 and 2
+mixing use. WRF computes them only for diff_opt 1 and 2; with any other
+diff_opt they are WRF's never-written zeros, and the clear-air index is then 0.
+
+WRF passes `terrain_dx` and `terrain_dy` to `LLT_MountainWave`, but nothing
+declares or sets them: they are implicit REAL locals, so native WRF reads
+undefined stack words. woof passes 0 in both modes, which is what an oracle
+built with `-finit-local-zero` computes, so the mountain-wave term is 0. This
+is a named definition, not a correction finding. Exact mode is word-exact with
+that zero-initialised Fortran. A terrain-slope substitute would be a
+correct-mode change and is not made.
+
+On the hex route (`config_afwa_turb_opt`, woof.hex.mpasdiag.afwa_diag_v842) the
+same kernel runs on the mesh columns. There the deformation is a WOOF
+definition: Green-Gauss over each cell's edges on the cell-centre
+reconstructed winds. A multi-rank mesh is refused.
 
 Precipitation type carries a quirk correction (finding FQ18,
 `afwa_ptype_cloud_top_intent`, on in correct mode, off in exact mode). WRF

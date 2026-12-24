@@ -484,7 +484,9 @@ WRFRST_DISPOSITIONS: Mapping[str, Disposition] = MappingProxyType({
              "AFWA_ICE", "AFWA_FZRA", "AFWA_SNOWFALL", "VIL", "RADARVIL",
              "REFD", "REFD_COM", "ECHOTOP", "AFWA_VIS", "AFWA_VIS_DUST", "AFWA_VIS_ALPHA", "AFWA_CAPE", "AFWA_CIN", "AFWA_ZLFC", "AFWA_PLFC", "AFWA_LIDX", "AFWA_CAPE_MU", "AFWA_CIN_MU",
              "FZLEV", "ICINGTOP", "ICINGBOT", "QICING_LG", "QICING_SM",
-             "QICING_LG_MAX", "QICING_SM_MAX", "ICING_LG", "ICING_SM")),
+             "QICING_LG_MAX", "QICING_SM_MAX", "ICING_LG", "ICING_SM",
+             "AFWA_TURB", "AFWA_LLTURB", "AFWA_LLTURBLGT", "AFWA_LLTURBMDT", "AFWA_LLTURBSVR",
+             "AFWA_TLYRBOT", "AFWA_TLYRTOP")),
     **_rows(_READ, "native NWP history windows, continued from the restart "
             "(WRF 4.7.1 Registry.EM_COMMON:2081-2093, rh/rh02)",
             ("WSPD10MAX", "W_UP_MAX", "W_DN_MAX", "UP_HELI_MAX", "W_MEAN",
@@ -1193,6 +1195,8 @@ SCRATCH_SOURCES = MappingProxyType({
         'afwa_ice', 'afwa_fzra', 'afwa_snowfall', 'afwa_vis', 'afwa_vis_dust', 'afwa_vis_alpha','afwa_cape','afwa_cin','afwa_zlfc','afwa_plfc','afwa_lidx','afwa_cape_mu','afwa_cin_mu')},
     **{f'afwa_{k}': k.upper() for k in ('vil','radarvil','refd','refd_com','echotop',
         'fzlev','icingtop','icingbot','qicing_lg','qicing_sm','qicing_lg_max','qicing_sm_max','icing_lg','icing_sm')},
+    **{name: name.upper() for name in ('afwa_turb', 'afwa_llturb', 'afwa_llturblgt', 'afwa_llturbmdt',
+        'afwa_llturbsvr', 'afwa_tlyrbot', 'afwa_tlyrtop')},
 
     **{slot: row[0] for slot, row in CLWRF_HISTORY.items()},
     "clwrf_nsteps": "NSTEPS",

@@ -5097,6 +5097,8 @@ def domain_kernel_modules(dc: DomainConfig, *,
         modules.add("afwa_buoyancy")
     if dc.run.afwa_severe_opt:
         modules.update(("afwa_severe", "uh_diag"))
+    if dc.run.afwa_diag_opt and getattr(dc.run, "afwa_turb_opt", 0):
+        modules.add("afwa_turbulence")
     from woof.core.gsd_initial_reflectivity import enabled as gsd_initial_enabled
     if gsd_initial_enabled(dc.run):
         modules.add("gsd_initial_reflectivity")
@@ -9486,10 +9488,11 @@ SCRATCH_SLOT_LIFETIME_AUDIT = (
     ScratchSlotLifetime(("afwa_rho", "afwa_dz", "afwa_t1", "afwa_z1", "afwa_zero",
                          "afwa_temperature", "afwa_z", "afwa_u", "afwa_v", "afwa_ze",
                          "afwa_theta", "afwa_bad_status", "afwa_buoy_w", "afwa_buoy_dtv",
-                         "afwa_buoy_b", "afwa_buoy_meta"), "carrying",
+                         "afwa_buoy_b", "afwa_buoy_meta", "afwa_d11", "afwa_d22", "afwa_d12"), "carrying",
         "woof/core/afwa_diagnostics.py:capture_atmosphere,prepare_microphysics,update",
         "Held physics temperature and pre-microphysics density/thickness "
-        "are domain-owned until the post-microphysics AFWA driver reads them; "
+        "are domain-owned until the post-microphysics AFWA driver reads them "
+        "(as are the start-of-step deformation tensors of afwa_turb_opt); "
         "the constant zero plane has no per-call producer"),
     ScratchSlotLifetime(("level_*",), "carrying",
         "woof/core/level_output.py:capture_atmosphere,compute; woof/io/level_output.py",

@@ -373,6 +373,10 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     assert groundwater.kw_only and groundwater.default == 30.0
     assert names.index("wtddt")==names.index("opt_tdrn")+1
     names.remove("wtddt")
+    # The AFWA turbulence diagnostics, output only, appended off.
+    assert names.pop() == "afwa_turb_opt"
+    assert RunConfig.__dataclass_fields__["afwa_turb_opt"].default == 0
+    assert RunConfig.__dataclass_fields__["afwa_turb_opt"].kw_only
     # The biogenic ket added once (finding FQ23), appended.
     from woof import correct_mode as _cm23
     assert names.pop() == "bioemi_ket_added_once"

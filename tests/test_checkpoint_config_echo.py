@@ -666,7 +666,7 @@ DEFAULT_OFF = frozenset({
     # snow and thickness, SNICAR, the TC surface and waves, UH layers): each
     # control is dropped from the echo while it holds its default, so pre-3.0
     # headers keep their identities (woof/io/restart.py configuration_echo).
-    '_legacy_h_sca', 'afwa_buoy_opt', 'afwa_severe_opt', 'diag_print',
+    '_legacy_h_sca', 'afwa_buoy_opt', 'afwa_severe_opt', 'afwa_turb_opt', 'diag_print',
     'grav_settling', 'irr_daily_amount', 'irr_end_julianday', 'irr_freq',
     'irr_num_hours', 'irr_ph', 'irr_start_hour', 'irr_start_julianday',
     'kfeta_trigger', 'madwrf_cldinit', 'madwrf_dt_nudge', 'madwrf_dt_relax',

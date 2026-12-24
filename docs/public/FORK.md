@@ -2009,7 +2009,7 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   (some radar/VIL/visibility options are refused; icing only through the
   non-WRF opt-in `config_afwa_icing_thompson_aerosols`, which runs WRF's
   droplet-number icing on `mp_thompson_aerosols`' `nc` and is marked
-  non-WRF in the receipt), CLWRF, and
+  non-WRF in the receipt; turbulence with a WOOF mesh deformation), CLWRF, and
   RASM and surface-energy reductions. `afwa_ptype` keeps its intended
   logic rather than WRF's literal operator precedence; the module
   documents the difference;
@@ -3349,6 +3349,12 @@ cams-oxidants --area S,W,N,E --start DAY_00Z --end DAY_21Z`. WRF reads
 GEOS-Chem monthly means from `wrfchemi_gocart_bg` instead. A run whose
 `chem_sources` lacks the oxidant source is refused by name. Both sets
 refused every run before; no other set changes.
+AFWA turbulence (`afwa_turb_opt`, opt-in) ports WRF 4.8.1
+`turbulence_diagnostics`. It writes the Knapp-Ellrod index on the seven AGL
+layers and the low-level turbulence index and probabilities, word for word with
+the Fortran (`tools/afwa_turb_wrf481_oracle`). WRF never sets `terrain_dx/dy`,
+so woof passes 0 and the mountain-wave term is 0
+([docs/public/PHYSICS.md](PHYSICS.md) "AFWA turbulence").
 AFWA visibility (`afwa_vis_opt`) with chemistry adds the five GOCART dust
 bins' extinction word for word with WRF-Chem; smoke is not in it (as in
 WRF), so chem runs without dust bins are refused. Icechunk stores name
