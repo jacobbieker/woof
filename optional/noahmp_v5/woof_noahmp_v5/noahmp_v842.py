@@ -305,14 +305,12 @@ def _configs(layout_configs) -> dict:
 
 
 def refusal(configs) -> str | None:
-    """MPAS's own init refusals (noahmp_read_namelist), and what this port does not carry yet, or None."""
+    """MPAS's own init refusals (noahmp_read_namelist), or None.  config_urban_physics runs as MPAS runs it
+    (noahmp_init: sf_urban_physics = 1; no urban canopy model is coupled to Noah-MP in MPAS v8.4.2)."""
     options = _configs(configs)
     for name, test, words in MPAS_REFUSALS:
         if test(options[name[5:]]):
             return words
-    if configs.get("config_urban_physics", False):
-        return ("sf_noahmp with config_urban_physics: Noah-MP's urban coupling (sf_urban_physics) is not in this "
-                "port yet; run with config_urban_physics = false")
     return None
 
 
