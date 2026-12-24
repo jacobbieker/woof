@@ -404,7 +404,7 @@ def test_the_chemistry_takes_the_runs_physics_mode(tmp_path, monkeypatch, mode):
     from woof.correct_mode import resolution_of
     monkeypatch.setattr(_Session, "config", SimpleNamespace(mode=mode), raising=False)
     monkeypatch.setattr(chem_wrf, "attach", lambda *a: None)
-    chem, *_ = _suite(tmp_path, {"schema": "gpuwm-hex.chemistry/v1", "wrf_chem": {"chem_opt": 401}},
+    chem, *_ = _suite(tmp_path, {"schema": "gpuwm-hex.chemistry/v1", "wrf_chem": {"chem_opt": 401, "chem_conv_tr": 0}},
                       np.full(NCOL, 2.25e8))
     assert resolution_of(chem.runtime.cfg).mode == mode
     monkeypatch.setattr(chem_micm_hex, "attach", lambda *a: None)
