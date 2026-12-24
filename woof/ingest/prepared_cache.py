@@ -1306,6 +1306,9 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     "run.wdm7_rain_fall_conserves_water",
     # The parent's ice under a Kessler nest (FQ22): feedback only.
     "run.nest_keeps_parent_ice",
+    # The biogenic ket added once (FQ23): a step-time chem emission;
+    # preparation never reads it.
+    "run.bioemi_ket_added_once",
     # cycling decides only what the first MYNN call keeps from the loaded
     # start; preparation computes nothing from it.
     "run.cycling",

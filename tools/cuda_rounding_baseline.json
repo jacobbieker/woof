@@ -1073,7 +1073,7 @@
     "call_sha256": "728c08832a08a2f705458d4ae9ee1c50b8479f9eef2e955448e90d4bd6293e4a",
     "constructor": "RawModule",
     "factory": "load_module_int_defines",
-    "factory_sha256": "ed382b26d2eddcf785a9a73b709a5c92353bce59fd5944dbea335942159f5b6a",
+    "factory_sha256": "44dbcccb294fb0903ae019189def24216623a79e90ace50efa9006e65e331f98",
     "file": "woof/core/kernels/__init__.py",
     "status": "unresolved"
    },
@@ -3553,7 +3553,7 @@
    },
    {
     "file": "woof/core/kernels/chem_bioemi.cu",
-    "sha256": "335f7aa58b4b6eba1ceb79b6a7c0448c62461b24d0fe135bec728595bea82109"
+    "sha256": "04a27ae6f33f45060349427caf692cf0a60088cd0d95a70697c326ddd495821b"
    },
    {
     "file": "woof/core/kernels/chem_ctrans_grell.cu",
@@ -6383,7 +6383,7 @@
    },
    {
     "file": "woof/core/kernels/__init__.py",
-    "sha256": "e4d74a4086462c93139aab95406327dbc5da2cc4f1e44146b9981a3939d33296"
+    "sha256": "0c1557e890050ce4da7864702806e13697bc655462fa685751a985f9be01d2a9"
    },
    {
     "file": "woof/core/kernels/no_ftz.py",
@@ -13197,7 +13197,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "987d75de72ad9373fb2124db8237c003fcc7b91b5112553fe16c6a244bbee7d4"
+   "source_sha256": "5b1c530ee09c7491823ea147c82814155b86b241d5646bb02b34074c9088b89e"
   },
   "kernels:chem_ctrans_grell": {
    "assessment": "static_diagnostic_only",
