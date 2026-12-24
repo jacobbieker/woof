@@ -2281,22 +2281,53 @@ Accuracy against source WRF and MPAS over day-long runs is not
 yet measured, and several options have unit and oracle evidence but no
 live forecast yet.
 
-### SMS-3DTKE (`km_opt = 5`) on the hex mesh (in progress, non-MPAS)
+### SMS-3DTKE (`km_opt = 5`) on the hex mesh (opt-in, non-MPAS)
 
-MPAS-A v8.4.2 has no SMS-3DTKE, so on hex it is a woof extension: correct
-mode only, labelled non-MPAS, and exact mode refuses it by name. It follows
-WRF 4.8.1's closure (4.7.1 selectable), and the design maps each WRF routine
-to an MPAS mesh operator (`docs/hex-km5.md`). Landed: the device operators
-(`woof/hex/sms3dtke_hex.py`, `woof/core/kernels/km5_hex.cu`). These are the
-WRF route's own column kernels (nonlocal flux, BouLac and mesoscale lengths)
-on a level-major cell workspace, plus hex forms of the coefficients, TKE
-source and implicit vertical solves (scalars, theta_m, vapour, TKE, w and
-edge-normal momentum) and a horizontal scalar diffusion. On horizontally
-uniform columns they match WRF's km5 kernels to float32 rounding. The
-deformation matches the host LES authority, and the slope is exact on a
-regular hexagon. The solves conserve the column and stay bounded and
-non-negative. `km_opt = 5` on hex is still refused until the wiring PR
-lands.
+MPAS-A v8.4.2 has no SMS-3DTKE, so on hex this is a woof extension. It runs
+in correct mode only and is labelled non-MPAS in the receipt and the
+`les_model=` history label. Exact mode refuses it by name. It follows WRF
+4.8.1's closure, with 4.7.1 selectable. `docs/hex-km5.md` maps each WRF
+routine to an MPAS mesh operator.
+
+To select it, use any of these, each with `--pbl off`:
+- `woof hex forecast --physics km_opt=5`;
+- `--les-model sms_3dtke`;
+- on the MPAS suite route, `config_les_model = 'sms_3dtke'` with
+  `config_pbl_scheme = 'off'`.
+
+It runs in the resident LES frame at RK stage 1 (`woof/hex/sms3dtke_frame.py`):
+- MPAS's u and w dissipation carry the horizontal stress with Kmh;
+- WRF's implicit vertical solves handle u, w, theta_m, vapour, the mixed
+  species and TKE;
+- scalars diffuse horizontally with 3 Kmh, and TKE with 2 Kmh.
+
+The device operators are `woof/hex/sms3dtke_hex.py` and
+`woof/core/kernels/km5_hex.cu`. They reuse the WRF route's own column kernels
+(nonlocal flux, BouLac and mesoscale lengths).
+
+Evidence so far:
+- On horizontally uniform columns they match WRF's km5 kernels to float32
+  rounding.
+- The deformation matches the host LES authority, and the slope is exact on a
+  regular hexagon.
+- The solves conserve the column and stay bounded.
+- Frame tests, with MPAS's own dissipation routines stubbed, check that K
+  reaches the frame, TKE is clamped to [0, tke_upper_bound], unmixed scalars
+  and padding are untouched, a vertically uniform scalar conserves under the
+  horizontal diffusion, and scalar and TKE tendencies are formed at dynamics
+  substep 1 and held, as MPAS LES forms them.
+
+Refused: exact mode, a running PBL scheme, `--les-surface specified` and its
+flux and drag flags (the closure reads ust, hfx, qfx, br, rmol and wspd from
+the run's surface layer), and partitioned (halo) runs. `--les-surface none`
+and `varying` are accepted and mean the same here. Scalars are always mixed;
+`config_mix_scalars` is not read.
+
+Not yet shown:
+- a forecast run through the door, the ArWen driver or the MPAS suite runtime
+  (the frame's construction and those hooks are not exercised by a test);
+- a whole-run comparison with the WRF route;
+- PBLH/KPBL written to history (the frame holds them, via `boundary_layer()`).
 
 ### Hex initial and boundary conditions from AIFS archives (opt-in)
 
