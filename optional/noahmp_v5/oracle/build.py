@@ -79,6 +79,7 @@ def main(argv=None):
     ap.add_argument("mpas_source", type=Path)
     ap.add_argument("build", type=Path)
     ap.add_argument("--fc", default=shutil.which("gfortran") or "gfortran")
+    ap.add_argument("--commit", default=PIN, help="the tree's commit, for the receipt (an RRFSx fork tree's)")
     a = ap.parse_args(argv)
     build = a.build.resolve()
     obj = build / "objects"
@@ -100,7 +101,7 @@ def main(argv=None):
     table = a.mpas_source / NOAHMP / "parameters/NoahmpTable.TBL"
     shutil.copyfile(table, build / "NoahmpTable.TBL")
     version = subprocess.run([a.fc, "--version"], capture_output=True, text=True).stdout.splitlines()[0]
-    receipt = {"mpas_commit": PIN, "fc": version, "flags": STRICT, "macros": MACROS,
+    receipt = {"mpas_commit": a.commit, "fc": version, "flags": STRICT, "macros": MACROS,
                "sources": {str(p.relative_to(a.mpas_source)): hashlib.sha256(p.read_bytes()).hexdigest()
                            for p, _ in units if a.mpas_source in p.parents},
                "table_sha256": hashlib.sha256(table.read_bytes()).hexdigest()}

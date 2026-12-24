@@ -39,6 +39,20 @@ data/).  MPAS's init refusals (iopt_soil = 4, crop, irrigation, tile drainage) a
 (MODIS 13, or above urbtype_beg) take the table's natural vegetation with gvfmax 96 % and keep their vegetation at
 init; MPAS v8.4.2 couples no urban canopy model to Noah-MP, and neither does this port.
 
+On the RRFS fork route the same opt-in runs `woof_noahmp_v5/rrfs_noahmp.py` (`rrfs.noahmp`), e.g. `--physics-pin-set
+rrfs --physics-suite rrfs_convection_permitting --physics "config_lsm_scheme='sf_noahmp'" --physics
+"config_lsm_backend='hex-cuda'" --licence-opt-in ucar-noahmp`.  Fork 1d6e370e runs its own translation
+(`kernels/noahmp_v5_rrfs_1d6e370e.cuh`), graded by the glue oracle built from the fork's tree; fork 44c0849 runs
+v8.4.2's, which its tree translates to routine for routine:
+
+```
+python optional/noahmp_v5/tools/translate.py RRFS_1d6e370e optional/noahmp_v5/woof_noahmp_v5/kernels/noahmp_v5_rrfs_1d6e370e.cuh --tree rrfs-1d6e370e --check
+python optional/noahmp_v5/tools/translate.py RRFS_44c0849 optional/noahmp_v5/woof_noahmp_v5/kernels/noahmp_v5.cuh --tree rrfs-44c0849 --check-code
+pixi run -e mpas-oracle python optional/noahmp_v5/oracle/build_glue.py RRFS_1d6e370e BUILD_RRFS --commit 1d6e370e7b43a332074809f170532a216c2212fb
+WOOF_BACKEND=host python optional/noahmp_v5/oracle/glue_case.py x1.2562.init.nc CAP --tree rrfs-1d6e370e
+python optional/noahmp_v5/oracle/replay.py BUILD_RRFS/nmp_glue_oracle CAP
+```
+
 The glue is graded against MPAS's own, compiled with physics_noahmp at the native flags (oracle/build_glue.py), on
 every call: the init and each step, every NoahmpIO word and every pool word the glue binds:
 

@@ -7179,6 +7179,18 @@ carry none of the following. Each is off until selected:
   MPAS v8.4.2 runs it with Noah-MP (sf_urban_physics = 1: urban cells take
   the table's natural vegetation; MPAS couples no urban canopy model to
   Noah-MP), graded the same way on an x1.2562 start with 73 urban cells.
+  On the RRFS fork route (`--physics-pin-set rrfs`, RRFSx/MPAS-Model
+  1d6e370e) the same opt-in runs the fork's own Noah-MP (`rrfs.noahmp`): the
+  translator reads the fork's tree, whose words differ from v8.4.2's in the
+  2 m humidity output (Q2MXY is the mixing ratio of the 2 m specific
+  humidity) and in toMPAS's copy of the snow/soil layer depths, and the
+  fork's glue oracle grades it the same way. It is admitted where the
+  fork row's resident glue runs Noah (rrfs_convection_permitting and
+  rrfs_mesoscale_reference with `config_lsm_scheme='sf_noahmp'`), with the
+  fork's Noah sea ice and surface diagnostics. The 44c0849 row's Noah-MP is
+  v8.4.2's routine for routine (the translator checks it), but that row's
+  resident glue admits only RUC selections, so sf_noahmp there stays refused
+  by name.
 - WRF routines that are not freely licensed come from your own WRF tree
   (`WOOF_WRF_SOURCE`).
 - GEM-15 terrain is CC-BY-4.0 and needs its attribution.
