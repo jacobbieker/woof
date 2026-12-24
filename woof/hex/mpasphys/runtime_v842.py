@@ -2267,6 +2267,15 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
         state=chemistry.extend_state(state)
     elif resumed and moving.carrier.get('chemistry') is not None:
         raise ValueError('this checkpoint carries chemistry: restart it with the same --chemistry-config')
+    # [fire] fire_smoke (woof.hex.fire_patch) and the chemistry's SFIRE smoke row come as a pair: the row's only source
+    # is the patch, and the patch's smoke has no other row to go to.
+    fire_smoke_rows=()
+    if fire_settings is not None or chemistry is not None:
+        from ..fire_patch import smoke_pairing_refusal, smoke_rows
+        fire_smoke_rows=smoke_rows(getattr(arguments,'chemistry_config',None)) if chemistry is not None else ()
+        smoke_refusal=smoke_pairing_refusal(fire_settings, fire_smoke_rows)
+        if smoke_refusal is not None:
+            raise ValueError(smoke_refusal)
     madwrf=None
     madwrf_carried=moving.carrier.get('madwrf') if resumed else None
     if madwrf_carried is not None and getattr(config,'madwrf',None) is None:
@@ -2800,7 +2809,11 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             if float(dycore.config.config_dt)!=float(dt):
                 raise ValueError(f'--fire-patch: the dycore step {dycore.config.config_dt} is not the run\'s {dt}')
             from ..fire_patch import attach as attach_fire_patch
-            fire_receipt=attach_fire_patch(dycore, mesh, fire_settings, qv_index=list(names).index('qv'))
+            # [fire] fire_smoke: the chemistry's SFIRE smoke row (checked as a pair when the chemistry was built).
+            smoke_index=(chemistry.row.index_of(fire_smoke_rows[0]) if fire_settings.fire_fields().fire_smoke
+                         else None)
+            fire_receipt=attach_fire_patch(dycore, mesh, fire_settings, qv_index=list(names).index('qv'),
+                                           smoke_index=smoke_index)
             if fire_carried is not None:
                 fire_receipt.update(dycore.fire_patch.restore(fire_carried))
             history_minutes=getattr(arguments,'history_every_minutes',None)
@@ -2977,6 +2990,11 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             del initialized_scalars, registry_scalars
             if chemistry is not None:
                 chemistry.bind(dycore=dycore,cache=coupling.physics_cache,coupling=coupling)
+                if getattr(getattr(dycore,'fire_patch',None),'smoke_index',None) is not None:
+                    # The fire patch emits into the SFIRE smoke row before each step's transport and books the mass
+                    # in the column runtime's SFIRE_SMOKE_* records and ledger (chem_wrf.fire_patch_smoke).
+                    dycore.fire_patch.smoke_sink=chemistry.runtime.fire_patch_smoke
+                    chemistry.runtime.fire_patch_bound=True
                 output.extra_history=chemistry.history_fields
                 output.extra_history_attrs={'CHEMISTRY':chemistry.history_attribute()}
             if madwrf is not None:
