@@ -3591,14 +3591,15 @@ class _Rewriter:
     #: and adjoint (woof.ad.regional pbl_sfclay_noah): fully inlined,
     #: noah_column_tl had not finished its cold Metal build after 75 minutes;
     #: out of line it builds in about 6 s.  RRFS smoke-and-dust
-    #: (woof.hex.mpasphys.rrfs smoke graph, known by its driver entry
-    #: sd_run_mpas_smoke_driver): fully inlined, its column phases wrote NaN
+    #: (woof.hex.mpasphys.rrfs smoke graph, known by its first column phase
+    #: sd_run_smoke_phase_prepare, or by sd_run_mpas_smoke_driver in the
+    #: single-thread build): fully inlined, its column phases wrote NaN
     #: into an input (qc_vis) and left the dust, anthropogenic, deposition
     #: and visibility outputs wrong in every column, with or without
     #: WOOF_METAL_SERIAL and WOOF_METAL_GFK_FAST=0; out of line every word
     #: of components/hex/tests/test_rrfs_smoke_device_words_gpu.py is CUDA's.
     INLINE_POLICY_BY_KERNEL = {"tempo_columns": "size", "noah_column_tl": "size", "noah_column_ad": "size",
-                               "sd_run_mpas_smoke_driver": "size"}
+                               "sd_run_smoke_phase_prepare": "size", "sd_run_mpas_smoke_driver": "size"}
 
     #: Units (known by a kernel they define) whose source ``__noinline__``
     #: functions are inlined too.  FAST_SBM's tile kernel, with its 23
