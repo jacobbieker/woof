@@ -7046,6 +7046,13 @@ carry none of the following. Each is off until selected:
   v8.4.2's routine for routine (the translator checks it), but that row's
   resident glue admits only RUC selections, so sf_noahmp there stays refused
   by name.
+  With `--wrf-hydro` on the hex MPAS v8.4.2 suite route the same opt-in
+  couples Noah-MP v5.0 to WRF-Hydro's routing as WRF couples its Noah-MP: the
+  land-surface slot runs physics_noahmp's WRF_HYDRO side (translated with
+  -DWRF_HYDRO; MPAS itself never builds it), takes the routing's ponded head
+  and hands back the infiltration excess, soil drainage and tile drainage,
+  graded word for word against that build of MPAS's own code. Without the
+  package `--wrf-hydro` still couples Noah only.
 - WRF routines that are not freely licensed come from your own WRF tree
   (`WOOF_WRF_SOURCE`).
 - GEM-15 terrain is CC-BY-4.0 and needs its attribution.

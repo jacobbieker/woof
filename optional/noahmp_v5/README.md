@@ -53,6 +53,14 @@ WOOF_BACKEND=host python optional/noahmp_v5/oracle/glue_case.py x1.2562.init.nc 
 python optional/noahmp_v5/oracle/replay.py BUILD_RRFS/nmp_glue_oracle CAP
 ```
 
+With `--wrf-hydro HYDRO.NAMELIST` (the WRF-Hydro opt-in, `WOOF_ENABLE_WRF_HYDRO=1`) on the R2 route, sf_noahmp
+couples to the routing as WRF's Noah-MP does (sf_surface_physics = 4): the slot runs physics_noahmp's -DWRF_HYDRO
+translation (`kernels/noahmp_v5_wrf_hydro.cuh`, `translate.py ... --wrf-hydro`), reads the routing's ponded head
+(sfcheadrt) and hands back infxsrt, soldrain and qtiledrain through woof.hex.mpasphys.wrf_hydro_v842's exchange.
+MPAS never builds Noah-MP with WRF_HYDRO, and its HRLDAS namelist reader does not compile with it, so the oracle
+(`build_glue.py --wrf-hydro`) compiles that one unreached unit without the macro; `glue_case.py --wrf-hydro` draws a
+ponded head each step.
+
 The glue is graded against MPAS's own, compiled with physics_noahmp at the native flags (oracle/build_glue.py), on
 every call: the init and each step, every NoahmpIO word and every pool word the glue binds:
 
