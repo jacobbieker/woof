@@ -2307,7 +2307,7 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
         fluxes = self._seam.surface_fluxes_device()
         for target, source in (("ustm", "ust"), ("hfx", "hfx"), ("qfx", "qfx")):
             les.set(target, fluxes[source])
-        if hasattr(les, "set_closure_surface"):
+        if getattr(les, "closure_model", None) == "sms_3dtke":
             # SMS-3DTKE (woof.hex.sms3dtke_frame) also reads br, rmol and wspd.
             from woof.hex.sms3dtke_frame import SURFACE_FIELDS
             les.set_closure_surface(self._seam.surface_fields_device(SURFACE_FIELDS))

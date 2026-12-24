@@ -64,6 +64,18 @@ coupling becomes height-coordinate coupling.
 runtime. The PBL height and top level are held by the frame
 (`Sms3dtkeLesV842.boundary_layer()`); they are not yet written to history.
 
+Also refused: `--les-surface specified` / `config_les_surface = 'specified'`
+(the closure reads ust, hfx, qfx, br, rmol and wspd from the run's surface
+layer) and a partitioned run (the implicit and scalar tendencies are not
+exchanged across a halo). Scalars are always mixed, as WRF mixes them under
+`km_opt = 5`; `config_mix_scalars` is not read. Scalar tendencies follow the
+MPAS LES frame: the physics tendency is taken at dynamics substep 1 and the
+closure's tendencies accumulate onto it through the step.
+
+No test yet runs the frame's constructor or a forecast through the door,
+the ArWen driver or the MPAS suite runtime; the frame tests stub MPAS's
+dissipation routines.
+
 ## Verification
 
 No MPAS oracle exists, so nothing here is word-exact against a reference.

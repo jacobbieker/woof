@@ -43,21 +43,31 @@ def settings_from(config) -> Sms3dtkeSettings:
                      "tke_upper_bound", "gen481")})
 
 
-def refusal(config) -> str | None:
-    """Why this configuration cannot run SMS-3DTKE, or ``None``."""
-    if getattr(config, "physics_mode", "correct") == "exact":
+def refusal(config, physics_mode: str) -> str | None:
+    """Why this configuration cannot run SMS-3DTKE, or ``None``.
+
+    ``physics_mode`` is the run's mode ("correct" or "exact"); the dycore
+    config does not carry it, so every caller passes it.
+    """
+    if str(physics_mode) != "correct":
         return ("config_les_model = 'sms_3dtke' (km_opt=5) is a woof extension: MPAS-A v8.4.2 has no "
                 "SMS-3DTKE, so exact mode has nothing to be word-exact against; use correct mode")
     if str(getattr(config, "config_pbl_scheme", "off")) not in ("off", "none"):
         return "SMS-3DTKE replaces the PBL scheme (WRF module_check_a_mundo.F): config_pbl_scheme must be off"
+    surface = str(getattr(config, "config_les_surface", "none"))
+    if surface not in ("none", "varying"):
+        return (f"config_les_surface = '{surface}' is not read by SMS-3DTKE: the closure takes ust, hfx, qfx, "
+                "br, rmol and wspd from the run's surface layer; use 'none' or 'varying'")
     return None
 
 
 class Sms3dtkeLesV842(ResidentLesV842):
     """The resident frame with WRF's SMS-3DTKE closure in place of MPAS LES."""
 
-    def __init__(self, mesh, vertical, profiles, config, scalar_names, t_init):
-        problem = refusal(config)
+    closure_model = LES_MODEL_SMS3DTKE
+
+    def __init__(self, mesh, vertical, profiles, config, scalar_names, t_init, *, physics_mode):
+        problem = refusal(config, physics_mode)
         if problem is not None:
             raise ValueError(problem)
         if "tke" not in tuple(scalar_names):
@@ -90,6 +100,11 @@ class Sms3dtkeLesV842(ResidentLesV842):
         self.zgrid = cp.ascontiguousarray(f["zgrid"][:, :-1])
         self.mixed = tuple(i for i, name in enumerate(self.names) if name not in UNMIXED_SCALARS)
         self.held = None
+        self.tend_scalars = None
+
+    def bind_halo(self, halo, owned_cells):
+        raise ValueError("SMS-3DTKE on hex runs on one closed mesh: a partitioned (halo) run is not wired; "
+                         "its implicit and scalar tendencies are not exchanged")
 
     def set_closure_surface(self, fields):
         """Bind the surface layer's ust, hfx, qfx, br, rmol, wspd (``(nCells,)``)."""
@@ -113,6 +128,10 @@ class Sms3dtkeLesV842(ResidentLesV842):
                 ("qtot", moist.qtot), ("ucell", winds.u_p), ("vcell", winds.v_p)):
             self.set(key, value)
         self.initialized.update(("bv_freq2", "ureconstructzonal", "ureconstructmeridional"))
+        if substep == 1 or self.tend_scalars is None:
+            # As the base frame's tend_scalars: the physics tendency taken at substep 1,
+            # the closure's scalar tendencies accumulated onto it through the step.
+            self.tend_scalars = cp.array(sources.scalars, copy=True)
         f["tend_u_euler"].fill(0)
         self.dispatch("calculate_n2")
         it = self.names.index("tke")
@@ -168,7 +187,7 @@ class Sms3dtkeLesV842(ResidentLesV842):
         k.horizontal_scalar(h["theta_m"], tt, rho_edge=h["rho_edge"], factor=3.0)
         k.implicit_scalar(h["theta_m"], tt, kind=2, **common)
         it = self.names.index("tke")
-        target = sources.scalars
+        target = self.tend_scalars
         for i in self.mixed:
             var = h["tke"] if i == it else cp.ascontiguousarray(h["scalars"][i])
             tend = cp.ascontiguousarray(target[i, :, :nc])
@@ -178,6 +197,7 @@ class Sms3dtkeLesV842(ResidentLesV842):
             kind = 3 if i == it else 1 if self.names[i] == "qv" else 0
             k.implicit_scalar(var, tend, kind=kind, **common)
             target[i, :, :nc] = tend
+        sources.scalars[...] = target
         self.counts["sms3dtke_tendencies"] += 1
         if seed_u.shape[-1] == ne + 1:
             pad = lambda x: cp.concatenate([x, cp.zeros_like(x[:, :1])], axis=1)  # noqa: E731
@@ -194,10 +214,12 @@ class Sms3dtkeLesV842(ResidentLesV842):
                     completed_steps=completed_steps, routine_call_counts=dict(self.counts))
 
 
-def resident_les_v842(mesh, vertical, profiles, config, scalar_names, t_init):
-    """The resident frame for this configuration."""
-    cls = Sms3dtkeLesV842 if active(config) else ResidentLesV842
-    return cls(mesh, vertical, profiles, config, scalar_names, t_init)
+def resident_les_v842(mesh, vertical, profiles, config, scalar_names, t_init, *, physics_mode):
+    """The resident frame for this configuration (``physics_mode``: the run's mode)."""
+    if active(config):
+        return Sms3dtkeLesV842(mesh, vertical, profiles, config, scalar_names, t_init,
+                               physics_mode=physics_mode)
+    return ResidentLesV842(mesh, vertical, profiles, config, scalar_names, t_init)
 
 
 __all__ = ["LES_MODEL_SMS3DTKE", "LABEL", "SURFACE_FIELDS", "Sms3dtkeLesV842", "active",

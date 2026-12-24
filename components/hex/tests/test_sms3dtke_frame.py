@@ -66,6 +66,7 @@ def _frame(mesh, geom, calls):
     les.vertical1d = dict(rdzw=None, rdzu=None, fzm=fzm, fzp=1 - fzm)
     les.mixed = tuple(i for i, n in enumerate(NAMES) if n != "nr")
     les.held = None
+    les.tend_scalars = None
     surface = dict(ust=0.4, hfx=150.0, qfx=1e-4, br=-0.5, rmol=-0.01, wspd=5.0)
     les.surface = {k: cp.full(nc, v, cp.float32) for k, v in surface.items()}
     return les, nc, ne
@@ -145,11 +146,59 @@ def test_frame_runs_the_closure_and_returns_the_dycore_strides(mesh, geom, padde
     assert receipt["model"] == "sms_3dtke" and receipt["mpas_option"] is False
 
 
+def test_scalar_tendencies_accumulate_as_the_base_frame_does(mesh, geom):
+    """substep 1 takes the physics tendency; later substeps add onto the held sum."""
+    les, nc, ne = _frame(mesh, geom, [])
+    state, saved, diag, winds, col, rdzw = _inputs(mesh, nc, ne, False, np.random.default_rng(2))
+    les.vertical1d.update(rdzw=_d(rdzw), rdzu=_d(np.r_[rdzw[0], 2 / (1 / rdzw[1:] + 1 / rdzw[:-1]), rdzw[-1]]))
+    les.zz = cp.ones((NZ, nc), cp.float32)
+    les.zgrid = _d(col["zgrid"])
+    driver = SimpleNamespace(atmosphere=SimpleNamespace(reference=SimpleNamespace(pressure_base=None)))
+    physics = cp.asarray(np.random.default_rng(3).standard_normal(state.scalars.shape).astype(np.float32) * 1e-6)
+
+    def step(substep, sources):
+        les.begin(driver, state, saved, diag, SimpleNamespace(qtot=None), sources, substep, winds)
+        les.tendencies(cp.zeros((NZ, ne), cp.float32), sources)
+        return _h(sources.scalars).astype(np.float64)
+
+    one = step(1, SimpleNamespace(scalars=physics.copy()))
+    increment = one - _h(physics)
+    assert np.abs(increment).max() > 0
+    # A fresh physics array at substep 2 does not reset the sum (the base frame reads it only at substep 1).
+    two = step(2, SimpleNamespace(scalars=physics.copy()))
+    np.testing.assert_allclose(two - one, increment, rtol=1e-4, atol=1e-6 * np.abs(increment).max())
+    # The next step's substep 1 starts again from its physics tendency.
+    again = step(1, SimpleNamespace(scalars=physics.copy()))
+    np.testing.assert_allclose(again, one, rtol=1e-5, atol=1e-6 * np.abs(one).max())
+
+
+def test_factory_and_halo(monkeypatch):
+    from woof.hex import cuda_les_v842, sms3dtke_frame
+    made = []
+    monkeypatch.setattr(cuda_les_v842.ResidentLesV842, "__init__",
+                        lambda self, *a: made.append(type(self).__name__))
+    config = SimpleNamespace(config_les_model="sms_3dtke", config_pbl_scheme="off",
+                             config_les_surface="varying")
+    with pytest.raises(ValueError, match="exact mode"):
+        sms3dtke_frame.resident_les_v842(None, None, None, config, ("tke",), None, physics_mode="exact")
+    with pytest.raises(ValueError, match="TKE scalar"):
+        sms3dtke_frame.resident_les_v842(None, None, None, config, ("qv",), None, physics_mode="correct")
+    other = SimpleNamespace(config_les_model="3d_smagorinsky")
+    assert type(sms3dtke_frame.resident_les_v842(None, None, None, other, ("qv",), None,
+                                                 physics_mode="exact")) is cuda_les_v842.ResidentLesV842
+    assert made == ["ResidentLesV842"]
+    les = Sms3dtkeLesV842.__new__(Sms3dtkeLesV842)
+    with pytest.raises(ValueError, match="partitioned"):
+        les.bind_halo(object(), 10)
+
+
 def test_refusals_and_settings():
-    ok = SimpleNamespace(config_les_model="sms_3dtke", config_pbl_scheme="off", physics_mode="correct")
-    assert active(ok) and refusal(ok) is None
-    assert "exact mode" in refusal(SimpleNamespace(**{**vars(ok), "physics_mode": "exact"}))
-    assert "PBL" in refusal(SimpleNamespace(**{**vars(ok), "config_pbl_scheme": "bl_ysu"}))
+    ok = SimpleNamespace(config_les_model="sms_3dtke", config_pbl_scheme="off", config_les_surface="none")
+    assert active(ok) and refusal(ok, "correct") is None
+    assert refusal(SimpleNamespace(**{**vars(ok), "config_les_surface": "varying"}), "correct") is None
+    assert "exact mode" in refusal(ok, "exact")
+    assert "PBL" in refusal(SimpleNamespace(**{**vars(ok), "config_pbl_scheme": "bl_ysu"}), "correct")
+    assert "surface layer" in refusal(SimpleNamespace(**{**vars(ok), "config_les_surface": "specified"}), "correct")
     s = settings_from(SimpleNamespace(config_sms3dtke_c_k=0.2, config_sms3dtke_gen481=False))
     assert s.c_k == pytest.approx(0.2) and s.gen481 is False and s.c_s == pytest.approx(0.25)
     assert les_v841.les_label("sms_3dtke").endswith("not MPAS-A)")
@@ -162,4 +211,6 @@ def test_door_needs_pbl_off_and_names_the_extension():
                 horiz_mixing="2d_smagorinsky")
     assert "--pbl off" in forecast_door.les_flag_problem(model="sms_3dtke", pbl="ysu", **base)
     assert forecast_door.les_flag_problem(model="sms_3dtke", pbl="off", **base) is None
+    assert "surface layer" in forecast_door.les_flag_problem(
+        model="sms_3dtke", pbl="off", **{**base, "surface": "specified", "heat": 100.0})
     assert forecast_door.LES_MODEL_NATIVE["sms_3dtke"] == "sms_3dtke"

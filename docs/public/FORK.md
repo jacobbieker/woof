@@ -2311,11 +2311,19 @@ Evidence so far:
 - The deformation matches the host LES authority, and the slope is exact on a
   regular hexagon.
 - The solves conserve the column and stay bounded.
-- Frame tests check that K reaches the frame, TKE is clamped to
-  [0, tke_upper_bound], unmixed scalars and padding are untouched, and
-  horizontal diffusion conserves on the sphere.
+- Frame tests, with MPAS's own dissipation routines stubbed, check that K
+  reaches the frame, TKE is clamped to [0, tke_upper_bound], unmixed scalars
+  and padding are untouched, a vertically uniform scalar conserves under the
+  horizontal diffusion, and scalar tendencies accumulate across dynamics
+  substeps as the MPAS LES frame's do.
+
+Refused: exact mode, a running PBL scheme, `--les-surface specified` (the
+closure reads the run's surface layer) and partitioned (halo) runs. Scalars
+are always mixed; `config_mix_scalars` is not read.
 
 Not yet shown:
+- a forecast run through the door, the ArWen driver or the MPAS suite runtime
+  (the frame's construction and those hooks are not exercised by a test);
 - a whole-run comparison with the WRF route;
 - PBLH/KPBL written to history (the frame holds them, via `boundary_layer()`).
 

@@ -5061,8 +5061,14 @@ def _construct_device_stack(
     from woof.hex import arwen_les
     les = None
     if arwen_les.active(host["config"]):
-        from woof.hex.sms3dtke_frame import resident_les_v842
-        les = resident_les_v842(
+        from woof.hex.cuda_les_v842 import ResidentLesV842
+        les_type = ResidentLesV842
+        if getattr(host["config"], "config_les_model", "none") == "sms_3dtke":
+            from functools import partial
+            from woof.hex.sms3dtke_frame import Sms3dtkeLesV842
+            les_type = partial(Sms3dtkeLesV842, physics_mode=str(
+                host["constructor_values"].get("physics_mode", "exact")))
+        les = les_type(
             prepared.mesh, prepared.vertical, prepared.reference_wind_profiles,
             host["config"], host["scalar_names"], host["les_theta_initial"])
     if regional is None:

@@ -3231,6 +3231,13 @@ def les_flag_problem(
             "background filter); --horiz-mixing off has no such seam.  Use "
             "--horiz-mixing 2d_smagorinsky."
         )
+    if model == "sms_3dtke" and surface == "specified":
+        return (
+            "--les-model sms_3dtke takes ust, hfx, qfx, br, rmol and wspd from the "
+            "run's surface layer; --les-surface specified (and its flux and drag "
+            "flags) would be accepted and never applied.  Use --les-surface none "
+            "or varying."
+        )
     if surface != "specified" and (heat or moisture or drag):
         return (
             "--les-heat-flux, --les-moisture-flux and --les-drag-coefficient "
