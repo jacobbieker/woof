@@ -5185,3 +5185,4 @@ tests/test_restart_seam_slope_absent.py
 tests/test_var_adaptive_forecast.py
 tests/test_weighted_scores.py
 tests/test_hex_topo_shortwave_v842.py
+tests/test_metal_workarounds.py

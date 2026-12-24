@@ -101,3 +101,16 @@ def test_hex_convective_transport_is_the_wrf_paths_word_for_word():
     # Convection moved the dust in some raining column and in no dry one.
     assert moved.any()
     assert not moved[RAIN == 0].any()
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("block", [{"chem_opt": 401}, {"chem_opt": 401, "chem_conv_tr": 1}],
+                         ids=["default", "explicit"])
+def test_hex_refuses_convective_transport_with_no_cumulus_scheme_as_wrf_stops(block):
+    # WRF 4.8.1 chemics_init.F:406 stops chem_conv_tr = 1 (its default) with cu_diag = 0, and cu_physics = 0
+    # gives cu_diag = 0.  The hex door shares the chem law with the WRF route.
+    seam = _seam(False)
+    with pytest.raises(ValueError, match=r"chem_conv_tr=1 with cu_physics=0.*requires cu_diag=1"):
+        _runtime(seam, {"dust_opt": 1, "wetscav_onoff": -1, **block}, cu_physics=0)
+    # chem_conv_tr = 0 is WRF's way to run the same chemistry with no cumulus scheme
+    _runtime(seam, {"dust_opt": 1, "wetscav_onoff": -1, **block, "chem_conv_tr": 0}, cu_physics=0)

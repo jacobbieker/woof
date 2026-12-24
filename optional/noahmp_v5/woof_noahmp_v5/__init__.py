@@ -8,10 +8,11 @@ that names ``--licence-opt-in ucar-noahmp`` (or ``WOOF_HEX_LICENCE_OPT_IN=ucar-n
 
 #: the tree the ports transcribe
 SOURCE = ("Noah-MP v5.0 as MPAS-Model v8.4.2 carries it in src/core_atmosphere/physics/physics_noahmp "
-          "(MPAS-Dev/MPAS-Model f34984b2c89353cf31c235b08d3b4acd96b37bb3)")
+          "(MPAS-Dev/MPAS-Model f34984b2c89353cf31c235b08d3b4acd96b37bb3), and as the RRFSx MPAS-Model fork carries "
+          "it (RRFSx/MPAS-Model 1d6e370e7b43a332074809f170532a216c2212fb, 44c084944e17f7098668bef6d1e353d12e3c2d1a)")
 #: sha256 of upstream's physics_noahmp/LICENSE.txt, which ../LICENSE is byte for byte
 LICENSE_SHA256 = "bd58c64131e08711ea7eb436f7a9520187626e6dcd0550fd6947f3060697d212"
 
 #: woof.hex.mpasphys module name -> this package's submodule; the licence gate resolves the suite table's
 #: cuda_entries through it.  A row is added when its port lands.
-PORTS: dict[str, str] = {"noahmp_v842": "noahmp_v842"}
+PORTS: dict[str, str] = {"noahmp_v842": "noahmp_v842", "rrfs.noahmp": "rrfs_noahmp"}
