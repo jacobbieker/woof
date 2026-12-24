@@ -64,7 +64,7 @@ coupling becomes height-coordinate coupling.
 runtime. The PBL height and top level are held by the frame
 (`Sms3dtkeLesV842.boundary_layer()`) and written to history:
 - `kpbl` is the one-based level, as every PBL scheme writes it to MPAS and
-  WRF history (the frame holds the kernel's zero-based level; one is added);
+  WRF history (the kernel stores it one-based, as WRF's does);
   `hpbl` (MPAS) and `pblh` (ArWen route) are metres above the surface;
 - the values are the step's last substep's (step 0 keeps the placeholder the
   other runs write);

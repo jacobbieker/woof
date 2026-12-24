@@ -219,11 +219,10 @@ class Sms3dtkeLesV842(ResidentLesV842):
 def history_boundary_layer(les):
     """PBLH (m, float32) and KPBL (one-based level, int32) of an SMS-3DTKE frame, ``(nCells,)``, on the device.
 
-    The frame holds the WRF km_opt = 5 ``nonlocal_flux`` kernel's zero-based top level; history carries the
-    Fortran level every PBL scheme writes (MPAS and WRF history ``kpbl`` is one-based), so one is added.
+    The WRF km_opt = 5 ``nonlocal_flux`` kernel already stores the Fortran (one-based) level, as
+    module_diffusion_em.F does, which is the level MPAS and WRF history carry, so it is returned unchanged.
     """
-    hpbl, kpbl = les.boundary_layer()
-    return hpbl, kpbl + les.cp.int32(1)
+    return les.boundary_layer()
 
 
 def write_history_boundary_layer(les, put, has) -> None:

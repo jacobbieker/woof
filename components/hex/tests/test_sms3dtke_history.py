@@ -41,7 +41,7 @@ def test_kpbl_is_allocated_only_for_sms_3dtke():
 
 def _les():
     hpbl = np.array([0.0, 350.5, 1200.0], np.float32)
-    kpbl = np.array([0, 3, 11], np.int32)
+    kpbl = np.array([1, 3, 11], np.int32)
     return SimpleNamespace(cp=np, boundary_layer=lambda: (hpbl, kpbl)), hpbl, kpbl
 
 
@@ -49,7 +49,7 @@ def test_history_carries_pblh_and_one_based_kpbl():
     les, hpbl, kpbl = _les()
     out_h, out_k = history_boundary_layer(les)
     np.testing.assert_array_equal(out_h, hpbl)
-    np.testing.assert_array_equal(out_k, kpbl + 1)
+    np.testing.assert_array_equal(out_k, kpbl)
     assert out_k.dtype == np.int32 and out_h.dtype == np.float32
 
 
@@ -59,7 +59,7 @@ def test_copy_writes_the_fields_that_exist_and_only_those():
     write_history_boundary_layer(les, written.__setitem__, lambda name: True)
     assert set(written) == {"hpbl", "kpbl"}
     np.testing.assert_array_equal(written["hpbl"], hpbl)
-    np.testing.assert_array_equal(written["kpbl"], kpbl + 1)
+    np.testing.assert_array_equal(written["kpbl"], kpbl)
     written.clear()
     write_history_boundary_layer(les, written.__setitem__, lambda name: name == "hpbl")
     assert set(written) == {"hpbl"}

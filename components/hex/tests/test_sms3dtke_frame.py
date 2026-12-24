@@ -162,10 +162,19 @@ def test_history_boundary_layer_is_the_frames_pblh_and_one_based_kpbl(mesh, geom
     assert set(written) == {"hpbl", "kpbl"}
     assert isinstance(written["hpbl"], cp.ndarray) and isinstance(written["kpbl"], cp.ndarray)
     np.testing.assert_array_equal(_h(written["hpbl"]), _h(hpbl))
-    np.testing.assert_array_equal(_h(written["kpbl"]), _h(kpbl) + 1)
+    np.testing.assert_array_equal(_h(written["kpbl"]), _h(kpbl))
     assert written["hpbl"].shape == written["kpbl"].shape == (nc,)
     assert float(written["hpbl"].max()) > 0, "the column's PBL top is found"
     assert 1 <= int(written["kpbl"].min()) and int(written["kpbl"].max()) <= NZ
+    # module_diffusion_em.F's one-based KPBL is the level whose mid-height bounds the PBL top from above, the
+    # level below it from beneath: independent of the kernel's index convention.
+    level, top = _h(written["kpbl"]).astype(int), _h(written["hpbl"]).astype(np.float64)
+    zgrid = np.asarray(col["zgrid"], np.float64)
+    mid = 0.5 * (zgrid[:-1] + zgrid[1:]) - zgrid[0]
+    cells = np.flatnonzero(level > 1)
+    assert cells.size > 0
+    np.testing.assert_array_less(mid[level[cells] - 2, cells] - 1e-2, top[cells])
+    np.testing.assert_array_less(top[cells], mid[level[cells] - 1, cells] + 1e-2)
     assert history_boundary_layer(les)[1].dtype == cp.int32
 
 
