@@ -7207,7 +7207,8 @@ on it:
     numerics every word of four driver calls on a 192-column tile with
     fires, plume rise, dust and deposition equals CUDA's
     (`components/hex/tests/test_rrfs_smoke_device_words_gpu.py`). The host
-    backend takes the same single-lane routine and gives the same words;
+    backend takes the same single-lane routine; on the same tile its words
+    equal CUDA's too (measured once; the test itself runs on CUDA and Metal);
   - the LTS executor's scalar kernels run without 64-bit atomics on Metal:
     the reserve census counts with two 32-bit atomics and a carry (the same
     words as CUDA), and the binary64 receipt sums are gathered per element

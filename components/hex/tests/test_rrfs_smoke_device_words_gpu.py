@@ -6,8 +6,10 @@ with plume rise (the column routine's plume phase), FENGSHA dust, anthropogenic 
 TEMPO aerosol emission, Emerson dry deposition with settling, large-scale wet deposition, AOD and visibility.
 Every word of every array argument after each call is compared with the words the CUDA backend gave
 (``rrfs_smoke_device_words.json``, recorded on an RTX 3070, sm_86). CUDA runs the plume solver as a master
-lane and 32 level workers on a counted barrier; Metal and the host backend run the single-lane routine
-(smoke_9652bbf._single_lane_plumes), which must keep the same words.
+lane and 32 level workers on a counted barrier; Metal runs the single-lane routine
+(smoke_9652bbf._single_lane_plumes), which must keep the same words. The host backend takes the same routine
+(measured with this file's ``__main__`` and ``--dump`` on aero: 0 of 1,813,308 words differ from CUDA); the
+hex pytest process imports the real CuPy, so this test itself runs on CUDA and Metal only.
 
 Record again (CUDA only, after a deliberate change of the graph's words)::
 
@@ -243,7 +245,9 @@ def _run(tmp_path):
     import subprocess
     env = dict(os.environ, WOOF_HEX_NUMERICS='strict', GPUWM_NUMERICS='strict')
     out = tmp_path / 'words.json'
-    subprocess.run([sys.executable, __file__, '--json', str(out)], env=env, check=True, timeout=3600)
+    run = subprocess.run([sys.executable, __file__, '--json', str(out)], env=env, timeout=3600,
+                         capture_output=True, text=True)
+    assert run.returncode == 0, run.stdout[-4000:] + run.stderr[-8000:]
     return json.loads(out.read_text())
 
 
@@ -254,10 +258,10 @@ def test_rrfs_smoke_graph_words_match_cuda(tmp_path):
         pytest.skip('needs a GPU backend (CUDA or Metal)')
     expected = json.loads(EXPECTED.read_text())
     got = _run(tmp_path)
-    assert got['coverage'] == expected['coverage']
     assert set(got['words']) == set(expected['words'])
     differ = sorted(key for key in expected['words'] if got['words'][key] != expected['words'][key])
     assert not differ, f'{len(differ)} of {len(got["words"])} argument words differ from CUDA on {backend}: {differ[:12]}'
+    assert got['coverage'] == expected['coverage']
 
 
 if __name__ == '__main__':
