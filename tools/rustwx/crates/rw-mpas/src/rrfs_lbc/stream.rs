@@ -62,7 +62,7 @@ pub struct Independent {
     pub levels: Vec<f32>,
     pub scalar_species: usize,
 }
-pub fn independent_levels(intervals: &[BoundaryInterval]) -> MpasResult<Option<Independent>> {
+pub fn independent_levels(intervals: &[BoundaryInterval], inputs: crate::rrfs_init::scalars::AerosolInputs) -> MpasResult<Option<Independent>> {
     use crate::rrfs_init::{metfile::MetReader, scalars};
     let mut first = None;
     let mut levels = Vec::<f32>::new();
@@ -71,7 +71,7 @@ pub fn independent_levels(intervals: &[BoundaryInterval]) -> MpasResult<Option<I
         let mut signature = Vec::new();
         while let Some((slab, _)) = reader.next_header()? {
             if super::LBC_MET_FIELDS.contains(&slab.field.as_str())
-                || scalars::input_index(&slab.field).is_some()
+                || scalars::input_index_for(&slab.field, inputs).is_some()
             {
                 if matches!(slab.field.as_str(), "PRES" | "PRESSURE") {
                     return Ok(None);
@@ -104,7 +104,7 @@ pub fn independent_levels(intervals: &[BoundaryInterval]) -> MpasResult<Option<I
     let scalar_species = first
         .unwrap_or_default()
         .iter()
-        .filter_map(|(f, _)| scalars::input_index(f))
+        .filter_map(|(f, _)| scalars::input_index_for(f, inputs))
         .collect::<std::collections::BTreeSet<_>>()
         .len();
     Ok(Some(Independent {

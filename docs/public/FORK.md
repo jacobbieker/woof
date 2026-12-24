@@ -2345,6 +2345,122 @@ not name it runs exact, so replays of the fork stay word-exact.
   31 km) and from 0.491 to 0.479 (LI flashes, 35 km).
   Exact mode keeps the fork's numbers.
 
+### RRFS-producer smoke and dust from GEFS-Aerosols (opt-in)
+
+The RRFS init and boundaries (`woof hex init --physics-suite hrrrv5` and
+`woof hex lbc --physics-suite hrrrv5`, including its lead stream) take
+`--aerosol-inputs gefs-aerosols`, and so do `woof hex regional` and
+`woof hex country`, which pass it to their producer init and boundary steps
+(and refuse it on a suite with no init producer, a region cut from a parent
+run, or a country row with no regional geometry, where nothing would read
+it; a regional rerun does not reuse an init or boundary series made with
+another choice). It turns the producer's smoke and dust on
+in case 7 and case 9 and reads them as ufs-community/MPAS-Model 85a3243e
+(pull request 320) does, from fields in the same intermediates as the
+meteorology (kg/kg, on its levels):
+- fine smoke = SMKF + SULPH + OMHO + OMHI + BCHO + BCHI, each floored at zero;
+- fine dust = DUST1 + 0.286 DUST2, coarse dust = 0.714 DUST2 + DUST3 + DUST4
+  + DUST5 (the five GOCART bins, 0.2-2, 2-3.6, 3.6-6, 6-12 and 12-20 um),
+  replacing DSTF/DSTC;
+- with `config_anthro_scheme` on in a job, UNSF becomes unspc_fine and
+  lbc_unspc_fine (the job switch `anthro`; the door does not set it).
+
+The worker refuses an intermediate without DUST1..DUST5. The fork would set
+the dust to zero there, because its five bin arrays exist (zeroed) whenever
+dust is on and overwrite an RRFS-A start's DSTF/DSTC. Without the flag (the
+default), or with `rrfs-a`, every init and boundary job is what it was: the
+producer pins (44c0849, 1d6e370e) run with no smoke or dust. The receipt
+records `aerosol_inputs` only when the flag is given.
+
+Every word of the smoke, dust and unspc_fine columns, case 7 and case 9,
+equals the fork's own lines (mpas_init_atm_cases.F:7519-7600 and
+9026-9176 at 85a3243e, with its vertical_interp and mpas_quicksort),
+compiled unchanged with the fork's gfortran flags
+(tools/rustwx/crates/rw-mpas/tests/gefs_aerosol_oracle; 80,640 words over
+three first guesses with negative and signed-zero values, columns
+below the first guess and a non-monotonic column).
+
+#### WOOF's own GEFS-Aerosols conversion (not the fork's)
+
+The fork ships no recipe that makes these fields, so when an intermediate
+does not carry them, woof makes them itself (`woof/hex/gefs_aerosols.py`,
+table `woof/hex/data/gefs-aerosols.v1.json`). This is WOOF's conversion,
+not the fork's and not NOAA's output: the records' map source is
+`WOOF conversion of GEFS-Aerosols`, their description names the cycle, and
+the init and boundary receipts carry an `aerosol_inputs.conversion` record
+(the cycle, the leads and weights, the objects read, the levels and grid
+written, the input and output digests). An intermediate that already
+carries all ten fields is used as it is; one with only some is refused.
+
+- Source: NOAA's public GEFS bucket (noaa-gefs-pds, NODD open data; NOAA
+  asks that modified data is never presented as unaltered NOAA data, hence
+  the labels), the GEFS-Aerosols run
+  `gefs.YYYYMMDD/HH/chem/pgrb2ap5/gefs.chem.tHHz.a3d_0p50.fFFF.grib2`
+  (00/06/12/18 Z, f000-f120 every 3 h, 0.5 degree, PMTF/PMTC in µg/m3 on
+  the 64 FV3 layers, no pressure, temperature or ak/bk in the file). Only
+  the ten records per layer that pull request 320 reads are moved (byte
+  ranges from the `.idx`, about 117 MB per lead; the sea salt is left), with
+  the control member gec00's surface pressure, temperature and specific
+  humidity (pgrb2a/pgrb2b 0.5 degree, 1-1000 hPa). Files are cached under
+  the hex cache root (`gefs-aerosols/<cycle>/fFFF/`) and reused while their
+  digests hold.
+- Cycle: the newest cycle at or before the series' first time whose last
+  needed lead is published, one cycle for the whole series; an
+  intermediate between two 3-hourly leads gets the two leads' mixing
+  ratios blended linearly in time.
+- Layer pressure: 0.5 (p_k + p_k+1), p_k = ak_k + bk_k ps, with GEFS v12's
+  `global_hyblev.l65.txt` (the UFS fix file, sha256 recorded in the table)
+  and gec00's surface pressure, as UPP computes the pressure the published
+  concentrations were made with. Checked against gec00's published PRES on
+  layers 1-4 (2026-12-22 00Z f003): median difference 9-10 Pa, 99th
+  percentile under 110 Pa (each field's own 0.5-degree remap).
+- Density: UPP's moist RHOMID, p / (Rd T (1 + 0.608 max(q, 1e-15))),
+  Rd = 287.04 (UPP INITPOST_NETCDF.f and MDLFLD.f, where the model's
+  µg/kg became the published µg/m3 as DUST * RHOMID), so the published
+  number is inverted with UPP's own rule. T and q are interpolated linearly
+  in ln p from gec00's isobaric levels to each layer pressure and held
+  constant beyond 1 and 1000 hPa (the aerosol run publishes neither; the
+  control member's are the nearest published state).
+- Mixing ratio c 1e-9 / rho on each layer, then linear in ln p onto the
+  intermediate's own TT pressure levels, the lowest layer's value below it
+  and the top layer's above. A native-level intermediate (3-D PRES) is
+  refused.
+- Grid: the source's own 0.5-degree latitude-longitude grid, cropped to the
+  mesh with four cells to spare, appended to a copy of the intermediate in
+  its own byte order; the producer interpolates each record from its own
+  grid, as it does for every other field.
+
+Gates: every float32 word of the conversion equals an independent
+column-by-column NumPy computation (plain loops, `np.interp`): 81,000 of
+81,000 words on the real 2026-12-22 00Z f003 lead over the southern US
+plains (ten species, ten levels) and 10,080 of 10,080 on synthetic columns
+with deep lows, high terrain and negative packed humidity
+(components/hex/tests/test_gefs_aerosols.py; the real-lead test runs with
+WOOF_NETWORK_TESTS=1). The decode through the CPU bridge's GRIB2 reader
+equals ecCodes 2.48.2 word for word on that lead (518,400 of 518,400
+concentration words, 810 of 810 surface pressures).
+
+With the opt-in, the case-7 carrier also declares smoke_fine, dust_fine and
+dust_coarse, as the boundary carrier does: the producer declarations were
+recorded with the fork's smoke and dust off, and the worker writes a
+scalar only where its carrier declares it, so the init kept no smoke or
+dust before. End to end on aero (2026-12-24, `woof hex regional --source gfs
+--cycle 2026-12-22T00 --hours 3`, 12 km over 33N 108W, 3,815 cells, hrrrv5,
+`--aerosol-inputs gefs-aerosols`), the init and all four hourly boundary
+files carry smoke (0.10-2.5 ug/kg) and fine and coarse dust; the 01 and 02 Z
+boundaries blend the f000 and f003 leads at 1/3 and 2/3. Without the flag,
+the same case on this branch and on main gave identical init and boundary
+words (13,587,162 and 4 x 5,415,237) and receipts that differ only in
+timings, memory and file_id.
+
+The rest of 85a3243e's smoke changes need nothing new on the hex route:
+mpas_atmphys_driver_smoke.F and the physics registry.chemistry.xml are
+byte-identical to 44c0849's. SMOKE 5d2c71e2..05cd754 only replaces
+`isnan(kvh)` with `ieee_is_nan(kvh)` in dust_fengsha_mod.F90, which gives the same
+words under the fork's flags, so no smoke_05cd754 graph is added. Pull
+requests 215 (anthropogenic emissions) and 169 (RRFS-A smoke and dust
+starts) are in both producer pins already.
+
 ### RUC hydraulic SPP on the RRFS route (`&spp config_spp_lsm`, correct mode)
 
 RUC 8c9f1a8, as the RRFS fork runs it, copies `pattern_spp_lsm` into
@@ -2695,6 +2811,35 @@ gated on its properties.
   the clock.
 - **Graphs:** the run's dynamics subcycles stay eager (no CUDA subcycle
   graph replay), since the host forms the driving wind at each stage.
+
+### Hex MPAS route: W_MEAN under config_nwp_diagnostics (WOOF definition, opt-in)
+
+With `&diagnostics config_nwp_diagnostics = .true.` (off by default) the
+MPAS suite route also writes `w_mean` (WRF's `W_MEAN`, m s-1) in the
+`diagnostics` stream. MPAS-A v8.4.2 has no W_MEAN, and WRF picks its
+layer by eta (full levels with `znw` in [0.5, 0.8]), which a height-coordinate
+mesh does not have. So the layer here is a WOOF definition: the full levels
+where `p8w(k) / p8w(surface)` is in [0.5, 0.8], with `p8w` being WRF phy_prep's
+interface pressure on the mesh column. This is the closest match to WRF's
+dry hydrostatic eta. The history variable's `long_name` and its `definition`
+attribute say that it is WOOF's.
+
+Apart from the layer it follows WRF 4.7.1 `module_diag_nwp.F`. Each step adds
+that step's column mean of w over the layer. The written value is the
+interval's sum divided by the number of steps folded in the interval (WRF's
+`w_mean / idump`). Because the steps are counted, this also holds under an
+adaptive step. The field is reset after the frame that carries it, and a
+checkpoint continues a half-finished interval. It is computed only when a
+stream due in the run carries `w_mean`. Without `config_nwp_diagnostics`
+nothing is allocated, and default history is unchanged.
+
+The other nwp_diagnostics fields keep their values. WRF's `UP_HELI_MAX` is
+not repeated: the route's `updraft_helicity_max` is MPAS's own 2-5 km field.
+Tests (`components/hex/tests/test_mpas_nwp_diagnostics.py`):
+- the device fold matches a NumPy reference word for word (`w_mean_reference`);
+- the interface pressure is WRF's `nwp_prepare` value word for word;
+- the interval mean and reset match the WRF route's own `nwp_windows` kernel
+  run on the same step sequence.
 
 ### Fitch wind farms on a limited-area mesh, MPAS suite route (opt-in)
 
@@ -7058,6 +7203,25 @@ carry none of the following. Each is off until selected:
   MPAS v8.4.2 runs it with Noah-MP (sf_urban_physics = 1: urban cells take
   the table's natural vegetation; MPAS couples no urban canopy model to
   Noah-MP), graded the same way on an x1.2562 start with 73 urban cells.
+  On the RRFS fork route (`--physics-pin-set rrfs`, RRFSx/MPAS-Model
+  1d6e370e) the same opt-in runs the fork's own Noah-MP (`rrfs.noahmp`): the
+  translator reads the fork's tree, whose words differ from v8.4.2's in the
+  2 m humidity output (Q2MXY is the mixing ratio of the 2 m specific
+  humidity) and in toMPAS's copy of the snow/soil layer depths, and the
+  fork's glue oracle grades it the same way. It is admitted where the
+  fork row's resident glue runs Noah (rrfs_convection_permitting and
+  rrfs_mesoscale_reference with `config_lsm_scheme='sf_noahmp'`), with the
+  fork's Noah sea ice and surface diagnostics. The 44c0849 row's Noah-MP is
+  v8.4.2's routine for routine (the translator checks it), but that row's
+  resident glue admits only RUC selections, so sf_noahmp there stays refused
+  by name.
+  With `--wrf-hydro` on the hex MPAS v8.4.2 suite route the same opt-in
+  couples Noah-MP v5.0 to WRF-Hydro's routing as WRF couples its Noah-MP: the
+  land-surface slot runs physics_noahmp's WRF_HYDRO side (translated with
+  -DWRF_HYDRO; MPAS itself never builds it), takes the routing's ponded head
+  and hands back the infiltration excess, soil drainage and tile drainage,
+  graded word for word against that build of MPAS's own code. Without the
+  package `--wrf-hydro` still couples Noah only.
 - WRF routines that are not freely licensed come from your own WRF tree
   (`WOOF_WRF_SOURCE`).
 - GEM-15 terrain is CC-BY-4.0 and needs its attribution.
