@@ -126,10 +126,10 @@ def _row_mass(driver, mesh, row, scale):
 
 @requires_gpu
 def test_the_transported_row_keeps_the_fuel_source():
-    """The row takes fire_tracer_smoke x the consumed fuel mass (receipt), and the wind carries it off the fire.  The
-    case's transport (config_monotonic = false, positive-definite off) does not hold a row's mass exactly: it gains,
-    on the fire's water in the qv row as on the smoke (measured: +45 % and +60 % after 150 s), so the test asks for
-    at least the source in both rows."""
+    """The row takes fire_tracer_smoke x the consumed fuel mass (receipt), the wind carries it off the fire, and the
+    transport holds both rows' mass: the smoke is what was injected and the qv row is the fire's water, as the MPAS
+    suite route's smoke is.  (With config_monotonic = false the post-transport negative clamp adds back every
+    undershoot beside the plume: +45 % qv and +60 % smoke after 150 s.)"""
     import cupy as cp
     from woof.verify.cases import hex_fire_patch as case
 
@@ -146,10 +146,33 @@ def test_the_transported_row_keeps_the_fuel_source():
     assert receipt["injected_kg"] == pytest.approx(receipt["fuel_source_kg"], rel=2e-5)
     column, smoke = _row_mass(driver, mesh, 1, 1e-9)
     _, vapour = _row_mass(driver, mesh, 0, 1.0)
-    assert smoke >= receipt["injected_kg"] * (1 - 1e-4)
-    assert vapour >= water * (1 - 1e-4)                             # the existing qv row's gain, for comparison
+    assert smoke == pytest.approx(receipt["injected_kg"], rel=1e-4)
+    assert vapour == pytest.approx(water, rel=2e-4)
     owners = g.cells[:g.n_owner]
     assert float(column[np.setdiff1d(np.arange(column.size), owners)].sum()) > 0     # carried off by the wind
+
+
+@requires_gpu
+def test_the_case_transport_holds_a_passive_row():
+    """No fire: a sharp blob on a uniform background in the passive row keeps its mass and makes no new minimum
+    under the case's transport (MPAS's monotonic one).  The unlimited one gains +163 % on the blob alone (no
+    background) in 150 s, all of it what the post-transport negative clamp adds back."""
+    import cupy as cp
+    from woof.verify.cases import hex_fire_patch as case
+
+    mesh, driver, _ = case.build(patch=False, fire_smoke=True)
+    lat = np.asarray(mesh.arrays["latCell"], np.float64)
+    lon = np.asarray(mesh.arrays["lonCell"], np.float64)
+    blob = case.RADIUS * np.hypot(lat, lon) < 60.0
+    scalars = cp.asnumpy(driver.atmosphere.state.scalars)
+    scalars[1] = 1.0e3
+    scalars[1][:3, blob] = 1.0e6
+    driver.atmosphere.state.scalars[...] = cp.asarray(scalars)
+    _, start = _row_mass(driver, mesh, 1, 1e-9)
+    _run(driver, STEPS)
+    _, end = _row_mass(driver, mesh, 1, 1e-9)
+    assert end == pytest.approx(start, rel=1e-5)
+    assert float(driver.atmosphere.state.scalars[1].min()) >= 1.0e3 * (1 - 1e-5)
 
 
 @requires_gpu
