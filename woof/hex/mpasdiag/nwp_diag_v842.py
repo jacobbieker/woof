@@ -201,8 +201,9 @@ def w_mean_reference(p, phb, fnm, fnp, w, acc):
     """The host words of one ``nwp_w_mean_fold`` step: (interface pressure (nl + 1, n), the new accumulator).
 
     ``p`` (nl, n), ``phb`` and ``w`` (nl + 1, n), ``fnm``/``fnp`` (nl,), ``acc`` (n,), all float32.  The top
-    interface uses NumPy's float32 log/exp (a device's ``logf``/``expf`` may differ there in the last place; the top
-    is far above any layer of 0.5-0.8 of the surface pressure)."""
+    interface uses NumPy's float32 log/exp (a device's ``logf``/``expf`` may differ there in the last places, Metal's
+    by tens of units; the top is far above any layer of 0.5-0.8 of the surface pressure, so the W_MEAN words do not
+    depend on it)."""
     f = np.float32
     p, phb, w = (np.asarray(a, dtype=f) for a in (p, phb, w))
     fnm, fnp, acc = (np.asarray(a, dtype=f) for a in (fnm, fnp, acc))
