@@ -3321,6 +3321,14 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                                      'cards':int(publish),'host_threads':1}) as timing:
                     timing['state_published'] = publish
                     columns = None
+                    if publish and sms_les and les is not None:
+                        # SMS-3DTKE's PBLH and KPBL (one-based) into the history fields, from the frame's
+                        # last substep (woof.hex.sms3dtke_frame); written at publication only, so the surface
+                        # layer never reads them back.
+                        from ..sms3dtke_frame import write_history_boundary_layer
+                        write_history_boundary_layer(
+                            les, lambda name, value: session.put('diag_physics', name, value),
+                            lambda name: ('diag_physics', name) in native._fields)
                     if publish:
                         # File output validates the captured checks on its writer
                         # before encoding. Host consumers still need completed checks.

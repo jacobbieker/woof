@@ -3821,6 +3821,12 @@ def capture_snapshot(
             backend_snapshot, cp, download
         )
         arrays.update(diagnostics)
+        sms_les = getattr(driver, "les_dissipation", None)
+        if step > 0 and getattr(sms_les, "closure_model", None) == "sms_3dtke":
+            # SMS-3DTKE (woof.hex.sms3dtke_frame) replaces the PBL scheme: its PBLH and KPBL (one-based) are the
+            # frame's pblh and kpbl.
+            from woof.hex.sms3dtke_frame import history_boundary_layer
+            arrays.update(zip(("pblh", "kpbl"), (download(value, cp) for value in history_boundary_layer(sms_les))))
         if tc_sampler is not None:
             for name, value in tc_sampler(prepared, backend_snapshot, driver.atmosphere,
                                           model_seconds / 3600.).items():
@@ -4690,6 +4696,7 @@ def write_snapshot_netcdf(
             "tmn": "K",
             "t2": "K",
             "pblh": "m",
+            "kpbl": "unitless",
             "q2": "kg kg^{-1}",
             "refl10cm": "dBZ",
             "refl10cm_max": "dBZ",

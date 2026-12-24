@@ -62,7 +62,20 @@ coupling becomes height-coordinate coupling.
 --pbl off`; on the MPAS suite route `config_les_model = 'sms_3dtke'` with
 `config_pbl_scheme = 'off'`. Exact mode refuses it at the door and in the
 runtime. The PBL height and top level are held by the frame
-(`Sms3dtkeLesV842.boundary_layer()`); they are not yet written to history.
+(`Sms3dtkeLesV842.boundary_layer()`) and written to history:
+- `kpbl` is the one-based level, as every PBL scheme writes it to MPAS and
+  WRF history (the frame holds the kernel's zero-based level; one is added);
+  `hpbl` (MPAS) and `pblh` (ArWen route) are metres above the surface;
+- the values are the last substep's, at each history frame after step 0
+  (step 0 keeps the placeholder the other runs write);
+- MPAS suite route: copied on the device into the `diag_physics` `hpbl` and
+  `kpbl` fields at publication only, so the surface layer never reads them
+  back. `kpbl` exists only in an SMS-3DTKE run (registry package
+  `sms_3dtke_pbl`; a PBL-off run has no `kpbl` otherwise), so every other run's
+  fields and values are unchanged;
+- ArWen driver route: the frame's values replace `pblh` and add `kpbl` in the
+  frame; every history array on that route is written as float32, so `kpbl`
+  is a float32 level index there.
 
 Also refused: `--les-surface specified` / `config_les_surface = 'specified'`
 (the closure reads ust, hfx, qfx, br, rmol and wspd from the run's surface

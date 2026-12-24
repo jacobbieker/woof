@@ -2295,6 +2295,10 @@ To select it, use any of these, each with `--pbl off`:
 - on the MPAS suite route, `config_les_model = 'sms_3dtke'` with
   `config_pbl_scheme = 'off'`.
 
+Its PBL height and top level are written to history as `hpbl`/`kpbl` (MPAS
+suite route) or `pblh`/`kpbl` (ArWen route); `kpbl` is the one-based level, as
+PBL schemes write it. Runs without SMS-3DTKE are unchanged.
+
 It runs in the resident LES frame at RK stage 1 (`woof/hex/sms3dtke_frame.py`):
 - MPAS's u and w dissipation carry the horizontal stress with Kmh;
 - WRF's implicit vertical solves handle u, w, theta_m, vapour, the mixed
