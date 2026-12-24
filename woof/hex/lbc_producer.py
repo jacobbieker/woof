@@ -231,7 +231,7 @@ def run_producer_stream(arguments, producer, grid):
     key, row = producer
     row = dict(row, lbc=dict(row["lbc"], fg_interval_seconds=every))
     from .mpasphys.rrfs.cold_start_rrfs import aerosol_inputs
-    row, _ = aerosol_inputs(row, getattr(arguments, "aerosol_inputs", None))
+    row, aerosol_record = aerosol_inputs(row, getattr(arguments, "aerosol_inputs", None))
     recipe = getattr(arguments, "boundary_recipe", None)
     began = time.monotonic()
     chosen = record = worker = aerosols = None
@@ -289,7 +289,8 @@ def run_producer_stream(arguments, producer, grid):
                    "physics_suite": getattr(arguments, "physics_suite", None), "grid": str(grid),
                    "producer": {"key": key, "source_pin": chosen["source_pin"], "worker": str(worker),
                                 "worker_sha256": worker_sha256(worker), "abi": chosen["worker"]["abi"]},
-                   "boundary_recipe": record, "fg_interval_seconds": every, "stages": stages,
+                   "boundary_recipe": record, **({"aerosol_inputs": aerosol_record} if aerosol_record["name"] != "default" else {}),
+                   "fg_interval_seconds": every, "stages": stages,
                    "seconds": round(time.monotonic() - began, 3), "intermediates": intermediates,
                    "files": [{"path": item["path"], "bytes": item["bytes"], "sha256": item["sha256"]} for item in files],
                    "series": {"path": str(output / "lbc-series.json"),
