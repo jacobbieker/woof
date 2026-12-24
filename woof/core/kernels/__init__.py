@@ -50,6 +50,7 @@ _EXTRA_HEADERS: dict[str, tuple[str, ...]] = {
     "shcu_nscv": ("glibc_flt32.cuh",),
     "tc_mixing": ("glibc_flt32.cuh", "smag2d.cu"),
     "km5": ("glibc_flt32.cuh", "km5_math.cuh"),
+    "km5_hex": ("glibc_flt32.cuh", "km5_math.cuh", "km5.cu"),
     "km5_geometry": ("glibc_flt32.cuh", "smag2d.cu"),
     "sfs_output": ("glibc_flt32.cuh", "smag2d.cu"),
 
@@ -1317,7 +1318,7 @@ def module_options(name: str) -> tuple[str, ...]:
             else ("-std=c++17",))
 
 
-_DIFFUSION_MODULES = frozenset(("smag2d", "sfs_output", "km5", "km5_geometry", "diffusion", "diff_opt1", "diff6", "diff6_seam",
+_DIFFUSION_MODULES = frozenset(("smag2d", "sfs_output", "km5", "km5_hex", "km5_geometry", "diffusion", "diff_opt1", "diff6", "diff6_seam",
                                 "smag2d_theta_m",
                                 "smag2d_uv_faces", "smag2d_tke_faces", "smag2d_wfaces",
                                 "smag2d_vd_s_multi"))
