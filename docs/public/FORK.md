@@ -2733,8 +2733,9 @@ global run is unchanged, word for word.
 MPAS-A has no digital filter initialisation (DFI); hex now runs WRF's
 (`share/dfi.F`, byte-identical in WRF 4.6.1, 4.7.1 and 4.8.1), off by
 default. It runs DFL (`dfi_opt = 1`, digital filter launch), DDFI (2) and
-TDFI (3) on the MPAS suite route, the hex default, on one card (CUDA, or Metal through the backend facade) at a fixed
-step from a fresh start (`woof/hex/dfi.py`):
+TDFI (3) on the MPAS suite route, the hex default, and on the column route
+(`--physics-suite arwen_*`), on one card (CUDA, or Metal through the backend facade) at a fixed
+step over the filter window from a fresh start (`woof/hex/dfi.py`):
 
 - **Setting it:** `woof hex forecast --dfi-opt 1 [--dfi-nfilter N]
   [--dfi-cutoff-seconds S] [--dfi-fwdstop-seconds S] [--dfi-savehydmeteors 1]`;
@@ -2844,11 +2845,45 @@ step from a fresh start (`woof/hex/dfi.py`):
   rho_zz w 0.98, scalars 0.31 with these switches, against 0.50, 0.88, 0.77,
   0.99 and 0.31 with the mixing and damping kept; what remains is the
   dissipation WRF also keeps, and the forward return's own mixing.
-- **Refused by name (later phases):** the WOOF column route, the host backend,
-  the adaptive step, LTS, same-host ranks, moving regions, IAU, and
-  a run that is itself a restart or a DA insert; for DDFI and TDFI also
-  limited-area runs (no boundary values precede the analysis) and
-  `--chemistry-config`.
+- **The column route (`--physics-suite arwen_*`):** the same selectors and
+  controls run on WOOF's column-physics route over MPAS-A's v8.4.1 dycore,
+  which takes the same reversal (it is the same dycore class), each leg its own
+  `woof hex forecast` process on that route, because the route binds its mesh
+  constants once per process (`dfi.run_column_dfi`, `dfi.run_leg_process`); the
+  forecast after the legs is the door's own run. DFL's
+  filter leg is the route's forecast over the window with its checkpoint at the
+  midpoint, and the forecast resumes it (`--restart-from`) with the filtered
+  dycore state. DDFI's and TDFI's backward leg builds the dycore alone on the
+  reversed analysis, with the column run's own dycore settings and WRF's
+  backward switches, and writes no frame; the forward filter leg starts from a
+  copy of the init whose start time (`config_start_time`, `xtime`) is the
+  backward result's valid time, because this route reads its clock from the
+  init; the forecast starts fresh from the analysis. The legs write beside
+  `--out`, in `<out>.dfi/` (this route's driver creates its own output
+  directory). Differences from the suite route: WRF's surface reset is not
+  applied (the column physics holds its land state inside the engine seam:
+  DFL's land continues from the midpoint, DDFI's and TDFI's is the
+  analysis's), and the first frame's surface pressure is the route's own
+  diagnosis from the model state, which is the filtered state. Also refused
+  there: `--analysis`, `--jedi-background`/`--background-hours`, `--nudging`,
+  `--obs-nudging` and `--tc-climate`.
+- **The adaptive step:** WRF's DFI holds a fixed step over its filter window.
+  With `--adaptive-timestep`, DDFI and TDFI (both routes) run the backward and
+  forward filter legs at the run's fixed `--dt`, and the forecast, which starts
+  fresh from the analysis, takes the adaptive step. DFL with the adaptive step
+  is refused by name: its forecast resumes the filter leg's fixed-step
+  checkpoint at the midpoint, and no adaptive run resumes a fixed-step
+  checkpoint.
+- **Refused by name, with the reason:** the host backend; same-host ranks and
+  `--hosts` (the sums, the filtered start and DFL's midpoint checkpoint are
+  formed on one card's whole mesh, and the routes' checkpoints are one-card
+  only); local time stepping (`--fullstep-local-timestep`, `--local-timestep`:
+  the filter weighs one state per step on one clock, and between landings the
+  rate classes are at different times); moving regions (a move remaps the run
+  onto another mesh, and the filtered state is formed on and inserted into one
+  fixed mesh); IAU; and a run that is itself a restart or a DA insert. For DDFI
+  and TDFI also limited-area runs (no boundary values precede the analysis)
+  and `--chemistry-config`.
 - **More differences from WRF (DDFI and TDFI):** WRF moves water vapour in
   its backward pass with `moist_adv_dfi_opt`; hex transports every scalar with
   the dycore's own transport. The fields WRF does not reset after the forward
@@ -2990,7 +3025,12 @@ each piece held word for word to
 WRF's chem code (v4.7.1; the earlier pieces v4.6.1, being re-pinned): RADM2
 gas phase, MADE/SORGAM aerosol dynamics, SORGAM initial and boundary
 values, equilibrium, Wesely and SORGAM dry deposition, and Fast-TUV
-photolysis (`phot_opt = 3`). Anthropogenic emissions (`emiss_opt = 3`)
+photolysis (`phot_opt = 3`). Under a Grell cumulus scheme, `chem_conv_tr = 1`
+runs WRF-Chem's subgrid convective transport of every species of the
+package (`grelldrvct`, with `conv_tr_wetscav` updraft wet scavenging), word
+for word against WRF v4.8.1, on the WRF route and the hex `wrf_chem` block
+(under Grell-Devenyi and Grell 3D, the schemes WRF runs it under, closed on
+convtrans_prep's averaged rain; `conv_tr_aqchem = 0` on RADM2SORG). Anthropogenic emissions (`emiss_opt = 3`)
 take EDGAR v8.1 AP inventory frames (CC-BY-4.0), speciated onto RADM2.
 The bulk GOCART rows take the same inventory through WRF's `emiss_opt = 6`
 arithmetic, and a WRF namelist with `chem_opt = 300, emiss_opt = 6` imports
@@ -6962,8 +7002,14 @@ carry none of the following. Each is off until selected:
   `--licence-opt-in ucar-noahmp` (or `WOOF_HEX_LICENCE_OPT_IN=ucar-noahmp`)
   loads it in a source checkout. Without the opt-in the selection is refused
   by name, as before; on hex-cuda, a tree whose package does not carry the
-  port yet refuses it by name too. The package now holds UCAR's licence
-  (byte for byte), its notices and the loader; the ports land after it.
+  port yet refuses it by name too. The package holds UCAR's licence
+  (byte for byte), its notices, the loader and the column port: a translator
+  turns MPAS v8.4.2's physics_noahmp step (NoahmpDriverMain, 137 routines)
+  into CUDA C++ that runs on CUDA and, through woof's translator, on Metal,
+  and a gfortran oracle at the native library's flags grades it word for
+  word (every config_noahmp_iopt_* value MPAS allows, one at a time, 12
+  steps on x1.2562's 786 land columns: every word equal). The R2 binding
+  that runs it in a forecast lands next.
 - WRF routines that are not freely licensed come from your own WRF tree
   (`WOOF_WRF_SOURCE`).
 - GEM-15 terrain is CC-BY-4.0 and needs its attribution.
