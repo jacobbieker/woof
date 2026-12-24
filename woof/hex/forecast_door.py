@@ -2631,6 +2631,13 @@ def resolve_request(
             raise _refuse(str(error)) from error
 
     horiz_mixing = getattr(arguments, "horiz_mixing", "2d_smagorinsky")
+    if physics is not None and getattr(physics, "turbulence", None) == "sms_3dtke":
+        # km_opt=5: WRF's SMS-3DTKE in the resident LES frame (woof.hex.sms3dtke_frame).
+        requested = str(getattr(arguments, "les_model", None) or "off")
+        if requested not in ("off", "sms_3dtke"):
+            raise _refuse(f"km_opt=5 selects SMS-3DTKE and --les-model {requested} names a second "
+                          "turbulence closure; drop one")
+        arguments.les_model = "sms_3dtke"
     les = _resolve_les(arguments, horiz_mixing)
     local_timestep = bool(getattr(arguments, "local_timestep", False))
     time_integration_order, acoustic_substeps, monotonic, schedule_sources = (
@@ -2904,6 +2911,10 @@ def resolve_request(
         raise _refuse("--iau-route selects how an increment enters; this run has none (--analysis with "
                       "--iau on, --iau-analysis or --iau-increment), so it would be accepted and never used")
     mode_fields = _physics_mode_fields(arguments, preset)
+    if les.get("les_model") == "sms_3dtke" and mode_fields["physics_mode"] == "exact":
+        raise _refuse("--les-model sms_3dtke (km_opt=5, SMS-3DTKE) is a woof extension: MPAS-A v8.4.2 has no "
+                      "SMS-3DTKE, so exact mode has nothing to be word-exact against.  Use --physics-mode correct "
+                      "(the default).")
     iau_route = None
     if has_increment:
         from .analysis_door import resolve_iau_route
@@ -3157,6 +3168,9 @@ LES_MODEL_NATIVE = {
     "off": "none",
     "3d_smagorinsky": "3d_smagorinsky",
     "prognostic_tke": "prognostic_1.5_order",
+    # WRF 4.8.1 km_opt=5 on the MPAS mesh: a woof extension, not MPAS-A
+    # (woof.hex.sms3dtke_frame); correct mode only.
+    "sms_3dtke": "sms_3dtke",
 }
 LES_MODEL_CHOICES = tuple(LES_MODEL_NATIVE)
 LES_SURFACE_CHOICES = ("none", "specified")
@@ -3217,13 +3231,20 @@ def les_flag_problem(
             "background filter); --horiz-mixing off has no such seam.  Use "
             "--horiz-mixing 2d_smagorinsky."
         )
+    if model == "sms_3dtke" and surface == "specified":
+        return (
+            "--les-model sms_3dtke takes ust, hfx, qfx, br, rmol and wspd from the "
+            "run's surface layer; --les-surface specified (and its flux and drag "
+            "flags) would be accepted and never applied.  Use --les-surface none "
+            "or varying."
+        )
     if surface != "specified" and (heat or moisture or drag):
         return (
             "--les-heat-flux, --les-moisture-flux and --les-drag-coefficient "
             "are read only by --les-surface specified."
         )
     if initial is not None:
-        if model != "prognostic_tke":
+        if model not in ("prognostic_tke", "sms_3dtke"):
             return (
                 "--les-initial-tke seeds the prognostic TKE and "
                 f"--les-model {model} carries none."
@@ -8118,8 +8139,10 @@ def add_forecast_arguments(parser: argparse.ArgumentParser) -> None:
              "tendencies at the 2-D Smagorinsky mixing seam: "
              "'3d_smagorinsky' (diagnostic K from the 3-D strain and N^2) or "
              "'prognostic_tke' (native 'prognostic_1.5_order', K = c_k l "
-             "sqrt(e)). Needs --pbl off. The run and its history are "
-             "labelled les_model=... (default: off)")
+             "sqrt(e)), or 'sms_3dtke' (WRF 4.8.1 km_opt=5 SMS-3DTKE on the "
+             "MPAS mesh, a woof extension and not MPAS-A; correct mode only; "
+             "--physics km_opt=5 selects it). Needs --pbl off. The run and its "
+             "history are labelled les_model=... (default: off)")
     parser.add_argument(
         "--les-surface", choices=LES_SURFACE_CHOICES, default="none",
         help="config_les_surface. 'specified' applies --les-heat-flux, "

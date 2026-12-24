@@ -2281,22 +2281,53 @@ Accuracy against source WRF and MPAS over day-long runs is not
 yet measured, and several options have unit and oracle evidence but no
 live forecast yet.
 
-### SMS-3DTKE (`km_opt = 5`) on the hex mesh (in progress, non-MPAS)
+### SMS-3DTKE (`km_opt = 5`) on the hex mesh (opt-in, non-MPAS)
 
-MPAS-A v8.4.2 has no SMS-3DTKE, so on hex it is a woof extension: correct
-mode only, labelled non-MPAS, and exact mode refuses it by name. It follows
-WRF 4.8.1's closure (4.7.1 selectable), and the design maps each WRF routine
-to an MPAS mesh operator (`docs/hex-km5.md`). Landed: the device operators
-(`woof/hex/sms3dtke_hex.py`, `woof/core/kernels/km5_hex.cu`). These are the
-WRF route's own column kernels (nonlocal flux, BouLac and mesoscale lengths)
-on a level-major cell workspace, plus hex forms of the coefficients, TKE
-source and implicit vertical solves (scalars, theta_m, vapour, TKE, w and
-edge-normal momentum) and a horizontal scalar diffusion. On horizontally
-uniform columns they match WRF's km5 kernels to float32 rounding. The
-deformation matches the host LES authority, and the slope is exact on a
-regular hexagon. The solves conserve the column and stay bounded and
-non-negative. `km_opt = 5` on hex is still refused until the wiring PR
-lands.
+MPAS-A v8.4.2 has no SMS-3DTKE, so on hex this is a woof extension. It runs
+in correct mode only and is labelled non-MPAS in the receipt and the
+`les_model=` history label. Exact mode refuses it by name. It follows WRF
+4.8.1's closure, with 4.7.1 selectable. `docs/hex-km5.md` maps each WRF
+routine to an MPAS mesh operator.
+
+To select it, use any of these, each with `--pbl off`:
+- `woof hex forecast --physics km_opt=5`;
+- `--les-model sms_3dtke`;
+- on the MPAS suite route, `config_les_model = 'sms_3dtke'` with
+  `config_pbl_scheme = 'off'`.
+
+It runs in the resident LES frame at RK stage 1 (`woof/hex/sms3dtke_frame.py`):
+- MPAS's u and w dissipation carry the horizontal stress with Kmh;
+- WRF's implicit vertical solves handle u, w, theta_m, vapour, the mixed
+  species and TKE;
+- scalars diffuse horizontally with 3 Kmh, and TKE with 2 Kmh.
+
+The device operators are `woof/hex/sms3dtke_hex.py` and
+`woof/core/kernels/km5_hex.cu`. They reuse the WRF route's own column kernels
+(nonlocal flux, BouLac and mesoscale lengths).
+
+Evidence so far:
+- On horizontally uniform columns they match WRF's km5 kernels to float32
+  rounding.
+- The deformation matches the host LES authority, and the slope is exact on a
+  regular hexagon.
+- The solves conserve the column and stay bounded.
+- Frame tests, with MPAS's own dissipation routines stubbed, check that K
+  reaches the frame, TKE is clamped to [0, tke_upper_bound], unmixed scalars
+  and padding are untouched, a vertically uniform scalar conserves under the
+  horizontal diffusion, and scalar and TKE tendencies are formed at dynamics
+  substep 1 and held, as MPAS LES forms them.
+
+Refused: exact mode, a running PBL scheme, `--les-surface specified` and its
+flux and drag flags (the closure reads ust, hfx, qfx, br, rmol and wspd from
+the run's surface layer), and partitioned (halo) runs. `--les-surface none`
+and `varying` are accepted and mean the same here. Scalars are always mixed;
+`config_mix_scalars` is not read.
+
+Not yet shown:
+- a forecast run through the door, the ArWen driver or the MPAS suite runtime
+  (the frame's construction and those hooks are not exercised by a test);
+- a whole-run comparison with the WRF route;
+- PBLH/KPBL written to history (the frame holds them, via `boundary_layer()`).
 
 ### Hex initial and boundary conditions from AIFS archives (opt-in)
 
@@ -2477,6 +2508,58 @@ byte-identical to 44c0849's. SMOKE 5d2c71e2..05cd754 only replaces
 words under the fork's flags, so no smoke_05cd754 graph is added. Pull
 requests 215 (anthropogenic emissions) and 169 (RRFS-A smoke and dust
 starts) are in both producer pins already.
+
+### RRFS smoke runs: num_chem and the hourly fire files
+
+With `config_smoke_scheme = 'on'`, `config_dust_scheme = 'on'` or
+`config_anthro_scheme` not `'off'`, the RRFS route (44c0849 and 1d6e370e)
+needs `&chemistry num_chem` to equal the number of chemistry scalars the
+run's packages allocate: 1 for smoke_fine, 2 for dust_fine and
+dust_coarse, 1 for unspc_fine (simple_aero and the gas-aerosol options).
+The fork sizes its chemistry arrays by `num_chem`. With the Registry
+default of 0 and smoke on, native 44c0849 writes `chem(:,:,:,1)` past an
+upper bound of 0 (module_add_emiss_burn.F90:78) and aborts on a corrupted
+heap at step 3. A larger value reads and writes past the chemistry rows of
+`scalars`. Neither has a defined result, so the route now refuses any
+other value by name and gives the count to set. The default decks have
+smoke and dust off, so they are unaffected.
+
+Recurring deck input streams other than `surface` and `lbc_in` are now
+read on their own alarms before the step, as the MPAS core's time loop
+reads them. Before this change they were read once at the start, and only
+when `--stream-input` named the file. The one an RRFS smoke deck uses is
+`smoke_retro_input` (`smoke.init.retro.$Y-$M-$D_$h.$m.$s.nc`, hourly: e_bb_in,
+frp_in, fre_in). The rules follow the framework:
+
+- the alarm first rings at the start, then at the first step at or after
+  each whole interval;
+- the file is the template at the latest `filename_interval` at or before
+  the step;
+- the record is the latest `xtime` at or before the step (the first record
+  when the file has no `xtime`, the previous file when every record is
+  later).
+
+The files are looked for beside the deck, then beside the init; a
+`--stream-input` file is the start-time file and its directory is searched
+first. Before the first step the run finds every file it will read, or it
+is refused with the file's name, where native would stop at that hour. The
+receipt's `timed_inputs` block lists each read.
+
+Without this change, a run kept the first hour's fire power for the whole
+forecast. A deck that named the files only by their template read none of
+them and ran with no fires.
+
+The reads are checked against a native 44c0849 2 h run of the 1,057-cell
+12 km case (GFS 2026-12-21 18Z, RAVE fire power, smoke and dust on,
+num_chem = 3). They come at the same steps (1 and 51), and they take the
+same files. Every word of native's frp_out at 18:30 and 19:30
+(1,057 of 1,057) is the fork's
+`1e-6 * frp_in * coef_bb_dc` of the file hex reads. The previous hour's
+file matches none of the 70 cells whose power changed.
+
+The reads cover a run on one process, including on Metal. Ranks, LTS
+classes, resumed segments and moving regions with such a stream are
+refused by name.
 
 ### RUC hydraulic SPP on the RRFS route (`&spp config_spp_lsm`, correct mode)
 
@@ -7330,6 +7413,18 @@ on it:
     `WOOF_TEMPO_GLIBC_TABLES` is set) and Grell-Freitas
     `gfl_columns` on Metal. RRFS `mynnedmf_run_l1` (strict and its fast
     v6.1.1 units) compiles and runs on Metal;
+  - RRFS smoke and dust (the default row's SMOKE 5d2c71e2 graph) runs on
+    Metal. Its column graph solves each fire's plume rise in one lane there
+    (CUDA uses a master lane and 32 level workers on a counted barrier,
+    which Metal lacks), with the same arithmetic and loop order, and its
+    unit is built with its device functions out of line (fully inlined,
+    Metal's compiler gave wrong dust, deposition and visibility words and
+    NaN). Under strict
+    numerics every word of four driver calls on a 192-column tile with
+    fires, plume rise, dust and deposition equals CUDA's
+    (`components/hex/tests/test_rrfs_smoke_device_words_gpu.py`). The host
+    backend takes the same single-lane routine; on the same tile its words
+    equal CUDA's too (measured once; the test itself runs on CUDA and Metal);
   - the LTS executor's scalar kernels run without 64-bit atomics on Metal:
     the reserve census counts with two 32-bit atomics and a carry (the same
     words as CUDA), and the binary64 receipt sums are gathered per element

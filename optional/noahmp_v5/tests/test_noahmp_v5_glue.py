@@ -16,7 +16,10 @@ RRFSx fork's translation (glue_case.py --tree rrfs-1d6e370e), graded by the glue
 (RRFSx/MPAS-Model 1d6e370e: its EnergyVarOutTransfer Q2MXY and toMPAS zsnsoxy copy, rrfs_noahmp.py).  The
 wrf-hydro-* fixtures are MPAS v8.4.2's physics_noahmp built with -DWRF_HYDRO (glue_case.py --wrf-hydro: a drawn
 ponded head each step), graded by the glue oracle built the same way (build_glue.py --wrf-hydro); the test hands the
-port the head the oracle read and grades the infiltration excess, drainage and tile drainage planes it hands back.  Device only (CUDA, or Metal through woof's translator):
+port the head the oracle read and grades the infiltration excess, drainage and tile drainage planes it hands back.
+runsrf-8-rain-10 (glue_case.py --option iopt_runsrf=8 --option iopt_runsub=8 --rain-scale 10) and wrf-hydro-runsrf-8
+(--wrf-hydro --option iopt_runsrf=8) run dynamic VIC under heavy inflow, where RunoffSurfaceDynamicVic reads DepthYTmp
+before setting it and gfortran's frame decides the branch (tools/translate.py DYNAMIC_VIC_WORD).  Device only (CUDA, or Metal through woof's translator):
 the host build is graded the same way by running glue_case.py with WOOF_BACKEND=host and replay.py.
 """
 from __future__ import annotations

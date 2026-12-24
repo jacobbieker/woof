@@ -2059,6 +2059,21 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
     receipt_path = (out/'native-physics-receipt.json' if execution is None
                     else execution.receipt_path(out))
     resumed = moving is not None and moving.carrier is not None
+    # Recurring deck input streams besides surface and lbc_in (the RRFS smoke_retro_input fire files): read on
+    # their own alarms before the step, as the core's time loop reads them (timed_inputs_v842).  Every file the
+    # run will read is found here, before any setup, or the run is refused naming it.
+    from .timed_inputs_v842 import TimedInputs, admission_refusal as timed_input_refusal
+    timed_inputs = TimedInputs(streams, layout, start=start,
+                               roots=getattr(arguments, '_timed_input_roots', None) or ())
+    if timed_inputs:
+        refusal = timed_input_refusal(execution=execution, resumed=resumed, moving=moving)
+        if refusal is not None:
+            raise ValueError(refusal)
+        if (getattr(arguments, 'adaptive_timestep', 'off') or 'off') == 'off':
+            step_dt = Fraction(str(dt))
+            timed_inputs.schedule((step, (step - 1) * step_dt) for step in range(1, steps + 1))
+    else:
+        timed_inputs = None
     if (getattr(config, 'mynn_cadence_seconds', None) is not None
             and layout.configs['config_do_restart'] and not resumed):
         raise ValueError('MYNN cadence requires a continuation checkpoint to restore the held rates and call phase')
@@ -2336,14 +2351,29 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
     if str(layout.configs.get('config_IAU_option','off')).strip()!='off':
         driver_type=with_stage_density(driver_type)
     les=None
+    sms_les=False
     if dycore_config.config_les_model != 'none' or dycore_config.config_mix_scalars:
         # The v8.4.2 LES dissipation module (mpas_atm_dissipation_models.F)
         # at the native RK boundary, mpas_atm_time_integration.F:6331-6390.
         # Default (LES off, no scalar mixing) runs never construct it.
-        from ..cuda_les_v842 import ResidentLesV842
+        sms_les = getattr(dycore_config,'config_les_model','none') == 'sms_3dtke'
+        if sms_les and getattr(config,'mode','exact')!='correct':
+            # woof's SMS-3DTKE (km_opt=5): MPAS-A v8.4.2 has no counterpart to be word-exact against.
+            raise ValueError("config_les_model = 'sms_3dtke' (WRF km_opt=5) is a woof extension, not an MPAS-A "
+                             "option: exact mode refuses it; run config_physics_mode = 'correct'")
+        if sms_les and str(layout.configs.get('config_pbl_scheme','off')).strip() not in ('off','none'):
+            raise ValueError("config_les_model = 'sms_3dtke' (WRF km_opt=5) replaces the PBL scheme, as WRF requires "
+                             "bl_pbl_physics = 0: set config_pbl_scheme = 'off'")
         hydration=NativePoolHydration(None,layout,payload)
-        les=ResidentLesV842(mesh,grid.vertical_grid,profiles,dycore_config,names,
-                            hydration.field_buffer('mesh','t_init')[...,:-1])
+        if sms_les:
+            from ..sms3dtke_frame import Sms3dtkeLesV842
+            les=Sms3dtkeLesV842(mesh,grid.vertical_grid,profiles,dycore_config,names,
+                                hydration.field_buffer('mesh','t_init')[...,:-1],
+                                physics_mode=getattr(config,'mode','exact'))
+        else:
+            from ..cuda_les_v842 import ResidentLesV842
+            les=ResidentLesV842(mesh,grid.vertical_grid,profiles,dycore_config,names,
+                                hydration.field_buffer('mesh','t_init')[...,:-1])
     # Select the factory only after variant and IAU wrappers are resolved.
     build_dycore = getattr(execution, 'build_dycore', None)
     factory = driver_type.from_host
@@ -3193,6 +3223,11 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                             # A bracket per physics half was measured slower on a 24 GB card (G6, an
                             # RTX 4090, zoom: outer physics 0.82 -> 1.91 s/step): with no slot boundary
                             # inside the half, the pool grew to the half's peak and CuPy freed and retried.
+                            if timed_inputs is not None:
+                                # mpas_atm_core.F:813-840: the input streams whose alarms ring, before the timestep.
+                                timed_inputs.before_step(session, step, Fraction(adaptive.exact_time[step - 1])
+                                                         if adaptive is not None else (step - 1) * Fraction(str(dt)))
+                                receipt['timed_inputs'] = timed_inputs.receipt()
                             # Keyed by the physics call's itimestep (tempo_v303.radii_due), the continued one on a resume.
                             session.pool_readers_after_step = (step+physics_step_offset, physics_pool_readers_due(
                                 output, step=step, steps=steps, dt=dt, moving=moving if adaptive is None else None,
@@ -3208,7 +3243,13 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                             callback = diagnostics.prepare_step(step=step, dt=dt)
                             if callback is not None:
                                 acoustic_output['acoustic_output_callback'] = callback
-                        if les is not None and les.frame['les_surface_opt'] == 2:
+                        if les is not None and sms_les:
+                            # SMS-3DTKE (woof.hex.sms3dtke_frame) reads the surface layer's columns.
+                            les.set_closure_surface({
+                                name: session.field('diag_physics',name) for name in ('ust','hfx','qfx','br','rmol','wspd')
+                                if ('diag_physics',name) in native._fields
+                            })
+                        elif les is not None and les.frame['les_surface_opt'] == 2:
                             # les_surface='varying' reads the physics fluxes
                             # (mpas_atm_dissipation_models.F:919,1533-1534).
                             les.set_surface_fluxes({
