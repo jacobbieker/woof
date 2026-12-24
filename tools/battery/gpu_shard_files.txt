@@ -1415,6 +1415,7 @@ tests/test_rrtmg_smoke_adapter_gpu.py
 tests/test_thompson_aerosol_adapter.py
 tests/test_sfire_atm_wrf471_parity.py
 tests/test_sfire_clock_gpu.py
+tests/test_sfire_crown.py
 tests/test_sfire_dated_perimeter_gpu.py
 tests/test_sfire_debug_runtime.py
 tests/test_sfire_driver_wrf471_parity.py
@@ -2801,6 +2802,7 @@ tests/test_ensemble_wind_components.py
 tests/test_gf_convtrans_diag.py
 tests/test_hex_aerosol_rad_v842.py
 tests/test_hex_dfi_gpu.py
+tests/test_hex_fire_patch_crown_gpu.py
 tests/test_hex_fire_patch_gpu.py
 tests/test_hex_ice_regime.py
 tests/test_hex_lam_eddy_sponge.py

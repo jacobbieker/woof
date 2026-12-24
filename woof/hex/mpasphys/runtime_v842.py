@@ -2119,8 +2119,9 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
     fire_settings=getattr(arguments,'fire_patch_settings',None)
     fire_carried=moving.carrier.get('fire_patch') if resumed else None
     if fire_settings is not None or fire_carried is not None:
-        from ..fire_patch import check_carried
+        from ..fire_patch import check_carried, refuse_crown_in_exact_mode
         if fire_settings is not None:
+            refuse_crown_in_exact_mode(fire_settings, getattr(config,'mode','exact'))
             if layout.configs['config_do_restart'] and not resumed:
                 raise ValueError('--fire-patch on a native-file restart: the Registry restart stream holds no fire '
                                  'grid; resume from this route\'s own checkpoint (--checkpoint-hours/--restart-from), '
