@@ -67,7 +67,10 @@ runtime. The PBL height and top level are held by the frame
   WRF history (the kernel stores it one-based, as WRF's does);
   `hpbl` (MPAS) and `pblh` (ArWen route) are metres above the surface;
 - the values are the step's last substep's (step 0 keeps the placeholder the
-  other runs write);
+  other runs write; on the ArWen route the initial `kpbl` is zero);
+- `hpbl` is allocated by the run's surface-layer and PBL packages, not by
+  SMS-3DTKE's: with `config_sfclayer_scheme = 'off'` the MPAS suite route
+  writes `kpbl` alone (no field reads `hpbl` there);
 - MPAS suite route: copied on the device into the `diag_physics` `hpbl` and
   `kpbl` fields every step once the closure has run, as WRF km_opt = 5 writes
   PBLH and KPBL each step; the next step's surface layer reads this `hpbl`
