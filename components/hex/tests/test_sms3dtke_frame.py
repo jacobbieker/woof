@@ -116,7 +116,7 @@ def test_frame_runs_the_closure_and_returns_the_dycore_strides(mesh, geom, padde
     sources = SimpleNamespace(scalars=cp.zeros_like(state.scalars))
     les.begin(driver, state, saved, diag, SimpleNamespace(qtot=None), sources, 1, winds)
     assert calls == ["calculate_n2"]
-    # tke_upper_bound applied once per step; the padding column untouched.
+    # tke_upper_bound applied at RK1 of the substep; the padding column untouched.
     assert float(state.scalars[2, 3, 5]) == 1000.0 and float(state.scalars[2, 4, 7]) == 0.0
     if padded:
         assert np.all(_h(state.scalars[..., -1]) == -9.0)

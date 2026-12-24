@@ -138,7 +138,7 @@ class Sms3dtkeLesV842(ResidentLesV842):
         self.dispatch("calculate_n2")
         it = self.names.index("tke")
         nc, ne = f["ncells"], f["nedges"]
-        # tke_upper_bound and the non-negative floor, once per step (docs/hex-km5.md).
+        # tke_upper_bound and the non-negative floor at RK1 of each dynamics substep (docs/hex-km5.md).
         state.scalars[it, :, :nc] = cp.clip(state.scalars[it, :, :nc], 0, self.sms.tke_upper_bound)
         iq = self.names.index("qv") if "qv" in self.names else None
 

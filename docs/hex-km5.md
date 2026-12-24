@@ -43,7 +43,7 @@ transported scalar (the `prognostic_1.5_order` carrier).
 | implicit u, v on u/v faces (GAMU/GAMV, ust stress) | `km5h_implicit_u` on edges for the normal velocity: K, rho and rdz from the two cells as WRF averages its two mass points; the gamma projected on the edge normal, `gam_n = gamu cos(angleEdge) + gamv sin(angleEdge)`; the stress speed from the normal and tangential velocity | maths of `km5_implicit_momentum` |
 | horizontal stress and scalar diffusion (`horizontal_diffusion_*` with xkmh, xkhh; TKE with 2 xkmh) | momentum and w: MPAS LES `u_dissipation_3d`, `w_dissipation_3d` with eddy_visc_horz = Kmh and eddy_visc_vert = 0, surface off (the vertical part is implicit above); scalars: the MPAS del2 edge form with Khh = Kmh/Pr (= 3 Kmh) and 2 Kmh for TKE | MPAS LES |
 | PBLH, KPBL overwritten by `nonlocal_flux` | written back to the run's hpbl, kpbl | -- |
-| `tke_upper_bound` clamp after each RK stage | clamp to [0, tke_upper_bound] once per step before the closure (the frame holds RK1 tendencies) | deviation, stated |
+| `tke_upper_bound` clamp after each RK stage | clamp to [0, tke_upper_bound] at RK stage 1 of each dynamics substep, before the closure (the closure and K run there too; scalar and TKE tendencies are formed at substep 1 and held) | deviation, stated |
 
 Like WRF, the implicit solves leave the top mass level out (rows
 k < nz - 1), so the face below it exchanges with a fixed value.

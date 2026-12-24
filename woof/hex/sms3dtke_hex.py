@@ -211,7 +211,7 @@ class Sms3dtkeHex:
 
     def closure(self, *, theta_m, qv, rho_zz, zz, zgrid, ucell, vcell, u, v, w, tke, bn2,
                 ust, hfx, br, rmol, wspd, tke_tend, dt):
-        """The once-per-step closure up to the TKE source; K and L_DISS in ``ws``."""
+        """The closure up to the TKE source (RK1 of each dynamics substep); K and L_DISS in ``ws``."""
         self.prepare(theta_m=theta_m, qv=qv, rho_zz=rho_zz, zz=zz, zgrid=zgrid,
                      ucell=ucell, vcell=vcell)
         self.columns(tke=tke, ust=ust, hfx=hfx, br=br, rmol=rmol, wspd=wspd)
