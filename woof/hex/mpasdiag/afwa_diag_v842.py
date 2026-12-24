@@ -83,7 +83,8 @@ Severe (``config_afwa_severe_opt``).  As in WRF (and woof.core.afwa_severe) the 
     ``cellsOnCell`` neighbours (``afwa_severe_tornado_mesh``) where WRF takes the 3x3 box; WRF's west/south
     edge row exclusion has no mesh counterpart.  A multi-rank run (a halo) is refused for severe, as the
     neighbours' previous words would need an exchange;
-  - ``w_mean`` (in WRF's package list, written only by nwp_diagnostics) is not published.
+  - ``w_mean`` (in WRF's package list, written only by nwp_diagnostics) is not published by this package; under
+    ``config_nwp_diagnostics`` nwp_diag_v842 writes it, with a WOOF layer (p/psfc 0.5-0.8 for WRF's eta).
 
   ``wspd10max``, ``w_up_max`` and ``w_dn_max`` are one WRF array each, written by this package and by
   nwp_diagnostics; ``config_nwp_diagnostics`` together with ``config_afwa_severe_opt`` is refused.

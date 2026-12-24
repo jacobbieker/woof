@@ -2742,6 +2742,35 @@ gated on its properties.
 - **Graphs:** the run's dynamics subcycles stay eager (no CUDA subcycle
   graph replay), since the host forms the driving wind at each stage.
 
+### Hex MPAS route: W_MEAN under config_nwp_diagnostics (WOOF definition, opt-in)
+
+With `&diagnostics config_nwp_diagnostics = .true.` (off by default) the
+MPAS suite route also writes `w_mean` (WRF's `W_MEAN`, m s-1) in the
+`diagnostics` stream. MPAS-A v8.4.2 has no W_MEAN, and WRF picks its
+layer by eta (full levels with `znw` in [0.5, 0.8]), which a height-coordinate
+mesh does not have. So the layer here is a WOOF definition: the full levels
+where `p8w(k) / p8w(surface)` is in [0.5, 0.8], with `p8w` being WRF phy_prep's
+interface pressure on the mesh column. This is the closest match to WRF's
+dry hydrostatic eta. The history variable's `long_name` and its `definition`
+attribute say that it is WOOF's.
+
+Apart from the layer it follows WRF 4.7.1 `module_diag_nwp.F`. Each step adds
+that step's column mean of w over the layer. The written value is the
+interval's sum divided by the number of steps folded in the interval (WRF's
+`w_mean / idump`). Because the steps are counted, this also holds under an
+adaptive step. The field is reset after the frame that carries it, and a
+checkpoint continues a half-finished interval. It is computed only when a
+stream due in the run carries `w_mean`. Without `config_nwp_diagnostics`
+nothing is allocated, and default history is unchanged.
+
+The other nwp_diagnostics fields keep their values. WRF's `UP_HELI_MAX` is
+not repeated: the route's `updraft_helicity_max` is MPAS's own 2-5 km field.
+Tests (`components/hex/tests/test_mpas_nwp_diagnostics.py`):
+- the device fold matches a NumPy reference word for word (`w_mean_reference`);
+- the interface pressure is WRF's `nwp_prepare` value word for word;
+- the interval mean and reset match the WRF route's own `nwp_windows` kernel
+  run on the same step sequence.
+
 ### Fitch wind farms on a limited-area mesh, MPAS suite route (opt-in)
 
 `--wind-farms TABLE` (upstream's Fitch turbines in MPAS's MYNN) now runs on a
