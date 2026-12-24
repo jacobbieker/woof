@@ -113,6 +113,35 @@ def add_boundary_recipe_argument(parser: Any) -> None:
                         "existing recipe); noaa follows exrrfs_lbc.sh and can produce edge echoes with GFS")
 
 
+#: ``--aerosol-inputs``: where the producer's smoke and dust come from (rw-mpas ``scalars::AerosolInputs``).
+AEROSOL_INPUTS = ("rrfs-a", "gefs-aerosols")
+
+
+def add_aerosol_inputs_argument(parser: Any) -> None:
+    parser.add_argument("--aerosol-inputs", choices=AEROSOL_INPUTS, default=None,
+                        help="opt-in: gefs-aerosols makes the init and boundary smoke and dust from GEFS-Aerosols "
+                        "fields in the intermediates (SULPH, OMHO, OMHI, BCHO, BCHI, DUST1-DUST5, kg/kg on the "
+                        "met levels) as ufs-community/MPAS-Model 85a3243e (pull request 320) does; default: the "
+                        "producer's own (no smoke or dust)")
+
+
+def aerosol_inputs(row: Mapping[str, Any], choice: str | None) -> tuple[Mapping[str, Any], dict[str, Any]]:
+    """The producer row with ``--aerosol-inputs`` applied, and its receipt record.
+
+    ``gefs-aerosols`` turns the producer's smoke and dust on (case 7 and case 9) and reads them as pull request 320
+    does: fine smoke = SMKF + SULPH + OMHO + OMHI + BCHO + BCHI, fine dust = DUST1 + 0.286 DUST2, coarse dust =
+    0.714 DUST2 + DUST3 + DUST4 + DUST5. The worker refuses an intermediate without DUST1..DUST5 (the fork would
+    set the dust to zero there). No choice, or ``rrfs-a``, leaves the row as it is.
+    """
+    if choice in (None, "rrfs-a"):
+        return row, {"name": choice or "default"}
+    if choice not in AEROSOL_INPUTS:
+        raise RrfsInitError(f"--aerosol-inputs takes {' or '.join(AEROSOL_INPUTS)}, not {choice!r}")
+    case7 = dict(row["case7"], smoke=True, dust=True, aerosol_inputs=choice)
+    return dict(row, case7=case7), {"name": choice, "source": "ufs-community/MPAS-Model 85a3243e "
+                                    "mpas_init_atm_cases.F:7519-7600,9026-9176 (pull request 320)"}
+
+
 def require_boundary_producer(choice: str | None, producer: Any) -> None:
     if choice not in (None, "default") and producer is None:
         raise RrfsInitError(f"--boundary-recipe {choice} needs an init producer: this route's rw_mpas_lbc "
@@ -626,6 +655,8 @@ def case7_jobs(row: Mapping[str, Any], *, static: Path, met: Path, start_time: s
         case7["config"]["seaice_cleanup"] = c["seaice_cleanup"]
     if "absent_numbers" in c:
         case7["config"]["absent_numbers"] = c["absent_numbers"]
+    if "aerosol_inputs" in c:
+        case7["config"]["aerosol_inputs"] = c["aerosol_inputs"]
     return [prepare, case7]
 
 
@@ -656,6 +687,8 @@ def case9_jobs(row: Mapping[str, Any], *, init: Path, start_time: str, intervals
     # Omission is the worker's established true default; only an explicit recipe overrides it.
     if "aerosol_climatology" in lbc:
         case9["config"]["aerosol_climatology"] = lbc["aerosol_climatology"]
+    if "aerosol_inputs" in c:
+        case9["config"]["aerosol_inputs"] = c["aerosol_inputs"]
     return [artifact, case9]
 
 
@@ -1033,6 +1066,7 @@ def run_rrfs_init(arguments: Any, producer: tuple[str, Mapping[str, Any]]) -> in
     from ... import __version__
 
     key, row = producer
+    row, aerosol_record = aerosol_inputs(row, getattr(arguments, "aerosol_inputs", None))
     started = time.monotonic()
     # A grid with no static is a static that lacks every field the suite reads: the fork static is built from the
     # grid and the geography (render-anywhere item 6: `--grid --geog` with no --static was refused).
@@ -1199,6 +1233,7 @@ def run_rrfs_init(arguments: Any, producer: tuple[str, Mapping[str, Any]]) -> in
         "output": {"path": str(out), "bytes": out.stat().st_size, "sha256": _sha256(out)},
         "lbc": lbc_files,
         "boundary_recipe": boundary_record,
+        **({"aerosol_inputs": aerosol_record} if aerosol_record["name"] != "default" else {}),
         "ugwp_oro": oro,
         "seconds": round(time.monotonic() - started, 3),
     }
@@ -1410,7 +1445,8 @@ def fork_soil_first_guess(row: Mapping[str, Any], met: Path, nfgsoillevels: int,
 def run_rrfs_lbc(producer: tuple[str, Mapping[str, Any]], *, init: Path, intervals: Sequence[tuple[str, Path]],
                  nfglevels: int, out_dir: Path, worker: str | Path | None = None,
                  wif_climatology: Path | None = None, recipe: str | None = None,
-                 wait_for_all: bool = False, physics_mode: str | None = None) -> dict[str, Any]:
+                 wait_for_all: bool = False, physics_mode: str | None = None,
+                 aerosol: str | None = None) -> dict[str, Any]:
     """The producer's case-9 boundaries alone, on a carrier made from its own case-7 init.
 
     ``intervals`` are ``(YYYY-MM-DD_HH:MM:SS, WPS intermediate)`` from the start time through the stop
@@ -1433,6 +1469,7 @@ def run_rrfs_lbc(producer: tuple[str, Mapping[str, Any]], *, init: Path, interva
     spacing = int((moments[1] - moments[0]).total_seconds())
     row = dict(row, lbc=dict(row["lbc"], fg_interval_seconds=spacing))
     row, boundary_record = boundary_recipe(row, recipe, intervals)
+    row, aerosol_record = aerosol_inputs(row, aerosol)
     out_dir = Path(out_dir).expanduser().absolute()
     out_dir.mkdir(parents=True, exist_ok=True)
     work = out_dir / ".rrfs-lbc-work"
@@ -1456,6 +1493,7 @@ def run_rrfs_lbc(producer: tuple[str, Mapping[str, Any]], *, init: Path, interva
     return {"producer": {"key": key, "source_pin": row["source_pin"], "worker": str(resolved),
                          "worker_sha256": _sha256(resolved), "abi": row["worker"]["abi"]},
             "boundary_recipe": boundary_record,
+            **({"aerosol_inputs": aerosol_record} if aerosol_record["name"] != "default" else {}),
             "fg_interval_seconds": spacing, "stages": receipts, "seconds": round(time.monotonic() - started, 3),
             "files": [str(path) for path in files]}
 
