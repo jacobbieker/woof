@@ -58,9 +58,12 @@ coupling becomes height-coordinate coupling.
 
 ## Selecting it
 
-`woof hex forecast --physics km_opt=5 --pbl off`, or `--les-model sms_3dtke
---pbl off`; on the MPAS suite route `config_les_model = 'sms_3dtke'` with
-`config_pbl_scheme = 'off'`. Exact mode refuses it at the door and in the
+WOOF-ArWen route: `woof hex forecast --physics km_opt=5 --pbl off`, or
+`--physics-suite arwen_* --les-model sms_3dtke --pbl off`. MPAS suite route:
+a `--physics-namelist` with `&nhyd_model config_les_model = 'sms_3dtke'` and
+`&physics config_pbl_scheme = 'off'`, `config_convection_scheme = 'off'`,
+`config_gwdo_scheme = 'off'` (both read the PBL scheme's fields); that route
+refuses `--les-model` and `--pbl off`, which it never read. Exact mode refuses it at the door and in the
 runtime. The PBL height and top level are held by the frame
 (`Sms3dtkeLesV842.boundary_layer()`); they are not yet written to history.
 
