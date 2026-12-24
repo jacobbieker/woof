@@ -53,7 +53,7 @@ the 4.8.1 target.
 | G10 | Smoke has no dry deposition or settling of its own except `aer_drydep_opt = 111`; no convective transport or convective wet scavenging of any species (`chem_conv_tr` refused with cumulus). | config.py chem door |
 | G11 | No FENGSHA dust on the WRF route (exists natively on hex R3, CUDA only); `dust_opt = 4` (UoC) refused. | `woof/hex/mpasphys/rrfs/` |
 | G12 | No nitrate/ammonium/SOA in the bulk path (only RADM2SORG has them); CMAQ aqueous (chem_opt 41) and MOSAIC (PNNL opt-in) not ported. | chem roadmap P10, P11 |
-| G13 | Hex: `gocart_simple`/`gocart_lite` refused (oxidants not remapped); SFIRE smoke refused (no fire grid); RRFS-SD refused on Metal. | `woof/hex/chem_wrf.py` door refusals |
+| G13 | Hex: `gocart_simple`/`gocart_lite` refused (oxidants not remapped); SFIRE smoke refused (no fire grid). (RRFS-SD is no longer refused on Metal: since 2026-11-09 its column graph takes a single-lane plume routine there, held to CUDA's words by `components/hex/tests/test_rrfs_smoke_device_words_gpu.py`.) | `woof/hex/chem_wrf.py` door refusals |
 | G14 | Emission datasets with finer urban detail: CAMS-GLOB-ANT (0.1 deg, monthly, sectors; ECCAD registration, CC-BY-4.0), CAMS-REG-ANT (0.05 x 0.1 deg Europe; licence via ECCAD), national 1 km inventories under open-government licences. Not catalogued. | `woof/data/chem/sources/` |
 
 ## 3. Ranking (value for urban PM2.5/smoke/dust over effort)

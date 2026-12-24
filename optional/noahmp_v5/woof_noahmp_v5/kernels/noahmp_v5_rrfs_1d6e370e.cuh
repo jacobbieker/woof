@@ -1888,7 +1888,7 @@ NMP_DEVICE void nmp_runoffsubsurfaceequiwatertable(NoahmpType& noahmp);
 NMP_DEVICE void nmp_runoffsubsurfacegroundwater(NoahmpType& noahmp);
 NMP_DEVICE void nmp_runoffsubsurfaceshallowwatermmf(NoahmpType& noahmp);
 NMP_DEVICE void nmp_runoffsurfacebats(NoahmpType& noahmp);
-NMP_DEVICE void nmp_runoffsurfacedynamicvic(NoahmpType& noahmp, float timestep, float& infilrateacc);
+NMP_DEVICE void nmp_runoffsurfacedynamicvic(NoahmpType& noahmp, float timestep, float& infilrateacc, float& depthytmpword);
 NMP_DEVICE void nmp_runoffsurfacefreedrain(NoahmpType& noahmp, float timestep);
 NMP_DEVICE void nmp_runoffsurfacetopmodelequi(NoahmpType& noahmp);
 NMP_DEVICE void nmp_runoffsurfacetopmodelgrd(NoahmpType& noahmp);
@@ -7491,6 +7491,7 @@ NMP_DEVICE void nmp_irrigationmicro(NoahmpType& noahmp) {
 }
 
 NMP_DEVICE void nmp_soilwatermain(NoahmpType& noahmp) {
+  float depthytmpword = 0.0f;
   int loopind1 = 0;
   int loopind2 = 0;
   int inditer = 0;
@@ -7593,7 +7594,7 @@ NMP_DEVICE void nmp_soilwatermain(NoahmpType& noahmp) {
     nmp_runoffsurfacexinanjiang(noahmp, noahmp.config.domain.soiltimestep);
   }
   if ((noahmp.config.nmlist.optrunoffsurface == 8)) {
-    nmp_runoffsurfacedynamicvic(noahmp, noahmp.config.domain.soiltimestep, infilsfcacc);
+    nmp_runoffsurfacedynamicvic(noahmp, noahmp.config.domain.soiltimestep, infilsfcacc, depthytmpword);
   }
   numitersoilwat = 3;
   if ((NMP_FMUL(noahmp.water.flux.infilratesfc, noahmp.config.domain.soiltimestep) > NMP_FMUL(noahmp.config.domain.thicknesssnowsoillayer[((1)-(-2))], noahmp.water.param.soilmoisturesat[((1)-(1))]))) {
@@ -7616,11 +7617,12 @@ NMP_DEVICE void nmp_soilwatermain(NoahmpType& noahmp) {
         nmp_runoffsurfacexinanjiang(noahmp, timestepfine);
       }
       if ((noahmp.config.nmlist.optrunoffsurface == 8)) {
-        nmp_runoffsurfacedynamicvic(noahmp, timestepfine, infilsfcacc);
+        nmp_runoffsurfacedynamicvic(noahmp, timestepfine, infilsfcacc, depthytmpword);
       }
     }
     nmp_soilwaterdiffusionrichards(noahmp, &matleft1[((1)-(1))], &matleft2[((1)-(1))], &matleft3[((1)-(1))], &matright[((1)-(1))]);
     nmp_soilmoisturesolver(noahmp, timestepfine, &matleft1[((1)-(1))], &matleft2[((1)-(1))], &matleft3[((1)-(1))], &matright[((1)-(1))]);
+    depthytmpword = NMP_I2F(-1);
     soilsatexcacc = NMP_FADD(soilsatexcacc, noahmp.water.state.soilsaturationexcess);
     drainsoilbotacc = NMP_FADD(drainsoilbotacc, noahmp.water.flux.drainsoilbot);
     runoffsurfaceacc = NMP_FADD(runoffsurfaceacc, noahmp.water.flux.runoffsurface);
@@ -10599,7 +10601,7 @@ NMP_DEVICE void nmp_runoffsurfacexinanjiang(NoahmpType& noahmp, float timestep) 
   noahmp.water.flux.infilratesfc = NMP_FSUB(noahmp.water.flux.soilsfcinflowmean, noahmp.water.flux.runoffsurface);
 }
 
-NMP_DEVICE void nmp_runoffsurfacedynamicvic(NoahmpType& noahmp, float timestep, float& infilrateacc) {
+NMP_DEVICE void nmp_runoffsurfacedynamicvic(NoahmpType& noahmp, float timestep, float& infilrateacc, float& depthytmpword) {
   int inditer = 0;
   int numiter = 0;
   int indinfilmax = 0;
@@ -10617,7 +10619,7 @@ NMP_DEVICE void nmp_runoffsurfacedynamicvic(NoahmpType& noahmp, float timestep, 
   float runoffsatexctmp = 0;
   float runoffinfexctmp = 0;
   float runoffsatexctmp1 = 0;
-  float depthytmp = 0;
+  float depthytmp = depthytmpword;
   float depthyprev = 0;
   float depthyinit = 0;
   float tmpvar1 = 0;
@@ -10673,6 +10675,7 @@ NMP_DEVICE void nmp_runoffsurfacedynamicvic(NoahmpType& noahmp, float timestep, 
         if ((NMP_FMUL(infilsfcmax, timestep) >= waterinsoilsfc)) {
           depthytmp = NMP_FSUB(waterdepthmax, waterdepthinit);
           runoffsatexctmp = 0.0f;
+          depthytmpword = depthytmp;
           nmp_runoffsatexcessdynamicvic(noahmp, waterdepthinit, waterdepthmax, depthytmp, runoffsatexctmp);
           tmpvar1 = NMP_FSUB(NMP_FSUB(NMP_FSUB(waterdepthmax, waterdepthinit), runoffsatexctmp), NMP_FMUL(NMP_FMUL(infilsfctmp, timestep), NMP_FSUB(1.0f, NMP_FSUB(1.0f, NMP_POWF(NMP_FDIV(NMP_FSUB(waterinsoilsfc, runoffsatexctmp), NMP_FMUL(infilsfcmax, timestep)), NMP_FADD(infilexpb, 1.0f))))));
           if ((tmpvar1 <= 0.0f)) {
@@ -10688,6 +10691,7 @@ NMP_DEVICE void nmp_runoffsurfacedynamicvic(NoahmpType& noahmp, float timestep, 
             for (inditer = 1; _n4 > 0; --_n4, inditer += 1) {
               depthyprev = depthytmp;
               runoffsatexctmp = 0.0f;
+              depthytmpword = depthytmp;
               nmp_runoffsatexcessdynamicvic(noahmp, waterdepthinit, waterdepthmax, depthytmp, runoffsatexctmp);
               depthytmp = NMP_FADD(runoffsatexctmp, NMP_FMUL(NMP_FMUL(infilsfctmp, timestep), NMP_FSUB(1.0f, NMP_FSUB(1.0f, NMP_POWF(NMP_FDIV(NMP_FSUB(waterinsoilsfc, runoffsatexctmp), NMP_FMUL(infilsfcmax, timestep)), NMP_FADD(infilexpb, 1.0f))))));
               if (((NMP_FABS(NMP_FSUB(depthytmp, depthyprev)) <= error) || (inditer == numiter))) {
@@ -10700,6 +10704,7 @@ NMP_DEVICE void nmp_runoffsurfacedynamicvic(NoahmpType& noahmp, float timestep, 
             if ((depthytmp >= waterinsoilsfc)) {
               depthytmp = waterinsoilsfc;
             }
+            depthytmpword = depthytmp;
             nmp_runoffsatexcessdynamicvic(noahmp, waterdepthinit, waterdepthmax, depthytmp, runoffsatexctmp1);
             runoffsatexcess = runoffsatexctmp1;
             runoffinfilexcess = NMP_FSUB(waterinsoilsfc, depthytmp);
@@ -10716,6 +10721,7 @@ NMP_DEVICE void nmp_runoffsurfacedynamicvic(NoahmpType& noahmp, float timestep, 
           }
         } else {
           runoffsatexctmp = 0.0f;
+          depthytmpword = depthytmp;
           nmp_runoffsatexcessdynamicvic(noahmp, waterdepthinit, waterdepthmax, depthytmp, runoffsatexctmp);
           if ((NMP_FADD(runoffsatexctmp, NMP_FMUL(infilsfcmax, timestep)) <= waterinsoilsfc)) {
             if ((NMP_FSUB(NMP_FSUB(NMP_FSUB(waterdepthmax, waterdepthinit), runoffsatexctmp), NMP_FMUL(infilsfcmax, timestep)) <= 0.0f)) {
@@ -10731,6 +10737,7 @@ NMP_DEVICE void nmp_runoffsurfacedynamicvic(NoahmpType& noahmp, float timestep, 
               for (inditer = 1; _n6 > 0; --_n6, inditer += 1) {
                 depthyprev = depthytmp;
                 runoffsatexctmp = 0.0f;
+                depthytmpword = depthytmp;
                 nmp_runoffsatexcessdynamicvic(noahmp, waterdepthinit, waterdepthmax, depthytmp, runoffsatexctmp);
                 depthytmp = NMP_FADD(runoffsatexctmp, NMP_FMUL(infilsfctmp, timestep));
                 if (((NMP_FABS(NMP_FSUB(depthytmp, depthyprev)) <= error) || (inditer == numiter))) {
@@ -10743,6 +10750,7 @@ NMP_DEVICE void nmp_runoffsurfacedynamicvic(NoahmpType& noahmp, float timestep, 
               if ((depthytmp >= waterinsoilsfc)) {
                 depthytmp = waterinsoilsfc;
               }
+              depthytmpword = depthytmp;
               nmp_runoffsatexcessdynamicvic(noahmp, waterdepthinit, waterdepthmax, depthytmp, runoffsatexctmp1);
               runoffsatexcess = runoffsatexctmp1;
               runoffinfilexcess = NMP_FSUB(waterinsoilsfc, depthytmp);
@@ -10763,6 +10771,7 @@ NMP_DEVICE void nmp_runoffsurfacedynamicvic(NoahmpType& noahmp, float timestep, 
             for (inditer = 1; _n8 > 0; --_n8, inditer += 1) {
               depthyprev = depthytmp;
               runoffsatexctmp = 0.0f;
+              depthytmpword = depthytmp;
               nmp_runoffsatexcessdynamicvic(noahmp, waterdepthinit, waterdepthmax, depthytmp, runoffsatexctmp);
               depthytmp = NMP_FADD(NMP_FSUB(NMP_FSUB(depthytmp, runoffsatexctmp), NMP_FMUL(infilsfctmp, timestep)), waterinsoilsfc);
               if ((depthytmp <= 0.0f)) {
@@ -10781,7 +10790,9 @@ NMP_DEVICE void nmp_runoffsurfacedynamicvic(NoahmpType& noahmp, float timestep, 
               depthyprev = depthytmp;
               runoffsatexctmp = 0.0f;
               runoffinfexctmp = 0.0f;
+              depthytmpword = depthytmp;
               nmp_runoffsatexcessdynamicvic(noahmp, waterdepthinit, waterdepthmax, depthytmp, runoffsatexctmp);
+              depthytmpword = depthytmp;
               nmp_runoffinfilexcessdynamicvic(depthytmp, depthyinit, runoffsatexctmp, infilsfcmax, infilsfctmp, timestep, waterinsoilsfc, infilexpb, runoffinfexctmp);
               depthytmp = NMP_FSUB(waterinsoilsfc, runoffinfexctmp);
               if (((NMP_FABS(NMP_FSUB(depthytmp, depthyprev)) <= error) || (inditer == numiter))) {
@@ -10794,6 +10805,7 @@ NMP_DEVICE void nmp_runoffsurfacedynamicvic(NoahmpType& noahmp, float timestep, 
             if ((depthytmp >= waterinsoilsfc)) {
               depthytmp = waterinsoilsfc;
             }
+            depthytmpword = depthytmp;
             nmp_runoffsatexcessdynamicvic(noahmp, waterdepthinit, waterdepthmax, depthytmp, runoffsatexctmp1);
             runoffsatexcess = runoffsatexctmp1;
             runoffinfilexcess = NMP_FSUB(waterinsoilsfc, depthytmp);
@@ -10816,6 +10828,7 @@ NMP_DEVICE void nmp_runoffsurfacedynamicvic(NoahmpType& noahmp, float timestep, 
           for (inditer = 1; _n12 > 0; --_n12, inditer += 1) {
             depthyprev = depthytmp;
             runoffsatexctmp = 0.0f;
+            depthytmpword = depthytmp;
             nmp_runoffsatexcessdynamicvic(noahmp, waterdepthinit, waterdepthmax, depthytmp, runoffsatexctmp);
             depthytmp = NMP_FADD(runoffsatexctmp, NMP_FMUL(NMP_FMUL(infilsfctmp, timestep), NMP_FSUB(1.0f, NMP_FSUB(1.0f, NMP_POWF(NMP_FDIV(NMP_FSUB(waterinsoilsfc, runoffsatexctmp), NMP_FMUL(infilsfcmax, timestep)), NMP_FADD(infilexpb, 1.0f))))));
             if (((NMP_FABS(NMP_FSUB(depthytmp, depthyprev)) <= error) || (inditer == numiter))) {
@@ -10824,6 +10837,7 @@ NMP_DEVICE void nmp_runoffsurfacedynamicvic(NoahmpType& noahmp, float timestep, 
           } }
         } else {
           runoffsatexctmp = 0.0f;
+          depthytmpword = depthytmp;
           nmp_runoffsatexcessdynamicvic(noahmp, waterdepthinit, waterdepthmax, depthytmp, runoffsatexctmp);
           if ((NMP_FADD(runoffsatexctmp, NMP_FMUL(infilsfcmax, timestep)) <= waterinsoilsfc)) {
             depthytmp = NMP_FDIV(waterinsoilsfc, 2.0f);
@@ -10831,6 +10845,7 @@ NMP_DEVICE void nmp_runoffsurfacedynamicvic(NoahmpType& noahmp, float timestep, 
             for (inditer = 1; _n14 > 0; --_n14, inditer += 1) {
               depthyprev = depthytmp;
               runoffsatexctmp = 0.0f;
+              depthytmpword = depthytmp;
               nmp_runoffsatexcessdynamicvic(noahmp, waterdepthinit, waterdepthmax, depthytmp, runoffsatexctmp);
               depthytmp = NMP_FADD(runoffsatexctmp, NMP_FMUL(infilsfctmp, timestep));
               if (((NMP_FABS(NMP_FSUB(depthytmp, depthyprev)) <= error) || (inditer == numiter))) {
@@ -10843,6 +10858,7 @@ NMP_DEVICE void nmp_runoffsurfacedynamicvic(NoahmpType& noahmp, float timestep, 
             for (inditer = 1; _n16 > 0; --_n16, inditer += 1) {
               depthyprev = depthytmp;
               runoffsatexctmp = 0.0f;
+              depthytmpword = depthytmp;
               nmp_runoffsatexcessdynamicvic(noahmp, waterdepthinit, waterdepthmax, depthytmp, runoffsatexctmp);
               depthytmp = NMP_FSUB(NMP_FADD(NMP_FSUB(waterinsoilsfc, NMP_FMUL(infilsfcmax, timestep)), depthytmp), runoffsatexctmp);
               if ((depthytmp <= 0.0f)) {
@@ -10852,6 +10868,7 @@ NMP_DEVICE void nmp_runoffsurfacedynamicvic(NoahmpType& noahmp, float timestep, 
                 depthytmp = waterinsoilsfc;
               }
               runoffsatexctmp = 0.0f;
+              depthytmpword = depthytmp;
               nmp_runoffsatexcessdynamicvic(noahmp, waterdepthinit, waterdepthmax, depthytmp, runoffsatexctmp);
               if (((NMP_FABS(NMP_FSUB(NMP_FADD(runoffsatexctmp, NMP_FMUL(infilsfcmax, timestep)), waterinsoilsfc)) <= error) || (inditer == numiter))) {
                 depthyinit = depthytmp;
@@ -10863,7 +10880,9 @@ NMP_DEVICE void nmp_runoffsurfacedynamicvic(NoahmpType& noahmp, float timestep, 
               depthyprev = depthytmp;
               runoffsatexctmp = 0.0f;
               runoffinfexctmp = 0.0f;
+              depthytmpword = depthytmp;
               nmp_runoffsatexcessdynamicvic(noahmp, waterdepthinit, waterdepthmax, depthytmp, runoffsatexctmp);
+              depthytmpword = depthytmp;
               nmp_runoffinfilexcessdynamicvic(depthytmp, depthyinit, runoffsatexctmp, infilsfcmax, infilsfctmp, timestep, waterinsoilsfc, infilexpb, runoffinfexctmp);
               depthytmp = NMP_FSUB(waterinsoilsfc, runoffinfexctmp);
               if (((NMP_FABS(NMP_FSUB(depthytmp, depthyprev)) <= error) || (inditer == numiter))) {
@@ -10879,6 +10898,7 @@ NMP_DEVICE void nmp_runoffsurfacedynamicvic(NoahmpType& noahmp, float timestep, 
           depthytmp = waterinsoilsfc;
         }
         runoffsatexctmp1 = 0.0f;
+        depthytmpword = depthytmp;
         nmp_runoffsatexcessdynamicvic(noahmp, waterdepthinit, waterdepthmax, depthytmp, runoffsatexctmp1);
         runoffsatexcess = runoffsatexctmp1;
         runoffinfilexcess = NMP_FSUB(waterinsoilsfc, depthytmp);
@@ -10895,7 +10915,7 @@ NMP_DEVICE void nmp_runoffsurfacedynamicvic(NoahmpType& noahmp, float timestep, 
     }
   }
   noahmp.water.flux.runoffsurface = NMP_FDIV(NMP_FADD(runoffsatexcess, runoffinfilexcess), timestep);
-  noahmp.water.flux.runoffsurface = nmp_min_float(noahmp.water.flux.runoffsurface, noahmp.water.flux.soilsfcinflowmean);
+  noahmp.water.flux.runoffsurface = nmp_mink_float(noahmp.water.flux.runoffsurface, noahmp.water.flux.soilsfcinflowmean);
   noahmp.water.flux.runoffsurface = nmp_maxk_float(noahmp.water.flux.runoffsurface, 0.0f);
   noahmp.water.flux.infilratesfc = NMP_FSUB(noahmp.water.flux.soilsfcinflowmean, noahmp.water.flux.runoffsurface);
 }

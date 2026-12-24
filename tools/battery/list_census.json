@@ -1707,7 +1707,7 @@
    "environment": {
     "GPUWM_NO_LOCAL_GPU": "1"
    },
-   "collected_total": 77389,
+   "collected_total": 77405,
    "files": {
     "tests/test_rrtmg_fast_sw_own_kernels.py": 4,
     "tests/test_fast_defaults_scope.py": 12,
@@ -4445,6 +4445,7 @@
     "tests/test_hex_kf_start_state.py": 4,
     "tests/test_hex_one_card_checkpoints.py": 3,
     "tests/test_hex_regional_kernel_pin.py": 2,
+    "tests/test_hex_rrfs_smoke_timed_inputs.py": 16,
     "tests/test_hex_var_4dvar.py": 9,
     "tests/test_hex_var_fourd.py": 5,
     "tests/test_hex_var_fulltl.py": 8,
