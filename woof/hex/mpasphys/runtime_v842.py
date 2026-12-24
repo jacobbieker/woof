@@ -3225,7 +3225,7 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                             # inside the half, the pool grew to the half's peak and CuPy freed and retried.
                             if timed_inputs is not None:
                                 # mpas_atm_core.F:813-840: the input streams whose alarms ring, before the timestep.
-                                timed_inputs.before_step(session, step, adaptive.start_seconds(step)
+                                timed_inputs.before_step(session, step, Fraction(adaptive.exact_time[step - 1])
                                                          if adaptive is not None else (step - 1) * Fraction(str(dt)))
                                 receipt['timed_inputs'] = timed_inputs.receipt()
                             # Keyed by the physics call's itimestep (tempo_v303.radii_due), the continued one on a resume.

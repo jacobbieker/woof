@@ -54,10 +54,12 @@ def _recurring(value: str | None) -> bool:
 
 
 def timed_streams(streams: Iterable[Any]) -> tuple[Any, ...]:
-    """The active input streams this module reads: recurring input interval, not owned elsewhere."""
+    """The active input streams this module reads: recurring input interval, pool fields, not owned elsewhere.
+
+    With --adaptive-timestep the files are found at each read instead of before the first step."""
     return tuple(s for s in streams or ()
                  if 'input' in (getattr(s, 'directions', None) or ()) and getattr(s, 'name', None) not in HANDLED
-                 and _recurring(getattr(s, 'input_interval', 'none')))
+                 and _recurring(getattr(s, 'input_interval', 'none')) and getattr(s, 'fields', None))
 
 
 def _seconds(value) -> Fraction:
@@ -165,8 +167,7 @@ class TimedInputStream:
             record = max(before, key=lambda i: times[i])
             return path, record, times[record]
         if self.filename_interval is not None:
-            earlier = self._locate(self._file_time(seconds - self.filename_interval)) \
-                if seconds >= self.filename_interval else None
+            earlier = self._locate(self._file_time(seconds - self.filename_interval))
             if earlier is not None and (earlier_times := self._times(earlier)) is not None:
                 before = [i for i, t in enumerate(earlier_times) if t <= now]
                 if before:
