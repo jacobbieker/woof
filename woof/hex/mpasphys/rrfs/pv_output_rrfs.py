@@ -9,8 +9,13 @@ This adapter hands the module native's pool words in native's layout. pv_v842's 
 arrays at the host Registry extent (entity dimension + 1) with one-based connectivity:
 
 - mesh: the host Registry words (static; read once).
-- state theta_m, rho_zz, w, u and the moisture slot; diag rho_edge, vorticity, dtheta_dt_mp, tend_u_phys and
-  tend_physics rthratenlw/sw, rthblten, rthcuten: the current resident authority at output time.
+- state theta_m, rho_zz, w, u and the moisture slot; diag vorticity, dtheta_dt_mp, tend_u_phys and tend_physics
+  rthratenlw/sw, rthblten, rthcuten: the current resident authority at output time.
+- diag rho_edge: native's last atm_compute_solve_diagnostics (after the final RK stage; at the initial instant
+  atm_mpas_init_block's), h_edge = 0.5*(rho_zz(cell1)+rho_zz(cell2)) on every edge
+  (mpas_atm_time_integration.F:1450,6603), formed here from the state rho_zz. The suite route's resident rho_edge
+  pool is the in-step publication the physics coupling reads, and holds the Registry's initial zeros at the
+  initial instant (the budget's friction then divided by zero: every depv_dt_fric word NaN at f000).
 - diag uReconstructX/Y/Z: native's end-of-step mpas_reconstruct of the state u (atm_srk3; at the initial instant
   atm_mpas_init_block's), formed with the module's own reconstruct kernel (the loop order of
   mpas_vector_reconstruction.F). The suite route keeps only the zonal and meridional winds.
@@ -107,6 +112,15 @@ class ForkPVOutput:
             self._owned[name] = self._fortran(self._host('diag', name))
         return self._owned[name]
 
+    def _rho_edge(self, mesh, rho_zz):
+        """mpas_atm_time_integration.F:6603: h_edge(k,iEdge) = 0.5*(h(k,cell1)+h(k,cell2)), binary32 add then multiply."""
+        cp = self.cp
+        ne = int(mesh['nEdges'])
+        edge = self._owned_field('rho_edge')
+        cells = mesh['cellsOnEdge'][:, :ne].astype(cp.int64) - 1
+        edge[:, :ne] = (rho_zz[:, cells[0]] + rho_zz[:, cells[1]]) * cp.float32(0.5)
+        return edge
+
     # -- the dycore's Euler tendencies -----------------------------------------------------------------------------
     def capture_euler(self, *, u_euler, w_euler, theta_euler):
         """CudaRRFSDycoreDriver.euler_output_callback: keep the substep's rk_step==1 words (the last call wins)."""
@@ -149,8 +163,9 @@ class ForkPVOutput:
         diag = _Pool((name, self._owned_field(name)) for name in OWNED)
         # The output's own vorticity (ResidentOutputDiagnostics._solve_primary, before this): a produced field.
         diag['vorticity'] = self._fortran(self.owner.buffer('diag', 'vorticity'))
-        for name in ('rho_edge', 'dtheta_dt_mp', 'tend_u_phys', 'uReconstructZonal', 'uReconstructMeridional'):
+        for name in ('dtheta_dt_mp', 'tend_u_phys', 'uReconstructZonal', 'uReconstructMeridional'):
             diag[name] = self._current('diag', name)
+        diag['rho_edge'] = self._rho_edge(mesh, state['rho_zz'])
         # atm_srk3's end-of-step (and the initial) mpas_reconstruct of the state u into uReconstructX/Y/Z.
         module = self.module
         module.setup(dict(mesh=mesh, state=state, diag=diag), None, self.owner.utils)
