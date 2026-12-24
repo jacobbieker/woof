@@ -7018,8 +7018,10 @@ carry none of the following. Each is off until selected:
   2 h x1.2562 forecast, replayed through MPAS's own code compiled by
   gfortran at the native flags, leaves every NoahmpIO and pool word equal
   on CUDA and on Metal. MPAS's init refusals (iopt_soil = 4, crop,
-  irrigation, tile drainage) stay, and config_urban_physics is refused by
-  name until the urban coupling lands.
+  irrigation, tile drainage) stay. `config_urban_physics = .true.` runs as
+  MPAS v8.4.2 runs it with Noah-MP (sf_urban_physics = 1: urban cells take
+  the table's natural vegetation; MPAS couples no urban canopy model to
+  Noah-MP), graded the same way on an x1.2562 start with 73 urban cells.
 - WRF routines that are not freely licensed come from your own WRF tree
   (`WOOF_WRF_SOURCE`).
 - GEM-15 terrain is CC-BY-4.0 and needs its attribution.

@@ -49,7 +49,7 @@ endorse or promote a product.
 | `tools/mpas_glue.py`, `tools/translate_init.py` | MPAS's Noah-MP glue (driver_lsm_noahmp, init_lsm_noahmp) and the host init's generator | present |
 | `woof_noahmp_v5/host_init.py`, `kernels/noahmp_v5_init.py`, `data/NoahmpTable.TBL` | NoahmpIOVarInitDefault and NoahmpReadTable on the host, and UCAR's table | present |
 | `woof_noahmp_v5/noahmp_v842.py` (`noahmp_v842`) | the hex MPAS v8.4.2 suite route's (R2) resident binding | present |
-| `urban_v842` | the urban canopy that composes with it | not yet ported |
+| `urban_v842` | `config_urban_physics` with Noah-MP: MPAS v8.4.2 sets sf_urban_physics = 1, so urban cells take the table's natural vegetation (ConfigVarInTransfer) and keep their vegetation at init (NoahmpInitMain); MPAS v8.4.2 couples no urban canopy model to Noah-MP | present (in `noahmp_v842`) |
 | `rrfs.noahmp` | the RRFS fork's Noah-MP v5.0 | not yet ported |
 
 The translator reads woof's tools/chem_f2cu for its exact-arithmetic helpers (IEEE rounding of folded constants,

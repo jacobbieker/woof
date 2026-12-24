@@ -8,7 +8,7 @@ with seeded atmospheric forcing (UCAR's Noah-MP terms, ../LICENSE).
 runs the port (woof_noahmp_v5.noahmp_v842: init, then ``--steps`` land-surface steps) with
 WOOF_NOAHMP_V5_CAPTURE=CAPTURE_DIR, so replay.py grades every call against MPAS's own glue.  The surface state
 (soil, snow, ice, land use, the mesh) is the init file's; the atmosphere and the fluxes MPAS's other schemes would
-leave in diag_physics are drawn from fixed ranges.  ``--cells`` picks land, glacier, sea-ice, snow and open-water
+leave in diag_physics are drawn from fixed ranges.  ``--cells`` picks land, glacier, sea-ice, snow, urban and open-water
 cells in proportion, by a fixed rule, so a case is reproducible from the file alone.
 """
 from __future__ import annotations
@@ -36,8 +36,9 @@ def choose_cells(d, count: int) -> np.ndarray:
     ivgtyp = np.asarray(d.variables["ivgtyp"][:])
     land = np.flatnonzero(xland < 1.5)
     groups = [land[ivgtyp[land] == 15], land[(snow[land] > 0) & (ivgtyp[land] != 15)], np.flatnonzero(xice > 0),
-              land[(snow[land] == 0) & (ivgtyp[land] != 15)], np.flatnonzero((xland > 1.5) & (xice == 0))]
-    shares = [count // 4, count // 8, count // 8, count // 2]
+              land[ivgtyp[land] == 13], land[(snow[land] == 0) & (ivgtyp[land] != 15)],
+              np.flatnonzero((xland > 1.5) & (xice == 0))]
+    shares = [count // 4, count // 8, count // 8, count // 16, count // 2 - count // 16]
     shares.append(count - sum(shares))
     picked = []
     for group, share in zip(groups, shares):
@@ -50,7 +51,7 @@ def choose_cells(d, count: int) -> np.ndarray:
 class Case:
     """The pools of one case, in MPAS's Fortran dimension order (fields (k, cell), lower bounds 1)."""
 
-    def __init__(self, path, cells, seed=0):
+    def __init__(self, path, cells, seed=0, urban=False):
         import netCDF4
         self.d = netCDF4.Dataset(path)
         self.cells = np.asarray(cells)
@@ -58,6 +59,7 @@ class Case:
         self.nz = self.d.dimensions["nVertLevels"].size
         self.rng = np.random.default_rng(seed)
         self.host = {}
+        self.urban = urban
 
     def _file(self, name):
         v = self.d.variables.get(name)
@@ -67,6 +69,13 @@ class Case:
         if v.dimensions[0] == "Time":
             a = a[0]
         a = a[self.cells]
+        if name == "ivgtyp" and self.urban:
+            # x1.2562 (480 km) has no urban cell: every eighth snow-free, ice-free land cell becomes one
+            # (MODIS's urban category 13), so the urban branches run
+            xland = np.asarray(self.d.variables["xland"][0])[self.cells]
+            plain = np.flatnonzero((xland < 1.5) & (a != 15))
+            a = a.copy()
+            a[plain[::8]] = 13
         return np.asfortranarray(a if a.ndim == 1 else a.T)
 
     def _drawn(self, field, rank):
@@ -116,17 +125,17 @@ class Case:
         return self.host[key]
 
 
-def run(path, capture, *, cells=64, steps=3, seed=0, options=None, dt=300.0):
+def run(path, capture, *, cells=64, steps=3, seed=0, options=None, dt=300.0, urban=False):
     """The port on the case, capturing every call to ``capture``; returns the stop words of the last step."""
     os.environ["WOOF_NOAHMP_V5_CAPTURE"] = str(capture)
     import woof  # noqa: F401  (installs the array backend before cupy)
     import cupy as cp
     from woof_noahmp_v5 import noahmp_v842 as port
     d0 = __import__("netCDF4").Dataset(path)
-    case = Case(path, choose_cells(d0, cells), seed)
+    case = Case(path, choose_cells(d0, cells), seed, urban=urban)
     opts = dict(DEFAULT_OPTIONS, **(options or {}))
     configs = {f"config_noahmp_iopt_{k}": v for k, v in opts.items()}
-    configs.update(config_do_restart=False, config_urban_physics=False, config_microp_scheme="mp_thompson",
+    configs.update(config_do_restart=False, config_urban_physics=bool(urban), config_microp_scheme="mp_thompson",
                    config_convection_scheme="cu_ntiedtke", __index_qv=1)
     dims = dict(nCellsSolve=case.n, nVertLevels=case.nz, nSoilLevels=4, nSnowLevels=3,
                 nSoilComps=case.d.dimensions["nSoilComps"].size if "nSoilComps" in case.d.dimensions else 0)
@@ -160,9 +169,11 @@ def main(argv=None):
     ap.add_argument("--steps", type=int, default=3)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--option", action="append", default=[])
+    ap.add_argument("--urban", action="store_true", help="config_urban_physics = true (sf_urban_physics = 1)")
     a = ap.parse_args(argv)
     options = {k.replace("iopt_", ""): int(v) for k, v in (o.split("=") for o in a.option)}
-    stops = run(a.init, a.capture, cells=a.cells, steps=a.steps, seed=a.seed, options=options)
+    stops = run(a.init, a.capture, cells=a.cells, steps=a.steps, seed=a.seed, options=options,
+                urban=a.urban)
     print(f"{a.capture}: stops {int(stops.max()) if stops is not None else 0}")
 
 
