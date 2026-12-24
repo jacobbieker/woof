@@ -1203,12 +1203,12 @@ def write_default_streams(layout: Any, path: Path, *, history_minutes: float | N
     that names its streams file is unchanged.
 
     ``omit`` is the route row's ``default_streams_omit`` (``{stream: {"fields": [...], "source": ...}}``): fields a
-    fork Registry lists in a default stream that the route computes no word for and the operational deck does not
-    write.  THE BREAKAGE IT PREVENTS (hrrrv5 hex region, 2026-10-29): the RRFS fork's Registry lists the PV
-    diagnostics (ertel_pv ... iLev_DT) in its default output stream, the RRFS route ports no mpas_pv_diagnostics, so
-    every suite-named hrrrv5 run with no deck refused at its first write ("MPAS output fields lack computed
-    authority"), while RRFS's own deck writes none of them.  A run that names its streams file is still held to
-    every field it lists.
+    fork Registry lists in a default stream that the route computes no word for (the row's reason says whether the
+    operational deck writes them).  THE BREAKAGE IT PREVENTS (hrrrv5 hex region, 2026-10-29): the RRFS fork's
+    Registry lists the PV diagnostics (ertel_pv ... iLev_DT; at 1d6e370e also the depv_dt_*/dtheta_dt_mp budget) in
+    its default output stream, the RRFS route ports no mpas_pv_diagnostics, so every suite-named run with no deck
+    refused at its first write ("MPAS output fields lack computed authority").  A run that names its streams file is
+    still held to every field it lists.
 
     A member whose Registry dimensions include one of length zero in this run is left out of every default stream:
     no NetCDF file holds a zero-length dimension other than the unlimited one.  THE BREAKAGE IT PREVENTS (same run):
