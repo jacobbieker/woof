@@ -2337,3 +2337,6 @@ tests/test_sw_trisk.py
 
 # The RRFS producer opt-in --aerosol-inputs gefs-aerosols (no card; added by #1838 to no tier list).
 tests/test_rrfs_aerosol_inputs.py
+
+# GEFS-Aerosols fetch and conversion for --aerosol-inputs gefs-aerosols (no card; the live download test is WOOF_NETWORK_TESTS=1 gated and skips; added by #1843 to no tier list).
+tests/test_gefs_aerosols.py
