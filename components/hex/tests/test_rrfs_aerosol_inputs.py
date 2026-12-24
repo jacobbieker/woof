@@ -57,7 +57,7 @@ def test_flag_is_only_on_the_doors_that_pass_it_to_the_producer():
         parser.parse_args(["--aerosol-inputs", "cams"])
     with pytest.raises(cs.RrfsInitError):
         cs.aerosol_inputs(cs.load_producers()["producers"]["rrfs-mpas-44c0849"], "cams")
-    # woof hex regional/country do not forward it to their init and boundary children, so they do not take it.
+    # woof hex regional/country take it and hand it to their init and boundary children (test_gefs_aerosols.py).
     other = argparse.ArgumentParser()
     cs.add_boundary_recipe_argument(other)
     assert not hasattr(other.parse_args([]), "aerosol_inputs")

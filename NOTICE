@@ -3038,6 +3038,16 @@ National Security and UCAR MPAS licence (BSD-3-Clause style, retained with
 the MPAS sections of this file). GitHub reports it as NOASSERTION only
 because its text is not a stock one.
 
+WOOF's own GEFS-Aerosols conversion for that option (woof/hex/gefs_aerosols.py)
+is project code (Apache-2.0); it ports no NOAA code. Its table
+woof/hex/data/gefs-aerosols.v1.json carries NOAA's UFS fix file
+global_hyblev.l65.txt (the GEFS v12 L64 ak/bk, noaa-nws-global-pds
+fix/am/20220805, a US Government work) and names the UPP rules
+(NOAA-EMC/UPP 53faf92b, LGPL-3.0, not copied: two constants and a
+formula) it inverts. At run time it reads NOAA's GEFS output from the
+public noaa-gefs-pds bucket under NOAA's NODD terms; the fields it writes
+are labelled WOOF's conversion, never unaltered NOAA data.
+
 SMOKE 9652bbf152f8b946bf04f72a2b48ff67e15d7973 has no standalone LICENSE.
 Its module_plumerise.F90:10-11 attributes the plume-rise work to INPE/UFJS
 (Brazil) and NOAA (USA); seas_ngac_mod.F90:5-6 credits NASA/GSFC and says
