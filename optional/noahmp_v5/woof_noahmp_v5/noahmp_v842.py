@@ -550,6 +550,7 @@ def bind_forecast(provider, call) -> dict:
         # --wrf-hydro (woof.hex.mpasphys.wrf_hydro_v842): the routing's planes, attached at the first call on the
         # pools as they stand (MPAS's soil layers, the dominant land use and soil class)
         soil = {name: get("sfc_input", name) for name in ("smois", "sh2o", "ivgtyp", "isltyp", "dzs")}
+        soil = {name: a for name, a in soil.items() if a is not None}   # dzs is optional to the attach
         bound["hydro"] = coupling.planes(provider, soil)
     return bound
 
