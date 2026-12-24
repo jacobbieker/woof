@@ -1,5 +1,5 @@
 # WOOF-OPTIN: noahmp-v5
-"""MPAS's Noah-MP glue on the device against MPAS v8.4.2's own, word for word (UCAR's Noah-MP terms).
+"""MPAS's Noah-MP glue on the device against MPAS v8.4.2's own (and the RRFSx fork's), word for word (UCAR's terms).
 
 THE BREAKAGES THESE PREVENT
 ---------------------------
@@ -11,7 +11,9 @@ THE BREAKAGES THESE PREVENT
 
 The fixtures (glue_fixtures/<case>) are calls of oracle/glue_case.py on 64 x1.2562 cells (glacier, snow, sea ice,
 land and open water, by a fixed rule) under MPAS's defaults and three option rows, with the oracle's words from
-oracle/replay.py (nmp_glue_oracle, oracle/build_glue.py).  Device only (CUDA, or Metal through woof's translator):
+oracle/replay.py (nmp_glue_oracle, oracle/build_glue.py).  The rrfs-1d6e370e-* fixtures are the same calls of the
+RRFSx fork's translation (glue_case.py --tree rrfs-1d6e370e), graded by the glue oracle built from the fork's tree
+(RRFSx/MPAS-Model 1d6e370e: its EnergyVarOutTransfer Q2MXY and toMPAS zsnsoxy copy, rrfs_noahmp.py).  Device only (CUDA, or Metal through woof's translator):
 the host build is graded the same way by running glue_case.py with WOOF_BACKEND=host and replay.py.
 """
 from __future__ import annotations
@@ -55,11 +57,11 @@ def _device():
     return cp
 
 
-def _pools(path, values):
+def _pools(path, values, tree="mpas-v842"):
     """A fixture's pools as the port binds them: NMPPOOL_ id -> array (qv's plane of state/scalars)."""
     from woof_noahmp_v5 import noahmp_v842 as port
     members = dump.read(path)
-    table = port.glue_table()
+    table = port.glue_table(tree)
     out = {}
     for ident, row in table["pools"].items():
         name = f"{row['pool']}/{row['field']}" + (f"/{row['component']}" if row["component"] else "")
@@ -73,9 +75,9 @@ def _fortran_pools(path, values):
     return ported_pools(dump.read(path), values)
 
 
-def _ours(fields):
+def _ours(fields, tree="mpas-v842"):
     from woof_noahmp_v5 import noahmp_v842 as port
-    table = port.glue_table()
+    table = port.glue_table(tree)
     out = {}
     for ident, a in fields.items():
         row = table["pools"][ident]
@@ -91,13 +93,15 @@ def test_the_glue_gives_mpas_words_on_the_device(case):
     from woof_noahmp_v5 import noahmp_v842 as port
     directory = FIXTURES / case
     init = json.loads((directory / "init000000-before.settings.json").read_text())
+    # the translation the fixture's calls ran (glue_case.py --tree; the RRFSx fork's for rrfs-* fixtures)
+    tree = init.get("tree", "mpas-v842")
     configs = {f"config_noahmp_{k}": v for k, v in init["options"].items()}
     configs.update(config_do_restart=bool(init["config_do_restart"]),
                    config_urban_physics=bool(init["config_urban_physics"]),
                    config_microp_scheme=init["config_microp_scheme"],
                    config_convection_scheme=init["config_convection_scheme"], __index_qv=int(init["index_qv"]))
-    host = _pools(directory / "init000000-before.pools.dump.gz", init)
-    table = port.glue_table()
+    host = _pools(directory / "init000000-before.pools.dump.gz", init, tree)
+    table = port.glue_table(tree)
 
     def get(pool, field):
         for ident, row in table["pools"].items():
@@ -108,25 +112,26 @@ def test_the_glue_gives_mpas_words_on_the_device(case):
     calendar = {k: init[k] for k in ("year", "month", "day", "curr_julday")}
     state = port.init_lsm_noahmp(get, configs, dims=init["dims"], llanduse=init["llanduse"],
                                  dt=np.float32(init["dt"]), calendar=calendar,
-                                 xice_threshold=np.float32(init["xice_threshold"]), cp=cp)
+                                 xice_threshold=np.float32(init["xice_threshold"]), cp=cp, tree=tree)
     differ = dump.compare(dump.read(directory / "init000000-fortran.noahmpio.dump.gz"), state.members(),
                           skip=SCRATCH, zero_sign=False)
     assert not differ, f"init NoahmpIO: {differ}"
     differ = dump.compare(_fortran_pools(directory / "init000000-fortran.pools.dump.gz", init),
-                          _ours({k: v for k, v in host.items() if k in port.glue_table()["reads"]["noahmp_init"]}),
+                          _ours({k: v for k, v in host.items() if k in table["reads"]["noahmp_init"]}, tree),
                           zero_sign=False)
     assert not differ, f"init pools: {differ}"
     steps = sorted(p.name.split("-")[0] for p in directory.glob("step*-before.settings.json"))
     assert steps, "a fixture has its land-surface steps"
     for tag in steps:
         values = json.loads((directory / f"{tag}-before.settings.json").read_text())
-        fields = {k: cp.asarray(v) for k, v in _pools(directory / f"{tag}-before.pools.dump.gz", values).items()}
+        fields = {k: cp.asarray(v)
+                  for k, v in _pools(directory / f"{tag}-before.pools.dump.gz", values, tree).items()}
         stops = port.driver_lsm_noahmp(state, fields, values)
         assert int(cp.asnumpy(stops).max()) == 0
         differ = dump.compare(dump.read(directory / f"{tag}-fortran.noahmpio.dump.gz"), state.members(),
                               skip=SCRATCH, zero_sign=False)
         assert not differ, f"{tag} NoahmpIO: {differ}"
-        differ = dump.compare(_fortran_pools(directory / f"{tag}-fortran.pools.dump.gz", values), _ours(fields),
+        differ = dump.compare(_fortran_pools(directory / f"{tag}-fortran.pools.dump.gz", values), _ours(fields, tree),
                               zero_sign=False)
         assert not differ, f"{tag} pools: {differ}"
 
