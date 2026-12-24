@@ -1392,7 +1392,7 @@ def _observed_sea_ice(arguments: argparse.Namespace, met: Path, out: Path) -> tu
 def run_init_command(arguments: argparse.Namespace) -> int:
     started = time.time()
     from .init_physics import init_selection
-    from .mpasphys.rrfs.cold_start_rrfs import RrfsInitError, require_boundary_producer
+    from .mpasphys.rrfs.cold_start_rrfs import RrfsInitError, require_aerosol_producer, require_boundary_producer
     try:
         selection = init_selection(getattr(arguments, "physics_suite", None),
                                    getattr(arguments, "land_surface", None),
@@ -1400,6 +1400,7 @@ def run_init_command(arguments: argparse.Namespace) -> int:
                                    pin_set=getattr(arguments, "physics_pin_set", None),
                                    overrides=getattr(arguments, "physics", None))
         require_boundary_producer(getattr(arguments, "boundary_recipe", None), selection.get("producer"))
+        require_aerosol_producer(getattr(arguments, "aerosol_inputs", None), selection.get("producer"))
     except RrfsInitError as error:
         _refuse(str(error))
     from .observed_snow_start import resolve_choice as _snow_choice, resolve_cover_choice as _cover_choice
