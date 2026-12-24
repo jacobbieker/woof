@@ -8,6 +8,8 @@ THE BREAKAGES THESE PREVENT
    ``WOOF_HEX_LICENCE_OPT_IN=1`` (the shape of the other opt-ins' switches) must not.
 3. The hex-cuda refusal stops saying where a held port lives, or a port the package carries is not what the suite
    table's cuda_entries resolve to (``woof.hex.mpasphys.<module>``).
+5. sf_noahmp joins the resident land-surface slot (and its derived seaice row) and the ported framework's init
+   when the package is not loaded: only the opted-in run's load registers them.
 4. optional/noahmp_v5/LICENSE stops being UCAR's file byte for byte.
 
 CPU only: configuration resolution and file reads.
@@ -50,7 +52,12 @@ def _no_ambient_opt_in(monkeypatch):
     monkeypatch.setattr(sys, "path", list(sys.path))
     before = set(sys.modules)
     import woof.hex.mpasphys as mpasphys
+    from woof.hex.mpasphys import framework_init_v842, resident_v842
     had = hasattr(mpasphys, "noahmp_v842")
+    # the package registers its resident slot and its init as it loads: each test starts and ends without them
+    monkeypatch.setattr(resident_v842, "RESIDENT_SCHEMES", dict(resident_v842.RESIDENT_SCHEMES))
+    monkeypatch.setattr(framework_init_v842, "LAND_SURFACE_INITIALIZERS",
+                        dict(framework_init_v842.LAND_SURFACE_INITIALIZERS))
     yield
     for name in set(sys.modules) - before:
         if name == "woof_noahmp_v5" or name.startswith("woof_noahmp_v5.") or name == "woof.hex.mpasphys.noahmp_v842":
@@ -150,3 +157,21 @@ def test_a_package_whose_ports_are_not_a_literal_is_refused_by_name(monkeypatch,
     monkeypatch.setenv("WOOF_OPTIONAL_ROOT", str(tmp_path))
     with pytest.raises(licence_gate.LicenceRefusal, match="PORTS as a literal"):
         licence_gate.admit(_config("config_lsm_backend='hex-cuda'\n"), _arguments("ucar-noahmp"), environ={})
+
+
+def test_the_resident_slot_and_init_register_only_when_the_package_loads():
+    if not optin.present("noahmp_v5"):
+        pytest.skip("optional/ is only in a source checkout")
+    from woof.hex.mpasphys import framework_init_v842, resident_v842
+    config = _config("config_lsm_backend='hex-cuda'\n")
+    assert "sf_noahmp" not in resident_v842.RESIDENT_SCHEMES["land_surface"]
+    assert "sf_noahmp" not in framework_init_v842.LAND_SURFACE_INITIALIZERS
+    with pytest.raises(licence_gate.LicenceRefusal):
+        licence_gate.admit(config, _arguments(), environ={})
+    assert "sf_noahmp" not in resident_v842.RESIDENT_SCHEMES["land_surface"]
+    admitted = licence_gate.admit(config, _arguments("ucar-noahmp"), stream=io.StringIO(), environ={})
+    assert "sf_noahmp" in resident_v842.RESIDENT_SCHEMES["land_surface"]
+    assert "sf_noahmp" in resident_v842.RESIDENT_SCHEMES["seaice"]
+    assert framework_init_v842.LAND_SURFACE_INITIALIZERS["sf_noahmp"].__module__ == "woof_noahmp_v5.noahmp_v842"
+    assert sys.modules["woof.hex.mpasphys.noahmp_v842"].SCHEME == "sf_noahmp"
+    assert admitted.receipt()["licence_opt_in"][0]["backend"] == "hex-cuda"

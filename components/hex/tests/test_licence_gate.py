@@ -130,6 +130,8 @@ def test_a_withheld_hex_cuda_port_is_refused_by_its_licence(monkeypatch):
     config = _config("mesoscale_reference", physics="config_lsm_scheme='sf_noahmp'\n",
                      backends="config_lsm_backend='hex-cuda'\n")
     monkeypatch.setattr(licence_gate, "port_present", lambda module: False)
+    # as every distribution: no optional package carries it (a source checkout's optional/noahmp_v5 does)
+    monkeypatch.setattr(licence_gate, "optional_port", lambda module, hold: None)
     with pytest.raises(licence_gate.LicenceRefusal) as refused:
         licence_gate.admit(config, _arguments("ucar-noahmp"), environ={})
     text = str(refused.value)

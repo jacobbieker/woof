@@ -1546,6 +1546,221 @@ struct NoahmpIOType {
   NoahmpIOScalars s;
   float* _f; int* _i; double* _d; const NmpDesc* _desc;
 };
+// MPAS pool fields the glue binds, in arenas laid out as NoahmpIO's (Fortran order, lower bounds 1)
+struct NmpPools { float* _f; int* _i; double* _d; const NmpDesc* _desc; };
+enum NmpPoolField {
+  NMPPOOL_sfc_input_shdmax = 0,
+  NMPPOOL_sfc_input_shdmin = 1,
+  NMPPOOL_sfc_input_vegfra = 2,
+  NMPPOOL_sfc_input_tmn = 3,
+  NMPPOOL_sfc_input_xice = 4,
+  NMPPOOL_sfc_input_xland = 5,
+  NMPPOOL_diag_physics_coszr = 6,
+  NMPPOOL_diag_physics_glw = 7,
+  NMPPOOL_diag_physics_gsw = 8,
+  NMPPOOL_diag_physics_sfc_albedo = 9,
+  NMPPOOL_diag_physics_swddir = 10,
+  NMPPOOL_diag_physics_swddif = 11,
+  NMPPOOL_diag_physics_sr = 12,
+  NMPPOOL_diag_physics_raincv = 13,
+  NMPPOOL_diag_physics_rainncv = 14,
+  NMPPOOL_diag_physics_snowncv = 15,
+  NMPPOOL_diag_physics_graupelncv = 16,
+  NMPPOOL_sfc_input_skintemp = 17,
+  NMPPOOL_sfc_input_snowc = 18,
+  NMPPOOL_sfc_input_snow = 19,
+  NMPPOOL_sfc_input_snowh = 20,
+  NMPPOOL_sfc_input_sh2o = 21,
+  NMPPOOL_sfc_input_smois = 22,
+  NMPPOOL_sfc_input_tslb = 23,
+  NMPPOOL_diag_physics_hfx = 24,
+  NMPPOOL_diag_physics_qfx = 25,
+  NMPPOOL_diag_physics_lh = 26,
+  NMPPOOL_diag_physics_grdflx = 27,
+  NMPPOOL_diag_physics_smstav = 28,
+  NMPPOOL_diag_physics_smstot = 29,
+  NMPPOOL_diag_physics_sfcrunoff = 30,
+  NMPPOOL_diag_physics_udrunoff = 31,
+  NMPPOOL_diag_physics_canwat = 32,
+  NMPPOOL_diag_physics_acsnom = 33,
+  NMPPOOL_diag_physics_acsnow = 34,
+  NMPPOOL_diag_physics_sfc_emiss = 35,
+  NMPPOOL_diag_physics_qsfc = 36,
+  NMPPOOL_diag_physics_lai = 37,
+  NMPPOOL_diag_physics_z0 = 38,
+  NMPPOOL_diag_physics_znt = 39,
+  NMPPOOL_diag_physics_noahmp_isnowxy = 40,
+  NMPPOOL_diag_physics_noahmp_tvxy = 41,
+  NMPPOOL_diag_physics_noahmp_tgxy = 42,
+  NMPPOOL_diag_physics_noahmp_canicexy = 43,
+  NMPPOOL_diag_physics_noahmp_canliqxy = 44,
+  NMPPOOL_diag_physics_noahmp_eahxy = 45,
+  NMPPOOL_diag_physics_noahmp_tahxy = 46,
+  NMPPOOL_diag_physics_noahmp_cmxy = 47,
+  NMPPOOL_diag_physics_noahmp_chxy = 48,
+  NMPPOOL_diag_physics_noahmp_fwetxy = 49,
+  NMPPOOL_diag_physics_noahmp_sneqvoxy = 50,
+  NMPPOOL_diag_physics_noahmp_alboldxy = 51,
+  NMPPOOL_diag_physics_noahmp_qsnowxy = 52,
+  NMPPOOL_diag_physics_noahmp_qrainxy = 53,
+  NMPPOOL_diag_physics_noahmp_wslakexy = 54,
+  NMPPOOL_diag_physics_noahmp_zwtxy = 55,
+  NMPPOOL_diag_physics_noahmp_waxy = 56,
+  NMPPOOL_diag_physics_noahmp_wtxy = 57,
+  NMPPOOL_diag_physics_noahmp_deeprechxy = 58,
+  NMPPOOL_diag_physics_noahmp_rechxy = 59,
+  NMPPOOL_diag_physics_noahmp_tsnoxy = 60,
+  NMPPOOL_diag_physics_noahmp_zsnsoxy = 61,
+  NMPPOOL_diag_physics_noahmp_snicexy = 62,
+  NMPPOOL_diag_physics_noahmp_snliqxy = 63,
+  NMPPOOL_diag_physics_noahmp_lfmassxy = 64,
+  NMPPOOL_diag_physics_noahmp_rtmassxy = 65,
+  NMPPOOL_diag_physics_noahmp_stmassxy = 66,
+  NMPPOOL_diag_physics_noahmp_woodxy = 67,
+  NMPPOOL_diag_physics_noahmp_grainxy = 68,
+  NMPPOOL_diag_physics_noahmp_gddxy = 69,
+  NMPPOOL_diag_physics_noahmp_stblcpxy = 70,
+  NMPPOOL_diag_physics_noahmp_fastcpxy = 71,
+  NMPPOOL_diag_physics_noahmp_xsaixy = 72,
+  NMPPOOL_diag_physics_noahmp_taussxy = 73,
+  NMPPOOL_output_noahmp_tradxy = 74,
+  NMPPOOL_output_noahmp_neexy = 75,
+  NMPPOOL_output_noahmp_gppxy = 76,
+  NMPPOOL_output_noahmp_nppxy = 77,
+  NMPPOOL_output_noahmp_fvegxy = 78,
+  NMPPOOL_output_noahmp_runsfxy = 79,
+  NMPPOOL_output_noahmp_runsbxy = 80,
+  NMPPOOL_output_noahmp_ecanxy = 81,
+  NMPPOOL_output_noahmp_edirxy = 82,
+  NMPPOOL_output_noahmp_etranxy = 83,
+  NMPPOOL_output_noahmp_fsaxy = 84,
+  NMPPOOL_output_noahmp_firaxy = 85,
+  NMPPOOL_output_noahmp_aparxy = 86,
+  NMPPOOL_output_noahmp_psnxy = 87,
+  NMPPOOL_output_noahmp_savxy = 88,
+  NMPPOOL_output_noahmp_sagxy = 89,
+  NMPPOOL_output_noahmp_rssunxy = 90,
+  NMPPOOL_output_noahmp_rsshaxy = 91,
+  NMPPOOL_output_noahmp_bgapxy = 92,
+  NMPPOOL_output_noahmp_wgapxy = 93,
+  NMPPOOL_output_noahmp_tgvxy = 94,
+  NMPPOOL_output_noahmp_tgbxy = 95,
+  NMPPOOL_output_noahmp_chvxy = 96,
+  NMPPOOL_output_noahmp_chbxy = 97,
+  NMPPOOL_output_noahmp_shgxy = 98,
+  NMPPOOL_output_noahmp_shcxy = 99,
+  NMPPOOL_output_noahmp_shbxy = 100,
+  NMPPOOL_output_noahmp_evgxy = 101,
+  NMPPOOL_output_noahmp_evbxy = 102,
+  NMPPOOL_output_noahmp_ghvxy = 103,
+  NMPPOOL_output_noahmp_ghbxy = 104,
+  NMPPOOL_output_noahmp_irgxy = 105,
+  NMPPOOL_output_noahmp_ircxy = 106,
+  NMPPOOL_output_noahmp_irbxy = 107,
+  NMPPOOL_output_noahmp_trxy = 108,
+  NMPPOOL_output_noahmp_evcxy = 109,
+  NMPPOOL_output_noahmp_chleafxy = 110,
+  NMPPOOL_output_noahmp_chucxy = 111,
+  NMPPOOL_output_noahmp_chv2xy = 112,
+  NMPPOOL_output_noahmp_chb2xy = 113,
+  NMPPOOL_output_noahmp_rs = 114,
+  NMPPOOL_output_noahmp_qtdrain = 115,
+  NMPPOOL_output_noahmp_pahxy = 116,
+  NMPPOOL_output_noahmp_pahgxy = 117,
+  NMPPOOL_output_noahmp_pahbxy = 118,
+  NMPPOOL_output_noahmp_pahvxy = 119,
+  NMPPOOL_output_noahmp_qintsxy = 120,
+  NMPPOOL_output_noahmp_qintrxy = 121,
+  NMPPOOL_output_noahmp_qdripsxy = 122,
+  NMPPOOL_output_noahmp_qdriprxy = 123,
+  NMPPOOL_output_noahmp_qthrosxy = 124,
+  NMPPOOL_output_noahmp_qthrorxy = 125,
+  NMPPOOL_output_noahmp_qsnsubxy = 126,
+  NMPPOOL_output_noahmp_qmeltxy = 127,
+  NMPPOOL_output_noahmp_qsnfroxy = 128,
+  NMPPOOL_output_noahmp_qsubcxy = 129,
+  NMPPOOL_output_noahmp_qfrocxy = 130,
+  NMPPOOL_output_noahmp_qevacxy = 131,
+  NMPPOOL_output_noahmp_qdewcxy = 132,
+  NMPPOOL_output_noahmp_qfrzcxy = 133,
+  NMPPOOL_output_noahmp_qmeltcxy = 134,
+  NMPPOOL_output_noahmp_qsnbotxy = 135,
+  NMPPOOL_output_noahmp_pondingxy = 136,
+  NMPPOOL_output_noahmp_fpicexy = 137,
+  NMPPOOL_output_noahmp_rainlsm = 138,
+  NMPPOOL_output_noahmp_snowlsm = 139,
+  NMPPOOL_output_noahmp_forctlsm = 140,
+  NMPPOOL_output_noahmp_forcqlsm = 141,
+  NMPPOOL_output_noahmp_forcplsm = 142,
+  NMPPOOL_output_noahmp_forczlsm = 143,
+  NMPPOOL_output_noahmp_forcwlsm = 144,
+  NMPPOOL_output_noahmp_acc_ssoilxy = 145,
+  NMPPOOL_output_noahmp_acc_qinsurxy = 146,
+  NMPPOOL_output_noahmp_acc_qsevaxy = 147,
+  NMPPOOL_output_noahmp_eflxbxy = 148,
+  NMPPOOL_output_noahmp_soilenergy = 149,
+  NMPPOOL_output_noahmp_snowenergy = 150,
+  NMPPOOL_output_noahmp_canhsxy = 151,
+  NMPPOOL_output_noahmp_acc_dwaterxy = 152,
+  NMPPOOL_output_noahmp_acc_prcpxy = 153,
+  NMPPOOL_output_noahmp_acc_ecanxy = 154,
+  NMPPOOL_output_noahmp_acc_etranxy = 155,
+  NMPPOOL_output_noahmp_acc_edirxy = 156,
+  NMPPOOL_output_noahmp_t2mvxy = 157,
+  NMPPOOL_output_noahmp_t2mbxy = 158,
+  NMPPOOL_output_noahmp_t2mxy = 159,
+  NMPPOOL_output_noahmp_q2mvxy = 160,
+  NMPPOOL_output_noahmp_q2mbxy = 161,
+  NMPPOOL_output_noahmp_q2mxy = 162,
+  NMPPOOL_mesh_areaCell = 163,
+  NMPPOOL_mesh_latCell = 164,
+  NMPPOOL_mesh_lonCell = 165,
+  NMPPOOL_mesh_soilcomp = 166,
+  NMPPOOL_mesh_soilcl1 = 167,
+  NMPPOOL_mesh_soilcl2 = 168,
+  NMPPOOL_mesh_soilcl3 = 169,
+  NMPPOOL_mesh_soilcl4 = 170,
+  NMPPOOL_sfc_input_dzs = 171,
+  NMPPOOL_sfc_input_isltyp = 172,
+  NMPPOOL_sfc_input_ivgtyp = 173,
+  NMPPOOL_diag_physics_noahmp_irnumsi = 174,
+  NMPPOOL_diag_physics_noahmp_irwatsi = 175,
+  NMPPOOL_diag_physics_noahmp_ireloss = 176,
+  NMPPOOL_diag_physics_noahmp_irrsplh = 177,
+  NMPPOOL_diag_physics_noahmp_irnummi = 178,
+  NMPPOOL_diag_physics_noahmp_irwatmi = 179,
+  NMPPOOL_diag_physics_noahmp_irmivol = 180,
+  NMPPOOL_diag_physics_noahmp_irnumfi = 181,
+  NMPPOOL_diag_physics_noahmp_irwatfi = 182,
+  NMPPOOL_diag_physics_noahmp_irfivol = 183,
+  NMPPOOL_mesh_zgrid = 184,
+  NMPPOOL_diag_exner = 185,
+  NMPPOOL_diag_pressure_base = 186,
+  NMPPOOL_diag_pressure_p = 187,
+  NMPPOOL_diag_uReconstructZonal = 188,
+  NMPPOOL_diag_uReconstructMeridional = 189,
+  NMPPOOL_state_theta_m = 190,
+  NMPPOOL_state_scalars_index_qv = 191,
+  NMPPOOL_COUNT = 192
+};
+// MPAS configs, dimensions, module variables and the step's arguments the glue reads
+struct NmpGlue {
+  float xice_threshold;
+  int year;
+  int month;
+  int day;
+  float curr_julday;
+  int itimestep;
+  int time_lev;
+  float dt;
+  int config_do_restart;
+  char config_convection_scheme[256];
+  char config_microp_scheme[256];
+  int config_urban_physics;
+  int nsoilcomps;
+  int index_qv;
+};
+// NMP_GLUE_TABLE {"glue": {"config_convection_scheme": "char[256]", "config_do_restart": "int", "config_microp_scheme": "char[256]", "config_urban_physics": "int", "curr_julday": "float", "day": "int", "dt": "float", "index_qv": "int", "itimestep": "int", "month": "int", "nsoilcomps": "int", "time_lev": "int", "xice_threshold": "float", "year": "int"}, "pools": {"NMPPOOL_diag_exner": {"component": null, "field": "exner", "kind": "f", "pool": "diag", "rank": 2}, "NMPPOOL_diag_physics_acsnom": {"component": null, "field": "acsnom", "kind": "f", "pool": "diag_physics", "rank": 1}, "NMPPOOL_diag_physics_acsnow": {"component": null, "field": "acsnow", "kind": "f", "pool": "diag_physics", "rank": 1}, "NMPPOOL_diag_physics_canwat": {"component": null, "field": "canwat", "kind": "f", "pool": "diag_physics", "rank": 1}, "NMPPOOL_diag_physics_coszr": {"component": null, "field": "coszr", "kind": "f", "pool": "diag_physics", "rank": 1}, "NMPPOOL_diag_physics_glw": {"component": null, "field": "glw", "kind": "f", "pool": "diag_physics", "rank": 1}, "NMPPOOL_diag_physics_graupelncv": {"component": null, "field": "graupelncv", "kind": "f", "pool": "diag_physics", "rank": 1}, "NMPPOOL_diag_physics_grdflx": {"component": null, "field": "grdflx", "kind": "f", "pool": "diag_physics", "rank": 1}, "NMPPOOL_diag_physics_gsw": {"component": null, "field": "gsw", "kind": "f", "pool": "diag_physics", "rank": 1}, "NMPPOOL_diag_physics_hfx": {"component": null, "field": "hfx", "kind": "f", "pool": "diag_physics", "rank": 1}, "NMPPOOL_diag_physics_lai": {"component": null, "field": "lai", "kind": "f", "pool": "diag_physics", "rank": 1}, "NMPPOOL_diag_physics_lh": {"component": null, "field": "lh", "kind": "f", "pool": "diag_physics", "rank": 1}, "NMPPOOL_diag_physics_noahmp_alboldxy": {"component": null, "field": "alboldxy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_canicexy": {"component": null, "field": "canicexy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_canliqxy": {"component": null, "field": "canliqxy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_chxy": {"component": null, "field": "chxy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_cmxy": {"component": null, "field": "cmxy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_deeprechxy": {"component": null, "field": "deeprechxy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_eahxy": {"component": null, "field": "eahxy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_fastcpxy": {"component": null, "field": "fastcpxy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_fwetxy": {"component": null, "field": "fwetxy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_gddxy": {"component": null, "field": "gddxy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_grainxy": {"component": null, "field": "grainxy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_ireloss": {"component": null, "field": "ireloss", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_irfivol": {"component": null, "field": "irfivol", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_irmivol": {"component": null, "field": "irmivol", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_irnumfi": {"component": null, "field": "irnumfi", "kind": "i", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_irnummi": {"component": null, "field": "irnummi", "kind": "i", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_irnumsi": {"component": null, "field": "irnumsi", "kind": "i", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_irrsplh": {"component": null, "field": "irrsplh", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_irwatfi": {"component": null, "field": "irwatfi", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_irwatmi": {"component": null, "field": "irwatmi", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_irwatsi": {"component": null, "field": "irwatsi", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_isnowxy": {"component": null, "field": "isnowxy", "kind": "i", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_lfmassxy": {"component": null, "field": "lfmassxy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_qrainxy": {"component": null, "field": "qrainxy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_qsnowxy": {"component": null, "field": "qsnowxy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_rechxy": {"component": null, "field": "rechxy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_rtmassxy": {"component": null, "field": "rtmassxy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_sneqvoxy": {"component": null, "field": "sneqvoxy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_snicexy": {"component": null, "field": "snicexy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 2}, "NMPPOOL_diag_physics_noahmp_snliqxy": {"component": null, "field": "snliqxy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 2}, "NMPPOOL_diag_physics_noahmp_stblcpxy": {"component": null, "field": "stblcpxy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_stmassxy": {"component": null, "field": "stmassxy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_tahxy": {"component": null, "field": "tahxy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_taussxy": {"component": null, "field": "taussxy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_tgxy": {"component": null, "field": "tgxy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_tsnoxy": {"component": null, "field": "tsnoxy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 2}, "NMPPOOL_diag_physics_noahmp_tvxy": {"component": null, "field": "tvxy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_waxy": {"component": null, "field": "waxy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_woodxy": {"component": null, "field": "woodxy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_wslakexy": {"component": null, "field": "wslakexy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_wtxy": {"component": null, "field": "wtxy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_xsaixy": {"component": null, "field": "xsaixy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_noahmp_zsnsoxy": {"component": null, "field": "zsnsoxy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 2}, "NMPPOOL_diag_physics_noahmp_zwtxy": {"component": null, "field": "zwtxy", "kind": "f", "pool": "diag_physics_noahmp", "rank": 1}, "NMPPOOL_diag_physics_qfx": {"component": null, "field": "qfx", "kind": "f", "pool": "diag_physics", "rank": 1}, "NMPPOOL_diag_physics_qsfc": {"component": null, "field": "qsfc", "kind": "f", "pool": "diag_physics", "rank": 1}, "NMPPOOL_diag_physics_raincv": {"component": null, "field": "raincv", "kind": "f", "pool": "diag_physics", "rank": 1}, "NMPPOOL_diag_physics_rainncv": {"component": null, "field": "rainncv", "kind": "f", "pool": "diag_physics", "rank": 1}, "NMPPOOL_diag_physics_sfc_albedo": {"component": null, "field": "sfc_albedo", "kind": "f", "pool": "diag_physics", "rank": 1}, "NMPPOOL_diag_physics_sfc_emiss": {"component": null, "field": "sfc_emiss", "kind": "f", "pool": "diag_physics", "rank": 1}, "NMPPOOL_diag_physics_sfcrunoff": {"component": null, "field": "sfcrunoff", "kind": "f", "pool": "diag_physics", "rank": 1}, "NMPPOOL_diag_physics_smstav": {"component": null, "field": "smstav", "kind": "f", "pool": "diag_physics", "rank": 1}, "NMPPOOL_diag_physics_smstot": {"component": null, "field": "smstot", "kind": "f", "pool": "diag_physics", "rank": 1}, "NMPPOOL_diag_physics_snowncv": {"component": null, "field": "snowncv", "kind": "f", "pool": "diag_physics", "rank": 1}, "NMPPOOL_diag_physics_sr": {"component": null, "field": "sr", "kind": "f", "pool": "diag_physics", "rank": 1}, "NMPPOOL_diag_physics_swddif": {"component": null, "field": "swddif", "kind": "f", "pool": "diag_physics", "rank": 1}, "NMPPOOL_diag_physics_swddir": {"component": null, "field": "swddir", "kind": "f", "pool": "diag_physics", "rank": 1}, "NMPPOOL_diag_physics_udrunoff": {"component": null, "field": "udrunoff", "kind": "f", "pool": "diag_physics", "rank": 1}, "NMPPOOL_diag_physics_z0": {"component": null, "field": "z0", "kind": "f", "pool": "diag_physics", "rank": 1}, "NMPPOOL_diag_physics_znt": {"component": null, "field": "znt", "kind": "f", "pool": "diag_physics", "rank": 1}, "NMPPOOL_diag_pressure_base": {"component": null, "field": "pressure_base", "kind": "f", "pool": "diag", "rank": 2}, "NMPPOOL_diag_pressure_p": {"component": null, "field": "pressure_p", "kind": "f", "pool": "diag", "rank": 2}, "NMPPOOL_diag_uReconstructMeridional": {"component": null, "field": "uReconstructMeridional", "kind": "f", "pool": "diag", "rank": 2}, "NMPPOOL_diag_uReconstructZonal": {"component": null, "field": "uReconstructZonal", "kind": "f", "pool": "diag", "rank": 2}, "NMPPOOL_mesh_areaCell": {"component": null, "field": "areaCell", "kind": "f", "pool": "mesh", "rank": 1}, "NMPPOOL_mesh_latCell": {"component": null, "field": "latCell", "kind": "f", "pool": "mesh", "rank": 1}, "NMPPOOL_mesh_lonCell": {"component": null, "field": "lonCell", "kind": "f", "pool": "mesh", "rank": 1}, "NMPPOOL_mesh_soilcl1": {"component": null, "field": "soilcl1", "kind": "f", "pool": "mesh", "rank": 1}, "NMPPOOL_mesh_soilcl2": {"component": null, "field": "soilcl2", "kind": "f", "pool": "mesh", "rank": 1}, "NMPPOOL_mesh_soilcl3": {"component": null, "field": "soilcl3", "kind": "f", "pool": "mesh", "rank": 1}, "NMPPOOL_mesh_soilcl4": {"component": null, "field": "soilcl4", "kind": "f", "pool": "mesh", "rank": 1}, "NMPPOOL_mesh_soilcomp": {"component": null, "field": "soilcomp", "kind": "f", "pool": "mesh", "rank": 2}, "NMPPOOL_mesh_zgrid": {"component": null, "field": "zgrid", "kind": "f", "pool": "mesh", "rank": 2}, "NMPPOOL_output_noahmp_acc_dwaterxy": {"component": null, "field": "acc_dwaterxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_acc_ecanxy": {"component": null, "field": "acc_ecanxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_acc_edirxy": {"component": null, "field": "acc_edirxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_acc_etranxy": {"component": null, "field": "acc_etranxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_acc_prcpxy": {"component": null, "field": "acc_prcpxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_acc_qinsurxy": {"component": null, "field": "acc_qinsurxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_acc_qsevaxy": {"component": null, "field": "acc_qsevaxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_acc_ssoilxy": {"component": null, "field": "acc_ssoilxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_aparxy": {"component": null, "field": "aparxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_bgapxy": {"component": null, "field": "bgapxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_canhsxy": {"component": null, "field": "canhsxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_chb2xy": {"component": null, "field": "chb2xy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_chbxy": {"component": null, "field": "chbxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_chleafxy": {"component": null, "field": "chleafxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_chucxy": {"component": null, "field": "chucxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_chv2xy": {"component": null, "field": "chv2xy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_chvxy": {"component": null, "field": "chvxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_ecanxy": {"component": null, "field": "ecanxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_edirxy": {"component": null, "field": "edirxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_eflxbxy": {"component": null, "field": "eflxbxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_etranxy": {"component": null, "field": "etranxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_evbxy": {"component": null, "field": "evbxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_evcxy": {"component": null, "field": "evcxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_evgxy": {"component": null, "field": "evgxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_firaxy": {"component": null, "field": "firaxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_forcplsm": {"component": null, "field": "forcplsm", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_forcqlsm": {"component": null, "field": "forcqlsm", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_forctlsm": {"component": null, "field": "forctlsm", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_forcwlsm": {"component": null, "field": "forcwlsm", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_forczlsm": {"component": null, "field": "forczlsm", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_fpicexy": {"component": null, "field": "fpicexy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_fsaxy": {"component": null, "field": "fsaxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_fvegxy": {"component": null, "field": "fvegxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_ghbxy": {"component": null, "field": "ghbxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_ghvxy": {"component": null, "field": "ghvxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_gppxy": {"component": null, "field": "gppxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_irbxy": {"component": null, "field": "irbxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_ircxy": {"component": null, "field": "ircxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_irgxy": {"component": null, "field": "irgxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_neexy": {"component": null, "field": "neexy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_nppxy": {"component": null, "field": "nppxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_pahbxy": {"component": null, "field": "pahbxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_pahgxy": {"component": null, "field": "pahgxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_pahvxy": {"component": null, "field": "pahvxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_pahxy": {"component": null, "field": "pahxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_pondingxy": {"component": null, "field": "pondingxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_psnxy": {"component": null, "field": "psnxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_q2mbxy": {"component": null, "field": "q2mbxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_q2mvxy": {"component": null, "field": "q2mvxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_q2mxy": {"component": null, "field": "q2mxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_qdewcxy": {"component": null, "field": "qdewcxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_qdriprxy": {"component": null, "field": "qdriprxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_qdripsxy": {"component": null, "field": "qdripsxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_qevacxy": {"component": null, "field": "qevacxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_qfrocxy": {"component": null, "field": "qfrocxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_qfrzcxy": {"component": null, "field": "qfrzcxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_qintrxy": {"component": null, "field": "qintrxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_qintsxy": {"component": null, "field": "qintsxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_qmeltcxy": {"component": null, "field": "qmeltcxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_qmeltxy": {"component": null, "field": "qmeltxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_qsnbotxy": {"component": null, "field": "qsnbotxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_qsnfroxy": {"component": null, "field": "qsnfroxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_qsnsubxy": {"component": null, "field": "qsnsubxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_qsubcxy": {"component": null, "field": "qsubcxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_qtdrain": {"component": null, "field": "qtdrain", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_qthrorxy": {"component": null, "field": "qthrorxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_qthrosxy": {"component": null, "field": "qthrosxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_rainlsm": {"component": null, "field": "rainlsm", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_rs": {"component": null, "field": "rs", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_rsshaxy": {"component": null, "field": "rsshaxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_rssunxy": {"component": null, "field": "rssunxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_runsbxy": {"component": null, "field": "runsbxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_runsfxy": {"component": null, "field": "runsfxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_sagxy": {"component": null, "field": "sagxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_savxy": {"component": null, "field": "savxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_shbxy": {"component": null, "field": "shbxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_shcxy": {"component": null, "field": "shcxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_shgxy": {"component": null, "field": "shgxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_snowenergy": {"component": null, "field": "snowenergy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_snowlsm": {"component": null, "field": "snowlsm", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_soilenergy": {"component": null, "field": "soilenergy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_t2mbxy": {"component": null, "field": "t2mbxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_t2mvxy": {"component": null, "field": "t2mvxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_t2mxy": {"component": null, "field": "t2mxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_tgbxy": {"component": null, "field": "tgbxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_tgvxy": {"component": null, "field": "tgvxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_tradxy": {"component": null, "field": "tradxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_trxy": {"component": null, "field": "trxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_output_noahmp_wgapxy": {"component": null, "field": "wgapxy", "kind": "f", "pool": "output_noahmp", "rank": 1}, "NMPPOOL_sfc_input_dzs": {"component": null, "field": "dzs", "kind": "f", "pool": "sfc_input", "rank": 2}, "NMPPOOL_sfc_input_isltyp": {"component": null, "field": "isltyp", "kind": "i", "pool": "sfc_input", "rank": 1}, "NMPPOOL_sfc_input_ivgtyp": {"component": null, "field": "ivgtyp", "kind": "i", "pool": "sfc_input", "rank": 1}, "NMPPOOL_sfc_input_sh2o": {"component": null, "field": "sh2o", "kind": "f", "pool": "sfc_input", "rank": 2}, "NMPPOOL_sfc_input_shdmax": {"component": null, "field": "shdmax", "kind": "f", "pool": "sfc_input", "rank": 1}, "NMPPOOL_sfc_input_shdmin": {"component": null, "field": "shdmin", "kind": "f", "pool": "sfc_input", "rank": 1}, "NMPPOOL_sfc_input_skintemp": {"component": null, "field": "skintemp", "kind": "f", "pool": "sfc_input", "rank": 1}, "NMPPOOL_sfc_input_smois": {"component": null, "field": "smois", "kind": "f", "pool": "sfc_input", "rank": 2}, "NMPPOOL_sfc_input_snow": {"component": null, "field": "snow", "kind": "f", "pool": "sfc_input", "rank": 1}, "NMPPOOL_sfc_input_snowc": {"component": null, "field": "snowc", "kind": "f", "pool": "sfc_input", "rank": 1}, "NMPPOOL_sfc_input_snowh": {"component": null, "field": "snowh", "kind": "f", "pool": "sfc_input", "rank": 1}, "NMPPOOL_sfc_input_tmn": {"component": null, "field": "tmn", "kind": "f", "pool": "sfc_input", "rank": 1}, "NMPPOOL_sfc_input_tslb": {"component": null, "field": "tslb", "kind": "f", "pool": "sfc_input", "rank": 2}, "NMPPOOL_sfc_input_vegfra": {"component": null, "field": "vegfra", "kind": "f", "pool": "sfc_input", "rank": 1}, "NMPPOOL_sfc_input_xice": {"component": null, "field": "xice", "kind": "f", "pool": "sfc_input", "rank": 1}, "NMPPOOL_sfc_input_xland": {"component": null, "field": "xland", "kind": "f", "pool": "sfc_input", "rank": 1}, "NMPPOOL_state_scalars_index_qv": {"component": "index_qv", "field": "scalars", "kind": "f", "pool": "state", "rank": 2}, "NMPPOOL_state_theta_m": {"component": null, "field": "theta_m", "kind": "f", "pool": "state", "rank": 2}}, "reads": {"lsm_noahmp_frommpas": ["NMPPOOL_diag_exner", "NMPPOOL_diag_physics_acsnom", "NMPPOOL_diag_physics_acsnow", "NMPPOOL_diag_physics_canwat", "NMPPOOL_diag_physics_coszr", "NMPPOOL_diag_physics_glw", "NMPPOOL_diag_physics_graupelncv", "NMPPOOL_diag_physics_grdflx", "NMPPOOL_diag_physics_gsw", "NMPPOOL_diag_physics_hfx", "NMPPOOL_diag_physics_lai", "NMPPOOL_diag_physics_lh", "NMPPOOL_diag_physics_noahmp_alboldxy", "NMPPOOL_diag_physics_noahmp_canicexy", "NMPPOOL_diag_physics_noahmp_canliqxy", "NMPPOOL_diag_physics_noahmp_chxy", "NMPPOOL_diag_physics_noahmp_cmxy", "NMPPOOL_diag_physics_noahmp_deeprechxy", "NMPPOOL_diag_physics_noahmp_eahxy", "NMPPOOL_diag_physics_noahmp_fastcpxy", "NMPPOOL_diag_physics_noahmp_fwetxy", "NMPPOOL_diag_physics_noahmp_gddxy", "NMPPOOL_diag_physics_noahmp_grainxy", "NMPPOOL_diag_physics_noahmp_isnowxy", "NMPPOOL_diag_physics_noahmp_lfmassxy", "NMPPOOL_diag_physics_noahmp_qrainxy", "NMPPOOL_diag_physics_noahmp_qsnowxy", "NMPPOOL_diag_physics_noahmp_rechxy", "NMPPOOL_diag_physics_noahmp_rtmassxy", "NMPPOOL_diag_physics_noahmp_sneqvoxy", "NMPPOOL_diag_physics_noahmp_snicexy", "NMPPOOL_diag_physics_noahmp_snliqxy", "NMPPOOL_diag_physics_noahmp_stblcpxy", "NMPPOOL_diag_physics_noahmp_stmassxy", "NMPPOOL_diag_physics_noahmp_tahxy", "NMPPOOL_diag_physics_noahmp_taussxy", "NMPPOOL_diag_physics_noahmp_tgxy", "NMPPOOL_diag_physics_noahmp_tsnoxy", "NMPPOOL_diag_physics_noahmp_tvxy", "NMPPOOL_diag_physics_noahmp_waxy", "NMPPOOL_diag_physics_noahmp_woodxy", "NMPPOOL_diag_physics_noahmp_wslakexy", "NMPPOOL_diag_physics_noahmp_wtxy", "NMPPOOL_diag_physics_noahmp_xsaixy", "NMPPOOL_diag_physics_noahmp_zsnsoxy", "NMPPOOL_diag_physics_noahmp_zwtxy", "NMPPOOL_diag_physics_qfx", "NMPPOOL_diag_physics_qsfc", "NMPPOOL_diag_physics_raincv", "NMPPOOL_diag_physics_rainncv", "NMPPOOL_diag_physics_sfc_albedo", "NMPPOOL_diag_physics_sfc_emiss", "NMPPOOL_diag_physics_sfcrunoff", "NMPPOOL_diag_physics_smstav", "NMPPOOL_diag_physics_smstot", "NMPPOOL_diag_physics_snowncv", "NMPPOOL_diag_physics_sr", "NMPPOOL_diag_physics_swddif", "NMPPOOL_diag_physics_swddir", "NMPPOOL_diag_physics_udrunoff", "NMPPOOL_diag_physics_z0", "NMPPOOL_diag_physics_znt", "NMPPOOL_diag_pressure_base", "NMPPOOL_diag_pressure_p", "NMPPOOL_diag_uReconstructMeridional", "NMPPOOL_diag_uReconstructZonal", "NMPPOOL_mesh_zgrid", "NMPPOOL_output_noahmp_acc_dwaterxy", "NMPPOOL_output_noahmp_acc_ecanxy", "NMPPOOL_output_noahmp_acc_edirxy", "NMPPOOL_output_noahmp_acc_etranxy", "NMPPOOL_output_noahmp_acc_prcpxy", "NMPPOOL_output_noahmp_acc_qinsurxy", "NMPPOOL_output_noahmp_acc_qsevaxy", "NMPPOOL_output_noahmp_acc_ssoilxy", "NMPPOOL_output_noahmp_aparxy", "NMPPOOL_output_noahmp_bgapxy", "NMPPOOL_output_noahmp_canhsxy", "NMPPOOL_output_noahmp_chb2xy", "NMPPOOL_output_noahmp_chbxy", "NMPPOOL_output_noahmp_chleafxy", "NMPPOOL_output_noahmp_chucxy", "NMPPOOL_output_noahmp_chv2xy", "NMPPOOL_output_noahmp_chvxy", "NMPPOOL_output_noahmp_ecanxy", "NMPPOOL_output_noahmp_edirxy", "NMPPOOL_output_noahmp_eflxbxy", "NMPPOOL_output_noahmp_etranxy", "NMPPOOL_output_noahmp_evbxy", "NMPPOOL_output_noahmp_evcxy", "NMPPOOL_output_noahmp_evgxy", "NMPPOOL_output_noahmp_firaxy", "NMPPOOL_output_noahmp_forcplsm", "NMPPOOL_output_noahmp_forcqlsm", "NMPPOOL_output_noahmp_forctlsm", "NMPPOOL_output_noahmp_forcwlsm", "NMPPOOL_output_noahmp_forczlsm", "NMPPOOL_output_noahmp_fpicexy", "NMPPOOL_output_noahmp_fsaxy", "NMPPOOL_output_noahmp_fvegxy", "NMPPOOL_output_noahmp_ghbxy", "NMPPOOL_output_noahmp_ghvxy", "NMPPOOL_output_noahmp_gppxy", "NMPPOOL_output_noahmp_irbxy", "NMPPOOL_output_noahmp_ircxy", "NMPPOOL_output_noahmp_irgxy", "NMPPOOL_output_noahmp_neexy", "NMPPOOL_output_noahmp_nppxy", "NMPPOOL_output_noahmp_pahbxy", "NMPPOOL_output_noahmp_pahgxy", "NMPPOOL_output_noahmp_pahvxy", "NMPPOOL_output_noahmp_pahxy", "NMPPOOL_output_noahmp_pondingxy", "NMPPOOL_output_noahmp_psnxy", "NMPPOOL_output_noahmp_qdewcxy", "NMPPOOL_output_noahmp_qdriprxy", "NMPPOOL_output_noahmp_qdripsxy", "NMPPOOL_output_noahmp_qevacxy", "NMPPOOL_output_noahmp_qfrocxy", "NMPPOOL_output_noahmp_qfrzcxy", "NMPPOOL_output_noahmp_qintrxy", "NMPPOOL_output_noahmp_qintsxy", "NMPPOOL_output_noahmp_qmeltcxy", "NMPPOOL_output_noahmp_qmeltxy", "NMPPOOL_output_noahmp_qsnbotxy", "NMPPOOL_output_noahmp_qsnfroxy", "NMPPOOL_output_noahmp_qsnsubxy", "NMPPOOL_output_noahmp_qsubcxy", "NMPPOOL_output_noahmp_qtdrain", "NMPPOOL_output_noahmp_qthrorxy", "NMPPOOL_output_noahmp_qthrosxy", "NMPPOOL_output_noahmp_rainlsm", "NMPPOOL_output_noahmp_rs", "NMPPOOL_output_noahmp_rsshaxy", "NMPPOOL_output_noahmp_rssunxy", "NMPPOOL_output_noahmp_runsbxy", "NMPPOOL_output_noahmp_runsfxy", "NMPPOOL_output_noahmp_sagxy", "NMPPOOL_output_noahmp_savxy", "NMPPOOL_output_noahmp_shbxy", "NMPPOOL_output_noahmp_shcxy", "NMPPOOL_output_noahmp_shgxy", "NMPPOOL_output_noahmp_snowenergy", "NMPPOOL_output_noahmp_snowlsm", "NMPPOOL_output_noahmp_soilenergy", "NMPPOOL_output_noahmp_tgbxy", "NMPPOOL_output_noahmp_tgvxy", "NMPPOOL_output_noahmp_tradxy", "NMPPOOL_output_noahmp_trxy", "NMPPOOL_output_noahmp_wgapxy", "NMPPOOL_sfc_input_sh2o", "NMPPOOL_sfc_input_shdmax", "NMPPOOL_sfc_input_shdmin", "NMPPOOL_sfc_input_skintemp", "NMPPOOL_sfc_input_smois", "NMPPOOL_sfc_input_snow", "NMPPOOL_sfc_input_snowc", "NMPPOOL_sfc_input_snowh", "NMPPOOL_sfc_input_tmn", "NMPPOOL_sfc_input_tslb", "NMPPOOL_sfc_input_vegfra", "NMPPOOL_sfc_input_xice", "NMPPOOL_sfc_input_xland", "NMPPOOL_state_scalars_index_qv", "NMPPOOL_state_theta_m"], "lsm_noahmp_tompas": ["NMPPOOL_diag_physics_acsnom", "NMPPOOL_diag_physics_acsnow", "NMPPOOL_diag_physics_canwat", "NMPPOOL_diag_physics_grdflx", "NMPPOOL_diag_physics_hfx", "NMPPOOL_diag_physics_lai", "NMPPOOL_diag_physics_lh", "NMPPOOL_diag_physics_noahmp_alboldxy", "NMPPOOL_diag_physics_noahmp_canicexy", "NMPPOOL_diag_physics_noahmp_canliqxy", "NMPPOOL_diag_physics_noahmp_chxy", "NMPPOOL_diag_physics_noahmp_cmxy", "NMPPOOL_diag_physics_noahmp_deeprechxy", "NMPPOOL_diag_physics_noahmp_eahxy", "NMPPOOL_diag_physics_noahmp_fastcpxy", "NMPPOOL_diag_physics_noahmp_fwetxy", "NMPPOOL_diag_physics_noahmp_gddxy", "NMPPOOL_diag_physics_noahmp_grainxy", "NMPPOOL_diag_physics_noahmp_isnowxy", "NMPPOOL_diag_physics_noahmp_lfmassxy", "NMPPOOL_diag_physics_noahmp_qrainxy", "NMPPOOL_diag_physics_noahmp_qsnowxy", "NMPPOOL_diag_physics_noahmp_rechxy", "NMPPOOL_diag_physics_noahmp_rtmassxy", "NMPPOOL_diag_physics_noahmp_sneqvoxy", "NMPPOOL_diag_physics_noahmp_snicexy", "NMPPOOL_diag_physics_noahmp_snliqxy", "NMPPOOL_diag_physics_noahmp_stblcpxy", "NMPPOOL_diag_physics_noahmp_stmassxy", "NMPPOOL_diag_physics_noahmp_tahxy", "NMPPOOL_diag_physics_noahmp_taussxy", "NMPPOOL_diag_physics_noahmp_tgxy", "NMPPOOL_diag_physics_noahmp_tsnoxy", "NMPPOOL_diag_physics_noahmp_tvxy", "NMPPOOL_diag_physics_noahmp_waxy", "NMPPOOL_diag_physics_noahmp_woodxy", "NMPPOOL_diag_physics_noahmp_wslakexy", "NMPPOOL_diag_physics_noahmp_wtxy", "NMPPOOL_diag_physics_noahmp_xsaixy", "NMPPOOL_diag_physics_noahmp_zsnsoxy", "NMPPOOL_diag_physics_noahmp_zwtxy", "NMPPOOL_diag_physics_qfx", "NMPPOOL_diag_physics_qsfc", "NMPPOOL_diag_physics_sfc_albedo", "NMPPOOL_diag_physics_sfc_emiss", "NMPPOOL_diag_physics_sfcrunoff", "NMPPOOL_diag_physics_smstav", "NMPPOOL_diag_physics_smstot", "NMPPOOL_diag_physics_udrunoff", "NMPPOOL_diag_physics_z0", "NMPPOOL_diag_physics_znt", "NMPPOOL_output_noahmp_acc_dwaterxy", "NMPPOOL_output_noahmp_acc_ecanxy", "NMPPOOL_output_noahmp_acc_edirxy", "NMPPOOL_output_noahmp_acc_etranxy", "NMPPOOL_output_noahmp_acc_prcpxy", "NMPPOOL_output_noahmp_acc_qinsurxy", "NMPPOOL_output_noahmp_acc_qsevaxy", "NMPPOOL_output_noahmp_acc_ssoilxy", "NMPPOOL_output_noahmp_aparxy", "NMPPOOL_output_noahmp_bgapxy", "NMPPOOL_output_noahmp_canhsxy", "NMPPOOL_output_noahmp_chb2xy", "NMPPOOL_output_noahmp_chbxy", "NMPPOOL_output_noahmp_chleafxy", "NMPPOOL_output_noahmp_chucxy", "NMPPOOL_output_noahmp_chv2xy", "NMPPOOL_output_noahmp_chvxy", "NMPPOOL_output_noahmp_ecanxy", "NMPPOOL_output_noahmp_edirxy", "NMPPOOL_output_noahmp_eflxbxy", "NMPPOOL_output_noahmp_etranxy", "NMPPOOL_output_noahmp_evbxy", "NMPPOOL_output_noahmp_evcxy", "NMPPOOL_output_noahmp_evgxy", "NMPPOOL_output_noahmp_firaxy", "NMPPOOL_output_noahmp_forcplsm", "NMPPOOL_output_noahmp_forcqlsm", "NMPPOOL_output_noahmp_forctlsm", "NMPPOOL_output_noahmp_forcwlsm", "NMPPOOL_output_noahmp_forczlsm", "NMPPOOL_output_noahmp_fpicexy", "NMPPOOL_output_noahmp_fsaxy", "NMPPOOL_output_noahmp_fvegxy", "NMPPOOL_output_noahmp_ghbxy", "NMPPOOL_output_noahmp_ghvxy", "NMPPOOL_output_noahmp_gppxy", "NMPPOOL_output_noahmp_irbxy", "NMPPOOL_output_noahmp_ircxy", "NMPPOOL_output_noahmp_irgxy", "NMPPOOL_output_noahmp_neexy", "NMPPOOL_output_noahmp_nppxy", "NMPPOOL_output_noahmp_pahbxy", "NMPPOOL_output_noahmp_pahgxy", "NMPPOOL_output_noahmp_pahvxy", "NMPPOOL_output_noahmp_pahxy", "NMPPOOL_output_noahmp_pondingxy", "NMPPOOL_output_noahmp_psnxy", "NMPPOOL_output_noahmp_q2mbxy", "NMPPOOL_output_noahmp_q2mvxy", "NMPPOOL_output_noahmp_q2mxy", "NMPPOOL_output_noahmp_qdewcxy", "NMPPOOL_output_noahmp_qdriprxy", "NMPPOOL_output_noahmp_qdripsxy", "NMPPOOL_output_noahmp_qevacxy", "NMPPOOL_output_noahmp_qfrocxy", "NMPPOOL_output_noahmp_qfrzcxy", "NMPPOOL_output_noahmp_qintrxy", "NMPPOOL_output_noahmp_qintsxy", "NMPPOOL_output_noahmp_qmeltcxy", "NMPPOOL_output_noahmp_qmeltxy", "NMPPOOL_output_noahmp_qsnbotxy", "NMPPOOL_output_noahmp_qsnfroxy", "NMPPOOL_output_noahmp_qsnsubxy", "NMPPOOL_output_noahmp_qsubcxy", "NMPPOOL_output_noahmp_qtdrain", "NMPPOOL_output_noahmp_qthrorxy", "NMPPOOL_output_noahmp_qthrosxy", "NMPPOOL_output_noahmp_rainlsm", "NMPPOOL_output_noahmp_rs", "NMPPOOL_output_noahmp_rsshaxy", "NMPPOOL_output_noahmp_rssunxy", "NMPPOOL_output_noahmp_runsbxy", "NMPPOOL_output_noahmp_runsfxy", "NMPPOOL_output_noahmp_sagxy", "NMPPOOL_output_noahmp_savxy", "NMPPOOL_output_noahmp_shbxy", "NMPPOOL_output_noahmp_shcxy", "NMPPOOL_output_noahmp_shgxy", "NMPPOOL_output_noahmp_snowenergy", "NMPPOOL_output_noahmp_snowlsm", "NMPPOOL_output_noahmp_soilenergy", "NMPPOOL_output_noahmp_t2mbxy", "NMPPOOL_output_noahmp_t2mvxy", "NMPPOOL_output_noahmp_t2mxy", "NMPPOOL_output_noahmp_tgbxy", "NMPPOOL_output_noahmp_tgvxy", "NMPPOOL_output_noahmp_tradxy", "NMPPOOL_output_noahmp_trxy", "NMPPOOL_output_noahmp_wgapxy", "NMPPOOL_sfc_input_sh2o", "NMPPOOL_sfc_input_skintemp", "NMPPOOL_sfc_input_smois", "NMPPOOL_sfc_input_snow", "NMPPOOL_sfc_input_snowc", "NMPPOOL_sfc_input_snowh", "NMPPOOL_sfc_input_tslb"], "noahmp_init": ["NMPPOOL_diag_physics_canwat", "NMPPOOL_diag_physics_lai", "NMPPOOL_diag_physics_noahmp_alboldxy", "NMPPOOL_diag_physics_noahmp_canicexy", "NMPPOOL_diag_physics_noahmp_canliqxy", "NMPPOOL_diag_physics_noahmp_chxy", "NMPPOOL_diag_physics_noahmp_cmxy", "NMPPOOL_diag_physics_noahmp_eahxy", "NMPPOOL_diag_physics_noahmp_fastcpxy", "NMPPOOL_diag_physics_noahmp_fwetxy", "NMPPOOL_diag_physics_noahmp_gddxy", "NMPPOOL_diag_physics_noahmp_grainxy", "NMPPOOL_diag_physics_noahmp_ireloss", "NMPPOOL_diag_physics_noahmp_irfivol", "NMPPOOL_diag_physics_noahmp_irmivol", "NMPPOOL_diag_physics_noahmp_irnumfi", "NMPPOOL_diag_physics_noahmp_irnummi", "NMPPOOL_diag_physics_noahmp_irnumsi", "NMPPOOL_diag_physics_noahmp_irrsplh", "NMPPOOL_diag_physics_noahmp_irwatfi", "NMPPOOL_diag_physics_noahmp_irwatmi", "NMPPOOL_diag_physics_noahmp_irwatsi", "NMPPOOL_diag_physics_noahmp_isnowxy", "NMPPOOL_diag_physics_noahmp_lfmassxy", "NMPPOOL_diag_physics_noahmp_qrainxy", "NMPPOOL_diag_physics_noahmp_qsnowxy", "NMPPOOL_diag_physics_noahmp_rtmassxy", "NMPPOOL_diag_physics_noahmp_sneqvoxy", "NMPPOOL_diag_physics_noahmp_snicexy", "NMPPOOL_diag_physics_noahmp_snliqxy", "NMPPOOL_diag_physics_noahmp_stblcpxy", "NMPPOOL_diag_physics_noahmp_stmassxy", "NMPPOOL_diag_physics_noahmp_tahxy", "NMPPOOL_diag_physics_noahmp_tgxy", "NMPPOOL_diag_physics_noahmp_tsnoxy", "NMPPOOL_diag_physics_noahmp_tvxy", "NMPPOOL_diag_physics_noahmp_waxy", "NMPPOOL_diag_physics_noahmp_woodxy", "NMPPOOL_diag_physics_noahmp_wslakexy", "NMPPOOL_diag_physics_noahmp_wtxy", "NMPPOOL_diag_physics_noahmp_xsaixy", "NMPPOOL_diag_physics_noahmp_zsnsoxy", "NMPPOOL_diag_physics_noahmp_zwtxy", "NMPPOOL_mesh_areaCell", "NMPPOOL_mesh_latCell", "NMPPOOL_mesh_lonCell", "NMPPOOL_mesh_soilcl1", "NMPPOOL_mesh_soilcl2", "NMPPOOL_mesh_soilcl3", "NMPPOOL_mesh_soilcl4", "NMPPOOL_mesh_soilcomp", "NMPPOOL_output_noahmp_qtdrain", "NMPPOOL_output_noahmp_t2mbxy", "NMPPOOL_output_noahmp_t2mvxy", "NMPPOOL_output_noahmp_t2mxy", "NMPPOOL_sfc_input_dzs", "NMPPOOL_sfc_input_isltyp", "NMPPOOL_sfc_input_ivgtyp", "NMPPOOL_sfc_input_sh2o", "NMPPOOL_sfc_input_skintemp", "NMPPOOL_sfc_input_smois", "NMPPOOL_sfc_input_snow", "NMPPOOL_sfc_input_snowc", "NMPPOOL_sfc_input_snowh", "NMPPOOL_sfc_input_tmn", "NMPPOOL_sfc_input_tslb", "NMPPOOL_sfc_input_xice", "NMPPOOL_sfc_input_xland"]}, "written": {"lsm_noahmp_frommpas": [], "lsm_noahmp_tompas": ["NMPPOOL_diag_physics_acsnom", "NMPPOOL_diag_physics_acsnow", "NMPPOOL_diag_physics_canwat", "NMPPOOL_diag_physics_grdflx", "NMPPOOL_diag_physics_hfx", "NMPPOOL_diag_physics_lai", "NMPPOOL_diag_physics_lh", "NMPPOOL_diag_physics_noahmp_alboldxy", "NMPPOOL_diag_physics_noahmp_canicexy", "NMPPOOL_diag_physics_noahmp_canliqxy", "NMPPOOL_diag_physics_noahmp_chxy", "NMPPOOL_diag_physics_noahmp_cmxy", "NMPPOOL_diag_physics_noahmp_deeprechxy", "NMPPOOL_diag_physics_noahmp_eahxy", "NMPPOOL_diag_physics_noahmp_fastcpxy", "NMPPOOL_diag_physics_noahmp_fwetxy", "NMPPOOL_diag_physics_noahmp_gddxy", "NMPPOOL_diag_physics_noahmp_grainxy", "NMPPOOL_diag_physics_noahmp_isnowxy", "NMPPOOL_diag_physics_noahmp_lfmassxy", "NMPPOOL_diag_physics_noahmp_qrainxy", "NMPPOOL_diag_physics_noahmp_qsnowxy", "NMPPOOL_diag_physics_noahmp_rechxy", "NMPPOOL_diag_physics_noahmp_rtmassxy", "NMPPOOL_diag_physics_noahmp_sneqvoxy", "NMPPOOL_diag_physics_noahmp_snicexy", "NMPPOOL_diag_physics_noahmp_snliqxy", "NMPPOOL_diag_physics_noahmp_stblcpxy", "NMPPOOL_diag_physics_noahmp_stmassxy", "NMPPOOL_diag_physics_noahmp_tahxy", "NMPPOOL_diag_physics_noahmp_taussxy", "NMPPOOL_diag_physics_noahmp_tgxy", "NMPPOOL_diag_physics_noahmp_tsnoxy", "NMPPOOL_diag_physics_noahmp_tvxy", "NMPPOOL_diag_physics_noahmp_waxy", "NMPPOOL_diag_physics_noahmp_woodxy", "NMPPOOL_diag_physics_noahmp_wslakexy", "NMPPOOL_diag_physics_noahmp_wtxy", "NMPPOOL_diag_physics_noahmp_xsaixy", "NMPPOOL_diag_physics_noahmp_zsnsoxy", "NMPPOOL_diag_physics_noahmp_zwtxy", "NMPPOOL_diag_physics_qfx", "NMPPOOL_diag_physics_qsfc", "NMPPOOL_diag_physics_sfc_albedo", "NMPPOOL_diag_physics_sfc_emiss", "NMPPOOL_diag_physics_sfcrunoff", "NMPPOOL_diag_physics_smstav", "NMPPOOL_diag_physics_smstot", "NMPPOOL_diag_physics_udrunoff", "NMPPOOL_diag_physics_z0", "NMPPOOL_diag_physics_znt", "NMPPOOL_output_noahmp_acc_dwaterxy", "NMPPOOL_output_noahmp_acc_ecanxy", "NMPPOOL_output_noahmp_acc_edirxy", "NMPPOOL_output_noahmp_acc_etranxy", "NMPPOOL_output_noahmp_acc_prcpxy", "NMPPOOL_output_noahmp_acc_qinsurxy", "NMPPOOL_output_noahmp_acc_qsevaxy", "NMPPOOL_output_noahmp_acc_ssoilxy", "NMPPOOL_output_noahmp_aparxy", "NMPPOOL_output_noahmp_bgapxy", "NMPPOOL_output_noahmp_canhsxy", "NMPPOOL_output_noahmp_chb2xy", "NMPPOOL_output_noahmp_chbxy", "NMPPOOL_output_noahmp_chleafxy", "NMPPOOL_output_noahmp_chucxy", "NMPPOOL_output_noahmp_chv2xy", "NMPPOOL_output_noahmp_chvxy", "NMPPOOL_output_noahmp_ecanxy", "NMPPOOL_output_noahmp_edirxy", "NMPPOOL_output_noahmp_eflxbxy", "NMPPOOL_output_noahmp_etranxy", "NMPPOOL_output_noahmp_evbxy", "NMPPOOL_output_noahmp_evcxy", "NMPPOOL_output_noahmp_evgxy", "NMPPOOL_output_noahmp_firaxy", "NMPPOOL_output_noahmp_forcplsm", "NMPPOOL_output_noahmp_forcqlsm", "NMPPOOL_output_noahmp_forctlsm", "NMPPOOL_output_noahmp_forcwlsm", "NMPPOOL_output_noahmp_forczlsm", "NMPPOOL_output_noahmp_fpicexy", "NMPPOOL_output_noahmp_fsaxy", "NMPPOOL_output_noahmp_fvegxy", "NMPPOOL_output_noahmp_ghbxy", "NMPPOOL_output_noahmp_ghvxy", "NMPPOOL_output_noahmp_gppxy", "NMPPOOL_output_noahmp_irbxy", "NMPPOOL_output_noahmp_ircxy", "NMPPOOL_output_noahmp_irgxy", "NMPPOOL_output_noahmp_neexy", "NMPPOOL_output_noahmp_nppxy", "NMPPOOL_output_noahmp_pahbxy", "NMPPOOL_output_noahmp_pahgxy", "NMPPOOL_output_noahmp_pahvxy", "NMPPOOL_output_noahmp_pahxy", "NMPPOOL_output_noahmp_pondingxy", "NMPPOOL_output_noahmp_psnxy", "NMPPOOL_output_noahmp_q2mbxy", "NMPPOOL_output_noahmp_q2mvxy", "NMPPOOL_output_noahmp_q2mxy", "NMPPOOL_output_noahmp_qdewcxy", "NMPPOOL_output_noahmp_qdriprxy", "NMPPOOL_output_noahmp_qdripsxy", "NMPPOOL_output_noahmp_qevacxy", "NMPPOOL_output_noahmp_qfrocxy", "NMPPOOL_output_noahmp_qfrzcxy", "NMPPOOL_output_noahmp_qintrxy", "NMPPOOL_output_noahmp_qintsxy", "NMPPOOL_output_noahmp_qmeltcxy", "NMPPOOL_output_noahmp_qmeltxy", "NMPPOOL_output_noahmp_qsnbotxy", "NMPPOOL_output_noahmp_qsnfroxy", "NMPPOOL_output_noahmp_qsnsubxy", "NMPPOOL_output_noahmp_qsubcxy", "NMPPOOL_output_noahmp_qtdrain", "NMPPOOL_output_noahmp_qthrorxy", "NMPPOOL_output_noahmp_qthrosxy", "NMPPOOL_output_noahmp_rainlsm", "NMPPOOL_output_noahmp_rs", "NMPPOOL_output_noahmp_rsshaxy", "NMPPOOL_output_noahmp_rssunxy", "NMPPOOL_output_noahmp_runsbxy", "NMPPOOL_output_noahmp_runsfxy", "NMPPOOL_output_noahmp_sagxy", "NMPPOOL_output_noahmp_savxy", "NMPPOOL_output_noahmp_shbxy", "NMPPOOL_output_noahmp_shcxy", "NMPPOOL_output_noahmp_shgxy", "NMPPOOL_output_noahmp_snowenergy", "NMPPOOL_output_noahmp_snowlsm", "NMPPOOL_output_noahmp_soilenergy", "NMPPOOL_output_noahmp_t2mbxy", "NMPPOOL_output_noahmp_t2mvxy", "NMPPOOL_output_noahmp_t2mxy", "NMPPOOL_output_noahmp_tgbxy", "NMPPOOL_output_noahmp_tgvxy", "NMPPOOL_output_noahmp_tradxy", "NMPPOOL_output_noahmp_trxy", "NMPPOOL_output_noahmp_wgapxy", "NMPPOOL_sfc_input_sh2o", "NMPPOOL_sfc_input_skintemp", "NMPPOOL_sfc_input_smois", "NMPPOOL_sfc_input_snow", "NMPPOOL_sfc_input_snowc", "NMPPOOL_sfc_input_snowh", "NMPPOOL_sfc_input_tslb"], "noahmp_init": ["NMPPOOL_diag_physics_canwat", "NMPPOOL_diag_physics_lai", "NMPPOOL_diag_physics_noahmp_alboldxy", "NMPPOOL_diag_physics_noahmp_canicexy", "NMPPOOL_diag_physics_noahmp_canliqxy", "NMPPOOL_diag_physics_noahmp_chxy", "NMPPOOL_diag_physics_noahmp_cmxy", "NMPPOOL_diag_physics_noahmp_eahxy", "NMPPOOL_diag_physics_noahmp_fastcpxy", "NMPPOOL_diag_physics_noahmp_fwetxy", "NMPPOOL_diag_physics_noahmp_gddxy", "NMPPOOL_diag_physics_noahmp_grainxy", "NMPPOOL_diag_physics_noahmp_ireloss", "NMPPOOL_diag_physics_noahmp_irfivol", "NMPPOOL_diag_physics_noahmp_irmivol", "NMPPOOL_diag_physics_noahmp_irnumfi", "NMPPOOL_diag_physics_noahmp_irnummi", "NMPPOOL_diag_physics_noahmp_irnumsi", "NMPPOOL_diag_physics_noahmp_irrsplh", "NMPPOOL_diag_physics_noahmp_irwatfi", "NMPPOOL_diag_physics_noahmp_irwatmi", "NMPPOOL_diag_physics_noahmp_irwatsi", "NMPPOOL_diag_physics_noahmp_isnowxy", "NMPPOOL_diag_physics_noahmp_lfmassxy", "NMPPOOL_diag_physics_noahmp_qrainxy", "NMPPOOL_diag_physics_noahmp_qsnowxy", "NMPPOOL_diag_physics_noahmp_rtmassxy", "NMPPOOL_diag_physics_noahmp_sneqvoxy", "NMPPOOL_diag_physics_noahmp_snicexy", "NMPPOOL_diag_physics_noahmp_snliqxy", "NMPPOOL_diag_physics_noahmp_stblcpxy", "NMPPOOL_diag_physics_noahmp_stmassxy", "NMPPOOL_diag_physics_noahmp_tahxy", "NMPPOOL_diag_physics_noahmp_tgxy", "NMPPOOL_diag_physics_noahmp_tsnoxy", "NMPPOOL_diag_physics_noahmp_tvxy", "NMPPOOL_diag_physics_noahmp_waxy", "NMPPOOL_diag_physics_noahmp_woodxy", "NMPPOOL_diag_physics_noahmp_wslakexy", "NMPPOOL_diag_physics_noahmp_wtxy", "NMPPOOL_diag_physics_noahmp_xsaixy", "NMPPOOL_diag_physics_noahmp_zsnsoxy", "NMPPOOL_diag_physics_noahmp_zwtxy", "NMPPOOL_output_noahmp_qtdrain", "NMPPOOL_output_noahmp_t2mbxy", "NMPPOOL_output_noahmp_t2mvxy", "NMPPOOL_output_noahmp_t2mxy", "NMPPOOL_sfc_input_sh2o", "NMPPOOL_sfc_input_smois", "NMPPOOL_sfc_input_snow", "NMPPOOL_sfc_input_snowc", "NMPPOOL_sfc_input_snowh", "NMPPOOL_sfc_input_tslb"]}}
 
 // MAX/MIN select the words through integers: a float select is a min/max pattern a GPU compiler may turn into an
 // fmin/fmax instruction, whose +0/-0 choice differs (Metal gave -0. where gfortran and CUDA give +0.).
@@ -1633,11 +1848,23 @@ NMP_DEVICE void nmp_irrigationmicro(NoahmpType& noahmp);
 NMP_DEVICE void nmp_irrigationprepare(NoahmpType& noahmp);
 NMP_DEVICE void nmp_irrigationsprinkler(NoahmpType& noahmp);
 NMP_DEVICE void nmp_irrigationtrigger(NoahmpType& noahmp);
+NMP_DEVICE void nmp_lsm_noahmp_frommpas__col(NoahmpIOType& mpas_noahmp, const NmpPools& pools, const NmpGlue& g, int icol, int& nmp_stop);
+NMP_DEVICE void nmp_lsm_noahmp_frommpas__one(NoahmpIOType& mpas_noahmp, const NmpPools& pools, const NmpGlue& g, int icol, int& nmp_stop);
+NMP_DEVICE void nmp_lsm_noahmp_sounding_frommpas__col(NoahmpIOType& mpas_noahmp, const NmpPools& pools, const NmpGlue& g, int icol, int& nmp_stop);
+NMP_DEVICE void nmp_lsm_noahmp_sounding_frommpas__one(NoahmpIOType& mpas_noahmp, const NmpPools& pools, const NmpGlue& g, int icol, int& nmp_stop);
+NMP_DEVICE void nmp_lsm_noahmp_tompas__col(NoahmpIOType& mpas_noahmp, const NmpPools& pools, const NmpGlue& g, int icol, int& nmp_stop);
+NMP_DEVICE void nmp_lsm_noahmp_tompas__one(NoahmpIOType& mpas_noahmp, const NmpPools& pools, const NmpGlue& g, int icol, int& nmp_stop);
 NMP_DEVICE void nmp_matrixsolvertridiagonal(float* p, float* a, float* b, float* c, float* d, float* delta, int indtoplayer, int numsoillayer, int numsnowlayermax);
+NMP_DEVICE void nmp_noahmp_init__col(NoahmpIOType& mpas_noahmp, const NmpPools& pools, const NmpGlue& g, int icol, int& nmp_stop);
+NMP_DEVICE void nmp_noahmp_init__one(NoahmpIOType& mpas_noahmp, const NmpPools& pools, const NmpGlue& g, int icol, int& nmp_stop);
 NMP_DEVICE void nmp_noahmpdrivercolumn(NoahmpIOType& noahmpio, NoahmpType& noahmp, int icol);
 NMP_DEVICE void nmp_noahmpdriverprologue(NoahmpIOType& noahmpio);
+NMP_DEVICE void nmp_noahmpinitmain__col(NoahmpIOType& noahmpio, const NmpPools& pools, const NmpGlue& g, int icol, int& nmp_stop);
+NMP_DEVICE void nmp_noahmpinitmain__one(NoahmpIOType& noahmpio, const NmpPools& pools, const NmpGlue& g, int icol, int& nmp_stop);
 NMP_DEVICE void nmp_noahmpmain(NoahmpType& noahmp);
 NMP_DEVICE void nmp_noahmpmainglacier(NoahmpType& noahmp);
+NMP_DEVICE void nmp_noahmpsnowinitmain__col(NoahmpIOType& noahmpio, const NmpPools& pools, const NmpGlue& g, int icol, int& nmp_stop);
+NMP_DEVICE void nmp_noahmpsnowinitmain__one(NoahmpIOType& noahmpio, const NmpPools& pools, const NmpGlue& g, int icol, int& nmp_stop);
 NMP_DEVICE void nmp_pedotransfersr2006(NoahmpIOType& noahmpio, NoahmpType& noahmp, float* sand, float* clay, float* orgm);
 NMP_DEVICE void nmp_phenologymain(NoahmpType& noahmp);
 NMP_DEVICE void nmp_precipitationheatadvect(NoahmpType& noahmp);
@@ -3898,6 +4125,774 @@ NMP_DEVICE void nmp_noahmpdrivercolumn(NoahmpIOType& noahmpio, NoahmpType& noahm
   } }
 }
 
+NMP_DEVICE void nmp_lsm_noahmp_frommpas__one(NoahmpIOType& mpas_noahmp, const NmpPools& pools, const NmpGlue& g, int icol, int& nmp_stop) {
+  int i = 0;
+  int its = 0;
+  int ite = 0;
+  int n = 0;
+  int ns = 0;
+  int nsoil = 0;
+  int nsnow = 0;
+  int nzsnow = 0;
+  its = mpas_noahmp.s.its;
+  ite = mpas_noahmp.s.ite;
+  nsoil = mpas_noahmp.s.nsoil;
+  nsnow = mpas_noahmp.s.nsnow;
+  nzsnow = (nsnow + nsoil);
+  mpas_noahmp.s.restart_flag = ((bool)g.config_do_restart);
+  mpas_noahmp.s.soiltstep = ((float)(0));
+  mpas_noahmp.s.itimestep = g.itimestep;
+  mpas_noahmp.s.yr = g.year;
+  mpas_noahmp.s.month = g.month;
+  mpas_noahmp.s.day = g.day;
+  mpas_noahmp.s.julian = g.curr_julday;
+  mpas_noahmp.s.xice_threshold = g.xice_threshold;
+  if ((!nmp_streq(g.config_microp_scheme, "off"))) {
+  } else {
+  }
+  if ((!nmp_streq(g.config_convection_scheme, "off"))) {
+  } else {
+  }
+  nmp_lsm_noahmp_sounding_frommpas__one(mpas_noahmp, pools, g, icol, nmp_stop);
+  if (nmp_stop) return;
+  { int _n2 = ((nsoil) - (1) + (1)) / (1);
+  for (ns = 1; _n2 > 0; --_n2, ns += 1) {
+  } }
+  { int _n4 = ((nsnow) - (1) + (1)) / (1);
+  for (ns = 1; _n4 > 0; --_n4, ns += 1) {
+    n = (ns - nsnow);
+  } }
+  { int _n6 = ((nzsnow) - ((nsnow + 1)) + (1)) / (1);
+  for (ns = (nsnow + 1); _n6 > 0; --_n6, ns += 1) {
+    n = (ns - nsnow);
+  } }
+}
+
+NMP_DEVICE void nmp_lsm_noahmp_frommpas__col(NoahmpIOType& mpas_noahmp, const NmpPools& pools, const NmpGlue& g, int icol, int& nmp_stop) {
+  int i = 0;
+  int its = 0;
+  int ite = 0;
+  int n = 0;
+  int ns = 0;
+  int nsoil = 0;
+  int nsnow = 0;
+  int nzsnow = 0;
+  its = mpas_noahmp.s.its;
+  ite = mpas_noahmp.s.ite;
+  nsoil = mpas_noahmp.s.nsoil;
+  nsnow = mpas_noahmp.s.nsnow;
+  nzsnow = (nsnow + nsoil);
+  mpas_noahmp.s.restart_flag = ((bool)g.config_do_restart);
+  mpas_noahmp.s.soiltstep = ((float)(0));
+  mpas_noahmp.s.itimestep = g.itimestep;
+  mpas_noahmp.s.yr = g.year;
+  mpas_noahmp.s.month = g.month;
+  mpas_noahmp.s.day = g.day;
+  mpas_noahmp.s.julian = g.curr_julday;
+  mpas_noahmp.s.xice_threshold = g.xice_threshold;
+  { int _n2 = ((icol) - (icol) + (1)) / (1);
+  for (i = icol; _n2 > 0; --_n2, i += 1) {
+    NMP_IO1(mpas_noahmp, NMPIO_coszen, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_coszr, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_gvfmax, _f, i) = NMP_IO1(pools, NMPPOOL_sfc_input_shdmax, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_gvfmin, _f, i) = NMP_IO1(pools, NMPPOOL_sfc_input_shdmin, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_vegfra, _f, i) = NMP_IO1(pools, NMPPOOL_sfc_input_vegfra, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_tmn, _f, i) = NMP_IO1(pools, NMPPOOL_sfc_input_tmn, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_xland, _f, i) = NMP_IO1(pools, NMPPOOL_sfc_input_xland, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_xice, _f, i) = NMP_IO1(pools, NMPPOOL_sfc_input_xice, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_swdown, _f, i) = NMP_FDIV(NMP_IO1(pools, NMPPOOL_diag_physics_gsw, _f, i), NMP_FSUB(1.0f, NMP_IO1(pools, NMPPOOL_diag_physics_sfc_albedo, _f, i)));
+    NMP_IO1(mpas_noahmp, NMPIO_swddir, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_swddir, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_swddif, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_swddif, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_glw, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_glw, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_rainbl, _f, i) = 0.0f;
+    NMP_IO1(mpas_noahmp, NMPIO_snowbl, _f, i) = 0.0f;
+    NMP_IO1(mpas_noahmp, NMPIO_rainshv, _f, i) = 0.0f;
+    NMP_IO1(mpas_noahmp, NMPIO_hailncv, _f, i) = 0.0f;
+    NMP_IO1(mpas_noahmp, NMPIO_mp_hail, _f, i) = 0.0f;
+    NMP_IO1(mpas_noahmp, NMPIO_mp_shcv, _f, i) = 0.0f;
+    NMP_IO1(mpas_noahmp, NMPIO_seaice, _f, i) = 0.0f;
+  } }
+  if ((!nmp_streq(g.config_microp_scheme, "off"))) {
+    { int _n4 = ((icol) - (icol) + (1)) / (1);
+    for (i = icol; _n4 > 0; --_n4, i += 1) {
+      NMP_IO1(mpas_noahmp, NMPIO_sr, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_sr, _f, i);
+      NMP_IO1(mpas_noahmp, NMPIO_rainncv, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_rainncv, _f, i);
+      NMP_IO1(mpas_noahmp, NMPIO_snowncv, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_snowncv, _f, i);
+      NMP_IO1(mpas_noahmp, NMPIO_graupelncv, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_graupelncv, _f, i);
+      NMP_IO1(mpas_noahmp, NMPIO_rainbl, _f, i) = NMP_FADD(NMP_IO1(mpas_noahmp, NMPIO_rainbl, _f, i), NMP_IO1(mpas_noahmp, NMPIO_rainncv, _f, i));
+      NMP_IO1(mpas_noahmp, NMPIO_snowbl, _f, i) = NMP_FADD(NMP_IO1(mpas_noahmp, NMPIO_snowbl, _f, i), NMP_IO1(mpas_noahmp, NMPIO_snowncv, _f, i));
+      NMP_IO1(mpas_noahmp, NMPIO_mp_rainnc, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_rainncv, _f, i);
+      NMP_IO1(mpas_noahmp, NMPIO_mp_snow, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_snowncv, _f, i);
+      NMP_IO1(mpas_noahmp, NMPIO_mp_graup, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_graupelncv, _f, i);
+    } }
+  } else {
+    { int _n6 = ((icol) - (icol) + (1)) / (1);
+    for (i = icol; _n6 > 0; --_n6, i += 1) {
+      NMP_IO1(mpas_noahmp, NMPIO_sr, _f, i) = 0.0f;
+      NMP_IO1(mpas_noahmp, NMPIO_rainncv, _f, i) = 0.0f;
+      NMP_IO1(mpas_noahmp, NMPIO_snowncv, _f, i) = 0.0f;
+      NMP_IO1(mpas_noahmp, NMPIO_graupelncv, _f, i) = 0.0f;
+      NMP_IO1(mpas_noahmp, NMPIO_mp_rainnc, _f, i) = 0.0f;
+      NMP_IO1(mpas_noahmp, NMPIO_mp_snow, _f, i) = 0.0f;
+      NMP_IO1(mpas_noahmp, NMPIO_mp_graup, _f, i) = 0.0f;
+    } }
+  }
+  if ((!nmp_streq(g.config_convection_scheme, "off"))) {
+    { int _n8 = ((icol) - (icol) + (1)) / (1);
+    for (i = icol; _n8 > 0; --_n8, i += 1) {
+      NMP_IO1(mpas_noahmp, NMPIO_raincv, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_raincv, _f, i);
+      NMP_IO1(mpas_noahmp, NMPIO_rainbl, _f, i) = NMP_FADD(NMP_IO1(mpas_noahmp, NMPIO_rainbl, _f, i), NMP_IO1(mpas_noahmp, NMPIO_raincv, _f, i));
+      NMP_IO1(mpas_noahmp, NMPIO_raincv, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_raincv, _f, i);
+      NMP_IO1(mpas_noahmp, NMPIO_mp_rainc, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_raincv, _f, i);
+    } }
+  } else {
+    { int _n10 = ((icol) - (icol) + (1)) / (1);
+    for (i = icol; _n10 > 0; --_n10, i += 1) {
+      NMP_IO1(mpas_noahmp, NMPIO_raincv, _f, i) = 0.0f;
+      NMP_IO1(mpas_noahmp, NMPIO_mp_rainc, _f, i) = 0.0f;
+    } }
+  }
+  { int _n12 = ((icol) - (icol) + (1)) / (1);
+  for (i = icol; _n12 > 0; --_n12, i += 1) {
+    NMP_IO1(mpas_noahmp, NMPIO_seaice, _f, i) = 0.0f;
+    if ((NMP_IO1(mpas_noahmp, NMPIO_xice, _f, i) >= g.xice_threshold)) {
+      NMP_IO1(mpas_noahmp, NMPIO_seaice, _f, i) = 1.0f;
+    }
+  } }
+  nmp_lsm_noahmp_sounding_frommpas__col(mpas_noahmp, pools, g, icol, nmp_stop);
+  if (nmp_stop) return;
+  { int _n14 = ((icol) - (icol) + (1)) / (1);
+  for (i = icol; _n14 > 0; --_n14, i += 1) {
+    NMP_IO1(mpas_noahmp, NMPIO_tsk, _f, i) = NMP_IO1(pools, NMPPOOL_sfc_input_skintemp, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_hfx, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_hfx, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_qfx, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_qfx, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_lh, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_lh, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_grdflx, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_grdflx, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_smstav, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_smstav, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_smstot, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_smstot, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_sfcrunoff, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_sfcrunoff, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_udrunoff, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_udrunoff, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_albedo, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_sfc_albedo, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_snowc, _f, i) = NMP_IO1(pools, NMPPOOL_sfc_input_snowc, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_snow, _f, i) = NMP_IO1(pools, NMPPOOL_sfc_input_snow, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_snowh, _f, i) = NMP_IO1(pools, NMPPOOL_sfc_input_snowh, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_canwat, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_canwat, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_acsnom, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_acsnom, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_acsnow, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_acsnow, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_emiss, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_sfc_emiss, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_qsfc, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_qsfc, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_lai, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_lai, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_z0, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_z0, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_znt, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_znt, _f, i);
+  } }
+  { int _n16 = ((nsoil) - (1) + (1)) / (1);
+  for (ns = 1; _n16 > 0; --_n16, ns += 1) {
+    { int _n18 = ((icol) - (icol) + (1)) / (1);
+    for (i = icol; _n18 > 0; --_n18, i += 1) {
+      NMP_IO2(mpas_noahmp, NMPIO_sh2o, _f, i, ns) = NMP_IO2(pools, NMPPOOL_sfc_input_sh2o, _f, ns, i);
+      NMP_IO2(mpas_noahmp, NMPIO_smois, _f, i, ns) = NMP_IO2(pools, NMPPOOL_sfc_input_smois, _f, ns, i);
+      NMP_IO2(mpas_noahmp, NMPIO_tslb, _f, i, ns) = NMP_IO2(pools, NMPPOOL_sfc_input_tslb, _f, ns, i);
+    } }
+  } }
+  { int _n20 = ((icol) - (icol) + (1)) / (1);
+  for (i = icol; _n20 > 0; --_n20, i += 1) {
+    NMP_IO1(mpas_noahmp, NMPIO_isnowxy, _i, i) = NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_isnowxy, _i, i);
+    NMP_IO1(mpas_noahmp, NMPIO_tvxy, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_tvxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_tgxy, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_tgxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_canicexy, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_canicexy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_canliqxy, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_canliqxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_eahxy, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_eahxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_tahxy, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_tahxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_cmxy, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_cmxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_chxy, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_chxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_fwetxy, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_fwetxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_sneqvoxy, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_sneqvoxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_alboldxy, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_alboldxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_qsnowxy, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_qsnowxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_qrainxy, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_qrainxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_wslakexy, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_wslakexy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_zwtxy, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_zwtxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_waxy, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_waxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_wtxy, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_wtxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_deeprechxy, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_deeprechxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_rechxy, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_rechxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_lfmassxy, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_lfmassxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_rtmassxy, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_rtmassxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_stmassxy, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_stmassxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_woodxy, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_woodxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_grainxy, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_grainxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_gddxy, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_gddxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_stblcpxy, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_stblcpxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_fastcpxy, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_fastcpxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_xsaixy, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_xsaixy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_taussxy, _f, i) = NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_taussxy, _f, i);
+  } }
+  { int _n22 = ((nsnow) - (1) + (1)) / (1);
+  for (ns = 1; _n22 > 0; --_n22, ns += 1) {
+    n = (ns - nsnow);
+    { int _n24 = ((icol) - (icol) + (1)) / (1);
+    for (i = icol; _n24 > 0; --_n24, i += 1) {
+      NMP_IO2(mpas_noahmp, NMPIO_tsnoxy, _f, i, n) = NMP_IO2(pools, NMPPOOL_diag_physics_noahmp_tsnoxy, _f, ns, i);
+      NMP_IO2(mpas_noahmp, NMPIO_snicexy, _f, i, n) = NMP_IO2(pools, NMPPOOL_diag_physics_noahmp_snicexy, _f, ns, i);
+      NMP_IO2(mpas_noahmp, NMPIO_snliqxy, _f, i, n) = NMP_IO2(pools, NMPPOOL_diag_physics_noahmp_snliqxy, _f, ns, i);
+      NMP_IO2(mpas_noahmp, NMPIO_zsnsoxy, _f, i, n) = NMP_IO2(pools, NMPPOOL_diag_physics_noahmp_zsnsoxy, _f, ns, i);
+    } }
+  } }
+  { int _n26 = ((nzsnow) - ((nsnow + 1)) + (1)) / (1);
+  for (ns = (nsnow + 1); _n26 > 0; --_n26, ns += 1) {
+    n = (ns - nsnow);
+    { int _n28 = ((icol) - (icol) + (1)) / (1);
+    for (i = icol; _n28 > 0; --_n28, i += 1) {
+      NMP_IO2(mpas_noahmp, NMPIO_zsnsoxy, _f, i, n) = NMP_IO2(pools, NMPPOOL_diag_physics_noahmp_zsnsoxy, _f, ns, i);
+    } }
+  } }
+  { int _n30 = ((icol) - (icol) + (1)) / (1);
+  for (i = icol; _n30 > 0; --_n30, i += 1) {
+    NMP_IO1(mpas_noahmp, NMPIO_tradxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_tradxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_neexy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_neexy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_gppxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_gppxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_nppxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_nppxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_fvegxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_fvegxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_runsfxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_runsfxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_runsbxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_runsbxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_ecanxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_ecanxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_edirxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_edirxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_etranxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_etranxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_fsaxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_fsaxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_firaxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_firaxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_aparxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_aparxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_psnxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_psnxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_savxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_savxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_sagxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_sagxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_rssunxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_rssunxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_rsshaxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_rsshaxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_bgapxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_bgapxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_wgapxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_wgapxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_tgvxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_tgvxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_tgbxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_tgbxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_chvxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_chvxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_chbxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_chbxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_shgxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_shgxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_shcxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_shcxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_shbxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_shbxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_evgxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_evgxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_evbxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_evbxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_ghvxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_ghvxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_ghbxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_ghbxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_irgxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_irgxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_ircxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_ircxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_irbxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_irbxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_trxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_trxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_evcxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_evcxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_chleafxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_chleafxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_chucxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_chucxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_chv2xy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_chv2xy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_chb2xy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_chb2xy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_rs, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_rs, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_qtdrain, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_qtdrain, _f, i);
+  } }
+  { int _n32 = ((icol) - (icol) + (1)) / (1);
+  for (i = icol; _n32 > 0; --_n32, i += 1) {
+    NMP_IO1(mpas_noahmp, NMPIO_pahxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_pahxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_pahgxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_pahgxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_pahbxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_pahbxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_pahvxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_pahvxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_qintsxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_qintsxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_qintrxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_qintrxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_qdripsxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_qdripsxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_qdriprxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_qdriprxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_qthrosxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_qthrosxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_qthrorxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_qthrorxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_qsnsubxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_qsnsubxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_qmeltxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_qmeltxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_qsnfroxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_qsnfroxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_qsubcxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_qsubcxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_qfrocxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_qfrocxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_qevacxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_qevacxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_qdewcxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_qdewcxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_qfrzcxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_qfrzcxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_qmeltcxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_qmeltcxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_qsnbotxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_qsnbotxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_pondingxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_pondingxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_fpicexy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_fpicexy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_rainlsm, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_rainlsm, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_snowlsm, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_snowlsm, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_forctlsm, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_forctlsm, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_forcqlsm, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_forcqlsm, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_forcplsm, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_forcplsm, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_forczlsm, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_forczlsm, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_forcwlsm, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_forcwlsm, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_acc_ssoilxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_acc_ssoilxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_acc_qinsurxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_acc_qinsurxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_acc_qsevaxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_acc_qsevaxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_eflxbxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_eflxbxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_soilenergy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_soilenergy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_snowenergy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_snowenergy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_canhsxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_canhsxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_acc_dwaterxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_acc_dwaterxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_acc_prcpxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_acc_prcpxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_acc_ecanxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_acc_ecanxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_acc_etranxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_acc_etranxy, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_acc_edirxy, _f, i) = NMP_IO1(pools, NMPPOOL_output_noahmp_acc_edirxy, _f, i);
+  } }
+}
+
+NMP_DEVICE void nmp_lsm_noahmp_tompas__one(NoahmpIOType& mpas_noahmp, const NmpPools& pools, const NmpGlue& g, int icol, int& nmp_stop) {
+  int i = 0;
+  int its = 0;
+  int ite = 0;
+  int n = 0;
+  int ns = 0;
+  int nsoil = 0;
+  int nsnow = 0;
+  int nzsnow = 0;
+  its = mpas_noahmp.s.its;
+  ite = mpas_noahmp.s.ite;
+  nsoil = mpas_noahmp.s.nsoil;
+  nsnow = mpas_noahmp.s.nsnow;
+  nzsnow = (nsnow + nsoil);
+  { int _n2 = ((nsoil) - (1) + (1)) / (1);
+  for (ns = 1; _n2 > 0; --_n2, ns += 1) {
+  } }
+}
+
+NMP_DEVICE void nmp_lsm_noahmp_tompas__col(NoahmpIOType& mpas_noahmp, const NmpPools& pools, const NmpGlue& g, int icol, int& nmp_stop) {
+  int i = 0;
+  int its = 0;
+  int ite = 0;
+  int n = 0;
+  int ns = 0;
+  int nsoil = 0;
+  int nsnow = 0;
+  int nzsnow = 0;
+  its = mpas_noahmp.s.its;
+  ite = mpas_noahmp.s.ite;
+  nsoil = mpas_noahmp.s.nsoil;
+  nsnow = mpas_noahmp.s.nsnow;
+  nzsnow = (nsnow + nsoil);
+  { int _n2 = ((icol) - (icol) + (1)) / (1);
+  for (i = icol; _n2 > 0; --_n2, i += 1) {
+    NMP_IO1(pools, NMPPOOL_sfc_input_skintemp, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_tsk, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_hfx, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_hfx, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_qfx, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_qfx, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_lh, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_lh, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_grdflx, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_grdflx, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_smstav, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_smstav, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_smstot, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_smstot, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_sfcrunoff, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_sfcrunoff, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_udrunoff, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_udrunoff, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_sfc_albedo, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_albedo, _f, i);
+    NMP_IO1(pools, NMPPOOL_sfc_input_snowc, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_snowc, _f, i);
+    NMP_IO1(pools, NMPPOOL_sfc_input_snow, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_snow, _f, i);
+    NMP_IO1(pools, NMPPOOL_sfc_input_snowh, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_snowh, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_canwat, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_canwat, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_acsnom, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_acsnom, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_acsnow, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_acsnow, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_sfc_emiss, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_emiss, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_qsfc, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_qsfc, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_lai, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_lai, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_z0, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_z0, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_znt, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_znt, _f, i);
+  } }
+  { int _n4 = ((nsoil) - (1) + (1)) / (1);
+  for (ns = 1; _n4 > 0; --_n4, ns += 1) {
+    { int _n6 = ((icol) - (icol) + (1)) / (1);
+    for (i = icol; _n6 > 0; --_n6, i += 1) {
+      NMP_IO2(pools, NMPPOOL_sfc_input_sh2o, _f, ns, i) = NMP_IO2(mpas_noahmp, NMPIO_sh2o, _f, i, ns);
+      NMP_IO2(pools, NMPPOOL_sfc_input_smois, _f, ns, i) = NMP_IO2(mpas_noahmp, NMPIO_smois, _f, i, ns);
+      NMP_IO2(pools, NMPPOOL_sfc_input_tslb, _f, ns, i) = NMP_IO2(mpas_noahmp, NMPIO_tslb, _f, i, ns);
+    } }
+  } }
+  { int _n8 = ((icol) - (icol) + (1)) / (1);
+  for (i = icol; _n8 > 0; --_n8, i += 1) {
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_isnowxy, _i, i) = NMP_IO1(mpas_noahmp, NMPIO_isnowxy, _i, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_tvxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_tvxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_tgxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_tgxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_canicexy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_canicexy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_canliqxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_canliqxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_eahxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_eahxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_tahxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_tahxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_cmxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_cmxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_chxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_chxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_fwetxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_fwetxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_sneqvoxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_sneqvoxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_alboldxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_alboldxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_qsnowxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_qsnowxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_qrainxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_qrainxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_wslakexy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_wslakexy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_zwtxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_zwtxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_waxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_waxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_wtxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_wtxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_deeprechxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_deeprechxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_rechxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_rechxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_lfmassxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_lfmassxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_rtmassxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_rtmassxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_stmassxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_stmassxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_woodxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_woodxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_grainxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_grainxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_gddxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_gddxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_stblcpxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_stblcpxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_fastcpxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_fastcpxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_xsaixy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_xsaixy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_taussxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_taussxy, _f, i);
+    { int _n10 = ((nsnow) - (1) + (1)) / (1);
+    for (ns = 1; _n10 > 0; --_n10, ns += 1) {
+      n = (ns - nsnow);
+      NMP_IO2(pools, NMPPOOL_diag_physics_noahmp_tsnoxy, _f, ns, i) = NMP_IO2(mpas_noahmp, NMPIO_tsnoxy, _f, i, n);
+      NMP_IO2(pools, NMPPOOL_diag_physics_noahmp_snicexy, _f, ns, i) = NMP_IO2(mpas_noahmp, NMPIO_snicexy, _f, i, n);
+      NMP_IO2(pools, NMPPOOL_diag_physics_noahmp_snliqxy, _f, ns, i) = NMP_IO2(mpas_noahmp, NMPIO_snliqxy, _f, i, n);
+    } }
+    { int _n12 = ((nzsnow) - (1) + (1)) / (1);
+    for (ns = 1; _n12 > 0; --_n12, ns += 1) {
+      n = (ns - nsnow);
+      NMP_IO2(pools, NMPPOOL_diag_physics_noahmp_zsnsoxy, _f, ns, i) = NMP_IO2(mpas_noahmp, NMPIO_zsnsoxy, _f, i, n);
+    } }
+  } }
+  { int _n14 = ((icol) - (icol) + (1)) / (1);
+  for (i = icol; _n14 > 0; --_n14, i += 1) {
+    NMP_IO1(pools, NMPPOOL_output_noahmp_t2mvxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_t2mvxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_t2mbxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_t2mbxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_t2mxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_t2mxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_q2mvxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_q2mvxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_q2mbxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_q2mbxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_q2mxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_q2mxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_tradxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_tradxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_neexy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_neexy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_gppxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_gppxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_nppxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_nppxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_fvegxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_fvegxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_runsfxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_runsfxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_runsbxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_runsbxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_ecanxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_ecanxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_edirxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_edirxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_etranxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_etranxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_fsaxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_fsaxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_firaxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_firaxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_aparxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_aparxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_psnxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_psnxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_savxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_savxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_sagxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_sagxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_rssunxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_rssunxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_rsshaxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_rsshaxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_bgapxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_bgapxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_wgapxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_wgapxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_tgvxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_tgvxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_tgbxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_tgbxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_chvxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_chvxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_chbxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_chbxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_shgxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_shgxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_shcxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_shcxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_shbxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_shbxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_evgxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_evgxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_evbxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_evbxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_ghvxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_ghvxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_ghbxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_ghbxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_irgxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_irgxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_ircxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_ircxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_irbxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_irbxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_trxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_trxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_evcxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_evcxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_chleafxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_chleafxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_chucxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_chucxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_chv2xy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_chv2xy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_chb2xy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_chb2xy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_rs, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_rs, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_qtdrain, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_qtdrain, _f, i);
+  } }
+  { int _n16 = ((icol) - (icol) + (1)) / (1);
+  for (i = icol; _n16 > 0; --_n16, i += 1) {
+    NMP_IO1(pools, NMPPOOL_output_noahmp_pahxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_pahxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_pahgxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_pahgxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_pahbxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_pahbxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_pahvxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_pahvxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_qintsxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_qintsxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_qintrxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_qintrxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_qdripsxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_qdripsxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_qdriprxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_qdriprxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_qthrosxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_qthrosxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_qthrorxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_qthrorxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_qsnsubxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_qsnsubxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_qmeltxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_qmeltxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_qsnfroxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_qsnfroxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_qsubcxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_qsubcxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_qfrocxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_qfrocxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_qevacxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_qevacxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_qdewcxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_qdewcxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_qfrzcxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_qfrzcxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_qmeltcxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_qmeltcxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_qsnbotxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_qsnbotxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_pondingxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_pondingxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_fpicexy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_fpicexy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_rainlsm, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_rainlsm, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_snowlsm, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_snowlsm, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_forctlsm, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_forctlsm, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_forcqlsm, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_forcqlsm, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_forcplsm, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_forcplsm, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_forczlsm, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_forczlsm, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_forcwlsm, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_forcwlsm, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_acc_ssoilxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_acc_ssoilxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_acc_qinsurxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_acc_qinsurxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_acc_qsevaxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_acc_qsevaxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_eflxbxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_eflxbxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_soilenergy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_soilenergy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_snowenergy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_snowenergy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_canhsxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_canhsxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_acc_dwaterxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_acc_dwaterxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_acc_prcpxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_acc_prcpxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_acc_ecanxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_acc_ecanxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_acc_etranxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_acc_etranxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_acc_edirxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_acc_edirxy, _f, i);
+  } }
+}
+
+NMP_DEVICE void nmp_noahmp_init__one(NoahmpIOType& mpas_noahmp, const NmpPools& pools, const NmpGlue& g, int icol, int& nmp_stop) {
+  float dt = 0;
+  int i = 0;
+  int its = 0;
+  int ite = 0;
+  int n = 0;
+  int ns = 0;
+  int nsoil = 0;
+  int nsnow = 0;
+  int nzsnow = 0;
+  int ierr = 0;
+  float bexp = 0;
+  float fk = 0;
+  float smcmax = 0;
+  float psisat = 0;
+  its = mpas_noahmp.s.its;
+  ite = mpas_noahmp.s.ite;
+  nsoil = mpas_noahmp.s.nsoil;
+  nsnow = mpas_noahmp.s.nsnow;
+  nzsnow = (nsnow + nsoil);
+  dt = g.dt;
+  mpas_noahmp.s.restart_flag = ((bool)g.config_do_restart);
+  mpas_noahmp.s.sf_urban_physics = 0;
+  if (((bool)g.config_urban_physics)) {
+    mpas_noahmp.s.sf_urban_physics = 1;
+  }
+  mpas_noahmp.s.fndsnowh = true;
+  mpas_noahmp.s.dtbl = dt;
+  if ((mpas_noahmp.s.iopt_soil > 1)) {
+  }
+  { int _n2 = ((nsoil) - (1) + (1)) / (1);
+  for (ns = 1; _n2 > 0; --_n2, ns += 1) {
+    NMP_IO1(mpas_noahmp, NMPIO_dzs, _f, ns) = NMP_IO2(pools, NMPPOOL_sfc_input_dzs, _f, ns, its);
+  } }
+  if (((bool)mpas_noahmp.s.restart_flag)) {
+    return;
+  }
+  nmp_noahmpinitmain__one(mpas_noahmp, pools, g, icol, nmp_stop);
+  if (nmp_stop) return;
+  { int _n4 = ((nsnow) - (1) + (1)) / (1);
+  for (ns = 1; _n4 > 0; --_n4, ns += 1) {
+    n = (ns - nsnow);
+  } }
+  { int _n6 = ((nzsnow) - ((nsnow + 1)) + (1)) / (1);
+  for (ns = (nsnow + 1); _n6 > 0; --_n6, ns += 1) {
+    n = (ns - nsnow);
+  } }
+}
+
+NMP_DEVICE void nmp_noahmp_init__col(NoahmpIOType& mpas_noahmp, const NmpPools& pools, const NmpGlue& g, int icol, int& nmp_stop) {
+  float dt = 0;
+  int i = 0;
+  int its = 0;
+  int ite = 0;
+  int n = 0;
+  int ns = 0;
+  int nsoil = 0;
+  int nsnow = 0;
+  int nzsnow = 0;
+  int ierr = 0;
+  float bexp = 0;
+  float fk = 0;
+  float smcmax = 0;
+  float psisat = 0;
+  its = mpas_noahmp.s.its;
+  ite = mpas_noahmp.s.ite;
+  nsoil = mpas_noahmp.s.nsoil;
+  nsnow = mpas_noahmp.s.nsnow;
+  nzsnow = (nsnow + nsoil);
+  dt = g.dt;
+  mpas_noahmp.s.restart_flag = ((bool)g.config_do_restart);
+  mpas_noahmp.s.sf_urban_physics = 0;
+  if (((bool)g.config_urban_physics)) {
+    mpas_noahmp.s.sf_urban_physics = 1;
+  }
+  mpas_noahmp.s.fndsnowh = true;
+  mpas_noahmp.s.dtbl = dt;
+  { int _n2 = ((icol) - (icol) + (1)) / (1);
+  for (i = icol; _n2 > 0; --_n2, i += 1) {
+    NMP_IO1(mpas_noahmp, NMPIO_areaxy, _f, i) = NMP_IO1(pools, NMPPOOL_mesh_areaCell, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_xlat, _f, i) = NMP_IO1(pools, NMPPOOL_mesh_latCell, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_xlong, _f, i) = NMP_IO1(pools, NMPPOOL_mesh_lonCell, _f, i);
+  } }
+  if ((mpas_noahmp.s.iopt_soil > 1)) {
+    { int _n4 = ((icol) - (icol) + (1)) / (1);
+    for (i = icol; _n4 > 0; --_n4, i += 1) {
+      NMP_IO1(mpas_noahmp, NMPIO_soilcl1, _f, i) = NMP_IO1(pools, NMPPOOL_mesh_soilcl1, _f, i);
+      NMP_IO1(mpas_noahmp, NMPIO_soilcl2, _f, i) = NMP_IO1(pools, NMPPOOL_mesh_soilcl2, _f, i);
+      NMP_IO1(mpas_noahmp, NMPIO_soilcl3, _f, i) = NMP_IO1(pools, NMPPOOL_mesh_soilcl3, _f, i);
+      NMP_IO1(mpas_noahmp, NMPIO_soilcl4, _f, i) = NMP_IO1(pools, NMPPOOL_mesh_soilcl4, _f, i);
+      { int _n6 = ((g.nsoilcomps) - (1) + (1)) / (1);
+      for (ns = 1; _n6 > 0; --_n6, ns += 1) {
+        NMP_IO2(mpas_noahmp, NMPIO_soilcomp, _f, i, ns) = NMP_IO2(pools, NMPPOOL_mesh_soilcomp, _f, ns, i);
+      } }
+    } }
+  }
+  { int _n8 = ((icol) - (icol) + (1)) / (1);
+  for (i = icol; _n8 > 0; --_n8, i += 1) {
+    NMP_IO1(mpas_noahmp, NMPIO_isltyp, _i, i) = NMP_IO1(pools, NMPPOOL_sfc_input_isltyp, _i, i);
+    NMP_IO1(mpas_noahmp, NMPIO_ivgtyp, _i, i) = NMP_IO1(pools, NMPPOOL_sfc_input_ivgtyp, _i, i);
+  } }
+  { int _n10 = ((nsoil) - (1) + (1)) / (1);
+  for (ns = 1; _n10 > 0; --_n10, ns += 1) {
+    NMP_IO1(mpas_noahmp, NMPIO_dzs, _f, ns) = NMP_IO2(pools, NMPPOOL_sfc_input_dzs, _f, ns, its);
+  } }
+  if (((bool)mpas_noahmp.s.restart_flag)) {
+    return;
+  }
+  { int _n12 = ((icol) - (icol) + (1)) / (1);
+  for (i = icol; _n12 > 0; --_n12, i += 1) {
+    if (((NMP_IO1(pools, NMPPOOL_sfc_input_ivgtyp, _i, i) == mpas_noahmp.s.isice_table) && (NMP_IO1(pools, NMPPOOL_sfc_input_xice, _f, i) <= 0.0f))) {
+      { int _n14 = ((nsoil) - (1) + (1)) / (1);
+      for (ns = 1; _n14 > 0; --_n14, ns += 1) {
+        NMP_IO2(pools, NMPPOOL_sfc_input_smois, _f, ns, i) = 1.0f;
+        NMP_IO2(pools, NMPPOOL_sfc_input_sh2o, _f, ns, i) = 0.0f;
+        NMP_IO2(pools, NMPPOOL_sfc_input_tslb, _f, ns, i) = nmp_mink_float(NMP_IO2(pools, NMPPOOL_sfc_input_tslb, _f, ns, i), 263.149994f);
+      } }
+    } else {
+      bexp = NMP_IO1(mpas_noahmp, NMPIO_bexp_table, _f, NMP_IO1(pools, NMPPOOL_sfc_input_isltyp, _i, i));
+      smcmax = NMP_IO1(mpas_noahmp, NMPIO_smcmax_table, _f, NMP_IO1(pools, NMPPOOL_sfc_input_isltyp, _i, i));
+      psisat = NMP_IO1(mpas_noahmp, NMPIO_psisat_table, _f, NMP_IO1(pools, NMPPOOL_sfc_input_isltyp, _i, i));
+      { int _n16 = ((nsoil) - (1) + (1)) / (1);
+      for (ns = 1; _n16 > 0; --_n16, ns += 1) {
+        if ((NMP_IO2(pools, NMPPOOL_sfc_input_smois, _f, ns, i) > smcmax)) {
+          NMP_IO2(pools, NMPPOOL_sfc_input_smois, _f, ns, i) = smcmax;
+        }
+      } }
+      if ((((bexp > 0.0f) && (smcmax > 0.0f)) && (psisat > 0.0f))) {
+        { int _n18 = ((nsoil) - (1) + (1)) / (1);
+        for (ns = 1; _n18 > 0; --_n18, ns += 1) {
+          if ((NMP_IO2(pools, NMPPOOL_sfc_input_tslb, _f, ns, i) < 273.148987f)) {
+            fk = NMP_FMUL(NMP_POWF(NMP_FMUL(NMP_FDIV(333500.0f, NMP_FMUL(9.80615997f, (-psisat))), NMP_FDIV(NMP_FSUB(NMP_IO2(pools, NMPPOOL_sfc_input_tslb, _f, ns, i), 273.149994f), NMP_IO2(pools, NMPPOOL_sfc_input_tslb, _f, ns, i))), (-NMP_FDIV(((float)(1)), bexp))), smcmax);
+            fk = nmp_maxk_float(fk, 0.0199999996f);
+            NMP_IO2(pools, NMPPOOL_sfc_input_sh2o, _f, ns, i) = nmp_min_float(fk, NMP_IO2(pools, NMPPOOL_sfc_input_smois, _f, ns, i));
+          } else {
+            NMP_IO2(pools, NMPPOOL_sfc_input_sh2o, _f, ns, i) = NMP_IO2(pools, NMPPOOL_sfc_input_smois, _f, ns, i);
+          }
+        } }
+      } else {
+        { int _n20 = ((nsoil) - (1) + (1)) / (1);
+        for (ns = 1; _n20 > 0; --_n20, ns += 1) {
+          NMP_IO2(pools, NMPPOOL_sfc_input_sh2o, _f, ns, i) = NMP_IO2(pools, NMPPOOL_sfc_input_smois, _f, ns, i);
+        } }
+      }
+    }
+  } }
+  { int _n22 = ((icol) - (icol) + (1)) / (1);
+  for (i = icol; _n22 > 0; --_n22, i += 1) {
+    NMP_IO1(mpas_noahmp, NMPIO_tmn, _f, i) = NMP_IO1(pools, NMPPOOL_sfc_input_tmn, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_tsk, _f, i) = NMP_IO1(pools, NMPPOOL_sfc_input_skintemp, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_xice, _f, i) = NMP_IO1(pools, NMPPOOL_sfc_input_xice, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_xland, _f, i) = NMP_IO1(pools, NMPPOOL_sfc_input_xland, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_snow, _f, i) = NMP_IO1(pools, NMPPOOL_sfc_input_snow, _f, i);
+    NMP_IO1(mpas_noahmp, NMPIO_snowh, _f, i) = NMP_IO1(pools, NMPPOOL_sfc_input_snowh, _f, i);
+    { int _n24 = ((nsoil) - (1) + (1)) / (1);
+    for (ns = 1; _n24 > 0; --_n24, ns += 1) {
+      NMP_IO2(mpas_noahmp, NMPIO_sh2o, _f, i, ns) = NMP_IO2(pools, NMPPOOL_sfc_input_sh2o, _f, ns, i);
+      NMP_IO2(mpas_noahmp, NMPIO_smois, _f, i, ns) = NMP_IO2(pools, NMPPOOL_sfc_input_smois, _f, ns, i);
+      NMP_IO2(mpas_noahmp, NMPIO_tslb, _f, i, ns) = NMP_IO2(pools, NMPPOOL_sfc_input_tslb, _f, ns, i);
+    } }
+  } }
+  nmp_noahmpinitmain__col(mpas_noahmp, pools, g, icol, nmp_stop);
+  if (nmp_stop) return;
+  { int _n26 = ((icol) - (icol) + (1)) / (1);
+  for (i = icol; _n26 > 0; --_n26, i += 1) {
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_isnowxy, _i, i) = NMP_IO1(mpas_noahmp, NMPIO_isnowxy, _i, i);
+    NMP_IO1(pools, NMPPOOL_sfc_input_snow, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_snow, _f, i);
+    NMP_IO1(pools, NMPPOOL_sfc_input_snowh, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_snowh, _f, i);
+    NMP_IO1(pools, NMPPOOL_sfc_input_snowc, _f, i) = 0.0f;
+    if ((NMP_IO1(pools, NMPPOOL_sfc_input_snow, _f, i) > 0.0f)) {
+      NMP_IO1(pools, NMPPOOL_sfc_input_snowc, _f, i) = 1.0f;
+    }
+    { int _n28 = ((nsoil) - (1) + (1)) / (1);
+    for (ns = 1; _n28 > 0; --_n28, ns += 1) {
+      NMP_IO2(pools, NMPPOOL_sfc_input_sh2o, _f, ns, i) = NMP_IO2(mpas_noahmp, NMPIO_sh2o, _f, i, ns);
+      NMP_IO2(pools, NMPPOOL_sfc_input_smois, _f, ns, i) = NMP_IO2(mpas_noahmp, NMPIO_smois, _f, i, ns);
+      NMP_IO2(pools, NMPPOOL_sfc_input_tslb, _f, ns, i) = NMP_IO2(mpas_noahmp, NMPIO_tslb, _f, i, ns);
+    } }
+  } }
+  { int _n30 = ((nsnow) - (1) + (1)) / (1);
+  for (ns = 1; _n30 > 0; --_n30, ns += 1) {
+    n = (ns - nsnow);
+    { int _n32 = ((icol) - (icol) + (1)) / (1);
+    for (i = icol; _n32 > 0; --_n32, i += 1) {
+      NMP_IO2(pools, NMPPOOL_diag_physics_noahmp_tsnoxy, _f, ns, i) = NMP_IO2(mpas_noahmp, NMPIO_tsnoxy, _f, i, n);
+      NMP_IO2(pools, NMPPOOL_diag_physics_noahmp_snicexy, _f, ns, i) = NMP_IO2(mpas_noahmp, NMPIO_snicexy, _f, i, n);
+      NMP_IO2(pools, NMPPOOL_diag_physics_noahmp_snliqxy, _f, ns, i) = NMP_IO2(mpas_noahmp, NMPIO_snliqxy, _f, i, n);
+      NMP_IO2(pools, NMPPOOL_diag_physics_noahmp_zsnsoxy, _f, ns, i) = NMP_IO2(mpas_noahmp, NMPIO_zsnsoxy, _f, i, n);
+    } }
+  } }
+  { int _n34 = ((nzsnow) - ((nsnow + 1)) + (1)) / (1);
+  for (ns = (nsnow + 1); _n34 > 0; --_n34, ns += 1) {
+    n = (ns - nsnow);
+    { int _n36 = ((icol) - (icol) + (1)) / (1);
+    for (i = icol; _n36 > 0; --_n36, i += 1) {
+      NMP_IO2(pools, NMPPOOL_diag_physics_noahmp_zsnsoxy, _f, ns, i) = NMP_IO2(mpas_noahmp, NMPIO_zsnsoxy, _f, i, n);
+    } }
+  } }
+  { int _n38 = ((icol) - (icol) + (1)) / (1);
+  for (i = icol; _n38 > 0; --_n38, i += 1) {
+    NMP_IO1(pools, NMPPOOL_diag_physics_canwat, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_canwat, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_lai, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_lai, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_isnowxy, _i, i) = NMP_IO1(mpas_noahmp, NMPIO_isnowxy, _i, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_alboldxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_alboldxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_canicexy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_canicexy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_canliqxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_canliqxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_chxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_chxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_cmxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_cmxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_eahxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_eahxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_fastcpxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_fastcpxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_fwetxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_fwetxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_gddxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_gddxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_grainxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_grainxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_lfmassxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_lfmassxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_qrainxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_qrainxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_qsnowxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_qsnowxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_rtmassxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_rtmassxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_sneqvoxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_sneqvoxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_stblcpxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_stblcpxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_stmassxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_stmassxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_tahxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_tahxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_tgxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_tgxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_tvxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_tvxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_waxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_waxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_woodxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_woodxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_wslakexy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_wslakexy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_wtxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_wtxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_xsaixy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_xsaixy, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_zwtxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_zwtxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_qtdrain, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_qtdrain, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_t2mbxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_t2mbxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_t2mvxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_t2mvxy, _f, i);
+    NMP_IO1(pools, NMPPOOL_output_noahmp_t2mxy, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_t2mxy, _f, i);
+  } }
+  { int _n40 = ((icol) - (icol) + (1)) / (1);
+  for (i = icol; _n40 > 0; --_n40, i += 1) {
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_irnumsi, _i, i) = NMP_IO1(mpas_noahmp, NMPIO_irnumsi, _i, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_irwatsi, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_irwatsi, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_ireloss, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_ireloss, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_irrsplh, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_irrsplh, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_irnummi, _i, i) = NMP_IO1(mpas_noahmp, NMPIO_irnummi, _i, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_irwatmi, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_irwatmi, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_irmivol, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_irmivol, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_irnumfi, _i, i) = NMP_IO1(mpas_noahmp, NMPIO_irnumfi, _i, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_irwatfi, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_irwatfi, _f, i);
+    NMP_IO1(pools, NMPPOOL_diag_physics_noahmp_irfivol, _f, i) = NMP_IO1(mpas_noahmp, NMPIO_irfivol, _f, i);
+  } }
+}
+
 NMP_DEVICE void nmp_pedotransfersr2006(NoahmpIOType& noahmpio, NoahmpType& noahmp, float* sand, float* clay, float* orgm) {
   int k = 0;
   float theta_1500t[4] = {0};
@@ -5036,6 +6031,335 @@ NMP_DEVICE void nmp_balanceenergycheckglacier(NoahmpType& noahmp) {
     /* write dropped */
     if (noahmp.nmp_stop == 0) noahmp.nmp_stop = 3043095;   // balanceerrorcheckglaciermod:165 STOP
     return;
+  }
+}
+
+NMP_DEVICE void nmp_lsm_noahmp_sounding_frommpas__one(NoahmpIOType& mpas_noahmp, const NmpPools& pools, const NmpGlue& g, int icol, int& nmp_stop) {
+  int i = 0;
+  int its = 0;
+  int ite = 0;
+  int k = 0;
+  int kts = 0;
+  int kte = 0;
+  float fzm = 0;
+  float fzp = 0;
+  float mult = 0;
+  float totm = 0;
+  float totp = 0;
+  float w1 = 0;
+  float w2 = 0;
+  float z0 = 0;
+  float z1 = 0;
+  float z2 = 0;
+  its = mpas_noahmp.s.its;
+  ite = mpas_noahmp.s.ite;
+  kts = mpas_noahmp.s.kts;
+  kte = mpas_noahmp.s.kte;
+}
+
+NMP_DEVICE void nmp_lsm_noahmp_sounding_frommpas__col(NoahmpIOType& mpas_noahmp, const NmpPools& pools, const NmpGlue& g, int icol, int& nmp_stop) {
+  int i = 0;
+  int its = 0;
+  int ite = 0;
+  int k = 0;
+  int kts = 0;
+  int kte = 0;
+  float fzm = 0;
+  float fzp = 0;
+  float mult = 0;
+  float totm = 0;
+  float totp = 0;
+  float w1 = 0;
+  float w2 = 0;
+  float z0 = 0;
+  float z1 = 0;
+  float z2 = 0;
+  its = mpas_noahmp.s.its;
+  ite = mpas_noahmp.s.ite;
+  kts = mpas_noahmp.s.kts;
+  kte = mpas_noahmp.s.kte;
+  { int _n2 = ((icol) - (icol) + (1)) / (1);
+  for (i = icol; _n2 > 0; --_n2, i += 1) {
+    { int _n4 = ((kte) - (kts) + (1)) / (1);
+    for (k = kts; _n4 > 0; --_n4, k += 1) {
+      NMP_IO2(mpas_noahmp, NMPIO_dz8w, _f, i, k) = NMP_FSUB(NMP_IO2(pools, NMPPOOL_mesh_zgrid, _f, (k + 1), i), NMP_IO2(pools, NMPPOOL_mesh_zgrid, _f, k, i));
+      NMP_IO2(mpas_noahmp, NMPIO_qv_curr, _f, i, k) = NMP_IO2(pools, NMPPOOL_state_scalars_index_qv, _f, k, i);
+      NMP_IO2(mpas_noahmp, NMPIO_t_phy, _f, i, k) = NMP_FMUL(NMP_FDIV(NMP_IO2(pools, NMPPOOL_state_theta_m, _f, k, i), NMP_FADD(1.0f, NMP_FMUL(1.60836244f, NMP_IO2(pools, NMPPOOL_state_scalars_index_qv, _f, k, i)))), NMP_IO2(pools, NMPPOOL_diag_exner, _f, k, i));
+      NMP_IO2(mpas_noahmp, NMPIO_u_phy, _f, i, k) = NMP_IO2(pools, NMPPOOL_diag_uReconstructZonal, _f, k, i);
+      NMP_IO2(mpas_noahmp, NMPIO_v_phy, _f, i, k) = NMP_IO2(pools, NMPPOOL_diag_uReconstructMeridional, _f, k, i);
+    } }
+  } }
+  { int _n6 = ((icol) - (icol) + (1)) / (1);
+  for (i = icol; _n6 > 0; --_n6, i += 1) {
+    k = kts;
+    z0 = NMP_IO2(pools, NMPPOOL_mesh_zgrid, _f, k, i);
+    z1 = NMP_FMUL(0.5f, NMP_FADD(NMP_IO2(pools, NMPPOOL_mesh_zgrid, _f, k, i), NMP_IO2(pools, NMPPOOL_mesh_zgrid, _f, (k + 1), i)));
+    z2 = NMP_FMUL(0.5f, NMP_FADD(NMP_IO2(pools, NMPPOOL_mesh_zgrid, _f, (k + 1), i), NMP_IO2(pools, NMPPOOL_mesh_zgrid, _f, (k + 2), i)));
+    w1 = NMP_FDIV(NMP_FSUB(z0, z2), NMP_FSUB(z1, z2));
+    w2 = NMP_FSUB(1.0f, w1);
+    totm = NMP_FADD(NMP_IO2(pools, NMPPOOL_diag_pressure_p, _f, k, i), NMP_IO2(pools, NMPPOOL_diag_pressure_base, _f, k, i));
+    totp = NMP_FADD(NMP_IO2(pools, NMPPOOL_diag_pressure_p, _f, (k + 1), i), NMP_IO2(pools, NMPPOOL_diag_pressure_base, _f, (k + 1), i));
+    NMP_IO2(mpas_noahmp, NMPIO_p8w, _f, i, k) = NMP_FADD(NMP_FMUL(w1, totm), NMP_FMUL(w2, totp));
+    { int _n8 = ((kte) - ((kts + 1)) + (1)) / (1);
+    for (k = (kts + 1); _n8 > 0; --_n8, k += 1) {
+      totm = NMP_FADD(NMP_IO2(pools, NMPPOOL_diag_pressure_p, _f, (k - 1), i), NMP_IO2(pools, NMPPOOL_diag_pressure_base, _f, (k - 1), i));
+      totp = NMP_FADD(NMP_IO2(pools, NMPPOOL_diag_pressure_p, _f, k, i), NMP_IO2(pools, NMPPOOL_diag_pressure_base, _f, k, i));
+      mult = NMP_FDIV(1.0f, NMP_FSUB(NMP_IO2(pools, NMPPOOL_mesh_zgrid, _f, (k + 1), i), NMP_IO2(pools, NMPPOOL_mesh_zgrid, _f, (k - 1), i)));
+      fzm = NMP_FMUL(mult, NMP_FSUB(NMP_IO2(pools, NMPPOOL_mesh_zgrid, _f, k, i), NMP_IO2(pools, NMPPOOL_mesh_zgrid, _f, (k - 1), i)));
+      fzp = NMP_FMUL(mult, NMP_FSUB(NMP_IO2(pools, NMPPOOL_mesh_zgrid, _f, (k + 1), i), NMP_IO2(pools, NMPPOOL_mesh_zgrid, _f, k, i)));
+      NMP_IO2(mpas_noahmp, NMPIO_p8w, _f, i, k) = NMP_FADD(NMP_FMUL(fzm, totp), NMP_FMUL(fzp, totm));
+    } }
+  } }
+}
+
+NMP_DEVICE void nmp_noahmpinitmain__one(NoahmpIOType& noahmpio, const NmpPools& pools, const NmpGlue& g, int icol, int& nmp_stop) {
+  int its = 0;
+  int ite = 0;
+  int i = 0;
+  int ns = 0;
+  int errorflag = 0;
+  bool urbanpt_flag = 0;
+  float bexp = 0;
+  float smcmax = 0;
+  float psisat = 0;
+  float fk = 0;
+  if ((!((bool)noahmpio.s.restart_flag))) {
+    its = noahmpio.s.its;
+    ite = noahmpio.s.ite;
+    if ((!((bool)noahmpio.s.fndsnowh))) {
+      /* print*, dropped */
+    }
+    errorflag = 0;
+    NMP_IO1(noahmpio, NMPIO_zsoil, _f, 1) = (-NMP_IO1(noahmpio, NMPIO_dzs, _f, 1));
+    { int _n2 = ((noahmpio.s.nsoil) - (2) + (1)) / (1);
+    for (ns = 2; _n2 > 0; --_n2, ns += 1) {
+      NMP_IO1(noahmpio, NMPIO_zsoil, _f, ns) = NMP_FSUB(NMP_IO1(noahmpio, NMPIO_zsoil, _f, (ns - 1)), NMP_IO1(noahmpio, NMPIO_dzs, _f, ns));
+    } }
+    nmp_noahmpsnowinitmain__one(noahmpio, pools, g, icol, nmp_stop);
+    if (nmp_stop) return;
+    if ((noahmpio.s.iopt_runsub == 5)) {
+      noahmpio.s.stepwtd = nmp_nint_f(NMP_FDIV(NMP_FMUL(noahmpio.s.wtddt, 60.0f), noahmpio.s.dtbl));
+      noahmpio.s.stepwtd = nmp_maxk_int(noahmpio.s.stepwtd, 1);
+    }
+  }
+}
+
+NMP_DEVICE void nmp_noahmpinitmain__col(NoahmpIOType& noahmpio, const NmpPools& pools, const NmpGlue& g, int icol, int& nmp_stop) {
+  int its = 0;
+  int ite = 0;
+  int i = 0;
+  int ns = 0;
+  int errorflag = 0;
+  bool urbanpt_flag = 0;
+  float bexp = 0;
+  float smcmax = 0;
+  float psisat = 0;
+  float fk = 0;
+  if ((!((bool)noahmpio.s.restart_flag))) {
+    its = noahmpio.s.its;
+    ite = noahmpio.s.ite;
+    if ((!((bool)noahmpio.s.fndsnowh))) {
+      /* print*, dropped */
+      { int _n2 = ((icol) - (icol) + (1)) / (1);
+      for (i = icol; _n2 > 0; --_n2, i += 1) {
+        NMP_IO1(noahmpio, NMPIO_snowh, _f, i) = NMP_FMUL(NMP_IO1(noahmpio, NMPIO_snow, _f, i), 0.00499999989f);
+      } }
+    }
+    { int _n4 = ((icol) - (icol) + (1)) / (1);
+    for (i = icol; _n4 > 0; --_n4, i += 1) {
+      if ((NMP_IO1(noahmpio, NMPIO_snow, _f, i) < 0.0f)) {
+        NMP_IO1(noahmpio, NMPIO_snow, _f, i) = 0.0f;
+      }
+      if ((NMP_IO1(noahmpio, NMPIO_snowh, _f, i) < 0.0f)) {
+        NMP_IO1(noahmpio, NMPIO_snowh, _f, i) = 0.0f;
+      }
+      if (((NMP_IO1(noahmpio, NMPIO_snow, _f, i) > 0.0f) && (NMP_IO1(noahmpio, NMPIO_snowh, _f, i) == 0.0f))) {
+        NMP_IO1(noahmpio, NMPIO_snowh, _f, i) = NMP_FMUL(NMP_IO1(noahmpio, NMPIO_snow, _f, i), 0.00499999989f);
+      }
+      if (((NMP_IO1(noahmpio, NMPIO_snowh, _f, i) > 0.0f) && (NMP_IO1(noahmpio, NMPIO_snow, _f, i) == 0.0f))) {
+        NMP_IO1(noahmpio, NMPIO_snow, _f, i) = NMP_FDIV(NMP_IO1(noahmpio, NMPIO_snowh, _f, i), 0.00499999989f);
+      }
+      if ((NMP_IO1(noahmpio, NMPIO_snow, _f, i) > 2000.0f)) {
+        NMP_IO1(noahmpio, NMPIO_snowh, _f, i) = NMP_FDIV(NMP_FMUL(NMP_IO1(noahmpio, NMPIO_snowh, _f, i), 2000.0f), NMP_IO1(noahmpio, NMPIO_snow, _f, i));
+        NMP_IO1(noahmpio, NMPIO_snow, _f, i) = 2000.0f;
+      }
+    } }
+    errorflag = 0;
+    { int _n6 = ((icol) - (icol) + (1)) / (1);
+    for (i = icol; _n6 > 0; --_n6, i += 1) {
+      if ((NMP_IO1(noahmpio, NMPIO_isltyp, _i, i) < 1)) {
+        errorflag = 1;
+        /* write dropped */
+        if (nmp_stop == 0) nmp_stop = 4284503;   // noahmpinitmainmod:84 STOP
+        return;
+      }
+    } }
+    { int _n8 = ((icol) - (icol) + (1)) / (1);
+    for (i = icol; _n8 > 0; --_n8, i += 1) {
+      if (((NMP_IO1(noahmpio, NMPIO_ivgtyp, _i, i) == noahmpio.s.isice_table) && (NMP_IO1(noahmpio, NMPIO_xice, _f, i) <= 0.0f))) {
+        { int _n10 = ((noahmpio.s.nsoil) - (1) + (1)) / (1);
+        for (ns = 1; _n10 > 0; --_n10, ns += 1) {
+          NMP_IO2(noahmpio, NMPIO_smois, _f, i, ns) = 1.0f;
+          NMP_IO2(noahmpio, NMPIO_sh2o, _f, i, ns) = 0.0f;
+          NMP_IO2(noahmpio, NMPIO_tslb, _f, i, ns) = nmp_mink_float(NMP_IO2(noahmpio, NMPIO_tslb, _f, i, ns), 263.149994f);
+        } }
+        NMP_IO1(noahmpio, NMPIO_snow, _f, i) = nmp_maxk_float(NMP_IO1(noahmpio, NMPIO_snow, _f, i), 10.0f);
+        NMP_IO1(noahmpio, NMPIO_snowh, _f, i) = NMP_FMUL(NMP_IO1(noahmpio, NMPIO_snow, _f, i), 0.00999999978f);
+      } else {
+        bexp = NMP_IO1(noahmpio, NMPIO_bexp_table, _f, NMP_IO1(noahmpio, NMPIO_isltyp, _i, i));
+        smcmax = NMP_IO1(noahmpio, NMPIO_smcmax_table, _f, NMP_IO1(noahmpio, NMPIO_isltyp, _i, i));
+        psisat = NMP_IO1(noahmpio, NMPIO_psisat_table, _f, NMP_IO1(noahmpio, NMPIO_isltyp, _i, i));
+        { int _n12 = ((noahmpio.s.nsoil) - (1) + (1)) / (1);
+        for (ns = 1; _n12 > 0; --_n12, ns += 1) {
+          if ((NMP_IO2(noahmpio, NMPIO_smois, _f, i, ns) > smcmax)) {
+            NMP_IO2(noahmpio, NMPIO_smois, _f, i, ns) = smcmax;
+          }
+        } }
+        if ((((bexp > 0.0f) && (smcmax > 0.0f)) && (psisat > 0.0f))) {
+          { int _n14 = ((noahmpio.s.nsoil) - (1) + (1)) / (1);
+          for (ns = 1; _n14 > 0; --_n14, ns += 1) {
+            if ((NMP_IO2(noahmpio, NMPIO_tslb, _f, i, ns) < 273.148987f)) {
+              fk = NMP_FMUL(NMP_POWF(NMP_FMUL(NMP_FDIV(333500.0f, NMP_FMUL(9.81000042f, (-psisat))), NMP_FDIV(NMP_FSUB(NMP_IO2(noahmpio, NMPIO_tslb, _f, i, ns), 273.149994f), NMP_IO2(noahmpio, NMPIO_tslb, _f, i, ns))), (-NMP_FDIV(((float)(1)), bexp))), smcmax);
+              fk = nmp_maxk_float(fk, 0.0199999996f);
+              NMP_IO2(noahmpio, NMPIO_sh2o, _f, i, ns) = nmp_min_float(fk, NMP_IO2(noahmpio, NMPIO_smois, _f, i, ns));
+            } else {
+              NMP_IO2(noahmpio, NMPIO_sh2o, _f, i, ns) = NMP_IO2(noahmpio, NMPIO_smois, _f, i, ns);
+            }
+          } }
+        } else {
+          { int _n16 = ((noahmpio.s.nsoil) - (1) + (1)) / (1);
+          for (ns = 1; _n16 > 0; --_n16, ns += 1) {
+            NMP_IO2(noahmpio, NMPIO_sh2o, _f, i, ns) = NMP_IO2(noahmpio, NMPIO_smois, _f, i, ns);
+          } }
+        }
+      }
+    } }
+    { int _n18 = ((icol) - (icol) + (1)) / (1);
+    for (i = icol; _n18 > 0; --_n18, i += 1) {
+      NMP_IO1(noahmpio, NMPIO_qtdrain, _f, i) = 0.0f;
+      NMP_IO1(noahmpio, NMPIO_tvxy, _f, i) = NMP_IO1(noahmpio, NMPIO_tsk, _f, i);
+      NMP_IO1(noahmpio, NMPIO_tgxy, _f, i) = NMP_IO1(noahmpio, NMPIO_tsk, _f, i);
+      if (((NMP_IO1(noahmpio, NMPIO_snow, _f, i) > 0.0f) && (NMP_IO1(noahmpio, NMPIO_tsk, _f, i) > 273.149994f))) {
+        NMP_IO1(noahmpio, NMPIO_tvxy, _f, i) = 273.149994f;
+      }
+      if (((NMP_IO1(noahmpio, NMPIO_snow, _f, i) > 0.0f) && (NMP_IO1(noahmpio, NMPIO_tsk, _f, i) > 273.149994f))) {
+        NMP_IO1(noahmpio, NMPIO_tgxy, _f, i) = 273.149994f;
+      }
+      NMP_IO1(noahmpio, NMPIO_canwat, _f, i) = 0.0f;
+      NMP_IO1(noahmpio, NMPIO_canliqxy, _f, i) = NMP_IO1(noahmpio, NMPIO_canwat, _f, i);
+      NMP_IO1(noahmpio, NMPIO_canicexy, _f, i) = 0.0f;
+      NMP_IO1(noahmpio, NMPIO_eahxy, _f, i) = 2000.0f;
+      NMP_IO1(noahmpio, NMPIO_tahxy, _f, i) = NMP_IO1(noahmpio, NMPIO_tsk, _f, i);
+      NMP_IO1(noahmpio, NMPIO_t2mvxy, _f, i) = NMP_IO1(noahmpio, NMPIO_tsk, _f, i);
+      NMP_IO1(noahmpio, NMPIO_t2mbxy, _f, i) = NMP_IO1(noahmpio, NMPIO_tsk, _f, i);
+      NMP_IO1(noahmpio, NMPIO_t2mxy, _f, i) = NMP_IO1(noahmpio, NMPIO_tsk, _f, i);
+      if (((NMP_IO1(noahmpio, NMPIO_snow, _f, i) > 0.0f) && (NMP_IO1(noahmpio, NMPIO_tsk, _f, i) > 273.149994f))) {
+        NMP_IO1(noahmpio, NMPIO_tahxy, _f, i) = 273.149994f;
+      }
+      if (((NMP_IO1(noahmpio, NMPIO_snow, _f, i) > 0.0f) && (NMP_IO1(noahmpio, NMPIO_tsk, _f, i) > 273.149994f))) {
+        NMP_IO1(noahmpio, NMPIO_t2mvxy, _f, i) = 273.149994f;
+      }
+      if (((NMP_IO1(noahmpio, NMPIO_snow, _f, i) > 0.0f) && (NMP_IO1(noahmpio, NMPIO_tsk, _f, i) > 273.149994f))) {
+        NMP_IO1(noahmpio, NMPIO_t2mbxy, _f, i) = 273.149994f;
+      }
+      if (((NMP_IO1(noahmpio, NMPIO_snow, _f, i) > 0.0f) && (NMP_IO1(noahmpio, NMPIO_tsk, _f, i) > 273.149994f))) {
+        NMP_IO1(noahmpio, NMPIO_t2mxy, _f, i) = 273.149994f;
+      }
+      NMP_IO1(noahmpio, NMPIO_cmxy, _f, i) = 0.0f;
+      NMP_IO1(noahmpio, NMPIO_chxy, _f, i) = 0.0f;
+      NMP_IO1(noahmpio, NMPIO_fwetxy, _f, i) = 0.0f;
+      NMP_IO1(noahmpio, NMPIO_sneqvoxy, _f, i) = 0.0f;
+      NMP_IO1(noahmpio, NMPIO_alboldxy, _f, i) = 0.649999976f;
+      NMP_IO1(noahmpio, NMPIO_qsnowxy, _f, i) = 0.0f;
+      NMP_IO1(noahmpio, NMPIO_qrainxy, _f, i) = 0.0f;
+      NMP_IO1(noahmpio, NMPIO_wslakexy, _f, i) = 0.0f;
+      if ((noahmpio.s.iopt_runsub != 5)) {
+        NMP_IO1(noahmpio, NMPIO_waxy, _f, i) = 4900.0f;
+        NMP_IO1(noahmpio, NMPIO_wtxy, _f, i) = NMP_IO1(noahmpio, NMPIO_waxy, _f, i);
+        NMP_IO1(noahmpio, NMPIO_zwtxy, _f, i) = NMP_FSUB(27.0f, NMP_FDIV(NMP_FDIV(NMP_IO1(noahmpio, NMPIO_waxy, _f, i), ((float)(1000))), 0.200000003f));
+      } else {
+        NMP_IO1(noahmpio, NMPIO_waxy, _f, i) = 0.0f;
+        NMP_IO1(noahmpio, NMPIO_wtxy, _f, i) = 0.0f;
+      }
+      urbanpt_flag = false;
+      if (((NMP_IO1(noahmpio, NMPIO_ivgtyp, _i, i) == noahmpio.s.isurban_table) || (NMP_IO1(noahmpio, NMPIO_ivgtyp, _i, i) > noahmpio.s.urbtype_beg))) {
+        urbanpt_flag = true;
+      }
+      if (((((NMP_IO1(noahmpio, NMPIO_ivgtyp, _i, i) == noahmpio.s.isbarren_table) || (NMP_IO1(noahmpio, NMPIO_ivgtyp, _i, i) == noahmpio.s.isice_table)) || ((noahmpio.s.sf_urban_physics == 0) && ((bool)(((bool)urbanpt_flag)) == (bool)(true)))) || (NMP_IO1(noahmpio, NMPIO_ivgtyp, _i, i) == noahmpio.s.iswater_table))) {
+        NMP_IO1(noahmpio, NMPIO_lai, _f, i) = 0.0f;
+        NMP_IO1(noahmpio, NMPIO_xsaixy, _f, i) = 0.0f;
+        NMP_IO1(noahmpio, NMPIO_lfmassxy, _f, i) = 0.0f;
+        NMP_IO1(noahmpio, NMPIO_stmassxy, _f, i) = 0.0f;
+        NMP_IO1(noahmpio, NMPIO_rtmassxy, _f, i) = 0.0f;
+        NMP_IO1(noahmpio, NMPIO_woodxy, _f, i) = 0.0f;
+        NMP_IO1(noahmpio, NMPIO_stblcpxy, _f, i) = 0.0f;
+        NMP_IO1(noahmpio, NMPIO_fastcpxy, _f, i) = 0.0f;
+        NMP_IO1(noahmpio, NMPIO_grainxy, _f, i) = 1.00000001e-10f;
+        NMP_IO1(noahmpio, NMPIO_gddxy, _f, i) = ((float)(0));
+        NMP_IO1(noahmpio, NMPIO_cropcat, _i, i) = 0;
+      } else {
+        if (((NMP_IO1(noahmpio, NMPIO_lai, _f, i) > ((float)(100))) || (NMP_IO1(noahmpio, NMPIO_lai, _f, i) < ((float)(0))))) {
+          NMP_IO1(noahmpio, NMPIO_lai, _f, i) = 0.0f;
+        }
+        NMP_IO1(noahmpio, NMPIO_lai, _f, i) = nmp_maxk_float(NMP_IO1(noahmpio, NMPIO_lai, _f, i), 0.0500000007f);
+        NMP_IO1(noahmpio, NMPIO_xsaixy, _f, i) = nmp_maxk_float(NMP_FMUL(0.100000001f, NMP_IO1(noahmpio, NMPIO_lai, _f, i)), 0.0500000007f);
+        NMP_IO1(noahmpio, NMPIO_lfmassxy, _f, i) = NMP_FDIV(NMP_FMUL(NMP_IO1(noahmpio, NMPIO_lai, _f, i), 1000.0f), nmp_maxk_float(NMP_IO1(noahmpio, NMPIO_sla_table, _f, NMP_IO1(noahmpio, NMPIO_ivgtyp, _i, i)), 1.0f));
+        NMP_IO1(noahmpio, NMPIO_stmassxy, _f, i) = NMP_FDIV(NMP_FMUL(NMP_IO1(noahmpio, NMPIO_xsaixy, _f, i), 1000.0f), 3.0f);
+        NMP_IO1(noahmpio, NMPIO_rtmassxy, _f, i) = 500.0f;
+        NMP_IO1(noahmpio, NMPIO_woodxy, _f, i) = 500.0f;
+        NMP_IO1(noahmpio, NMPIO_stblcpxy, _f, i) = 1000.0f;
+        NMP_IO1(noahmpio, NMPIO_fastcpxy, _f, i) = 1000.0f;
+        NMP_IO1(noahmpio, NMPIO_grainxy, _f, i) = 1.00000001e-10f;
+        NMP_IO1(noahmpio, NMPIO_gddxy, _f, i) = ((float)(0));
+        if ((noahmpio.s.iopt_crop == 1)) {
+          NMP_IO1(noahmpio, NMPIO_cropcat, _i, i) = noahmpio.s.default_crop_table;
+          if ((NMP_IO2(noahmpio, NMPIO_croptype, _f, i, 5) >= 0.5f)) {
+            NMP_IO1(noahmpio, NMPIO_rtmassxy, _f, i) = 0.0f;
+            NMP_IO1(noahmpio, NMPIO_woodxy, _f, i) = 0.0f;
+            if ((((NMP_IO2(noahmpio, NMPIO_croptype, _f, i, 1) > NMP_IO2(noahmpio, NMPIO_croptype, _f, i, 2)) && (NMP_IO2(noahmpio, NMPIO_croptype, _f, i, 1) > NMP_IO2(noahmpio, NMPIO_croptype, _f, i, 3))) && (NMP_IO2(noahmpio, NMPIO_croptype, _f, i, 1) > NMP_IO2(noahmpio, NMPIO_croptype, _f, i, 4)))) {
+              NMP_IO1(noahmpio, NMPIO_cropcat, _i, i) = 1;
+              NMP_IO1(noahmpio, NMPIO_lfmassxy, _f, i) = NMP_FDIV(NMP_IO1(noahmpio, NMPIO_lai, _f, i), 0.0149999997f);
+              NMP_IO1(noahmpio, NMPIO_stmassxy, _f, i) = NMP_FDIV(NMP_IO1(noahmpio, NMPIO_xsaixy, _f, i), 0.00300000003f);
+            } else if ((((NMP_IO2(noahmpio, NMPIO_croptype, _f, i, 2) > NMP_IO2(noahmpio, NMPIO_croptype, _f, i, 1)) && (NMP_IO2(noahmpio, NMPIO_croptype, _f, i, 2) > NMP_IO2(noahmpio, NMPIO_croptype, _f, i, 3))) && (NMP_IO2(noahmpio, NMPIO_croptype, _f, i, 2) > NMP_IO2(noahmpio, NMPIO_croptype, _f, i, 4)))) {
+              NMP_IO1(noahmpio, NMPIO_cropcat, _i, i) = 2;
+              NMP_IO1(noahmpio, NMPIO_lfmassxy, _f, i) = NMP_FDIV(NMP_IO1(noahmpio, NMPIO_lai, _f, i), 0.0299999993f);
+              NMP_IO1(noahmpio, NMPIO_stmassxy, _f, i) = NMP_FDIV(NMP_IO1(noahmpio, NMPIO_xsaixy, _f, i), 0.00300000003f);
+            } else {
+              NMP_IO1(noahmpio, NMPIO_cropcat, _i, i) = noahmpio.s.default_crop_table;
+              NMP_IO1(noahmpio, NMPIO_lfmassxy, _f, i) = NMP_FDIV(NMP_IO1(noahmpio, NMPIO_lai, _f, i), 0.0350000001f);
+              NMP_IO1(noahmpio, NMPIO_stmassxy, _f, i) = NMP_FDIV(NMP_IO1(noahmpio, NMPIO_xsaixy, _f, i), 0.00300000003f);
+            }
+          }
+        }
+        if (((noahmpio.s.iopt_irr >= 1) && (noahmpio.s.iopt_irr <= 3))) {
+          if (((noahmpio.s.iopt_irrm == 0) || (noahmpio.s.iopt_irrm == 1))) {
+            NMP_IO1(noahmpio, NMPIO_irnumsi, _i, i) = 0;
+            NMP_IO1(noahmpio, NMPIO_irwatsi, _f, i) = 0.0f;
+            NMP_IO1(noahmpio, NMPIO_ireloss, _f, i) = 0.0f;
+            NMP_IO1(noahmpio, NMPIO_irrsplh, _f, i) = 0.0f;
+          } else if (((noahmpio.s.iopt_irrm == 0) || (noahmpio.s.iopt_irrm == 2))) {
+            NMP_IO1(noahmpio, NMPIO_irnummi, _i, i) = 0;
+            NMP_IO1(noahmpio, NMPIO_irwatmi, _f, i) = 0.0f;
+            NMP_IO1(noahmpio, NMPIO_irmivol, _f, i) = 0.0f;
+          } else if (((noahmpio.s.iopt_irrm == 0) || (noahmpio.s.iopt_irrm == 3))) {
+            NMP_IO1(noahmpio, NMPIO_irnumfi, _i, i) = 0;
+            NMP_IO1(noahmpio, NMPIO_irwatfi, _f, i) = 0.0f;
+            NMP_IO1(noahmpio, NMPIO_irfivol, _f, i) = 0.0f;
+          }
+        }
+      }
+    } }
+    NMP_IO1(noahmpio, NMPIO_zsoil, _f, 1) = (-NMP_IO1(noahmpio, NMPIO_dzs, _f, 1));
+    { int _n20 = ((noahmpio.s.nsoil) - (2) + (1)) / (1);
+    for (ns = 2; _n20 > 0; --_n20, ns += 1) {
+      NMP_IO1(noahmpio, NMPIO_zsoil, _f, ns) = NMP_FSUB(NMP_IO1(noahmpio, NMPIO_zsoil, _f, (ns - 1)), NMP_IO1(noahmpio, NMPIO_dzs, _f, ns));
+    } }
+    nmp_noahmpsnowinitmain__col(noahmpio, pools, g, icol, nmp_stop);
+    if (nmp_stop) return;
+    if ((noahmpio.s.iopt_runsub == 5)) {
+      noahmpio.s.stepwtd = nmp_nint_f(NMP_FDIV(NMP_FMUL(noahmpio.s.wtddt, 60.0f), noahmpio.s.dtbl));
+      noahmpio.s.stepwtd = nmp_maxk_int(noahmpio.s.stepwtd, 1);
+    }
   }
 }
 
@@ -7286,6 +8610,93 @@ NMP_DEVICE void nmp_snowwatermainglacier(NoahmpType& noahmp) {
     noahmp.water.state.snowdepth = 0.0f;
     noahmp.water.state.snowwaterequiv = 0.0f;
   }
+}
+
+NMP_DEVICE void nmp_noahmpsnowinitmain__one(NoahmpIOType& noahmpio, const NmpPools& pools, const NmpGlue& g, int icol, int& nmp_stop) {
+  int i = 0;
+  int its = 0;
+  int ite = 0;
+  int iz = 0;
+  float dzsno[3] = {0};
+  float dzsnso[7] = {0};
+  its = noahmpio.s.its;
+  ite = noahmpio.s.ite;
+}
+
+NMP_DEVICE void nmp_noahmpsnowinitmain__col(NoahmpIOType& noahmpio, const NmpPools& pools, const NmpGlue& g, int icol, int& nmp_stop) {
+  int i = 0;
+  int its = 0;
+  int ite = 0;
+  int iz = 0;
+  float dzsno[3] = {0};
+  float dzsnso[7] = {0};
+  its = noahmpio.s.its;
+  ite = noahmpio.s.ite;
+  { int _n2 = ((icol) - (icol) + (1)) / (1);
+  for (i = icol; _n2 > 0; --_n2, i += 1) {
+    if ((NMP_IO1(noahmpio, NMPIO_snowh, _f, i) < 0.0250000004f)) {
+      NMP_IO1(noahmpio, NMPIO_isnowxy, _i, i) = 0;
+      for (int _e3 = 0; _e3 <= (0) - (((-noahmpio.s.nsnow) + 1)); ++_e3) {
+        dzsno[(((((-noahmpio.s.nsnow) + 1))+_e3)-(-2))] = 0.0f;
+      }
+    } else {
+      if (((NMP_IO1(noahmpio, NMPIO_snowh, _f, i) >= 0.0250000004f) && (NMP_IO1(noahmpio, NMPIO_snowh, _f, i) <= 0.0500000007f))) {
+        NMP_IO1(noahmpio, NMPIO_isnowxy, _i, i) = (-1);
+        dzsno[((0)-(-2))] = NMP_IO1(noahmpio, NMPIO_snowh, _f, i);
+      } else if (((NMP_IO1(noahmpio, NMPIO_snowh, _f, i) > 0.0500000007f) && (NMP_IO1(noahmpio, NMPIO_snowh, _f, i) <= 0.100000001f))) {
+        NMP_IO1(noahmpio, NMPIO_isnowxy, _i, i) = (-2);
+        dzsno[(((-1))-(-2))] = NMP_FDIV(NMP_IO1(noahmpio, NMPIO_snowh, _f, i), 2.0f);
+        dzsno[((0)-(-2))] = NMP_FDIV(NMP_IO1(noahmpio, NMPIO_snowh, _f, i), 2.0f);
+      } else if (((NMP_IO1(noahmpio, NMPIO_snowh, _f, i) > 0.100000001f) && (NMP_IO1(noahmpio, NMPIO_snowh, _f, i) <= 0.25f))) {
+        NMP_IO1(noahmpio, NMPIO_isnowxy, _i, i) = (-2);
+        dzsno[(((-1))-(-2))] = 0.0500000007f;
+        dzsno[((0)-(-2))] = NMP_FSUB(NMP_IO1(noahmpio, NMPIO_snowh, _f, i), dzsno[(((-1))-(-2))]);
+      } else if (((NMP_IO1(noahmpio, NMPIO_snowh, _f, i) > 0.25f) && (NMP_IO1(noahmpio, NMPIO_snowh, _f, i) <= 0.449999988f))) {
+        NMP_IO1(noahmpio, NMPIO_isnowxy, _i, i) = (-3);
+        dzsno[(((-2))-(-2))] = 0.0500000007f;
+        dzsno[(((-1))-(-2))] = NMP_FMUL(0.5f, NMP_FSUB(NMP_IO1(noahmpio, NMPIO_snowh, _f, i), dzsno[(((-2))-(-2))]));
+        dzsno[((0)-(-2))] = NMP_FMUL(0.5f, NMP_FSUB(NMP_IO1(noahmpio, NMPIO_snowh, _f, i), dzsno[(((-2))-(-2))]));
+      } else if ((NMP_IO1(noahmpio, NMPIO_snowh, _f, i) > 0.449999988f)) {
+        NMP_IO1(noahmpio, NMPIO_isnowxy, _i, i) = (-3);
+        dzsno[(((-2))-(-2))] = 0.0500000007f;
+        dzsno[(((-1))-(-2))] = 0.200000003f;
+        dzsno[((0)-(-2))] = NMP_FSUB(NMP_FSUB(NMP_IO1(noahmpio, NMPIO_snowh, _f, i), dzsno[(((-1))-(-2))]), dzsno[(((-2))-(-2))]);
+      } else {
+        /* print*, dropped */
+        if (nmp_stop == 0) nmp_stop = 2050449;   // noahmpsnowinitmod:90 STOP
+        return;
+      }
+    }
+    for (int _e4 = 0; _e4 <= (0) - (((-noahmpio.s.nsnow) + 1)); ++_e4) {
+      NMP_IO2(noahmpio, NMPIO_tsnoxy, _f, i, (((-noahmpio.s.nsnow) + 1))+_e4) = 0.0f;
+    }
+    for (int _e5 = 0; _e5 <= (0) - (((-noahmpio.s.nsnow) + 1)); ++_e5) {
+      NMP_IO2(noahmpio, NMPIO_snicexy, _f, i, (((-noahmpio.s.nsnow) + 1))+_e5) = 0.0f;
+    }
+    for (int _e6 = 0; _e6 <= (0) - (((-noahmpio.s.nsnow) + 1)); ++_e6) {
+      NMP_IO2(noahmpio, NMPIO_snliqxy, _f, i, (((-noahmpio.s.nsnow) + 1))+_e6) = 0.0f;
+    }
+    { int _n8 = ((0) - ((NMP_IO1(noahmpio, NMPIO_isnowxy, _i, i) + 1)) + (1)) / (1);
+    for (iz = (NMP_IO1(noahmpio, NMPIO_isnowxy, _i, i) + 1); _n8 > 0; --_n8, iz += 1) {
+      NMP_IO2(noahmpio, NMPIO_tsnoxy, _f, i, iz) = NMP_IO1(noahmpio, NMPIO_tgxy, _f, i);
+      NMP_IO2(noahmpio, NMPIO_snliqxy, _f, i, iz) = 0.0f;
+      NMP_IO2(noahmpio, NMPIO_snicexy, _f, i, iz) = NMP_FMUL(NMP_FMUL(1.0f, dzsno[((iz)-(-2))]), NMP_FDIV(NMP_IO1(noahmpio, NMPIO_snow, _f, i), NMP_IO1(noahmpio, NMPIO_snowh, _f, i)));
+    } }
+    { int _n10 = ((0) - ((NMP_IO1(noahmpio, NMPIO_isnowxy, _i, i) + 1)) + (1)) / (1);
+    for (iz = (NMP_IO1(noahmpio, NMPIO_isnowxy, _i, i) + 1); _n10 > 0; --_n10, iz += 1) {
+      dzsnso[((iz)-(-2))] = (-dzsno[((iz)-(-2))]);
+    } }
+    dzsnso[((1)-(-2))] = NMP_IO1(noahmpio, NMPIO_zsoil, _f, 1);
+    { int _n12 = ((noahmpio.s.nsoil) - (2) + (1)) / (1);
+    for (iz = 2; _n12 > 0; --_n12, iz += 1) {
+      dzsnso[((iz)-(-2))] = NMP_FSUB(NMP_IO1(noahmpio, NMPIO_zsoil, _f, iz), NMP_IO1(noahmpio, NMPIO_zsoil, _f, (iz - 1)));
+    } }
+    NMP_IO2(noahmpio, NMPIO_zsnsoxy, _f, i, (NMP_IO1(noahmpio, NMPIO_isnowxy, _i, i) + 1)) = dzsnso[(((NMP_IO1(noahmpio, NMPIO_isnowxy, _i, i) + 1))-(-2))];
+    { int _n14 = ((noahmpio.s.nsoil) - ((NMP_IO1(noahmpio, NMPIO_isnowxy, _i, i) + 2)) + (1)) / (1);
+    for (iz = (NMP_IO1(noahmpio, NMPIO_isnowxy, _i, i) + 2); _n14 > 0; --_n14, iz += 1) {
+      NMP_IO2(noahmpio, NMPIO_zsnsoxy, _f, i, iz) = NMP_FADD(NMP_IO2(noahmpio, NMPIO_zsnsoxy, _f, i, (iz - 1)), dzsnso[((iz)-(-2))]);
+    } }
+  } }
 }
 
 NMP_DEVICE void nmp_soildiffusivityconductivityopt2(NoahmpType& noahmp, float& soilwatdiffusivity, float& soilwatconductivity, float soilmoisture, float soilice, int indlayer) {
