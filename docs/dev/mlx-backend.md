@@ -667,7 +667,10 @@ With `--translate-only` the census leaves `WOOF_BACKEND` as the host has it.
   census lists because it leaves `WOOF_BACKEND` as Linux has it. Under
   `WOOF_BACKEND=mlx` (and `host`) the column graph takes the single-lane
   plume routine instead (`smoke_9652bbf._single_lane_plumes`), which has
-  no barrier, so RRFS smoke runs on Metal. Under strict numerics
+  no barrier, so RRFS smoke runs on Metal. Its unit builds its device
+  functions out of line there (`INLINE_POLICY_BY_KERNEL`): fully inlined,
+  the column phases wrote NaN into an input and left the dust,
+  anthropogenic, deposition and visibility outputs wrong. Under strict numerics
   `components/hex/tests/test_rrfs_smoke_device_words_gpu.py` holds it to
   CUDA's words, over four driver calls of the default row's graph (SMOKE
   5d2c71e2) on a 192-column tile with fires, plume rise, dust and

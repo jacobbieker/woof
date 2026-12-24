@@ -7203,7 +7203,10 @@ on it:
   - RRFS smoke and dust (the default row's SMOKE 5d2c71e2 graph) runs on
     Metal. Its column graph solves each fire's plume rise in one lane there
     (CUDA uses a master lane and 32 level workers on a counted barrier,
-    which Metal lacks), with the same arithmetic and loop order. Under strict
+    which Metal lacks), with the same arithmetic and loop order, and its
+    unit is built with its device functions out of line (fully inlined,
+    Metal's compiler gave wrong dust, deposition and visibility words and
+    NaN). Under strict
     numerics every word of four driver calls on a 192-column tile with
     fires, plume rise, dust and deposition equals CUDA's
     (`components/hex/tests/test_rrfs_smoke_device_words_gpu.py`). The host
