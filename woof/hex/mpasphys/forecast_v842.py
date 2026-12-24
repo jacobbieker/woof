@@ -1208,8 +1208,7 @@ def write_default_streams(layout: Any, path: Path, *, history_minutes: float | N
     Registry lists the PV diagnostics (ertel_pv ... iLev_DT; at 1d6e370e also the depv_dt_*/dtheta_dt_mp budget) in
     its default output stream, the RRFS route ports no mpas_pv_diagnostics, so every suite-named run with no deck
     refused at its first write ("MPAS output fields lack computed authority").  A run that names its streams file is
-    still held to
-    every field it lists.
+    still held to every field it lists.
 
     A member whose Registry dimensions include one of length zero in this run is left out of every default stream:
     no NetCDF file holds a zero-length dimension other than the unlimited one.  THE BREAKAGE IT PREVENTS (same run):
