@@ -46,7 +46,9 @@ endorse or promote a product.
 | `woof_noahmp_v5/column.py` | that step on the GPU: CUDA through NVRTC, Metal through woof's translator | present |
 | `oracle/` | the gfortran oracle (physics_noahmp at the native library's flags), its harness and cases | present |
 | `tests/` | the grades, and fixtures the oracle wrote | present |
-| `noahmp_v842` | the hex MPAS v8.4.2 suite route's (R2) resident binding | not yet ported |
+| `tools/mpas_glue.py`, `tools/translate_init.py` | MPAS's Noah-MP glue (driver_lsm_noahmp, init_lsm_noahmp) and the host init's generator | present |
+| `woof_noahmp_v5/host_init.py`, `kernels/noahmp_v5_init.py`, `data/NoahmpTable.TBL` | NoahmpIOVarInitDefault and NoahmpReadTable on the host, and UCAR's table | present |
+| `woof_noahmp_v5/noahmp_v842.py` (`noahmp_v842`) | the hex MPAS v8.4.2 suite route's (R2) resident binding | present |
 | `urban_v842` | the urban canopy that composes with it | not yet ported |
 | `rrfs.noahmp` | the RRFS fork's Noah-MP v5.0 | not yet ported |
 
@@ -55,8 +57,8 @@ literals); it changes nothing there, and tests/test_chem_f2cu_outputs_regenerate
 generates to its committed bytes.  The fixtures and the generated header are derived from UCAR's code and are under
 its terms with the rest of this directory.
 
-Until a port is present, `config_lsm_backend='hex-cuda'` with `sf_noahmp` is refused by name, and the native-cpu
-backend runs Noah-MP from the user's own MPAS build (`woof hex physics-resources build --licence-opt-in
-ucar-noahmp`), as without this package.
+With the opt-in, `config_lsm_backend='hex-cuda'` with `sf_noahmp` runs `noahmp_v842` on the R2 resident path; a tree
+without this package refuses it by name, and the native-cpu backend runs Noah-MP from the user's own MPAS build
+(`woof hex physics-resources build --licence-opt-in ucar-noahmp`), as without this package.
 
 Each ported file names the upstream file it transcribes and keeps UCAR's terms; none of it is Apache-2.0.

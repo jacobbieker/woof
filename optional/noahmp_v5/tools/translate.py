@@ -1728,8 +1728,12 @@ def main(argv):
     prologue, column = driver_routines(program)
     program.routines[prologue.name] = prologue
     program.routines[column.name] = column
-    tr.translate_all(entries + [prologue.name, column.name])
-    text = PRELUDE + "\n" + tr.emit_structs() + "\n" + HELPERS + "\n"
+    import mpas_glue
+    glue = mpas_glue.Glue(program, root)
+    tr = mpas_glue.GlueTranslator(program, glue)
+    tr.translate_all(entries + [prologue.name, column.name] + mpas_glue.entries())
+    glue.keep_used("\n".join(tr.functions.values()))
+    text = PRELUDE + "\n" + tr.emit_structs() + "\n" + glue.emit_types() + "\n" + glue.table() + "\n" + HELPERS + "\n"
     text += "\n".join(tr.prototypes[k] for k in sorted(tr.prototypes) if not tr.prototypes[k].startswith("NMP_DEVICE static"))
     text += "\n\n" + "\n\n".join(v for k, v in sorted(tr.prototypes.items()) if v.startswith("NMP_DEVICE static"))
     text += "\n\n" + "\n".join(tr.functions[k] for k in tr.reached)

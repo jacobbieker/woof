@@ -1,0 +1,145 @@
+# WOOF-OPTIN: noahmp-v5
+"""MPAS's Noah-MP glue on the device against MPAS v8.4.2's own, word for word (UCAR's Noah-MP terms).
+
+THE BREAKAGES THESE PREVENT
+---------------------------
+1. init_lsm_noahmp or driver_lsm_noahmp on the device (woof_noahmp_v5.noahmp_v842: the host's NoahmpIO from
+   NoahmpIOVarInitDefault and NoahmpReadTable, then the translated noahmp_init / NoahmpInitMain /
+   NoahmpSnowInitMain, lsm_noahmp_fromMPAS, NoahmpDriverMain and lsm_noahmp_toMPAS) leaves a NoahmpIO word or a
+   pool word that MPAS's own code, compiled by gfortran at the native flags, would not.
+2. The pool arenas (gather before a call, scatter of the fields the glue writes after) lose or move a word.
+
+The fixtures (glue_fixtures/<case>) are calls of oracle/glue_case.py on 64 x1.2562 cells (glacier, snow, sea ice,
+land and open water, by a fixed rule) under MPAS's defaults and three option rows, with the oracle's words from
+oracle/replay.py (nmp_glue_oracle, oracle/build_glue.py).  Device only (CUDA, or Metal through woof's translator):
+the host build is graded the same way by running glue_case.py with WOOF_BACKEND=host and replay.py.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+HERE = Path(__file__).resolve().parent
+PACKAGE = HERE.parent
+sys.path.insert(0, str(PACKAGE / "oracle"))
+sys.path.insert(0, str(PACKAGE))
+import dump  # noqa: E402
+
+FIXTURES = HERE / "glue_fixtures"
+CASES = sorted(p.name for p in FIXTURES.iterdir() if p.is_dir())
+SCRATCH = ("i", "j", "ice")
+
+
+@pytest.fixture(autouse=True)
+def _registries(monkeypatch):
+    """Importing noahmp_v842 registers sf_noahmp with the resident slot and the framework's init (as the licence
+    gate's load does): keep that inside each test, so the rest of the session sees woof's own tables."""
+    from woof.hex.mpasphys import framework_init_v842, resident_v842
+    monkeypatch.setattr(resident_v842, "RESIDENT_SCHEMES", dict(resident_v842.RESIDENT_SCHEMES))
+    monkeypatch.setattr(framework_init_v842, "LAND_SURFACE_INITIALIZERS",
+                        dict(framework_init_v842.LAND_SURFACE_INITIALIZERS))
+    yield
+    for name in ("woof_noahmp_v5.noahmp_v842",):
+        sys.modules.pop(name, None)
+
+
+def _device():
+    from woof import backend
+    if backend.active() not in ("cuda", "mlx"):
+        pytest.skip("the glue runs on the device (WOOF_BACKEND=cuda or mlx)")
+    import cupy as cp
+    return cp
+
+
+def _pools(path, values):
+    """A fixture's pools as the port binds them: NMPPOOL_ id -> array (qv's plane of state/scalars)."""
+    from woof_noahmp_v5 import noahmp_v842 as port
+    members = dump.read(path)
+    table = port.glue_table()
+    out = {}
+    for ident, row in table["pools"].items():
+        name = f"{row['pool']}/{row['field']}" + (f"/{row['component']}" if row["component"] else "")
+        if name in members:
+            out[ident] = np.asfortranarray(np.asarray(members[name].value))
+    return out
+
+
+def _fortran_pools(path, values):
+    from replay import ported_pools
+    return ported_pools(dump.read(path), values)
+
+
+def _ours(fields):
+    from woof_noahmp_v5 import noahmp_v842 as port
+    table = port.glue_table()
+    out = {}
+    for ident, a in fields.items():
+        row = table["pools"][ident]
+        name = f"{row['pool']}/{row['field']}" + (f"/{row['component']}" if row["component"] else "")
+        host = np.asarray(a) if isinstance(a, np.ndarray) else __import__("cupy").asnumpy(a)
+        out[name] = dump.Member(name, 1 if row["kind"] == "f" else 0, [1] * host.ndim, host)
+    return out
+
+
+@pytest.mark.parametrize("case", CASES)
+def test_the_glue_gives_mpas_words_on_the_device(case):
+    cp = _device()
+    from woof_noahmp_v5 import noahmp_v842 as port
+    directory = FIXTURES / case
+    init = json.loads((directory / "init000000-before.settings.json").read_text())
+    configs = {f"config_noahmp_{k}": v for k, v in init["options"].items()}
+    configs.update(config_do_restart=bool(init["config_do_restart"]),
+                   config_urban_physics=bool(init["config_urban_physics"]),
+                   config_microp_scheme=init["config_microp_scheme"],
+                   config_convection_scheme=init["config_convection_scheme"], __index_qv=int(init["index_qv"]))
+    host = _pools(directory / "init000000-before.pools.dump.gz", init)
+    table = port.glue_table()
+
+    def get(pool, field):
+        for ident, row in table["pools"].items():
+            if row["pool"] == pool and row["field"] == field and ident in host:
+                return host[ident]
+        return None
+
+    calendar = {k: init[k] for k in ("year", "month", "day", "curr_julday")}
+    state = port.init_lsm_noahmp(get, configs, dims=init["dims"], llanduse=init["llanduse"],
+                                 dt=np.float32(init["dt"]), calendar=calendar,
+                                 xice_threshold=np.float32(init["xice_threshold"]), cp=cp)
+    differ = dump.compare(dump.read(directory / "init000000-fortran.noahmpio.dump.gz"), state.members(),
+                          skip=SCRATCH, zero_sign=False)
+    assert not differ, f"init NoahmpIO: {differ}"
+    differ = dump.compare(_fortran_pools(directory / "init000000-fortran.pools.dump.gz", init),
+                          _ours({k: v for k, v in host.items() if k in port.glue_table()["reads"]["noahmp_init"]}),
+                          zero_sign=False)
+    assert not differ, f"init pools: {differ}"
+    steps = sorted(p.name.split("-")[0] for p in directory.glob("step*-before.settings.json"))
+    assert steps, "a fixture has its land-surface steps"
+    for tag in steps:
+        values = json.loads((directory / f"{tag}-before.settings.json").read_text())
+        fields = {k: cp.asarray(v) for k, v in _pools(directory / f"{tag}-before.pools.dump.gz", values).items()}
+        stops = port.driver_lsm_noahmp(state, fields, values)
+        assert int(cp.asnumpy(stops).max()) == 0
+        differ = dump.compare(dump.read(directory / f"{tag}-fortran.noahmpio.dump.gz"), state.members(),
+                              skip=SCRATCH, zero_sign=False)
+        assert not differ, f"{tag} NoahmpIO: {differ}"
+        differ = dump.compare(_fortran_pools(directory / f"{tag}-fortran.pools.dump.gz", values), _ours(fields),
+                              zero_sign=False)
+        assert not differ, f"{tag} pools: {differ}"
+
+
+def test_the_glue_table_names_what_mpas_binds():
+    from woof_noahmp_v5 import noahmp_v842 as port
+    table = port.glue_table()
+    written = set(table["written"]["lsm_noahmp_tompas"])
+    # toMPAS writes back every Noah-MP pool field and the surface fields MPAS's later schemes read
+    for field in ("skintemp", "smois", "tslb", "sh2o", "snow", "snowh", "snowc"):
+        assert f"NMPPOOL_sfc_input_{field}" in written
+    for field in ("hfx", "qfx", "lh", "qsfc", "sfc_albedo", "sfc_emiss", "z0", "znt"):
+        assert f"NMPPOOL_diag_physics_{field}" in written
+    assert {"NMPPOOL_output_noahmp_t2mxy", "NMPPOOL_output_noahmp_q2mxy"} <= written
+    assert not table["written"]["lsm_noahmp_frommpas"], "fromMPAS only reads the pools"
+    assert "NMPPOOL_state_scalars_index_qv" in table["reads"]["lsm_noahmp_frommpas"]
