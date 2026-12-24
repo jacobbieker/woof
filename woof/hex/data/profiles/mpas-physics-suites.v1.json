@@ -6530,9 +6530,9 @@
     },
     "default_streams_omit": {
       "output": {
-        "fields": ["ertel_pv", "u_pv", "v_pv", "theta_pv", "vort_pv", "iLev_DT"],
-        "reason": "The fork Registry lists mpas_pv_diagnostics' fields in its default output stream; this route ports no PV diagnostics, and RRFS's operational deck (rrfs-workflow parm stream_list.atmosphere.output, the deck route's list) writes none of them. Named gap: PV on the RRFS route (owner: RRFS integrator); a deck that lists them is still refused by name.",
-        "source": "MPAS-Model-rrfs@1d6e370e src/core_atmosphere/Registry.xml:904-968 (output stream lists ertel_pv); hexcore.mpasphys.rrfs.output_diagnostics_rrfs.ForkOutputDiagnostics.produced (no PV)"
+        "fields": ["ertel_pv", "u_pv", "v_pv", "theta_pv", "vort_pv", "iLev_DT", "depv_dt_lw", "depv_dt_sw", "depv_dt_bl", "depv_dt_cu", "depv_dt_mix", "dtheta_dt_mp", "depv_dt_mp", "depv_dt_diab", "depv_dt_fric", "depv_dt_diab_pv", "depv_dt_fric_pv"],
+        "reason": "The fork Registry lists mpas_pv_diagnostics' fields and their tendency budget in its default output stream; this route ports no PV diagnostics (no dycore dtheta_dt_mix, tend_u_phys or PV budget), so every suite-named run with no deck refused at its first write. NAMED DEPARTURE: RRFS's operational decks for this pin's suites (rrfs-workflow 08eee4ce fix/stream_list/convection_permitting and mesoscale_reference stream_list.atmosphere.output) do write ertel_pv, u_pv, v_pv, theta_pv, vort_pv and the 11 budget fields; this route leaves them out until it computes them. Named gap: PV on the RRFS route (owner: RRFS integrator); a deck that lists them is still refused by name.",
+        "source": "MPAS-Model-rrfs@1d6e370e src/core_atmosphere/Registry.xml:967-985 (output stream lists ertel_pv ... depv_dt_fric_pv); rrfs-workflow@08eee4ce fix/stream_list/convection_permitting/stream_list.atmosphere.output; hexcore.mpasphys.rrfs.output_diagnostics_rrfs.ForkOutputDiagnostics.produced (no PV)"
       }
     },
     "framework": {
