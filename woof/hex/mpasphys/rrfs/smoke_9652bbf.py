@@ -6284,6 +6284,24 @@ NO_CUPY_COLUMN_INCLUDES = ('-I@SITE@/cupy/_core/include/cupy/_cccl/cub', '-I@SIT
                            '-I@SITE@/nvidia/cuda_runtime/include')
 
 
+def _upload_descriptor(cp, descriptor):
+    """The packed argument descriptors on the device.
+
+    CUDA takes the structured array as is. The facade backends (Metal, host)
+    hold plain numeric dtypes only, so they take its bytes: the kernels read
+    the same 72-byte records through the same pointer."""
+    from woof import backend
+    if backend.requested() in backend.FACADE_BACKENDS:
+        return cp.asarray(np.ascontiguousarray(descriptor).view(np.uint8))
+    return cp.asarray(descriptor)
+
+
+def _download_descriptor(device_descriptor):
+    """The device descriptors back as structured records (see _upload_descriptor)."""
+    host = device_descriptor.get()
+    return host if host.dtype == _ARGUMENT_DTYPE else host.view(_ARGUMENT_DTYPE)
+
+
 def _single_lane_plumes():
     """The column routine without the plume's level workers: on AMD (one
     wave64 holds the master and its workers, so a partial-wave barrier can
@@ -6596,7 +6614,7 @@ class SmokeState:
                 descriptor['fvalue'][index] = value
             else:
                 descriptor['ivalue'][index] = value
-        device_descriptor = cp.asarray(descriptor)
+        device_descriptor = _upload_descriptor(cp, descriptor)
         if self.columns:
             # Column tiles in order; a tile runs every phase before the next
             # tile reuses its slots (the phases share a column's scratch).
@@ -6727,7 +6745,7 @@ class SmokeState:
             member = 'fvalue' if kind == 'float' else 'ivalue'
             if action == 'load':
                 descriptor[member][0] = scalar[()]
-        device_descriptor = cp.asarray(descriptor)
+        device_descriptor = _upload_descriptor(cp, descriptor)
         status = cp.empty(1, dtype=cp.int32)
         self._function('sd_capture_storage')((1,), (1,), (
             self._state, np.int32(_STORAGE_SLOTS[label]), np.int32(action == 'export'),
@@ -6738,7 +6756,7 @@ class SmokeState:
             if action == 'load':
                 self._storage_buffers[label] = value
             return value
-        row = device_descriptor.get()[0]
+        row = _download_descriptor(device_descriptor)[0]
         return np.asarray(row['fvalue' if kind == 'float' else 'ivalue'], dtype=dtype)
 
     def advance(self, arguments: dict, *, lower_bounds: dict | None = None,
