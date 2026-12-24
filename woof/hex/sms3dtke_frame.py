@@ -101,6 +101,7 @@ class Sms3dtkeLesV842(ResidentLesV842):
         self.mixed = tuple(i for i, name in enumerate(self.names) if name not in UNMIXED_SCALARS)
         self.held = None
         self.tend_scalars = None
+        self.scalars_due = True
 
     def bind_halo(self, halo, owned_cells):
         raise ValueError("SMS-3DTKE on hex runs on one closed mesh: a partitioned (halo) run is not wired; "
@@ -128,9 +129,10 @@ class Sms3dtkeLesV842(ResidentLesV842):
                 ("qtot", moist.qtot), ("ucell", winds.u_p), ("vcell", winds.v_p)):
             self.set(key, value)
         self.initialized.update(("bv_freq2", "ureconstructzonal", "ureconstructmeridional"))
-        if substep == 1 or self.tend_scalars is None:
-            # As the base frame's tend_scalars: the physics tendency taken at substep 1,
-            # the closure's scalar tendencies accumulated onto it through the step.
+        # As MPAS LES (les_models, scalar_dissipation_3d_les act at dynamics_substep 1 only):
+        # the scalar and TKE tendencies are formed at substep 1 and held through the step.
+        self.scalars_due = substep == 1 or self.tend_scalars is None
+        if self.scalars_due:
             self.tend_scalars = cp.array(sources.scalars, copy=True)
         f["tend_u_euler"].fill(0)
         self.dispatch("calculate_n2")
@@ -188,7 +190,7 @@ class Sms3dtkeLesV842(ResidentLesV842):
         k.implicit_scalar(h["theta_m"], tt, kind=2, **common)
         it = self.names.index("tke")
         target = self.tend_scalars
-        for i in self.mixed:
+        for i in (self.mixed if self.scalars_due else ()):
             var = h["tke"] if i == it else cp.ascontiguousarray(h["scalars"][i])
             tend = cp.ascontiguousarray(target[i, :, :nc])
             if i == it:

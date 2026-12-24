@@ -2314,12 +2314,14 @@ Evidence so far:
 - Frame tests, with MPAS's own dissipation routines stubbed, check that K
   reaches the frame, TKE is clamped to [0, tke_upper_bound], unmixed scalars
   and padding are untouched, a vertically uniform scalar conserves under the
-  horizontal diffusion, and scalar tendencies accumulate across dynamics
-  substeps as the MPAS LES frame's do.
+  horizontal diffusion, and scalar and TKE tendencies are formed at dynamics
+  substep 1 and held, as MPAS LES forms them.
 
-Refused: exact mode, a running PBL scheme, `--les-surface specified` (the
-closure reads the run's surface layer) and partitioned (halo) runs. Scalars
-are always mixed; `config_mix_scalars` is not read.
+Refused: exact mode, a running PBL scheme, `--les-surface specified` and its
+flux and drag flags (the closure reads ust, hfx, qfx, br, rmol and wspd from
+the run's surface layer), and partitioned (halo) runs. `--les-surface none`
+and `varying` are accepted and mean the same here. Scalars are always mixed;
+`config_mix_scalars` is not read.
 
 Not yet shown:
 - a forecast run through the door, the ArWen driver or the MPAS suite runtime

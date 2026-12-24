@@ -146,8 +146,8 @@ def test_frame_runs_the_closure_and_returns_the_dycore_strides(mesh, geom, padde
     assert receipt["model"] == "sms_3dtke" and receipt["mpas_option"] is False
 
 
-def test_scalar_tendencies_accumulate_as_the_base_frame_does(mesh, geom):
-    """substep 1 takes the physics tendency; later substeps add onto the held sum."""
+def test_scalar_tendencies_are_formed_at_substep_one_and_held(mesh, geom):
+    """As MPAS LES: les_models and scalar_dissipation_3d_les act at dynamics_substep 1 only."""
     les, nc, ne = _frame(mesh, geom, [])
     state, saved, diag, winds, col, rdzw = _inputs(mesh, nc, ne, False, np.random.default_rng(2))
     les.vertical1d.update(rdzw=_d(rdzw), rdzu=_d(np.r_[rdzw[0], 2 / (1 / rdzw[1:] + 1 / rdzw[:-1]), rdzw[-1]]))
@@ -164,9 +164,9 @@ def test_scalar_tendencies_accumulate_as_the_base_frame_does(mesh, geom):
     one = step(1, SimpleNamespace(scalars=physics.copy()))
     increment = one - _h(physics)
     assert np.abs(increment).max() > 0
-    # A fresh physics array at substep 2 does not reset the sum (the base frame reads it only at substep 1).
-    two = step(2, SimpleNamespace(scalars=physics.copy()))
-    np.testing.assert_allclose(two - one, increment, rtol=1e-4, atol=1e-6 * np.abs(increment).max())
+    # Substep 2 hands back the substep-1 tendency, whatever array it is given.
+    two = step(2, SimpleNamespace(scalars=cp.zeros_like(physics)))
+    np.testing.assert_array_equal(two, one)
     # The next step's substep 1 starts again from its physics tendency.
     again = step(1, SimpleNamespace(scalars=physics.copy()))
     np.testing.assert_allclose(again, one, rtol=1e-5, atol=1e-6 * np.abs(one).max())

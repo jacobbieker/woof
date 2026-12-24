@@ -68,9 +68,11 @@ Also refused: `--les-surface specified` / `config_les_surface = 'specified'`
 (the closure reads ust, hfx, qfx, br, rmol and wspd from the run's surface
 layer) and a partitioned run (the implicit and scalar tendencies are not
 exchanged across a halo). Scalars are always mixed, as WRF mixes them under
-`km_opt = 5`; `config_mix_scalars` is not read. Scalar tendencies follow the
-MPAS LES frame: the physics tendency is taken at dynamics substep 1 and the
-closure's tendencies accumulate onto it through the step.
+`km_opt = 5`; `config_mix_scalars` is not read. Scalar tendencies follow
+MPAS LES (`les_models` and `scalar_dissipation_3d_les` act at dynamics
+substep 1 only): the scalar and TKE tendencies are formed at substep 1 on
+top of the physics tendency and held through the step; u, w and theta_m
+mixing is formed at every substep's RK stage 1.
 
 No test yet runs the frame's constructor or a forecast through the door,
 the ArWen driver or the MPAS suite runtime; the frame tests stub MPAS's
