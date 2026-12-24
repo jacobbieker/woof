@@ -60062,7 +60062,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "SFIRE on a regular fire grid under a region of the mesh (woof.hex.fire_patch; off by default), on the MPAS suite route, one CUDA card, fixed step: [fire_patch] centre_lat, centre_lon, nx, ny, dx (dy, z0) place the grid; [fire] holds WRF's &fire keys, ifire = 2. The fire's heat and water enter the cells above it; the fire grid goes to fire-patch.nc at the history cadence and into checkpoints, and a resume continues it",
+   "description": "SFIRE on a regular fire grid under a region of the mesh (woof.hex.fire_patch; off by default), on the MPAS suite route, one CUDA card, fixed step: [fire_patch] centre_lat, centre_lon, nx, ny, dx (dy, z0) place the grid; [fire] holds WRF's &fire keys, ifire = 2. The fire's heat and water enter the cells above it; the fire grid goes to fire-patch.nc at the history cadence and into checkpoints, and a resume continues it. [fire] fire_smoke = true (WRF's tracer_opt = 3) emits its bulk smoke into the fire_smoke row of --chemistry-config's wrf_chem chem_sets = \"sfire_smoke\"",
    "gradient": {
     "available": false
    },
@@ -61191,7 +61191,8 @@
    "choices": [
     "off",
     "3d_smagorinsky",
-    "prognostic_tke"
+    "prognostic_tke",
+    "sms_3dtke"
    ],
    "class": "control",
    "conflicts": [],
@@ -61201,7 +61202,7 @@
    },
    "customer": false,
    "default": "off",
-   "description": "MPAS-A v8.4.1 LES closure applied as explicit u/w/theta tendencies at the 2-D Smagorinsky mixing seam: '3d_smagorinsky' (diagnostic K from the 3-D strain and N^2) or 'prognostic_tke' (native 'prognostic_1.5_order', K = c_k l sqrt(e)). Needs --pbl off. The run and its history are labelled les_model=... (default: off)",
+   "description": "MPAS-A v8.4.1 LES closure applied as explicit u/w/theta tendencies at the 2-D Smagorinsky mixing seam: '3d_smagorinsky' (diagnostic K from the 3-D strain and N^2) or 'prognostic_tke' (native 'prognostic_1.5_order', K = c_k l sqrt(e)), or 'sms_3dtke' (WRF 4.8.1 km_opt=5 SMS-3DTKE on the MPAS mesh, a woof extension and not MPAS-A; correct mode only; --physics km_opt=5 selects it). Needs --pbl off. The run and its history are labelled les_model=... (default: off)",
    "gradient": {
     "available": false
    },
@@ -86998,7 +86999,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "SFIRE on a regular fire grid under a region of the mesh (woof.hex.fire_patch; off by default), on the MPAS suite route, one CUDA card, fixed step: [fire_patch] centre_lat, centre_lon, nx, ny, dx (dy, z0) place the grid; [fire] holds WRF's &fire keys, ifire = 2. The fire's heat and water enter the cells above it; the fire grid goes to fire-patch.nc at the history cadence and into checkpoints, and a resume continues it",
+   "description": "SFIRE on a regular fire grid under a region of the mesh (woof.hex.fire_patch; off by default), on the MPAS suite route, one CUDA card, fixed step: [fire_patch] centre_lat, centre_lon, nx, ny, dx (dy, z0) place the grid; [fire] holds WRF's &fire keys, ifire = 2. The fire's heat and water enter the cells above it; the fire grid goes to fire-patch.nc at the history cadence and into checkpoints, and a resume continues it. [fire] fire_smoke = true (WRF's tracer_opt = 3) emits its bulk smoke into the fire_smoke row of --chemistry-config's wrf_chem chem_sets = \"sfire_smoke\"",
    "gradient": {
     "available": false
    },
@@ -88127,7 +88128,8 @@
    "choices": [
     "off",
     "3d_smagorinsky",
-    "prognostic_tke"
+    "prognostic_tke",
+    "sms_3dtke"
    ],
    "class": "control",
    "conflicts": [],
@@ -88137,7 +88139,7 @@
    },
    "customer": false,
    "default": "off",
-   "description": "MPAS-A v8.4.1 LES closure applied as explicit u/w/theta tendencies at the 2-D Smagorinsky mixing seam: '3d_smagorinsky' (diagnostic K from the 3-D strain and N^2) or 'prognostic_tke' (native 'prognostic_1.5_order', K = c_k l sqrt(e)). Needs --pbl off. The run and its history are labelled les_model=... (default: off)",
+   "description": "MPAS-A v8.4.1 LES closure applied as explicit u/w/theta tendencies at the 2-D Smagorinsky mixing seam: '3d_smagorinsky' (diagnostic K from the 3-D strain and N^2) or 'prognostic_tke' (native 'prognostic_1.5_order', K = c_k l sqrt(e)), or 'sms_3dtke' (WRF 4.8.1 km_opt=5 SMS-3DTKE on the MPAS mesh, a woof extension and not MPAS-A; correct mode only; --physics km_opt=5 selects it). Needs --pbl off. The run and its history are labelled les_model=... (default: off)",
    "gradient": {
     "available": false
    },

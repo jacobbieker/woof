@@ -857,7 +857,22 @@ def test_a_route_declared_omission_leaves_the_hex_written_default_stream(tmp_pat
     omit = table['mpasphys_rrfs']['default_streams_omit']
     write_default_streams(layout, tmp_path / 'rrfs' / 'streams.atmosphere', omit=omit)
     assert (tmp_path / 'rrfs' / 'stream_list.atmosphere.output').read_text().split() == ['theta']
-    assert table['mpasphys_rrfs_44c0849']['default_streams_omit'] == omit
+    # Each row omits exactly the PV members its own fork Registry lists in the default output stream: 44c0849 lists
+    # the six PV fields; 1d6e370e also lists the tendency budget (depv_dt_*, dtheta_dt_mp).  THE BREAKAGE THIS
+    # PREVENTS (x1.2562, 2026-12-24): the 1d6e370e row carried 44c0849's six, so every suite-named rrfs_* run with no
+    # deck refused at its first write ("lack computed authority: output: depv_dt_lw, ...").
+    from woof.hex.mpasdiag.pv_v842 import BUDGET_FIELDS, PV_FIELDS
+    pv = set(PV_FIELDS) | set(BUDGET_FIELDS)
+    data = Path(__file__).resolve().parents[1] / '../../woof/hex/data'
+    for row, tree in (('mpasphys_rrfs', 'mpasphys-framework-rrfs'),
+                      ('mpasphys_rrfs_44c0849', 'mpasphys-framework-rrfs-44c0849')):
+        root = ET.parse(data / tree / 'src/core_atmosphere/Registry.xml').getroot()
+        listed = [v.get('name') for s in root.findall('./streams/stream') if s.get('name') == 'output'
+                  for v in s.findall('var')]
+        fields = table[row]['default_streams_omit']['output']['fields']
+        assert sorted(fields) == sorted(name for name in listed if name in pv), row
+    assert len(table['mpasphys_rrfs_44c0849']['default_streams_omit']['output']['fields']) == 6
+    assert len(omit['output']['fields']) == 17
 
 
 def test_a_default_stream_member_with_a_zero_length_dimension_is_left_out(tmp_path):
