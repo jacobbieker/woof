@@ -2349,9 +2349,12 @@ not name it runs exact, so replays of the fork stay word-exact.
 
 The RRFS init and boundaries (`woof hex init --physics-suite hrrrv5` and
 `woof hex lbc --physics-suite hrrrv5`, including its lead stream) take
-`--aerosol-inputs gefs-aerosols`. `woof hex regional` and `woof hex country`
-do not take it yet: they would have to pass it to their init and boundary
-steps. It turns the producer's smoke and dust on
+`--aerosol-inputs gefs-aerosols`, and so do `woof hex regional` and
+`woof hex country`, which pass it to their producer init and boundary steps
+(and refuse it on a suite with no init producer, a region cut from a parent
+run, or a country row with no regional geometry, where nothing would read
+it; a regional rerun does not reuse an init or boundary series made with
+another choice). It turns the producer's smoke and dust on
 in case 7 and case 9 and reads them as ufs-community/MPAS-Model 85a3243e
 (pull request 320) does, from fields in the same intermediates as the
 meteorology (kg/kg, on its levels):
@@ -2377,11 +2380,78 @@ compiled unchanged with the fork's gfortran flags
 three first guesses with negative and signed-zero values, columns
 below the first guess and a non-monotonic column).
 
-Not done: woof does not yet fetch GEFS-Aerosols. Its public output
-(noaa-gefs-pds `chem/pgrb2ap5/gefs.chem.tHHz.a3d_0p50`) is in µg/m3 on 64
-FV3 hybrid levels with no pressure or temperature, so making these
-intermediates needs the hybrid pressures and air density from elsewhere.
-The fork ships no recipe for that step.
+#### WOOF's own GEFS-Aerosols conversion (not the fork's)
+
+The fork ships no recipe that makes these fields, so when an intermediate
+does not carry them, woof makes them itself (`woof/hex/gefs_aerosols.py`,
+table `woof/hex/data/gefs-aerosols.v1.json`). This is WOOF's conversion,
+not the fork's and not NOAA's output: the records' map source is
+`WOOF conversion of GEFS-Aerosols`, their description names the cycle, and
+the init and boundary receipts carry an `aerosol_inputs.conversion` record
+(the cycle, the leads and weights, the objects read, the levels and grid
+written, the input and output digests). An intermediate that already
+carries all ten fields is used as it is; one with only some is refused.
+
+- Source: NOAA's public GEFS bucket (noaa-gefs-pds, NODD open data; NOAA
+  asks that modified data is never presented as unaltered NOAA data, hence
+  the labels), the GEFS-Aerosols run
+  `gefs.YYYYMMDD/HH/chem/pgrb2ap5/gefs.chem.tHHz.a3d_0p50.fFFF.grib2`
+  (00/06/12/18 Z, f000-f120 every 3 h, 0.5 degree, PMTF/PMTC in µg/m3 on
+  the 64 FV3 layers, no pressure, temperature or ak/bk in the file). Only
+  the ten records per layer that pull request 320 reads are moved (byte
+  ranges from the `.idx`, about 117 MB per lead; the sea salt is left), with
+  the control member gec00's surface pressure, temperature and specific
+  humidity (pgrb2a/pgrb2b 0.5 degree, 1-1000 hPa). Files are cached under
+  the hex cache root (`gefs-aerosols/<cycle>/fFFF/`) and reused while their
+  digests hold.
+- Cycle: the newest cycle at or before the series' first time whose last
+  needed lead is published, one cycle for the whole series; an
+  intermediate between two 3-hourly leads gets the two leads' mixing
+  ratios blended linearly in time.
+- Layer pressure: 0.5 (p_k + p_k+1), p_k = ak_k + bk_k ps, with GEFS v12's
+  `global_hyblev.l65.txt` (the UFS fix file, sha256 recorded in the table)
+  and gec00's surface pressure, as UPP computes the pressure the published
+  concentrations were made with. Checked against gec00's published PRES on
+  layers 1-4 (2026-12-22 00Z f003): median difference 9-10 Pa, 99th
+  percentile under 110 Pa (each field's own 0.5-degree remap).
+- Density: UPP's moist RHOMID, p / (Rd T (1 + 0.608 max(q, 1e-15))),
+  Rd = 287.04 (UPP INITPOST_NETCDF.f and MDLFLD.f, where the model's
+  µg/kg became the published µg/m3 as DUST * RHOMID), so the published
+  number is inverted with UPP's own rule. T and q are interpolated linearly
+  in ln p from gec00's isobaric levels to each layer pressure and held
+  constant beyond 1 and 1000 hPa (the aerosol run publishes neither; the
+  control member's are the nearest published state).
+- Mixing ratio c 1e-9 / rho on each layer, then linear in ln p onto the
+  intermediate's own TT pressure levels, the lowest layer's value below it
+  and the top layer's above. A native-level intermediate (3-D PRES) is
+  refused.
+- Grid: the source's own 0.5-degree latitude-longitude grid, cropped to the
+  mesh with four cells to spare, appended to a copy of the intermediate in
+  its own byte order; the producer interpolates each record from its own
+  grid, as it does for every other field.
+
+Gates: every float32 word of the conversion equals an independent
+column-by-column NumPy computation (plain loops, `np.interp`): 81,000 of
+81,000 words on the real 2026-12-22 00Z f003 lead over the southern US
+plains (ten species, ten levels) and 10,080 of 10,080 on synthetic columns
+with deep lows, high terrain and negative packed humidity
+(components/hex/tests/test_gefs_aerosols.py; the real-lead test runs with
+WOOF_NETWORK_TESTS=1). The decode through the CPU bridge's GRIB2 reader
+equals ecCodes 2.48.2 word for word on that lead (518,400 of 518,400
+concentration words, 810 of 810 surface pressures).
+
+With the opt-in, the case-7 carrier also declares smoke_fine, dust_fine and
+dust_coarse, as the boundary carrier does: the producer declarations were
+recorded with the fork's smoke and dust off, and the worker writes a
+scalar only where its carrier declares it, so the init kept no smoke or
+dust before. End to end on aero (2026-12-24, `woof hex regional --source gfs
+--cycle 2026-12-22T00 --hours 3`, 12 km over 33N 108W, 3,815 cells, hrrrv5,
+`--aerosol-inputs gefs-aerosols`), the init and all four hourly boundary
+files carry smoke (0.10-2.5 ug/kg) and fine and coarse dust; the 01 and 02 Z
+boundaries blend the f000 and f003 leads at 1/3 and 2/3. Without the flag,
+the same case on this branch and on main gave identical init and boundary
+words (13,587,162 and 4 x 5,415,237) and receipts that differ only in
+timings, memory and file_id.
 
 The rest of 85a3243e's smoke changes need nothing new on the hex route:
 mpas_atmphys_driver_smoke.F and the physics registry.chemistry.xml are

@@ -120,9 +120,10 @@ AEROSOL_INPUTS = ("rrfs-a", "gefs-aerosols")
 def add_aerosol_inputs_argument(parser: Any) -> None:
     parser.add_argument("--aerosol-inputs", choices=AEROSOL_INPUTS, default=None,
                         help="opt-in: gefs-aerosols makes the init and boundary smoke and dust from GEFS-Aerosols "
-                        "fields in the intermediates (SULPH, OMHO, OMHI, BCHO, BCHI, DUST1-DUST5, kg/kg on the "
-                        "met levels) as ufs-community/MPAS-Model 85a3243e (pull request 320) does; default: the "
-                        "producer's own (no smoke or dust)")
+                        "fields (SULPH, OMHO, OMHI, BCHO, BCHI, DUST1-DUST5, kg/kg on the met levels) as "
+                        "ufs-community/MPAS-Model 85a3243e (pull request 320) does; an intermediate without them "
+                        "gets WOOF's own conversion of NOAA's GEFS-Aerosols output (fetched; not the fork's recipe, "
+                        "which it lacks); default: the producer's own (no smoke or dust)")
 
 
 def aerosol_inputs(row: Mapping[str, Any], choice: str | None) -> tuple[Mapping[str, Any], dict[str, Any]]:
@@ -140,6 +141,42 @@ def aerosol_inputs(row: Mapping[str, Any], choice: str | None) -> tuple[Mapping[
     case7 = dict(row["case7"], smoke=True, dust=True, aerosol_inputs=choice)
     return dict(row, case7=case7), {"name": choice, "source": "ufs-community/MPAS-Model 85a3243e "
                                     "mpas_init_atm_cases.F:7519-7600,9026-9176 (pull request 320)"}
+
+
+def require_aerosol_producer(choice: str | None, producer: Any) -> None:
+    """``--aerosol-inputs gefs-aerosols`` reaches only a producer's case 7 and case 9; anywhere else it would be
+    accepted and do nothing."""
+    if choice == "gefs-aerosols" and producer is None:
+        raise RrfsInitError("--aerosol-inputs gefs-aerosols needs an init producer (an RRFS suite such as hrrrv5): "
+                            "only the producer's case 7 and case 9 read the GEFS-Aerosols smoke and dust. Select a "
+                            "suite with an init producer, or drop the option")
+
+
+def gefs_aerosol_source(record: Mapping[str, Any], *, mesh: Path, times: Sequence[str], work: Path) -> Any:
+    """WOOF's GEFS-Aerosols conversion for a series (woof.hex.gefs_aerosols), or None without the opt-in."""
+    if record.get("name") != "gefs-aerosols":
+        return None
+    import sys
+    from ...gefs_aerosols import GefsAerosolSource
+
+    from ...gefs_aerosols import receipt_cycle
+
+    # A boundary series on an init made with the opt-in keeps that init's cycle where it can (its receipt).
+    pinned = receipt_cycle(Path(str(mesh) + ".provenance.json"))
+    return GefsAerosolSource(mesh=Path(mesh), times=list(times), work=Path(work), pinned_cycle=pinned,
+                             progress=lambda line: print(line, file=sys.stderr, flush=True))
+
+
+def attach_gefs_aerosols(source: Any, when: str, met: Path) -> Path:
+    """``met``, or its copy with WOOF's GEFS-Aerosols fields appended when the opt-in is on."""
+    if source is None:
+        return met
+    from ...gefs_aerosols import GefsAerosolsError
+
+    try:
+        return source.attach(when, met)
+    except (GefsAerosolsError, OSError, ValueError, KeyError, RuntimeError) as error:
+        raise RrfsInitError(f"--aerosol-inputs gefs-aerosols: {error}") from error
 
 
 def require_boundary_producer(choice: str | None, producer: Any) -> None:
@@ -624,6 +661,19 @@ def case7_jobs(row: Mapping[str, Any], *, static: Path, met: Path, start_time: s
     (:data:`INIT_FINDINGS`); exact runs the fork's case 7 word for word."""
 
     decl = declarations(row, start_time, "prepare")
+    c = row["case7"]
+    if c.get("aerosol_inputs") == "gefs-aerosols":
+        # The fork's init stream carries smoke_fine and the dust pair only with its smoke and dust packages on; the
+        # declarations were recorded with them off, so the start the opt-in makes them for would drop them (the
+        # worker writes a scalar only where the carrier declares it). They are declared as the boundary carrier
+        # (``artifact``) declares them. THE BREAKAGE IT PREVENTS: --aerosol-inputs gefs-aerosols filled the case-7
+        # columns and wrote an init with no smoke or dust, so the forecast started from zero.
+        wanted = [name for name, on in (("smoke_fine", c["smoke"]), ("dust_fine", c["dust"]),
+                                        ("dust_coarse", c["dust"])) if on]
+        present = {item["name"] for item in decl["variables"]}
+        extra = [item for item in declarations(row, start_time, "artifact")["variables"]
+                 if item["name"] in wanted and item["name"] not in present]
+        decl = dict(decl, variables=[*decl["variables"], *extra])
     prepare = {"stage": "prepare", "config": {
         "static_path": str(static), "output_path": str(artifact),
         "soil_levels": row["soil"]["n_soil_layers"], "met_interp": True,
@@ -633,7 +683,6 @@ def case7_jobs(row: Mapping[str, Any], *, static: Path, met: Path, start_time: s
         prepare["config"]["omit_fields"] = decl["omit_fields"]
     if not regional:
         prepare["config"]["specified_levels_path"] = str(levels_file)
-    c = row["case7"]
     case7 = {"stage": "case7", "config": {
         "tempo_rap": c["tempo_rap"], "smoke": c["smoke"], "dust": c["dust"],
         "n_soil_layers": row["soil"]["n_soil_layers"], "nvegopt": c["nvegopt"],
@@ -1088,6 +1137,7 @@ def run_rrfs_init(arguments: Any, producer: tuple[str, Mapping[str, Any]]) -> in
     met = resolve_met_source(Path(arguments.met).expanduser()).resolve()
     static = Path(arguments.static or arguments.grid).expanduser().absolute()
     grid = Path(arguments.grid).expanduser().absolute() if arguments.grid else None
+    mesh_file = grid or static
     from ...hrrr_intermediate import uncovered_cells_refusal
 
     uncovered = uncovered_cells_refusal(met, grid or static)
@@ -1098,6 +1148,9 @@ def run_rrfs_init(arguments: Any, producer: tuple[str, Mapping[str, Any]]) -> in
     if work.exists():
         shutil.rmtree(work)
     work.mkdir()
+    aerosol_source = gefs_aerosol_source(
+        aerosol_record, mesh=mesh_file, work=work / "gefs-aerosols",
+        times=[arguments.start_time, *(str(spec).partition("=")[0] for spec in getattr(arguments, "lbc_met", None) or [])])
     worker = resolve_worker(row, getattr(arguments, "rrfs_worker", None))
     jobs: list[dict[str, Any]] = []
     stored_static = fork = None
@@ -1161,6 +1214,7 @@ def run_rrfs_init(arguments: Any, producer: tuple[str, Mapping[str, Any]]) -> in
     case7_met, soil_levels, build_soil = _four_layer_soil(
         row, met, case7_met, soil_levels, work, named=getattr(arguments, "ruc_soil_step", None),
         remap=getattr(arguments, "soil_remap", None) or "auto")
+    case7_met = attach_gefs_aerosols(aerosol_source, arguments.start_time, Path(case7_met))
     jobs += case7_jobs(row, static=static, met=case7_met, start_time=arguments.start_time,
                        nfglevels=arguments.nfglevels, nfgsoillevels=soil_levels,
                        artifact=work / "artifact.nc", out=out, levels_file=levels, aerosols=aerosols,
@@ -1197,6 +1251,7 @@ def run_rrfs_init(arguments: Any, producer: tuple[str, Mapping[str, Any]]) -> in
                 raise RrfsInitError(f"--lbc-met {spec!r} is not TIME=MET_PATH")
             intervals.append((when, resolve_met_source(Path(path).expanduser()).resolve()))
         row, boundary_record = boundary_recipe(row, getattr(arguments, "boundary_recipe", None), intervals)
+        intervals = [(when, attach_gefs_aerosols(aerosol_source, when, path)) for when, path in intervals]
         lbc_dir = Path(arguments.lbc_dir).expanduser().absolute() if getattr(arguments, "lbc_dir", None) \
             else out.parent
         lbc_dir.mkdir(parents=True, exist_ok=True)
@@ -1233,7 +1288,8 @@ def run_rrfs_init(arguments: Any, producer: tuple[str, Mapping[str, Any]]) -> in
         "output": {"path": str(out), "bytes": out.stat().st_size, "sha256": _sha256(out)},
         "lbc": lbc_files,
         "boundary_recipe": boundary_record,
-        **({"aerosol_inputs": aerosol_record} if aerosol_record["name"] != "default" else {}),
+        **({"aerosol_inputs": {**aerosol_record, **({"conversion": aerosol_source.receipt()} if aerosol_source else {})}}
+           if aerosol_record["name"] != "default" else {}),
         "ugwp_oro": oro,
         "seconds": round(time.monotonic() - started, 3),
     }
@@ -1477,6 +1533,11 @@ def run_rrfs_lbc(producer: tuple[str, Mapping[str, Any]], *, init: Path, interva
         shutil.rmtree(work)
     work.mkdir()
     started = time.monotonic()
+    aerosol_source = gefs_aerosol_source(aerosol_record, mesh=Path(init), times=[when for when, _ in intervals],
+                                         work=work / "gefs-aerosols")
+    intervals = [(when, attach_gefs_aerosols(aerosol_source, when, path)) for when, path in intervals]
+    if aerosol_source is not None:
+        aerosol_record = {**aerosol_record, "conversion": aerosol_source.receipt()}
     resolved = resolve_worker(row, worker)
     aerosols = resolve_aerosol_table(wif_climatology)
     receipts = run_boundary_jobs(resolved, case9_jobs(row, init=Path(init), start_time=intervals[0][0],
