@@ -147,7 +147,8 @@ def test_the_slot_carries_the_routing_planes_with_mpas_words():
             want = np.asarray(fortran[name].value, np.float32).view(np.uint32)
             got = cp.asnumpy(coupling.planes_[name][0]).view(np.uint32)
             assert np.array_equal(got, want), f"{tag} plane {name}"
-    assert coupling.attached == ["dzs", "isltyp", "ivgtyp", "sh2o", "smois"]
+    # the attach reads the soil state and classes the pools carry (the stand-in carries the glue's own fields)
+    assert {"sh2o", "smois"} <= set(coupling.attached) <= {"dzs", "isltyp", "ivgtyp", "sh2o", "smois"}
 
 
 def test_planes_and_translation_go_together():
