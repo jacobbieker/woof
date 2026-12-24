@@ -306,6 +306,7 @@ def test_door_toml_takes_the_opt_in_crown_fire(tmp_path):
 @pytest.mark.parametrize("keys, message", [
     ("fire_crown = 3", "fire_crown must be"),
     ("fire_crown = true", "fire_crown must be"),
+    ("fire_crown = 1.0\nfire_crown_cbh = 2.0", "fire_crown must be"),
     ("fire_crown = 1", "needs fire_crown_cbh > 0"),
     ("fire_crown = 2\nfire_crown_cbh = -1.0", "fire_crown_cbh must be"),
     ("fire_crown = 1\nfire_crown_cbh = nan", "fire_crown_cbh must be"),

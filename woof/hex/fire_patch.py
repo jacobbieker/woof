@@ -151,7 +151,7 @@ class FirePatchSettings:
             raise ValueError("fire patch: fire_atm_feedback must be finite and nonnegative")
         if cfg.fire_sfc_flx not in (0, 1):
             raise ValueError("fire patch: fire_sfc_flx must be 0 (exponential) or 1 (truncated Gaussian)")
-        if isinstance(cfg.fire_crown, bool) or cfg.fire_crown not in (0, 1, 2):
+        if not isinstance(cfg.fire_crown, int) or isinstance(cfg.fire_crown, bool) or cfg.fire_crown not in (0, 1, 2):
             raise ValueError("fire patch: fire_crown must be 0 (off, as WRF), 1 (Van Wagner 1977) or 2 (hfgl "
                              "heat-flux threshold)")
         if (isinstance(cfg.fire_crown_cbh, bool) or not isinstance(cfg.fire_crown_cbh, (int, float))
@@ -720,6 +720,9 @@ class HexFirePatch:
         if not isinstance(arrays, dict) or not isinstance(metadata, dict):
             raise ValueError("this checkpoint's fire patch record holds no fire grid")
         fresh_arrays, fresh = self.state.arrays(), self.state.metadata()
+        if metadata.get("crown") != fresh.get("crown"):
+            raise ValueError("this checkpoint's fire grid crown fire ([fire] fire_crown) differs from this patch's: "
+                             f"checkpoint {metadata.get('crown')!r}, now {fresh.get('crown')!r}")
         if set(arrays) != set(fresh_arrays):
             raise ValueError("this checkpoint's fire grid fields differ from this patch's: "
                              f"{sorted(set(arrays) ^ set(fresh_arrays))}")
@@ -728,9 +731,6 @@ class HexFirePatch:
             if value.shape != tuple(expected.shape) or value.dtype != expected.dtype:
                 raise ValueError(f"this checkpoint's fire grid field {name} is {value.dtype}{value.shape}, "
                                  f"not {expected.dtype}{tuple(expected.shape)}")
-        if metadata.get("crown") != fresh.get("crown"):
-            raise ValueError("this checkpoint's fire grid crown fire ([fire] fire_crown) differs from this patch's: "
-                             f"checkpoint {metadata.get('crown')!r}, now {fresh.get('crown')!r}")
         for name in ("version", "dx", "dy", "domain", "tiles", "options", "table", "ignitions", "unit_x", "unit_y"):
             if metadata.get(name) != fresh[name]:
                 raise ValueError(f"this checkpoint's fire grid {name} differs from this patch's fire setup")
