@@ -660,6 +660,9 @@ class ResidentNativeCoupling:
             convection_scheme=convection,monotonic=self.dycore.config.config_monotonic,
             dt=self.dycore.config.config_dt,n_cells_solve=self.solve_cells(),
             kernel_cache=self.physics_cache)
+        if getattr(self, 'madwrf', None) is not None:
+            # &madwrf on a limited-area mesh: the same post-transport clamp on the tracer rows (madwrf_v842.clamp).
+            self.madwrf.clamp(state.scalars)
         boundary = self.boundary_forcing_columns()
         if getattr(self, "budget", None):
             self.budget.storage("prepared", state)
@@ -2273,7 +2276,9 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
     if getattr(config,'madwrf',None) is not None:
         # WOOF's &madwrf (madwrf_v842): MAD-WRF's hydrometeor tracers as rows after the Registry scalars.
         from .madwrf_v842 import SuiteMadwrf, admission_refusal
-        refusal=admission_refusal(splits=splits_mesh(execution),moving=moving,physics_map=physics_map,
+        from ..physics_suites import load_table as _suite_table
+        refusal=admission_refusal(fork_dycore=_suite_table()[getattr(config,'table_key','mpasphys_v842')].get('dycore')
+                                  is not None,splits=splits_mesh(execution),moving=moving,physics_map=physics_map,
             cycles=getattr(arguments,'jedi_background',False) or getattr(arguments,'da_analysis',None),
             native_restart=bool(layout.configs.get('config_do_restart')) and not resumed,  # a checkpoint resume sets it too
             limited_area=bool(layout.configs.get('config_apply_lbcs',False)),chemistry=chemistry is not None,
@@ -2728,6 +2733,19 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                 undriven = attach_undriven(dycore, names, undriven_mode)
                 receipt['undriven_species_boundary'] = undriven
                 print(json.dumps({'undriven_species_boundary': undriven}), flush=True)
+        if madwrf is not None and limited_area:
+            # &madwrf on a limited-area mesh: the tracer rows have no boundary data, so they take WRF's flow_dep_bdy
+            # in the specified rings (whatever --undriven-species-boundary says), and the nudge skips those rings
+            # (madwrf_v842.SuiteMadwrf.attach_limited_area).  Bound after the flag's own species.
+            # admission_refusal above has refused a fork dycore, several cards and a moving region.
+            if '_advance_dynamics_subcycle_v841' in vars(dycore):
+                # install_fast_native_dycore binds a fast boundary step that does not apply the flow-dependent rule
+                # (nor stage its mass flux), so the tracer rows would keep no WRF boundary and the receipt would lie.
+                raise ValueError('&madwrf config_madwrf_opt = 2 on a limited-area mesh with the fast native dycore '
+                                 '(GPUWM_FWD_SPEED / WOOF_HEX_FAST_DYCORE): its boundary step does not carry the tracer '
+                                 "rows' flow-dependent specified zone; run without the fast dycore")
+            boundary = madwrf.attach_limited_area(dycore)
+            print(json.dumps({'madwrf_boundary': boundary}), flush=True)
         # --obstacle-opt (woof.hex.obstacles; the door resolved it: forecast_door._resolve_obstacles): buildings as
         # porous immersed obstacles, and with obstacle_heat_opt their surfaces' heat, in the same resident dycore's
         # RK stage the WOOF-physics route uses.  theta_m is moist here, so the heat takes this route's qv row.  Off
@@ -3418,8 +3436,8 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             # The attach-time receipt has no draws yet; the closing one carries each face's totals.
             receipt['inflow_perturbation'] = seeding.receipt()
         undriven = getattr(getattr(dycore, 'regional_v841', None), 'undriven_species_boundary', None)
-        if undriven is not None:
-            # The closing receipt carries the applications the run made.
+        if undriven is not None and undriven.mode is not None:
+            # The closing receipt carries the applications the run made (&madwrf's rows report in its own).
             receipt['undriven_species_boundary'] = undriven.receipt()
     if fullstep_shadow is not None:
         receipt['fullstep_lts_treatment']=fullstep_shadow.receipt()

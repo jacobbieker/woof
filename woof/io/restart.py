@@ -4030,7 +4030,10 @@ CHEM_FORK_RUN_DEFAULTS = {"simple_dir_fdb": 0, "enh_vermix": False,
                           "fire_diurnal_profile": "solar",
                           # WRF's biogenic switch at its default (none, every
                           # run before the key) and its cadence.
-                          "bio_emiss_opt": 0, "bioemdt": 0.0}
+                          "bio_emiss_opt": 0, "bioemdt": 0.0,
+                          # The convective transport's updraft switches at
+                          # WRF's defaults (every run before the keys).
+                          "conv_tr_wetscav": 1, "conv_tr_aqchem": 1}
 
 
 def _drop_inert_fire_block(values: dict) -> None:
@@ -8036,6 +8039,7 @@ LATE_DEFAULT_RUN_FIELDS = {"photdt": 0.0, "so2so4_qc_threshold": 0.0,
                            "inventory_temporal_profiles": "edgar",
                            "fire_diurnal_profile": "solar",
                            "bio_emiss_opt": 0, "bioemdt": 0.0,
+                           "conv_tr_wetscav": 1, "conv_tr_aqchem": 1,
                            "fire_crown": 0, "fire_crown_cbh": 0.0}
 
 
