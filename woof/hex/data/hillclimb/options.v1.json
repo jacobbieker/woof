@@ -4,8 +4,8 @@
   "allowed": 114,
   "allowed_with_gradient": 18,
   "customer": 64,
-  "in_track": 550,
-  "options": 4211,
+  "in_track": 551,
+  "options": 4212,
   "with_gradient": 24
  },
  "engine": {
@@ -42493,6 +42493,34 @@
    },
    "why": "leaves the gfs_v17 global track (another route or a shape the bench does not run)"
   },
+  "env.WOOF_HEX_DFI_COLUMN_LEG": {
+   "allowed": false,
+   "choices": [
+    "0",
+    "1"
+   ],
+   "class": "numerics",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "unmeasured"
+   },
+   "customer": false,
+   "default": null,
+   "description": "read by woof/hex/dfi.py",
+   "gradient": {
+    "available": false
+   },
+   "id": "env.WOOF_HEX_DFI_COLUMN_LEG",
+   "in_track": "generic",
+   "kind": "enum",
+   "source": {
+    "read_in": "woof/hex/dfi.py",
+    "table": "environment",
+    "word": "WOOF_HEX_DFI_COLUMN_LEG"
+   },
+   "why": "unreviewed for the bench: a generic engine word (speed, memory or validation) with no stated effect on the gfs_v17 forecast; a rule in woof.hex.hillclimb.options.RULES allows it"
+  },
   "env.WOOF_HEX_DIAG_KEEP_INITIAL_SNAPSHOT": {
    "allowed": false,
    "choices": [
@@ -59799,7 +59827,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route (one card, CUDA or Metal, fixed step, fresh start) with WRF's filter coefficients. 1 (DFL): a forward filter leg over --dfi-fwdstop-seconds, then the forecast from the filtered state at the window midpoint. 2 (DDFI) and 3 (TDFI), global meshes: an adiabatic dycore-only backward leg to --dfi-bckstop-seconds (TDFI filters it), a forward filter leg with physics, then the forecast from the filtered state at the analysis",
+   "description": "digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route and the column route (--physics-suite arwen_*; one card, CUDA or Metal, a fixed step over the filter window, fresh start) with WRF's filter coefficients. 1 (DFL): a forward filter leg over --dfi-fwdstop-seconds, then the forecast from the filtered state at the window midpoint. 2 (DDFI) and 3 (TDFI), global meshes: an adiabatic dycore-only backward leg to --dfi-bckstop-seconds (TDFI filters it), a forward filter leg with physics, then the forecast from the filtered state at the analysis",
    "gradient": {
     "available": false
    },
@@ -79606,7 +79634,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 8,
+   "default": 4,
    "description": "",
    "gradient": {
     "available": false
@@ -81938,7 +81966,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 32,
+   "default": 16,
    "description": "Rust tool threads",
    "gradient": {
     "available": false
@@ -81966,7 +81994,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 32,
+   "default": 16,
    "description": "static tile decode workers",
    "gradient": {
     "available": false
@@ -82078,7 +82106,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 32,
+   "default": 16,
    "description": "Rust tool threads",
    "gradient": {
     "available": false
@@ -82106,7 +82134,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 32,
+   "default": 16,
    "description": "static tile decode workers",
    "gradient": {
     "available": false
@@ -83056,7 +83084,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 32,
+   "default": 16,
    "description": "",
    "gradient": {
     "available": false
@@ -83084,7 +83112,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 32,
+   "default": 16,
    "description": "",
    "gradient": {
     "available": false
@@ -83994,7 +84022,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 32,
+   "default": 16,
    "description": "Rust tool threads",
    "gradient": {
     "available": false
@@ -86697,7 +86725,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route (one card, CUDA or Metal, fixed step, fresh start) with WRF's filter coefficients. 1 (DFL): a forward filter leg over --dfi-fwdstop-seconds, then the forecast from the filtered state at the window midpoint. 2 (DDFI) and 3 (TDFI), global meshes: an adiabatic dycore-only backward leg to --dfi-bckstop-seconds (TDFI filters it), a forward filter leg with physics, then the forecast from the filtered state at the analysis",
+   "description": "digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route and the column route (--physics-suite arwen_*; one card, CUDA or Metal, a fixed step over the filter window, fresh start) with WRF's filter coefficients. 1 (DFL): a forward filter leg over --dfi-fwdstop-seconds, then the forecast from the filtered state at the window midpoint. 2 (DDFI) and 3 (TDFI), global meshes: an adiabatic dycore-only backward leg to --dfi-bckstop-seconds (TDFI filters it), a forward filter leg with physics, then the forecast from the filtered state at the analysis",
    "gradient": {
     "available": false
    },
@@ -117976,7 +118004,7 @@
   "arwen_namelist": 933,
   "constants": 6,
   "dynamics": 49,
-  "environment": 713,
+  "environment": 714,
   "ml": 11,
   "multipliers": 13,
   "suite": 101
