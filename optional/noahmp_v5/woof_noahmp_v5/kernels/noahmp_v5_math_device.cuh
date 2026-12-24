@@ -17,6 +17,8 @@
 #define NMP_FSQRT(a) __fsqrt_rn(a)
 #define NMP_DSQRT(a) __dsqrt_rn(a)
 #define NMP_FABS(a) fabsf(a)
+#define NMP_F2I(a) __float_as_int(a)
+#define NMP_I2F(a) __int_as_float(a)
 #define NMP_DABS(a) fabs(a)
 #define NMP_SIGNBIT_F(a) signbit(a)
 #define NMP_SIGNBIT_D(a) signbit(a)

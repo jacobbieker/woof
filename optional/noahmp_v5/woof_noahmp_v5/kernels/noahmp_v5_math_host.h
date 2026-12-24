@@ -17,6 +17,10 @@
 #define NMP_FSQRT(a) sqrtf(a)
 #define NMP_DSQRT(a) sqrt(a)
 #define NMP_FABS(a) fabsf(a)
+static inline int nmp_f2i(float x) { int i; memcpy(&i, &x, 4); return i; }
+static inline float nmp_i2f(int i) { float x; memcpy(&x, &i, 4); return x; }
+#define NMP_F2I(a) nmp_f2i(a)
+#define NMP_I2F(a) nmp_i2f(a)
 #define NMP_DABS(a) fabs(a)
 #define NMP_SIGNBIT_F(a) signbit(a)
 #define NMP_SIGNBIT_D(a) signbit(a)
