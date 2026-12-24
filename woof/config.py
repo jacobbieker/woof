@@ -1912,6 +1912,14 @@ class RunConfig:
     #: bio_emiss_opt = 1 recomputes its fluxes, ``stepbioe =
     #: max(nint(bioemdt*60/dt), 1)`` (chem/chemics_init.F:642-647).
     bioemdt: float = _config_field(default=0.0, kw_only=True)
+    #: WRF ``&chem conv_tr_wetscav`` / ``conv_tr_aqchem`` (registry.chem
+    #: :3832-3833, default 1 each): wet scavenging and aqueous chemistry in
+    #: the updrafts of chem_conv_tr = 1's convective transport
+    #: (chem/module_ctrans_grell.F, process convection.grell).  Read only when
+    #: that transport runs (chem_conv_tr = 1 under a cumulus scheme); AQCHEM
+    #: (conv_tr_aqchem = 1 on a SORGAM set) is refused.
+    conv_tr_wetscav: int = _config_field(default=1, kw_only=True)
+    conv_tr_aqchem: int = _config_field(default=1, kw_only=True)
     # The WRF v4.7.1 fire (SFIRE) namelist, appended keyword-only so the
     # positional API and the order of every field above are unchanged.
     # Names, types and defaults are woof.sfire_config.FireRunFields'
@@ -7198,7 +7206,7 @@ CHEM_RUN_FIELDS = (
     "aerosol_mp_coupling", "simple_dir_fdb", "enh_vermix", "flam_part",
     "aer_drydep_opt", "photdt", "so2so4_qc_threshold",
     "inventory_temporal_profiles", "fire_diurnal_profile", "bio_emiss_opt",
-    "bioemdt")
+    "bioemdt", "conv_tr_wetscav", "conv_tr_aqchem")
 
 #: Every RunConfig field of the fire (SFIRE) block, in declaration order,
 #: appended keyword-only after CHEM_RUN_FIELDS: inert while ``ifire`` is 0
@@ -9200,13 +9208,10 @@ def validate_chem_config(cfg) -> None:
             f"chem_adv_opt={option}: option {option}'s kernel is not in this "
             f"build ({module} is absent), so the monotonic limiter would be "
             "silently replaced by the positive-definite one.")
-    if cfg.chem_conv_tr != 0 and int(getattr(cfg, "cu_physics", 0)) != 0:
-        raise ConfigurationRefused(
-            f"chem_conv_tr={cfg.chem_conv_tr} with cu_physics="
-            f"{cfg.cu_physics}: WRF-Chem's subgrid convective transport of "
-            "chem (grelldrvct) is not transcribed, so with a cumulus scheme "
-            "on, chem would stay under the cloud base the scheme vents.  Set "
-            "chem_conv_tr = 0 (WRF's own option) to run without it.")
+    from woof.core.chem_ctrans import refusal_reason as ctrans_refusal
+    why = ctrans_refusal(cfg, table)
+    if why:
+        raise ConfigurationRefused(why + ".")
     if cfg.wetscav_onoff > 0:
         raise ConfigurationRefused(
             f"wetscav_onoff={cfg.wetscav_onoff}: aqueous scavenging needs a "

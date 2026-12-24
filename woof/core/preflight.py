@@ -2659,6 +2659,7 @@ KERNEL_MAX_LOCAL_SIZE_BYTES: dict[str, int] = {
     "chem_ftuv": 288,
     "chem_modal_optics": 96,
     "chem_radm2_emiss": 0,
+    "chem_ctrans_grell": 0,
     # WRF-Chem's Wesely gas dry deposition (development branch): 0 B on sm_120 and
     # sm_89 at NVRTC 13.4.92 (read 2026-09-30, RTX 5090 and RTX 4090).
     "chem_drydep_wesely": 0,

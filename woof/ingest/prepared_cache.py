@@ -1169,6 +1169,9 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # bio_emiss_opt = 1 and bioemdt are read by the chem step's biogenic
     # process only (woof/core/chem_bioemi.py); preparation never reads them.
     "run.bio_emiss_opt", "run.bioemdt",
+    # The convective chem transport's updraft switches are read by the chem
+    # step only (woof/core/chem_ctrans.py); preparation never reads them.
+    "run.conv_tr_wetscav", "run.conv_tr_aqchem",
     # Snow light-absorbing particles (clean-snicar-lap) are read by the
     # Noah-MP radiation stage only; preparation never reads them.
     "run.snicar_lap_opt", "run.snicar_lap_table", "run.snicar_lap_series",

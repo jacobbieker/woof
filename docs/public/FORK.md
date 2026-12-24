@@ -2090,7 +2090,7 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   route and the MPAS v8.4.2 suite route (R2), where the depth is the
   suite's `hpbl`;
 - WRF-Solar MAD-WRF's hydrometeor tracers (`madwrf_opt = 2`) on the MPAS
-  v8.4.2 suite route (R2, one card, global mesh, CUDA or Metal; opt-in `&madwrf
+  v8.4.2 suite route (R2, one card, global or limited-area mesh, CUDA or Metal; opt-in `&madwrf
   config_madwrf_opt = 2`, or `--physics config_madwrf_opt=2`). `tr_qc`, `tr_qi`
   and `tr_qs` are rows after the Registry scalars that ride MPAS's scalar
   transport. They start as the forecast's qc/qi/qs, which come from the first
@@ -2107,10 +2107,22 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   checkpoints (`--checkpoint-hours`, `--restart-from`) carry the tracer
   rows, the nudge clock and the held PBL rates, so a split run equals the
   straight run word for word; a resume that drops, adds or changes `&madwrf`
-  is refused by name. Refused by name:
+  is refused by name. On a limited-area mesh the tracer rows take WRF's rule
+  for a tracer without boundary data (WRF's real.exe writes none): under
+  specified boundaries WRF 4.8.1 applies `flow_dep_bdy` to every tracer after
+  each RK scalar update (`dyn_em/solve_em.F`), outflow copying the first
+  point inside the specified zone and inflow setting 0. On the mesh that is
+  the `--undriven-species-boundary wrf-flow-dependent` rule on MPAS's
+  specified rings 6-7, bound for the tracer rows whatever that flag says;
+  the relaxation rings take nothing, as WRF relaxes no tracer on an outer
+  domain. The nudge skips the specified rings as WRF's skips its specified
+  zone, and after each step's transport the tracer rows take MPAS's
+  post-transport clamp (negative words to 0), as native MPAS clamps every
+  scalar it transports; without it the undershoot next to the boundary
+  left them negative in the outer rings. A global run is unchanged word for word. Refused by name:
   `madwrf_opt = 1` (needs `mp_physics = 96`), `madwrf_cldinit` (metgrid's
   cloud observations), `tracer_pblmix = 1` with no PBL scheme, Kessler or
-  no microphysics, and limited-area, multi-card, moving-region, native
+  no microphysics, a limited-area fork-dycore row, and multi-card, moving-region, native
   MPAS restart, local-time-stepping, chemistry, LES, SPPT/SKEB, IAU, nudging and
   runs on a backend without a GPU device (host);
 - WRF diffusion and advection settings (`diff_opt`, `khdif`, `kvdif`,
@@ -3013,7 +3025,12 @@ each piece held word for word to
 WRF's chem code (v4.7.1; the earlier pieces v4.6.1, being re-pinned): RADM2
 gas phase, MADE/SORGAM aerosol dynamics, SORGAM initial and boundary
 values, equilibrium, Wesely and SORGAM dry deposition, and Fast-TUV
-photolysis (`phot_opt = 3`). Anthropogenic emissions (`emiss_opt = 3`)
+photolysis (`phot_opt = 3`). Under a Grell cumulus scheme, `chem_conv_tr = 1`
+runs WRF-Chem's subgrid convective transport of every species of the
+package (`grelldrvct`, with `conv_tr_wetscav` updraft wet scavenging), word
+for word against WRF v4.8.1, on the WRF route and the hex `wrf_chem` block
+(under Grell-Devenyi and Grell 3D, the schemes WRF runs it under, closed on
+convtrans_prep's averaged rain; `conv_tr_aqchem = 0` on RADM2SORG). Anthropogenic emissions (`emiss_opt = 3`)
 take EDGAR v8.1 AP inventory frames (CC-BY-4.0), speciated onto RADM2.
 The bulk GOCART rows take the same inventory through WRF's `emiss_opt = 6`
 arithmetic, and a WRF namelist with `chem_opt = 300, emiss_opt = 6` imports
@@ -6997,8 +7014,14 @@ carry none of the following. Each is off until selected:
   `--licence-opt-in ucar-noahmp` (or `WOOF_HEX_LICENCE_OPT_IN=ucar-noahmp`)
   loads it in a source checkout. Without the opt-in the selection is refused
   by name, as before; on hex-cuda, a tree whose package does not carry the
-  port yet refuses it by name too. The package now holds UCAR's licence
-  (byte for byte), its notices and the loader; the ports land after it.
+  port yet refuses it by name too. The package holds UCAR's licence
+  (byte for byte), its notices, the loader and the column port: a translator
+  turns MPAS v8.4.2's physics_noahmp step (NoahmpDriverMain, 137 routines)
+  into CUDA C++ that runs on CUDA and, through woof's translator, on Metal,
+  and a gfortran oracle at the native library's flags grades it word for
+  word (every config_noahmp_iopt_* value MPAS allows, one at a time, 12
+  steps on x1.2562's 786 land columns: every word equal). The R2 binding
+  that runs it in a forecast lands next.
 - WRF routines that are not freely licensed come from your own WRF tree
   (`WOOF_WRF_SOURCE`).
 - GEM-15 terrain is CC-BY-4.0 and needs its attribution.
