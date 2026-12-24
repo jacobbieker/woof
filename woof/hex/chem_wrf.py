@@ -512,6 +512,9 @@ class HexWrfChemistry:
         #: step refuses them by name.
         self.fire_patch_bound = False
         self.patch_sourced = frozenset(key for key, _ in chem_processes(self.table) if key in FIRE_PATCH_PROCESSES)
+        if self.patch_sourced and any(row.units != "ug kg-1" for row in self.table.rows_for("emission.sfire")):
+            # emission.sfire's own init check, which the skipped column init would have made.
+            raise ValueError("emission.sfire rows must carry ug kg-1 of dry air")
         for key, module in chem_processes(self.table):
             if getattr(module, "TIMING", "post_step") != "post_step" and key not in FIRE_PATCH_PROCESSES:
                 raise ValueError(f"wrf_chem process {key} runs before transport, which hex does not schedule")
