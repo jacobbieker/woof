@@ -730,6 +730,41 @@ def test_w_mean_continues_from_a_checkpoint_mid_interval(cp):
 
 
 @pytest.mark.gpu
+def test_w_mean_keeps_its_interval_through_a_frame_that_does_not_carry_it(cp):
+    module, owner, utils, col = _module(cp)
+    p, phb, fnm, fnp = _w_mean_inputs(col)
+    rng = np.random.default_rng(61)
+    acc = np.zeros(NC, np.float32)
+    for frame in range(2):
+        inputs = _step_inputs(rng)
+        _feed(owner, inputs)
+        module.update()
+        _, acc = nwp.w_mean_reference(p, phb, fnm, fnp, inputs["w"], acc)
+        if frame == 0:
+            utils.written = {"wspd10max"}          # a due stream without w_mean: no publication, no reset
+            module.compute()
+            module.reset()
+    assert module.w_mean_steps == 2
+    utils.written = {"w_mean"}
+    module.compute()
+    want = (acc / np.float32(2)).astype(np.float32)
+    np.testing.assert_array_equal(cp.asnumpy(owner.buffers["diag", "w_mean"])[:NC].view(np.uint32), want.view(np.uint32))
+
+
+@pytest.mark.gpu
+def test_w_mean_resumes_a_checkpoint_without_its_step_count_as_a_fresh_interval(cp):
+    module, owner, utils, col = _module(cp)
+    # a checkpoint from before W_MEAN: no step count (and no w_mean words)
+    state = {k: v for k, v in module.state().items() if not k.endswith(("w_mean", nwp.W_MEAN_STEPS))}
+    fresh, _, f_utils, _ = _module(cp)
+    fresh.resume(state)
+    assert fresh.w_mean_steps == 0
+    f_utils.written = {"w_mean"}
+    fresh.compute()                            # no step folded: publishes 0, not 0/0
+    assert not cp.asnumpy(fresh.owner.buffers["diag", "w_mean"]).any()
+
+
+@pytest.mark.gpu
 def test_w_mean_is_off_unless_a_stream_carries_it(cp):
     col = _columns(7)
     owner = _owner(cp, col)
