@@ -481,3 +481,7 @@ tests/test_w09_oob_refusals_v842.py
 # k5-sms3dtke: hex SMS-3DTKE (km_opt=5) mesh operators vs the WRF-route km5 kernels.
 tests/test_sms3dtke_hex.py
 tests/test_sms3dtke_frame.py
+
+# The default RRFS row's smoke-and-dust graph (SMOKE 5d2c71e2), four driver calls on a synthetic tile with fires,
+# dust and deposition: every argument word equal to CUDA's on Metal (single-lane plume routine).
+tests/test_rrfs_smoke_device_words_gpu.py

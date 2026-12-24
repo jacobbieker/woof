@@ -7361,6 +7361,18 @@ on it:
     `WOOF_TEMPO_GLIBC_TABLES` is set) and Grell-Freitas
     `gfl_columns` on Metal. RRFS `mynnedmf_run_l1` (strict and its fast
     v6.1.1 units) compiles and runs on Metal;
+  - RRFS smoke and dust (the default row's SMOKE 5d2c71e2 graph) runs on
+    Metal. Its column graph solves each fire's plume rise in one lane there
+    (CUDA uses a master lane and 32 level workers on a counted barrier,
+    which Metal lacks), with the same arithmetic and loop order, and its
+    unit is built with its device functions out of line (fully inlined,
+    Metal's compiler gave wrong dust, deposition and visibility words and
+    NaN). Under strict
+    numerics every word of four driver calls on a 192-column tile with
+    fires, plume rise, dust and deposition equals CUDA's
+    (`components/hex/tests/test_rrfs_smoke_device_words_gpu.py`). The host
+    backend takes the same single-lane routine; on the same tile its words
+    equal CUDA's too (measured once; the test itself runs on CUDA and Metal);
   - the LTS executor's scalar kernels run without 64-bit atomics on Metal:
     the reserve census counts with two 32-bit atomics and a carry (the same
     words as CUDA), and the binary64 receipt sums are gathered per element

@@ -431,6 +431,7 @@ runtime = types.SimpleNamespace(
     memoryTypeDevice=_MEMORY_DEVICE,
     deviceGetLimit=lambda limit: 0,
     deviceSetLimit=lambda limit, value: None,
+    cudaLimitStackSize=0, cudaLimitPrintfFifoSize=1, cudaLimitMallocHeapSize=2,
     freeHost=_free_host,
     getDeviceProperties=_properties,
     runtimeGetVersion=lambda: 0,
