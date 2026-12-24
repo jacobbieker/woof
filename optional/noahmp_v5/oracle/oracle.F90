@@ -3,6 +3,9 @@
 ! a NoahmpIO state that dump.py writes.  UCAR's Noah-MP terms (optional/noahmp_v5/LICENSE).
 !   nmp_oracle init  OVERLAY.dump OUT.dump   NoahmpIOVarInitDefault, NoahmpReadTable, the overlay, NoahmpInitMain
 !   nmp_oracle step  IN.dump      OUT.dump   one NoahmpDriverMain on the loaded state
+!   nmp_oracle default OVERLAY.dump OUT.dump  the overlay (dimensions, iopt_*, llanduse), NoahmpIOVarInitDefault,
+!                                             NoahmpReadTable: the state MPAS's init_lsm_noahmp has before
+!                                             NoahmpInitMain (host_init.py's default_state)
 program nmp_oracle
   use NoahmpIOVarType
   use NoahmpIOVarInitMod, only: NoahmpIOVarInitDefault
@@ -28,6 +31,12 @@ program nmp_oracle
     call nmp_load_io(io, u)
     close(u)
     call NoahmpInitMain(io)
+  else if (trim(mode) == 'default') then
+    open(newunit=u, file=trim(src), access='stream', form='unformatted', status='old')
+    call nmp_load_io(io, u)
+    close(u)
+    call NoahmpIOVarInitDefault(io)
+    call NoahmpReadTable(io)
   else if (trim(mode) == 'step') then
     open(newunit=u, file=trim(src), access='stream', form='unformatted', status='old')
     call nmp_load_io(io, u)

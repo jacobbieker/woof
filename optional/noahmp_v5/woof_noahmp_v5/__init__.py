@@ -14,4 +14,4 @@ LICENSE_SHA256 = "bd58c64131e08711ea7eb436f7a9520187626e6dcd0550fd6947f3060697d2
 
 #: woof.hex.mpasphys module name -> this package's submodule; the licence gate resolves the suite table's
 #: cuda_entries through it.  A row is added when its port lands.
-PORTS: dict[str, str] = {}
+PORTS: dict[str, str] = {"noahmp_v842": "noahmp_v842"}

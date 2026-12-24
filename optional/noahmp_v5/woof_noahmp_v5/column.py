@@ -56,13 +56,15 @@ def _shared(name: str) -> str:
     return (Path(woof.__file__).resolve().parent / "core" / "kernels" / name).read_text()
 
 
-def unit_source() -> str:
+def unit_source(extra: str = "") -> str:
+    """The translation unit: woof's math headers, the generated header, its kernels and ``extra`` kernels."""
     parts = [_shared(name) for name in SHARED_HEADERS]
     parts.append((KERNELS / "noahmp_v5_math_device.cuh").read_text())
     generated = GENERATED.read_text()
     parts.append(generated)
     parts.append(zero_function(generated))
     parts.append(KERNEL_WRAPPERS)
+    parts.append(extra)
     return "\n".join(parts)
 
 
@@ -74,23 +76,24 @@ def zero_function(generated: str) -> str:
 
 
 @lru_cache(maxsize=None)
-def module(device: int = 0):
+def module(device: int = 0, extra: str = ""):
     import cupy as cp
     from woof import backend
     from woof.hex import numerics
     options = numerics.options(CUDA_OPTIONS, keep_ftz=True)
-    source = unit_source()
-    if backend.active() == "mlx":
+    source = unit_source(extra)
+    if backend.active() in ("mlx", "host"):
+        # Metal: woof's translator; host (WOOF_BACKEND=host): the host C++ compiler, through the facade's RawModule
         return cp.RawModule(code=source, options=options)
     from woof.backend import compilation_target
     with cp.cuda.Device(device):
-        path = compiled(compilation_target(device, xp=cp))
+        path = compiled(compilation_target(device, xp=cp), extra)
         mod = cp.cuda.function.Module()
         mod.load(path.read_bytes())
         return mod
 
 
-def compiled(arch: str) -> Path:
+def compiled(arch: str, extra: str = "") -> Path:
     """The cached device image for ``arch`` (e.g. '86'), compiled now if absent; NVRTC alone, no device."""
     import hashlib
     import os
@@ -99,18 +102,44 @@ def compiled(arch: str) -> Path:
     from woof.hex import numerics
     from woof.hex.cuda_backend.aot import cache_identity
     options = numerics.options(CUDA_OPTIONS, keep_ftz=True)
-    source = unit_source()
+    source = unit_source(extra)
     key = hashlib.sha256((repr((options, str(arch), cache_identity())) + source).encode()).hexdigest()
     directory = Path(os.environ.get("CUPY_CACHE_DIR", Path.home() / ".cupy/kernel_cache")) / "hex-noahmp-v5"
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / (key + ".cubin")
     if not path.exists():
-        # RawModule's cache compiler appends --ftz=true; NVRTC is called with the complete options instead
-        binary, _ = compiler.compile_using_nvrtc(source, options=options, arch=str(arch), cache_in_memory=True)
+        # RawModule's cache compiler appends --ftz=true; NVRTC is called with the complete options instead, through
+        # its program API: cupy's compile_using_nvrtc asks the runtime for the current device, which a build
+        # outside a GPU job must not touch
+        binary = _nvrtc_cubin(source, options, str(arch))
         temporary = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
         temporary.write_bytes(binary)
         temporary.replace(path)
     return path
+
+
+def _nvrtc_cubin(source: str, options, arch: str) -> bytes:
+    """NVRTC alone (no CUDA runtime, no device): the unit's cubin for sm_``arch``."""
+    from cupy.cuda import nvrtc
+    from cupy.cuda import compiler
+    includes = [f"-I{p}" for p in compiler._get_cupy_include_paths()] if hasattr(compiler, "_get_cupy_include_paths") \
+        else []
+    try:
+        from cupy._environment import get_cuda_path
+        cuda = get_cuda_path()
+        if cuda:
+            includes.append(f"-I{Path(cuda) / 'include'}")
+    except Exception:  # noqa: BLE001 - the unit's one include (stdint.h) is NVRTC's own builtin on recent NVRTC
+        pass
+    prog = nvrtc.createProgram(source, "noahmp_v5.cu", [], [])
+    try:
+        try:
+            nvrtc.compileProgram(prog, [*options, f"--gpu-architecture=sm_{arch}", *includes])
+        except nvrtc.NVRTCError as error:
+            raise RuntimeError(f"NVRTC: {error}\n{nvrtc.getProgramLog(prog)}") from None
+        return nvrtc.getCUBIN(prog)
+    finally:
+        nvrtc.destroyProgram(prog)
 
 
 class Layout:

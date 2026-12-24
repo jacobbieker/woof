@@ -7009,6 +7009,12 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
                     local_timestep=bool(getattr(arguments, "local_timestep", False)),
                     fullstep_local_timestep=bool(getattr(arguments, "fullstep_local_timestep", False)),
                 )
+            # Upstream code under restricted terms (Noah-MP v5.0: UCAR forbids sale) runs only by an opt-in that names
+            # its terms (woof.hex.licence_gate).  No default selects it.  UGWP and the RRFS
+            # fork's NOAA GSL physics are not gated (treated as US Government code).  Admitted before the route's
+            # own refusals: an opted-in run's port (optional/noahmp_v5) registers its resident slot as it loads.
+            from . import licence_gate
+            native_config = licence_gate.admit(native_config, arguments)
             from .mpasphys.resident_v842 import ported_route_refusal
             from .mpasphys.forecast_v842 import named_library_route
             suite_refusal = ported_route_refusal(native_config)
@@ -7060,11 +7066,6 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
             if getattr(arguments, "iau_window_seconds", None) is not None:
                 from .mpasphys.forecast_v842 import bind_door_iau
                 native_text = bind_door_iau(arguments, native_text)
-            # Upstream code under restricted terms (Noah-MP v5.0: UCAR forbids sale) runs only by an opt-in that names
-            # its terms (woof.hex.licence_gate).  No default selects it.  UGWP and the RRFS
-            # fork's NOAA GSL physics are not gated (treated as US Government code).
-            from . import licence_gate
-            native_config = licence_gate.admit(native_config, arguments)
             # A preflight reads the start whatever the card answers (the ArWen route's _run_preflight does the same).
             # THE BREAKAGE THIS PREVENTS (single-thread fixes, 30 Nov 2026, section 4 item 3; and the ce970daa start,
             # 3 Dec): on a host with no card the MPAS route's preflight stopped at the footprint row ("no CUDA-capable

@@ -1493,6 +1493,12 @@ def forecast_args_slot_refusal(flags: Any) -> str | None:
         return None
     if config is None:
         return None
+    from .. import licence_gate
+    try:
+        # as the forecast door: a gated selection is refused by its licence, or its opted-in port loads first
+        config = licence_gate.admit(config, arguments, stream=io.StringIO())
+    except licence_gate.LicenceRefusal as refusal:
+        return str(refusal)
     from .resident_v842 import ported_route_refusal
     refusal = ported_route_refusal(config)
     if refusal is not None and not named_library_route(arguments, config):
