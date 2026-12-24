@@ -25,7 +25,15 @@
 #define NMP_ROUNDF(a) roundf(a)
 #define NMP_ROUND(a) round(a)
 #define NMP_FMODF(a, b) fmodf(a, b)
-#define NMP_POWF(a, b) gfk_pow(a, b)
+// glibc's powf of a negative base and a non-integer exponent is __math_invalid(x) = (x - x) / (x - x), the x86-64
+// default NaN 0xffc00000 (sign set); gfk_pow returns 0x7fc00000 there.  RunoffSurfaceDynamicVic meets it under heavy
+// inflow (iopt_runsrf = 8) and carries the NaN into sfcrunoff, so the column takes glibc's word.
+__device__ static inline float nmp_powf(float x, float y) {
+  float r = gfk_pow(x, y);
+  if (x < 0.0f && y == y && __float_as_uint(r) == 0x7fc00000u) r = __uint_as_float(0xffc00000u);
+  return r;
+}
+#define NMP_POWF(a, b) nmp_powf(a, b)
 #define NMP_DPOW(a, b) glibc_pow(a, b)
 #define NMP_EXPF(a) gfk_exp(a)
 #define NMP_LOGF(a) gfk_log(a)

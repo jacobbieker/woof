@@ -76,4 +76,12 @@ Two gfortran -O3 behaviours the translation follows, because the words depend on
 GCC folds cos(atan(x)) into 1/sqrt(x*x+1) (CanopyRadiationTwoStream, iopt_rad = 1), and MAX/MIN return their
 constant operand on a tie or a NaN (Transpiration's MAX(x, 0.) of -0. is +0.; the pedotransfer's MIN(NaN, 12.)
 is 12. for very sandy soils, iopt_soil = 3).  MAX/MIN of two variables on a tie or a NaN are left to gfortran's
-register allocation; no case has met one.
+register allocation; one case has met one (below).
+
+Under heavy inflow, dynamic VIC (iopt_runsrf = 8) reads RunoffSurfaceDynamicVic's DepthYTmp before setting it, and the
+branch it takes depends on the word gfortran's frame holds there: +0 on SoilWaterMain's first call, the value the
+previous call left on the loop's first, and SoilMoistureSolver's spill (a NaN) on every later one, measured on the
+oracle under gdb.  The translation carries that word (translate.py DYNAMIC_VIC_WORD), keeps the NaN through
+``min(RunoffSurface, SoilSfcInflowMean)`` as gfortran's minss does (the inflow is returned), and gives glibc's
+negative NaN for powf of a negative base (noahmp_v5_math_device.cuh).  Reproduce with ``glue_case.py ... --option
+iopt_runsrf=8 --rain-scale 10`` (or ``--wrf-hydro``) and replay.py.

@@ -111,7 +111,7 @@ def overlay(col, mminlu, options, dt):
     return S
 
 
-def force(S, col, step, dt, start_hour=0.0, start_julian=354.0):
+def force(S, col, step, dt, start_hour=0.0, start_julian=354.0, rain_scale=1.0):
     n = len(col["xland"])
     S["itimestep"] = M("itimestep", 0, [], i32(step))
     hours = start_hour + (step - 1) * dt / 3600.0
@@ -128,7 +128,7 @@ def force(S, col, step, dt, start_hour=0.0, start_julian=354.0):
     S["swdown"] = M("swdown", 1, [1], f32(np.maximum(cosz, 0.0) * 950.0))
     S["glw"] = M("glw", 1, [1], f32(260.0 + 0.4 * (col["t_air"] - 250.0)))
     phase = (np.arange(n) * 7 + step * 3) % 11
-    rain = np.where(phase < 3, 0.5 + 0.25 * phase, 0.0) * dt / 3600.0      # mm per step
+    rain = np.where(phase < 3, 0.5 + 0.25 * phase, 0.0) * dt / 3600.0 * rain_scale      # mm per step
     cold = col["t_air"] < 273.15
     S["rainbl"] = M("rainbl", 1, [1], f32(rain))
     S["sr"] = M("sr", 1, [1], f32(np.where(cold, 1.0, 0.0)))
@@ -158,6 +158,8 @@ def main(argv=None):
     ap.add_argument("--columns", type=int, default=0)
     ap.add_argument("--dt", type=float, default=600.0)
     ap.add_argument("--options", default="")
+    ap.add_argument("--rain-scale", type=float, default=1.0,
+                    help="scale the forcing's rain (heavy inflow: 10 drives iopt_runsrf = 8 past saturation)")
     a = ap.parse_args(argv)
     options = dict(DEFAULT_OPTIONS)
     for item in filter(None, a.options.split(",")):
@@ -173,7 +175,7 @@ def main(argv=None):
     state = dump.read(a.out / "state0.dump")
     total = zero_total = 0
     for step in range(1, a.steps + 1):
-        force(state, col, step, a.dt)
+        force(state, col, step, a.dt, rain_scale=a.rain_scale)
         dump.write(a.out / f"in{step}.dump", state)
         run(oracle, "step", (a.out / f"in{step}.dump").resolve(), (a.out / f"fortran{step}.dump").resolve())
         h = subprocess.run([str(a.harness), str(a.out / f"in{step}.dump"), str(a.out / f"cuda{step}.dump")])
