@@ -579,7 +579,7 @@ def test_closure_diagnoses_the_mixed_layer_top(mesh, geom):
                 bn2=cp.full((NZ, nc), 1e-4, cp.float32), ust=cp.full(nc, 0.4, cp.float32),
                 hfx=cp.full(nc, 200.0, cp.float32), br=cp.full(nc, -0.5, cp.float32),
                 rmol=cp.full(nc, -0.01, cp.float32), wspd=cp.full(nc, 5.0, cp.float32),
-                fzm=_d(np.full(NZ, 0.5)), fzp=_d(np.full(NZ, 0.5)), tke_tend=tend, dt=10.0)
+                tke_tend=tend, dt=10.0)
     hpbl = _h(ops.ws["hpbl"])
     assert np.all((hpbl > 950) & (hpbl < 1700)), hpbl
     assert np.all(_h(ops.ws["nlflux"])[0] > 0)

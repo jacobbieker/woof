@@ -2267,6 +2267,15 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
         state=chemistry.extend_state(state)
     elif resumed and moving.carrier.get('chemistry') is not None:
         raise ValueError('this checkpoint carries chemistry: restart it with the same --chemistry-config')
+    # [fire] fire_smoke (woof.hex.fire_patch) and the chemistry's SFIRE smoke row come as a pair: the row's only source
+    # is the patch, and the patch's smoke has no other row to go to.
+    fire_smoke_rows=()
+    if fire_settings is not None or chemistry is not None:
+        from ..fire_patch import smoke_pairing_refusal, smoke_rows
+        fire_smoke_rows=smoke_rows(getattr(arguments,'chemistry_config',None)) if chemistry is not None else ()
+        smoke_refusal=smoke_pairing_refusal(fire_settings, fire_smoke_rows)
+        if smoke_refusal is not None:
+            raise ValueError(smoke_refusal)
     madwrf=None
     madwrf_carried=moving.carrier.get('madwrf') if resumed else None
     if madwrf_carried is not None and getattr(config,'madwrf',None) is None:
@@ -2327,14 +2336,29 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
     if str(layout.configs.get('config_IAU_option','off')).strip()!='off':
         driver_type=with_stage_density(driver_type)
     les=None
+    sms_les=False
     if dycore_config.config_les_model != 'none' or dycore_config.config_mix_scalars:
         # The v8.4.2 LES dissipation module (mpas_atm_dissipation_models.F)
         # at the native RK boundary, mpas_atm_time_integration.F:6331-6390.
         # Default (LES off, no scalar mixing) runs never construct it.
-        from ..cuda_les_v842 import ResidentLesV842
+        sms_les = getattr(dycore_config,'config_les_model','none') == 'sms_3dtke'
+        if sms_les and getattr(config,'mode','exact')!='correct':
+            # woof's SMS-3DTKE (km_opt=5): MPAS-A v8.4.2 has no counterpart to be word-exact against.
+            raise ValueError("config_les_model = 'sms_3dtke' (WRF km_opt=5) is a woof extension, not an MPAS-A "
+                             "option: exact mode refuses it; run config_physics_mode = 'correct'")
+        if sms_les and str(layout.configs.get('config_pbl_scheme','off')).strip() not in ('off','none'):
+            raise ValueError("config_les_model = 'sms_3dtke' (WRF km_opt=5) replaces the PBL scheme, as WRF requires "
+                             "bl_pbl_physics = 0: set config_pbl_scheme = 'off'")
         hydration=NativePoolHydration(None,layout,payload)
-        les=ResidentLesV842(mesh,grid.vertical_grid,profiles,dycore_config,names,
-                            hydration.field_buffer('mesh','t_init')[...,:-1])
+        if sms_les:
+            from ..sms3dtke_frame import Sms3dtkeLesV842
+            les=Sms3dtkeLesV842(mesh,grid.vertical_grid,profiles,dycore_config,names,
+                                hydration.field_buffer('mesh','t_init')[...,:-1],
+                                physics_mode=getattr(config,'mode','exact'))
+        else:
+            from ..cuda_les_v842 import ResidentLesV842
+            les=ResidentLesV842(mesh,grid.vertical_grid,profiles,dycore_config,names,
+                                hydration.field_buffer('mesh','t_init')[...,:-1])
     # Select the factory only after variant and IAU wrappers are resolved.
     build_dycore = getattr(execution, 'build_dycore', None)
     factory = driver_type.from_host
@@ -2800,7 +2824,11 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             if float(dycore.config.config_dt)!=float(dt):
                 raise ValueError(f'--fire-patch: the dycore step {dycore.config.config_dt} is not the run\'s {dt}')
             from ..fire_patch import attach as attach_fire_patch
-            fire_receipt=attach_fire_patch(dycore, mesh, fire_settings, qv_index=list(names).index('qv'))
+            # [fire] fire_smoke: the chemistry's SFIRE smoke row (checked as a pair when the chemistry was built).
+            smoke_index=(chemistry.row.index_of(fire_smoke_rows[0]) if fire_settings.fire_fields().fire_smoke
+                         else None)
+            fire_receipt=attach_fire_patch(dycore, mesh, fire_settings, qv_index=list(names).index('qv'),
+                                           smoke_index=smoke_index)
             if fire_carried is not None:
                 fire_receipt.update(dycore.fire_patch.restore(fire_carried))
             history_minutes=getattr(arguments,'history_every_minutes',None)
@@ -2977,6 +3005,11 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             del initialized_scalars, registry_scalars
             if chemistry is not None:
                 chemistry.bind(dycore=dycore,cache=coupling.physics_cache,coupling=coupling)
+                if getattr(getattr(dycore,'fire_patch',None),'smoke_index',None) is not None:
+                    # The fire patch emits into the SFIRE smoke row before each step's transport and books the mass
+                    # in the column runtime's SFIRE_SMOKE_* records and ledger (chem_wrf.fire_patch_smoke).
+                    dycore.fire_patch.smoke_sink=chemistry.runtime.fire_patch_smoke
+                    chemistry.runtime.fire_patch_bound=True
                 output.extra_history=chemistry.history_fields
                 output.extra_history_attrs={'CHEMISTRY':chemistry.history_attribute()}
             if madwrf is not None:
@@ -3190,7 +3223,13 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                             callback = diagnostics.prepare_step(step=step, dt=dt)
                             if callback is not None:
                                 acoustic_output['acoustic_output_callback'] = callback
-                        if les is not None and les.frame['les_surface_opt'] == 2:
+                        if les is not None and sms_les:
+                            # SMS-3DTKE (woof.hex.sms3dtke_frame) reads the surface layer's columns.
+                            les.set_closure_surface({
+                                name: session.field('diag_physics',name) for name in ('ust','hfx','qfx','br','rmol','wspd')
+                                if ('diag_physics',name) in native._fields
+                            })
+                        elif les is not None and les.frame['les_surface_opt'] == 2:
                             # les_surface='varying' reads the physics fluxes
                             # (mpas_atm_dissipation_models.F:919,1533-1534).
                             les.set_surface_fluxes({

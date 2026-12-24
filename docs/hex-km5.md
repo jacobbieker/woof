@@ -1,6 +1,6 @@
 # SMS-3DTKE (`km_opt=5`) on the hex mesh: design
 
-Status: design, phased PRs. Correct mode only. A woof extension, not an
+Status: wired (opt-in). Correct mode only. A woof extension, not an
 MPAS-A option.
 
 MPAS-A v8.4.2 has no SMS-3DTKE. Its `config_les_model` offers
@@ -43,7 +43,7 @@ transported scalar (the `prognostic_1.5_order` carrier).
 | implicit u, v on u/v faces (GAMU/GAMV, ust stress) | `km5h_implicit_u` on edges for the normal velocity: K, rho and rdz from the two cells as WRF averages its two mass points; the gamma projected on the edge normal, `gam_n = gamu cos(angleEdge) + gamv sin(angleEdge)`; the stress speed from the normal and tangential velocity | maths of `km5_implicit_momentum` |
 | horizontal stress and scalar diffusion (`horizontal_diffusion_*` with xkmh, xkhh; TKE with 2 xkmh) | momentum and w: MPAS LES `u_dissipation_3d`, `w_dissipation_3d` with eddy_visc_horz = Kmh and eddy_visc_vert = 0, surface off (the vertical part is implicit above); scalars: the MPAS del2 edge form with Khh = Kmh/Pr (= 3 Kmh) and 2 Kmh for TKE | MPAS LES |
 | PBLH, KPBL overwritten by `nonlocal_flux` | written back to the run's hpbl, kpbl | -- |
-| `tke_upper_bound` clamp after each RK stage | clamp to [0, tke_upper_bound] once per step before the closure (the frame holds RK1 tendencies) | deviation, stated |
+| `tke_upper_bound` clamp after each RK stage | clamp to [0, tke_upper_bound] at RK stage 1 of each dynamics substep, before the closure (the closure and K run there too; scalar and TKE tendencies are formed at substep 1 and held) | deviation, stated |
 
 Like WRF, the implicit solves leave the top mass level out (rows
 k < nz - 1), so the face below it exchanges with a fixed value.
@@ -55,6 +55,28 @@ Only the closure's own column maths is shared word for word with the WRF
 route. The C-grid averaging (four-corner d12, two-face d13/d23, the u/v face
 pairs) becomes cell-centred or two-cell edge averaging, and eta-level
 coupling becomes height-coordinate coupling.
+
+## Selecting it
+
+`woof hex forecast --physics km_opt=5 --pbl off`, or `--les-model sms_3dtke
+--pbl off`; on the MPAS suite route `config_les_model = 'sms_3dtke'` with
+`config_pbl_scheme = 'off'`. Exact mode refuses it at the door and in the
+runtime. The PBL height and top level are held by the frame
+(`Sms3dtkeLesV842.boundary_layer()`); they are not yet written to history.
+
+Also refused: `--les-surface specified` / `config_les_surface = 'specified'`
+(the closure reads ust, hfx, qfx, br, rmol and wspd from the run's surface
+layer) and a partitioned run (the implicit and scalar tendencies are not
+exchanged across a halo). Scalars are always mixed, as WRF mixes them under
+`km_opt = 5`; `config_mix_scalars` is not read. Scalar tendencies follow
+MPAS LES (`les_models` and `scalar_dissipation_3d_les` act at dynamics
+substep 1 only): the scalar and TKE tendencies are formed at substep 1 on
+top of the physics tendency and held through the step; u, w and theta_m
+mixing is formed at every substep's RK stage 1.
+
+No test yet runs the frame's constructor or a forecast through the door,
+the ArWen driver or the MPAS suite runtime; the frame tests stub MPAS's
+dissipation routines.
 
 ## Verification
 
@@ -76,7 +98,7 @@ No MPAS oracle exists, so nothing here is word-exact against a reference.
    the column integral to rounding with a surface flux
    (`sum tend/rdzw = flux`), stay bounded for large dt (diagonally dominant
    M-matrix) and keep TKE non-negative.
-4. Planar comparison (wiring PR). A doubly periodic planar hex mesh and a
+4. Planar comparison (NOT YET RUN). A doubly periodic planar hex mesh and a
    WRF grid of equal cell area and identical levels, same initial sounding
    and surface fluxes, a short dry convective boundary layer run: compare
    horizontally averaged profiles of theta, TKE and K, and the PBL height,

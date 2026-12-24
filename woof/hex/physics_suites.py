@@ -537,6 +537,9 @@ class ResolvedPhysics:
     #: receipt labels a selection from when no mapping was handed over.
     engine_assignments: Mapping[str, Mapping[str, Any]] = field(
         default_factory=lambda: MappingProxyType({}))
+    #: A turbulence closure that runs in place of the PBL scheme in hex's
+    #: resident LES frame: ``"sms_3dtke"`` for ``km_opt=5``, else ``None``.
+    turbulence: str | None = None
 
     def is_default(self) -> bool:
         """True exactly when the run is what a bare run selected before
@@ -569,6 +572,7 @@ class ResolvedPhysics:
             "notes": list(self.notes),
             "engine_physics": None if self.engine_physics is None else dict(self.engine_physics),
             "settings": dict(self.settings),
+            **({} if self.turbulence is None else {"turbulence": self.turbulence}),
         }
 
 
@@ -613,7 +617,8 @@ def _engine_setting(key: str, value: Any, table: Mapping[str, Any], engine_check
     from . import engine_registry
 
     if key == "km_opt" and str(value).strip() == "5":
-        # SMS-3DTKE is WRF-only.  MPAS-A v8.4.2 has no counterpart
+        # A run's own km_opt=5 resolves to the SMS-3DTKE frame in resolve_physics; a
+        # suite row naming it is refused here.  SMS-3DTKE is WRF-only.  MPAS-A v8.4.2 has no counterpart
         # (config_les_model offers 3d_smagorinsky and
         # prognostic_1.5_order), and the closure does not map onto
         # the MPAS mesh as a WOOF service: every one of its routines
@@ -703,6 +708,7 @@ def resolve_physics(
     frac_seaice = bool(row.get("frac_seaice", False)) if row is not None else False
     recorded: dict[str, Any] = {}
     settings: dict[str, Any] = {}
+    turbulence = None
 
     # Engine settings the suite row itself names (``settings``): typed and judged exactly as a
     # ``--physics`` override of the same key, and kept out of ``overrides`` because the caller
@@ -774,6 +780,10 @@ def resolve_physics(
             if key == SCHEME_KEY and typed is False:
                 continue
             recorded[key] = typed
+        elif key == "km_opt" and str(value).strip() == "5":
+            # SMS-3DTKE: woof's resident LES frame (woof.hex.sms3dtke_frame), not an engine setting.
+            recorded[key] = 5
+            turbulence = "sms_3dtke"
         elif key in owned:
             refusals.append(OptionRefusal(
                 key, value, str(table["engine_selectors"]["seam_owned_reason"]),
@@ -1015,6 +1025,13 @@ def resolve_physics(
             "non-stationary drag binding; it is wired on the engine-seam suites of the WOOF-ArWen route",
             "--physics-suite tempo_edmf (or another WOOF-ArWen-route suite) with it"))
 
+    if turbulence is not None:
+        # The PBL slot is switched off where the closure is connected (--pbl off at the door,
+        # woof.hex.forecast_door.les_flag_problem), as WRF requires bl_pbl_physics=0.
+        notes.append(
+            "km_opt=5 runs WRF 4.8.1 SMS-3DTKE on the MPAS mesh (config_les_model='sms_3dtke') in place "
+            "of the PBL scheme (--pbl off): a woof extension, not an MPAS-A option; correct mode only "
+            "(docs/hex-km5.md)")
     if refusals:
         raise PhysicsSelectionRefusal(refusals, context=name)
 
@@ -1036,6 +1053,7 @@ def resolve_physics(
         notes=tuple(notes),
         engine_physics=None if engine_physics is None else MappingProxyType(dict(engine_physics)),
         settings=MappingProxyType(dict(settings)),
+        turbulence=turbulence,
         engine_assignments=MappingProxyType({
             key: MappingProxyType(dict(rows[key].get("engine", {})))
             for key in keys if key in rows and key != "config_convection_scheme"
