@@ -66,3 +66,13 @@ def test_copy_writes_the_fields_that_exist_and_only_those():
     written.clear()
     write_history_boundary_layer(les, written.__setitem__, lambda name: False)
     assert not written
+
+
+def test_history_streams_carry_kpbl_only_under_the_sms_package():
+    from woof.hex.streams_v842 import field_definition
+    from woof.hex.streams_v842 import package_active
+
+    gates = field_definition("kpbl")["gates"]
+    assert all(package_active(gate, {"sms_3dtke_pbl"}) for gate in gates)
+    assert not all(package_active(gate, {"sfclayer", "les"}) for gate in gates)
+    assert field_definition("hpbl")["gates"] == ["bl_mynn_in;bl_ysu_in;sfclayer"]
