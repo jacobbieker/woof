@@ -74,7 +74,8 @@ MONO_IMPLICIT_SLOT = "chem_mono_wwi"
 #: WRF-Chem's per-step order, as process keys (``chem/chem_driver.F``):
 #: emissions with plume rise (:818), optics on radiation steps (:926),
 #: photolysis (:964), deposition velocities then vertical mixing with
-#: deposition as its lower boundary (:1049), settling, the gas mechanism
+#: deposition as its lower boundary (:1049), settling, the subgrid
+#: convective transport (chem_conv_tr, grelldrvct :1149), the gas mechanism
 #: (GOCART sulfur or RADM2, :1242), the aerosol driver (GOCART aging or
 #: MADE/SORGAM, :1577), large-scale wet removal (:1620/:1689), then the
 #: Thompson coupling (an ArWen addition, DESIGN 6.7).
@@ -88,6 +89,7 @@ CHEM_STEP_ORDER = (
     "drydep.wesely", "drydep.gocart", "drydep.sorgam",
     "mixing.vertmx",
     "settling.gocart",
+    "convection.grell",
     "chem.sulfur", "chem.radm2",
     "aging.gocart", "aerosol.sorgam",
     "wetdep.ls",

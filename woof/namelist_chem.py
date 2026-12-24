@@ -98,7 +98,8 @@ CARRIED_KEYS: dict[str, type] = {
     "vertmix_onoff": int, "aer_ra_feedback": int, "aer_op_opt": int,
     "dust_alpha": float, "dust_gamma": float, "dust_smtune": float,
     "dust_ustune": float, "mynn_chem_vertmx": bool, "photdt": float,
-    "bio_emiss_opt": int, "bioemdt": float,
+    "bio_emiss_opt": int, "bioemdt": float, "conv_tr_wetscav": int,
+    "conv_tr_aqchem": int,
 }
 
 #: ``&dynamics`` switches of the chem array, carried under the same names.
@@ -135,8 +136,6 @@ UNCARRIED_PROCESS_SWITCHES = {
     "gas_drydep_opt": "gas dry deposition",
     "aer_drydep_opt": "aerosol dry deposition",
     "cldchem_onoff": "cloud chemistry",
-    "conv_tr_wetscav": "wet scavenging in convective transport",
-    "conv_tr_aqchem": "aqueous chemistry in convective transport",
     "dustwd_onoff": "dust wet deposition",
     "lnox_opt": "lightning NOx",
     "irr_opt": "integrated reaction rates",
@@ -152,8 +151,6 @@ READ_ONLY_UNDER = {
     "nmegan": ("bio_emiss_opt", 0), "photdt": ("phot_opt", 0),
     "kemit_aircraft": ("aircraft_emiss_opt", 0),
     "emiss_inpt_opt": ("emiss_opt", 0), "emiss_ash_hgt": ("emiss_opt_vol", 0),
-    "conv_tr_wetscav": ("chem_conv_tr", 0),
-    "conv_tr_aqchem": ("chem_conv_tr", 0),
 }
 
 #: Keys of the operational WRF 3.9 fork's &chem that v4.7.1 does not
