@@ -138,6 +138,15 @@ def _wrf_package(table, cfg):
     return opt if opt in PACKAGES else None
 
 
+def _selects_wrf_chem_opt(cfg) -> bool:
+    """Some selected set is a WRF-Chem package (WRF's chem_opt /= 0)."""
+    from woof.chem_table import catalog, chem_names
+
+    sets = catalog().sets
+    return any(getattr(sets.get(name), "wrf_chem_opt", None) is not None
+               for name in chem_names(cfg.chem_sets, "chem_sets"))
+
+
 def active(cfg) -> bool:
     """grelldrvct runs (chem_driver.F:1149): chem_conv_tr > 0 under a
     cumulus scheme."""
@@ -152,6 +161,22 @@ def refusal_reason(cfg, table) -> str | None:
         if value not in (0, 1):
             return (f"{name}={value!r}: WRF's switch is 0 or 1 "
                     "(Registry/registry.chem:3831-3833)")
+    if (int(getattr(cfg, "chem_conv_tr", 0) or 0) == 1
+            and int(getattr(cfg, "cu_physics", 0) or 0) == 0
+            and _selects_wrf_chem_opt(cfg)):
+        # chemics_init.F:406-409 stops every chem_opt /= 0 run with
+        # chem_conv_tr = 1 and cu_diag = 0, and check_a_mundo gives cu_diag = 0
+        # to cu_physics = 0 as to every non-Grell scheme.  WRF's default for
+        # chem_conv_tr is 1, so a WRF-Chem run with no cumulus scheme stops in
+        # WRF unless the namelist sets chem_conv_tr = 0.  The sets with no
+        # WRF chem_opt (smoke, tracers, CAMS) are not a WRF-Chem run: WRF's
+        # check reads chem_opt, so they keep the silent no-op.
+        return ("chem_conv_tr=1 with cu_physics=0: WRF-Chem 4.8.1 stops this "
+                "run ('chem_conv_tr=1 requires cu_diag=1', "
+                "chem/chemics_init.F:406), because check_a_mundo sets "
+                "cu_diag = 0 when no Grell cumulus scheme runs.  Set "
+                "chem_conv_tr = 0 (WRF's way to run chemistry with no cumulus "
+                "scheme), or choose Grell 3D (5) or Grell-Devenyi (93)")
     if not active(cfg):
         return None
     cu = int(cfg.cu_physics)
