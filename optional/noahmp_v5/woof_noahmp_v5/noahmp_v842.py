@@ -334,7 +334,11 @@ def _glue_values(configs, *, xice_threshold, calendar, itimestep, dt, index_qv, 
 
 
 def _table(native, name):
-    return native.get_table("mpas_atmphys_manager." + name)[0][()]
+    found = native.get_table("mpas_atmphys_manager." + name)
+    if found is None:
+        # the RRFS fork's framework returns None for a table not set yet (v8.4.2's raises KeyError)
+        raise KeyError(name)
+    return found[0][()]
 
 
 def _calendar(native) -> dict:
