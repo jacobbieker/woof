@@ -3255,6 +3255,7 @@ KERNEL_MAX_LOCAL_SIZE_BYTES: dict[str, int] = {
     'gsfcgce_refl': 13056,
     'km5': 0,
     'km5_geometry': 0,
+    'km5_hex': 0,
     'mrf': 0,
     'mrf_validation': 0,
     'temf_sfclay': 0,

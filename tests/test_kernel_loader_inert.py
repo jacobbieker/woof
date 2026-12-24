@@ -363,7 +363,7 @@ def test_lake_compile_options_do_not_change_existing_modules(monkeypatch, strict
             "wind_farm"}
     no_ftz = {"kf_old", "camzm", "cammgmp", "uwshcu", "gsfcsw", "sbu_ylin", "sbu_ylin_edge", "kfcup", "gsfcgce", "gsfcgce_refl", "g3", "sfclay", "sfclay_tofd", "myjsfc", "mynn_surface", "mynn_pbl", "thompson_column",
               "ysu_480", "shinhong_480", "wsm6r", "aer_opt2"}
-    diffusion = {"smag2d", "km5", "km5_geometry", "diffusion", "diff_opt1", "diff6", "diff6_seam", "sfs_output",
+    diffusion = {"smag2d", "km5", "km5_geometry", "km5_hex", "diffusion", "diff_opt1", "diff6", "diff6_seam", "sfs_output",
                  "smag2d_wfaces", "smag2d_theta_m", "smag2d_uv_faces",
                  "smag2d_tke_faces", "smag2d_vd_s_multi"}
     expected = {name: ("-std=c++17", "--fmad=false") for name in no_fmad}
@@ -677,7 +677,7 @@ def test_allow_listed_headers_exist_and_translation_units_are_explicit():
                 ("urban_ucm480", "urban_ucm.cu"),
                 ("shinhong_480", "shinhong.cu"),
                 ("sfs_output", "smag2d.cu"),
-                ("km5_geometry", "smag2d.cu"),
+                ("km5_geometry", "smag2d.cu"), ("km5_hex", "km5.cu"),
                 ("lin_refl", "refl.cu"), ("gsfcgce_refl", "refl.cu"),
                 ("morrison_aero", "noahmp_leaves.cu"),
                 ("morrison_aero_refl", "noahmp_leaves.cu"),
