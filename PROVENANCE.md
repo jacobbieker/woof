@@ -196,14 +196,14 @@ bytes are outside the numerical oracle.
   `-ftz=true` to whatever the caller passed, at
   `cupy.cuda.compiler` line 667 (`options += ('-ftz=true',)`), after the
   caller's options, and NVRTC honours the last occurrence.
-  The inventory records 23 distinct caller-supplied option tuples, and 342
-  sites whose options are computed at run time, across the 539 compile sites
+  The inventory records 23 distinct caller-supplied option tuples, and 351
+  sites whose options are computed at run time, across the 550 compile sites
   in the shipped package, each listed here with a site that supplies it:
   - options computed at run time, not a literal tuple --
     `woof/ad/gfs_v17/analytical/rrtmgp_ad_fast.py::RrtmgpAnalyticalF32Twin.__init__#0`
-    (cp.RawModule), and 341 other site(s)
+    (cp.RawModule), and 350 other site(s)
   - no caller options -- `woof/backend/facade/_f64sum.py::_kernels#0`
-    (RawModule), and 101 other site(s)
+    (RawModule), and 103 other site(s)
   - `-std=c++17` -- `woof/core/acoustic_fusion.py::_module#0`
     (cp.RawModule), and 26 other site(s)
   - `--std=c++17` --
@@ -1817,3 +1817,53 @@ PNG it writes carries an `experimental` stamp.
   `DONE,complete` triggers a frame-inventory check of every admitted
   member against the manifest before anything renders, and stamps the
   override on every panel.
+
+## CREST and the D8 network (woof.hex.flood, opt-in, 2026-12-25)
+
+- Upstream: HyDROSLab/EF5 at d71621b948c9e13c4d74c4cd69e11bdf6c09c50a, public domain (the Unlicense,
+  `woof/hex/flood/EF5-NOTICE.txt`). Ported: `CarveBasin` and the LAEA/geographic cell geometry
+  (`woof/hex/flood/d8.py`), `CRESTModel`, `KWRoute` and `LRRoute` (`woof/hex/flood/crest.py`, `crest.cu`).
+- Oracle: `tools/flood_oracle/crest/build_crest.sh` compiles the pinned EF5 sources unmodified with
+  `crest_harness.cpp`, which drives them as EF5's Simulator does. The fixtures were built on x86-64: AMD Ryzen 9
+  5950X, g++ (GCC) 16.2.1, glibc 2.44, -O0 with no -march, and a second -O2 build that gives byte-identical dumps.
+  Fixtures, digests and the libm report are in `tests/fixtures/flood/crest/`. All grids, parameters and forcing are
+  synthetic (`crest_cases.py`).
+- libm: from the gimple dump, EF5's `pow(float, float)` calls resolve to `powf` and every call with a double
+  argument resolves to `pow`. The CPU has FMA, so glibc's ifunc runs the FMA variants. The kernels use
+  `gfk_pow_fma` (`glibc_flt32_fma.cuh`) and `glibc_pow` (`glibc_flt64.cuh`), which are transcriptions of the
+  MIT-licensed Arm optimized-routines code. No LGPL or NVIDIA-derived code is used.
+- Exact mode is EF5's words, 0 ULP: the node table and every water-balance and routing state of every step, for
+  six cases (three grids, two routings), on the host build and on the device. Sums over upstream cells run in
+  EF5's order, one thread per sum. There are no float atomics. The linear routing groups its leaks with integer
+  atomics, then sorts each group by entry before summing.
+- Corrections (correct mode, the default):
+  - CREST-C1: linear routing writes a discharge, where EF5 leaves it 0.
+  - CREST-C2: the kinematic hillslope interflow discharge is converted from mm/s (x 1000), where EF5 divides by
+    3.6 as for mm/h.
+  - CREST-C3: a linear channel cell's depth includes the overland water that arrived this step, where EF5 reads
+    it after zeroing it.
+- Kept as EF5 does it, in both modes: a routing fraction keeps its previous value when a walk crosses no time
+  (EF5 leaves it unwritten). A basin larger than its flow accumulation is refused, where EF5 writes past its node
+  vector.
+
+## Diffusive-wave channel routing, t-route diffnw (opt-in, 2026-12-25)
+
+- **Source**: NOAA-OWP/t-route `src/kernel/diffusive/diffusive.f90` at
+  `12a8eae0cdfed437143c590659fa7077605a5e70` (Apache-2.0; sha256
+  `f63dc35b6634eeb1f97929705f69598c14885e7540fe4957633db661b478591b`).
+  The terms are in `woof/hydro/kernels/t-route-LICENSE.txt` and
+  `t-route-TERMS.txt`. Port: `woof/hex/flood/diffusive_wave.cu`.
+- **Oracle**: `tools/flood_oracle/diffusive_wave/build.sh` compiles the
+  pinned file with its makefile flags (`-g -O2 -fPIC -fbounds-check`,
+  conda-forge gfortran 16.2.0, glibc 2.44 `pow`, x86-64 without FMA) and a
+  driver that calls `diffnw` once per coupling step. `gen_cases.py` writes
+  five synthetic networks to `tests/fixtures/flood/diffusive_wave/` (no
+  site or event data).
+- **Arithmetic**: binary64 throughout, no contraction; the source's
+  single-precision literals as the binary32 words gfortran folds them to;
+  `x**2.0` as `x*x` (gfortran folds it); other powers through
+  `glibc_flt64.cuh` (MIT).
+- **Deviations** (correct mode, the default): C1, C2, C3 as in
+  `docs/public/FORK.md`. Exact mode has none and refuses the inputs C1 and
+  C3 exist for.
+

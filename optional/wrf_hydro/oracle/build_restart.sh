@@ -41,10 +41,17 @@ for run in a b; do
     fi
 done
 hydro="${source_root}/hydro"
+# a case with a &NUDGING_nlist group builds with WRF_HYDRO_NUDGING (build_coupled.sh)
+nudging_dirs=()
+nudging_flag=()
+if grep -qi '^ *&NUDGING_nlist' "${build_dir}/a/hydro.namelist" 2> /dev/null; then
+    nudging_dirs=(nudging/io nudging)
+    nudging_flag=(-DWRF_HYDRO_NUDGING)
+fi
 dirs=(MPP utils IO OrchestratorLayer Debug_Utilities Routing/Overland Routing/Subsurface
       Routing/Reservoirs Routing/Reservoirs/Level_Pool
       Routing/Reservoirs/Persistence_Level_Pool_Hybrid Routing/Reservoirs/RFC_Forecasts
-      Data_Rec "${extra_dirs[@]}" Routing HYDRO_drv)
+      Data_Rec "${extra_dirs[@]}" "${nudging_dirs[@]}" Routing HYDRO_drv)
 sources=()
 for d in "${dirs[@]}"; do
     while read -r f; do sources+=("${d}/${f}"); done < <(
@@ -58,7 +65,7 @@ if ! git -C "${source_root}" diff --quiet HEAD -- \
 fi
 mkdir -p "${build_dir}/obj"
 cd "${build_dir}/obj"
-flags=(-c -O0 -cpp -DMPP_LAND -ffree-form -ffree-line-length-none
+flags=(-c -O0 -cpp -DMPP_LAND "${nudging_flag[@]}" -ffree-form -ffree-line-length-none
        "-DWRF_HYDRO_VERSION=\"v5.4.0-${label/wrf-/wrf}\"" "-DNWM_VERSION=\"undefined\""
        $(nf-config --fflags) -I .)
 mpif90 "${flags[@]}" "${script_dir}/coupled_wrf_stubs.F90"
@@ -104,6 +111,13 @@ for stamp in 00:02 00:04; do
         echo "run a wrote no HYDRO_RST at ${stamp}" >&2; exit 8; }
 done
 cp "${build_dir}/a/HYDRO_RST.2020-01-01_00:02_DOMAIN1" "${build_dir}/b/"
+# temporalPersistence: HYDRO_rst_out also wrote nudgingLastObs.<date>.nc
+# (output_nudging_last_obs), which b's init_stream_nudging reads at 00:02
+lastobs=()
+if [[ -f "${build_dir}/a/nudgingLastObs.2020-01-01_00:02:00.nc" ]]; then
+    cp "${build_dir}/a/nudgingLastObs.2020-01-01_00:02:00.nc" "${build_dir}/b/"
+    lastobs=(restart-a-lastobs-0002.nc restart-a-lastobs-0004.nc restart-b-lastobs-0004.nc)
+fi
 run b
 [[ -f "${build_dir}/b/HYDRO_RST.2020-01-01_00:04_DOMAIN1" ]] || {
     echo "run b wrote no HYDRO_RST at 00:04" >&2; exit 8; }
@@ -112,11 +126,16 @@ cp a/HYDRO_RST.2020-01-01_00:02_DOMAIN1 restart-a-0002.nc
 cp a/HYDRO_RST.2020-01-01_00:04_DOMAIN1 restart-a-0004.nc
 cp b/HYDRO_RST.2020-01-01_00:04_DOMAIN1 restart-b-0004.nc
 cp b/restart-steps.csv restart-b-steps.csv
+if [[ ${#lastobs[@]} -gt 0 ]]; then
+    cp a/nudgingLastObs.2020-01-01_00:02:00.nc restart-a-lastobs-0002.nc
+    cp a/nudgingLastObs.2020-01-01_00:04:00.nc restart-a-lastobs-0004.nc
+    cp b/nudgingLastObs.2020-01-01_00:04:00.nc restart-b-lastobs-0004.nc
+fi
 (cd "${hydro}" && sha256sum "${sources[@]}") | sed "s#^\([0-9a-f]*\)  #\1  <${label}-checkout>/hydro/#" > restart-sha256sums.txt
 sha256sum "${script_dir}/restart_harness.F90" "${script_dir}/coupled_wrf_stubs.F90" \
     "${script_dir}/build_restart.sh" "${script_dir}/gen_restart_inputs.py" \
     "${script_dir}/gen_coupled_inputs.py" \
     a/coupled-inputs.txt a/hydro.namelist b/hydro.namelist \
-    restart-a-0002.nc restart-a-0004.nc restart-b-0004.nc restart-b-steps.csv \
+    restart-a-0002.nc restart-a-0004.nc restart-b-0004.nc restart-b-steps.csv "${lastobs[@]}" \
     | sed "s#${script_dir}/#<oracle-workspace>/optional/wrf_hydro/oracle/#" >> restart-sha256sums.txt
 echo "restart oracle built in ${build_dir}"

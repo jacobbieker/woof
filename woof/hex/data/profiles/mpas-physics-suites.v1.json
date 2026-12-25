@@ -2343,13 +2343,10 @@
             "bind": "bind_forecast",
             "call": "forecast_callback",
             "corrections": [
-              "RP6"
-            ],
-            "resources": {
-              "module": "noahmp_v842",
-              "call": "load_cuda_resources",
-              "attribute": "noahmp_v842_resources"
-            }
+              "RP6",
+              "OB6",
+              "RP11"
+            ]
           }
         }
       },
@@ -2494,6 +2491,11 @@
               "call": "load_native_lw_resources",
               "attribute": "rrtmg_lw_tables"
             }
+          },
+          "cam_lw": {
+            "module": "cam_rad_resident_v842",
+            "call": "radiation_slot",
+            "bind": "bind_pools"
           }
         }
       },
@@ -2519,6 +2521,11 @@
               "call": "load_shortwave_resources",
               "attribute": "rrtmg_sw_v842_resources"
             }
+          },
+          "cam_sw": {
+            "module": "cam_rad_resident_v842",
+            "call": "radiation_slot",
+            "bind": "bind_pools"
           }
         }
       },
@@ -3337,11 +3344,7 @@
             "module": "rrfs.noahmp",
             "bind": "bind_forecast",
             "call": "forecast_callback",
-            "resources": {
-              "module": "rrfs.noahmp",
-              "call": "load_cuda_resources",
-              "attribute": "rrfs_noahmp_resources"
-            }
+            "post_lsm_diagnostics": "run_native_diagnostics"
           },
           "sf_noah": {
             "module": "rrfs.noah",
@@ -3380,6 +3383,27 @@
             "bind": "bind_native_pools"
           },
           "sf_noah": {
+            "module": "rrfs.noah_seaice",
+            "call": "launch_slot",
+            "profile_pools": {
+              "seaice_shared": {
+                "t3d": "t_p",
+                "qv3d": "qv_p",
+                "p8w3d": "pres2_hyd_p",
+                "dz8w": "dz_p",
+                "cpm_sea": "cpm_sea",
+                "chs_sea": "chs_sea",
+                "chs2_sea": "chs2_sea",
+                "cqs2_sea": "cqs2_sea",
+                "hfx_sea": "hfx_sea",
+                "lh_sea": "lh_sea",
+                "qfx_sea": "qfx_sea",
+                "qgh_sea": "qgh_sea",
+                "qsfc_sea": "qsfc_sea"
+              }
+            }
+          },
+          "sf_noahmp": {
             "module": "rrfs.noah_seaice",
             "call": "launch_slot",
             "profile_pools": {
@@ -6506,11 +6530,12 @@
       "physics_source": "A row's physics options are NOAA's per-mesh namelist additions: rrfs-workflow 570c81fe scripts/exrrfs_fcst.sh:62-67 adds config_convection_scheme = cu_ntiedtke and config_gfl_sub3d = 1 when FCST_CONVECTION_SCHEME is true, which workflow/config_resources/config.meshdep:12,35 sets for na12km and conus12km (not conus3km or fwx1p25km). THE BREAKAGE THIS ENDS (job cumulus, 15 Nov 2026): a plain hrrrv5 run on a 12 km mesh ran no cumulus, a named departure from NOAA's deck, so every 12 km recording linearised a model without the scheme NOAA runs there. Exact mode with it equals native 44c0849 word for word (cumulus.md 21:25Z: 0 differing words in 27 files over the hour). An option the run names (--physics config_convection_scheme=...) or a --physics-namelist decides instead",
       "source": "rrfs-workflow 570c81fe workflow/config_resources/config.meshdep (FCST_DT, FCST_SUBSTEPS, FCST_RADT for the CONUS line) through scripts/exrrfs_fcst.sh:9-11 and namelist.atmosphere's ${dt}, ${substeps}, ${radt}. The run's mesh takes the row nearest its nominal spacing (log distance). An explicit --dt or --acoustic-substeps, a --physics KEY=VALUE, or a --physics-namelist decides instead"
     },
-    "default_streams_omit": {
+    "default_streams_omit_unsupported": {
+      "when": "a limited-area mesh (config_apply_lbcs) or more than one rank (--samehost-devices)",
       "output": {
-        "fields": ["ertel_pv", "u_pv", "v_pv", "theta_pv", "vort_pv", "iLev_DT"],
-        "reason": "The fork Registry lists mpas_pv_diagnostics' fields in its default output stream; this route ports no PV diagnostics, and RRFS's operational deck (rrfs-workflow parm stream_list.atmosphere.output, the deck route's list) writes none of them. Named gap: PV on the RRFS route (owner: RRFS integrator); a deck that lists them is still refused by name.",
-        "source": "MPAS-Model-rrfs@1d6e370e src/core_atmosphere/Registry.xml:904-968 (output stream lists ertel_pv); hexcore.mpasphys.rrfs.output_diagnostics_rrfs.ForkOutputDiagnostics.produced (no PV)"
+        "fields": ["ertel_pv", "u_pv", "v_pv", "theta_pv", "vort_pv", "iLev_DT", "depv_dt_lw", "depv_dt_sw", "depv_dt_bl", "depv_dt_cu", "depv_dt_mix", "dtheta_dt_mp", "depv_dt_mp", "depv_dt_diab", "depv_dt_fric", "depv_dt_diab_pv", "depv_dt_fric_pv"],
+        "reason": "The route computes the fork's PV block and budget (woof.hex.mpasphys.rrfs.pv_output_rrfs) on one rank of a closed mesh; it carries neither the module's halo exchanges and tropopause reduction across ranks nor its outer-ring reads on a limited-area cut, and refuses them by name. NAMED DEPARTURE on those runs only: RRFS's convection_permitting and mesoscale_reference decks (rrfs-workflow 08eee4ce) write the block; the hex-written default stream leaves it out there, and a deck that lists it is refused by name.",
+        "source": "MPAS-Model-rrfs@1d6e370e src/core_atmosphere/Registry.xml:967-985; woof.hex.mpasphys.rrfs.pv_output_rrfs.ForkPVOutput.check"
       }
     },
     "framework": {
@@ -6910,11 +6935,7 @@
             "module": "rrfs.noahmp",
             "bind": "bind_forecast",
             "call": "forecast_callback",
-            "resources": {
-              "module": "rrfs.noahmp",
-              "call": "load_cuda_resources",
-              "attribute": "rrfs_noahmp_resources"
-            }
+            "post_lsm_diagnostics": "run_native_diagnostics"
           }
         }
       },
@@ -11425,8 +11446,8 @@
     "default_streams_omit": {
       "output": {
         "fields": ["ertel_pv", "u_pv", "v_pv", "theta_pv", "vort_pv", "iLev_DT"],
-        "reason": "The fork Registry lists mpas_pv_diagnostics' fields in its default output stream; this route ports no PV diagnostics, and RRFS's operational deck (rrfs-workflow parm stream_list.atmosphere.output, the deck route's list) writes none of them. Named gap: PV on the RRFS route (owner: RRFS integrator); a deck that lists them is still refused by name.",
-        "source": "MPAS-Model-rrfs@1d6e370e src/core_atmosphere/Registry.xml:904-968 (output stream lists ertel_pv); hexcore.mpasphys.rrfs.output_diagnostics_rrfs.ForkOutputDiagnostics.produced (no PV)"
+        "reason": "The fork Registry lists mpas_pv_diagnostics' fields in its default output stream, and RRFS's operational deck for this pin (rrfs-workflow parm stream_list.atmosphere.output, the deck route's list) writes none of them, so the hex-written default stream leaves them out as the deck does. A deck that lists them is written: ForkOutputDiagnostics computes them (woof.hex.mpasphys.rrfs.pv_output_rrfs).",
+        "source": "MPAS-Model-rrfs@44c0849 src/core_atmosphere/Registry.xml:1029-1034 (output stream lists ertel_pv ... iLev_DT); rrfs-workflow 570c81fe fix/stream_list/hrrrv5/stream_list.atmosphere.output (no PV field)"
       }
     },
     "framework": {

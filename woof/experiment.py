@@ -3894,7 +3894,7 @@ def validate_boundary_timing(
 
 def _partial_nest_band(dom: dict, *, grid_id, source, is_root, ratio, tratio,
                        i_start, j_start, run, parent, domain_start, start_time,
-                       spawn, follow, tiles):
+                       spawn, follow, tiles, siblings=()):
     """The ``partial_nest`` table of one ``[[domain]]`` as a
     :class:`woof.core.partial_nest.PartialNestBand` (the domain supplies its
     placement and extent), or ``None`` when absent.  The coordinate-level
@@ -3944,7 +3944,7 @@ def _partial_nest_band(dom: dict, *, grid_id, source, is_root, ratio, tratio,
         from dataclasses import replace
 
         from woof.core.partial_nest_fall import default_choice
-        on, note = default_choice(band, parent.run, run)
+        on, note = default_choice(band, parent.run, run, siblings)
         band = replace(band, carry_fallout=on)
         if note is not None:
             warn_once(f"band-fallout-lost-{grid_id}", f"domain grid_id = {grid_id}: {note}")
@@ -5547,7 +5547,9 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
                 ratio=ratio, tratio=tratio, i_start=i_start, j_start=j_start,
                 run=run, parent=None if is_root else by_id[parent_id],
                 domain_start=domain_start, start_time=start_time,
-                spawn=spawn_cfg, follow=follow_cfg, tiles=domain_tiles),
+                spawn=spawn_cfg, follow=follow_cfg, tiles=domain_tiles,
+                siblings=[d.partial_nest for d in domains
+                          if d.parent_id == parent_id and d.partial_nest is not None]),
             full_history_interval_s=full_history_interval_s,
             quicklook_output=quicklook_output)
         domains.append(dc)
@@ -6783,6 +6785,7 @@ def _drop_inert_public_run_keys(run_document: dict) -> None:
                           ("diff_6th_rate_per_second", False),
                           ("wdm7_rain_fall_conserves_water", False),
                           ("nest_keeps_parent_ice", False),
+                          ("bioemi_ket_added_once", False),
                           *OBSTACLE_RUN_DEFAULTS.items(),
                           *OBSTACLE_HEAT_RUN_DEFAULTS.items()):
         value = run_document.get(name, default)

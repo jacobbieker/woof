@@ -13,8 +13,8 @@ import pytest
 from woof.config import MULTI_PERTURB_PBL_LSM_RUN_DEFAULTS, MULTI_PERTURB_RUN_DEFAULTS
 NEW_TAIL = [*MULTI_PERTURB_RUN_DEFAULTS]
 
-from woof.config import (RunConfig, load_config, validate_chem_config,
-                          validate_run_config)
+from woof.config import (ConfigurationRefused, RunConfig, load_config,
+                          validate_chem_config, validate_run_config)
 
 
 def _cfg(**overrides) -> RunConfig:
@@ -51,7 +51,7 @@ def test_tracer_set_is_admitted():
     (dict(chem_sets="tracer_test", chem_sources="no_such_source"),
      "unknown source"),
     (dict(chem_sets="tracer_test", chem_adv_opt=3), "not transcribed"),
-    (dict(chem_sets="tracer_test", cu_physics=1), "under the cloud base"),
+    (dict(chem_sets="tracer_test", cu_physics=1), "requires cu_diag=1"),
     (dict(chem_sets="tracer_test", wetscav_onoff=1), "mechanism"),
     (dict(chem_sets="tracer_test", dust_opt=4), "no dust would be"),
     (dict(chem_sets="tracer_test", dmsemis_opt=1), "absent field"),
@@ -202,7 +202,8 @@ def test_the_chem_block_is_appended_after_every_older_field():
             "cloud_shadow_3d", "p3_wet_ice_refl", "qv_relaxation_mass",
             "rain_mix6_off", "relax_theta_inflow_only",
             "vinterp_ground_floor", "wdm7_rain_fall_conserves_water",
-            "cumulus_cell_dx", "nest_keeps_parent_ice", "physics_cell_dx"]
+            "cumulus_cell_dx", "nest_keeps_parent_ice", "physics_cell_dx",
+            "bioemi_ket_added_once"]
     assert names[-len(tail):] == tail
     names = names[:-len(tail)]
     # Appended last after the campaign, keyword-only: sea ice's real.exe
@@ -449,3 +450,94 @@ def test_chem_prep_version_echo_and_restart_rule():
     with pytest.raises(ValueError, match="chem_prep_version"):
         _validate_dynamics_coefficients(
             dataclasses.replace(on, chem_prep_version="wrf_481"))
+
+
+@pytest.mark.parametrize("sets, extra", [
+    ("gocart_simple", {}), ("dust", {}), ("radm2", {}),
+    ("radm2sorg", {"conv_tr_aqchem": 0}),
+    ("radm2sorg", {"conv_tr_aqchem": 0, "conv_tr_wetscav": 0}),
+])
+def test_chem_conv_tr_runs_wrfs_transport_under_a_cumulus_scheme(sets, extra):
+    """chem_conv_tr = 1 (WRF's default) under Grell-Devenyi runs grelldrvct
+    (convection.grell) on every row of a WRF package's set."""
+    from woof.chem_table import load_sets
+    sources = "cams-oxidants" if sets == "gocart_simple" else ""
+    validate_chem_config(_cfg(chem_sets=sets, chem_sources=sources, cu_physics=93,
+                              bl_pbl_physics=1, **extra))
+    if sets != "radm2sorg":
+        # (RADM2SORG under Grell 3D's cu_diag = 1 is refused by so2so4's
+        # gd_cldfr, which no scheme here publishes.)
+        validate_chem_config(_cfg(chem_sets=sets, chem_sources=sources, cu_physics=5,
+                                  cu_diag=1, bl_pbl_physics=1, **extra))
+    table = load_sets([sets])
+    assert ({r.name for r in table.rows_for("convection.grell")}
+            == {r.name for r in table.transported})
+
+
+@pytest.mark.parametrize("overrides, match", [
+    (dict(chem_sets="gocart_simple", cu_physics=3), "Grell-Freitas moves"),
+    (dict(chem_sets="gocart_simple", cu_physics=10), "chem_cup_driver"),
+    (dict(chem_sets="gocart_simple", cu_physics=1), "requires cu_diag=1"),
+    (dict(chem_sets="gocart_simple", cu_physics=16), "chemics_init"),
+    (dict(chem_sets="gocart_simple", cu_physics=5), "Set cu_diag = 1"),
+    (dict(chem_sets="radm2sorg", cu_physics=93), "AQCHEM"),
+    (dict(chem_sets="smoke", cu_physics=93), "is not one package"),
+    (dict(chem_sets="gocart_simple", cu_physics=93, ishallow=1), "shallow"),
+    (dict(chem_sets="gocart_simple", chem_conv_tr=2), "0 or 1"),
+    (dict(chem_sets="gocart_simple", conv_tr_wetscav=2), "0 or 1"),
+], ids=["gf", "kfcup", "kf", "ntiedtke", "g3-cu-diag", "aqchem", "no-package", "shallow",
+        "conv-value", "wetscav-value"])
+def test_chem_conv_tr_refusals_name_what_is_not_ported(overrides, match):
+    with pytest.raises(ValueError, match=match):
+        validate_chem_config(_cfg(**overrides))
+
+
+def test_without_a_cumulus_scheme_chem_conv_tr_zero_leaves_the_switches_inert():
+    """WRF calls grelldrvct only with cu_physics > 0: with chem_conv_tr = 0 and
+    no cumulus scheme, radm2sorg with conv_tr_aqchem = 1 (the default) runs."""
+    validate_chem_config(_cfg(chem_sets="radm2sorg", cu_physics=0,
+                              chem_conv_tr=0, bl_pbl_physics=1))
+
+
+@pytest.mark.parametrize("sets", ["gocart_simple", "radm2", "radm2sorg", "dust",
+                                  "radm2,smoke"])
+def test_chem_conv_tr_one_without_a_cumulus_scheme_is_refused_as_wrf_stops(sets):
+    """WRF 4.8.1 chemics_init.F:406-409 stops chem_opt /= 0, chem_conv_tr = 1,
+    cu_diag = 0, and check_a_mundo gives cu_physics = 0 cu_diag = 0.  WRF's
+    default chem_conv_tr is 1, so the default config is refused too."""
+    for overrides in ({}, {"chem_conv_tr": 1}):
+        with pytest.raises(ConfigurationRefused,
+                           match="chem_conv_tr=1 requires cu_diag=1"):
+            validate_chem_config(_cfg(chem_sets=sets, cu_physics=0,
+                                      **overrides))
+
+
+@pytest.mark.parametrize("sets", ["tracer_test", "smoke", "cams_aq"])
+def test_chem_conv_tr_one_without_a_cumulus_scheme_keeps_sets_with_no_chem_opt(sets):
+    """The sets with no WRF chem_opt are not a WRF-Chem run: WRF's stop reads
+    chem_opt, so these keep the no-op."""
+    validate_chem_config(_cfg(chem_sets=sets, cu_physics=0, bl_pbl_physics=1))
+
+
+def test_chem_conv_tr_one_without_a_cumulus_scheme_is_inert_with_chem_off():
+    """WRF reads none of &chem with chem_opt = 0."""
+    validate_chem_config(_cfg(cu_physics=0, chem_conv_tr=1))
+
+
+@pytest.mark.parametrize("sets,key,value,why", [
+    ("gocart_simple", "biomass_burn_opt", 1, "WOOF does not port fire"),
+    ("radm2", "biomass_burn_opt", 2, "WOOF does not port fire"),
+    ("radm2sorg", "biomass_burn_opt", 1, "sorgam_addemiss adds the fire"),
+    ("radm2sorg", "biomass_burn_opt", 4, "WOOF does not port fire"),
+    ("gocart_simple", "biomass_burn_opt", 7, "not a WRF biomass_burn_opt"),
+    ("radm2,smoke", "biomass_burn_opt", 1, "on .radm2."),
+    ("radm2sorg", "seas_opt", 2, "sorgam_seasalt_emiss"),
+])
+def test_values_wrf_acts_on_and_the_set_does_not_are_refused(sets, key,
+                                                             value, why):
+    # Every config door (namelist, TOML, hex wrf_chem) goes through the chem
+    # law: a switch WRF would act on and these sets would not is refused by
+    # name, not accepted and ignored.
+    with pytest.raises(ConfigurationRefused, match=why):
+        validate_chem_config(_cfg(chem_sets=sets, chem_conv_tr=0,
+                                  **{key: value}))

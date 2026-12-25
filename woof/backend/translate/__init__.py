@@ -3590,8 +3590,16 @@ class _Rewriter:
     #: out-of-line build to CUDA's words.  The generated Noah tangent-linear
     #: and adjoint (woof.ad.regional pbl_sfclay_noah): fully inlined,
     #: noah_column_tl had not finished its cold Metal build after 75 minutes;
-    #: out of line it builds in about 6 s.
-    INLINE_POLICY_BY_KERNEL = {"tempo_columns": "size", "noah_column_tl": "size", "noah_column_ad": "size"}
+    #: out of line it builds in about 6 s.  RRFS smoke-and-dust
+    #: (woof.hex.mpasphys.rrfs smoke graph, known by its first column phase
+    #: sd_run_smoke_phase_prepare, or by sd_run_mpas_smoke_driver in the
+    #: single-thread build): fully inlined, its column phases wrote NaN
+    #: into an input (qc_vis) and left the dust, anthropogenic, deposition
+    #: and visibility outputs wrong in every column, with or without
+    #: WOOF_METAL_SERIAL and WOOF_METAL_GFK_FAST=0; out of line every word
+    #: of components/hex/tests/test_rrfs_smoke_device_words_gpu.py is CUDA's.
+    INLINE_POLICY_BY_KERNEL = {"tempo_columns": "size", "noah_column_tl": "size", "noah_column_ad": "size",
+                               "sd_run_smoke_phase_prepare": "size", "sd_run_mpas_smoke_driver": "size"}
 
     #: Units (known by a kernel they define) whose source ``__noinline__``
     #: functions are inlined too.  FAST_SBM's tile kernel, with its 23
@@ -3630,19 +3638,44 @@ class _Rewriter:
                                     ("wsm7_column", "WSM7_KMAX", 256): "size",
                                     ("wdm5_column", "WDM5_KMAX", 256): "size",
                                     ("wdm7_column", "WDM6_KMAX", 80): "size",
-                                    ("mfshconv_column", "QNSE_KMAX", 256): "size"}
+                                    ("mfshconv_column", "QNSE_KMAX", 256): "size",
+                                    ("thompson_ice_sediment_256", "THOMPSON_KMAX_GENERIC", 1024): "size",
+                                    ("thompson_aa_ice_sediment_accumulate_256",
+                                     "THOMPSON_AA_KMAX_GENERIC", 1024): "size"}
+
+    #: The same, only for a unit's strict build: no ``-DHEX_NUMERICS_FAST``,
+    #: which woof.hex.numerics adds to every fast build.  MPAS v8.4.2 WSM6
+    #: (woof.hex.mpasphys.wsm6_v842, known by its column kernel wsm6_columns,
+    #: and its reflectivity start unit by wsm6_start_radar): the strict text
+    #: wraps every operation in a NaN test and a round-to-nearest intrinsic,
+    #: and evaluates its libm and radar maths in binary64, which is
+    #: soft-float on Metal.  Fully inlined, the strict mesoscale_reference
+    #: forecast on x1.2562 was still building the unit's pipelines after 45
+    #: minutes (5 h in one run).  Out of line each of the forecast's three
+    #: strict units (the column unit, its WB3+WB5 correct-mode text, the
+    #: reflectivity start) builds cold in about 40 s on an M3 Max, and
+    #: the strict water-budget gates (mpas_wb5_v842 whole columns,
+    #: mpas_wb3_v842 writebacks) give every word of the native build on
+    #: Metal, as on CUDA.
+    #: The fast build (its own text: plain operators, lanes over levels)
+    #: keeps the default policy.
+    INLINE_POLICY_BY_KERNEL_STRICT = {"wsm6_columns": "size", "wsm6_start_radar": "size"}
 
     def _unit_inline_policy(self) -> str:
         policy = self.INLINE_POLICY_BY_UNIT.get(self.unit.split("[", 1)[0], "")
         if policy:
             return policy
         tiers = {k: (m, v, p) for (k, m, v), p in self.INLINE_POLICY_BY_KERNEL_TIER.items()}
+        strict = self.macros.get("HEX_NUMERICS_FAST", 0) == 0
         for node in self.tu.cursor.walk_preorder():
             if node.kind != self.ci.CursorKind.FUNCTION_DECL:
                 continue
             if node.spelling in self.INLINE_POLICY_BY_KERNEL and self.main_file(node) \
                     and self.is_kernel(node):
                 return self.INLINE_POLICY_BY_KERNEL[node.spelling]
+            if strict and node.spelling in self.INLINE_POLICY_BY_KERNEL_STRICT and self.main_file(node) \
+                    and self.is_kernel(node):
+                return self.INLINE_POLICY_BY_KERNEL_STRICT[node.spelling]
             if node.spelling in tiers and self.main_file(node) and self.is_kernel(node):
                 macro, least, tier_policy = tiers[node.spelling]
                 if self.macros.get(macro, 0) >= least:

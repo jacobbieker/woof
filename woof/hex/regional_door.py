@@ -1019,6 +1019,9 @@ def plan(args: argparse.Namespace) -> dict[str, Any]:
     if parent is None:
         from .mpasphys.rrfs.cold_start_rrfs import require_boundary_producer
         require_boundary_producer(getattr(args, "boundary_recipe", None), producer)
+    from .mpasphys.rrfs.cold_start_rrfs import require_aerosol_producer
+    # A region inside a parent run takes its start and boundaries from the parent's history, never a producer.
+    require_aerosol_producer(getattr(args, "aerosol_inputs", None), producer if parent is None else None)
     return {
         "schema": "gpuwm-hex.regional-plan/v1",
         # Only a run that asked for high-resolution terrain carries the key: the plan of every other run
@@ -2468,7 +2471,8 @@ def _stage_init_state(args, value, status) -> dict[str, Any]:
     init = Path(value["paths"]["init"])
     from .init_physics import profile_init_matches
     blended = not value.get("blend_source") or init.with_name("init.outside.nc").is_file()
-    if init.is_file() and blended and (value.get("parent") or profile_init_matches(init, value.get("forecast_args"))):
+    if init.is_file() and blended and _aerosol_inputs_made(init.with_name(init.name + ".provenance.json"), args) \
+            and (value.get("parent") or profile_init_matches(init, value.get("forecast_args"))):
         # A blend row's start is present only once the blend wrote it (init.outside.nc beside it). THE BREAKAGE THIS
         # PREVENTS: a rerun after a failed blend took the outside row's start for the blended one (18 Nov 2026).
         status.note(f"init already present: {init}")
@@ -2513,6 +2517,8 @@ def _stage_init_state(args, value, status) -> dict[str, Any]:
                 argv += ["--geog", str(Path(args.geog).expanduser().absolute())]
             if getattr(args, "deep_soil_temperature", None):
                 argv += ["--deep-soil-temperature", args.deep_soil_temperature]
+            if getattr(args, "aerosol_inputs", None):
+                argv += ["--aerosol-inputs", args.aerosol_inputs]
     from .init_sources import cold_soil_init_flags, surface_input_init_flags
     _, source = resolve_regional_source(value["source"]["id"])
     if source.get("cold_soil") or source.get("surface_input"):
@@ -2759,12 +2765,29 @@ def finish_boundary_series(lbc_dir: Path, status=None, *, timeout: float = 3600.
     return {"files": len(paths), "waited_seconds": waited}
 
 
+def _aerosol_inputs_made(receipt: Path, args) -> bool:
+    """Whether the start or boundaries a receipt describes were made with this run's ``--aerosol-inputs``.
+
+    THE BREAKAGE IT PREVENTS: a rerun with ``--aerosol-inputs gefs-aerosols`` over a folder made without it kept the
+    smoke-free init and boundaries as "already written". A receipt names the choice only when one was given, so a
+    missing receipt or a missing key is the default."""
+    def same(name):  # rrfs-a leaves every job as the default does (cold_start_rrfs.aerosol_inputs)
+        return "default" if name in (None, "rrfs-a") else name
+
+    wanted = same(getattr(args, "aerosol_inputs", None))
+    try:
+        made = (json.loads(Path(receipt).read_text()).get("aerosol_inputs") or {}).get("name")
+    except (OSError, ValueError, AttributeError):
+        made = None
+    return same(made) == wanted
+
+
 def _stage_lbc(args, value, status) -> dict[str, Any]:
     generated = _generated(value)
     lbc_dir = Path(generated["cull"]["lbc_dir"])
     receipt = lbc_dir / "lbc-door-receipt.json"
     if receipt.is_file() and json.loads(receipt.read_text()).get("boundary_recipe", {}).get("name", "default") \
-            == (getattr(args, "boundary_recipe", None) or "default"):
+            == (getattr(args, "boundary_recipe", None) or "default") and _aerosol_inputs_made(receipt, args):
         # A receipt is not a finished series by itself: a streamed producer's receipt is written after its first
         # two hours. Reused only once every scheduled hour is complete (finish_boundary_series).
         series = finish_boundary_series(lbc_dir, status)
@@ -2793,6 +2816,8 @@ def _stage_lbc(args, value, status) -> dict[str, Any]:
         # A producer suite's boundaries are its producer's case 9 on the init's own grid and fields (hrrrv5:
         # the fork's L60, hydrometeors and aerosols), not rw_mpas_lbc's v8.4.2 series.
         argv += _init_suite_argv(value)
+        if getattr(args, "aerosol_inputs", None):
+            argv += ["--aerosol-inputs", args.aerosol_inputs]
     met = Path(value["paths"].get("lbc_met", value["paths"]["met"]))
     # A table road streams on a suite with no producer of its own; a packaged road's leads (woof.hex.lead_stream) stream
     # on any suite, a producer suite through its own case 9 (lbc_producer.run_producer_stream).
@@ -3528,8 +3553,9 @@ def add_regional_parser(commands: argparse._SubParsersAction) -> None:
     parser.add_argument("--deep-soil-temperature", choices=("era5", "islscp-i"), default=None,
                         help="a producer suite (hrrrv5): the deep-soil temperature its static is built with "
                              "(default era5; islscp-i is NOAA's soiltemp_1deg, licence unclear)")
-    from .mpasphys.rrfs.cold_start_rrfs import add_boundary_recipe_argument
+    from .mpasphys.rrfs.cold_start_rrfs import add_aerosol_inputs_argument, add_boundary_recipe_argument
     add_boundary_recipe_argument(parser)
+    add_aerosol_inputs_argument(parser)
     add_samehost_arguments(parser)
     parser.add_argument("--workers", type=int, default=4, help="intermediate decoder workers")
     parser.add_argument("--boundary-stream", choices=("on", "off"), default=None,
@@ -3575,8 +3601,9 @@ def add_regional_parser(commands: argparse._SubParsersAction) -> None:
                         help="a forecast-door flag passed through as written (e.g. --forecast-arg=--physics-suite=NAME)")
     parser.add_argument("--wind-farms", default=None, metavar="uswtdb|TABLE|off",
                         help="opt-in Fitch turbine drag and TKE on the region's interior cells (MPAS suite route, "
-                             "MYNN, one card); a turbine beyond the cut or in the boundary zone is refused by name, so give a "
-                             "table trimmed to the region (the national uswtdb inventory is refused on a region)")
+                             "MYNN, one card); the national uswtdb inventory is cropped to those cells (the counts kept "
+                             "and dropped are in the run's WIND_FARMS receipt), while a TABLE's turbine beyond the cut "
+                             "or in the boundary zone is refused by name")
     parser.add_argument("--skip", action="append", default=[], choices=tuple(dict.fromkeys((*STAGES, *PARENT_STAGES, *ON_REQUEST_STAGES, *ENSEMBLE_STAGES))), metavar="STAGE",
                         help="leave a stage out; repeat to leave out several")
     from .global_ensemble import add_ensemble_arguments

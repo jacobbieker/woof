@@ -38,6 +38,10 @@ def test_shared_loader_is_pinned_after_qualified_port_merges():
     # Re-pinned at 3.0.15 E3: cb694668ea (KF-CuP strict compiles WRF's arithmetic) and 9e9ce3ed86 (one stable
     # function per symbol on the direct driver route); the legacy word replays read 0 differing words between
     # 32c0ee8df0 and 885bd9d549 in all three families (source-extension.json).
+    # Re-pinned at b3177b3b7 for twelve loader commits since b2f5ff5f3 (#1552 to #1854: the 1,024-level paths, the
+    # stored-face smag2d, the opt-in AFWA turbulence, SMS-3DTKE and chem units), each gated by its own pull request; the
+    # CPU legs did not run on main in between, so the pin had not been read.  New units: afwa_turbulence, chem_bioemi,
+    # chem_ctrans_grell, km5_hex, morrison_refl_dry, windfarm_fitch_cells_480.
     # Re-pinned for 3.0.16: the loader composes the wave-30 kernel forms (closed/ and w30/); the legacy word
     # replays read 0 differing words between 5f7936cd94 and 130b7a65cc in all three families (source-extension.json).
     # Re-pinned for 3.0.17: the loader builds the advection unit's backward (dt < 0) tier in memory (f439a880f2);
@@ -49,7 +53,7 @@ def test_shared_loader_is_pinned_after_qualified_port_merges():
     root = Path(__file__).resolve().parents[1]
     # Re-pinned 2026-12-20 for the upstream WOOF 1.2.10 merge: upstream's loader plus the fork's numerics-mode options
     # and face-route units; reading: the sync's pb CUDA and Metal gates.
-    assert hashlib.sha256((root / "woof/core/kernels/__init__.py").read_bytes()).hexdigest() == "990b64d3923d73479623641a2f2b78b09a8e9ce14a5ca26bd1cd770cc9a3ea21"
+    assert hashlib.sha256((root / "woof/core/kernels/__init__.py").read_bytes()).hexdigest() == "bab820a09311b26e2e4fe7cd4833d8b1ac1673ee0559cef39c28de6f3255b138"
 
 
 def test_fast_transcendentals_leave_the_strict_replay_image_unchanged(monkeypatch):

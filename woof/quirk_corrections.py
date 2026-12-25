@@ -25,7 +25,7 @@ The rules, the same on every route:
   coupling, the MPAS-Seaice ``ice_velocity_at_cell`` without the
   velocity solver's pools) it stays off; the WRF route's run receipt
   lists such a finding as uncorrected (woof.correct_mode.uncorrected).
-* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13 and FQ16-FQ21
+* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13 and FQ16-FQ23
   of woof.correct_mode: their defaults are ``CORRECT_KEYS_DEFAULT``,
   exact mode authors them off with every other correct-mode key, and the
   checkpoint echo binds one only where it is on and read.
@@ -189,6 +189,11 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "hail, with the parent's microphysics held on the columns it feeds back, where the zero of a species it "
         "lacks was written over the parent's",
         active=lambda get: int(get("mp_physics") or 0) in (1, 4) and bool(get("nested")) and bool(get("moist"))),
+    QuirkCorrection(
+        "bioemi_ket_added_once", "wrf", False, True, "bio_emiss_opt = 1 (RADM2, RADM2SORG)",
+        "WRF-Chem's simple Guenther biogenics add RADM2's ket flux once, where WRF's add_biogenics adds it in "
+        "its common block and again in its CRIMECH block",
+        active=lambda get: int(get("bio_emiss_opt") or 0) == 1),
     # hex (MPAS) regional route
     QuirkCorrection(
         "undriven_species_boundary", "hex", "free", "wrf-flow-dependent", "regional mesh (--lbc-dir)",
@@ -359,6 +364,12 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "config_use_gotm with len_scale_method = 6 (E3SM v3.2.0 ocean)",
         "a parcel's rise that GOTM makes negative, where a layer is thicker than those the parcel crossed before it, "
         "ends inside that layer, where its energy is used up; E3SM's length is the root of a negative number there"),
+    QuirkCorrection(
+        "woof_e3sm_gotm_length_search", "mpas_ocean", "gotm", "energy",
+        "config_use_gotm with len_scale_method = 6 (E3SM v3.2.0 ocean)",
+        "the distances a parcel can rise and sink both end where its energy is used up, or with the last layer; E3SM's rise leaves out the "
+        "layer it ends in, and its search downwards has the wrong sign and starts one layer too low, so that in "
+        "stable water it runs almost to the bottom"),
     QuirkCorrection(
         "woof_e3sm_filter_btr_tend", "mpas_ocean", "e3sm", "column",
         "config_filter_btr_mode with 'RK4' (E3SM v3.2.0 ocean)",

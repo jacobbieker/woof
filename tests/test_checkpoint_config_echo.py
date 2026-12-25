@@ -254,6 +254,10 @@ MOVED = {
         dict(mp_physics=1, moist=True, nested=True),
         {"nest_keeps_parent_ice", "nest_accumulation_archive",
          "mu_relax_generation", "pd_adv_west_courant"}),
+    # Correct-mode FQ23 (on by default): echoed where bio_emiss_opt = 1.
+    "bioemi_ket_added_once": (
+        dict(chem_sets="radm2", bio_emiss_opt=1),
+        {"bioemi_ket_added_once", "chem_prep_version"}),
     # WRF 4.8.1 R1: echoed at 'wrf_481' where a lateral relaxation runs.
     "mu_relax_generation": (
         dict(specified=True),
@@ -662,7 +666,7 @@ DEFAULT_OFF = frozenset({
     # snow and thickness, SNICAR, the TC surface and waves, UH layers): each
     # control is dropped from the echo while it holds its default, so pre-3.0
     # headers keep their identities (woof/io/restart.py configuration_echo).
-    '_legacy_h_sca', 'afwa_buoy_opt', 'afwa_severe_opt', 'diag_print',
+    '_legacy_h_sca', 'afwa_buoy_opt', 'afwa_severe_opt', 'afwa_turb_opt', 'diag_print',
     'grav_settling', 'irr_daily_amount', 'irr_end_julianday', 'irr_freq',
     'irr_num_hours', 'irr_ph', 'irr_start_hour', 'irr_start_julianday',
     'kfeta_trigger', 'madwrf_cldinit', 'madwrf_dt_nudge', 'madwrf_dt_relax',
@@ -696,6 +700,8 @@ DEFAULT_OFF = frozenset({
     "wdm7_rain_fall_conserves_water",
     # The ice a Kessler nest leaves its parent (FQ22), absent off a nest.
     "nest_keeps_parent_ice",
+    # The biogenic ket added once (FQ23), absent unless bio_emiss_opt = 1.
+    "bioemi_ket_added_once",
     "rrtmg_spectral_output", "radtran_wavelengths",
     "radtran_interval_s", "radtran_umu", "radtran_phi",
     "radtran_mol_abs_param", "radtran_solver", "radtran_streams",

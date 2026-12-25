@@ -323,7 +323,6 @@ tests/test_hex_subcycle_graph_keys.py  # fork-only test; runs on the fork legs, 
 tests/test_hex_suite_route_wdamp_inflow.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hex_surface_inputs.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hex_tke_edmf.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
-tests/test_hex_undriven_species_boundary.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hex_var_h1.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hex_var_h2a.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hex_var_h2b.py  # fork-only test; runs on the fork legs, on no upstream battery list yet

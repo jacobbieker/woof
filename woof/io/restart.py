@@ -508,7 +508,7 @@ STATE_REBUILT_ATTRS = frozenset({
     "_mp_held_windows",
     # The bands that measure this parent's fallout through their interface:
     # bound when the band is built, empty between its parent's steps.
-    "_mp_fall_through",
+    "_mp_fall_through", "_mp_fall_inline", "_mp_fall_open_top",
     # The receipt's count of a mixed-scheme nest's start conversion, set when
     # the nest is built (woof.ingest.nest_init): no model state.  Without the
     # row a parent-started mixed-microphysics nest could write no checkpoint.
@@ -1812,7 +1812,7 @@ DRIVER_REBUILT_ATTRS = frozenset({
     # Dynamics forcing is integrator-owned: the restart-carried state pair
     # on ARW, or buffers refilled before phase 1 on MPAS. Column spacing is
     # static constructor input. Raw PBL forcing is serialized above.
-    "gf_rthdynten", "gf_rqvdynten", "gf_dx_column", "column_dx_differs", "gf_active_column",
+    "gf_rthdynten", "gf_rqvdynten", "gf_dx_column", "column_dx_differs", "drag_keeps_one_spacing", "gf_active_column",
     # The Shin-Hong passenger-repair advisory latch (task #206): a
     # print-once flag, not state.  Rebuilt False at driver init, so a
     # resumed run that needs the repair says so once again -- an
@@ -1936,6 +1936,10 @@ RADIATION_CALLABLE_CONTAINERS = frozenset({
     # call workspaces. inputs is the adapter's fully overwritten pack.
     "column", "inputs",
     "chunk_workspace",
+    # RTE+RRTMGP's table-bounded pressure and temperature columns inside a
+    # captured graph (RRTMGPRadiation._gas_bound_out): scratch, overwritten by
+    # every firing before the kernels read it; eager radiation never makes it.
+    "_gas_bound_buffers",
     # Legacy-RRTMG adapter containers, all rebuild-on-load: _C (the LW
     # coefficient dict) and _sw_tables/_cuda_sw/_ozone_climo are
     # digest-checked deterministic loads of packaged assets performed at
@@ -3812,6 +3816,10 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # which every earlier header ran.
     if values.get("nest_keeps_parent_ice", False) is False:
         values.pop("nest_keeps_parent_ice", None)
+    # The biogenic ket added once (FQ23): absent while off, which every
+    # earlier header ran.
+    if values.get("bioemi_ket_added_once", False) is False:
+        values.pop("bioemi_ket_added_once", None)
     # The opt-in resolved obstacles (woof.core.obstacles): every key at its
     # default is what every earlier header ran, so each is echoed only when
     # it differs; obstacle_opt = 1 always echoes with its file.
@@ -4019,7 +4027,13 @@ CHEM_FORK_RUN_DEFAULTS = {"simple_dir_fdb": 0, "enh_vermix": False,
                           "inventory_temporal_profiles": "edgar",
                           # The fire diurnal profile at its default (the
                           # solar curve, every run before the key).
-                          "fire_diurnal_profile": "solar"}
+                          "fire_diurnal_profile": "solar",
+                          # WRF's biogenic switch at its default (none, every
+                          # run before the key) and its cadence.
+                          "bio_emiss_opt": 0, "bioemdt": 0.0,
+                          # The convective transport's updraft switches at
+                          # WRF's defaults (every run before the keys).
+                          "conv_tr_wetscav": 1, "conv_tr_aqchem": 1}
 
 
 def _drop_inert_fire_block(values: dict) -> None:
@@ -6315,6 +6329,7 @@ _RESTART_ABSENT_RUN_DEFAULTS = {
     'diff_6th_rate_per_second': False,
     'wdm7_rain_fall_conserves_water': False,
     'nest_keeps_parent_ice': False,
+    'bioemi_ket_added_once': False,
     'obstacle_opt': 0,
     'obstacle_file': '',
     'obstacle_solid_fraction': 0.5,
@@ -7154,6 +7169,7 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "diff_6th_rate_per_second": False,
                           "wdm7_rain_fall_conserves_water": False,
                           "nest_keeps_parent_ice": False,
+                          "bioemi_ket_added_once": False,
                           "obstacle_opt": 0, "obstacle_file": "",
                           "obstacle_solid_fraction": 0.5,
                           "obstacle_relax_factor": 10.0,
@@ -8012,9 +8028,19 @@ def _terrain_clock_default_flip(stored, live, *, to="local_face") -> bool:
 #: cadence before the field; so2so4_qc_threshold: WRF's qc > 0;
 #: inventory_temporal_profiles: its default, read for an absent key as the
 #: configuration match does, see CHEM_FORK_RUN_DEFAULTS).
+#: Chem process arrays (``chemdiag_<name>``) added to an existing set after
+#: its checkpoints existed, with the RunConfig switch, and its off value, that
+#: decides whether the process reads them.  emission.biogenic's e_bio joined
+#: the RADM2 sets with bio_emiss_opt (default 0, which reads nothing).
+LATE_CHEM_PROCESS_ARRAYS = {"chemdiag_bio_e_bio": ("bio_emiss_opt", 0)}
+
+
 LATE_DEFAULT_RUN_FIELDS = {"photdt": 0.0, "so2so4_qc_threshold": 0.0,
                            "inventory_temporal_profiles": "edgar",
-                           "fire_diurnal_profile": "solar"}
+                           "fire_diurnal_profile": "solar",
+                           "bio_emiss_opt": 0, "bioemdt": 0.0,
+                           "conv_tr_wetscav": 1, "conv_tr_aqchem": 1,
+                           "fire_crown": 0, "fire_crown_cbh": 0.0}
 
 
 def _identity_matches_under_current_rules(header, model) -> bool:
@@ -10655,6 +10681,14 @@ def _validate_restart(path, state, cfg, *,
         state._wrf_th_phy_m_t0 = cp.empty_like(state.thp)
     expected_state = {name for name in serialized_state_attrs(state)
                       if getattr(state, name, None) is not None}
+    # A process array added after checkpoints of its set existed, read only
+    # with its switch on: a checkpoint written before it lacks it, and with
+    # the switch off it keeps the zeros it was allocated with, which nothing
+    # reads (LATE_CHEM_PROCESS_ARRAYS).
+    for name, (switch, off) in LATE_CHEM_PROCESS_ARRAYS.items():
+        if (name in expected_state and name not in stored_state
+                and getattr(cfg, switch, off) == off):
+            expected_state.discard(name)
     if set(stored_state) != expected_state:
         missing = expected_state - set(stored_state)
         detail = ""

@@ -220,7 +220,8 @@ class NativePhysicsSession:
         self.topo_shortwave = None
         if getattr(config, 'topo_shortwave', None):
             if cuda_device is None:
-                raise RuntimeError("--physics slope_rad=1 runs on the CUDA device pool views; this session has none")
+                raise RuntimeError("--physics slope_rad=1 runs on the device pool views (CUDA, or the Metal "
+                                   "facade); this session has none")
             from .topo_shortwave_v842 import TopoShortwaveService
             self.topo_shortwave = TopoShortwaveService(self)
             self.hooks.external.update(self.topo_shortwave.callbacks())

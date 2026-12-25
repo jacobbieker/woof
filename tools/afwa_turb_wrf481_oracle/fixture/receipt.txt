@@ -1,0 +1,4 @@
+gfortran: GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+host: Linux x86_64
+libc: ldd (Ubuntu GLIBC 2.39-0ubuntu8.9) 2.39
+flags: -O0 -ffp-contract=off -fno-fast-math -ffree-form -ffree-line-length-none -cpp -DNMM_CORE=0 -DEM_CORE=1 -finit-local-zero

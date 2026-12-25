@@ -114,6 +114,12 @@ def _held_suarez_binding(ncol=NCOL):
     return binding
 
 
+def _ring_neighbours(ncol=NCOL):
+    """``(cellsOnCell, nEdgesOnCell)`` of columns joined in a ring."""
+    cells = np.arange(ncol)[:, None] + np.array([1, -1, 2, -2])
+    return (cells % ncol).astype(np.int32), np.full(ncol, 4, np.int32)
+
+
 #: Construction partners a selection's own refusal names (factories, so
 #: each seam gets its own).
 CONSTRUCTION_PARTNERS = {
@@ -122,6 +128,8 @@ CONSTRUCTION_PARTNERS = {
     # or below the standard-atmosphere pressure of the nominal top (the
     # seam's refusal); P_TOP's 8 km scale height puts it above that.
     "radiation.wrf-gfdleta": {"p_top_pa": lambda ncol: P_TOP_STANDARD},
+    # Jimenez-Dudhia's terrain laplacian needs the mesh's cellsOnCell.
+    "topo_wind.jimenez": {"cell_neighbours": _ring_neighbours},
 }
 
 #: Selectors the engine accepts that are not registry components.

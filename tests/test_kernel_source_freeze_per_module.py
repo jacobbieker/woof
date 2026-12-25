@@ -297,6 +297,10 @@ BASELINE_PINNED: dict[str, str] = {
     # downward linear length's sign); the 4.7.1 record at gen481 = 0 and a
     # byte-unmodified WRF 4.8.1 record at gen481 = 1 are both word-exact.
     "sms3dtke": "f19dce51427f351d0877d2e553f4c9086620f3447b224f7088b14625d21fc3c6",
+    # AFWA turbulence (afwa_turb_opt): WRF v4.8.1 turbulence_diagnostics, word
+    # for word against the gfortran -O0 record (tests/test_afwa_turbulence_wrf481.py,
+    # tools/afwa_turb_wrf481_oracle), plus the hex route's mesh deformation.
+    "afwa_turbulence": "2802a3a895b2ca018408a84391cd250983367c55a37408cc2eb28beb5917e633",
     # WRF-Solar EPS (multi_perturb): the drivers' Add_/Remove_ hooks, 634,368
     # words equal to the gfortran -O0 x86-64 record, and module_stoch's
     # pattern arithmetic (tests/test_wrfsolar_eps_wrf471_oracle.py,
@@ -1641,6 +1645,10 @@ BASELINE_PINNED: dict[str, str] = {
     # dx*dx; tests/test_windfarm_fitch_cells_480.py).  Compiled after
     # windfarm_fitch.cu by woof/core/windfarm_fitch.py (_induction_module).
     "windfarm_fitch_cells_480": "84c0545ff7b86b54c90411727697696cee7980fbfe9d69c46d020a7a83d5339a",
+    # Morrison's reflectivity without the melting term, in one launch: the
+    # words of the array arithmetic it replaces on CUDA
+    # (tests/test_morrison_refl_dry_gpu.py).
+    "morrison_refl_dry": "423483d0e3e64d58d8557fb8d11ca741bc966c268d78caac52e9faaaf9734d57",
     # Fitch wind-farm drag and turbine TKE inside the GPU MYNN step (labs/windfarm 73cb37dd11, 2.9.11; opt-in
     # --wind-farms / WRF windfarm_opt = 1): its translation unit is pinned in the commit that ships it.
     "wind_farm": "693cd368feb1beffdc8805017806b13fe95a9558fb3a43e2e3a657dd89100412",
