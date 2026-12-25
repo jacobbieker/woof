@@ -49,6 +49,7 @@ specifics here.
   - [WRF-Chem gas and aerosol chemistry](#wrf-chem-gas-and-aerosol-chemistry)
   - [Chemistry on the hex mesh](#chemistry-on-the-hex-mesh)
   - [Crown fire (opt-in, non-WRF)](#crown-fire-opt-in-non-wrf)
+  - [Fire-nest sizing check before the run](#fire-nest-sizing-check-before-the-run)
   - [SFIRE on the hex mesh: a fire patch (in progress, opt-in)](#sfire-on-the-hex-mesh-a-fire-patch-in-progress-opt-in)
 - [Coupled components (hydrology, ocean, sea ice, land ice)](#coupled-components-hydrology-ocean-sea-ice-land-ice)
   - [WRF-Hydro and NEMO coupling, as explicit opt-ins](#wrf-hydro-and-nemo-coupling-as-explicit-opt-ins)
@@ -3587,6 +3588,36 @@ receipt.
   - The hex fire patch carries it too (`[fire] fire_crown` in `--fire-patch FIRE.toml`; see below).
 
 Details: [docs/fire-crown.md](../fire-crown.md).
+
+### Fire-nest sizing check before the run
+
+A burnt fire-mesh node inside the `fire_boundary_guard` band (8 fire cells by default) raises
+`FireBoundaryReached`, and the run stops wherever it has got to. Campaign runs were lost this way after nearly an
+hour of compute. The coupled fire (`ifire = 2`) now checks the nest when it builds the fire grid, before the
+first step (`woof/sfire_nest_sizing.py`):
+
+- **Rate of spread.** WRF v4.7.1's `fire_ros` head-fire rate, on the model's own per-node fuel coefficients
+  (the fuel map at its starting moisture), with the wind along the front at the wind bound and the domain's
+  steepest slope upslope. It is capped at 6 m/s as WRF caps it, and the fastest burnable node in the domain sets
+  the bound.
+- **Wind bound.** `fire_nest_check_wind` (m/s) when positive. Otherwise the starting atmosphere's fastest
+  lowest-level wind on the domain, with no reduction to `fire_wind_height`. If the forecast's wind strengthens,
+  state its maximum 10 m wind here.
+- **Reach.** The rate times the time from each ignition's start to `run_seconds` (or to `fire_const_time`),
+  measured beyond the ignition's radius around its line. For `fire_is_real_perim` it is measured beyond the
+  observed perimeter (`LFN_HIST`).
+- **Action.** If the reach touches the guard band, `fire_nest_check = "warn"` (the default) issues a
+  `FireNestSizeWarning` and the run continues. `"refuse"` raises `FireNestTooSmall` before the first step.
+  Either way the message gives the nest the fire needs, in atmospheric cells and km, and how many cells to add
+  on each side. `"off"` skips the check.
+
+The check only reads: it takes the fire grid's static fields once and writes nothing, so every run's words are
+unchanged whichever mode is set. The keys are diagnostic fields (`CONFIG_DIAGNOSTIC_FIELDS`), so a resume may
+change them. The bound does not cover firebrand spotting (`fs_firebrand_gen_lim > 0`, noted in the message) or
+fuel the moisture model dries after the start. It is host-only code, so it runs the same on CUDA, Metal and the
+host backend. Tests: `tests/test_sfire_nest_sizing.py`. They hold the bound to WRF's `fire_ros` port, check that a
+fire stopped short of its bound runs clean, and show that a coupled run which died mid-run with
+`FireBoundaryReached` is now refused before its first step.
 
 ### SFIRE on the hex mesh: a fire patch (in progress, opt-in)
 

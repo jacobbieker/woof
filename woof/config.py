@@ -2114,6 +2114,10 @@ class RunConfig:
     #: Canopy base height (m) for fire_crown = 1 when no CANOPY_BASE_HEIGHT plane is admitted.
     fire_crown_cbh: float = 0.0
     fire_smoke: bool = False
+    #: Fire-nest sizing check before the first fire step (woof.sfire_nest_sizing): "warn", "refuse" or "off".
+    fire_nest_check: str = "warn"
+    #: Wind bound (m/s) for that check; 0 reads the starting atmosphere's fastest lowest-level wind.
+    fire_nest_check_wind: float = 0.0
     # Ocean door TOML; empty preserves uncoupled configurations.
     ocean_config: str = ""
     waves: str = "off"
