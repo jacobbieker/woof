@@ -3792,7 +3792,7 @@ They are host-built networks with device kernels (CUDA and Metal), and nothing i
   - Not ported, refused by name: natural bathymetry, the refactored
     hydrofabric crosswalk, streamflow data assimilation, the upstream
     boundary series (`ubcd`) and time series with more than one row inside
-    a step. Not yet coupled to a hex run.
+    a step.
 - Local-inertial 2-D floodplain routing on a regular raster
   (`woof.hex.flood.local_inertial.LocalInertial`): woof's own code,
   written from Bates, Horritt and Fewtrell (2010, J. Hydrol. 387, eqs. 11
@@ -3811,7 +3811,19 @@ They are host-built networks with device kernels (CUDA and Metal), and nothing i
   - Limitations: one block per raster, so it suits test rasters and
     coupling tiles, not a large multi-block domain. Thin sheet flow on
     steep slopes (1 %) oscillates, a known limit of the scheme. Free
-    outflow is on raster edges only. Not yet coupled to a hex run.
+    outflow is on raster edges only.
+- On hex (`--flood-routing FLOOD.toml`, `woof hex forecast`, WOOF column
+  route; `woof.flood_route`, `woof.hex.flood_hex`): after each land-surface
+  call the step's surface and underground runoff (`sfcrunoff`, `udrunoff`)
+  goes to a routing grid through the conservative cell-to-grid exchange of
+  WRF-Hydro on hex, on the device, and drives one scheme: CREST's routing,
+  the local-inertial floodplain or the diffusive-wave network
+  (`[flood_routing]` names the scheme, the domain file and the mode; the
+  domain variables are listed in `woof.hex.flood_schemes`). The routing is
+  one-way, so the atmosphere's words do not change; the grid's fields are
+  written every `output_interval_minutes`. Off by default: without the flag
+  nothing attaches. Refused by name: ensembles, local time stepping,
+  same-host rank runs, checkpoints and restarts, and the MPAS suite route.
 
 ### Noah-MP follows WRF 4.7.1's submodule (e5c0859), at the user's request
 
