@@ -208,6 +208,7 @@ class ComposedRadiation:
             swddif=getattr(sw, "swddif", None) if sw is not None else None,
             swdownc=getattr(sw, "swdownc", None) if sw is not None else None,
             swddirc=getattr(sw, "swddirc", None) if sw is not None else None,
+            solcon=getattr(sw, "solcon", None) if sw is not None else None,
             aod5503d=getattr(sw,"aod5503d",None),
             aerosol2d=getattr(sw,"aerosol2d",None),
             aodtot=getattr(sw, "aodtot", None) if sw is not None else None,
