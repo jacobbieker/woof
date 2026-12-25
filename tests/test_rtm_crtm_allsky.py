@@ -134,6 +134,23 @@ def test_mode_resolution(monkeypatch):
         resolve_mode("fast")
 
 
+def test_cloudcoeff_install_checks_the_pin_and_carries_across_a_reinstall(tmp_path, monkeypatch):
+    from woof.rtm import crtm_build
+    with pytest.raises(crtm_build.CrtmBuildError, match="not the pinned"):
+        crtm_build.write_cloudcoeff(b"not the table", tmp_path / "a")
+    assert not (tmp_path / "a" / crtm_build.CLOUDCOEFF_NAME).exists()
+    data = b"stand-in table"
+    monkeypatch.setattr(crtm_build, "CLOUDCOEFF_SHA256", __import__("hashlib").sha256(data).hexdigest())
+    receipt = crtm_build.write_cloudcoeff(data, tmp_path / "a")
+    assert receipt["member"].endswith("CloudCoeff/Little_Endian/CloudCoeff.bin")
+    assert crtm_build.cloudcoeff_installed(tmp_path / "a")
+    assert crtm_build.carry_cloudcoeff(tmp_path / "a", tmp_path / "b")
+    assert crtm_build.cloudcoeff_installed(tmp_path / "b")
+    (tmp_path / "b" / crtm_build.CLOUDCOEFF_NAME).write_bytes(b"changed")
+    assert not crtm_build.cloudcoeff_installed(tmp_path / "b")
+    assert "CloudCoeff.bin" not in crtm_build.wanted_coefficients()
+
+
 def _allsky_ready() -> bool:
     from woof.rtm.crtm import _coefficient_path, is_available
     if not is_available([SENSOR]):
@@ -359,7 +376,7 @@ def test_columns_gathered_on_the_gpu_give_the_host_words(request):
     for name in ("water_content_kgm2", "effective_radius_um", "cloud_fraction"):
         np.testing.assert_array_equal(getattr(clouds_d, name).view(np.uint64), getattr(clouds_h, name).view(np.uint64))
     if not _allsky_ready():
-        return
+        pytest.skip("columns match; the CRTM half needs CRTM with CloudCoeff.bin")
     op = request.getfixturevalue("operator")
     geo = _geometry(len(cells))
     got = op.simulate_allsky(SENSOR, prof_d, clouds_d, geo, WHEN, jacobian=True)

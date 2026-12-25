@@ -326,15 +326,16 @@ def carry_cloudcoeff(old: Path, new: Path) -> bool:
 
 
 def has_allsky_shim(root: Path | None = None) -> bool:
-    """True when the installed library exports the all-sky entry points."""
+    """True when the installed library exports the all-sky entry points (it must load)."""
 
     import ctypes
 
     root = Path(root) if root else default_root()
     try:
         lib = ctypes.CDLL(str(root / "lib" / library_name()))
-    except OSError:
-        return False
+    except OSError as error:
+        raise CrtmBuildError(f"the installed library does not load ({error}); "
+                             "rebuild it: python -m woof.rtm.crtm_build --install --force") from error
     return all(hasattr(lib, name) for name in ("woof_crtm_init_clouds", "woof_crtm_allsky"))
 
 

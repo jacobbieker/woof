@@ -35,10 +35,11 @@ default (``mode="correct"``):
     radiance.  The correction clears those layers' clouds, as CRTM does below 1e-12.
 ``CS2``  ``Get_Cloud_Opt_IR`` clamps the effective radius to the CloudCoeff
     table's infrared range, so beyond it the forward model does not depend on the
-    radius; its tangent linear and adjoint zero the radius derivative only when the
-    frequency is out of range too, so K reports a radius sensitivity the forward
-    model does not have.  The correction zeroes dBT/d(effective radius) where the
-    radius lies outside the table.
+    radius.  Its tangent linear and adjoint pass the radius perturbation to the
+    interpolating polynomial at the table's edge, and their out-of-range branch never
+    runs (the bounds are tested on the already clamped radius), so K reports a radius
+    sensitivity the forward model does not have.  The correction zeroes
+    dBT/d(effective radius) where the radius lies outside the table.
 
 ``mode="exact"`` applies neither: every input reaches CRTM unchanged and every
 output is CRTM's word.  An unnamed mode is exact in a strict process
