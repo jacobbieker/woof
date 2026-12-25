@@ -62,11 +62,95 @@ def _shared(name: str) -> str:
     return (Path(woof.__file__).resolve().parent / "core" / "kernels" / name).read_text()
 
 
-def unit_source(extra: str = "", header: Path = GENERATED) -> str:
-    """The translation unit: woof's math headers, the generated ``header``, its kernels and ``extra`` kernels."""
+#: Correct-mode text of the translation, as woof.hex.mpasphys.driver_v842.correct_source rows (finding: (exact text,
+#: corrected text, count)).  Exact mode compiles the generated header byte for byte; a run whose correct mode applies a
+#: finding below (the suite route's settle_corrections, the slot declaring it) compiles its rows substituted.  The
+#: rows hold in each translation (column.HEADERS): v8.4.2's, its -DWRF_HYDRO build's and the RRFSx fork's.
+#:
+#: OB6: RunoffSurfaceDynamicVic (iopt_runsrf = 8, RunoffSurfaceDynamicVicMod.F90:155-158 and 232-235) reads DepthYTmp
+#: before setting it.  On both branches where the inflow exceeds the point infiltration capacity
+#: (InfilSfcMax*TimeStep < WaterInSoilSfc), ``call RunoffSatExcessDynamicVic(..., DepthYTmp, RunoffSatExcTmp)`` runs
+#: first and ``RunoffSatExcTmp + InfilSfcMax*TimeStep <= WaterInSoilSfc`` then picks iteration 2 (infiltration at
+#: capacity) or iteration 3.  gfortran leaves whatever its frame word holds there (exact mode: tools/translate.py
+#: DYNAMIC_VIC_WORD): +0 on SoilWaterMain's first call, the previous call's value on the first substep, and a NaN from
+#: SoilMoistureSolver's spill on every later one, which always sends the branch to iteration 3.  +0 would make the
+#: call meaningless too: RunoffSatExcess(0) is 0 for every column (WaterTableDepth = WaterDepthInit), so the test
+#: would always pass and iteration 3 could never be reached.  Correct mode sets DepthYTmp, before each of the two
+#: calls, to the largest depth the step admits, min(WaterDepthMax - WaterDepthInit, WaterInSoilSfc): the depth that
+#: fills the top layers to saturation, capped at the inflow (the routine's own range for DepthYTmp, which every
+#: iteration clamps to [0, WaterInSoilSfc]).  Where the inflow can saturate the top layers (WaterInSoilSfc +
+#: WaterDepthInit > WaterDepthMax) this is WaterDepthMax - WaterDepthInit, the value the sibling branch sets before
+#: its identical call (:129-131); the nested test that follows (:159, WaterDepthMax - WaterDepthInit -
+#: RunoffSatExcTmp - InfilSfcMax*TimeStep <= 0: saturate the whole layer) is that branch's TmpVar1 test (:132-134) at
+#: InfilSfcMax, and only reads as one with this DepthYTmp.  RunoffSatExcess grows with DepthYTmp, so at the largest
+#: admissible depth the test asks whether infiltration capacity binds for every depth the step can reach.  The
+#: declaration's frame word is replaced by 0 as well, so no word of the routine depends on the frame (nothing reads
+#: it: every path sets DepthYTmp before its first read).
+#:
+#: RP11: RunoffInfilExcessDynamicVic (RunoffSurfaceExcessDynamicVicMod.F90:77-79), iteration 3's infiltration excess,
+#: raises 1 - (WaterInSoilSfc - RunoffSatExcess)/(InfilRateMax*TimeStep) to InfilExpB + 1.  That is VIC's
+#: infiltration curve, defined while the inflow left after saturation excess is below the largest point capacity; the
+#: iteration reaches depths where it is above (iteration 3 runs only when InfilSfcMax*TimeStep < WaterInSoilSfc), and
+#: the base is then negative: powf gives a NaN (glibc's, which exact mode keeps), RunoffInfilExcess stays NaN through
+#: its own ``< 0`` guard, so does DepthYTmp, and the routine's ``min(RunoffSurface, SoilSfcInflowMean)`` (gfortran's
+#: minss) then turns the NaN into "all inflow runs off".  Measured on x1.2562 128-cell glue cases with OB6 applied:
+#: every NaN dynamic VIC produced started here.  Correct mode floors the base at 0, where every point of the cell
+#: infiltrates at capacity: RunoffInfilExcess = WaterInSoilSfc - RunoffSatExcess - InfilRateMax*TimeStep, the
+#: routine's own other branch (:81), so the curve is continuous at the point it leaves its domain; words where the
+#: base is not negative are unchanged.
+TEXT_CORRECTIONS = {
+    "RP11": (
+        ("  if ((depthytmp >= depthyinit)) {\n"
+         "    runoffinfilexcess = NMP_FSUB(NMP_FSUB(waterinsoilsfc, runoffsatexcess), NMP_FMUL(NMP_FMUL(infilratemax, "
+         "timestep), NMP_FSUB(1.0f, NMP_POWF(NMP_FSUB(1.0f, NMP_FDIV(NMP_FSUB(waterinsoilsfc, runoffsatexcess), "
+         "NMP_FMUL(infilratemax, timestep))), NMP_FADD(infilexpb, 1.0f)))));\n",
+         "  if ((depthytmp >= depthyinit)) {\n"
+         "    float nmp_capacitybase = NMP_FSUB(1.0f, NMP_FDIV(NMP_FSUB(waterinsoilsfc, runoffsatexcess), "
+         "NMP_FMUL(infilratemax, timestep)));\n"
+         "    if ((nmp_capacitybase < 0.0f)) {\n"
+         "      nmp_capacitybase = 0.0f;\n"
+         "    }\n"
+         "    runoffinfilexcess = NMP_FSUB(NMP_FSUB(waterinsoilsfc, runoffsatexcess), NMP_FMUL(NMP_FMUL(infilratemax, "
+         "timestep), NMP_FSUB(1.0f, NMP_POWF(nmp_capacitybase, NMP_FADD(infilexpb, 1.0f)))));\n", 1),
+    ),
+    "OB6": (
+        ("\n  float depthytmp = depthytmpword;\n", "\n  float depthytmp = 0;\n", 1),
+        ("        } else {\n"
+         "          runoffsatexctmp = 0.0f;\n"
+         "          depthytmpword = depthytmp;\n"
+         "          nmp_runoffsatexcessdynamicvic(noahmp, waterdepthinit, waterdepthmax, depthytmp, runoffsatexctmp);\n"
+         "          if ((NMP_FADD(runoffsatexctmp, NMP_FMUL(infilsfcmax, timestep)) <= waterinsoilsfc)) {\n",
+         "        } else {\n"
+         "          depthytmp = NMP_FSUB(waterdepthmax, waterdepthinit);\n"
+         "          if ((depthytmp >= waterinsoilsfc)) {\n"
+         "            depthytmp = waterinsoilsfc;\n"
+         "          }\n"
+         "          runoffsatexctmp = 0.0f;\n"
+         "          depthytmpword = depthytmp;\n"
+         "          nmp_runoffsatexcessdynamicvic(noahmp, waterdepthinit, waterdepthmax, depthytmp, runoffsatexctmp);\n"
+         "          if ((NMP_FADD(runoffsatexctmp, NMP_FMUL(infilsfcmax, timestep)) <= waterinsoilsfc)) {\n", 2),
+    ),
+}
+
+
+def translation(header: Path = GENERATED, corrections=()) -> str:
+    """The generated ``header``'s text, with the rows of each applied finding in ``corrections`` substituted."""
+    text = Path(header).read_text()
+    applied = sorted(set(corrections) & set(TEXT_CORRECTIONS))
+    if set(corrections) - set(TEXT_CORRECTIONS):
+        raise ValueError(f"Noah-MP v5.0 has no correct-mode text for {sorted(set(corrections) - set(TEXT_CORRECTIONS))}")
+    if not applied:
+        return text
+    from woof.hex.mpasphys.driver_v842 import correct_source
+    return correct_source(text, TEXT_CORRECTIONS, applied, f"Noah-MP v5.0 ({Path(header).name})")
+
+
+def unit_source(extra: str = "", header: Path = GENERATED, corrections=()) -> str:
+    """The translation unit: woof's math headers, the generated ``header`` (with ``corrections``' text), its kernels
+    and ``extra`` kernels."""
     parts = [_shared(name) for name in SHARED_HEADERS]
     parts.append((KERNELS / "noahmp_v5_math_device.cuh").read_text())
-    generated = Path(header).read_text()
+    generated = translation(header, corrections)
     parts.append(generated)
     parts.append(zero_function(generated))
     parts.append(KERNEL_WRAPPERS)
@@ -82,24 +166,24 @@ def zero_function(generated: str) -> str:
 
 
 @lru_cache(maxsize=None)
-def module(device: int = 0, extra: str = "", header: Path = GENERATED):
+def module(device: int = 0, extra: str = "", header: Path = GENERATED, corrections: tuple = ()):
     import cupy as cp
     from woof import backend
     from woof.hex import numerics
     options = numerics.options(CUDA_OPTIONS, keep_ftz=True)
-    source = unit_source(extra, header)
+    source = unit_source(extra, header, corrections)
     if backend.active() in ("mlx", "host"):
         # Metal: woof's translator; host (WOOF_BACKEND=host): the host C++ compiler, through the facade's RawModule
         return cp.RawModule(code=source, options=options)
     from woof.backend import compilation_target
     with cp.cuda.Device(device):
-        path = compiled(compilation_target(device, xp=cp), extra, header)
+        path = compiled(compilation_target(device, xp=cp), extra, header, corrections)
         mod = cp.cuda.function.Module()
         mod.load(path.read_bytes())
         return mod
 
 
-def compiled(arch: str, extra: str = "", header: Path = GENERATED) -> Path:
+def compiled(arch: str, extra: str = "", header: Path = GENERATED, corrections: tuple = ()) -> Path:
     """The cached device image for ``arch`` (e.g. '86'), compiled now if absent; NVRTC alone, no device."""
     import hashlib
     import os
@@ -108,7 +192,7 @@ def compiled(arch: str, extra: str = "", header: Path = GENERATED) -> Path:
     from woof.hex import numerics
     from woof.hex.cuda_backend.aot import cache_identity
     options = numerics.options(CUDA_OPTIONS, keep_ftz=True)
-    source = unit_source(extra, header)
+    source = unit_source(extra, header, corrections)
     key = hashlib.sha256((repr((options, str(arch), cache_identity())) + source).encode()).hexdigest()
     directory = Path(os.environ.get("CUPY_CACHE_DIR", Path.home() / ".cupy/kernel_cache")) / "hex-noahmp-v5"
     directory.mkdir(parents=True, exist_ok=True)
