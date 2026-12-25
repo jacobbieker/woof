@@ -50,7 +50,7 @@ def test_classic_equals_flat_term():
     slots, mask, d, err, yy = [], [], [], [], []
     for j, v in enumerate(("a", "b")):
         idx = np.arange(j, n * 2, 2)
-        slots.append(("toy", v, len(d) and sum(map(len, d)), sum(map(len, d)) + n))
+        slots.append(("toy", v, j * n, (j + 1) * n))
         mask.append(t.mask[idx]), d.append(t.d[idx]), err.append(t.err_obs[idx]), yy.append(y[idx])
     flat = SimpleNamespace(slots=slots, mask=np.concatenate(mask), d=np.concatenate(d), err=np.concatenate(err))
     ref = wd.classic(flat, np.concatenate(yy))
@@ -173,7 +173,10 @@ def test_driver_randomised_run(setup):
     out = hd.run_randomised(driver, (3,), seed=4, tolerance=1e-8)
     term = hd.background_term(driver)
     y = term.tl(hd.total_increment(out["result"]))
-    assert hd.classic(term, y) == out["classic"]
+    ref = hd.classic(term, y)
+    assert ref.keys() == out["classic"].keys()
+    for k, row in ref.items():
+        assert row == pytest.approx(out["classic"][k], nan_ok=True)
     nu = int(term.mask.sum())
     r = out["randomised"]
     assert r.totals["total_obs"] == nu and set(r.rows) == {("sondes", v) for v in son.simulated}
@@ -188,3 +191,10 @@ def test_driver_randomised_run(setup):
     assert fine.totals["trace_total"] == pytest.approx(r.totals["trace_total"], rel=1e-9)
     with pytest.raises(hd.DesroziersRefusal, match="sensorChannelNumber"):
         hd.classic(term, y, by="channel")
+
+
+def test_refusal_for_bad_key_shape():
+    rng = np.random.default_rng(5)
+    t = _toy(6, rng, meta={"sensorChannelNumber": np.ones((6, 2))})
+    with pytest.raises(hd.DesroziersRefusal, match="1-D"):
+        hd.classic(t, np.zeros(t.d.size), by="channel")

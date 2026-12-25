@@ -45,6 +45,8 @@ rho(z) = -ln((exp(-z^2 / 2) + gamma) / (1 + gamma)) and the posterior good-obser
 w = exp(-z^2 / 2) / (exp(-z^2 / 2) + gamma) gives the error sigma / sqrt(w), w floored at
 :data:`VARQC_WEIGHT_FLOOR` so the error stays finite; A = 0 is the Gaussian Jo.
 ``varqc: {student_t: {nu: nu}}`` is rho(z) = (nu + 1) / 2 ln(1 + z^2 / nu) with w = (nu + 1) / (nu + z^2).
+Student-t's curvature at the core is (nu + 1) / nu, so w exceeds 1 near z = 0 (the error is below sigma
+there) and the norm is Gaussian only as nu -> infinity.
 In both the quadratic term (z / sqrt(w))^2 / 2 has the gradient d rho / dz = w z at the loop's state.
 """
 from __future__ import annotations
@@ -801,6 +803,8 @@ class VarQC:
         return -np.inf if a == 0.0 else float(np.log(a / (1.0 - a) * np.sqrt(2.0 * np.pi) / (2.0 * d)))
 
     def rho(self, z: np.ndarray) -> np.ndarray:
+        """The robust norm of the normalised departures z."""
+
         z = np.asarray(z, dtype=np.float64)
         if self.family == "huber":
             return huber_rho(z, self.delta)
@@ -813,6 +817,8 @@ class VarQC:
         return np.log1p(np.exp(lg)) - np.logaddexp(-half, lg)
 
     def weight(self, z: np.ndarray) -> np.ndarray:
+        """The IRLS weight w(z) = (d rho / dz) / z."""
+
         z = np.asarray(z, dtype=np.float64)
         if self.family == "huber":
             return np.minimum(1.0, self.delta / np.maximum(np.abs(z), np.finfo(np.float64).tiny))

@@ -5855,7 +5855,7 @@ the derivative of the nonlinear H(add_incr(x, dx)) about each observation's own 
 linear operators. No MPAS-JEDI counterpart; finite differences and dot products are its gates.
 Hex var's VarQC families (`woof.hex.var.filters`, opt-in `varqc:` on an obs space, exactly one family): `huber: delta`
 (as before), `andersson_jarvinen: {gross_error_probability: A, half_width: D}` (Gaussian plus flat mixture,
-Andersson and Jarvinen 1999; A = 0 is the Gaussian Jo) and `student_t: {nu: nu}`. Each reweights the error
+Andersson and Jarvinen 1999; A = 0 is the Gaussian Jo) and `student_t: {nu: nu}` (core curvature (nu + 1) / nu, so Gaussian only as nu goes to infinity). Each reweights the error
 sigma / sqrt(w) every outer loop (IRLS, w floored at 1e-30) so the quadratic term has the robust norm's gradient,
 and the printed Jo is the robust norm. Without `varqc` nothing changes.
 Hex var's Desroziers diagnostics (`woof.hex.var.desroziers`, opt-in, Python API, host numpy): `classic` gives

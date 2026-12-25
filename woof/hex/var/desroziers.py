@@ -81,6 +81,8 @@ def _location_keys(space, by: str):
     if not space.obs.has("MetaData", name):
         raise DesroziersRefusal(f"by={by!r}: obs space {space.name!r} has no MetaData/{name}")
     keys = np.asarray(space.obs.get("MetaData", name))
+    if keys.ndim != 1:
+        raise DesroziersRefusal(f"by={by!r}: obs space {space.name!r} MetaData/{name} has shape {keys.shape}, not 1-D")
     return [k.decode() if isinstance(k, bytes) else k.item() if hasattr(k, "item") else k for k in keys]
 
 
@@ -107,6 +109,9 @@ def _build(terms: Sequence[HexObsTerm], by: str | None):
             nv = len(s.simulated)
             loc = np.arange(s.size // nv)
             keys = _location_keys(s, by) if by else [None] * loc.size
+            if len(keys) != loc.size:
+                raise DesroziersRefusal(f"by={by!r}: obs space {name!r} has {len(keys)} values of the key for "
+                                        f"{loc.size} locations (it must be 1-D, one per location)")
             groups = {}
             for i, k in enumerate(keys):
                 groups.setdefault(k, []).append(i)
@@ -120,15 +125,19 @@ def _build(terms: Sequence[HexObsTerm], by: str | None):
                     pos += idx.size
         base += t.d.size
     order = np.concatenate(order) if order else np.zeros(0, dtype=np.int64)
-    cat = lambda a: np.concatenate([getattr(t, a) for t in terms])  # noqa: E731
+
+    def cat(attr: str) -> np.ndarray:
+        return np.concatenate([getattr(t, attr) for t in terms])
+
     flat = _Flat(slots, cat("mask")[order], cat("d")[order], cat("err_obs")[order])
     return flat, order, keymap
 
 
 def background_term(driver, *, iteration: int = 0) -> HexObsTerm:
-    """The obs term of a :class:`~woof.hex.var.threedvar.HexThreeDVar` about its background (the first loop's)."""
+    """The obs term of a 3-D-Var driver about its background: its first loop's (iteration 0), with the
+    driver's own state or trajectory (``driver._about``, so FGAT and 4DEnVar drivers get theirs)."""
 
-    return HexObsTerm(driver.geom, driver.xb, driver.spaces, mode=driver.mode, analysis_variables=driver.variables,
+    return HexObsTerm(driver.geom, driver._about(driver.xb, iteration), driver.spaces, mode=driver.mode, analysis_variables=driver.variables,
                       iteration=iteration, linearisation=driver.linearisation)
 
 
@@ -210,7 +219,9 @@ def perturbation(terms, seed: int) -> tuple[np.ndarray, np.ndarray]:
 
 
 def perturbed_spaces(term: HexObsTerm, spaces: Sequence[ObsSpaceConfig], y_perturbed: np.ndarray):
-    """``spaces`` with each obs space's ``ObsValue`` replaced by the perturbed observations (a copy)."""
+    """``spaces`` with each obs space's ``ObsValue`` replaced by the perturbed observations (a copy).
+
+    The perturbed values are binary64 whatever the stored dtype, so the draws are not rounded."""
 
     if len(spaces) != len(term.spaces):
         raise DesroziersRefusal(f"{len(spaces)} obs spaces, the term has {len(term.spaces)}")
@@ -219,7 +230,7 @@ def perturbed_spaces(term: HexObsTerm, spaces: Sequence[ObsSpaceConfig], y_pertu
         yp = np.asarray(y_perturbed[a:b]).reshape(-1, len(s.simulated))
         obs_value = dict(cfg.obs.groups["ObsValue"])
         for j, var in enumerate(s.simulated):
-            obs_value[var] = yp[:, j].astype(np.asarray(obs_value[var]).dtype)
+            obs_value[var] = yp[:, j].astype(np.float64)
         out.append(replace(cfg, obs=replace(cfg.obs, groups={**cfg.obs.groups, "ObsValue": obs_value})))
     return out
 
@@ -231,7 +242,9 @@ def run_randomised(driver, ninner: Sequence[int] = (10,), *, seed: int = 0, by: 
 
     ``driver`` is a :class:`~woof.hex.var.threedvar.HexThreeDVar` (exactly; other drivers: build the
     perturbed one yourself from :func:`perturbation` and :func:`perturbed_spaces` and call
-    :func:`randomised`).  Keys: ``result``, ``perturbed``, ``classic``, ``randomised``, ``z``.
+    :func:`randomised`).  Each run's mask is the iteration-0 one about the background; the two must
+    agree (a filter that flags different observations in the perturbed run is refused, naming the
+    space and the count).  Keys: ``result``, ``perturbed``, ``classic``, ``randomised``, ``z``.
     """
 
     from .threedvar import HexThreeDVar
@@ -245,7 +258,13 @@ def run_randomised(driver, ninner: Sequence[int] = (10,), *, seed: int = 0, by: 
     res = driver.run(ninner, tolerance=tolerance)
     res_p = second.run(ninner, tolerance=tolerance)
     y = term.tl(total_increment(res))
-    y_pert = background_term(second).tl(total_increment(res_p))
+    term_p = background_term(second)
+    for name, a, b, sp in zip(term.names, term.offsets[:-1], term.offsets[1:], term.spaces):
+        differ = int(np.sum(term.mask[a:b] != term_p.mask[a:b]))
+        if differ:
+            raise DesroziersRefusal(f"obs space {name!r}: {differ} observations are used by only one of the "
+                                    "unperturbed and perturbed runs (the filters flag them differently)")
+    y_pert = term_p.tl(total_increment(res_p))
     return {"result": res, "perturbed": res_p, "classic": classic(term, y, by=by), "z": z,
             "randomised": randomised(term, y, y_pert, z, by=by, jb=res.final.jb)}
 

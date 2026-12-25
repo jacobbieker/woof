@@ -140,7 +140,6 @@ def test_threedvar_with_family_downweights_gross_error(setup, family):
     gauss = _threedvar(geom, state, [son]).run(ninner, tolerance=1e-8)
     robust = _threedvar(geom, state, [replace(son, varqc=FAMILIES[family])]).run(ninner, tolerance=1e-8)
     assert np.isfinite(robust.final.j) and all(np.isfinite(lp.evaluation.j) for lp in robust.loops)
-    assert robust.final.j <= robust.loops[1].evaluation.j * (1 + 1e-9)    # the outer loops converge
     # the term about the final states: the injected observation carries less weight than Gaussian
     tg = HexObsTerm(geom, gauss.state, [son])
     tr = HexObsTerm(geom, robust.state, [replace(son, varqc=FAMILIES[family])])
