@@ -2289,11 +2289,13 @@ in correct mode only and is labelled non-MPAS in the receipt and the
 4.8.1's closure, with 4.7.1 selectable. `docs/hex-km5.md` maps each WRF
 routine to an MPAS mesh operator.
 
-To select it, use any of these, each with `--pbl off`:
-- `woof hex forecast --physics km_opt=5`;
-- `--les-model sms_3dtke`;
-- on the MPAS suite route, `config_les_model = 'sms_3dtke'` with
-  `config_pbl_scheme = 'off'`.
+To select it:
+- WOOF-ArWen route: `woof hex forecast --physics km_opt=5 --pbl off`, or
+  `--physics-suite arwen_* --les-model sms_3dtke --pbl off`;
+- MPAS suite route: a `--physics-namelist` with `&nhyd_model config_les_model
+  = 'sms_3dtke'` and `&physics config_pbl_scheme = 'off'` (and cumulus and
+  GWDO off, which read the PBL scheme's fields). That route refuses
+  `--les-model` and `--pbl off`, which it never read.
 
 It runs in the resident LES frame at RK stage 1 (`woof/hex/sms3dtke_frame.py`):
 - MPAS's u and w dissipation carry the horizontal stress with Kmh;
