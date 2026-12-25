@@ -84,3 +84,21 @@ def test_ranks_and_limited_area_cuts_are_refused_by_name():
 def test_the_rrfs_dycore_offers_the_euler_hand_over():
     from woof.hex.cuda_driver_rrfs import CudaRRFSDycoreDriver
     assert CudaRRFSDycoreDriver.euler_output_callback is None
+
+
+def test_default_streams_leave_the_pv_block_out_where_the_adapter_refuses():
+    """A regional or multi-card suite-named run keeps completing: the hex-written default output stream drops the
+    PV block there (the row's default_streams_omit_unsupported), and keeps it on one rank of a closed mesh."""
+    import json
+    from pathlib import Path
+    from woof.hex.mpasphys.forecast_v842 import _default_streams_omit
+    table = json.loads((Path(__file__).resolve().parents[1] / '../../woof/hex/data/profiles/'
+                        'mpas-physics-suites.v1.json').read_text(encoding='utf-8'))
+    row = table['mpasphys_rrfs']
+    closed = SimpleNamespace(configs={'config_apply_lbcs': False})
+    regional = SimpleNamespace(configs={'config_apply_lbcs': True})
+    assert _default_streams_omit(row, closed, SimpleNamespace()) is None
+    assert sorted(_default_streams_omit(row, regional, SimpleNamespace())['output']['fields']) == sorted(
+        pv_output_rrfs.FIELDS)
+    other = table['mpasphys_rrfs_44c0849']
+    assert _default_streams_omit(other, regional, SimpleNamespace()) == other['default_streams_omit']

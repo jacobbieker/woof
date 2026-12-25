@@ -1180,6 +1180,35 @@ def _in_defaults(element: Any) -> int:
     return 1 if 'true' in value.split(';') else 0
 
 
+def _default_streams_omit(row: dict, layout: Any, arguments: Any) -> dict | None:
+    """The route row's ``default_streams_omit``, plus its ``default_streams_omit_unsupported`` on a limited-area mesh
+    or a run of more than one rank.
+
+    The second names default-stream members the route computes on one rank of a closed mesh only (the RRFS 1d6e370e
+    PV block: woof.hex.mpasphys.rrfs.pv_output_rrfs refuses ranks and limited-area cuts by name).  THE BREAKAGE THIS
+    PREVENTS: with the PV block back in the 1d6e370e default output stream, every suite-named regional or multi-card
+    run with no deck would refuse at its first write, as all of them did before the interim omission.  A deck that
+    lists the fields is still refused by name.
+    """
+    omit = row.get('default_streams_omit')
+    unsupported = row.get('default_streams_omit_unsupported')
+    devices = getattr(arguments, 'samehost_devices', None)
+    if devices:
+        from ..drivers.samehost_forecast_v841 import device_list
+        ranks = len(device_list(devices))
+    else:
+        ranks = 1
+    if not unsupported or not (layout.configs.get('config_apply_lbcs', False) or ranks > 1):
+        return omit
+    merged = {stream: dict(spec, fields=list(spec['fields'])) for stream, spec in (omit or {}).items()}
+    for stream, spec in unsupported.items():
+        if stream == 'when':
+            continue
+        held = merged.setdefault(stream, dict(spec, fields=[]))
+        held['fields'] = held['fields'] + [name for name in spec['fields'] if name not in held['fields']]
+    return merged
+
+
 def write_default_streams(layout: Any, path: Path, *, history_minutes: float | None = None,
                           checkpoint_hours: Any = None, surface_interval: str | None = None,
                           omit: Mapping[str, Any] | None = None, bound_inputs=(), add_output=(),
@@ -1771,7 +1800,7 @@ def run_forecast(arguments: Any, config: Any, text: str) -> int:
                  if config.options['config_sst_update'] and 'surface' in bindings else {})
         streams_path = write_default_streams(layout, scratch/'streams.atmosphere',
                                              history_minutes=getattr(arguments,'history_every_minutes',None),
-                                             checkpoint_hours=None, omit=row.get('default_streams_omit'),
+                                             checkpoint_hours=None, omit=_default_streams_omit(row, layout, arguments),
                                              native_state_publication=bool(getattr(arguments, 'jedi_background', False)),
                                              bound_inputs=bindings, **timed,
                                              **({'add_output': tuple(arguments.history_field)}

@@ -2608,7 +2608,10 @@ them is written.
   edge tendency. The budget's in-place `tend_u_phys += u_euler/rho_edge` is
   written back as native leaves it.
 - The run's own `theta` and `rho` output words are not touched.
-- Same-host ranks and limited-area cuts are refused by name.
+- Same-host ranks and limited-area cuts are refused by name. On those runs the
+  hex-written default stream leaves the block out (the row's
+  `default_streams_omit_unsupported`, a named departure), so a suite-named run
+  with no deck still completes. A deck that lists the block is refused.
 
 The vertical curl in the friction term adds each vertex's edge terms in
 native's single-block edge order (`PVDiagnostics.set_global_edge_order`, the
