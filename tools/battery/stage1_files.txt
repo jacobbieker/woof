@@ -5187,3 +5187,11 @@ tests/test_var_adaptive_forecast.py
 tests/test_weighted_scores.py
 tests/test_hex_topo_shortwave_v842.py
 tests/test_metal_workarounds.py
+tests/test_atan2f_cr.py
+tests/test_chem_f2cu_outputs_regenerate.py
+tests/test_hex_dfi_column.py
+tests/test_hex_dfi_wrf_parity.py
+tests/test_hex_noahmp_v5_optin.py
+tests/test_metal_strict_inline_policy.py
+tests/test_var_radar_file.py
+tests/test_wrf_hydro_lastobs_diversions.py
