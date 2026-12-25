@@ -7,7 +7,8 @@ A hex forecast asks for it with ``--flood-routing FLOOD.toml`` (``woof hex forec
     scheme = "crest"                 # crest | local_inertial | diffusive_wave
     domain = "routing_domain.nc"     # the routing grid and the scheme's inputs (relative to the TOML)
     mode = "correct"                 # optional: correct (the default) or exact
-    hand = false                     # optional: HAND inundation depth from the routed discharge
+    hand = false                     # optional: HAND inundation depth from the routed discharge (crest or
+                                     # diffusive_wave; woof.hex.flood_schemes.HandLayer)
     output_interval_minutes = 60     # optional: how often the routing grid's fields are written
 
 ``--flood-routing-output DIR`` says where the fields go (default ``flood_routing_output`` in the working

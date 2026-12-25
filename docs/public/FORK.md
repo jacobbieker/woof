@@ -3831,7 +3831,11 @@ They are host-built networks with device kernels (CUDA and Metal), and nothing i
   (`[flood_routing]` names the scheme, the domain file and the mode; the
   domain variables are listed in `woof.hex.flood_schemes`). The routing is
   one-way, so the atmosphere's words do not change; the grid's fields are
-  written every `output_interval_minutes`. Off by default: without the flag
+  written every `output_interval_minutes`. `hand = true` adds HAND
+  inundation after each crest or diffusive-wave step: EF5's power law on
+  CREST's D8 discharge, or FIM's rating curves per catchment read at a
+  network node or cell (`woof.hex.flood_schemes.HandLayer`), written as
+  `inundation_depth_m`. Off by default: without the flag
   nothing attaches. Refused by name: ensembles, local time stepping,
   same-host rank runs, checkpoints and restarts, and the MPAS suite route.
 

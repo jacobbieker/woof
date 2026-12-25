@@ -149,14 +149,14 @@ def _seam(tmp_path, config):
     return seam, fields, cells
 
 
-def _drive(seam, fields, cells, steps, seed=5):
+def _drive(seam, fields, cells, steps, seed=5, most_mm=2.0):
     """Accumulate made-up runoff for ``steps`` LSM calls; the host's covered volume per grid cell (m3)."""
     rng = np.random.default_rng(seed)
     ex = seam.remap
     handed = np.zeros(ex.shape[0] * ex.shape[1])
     seam.exchange(fields)                            # the first call takes the spin-up's accumulations
     for _ in range(steps):
-        rate = {name: rng.uniform(0.0, 2.0, fields[name].shape).astype(np.float32) for name in fields}
+        rate = {name: rng.uniform(0.0, most_mm, fields[name].shape).astype(np.float32) for name in fields}
         for name in fields:
             before = cp.asnumpy(fields[name])
             fields[name] += cp.asarray(rate[name])
@@ -250,3 +250,128 @@ def test_local_inertial_floods_from_the_cells_runoff(tmp_path):
     depth = cp.asnumpy(seam.scheme.output_fields()["depth_m"])
     assert np.isfinite(depth).all() and (depth >= 0).all() and depth.max() > 0
     finish(seam)
+
+
+def _west_d8(ny=NY, nx=NX):
+    """Every cell drains west to an outlet in column 0 (rows south first), a channel in columns 0 and 1."""
+    y, x = np.mgrid[0:ny, 0:nx]
+    return {"flow_direction": np.full((ny, nx), 5, np.int32),
+            "flow_accumulation": (nx - 1 - x).astype(np.int32),
+            "dem": (2.0 + 0.4 * x + 0.05 * y).astype(np.float32),
+            "outlet_x": np.zeros(ny, np.int32), "outlet_y": np.arange(ny, dtype=np.int32),
+            "hand_channel_threshold": np.array([nx - 3.0], np.float32)}
+
+
+def _curves(ncat):
+    stage = np.tile([0.0, 1.0, 2.0, np.nan], (ncat, 1))
+    discharge = np.tile([0.0, 1e-3, 1e6, np.nan], (ncat, 1))
+    return {"hand_stage_table": stage, "hand_discharge_table": discharge}
+
+
+def _write_tables(path, tables):
+    from netCDF4 import Dataset
+    with Dataset(path, "a") as ds:
+        for name, value in tables.items():
+            dims = []
+            for k, size in enumerate(value.shape):
+                dim = f"n_{name}_{k}"
+                ds.createDimension(dim, size)
+                dims.append(dim)
+            ds.createVariable(name, "f8", tuple(dims))[...] = value
+
+
+@pytest.mark.parametrize("method", ["power_law", "rating_curve"])
+def test_hand_maps_crest_discharge_to_inundation(tmp_path, method):
+    from netCDF4 import Dataset
+    from woof.flood_route import read_config
+    from woof.hex.flood.hand import Hand
+    from woof.hex.flood_hex import finish
+    from woof.hex.flood_schemes import HandLayer
+    domain, case = _crest_domain(tmp_path, "kinematic")
+    with Dataset(domain, "a") as ds:
+        ds.setncattr("hand_method", method)
+        if method == "power_law":
+            for name, value in (("hand_alpha", 0.8), ("hand_beta", 0.4)):
+                ds.createDimension(f"n_{name}", 1)
+                ds.createVariable(name, "f4", (f"n_{name}",))[...] = value
+        else:
+            ds.createVariable("hand_catchment_of_cell", "i4", ("ny", "nx"))[...] = np.zeros((16, 16), np.int32)
+            for name, value in (("hand_catchment_x", 8), ("hand_catchment_y", 14)):
+                ds.createDimension(f"n_{name}", 1)
+                ds.createVariable(name, "i4", (f"n_{name}",))[...] = value
+    if method == "rating_curve":
+        _write_tables(domain, _curves(1))
+    config = read_config(_config(tmp_path, "crest", domain.name, hand=True, output_interval_minutes=15))
+    seam, fields, cells = _seam(tmp_path, config)
+    # EF5's kinematic solve stops at an absolute residual of 0.01 (m per step), so a light rain routes no
+    # channel flow: drive a heavy one
+    _drive(seam, fields, cells, steps=6, most_mm=60.0)
+    layer = seam.scheme
+    assert isinstance(layer, HandLayer) and layer.method == method
+    depth = cp.asnumpy(layer.output_fields()["inundation_depth_m"])
+    assert depth.shape == (16, 16) and np.isfinite(depth).all() and (depth >= 0).all() and depth.max() > 0
+    # the same words as HAND called on the routed discharge directly, on crest's own threshold
+    hand = Hand(layer.inner.grid, channel_threshold=10.0, mode="correct")
+    q = layer.inner.discharge
+    if method == "power_law":
+        want = hand.depth_power_law(q, 0.8, 0.4)
+    else:
+        outlet = int(np.flatnonzero(layer.inner.grid.cell == 14 * 16 + 8)[0])
+        want = hand.depth_rating_curve(q[outlet:outlet + 1], *_curves(1).values(),
+                                      catchment_of_cell=np.zeros((16, 16), int))
+    assert np.array_equal(depth.view(np.uint32), cp.asnumpy(hand.on_raster(want))[::-1].view(np.uint32))
+    finish(seam)
+    assert "hand" in seam.receipt()["scheme"]
+
+
+def test_hand_maps_diffusive_reach_discharge_to_inundation(tmp_path):
+    from netCDF4 import Dataset
+    from woof.flood_route import read_config
+    from woof.hex.flood_hex import finish
+    domain, node = _diffusive_domain(tmp_path)
+    with Dataset(domain, "a") as ds:
+        for name, value in _west_d8().items():
+            if value.shape == (NY, NX):
+                ds.createVariable(name, value.dtype, ("ny", "nx"))[...] = value
+            else:
+                ds.createDimension(f"n_{name}", value.size)
+                ds.createVariable(name, value.dtype, (f"n_{name}",))[...] = value
+        ds.createVariable("hand_catchment_of_cell", "i4", ("ny", "nx"))[...] = np.repeat(
+            np.arange(NY, dtype=np.int32)[:, None], NX, 1)
+        ds.createDimension("n_hand_catchment_node", NY)
+        ds.createVariable("hand_catchment_node", "i4", ("n_hand_catchment_node",))[...] = np.array([3, 4, 8, 13])
+    _write_tables(domain, _curves(NY))
+    config = read_config(_config(tmp_path, "diffusive_wave", domain.name, hand=True, output_interval_minutes=10))
+    seam, fields, cells = _seam(tmp_path, config)
+    _drive(seam, fields, cells, steps=4)
+    layer = seam.scheme
+    depth = cp.asnumpy(layer.output_fields()["inundation_depth_m"])
+    assert depth.shape == (NY, NX) and np.isfinite(depth).all() and (depth >= 0).all()
+    # each row is a catchment read at its network node: the same words as HAND on those discharges
+    q = layer.inner.discharge[layer.point]
+    want = layer.hand.depth_rating_curve(q, *_curves(NY).values(),
+                                         catchment_of_cell=np.repeat(np.arange(NY)[::-1, None], NX, 1))
+    assert np.array_equal(depth.view(np.uint32), cp.asnumpy(layer.hand.on_raster(want))[::-1].view(np.uint32))
+    # a catchment with flow floods its channel (columns 0 and 1) to its stage, less as HAND rises east of it
+    wet = cp.asnumpy(q) > 0
+    assert wet.any() and (depth[wet, :2] > 0).all() and (depth[wet, -1] < depth[wet, 0]).all()
+    assert (depth[~wet] == 0).all()
+    finish(seam)
+    assert seam.receipt()["scheme"]["hand"]["method"] == "rating_curve"
+
+
+def test_hand_refuses_power_law_on_the_diffusive_network(tmp_path):
+    from netCDF4 import Dataset
+    from woof.flood_route import read_config
+    domain, _ = _diffusive_domain(tmp_path)
+    with Dataset(domain, "a") as ds:
+        ds.setncattr("hand_method", "power_law")
+        for name, value in _west_d8().items():
+            if value.shape == (NY, NX):
+                ds.createVariable(name, value.dtype, ("ny", "nx"))[...] = value
+            else:
+                ds.createDimension(f"n_{name}", value.size)
+                ds.createVariable(name, value.dtype, (f"n_{name}",))[...] = value
+    config = read_config(_config(tmp_path, "diffusive_wave", domain.name, hand=True))
+    with pytest.raises(ValueError, match="power_law"):
+        _seam(tmp_path, config)

@@ -33,6 +33,9 @@ Domain variables (generic names; the domain file is any netCDF with them):
     reach).  The source is scaled by each grid cell's covered area over ``dx_m * dy_m``, so the floodplain
     receives the cells' covered volume exactly.
 
+``hand = true`` (crest or diffusive_wave) adds HAND inundation from the routed discharge: see
+:class:`HandLayer` for its variables.
+
 Every scheme's ``mode`` is the table's (``correct`` by default, ``exact`` for the upstream words).
 """
 from __future__ import annotations
@@ -47,6 +50,41 @@ def _int_grid(domain, name, shape):
     if value.shape != tuple(shape) or value.dtype.kind not in "iu":
         raise ValueError(f"{name} must be an integer {tuple(shape)} grid, got {value.dtype} {value.shape}")
     return value.astype(np.int64)
+
+
+def _north(a):
+    """A south-first routing-grid array with its rows north first (the D8 network's order)."""
+    return np.ascontiguousarray(np.asarray(a)[::-1])
+
+
+def _d8_grid(domain, shape, label):
+    """The D8 network (woof.hex.flood.d8.D8Grid) of a routing domain whose rows run south to north."""
+    from woof.hex.flood.d8 import D8Grid
+    attrs = domain.get("attrs", {})
+    for name in ("flow_direction", "flow_accumulation", "dem", "outlet_x", "outlet_y"):
+        if name not in domain:
+            raise ValueError(f"the routing domain carries no {name} ({label}'s D8 network)")
+    grids = {name: np.asarray(domain[name]) for name in ("flow_direction", "flow_accumulation", "dem")}
+    for name, value in grids.items():
+        if value.shape != shape:
+            raise ValueError(f"{name} must be a {shape} grid, got {value.shape}")
+    projection = str(attrs.get("projection", "geographic"))
+    if projection == "laea":
+        if "cell_size_m" not in attrs:
+            raise ValueError("projection = \"laea\" needs the attribute cell_size_m")
+        geometry = {"cell_size": float(attrs["cell_size_m"]), "projection": "laea"}
+    else:
+        lat, lon = (np.asarray(domain[k], np.float64) for k in ("lat_corner", "lon_corner"))
+        dlat, dlon = np.diff(lat, axis=0), np.diff(lon, axis=1)
+        if not (np.allclose(dlat, dlat.flat[0], rtol=1e-9) and np.allclose(dlon, dlat.flat[0], rtol=1e-9)):
+            raise ValueError(f"{label} on the geographic projection needs a regular latitude-longitude grid with "
+                             "equal spacing in both directions; give projection = \"laea\" and cell_size_m "
+                             "for a projected grid")
+        geometry = {"cell_size": float(dlat.flat[0]), "projection": "geographic", "top": float(lat[-1, 0])}
+    outlets = list(zip(np.asarray(domain["outlet_x"]).reshape(-1).tolist(),
+                       np.asarray(domain["outlet_y"]).reshape(-1).tolist()))
+    return D8Grid(_north(grids["flow_direction"]), _north(grids["flow_accumulation"]), _north(grids["dem"]),
+                  outlets, codes=str(attrs.get("flow_direction_codes", "simple")), **geometry)
 
 
 class _SegmentSum:
@@ -138,34 +176,10 @@ class CrestAdapter:
     def __init__(self, config, domain, *, dt_seconds, grid_area):
         import cupy as cp
         from woof.hex.flood.crest import KINEMATIC_PARAMS, LINEAR_PARAMS, Crest
-        from woof.hex.flood.d8 import D8Grid
         attrs = domain.get("attrs", {})
         shape = grid_area.shape
-        north = lambda a: np.ascontiguousarray(np.asarray(a)[::-1])  # noqa: E731 -- rows north first
-        for name in ("flow_direction", "flow_accumulation", "dem", "outlet_x", "outlet_y"):
-            if name not in domain:
-                raise ValueError(f"the routing domain carries no {name} (crest's D8 network)")
-        grids = {name: np.asarray(domain[name]) for name in ("flow_direction", "flow_accumulation", "dem")}
-        for name, value in grids.items():
-            if value.shape != shape:
-                raise ValueError(f"{name} must be a {shape} grid, got {value.shape}")
-        projection = str(attrs.get("projection", "geographic"))
-        if projection == "laea":
-            if "cell_size_m" not in attrs:
-                raise ValueError("projection = \"laea\" needs the attribute cell_size_m")
-            geometry = {"cell_size": float(attrs["cell_size_m"]), "projection": "laea"}
-        else:
-            lat, lon = (np.asarray(domain[k], np.float64) for k in ("lat_corner", "lon_corner"))
-            dlat, dlon = np.diff(lat, axis=0), np.diff(lon, axis=1)
-            if not (np.allclose(dlat, dlat.flat[0], rtol=1e-9) and np.allclose(dlon, dlat.flat[0], rtol=1e-9)):
-                raise ValueError("crest on the geographic projection needs a regular latitude-longitude grid with "
-                                 "equal spacing in both directions; give projection = \"laea\" and cell_size_m "
-                                 "for a projected grid")
-            geometry = {"cell_size": float(dlat.flat[0]), "projection": "geographic", "top": float(lat[-1, 0])}
-        outlets = list(zip(np.asarray(domain["outlet_x"]).reshape(-1).tolist(),
-                           np.asarray(domain["outlet_y"]).reshape(-1).tolist()))
-        self.grid = D8Grid(north(grids["flow_direction"]), north(grids["flow_accumulation"]), north(grids["dem"]),
-                           outlets, codes=str(attrs.get("flow_direction_codes", "simple")), **geometry)
+        north = _north
+        self.grid = _d8_grid(domain, shape, "crest")
         routing = str(attrs.get("crest_routing", "kinematic"))
         names = KINEMATIC_PARAMS if routing == "kinematic" else LINEAR_PARAMS
         params = {}
@@ -181,6 +195,7 @@ class CrestAdapter:
         if int(dt_seconds) != dt_seconds:
             raise ValueError(f"crest needs a whole-second LSM interval, not {dt_seconds}")
         self.dt = float(dt_seconds)
+        self.channel_threshold = params["th"]
         self.model = Crest(self.grid, params, routing=routing, dt_seconds=int(dt_seconds), mode=config["mode"])
         ny, nx = shape
         # node k reads routing-grid cell (ny - 1 - y) * nx + x (the grid is south first)
@@ -276,6 +291,128 @@ class LocalInertialAdapter:
                 "outflow_m3": float(cp.asnumpy(self.model.outflow_volume()))}
 
 
+def _param(domain, name, shape):
+    """A scalar or a south-first (ny, nx) grid turned north first."""
+    value = np.asarray(domain[name], np.float64)
+    if value.shape == shape:
+        return _north(value)
+    if value.size == 1:
+        return float(value.reshape(-1)[0])
+    raise ValueError(f"{name} must be a scalar or a {shape} grid, got {value.shape}")
+
+
+class HandLayer:
+    """HAND inundation (woof.hex.flood.hand) from the discharge a channel scheme routes, after each of its steps.
+
+    ``hand_method = "power_law"`` (EF5, crest only) reads ``hand_alpha`` and ``hand_beta`` (scalars or grids) and
+    each D8 node's CREST discharge.  ``hand_method = "rating_curve"`` (FIM; the only method with diffusive_wave)
+    reads ``hand_stage_table`` and ``hand_discharge_table`` ((ncat, m) rating curves, NaN-padded), the grid
+    ``hand_catchment_of_cell`` (the table row of each cell, -1 for none) and each catchment's discharge point:
+    ``hand_catchment_node`` (network nodes) with diffusive_wave, or ``hand_catchment_x`` and
+    ``hand_catchment_y`` (cells, rows counted from the north as ``outlet_y``) with crest.  HAND runs on crest's
+    D8 network and threshold (``crest_th``, or ``hand_channel_threshold``); diffusive_wave's domain adds that
+    network (``flow_direction``, ``flow_accumulation``, ``dem``, ``outlet_x``, ``outlet_y``) and
+    ``hand_channel_threshold``.  The depth is written as ``inundation_depth_m`` on the routing grid (0 off the
+    network).
+    """
+
+    def __init__(self, inner, config, domain, *, grid_area):
+        import cupy as cp
+        from woof.hex.flood.hand import Hand, _check_rating_rows
+        self.inner = inner
+        attrs = domain.get("attrs", {})
+        shape = grid_area.shape
+        crest = isinstance(inner, CrestAdapter)
+        if crest:
+            grid = inner.grid
+            threshold = (_param(domain, "hand_channel_threshold", shape) if "hand_channel_threshold" in domain
+                         else inner.channel_threshold)
+        else:
+            grid = _d8_grid(domain, shape, "hand")
+            if "hand_channel_threshold" not in domain:
+                raise ValueError("hand with diffusive_wave needs hand_channel_threshold (the D8 channel cells)")
+            threshold = _param(domain, "hand_channel_threshold", shape)
+        self.method = str(attrs.get("hand_method", "power_law" if crest else "rating_curve"))
+        if self.method not in ("power_law", "rating_curve"):
+            raise ValueError(f"hand_method must be power_law or rating_curve, not {self.method!r}")
+        if self.method == "power_law" and not crest:
+            raise ValueError("hand_method = \"power_law\" needs crest's discharge on the D8 nodes; diffusive_wave "
+                             "takes hand_method = \"rating_curve\"")
+        self.hand = Hand(grid, channel_threshold=threshold, mode=config["mode"])
+        self.shape = shape
+        if self.method == "power_law":
+            for name in ("hand_alpha", "hand_beta"):
+                if name not in domain:
+                    raise ValueError(f"the routing domain carries no {name} (hand_method = \"power_law\")")
+            # node values on the device once, so a step uploads nothing
+            self.alpha, self.beta = (self._device_nodes(_param(domain, n, shape)) for n in ("hand_alpha", "hand_beta"))
+        else:
+            for name in ("hand_stage_table", "hand_discharge_table", "hand_catchment_of_cell"):
+                if name not in domain:
+                    raise ValueError(f"the routing domain carries no {name} (hand_method = \"rating_curve\")")
+            stage = np.ascontiguousarray(domain["hand_stage_table"], np.float64)
+            discharge = np.ascontiguousarray(domain["hand_discharge_table"], np.float64)
+            if stage.ndim != 2:
+                raise ValueError(f"hand_stage_table must be (ncat, m), got {stage.shape}")
+            _check_rating_rows(stage, discharge)
+            ncat = stage.shape[0]
+            self.stage_table, self.discharge_table = cp.asarray(stage), cp.asarray(discharge)
+            catchment = _int_grid(domain, "hand_catchment_of_cell", shape)
+            if catchment.max(initial=-1) >= 2**31:
+                raise ValueError("hand_catchment_of_cell indices must lie below 2**31")
+            self.catchment = cp.asarray(grid.node_values(_north(catchment), np.int32))
+            if crest:
+                for name in ("hand_catchment_x", "hand_catchment_y"):
+                    if name not in domain:
+                        raise ValueError(f"the routing domain carries no {name} (each catchment's discharge cell)")
+                node_of = {int(c): k for k, c in enumerate(grid.cell)}
+                cells = (np.asarray(domain["hand_catchment_y"], np.int64).reshape(-1) * shape[1]
+                         + np.asarray(domain["hand_catchment_x"], np.int64).reshape(-1))
+                missing = [int(c) for c in cells if int(c) not in node_of]
+                if missing:
+                    raise ValueError(f"hand_catchment_x/y name cells off crest's D8 network: {missing[:5]}")
+                point = np.asarray([node_of[int(c)] for c in cells], np.int64)
+                n_point = grid.n
+            else:
+                if "hand_catchment_node" not in domain:
+                    raise ValueError("the routing domain carries no hand_catchment_node (each catchment's network node)")
+                point = np.asarray(domain["hand_catchment_node"], np.int64).reshape(-1)
+                n_point = int(np.asarray(domain["network_reach_node_offsets"]).reshape(-1)[-1])
+            if point.shape != (ncat,):
+                raise ValueError(f"the catchments' discharge points hold {point.size} values, the tables {ncat} rows")
+            if point.size and (point.min() < 0 or point.max() >= n_point):
+                raise ValueError(f"a catchment's discharge point lies outside the scheme's {n_point} nodes")
+            self.point = cp.asarray(point)
+        self.depth = None
+
+    def _device_nodes(self, value):
+        import cupy as cp
+        if isinstance(value, float):
+            return value
+        return cp.asarray(self.hand.grid.node_values(value))
+
+    def step(self, **kwargs):
+        import cupy as cp
+        self.inner.step(**kwargs)
+        if self.method == "power_law":
+            depth = self.hand.depth_power_law(self.inner.discharge, self.alpha, self.beta)
+        else:
+            q = cp.ascontiguousarray(self.inner.discharge[self.point], cp.float64)
+            depth = self.hand.depth_rating_curve(q, self.stage_table, self.discharge_table, self.catchment)
+        self.depth = self.hand.on_raster(depth)[::-1]
+
+    def output_fields(self):
+        fields = dict(self.inner.output_fields())
+        if self.depth is not None:
+            fields["inundation_depth_m"] = self.depth
+        return fields
+
+    def receipt(self):
+        out = dict(self.inner.receipt())
+        out["hand"] = {"method": self.method, "mode": self.hand.mode, "nodes": int(self.hand.n)}
+        return out
+
+
 ADAPTERS = {"diffusive_wave": DiffusiveWaveAdapter, "crest": CrestAdapter, "local_inertial": LocalInertialAdapter}
 
 
@@ -283,4 +420,9 @@ def build(config, domain, *, dt_seconds, grid_area):
     scheme = config["scheme"]
     if scheme not in ADAPTERS:
         raise NotImplementedError(f"--flood-routing scheme {scheme!r} is not bound to hex yet")
-    return ADAPTERS[scheme](config, domain, dt_seconds=dt_seconds, grid_area=grid_area)
+    adapter = ADAPTERS[scheme](config, domain, dt_seconds=dt_seconds, grid_area=grid_area)
+    if config.get("hand"):
+        if scheme == "local_inertial":
+            raise ValueError("hand needs a channel discharge; local_inertial gives a floodplain depth")
+        adapter = HandLayer(adapter, config, domain, grid_area=grid_area)
+    return adapter
