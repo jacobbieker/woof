@@ -248,11 +248,8 @@ tests/test_libm_identity.py
 # Python spherical Voronoi mesh, its configuration refusals and the driver
 # argument checks.  The CUDA parity members import cupy and are marked gpu.
 tests/test_les_v841.py
-<<<<<<< HEAD
 tests/test_sms3dtke_history.py
-=======
 tests/test_km5_column_admission.py
->>>>>>> origin/main
 tests/test_nvrtc_reciprocal_rewrite.py
 tests/test_vertical_artifact_met_state.py
 tests/test_vertical_provenance_overlap.py
