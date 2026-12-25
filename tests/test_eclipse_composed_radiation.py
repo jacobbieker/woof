@@ -59,7 +59,8 @@ def test_every_radiation_module_that_reads_ecobsc_declares_native_eclipse():
     for path in sorted(core.glob("*.py")):
         text = path.read_text(encoding="utf-8")
         # A radiation call reading the published obscuration from its fields.
-        if path.name != "physics.py" and re.search(r"""fields\[["']ecobsc["']\]""", text):
+        if path.name != "physics.py" and re.search(
+                r"""fields\[["']ecobsc["']\]|fields\.get\(["']ecobsc["']|["']ecobsc["'] in fields""", text):
             readers.append(path.name)
             assert re.search(r"^\s+native_eclipse\s*=\s*True", text, re.M), path.name
     assert {"dudhia.py", "rrtmg_legacy.py"} <= set(readers)
@@ -131,6 +132,8 @@ def test_legacy_rrtmg_shortwave_is_dimmed_once_with_any_longwave(lw):
     # Once, as WRF: SCON*(1-obscur) is linear in every shortwave flux, so the
     # dimmed SWDOWN is the undimmed one times (1-obscur), not its square.
     _, clear, _ = _radiate(lw, 4, eclipse=0)
-    ratio = got["swdown"] / clear["swdown"]
-    np.testing.assert_allclose(ratio, 1.0 - obscur, rtol=2e-5)
-    assert np.abs(ratio - (1.0 - obscur) ** 2).min() > 0.05
+    day = clear["swdown"] > 0.0
+    assert day.all(), "every column is sunlit at this time and place"
+    ratio = got["swdown"][day] / clear["swdown"][day]
+    np.testing.assert_allclose(ratio, 1.0 - obscur[day], rtol=2e-5)
+    assert np.abs(ratio - (1.0 - obscur[day]) ** 2).min() > 0.05
