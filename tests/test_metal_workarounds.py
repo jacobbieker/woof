@@ -48,6 +48,7 @@ def test_a_drifted_unit_is_refused_by_name():
 
 
 def test_translate_unit_applies_the_rewrites():
+    pytest.importorskip("clang.cindex")   # libclang, the translator's front end (the gpu-mlx extra)
     from woof.backend.metal import loader
     unit = loader.translate_unit("noah", K.module_source("noah"), options=K.module_options("noah"))
     assert "smc[k] = sm[k];" in unit.msl

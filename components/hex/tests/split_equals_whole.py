@@ -517,8 +517,10 @@ def main(argv=None):
     with tempfile.TemporaryDirectory() as tmp:
         binary = args.binary.resolve() if args.binary else Path(tmp) / "words"
         if not args.binary:
+            libdir = subprocess.run(["nc-config", "--libdir"], text=True, capture_output=True).stdout.strip()
+            search = ["-L", libdir, "-C", f"link-arg=-Wl,-rpath,{libdir}"] if libdir else []   # a conda or pixi prefix
             subprocess.run(["rustc", "-O", "--edition=2021", Path(__file__).with_name("restart_words.rs"),
-                            "-o", binary], check=True)
+                            *search, "-o", binary], check=True)
         if args.compare:
             return int(bool(compare(args, binary, *args.compare, args.ranks[0], args.resumed, "comparison")))
         return run_case(args, binary)
