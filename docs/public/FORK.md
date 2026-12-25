@@ -2610,19 +2610,38 @@ them is written.
 - The run's own `theta` and `rho` output words are not touched.
 - Same-host ranks and limited-area cuts are refused by name.
 
-Gates (x1.2562, GFS 2026-12-20 00Z, `--physics-suite rrfs_convection_permitting
---physics-mode exact --numerics strict`, the fork deck with the PV block, 1 h,
-dt 300 s, output every 30 min), against the native fork 1d6e370e built by
-`components/hex/tools/hx11_referee/build_rrfs_model.sh` (GNU 15.2 strict, one
-rank):
+The vertical curl in the friction term adds each vertex's edge terms in
+native's single-block edge order (`PVDiagnostics.set_global_edge_order`, the
+first appearance over `edgesOnCell`). In file order, `depv_dt_fric` differed in
+about 98,000 of 141,000 words.
 
-- CUDA (RTX 3070, sm_86): CUDA_GATE_RESULT
-- Metal: the initial history and diag files (PV block included) equal native
-  word for word (7,528,952 and 548,255 words). Later frames follow Metal's own
-  state, which departs from CUDA's in the last places (Metal libm), so the PV
-  module is graded on fixed inputs instead. The three output calls captured on
-  Metal, replayed on CUDA, give METAL_REPLAY_RESULT. Replayed on Metal, they
-  give 0 differing words.
+Gates. The case is x1.2562, GFS 2026-12-20 00Z, run with
+`--physics-suite rrfs_convection_permitting --physics-mode exact --numerics
+strict` and the fork deck with the PV block, for 1 h at dt 300 s, writing every
+30 min. The oracle is native fork 1d6e370e, built by
+`components/hex/tools/hx11_referee/build_rrfs_model.sh` (GNU 15.2 strict, one
+rank).
+
+- **Graded on native inputs.** A passive tap writes the native PV module's pool
+  words before and after each of its three output calls. Its history and diag
+  files equal the untapped run's. Native's local edge order is mapped to file
+  order.
+  - On CUDA (RTX 3070, sm_86), the module as `pv_output_rrfs` binds it gives
+    0 of 9,785,457 differing words against native over the 17 fields. The
+    count also covers its `tend_u_phys`/`w_euler`/`theta`/`rho`/`dtheta_dt_mix`
+    side effects and the adapter's `rho_edge` and `uReconstructX/Y/Z` formed
+    from native's `rho_zz` and `u`.
+  - On Metal the count is the same: 0 of 9,785,457.
+- **Whole forecast.** CUDA's and Metal's f000 history and diag files equal
+  native's word for word (7,528,952 and 548,255 words). Later frames do not:
+  the route's prognostic state departs from native's on this case, with PV
+  output on or off. That divergence is not new; `cuda_driver_rrfs` makes no
+  whole-forecast claim.
+- **Existing fields.** Without the PV fields in the deck, the branch equals main
+  in every word of all six files. Adding them changes no other field's word.
+  The suite-named run with no deck now completes and writes the block.
+- **Metal against CUDA.** The PV calls captured in the Metal forecast, replayed
+  on CUDA, give 0 of 5,660,072 differing words per call.
 
 ### RUC hydraulic SPP on the RRFS route (`&spp config_spp_lsm`, correct mode)
 
