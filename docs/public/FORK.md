@@ -2324,6 +2324,18 @@ Evidence so far:
   and padding are untouched, a vertically uniform scalar conserves under the
   horizontal diffusion, and scalar and TKE tendencies are formed at dynamics
   substep 1 and held, as MPAS LES forms them.
+- A dry convective boundary layer against the WRF route
+  (`woof/verify/cases/hex_km5_cbl.py`; hex on a small sphere, WRF on a
+  periodic grid, the same sounding and prescribed surface, 2 h at dx 4 km and
+  1 km). The horizontal means agree: theta within 0.012 K below 2 km, PBL
+  height within 1.1 m (about 905 m), TKE and K maxima within 1 %. Over 2 h,
+  hex gains 1.8-2.0 % less integrated heat than WRF; that gap is not
+  resolved. The flux alone gives 620 K m; hex gains 616 K m and WRF 627 K m.
+  The numbers are in `docs/hex-km5.md`, item 4.
+- 1 h forecasts on x1.2562 through the door (CUDA, aero, 2026-12-24), with
+  the frame built by its real constructor. Both the MPAS suite route and the
+  ArWen column route completed; the runs are recorded in #1850 and #1852.
+  TKE stayed finite and non-negative.
 
 Refused: exact mode, a running PBL scheme, `--les-surface specified` and its
 flux and drag flags (the closure reads ust, hfx, qfx, br, rmol and wspd from
@@ -2334,7 +2346,7 @@ and `varying` are accepted and mean the same here. Scalars are always mixed;
 Not yet shown:
 - a forecast run through the door, the ArWen driver or the MPAS suite runtime
   (the frame's construction and those hooks are not exercised by a test);
-- a whole-run comparison with the WRF route.
+- a comparison with the WRF route on real-data or sloped meshes.
 
 ### Hex initial and boundary conditions from AIFS archives (opt-in)
 
