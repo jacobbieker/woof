@@ -25,6 +25,7 @@ from woof.spacewx import ionosphere as ion
 
 from conftest import requires_gpu  # noqa: E402
 from test_spacewx_ionosphere import _dipole, _loader  # noqa: E402
+from generic_seam_marks import needs_generic_seam
 
 START = datetime(2024, 5, 10, 18, 0)
 NAMES = ("IONO_TEC", "IONO_FOF2", "IONO_HMF2", "IONO_NMF2", "IONO_FOE")
@@ -160,6 +161,7 @@ def test_streamed_domains_refuse_by_name():
     assert "spacewx_ionosphere_opt = {int(cfg.spacewx_ionosphere_opt)}, whose history rows are computed on the" in src
 
 
+@needs_generic_seam
 def test_hex_generic_seam_takes_the_keys():
     # The rows themselves: tests/test_hex_spacewx_history_gpu.py.
     from woof.hex.physics_suites import resolve_physics

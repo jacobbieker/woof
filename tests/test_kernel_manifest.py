@@ -122,6 +122,8 @@ EXPECTED_SITE_COUNT = 30
 RAWMODULE_CONSTRUCTORS_OUTSIDE_THE_MANIFEST = {
     "woof/core/gfs_v17_ocean_coupler.py": (
         "the opt-in coupled ocean's one RawKernel (WOOF_GFS_V17_OCEAN_GRID, experimental): a binary64 sparse matrix-vector product in a fixed summation order that remaps fluxes and surface fields between the mesh and the tripolar ocean, with default options and no defines; it runs only in a coupled run and its books are checked by tests/test_gfs_v17_ocean_couple.py"),
+    "woof/globe/ocean_dyn/exchange.py": (
+        "the globe ocean exchange subset's one RawKernel: a binary64 compressed-sparse-row matrix-vector product in a fixed per-row summation order that remaps fluxes between the atmosphere cells and the tripolar ocean, with default options and no defines; it runs only in a coupled ocean run and its words are checked against the captured oracle by tests/test_globe_exchange_oracle.py"),
     "woof/ad/gfs_v17/radiation/twin.py": (
         "the gfs_v17 derivative twins' own compile site (experimental, opt-in): tangent-linear and adjoint kernels generated from or pinned to the forward source they differentiate, run only by `woof adjoint-test --suite gfs_v17` and the column gates; no forecast imports it and it computes no forecast field"),
     "woof/ad/gfs_v17/radiation/step.py": (
