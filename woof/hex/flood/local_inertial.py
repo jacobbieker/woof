@@ -32,7 +32,8 @@ right, ``source`` a per-cell rate in m s-1 (rain or runoff, positive into the ce
 Time step, eq. (12): ``dt_sub = alpha * min(dx, dy) / sqrt(g * h_max)``, ``h_max`` the deepest active cell at
 the start of the substep; ``alpha`` in ``(0, 0.7]`` (the paper recommends 0.2-0.7).  A :meth:`LocalInertial.step`
 of ``dt`` runs substeps until ``dt`` is reached exactly: the last substep is the remainder.  A dry domain takes
-one substep.  More than ``max_substeps`` substeps stops the step at ``dt`` and sets a flag
+one substep of the whole ``dt`` (eq. 12 sets no limit without water, so that first substep is not CFL-limited;
+it only fills cells from the source).  More than ``max_substeps`` substeps stops the step at ``dt`` and sets a flag
 (:meth:`LocalInertial.diagnostics`).
 
 Boundaries: every edge face is closed (``q = 0``) by default, as is every face next to a masked cell.
@@ -55,7 +56,8 @@ Modes
   volume is not counted.
 * CI3: none.  The papers justify no further change to the published scheme here.
 
-Both modes conserve mass (closed-basin budget, tests/test_hex_flood_local_inertial_parity.py).
+Both modes conserve mass to rounding (closed-basin budget, tests/test_hex_flood_local_inertial_parity.py), apart
+from the clipped sinks of CI2 and the negative depths exact mode allows.
 
 Precision, reference and devices
 --------------------------------
