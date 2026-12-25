@@ -1961,6 +1961,30 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   `config_sfc_albedo`) also keep the default MPAS suite: `--physics slope_rad=1`
   alone runs that suite with it, and beside any other physics choice
   nothing changes;
+- the go hex route also passes the forecast door's opt-ins through, each
+  read by the door's own code before anything is built, so its refusals
+  arrive in the door's words: the `[nudging]` table (or `[spectral_nudging]`,
+  and go's `--nudging off|grid|spectral`) becomes `--nudging`;
+  `[wrf_hydro]` (go's `--wrf-hydro*` flags win over it) becomes
+  `--wrf-hydro*`, writing to `wrf_hydro_output` in the go folder unless
+  `output_dir` says otherwise; `use_adaptive_time_step` with WRF's
+  `target_cfl`, `target_hcfl`, `max_step_increase_pct` and the
+  `starting/max/min_time_step` pairs becomes `--adaptive-timestep on` and its
+  `--adaptive-*` flags (WRF's -1 takes hex's defaults from the mesh row's
+  step; `step_to_output_time = false` is refused); `w_damping`/`w_crit_cfl`
+  and `inflow_perturbation` with its seed, scale and faces become the door's
+  flags of the same names; `spp_pbl` (and `spp_conv`, `spp_lsm`) becomes
+  `--physics spp_*=1` beside physics selectors (the WOOF column route), else
+  the MPAS suite route's `&spp` group. A `--physics-namelist` holding only
+  `&diagnostics` and `&spp` keeps the default MPAS suite. A region given
+  `--forecast-arg=--nudging=F` without `--nudging-analysis` nudges toward
+  its own boundary series (WRF's wrffdda comes from the same met_em as
+  wrfbdy): the forecast stage hands the door the boundary frames at the
+  start and every `gfdda_interval_m` through the window, whose
+  `lbc_theta`, `lbc_qv` and `lbc_u` cover the whole mesh. A
+  `gfdda_interval_m` that is not a whole number of boundary steps, a minute
+  start, and a window past the series are refused by name. A go TOML that
+  writes none of these makes the regional command it always made;
 - surface inputs on the generic column seam: CLM lake, SLUCM urban on
   per-cell fractions, WUDAPT LCZ classes, Noah and RUC mosaic, Pleim-Xiu
   and the slab with their soil inits, irrigation and `topo_wind = 1`
