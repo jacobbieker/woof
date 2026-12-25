@@ -1698,7 +1698,7 @@
   "increases": "test_doctor_door_probes 9 (new, stage1), test_excluded_subsystem_label_pin 1 (new, always), test_fastfix_selector 69->70 (one more always entry), test_battery_list_census 2771->2775 (four more census rows), and the merged lanes' own additions: 4135ec9ee advect receipts (wrf471 15->17, legacy 7->8, recapture 10->11), 16daa607d fetch_aws_policy 34->35, 18f990bc0 devices_memory_pools 37->41, f88054cfb initial_source 54->63, 2700ebe71 ensemble_batch_product_spool 11->13, and 57672f393 (c6 native decline) test_gpu_shard_manifest 569->571 (stage1), re-recorded after merging integrate/2.8.6 dcbc2e0dd; then ee612a4e8 listed test_nest_step_growth_advisory (5) and test_smag2d_index32_dispatch (14) on stage1 without census rows, which this re-record adds, with test_stage1_manifest 1302->1306, test_gpu_shard_manifest 571->573 and test_battery_list_census 2775->2783 following the lists",
   "forward_merge": "lane/cut286-doctor-battery-merge forward-merged integrate/2.8.6 ed2b14e7d into the lane tip 6e452705c and re-recorded in the merge commit itself: python -m tools.battery.record_list_census run twice to its fixed point, then --check, on a git archive of the merged tree (git tree a2170a61b), test-machine-2, Python 3.13.15, GPUWM_NO_LOCAL_GPU=1. recorded_at_commit names the integrate tip that was merged, because the merge commit does not exist until this file is in it. One row moved and it rose: tests/test_diffusion_drivers_wrf471_parity.py 4->5 on stage1 (201f94bd3, the Blackwell receipt case from the merged 5090 leg lane). No row fell. Totals: stage1 21990, always 5529."
  },
- "recorded_at_commit": "b3177b3b73eaf0321e17109c2b07962fea092ee2",
+ "recorded_at_commit": "1ad1e4bf85e9c14804e56362997f2e0676d44ec7",
  "recorded_on": "2026-12-25",
  "legs": {
   "stage1": {
@@ -1707,7 +1707,7 @@
    "environment": {
     "GPUWM_NO_LOCAL_GPU": "1"
    },
-   "collected_total": 77629,
+   "collected_total": 77764,
    "files": {
     "tests/test_rrtmg_fast_sw_own_kernels.py": 4,
     "tests/test_fast_defaults_scope.py": 12,
@@ -1775,7 +1775,7 @@
     "tests/test_gfs_v17_no_machine_paths.py": 13,
     "tests/test_owner_identity_scan.py": 8,
     "tests/test_release_snapshot_modes.py": 3,
-    "tests/test_stage1_manifest.py": 5540,
+    "tests/test_stage1_manifest.py": 5556,
     "tests/test_publish_workflow_state_machine.py": 45,
     "tests/test_prepared_publication.py": 92,
     "tests/test_on_demand_artifacts.py": 35,
@@ -1903,7 +1903,7 @@
     "tests/test_p3_restart_manifest.py": 5,
     "tests/test_kernel_source_freeze_per_module.py": 544,
     "tests/test_cuda_libm_table_copies.py": 39,
-    "tests/test_battery_list_census.py": 11301,
+    "tests/test_battery_list_census.py": 11319,
     "tests/test_fastfix_batched_durations.py": 6,
     "tests/test_tracked_file_writers_keep_lf.py": 34,
     "tests/test_p3_legacy_rrtmg_radii.py": 6,
@@ -4462,7 +4462,15 @@
     "tests/test_var_adaptive_forecast.py": 2,
     "tests/test_weighted_scores.py": 8,
     "tests/test_hex_topo_shortwave_v842.py": 22,
-    "tests/test_metal_workarounds.py": 8
+    "tests/test_metal_workarounds.py": 8,
+    "tests/test_atan2f_cr.py": 5,
+    "tests/test_chem_f2cu_outputs_regenerate.py": 4,
+    "tests/test_hex_dfi_column.py": 29,
+    "tests/test_hex_dfi_wrf_parity.py": 34,
+    "tests/test_hex_noahmp_v5_optin.py": 11,
+    "tests/test_metal_strict_inline_policy.py": 5,
+    "tests/test_var_radar_file.py": 8,
+    "tests/test_wrf_hydro_lastobs_diversions.py": 5
    }
   },
   "always": {
@@ -4471,12 +4479,12 @@
    "environment": {
     "GPUWM_NO_LOCAL_GPU": "1"
    },
-   "collected_total": 19129,
+   "collected_total": 19163,
    "files": {
-    "tests/test_stage1_manifest.py": 5540,
+    "tests/test_stage1_manifest.py": 5556,
     "tests/test_cargo_gate_manifest.py": 323,
     "tests/test_tiles_gate_manifest.py": 45,
-    "tests/test_battery_list_census.py": 11301,
+    "tests/test_battery_list_census.py": 11319,
     "tests/test_licence_notices_ship.py": 63,
     "tests/test_shipped_licence_scan.py": 4,
     "tests/test_line_ending_stability.py": 14,
