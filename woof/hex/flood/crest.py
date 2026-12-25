@@ -57,7 +57,8 @@ Two modes.  ``mode="exact"`` reproduces EF5's words (built with g++ on x86-64, t
   zeroed, so the term is always 0; correct uses the water that arrived this step.
 
 Not ported, refused by name: the snow17 snow model, the SAC-SMA, HyMOD and HP water balances, dams, and
-calibration (DREAM, ARS).
+calibration (DREAM, ARS).  Also not ported (no argument reaches them): EF5's parameter-grid multipliers (every
+parameter here is the absolute per-node value), state load and save, and observed-inflow assimilation.
 """
 from __future__ import annotations
 
@@ -126,7 +127,7 @@ def _blocks(n):
 
 def _refuse(model, snow, dams, calibration):
     asked = []
-    if model != "crest":
+    if str(model).lower() != "crest":
         key = str(model).lower()
         if key not in REFUSED:
             raise ValueError(f"unknown water balance {model!r}: woof.hex.flood.crest runs 'crest'")
@@ -135,9 +136,9 @@ def _refuse(model, snow, dams, calibration):
         if str(snow).lower() != "snow17":
             raise ValueError(f"unknown snow model {snow!r}")
         asked.append("snow17")
-    if dams is not None:
+    if dams not in (None, False):
         asked.append("dams")
-    if calibration is not None:
+    if calibration not in (None, False):
         asked.append("calibration")
     if asked:
         raise NotImplementedError("EF5 options not ported to woof.hex.flood.crest: "
@@ -306,7 +307,8 @@ class Crest:
         return self.discharge
 
     def step(self, precip_mm_per_h, pet_mm_per_h):
-        """EF5's Simulator step: the water balance, then routing.  Returns the device discharge (m3/s)."""
+        """EF5's Simulator step: the water balance, then routing.  Returns the device discharge (m3/s): the live
+        state buffer, which the next step overwrites (copy it to keep it)."""
         self.water_balance(precip_mm_per_h, pet_mm_per_h)
         return self.route()
 

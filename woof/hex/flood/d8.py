@@ -126,7 +126,8 @@ class D8Grid:
                 return diag[row]
             return sn[row] if direction in (3, 7) else ew[row]
 
-        # outlets, largest accumulation first (EF5's std::sort; ties keep the order given), duplicates dropped
+        # outlets, largest accumulation first (EF5's std::sort, whose order of ties is unspecified;
+        # here ties keep the order given), duplicates dropped
         gauges, seen = [], set()
         for x, y in (tuple(int(v) for v in o) for o in outlets):
             if not (0 <= x < nx and 0 <= y < ny):
