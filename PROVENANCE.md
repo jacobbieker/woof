@@ -1845,3 +1845,25 @@ PNG it writes carries an `experimental` stamp.
 - Kept as EF5 does it, in both modes: a routing fraction keeps its previous value when a walk crosses no time
   (EF5 leaves it unwritten). A basin larger than its flow accumulation is refused, where EF5 writes past its node
   vector.
+
+## Diffusive-wave channel routing, t-route diffnw (opt-in, 2026-12-25)
+
+- **Source**: NOAA-OWP/t-route `src/kernel/diffusive/diffusive.f90` at
+  `12a8eae0cdfed437143c590659fa7077605a5e70` (Apache-2.0; sha256
+  `f63dc35b6634eeb1f97929705f69598c14885e7540fe4957633db661b478591b`).
+  The terms are in `woof/hydro/kernels/t-route-LICENSE.txt` and
+  `t-route-TERMS.txt`. Port: `woof/hex/flood/diffusive_wave.cu`.
+- **Oracle**: `tools/flood_oracle/diffusive_wave/build.sh` compiles the
+  pinned file with its makefile flags (`-g -O2 -fPIC -fbounds-check`,
+  conda-forge gfortran 16.2.0, glibc 2.44 `pow`, x86-64 without FMA) and a
+  driver that calls `diffnw` once per coupling step. `gen_cases.py` writes
+  five synthetic networks to `tests/fixtures/flood/diffusive_wave/` (no
+  site or event data).
+- **Arithmetic**: binary64 throughout, no contraction; the source's
+  single-precision literals as the binary32 words gfortran folds them to;
+  `x**2.0` as `x*x` (gfortran folds it); other powers through
+  `glibc_flt64.cuh` (MIT).
+- **Deviations** (correct mode, the default): C1, C2, C3 as in
+  `docs/public/FORK.md`. Exact mode has none and refuses the inputs C1 and
+  C3 exist for.
+
