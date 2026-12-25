@@ -99,7 +99,9 @@ def _radiate(lw, sw, eclipse=1):
     else:
         assert driver.eclipse is None
     driver._run_radiation(_prepare_atmosphere(state), state, cfg)
-    out = {name: cp.asnumpy(driver.fields[name]).copy() for name in ("swdown", "gsw")}
+    # GSW is a driver field only where a consumer reads it; SWDOWN always is.
+    out = {name: cp.asnumpy(driver.fields[name]).copy()
+           for name in ("swdown", "gsw", "swddir", "swddif") if name in driver.fields}
     out["rthratensw"] = cp.asnumpy(driver.rthratensw).copy()
     return driver, out, obscur
 
@@ -121,7 +123,8 @@ def test_legacy_rrtmg_shortwave_is_dimmed_once_with_any_longwave(lw):
     assert type(composed.radiation_callable).__name__ == "ComposedRadiation"
     assert composed.radiation_callable.native_eclipse
     assert obscur_c.tobytes() == obscur.tobytes()
-    for name in ("swdown", "gsw", "rthratensw"):
+    assert set(got) == set(want) and {"swdown", "rthratensw"} <= set(got)
+    for name in want:
         assert np.abs(want[name]).max() > 0.0, name
         assert got[name].tobytes() == want[name].tobytes(), name
 
