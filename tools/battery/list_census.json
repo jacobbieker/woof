@@ -1707,7 +1707,7 @@
    "environment": {
     "GPUWM_NO_LOCAL_GPU": "1"
    },
-   "collected_total": 77764,
+   "collected_total": 77772,
    "files": {
     "tests/test_rrtmg_fast_sw_own_kernels.py": 4,
     "tests/test_fast_defaults_scope.py": 12,
@@ -2453,6 +2453,7 @@
     "tests/test_sfire_namelist.py": 5,
     "tests/test_sfire_native_input.py": 4,
     "tests/test_sfire_negative_burn_gpu.py": 1,
+    "tests/test_sfire_nest_sizing.py": 8,
     "tests/test_sfire_regime_receipt.py": 8,
     "tests/test_sfire_restart_io.py": 9,
     "tests/test_sfire_smoke.py": 6,
