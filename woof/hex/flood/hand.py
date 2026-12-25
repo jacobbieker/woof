@@ -264,6 +264,7 @@ class Hand:
             discharge_by_catchment, stage_table, discharge_table: as :meth:`stage_rating_curve`.
             catchment_of_cell: each cell's catchment, the row index into the tables (-1 or any index outside
                 them: none), as ``(n,)`` node values or a ``(ny, nx)`` grid, device or host integers.
+                Device integers are cast to int32 unchecked, so indices must lie below 2**31.
             min_depth: shallowest depth kept (m), compared in float32 (FIM: 0.03048).
 
         Returns:

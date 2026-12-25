@@ -3820,7 +3820,7 @@ They are host-built networks with device kernels (CUDA and Metal), and nothing i
   word-exact against a g++ build of EF5 and against FIM's numpy core on x86-64, on synthetic grids. Correct mode,
   the default, carries HAND-C1 (a path that meets no channel has no HAND and stays dry), HAND-C2 (a negative
   discharge counts as none) and HAND-C3 (a NaN discharge gives no stage on a one-point curve). HAND is computed
-  on the device; both depth methods run on CUDA and Metal with no host copies. Not ported: EF5's
+  on the device; both depth methods run on CUDA and Metal with no host copies when given device inputs. Not ported: EF5's
   `vcinundation`, EF5's parameter grids, FIM's int16 rasters, raster I/O and mosaicking.
 - On hex (`--flood-routing FLOOD.toml`, `woof hex forecast`, WOOF column
   route; `woof.flood_route`, `woof.hex.flood_hex`): after each land-surface
