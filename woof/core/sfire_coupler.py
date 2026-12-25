@@ -305,6 +305,7 @@ class FireCoupler:
         crown = self._bind_crown(cfg, table)
         if crown is not None:
             self._setup["crown"] = crown.identity()
+        self.nest_sizing = None
         if not static.get("_TILE_BUFFER"):
             # A tile buffer's fire grid is a window of its owner's; the owner checks the whole nest.
             self.nest_sizing = self._check_nest_size(cfg, state)
@@ -322,10 +323,14 @@ class FireCoupler:
         if stated > 0:
             wind, source = stated, "fire_nest_check_wind"
         else:
-            wind, source = starting_wind_bound(state), "the starting lowest-level wind"
+            wind, source = starting_wind_bound(state), "the starting lowest-level wind (an estimate)"
+        unbounded = tuple(name for name, on in (
+            ("drying by the fuel-moisture model", cfg.fmoist_run or cfg.fmoist_interp),
+            ("suppression burnouts", self.grid.suppression is not None),
+            ("the crown fire", self.grid.crown is not None)) if on)
         sizing = grid_nest_sizing(self.grid, t_end=float(cfg.run_seconds), wind=wind,
                                   wind_source=source, sr=(self.sr_x, self.sr_y),
-                                  spotting=self.spotting is not None)
+                                  spotting=self.spotting is not None, unbounded=unbounded)
         return check_fire_nest(sizing, mode)
 
     def _bind_crown(self, cfg, table):

@@ -53,6 +53,34 @@ def test_head_fire_ros_is_wrf_fire_ros_along_the_wind():
     assert head_fire_ros([-5.0], [1.0], [1.0], [0.01], [0.0], wind=10.0, tan_slope=0.5)[0] == 0.0
 
 
+def test_slope_factor_and_terrain_bound_wrf_fire_ros():
+    from woof.fire.wrf_sfire import fire_ros_total, set_fire_params
+    from woof.sfire_nest_sizing import head_fire_ros
+    cats = np.array([1, 3, 8, 10], np.int32)
+    p = set_fire_params(cats, np.full(cats.shape, 0.06, np.float32))
+    one = np.ones(cats.shape, np.float32)
+    for factor in (0.5, 2.0):
+        wrf = fire_ros_total(p, 2.0 * one, 0 * one, 0.3 * one, 0 * one, one, 0 * one,
+                             fire_slope_factor=factor)
+        bound = head_fire_ros(p.r_0, p.phiwc, p.bbb, p.betafl, p.ischap, wind=2.0, tan_slope=0.3,
+                              slope_factor=factor)
+        assert np.all(bound >= wrf * (1 - 2e-5))
+
+
+def test_geographic_units_scale_the_distance():
+    """Degrees with metres-per-degree units: the same metric geometry, the same verdict."""
+    from woof.sfire_nest_sizing import fire_nest_sizing
+    metric = _grid_inputs()
+    ux, uy = 1.0e5, 1.1e5
+    geo = dict(metric, coord_xf=metric["coord_xf"] / ux, coord_yf=metric["coord_yf"] / uy)
+    line = _line(330.0, 200.0, radius=10.0)
+    from woof.core.sfire_core import IgnitionLine
+    gline = IgnitionLine(330.0 / ux, 200.0 / uy, 330.0 / ux, 200.0 / uy, 0.0, 0.0, 10.0, 1.0)
+    a = fire_nest_sizing(**metric, ignitions=(line,), guard=8, t_end=10.0, wind=0.0)
+    b = fire_nest_sizing(**geo, ignitions=(gline,), unit_x=ux, unit_y=uy, guard=8, t_end=10.0, wind=0.0)
+    assert (a.fits, a.extra_fine_cells) == (b.fits, b.extra_fine_cells) and not a.fits
+
+
 def test_fitting_fire_passes_and_too_small_nest_names_the_size():
     from woof.sfire_nest_sizing import fire_nest_sizing
     inputs = _grid_inputs()

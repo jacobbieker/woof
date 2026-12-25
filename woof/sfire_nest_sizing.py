@@ -20,9 +20,10 @@ The bound is conservative by construction:
   burnable node of the domain is used, whatever fuel the fire meets.
 * **Wind.**  ``fire_nest_check_wind`` (m/s) when positive; otherwise the
   fastest lowest-model-level wind of the starting atmosphere on the
-  domain, ``hypot(max|u|, max|v|)``, unreduced to ``fire_wind_height``.
-  The starting wind is not the forecast's maximum: a forecast whose wind
-  strengthens should state its maximum 10 m wind there.
+  domain, ``hypot(max|u|, max|v|)``.  The starting wind is an estimate,
+  not a bound on the forecast: a forecast whose wind strengthens (or a
+  strongly coupled fire's own inflow) should state its maximum 10 m wind
+  there.
 * **Reach.**  ``ros_max * (t_end - t_ignition)`` beyond each ignition
   line's ignited footprint (its radius around the segment), or beyond the
   observed perimeter (``LFN_HIST``) for ``fire_is_real_perim``.
@@ -33,9 +34,11 @@ The distance beyond the footprint is 1-Lipschitz in metres, so the slack
 reachable area extends past the domain, and so how many fire-mesh cells
 (and atmospheric cells) each side of the nest needs.
 
-Spotting (``fs_firebrand_gen_lim``) can land fire anywhere downwind and is
-not bounded here; neither is moisture the fuel-moisture model dries after
-the start.  Nothing here touches the model: the check reads the fire
+Not bounded here, and named in the message when configured: firebrand
+spotting (``fs_firebrand_gen_lim``), fuel the moisture model dries after the
+start (``fmoist_run``/``fmoist_interp``), suppression burnout ignitions and
+the crown fire.  The required size is a minimum: the added cells' own
+terrain, fuel and wind are unknown before the run.  Nothing here touches the model: the check reads the fire
 grid's static fields once, at construction, and writes nothing back, so a
 run that fits is the same run, word for word.
 
@@ -155,7 +158,7 @@ class NestSizing:
                 f"at wind {self.wind_bound_ms:.3g} m/s from {self.wind_source}, slope {self.tan_slope:.3g}) "
                 f"x {self.spread_seconds:.0f} s = {self.reach_m:.0f} m beyond the ignition. "
                 f"The nest is {nx} x {ny} atmospheric cells; it needs at least {rnx} x {rny} "
-                f"({width_km:.2f} x {height_km:.2f} km), adding atmospheric cells {sides} "
+                f"({width_km:.2f} x {height_km:.2f} km) at minimum, adding atmospheric cells {sides} "
                 f"(sr {self.sr[0]} x {self.sr[1]}). Widen the fire nest, shorten the run, or state a "
                 f"lower fire_nest_check_wind if the forecast's wind stays below it.")
         if self.notes:
@@ -167,7 +170,7 @@ def fire_nest_sizing(*, r_0, phiwc, bbb, betafl, ischap, dzdxf, dzdyf,
                      coord_xf, coord_yf, domain, dx, dy, unit_x=1.0, unit_y=1.0,
                      ignitions=(), lfn_hist=None, real_perimeter=False, guard=8,
                      t_end, wind, wind_source="fire_nest_check_wind", slope_factor=1.0,
-                     const_time=0.0, sr=(1, 1), spotting=False) -> NestSizing:
+                     const_time=0.0, sr=(1, 1), spotting=False, unbounded=()) -> NestSizing:
     """Bound the fire's reach by ``t_end`` and compare it with the guard band.
 
     Arrays are the fire grid's host copies, shape ``(ny, nx)`` with halos;
@@ -180,7 +183,7 @@ def fire_nest_sizing(*, r_0, phiwc, bbb, betafl, ischap, dzdxf, dzdyf,
     nxi, nyi = xhi - xlo + 1, yhi - ylo + 1
     rx, ry = map(int, sr)
     region = (slice(ylo, yhi + 1), slice(xlo, xhi + 1))
-    notes = ("firebrand spotting (fs_firebrand_gen_lim > 0)",) if spotting else ()
+    notes = (("firebrand spotting (fs_firebrand_gen_lim > 0)",) if spotting else ()) + tuple(unbounded)
     base = dict(wind_bound_ms=float(wind), wind_source=wind_source, guard_cells=int(guard),
                 fine_dx_m=float(dx), fine_dy_m=float(dy), fine_interior=(nxi, nyi),
                 required_fine_interior=(nxi, nyi), sr=(rx, ry), notes=notes)
@@ -257,7 +260,7 @@ def _host(value):
 
 
 def grid_nest_sizing(grid, *, t_end, wind, wind_source="fire_nest_check_wind", sr=(1, 1),
-                     spotting=False) -> NestSizing:
+                     spotting=False, unbounded=()) -> NestSizing:
     """:func:`fire_nest_sizing` on a :class:`woof.core.sfire.FireState` (one host read per field)."""
     data, opt = grid.data, grid.options
     host = {name: _host(data[name]) for name in
@@ -267,7 +270,7 @@ def grid_nest_sizing(grid, *, t_end, wind, wind_source="fire_nest_check_wind", s
         lfn_hist=_host(data["lfn_hist"]) if opt.fire_is_real_perim else None,
         real_perimeter=opt.fire_is_real_perim, guard=opt.core.boundary_guard,
         t_end=t_end, wind=wind, wind_source=wind_source, slope_factor=opt.core.slope_factor,
-        const_time=opt.const_time, sr=sr, spotting=spotting)
+        const_time=opt.const_time, sr=sr, spotting=spotting, unbounded=unbounded)
 
 
 def check_fire_nest(sizing: NestSizing, mode: str) -> NestSizing:

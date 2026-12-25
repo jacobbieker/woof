@@ -1095,7 +1095,7 @@ SFIRE_PREPARATION_INERT_RUN_FIELDS = frozenset({
     "run.fs_firebrand_max_life_dt", "run.fs_firebrand_land_hgt", "run.fuel_crosswalk", "run.trackember",
     "run.sr_x", "run.sr_y", "run.fire_static", "run.fire_fuel_namelist", "run.fire_suppression",
     "run.fire_crown", "run.fire_crown_cbh",
-    "run.fire_smoke", "run.fire_nest_check", "run.fire_nest_check_wind",
+    "run.fire_smoke",
 })
 
 # The earlier inactive fire configuration serialized an unused moisture
