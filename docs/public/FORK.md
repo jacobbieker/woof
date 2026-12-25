@@ -5943,6 +5943,27 @@ K error at most 5 %. The analysis differs from the CRTM one by 2-5 % of the
 increment RMS in u, v, t and psfc, and by 9-11 % in q. The emulator call is
 12-18 times faster than CRTM's K-matrix on 50,000 columns (pb). Gates,
 speeds and limits are in `docs/var.md` ("CRTM emulator").
+`woof.rtm.crtm_allsky` (opt-in, off by default) adds cloudy, all-sky
+infrared and visible radiances from CRTM's own CloudCoeff cloud optics.
+`python -m woof.rtm.crtm_build --add-cloudcoeff` fetches `CloudCoeff.bin`
+from CRTM v2.4.1's package, checks it against a pinned sha256, and
+rebuilds an older library so that it has the all-sky shim. The table is
+never committed or redistributed. `AllSkyOperator.simulate_allsky` takes
+per-species layer water paths, effective radii and cloud fraction
+(`woof.rtm.profiles.Clouds`, built from WRF or hex hydrometeors). It
+returns all-sky and clear-sky Tb, CRTM's total cloud cover and the
+K-matrix, including dBT/d(water path), d(radius) and d(cloud fraction).
+The radiative transfer is CRTM on the host. On CUDA or Metal,
+`take_columns` gathers the observed columns on the GPU and copies only
+those columns, so every backend gives the same words. Microwave cloud
+optics are refused. Two CRTM v2.4.1 findings are corrected by default:
+CS1, where a cloud fraction in [1e-12, 1e-6] runs the column as fully
+overcast, and CS2, where K reports a radius sensitivity beyond the
+table's 2-100 µm infrared radii, a range in which the forward model is
+flat. Exact mode applies neither correction. In exact mode the forward
+and K words equal those of a standalone CRTM driver
+(`tools/crtm_allsky_oracle`), with 0 differing. Existing clear-sky
+calls and outputs are unchanged.
 
 ### WIS2 observation reader (opt-in; in-situ families first)
 
