@@ -99,6 +99,11 @@ def holds_image(row) -> bool:
 DECODED_SUBDIR = "gpuwm-kernel-packs-decoded"
 
 
+def _decoded_enabled() -> bool:
+    """False when ``WOOF_PACK_PLAIN_CACHE`` is 0, off, false or no: packs are then decoded on every load."""
+    return os.environ.get("WOOF_PACK_PLAIN_CACHE", "").strip().lower() not in ("0", "off", "false", "no")
+
+
 def _decoded_directory() -> Path:
     override = os.environ.get("CUPY_CACHE_DIR", "").strip()
     return (Path(override) if override else Path.home() / ".cupy" / "kernel_cache") / DECODED_SUBDIR
@@ -148,12 +153,15 @@ def _load(path: Path):
     if not str(path).endswith(".xz"):
         return json.loads(path.read_bytes().decode("utf-8"))
     st = path.stat()
-    try:
-        return json.loads(_decoded_path(path, st).read_bytes().decode("utf-8"))
-    except (OSError, ValueError):
-        pass  # no decoded copy yet, or one that does not read: decode the pack
+    keep = _decoded_enabled()
+    if keep:
+        try:
+            return json.loads(_decoded_path(path, st).read_bytes().decode("utf-8"))
+        except (OSError, ValueError):
+            pass  # no decoded copy yet, or one that does not read: decode the pack
     data = lzma.decompress(path.read_bytes())
-    _decoded_write(path, st, data)
+    if keep:
+        _decoded_write(path, st, data)
     return json.loads(data.decode("utf-8"))
 
 
