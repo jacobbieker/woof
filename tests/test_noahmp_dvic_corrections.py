@@ -142,7 +142,9 @@ def test_runtime_parameters_carry_the_findings_only_under_dynamic_vic():
 EXACT_WORDS = {}
 
 
-def _replay(infdv, scale, head_mm, findings, steps=6):
+def _replay_words(infdv, scale, head_mm, findings, steps=6):
+    """Every output word of ``steps`` WATER calls (opt_run = 8) on the 36 fixture columns under heavy inflow, the
+    soil, snow and canopy state fed back: a list of {name: host array} per step."""
     import cupy as cp
     from test_noahmp_runoff_split import _fields
     from woof.core import noahmp_water_slab as slab
@@ -153,22 +155,29 @@ def _replay(infdv, scale, head_mm, findings, steps=6):
         top[:, :2] = cp.maximum(top[:, :2], f["smcmax"][:, :2] * cp.float32(0.95))
         f[name] = top.astype(cp.float32)
     head = cp.full(n, head_mm, cp.float32) if head_mm else None
-    digest = hashlib.sha256()
-    nan_runoff = 0
     state = ("sh2o", "sice", "smc", "snowh", "sneqv", "snice", "snliq", "stc", "zsnso", "dzsnso", "isnow",
              "canliq", "canice", "wslake")
-    finite = True
+    words = []
     for _ in range(steps):
         out = slab.evaluate_water_slab(dict(f), n, opt_run=8, opt_infdv=infdv, sfcheadrt=head,
                                        **({"dvic_corrections": findings} if findings else {}))
-        host = {k: cp.asnumpy(v) for k, v in out.items()}
+        words.append({k: cp.asnumpy(v) for k, v in out.items()})
+        for k in state:
+            f[k] = out[k]
+    return words
+
+
+def _replay(infdv, scale, head_mm, findings, steps=6):
+    """(sha256 of every word, NaN surface-runoff cell-steps, every float word finite)."""
+    digest = hashlib.sha256()
+    nan_runoff = 0
+    finite = True
+    for host in _replay_words(infdv, scale, head_mm, findings, steps):
         for k in sorted(host):
             digest.update(k.encode())
             digest.update(np.ascontiguousarray(host[k]).tobytes())
         nan_runoff += int(np.isnan(host["runsrf"]).sum())
         finite &= all(np.isfinite(v).all() for v in host.values() if v.dtype.kind == "f")
-        for k in state:
-            f[k] = out[k]
     return digest.hexdigest(), nan_runoff, finite
 
 
