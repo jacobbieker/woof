@@ -43,14 +43,17 @@ def _mesh(n=3000, seed=4):
     return SimpleNamespace(arrays=arrays, n_cells=len(points), attrs={"sphere_radius_m": RADIUS})
 
 
-def _corners():
-    return np.meshgrid(LAT0 + D * np.arange(NY + 1), LON0 + D * np.arange(NX + 1), indexing="ij")
+def _corners(ny=NY, nx=NX, d=D):
+    return np.meshgrid(LAT0 + d * np.arange(ny + 1), LON0 + d * np.arange(nx + 1), indexing="ij")
 
 
-def _write_domain(path, variables):
+def _write_domain(path, variables, *, ny=NY, nx=NX, d=D, attrs=None):
     from netCDF4 import Dataset
-    lat, lon = _corners()
+    NY, NX = ny, nx  # noqa: N806
+    lat, lon = _corners(ny, nx, d)
     with Dataset(path, "w") as ds:
+        for name, value in (attrs or {}).items():
+            ds.setncattr(name, value)
         ds.createDimension("ny1", NY + 1)
         ds.createDimension("nx1", NX + 1)
         ds.createDimension("ny", NY)
@@ -146,7 +149,7 @@ def _drive(seam, fields, cells, steps, seed=5):
     """Accumulate made-up runoff for ``steps`` LSM calls; the host's covered volume per grid cell (m3)."""
     rng = np.random.default_rng(seed)
     ex = seam.remap
-    handed = np.zeros(NY * NX)
+    handed = np.zeros(ex.shape[0] * ex.shape[1])
     seam.exchange(fields)                            # the first call takes the spin-up's accumulations
     for _ in range(steps):
         rate = {name: rng.uniform(0.0, 2.0, fields[name].shape).astype(np.float32) for name in fields}
@@ -175,3 +178,71 @@ def test_diffusive_wave_takes_the_cells_runoff_volume(tmp_path):
     finish(seam)
     files = sorted((tmp_path / "out").glob("flood_routing_*.nc"))
     assert len(files) >= 2 and (tmp_path / "out" / "flood_routing_receipt.json").exists()
+
+
+def _crest_domain(tmp_path, routing):
+    from tools.flood_oracle.crest.crest_cases import _accumulation, _plane16
+    case = _plane16()
+    ddm, dem, valid = case["ddm"], case["dem"], case["valid"]
+    fam = _accumulation(ddm, valid, self_inclusive=False)
+    south = lambda a: np.ascontiguousarray(a[::-1])  # noqa: E731 -- the routing grid's rows run south first
+    rng = np.random.default_rng(2)
+    shape = ddm.shape
+    if routing == "kinematic":
+        params = {"under": rng.uniform(1, 12, shape), "leaki": rng.uniform(0.02, 0.4, shape), "th": 10.0,
+                  "isu": 0.0, "alpha": rng.uniform(0.5, 3, shape), "beta": rng.uniform(0.4, 0.8, shape),
+                  "alpha0": rng.uniform(0.5, 3, shape)}
+    else:
+        params = {"coem": rng.uniform(100, 1500, shape), "river": rng.uniform(50, 600, shape),
+                  "under": rng.uniform(1, 30, shape), "leako": rng.uniform(0.05, 0.5, shape),
+                  "leaki": rng.uniform(0.01, 0.2, shape), "th": 10.0, "iso": 0.0, "isu": 0.0}
+    variables = {"flow_direction": south(ddm).astype(np.int32), "flow_accumulation": south(fam).astype(np.int32),
+                 "dem": south(dem).astype(np.float32), "outlet_x": np.array([8], np.int32),
+                 "outlet_y": np.array([14], np.int32)}
+    for name, value in params.items():
+        value = np.asarray(value, np.float32)
+        variables[f"crest_{name}"] = south(value) if value.ndim == 2 else value.reshape(1)
+    return _write_domain(tmp_path / "domain.nc", variables, ny=16, nx=16, d=0.1,
+                         attrs={"crest_routing": routing}), case
+
+
+@pytest.mark.parametrize("routing", ["kinematic", "linear"])
+def test_crest_routes_the_cells_runoff(tmp_path, routing):
+    from woof.flood_route import read_config
+    from woof.hex.flood_hex import finish
+    domain, case = _crest_domain(tmp_path, routing)
+    config = read_config(_config(tmp_path, "crest", domain.name, output_interval_minutes=15))
+    seam, fields, cells = _seam(tmp_path, config)
+    _drive(seam, fields, cells, steps=6)
+    scheme = seam.scheme
+    taken = float(cp.asnumpy(scheme.inflow_m3))
+    assert taken > 0
+    q = cp.asnumpy(scheme.output_fields()["discharge_m3s"])
+    on = np.isfinite(q)
+    assert on.sum() == scheme.grid.n and (q[on] >= 0).all() and q[on].max() > 0
+    # the outlet (column 8, row 14 from the north) is a network cell
+    assert on.reshape(-1)[(16 - 1 - 14) * 16 + 8]
+    finish(seam)
+    assert (tmp_path / "out" / "flood_routing_receipt.json").exists()
+
+
+def test_local_inertial_floods_from_the_cells_runoff(tmp_path):
+    from woof.flood_route import read_config
+    from woof.hex.flood_hex import finish
+    ny, nx = 6, 8
+    y, x = np.mgrid[0:ny, 0:nx]
+    dem = (5.0 + 0.002 * x + 0.3 * np.abs(y - ny // 2)).astype(np.float32)   # a valley draining west
+    domain = _write_domain(tmp_path / "domain.nc", {"dem": dem, "manning_n": np.array([0.05], np.float32)},
+                           ny=ny, nx=nx, d=0.05,
+                           attrs={"dx_m": 500.0, "dy_m": 500.0, "free_outflow_west": 0.002})
+    config = read_config(_config(tmp_path, "local_inertial", domain.name, output_interval_minutes=30))
+    seam, fields, cells = _seam(tmp_path, config)
+    handed = _drive(seam, fields, cells, steps=6)
+    # only the surface runoff reaches the floodplain: recount it alone
+    receipt = seam.scheme.receipt()
+    assert receipt["source_m3"] > 0
+    assert abs(receipt["volume_m3"] + receipt["outflow_m3"] - receipt["source_m3"]) <= 1e-4 * receipt["source_m3"]
+    assert receipt["source_m3"] < float(handed.sum())
+    depth = cp.asnumpy(seam.scheme.output_fields()["depth_m"])
+    assert np.isfinite(depth).all() and (depth >= 0).all() and depth.max() > 0
+    finish(seam)

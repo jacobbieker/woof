@@ -24,6 +24,14 @@ Domain variables (generic names; the domain file is any netCDF with them):
     grid's own spacing (regular latitude-longitude corners), or ``projection = "laea"`` with ``cell_size_m``.
     The LSM's surface runoff enters CREST's overland routing and its underground runoff the interflow, as
     rates over the interval (mm/s); CREST's own water balance is not run (the hex land surface stands in).
+``local_inertial``
+    ``dem`` (ny, nx, m, rows south to north as the corners), ``manning_n`` (a scalar or a grid), optionally
+    ``mask`` (ny, nx, nonzero for cells that hold water; all by default), and the attributes ``dx_m`` and
+    ``dy_m`` (the solver's cell size), ``alpha`` (eq. 12's factor, 0.7 by default) and ``free_outflow_<edge>``
+    (``west``, ``east``, ``south``, ``north``: the normal-depth slope of a free edge; other edges are closed).
+    The LSM's surface runoff is the source; its underground runoff leaves the domain (it has no floodplain to
+    reach).  The source is scaled by each grid cell's covered area over ``dx_m * dy_m``, so the floodplain
+    receives the cells' covered volume exactly.
 
 Every scheme's ``mode`` is the table's (``correct`` by default, ``exact`` for the upstream words).
 """
@@ -166,7 +174,8 @@ class CrestAdapter:
             if key not in domain:
                 raise ValueError(f"the routing domain carries no {key} (crest {routing} routing)")
             value = np.asarray(domain[key])
-            params[name] = north(value) if value.shape == shape else value
+            params[name] = (north(value) if value.shape == shape
+                            else float(value.reshape(-1)[0]) if value.size == 1 else value)
         # CREST's own water balance does not run; its parameters only shape a state the routing never reads
         params.update({"wm": 100.0, "b": 1.0, "im": 0.0, "ke": 1.0, "fc": 1.0, "iwu": 0.0})
         if int(dt_seconds) != dt_seconds:
@@ -210,7 +219,64 @@ class CrestAdapter:
                 "routed_inflow_m3": float(cp.asnumpy(self.inflow_m3))}
 
 
-ADAPTERS = {"diffusive_wave": DiffusiveWaveAdapter, "crest": CrestAdapter}
+class LocalInertialAdapter:
+    """The surface runoff of each grid cell is the floodplain's source over the interval."""
+
+    def __init__(self, config, domain, *, dt_seconds, grid_area):
+        import cupy as cp
+        from woof.hex.flood.local_inertial import LocalInertial
+        attrs = domain.get("attrs", {})
+        shape = grid_area.shape
+        for name in ("dem", "manning_n"):
+            if name not in domain:
+                raise ValueError(f"the routing domain carries no {name} (local_inertial)")
+        for name in ("dx_m", "dy_m"):
+            if name not in attrs:
+                raise ValueError(f"the routing domain carries no attribute {name} (local_inertial's cell size)")
+        dem = np.asarray(domain["dem"], np.float32)
+        if dem.shape != shape:
+            raise ValueError(f"dem must be a {shape} grid, got {dem.shape}")
+        manning = np.asarray(domain["manning_n"], np.float32)
+        manning = manning if manning.shape == shape else float(manning.reshape(-1)[0])
+        mask = None if "mask" not in domain else np.asarray(domain["mask"]) != 0
+        boundaries = {edge: float(attrs[f"free_outflow_{edge}"]) for edge in ("west", "east", "south", "north")
+                      if f"free_outflow_{edge}" in attrs} or None
+        dx, dy = float(attrs["dx_m"]), float(attrs["dy_m"])
+        self.dt = float(dt_seconds)
+        self.model = LocalInertial(dem, dx=dx, dy=dy, manning_n=manning, mask=mask, mode=config["mode"],
+                                   alpha=float(attrs.get("alpha", 0.7)), boundaries=boundaries, dtype="float32")
+        # m s-1 per mm over the interval, with the covered area over the solver's cell area
+        scale = np.asarray(grid_area, np.float64) / (dx * dy) * 1e-3 / self.dt
+        if mask is not None:
+            scale = np.where(mask, scale, 0.0)
+        self.scale = cp.asarray(scale.astype(np.float32))
+        self.inflow_m3 = cp.zeros((), cp.float64)
+        self.cell_m2 = dx * dy
+        self.stepped = False
+
+    def step(self, *, surface_mm, subsurface_mm, dt_seconds):
+        import cupy as cp
+        if float(dt_seconds) != self.dt:
+            raise ValueError(f"local_inertial was built for {self.dt} s intervals, given {dt_seconds}")
+        source = cp.ascontiguousarray(surface_mm * self.scale, dtype=cp.float32)
+        self.inflow_m3 += source.astype(cp.float64).sum() * (self.dt * self.cell_m2)
+        self.model.step(source, self.dt)
+        self.stepped = True
+
+    def output_fields(self):
+        if not self.stepped:
+            return {}
+        return {"depth_m": self.model.depth, "max_depth_m": self.model.max_depth}
+
+    def receipt(self):
+        import cupy as cp
+        return {"scheme": "local_inertial", "mode": self.model.mode,
+                "source_m3": float(cp.asnumpy(self.inflow_m3)),
+                "volume_m3": float(cp.asnumpy(self.model.volume())),
+                "outflow_m3": float(cp.asnumpy(self.model.outflow_volume()))}
+
+
+ADAPTERS = {"diffusive_wave": DiffusiveWaveAdapter, "crest": CrestAdapter, "local_inertial": LocalInertialAdapter}
 
 
 def build(config, domain, *, dt_seconds, grid_area):
