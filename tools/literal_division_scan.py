@@ -111,6 +111,9 @@ FTZ_FALSE_SOURCES = frozenset({
     # v4.8.1 block into ntu.cu and appends this parallel layout, on the same
     # direct NVRTC --ftz=false route as ntu.cu.
     "ntu_wrf481.cuh", "ntu_parallel_wrf481.cuh",
+    # AFWA turbulence (afwa_turb_opt): kernels' no-FTZ, no-FMAD, IEEE-division
+    # module sets in every mode.
+    "afwa_turbulence.cu",
 })
 
 _NUMBER = r"(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?"

@@ -3250,6 +3250,10 @@ class RunConfig:
     # physics.mode = 'exact'.
     bioemi_ket_added_once: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    #: WRF ``&afwa afwa_turb_opt``: the AFWA clear-air (Knapp-Ellrod, 7 AGL
+    #: layers) and low-level turbulence diagnostics (woof.core.afwa_diagnostics).
+    #: Output only, off by default; appended last, keyword-only.
+    afwa_turb_opt: int = _config_field(default=0, kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):

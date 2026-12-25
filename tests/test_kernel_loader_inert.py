@@ -116,6 +116,9 @@ _EXPECTED_HEADERS = {
     # v4.7.1 (tests/test_sms3dtke_wrf471_parity.py): glibc's powf/expf and
     # glibc 2.43's correctly rounded tanhf.
     "sms3dtke": ("glibc_flt32.cuh", "sfire_libm.cuh"),
+    # AFWA turbulence (afwa_turb_opt), a new unit graded word for word against
+    # WRF v4.8.1 (tests/test_afwa_turbulence_wrf481.py): glibc 2.43's sinf/cosf.
+    "afwa_turbulence": ("glibc_trig_flt32.cuh",),
     # WRF-Solar EPS (multi_perturb) hooks and module_stoch pattern
     # arithmetic, new units graded word for word against WRF v4.7.1
     # (tests/test_wrfsolar_eps_wrf471_oracle.py, _pattern_oracle.py):
@@ -410,6 +413,8 @@ def test_lake_compile_options_do_not_change_existing_modules(monkeypatch, strict
     expected["theta_m"] = ("-std=c++17", "--fmad=false", "--ftz=false")
     # km_opt = 5 (SMS-3DTKE): tile-exact against WRF v4.7.1, subnormals kept.
     expected["sms3dtke"] = ("-std=c++17", "--fmad=false", "--ftz=false")
+    # AFWA turbulence: column-exact against WRF v4.8.1, subnormals kept.
+    expected["afwa_turbulence"] = ("-std=c++17", "--fmad=false", "--ftz=false")
     # WRF-Solar EPS: column-exact, subnormals kept.
     expected["wrfsolar_eps"] = ("-std=c++17", "--fmad=false", "--ftz=false")
     # phy_prep_part2's use_theta_m RTHFTEN block: the same column-exact options.

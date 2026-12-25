@@ -12,6 +12,8 @@ MPAS style names, all logical (default false)::
     config_afwa_buoy_opt     buoyancy: afwa_cape afwa_cin afwa_zlfc afwa_plfc afwa_lidx afwa_cape_mu afwa_cin_mu
     config_afwa_severe_opt   severe:   wspd10max afwa_llws w_up_max w_dn_max tcoli_max grpl_flx_max afwa_hail
                                        afwa_tornado afwa_cape afwa_cin afwa_zlfc afwa_plfc afwa_lidx
+    config_afwa_turb_opt     turbulence: afwa_turb [nAfwaTurbLayers, nCells] afwa_llturb afwa_llturblgt
+                                       afwa_llturbmdt afwa_llturbsvr (see "Turbulence")
     config_afwa_ptype_ccn_tmp  real  WRF afwa_ptype_ccn_tmp (default 264.15 K)
     config_afwa_ptype_tot_melt real  WRF afwa_ptype_tot_melt (default 50.)
     config_afwa_severe_ignore_qng_gate logical  WOOF-only, default false: run severe's column part without WRF's
@@ -118,6 +120,19 @@ droplet fit is WRF's, not Thompson's generalized gamma.  The driver receipt reco
 other microphysics is refused by name, as is the opt-in without ``config_afwa_icing_opt`` (it would be read by
 nothing).
 
+Turbulence (``config_afwa_turb_opt``).  WRF 4.8.1 turbulence_diagnostics (the WRF route's afwa_turbulence kernel,
+graded word for word against the Fortran by tests/test_afwa_turbulence_wrf481.py): the Knapp-Ellrod clear-air index
+on WRF's seven AGL layers (1500-3000 ... 10700-12700 m, ``nAfwaTurbLayers``; WRF's AFWA_TLYRBOT/TOP are those
+constants and are not written) and the 0-1500 m low-level index with its light/moderate/severe probabilities, on
+the state of a due frame.  Two definitions differ from WRF's arrays:
+
+- WRF's deformation (defor11/22/12, cal_deform_and_div) is the structured grid's; here it is the WOOF mesh
+  deformation of the cell-centre winds (``afwa_turb_mesh_deformation``: Green-Gauss over the cell's edges, the
+  face wind the mean of the two cells', the outward normal from ``angleEdge`` and ``cellsOnEdge``, a regional
+  boundary face taking the cell's own wind).  A multi-rank run is refused, as for severe;
+- WRF passes the never-set terrain_dx/terrain_dy to its mountain-wave term; both routes pass 0, so that term is 0
+  (docs/public/PHYSICS.md "AFWA turbulence").
+
 Refused by name:
 
 * radar, VIL and visibility need the ``qr``, ``qs`` and ``qg`` carriers (visibility also ``qc`` and ``qi``), which
@@ -139,7 +154,7 @@ from .utils import Direction
 
 GROUP = "diagnostics"
 SELECTORS = ("afwa_diag_opt", "afwa_therm_opt", "afwa_ptype_opt", "afwa_vil_opt", "afwa_radar_opt", "afwa_vis_opt",
-             "afwa_buoy_opt", "afwa_severe_opt")
+             "afwa_buoy_opt", "afwa_severe_opt", "afwa_turb_opt")
 #: MPAS config_microp_scheme values that carry every hydrometeor WRF's radar, VIL and visibility read
 HYDROMETEOR_SCHEMES = ("mp_wsm6", "mp_thompson", "mp_thompson_aerosols")
 ICING_SELECTOR = "afwa_icing_opt"
@@ -169,9 +184,15 @@ OPTIONS = (*OPTION.values(), CCN_OPTION, MELT_OPTION, QNG_GATE_OPTION, ICING_OPT
 #: The severe package's WRF rows this route publishes: WRF's UP_HELI_MAX is the route's updraft_helicity_max and
 #: W_MEAN is nwp_diagnostics' (see the module docstring).
 SEVERE_ROWS = {name: row for name, row in _wrf.SEVERE_HISTORY.items() if name not in ("up_heli_max", "w_mean")}
+#: The turbulence package's per-cell rows: WRF's AFWA_TLYRBOT/TOP are the fixed layer bounds
+#: (woof.core.afwa_diagnostics.TURB_LAYER_BOT/TOP), not per-cell fields.
+TURB_ROWS = {name: row for name, row in _wrf.TURB_HISTORY.items() if name not in ("afwa_tlyrbot", "afwa_tlyrtop")}
 #: the selector -> its WRF history rows (woof.core.afwa_diagnostics.PACKAGES)
-TABLES = {selector: (SEVERE_ROWS if selector == "afwa_severe_opt" else _wrf.PACKAGES[selector])
+TABLES = {selector: (SEVERE_ROWS if selector == "afwa_severe_opt" else
+                     TURB_ROWS if selector == "afwa_turb_opt" else _wrf.PACKAGES[selector])
           for selector in PACKAGES}
+#: WRF's nt = 7 turbulence layers (registry.afwa dimspec nt), the leading dimension of afwa_turb
+TURB_DIMENSION = "nAfwaTurbLayers"
 #: One WRF array each, written by the severe package and by nwp_diagnostics (woof.hex.mpasdiag.nwp_diag_v842).
 NWP_SHARED = ("wspd10max", "w_up_max", "w_dn_max")
 
@@ -181,7 +202,8 @@ for _selector, _rows in TABLES.items():
         if _name in FIELDS:                     # afwa_cape .. afwa_lidx: the buoyancy and the severe package
             FIELDS[_name]["gates"] = [FIELDS[_name]["gates"][0] + ";" + _selector]
             continue
-        FIELDS[_name] = {"type": "real", "dimensions": ["nCells", "Time"],
+        FIELDS[_name] = {"type": "real",
+                         "dimensions": [TURB_DIMENSION, "nCells", "Time"] if _name == "afwa_turb" else ["nCells", "Time"],
                          "attrs": {"units": _units, "long_name": _text, "wrf_name": _wrf_name},
                          "gates": [_selector + (";nwp_diagnostics" if _name in NWP_SHARED else "")]}
 #: the icing package's fields (written only with the WOOF opt-in)
@@ -196,6 +218,7 @@ VIS_NAMES = tuple(TABLES["afwa_vis_opt"])
 THERMAL_NAMES = tuple(TABLES["afwa_therm_opt"])
 BASE_NAMES = tuple(TABLES["afwa_diag_opt"])
 SEVERE_NAMES = tuple(TABLES["afwa_severe_opt"])
+TURB_NAMES = tuple(TABLES["afwa_turb_opt"])
 #: the surface-parcel buoyancy the severe package writes (WRF's first five buoyancy rows)
 SEVERE_BUOY_NAMES = BUOY_NAMES[:5]
 #: severe carriers that are not output but persist between steps (and ride a checkpoint)
@@ -305,8 +328,12 @@ def packages(config: Any) -> set[str]:
 def extend_registry(root, active: set[str]) -> None:
     """Add the fields to the ``diag`` struct and the ``diagnostics`` stream of a parsed Registry tree for each
     active package; otherwise leave it as parsed."""
+    import xml.etree.ElementTree as ET
     struct = root.find("./var_struct[@name='diag']")
     stream = root.find("./streams/stream[@name='diagnostics']")
+    dims = root.find("./dims")
+    if "afwa_turb_opt" in active and dims.find(f"./dim[@name='{TURB_DIMENSION}']") is None:
+        ET.SubElement(dims, "dim", {"name": TURB_DIMENSION, "definition": str(_wrf.TURB_LAYERS)})
     for name, row in FIELDS.items():
         gates = [p for p in row["gates"][0].split(";") if p in PACKAGES]
         if not set(gates) & active:
@@ -360,6 +387,12 @@ class AfwaModule:
         # precipitation
         self.w = {name: cp.zeros(self.nc, dtype=cp.float32)
                   for name in (*NAMES, *(ICING_NAMES if self.icing else ()), "afwa_precip")}
+        self.turb = "afwa_turb_opt" in on
+        if self.turb:
+            if getattr(self.owner, "halo", None) is not None:
+                raise ValueError(f"&{GROUP} {OPTION['afwa_turb_opt']} is not available on a multi-rank mesh: the "
+                                 "deformation reads the neighbours' winds, which are not exchanged for it")
+            self.w["afwa_turb"] = cp.zeros((_wrf.TURB_LAYERS, self.nc), dtype=cp.float32)
         self.zero = cp.zeros(self.nc, dtype=cp.float32)
         self.persistent = list(self.ptype)
         if self.severe:
@@ -584,8 +617,32 @@ class AfwaModule:
             _wrf.launch_icing((col["t"], col["z"], col["dz"], col["rho"], self._scalar("qr"), self._scalar("qc"),
                                self._scalar("nc"), *(w[n] for n in ICING_NAMES), *raw,
                                i32(nl), i32(nl), i32(nl), i32(ICING_BRANCH), i32(nc)))
+        if self.turb and due & set(TURB_NAMES):
+            self._turbulence(col)
         for name in due:
-            self.owner.buffer("diag", name)[:nc] = w[name]
+            self.owner.buffer("diag", name)[..., :nc] = w[name]
+
+    def _turbulence(self, col):
+        """WRF's turbulence_diagnostics (the WRF route's afwa_turbulence kernel) on the mesh columns, with the
+        deformation of the cell-centre winds by Green-Gauss over the cell's edges (the module docstring)."""
+        from woof.core.kernels import get_kernel
+        cp, nc, nl, w, i32 = self.cp, self.nc, self.nl, self.w, np.int32
+        launch = (((nc + 127) // 128,), (128,))
+        u = self._levels("diag", "uReconstructZonal", nl)
+        v = self._levels("diag", "uReconstructMeridional", nl)
+        cells, edges = self.neighbours()
+        on_cell = cp.ascontiguousarray(self._get("mesh", "edgesOnCell")[:, :nc], dtype=cp.int32)
+        on_edge = cp.ascontiguousarray(self._get("mesh", "cellsOnEdge"), dtype=cp.int32)
+        angle = cp.ascontiguousarray(self._get("mesh", "angleEdge"), dtype=cp.float32)
+        dv = cp.ascontiguousarray(self._get("mesh", "dvEdge"), dtype=cp.float32)
+        area = cp.ascontiguousarray(self._get("mesh", "areaCell")[:nc], dtype=cp.float32)
+        tensors = tuple(cp.zeros((nl, nc), dtype=cp.float32) for _ in range(3))
+        get_kernel("afwa_turbulence", "afwa_turb_mesh_deformation")(
+            *launch, (u, v, cells, on_cell, edges, on_edge, angle, dv, area, *tensors,
+                      i32(nl), i32(nc), i32(nc), i32(angle.shape[0]), i32(cells.shape[0])))
+        get_kernel("afwa_turbulence", "afwa_turbulence")(
+            *launch, (u, v, col["t"], col["p"], col["z"], col["ht"], *tensors,
+                      *(w[n] for n in TURB_NAMES), i32(1), i32(nl), i32(nc)))
 
     # -- checkpoint continuation -----------------------------------------------------------------------
     def state(self):

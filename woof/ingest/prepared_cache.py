@@ -350,6 +350,7 @@ DEFAULT_TOLERANT_IDENTITY_FIELDS = frozenset({
     "run.afwa_icing_opt",  # pre-port path at 0
     "run.afwa_buoy_opt",  # pre-port path at 0
     "run.afwa_severe_opt",  # pre-port path at 0
+    "run.afwa_turb_opt",  # pre-port path at 0
     "run.afwa_ptype_ccn_tmp",  # pre-port path at 264.15
     "run.afwa_ptype_tot_melt",  # pre-port path at 50.0
     "run.bucket_mm",  # pre-port path at -1.0
