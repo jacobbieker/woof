@@ -22,7 +22,8 @@ from test_sms3dtke_hex import NZ, _column, _d, _h, _ops  # noqa: E402
 from _les_mesh import build_tiny_mesh  # noqa: E402
 from woof.hex import les_v841  # noqa: E402
 from woof.hex.sms3dtke_frame import (  # noqa: E402
-    Sms3dtkeLesV842, active, refusal, settings_from)
+    Sms3dtkeLesV842, active, history_boundary_layer, refusal, settings_from,
+    write_history_boundary_layer)
 from woof.hex.sms3dtke_hex import Sms3dtkeSettings  # noqa: E402
 
 NAMES = ("qv", "qc", "tke", "nr")
@@ -144,6 +145,37 @@ def test_frame_runs_the_closure_and_returns_the_dycore_strides(mesh, geom, padde
     assert float(tt[0, :nc].min()) > 0
     receipt = les.receipt(1)
     assert receipt["model"] == "sms_3dtke" and receipt["mpas_option"] is False
+
+
+def test_history_boundary_layer_is_the_frames_pblh_and_one_based_kpbl(mesh, geom):
+    les, nc, ne = _frame(mesh, geom, [])
+    state, saved, diag, winds, col, rdzw = _inputs(mesh, nc, ne, False, np.random.default_rng(1))
+    les.vertical1d.update(rdzw=_d(rdzw), rdzu=_d(np.r_[rdzw[0], 2 / (1 / rdzw[1:] + 1 / rdzw[:-1]), rdzw[-1]]))
+    les.zz = cp.ones((NZ, nc), cp.float32)
+    les.zgrid = _d(col["zgrid"])
+    driver = SimpleNamespace(atmosphere=SimpleNamespace(reference=SimpleNamespace(pressure_base=None)))
+    sources = SimpleNamespace(scalars=cp.zeros_like(state.scalars))
+    les.begin(driver, state, saved, diag, SimpleNamespace(qtot=None), sources, 1, winds)
+    hpbl, kpbl = les.boundary_layer()
+    written = {}
+    write_history_boundary_layer(les, written.__setitem__, lambda name: True)
+    assert set(written) == {"hpbl", "kpbl"}
+    assert isinstance(written["hpbl"], cp.ndarray) and isinstance(written["kpbl"], cp.ndarray)
+    np.testing.assert_array_equal(_h(written["hpbl"]), _h(hpbl))
+    np.testing.assert_array_equal(_h(written["kpbl"]), _h(kpbl))
+    assert written["hpbl"].shape == written["kpbl"].shape == (nc,)
+    assert float(written["hpbl"].max()) > 0, "the column's PBL top is found"
+    assert 1 <= int(written["kpbl"].min()) and int(written["kpbl"].max()) <= NZ
+    # module_diffusion_em.F's one-based KPBL is the level whose mid-height bounds the PBL top from above, the
+    # level below it from beneath: independent of the kernel's index convention.
+    level, top = _h(written["kpbl"]).astype(int), _h(written["hpbl"]).astype(np.float64)
+    zgrid = np.asarray(col["zgrid"], np.float64)
+    mid = 0.5 * (zgrid[:-1] + zgrid[1:]) - zgrid[0]
+    cells = np.flatnonzero(level > 1)
+    assert cells.size > 0
+    np.testing.assert_array_less(mid[level[cells] - 2, cells] - 1e-2, top[cells])
+    np.testing.assert_array_less(top[cells], mid[level[cells] - 1, cells] + 1e-2)
+    assert history_boundary_layer(les)[1].dtype == cp.int32
 
 
 def test_scalar_tendencies_are_formed_at_substep_one_and_held(mesh, geom):

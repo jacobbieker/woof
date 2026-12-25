@@ -65,7 +65,26 @@ a `--physics-namelist` with `&nhyd_model config_les_model = 'sms_3dtke'` and
 `config_gwdo_scheme = 'off'` (both read the PBL scheme's fields); that route
 refuses `--les-model` and `--pbl off`, which it never read. Exact mode refuses it at the door and in the
 runtime. The PBL height and top level are held by the frame
-(`Sms3dtkeLesV842.boundary_layer()`); they are not yet written to history.
+(`Sms3dtkeLesV842.boundary_layer()`) and written to history:
+- `kpbl` is the one-based level, as every PBL scheme writes it to MPAS and
+  WRF history (the kernel stores it one-based, as WRF's does);
+  `hpbl` (MPAS) and `pblh` (ArWen route) are metres above the surface;
+- the values are the step's last substep's (step 0 keeps the placeholder the
+  other runs write; on the ArWen route the initial `kpbl` is zero);
+- `hpbl` is allocated by the run's surface-layer and PBL packages, not by
+  SMS-3DTKE's: with `config_sfclayer_scheme = 'off'` the MPAS suite route
+  writes `kpbl` alone (no field reads `hpbl` there);
+- MPAS suite route: copied on the device into the `diag_physics` `hpbl` and
+  `kpbl` fields every step once the closure has run, as WRF km_opt = 5 writes
+  PBLH and KPBL each step; the next step's surface layer reads this `hpbl`
+  (WRF sfclay's convective velocity reads km_opt = 5's PBLH the same way).
+  `kpbl` exists only in an SMS-3DTKE run (registry package `sms_3dtke_pbl`; a
+  PBL-off run has no `kpbl` otherwise), so every other run's fields and values
+  are unchanged;
+- ArWen driver route: the frame's values replace `pblh` and add `kpbl` in the
+  frame; every history array on that route is written as float32, so `kpbl`
+  is a float32 level index there. That route's surface layer takes no PBL
+  height, so there the values are history only.
 
 Also refused: `--les-surface specified` / `config_les_surface = 'specified'`
 (the closure reads ust, hfx, qfx, br, rmol and wspd from the run's surface

@@ -3825,6 +3825,17 @@ def capture_snapshot(
             backend_snapshot, cp, download
         )
         arrays.update(diagnostics)
+        sms_les = getattr(driver, "les_dissipation", None)
+        if getattr(sms_les, "closure_model", None) == "sms_3dtke":
+            # SMS-3DTKE (woof.hex.sms3dtke_frame) replaces the PBL scheme: its PBLH and KPBL (one-based) are the
+            # frame's pblh and kpbl. The initial frame precedes the closure: it keeps the pblh placeholder and
+            # carries a zero kpbl, as the MPAS suite route's initial history does, so a kpbl selection is whole.
+            if step > 0:
+                from woof.hex.sms3dtke_frame import history_boundary_layer
+                arrays.update(zip(("pblh", "kpbl"),
+                                  (download(value, cp) for value in history_boundary_layer(sms_les))))
+            elif "pblh" in arrays:
+                arrays["kpbl"] = np.zeros_like(arrays["pblh"])
         if tc_sampler is not None:
             for name, value in tc_sampler(prepared, backend_snapshot, driver.atmosphere,
                                           model_seconds / 3600.).items():
@@ -4694,6 +4705,7 @@ def write_snapshot_netcdf(
             "tmn": "K",
             "t2": "K",
             "pblh": "m",
+            "kpbl": "unitless",
             "q2": "kg kg^{-1}",
             "refl10cm": "dBZ",
             "refl10cm_max": "dBZ",
