@@ -391,6 +391,10 @@ woof hex global --row ROW --cycle CYCLE --vertical-spec l127-v2 --forecast-arg=-
   build it at their prepare stage, before any card; the preparation store
   (`WOOF_HEX_PREP_STORE`) keeps it beside the mesh's static (kind `ugwp_oro`).
   By hand: `python -m woof.hex.ugwp_oro --grid G.grid.nc --mesh NAME`.
+  The generator's source is `rust/ugwp-oro` (vendored from gpuwm-hex 0.4.14,
+  `rust/PROVENANCE.md`); a source checkout, a Mac among them, builds it with
+  `pixi run build-bridges` (`tools/build_hex_helpers.sh`), and that build
+  writes the published Linux helper's words.
 
   The method, from Kim & Arakawa (1995), Kim & Doyle (2005), Beljaars et al.
   (2004) and the GSL drag documentation: per cell, a lat/lon box with the side

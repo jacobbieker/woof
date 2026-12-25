@@ -34,6 +34,8 @@ RRFS_AUTHORITY_NONCLAIMS = ('strict fork whole forecast', 'default G1/G2 trial m
 
 class CudaRRFSDycoreDriver(CudaDryDycoreDriver):
     """Fork mpas_atm_time_integration.F:1928-7759 at 1d6e370e."""
+    #: Set by the output diagnostics for a step whose output writes the PV budget (ForkOutputDiagnostics.prepare_step).
+    euler_output_callback = None
     # MPAS-Model-rrfs/src/core_atmosphere/dynamics/mpas_atm_time_integration.F:1928-7759 at 1d6e370e.
     def __init__(self,*args,**kwargs):
         cache=kwargs.get('kernel_cache')
@@ -568,6 +570,15 @@ class CudaRRFSDycoreDriver(CudaDryDycoreDriver):
                     kernel_cache=self.cache)
         if self.mixing_config_v841 is not None:
             self._rrfs_kdiff = saved_mixing_kdiff
+        if self.euler_output_callback is not None:
+            # The tend pool's u_euler/w_euler/theta_euler as native holds them after the step: this substep's
+            # rk_step==1 words (complete here; the RK stages only read them), the last substep's winning. The PV
+            # budget output reads them (mpas_pv_diagnostics.F:1521-1535,1610-1619). Copies, taken only on a step
+            # whose output writes a budget field; no dynamics word changes.
+            self.euler_output_callback(u_euler=cp.array(saved_euler_ru, copy=True),
+                                       w_euler=cp.array(saved_euler_rw, copy=True),
+                                       theta_euler=None if saved_euler_theta is None
+                                       else cp.array(saved_euler_theta, copy=True))
         final_flux_u = None
         final_flux_w = None
 
