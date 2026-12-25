@@ -1,0 +1,10 @@
+# compiler: g++ (GCC) 16.2.1 20260810
+# libc:     ldd (GNU libc) 2.44
+# cpu:      AMD Ryzen 9 5950X 16-Core Processor
+# fma:      fma
+# flags:    g++ -O0 (and -O2, byte-identical dumps), no -march, no -ffast-math
+# python:   3.14.11 numpy 2.5.5 pandas 3.1.1 x86_64
+# -O0 math symbols (nm -u):
+SimpleInundation.o: powf 
+# pow/powf call sites (gimple, file:line callee -> libm symbol):
+src/SimpleInundation.cpp:74 powf -> powf

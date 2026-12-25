@@ -1845,3 +1845,35 @@ PNG it writes carries an `experimental` stamp.
 - Kept as EF5 does it, in both modes: a routing fraction keeps its previous value when a walk crosses no time
   (EF5 leaves it unwritten). A basin larger than its flow accumulation is refused, where EF5 writes past its node
   vector.
+
+## HAND and HAND inundation (woof.hex.flood.hand, opt-in, 2026-12-25)
+
+- Upstream: HyDROSLab/EF5 at d71621b948c9e13c4d74c4cd69e11bdf6c09c50a, public domain (the Unlicense,
+  `woof/hex/flood/EF5-NOTICE.txt`): `SimpleInundation` (HAND from the D8 flow path, depth by power law).
+  NOAA-OWP/inundation-mapping at afce9e4e44ec800767c308cf331f5d25662dbe35, Apache-2.0
+  (`woof/hex/flood/OWP-INUNDATION-LICENSE.txt`): the numeric core of `tools/inundation.py`
+  (`__subset_hydroTable_to_forecast`'s `np.interp` stage and `_fast_inundate`'s depth rule). Ported as
+  `woof/hex/flood/hand.py` and `hand.cu`. TauDEM was not read or used.
+- Oracles: `tools/flood_oracle/hand/build_hand.sh` compiles the pinned EF5 sources unmodified with
+  `hand_harness.cpp` (CarveBasin, KWRoute's channel flag, SimpleInundation), and copies FIM's two functions verbatim
+  out of the pinned file (sha256 checked) into the build directory, where they run under `python -I`. Built on
+  x86-64: AMD Ryzen 9 5950X, g++ (GCC) 16.2.1, glibc 2.44, -O0 with no -march (an -O2 build gives byte-identical
+  dumps), Python 3.14.11, numpy 2.5.5, pandas 3.1.1. Fixtures, digests and the libm report are in
+  `tests/fixtures/flood/hand/`. All grids, parameters, rating curves and discharges are synthetic.
+- libm: SimpleInundation's one call is `powf` (gimple dump); the kernel uses `gfk_pow_fma`, the transcription of
+  the MIT-licensed Arm optimized-routines code glibc runs on an FMA CPU. No LGPL or NVIDIA-derived code.
+  `np.interp` is evaluated as numpy's x86-64 build does it, with two roundings; numpy's arm64 build fuses that step
+  into an FMA, so its words can differ in the last place.
+- NaN words follow x86-64 SSE (an operand's NaN is passed on, quieted; an invalid operation gives 0xffc00000),
+  so a NaN depth or stage has the oracle's bits on every device.
+- Exact mode is the upstream words, 0 ULP: HAND, the drainage node, six EF5 depth fields per grid, and every FIM
+  stage and depth for five forecasts per grid, on three grids, on the host build and on the device. The drainage
+  walk is integer pointer jumping. There are no atomics.
+- Corrections (correct mode, the default):
+  - HAND-C1: a node whose flow path reaches a non-channel outlet has no drainage (index -1, HAND NaN, depth 0),
+    where EF5 measures it from the outlet.
+  - HAND-C2: a negative channel discharge counts as none in the power law, where EF5's powf gives NaN.
+  - HAND-C3: a NaN discharge gives no stage on a one-point rating curve, where `np.interp` returns the point's
+    stage.
+- Not ported: EF5's `VCInundation` (a volume-filling method, not HAND), EF5's distributed parameter grids,
+  FIM's int16 millimetre rasters, raster I/O, HUC windows and mosaicking.

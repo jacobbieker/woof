@@ -106,6 +106,8 @@ def _check_rating_rows(stage, discharge):
         count = int(np.argmin(filled)) if not filled.all() else row.size
         if filled[count:].any():
             raise ValueError(f"discharge_table row {c}: NaN padding must come after the row's entries")
+        if np.isnan(stage[c, :count]).any():
+            raise ValueError(f"stage_table row {c} has a NaN stage where its discharge_table row has an entry")
         if np.any(np.diff(row[:count]) < 0):
             raise ValueError(f"discharge_table row {c} is not nondecreasing (np.interp needs sorted discharges)")
 
@@ -250,7 +252,7 @@ class Hand:
             raise ValueError(f"discharge_by_catchment must hold {ncat} values (one per table row), not {q.shape}")
         stage, matched = cp.empty(ncat, cp.float32), cp.empty(ncat, cp.int32)
         self.kernels["hand_rating_stage"](_blocks(ncat), (_THREADS,), (
-            np.int32(ncat), np.int32(m), self._mode, q, xp, fp, stage, matched))
+            np.int32(ncat), np.int32(m), self._mode, q, q, xp, fp, stage, matched))
         return stage, matched
 
     def depth_rating_curve(self, discharge_by_catchment, stage_table, discharge_table, catchment_of_cell, *,
