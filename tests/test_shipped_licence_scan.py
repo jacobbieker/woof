@@ -216,6 +216,10 @@ _EXPLAINED: dict[str, tuple[frozenset[str], str]] = {
         frozenset({"gpl-id"}), _WHY_CCCL),
     "gpuwm-kernels-startup/licenses/LICENSE-CCCL.txt": (
         frozenset({"gpl-id"}), _WHY_CCCL),
+    "woof/hex/flood/EF5-NOTICE.txt": (
+        frozenset({"non-commercial"}),
+        "the Unlicense (EF5 is public domain): its grant covers use 'for any purpose, commercial or "
+        "non-commercial'; it restricts nothing"),
 }
 for _root in ("licenses", "gpuwm-kernels/licenses",
               "gpuwm-kernels-startup/licenses"):
