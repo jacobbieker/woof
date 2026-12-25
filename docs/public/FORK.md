@@ -626,7 +626,8 @@ df64-seeded division and square root) and fast (the default, binary64
 libm computed in df64). The WRF regional model runs on a Mac, and so
 does the hex model, including its MPAS v8.4.2 suite route (R2); the hex
 helper libraries are built from source on macOS: `pixi run -e mlx build-bridges`
-builds every Rust bridge (the native build, the hex helpers and the
+builds every Rust bridge (the native build, the hex helpers, among them the
+GSL drag's orographic statistics generator `rw_hex_ugwp_oro`, and the
 system-netcdf `rw_mpas_stream` and `rw_mpas_physics_pool`, linked against the
 environment's libnetcdf) into the gitignored `target/` dirs the doors search.
 A parity ledger
@@ -634,6 +635,28 @@ A parity ledger
 gap by name. Design and details:
 [docs/dev/mlx-backend.md](../dev/mlx-backend.md); limits are under
 "Limitations of the MLX backend" below.
+
+#### The GSL drag's orographic statistics from a source checkout
+
+A GSL drag run (`config_gwdo_scheme='bl_ugwp_gwdo'`: `rrfs_v2_dev`,
+`hrrrv5` and the other RRFS-shape suites) on a mesh RRFS publishes no
+`<mesh>.ugwp_oro_data.nc` for has its twenty statistics (var2d, con, oa1-4,
+ol1-4 at large and small scale) made by `woof.hex.ugwp_oro` with the generator
+`rw_hex_ugwp_oro`. That generator came only in the Linux helper archive, so on
+a source checkout, every Mac among them, such a run stopped with
+"rw_hex_ugwp_oro is not installed". Its source is now in `rust/ugwp-oro`,
+copied byte for byte from gpuwm-hex 0.4.14 (Apache-2.0; its crates.io
+dependencies are MIT/Apache-2.0, listed in `rust/PROVENANCE.md`), and
+`pixi run build-bridges` builds it. It is host code (Rust, every core): no
+GPU and no backend difference. A build from source writes the published
+Linux helper's words: 51,240 of 51,240 on the x1.2562 mesh, and
+`components/hex/tests/test_ugwp_oro.py` holds them on a synthetic terrain.
+It reads the 30-arc-second GMTED2010 terrain the static already reads
+(`topo_gmted2010_30s`, from `woof fetch-geog`); no new dataset. The method is
+unchanged (`hex-ugwp-oro/1`, documented in
+`components/hex/docs/physics-suites.md`); it is not MPAS-A v8.4.2's own
+`init_atmosphere` method, and on coarse meshes its large-scale set is weaker
+than MPAS-A's.
 
 ### A host (CPU) backend
 
@@ -817,9 +840,8 @@ box's kernel cache (`<kernel cache root>/cupy`) instead of each run's
 in its first step (edi-vr 1 h on an A6000: step 1 from 42.5 s to 3.6 s,
 byte-identical; `WOOF_HEX_SHARED_KERNEL_IMAGES=0` restores the per-run
 cache). A CUDA process reads a decompressed copy of each `.xz` kernel
-pack kept under `<kernel cache root>/pack-plain` instead of decompressing
-it again (pack load 5.7 s to 1.8 s per process on pb;
-`WOOF_PACK_PLAIN_CACHE=0` turns it off).
+pack kept under `<CUPY_CACHE_DIR>/gpuwm-kernel-packs-decoded` instead of
+decompressing it again (pack load 5.7 s to 1.8 s per process on pb).
 Hex regional scalar transport reads each edge's advection stencil once
 per (edge, level chunk) and walks the tracers
 (`transport_edge_values_regional_hoist_v841`, byte-identical in fast and
@@ -2580,6 +2602,72 @@ The reads cover a run on one process, including on Metal. Ranks, LTS
 classes, resumed segments and moving regions with such a stream are
 refused by name.
 
+### Ertel PV and the PV tendency budget on the RRFS 1d6e370e route
+
+The RRFS fork 1d6e370e lists the PV block in its default output stream
+(Registry.xml:967-985), and RRFS's convection_permitting and
+mesoscale_reference decks (rrfs-workflow 08eee4ce
+`fix/stream_list/*/stream_list.atmosphere.output`) write it: `ertel_pv`,
+`u_pv`, `v_pv`, `theta_pv`, `vort_pv`, `iLev_DT` and the budget
+`depv_dt_{lw,sw,bl,cu,mix,mp,diab,fric,diab_pv,fric_pv}`, `dtheta_dt_mp`.
+The route now computes them as the fork does, and the row's
+`default_streams_omit` (the interim omission) is gone. The 44c0849 row keeps
+its six-field omission, because the hrrrv5 deck writes none; a deck that lists
+them is written.
+
+- The fork's `mpas_pv_diagnostics.F` is byte-identical to MPAS-A v8.4.2's, so
+  the module is `woof.hex.mpasdiag.pv_v842`. `woof.hex.mpasphys.rrfs.pv_output_rrfs`
+  binds it to the run's pools in native's layout. It is called from
+  `ForkOutputDiagnostics` after the convective module, only for the fields a due
+  stream writes.
+- The budget reads the dycore's `u_euler`, `w_euler` and `theta_euler` tendencies.
+  The RRFS dycore hands over the last substep's rk_step 1 words, and only on a
+  step whose output writes a budget field. `dtheta_dt_mix` is formed from
+  `theta_euler` inside the budget, as native forms it.
+- `rho_edge` is native's end-of-step `h_edge`, and `uReconstructX/Y/Z` are
+  native's end-of-step reconstruction of `u`. `tend_u_phys` is the resident
+  coupling's word, which already holds the PBL (and Tiedtke cumulus)
+  edge tendency. The budget's in-place `tend_u_phys += u_euler/rho_edge` is
+  written back as native leaves it.
+- The run's own `theta` and `rho` output words are not touched.
+- Same-host ranks and limited-area cuts are refused by name. On those runs the
+  hex-written default stream leaves the block out (the row's
+  `default_streams_omit_unsupported`, a named departure), so a suite-named run
+  with no deck still completes. A deck that lists the block is refused.
+
+The vertical curl in the friction term adds each vertex's edge terms in
+native's single-block edge order (`PVDiagnostics.set_global_edge_order`, the
+first appearance over `edgesOnCell`). In file order, `depv_dt_fric` differed in
+about 98,000 of 141,000 words.
+
+Gates. The case is x1.2562, GFS 2026-12-20 00Z, run with
+`--physics-suite rrfs_convection_permitting --physics-mode exact --numerics
+strict` and the fork deck with the PV block, for 1 h at dt 300 s, writing every
+30 min. The oracle is native fork 1d6e370e, built by
+`components/hex/tools/hx11_referee/build_rrfs_model.sh` (GNU 15.2 strict, one
+rank).
+
+- **Graded on native inputs.** A passive tap writes the native PV module's pool
+  words before and after each of its three output calls. Its history and diag
+  files equal the untapped run's. Native's local edge order is mapped to file
+  order.
+  - On CUDA (RTX 3070, sm_86), the module as `pv_output_rrfs` binds it gives
+    0 of 9,785,457 differing words against native over the 17 fields. The
+    count also covers its `tend_u_phys`/`w_euler`/`theta`/`rho`/`dtheta_dt_mix`
+    side effects and the adapter's `rho_edge` and `uReconstructX/Y/Z` formed
+    from native's `rho_zz` and `u`.
+  - On Metal the count is the same: 0 of 9,785,457.
+- **Whole forecast.** CUDA's and Metal's f000 history and diag files equal
+  native's word for word (7,528,952 and 548,255 words). Later frames do not:
+  the route's prognostic state departs from native's on this case, with PV
+  output on or off. That divergence is not new; `cuda_driver_rrfs` makes no
+  whole-forecast claim.
+- **Existing fields.** Without the PV fields in the deck, the branch equals main
+  in every word of all six files. Adding them changes no other field's word.
+  The suite-named run with no deck now completes and writes the block.
+- **Metal against CUDA.** The PV calls captured in the Metal forecast, replayed
+  on CUDA, give 0 of 5,660,072 differing words per call.
+
 ### RUC hydraulic SPP on the RRFS route (`&spp config_spp_lsm`, correct mode)
 
 RUC 8c9f1a8, as the RRFS fork runs it, copies `pattern_spp_lsm` into
@@ -3692,6 +3780,87 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   ocean is driven by WRF's ocean-coupler exchange (SST only for now); a
   step splits at the coupling time on adaptive clocks.
 - Details: [docs/coupling/WRF-HYDRO-NEMO.md](../coupling/WRF-HYDRO-NEMO.md).
+
+### Flood and river routing schemes (opt-in)
+
+Woof reference implementations of distributed hydrology and flood-routing schemes, under `woof/hex/flood/`.
+They are host-built networks with device kernels (CUDA and Metal), and nothing in a default run uses them.
+
+- CREST (`woof.hex.flood.crest.Crest`): EF5's CREST water balance with its kinematic-wave and linear-reservoir
+  routing, from HyDROSLab/EF5 d71621b9 (public domain, the Unlicense). It runs on the shared D8 network
+  (`woof.hex.flood.d8.D8Grid`: EF5's basin carving, node order and geometry). Exact mode is word-exact against a
+  g++ build of EF5 on synthetic grids. Correct mode, the default, carries CREST-C1 (linear routing writes a
+  discharge), CREST-C2 (the hillslope interflow discharge in mm/s, not mm/h) and CREST-C3 (a linear channel
+  cell's depth includes the water that reached it). Refused by name: snow17, SAC-SMA, HyMOD, HP, dams and
+  calibration (DREAM, ARS).
+- Diffusive-wave channel routing on a reach network
+  (`woof.hex.flood.diffusive_wave.DiffusiveWaveNetwork`): a port of
+  `diffnw` from NOAA-OWP/t-route's `src/kernel/diffusive/diffusive.f90`
+  (Apache-2.0, pin `12a8eae0cdfed437143c590659fa7077605a5e70`), with its
+  synthetic trapezoid and compound-floodplain cross sections, adaptive
+  internal step and normal-depth or given-depth outlet. One step is one
+  `diffnw` call; state stays on the device.
+  - Exact mode gives the words of a gfortran `-O2` build of the pinned file
+    on x86-64 (`tools/flood_oracle/diffusive_wave`). It refuses networks
+    where the source reads a word it never wrote (a reach longer than the
+    last reach) or shares one given-depth series between outlets.
+  - Correct mode (the default) fixes three things: C1, each reach's
+    initial water surface is floored at its own bottom node, not at a node
+    of the last reach; C2, the first outlet depth uses `abs(Q)` as later
+    steps do; C3, a given outlet depth is added to each outlet's own bed.
+  - CUDA and Metal (binary64 soft-float) are word-exact with the oracle,
+    as is the host lane. One block walks the topological levels, one
+    thread per reach.
+  - Not ported, refused by name: natural bathymetry, the refactored
+    hydrofabric crosswalk, streamflow data assimilation, the upstream
+    boundary series (`ubcd`) and time series with more than one row inside
+    a step.
+- HAND inundation (`woof.hex.flood.hand.Hand`): height above nearest drainage on the D8 network, and two depth
+  methods. The EF5 method (`depth_power_law`) is from HyDROSLab/EF5 d71621b9 `SimpleInundation` (public domain,
+  the Unlicense): depth = max(alpha Q^beta - HAND, 0) at the drainage cell. The FIM method
+  (`depth_rating_curve`) is the numeric core of NOAA-OWP/inundation-mapping afce9e4e `tools/inundation.py`
+  (Apache-2.0): rating-curve stage by `np.interp`, then depth = stage - HAND, kept from 0.03048 m. Exact mode is
+  word-exact against a g++ build of EF5 and against FIM's numpy core on x86-64, on synthetic grids. Correct mode,
+  the default, carries HAND-C1 (a path that meets no channel has no HAND and stays dry), HAND-C2 (a negative
+  discharge counts as none) and HAND-C3 (a NaN discharge gives no stage on a one-point curve). HAND is computed
+  on the device; both depth methods run on CUDA and Metal with no host copies when given device inputs. Not ported: EF5's
+  `vcinundation`, EF5's parameter grids, FIM's int16 rasters, raster I/O and mosaicking.
+- Local-inertial 2-D floodplain routing on a regular raster
+  (`woof.hex.flood.local_inertial.LocalInertial`): woof's own code,
+  written from Bates, Horritt and Fewtrell (2010, J. Hydrol. 387, eqs. 3,
+  11 and 14) and de Almeida et al. (2012, WRR 48, W05528). No LISFLOOD-FP
+  or other GPL source was used. It takes a DEM, Manning n, a mask and
+  a per-cell source rate in m/s. Edges are closed, or free outflow at a
+  given normal-depth slope. Each `step(source, dt)` runs eq. (14)
+  substeps until `dt`, as one single-block launch with no host read.
+  - Exact mode is the 2010 equations as published (theta = 1, no depth
+    limiter). Correct mode (the default) adds CI1, de Almeida's
+    q-centred theta weighting (theta 0.7), and CI2, which limits outflow
+    to the cell's water so depth never goes negative. There is no CI3.
+  - float32 and float64. On CUDA, Metal (binary64 soft-float) and the
+    host lane, both modes give the words of woof's NumPy reference
+    (`HostReference`). Sums run in a fixed order and use no atomics.
+  - Limitations: one block per raster, so it suits test rasters and
+    coupling tiles, not a large multi-block domain. Thin sheet flow on
+    steep slopes (1 %) oscillates, a known limit of the scheme. Free
+    outflow is on raster edges only.
+- On hex (`--flood-routing FLOOD.toml`, `woof hex forecast`, WOOF column
+  route; `woof.flood_route`, `woof.hex.flood_hex`): after each land-surface
+  call the step's surface and underground runoff (`sfcrunoff`, `udrunoff`)
+  goes to a routing grid through the conservative cell-to-grid exchange of
+  WRF-Hydro on hex, on the device, and drives one scheme: CREST's routing,
+  the local-inertial floodplain (surface runoff only; the underground
+  runoff leaves the domain) or the diffusive-wave network
+  (`[flood_routing]` names the scheme, the domain file and the mode; the
+  domain variables are listed in `woof.hex.flood_schemes`). The routing is
+  one-way, so the atmosphere's words do not change; the grid's fields are
+  written every `output_interval_minutes`. `hand = true` adds HAND
+  inundation after each crest or diffusive-wave step: EF5's power law on
+  CREST's D8 discharge, or FIM's rating curves per catchment read at a
+  network node or cell (`woof.hex.flood_schemes.HandLayer`), written as
+  `inundation_depth_m`. Off by default: without the flag
+  nothing attaches. Refused by name: ensembles, local time stepping,
+  same-host rank runs, checkpoints and restarts, and the MPAS suite route.
 
 ### Noah-MP follows WRF 4.7.1's submodule (e5c0859), at the user's request
 
