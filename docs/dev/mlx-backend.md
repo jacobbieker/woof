@@ -594,8 +594,15 @@ apart: their WSM6 unit carries binary64 (soft-float on Metal) and Thrust's
 (5 of 10). The WSM6 unit had not finished its cold Metal compile after
 1 h 45 min of compiler time on an M3 Max at the time. Re-measured
 2026-11-09 it compiles cold in 363 s with soft-float division and square
-root and 224 s with the exact df64-seeded ones ("Compile time"); its 5
-tests have not been re-run.
+root and 224 s with the exact df64-seeded ones ("Compile time").
+Fully inlined, the strict unit then took over 50 minutes cold under load
+(2026-12-25: library 1518 s, its column pipeline unfinished), and a strict
+mesoscale_reference forecast never reached its first WSM6 step. The
+translator now builds strict WSM6 units (known by `wsm6_columns` or
+`wsm6_start_radar`) with the size inline policy
+(`INLINE_POLICY_BY_KERNEL_STRICT`): about 40 s cold per unit, and both
+gates pass on Metal, 10 of 10 tests, every word the native build's. The
+fast WSM6 unit keeps full inlining (about 33 min cold under the same load).
 
 The partial-depth band (Phase D5) keeps its own measurements:
 
@@ -663,7 +670,18 @@ With `--translate-only` the census leaves `WOOF_BACKEND` as the host has it.
 353 of the 361 units translate. The rest are refused by name:
 
 - RRFS smoke (4 units) includes `<cuda/barrier>` for a block-scope
-  `cuda::barrier`;
+  `cuda::barrier`. These are the CUDA route's column sources, which the
+  census lists because it leaves `WOOF_BACKEND` as Linux has it. Under
+  `WOOF_BACKEND=mlx` (and `host`) the column graph takes the single-lane
+  plume routine instead (`smoke_9652bbf._single_lane_plumes`), which has
+  no barrier, so RRFS smoke runs on Metal. Its unit builds its device
+  functions out of line there (`INLINE_POLICY_BY_KERNEL`): fully inlined,
+  the column phases wrote NaN into an input and left the dust,
+  anthropogenic, deposition and visibility outputs wrong. Under strict numerics
+  `components/hex/tests/test_rrfs_smoke_device_words_gpu.py` holds it to
+  CUDA's words, over four driver calls of the default row's graph (SMOKE
+  5d2c71e2) on a 192-column tile with fires, plume rise, dust and
+  deposition;
 - RRFS NSSL (2) aggregate-initialises a derived struct through its base
   (`NsslColumn column{{}, arena}`) and slices it back to the base, which
   the flattened struct cannot take;

@@ -13,7 +13,7 @@ from test_restart import _cfg, _shim_state, _fill_setup
 def test_afwa_checkpoint_preserves_output_and_rebuilds_work(monkeypatch,tmp_path):
     # Every package on, AFWA severe (2085386361) included: its history and
     # cross-step state are in afwa.PERSISTENT too.
-    cfg=_cfg(moist=True,afwa_diag_opt=1,afwa_therm_opt=1,afwa_ptype_opt=1,afwa_radar_opt=1,afwa_vil_opt=1,afwa_vis_opt=1,afwa_icing_opt=1,afwa_buoy_opt=1,afwa_severe_opt=1,mp_physics=16)
+    cfg=_cfg(moist=True,afwa_diag_opt=1,afwa_therm_opt=1,afwa_ptype_opt=1,afwa_radar_opt=1,afwa_vil_opt=1,afwa_vis_opt=1,afwa_icing_opt=1,afwa_buoy_opt=1,afwa_severe_opt=1,afwa_turb_opt=1,mp_physics=16)
     src=_shim_state(cfg,monkeypatch);_fill_setup(src)
     expected={}
     for i,name in enumerate(afwa.PERSISTENT):

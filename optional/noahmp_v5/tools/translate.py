@@ -23,6 +23,8 @@ The words are gfortran's at MPAS's native build flags (-O3 -ffp-contract=off -fn
 * MAX(a, b) is (b > a ? b : a) and MIN(a, b) is (b < a ? b : a), folded left to right (measured: MAX(-0., 0.)
   is -0., MAX(1., NaN) is 1., MAX(NaN, 1.) is NaN);
 * NINT rounds half away from zero, INT truncates;
+* RunoffSurfaceDynamicVic's read of DepthYTmp before it is set gives the word gfortran's frame holds there
+  (DYNAMIC_VIC_WORD, measured under gdb on the oracle);
 * EXP, LOG, POW, ATAN, TAN, ACOS, TANH, LOG10 call NMP_EXPF and friends: glibc's words (the device header
   maps them to WOOF's glibc transcriptions; the host test build calls the host's glibc).
 
@@ -1716,6 +1718,62 @@ def driver_routines(program: Program) -> tuple[F.Routine, F.Routine]:
     return prologue, column
 
 
+#: RunoffSurfaceDynamicVic reads DepthYTmp before it sets it: on both branches where the infiltration capacity
+#: (InfilSfcMax*TimeStep) is below the inflow, ``call RunoffSatExcessDynamicVic(..., DepthYTmp, RunoffSatExcTmp)``
+#: runs first, and its result picks the branch (iteration 2 or iteration 3_0).  gfortran -O3 keeps the address-taken
+#: local in one word of the routine's frame (0x64(%rsp)), stores it there before each call that takes it by
+#: reference, and nothing initialises it, so the read gives whatever that stack word last held.  SoilWaterMain calls
+#: the routine, SoilWaterDiffusionRichards and SoilMoistureSolver at one stack depth, so that word is measured
+#: (gdb watchpoint on the oracle, gfortran 16.2 at the native flags) to be:
+#:  * on SoilWaterMain's first call: what EnergyMain's and WaterMain's earlier routines spilled there, the high
+#:    halves of array descriptor words (+0, or a pointer's high half: a positive subnormal, no word differs from +0);
+#:  * on the first call of the iteration loop: the DepthYTmp the first call last passed by reference;
+#:  * on every later call: SoilMoistureSolver's spill there, the high half of a descriptor's negative offset
+#:    (0xffffffff, a NaN, which sends the branch to iteration 3_0).
+#: The translation carries that word as ``depthytmpword``.  A NaN word can leave RunoffSatExcess, and then the routine's
+#: ``RunoffSurface = min(RunoffSurface, SoilSfcInflowMean)`` meets it: gfortran emits ``minss SoilSfcInflowMean,
+#: RunoffSurface`` there (RunoffSurface < SoilSfcInflowMean ? RunoffSurface : SoilSfcInflowMean), which returns the
+#: inflow on a NaN, so that MIN keeps its second operand (nmp_mink_float's select).
+DYNAMIC_VIC_WORD = "depthytmpword"
+DYNAMIC_VIC_MIN = "nmp_min_float(noahmp.water.flux.runoffsurface, noahmp.water.flux.soilsfcinflowmean)"
+
+
+def dynamic_vic_frame_word(functions: dict, prototypes: dict):
+    """RunoffSurfaceDynamicVic's DepthYTmp stack word, as gfortran's frame leaves it (DYNAMIC_VIC_WORD)."""
+    if "runoffsurfacedynamicvic" not in functions:
+        return
+    w = DYNAMIC_VIC_WORD
+    sig = "NMP_DEVICE void nmp_runoffsurfacedynamicvic(NoahmpType& noahmp, float timestep, float& infilrateacc)"
+    f = functions["runoffsurfacedynamicvic"]
+    if not f.startswith(sig + " {") or f.count("\n  float depthytmp = 0;\n") != 1:
+        raise Refused("RunoffSurfaceDynamicVic is not the routine its frame word was measured on")
+    f = f.replace(sig, f"{sig[:-1]}, float& {w})", 1).replace("\n  float depthytmp = 0;\n",
+                                                                f"\n  float depthytmp = {w};\n", 1)
+    lines, stores = [], 0
+    for line in f.split("\n"):
+        if re.search(r"\bnmp_runoff(sat|infil)excessdynamicvic\(.*\bdepthytmp\b", line):
+            lines.append(line[:len(line) - len(line.lstrip())] + f"{w} = depthytmp;")
+            stores += 1
+        lines.append(line)
+    f = "\n".join(lines)
+    if f.count(DYNAMIC_VIC_MIN) != 1:
+        raise Refused("RunoffSurfaceDynamicVic's MIN of RunoffSurface is not the one measured")
+    functions["runoffsurfacedynamicvic"] = f.replace(DYNAMIC_VIC_MIN, DYNAMIC_VIC_MIN.replace("nmp_min_", "nmp_mink_"))
+    prototypes["nmp_runoffsurfacedynamicvic"] = prototypes["nmp_runoffsurfacedynamicvic"].replace(
+        sig, f"{sig[:-1]}, float& {w})", 1)
+    head = "NMP_DEVICE void nmp_soilwatermain(NoahmpType& noahmp) {"
+    g = functions["soilwatermain"]
+    calls = re.findall(r"nmp_runoffsurfacedynamicvic\(noahmp, [^;]*, infilsfcacc\);", g)
+    solver = re.findall(r"\n( *)nmp_soilmoisturesolver\([^\n]*;", g)
+    if not g.startswith(head) or len(calls) != 2 or g.count(", infilsfcacc);") != 2 or len(solver) != 1 \
+            or stores < 10:
+        raise Refused("SoilWaterMain is not the routine the dynamic VIC frame word was measured on")
+    g = g.replace(head, f"{head}\n  float {w} = 0.0f;", 1)
+    g = g.replace(", infilsfcacc);", f", infilsfcacc, {w});")
+    g = re.sub(r"(\n( *)nmp_soilmoisturesolver\([^\n]*;)", rf"\1\n\2{w} = NMP_I2F(-1);", g, count=1)
+    functions["soilwatermain"] = g
+
+
 def generate(root: Path) -> str:
     program = Program(root)
     tr = Translator(program)
@@ -1757,6 +1815,7 @@ def main(argv):
     glue = mpas_glue.Glue(program, root)
     tr = mpas_glue.GlueTranslator(program, glue)
     tr.translate_all(entries + [prologue.name, column.name] + mpas_glue.entries())
+    dynamic_vic_frame_word(tr.functions, tr.prototypes)
     glue.keep_used("\n".join(tr.functions.values()))
     text = PRELUDE.replace("@TREE@", what).replace("@COMMIT@", commit) + "\n" + tr.emit_structs() + "\n" + glue.emit_types() + "\n" + glue.table() + "\n" + HELPERS + "\n"
     text += "\n".join(tr.prototypes[k] for k in sorted(tr.prototypes) if not tr.prototypes[k].startswith("NMP_DEVICE static"))

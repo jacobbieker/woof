@@ -1445,6 +1445,7 @@ def test_a_nested_run_field_absent_from_the_header_but_IN_USE_still_refuses():
 @pytest.mark.parametrize("name,default,selected", [
     ("afwa_buoy_opt", 0, 1),
     ("afwa_severe_opt", 0, 1),
+    ("afwa_turb_opt", 0, 1),
     ("diag_print", 0, 1),
     ("waves", "off", "spectral"),
     ("waves_options", "", '{"wind_input": true}'),

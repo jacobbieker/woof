@@ -63,7 +63,11 @@ def build(*, level=LEVEL, radius=RADIUS, nz=NZ, ztop=ZTOP, dt=DT, sub_steps=SUB_
           patch=True, kernel_cache=None, **fire):
     """``(mesh, driver, receipt)``: the hex case, with the fire patch attached unless ``patch`` is
     False (``receipt`` is then None).  Scalar row 0 carries the water (zero at the start); with
-    ``fire_smoke = True`` a second row, 1, carries the smoke (zero at the start)."""
+    ``fire_smoke = True`` a second row, 1, carries the smoke (zero at the start).
+
+    The transport is MPAS's monotonic one (``config_monotonic = true``, its default): the rows take the
+    fire's water and smoke, and with the unlimited scheme the post-transport negative clamp would add back
+    every undershoot beside the plume (a row's mass then grows, +45 % qv and +60 % smoke after 150 s)."""
     from woof.hex import fire_patch
     from woof.verify.cases import hex_obstacles
 
@@ -72,7 +76,7 @@ def build(*, level=LEVEL, radius=RADIUS, nz=NZ, ztop=ZTOP, dt=DT, sub_steps=SUB_
     try:
         mesh, driver, _ = hex_obstacles.build(level, nz=nz, ztop=ztop, dt=dt, sub_steps=sub_steps,
                                               radius=radius, kernel_cache=kernel_cache,
-                                              n_scalars=2 if fire.get("fire_smoke") else 1)
+                                              n_scalars=2 if fire.get("fire_smoke") else 1, monotonic=True)
     finally:
         hex_obstacles.sphere_mesh = original
     receipt = None
