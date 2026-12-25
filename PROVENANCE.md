@@ -1818,6 +1818,34 @@ PNG it writes carries an `experimental` stamp.
   member against the manifest before anything renders, and stamps the
   override on every panel.
 
+## CREST and the D8 network (woof.hex.flood, opt-in, 2026-12-25)
+
+- Upstream: HyDROSLab/EF5 at d71621b948c9e13c4d74c4cd69e11bdf6c09c50a, public domain (the Unlicense,
+  `woof/hex/flood/EF5-NOTICE.txt`). Ported: `CarveBasin` and the LAEA/geographic cell geometry
+  (`woof/hex/flood/d8.py`), `CRESTModel`, `KWRoute` and `LRRoute` (`woof/hex/flood/crest.py`, `crest.cu`).
+- Oracle: `tools/flood_oracle/crest/build_crest.sh` compiles the pinned EF5 sources unmodified with
+  `crest_harness.cpp`, which drives them as EF5's Simulator does. The fixtures were built on x86-64: AMD Ryzen 9
+  5950X, g++ (GCC) 16.2.1, glibc 2.44, -O0 with no -march, and a second -O2 build that gives byte-identical dumps.
+  Fixtures, digests and the libm report are in `tests/fixtures/flood/crest/`. All grids, parameters and forcing are
+  synthetic (`crest_cases.py`).
+- libm: from the gimple dump, EF5's `pow(float, float)` calls resolve to `powf` and every call with a double
+  argument resolves to `pow`. The CPU has FMA, so glibc's ifunc runs the FMA variants. The kernels use
+  `gfk_pow_fma` (`glibc_flt32_fma.cuh`) and `glibc_pow` (`glibc_flt64.cuh`), which are transcriptions of the
+  MIT-licensed Arm optimized-routines code. No LGPL or NVIDIA-derived code is used.
+- Exact mode is EF5's words, 0 ULP: the node table and every water-balance and routing state of every step, for
+  six cases (three grids, two routings), on the host build and on the device. Sums over upstream cells run in
+  EF5's order, one thread per sum. There are no float atomics. The linear routing groups its leaks with integer
+  atomics, then sorts each group by entry before summing.
+- Corrections (correct mode, the default):
+  - CREST-C1: linear routing writes a discharge, where EF5 leaves it 0.
+  - CREST-C2: the kinematic hillslope interflow discharge is converted from mm/s (x 1000), where EF5 divides by
+    3.6 as for mm/h.
+  - CREST-C3: a linear channel cell's depth includes the overland water that arrived this step, where EF5 reads
+    it after zeroing it.
+- Kept as EF5 does it, in both modes: a routing fraction keeps its previous value when a walk crosses no time
+  (EF5 leaves it unwritten). A basin larger than its flow accumulation is refused, where EF5 writes past its node
+  vector.
+
 ## Diffusive-wave channel routing, t-route diffnw (opt-in, 2026-12-25)
 
 - **Source**: NOAA-OWP/t-route `src/kernel/diffusive/diffusive.f90` at

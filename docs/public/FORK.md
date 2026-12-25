@@ -3760,6 +3760,16 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
 
 ### Flood and river routing schemes (opt-in)
 
+Woof reference implementations of distributed hydrology and flood-routing schemes, under `woof/hex/flood/`.
+They are host-built networks with device kernels (CUDA and Metal), and nothing in a default run uses them.
+
+- CREST (`woof.hex.flood.crest.Crest`): EF5's CREST water balance with its kinematic-wave and linear-reservoir
+  routing, from HyDROSLab/EF5 d71621b9 (public domain, the Unlicense). It runs on the shared D8 network
+  (`woof.hex.flood.d8.D8Grid`: EF5's basin carving, node order and geometry). Exact mode is word-exact against a
+  g++ build of EF5 on synthetic grids. Correct mode, the default, carries CREST-C1 (linear routing writes a
+  discharge), CREST-C2 (the hillslope interflow discharge in mm/s, not mm/h) and CREST-C3 (a linear channel
+  cell's depth includes the water that reached it). Refused by name: snow17, SAC-SMA, HyMOD, HP, dams and
+  calibration (DREAM, ARS).
 - Diffusive-wave channel routing on a reach network
   (`woof.hex.flood.diffusive_wave.DiffusiveWaveNetwork`): a port of
   `diffnw` from NOAA-OWP/t-route's `src/kernel/diffusive/diffusive.f90`
