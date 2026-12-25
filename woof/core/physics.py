@@ -8568,6 +8568,11 @@ class PhysicsDriver:
                 wrf_hydro = getattr(self, "wrf_hydro", None)
                 if wrf_hydro is not None:
                     wrf_hydro.exchange(self.fields)
+                # Opt-in flood and river routing on hex (woof.hex.flood_hex,
+                # --flood-routing): reads the LSM's runoff, writes nothing back.
+                flood_routing = getattr(self, "flood_routing", None)
+                if flood_routing is not None:
+                    flood_routing.exchange(self.fields)
                 self.call_counts["noah"] += 1
                 if topo_save is not None:
                     self.topo_shortwave.after_land(topo_save)

@@ -837,8 +837,8 @@ def test_acoustic_restart_words_are_retained_only_for_due_frames(tmp_path, bridg
 
 def test_a_route_declared_omission_leaves_the_hex_written_default_stream(tmp_path):
     """hrrrv5 hex region (2026-10-29): the RRFS fork's Registry lists the PV diagnostics in its default output stream,
-    the RRFS route computes none, and every suite-named run with no deck refused at its first write.  The route row's
-    default_streams_omit drops them from the streams hex writes; the row says why, and a deck is still held to them."""
+    the RRFS route computed none, and every suite-named run with no deck refused at its first write.  A route row's
+    default_streams_omit drops fields from the streams hex writes; the row says why, and a deck is still held to them."""
     import json
     from pathlib import Path
     import xml.etree.ElementTree as ET
@@ -854,25 +854,27 @@ def test_a_route_declared_omission_leaves_the_hex_written_default_stream(tmp_pat
     assert (tmp_path / 'plain' / 'stream_list.atmosphere.output').read_text().split() == ['theta', 'ertel_pv']
     table = json.loads((Path(__file__).resolve().parents[1] / '../../woof/hex/data/profiles/'
                         'mpas-physics-suites.v1.json').read_text(encoding='utf-8'))
-    omit = table['mpasphys_rrfs']['default_streams_omit']
+    omit = table['mpasphys_rrfs_44c0849']['default_streams_omit']
     write_default_streams(layout, tmp_path / 'rrfs' / 'streams.atmosphere', omit=omit)
     assert (tmp_path / 'rrfs' / 'stream_list.atmosphere.output').read_text().split() == ['theta']
-    # Each row omits exactly the PV members its own fork Registry lists in the default output stream: 44c0849 lists
-    # the six PV fields; 1d6e370e also lists the tendency budget (depv_dt_*, dtheta_dt_mp).  THE BREAKAGE THIS
-    # PREVENTS (x1.2562, 2026-12-24): the 1d6e370e row carried 44c0849's six, so every suite-named rrfs_* run with no
-    # deck refused at its first write ("lack computed authority: output: depv_dt_lw, ...").
+    # The 44c0849 row omits exactly the PV members its fork Registry lists in the default output stream (the six PV
+    # fields; its deck writes none).  The 1d6e370e row omits none: its deck (rrfs-workflow 08eee4ce
+    # convection_permitting/mesoscale_reference) writes the PV block and its budget, and ForkOutputDiagnostics
+    # computes all 17 (woof.hex.mpasphys.rrfs.pv_output_rrfs).
     from woof.hex.mpasdiag.pv_v842 import BUDGET_FIELDS, PV_FIELDS
+    from woof.hex.mpasphys.rrfs.output_diagnostics_rrfs import ForkOutputDiagnostics
     pv = set(PV_FIELDS) | set(BUDGET_FIELDS)
     data = Path(__file__).resolve().parents[1] / '../../woof/hex/data'
-    for row, tree in (('mpasphys_rrfs', 'mpasphys-framework-rrfs'),
-                      ('mpasphys_rrfs_44c0849', 'mpasphys-framework-rrfs-44c0849')):
-        root = ET.parse(data / tree / 'src/core_atmosphere/Registry.xml').getroot()
-        listed = [v.get('name') for s in root.findall('./streams/stream') if s.get('name') == 'output'
-                  for v in s.findall('var')]
-        fields = table[row]['default_streams_omit']['output']['fields']
-        assert sorted(fields) == sorted(name for name in listed if name in pv), row
-    assert len(table['mpasphys_rrfs_44c0849']['default_streams_omit']['output']['fields']) == 6
-    assert len(omit['output']['fields']) == 17
+    root = ET.parse(data / 'mpasphys-framework-rrfs-44c0849/src/core_atmosphere/Registry.xml').getroot()
+    listed = [v.get('name') for s in root.findall('./streams/stream') if s.get('name') == 'output'
+              for v in s.findall('var')]
+    assert sorted(omit['output']['fields']) == sorted(name for name in listed if name in pv)
+    assert len(omit['output']['fields']) == 6
+    assert 'default_streams_omit' not in table['mpasphys_rrfs']
+    root = ET.parse(data / 'mpasphys-framework-rrfs/src/core_atmosphere/Registry.xml').getroot()
+    listed = {v.get('name') for s in root.findall('./streams/stream') if s.get('name') == 'output'
+              for v in s.findall('var')}
+    assert listed & pv == pv and pv <= ForkOutputDiagnostics.produced
 
 
 def test_a_default_stream_member_with_a_zero_length_dimension_is_left_out(tmp_path):
