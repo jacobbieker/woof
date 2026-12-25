@@ -40,6 +40,8 @@ def test_v305_is_selectable_and_not_the_default():
     validate_run_config(dataclasses.replace(cfg, tempo_version="v3.0.5"))
     with pytest.raises(ValueError, match="tempo_hailhyperaware"):
         validate_run_config(dataclasses.replace(cfg, tempo_version="v3.0.5", tempo_hailhyperaware=False))
+    with pytest.raises(ValueError, match="mixed"):
+        validate_run_config(dataclasses.replace(cfg, tempo_version="v3.0.5", tempo_precision="mixed"))
 
 
 def test_v305_context_and_generation():

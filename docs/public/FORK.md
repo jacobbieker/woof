@@ -1455,7 +1455,10 @@ where the port says so:
   tempo_init state is v3.0.3's word for word. On the 127-column oracle set the two
   Fortran generations differ in a third of all output words (surface rain
   +3 to +4 %, graupel -6 to -10 %). `tools/tempo_ref/oracle/build_reference_v305.sh`
-  builds the referee and checks it against a WRF 4.8.1 tree.
+  builds the referee (TEMPO's own gfortran flags, binary64) and, given the
+  path, checks its sources byte for byte against a WRF 4.8.1 tree. WRF
+  itself compiles TEMPO in single precision, so a wrf.exe run is not word-exact
+  against this binary64 column. `tempo_precision = "mixed"` is refused with v3.0.5.
   This is the TEMPO generation the WRF door's `mp_physics = 88` will map to;
   that mapping, with `tempo_aerosolaware` and `tempo_hailaware`, is a later change;
 - RRTMG-K (`ra_lw_physics = ra_sw_physics = 14`, only as the pair), held

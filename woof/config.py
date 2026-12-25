@@ -11582,6 +11582,10 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ValueError(
             f"tempo_precision must be one of ['auto', 'mixed'], got {cfg.tempo_precision!r}: "
             "another name would run a column nobody selected")
+    if cfg.tempo_precision == "mixed" and cfg.tempo_version == "v3.0.5":
+        raise ValueError(
+            "tempo_precision = 'mixed' is not proven for tempo_version = \"v3.0.5\" (its source transform "
+            "is checked against v3.0.3 and v3.2.5 only); run v3.0.5 with tempo_precision = 'auto'")
     if cfg.tempo_precision != "auto" and cfg.mp_physics != 900:
         raise ValueError(
             f"tempo_precision = {cfg.tempo_precision!r} selects TEMPO's arithmetic but "

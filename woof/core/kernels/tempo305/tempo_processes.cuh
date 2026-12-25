@@ -311,7 +311,6 @@ TEMPO_HDN inline void cloud_condensation(const TempoParams& P, const TempoCtx& C
   int idx_d, idx_n, idx_c;
   const double orv = PS(orv), pi = PS(pi);
   for (int k = 1; k <= nz; ++k) {
-    // Fortran quirk: RETURN (not CYCLE) leaves the remaining levels untouched.
     // v3.0.5 (#29): a level at exactly 100 % humidity is skipped; v3.0.3 returned for the rest of the column.
     if (fabs(ssatw[k]) < PS(eps)) continue;
 
