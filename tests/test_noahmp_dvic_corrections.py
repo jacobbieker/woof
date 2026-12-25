@@ -137,9 +137,32 @@ def test_runtime_parameters_carry_the_findings_only_under_dynamic_vic():
 
 # --- the device words -------------------------------------------------------------
 
-#: sha256 of every exact-mode output word of :func:`_replay` (opt_infdv, rain scale, ponded head mm), recorded on
-#: CUDA (sm_86) from main before the corrections existed; exact mode compiles the same text, so the words stay.
-EXACT_WORDS = {}
+#: sha256 of every exact-mode output word of :func:`_replay` (opt_infdv, rain scale, ponded head mm; a NaN as one
+#: canonical word), recorded on CUDA (sm_86) and the host backend from main before the corrections existed, the
+#: same on both; exact mode compiles the same text, so the words stay.
+EXACT_WORDS = {
+    (1, 100.0, 0.0): "1491577ac830839190c1068a2a7daf228add954f52ed443c0f0043298d9b4b13",
+    (1, 1.0, 50.0): "f015bf83527c741cfc1363b0245c75946c4882f62e3c86fe82f510741d59d274",
+    (1, 10.0, 50.0): "51628992ed514a3ef5c4938da1b9ad4246e72f58845c4f455d9de5333cd28f9d",
+    (2, 100.0, 0.0): "7e6cac88674b9276e8977e7ae3835e05438037e20013df89a7121ebe64b80181",
+    (2, 1.0, 50.0): "2136b7a5ebf1d6da6c6cb760da69b2f4f51025298a199732a54a3a8e217e1d64",
+    (2, 10.0, 50.0): "d0088f94ca1ebae13b00e68b2d4177d6bae3d2166d49ccf9bfd701fde28d3f82",
+    (3, 100.0, 0.0): "d33c32c17ebc472b47378334e880a3f8b7ca9234345ac682f590486012c503dd",
+    (3, 1.0, 50.0): "b24abdbfc0cd5ac982f0f3dfedd01103fe1b3dd185cd63fc852832c47c82ef4f",
+    (3, 10.0, 50.0): "56e31eac721864561f60e21773ba0180a7eb5be1eac5372e1d4318565c80fa01",
+}
+#: The same with FQ24 and FQ25, recorded on CUDA (sm_86); the host backend gives the same words.
+CORRECT_WORDS = {
+    (1, 100.0, 0.0): "5e1f9a233c0d1a9d8be643b864635127752231a066c1018025748ff23c9ed88f",
+    (1, 1.0, 50.0): "e5da823b7689afdb4dcc5443fda19ecbba653cd731eea1f335b15c10ad62f171",
+    (1, 10.0, 50.0): "7f1d66f95c16d060f6ba8dc359a62558d6be123a7f4d862d10831492bfb29fbd",
+    (2, 100.0, 0.0): "da4d9639f76a57d3b42339fa79c4c458105aca8c45c03447c6d397deb07aff37",
+    (2, 1.0, 50.0): "a5d4eebe0c7866baf6566085e5196c3e5a547e62d023e82329d5629bb73e6c64",
+    (2, 10.0, 50.0): "d5a8217e716277ef495eab6c66972ebd3a01cf46c081ebd916bb90571b3c2b7e",
+    (3, 100.0, 0.0): "22bdb24389ad5c86cf8316992bd176def4ba34b2b8939d42eb6589291dba3fe8",
+    (3, 1.0, 50.0): "e24cc89bd11231a5a115721686758f94aecb8b058e5a9516affb405ea209e582",
+    (3, 10.0, 50.0): "9fd007e2cfeaa08316c7161b5fbe0bccf788e0d45538f39cb2104994fec7344a",
+}
 
 
 def _replay_words(infdv, scale, head_mm, findings, steps=6):
@@ -167,15 +190,23 @@ def _replay_words(infdv, scale, head_mm, findings, steps=6):
     return words
 
 
+def _digest_step(digest, host):
+    """Every word of one step, a NaN as one canonical word (backends differ only in NaN payloads)."""
+    for k in sorted(host):
+        v = np.ascontiguousarray(host[k])
+        if v.dtype.kind == "f":
+            v = np.where(np.isnan(v), np.float32(np.nan), v).astype(v.dtype)
+        digest.update(k.encode())
+        digest.update(v.tobytes())
+
+
 def _replay(infdv, scale, head_mm, findings, steps=6):
     """(sha256 of every word, NaN surface-runoff cell-steps, every float word finite)."""
     digest = hashlib.sha256()
     nan_runoff = 0
     finite = True
     for host in _replay_words(infdv, scale, head_mm, findings, steps):
-        for k in sorted(host):
-            digest.update(k.encode())
-            digest.update(np.ascontiguousarray(host[k]).tobytes())
+        _digest_step(digest, host)
         nan_runoff += int(np.isnan(host["runsrf"]).sum())
         finite &= all(np.isfinite(v).all() for v in host.values() if v.dtype.kind == "f")
     return digest.hexdigest(), nan_runoff, finite
@@ -187,12 +218,11 @@ CASES = [(infdv, scale, head) for infdv in (1, 2, 3) for scale, head in ((100.0,
 @requires_gpu
 @pytest.mark.parametrize("infdv,scale,head", CASES)
 def test_heavy_inflow_exact_words_stay_and_correct_mode_is_finite(infdv, scale, head):
-    words, nan_exact, _ = _replay(infdv, scale, head, ())
-    if EXACT_WORDS:
-        assert words == EXACT_WORDS[(infdv, scale, head)]
+    words, _, _ = _replay(infdv, scale, head, ())
+    assert words == EXACT_WORDS[(infdv, scale, head)]
     corrected, nan_correct, finite = _replay(infdv, scale, head, FINDINGS)
     assert nan_correct == 0 and finite
-    assert corrected != words
+    assert corrected == CORRECT_WORDS[(infdv, scale, head)]
 
 
 @requires_gpu
