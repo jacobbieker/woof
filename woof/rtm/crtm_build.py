@@ -8,7 +8,10 @@ library (under ``pixi exec`` when there is no netCDF-Fortran), copies the
 runtime libraries beside it, and streams CRTM's own coefficient package once,
 keeping only the files woof's imager sensors need.  ``--add-fci`` (opt-in)
 adds MTG-I1 FCI from CRTM v3's package, converted to the 2.4.1 binary
-layout (:mod:`woof.rtm.crtm_coeffs`); a later ``--install --force`` keeps it.  The result lives in
+layout (:mod:`woof.rtm.crtm_coeffs`); ``--add-cloudcoeff`` (opt-in) adds the
+same 2.4.1 package's ``CloudCoeff.bin`` for the all-sky operator
+(:mod:`woof.rtm.crtm_allsky`), sha256-pinned, rebuilding a library that
+predates the all-sky shim.  A later ``--install --force`` keeps both.  The result lives in
 ``$WOOF_CRTM_HOME`` or ``~/.woof/crtm`` (``lib/`` and ``coeffs/``), where
 woof finds it with no environment variables.
 
@@ -74,6 +77,14 @@ _EMISSIVITY = (
     "EmisCoeff/MW_Water/Little_Endian/FASTEM6.MWwater.EmisCoeff.bin",
     "EmisCoeff/MW_Water/Little_Endian/MWwaterLUT.bin",
 )
+
+#: CRTM v2.4.1's cloud optical tables (the IR/visible and microwave lookup tables), from the same
+#: package; like it, never redistributed.  --add-cloudcoeff checks the member against this sha256.
+CLOUDCOEFF_MEMBER = COEFFICIENT_PREFIX + "CloudCoeff/Little_Endian/CloudCoeff.bin"
+CLOUDCOEFF_NAME = "CloudCoeff.bin"
+CLOUDCOEFF_SHA256 = "bed7ef810368e3dc63a63ae82e1d329d2bf86a6ef60dfdcc1b9d81dac5a055cf"
+CLOUDCOEFF_RECEIPT = "cloudcoeff.json"
+CLOUDCOEFF_RECEIPT_SCHEMA = "woof.rtm.crtm-cloudcoeff/v1"
 
 _MODULE = re.compile(r"^\s*module\s+(?!procedure\b)(\w+)", re.I | re.M)
 _USE = re.compile(r"^\s*use\s*(?:,\s*\w+\s*)?(?:::)?\s*(\w+)", re.I | re.M)
@@ -253,6 +264,79 @@ def fetch_coefficients(dest: Path, *, url: str = COEFFICIENT_URL) -> dict:
     if missing:
         raise CrtmBuildError(f"{url} lacks {missing}")
     return found
+
+
+def cloudcoeff_installed(coeffs: Path) -> bool:
+    """True when ``coeffs`` holds the pinned ``CloudCoeff.bin`` and its receipt."""
+
+    coeffs = Path(coeffs)
+    try:
+        receipt = json.loads((coeffs / CLOUDCOEFF_RECEIPT).read_text())
+    except (OSError, ValueError):
+        return False
+    path = coeffs / CLOUDCOEFF_NAME
+    return (receipt.get("schema") == CLOUDCOEFF_RECEIPT_SCHEMA and receipt.get("sha256") == CLOUDCOEFF_SHA256
+            and path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == CLOUDCOEFF_SHA256)
+
+
+def write_cloudcoeff(data: bytes, coeffs: Path, *, url: str = COEFFICIENT_URL) -> dict:
+    """Check ``data`` against the pinned sha256, then write it and its receipt into ``coeffs``."""
+
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != CLOUDCOEFF_SHA256:
+        raise CrtmBuildError(f"{CLOUDCOEFF_MEMBER}: sha256 {digest} is not the pinned {CLOUDCOEFF_SHA256}; "
+                             "the package changed, so the table is not trusted")
+    coeffs = Path(coeffs)
+    coeffs.mkdir(parents=True, exist_ok=True)
+    receipt = {"schema": CLOUDCOEFF_RECEIPT_SCHEMA, "package_url": url, "member": CLOUDCOEFF_MEMBER,
+               "sha256": digest}
+    # the receipt goes first and returns last, so a table it does not vouch for is never "installed"
+    (coeffs / CLOUDCOEFF_RECEIPT).unlink(missing_ok=True)
+    tmp = coeffs / f".{CLOUDCOEFF_NAME}.tmp"
+    tmp.write_bytes(data)
+    tmp.replace(coeffs / CLOUDCOEFF_NAME)
+    (coeffs / CLOUDCOEFF_RECEIPT).write_text(json.dumps(receipt, indent=2) + "\n")
+    return receipt
+
+
+def fetch_cloudcoeff(coeffs: Path, *, url: str = COEFFICIENT_URL) -> dict:
+    """Stream CRTM's coefficient package until ``CloudCoeff.bin`` (one of its first members)."""
+
+    import tarfile
+    import urllib.request
+
+    request = urllib.request.Request(url, headers={"User-Agent": "woof-crtm-install"})
+    with urllib.request.urlopen(request, timeout=120) as response, \
+            tarfile.open(fileobj=response, mode="r|gz") as archive:
+        for member in archive:
+            if member.name == CLOUDCOEFF_MEMBER and member.isfile():
+                return write_cloudcoeff(archive.extractfile(member).read(), coeffs, url=url)
+    raise CrtmBuildError(f"{url} lacks {CLOUDCOEFF_MEMBER}")
+
+
+def carry_cloudcoeff(old: Path, new: Path) -> bool:
+    """Copy a vouched-for CloudCoeff install from ``old`` to ``new`` (a reinstall keeps it); True if copied."""
+
+    if not cloudcoeff_installed(old):
+        return False
+    Path(new).mkdir(parents=True, exist_ok=True)
+    for name in (CLOUDCOEFF_NAME, CLOUDCOEFF_RECEIPT):
+        shutil.copy2(Path(old) / name, Path(new) / name)
+    return True
+
+
+def has_allsky_shim(root: Path | None = None) -> bool:
+    """True when the installed library exports the all-sky entry points (it must load)."""
+
+    import ctypes
+
+    root = Path(root) if root else default_root()
+    try:
+        lib = ctypes.CDLL(str(root / "lib" / library_name()))
+    except OSError as error:
+        raise CrtmBuildError(f"the installed library does not load ({error}); "
+                             "rebuild it: python -m woof.rtm.crtm_build --install --force") from error
+    return all(hasattr(lib, name) for name in ("woof_crtm_init_clouds", "woof_crtm_allsky"))
 
 
 def _otool(flag: str, path: Path) -> list[str]:
@@ -435,6 +519,8 @@ def install(root: Path | None = None, *, force: bool = False, jobs: int = 4, fc:
             coefficients = fetch_coefficients(stage / "coeffs")
         if carry_fci(root / "coeffs", stage / "coeffs"):
             print("crtm_build: keeping the installed FCI coefficients (--add-fci, sha256 verified)")
+        if carry_cloudcoeff(root / "coeffs", stage / "coeffs"):
+            print("crtm_build: keeping the installed CloudCoeff table (--add-cloudcoeff, sha256 verified)")
         receipt.update(source=f"{CRTM_REPO} {CRTM_TAG}",
                        library_sha256=hashlib.sha256(library.read_bytes()).hexdigest(),
                        bundled_runtime=sorted(bundled), coefficient_url=COEFFICIENT_URL,
@@ -463,6 +549,9 @@ def main(argv=None) -> int:
     parser.add_argument("--add-fci", action="store_true",
                         help="opt-in: add MTG-I1 FCI (fci_mtg-i1) to the install from CRTM v3's coefficient "
                              "package (one streaming read, about 3.4 GB; woof.rtm.crtm_coeffs)")
+    parser.add_argument("--add-cloudcoeff", action="store_true",
+                        help="opt-in: add CRTM v2.4.1's CloudCoeff.bin (sha256-pinned) for all-sky radiances "
+                             "(woof.rtm.crtm_allsky); rebuilds a library that predates the all-sky shim")
     parser.add_argument("--source", help="a JCSDA CRTM v2.4+ checkout (CC0)")
     parser.add_argument("--out", help="directory for the library and its receipt")
     parser.add_argument("--fc", default=None, help="Fortran compiler (default $FC or gfortran)")
@@ -470,6 +559,20 @@ def main(argv=None) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
     args = parser.parse_args(raw)
     try:
+        if args.add_cloudcoeff:
+            rebuild = args.install and args.force or (installed() and not has_allsky_shim())
+            if rebuild or not installed():
+                _under_pixi(raw)
+                install(force=rebuild, jobs=args.jobs, fc=args.fc)
+            args.install = False
+            coeffs = default_root() / "coeffs"
+            if cloudcoeff_installed(coeffs) and not args.force:
+                print(f"crtm_build: CloudCoeff table already in {coeffs}")
+            else:
+                print(f"crtm_build: fetching {CLOUDCOEFF_NAME} (a streaming read of the start of {COEFFICIENT_URL})")
+                print(json.dumps(fetch_cloudcoeff(coeffs), indent=2))
+            if not args.add_fci:
+                return 0
         if args.add_fci:
             if args.install:
                 if args.force or not installed():
