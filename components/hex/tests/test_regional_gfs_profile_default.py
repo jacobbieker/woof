@@ -53,15 +53,16 @@ def test_explicit_exact_and_native_requests_match_pre_promotion_bytes(geometry):
         # the sample these bytes were recorded with, and the namelist above is unchanged.
         if receipt.get('options', {}).get('config_radt_mcica_seed') == 'pressure':
             receipt = {**receipt, 'options': {k: v for k, v in receipt['options'].items() if k != 'config_radt_mcica_seed'}}
-        # 0.7.7 added correction WB1 (Thompson cloud water settling through the bottom face reported apart from rain,
-        # correct mode only, tests/test_thompson_cloud_fallout.py); the namelist above is unchanged, and exact-mode
-        # receipts carry no corrections at all.
-        for key in ('corrections',):
-            if 'WB1' in receipt.get(key, ()) and 'WB1' not in case['receipt'].get(key, ()):
-                receipt = {**receipt, key: [c for c in receipt[key] if c != 'WB1']}
-        applied = receipt.get('correct_mode', {}).get('applied')
-        if applied and 'WB1' in applied and 'WB1' not in case['receipt'].get('correct_mode', {}).get('applied', ()):
-            receipt = {**receipt, 'correct_mode': {**receipt['correct_mode'], 'applied': [c for c in applied if c != 'WB1']}}
+        # Corrections added after the fixture (correct mode only; exact-mode receipts carry no corrections at all, and
+        # the namelist above is unchanged): WB1 (0.7.7, Thompson cloud water settling through the bottom face reported
+        # apart from rain, tests/test_thompson_cloud_fallout.py) and OB1 (Thompson t_Efrw/t_Efsw index clamp).
+        for added in ('WB1', 'OB1'):
+            if added in receipt.get('corrections', ()) and added not in case['receipt'].get('corrections', ()):
+                receipt = {**receipt, 'corrections': [c for c in receipt['corrections'] if c != added]}
+            applied = receipt.get('correct_mode', {}).get('applied')
+            if applied and added in applied and added not in case['receipt'].get('correct_mode', {}).get('applied', ()):
+                receipt = {**receipt, 'correct_mode': {**receipt['correct_mode'],
+                                                       'applied': [c for c in applied if c != added]}}
         assert json.dumps(receipt, sort_keys=True).encode() == json.dumps(case['receipt'], sort_keys=True).encode()
         assert defaults.init_flags(flags) == []
         assert 'hex_physics_profile' not in config.options

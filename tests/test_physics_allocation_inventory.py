@@ -287,6 +287,9 @@ _PHYSICS_ALLOCATION_INVENTORY = {
     # reduction (8 * nrows * nz * ny bytes: 1.7 MiB for 8 rows at
     # 896 x 512 x 59) and a zero-length result for an empty row set.
     'woof/core/chem_bdy.py': {},
+    # chem_bioemi allocates nothing through a cupy allocator either: its factor
+    # tables and its row-pointer table are cp.asarray uploads of constants.
+    'woof/core/chem_bioemi.py': {},
     'woof/core/chem_driver.py': {
         '_masses': 2,
         '_context': 1,

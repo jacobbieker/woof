@@ -817,9 +817,8 @@ box's kernel cache (`<kernel cache root>/cupy`) instead of each run's
 in its first step (edi-vr 1 h on an A6000: step 1 from 42.5 s to 3.6 s,
 byte-identical; `WOOF_HEX_SHARED_KERNEL_IMAGES=0` restores the per-run
 cache). A CUDA process reads a decompressed copy of each `.xz` kernel
-pack kept under `<kernel cache root>/pack-plain` instead of decompressing
-it again (pack load 5.7 s to 1.8 s per process on pb;
-`WOOF_PACK_PLAIN_CACHE=0` turns it off).
+pack kept under `<CUPY_CACHE_DIR>/gpuwm-kernel-packs-decoded` instead of
+decompressing it again (pack load 5.7 s to 1.8 s per process on pb).
 Hex regional scalar transport reads each edge's advection stencil once
 per (edge, level chunk) and walks the tracers
 (`transport_edge_values_regional_hoist_v841`, byte-identical in fast and
@@ -2579,6 +2578,72 @@ file matches none of the 70 cells whose power changed.
 The reads cover a run on one process, including on Metal. Ranks, LTS
 classes, resumed segments and moving regions with such a stream are
 refused by name.
+
+### Ertel PV and the PV tendency budget on the RRFS 1d6e370e route
+
+The RRFS fork 1d6e370e lists the PV block in its default output stream
+(Registry.xml:967-985), and RRFS's convection_permitting and
+mesoscale_reference decks (rrfs-workflow 08eee4ce
+`fix/stream_list/*/stream_list.atmosphere.output`) write it: `ertel_pv`,
+`u_pv`, `v_pv`, `theta_pv`, `vort_pv`, `iLev_DT` and the budget
+`depv_dt_{lw,sw,bl,cu,mix,mp,diab,fric,diab_pv,fric_pv}`, `dtheta_dt_mp`.
+The route now computes them as the fork does, and the row's
+`default_streams_omit` (the interim omission) is gone. The 44c0849 row keeps
+its six-field omission, because the hrrrv5 deck writes none; a deck that lists
+them is written.
+
+- The fork's `mpas_pv_diagnostics.F` is byte-identical to MPAS-A v8.4.2's, so
+  the module is `woof.hex.mpasdiag.pv_v842`. `woof.hex.mpasphys.rrfs.pv_output_rrfs`
+  binds it to the run's pools in native's layout. It is called from
+  `ForkOutputDiagnostics` after the convective module, only for the fields a due
+  stream writes.
+- The budget reads the dycore's `u_euler`, `w_euler` and `theta_euler` tendencies.
+  The RRFS dycore hands over the last substep's rk_step 1 words, and only on a
+  step whose output writes a budget field. `dtheta_dt_mix` is formed from
+  `theta_euler` inside the budget, as native forms it.
+- `rho_edge` is native's end-of-step `h_edge`, and `uReconstructX/Y/Z` are
+  native's end-of-step reconstruction of `u`. `tend_u_phys` is the resident
+  coupling's word, which already holds the PBL (and Tiedtke cumulus)
+  edge tendency. The budget's in-place `tend_u_phys += u_euler/rho_edge` is
+  written back as native leaves it.
+- The run's own `theta` and `rho` output words are not touched.
+- Same-host ranks and limited-area cuts are refused by name. On those runs the
+  hex-written default stream leaves the block out (the row's
+  `default_streams_omit_unsupported`, a named departure), so a suite-named run
+  with no deck still completes. A deck that lists the block is refused.
+
+The vertical curl in the friction term adds each vertex's edge terms in
+native's single-block edge order (`PVDiagnostics.set_global_edge_order`, the
+first appearance over `edgesOnCell`). In file order, `depv_dt_fric` differed in
+about 98,000 of 141,000 words.
+
+Gates. The case is x1.2562, GFS 2026-12-20 00Z, run with
+`--physics-suite rrfs_convection_permitting --physics-mode exact --numerics
+strict` and the fork deck with the PV block, for 1 h at dt 300 s, writing every
+30 min. The oracle is native fork 1d6e370e, built by
+`components/hex/tools/hx11_referee/build_rrfs_model.sh` (GNU 15.2 strict, one
+rank).
+
+- **Graded on native inputs.** A passive tap writes the native PV module's pool
+  words before and after each of its three output calls. Its history and diag
+  files equal the untapped run's. Native's local edge order is mapped to file
+  order.
+  - On CUDA (RTX 3070, sm_86), the module as `pv_output_rrfs` binds it gives
+    0 of 9,785,457 differing words against native over the 17 fields. The
+    count also covers its `tend_u_phys`/`w_euler`/`theta`/`rho`/`dtheta_dt_mix`
+    side effects and the adapter's `rho_edge` and `uReconstructX/Y/Z` formed
+    from native's `rho_zz` and `u`.
+  - On Metal the count is the same: 0 of 9,785,457.
+- **Whole forecast.** CUDA's and Metal's f000 history and diag files equal
+  native's word for word (7,528,952 and 548,255 words). Later frames do not:
+  the route's prognostic state departs from native's on this case, with PV
+  output on or off. That divergence is not new; `cuda_driver_rrfs` makes no
+  whole-forecast claim.
+- **Existing fields.** Without the PV fields in the deck, the branch equals main
+  in every word of all six files. Adding them changes no other field's word.
+  The suite-named run with no deck now completes and writes the block.
+- **Metal against CUDA.** The PV calls captured in the Metal forecast, replayed
+  on CUDA, give 0 of 5,660,072 differing words per call.
 
 ### RUC hydraulic SPP on the RRFS route (`&spp config_spp_lsm`, correct mode)
 
