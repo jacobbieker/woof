@@ -12,7 +12,7 @@ One :meth:`DiffusiveWaveNetwork.step` is one ``diffnw`` call over ``[0, dt]``: l
 step, tributary inflow and outlet depth linear between the step's start and end, one record at the end.  The
 next step starts from that record's discharge, the way t-route chains its diffusive windows; the water surface
 is re-derived from the discharge at the start of each step, as ``diffnw`` does.  Every array stays on the
-device; a step is three launches (a table build at construction, then one launch per step).
+device; two launches at construction (the cross-section tables and the uniform flow), then one ``dw_step`` launch per step.
 
 Modes
 -----
@@ -220,6 +220,8 @@ def plan(network, *, mode="correct", dsbc=2):
     up_index = [u for ups in upstream for u in sorted(ups)]
     diff_nodes = list(range(n_node))
     is_bottom = (~interior).astype(np.int64).tolist()
+    # C3 needs no bit: each outlet always adds the depth to its own bed, which is the source's series when
+    # there is one outlet, the only dsbc=1 network exact mode admits
     fixes = 0 if mode == "exact" else _FIX["C1"] | _FIX["C2"]
     parts = [offsets.tolist(), down.tolist(), up_offsets.tolist(), up_index, fwd, fwd_offsets, bwd, bwd_offsets,
              diff_nodes + is_bottom]
@@ -321,6 +323,8 @@ class DiffusiveWaveNetwork:
                              f"(series with more rows inside a step are not ported)")
         if self.dsbc == 1 and downstream_depth is None:
             raise ValueError("diffusive wave: dsbc=1 needs downstream_depth")
+        if self.dsbc != 1 and downstream_depth is not None:
+            raise ValueError("diffusive wave: downstream_depth is read only with dsbc=1")
         up = self._boundary(upstream_inflow, (self.n_reach,), "upstream_inflow")
         db = self._boundary(downstream_depth, (), "downstream_depth")
         self._step_kernel((1,), (self._threads,), (self._net, self._par, self._table, self._work, lateral, up, db,

@@ -620,6 +620,7 @@ extern "C" __global__ void dw_step(const int *net, const double *par, const doub
         s_stop = !(s_t < tfin * 60.0);
         flags[DW_FLAG_RECORDS] = 0;
         flags[DW_FLAG_STEPS] = 0;
+        flags[DW_FLAG_SCAN] = 0;
     }
     __syncthreads();
 
