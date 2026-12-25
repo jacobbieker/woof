@@ -526,7 +526,10 @@ def _nudging_request(document: Mapping[str, Any], mode: str | None) -> tuple[str
         return None, []
     if not isinstance(row, dict):
         return None, [f"[nudging]: must be a table, got {row!r}"]
-    table = nudging_table(row)
+    try:
+        table = nudging_table(row)
+    except (TypeError, ValueError) as error:
+        return None, [f"[nudging]: {error}"]
     import tempfile
 
     from woof.hex.nudging import load_config, refusals
@@ -556,6 +559,9 @@ def _wrf_hydro_request(document: Mapping[str, Any], args, source: str) -> tuple[
             table = read_table(Path(source))
         except ValueError as error:
             return None, [str(error)]
+        if table is None:
+            return None, [f"[wrf_hydro] in {source}: the table is read from the TOML file itself, which could not be "
+                          "read"]
 
     def flag(name):
         return None if args is None else getattr(args, name, None)

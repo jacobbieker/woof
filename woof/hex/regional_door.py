@@ -246,16 +246,20 @@ def _nudging_from_series(flags: Sequence[str]) -> str | None:
     return configs[0]
 
 
-def _nudging_plan_refusal(config: str, *, minute_start: bool, interval_hours: int | None) -> str | None:
-    """Why a region cannot nudge toward its own boundary series, or None (read before any download)."""
-    from .nudging import HexNudgingRefusal, load_config, refusals
+def _nudging_plan_refusal(config: str, *, minute_start: bool, interval_hours: int | None, hours: int | None = None,
+                          series_hours: int | None = None) -> str | None:
+    """Why a region cannot nudge toward its own boundary series, or None (read before any download).
+
+    ``interval_hours`` is the boundary step (None for a region cut from a kept run, whose frames are the parent's
+    history: the forecast stage checks those), ``series_hours`` the series' length from the start."""
+    from .nudging import HexNudgingRefusal, load_config, refusals, window_seconds
 
     path = Path(config).expanduser()
     if not path.is_file():
         return f"--nudging {config} does not exist"
     try:
         controls = load_config(path)
-    except (HexNudgingRefusal, ValueError) as error:
+    except (HexNudgingRefusal, ValueError, TypeError) as error:
         return str(error)
     if controls is None:
         return None  # the forecast door names a configuration that enables nothing
@@ -265,12 +269,22 @@ def _nudging_plan_refusal(config: str, *, minute_start: bool, interval_hours: in
     if minute_start:
         return ("HEX_NUDGING_ANALYSIS_CLOCK: --nudging on a region reads its analyses from the boundary series, "
                 "and a minute start sits between two boundary times; start at a whole hour")
-    step_m = 60.0 * int(interval_hours or 1)
+    if not interval_hours:
+        return None
+    step_m = 60.0 * int(interval_hours)
     interval = float(controls.gfdda_interval_m)
     if not math.isclose(math.fmod(interval, step_m), 0.0, abs_tol=1e-9):
         return (f"HEX_NUDGING_ANALYSIS_CLOCK: gfdda_interval_m = {controls.gfdda_interval_m:g} is not a whole "
                 f"number of the region's {step_m:g} min boundary step, so some analysis times have no boundary "
                 f"frame; use a multiple of {step_m:g}")
+    if hours is not None and series_hours is not None:
+        window = window_seconds(controls, float(hours) * 3600.0)
+        need = math.ceil(window / (interval * 60.0) - 1e-9) * interval * 60.0
+        if need > float(series_hours) * 3600.0 + 1e-6:
+            return (f"HEX_NUDGING_ANALYSES_SHORT: the nudging reads an analysis {need / 3600.0:g} h after the start "
+                    f"(every gfdda_interval_m = {controls.gfdda_interval_m:g} min through its window) and the "
+                    f"boundary series ends {series_hours} h after it; set gfdda_end_h, or a gfdda_interval_m "
+                    "whose last analysis falls inside the series")
     return None
 
 
@@ -1068,7 +1082,8 @@ def plan(args: argparse.Namespace) -> dict[str, Any]:
             "or start at a whole hour")
     nudging = _nudging_from_series(physics_flags)
     if nudging is not None:
-        problem = _nudging_plan_refusal(nudging, minute_start=minute_start, interval_hours=interval)
+        problem = _nudging_plan_refusal(nudging, minute_start=minute_start, interval_hours=interval, hours=hours,
+                                        series_hours=boundary_hours)
         if problem is not None:
             raise RegionalRefusal(problem + " Nothing was built or downloaded.")
     if getattr(args, "wind_farms", None) is not None:

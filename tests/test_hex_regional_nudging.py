@@ -68,6 +68,11 @@ def test_the_plan_refuses_what_the_series_cannot_give(tmp_path):
     spectral = tmp_path / "spectral.toml"
     spectral.write_text('[nudging]\nmode = "spectral"\nguv = 3e-4\ngfdda_interval_m = 60.0\nconvention = "regional"\n')
     assert "HEX_NUDGING_CONVENTION" in refusal(str(spectral), minute_start=False, interval_hours=1)
+    assert "HEX_NUDGING_ANALYSES_SHORT" in refusal(str(_table(tmp_path, 180.0)), minute_start=False,
+                                                   interval_hours=1, hours=4, series_hours=4)
+    assert refusal(str(_table(tmp_path, 120.0)), minute_start=False, interval_hours=1, hours=4, series_hours=4) is None
+    (tmp_path / "typo.toml").write_text('[nudging]\nmode = "grid"\nguv = 3e-4\ngfdda_intervl_m = 60.0\n')
+    assert refusal(str(tmp_path / "typo.toml"), minute_start=False, interval_hours=1)
     assert "does not exist" in refusal(str(tmp_path / "missing.toml"), minute_start=False, interval_hours=1)
 
 
