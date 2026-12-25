@@ -3759,6 +3759,28 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   step splits at the coupling time on adaptive clocks.
 - Details: [docs/coupling/WRF-HYDRO-NEMO.md](../coupling/WRF-HYDRO-NEMO.md).
 
+### Flood and river routing schemes (opt-in)
+
+- Local-inertial 2-D floodplain routing on a regular raster
+  (`woof.hex.flood.local_inertial.LocalInertial`): woof's own code,
+  written from Bates, Horritt and Fewtrell (2010, J. Hydrol. 387, eqs. 11
+  and 12) and de Almeida et al. (2012, WRR 48, W05528). No LISFLOOD-FP
+  or other GPL source was used. It takes a DEM, Manning n, a mask and
+  a per-cell source rate in m/s. Edges are closed, or free outflow at a
+  given normal-depth slope. Each `step(source, dt)` runs eq. (12)
+  substeps until `dt`, as one single-block launch with no host read.
+  - Exact mode is the 2010 equations as published (theta = 1, no depth
+    limiter). Correct mode (the default) adds CI1, de Almeida's
+    q-centred theta weighting (theta 0.7), and CI2, which limits outflow
+    to the cell's water so depth never goes negative. There is no CI3.
+  - float32 and float64. On CUDA, Metal (binary64 soft-float) and the
+    host lane, both modes give the words of woof's NumPy reference
+    (`HostReference`). Sums run in a fixed order and use no atomics.
+  - Limitations: one block per raster, so it suits test rasters and
+    coupling tiles, not a large multi-block domain. Thin sheet flow on
+    steep slopes (1 %) oscillates, a known limit of the scheme. Free
+    outflow is on raster edges only. Not yet coupled to a hex run.
+
 ### Noah-MP follows WRF 4.7.1's submodule (e5c0859), at the user's request
 
 This is not a default change: the default

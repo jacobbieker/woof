@@ -10,13 +10,13 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 1028,
+  "site_count": 1049,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 70,
-    "cupy.RawKernel": 171,
-    "cupy.RawModule": 503,
+    "cupy.RawKernel": 172,
+    "cupy.RawModule": 510,
     "cupy.ReductionKernel": 26,
-    "cupy.cuda.compiler.compile_using_nvrtc": 258
+    "cupy.cuda.compiler.compile_using_nvrtc": 271
   },
   "site_count_by_surface": {
     "other": {
@@ -27,24 +27,24 @@
     },
     "package": {
       "cupy.ElementwiseKernel": 57,
-      "cupy.RawKernel": 58,
-      "cupy.RawModule": 237,
+      "cupy.RawKernel": 59,
+      "cupy.RawModule": 241,
       "cupy.ReductionKernel": 13,
-      "cupy.cuda.compiler.compile_using_nvrtc": 176
+      "cupy.cuda.compiler.compile_using_nvrtc": 181
     },
     "tests": {
       "cupy.ElementwiseKernel": 8,
       "cupy.RawKernel": 78,
-      "cupy.RawModule": 146,
+      "cupy.RawModule": 149,
       "cupy.ReductionKernel": 10,
-      "cupy.cuda.compiler.compile_using_nvrtc": 36
+      "cupy.cuda.compiler.compile_using_nvrtc": 42
     },
     "tools": {
       "cupy.ElementwiseKernel": 5,
       "cupy.RawKernel": 25,
       "cupy.RawModule": 78,
       "cupy.ReductionKernel": 2,
-      "cupy.cuda.compiler.compile_using_nvrtc": 19
+      "cupy.cuda.compiler.compile_using_nvrtc": 21
     }
   },
   "distinct_literal_option_tuples": [
@@ -100,6 +100,11 @@
     [
       "--std=c++17",
       "--fmad=false"
+    ],
+    [
+      "--std=c++17",
+      "--fmad=true",
+      "--ftz=false"
     ],
     [
       "--std=c++17",
@@ -3151,6 +3156,30 @@
       "call_sha256": "adeef1e483b533afa7f245f4ca5a12a9a0e4d89fcd8cdce4e25674cf7767815c"
     },
     {
+      "site": "tests/test_glibc239_gpu_trig.py::test_the_correct_mode_atan2_is_near_glibcs#0",
+      "file": "tests/test_glibc239_gpu_trig.py",
+      "qualname": "test_the_correct_mode_atan2_is_near_glibcs",
+      "ordinal": 0,
+      "surface": "tests",
+      "constructor": "compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "test_the_correct_mode_atan2_is_near_glibcs",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "(\"--std=c++17\", \"--fmad=false\")",
+      "options": [
+        "--std=c++17",
+        "--fmad=false"
+      ],
+      "options_element_expressions": [
+        "\"--std=c++17\"",
+        "\"--fmad=false\""
+      ],
+      "options_are_literal": true,
+      "text": "image, _ = compile_using_nvrtc(source, (\"--std=c++17\", \"--fmad=false\"), None, \"cr_atan2.cu\")",
+      "call_sha256": "b493a439320d37ee1b6a7d12a23d66980342ff47ccbdac1bb9697eef91b2516d"
+    },
+    {
       "site": "tests/test_health.py::test_health_cuda_source_compiles_offline_with_nvrtc#0",
       "file": "tests/test_health.py",
       "qualname": "test_health_cuda_source_compiles_offline_with_nvrtc",
@@ -3173,6 +3202,24 @@
       "call_sha256": "b0aa55d5f91b8ef417dbf93cfab96620b4b432122abb023c9e7a0b27cf89755f"
     },
     {
+      "site": "tests/test_hex_ice_regime.py::test_cuda_ice_call_and_nudging_words_are_wrfs#0",
+      "file": "tests/test_hex_ice_regime.py",
+      "qualname": "test_cuda_ice_call_and_nudging_words_are_wrfs",
+      "ordinal": 0,
+      "surface": "tests",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "test_cuda_ice_call_and_nudging_words_are_wrfs",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "options",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "module = cp.RawModule(code=sfdda.cell_source(source), options=options)",
+      "call_sha256": "c4dd1c1f12e205bef5d65548da364073ce714b33d9be1832ed3e865491328cb2"
+    },
+    {
       "site": "tests/test_hex_obs_nudging_gpu.py::_wrf_module#0",
       "file": "tests/test_hex_obs_nudging_gpu.py",
       "qualname": "_wrf_module",
@@ -3189,6 +3236,42 @@
       "options_are_literal": false,
       "text": "return cp.RawModule(code=source, options=obs.OPTIONS)",
       "call_sha256": "4871d44d45d989c865a4bdbcc6ed1b38a47f3dec28c5e1961f6a3c74a324df51"
+    },
+    {
+      "site": "tests/test_hex_sfdda.py::test_cell_kernel_words_are_wrf_words_on_a_uniform_grid#0",
+      "file": "tests/test_hex_sfdda.py",
+      "qualname": "test_cell_kernel_words_are_wrf_words_on_a_uniform_grid",
+      "ordinal": 0,
+      "surface": "tests",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "test_cell_kernel_words_are_wrf_words_on_a_uniform_grid",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "options",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "wrf = run(cp.RawModule(code=source, options=options), ny, nx, ny, nx)",
+      "call_sha256": "e572c975167175735f15c5ebba8bf41df94cde42f9c2d9899c51e6eed2fc41fc"
+    },
+    {
+      "site": "tests/test_hex_sfdda.py::test_cell_kernel_words_are_wrf_words_on_a_uniform_grid#1",
+      "file": "tests/test_hex_sfdda.py",
+      "qualname": "test_cell_kernel_words_are_wrf_words_on_a_uniform_grid",
+      "ordinal": 1,
+      "surface": "tests",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "test_cell_kernel_words_are_wrf_words_on_a_uniform_grid",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "options",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cells = run(cp.RawModule(code=sfdda.cell_source(source), options=options), 1, 3, 1, 3)",
+      "call_sha256": "c4dd1c1f12e205bef5d65548da364073ce714b33d9be1832ed3e865491328cb2"
     },
     {
       "site": "tests/test_history_output_path_gpu.py::_spin_kernel#0",
@@ -5707,6 +5790,28 @@
       "call_sha256": "4b44abbcbaeaaad075c5dd2545683b59929033708606d2cbd605c1148c6391b7"
     },
     {
+      "site": "tests/test_nvrtc_ptx_cache.py::_compile_with#0",
+      "file": "tests/test_nvrtc_ptx_cache.py",
+      "qualname": "_compile_with",
+      "ordinal": 0,
+      "surface": "tests",
+      "constructor": "cache.compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "_compile_with",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "(f\"-I{folder}\",)",
+      "options": [
+        null
+      ],
+      "options_element_expressions": [
+        "f\"-I{folder}\""
+      ],
+      "options_are_literal": false,
+      "text": "return cache.compile_using_nvrtc(source, (f\"-I{folder}\",), None, \"unit.cu\")",
+      "call_sha256": "0d79f033a8994b03288744eac23728c7566491365cef8437cabc5496f9029443"
+    },
+    {
       "site": "tests/test_nvrtc_ptx_cache.py::compile_unit#0",
       "file": "tests/test_nvrtc_ptx_cache.py",
       "qualname": "compile_unit",
@@ -5729,6 +5834,66 @@
       "options_are_literal": true,
       "text": "return cache.compile_using_nvrtc(\"unit\", (\"-std=c++17\", \"--ftz=false\"),",
       "call_sha256": "9e3daa802e31f98bf2d0fa50517ed40fc86e09b8cc051bf6d321189180d60f16"
+    },
+    {
+      "site": "tests/test_nvrtc_ptx_cache.py::test_a_quick_or_cached_kernel_says_nothing#0",
+      "file": "tests/test_nvrtc_ptx_cache.py",
+      "qualname": "test_a_quick_or_cached_kernel_says_nothing",
+      "ordinal": 0,
+      "surface": "tests",
+      "constructor": "cache.compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "test_a_quick_or_cached_kernel_says_nothing",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "()",
+      "options": [],
+      "options_element_expressions": [],
+      "options_are_literal": true,
+      "text": "cache.compile_using_nvrtc(\"__DATE__\", (), None, \"quick.cu\")",
+      "call_sha256": "1894af117a24242149c36b5fc66291c39d231d02c9ecf5a1c95f6b2b778b3676"
+    },
+    {
+      "site": "tests/test_nvrtc_ptx_cache.py::test_a_slow_kernel_that_cannot_be_kept_is_named_once#0",
+      "file": "tests/test_nvrtc_ptx_cache.py",
+      "qualname": "test_a_slow_kernel_that_cannot_be_kept_is_named_once",
+      "ordinal": 0,
+      "surface": "tests",
+      "constructor": "cache.compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "test_a_slow_kernel_that_cannot_be_kept_is_named_once",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "()",
+      "options": [],
+      "options_element_expressions": [],
+      "options_are_literal": true,
+      "text": "cache.compile_using_nvrtc(\"__DATE__\", (), None, \"slow.cu\")",
+      "call_sha256": "5ed3d20fe45b892eb4ba8c14230694a90e2a41ecbeb292966e66a36dbfff63f4"
+    },
+    {
+      "site": "tests/test_nvrtc_ptx_cache.py::test_an_untraced_include_option_is_not_kept#0",
+      "file": "tests/test_nvrtc_ptx_cache.py",
+      "qualname": "test_an_untraced_include_option_is_not_kept",
+      "ordinal": 0,
+      "surface": "tests",
+      "constructor": "cache.compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "test_an_untraced_include_option_is_not_kept",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "(f\"-I{headers}\", f\"{option}{headers}\")",
+      "options": [
+        null,
+        null
+      ],
+      "options_element_expressions": [
+        "f\"-I{headers}\"",
+        "f\"{option}{headers}\""
+      ],
+      "options_are_literal": false,
+      "text": "cache.compile_using_nvrtc('#include \"outer.cuh\"\\n', (f\"-I{headers}\", f\"{option}{headers}\"), None, \"unit.cu\")",
+      "call_sha256": "1e5b5bc73926398a7efd18e1e6d0b1544bc81e57c6c262a1445bd1dfb3e96905"
     },
     {
       "site": "tests/test_nvrtc_ptx_cache.py::test_changed_compile_identity_is_a_miss#0",
@@ -5879,6 +6044,24 @@
       "options_are_literal": false,
       "text": "cache.compile_using_nvrtc(\"unit\", options, \"120\", \"unit.cu\")",
       "call_sha256": "6b980442518ee82a28d7031857f6a95a3d7caa6b13fba38906fc17ad0e9183b2"
+    },
+    {
+      "site": "tests/test_nvrtc_ptx_cache.py::test_the_folder_is_added_up_again_after_enough_new_images#0",
+      "file": "tests/test_nvrtc_ptx_cache.py",
+      "qualname": "test_the_folder_is_added_up_again_after_enough_new_images",
+      "ordinal": 0,
+      "surface": "tests",
+      "constructor": "cache.compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "test_the_folder_is_added_up_again_after_enough_new_images",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "()",
+      "options": [],
+      "options_element_expressions": [],
+      "options_are_literal": true,
+      "text": "cache.compile_using_nvrtc(f\"unit {number}\", (), None, \"unit.cu\")",
+      "call_sha256": "00e37c737e4f9eb9a836ce9de3f24563b46f4c6c9b158d7454c6241e720eaade"
     },
     {
       "site": "tests/test_ocean_device_gpu.py::test_wave_age_roughness_uses_depth_and_preserves_land_and_ice#0",
@@ -7997,6 +8180,32 @@
       "call_sha256": "1f60d0b8cd45168083ab22d76dc4730c17decdefc1caaff9763ab22d3496877e"
     },
     {
+      "site": "tools/glibc239_libm_gpu/grade_atan2.py::gpu#0",
+      "file": "tools/glibc239_libm_gpu/grade_atan2.py",
+      "qualname": "gpu",
+      "ordinal": 0,
+      "surface": "tools",
+      "constructor": "compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "gpu",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "(\"--std=c++17\", \"--fmad=true\", \"--ftz=false\")",
+      "options": [
+        "--std=c++17",
+        "--fmad=true",
+        "--ftz=false"
+      ],
+      "options_element_expressions": [
+        "\"--std=c++17\"",
+        "\"--fmad=true\"",
+        "\"--ftz=false\""
+      ],
+      "options_are_literal": true,
+      "text": "image, _ = compile_using_nvrtc(source, (\"--std=c++17\", \"--fmad=true\", \"--ftz=false\"), None, \"atan2_grade.cu\")",
+      "call_sha256": "5e6a7b0ebf6cc1aefc43f4adefcd7a1c5c9183b0d5a54b88209f3c53c6664b27"
+    },
+    {
       "site": "tools/glibc239_libm_gpu/grade_trig.py::gpu#0",
       "file": "tools/glibc239_libm_gpu/grade_trig.py",
       "qualname": "gpu",
@@ -9177,6 +9386,32 @@
       "options_are_literal": true,
       "text": "module = cp.RawModule(code=device_source(), options=(\"-std=c++17\", \"--ftz=false\"))",
       "call_sha256": "4b44abbcbaeaaad075c5dd2545683b59929033708606d2cbd605c1148c6391b7"
+    },
+    {
+      "site": "tools/oracle_libm/grade_erfc.py::gpu#0",
+      "file": "tools/oracle_libm/grade_erfc.py",
+      "qualname": "gpu",
+      "ordinal": 0,
+      "surface": "tools",
+      "constructor": "compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "gpu",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "(\"--std=c++17\", \"--fmad=true\", \"--ftz=false\")",
+      "options": [
+        "--std=c++17",
+        "--fmad=true",
+        "--ftz=false"
+      ],
+      "options_element_expressions": [
+        "\"--std=c++17\"",
+        "\"--fmad=true\"",
+        "\"--ftz=false\""
+      ],
+      "options_are_literal": true,
+      "text": "image, _ = compile_using_nvrtc(source, (\"--std=c++17\", \"--fmad=true\", \"--ftz=false\"), None, \"cr_erfc_grade.cu\")",
+      "call_sha256": "673dac5000962d10e3c13260ec89d1c25af42655fbd53e8cb86083b529c250e6"
     },
     {
       "site": "tools/oracle_libm/grade_tanh.py::gpu#0",
@@ -14493,6 +14728,24 @@
       "call_sha256": "f2b5f7d610b3383b4cbc91a714ed60c9e7cc8c5b136efe33ab489dda68fc9f0a"
     },
     {
+      "site": "woof/core/windfarm_fitch.py::_induction_module#0",
+      "file": "woof/core/windfarm_fitch.py",
+      "qualname": "_induction_module",
+      "ordinal": 0,
+      "surface": "package",
+      "constructor": "compiler.compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "_induction_module",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "MODULE_OPTIONS",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "ptx, _ = compiler.compile_using_nvrtc(",
+      "call_sha256": "130229823b8aaf7370706d852e9b0f662ccb656ead959895bbc3bf054dc85d64"
+    },
+    {
       "site": "woof/core/windfarm_fitch.py::_module#0",
       "file": "woof/core/windfarm_fitch.py",
       "qualname": "_module",
@@ -16505,6 +16758,24 @@
       "call_sha256": "6d014455a3116cd501d396e0b0b641a792c0ed7467734bc57c3fbb5e306e8791"
     },
     {
+      "site": "woof/hex/flood/local_inertial.py::_module#0",
+      "file": "woof/hex/flood/local_inertial.py",
+      "qualname": "_module",
+      "ordinal": 0,
+      "surface": "package",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "_module",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "OPTIONS",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "module = cp.RawModule(code=text, options=OPTIONS)",
+      "call_sha256": "47bae5dbb730fcb25649ca4d357270f60ba78004e8fa09fb1ec8a17e85c02d47"
+    },
+    {
       "site": "woof/hex/gfs_history.py::_fold_binary32#0",
       "file": "woof/hex/gfs_history.py",
       "qualname": "_fold_binary32",
@@ -17535,6 +17806,24 @@
       "call_sha256": "776c51be8a0677b3269ab9429da1cc63b963a031a328a1d66f821800e5439d8f"
     },
     {
+      "site": "woof/hex/mpas_ocean_e3sm/cvmix.py::_module_on#0",
+      "file": "woof/hex/mpas_ocean_e3sm/cvmix.py",
+      "qualname": "_module_on",
+      "ordinal": 0,
+      "surface": "package",
+      "constructor": "compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "_module_on",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "options",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "image, _ = compile_using_nvrtc(module_source(*filter(None, (trig,))), options, None, \"ocn_cvmix_e3sm.cu\")",
+      "call_sha256": "4536ff1c56043a4434aad4a372446b9eac4289c1acc4dc4ed6a60d75f7d66914"
+    },
+    {
       "site": "woof/hex/mpas_ocean_e3sm/diagnostics.py::_module_on#0",
       "file": "woof/hex/mpas_ocean_e3sm/diagnostics.py",
       "qualname": "_module_on",
@@ -17553,6 +17842,42 @@
       "call_sha256": "be23097b0eaddabd461263ce826704b25c012c95fa8c15a224483a7844379181"
     },
     {
+      "site": "woof/hex/mpas_ocean_e3sm/frazil.py::_module_on#0",
+      "file": "woof/hex/mpas_ocean_e3sm/frazil.py",
+      "qualname": "_module_on",
+      "ordinal": 0,
+      "surface": "package",
+      "constructor": "compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "_module_on",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "options",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "image, _ = compile_using_nvrtc(module_source(), options, None, \"ocn_frazil_e3sm.cu\")",
+      "call_sha256": "e289d42c053f7ad2618cc58aa2bfada6b1385b5ee1c98547550eeaa16dcd6733"
+    },
+    {
+      "site": "woof/hex/mpas_ocean_e3sm/land_ice.py::_module_on#0",
+      "file": "woof/hex/mpas_ocean_e3sm/land_ice.py",
+      "qualname": "_module_on",
+      "ordinal": 0,
+      "surface": "package",
+      "constructor": "compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "_module_on",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "options",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "image, _ = compile_using_nvrtc(module_source(), options, None, \"ocn_land_ice_e3sm.cu\")",
+      "call_sha256": "25e7d2b43c994f6ff26dd628daf42c97a34c4f1ddf9a3596d2c7e0b439010cef"
+    },
+    {
       "site": "woof/hex/mpas_ocean_e3sm/split_step.py::_module_on#0",
       "file": "woof/hex/mpas_ocean_e3sm/split_step.py",
       "qualname": "_module_on",
@@ -17569,6 +17894,24 @@
       "options_are_literal": false,
       "text": "image, _ = compile_using_nvrtc(module_source(), options, None,",
       "call_sha256": "b3d20d4b4559e2bd0965d7b4c973e7f8d820ccbba87afc03d2684f77f41125cb"
+    },
+    {
+      "site": "woof/hex/mpas_ocean_e3sm/tides.py::_module_on#0",
+      "file": "woof/hex/mpas_ocean_e3sm/tides.py",
+      "qualname": "_module_on",
+      "ordinal": 0,
+      "surface": "package",
+      "constructor": "compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "_module_on",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "options",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "image, _ = compile_using_nvrtc(module_source(), options, None,",
+      "call_sha256": "38004e3f3d6b12e64448393b41803b2fd31d22985ca45dac27d16756184c60e9"
     },
     {
       "site": "woof/hex/mpas_ocean_e3sm/tracer_advection.py::_module_on#0",
@@ -17931,6 +18274,24 @@
       "call_sha256": "c2d80d027426ddf833a0ba3defcd44b794843e18ab3093d2f979ef7ffd2d23b8"
     },
     {
+      "site": "woof/hex/mpasdiag/nwp_diag_v842.py::NwpDiagnosticsModule.setup#0",
+      "file": "woof/hex/mpasdiag/nwp_diag_v842.py",
+      "qualname": "NwpDiagnosticsModule.setup",
+      "ordinal": 0,
+      "surface": "package",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "setup",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "self.w_mean_kernel = cp.RawKernel(W_MEAN_SOURCE, \"nwp_w_mean_fold\")",
+      "call_sha256": "b5efa0e40f7e2cdd5458157086a598c36cda25ef0228c91ff555d7f41bab0212"
+    },
+    {
       "site": "woof/hex/mpasdiag/nwp_diag_v842.py::RelativeVorticityFold.__init__#0",
       "file": "woof/hex/mpasdiag/nwp_diag_v842.py",
       "qualname": "RelativeVorticityFold.__init__",
@@ -17971,6 +18332,24 @@
       "file": "woof/hex/mpasphys/cam_rad_v842.py",
       "qualname": "_module",
       "ordinal": 0,
+      "surface": "package",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "_module",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "options+('-I'+str(directory),)",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "return cp.RawModule(code=metal_source(),options=options+('-I'+str(directory),))",
+      "call_sha256": "92928d97d5b39cae1975e4e2847bb95c7123ecbb7e49a7e13da42676892e187f"
+    },
+    {
+      "site": "woof/hex/mpasphys/cam_rad_v842.py::_module#1",
+      "file": "woof/hex/mpasphys/cam_rad_v842.py",
+      "qualname": "_module",
+      "ordinal": 1,
       "surface": "package",
       "constructor": "compiler.compile_using_nvrtc",
       "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
@@ -19117,6 +19496,42 @@
       "options_are_literal": false,
       "text": "kern = cp.RawModule(code=_COURANT_SRC).get_function(\"hex_scalar_vertical_courant_ceil\")",
       "call_sha256": "c59330badc196e795062c25bd271e7905f5da16f630cac1b63e258a6a72671e0"
+    },
+    {
+      "site": "woof/hex/sfdda.py::kernels#0",
+      "file": "woof/hex/sfdda.py",
+      "qualname": "kernels",
+      "ordinal": 0,
+      "surface": "package",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "kernels",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "options",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "module = cp.RawModule(code=source, options=options)",
+      "call_sha256": "e572c975167175735f15c5ebba8bf41df94cde42f9c2d9899c51e6eed2fc41fc"
+    },
+    {
+      "site": "woof/hex/sfdda.py::kernels#1",
+      "file": "woof/hex/sfdda.py",
+      "qualname": "kernels",
+      "ordinal": 1,
+      "surface": "package",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "kernels",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "options",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "second = cp.RawModule(code=clock, options=options)",
+      "call_sha256": "748e1a7f7b9d7f078869d26f500be5b464c5930decfd08d085b281d8bba1d1df"
     },
     {
       "site": "woof/hex/stochastic.py::_module#0",
