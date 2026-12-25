@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import tempfile
 
@@ -135,7 +136,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         binary = args.binary or Path(tmp) / "restart_words"
         if not args.binary:
-            libdir = subprocess.run(["nc-config", "--libdir"], text=True, capture_output=True).stdout.strip()
+            libdir = shutil.which("nc-config") and subprocess.run(["nc-config", "--libdir"], text=True, capture_output=True).stdout.strip()
             search = ["-L", libdir, "-C", f"link-arg=-Wl,-rpath,{libdir}"] if libdir else []   # a conda or pixi prefix
             subprocess.run(["rustc", "-O", "--edition=2021", Path(__file__).with_name("restart_words.rs"),
                             *search, "-o", binary], check=True)
