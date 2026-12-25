@@ -108,6 +108,25 @@ CORRECTIONS_V842: Mapping[str, Mapping[str, Any]] = MappingProxyType({
     "OB5": {"slots": {"pbl": ("bl_mynn",)},
             "owners": {"pbl": _PBL_MYNN},
             "breakage": "the downdraft's first condensation call reads an unset cloud water as its first guess"},
+    # OB6 (W09 policy, a read of a word nothing wrote): Noah-MP v5.0's dynamic VIC (config_noahmp_iopt_runsrf = 8,
+    # RunoffSurfaceDynamicVicMod.F90:157 and :234) passes DepthYTmp to RunoffSatExcessDynamicVic before setting it,
+    # and that call's result picks the iteration.  Exact mode keeps the compiler's leftover word; correct mode starts
+    # it at the depth that fills the top layers to saturation, capped at the inflow (the optional Noah-MP v5.0
+    # port's column.TEXT_CORRECTIONS says why).
+    "OB6": {"slots": {"land_surface": ("sf_noahmp",)},
+            "owners": {"land_surface": "hex Noah-MP land-surface port (sf_noahmp)"},
+            "breakage": "under dynamic VIC (iopt_runsrf = 8) and heavy inflow, Noah-MP picks its runoff iteration "
+                        "from an unset depth (the compiler's leftover stack word: zero, the previous call's value or "
+                        "a NaN)"},
+    # RP11: in the same routine's iteration 3, RunoffInfilExcessDynamicVic (RunoffSurfaceExcessDynamicVicMod.F90:77-79)
+    # raises VIC's infiltration-curve base 1 - (inflow - saturation excess)/(max capacity) past its domain: a
+    # negative base, a NaN from powf, and the routine's final MIN then sends all inflow to runoff.  Correct mode
+    # floors the base at 0 (every point at capacity), the routine's own other branch at that point.
+    "RP11": {"slots": {"land_surface": ("sf_noahmp",)},
+             "owners": {"land_surface": "hex Noah-MP land-surface port (sf_noahmp)"},
+             "breakage": "under dynamic VIC (iopt_runsrf = 8) and heavy inflow, Noah-MP's infiltration excess turns "
+                         "NaN where the inflow left after saturation excess exceeds the largest point capacity, and "
+                         "the cell then runs off all its inflow"},
     # RP4: refused at resolution, see resolve_namelist (native correct mode refuses it too).
     "RP4": {"slots": {}, "owners": {},
             "breakage": "config_mynn_tkeadvect resets TKE to the never-advected qke_adv every call"},
@@ -730,6 +749,12 @@ def _active_corrections(selectors: Mapping[str, str], options: Mapping[str, Any]
         active.add("RP3")
     if on("pbl") and selectors["pbl"] == "bl_mynn" and options.get("config_mynn_tkeadvect", False):
         active.add("RP4")
+    if on("land_surface") and selectors["land_surface"] == "sf_noahmp":
+        # Dynamic VIC runs only under config_noahmp_iopt_runsrf = 8 (SoilWaterMainMod.F90:150,169), a
+        # &physics_lsm_noahmp option this resolver does not read (Noah-MP's init does), so both findings follow
+        # the scheme: their text sits in RunoffSurfaceDynamicVic and leaves every other option's words unchanged.
+        active.add("OB6")
+        active.add("RP11")
     if interval_seconds(options.get("config_pbl_interval", "none")) is not None and (
             on("pbl") or on("surface_layer") or on("land_surface")):
         active.add("RP6")
