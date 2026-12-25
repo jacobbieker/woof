@@ -9,8 +9,8 @@ releases and is kept as upstream wrote it.
 
 - `woof.hex.flood.crest` kinematic routing, correct mode (the default): new correction CREST-C4 solves each
   cell's kinematic-wave equation to convergence. EF5 stops at an absolute residual of 0.01 (m or m2) after at
-  most 10 iterations, so runoff under about 1 cm per step (5 or 50 mm/h on 5-minute steps) was routed as no flow
-  and lost. Correct-mode kinematic discharge changes; exact mode is EF5's words as before. Opt-in scheme, so no
+  most 10 iterations, so runoff under about 1 cm per step was either routed as no flow and lost (5 or 50 mm/h on
+  5-minute steps) or passed straight through with no storage (0.5 mm/h). Correct-mode kinematic discharge changes; exact mode is EF5's words as before. Opt-in scheme, so no
   default forecast changes.
 - New opt-in `woof.hex.flood.hand`: HAND on the D8 network and HAND inundation depth on the device (CUDA and
   Metal), by EF5's power law (EF5 d71621b9) or FIM's rating curves (NOAA-OWP/inundation-mapping afce9e4e).

@@ -1843,13 +1843,15 @@ PNG it writes carries an `experimental` stamp.
   - CREST-C3: a linear channel cell's depth includes the overland water that arrived this step, where EF5 reads
     it after zeroing it.
   - CREST-C4: the kinematic cell equation is solved to convergence (float64 Newton with bisection on
-    `[0, rhs / (dt/dx)]`, stopping at a step below 2^-40 of q). EF5's `KWRoute::RouteInt` stops at
+    `[0, rhs / (dt/dx)]`, stopping when the step or the bracket is below 2^-40 of its upper end). EF5's `KWRoute::RouteInt` stops at
     `fabs(resError) < 0.01` (m of depth on a hillslope cell, m2 of area on a channel cell) or after 10 iterations
     and clamps a Newton step below 0 to 0, where the residual is the right-hand side. So a step that brings less
-    than 0.01 of water to a cell (4 mm in 5 minutes is 50 mm/h) ends at q = 0 and the water is lost, a small
-    first estimate is kept with no storage, and other solves can be off by up to 0.01. On a synthetic 12-cell
-    chain, 5 and 50 mm/h of runoff over 100 five-minute steps: EF5 routes and stores none of it; correct mode
-    keeps the volume to 1e-7.
+    than 0.01 of water to a cell (4 mm in 5 minutes is 50 mm/h) either ends at q = 0, when Newton overshoots
+    below 0, and the water is lost, or keeps the linearised first estimate, when that already passes the test,
+    and passes the water straight through with no storage. Other solves can be off by up to 0.01. On a synthetic
+    12-cell chain over 200 five-minute steps: at 5 and 50 mm/h EF5 routes and stores none of the runoff; at
+    0.5 mm/h it passes it straight through and its routed plus stored volume is 9 % (hillslope) to 58 % (channel)
+    above the inflow. Correct mode keeps the volume to 2e-7 (the test bound is 1e-5).
 - Kept as EF5 does it, in both modes: a routing fraction keeps its previous value when a walk crosses no time
   (EF5 leaves it unwritten). A basin larger than its flow accumulation is refused, where EF5 writes past its node
   vector.

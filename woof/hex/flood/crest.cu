@@ -258,10 +258,11 @@ __device__ float kw_solve(float seconds, float hor_len, double incoming, float p
 // CREST-C4 (mode bit 2): the same cell equation solved to convergence.  EF5 stops its Newton iteration once
 // |residual| < 0.01 (m of depth on a hillslope cell, m2 of area on a channel cell), whatever the size of the
 // right-hand side, and after at most 10 iterations; a Newton step that lands below 0 is clamped to 0, where the
-// residual is -rhs, so any step that brings less than 0.01 of water stops at q = 0 and that water is lost (the
-// kinematic state holds no storage but alpha q^beta).  Here the root is bracketed in [0, rhs / D] (f(0) = -rhs,
+// residual is -rhs, so a step that brings less than 0.01 of water stops at q = 0 and that water is lost (the
+// kinematic state holds no storage but alpha q^beta), or keeps a first estimate with no storage.  Here the root is bracketed in [0, rhs / D] (f(0) = -rhs,
 // f(rhs / D) = alpha (rhs / D)^beta >= 0), Newton steps that leave the bracket are replaced by bisection, and
-// the solve stops when the step or the bracket is below 2^-40 of q: the float result is the root's rounding.
+// the solve stops when the step or the bracket is below 2^-40 of the bracket's upper end (so the volume error
+// is under 2^-40 of the step's water).
 __device__ float kw_solve_converged(float seconds, float hor_len, double incoming, float prev, float lateral,
                                     float alpha, float beta) {
     const double D = CD_DIV((double)seconds, (double)hor_len);

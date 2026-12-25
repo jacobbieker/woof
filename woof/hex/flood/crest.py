@@ -60,7 +60,8 @@ Two modes.  ``mode="exact"`` reproduces EF5's words (built with g++ on x86-64, t
   depth on a hillslope cell, m2 of area on a channel cell) or after 10 iterations, and clamps a step below 0 to
   0, where the residual is the right-hand side: a step that brings less than 0.01 of water to a cell then ends
   at q = 0 and the water is lost, and any other solve may be off by up to 0.01.  Correct brackets the root in
-  ``[0, rhs / (dt/dx)]`` and runs Newton with bisection in float64 until the step is below 2^-40 of q.
+  ``[0, rhs / (dt/dx)]`` and runs Newton with bisection in float64 until the step or the bracket
+  is below 2^-40 of the bracket's upper end.
 
 Not ported, refused by name: the snow17 snow model, the SAC-SMA, HyMOD and HP water balances, dams, and
 calibration (DREAM, ARS).  Also not ported (no argument reaches them): EF5's parameter-grid multipliers (every
