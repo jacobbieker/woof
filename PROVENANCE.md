@@ -1898,3 +1898,24 @@ PNG it writes carries an `experimental` stamp.
     stage.
 - Not ported: EF5's `VCInundation` (a volume-filling method, not HAND), EF5's distributed parameter grids,
   FIM's int16 millimetre rasters, raster I/O, HUC windows and mosaicking.
+
+## Local-inertial 2-D floodplain routing (opt-in, 2026-12-25)
+
+- **Source**: none. This is woof's own code, written from the published
+  equations: Bates, Horritt and Fewtrell (2010), J. Hydrol. 387, 33-45,
+  eqs. (3) (continuity, p. 34), (11) (momentum, p. 35) and (14) (the
+  adaptive step, p. 36); de Almeida, Bates, Freer and Souvignet (2012), WRR
+  48, W05528 (the q-centred theta weighting); Hunter et al. (2005), Adv.
+  Water Resour. 28, 975-991 (background on adaptive steps only). No
+  LISFLOOD-FP or other GPL source was opened, read or ported. Code:
+  `woof/hex/flood/local_inertial.py` and `local_inertial.cu`.
+- **Reference**: `HostReference` in the same module, in NumPy, with the
+  kernel's operation order. `tools/flood_oracle/local_inertial/gen_cases.py`
+  writes five synthetic rasters and the reference's words to
+  `tests/fixtures/flood/local_inertial/` (no site or event data).
+- **Arithmetic**: float32 or float64, one IEEE rounding per operation,
+  no contraction, subnormals kept. `h^(7/3)` is `(h*h)*cbrt(h)` in
+  binary64 with woof's CORE-MATH cbrt (`cr_cbrt_flt64.cuh`, MIT), rounded
+  once.
+- **Deviations** (correct mode, the default): CI1 and CI2, as listed in
+  `docs/public/FORK.md`. Exact mode has none.
