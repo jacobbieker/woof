@@ -169,6 +169,12 @@ class ForkPVOutput:
         # atm_srk3's end-of-step (and the initial) mpas_reconstruct of the state u into uReconstructX/Y/Z.
         module = self.module
         module.setup(dict(mesh=mesh, state=state, diag=diag), None, self.owner.utils)
+        if module.edge_order is None:
+            # Native's single block holds its edges in first-appearance order over the cells' edgesOnCell
+            # (mpas_block_decomp.F:633-685), not file order; the budget's vertical curl adds each vertex's edge terms
+            # in that local order (mpas_pv_diagnostics.F:1148-1172). THE BREAKAGE THIS PREVENTS (x1.2562 1 h, native
+            # fork inputs replayed): in file order depv_dt_fric differed in about 98,000 of 141,000 words at 30 min.
+            module.set_global_edge_order()
         nc, nz, me = module._sizes()
         ns = cp.int32(mesh['nCellsSolve'])
         u = self._current('state', 'u')
