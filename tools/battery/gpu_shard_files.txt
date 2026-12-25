@@ -2815,6 +2815,8 @@ tests/test_hex_flood_crest_gpu.py
 tests/test_hex_flood_crest_parity.py
 tests/test_hex_flood_diffusive_wave_gpu.py
 tests/test_hex_flood_diffusive_wave_parity.py
+tests/test_hex_flood_hand_gpu.py
+tests/test_hex_flood_hand_parity.py
 tests/test_hex_flood_local_inertial_gpu.py
 tests/test_hex_flood_local_inertial_parity.py
 tests/test_hex_ice_regime.py

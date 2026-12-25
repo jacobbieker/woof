@@ -3812,6 +3812,16 @@ They are host-built networks with device kernels (CUDA and Metal), and nothing i
     coupling tiles, not a large multi-block domain. Thin sheet flow on
     steep slopes (1 %) oscillates, a known limit of the scheme. Free
     outflow is on raster edges only.
+- HAND inundation (`woof.hex.flood.hand.Hand`): height above nearest drainage on the D8 network, and two depth
+  methods. The EF5 method (`depth_power_law`) is from HyDROSLab/EF5 d71621b9 `SimpleInundation` (public domain,
+  the Unlicense): depth = max(alpha Q^beta - HAND, 0) at the drainage cell. The FIM method
+  (`depth_rating_curve`) is the numeric core of NOAA-OWP/inundation-mapping afce9e4e `tools/inundation.py`
+  (Apache-2.0): rating-curve stage by `np.interp`, then depth = stage - HAND, kept from 0.03048 m. Exact mode is
+  word-exact against a g++ build of EF5 and against FIM's numpy core on x86-64, on synthetic grids. Correct mode,
+  the default, carries HAND-C1 (a path that meets no channel has no HAND and stays dry), HAND-C2 (a negative
+  discharge counts as none) and HAND-C3 (a NaN discharge gives no stage on a one-point curve). HAND is computed
+  on the device; both depth methods run on CUDA and Metal with no host copies. Not ported: EF5's
+  `vcinundation`, EF5's parameter grids, FIM's int16 rasters, raster I/O and mosaicking.
 - On hex (`--flood-routing FLOOD.toml`, `woof hex forecast`, WOOF column
   route; `woof.flood_route`, `woof.hex.flood_hex`): after each land-surface
   call the step's surface and underground runoff (`sfcrunoff`, `udrunoff`)
