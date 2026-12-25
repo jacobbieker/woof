@@ -3653,7 +3653,10 @@ class _Rewriter:
     #: forecast on x1.2562 was still building the unit's pipelines after 45
     #: minutes (5 h in one run).  Out of line each of the forecast's three
     #: strict units (the column unit, its WB3+WB5 correct-mode text, the
-    #: reflectivity start) builds cold in about 40 s on an M3 Max.
+    #: reflectivity start) builds cold in about 40 s on an M3 Max, and
+    #: the strict water-budget gates (mpas_wb5_v842 whole columns,
+    #: mpas_wb3_v842 writebacks) give every word of the native build on
+    #: Metal, as on CUDA.
     #: The fast build (its own text: plain operators, lanes over levels)
     #: keeps the default policy.
     INLINE_POLICY_BY_KERNEL_STRICT = {"wsm6_columns": "size", "wsm6_start_radar": "size"}
