@@ -141,7 +141,10 @@ def test_the_start_series_asks_init_source_for_the_minute(tmp_path, monkeypatch)
     monkeypatch.setattr(door.subprocess, "run", run)
     result = door._stage_intermediate_from_table(SimpleNamespace(workers=1), start, _status())
     assert result["files"] == 1
-    (argv,) = calls
+    # An Earth2 source first generates its forecast (acquire, at the hour), then the minute is decoded from it.
+    acquire, argv = calls
+    assert acquire[acquire.index("--stop-after") + 1] == "acquire"
+    assert argv[argv.index("--stop-after") + 1] == "decode"
     assert argv[argv.index("--cycle") + 1] == MINUTE
     assert argv[argv.index("--lead-hours") + 1] == "0"
     receipt = json.loads((Path(start["paths"]["met"]) / "intermediate-receipt.json").read_text())
