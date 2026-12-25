@@ -626,7 +626,8 @@ df64-seeded division and square root) and fast (the default, binary64
 libm computed in df64). The WRF regional model runs on a Mac, and so
 does the hex model, including its MPAS v8.4.2 suite route (R2); the hex
 helper libraries are built from source on macOS: `pixi run -e mlx build-bridges`
-builds every Rust bridge (the native build, the hex helpers and the
+builds every Rust bridge (the native build, the hex helpers, among them the
+GSL drag's orographic statistics generator `rw_hex_ugwp_oro`, and the
 system-netcdf `rw_mpas_stream` and `rw_mpas_physics_pool`, linked against the
 environment's libnetcdf) into the gitignored `target/` dirs the doors search.
 A parity ledger
@@ -634,6 +635,28 @@ A parity ledger
 gap by name. Design and details:
 [docs/dev/mlx-backend.md](../dev/mlx-backend.md); limits are under
 "Limitations of the MLX backend" below.
+
+#### The GSL drag's orographic statistics from a source checkout
+
+A GSL drag run (`config_gwdo_scheme='bl_ugwp_gwdo'`: `rrfs_v2_dev`,
+`hrrrv5` and the other RRFS-shape suites) on a mesh RRFS publishes no
+`<mesh>.ugwp_oro_data.nc` for has its twenty statistics (var2d, con, oa1-4,
+ol1-4 at large and small scale) made by `woof.hex.ugwp_oro` with the generator
+`rw_hex_ugwp_oro`. That generator came only in the Linux helper archive, so on
+a source checkout, every Mac among them, such a run stopped with
+"rw_hex_ugwp_oro is not installed". Its source is now in `rust/ugwp-oro`,
+copied byte for byte from gpuwm-hex 0.4.14 (Apache-2.0; its crates.io
+dependencies are MIT/Apache-2.0, listed in `rust/PROVENANCE.md`), and
+`pixi run build-bridges` builds it. It is host code (Rust, every core): no
+GPU and no backend difference. A build from source writes the published
+Linux helper's words: 51,240 of 51,240 on the x1.2562 mesh, and
+`components/hex/tests/test_ugwp_oro.py` holds them on a synthetic terrain.
+It reads the 30-arc-second GMTED2010 terrain the static already reads
+(`topo_gmted2010_30s`, from `woof fetch-geog`); no new dataset. The method is
+unchanged (`hex-ugwp-oro/1`, documented in
+`components/hex/docs/physics-suites.md`); it is not MPAS-A v8.4.2's own
+`init_atmosphere` method, and on coarse meshes its large-scale set is weaker
+than MPAS-A's.
 
 ### A host (CPU) backend
 
