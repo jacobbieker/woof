@@ -85,3 +85,14 @@ oracle under gdb.  The translation carries that word (translate.py DYNAMIC_VIC_W
 ``min(RunoffSurface, SoilSfcInflowMean)`` as gfortran's minss does (the inflow is returned), and gives glibc's
 negative NaN for powf of a negative base (noahmp_v5_math_device.cuh).  Reproduce with ``glue_case.py ... --option
 iopt_runsrf=8 --rain-scale 10`` (or ``--wrf-hydro``) and replay.py.
+
+That is exact mode.  Correct mode (woof's default on the suite route) applies two findings there, compiled as text
+substitutions of the translation (`woof_noahmp_v5/column.py` TEXT_CORRECTIONS, which gives the reasoning; the suite
+table's sf_noahmp entry declares them, and `--physics-correct-skip OB6,RP11` drops them).  OB6 starts DepthYTmp, before
+each of the two calls, at min(WaterDepthMax - WaterDepthInit, WaterInSoilSfc).  RP11 floors the base of iteration 3's
+infiltration curve at 0, so that powf never sees a negative base.  With both, no NaN arises in dynamic VIC, so the
+minss select and glibc's negative-base powf word are not reached in correct mode.  The RRFS fork route declares
+neither (its correct mode keeps the fork's words).  `glue_case.py --correct OB6 --correct RP11` runs a correct-mode
+case, and `tests/test_noahmp_v5_correct_mode.py` holds the device's words to the host build's
+(`tests/correct_mode_words.json`; regenerate with `WOOF_BACKEND=host python
+optional/noahmp_v5/tests/test_noahmp_v5_correct_mode.py`).

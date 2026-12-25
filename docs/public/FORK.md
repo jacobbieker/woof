@@ -2324,6 +2324,18 @@ Evidence so far:
   and padding are untouched, a vertically uniform scalar conserves under the
   horizontal diffusion, and scalar and TKE tendencies are formed at dynamics
   substep 1 and held, as MPAS LES forms them.
+- A dry convective boundary layer against the WRF route
+  (`woof/verify/cases/hex_km5_cbl.py`; hex on a small sphere, WRF on a
+  periodic grid, the same sounding and prescribed surface, 2 h at dx 4 km and
+  1 km). The horizontal means agree: theta within 0.012 K below 2 km, PBL
+  height within 1.1 m (about 905 m), TKE and K maxima within 1 %. Over 2 h,
+  hex gains 1.8-2.0 % less integrated heat than WRF; that gap is not
+  resolved. The flux alone gives 620 K m; hex gains 616 K m and WRF 627 K m.
+  The numbers are in `docs/hex-km5.md`, item 4.
+- 1 h forecasts on x1.2562 through the door (CUDA, aero, 2026-12-24), with
+  the frame built by its real constructor. Both the MPAS suite route and the
+  ArWen column route completed; the runs are recorded in #1850 and #1852.
+  TKE stayed finite and non-negative.
 
 Refused: exact mode, a running PBL scheme, `--les-surface specified` and its
 flux and drag flags (the closure reads ust, hfx, qfx, br, rmol and wspd from
@@ -2334,7 +2346,7 @@ and `varying` are accepted and mean the same here. Scalars are always mixed;
 Not yet shown:
 - a forecast run through the door, the ArWen driver or the MPAS suite runtime
   (the frame's construction and those hooks are not exercised by a test);
-- a whole-run comparison with the WRF route.
+- a comparison with the WRF route on real-data or sloped meshes.
 
 ### Hex initial and boundary conditions from AIFS archives (opt-in)
 
@@ -3186,7 +3198,8 @@ offset; it is not changed. Words:
 Where the pinned MPAS source reads outside an array, or a word nothing wrote, hex no longer carries the read
 ("native-defect parity"). Exact mode keeps the upstream read and refuses where it leaves the allocation; correct
 mode (the default) refuses the truly undefined cases, zeroes scratch that a poison test shows is never consumed
-(`WOOF_SCRATCH_POISON=ff` and `=00` give the same words), and defines a value elsewhere (findings OB1-OB5).
+(`WOOF_SCRATCH_POISON=ff` and `=00` give the same words), and defines a value elsewhere (findings OB1-OB6; OB6, the
+optional Noah-MP v5.0 port's dynamic VIC depth, is under that entry).
 This change has no default word changes. It refuses, with `ConfigurationRefusal` or `UndefinedReadRefusal`:
 `aer_opt` outside 0-3 (`module_ra_rrtmg_sw.F:9331-9335`); a YSU column whose top is below 500 m (`get_pblh`
 walks past `kte`, `bl_ysu.F90:1625,1655,1673`); GF shallow closure above 9 (`xff_shal` has 9 words,
@@ -7356,6 +7369,28 @@ carry none of the following. Each is off until selected:
   and hands back the infiltration excess, soil drainage and tile drainage,
   graded word for word against that build of MPAS's own code. Without the
   package `--wrf-hydro` still couples Noah only.
+  Correct mode (the default) applies two findings in the port's dynamic VIC
+  runoff (`iopt_runsrf = 8`); exact mode keeps gfortran's words, and
+  `--physics-correct-skip OB6,RP11` turns them off. OB6:
+  RunoffSurfaceDynamicVic passes DepthYTmp to its first saturation-excess call
+  before setting it, on both branches where the inflow exceeds the point
+  infiltration capacity, and that call picks the iteration. Exact mode keeps
+  the word gfortran's stack frame leaves there (+0, the previous call's value,
+  or a NaN on later substeps). Correct mode starts it at the depth that fills
+  the top layers to saturation, capped at the inflow, which is the value the
+  sibling branch sets before the same call (+0 would make that call return 0
+  for every cell). RP11: iteration 3's infiltration excess raises
+  1 - (inflow - saturation excess)/(max point capacity) to b+1, which is
+  negative past the curve's domain. powf then gives a NaN, and the routine's
+  final MIN turns it into "all inflow runs off". Correct mode floors the base
+  at 0, which is the routine's own other branch at that point. With both
+  findings no NaN arises in dynamic VIC. On x1.2562 128-cell heavy-inflow
+  cases (rain x10, or a WRF-Hydro ponded head; 20 steps), correct mode
+  changes 30-74 of 128 cells. Summed surface runoff changes by -1.1 % to
+  +0.3 %, and soil moisture by up to 0.08 m3/m3 in a cell. Every other option
+  row (the 51-row matrix) keeps gfortran's words in both modes. The RRFS fork
+  route declares no Noah-MP finding, so its correct mode keeps the fork's
+  words.
 - WRF routines that are not freely licensed come from your own WRF tree
   (`WOOF_WRF_SOURCE`).
 - GEM-15 terrain is CC-BY-4.0 and needs its attribution.

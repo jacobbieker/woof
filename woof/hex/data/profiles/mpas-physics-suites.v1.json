@@ -2343,7 +2343,9 @@
             "bind": "bind_forecast",
             "call": "forecast_callback",
             "corrections": [
-              "RP6"
+              "RP6",
+              "OB6",
+              "RP11"
             ]
           }
         }

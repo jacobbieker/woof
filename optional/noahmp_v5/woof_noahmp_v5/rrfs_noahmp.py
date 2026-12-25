@@ -56,7 +56,8 @@ def initialize(framework) -> None:
     """init_lsm_noahmp on the ported RRFS framework (FrameworkInitializationRRFS.physics_init)."""
     tree = tree_for(framework.session.config)
     # the fork's noahmp_init (noahmpinit.F:282): dtbl = the clock's time step
-    binding.initialize(framework, tree=tree, dt=np.float32(float(framework.native.clock_state.dt)))
+    # and no v8.4.2 finding (OB6 included): the fork rows declare none, so its correct mode keeps the fork's words
+    binding.initialize(framework, tree=tree, dt=np.float32(float(framework.native.clock_state.dt)), corrections=())
 
 
 bind_forecast = binding.bind_forecast
