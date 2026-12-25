@@ -36,6 +36,7 @@ Arrays on a :class:`D8Grid` (host numpy, one entry per node unless noted):
 ``hor_len``           float32    length (m) from the cell to its downstream cell (EF5 ``GetLen`` for the direction)
 ``area``              float32    cell area (km2)
 ``contrib_area``      float32    upstream area including the cell (km2), summed in EF5's order
+``dem``               float32    the ``(ny, nx)`` elevation raster as given (not per node; EF5's ``g_DEM``)
 ``children_ptr``      int64      CSR offsets (n + 1) into ``children``
 ``children``          int64      each node's upstream neighbours, in DESCENDING index (EF5's kinematic order)
 ``level_ptr``         int64      CSR offsets (levels + 1) into ``level_nodes``
@@ -118,6 +119,7 @@ class D8Grid:
         missing |= code == 0
         code[missing] = 0
         self.codes, self.missing = code, missing
+        self.dem = dem.copy()
         self.cell_size, self.projection = float(cell_size), projection
         sn, ew, diag, area = _lengths(projection, cell_size, top, ny)
 
