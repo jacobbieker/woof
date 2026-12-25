@@ -227,7 +227,7 @@ def mesh_radius(mesh) -> float:
 
 def build(level=4, zoom=1.0, *, nz=40, ztop=5 * H, dt=0.1, sub_steps=8,
           smagorinsky=True, radius=RADIUS, balanced=True, stratification="isothermal", kernel_cache=None,
-          n_scalars=1):
+          n_scalars=1, monotonic=False):
     """``(mesh, driver, frames)``: the resident driver with the solid-body
     wind ``U_REF cos(lat)`` everywhere.
 
@@ -240,7 +240,12 @@ def build(level=4, zoom=1.0, *, nz=40, ztop=5 * H, dt=0.1, sub_steps=8,
     as 1/R.
 
     ``stratification`` is ``"isothermal"`` (stable) or ``"neutral"``
-    (:func:`_case_state`); ``n_scalars`` rows of scalars, all zero."""
+    (:func:`_case_state`); ``n_scalars`` rows of scalars, all zero.
+
+    ``monotonic`` is ``config_monotonic`` (MPAS's default is true; these cases carry no scalar, so they run
+    the unlimited transport).  A case that puts a tracer in a row needs it on: the dycore lane zeroes negative
+    mixing ratios after the transport (atm_srk3, as MPAS's physics builds do), so the unlimited scheme's
+    undershoots next to a sharp plume come back as mass the row gains."""
     from woof.hex.config_v841 import V841DryDycoreConfig
     from woof.hex.cuda_driver import CudaDryDycoreDriver
     from woof.hex.driver import TerrainMetrics
@@ -268,7 +273,7 @@ def build(level=4, zoom=1.0, *, nz=40, ztop=5 * H, dt=0.1, sub_steps=8,
     vertical = replace(case.vertical_grid, **runtime_vertical_vectors(case.vertical_grid))
     options = dict(config_dt=dt, config_number_of_sub_steps=sub_steps,
                    config_dynamics_split_steps=3, config_split_dynamics_transport=True,
-                   config_monotonic=False, config_positive_definite=False,
+                   config_monotonic=bool(monotonic), config_positive_definite=False,
                    config_apvm_upwinding=0.5, config_xnutr=0.2, config_zd=0.6 * ztop)
     if smagorinsky:
         options.update(config_horiz_mixing="2d_smagorinsky",
