@@ -3693,6 +3693,31 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   step splits at the coupling time on adaptive clocks.
 - Details: [docs/coupling/WRF-HYDRO-NEMO.md](../coupling/WRF-HYDRO-NEMO.md).
 
+### Flood and river routing schemes (opt-in)
+
+- Diffusive-wave channel routing on a reach network
+  (`woof.hex.flood.diffusive_wave.DiffusiveWaveNetwork`): a port of
+  `diffnw` from NOAA-OWP/t-route's `src/kernel/diffusive/diffusive.f90`
+  (Apache-2.0, pin `12a8eae0cdfed437143c590659fa7077605a5e70`), with its
+  synthetic trapezoid and compound-floodplain cross sections, adaptive
+  internal step and normal-depth or given-depth outlet. One step is one
+  `diffnw` call; state stays on the device.
+  - Exact mode gives the words of a gfortran `-O2` build of the pinned file
+    on x86-64 (`tools/flood_oracle/diffusive_wave`). It refuses networks
+    where the source reads a word it never wrote (a reach longer than the
+    last reach) or shares one given-depth series between outlets.
+  - Correct mode (the default) fixes three things: C1, each reach's
+    initial water surface is floored at its own bottom node, not at a node
+    of the last reach; C2, the first outlet depth uses `abs(Q)` as later
+    steps do; C3, a given outlet depth is added to each outlet's own bed.
+  - CUDA and Metal (binary64 soft-float) are word-exact with the oracle,
+    as is the host lane. One block walks the topological levels, one
+    thread per reach.
+  - Not ported, refused by name: natural bathymetry, the refactored
+    hydrofabric crosswalk, streamflow data assimilation, the upstream
+    boundary series (`ubcd`) and time series with more than one row inside
+    a step. Not yet coupled to a hex run.
+
 ### Noah-MP follows WRF 4.7.1's submodule (e5c0859), at the user's request
 
 This is not a default change: the default
