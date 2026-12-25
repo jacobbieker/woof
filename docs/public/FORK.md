@@ -3763,11 +3763,11 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
 
 - Local-inertial 2-D floodplain routing on a regular raster
   (`woof.hex.flood.local_inertial.LocalInertial`): woof's own code,
-  written from Bates, Horritt and Fewtrell (2010, J. Hydrol. 387, eqs. 11
-  and 12) and de Almeida et al. (2012, WRR 48, W05528). No LISFLOOD-FP
+  written from Bates, Horritt and Fewtrell (2010, J. Hydrol. 387, eqs. 3,
+  11 and 14) and de Almeida et al. (2012, WRR 48, W05528). No LISFLOOD-FP
   or other GPL source was used. It takes a DEM, Manning n, a mask and
   a per-cell source rate in m/s. Edges are closed, or free outflow at a
-  given normal-depth slope. Each `step(source, dt)` runs eq. (12)
+  given normal-depth slope. Each `step(source, dt)` runs eq. (14)
   substeps until `dt`, as one single-block launch with no host read.
   - Exact mode is the 2010 equations as published (theta = 1, no depth
     limiter). Correct mode (the default) adds CI1, de Almeida's
