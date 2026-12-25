@@ -13,6 +13,10 @@ releases and is kept as upstream wrote it.
   New keys `fire_nest_check` (`"warn"` by default, `"refuse"`, `"off"`) and `fire_nest_check_wind` (m/s; 0 reads
   the starting wind). Before, such a run died mid-run with `FireBoundaryReached`. It reads only: no run's words
   change.
+- New opt-in `woof.hex.flood.hand`: HAND on the D8 network and HAND inundation depth on the device (CUDA and
+  Metal), by EF5's power law (EF5 d71621b9) or FIM's rating curves (NOAA-OWP/inundation-mapping afce9e4e).
+  Word-exact against both in exact mode. Corrections HAND-C1 to HAND-C3 are on in correct mode, the default. No
+  default change.
 - New opt-in `woof.hex.flood.crest`: EF5's CREST water balance with kinematic-wave and linear-reservoir routing
   on the device (CUDA and Metal), on the shared D8 network `woof.hex.flood.d8`. Word-exact against EF5 d71621b9 in
   exact mode. Corrections CREST-C1 to CREST-C3 are on in correct mode, the default. No default change.

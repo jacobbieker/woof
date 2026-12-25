@@ -12,7 +12,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 RUST = REPO / "rust"
 
-#: Every file of the two crates in gpuwm_hex-0.4.14.tar.gz (rust/PROVENANCE.md).
+#: Every file of the three crates in gpuwm_hex-0.4.14.tar.gz (rust/PROVENANCE.md).
 VENDORED = {
     "host-prep": ("Cargo.lock", "Cargo.toml", "README.md", "src/main.rs"),
     "physics-tables": (".gitignore", "Cargo.lock", "Cargo.toml", "src/bin/ruc_table_decode.rs",
@@ -20,6 +20,20 @@ VENDORED = {
                        "src/bin/table_decode.rs", "src/bin/table_schema.rs", "src/bin/tempo_table_compute.rs",
                        "src/bin/tempo_table_init.rs", "src/lookup_decode.rs", "src/own_gamma.rs",
                        "src/rrtmg_sw_tables.rs"),
+    "ugwp-oro": ("Cargo.lock", "Cargo.toml", "src/main.rs"),
+}
+
+#: The crates that build with the Rust standard library alone.
+STANDARD_LIBRARY_ONLY = ("host-prep", "physics-tables")
+
+#: ugwp-oro's crates.io closure (its Cargo.lock) and each crate's licence, as rust/PROVENANCE.md records them.
+UGWP_ORO_CLOSURE = {
+    "crossbeam-deque": "MIT OR Apache-2.0", "crossbeam-epoch": "MIT OR Apache-2.0",
+    "crossbeam-utils": "MIT OR Apache-2.0", "either": "MIT OR Apache-2.0", "itoa": "MIT OR Apache-2.0",
+    "memchr": "Unlicense OR MIT", "proc-macro2": "MIT OR Apache-2.0", "quote": "MIT OR Apache-2.0",
+    "rayon": "MIT OR Apache-2.0", "rayon-core": "MIT OR Apache-2.0", "serde": "MIT OR Apache-2.0",
+    "serde_core": "MIT OR Apache-2.0", "serde_derive": "MIT OR Apache-2.0", "serde_json": "MIT OR Apache-2.0",
+    "syn": "MIT OR Apache-2.0", "unicode-ident": "(MIT OR Apache-2.0) AND Unicode-3.0", "zmij": "MIT",
 }
 
 
@@ -39,12 +53,26 @@ def test_the_vendored_crates_are_whole_and_carry_their_licence():
 
 
 def test_the_crates_use_the_standard_library_only():
-    for crate in VENDORED:
+    for crate in STANDARD_LIBRARY_ONLY:
         manifest = tomllib.loads((RUST / crate / "Cargo.toml").read_text())
         assert manifest["package"]["license"] == "Apache-2.0"
         assert not manifest.get("dependencies"), crate
         lock = tomllib.loads((RUST / crate / "Cargo.lock").read_text())
         assert [row["name"] for row in lock["package"]] == [manifest["package"]["name"]]
+
+
+def test_the_statistics_generator_pulls_only_recorded_permissive_crates():
+    manifest = tomllib.loads((RUST / "ugwp-oro" / "Cargo.toml").read_text())
+    assert manifest["package"]["license"] == "Apache-2.0"
+    assert set(manifest["dependencies"]) == {"rayon", "serde_json"}
+    lock = tomllib.loads((RUST / "ugwp-oro" / "Cargo.lock").read_text())
+    assert {row["name"] for row in lock["package"]} - {"hex-ugwp-oro"} == set(UGWP_ORO_CLOSURE)
+    provenance = (RUST / "PROVENANCE.md").read_text()
+    for row in lock["package"]:
+        if row["name"] != "hex-ugwp-oro":
+            assert row["version"] in provenance, row["name"]
+            assert UGWP_ORO_CLOSURE[row["name"]] in provenance, row["name"]
+    assert "redistributes" in provenance and "topo_gmted2010_30s" in provenance
 
 
 def test_the_doors_look_where_the_build_script_writes():
@@ -53,8 +81,10 @@ def test_the_doors_look_where_the_build_script_writes():
     assert resources_build._source_crate() == RUST / "physics-tables" / "Cargo.toml"
     source = (REPO / "woof" / "hex" / "drivers" / "contract_hostprep.py").read_text()
     assert 'root / "rust/host-prep/target/release/hex_contract_hostprep"' in source
+    ugwp = (REPO / "woof" / "hex" / "ugwp_oro.py").read_text()
+    assert 'here.parents[2] / "rust/ugwp-oro/target/release" / name' in ugwp
     script = (REPO / "tools" / "build_hex_helpers.sh").read_text()
-    for needle in ('rust/$crate/Cargo.toml', "host-prep physics-tables", "--locked",
+    for needle in ('rust/$crate/Cargo.toml', "host-prep physics-tables ugwp-oro", "--locked",
                    "--bin rw_mpas_physics_pool"):
         assert needle in script
     built = resources_build._engine_pool_reader()
