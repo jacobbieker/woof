@@ -142,6 +142,10 @@ def _seam(tmp_path, config):
     seam = attach(driver, cells, config=config, start_time=datetime(2026, 1, 1),
                   output_dir=tmp_path / "out")
     assert driver.flood_routing is seam
+    from woof import backend
+    from woof.hex.flood_hex import DEVICE_BACKENDS
+    # on a GPU backend the exchange runs on the device, as WRF-Hydro's on hex does
+    assert (seam.device is not None) == (backend.active() in DEVICE_BACKENDS)
     return seam, fields, cells
 
 
