@@ -1151,3 +1151,83 @@ def test_sm86_images_are_selectable_and_the_supplement_is_exact_compiler_bound(t
     assert held.select("hexcore.test", "source", ["--fmad=false"], "sm_80") == (None, "architecture_mismatch")
     monkeypatch.setattr(aot, "supplement_path", lambda identity: tmp_path / "none.json")
     assert aot.supplement_rows({"compiler": "test"}) == []
+
+
+#: The strict RRFS MYNN-EDMF c6d08709 request on an sm_86 card, run in a fresh strict process: the shipped sm86hex
+#: pack must hold its image (argv[1] "select": host only), and build_mynnedmf_image must take it from the pack
+#: without calling NVRTC (argv[1] "load": needs CuPy, no device).
+_MYNNEDMF_SM86 = r'''
+import hashlib, json, sys, tempfile
+from pathlib import Path
+from woof.hex.cuda_backend import aot
+from woof.hex.kernel_pack import compiler_of
+from woof.hex.mpasphys import resources_build as rb
+packs = sorted((Path(aot.__file__).resolve().parents[2] / "data" / "kernel-packs").glob("sm86hex-*.json.xz"))
+rb._image_target = lambda xp=None: "sm_86"
+real_direct = aot.direct_image
+seen = {}
+def capture(source, options, arch, *, filename="kern.cu"):
+    seen.update(source=source, options=options, arch=arch, filename=filename)
+    if sys.argv[1] == "select":
+        raise KeyboardInterrupt
+    return real_direct(source, options, arch, filename=filename)
+aot.direct_image = capture
+held = []
+for path in packs:
+    pack = aot.Pack(path, identity=compiler_of(path))
+    held.append(pack)
+if sys.argv[1] == "load":
+    from cupy.cuda import compiler
+    def no_nvrtc(*args, **kwargs):
+        raise AssertionError("NVRTC was called: the sm86hex pack does not hold this request")
+    compiler.compile_using_nvrtc = no_nvrtc
+    aot.Pack = lambda *args, **kwargs: held[0]
+with tempfile.TemporaryDirectory() as cache:
+    try:
+        built = rb.build_mynnedmf_image(Path(cache), module="rrfs.bl_mynnedmf_c6d08709", log=lambda _: None)
+        image = Path(built["image"])
+        result = {"entry": image.parent.name, "image_sha256": hashlib.sha256(image.read_bytes()).hexdigest()}
+    except KeyboardInterrupt:
+        result = {}
+key = "nvrtc.direct." + aot.source_hash(seen["source"])
+rows = []
+for pack in held:
+    row, reason = pack.select(key, seen["source"], aot.effective_options(seen["options"]), seen["arch"],
+                              metadata=aot.direct_metadata(seen["filename"]))
+    rows.append(row["cubin_sha256"] if row else reason)
+print(json.dumps(dict(result, rows=rows, arch=seen["arch"], filename=seen["filename"])))
+'''
+
+
+def _mynnedmf_sm86(mode):
+    import sys
+    from pathlib import Path
+    env = {key: value for key, value in os.environ.items()
+           if key not in ("WOOF_HEX_AOT", "WOOF_HEX_AOT_PACK", "GPUWM_WRF_EXACT")}
+    env.update(WOOF_HEX_NUMERICS="strict", GPUWM_NUMERICS="strict", CUDA_VISIBLE_DEVICES="-1")
+    result = subprocess.run([sys.executable, "-c", _MYNNEDMF_SM86, mode], env=env, text=True, capture_output=True,
+                            cwd=Path(__file__).resolve().parents[3], timeout=600)
+    assert result.returncode == 0, result.stderr[-4000:]
+    return json.loads(result.stdout.strip().splitlines()[-1])
+
+
+def test_the_sm86hex_pack_holds_the_strict_rrfs_mynnedmf_c6d08709_image():
+    """THE BREAKAGE: hrrrv5 at its rrfs-44c0849 pin set in strict numerics compiled the MYNN-EDMF c6d08709 image through
+    NVRTC at its first use on an sm_86 card, and that one compile needs more than 42 GB of host memory (OOM-killed at
+    a 42 GB cap on a 62 GB host, 2026-12-25). The release packs hold it for sm_89/90/100/120 only; the sm86hex
+    supplement holds it for sm_86. A stale pack (any edit to the unit, its maths headers or its options) fails here:
+    rebuild with tools/build_sm86_pack.py --hex (docs/public/FORK.md, "sm_86 kernel images")."""
+    found = _mynnedmf_sm86("select")
+    assert found["arch"] == "sm_86" and found["filename"] == "rrfs_mynnedmf.cu"
+    assert found["rows"] and all(len(r) == 64 for r in found["rows"]), (
+        f"stale sm86hex pack for the strict MYNN-EDMF c6d08709 request: {found['rows']}")
+
+
+def test_the_strict_rrfs_mynnedmf_c6d08709_sm86_image_loads_from_the_pack_without_nvrtc():
+    """build_mynnedmf_image (the physics-resources loader) writes the pack's image into its cache entry for the same
+    source, options and target, and never calls NVRTC: the bytes are the pack row's."""
+    pytest.importorskip("cupy")
+    found = _mynnedmf_sm86("load")
+    # <source sha256[:16]>-sm_86-<options sha256[:12]>: the strict options' entry, as the forecast's first use names it
+    assert found["entry"].endswith("-sm_86-37b90f8f4c32"), found["entry"]
+    assert found["image_sha256"] == found["rows"][0]
