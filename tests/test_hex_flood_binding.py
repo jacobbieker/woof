@@ -1,0 +1,177 @@
+"""The opt-in flood and river routing bound to the hex land surface (woof.flood_route, woof.hex.flood_hex).
+
+Checked here, on a synthetic spherical Voronoi mesh and a made-up routing domain (no site data):
+
+* the door: the ``[flood_routing]`` table is checked and refused by name, the launch scope sets and restores
+  the environment, and an ensemble is refused;
+* the default: without ``--flood-routing`` nothing attaches and the column driver carries no seam;
+* each bound scheme: the runoff the seam hands over is the cells' covered runoff volume (to binary64
+  rounding), the scheme's state stays finite, the output files and the receipt are written.
+"""
+from __future__ import annotations
+
+import os
+from datetime import datetime
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+cp = pytest.importorskip("cupy")
+
+RADIUS = 6371229.0
+NY, NX, D, LAT0, LON0 = 4, 5, 0.25, 10.0, 20.0
+
+
+def _mesh(n=3000, seed=4):
+    from scipy.spatial import SphericalVoronoi
+    rng = np.random.default_rng(seed)
+    points = rng.standard_normal((n, 3))
+    lat, lon = np.radians(rng.uniform(9.5, 11.5, 1500)), np.radians(rng.uniform(19.5, 21.8, 1500))
+    points = np.vstack([points, np.stack([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], 1)])
+    points /= np.linalg.norm(points, axis=1, keepdims=True)
+    sv = SphericalVoronoi(points)
+    sv.sort_vertices_of_regions()
+    counts = np.array([len(r) for r in sv.regions])
+    on_cell = np.full((len(points), counts.max()), -1, np.int64)
+    for i, region in enumerate(sv.regions):
+        on_cell[i, :len(region)] = region
+    la = lambda xyz: np.arcsin(np.clip(xyz[:, 2], -1, 1))  # noqa: E731
+    lo = lambda xyz: np.arctan2(xyz[:, 1], xyz[:, 0])  # noqa: E731
+    arrays = {"latCell": la(points), "lonCell": lo(points), "latVertex": la(sv.vertices),
+              "lonVertex": lo(sv.vertices), "nEdgesOnCell": counts, "verticesOnCell": on_cell}
+    return SimpleNamespace(arrays=arrays, n_cells=len(points), attrs={"sphere_radius_m": RADIUS})
+
+
+def _corners():
+    return np.meshgrid(LAT0 + D * np.arange(NY + 1), LON0 + D * np.arange(NX + 1), indexing="ij")
+
+
+def _write_domain(path, variables):
+    from netCDF4 import Dataset
+    lat, lon = _corners()
+    with Dataset(path, "w") as ds:
+        ds.createDimension("ny1", NY + 1)
+        ds.createDimension("nx1", NX + 1)
+        ds.createDimension("ny", NY)
+        ds.createDimension("nx", NX)
+        for name, value in (("lat_corner", lat), ("lon_corner", lon)):
+            ds.createVariable(name, "f8", ("ny1", "nx1"))[...] = value
+        for name, value in variables.items():
+            value = np.asarray(value)
+            if value.shape == (NY, NX):
+                dims = ("ny", "nx")
+            else:
+                ds.createDimension(f"n_{name}", value.size)
+                dims = (f"n_{name}",)
+            ds.createVariable(name, value.dtype, dims)[...] = value
+    return path
+
+
+def _diffusive_domain(tmp_path):
+    from tools.flood_oracle.diffusive_wave.gen_cases import network
+    net = network([5, 4, 6], [2, 2, -1], seed=3)
+    offsets = net["reach_node_offsets"]
+    upper = [n for r in range(3) for n in range(offsets[r], offsets[r + 1] - 1)]   # never a bottom node
+    node = np.array([upper[k % len(upper)] for k in range(NY * NX)], np.int32).reshape(NY, NX)
+    node[0, 0] = -1                                                                  # a cell draining nowhere
+    variables = {f"network_{k}": v for k, v in net.items()}
+    variables["node_of_cell"] = node
+    return _write_domain(tmp_path / "domain.nc", variables), node
+
+
+def _config(tmp_path, scheme, domain, **extra):
+    lines = ["[flood_routing]", f'scheme = "{scheme}"', f'domain = "{domain}"',
+             *(f"{k} = {v!r}".replace("'", '"').replace("True", "true").replace("False", "false")
+               for k, v in extra.items())]
+    path = tmp_path / "flood.toml"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def test_the_table_is_checked_and_refused_by_name(tmp_path):
+    from woof.flood_route import read_config
+    domain = tmp_path / "d.nc"
+    ok = read_config(_config(tmp_path, "crest", "d.nc", hand=True, output_interval_minutes=30))
+    assert ok == {"scheme": "crest", "mode": "correct", "hand": True, "output_interval_minutes": 30.0,
+                  "domain": str(domain.resolve())}
+    for extra, match in (({"scheme": "kinematic"}, "scheme"), ({"mode": "fast"}, "mode"),
+                         ({"hand": "yes"}, "hand"), ({"output_interval_minutes": 0}, "output_interval"),
+                         ({"gauges": "x"}, "unknown")):
+        scheme = extra.pop("scheme", "crest")
+        with pytest.raises(ValueError, match=match):
+            read_config(_config(tmp_path, scheme, "d.nc", **extra))
+    with pytest.raises(ValueError, match="local_inertial"):
+        read_config(_config(tmp_path, "local_inertial", "d.nc", hand=True))
+
+
+def test_the_launch_scope_sets_and_restores_the_environment(tmp_path):
+    from woof.flood_route import ENV_CONFIG, ENV_OUTPUT, configured, launch_scope
+    path = _config(tmp_path, "diffusive_wave", "d.nc")
+    assert configured() is None
+    with launch_scope(path, tmp_path / "out"):
+        assert os.environ[ENV_CONFIG] == str(path.resolve())
+        assert os.environ[ENV_OUTPUT] == str((tmp_path / "out").resolve())
+        assert configured()["scheme"] == "diffusive_wave"
+    assert ENV_CONFIG not in os.environ and ENV_OUTPUT not in os.environ
+    with pytest.raises(NotImplementedError, match="ensemble"), launch_scope(path, members=3):
+        pass
+    with pytest.raises(ValueError, match="without --flood-routing"), launch_scope(None, tmp_path):
+        pass
+
+
+def test_nothing_attaches_by_default():
+    from woof.hex.flood_hex import attach, attach_host, refuse_unwired
+    assert attach_host(SimpleNamespace(), {}, start_time=datetime(2026, 1, 1)) is None
+    driver = SimpleNamespace(fields={})
+    assert attach(driver, None, config=None, start_time=None, output_dir=None) is None
+    assert getattr(driver, "flood_routing", None) is None
+    refuse_unwired("a test path")   # quiet without the option
+
+
+def _seam(tmp_path, config):
+    from woof.hex.flood_hex import attach
+    from woof.hex.hydro_remap import mesh_cells
+    cells = mesh_cells(_mesh())
+    columns = len(cells.area) + 1                    # a regional run's trailing column
+    fields = {name: cp.zeros((1, columns), cp.float32) for name in ("sfcrunoff", "udrunoff")}
+    driver = SimpleNamespace(fields=fields, bldt_seconds=300.0)
+    seam = attach(driver, cells, config=config, start_time=datetime(2026, 1, 1),
+                  output_dir=tmp_path / "out")
+    assert driver.flood_routing is seam
+    return seam, fields, cells
+
+
+def _drive(seam, fields, cells, steps, seed=5):
+    """Accumulate made-up runoff for ``steps`` LSM calls; the host's covered volume per grid cell (m3)."""
+    rng = np.random.default_rng(seed)
+    ex = seam.remap
+    handed = np.zeros(NY * NX)
+    seam.exchange(fields)                            # the first call takes the spin-up's accumulations
+    for _ in range(steps):
+        rate = {name: rng.uniform(0.0, 2.0, fields[name].shape).astype(np.float32) for name in fields}
+        for name in fields:
+            before = cp.asnumpy(fields[name])
+            fields[name] += cp.asarray(rate[name])
+            step = (cp.asnumpy(fields[name]) - before)[0, :len(cells.area)].astype(np.float64)
+            handed += ex.to_grid(step).reshape(-1) * ex.grid_area * 1e-3
+        seam.exchange(fields)
+    return handed
+
+
+def test_diffusive_wave_takes_the_cells_runoff_volume(tmp_path):
+    domain, node = _diffusive_domain(tmp_path)
+    from woof.flood_route import read_config
+    from woof.hex.flood_hex import finish
+    config = read_config(_config(tmp_path, "diffusive_wave", domain.name, output_interval_minutes=10))
+    seam, fields, cells = _seam(tmp_path, config)
+    handed = _drive(seam, fields, cells, steps=4)
+    # every cell's runoff enters the node it drains to; the cell draining nowhere keeps its runoff out
+    want = float(handed[node.reshape(-1) >= 0].sum())
+    taken = float(cp.asnumpy(seam.scheme.inflow_m3))
+    assert want > 0 and abs(taken - want) <= 1e-6 * want
+    out = seam.scheme.output_fields()
+    assert all(bool(cp.all(cp.isfinite(v))) for v in out.values())
+    finish(seam)
+    files = sorted((tmp_path / "out").glob("flood_routing_*.nc"))
+    assert len(files) >= 2 and (tmp_path / "out" / "flood_routing_receipt.json").exists()
