@@ -10,11 +10,11 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 1048,
+  "site_count": 1051,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 70,
     "cupy.RawKernel": 172,
-    "cupy.RawModule": 509,
+    "cupy.RawModule": 512,
     "cupy.ReductionKernel": 26,
     "cupy.cuda.compiler.compile_using_nvrtc": 271
   },
@@ -28,7 +28,7 @@
     "package": {
       "cupy.ElementwiseKernel": 57,
       "cupy.RawKernel": 59,
-      "cupy.RawModule": 240,
+      "cupy.RawModule": 243,
       "cupy.ReductionKernel": 13,
       "cupy.cuda.compiler.compile_using_nvrtc": 181
     },
@@ -16756,6 +16756,60 @@
       "options_are_literal": false,
       "text": "kernel = cp.ReductionKernel(",
       "call_sha256": "6d014455a3116cd501d396e0b0b641a792c0ed7467734bc57c3fbb5e306e8791"
+    },
+    {
+      "site": "woof/hex/flood/crest.py::_module#0",
+      "file": "woof/hex/flood/crest.py",
+      "qualname": "_module",
+      "ordinal": 0,
+      "surface": "package",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "_module",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "OPTIONS",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "module = cp.RawModule(code=source, options=OPTIONS)",
+      "call_sha256": "1e20be966574f732659507ffe98cc29ca626395c518732861e493bc079c4a037"
+    },
+    {
+      "site": "woof/hex/flood/diffusive_wave.py::_module#0",
+      "file": "woof/hex/flood/diffusive_wave.py",
+      "qualname": "_module",
+      "ordinal": 0,
+      "surface": "package",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "_module",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "OPTIONS",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "module = cp.RawModule(code=text, options=OPTIONS)",
+      "call_sha256": "47bae5dbb730fcb25649ca4d357270f60ba78004e8fa09fb1ec8a17e85c02d47"
+    },
+    {
+      "site": "woof/hex/flood/hand.py::_module#0",
+      "file": "woof/hex/flood/hand.py",
+      "qualname": "_module",
+      "ordinal": 0,
+      "surface": "package",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "_module",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "OPTIONS",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "module = cp.RawModule(code=source, options=OPTIONS)",
+      "call_sha256": "1e20be966574f732659507ffe98cc29ca626395c518732861e493bc079c4a037"
     },
     {
       "site": "woof/hex/gfs_history.py::_fold_binary32#0",
