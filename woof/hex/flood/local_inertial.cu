@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // woof's own local-inertial 2-D floodplain routing, written from the
 // published equations only: Bates, Horritt and Fewtrell (2010), J. Hydrol.
-// 387, 33-45, eq. (11) (momentum, semi-implicit friction) and eq. (12) (the
-// adaptive time step); de Almeida, Bates, Freer and Souvignet (2012), WRR 48,
-// W05528 (the q-centred theta weighting).  No GPL source was read or used.
+// 387, 33-45, eq. (11), p. 35 (momentum, semi-implicit friction), eq. (3), p. 34
+// (continuity) and eq. (14), p. 36 (the adaptive time step); de Almeida, Bates, Freer and
+// Souvignet (2012), WRR 48, W05528 (the q-centred theta weighting).  No GPL source was read or used.
 // woof/hex/flood/local_inertial.py documents the scheme, the modes and the
 // NumPy host reference this text matches word for word.
 //
@@ -51,7 +51,7 @@ __device__ __forceinline__ LI_REAL LI_NAME(li_h73)(LI_REAL h) {
     return (LI_REAL)((hd * hd) * uw_cbrt(hd));
 }
 
-// eq. (11) on one interior face: cells a (low side) and b (high side), flux q positive from a to b.
+// Bates 2010 eq. (11) on one interior face: cells a (low side) and b (high side), flux q positive from a to b.
 // qm and qp are the neighbouring faces along the flux direction (CI1 only).
 __device__ __forceinline__ LI_REAL LI_NAME(li_face)(const LI_REAL *par, int correct, LI_REAL dts,
                                                    LI_REAL za, LI_REAL zb, LI_REAL ha, LI_REAL hb,
@@ -69,7 +69,7 @@ __device__ __forceinline__ LI_REAL LI_NAME(li_face)(const LI_REAL *par, int corr
     return num / den;
 }
 
-// eq. (11) on a free-outflow edge face: the water surface falls outward at the given slope (normal depth).
+// Bates 2010 eq. (11) on a free-outflow edge face: the water surface falls outward at the given slope (normal depth).
 // q is the outward flux (>= 0); the result is outward.
 __device__ __forceinline__ LI_REAL LI_NAME(li_free)(const LI_REAL *par, LI_REAL dts, LI_REAL h, LI_REAL q,
                                                    LI_REAL n2, LI_REAL slope) {
@@ -102,7 +102,7 @@ extern "C" __global__ void LI_NAME(li_step)(
     }
     __syncthreads();
     while (true) {
-        // phase 1: the deepest active cell, then eq. (12)
+        // phase 1: the deepest active cell, then Bates 2010 eq. (14)
         LI_REAL local = (LI_REAL)0;
         for (int c = tid; c < n_cell; c += nthreads)
             if (active[c] && h[c] > local) local = h[c];
@@ -221,7 +221,7 @@ extern "C" __global__ void LI_NAME(li_step)(
         }
         __syncthreads();
 
-        // phase 5: continuity, the running maximum, and the volume that left through free edges
+        // phase 5: continuity (Bates 2010 eq. (3)), the running maximum, and the volume that left through free edges
         for (int c = tid; c < n_cell; c += nthreads) {
             if (!active[c]) continue;
             const int j = c / nx, i = c - j * nx;
