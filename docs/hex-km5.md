@@ -58,11 +58,33 @@ coupling becomes height-coordinate coupling.
 
 ## Selecting it
 
-`woof hex forecast --physics km_opt=5 --pbl off`, or `--les-model sms_3dtke
---pbl off`; on the MPAS suite route `config_les_model = 'sms_3dtke'` with
-`config_pbl_scheme = 'off'`. Exact mode refuses it at the door and in the
+WOOF-ArWen route: `woof hex forecast --physics km_opt=5 --pbl off`, or
+`--physics-suite arwen_* --les-model sms_3dtke --pbl off`. MPAS suite route:
+a `--physics-namelist` with `&nhyd_model config_les_model = 'sms_3dtke'` and
+`&physics config_pbl_scheme = 'off'`, `config_convection_scheme = 'off'`,
+`config_gwdo_scheme = 'off'` (both read the PBL scheme's fields); that route
+refuses `--les-model` and `--pbl off`, which it never read. Exact mode refuses it at the door and in the
 runtime. The PBL height and top level are held by the frame
-(`Sms3dtkeLesV842.boundary_layer()`); they are not yet written to history.
+(`Sms3dtkeLesV842.boundary_layer()`) and written to history:
+- `kpbl` is the one-based level, as every PBL scheme writes it to MPAS and
+  WRF history (the kernel stores it one-based, as WRF's does);
+  `hpbl` (MPAS) and `pblh` (ArWen route) are metres above the surface;
+- the values are the step's last substep's (step 0 keeps the placeholder the
+  other runs write; on the ArWen route the initial `kpbl` is zero);
+- `hpbl` is allocated by the run's surface-layer and PBL packages, not by
+  SMS-3DTKE's: with `config_sfclayer_scheme = 'off'` the MPAS suite route
+  writes `kpbl` alone (no field reads `hpbl` there);
+- MPAS suite route: copied on the device into the `diag_physics` `hpbl` and
+  `kpbl` fields every step once the closure has run, as WRF km_opt = 5 writes
+  PBLH and KPBL each step; the next step's surface layer reads this `hpbl`
+  (WRF sfclay's convective velocity reads km_opt = 5's PBLH the same way).
+  `kpbl` exists only in an SMS-3DTKE run (registry package `sms_3dtke_pbl`; a
+  PBL-off run has no `kpbl` otherwise), so every other run's fields and values
+  are unchanged;
+- ArWen driver route: the frame's values replace `pblh` and add `kpbl` in the
+  frame; every history array on that route is written as float32, so `kpbl`
+  is a float32 level index there. That route's surface layer takes no PBL
+  height, so there the values are history only.
 
 Also refused: `--les-surface specified` / `config_les_surface = 'specified'`
 (the closure reads ust, hfx, qfx, br, rmol and wspd from the run's surface
@@ -98,13 +120,46 @@ No MPAS oracle exists, so nothing here is word-exact against a reference.
    the column integral to rounding with a surface flux
    (`sum tend/rdzw = flux`), stay bounded for large dt (diagonally dominant
    M-matrix) and keep TKE non-negative.
-4. Planar comparison (NOT YET RUN). A doubly periodic planar hex mesh and a
-   WRF grid of equal cell area and identical levels, same initial sounding
-   and surface fluxes, a short dry convective boundary layer run: compare
-   horizontally averaged profiles of theta, TKE and K, and the PBL height,
-   with stated tolerances. This shows the discretisations agree in the
-   mean; it does not show point-wise equality, which the different meshes
-   rule out.
+4. Planar comparison (run 2026-12-24, aero RTX 3070, CUDA):
+   `woof/verify/cases/hex_km5_cbl.py`. Hex has no planar periodic mesh, so
+   the hex arm is a small non-rotating sphere (icosahedral level 5, 10242
+   cells, radius set for a mean cell area of dx^2; dcEdge 0.69-1.29 dx), the
+   WRF arm a doubly periodic 32 x 32 grid at dx. Both: dry, at rest, theta
+   300 K + 3 K/km on 40 levels of 100 m, the same seed and distribution of
+   +-0.25 K perturbations in the lowest 4 levels (not the same realisation:
+   the meshes differ), the same prescribed uniform surface (hfx 100 W m-2,
+   ust 0.25 m/s, rmol -0.05, no surface layer), w damping in the top 40 %,
+   no Coriolis, 2 h. Horizontally (area-)averaged at 2 h, hex / WRF:
+
+   | | dx 4 km, dt 10 s | dx 1 km, dt 5 s |
+   |---|---|---|
+   | max abs theta difference below 2 km | 0.012 K | 0.010 K |
+   | surface-level theta | 302.137 / 302.135 K | 302.138 / 302.132 K |
+   | inversion height (largest dtheta/dz, quantised to the 100 m levels) | 900 / 900 m | 900 / 900 m |
+   | closure PBL height | 907.7 / 906.6 m | 905.7 / 905.3 m |
+   | max TKE | 0.653 / 0.656 m2 s-2 | 0.628 / 0.632 m2 s-2 |
+   | column TKE below 2 km | 350.5 / 350.6 m3 s-2 | 335.2 / 337.1 m3 s-2 |
+   | max vertical diffusivity | 61.8 / 61.6 m2/s | 62.9 / 63.0 m2/s |
+   | heat gain (integral of theta - theta0 dz from the ground) | 616.2 / 627.1 K m | 614.9 / 627.2 K m |
+
+   At 30, 60 and 90 min the PBL heights agree within 1.3 m and the TKE
+   maxima within 4 %. The stated tolerances (theta 0.05 K, PBL height 2 %, TKE
+   and K maxima 5 %) are met. Heat gain is outside that set. The 100 W m-2
+   flux over 2 h gives hfx t / (cp rho) = 620 K m at the lowest level's
+   density (1.156 kg m-3). Hex gains 616 K m (-0.6 %) and WRF 627 K m
+   (+1.1 %), a gap of 1.8 % (2.0 % at 1 km). The gap is not resolved.
+   Candidates:
+   - the surface flux enters rho*theta_m on hex and mu*theta on WRF;
+   - the WRF eta levels sit only approximately at the hex heights;
+   - the filter length differs (hex config_len_disp is the smallest cell's
+     sqrt(area), WRF uses dx), and hex cells span 0.69-1.29 dx.
+   Each arm is one realisation on a 32-column-wide domain (32 km at 1 km
+   against a 900 m PBL), so differences under about 1 % in TKE are within
+   sampling noise. The mean state agrees; nothing here is point-wise.
+   Reproduce: `python -m woof.verify.cases.hex_km5_cbl --route hex --level 5
+   --dx 4000 --dt 10 --out hex.npz`, `--route wrf --nx 32 --dx 4000 --dt 10
+   --out wrf.npz`, then `--route compare --hex hex.npz --wrf wrf.npz --out
+   cmp.json`.
 5. CUDA and Metal both: the operator tests run on each backend (Metal
    through the lock); results are compared across backends with a
    tolerance, not for words.

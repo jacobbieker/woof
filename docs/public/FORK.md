@@ -2009,7 +2009,7 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   (some radar/VIL/visibility options are refused; icing only through the
   non-WRF opt-in `config_afwa_icing_thompson_aerosols`, which runs WRF's
   droplet-number icing on `mp_thompson_aerosols`' `nc` and is marked
-  non-WRF in the receipt), CLWRF, and
+  non-WRF in the receipt; turbulence with a WOOF mesh deformation), CLWRF, and
   RASM and surface-energy reductions. `afwa_ptype` keeps its intended
   logic rather than WRF's literal operator precedence; the module
   documents the difference;
@@ -2289,11 +2289,19 @@ in correct mode only and is labelled non-MPAS in the receipt and the
 4.8.1's closure, with 4.7.1 selectable. `docs/hex-km5.md` maps each WRF
 routine to an MPAS mesh operator.
 
-To select it, use any of these, each with `--pbl off`:
-- `woof hex forecast --physics km_opt=5`;
-- `--les-model sms_3dtke`;
-- on the MPAS suite route, `config_les_model = 'sms_3dtke'` with
-  `config_pbl_scheme = 'off'`.
+To select it:
+- WOOF-ArWen route: `woof hex forecast --physics km_opt=5 --pbl off`, or
+  `--physics-suite arwen_* --les-model sms_3dtke --pbl off`;
+- MPAS suite route: a `--physics-namelist` with `&nhyd_model config_les_model
+  = 'sms_3dtke'` and `&physics config_pbl_scheme = 'off'` (and cumulus and
+  GWDO off, which read the PBL scheme's fields). That route refuses
+  `--les-model` and `--pbl off`, which it never read.
+
+Its PBL height and top level are written to history as `hpbl`/`kpbl` (MPAS
+suite route) or `pblh`/`kpbl` (ArWen route); `kpbl` is the one-based level, as
+PBL schemes write it. On the MPAS suite route they are written every step, so
+the next step's surface layer reads this PBL height, as WRF's sfclay reads
+km_opt = 5's. Runs without SMS-3DTKE are unchanged.
 
 It runs in the resident LES frame at RK stage 1 (`woof/hex/sms3dtke_frame.py`):
 - MPAS's u and w dissipation carry the horizontal stress with Kmh;
@@ -2316,6 +2324,18 @@ Evidence so far:
   and padding are untouched, a vertically uniform scalar conserves under the
   horizontal diffusion, and scalar and TKE tendencies are formed at dynamics
   substep 1 and held, as MPAS LES forms them.
+- A dry convective boundary layer against the WRF route
+  (`woof/verify/cases/hex_km5_cbl.py`; hex on a small sphere, WRF on a
+  periodic grid, the same sounding and prescribed surface, 2 h at dx 4 km and
+  1 km). The horizontal means agree: theta within 0.012 K below 2 km, PBL
+  height within 1.1 m (about 905 m), TKE and K maxima within 1 %. Over 2 h,
+  hex gains 1.8-2.0 % less integrated heat than WRF; that gap is not
+  resolved. The flux alone gives 620 K m; hex gains 616 K m and WRF 627 K m.
+  The numbers are in `docs/hex-km5.md`, item 4.
+- 1 h forecasts on x1.2562 through the door (CUDA, aero, 2026-12-24), with
+  the frame built by its real constructor. Both the MPAS suite route and the
+  ArWen column route completed; the runs are recorded in #1850 and #1852.
+  TKE stayed finite and non-negative.
 
 Refused: exact mode, a running PBL scheme, `--les-surface specified` and its
 flux and drag flags (the closure reads ust, hfx, qfx, br, rmol and wspd from
@@ -2326,8 +2346,7 @@ and `varying` are accepted and mean the same here. Scalars are always mixed;
 Not yet shown:
 - a forecast run through the door, the ArWen driver or the MPAS suite runtime
   (the frame's construction and those hooks are not exercised by a test);
-- a whole-run comparison with the WRF route;
-- PBLH/KPBL written to history (the frame holds them, via `boundary_layer()`).
+- a comparison with the WRF route on real-data or sloped meshes.
 
 ### Hex initial and boundary conditions from AIFS archives (opt-in)
 
@@ -3350,6 +3369,12 @@ cams-oxidants --area S,W,N,E --start DAY_00Z --end DAY_21Z`. WRF reads
 GEOS-Chem monthly means from `wrfchemi_gocart_bg` instead. A run whose
 `chem_sources` lacks the oxidant source is refused by name. Both sets
 refused every run before; no other set changes.
+AFWA turbulence (`afwa_turb_opt`, opt-in) ports WRF 4.8.1
+`turbulence_diagnostics`. It writes the Knapp-Ellrod index on the seven AGL
+layers and the low-level turbulence index and probabilities, word for word with
+the Fortran (`tools/afwa_turb_wrf481_oracle`). WRF never sets `terrain_dx/dy`,
+so woof passes 0 and the mountain-wave term is 0
+([docs/public/PHYSICS.md](PHYSICS.md) "AFWA turbulence").
 AFWA visibility (`afwa_vis_opt`) with chemistry adds the five GOCART dust
 bins' extinction word for word with WRF-Chem; smoke is not in it (as in
 WRF), so chem runs without dust bins are refused. Icechunk stores name

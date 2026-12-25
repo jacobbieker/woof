@@ -2576,6 +2576,14 @@ def resolve_request(
             "Rebuild the vertical with fewer levels (e.g. --vertical-spec "
             "preset:les) or select physics whose bound admits it"
         )
+    if physics is not None and getattr(physics, "turbulence", None) == "sms_3dtke":
+        # km_opt=5: WRF's SMS-3DTKE in the resident LES frame (woof.hex.sms3dtke_frame),
+        # mapped before the PBL decision so --pbl off sees its closure.
+        requested = str(getattr(arguments, "les_model", None) or "off")
+        if requested not in ("off", "sms_3dtke"):
+            raise _refuse(f"km_opt=5 selects SMS-3DTKE and --les-model {requested} names a second "
+                          "turbulence closure; drop one")
+        arguments.les_model = "sms_3dtke"
     les_model = str(getattr(arguments, "les_model", None) or "off")
     allow_gray = bool(getattr(arguments, "allow_pbl_off_gray_zone", False))
     pbl_decision = None
@@ -2631,13 +2639,6 @@ def resolve_request(
             raise _refuse(str(error)) from error
 
     horiz_mixing = getattr(arguments, "horiz_mixing", "2d_smagorinsky")
-    if physics is not None and getattr(physics, "turbulence", None) == "sms_3dtke":
-        # km_opt=5: WRF's SMS-3DTKE in the resident LES frame (woof.hex.sms3dtke_frame).
-        requested = str(getattr(arguments, "les_model", None) or "off")
-        if requested not in ("off", "sms_3dtke"):
-            raise _refuse(f"km_opt=5 selects SMS-3DTKE and --les-model {requested} names a second "
-                          "turbulence closure; drop one")
-        arguments.les_model = "sms_3dtke"
     les = _resolve_les(arguments, horiz_mixing)
     local_timestep = bool(getattr(arguments, "local_timestep", False))
     time_integration_order, acoustic_substeps, monotonic, schedule_sources = (
@@ -4004,6 +4005,24 @@ def suite_route_seat_refusal(arguments, environ: Mapping[str, str] | None = None
         return None
     return (f"{' and '.join(flags)} act{'s' if len(flags) == 1 else ''} in the one-card resident dycore and "
             f"regional runtime on the MPAS suite route; {where}, so it would be accepted and never applied")
+
+
+def suite_route_les_pbl_refusal(arguments) -> str | None:
+    """Why the MPAS suite route cannot carry this run's --les-model / --pbl off, or None.
+
+    The suite route reads its closure and PBL slot from the decoded namelist (runtime_v842), never
+    from these flags, so a run naming them would run the suite's PBL scheme and no LES closure.
+    """
+    flags = [flag for flag, on in (
+        (f"--les-model {getattr(arguments, 'les_model', 'off')}",
+         str(getattr(arguments, "les_model", None) or "off") != "off"),
+        ("--pbl off", str(getattr(arguments, "pbl", None) or "ysu") == "off")) if on]
+    if not flags:
+        return None
+    return (f"{' and '.join(flags)} {'act' if len(flags) > 1 else 'acts'} on the WOOF-ArWen route; the MPAS suite "
+            "route reads its closure and PBL scheme from the namelist, so it would be accepted and never applied.  "
+            "Name them in --physics-namelist (&nhyd_model config_les_model, &physics config_pbl_scheme = 'off'), "
+            "or select the WOOF-ArWen route (--physics km_opt=5 --pbl off, or --physics-suite arwen_*)")
 
 
 def suite_route_obs_nudging_refusal(arguments, environ: Mapping[str, str] | None = None) -> str | None:
@@ -6947,6 +6966,9 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
             seat_refusal = suite_route_seat_refusal(arguments)
             if seat_refusal is not None:
                 raise ValueError(seat_refusal)
+            les_pbl_refusal = suite_route_les_pbl_refusal(arguments)
+            if les_pbl_refusal is not None:
+                raise ValueError(les_pbl_refusal)
             # WRF observation nudging attaches at the suite runtime's IAU seat (runtime_v842,
             # woof.hex.obs_nudging.attach_v842); admitted here, before --hosts starts and before any preparation.
             obs_refusal = suite_route_obs_nudging_refusal(arguments)

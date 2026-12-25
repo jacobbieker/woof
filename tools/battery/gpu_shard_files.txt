@@ -2379,6 +2379,7 @@ tests/test_ad_tempo_gfs_record_divergence.py
 tests/test_advection_flux_block.py
 tests/test_advection_zero_first.py
 tests/test_afwa_vis_chem_dust.py
+tests/test_afwa_turbulence_wrf481.py
 tests/test_analysed_strict_checkpoint.py
 tests/test_async_checkpoints_gpu.py
 tests/test_batched_glue.py
