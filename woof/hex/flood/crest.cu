@@ -10,7 +10,8 @@
 // FMA-capable x86-64 CPU runs them (gfk_pow_fma, glibc_pow).  Sums over upstream cells run in EF5's visiting
 // order from 0.0, one thread per sum, so no float sum depends on the launch.
 //
-// mode: 0 = exact (EF5's words), 1 = correct (the CREST-C* corrections in crest.py).
+// mode: a bit mask of the corrections in crest.py (_FIX); 0 = exact (EF5's words).  Bit 1: CREST-C1, C2 and C3;
+// bit 2: CREST-C4.
 
 #define CF_ADD(a, b) __fadd_rn((a), (b))
 #define CF_SUB(a, b) __fsub_rn((a), (b))
@@ -254,10 +255,59 @@ __device__ float kw_solve(float seconds, float hor_len, double incoming, float p
     return est;
 }
 
+// CREST-C4 (mode bit 2): the same cell equation solved to convergence.  EF5 stops its Newton iteration once
+// |residual| < 0.01 (m of depth on a hillslope cell, m2 of area on a channel cell), whatever the size of the
+// right-hand side, and after at most 10 iterations; a Newton step that lands below 0 is clamped to 0, where the
+// residual is -rhs, so any step that brings less than 0.01 of water stops at q = 0 and that water is lost (the
+// kinematic state holds no storage but alpha q^beta).  Here the root is bracketed in [0, rhs / D] (f(0) = -rhs,
+// f(rhs / D) = alpha (rhs / D)^beta >= 0), Newton steps that leave the bracket are replaced by bisection, and
+// the solve stops when the step or the bracket is below 2^-40 of q: the float result is the root's rounding.
+__device__ float kw_solve_converged(float seconds, float hor_len, double incoming, float prev, float lateral,
+                                    float alpha, float beta) {
+    const double D = CD_DIV((double)seconds, (double)hor_len);
+    const double a = (double)alpha, b = (double)beta;
+    double stored = prev > 0.0f ? CD_MUL(a, crest_pow((double)prev, b)) : 0.0;
+    double rhs = CD_ADD(CD_ADD(CD_MUL(D, incoming), stored), CD_MUL((double)seconds, (double)lateral));
+    if (!(rhs > 0.0) || !(D > 0.0) || !(rhs < 1.0e300)) return 0.0f;
+    double lo = 0.0, hi = CD_DIV(rhs, D);
+    double q = hi;
+    if (CD_ADD(incoming, (double)prev) > 0.0) {
+        // EF5's first estimate: the equation linearised about the mean of the inflow and the previous flow.
+        double slope = CD_MUL(CD_MUL(a, b), crest_pow(CD_DIV(CD_ADD(incoming, (double)prev), 2.0), CD_SUB(b, 1.0)));
+        if (slope >= 0.0 && slope < 1.0e300) {
+            double guess = CD_DIV(CD_ADD(CD_ADD(CD_MUL(D, incoming), CD_MUL(slope, (double)prev)),
+                                         CD_MUL((double)seconds, (double)lateral)),
+                                  CD_ADD(D, slope));
+            if (guess > lo && guess < hi) q = guess;
+        }
+    }
+    for (int itr = 0; itr < 200; itr++) {
+        double aq = q > 0.0 ? CD_MUL(a, crest_pow(q, b)) : 0.0;
+        double f = CD_SUB(CD_ADD(CD_MUL(D, q), aq), rhs);
+        if (f == 0.0) break;
+        if (f < 0.0) lo = q;
+        else hi = q;
+        double next = CD_ADD(lo, CD_MUL(CD_SUB(hi, lo), 0.5));
+        if (q > 0.0) {
+            double d1 = CD_ADD(D, CD_DIV(CD_MUL(b, aq), q));
+            double newton = CD_SUB(q, CD_DIV(f, d1));
+            if (newton > lo && newton < hi) next = newton;
+        }
+        double tol = CD_MUL(hi, 9.094947017729282e-13);  // 2^-40
+        double change = CD_SUB(next, q);
+        if ((change <= tol && -change <= tol) || CD_SUB(hi, lo) <= tol) {
+            q = next;
+            break;
+        }
+        q = next;
+    }
+    return (float)q;
+}
+
 // One topological level of KWRoute::Route's sweep (KWRoute::RouteInt's routing): each node first sums what its
 // upstream neighbours sent this step (hillslope ones into the overland inflow, channel ones into the channel
 // inflow, from 0.0 in EF5's order: descending index), then solves its cell.
-extern "C" __global__ void kw_level(int count, int start, const int *level_nodes, const int *children_ptr,
+extern "C" __global__ void kw_level(int count, int start, int mode, const int *level_nodes, const int *children_ptr,
                                     const int *children, const int *channel, float seconds, const float *hor_len,
                                     const float *fast_flow, const float *slow_flow, const float *alpha,
                                     const float *alpha0, const float *beta, float *pq, float *po,
@@ -274,16 +324,19 @@ extern "C" __global__ void kw_level(int count, int start, const int *level_nodes
     float dx = hor_len[i];
     if (!channel[i]) {
         float ff = (float)CD_DIV((double)fast_flow[i], 1000.0);
-        float q = kw_solve(seconds, dx, in_ov, pq[i], ff, alpha0[i], 0.6f);
+        float q = (mode & 2) ? kw_solve_converged(seconds, dx, in_ov, pq[i], ff, alpha0[i], 0.6f)
+                             : kw_solve(seconds, dx, in_ov, pq[i], ff, alpha0[i], 0.6f);
         pq[i] = q;
         in_ff[i] = (double)q;
     } else {
         float sf = (float)CD_ADD((double)slow_flow[i], in_if[i]);
         float ff = (float)CD_DIV((double)fast_flow[i], 1000.0);
         sf = (float)CD_DIV((double)sf, 1000.0);
-        float q = kw_solve(seconds, dx, in_ov, po[i], CF_ADD(ff, sf), alpha0[i], 0.6f);
+        float q = (mode & 2) ? kw_solve_converged(seconds, dx, in_ov, po[i], CF_ADD(ff, sf), alpha0[i], 0.6f)
+                             : kw_solve(seconds, dx, in_ov, po[i], CF_ADD(ff, sf), alpha0[i], 0.6f);
         po[i] = q;
-        float Q = kw_solve(seconds, dx, in_ch, pq[i], q, alpha[i], beta[i]);
+        float Q = (mode & 2) ? kw_solve_converged(seconds, dx, in_ch, pq[i], q, alpha[i], beta[i])
+                             : kw_solve(seconds, dx, in_ch, pq[i], q, alpha[i], beta[i]);
         pq[i] = Q;
         in_ff[i] = (double)Q;
         in_if[i] = 0.0;
@@ -291,7 +344,7 @@ extern "C" __global__ void kw_level(int count, int start, const int *level_nodes
 }
 
 // The closing loop of KWRoute::Route: discharge, the interflow that arrived joins the reservoir, inputs zeroed.
-// CREST-C2 (mode 1): a hillslope cell's interflow term converts mm/s over km2 to m3/s (x 1000), not as mm/h
+// CREST-C2 (mode bit 1): a hillslope cell's interflow term converts mm/s over km2 to m3/s (x 1000), not as mm/h
 // (EF5's / 3.6).
 extern "C" __global__ void kw_finish(int n, int mode, const int *channel, const float *hor_len, const float *area,
                                      float *fast_flow, float *slow_flow, double *in_if, double *in_ff, float *ir,
@@ -303,7 +356,7 @@ extern "C" __global__ void kw_finish(int n, int mode, const int *channel, const 
     float q;
     if (!channel[i]) {
         q = (float)CD_MUL(in_ff[i], (double)hor_len[i]);
-        double inter = mode ? CD_MUL(CD_MUL(in_if[i], (double)area[i]), 1000.0)
+        double inter = (mode & 1) ? CD_MUL(CD_MUL(in_if[i], (double)area[i]), 1000.0)
                             : CD_DIV(CD_MUL(in_if[i], (double)area[i]), 3.6);
         q = (float)CD_ADD((double)q, inter);
     } else {
@@ -333,7 +386,7 @@ extern "C" __global__ void lr_init(int n, float *leako, float *leaki, const floa
 
 // LRRoute::InitializeRouting's first pass: the seconds water takes to cross each cell, overland
 // (nex_time[2 i]) and as interflow (nex_time[2 i + 1]).  EF5 adds the channel cell's arriving overland water
-// to its depth after that water has been zeroed, so the term is always 0 (exact); CREST-C3 (mode 1) adds the
+// to its depth after that water has been zeroed, so the term is always 0 (exact); CREST-C3 (mode bit 1) adds the
 // water that arrived this step.
 extern "C" __global__ void lr_nex_time(int n, int mode, const int *channel, const double *reservoir,
                                        const double *incoming, const float *leako, const float *leaki,
@@ -344,7 +397,7 @@ extern "C" __global__ void lr_nex_time(int n, int mode, const int *channel, cons
     float depth = (float)CD_DIV(CD_ADD(CD_MUL(reservoir[2 * i], (double)leako[i]),
                                        CD_MUL(reservoir[2 * i + 1], (double)leaki[i])), (double)1000.0f);
     if (channel[i]) {
-        double arrived = mode ? incoming[2 * i] : 0.0;
+        double arrived = (mode & 1) ? incoming[2 * i] : 0.0;
         depth = (float)CD_ADD((double)depth, CD_DIV(arrived, (double)1000.0f));
     }
     if ((double)depth < 0.0001) depth = (float)0.0001;
@@ -455,7 +508,7 @@ extern "C" __global__ void group_sum(int keys, const int *offset, int *slot, con
 }
 
 // The closing loop of LRRoute::Route: the water that arrived becomes the next step's routing input.  EF5 never
-// writes the discharge under linear routing (it stays 0); CREST-C1 (mode 1) gives the arriving water as m3/s,
+// writes the discharge under linear routing (it stays 0); CREST-C1 (mode bit 1) gives the arriving water as m3/s,
 // (overland + interflow, mm/s) x area (km2) x 1000.
 extern "C" __global__ void lr_finish(int n, int mode, const double *incoming, const float *area, float *fast_flow,
                                      float *slow_flow, float *discharge) {
@@ -463,7 +516,7 @@ extern "C" __global__ void lr_finish(int n, int mode, const double *incoming, co
     if (i >= n) return;
     fast_flow[i] = (float)incoming[2 * i];
     slow_flow[i] = (float)incoming[2 * i + 1];
-    if (mode) {
+    if (mode & 1) {
         discharge[i] = (float)CD_MUL(CD_MUL(CD_ADD(incoming[2 * i], incoming[2 * i + 1]), (double)area[i]),
                                      1000.0);
     }
