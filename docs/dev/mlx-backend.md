@@ -594,8 +594,15 @@ apart: their WSM6 unit carries binary64 (soft-float on Metal) and Thrust's
 (5 of 10). The WSM6 unit had not finished its cold Metal compile after
 1 h 45 min of compiler time on an M3 Max at the time. Re-measured
 2026-11-09 it compiles cold in 363 s with soft-float division and square
-root and 224 s with the exact df64-seeded ones ("Compile time"); its 5
-tests have not been re-run.
+root and 224 s with the exact df64-seeded ones ("Compile time").
+Fully inlined, the strict unit then took over 50 minutes cold under load
+(2026-12-25: library 1518 s, its column pipeline unfinished), and a strict
+mesoscale_reference forecast never reached its first WSM6 step. The
+translator now builds strict WSM6 units (known by `wsm6_columns` or
+`wsm6_start_radar`) with the size inline policy
+(`INLINE_POLICY_BY_KERNEL_STRICT`): about 40 s cold per unit, and both
+gates pass on Metal, 10 of 10 tests, every word the native build's. The
+fast WSM6 unit keeps full inlining (about 33 min cold under the same load).
 
 The partial-depth band (Phase D5) keeps its own measurements:
 
