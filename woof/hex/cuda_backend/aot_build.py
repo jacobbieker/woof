@@ -546,7 +546,8 @@ def physics_inventory(numerics=None, *, mynn_math_source=None):
                                    "cache_in_memory": True,
                                    "route": "direct-nvrtc", "filename": "kim_gwdo_2026.cu"}),
                          "physics_family": "kim_gwdo"})
-        for corrections in ((), ("WB3",), ("WB1", "WB3"), ("OB1",), ("OB1", "WB1", "WB3")):
+        # ("FQ5", "OB1", "WB1", "WB3") is mp_thompson's correct-mode default (FQ5, the WRF route's rain-snow closure).
+        for corrections in ((), ("WB3",), ("WB1", "WB3"), ("OB1",), ("OB1", "WB1", "WB3"), ("FQ5", "OB1", "WB1", "WB3")):
             source = thompson.cuda_source(device_math_source=resources.thompson_maths(resources._vendored_maths()),
                                           max_levels=levels, corrections=corrections, workspace=True, numerics=numerics)
             rows.append({**recipe({"source": source,
@@ -567,7 +568,8 @@ def physics_inventory(numerics=None, *, mynn_math_source=None):
         # THE BREAKAGE THIS ENDS: absent here, every pack missed the default's microphysics
         # (direct lookup module_missing at 55 and 59 levels, both numerics, every arch, while mp_thompson
         # hit), so a fresh box compiled the whole Thompson column on one core at the first microphysics step.
-        for corrections in ((), ("WB1", "WB3"), ("OB1",), ("OB1", "WB1", "WB3")):
+        # ("FQ5", "FQ7", "OB1", "WB1", "WB3") is mp_thompson_aerosols' correct-mode default.
+        for corrections in ((), ("WB1", "WB3"), ("OB1",), ("OB1", "WB1", "WB3"), ("FQ5", "FQ7", "OB1", "WB1", "WB3")):
             source = thompson_aero.cuda_source(device_math_source=resources.thompson_maths(resources._vendored_maths()),
                                                max_levels=levels, corrections=corrections, workspace=True, numerics=numerics)
             rows.append({**recipe({"source": source,
