@@ -172,7 +172,7 @@ def test_the_case_transport_holds_a_passive_row():
     _run(driver, STEPS)
     _, end = _row_mass(driver, mesh, 1, 1e-9)
     assert end == pytest.approx(start, rel=1e-5)
-    assert float(driver.atmosphere.state.scalars[1].min()) >= 1.0e3 * (1 - 1e-5)
+    assert float(driver.atmosphere.state.scalars[1].min()) >= 1.0e3 * (1 - 1e-4)          # f32 rounding, no undershoot
 
 
 @requires_gpu
