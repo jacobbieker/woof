@@ -25,8 +25,7 @@ never wrote or shares one boundary between outlets.
 
 * C1: the initial water surface of each reach is raised to its own bottom node.  The source compares with
   ``oldY(ncomp, nlinks)``: the node of the network's last reach with this reach's node count, which is another
-  reach's interior node, or a word never written when this reach has more nodes or the last reach is a
-  boundary reach.
+  reach's interior node, or a word never written when this reach has more nodes.
 * C2: the initial normal-depth outlet uses ``abs(Q)``, as every later step of the source does.
 * C3: with a given outlet depth (``dsbc=1``) each outlet adds the depth to its own bed; the source shares one
   series, built on the bed of the lowest-numbered outlet.
@@ -199,10 +198,6 @@ def plan(network, *, mode="correct", dsbc=2):
     outlets = [r for r in routed if down[r] == -1]
     last = n_reach - 1
     if mode == "exact":
-        if counts[last] == 0:
-            raise NotImplementedError(
-                "diffusive wave exact mode: the last reach is a boundary reach, so the source's initial floor "
-                "oldY(ncomp, nlinks) is a word it never wrote (correct mode, C1)")
         longer = [r for r in routed if counts[r] > counts[last]]
         if longer:
             raise NotImplementedError(
@@ -261,12 +256,12 @@ class DiffusiveWaveNetwork:
                  so_llm=DEFAULTS["so_llm"], theta=DEFAULTS["theta"], dtini_divisor=DEFAULTS["dtini_divisor"],
                  natural_bathymetry=None, refactored_crosswalk=None, streamflow_da=None,
                  upstream_boundary_series=None):
-        import cupy as cp
         for name, value in (("natural_bathymetry", natural_bathymetry),
                             ("refactored_crosswalk", refactored_crosswalk), ("streamflow_da", streamflow_da),
                             ("upstream_boundary_series", upstream_boundary_series)):
             if value is not None:
                 raise NotImplementedError(f"diffusive wave: {name} is not ported")
+        import cupy as cp
         dt = float(dt)
         if not dt > 0:
             raise ValueError("diffusive wave: dt must be positive")

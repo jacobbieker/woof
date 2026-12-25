@@ -31,7 +31,7 @@ cd "${build_dir}"
 "${FC}" "${flags[@]}" -c -o diffusive.o "${source_file}"
 "${FC}" "${flags[@]}" -c -o run_diffusive_wave.o "${script_dir}/run_diffusive_wave.F90"
 "${FC}" "${flags[@]}" -o run_diffusive_wave diffusive.o run_diffusive_wave.o
-nm -u diffusive.o | sed 's/^ *//' | sort -u > undefined-diffusive.txt
+nm -u diffusive.o | awk '{print $NF}' | sort -u > undefined-diffusive.txt
 if grep -q '_ZGV' undefined-diffusive.txt; then
     echo "the build pulled in a libmvec symbol" >&2
     exit 4
