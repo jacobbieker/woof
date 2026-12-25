@@ -4,14 +4,20 @@ Written from the published equations only.  No LISFLOOD-FP or other GPL source w
 
 * Bates, P. D., Horritt, M. S. and Fewtrell, T. J. (2010), A simple inertial formulation of the shallow water
   equations for efficient two-dimensional flood inundation modelling, J. Hydrol. 387, 33-45: the momentum
-  update with semi-implicit friction, eq. (11), and the adaptive time step, eq. (12).
+  update with semi-implicit friction, eq. (11) (p. 35), built from eqs. (9) and (10) there; the storage-cell
+  continuity update, eq. (3) (p. 34), that the paper reuses with the new fluxes; and the adaptive time step,
+  eq. (14) (p. 36), ``dt_max = a dx / sqrt(g h_t)`` with ``a`` in 0.2-0.7.  Eq. (12) (p. 35) is the Courant
+  condition ``Cr = V dt / dx < 1`` that eq. (14) turns into a time step (eq. (13), ``V = sqrt(g h)``).  Checked
+  against the published text of the 2010 paper.
 * de Almeida, G. A. M., Bates, P., Freer, J. E. and Souvignet, M. (2012), Improving the stability of a simple
   formulation of the shallow water equations for 2-D flood modeling, Water Resour. Res. 48, W05528: the
-  q-centred theta weighting of the old flux (correction CI1).
+  q-centred theta weighting of the old flux (correction CI1).  The form used is the one that paper's q-centred
+  scheme gives (theta q + (1 - theta)/2 (q_minus + q_plus) in the momentum numerator); its equation number and
+  page were not verified against the paper text, so none is quoted here.
 * Hunter, N. M., Horritt, M. S., Bates, P. D., Wilson, M. D. and Werner, M. G. F. (2005), An adaptive time step
   solution for raster-based storage cell modelling of floodplain inundation, Adv. Water Resour. 28, 975-991:
   the source of the adaptive-step approach.  Its own time step is for the diffusive storage-cell model and is
-  not used here; the inertial step is eq. (12).
+  not used here; the inertial step is Bates 2010 eq. (14).
 
 Scheme
 ------
@@ -22,18 +28,27 @@ the south (low y) edge, column 0 the west (low x) edge.  On a face between cells
 * water surface ``eta = z + h``; flow depth ``h_flow = max(eta_a, eta_b) - max(z_a, z_b)`` (Bates 2010);
 * the face is dry (``q = 0``) unless ``h_flow > h_dry``; ``h_dry`` is a parameter (default 1e-3 m: the papers
   give no single value this module relies on);
-* eq. (11): ``q_new = (q - g h_flow dt (eta_b - eta_a)/dx) / (1 + g dt n^2 |q| / h_flow^(7/3))``, with
+* eq. (11) (Bates 2010, p. 35):
+  ``q_new = (q - g h_flow dt (eta_b - eta_a)/dx) / (1 + g dt n^2 |q| / h_flow^(7/3))``, with
   ``h^(7/3)`` evaluated as ``(h*h)*cbrt(h)`` in binary64 (woof's correctly rounded cbrt, CORE-MATH, MIT) and
   rounded once to the run's precision; Manning ``n`` on an interior face is the mean of its two cells'.
 
-Continuity, per active cell: ``h += dt * ((qx_w - qx_e)/dx + (qy_s - qy_n)/dy + source)``, the new fluxes on the
+Continuity (Bates 2010 eq. (3), p. 34, with ``Q = q`` times the face width), per active cell:
+``h += dt * ((qx_w - qx_e)/dx + (qy_s - qy_n)/dy + source)``, the new fluxes on the
 right, ``source`` a per-cell rate in m s-1 (rain or runoff, positive into the cell).
 
-Time step, eq. (12): ``dt_sub = alpha * min(dx, dy) / sqrt(g * h_max)``, ``h_max`` the deepest active cell at
+Time step, Bates 2010 eq. (14), p. 36 (it applies the Courant condition, eq. (12), p. 35):
+``dt_sub = alpha * min(dx, dy) / sqrt(g * h_max)``, ``h_max`` the deepest active cell at
 the start of the substep; ``alpha`` in ``(0, 0.7]`` (the paper recommends 0.2-0.7).  A :meth:`LocalInertial.step`
 of ``dt`` runs substeps until ``dt`` is reached exactly: the last substep is the remainder.  A dry domain takes
-one substep.  More than ``max_substeps`` substeps stops the step at ``dt`` and sets a flag
+one substep of the whole ``dt`` (eq. (14) sets no limit without water, so that first substep is not CFL-limited;
+it only fills cells from the source).  More than ``max_substeps`` substeps stops the step at ``dt`` and sets a flag
 (:meth:`LocalInertial.diagnostics`).
+
+Where the code reads the paper's symbols: eq. (11) and eq. (14) write the depth as ``h_t`` and the friction
+friction factor as ``q_t``; here ``h_t`` in eq. (11) is ``h_flow`` (the flow depth the paper defines for eq. (2),
+p. 34), the friction factor is ``|q|`` (the paper's ``q_t`` carries a sign), ``h_t`` in eq. (14) is the deepest
+active cell, and ``dx`` there is ``min(dx, dy)``.
 
 Boundaries: every edge face is closed (``q = 0``) by default, as is every face next to a masked cell.
 ``boundaries={"east": 1e-3, ...}`` makes the named raster edges (``west``, ``east``, ``south``, ``north``) free
@@ -55,7 +70,8 @@ Modes
   volume is not counted.
 * CI3: none.  The papers justify no further change to the published scheme here.
 
-Both modes conserve mass (closed-basin budget, tests/test_hex_flood_local_inertial_parity.py).
+Both modes conserve mass to rounding (closed-basin budget, tests/test_hex_flood_local_inertial_parity.py), apart
+from the clipped sinks of CI2 and the negative depths exact mode allows.
 
 Precision, reference and devices
 --------------------------------
@@ -65,7 +81,7 @@ words for depth, fluxes and running maximum.  Every operation is one IEEE roundi
 kept); max reductions are exact and order-free; the outflow and :meth:`LocalInertial.volume` sums run in a fixed
 order, so every result is deterministic (no atomics).  On Metal ``double`` is woof's soft binary64.
 
-GPU residency: one :meth:`LocalInertial.step` is one launch of a single block.  The max-depth reduction, eq. (12)
+GPU residency: one :meth:`LocalInertial.step` is one launch of a single block.  The max-depth reduction, eq. (14)
 and the substep count are decided on the device; no host read happens inside ``step()``.  One block is the
 cost: the scheme is sized for test rasters and coupling tiles, not a whole-domain multi-block run.
 """
@@ -360,7 +376,7 @@ class LocalInertial:
         mask: Active cells, boolean (ny, nx); ``None`` is all active.  Masked cells hold no water and every face
             next to one is closed.
         mode: ``"correct"`` (default, CI1 and CI2) or ``"exact"`` (Bates 2010 as published).
-        alpha: Eq. (12)'s coefficient, in (0, 0.7].
+        alpha: Bates 2010 eq. (14)'s coefficient ``a``, in (0, 0.7].
         theta: CI1's weight; ``None`` is 0.7 in correct mode and 1 in exact mode (which accepts only 1).
         h_dry: Faces with ``h_flow <= h_dry`` (m) carry no flow.
         boundaries: ``{edge: slope}`` for free-outflow edges (``west``, ``east``, ``south``, ``north``); the rest
@@ -399,7 +415,7 @@ class LocalInertial:
         self._step_kernel, self._volume_kernel = kernels["li_step"], kernels["li_volume"]
 
     def step(self, source_m_per_s_device, dt_seconds):
-        """Advance ``dt_seconds`` with internal eq. (12) substeps, all on the device (no host read).
+        """Advance ``dt_seconds`` with internal eq. (14) substeps, all on the device (no host read).
 
         ``source_m_per_s_device``: a device (ny, nx) rate in m s-1 (positive adds water), constant over the step;
         ``None`` is zero.  Ignored on masked cells."""

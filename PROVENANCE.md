@@ -1872,7 +1872,8 @@ PNG it writes carries an `experimental` stamp.
 
 - **Source**: none. This is woof's own code, written from the published
   equations: Bates, Horritt and Fewtrell (2010), J. Hydrol. 387, 33-45,
-  eqs. (11) and (12); de Almeida, Bates, Freer and Souvignet (2012), WRR
+  eqs. (3) (continuity, p. 34), (11) (momentum, p. 35) and (14) (the
+  adaptive step, p. 36); de Almeida, Bates, Freer and Souvignet (2012), WRR
   48, W05528 (the q-centred theta weighting); Hunter et al. (2005), Adv.
   Water Resour. 28, 975-991 (background on adaptive steps only). No
   LISFLOOD-FP or other GPL source was opened, read or ported. Code:
