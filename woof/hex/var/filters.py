@@ -37,6 +37,15 @@ delta |z| - delta^2 / 2 beyond.  Each outer loop keeps the inner loop quadratic 
 reweighted least squares: an observation with |z| > delta about the loop's state gets the error
 sigma sqrt(|z| / delta), whose quadratic term has the Huber gradient there.  The outer loops
 converge to the Huber minimum.  The nonlinear Jo printed and recorded is the Huber value.
+
+Two more VarQC families use the same reweighting (exactly one family per obs space).
+``varqc: {andersson_jarvinen: {gross_error_probability: A, half_width: D}}`` (Andersson and Jarvinen
+1999, QJRMS 125:697) is the Gaussian plus flat mixture: with gamma = A / (1 - A) sqrt(2 pi) / (2 D),
+rho(z) = -ln((exp(-z^2 / 2) + gamma) / (1 + gamma)) and the posterior good-observation probability
+w = exp(-z^2 / 2) / (exp(-z^2 / 2) + gamma) gives the error sigma / sqrt(w), w floored at
+:data:`VARQC_WEIGHT_FLOOR` so the error stays finite; A = 0 is the Gaussian Jo.
+``varqc: {student_t: {nu: nu}}`` is rho(z) = (nu + 1) / 2 ln(1 + z^2 / nu) with w = (nu + 1) / (nu + z^2).
+In both the quadratic term (z / sqrt(w))^2 / 2 has the gradient d rho / dz = w z at the loop's state.
 """
 from __future__ import annotations
 
@@ -760,3 +769,100 @@ def huber_error(err: np.ndarray, d: np.ndarray, delta: float) -> np.ndarray:
 
     z = np.abs(d) / err
     return err * np.sqrt(np.maximum(1.0, z / delta))
+
+
+#: the smallest IRLS weight a VarQC family uses, so the reweighted error sigma / sqrt(w) stays finite
+VARQC_WEIGHT_FLOOR = 1.0e-30
+VARQC_FAMILIES = ("huber", "andersson_jarvinen", "student_t")
+
+
+@dataclass(frozen=True)
+class VarQC:
+    """One obs space's robust-norm family and its parameters (:func:`varqc_options`).
+
+    :meth:`rho` is the norm of normalised departures z = d / sigma, :meth:`weight` the IRLS weight w
+    with d rho / dz = w z, and :meth:`error` the reweighted error about the loop's state.
+    """
+
+    family: str
+    delta: float | None = None                  # huber
+    gross_error_probability: float | None = None  # andersson_jarvinen: A
+    half_width: float | None = None             # andersson_jarvinen: D
+    nu: float | None = None                     # student_t
+
+    @property
+    def is_gaussian(self) -> bool:
+        """True when the family is the plain Gaussian Jo (Andersson-Jarvinen with A = 0)."""
+
+        return self.family == "andersson_jarvinen" and self.gross_error_probability == 0.0
+
+    def _log_gamma(self) -> float:
+        a, d = self.gross_error_probability, self.half_width
+        return -np.inf if a == 0.0 else float(np.log(a / (1.0 - a) * np.sqrt(2.0 * np.pi) / (2.0 * d)))
+
+    def rho(self, z: np.ndarray) -> np.ndarray:
+        z = np.asarray(z, dtype=np.float64)
+        if self.family == "huber":
+            return huber_rho(z, self.delta)
+        if self.family == "student_t":
+            return 0.5 * (self.nu + 1.0) * np.log1p(z * z / self.nu)
+        half = 0.5 * z * z
+        lg = self._log_gamma()
+        if lg == -np.inf:
+            return half
+        return np.log1p(np.exp(lg)) - np.logaddexp(-half, lg)
+
+    def weight(self, z: np.ndarray) -> np.ndarray:
+        z = np.asarray(z, dtype=np.float64)
+        if self.family == "huber":
+            return np.minimum(1.0, self.delta / np.maximum(np.abs(z), np.finfo(np.float64).tiny))
+        if self.family == "student_t":
+            return (self.nu + 1.0) / (self.nu + z * z)
+        w = np.exp(-np.logaddexp(0.0, 0.5 * z * z + self._log_gamma()))
+        return np.maximum(w, VARQC_WEIGHT_FLOOR)
+
+    def error(self, err: np.ndarray, d: np.ndarray) -> np.ndarray:
+        """The reweighted error sigma / sqrt(w), z = d / sigma (IRLS about this state)."""
+
+        if self.family == "huber":
+            return huber_error(err, d, self.delta)
+        return err / np.sqrt(self.weight(d / err))
+
+
+def varqc_options(value) -> VarQC | None:
+    """``varqc:`` of an obs space -> its :class:`VarQC` (None when off); exactly one family, else refuse."""
+
+    if value is None or value is False:
+        return None
+    if not isinstance(value, Mapping) or len(value) != 1 or next(iter(value)) not in VARQC_FAMILIES:
+        raise FilterRefusal(f"varqc: give exactly one of {{huber: <delta>}}, {{andersson_jarvinen: "
+                            f"{{gross_error_probability: A, half_width: D}}}} or {{student_t: {{nu: nu}}}}, "
+                            f"not {dict(value) if isinstance(value, Mapping) else value!r}")
+    family, body = next(iter(value.items()))
+    if family == "huber":
+        return VarQC("huber", delta=huber_options(value))
+
+    def number(name: str, v) -> float:
+        try:
+            x = float(v)
+        except (TypeError, ValueError):
+            raise FilterRefusal(f"varqc: {family} {name} must be a number, not {v!r}") from None
+        if not np.isfinite(x):
+            raise FilterRefusal(f"varqc: {family} {name} must be finite, not {x}")
+        return x
+
+    keys = {"andersson_jarvinen": {"gross_error_probability", "half_width"}, "student_t": {"nu"}}[family]
+    if not isinstance(body, Mapping) or set(body) != keys:
+        raise FilterRefusal(f"varqc: {family} needs exactly the keys {sorted(keys)}, not "
+                            f"{sorted(body) if isinstance(body, Mapping) else body!r}")
+    if family == "student_t":
+        nu = number("nu", body["nu"])
+        if nu <= 0.0:
+            raise FilterRefusal(f"varqc: student_t nu must be positive, not {nu}")
+        return VarQC("student_t", nu=nu)
+    a, d = number("gross_error_probability", body["gross_error_probability"]), number("half_width", body["half_width"])
+    if not 0.0 <= a < 1.0:
+        raise FilterRefusal(f"varqc: andersson_jarvinen gross_error_probability must be in [0, 1), not {a}")
+    if d <= 0.0:
+        raise FilterRefusal(f"varqc: andersson_jarvinen half_width must be positive, not {d}")
+    return VarQC("andersson_jarvinen", gross_error_probability=a, half_width=d)

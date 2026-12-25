@@ -5853,6 +5853,16 @@ without `u10`/`v10` neutral ones.
 Hex var's full linear form (`woof.hex.var.fulltl`, opt-in `linearisation: full`): the minimisation uses
 the derivative of the nonlinear H(add_incr(x, dx)) about each observation's own slot, not UFO's held
 linear operators. No MPAS-JEDI counterpart; finite differences and dot products are its gates.
+Hex var's VarQC families (`woof.hex.var.filters`, opt-in `varqc:` on an obs space, exactly one family): `huber: delta`
+(as before), `andersson_jarvinen: {gross_error_probability: A, half_width: D}` (Gaussian plus flat mixture,
+Andersson and Jarvinen 1999; A = 0 is the Gaussian Jo) and `student_t: {nu: nu}`. Each reweights the error
+sigma / sqrt(w) every outer loop (IRLS, w floored at 1e-30) so the quadratic term has the robust norm's gradient,
+and the printed Jo is the robust norm. Without `varqc` nothing changes.
+Hex var's Desroziers diagnostics (`woof.hex.var.desroziers`, opt-in, Python API, host numpy): `classic` gives
+`<(O-A)(O-B)>` and `<(A-B)(O-B)>` against the specified R and H B H^T per obs space and variable (finer by channel,
+station or any `MetaData` variable; a missing key is refused by name), `randomised` the perturbed-observation trace,
+expected and actual Jo and error factor per group and in total, and `run_randomised` runs the second 3D-Var with
+the perturbed observations. The formulas are the WRFDA route's (`woof.da.var.desroziers`).
 Hex 4D-Var's window model (`woof.hex.var.window`, opt-in, Python API, CUDA, global meshes): the dry dynamical core
 over the time slots with its compiled binary64 tangent linear and adjoint, for the observation term above. No physics
 or horizontal mixing in the window and no external oracle; dot products and finite differences are its gates.
