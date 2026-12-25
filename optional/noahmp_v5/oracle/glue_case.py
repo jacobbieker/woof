@@ -3,6 +3,7 @@
 with seeded atmospheric forcing (UCAR's Noah-MP terms, ../LICENSE).
 
     python glue_case.py INIT.nc CAPTURE_DIR [--cells 64] [--steps 3] [--seed 0] [--option iopt_x=v ...] [--tree T]
+                        [--correct OB6 --correct RP11]
     python replay.py nmp_glue_oracle CAPTURE_DIR
 
 runs the port (woof_noahmp_v5.noahmp_v842: init, then ``--steps`` land-surface steps) with
@@ -11,6 +12,8 @@ WOOF_NOAHMP_V5_CAPTURE=CAPTURE_DIR, so replay.py grades every call against MPAS'
 leave in diag_physics are drawn from fixed ranges.  ``--cells`` picks land, glacier, sea-ice, snow, urban and open-water
 cells in proportion, by a fixed rule, so a case is reproducible from the file alone.  ``--tree`` runs another tree's
 translation (woof_noahmp_v5.column.HEADERS, e.g. rrfs-1d6e370e), graded by the glue oracle built from that tree.
+``--correct`` compiles a correct-mode finding's text (column.TEXT_CORRECTIONS, e.g. OB6, RP11); its words then leave
+MPAS's own where that finding acts, so such a capture is compared with the exact one, not replayed.
 """
 from __future__ import annotations
 
@@ -131,7 +134,7 @@ class Case:
 
 
 def run(path, capture, *, cells=64, steps=3, seed=0, options=None, dt=300.0, urban=False, tree="mpas-v842",
-        rain_scale=1.0):
+        rain_scale=1.0, corrections=()):
     """The port on the case, capturing every call to ``capture``; returns the stop words of the last step."""
     os.environ["WOOF_NOAHMP_V5_CAPTURE"] = str(capture)
     import woof  # noqa: F401  (installs the array backend before cupy)
@@ -148,7 +151,8 @@ def run(path, capture, *, cells=64, steps=3, seed=0, options=None, dt=300.0, urb
     mminlu = b"".join(x for x in case.d.variables["mminlu"][:].tolist() if x).decode().strip()
     calendar = dict(year=2026, month=12, day=20, curr_julday=np.float32(353.0))
     state = port.init_lsm_noahmp(case.get, configs, dims=dims, llanduse=mminlu, dt=np.float32(dt),
-                                 calendar=calendar, xice_threshold=np.float32(0.02), cp=cp, tree=tree)
+                                 calendar=calendar, xice_threshold=np.float32(0.02), cp=cp, tree=tree,
+                                 corrections=tuple(corrections))
     fields = port._pool_fields(case.get, configs, entries=("lsm_noahmp_frommpas", "lsm_noahmp_tompas"), tree=tree)
     device = {k: cp.asarray(v) for k, v in fields.items()}
     stops = None
@@ -188,10 +192,13 @@ def main(argv=None):
                     help="the -DWRF_HYDRO translation, with a drawn ponded head (sfcheadrt) each step")
     ap.add_argument("--rain-scale", type=float, default=1.0,
                     help="scale the drawn convective and grid-scale rain (heavy inflow: 10 saturates iopt_runsrf = 8)")
+    ap.add_argument("--correct", action="append", default=[],
+                    help="a correct-mode finding to compile (woof_noahmp_v5.column.TEXT_CORRECTIONS: OB6, RP11)")
     a = ap.parse_args(argv)
     options = {k.replace("iopt_", ""): int(v) for k, v in (o.split("=") for o in a.option)}
     stops = run(a.init, a.capture, cells=a.cells, steps=a.steps, seed=a.seed, options=options,
-                urban=a.urban, tree="mpas-v842-wrf-hydro" if a.wrf_hydro else a.tree, rain_scale=a.rain_scale)
+                urban=a.urban, tree="mpas-v842-wrf-hydro" if a.wrf_hydro else a.tree, rain_scale=a.rain_scale,
+                corrections=a.correct)
     print(f"{a.capture}: stops {int(stops.max()) if stops is not None else 0}")
 
 

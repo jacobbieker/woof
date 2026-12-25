@@ -25,6 +25,14 @@ addresses (the same code runs on Metal).
 RP6 (correct mode, ``config_pbl_interval``): Noah-MP steps by MPAS's model time step (dtbl, noahmpinit.F:289); in
 correct mode it steps by dt_pbl, the interval the land surface is called at.  Without config_pbl_interval the two
 are the same word.
+
+OB6 and RP11 (correct mode; they act under ``config_noahmp_iopt_runsrf = 8``): RunoffSurfaceDynamicVic reads DepthYTmp
+before setting it on the two branches where the inflow exceeds the point infiltration capacity (exact mode gives
+gfortran's frame word there, tools/translate.py DYNAMIC_VIC_WORD; OB6 a defined start), and its iteration 3 raises a
+negative base in RunoffInfilExcessDynamicVic (exact mode keeps glibc's NaN; RP11 floors the base at 0).  With both,
+no NaN arises in dynamic VIC, so gfortran's minss NaN select and glibc's negative-base powf word, which exact mode
+keeps, are not reached.  column.TEXT_CORRECTIONS says what each changes and why; the step compiles the translation
+with the applied findings' text (:data:`TEXT_FINDINGS`).
 """
 from __future__ import annotations
 
@@ -153,8 +161,13 @@ def glue_bytes(values: dict, tree: str = TREE) -> np.ndarray:
     return np.frombuffer(bytes(out), dtype=np.uint8)
 
 
-def kernels(device: int = 0, tree: str = TREE):
-    return column.module(device, KERNELS, column.HEADERS[tree])
+#: the findings this slot applies by compiling the translation's correct-mode text (column.TEXT_CORRECTIONS); the suite
+#: table's land_surface sf_noahmp entry declares them with RP6 (driver_v842.table_declarations)
+TEXT_FINDINGS = tuple(sorted(column.TEXT_CORRECTIONS))
+
+
+def kernels(device: int = 0, tree: str = TREE, corrections: tuple = ()):
+    return column.module(device, KERNELS, column.HEADERS[tree], tuple(sorted(corrections)))
 
 
 @lru_cache(maxsize=None)
@@ -166,8 +179,10 @@ def layout(tree: str = TREE) -> column.Layout:
 class NoahmpState:
     """MPAS's mpas_noahmp for the run: NoahmpIO's scalars, arenas and descriptors on the device."""
 
-    def __init__(self, members: dict, cp, tree: str = TREE):
+    def __init__(self, members: dict, cp, tree: str = TREE, corrections: tuple = ()):
         self.cp, self.tree = cp, tree
+        #: the applied findings whose correct-mode text the kernels compile (empty: exact text)
+        self.corrections = tuple(sorted(corrections))
         lay = self.layout = layout(tree)
         scalars = bytearray(lay.size)
         from .kernels.noahmp_v5_init import STATIC
@@ -288,7 +303,7 @@ def _launch(state: NoahmpState, pools: PoolArenas, glue: np.ndarray, *, entry: s
     """One glue entry on the device: 'init' (noahmp_init), 'from' (lsm_noahmp_fromMPAS) or 'step' (prologue,
     columns, toMPAS).  Returns the device stop words (one per column, 0: none)."""
     cp = state.cp
-    mod = kernels(tree=state.tree)
+    mod = kernels(tree=state.tree, corrections=state.corrections)
     ncol = state.ite - state.its + 1
     g = cp.asarray(glue)
     common = (state.scalars, state.desc, state.f, state.i, state.d, pools.desc, pools.f, pools.i, g)
@@ -380,12 +395,14 @@ def _pool_fields(get, configs, *, entries, tree: str = TREE) -> dict:
     return out
 
 
-def init_lsm_noahmp(get, configs, *, dims, llanduse, dt, calendar, xice_threshold, cp, tree: str = TREE) -> NoahmpState:
+def init_lsm_noahmp(get, configs, *, dims, llanduse, dt, calendar, xice_threshold, cp, tree: str = TREE,
+                    corrections: tuple = ()) -> NoahmpState:
     """init_lsm_noahmp (mpas_atmphys_lsm_noahmpinit.F:31-95) on the pools ``get(pool, field)`` returns (arrays in
     Fortran dimension order, solve cells; None when absent), which it updates in place.  Returns MPAS's mpas_noahmp.
 
     ``configs`` holds the MPAS configs and ``__index_qv``; ``dims`` nCellsSolve, nVertLevels, nSoilLevels,
-    nSnowLevels (and nSoilComps when the mesh has it); ``dt`` the time step noahmp_init stores as dtbl."""
+    nSnowLevels (and nSoilComps when the mesh has it); ``dt`` the time step noahmp_init stores as dtbl;
+    ``corrections`` the applied findings of :data:`TEXT_FINDINGS` (correct mode), empty for MPAS's own words."""
     from . import host_init
     why = refusal(configs)
     if why is not None:
@@ -399,7 +416,10 @@ def init_lsm_noahmp(get, configs, *, dims, llanduse, dt, calendar, xice_threshol
                                       nsoil=int(dims["nSoilLevels"]), nsnow=int(dims["nSnowLevels"]),
                                       options=options, llanduse=llanduse, undefined_locals={"irri": 0.0},
                                       allocated_undefined="zero", wrf_hydro=tree in HYDRO_TREES)
-    state = NoahmpState(members, cp, tree)
+    unknown = set(corrections) - set(TEXT_FINDINGS)
+    if unknown:
+        raise ValueError(f"sf_noahmp has no correct-mode text for {sorted(unknown)}")
+    state = NoahmpState(members, cp, tree, corrections)
     values = _glue_values(configs, xice_threshold=xice_threshold, calendar=calendar, itimestep=0, dt=dt,
                           index_qv=configs["__index_qv"], nsoilcomps=dims.get("nSoilComps", 0))
     fields = _pool_fields(get, configs, entries=("noahmp_init",), tree=tree)
@@ -476,11 +496,12 @@ def _hydro_out(state, hydro):
         _hydro_plane(hydro, name, ncells)[...] = _hydro_word(state, name, ncells)
 
 
-def initialize(framework, *, tree: str = TREE, dt=None) -> None:
+def initialize(framework, *, tree: str = TREE, dt=None, corrections=None) -> None:
     """init_lsm_noahmp on the ported framework (FrameworkInitialization.physics_init's land-surface step).
 
     ``tree`` names the translation (rrfs_noahmp: the RRFSx fork's); ``dt`` the step noahmp_init stores as dtbl when
-    the caller decides it (None: this route's, below).
+    the caller decides it (None: this route's, below); ``corrections`` the findings of :data:`TEXT_FINDINGS` to
+    apply when the caller decides them (None: those this route's correct mode applies, below).
 
     THE BREAKAGE THIS PREVENTS: without it the resident land-surface slot would start from an unset NoahmpIO
     (MPAS's mpas_noahmp), and the Noah-MP pools (diag_physics_noahmp, output_noahmp) would hold the init file's
@@ -497,6 +518,9 @@ def initialize(framework, *, tree: str = TREE, dt=None) -> None:
         # noahmpinit.F:289 dtbl = the clock's time step; RP6 (correct mode): dt_pbl, the land surface's interval
         dt = (fi.native.get_variable("dt_pbl")[0][()] if fi.session.config.correct("RP6")
               else np.float32(float(fi.native.clock_state.dt)))
+    if corrections is None:
+        # the suite route's settled findings (driver_v842.settle_corrections; empty in exact mode)
+        corrections = tuple(f for f in TEXT_FINDINGS if fi.session.config.correct(f))
     configs = dict(c)
     configs["__index_qv"] = int(fi.session.layout.indices["state", "index_qv"])
     host = {}
@@ -515,7 +539,7 @@ def initialize(framework, *, tree: str = TREE, dt=None) -> None:
     state = init_lsm_noahmp(get, configs, dims=dims, llanduse=fi.native.get_text_field("sfc_input", "mminlu").strip(),
                             dt=dt, calendar=_calendar(fi.native),
                             xice_threshold=fi.native.get_variable("xice_threshold")[0][()], cp=provider.cp,
-                            tree=tree)
+                            tree=tree, corrections=corrections)
     for ident in glue_table(tree)["written"]["noahmp_init"]:
         row = glue_table(tree)["pools"][ident]
         if (row["pool"], row["field"]) in host:

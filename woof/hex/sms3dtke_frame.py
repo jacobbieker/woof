@@ -216,6 +216,23 @@ class Sms3dtkeLesV842(ResidentLesV842):
                     completed_steps=completed_steps, routine_call_counts=dict(self.counts))
 
 
+def history_boundary_layer(les):
+    """PBLH (m, float32) and KPBL (one-based level, int32) of an SMS-3DTKE frame, ``(nCells,)``, on the device.
+
+    The WRF km_opt = 5 ``nonlocal_flux`` kernel already stores the Fortran (one-based) level, as
+    module_diffusion_em.F does, which is the level MPAS and WRF history carry, so it is returned unchanged.
+    """
+    return les.boundary_layer()
+
+
+def write_history_boundary_layer(les, put, has) -> None:
+    """Copy the frame's PBLH and KPBL into the history fields that exist (``has(name)``), through ``put(name, value)``."""
+    hpbl, kpbl = history_boundary_layer(les)
+    for name, value in (("hpbl", hpbl), ("kpbl", kpbl)):
+        if has(name):
+            put(name, value)
+
+
 def resident_les_v842(mesh, vertical, profiles, config, scalar_names, t_init, *, physics_mode):
     """The resident frame for this configuration (``physics_mode``: the run's mode)."""
     if active(config):
@@ -225,4 +242,5 @@ def resident_les_v842(mesh, vertical, profiles, config, scalar_names, t_init, *,
 
 
 __all__ = ["LES_MODEL_SMS3DTKE", "LABEL", "SURFACE_FIELDS", "Sms3dtkeLesV842", "active",
-           "refusal", "resident_les_v842", "settings_from"]
+           "history_boundary_layer", "refusal", "resident_les_v842", "settings_from",
+           "write_history_boundary_layer"]

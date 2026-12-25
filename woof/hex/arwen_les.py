@@ -20,5 +20,11 @@ def validate(config):
     # Host admission describes the launcher the stack will construct. The
     # device driver's own validation still requires that actual launcher.
     from .mixing_v842_les import LesDissipationV842
-    config.validate(**({"les_dissipation": LesDissipationV842()}
-                       if active(config) else {}))
+    if not active(config):
+        config.validate()
+        return
+    launcher = LesDissipationV842()
+    if config.config_les_model == "sms_3dtke":
+        # The full-physics driver builds woof.hex.sms3dtke_frame.Sms3dtkeLesV842.
+        launcher.closure_model = "sms_3dtke"
+    config.validate(les_dissipation=launcher)

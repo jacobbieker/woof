@@ -4,8 +4,9 @@ The resident NWP driver lives in `woof/core/nwp_diagnostics.py`. It produces
 all nine native NWP history fields, samples helicity in the first RK stage,
 holds native phy_prep pressure/density, and applies the native reset clock.
 The pressure- and height-level resident drivers emit native auxhist23/22
-fields from stock `&diags` and stream controls. AFWA and misc diagnostic drivers are implemented below; cloud and turbulence
-remain held because valid native inputs trap unassigned native values. Traditional-fields belong to the
+fields from stock `&diags` and stream controls. AFWA and misc diagnostic drivers are implemented below; cloud
+remains held because valid native inputs trap an unassigned native value. Turbulence
+(`afwa_turb_opt`) is graded separately against WRF 4.8.1 by `tools/afwa_turb_wrf481_oracle`. Traditional-fields belong to the
 adjacent diagnostic lane. Similar output names do not substitute
 for those native packages.
 
