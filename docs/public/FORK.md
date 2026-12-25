@@ -2561,6 +2561,50 @@ The reads cover a run on one process, including on Metal. Ranks, LTS
 classes, resumed segments and moving regions with such a stream are
 refused by name.
 
+### Ertel PV and the PV tendency budget on the RRFS 1d6e370e route
+
+The RRFS fork 1d6e370e lists the PV block in its default output stream
+(Registry.xml:967-985), and RRFS's convection_permitting and
+mesoscale_reference decks (rrfs-workflow 08eee4ce
+`fix/stream_list/*/stream_list.atmosphere.output`) write it: `ertel_pv`,
+`u_pv`, `v_pv`, `theta_pv`, `vort_pv`, `iLev_DT` and the budget
+`depv_dt_{lw,sw,bl,cu,mix,mp,diab,fric,diab_pv,fric_pv}`, `dtheta_dt_mp`.
+The route now computes them as the fork does, and the row's
+`default_streams_omit` (the interim omission) is gone. The 44c0849 row keeps
+its six-field omission, because the hrrrv5 deck writes none; a deck that lists
+them is written.
+
+- The fork's `mpas_pv_diagnostics.F` is byte-identical to MPAS-A v8.4.2's, so
+  the module is `woof.hex.mpasdiag.pv_v842`. `woof.hex.mpasphys.rrfs.pv_output_rrfs`
+  binds it to the run's pools in native's layout. It is called from
+  `ForkOutputDiagnostics` after the convective module, only for the fields a due
+  stream writes.
+- The budget reads the dycore's `u_euler`, `w_euler` and `theta_euler` tendencies.
+  The RRFS dycore hands over the last substep's rk_step 1 words, and only on a
+  step whose output writes a budget field. `dtheta_dt_mix` is formed from
+  `theta_euler` inside the budget, as native forms it.
+- `rho_edge` is native's end-of-step `h_edge`, and `uReconstructX/Y/Z` are
+  native's end-of-step reconstruction of `u`. `tend_u_phys` is the resident
+  coupling's word, which already holds the PBL (and Tiedtke cumulus)
+  edge tendency. The budget's in-place `tend_u_phys += u_euler/rho_edge` is
+  written back as native leaves it.
+- The run's own `theta` and `rho` output words are not touched.
+- Same-host ranks and limited-area cuts are refused by name.
+
+Gates (x1.2562, GFS 2026-12-20 00Z, `--physics-suite rrfs_convection_permitting
+--physics-mode exact --numerics strict`, the fork deck with the PV block, 1 h,
+dt 300 s, output every 30 min), against the native fork 1d6e370e built by
+`components/hex/tools/hx11_referee/build_rrfs_model.sh` (GNU 15.2 strict, one
+rank):
+
+- CUDA (RTX 3070, sm_86): CUDA_GATE_RESULT
+- Metal: the initial history and diag files (PV block included) equal native
+  word for word (7,528,952 and 548,255 words). Later frames follow Metal's own
+  state, which departs from CUDA's in the last places (Metal libm), so the PV
+  module is graded on fixed inputs instead. The three output calls captured on
+  Metal, replayed on CUDA, give METAL_REPLAY_RESULT. Replayed on Metal, they
+  give 0 differing words.
+
 ### RUC hydraulic SPP on the RRFS route (`&spp config_spp_lsm`, correct mode)
 
 RUC 8c9f1a8, as the RRFS fork runs it, copies `pattern_spp_lsm` into
