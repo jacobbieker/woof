@@ -3815,6 +3815,16 @@ They are host-built networks with device kernels (CUDA and Metal), and nothing i
     hydrofabric crosswalk, streamflow data assimilation, the upstream
     boundary series (`ubcd`) and time series with more than one row inside
     a step. Not yet coupled to a hex run.
+- HAND inundation (`woof.hex.flood.hand.Hand`): height above nearest drainage on the D8 network, and two depth
+  methods. The EF5 method (`depth_power_law`) is from HyDROSLab/EF5 d71621b9 `SimpleInundation` (public domain,
+  the Unlicense): depth = max(alpha Q^beta - HAND, 0) at the drainage cell. The FIM method
+  (`depth_rating_curve`) is the numeric core of NOAA-OWP/inundation-mapping afce9e4e `tools/inundation.py`
+  (Apache-2.0): rating-curve stage by `np.interp`, then depth = stage - HAND, kept from 0.03048 m. Exact mode is
+  word-exact against a g++ build of EF5 and against FIM's numpy core on x86-64, on synthetic grids. Correct mode,
+  the default, carries HAND-C1 (a path that meets no channel has no HAND and stays dry), HAND-C2 (a negative
+  discharge counts as none) and HAND-C3 (a NaN discharge gives no stage on a one-point curve). HAND is computed
+  on the device; both depth methods run on CUDA and Metal with no host copies when given device inputs. Not ported: EF5's
+  `vcinundation`, EF5's parameter grids, FIM's int16 rasters, raster I/O and mosaicking.
 
 ### Noah-MP follows WRF 4.7.1's submodule (e5c0859), at the user's request
 
