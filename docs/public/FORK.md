@@ -817,9 +817,8 @@ box's kernel cache (`<kernel cache root>/cupy`) instead of each run's
 in its first step (edi-vr 1 h on an A6000: step 1 from 42.5 s to 3.6 s,
 byte-identical; `WOOF_HEX_SHARED_KERNEL_IMAGES=0` restores the per-run
 cache). A CUDA process reads a decompressed copy of each `.xz` kernel
-pack kept under `<kernel cache root>/pack-plain` instead of decompressing
-it again (pack load 5.7 s to 1.8 s per process on pb;
-`WOOF_PACK_PLAIN_CACHE=0` turns it off).
+pack kept under `<CUPY_CACHE_DIR>/gpuwm-kernel-packs-decoded` instead of
+decompressing it again (pack load 5.7 s to 1.8 s per process on pb).
 Hex regional scalar transport reads each edge's advection stencil once
 per (edge, level chunk) and walks the tracers
 (`transport_edge_values_regional_hoist_v841`, byte-identical in fast and
@@ -3761,6 +3760,48 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
 
 ### Flood and river routing schemes (opt-in)
 
+Woof reference implementations of distributed hydrology and flood-routing schemes, under `woof/hex/flood/`.
+They are host-built networks with device kernels (CUDA and Metal), and nothing in a default run uses them.
+
+- CREST (`woof.hex.flood.crest.Crest`): EF5's CREST water balance with its kinematic-wave and linear-reservoir
+  routing, from HyDROSLab/EF5 d71621b9 (public domain, the Unlicense). It runs on the shared D8 network
+  (`woof.hex.flood.d8.D8Grid`: EF5's basin carving, node order and geometry). Exact mode is word-exact against a
+  g++ build of EF5 on synthetic grids. Correct mode, the default, carries CREST-C1 (linear routing writes a
+  discharge), CREST-C2 (the hillslope interflow discharge in mm/s, not mm/h) and CREST-C3 (a linear channel
+  cell's depth includes the water that reached it). Refused by name: snow17, SAC-SMA, HyMOD, HP, dams and
+  calibration (DREAM, ARS).
+- Diffusive-wave channel routing on a reach network
+  (`woof.hex.flood.diffusive_wave.DiffusiveWaveNetwork`): a port of
+  `diffnw` from NOAA-OWP/t-route's `src/kernel/diffusive/diffusive.f90`
+  (Apache-2.0, pin `12a8eae0cdfed437143c590659fa7077605a5e70`), with its
+  synthetic trapezoid and compound-floodplain cross sections, adaptive
+  internal step and normal-depth or given-depth outlet. One step is one
+  `diffnw` call; state stays on the device.
+  - Exact mode gives the words of a gfortran `-O2` build of the pinned file
+    on x86-64 (`tools/flood_oracle/diffusive_wave`). It refuses networks
+    where the source reads a word it never wrote (a reach longer than the
+    last reach) or shares one given-depth series between outlets.
+  - Correct mode (the default) fixes three things: C1, each reach's
+    initial water surface is floored at its own bottom node, not at a node
+    of the last reach; C2, the first outlet depth uses `abs(Q)` as later
+    steps do; C3, a given outlet depth is added to each outlet's own bed.
+  - CUDA and Metal (binary64 soft-float) are word-exact with the oracle,
+    as is the host lane. One block walks the topological levels, one
+    thread per reach.
+  - Not ported, refused by name: natural bathymetry, the refactored
+    hydrofabric crosswalk, streamflow data assimilation, the upstream
+    boundary series (`ubcd`) and time series with more than one row inside
+    a step. Not yet coupled to a hex run.
+- HAND inundation (`woof.hex.flood.hand.Hand`): height above nearest drainage on the D8 network, and two depth
+  methods. The EF5 method (`depth_power_law`) is from HyDROSLab/EF5 d71621b9 `SimpleInundation` (public domain,
+  the Unlicense): depth = max(alpha Q^beta - HAND, 0) at the drainage cell. The FIM method
+  (`depth_rating_curve`) is the numeric core of NOAA-OWP/inundation-mapping afce9e4e `tools/inundation.py`
+  (Apache-2.0): rating-curve stage by `np.interp`, then depth = stage - HAND, kept from 0.03048 m. Exact mode is
+  word-exact against a g++ build of EF5 and against FIM's numpy core on x86-64, on synthetic grids. Correct mode,
+  the default, carries HAND-C1 (a path that meets no channel has no HAND and stays dry), HAND-C2 (a negative
+  discharge counts as none) and HAND-C3 (a NaN discharge gives no stage on a one-point curve). HAND is computed
+  on the device; both depth methods run on CUDA and Metal with no host copies when given device inputs. Not ported: EF5's
+  `vcinundation`, EF5's parameter grids, FIM's int16 rasters, raster I/O and mosaicking.
 - Local-inertial 2-D floodplain routing on a regular raster
   (`woof.hex.flood.local_inertial.LocalInertial`): woof's own code,
   written from Bates, Horritt and Fewtrell (2010, J. Hydrol. 387, eqs. 3,
