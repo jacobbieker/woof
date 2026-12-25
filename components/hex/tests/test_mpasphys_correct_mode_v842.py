@@ -310,9 +310,11 @@ def test_RP6_noahmp_is_a_named_gap_until_it_steps_by_dt_pbl():
     config = resolve_namelist(noahmp)
     # Native Noah-MP steps by the model dt (noahmpinit.F:289), so the cadence cannot be applied to it: RP6 is
     # left out whole (the run keeps native's every-step calls) and named, closed by the Noah-MP port.
+    # OB6 and RP11 (Noah-MP's dynamic VIC) follow sf_noahmp and are named gaps on its native-cpu slot as well.
     assert config.corrections == frozenset()
     assert [(g.finding, g.slot, g.scheme, g.owner) for g in config.gaps] == [
-        ('RP6', 'land_surface', 'sf_noahmp', CORRECTIONS_V842['RP6']['owners']['land_surface'])]
+        (finding, 'land_surface', 'sf_noahmp', CORRECTIONS_V842[finding]['owners']['land_surface'])
+        for finding in ('OB6', 'RP11', 'RP6')]
     exact = resolve_namelist(noahmp.replace("config_physics_mode = 'correct'", "config_physics_mode = 'exact'"))
     sequences = []
     for each in (config, exact):
@@ -323,9 +325,9 @@ def test_RP6_noahmp_is_a_named_gap_until_it_steps_by_dt_pbl():
     noah = resolve_namelist(noahmp.replace('sf_noahmp', 'sf_noah'))
     assert noah.corrections == {'RP6'} and noah.gaps == ()
     driver_for(noah, 360)                     # native Noah already steps by dt_pbl (driver_lsm.F:726)
-    declared = resolve_namelist(noahmp, declarations=declaring(land_surface=('RP6',)))
-    assert declared.corrections == {'RP6'} and declared.gaps == ()
-    driver_for(declared, 360, declare={'land_surface': ('RP6',)})
+    declared = resolve_namelist(noahmp, declarations=declaring(land_surface=('RP6', 'OB6', 'RP11')))
+    assert declared.corrections == {'RP6', 'OB6', 'RP11'} and declared.gaps == ()
+    driver_for(declared, 360, declare={'land_surface': ('RP6', 'OB6', 'RP11')})
 
 
 def test_RP6_native_file_restart_is_a_named_gap_not_a_refusal():
@@ -365,10 +367,11 @@ def test_every_correction_names_its_breakage():
     # the findings that act on the ArWen route and the IAU and boundary doors ("hex_route", read by
     # woof.hex.correct_mode).  WB5 is on both: the hex-cuda WSM6 slot and the engine's WSM6.
     assert {k for k, row in CORRECTIONS_V842.items() if row['slots'] or k == 'RP4'} == {
-        'OB1', 'OB2', 'OB5', 'RP1', 'RP3', 'RP4', 'RP6', 'RP7', 'RP8', 'RP9', 'WB1', 'WB3', 'WB5'}
+        'OB1', 'OB2', 'OB5', 'OB6', 'RP1', 'RP3', 'RP4', 'RP6', 'RP7', 'RP8', 'RP9', 'RP11', 'WB1', 'WB3', 'WB5'}
     assert {k for k, row in CORRECTIONS_V842.items() if 'hex_route' in row} == {
-        'WB4', 'WB5', 'IN1', 'IN2', 'IN3', 'IN4', 'IN5', 'IN6', 'IN7', 'IN8'}
-    assert set(CORRECTIONS_V842) == {'OB1', 'OB2', 'OB5', 'RP1', 'RP3', 'RP4', 'RP6', 'RP7', 'RP8', 'RP9', 'WB1', 'WB3', 'WB4', 'WB5',
+        'RP10', 'WB4', 'WB5', 'IN1', 'IN2', 'IN3', 'IN4', 'IN5', 'IN6', 'IN7', 'IN8'}
+    assert set(CORRECTIONS_V842) == {'OB1', 'OB2', 'OB5', 'OB6', 'RP1', 'RP3', 'RP4', 'RP6', 'RP7', 'RP8', 'RP9', 'RP10', 'RP11',
+                                     'WB1', 'WB3', 'WB4', 'WB5',
                                      'IN1', 'IN2', 'IN3', 'IN4', 'IN5', 'IN6', 'IN7', 'IN8'}
     assert all(row['breakage'] for row in CORRECTIONS_V842.values())
     assert Backend.NATIVE_CPU.value == 'native-cpu'
