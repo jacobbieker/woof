@@ -23,7 +23,8 @@ Domain variables (generic names; the domain file is any netCDF with them):
     ``outlet_y`` counts rows from the north as EF5 does.  The geometry is EF5's geographic projection on the
     grid's own spacing (regular latitude-longitude corners), or ``projection = "laea"`` with ``cell_size_m``.
     The LSM's surface runoff enters CREST's overland routing and its underground runoff the interflow, as
-    rates over the interval (mm/s); CREST's own water balance is not run (the hex land surface stands in).
+    rates over the interval (mm/s) scaled by each cell's covered area over the node's area, so CREST routes the
+    cells' covered volume exactly; CREST's own water balance is not run (the hex land surface stands in).
 ``local_inertial``
     ``dem`` (ny, nx, m, rows south to north as the corners), ``manning_n`` (a scalar or a grid), optionally
     ``mask`` (ny, nx, nonzero for cells that hold water; all by default), and the attributes ``dx_m`` and
@@ -111,8 +112,9 @@ class _SegmentSum:
             total = value if total is None else total + value
         if total is None or total.size == 0:
             return cp.zeros(self.n, cp.float64)
-        running = cp.cumsum(total)
-        at_end = running[cp.maximum(self.ends, 0)]
+        # running sum from 0, read after each segment's last cell; an empty segment ends where the last one did
+        running = cp.concatenate([cp.zeros(1, cp.float64), cp.cumsum(total)])
+        at_end = running[self.ends + 1]
         before = cp.concatenate([cp.zeros(1, cp.float64), at_end[:-1]])
         return cp.where(self.empty, 0.0, at_end - before)
 
@@ -201,6 +203,9 @@ class CrestAdapter:
         # node k reads routing-grid cell (ny - 1 - y) * nx + x (the grid is south first)
         source = (ny - 1 - self.grid.y) * nx + self.grid.x
         self.source = cp.asarray(source.astype(np.int64))
+        # the covered-area mean over the node's own area: CREST then routes the cells' covered volume exactly
+        covered = np.asarray(grid_area, np.float64).reshape(-1)[source] / (self.grid.area.astype(np.float64) * 1e6)
+        self.rate = cp.asarray((covered / self.dt).astype(np.float32))
         self.shape = shape
         self.inflow_m3 = cp.zeros((), cp.float64)
         self.node_area_m2 = cp.asarray(self.grid.area.astype(np.float64) * 1e6)
@@ -210,7 +215,7 @@ class CrestAdapter:
         import cupy as cp
         if float(dt_seconds) != self.dt:
             raise ValueError(f"crest was built for {self.dt} s intervals, given {dt_seconds}")
-        rate = cp.float32(1.0 / self.dt)
+        rate = self.rate
         overland = cp.ascontiguousarray(surface_mm.reshape(-1)[self.source] * rate, dtype=cp.float32)
         interflow = cp.ascontiguousarray(subsurface_mm.reshape(-1)[self.source] * rate, dtype=cp.float32)
         self.inflow_m3 += ((overland.astype(cp.float64) + interflow) * self.dt * 1e-3 * self.node_area_m2).sum()
@@ -399,7 +404,7 @@ class HandLayer:
         else:
             q = cp.ascontiguousarray(self.inner.discharge[self.point], cp.float64)
             depth = self.hand.depth_rating_curve(q, self.stage_table, self.discharge_table, self.catchment)
-        self.depth = self.hand.on_raster(depth)[::-1]
+        self.depth = cp.ascontiguousarray(self.hand.on_raster(depth)[::-1])
 
     def output_fields(self):
         fields = dict(self.inner.output_fields())

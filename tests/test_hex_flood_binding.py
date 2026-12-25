@@ -154,7 +154,6 @@ def _drive(seam, fields, cells, steps, seed=5, most_mm=2.0):
     rng = np.random.default_rng(seed)
     ex = seam.remap
     handed = np.zeros(ex.shape[0] * ex.shape[1])
-    seam.exchange(fields)                            # the first call takes the spin-up's accumulations
     for _ in range(steps):
         rate = {name: rng.uniform(0.0, most_mm, fields[name].shape).astype(np.float32) for name in fields}
         for name in fields:
@@ -217,10 +216,14 @@ def test_crest_routes_the_cells_runoff(tmp_path, routing):
     domain, case = _crest_domain(tmp_path, routing)
     config = read_config(_config(tmp_path, "crest", domain.name, output_interval_minutes=15))
     seam, fields, cells = _seam(tmp_path, config)
-    _drive(seam, fields, cells, steps=6)
+    handed = _drive(seam, fields, cells, steps=6)
     scheme = seam.scheme
+    # CREST routes the covered runoff volume of its network's cells
+    on_network = np.zeros(16 * 16, bool)
+    on_network[(16 - 1 - scheme.grid.y) * 16 + scheme.grid.x] = True
+    want = float(handed[on_network].sum())
     taken = float(cp.asnumpy(scheme.inflow_m3))
-    assert taken > 0
+    assert want > 0 and abs(taken - want) <= 1e-5 * want
     q = cp.asnumpy(scheme.output_fields()["discharge_m3s"])
     on = np.isfinite(q)
     assert on.sum() == scheme.grid.n and (q[on] >= 0).all() and q[on].max() > 0
@@ -375,3 +378,19 @@ def test_hand_refuses_power_law_on_the_diffusive_network(tmp_path):
     config = read_config(_config(tmp_path, "diffusive_wave", domain.name, hand=True))
     with pytest.raises(ValueError, match="power_law"):
         _seam(tmp_path, config)
+
+
+def test_the_segment_sum_matches_a_host_loop_with_empty_targets():
+    from woof.hex.flood_schemes import _SegmentSum
+    rng = np.random.default_rng(9)
+    target = rng.integers(1, 7, 40)                  # targets 0 and 7 receive nothing
+    target[::9] = -1
+    weight = rng.uniform(0.5, 2.0, 40)
+    a, b = rng.uniform(0, 3, 40), rng.uniform(0, 3, 40)
+    got = cp.asnumpy(_SegmentSum(target, 8, weight)(cp.asarray(a, cp.float32), cp.asarray(b, cp.float32)))
+    want = np.zeros(8)
+    for k in range(40):
+        if target[k] >= 0:
+            want[target[k]] += (np.float64(np.float32(a[k])) * weight[k] + np.float64(np.float32(b[k])) * weight[k])
+    assert got[0] == 0 and got[7] == 0
+    np.testing.assert_allclose(got, want, rtol=1e-12, atol=1e-12)

@@ -3827,7 +3827,8 @@ They are host-built networks with device kernels (CUDA and Metal), and nothing i
   call the step's surface and underground runoff (`sfcrunoff`, `udrunoff`)
   goes to a routing grid through the conservative cell-to-grid exchange of
   WRF-Hydro on hex, on the device, and drives one scheme: CREST's routing,
-  the local-inertial floodplain or the diffusive-wave network
+  the local-inertial floodplain (surface runoff only; the underground
+  runoff leaves the domain) or the diffusive-wave network
   (`[flood_routing]` names the scheme, the domain file and the mode; the
   domain variables are listed in `woof.hex.flood_schemes`). The routing is
   one-way, so the atmosphere's words do not change; the grid's fields are

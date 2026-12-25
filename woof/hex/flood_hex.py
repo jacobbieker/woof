@@ -76,12 +76,16 @@ class HexFloodSeam:
                 raise ValueError(f"{name} has shape {tuple(field.shape)}, the seam {self.columns} columns")
             previous = self._previous[name]
             if previous is None:
-                # The first call: the accumulations up to now belong to the spin-up the run started from.
-                self._previous[name] = field.astype(field.dtype, copy=True)
-                self._increment[name].fill(0)
-                continue
+                raise RuntimeError("the flood routing seam was not given its starting accumulations "
+                                   "(HexFloodSeam.start_from)")
             self._increment[name][...] = field - previous
             previous[...] = field
+
+    def start_from(self, fields) -> None:
+        """Take the accumulations the run starts from (the spin-up's), so the first exchange routes the first
+        step's runoff."""
+        for name in RUNOFF_FIELDS:
+            self._previous[name] = fields[name].astype(fields[name].dtype, copy=True)
 
     def _to_grid(self, plane, out):
         if self.device is not None:
@@ -206,6 +210,7 @@ def attach(driver, cells, *, config, start_time, output_dir):
     seam = HexFloodSeam(scheme, exchange, device, columns=columns, dt_seconds=dt, start_time=start_time,
                         output_dir=output_dir, output_interval_s=60.0 * config["output_interval_minutes"],
                         config=config)
+    seam.start_from(fields)
     driver.flood_routing = seam
     return seam
 
