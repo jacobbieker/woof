@@ -173,10 +173,10 @@ def read_domain(path) -> dict:
     return out
 
 
-def build_scheme(config, domain, *, dt_seconds):
+def build_scheme(config, domain, *, dt_seconds, grid_area):
     """The scheme adapter :mod:`woof.hex.flood_schemes` builds for ``config`` on ``domain``."""
     from .flood_schemes import build
-    return build(config, domain, dt_seconds=dt_seconds)
+    return build(config, domain, dt_seconds=dt_seconds, grid_area=grid_area)
 
 
 def attach(driver, cells, *, config, start_time, output_dir):
@@ -201,7 +201,8 @@ def attach(driver, cells, *, config, start_time, output_dir):
     if device is None:
         LOG.warning("flood routing on hex: the cell <-> grid exchange runs on the host: %s", reason)
     dt = float(driver.bldt_seconds)
-    scheme = build_scheme(config, domain, dt_seconds=dt)
+    scheme = build_scheme(config, domain, dt_seconds=dt,
+                          grid_area=np.asarray(exchange.grid_area, np.float64).reshape(shape))
     seam = HexFloodSeam(scheme, exchange, device, columns=columns, dt_seconds=dt, start_time=start_time,
                         output_dir=output_dir, output_interval_s=60.0 * config["output_interval_minutes"],
                         config=config)
