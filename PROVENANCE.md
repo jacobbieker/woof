@@ -196,14 +196,14 @@ bytes are outside the numerical oracle.
   `-ftz=true` to whatever the caller passed, at
   `cupy.cuda.compiler` line 667 (`options += ('-ftz=true',)`), after the
   caller's options, and NVRTC honours the last occurrence.
-  The inventory records 23 distinct caller-supplied option tuples, and 342
-  sites whose options are computed at run time, across the 539 compile sites
+  The inventory records 23 distinct caller-supplied option tuples, and 351
+  sites whose options are computed at run time, across the 550 compile sites
   in the shipped package, each listed here with a site that supplies it:
   - options computed at run time, not a literal tuple --
     `woof/ad/gfs_v17/analytical/rrtmgp_ad_fast.py::RrtmgpAnalyticalF32Twin.__init__#0`
-    (cp.RawModule), and 341 other site(s)
+    (cp.RawModule), and 350 other site(s)
   - no caller options -- `woof/backend/facade/_f64sum.py::_kernels#0`
-    (RawModule), and 101 other site(s)
+    (RawModule), and 103 other site(s)
   - `-std=c++17` -- `woof/core/acoustic_fusion.py::_module#0`
     (cp.RawModule), and 26 other site(s)
   - `--std=c++17` --
@@ -1818,27 +1818,6 @@ PNG it writes carries an `experimental` stamp.
   member against the manifest before anything renders, and stamps the
   override on every panel.
 
-## Diffusive-wave channel routing, t-route diffnw (opt-in, 2026-12-25)
-
-- **Source**: NOAA-OWP/t-route `src/kernel/diffusive/diffusive.f90` at
-  `12a8eae0cdfed437143c590659fa7077605a5e70` (Apache-2.0; sha256
-  `f63dc35b6634eeb1f97929705f69598c14885e7540fe4957633db661b478591b`).
-  The terms are in `woof/hydro/kernels/t-route-LICENSE.txt` and
-  `t-route-TERMS.txt`. Port: `woof/hex/flood/diffusive_wave.cu`.
-- **Oracle**: `tools/flood_oracle/diffusive_wave/build.sh` compiles the
-  pinned file with its makefile flags (`-g -O2 -fPIC -fbounds-check`,
-  conda-forge gfortran 16.2.0, glibc 2.44 `pow`, x86-64 without FMA) and a
-  driver that calls `diffnw` once per coupling step. `gen_cases.py` writes
-  five synthetic networks to `tests/fixtures/flood/diffusive_wave/` (no
-  site or event data).
-- **Arithmetic**: binary64 throughout, no contraction; the source's
-  single-precision literals as the binary32 words gfortran folds them to;
-  `x**2.0` as `x*x` (gfortran folds it); other powers through
-  `glibc_flt64.cuh` (MIT).
-- **Deviations** (correct mode, the default): C1, C2, C3 as in
-  `docs/public/FORK.md`. Exact mode has none and refuses the inputs C1 and
-  C3 exist for.
-
 ## CREST and the D8 network (woof.hex.flood, opt-in, 2026-12-25)
 
 - Upstream: HyDROSLab/EF5 at d71621b948c9e13c4d74c4cd69e11bdf6c09c50a, public domain (the Unlicense,
@@ -1867,27 +1846,26 @@ PNG it writes carries an `experimental` stamp.
   (EF5 leaves it unwritten). A basin larger than its flow accumulation is refused, where EF5 writes past its node
   vector.
 
+## Diffusive-wave channel routing, t-route diffnw (opt-in, 2026-12-25)
 
-## Local-inertial 2-D floodplain routing (opt-in, 2026-12-25)
-
-- **Source**: none. This is woof's own code, written from the published
-  equations: Bates, Horritt and Fewtrell (2010), J. Hydrol. 387, 33-45,
-  eqs. (3) (continuity, p. 34), (11) (momentum, p. 35) and (14) (the
-  adaptive step, p. 36); de Almeida, Bates, Freer and Souvignet (2012), WRR
-  48, W05528 (the q-centred theta weighting); Hunter et al. (2005), Adv.
-  Water Resour. 28, 975-991 (background on adaptive steps only). No
-  LISFLOOD-FP or other GPL source was opened, read or ported. Code:
-  `woof/hex/flood/local_inertial.py` and `local_inertial.cu`.
-- **Reference**: `HostReference` in the same module, in NumPy, with the
-  kernel's operation order. `tools/flood_oracle/local_inertial/gen_cases.py`
-  writes five synthetic rasters and the reference's words to
-  `tests/fixtures/flood/local_inertial/` (no site or event data).
-- **Arithmetic**: float32 or float64, one IEEE rounding per operation,
-  no contraction, subnormals kept. `h^(7/3)` is `(h*h)*cbrt(h)` in
-  binary64 with woof's CORE-MATH cbrt (`cr_cbrt_flt64.cuh`, MIT), rounded
-  once.
-- **Deviations** (correct mode, the default): CI1 and CI2, as listed in
-  `docs/public/FORK.md`. Exact mode has none.
+- **Source**: NOAA-OWP/t-route `src/kernel/diffusive/diffusive.f90` at
+  `12a8eae0cdfed437143c590659fa7077605a5e70` (Apache-2.0; sha256
+  `f63dc35b6634eeb1f97929705f69598c14885e7540fe4957633db661b478591b`).
+  The terms are in `woof/hydro/kernels/t-route-LICENSE.txt` and
+  `t-route-TERMS.txt`. Port: `woof/hex/flood/diffusive_wave.cu`.
+- **Oracle**: `tools/flood_oracle/diffusive_wave/build.sh` compiles the
+  pinned file with its makefile flags (`-g -O2 -fPIC -fbounds-check`,
+  conda-forge gfortran 16.2.0, glibc 2.44 `pow`, x86-64 without FMA) and a
+  driver that calls `diffnw` once per coupling step. `gen_cases.py` writes
+  five synthetic networks to `tests/fixtures/flood/diffusive_wave/` (no
+  site or event data).
+- **Arithmetic**: binary64 throughout, no contraction; the source's
+  single-precision literals as the binary32 words gfortran folds them to;
+  `x**2.0` as `x*x` (gfortran folds it); other powers through
+  `glibc_flt64.cuh` (MIT).
+- **Deviations** (correct mode, the default): C1, C2, C3 as in
+  `docs/public/FORK.md`. Exact mode has none and refuses the inputs C1 and
+  C3 exist for.
 
 ## HAND and HAND inundation (woof.hex.flood.hand, opt-in, 2026-12-25)
 
@@ -1920,3 +1898,24 @@ PNG it writes carries an `experimental` stamp.
     stage.
 - Not ported: EF5's `VCInundation` (a volume-filling method, not HAND), EF5's distributed parameter grids,
   FIM's int16 millimetre rasters, raster I/O, HUC windows and mosaicking.
+
+## Local-inertial 2-D floodplain routing (opt-in, 2026-12-25)
+
+- **Source**: none. This is woof's own code, written from the published
+  equations: Bates, Horritt and Fewtrell (2010), J. Hydrol. 387, 33-45,
+  eqs. (3) (continuity, p. 34), (11) (momentum, p. 35) and (14) (the
+  adaptive step, p. 36); de Almeida, Bates, Freer and Souvignet (2012), WRR
+  48, W05528 (the q-centred theta weighting); Hunter et al. (2005), Adv.
+  Water Resour. 28, 975-991 (background on adaptive steps only). No
+  LISFLOOD-FP or other GPL source was opened, read or ported. Code:
+  `woof/hex/flood/local_inertial.py` and `local_inertial.cu`.
+- **Reference**: `HostReference` in the same module, in NumPy, with the
+  kernel's operation order. `tools/flood_oracle/local_inertial/gen_cases.py`
+  writes five synthetic rasters and the reference's words to
+  `tests/fixtures/flood/local_inertial/` (no site or event data).
+- **Arithmetic**: float32 or float64, one IEEE rounding per operation,
+  no contraction, subnormals kept. `h^(7/3)` is `(h*h)*cbrt(h)` in
+  binary64 with woof's CORE-MATH cbrt (`cr_cbrt_flt64.cuh`, MIT), rounded
+  once.
+- **Deviations** (correct mode, the default): CI1 and CI2, as listed in
+  `docs/public/FORK.md`. Exact mode has none.

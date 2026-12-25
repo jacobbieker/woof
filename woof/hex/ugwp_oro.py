@@ -105,7 +105,8 @@ def binary() -> Path:
         return Path(found)
     raise UgwpOroError(
         "rw_hex_ugwp_oro is not installed (it ships in the woof hex wheel's woof/hex/libexec). "
-        f"From a source tree: cargo build --release --manifest-path rust/ugwp-oro/Cargo.toml, or set {BINARY_ENV}.")
+        "From a source tree: `pixi run build-bridges` (tools/build_hex_helpers.sh), or "
+        f"cargo build --release --locked --manifest-path rust/ugwp-oro/Cargo.toml, or set {BINARY_ENV}.")
 
 
 def topo_dir(geog: str | Path) -> Path:

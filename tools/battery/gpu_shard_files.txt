@@ -2810,7 +2810,6 @@ tests/test_hex_dfi_gpu.py
 tests/test_hex_fire_patch_crown_gpu.py
 tests/test_hex_fire_patch_gpu.py
 tests/test_hex_fire_patch_smoke_gpu.py
-tests/test_hex_flood_binding.py
 tests/test_hex_flood_crest_gpu.py
 tests/test_hex_flood_crest_parity.py
 tests/test_hex_flood_diffusive_wave_gpu.py
@@ -2818,6 +2817,7 @@ tests/test_hex_flood_diffusive_wave_parity.py
 tests/test_hex_flood_hand_gpu.py
 tests/test_hex_flood_hand_parity.py
 tests/test_hex_flood_local_inertial_gpu.py
+tests/test_hex_flood_binding.py
 tests/test_hex_flood_local_inertial_parity.py
 tests/test_hex_ice_regime.py
 tests/test_hex_lam_eddy_sponge.py
