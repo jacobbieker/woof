@@ -411,7 +411,8 @@ def evaluate_sflx_slab(fields: dict, n: int, *, noahmp_snow_age="wrf_470",
                        opt_inf=1, opt_run=3, opt_rad=3, opt_frz=1, opt_tbot=2, opt_crs=1, opt_sfc=1, opt_soil=1, opt_infdv=0, opt_tdrn=0, opt_irr=0, opt_irrm=0, opt_crop=0, opt_gla=1, opt_runsub=0,
                        soil_update_steps=1, calculate_soil=True, carry_soil_accumulators=False,
                        snicar_options=None, module_trace=None, tanh_profile="glibc_2_39", log10_profile="glibc_2_39",
-                       atan_profile="glibc_2_39", opt_snow_compact=1, opt_scf=1, opt_tksno=1, melt_reset_esat=False, wetland=0) -> dict:
+                       atan_profile="glibc_2_39", opt_snow_compact=1, opt_scf=1, opt_tksno=1, melt_reset_esat=False, wetland=0,
+                       dvic_corrections=()) -> dict:
     """One NOAHMP_SFLX land-surface call for ``n`` columns, on the device.
 
     ``fields`` carries, each as one CuPy (or uploadable) array over the column
@@ -700,6 +701,8 @@ def evaluate_sflx_slab(fields: dict, n: int, *, noahmp_snow_age="wrf_470",
     carriers = carrier_run(opt_run, opt_runsub)
     if opt_infdv: water_options["opt_infdv"] = opt_infdv
     if opt_tdrn: water_options["opt_tdrn"]=opt_tdrn
+    # Correct-mode FQ24/FQ25: DYNAMIC_VIC's text (opt_run = 8 only).
+    if dvic_corrections: water_options["dvic_corrections"] = tuple(dvic_corrections)
     # WRF built with -DWRF_HYDRO: the ponded head WRF-Hydro hands back joins
     # WATER's QINSUR, and ERROR's water-budget stop is compiled out.
     wrf_hydro = "sfcheadrt" in fields

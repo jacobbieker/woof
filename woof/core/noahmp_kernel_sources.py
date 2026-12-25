@@ -225,7 +225,8 @@ def runtime_unit(name: str, *, kernel_dir: Path = KERNEL_DIR,
                  log10_profile: str = "glibc_2_39",
                  selected_options: bool = False,
                  runoff_split: tuple[int, int] | None = None,
-                 fast_libm: bool = False) -> RuntimeUnit:
+                 fast_libm: bool = False,
+                 dvic_corrections: tuple[str, ...] = ()) -> RuntimeUnit:
     """Snapshot the production composition and options, including VEGE_FLUX.
 
     All custom runtime factories and the compile-only measurement harness use
@@ -233,6 +234,11 @@ def runtime_unit(name: str, *, kernel_dir: Path = KERNEL_DIR,
     kernels.load_module; the CPU factory-interception tests enforce that too.
     ``kernel_dir`` composes the unit from another tree's kernel files (the
     A146 census gates the tree it scans, A193).
+
+    ``dvic_corrections`` (selected ``noahmp_water`` only) names the
+    correct-mode findings, FQ24 and/or FQ25, whose text the dynamic VIC
+    runoff is compiled with (:data:`DVIC_TEXT_CORRECTIONS`); without them the
+    unit is byte for byte the one every other run compiles.
 
     ``atan_profile`` selects VEGE_FLUX's native libm generation explicitly;
     it never follows the execution host. The default retains existing 2.39
@@ -304,6 +310,11 @@ def runtime_unit(name: str, *, kernel_dir: Path = KERNEL_DIR,
                 texts=texts+((header,defines+(Path(kernel_dir)/header).read_text(encoding="ascii")),)
     if runoff_split is not None and not (selected_options and name == "noahmp_water"):
         raise ValueError("runoff_split is a selected noahmp_water unit only")
+    if dvic_corrections:
+        if not (selected_options and name == "noahmp_water"):
+            raise ValueError("dvic_corrections is a selected noahmp_water unit only")
+        texts = tuple((part, dvic_corrected_text(text, dvic_corrections) if part == "noahmp_water_options.cuh"
+                       else text) for part, text in texts)
     if name == "noahmp_vegeflux":
         prefix = ""
         options = ("-std=c++14", "--ftz=false")
@@ -340,7 +351,8 @@ def compile_runtime_unit(name: str, *, module_key: str,
                          log10_profile: str = "glibc_2_39",
                          selected_options: bool = False,
                          runoff_split: tuple[int, int] | None = None,
-                         fast_libm: bool | None = None):
+                         fast_libm: bool | None = None,
+                         dvic_corrections: tuple[str, ...] = ()):
     """Compile and load one Noah-MP runtime unit; no launch, no constant upload.
 
     The one direct-NVRTC route for Noah-MP. Every runtime factory
@@ -365,7 +377,7 @@ def compile_runtime_unit(name: str, *, module_key: str,
         use_fast = bool(fast_libm) and (source is None)
     unit = runtime_unit(name, atan_profile=atan_profile, log10_profile=log10_profile,
                         selected_options=selected_options, runoff_split=runoff_split,
-                        fast_libm=use_fast)
+                        fast_libm=use_fast, dvic_corrections=dvic_corrections)
     code = unit.source if source is None else source
     opts = unit.options if options is None else tuple(options)
     if use_fast:
@@ -400,6 +412,91 @@ def _selected_module_on(device, name, fast_libm=False):
 #: the Noah-MP land snowmelt reset with ESTG (and bare QSFC) re-evaluated at
 #: the reset ground temperature.  Without it the units are WRF's arithmetic.
 MELT_RESET_ESAT_DEFINE = "-DGPUWM_NOAHMP_MELT_RESET_ESAT=1"
+
+
+#: Correct-mode FQ24 and FQ25 (woof/correct_mode.py): the text rows
+#: ``(exact text, corrected text, count)`` substituted into the generated
+#: DYNAMIC_VIC of noahmp_water_options.cuh (module_sf_noahmplsm.F:8133-8452,
+#: Noah-MP 848f54ad) when the finding applies.  Exact mode, and every run
+#: that does not select opt_run = 8, compiles the file byte for byte.
+#:
+#: FQ24 (RunConfig ``noahmp_dvic_defined_start``): on both branches where the
+#: inflow exceeds the point infiltration capacity (FMAX*DT < DP), DYNAMIC_VIC
+#: passes YD to RR1 (:8263 and :8343) before setting it, and RR1's result
+#: picks iteration 2 (infiltration at capacity) or iteration 3.  The
+#: generated port keeps a quiet NaN there, which always sends the branch to
+#: iteration 3; gfortran keeps whatever word its stack frame holds.  Correct
+#: mode starts YD, before each of the two calls, at the largest depth the step
+#: admits, MIN(I_MAX - I_0, DP): the depth that fills the top layers to
+#: saturation, capped at the inflow.  Where the inflow can saturate the top
+#: layers (DP + I_0 > I_MAX) that is I_MAX - I_0, the value the sibling
+#: branch (FMAX*DT >= DP, :8236) sets before its identical call, and the
+#: nested test that follows (:8265, I_MAX - I_0 - TEMPR1 - FMAX*DT <= 0:
+#: saturate the whole layer) is that branch's TEMP1 test (:8239-8240) at the
+#: full capacity.  RR1 grows with YD, so at the largest admissible depth the
+#: test asks whether infiltration capacity binds for every depth the step can
+#: reach.  The declaration's NaN residue is replaced by 0 as well; with the
+#: two starts every path sets YD before it reads it, so nothing reads that
+#: word.  The Noah-MP v5.0 opt-in package's OB6 is the same correction.
+#:
+#: FQ25 (RunConfig ``noahmp_dvic_capacity_base_floor``): iteration 3's
+#: infiltration excess, RR2 (:8445), raises 1 - (DP - R1)/(FMAX*DT) to BB+1.
+#: That is VIC's infiltration curve, defined while the inflow left after
+#: saturation excess is below the largest point capacity; iteration 3 runs
+#: only where FMAX*DT < DP and reaches depths where it is above, and the base
+#: is then negative: powf gives a NaN, R2 stays NaN through its own ``< 0``
+#: guard, so do YD and the runoff, and the port's final MIN and MAX keep it,
+#: so the column's surface runoff is NaN.  Correct mode floors the base at 0,
+#: where every point of the cell infiltrates at capacity:
+#: R2 = DP - R1 - FMAX*DT, the routine's own other branch (:8447), so the
+#: curve is continuous where it leaves its domain; words where the base is not
+#: negative are unchanged.  The Noah-MP v5.0 opt-in package's RP11 is the same
+#: correction.
+DVIC_TEXT_CORRECTIONS: dict[str, tuple[tuple[str, str, int], ...]] = {
+    "FQ24": (
+        ("    yd=__int_as_float(0x7fc00000);\n", "    yd=0.0f;\n", 1),
+        ("    } else {\n"
+         "    tempr1=0.0f;\n"
+         "    rr1(p,i_0,i_max,yd,tempr1);\n"
+         "    if((FADD(tempr1,FMUL(fmax,dt))<=dp)) {\n",
+         "    } else {\n"
+         "    yd=FSUB(i_max,i_0);\n"
+         "    if((yd>=dp)) yd=dp;\n"
+         "    tempr1=0.0f;\n"
+         "    rr1(p,i_0,i_max,yd,tempr1);\n"
+         "    if((FADD(tempr1,FMUL(fmax,dt))<=dp)) {\n", 2),
+    ),
+    "FQ25": (
+        ("    if((yd>=y0)) {\n"
+         "    r2=FSUB(FSUB(dp,r1),FMUL(FMUL(fmax,dt),FSUB(1.0f,runoff_powf(FSUB(1.0f,FDIV(FSUB(dp,r1),"
+         "FMUL(fmax,dt))),FADD(bb,1.0f)))));\n",
+         "    if((yd>=y0)) {\n"
+         "    float capacity_base=FSUB(1.0f,FDIV(FSUB(dp,r1),FMUL(fmax,dt)));\n"
+         "    if((capacity_base<0.0f)) capacity_base=0.0f;\n"
+         "    r2=FSUB(FSUB(dp,r1),FMUL(FMUL(fmax,dt),FSUB(1.0f,runoff_powf(capacity_base,FADD(bb,1.0f)))));\n", 1),
+    ),
+}
+
+
+def dvic_corrected_text(text: str, findings) -> str:
+    """``text`` (noahmp_water_options.cuh) with the rows of each finding in
+    ``findings`` (:data:`DVIC_TEXT_CORRECTIONS`) substituted inside the
+    generated DYNAMIC_VIC block.  Each row must occur exactly its count of
+    times, so a regenerated block that moved the text refuses instead of
+    compiling the exact words under the finding's name."""
+    unknown = set(findings) - set(DVIC_TEXT_CORRECTIONS)
+    if unknown:
+        raise ValueError(f"DYNAMIC_VIC has no correct-mode text for {sorted(unknown)}")
+    begin = text.index("// BEGIN GENERATED NATIVE DYNAMIC VIC\n")
+    end = text.index("// END GENERATED NATIVE DYNAMIC VIC\n", begin)
+    block = text[begin:end]
+    for finding in sorted(set(findings)):
+        for exact, corrected, count in DVIC_TEXT_CORRECTIONS[finding]:
+            found = block.count(exact)
+            if found != count:
+                raise ValueError(f"{finding}: DYNAMIC_VIC holds {found} copies of a corrected row, expected {count}")
+            block = block.replace(exact, corrected)
+    return text[:begin] + block + text[end:]
 
 
 #: Set only while the staged per-column seam answers one leaf batch for a
@@ -440,4 +537,4 @@ def selected_kernel(name, symbol):
 __all__ += ["DEFAULT_OPTIONS", "NOAHMP_PRICING_MODULES", "RuntimeUnit",
             "compile_runtime_unit", "compile_generated_slab_kernel", "exported_kernels", "pricing_key",
             "runtime_unit", "selected_kernel", "melt_reset_kernel",
-            "MELT_RESET_ESAT_DEFINE"]
+            "MELT_RESET_ESAT_DEFINE", "DVIC_TEXT_CORRECTIONS", "dvic_corrected_text"]

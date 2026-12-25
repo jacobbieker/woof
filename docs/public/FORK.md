@@ -1149,8 +1149,9 @@ dicts).
   `pd_adv_west_courant`, `eps_deng_w_factor`,
   `rhs_ph_specified_x_fourth`, `afwa_ptype_cloud_top_intent`,
   `rrtm_lw_cold_cloud_ice`, `diff_6th_rate_per_second`,
-  `wdm7_rain_fall_conserves_water`, `nest_keeps_parent_ice` and
-  `bioemi_ket_added_once` (WRF route);
+  `wdm7_rain_fall_conserves_water`, `nest_keeps_parent_ice`,
+  `bioemi_ket_added_once`, `noahmp_dvic_defined_start` and
+  `noahmp_dvic_capacity_base_floor` (WRF route);
   `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
   flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
   `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1326,6 +1327,36 @@ dicts).
   and again in its CRIMECH-only block, whose guard RADM2 passes too. The
   option adds it once; off (exact mode) it is WRF's double add, word for
   word (finding FQ23). No other species changes.
+- `noahmp_dvic_defined_start` and `noahmp_dvic_capacity_base_floor`
+  (Noah-MP's dynamic VIC surface runoff, `sf_surface_physics = 4` with
+  `opt_run = 8`, WRF route; findings FQ24 and FQ25). Where the inflow
+  exceeds the point infiltration capacity, WRF's `DYNAMIC_VIC`
+  (`module_sf_noahmplsm.F:8263` and `:8343`, Noah-MP 848f54ad) hands its
+  first saturation-excess call a depth it never set, and that call picks the
+  iteration. The port keeps a NaN there, which always takes the third
+  iteration; the first key starts the depth at `MIN(I_MAX - I_0, DP)`, the
+  value the sibling branch sets before the same call. The third iteration's
+  `RR2` (`:8445`) raises `1 - (DP - R1)/(FMAX*DT)` to `BB + 1`; past the
+  curve's domain the base is negative and the column's surface runoff is
+  NaN. The second key floors the base at 0, the routine's own other branch
+  (`:8447`). They are the Noah-MP v5.0 opt-in package's OB6 and RP11 on the
+  WRF route's v4 port. The corrected text is substituted into the
+  `opt_run = 8` units only (`DVIC_TEXT_CORRECTIONS`,
+  `woof/core/noahmp_kernel_sources.py`); every other option, and exact mode,
+  compiles `noahmp_water_options.cuh` byte for byte. On 600,000 constructed
+  columns (13 soil classes, top layers wilting to saturated, inflow 1e-7 to
+  1e-2 m/s, steps of 10 s to 1 h, `opt_infdv = 1, 2, 3`), the routine gave a
+  NaN runoff in 157,902 of them in exact mode, 12,213 with the first key
+  alone, and none with both. Both keys reproduce gfortran 16.2 running the
+  pinned routine with the same two edits word for word (1.8 million words, 0
+  differ). The NaN column's runoff was NaN in exact mode; with the keys,
+  the columns that reached the unset depth infiltrate 3.6 to 4.6 % more of
+  their inflow on average (up to 75 % in a column). Separately, exact mode
+  differs from gfortran wherever the port's runoff is NaN: gfortran's final
+  `MIN(RUNSRF, QINSUR)` returns QINSUR for a NaN (all inflow runs off), the
+  port keeps the NaN. A third NaN source is not corrected: a soil step that
+  leaves the top layers below zero moisture makes `I_0` a negative base too
+  (`:8205`).
 - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).
   WRF's sixth-order filter removes the fraction `diff_6th_factor` of the
   2dx mode every step, so its damping per second goes as `1/dt` and the

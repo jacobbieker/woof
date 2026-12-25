@@ -1007,7 +1007,8 @@ class NoahmpRuntimeParameters:
                  log10_profile: str = "glibc_2_39", snicar_options=None,
                  opt_snow_compact: int = 1,
                  opt_scf: int = 1,
-                 melt_reset_esat: bool = False, wetland: int = 0):
+                 melt_reset_esat: bool = False, wetland: int = 0,
+                 dvic_corrections: tuple = ()):
         # Keyword-only with no **kwargs: a misspelled keyword refuses with
         # its name (house convention), never lands as an ignored attribute.
         from woof.core.noahmp_column_slab import _selected_options
@@ -1039,6 +1040,8 @@ class NoahmpRuntimeParameters:
             raise ValueError("unknown Noah-MP tanh profile")
         if type(melt_reset_esat) is not bool:
             raise ValueError("melt_reset_esat must be a bool (correct-mode SN1)")
+        from woof.core.noahmp_water_slab import _dvic_findings
+        dvic_corrections = _dvic_findings(dvic_corrections, opt_run)
         from woof.core.noahmp_soil_cadence import validate
         validate(soiltstep)
         from woof.core.noahmp_tksno import validate as tksno_validate
@@ -1086,7 +1089,9 @@ class NoahmpRuntimeParameters:
             **({"tanh_profile": tanh_profile} if tanh_profile != "glibc_2_39" else {}),
             **({"atan_profile": atan_profile} if atan_profile != "glibc_2_39" else {}),
             # Correct-mode SN1; absent is WRF's arithmetic.
-            **({"melt_reset_esat": True} if melt_reset_esat else {})))
+            **({"melt_reset_esat": True} if melt_reset_esat else {}),
+            # Correct-mode FQ24/FQ25 (opt_run = 8); absent is the port's exact words.
+            **({"dvic_corrections": dvic_corrections} if dvic_corrections else {})))
         threshold = float(xice_threshold)
         if not np.isfinite(threshold) or not 0.0 <= threshold <= 1.0:
             raise ValueError(
