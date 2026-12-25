@@ -3845,7 +3845,7 @@ They are host-built networks with device kernels (CUDA and Metal), and nothing i
   - Not ported, refused by name: natural bathymetry, the refactored
     hydrofabric crosswalk, streamflow data assimilation, the upstream
     boundary series (`ubcd`) and time series with more than one row inside
-    a step. Not yet coupled to a hex run.
+    a step.
 - HAND inundation (`woof.hex.flood.hand.Hand`): height above nearest drainage on the D8 network, and two depth
   methods. The EF5 method (`depth_power_law`) is from HyDROSLab/EF5 d71621b9 `SimpleInundation` (public domain,
   the Unlicense): depth = max(alpha Q^beta - HAND, 0) at the drainage cell. The FIM method
@@ -3874,7 +3874,24 @@ They are host-built networks with device kernels (CUDA and Metal), and nothing i
   - Limitations: one block per raster, so it suits test rasters and
     coupling tiles, not a large multi-block domain. Thin sheet flow on
     steep slopes (1 %) oscillates, a known limit of the scheme. Free
-    outflow is on raster edges only. Not yet coupled to a hex run.
+    outflow is on raster edges only.
+- On hex (`--flood-routing FLOOD.toml`, `woof hex forecast`, WOOF column
+  route; `woof.flood_route`, `woof.hex.flood_hex`): after each land-surface
+  call the step's surface and underground runoff (`sfcrunoff`, `udrunoff`)
+  goes to a routing grid through the conservative cell-to-grid exchange of
+  WRF-Hydro on hex, on the device, and drives one scheme: CREST's routing,
+  the local-inertial floodplain (surface runoff only; the underground
+  runoff leaves the domain) or the diffusive-wave network
+  (`[flood_routing]` names the scheme, the domain file and the mode; the
+  domain variables are listed in `woof.hex.flood_schemes`). The routing is
+  one-way, so the atmosphere's words do not change; the grid's fields are
+  written every `output_interval_minutes`. `hand = true` adds HAND
+  inundation after each crest or diffusive-wave step: EF5's power law on
+  CREST's D8 discharge, or FIM's rating curves per catchment read at a
+  network node or cell (`woof.hex.flood_schemes.HandLayer`), written as
+  `inundation_depth_m`. Off by default: without the flag
+  nothing attaches. Refused by name: ensembles, local time stepping,
+  same-host rank runs, checkpoints and restarts, and the MPAS suite route.
 
 ### Noah-MP follows WRF 4.7.1's submodule (e5c0859), at the user's request
 
@@ -6037,6 +6054,16 @@ without `u10`/`v10` neutral ones.
 Hex var's full linear form (`woof.hex.var.fulltl`, opt-in `linearisation: full`): the minimisation uses
 the derivative of the nonlinear H(add_incr(x, dx)) about each observation's own slot, not UFO's held
 linear operators. No MPAS-JEDI counterpart; finite differences and dot products are its gates.
+Hex var's VarQC families (`woof.hex.var.filters`, opt-in `varqc:` on an obs space, exactly one family): `huber: delta`
+(as before), `andersson_jarvinen: {gross_error_probability: A, half_width: D}` (Gaussian plus flat mixture,
+Andersson and Jarvinen 1999; A = 0 is the Gaussian Jo) and `student_t: {nu: nu}` (core curvature (nu + 1) / nu, so Gaussian only as nu goes to infinity). Each reweights the error
+sigma / sqrt(w) every outer loop (IRLS, w floored at 1e-30) so the quadratic term has the robust norm's gradient,
+and the printed Jo is the robust norm. Without `varqc` nothing changes.
+Hex var's Desroziers diagnostics (`woof.hex.var.desroziers`, opt-in, Python API, host numpy): `classic` gives
+`<(O-A)(O-B)>` and `<(A-B)(O-B)>` against the specified R and H B H^T per obs space and variable (finer by channel,
+station or any `MetaData` variable; a missing key is refused by name), `randomised` the perturbed-observation trace,
+expected and actual Jo and error factor per group and in total, and `run_randomised` runs the second 3D-Var with
+the perturbed observations. The formulas are the WRFDA route's (`woof.da.var.desroziers`).
 Hex 4D-Var's window model (`woof.hex.var.window`, opt-in, Python API, CUDA, global meshes): the dry dynamical core
 over the time slots with its compiled binary64 tangent linear and adjoint, for the observation term above. No physics
 or horizontal mixing in the window and no external oracle; dot products and finite differences are its gates.
@@ -6139,6 +6166,27 @@ K error at most 5 %. The analysis differs from the CRTM one by 2-5 % of the
 increment RMS in u, v, t and psfc, and by 9-11 % in q. The emulator call is
 12-18 times faster than CRTM's K-matrix on 50,000 columns (pb). Gates,
 speeds and limits are in `docs/var.md` ("CRTM emulator").
+`woof.rtm.crtm_allsky` (opt-in, off by default) adds cloudy, all-sky
+infrared and visible radiances from CRTM's own CloudCoeff cloud optics.
+`python -m woof.rtm.crtm_build --add-cloudcoeff` fetches `CloudCoeff.bin`
+from CRTM v2.4.1's package, checks it against a pinned sha256, and
+rebuilds an older library so that it has the all-sky shim. The table is
+never committed or redistributed. `AllSkyOperator.simulate_allsky` takes
+per-species layer water paths, effective radii and cloud fraction
+(`woof.rtm.profiles.Clouds`, built from WRF or hex hydrometeors). It
+returns all-sky and clear-sky Tb, CRTM's total cloud cover and the
+K-matrix, including dBT/d(water path), d(radius) and d(cloud fraction).
+The radiative transfer is CRTM on the host. On CUDA or Metal,
+`take_columns` gathers the observed columns on the GPU and copies only
+those columns, so every backend gives the same words. Microwave cloud
+optics are refused. Two CRTM v2.4.1 findings are corrected by default:
+CS1, where a cloud fraction in [1e-12, 1e-6] runs the column as fully
+overcast, and CS2, where K reports a radius sensitivity beyond the
+table's 2-100 µm infrared radii, a range in which the forward model is
+flat. Exact mode applies neither correction. In exact mode the forward
+and K words equal those of a standalone CRTM driver
+(`tools/crtm_allsky_oracle`), with 0 differing. Existing clear-sky
+calls and outputs are unchanged.
 
 ### WIS2 observation reader (opt-in; in-situ families first)
 
