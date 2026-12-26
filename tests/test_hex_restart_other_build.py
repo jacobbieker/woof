@@ -5,7 +5,7 @@ import argparse
 
 import pytest
 
-from woof.hex import other_build
+from woof.hex import older_settings, other_build
 
 HERE = {"engine_version": "2", "engine_manifest": {"woof/config.py": "b"}, "selection": {"drag": "ysu"},
         "arwen_source_manifest": {"woof/config.py": "b"}, "adapter_contract_sha256": "same"}
@@ -109,3 +109,140 @@ def test_a_different_physics_profile_names_the_setting(monkeypatch):
         other_build.admit({**THERE, "profile": "a", "orographic_drag_spacing": "one"},
                           {**HERE, "profile": "b", "orographic_drag_spacing": "one"}, physics_mode="correct")
 
+
+
+def _start(route, land):
+    """One small run's sealed mapping: ``route`` batch, five (a table suite) or generic; ``land`` as the driver hands it."""
+    from datetime import datetime
+    import numpy as np
+
+    n, soil = 3, 9 if route == "five" else 4
+    f = lambda value: np.full(n, value, np.float32)  # noqa: E731
+    values = {
+        "n_levels": 12, "n_columns": n, "dt": 60.0, "radiation_seconds": 1800.0, "surface_pbl_seconds": 60.0,
+        "cumulus_seconds": 60.0, "cumulus_scheme": "gf", "microphysics_scheme": "wsm6",
+        "start_time": datetime(2026, 10, 13, 12), "p_top_pa": 2500.0, "dx_m": 12000.0, "gf_ishallow": 1,
+        "wsm6_hail_opt": 0, "latitude_deg": f(38), "longitude_deg": f(-100), "terrain_height_m": f(300),
+        "landmask": f(1), "xland": f(1), "vegfra": f(40), "tsk": f(295), "tmn": f(287), "xice": f(0), "snow": f(0),
+        "snow_depth": f(0), "ivgtyp": np.full(n, 10, np.int32), "isltyp": np.full(n, 6, np.int32),
+        "soil_temperature": np.full((soil, n), 290, np.float32), "soil_moisture": np.full((soil, n), 0.25, np.float32),
+        "dx_column_m": f(12000), "z_interface_nominal_m": np.linspace(0.0, 20000.0, 13),
+        "physics_mode": "correct", "physics_correct_skip": ()}
+    if route == "batch":
+        values.update(xice_threshold=0.02, shdmax=f(60))
+    else:
+        noah = route == "generic"
+        values.update(
+            fractional_seaice=None if noah else 0, orographic_statistics=None, radiation_scheme="rrtmg_legacy",
+            surface_layer_scheme="sfclay" if noah else "mynn", land_surface_scheme="noah" if noah else "ruc",
+            pbl_scheme="ysu" if noah else "mynn", drag_scheme="none" if noah else "off")
+    if route == "generic":
+        values["physics"] = {"mp_physics": 6, "ra_lw_physics": 4, "ra_sw_physics": 4, "sf_sfclay_physics": 1,
+                             "sf_surface_physics": 2, "bl_pbl_physics": 1}
+    if land:
+        values.update(shdmax=f(60), shdmin=f(10), snoalb=f(0.6), sfc_albbck=f(0.2), snowc=f(0), lai=f(1))
+    return values
+
+
+def _seal(route, values):
+    from woof.hex import cuda_arwen_physics_v841 as arwen, cuda_suite_physics_v841 as suite
+    return (arwen.SealedArwenConstructorV841 if route == "batch" else suite.SealedSuiteConstructorV841).from_mapping(values)
+
+
+@pytest.mark.parametrize("route,written", [
+    ("batch", "321d32a27b771b9cc66611cf26c7ee47cd51cb6007cfc231bac70d6feaee5d02"),
+    ("five", "23ed353db191e4211ef96bdbd6eafe5fb5a2a6ec325cf8f120e79533e4fd359e"),
+    ("generic", "e221ff64ab7b6698a396f7ad646a210727009a09364fe7320e3790f70b562764")])
+def test_a_constructor_knows_the_digest_a_build_before_1_2_13_gave_the_same_run(route, written):
+    """``written`` is that build's own digest of ``_start(route, land=False)``."""
+    now = _seal(route, _start(route, land=True))
+    older = now.before_1_2_13()
+    assert now.identity_sha256 != written and older.identity_sha256 == written
+    assert older.before_1_2_13() is None and not {"snoalb", "sfc_albbck", "lai"} & set(older._values)
+    if route == "generic":
+        assert now.physics["swint_opt"] == 1 and "swint_opt" not in older.physics
+        assert not set(older_settings.later_keys()) & set(older.physics)
+    else:
+        assert older.arwen_kwargs()["settings_before_1_2_13"] and "settings_before_1_2_13" not in now.arwen_kwargs()
+
+
+def test_a_named_swint_opt_stays_in_the_older_form():
+    values = _start("generic", land=True)
+    values["physics"]["swint_opt"] = 1
+    assert _seal("generic", values).before_1_2_13().physics["swint_opt"] == 1
+
+
+def test_an_exact_constructor_differs_from_the_older_one_in_the_land_fields_alone():
+    values = {**_start("batch", land=True), "physics_mode": "exact"}
+    older = _seal("batch", values).before_1_2_13()
+    plain = {**_start("batch", land=False), "physics_mode": "exact"}
+    assert older.identity_sha256 == _seal("batch", plain).identity_sha256
+    assert "settings_before_1_2_13" not in older.arwen_kwargs()
+
+
+def _payload(digest, **words):
+    return {"identity": {"constructor_identity_sha256": digest}, "seam": {"identity": words}}
+
+
+def test_the_checkpoints_own_words_choose_the_older_form():
+    now = _seal("batch", _start("batch", land=True))
+    older, live = now.before_1_2_13(), {"physics_correct": ["WB4", "GF1", "TK1"]}
+    pick = older_settings.constructor_of
+    assert pick(now, _payload(older.identity_sha256, physics_correct=["WB4"]), live).identity_sha256 == older.identity_sha256
+    assert pick(now, _payload(now.identity_sha256, **live), live) is None                    # this build's own
+    assert pick(older, _payload(older.identity_sha256, physics_correct=["WB4"]), live) is None  # a rollback after the resume
+    exact = _seal("batch", {**_start("batch", land=True), "physics_mode": "exact"})
+    assert pick(exact, _payload(exact.before_1_2_13().identity_sha256), {}).older
+    assert pick(exact, _payload("another"), {}) is None
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_resume_keeps_the_older_settings_only_when_it_succeeds(fails, capsys):
+    from types import SimpleNamespace
+    from woof.config import RunConfig
+    from woof.hex import cuda_arwen_physics_v841 as arwen
+    own = _seal("batch", _start("batch", land=True))
+    digest, words = own.before_1_2_13().identity_sha256, {"physics_correct": ["WB4"]}
+
+    def seam(on):
+        return SimpleNamespace(_identity={"physics_correct": ["WB4", "GF1"]} if on else words,
+                               _cfg=RunConfig(nx=3, ny=1, nz=12, dx=12e3, dy=12e3, ztop=2e4, dt=60.0, run_seconds=0.0,
+                                              cu_physics=3, cumulus_dry_mass_coupling=on))
+
+    class Backend:
+        _settings_of = arwen.PersistentTwoPhaseCudaPhysicsBackendV841._settings_of
+        _say_older = arwen.PersistentTwoPhaseCudaPhysicsBackendV841._say_older
+        _constructor, _seam, _correct_mode_receipt = own, seam(True), {"applied": ["WB4", "GF1"]}
+
+    backend = Backend()
+    older_settings.say.cache_clear()
+    try:
+        with backend._settings_of(_payload(digest, **words)):
+            assert backend._constructor.identity_sha256 == digest
+            if fails:
+                raise ValueError("refused")
+            backend._seam = seam(False)
+    except ValueError:
+        assert backend._constructor is own and capsys.readouterr().out == ""
+        return
+    said = capsys.readouterr().out
+    assert backend._constructor.older and said.count("\n") == 1
+    assert "land values it started with" in said and "cumulus_dry_mass_coupling off" in said
+    assert backend._correct_mode_receipt["applied"] == ["WB4"]
+
+
+def test_the_engine_seams_older_settings_are_the_corrections_of_before():
+    from woof import correct_mode
+    now = correct_mode.resolve("correct", ())
+    before, settings = correct_mode.before_1_2_13(now)
+    assert set(now.applied) - set(before.applied) == set(correct_mode.FINDINGS_OF_1_2_13)
+    assert {key for key, on in now.settings.items() if on and not settings[key]} == set(correct_mode.KEYS_OF_1_2_13)
+    assert set(before.receipt()["keys"]) == {key for key, on in settings.items() if on}
+
+
+def test_a_refusal_names_the_settings_and_the_convection_scheme(monkeypatch):
+    monkeypatch.setenv(other_build.ENV, "1")
+    settings = other_build.other_settings({"cumulus_scheme": None, "dt": 60.0}, {"cumulus_scheme": "gf", "dt": 60.0})
+    with pytest.raises(ValueError, match="cumulus_scheme was None and is 'gf'.*config_convection_scheme"):
+        other_build.admit({**THERE, "constructor_identity_sha256": "x"}, HERE, physics_mode="correct", settings=settings)
+    assert other_build.other_settings({"physics": {"a": 1}}, {"physics": {"a": 1}}) == ""

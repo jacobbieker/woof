@@ -589,7 +589,11 @@ def restore_remapped_backend(backend, payload, weights, layout, *, base_dt, rate
         mapped_cache['ice_complete_payload'] = complete_source_ice(payload)
     payload = mapped_cache['ice_complete_payload']
     sources=payload['backends']
-    # Before the target's own state is read: it goes on with the drag spacing rule the sources were made with.
+    # Before the target's own state is read: it goes on with the settings of an older build that wrote the sources...
+    adopt_older=getattr(backend,'_adopt_older_settings',None)
+    if adopt_older is not None and sources:
+        adopt_older(sources[0])
+    # ... and with the drag spacing rule they were made with.
     resume_drag=getattr(backend,'_resume_drag_spacing',None)
     if resume_drag is not None:
         for source in sources:

@@ -281,6 +281,20 @@ def _note(applied: Iterable[str], rows: Iterable[Mapping[str, Any]]) -> None:
             _RUN_RECORD["gaps"].append(dict(row))
 
 
+def older_receipt(receipt: Mapping[str, Any] | None, settings: Iterable[str]) -> Mapping[str, Any] | None:
+    """A backend's receipt, and this process's run record, once it runs without the corrections of WOOF 1.2.13."""
+    from woof.correct_mode import FINDINGS_OF_1_2_13
+    if receipt is None:
+        return None
+
+    def rest(applied: Iterable[str]) -> list[str]:
+        return [finding for finding in applied if finding not in FINDINGS_OF_1_2_13]
+
+    _RUN_RECORD["applied"] = rest(_RUN_RECORD["applied"])
+    _RUN_RECORD["settings_before_1_2_13"] = list(settings)
+    return {**receipt, "applied": rest(receipt.get("applied", ())), "settings_before_1_2_13": list(settings)}
+
+
 def run_record(mode: str, correct_skip: Iterable[str] = ()) -> dict[str, Any]:
     """The ``correct_mode`` block for this process's run receipt: what every
     engine resolution in this process applied and every named gap it hit."""
@@ -290,6 +304,8 @@ def run_record(mode: str, correct_skip: Iterable[str] = ()) -> dict[str, Any]:
     block["engine_resolutions"] = int(_RUN_RECORD["resolutions"])
     if _RUN_RECORD["start"]:
         block["start"] = {finding: dict(detail) for finding, detail in _RUN_RECORD["start"].items()}
+    if _RUN_RECORD.get("settings_before_1_2_13") is not None:
+        block["settings_before_1_2_13"] = list(_RUN_RECORD["settings_before_1_2_13"])
     if mode != PHYSICS_MODE_EXACT and not _RUN_RECORD["resolutions"]:
         block["note"] = ("no engine resolution ran in this process (physics off, or the physics ran in "
                          "another process, whose own receipt holds its correct_mode block)")
@@ -299,7 +315,7 @@ def run_record(mode: str, correct_skip: Iterable[str] = ()) -> dict[str, Any]:
 def reset_run_record() -> None:
     """Forget this process's record (a new run in the same process)."""
 
-    _RUN_RECORD.update(resolutions=0, applied=[], gaps=[], start={})
+    _RUN_RECORD.update(resolutions=0, applied=[], gaps=[], start={}, settings_before_1_2_13=None)
 
 
 def _rows(gaps: list[CorrectionGap], report: bool) -> list[dict[str, Any]]:

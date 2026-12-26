@@ -84,6 +84,27 @@ def changed_files(identity: Mapping, expected: Mapping) -> list[str]:
     return sorted(names)
 
 
+def other_settings(then: object, now: object) -> str:
+    """The physics words of two column seams that differ, for a refusal; empty where they agree or name none."""
+    if not isinstance(then, Mapping) or not isinstance(now, Mapping):
+        return ""
+
+    def words(identity: Mapping) -> dict:
+        nested = identity.get("physics")
+        return {**{key: value for key, value in identity.items() if key != "physics"},
+                **(nested if isinstance(nested, Mapping) else {})}
+
+    old, new = words(then), words(now)
+    names = sorted(key for key in {*old, *new} if old.get(key) != new.get(key))
+    if not names:
+        return ""
+    text = "; ".join(f"{key} was {old.get(key)!r} and is {new.get(key)!r}" for key in names)
+    hint = (" This build's default convection scheme for the mesh may be another: name the one the run had, "
+            "--physics config_convection_scheme=<scheme>, or off for none."
+            if {"cumulus_scheme", "cu_physics"} & set(names) else "")
+    return f" Settings that differ: {text}.{hint}"
+
+
 def _build_of(identity: Mapping) -> dict:
     return {key: (dict(identity[key]) if key in _MANIFESTS else identity[key])
             for key in BUILD_ONLY if identity.get(key) is not None}
@@ -94,11 +115,12 @@ def _exact(physics_mode: str) -> bool:
 
 
 def admit(identity: object, expected: Mapping[str, Any], *, physics_mode: str,
-          contract: Callable[[Mapping], str] | None = None) -> None:
+          contract: Callable[[Mapping], str] | None = None, settings: str = "") -> None:
     """Return when the run may go on from ``identity``, which differs from ``expected``; else raise by name.
 
     ``contract(identity)`` is the adapter contract digest this build's contract text gives with the checkpoint's
-    engine digests in it: equal to the stored one, the contract differs in those digests only."""
+    engine digests in it: equal to the stored one, the contract differs in those digests only. ``settings``:
+    :func:`other_settings`, for the refusal."""
     refused = "backend restart identity mismatch: "
     if not isinstance(identity, Mapping):
         raise ValueError(refused + "the checkpoint has no identity")
@@ -116,7 +138,7 @@ def admit(identity: object, expected: Mapping[str, Any], *, physics_mode: str,
             if identity.get("orographic_drag_spacing") == "one":
                 what += " (its drag used one mesh spacing: if it ran with --physics physics_cell_dx=false, give that)"
         raise ValueError(f"{refused}the checkpoint differs from this run in {what}; {OPTION} does not cover "
-                         f"that.{named}")
+                         f"that.{settings}{named}")
     written = (f"{refused}a hex checkpoint resumes on the build that wrote it, and another woof build wrote this "
                f"one.{named}")
     if _exact(physics_mode):
@@ -127,6 +149,6 @@ def admit(identity: object, expected: Mapping[str, Any], *, physics_mode: str,
     if record not in _history:
         print(f"resume: {OPTION}: another woof build wrote this checkpoint; files that differ: "
               f"{', '.join(files) or 'none'}. Results may differ from an uninterrupted run"
-              + (": it goes on with this build's corrections (correct mode), and the other build's may be others."
+              + (": corrections that have no setting of their own are this build's (correct mode)."
                  if physics_mode == "correct" else "."), flush=True)
     remember([record])

@@ -36,7 +36,7 @@ forecast's git verifier gates exactly those files clean for the run.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import lru_cache
 from hashlib import sha256
@@ -60,6 +60,7 @@ from .cuda_arwen_physics_v841 import (
     _CONSTRUCTOR_KEYS,
     _ISICE_TABLE,
     _OPTIONAL_ARWEN_EXPORT_FIELDS,
+    under_its_settings,
     unheld_land_fields,
     without_undefined,
     _REQUIRED_ARWEN_EXPORT_FIELDS,
@@ -67,6 +68,7 @@ from .cuda_arwen_physics_v841 import (
     _SURFACE_FLOAT_FIELDS,
     _SURFACE_INT_FIELDS,
     _array_identity,
+    _identity_of,
     _cadence_steps,
     _host_exact_array,
     _json_digest,
@@ -626,6 +628,17 @@ def _say_mavail_kept() -> None:
           f"goes on with it; a new forecast takes each land type's own ({MAVAIL_KEY})", flush=True)
 
 
+def _digests(sealed: Mapping[str, Any]) -> tuple[str, str | None]:
+    """The digest of a sealed mapping, and of the same run with ``landuse_mavail = false`` or by a build that had
+    no such setting (None where the run takes no MAVAIL from the table): checkpoints of both carry the second."""
+    identity = _identity_of(sealed)
+    surface = identity.get("surface_inputs") or {}
+    if "mavail" not in surface:
+        return _json_digest(identity), None
+    rest = {name: value for name, value in surface.items() if name != "mavail"}
+    return _json_digest(identity), _json_digest({**identity, "surface_inputs": rest})
+
+
 @dataclass(frozen=True, slots=True)
 class SealedSuiteConstructorV841:
     """Complete, immutable constructor mapping for the selectable suite."""
@@ -639,6 +652,26 @@ class SealedSuiteConstructorV841:
     identity_before_mavail: str | None = None
     #: the run named ``landuse_mavail = true`` itself
     mavail_asked: bool = False
+    #: the sealing chose ``swint_opt = 1``, not the run
+    sunshine_chosen: bool = False
+    #: the form of a build before 1.2.13 (:meth:`before_1_2_13`)
+    older: bool = False
+
+    def before_1_2_13(self) -> "SealedSuiteConstructorV841 | None":
+        """The same run as a build before 1.2.13 sealed it (woof.hex.older_settings); None for one that is."""
+        if self.older:
+            return None
+        from .arwen_land_statics import FIELDS
+        from .older_settings import plan_without_later_keys, without_later_keys
+
+        sealed = {name: value for name, value in self._values.items() if name not in FIELDS}
+        if sealed.get("physics") is not None:
+            sealed["physics"] = MappingProxyType(
+                without_later_keys(sealed["physics"], sunshine=self.sunshine_chosen))
+            sealed["plan_identity"] = plan_without_later_keys(sealed["plan_identity"], sunshine=self.sunshine_chosen)
+        digest, before_mavail = _digests(sealed)
+        return replace(self, _values=MappingProxyType(sealed), older=True, identity_sha256=digest,
+                       identity_before_mavail=before_mavail)
 
     @classmethod
     def from_mapping(cls, values: Mapping[str, Any]) -> "SealedSuiteConstructorV841":
@@ -866,6 +899,7 @@ class SealedSuiteConstructorV841:
         surface_pbl_seconds = _positive_real("surface_pbl_seconds", values["surface_pbl_seconds"])
         scheme = values["cumulus_scheme"]
         from . import surface_inputs as _surface_inputs
+        sunshine_chosen = False
         physics = _tempo_as_written(_surface_inputs.engine_physics(values["physics"]),
                                     values["physics"].get("mp_physics") == 900, values)
         physics["cu_physics"] = convection_admission.cu_physics_for_constructor_scheme(scheme)
@@ -908,8 +942,8 @@ class SealedSuiteConstructorV841:
             # (mpasphys.sunshine_v842) and in the HRRR (swint_opt = 1).
             # THE BREAKAGE THIS PREVENTS: it stood still for 15 minutes; an hour into a 3 km Iowa morning the mean was 6 W/m2 low.
             shortwave = int(physics.get("ra_sw_physics", physics.get("ra_physics", 0)) or 0)
-            if settings and shortwave == 4 and radiation_seconds > dt:
-                physics.setdefault("swint_opt", 1)
+            if settings and shortwave == 4 and radiation_seconds > dt and "swint_opt" not in physics:
+                physics["swint_opt"], sunshine_chosen = 1, True
         # The mesh bind hands every scheme the model step as its cadence;
         # the engine's spelling of "every step" is no hold at all.
         cumulus_seconds = None
@@ -1075,33 +1109,16 @@ class SealedSuiteConstructorV841:
             "plan_species": tuple(str(name) for name in plan.species),
             "plan_identity": json.loads(json.dumps(getattr(plan, "identity", {}), default=str)),
         }
-        def identity_of(value: Any) -> Any:
-            if isinstance(value, np.ndarray):
-                return _array_identity(value)
-            if isinstance(value, datetime):
-                return value.isoformat()
-            if isinstance(value, Mapping):
-                return {str(key): identity_of(item) for key, item in value.items()}
-            if isinstance(value, (tuple, list)):
-                return [identity_of(item) for item in value]
-            return value
-
-        identity = {name: identity_of(value) for name, value in sorted(sealed.items())}
-        # The digest of the same run with landuse_mavail = false, and by a build
-        # that had no such setting: checkpoints of both carry this one.
-        before_mavail = None
-        if "mavail" in surface_extra:
-            rest = {name: value for name, value in identity["surface_inputs"].items()
-                    if name != "mavail"}
-            before_mavail = _json_digest({**identity, "surface_inputs": rest})
+        digest, before_mavail = _digests(sealed)
         host_bytes = sum(int(value.nbytes) for value in arrays.values())
         host_bytes += sum(int(value.nbytes) for value in oro.values())
         host_bytes += sum(int(value.nbytes) for value in surface_extra.values()
                           if isinstance(value, np.ndarray))
         return cls(
             _values=MappingProxyType(sealed),
-            identity_sha256=_json_digest(identity),
+            identity_sha256=digest,
             identity_before_mavail=before_mavail,
+            sunshine_chosen=sunshine_chosen,
             mavail_asked=values["physics"].get(_surface_inputs.MAVAIL_KEY) is True,
             host_array_bytes=host_bytes,
             n_soil_levels=n_soil,
@@ -1213,6 +1230,8 @@ class SealedSuiteConstructorV841:
         kwargs["orographic_statistics"] = None if oro is None else dict(oro)
         if "generation" in kwargs:
             kwargs["generation"] = dict(kwargs["generation"])
+        if self.older and self.physics_mode != "exact":
+            kwargs["settings_before_1_2_13"] = True
         return kwargs
 
     def _generic_kwargs(self) -> dict[str, Any]:
@@ -2347,6 +2366,7 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
             payload["spp"] = self.spp_patterns.snapshot()
         return payload
 
+    @under_its_settings
     def restore_restart_state(self, payload: Mapping[str, Any]) -> None:
         if not isinstance(payload, Mapping) or payload.get("schema") != CUDA_SUITE_PHYSICS_V841_SCHEMA:
             if isinstance(payload, Mapping) and str(payload.get("schema")).startswith("mpas-port.cuda-woof-physics"):

@@ -43,9 +43,11 @@ among them, is unchanged.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
+from functools import wraps
 from hashlib import sha256
 import inspect
 import json
@@ -425,6 +427,19 @@ def _array_identity(array: np.ndarray) -> Mapping[str, Any]:
     }
 
 
+def _identity_of(value: Any) -> Any:
+    """A sealed value as a constructor's digest reads it."""
+    if isinstance(value, np.ndarray):
+        return _array_identity(value)
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, Mapping):
+        return {str(key): _identity_of(item) for key, item in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [_identity_of(item) for item in value]
+    return value
+
+
 def _positive_real(name: str, value: Any) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float, np.number)):
         raise TypeError(f"{name} must be a real number")
@@ -542,6 +557,18 @@ class SealedArwenConstructorV841:
     identity_sha256: str
     host_array_bytes: int
     _seal: object = field(repr=False, compare=False)
+    #: the form of a build before 1.2.13 (:meth:`before_1_2_13`)
+    older: bool = False
+
+    def before_1_2_13(self) -> "SealedArwenConstructorV841 | None":
+        """The same run as a build before 1.2.13 sealed it (woof.hex.older_settings); None for one that is."""
+        if self.older:
+            return None
+        from .arwen_land_statics import FIELDS
+
+        sealed = {name: value for name, value in self._values.items() if name == "shdmax" or name not in FIELDS}
+        return replace(self, _values=MappingProxyType(sealed), older=True,
+                       identity_sha256=_json_digest(_identity_of(sealed)))
 
     @classmethod
     def from_mapping(cls, values: Mapping[str, Any]) -> "SealedArwenConstructorV841":
@@ -847,6 +874,7 @@ class SealedArwenConstructorV841:
                for name, value in self._values.items()
                if name not in _NOAHMP_STATIC_FIELDS and name != COLUMN_SWITCH_KEY},
             **engine_column_switch(self._values),
+            **({"settings_before_1_2_13": True} if self.older and self.physics_mode != "exact" else {}),
         }
 
     def noahmp_statics(self) -> Mapping[str, np.ndarray]:
@@ -1390,6 +1418,16 @@ def _no_cuda_device(error: BaseException) -> bool:
     """Whether ``error`` is the CUDA runtime saying this process sees no device (cudaErrorNoDevice)."""
     text = f"{type(error).__name__}: {error}"
     return "cudaErrorNoDevice" in text or "no CUDA-capable device" in text
+
+
+def under_its_settings(restore: Callable[..., None]) -> Callable[..., None]:
+    """A backend's restore, run under the settings of the build that wrote the payload (woof.hex.older_settings)."""
+
+    @wraps(restore)
+    def restored(self: Any, payload: Any) -> None:
+        with self._settings_of(payload):
+            restore(self, payload)
+    return restored
 
 
 class PersistentTwoPhaseCudaPhysicsBackendV841:
@@ -3284,6 +3322,45 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
             },
         }
 
+    @contextmanager
+    def _settings_of(self, payload: Any) -> Iterator[None]:
+        """Restore ``payload`` under the settings of the build that wrote it (woof.hex.older_settings)."""
+        from . import older_settings
+
+        own, before = getattr(self, "_constructor", None), getattr(self, "_seam", None)
+        older = older_settings.constructor_of(own, payload, getattr(before, "_identity", None))
+        if older is None:
+            yield
+            return
+        self._constructor = older
+        try:
+            yield
+        except BaseException:
+            self._constructor = own
+            raise
+        self._say_older(own, before)
+
+    def _adopt_older_settings(self, source: Mapping[str, Any]) -> None:
+        """On a move, take the settings of the state from the old mesh, whose digests are of other columns."""
+        from . import older_settings
+
+        own, before = getattr(self, "_constructor", None), getattr(self, "_seam", None)
+        older = older_settings.constructor_of(own, source, getattr(before, "_identity", None))
+        if older is not None:
+            self._constructor = older
+            self._seam = self._new_seam()
+            self._say_older(own, before)
+
+    def _say_older(self, own: Any, before: Any) -> None:
+        from . import correct_mode, older_settings
+        from .arwen_land_statics import FIELDS
+
+        land = any(name in own._values and name not in self._constructor._values for name in FIELDS)
+        settings = older_settings.kept(before._cfg, self._seam._cfg, land)
+        self._correct_mode_receipt = correct_mode.older_receipt(self._correct_mode_receipt, settings)
+        older_settings.say(tuple(settings))
+
+    @under_its_settings
     def restore_restart_state(self, payload: Mapping[str, Any]) -> None:
         if self._phase != "boundary":
             raise RuntimeError("restore_restart_state is legal only at a step boundary")
@@ -3343,6 +3420,8 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
         payload = at_this_step(payload, fresh, expected)
         if not restart_identity_matches(payload["schema"], payload["identity"], expected):
             other_build.admit(payload["identity"], expected, contract=adapter_contract_of,
+                              settings=other_build.other_settings((payload["seam"] or {}).get("identity"),
+                                                                  getattr(fresh, "_identity", None)),
                               physics_mode=getattr(self._constructor, "physics_mode", "exact"))
             other_build.check_numerics(payload.get("numerics"), hex_numerics.mode())
         other_build.remember(payload.get("other_builds"))
