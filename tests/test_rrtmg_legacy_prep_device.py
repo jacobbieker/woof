@@ -383,3 +383,11 @@ def test_ssib_four_albedos_reach_the_device_engine_bitwise():
         broken = device_kwargs(kw); broken['spectral_albedo'] = bad
         with pytest.raises(ValueError,match='four spectral albedos'):
             dev.swrad_prep_batch_device(**broken)
+
+
+@pytest.mark.parametrize("zero", [0.0, -0.0])
+def test_the_first_use_check_takes_either_zero(monkeypatch, zero):
+    """NumPy's maximum(0, -0) is -0 on x86 and +0 on ARM; the check compares the card with either."""
+    pytest.importorskip("cupy")
+    monkeypatch.setattr(dev.np, "maximum", lambda a, b: np.float32(zero))
+    dev.gpu_preflight(force=True)
