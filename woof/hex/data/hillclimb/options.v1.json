@@ -4,8 +4,8 @@
   "allowed": 114,
   "allowed_with_gradient": 18,
   "customer": 64,
-  "in_track": 551,
-  "options": 4216,
+  "in_track": 553,
+  "options": 4220,
   "with_gradient": 24
  },
  "engine": {
@@ -60081,6 +60081,64 @@
    },
    "why": "unreviewed for the bench: a forecast-door flag no rule in woof.hex.hillclimb.options.RULES names yet; not allowed until one classes it"
   },
+  "forecast.flood_routing": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "opt-in flood and river routing on the hex land surface's runoff (woof.hex.flood: CREST, local-inertial floodplain, diffusive-wave channels, HAND inundation), from this TOML's [flood_routing] table; off by default",
+   "gradient": {
+    "available": false
+   },
+   "id": "forecast.flood_routing",
+   "in_track": "yes",
+   "kind": "string",
+   "metavar": "FLOOD.toml",
+   "source": {
+    "dest": "flood_routing",
+    "door": "woof hex forecast",
+    "flag": "--flood-routing",
+    "flags": [
+     "--flood-routing"
+    ],
+    "table": "argparse"
+   },
+   "why": "unreviewed for the bench: a forecast-door flag no rule in woof.hex.hillclimb.options.RULES names yet; not allowed until one classes it"
+  },
+  "forecast.flood_routing_output": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "where --flood-routing writes the routing grid's fields (default: flood_routing_output in the working directory)",
+   "gradient": {
+    "available": false
+   },
+   "id": "forecast.flood_routing_output",
+   "in_track": "yes",
+   "kind": "string",
+   "metavar": "DIR",
+   "source": {
+    "dest": "flood_routing_output",
+    "door": "woof hex forecast",
+    "flag": "--flood-routing-output",
+    "flags": [
+     "--flood-routing-output"
+    ],
+    "table": "argparse"
+   },
+   "why": "unreviewed for the bench: a forecast-door flag no rule in woof.hex.hillclimb.options.RULES names yet; not allowed until one classes it"
+  },
   "forecast.fullstep_local_timestep": {
    "allowed": false,
    "class": "control",
@@ -87013,6 +87071,64 @@
     "flag": "--fire-patch",
     "flags": [
      "--fire-patch"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "pair.flood_routing": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "opt-in flood and river routing on the hex land surface's runoff (woof.hex.flood: CREST, local-inertial floodplain, diffusive-wave channels, HAND inundation), from this TOML's [flood_routing] table; off by default",
+   "gradient": {
+    "available": false
+   },
+   "id": "pair.flood_routing",
+   "in_track": "no",
+   "kind": "string",
+   "metavar": "FLOOD.toml",
+   "source": {
+    "dest": "flood_routing",
+    "door": "woof hex pair",
+    "flag": "--flood-routing",
+    "flags": [
+     "--flood-routing"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "pair.flood_routing_output": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "where --flood-routing writes the routing grid's fields (default: flood_routing_output in the working directory)",
+   "gradient": {
+    "available": false
+   },
+   "id": "pair.flood_routing_output",
+   "in_track": "no",
+   "kind": "string",
+   "metavar": "DIR",
+   "source": {
+    "dest": "flood_routing_output",
+    "door": "woof hex pair",
+    "flag": "--flood-routing-output",
+    "flags": [
+     "--flood-routing-output"
     ],
     "table": "argparse"
    },
@@ -118130,7 +118246,7 @@
  },
  "schema": "gpuwm-hex.hillclimb-options/1",
  "sources": {
-  "argparse": 2389,
+  "argparse": 2393,
   "arwen_namelist": 933,
   "constants": 6,
   "dynamics": 49,

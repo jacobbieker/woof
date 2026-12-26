@@ -1322,10 +1322,15 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # The biogenic ket added once (FQ23): a step-time chem emission;
     # preparation never reads it.
     "run.bioemi_ket_added_once",
-    # DYNAMIC_VIC's defined YD start and floored RR2 base (FQ28, FQ29):
-    # step-time land-surface runoff; preparation never reads them.
+    # Thompson's warm rime to rain (FQ26, mp_physics = 8, 28, 38 only, on in
+    # correct mode): step-time; preparation never reads it.
+    "run.thompson_warm_rime_to_rain",
+    # DYNAMIC_VIC's defined YD start, floored RR2 base and floored I_0
+    # moisture (FQ28, FQ29, FQ31): step-time land-surface runoff;
+    # preparation never reads them.
     "run.noahmp_dvic_defined_start",
     "run.noahmp_dvic_capacity_base_floor",
+    "run.noahmp_dvic_i0_moisture_floor",
     # The eclipse dimming of the shortwave schemes WRF hands no obscur
     # (FQ32): step-time radiation; preparation never reads it.
     "run.eclipse_dims_every_shortwave",
@@ -1350,6 +1355,8 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # selection alone (woof/core/tempo_runtime.py).
     "run.tempo_version",
     "run.tempo_hailhyperaware",
+    "run.tempo_aerosolaware",
+    "run.tempo_hailaware",
     "run.tempo_rain_snow_limiter",
     # The column arithmetic of SA-TKE-EDMF and GFS SAS (woof/core/
     # satmedmf_fast.py, woof/core/sas.py): read only by the forecast.

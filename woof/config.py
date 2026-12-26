@@ -3282,6 +3282,40 @@ class RunConfig:
     # finding FQ29: on by default, off in physics.mode = 'exact'.
     noahmp_dvic_capacity_base_floor: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    # Correction of a WRF quirk, appended.  The same routine starts from
+    # I_0 = I_MAX*(1 - (1 - (TOP_MOIST/TOP_MAX_MOIST)**(1/(1+BDVIC))))
+    # (module_sf_noahmplsm.F:8205, :8233); a soil substep can leave the top
+    # layers' summed moisture TOP_MOIST negative (a very dry column under
+    # light rain), and the negative base gives a NaN I_0 and a NaN runoff.
+    # True floors the moisture used for I_0 at 0, the floor the routine sets
+    # on TOP_MOIST itself after its infiltration (:8321, :8392) before it recomputes
+    # I_0; False is the port's exact words.  Read where sf_surface_physics = 4
+    # and opt_run = 8.  Correct-mode finding FQ31: on by default, off in
+    # physics.mode = 'exact'.
+    noahmp_dvic_i0_moisture_floor: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    # Correction of a WRF quirk, appended.  Thompson's snow and graupel
+    # collect cloud water at every temperature (module_mp_thompson.F:
+    # 2403-2439); at or above 0 C the collected water stays liquid, yet WRF
+    # books it as snow and graupel with no freezing heat (the warm branch of
+    # the temperature tendency, :3176-3180, has no riming term) and then
+    # melts it with Lf cooling the column never got back.  WRF's own
+    # adaptive-step branch (:2836-2844, dt > 120 s) moves that water to rain
+    # instead.  True takes that branch at every dt (and the hail-aware
+    # scheme's rime volume goes with the mass); False is WRF's arithmetic
+    # word for word.  Read where mp_physics = 8, 28 or 38.  Correct-mode
+    # finding FQ26: on by default, off in physics.mode = 'exact'.
+    thompson_warm_rime_to_rain: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    #: Appended (keyword-only).  TEMPO's aerosol-aware and hail-aware switches (WRF v4.8's
+    #: tempo_aerosolaware / tempo_hailaware).  On is woof's TEMPO as it has
+    #: always run; the WRF namelist door writes WRF's values (both 0 unless the
+    #: namelist sets them) for mp_physics = 88.  Off, the column runs without
+    #: prognostic cloud-droplet number and aerosols (aerosol-aware) or without
+    #: graupel number and volume (hail-aware), and those state fields are left
+    #: as they are.  Read by named microphysics TEMPO only.
+    tempo_aerosolaware: bool = _config_field(default=True, kw_only=True)
+    tempo_hailaware: bool = _config_field(default=True, kw_only=True)
     # Correction of a WRF quirk, appended.  WRF 4.8.1's radiation_driver
     # (module_radiation_driver.F) passes the eclipse obscuration to SWRAD,
     # GSFCSWRAD, goddardrad and RRTMG_SWRAD only, so on an eclipse day CAM
@@ -3607,7 +3641,8 @@ CORRECT_MODE_RESTART_BREAK_NOTICE = (
     "kf_capped_downdraft_rain_floor, "
     "wdm7_rain_fall_conserves_water, nest_keeps_parent_ice, "
     "bioemi_ket_added_once, noahmp_dvic_defined_start, "
-    "noahmp_dvic_capacity_base_floor); otherwise "
+    "noahmp_dvic_capacity_base_floor, noahmp_dvic_i0_moisture_floor, "
+    "thompson_warm_rime_to_rain); otherwise "
     "restart from t = 0.")
 
 #: The same accuracy for the 2.8.9 WRF-folder default (D8): a fixed-step
@@ -9958,6 +9993,27 @@ def _validate_blowing_snow(cfg) -> None:
          "Li-Pomeroy threshold; not WRF, written from papers (woof.core.blowing_snow).")
 
 
+#: Why exact mode cannot reproduce WRF v4.8.1's mp_physics = 88 with a TEMPO switch off.
+WRF48_SWITCH_OFF_EXACT_REFUSAL = (
+    "WRF v4.8.1 runs mp_physics = 88 with tempo_aerosolaware = 0 or tempo_hailaware = 0 through "
+    "undefined behaviour: module_microphysics_driver.F passes nc, nwfa, nifa (and ng, qb) to tempo_run "
+    "whether or not their packages exist, so the absent ones all alias scalar slot 1 "
+    "(solve_em.F QNC_CURR=scalar(ims,kms,jms,P_QNC) with P_QNC = 1) and TEMPO runs them as present "
+    "(prognostic cloud number from that slot), and with the aerosol package off the surface emission "
+    "reads grid%qnwfa2d, allocated 1x1, at every (i,j).  Exact mode cannot reproduce that word for "
+    "word; correct mode runs TEMPO's documented non-aware column (constant cloud number, no aerosol "
+    "or hail arguments).  Run correct mode, or set both switches to 1.")
+
+
+def refuse_wrf48_exact(cfg) -> None:
+    """Refuse an exact-mode WRF v4.8 TEMPO run whose switches WRF itself runs through undefined
+    behaviour (:data:`WRF48_SWITCH_OFF_EXACT_REFUSAL`)."""
+    from woof.correct_mode import exact_run
+    if (getattr(cfg, "tempo_version", "") == "v3.0.5" and exact_run()
+            and not (getattr(cfg, "tempo_aerosolaware", True) and getattr(cfg, "tempo_hailaware", True))):
+        raise ConfigurationRefused(WRF48_SWITCH_OFF_EXACT_REFUSAL)
+
+
 def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> RunConfig:
     """The RunConfig invariant battery, shared by BOTH loaders.
 
@@ -9971,6 +10027,8 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
     """
     # an exact run keeps the host words of process-wide fast routes (woof.correct_mode.mark_exact_run)
     _correct_mode.mark_exact_run(_correct_mode.resolution_of(cfg).mode)
+    if cfg.mp_physics == 900:
+        refuse_wrf48_exact(cfg)
     from woof.dfi_control import validate_dfi
     validate_dfi(cfg)
 
@@ -11215,10 +11273,14 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ConfigurationRefused("nest_keeps_parent_ice must be true or false")
     if type(cfg.bioemi_ket_added_once) is not bool:
         raise ConfigurationRefused("bioemi_ket_added_once must be true or false")
+    if type(cfg.thompson_warm_rime_to_rain) is not bool:
+        raise ConfigurationRefused("thompson_warm_rime_to_rain must be true or false")
     if type(cfg.noahmp_dvic_defined_start) is not bool:
         raise ConfigurationRefused("noahmp_dvic_defined_start must be true or false")
     if type(cfg.noahmp_dvic_capacity_base_floor) is not bool:
         raise ConfigurationRefused("noahmp_dvic_capacity_base_floor must be true or false")
+    if type(cfg.noahmp_dvic_i0_moisture_floor) is not bool:
+        raise ConfigurationRefused("noahmp_dvic_i0_moisture_floor must be true or false")
     if type(cfg.eclipse_dims_every_shortwave) is not bool:
         raise ConfigurationRefused("eclipse_dims_every_shortwave must be true or false")
     _validate_blowing_snow(cfg)
@@ -11229,7 +11291,7 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             raise ConfigurationRefused(why)
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
-    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ28, FQ29 and FQ32)
+    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ26, FQ28, FQ29, FQ31 and FQ32)
     # are on by default and read only where their scheme runs (correct_mode.KEY_SCOPE,
     # KEY_GENERATIONS, KEY_UNREAD: YSU's not with BEP/BEM, MYNN's only at
     # wrf_461), so an unread one is inert, not refused.
@@ -11624,6 +11686,16 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             f"tempo_version must be one of {list(_TEMPO_VERSIONS)}, got "
             f"{cfg.tempo_version!r}: another name would run a TEMPO "
             "generation nobody selected")
+    for option in ("tempo_aerosolaware", "tempo_hailaware"):
+        if type(getattr(cfg, option)) is not bool:
+            raise ValueError(f"{option} must be logical; a string would switch TEMPO's "
+                             "prognostic aerosol or hail fields on while the file says off")
+        if not getattr(cfg, option) and cfg.mp_physics != 900:
+            raise ValueError(f"{option} = false selects TEMPO behaviour but "
+                             f"mp_physics={cfg.mp_physics} does not execute it")
+    if not cfg.tempo_aerosolaware and (cfg.tempo_ml_for_bl_nc or cfg.tempo_precision == "mixed"):
+        raise ValueError("tempo_aerosolaware = false is proven with neither tempo_ml_for_bl_nc nor "
+                         "tempo_precision = 'mixed'; drop one of them")
     if type(cfg.tempo_hailhyperaware) is not bool:
         raise ValueError("tempo_hailhyperaware must be logical; a string would "
                          "switch the hail category on while the file says off")

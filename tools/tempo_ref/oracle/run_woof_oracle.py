@@ -176,7 +176,8 @@ def run(args):
     def make_runtime():
         if args.blob:
             return TempoRuntime(args.blob, nz_max=64, version=args.version)
-        return TempoRuntime(table_dir=args.tables, nz_max=64, version=args.version)
+        return TempoRuntime(table_dir=args.tables, nz_max=64, version=args.version,
+                            hailaware=args.aware == "on")
 
     modes = ["free", "replay"] if args.mode == "both" else [args.mode]
     result = dict(
@@ -218,7 +219,8 @@ def run(args):
                     # v3.2.5 tempo_run: is_first_step = (itimestep == 1); the
                     # Fortran oracle restarts itimestep at 1 for every set.
                     rt.first_call = it == 0
-                out = rt.step(f, s["dt"], TempoConfig())
+                out = rt.step(f, s["dt"], TempoConfig(aerosolaware=args.aware == "on",
+                                                      hailaware=args.aware == "on"))
                 ref = s["ref"][it]
                 got = {n: f[n][:, 0, :].get().T for n in UPDATED}
                 for n in SURFACE:
@@ -354,6 +356,9 @@ def parse_args(argv=None):
     ap.add_argument("--mode", default="both", choices=("free", "replay", "both"))
     ap.add_argument("--version", default="v3.0.3", choices=("v3.0.3", "v3.2.5", "v3.0.5"),
                     help="TEMPO generation of the runtime and of the reference files")
+    ap.add_argument("--aware", default="on", choices=("on", "off"),
+                    help="off: WRF v4.8's mp_physics = 88 default, aerosol- and hail-aware both off "
+                         "(the reference from build_reference_v305.sh with TEMPO_ORACLE_AWARE=off)")
     ap.add_argument("--strict", action="store_true",
                     help="refuse to run unless GPUWM_WRF_EXACT=1 is set")
     return ap.parse_args(argv)

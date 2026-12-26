@@ -25,7 +25,7 @@ The rules, the same on every route:
   coupling, the MPAS-Seaice ``ice_velocity_at_cell`` without the
   velocity solver's pools) it stays off; the WRF route's run receipt
   lists such a finding as uncorrected (woof.correct_mode.uncorrected).
-* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ28, FQ29 and FQ32
+* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ26, FQ28, FQ29, FQ31 and FQ32
   of woof.correct_mode: their defaults are ``CORRECT_KEYS_DEFAULT``,
   exact mode authors them off with every other correct-mode key, and the
   checkpoint echo binds one only where it is on and read.
@@ -195,6 +195,11 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "its common block and again in its CRIMECH block",
         active=lambda get: int(get("bio_emiss_opt") or 0) == 1),
     QuirkCorrection(
+        "thompson_warm_rime_to_rain", "wrf", False, True, "mp_physics = 8, 28 or 38",
+        "Thompson's snow and graupel collecting cloud water at or above 0 C send it to rain (WRF's dt > 120 s "
+        "branch at every dt) instead of frozen mass that melts with Lf cooling it never released",
+        active=lambda get: int(get("mp_physics")) in (8, 28, 38)),
+    QuirkCorrection(
         "noahmp_dvic_defined_start", "wrf", False, True, "sf_surface_physics = 4 with opt_run = 8",
         "Noah-MP's dynamic VIC runoff starts the depth its first saturation-excess call reads at MIN(I_MAX - I_0, "
         "DP), the value the sibling branch sets, where WRF reads an unassigned local",
@@ -203,6 +208,11 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "noahmp_dvic_capacity_base_floor", "wrf", False, True, "sf_surface_physics = 4 with opt_run = 8",
         "Noah-MP's dynamic VIC runoff floors its iteration-3 infiltration-curve base at 0, where WRF raises a "
         "negative base and the column's surface runoff turns NaN",
+        active=lambda get: int(get("sf_surface_physics") or 0) == 4 and int(get("opt_run") or 3) == 8),
+    QuirkCorrection(
+        "noahmp_dvic_i0_moisture_floor", "wrf", False, True, "sf_surface_physics = 4 with opt_run = 8",
+        "Noah-MP's dynamic VIC runoff floors the top-layer moisture its infiltration capacity is computed from at 0, "
+        "where WRF raises a negative relative moisture to a fractional power and the column's runoff turns NaN",
         active=lambda get: int(get("sf_surface_physics") or 0) == 4 and int(get("opt_run") or 3) == 8),
     QuirkCorrection(
         "eclipse_dims_every_shortwave", "wrf", False, True, "ra_sw_physics = 3, 7, 14 or 99 with ra_sw_eclipse = 1",
