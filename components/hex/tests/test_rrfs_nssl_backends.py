@@ -7,6 +7,8 @@ THE BREAKAGE THIS PREVENTS.  The scheme's source keeps its module in a struct wi
 read it, and an RRFS run with this scheme stopped at its first compile, after the start was prepared.
 
 ``WOOF_HEX_NUMERICS=strict python components/hex/tests/test_rrfs_nssl_backends.py OUT.npz`` writes the reference again on CUDA."""
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -60,17 +62,19 @@ def run(inputs, steps=4):
     return {name: cp.asnumpy(arrays[name]) for name in OUTPUTS}
 
 
-def test_storm_columns_match_the_cuda_reference():
+@pytest.mark.parametrize("mode, allowed", [("strict", 2.0e-5), ("fast", 2.0e-3)])
+def test_storm_columns_match_the_cuda_reference(mode, allowed, tmp_path):
     cp = pytest.importorskip("cupy")
     try:
         if cp.cuda.runtime.getDeviceCount() < 1:
             pytest.skip("no device")
     except Exception:  # noqa: BLE001 -- CuPy without a driver
         pytest.skip("no device")
-    from woof.hex import numerics
-    stored = np.load(REFERENCE)
-    got = run({name: stored["in_" + name] for name in ("state", "environment")})
-    strict = numerics._bind() == "strict"
+    out = tmp_path / "answer.npz"      # numerics are chosen once per process, and conftest holds this one strict
+    subprocess.run([sys.executable, __file__, str(out)], check=True,
+                   env=dict(os.environ, WOOF_HEX_NUMERICS=mode, GPUWM_NUMERICS=mode))
+    stored, got = np.load(REFERENCE), np.load(out)
+    assert str(got["mode"]) == mode
     for name in OUTPUTS:
         want, have = stored[name].astype(np.float64), got[name].astype(np.float64)
         assert np.isfinite(have).all(), name
@@ -78,12 +82,13 @@ def test_storm_columns_match_the_cuda_reference():
         axes = tuple(range(1, want.ndim)) if name in ("state", "surface", "diagnostics") else None
         scale = np.abs(want).max(axis=axes, keepdims=axes is not None)
         worst = np.max(np.abs(have - want) / np.maximum(scale, 1.0e-30))
-        assert worst <= (2.0e-5 if strict else 2.0e-3), (name, worst)
+        assert worst <= allowed, (name, worst)
 
 
 if __name__ == "__main__":
     made = columns()
     answer = run(made)
-    np.savez_compressed(sys.argv[1], **{"in_" + k: v for k, v in made.items()}, **answer)
+    from woof.hex import numerics
+    np.savez_compressed(sys.argv[1], mode=numerics._bind(), **{"in_" + k: v for k, v in made.items()}, **answer)
     for key, value in answer.items():
         print(key, value.shape, np.isfinite(value).all(), value.min(), value.max())
