@@ -1,0 +1,406 @@
+{
+ "backends": [
+  "cuda",
+  "metal"
+ ],
+ "baseline": "microphysics.wsm6-mp6",
+ "case": "5 km regional cull, 149 levels, summer convection, GFS-driven, 1 h (5 soil levels); 5 km regional cull, 149 levels, summer convection, GFS-driven, 1 h (2 soil levels)",
+ "hours": 1,
+ "mesh": {
+  "cells": 3531,
+  "spacing_km": [
+   4.459,
+   8.835
+  ],
+  "spacing_ratio": 1.98,
+  "steepest_gradient_percent_per_cell": 12.5
+ },
+ "note": "Ungraded: the baseline (Noah-MP) cannot run on these inits. Each row ran on the 149-level summer case initialised with the scheme's own soil levels.",
+ "rows": {
+  "land_surface.pleim-xiu": {
+   "backends": {
+    "cuda": {
+     "budgets": {
+      "dry_rel_change": -0.0005226452076666427,
+      "dry_rel_change_interior": -0.0005314078686803451,
+      "evap_estimate_kg": 255284042767.63824,
+      "evap_from": "every step",
+      "precip_kg": 27196971563.286392,
+      "q_min_end": {
+       "qc": 0.0,
+       "qg": 0.0,
+       "qi": 0.0,
+       "qr": 0.0,
+       "qs": 0.0,
+       "qv": 0.0
+      },
+      "species": [
+       "qv",
+       "qc",
+       "qr",
+       "qi",
+       "qs",
+       "qg"
+      ],
+      "water_atm_kg": [
+       4238469602738.157,
+       4428761938208.85
+      ],
+      "water_residual_rel": -0.008917071319620445,
+      "water_residual_rel_interior": 0.005749786464826927
+     },
+     "call_counts": {
+      "cumulus": 120,
+      "cumulus_history": 0,
+      "noah": 120,
+      "radiation": 2,
+      "sfclay": 120,
+      "ysu": 120
+     },
+     "outcome": "ungraded",
+     "reason": "baseline microphysics.wsm6-mp6 refused: woof hex: soil replay needs the recorded source analysis at <path>:2026-07-15_18; it has been removed",
+     "run": "2026-12-26, aero RTX 3070 (sm_86), main 0c9c8f59b",
+     "sealed_physics": {
+      "afwa_ptype_cloud_top_intent": true,
+      "bioemi_ket_added_once": true,
+      "bl_pbl_physics": 1,
+      "cu_physics": 3,
+      "diff_6th_rate_per_second": true,
+      "diff_metrics_seam_slope": true,
+      "eps_deng_w_factor": true,
+      "gf_deep_rain_evaporation_booking": true,
+      "gwd_opt": 0,
+      "hydrometeor_handover_numbers": true,
+      "icloud": 1,
+      "ishallow": 1,
+      "kf_capped_downdraft_rain_floor": true,
+      "mp_physics": 6,
+      "mynn_boulac_down_sign": true,
+      "mynn_column_mass": true,
+      "mynn_fill_heat_once": true,
+      "mynn_fixes_v61": true,
+      "mynn_sfclay_psih_zolzt": true,
+      "mynn_sfclay_q2_land_cap": true,
+      "nest_keeps_parent_ice": true,
+      "noah_land_ice_rain_runoff": true,
+      "noah_smc_floor_booking": true,
+      "noah_snow_series_conductivity": true,
+      "noahmp_melt_reset_esat": true,
+      "ntiedtke_dry_mass_coupling": true,
+      "pbl_boulac_down_sign": true,
+      "pd_adv_west_courant": true,
+      "ra_physics": 4,
+      "ra_rrtmg_variant": "rrtmg_legacy",
+      "rhs_ph_specified_x_fourth": true,
+      "rrtm_lw_cold_cloud_ice": true,
+      "rrtmg_lw_model_top": true,
+      "sf_sfclay_physics": 1,
+      "sf_surface_physics": 7,
+      "thompson_cloud_surface_booking": true,
+      "thompson_lamc_updated_rc": true,
+      "thompson_rain_snow_closure": true,
+      "wdm6_conservative_surface": true,
+      "wdm7_rain_fall_conserves_water": true,
+      "wsm3_conservative_surface": true,
+      "wsm5_conservative_surface": true,
+      "wsm6_conservative_surface": true,
+      "wsm7_conservative_surface": true,
+      "ysu_surface_heat_exner": true
+     },
+     "seam": "engine",
+     "wall_seconds": 325.9
+    },
+    "metal": {
+     "budgets": {
+      "dry_rel_change": -0.0005222193955076933,
+      "dry_rel_change_interior": -0.000530850669013134,
+      "evap_estimate_kg": 255272427596.13654,
+      "evap_from": "every step",
+      "precip_kg": 27117999310.55358,
+      "q_min_end": {
+       "qc": 0.0,
+       "qg": -0.0,
+       "qi": 0.0,
+       "qr": -0.0,
+       "qs": -0.0,
+       "qv": 0.0
+      },
+      "species": [
+       "qv",
+       "qc",
+       "qr",
+       "qi",
+       "qs",
+       "qg"
+      ],
+      "water_atm_kg": [
+       4238469602738.157,
+       4428789768444.428
+      ],
+      "water_residual_rel": -0.008926397054934771,
+      "water_residual_rel_interior": 0.0057862330958403235
+     },
+     "call_counts": {
+      "cumulus": 120,
+      "cumulus_history": 0,
+      "noah": 120,
+      "radiation": 2,
+      "sfclay": 120,
+      "ysu": 120
+     },
+     "outcome": "ungraded",
+     "reason": "baseline microphysics.wsm6-mp6 refused: woof hex: soil replay needs the recorded source analysis at <path>:2026-07-15_18; it has been removed",
+     "run": "2026-12-26, Mac Metal, main 0c9c8f59b",
+     "sealed_physics": {
+      "afwa_ptype_cloud_top_intent": true,
+      "bioemi_ket_added_once": true,
+      "bl_pbl_physics": 1,
+      "cu_physics": 3,
+      "diff_6th_rate_per_second": true,
+      "diff_metrics_seam_slope": true,
+      "eps_deng_w_factor": true,
+      "gf_deep_rain_evaporation_booking": true,
+      "gwd_opt": 0,
+      "hydrometeor_handover_numbers": true,
+      "icloud": 1,
+      "ishallow": 1,
+      "kf_capped_downdraft_rain_floor": true,
+      "mp_physics": 6,
+      "mynn_boulac_down_sign": true,
+      "mynn_column_mass": true,
+      "mynn_fill_heat_once": true,
+      "mynn_fixes_v61": true,
+      "mynn_sfclay_psih_zolzt": true,
+      "mynn_sfclay_q2_land_cap": true,
+      "nest_keeps_parent_ice": true,
+      "noah_land_ice_rain_runoff": true,
+      "noah_smc_floor_booking": true,
+      "noah_snow_series_conductivity": true,
+      "noahmp_melt_reset_esat": true,
+      "ntiedtke_dry_mass_coupling": true,
+      "pbl_boulac_down_sign": true,
+      "pd_adv_west_courant": true,
+      "ra_physics": 4,
+      "ra_rrtmg_variant": "rrtmg_legacy",
+      "rhs_ph_specified_x_fourth": true,
+      "rrtm_lw_cold_cloud_ice": true,
+      "rrtmg_lw_model_top": true,
+      "sf_sfclay_physics": 1,
+      "sf_surface_physics": 7,
+      "thompson_cloud_surface_booking": true,
+      "thompson_lamc_updated_rc": true,
+      "thompson_rain_snow_closure": true,
+      "wdm6_conservative_surface": true,
+      "wdm7_rain_fall_conserves_water": true,
+      "wsm3_conservative_surface": true,
+      "wsm5_conservative_surface": true,
+      "wsm6_conservative_surface": true,
+      "wsm7_conservative_surface": true,
+      "ysu_surface_heat_exner": true
+     },
+     "seam": "engine",
+     "wall_seconds": 109.7
+    }
+   },
+   "case": "5 km regional cull, 149 levels, summer convection, GFS-driven, 1 h (2 soil levels)",
+   "overrides": {
+    "sf_surface_physics": "7"
+   }
+  },
+  "land_surface.slab": {
+   "backends": {
+    "cuda": {
+     "budgets": {
+      "dry_rel_change": -0.00039929521647253616,
+      "dry_rel_change_interior": -0.0003459148347048142,
+      "evap_estimate_kg": 159163080073.16507,
+      "evap_from": "every step",
+      "precip_kg": 23110860240.515945,
+      "q_min_end": {
+       "qc": 0.0,
+       "qg": 0.0,
+       "qi": 0.0,
+       "qr": 0.0,
+       "qs": 0.0,
+       "qv": 0.0
+      },
+      "species": [
+       "qv",
+       "qc",
+       "qr",
+       "qi",
+       "qs",
+       "qg"
+      ],
+      "water_atm_kg": [
+       4238469602738.157,
+       4362710435928.5923
+      ],
+      "water_residual_rel": -0.0027867102396071522,
+      "water_residual_rel_interior": 0.003049728452830429
+     },
+     "call_counts": {
+      "cumulus": 120,
+      "cumulus_history": 0,
+      "noah": 120,
+      "radiation": 2,
+      "sfclay": 120,
+      "ysu": 120
+     },
+     "outcome": "ungraded",
+     "reason": "baseline microphysics.wsm6-mp6 refused: woof hex: soil replay needs the recorded source analysis at <path>:2026-07-15_18; it has been removed",
+     "run": "2026-12-26, aero RTX 3070 (sm_86), main 0c9c8f59b",
+     "sealed_physics": {
+      "afwa_ptype_cloud_top_intent": true,
+      "bioemi_ket_added_once": true,
+      "bl_pbl_physics": 1,
+      "cu_physics": 3,
+      "diff_6th_rate_per_second": true,
+      "diff_metrics_seam_slope": true,
+      "eps_deng_w_factor": true,
+      "gf_deep_rain_evaporation_booking": true,
+      "gwd_opt": 0,
+      "hydrometeor_handover_numbers": true,
+      "icloud": 1,
+      "ishallow": 1,
+      "kf_capped_downdraft_rain_floor": true,
+      "mp_physics": 6,
+      "mynn_boulac_down_sign": true,
+      "mynn_column_mass": true,
+      "mynn_fill_heat_once": true,
+      "mynn_fixes_v61": true,
+      "mynn_sfclay_psih_zolzt": true,
+      "mynn_sfclay_q2_land_cap": true,
+      "nest_keeps_parent_ice": true,
+      "noah_land_ice_rain_runoff": true,
+      "noah_smc_floor_booking": true,
+      "noah_snow_series_conductivity": true,
+      "noahmp_melt_reset_esat": true,
+      "ntiedtke_dry_mass_coupling": true,
+      "pbl_boulac_down_sign": true,
+      "pd_adv_west_courant": true,
+      "ra_physics": 4,
+      "ra_rrtmg_variant": "rrtmg_legacy",
+      "rhs_ph_specified_x_fourth": true,
+      "rrtm_lw_cold_cloud_ice": true,
+      "rrtmg_lw_model_top": true,
+      "sf_sfclay_physics": 1,
+      "sf_surface_physics": 1,
+      "thompson_cloud_surface_booking": true,
+      "thompson_lamc_updated_rc": true,
+      "thompson_rain_snow_closure": true,
+      "wdm6_conservative_surface": true,
+      "wdm7_rain_fall_conserves_water": true,
+      "wsm3_conservative_surface": true,
+      "wsm5_conservative_surface": true,
+      "wsm6_conservative_surface": true,
+      "wsm7_conservative_surface": true,
+      "ysu_surface_heat_exner": true
+     },
+     "seam": "engine",
+     "wall_seconds": 235.9
+    },
+    "metal": {
+     "budgets": {
+      "dry_rel_change": -0.00039900715119469413,
+      "dry_rel_change_interior": -0.000344896541164136,
+      "evap_estimate_kg": 159169770249.08093,
+      "evap_from": "every step",
+      "precip_kg": 23047736519.010475,
+      "q_min_end": {
+       "qc": 0.0,
+       "qg": -0.0,
+       "qi": 0.0,
+       "qr": -0.0,
+       "qs": -0.0,
+       "qv": 0.0
+      },
+      "species": [
+       "qv",
+       "qc",
+       "qr",
+       "qi",
+       "qs",
+       "qg"
+      ],
+      "water_atm_kg": [
+       4238469602738.157,
+       4362802074295.6133
+      ],
+      "water_residual_rel": -0.002781561100496759,
+      "water_residual_rel_interior": 0.0030651491325963463
+     },
+     "call_counts": {
+      "cumulus": 120,
+      "cumulus_history": 0,
+      "noah": 120,
+      "radiation": 2,
+      "sfclay": 120,
+      "ysu": 120
+     },
+     "outcome": "ungraded",
+     "reason": "baseline microphysics.wsm6-mp6 refused: woof hex: soil replay needs the recorded source analysis at <path>:2026-07-15_18; it has been removed",
+     "run": "2026-12-26, Mac Metal, main 0c9c8f59b",
+     "sealed_physics": {
+      "afwa_ptype_cloud_top_intent": true,
+      "bioemi_ket_added_once": true,
+      "bl_pbl_physics": 1,
+      "cu_physics": 3,
+      "diff_6th_rate_per_second": true,
+      "diff_metrics_seam_slope": true,
+      "eps_deng_w_factor": true,
+      "gf_deep_rain_evaporation_booking": true,
+      "gwd_opt": 0,
+      "hydrometeor_handover_numbers": true,
+      "icloud": 1,
+      "ishallow": 1,
+      "kf_capped_downdraft_rain_floor": true,
+      "mp_physics": 6,
+      "mynn_boulac_down_sign": true,
+      "mynn_column_mass": true,
+      "mynn_fill_heat_once": true,
+      "mynn_fixes_v61": true,
+      "mynn_sfclay_psih_zolzt": true,
+      "mynn_sfclay_q2_land_cap": true,
+      "nest_keeps_parent_ice": true,
+      "noah_land_ice_rain_runoff": true,
+      "noah_smc_floor_booking": true,
+      "noah_snow_series_conductivity": true,
+      "noahmp_melt_reset_esat": true,
+      "ntiedtke_dry_mass_coupling": true,
+      "pbl_boulac_down_sign": true,
+      "pd_adv_west_courant": true,
+      "ra_physics": 4,
+      "ra_rrtmg_variant": "rrtmg_legacy",
+      "rhs_ph_specified_x_fourth": true,
+      "rrtm_lw_cold_cloud_ice": true,
+      "rrtmg_lw_model_top": true,
+      "sf_sfclay_physics": 1,
+      "sf_surface_physics": 1,
+      "thompson_cloud_surface_booking": true,
+      "thompson_lamc_updated_rc": true,
+      "thompson_rain_snow_closure": true,
+      "wdm6_conservative_surface": true,
+      "wdm7_rain_fall_conserves_water": true,
+      "wsm3_conservative_surface": true,
+      "wsm5_conservative_surface": true,
+      "wsm6_conservative_surface": true,
+      "wsm7_conservative_surface": true,
+      "ysu_surface_heat_exner": true
+     },
+     "seam": "engine",
+     "wall_seconds": 85.8
+    }
+   },
+   "case": "5 km regional cull, 149 levels, summer convection, GFS-driven, 1 h (5 soil levels)",
+   "overrides": {
+    "sf_surface_physics": "1"
+   }
+  }
+ },
+ "schema": "woof.hex-option-matrix/v1",
+ "tolerances": {
+  "dry": 0.001,
+  "water": 0.05
+ }
+}
