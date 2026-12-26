@@ -14,8 +14,10 @@ Three lists make up "every":
 
 ``tools/metal_translation_passed.json`` holds the digests of the units that
 translated, in fast and in strict numerics, when the record was last written, so the test
-(tests/test_metal_translation_gate.py) translates only what changed since.
-After a change of the translator itself, translate everything again::
+(tests/test_metal_translation_gate.py) translates only what changed since: a
+unit's text, options, name or headers.  The test does NOT notice a change of
+the translator, its Metal headers or the loader's rules; after one, translate
+everything again::
 
     python -m tools.metal_translation_gate --all --update
 
@@ -26,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ProcessPoolExecutor
+from functools import lru_cache
 import hashlib
 import json
 from multiprocessing import get_context
@@ -40,6 +43,7 @@ UNLISTED = Path(__file__).with_name("metal_translation_unlisted.txt")
 INCLUDE_DIRS = ("woof/core/kernels", "woof/ad/headers", "woof/hex/ad/compiled/kernels/include")
 MODES = ("fast", "strict")
 _KERNEL = re.compile(r"(?<!define )__global__\s+(?:\w+\s+)*?(\w+)\s*\(")
+_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]+"([^"]+)"', re.M)
 _BOUNDS = re.compile(r"__launch_bounds__\s*\([^)]*\)")
 
 
@@ -109,14 +113,42 @@ def loaded_name(key: str) -> str:
     return Path(name).stem if name.endswith(".cu") else name
 
 
+@lru_cache(maxsize=None)
+def _package_headers() -> dict[str, str]:
+    """Header file name -> the text of every header of that name in the package."""
+    found = {}
+    for pattern in ("*.cuh", "*.h", "*.cu"):
+        for path in sorted((ROOT / "woof").rglob(pattern)):
+            found[path.name] = found.get(path.name, "") + path.read_text(encoding="utf-8", errors="replace")
+    return found
+
+
+def headers(source: str) -> list[str]:
+    """The digests of the headers a unit includes, and of the headers those include."""
+    seen, todo = {}, _INCLUDE.findall(source)
+    while todo:
+        name = Path(todo.pop()).name
+        if name not in seen:
+            text = _package_headers().get(name, "")
+            seen[name] = hashlib.sha256(text.encode()).hexdigest()
+            todo += _INCLUDE.findall(text)
+    return [f"{name}={seen[name]}" for name in sorted(seen)]
+
+
 def record_digest(unit, root: Path = ROOT) -> str:
-    """A unit's digest, the same wherever the tree is checked out."""
+    """A unit's digest, its headers included, the same wherever the tree is checked out."""
     key, source, options = unit
-    return digest(source, [loaded_name(key), *(option.replace(str(root) + "/", "") for option in options)])
+    return digest(source, [loaded_name(key), *(option.replace(str(root) + "/", "") for option in options),
+                           *headers(source)])
 
 
 def _start_worker(mode: str) -> None:
-    os.environ["GPUWM_NUMERICS"] = mode      # read once per process, when woof is imported
+    """Runs before woof is imported, which reads these once: the mode asked for, and nothing inherited."""
+    for name in list(os.environ):
+        if name.startswith(("WOOF_METAL_", "GPUWM_WRF_EXACT", "WOOF_FMAD_OFF", "WOOF_MAC_NATIVE_LIBM", "WOOF_HEX_NUMERICS")) \
+                and name != "WOOF_METAL_TRANSLATION_DIR":
+            del os.environ[name]
+    os.environ["GPUWM_NUMERICS"] = mode
 
 
 def translate_unit(unit) -> tuple[str, str | None]:
