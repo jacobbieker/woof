@@ -22,7 +22,7 @@ DECLARED = {
     (K1D, "pbl", "bl_ysu"): ("FQ2",),
     (K1D, "surface_layer", "sf_mynn"): ("FQ3", "FQ10"),
     (K1D, "land_surface", "sf_noah"): ("FQ4", "FQ8", "FQ9"),
-    (K1D, "microphysics", "mp_thompson"): ("FQ5",),
+    (K1D, "microphysics", "mp_thompson"): ("FQ5", "FQ26"),
     (K1D, "radiation_lw", "rrtmg_lw"): ("FQ6",),
     (K44, "surface_layer", "sf_mynn"): ("FQ3", "FQ10"),
     (K44, "radiation_lw", "rrtmg_lw"): ("FQ6",),
@@ -44,7 +44,7 @@ def deck(suite):
 
 def test_rows_are_the_v842_findings_on_the_slots_that_run_their_ports():
     from woof.hex.mpasphys.driver_v842 import CORRECTIONS_V842
-    assert set(fc.FORK_V842_FINDINGS) == {"FQ2", "FQ3", "FQ4", "FQ5", "FQ6", "FQ8", "FQ9", "FQ10"}
+    assert set(fc.FORK_V842_FINDINGS) == {"FQ2", "FQ3", "FQ4", "FQ5", "FQ6", "FQ8", "FQ9", "FQ10", "FQ26"}
     for finding, row in fc.FORK_V842_FINDINGS.items():
         assert fc.FORK_CORRECTIONS[finding] is row and row["carried_by"] == ()
         # One id per finding on every route: the slot is the v8.4.2 row's, the scheme one of its schemes.
@@ -64,7 +64,7 @@ def test_table_declarations_match_the_rows_and_the_module_texts():
     assert set(rad.LW_CORRECTIONS) <= set(rrtmg_lw_v842.CORRECT_MODE_SOURCE)
     assert set(ysu_v842.CORRECTIONS) == {"FQ2"}
     assert {"FQ4", "FQ8", "FQ9"} <= set(noah_v842.CORRECT_MODE_SOURCE)
-    assert "FQ5" in thompson_v842.COLUMN_FINDINGS
+    assert {"FQ5", "FQ26"} <= set(thompson_v842.COLUMN_FINDINGS)
     # No other RRFS entry declares a v8.4.2 finding (sf_mynnsfclay, TEMPO, MYNN-EDMF are other texts).
     for key in (K1D, K44):
         for slot, row in table[key]["slots"].items():
@@ -75,7 +75,7 @@ def test_table_declarations_match_the_rows_and_the_module_texts():
 
 @pytest.mark.parametrize("key,suite,applied", [
     (K1D, "rrfs_mesoscale_reference", {"FQ2", "FQ4", "FQ6", "FQ8", "FQ9"}),
-    (K1D, "rrfs_convection_permitting", {"FQ3", "FQ4", "FQ5", "FQ6", "FQ8", "FQ9", "FQ10"}),
+    (K1D, "rrfs_convection_permitting", {"FQ3", "FQ4", "FQ5", "FQ6", "FQ8", "FQ9", "FQ10", "FQ26"}),
     (K1D, "hrrrv5", {"FQ6"}),
     (K44, "hrrrv5", {"FQ6"}),
     (K44, "rrfs_convection_permitting", {"FQ3", "FQ6", "FQ10"}),

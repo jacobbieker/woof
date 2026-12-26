@@ -244,6 +244,11 @@ FORK_V842_FINDINGS: Mapping[str, Mapping[str, Any]] = MappingProxyType({
                  "below 0 C Thompson limits the rain and snow losses of rain-snow collection but keeps the graupel "
                  "gain at its unlimited value, so the exchange creates graupel (and its freezing heat) when rain "
                  "or snow runs out"),
+    "FQ26": _v842("FQ26", "microphysics", "mp_thompson", "physics_wrf/module_mp_thompson.F",
+                  "cloud water snow and graupel collect at or above 0 C goes to rain (Thompson's own dt > 120 s "
+                  "branch at every dt)",
+                  "at or above 0 C Thompson books the cloud water snow and graupel collect as frozen mass with no "
+                  "freezing heat, then melts it with Lf cooling"),
     "FQ6": _v842("FQ6", "radiation_lw", "rrtmg_lw", "physics_wrf/module_ra_rrtmg_lw.F",
                  "the standard profile above the model top is anchored at the model-top interface",
                  "RRTMG longwave matches its standard profile above the model top in a loop that starts one "

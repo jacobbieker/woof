@@ -3145,7 +3145,8 @@
             "module": "rrfs.thompson",
             "call": "run_slot",
             "corrections": [
-              "FQ5"
+              "FQ5",
+              "FQ26"
             ],
             "bind": "bind_native_pools",
             "resources": {
