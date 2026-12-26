@@ -455,14 +455,15 @@ def test_mp28_graph_captures_and_replays_at_changed_step_word_for_word(monkeypat
     thompson_f32.release_tables()
 
     def _cfg(cfg):
-        # The fork's rain-snow closure and lamc tiers (on by default) run the warm and
+        # The fork's rain-snow closure, lamc and warm-rime tiers (on by default) run the warm and
         # cold units as ordinary binary64 variants that carry no graph step override, so
         # their graph is keyed by the step; with them off every unit is binary32 and a
         # replay reads the new step from device memory.
         if fork_tiers:
             return cfg
         return dataclasses.replace(cfg, thompson_rain_snow_closure="upstream",
-                                   thompson_lamc_updated_rc=False)
+                                   thompson_lamc_updated_rc=False,
+                                   thompson_warm_rime_to_rain=False)
 
     s_graph, cfg = _mp28_state_and_cfg()
     cfg = _cfg(cfg)

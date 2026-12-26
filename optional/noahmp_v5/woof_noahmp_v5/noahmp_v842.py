@@ -29,8 +29,9 @@ are the same word.
 OB6 and RP11 (correct mode; they act under ``config_noahmp_iopt_runsrf = 8``): RunoffSurfaceDynamicVic reads DepthYTmp
 before setting it on the two branches where the inflow exceeds the point infiltration capacity (exact mode gives
 gfortran's frame word there, tools/translate.py DYNAMIC_VIC_WORD; OB6 a defined start), and its iteration 3 raises a
-negative base in RunoffInfilExcessDynamicVic (exact mode keeps glibc's NaN; RP11 floors the base at 0).  With both,
-no NaN arises in dynamic VIC, so gfortran's minss NaN select and glibc's negative-base powf word, which exact mode
+negative base in RunoffInfilExcessDynamicVic (exact mode keeps glibc's NaN; RP11 floors the base at 0).  RP12 floors
+the top-layer moisture the infiltration capacity is computed from at 0 (a soil substep can leave it negative, a NaN
+capacity in exact mode).  With all three, no NaN arises in dynamic VIC, so gfortran's minss NaN select and glibc's negative-base powf word, which exact mode
 keeps, are not reached.  column.TEXT_CORRECTIONS says what each changes and why; the step compiles the translation
 with the applied findings' text (:data:`TEXT_FINDINGS`).
 """

@@ -3643,18 +3643,30 @@ def resolve_orographic_statistics(arguments, physics, mesh, grid, collected, bac
         given = next((folder / f"{mesh}.ugwp_oro_data.nc" for folder in folders
                       if (folder / f"{mesh}.ugwp_oro_data.nc").is_file()),
                      folders[0] / f"{mesh}.ugwp_oro_data.nc")
-        if not given.is_file():
+        from .ugwp_oro import UgwpOroError, ensure, superseded
+        if not given.is_file() or superseded(given):
             # RRFS publishes this file for its own meshes only; every other mesh
-            # gets it built from the 30" terrain the static reads (hexcore.
+            # gets it built from the 30" terrain the static reads (woof.hex.
             # ugwp_oro), or fetched from the preparation store beside the
-            # static. A preflight only reports; the real bind builds it.
+            # static; a file an older method of ugwp_oro made is made anew.
+            # A preflight only reports; the real bind builds it.
             if collected is not None:
                 return Path(given).expanduser().absolute()
-            from .ugwp_oro import UgwpOroError, ensure
             try:
                 ensure(grid, given)
             except UgwpOroError as error:
                 raise _refuse(f"the GSL drag's orographic statistics for {mesh} could not be built: {error}")
+    else:
+        from .ugwp_oro import METHOD, superseded
+        if Path(given).expanduser().is_file() and superseded(Path(given).expanduser()):
+            # A named file an older woof made is never read as this method's statistics.
+            problem = (f"--orographic-statistics {given} was made by an older method of woof.hex.ugwp_oro "
+                       f"(this woof makes {METHOD}); remove it, or name none, and the mesh's statistics are "
+                       "made anew beside the grid")
+            if collected is None:
+                raise _refuse(problem)
+            collected.append(problem)
+            return None
     return _require_file(
         Path(given).expanduser().absolute(), "--orographic-statistics",
         "The GSL drag (config_gwdo_scheme='bl_ugwp_gwdo') reads the mesh's "
