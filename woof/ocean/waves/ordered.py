@@ -11,11 +11,18 @@ from pathlib import Path
 
 import numpy as np
 
+from woof import backend
+
 SOURCE = Path(__file__).with_name("ordered.cu")
 #: Threads per cell block for the DIA gather (a multiple of 32).
 BLOCK = 256
 #: The default dynamic shared-memory limit without the opt-in attribute.
 _DEFAULT_SHARED = 48 * 1024
+
+
+def shared_bins() -> int:
+    """Largest spectrum (bins) whose basin arrays the partition kernel holds in shared memory (ordered.cu)."""
+    return 1024 if backend.active() == "mlx" else 1600
 
 
 def compile_module(*, key, nf=None, nd=None, dia_coefficient=None, fast_math=True):
@@ -75,13 +82,14 @@ class OrderedDia:
         limit = int(device.attributes.get("MaxSharedMemoryPerBlockOptin", _DEFAULT_SHARED))
         need = 4 * self.words
         self.slab = None
-        if need <= _DEFAULT_SHARED:
+        if backend.active() != "mlx" and need <= _DEFAULT_SHARED:
             self.shared = need
-        elif need <= limit:
+        elif backend.active() != "mlx" and need <= limit:
             self.kernel.max_dynamic_shared_size_bytes = need
             self.shared = need
         else:
-            # A spectrum too large for one block's shared memory works from a per-block global slab instead.
+            # A spectrum too large for one block's shared memory works from a per-block global slab instead;
+            # Metal always does (its pointers name one address space).
             self.blocks = 4 * int(device.attributes["MultiProcessorCount"])
             self.slab = cp.empty(self.blocks * self.words, cp.float32)
             self.shared = 0

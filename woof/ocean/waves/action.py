@@ -13,6 +13,7 @@ import math
 import time
 import numpy as np
 from .model import SpectralGrid
+from .ordered import shared_bins
 
 PACKAGE=Path(__file__).parent
 CONTRACT=json.loads((PACKAGE/"spectral_contract.json").read_text())
@@ -92,7 +93,7 @@ class ActionSolver:
         self.labels=self.loss.view(cp.int32);self.labels_work=self.seed.view(cp.int32)
         self.basin_variance=self.saturation
         self.basin_wind=self.dia_rate.ravel()[:bins].reshape(self.beta.shape)
-        self.partition_workspace=cp.empty(7*bins if self.ns>1600 else 0,cp.float32)
+        self.partition_workspace=cp.empty(7*bins if self.ns>shared_bins() else 0,cp.float32)
         self.selected=cp.empty((self.nc,3),cp.int32)
         self.bulk=cp.zeros((len(PRODUCTS),self.nfull),cp.float32)
         self._outputs=SimpleNamespace(**{key:self.bulk[j].reshape(self.shape) for j,key in enumerate(PRODUCTS)})

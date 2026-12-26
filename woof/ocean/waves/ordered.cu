@@ -23,6 +23,12 @@
 #define ND 36
 #endif
 #define ORDERED_G 9.80665f
+// Bins whose seven basin arrays fit a block's shared memory (32 KiB on Metal); ordered.py shared_bins() says the same.
+#ifdef __WOOF_METAL__
+#define ORDERED_SHARED_BINS 1024
+#else
+#define ORDERED_SHARED_BINS 1600
+#endif
 #define DIA_CORNERS 16   // per source bin: 2 mirrors x 2 legs (f+, f-) x 4 bilinear corners
 
 __device__ int ordered_wrap(int j,int n){return (j%n+n)%n;}
@@ -76,9 +82,13 @@ extern "C" __global__ void wave_dia_quartets(const float* freq,int nf,int nd,flo
 extern "C" __global__ void wave_dia_ordered(const float* e,float* rate,float* diagonal,
  const float* freq,const float* df,const float* depth,const float* m,const float* geometry,const int* targets,
  const int* offsets,const int* entries,float* slab,int nc,int nf,int nd,float dt,int limited,int words){
- extern __shared__ float dynamic_work[];
  const int ns=nf*nd;const bool with_diagonal=diagonal!=nullptr;
+#ifdef __WOOF_METAL__
+ float* work=slab+(long long)blockIdx.x*words;   // a Metal pointer has one address space: ordered.py always gives a slab
+#else
+ extern __shared__ float dynamic_work[];
  float* work=slab?slab+(long long)blockIdx.x*words:dynamic_work;
+#endif
  float* en=work;float* act=work+ns;float* der=work+3*ns;
  const float da=2*ORDERED_PI/nd;
  const float ap=1/powf(1.25f,4.f),am=1/powf(.75f,4.f),ac=1/powf(.9375f,4.f);
@@ -162,7 +172,7 @@ extern "C" __global__ void wave_merge_basins_ordered(const float* n,const float*
  const int ns=NF*ND;long long base=(long long)c*ns;
  // The exposed spectral dimensions can exceed a block's shared-memory limit.
  // Use the same block algorithm in tiled global scratch in that case.
-#if NF*ND <= 1600
+#if NF*ND <= ORDERED_SHARED_BINS
  __shared__ int root[NF*ND],next[NF*ND],wind[NF*ND];
  __shared__ float energy[NF*ND],mx[NF*ND],my[NF*ND],m2[NF*ND];
 #else

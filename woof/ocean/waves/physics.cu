@@ -516,7 +516,7 @@ extern "C" __global__ void wave_sources(float* n,const float* freq,const float* 
  float limited=fmaxf(-old,fminf(cap,fmaxf(-cap,delta)));
  n[z]=(old+limited)/sig;
  float factor=fabsf(delta)>1e-30f?fabsf(limited/delta):1.f;
-#if __CUDA_ARCH__ >= 800
+#if __CUDA_ARCH__ >= 800 && !defined(__WOOF_METAL__) && !defined(__WOOF_HOST__)
  // All members of a warp addressing the same cell have the same atomic
  // destination. Integer minimum preserves the exact positive-float minimum.
  unsigned int group=__match_any_sync(__activemask(),c);
