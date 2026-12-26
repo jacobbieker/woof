@@ -2428,10 +2428,10 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   the baseline's Noah-MP. (An earlier version of this page said they evaporate 47 and
   38 times what Noah-MP does. That was wrong: the matrix took the mean of
   the first and last frame's flux, and the first step's is far too
-  large.) The hex route gives them no moisture availability, so both take
-  the default of 1. For slab that is a wet surface everywhere; whether it
-  explains Pleim-Xiu too is not shown. Treat both as not usable on hex
-  over land.
+  large.) The cause was their moisture availability, 1 (a wet surface) in
+  every cell. Each cell now takes its land type's own value
+  from LANDUSE.TBL, as on the WRF route; see "Land-type moisture for slab
+  and Pleim-Xiu on hex" below.
   Their failure of the matrix's water budget came from that estimate too.
   The matrix now sums evaporation over every step. No row in the evidence
   files had failed on water, so no verdict there turns into a pass;
@@ -4269,6 +4269,35 @@ the spacing, and WRF's, which this seam runs, does between 12 and 1 km.
 
 Each is one case, compared with MPAS's drag, not with observations.
 Details: [mpas-seam.md](../mpas-seam.md).
+
+### Land-type moisture for slab and Pleim-Xiu on hex (default change)
+
+On the hex column route the slab (`sf_surface_physics = 1`) and Pleim-Xiu (`7`) land surfaces ran with a moisture
+availability of 1, a wet surface, in every cell. In correct and exact mode they now take each land type's own value
+from LANDUSE.TBL for the season, as WRF does, so before this an exact run with them was not WRF's. The values match
+WRF 4.8.1's own `landuse_init` word for word for every MODIS category, both seasons and both hemispheres, sea ice
+included; snow does not change them there either. WRF picks the season by the domain's centre latitude, hex by each
+cell's. In correct mode `--physics landuse_mavail=false` goes back; exact mode refuses it. Runs with other land
+surfaces do not change.
+
+First hour of a summer case (5 km, 149 levels, 3,531 cells, start 18 UTC, CUDA), mean over the mesh:
+
+| land surface | evaporation before | now |
+|---|---|---|
+| slab | 1.47 mm | 0.57 mm |
+| Pleim-Xiu | 2.36 mm | 0.68 mm |
+| Pleim-Xiu, `pxlsm_smois_init = 0` | not run | 0.32 mm |
+| Noah-MP, for comparison | 0.16 mm | 0.16 mm |
+
+Both still evaporate more than Noah-MP there. For Pleim-Xiu about two thirds of the excess comes from
+`pxlsm_smois_init = 1`, WRF's default, which replaces the init's soil moisture on the first step by one computed
+from the land type. Set it to 0 when the init has soil moisture you trust, such as GFS's or a land analysis. One
+case and one hour; not compared with observations.
+
+A checkpoint written before this goes on with its 1, in exact mode too, and says so in one line. Where its build's
+version or engine source files differ from this one's it also needs `--restart-other-build`, which exact mode refuses. A
+checkpoint that contradicts a named `landuse_mavail` is refused (on several cards without naming the key), and a run
+started with the key resumes with the same key.
 
 ### Per-cell spacing for the surface-layer gust on hex meshes (opt-in)
 
