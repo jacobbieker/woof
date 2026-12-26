@@ -286,6 +286,29 @@ def rain_snow_closure(symbols, function):
             + "\n#endif")
 
 
+#: mp_thompson's long-step branch, which moves the cloud water snow and
+#: graupel collect at or above 0 C to rain only when dt > 120 s
+#: (:2614-2618 in the v4.4 source).
+WARM_RIME_BRANCH = "if (dt .gt. 120.) then"
+#: The correction (RunConfig.thompson_warm_rime_to_rain, finding FQ26),
+#: emitted just before that branch under a define an exact-mode compile
+#: never sets: the branch's move at every dt (the branch then adds zeros).
+WARM_RIME_TO_RAIN = (
+    "prr_rcw(k)=prr_rcw(k)+prs_scw(k)+prg_gcw(k)\n"
+    "prs_scw(k)=0.\n"
+    "prg_gcw(k)=0.")
+
+
+def warm_rime_to_rain(symbols, function):
+    """The ``#ifdef THOMPSON_WARM_RIME_TO_RAIN`` block, translated like the
+    body."""
+    return ("#ifdef THOMPSON_WARM_RIME_TO_RAIN\n"
+            "// woof RunConfig.thompson_warm_rime_to_rain (FQ26)\n"
+            + "\n".join(body_line(0, line, symbols, function)
+                        for line in WARM_RIME_TO_RAIN.lower().split("\n"))
+            + "\n#endif")
+
+
 def generate(source, directory, output):
     import numpy as np
     module, routines = parse_source(source)
@@ -381,6 +404,8 @@ def generate(source, directory, output):
                 body = body_line(n, line, symbols, function)
             except Exception as e:
                 raise ValueError((routine["name"], n, line)) from e
+            if line == WARM_RIME_BRANCH:
+                lines.append(warm_rime_to_rain(symbols, function))
             if body:
                 lines.append(f"// source:{n}\n{body}")
             if line == RAIN_SNOW_REPAIR:

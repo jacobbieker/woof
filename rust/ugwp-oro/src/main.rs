@@ -25,23 +25,36 @@
 //!   about 18 km, down to the ~2 km the 30-arc-second terrain resolves).
 //! * Steeneveld et al. (2008) and Tsiringakis et al. (2017): the small-scale
 //!   gravity-wave drag reads the same small-scale ("ss") statistics.
-//! * The NOAA GSL drag suite documentation (CCPP scientific documentation):
-//!   "ss" statistics from the filtered 30-arc-second terrain, "ls" statistics
-//!   from 2.5-arc-minute terrain, both over the grid box; where the grid box
-//!   is too small for the 2.5-minute terrain to describe, the "ls" fields are
-//!   the "ss" fields (RRFS's conus3km file carries identical ls and ss fields).
+//! * The NOAA GSL drag suite documentation (CCPP scientific documentation) and
+//!   MPAS-A v8.4.2's own statistics (core_init_atmosphere,
+//!   mpas_gsl_oro_data_lg_scale.F): "ss" statistics from the filtered
+//!   30-arc-second terrain, "ls" statistics from UNFILTERED 2.5-arc-minute
+//!   terrain, both over the grid box; the "ls" terrain is detrended by the grid's
+//!   own resolved terrain (the means of the box and its eight neighbours,
+//!   interpolated to each point), so what is left is what the grid cannot
+//!   resolve; where the grid box is too small for the 2.5-minute terrain to
+//!   describe, the "ls" fields are the "ss" fields (RRFS's conus3km file carries
+//!   identical ls and ss fields).
+//!
+//! THE BREAKAGE METHOD 2 FIXED (2026-12-21): method 1 took "ls" from the terrain
+//! minus its 20 km running mean on every mesh. That is close to the detrending
+//! above where the box is 12 km, and it deletes every mountain between 20 km and
+//! the box size where the box is larger: on the 120 km globe the land mean of
+//! var2dls was 42 m where MPAS-A makes 135 m (Rockies 98 for 293, Himalaya 141
+//! for 352), so the mountain drag of every plain global gfs_v17 run was far too
+//! weak.
 //!
 //! Concretely, per cell (identical rule on a uniform globe, a zoom globe and a
 //! 3 km region):
 //!
 //! 1. The box: a lat/lon box centred on the cell, of side `side_m` (the cell's
 //!    nominal spacing, MPAS's len_disp / meshDensity^(1/4)), as the nearest
-//!    whole number of source pixels in latitude and in longitude.
+//!    whole number of source pixels in latitude and in longitude, laid so that its middle is nearest the cell's.
 //! 2. Filtered terrain: the 30" terrain minus its running mean over 20 km
-//!    (Beljaars' k_flt scale); then, for "ss", a 1.5 km running mean applied
-//!    twice (the scales the 30" data resolves without pixel noise); for "ls",
-//!    a 3.5 km running mean applied twice, averaged into 2.5-arc-minute
-//!    blocks.
+//!    (Beljaars' k_flt scale), then a 1.5 km running mean applied twice (the
+//!    scales the 30" data resolves without pixel noise): "ss". For "ls", the
+//!    unfiltered 30" terrain averaged into 2.5-arc-minute blocks with the
+//!    one smoother-desmoother pass WPS gives its terrain, minus the resolved terrain of the grid itself (`large_scale`).
 //! 3. The ten statistics of each box (`statistics`).
 //!
 //! Validated against RRFS's own conus12km and conus3km files (see the hex
@@ -69,9 +82,12 @@ const MAX_CONVEXITY: f64 = 10.0;
 const LS_BLOCK: i64 = 5;
 
 /// Output order: the RRFS file's variable order.
-pub const VARIABLES: [&str; 20] = [
+/// RRFS's twenty, then the highest 30-arc-second terrain in the cell's own box (m above sea level), which the GFS v17
+/// form of the drag blocks the flow below.
+pub const VARIABLES: [&str; 21] = [
     "var2dls", "conls", "oa1ls", "oa2ls", "oa3ls", "oa4ls", "ol1ls", "ol2ls", "ol3ls", "ol4ls",
     "var2dss", "conss", "oa1ss", "oa2ss", "oa3ss", "oa4ss", "ol1ss", "ol2ss", "ol3ss", "ol4ss",
+    "elvmax",
 ];
 
 fn die(msg: impl AsRef<str>) -> ! {
@@ -448,14 +464,19 @@ fn box_size(lat: f64, side_m: f64, step_deg: f64, nx_global: i64) -> (i64, i64) 
     (nx.min(nx_global), ny)
 }
 
+/// hexcore.ugwp_oro.METHOD: the reader stops when a builder of another method is beside it, whose file it would name wrongly.
+const MADE_AS: &str = "hex-ugwp-oro/3";
+
 /// Gather one cell's box from `t`, averaging `block` x `block` pixels per
-/// value (1 = the 30" pixels), centred on the block holding the cell centre.
+/// value (1 = the 30" pixels). The box is the whole blocks whose centre lies nearest the cell's.
 fn gather(t: &Terrain, lat: f64, lon: f64, side_m: f64, block: i64, out: &mut Vec<f64>) -> (i64, i64) {
     let (nx, ny) = box_size(lat, side_m, t.idx.dy * block as f64, t.nx / block);
     let (x, y) = Terrain::xy(&t.idx, lat.to_degrees(), lon.to_degrees());
-    let bx = ((x + 0.5) / block as f64).floor() as i64;
-    let by = ((y + 0.5) / block as f64).floor() as i64;
-    let (i0, j0) = (bx - (nx - 1) / 2, by - (ny - 1) / 2);
+    // THE BREAKAGE THIS PREVENTS (22 Dec 2026): counted from the block that holds the cell, a box an even number of
+    // blocks wide or high lay half a block (0.46 km) east or north of its cell.
+    let mid = (block - 1) as f64 / 2.0;
+    let first = |at: f64, n: i64| ((at - mid) / block as f64 - (n - 1) as f64 / 2.0 + 0.5).floor() as i64;
+    let (i0, j0) = (first(x, nx), first(y, ny));
     out.clear();
     let inv = 1.0 / (block * block) as f64;
     for j in 0..ny {
@@ -469,6 +490,172 @@ fn gather(t: &Terrain, lat: f64, lon: f64, side_m: f64, block: i64, out: &mut Ve
             }
             out.push(s * inv);
         }
+    }
+    (nx, ny)
+}
+
+// ---------------------------------------------------------------------------
+// The large-scale set
+// ---------------------------------------------------------------------------
+
+/// The 2.5-arc-minute terrain NOAA's statistics read (`topo_ugwp_2.5m`), made from
+/// the 30-arc-second terrain: the mean of each block of `LS_BLOCK` pixels a side,
+/// then the one smoother-desmoother pass WPS gives its terrain, which takes out
+/// waves of two blocks. Over North America it is NOAA's file to 0.4 m rms (block
+/// means alone: 25 m), and at 12 km, two or three blocks a box, those two-block
+/// waves were a third of the standard deviation. Held over the blocks whose pixels
+/// lie wholly in the terrain window, in window order.
+struct Blocks {
+    nx: i64,
+    ny: i64,
+    y0: i64,
+    nrows: i64,
+    /// Global block column -> stored column, -1 where the window has no such block.
+    col: Vec<i32>,
+    ncols: usize,
+    h: Vec<f32>,
+}
+
+impl Blocks {
+    fn new(t: &Terrain) -> Blocks {
+        let ny_px = (180.0 / t.idx.dy).round() as i64;
+        let (nx, ny) = (t.nx / LS_BLOCK, ny_px / LS_BLOCK);
+        let y0 = (t.y0 + LS_BLOCK - 1).div_euclid(LS_BLOCK);
+        let y1 = (t.y0 + t.nrows).div_euclid(LS_BLOCK) - 1;
+        let nrows = (y1 - y0 + 1).max(0);
+        let whole = t.ncols == t.nx;
+        let b0 = if whole { 0 } else { (t.x0 + LS_BLOCK - 1).div_euclid(LS_BLOCK) };
+        let count = if whole { nx } else { ((t.x0 + t.ncols).div_euclid(LS_BLOCK) - b0).max(0) };
+        let mut col = vec![-1i32; nx as usize];
+        let mut cols: Vec<i64> = Vec::with_capacity(count as usize);
+        for k in 0..count {
+            col[(b0 + k).rem_euclid(nx) as usize] = k as i32;
+            cols.push(((b0 + k) * LS_BLOCK - t.x0).rem_euclid(t.nx));
+        }
+        let ncols = cols.len();
+        let inv = 1.0 / (LS_BLOCK * LS_BLOCK) as f64;
+        let mut h = vec![0.0f32; nrows as usize * ncols];
+        h.par_chunks_mut(ncols.max(1)).enumerate().for_each(|(r, row)| {
+            let wy = (y0 + r as i64) * LS_BLOCK - t.y0;
+            for (v, &wx) in row.iter_mut().zip(&cols) {
+                let mut s = 0.0f64;
+                for q in 0..LS_BLOCK {
+                    let k = ((wy + q) * t.ncols + wx) as usize;
+                    s += t.h[k..k + LS_BLOCK as usize].iter().map(|&x| x as f64).sum::<f64>();
+                }
+                *v = (s * inv) as f32;
+            }
+        });
+        // WPS's smth-desmth_special, one pass: smooth (0.5), then desmooth (-0.52),
+        // along the rows and then along the columns. The outermost line keeps its
+        // value, as WPS's domain edge does; the window reaches past every box.
+        for nu in [0.5f32, -0.52] {
+            h.par_chunks_mut(ncols.max(1)).for_each(|row| {
+                let old = row.to_vec();
+                for i in 0..ncols {
+                    let (a, z) = match (i > 0, i + 1 < ncols) {
+                        (true, true) => (old[i - 1], old[i + 1]),
+                        _ if whole => (old[(i + ncols - 1) % ncols], old[(i + 1) % ncols]),
+                        _ => continue,
+                    };
+                    row[i] = old[i] + nu * (0.5 * (a + z) - old[i]);
+                }
+            });
+            let old = h.clone();
+            h.par_chunks_mut(ncols.max(1)).enumerate().for_each(|(r, row)| {
+                if r == 0 || r as i64 + 1 >= nrows {
+                    return;
+                }
+                for (i, v) in row.iter_mut().enumerate() {
+                    let k = r * ncols + i;
+                    *v = old[k] + nu * (0.5 * (old[k - ncols] + old[k + ncols]) - old[k]);
+                }
+            });
+        }
+        Blocks { nx, ny, y0, nrows, col, ncols, h }
+    }
+
+    #[inline]
+    fn at(&self, bx: i64, by: i64) -> f64 {
+        let c = self.col[bx.rem_euclid(self.nx) as usize];
+        let r = by - self.y0;
+        if c < 0 || r < 0 || r >= self.nrows {
+            // Unreachable when the window was sized from the same boxes; loud, as in Terrain::at.
+            die(format!("terrain window miss at 2.5-minute block ({bx}, {by})"));
+        }
+        self.h[r as usize * self.ncols + c as usize] as f64
+    }
+}
+
+/// The blocks whose centres lie in `[centre - half, centre + half]`, at most `most` of them.
+fn span(centre: f64, half: f64, most: i64) -> (i64, i64) {
+    let a = (centre - half).ceil() as i64;
+    let b = (centre + half).floor() as i64;
+    (a, b.min(a + most - 1))
+}
+
+/// One cell's box of unfiltered 2.5-minute terrain with the grid's own resolved
+/// terrain taken out: the mean heights of the box and of its eight neighbours,
+/// interpolated bilinearly between the box centres. A row of boxes past a pole has
+/// no terrain, and there the slope of the other side goes on. All zero where the box
+/// itself is flat, as open water is.
+fn large_scale(b: &Blocks, idx: &GeogIndex, lat: f64, lon: f64, side_m: f64, out: &mut Vec<f64>) -> (i64, i64) {
+    let step = idx.dy * LS_BLOCK as f64;
+    let sy = (side_m / RE).to_degrees() / step;
+    let sx = (sy / lat.cos().max(1e-6)).min(b.nx as f64);
+    let (x, y) = Terrain::xy(idx, lat.to_degrees(), lon.to_degrees());
+    // Block centres sit at whole numbers.
+    let mid = (LS_BLOCK - 1) as f64 / 2.0;
+    let (xc, yc) = ((x - mid) / LS_BLOCK as f64, (y - mid) / LS_BLOCK as f64);
+    let mut centre_y = [0.0f64; 3];
+    let mut mean = [[None::<f64>; 3]; 3];
+    let mut rows = [(0i64, -1i64); 3];
+    for n in 0..3 {
+        let want = yc + (n as f64 - 1.0) * sy;
+        let (a, z) = span(want, 0.5 * sy, b.ny);
+        let (j0, j1) = (a.max(0), z.min(b.ny - 1));
+        rows[n] = (j0, j1);
+        // A box shaved at a pole is centred on what is left of it.
+        centre_y[n] = if (j0, j1) == (a, z) { want } else { 0.5 * (j0 + j1) as f64 };
+        if j0 > j1 {
+            continue;
+        }
+        for m in 0..3 {
+            let (i0, i1) = span(xc + (m as f64 - 1.0) * sx, 0.5 * sx, b.nx);
+            let mut s = 0.0f64;
+            for j in j0..=j1 {
+                for i in i0..=i1 {
+                    s += b.at(i, j);
+                }
+            }
+            mean[n][m] = Some(s / ((j1 - j0 + 1) * (i1 - i0 + 1)) as f64);
+        }
+    }
+    let (j0, j1) = rows[1];
+    let (i0, i1) = span(xc, 0.5 * sx, b.nx);
+    let (nx, ny) = (i1 - i0 + 1, j1 - j0 + 1);
+    out.clear();
+    let first = b.at(i0, j0);
+    let mut flat = true;
+    for j in j0..=j1 {
+        for i in i0..=i1 {
+            let h = b.at(i, j);
+            flat &= h == first;
+            let tx = (i as f64 - xc) / sx;
+            let m = if tx >= 0.0 { 2 } else { 0 };
+            let along = |n: usize| mean[n][1].map(|c| c + (mean[n][m].unwrap_or(c) - c) * tx.abs());
+            let here = along(1).unwrap_or(0.0);
+            let dy = j as f64 - centre_y[1];
+            let (near, far) = if dy >= 0.0 { (2, 0) } else { (0, 2) };
+            let resolved = match along(near).map(|v| (v, near)).or_else(|| along(far).map(|v| (v, far))) {
+                Some((v, n)) => here + (v - here) * dy / (centre_y[n] - centre_y[1]),
+                None => here,
+            };
+            out.push(h - resolved);
+        }
+    }
+    if flat {
+        out.iter_mut().for_each(|v| *v = 0.0);
     }
     (nx, ny)
 }
@@ -496,14 +683,13 @@ fn read_cells(path: &Path) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
 struct Method {
     highpass_km: f64,
     ss_smooth_km: f64,
-    ls_smooth_km: f64,
     smooth_passes: usize,
 }
 
 fn main() {
     let t_start = Instant::now();
     let (mut cells, mut topo, mut out): (Option<PathBuf>, Option<PathBuf>, Option<PathBuf>) = (None, None, None);
-    let mut m = Method { highpass_km: 20.0, ss_smooth_km: 1.5, ls_smooth_km: 3.5, smooth_passes: 2 };
+    let mut m = Method { highpass_km: 20.0, ss_smooth_km: 1.5, smooth_passes: 2 };
     let mut threads: Option<usize> = None;
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut k = 0;
@@ -521,7 +707,6 @@ fn main() {
             "--threads" => threads = Some(num(val()) as usize),
             "--highpass-km" => m.highpass_km = num(val()),
             "--ss-smooth-km" => m.ss_smooth_km = num(val()),
-            "--ls-smooth-km" => m.ls_smooth_km = num(val()),
             "--smooth-passes" => m.smooth_passes = num(val()) as usize,
             "--help" | "-h" => {
                 println!(
@@ -555,7 +740,7 @@ fn main() {
     let idx = parse_index(&topo);
     let nxg = (360.0 / idx.dx).round() as i64;
     let step_m = idx.dy.to_radians() * RE;
-    let reach_px = ((m.highpass_km + 2.0 * m.smooth_passes as f64 * m.ls_smooth_km.max(m.ss_smooth_km)) * 1000.0
+    let reach_px = ((m.highpass_km + 2.0 * m.smooth_passes as f64 * m.ss_smooth_km) * 1000.0
         / 2.0
         / step_m)
         .ceil() as i64
@@ -565,8 +750,9 @@ fn main() {
     for c in 0..n {
         let (x, y) = Terrain::xy(&idx, lat[c].to_degrees(), lon[c].to_degrees());
         let (nxb, nyb) = box_size(lat[c], side[c], idx.dy * LS_BLOCK as f64, nxg / LS_BLOCK);
-        let ry = (nyb / 2 + 2) * LS_BLOCK + reach_px;
-        let rx = (nxb / 2 + 2) * LS_BLOCK + (reach_px as f64 / lat[c].cos().max(0.02)) as i64;
+        // One and a half boxes each way: the large-scale set reads the eight neighbours of the box.
+        let ry = (3 * nyb / 2 + 3) * LS_BLOCK + reach_px;
+        let rx = (3 * nxb / 2 + 3) * LS_BLOCK + (reach_px as f64 / lat[c].cos().max(0.02)) as i64;
         ylo = ylo.min(y.floor() as i64 - ry);
         yhi = yhi.max(y.ceil() as i64 + ry);
         if 2 * rx + 1 >= nxg {
@@ -599,16 +785,24 @@ fn main() {
     let (raw, tiles) = Terrain::load(&topo, idx, (ylo, yhi), cols);
     let load_s = t_load.elapsed().as_secs_f64();
 
-    // Filtered terrain: the raw field minus its 20 km running mean, then the
-    // ss and ls smoothings. The raw field is dropped as soon as it is used.
+    // The large-scale set's unfiltered 2.5-minute terrain, then the small-scale
+    // set's: the raw field minus its 20 km running mean, smoothed. The raw field
+    // is dropped as soon as it is used.
     let t_filter = Instant::now();
+    let blocks = Blocks::new(&raw);
+    let highest: Vec<f64> = (0..n)
+        .into_par_iter()
+        .map_init(Vec::new, |buf, c| {
+            gather(&raw, lat[c], lon[c], side[c], 1, buf);
+            buf.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+        })
+        .collect();
     let large = smooth(&raw, m.highpass_km, 1);
     let hp: Vec<f32> = raw.h.par_iter().zip(large.par_iter()).map(|(a, b)| a - b).collect();
     drop(large);
     let hp = raw.with(hp);
     drop(raw);
     let ss = hp.with(smooth(&hp, m.ss_smooth_km, m.smooth_passes));
-    let ls = hp.with(smooth(&hp, m.ls_smooth_km, m.smooth_passes));
     drop(hp);
     let filter_s = t_filter.elapsed().as_secs_f64();
 
@@ -623,16 +817,20 @@ fn main() {
             if side[c] < ls_min_side_m {
                 return (s, s, true);
             }
-            let (nx, ny) = gather(&ls, lat[c], lon[c], side[c], LS_BLOCK, buf);
+            let (nx, ny) = large_scale(&blocks, &ss.idx, lat[c], lon[c], side[c], buf);
             (statistics(nx, ny, buf), s, false)
         })
         .collect();
     let stats_s = t_stats.elapsed().as_secs_f64();
 
-    let mut bytes = vec![0u8; 20 * n * 4];
+    let mut bytes = vec![0u8; VARIABLES.len() * n * 4];
     bytes.par_chunks_mut(n * 4).enumerate().for_each(|(v, chunk)| {
         for (c, r) in results.iter().enumerate() {
-            let x = if v < 10 { r.0[v] } else { r.1[v - 10] };
+            let x = match v {
+                0..=9 => r.0[v],
+                10..=19 => r.1[v - 10],
+                _ => highest[c],
+            };
             chunk[c * 4..c * 4 + 4].copy_from_slice(&(x as f32).to_le_bytes());
         }
     });
@@ -640,6 +838,7 @@ fn main() {
     let dup = results.iter().filter(|r| r.2).count();
     let receipt = serde_json::json!({
         "schema": "gpuwm-hex.ugwp-oro-stats/v1",
+        "made_as": MADE_AS,
         "cells": n,
         "variables": VARIABLES,
         "terrain": topo.file_name().map(|s| s.to_string_lossy().into_owned()),
@@ -648,9 +847,10 @@ fn main() {
             "box": "lat/lon box centred on the cell, side = the cell's nominal spacing, nearest whole pixels",
             "filtered_terrain": format!("30-arc-second terrain minus its {} km running mean", m.highpass_km),
             "ss": format!("filtered terrain, {} km running mean x{}, 30-arc-second pixels", m.ss_smooth_km, m.smooth_passes),
-            "ls": format!("filtered terrain, {} km running mean x{}, 2.5-arc-minute block means", m.ls_smooth_km, m.smooth_passes),
+            "ls": "unfiltered terrain, 2.5-arc-minute block means with WPS's one smoother-desmoother pass, minus the means of the box and its eight neighbours interpolated to each point",
             "ls_is_ss_below_side_m": ls_min_side_m,
             "reference_height": "box mean",
+            "elvmax": "highest 30-arc-second pixel of the unfiltered terrain in the box",
             "max_convexity": MAX_CONVEXITY,
         },
         "cells_ls_from_ss": dup,

@@ -2127,7 +2127,8 @@
               "WB1",
               "WB3",
               "FQ5",
-              "FQ7"
+              "FQ7",
+              "FQ26"
             ],
             "bind": "bind_native_pools",
             "constant_aliases": {
@@ -2148,7 +2149,8 @@
               "OB1",
               "WB1",
               "WB3",
-              "FQ5"
+              "FQ5",
+              "FQ26"
             ],
             "bind": "bind_native_pools",
             "resources": {
@@ -2359,7 +2361,8 @@
             "corrections": [
               "RP6",
               "OB6",
-              "RP11"
+              "RP11",
+              "RP12"
             ]
           }
         }
