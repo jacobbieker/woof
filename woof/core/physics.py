@@ -10322,6 +10322,14 @@ def initialize_physics(
         if getattr(cfg, "noahmp_melt_reset_esat", False):
             # Correct-mode SN1 (woof/correct_mode.py).
             selected_options["melt_reset_esat"] = True
+        from woof.quirk_corrections import run_reads as _run_reads
+        from woof.correct_mode import FINDING_BY_KEY as _finding_by_key
+        _dvic = tuple(_finding_by_key[key] for key in ("noahmp_dvic_defined_start", "noahmp_dvic_capacity_base_floor")
+                      if _run_reads(cfg, key))
+        if _dvic:
+            # Correct-mode FQ28/FQ29 (woof/correct_mode.py): DYNAMIC_VIC's
+            # defined YD start and floored RR2 base, read under opt_run = 8.
+            selected_options["dvic_corrections"] = _dvic
         if getattr(cfg, "noahmp_wetland", 0):
             selected_options["wetland"] = int(cfg.noahmp_wetland)
         noahmp_params = (NoahmpRuntimeParameters(dataset_identifier=landuse_dataset,

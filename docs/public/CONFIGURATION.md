@@ -773,6 +773,23 @@ With `true` it is added once; every other species is the same either way.
 Off, and in exact mode, the add is WRF's. It is not a WRF namelist key;
 set it in `[shared]`.
 
+`noahmp_dvic_defined_start` and `noahmp_dvic_capacity_base_floor` (default
+`true` in correct mode, `false` in exact mode or with the correction umbrella
+off; findings FQ28 and FQ29) are corrections to Noah-MP's dynamic VIC
+surface runoff (`sf_surface_physics = 4` with `opt_run = 8`). Where the
+inflow exceeds the point infiltration capacity, WRF's `DYNAMIC_VIC` hands
+its first saturation-excess call a depth it never set; that call picks the
+routine's iteration. woof's port keeps a NaN there, which always takes the
+third iteration. With `noahmp_dvic_defined_start = true` the depth starts at
+`MIN(I_MAX - I_0, DP)`, the value the routine's sibling branch sets before
+the same call. The third iteration then raises VIC's infiltration-curve
+base, `1 - (DP - R1)/(FMAX*DT)`, to the power `BB + 1`; past the curve's
+domain the base is negative and the column's surface runoff is NaN. With
+`noahmp_dvic_capacity_base_floor = true` the base is floored at 0, the
+routine's own other branch. Every other `opt_run` compiles and runs the same
+words either way. Off, and in exact mode, the words are the port's. They
+are not WRF namelist keys; set them in `[shared]`.
+
 `rhs_ph_specified_x_fourth` (default `true` in correct mode, `false` in exact mode or with the correction umbrella off; finding FQ17) is a correction
 to WRF's `rhs_ph` geopotential advection (`h_sca_adv_order = 5` or `6`) on
 a specified or nested domain, per domain on the same terms. WRF starts the
@@ -897,8 +914,11 @@ likewise. In correct mode, or under `"all"`, these are on:
   (`ra_lw_physics = 1`), `diff_6th_rate_per_second = true`
   (`diff_6th_opt = 1` or `2`), `wdm7_rain_fall_conserves_water = true`
   (`mp_physics = 26`, `wdm7_version = "wrf_481"`),
-  `nest_keeps_parent_ice = true` (`mp_physics = 1` or `4` on a nest) and
-  `bioemi_ket_added_once = true` (`bio_emiss_opt = 1`).
+  `nest_keeps_parent_ice = true` (`mp_physics = 1` or `4` on a nest),
+  `bioemi_ket_added_once = true` (`bio_emiss_opt = 1`) and
+  `noahmp_dvic_defined_start = true` and
+  `noahmp_dvic_capacity_base_floor = true` (both `sf_surface_physics = 4`
+  with `opt_run = 8`).
 - Hex regional route: `--undriven-species-boundary wrf-flow-dependent`
   (a regional run, `--lbc-dir`, on the WOOF-physics one-card drivers; it
   stays off on local time stepping, partial nest and the partitioned
@@ -1614,6 +1634,8 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 | `wdm7_rain_fall_conserves_water` | WDM7 (`mp_physics = 26`, `wdm7_version = "wrf_481"`) | FQ21 | the rain fall hands each level the rain the level above gave up, where WRF 4.8.1 caps it by what that level still holds and loses the rest |
 | `nest_keeps_parent_ice` | two-way Kessler nest (`mp_physics = 1`, `nested = true`) under Thompson (`mp_physics = 8`), or WSM5 nest (`mp_physics = 4`) under a parent with graupel or hail | FQ22 | the nest leaves the parent its ice, and the parent's microphysics is held on the columns the nest feeds back; off, the nest's zero ice is written over the parent's |
 | `bioemi_ket_added_once` | WRF-Chem simple Guenther biogenics (`bio_emiss_opt = 1`, RADM2 and RADM2SORG) | FQ23 | the biogenic ket flux is added once, where WRF's `add_biogenics` adds it in its common block and again in its CRIMECH block |
+| `noahmp_dvic_defined_start` | Noah-MP dynamic VIC runoff (`sf_surface_physics = 4`, `opt_run = 8`) | FQ28 | the depth the first saturation-excess call reads starts at `MIN(I_MAX - I_0, DP)`, the sibling branch's value, where WRF reads an unassigned local (the port: a NaN, so always the third iteration) |
+| `noahmp_dvic_capacity_base_floor` | Noah-MP dynamic VIC runoff (`sf_surface_physics = 4`, `opt_run = 8`) | FQ29 | the third iteration's infiltration-curve base is floored at 0, the routine's own other branch, where a negative base gives the column a NaN surface runoff |
 | `diff_6th_rate_per_second` | sixth-order filter (`diff_6th_opt = 1, 2`) | FQ20 | the filter factor is the fraction removed per step at WRF's step guideline (6 s per km) and is composed over the run's `dt`, so the damping per second does not depend on `dt` (WRF's per-step fraction damps as `1/dt`) |
 
 A checkpoint resumes only under the arithmetic it was written with; a

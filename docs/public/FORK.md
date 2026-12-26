@@ -1173,8 +1173,9 @@ dicts).
   `pd_adv_west_courant`, `eps_deng_w_factor`,
   `rhs_ph_specified_x_fourth`, `afwa_ptype_cloud_top_intent`,
   `rrtm_lw_cold_cloud_ice`, `diff_6th_rate_per_second`,
-  `wdm7_rain_fall_conserves_water`, `nest_keeps_parent_ice` and
-  `bioemi_ket_added_once` (WRF route);
+  `wdm7_rain_fall_conserves_water`, `nest_keeps_parent_ice`,
+  `bioemi_ket_added_once`, `noahmp_dvic_defined_start` and
+  `noahmp_dvic_capacity_base_floor` (WRF route);
   `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
   flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
   `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1350,6 +1351,36 @@ dicts).
   and again in its CRIMECH-only block, whose guard RADM2 passes too. The
   option adds it once; off (exact mode) it is WRF's double add, word for
   word (finding FQ23). No other species changes.
+- `noahmp_dvic_defined_start` and `noahmp_dvic_capacity_base_floor`
+  (Noah-MP's dynamic VIC surface runoff, `sf_surface_physics = 4` with
+  `opt_run = 8`, WRF route; findings FQ28 and FQ29). Where the inflow
+  exceeds the point infiltration capacity, WRF's `DYNAMIC_VIC`
+  (`module_sf_noahmplsm.F:8263` and `:8343`, Noah-MP 848f54ad) hands its
+  first saturation-excess call a depth it never set, and that call picks the
+  iteration. The port keeps a NaN there, which always takes the third
+  iteration; the first key starts the depth at `MIN(I_MAX - I_0, DP)`, the
+  value the sibling branch sets before the same call. The third iteration's
+  `RR2` (`:8445`) raises `1 - (DP - R1)/(FMAX*DT)` to `BB + 1`; past the
+  curve's domain the base is negative and the column's surface runoff is
+  NaN. The second key floors the base at 0, the routine's own other branch
+  (`:8447`). They are the Noah-MP v5.0 opt-in package's OB6 and RP11 on the
+  WRF route's v4 port. The corrected text is substituted into the
+  `opt_run = 8` units only (`DVIC_TEXT_CORRECTIONS`,
+  `woof/core/noahmp_kernel_sources.py`); every other option, and exact mode,
+  compiles `noahmp_water_options.cuh` byte for byte. On 600,000 constructed
+  columns (13 soil classes, top layers wilting to saturated, inflow 1e-7 to
+  1e-2 m/s, steps of 10 s to 1 h, `opt_infdv = 1, 2, 3`), the routine gave a
+  NaN runoff in 157,902 of them in exact mode, 12,213 with the first key
+  alone, and none with both. Both keys reproduce gfortran 16.2 running the
+  pinned routine with the same two edits word for word (1.8 million words, 0
+  differ). The NaN column's runoff was NaN in exact mode; with the keys,
+  the columns that reached the unset depth infiltrate 3.6 to 4.6 % more of
+  their inflow on average (up to 75 % in a column). Separately, exact mode
+  differs from gfortran wherever the port's runoff is NaN: gfortran's final
+  `MIN(RUNSRF, QINSUR)` returns QINSUR for a NaN (all inflow runs off), the
+  port keeps the NaN. A third NaN source is not corrected: a soil step that
+  leaves the top layers below zero moisture makes `I_0` a negative base too
+  (`:8205`).
 - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).
   WRF's sixth-order filter removes the fraction `diff_6th_factor` of the
   2dx mode every step, so its damping per second goes as `1/dt` and the
@@ -2234,14 +2265,28 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   accumulated `rainc`, a binary32 rounding in the capped downdraft) is
   fixed by `kf_capped_downdraft_rain_floor`: a 5 km, 149-level summer
   case with it runs its hour on CUDA with KF-CuP called every step and
-  no negative `rainc`. The recorded row keeps the old case's outcome. A
-  generic-seam microphysics that reads coefficient tables (mp38's hail and
-  mp28 sets, ISHMAEL's, and the families `woof.tables` lists) has them staged
-  or is refused by name at the forecast door, not inside the first step. The Metal entries, KF-CuP's
-  128-level refusal among them, predate the WRF
-  4.8.0 sync: the case runs the default Grell-Freitas
-  (`gfl_873b414`), which is refused on Metal, so they refresh after the
-  GF Metal port lands.
+  no negative `rainc`. A generic-seam microphysics that reads coefficient
+  tables (mp38's hail and mp28 sets, ISHMAEL's, and the families
+  `woof.tables` lists) has them staged or is refused by name at the
+  forecast door, not inside the first step.
+  The first file's case (5,069 cells) no longer exists, so its stale
+  entries were re-run on the 149-level summer case below, each marked
+  with that `case` and graded against that case's baseline on the same
+  backend (`refresh` in the file; `replaced` keeps the old entry). On
+  Metal, WSM3, WSM5, WSM7, WDM5, WDM7, BouLac, QNSE (PBL and surface
+  layer), KF-CuP, Multiscale Kain-Fritsch, Fu-Liou-Gu, Grell-Freitas,
+  mp38, Eta (mp95), MAD-WRF (mp96) and `topo_wind=1` now run within the
+  baseline's budget tolerances, where the old entries were refused at
+  80 or 128 levels or by the pre-sync Grell-Freitas. On CUDA, KF-CuP,
+  mp38 (its hail set staged with `woof fetch-tables --schemes
+  thompson38`), Eta and MAD-WRF run, and the RUC, `topo_wind=1` and
+  SLUCM entries are the summer file's. CAM radiation is still refused
+  on Metal by name. SLUCM stops at the first step on both backends with
+  WRF's own canopy error (see below). Slab and Pleim-Xiu, run on inits
+  with their own soil levels (`option-matrix-summer-soil.json`), run
+  their hour on both backends, ungraded because the baseline has no
+  run on those inits. Land off, the surface-layer off and ideal-SCM rows
+  and SSiB stay refused by name for the case's four soil levels.
   On the variable-resolution case (`tools/hex_varres.py edi-vr`, a 3 km
   core graded to 20 km, 55 levels, 1 h) every row now has a CUDA and a
   Metal entry (`components/hex/evidence/option-matrix-varres.json`): 21
@@ -3842,9 +3887,11 @@ They are host-built networks with device kernels (CUDA and Metal), and nothing i
   routing, from HyDROSLab/EF5 d71621b9 (public domain, the Unlicense). It runs on the shared D8 network
   (`woof.hex.flood.d8.D8Grid`: EF5's basin carving, node order and geometry). Exact mode is word-exact against a
   g++ build of EF5 on synthetic grids. Correct mode, the default, carries CREST-C1 (linear routing writes a
-  discharge), CREST-C2 (the hillslope interflow discharge in mm/s, not mm/h) and CREST-C3 (a linear channel
-  cell's depth includes the water that reached it). Refused by name: snow17, SAC-SMA, HyMOD, HP, dams and
-  calibration (DREAM, ARS).
+  discharge), CREST-C2 (the hillslope interflow discharge in mm/s, not mm/h), CREST-C3 (a linear channel
+  cell's depth includes the water that reached it) and CREST-C4 (the kinematic cell equation solved to
+  convergence: EF5 stops its Newton solve at an absolute residual of 0.01 m, so a step that brings a cell less
+  than 1 cm of water, a few mm in 5 minutes, routes nothing and loses it; correct mode keeps the routed volume to
+  float rounding). Refused by name: snow17, SAC-SMA, HyMOD, HP, dams and calibration (DREAM, ARS).
 - Diffusive-wave channel routing on a reach network
   (`woof.hex.flood.diffusive_wave.DiffusiveWaveNetwork`): a port of
   `diffnw` from NOAA-OWP/t-route's `src/kernel/diffusive/diffusive.f90`

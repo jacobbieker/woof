@@ -3259,6 +3259,29 @@ class RunConfig:
     #: layers) and low-level turbulence diagnostics (woof.core.afwa_diagnostics).
     #: Output only, off by default; appended last, keyword-only.
     afwa_turb_opt: int = _config_field(default=0, kw_only=True)
+    # Correction of a WRF quirk, appended.  Noah-MP's dynamic VIC runoff
+    # (opt_run = 8, DYNAMIC_VIC, module_sf_noahmplsm.F:8133-8404 at
+    # Noah-MP 848f54ad) passes the unassigned local YD to RR1 (:8263, :8343)
+    # on both branches where the inflow exceeds the point infiltration
+    # capacity, and RR1's result picks the iteration; the port keeps a quiet
+    # NaN there, gfortran a leftover stack word.  True starts YD at
+    # MIN(I_MAX - I_0, DP), the value the sibling branch sets before the same
+    # call (woof.core.noahmp_kernel_sources.DVIC_TEXT_CORRECTIONS); False
+    # is the port's exact words.  Read where sf_surface_physics = 4 and
+    # opt_run = 8.  Correct-mode finding FQ28: on by default, off in
+    # physics.mode = 'exact'.
+    noahmp_dvic_defined_start: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    # Correction of a WRF quirk, appended.  In the same routine's iteration 3,
+    # RR2 (module_sf_noahmplsm.F:8445) raises VIC's infiltration-curve base
+    # 1 - (DP - R1)/(FMAX*DT) to BB+1 past the curve's domain: a negative
+    # base, a NaN from powf, and a NaN surface runoff for the column.  True
+    # floors the base at 0 (every point infiltrates at capacity), the
+    # routine's own other branch (:8447); False is the port's exact words.
+    # Read where sf_surface_physics = 4 and opt_run = 8.  Correct-mode
+    # finding FQ29: on by default, off in physics.mode = 'exact'.
+    noahmp_dvic_capacity_base_floor: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):
@@ -3571,7 +3594,8 @@ CORRECT_MODE_RESTART_BREAK_NOTICE = (
     "noah_snow_series_conductivity, mynn_sfclay_q2_land_cap, "
     "kf_capped_downdraft_rain_floor, "
     "wdm7_rain_fall_conserves_water, nest_keeps_parent_ice, "
-    "bioemi_ket_added_once); otherwise "
+    "bioemi_ket_added_once, noahmp_dvic_defined_start, "
+    "noahmp_dvic_capacity_base_floor); otherwise "
     "restart from t = 0.")
 
 #: The same accuracy for the 2.8.9 WRF-folder default (D8): a fixed-step
@@ -11166,6 +11190,10 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ConfigurationRefused("nest_keeps_parent_ice must be true or false")
     if type(cfg.bioemi_ket_added_once) is not bool:
         raise ConfigurationRefused("bioemi_ket_added_once must be true or false")
+    if type(cfg.noahmp_dvic_defined_start) is not bool:
+        raise ConfigurationRefused("noahmp_dvic_defined_start must be true or false")
+    if type(cfg.noahmp_dvic_capacity_base_floor) is not bool:
+        raise ConfigurationRefused("noahmp_dvic_capacity_base_floor must be true or false")
     _validate_blowing_snow(cfg)
     from woof.core import cumulus_cell_dx, physics_cell_dx
     for switch in (cumulus_cell_dx, physics_cell_dx):
@@ -11174,7 +11202,7 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             raise ConfigurationRefused(why)
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
-    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23)
+    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ28 and FQ29)
     # are on by default and read only where their scheme runs (correct_mode.KEY_SCOPE,
     # KEY_GENERATIONS, KEY_UNREAD: YSU's not with BEP/BEM, MYNN's only at
     # wrf_461), so an unread one is inert, not refused.
