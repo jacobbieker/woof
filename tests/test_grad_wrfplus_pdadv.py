@@ -295,7 +295,7 @@ for i, over in enumerate({CONFIGS["pd"]!r}):
     g, tr, _ = case("pd", over, 41 + i, f32, bool(i % 2))
     st = run_nl("pd", g, tr)
     state = coord(g, tr, tr["q0"])
-    cfg = NS(specified=bool(g.spec), nested=False, spec_zone=g.spec_zone, dx=g.dx, dy=g.dy,
+    cfg = NS(specified=bool(g.spec), nested=False, open_x=False, open_y=False, spec_zone=g.spec_zone, dx=g.dx, dy=g.dy,
              cu_physics=0, v_sca_adv_order=g.vorder, h_sca_adv_order=g.horder,
              moist_adv_opt=1, pd_adv_west_courant=bool(g.west_symmetric))
     mu0, mu = tr["mub2d"] + tr["mup0"], tr["mub2d"] + tr["mup"]
