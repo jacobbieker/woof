@@ -3615,9 +3615,16 @@ class _Rewriter:
     #: reflectivity unit the same); out of line each library builds in
     #: about 5 s and each pipeline in under 2 s, and the words are the same
     #: from process to process (docs/dev/mlx-backend.md).
+    #: Grell-Freitas (woof.core.gfl_873b414, known by gfl_lane_columns, and
+    #: the hex RRFS route's woof.hex.mpasphys.rrfs.cu_gfl_bf6a4b0, known by
+    #: gfl_columns), in both numerics modes.  Fully inlined, a cold build of
+    #: the WRF-route kernel took 17 to 60 minutes on an M3 Max; out of line
+    #: about 2 minutes, and tests/test_gfl_873b414_gpu.py holds it to the
+    #: native words in both modes.
     INLINE_POLICY_BY_KERNEL = {"tempo_columns": "size", "noah_column_tl": "size", "noah_column_ad": "size",
                                "sd_run_smoke_phase_prepare": "size", "sd_run_mpas_smoke_driver": "size",
-                               "wsm6_columns": "size", "wsm6_start_radar": "size"}
+                               "wsm6_columns": "size", "wsm6_start_radar": "size",
+                               "gfl_lane_columns": "size", "gfl_columns": "size"}
 
     #: Units (known by a kernel they define) whose source ``__noinline__``
     #: functions are inlined too.  FAST_SBM's tile kernel, with its 23

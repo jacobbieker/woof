@@ -10,6 +10,7 @@ __all__ = ["compare_boundary_records", "read_boundary_jsonl", "compare_boundary_
 
 EXPECTED_METADATA_DIVERGENCE_SUBSTRINGS = (
     "identity/constructor_identity_sha256",
+    "identity/constructor_identity_without_mavail",
     # the seam's identity block records the (sliced) constructor's column
     # extent -- size provenance of an input, not evolved state
     "identity/n_columns",

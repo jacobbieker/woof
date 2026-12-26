@@ -789,6 +789,7 @@ def _suite_host(
     bound, surface_receipt = _surface_inputs.bind(
         suite.get("physics"), surface_statics,
         latitude_rad=lat_rad, longitude_rad=lon_rad, static_path=static_path,
+        correct=values.get("physics_mode", "exact") != "exact",
         # The run's own cells, for an input the contract derives from them
         # (the slab's THC): the init's categories, as the seam receives them.
         context=None if n_real is None else {
