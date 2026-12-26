@@ -233,6 +233,41 @@ static inline f64 fmod(f64 x, f64 y) {
   return f64::bits(ux);
 }
 
+// remainder: exact, x - n y with n = x/y rounded half to even (musl's
+// remquo.c: the integer long division, keeping the quotient's last bit).
+static inline f64 remainder(f64 x, f64 y) {
+  ulong ux = x.b, uy = y.b;
+  int ex = int((ux >> 52) & 0x7FF), ey = int((uy >> 52) & 0x7FF);
+  ulong sx = ux >> 63;
+  if ((uy << 1) == 0 || isnan(y) || ex == 0x7FF) return (x * y) / (x * y);
+  if ((ux << 1) == 0) return x;
+  y = f64::bits(uy & (~0UL >> 1));
+  if (!ex) { for (ulong i = ux << 12; (long)i >= 0; ex--, i <<= 1) {} ux <<= -ex + 1; }
+  else { ux &= ~0UL >> 12; ux |= 1UL << 52; }
+  if (!ey) { for (ulong i = uy << 12; (long)i >= 0; ey--, i <<= 1) {} uy <<= -ey + 1; }
+  else { uy &= ~0UL >> 12; uy |= 1UL << 52; }
+  uint q = 0;
+  if (ex >= ey) {
+    for (; ex > ey; ex--) {
+      ulong i = ux - uy;
+      if ((i >> 63) == 0) { ux = i; q++; }
+      ux <<= 1; q <<= 1;
+    }
+    ulong i = ux - uy;
+    if ((i >> 63) == 0) { ux = i; q++; }
+    if (ux == 0) ex = -60;
+    else for (; (ux >> 52) == 0; ux <<= 1, ex--) {}
+  } else if (ex + 1 != ey) {
+    return x;                      // |x| < |y|/2
+  }
+  if (ex > 0) { ux -= 1UL << 52; ux |= (ulong)ex << 52; }
+  else { ux = (-ex + 1 < 64) ? ux >> (-ex + 1) : 0UL; }
+  f64 r = f64::bits(ux);
+  f64 twice = r + r;
+  if (ex == ey || (ex + 1 == ey && (twice > y || (twice == y && (q & 1u))))) r = r - y;
+  return f64::bits(r.b ^ (sx << 63));
+}
+
 static inline f64 ldexp(f64 a, int n) {
   // Exact scaling by repeated power-of-two multiplies (each exact unless the
   // result under/overflows, where the final multiply rounds once).

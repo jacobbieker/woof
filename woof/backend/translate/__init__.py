@@ -491,7 +491,8 @@ class Edits:
         return sorted(out)
 
     def _render(self, start, end, reps, ins) -> str:
-        reps = sorted(r for r in reps if start <= r[0] and r[1] <= end)
+        # a set: each instance of a function template records the same rewrite of the shared text
+        reps = sorted({r for r in reps if start <= r[0] and r[1] <= end})
         reps = self._drop_deleted(reps)
         ins = sorted((i for i in ins if start <= i[0] <= end), key=lambda t: (t[0], t[1]))
         for (s0, e0, _), (s1, e1, _) in zip(reps, reps[1:]):
