@@ -4299,21 +4299,29 @@ version or engine source files differ from this one's it also needs `--restart-o
 checkpoint that contradicts a named `landuse_mavail` is refused (on several cards without naming the key), and a run
 started with the key resumes with the same key.
 
-### Per-cell spacing for the surface-layer gust on hex meshes (opt-in)
+### Per-cell spacing for the surface-layer gust on hex meshes (on by default in correct mode, changes results)
 
-`--physics physics_cell_dx=true` also gives the subgrid gust of the MM5, revised MM5, MYNN and Pleim-Xiu surface
-layers each cell's own spacing. The gust is 0 up to 5 km and grows with the spacing (0.32 m/s at 10 km, 0.46 m/s
+On a graded mesh in correct mode the subgrid gust of the MM5, revised MM5, MYNN and Pleim-Xiu surface layers reads
+each cell's own spacing on the column route, the plain `arwen_mpas_column` suite included.
+`--physics physics_cell_dx=false` gives the mesh's finest spacing everywhere, as before, and moves the orographic drag
+back too. The plain suite has no exact way back in correct mode: any `--physics` option puts it on the general column
+path, where `false` also gives one spacing to the drag, which read each cell's before. A checkpoint of the plain suite
+does not resume with the key. Exact mode and `pbl3d_opt = 1` keep one spacing. One spacing
+is what WRF passes these schemes, on its uniform grid; `physics_cell_dx=true` gives exact mode each cell's, as MPAS does. A checkpoint
+written before this comes from another woof build, so it needs `--restart-other-build` and correct mode. It then goes on
+with one spacing and says so in one line. The gust is 0 up to 5 km and grows with the spacing (0.32 m/s at 10 km, 0.46 m/s
 at 20 km), so on a mesh with 3 km cells it is otherwise 0 everywhere. MPAS v8.4.2 passes its surface layers each
-cell's spacing; Pleim-Xiu is not in MPAS. Unset, the gust reads the mesh's finest spacing, as before.
+cell's spacing; Pleim-Xiu is not in MPAS.
 In the 12 h Rockies case above (a winter night) it changed the mean 10 m wind of no cell size by more than 0.015 m/s.
 
-### Per-cell spacing for the MYNN boundary layer on hex meshes (opt-in)
+### Per-cell spacing for the MYNN boundary layer on hex meshes (on by default in correct mode, changes results)
 
-`--physics physics_cell_dx=true` also gives MYNN (`bl_pbl_physics = 5`) each cell's own spacing, as MPAS v8.4.2
+By the same rule and the same switch MYNN (`bl_pbl_physics = 5`) reads each cell's own spacing, as MPAS v8.4.2
 does: its scale-aware weights, plume widths and count, the 3 to 12 km taper of its mass flux, its TKE decay
-time and, in the `gsd_41` version, the length its subgrid cloud uses. Unset, it reads the mesh's finest spacing, so coarse cells get a fine cell's plumes. In the Rockies case
+time and, in the `gsd_41` version, the length its subgrid cloud uses. With one spacing, coarse cells get a fine cell's plumes. In the Rockies case
 above (6 h of a winter night, with little convection) MYNN and the gust together changed the mean 10 m wind of no cell size by more than
-0.002 m/s. Refused with `pbl3d_opt = 1`.
+0.002 m/s. With `pbl3d_opt = 1`, whose TKE step reads one spacing, MYNN and the gust keep one too, and
+`physics_cell_dx=true` is refused.
 
 A daytime case, 6 h from local noon in July on the same Rockies mesh (cells of 3.3-21.8 km), mean
 sensible heat flux 220-350 W/m2, a 1.7-2.6 km deep boundary layer and convective rain, shows no clear effect either. "Noise" is the same run with

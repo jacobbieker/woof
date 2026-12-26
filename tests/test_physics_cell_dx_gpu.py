@@ -53,14 +53,17 @@ def test_unset_a_graded_mesh_runs_the_per_cell_drag(drag, monkeypatch):
         _same(false, unset, drag)
 
 
-def test_a_state_from_before_the_per_cell_drag_is_refused_by_name():
+def test_a_state_from_before_the_per_cell_drag_keeps_one_spacing_unless_the_key_asks_for_the_other():
     unset = _seam("ysu-wrf471", None, SPACING)
     state = unset.export_state()
     assert state["identity"]["orographic_drag_spacing"] == "per cell"
     unset.restore_state(state)
     older = {**state, "identity": {k: v for k, v in state["identity"].items() if k != "orographic_drag_spacing"}}
     with pytest.raises(ValueError, match="orographic drag read the mesh's finest"):
-        unset.restore_state(older)
+        _seam("ysu-wrf471", True, SPACING).restore_state(older)
+    unset.restore_state(older)
+    assert unset.drag_spacing == "one" and unset._driver.drag_keeps_one_spacing
+    assert "orographic_drag_spacing" not in unset.export_state()["identity"]
     # Where nothing changed, the identity did not either.
     uniform = np.full(NCOL, 12000.0, np.float32)
     for seam in (_seam("ysu-wrf471", None, uniform), _seam("gsl", None, uniform)):
@@ -209,3 +212,34 @@ def test_a_graded_column_is_the_run_at_its_own_spacing(drag, monkeypatch):
         spread += int((du != nominal).any(axis=0).sum())
     assert dragged, "no column was dragged, so nothing was compared"
     assert spread, "the spacing reached nothing"
+
+
+@pytest.mark.parametrize("surface", ["mynn", "revised-mm5"])
+def test_unset_the_hex_backend_runs_the_gust_and_mynn_per_cell_in_correct_mode(surface):
+    from types import SimpleNamespace
+
+    from woof.hex.cuda_suite_physics_v841 import PersistentSuiteCudaPhysicsBackendV841 as Backend
+
+    def run(value, mode=None, spacing=SPACING, checkpoint=None):
+        name, extra = SURFACES[surface]
+        keys = dict(cases.selections(("surface_layer",))[f"surface_layer.{name}"], **extra,
+                    **({} if value is None else {"physics_cell_dx": value}))
+        seam = cases.build(keys, ncol=NCOL, dx_column_m=spacing,
+                           extra_surface=cases.SURFACE_PARTNERS.get(f"surface_layer.{name}"))
+        if mode is not None:
+            backend = object.__new__(Backend)
+            backend._constructor = SimpleNamespace(physics_mode=mode)
+            backend._bind_scheme_spacing(seam)
+            backend._seam = seam
+            if checkpoint is not None:
+                backend._follow_scheme_rule(backend._scheme_rule_of(checkpoint))
+        return cases.run(cp, seam, STEPS, NCOL)
+
+    on, off = run(True), run(False)
+    with pytest.raises(AssertionError):
+        _same(on, off, surface)
+    _same(on, run(None, "correct"), surface)
+    _same(off, run(None, "exact"), surface)
+    _same(off, run(None, "correct", checkpoint={}), surface)
+    uniform = np.full(NCOL, 12000.0, np.float32)
+    _same(run(None, spacing=uniform), run(None, "correct", spacing=uniform), surface)
