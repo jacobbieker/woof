@@ -88,8 +88,10 @@ def test_a_bare_mpas_suite_door_run_resolves_correct_and_lists_the_gaps(tmp_path
     physics = run_door(door_arguments(tmp_path, "--physics-suite", "convection_permitting"))
     assert physics["physics_mode"] == "correct"
     block = physics["correct_mode"]
-    # Every slot runs its GPU port by default, so the GPU MYNN (RP1, RP7, RP9) and Thompson (OB1, WB1, WB3) apply their fixes.
-    assert block["mode"] == "correct" and block["applied"] == ["OB1", "RP1", "RP7", "RP9", "WB1", "WB3"]
+    # Every slot runs its GPU port by default, so the GPU MYNN (RP1, RP7, RP9), Thompson (OB1, WB1, WB3, FQ5), MYNN
+    # surface layer (FQ3, FQ10), Noah (FQ4, FQ8, FQ9) and RRTMG longwave (FQ6) apply their fixes.
+    assert block["mode"] == "correct" and block["applied"] == sorted(
+        ["OB1", "RP1", "RP7", "RP9", "WB1", "WB3", "FQ3", "FQ4", "FQ5", "FQ6", "FQ8", "FQ9", "FQ10"])
     gaps = {(g["finding"], g["slot"]): g for g in block["gaps"]}
     # RP3 lives in the surface layer and sea ice; the GPU sea ice does not carry it, so RP3 is not applied.
     assert set(gaps) == {("RP3", "seaice")}
@@ -180,8 +182,9 @@ def test_a_named_correct_mode_and_skip_reach_the_route(tmp_path, native_prefligh
     physics = run_door(door_arguments(tmp_path, "--physics-suite", "mesoscale_reference",
                                       "--physics-mode", "correct", "--physics-correct-skip", "RP3",
                                       "--physics-correct-skip", "WB3,WB5"))
-    assert physics["correct_mode"] == {"mode": "correct", "applied": [], "skipped": ["RP3", "WB3", "WB5"],
-                                       "gaps": []}
+    # The GPU YSU (FQ2), Noah (FQ4, FQ8, FQ9) and RRTMG longwave (FQ6) apply the WRF-route findings they carry.
+    assert physics["correct_mode"] == {"mode": "correct", "applied": ["FQ2", "FQ4", "FQ6", "FQ8", "FQ9"],
+                                       "skipped": ["RP3", "WB3", "WB5"], "gaps": []}
     assert "CORRECT MODE: named gaps" not in capsys.readouterr().err
 
 

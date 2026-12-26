@@ -1221,7 +1221,8 @@ dicts).
   4.5% of the surface heating at 850 hPa and 14% at 600 hPa. The option
   uses `HFX/pi(1)` (not read with BEP/BEM, where YSU takes the urban
   heat sources instead; the receipt lists it as uncorrected there). Checked by the column heat budget, not yet scored
-  against observations; the hex MPAS-suite YSU does not carry it yet.
+  against observations. The hex MPAS-suite YSU carries it as finding FQ2
+  (see "WRF-route findings on the MPAS suite route" below).
 - `mynn_sfclay_psih_zolzt` (MYNN surface layer, `sf_sfclay_physics = 5`,
   WRF route). WRF integrates the 2 m and 10 m heat profile from `z0/L`
   while its log term and the first-level `psih` start at the thermal
@@ -1234,15 +1235,15 @@ dicts).
   in a step on a column that starts below the floor). The option takes it
   from the layer below, and past the bottom layer from the drainage, so
   the column water budget closes. Not read with a WRF-Hydro coupling. Not
-  yet scored against observations; the hex MPAS-suite Noah does not carry
-  it yet.
+  yet scored against observations. The hex MPAS-suite Noah carries it as
+  finding FQ4 (not in its WRF_HYDRO build).
 - `thompson_rain_snow_closure` (Thompson, `mp_physics = 8, 28, 38`, WRF
   route). Below 0 C, WRF's Thompson limits the rain and snow losses of
   rain-snow collection but keeps the graupel gain at its unlimited value,
   so the exchange creates graupel (and its freezing heat) when rain or
   snow runs out. The correction makes the gain equal what rain and snow
-  lose, floored at zero (finding FQ5). Not yet scored against observations; the hex
-  MPAS-suite Thompson and RCON (`mp_physics = 29`) do not carry it.
+  lose, floored at zero (finding FQ5). Not yet scored against observations. The hex
+  MPAS-suite Thompson carries it (FQ5); RCON (`mp_physics = 29`) does not.
 - `rrtmg_lw_model_top` (legacy RRTMG longwave, `ra_lw_physics = 4` with
   `ra_rrtmg_variant = "rrtmg_legacy"`, WRF route). WRF's RRTMG longwave
   matches its standard profile to the column in a loop that starts one
@@ -2022,6 +2023,21 @@ same, and during one the heating, SWDOWN and GSW come from the dimmed
 SOLTOP (so a fully obscured sun returns SWRAD's night path). It still
 runs without chemistry. Other schemes are unchanged.
 
+The eclipse is applied once, inside the shortwave call, whichever
+longwave scheme the shortwave is paired with. A shortwave scheme that
+dims its own incoming solar flux (Dudhia's SOLTOP, legacy RRTMG's
+`SCON = SOLCON*(1-obscur)`) declares it, and a mixed LW/SW selection
+now takes that declaration from its shortwave scheme. Before, only a
+Dudhia shortwave was recognised inside a mixed selection, so legacy
+RRTMG shortwave (`ra_sw_physics = 4` with
+`ra_rrtmg_variant = "rrtmg_legacy"`) with a different
+`ra_lw_physics` (or none) was dimmed in its SCON and then again by the
+driver's after-the-call transmission, giving `(1-obscur)**2` where WRF
+gives `(1-obscur)`. Its words now equal the 4/4 pair's
+(`tests/test_eclipse_composed_radiation.py`). Shortwave schemes that do
+not dim natively (RTE+RRTMGP, the default `ra_rrtmg_variant`, among
+them) keep the after-the-call transmission, applied once.
+
 ## Hex (MPAS) model
 
 ### Hex (MPAS) parity with WRF's options
@@ -2043,6 +2059,30 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   `config_sfc_albedo`) also keep the default MPAS suite: `--physics slope_rad=1`
   alone runs that suite with it, and beside any other physics choice
   nothing changes;
+- the go hex route also passes the forecast door's opt-ins through, each
+  read by the door's own code before anything is built, so its refusals
+  arrive in the door's words: the `[nudging]` table (or `[spectral_nudging]`,
+  and go's `--nudging off|grid|spectral`) becomes `--nudging`;
+  `[wrf_hydro]` (go's `--wrf-hydro*` flags win over it) becomes
+  `--wrf-hydro*`, writing to `wrf_hydro_output` in the go folder unless
+  `output_dir` says otherwise; `use_adaptive_time_step` with WRF's
+  `target_cfl`, `target_hcfl`, `max_step_increase_pct` and the
+  `starting/max/min_time_step` pairs becomes `--adaptive-timestep on` and its
+  `--adaptive-*` flags (WRF's -1 takes hex's defaults from the mesh row's
+  step; `step_to_output_time = false` is refused); `w_damping`/`w_crit_cfl`
+  and `inflow_perturbation` with its seed, scale and faces become the door's
+  flags of the same names; `spp_pbl` (and `spp_conv`, `spp_lsm`) becomes
+  `--physics spp_*=1` beside physics selectors (the WOOF column route), else
+  the MPAS suite route's `&spp` group. A `--physics-namelist` holding only
+  `&diagnostics` and `&spp` keeps the default MPAS suite. A region given
+  `--forecast-arg=--nudging=F` without `--nudging-analysis` nudges toward
+  its own boundary series (WRF's wrffdda comes from the same met_em as
+  wrfbdy): the forecast stage hands the door the boundary frames at the
+  start and every `gfdda_interval_m` through the window, whose
+  `lbc_theta`, `lbc_qv` and `lbc_u` cover the whole mesh. A
+  `gfdda_interval_m` that is not a whole number of boundary steps, a minute
+  start, and a window past the series are refused by name. A go TOML that
+  writes none of these makes the regional command it always made;
 - surface inputs on the generic column seam: CLM lake, SLUCM urban on
   per-cell fractions, WUDAPT LCZ classes, Noah and RUC mosaic, Pleim-Xiu
   and the slab with their soil inits, irrigation and `topo_wind = 1`
@@ -3353,6 +3393,49 @@ buffer, so exact mode does not refuse there. The WRF route's KF
 (`woof/core/kernels/kf.cu`) is a separate port that clamps the flat table
 offset; it is not changed. Words:
 `components/hex/tests/mpas_ob2_v842/fixtures/ob2_kf_words.npz`.
+
+### WRF-route findings on the MPAS suite route (FQ2-FQ11)
+
+MPAS v8.4.2's own schemes carry ten of the quirks the WRF route corrects
+(the FQ findings above), and the hex MPAS suite route corrects them in
+correct mode (the default) under the same ids: `--physics-correct-skip FQ2`
+(or `config_physics_correct_skip`) turns one off. Exact mode compiles each
+scheme's text unchanged, so it stays word for word native MPAS v8.4.2. Each
+hex-cuda slot declares its findings in the suite table; a native-cpu slot is
+a named gap, as for the RP/OB/WB findings.
+
+| Id | Scheme (slot) | MPAS v8.4.2 quirk | Correct mode |
+|---|---|---|---|
+| FQ2 | `bl_ysu` (pbl) | `bl_ysu.F90:1045` adds `hfx/cont` to theta, so the column gets `HFX*pi(1)` | YSU reads `HFX/pi(1)`; the published HFX is unchanged |
+| FQ3 | `sf_mynn` (surface layer) | `psih2`/`psih10` from `z0/L`, `psih` and the log terms from `zt/L` | `zt/L` throughout (T2, TH2, Q2) |
+| FQ4 | `sf_noah` (land surface) | `SSTEP` raises soil moisture below 0.02 to 0.02 from nowhere (`module_sf_noahlsm.F:4030`) | taken from the layer below, past the bottom from RUNOFF3; not in the WRF_HYDRO build |
+| FQ5 | `mp_thompson`, `mp_thompson_aerosols` | below 0 C the graupel gain of rain-snow collection keeps its pre-limiter value (`module_mp_thompson.F:2623-2666`) | gain = what rain and snow lose, floored at zero |
+| FQ6 | `rrtmg_lw` (radiation_lw) | the standard profile above the model top overwrites the model-top interface and top-layer temperatures | anchored at the model-top interface, both kept |
+| FQ7 | `mp_thompson_aerosols` | the cloud-number balance forms `lamc` from the entry `rc` (`:2713`) | from the updated `xrc` |
+| FQ8 | `sf_noah` (land ice) | `SFLX_GLACIAL` books only the snowmelt as RUNOFF1 (`glacial_only.F:410`) | liquid rain added to RUNOFF1 |
+| FQ9 | `sf_noah` (snow) | the soil heat flux blends the arithmetic `DF1A`; the series `DF1H` (`:653`) is never read | blends `DF1H` |
+| FQ10 | `sf_mynn` (surface layer) | Q2 capped at `1.05*qv1d` at every point, water included | capped over land only |
+| FQ11 | `cu_kain_fritsch` (convection) | `PPTFLX = TRPPT - TDER` (L1546) can round a few ulp negative under the capped downdraft | floored at zero |
+
+On x1.2562 (480 km, GFS 2026-12-20 00Z, CUDA, fast numerics) exact mode
+stays word for word main's (strict and fast). One hour with one finding at a
+time against none: FQ2 moves T2 by up to 2.1 K (rms 0.10), HFX by up to
+19 W m-2 and PBL height by up to 250 m; FQ6 and FQ9 move T2 by up to 2 K
+(rms 0.09 and 0.12); FQ3 moves only the 2 m diagnostics (T2 up to 1.2 K);
+FQ5 and FQ7 move a few dozen to a hundred cells by small amounts (FQ7 cloud
+number up to 6.8e4 per kg); FQ4, FQ8, FQ10 and FQ11 did not trigger in that
+hour. After 3 h with all of them on, T2 differs by rms 0.08-0.11 K (up to
+2 K) and OLR by rms 0.6-2.7 W m-2 across the mesoscale_reference,
+convection_permitting and Thompson-aerosol/Kain-Fritsch configurations.
+Metal applies the same findings; its correct-mode words sit as close to
+CUDA's as its exact-mode words do.
+
+FQ1 (Grell-Freitas) is not in MPAS's older GF (its deep rain already nets
+the downdraft evaporation), and FQ12, FQ13, FQ17, FQ20 and FQ22 are WRF
+dynamics or nesting findings with no MPAS-suite counterpart. FQ16 (Deng's
+w factor) already follows `config_physics_mode` on hex. FQ18 (the AFWA
+precipitation-type cloud top) is in the hex AFWA diagnostics, which stay
+on WRF's reading: they are not a physics slot and take no correction yet.
 
 ### Hex reads outside an allocation: refusals and zeroed scratch (W09)
 

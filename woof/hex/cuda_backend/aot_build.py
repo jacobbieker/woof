@@ -449,6 +449,9 @@ def physics_inventory(numerics=None, *, mynn_math_source=None):
             ("sfclay_mm5", mm5._shared_math_source() + mm5._cuda_text(corrections),
              mm5.COMPILE_OPTIONS, "sfclay_mm5_v842.cu"),
         ])
+        # Correct mode's MYNN surface layer also carries FQ3 and FQ10 (the scheme text).
+        declarations.append(("sf_mynn", sf._cuda_source(frozenset(corrections) | {"FQ3", "FQ10"}),
+                             sf.CUDA_OPTIONS, "kern.cu"))
     declarations.append(("rrfs_sfclay_mm5", rrfs_mm5.cuda_source(),
                          mm5.COMPILE_OPTIONS, "rrfs_mm5.cu"))
     # Both supported MYNN-SFC pins call NVRTC directly, outside the AST inventory.
@@ -463,13 +466,17 @@ def physics_inventory(numerics=None, *, mynn_math_source=None):
     noah_source = (noah._device_math_source() + noah._CORE_CUDA + noah._ENTRY_CUDA
                    + noah._LANDUSE_CUDA + noah._MPAS_IO_CUDA + noah._STATE_CUDA)
     noah_source = noah._shared_tables_source(noah_source)
+    # Correct mode's Noah (FQ4, FQ8, FQ9) and RRTMG longwave (FQ6) texts, so a default run compiles neither.
+    noah_correct = noah._shared_tables_source(noah.composed_source(corrections=("FQ4", "FQ8", "FQ9")))
     lw_source = (lw._solver_source() + "\n" + lw._RANDOM_SOURCE + "\n"
                  + lw._DRIVER_SOURCE + "\n" + lw._INIT_SOURCE)
     lw_source = lw_source.replace('#define RLW_MAXLAY 128',
                                   f'#define RLW_MAXLAY {lw.MAX_RADIATION_LAYERS}')
-    declarations.append(("rrtmg_lw", lw_source,
-                         ("-std=c++17", "--ftz=false", "--fmad=false",
-                          "--prec-div=true", "--prec-sqrt=true"), "mpas_rrtmg_lw_v842.cu"))
+    for text in (lw_source, lw.composed_source(("FQ6",)).replace(
+            '#define RLW_MAXLAY 128', f'#define RLW_MAXLAY {lw.MAX_RADIATION_LAYERS}')):
+        declarations.append(("rrtmg_lw", text,
+                             ("-std=c++17", "--ftz=false", "--fmad=false",
+                              "--prec-div=true", "--prec-sqrt=true"), "mpas_rrtmg_lw_v842.cu"))
     from woof.hex.mpasphys import rrtmg_sw_v842 as sw
     declarations.append(("rrtmg_sw", shortwave_source(), sw.COMPILE_OPTIONS,
                          "mpas_rrtmg_sw_v842.cu"))
@@ -486,11 +493,12 @@ def physics_inventory(numerics=None, *, mynn_math_source=None):
                                                                      numerics=numerics)),
                                "route": "raw-nvrtc", "filename": "rrfs_smoke.cu"}),
                      "physics_family": "rrfs_smoke"})
-    rows.append({**recipe({"source": noah_source,
-                           "options": list(_hex_numerics.options(noah.CUDA_OPTIONS,
-                                           keep_ftz=True, numerics=numerics)),
-                           "route": "direct-nvrtc", "filename": "kern.cu"}),
-                 "physics_family": "noah_shared_tables"})
+    for text in (noah_source, noah_correct):
+        rows.append({**recipe({"source": text,
+                               "options": list(_hex_numerics.options(noah.CUDA_OPTIONS,
+                                               keep_ftz=True, numerics=numerics)),
+                               "route": "direct-nvrtc", "filename": "kern.cu"}),
+                     "physics_family": "noah_shared_tables"})
     rows.append({**recipe({"source": gf.cuda_source(),
                            "options": list(_hex_numerics.options(gf.COMPILER_OPTIONS, numerics=numerics)),
                            "route": "raw-nvrtc", "filename": "gf_mpas_v842.cu"}),
@@ -538,7 +546,8 @@ def physics_inventory(numerics=None, *, mynn_math_source=None):
                                    "cache_in_memory": True,
                                    "route": "direct-nvrtc", "filename": "kim_gwdo_2026.cu"}),
                          "physics_family": "kim_gwdo"})
-        for corrections in ((), ("WB3",), ("WB1", "WB3"), ("OB1",), ("OB1", "WB1", "WB3")):
+        # ("FQ5", "OB1", "WB1", "WB3") is mp_thompson's correct-mode default (FQ5, the WRF route's rain-snow closure).
+        for corrections in ((), ("WB3",), ("WB1", "WB3"), ("OB1",), ("OB1", "WB1", "WB3"), ("FQ5", "OB1", "WB1", "WB3")):
             source = thompson.cuda_source(device_math_source=resources.thompson_maths(resources._vendored_maths()),
                                           max_levels=levels, corrections=corrections, workspace=True, numerics=numerics)
             rows.append({**recipe({"source": source,
@@ -559,7 +568,8 @@ def physics_inventory(numerics=None, *, mynn_math_source=None):
         # THE BREAKAGE THIS ENDS: absent here, every pack missed the default's microphysics
         # (direct lookup module_missing at 55 and 59 levels, both numerics, every arch, while mp_thompson
         # hit), so a fresh box compiled the whole Thompson column on one core at the first microphysics step.
-        for corrections in ((), ("WB1", "WB3"), ("OB1",), ("OB1", "WB1", "WB3")):
+        # ("FQ5", "FQ7", "OB1", "WB1", "WB3") is mp_thompson_aerosols' correct-mode default.
+        for corrections in ((), ("WB1", "WB3"), ("OB1",), ("OB1", "WB1", "WB3"), ("FQ5", "FQ7", "OB1", "WB1", "WB3")):
             source = thompson_aero.cuda_source(device_math_source=resources.thompson_maths(resources._vendored_maths()),
                                                max_levels=levels, corrections=corrections, workspace=True, numerics=numerics)
             rows.append({**recipe({"source": source,
