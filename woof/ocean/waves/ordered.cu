@@ -180,7 +180,12 @@ extern "C" __global__ void wave_merge_basins_ordered(const float* n,const float*
  float* energy=(float*)(wind+ns);float* mx=energy+ns;float* my=mx+ns;float* m2=my+ns;
 #endif
  __shared__ int selected[3];
+#ifdef __WOOF_METAL__
+ // Apple GPUs have no 64-bit maximum in shared memory: the score's maximum, then the pair's among equals.
+ __shared__ unsigned int best_score,best_pair;unsigned long long best;
+#else
  __shared__ unsigned long long best;
+#endif
  for(int b=t;b<ns;b+=blockDim.x){root[b]=labels[base+b];energy[b]=mx[b]=my[b]=m2[b]=0;
   int f=b/ND,d=b%ND;float cs,ss;sincosf(2*ORDERED_PI*d/ND,&ss,&cs);
   wind[b]=k[c*NF+f]>0&&2*ORDERED_PI*freq[f]/k[c*NF+f]<1.5f*(u[c]*cs+v[c]*ss);
@@ -210,7 +215,11 @@ extern "C" __global__ void wave_merge_basins_ordered(const float* n,const float*
   }}
  __syncthreads();
  for(int iteration=0;iteration<ns-1;iteration++){
+#ifdef __WOOF_METAL__
+  if(t==0)best_score=best_pair=0;best=0;__syncthreads();
+#else
   if(t==0)best=0;__syncthreads();
+#endif
   for(int b=t;b<ns;b+=blockDim.x){int a=root[b],f=b/ND,d=b%ND;
    if(energy[a]<=0)continue;
    for(int j=-1;j<=1;j++)if(f+j>=0&&f+j<NF)for(int l=-1;l<=1;l++){
@@ -229,9 +238,20 @@ extern "C" __global__ void wave_merge_basins_ordered(const float* n,const float*
     }
     // An integer maximum: the same winner whatever the arrival order.
     if(score>0){unsigned int pair=(unsigned int)(a*ns+r);
-     atomicMax(&best,((unsigned long long)__float_as_uint(score)<<32)|pair);}
+     unsigned long long candidate=((unsigned long long)__float_as_uint(score)<<32)|pair;
+#ifdef __WOOF_METAL__
+     if(candidate>best)best=candidate;}
+#else
+     atomicMax(&best,candidate);}
+#endif
    }
-  }__syncthreads();if(best==0)break;
+  }
+#ifdef __WOOF_METAL__
+  atomicMax(&best_score,(unsigned int)(best>>32));__syncthreads();
+  if((unsigned int)(best>>32)==best_score)atomicMax(&best_pair,(unsigned int)best);__syncthreads();
+  best=((unsigned long long)best_score<<32)|best_pair;
+#endif
+  __syncthreads();if(best==0)break;
   unsigned int pair=(unsigned int)best;int a=pair/ns,r=pair%ns;
   // Keep the stronger peak as representative, including its wave-age class.
   if(smooth[base+a]<smooth[base+r]){int swap=a;a=r;r=swap;}
