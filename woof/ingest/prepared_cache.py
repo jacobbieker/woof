@@ -1311,7 +1311,7 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # preparation never reads it.
     "run.bioemi_ket_added_once",
     # DYNAMIC_VIC's defined YD start, floored RR2 base and floored I_0
-    # moisture (FQ28, FQ29, FQ30): step-time land-surface runoff;
+    # moisture (FQ28, FQ29, FQ31): step-time land-surface runoff;
     # preparation never reads them.
     "run.noahmp_dvic_defined_start",
     "run.noahmp_dvic_capacity_base_floor",

@@ -53,12 +53,12 @@ releases and is kept as upstream wrote it.
   in the routine takes the operand order of the gfortran build's assembly). On 600,000 constructed columns exact mode
   differs from gfortran in 0 of 1.8 million words; it differed in the 102,867 columns whose runoff it gave as NaN, and
   only those change. No other option's words change.
-- New correction `noahmp_dvic_i0_moisture_floor` (correct-mode FQ30, default on; off in exact mode). A soil substep can
+- New correction `noahmp_dvic_i0_moisture_floor` (correct-mode FQ31, default on; off in exact mode). A soil substep can
   leave Noah-MP's top-layer moisture negative in a very dry column under light rain, and dynamic VIC's infiltration
   capacity `I_0` then raises a negative base to a fractional power (a NaN). The moisture `I_0` is computed from is
   floored at 0, the floor the routine itself sets after infiltrating. **This changes `opt_run = 8` results** in such
-  columns (exact mode runs off all their inflow, as gfortran; with FQ30 78 % of it on average). The Noah-MP v5.0
-  opt-in package gets the same correction as RP12. `--physics-correct-skip FQ30` (WRF route) or `RP12` (v5.0) turns it
+  columns (exact mode runs off all their inflow, as gfortran; with FQ31 78 % of it on average). The Noah-MP v5.0
+  opt-in package gets the same correction as RP12. `--physics-correct-skip FQ31` (WRF route) or `RP12` (v5.0) turns it
   off.
 - New corrections `noahmp_dvic_defined_start` and `noahmp_dvic_capacity_base_floor` (correct-mode FQ28 and FQ29,
   default on; off in exact mode). Noah-MP's dynamic VIC runoff (`sf_surface_physics = 4`, `opt_run = 8`) handed an

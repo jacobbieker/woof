@@ -3827,7 +3827,7 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # RR2's floored infiltration-curve base (FQ29): likewise.
     if values.get("noahmp_dvic_capacity_base_floor", False) is False:
         values.pop("noahmp_dvic_capacity_base_floor", None)
-    # DYNAMIC_VIC's floored I_0 moisture (FQ30): likewise.
+    # DYNAMIC_VIC's floored I_0 moisture (FQ31): likewise.
     if values.get("noahmp_dvic_i0_moisture_floor", False) is False:
         values.pop("noahmp_dvic_i0_moisture_floor", None)
     # The opt-in resolved obstacles (woof.core.obstacles): every key at its

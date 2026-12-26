@@ -3290,7 +3290,7 @@ class RunConfig:
     # True floors the moisture used for I_0 at 0, the floor the routine sets
     # on TOP_MOIST itself after its infiltration (:8321, :8392) before it recomputes
     # I_0; False is the port's exact words.  Read where sf_surface_physics = 4
-    # and opt_run = 8.  Correct-mode finding FQ30: on by default, off in
+    # and opt_run = 8.  Correct-mode finding FQ31: on by default, off in
     # physics.mode = 'exact'.
     noahmp_dvic_i0_moisture_floor: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
@@ -11212,7 +11212,7 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             raise ConfigurationRefused(why)
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
-    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ28-FQ30)
+    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ28, FQ29 and FQ31)
     # are on by default and read only where their scheme runs (correct_mode.KEY_SCOPE,
     # KEY_GENERATIONS, KEY_UNREAD: YSU's not with BEP/BEM, MYNN's only at
     # wrf_461), so an unread one is inert, not refused.

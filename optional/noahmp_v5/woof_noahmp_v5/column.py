@@ -105,7 +105,7 @@ def _shared(name: str) -> str:
 #: is then negative, powf gives a NaN capacity, and the cell's runoff is NaN.  Correct mode floors the moisture the
 #: capacity is computed from at 0 (an empty top layer: WaterDepthInit = 0), the floor the routine itself puts on
 #: WaterDepthTop after infiltrating, before it recomputes the capacity there.  WaterDepthTop itself, and so the water
-#: the step infiltrates, is untouched; words where it is not negative are unchanged.  The WRF route's FQ30
+#: the step infiltrates, is untouched; words where it is not negative are unchanged.  The WRF route's FQ31
 #: (woof.core.noahmp_kernel_sources.DVIC_TEXT_CORRECTIONS) is the same correction.
 TEXT_CORRECTIONS = {
     "RP11": (

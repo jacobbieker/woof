@@ -72,7 +72,7 @@ _SEAICE_BOUND = ("seaice_prognostic", "seaice_initial_thickness",
 #: The default-off keys every Noah-MP row binds (sf_surface_physics = 4).
 _NOAHMP_KEPT = ("noahmp_melt_reset_esat", "noahmp_snow_age", "noahmp_snow_tinit", "seaice_initial_thickness",
                 "seaice_new_ice_thickness", "seaice_ocean_heat_flux", "seaice_prognostic")
-#: What a Noah-MP opt_run = 8 run echoes: its correct-mode FQ28-FQ30 keys and the keys Noah-MP always binds.
+#: What a Noah-MP opt_run = 8 run echoes: its correct-mode FQ28, FQ29, FQ31 keys and the keys Noah-MP always binds.
 _DVIC_ECHO = {"noahmp_dvic_defined_start", "noahmp_dvic_capacity_base_floor", "noahmp_dvic_i0_moisture_floor",
               *_NOAHMP_KEPT}
 
@@ -265,7 +265,7 @@ MOVED = {
     "bioemi_ket_added_once": (
         dict(chem_sets="radm2", bio_emiss_opt=1),
         {"bioemi_ket_added_once", "chem_prep_version"}),
-    # Correct-mode FQ28, FQ29 and FQ30 (on by default): echoed where Noah-MP
+    # Correct-mode FQ28, FQ29 and FQ31 (on by default): echoed where Noah-MP
     # runs opt_run = 8, with Noah-MP's and its sea ice's own default-off keys
     # (absent at opt_run = 3, which binds the same set without these three).
     "noahmp_dvic_defined_start": (
@@ -722,7 +722,7 @@ DEFAULT_OFF = frozenset({
     # The biogenic ket added once (FQ23), absent unless bio_emiss_opt = 1.
     "bioemi_ket_added_once",
     # DYNAMIC_VIC's defined YD start, floored RR2 base and floored I_0
-    # moisture (FQ28-FQ30), absent unless opt_run = 8.
+    # moisture (FQ28, FQ29, FQ31), absent unless opt_run = 8.
     "noahmp_dvic_defined_start", "noahmp_dvic_capacity_base_floor",
     "noahmp_dvic_i0_moisture_floor",
     "rrtmg_spectral_output", "radtran_wavelengths",

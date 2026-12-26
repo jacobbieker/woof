@@ -1354,7 +1354,7 @@ dicts).
 - `noahmp_dvic_defined_start`, `noahmp_dvic_capacity_base_floor` and
   `noahmp_dvic_i0_moisture_floor` (Noah-MP's dynamic VIC surface runoff,
   `sf_surface_physics = 4` with `opt_run = 8`, WRF route; findings FQ28,
-  FQ29 and FQ30). Where the inflow
+  FQ29 and FQ31). Where the inflow
   exceeds the point infiltration capacity, WRF's `DYNAMIC_VIC`
   (`module_sf_noahmplsm.F:8263` and `:8343`, Noah-MP 848f54ad) hands its
   first saturation-excess call a depth it never set, and that call picks the
@@ -7676,7 +7676,7 @@ carry none of the following. Each is off until selected:
   substep can leave the top-layer moisture negative, and the infiltration
   capacity WaterDepthInit then raises a negative base to a fractional power;
   correct mode floors the moisture it is computed from at 0, the floor the
-  routine itself sets after infiltrating (the WRF route's FQ30). With OB6 and
+  routine itself sets after infiltrating (the WRF route's FQ31). With OB6 and
   RP11 no NaN arises in dynamic VIC on the cases below, and RP12 changes none
   of their words. On x1.2562 128-cell heavy-inflow
   cases (rain x10, or a WRF-Hydro ponded head; 20 steps), correct mode

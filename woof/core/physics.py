@@ -10264,7 +10264,7 @@ def initialize_physics(
                                                          "noahmp_dvic_i0_moisture_floor")
                       if _run_reads(cfg, key))
         if _dvic:
-            # Correct-mode FQ28/FQ29/FQ30 (woof/correct_mode.py): DYNAMIC_VIC's
+            # Correct-mode FQ28/FQ29/FQ31 (woof/correct_mode.py): DYNAMIC_VIC's
             # defined YD start, floored RR2 base and floored I_0 moisture,
             # read under opt_run = 8.
             selected_options["dvic_corrections"] = _dvic

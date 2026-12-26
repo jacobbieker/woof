@@ -111,7 +111,7 @@ MY1  WRF 4.6.1's MYNN (and every MYNN-EDMF before NCAR/MYNN-EDMF f3c9d9e,
      MY1 as uncorrected; GSD MYNN 4.1 (gsd_41) adds the flux with its sign
      and does not carry it.
 
-FQ1-FQ13, FQ16-FQ23 and FQ28-FQ30 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
+FQ1-FQ13, FQ16-FQ23, FQ28, FQ29 and FQ31 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
 ``woof_quirk_corrections``): corrections of WRF 4.7.1 arithmetic that
 contradicts itself, each with its own key.  Like the findings above they are
 on in correct mode and off in exact mode (and in a strict WRF process).
@@ -258,7 +258,7 @@ FQ29 In the same routine's iteration 3, RR2 (:8445) raises VIC's
      The key floors the base at 0, the routine's own other branch (:8447)
      (``noahmp_dvic_capacity_base_floor``).  The Noah-MP v5.0 opt-in
      package's RP11 is the same correction.
-FQ30 The same routine's infiltration capacity I_0 (:8205, :8233) raises
+FQ31 The same routine's infiltration capacity I_0 (:8205, :8233) raises
      the top layers' relative moisture TOP_MOIST/TOP_MAX_MOIST to
      1/(1+BDVIC).  A soil substep can leave TOP_MOIST negative (a very dry
      column under light rain): a negative base, a NaN I_0 and a NaN runoff.
@@ -700,7 +700,7 @@ CORRECTIONS: tuple[Correction, ...] = (
         carriers=(("sf_surface_physics", (4,)),),
     ),
     Correction(
-        finding="FQ30",
+        finding="FQ31",
         keys=("noahmp_dvic_i0_moisture_floor",),
         summary=(
             "Noah-MP's dynamic VIC runoff (opt_run = 8) floors the top-layer "
@@ -850,7 +850,7 @@ KEY_SCOPE: Mapping[str, tuple[str, tuple[int, ...]]] = {
     "noahmp_dvic_defined_start": ("sf_surface_physics", (4,)),
     # FQ29: Noah-MP's RR2, likewise.
     "noahmp_dvic_capacity_base_floor": ("sf_surface_physics", (4,)),
-    # FQ30: Noah-MP's DYNAMIC_VIC I_0, likewise.
+    # FQ31: Noah-MP's DYNAMIC_VIC I_0, likewise.
     "noahmp_dvic_i0_moisture_floor": ("sf_surface_physics", (4,)),
     # MY2: the MYNN PBL, off wrf_461 (KEY_GENERATIONS).
     "mynn_column_mass": ("bl_pbl_physics", (5,)),
@@ -990,7 +990,7 @@ def _nest_keeps_parent_ice_read(values: Mapping) -> bool:
 
 
 def _dvic_read(values: Mapping) -> bool:
-    """FQ28, FQ29 and FQ30 are read where Noah-MP runs DYNAMIC_VIC: opt_run = 8."""
+    """FQ28, FQ29 and FQ31 are read where Noah-MP runs DYNAMIC_VIC: opt_run = 8."""
     view = _FieldView(values)
     try:
         return int(view.opt_run) == 8
@@ -1047,7 +1047,7 @@ SCOPE_SELECTORS: tuple[str, ...] = tuple(dict.fromkeys(
     + [selector for selector, _ in KEY_UNREAD.values()]
     # the aggregate radiation selection stands for ra_lw_physics = -1
     + ["ra_physics"]
-    # FQ12's, FQ13's, FQ16's, FQ17's and FQ28's-FQ30's read predicates (KEY_READ_WHEN)
+    # FQ12's, FQ13's, FQ16's, FQ17's, FQ28's, FQ29's and FQ31's read predicates (KEY_READ_WHEN)
     + list(_SEAM_FIELDS) + ["multi_perturb", "pert_deng", "moist", "opt_run"]))
 
 

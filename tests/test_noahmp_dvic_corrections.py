@@ -1,4 +1,4 @@
-"""Noah-MP's dynamic VIC runoff (opt_run = 8) on the WRF route: exact mode's gfortran words, correct-mode FQ28-FQ30.
+"""Noah-MP's dynamic VIC runoff (opt_run = 8) on the WRF route: exact mode's gfortran words, correct-mode FQ28, FQ29 and FQ31.
 
 Exact mode gives the pinned gfortran build's words (module_sf_noahmplsm.F:8133-8682 at -O0): its MIN and MAX are
 x86 minss/maxss selects with the operand order the build's assembly shows (generate_dynamic_vic.GFORTRAN_MINMAX_DEST),
@@ -9,7 +9,7 @@ gfortran's words (tests/data/noahmp_dvic_gfortran_words.json), in exact and corr
 FQ28 (``noahmp_dvic_defined_start``): DYNAMIC_VIC (module_sf_noahmplsm.F:8133, Noah-MP 848f54ad) hands RR1 the
 unassigned YD (:8263, :8343) wherever the inflow exceeds the point infiltration capacity; the port keeps a quiet NaN
 there (exact mode), correct mode starts it at MIN(I_MAX - I_0, DP).  FQ29 (``noahmp_dvic_capacity_base_floor``):
-RR2 (:8445) raises a negative infiltration-curve base past the curve's domain; correct mode floors it at 0.  FQ30
+RR2 (:8445) raises a negative infiltration-curve base past the curve's domain; correct mode floors it at 0.  FQ31
 (``noahmp_dvic_i0_moisture_floor``): I_0 (:8205, :8233) raises a negative top-layer moisture (a soil substep's
 overdraw) to a fractional power; correct mode floors that moisture at 0.  All three are text substituted into the opt_run = 8 units only
 (woof.core.noahmp_kernel_sources.DVIC_TEXT_CORRECTIONS), so exact mode and every other option compile
@@ -34,7 +34,7 @@ from woof import correct_mode
 from woof.core import noahmp_kernel_sources as nks
 
 KEYS = ("noahmp_dvic_defined_start", "noahmp_dvic_capacity_base_floor", "noahmp_dvic_i0_moisture_floor")
-FINDINGS = ("FQ28", "FQ29", "FQ30")
+FINDINGS = ("FQ28", "FQ29", "FQ31")
 OPTIONS_CUH = Path(nks.KERNEL_DIR) / "noahmp_water_options.cuh"
 
 
@@ -55,7 +55,7 @@ def test_exact_units_compile_the_file_byte_for_byte():
         assert raw in unit.source
 
 
-@pytest.mark.parametrize("findings", [("FQ28",), ("FQ29",), ("FQ30",), FINDINGS])
+@pytest.mark.parametrize("findings", [("FQ28",), ("FQ29",), ("FQ31",), FINDINGS])
 def test_corrections_change_only_the_generated_dynamic_vic(findings):
     raw = OPTIONS_CUH.read_text(encoding="ascii")
     fixed = nks.dvic_corrected_text(raw, findings)
@@ -71,7 +71,7 @@ def test_corrections_change_only_the_generated_dynamic_vic(findings):
     assert ("yd=__int_as_float(0x7fc00000);" in unit.source) == ("FQ28" not in findings)
     assert ("if((capacity_base<0.0f)) capacity_base=0.0f;" in unit.source) == ("FQ29" in findings)
     assert unit.source.count("runoff_powf(FDIV(f_max(top_moist,0.0f),top_max_moist)") == 0
-    assert unit.source.count("dvic_powf(FDIV(f_max(top_moist,0.0f),top_max_moist)") == (4 if "FQ30" in findings else 0)
+    assert unit.source.count("dvic_powf(FDIV(f_max(top_moist,0.0f),top_max_moist)") == (4 if "FQ31" in findings else 0)
 
 
 def test_a_moved_row_refuses_instead_of_compiling_the_exact_words():
@@ -88,7 +88,7 @@ def test_a_moved_row_refuses_instead_of_compiling_the_exact_words():
 
 def test_the_slab_refuses_the_text_off_dynamic_vic():
     from woof.core.noahmp_water_slab import _dvic_findings
-    assert _dvic_findings(("FQ30", "FQ29", "FQ28", "FQ28"), 8) == FINDINGS
+    assert _dvic_findings(("FQ31", "FQ29", "FQ28", "FQ28"), 8) == FINDINGS
     assert _dvic_findings((), 3) == ()
     with pytest.raises(ValueError, match="opt_run = 8"):
         _dvic_findings(("FQ28",), 3)
@@ -118,7 +118,7 @@ def _cfg(opt_run=8, **kw):
     ("correct", (), dict(zip(KEYS, (True, True, True)))),
     ("correct", ("FQ28",), dict(zip(KEYS, (False, True, True)))),
     ("correct", ("FQ29",), dict(zip(KEYS, (True, False, True)))),
-    ("correct", ("FQ30",), dict(zip(KEYS, (True, True, False)))),
+    ("correct", ("FQ31",), dict(zip(KEYS, (True, True, False)))),
     ("exact", (), dict(zip(KEYS, (False, False, False)))),
 ])
 def test_mode_and_skip_decide_what_the_run_reads(mode, skip, reads):
@@ -136,7 +136,7 @@ def test_mode_and_skip_decide_what_the_run_reads(mode, skip, reads):
 
 def test_runtime_parameters_carry_the_findings_only_under_dynamic_vic():
     from woof.core.noahmp_runtime import NoahmpRuntimeParameters
-    fixed = NoahmpRuntimeParameters(opt_run=8, opt_infdv=1, dvic_corrections=("FQ30", "FQ29", "FQ28"))
+    fixed = NoahmpRuntimeParameters(opt_run=8, opt_infdv=1, dvic_corrections=("FQ31", "FQ29", "FQ28"))
     assert fixed.land_options["dvic_corrections"] == FINDINGS
     plain = NoahmpRuntimeParameters(opt_run=8, opt_infdv=1)
     assert "dvic_corrections" not in plain.land_options
@@ -162,8 +162,8 @@ EXACT_WORDS = {
     (3, 1.0, 50.0): "a3cc68f9bae4906471d06f61462828750fcf1b9ed0eab1f3c89d53b365888743",
     (3, 10.0, 50.0): "eb1e082d3a989b03a8f8bdbe5eea9b87eb09388b93a268f46b3914d0af805f22",
 }
-#: The same with FQ28, FQ29 and FQ30, recorded on CUDA (sm_86); the host backend gives the same words.  These
-#: heavy-inflow replays never leave a top layer negative, so FQ30 changes none of them (FQ28 + FQ29 alone give the
+#: The same with FQ28, FQ29 and FQ31, recorded on CUDA (sm_86); the host backend gives the same words.  These
+#: heavy-inflow replays never leave a top layer negative, so FQ31 changes none of them (FQ28 + FQ29 alone give the
 #: same digests).
 CORRECT_WORDS = {
     (1, 100.0, 0.0): "5e1f9a233c0d1a9d8be643b864635127752231a066c1018025748ff23c9ed88f",
@@ -266,7 +266,7 @@ extern "C" __global__ void k_dvic_leaf(const float* in, float* out, int n) {
 @pytest.mark.parametrize("mode", ["exact", "correct"])
 def test_dynamic_vic_gives_gfortrans_words(mode):
     """DYNAMIC_VIC alone on 46 constructed columns: every FACC, PDDUM and RUNSRF word is the pinned gfortran
-    build's (exact: the verbatim routines; correct: with the FQ28, FQ29 and FQ30 edits), including the 36 columns
+    build's (exact: the verbatim routines; correct: with the FQ28, FQ29 and FQ31 edits), including the 36 columns
     whose runoff the port used to give as NaN."""
     import json
     import cupy as cp
