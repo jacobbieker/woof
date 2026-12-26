@@ -595,7 +595,8 @@ def test_what_enters_the_top_level_falls_out_of_it(mp):
 
 
 # Fall speeds (m/s) that 1 g/kg of each kind (0.1 g/kg of cloud ice) can have.
-FALL_SPEED = {"qi": (0.1, 1.5), "qs": (0.3, 2.5), "qg": (1.0, 12.0), "qh": (2.0, 20.0)}
+# P3's second category (qi2) holds large unrimed crystals here: snow's speeds.
+FALL_SPEED = {"qi": (0.1, 1.5), "qi2": (0.3, 2.5), "qs": (0.3, 2.5), "qg": (1.0, 12.0), "qh": (2.0, 20.0)}
 
 
 @requires_gpu
