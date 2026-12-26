@@ -574,41 +574,52 @@ def test_what_enters_the_top_level_falls_out_of_it(mp):
     assert np.abs((_column_water(c) + rain - before) / before)[inner].max() < 2e-3
 
 
+# Fall speeds (m/s) that 1 g/kg of each kind (0.1 g/kg of cloud ice) can have.
+FALL_SPEED = {"qi": (0.1, 1.5), "qs": (0.3, 2.5), "qg": (1.0, 12.0), "qh": (2.0, 20.0)}
+
+
 @requires_gpu
 @pytest.mark.gpu
 @pytest.mark.parametrize("mp", sorted({pair[0] for pair in PAIRS.values()} - {1, 3}))
 def test_ice_in_the_top_level_falls_out_of_it(mp):
-    """As above for each kind of ice the scheme lets fall, at -15 C: every one
-    has its own fall loop."""
+    """As above for each kind of ice the scheme lets fall, alone, at -15 C:
+    every one has its own fall loop.  The column is dry, so all water in the
+    level below fell there, also what sublimated since."""
     _skip_strict()
     from woof.core.microphysics import apply as apply_microphysics
     from woof.core.partial_nest_fall import FALLING, NUMBER_OF
     nest = falling_band(mp, mp, carry_fallout=True)
-    c, top = nest.child, nest.k - 1
+    c, top, dt = nest.child, nest.k - 1, float(nest.ccfg.dt)
     thb = c.thb if c.thb.ndim == 3 else c.thb[:, None, None]
-    c.thp[...] = 258.15 / (c.p / 1e5) ** 0.2857 - thb
-    for n in _water(c):
-        getattr(c, n)[...] = 0.0
+    phb = _host(c.phb if c.phb.ndim == 1 else c.phb[:, 20, 20])
+    depth = float(phb[top + 1] - phb[top]) / 9.81
+    inner = (slice(5, -5), slice(5, -5))
     kinds = [n for n in ICE if n in FALLING[mp]]
+    assert kinds
     for n in kinds:
-        getattr(c, n)[top] = 1e-3 if n != "qi" else 1e-4
+        c.thp[...] = 258.15 / (c.p / 1e5) ** 0.2857 - thb
+        for name in _water(c) + [m for m in NUMBER_OF[mp].values() if m]:
+            getattr(c, name)[...] = 0.0
+        for volume in ("qvolg", "qvolh"):
+            if getattr(c, volume, None) is not None:
+                getattr(c, volume)[...] = 0.0
+        amount = 1e-3 if n != "qi" else 1e-4
+        getattr(c, n)[top] = amount
         number = NUMBER_OF[mp].get(n)
         if number is not None:
-            getattr(c, number)[top] = NUMBER_PER_MASS[mp][n] * getattr(c, n)[top]
-    if getattr(c, "qvolg", None) is not None:
-        c.qvolg[top] = c.qg[top] / 500.0
-    if getattr(c, "qvolh", None) is not None:
-        c.qvolh[top] = c.qh[top] / 800.0
-    before = _column_water(c)
-    apply_microphysics(c, nest.ccfg, float(nest.ccfg.dt))
-    inner = (slice(5, -5), slice(5, -5))
-    for n in kinds:
-        q = _host(getattr(c, n))
-        assert q[top - 1][inner].min() > 0.0, n
-        if n != "qi":
-            assert q[top - 1][inner].min() > 1e-3 * q[top][inner].max(), n
-    rain = _host(c._scratch["mp_rainnc"])
-    assert np.abs((_column_water(c) + rain - before) / before)[inner].max() < 2e-3
+            getattr(c, number)[top] = NUMBER_PER_MASS[mp][n] * amount
+        if n == "qg" and getattr(c, "qvolg", None) is not None:
+            c.qvolg[top] = amount / 500.0
+        if n == "qh" and getattr(c, "qvolh", None) is not None:
+            c.qvolh[top] = amount / 800.0
+        before, rained = _column_water(c), _host(c._scratch["mp_rainnc"]).copy()
+        apply_microphysics(c, nest.ccfg, dt)
+        below = sum(_host(getattr(c, name))[top - 1][inner] for name in _water(c))
+        speed = below / amount * depth / dt
+        slow, fast = FALL_SPEED[n]
+        assert slow < speed.min() and speed.max() < fast, (n, speed.min(), speed.max())
+        rain = _host(c._scratch["mp_rainnc"]) - rained
+        assert np.abs((_column_water(c) + rain - before) / before)[inner].max() < 2e-3, n
 
 
 @requires_gpu
