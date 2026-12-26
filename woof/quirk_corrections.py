@@ -668,7 +668,7 @@ def keep_checkpoint_corrections(experiment, restart):
         return experiment
     from pathlib import Path
 
-    from woof.io.restart import read_restart_header
+    from woof.io.restart import read_restart_header, tree_restart_members
     try:
         header = read_restart_header(Path(restart))
         parts = header.get("experiment_fingerprint_components") or {}
@@ -678,8 +678,9 @@ def keep_checkpoint_corrections(experiment, restart):
             stored = {int(d["grid_id"]): d["run"] for d in identity["domains"]}
         elif len(experiment.domains) == 1:
             stored = {experiment.domains[0].grid_id: header["config"]}
-        else:
-            return experiment
+        else:  # a nested `woof run`: each domain's file holds its own
+            stored = {gid: read_restart_header(member)["config"]
+                      for gid, member in tree_restart_members(restart).items()}
     except (OSError, ValueError, KeyError, TypeError):
         # The restart guard reads the same file and names what is wrong.
         return experiment

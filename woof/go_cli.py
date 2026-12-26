@@ -5617,11 +5617,14 @@ def _setting_differences(config: Path, recorded: dict) -> list[str] | None:
     from woof.quirk_corrections import RESUME_KEPT_KEYS
 
     try:
-        launched = _json_document(experiment_config_document(load_experiment(config)))
+        experiment = load_experiment(config)
+        launched = _json_document(experiment_config_document(experiment))
     except Exception:  # noqa: BLE001 - the run plan refuses it in its own words
         return None
     ran, now = _flat_settings(_json_document(recorded)), _flat_settings(launched)
     absent = "(not set)"
+    named = {f"domains[{index}].run.{key}" for index, dc in enumerate(experiment.domains)
+             for grid, key in experiment.set_corrections if grid == dc.grid_id}
     return [f"{key}: the run had {ran.get(key, absent)!r}, {config.name} has "
             f"{now.get(key, absent)!r}"
             for key in sorted(set(ran) | set(now))
@@ -5629,8 +5632,10 @@ def _setting_differences(config: Path, recorded: dict) -> list[str] | None:
             # The runner checks this against the checkpoint itself, which can differ
             # from the plan (partial_nest_fall.keep_checkpoint_fallout).
             and not key.endswith(".partial_nest.carry_fallout")
-            # Likewise a correction newer than the run (quirk_corrections.keep_checkpoint_corrections).
-            and not (key not in ran and key.rpartition(".")[2] in RESUME_KEPT_KEYS)]
+            # Likewise a correction newer than the run (quirk_corrections.keep_checkpoint_corrections),
+            # unless this configuration names it: the run's own copy is what gets loaded.
+            and not (key not in ran and key not in named
+                     and key.rpartition(".")[2] in RESUME_KEPT_KEYS)]
 
 
 def _bundle_authority_candidates(prepared: Path, plan: dict, options: dict,
