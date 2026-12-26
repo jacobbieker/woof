@@ -88,3 +88,21 @@ def test_rank_checkpoint_clock_between_frames(tmp_path):
     restored = pickle.loads(path.read_bytes())
     assert restored["valid_time"] == "2026-11-18_06:00:30"
     assert restart.validate(restored, expected=expected, schedule=schedule, rank_count=2) == 1
+
+
+def test_the_moisture_rule_is_left_to_the_ranks_backends():
+    """A checkpoint of either MAVAIL rule passes this check (the backend goes on with its rule or refuses it by name);
+    another land input still does not."""
+    def receipt(table, thermal="a"):
+        names = ["mavail", "thermal_inertia"] if table else ["thermal_inertia"]
+        return {"surface_inputs": {
+                    "inputs": {name: {"sha256": thermal if name == "thermal_inertia" else "m"} for name in names},
+                    "required": [{"keyword": name} for name in names]},
+                "sealed_host_contract_audit": {
+                    "identity_sha256": "with" if table else "without", "surface_inputs": names, "n_columns": 10,
+                    "host_array_bytes": 140 if table else 100,
+                    **({"identity_sha256_without_mavail": "without"} if table else {})}}
+    old = restart._without_mavail(receipt(False))
+    assert restart._without_mavail(receipt(True)) == old == receipt(False)
+    assert restart._without_mavail(receipt(True, thermal="b")) != old
+    assert restart._without_mavail({"init": "x"}) == {"init": "x"}
