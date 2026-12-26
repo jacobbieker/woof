@@ -2537,7 +2537,12 @@ _MY2_OPEN_TOP = (
      "    for (int k = 0; k <= nz; ++k) { VVQ[k] = 0.0f; VVN[k] = 0.0f; }\n"),
     ("            size_t o = (size_t)k * st, o1 = (size_t)(k + 1) * st;\n",
      "            size_t o = (size_t)k * st;\n"
-     "            size_t o1 = k + 1 < nz ? (size_t)(k + 1) * st : o;\n"),
+     "            size_t o1 = k + 1 < nz ? (size_t)(k + 1) * st : o;\n"
+     # A level's loss is divided by the gap above it: at the top the gap that
+     # goes on with the stretching of the two below.
+     "            float idz1 = k + 1 < nz || k == 0 ? iDZ[o1] : iDZ[o] * iDZ[o] / iDZ[o - st];\n"),
+    ("                    * iDZ[o1];\n", "                    * idz1;\n"),
+    ("NX[o] * VVN[k]) * iDZ[o1];\n", "NX[o] * VVN[k]) * idz1;\n"),
     ("NX[o] = fmaxf(epsN, NX[(size_t)kk * st]);",
      "NX[o] = fmaxf(epsN, kk < nz ? NX[(size_t)kk * st] : 0.0f);"),
     ("    int k = ktop_sedi;\n", "    int k = ktop_sedi + 1;\n"),
