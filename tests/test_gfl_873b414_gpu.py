@@ -233,7 +233,7 @@ def test_the_grid_cloud_gives_the_words_of_wrf_handed_the_same_cloud(key):
     surface = ("htop", "hbot", "xmb_shallow", "raincv", "pratec", "k22_shallow", "kbcon_shallow", "ktop_shallow")
     levels = ("gdc", "gdc2", "rthcuten", "rqvcuten", "rqccuten", "rqicuten", "rucuten", "rvcuten")
     moved = (data["zero_cloud" + gamma] != data["grid_cloud" + gamma]).any(axis=1)
-    assert moved.sum() == (31 if gamma else 32)
+    assert moved.sum() == 32
     for step in np.unique(data["itimestep"]):
         columns = np.flatnonzero(data["itimestep"] == step)
         shape = (columns.size, data["u"].shape[1])

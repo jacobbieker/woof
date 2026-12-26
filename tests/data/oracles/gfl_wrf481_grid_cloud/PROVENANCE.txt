@@ -12,7 +12,7 @@ columns.npz:
   grid_cloud   the same with module_cu_gfl_wrf.F90 reading qc3d and qi3d after line 181 instead of zeroing them; nothing
                else of WRF is changed. 32 of the 59 columns move.
   zero_cloud_glibc239, grid_cloud_glibc239   the same two linked without tgammaf_cr.c, so gamma() is glibc 2.39's
-               tgammaf, which strict numerics replay; 31 of the 59 columns move, and the gamma alone moves 36.
+               tgammaf, which strict numerics replay; 32 of the 59 columns move, and the gamma alone moves 36.
   Word order: htop hbot xmb_shallow raincv pratec k22_shallow kbcon_shallow ktop_shallow, then
   gdc gdc2 rthcuten rqvcuten rqccuten rqicuten rucuten rvcuten on 56 levels each.
-sha256 columns.npz a67946055056db296075bb99e77fd326e55db354f03fccc1d78a207adcc34684
+sha256 columns.npz 9d830f50d36cd70104146393024e08cecaf79dc094883074cfd4ed3b3ea40163
