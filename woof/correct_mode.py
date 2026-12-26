@@ -111,7 +111,7 @@ MY1  WRF 4.6.1's MYNN (and every MYNN-EDMF before NCAR/MYNN-EDMF f3c9d9e,
      MY1 as uncorrected; GSD MYNN 4.1 (gsd_41) adds the flux with its sign
      and does not carry it.
 
-FQ1-FQ13, FQ16-FQ23 and FQ26 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
+FQ1-FQ13, FQ16-FQ23 and FQ39 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
 ``woof_quirk_corrections``): corrections of WRF 4.7.1 arithmetic that
 contradicts itself, each with its own key.  Like the findings above they are
 on in correct mode and off in exact mode (and in a strict WRF process).
@@ -244,7 +244,7 @@ FQ23 Grell-Freitas scales the downdraft's mass-flux profile with a constant,
      finite constant gives the same one to rounding: the key takes
      a (a + 1) (a + 2) (a + 3) / 6 where WRF's is not finite, and nowhere
      else (``gf_thin_layer_downdraft``).
-FQ26 Grell-Freitas' deep scheme multiplies a column's mass flux by
+FQ39 Grell-Freitas' deep scheme multiplies a column's mass flux by
      (1 - f)^2, f the share of the cell its updraft fills, and undoes that
      below 6.5 km where the grid holds no cloud water or ice between the
      updraft's origin and the cloud top (module_cu_gfl_deep.F90,
@@ -667,7 +667,7 @@ CORRECTIONS: tuple[Correction, ...] = (
         carriers=(("cu_physics", (3,)),),
     ),
     Correction(
-        finding="FQ26",
+        finding="FQ39",
         keys=("gf_grid_cloud",),
         summary=(
             "Grell-Freitas reads the model's cloud water and ice where WRF's "
@@ -813,7 +813,7 @@ KEY_SCOPE: Mapping[str, tuple[str, tuple[int, ...]]] = {
     "nest_keeps_parent_ice": ("mp_physics", (1, 4)),
     # FQ23: Grell-Freitas' thin-layer downdraft.
     "gf_thin_layer_downdraft": ("cu_physics", (3,)),
-    # FQ26: the grid cloud Grell-Freitas reads.
+    # FQ39: the grid cloud Grell-Freitas reads.
     "gf_grid_cloud": ("cu_physics", (3,)),
     # MY2: the MYNN PBL, off wrf_461 (KEY_GENERATIONS).
     "mynn_column_mass": ("bl_pbl_physics", (5,)),

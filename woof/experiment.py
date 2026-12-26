@@ -384,7 +384,7 @@ _DOMAIN_RUN_OVERRIDES = (
     # Grell-Freitas' thin-layer downdraft (FQ23), on the same terms: a
     # [shared] value reaches the cu_physics == 3 domains only.
     "gf_thin_layer_downdraft",
-    # The grid cloud Grell-Freitas reads (FQ26), likewise.
+    # The grid cloud Grell-Freitas reads (FQ39), likewise.
     "gf_grid_cloud",
     # The umbrella over the opt-in quirk corrections (woof.quirk_corrections):
     # per domain like the corrections it turns on, each where its scheme runs.

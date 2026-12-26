@@ -222,7 +222,7 @@ def test_the_thin_layer_downdraft_changes_only_the_columns_wrf_loses(levels):
 @pytest.mark.gpu
 @pytest.mark.parametrize("key", ("zero_cloud", "grid_cloud"))
 def test_the_grid_cloud_gives_the_words_of_wrf_handed_the_same_cloud(key):
-    """RunConfig.gf_grid_cloud (FQ26): 4.8.1's scheme with its driver's qc3d = qi3d = 0 read from the model instead."""
+    """RunConfig.gf_grid_cloud (FQ39): 4.8.1's scheme with its driver's qc3d = qi3d = 0 read from the model instead."""
     cp = pytest.importorskip("cupy")
     from woof import wrf_exact
     from woof.core import gfl_873b414 as gfl

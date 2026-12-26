@@ -374,7 +374,7 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     assert names.index("wtddt")==names.index("opt_tdrn")+1
     names.remove("wtddt")
     from woof import correct_mode as _cm23
-    # The grid cloud Grell-Freitas reads (finding FQ26), appended.
+    # The grid cloud Grell-Freitas reads (finding FQ39), appended.
     assert names.pop() == "gf_grid_cloud"
     assert RunConfig.__dataclass_fields__["gf_grid_cloud"].default is _cm23.CORRECT_KEYS_DEFAULT
     assert RunConfig.__dataclass_fields__["gf_grid_cloud"].kw_only
@@ -1271,7 +1271,7 @@ def _check_frozen_defaults(actual):
     assert actual.pop("nest_keeps_parent_ice") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # Grell-Freitas' thin-layer downdraft (FQ23).
     assert actual.pop("gf_thin_layer_downdraft") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
-    # The grid cloud Grell-Freitas reads (FQ26).
+    # The grid cloud Grell-Freitas reads (FQ39).
     assert actual.pop("gf_grid_cloud") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # WDM7's conserving rain fall (FQ21).
     assert actual.pop("wdm7_rain_fall_conserves_water") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT

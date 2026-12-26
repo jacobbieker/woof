@@ -3235,7 +3235,7 @@ class RunConfig:
     # between the updraft's origin and the cloud top, and WRF's driver passes
     # it zero cloud water and ice, so no such column is ever scaled down.  True
     # passes the model's own; False is WRF's zeros.  Read where cu_physics = 3
-    # with cu_gf_version "gfl_873b414". Correct-mode finding FQ26: on by
+    # with cu_gf_version "gfl_873b414". Correct-mode finding FQ39: on by
     # default, off in physics.mode = 'exact'.
     gf_grid_cloud: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
@@ -11129,7 +11129,7 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             raise ConfigurationRefused(why)
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
-    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ26)
+    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ39)
     # are on by default and read only where their scheme runs (correct_mode.KEY_SCOPE,
     # KEY_GENERATIONS, KEY_UNREAD: YSU's not with BEP/BEM, MYNN's only at
     # wrf_461), so an unread one is inert, not refused.

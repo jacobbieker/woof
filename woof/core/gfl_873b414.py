@@ -43613,7 +43613,7 @@ _DOWNDRAFT_NORM_THIN = (_DOWNDRAFT_NORM + ' if (!(fabsf(fzu.value) <= 3.40282346
     'fzu = alpha2 * (alpha2 + 1.0e+0f) * (alpha2 + 2.0e+0f) * (alpha2 + 3.0e+0f) / 6.0e+0f;')
 
 
-#: The level fields a launch takes after FIELDS with ``grid_cloud`` (RunConfig.gf_grid_cloud, FQ26).
+#: The level fields a launch takes after FIELDS with ``grid_cloud`` (RunConfig.gf_grid_cloud, FQ39).
 CLOUD_FIELDS = ('qc3d', 'qi3d')
 
 

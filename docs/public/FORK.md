@@ -1332,8 +1332,8 @@ dicts).
 - `gf_grid_cloud` (the same scheme, WRF route and hex column route). Below
   6.5 km Grell-Freitas does less in smaller cells only where the grid already
   holds cloud, and WRF's driver passes it zero cloud water and ice, so there it
-  never does less. The option passes the model's own (finding FQ26; numbers in
-  PHYSICS.md). `--physics-correct-skip FQ26` turns it off on the hex route.
+  never does less. The option passes the model's own (finding FQ39; numbers in
+  PHYSICS.md). `--physics-correct-skip FQ39` turns it off on the hex route.
 - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).
   WRF's sixth-order filter removes the fraction `diff_6th_factor` of the
   2dx mode every step, so its damping per second goes as `1/dt` and the

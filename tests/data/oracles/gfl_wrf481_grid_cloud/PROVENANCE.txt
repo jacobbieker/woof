@@ -1,4 +1,4 @@
-Grell-Freitas-Li given the model's cloud (RunConfig.gf_grid_cloud, FQ26): 59 columns, words of WRF 4.8.1's own scheme.
+Grell-Freitas-Li given the model's cloud (RunConfig.gf_grid_cloud, FQ39): 59 columns, words of WRF 4.8.1's own scheme.
 
 Input: a WOOF forecast on a 4,579-cell regional MPAS mesh, 3.3 to 21 km cells, 55 levels, GFS start 2026-07-15 18 UTC
   (public), mp_thompson, MYNN, Noah, cu_physics = 3, ishallow = 0, step 18 s; steps 400, 500 and 600. Columns were

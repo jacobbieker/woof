@@ -34,7 +34,7 @@ every column of the tile, so no edge mask is applied.
 
 WRF's driver zeroes the grid cloud the deep scheme asks for (qc3d = qi3d = 0,
 module_cu_gfl_wrf.F90:180-181), and the scheme then takes its size factor as 1 in
-every cell under 6.5 km.  ``RunConfig.gf_grid_cloud`` (FQ26, on in correct mode)
+every cell under 6.5 km.  ``RunConfig.gf_grid_cloud`` (FQ39, on in correct mode)
 passes the model's cloud water and ice.
 
 Not carried by WRF v4.8.0's GFL:

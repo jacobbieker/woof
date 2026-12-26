@@ -262,7 +262,7 @@ MOVED = {
         {"gf_deep_rain_evaporation_booking", "cu_gf_version", "ysu_version",
          "ysu_surface_heat_exner",
          "gf_thin_layer_downdraft", "gf_grid_cloud"}),
-    # Correct-mode FQ26 (on by default).
+    # Correct-mode FQ39 (on by default).
     "gf_grid_cloud": (
         dict(cu_physics=3, bl_pbl_physics=1, sf_sfclay_physics=1,
              cudt_minutes=0.0, moist=True),
@@ -713,7 +713,7 @@ DEFAULT_OFF = frozenset({
     "nest_keeps_parent_ice",
     # Grell-Freitas' thin-layer downdraft (FQ23), absent unless cu_physics == 3.
     "gf_thin_layer_downdraft",
-    # The grid cloud Grell-Freitas reads (FQ26), likewise.
+    # The grid cloud Grell-Freitas reads (FQ39), likewise.
     "gf_grid_cloud",
     "rrtmg_spectral_output", "radtran_wavelengths",
     "radtran_interval_s", "radtran_umu", "radtran_phi",

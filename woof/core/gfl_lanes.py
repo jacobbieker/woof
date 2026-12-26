@@ -305,7 +305,7 @@ def _pointer_plus(scheme):
 
 
 #: WRF's driver zeroes the grid cloud the deep scheme reads (module_cu_gfl_wrf.F90:180-181); with ``grid_cloud``
-#: it copies the caller's fields 46 and 47 there (RunConfig.gf_grid_cloud, FQ26).
+#: it copies the caller's fields 46 and 47 there (RunConfig.gf_grid_cloud, FQ39).
 _CLOUD_ZERO = (('qc3d[S_1410 + D_6939] = 0.0f;', 'qc3d[S_1410 + D_6939] = workspace.grid_qc[S_1410 + D_6939];'),
                ('qi3d[S_1413 + D_6954] = 0.0f;', 'qi3d[S_1413 + D_6954] = workspace.grid_qi[S_1413 + D_6954];'))
 _WORKSPACE_LANE = 'char* bytes;unsigned long long bcapacity,bposition;unsigned int lane;'

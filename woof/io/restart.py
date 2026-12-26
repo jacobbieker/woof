@@ -3816,7 +3816,7 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # earlier header ran.
     if values.get("gf_thin_layer_downdraft", False) is False:
         values.pop("gf_thin_layer_downdraft", None)
-    # The grid cloud Grell-Freitas reads (FQ26): likewise.
+    # The grid cloud Grell-Freitas reads (FQ39): likewise.
     if values.get("gf_grid_cloud", False) is False:
         values.pop("gf_grid_cloud", None)
     # The opt-in resolved obstacles (woof.core.obstacles): every key at its

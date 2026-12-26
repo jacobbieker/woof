@@ -779,14 +779,14 @@ grids of 256 to 1,024. Off, and in exact mode, the column is NaN as
 in WRF. It is not a WRF namelist key; set it in the TOML.
 
 `gf_grid_cloud` (default `true` in correct mode, `false` in exact mode or
-with the correction umbrella off; finding FQ26) is a correction to the same
+with the correction umbrella off; finding FQ39) is a correction to the same
 scheme, per domain on the same terms. Grell-Freitas is meant to do less as
 the cell shrinks, and below 6.5 km only in a column where the grid itself
 holds cloud between the updraft's origin and the cloud top. WRF's driver
 passes it zero cloud water and ice, so below 6.5 km WRF never scales it down.
 With `true` it reads the model's cloud water and ice. Cells of 6.5 km or more
 do not change. On the hex column route turn it off with
-`--physics-correct-skip FQ26`. See the Grell-Freitas notes in
+`--physics-correct-skip FQ39`. See the Grell-Freitas notes in
 [PHYSICS.md](PHYSICS.md#cumulus-cu_physics). It is not a WRF namelist key; set
 it in the TOML.
 
@@ -1632,7 +1632,7 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 | `wdm7_rain_fall_conserves_water` | WDM7 (`mp_physics = 26`, `wdm7_version = "wrf_481"`) | FQ21 | the rain fall hands each level the rain the level above gave up, where WRF 4.8.1 caps it by what that level still holds and loses the rest |
 | `nest_keeps_parent_ice` | two-way Kessler nest (`mp_physics = 1`, `nested = true`) under Thompson (`mp_physics = 8`), or WSM5 nest (`mp_physics = 4`) under a parent with graupel or hail | FQ22 | the nest leaves the parent its ice, and the parent's microphysics is held on the columns the nest feeds back; off, the nest's zero ice is written over the parent's |
 | `gf_thin_layer_downdraft` | Grell-Freitas (`cu_physics = 3`, `cu_gf_version = "gfl_873b414"`) | FQ23 | Grell-Freitas scales the downdraft's profile with a constant that does not overflow where WRF's gamma function does and returns NaN tendencies on thin layers |
-| `gf_grid_cloud` | Grell-Freitas (`cu_physics = 3`, `cu_gf_version = "gfl_873b414"`) | FQ26 | the scheme reads the model's cloud water and ice where WRF's driver passes zeros, so it scales down with cell size below 6.5 km in columns the grid already clouds |
+| `gf_grid_cloud` | Grell-Freitas (`cu_physics = 3`, `cu_gf_version = "gfl_873b414"`) | FQ39 | the scheme reads the model's cloud water and ice where WRF's driver passes zeros, so it scales down with cell size below 6.5 km in columns the grid already clouds |
 | `diff_6th_rate_per_second` | sixth-order filter (`diff_6th_opt = 1, 2`) | FQ20 | the filter factor is the fraction removed per step at WRF's step guideline (6 s per km) and is composed over the run's `dt`, so the damping per second does not depend on `dt` (WRF's per-step fraction damps as `1/dt`) |
 
 A checkpoint resumes only under the arithmetic it was written with; a
