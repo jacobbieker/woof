@@ -129,6 +129,43 @@ def test_the_other_inputs_keep_vapour_non_negative_too(case):
 
 
 @pytest.mark.gpu
+def test_vapour_that_arrives_negative_is_filled_by_the_largest_condensate():
+    """Transport can hand the scheme negative vapour: one species that holds enough gives it back, with its heat."""
+    columns = _columns()
+    top, filled, empty = NZ - 1, slice(10, 40), slice(40, 70)     # nothing falls into the top level
+    for cells in (filled, empty):
+        for name in ("qc", "qr", "qi", "qs", "qg", "ni", "nr", "ns", "ng"):
+            columns[name][top, 0, cells] = 0.0
+        columns["th"][top, 0, cells] = 170.0 / columns["pii"][top, 0, cells]
+        columns["qv"][top, 0, cells] = -1e-6
+    for mass, number, part in (("qi", "ni", slice(10, 25)), ("qs", "ns", slice(25, 40))):
+        columns[mass][top, 0, part], columns[number][top, 0, part] = 1e-4, 1e4
+    wrf, limited = _run(columns, False, 20.0), _run(columns, True, 20.0)
+    assert (wrf["qv"][top, 0, filled] < 0).all()
+    assert (limited["qv"][top, 0, filled] >= 0).all()
+    # with no condensate there is nothing to give: WRF's words
+    assert (limited["qv"][top, 0, empty] < 0).all()
+    for name in SPECIES:
+        assert np.array_equal(limited[name][top, 0, empty].view(np.uint32), wrf[name][top, 0, empty].view(np.uint32)), name
+
+    def cell(state, name):
+        return state[name][top, 0, filled].astype(np.float64)
+    pii, before = cell(columns, "pii"), cell(columns, "th") * cell(columns, "pii")
+    warming = cell(limited, "th") * pii - before
+    latent = 3.15e6 - 2370 * before + 0.3337e6
+    given = cell(limited, "qv") - cell(columns, "qv")
+    assert (given >= 0.99e-6).all()
+    assert np.abs(1004.5 * warming + latent * given).max() < 0.03 * (latent * given).min()
+    mass = (columns["pres"] / (287 * columns["th"] * columns["pii"])).astype(np.float64) * DZ
+
+    def water(state, rain=0.0):
+        return ((sum(state[n].astype(np.float64) for n in ("qv", "qc", "qr", "qi", "qs", "qg")) * mass).sum(0)
+                + rain)[0, filled]
+    start = water(columns)
+    assert np.abs(water(limited, limited["rain"]) / start - 1).max() < 1e-6
+
+
+@pytest.mark.gpu
 @pytest.mark.parametrize("on", [True, False])
 def test_a_run_hands_the_correction_to_the_kernel(on, monkeypatch):
     """The limit is a launch argument; the run's setting must reach it."""
@@ -162,4 +199,5 @@ def test_the_same_holds_in_fast_numerics():
     """The production default: the battery pins strict, and fast lets the two variants contract differently."""
     from _numerics_child import run
     run(__file__, ["test_vapour_stays_non_negative_and_only_columns_that_went_negative_move",
-                   "test_the_other_inputs_keep_vapour_non_negative_too"], "fast", "0")
+                   "test_the_other_inputs_keep_vapour_non_negative_too",
+                   "test_vapour_that_arrives_negative_is_filled_by_the_largest_condensate"], "fast", "0")

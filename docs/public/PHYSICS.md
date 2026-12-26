@@ -565,9 +565,11 @@ that take more vapour than they hold again. There it scales nucleation and depos
 vapour the cell holds, with the ice and heat they make; crystal numbers are not
 scaled, as in WRF's own limiter. Rounding can still leave vapour a trace below
 zero, and the cell's largest condensate then gives that back. That step also fills
-vapour that arrived negative, for example from transport, where the condensate
-is enough; with less condensate it stays negative. No other cell is written, so
-columns whose processes never take more vapour than there is keep WRF's words. Exact
+vapour that arrived negative, for example from transport, where that one species
+holds enough; where it does not, vapour stays negative. No other cell is written, so
+columns whose processes never take more vapour than there is keep WRF's words.
+In WRF a trace of condensate (below 1e-8) that evaporates at the end of the step
+can hide such an overdraft; those cells are computed again too. Exact
 mode leaves the arithmetic as WRF has it.
 
 Goddard GCE (`mp_physics = 97`) is implemented but unverified. It carries
