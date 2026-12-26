@@ -646,18 +646,25 @@ ol1-4 at large and small scale) made by `woof.hex.ugwp_oro` with the generator
 `rw_hex_ugwp_oro`. That generator came only in the Linux helper archive, so on
 a source checkout, every Mac among them, such a run stopped with
 "rw_hex_ugwp_oro is not installed". Its source is now in `rust/ugwp-oro`,
-copied byte for byte from gpuwm-hex 0.4.14 (Apache-2.0; its crates.io
+copied byte for byte from gpuwm-hex 0.8.0 (Apache-2.0; its crates.io
 dependencies are MIT/Apache-2.0, listed in `rust/PROVENANCE.md`), and
 `pixi run build-bridges` builds it. It is host code (Rust, every core): no
 GPU and no backend difference. A build from source writes the published
-Linux helper's words: 51,240 of 51,240 on the x1.2562 mesh, and
+0.8.0 Linux helper's words: 53,802 of 53,802 on the x1.2562 mesh, and
 `components/hex/tests/test_ugwp_oro.py` holds them on a synthetic terrain.
 It reads the 30-arc-second GMTED2010 terrain the static already reads
-(`topo_gmted2010_30s`, from `woof fetch-geog`); no new dataset. The method is
-unchanged (`hex-ugwp-oro/1`, documented in
-`components/hex/docs/physics-suites.md`); it is not MPAS-A v8.4.2's own
-`init_atmosphere` method, and on coarse meshes its large-scale set is weaker
-than MPAS-A's.
+(`topo_gmted2010_30s`, from `woof fetch-geog`); no new dataset (its 2.5'
+terrain is block means of the same 30" terrain).
+
+Since 2026-12-26 the method is `hex-ugwp-oro/3` (gpuwm-hex 0.8.0), aligned
+with MPAS-A v8.4.2's `mpas_gsl_oro_data_lg_scale.F`: the large-scale set comes
+from unfiltered 2.5' terrain less the terrain the grid resolves, and the file
+gains `elvmax` (21 fields). This changes default GSL drag results on every
+mesh whose statistics woof makes. Files the old method (`hex-ugwp-oro/1`) made
+are detected by the method their header records and made anew; one named with
+`--orographic-statistics` is refused. The generator states its method
+(`made_as`) and a program of another method is refused. Details and the
+comparison with MPAS-A's own file are in `components/hex/docs/physics-suites.md`.
 
 ### A host (CPU) backend
 
