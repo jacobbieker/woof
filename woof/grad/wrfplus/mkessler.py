@@ -40,6 +40,7 @@ import numpy as np
 
 from woof.core.constants import CP, EP2, RHOWATER, SVP1, SVP2, SVP3, SVPT0, XLV
 
+from . import _fused
 from ._lintape import Tape
 from ._mode import base_only_active
 
@@ -293,11 +294,22 @@ def _satadj(T, xp, qv, qvd, qc, qcd, qr, qrd, tmp, tmpd, p, pd, pii, piid, rho, 
     return qv_new, qvd_new, qc_new, qcd_new, qr_new, qrd_new, tmp_new, tmpd_new
 
 
-def _record(T, xp, b, geom: MKGeometry, d=None):
+def nfall_max(xp, b, geom: MKGeometry) -> int:
+    """The largest ``nfall`` over the columns ``b`` (a host read), as
+    :func:`_record` computes it."""
+    return int(_smallstep(xp, b["qr"], b["rho"], 1.0 / b["dz8w"], geom.dt).max())
+
+
+def _record(T, xp, b, geom: MKGeometry, d=None, nmax=None):
     """The routine on the driver's columns ``b`` (base arrays), recording
     on ``T``: returns the outputs (base) and their tape variables.  ``d``
     holds the inputs' variables when a composite records the routine
-    (:mod:`woof.grad.wrfplus.physics`); new tape inputs otherwise."""
+    (:mod:`woof.grad.wrfplus.physics`); new tape inputs otherwise.
+    ``nmax``: :func:`nfall_max` of ``b`` when the caller has it (a graph
+    capture cannot read the card); read here otherwise.  The fused route
+    (:mod:`._fused`) runs the kernels instead and needs no ``nmax``."""
+    if _fused.active(xp):
+        return _fused_record(T, xp, b, geom, d)
     if d is None:
         d = {n: T.input(b[n].shape) for n in MK_ACTIVE}
     z = b["z"]
@@ -314,7 +326,9 @@ def _record(T, xp, b, geom: MKGeometry, d=None):
     q, qd = b["qr"], d["qr"]
     rain = xp.zeros_like(b["qr"][0])
     raind = T.lin(shape=rain.shape) if T.on else None
-    for n in range(1, int(nfall.max()) + 1):
+    if nmax is None:
+        nmax = int(nfall.max())
+    for n in range(1, nmax + 1):
         on = nfall >= n
         qn, qnd, r0, r0d = _rfall(T, xp, q, qd, b["rho"], d["rho"], rdzk, dtfall, geom.rhowater)
         q = xp.where(on[None], qn, q)
@@ -330,6 +344,76 @@ def _record(T, xp, b, geom: MKGeometry, d=None):
     out = {"th": th, "qv": qv, "qc": qc, "qr": q, "rainncv": rain}
     outd = {"th": thd, "qv": qvd, "qc": qcd, "qr": qd, "rainncv": raind}
     return d, out, outd
+
+
+#: the fused kernels' level bound: one block per column, a thread per
+#: level (nz rounded up to a warp multiple, at most a block's 1024)
+FUSED_NZ_LIMIT = 1024
+
+
+def _fused_rdzk(xp, z):
+    zl = z[:, -1, -1]
+    return xp.ascontiguousarray(
+        xp.concatenate([1.0 / (zl[1:] - zl[:-1]), 1.0 / (zl[-1:] - zl[-2:-1])]))
+
+
+def _fused_record(T, xp, b, geom: MKGeometry, d=None):
+    """:func:`_record` by the fused kernels (kernels/mkessler.cu): the base
+    outputs from ``mk_fwd`` now and, when ``T.on``, one custom statement
+    whose TL launches ``mk_fwd`` with the tangents and whose adjoint
+    launches ``mk_ad``.  Each block (a column, a thread per level) loops
+    its own column's ``nfall`` substeps, so nothing is read from the card."""
+    from .acoustic import _kernel
+    if d is None:
+        d = {n: T.input(b[n].shape) for n in MK_ACTIVE}
+    shape = tuple(int(s) for s in b["qr"].shape)
+    nz, cs = shape[0], shape[1:]
+    ncol = int(np.prod(cs))
+    if nz > FUSED_NZ_LIMIT:
+        raise ValueError(f"the fused modified Kessler takes nz <= {FUSED_NZ_LIMIT}, got {nz} "
+                         "(WOOF_WRFPLUS_FUSED_PHYSICS=0 takes the tape route)")
+    dtype = np.dtype(b["qr"].dtype)
+    nzp = -(-nz // 32) * 32
+    defines = (("MK_NZP", nzp),)
+    base = tuple(xp.ascontiguousarray(b[n]) for n in MK_ACTIVE + ("dz8w",))
+    base += (_fused_rdzk(xp, b["z"]),)
+    g = geom
+    consts = tuple(np.float64(v) for v in (g.dt, g.rhowater, g.xlv, g.cp, g.ep2, g.svp1,
+                                           g.svp2, g.svp3, g.svpt0))
+    grid, block = (ncol,), (nzp,)
+    fwd = _kernel("mkessler", "mk_fwd", dtype, defines)
+    dummy = xp.empty(1, dtype=dtype)
+
+    def new():
+        return [xp.empty(shape, dtype=dtype) for _ in MK_INOUT] + [xp.empty(cs, dtype=dtype)]
+
+    def launch(tang, outs, outd, nl, tl):
+        fwd(grid, block, base + tang + tuple(outs) + tuple(outd)
+            + (np.int32(nz), np.int32(ncol), np.int32(nl), np.int32(tl)) + consts)
+
+    outs = new()
+    launch((dummy,) * len(MK_ACTIVE), outs, (dummy,) * 5, 1, 0)
+    names = MK_INOUT + ("rainncv",)
+    out = dict(zip(names, outs))
+    if not T.on:
+        return d, out, dict.fromkeys(names)
+
+    def tl(dxs):
+        outd = new()
+        launch(tuple(xp.ascontiguousarray(a, dtype=dtype) for a in dxs), (dummy,) * 5, outd, 0, 1)
+        return outd
+
+    def ad(gs):
+        sh = [shape] * len(MK_INOUT) + [cs]
+        gs = tuple(xp.zeros(s, dtype=dtype) if a is None else xp.ascontiguousarray(a, dtype=dtype)
+                   for a, s in zip(gs, sh))
+        ins = [xp.empty(shape, dtype=dtype) for _ in MK_ACTIVE]
+        _kernel("mkessler", "mk_ad", dtype, defines)(
+            grid, block, base + gs + tuple(ins) + (np.int32(nz), np.int32(ncol)) + consts)
+        return ins
+
+    outd = T.custom([d[n] for n in MK_ACTIVE], [shape] * len(MK_INOUT) + [cs], tl, ad)
+    return d, out, dict(zip(names, outd))
 
 
 def _cols(traj, geom):

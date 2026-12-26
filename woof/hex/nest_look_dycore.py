@@ -1,6 +1,6 @@
 """``[hex_nests]`` sources both physics routes form from the hex dycore's own resident arrays.
 
-THE BREAKAGE THIS PREVENTS (WOOF owner canary run_9948508bd7cfdee3, 2026-10-29): the trigger
+THE BREAKAGE THIS PREVENTS (WOOF owner a trial run, 2026-10-29): the trigger
 table (``data/nest-trigger-fields.v1.json``) offers ``wmax`` (source ``w``), ``mucape``
 (``cape``) and ``uh25`` (``updraft_helicity_max``), and the WOOF Hex form offers Updraft and
 CAPE chips, but both routes passed ``refl10cm`` as their only source.  Every such table was
@@ -25,6 +25,9 @@ the trigger area's cells only:
   of each layer between 2 and 5 km above the ground.  Each look is its own value (no running
   maximum across looks: a look tests the storm it sees).
 
+Built with numpy instead of cupy, the class forms the same sources from host arrays (CAPE through
+:mod:`woof.hex.most_unstable_cape`, to rounding), so a table can be tried without a card.
+
 A route adds these to the sources it forms (``SOURCES``); the table's rows say which field
 reads which source, and nothing here branches on a field name.
 """
@@ -34,6 +37,8 @@ from __future__ import annotations
 from typing import Any, Mapping, Sequence
 
 import numpy as np
+
+from .most_unstable_cape import most_unstable_cape
 
 #: The trigger sources formed here from the dycore, on every physics route.
 SOURCES = ("w", "cape", "updraft_helicity_max")
@@ -72,6 +77,22 @@ def helicity_weights(mesh: Any, cells: np.ndarray, *, owned_cells: int) -> tuple
     return vertex.astype(np.int64), weight.astype(np.float32)
 
 
+def updraft_helicity(w: Any, zgrid: Any, vorticity: Any, vertex: Any, weight: Any, xp: Any = np) -> Any:
+    """2-5 km updraft helicity (m2/s2) of the columns ``w`` and ``zgrid`` (levels+1, columns) hold.
+
+    ``vorticity``: (levels, nVertices).  ``vertex``, ``weight``: :func:`helicity_weights` for the same columns."""
+
+    zeta = xp.zeros((int(vorticity.shape[0]), int(vertex.shape[0])), dtype=xp.float32)
+    for slot in range(int(vertex.shape[1])):
+        zeta += weight[:, slot][None, :] * vorticity[:, vertex[:, slot]]
+    above = zgrid - zgrid[0:1]
+    bottom = xp.maximum(above[:-1], 2000.0)
+    top = xp.minimum(above[1:], 5000.0)
+    mid_w = xp.maximum(0.5 * (w[:-1] + w[1:]), 0.0)
+    layer = mid_w * xp.maximum(zeta, 0.0) * xp.maximum(top - bottom, 0.0)
+    return layer.sum(axis=0).astype(xp.float32)
+
+
 class DycoreLookSources:
     """The dycore sources a trigger needs, formed on its look steps (see the module text)."""
 
@@ -93,7 +114,7 @@ class DycoreLookSources:
             vertex, weight = helicity_weights(mesh, self.cells_host, owned_cells=self.owned_cells)
             self._helicity = (cp.asarray(vertex), cp.asarray(weight))
         self._cape_module = None
-        if "cape" in self.needed:
+        if "cape" in self.needed and cp is not np:
             # Compiled at arm time, so a missing compiler or header fails before step 1.
             self._cape_module = self._module()
 
@@ -134,6 +155,13 @@ class DycoreLookSources:
         zgrid = atmosphere.vertical.zgrid
         nl = int(state.rho.shape[0])
         target = self._target("cape")
+        if self._cape_module is None:   # host arrays: no kernel to launch
+            cells = self.cells
+            target[cells], _ = most_unstable_cape(
+                state.rho_theta[:, cells] / state.rho[:, cells], state.scalars[self.qv_index][:, cells],
+                saved.exner[:, cells],
+                atmosphere.reference.pressure_base[:, cells] + saved.pressure_perturbation[:, cells])
+            return target
         rvord = np.float32(np.float32(461.6) / np.float32(287.0))
         function = self._cape_module.get_function("compute_diag")
         for start in range(0, int(self.cells.size), CAPE_CHUNK_COLUMNS):
@@ -172,20 +200,9 @@ class DycoreLookSources:
                 state.rho, state.rho_u, dt=float(driver.config.config_dt),
                 apvm_upwinding=float(getattr(driver.config, "config_apvm_upwinding", 0.0)),
                 normal_velocity=saved.normal_velocity, rk_step=3).vorticity
-        vertex, weight = self._helicity
-        nl = int(vorticity.shape[0])
-        zeta = cp.zeros((nl, int(self.cells.size)), dtype=cp.float32)
-        for slot in range(int(vertex.shape[1])):
-            zeta += weight[:, slot][None, :] * vorticity[:, vertex[:, slot]]
-        w = saved.vertical_velocity[:, self.cells]
-        z = atmosphere.vertical.zgrid[:, self.cells]
-        above = z - z[0:1]
-        bottom = cp.maximum(above[:-1], 2000.0)
-        top = cp.minimum(above[1:], 5000.0)
-        mid_w = cp.maximum(0.5 * (w[:-1] + w[1:]), 0.0)
-        layer = mid_w * cp.maximum(zeta, 0.0) * cp.maximum(top - bottom, 0.0)
         target = self._target("updraft_helicity_max")
-        target[self.cells] = layer.sum(axis=0).astype(cp.float32)
+        target[self.cells] = updraft_helicity(saved.vertical_velocity[:, self.cells],
+                                              atmosphere.vertical.zgrid[:, self.cells], vorticity, *self._helicity, cp)
         return target
 
 

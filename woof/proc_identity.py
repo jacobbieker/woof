@@ -29,6 +29,40 @@ from woof import linux_handles
 _KERNEL32 = None
 
 
+def group_has_live_member(pgid: int) -> bool:
+    """Whether process group ``pgid`` holds a process that has not exited (``ps``; state Z is exited)."""
+
+    try:
+        table = subprocess.run(["ps", "-A", "-o", "pgid=,stat="], capture_output=True, text=True,
+                               check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return True     # no process table to check: the caller's refusal stands
+    for row in table.splitlines():
+        fields = row.split()
+        if len(fields) == 2 and fields[0] == str(pgid) and not fields[1].startswith("Z"):
+            return True
+    return False
+
+
+def signal_group(pgid: int, signum: int) -> bool:
+    """``os.killpg``; False when the group has nothing left to signal.
+
+    macOS answers EPERM for a group whose members have all exited and are
+    not yet reaped, where Linux succeeds.  With a live member EPERM is a
+    real refusal and is raised.
+    """
+
+    try:
+        os.killpg(pgid, signum)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        if group_has_live_member(pgid):
+            raise
+        return False
+    return True
+
+
 def _kernel32():
     """A private kernel32 with its prototypes declared (the shared ``windll`` one is left as others set it)."""
 
@@ -242,9 +276,8 @@ def signal_process(record: Any, sig: int, *, tree: bool = False) -> bool:
             return False
         try:
             if tree and os.getpgid(pid) == pid:
-                os.killpg(pid, sig)
-            else:
-                os.kill(pid, sig)
+                return signal_group(pid, sig)
+            os.kill(pid, sig)
         except ProcessLookupError:
             return False
         return True

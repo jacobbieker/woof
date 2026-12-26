@@ -66,7 +66,7 @@ class FLGRadiation:
         from woof.core.rrtmg_legacy import legacy_cloud_fraction_flags, _DEGRAD, _DPD
         from woof.core.flg_cloud_fraction import cal_cldfra1
         from woof.core.swint import calendar_scalars
-        from woof.core.mynn_radiation import merge_mynn_bl_clouds, mynn_bl_cloud_active, wrf_itimestep
+        from woof.core.mynn_radiation import merge_mynn_bl_clouds, mynn_bl_cloud_active, wrf_itimestep, phase_elapsed
         nz,ny,nx = atmosphere['pressure'].shape
         ncol = ny*nx
         if self.latitude_deg.size != ncol:
@@ -91,7 +91,7 @@ class FLGRadiation:
             qi_bl=columns(fields['qi_bl']) if active else None,
             cldfra_bl=columns(fields['cldfra_bl']) if active else None,
             bl_pbl_physics=getattr(cfg,'bl_pbl_physics',0),icloud_bl=getattr(cfg,'icloud_bl',0),
-            itimestep=wrf_itimestep(state.elapsed_seconds,cfg.dt) if active else 1,
+            itimestep=wrf_itimestep(phase_elapsed(state),cfg.dt) if active else 1,
             bl_mynn_version=getattr(cfg,'bl_mynn_version','wrf_461'),temperature=temp if active else None)
         if cfg.shcu_physics == 5:
             from woof.core.column_cumulus import merge_column_cumulus_clouds
@@ -145,6 +145,10 @@ def flg_radiation_vram_bytes(ncol, nz):
     fixed = sum(v.size * 4 for v in tables.values()) + len(tables)*4 + (75+375)*4 + 8
     # Workspace, packed inputs, gas/control vectors, column outputs, adapter
     # carriers, geography and simultaneous mass/column packing temporaries.
-    words = scale*(nz+1)+bias + (12*nz+25) + 40 + (11*nz+8) + 1
+    # The workspace holds one launch of columns (flg_levels.launch_columns).
+    from woof.core.flg_levels import launch_columns
+    held = scale*(nz+1)+bias
+    fixed += launch_columns(ncol, held)*held*4
+    words = (12*nz+25) + 40 + (11*nz+8) + 1
     words += 4*nz+15+2 + 36*(nz+1)
     return int(fixed + ((int(ncol)+31)//32)*32*words*4)

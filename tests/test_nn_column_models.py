@@ -130,6 +130,57 @@ def test_load_column_model_refuses_unknown_backend(tmp_path):
         load_column_model(_artefact(tmp_path), backend="onnx")
 
 
+@pytest.mark.parametrize("torch_installed", [True, False])
+def test_auto_under_cuda_takes_cupy_without_torch(tmp_path, monkeypatch, torch_installed):
+    import woof.nn.models as models
+
+    class Stub:
+        def __init__(self, name):
+            self.backend = name
+
+    monkeypatch.setattr(models, "default_backend", lambda: "torch")
+    monkeypatch.setattr(models, "_torch_importable", lambda: torch_installed)
+    monkeypatch.setattr(models, "TorchColumnModel", lambda manifest, device=None: Stub("torch"))
+    monkeypatch.setattr(models, "CupyColumnModel", lambda manifest, device=None: Stub(f"cupy@{device}"))
+    model = load_column_model(_artefact(tmp_path), backend="auto")
+    assert model.backend == ("torch" if torch_installed else "cupy@None")
+    # A named backend is never substituted.
+    assert load_column_model(_artefact(tmp_path), backend="torch").backend == "torch"
+    if not torch_installed:
+        # The fallback keeps the device asked for: a CUDA ordinal goes to CuPy, a host device to NumPy.
+        assert load_column_model(_artefact(tmp_path), backend="auto", device="cuda:1").backend == "cupy@cuda:1"
+        assert load_column_model(_artefact(tmp_path), backend="auto", device="cpu").backend == "numpy"
+
+
+def test_cupy_runner_refuses_a_device_it_cannot_run_on():
+    import woof.nn.models as models
+
+    assert models._cuda_ordinal(None) is None and models._cuda_ordinal("cuda") is None
+    assert models._cuda_ordinal("cuda:2") == 2
+    for device in ("cpu", "mps", "cuda:x"):
+        with pytest.raises(models.ModelUnavailable, match="CUDA device"):
+            models._cuda_ordinal(device)
+
+
+def test_a_torch_that_fails_to_import_counts_as_absent(monkeypatch):
+    import builtins
+    import importlib.util
+
+    import woof.nn.models as models
+
+    real_import = builtins.__import__
+
+    def broken(name, *args, **kwargs):
+        if name == "torch":
+            raise OSError("libcudnn.so.9: cannot open shared object file")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a, **k: object() if name == "torch" else None)
+    monkeypatch.delitem(__import__("sys").modules, "torch", raising=False)
+    monkeypatch.setattr(builtins, "__import__", broken)
+    assert models._torch_importable() is False
+
+
 def test_mlx_runner_matches_reference(tmp_path):
     if importlib.util.find_spec("mlx") is None:
         pytest.skip("MLX is not installed (Apple silicon only)")

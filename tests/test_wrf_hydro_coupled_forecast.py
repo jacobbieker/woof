@@ -14,6 +14,7 @@ tests/test_wrf_hydro_coupled_parity.py.
 from __future__ import annotations
 
 import datetime
+import sys
 from types import SimpleNamespace
 
 import numpy as np
@@ -121,7 +122,6 @@ def test_more_than_one_domain_is_refused(monkeypatch):
 @pytest.mark.parametrize("cfg,match", [
     (dict(sf_surface_physics=3), "Noah"),
     (dict(sf_surface_physics=2, grid_id=2), "nest"),
-    (dict(sf_surface_physics=2, restart_interval_s=3600.0), "restart_interval_s = 0"),
     (dict(sf_surface_physics=2, sf_urban_physics=1), "urban"),
     (dict(sf_surface_physics=2, sf_surface_mosaic=1), "mosaic"),
     (dict(sf_surface_physics=4, use_adaptive_time_step=True), "adaptive"),
@@ -154,11 +154,11 @@ def test_the_routing_is_reached_only_through_its_opt_in(monkeypatch):
                      start_time=datetime.datetime(2020, 1, 1), dzs=[0.1, 0.3, 0.6, 1.0])
 
 
-def test_a_checkpoint_of_a_coupled_run_is_refused():
+def test_a_streamed_inventory_of_a_coupled_run_is_refused():
     from woof.io.restart import RestartManifestError, _driver_manifest
 
     with pytest.raises(RestartManifestError, match="WRF-Hydro"):
-        _driver_manifest(SimpleNamespace(wrf_hydro=object()))
+        _driver_manifest(SimpleNamespace(wrf_hydro=object()), streaming=True)
 
 
 def test_wrf_zs_is_real_exe_s():
@@ -192,9 +192,7 @@ def _coupled(tmp_path, nx=8, ny=6, **nl):
 
 @needs_optin
 @pytest.mark.parametrize("edit,match", [
-    (dict(channel_option=2, extra="compound_channel = .TRUE.\n"), "compound_channel"),
     (dict(sub=0, ov=0, gw=0), "rtFlag"),
-    (dict(extra="imperv_adj = 1\n"), "IMPERV_ADJ"),
     (dict(extra="GWBASESWCRT = 3\n"), "AGGFACTRT"),
     (dict(sub=0, ov=0, extra="GWBASESWCRT = 3\ngwsoilcpl = 1\n"), "gwsoilcpl"),
 ])
@@ -444,8 +442,11 @@ def test_a_short_coupled_forecast_through_the_driver(tmp_path, monkeypatch):
     assert (tmp_path / "out" / "frxst_pts_out.txt").is_file()
     manifest = _driver_manifest(driver, digest=True)
     assert "wrf_hydro" not in str(sorted(manifest))
+    carried = {k for k in _driver_manifest(driver) if k.startswith("wrf_hydro/")}
+    assert {"wrf_hydro/lsm/sfcheadrt", "wrf_hydro/routing/head_rt", "wrf_hydro/routing/cvol",
+            "wrf_hydro/routing/z_gw", "wrf_hydro/routing/lake_resht"} <= carried
     with pytest.raises(RestartManifestError, match="WRF-Hydro"):
-        _driver_manifest(driver)
+        _driver_manifest(driver, streaming=True)
     from woof.state_digest import canonical_state_digest
     assert "wrf_hydro/channel" not in seam.digest_arrays()
     clock = SimpleNamespace(dtbc_fp32=float(cfg.dt))
@@ -502,3 +503,251 @@ def test_a_lake_option_3_forecast_runs_its_hybrid_reservoir(tmp_path, monkeypatc
     ri = routing.reservoir_da.ri.get().reshape(1, -1)
     assert ri[0, 0] == 1 and ri[0, 6] >= 2          # a hybrid, with timeslice reads made
     assert np.isfinite(routing.channel.lakes.qlakeo.get()).all()
+
+
+# -- woof checkpoints of the coupled routing ---------------------------------
+def _oracle_case(tmp_path, variant, **edits):
+    """gen_coupled_inputs' case ``variant`` (the coupled oracle's) in tmp_path,
+    its hydro.namelist edited (``key=value``)."""
+    from woof import optin as _optin
+
+    oracle = _optin.optional_root() / "wrf_hydro" / "oracle"
+    if str(oracle) not in sys.path:
+        sys.path.insert(0, str(oracle))
+    import gen_coupled_inputs as g
+    import gen_restart_inputs as r
+
+    case = WRF_481.get(variant, variant)
+    g.write(tmp_path, case)
+    nl = tmp_path / "hydro.namelist"
+    nl.write_text(r._edit(nl.read_text(), **edits))
+    return g, case
+
+
+WRF_481 = {"reach481": "reach", "musk481": "musk", "reachda481": "reachda"}
+COUPLED_VARIANTS = ("", "da", "gw2d", "reach", "musk", "compound", "reachda", "imperv",
+                    "reach481", "musk481", "reachda481")
+
+
+def _routing(g, case, directory, out, variant):
+    from importlib import import_module
+
+    from woof.wrf_hydro_route import soil_centres
+
+    mod = import_module(optin.load("wrf_hydro").__name__ + ".coupled")
+    veg, sol = g.vegsoil(case)
+    nx, ny, _ = g.GRIDS[case]
+    return mod.WrfHydroCoupled(directory / "hydro.namelist", ix=nx, jx=ny,
+                               zs=soil_centres(g.DZS), vegtyp=veg, soltyp=sol,
+                               hydro_dt=g.HYDRO_DT, start=datetime.datetime(2020, 1, 1),
+                               output_dir=out,
+                               version="wrf_481" if variant in WRF_481 else "wrf_471")
+
+
+def _couple(c, g, case, n):
+    import cupy as cp
+
+    sm, sh, infx, sold = g.cycles(case)[n - 1]
+    nx, ny, _ = g.GRIDS[case]
+    c.exchange(smois=cp.asarray(sm), sh2o=cp.asarray(sh), infxsrt=cp.asarray(infx),
+               soldrain=cp.asarray(sold), sfcheadrt=cp.zeros((ny, nx), cp.float32),
+               tslb=cp.full((g.NSOIL, ny, nx), 285.0, cp.float32))
+
+
+def _outputs(directory):
+    return {p.name: p.read_bytes() for p in sorted(directory.iterdir())
+            if not p.name.endswith((".CHRTOUT_DOMAIN1", ".RTOUT_DOMAIN1"))} | {
+        p.name: _nc_words(p) for p in sorted(directory.iterdir())
+        if p.name.endswith((".CHRTOUT_DOMAIN1", ".RTOUT_DOMAIN1"))}
+
+
+def _nc_words(path):
+    import netCDF4
+
+    with netCDF4.Dataset(str(path)) as ds:
+        ds.set_auto_maskandscale(False)
+        return {k: np.asarray(v[...]).tobytes() for k, v in ds.variables.items()}
+
+
+@needs_optin
+@pytest.mark.gpu
+@requires_gpu
+@pytest.mark.parametrize("variant", COUPLED_VARIANTS)
+def test_a_resumed_routing_takes_the_words_of_one_never_stopped(tmp_path, variant):
+    """Four coupling cycles straight, against two, a checkpoint (host copies of
+    checkpoint_arrays and the metadata) into a routing built afresh, and two
+    more: every carried array, the clocks and counters, and every output
+    file (frxst_pts_out.txt, CHRTOUT/RTOUT, the HYDRO_RST files rst_dt = 2
+    writes) the same, word for word."""
+    import cupy as cp
+
+    g, case = _oracle_case(tmp_path / "dom", variant, rst_dt=2)
+    straight = _routing(g, case, tmp_path / "dom", tmp_path / "straight", variant)
+    for n in range(1, 5):
+        _couple(straight, g, case, n)
+    first = _routing(g, case, tmp_path / "dom", tmp_path / "split", variant)
+    for n in (1, 2):
+        _couple(first, g, case, n)
+    arrays = {k: cp.asnumpy(v) for k, v in first.checkpoint_arrays().items()}
+    meta = first.checkpoint_metadata()
+    resumed = _routing(g, case, tmp_path / "dom", tmp_path / "split", variant)
+    resumed.validate_checkpoint(meta, arrays)
+    resumed.restore_checkpoint(meta, arrays, cp.asarray)
+    for n in (3, 4):
+        _couple(resumed, g, case, n)
+    want, got = straight.checkpoint_arrays(), resumed.checkpoint_arrays()
+    assert set(want) == set(got)
+    for k in want:
+        assert cp.asnumpy(want[k]).tobytes() == cp.asnumpy(got[k]).tobytes(), k
+    assert straight.checkpoint_metadata() == resumed.checkpoint_metadata()
+    assert _outputs(tmp_path / "straight") == _outputs(tmp_path / "split")
+    assert any(p.name.startswith("HYDRO_RST.") for p in (tmp_path / "split").iterdir())
+
+
+@needs_optin
+@pytest.mark.gpu
+@requires_gpu
+@pytest.mark.parametrize("edit,match", [
+    (dict(channel_option=2), "channel_option"),
+    (dict(DTRT_CH=5), "dtrt_ch"),
+    (dict(rt_option=2), "rt_option"),
+])
+def test_a_routing_checkpoint_into_another_setup_is_refused_by_name(tmp_path, edit, match):
+    import cupy as cp
+
+    g, case = _oracle_case(tmp_path / "a", "")
+    c = _routing(g, case, tmp_path / "a", None, "")
+    _couple(c, g, case, 1)
+    arrays = {k: cp.asnumpy(v) for k, v in c.checkpoint_arrays().items()}
+    meta = c.checkpoint_metadata()
+    if "channel_option" in edit:
+        g2, case2 = _oracle_case(tmp_path / "b", "reach")
+    else:
+        g2, case2 = _oracle_case(tmp_path / "b", "", **edit)
+    other = _routing(g2, case2, tmp_path / "b", None, "")
+    with pytest.raises(ValueError, match=match):
+        other.validate_checkpoint(meta, arrays)
+    newer = _routing(g, case, tmp_path / "a", None, "reach481")
+    with pytest.raises(ValueError, match="version"):
+        newer.validate_checkpoint(meta, arrays)
+
+
+def _driver_run(tmp_path, monkeypatch, name, *, namelist=None, steps=0, version=None):
+    """A short Noah forecast through the driver, coupled to the synthetic
+    domain unless ``namelist`` is False."""
+    from test_physics_driver import _full_state
+    from woof import wrf_hydro_route as route
+    from woof.core.dycore import run_steps
+
+    if namelist is False:
+        monkeypatch.delenv(route.ENV_NAMELIST, raising=False)
+        monkeypatch.delenv(route.ENV_OUTPUT, raising=False)
+    else:
+        path = namelist or synthetic.write(tmp_path / f"dom-{name}", nx=8, ny=6, dxrt=500.0)
+        monkeypatch.setenv(route.ENV_NAMELIST, str(path))
+        monkeypatch.setenv(route.ENV_OUTPUT, str(tmp_path / f"out-{name}"))
+    if version is None:
+        monkeypatch.delenv(route.ENV_VERSION, raising=False)
+    else:
+        monkeypatch.setenv(route.ENV_VERSION, version)
+    state, cfg, driver = _full_state(nx=8, ny=6,
+                                     radiation_start_time=datetime.datetime(2020, 6, 1, 12))
+    if namelist is not False:
+        import cupy as cp
+
+        land = driver.fields["xland"].get() < 1.5
+        driver.wrf_hydro.planes["sfcheadrt"][...] = cp.asarray(
+            np.where(land, 20.0, 0.0).astype(np.float32))
+    if steps:
+        run_steps(state, cfg, steps)
+    return state, cfg, driver
+
+
+@needs_optin
+@pytest.mark.gpu
+@requires_gpu
+def test_a_coupled_forecast_resumed_from_a_checkpoint_is_word_for_word(tmp_path, monkeypatch):
+    """Six steps straight against three, a checkpoint, a resume in a fresh
+    process state and three more: the two final checkpoints are the same
+    archive, every array (the routing's under wrf_hydro/) and the header."""
+    from test_restart import _assert_restart_equal
+    from woof.core.dycore import run_steps
+    from woof.io import restart
+
+    state, cfg, _ = _driver_run(tmp_path, monkeypatch, "straight", steps=6)
+    straight = restart.write_restart(tmp_path / "straight.npz", state, cfg)
+    state2, cfg2, _ = _driver_run(tmp_path, monkeypatch, "split", steps=3)
+    middle = restart.write_restart(tmp_path / "middle.npz", state2, cfg2)
+    header = restart.read_restart_header(middle)
+    assert header["driver"]["wrf_hydro"]["routing"]["elapsed"] > 0
+    state3, cfg3, driver3 = _driver_run(tmp_path, monkeypatch, "split")
+    restart.restore_restart(middle, state3, cfg3)
+    run_steps(state3, cfg3, 3)
+    resumed = restart.write_restart(tmp_path / "resumed.npz", state3, cfg3)
+    _assert_restart_equal(resumed, straight)
+    with np.load(resumed, allow_pickle=False) as data:
+        assert any(k.startswith("wrf_hydro/routing/") for k in data.files)
+    a = (tmp_path / "out-straight" / "frxst_pts_out.txt").read_text()
+    b = (tmp_path / "out-split" / "frxst_pts_out.txt").read_text()
+    assert a == b and a
+
+
+@needs_optin
+@pytest.mark.gpu
+@requires_gpu
+def test_a_mismatched_resume_is_refused_by_name(tmp_path, monkeypatch):
+    from woof.io import restart
+
+    state, cfg, _ = _driver_run(tmp_path, monkeypatch, "a", steps=2)
+    coupled = restart.write_restart(tmp_path / "coupled.npz", state, cfg)
+    # the routing into a run without --wrf-hydro
+    state, cfg, _ = _driver_run(tmp_path, monkeypatch, "b", namelist=False)
+    with pytest.raises(restart.RestartMismatchError, match="not coupled to WRF-Hydro"):
+        restart.restore_restart(coupled, state, cfg)
+    # another WRF-Hydro tree
+    state, cfg, _ = _driver_run(tmp_path, monkeypatch, "c", version="wrf_471")
+    with pytest.raises(restart.RestartMismatchError, match="WRF-Hydro version"):
+        restart.restore_restart(coupled, state, cfg)
+    # another routing option
+    path = synthetic.write(tmp_path / "dom-d", nx=8, ny=6, dxrt=500.0, rt_option=2)
+    state, cfg, _ = _driver_run(tmp_path, monkeypatch, "d", namelist=path)
+    with pytest.raises(restart.RestartMismatchError, match="routing option rt_option"):
+        restart.restore_restart(coupled, state, cfg)
+    # an uncoupled checkpoint into a coupled run: refused, unless RESTART_FILE
+    state, cfg, _ = _driver_run(tmp_path, monkeypatch, "e", namelist=False, steps=2)
+    uncoupled = restart.write_restart(tmp_path / "uncoupled.npz", state, cfg)
+    state, cfg, _ = _driver_run(tmp_path, monkeypatch, "f")
+    with pytest.raises(restart.RestartMismatchError, match="carries no routing state"):
+        restart.restore_restart(uncoupled, state, cfg)
+    # ... unless the hydro.namelist restarts the routing from a HYDRO_RST file,
+    # as WRF restarts it
+    from importlib import import_module
+
+    restart_file = import_module(optin.load("wrf_hydro").__name__ + ".restart_file")
+    path = synthetic.write(tmp_path / "dom-g", nx=8, ny=6, dxrt=500.0)
+    _, _, driver = _driver_run(tmp_path, monkeypatch, "g", namelist=path)
+    restart_file.write(driver.wrf_hydro.routing, tmp_path / "dom-g" / "HYDRO_RST.g")
+    path.write_text(path.read_text().replace("RESTART_FILE = ''", "RESTART_FILE = 'HYDRO_RST.g'"))
+    state, cfg, driver = _driver_run(tmp_path, monkeypatch, "h", namelist=path)
+    assert driver.wrf_hydro.restarts_from_file()
+    start = driver.wrf_hydro.routing.start
+    restart.restore_restart(uncoupled, state, cfg)
+    # WRF-Hydro's clock starts at the resume time, as a WRF restart's does
+    elapsed = restart.read_restart_header(uncoupled)["elapsed_seconds"]
+    assert driver.wrf_hydro.routing.now() == start + datetime.timedelta(seconds=round(elapsed))
+
+
+@pytest.mark.gpu
+@requires_gpu
+def test_a_checkpoint_without_wrf_hydro_is_unchanged(no_hydro_env, tmp_path):
+    """No --wrf-hydro: no wrf_hydro/ array and no header entry."""
+    from test_physics_driver import _full_state
+    from woof.core.dycore import run_steps
+    from woof.io import restart
+
+    state, cfg, driver = _full_state()
+    run_steps(state, cfg, 1)
+    path = restart.write_restart(tmp_path / "plain.npz", state, cfg)
+    assert "wrf_hydro" not in restart.read_restart_header(path)["driver"]
+    with np.load(path, allow_pickle=False) as data:
+        assert not any(k.startswith("wrf_hydro") for k in data.files)

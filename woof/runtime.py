@@ -50,6 +50,7 @@ from typing import Mapping
 
 from woof.core.health_ledger import resident_receipt as _health_readback_receipt
 from woof.core.restart_request import RESTART_REQUEST_ENV, RestartRequest
+from woof.core.streaming import tile_pool_scope
 
 import numpy as np
 
@@ -78,6 +79,7 @@ from woof.ingest.preprocess_backend import (
 from woof.ingest.real import initialize_real, surface_fields_to_device
 from woof.ingest.land_state import land_state_context
 from woof.ingest.ruc_soil import preprocess_land_surface_soil
+from woof.ingest.sea_ice_obs import default_on_for as _default_sea_ice_for
 from woof.moisture_floor_receipt import (
     MOISTURE_FLOOR_BY_DOMAIN_KEY, moisture_floor_block,
     moisture_floor_field_names)
@@ -220,6 +222,10 @@ class RealCaseRunSummary:
     #: products (:func:`_hydro_run_receipts`), carried to the supervisor's
     #: success capsule for the reason ``moisture_floor_receipts`` is.
     hydro_receipts: Mapping[str, object] | None = None
+    devices_receipt: Mapping[str, object] | None = None
+    #: What the ``--nn`` column seat did, as its close reported it (counts
+    #: included); None without ``--nn``.
+    nn_column_seat: Mapping[str, object] | None = None
 
 
 @dataclass(frozen=True)
@@ -259,6 +265,10 @@ class ExperimentRunSummary:
     hydro_receipts: Mapping[str, object] | None = None
     ensemble_manifest: Path | None = None
     ensemble_manifest_sha256: str | None = None
+    devices_receipt: Mapping[str, object] | None = None
+    #: What the ``--nn`` column seat did, as its close reported it (counts
+    #: included); None without ``--nn``.
+    nn_column_seat: Mapping[str, object] | None = None
 
 
 #: Environment switch that turns the trajectory-digest instrumentation off.
@@ -437,6 +447,12 @@ def _emit_front_door_capsule(outdir, *, emission_site: str, exp,
     return capsule, floors
 
 
+def _nn_receipts(receipt) -> dict[str, object]:
+    """The ``--nn`` seat's entry in a capsule's or report's receipts; empty
+    without ``--nn``."""
+    return {} if receipt is None else {"nn_column_seat": receipt}
+
+
 def _hydro_run_receipts(hydro_receipt) -> dict[str, object]:
     """The hydro decision, cost and products this route's receipts state.
 
@@ -465,6 +481,11 @@ def _hydro_run_receipts(hydro_receipt) -> dict[str, object]:
 
 
 RUNTIME_REPORT_SCHEMA = "gpuwm-runtime-run-report.v1"
+
+
+def _smag_rung_report() -> dict:
+    from woof.core.smag_rows import report_entry
+    return report_entry()
 
 
 def _write_runtime_report(outdir: Path, exp: ExperimentConfig, summary, *,
@@ -496,10 +517,22 @@ def _write_runtime_report(outdir: Path, exp: ExperimentConfig, summary, *,
         "wrfout_count": len(summary.wrfout_paths),
         "timing_seconds": {"total": float(wall_seconds)},
         "health": health,
+        # The lower memory rung a forecast over its card ran at; no key
+        # at the full one.
+        **_smag_rung_report(),
         **(dict(summary.hydro_receipts) if summary.hydro_receipts else {}),
+        **({"devices": summary.devices_receipt}
+           if getattr(summary, "devices_receipt", None) else {}),
+        **_nn_receipts(getattr(summary, "nn_column_seat", None)),
         # The ocean each domain ran, in words, every run (door item 6).
         "ocean": domains_ocean_receipt(domain.run for domain in exp.domains),
     }
+    # The opt-in step timer's table (WOOF_STEP_TIMING).  None, and no key,
+    # unless the switch was on for this run.
+    from woof.core.step_timer import run_receipt as _step_timing_receipt
+    step_timing = _step_timing_receipt()
+    if step_timing is not None:
+        report["step_timing"] = step_timing
     path = Path(outdir) / "report.json"
     tmp = path.with_name(f".report.json.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(report, indent=2, default=str) + "\n")
@@ -1095,6 +1128,7 @@ def _initialize_real_case_physics(
         vegfra=vegfra, tmn=soil.deep_soil_temperature,
         xice=soil.xice, snow=soil.snow_water, snow_depth=soil.snow_depth,
         sst=soil_fields.get("SST", soil.tsk),
+        lake_input_skin=soil_fields.get("SKINTEMP"),
         glw=constant_glw_wm2,
         radiation=radiation,
         radiation_start_time=start_time, radiation_latitude=lat,
@@ -1494,6 +1528,7 @@ def prepare_real_case(cfg: RunConfig, *, grid, geog_root,
         # land_state.py: HRRR's RUC soil for a RUC run over CONUS).
         land_state=land_state_context(
             grid, getattr(initial_met, "valid_time", times[0])),
+        observed_sea_ice=_default_sea_ice_for(cfg),
         route=_WATER_ROUTE)
     # The model's SST carrier: the forcing's SST, with TSK on every water
     # cell the source leaves without one (real.exe's no-SST rule), for
@@ -1783,7 +1818,7 @@ def _child_radiation_adapter(exp: ExperimentConfig, data: CaseDataConfig,
 def prepare_child_case(initialized, child_dc, *, exp: ExperimentConfig,
                        data: CaseDataConfig, forcing_times,
                        radiation_workspace=None,
-                       radiation_parent=None) -> PreparedRealCase:
+                       radiation_parent=None, center_lat=None) -> PreparedRealCase:
     """Attach one child's per-domain physics driver after T12 init.
 
     T12 returns the WRF-order atmospheric/static/Noah setup products.  This
@@ -1832,11 +1867,13 @@ def prepare_child_case(initialized, child_dc, *, exp: ExperimentConfig,
     from woof.core.landuse import surface_leaf_area
     lai = surface_leaf_area(cfg, static["LAI12M"], domain_start_time)
     lat, lon = initialized.grid.latlon_mass()
+    if center_lat is None:
+        center_lat = getattr(initialized.grid, "cen_lat", None)
     radiation = _child_radiation_adapter(
         exp, data, dc, state, lat, lon,
         radiation_workspace=radiation_workspace,
         radiation_parent=radiation_parent,
-        center_lat=getattr(initialized.grid, "cen_lat", None))
+        center_lat=center_lat)
     geog_selection = GeogSelection.from_case_data(
         data, domain_id=dc.grid_id)
     if getattr(state, "chem", None) is not None:
@@ -1851,7 +1888,7 @@ def prepare_child_case(initialized, child_dc, *, exp: ExperimentConfig,
         soil_type=static["SCT_DOM"],
         landmask=static["LANDMASK"], snow=soil.snow_water, xice=soil.xice,
         valid_time=domain_start_time,
-        cen_lat=float(getattr(initialized.grid, "cen_lat", np.mean(lat))),
+        cen_lat=float(np.mean(lat) if center_lat is None else center_lat),
         mminlu=str(landuse_attrs["MMINLU"]),
         iswater=int(landuse_attrs["ISWATER"]),
         islake=int(landuse_attrs["ISLAKE"]),
@@ -1876,6 +1913,7 @@ def prepare_child_case(initialized, child_dc, *, exp: ExperimentConfig,
         ivgtyp=static["LU_INDEX"], isltyp=static["SCT_DOM"],
         vegfra=vegfra, tmn=soil.deep_soil_temperature,
         xice=soil.xice, snow=soil.snow_water, snow_depth=soil.snow_depth,
+        lake_input_skin=initialized.horizontal.fields.get("SKINTEMP"),
         glw=declared_constant_glw(exp),
         radiation=radiation, radiation_start_time=exp.start_time,
         radiation_latitude=lat, radiation_longitude=lon,
@@ -1943,7 +1981,8 @@ def rebuild_child_driver_from_land_state(*, exp: ExperimentConfig,
                                          data: CaseDataConfig, model,
                                          initialized, child_dc, parent_node,
                                          land, landuse_attrs=None,
-                                         radiation_factory=None, center_lat=None) -> float:
+                                         radiation_factory=None, center_lat=None,
+                                         shared_radiation_workspace=True) -> float:
     """Rebuild one child's physics driver over a supplied land state.
 
     The operation both mid-run child events need, and the reason they can
@@ -2007,8 +2046,18 @@ def rebuild_child_driver_from_land_state(*, exp: ExperimentConfig,
         parent_physics = getattr(parent_node.state, "physics", None)
         radiation = _child_radiation_adapter(
             exp, data, child_dc, state, lat, lon,
+            # One split slab of a newborn steps on its own card, in its
+            # own rank thread, at the same time as the other slabs.  The
+            # tree's one chunk workspace lives on the first card and is
+            # shared only because resident domains step one after another:
+            # two slabs radiating at once wrote into each other's chunks
+            # across the bridge (a 1505 x 1135 x 118 d04 split over two
+            # RTX PRO 6000 reached a 407 K skin after its first step and a
+            # non-finite surface by its third minute).  A slab's adapter
+            # allocates its own chunk buffers on its own card.
             radiation_workspace=(
-                model._activation_context or {}).get("radiation_workspace"),
+                (model._activation_context or {}).get("radiation_workspace")
+                if shared_radiation_workspace else None),
             radiation_parent=(None if parent_physics is None
                               else parent_physics.radiation_callable),
             center_lat=(getattr(grid, "cen_lat", None)
@@ -2059,7 +2108,7 @@ def rebuild_child_driver_from_land_state(*, exp: ExperimentConfig,
         vegfra=vegfra, tmn=static["TMN"],
         xice=land.get("xice", 0.0), snow=land.get("snow", 0.0),
         snow_depth=land.get("snowh", 0.0),
-        sst=land.get("tsk"),
+        sst=land.get("tsk"), lake_state_carried=True,
         glw=declared_constant_glw(exp),
         cam_ozone=cam, radiation=radiation, radiation_start_time=exp.start_time,
         radiation_latitude=lat, radiation_longitude=lon,
@@ -2101,6 +2150,31 @@ def rebuild_child_driver_from_land_state(*, exp: ExperimentConfig,
     # first step instead, as a nest born at t = 0 does (itimestep == 1).
     driver.force_radiation_next_step = True
     return _time.perf_counter() - started
+
+
+#: The radiation-carrier block of a move with no overlap.  Nothing is
+#: carried -- a carrier on ground the nest never held has no donor column
+#: -- and none is needed: the rebuilt driver is marked to call radiation
+#: on its first step (``force_radiation_next_step``), so every carrier is
+#: produced before the land surface consumes it, as on a newborn nest.
+NEW_PLACEMENT_CARRIERS_RECEIPT = {
+    "restored": False,
+    "new_placement": True,
+    "reason": ("no overlap: no carrier is carried; the rebuilt driver calls "
+               "radiation on its first step, before the land surface "
+               "consumes any carrier"),
+}
+
+
+def _donor_fill_counts(fill, new_dc) -> dict:
+    """A move's donor-fill counts, or the no-overlap statement."""
+    if fill is not None:
+        return dict(fill.counts)
+    cells = int(new_dc.run.nx) * int(new_dc.run.ny)
+    return {"strip_cells": cells, "overlap_cells": 0,
+            "land_donor_filled": 0, "water_donor_filled": 0,
+            "class_fallback_filled": 0,
+            "parent_interpolated": cells}
 
 
 class RealRelocationChildPreparer:
@@ -2257,9 +2331,18 @@ class RealRelocationChildPreparer:
         plan = self._plan_override
         self._plan_override = None
         static = initialized.static_fields
-        staged = stage_relocation_continuation(captured, new_dc, static, plan=plan, parent_node=parent_node)
+        staged = stage_relocation_continuation(
+            captured, new_dc, static, plan=plan, parent_node=parent_node,
+            parent_land=lambda: self._parent_land(new_dc, parent_node, static))
         plan, statics_verdict, fill, moved = (
             staged.plan, staged.statics_verdict, staged.fill, staged.land)
+        # No overlap: a new placement.  The land state above is the
+        # parent's; no per-column continuation is restored, so the rebuilt
+        # driver keeps its own initialization as a newborn nest's does
+        # (new_placement_continuation), with the domain's clocks carried,
+        # and the accumulators follow the archive's rule for ground the
+        # nest has not held.
+        new_placement = staged.new_placement
 
         driver_seconds = self._rebuild_driver(
             initialized, new_dc, parent_node, moved)
@@ -2282,6 +2365,10 @@ class RealRelocationChildPreparer:
             plan, ring, parent_node, new_dc)
         shifted = shift_continuation(continuation_capture, plan, strip=strip,
                                      ring=ring)
+        if new_placement:
+            from woof.core.physics_continuation import (
+                new_placement_continuation)
+            shifted = new_placement_continuation(shifted)
         new_state = getattr(initialized, "state", None)
         new_driver = getattr(new_state, "physics", None)
         from woof.tc.receipt import restore_cost
@@ -2306,7 +2393,9 @@ class RealRelocationChildPreparer:
         # move.  Without this the first surface call after a move met a
         # ledger with no producer for GLW and refused (2026-08-24).
         carrier_capture = captured.get("carriers") or {}
-        if new_state is not None and new_driver is not None:
+        if new_placement:
+            carriers = NEW_PLACEMENT_CARRIERS_RECEIPT
+        elif new_state is not None and new_driver is not None:
             carriers = restore_carriers(
                 new_driver,
                 shift_carriers(carrier_capture.get("fields") or {}, plan,
@@ -2330,8 +2419,13 @@ class RealRelocationChildPreparer:
                 "within_one_ulp": statics_verdict.get(
                     "within_one_ulp", {}),
                 "pass": statics_verdict["pass"],
+                **({"reason": statics_verdict["reason"]}
+                   if new_placement else {}),
             },
-            "donor_fill": dict(fill.counts),
+            "donor_fill": _donor_fill_counts(fill, new_dc),
+            **({"new_placement": True,
+                "land_from_parent": staged.parent_land_receipt}
+               if new_placement else {}),
             "fields_moved": sorted(moved),
             "fields_absent": sorted(
                 set(surface_continuation_fields(new_dc.run))
@@ -2372,7 +2466,9 @@ class RealRelocationChildPreparer:
             prepare.precipitation_archive = {}
             return prepare
         staged = stage_relocation_continuation(
-            captured, new_dc, footprint.static_fields, plan=override, parent_node=parent_node)
+            captured, new_dc, footprint.static_fields, plan=override, parent_node=parent_node,
+            parent_land=lambda: self._parent_land(
+                new_dc, parent_node, footprint.static_fields))
         scalars = captured.get("scalar_carriers")
         if scalars is None:
             raise RelocationRefusal("window reconstruction requires canonical streamed scalar carriers")
@@ -2384,8 +2480,15 @@ class RealRelocationChildPreparer:
             staged.plan, ring, parent_node, new_dc)
         shifted = shift_continuation(continuation_capture, staged.plan,
                                      strip=strip, ring=ring)
+        if staged.new_placement:
+            from woof.core.physics_continuation import (
+                new_placement_continuation)
+            shifted = new_placement_continuation(shifted)
         radiation = captured.get("carriers") or {}
-        radiative_fields = shift_carriers(radiation.get("fields") or {}, staged.plan, staged.fill)
+        # No overlap: no carrier is carried (there is no donor column); the
+        # rebuilt driver calls radiation on its first step, as a newborn.
+        radiative_fields = ({} if staged.new_placement else shift_carriers(
+            radiation.get("fields") or {}, staged.plan, staged.fill))
         lat, _ = footprint.grid.latlon_mass()
         center_lat = float(getattr(footprint.grid, "cen_lat", np.mean(lat)))
         cfg = new_dc.run
@@ -2394,6 +2497,10 @@ class RealRelocationChildPreparer:
             sy, sx = window
             result = {}
             for name, value in values.items():
+                if value.ndim < 2:
+                    # Every slab restores the same domain clock or calendar.
+                    result[name] = value
+                    continue
                 ny, nx = value.shape[-2:]
                 if ny not in (cfg.ny, cfg.ny+1) or nx not in (cfg.nx, cfg.nx+1):
                     raise RelocationRefusal(f"continuation {name} has unsupported window shape {value.shape}")
@@ -2412,11 +2519,16 @@ class RealRelocationChildPreparer:
             from woof.tc.receipt import restore_cost
             restore_cost(driver, captured.get("tc_cost"))
             continuation = restore_continuation(state, driver, crop(shifted, window))
-            carriers = restore_carriers(driver, crop(radiative_fields, window), radiation.get("contract"))
+            carriers = (NEW_PLACEMENT_CARRIERS_RECEIPT if staged.new_placement
+                        else restore_carriers(driver, crop(radiative_fields, window),
+                                              radiation.get("contract")))
             set_carrier_scalars(state, scalars)
             self.last_receipt = {
                 "overlap_statics": staged.statics_verdict,
-                "donor_fill": dict(staged.fill.counts),
+                "donor_fill": _donor_fill_counts(staged.fill, new_dc),
+                **({"new_placement": True,
+                    "land_from_parent": staged.parent_land_receipt}
+                   if staged.new_placement else {}),
                 "fields_moved": sorted(staged.land),
                 "accumulators_reinitialized": False,
                 "physics_continuation": continuation,
@@ -2437,6 +2549,44 @@ class RealRelocationChildPreparer:
             exp=self.exp, data=self.data, model=self.model,
             initialized=initialized, child_dc=new_dc,
             parent_node=parent_node, land=moved, center_lat=center_lat)
+
+    def _landuse_attrs(self, new_dc, static) -> dict:
+        """The land-use identity the driver rebuild binds (case route)."""
+        del static
+        return GeogSelection.from_case_data(
+            self.data, domain_id=int(new_dc.grid_id)).landuse_global_attrs()
+
+    def _parent_land(self, new_dc, parent_node, static) -> dict:
+        """The child's land state interpolated from its live parent.
+
+        The newborn-nest operator
+        (:func:`woof.ingest.nest_spawn_init.spawn_land_state_from_parent`),
+        used when a move shares no ground with the old footprint, so there
+        is no donor column to fill from.  The parent's land-use categories
+        are those it STANDS ON now: a parent that moved in this same event
+        (the mover, above a re-initialised descendant) carries its rebuilt
+        footprint's statics on the node, because its prepared-case record
+        is refreshed only after the whole subtree is rebuilt.
+        """
+        from woof.core.nest_relocation import RelocationRefusal
+        from woof.ingest.nest_spawn_init import spawn_land_state_from_parent
+
+        parent_static = getattr(parent_node, "_footprint_static_fields", None)
+        if parent_static is None:
+            parent_case = self.model._prepared_by_grid_id.get(
+                int(parent_node.cfg.grid_id))
+            parent_static = getattr(parent_case, "static_fields", None)
+        if parent_static is None:
+            raise RelocationRefusal(
+                f"d{int(new_dc.grid_id):02d} moved to a placement that shares "
+                f"no cell with its old one, and its parent "
+                f"d{int(parent_node.cfg.grid_id):02d} has no statics on "
+                "record; its land-use categories are the source mask of the "
+                "masked surface interpolator that fills a new placement")
+        return spawn_land_state_from_parent(
+            new_dc, parent_node, static_fields=static,
+            parent_static_fields=parent_static,
+            landuse_attrs=self._landuse_attrs(new_dc, static))
 
     @staticmethod
     def _recouple_moved_cumulus(node) -> None:
@@ -2694,6 +2844,13 @@ class PreparedTreeRelocationChildPreparer(RealRelocationChildPreparer):
         from woof.core.radiation_composition import attach_modern_workspace
         attach_modern_workspace(radiation, self._radiation_workspace)
         return seconds
+
+    def _landuse_attrs(self, new_dc, static) -> dict:
+        """The native land-use identity of the footprint's own static."""
+        from woof.native_wrf_contract import native_landuse_identity
+
+        del new_dc
+        return native_landuse_identity(static)
 
     def after_move(self, node) -> None:
         self._recouple_moved_cumulus(node)
@@ -2960,8 +3117,12 @@ def build_prepared_tree_descendant_regrounder(exp, *, model, corridors,
     (:func:`woof.static.corridor.origin_in_frame_cells`).
     """
     from woof.core.nest_relocation import (_DONOR_ALIGNMENT_FIELDS,
+                                            NEW_PLACEMENT_ALIGNMENT,
                                             RelocationRefusal,
                                             donor_alignment_check,
+                                            new_placement_initializer,
+                                            new_placement_receipt,
+                                            new_placement_transplant_receipt,
                                             relocatable_attrs,
                                             release_state_arrays,
                                             snapshot_state_to_host,
@@ -3066,12 +3227,21 @@ def build_prepared_tree_descendant_regrounder(exp, *, model, corridors,
         reconstruction = (factory(node, initializer=initializer, preparer=preparer)
                           if callable(factory) and getattr(node.state, "_streamed_domain", None) is not None
                           else None)
+        # The mover's step carried this descendant entirely off its old
+        # ground: a new placement of it (relocate_child's rule, one level
+        # down).  It is rebuilt from its own parent -- already standing on
+        # its new ground, parent-first -- with nothing of its state carried;
+        # the preparer sees the disjoint plan and fills its land state from
+        # that parent.
+        new_placement = bool(plan.disjoint and not restoring_checkpoint)
         if reconstruction is None:
-            source_state = snapshot_state_to_host(
+            source_state = (None if new_placement else snapshot_state_to_host(
                 node.state,
-                tuple(relocatable_attrs(node.state)) + _DONOR_ALIGNMENT_FIELDS)
+                tuple(relocatable_attrs(node.state)) + _DONOR_ALIGNMENT_FIELDS))
             release_state_arrays(node.state)
-            initialized = initializer(
+            build = (new_placement_initializer(initializer) if new_placement
+                     else initializer)
+            initialized = build(
                 node.cfg, node.parent,
                 scratch_arena=getattr(model, "_scratch_arena", None),
                 dycore_state_workspace=getattr(
@@ -3080,38 +3250,52 @@ def build_prepared_tree_descendant_regrounder(exp, *, model, corridors,
         else:
             source_state = reconstruction.capture_source(node)
             reconstruction.release_outgoing(node)
-            initialized = reconstruction.initialize(node.cfg, node.parent)
+            initialized = (reconstruction.initialize(node.cfg, node.parent,
+                                                     new_placement=True)
+                           if new_placement
+                           else reconstruction.initialize(node.cfg, node.parent))
 
         frame_width = int(
             getattr(initializer, "donor_alignment_frame_width", 0) or 0)
-        alignment = ({"pass": None, "reason": "checkpoint reconstruction; no state carried"}
-                     if restoring_checkpoint else donor_alignment_check(
-                         source_state=source_state, target_state=initialized.state,
-                         plan=plan, frame_width=frame_width))
-        if not restoring_checkpoint and not alignment["pass"]:
-            raise RelocationRefusal(
-                f"descendant d{grid_id:02d}'s re-grounded base state does "
-                f"not match its outgoing one on the overlap, so the two "
-                f"footprints do not share donor cells: {alignment}. The "
-                "ground displacement carried down from the mover is wrong, "
-                "or its corridor is anchored to a frame that moved.")
-        transplant = ({"checkpoint_reconstruction": True, "fields": {}}
-                      if restoring_checkpoint else transplant_overlap(
-                          source_state=source_state, target_state=initialized.state,
-                          plan=plan))
+        if restoring_checkpoint:
+            alignment = {"pass": None,
+                         "reason": "checkpoint reconstruction; no state carried"}
+        elif new_placement:
+            alignment = dict(NEW_PLACEMENT_ALIGNMENT)
+        else:
+            alignment = donor_alignment_check(
+                source_state=source_state, target_state=initialized.state,
+                plan=plan, frame_width=frame_width)
+            if not alignment["pass"]:
+                raise RelocationRefusal(
+                    f"descendant d{grid_id:02d}'s re-grounded base state does "
+                    f"not match its outgoing one on the overlap, so the two "
+                    f"footprints do not share donor cells: {alignment}. The "
+                    "ground displacement carried down from the mover is wrong, "
+                    "or its corridor is anchored to a frame that moved.")
+        if restoring_checkpoint:
+            transplant = {"checkpoint_reconstruction": True, "fields": {}}
+        elif new_placement:
+            transplant = new_placement_transplant_receipt()
+        else:
+            transplant = transplant_overlap(
+                source_state=source_state, target_state=initialized.state,
+                plan=plan)
         # The same two-point probe the mover gets; a descendant is the
         # control that made the mover's deficit legible in the first
         # place, so it has to be measurable the same way.
         from woof.core.nest_relocation import (
             overlap_prognostic_mismatches, relocation_probe_enabled)
         probe = None
-        if not restoring_checkpoint and relocation_probe_enabled():
+        if (not restoring_checkpoint and not new_placement
+                and relocation_probe_enabled()):
             probe = {"after_transplant": overlap_prognostic_mismatches(
                 source_state, initialized.state, plan)}
         post_transplant = getattr(reconstruction if reconstruction is not None else initializer,
                                   "post_transplant", None)
         post_receipt = (
-            None if post_transplant is None or (restoring_checkpoint and reconstruction is None)
+            None if post_transplant is None
+            or ((restoring_checkpoint or new_placement) and reconstruction is None)
             else post_transplant(
                 source_state=source_state, target_state=initialized.state,
                 plan=plan))
@@ -3141,6 +3325,8 @@ def build_prepared_tree_descendant_regrounder(exp, *, model, corridors,
 
         node.grid = getattr(initialized, "grid", node.grid)
         node.state = initialized.state
+        node._footprint_static_fields = getattr(initialized, "static_fields",
+                                                None)
         if reconstruction is not None:
             reconstruction.commit(node)
         # THE POST-MOVE SEAM, which a descendant needs exactly as much as
@@ -3167,6 +3353,11 @@ def build_prepared_tree_descendant_regrounder(exp, *, model, corridors,
             "static_fields": CORRIDOR_REBUILT_STATICS,
             "donor_alignment": alignment,
             "transplant": transplant,
+            **({"new_placement": True,
+                "reinitialization": new_placement_receipt(
+                    plan, static_provenance=CORRIDOR_REBUILT_STATICS,
+                    delta_parent_cells=delta_parent_cells)}
+               if new_placement else {}),
             "prognostic_overlap_probe": probe,
             "rk_seeds_refreshed": len(rk_seeds),
             "post_transplant": post_receipt,
@@ -3224,8 +3415,34 @@ class RealSpawnChildPreparer:
         self.model = model
         self.prepared_by_grid_id: dict[int, object] = {}
         self.last_receipt = None
+        self._slab_snow: dict[int, list] = {}
 
     def __call__(self, initialized, child_dc, parent_node) -> None:
+        self._prepare(initialized, child_dc, parent_node)
+
+    def prepare(self, initialized, child_dc, parent_node, *,
+                full_domain=None, full_statics=None, window=None,
+                center_lat=None):
+        """One split newborn slab (woof.ingest.ranked_spawn): land and driver."""
+        return self._prepare(initialized, child_dc, parent_node,
+                             full_domain=full_domain, full_statics=full_statics,
+                             window=window, center_lat=center_lat)
+
+    def publish(self, initialized, child_dc, parent_node) -> None:
+        """The split newborn's prepared case, over the assembled host mirror."""
+        grid_id = int(child_dc.grid_id)
+        snow = None
+        pieces = self._slab_snow.pop(grid_id, ())
+        if pieces and all(piece is not None for _, piece in pieces):
+            shape = tuple(initialized.grid.latlon_mass()[0].shape)
+            snow = np.zeros(shape, dtype=np.float64)
+            for (sy, sx), piece in pieces:
+                snow[sy, sx] = np.asarray(piece.get() if hasattr(piece, "get") else piece,
+                                          dtype=np.float64)
+        self._publish(initialized, child_dc, initialized.static_fields, snow)
+
+    def _prepare(self, initialized, child_dc, parent_node, *, full_domain=None,
+                 full_statics=None, window=None, center_lat=None):
         import time as _time
 
         from woof.ingest.nest_spawn_init import (SpawnInitRefusal,
@@ -3252,19 +3469,44 @@ class RealSpawnChildPreparer:
         geog_selection = GeogSelection.from_case_data(
             self.data, domain_id=grid_id)
         land = spawn_land_state_from_parent(
-            child_dc, parent_node, static_fields=static,
+            child_dc if full_domain is None else full_domain, parent_node,
+            static_fields=static if full_statics is None else full_statics,
             parent_static_fields=parent_static,
-            landuse_attrs=geog_selection.landuse_global_attrs())
+            landuse_attrs=geog_selection.landuse_global_attrs(),
+            **({"window": window} if window is not None else {}))
         driver_seconds = rebuild_child_driver_from_land_state(
             exp=self.exp, data=self.data, model=self.model,
             initialized=initialized, child_dc=child_dc,
-            parent_node=parent_node, land=land["fields"])
+            parent_node=parent_node, land=land["fields"],
+            shared_radiation_workspace=window is None,
+            **({"center_lat": center_lat} if center_lat is not None else {}))
         from woof.core.physics_continuation import seed_birth_accumulations
 
         precipitation = seed_birth_accumulations(
-            initialized.state, parent_node, child_dc)
+            initialized.state, parent_node,
+            child_dc if full_domain is None else full_domain,
+            **({"window": window} if window is not None else {}))
+        receipt = {
+            "land_surface": land["receipt"],
+            "accumulators_reinitialized": True,
+            "precipitation_accumulations": precipitation,
+            "driver_rebuild_seconds": driver_seconds,
+            "preparer_seconds": _time.perf_counter() - started,
+        }
+        if window is not None:
+            self._slab_snow.setdefault(grid_id, []).append(
+                (window, land["fields"].get("snow")))
+            return receipt
+        self._publish(initialized, child_dc, static, land["fields"].get("snow"))
+        receipt["preparer_seconds"] = _time.perf_counter() - started
+        self.last_receipt = receipt
+        return receipt
+
+    def _publish(self, initialized, child_dc, static, snow) -> None:
+        grid_id = int(child_dc.grid_id)
+        geog_selection = GeogSelection.from_case_data(
+            self.data, domain_id=grid_id)
         context = self.model._activation_context or {}
-        snow = land["fields"].get("snow")
         # The newborn's own "initial result" IS the materialized child:
         # the wrfout writers read `initial_result.coord` off the prepared
         # case, and the parent-frame coordinate the SINT fill produced is
@@ -3282,17 +3524,10 @@ class RealSpawnChildPreparer:
             forcing_times=tuple(context.get("forcing_times", ())),
             geog_selection=geog_selection)
         self.prepared_by_grid_id[grid_id] = prepared
-        self.last_receipt = {
-            "land_surface": land["receipt"],
-            "accumulators_reinitialized": True,
-            "precipitation_accumulations": precipitation,
-            "driver_rebuild_seconds": driver_seconds,
-            "preparer_seconds": _time.perf_counter() - started,
-        }
 
 
 def build_real_spawn_runner(exp: ExperimentConfig, data: CaseDataConfig,
-                            model, outdir):
+                            model, outdir, ranks=None):
     """Wire the real-data route's SpawnRunner, or ``None``.
 
     ``None`` when no ``[[domain]]`` declares ``spawn``.  This is what
@@ -3313,9 +3548,11 @@ def build_real_spawn_runner(exp: ExperimentConfig, data: CaseDataConfig,
             child_dc, parent_node, model._input_catalog,
             valid_date=exp.start_time)
 
+    materializer = None if ranks is None else ranks.spawn_materializer(preparer)
     return SpawnRunner.from_experiment(
         exp, on_child_built=preparer, statics_provider=statics_provider,
-        receipts_path=Path(outdir) / f"spawn_receipts{RECEIPTS_SUFFIX}")
+        receipts_path=Path(outdir) / f"spawn_receipts{RECEIPTS_SUFFIX}",
+        **({"child_materializer": materializer} if materializer is not None else {}))
 
 
 class PreparedTreeSpawnChildPreparer:
@@ -3339,8 +3576,23 @@ class PreparedTreeSpawnChildPreparer:
         self._radiation_workspace = radiation_workspace
 
     def __call__(self, initialized, child_dc, parent_node) -> None:
-        import time as _time
+        self.last_receipt = self.prepare(initialized, child_dc, parent_node)
+        self.publish(initialized, child_dc, parent_node)
+
+    def publish(self, initialized, child_dc, parent_node) -> None:
         from types import MappingProxyType, SimpleNamespace
+
+        parent_case = self.model._prepared_by_grid_id[int(parent_node.cfg.grid_id)]
+        wrf_file_grid = getattr(parent_case, "wrf_file_grid", None)
+        self.prepared_by_grid_id[int(child_dc.grid_id)] = SimpleNamespace(
+            static_fields=dict(initialized.static_fields), geog_selection=None,
+            initial_result=initialized, streamed_store=None,
+            wrf_file_grid=(MappingProxyType({}) if wrf_file_grid is None
+                           else wrf_file_grid))
+
+    def prepare(self, initialized, child_dc, parent_node, *,
+                full_domain=None, full_statics=None, window=None, center_lat=None):
+        import time as _time
 
         from woof.ingest.nest_spawn_init import (SpawnInitRefusal,
                                                   spawn_land_state_from_parent)
@@ -3366,29 +3618,28 @@ class PreparedTreeSpawnChildPreparer:
                 "WRF's masked surface interpolator -- are unavailable")
         landuse_attrs = native_landuse_identity(static)
         land = spawn_land_state_from_parent(
-            child_dc, parent_node, static_fields=static,
-            parent_static_fields=parent_static, landuse_attrs=landuse_attrs)
+            child_dc if full_domain is None else full_domain, parent_node,
+            static_fields=static if full_statics is None else full_statics,
+            parent_static_fields=parent_static, landuse_attrs=landuse_attrs,
+            window=window)
         driver_seconds = rebuild_child_driver_from_land_state(
             exp=self.exp, data=None, model=self.model,
             initialized=initialized, child_dc=child_dc,
             parent_node=parent_node, land=land["fields"],
             landuse_attrs=landuse_attrs,
-            radiation_factory=lambda _dc, _state, _lat, _lon: None)
+            radiation_factory=lambda _dc, _state, _lat, _lon: None,
+            center_lat=center_lat)
         driver = getattr(initialized.state, "physics", None)
         radiation = None if driver is None else driver.radiation_callable
         from woof.core.radiation_composition import attach_modern_workspace
-        attach_modern_workspace(radiation, self._radiation_workspace)
+        if window is None:
+            attach_modern_workspace(radiation, self._radiation_workspace)
         from woof.core.physics_continuation import seed_birth_accumulations
 
         precipitation = seed_birth_accumulations(
-            initialized.state, parent_node, child_dc)
-        wrf_file_grid = getattr(parent_case, "wrf_file_grid", None)
-        self.prepared_by_grid_id[grid_id] = SimpleNamespace(
-            static_fields=dict(static), geog_selection=None,
-            initial_result=initialized, streamed_store=None,
-            wrf_file_grid=(MappingProxyType({}) if wrf_file_grid is None
-                           else wrf_file_grid))
-        self.last_receipt = {
+            initialized.state, parent_node,
+            child_dc if full_domain is None else full_domain, window=window)
+        return {
             "land_surface": land["receipt"],
             "accumulators_reinitialized": True,
             "precipitation_accumulations": precipitation,
@@ -3399,7 +3650,8 @@ class PreparedTreeSpawnChildPreparer:
 
 def build_prepared_tree_spawn_runner(exp: ExperimentConfig, *,
                                      statics_corridor, model, outdir,
-                                     radiation_workspace=None):
+                                     radiation_workspace=None,
+                                     child_materializer=None):
     """Wire the prepared tree route's SpawnRunner, or ``None``.
 
     ``None`` when no ``[[domain]]`` declares ``spawn``.  A newborn's
@@ -3446,6 +3698,7 @@ def build_prepared_tree_spawn_runner(exp: ExperimentConfig, *,
 
     return SpawnRunner.from_experiment(
         exp, on_child_built=preparer, statics_provider=statics_provider,
+        child_materializer=child_materializer,
         receipts_path=Path(outdir) / f"spawn_receipts{RECEIPTS_SUFFIX}")
 
 
@@ -3470,6 +3723,9 @@ def _spawn_leg_seconds(exp: ExperimentConfig) -> float:
     instant the tracker is already consulted, and already validated as a
     whole number of root steps), else the root's history interval, which
     is also where the reflectivity signal is stashed.
+
+    This is the lattice FIELD signals are read on.  A ``time`` trigger is
+    not read off it: :func:`spawn_leg_boundary` ends a leg on its instant.
     """
     cadence = getattr(getattr(exp, "relocation", None),
                       "cadence_seconds", None)
@@ -3512,12 +3768,12 @@ def _retarget_tree_schedule(model, active_exp: ExperimentConfig,
                             end_seconds: float, lbc_interval_s) -> None:
     """Re-aim the live tree at ``end_seconds`` over ``active_exp``.
 
-    The leg-boundary schedule surgery.  Clocks are minted fresh from the
-    new domain set and then carried to the tick the tree is actually at,
-    exactly as ``restore_tree_restart`` does across a checkpoint -- the
-    executor derives its resume period from the root clock, so a tree
-    whose clocks read the boundary resumes there rather than replaying.
-    A node with no clock is a newborn: it joins at the boundary.
+    The leg-boundary schedule surgery.  Each domain's calendar is resolved
+    over the new domain set and put into the clock the domain has, which
+    stays at the tick it is at -- the executor derives its resume period
+    from the root clock, so a tree whose clocks read the boundary resumes
+    there rather than replaying.  A node with no clock is a newborn: it
+    joins at the boundary.
     """
     from dataclasses import replace as _replace
 
@@ -3551,13 +3807,32 @@ def _retarget_tree_schedule(model, active_exp: ExperimentConfig,
         gid = int(node.cfg.grid_id)
         old = node.clock
         new = fresh[gid]
-        ticks = boundary_ticks if old is None else int(old.ticks)  # noqa: E501
-        new.ticks = ticks
-        new.step_count = max(
-            0, (ticks - new.spec.start_ticks) // new.spec.step_ticks)
-        if old is not None and getattr(old, "dtbc_fp32", None) is not None:
-            new.dtbc_fp32 = old.dtbc_fp32
-        node.clock = new
+        if old is None:
+            new.ticks = boundary_ticks
+            new.step_count = max(
+                0, (boundary_ticks - new.spec.start_ticks) // new.spec.step_ticks)
+            node.clock = new
+        else:
+            # THE DOMAIN KEEPS ITS CLOCK OBJECT.  Others hold it and read the
+            # model time off it: the root's lateral boundary
+            # (lateral_bc.bind_lateral_boundary_clock) and the tile and slab
+            # hooks of a tiled or split domain.  THE BREAKAGE THIS PREVENTS:
+            # the walk gave the node a new clock and left them the old one,
+            # which nothing advanced, so a run with a dormant nest kept the
+            # outermost domain's boundary at its first value for the whole
+            # forecast (3 km HRRR case: dry mass off by 71 Pa after 465 s and
+            # 213 Pa after 1395 s, 2 m temperature by 1.5 K), and one resumed
+            # from a checkpoint held the boundary of that instant instead.
+            if getattr(old, "adaptive_state", None) is None:
+                old.step_count = max(
+                    0, (int(old.ticks) - new.spec.start_ticks) // new.spec.step_ticks)
+                old.step_ticks, old.dt_fp32 = new.step_ticks, new.dt_fp32
+            # An adaptive clock's step and count and its controller's memory
+            # stay as they are, as restore_tree_restart carries them through
+            # a checkpoint.  Without them every leg took its first step at
+            # the configured time_step and climbed back at 5 % a step: on a
+            # 3 km HRRR parent a 24 s step fell to 15 s at each one.
+            old.spec, old.tick_den, old.run_ticks = new.spec, new.tick_den, new.run_ticks
         if old is None:
             refresh_model_time(node.state, new)
         from woof.ensemble.runtime_context import bind_reconstructed_member_node
@@ -3916,6 +4191,8 @@ def _detach_retired_children(model, grid_ids, writers, steppers) -> list[int]:
         node = nodes.get(gid)
         if node is None or node.parent is None:
             continue
+        from woof.core.nest_held import retire
+        retire(node.coupler)
         if writers is not None:
             writers.remove_domain(gid)
         if steppers is not None:
@@ -4022,13 +4299,11 @@ def _adjudicate_newborn_steppers(steppers, model, attached, factory):
     run then certifies a spawn path that has never once been exercised
     under the mode its config says it is in.
 
-    So: with streaming engaged (a non-empty mapping is the only thing that
-    says so -- ``steppers_for_tree`` returns ``{}`` when ``[tiles]`` is
-    absent AND when ``auto`` decides every domain fits), a newborn either
-    gets an adjudicated stepper from the route's factory, or the run
-    refuses HERE, naming the grid.  Never a silent fallthrough.
+    A route with active streaming needs a newborn factory. A factory can
+    also be present before any grids stream, when the first split grid is
+    still dormant. The factory chooses the newborn's stepper at attachment.
     """
-    if not steppers or not attached:
+    if not attached or (not steppers and factory is None):
         return steppers
     if factory is None:
         named = ", ".join(f"d{int(gid):02d}" for gid in sorted(attached))
@@ -4043,7 +4318,7 @@ def _adjudicate_newborn_steppers(steppers, model, attached, factory):
             "nothing in the log to say so.  This route must pass "
             "spawned_stepper_factory (grid_id, node) -> stepper | None so a "
             "newborn is adjudicated the same way its siblings were.")
-    out = dict(steppers)
+    out = dict(steppers or {})
     for gid in sorted(int(g) for g in attached):
         stepper = factory(gid, model.node(gid))
         if stepper is not None:
@@ -4078,20 +4353,26 @@ def _leg_boundary_pass(model, spawn_runner, *, elapsed, writers,
     model._resumed = True
     model._resume_committed_history_grid_ids = frozenset(
         gid for gid, node in model.nodes_by_grid_id.items()
-        if node.clock.history_due())
+        if bool(getattr(node, "_started", True)) and node.clock.history_due())
     # The trigger reads the parent's WHOLE-DOMAIN plane off
     # ``node.state``; a streamed parent's arrays live in its store and
     # its state stopped changing at attach.  Publishing here -- once per
     # leg boundary, only the planes a consumer reads -- is what makes the
     # watch see the running domain instead of the attach-time zeros.
-    planes = _spawn_consumer_planes()
-    _publish_consumer_planes(model, execute_kwargs.get("steppers"), planes)
-    record = spawn_runner.on_leg_boundary(model, t=elapsed)
+    # A boundary between two lattice ticks exists for a ``time`` trigger and
+    # reads no plane, so none is published and none is zeroed.
+    timed_only = not _on_leg_lattice(elapsed, leg)
+    planes = () if timed_only else _spawn_consumer_planes()
+    if planes:
+        _publish_consumer_planes(model, execute_kwargs.get("steppers"), planes)
+    record = spawn_runner.on_leg_boundary(
+        model, t=elapsed, **({"timed_only": True} if timed_only else {}))
     # The runner zeroed each parent's window on the STATE (its
     # "max since I last looked" reset).  The domain is the store, so the
     # zeroing has to reach it or the next fold accumulates on top of a
     # window the consumer already believes it spent.
-    _adopt_consumer_planes(model, execute_kwargs.get("steppers"), planes)
+    if planes:
+        _adopt_consumer_planes(model, execute_kwargs.get("steppers"), planes)
     if record is not None:
         retired_ids = record.get("retired_grid_ids", ())
         if retired_ids:
@@ -4117,6 +4398,11 @@ def _leg_boundary_pass(model, spawn_runner, *, elapsed, writers,
                 model, record["experiment"], record,
                 writers, spawn_runner.on_child_built, lbc_interval_s,
                 coupler_factory)
+            from woof.core.nest_held import start_rain
+            for gid in attached:            # the parent has read its own rain here
+                coupler = model.node(gid).coupler
+                if getattr(coupler, "holds_parent_microphysics", False):
+                    start_rain(coupler)
             execute_kwargs["steppers"] = _adjudicate_newborn_steppers(
                 execute_kwargs.get("steppers"), model, attached,
                 spawned_stepper_factory)
@@ -4147,12 +4433,21 @@ def _leg_boundary_pass(model, spawn_runner, *, elapsed, writers,
     return relocation_runner
 
 
+def _on_leg_lattice(elapsed: float, leg: float, *, tol: float = 1.0e-9) -> bool:
+    """Is ``elapsed`` a whole number of legs?"""
+    elapsed, leg = float(elapsed), float(leg)
+    if not math.isfinite(leg) or leg <= 0.0:
+        return False
+    return abs(elapsed - round(elapsed / leg) * leg) <= tol * max(1.0, abs(elapsed))
+
+
 def resume_boundary_due(model, spawn_runner, *, leg: float, total: float,
                         tol: float = 1.0e-9) -> bool:
     """Does this resume land ON a leg boundary the run has yet to evaluate?
 
     Checkpoints are written at PERIOD_BEGIN, always BEFORE the boundary
-    evaluation.  A checkpoint taken exactly on the leg lattice therefore
+    evaluation.  A checkpoint taken exactly on the leg lattice, or on the
+    instant of a ``time`` trigger that has not acted yet, therefore
     captures the state the straight run held when it reached
     :func:`_leg_boundary_pass` -- and a resume that skips straight into
     the next leg skips that evaluation FOREVER: the nest that would have
@@ -4161,10 +4456,10 @@ def resume_boundary_due(model, spawn_runner, *, leg: float, total: float,
 
     Four conditions, each of which makes the replay wrong if dropped:
     this must be a resume (a fresh run at t = 0 sits on the lattice too,
-    and the straight run does not evaluate there); the lattice must
-    actually be hit; there must be run left, because the last boundary of
-    a completed run was already taken; and the runner must still have
-    boundaries that can change the tree.
+    and the straight run does not evaluate there); the lattice or an
+    owed ``time`` trigger must actually be hit; there must be run left,
+    because the last boundary of a completed run was already taken; and the
+    runner must still have boundaries that can change the tree.
     """
     if not bool(getattr(model, "_resumed", False)):
         return False
@@ -4173,11 +4468,8 @@ def resume_boundary_due(model, spawn_runner, *, leg: float, total: float,
     elapsed = float(model.root.clock.elapsed_seconds)
     if elapsed <= tol or elapsed + tol >= float(total):
         return False
-    leg = float(leg)
-    if not math.isfinite(leg) or leg <= 0.0:
-        return False
-    offset = elapsed - round(elapsed / leg) * leg
-    return abs(offset) <= tol * max(1.0, abs(elapsed))
+    return (_on_leg_lattice(elapsed, leg, tol=tol)
+            or spawn_runner.timed_action_owed(elapsed, tol=tol))
 
 
 def spawn_leg_boundary(spawn_runner, elapsed, *, leg, total,
@@ -4203,9 +4495,13 @@ def spawn_leg_boundary(spawn_runner, elapsed, *, leg, total,
       .next_decision_time`) -- take the next tick of the leg lattice,
       unchanged.
 
-    The returned boundary always lands ON the leg lattice: a leg length
-    is validated as a whole number of root steps and the schedule builder
-    needs one, so a horizon between two ticks rounds UP to the next.
+    A boundary a FIELD is read at always lands on the leg lattice: a leg
+    length is validated as a whole number of root steps and the schedule
+    builder needs one, so a horizon between two ticks rounds UP to the next.
+    A ``time`` trigger reads no field, so its instant is taken where it was
+    declared, on its own root step (:meth:`~woof.core.spawn_runner
+    .SpawnRunner.next_timed_instant`), and the walk then returns to the
+    lattice.
 
     ``relocation_cadence_s`` pins the boundary to a live follower's own
     cadence.  The leg length already IS that cadence when the config sets
@@ -4218,8 +4514,11 @@ def spawn_leg_boundary(spawn_runner, elapsed, *, leg, total,
         return total
     if not spawn_runner.needs_boundaries:
         return total
+    timed = spawn_runner.next_timed_instant(elapsed)
+    if timed is None or timed + tol >= total:
+        timed = total
     if not math.isfinite(leg) or leg <= 0.0:
-        return total
+        return timed
     lattice = min(total, (math.floor(elapsed / leg) + 1) * leg)
     horizon = spawn_runner.next_decision_time(elapsed)
     if horizon is None:
@@ -4234,7 +4533,7 @@ def spawn_leg_boundary(spawn_runner, elapsed, *, leg, total,
             boundary = min(
                 boundary,
                 min(total, (math.floor(elapsed / cadence) + 1) * cadence))
-    return boundary
+    return min(boundary, timed)
 
 
 def _accumulate_leg_report(total, leg):
@@ -4263,7 +4562,8 @@ def walk_spawn_legs(model, exp: ExperimentConfig, data: CaseDataConfig, *,
     The production consumer of
     :meth:`woof.core.spawn_runner.SpawnRunner.on_leg_boundary`.  While
     a watch is still pending the walk stops every
-    :func:`_spawn_leg_seconds`, asks, and either continues or activates;
+    :func:`_spawn_leg_seconds`, and on every ``time`` trigger's own
+    instant, asks, and either continues or activates;
     once nothing is pending it runs straight to the end in one leg, so
     the common shape is "a few cheap root-only legs, then the whole rest
     of the forecast".
@@ -4596,6 +4896,57 @@ def _global_wrf_attrs(
     name = grid_name_for(identity.get("grid_id", 1))
     if name:
         attrs[GRID_NAME_ATTR] = name
+    attrs.update(model_label_attrs())
+    return attrs
+
+
+#: What made a run's frames when a driver other than the engine's own doors
+#: ran it, read from the environment by :func:`model_label_attrs` and stamped
+#: as the ``GPUWM_MODEL_LABEL`` (and ``WOOF_MODEL_VERSION``) global
+#: attributes.  Both renderers already read them: ``rw_wrfbatch`` prints the
+#: label as the map's model token, and :func:`woof.render.source_label_for`
+#: prints ``label version`` as the source line.  Unset, nothing is written and
+#: the maps say ``WOOF`` and ``source: WOOF <the executing version>`` as before.
+#:
+#: THE BREAKAGE THIS PREVENTS (hex 0.7.6 walk, 8 Dec 2026): a nest added to a
+#: hex run (``woof hex add-nest``) drew maps saying ``WOOF`` and ``source:
+#: WOOF 3.0.13`` beside a parent whose maps said ``hex`` and ``source: Hex
+#: forecast``; the driver had no way to name the run it drove.
+MODEL_LABEL_ENV = "GPUWM_MODEL_LABEL"
+MODEL_VERSION_ENV = "WOOF_MODEL_VERSION"
+MODEL_LABEL_ATTR = "GPUWM_MODEL_LABEL"
+MODEL_VERSION_ATTR = "WOOF_MODEL_VERSION"
+
+
+def model_label_attrs() -> dict[str, str]:
+    """The ``GPUWM_MODEL_LABEL`` / ``WOOF_MODEL_VERSION`` attributes every
+    frame of this run carries, or ``{}`` when the environment names none.
+
+    Whitespace is collapsed.  A label the metadata row would not print (over
+    32 characters, a control character or ``|``) or a version holding one of
+    those is refused by name rather than written and silently dropped there.
+    A version with no label is refused too: the renderers read the version
+    only beside a label.
+    """
+
+    raw_label = os.environ.get(MODEL_LABEL_ENV, "")
+    raw_version = os.environ.get(MODEL_VERSION_ENV, "")
+    label = " ".join(raw_label.split())
+    version = " ".join(raw_version.split())
+    if not label:
+        if version:
+            raise ValueError(f"{MODEL_VERSION_ENV}={raw_version!r} names a version and "
+                             f"{MODEL_LABEL_ENV} names no model; set both or neither")
+        return {}
+    if len(label) > 32 or "|" in label or any(not ch.isprintable() for ch in label):
+        raise ValueError(f"{MODEL_LABEL_ENV}={raw_label!r}: a model label is at most 32 printable "
+                         "characters and no '|' (the map metadata row's rule)")
+    if "|" in version or any(not ch.isprintable() for ch in version):
+        raise ValueError(f"{MODEL_VERSION_ENV}={raw_version!r}: a model version is printable "
+                         "text with no '|'")
+    attrs = {MODEL_LABEL_ATTR: label}
+    if version:
+        attrs[MODEL_VERSION_ATTR] = version
     return attrs
 
 
@@ -4684,15 +5035,20 @@ def write_case_output(prepared, output_dir: Path, valid_time: datetime, *,
         # The same StoreFrame used by the tree writer. Its arrays remain
         # valid until the next sweep; this writer closes synchronously.
         frame = streamed.history_fields()
+        if getattr(frame, "deferred", False):
+            frame = frame.materialize()
         if (capture is None and expect_refl_10cm
                 and prepared.cfg.mp_physics in REFL_10CM_MICROPHYSICS
                 and state.qv is not None):
-            # The field is already in StoreFrame. Retire the domain handoff
-            # once, just as the tree route does, before the next due sweep.
             from woof.core.refl import consume_refl_10cm
-            consume_refl_10cm(state)
+            captured_refl = consume_refl_10cm(state)
     frame.update(_metadata_frame(prepared.grid, prepared.static_fields))
-    if analysis_refl:
+    from woof.io.history_layout import vertical_history_fields
+    for name, value in vertical_history_fields(
+            prepared.initial_result.coord, prepared.cfg).items():
+        frame.setdefault(name, value)   # words the state already wrote stay
+    if analysis_refl or (streamed is not None and captured_refl is not None
+                         and "REFL_10CM" not in frame):
         if isinstance(captured_refl, np.ndarray):
             frame["REFL_10CM"] = captured_refl
         else:
@@ -4847,6 +5203,23 @@ def _drain_progress(progress_callback):
             progress_callback, f"drain-history-writers-d{int(grid_id):02d}",
             work_bytes=work_bytes)
     return before_domain
+
+
+def _digest_stepper(steppers, grid_id, node):
+    """The stepper that owns a domain's state at the end-of-run digest.
+
+    A nest born split mid-run is stepped by the stream its birth built, which
+    the spawn walk's legs hold and the run's own ``steppers`` dict does not.
+    Without it the digest read the canonical view the stream left on the
+    node as if it were a resident driver and refused the run after every
+    frame was written. The stream marks the state it took over
+    (``state._streamed_domain``, the marker the history writers follow), so
+    the digest follows the same marker.
+    """
+    stepper = steppers.get(int(grid_id)) if steppers else None
+    if stepper is None:
+        stepper = getattr(getattr(node, "state", None), "_streamed_domain", None)
+    return stepper
 
 
 def _final_health_reports(model, progress_callback) -> list:
@@ -5040,7 +5413,7 @@ def integrate_prepared_case(
         history_selection=None, history_begin_s: float = 0.0,
         history_end_s: float | None = None,
         restart_interval_s: float | None = None, progress_callback=None,
-        auto_epssm=None,
+        auto_epssm=None, exact_step=None,
         write_final_output: bool = False,
         preserved_forcing_prefix: bool = False,
         health_debug: bool = False,
@@ -5243,6 +5616,13 @@ def integrate_prepared_case(
             state, history_selection, nx=cfg.nx, ny=cfg.ny, dx=cfg.dx,
             dy=cfg.dy, grid_id=domain_id,
             latlon=prepared.grid.latlon_mass, streamed=streamed)
+    # The [output] per-level wind-mean window (woof/core/level_wind_diag.py),
+    # on the same terms as the hub-wind window above.
+    if getattr(history_selection, "level_wind_mean", False):
+        from woof.core.level_wind_diag import attach_level_wind_mean
+        attach_level_wind_mean(
+            state, history_selection, nx=cfg.nx, ny=cfg.ny,
+            grid_id=domain_id, streamed=streamed)
     # The [output] wind-farm power window (woof/core/windfarm_power_diag.py),
     # on the same terms as the hub-wind window above.
     if getattr(history_selection, "windfarm_power", None) is not None:
@@ -5406,6 +5786,14 @@ def integrate_prepared_case(
         cadence_change = dict(
             history_interval2_steps=whole_step_count(cfg.history_interval2_s, cfg.dt, "history_interval2_s"),
             history_interval_change_step=round(cfg.history_interval_change_s / cfg.dt))
+    from woof.parent_strip import strip_output
+    strip_cfg = dataclass_replace(cfg, dt=cfg.dt if exact_step is None else exact_step,
+                                  run_seconds=run_seconds)
+    strips = strip_output(output_dir, strip_cfg, start_time, lambda: prepared.grid.latlon_mass(),
+                          resume_step=start_outer_step if restart_path is not None else None,
+                          restart_path=restart_path)
+    if strips is not None:
+        strips.capture(start_outer_step, state, stepper)
     hydro_forecast_started = time.perf_counter()
     for outer_step in range(start_outer_step, outer_steps):
         outer_started = time.perf_counter()
@@ -5503,10 +5891,12 @@ def integrate_prepared_case(
             interior_w_max = max(
                 interior_w_max, report["interior_w_max"])
             if not nan_free:
+                from woof.vertical_step import stop_advice
                 raise RuntimeError(
                     "real-case integration produced a non-finite state at "
                     f"dynamics substep "
-                    f"{dynamics_substeps * outer_step + substep + 1}")
+                    f"{dynamics_substeps * outer_step + substep + 1}"
+                    + stop_advice(integration_cfg, state))
             # ``report["nan"]`` is decided by u_max/w_max/th_max alone, so
             # it cannot see a collapsed or folded model layer: geopotential
             # is not one of those three fields, and a mass cell whose live
@@ -5521,13 +5911,15 @@ def integrate_prepared_case(
             # the GEOMETRY is not, and the two want different sentences.
             step_cfl = report["cfl"]
             if step_cfl is not None and not math.isfinite(float(step_cfl)):
+                from woof.vertical_step import stop_advice
                 raise RuntimeError(
                     "real-case integration produced a non-finite vertical "
                     "Courant number at dynamics substep "
                     f"{dynamics_substeps * outer_step + substep + 1}: a "
                     "model layer's live thickness is non-positive or "
                     "non-finite (a collapsed or folded geopotential "
-                    "column), which no field maximum can report")
+                    "column), which no field maximum can report"
+                    + stop_advice(integration_cfg, state))
         # Both of these are the DOMAIN's, and under a host store the domain
         # is not on ``state``: its call counts live on the sweep's carried
         # clock and its swdown maximum is in the store.
@@ -5543,6 +5935,8 @@ def integrate_prepared_case(
         if step_swdown_peak > swdown_peak:
             swdown_peak = step_swdown_peak
             swdown_peak_time = forcing_time
+        if strips is not None:
+            strips.capture(outer_step + 1, state, stepper)
         if history_output_due(outer_step, output_outer_steps,
                               final_outer_step=final_output_step,
                               history_begin_outer_step=history_begin_step,
@@ -5577,6 +5971,11 @@ def integrate_prepared_case(
             valid = start_time + timedelta(seconds=(outer_step + 1) * cfg.dt)
             checkpoint_path = (
                 output_dir / restart_filename(valid, f"d{domain_id:02d}"))
+            checkpoint_header = auto_epssm_header(domain_id, auto_epssm)
+            if exact_step is not None and (strips is not None or exact_step.denominator != 1):
+                checkpoint_header.update(step_num=exact_step.numerator, step_den=exact_step.denominator)
+            if strips is not None:
+                checkpoint_header["parent_strips"] = strips.checkpoint()
             checkpoint_started = time.perf_counter()
             trackers = {
                 "nan_free": nan_free,
@@ -5595,11 +5994,11 @@ def integrate_prepared_case(
                 # forgery that passes every check in the reader.
                 last_checkpoint = stepper.write_restart(
                     checkpoint_path, cfg, run_trackers=trackers,
-                    tree_header=auto_epssm_header(domain_id, auto_epssm) or None).path
+                    tree_header=checkpoint_header or None).path
             else:
                 last_checkpoint = write_restart(
                     checkpoint_path, state, cfg, run_trackers=trackers,
-                    tree_header=auto_epssm_header(domain_id, auto_epssm) or None,
+                    tree_header=checkpoint_header or None,
                     **({'preserved_forcing_prefix': True} if preserved_forcing_prefix else {}))
             _restart_written(
                 step_log, domain_id=domain_id, valid_time=valid,
@@ -5633,6 +6032,8 @@ def integrate_prepared_case(
                     dt=float(cfg.dt))
             except Exception:  # noqa: BLE001 - telemetry never fails a run
                 pass
+    if strips is not None:
+        strips.close()
     _finalizing_progress(progress_callback, "synchronize-device")
     cp.cuda.runtime.deviceSynchronize()
     from woof.hydro.forecast_products import finalize_forecast as finalize_hydro
@@ -5670,8 +6071,10 @@ def integrate_prepared_case(
     rainc_lat = None
     rainc_lon = None
     if state.physics.rainc is not None:
-        rainc_host = (np.asarray(stepper.store["scratch/cu_rainc"])
-                      if streamed else cp.asnumpy(state.physics.rainc))
+        # A ``store = "device"`` member is a device array: copied, not
+        # ``np.asarray``-ed (which refuses one).
+        rainc_host = (cp.asnumpy(stepper.store["scratch/cu_rainc"]) if streamed
+                      else cp.asnumpy(state.physics.rainc))
         j, i = np.unravel_index(int(np.argmax(rainc_host)),
                                 rainc_host.shape)
         rainc_max = float(rainc_host[j, i])
@@ -5679,8 +6082,7 @@ def integrate_prepared_case(
         lat, lon = prepared.grid.latlon_mass()
         rainc_lat = float(lat[j, i])
         rainc_lon = float(lon[j, i])
-    if nn_seat is not None:
-        nn_seat.close()
+    nn_receipt = nn_seat.close() if nn_seat is not None else None
     if health_validations_unarmed:
         import warnings
 
@@ -5690,6 +6092,7 @@ def integrate_prepared_case(
             "nan / w_max / CFL gate ran on the store as normal.",
             RuntimeWarning, stacklevel=2)
     return RealCaseRunSummary(
+        nn_column_seat=nn_receipt,
         trajectory_digest=trajectory_digest,
         frame_records=tuple(_frame_records(
             outputs, completed_records=completed_records,
@@ -6082,6 +6485,7 @@ def _publish_receipt(outdir, name: str, document) -> Path:
     return path
 
 
+@tile_pool_scope()
 def run_experiment(exp: ExperimentConfig, data: CaseDataConfig, outdir, *,
                    restart=None, progress_callback=None,
                    health_debug: bool = False
@@ -6105,7 +6509,7 @@ def run_experiment(exp: ExperimentConfig, data: CaseDataConfig, outdir, *,
         return _run_experiment(exp, data, outdir, restart=restart,
                                progress_callback=progress_callback,
                                health_debug=health_debug)
-    from woof.progress_log import ProgressOptions
+    from woof.progress_log import ProgressOptions, StepLogResume
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
     # A member run under an ensemble capture writes transient histories that
@@ -6120,13 +6524,21 @@ def run_experiment(exp: ExperimentConfig, data: CaseDataConfig, outdir, *,
         run_seconds=float(exp.run_seconds),
         # One scalar for the whole run (Registry scope 1), read off the
         # root exactly as the tree runner reads it.
-        adaptive_dt=bool(exp.root.run.use_adaptive_time_step))
+        adaptive_dt=bool(exp.root.run.use_adaptive_time_step),
+        resume=StepLogResume.from_checkpoint(restart))
     started = time.perf_counter()
     try:
-        summary = _run_experiment(
-            exp, data, outdir, restart=restart,
-            progress_callback=progress_callback, health_debug=health_debug,
-            step_observer=step_log.step_observer, step_log=step_log)
+        from contextlib import ExitStack
+        with ExitStack() as resources:
+            ranks = None
+            if getattr(getattr(exp, "devices", None), "enabled", False):
+                from woof.core.devices_runtime import RuntimeRanks
+                ranks = resources.enter_context(RuntimeRanks(exp, outdir, restart=restart))
+            summary = _run_experiment(
+                exp, data, outdir, restart=restart,
+                progress_callback=progress_callback, health_debug=health_debug,
+                step_observer=step_log.step_observer, step_log=step_log,
+                **({"ranks": ranks} if ranks is not None else {}))
     except BaseException as error:
         step_log.close(status="FAIL",
                        error=f"{type(error).__name__}: {error}")
@@ -6140,7 +6552,7 @@ def run_experiment(exp: ExperimentConfig, data: CaseDataConfig, outdir, *,
 def _run_experiment(exp: ExperimentConfig, data: CaseDataConfig, outdir, *,
                     restart=None, progress_callback=None,
                     health_debug: bool = False, step_observer=None,
-                    step_log=None
+                    step_log=None, ranks=None
                     ) -> RealCaseRunSummary | ExperimentRunSummary:
     """The body of :func:`run_experiment`; ``step_observer`` reaches every
     :func:`execute_experiment` call of the run (the whole-run executor and
@@ -6150,6 +6562,11 @@ def _run_experiment(exp: ExperimentConfig, data: CaseDataConfig, outdir, *,
     runs the extracted prepare/integrate pipeline with every input and
     policy drawn from the config pair.
     """
+    from woof.core.storm_scale_fast import validate_experiment_door
+    validate_experiment_door(exp)
+    from woof.core import arwen_plus
+    arwen_plus.activate()
+    arwen_plus.validate_experiment(exp)
     from woof.experiment import _bind_physics_params
     exp = _bind_physics_params(exp, "woof.runtime.run_experiment")
     if restart is not None:
@@ -6159,6 +6576,8 @@ def _run_experiment(exp: ExperimentConfig, data: CaseDataConfig, outdir, *,
     from woof.ensemble.runtime_context import current_session
     ensemble = current_session()
     if ensemble is not None:
+        from woof.core.devices import refuse_unrouted_devices
+        refuse_unrouted_devices(exp, "woof run with an ensemble")
         return ensemble.run_experiment(run_experiment, exp, data,
             output_directory=outdir, restart=restart,
             progress_callback=progress_callback, health_debug=health_debug)
@@ -6171,8 +6590,6 @@ def _run_experiment(exp: ExperimentConfig, data: CaseDataConfig, outdir, *,
     from woof import kernel_prewarm
     kernel_prewarm.start_plan(exp)
     from woof.io.wrfout import quarantine_orphan_wrfouts
-    from woof.core.devices import refuse_unrouted_devices
-    refuse_unrouted_devices(exp, "woof run")
 
     # THE REFUSAL THAT USED TO STAND HERE IS LIFTED.  It said this route
     # "wires no streamed-domain builder", and for two releases that was
@@ -6293,7 +6710,10 @@ def _run_experiment(exp: ExperimentConfig, data: CaseDataConfig, outdir, *,
         single_tiles = _streaming.options_for_domain(dc, exp.tiles)
         # Resolve once on the cold device. Allocation during preparation
         # must not turn a domain that fits into a different plan afterwards.
-        planning_machine = _streaming.cold_planning_machine(exp)
+        if ranks is not None:
+            single_decision = ranks.decision(dc.run, grid=experiment_grid(exp, data))
+        else:
+            planning_machine = _streaming.cold_planning_machine(exp)
         # THIS ARM'S ONE ADMISSION, TAKEN BEFORE THE FETCH, from the same
         # function the plan review calls
         # (:func:`woof.core.streaming.cold_single_domain_decision`).  It
@@ -6311,34 +6731,26 @@ def _run_experiment(exp: ExperimentConfig, data: CaseDataConfig, outdir, *,
         # asked at all is the admission function's own guard, not a
         # second copy spelled here, and the estimate is handed to the
         # decision so the route that uses it prices it once.
-        resident_estimate = _streaming.cold_single_domain_admission(
-            exp, machine=planning_machine, options=single_tiles)
-        # The card a resident or a pinned road is admitted on, read before
-        # the fetch: the planning machine when the planner already read it.
-        admission_machine = _streaming.cold_admission_machine(
-            planning_machine, options=single_tiles)
-        single_decision = _streaming.cold_single_domain_decision(
-            exp, machine=planning_machine, cfg=dc.run, options=single_tiles,
-            estimate=resident_estimate)
-        # A pinned tiling, priced on this card before the fetch: the
-        # decision takes it from the configuration alone, and buffers that
-        # cannot fit stopped in a CUDA out-of-memory while being built.
-        _streaming.admit_pinned_road(dc.run, single_tiles, single_decision,
-                                     machine=admission_machine)
-        if not (single_decision.stream and single_decision.store == "host"):
-            # THE FORECAST THIS ARM HOLDS ON THE CARD, admitted before the
-            # fetch.  The preparation price admits the transforms and the
-            # state; the physics driver attaches after it, and with no
-            # [tiles] block nothing priced the two together, so a case whose
-            # state fitted and whose physics did not (7.8 GiB more at
-            # 1792x1024x55 mp=8) died in CUDA at the physics attach after
-            # its download.  Same estimate the review prices.
-            _streaming.admit_resident_road(
-                exp, single_decision, machine=admission_machine,
-                what="this run, held resident on the card")
+        if ranks is None:
+            resident_estimate = _streaming.cold_single_domain_admission(
+                exp, machine=planning_machine, options=single_tiles)
+            admission_machine = _streaming.cold_admission_machine(
+                planning_machine, options=single_tiles)
+            single_decision = _streaming.cold_single_domain_decision(
+                exp, machine=planning_machine, cfg=dc.run, options=single_tiles,
+                estimate=resident_estimate)
+            _streaming.admit_pinned_road(dc.run, single_tiles, single_decision,
+                                         machine=admission_machine)
+            _streaming.limit_tile_pool(single_tiles, single_decision)
+            if not (single_decision.stream and single_decision.store == "host"):
+                _streaming.admit_resident_road(
+                    exp, single_decision, machine=admission_machine,
+                    what="this run, held resident on the card")
         catalog = _runtime_input_catalog(data)
         snapshots = forcing_snapshots(data, catalog)
         times = forcing_schedule(exp, data, snapshots)
+        if ranks is not None:
+            ranks.admit_single(exp, dc.run, experiment_grid(exp, data), times)
         store_direct = single_decision.stream and single_decision.store == "host"
         adaptive_clock = None
         adaptive_fingerprint = None
@@ -6359,16 +6771,22 @@ def _run_experiment(exp: ExperimentConfig, data: CaseDataConfig, outdir, *,
             # This cache is internal and create-only. The context removes only
             # its own temporary files after the loader has closed every map.
             with TemporaryDirectory(prefix="initialization-", dir=outdir) as staging:
+                cache_path = Path(staging) / "prepared"
+                if ranks is None:
+                    request = CaseStoreRequest(
+                        cache_path, resources=initialization_resources(single_tiles))
+                else:
+                    request = ranks.case_request(
+                        cache_path, single_domain_pbl_cadence=adaptive_clock is None)
                 prepared = prepare_experiment_case(
                     exp, data, input_catalog=catalog, forcing_by_time=snapshots,
-                    store_request=CaseStoreRequest(
-                        Path(staging) / "prepared",
-                        resources=initialization_resources(single_tiles)))
+                    store_request=request)
                 del snapshots, catalog
                 clear_forcing_caches()
                 release_backend_memory(CudaPreprocessBackend())
-                single_tiles, single_decision = _refine_single_streaming_plan(
-                    prepared, single_tiles, single_decision, planning_machine, resident_estimate)
+                if ranks is None:
+                    single_tiles, single_decision = _refine_single_streaming_plan(
+                        prepared, single_tiles, single_decision, planning_machine, resident_estimate)
                 prepared, store_bundle = build_case_store(
                     prepared, valid_time=exp.start_time,
                     decision=single_decision, options=single_tiles)
@@ -6404,14 +6822,21 @@ def _run_experiment(exp: ExperimentConfig, data: CaseDataConfig, outdir, *,
         if adaptive_clock is not None:
             adaptive_model = _model_from_prepared_single(
                 exp, prepared, adaptive_clock, adaptive_fingerprint)
-        builder = (_streaming.store_domain_builder(
-                       store_bundle, clock=(None if adaptive_model is None
-                                            else adaptive_model.root.clock))
-                   if store_direct else _streaming.standalone_domain_builder(
-                       grid_id=int(dc.grid_id)))
-        single_stepper = _streaming.make_stepper(
-            prepared.initial_result.state, prepared.cfg, single_tiles,
-            decision=single_decision, build=builder)
+        if ranks is None:
+            builder = (_streaming.store_domain_builder(
+                           store_bundle, clock=(None if adaptive_model is None
+                                                else adaptive_model.root.clock))
+                       if store_direct else _streaming.standalone_domain_builder(
+                           grid_id=int(dc.grid_id)))
+            single_stepper = _streaming.make_stepper(
+                prepared.initial_result.state, prepared.cfg, single_tiles,
+                decision=single_decision, build=builder)
+        else:
+            single_stepper = ranks.build_single(
+                exp, prepared, clock=(None if adaptive_model is None
+                                     else adaptive_model.root.clock))
+            single_decision = ranks.decisions[dc.grid_id]
+            step_observer = ranks.observe(step_observer)
         if store_direct:
             prepared.initial_result.state._streamed_domain = single_stepper
         if single_tiles.enabled:
@@ -6424,7 +6849,8 @@ def _run_experiment(exp: ExperimentConfig, data: CaseDataConfig, outdir, *,
                 progress_callback=progress_callback, health_debug=health_debug,
                 prepared_steppers={int(dc.grid_id): single_stepper},
                 prepared_decisions={int(dc.grid_id): single_decision},
-                step_observer=step_observer, step_log=step_log)
+                step_observer=step_observer, step_log=step_log,
+                **({"ranks": ranks} if ranks is not None else {}))
         from woof.io.history_selection import resolve
 
         from woof.simulated_radar import run_with_radar
@@ -6437,7 +6863,7 @@ def _run_experiment(exp: ExperimentConfig, data: CaseDataConfig, outdir, *,
             history_selection=resolve(exp.output, dc.output),
             history_begin_s=dc.history_begin_s, history_end_s=dc.history_end_s,
             restart_interval_s=exp.restart_interval_s,
-            auto_epssm=exp.auto_epssm,
+            auto_epssm=exp.auto_epssm, exact_step=exp.dt_exact(dc.grid_id),
             restart_path=restart, progress_callback=progress_callback,
             health_debug=health_debug, feedback=experimental_feedback,
             stepper=single_stepper, step_observer=step_observer,
@@ -6451,20 +6877,34 @@ def _run_experiment(exp: ExperimentConfig, data: CaseDataConfig, outdir, *,
                                         progress_callback=progress_callback))
         _finalizing_progress(progress_callback, "run-capsule")
         hydro_receipts = _hydro_run_receipts(summary.hydro_receipt)
+        devices_receipt = ranks.receipt(exp) if ranks is not None else None
         _, floor_receipts = _emit_front_door_capsule(
             outdir, emission_site="runtime.run_experiment:single-domain",
             exp=exp, data=data, wrfout_paths=summary.wrfout_paths,
             trajectory_digest=summary.trajectory_digest, io_mode="history",
             frame_records=frame_records,
             prepared_cases={int(dc.grid_id): prepared},
-            receipts=hydro_receipts)
+            receipts={**hydro_receipts,
+                      **({"devices": devices_receipt}
+                         if devices_receipt is not None else {}),
+                      **_nn_receipts(getattr(summary, "nn_column_seat", None))})
         return dataclass_replace(
             summary, frame_records=tuple(frame_records),
             moisture_floor_receipts=floor_receipts or None,
-            hydro_receipts=hydro_receipts)
+            hydro_receipts=hydro_receipts,
+            **({"devices_receipt": devices_receipt} if devices_receipt is not None else {}))
 
     _preparation_progress(progress_callback, "build-domain-tree")
     from woof.core.model import build_experiment
+
+    if ranks is not None:
+        model = build_experiment(exp, data, ranks=ranks)
+        print(resolved_tree_config_report(exp, data, model._input_catalog))
+        return _run_built_experiment(
+            exp, data, outdir, model, restart=restart, progress_callback=progress_callback,
+            health_debug=health_debug, prepared_steppers=ranks.steppers,
+            prepared_decisions=ranks.decisions, step_observer=ranks.observe(step_observer),
+            step_log=step_log, ranks=ranks)
 
     from woof.core import streaming as _streaming
     planning_machine = _streaming.cold_planning_machine(exp)
@@ -6578,7 +7018,7 @@ def _run_built_experiment(exp, data, outdir, model, *, restart=None,
                           prepared_steppers=None, prepared_decisions=None,
                           planning_machine=None, tree_decision=None,
                           tree_decisions=None, step_observer=None,
-                          step_log=None):
+                          step_log=None, ranks=None):
     """The shared scheduled runtime, independent of initialization storage.
 
     ``step_observer`` reaches every :func:`execute_experiment` call (the
@@ -6601,7 +7041,7 @@ def _run_built_experiment(exp, data, outdir, model, *, restart=None,
     # catalog (own-grid statics at the fired footprint) and the case data
     # and forcing calendar (the newborn's physics driver), so it can
     # activate a dormant nest instead of refusing it.
-    spawn_runner = build_real_spawn_runner(exp, data, model, outdir)
+    spawn_runner = build_real_spawn_runner(exp, data, model, outdir, ranks=ranks)
     # The checkpoint writer reads the lifecycle state off the tree; this
     # route's runners are locals, and restart_handler below is handed
     # only the tree.  Published before the first checkpoint can fire.
@@ -6828,6 +7268,8 @@ def _run_built_experiment(exp, data, outdir, model, *, restart=None,
                 steppers=steppers, experiment=exp,
                 step_observer=step_observer)
         else:
+            if ranks is not None:
+                ranks.progress_callback = committed_progress
             # The leg walk: dormant nests are born mid-run and integrate
             # from their birth boundary onward.
             walk_spawn_legs(
@@ -6843,7 +7285,9 @@ def _run_built_experiment(exp, data, outdir, model, *, restart=None,
                 restart_handler=restart_handler,
                 progress_callback=committed_progress,
                 health_debug=health_debug,
-                steppers=steppers, step_observer=step_observer)
+                steppers=steppers, step_observer=step_observer,
+                **({"spawned_stepper_factory": ranks.newborn_stepper}
+                   if ranks is not None and ranks.spawn_split_ids else {}))
         _finalizing_progress(progress_callback, "drain-history-writers")
         writers.drain(before_domain=_drain_progress(progress_callback))
         paths = writers.paths
@@ -6890,7 +7334,7 @@ def _run_built_experiment(exp, data, outdir, model, *, restart=None,
         # thing a digest exists to catch.  Zero and a getattr when resident.
         trajectory_digest = {}
         for grid_id, node in sorted(model.nodes_by_grid_id.items()):
-            stepper = steppers.get(int(grid_id))
+            stepper = _digest_stepper(steppers, grid_id, node)
             declare = _digest_progress(progress_callback, grid_id)
             if _streaming.is_streaming(stepper):
                 digest = stepper.canonical_digest(node.clock, scope="trajectory",
@@ -6917,9 +7361,10 @@ def _run_built_experiment(exp, data, outdir, model, *, restart=None,
     # with missing step receipts refuses a clean capsule here.
     from woof.spectral_seam import seam_capsule_receipts
     hydro_run_receipts = _hydro_run_receipts(hydro_receipts)
+    devices_receipt = ranks.receipt(exp) if ranks is not None else None
     _, floor_receipts = _emit_front_door_capsule(
         outdir, emission_site=("runtime.run_experiment:single-domain"
-                              if prepared_steppers is not None else
+                              if len(exp.domains) == 1 else
                               "runtime.run_experiment:domain-tree"),
         exp=exp, data=data, wrfout_paths=paths,
         trajectory_digest=trajectory_digest, io_mode="history",
@@ -6932,8 +7377,11 @@ def _run_built_experiment(exp, data, outdir, model, *, restart=None,
                   "health_readback": _health_readback_receipt(),
                   "history_writes": getattr(
                       model, "_history_writes_receipt", None),
-                  **hydro_run_receipts})
+                  **({"devices": devices_receipt} if devices_receipt is not None else {}),
+                  **hydro_run_receipts,
+                  **_nn_receipts(getattr(model, "_nn_column_receipt", None))})
     return ExperimentRunSummary(
+        nn_column_seat=getattr(model, "_nn_column_receipt", None),
         wrfout_paths=paths,
         completed_seconds=model.root.clock.elapsed_seconds,
         nan_free=nan_free,
@@ -6948,7 +7396,7 @@ def _run_built_experiment(exp, data, outdir, model, *, restart=None,
         frame_records=tuple(frame_records),
         moisture_floor_receipts=floor_receipts or None,
         hydro_receipt=hydro_receipts,
-        hydro_receipts=hydro_run_receipts)
+        hydro_receipts=hydro_run_receipts, devices_receipt=devices_receipt)
 
 
 def _submit_tree_history_frame(writers, node, ticks: int) -> None:

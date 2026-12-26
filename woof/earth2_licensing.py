@@ -51,6 +51,22 @@ def require_licence(key, row, accept_licence=None):
             f"--accept-licence {shlex.quote(licence)}")
 
 
+#: Weight licences that ask for credit; a run under one records :func:`attribution` in its receipt.
+ATTRIBUTION_LICENCES = frozenset({"CC BY 4.0", "NVIDIA Open Model License"})
+
+
+def attribution(key, row):
+    """The credit a run owes the weights' owner (CC BY 4.0, NVIDIA Open Model License), else None."""
+    weights = row.get("weights") or {}
+    licence = weights.get("licence")
+    if licence not in ATTRIBUTION_LICENCES:
+        return None
+    where = weights.get("repository") or weights.get("metadata_url") or "the model card"
+    owner = f" by {weights['owner']}" if weights.get("owner") else ""
+    return (f"{key} weights ({where}){owner}, {licence}; run through Earth2Studio by woof, which regrids its output "
+            "into the initial and boundary conditions of physics members")
+
+
 def accepted_licences():
     """Explicit runtime acceptance to pass across child-process boundaries."""
     return tuple(_accepted.get())

@@ -113,6 +113,33 @@ def _outgoing():
     return state, driver
 
 
+@pytest.mark.parametrize("slot,clock", [
+    ("prec_acc_epoch", np.array([3600, 0.0001], dtype=F32)),
+    ("bucket_epoch", np.array([7200, -0.0002], dtype=F32)),
+    ("tendency_epoch", np.array([900, 0.0001], dtype=F32)),
+    ("ltng_ltngacttime", np.array([1800], dtype=F32)),
+    ("ltng_calendar", np.array([2026, 12, 12, 6, 15, 30], dtype=np.int32)),
+])
+def test_relocation_preserves_domain_clock_and_shifts_precipitation(slot, clock):
+    from woof.core.physics_continuation import (
+        capture_continuation, restore_continuation, shift_continuation)
+
+    rain = np.arange(NY * NX, dtype=F32).reshape(NY, NX)
+    state = _ScratchState({slot: clock, "prec_acc_nc": rain})
+    driver = SimpleNamespace()
+    captured = capture_continuation(state, driver)
+    shifted = shift_continuation(captured, _plan(di=1, dj=0))
+    assert not np.shares_memory(shifted[slot], captured[slot])
+    rebuilt = _ScratchState()
+    restore_continuation(rebuilt, driver, shifted)
+    actual = rebuilt.existing_scratch(slot)
+    assert actual.dtype == clock.dtype
+    np.testing.assert_array_equal(actual, clock)
+    moved = rebuilt.existing_scratch("prec_acc_nc")
+    np.testing.assert_array_equal(moved[:, :-RATIO], rain[:, RATIO:])
+    np.testing.assert_array_equal(moved[:, -RATIO:], 0)
+
+
 def test_capture_shift_restore_moves_the_overlap_bitwise():
     from woof.core.physics_continuation import (
         capture_continuation, restore_continuation, shift_continuation)
@@ -394,7 +421,8 @@ def _preparer_fixture(monkeypatch):
                                   _history_time=60.0)
     out_state.physics = SimpleNamespace(
         fields={"tsk": np.arange(ny * nx, dtype=F32).reshape(ny, nx)},
-        cumulus_callable=out_adapter, call_counts={"microphysics": 9},
+        cumulus_callable=out_adapter, radiation_callable=None,
+        call_counts={"microphysics": 9},
         ysu_nan_guard_fires=2, microphysics_updates=9)
     out_state.elapsed_seconds = 60.
     node = SimpleNamespace(cfg=child_dc, state=out_state)
@@ -405,7 +433,7 @@ def _preparer_fixture(monkeypatch):
     new_state.elapsed_seconds = 0.
     new_state.physics = SimpleNamespace(
         fields={}, call_counts={}, ysu_nan_guard_fires=0, microphysics_updates=0,
-        cumulus_callable=SimpleNamespace(
+        radiation_callable=None, cumulus_callable=SimpleNamespace(
             w0avg=None, _history_state=None, _history_time=None))
     initialized = SimpleNamespace(static_fields=statics_for(new_dc),
                                   grid="new-grid", state=new_state)

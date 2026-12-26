@@ -114,9 +114,20 @@ def test_case1_only_set_refuses_an_experiment_running_only_case2(name):
 def test_default_and_default_valued_sets_preserve_both_loader_source_routes():
     paths = sorted(KDIR.glob("*.cu"))
     baseline = {}
+    defined_seen = {}
+    defines = (("PHYSICS_PARAMS_SOURCE_CONTROL", 1),)
     for path in paths:
         module = path.stem
         raw = path.read_text(encoding="utf-8")
+        if module == "smag2d_wfaces":
+            # The w stress faces' unit is composed: smag2d's
+            # whole module source (checked above, sorted first), then the unit's
+            # own text, in both loader routes.
+            expected = baseline["smag2d"] + raw
+            baseline[module] = expected
+            assert kernels.module_source(module) == expected
+            assert kernels.module_source_int_defines(module, defines) == defined_seen["smag2d"] + raw
+            continue
         # A default process compiles the 2.9.1 unit of the exact chain's
         # default-source modules (kernels._DEFAULT_SOURCE_MODULES).
         from woof import wrf_exact
@@ -141,8 +152,17 @@ def test_default_and_default_valued_sets_preserve_both_loader_source_routes():
                        + "\n#define gfk_log10 owp_log10\n" + raw)
             else:
                 raw = "#define ISHMAEL_FAST_NUMERICS 1\n" + raw
+        if module == "ruc":
+            # The loader picks the arms of RUC's guards before anything reads the text (3.0.16).
+            from woof.core.ruc_tier import resolve_ruc_guards
+            raw = resolve_ruc_guards(raw)
         if module == "trajectory" and wrf_exact.ENABLED:
             raw = "#define WRF_EXACT 1\n" + raw
+        if module == "mynn_surface":
+            # The loader's z/L define, present only in a fast run that entered a door (3.0.16).
+            from woof.core.mynn_surface import zolri_solve_enabled
+            if zolri_solve_enabled():
+                raw = "#define MYNN_ZOLRI_SOLVE 1\n" + raw
         expected = kernels._preamble() + kernels._extra_header_text(module) + raw
         # kernels.module_source's own prefixes, ahead of the preamble.
         if module == "pxsfclay":
@@ -166,12 +186,15 @@ def test_default_and_default_valued_sets_preserve_both_loader_source_routes():
             # thompson-v44 (effc0a99a): the integer tier sizes the generated
             # header's arrays, so it precedes that header as well as the
             # unit (tests/test_thompson_generation_selector.py pins it).
-            defined = (kernels._preamble() + tier
+            # Pleim-Xiu's constants come first, as in module_source: its header reads them.
+            constants = source_constant_prefix() if module == "pxsfclay" else ""
+            defined = (kernels._preamble() + constants + tier
                        + kernels._extra_header_text(module) + raw)
         else:
             defined = (kernels._preamble() + kernels._extra_header_text(module)
                        + tier + raw)
         assert kernels.module_source_int_defines(module, defines) == defined
+        defined_seen[module] = defined
     pp.declare(pp.make_set("defaults", {
         name: row.default for name, row in pp.registry().items()}), source="isolation")
     for module, expected in baseline.items():

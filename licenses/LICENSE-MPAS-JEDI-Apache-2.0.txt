@@ -1,0 +1,22 @@
+MPAS-JEDI 4.0.1 (JCSDA/mpas-jedi, tag 4.0.1, commit 7047ef5)
+
+woof.hex.var ports MPAS-JEDI's linear variable change (mpasjedi_linvarcha_c2a_mod.F90), the
+increment update (mpas_state_mod.F90 add_incr) and the MPAS-JEDI geometry tables
+(mpas_geom_mod.F90). Their headers read "(C) Copyright 2017-2023 UCAR. This software is
+licensed under the terms of the Apache Licence Version 2.0 which can be obtained at
+http://www.apache.org/licenses/LICENSE-2.0." The helpers mpas2ufo_vars_mod.F90 and
+mpas4da_mod.F90 (hydrostatic_balance, q_to_w, uv_cell_to_edges) carry the MPAS BSD licence,
+see LICENSE-MPAS-BSD-3-Clause.txt, as do the MPAS-Model v8.4.1 operators ported alongside them
+(mpas_vector_operations.F, mpas_rbf_interpolation.F, mpas_vector_reconstruction.F).
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.

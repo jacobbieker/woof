@@ -1,0 +1,38 @@
+name: cancel-closed-pr-runs
+
+# A pull request's tests run keeps its place in the account's runner queue
+# after the pull request is merged or closed.  The fork merges on local gates
+# without waiting for CI, so those runs piled up (two dozen queued on
+# 2026-12-15) and starved release-metal's one short job: no metal-v tag was
+# made for a day of merges.  When a pull request closes, cancel its runs that
+# have not finished; nothing reads them any more.
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  actions: write
+
+jobs:
+  cancel:
+    name: cancel the closed pull request's runs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: cancel unfinished runs for this pull request's head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          SELF: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          for status in queued in_progress pending waiting requested; do
+            gh run list --repo "$REPO" --branch "$HEAD_REF" --event pull_request \
+              --status "$status" --limit 100 --json databaseId -q '.[].databaseId'
+          done | sort -u | while read -r id; do
+            [ "$id" = "$SELF" ] && continue
+            echo "cancelling run $id"
+            gh run cancel "$id" --repo "$REPO" || true
+          done

@@ -391,7 +391,7 @@ def _ordered_bracket_rounding(exact, measure, mask, target, bound):
     residual changes sign, closes such budgets with the small quanta. The cast
     error is never larger than the quanta in its own direction, so a solution
     within one float per value exists whenever the quanta are fine enough.
-    Breakage it prevents: storm-following run_0bd003fbf0fc2910 (2026-10-26,
+    Breakage it prevents: a storm-following run (2026-10-26,
     hex 0.4.6, MPAS physics) refused its first move with a residual of twice
     the tolerance and 1061 eligible cells.
     """
@@ -685,6 +685,14 @@ def remap_balanced_thermodynamics(payload, weights, prepared, *, extended=False)
         == old["density_perturbation"][:, donor],
         axis=0,
     )
+    held = getattr(weights, "held_columns", None)
+    if held is not None:
+        # An epoch change carries these columns whole (woof.hex.refine_transfer): their donor is known, and the FP32
+        # rounding below must close the budgets around their old words, not around a remapped copy of them.
+        unchanged |= held
+        donors[held] = weights.held_donors
+    # An adapting run adapts many times: each change closes to 1e-10 (design gate G1), a tenth of a move's 1e-9.
+    closing = {} if held is None else {"rtol": 5e-11}
     exact_rho[:, unchanged] = old["rho"][:, donors[unchanged]]
     exact_heat[:, unchanged] = old["rho_theta"][:, donors[unchanged]]
     measure = weights.target_dzw[:, None] * weights.target_area
@@ -703,7 +711,7 @@ def remap_balanced_thermodynamics(payload, weights, prepared, *, extended=False)
                 "balanced moving integral exceeds FP64 arithmetic allowance"
             )
         actual = conservative_float32(
-            exact, measure, before + change, eligible=~unchanged[None, :]
+            exact, measure, before + change, eligible=~unchanged[None, :], **closing
         )
         after = float(weights.totals(actual, source=False)[0])
         receipt = dict(
@@ -754,10 +762,12 @@ def remap_balanced_thermodynamics(payload, weights, prepared, *, extended=False)
         copy_tracer[cols] &= np.all(
             abs(exact[:, cols] - donor_product) <= tol * abs(donor_product), axis=0
         )
+        if held is not None:
+            copy_tracer |= held
         mixing = exact / rho
         mixing[:, copy_tracer] = old["scalars"][i][:, donors[copy_tracer]]
         scalars[i] = conservative_float32(
-            mixing, measure * rho, before + change, eligible=~copy_tracer[None, :]
+            mixing, measure * rho, before + change, eligible=~copy_tracer[None, :], **closing
         )
         actual = rho.astype(float) * scalars[i]
         after = float(weights.totals(actual, source=False)[0])

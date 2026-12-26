@@ -64,3 +64,29 @@ python tools/gwdo_kim_wrf480_oracle/engine_smoke.py OUT.npz --gwd-opt 1 \
 `compare_gpu.py` exits 0 only when every word of every set is bit-identical
 for both kernels. It also times one launch of each kernel over the largest
 set.
+
+## WRF v4.8.1 (`gwdo_version = "wrf_481"`)
+
+WRF v4.8.1 carries MMM-physics d524bc9b, whose `bl_gwdo.F90` changes two
+things:
+
+- it drops the `omax <= hmt_min` (50 m) drag-off test;
+- it takes the nonhydrostatic factor's Froude number from the half width of
+  the sub-grid orography, `max(ulow/(bnv*max(dx_eff/(2*coefm), olmin)),
+  1e-5)`, and clips the factor at -1.
+
+`module_bl_gwdo.F` is byte-identical between 4.8.0 and 4.8.1.
+
+`build481.sh` compiles `bl_gwdo.F90` twice, with a native WRF v4.8.1 serial
+build's own flags (GNU Fortran 13.3.0, in `wrf-oracle:u2404`):
+
+- once from the v4.8.1 tree. The object disassembles identically to the
+  tree's own `phys/physics_mmm/bl_gwdo.o`, which the script checks.
+- once from WRF v4.8.0's source. Its words must reproduce the
+  `gwdo-kim480-wrf480-*` fixture bit for bit before the 4.8.1 words are
+  trusted. They did, 0 differing words on every set (2026-12-03).
+
+Both copies link with the tree's other three objects. The committed
+`gwdo-kim480-wrf481-*.npz` are the fixture's own inputs, written with
+`woof.verify.gwdo_kim480_oracle.write_inputs_bin`, run through that 4.8.1
+executable. The regime sets have ELVMAX <= 50 m columns that now drag.

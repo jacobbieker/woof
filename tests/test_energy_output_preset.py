@@ -33,6 +33,7 @@ from woof.io.history_layout import (physics_history_fields,
                                     surface_solar_history_fields)
 from woof.io.wrf_output_schema import (HISTORY_FIELDS_BY_NETCDF_NAME,
                                        HUB_WIND_OUTPUT_FIELDS,
+                                       LEVEL_WIND_MEAN_OUTPUT_FIELDS,
                                        OUTPUT_FIELDS_BY_NETCDF_NAME,
                                        SURFACE_SOLAR_OUTPUT_FIELDS)
 
@@ -49,6 +50,9 @@ ENERGY_SPEC = frozenset({
     # Hub-height wind and its per-interval statistics, written only when
     # [output] hub_wind or hub_heights_m asks (woof.core.hub_wind_diag).
     *HUB_WIND_OUTPUT_FIELDS,
+    # Per-level interval-mean wind, written only when [output]
+    # level_wind_mean asks (woof.core.level_wind_diag).
+    *LEVEL_WIND_MEAN_OUTPUT_FIELDS,
 })
 
 

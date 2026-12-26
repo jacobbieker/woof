@@ -8,6 +8,21 @@ from woof.spectral_nudging.config import NudgingConfig, NudgingOptions
 from woof.spectral_nudging.prepared import AnalysisWriter, PreparedNudging, FIELDS
 
 
+def _native_writer_reason():
+    """Why the Rust prepared-array writer is unavailable here, or None."""
+    try:
+        from woof.ingest.prepared_writer import native_writer
+        return None if native_writer() is not None else "the loaded bridge has no gpuwm_write_prepared_arrays"
+    except Exception as error:  # no bridge built on this host
+        return f"{type(error).__name__}: {error}"
+
+
+_NATIVE_WRITER_REASON = _native_writer_reason()
+needs_native_writer = pytest.mark.skipif(
+    _NATIVE_WRITER_REASON is not None,
+    reason=f"the Rust prepared-array writer (tools/rustwx bridge) is not built: {_NATIVE_WRITER_REASON}")
+
+
 def experiment(**controls):
     run = SimpleNamespace(nz=2, ny=3, nx=4, dt=60., use_adaptive_time_step=False, use_theta_m=0)
     root = SimpleNamespace(grid_id=1, run=run)
@@ -15,6 +30,7 @@ def experiment(**controls):
         nudging=NudgingOptions(((1, NudgingConfig(enabled=True, **controls)),)))
 
 
+@needs_native_writer
 def test_analysis_writer_selects_requested_cadence_and_writes_native_arrays(tmp_path):
     exp = experiment(gfdda_interval_m=180.)
     times = [exp.start_time+timedelta(hours=h) for h in range(7)]
@@ -73,6 +89,7 @@ def test_nests_are_selected_explicitly_and_moving_analysis_grids_refuse():
         validate_fixed_domains(exp)
 
 
+@needs_native_writer
 def test_native_request_binds_source_manifest_in_sealed_and_chained_modes(tmp_path):
     from woof.spectral_nudging.prepared import analysis_writer_from_request
     exp=experiment()

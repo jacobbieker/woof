@@ -1080,7 +1080,7 @@ class RRTMLongwaveRadiation:
         from woof.core import constants as c
         from woof.core.mynn_radiation import (merge_mynn_bl_clouds,
                                                mynn_bl_cloud_active,
-                                               wrf_itimestep)
+                                               wrf_itimestep, phase_elapsed)
         from woof.core.rrtmg_legacy import legacy_cloud_fraction_flags
         from woof.core.rrtmgp import cal_cldfra1, cal_cldfra2
 
@@ -1164,7 +1164,7 @@ class RRTMLongwaveRadiation:
                            if active_bl else None),
                 bl_pbl_physics=getattr(cfg, "bl_pbl_physics", 0),
                 icloud_bl=(getattr(cfg, "icloud_bl", 0) if self.icloud == 1 else 0),
-                itimestep=(wrf_itimestep(state.elapsed_seconds, cfg.dt)
+                itimestep=(wrf_itimestep(phase_elapsed(state), cfg.dt)
                            if active_bl else 1),
                 bl_mynn_version=getattr(cfg, "bl_mynn_version", "wrf_461"),
                 temperature=t_cols if active_bl else None)
@@ -1172,12 +1172,6 @@ class RRTMLongwaveRadiation:
             qc, qi, cldfra = merge_column_cumulus_clouds(
                 qc, qi, cldfra, fields=fields, cfg=cfg,
                 columns=self._columns)
-            #  RRTMLWRAD's F_QI-absent branch (F:1929-1943), which moves
-            #  QC into QI and QR into QS below 273.15 K, is deliberately
-            #  not reproduced: it exists for schemes that do not carry
-            #  ice, and woof's state always presents QI/QS -- zero-filled
-            #  for a warm-rain scheme, which is the same result WRF
-            #  reaches through its warm_rain guard.
         else:
             #  icloud=0: rrtmlwrad_columns zeroes every hydrometeor and the
             #  fraction itself (RRTMLWRAD F:1888-1971); the published
@@ -1194,6 +1188,22 @@ class RRTMLongwaveRadiation:
             packed={name:self._columns(value) for name,value in feedback.items()}
             qc,qi,qs,cldfra,_=merge_cumulus_feedback(qc,qi,qs,cldfra,packed,aerosol=cfg.aercu_opt>0,
                 radii={target:self._columns(getattr(state,source)) for target,source in (("effc","efcg"),("effi","efig"),("effs","efsg"))} if cfg.aercu_opt>0 else None)
+
+        from woof.core.rrtmg_legacy import (legacy_cold_rephase,
+                                            rephase_cold_condensate)
+        mp_physics = int(getattr(cfg, "mp_physics", 0))
+        if self.icloud and legacy_cold_rephase(mp_physics):
+            #  RRTMLWRAD's F_QI-absent branch (module_ra_rrtm.F:1941-1960)
+            #  after the driver's merges: cold cloud and rain leave the
+            #  liquid columns.  WRF then reads the ice column back from the
+            #  zero dummy QI3D (FQ19, rephase_cold_condensate), so its
+            #  longwave never sees cold WSM3 cloud; correct mode keeps it as
+            #  the ice the branch meant.
+            from woof.quirk_corrections import run_reads
+            qc, qr, qi, qs = rephase_cold_condensate(
+                t_cols, qc, qr, qi, qs,
+                f_qs=legacy_cloud_fraction_flags(mp_physics)[1],
+                ice_from_cloud=run_reads(cfg, "rrtm_lw_cold_cloud_ice"))
 
         p8w = self._columns(atmosphere["p_interface"])
         z_at_w = self._columns(atmosphere["z_interface"])
@@ -1285,6 +1295,8 @@ class RRTMDudhiaRadiation:
     property that makes the pairing safe whichever way the surrounding
     GLW-defaulting work lands.
     """
+
+    native_eclipse = True  # the Dudhia leaf dims SOLTOP in its kernel
 
     start_time: datetime
     latitude_deg: object

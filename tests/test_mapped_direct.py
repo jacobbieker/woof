@@ -104,6 +104,8 @@ def _experiment(domain_count: int, *, nz: int = 49, run_seconds: int = 3600,
     exp.dt_exact = lambda grid_id: Fraction(60, 3 ** (grid_id - 1))
     exp.domain_start_offset_exact = lambda _grid_id: Fraction(0)
     exp.domain_start_time = lambda _grid_id: exp.start_time
+    # validate_boundary_timing looks each nest up by id (delayed-start check).
+    exp.domain = lambda grid_id: domains[grid_id - 1]
     return exp
 
 
@@ -112,7 +114,7 @@ def _experiment(domain_count: int, *, nz: int = 49, run_seconds: int = 3600,
     [
         (
             # A mapping's max_dom is the layout its certification covered,
-            # not a ceiling (WOOF run_c8297bf7540c928d); what fails closed
+            # not a ceiling (a recorded run); what fails closed
             # is more than WRF's 21 max_domains.
             _target_mapping(max_dom=1),
             _experiment(22),
@@ -179,7 +181,7 @@ def test_mapped_target_contract_returns_bound_receipt():
 def test_mapped_target_contract_adopts_more_domains_than_the_reference():
     """A mapping's max_dom is its certified layout, recorded, not a ceiling.
 
-    WOOF 2026-11-10, run_c8297bf7540c928d: a five-domain 9 km -> 40 m ladder
+    WOOF 2026-11-10, the recorded run: a five-domain 9 km -> 40 m ladder
     from IFS 0.1 deg was refused by "mapped target allows max_dom=4" after
     its box was rented.  Every child is built by the shared native hierarchy
     the HRRR door runs for max_dom = 1..21, so five domains are adopted and
@@ -2780,16 +2782,17 @@ def test_only_the_start_time_builds_the_receipts_its_result_carries(
 def _deep_mapped_root(tmp_path):
     """A 92-character output name in a 125-character folder: 277 deep."""
     if len(str(tmp_path)) >= 124:
-        pytest.skip("temporary root already exceeds the 125-character parent")
+        pytest.skip("cannot fit a 125-character child path here, use a shorter --basetemp")
     parent = tmp_path / ("p" * (125 - len(str(tmp_path)) - 1))
     return parent / ("mapped-tree-domain-z" + "x" * 72)
 
 
 def test_a_mapped_domain_tree_too_deep_for_windows_is_refused_before_decode(
-        monkeypatch, tmp_path):
+        monkeypatch, path_budget_root):
     """The mapped door publishes the same domain tree the HRRR stage does;
     under a root that puts its header at 277 characters it is refused
     before any source is decoded or any static field built."""
+    tmp_path = path_budget_root
     from woof import fetch_guard
 
     args, calls, _expected = _install_prepare_fakes(
@@ -2814,8 +2817,9 @@ def test_a_mapped_domain_tree_too_deep_for_windows_is_refused_before_decode(
 
 
 def test_a_single_mapped_domain_prepares_where_a_tree_is_refused(
-        monkeypatch, tmp_path):
+        monkeypatch, path_budget_root):
     """A single domain publishes no tree, so the same root prepares."""
+    tmp_path = path_budget_root
     from woof import fetch_guard
 
     args, calls, _expected = _install_prepare_fakes(

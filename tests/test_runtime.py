@@ -848,12 +848,9 @@ def test_run_experiment_threads_experiment_timing_authority(
         trajectory_digest: object = None
         frame_records: tuple | None = None
         moisture_floor_receipts: object = None
-        # The hydro coupling's per-run receipt, which run_experiment reads
-        # off every summary (None: no hydro coupling), and the capsule
-        # fragment it hands back.
         hydro_receipt: object = None
         hydro_receipts: object = None
-        # Read by the run report run_experiment writes on success.
+        # report.json states the completed model time (_write_runtime_report).
         completed_seconds: float = 0.0
 
     summary = _StubSummary()
@@ -868,8 +865,9 @@ def test_run_experiment_threads_experiment_timing_authority(
     # vapour; the stand-in case records that it cannot say.
     floors = result.moisture_floor_receipts["moisture_floors_by_domain"]
     assert set(floors) == {"d01"} and floors["d01"]["recorded"] is False
-    # And whether hydro ran: no coupling, so the activation and nothing more.
-    assert set(result.hydro_receipts) == {"hydro_activation"}
+    # And the hydro decision this route's capsule states (no hydro ran).
+    assert result.hydro_receipts == runtime._hydro_run_receipts(None)
+    assert "hydro_activation" in result.hydro_receipts
     assert (replace(result, moisture_floor_receipts=None, hydro_receipts=None)
             == replace(summary, frame_records=()))
     assert captured["run_seconds"] == authoritative.run_seconds

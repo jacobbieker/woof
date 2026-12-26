@@ -3,13 +3,13 @@
 use crate::{
     local_import::wrf_source_times,
     panel::{render_panel, PanelRequest},
-    wrf_process::wrf_projection,
+    wrf_process::wrf_horizontal_grid,
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use netcdf_writer::{AttrValue, NcFormat, NcType, NcWriter, Schema, VarData};
 use rayon::prelude::*;
 use rustwx_calc::hubwind::{self as calc, Columns, Options, Plane, Stats, Turbine};
-use rustwx_core::GridProjection;
+use rustwx_core::{GridProjection, GridShape};
 use rustwx_render::{
     Color, ColorScale, DiscreteColorScale, ExtendMode, LegendControls, RenderDensity,
 };
@@ -62,10 +62,11 @@ struct Request {
     turbines: Vec<Turbine>,
     #[serde(default = "default_domain")]
     domain: String,
-    #[serde(default = "default_width")]
-    width: u32,
-    #[serde(default = "default_height")]
-    height: u32,
+    /// The maps' pixels; neither named plans the canvas from the domain (`panel::PLANNED`).
+    #[serde(default)]
+    width: Option<u32>,
+    #[serde(default)]
+    height: Option<u32>,
     #[serde(default)]
     observations: Vec<Observation>,
     #[serde(default = "default_distance")]
@@ -79,12 +80,6 @@ fn default_record_selection() -> String {
 }
 fn default_domain() -> String {
     "d01".into()
-}
-fn default_width() -> u32 {
-    1200
-}
-fn default_height() -> u32 {
-    900
 }
 fn default_distance() -> f64 {
     25.
@@ -109,6 +104,33 @@ struct Grid {
     nx: usize,
     ny: usize,
     projection: Option<GridProjection>,
+}
+impl Grid {
+    /// A Cartesian model plane (an idealized history, MAP_PROJ = 0): `lat`
+    /// and `lon` then hold kilometres north and east, never degrees.
+    fn is_plane(&self) -> bool {
+        rustwx_core::is_cartesian_projection(self.projection.as_ref())
+    }
+    /// The written coordinate variables: `(y name, x name, y units, x units,
+    /// y standard name, x standard name)`.  A plane's are its x/y kilometres
+    /// (with their CF standard names); written as latitude/longitude they
+    /// would place an idealized box on the earth.  An earth grid's are
+    /// written as they always were.
+    fn coordinate_variables(&self) -> [&'static str; 6] {
+        if self.is_plane() {
+            ["y_km", "x_km", "km", "km", "projection_y_coordinate", "projection_x_coordinate"]
+        } else {
+            ["latitude", "longitude", "degrees_north", "degrees_east", "latitude", "longitude"]
+        }
+    }
+    /// One cell's place in a receipt: latitude/longitude, or a plane's km.
+    fn place(&self, i: usize) -> Value {
+        if self.is_plane() {
+            json!({"x_km": self.lon[i], "y_km": self.lat[i]})
+        } else {
+            json!({"lat": self.lat[i], "lon": self.lon[i]})
+        }
+    }
 }
 fn err<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
@@ -149,6 +171,11 @@ fn clock(t: i64) -> String {
     d.format(if t % 3600 == 0 { "%m/%d %HZ" } else { "%m/%d %H:%MZ" })
         .to_string()
 }
+/// The valid time an unthemed hub-height map shows at its right: the catalog's clock ("12/12 06Z"), as every
+/// other header writes it. It was the receipts' RFC 3339 stamp ("2026-12-12T06:00:00+00:00").
+fn hub_map_valid(t: i64) -> String {
+    clock(t)
+}
 /// "F024", or "+003:30" when the lead is not whole hours.
 fn lead_label(init: i64, valid: i64) -> String {
     let s = (valid - init).max(0);
@@ -165,7 +192,28 @@ fn lead_label(init: i64, valid: i64) -> String {
 /// WOOF engine) named no valid time, start, forecast hour or model -- its
 /// valid time sat in the right-hand slot a run's theme fills with its source
 /// label -- and showed the turbine row's id as "iec_class_2 | ideal 2.000 MW
-/// | AGL" (WOOF-NAM run_4168035244154ae9, 2026-11-14).
+/// | AGL" (WOOF-NAM the recorded run, 2026-11-14).
+/// A statistics window in the catalog's own clock: "12/12 06Z to 09Z", the end's date written only when it is another
+/// day's ("12/12 18Z to 12/13 06Z").
+/// THE BREAKAGE THIS PREVENTS (12 Dec 2026): a hub-height map's header read "2026-12-12T06:00:00+00:00 to
+/// 2026-12-12T09:00:00+00:00 | 3600 s ramp", machine timestamps and seconds on a customer's map.
+fn window_words(start: i64, end: i64) -> String {
+    let (from, to) = (clock(start), clock(end));
+    match (from.split_once(' '), to.split_once(' ')) {
+        (Some((day_from, _)), Some((day_to, hour_to))) if day_from == day_to => format!("{from} to {hour_to}"),
+        _ => format!("{from} to {to}"),
+    }
+}
+/// A ramp window in plain units: "1 h", "30 min", "45 s".
+fn duration_words(seconds: f64) -> String {
+    if seconds > 0.0 && seconds % 3600.0 == 0.0 {
+        format!("{} h", seconds / 3600.0)
+    } else if seconds > 0.0 && seconds % 60.0 == 0.0 {
+        format!("{} min", seconds / 60.0)
+    } else {
+        format!("{seconds} s")
+    }
+}
 fn hub_rows(
     title: &str,
     suffix: &str,
@@ -649,7 +697,15 @@ fn draw(
     };
     let detail = blank.clone().unwrap_or_else(|| detail.to_owned());
     let model = rustwx_render::active_theme().model_name("WRF");
-    let (title, detail) = hub_rows(&p.title, suffix, init, time, &model, &detail);
+    let (width, height) = crate::panel::canvas_size(r.width, r.height, (1200, 900));
+    // A planned canvas names the units in its title and not over the bar: they belong to the quantity, not after the
+    // lead that ends this title.
+    let quantity = if width == crate::panel::PLANNED {
+        rustwx_render::chrome_plan::title_with_units(p.title.clone(), &p.units)
+    } else {
+        p.title.clone()
+    };
+    let (title, detail) = hub_rows(&quantity, suffix, init, time, &model, &detail);
     let path = render_panel(PanelRequest {
         lat_deg: &g.lat,
         lon_deg: &g.lon,
@@ -667,9 +723,9 @@ fn draw(
         subtitle_left: detail.into(),
         subtitle_center: None,
         // (a run's theme draws its source label, and a licence's credit, in this slot)
-        subtitle_right: utc(time),
-        width: r.width,
-        height: r.height,
+        subtitle_right: hub_map_valid(time),
+        width,
+        height,
         contours: vec![],
         colorbar: true,
         overlays: None,
@@ -745,18 +801,23 @@ fn write_frame(
     schema
         .put_var_attr(tv, "standard_name", AttrValue::Text("time".into()))
         .map_err(err)?;
+    let [y_name, x_name, y_units, x_units, y_standard, x_standard] = g.coordinate_variables();
     let lat = schema
-        .def_var("latitude", NcType::Float, &[y, x])
+        .def_var(y_name, NcType::Float, &[y, x])
         .map_err(err)?;
     let lon = schema
-        .def_var("longitude", NcType::Float, &[y, x])
+        .def_var(x_name, NcType::Float, &[y, x])
         .map_err(err)?;
-    schema
-        .put_var_attr(lat, "units", AttrValue::Text("degrees_north".into()))
-        .map_err(err)?;
-    schema
-        .put_var_attr(lon, "units", AttrValue::Text("degrees_east".into()))
-        .map_err(err)?;
+    for (id, units, standard) in [(lat, y_units, y_standard), (lon, x_units, x_standard)] {
+        schema
+            .put_var_attr(id, "units", AttrValue::Text(units.into()))
+            .map_err(err)?;
+        if g.is_plane() {
+            schema
+                .put_var_attr(id, "standard_name", AttrValue::Text(standard.into()))
+                .map_err(err)?;
+        }
+    }
     let mut ids = vec![];
     for (name, units) in [
         ("hub_speed", "m s-1"),
@@ -774,7 +835,7 @@ fn write_frame(
             .put_var_attr(
                 v,
                 "coordinates",
-                AttrValue::Text("height latitude longitude time".into()),
+                AttrValue::Text(format!("height {y_name} {x_name} time")),
             )
             .map_err(err)?;
         schema
@@ -852,18 +913,23 @@ fn write_stats(
             AttrValue::Text("height above ground".into()),
         )
         .map_err(err)?;
+    let [y_name, x_name, y_units, x_units, y_standard, x_standard] = g.coordinate_variables();
     let lat = schema
-        .def_var("latitude", NcType::Float, &[y, x])
+        .def_var(y_name, NcType::Float, &[y, x])
         .map_err(err)?;
     let lon = schema
-        .def_var("longitude", NcType::Float, &[y, x])
+        .def_var(x_name, NcType::Float, &[y, x])
         .map_err(err)?;
-    schema
-        .put_var_attr(lat, "units", AttrValue::Text("degrees_north".into()))
-        .map_err(err)?;
-    schema
-        .put_var_attr(lon, "units", AttrValue::Text("degrees_east".into()))
-        .map_err(err)?;
+    for (id, units, standard) in [(lat, y_units, y_standard), (lon, x_units, x_standard)] {
+        schema
+            .put_var_attr(id, "units", AttrValue::Text(units.into()))
+            .map_err(err)?;
+        if g.is_plane() {
+            schema
+                .put_var_attr(id, "standard_name", AttrValue::Text(standard.into()))
+                .map_err(err)?;
+        }
+    }
     let mut ids = vec![];
     for p in products.iter().filter(|p| p.kind == "stat") {
         let v = schema
@@ -879,7 +945,7 @@ fn write_stats(
             .put_var_attr(
                 v,
                 "coordinates",
-                AttrValue::Text("height latitude longitude".into()),
+                AttrValue::Text(format!("height {y_name} {x_name}")),
             )
             .map_err(err)?;
         ids.push((v, &p.name));
@@ -904,8 +970,8 @@ fn run(r: Request) -> Result<(), String> {
         || !token(&r.domain)
         || !(r.render_frames == "all" || r.render_frames == "last")
         || !["auto", "cpu", "cuda"].contains(&r.compute_backend.as_str())
-        || r.width < 320
-        || r.height < 240
+        || r.width.is_some_and(|width| width < 320)
+        || r.height.is_some_and(|height| height < 240)
         || r.inputs.is_empty()
         || !r.observation_max_distance_km.is_finite()
         || r.observation_max_distance_km <= 0.
@@ -971,10 +1037,13 @@ fn run(r: Request) -> Result<(), String> {
     for (time, path, t, origin) in &records {
         let stage = Instant::now();
         let file = WrfFile::open(path).map_err(err)?;
-        let (lat, lon) = rayon::join(|| file.xlat(*t), || file.xlong(*t));
-        let (lat, lon) = (lat.map_err(err)?.to_vec(), lon.map_err(err)?.to_vec());
-        let lat: Vec<f32> = lat.into_par_iter().map(|x| x as f32).collect();
-        let lon: Vec<f32> = lon.into_par_iter().map(|x| x as f32).collect();
+        // The render's own grid reader: XLAT/XLONG on the file's map, or a
+        // Cartesian model plane's kilometres (an idealized history has no
+        // XLAT: every `woof render` of a les-batch history failed here
+        // with "variable not found in WRF file: XLAT", 3.0.11).
+        let shape = GridShape::new(file.nx, file.ny).map_err(err)?;
+        let (horizontal, projection) = wrf_horizontal_grid(&file, path, *t, shape)?;
+        let (lat, lon) = (horizontal.lat_deg, horizontal.lon_deg);
         if let Some(g) = &grid {
             if g.nx != file.nx
                 || g.ny != file.ny
@@ -989,7 +1058,7 @@ fn run(r: Request) -> Result<(), String> {
                 lon,
                 nx: file.nx,
                 ny: file.ny,
-                projection: wrf_projection(&file),
+                projection,
             });
         }
         let (planes, tke, compute) =
@@ -1107,7 +1176,7 @@ fn run(r: Request) -> Result<(), String> {
                 .enumerate()
                 .filter(|(_, s)| s.max_abs_ramp_ms.is_finite())
                 .max_by(|a, b| a.1.max_abs_ramp_ms.total_cmp(&b.1.max_abs_ramp_ms));
-            let event=strongest.map(|(i,s)|json!({"index":i,"lat":g.lat[i],"lon":g.lon[i],"statistics":s,"trace":frames.iter().map(|f|json!({"valid":utc(f.time),"speed_ms":f.planes[h].speed[i],"direction_deg":f.planes[h].direction[i]})).collect::<Vec<_>>()}));
+            let event=strongest.map(|(i,s)|{let mut event=json!({"index":i,"statistics":s,"trace":frames.iter().map(|f|json!({"valid":utc(f.time),"speed_ms":f.planes[h].speed[i],"direction_deg":f.planes[h].direction[i]})).collect::<Vec<_>>()}); if let (Some(fields), Value::Object(place)) = (event.as_object_mut(), g.place(i)) { fields.extend(place); } event});
             summaries.push(json!({"height_m":height,"products":all,"strongest_ramp":event}));
             statistics.push(s);
         }
@@ -1155,10 +1224,9 @@ fn run(r: Request) -> Result<(), String> {
                 records.first().and_then(|r| r.3),
                 upper,
                 &format!(
-                    "{} to {} | {} s ramp | {} m/s threshold",
-                    utc(frames[0].time),
-                    utc(frames.last().unwrap().time),
-                    r.options.ramp_window_seconds,
+                    "{} | {} ramp | {} m/s threshold",
+                    window_words(frames[0].time, frames.last().unwrap().time),
+                    duration_words(r.options.ramp_window_seconds),
                     r.options.ramp_ms
                 ),
             )
@@ -1277,6 +1345,12 @@ fn model_vector(
     Some((a.0 + (b.0 - a.0) * fraction, a.1 + (b.1 - a.1) * fraction))
 }
 fn verify(r: &Request, g: &Grid, frames: &[Frame]) -> Result<Vec<Value>, String> {
+    if g.is_plane() && !r.observations.is_empty() {
+        return Err("tower observations are matched to the model by latitude/longitude, and this \
+                    history is a Cartesian model plane (an idealized case, MAP_PROJ = 0) with no \
+                    place on the earth; request its maps and statistics without observations"
+            .into());
+    }
     let rows: Vec<ObsRow> = serde_json::from_str(OBS).map_err(err)?;
     let mut results = vec![];
     for input in &r.observations {
@@ -1408,6 +1482,13 @@ pub fn cli(args: &[String]) -> Option<Result<(), String>> {
 mod tests {
     use super::*;
     #[test]
+    fn an_unthemed_hub_maps_valid_time_is_written_as_the_other_headers_write_it() {
+        let six = DateTime::parse_from_rfc3339("2026-12-12T06:00:00Z").unwrap().timestamp();
+        assert_eq!(hub_map_valid(six), "12/12 06Z");
+        assert_eq!(hub_map_valid(six + 1800), "12/12 06:30Z");
+        assert_ne!(hub_map_valid(six), utc(six), "the receipts keep RFC 3339; the map does not");
+    }
+    #[test]
     fn shipped_rows_validate() {
         let curves: Vec<Turbine> = serde_json::from_str(CURVES).unwrap();
         for c in curves {
@@ -1503,4 +1584,19 @@ pub fn product_catalog() -> Vec<String> {
         .map(|p| p.name)
         .chain(std::iter::once("hub_all".into()))
         .collect()
+}
+
+#[cfg(test)]
+mod header_words_tests {
+    use super::*;
+
+    #[test]
+    fn the_window_and_the_ramp_are_written_in_the_catalogs_words() {
+        let six = DateTime::parse_from_rfc3339("2026-12-12T06:00:00Z").unwrap().timestamp();
+        assert_eq!(window_words(six, six + 3 * 3600), "12/12 06Z to 09Z");
+        assert_eq!(window_words(six + 12 * 3600, six + 24 * 3600), "12/12 18Z to 12/13 06Z");
+        assert_eq!(duration_words(3600.0), "1 h");
+        assert_eq!(duration_words(1800.0), "30 min");
+        assert_eq!(duration_words(45.0), "45 s");
+    }
 }

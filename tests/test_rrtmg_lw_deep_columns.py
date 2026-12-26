@@ -132,7 +132,7 @@ def _assert_words(got, want, what):
 
 @pytest.mark.parametrize(("nz", "p_top", "nlayers"),
                          ((256, 100.0, 257), (150, 5000.0, 163),
-                          (256, 5000.0, 269)))
+                          (256, 5000.0, 269), (1024, 5000.0, 1037)))
 def test_deep_columns_build_wrf_buffer_layers(nz, p_top, nlayers):
     """CPU leg: WRF's count (kme + nint(p_top / 4 hPa) - 1) and grid hold
     at depth.  At the 1 hPa top WRF's rounded extension is zero, and
@@ -157,7 +157,7 @@ def C():
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("maxlay", (128, 192, 256, 320))
+@pytest.mark.parametrize("maxlay", (128, 192, 256, 320, 512, 1088))
 def test_compiled_tier_frames_are_priced_per_layer(maxlay):
     """rlw_rtrn_march (and its coalesced twin) at RLW_MAXLAY = maxlay is
     the unit's widest frame and never exceeds what preflight charges for
@@ -171,14 +171,18 @@ def test_compiled_tier_frames_are_priced_per_layer(maxlay):
     assert priced == 16 * maxlay
     # The inline march (upstream 1.1.0) carries the same four per-thread
     # columns as the coalesced march it fuses taut/odcld/efclfrac into.
-    marches = ("rlw_rtrn_march", "rlw_rtrn_march_inline")
+    # The fork's ordered-accumulation march (rlw_rtrn_march_accum_ordered) is the
+    # same march with the ordered flux accumulation: the same four columns.
+    marches = ("rlw_rtrn_march", "rlw_rtrn_march_inline", "rlw_rtrn_march_accum_ordered")
     assert max(frames.values()) == frames["rlw_rtrn_march"] <= priced
     assert frames.get("rlw_rtrn_march_inline", 0) <= priced
+    assert frames.get("rlw_rtrn_march_accum_ordered", 0) <= priced
     assert all(v <= 512 for k, v in frames.items() if k not in marches)
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize(("nz", "p_top"), ((256, 100.0), (150, 5000.0)))
+@pytest.mark.parametrize(("nz", "p_top"), ((256, 100.0), (150, 5000.0),
+                                            (1024, 5000.0)))
 def test_deep_column_device_chain_matches_numpy_bitwise(C, nz, p_top):
     """The 256-level / 1 hPa column (257 radiation layers, tier 320) and a
     150-level / 50 hPa column (163 layers, tier 192): the single-column and
@@ -190,7 +194,7 @@ def test_deep_column_device_chain_matches_numpy_bitwise(C, nz, p_top):
                deep_column(nz, p_top, shift=2.0)]
     ins = engine_inputs(columns)
     assert ins["nlay"] > 128
-    assert legacy_longwave_layer_tier(ins["nlay"]) in (192, 256, 320)
+    assert legacy_longwave_layer_tier(ins["nlay"]) in (192, 256, 320, 1088)
     want = _numpy_reference(ins, C)
     for key in OUT_KEYS:
         assert np.isfinite(want[key]).all(), key

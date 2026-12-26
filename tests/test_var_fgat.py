@@ -1,12 +1,15 @@
 """woof.da.var.fgat: WRFDA's FGAT in the 3D-Var port (plan V5.1, gate GV5).
 
 The synthetic tests run everywhere.  The oracle tests need
-``WOOF_WRFDA471_FGAT_DIR``: the ``da`` directory of
-``tools/wrfda_oracle/run_fgat.sh`` (WRFDA 4.7.1, ``num_fgat_time = 7`` on the
-testdata's 12-18Z hourly observations, first guesses from a WRF 4.7.1
-forecast, analysis at 15Z) with ``be.dat``, ``fg``, ``fg01``-``fg07``,
-``ob01.ascii``-``ob07.ascii``, ``woof_iv.bin`` and ``wrfvar_output``; its
-files are pinned in ``tests/data/wrfda471/manifest.json`` (``fgat``).
+``WOOF_WRFDA481_FGAT_DIR`` (the gate of record) or ``WOOF_WRFDA471_FGAT_DIR``: the ``da``
+directory of ``tools/wrfda_oracle/run_fgat.sh`` with ``VER=4.8.1`` (4.7.1): WRFDA,
+``num_fgat_time = 7`` on the testdata's 12-18Z hourly observations, first guesses from a
+WRF 4.8.1 (4.7.1) forecast, analysis at 15Z, with ``be.dat``, ``fg``, ``fg01``-``fg07``,
+``ob01.ascii``-``ob07.ascii``, ``woof_iv.bin`` and ``wrfvar_output``; its files are pinned
+in ``tests/data/wrfda481/manifest.json`` (``tests/data/wrfda471/manifest.json``),
+``fgat``.  With both set the 4.8.1 lane runs.  WRFDA's var/ is the same code in both
+releases (tools/wrfda_oracle/wrf481-3dvar-identity.json); the first guesses differ (WRF
+4.8.1's held lateral MU relaxation), so the pins do.
 
 GV5, measured:
 
@@ -35,7 +38,13 @@ from woof.da.var import fgat as fm
 from woof.da.var import innov_wrfda as iw
 from woof.da.var import obs_wrfda as ow
 
-MANIFEST = Path(__file__).parent / "data" / "wrfda471" / "manifest.json"
+MANIFESTS = {v: Path(__file__).parent / "data" / f"wrfda{v.replace('.', '')}" / "manifest.json"
+             for v in ("4.8.1", "4.7.1")}
+
+
+def _oracle() -> str:
+    """The FGAT lane the oracle tests run: 4.8.1 when ``WOOF_WRFDA481_FGAT_DIR`` is set."""
+    return "4.8.1" if os.environ.get("WOOF_WRFDA481_FGAT_DIR") else "4.7.1"
 M = ow.MISSING_R
 W = ("2008-02-05_12:00:00", "2008-02-05_15:00:00", "2008-02-05_18:00:00")
 
@@ -154,7 +163,7 @@ def test_check_fgat_refusals():
 
 
 def _cli_args(**kw):
-    a = dict(obs=None, fgat_obs=[], fgat_first_guess=[], radiance_scene=[], first_guess=None,
+    a = dict(obs=None, fgat_obs=[], fgat_first_guess=[], radiance_scene=[], fgat_radiance_scene=[], first_guess=None,
              window_minutes=180.0, max_ext_its=1)
     a.update(kw)
     return types.SimpleNamespace(**a)
@@ -202,13 +211,11 @@ def test_analyse_refuses_fgat_setups_before_reading_anything(tmp_path):
         analyse(be, obs, fg, max_ext_its=2, **kw)
     with pytest.raises(ValueError, match="slot 2"):
         analyse(be, obs, fg, fgat=[fgs[0]] + fgs[:-1], window_minutes=180.0)
-    with pytest.raises(NotImplementedError, match="radiances"):
-        analyse(be, obs, fg, radiances=[object()], **kw)
     with pytest.raises(ValueError, match="xb_override"):
         analyse(be, obs, fg, xb_override={"t": 0.0}, **kw)
-    with pytest.raises(NotImplementedError, match="hybrid"):
+    with pytest.raises(ValueError, match="both an ensemble and a HybridConfig"):
         analyse(be, obs, fg, ensemble=object(), **kw)
-    with pytest.raises(NotImplementedError, match="hybrid"):
+    with pytest.raises(ValueError, match="both an ensemble and a HybridConfig"):
         analyse(be, obs, fg, hybrid=object(), **kw)
     with pytest.raises(ValueError, match="6 observation files for 7"):
         analyse(be, obs[:-1], fg, **kw)
@@ -245,36 +252,19 @@ def test_cli_fgat_flags(tmp_path):
             _fgat_kwargs(_cli_args(**bad))
 
 
-def test_cli_refuses_fgat_with_the_hybrid(tmp_path, capsys):
-    import argparse
-
-    from woof.var_cli import main, register_cli
-
-    obs, fgs = _slot_files(tmp_path)
-    (tmp_path / "be.dat").write_bytes(b"")
-    parser = argparse.ArgumentParser()
-    register_cli(parser.add_subparsers())
-    argv = ["var", "--be", str(tmp_path / "be.dat"), "--first-guess", str(fgs[3]), "--out", str(tmp_path / "out"),
-            "--window-minutes", "180", "--ensemble-member", str(fgs[3]), "--je-factor", "2"]
-    for o, f in zip(obs, fgs):
-        argv += ["--fgat-obs", str(o), "--fgat-first-guess", str(f)]
-    assert main(parser.parse_args(argv)) == 2
-    assert "FGAT with the hybrid" in capsys.readouterr().err
-    assert not (tmp_path / "out").exists()
-
-
 # --------------------------------------------------------------------------- oracle (GV5)
 def _manifest() -> dict:
-    return json.loads(MANIFEST.read_text())["fgat"]
+    return json.loads(MANIFESTS[_oracle()].read_text())["fgat"]
 
 
 @lru_cache(maxsize=1)
 def _dir() -> Path:
-    d = os.environ.get("WOOF_WRFDA471_FGAT_DIR")
+    env = f"WOOF_WRFDA{_oracle().replace('.', '')}_FGAT_DIR"
+    d = os.environ.get(env)
     man = _manifest()
     need = list(man["files_sha256"]) + ["be.dat", "woof_iv.bin", "wrfvar_output"]
     if not d or not all((Path(d) / n).is_file() for n in need):
-        pytest.skip("WOOF_WRFDA471_FGAT_DIR (tools/wrfda_oracle/run_fgat.sh's da directory) is not set")
+        pytest.skip(f"{env} (tools/wrfda_oracle/run_fgat.sh's da directory) is not set")
     import hashlib
 
     d = Path(d)
@@ -432,7 +422,7 @@ def test_var_door_runs_fgat(tmp_path, capsys):
         if gap:
             pytest.skip(gap)
     from woof.cli import build_parser, main
-    from woof.var_cli import _fgat_kwargs, _recipe
+    from woof.var_cli import _fgat_kwargs, _recipe, resolve_tier
 
     obs_paths, fg_paths = _slots(d)
     fg = shutil.copyfile(d / "fg", tmp_path / "fg")
@@ -454,6 +444,7 @@ def test_var_door_runs_fgat(tmp_path, capsys):
     assert [o["sha256"] for o in fgat["obs"]] == [man["files_sha256"][p.name] for p in obs_paths]
     assert [o["sha256"] for o in fgat["first_guesses"]] == [man["files_sha256"][p.name] for p in fg_paths]
     args = build_parser().parse_args(argv)
+    args.tier, _ = resolve_tier(args.tier, var4d=args.var4d)   # the tier main ran
     recipe = _recipe(args, None)
     recipe["fgat"] = _fgat_kwargs(args)[1]
     assert manifest["analysis"]["recipe_sha256"] == hashlib.sha256(

@@ -71,6 +71,8 @@ from types import MappingProxyType
 
 import numpy as np
 
+from woof.core.device_cache import AddressTables
+
 __all__ = [
     "STATE_SPEC",
     "DIMENSIONS",
@@ -460,7 +462,13 @@ def init_state(state, params, *, tlayer0, tsurface0, tdeep0, smois,
 # launches
 # ---------------------------------------------------------------------------
 
-_PTR_CACHE: dict = {}
+#: Pointer tables by the addresses they carry, each held with its arrays.
+#: Bounded (woof.core.device_cache.AddressTables): a caller that hands fresh
+#: arrays per call would otherwise grow it, and pin every call's arrays, for
+#: the life of the process.  A forecast uses a handful of stable keys per
+#: domain; tables a captured graph launches with are never evicted.
+_PTR_CACHE_SIZE = 64
+_PTR_CACHE = AddressTables(_PTR_CACHE_SIZE)
 
 
 def _width_planes(params, utype):
@@ -543,11 +551,8 @@ def _pointer_table(arrays, *, cache=True):
         return cp.asarray(np.asarray([int(a.data.ptr) for a in arrays],
                                      dtype=np.uint64))
     key = tuple(int(a.data.ptr) for a in arrays)
-    held = _PTR_CACHE.get(key)
-    if held is None:
-        held = (tuple(arrays), cp.asarray(np.asarray(key, dtype=np.uint64)))
-        _PTR_CACHE[key] = held
-    return held[1]
+    return _PTR_CACHE.get(key, lambda: (
+        tuple(arrays), cp.asarray(np.asarray(key, dtype=np.uint64))))[1]
 
 
 def _checked(arr, shape, name, dtype=None):

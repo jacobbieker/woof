@@ -10,6 +10,8 @@ import numpy as np
 import pytest
 from conftest import requires_gpu
 
+from woof.core.health import StepStabilityError
+
 pytestmark = [pytest.mark.gpu, requires_gpu]
 
 
@@ -222,7 +224,7 @@ def test_adaptive_lagged_failure_settles_before_the_next_step_is_chosen():
 
 
 @pytest.mark.parametrize("fault,expected", [
-    ("nan-then-error", RuntimeError), ("ledger-then-error", FloatingPointError)])
+    ("nan-then-error", StepStabilityError), ("ledger-then-error", FloatingPointError)])
 def test_an_earlier_bad_step_is_reported_as_the_cause_of_a_later_error(
         fault, expected):
     model, error, _history, _checkpoints, steps = _run("lagged", 7, fault)

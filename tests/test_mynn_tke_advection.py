@@ -10,6 +10,7 @@ import sys
 
 from woof.config import RunConfig, validate_run_config
 import _mynn_families as F
+from conftest import requires_netcdf_bridge
 
 
 def config(on=True):
@@ -54,18 +55,14 @@ def test_every_microphysics_selector_has_its_nest_kinds_audited():
     from woof.core.preflight import scratch_slot_lifetime
     from woof.microphysics_schemes import NAMED_MP_IDS
     missing = {}
-    walked = 0
+    # nest_field_kinds classifies even an unnamed numeric selector.
+    # An exception in the classifier must fail this coverage check.
     for mp_physics in sorted(set(range(130)) | {int(i) for i in NAMED_MP_IDS}):
-        try:
-            kinds = nest_field_kinds(replace(config(), mp_physics=mp_physics))
-        except Exception:  # a selector this configuration does not accept
-            continue
-        walked += 1
+        kinds = nest_field_kinds(replace(config(), mp_physics=mp_physics))
         bad = [kind for kind in kinds
                if scratch_slot_lifetime(f"nest_{kind}_bxs") is None]
         if bad:
             missing[mp_physics] = bad
-    assert walked > 30
     assert 900 in NAMED_MP_IDS and "volg" in nest_field_kinds(replace(config(), mp_physics=900))
     assert missing == {}
 
@@ -82,15 +79,7 @@ def test_dry_scalar_prices_the_existing_pd_and_mass_flux_slots():
 @pytest.mark.parametrize("prefix", ("qke_adv", "QKE_ADV"))
 def test_native_lateral_tables_transport_supplied_qke(tmp_path, prefix):
     import netCDF4
-    from _woof_snapshot import RULES_FILE, left_out, rule_for, rules
-    helper = "tests/test_n5s_toolchain.py"
-    if left_out(helper):
-        # The fixture builders live in the campaign harness's test, which
-        # the Recast WOOF tree leaves out by a named rule.
-        pytest.skip(f"reads {helper}, which the Recast WOOF tree leaves out "
-                    f"({RULES_FILE.name}: {rule_for(helper, rules())}); "
-                    "this case runs in the engine's tree")
-    from test_n5s_toolchain import _real_shaped_d01_wrfinput, _small_wrfbdy
+    from wrf_input_fixtures import _real_shaped_d01_wrfinput, _small_wrfbdy
     from woof.ingest.wrfinput import read_wrfinput, read_wrfbdy
     from dataclasses import replace as change
     input_path, boundary_path = tmp_path / "input", tmp_path / "boundary"
@@ -250,6 +239,7 @@ def test_qke_only_scalar_takes_wrfs_first_scalar_zero_out_rule():
 
 
 @pytest.mark.gpu
+@requires_netcdf_bridge
 @pytest.mark.parametrize("supplied", (True, False))
 def test_native_initializer_preserves_scalar_or_seeds_it_from_qke(tmp_path, monkeypatch, supplied):
     import cupy as cp
@@ -272,15 +262,34 @@ def test_native_initializer_preserves_scalar_or_seeds_it_from_qke(tmp_path, monk
     assert driver.fields["qke_adv"] is state.qke_adv
 
 
+def _strict_native_check(tmp_path, *args):
+    """tools/mynn_tkeadvect_check.py in its own GPUWM_WRF_EXACT=1 process.
+
+    Word equality with native WRF is a strict-numerics claim: the default
+    numerics move about 3,800 of the stock column's 45,864 words (most by a
+    few ULP; a near-zero tendency can change sign) and about 1,200 of the
+    RK stage's 28,224 words by up to 2 ULP.  A process fixes its numerics
+    mode once, so each comparison runs in a process that starts strict.
+    """
+    import json
+    out = tmp_path / "receipt.json"
+    run = subprocess.run(
+        [sys.executable, "-m", "tools.mynn_tkeadvect_check", *args, "--out", str(out)],
+        cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True,
+        env={**os.environ, "GPUWM_WRF_EXACT": "1"})
+    assert run.returncode == 0, run.stdout + run.stderr
+    return json.loads(out.read_text(encoding="utf-8"))
+
+
 @pytest.mark.gpu
 @pytest.mark.parametrize("fork,length", ((False, 1), (False, 2), (True, 1), (True, 2)))
-def test_active_driver_is_word_exact_to_the_independent_oracle(fork, length):
+def test_active_driver_is_word_exact_to_the_independent_oracle(tmp_path, fork, length):
     root = os.environ.get("MYNN_TKEADVECT_ORACLES")
     if not root:
         pytest.skip("build the stock and fork oracles and set MYNN_TKEADVECT_ORACLES")
-    from tools.mynn_tkeadvect_check import oracle
     csv = Path(root) / ("oracle-fork" if fork else "oracle-stock") / f"active-{length}.csv"
-    result = oracle(csv, fork, length)
+    result = _strict_native_check(tmp_path, "--csv", str(csv), "--mixlength", str(length),
+                                  *(("--fork",) if fork else ()))
     assert result["words"] > 30000
     assert result["different_words"] == result["max_ulp"] == 0
 
@@ -290,8 +299,8 @@ def test_one_rk_stage_is_strict_wrf_and_detects_a_one_ulp_change(tmp_path):
     root = os.environ.get("MYNN_TKEADVECT_ORACLES")
     if not root:
         pytest.skip("build the scalar oracle and set MYNN_TKEADVECT_ORACLES")
-    from tools.mynn_tkeadvect_check import transport
-    result = transport(Path(root) / "oracle-advect/run", tmp_path, full_rk=True)
+    result = _strict_native_check(tmp_path, "--advect-exe", str(Path(root) / "oracle-advect/run"),
+                                  "--scratch", str(tmp_path / "scratch"), "--full-rk")
     assert len(result["rk_stages"]) == 3
     assert all(stage["different_words"] == stage["max_ulp"] == 0 for stage in result["rk_stages"])
     assert result["strict"]["different_words"] == result["strict"]["max_ulp"] == 0
@@ -308,3 +317,15 @@ def test_active_scalar_restart_matches_straight_run(tmp_path, version, length):
     for phase in ("reference", "split", "resume", "check"):
         run = subprocess.run(command + ["--phase", phase], capture_output=True, text=True)
         assert run.returncode == 0, run.stdout + run.stderr
+
+
+def test_every_nest_forced_pbl_scalar_has_a_lifetime_audit_row():
+    from dataclasses import replace
+    from woof.config import RunConfig
+    from woof.core.preflight import nest_field_kinds, scratch_slot_uses_arena
+    base = RunConfig(nx=20, ny=20, nz=20, dx=1000., dy=1000., ztop=15000., dt=5., run_seconds=60.)
+    for pbl in (5, 16, 17):
+        cfg = replace(base, bl_pbl_physics=pbl, bl_mynn_tkeadvect=(pbl == 5))
+        for kind in nest_field_kinds(cfg):
+            for edge in ("bxs", "bxe", "bys", "bye"):
+                scratch_slot_uses_arena(f"nest_{kind}_{edge}")

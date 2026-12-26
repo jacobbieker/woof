@@ -1,4 +1,4 @@
-# Limits of the differentiable engine in 0.6.2
+# Limits of the differentiable engine in 0.7.0
 
 Every limit here was measured, and each states where. Nothing on this page is a limit nobody has reproduced. When a
 limit is lifted it leaves this page in the release that lifts it. [GUIDE.md](GUIDE.md) says what the tangent and
@@ -11,9 +11,13 @@ adjoint are; the README's *The differentiable engine* has every number with its 
   refused so). The derivative
   images, part of the kernel set and the example recordings are compiled for that family, and a recording replays
   only on the family it was recorded on. Forward forecasts are not limited this way (README, *Requirements*).
-- **One card a gradient.** Splitting one gradient over several cards (`--cards`) is experimental: a split gradient
-  has not been shown equal to the one-card gradient (on the 3 km box its wind part read 7.6 per cent off), and the
-  command says so before it runs.
+- **One card a gradient.** Splitting one gradient over several cards (`sensitivity --cards 0,1 --rank-plans PREFIX`)
+  is experimental. On the 5,548-cell 30 km made mesh two ranks sharing one card gave the one-card gradient (every
+  stored start field within 4.3e-06 over 2 steps, read as every copy of a start field summed, `python -m
+  woof.hex.ad.start_gradient compare`); on the 3 km storm box the split's wind part read 7.6 per cent off. A split is
+  not shown faster than one card, nor on a mesh that needs more than one card, and the command says so before it
+  runs. `adjoint-test` runs on one card only: its check replays perturbed forwards, which a rank plan does not
+  exchange; over `--cards` it says so before any download.
 - **Card memory.** 28,700 MiB free for the 12 km example, 73,156 MiB for the 120 km example (80,000 MiB on its
   full-physics row), 96,600 MiB for the 3 km storm box. A card whose whole memory is smaller is refused before any
   download; free memory is checked after the row's mesh file (2 MB for the 12 km cut) and before the rest.
@@ -36,6 +40,19 @@ adjoint are; the README's *The differentiable engine* has every number with its 
 
 ## What the linear model is of
 
+> **In WOOF 1.2.10** recording a plan from a user-supplied start (`--init FILE`, `--init example`) is not supported: the derivative commands run on the example rows' own plans (`--row`).
+
+- **Experimental compiled reverse (`--reverse compiled`, off by default).** See
+  [COMPILED-REVERSE.md](COMPILED-REVERSE.md): the dry v8.4.1 dynamical core step only (no physics), one rank on one
+  card through the doors, meshes up to 60 km, from `--dycore-only --grid G --init I`; everything else is refused by
+  name before any card. The multi-rank halo adjoint and the physics-parameter tangents and reverses on it are Python
+  calls with no door yet.
+- **One table says what each physics suite differentiates, holds and refuses:**
+  [COVERAGE-BY-SUITE.md](COVERAGE-BY-SUITE.md). Two switches in it are experimental and off by default.
+  `--hrrrv5-rules experimental` enables window rules for `add_pair_inplace_f32`, `ozone_time_pair`,
+  `mynn_pre_rp1`, `mynn_post_rp1` and the six HAILCAST diagnostic kinds without altering default runs
+  ([HRRRV5-RULES.md](HRRRV5-RULES.md)). `--ad-backend livetape` differentiates the SA-TKE-EDMF column kernels of
+  the `tempo_edmf` suite alone and has no whole-step window ([livetape.md](livetape.md)).
 - **Exact mode's boundary layer, not the default forecast's.** The derivative is of MYNN-EDMF c6d08709, the
   version NOAA's RRFS-MPAS 44c0849 pins, and of the MYNN surface layer v6.0.0: what `--physics-mode exact` runs.
   A plain `hrrrv5` forecast runs correct mode, with MYNN-EDMF v6.1.1 and the surface layer v6.1.0; a gradient of
@@ -66,6 +83,8 @@ adjoint are; the README's *The differentiable engine* has every number with its 
 
 ## What the checks show, and what they do not
 
+> **In WOOF 1.2.10** recording a plan from a user-supplied start (`--init FILE`, `--init example`) is not supported: the derivative commands run on the example rows' own plans (`--row`).
+
 - **Radiation's cloud sample sets a floor under how small a change of the start a real forecast follows**
   (from 0.6.2). Under MPAS's seed rule, the default, RRTMG seeds each column's sub-column clouds from the fractional
   digits of its lowest layer pressures, so any change of the start, once it reaches those pressures, draws new clouds
@@ -93,6 +112,17 @@ adjoint are; the README's *The differentiable engine* has every number with its 
   centred (each size at both signs) it reads 0.986 to 0.992 there. A gap of about 1 per cent along minus the
   gradient sits under the 1-step window's roughness and is not yet explained;
   at 2 steps the bump reads inside the bar and near-ground moisture is unresolved (0.944 to 0.980).
+- **The 120 km full-physics row's cloud tangent runs in double precision** (`ti2.tlf.cubin`). With the float32
+  dual-number tangent the row ran before, against the block reverse (double partials), the whole-state dot leaned one
+  way: 6 of 8 directions positive, mean +0.04 roundings at standard error 0.01 (bar: within 2 standard errors of zero),
+  every direction inside its own bar of 4. A float32 tangent rounds each partial derivative it forms, the reverse does
+  not, and that difference keeps its sign whatever the direction (`tests/test_ad_full_row_tempo_tangent.py` shows it
+  on the processor). The 12 km and 3 km rows keep the float32 tangent: their documented readings were measured on it,
+  and on their documented windows the readings scatter far more than such a lean (12 km, 15 steps: standard error
+  0.34; 3 km: -1.20 to +1.31). The 3 km window with `--hrrrv5-rules experimental` (`adjoint-test` only until that row passes) runs it
+  too and leans the same way (8 of 8 positive, mean +0.06). On a 96 GB card the changed row reads 4 of 8 directions
+  positive, mean -0.00 roundings at standard error 0.01, and passes; the float32 tangent on the same card still
+  leans (6 of 8 positive, mean +0.04).
 - **The 120 km full-physics row's own boundary-layer images fail its adjoint-test along the steepest descent**
   (`--boundary-layer taped`; the default, `floored`, passes: descent 1.4e-03 from 1, rc 0). On the same 1-step window
   (`--row hrrrv5-full-x1.40962 --boundary-layer taped`) the checks pass, the whole-state dot reads 1.0e-10 and the bump and near-ground
@@ -221,7 +251,13 @@ adjoint are; the README's *The differentiable engine* has every number with its 
   runner can take that launch down the taped route, but only with a cloud image built with it, and the images this
   release ships are not: a plan you record on NOAA's hrrrv5 deck (with `config_tempo_ml_for_bl_nc`) is refused at
   the first launch that runs the path, naming the image's missing part. The shipped example plans do not run it.
-  0.6.1 keeps 0.6.0's cloud images.
+  0.6.1 keeps 0.6.0's cloud images. From 0.7.0 the commands read the plan before any window: where a window reaches
+  such a launch (at 12 km, step 15 of a plan recorded from `--init`), they take the image built with the path (the
+  one `--tempo-image f08` names) by themselves: they fetch it once into their own asset root (about 1 MB to
+  download, compute capability 12.0 cards), or take the file named in `WOOF_HEX_AD_TEMPO_F08` or already at
+  `latest/aux/split2-f08.cubin` of an asset root you named (`tree/ad/phys/tempo/f08img/make.sh` builds it), and
+  otherwise stop before the window and say what to pass. A window that ends before that launch (`--steps 14` at
+  12 km) runs on the shipped image.
 - **The per-species check misses on rain at 12 km.** The runner's per-species form (`AD_DOT_PLANES=scalars`, [CHECKS.md](CHECKS.md)),
   read on the 12 km cut over 14 steps of 60 s with the transport limiter held: the rain plane's own dot is off by
   -2.2e-05 of itself (-42.9 roundings) and -1.7e-05 (-33.7) at two sizes on test direction 1, and +8.0e-06 (+18.8)
@@ -264,7 +300,7 @@ adjoint are; the README's *The differentiable engine* has every number with its 
 
 ## Recordings
 
-> **In WOOF 1.1.7** recording a plan from a start of your own (`--init FILE`, `--init example`) is not supported: the derivative commands run on the example rows' own plans (`--row`).
+> **In WOOF 1.2.10** recording a plan from a user-supplied start (`--init FILE`, `--init example`) is not supported: the derivative commands run on the example rows' own plans (`--row`).
 
 - A plan recorded with `--init` has not passed the strict check; the receipt runs it.
 - A plan replays only on the card family that recorded it.
@@ -280,3 +316,75 @@ adjoint are; the README's *The differentiable engine* has every number with its 
 - `libhexad-phys` (the C library) ships with its header, but no example in this release drives it end to end.
 - One session is one recorded trajectory: a new outer loop records a new plan.
 - None of an assimilation system ships: no observation operators, no background-error model, no minimiser.
+
+## Isolated same-host exchanges
+
+A missing tangent buffer represents zero, including on any halo it supplies.
+An earlier exchange could retain the receiver's old tangent there. With a
+zero sender on the 163,842-cell mesh, 135,582 entries survived and the
+relative dot error reached 1.203. A stale value has no bound independent of
+the old tangent. This can feed an unrelated sensitivity to the next stencil.
+
+After the correction the largest relative dot error was 2.67e-15 in double
+and 6.75e-16 in single on two ranks sharing a card. These are sample maxima
+with double reductions, 59 levels in batches, and cotangents supported on
+received points only. The runs covered cells and edges on 60 and 15 km
+global grids and cells on a 3 km regional graph. With two ranks one peer
+contributes to an owner. Nonzero interior cotangents or more peers can add
+single precision rounding. No bound on a complete forecast or its gradient
+follows from this exchange test. The split gradient remains experimental.
+
+### Separate devices and a nonlinear tendency
+
+The reverse tape belongs to the calling worker on its current device.
+Previously two workers could write the same tape, or a device switch
+could clear the overflow flag on the previous device. A corrupted tape
+has no useful error bound. Keep calls on one worker ordered on its stream.
+
+The following experiment used two separate RTX 5090s. Both ranks
+exchanged density tangents, applied the compiled
+`modified_theta_dynamics_rate_v841_f32` cell rule, then returned density
+cotangents through the reverse exchange. The reference exchanged
+perturbed owner values by independent indexing before running the forward
+rule. Edge rows check the linear transfer alone. Each row includes a
+dense direction and a run with one absent tangent, 59 levels in batches
+of at most four, and an output seed supported on received points.
+
+| Spacing | Field | Largest double dot error | Largest single dot error | Double Taylor slope | Single residual floor |
+|---|---|---:|---:|---:|---:|
+| 60 km | cell | 0 | 1.92e-10 | 1.99691 | 4.54e-8 |
+| 60 km | edge | 1.54e-16 | 0 | linear | - |
+| 15 km | cell | 0 | 9.65e-11 | 1.99691 | 4.53e-8 |
+| 15 km | edge | 3.06e-16 | 1.53e-16 | linear | - |
+| 3 km | cell | 1.56e-16 | 1.51e-10 | 1.99691 | 4.54e-8 |
+
+Dots use double products and sums and divide the absolute difference by
+the larger absolute dot. Slopes fit nine log-spaced steps from 0.1 to
+0.00001. The floor is the larger of the two minimum residual norms
+divided by the unperturbed forward norm. The tangent and reverse are
+evaluated in the indicated precision. This tests a single density input
+with remaining arguments fixed. A whole timestep also depends on
+other inputs, boundary rules and physics.
+
+### Small widths in the smoothed TEMPO gate
+
+The original single precision reverse squared a cubic ratio. At a
+width of 1e-9 with positive amounts from 0.003 to 0.005 kg/kg, its
+forward remained finite while more than five million reverse entries
+became nonfinite. At 1e-18 both sweeps overflowed. Such a seed could
+invalidate the entire gradient. For ratios above 2^21 the gate now
+uses its rounded saturated value and the reverse evaluates the
+complementary derivative with the reciprocal ratio.
+
+In the CPU check of the kernel bodies on 94,592 × 59 points, both
+widths gave finite arrays and the projected products matched at
+printed precision. At width 5e-6 the outputs and reverse were unchanged
+byte for byte and the discrepancy was below 4.57e-9 against a double
+precision tangent. This checks the gate in isolation. It gives no
+bound on the gradient through subsequent microphysics calls.
+
+Run from the package root with a C++ compiler. Add `--gpu` for a CUDA run.
+
+```sh
+python tests/check_smooth_gate.py src/hexcore/ad/compiled/tempo_fast.py
+```

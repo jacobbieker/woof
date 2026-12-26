@@ -476,6 +476,7 @@ needs_cupy_import = pytest.mark.skipif(
     reason=("cupy is not installed, and woof.core.dycore / "
             "woof.core.physics import it at module scope"))
 
+@pytest.mark.gpu
 @needs_cupy_import
 def test_the_checkpoint_question_is_asked_before_step_0_of_every_domain(
         monkeypatch):
@@ -512,6 +513,7 @@ def test_the_checkpoint_question_is_asked_before_step_0_of_every_domain(
     assert order[2][0] == "step", order[:4]
 
 
+@pytest.mark.gpu
 @needs_cupy_import
 def test_the_checkpoint_question_is_not_asked_of_a_foreign_physics_object(
         monkeypatch):
@@ -537,6 +539,7 @@ def test_the_checkpoint_question_is_not_asked_of_a_foreign_physics_object(
     assert asked == []
 
 
+@pytest.mark.gpu
 @needs_cupy_import
 def test_the_checkpoint_question_is_one_function_both_doors_call(monkeypatch):
     """The rule about WHO is asked lives in one place (audit R-046).
@@ -568,6 +571,7 @@ def test_the_checkpoint_question_is_one_function_both_doors_call(monkeypatch):
     assert asked == [driverless, driver_state]
 
 
+@pytest.mark.gpu
 @needs_cupy_import
 def test_the_checkpoint_question_is_asked_once_per_domain(monkeypatch):
     """A delayed-start child is asked before step 0, and not again at it.
@@ -620,6 +624,7 @@ def test_the_checkpoint_question_is_asked_once_per_domain(monkeypatch):
         f"got {asked}")
 
 
+@pytest.mark.gpu
 @needs_cupy_import
 def test_a_run_that_writes_no_checkpoints_is_not_asked_at_all(monkeypatch):
     """No ``restart_handler`` is exactly "this run writes no checkpoints"."""
@@ -656,13 +661,16 @@ def test_real_history_handler_30_minute_restart_split_has_exact_frames(
                 state, np.asarray([cfg.grid_id, endpoint], dtype=np.int64))
 
     monkeypatch.setattr("woof.core.dycore.step", fake_step)
-    # Each domain's own analysis frame (tick 0) writes WRF's initial REFL
-    # array through analysis_refl_10cm (runtime._submit_tree_history_frame,
-    # WOOF 1.1.1); this test is about the stash at the restart seam, so the
-    # analysis frame's contents are a stand-in.
-    monkeypatch.setattr(
-        "woof.core.refl.analysis_refl_10cm",
-        lambda state, shape=None, **_kw: np.zeros(shape, dtype=np.float32))
+    # Each domain's own analysis frame carries the diagnosed initial
+    # REFL_10CM (runtime._submit_tree_history_frame); the diagnostic is a
+    # GPU kernel, so a host array of the frame's shape stands in for it.
+    analysed = []
+
+    def analysis_refl(state, cfg=None, *, shape=None, array_module=None):
+        analysed.append(float(state.elapsed_seconds))
+        return np.zeros(shape, dtype=np.float32)
+
+    monkeypatch.setattr("woof.core.refl.analysis_refl_10cm", analysis_refl)
 
     straight = _history_model(2700.0)
     straight_writers = _RecordingWriters()
@@ -712,6 +720,9 @@ def test_real_history_handler_30_minute_restart_split_has_exact_frames(
         for gid in (1, 2)}
     assert straight_by_domain == split_by_domain == {
         1: [0, 900, 1800, 2700], 2: [0, 900, 1800, 2700]}
+    # The analysis diagnostic ran for each domain's t = 0 frame of the two
+    # runs that started at t = 0, and never for the resumed leg.
+    assert analysed == [0.0] * 4
 
 
 def test_fifteen_minute_history_restart_and_lbc_seam_ordering():

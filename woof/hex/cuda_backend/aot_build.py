@@ -12,8 +12,39 @@ from functools import lru_cache
 from pathlib import Path
 import re
 
-from .aot import (ARCHITECTURES, DIRECT_ROUTE, RAW_ROUTE, compiler_identity, local_options,
+from .aot import (ARCHITECTURES, EXTRA_ARCHITECTURES, DIRECT_ROUTE, RAW_ROUTE, compiler_identity, local_options,
                   portable_options, preserve_final_options, recipe, source_hash)
+
+
+
+#: The compiler recipe catalogs are kept as JSON in the tree; the wheel carries each as ``<name>.xz`` (setup.py
+#: BuildHex).  THE BREAKAGE THIS PREVENTS (woof hex 0.7.0 with gfs_v17, 1 Dec 2026): deflated in the wheel the two
+#: catalogs took 10.9 MB and the wheel came to 99,998,996 B, 1,004 B under the index's 100,000,000 B cap; as xz they
+#: take about 1.9 MB.  Nothing is dropped: the rows read back byte for byte.
+CATALOG_GLOB = "compiler-recipes*.json"
+
+
+def catalog_path(data: Path, name: str) -> Path:
+    """``data/name`` as the tree keeps it, else its ``.xz`` as the wheel carries it (``data/name`` when neither)."""
+    for candidate in (data / name, data / (name + ".xz")):
+        if candidate.is_file():
+            return candidate
+    return data / name
+
+
+def recipe_catalogs(data: Path) -> list[Path]:
+    """Every compiler recipe catalog under ``data``, one path per catalog name, plain JSON before its ``.xz``."""
+    names = {path.name for path in data.glob(CATALOG_GLOB)}
+    names |= {path.name[:-3] for path in data.glob(CATALOG_GLOB + ".xz")}
+    return [catalog_path(data, name) for name in sorted(names)]
+
+
+def read_catalog(path: Path):
+    """A catalog's rows, from its JSON or its ``.xz``."""
+    if path.name.endswith(".xz"):
+        import lzma
+        return json.loads(lzma.decompress(path.read_bytes()).decode("utf-8"))
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def inventory(package_root=None, numerics=None, compiler_family=None, *, compiler=None, catalogs=True):
@@ -45,6 +76,13 @@ def inventory(package_root=None, numerics=None, compiler_family=None, *, compile
         # the same rows.  THE COST THIS REMOVES (eight-card system, 2026-10-29): parsing and walking all ~500 files was
         # 10 of the 15 s the cold catalog took on one thread before the compile pool could start.
         if "raw_kernel" not in text:
+            continue
+        # A module whose kernels exist only as first-use families (opt-in paths whose source is completed at the first
+        # launch, as cuda_shape's are) says so with a module-level AOT_FIRST_USE_ONLY = "<reason>": it is left out by
+        # name, never by a failed parse. THE BREAKAGE THIS PREVENTS (hex 0.7.0 fold of the forward-speed bundle): the
+        # fast transport names its pack width only at run time, the inventory stopped on it, and every wheel inventory
+        # (and four G0 tests) failed with it.
+        if re.search(r"(?m)^AOT_FIRST_USE_ONLY\s*=\s*['\"].+['\"]", text):
             continue
         tree = ast.parse(text)
         calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
@@ -107,6 +145,9 @@ def inventory(package_root=None, numerics=None, compiler_family=None, *, compile
     for row in physics_inventory(numerics):
         digest = hashlib.sha256(json.dumps(row, sort_keys=True).encode()).hexdigest()
         result[digest] = row
+    for row in shape_inventory(numerics):
+        digest = hashlib.sha256(json.dumps(row, sort_keys=True).encode()).hexdigest()
+        result[digest] = row
     from . import arch_admission
     from woof.hex.cuda_fp32 import CUDA_FTZ_HELPERS
     probe = recipe({"source": CUDA_FTZ_HELPERS + arch_admission._PROBE_KERNEL,
@@ -121,20 +162,16 @@ def inventory(package_root=None, numerics=None, compiler_family=None, *, compile
         return list(result.values())
     declared = {row["source_sha256"] for row in result.values()}
     selections = {selection(row) for row in result.values()}
-    # (WOOF 1.1.6) a wheel carries each catalog as <name>.json.xz (woof.packed_data,
-    # PyPI's per-file limit); a plain glob there found none, and every fresh box
-    # would compile the recorded rows at first use, as in the VRFS breakage below.
-    from woof import packed_data
-    catalogs = packed_data.glob(root / "data", "compiler-recipes*.json")
+    catalogs = recipe_catalogs(root / "data")
     if compiler_family is not None:
-        family_catalog = root / "data" / f"compiler-recipes-cuda{int(compiler_family)}.json"
-        if not packed_data.exists(family_catalog) and int(compiler_family) == 13:
-            family_catalog = root / "data" / "compiler-recipes.json"
-        if not packed_data.exists(family_catalog):
+        family_catalog = catalog_path(root / "data", f"compiler-recipes-cuda{int(compiler_family)}.json")
+        if not family_catalog.is_file() and int(compiler_family) == 13:
+            family_catalog = catalog_path(root / "data", "compiler-recipes.json")
+        if not family_catalog.is_file():
             raise ValueError(f"no compiler recipe catalog for CUDA {compiler_family}: {family_catalog}")
         catalogs = [family_catalog]
     for catalog in catalogs:
-        entries = json.loads(packed_data.read_text(catalog))
+        entries = read_catalog(catalog)
         if not isinstance(entries, list) or len(entries) > 4000:
             raise ValueError("compiler recipe inventory is malformed or oversized")
         # A KernelCache module is served under its own module key before
@@ -158,6 +195,35 @@ def inventory(package_root=None, numerics=None, compiler_family=None, *, compile
     if not result:
         raise ValueError("empty CUDA module inventory cannot produce an AOT wheel")
     return list(result.values())
+
+
+#: The documented rows' shape-specialised module requests (see :func:`shape_inventory`).
+SHAPE_CENSUS = "kernel-shapes.v1.json"
+
+
+def shape_inventory(numerics=None):
+    """The shape-specialised modules the documented rows request, as declared pack rows.
+
+    ``woof.hex.cuda_shape`` bakes a mesh's dimensions into a few hot dycore kernels and names each module by the
+    specialised source, so no generic declaration serves them and the recipe merge drops them as specific to one
+    mesh.  The documented rows run on fixed published meshes, so every user of a row asks for the same modules:
+    ``data/kernel-shapes.v1.json`` lists each row's requests (kernel and dimension values) and this specialises
+    each from the current source, with the options its module's generic declaration compiles with.  THE BREAKAGE
+    THIS PREVENTS (woof hex 0.6.2): the README's global-120km forecast compiled six such modules on the card on
+    first use (6.2 s) after loading 117 from kernel-packs-v0.6.2.  The census is this package's own, as the
+    physics rows are (:func:`physics_inventory`), whatever ``package_root`` an inventory walks."""
+    from woof.hex.cuda_shape import specialize
+
+    census = json.loads((Path(__file__).resolve().parents[1] / "data" / SHAPE_CENSUS).read_text(encoding="utf-8"))
+    rows = []
+    for documented in census["rows"]:
+        for request in documented["requests"]:
+            generic = getattr(importlib.import_module(request["module"]), request.get("source", "_CUDA_SOURCE"))
+            dimensions = tuple((str(name), int(value)) for name, value in request["dimensions"])
+            source, suffix = specialize(generic, request["kernel"], dimensions)
+            rows.append({"module_key": request["module"] + suffix, "source": source,
+                         "options": list(_hex_numerics.kernel_base(numerics)), "source_sha256": source_hash(source)})
+    return rows
 
 
 def selection(row):
@@ -266,8 +332,8 @@ def toolkit_includes():
     layout or without CuPy, so the recorded layout stands.
     """
     try:
-        from cupy._core import core
-        assembled = core.assemble_cupy_compiler_options(())
+        from .cupy_compat import cupy_include_options
+        assembled = cupy_include_options()  # CuPy 14.3 adds them outside assemble_cupy_compiler_options
     except Exception:
         return None
     portable = portable_options([option for option in assembled if str(option).startswith("-I")])
@@ -366,7 +432,8 @@ def physics_inventory(numerics=None, *, mynn_math_source=None):
     mode = _hex_numerics.mode() if numerics is None else _hex_numerics.normalise(numerics)
     # Every subset of the correct-mode text corrections (RP7 and RP9 always in correct mode; RP8 with mixlength 1;
     # each can be skipped by config_physics_correct_skip), so no correct-mode run compiles MYNN at its first call.
-    _ids = sorted(bl.MYNN_TEXT_CORRECTIONS)
+    # OB5 (W09) needs config_mynn_edmf_dd = 1, off in every preset: its images compile at their first call.
+    _ids = sorted(set(bl.MYNN_TEXT_CORRECTIONS) - {"OB5"})
     for corrections in (frozenset(c) for n in range(len(_ids) + 1) for c in combinations(_ids, n)):
         numerical = correct_source(bl.MYNN_MODULE_CUDA, bl.MYNN_TEXT_CORRECTIONS,
                                    corrections, "bl_mynn hex-cuda")
@@ -451,7 +518,7 @@ def physics_inventory(numerics=None, *, mynn_math_source=None):
     # compiled it on one core beside its set-up, 7.3 s of a 1 h forecast's 61 s on a fresh install.
     from woof.hex.mpasphys.rrfs import ruc_lsm_8c9f1a8 as ruc
     for context in ((), ("-DRUC_ICE_ENTRY_CONTEXT",)):
-        rows.append({**recipe({"source": ruc.shared_math_source() + ruc.CUDA_SOURCE,
+        rows.append({**recipe({"source": ruc.shared_math_source() + ruc.forecast_source(numerics),
                                "options": [*_hex_numerics.options(ruc.CUDA_OPTIONS, keep_ftz=True, numerics=numerics),
                                            *context],
                                "cache_in_memory": True,
@@ -460,7 +527,7 @@ def physics_inventory(numerics=None, *, mynn_math_source=None):
     # MPAS and RRFS standard vertical grids, with production workspace storage.
     for levels in (55, 59):
         for native_dx in (False, True):
-            rows.append({**recipe({"source": ysu_gwdo.kernel_source(levels, native_dx),
+            rows.append({**recipe({"source": ysu_gwdo.kernel_source(levels, native_dx, numerics=numerics),
                                    "options": list(_hex_numerics.options(ysu_gwdo.COMPILE_OPTIONS, numerics=numerics)),
                                    "cache_in_memory": True,
                                    "route": "direct-nvrtc", "filename": "ysu_gwdo_v842.cu"}),
@@ -471,7 +538,7 @@ def physics_inventory(numerics=None, *, mynn_math_source=None):
                                    "cache_in_memory": True,
                                    "route": "direct-nvrtc", "filename": "kim_gwdo_2026.cu"}),
                          "physics_family": "kim_gwdo"})
-        for corrections in ((), ("WB3",)):
+        for corrections in ((), ("WB3",), ("WB1", "WB3"), ("OB1",), ("OB1", "WB1", "WB3")):
             source = thompson.cuda_source(device_math_source=resources.thompson_maths(resources._vendored_maths()),
                                           max_levels=levels, corrections=corrections, workspace=True, numerics=numerics)
             rows.append({**recipe({"source": source,
@@ -492,12 +559,13 @@ def physics_inventory(numerics=None, *, mynn_math_source=None):
         # THE BREAKAGE THIS ENDS: absent here, every pack missed the default's microphysics
         # (direct lookup module_missing at 55 and 59 levels, both numerics, every arch, while mp_thompson
         # hit), so a fresh box compiled the whole Thompson column on one core at the first microphysics step.
-        source = thompson_aero.cuda_source(device_math_source=resources.thompson_maths(resources._vendored_maths()),
-                                           max_levels=levels, workspace=True, numerics=numerics)
-        rows.append({**recipe({"source": source,
-                               "options": list(_hex_numerics.options(thompson.COMPILE_OPTIONS, numerics=numerics)),
-                               "route": "direct-nvrtc", "filename": "kern.cu"}),
-                     "physics_family": "thompson_aero_workspace"})
+        for corrections in ((), ("WB1", "WB3"), ("OB1",), ("OB1", "WB1", "WB3")):
+            source = thompson_aero.cuda_source(device_math_source=resources.thompson_maths(resources._vendored_maths()),
+                                               max_levels=levels, corrections=corrections, workspace=True, numerics=numerics)
+            rows.append({**recipe({"source": source,
+                                   "options": list(_hex_numerics.options(thompson.COMPILE_OPTIONS, numerics=numerics)),
+                                   "route": "direct-nvrtc", "filename": "kern.cu"}),
+                         "physics_family": "thompson_aero_workspace"})
     from woof.hex.mpasphys import wsm6_v842 as wsm6
     from woof.hex.mpasphys.rrfs import wsm6 as rrfs_wsm6
     from woof.hex.rkind_libm import wsm6_device_math_header
@@ -631,9 +699,8 @@ def _shortwave_table_defines():
     A different layout still has a different exact compiler request and
     follows the normal foreground path; no cache key is relaxed.
     """
-    from woof import packed_data
-    catalog = Path(__file__).resolve().parents[1] / "data" / "compiler-recipes.json"
-    for entry in json.loads(packed_data.read_text(catalog)):
+    catalog = catalog_path(Path(__file__).resolve().parents[1] / "data", "compiler-recipes.json")
+    for entry in read_catalog(catalog):
         if entry.get("filename") != "mpas_rrtmg_sw_v842.cu":
             continue
         match = re.match(r"\A(?:#define RSW_[TC]_[^\n]*\n)+", entry["source"])
@@ -953,10 +1020,11 @@ def _compile_jobs(jobs, *, workers, identity, job_dir, reserve_bytes):
     large_at_once = int(os.environ.get("WOOF_HEX_AOT_LARGE_AT_ONCE") or 6)
     ledger = _Ledger(os.environ.get("WOOF_HEX_AOT_LEDGER"))
     while pending or running:
-        while running:
-            pid, status, usage = os.wait4(-1, os.WNOHANG)
-            if pid == 0:
-                break
+        for pid in list(running):
+            # Only the compiles started here: any other child of this process is its starter's to wait for.
+            ended, status, usage = os.wait4(pid, os.WNOHANG)
+            if ended == 0:
+                continue
             index, estimate, started = running.pop(pid)
             row, arch = jobs[index]
             module = selection(row)
@@ -1076,8 +1144,9 @@ def build(output, *, entries=None, architectures=ARCHITECTURES, base_pack=None, 
     """
     from .aot import Pack
     from woof.hex.kernel_pack import write
-    if tuple(architectures) != ARCHITECTURES:
-        raise ValueError(f"the shipped pack covers exactly {', '.join(ARCHITECTURES)}")
+    if tuple(architectures) not in (ARCHITECTURES, EXTRA_ARCHITECTURES):
+        raise ValueError(f"the shipped pack covers exactly {', '.join(ARCHITECTURES)} (the sm86 supplement, "
+                         f"{', '.join(EXTRA_ARCHITECTURES)})")
     if workers is not None and workers < 1:
         raise ValueError("workers must be positive")
     identity = compiler_identity()

@@ -357,6 +357,10 @@ class HybridSeaIce:
         self._import(cp.zeros((self.n_cells_solve, self.idx.nx2i), dtype=np.float64))
         self.first = True
         self.windows = 0
+        #: the conservation-check analysis member
+        #: (:class:`~woof.hex.mpas_seaice.conservation_check_v842.ConservationCheck`), opt-in: run around
+        #: every step with its output alarm on each window's last step, or None
+        self.conservation = None
 
     # ------------------------------------------------------------ pieces
 
@@ -375,19 +379,21 @@ class HybridSeaIce:
         return cp.array(i2x, copy=True)
 
     def _post_clock_advance(self, step: int) -> None:
-        """``seaice_init_post_clock_advance`` on the run's first step only."""
+        """``seaice_init_post_clock_advance`` on the run's first step only; then, with the conservation
+        check, ``seaice_analysis_precompute`` (``ice_run_mct``'s order)."""
         from woof.hex.mpas_ocean.forward_v842 import format_time
         from woof.hex.mpas_seaice import column_radiation_v842 as crad
         from woof.hex.mpas_seaice import column_step_v842 as cstep
         from woof.hex.mpas_seaice import timestep_v842 as ts
         del step
-        if not self.first:
-            return
-        self.first = False
         c = self.configs
-        if c["config_use_column_package"] and c["config_use_column_shortwave"] and not c["config_do_restart"]:
-            day, sec = cstep.clock_day(c, format_time(self.clock.now, self.clock.calendar))
-            crad.init_shortwave(self.pools, c, ts._column_state(self.pools, c), day=day, sec=sec)
+        if self.first:
+            self.first = False
+            if c["config_use_column_package"] and c["config_use_column_shortwave"] and not c["config_do_restart"]:
+                day, sec = cstep.clock_day(c, format_time(self.clock.now, self.clock.calendar))
+                crad.init_shortwave(self.pools, c, ts._column_state(self.pools, c), day=day, sec=sec)
+        if self.conservation is not None:
+            self.conservation.precompute(self.pools, c)
 
     # ------------------------------------------------------------ the run
 
@@ -413,6 +419,9 @@ class HybridSeaIce:
         for step in range(1, self.n_steps + 1):
             ts.advance(pools=p, configs=c, clock=self.clock, n_steps=1, first_step=step, finalize_last=False,
                        after_clock=self._post_clock_advance)
+            if self.conservation is not None:
+                # seaice_analysis_compute, its output alarm on the window's last step
+                self.conservation.compute(p, c, ringing=step == self.n_steps)
         self._i2x = self._export()
         self.windows += 1
         return self._i2x

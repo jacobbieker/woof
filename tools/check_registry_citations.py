@@ -170,6 +170,8 @@ EXTERNAL: dict[str, str] = {
     "module_mp_wsm3.F": _WRF,
     "phys/module_mp_wdm6.F": _WRF,
     "phys/module_mp_wdm7.F": _WRF,
+    # The wdm7_version warning cites WRF 4.8.1's lines (:834-841, :1640-1695).
+    "module_mp_wdm7.F": _WRF481,
     "phys/module_pbl_driver.F": _WRF,
     "module_pbl_driver.F": _WRF,
     "module_microphysics_driver.F": _WRF,
@@ -239,7 +241,8 @@ RESOLVED: dict[str, tuple[str, str]] = {
         "tools/surface_diagnostics_wrf461_oracle/upstream/phys/module_radiation_driver.F",
         "aer_opt .EQ. 1"),
     # development branch (merge 779bad3acc) moved the guard from :437 to :482; anchor unchanged.
-    "kernels/ysu_480.cu:482": ("woof/core/kernels/ysu_480.cu", "kpbl < nz"),
+    # 3.0.8 (1415): the differentiation-tool hooks moved the cited line from :482 to :490; anchor unchanged.
+    "kernels/ysu_480.cu:490": ("woof/core/kernels/ysu_480.cu", "kpbl < nz"),
     "module_ra_sw.F:193-203": ("woof/data/wrf_radiation/module_ra_sw.F", "QI1D(K)=QC1D(K)"),
     "module_bl_gfs.F:463-466": (
         "tools/gfs_pbl_wrf461_oracle/upstream/module_bl_gfs.F",

@@ -1,4 +1,6 @@
 """Grade the resumed KF-CuP source against WRF 4.6.1 captured output words."""
+import os
+
 import numpy as np
 import pytest
 from woof.verify.kfcup_oracle import (
@@ -7,6 +9,18 @@ from woof.verify.kfcup_oracle import (
 )
 from woof.verify.kfcup_host import run_columns
 
+#: The CPU reference calls the platform's expf, logf and powf (the kfcup module source defines gfk_exp, gfk_log
+#: and gfk_pow as them), and WRF 4.6.1's captured words come from glibc's. On Windows they differ in the last bit
+#: on a few inputs (ucrtbase expf 0.01 % and logf 0.02 % of samples, 1 ulp) and the column carries it on: public
+#: ci 48251380541 read 1 to 101 differing words per field over 2,880 (a zig-built reference against ucrtbase on
+#: Windows read up to 3.8e-3 of a field's range, typically 1e-5). A Linux build with clang or g++ matches every
+#: word, so the difference is the library, not the compiler. Strict: a Windows run that matches fails.
+_WINDOWS_LIBM = pytest.mark.xfail(
+    os.name == "nt", strict=True,
+    reason="the CPU reference uses the platform libm; WRF's captured words are glibc's (public ci 48251380541)")
+
+
+@_WINDOWS_LIBM
 @pytest.mark.parametrize('cfg', configs(), ids=lambda c: c.name)
 def test_kfcup_complete_column_words(cfg, monkeypatch):
     # WRF's words are the contract of the WRF-exact source (rounded
@@ -95,16 +109,56 @@ def test_kfcup_radiation_one_bit_mutation_is_caught():
     print('RADIATION_ONE_BIT_MUTATION',np.count_nonzero(xor))
 
 
+def test_kfcup_compile_options_keep_strict_replay_and_subnormals(monkeypatch):
+    """Strict replay keeps WRF's operation order (no contraction) and every
+    mode keeps subnormals (the history kernel's tie rounding below needs
+    them).  Since 17f06c397b the default forecast image is REAL32 CUDA
+    arithmetic (contraction on, rounded operators aliased to plain ones);
+    the captured-word gates above grade the strict arm."""
+    import woof.numerics as numerics
+    import woof.wrf_exact as wrf_exact
+    from woof.core.kernels import module_options, _extra_header_text
+    monkeypatch.setattr(numerics, 'mode', lambda: 'fast')
+    monkeypatch.setattr(wrf_exact, 'ENABLED', True)
+    assert module_options('kfcup') == ('-std=c++17','--fmad=false','--ftz=false')
+    assert '#define __fadd_rn' not in _extra_header_text('kfcup')
+    monkeypatch.setattr(wrf_exact, 'ENABLED', False)
+    assert module_options('kfcup') == ('-std=c++17','--fmad=true','--ftz=false')
+    assert '#define __fadd_rn' in _extra_header_text('kfcup')
+    assert module_options('kf') == ('-std=c++17',)
+
+
 def test_kfcup_compile_options_follow_the_numerics_mode(monkeypatch):
     # WRF-exact replays WRF's operations; the default forecast contracts
     # (woof/core/kernels/__init__.py module_options, since 1.1.6).
     import woof.wrf_exact
+    import woof.numerics as numerics
     from woof.core.kernels import module_options
+    # Since 1.2.10 strict numerics alone also selects the replay image (the test below); read the fast mode.
+    monkeypatch.setattr(numerics, 'mode', lambda: 'fast')
     monkeypatch.setattr(woof.wrf_exact, 'ENABLED', True)
     assert module_options('kfcup') == ('-std=c++17','--fmad=false','--ftz=false')
     monkeypatch.setattr(woof.wrf_exact, 'ENABLED', False)
     assert module_options('kfcup') == ('-std=c++17','--fmad=true','--ftz=false')
     assert module_options('kf') == ('-std=c++17',)
+
+
+def test_kfcup_strict_numerics_alone_selects_the_strict_replay_image(monkeypatch):
+    """GPUWM_NUMERICS=strict (the battery's mode and --numerics strict) is the
+    word-for-word WRF opt-in, with or without GPUWM_WRF_EXACT=1.  It used to
+    get the fast image's CUDA expf/logf/powf and plain operators, so the
+    production launch and the callable differed from WRF in up to 1740 words
+    per field (tests/test_kfcup_runtime.py, rel/3.0.15 GPU gate on sm_120)."""
+    import woof.numerics as numerics
+    import woof.wrf_exact as wrf_exact
+    from woof.core.kernels import module_options, _extra_header_text
+    monkeypatch.setattr(wrf_exact, 'ENABLED', False)
+    monkeypatch.setattr(numerics, 'mode', lambda: 'strict')
+    assert module_options('kfcup') == ('-std=c++17','--fmad=false','--ftz=false')
+    text = _extra_header_text('kfcup')
+    for alias in ('#define __fadd_rn', '#define __fmul_rn', '#define __fdiv_rn',
+                  '#define gfk_exp expf', '#define gfk_log logf', '#define gfk_pow powf'):
+        assert alias not in text, alias
 
 
 def test_kfcup_history_preserves_subnormal_rounding():

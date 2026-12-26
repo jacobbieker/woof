@@ -1,5 +1,5 @@
 {
   "base_commit": "34951539d986683d7a23108553fad619903d8131",
   "namelist": "426a192a1ed77fa885fd4cdb493f4e186941af4052a3090b25c250721a7c6ae4",
-  "normalization": "without_wrf_clock_lines, with_retired_line; same as prior fixture test"
+  "normalization": "without_wrf_clock_lines, with_retired_line; same as prior fixture test; back to upstream's 426a192a at the 1.2.10 merge: the fork's e08136ba (2026-12-13) was the importer's bytes with geography fetching on, and tests/conftest.py now sets WOOF_GEOG_FETCH=off as upstream's does"
 }

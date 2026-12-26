@@ -90,3 +90,52 @@ def test_the_seam_takes_the_band_factor_bit_for_bit(monkeypatch, tmp_path, label
     assert getattr(base._driver.radiation_callable, "sw_band_factor", None) is None
     np.testing.assert_array_equal(off["rthratenlw"], on["rthratenlw"])
     assert not np.array_equal(off["rthratensw"], on["rthratensw"])
+
+
+def _build_at(physics, start, run_seconds):
+    """The generic seam on cap cells, started at ``start`` for ``run_seconds``."""
+    from test_hex_rrtmgk_gpu import DT, NZ, suite
+    plan = suite.column_physics_plan(physics, n_levels=NZ, dt=DT, radiation_seconds=120.0,
+                                     surface_pbl_seconds=DT)
+    lat, lon = _cap(NCOL)
+    return suite.run_mpas_column_physics(
+        physics=physics, n_levels=NZ, n_columns=NCOL, dt=DT, radiation_seconds=120.0,
+        surface_pbl_seconds=DT, start_time=start, latitude_deg=lat, longitude_deg=lon,
+        terrain_height_m=np.zeros(NCOL, np.float32),
+        z_interface_nominal_m=np.linspace(0.0, cases.ZTOP, NZ + 1),
+        p_top_pa=cases.P_TOP, dx_m=3000.0, cell_area_m2=np.full(NCOL, 9.0e6),
+        surface=cases.surface(plan, NCOL), statics=cases.statics(plan, NCOL),
+        run_seconds=run_seconds)
+
+
+def test_an_nrlssi2_run_across_new_year_reads_both_years(monkeypatch, tmp_path):
+    """The seam's RunConfig carries the forecast's length, so ``nrlssi2`` fetches
+    every year the run reads at construction: a run across Dec 31 no longer
+    stops at the first radiation call of the new year, and a missing new year
+    is refused before the first step."""
+    from datetime import datetime
+    start = datetime(START.year, 12, 31, 6)      # within half a day of Dec 31 noon only
+    december = _ssi_file(tmp_path / "dec.nc", first=datetime(START.year, 12, 29))
+    january = _ssi_file(tmp_path / "jan.nc", first=datetime(START.year + 1, 1, 1))
+    asked = []
+
+    def fetch(years, **_):
+        asked.append(list(years))
+        return [december, january][:len(list(years))]
+
+    monkeypatch.setattr(ss, "fetch_nrlssi2", fetch)
+    physics = dict(_physics("legacy"), solar_ssi_opt=1, solar_ssi_source="nrlssi2")
+    seam = _build_at(physics, start, 2 * 86400.0)
+    assert seam._cfg.run_seconds == 2 * 86400.0
+    assert asked == [[START.year, START.year + 1]]
+    seam._driver.solar_spectrum.factor(2 * 86400.0)      # the new year's days are there
+
+    # Without the length the seam sees the start's year only (the old limit).
+    asked.clear()
+    assert _build_at(physics, start, 0.0)._cfg.run_seconds == 0.0
+    assert asked == [[START.year]]
+
+    # A series that stops at Dec 31 is refused at construction, not mid-run.
+    monkeypatch.setattr(ss, "fetch_nrlssi2", lambda years, **_: [december])
+    with pytest.raises(ss.SolarForcingError):
+        _build_at(physics, start, 2 * 86400.0)

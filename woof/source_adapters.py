@@ -24,7 +24,9 @@ from woof.source_authorities import (packaged_authority_sha256,
                                       packaged_member_grammar_sha256,
                                       packaged_profile_ids)
 from woof.source_coverage import (COVERAGE_WINDOW_TYPES, CoverageWindow,
-                                   LambertGridWindow, RegularLatLonWindow)
+                                   LambertGridWindow, MercatorWindow,
+                                   PolarStereographicWindow,
+                                   RegularLatLonWindow, RotatedLatLonWindow)
 from woof.source_cycles import CycleGrid
 from woof.source_availability import ArchiveWindow
 from woof import fetch_endpoints
@@ -196,6 +198,17 @@ class SourceAdapter:
     #: not downloaded.  Set, ``woof prep --as-posted`` prepares it lead by
     #: lead with no network posting row; ``None`` keeps the posting-row rule.
     local_posting: str | None = None
+    #: For a source cut from the user's own run over a window (a woof hex
+    #: export), the command that cuts it, with ``{window}`` and ``{out}``
+    #: left to fill.  ``woof domain`` prints it filled in, the window
+    #: measured over the root's footprint and ``window_margin_deg``
+    #: (:func:`woof.domain_wizard.region_latlon_window`), so the frames
+    #: cover the chain the config plans.  ``None`` prints no such line.
+    window_export: str | None = None
+    #: Degrees the window this source must cover keeps beyond the root's
+    #: footprint, when the source's own spacing sets it rather than the
+    #: wizard's 2-degree default.  ``None`` keeps the default.
+    window_margin_deg: float | None = None
     #: Hours of this source's 2 m air temperature that inland water beyond
     #: the source's reach averages (WRF use_tavg_for_tsk, WPS avg_tsfc).
     #: ``None`` keeps the WPS day (24 h); ``0`` takes the start time's own
@@ -420,6 +433,30 @@ class SourceAdapter:
         return value
 
 
+#: Why ``narr`` builds no start (3.0.10).  NARR's surface pressure sits on
+#: the step-mountain surface of the Eta model that made it, and its
+#: fixed-field terrain is not that surface: the height where each column's
+#: own pressure-level heights reach its surface pressure differs from the
+#: fixed file's terrain by 61.7 m RMS at the 137 points between 400 and
+#: 800 m in the Kentucky window (2 March 2012 12Z; 95.3 m RMS over the
+#: 4,623 such points of the whole grid; the lowest hybrid level's height
+#: gives the same answer).  The start's surface-pressure correction carries
+#: that error onto the model terrain: 10 to 15 hPa at 134 mountain points of
+#: the 12 km Kentucky start, where NAM 218 and ERA5 agree within 0.5 hPa.
+#: The fix is the terrain derived from the analysis itself (the mapping's
+#: ``height_at_surface_pressure``), which the composition cannot yet take
+#: beside the fixed file's land mask.
+NARR_TERRAIN_REFUSAL = (
+    "NARR starts are refused: NARR's fixed-file terrain is not the surface "
+    "its analyses' surface pressure sits on (61.7 m RMS apart at 400-800 m "
+    "terrain in the Kentucky window, 2 March 2012 12Z), so a start's surface "
+    "pressure is 10 to 15 hPa wrong over hills and valleys.  `woof fetch "
+    "--source narr` still downloads the files.  For a start before 2012 use "
+    "--source era5 --era5-provider arco (1940 on); from 2012 use --source "
+    "nam218"
+)
+
+
 def _adapter(
     source_id: str,
     *,
@@ -463,6 +500,8 @@ def _adapter(
     forcing_interval_seconds: float | None = None,
     fetch_entire_window: bool = False,
     local_posting: str | None = None,
+    window_export: str | None = None,
+    window_margin_deg: float | None = None,
     inland_air_mean_hours: float | None = None,
     fetch_requires_retrieve: bool = False,
     certified_source_top_pa: float | None = None,
@@ -537,6 +576,8 @@ def _adapter(
         forcing_interval_seconds=forcing_interval_seconds,
         fetch_entire_window=fetch_entire_window,
         local_posting=local_posting,
+        window_export=window_export,
+        window_margin_deg=window_margin_deg,
         inland_air_mean_hours=inland_air_mean_hours,
         fetch_requires_retrieve=fetch_requires_retrieve,
         certified_source_top_pa=certified_source_top_pa,
@@ -567,6 +608,20 @@ def _adapter(
     )
 
 
+#: The margin, in degrees, a woof hex export window keeps around an ArWen
+#: root's footprint: ten cells of a 60 km parent, the global hex row, on the
+#: export's lat-lon grid (one cell is the mesh spacing over 6370 km, the
+#: sphere rw_mpas_convert sizes a region on).  Ten cells hold every donor the
+#: preparation reaches from a root point: the 8-cell land/water matching
+#: search of a masked field (``woof.ingest.horiz._MASKED_SEARCH_RADIUS``)
+#: and the 2 cells the sixteen-point stencil reaches past a point.  A finer
+#: parent's cells are smaller, so its ten fit inside.  THE BREAKAGE IT
+#: PREVENTS: the wizard's generic 2-degree margin is under four cells of a
+#: 60 km export, so a coastal point near the root's edge matched land or
+#: water inside a window cut to it instead of its own nearest.
+HEX_EXPORT_WINDOW_MARGIN_DEG = 10 * 60.0 / (6370.0 * math.pi / 180.0)
+
+
 #: The 3 km CONUS Lambert, as the grid-definition section of both HRRR's
 #: and RRFS's bytes declares it.  ONE constant for both rows because the
 #: two grids were measured byte-identical in every geolocating octet
@@ -580,6 +635,20 @@ _CONUS_3KM_LAMBERT = LambertGridWindow(
     lat1=21.138123, lon1=-122.719528,
     dx_m=3000.0, truelat1=38.5, truelat2=38.5, stand_lon=-97.5)
 
+#: RRFS v1's three further domains, each read from Section 3 of the real
+#: 2026-12-07 00Z prslev f000 file (deterministic and member alike):
+#: Alaska GDT 3.20 1649 x 1105 at 2976 m, true at 60N, LoV 210E, first point
+#: 40.53N 181.429E; Hawaii GDT 3.10 321 x 225 at 2500 m true at 20N, first
+#: point 18.072699N 198.474999E; Puerto Rico GDT 3.10 544 x 310 at 2500 m
+#: true at 20N, first point 15.0N 284.5E.
+_RRFS_AK_3KM_POLAR = PolarStereographicWindow(
+    nx=1649, ny=1105, lat1=40.53, lon1=181.429, dx_m=2976.0, lad=60.0,
+    lov=210.0)
+_RRFS_HI_2P5KM_MERCATOR = MercatorWindow(
+    nx=321, ny=225, lat1=18.072699, lon1=198.474999, dx_m=2500.0, lad=20.0)
+_RRFS_PR_2P5KM_MERCATOR = MercatorWindow(
+    nx=544, ny=310, lat1=15.0, lon1=284.5, dx_m=2500.0, lad=20.0)
+
 #: AWIPS grid 221, RAP's awip32 product: 32 km Lambert over North America.
 #: Measured from the real f00 bytes (gauntlet staging, rap/facts.md:
 #: GDT 30, nx=349 ny=277, lat1=1.0 lon1=214.5, dx=dy=32463 m,
@@ -589,18 +658,59 @@ _NORTH_AMERICA_32KM_LAMBERT = LambertGridWindow(
     lat1=1.0, lon1=-145.5,
     dx_m=32463.0, truelat1=50.0, truelat2=50.0, stand_lon=-107.0)
 
+#: NARR's data window: the first 338 x 246 points of AWIPS grid 221, where
+#: every field the NARR profile reads has data (measured 2026-12-03 on the
+#: 2012-03-02 12Z and 15Z analyses and the fixed-field file).
+_NARR_DATA_WINDOW = LambertGridWindow(
+    nx=338, ny=246,
+    lat1=1.0, lon1=-145.5,
+    dx_m=32463.0, truelat1=50.0, truelat2=50.0, stand_lon=-107.0)
+
 #: AWIPS grid 130. Section 3 of the 2026-10-02 18Z native-level object.
 _CONUS_13KM_LAMBERT = LambertGridWindow(
     nx=451, ny=337, lat1=16.281, lon1=-126.138,
     dx_m=13545.0, truelat1=25.0, truelat2=25.0, stand_lon=-95.0)
 
-#: DWD's ICON-EU regular lat-lon window, exactly as DWD publishes it and as
-#: the preparation stage's own out-of-grid refusal reports it: 1377 x 657
-#: points at 0.0625 degrees, lon -23.5..62.5, lat 29.5..70.5.  This window
-#: is why the wizard can now refuse a central-US ICON-EU plan in one
-#: sentence instead of after the whole acquisition.
+#: RAP's own lattice: the whole North American domain at 13 km, the grid of
+#: wrfprs and wrfnat.  Section 3 of the 2026-11-17 18Z wrfprs f00 (NCEP local
+#: GDT 3.32769, restated by grib-core in GDT 3.1's terms), the same numbers
+#: the packaged rap-wrfprs and rap-wrfnat mappings declare.
+_NORTH_AMERICA_13KM_ROTATED = RotatedLatLonWindow(
+    nx=953, ny=834, lat1=-50.7434445, lon1=302.007492,
+    dlat_deg=0.121833, dlon_deg=0.121833,
+    south_pole_lat=-36.0, south_pole_lon=254.0)
+
+#: ECCC's two regional GEM grids, GDT 3.1 as the packaged mappings declare them.
+_HRDPS_2P5KM_ROTATED = RotatedLatLonWindow(
+    nx=2540, ny=1290, lat1=-12.302501, lon1=345.17878,
+    dlat_deg=0.0225, dlon_deg=0.0225,
+    south_pole_lat=-36.08852, south_pole_lon=245.305142)
+_RDPS_10KM_ROTATED = RotatedLatLonWindow(
+    nx=1140, ny=1045, lat1=-48.805954, lon1=306.141412,
+    dlat_deg=0.090298, dlon_deg=0.090298,
+    south_pole_lat=-31.758312, south_pole_lon=267.597031)
+
+#: AWIPS grid 218. Section 3 of the 2012-03-02 12Z NAM analysis.
+_CONUS_12KM_LAMBERT_218 = LambertGridWindow(
+    nx=614, ny=428, lat1=12.19, lon1=-133.459,
+    dx_m=12191.0, truelat1=25.0, truelat2=25.0, stand_lon=-95.0)
+
+#: Where ICON-EU publishes values, as a window a whole domain can sit in.
+#: From 2026-12-01 DWD publishes ICON-EU on its native mesh only (grid 62,
+#: 768,608 cells, the domain enlarged on 2026-10-06; the retired regular
+#: product was 1377 x 657 points over lat 29.5..70.5, lon -23.5..62.5).
+#: The cell centres span lat 24.86..71.64, lon -25.45..63.98.  The largest
+#: lat/lon box whose every 0.0625-degree point the remapper admits as inside
+#: the published cells (gdt101_remap's SUPPORT_FACTOR) is lat 25.0..71.4375,
+#: lon -25.1875..63.75 (measured from the 2026-11-25 12Z CLAT/CLON; the same
+#: measurement reproduces the ICON-D2 box below to 0.02 degrees); this
+#: window is that box shrunk by the normalization halo (0.5 degrees) and
+#: one grid step (a root's corners sit half a cell outside the mass points
+#: this window is checked against), on the 0.0625-degree lattice the
+#: preparation remaps onto, so a domain inside it never asks the remapper
+#: for a point outside the mesh.  The counts are the window's points.
 _ICON_EU_WINDOW = RegularLatLonWindow(
-    south=29.5, west=-23.5, north=70.5, east=62.5, nx=1377, ny=657)
+    south=25.5625, west=-24.625, north=70.875, east=63.1875, nx=1406, ny=726)
 
 #: Where ICON-D2 publishes values, as a window a whole domain can sit in.
 #: The model domain is a tilted quadrilateral over Germany and its
@@ -664,6 +774,60 @@ _ERA5_ARCO_ARCHIVE = ArchiveWindow(
     # when the bounds document above cannot be read; when it can, its
     # own last hour is the answer.
     publication_lag_hours=168.0,
+)
+
+#: NCEP's NAM 218 analyses, kept by NCAR's data archive (dataset
+#: d609000) and read anonymously through its OSDF door.  MEASURED
+#: 2026-12-03 from the archive's own listing: the 2012 folder holds
+#: every 00/06/12/18Z analysis from 2012-01-01 00Z (1,464 objects).  The
+#: last one is 2026-11-03 06Z, NAM's last run: on 2026-12-15 that object
+#: answered 200 and 2026-11-03 12Z answered 404, as noaa-nam-pds's
+#: forecasts end on the same run.
+_NAM218_GDEX_ARCHIVE = ArchiveWindow(
+    "gdex", "2012-01-01T00",
+    "NCAR's data archive keeps every NAM 218 analysis (00, 06, 12, 18 "
+    "UTC) from 2012-01-01 to the last one, 2026-11-03 06Z; NAM is retired, "
+    "so nothing newer exists.",
+    ("https://osdf-director.osg-htc.org/ncar/rda/d609000/2012/",
+     "https://osdf-director.osg-htc.org/ncar/rda/d609000/2012/"
+     "20120101.nam.t00z.awphys00.grb2.tm00",
+     "https://osdf-director.osg-htc.org/ncar/rda/d609000/2026/"
+     "20261103.nam.t06z.awphys00.tm00.grib2"),
+    checked_at="2026-12-15",
+)
+#: NARR in NCAR's data archive (dataset d608000), read anonymously through
+#: its OSDF door.  MEASURED 2026-12-03 from the archive's own listing:
+#: NARRraw/ holds monthly folders from 1979 to 2026, one tar per day.
+#: NAM forecasts in NOAA's AWS Open Data bucket.  MEASURED 2026-12-03 from
+#: the bucket's own listing: nam.20210916/ is the first day, nam.20261103/
+#: the last (its 00Z and 06Z runs; NAM was retired).
+_NAM_AWS_ARCHIVE = ArchiveWindow(
+    "aws", "2021-09-16T00",
+    "NOAA's AWS bucket noaa-nam-pds keeps NAM runs from 2021-09-16 00Z to "
+    "the last run, 2026-11-03 06Z; NAM is retired, so nothing newer exists.",
+    ("https://noaa-nam-pds.s3.amazonaws.com/?list-type=2&delimiter=/",
+     "https://noaa-nam-pds.s3.amazonaws.com/nam.20261103/"
+     "nam.t06z.awphys84.tm00.grib2"),
+    checked_at="2026-12-03",
+)
+#: HRRR Alaska in NOAA's AWS Open Data bucket.  MEASURED 2026-12-03 from the
+#: bucket's own listing: hrrr.20180711/alaska/ is the first day with files.
+_HRRR_AK_ARCHIVE = ArchiveWindow(
+    "aws", "2018-07-11T00",
+    "NOAA's AWS bucket noaa-hrrr-bdp-pds keeps HRRR Alaska from 2018-07-11; "
+    "NOMADS keeps the last two days.",
+    ("https://noaa-hrrr-bdp-pds.s3.amazonaws.com/?list-type=2&prefix="
+     "hrrr.20180711/alaska/&max-keys=5",),
+    checked_at="2026-12-03",
+)
+_NARR_GDEX_ARCHIVE = ArchiveWindow(
+    "gdex", "1979-01-01T00",
+    "NCAR's data archive keeps NARR from 1979, one tar of eight 3-hourly "
+    "analyses per day; it trails real time by months.",
+    ("https://osdf-director.osg-htc.org/ncar/rda/d608000/NARRraw/",
+     "https://osdf-director.osg-htc.org/ncar/rda/d608000/NARRraw/201203/"
+     "merged_AWIP32.20120302.tar"),
+    checked_at="2026-12-03",
 )
 
 _ERA5_ARCHIVE = ArchiveWindow(
@@ -774,6 +938,20 @@ _AIFS_OPEN_ARCHIVE = ArchiveWindow(
      "https://www.ecmwf.int/en/forecasts/datasets/open-data"),
     checked_at="2026-09-25",
 )
+#: The last rung, the Google mirror, does not hold the first two days the
+#: AWS mirror does: measured 2026-11-28 by listing each cycle's
+#: 0h-oper-fc.grib2, its aifs-single/0p25/oper objects begin at
+#: 2025-02-27 06Z (25 Feb 06Z holds only the track BUFR).  Undeclared, the
+#: open-ended row made the whole source's first date "not recorded", and a
+#: 1999 start was answered "the download will say" instead of no.
+_AIFS_GOOGLE_ARCHIVE = ArchiveWindow(
+    "google", "2025-02-27T06",
+    "The Google mirror's aifs-single objects begin at 2025-02-27 06Z, two "
+    "days after the AWS mirror's.",
+    ("https://storage.googleapis.com/storage/v1/b/ecmwf-open-data/o?prefix=20250227/06z/aifs-single/0p25/oper/&maxResults=3",
+     "https://www.ecmwf.int/en/forecasts/datasets/open-data"),
+    checked_at="2026-11-28",
+)
 _RAP_ARCHIVE = ArchiveWindow(
     "aws", "2021-04-26T00",
     "The mirror's rap.YYYYMMDD awip32 objects begin on 2021-02-22 with the "
@@ -810,12 +988,58 @@ _RAP_NATIVE_ARCHIVE = ArchiveWindow(
     checked_at="2026-10-10",
     early_start="2021-02-22T00", early_hours=tuple(range(9)),
 )
+#: NOAA's public RRFS v1 retrospectives.  MEASURED 2026-12-03 from the
+#: bucket's own listing: retro_output_final/{summer,winter,spring}/, the
+#: first cycle 2023-07-01 00Z, the last 2024-05-31 18Z.
+_RRFS_RETRO_ARCHIVE = ArchiveWindow(
+    "summer-2023", "2023-07-01T00",
+    "NOAA's public RRFS v1 retrospectives: July 2023, 8 January to 8 "
+    "February 2024 and May 2024, 00/06/12/18Z to f084; nothing between "
+    "or after the seasons.",
+    ("https://noaa-rrfs-pds.s3.amazonaws.com/?list-type=2&delimiter=/"
+     "&prefix=retro_output_final/",
+     "https://noaa-rrfs-pds.s3.amazonaws.com/retro_output_final/spring/"
+     "rrfs.20240502/12/rrfs.t12z.prslev.f000.conus.grib2.idx"),
+    checked_at="2026-12-03",
+)
+#: The two later retrospective seasons, each its own door in the fetch ladder.
+#: MEASURED 2026-12-03 from the bucket's own listing, as the summer season.
+_RRFS_RETRO_WINTER_ARCHIVE = ArchiveWindow(
+    "winter-2024", "2024-01-08T00",
+    "NOAA's public RRFS v1 winter retrospective: rrfs.20240108/ to "
+    "rrfs.20240208/, 00/06/12/18Z to f084.",
+    ("https://noaa-rrfs-pds.s3.amazonaws.com/?list-type=2&delimiter=/"
+     "&prefix=retro_output_final/",),
+    checked_at="2026-12-03",
+)
+_RRFS_RETRO_SPRING_ARCHIVE = ArchiveWindow(
+    "spring-2024", "2024-05-02T00",
+    "NOAA's public RRFS v1 spring retrospective: rrfs.20240502/ to "
+    "rrfs.20240531/, 00/06/12/18Z to f084.",
+    ("https://noaa-rrfs-pds.s3.amazonaws.com/?list-type=2&delimiter=/"
+     "&prefix=retro_output_final/",
+     "https://noaa-rrfs-pds.s3.amazonaws.com/retro_output_final/spring/"
+     "rrfs.20240502/12/rrfs.t12z.prslev.f000.conus.grib2.idx"),
+    checked_at="2026-12-03",
+)
 _RRFS_OPS_ARCHIVE = ArchiveWindow(
     "aws", "2026-08-12T00",
     "The operational RRFS bucket begins on 2026-08-12; the old rrfs_a/ "
     "prefix is gone and the prototype bucket holds retro output and samples.",
     ("https://noaa-rrfs-ops-pds.s3.amazonaws.com/?list-type=2&max-keys=5&prefix=rrfs.20260812/00/rrfs.t00z.prslev",),
     checked_at="2026-09-25",
+)
+#: Measured 2026-11-28 by listing the bucket: the first rrfsens. day is
+#: 2026-09-09, whose first cycle is 12Z (m001 prslevnomads and 2dfldnomads
+#: CONUS objects present).  Undeclared, the member row's archive was
+#: "not recorded" and a 1999 start was answered "the download will say".
+_RRFS_ENS_ARCHIVE = ArchiveWindow(
+    "aws", "2026-09-09T12",
+    "The operational bucket's rrfsens member directories begin at the "
+    "2026-09-09 12Z cycle.",
+    ("https://noaa-rrfs-ops-pds.s3.amazonaws.com/?list-type=2&delimiter=/&max-keys=5&prefix=rrfsens.",
+     "https://noaa-rrfs-ops-pds.s3.amazonaws.com/?list-type=2&max-keys=2&prefix=rrfsens.20260909/12/m001/rrfs.t12z.m001.prslevnomads.3km.f003.conus"),
+    checked_at="2026-11-28",
 )
 
 
@@ -857,16 +1081,16 @@ _ICON_EU_DOOR = ArchiveWindow(
     "dwd", "",
     "DWD's open-data door keeps about one day of ICON-EU cycles and there "
     "is no archive behind it.",
-    ("https://opendata.dwd.de/weather/nwp/icon-eu/grib/00/t/",),
-    checked_at="2026-09-25", retention_hours=24.0,
+    ("https://opendata.dwd.de/weather/nwp/v1/m/icon-eu/p/T_2M/r/",),
+    checked_at="2026-11-25", retention_hours=24.0,
 )
 _ICON_D2_DOOR = ArchiveWindow(
     "dwd", "",
     "DWD's open-data door keeps the newest run of each of ICON-D2's eight "
     "daily cycles, replacing a run when the same hour's next run starts "
     "to publish, and there is no archive behind it.",
-    ("https://opendata.dwd.de/weather/nwp/icon-d2/grib/00/t_2m/",),
-    checked_at="2026-09-27", retention_hours=24.0,
+    ("https://opendata.dwd.de/weather/nwp/v1/m/icon-d2/p/T_2M/r/",),
+    checked_at="2026-11-25", retention_hours=24.0,
 )
 _MSC_DATAMART_DOOR = ArchiveWindow(
     "msc", "",
@@ -1189,6 +1413,7 @@ _ADAPTERS = (
         runner="mapped_composition_v1",
         packaged_profile="gem-hrdps-grib2-v1",
         forcing_interval_seconds=3600.0,
+        coverage=_HRDPS_2P5KM_ROTATED,
         notes=(
             "ECCC's HRDPS (GEM continental 2.5 km, Canada and the "
             "northern United States) through the GENERIC mapped route: MSC "
@@ -1233,6 +1458,7 @@ _ADAPTERS = (
         runner="mapped_composition_v1",
         packaged_profile="gem-rdps-grib2-v1",
         forcing_interval_seconds=3600.0,
+        coverage=_RDPS_10KM_ROTATED,
         notes=(
             "ECCC's RDPS (GEM regional 10 km, North America) through the "
             "GENERIC mapped route: MSC Datamart's rotated lat-lon GRIB2 "
@@ -1329,16 +1555,12 @@ _ADAPTERS = (
         aliases=("dwd-icon-eu", "icon-eu-regular"),
         upstream_model_id="icon-eu",
         file_family="GRIB2",
-        decoder=(
-            "packaged ICON-EU regular-lat-lon profile + "
-            "vendored rusty-weather GRIB2 bridges"
-        ),
-        default_product="regular-lat-lon-pressure-level",
-        required_products=(
-            "pressure-level", "single-level", "soil-level", "time-invariant",
-        ),
+        decoder="gdt101_remap + vendored grib-core + mapped engine",
+        default_product="icosahedral-pressure-level",
+        required_products=("pressure-level", "single-level", "soil-level",
+                           "time-invariant", "grid-coordinates"),
         max_hour=120,
-        upstream_ingest="declarative_mapping_v1_over_packaged_profile",
+        upstream_ingest="native_gdt101_normalization_then_packaged_profile",
         status=AdapterStatus.RUNNABLE_NOT_CERTIFIED,
         field_mapping="packaged-rw-wps-icon-eu-regular-grib2-v1",
         level_mapping="20-pressure-level-to-explicit-wrf-eta-v2",
@@ -1350,20 +1572,20 @@ _ADAPTERS = (
         forcing_interval_seconds=3600.0,
         coverage=_ICON_EU_WINDOW,
         notes=(
-            "DWD open data's ICON-EU regular-lat-lon product set through "
-            "the GENERIC mapped route: one bz2-wrapped GRIB2 object per "
-            "field per lead (the acquisition codec stages them "
-            "transparently), the 20-level pressure ladder, once-per-cycle "
-            "invariant FR_LAND and HSURF broadcast to every valid time, "
-            "and the TERRA soil column -- temperature at nine depth "
-            "nodes, soil water as column-integrated kg m-2 over the "
-            "eight layers whose exact midpoints are those interior "
-            "nodes, converted and surface-extended through the closed "
-            "derivation catalog.  Everything model-shaped is rows in the "
-            "packaged mapping/composition documents; there is no ICON "
-            "decode code on this route.  The native icosahedral product "
-            "set (GDT 101) is refused by the decoder with the grid "
-            "family named.  Not yet accepted by unchanged stock WRF."
+            "DWD's ICON-EU nest on its native mesh (grid 62, 768,608 "
+            "cells, nominal 6.5 km; enlarged 2026-10-06), the only ICON-EU "
+            "product DWD publishes from 2026-12-01.  The same GDT-101 "
+            "normalization as ICON global remaps the WPS domain plus a "
+            "0.5-degree halo to 0.0625 degrees (the retired regular "
+            "product's spacing) and seals raw-to-normalized provenance "
+            "before prep; the packaged mapping then reads the 20-level "
+            "pressure ladder, FR_LAND and HSURF, and the TERRA soil column "
+            "(temperature at nine depth nodes, soil water as "
+            "column-integrated kg m-2 over eight layers) as before.  No "
+            "sea-ice fraction: ICON-EU publishes none.  Cycles every 3 h; "
+            "00/06/12/18Z to f120, the others to f051.  Data: Deutscher "
+            "Wetterdienst, CC BY 4.0.  Not yet accepted by unchanged "
+            "stock WRF."
         ),
     ),
     _adapter(
@@ -1404,9 +1626,43 @@ _ADAPTERS = (
     ),
     _adapter(
         "hrrr-ak",
-        name="HRRR Alaska", aliases=("hrrrak", "hrrr-alaska"),
-        default_product="sfc", required_products=("sfc", "nat"), max_hour=48,
-        notes="Alaska grid/projection and field contract are not yet mapped.",
+        archives=(_HRRR_AK_ARCHIVE,),
+        name="HRRR Alaska (3 km polar stereographic)",
+        aliases=("hrrrak", "hrrr-alaska"),
+        file_family="GRIB2",
+        decoder=(
+            "packaged HRRR Alaska wrfprs profile + "
+            "vendored rusty-weather GRIB2 bridges"
+        ),
+        default_product="wrfprs",
+        required_products=("wrfprs",),
+        max_hour=48,
+        upstream_ingest="declarative_mapping_v1_over_packaged_profile",
+        status=AdapterStatus.RUNNABLE_NOT_CERTIFIED,
+        field_mapping="packaged-rw-wps-hrrr-ak-prs-grib2-v1",
+        level_mapping="39-pressure-level-to-explicit-wrf-eta-v2",
+        cadence_mapping="uniform-hourly-forecast-series-v1",
+        stock_wrf_gate="live-unchanged-stock-wrf-gate-pending",
+        runnable=True,
+        runner="mapped_composition_v1",
+        packaged_profile="hrrr-ak-prs-grib2-v1",
+        forcing_interval_seconds=3600.0,
+        cycles=CycleGrid(
+            hours=(0, 3, 6, 9, 12, 15, 18, 21), search_hours=48,
+            delay_hours=2.0,
+            basis="HRRR Alaska runs every 3 hours, to f48 at 00/06/12/18Z "
+                  "and to f18 otherwise (measured 2026-12-03 on AWS)"),
+        notes=(
+            "HRRR's Alaska domain: the wrfprs product on its 3 km "
+            "polar-stereographic grid (1299 x 919, true at 60N, LoV 225E), "
+            "the same records as the CONUS wrfprs: 39 whole-hPa levels with "
+            "the five hydrometeors, the surface, 2 m and 10 m state, in-band "
+            "terrain, LAND/ICEC, snow and the nine-node RUC soil column.  "
+            "Winds are grid-relative and are turned to the earth basis at "
+            "decode.  Vegetation fraction is the same cycle's wrfsfc VEG, "
+            "as on CONUS.  Cycles every 3 h from 2018-07-11 on AWS.  Not "
+            "yet accepted by unchanged stock WRF."
+        ),
     ),
     _adapter(
         "gfs",
@@ -1467,7 +1723,10 @@ _ADAPTERS = (
     ),
     _adapter(
         "gfs-pressure", name="GFS canonical pressure initialization", aliases=(),
-        default_product="pgrb2.0p25", max_hour=120,
+        # 384: the 0.25-degree pgrb2 GFS publishes 3-hourly to f384.  Breakage
+        # it closes: a 120 h run started from HRRR's 17Z analysis under GFS
+        # 12Z edges needs f125, refused at f120 although the run publishes it.
+        default_product="pgrb2.0p25", max_hour=384,
         status=AdapterStatus.RUNNABLE_NOT_CERTIFIED, runnable=True,
         runner="mapped_composition_v1", packaged_profile="gfs-pressure-grib2-v1",
         forcing_interval_seconds=10800., certified_source_top_pa=100.,
@@ -1543,7 +1802,8 @@ _ADAPTERS = (
             "packaged profile: one pgrb2.0p25 file per hourly valid time "
             "(f000..f009 -- f010 is a measured 404), each carrying the "
             "33-level isobaric state with direct specific humidity, the "
-            "surface/2m/10m fields, in-band terrain and the four Noah "
+            "surface/2m/10m fields, snow water and depth, sea ice, in-band "
+            "terrain and the four Noah "
             "soil layers bound by their scaled type-106 depth pairs "
             "(the integer level key collides between the 0-0.1 m and "
             "0.1-0.4 m layers, so depth-pair rows are the identity).  "
@@ -1688,7 +1948,14 @@ _ADAPTERS = (
         ),
         default_product="pgrb2a+pgrb2b/member",
         required_products=("pgrb2a", "pgrb2b"),
-        max_hour=384,
+        # The longest any cycle forecasts: NCEP runs the 00Z cycle on to
+        # f840 (every 6 h past f240, about a day after the cycle); the 06,
+        # 12 and 18Z cycles stop at f384.  Each cycle's own reach is the
+        # fetch route's ladder, which the lead check reads for a named
+        # cycle (domain_wizard.forecast_start_hour_refusal).  Read on AWS
+        # noaa-gefs-pds, 10 Dec 2026: 2026-12-08 and 12-09 00Z f840
+        # posted, f846 not; 12Z and 18Z f384 posted, f390 not.
+        max_hour=840,
         upstream_ingest="declarative_mapping_v1_over_packaged_profile",
         status=AdapterStatus.RUNNABLE_NOT_CERTIFIED,
         field_mapping="packaged-rw-wps-gefs-ensemble-grib2-v1",
@@ -1892,12 +2159,11 @@ _ADAPTERS = (
             "LICENSING: this profile is authored against the 0.25-degree "
             "open-data distribution (CC-BY-4.0); ECMWF's native 9 km HRES "
             "is access-restricted -- a data-licensing fact, not a "
-            "capability gap.  Snow water equivalent is bound from IFS sd "
-            "(ECMWF local 0/1/254, m of water at 1000 kg m-3) and SNOWH "
-            "follows real.exe's 5:1 rule; the product publishes sea-ice "
-            "THICKNESS (10/2/1) but no sea-ice area fraction, so SEAICE "
-            "stays zero.  The route is not yet accepted by unchanged stock "
-            "WRF."
+            "capability gap.  Snow water and snow density are the files' "
+            "own, placed on the grid by height between points with and "
+            "without snow; cycles before 2025-11-20 12Z carry none and take "
+            "the same cycle's GFS analysis snow water, as every cycle takes "
+            "its sea ice.  Not yet accepted by unchanged stock WRF."
         ),
     ),
     _adapter(
@@ -1976,7 +2242,7 @@ _ADAPTERS = (
     ),
     _adapter(
         "aifs", parent_family="ai",
-        archives=(_ECMWF_OPEN_DOOR, _AIFS_OPEN_ARCHIVE),
+        archives=(_ECMWF_OPEN_DOOR, _AIFS_OPEN_ARCHIVE, _AIFS_GOOGLE_ARCHIVE),
         name="ECMWF AIFS single (open data)",
         aliases=("aifs-v2", "aifs-single"),
         file_family="GRIB2",
@@ -2012,9 +2278,9 @@ _ADAPTERS = (
             "shallow-column interpolation bracketed by the skin "
             "temperature at 0 m and the static deep-soil temperature at "
             "3 m, smoother than a full-depth soil analysis.  (2) No snow "
-            "state and no sea-ice fraction are published, so runs start "
-            "bare-ground and open-water everywhere; a winter or polar "
-            "case should not initialise from this product.  (3) An AI "
+            "on the ground and no sea-ice fraction are published, so both "
+            "come from the same cycle's GFS analysis, the snow placed on the "
+            "grid by height between points with and without it.  (3) An AI "
             "emulator publishes no hydrometeors and its fields are not "
             "constrained by a dynamical balance, so spin-up behaviour is "
             "not the certified-source baseline.  Not yet accepted by "
@@ -2173,6 +2439,9 @@ _ADAPTERS = (
             ("earth2_batch_root", "string", None, "shared generated-member batch directory"),
             ("earth2_batch_size", "integer", None, "members per admitted GPU sub-batch"),
             ("earth2_weights_package", "string", None, "local pinned model weight package"),
+            ("earth2_ic_source", "string", None,
+             "the analysis the model starts from (era5, gfs, hrrr, ifs, or an Earth-2 analysis "
+             "earth2-healda-v2 / earth2-aida, which lets --cycle carry a minute)"),
         ),
         cycles=CycleGrid(tuple(range(24)), 0.0, basis="caller-selected analysis initialization"),
         upstream_model_id=None,
@@ -2248,8 +2517,9 @@ _ADAPTERS = (
             "pressure, hydrometeors, aerosol numbers and nine RUC soil nodes. "
             "QNWFA/QNIFA use the operational HRRR Vtable's kg-1 semantics "
             "for NCEP local parameters 0/13/193 and 0/13/192. The product "
-            "is horizontally interpolated by its producer; it is not RAP's "
-            "full rotated native grid. Stock-WRF certification is pending."
+            "is horizontally interpolated by its producer; RAP's own "
+            "rotated grid over all of North America is the rap-native-na "
+            "row. Stock-WRF certification is pending."
         ),
     ),
     _adapter(
@@ -2290,6 +2560,103 @@ _ADAPTERS = (
         ),
     ),
     _adapter(
+        "nam218",
+        archives=(_NAM218_GDEX_ARCHIVE,),
+        name="NAM 12 km analyses (AWIPS grid 218, CONUS)",
+        aliases=("nam-218", "nam218-analysis", "namanl"),
+        file_family="GRIB2",
+        decoder=(
+            "packaged NAM 218 analysis profile + "
+            "vendored rusty-weather GRIB2 bridges"
+        ),
+        default_product="awphys00",
+        required_products=("awphys00",),
+        # An analysis series: every valid time is an analysis, never a lead.
+        max_hour=0,
+        record="reanalysis",
+        time_axis="analysis_times",
+        upstream_ingest="declarative_mapping_v1_over_packaged_profile",
+        status=AdapterStatus.RUNNABLE_NOT_CERTIFIED,
+        field_mapping="packaged-rw-wps-nam218-analysis-grib2-v1",
+        level_mapping="39-pressure-level-to-explicit-wrf-eta-v2",
+        cadence_mapping="uniform-six-hour-analysis-series-v1",
+        stock_wrf_gate="live-unchanged-stock-wrf-gate-pending",
+        runnable=True,
+        runner="mapped_composition_v1",
+        packaged_profile="nam218-analysis-grib2-v1",
+        forcing_interval_seconds=21600.0,
+        coverage=_CONUS_12KM_LAMBERT_218,
+        cycles=CycleGrid(
+            hours=(0, 6, 12, 18), search_hours=48,
+            record_end=datetime(2026, 11, 3, 6),
+            basis="NAM ran at 00/06/12/18 UTC until NCEP retired it; the "
+                  "last analysis in NCAR's archive is 2026-11-03 06Z "
+                  "(measured 2026-12-15)"),
+        notes=(
+            "NCEP's NAM analyses on AWIPS grid 218 (12 km Lambert, CONUS) "
+            "as a 6-hourly analysis series from 2012-01-01 00Z to NAM's "
+            "last run, 2026-11-03 06Z (NCAR's archive; NCEI is the second "
+            "door from 2017-04-01, when its copies became GRIB2).  The "
+            "archive renamed the files on 2017-03-21 12Z and repacked them "
+            "(complex packing for JPEG2000); the records this row reads, "
+            "the grid and the units are the same.  One "
+            "awphys00 file per analysis "
+            "time carries the 39-level pressure state, the surface, 2 m "
+            "and 10 m fields, in-band terrain, LAND/ICEC and the "
+            "four-layer Noah soil column.  Pressure-level and 2 m "
+            "humidity are RH and ride the declared RH derivations.  "
+            "Not yet accepted by unchanged stock WRF."
+        ),
+    ),
+    _adapter(
+        "narr",
+        archives=(_NARR_GDEX_ARCHIVE,),
+        name="NARR (North American Regional Reanalysis, 32 km)",
+        aliases=("narr-221", "narr-a"),
+        file_family="GRIB1",
+        decoder="packaged NARR profile + the Rust mapped engine's GRIB1 reader",
+        default_product="merged_AWIP32",
+        required_products=("merged_AWIP32", "rr-fixed"),
+        max_hour=0,
+        record="reanalysis",
+        time_axis="analysis_times",
+        upstream_ingest="declarative_mapping_v1_over_packaged_profile",
+        status=AdapterStatus.MAPPING_REQUIRED,
+        field_mapping="packaged-rw-wps-narr-221-grib1-v1",
+        level_mapping="29-pressure-level-to-explicit-wrf-eta-v2",
+        cadence_mapping="uniform-three-hour-analysis-series-v1",
+        stock_wrf_gate="live-unchanged-stock-wrf-gate-pending",
+        # REFUSED BY NAME (3.0.10).  The fetch, the profile and the decode
+        # are kept; a start is not built.  NARR_TERRAIN_REFUSAL says why.
+        runnable=False,
+        composition=NARR_TERRAIN_REFUSAL,
+        runner="mapped_composition_v1",
+        packaged_profile="narr-221-grib1-v1",
+        forcing_interval_seconds=10800.0,
+        # NARR publishes pressure levels up to 100 hPa only, so a config
+        # made for it carries a 100 hPa model top.
+        certified_source_top_pa=10000.0,
+        coverage=_NARR_DATA_WINDOW,
+        cycles=CycleGrid(
+            hours=(0, 3, 6, 9, 12, 15, 18, 21), delay_hours=2160.0,
+            search_hours=4320,
+            basis="NARR is a reanalysis kept by NCAR's archive months "
+                  "behind real time"),
+        notes=(
+            "NCEP's North American Regional Reanalysis on AWIPS grid 221 "
+            "(32 km Lambert, the RAP awip32 grid), 3-hourly from 1979, as "
+            "an analysis series for historical research cases.  NCAR keeps "
+            "one tar per day; each valid time is read from its member.  "
+            "29 pressure levels with specific humidity, the surface, 2 m "
+            "and 10 m state and the four-layer Noah soil column; terrain "
+            "and the land mask come from NARR's fixed-field file.  Winds "
+            "are earth-relative.  NARR's files carry no sea-ice field, so "
+            "the start has none.  NARR leaves the north-east and the top "
+            "corners of grid 221 without data, so the profile reads the "
+            "first 338 x 246 points, where every field it reads has data.  Not yet accepted by unchanged stock WRF."
+        ),
+    ),
+    _adapter(
         "rap",
         archives=(_RAP_ARCHIVE,),
         name="RAP (32 km North America)",
@@ -2322,16 +2689,122 @@ _ADAPTERS = (
             "soil column.  Pressure-level humidity is RH and rides the "
             "declared RH-to-specific-humidity derivation the GFS profile "
             "proved.  There is no RAP decode code on this route.  The "
-            "13 km hybrid product is a separate rap-native table row. "
-            "The native rotated "
-            "lat-lon wrfprs product (GDT 32769) is outside the declared "
-            "grid families.  Not yet accepted by unchanged stock WRF."
+            "13 km hybrid product is a separate rap-native table row, and "
+            "RAP's own 13 km rotated grid is the rap13 (pressure levels) "
+            "and rap-native-na (hybrid levels) rows.  "
+            "Not yet accepted by unchanged stock WRF."
+        ),
+    ),
+    _adapter(
+        "rap13",
+        archives=(_RAP_ARCHIVE,),
+        name="RAP (13 km North America, rotated lat-lon)",
+        aliases=("rap-wrfprs",),
+        file_family="GRIB2",
+        decoder=(
+            "packaged RAP wrfprs profile + "
+            "vendored rusty-weather GRIB2 bridges"
+        ),
+        default_product="wrfprs",
+        required_products=("wrfprs",),
+        max_hour=51,
+        upstream_ingest="declarative_mapping_v1_over_packaged_profile",
+        status=AdapterStatus.RUNNABLE_NOT_CERTIFIED,
+        field_mapping="packaged-rw-wps-rap-wrfprs-grib2-v1",
+        level_mapping="39-pressure-level-to-explicit-wrf-eta-v2",
+        cadence_mapping="uniform-hourly-forecast-series-v1",
+        stock_wrf_gate="live-unchanged-stock-wrf-gate-pending",
+        runnable=True,
+        runner="mapped_composition_v1",
+        packaged_profile="rap-wrfprs-grib2-v1",
+        forcing_interval_seconds=3600.0,
+        coverage=_NORTH_AMERICA_13KM_ROTATED,
+        notes=(
+            "RAP's wrfprs product on the model's own rotated lat-lon "
+            "lattice (NCEP GDT 3.32769, 953 x 834 at 0.121833 degrees, "
+            "centred 54N 106W): the awip32 row's 39 pressure levels, "
+            "surface/2 m/10 m fields, in-band terrain and nine-node RUC "
+            "soil at the model's 13 km over all of North America, with "
+            "the published specific humidity instead of a conversion from "
+            "RH.  "
+            "grib-core restates the template in GDT 3.1's vocabulary, so "
+            "the rotated family's placement and grid-relative wind "
+            "rotation serve it unchanged.  A start from it also reads the "
+            "file's cloud, ice, rain, snow and graupel.  Not yet accepted "
+            "by unchanged stock WRF."
+        ),
+    ),
+    _adapter(
+        "rap-native-na",
+        archives=(_RAP_ARCHIVE,),
+        name="RAP hybrid levels (13 km North America, rotated lat-lon)",
+        aliases=("rap-wrfnat",), upstream_model_id="rap",
+        default_product="wrfnat", max_hour=51,
+        upstream_ingest="declarative_mapping_v1_over_packaged_profile",
+        status=AdapterStatus.RUNNABLE_NOT_CERTIFIED,
+        field_mapping="packaged-rw-wps-rap-wrfnat-grib2-v1",
+        level_mapping="50-model-level-explicit-pressure-to-wrf-eta-v1",
+        cadence_mapping="uniform-hourly-forecast-series-v1",
+        stock_wrf_gate="live-unchanged-stock-wrf-gate-pending",
+        runnable=True, runner="mapped_composition_v1",
+        packaged_profile="rap-wrfnat-grib2-v1",
+        forcing_interval_seconds=3600.0, coverage=_NORTH_AMERICA_13KM_ROTATED,
+        boundary_species=("qc", "qr", "qi", "qs", "qg"),
+        notes=(
+            "RAP's wrfnat product on the model's own rotated lattice "
+            "(NCEP GDT 3.32769): the rap-native row's fifty hybrid levels, "
+            "explicit pressure, hydrometeors, aerosol numbers and nine RUC "
+            "soil nodes, over the whole North American domain rather than "
+            "the 13 km CONUS Lambert cut.  Stock-WRF certification is "
+            "pending."
         ),
     ),
     _adapter(
         "nam",
-        name="NAM (12 km North America)",
-        default_product="awip12", max_hour=84),
+        archives=(_NAM_AWS_ARCHIVE,),
+        name="NAM 12 km forecasts (AWIPS grid 218, CONUS)",
+        aliases=("nam-12km", "nam12", "nam-awphys"),
+        file_family="GRIB2",
+        decoder=(
+            "packaged NAM 218 profile + "
+            "vendored rusty-weather GRIB2 bridges"
+        ),
+        default_product="awphys",
+        required_products=("awphys",),
+        max_hour=84,
+        upstream_ingest="declarative_mapping_v1_over_packaged_profile",
+        status=AdapterStatus.RUNNABLE_NOT_CERTIFIED,
+        field_mapping="packaged-rw-wps-nam218-forecast-grib2-v1",
+        level_mapping="39-pressure-level-to-explicit-wrf-eta-v2",
+        cadence_mapping="nam-hourly-to-36-then-three-hourly-forecast-series-v1",
+        stock_wrf_gate="live-unchanged-stock-wrf-gate-pending",
+        runnable=True,
+        runner="mapped_composition_v1",
+        # The awphys forecast files are the analysis files' own product
+        # (the same grid 218, the same 39 levels, records and soil),
+        # measured on 2026-11-02 12Z f00 and f06; the forecast profile is
+        # the analysis contract at a 3 h boundary spacing.
+        packaged_profile="nam218-forecast-grib2-v1",
+        forcing_interval_seconds=10800.0,
+        coverage=_CONUS_12KM_LAMBERT_218,
+        cycles=CycleGrid(
+            hours=(0, 6, 12, 18), search_hours=48,
+            record_end=datetime(2026, 11, 3, 6),
+            basis="NAM ran at 00/06/12/18 UTC until NCEP retired it; the "
+                  "AWS archive's last cycle is 2026-11-03 06Z (measured "
+                  "2026-12-03)"),
+        notes=(
+            "NCEP's retired NAM (12 km North American Mesoscale) forecasts "
+            "on AWIPS grid 218 from NOAA's AWS archive, 2021-09-16 00Z to "
+            "2026-11-03 06Z: hourly to f36, 3-hourly to f84.  The awphys "
+            "files carry the analysis files' own content (39 pressure "
+            "levels, the surface, 2 m and 10 m state, in-band terrain, "
+            "LAND/ICEC and the four-layer Noah soil column), so the "
+            "nam218 profile reads them; humidity is RH and rides the "
+            "declared RH derivations.  Analyses before September 2021 are "
+            "the nam218 source.  Not yet accepted by unchanged stock WRF."
+        ),
+    ),
     _adapter(
         "hiresw",
         name="HiResW (high-resolution window)", aliases=("hires",),
@@ -2437,6 +2910,7 @@ _ADAPTERS = (
     _adapter(
         "rrfs-ens",
         ensemble_source="rrfs-ens",
+        archives=(_RRFS_ENS_ARCHIVE,),
         name="RRFS ensemble (public member subset)", aliases=("rrfsens",),
         kind=SourceKind.ENSEMBLE_MEMBERS,
         file_family="GRIB2",
@@ -2488,6 +2962,150 @@ _ADAPTERS = (
         ),
     ),
     _adapter(
+        "rrfs-ens-ak",
+        ensemble_source="rrfs-ens-ak",
+        archives=(_RRFS_ENS_ARCHIVE,),
+        name="RRFS ensemble, Alaska (public member subset)",
+        aliases=("rrfsens-ak", "refs-ak"),
+        kind=SourceKind.ENSEMBLE_MEMBERS,
+        file_family="GRIB2",
+        decoder=(
+            "packaged RRFS member-with-companion profile + "
+            "vendored rusty-weather GRIB2 bridges"
+        ),
+        default_product="prslevnomads+2dfldnomads/member",
+        required_products=("prslevnomads", "2dfldnomads", "prslev", "2dfld"),
+        max_hour=60,
+        upstream_ingest="declarative_mapping_v1_over_packaged_profile",
+        status=AdapterStatus.RUNNABLE_NOT_CERTIFIED,
+        field_mapping="packaged-rw-wps-rrfs-ens-member-companion-ak-grib2-v1",
+        level_mapping="28-pressure-level-to-explicit-wrf-eta-v2",
+        cadence_mapping="uniform-hourly-forecast-series-v1",
+        stock_wrf_gate="live-unchanged-stock-wrf-gate-pending",
+        runnable=True,
+        runner="mapped_composition_v1",
+        packaged_profile="rrfs-ens-ak-member-companion-grib2-v1",
+        member_set="rrfs-ops-subset-ak-grib2-members-v1",
+        forcing_interval_seconds=3600.0,
+        coverage=_RRFS_AK_3KM_POLAR,
+        composition=(
+            "Initialize from one verified member's prslevnomads+2dfldnomads "
+            "pair together with its declared companion, the RRFS "
+            "deterministic prslev+2dfld pair of the same cycle and valid "
+            "time. The member column stops at 250 hPa and publishes no "
+            "soil temperature, soil moisture, skin temperature or land "
+            "mask, so without the companion there is no soil state and "
+            "the model top sits above the data; such a member is refused. "
+            "No automatic top lowering."
+        ),
+        notes=(
+            "The same five public member trajectories, m001 through m005, on "
+            "RRFS v1's 3 km polar-stereographic Alaska grid (1649 x 1105, true at 60N, LoV 210E): the files NOAA posts beside the "
+            "CONUS ones in rrfsens.YYYYMMDD/CC/mNNN (prslevnomads and "
+            "2dfldnomads .3km.fFFF.ak), with the record lists of "
+            "the CONUS files (measured on the 2026-12-07 00Z indexes). The "
+            "declared companion is the deterministic RRFS prslev and 2dfld "
+            "pair of the same domain, cycle and lead. Archive from the "
+            "2026-09-09 12Z cycle, as CONUS."
+        ),
+    ),
+    _adapter(
+        "rrfs-ens-hi",
+        ensemble_source="rrfs-ens-hi",
+        archives=(_RRFS_ENS_ARCHIVE,),
+        name="RRFS ensemble, Hawaii (public member subset)",
+        aliases=("rrfsens-hi", "refs-hi"),
+        kind=SourceKind.ENSEMBLE_MEMBERS,
+        file_family="GRIB2",
+        decoder=(
+            "packaged RRFS member-with-companion profile + "
+            "vendored rusty-weather GRIB2 bridges"
+        ),
+        default_product="prslevnomads+2dfldnomads/member",
+        required_products=("prslevnomads", "2dfldnomads", "prslev", "2dfld"),
+        max_hour=60,
+        upstream_ingest="declarative_mapping_v1_over_packaged_profile",
+        status=AdapterStatus.RUNNABLE_NOT_CERTIFIED,
+        field_mapping="packaged-rw-wps-rrfs-ens-member-companion-hi-grib2-v1",
+        level_mapping="28-pressure-level-to-explicit-wrf-eta-v2",
+        cadence_mapping="uniform-hourly-forecast-series-v1",
+        stock_wrf_gate="live-unchanged-stock-wrf-gate-pending",
+        runnable=True,
+        runner="mapped_composition_v1",
+        packaged_profile="rrfs-ens-hi-member-companion-grib2-v1",
+        member_set="rrfs-ops-subset-hi-grib2-members-v1",
+        forcing_interval_seconds=3600.0,
+        coverage=_RRFS_HI_2P5KM_MERCATOR,
+        composition=(
+            "Initialize from one verified member's prslevnomads+2dfldnomads "
+            "pair together with its declared companion, the RRFS "
+            "deterministic prslev+2dfld pair of the same cycle and valid "
+            "time. The member column stops at 250 hPa and publishes no "
+            "soil temperature, soil moisture, skin temperature or land "
+            "mask, so without the companion there is no soil state and "
+            "the model top sits above the data; such a member is refused. "
+            "No automatic top lowering."
+        ),
+        notes=(
+            "The same five public member trajectories, m001 through m005, on "
+            "RRFS v1's 2.5 km Mercator Hawaii grid (321 x 225, true at 20N): the files NOAA posts beside the "
+            "CONUS ones in rrfsens.YYYYMMDD/CC/mNNN (prslevnomads and "
+            "2dfldnomads .2p5km.fFFF.hi), with the record lists of "
+            "the CONUS files (measured on the 2026-12-07 00Z indexes). The "
+            "declared companion is the deterministic RRFS prslev and 2dfld "
+            "pair of the same domain, cycle and lead. Archive from the "
+            "2026-09-09 12Z cycle, as CONUS."
+        ),
+    ),
+    _adapter(
+        "rrfs-ens-pr",
+        ensemble_source="rrfs-ens-pr",
+        archives=(_RRFS_ENS_ARCHIVE,),
+        name="RRFS ensemble, Puerto Rico (public member subset)",
+        aliases=("rrfsens-pr", "refs-pr"),
+        kind=SourceKind.ENSEMBLE_MEMBERS,
+        file_family="GRIB2",
+        decoder=(
+            "packaged RRFS member-with-companion profile + "
+            "vendored rusty-weather GRIB2 bridges"
+        ),
+        default_product="prslevnomads+2dfldnomads/member",
+        required_products=("prslevnomads", "2dfldnomads", "prslev", "2dfld"),
+        max_hour=60,
+        upstream_ingest="declarative_mapping_v1_over_packaged_profile",
+        status=AdapterStatus.RUNNABLE_NOT_CERTIFIED,
+        field_mapping="packaged-rw-wps-rrfs-ens-member-companion-pr-grib2-v1",
+        level_mapping="28-pressure-level-to-explicit-wrf-eta-v2",
+        cadence_mapping="uniform-hourly-forecast-series-v1",
+        stock_wrf_gate="live-unchanged-stock-wrf-gate-pending",
+        runnable=True,
+        runner="mapped_composition_v1",
+        packaged_profile="rrfs-ens-pr-member-companion-grib2-v1",
+        member_set="rrfs-ops-subset-pr-grib2-members-v1",
+        forcing_interval_seconds=3600.0,
+        coverage=_RRFS_PR_2P5KM_MERCATOR,
+        composition=(
+            "Initialize from one verified member's prslevnomads+2dfldnomads "
+            "pair together with its declared companion, the RRFS "
+            "deterministic prslev+2dfld pair of the same cycle and valid "
+            "time. The member column stops at 250 hPa and publishes no "
+            "soil temperature, soil moisture, skin temperature or land "
+            "mask, so without the companion there is no soil state and "
+            "the model top sits above the data; such a member is refused. "
+            "No automatic top lowering."
+        ),
+        notes=(
+            "The same five public member trajectories, m001 through m005, on "
+            "RRFS v1's 2.5 km Mercator Puerto Rico grid (544 x 310, true at 20N): the files NOAA posts beside the "
+            "CONUS ones in rrfsens.YYYYMMDD/CC/mNNN (prslevnomads and "
+            "2dfldnomads .2p5km.fFFF.pr), with the record lists of "
+            "the CONUS files (measured on the 2026-12-07 00Z indexes). The "
+            "declared companion is the deterministic RRFS prslev and 2dfld "
+            "pair of the same domain, cycle and lead. Archive from the "
+            "2026-09-09 12Z cycle, as CONUS."
+        ),
+    ),
+    _adapter(
         "rrfs-a",
         name="RRFS-A (frozen prototype feed)", aliases=("rrfsa",),
         default_product="prs-conus", max_hour=60,
@@ -2500,8 +3118,52 @@ _ADAPTERS = (
     ),
     _adapter(
         "rrfs-public",
-        name="RRFS public prototype",
-        default_product="prs-conus", max_hour=60),
+        archives=(_RRFS_RETRO_ARCHIVE, _RRFS_RETRO_WINTER_ARCHIVE,
+                  _RRFS_RETRO_SPRING_ARCHIVE),
+        name="RRFS v1 public retrospectives (3 km CONUS)",
+        aliases=("rrfs-retro", "rrfs-retrospective"),
+        file_family="GRIB2",
+        decoder=(
+            "packaged RRFS prslev+2dfld profile + "
+            "vendored rusty-weather GRIB2 bridges"
+        ),
+        default_product="prslev",
+        required_products=("prslev",),
+        max_hour=84,
+        upstream_ingest="declarative_mapping_v1_over_packaged_profile",
+        status=AdapterStatus.RUNNABLE_NOT_CERTIFIED,
+        field_mapping="packaged-rw-wps-rrfs-prslev-2dfld-grib2-v1",
+        level_mapping="45-pressure-level-to-explicit-wrf-eta-v2",
+        cadence_mapping="uniform-hourly-forecast-series-v1",
+        stock_wrf_gate="live-unchanged-stock-wrf-gate-pending",
+        runnable=True,
+        runner="mapped_composition_v1",
+        # The retrospective prslev file is the operational prslev and 2dfld
+        # pair in one file, on the same grid (octet-identical grid section)
+        # and the same 45 levels, so the rrfs profile reads it with that
+        # one file in both roles.
+        packaged_profile="rrfs-prslev-2dfld-grib2-v1",
+        forcing_interval_seconds=3600.0,
+        coverage=_CONUS_3KM_LAMBERT,
+        cycles=CycleGrid(
+            hours=(0, 6, 12, 18), search_hours=48,
+            record_end=datetime(2024, 5, 31, 18),
+            basis="three retrospective seasons, 00/06/12/18Z: 2023-07-01 to "
+                  "2023-07-31, 2024-01-08 to 2024-02-08, 2024-05-02 to "
+                  "2024-05-31 (measured 2026-12-03)"),
+        notes=(
+            "NOAA's public RRFS v1 retrospectives on noaa-rrfs-pds: three "
+            "seasons (July 2023, 8 January to 8 February 2024, May 2024), "
+            "00/06/12/18Z cycles hourly to f084, on the 3 km CONUS grid of "
+            "the operational rrfs source.  One prslev file per lead holds "
+            "the 45 pressure levels, the surface, 2 m and 10 m state and "
+            "the nine-node RUC soil column, so the rrfs profile reads it "
+            "with the same file in both of its roles.  A cycle outside the "
+            "three seasons is held by no host.  The operational feed from "
+            "2026-08-12 is the rrfs source.  Not yet accepted by unchanged "
+            "stock WRF."
+        ),
+    ),
     _adapter(
         "refs",
         name="REFS (RRFS ensemble products)", aliases=("rrfs-ensemble",),
@@ -2699,6 +3361,8 @@ _ADAPTERS = (
             "member identity, packaged mapping/composition/provenance "
             "authorities, paired pressure/surface inputs, and native one-way "
             "Lambert hierarchy export through the mapping's max_dom=4. "
+            "The member files' snow depth is not read, so a start begins "
+            "without snow on the ground and says so; sea ice is read. "
             "The route is not yet accepted by unchanged stock WRF and does "
             "not certify other 20CR products, arbitrary members mixed in one "
             "run, or a larger domain count."
@@ -2725,7 +3389,7 @@ _ADAPTERS = (
         ),
         default_product="si-subdaily-pressure+surface+subsurface",
         required_products=(
-            "prsSI", "sfcSI", "2mSI", "10mSI", "subsfcSI",
+            "prsSI", "sfcSI", "2mSI", "10mSI", "subsfcSI", "accumsSI",
             "published invariant supplement",
         ),
         max_hour=0,
@@ -2766,6 +3430,8 @@ _ADAPTERS = (
             "Soil temperature and moisture use the four published Noah layers; "
             "ocean initialization uses published skin temperature as an "
             "explicit SST proxy. No separate sub-daily SST is published. "
+            "Snow water and sea-ice concentration are the series' own "
+            "(accums weasd, sfc icec). "
             "Not yet accepted by unchanged stock WRF."
         ),
     ),
@@ -2808,6 +3474,12 @@ _ADAPTERS = (
             "forecast closes it; python -m woof.local_posting --source "
             "hex-global --ready-list EXPORT/export-ready.jsonl publishes "
             "them for woof prep --as-posted"),
+        # `woof domain` prints this line with the window measured over the
+        # root's footprint and the margin below (HEX-ARWEN-CHAIN-2026-12-18
+        # finding 6: it printed lat/lon bounds the export does not take).
+        window_export=("woof hex export RUN --field-set full "
+                       "--window {window} --out {out}"),
+        window_margin_deg=HEX_EXPORT_WINDOW_MARGIN_DEG,
         # A parent produced beside the nest posts a lead per parent hour: a
         # daily mean over its first 24 h held the nest's head until the whole
         # parent forecast was done (box G 2026-10-23: the as-posted head
@@ -3116,8 +3788,9 @@ def source_top_pa_for_cycle(source, cycle) -> float | None:
     if isinstance(cycle, str):
         if cycle == "latest":
             return None
+        from woof.fetch import source_takes_minute_cycle
         from woof.source_availability import parse_cycle
-        cycle = parse_cycle(cycle)
+        cycle = parse_cycle(cycle, minutes=source_takes_minute_cycle(str(source)))
     if not isinstance(cycle, datetime):
         return None
     if cycle.tzinfo is not None:
@@ -3475,8 +4148,12 @@ def source_for_cycle(source: str, cycle) -> str:
     if isinstance(cycle, str):
         if cycle == "latest":
             return source
+        from woof.fetch import _earth2_forecast_source, source_takes_minute_cycle
         from woof.source_availability import parse_cycle
-        cycle = parse_cycle(cycle)
+        # An Earth-2 forecast row takes a minute cycle from an Earth-2 analysis IC; its own fetch
+        # (woof.earth2_run.fetch) judges that against --earth2-ic-source, so the minute passes here.
+        cycle = parse_cycle(cycle, minutes=source_takes_minute_cycle(str(source))
+                            or _earth2_forecast_source(str(source)))
     if not isinstance(cycle, datetime):
         return source
     if cycle.tzinfo is not None:

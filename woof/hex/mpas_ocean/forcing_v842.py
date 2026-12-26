@@ -33,8 +33,9 @@ MIT Arm optimized-routines transcription).
 
 Refused by name:
 
-- the bulk wind stress at RKIND 8 (``config_use_bulk_wind_stress``) unless
-  the opt-in is on: gfortran calls glibc's double ``cos``/``sin``, which are
+- the bulk wind stress at RKIND 8 (``config_use_bulk_wind_stress``) in exact
+  mode unless the opt-in is on (corrected mode calls the correctly rounded
+  ``cos``/``sin``, within rounding of glibc's): gfortran calls glibc's double ``cos``/``sin``, which are
   LGPL IBM code and are not correctly rounded, so no permissive transcription
   equals them. ``WOOF_GLIBC239_LIBM64=1`` (:mod:`woof.core.glibc239_gpu`, a
   source checkout) prepends the LGPL transcription of glibc 2.39's and lifts
@@ -94,7 +95,8 @@ DEFAULT_CONFIGS = {
     "config_disable_vel_hmix": False, "config_use_mom_del2": False, "config_mom_del2": 10.0,
     "config_use_Leith_del2": False, "config_Leith_parameter": 1.0, "config_Leith_dx": 15000.0,
     "config_Leith_visc2_max": 2.5e3, "config_use_mom_del4": False, "config_mom_del4": 5.0e13,
-    "config_mom_del4_div_factor": 1.0, "config_use_mom_del2_tensor": False, "config_use_mom_del4_tensor": False,
+    "config_mom_del4_div_factor": 1.0, "config_use_mom_del2_tensor": False, "config_mom_del2_tensor": 10.0,
+    "config_use_mom_del4_tensor": False, "config_mom_del4_tensor": 5.0e13,
     "config_use_bulk_wind_stress": False, "config_use_bulk_thickness_flux": False,
     "config_land_ice_flux_mode": "off", "config_use_frazil_ice_formation": False,
     "config_disable_vel_surface_stress": False, "config_use_explicit_bottom_drag": False,
@@ -115,9 +117,14 @@ WOOF_OPT_INS = {
     # 'corrected': config_Rayleigh_bottom_damping_coeff, whenever
     # config_Rayleigh_bottom_friction is on
     "woof_rayleigh_bottom_friction": "v842",
+    # 'v842' (default): the del4 tensor form adds config_mom_del4_tensor *
+    # meshScalingDel4 into viscosity at every level, as v8.4.2 does;
+    # 'corrected': it adds nothing, as the plain del4 (pgrad_hmix_v842)
+    pgrad_hmix_v842.DEL4_TENSOR_VISCOSITY_KEY: "v842",
 }
 _OPT_IN_VALUES = {"woof_bottom_drag_dry_edges": ("refuse", "skip"),
-                  "woof_rayleigh_bottom_friction": ("v842", "corrected")}
+                  "woof_rayleigh_bottom_friction": ("v842", "corrected"),
+                  pgrad_hmix_v842.DEL4_TENSOR_VISCOSITY_KEY: pgrad_hmix_v842.DEL4_TENSOR_VISCOSITY_VALUES}
 
 
 def module_source(precision: str = "r4") -> str:
@@ -129,6 +136,8 @@ def module_source(precision: str = "r4") -> str:
     body = files("woof.hex.mpas_ocean").joinpath("forcing_v842.cu").read_text(encoding="utf-8")
     if precision == "r8":
         from woof.hex.mpas_ice import rkind
+        if not rkind.trig64():  # corrected mode: the correctly rounded cos/sin
+            math += "\n" + (root / "f64cr.cuh").read_text(encoding="utf-8")
         return "#define MPAS_RKIND8 1\n" + math + "\n" + rkind.r8_trig_prelude() + body
     return math + "\n" + body
 
@@ -173,17 +182,19 @@ def _configs(configs: dict | None) -> dict:
     return merged
 
 
-def refuse_unported(configs: dict, precision: str) -> None:
-    """Refuse, by name, a switch whose term is not ported."""
+def refuse_unported(configs: dict, precision: str, given: dict | None = None) -> None:
+    """Refuse, by name, a switch whose term is not ported (``given``: the caller's configs, which carry the
+    physics mode that :func:`_configs` resolves away)."""
     land_ice_v842.check_config(configs)
     if configs["config_use_bulk_wind_stress"] and precision == "r8":
         from woof.hex.mpas_ice import rkind
-        if not rkind.trig64():
+        if not rkind.trig64() and not quirk_corrections.all_on(given or {}):
             raise ConfigurationRefusal(
-                knob="config_use_bulk_wind_stress", value=True,
+                knob=quirk_corrections.MODE_KEY, value="exact",
                 reason=rkind.trig_refusal("the bulk wind stress calls glibc's double cos and sin"),
-                declaration="config_use_bulk_wind_stress = .false. at RKIND 8, or WOOF_GLIBC239_LIBM64=1")
-    pgrad_hmix_v842.refuse_hmix_tensor(configs["config_use_mom_del2_tensor"], configs["config_use_mom_del4_tensor"])
+                declaration="config_physics_mode = 'correct' (correctly rounded cos and sin), "
+                            "config_use_bulk_wind_stress = .false. at RKIND 8, or WOOF_GLIBC239_LIBM64=1 "
+                            "for word-exact parity")
 
 
 def _refuse_level_zero(knob: str, max_level_edge_top) -> None:
@@ -297,7 +308,7 @@ def tend_vel(*, mesh: dict, state: dict, diagnostics: dict, forcing: dict, tend,
     """
     c = _configs(configs)
     precision = _precision_of(tend)
-    refuse_unported(c, precision)
+    refuse_unported(c, precision, configs)
     tend_v842.rk4_on(c["config_time_integrator"])
     pgrad_hmix_v842.pgrad_type_code(c["config_pressure_gradient_type"])
     dtype = PRECISIONS[precision]
@@ -351,12 +362,14 @@ def tend_vel(*, mesh: dict, state: dict, diagnostics: dict, forcing: dict, tend,
         in_situ_saline_contraction_coeff=d.get("inSituSalineContractionCoeff"))
     pgrad_hmix_v842.vel_hmix_tend(
         mesh=mesh, divergence=d["divergence"], relative_vorticity=d["relativeVorticity"],
+        normal_velocity=state["normalVelocity"], tangential_velocity=d.get("tangentialVelocity"),
         viscosity=d["viscosity"], tend=tend,
         **{k: c[k] for k in ("config_disable_vel_hmix", "config_use_mom_del2", "config_mom_del2",
                              "config_use_Leith_del2", "config_Leith_parameter", "config_Leith_dx",
                              "config_Leith_visc2_max", "config_use_mom_del4", "config_mom_del4",
                              "config_mom_del4_div_factor", "config_use_mom_del2_tensor",
-                             "config_use_mom_del4_tensor")})
+                             "config_mom_del2_tensor", "config_use_mom_del4_tensor", "config_mom_del4_tensor",
+                             pgrad_hmix_v842.DEL4_TENSOR_VISCOSITY_KEY)})
     vel_forcing_tend(mesh=mesh, normal_velocity=state["normalVelocity"],
                      surface_flux_attenuation_coefficient=d["surfaceFluxAttenuationCoefficient"],
                      surface_stress=surface_stress, kinetic_energy_cell=d["kineticEnergyCell"],
@@ -374,7 +387,7 @@ def tend_thick(*, mesh: dict, diagnostics: dict, forcing: dict, tend, configs: d
     """
     c = _configs(configs)
     precision = _precision_of(tend)
-    refuse_unported(c, precision)
+    refuse_unported(c, precision, configs)
     dtype = PRECISIONS[precision]
     n_cells, n_levels = tend.shape
     flux, runoff = forcing["surfaceThicknessFlux"], forcing["surfaceThicknessFluxRunoff"]

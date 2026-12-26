@@ -36,6 +36,34 @@ pub struct DirectValue {
     pub references: Vec<String>,
 }
 
+/// "field 12 of A and field 40 of B": the messages a record-level refusal
+/// is about, so a damaged or doubled file is named, not only the field.
+pub(crate) fn record_places(records: &[GribRecord], positions: &[usize]) -> String {
+    let places: Vec<String> = positions
+        .iter()
+        .map(|position| format!("field {} of {}", records[*position].index, records[*position].source))
+        .collect();
+    match places.len() {
+        0 => "no message".to_owned(),
+        1 => places[0].clone(),
+        _ => format!("{} and {}", places[..places.len() - 1].join(", "), places[places.len() - 1]),
+    }
+}
+
+/// The distinct files a set of `<path>:<record index>` references came
+/// from, sorted and joined; "no file" when there are none.
+pub(crate) fn reference_files<'a>(references: impl IntoIterator<Item = &'a String>) -> String {
+    let files: std::collections::BTreeSet<&str> = references
+        .into_iter()
+        .map(|reference| reference.rsplit_once(':').map_or(reference.as_str(), |(path, _)| path))
+        .collect();
+    if files.is_empty() {
+        "no file".to_owned()
+    } else {
+        files.into_iter().collect::<Vec<_>>().join(", ")
+    }
+}
+
 /// `mapped_source._DecodedCollection`.
 #[derive(Debug, Clone)]
 pub struct DecodedCollection {
@@ -62,7 +90,7 @@ pub struct DecodedCollection {
 /// `mapped_source._HYBRID_LITERAL_ABS_TOL` / `_REL_TOL`: pv rides IEEE
 /// f32 and literals are authored from the provider's published table of
 /// the same numbers, so print rounding separates them by well under
-/// 1e-3 Pa in A and 1e-6 in B, while a wrong-model ladder moves
+/// 1e-3 Pa in A and 1e-6 in B — while a wrong-model ladder moves
 /// adjacent coefficients by tens of Pa.
 const HYBRID_LITERAL_ABS_TOL: f64 = 1e-3;
 const HYBRID_LITERAL_REL_TOL: f64 = 1e-6;
@@ -760,7 +788,8 @@ fn assemble_one_field(
                 }
                 if chosen.len() != 1 {
                     return Err(frame_invalid(format!(
-                        "duplicate GRIB messages for scalar field {field_name} at {valid_time}"
+                        "duplicate GRIB messages for scalar field {field_name} at {valid_time}: {}",
+                        record_places(records, &chosen)
                     )));
                 }
                 used.push(chosen[0]);
@@ -794,7 +823,8 @@ fn assemble_one_field(
                             continue;
                         }
                         return Err(frame_invalid(format!(
-                            "duplicate {field_name} GRIB level {level} at {valid_time}"
+                            "duplicate {field_name} GRIB level {level} at {valid_time}: {}",
+                            record_places(records, &[earlier_position, *position])
                         )));
                     }
                 }
@@ -853,9 +883,12 @@ fn assemble_one_field(
                 if (!missing.is_empty() && !completes) || !extra.is_empty() {
                     let missing = crate::refusal::python_float_list_repr(&missing);
                     let extra = crate::refusal::python_float_list_repr(&extra);
+                    let files: std::collections::BTreeSet<&str> =
+                        group.iter().map(|position| records[*position].source.as_str()).collect();
                     return Err(selector_unmatched(format!(
                         "{field_name} vertical coverage mismatch; missing={missing}, \
-                         extra={extra}"
+                         extra={extra}; its records at {valid_time} come from {}",
+                        files.into_iter().collect::<Vec<_>>().join(", ")
                     )));
                 }
                 absent_levels = missing.len();
@@ -936,10 +969,11 @@ fn assemble_one_field(
                             hits.len()
                         )));
                     }
-                    if by_selector.insert(hits[0], *position).is_some() {
+                    if let Some(earlier) = by_selector.insert(hits[0], *position) {
                         return Err(frame_invalid(format!(
-                            "duplicate {field_name} GRIB soil selector {} at {valid_time}",
-                            hits[0]
+                            "duplicate {field_name} GRIB soil selector {} at {valid_time}: {}",
+                            hits[0],
+                            record_places(records, &[earlier, *position])
                         )));
                     }
                 }
@@ -1230,7 +1264,19 @@ pub fn rotate_grid_relative_winds(
     // The family's own rotation field, over the whole grid or a window of
     // it: the Lambert cone angle, or the rotated lattice's bearing.
     let rotation_within = |rows: [usize; 2], columns: [usize; 2]| -> (Vec<f64>, Vec<f64>) {
-        if let Some(parameters) = &declaration.parameters {
+        if declaration.is_polar() {
+            let parameters = declaration
+                .parameters
+                .as_ref()
+                .expect("a polar declaration carries parameters");
+            crate::polar::declared_grid_rotation_within(parameters, rows, columns)
+        } else if declaration.is_mercator() {
+            let parameters = declaration
+                .parameters
+                .as_ref()
+                .expect("a mercator declaration carries parameters");
+            crate::mercator::declared_grid_rotation_within(parameters, rows, columns)
+        } else if let Some(parameters) = &declaration.parameters {
             crate::lambert::declared_grid_rotation_within(parameters, rows, columns)
         } else {
             let parameters = declaration
@@ -1593,10 +1639,9 @@ mod tests {
         let mapping = pressure_mapping(ERA);
         let records = pressure_records(&[1000.0, 10000.0], &[1000.0, 10000.0]);
         let refusal = assemble_grib(&mapping, &records).unwrap_err();
-        assert_eq!(
-            refusal.message,
-            "air_temperature vertical coverage mismatch; missing=[5000.0], extra=[]"
-        );
+        // The sentence of record, then the file the records came from.
+        assert!(refusal.message.starts_with("air_temperature vertical coverage mismatch; missing=[5000.0], extra=[]; its records at "), "{}", refusal.message);
+        assert!(refusal.message.ends_with(" come from <test>"), "{}", refusal.message);
     }
 
     #[test]
@@ -1604,10 +1649,9 @@ mod tests {
         let mapping = pressure_mapping("");
         let records = pressure_records(&[5000.0, 10000.0], &[5000.0, 10000.0]);
         let refusal = assemble_grib(&mapping, &records).unwrap_err();
-        assert_eq!(
-            refusal.message,
-            "air_temperature vertical coverage mismatch; missing=[1000.0], extra=[]"
-        );
+        // The sentence of record, then the file the records came from.
+        assert!(refusal.message.starts_with("air_temperature vertical coverage mismatch; missing=[1000.0], extra=[]; its records at "), "{}", refusal.message);
+        assert!(refusal.message.ends_with(" come from <test>"), "{}", refusal.message);
     }
 
     #[test]
@@ -1717,15 +1761,25 @@ mod tests {
     }
 
     #[test]
+    fn record_refusals_name_the_message_and_file() {
+        let records = pressure_records(&[1000.0, 10000.0], &[1000.0, 10000.0]);
+        let named = record_places(&records, &[0, 1]);
+        assert_eq!(named, format!("field {} of <test> and field {} of <test>", records[0].index, records[1].index));
+        assert_eq!(record_places(&records, &[]), "no message");
+        let references = vec!["/a/x.grib2:3".to_owned(), "/b/y.grib2:1".to_owned(), "/a/x.grib2:9".to_owned()];
+        assert_eq!(reference_files(&references), "/a/x.grib2, /b/y.grib2");
+        assert_eq!(reference_files(&Vec::<String>::new()), "no file");
+    }
+
+    #[test]
     fn a_published_level_the_file_leaves_out_still_refuses_by_name() {
         let mapping = partly_published_mapping("");
         let all = [1000.0, 5000.0, 10000.0];
         let records = partly_published_records(&all, &[10000.0]);
         let refusal = assemble_grib(&mapping, &records).unwrap_err();
-        assert_eq!(
-            refusal.message,
-            "cloud_water_mixing_ratio vertical coverage mismatch; missing=[5000.0], extra=[]"
-        );
+        // The sentence of record, then the file the records came from.
+        assert!(refusal.message.starts_with("cloud_water_mixing_ratio vertical coverage mismatch; missing=[5000.0], extra=[]; its records at "), "{}", refusal.message);
+        assert!(refusal.message.ends_with(" come from <test>"), "{}", refusal.message);
     }
 
     #[test]

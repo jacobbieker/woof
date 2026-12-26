@@ -95,11 +95,24 @@ def test_a_second_fetch_into_a_filled_directory_downloads_nothing(
     from datetime import datetime
 
     import woof.fetch as fetch
-    from test_fetch import _fake_hrrr_product
+    from test_fetch import _fake_hrrr_product, _install_runtime_surface_inputs
     from tools import download_hrrr_native_subset as hrrr_transport
 
+    # The runtime surface records come through the Rust backbone, which a
+    # test must not start: the sibling fetch tests' synthetic transport.
+    _install_runtime_surface_inputs(monkeypatch)
     monkeypatch.setattr(
         hrrr_transport, "_download_product", _fake_hrrr_product)
+    # Since 49f8a677f each soil file also takes the cycle's runtime surface
+    # records through the Rust backbone, a live download from NOAA; as in
+    # tests/test_fetch_stall.py, that step records its fields without moving
+    # bytes (tests/test_fetch.py owns the step itself).
+    from woof import runtime_surface_fetch
+    monkeypatch.setattr(
+        runtime_surface_fetch, "append_runtime_surface_records",
+        lambda path, *, adapter, **kwargs: [
+            {"field": row[0], "units": row[3], "selector": row[2]}
+            for row in adapter.runtime_surface_fields])
     out = tmp_path / "data"
     kwargs = dict(cycle=datetime(2026, 7, 28, 5), hours=(0, 1), area=None,
                   out=out)
@@ -740,6 +753,8 @@ def test_the_prepare_event_says_which_of_the_two_happened(tmp_path,
 
     fetches, prepares = _chain_that_fails_at_the_forecast(
         tmp_path, monkeypatch)
+    from test_fetch import _install_runtime_surface_inputs
+    _install_runtime_surface_inputs(monkeypatch)
     run_dir = tmp_path / "run"
 
     decisions = []

@@ -108,8 +108,7 @@ def read_json(path: Path) -> dict[str, Any]:
 
 def write_json(path: Path, value: dict[str, Any]) -> None:
     encoded = json.dumps(value, indent=2, sort_keys=True, allow_nan=False) + "\n"
-    if len(encoded.encode()) >= 10 * 1024 * 1024:
-        raise VerificationRefusal("receipt exceeds the 10 MB delivery limit; split the deck")
+    # 0.7.3: no size limit (a 10 MB "delivery limit" with no source threw away a finished deck's result).
     path.parent.mkdir(parents=True, exist_ok=True)
     staging = path.with_name(path.name + ".writing")
     staging.write_text(encoded, encoding="utf-8")
@@ -800,6 +799,33 @@ def proof_no_products(command: list[str]) -> list[str]:
     if any(part in ("--products", "--no-products") or part.startswith("--products=") for part in command):
         return list(command)
     return [*command, "--no-products"]
+def proof_no_store(command: list[str]) -> list[str]:
+    """``command`` with ``--no-store`` appended when the deck names neither ``--store`` nor ``--no-store``. Since hex
+    0.7.0 the forecast door keeps the product store beside the forecast by default (its follower works under
+    ``products/.../store/.work``), inside the folder this verifier inventories. Breakage it prevents: the rehearsal's
+    clean-install headline deck (hand-070l, 27 Nov 2026) compared 650,457,072 words with 0 differing and went RED on
+    a keep's working wrfout under products/.../store/.work. The store is not part of the proof."""
+    if any(part in ("--store", "--no-store") for part in command):
+        return list(command)
+    return [*command, "--no-store"]
+
+
+def door_run_metadata(out: Path) -> set[Path]:
+    """Files the forecast door writes beside every run that are not model output streams: the run's vertical grid
+    (woof.hex.run_vertical.VERTICAL_FILE, written once when a run ends with history). Breakage it prevents: the same
+    deck went RED on meta/zgrid.nc, "extra output stream in hex", although its values are the init's own."""
+    from .run_vertical import VERTICAL_FILE
+    return {(Path(out) / VERTICAL_FILE).resolve()}
+
+
+def door_command(command: list[str]) -> list[str]:
+    """(WOOF) A deck's command with the hex door as one word, however the deck spells it: ``woof hex`` as typed (two
+    words), or ``gpuwm-hex`` in a deck written for the engine.  Both were refused as no hex model door."""
+    if command[:2] == ["woof", "hex"]:
+        return ["woof hex", *command[2:]]
+    return ["woof hex", *command[1:]] if command[:1] == ["gpuwm-hex"] else list(command)
+
+
 def validate_model_command(command: list[str]) -> None:
     """A placeholder mentioned as provenance is not a model input binding."""
     if len(command) < 2 or command[:2] != ["woof hex", "forecast"]:
@@ -879,13 +905,14 @@ def verify(args: argparse.Namespace) -> dict[str, Any]:
     args._owns_work = True
     out = work / "hex-output"
     resources = InstalledResources()
-    command = deck.get("hex_command", [])
+    command = door_command(deck.get("hex_command", []))
     # Proofs name their mode: a deck without one runs exact (the gates' numerics of before the switch).
     run_command, physics_mode = proof_physics_mode(command, inputs["namelist"])
     run_command = proof_default_backend(run_command)
     run_command, referee_versions = proof_referee_versions(run_command, inputs["namelist"])
     run_command, numerics_record = proof_numerics(run_command)
     run_command = proof_no_products(run_command)
+    run_command = proof_no_store(run_command)
     model_execution = args.hex_output is None
     reference_environment = (read_json(file_ref(deck['strict_environment'], deck_path.parent))
                              if deck.get('strict_environment') else None)
@@ -1010,7 +1037,7 @@ def verify(args: argparse.Namespace) -> dict[str, Any]:
         raise VerificationRefusal(f"Rust stream comparison failed: {completed.stderr.strip()}")
     result = read_json(raw)
     header_comparisons = compare_sample_headers(samples, scratch=work / 'headers')
-    extras = stream_inventory(binary, out) - expected_files
+    extras = stream_inventory(binary, out) - expected_files - door_run_metadata(out)
     output_hashes = {str(p.relative_to(out)): digest(p)
                      for p in sorted(expected_files | extras) if p.is_file()}
     if not model_execution and as_run.get('output_sha256') != output_hashes:
@@ -1108,8 +1135,6 @@ def verify(args: argparse.Namespace) -> dict[str, Any]:
     for name in ('native-physics-receipt.json', 'physics-alarm-trace.json'):
         source = out / name
         if source.is_file():
-            if source.stat().st_size > 10_000_000:
-                raise VerificationRefusal('driver evidence sidecar exceeds delivery limit')
             target = args.receipt.parent / 'driver-sidecars' / args.receipt.stem / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)

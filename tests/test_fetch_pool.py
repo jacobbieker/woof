@@ -294,8 +294,27 @@ def test_a_stop_ends_files_still_waiting_for_their_turn():
 def test_other_hosts_keep_the_requested_worker_count():
     gauge = _Gauge()
     url = "https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.t00z.f000"
-    meet = threading.Barrier(3, timeout=10.0)   # six jobs: two parties of three
-    jobs = [_job(f"s{i}", gauge.action(f"s{i}", meet=meet), url=url) for i in range(6)]
+    # Each file holds its worker until three are in flight at once: with 50 ms
+    # holds a loaded host started the workers too far apart to overlap. A pool
+    # held to the NOMADS cap of two never gets there; the first wait to give
+    # up lets the rest through.
+    three = threading.Event()
+
+    def held(name):
+        def run():
+            with gauge.lock:
+                gauge.current += 1
+                gauge.peak = max(gauge.peak, gauge.current)
+                if gauge.current >= 3:
+                    three.set()
+            if not three.wait(30):
+                three.set()
+            with gauge.lock:
+                gauge.current -= 1
+            return _entry(name)
+        return run
+
+    jobs = [_job(f"s{i}", held(f"s{i}"), url=url) for i in range(6)]
     _entries, receipt = fetch_pool.run_transfers(jobs, workers=4)
     assert gauge.peak >= 3   # genuinely parallel beyond the NOMADS cap
     assert receipt["host_caps"] == {}
@@ -374,13 +393,17 @@ def test_keyboard_interrupt_propagates_for_the_callers_own_handling():
 # ---------------------------------------------------------------------------
 
 def test_receipt_records_files_bytes_workers_wall_and_speedup():
-    # The four jobs meet before their 50 ms, so they overlap however late a
-    # loaded host wakes each worker (a free-threaded build hands a lock over
-    # slowly on an oversubscribed runner); a serial pool breaks the barrier.
-    meet = threading.Barrier(4, timeout=10.0)
-    jobs = [_job(f"j{i}", (lambda i=i: (meet.wait(), time.sleep(0.05),
-                                        _entry(f"j{i}", size=100 + i))[2]))
-            for i in range(4)]
+    # All four must be in flight at once (a pool that ran them one at a time breaks the barrier), and each then
+    # holds 0.5 s, far above scheduler delay. With 50 ms jobs a CPU-starved runner read a speedup of 0.99 while
+    # the pool ran four wide (public ci 48102746724, windows-2025; 0.34 to 0.75 on one shared Linux core).
+    together = threading.Barrier(4, timeout=30)
+
+    def held(i):
+        together.wait()
+        time.sleep(0.5)
+        return _entry(f"j{i}", size=100 + i)
+
+    jobs = [_job(f"j{i}", (lambda i=i: held(i))) for i in range(4)]
     _entries, receipt = fetch_pool.run_transfers(jobs, workers=4)
     assert receipt["schema"] == fetch_pool.POOL_RECEIPT_SCHEMA
     assert receipt["files"] == 4
@@ -388,14 +411,16 @@ def test_receipt_records_files_bytes_workers_wall_and_speedup():
     assert receipt["workers_requested"] == 4
     assert receipt["workers_effective"] == 4
     assert receipt["wall_seconds"] > 0.0
-    # The serial model is the sum of per-file seconds; four 50 ms jobs on
-    # four workers must beat it.
-    assert receipt["modeled_serial_seconds"] >= 4 * 0.05
+    # The serial model is the sum of per-file seconds; four 0.5 s jobs held
+    # together on four workers must beat it.
+    assert receipt["modeled_serial_seconds"] >= 4 * 0.5
     assert receipt["effective_speedup"] > 1.0
 
 
 def test_receipt_speedup_is_accurate_about_serial_runs():
-    jobs = [_job(f"j{i}", (lambda i=i: (time.sleep(0.02),
+    # 0.2 s jobs: the wall clock also holds the loop between jobs, and with
+    # 20 ms jobs a few tens of ms of a loaded host there read as a slowdown.
+    jobs = [_job(f"j{i}", (lambda i=i: (time.sleep(0.2),
                                         _entry(f"j{i}"))[1]))
             for i in range(3)]
     _entries, receipt = fetch_pool.run_transfers(jobs, workers=1)

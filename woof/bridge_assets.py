@@ -471,7 +471,7 @@ BUNDLED_ARTIFACTS: tuple[BundledArtifact, ...] = (
         "(soil, snow, skin, sea ice) under every backend"),
     BundledArtifact(
         "rw_fetch", "executable", bridges.RUSTWX_CRATE_RELATIVE,
-        "WOOF_RW_FETCH", "woof fetch --engine rust"),
+        "GPUWM_RW_FETCH", "woof fetch --engine rust"),
     BundledArtifact(
         "rw_globe_pack", "executable", bridges.RUSTWX_CRATE_RELATIVE,
         "WOOF_RW_GLOBE_PACK", "global globe frames and verified statics publication"),
@@ -482,6 +482,15 @@ BUNDLED_ARTIFACTS: tuple[BundledArtifact, ...] = (
         "rw_ensbatch", "executable", bridges.RUSTWX_CRATE_RELATIVE,
         "WOOF_ENSEMBLE_RENDERER",
         "ensemble diagnostic reduction and aggregate product rendering"),
+    # 3.0.14.  The NBM snow-to-liquid ratio step: every ratio plane a run
+    # needs on its grid, with snowlr_index.json, for the NBM-ratio
+    # snowfall of single runs, ensembles and point columns.  As a cargo
+    # bin only it reached no install, so callers that look for it beside
+    # the renderer found nothing and the map was absent from every run.
+    BundledArtifact(
+        "rw_nbm_slr", "executable", bridges.RUSTWX_CRATE_RELATIVE,
+        "WOOF_RW_NBM_SLR",
+        "NBM snow-to-liquid ratio planes for the NBM-ratio snowfall (CONUS and Alaska)"),
     BundledArtifact(
         "rw_probgrid", "executable", bridges.RUSTWX_CRATE_RELATIVE,
         "WOOF_RW_PROBGRID", "post-processed probability maps on a fixed ladder (WOOF severe ML)",
@@ -545,6 +554,21 @@ BUNDLED_ARTIFACTS: tuple[BundledArtifact, ...] = (
     BundledArtifact(
         "rw_ice_verify", "executable", bridges.RUSTWX_CRATE_RELATIVE,
         "WOOF_ICE_VERIFY", "freezing-rain and ice observation binding",
+        on_demand=True),
+    # The NCEP suite doors (experimental, opt-in; 3.0.10): woof.ncep_suite.hiresw drives the first two,
+    # rw_href writes the HREF v3-style and SREF grid 212 products. Not in the platform wheel; staged on first use.
+    BundledArtifact(
+        "rw_rrfs_upp", "executable", bridges.RUSTWX_CRATE_RELATIVE,
+        "WOOF_RW_RRFS_UPP",
+        "NOAA field-set GRIB2 (RRFS v2 prslev/natlev, NAM awphys and hiresf, HiresW extras)",
+        on_demand=True),
+    BundledArtifact(
+        "rw_ncep_products", "executable", bridges.RUSTWX_CRATE_RELATIVE,
+        "WOOF_RW_NCEP_PRODUCTS", "NOAA-shaped HiresW ARW product files (python -m woof.ncep_suite.hiresw)",
+        on_demand=True),
+    BundledArtifact(
+        "rw_href", "executable", bridges.RUSTWX_CRATE_RELATIVE,
+        "GPUWM_RW_HREF", "HREF v3-style and SREF grid 212 ensemble products",
         on_demand=True),
     BundledArtifact(
         "rw_hail", "executable", bridges.RUSTWX_CRATE_RELATIVE,
@@ -1403,6 +1427,60 @@ def bundle_url(pins: BridgePins, bundle: BundlePin) -> str:
     return f"{asset_url_base(pins)}/{bundle.filename}"
 
 
+def local_bundle_archive(bundle: BundlePin) -> Path | None:
+    """The bundle on this machine that :data:`ASSET_URL_BASE_ENV` names, or None.
+
+    ``WOOF_BRIDGE_ASSET_URL_BASE`` may name a local folder (a path, or a
+    ``file://`` URL) holding this release's bundle archive, or the archive
+    itself.  Breakage it closes: the tools a platform wheel fetches on
+    demand (``rw_soundings`` and the other renderer launchers) are read by
+    HTTP byte range from the release, so an offline site, and every site
+    before the release's assets are published, wrote no column store
+    ("HTTP Error 404", 3.0.8 usability round, rows 10 and 11), and the
+    override could not help: a range read needs an HTTP server.  The local
+    archive is read in place, under the same pins.  ``None`` when the
+    variable is unset or names a remote URL.
+    """
+
+    value = os.environ.get(ASSET_URL_BASE_ENV, "").strip()
+    if not value:
+        return None
+    if value.lower().startswith("file://"):
+        from urllib.parse import urlparse
+        from urllib.request import url2pathname
+        path = Path(url2pathname(urlparse(value).path))
+    elif "://" in value:
+        return None
+    else:
+        path = Path(value).expanduser()
+    return path if path.is_file() else path / bundle.filename
+
+
+def verified_local_archive(bundle: BundlePin) -> Path | None:
+    """:func:`local_bundle_archive`, refused unless it is this release's bundle."""
+
+    archive = local_bundle_archive(bundle)
+    if archive is None:
+        return None
+    if not archive.is_file():
+        raise BridgeAssetError(
+            f"{ASSET_URL_BASE_ENV} names {os.environ[ASSET_URL_BASE_ENV].strip()}, "
+            f"where there is no {archive}; copy this release's "
+            f"{bundle.filename} there, or unset the variable to download it")
+    verify_pinned_file(archive, expected_bytes=bundle.bytes,
+                       expected_sha256=bundle.sha256, label=str(archive))
+    return archive
+
+
+def offline_bundle_remedy(bundle: BundlePin | None) -> str:
+    """The way an offline or pre-publication site points woof at a local bundle."""
+
+    name = bundle.filename if bundle is not None else "this release's bridges bundle"
+    return (f"an offline site, or one ahead of this release's published "
+            f"assets, sets {ASSET_URL_BASE_ENV} to a folder holding {name} "
+            f"(or runs woof fetch-bridges --from that folder)")
+
+
 # ---------------------------------------------------------------------------
 # Verification
 # ---------------------------------------------------------------------------
@@ -1567,6 +1645,12 @@ NATIVE_BUILD_INPUTS: dict[str, tuple[str, ...]] = {
                      # intermediate writer.
                      "woof/authorities/rw-wps-hrrr-prs-grib2.mapping.json",
                      "woof/authorities/rw-wps-hrrr-native-grib2.mapping.json",
+                     # ...and the REFS/RRFS mappings mapped-engine embeds
+                     # (grib.rs include_str!, e292c7466f).
+                     "woof/authorities/rw-wps-rrfs-ens-member-companion-ak-grib2.mapping.json",
+                     "woof/authorities/rw-wps-rrfs-ens-member-companion-hi-grib2.mapping.json",
+                     "woof/authorities/rw-wps-rrfs-ens-member-companion-pr-grib2.mapping.json",
+                     "woof/authorities/rw-wps-rrfs-prslev-2dfld-pr-grib2.mapping.json",
                      "tools/grib1_bridge/src/wps_intermediate.rs",
                      "tools/preparation_resources.rs",
                      # static-fields' SFIRE debug controls include the
@@ -1581,10 +1665,11 @@ NATIVE_BUILD_INPUTS: dict[str, tuple[str, ...]] = {
                      # include_str! (golden/hex-rrfs, 2.9.0).
                      "woof/data/ruc/oracle/soil_ingest.csv",
                      "woof/data/thompson/oracle-aero/aero-init-profile-column.csv",
-                     # rw-wrfbatch's build.rs embeds the engine version it
-                     # reads from the root pyproject.toml (0c1fc01f9), so a
-                     # version bump must rebuild every crate that reaches it.
-                     "pyproject.toml",
+                     # rw-wrfbatch resolves GPUWM_ENGINE_VERSION from the
+                     # runtime environment (set by woof.rustwx.renderer_env),
+                     # never by reading pyproject.toml at compile time, so a
+                     # version-only bump (e.g. 3.0.13 -> 3.0.14) reuses all
+                     # 72 binaries in the rustwx closure cleanly.
                      # 2.9.4 capabilities campaign include_str! tables:
                      # development branch's hub-height products, observations,
                      # TKE sources and turbine power curves (rw-wrfbatch,
@@ -1617,6 +1702,10 @@ NATIVE_BUILD_INPUTS: dict[str, tuple[str, ...]] = {
                      # HRRR mappings (2ed5afdc7's HRRRv1 corner test).
                      "woof/authorities/rw-wps-hrrr-prs-grib2.mapping.json",
                      "woof/authorities/rw-wps-hrrr-native-grib2.mapping.json",
+                     "woof/authorities/rw-wps-rrfs-ens-member-companion-ak-grib2.mapping.json",
+                     "woof/authorities/rw-wps-rrfs-ens-member-companion-hi-grib2.mapping.json",
+                     "woof/authorities/rw-wps-rrfs-ens-member-companion-pr-grib2.mapping.json",
+                     "woof/authorities/rw-wps-rrfs-prslev-2dfld-pr-grib2.mapping.json",
                      "woof/data/ruc/oracle/soil_ingest.csv",
                      "woof/data/thompson/oracle-aero/aero-init-profile-column.csv",
                      "woof/data/hubwind_observations.json",
@@ -1625,8 +1714,7 @@ NATIVE_BUILD_INPUTS: dict[str, tuple[str, ...]] = {
                      "woof/data/turbine_power_curves.json",
                      "woof/authorities/rw-wps-archive-layouts.v1.json",
                      "woof/authorities/sfire-albers-crs.v1.json",
-                     "woof/authorities/sfire-input-fields.v1.json",
-                     "pyproject.toml"),
+                     "woof/authorities/sfire-input-fields.v1.json"),
     "tools/region_global_dealias": ("tools/region_global_dealias",),
     "tools/zarr_bridge": (
         "tools/zarr_bridge", "tools/rustwx/vendor/crates-io",
@@ -1640,6 +1728,10 @@ NATIVE_BUILD_INPUTS: dict[str, tuple[str, ...]] = {
         "tools/region_global_dealias",
         "woof/authorities/rw-wps-hrrr-prs-grib2.mapping.json",
         "woof/authorities/rw-wps-hrrr-native-grib2.mapping.json",
+        "woof/authorities/rw-wps-rrfs-ens-member-companion-ak-grib2.mapping.json",
+        "woof/authorities/rw-wps-rrfs-ens-member-companion-hi-grib2.mapping.json",
+        "woof/authorities/rw-wps-rrfs-ens-member-companion-pr-grib2.mapping.json",
+        "woof/authorities/rw-wps-rrfs-prslev-2dfld-pr-grib2.mapping.json",
         "woof/data/ruc/oracle/soil_ingest.csv",
         "woof/data/thompson/oracle-aero/aero-init-profile-column.csv",
         "woof/data/hubwind_observations.json",
@@ -1648,8 +1740,7 @@ NATIVE_BUILD_INPUTS: dict[str, tuple[str, ...]] = {
         "woof/data/turbine_power_curves.json",
         "woof/authorities/rw-wps-archive-layouts.v1.json",
         "woof/authorities/sfire-albers-crs.v1.json",
-        "woof/authorities/sfire-input-fields.v1.json",
-        "pyproject.toml"),
+        "woof/authorities/sfire-input-fields.v1.json"),
 }
 
 # The forcing and gauge tools reach the shared reader, and optional forcing
@@ -2118,15 +2209,19 @@ def download_bundle(url: str, dest: Path, *, expected_bytes: int,
         progress(f"woof fetch-bridges: resuming at {offset:,} B of "
                  f"{expected_bytes:,} B")
     request = Request(url, headers=headers)
+    received = [0]
+    declared = None
     try:
         with urlopen_fn(request) as response:
             status = getattr(response, "status", None)
+            declared = _declared_length(response)
             mode = "ab" if (offset and status == 206) else "wb"
             if offset and status != 206:
                 progress("woof fetch-bridges: the server ignored the "
                          "resume range; restarting the download")
             fetch_guard.receive(response, dest, mode,
-                                block_bytes=_BLOCK_BYTES)
+                                block_bytes=_BLOCK_BYTES,
+                                on_bytes=lambda count: received.__setitem__(0, count))
     except fetch_guard.LocalWriteFailed as failure:
         # Before the network handlers: a file this computer would not
         # write used to read "download failed ...; a re-run resumes".
@@ -2142,10 +2237,30 @@ def download_bundle(url: str, dest: Path, *, expected_bytes: int,
     size = dest.stat().st_size
     if size != expected_bytes:
         dest.unlink(missing_ok=True)
+        if declared is not None and received[0] == declared:
+            # The server sent the whole object it holds: a complete file of
+            # another size (another release's asset under this name, or a
+            # mirror ahead of or behind this release), which a re-run fetches
+            # again.  Calling it incomplete sent users to re-run for nothing.
+            raise BridgeAssetError(
+                f"{url} holds a complete file of {size:,} B, not the "
+                f"pinned {expected_bytes:,} B: another build of this file, "
+                "not an incomplete download; it was removed, and a re-run "
+                "fetches the same file again")
         raise BridgeAssetError(
             f"downloaded {size:,} B from {url}, expected "
             f"{expected_bytes:,} B; the incomplete file was removed -- "
             "re-run to fetch it again")
+
+
+def _declared_length(response) -> int | None:
+    """The response's ``Content-Length``, or ``None`` when it declares none."""
+    headers = getattr(response, "headers", None)
+    value = None if headers is None else headers.get("Content-Length")
+    try:
+        return None if value is None else int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -2405,9 +2520,14 @@ def stage_from_loose_files(source_dir: Path, bundle: BundlePin, dest: Path,
 
 def stage_from_dir(source_dir: Path, bundle: BundlePin, dest: Path,
                    *, progress) -> list[Path]:
-    """``--from DIR``: the bundle archive if it is there, else the files."""
+    """``--from DIR``: the bundle archive if it is there, else the files.
 
-    archive = source_dir / bundle.filename
+    ``DIR`` may also be the bundle archive's own path: the path a user has
+    after downloading the zip used to be refused with every pinned name
+    listed as missing, because it was read as a folder.
+    """
+
+    archive = source_dir if source_dir.is_file() else source_dir / bundle.filename
     if archive.is_file():
         verify_pinned_file(archive, expected_bytes=bundle.bytes,
                            expected_sha256=bundle.sha256,
@@ -2524,6 +2644,11 @@ def fetch_bundle(pins: BridgePins, bundle: BundlePin, dest: Path, *,
 
 def _fetch_bundle_owned(pins: BridgePins, bundle: BundlePin, dest: Path, *,
                         keep_bundle: bool, progress, urlopen_fn) -> list[Path]:
+    local = verified_local_archive(bundle)
+    if local is not None:
+        progress(f"woof fetch-bridges: staging from {local} "
+                 f"({ASSET_URL_BASE_ENV}); nothing is downloaded")
+        return stage_from_bundle(local, bundle, dest, progress=progress)
     archive_dir = dest / ARCHIVE_SUBDIR
     archive_dir.mkdir(parents=True, exist_ok=True)
     archive = archive_dir / bundle.filename
@@ -2748,10 +2873,17 @@ def _fetch_bridges_main(args) -> int:
     try:
         with bridge_owner(dest, progress=print):
             if getattr(args, "partial", False):
-                if getattr(args, "from_dir", None) or getattr(args, "keep_bundle", False):
-                    raise BridgeAssetError("--partial cannot be combined with --from or --keep-bundle; partial fetch installs pinned members through HTTP ranges")
+                if getattr(args, "keep_bundle", False):
+                    raise BridgeAssetError("--partial cannot be combined with --keep-bundle; partial fetch keeps no archive")
                 from .bridge_partial import fetch_partial
-                fetch_partial(pins, bundle, dest, getattr(args, "artifact", None))
+                source = getattr(args, "from_dir", None)
+                if source is not None:
+                    source = Path(source)
+                    source = source if source.is_file() else source / bundle.filename
+                    if not source.is_file():
+                        raise BridgeAssetError(f"--from names no {bundle.filename}: {source}")
+                fetch_partial(pins, bundle, dest, getattr(args, "artifact", None),
+                              source_archive=source)
                 return 0
             if getattr(args, "artifact", None):
                 raise BridgeAssetError("--artifact requires --partial")
@@ -2959,7 +3091,8 @@ def register_cli(subparsers) -> None:
         "--from", dest="from_dir", metavar="DIR", default=None,
         help="stage from a local directory instead of downloading "
              "(offline installs): either the bundle archive or the "
-             "artifacts loose in it; verification is identical")
+             "artifacts loose in it, or the bundle archive's own path; "
+             "verification is identical")
     parser.add_argument(
         "--dest", metavar="DIR", default=None,
         help="stage into DIR instead of this release's own "
@@ -2968,8 +3101,10 @@ def register_cli(subparsers) -> None:
              "per-artifact environment variables)")
     parser.add_argument(
         "--partial", action="store_true",
-        help="fetch only missing or stale pinned binaries with HTTP byte ranges; "
-             "map assets require a full fetch and servers must support ranges")
+        help="fetch only missing or stale pinned binaries with HTTP byte ranges, "
+             "or read them from the local bundle --from or "
+             f"{ASSET_URL_BASE_ENV} names; map assets require a full fetch and "
+             "servers must support ranges")
     parser.add_argument(
         "--artifact", action="append", metavar="NAME",
         help="with --partial, select this artifact (repeatable); renderer "

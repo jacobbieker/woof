@@ -137,7 +137,7 @@ class Storage:
     filled array can be one scalar with stride 0), and a kernel bound to
     such a buffer would read and write past the one element it holds."""
 
-    __slots__ = ("arr", "dtype", "_aliases", "_alias_of", "_memory", "_address", "__weakref__")
+    __slots__ = ("arr", "dtype", "_aliases", "_alias_of", "_memory", "_address", "_root", "__weakref__")
 
     def __init__(self, arr, dtype: np.dtype, *, fresh: bool = False, ready: bool = False):
         """``fresh``: ``arr`` is a newly computed value no other array holds
@@ -161,6 +161,7 @@ class Storage:
         self._alias_of = None         # the storage this one reinterprets (alias)
         self._memory = None
         self._address = None
+        self._root = None             # weak reference to the array over its whole buffer (ndarray.base)
         _count_allocation(self)
         if MEMORY_HOOKS:
             # cupy.cuda.MemoryHook: a new storage is a device allocation
@@ -176,6 +177,12 @@ class Storage:
     @property
     def nbytes(self) -> int:
         return int(self.arr.size) * self.dtype.itemsize
+
+    def _live_root(self):
+        """The root array (ndarray.base) if it is alive and still over this storage (a deep copy shares
+        the weak reference, not the array), else None."""
+        root = None if self._root is None else self._root()
+        return root if root is not None and root._st is self else None
 
     def rebind(self, arr):
         """A new value for a storage nobody can address yet (creation)."""
@@ -515,13 +522,61 @@ def _normalize_shape(shape):
     return tuple(int(n) for n in shape)
 
 
+class _Flat:
+    """``a.flat``: the elements in C order, read (as copies) and written by one integer or a slice."""
+
+    def __init__(self, base):
+        self.base = base
+
+    def __len__(self):
+        return self.base.size
+
+    def __iter__(self):
+        return iter(self.base.ravel().copy())
+
+    def _index(self, key):
+        """A slice as it is, an integer as an index of the base."""
+        if key is Ellipsis:
+            return slice(None)
+        if isinstance(key, slice):
+            return key
+        n = operator.index(key)
+        if not -self.base.size <= n < self.base.size:
+            raise IndexError(f"index {n} is out of bounds for size {self.base.size}")
+        return tuple(int(i) for i in np.unravel_index(n % self.base.size, self.base.shape))
+
+    def __getitem__(self, key):
+        key = self._index(key)
+        return (self.base.ravel() if isinstance(key, slice) else self.base)[key].copy()
+
+    def __setitem__(self, key, value):
+        key = self._index(key)
+        if not isinstance(key, slice):
+            self.base[key] = value
+            return
+        count = len(range(*key.indices(self.base.size)))
+        if count == 0:
+            return
+        if np.ndim(value):                      # in C order, repeated or cut to the slice's length
+            from woof.backend import facade as cp
+            value = cp.asarray(value).ravel()
+            if value.size != count:
+                value = value[cp.asarray(np.arange(count) % value.size)]
+        if self.base.is_c_contiguous():
+            self.base.reshape(-1)[key] = value
+        else:
+            line = self.base.ravel().copy()
+            line[key] = value
+            self.base[...] = line.reshape(self.base.shape)
+
+
 class ndarray:
     """CuPy-compatible array; see the module docstring for the model."""
 
     __woof_facade__ = True
     __array_priority__ = 100
 
-    def __init__(self, shape, dtype=np.float32, memptr=None, strides=None, order="C", *,
+    def __init__(self, shape, dtype=np.float64, memptr=None, strides=None, order="C", *,
                  _storage=None, _offset=0, _strides=None):
         shape = _normalize_shape(shape)
         dtype = np.dtype(dtype)
@@ -529,6 +584,8 @@ class ndarray:
             # CuPy's ndarray(shape, dtype, memptr=...): a view of existing memory
             if isinstance(memptr, tuple):
                 memptr = memptr[0]
+            if isinstance(memptr, _Pointer):        # ``a.data`` passed as is (woof.hex.ad.compiled.engine)
+                memptr = memptr + 0
             if not isinstance(memptr, MemoryPointer):
                 raise TypeError("the facade's ndarray(memptr=) takes a facade MemoryPointer")
             _storage, _offset = memptr.storage, memptr.offset
@@ -553,6 +610,11 @@ class ndarray:
         self.shape = shape
         self.strides = _strides if _strides is not None else _contiguous_strides(shape, dtype.itemsize)
         self._offset = int(_offset)
+        # ``base``: one root array per storage, the array over the whole buffer in its element dtype (the
+        # first such array made, or a stand-in made when a view asks); every other array has it as its base
+        self._base = None
+        if self._covers(_storage) and _storage._live_root() is None:
+            _storage._root = weakref.ref(self)
 
     # ---------------------------------------------------------- properties
     @property
@@ -577,7 +639,41 @@ class ndarray:
 
     @property
     def base(self):
-        return None
+        """CuPy's ``base``, by buffer: None for the storage's root (the array over its whole buffer in its
+        element dtype), the root for every other array over it -- a stand-in over the whole buffer if none
+        is alive, held by the view as CuPy's view holds its base.  Two arrays over one buffer therefore
+        always reach the same root (woof's regional adjoint keys gradients by it).  Unlike CuPy, an array
+        over ``memptr=`` part of a buffer reaches the buffer's root too, not None."""
+        st = self._st
+        root = st._live_root()
+        if root is self:
+            return None
+        if root is None:
+            if self._covers(st):
+                st._root = weakref.ref(self)
+                return None
+            root = ndarray((st.nbytes // st.dtype.itemsize,), st.dtype, _storage=st)
+        self._base = root
+        return root
+
+    def _covers(self, st) -> bool:
+        return (self._offset == 0 and storage_dtype(self.dtype) == st.dtype and self.nbytes == st.nbytes
+                and self.is_c_contiguous())
+
+    def _set_shape_and_strides(self, shape, strides, update_c_contiguity=True, update_f_contiguity=True):
+        """CuPy's in-place rewrite of a view's metadata (the memory and offset kept; the facade derives
+        its contiguity flags from shape and strides, so the update flags need no action)."""
+        shape = _normalize_shape(shape)
+        strides = tuple(int(x) for x in strides)
+        if len(shape) != len(strides):
+            raise ValueError(f"shape {shape} and strides {strides} differ in length")
+        if all(shape):
+            lo = self._offset + sum((n - 1) * s for n, s in zip(shape, strides) if s < 0)
+            hi = self._offset + sum((n - 1) * s for n, s in zip(shape, strides) if s > 0) + self.itemsize
+            if lo < 0 or hi > self._st.nbytes:
+                raise ValueError(f"shape {shape} with strides {strides} at byte {self._offset} reaches outside "
+                                 f"the {self._st.nbytes}-byte buffer")
+        self.shape, self.strides = shape, strides
 
     @property
     def data(self):
@@ -606,6 +702,14 @@ class ndarray:
 
     def __repr__(self):
         return f"facade.ndarray({self.get()!r})"
+
+    @property
+    def flat(self):
+        return _Flat(self)
+
+    @flat.setter
+    def flat(self, value):
+        _Flat(self)[:] = value
 
     # ---------------------------------------------------------- layout
     def is_c_contiguous(self) -> bool:
@@ -753,6 +857,10 @@ class ndarray:
 
     def __float__(self):
         return float(self.item())
+
+    def __format__(self, spec):
+        # f"{x:.3e}" on a 0-d array, as CuPy's (NumPy formats the host copy).
+        return format(self.get(), spec)
 
     def __int__(self):
         return int(self.item())
@@ -1093,6 +1201,11 @@ class _Pointer:
     def __init__(self, a):
         self._a = a
 
+    def __add__(self, nbytes):
+        # CuPy's ``a.data + nbytes``: a MemoryPointer that many bytes into the view's storage
+        # (woof.hex.ad.compiled.engine views a gradient slab with ndarray(memptr=...)).
+        return MemoryPointer(self._a._st, self._a._offset + int(nbytes))
+
     @property
     def ptr(self):
         """The real GPU address of the view's first element: woof builds
@@ -1119,13 +1232,13 @@ class _Pointer:
 
     # CuPy's MemoryPointer copies, by raw address (cupy.cuda.runtime.memcpy)
     def copy_from_device(self, src, size, stream=None):
-        from woof.backend.facade.cuda import _HOST_BLOCKS, _bytes_view, _memcpy
+        from woof.backend.facade.cuda import _bytes_view, _host_blocks, _memcpy
         size = int(size)
         source = _bytes_view(_address(src), size) if size > 0 else None
         target = _bytes_view(self.ptr, size) if source is not None else None
         if target is not None:
             roots = (target._st.buffer_root(), source._st.buffer_root())
-            if any(st.buffer_root() is r for _h, st in _HOST_BLOCKS.values() for r in roots):
+            if any(st.buffer_root() is r for _b, (_h, st) in _host_blocks() for r in roots):
                 # a page-locked host block (hostAlloc): the host may read it
                 # as soon as this returns, so the copy is complete by then
                 import mlx.core as mx

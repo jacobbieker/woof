@@ -13,6 +13,9 @@
 ! domain data (its other fields; the coordinates are E3SM's lat:lon:hgt),
 ! its fractions, a2x, o2x and xao, each as the length of its colon-separated
 ! field list, the list, and its rAttr(nflds, lsize) (r8).
+! With flux_diurnal 2 (the diurnal cycle) four int32 follow: tod, dt,
+! read_restart and ocn_prognostic; otherwise (and with flux_diurnal 1) the
+! call is at tod 0, dt 1800, a cold start, with a prognostic ocean.
 ! OUTPUT: xao's rAttr after the call. shr_sys_abort stops with status 7 and
 ! no OUTPUT; its message and the flux's log lines go to the standard error.
 program run_flux_atmocn
@@ -33,7 +36,7 @@ program run_flux_atmocn
   type(component_type) :: comp
   character(len=4096) :: path_in, path_out
   character(len=:), allocatable :: rlist
-  integer :: flags(8), lsizes(3), rlen, i, uin, uout, ierr
+  integer :: flags(8), lsizes(3), rlen, i, uin, uout, ierr, tod, dt, extra(4)
   real(r8) :: reals(2)
 
   call MPI_Init(ierr)
@@ -66,6 +69,15 @@ program run_flux_atmocn
      end if
      deallocate(rlist)
   end do
+  tod = 0
+  dt = 1800
+  if (flags(7) == 2) then
+     read(uin) extra
+     tod = extra(1)
+     dt = extra(2)
+     infodata % read_restart = extra(3) /= 0
+     infodata % ocn_prognostic = extra(4) /= 0
+  end if
   close(uin)
   call mct_gsMap_init(gsmap, [1], [lsizes(1)], 0, MPI_COMM_WORLD, CPLID)
   ! no wave model: the driver passes w2x as the coupler has it, with no points
@@ -74,7 +86,7 @@ program run_flux_atmocn
   comp % gsmap_cx => gsmap
 
   call seq_flux_init_mct(comp, av(2))
-  call seq_flux_atmocn_mct(infodata, 0, 1800, av(3), av(4), av(5), w2x)
+  call seq_flux_atmocn_mct(infodata, tod, dt, av(3), av(4), av(5), w2x)
 
   open(newunit=uout, file=trim(path_out), access='stream', form='unformatted', status='replace')
   if (mct_aVect_nRattr(av(5)) > 0) write(uout) av(5) % rAttr

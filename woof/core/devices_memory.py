@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from math import prod
+from math import ceil, prod
 from types import SimpleNamespace
 
-from woof.core.devices import DEVICES_OFF, DevicesRefused, refuse_unrouted_devices
+from woof.core.devices import (DEVICES_OFF, DeviceOptions, DevicesRefused,
+                                refuse_unrouted_devices, validate_device_road)
 
 GIB = 2**30
 # Optional per-rank history storage. A rank whose complete conservative
@@ -69,7 +70,8 @@ def inventory_shapes(cfg):
     """
     from woof.core import preflight as pf
     from woof.state_serialization_contract import serialized_state_attrs
-    from woof.io.restart import SERIALIZED_SCRATCH_SLOTS
+    from woof.io.restart import (DRIVER_TENDENCY_ATTRS, SERIALIZED_SCRATCH_SLOTS,
+                                  TENDENCY_REQUIRED_COMPONENTS)
     shapes = {"state/" + key: shape
               for key, shape in pf.state_array_shapes(cfg).items()
               if key in serialized_state_attrs(cfg)}
@@ -94,9 +96,35 @@ def inventory_shapes(cfg):
     shapes.update({"driver/" + key: shape
                    for key, shape in pf.physics_array_shapes(cfg).items()
                    if not key.startswith("terrain_drag/")})
+    # The resident inventory counts shared backing once. Seam copies and
+    # snapshots operate on the logical fields, which have distinct grids.
+    for stack in DRIVER_TENDENCY_ATTRS:
+        entries = {component: f"driver/{stack}/{component}"
+                   for component in TENDENCY_REQUIRED_COMPONENTS}
+        if any(path in shapes for path in entries.values()):
+            for component, path in entries.items():
+                shapes.setdefault(path, (cfg.nz, cfg.ny + int(component == "rv"),
+                                         cfg.nx + int(component == "ru")))
     shapes.update({"scratch/" + key: shape
                    for key, shape in pf.scratch_slot_registry(cfg).items()
                    if key in SERIALIZED_SCRATCH_SLOTS or key == "refl_10cm"})
+    if int(cfg.bl_pbl_physics) == 17:
+        # K-epsilon's fields name the transported scalars a second time, and
+        # a store and a seam hold each name's copy.
+        from woof.core.physics_inventory import pbl_advected_scalars
+        shapes.update({f"driver/fields/{name}": (cfg.nz, cfg.ny, cfg.nx)
+                       for name in pbl_advected_scalars(cfg)})
+    from woof.config import radiation_scheme_ids
+    if 3 in radiation_scheme_ids(cfg):
+        # CAM keeps its absorptivities between longwave calls, 224 B/cell at
+        # 49 levels, and its clock as two double planes (four words).
+        from woof.core.cam3_memory import RETAINED_FIELDS, allocation_shapes
+        held = allocation_shapes(cfg.nz, cfg.ny, cfg.nx)
+        shapes.update({
+            f"radiation/owned/0/{name}":
+                (held[f"cam3/retained/{name}"][1][1], cfg.ny, cfg.nx)
+            for name in sorted(RETAINED_FIELDS)})
+        shapes["radiation/owned/0/absorption_clock"] = (4, cfg.ny, cfg.nx)
     return {key: shape for key, shape in shapes.items()
             if len(shape) >= 2 and shape[-2] in (cfg.ny, cfg.ny + 1)
             and shape[-1] in (cfg.nx, cfg.nx + 1)}
@@ -205,7 +233,7 @@ def estimate_devices(exp, *, options=None, max_map_factor=1.0,
         mynn_pricing_rank_chunk, mynn_rank_chunk_candidates)
     from woof.ingest.prepared_store import default_slab_rows
     from tilestream.harness import tile_config
-    from tilestream.multigpu import seam_plan, _bands
+    from tilestream.multigpu import MultiGPUError, seam_plan, _bands
     if len(exp.domains) != 1:
         # A tree is priced grid by grid through estimate_devices_tree,
         # which calls this once per split grid as a one-grid experiment.
@@ -236,9 +264,14 @@ def estimate_devices(exp, *, options=None, max_map_factor=1.0,
                 f"frame {active}; refused to prevent a seam reading a neighbor's "
                 "halo or a boundary frame without a unique interior")
     ids = options.device_ids()
-    cards = {dev: {"card": dev, "ranks": [], "resident_bytes": 0,
-                   "seam_bytes": 0, "template_bytes": 0,
-                   "frame_snapshot_bytes": 0} for dev in ids}
+    # [devices] hosts: each host admits its own ranks on its own cards (the
+    # other hosts admit theirs); without hosts every rank is local.
+    local = set(options.local_ranks())
+    first = ids[min(local)]
+    cards = {ids[rank]: {"card": ids[rank], "ranks": [], "resident_bytes": 0,
+                         "seam_bytes": 0, "template_bytes": 0,
+                         "frame_snapshot_bytes": 0, "context_and_stack_bytes": 0}
+             for rank in sorted(local)}
     lake_counts = (None if lake_mask is None
                    or int(getattr(cfg, "sf_lake_physics", 0) or 0) != 1
                    else rank_lake_column_bounds(specs, lake_mask))
@@ -267,6 +300,19 @@ def estimate_devices(exp, *, options=None, max_map_factor=1.0,
                 # an itemization-gap row raised the headroom for
                 # (rank_cap is None: pf.rank_pool_residue_cap_bytes).
                 pool_residue_cap_bytes=(None if loader else rank_cap))
+        # A ranked frame never reaches the writer's device snapshot
+        # (woof.io.wrfout _history_snapshot_budget): each rank copies its
+        # history members into its own frame-snapshot buffers and gathers
+        # them into the pinned host store (tilestream.ranks), and those
+        # buffers are priced below as frame_snapshot_bytes, fitted to what
+        # the card leaves.  The single-domain estimate's history snapshot
+        # (pf.borrowed_history_snapshot_bytes, a whole frame where the
+        # transient-block credit applies) is therefore not a rank's, and
+        # priced here it was a second, unfitted copy of the frame: 4.15 GiB
+        # on each rank of full HRRR split 1x4, which refused the run on four
+        # 32 GB cards and kept the MYNN workspace at its narrowest width.
+        if getattr(estimate, "history_snapshot_bytes", 0):
+            estimate = replace(estimate, history_snapshot_bytes=0)
         if loader:
             # The store loader never attaches device lateral boundaries:
             # its slabs only restore and initialize the cached analysis.
@@ -299,8 +345,12 @@ def estimate_devices(exp, *, options=None, max_map_factor=1.0,
                             mynn_chunk=initial_mynn_chunk,
                             lake_columns=(None if lake_counts is None
                                           else lake_counts[rank]))
-        cards[dev]["ranks"].append(rank)
-        cards[dev]["resident_bytes"] += estimate.peak_envelope_bytes
+        if rank in local:
+            cards[dev]["ranks"].append(rank)
+            cards[dev]["resident_bytes"] += estimate.peak_envelope_bytes
+            cards[dev]["context_and_stack_bytes"] = max(
+                cards[dev]["context_and_stack_bytes"],
+                estimate.non_pool_device_bytes - estimate.column_workspace_bytes)
         if inventory is None:
             arrays.append(_arrays(run))
         else:
@@ -328,17 +378,28 @@ def estimate_devices(exp, *, options=None, max_map_factor=1.0,
         snapshot = min(snapshot_budget,
                        sum(prod(array.shape) * array.dtype.itemsize
                            for array in arrays[-1].values()))
-        cards[dev]["frame_snapshot_bytes"] += snapshot
+        if rank in local:
+            cards[dev]["frame_snapshot_bytes"] += snapshot
         ranks[-1]["frame_snapshot_bytes"] = snapshot
         ranks[-1]["frame_snapshot_budget_bytes"] = snapshot_budget
     staging = 0
     for seam in seam_plan(specs, halo, nx=cfg.nx, ny=cfg.ny):
-        _, size = _bands(seam, arrays[seam.src_gpu], arrays[seam.dst_gpu], cfg.nz,
-                         specs[seam.src_gpu], specs[seam.dst_gpu],
-                         sorted(arrays[seam.src_gpu]))
-        # A channel owns one source send buffer and one destination receive buffer.
-        cards[ids[seam.src_gpu]]["seam_bytes"] += size
-        cards[ids[seam.dst_gpu]]["seam_bytes"] += size
+        src_arrays, dst_arrays = arrays[seam.src_gpu], arrays[seam.dst_gpu]
+        try:
+            _, size = _bands(seam, src_arrays, dst_arrays, cfg.nz,
+                             specs[seam.src_gpu], specs[seam.dst_gpu],
+                             sorted(src_arrays))
+        except (KeyError, MultiGPUError) as error:
+            raise DevicesRefused(
+                f"[devices] cannot price the seam from rank {seam.src_gpu} on "
+                f"card {ids[seam.src_gpu]} to rank {seam.dst_gpu} on "
+                f"card {ids[seam.dst_gpu]}: {error}") from error
+        # A channel owns one source send buffer and one destination receive
+        # buffer (on several hosts, each host holds the ends of its ranks).
+        if seam.src_gpu in local:
+            cards[ids[seam.src_gpu]]["seam_bytes"] += size
+        if seam.dst_gpu in local:
+            cards[ids[seam.dst_gpu]]["seam_bytes"] += size
         # Explicit host transport allocates one pinned band per channel.
         # CUDA's staged peer-copy path owns its staging internally; reserve
         # the same full-band upper bound for it, including auto before peer
@@ -346,14 +407,16 @@ def estimate_devices(exp, *, options=None, max_map_factor=1.0,
         # no host staging. Omitting auto hid staged transfers from host RAM
         # admission on cards without peer access.
         if (options.transport in ("host", "staged", "auto")
-                and ids[seam.src_gpu] != ids[seam.dst_gpu]):
+                and ids[seam.src_gpu] != ids[seam.dst_gpu]
+                and seam.src_gpu in local and seam.dst_gpu in local):
             staging += size
     rows = default_slab_rows(cfg.nx, cfg.ny)
     last = cfg.ny % rows or rows
-    template = resident(tile_config(cfg, cfg.nx, last), ids[0], loader=True)
+    template = resident(tile_config(cfg, cfg.nx, last), first, loader=True)
     # The retained template keeps resident arrays, not a second step envelope.
-    cards[ids[0]]["template_bytes"] = template.domains[0].resident_bytes
-    loader = resident(tile_config(cfg, cfg.nx, rows), ids[0], loader=True).peak_envelope_bytes
+    cards[first]["template_bytes"] = template.domains[0].resident_bytes
+    loader_estimate = resident(tile_config(cfg, cfg.nx, rows), first, loader=True)
+    loader = loader_estimate.peak_envelope_bytes
     for row in cards.values():
         # WHAT THE CARD NEEDS, kept apart from what it is given (open-defects
         # ledger A3c, 2026-10-05).  Below, the MYNN workspace is widened into
@@ -367,7 +430,7 @@ def estimate_devices(exp, *, options=None, max_map_factor=1.0,
         row["required_resident_bytes"] = row["resident_bytes"]
         required = sum(row[key] for key in
                        ("resident_bytes", "seam_bytes", "template_bytes"))
-        row["required_bytes"] = (max(required, loader) if row["card"] == ids[0]
+        row["required_bytes"] = (max(required, loader) if row["card"] == first
                                  else required)
         budget = None if budgets is None else budgets.get(row["card"])
         if budget is not None and len(mynn_candidates) > 1:
@@ -386,7 +449,7 @@ def estimate_devices(exp, *, options=None, max_map_factor=1.0,
                 candidate_resident = sum(proposed.values())
                 candidate_required = required - row["resident_bytes"] + candidate_resident
                 if max(candidate_required,
-                       loader if row["card"] == ids[0] else 0) > int(budget):
+                       loader if row["card"] == first else 0) > int(budget):
                     continue
                 row["resident_bytes"] = candidate_resident
                 required = candidate_required
@@ -412,8 +475,14 @@ def estimate_devices(exp, *, options=None, max_map_factor=1.0,
         row["total_bytes"] = sum(row[key] for key in
                                  ("resident_bytes", "seam_bytes", "template_bytes",
                                   "frame_snapshot_bytes"))
-        if row["card"] == ids[0]:
+        if row["card"] == first:
+            row["loader_peak_bytes"] = loader
             row["total_bytes"] = max(row["total_bytes"], loader)
+            # Either loader or ranks may bind. Both phases include this
+            # much of the process-wide context and local-memory backing.
+            row["context_and_stack_bytes"] = min(
+                row["context_and_stack_bytes"],
+                loader_estimate.non_pool_device_bytes - loader_estimate.column_workspace_bytes)
     columns = int(cfg.nx) * int(cfg.ny)
     footprint = {
         "columns": columns,
@@ -536,6 +605,7 @@ def estimate_devices_tree(exp, *, split_ids=None, forcing_intervals=None,
                    "seam_bytes": 0, "template_bytes": 0, "total_bytes": 0,
                    "frame_snapshot_bytes": 0,
                    "grids": {}} for dev in ids}
+    shared_floors = {dev: [] for dev in ids}
     host = {"host_store_bytes": 0, "host_staging_bytes": 0,
             "host_boundary_bytes": 0, "host_physics_bytes": 0}
     # Each grid is priced as a one-grid experiment, so the split it carries
@@ -543,6 +613,7 @@ def estimate_devices_tree(exp, *, split_ids=None, forcing_intervals=None,
     # be refused there as a grid that experiment does not have.
     split_options = replace(options, domains=None)
     grids, halos = [], {}
+    resident_floors, split_floors = [], {}
     for dc in exp.domains:
         gid = int(dc.grid_id)
         local = replace(exp, domains=(tree_grid_as_root(dc),),
@@ -553,20 +624,40 @@ def estimate_devices_tree(exp, *, split_ids=None, forcing_intervals=None,
                 forcing_interval_seconds=forcing_interval_seconds,
                 source=source, vram_gib=vram_gib, profile=profile,
                 profiles=profiles, streaming_boundaries=streaming_boundaries)
+            spawn_workspace = {}
+            if getattr(dc, "spawn", None) is not None:
+                # SINT output, captured base geopotential and thermodynamic
+                # adjustment temporaries are live during birth. Ranks on one
+                # card reconstruct serially and can reuse that scratch.
+                for rank in estimate["rank_shapes"]:
+                    ny, nx = rank["compute_shape"]
+                    size = 8 * 4 * (int(dc.run.nz) + 1) * (ny + 1) * (nx + 1)
+                    card = rank["card"]
+                    spawn_workspace[card] = max(spawn_workspace.get(card, 0), size)
             for row in estimate["cards"]:
+                extra = spawn_workspace.get(row["card"], 0)
                 target = cards[row["card"]]
                 for key in ("resident_bytes", "seam_bytes", "template_bytes",
                             "frame_snapshot_bytes", "total_bytes"):
                     target[key] += int(row[key])
+                target["total_bytes"] += extra
+                target["template_bytes"] += extra
                 target["ranks"].extend(f"d{gid:02d}:{rank}" for rank in row["ranks"])
-                target["grids"][gid] = target["grids"].get(gid, 0) + int(row["total_bytes"])
+                target["grids"][gid] = (target["grids"].get(gid, 0)
+                                        + int(row["total_bytes"]) + extra)
+                shared_floors[row["card"]].append(row["context_and_stack_bytes"])
+                split_floors.setdefault(gid, {})[row["card"]] = int(
+                    row["context_and_stack_bytes"])
             for key in host:
                 host[key] += int(estimate[key])
             halos[gid] = estimate["halo"]
             grids.append({"grid_id": gid, "road": "split", "halo": estimate["halo"],
                           "grid": estimate["grid"],
-                          "cards": [{"card": r["card"], "total_bytes": int(r["total_bytes"])}
+                          "cards": [{"card": r["card"],
+                                     "total_bytes": int(r["total_bytes"])
+                                     + spawn_workspace.get(r["card"], 0)}
                                     for r in estimate["cards"]],
+                          **({"spawn_workspace_bytes": spawn_workspace} if spawn_workspace else {}),
                           "host_bytes": int(estimate["host_bytes"])})
         else:
             resident = pf.estimate_experiment(
@@ -579,12 +670,62 @@ def estimate_devices_tree(exp, *, split_ids=None, forcing_intervals=None,
             cards[first]["resident_bytes"] += size
             cards[first]["total_bytes"] += size
             cards[first]["grids"][gid] = cards[first]["grids"].get(gid, 0) + size
+            resident_floors.append(
+                resident.non_pool_device_bytes - resident.column_workspace_bytes)
             if int(dc.run.sf_surface_physics) == 3:
                 from woof.core.ruc_memory import ruc_pinned_host_bytes
                 host["host_physics_bytes"] += ruc_pinned_host_bytes(
                     int(dc.run.nx) * int(dc.run.ny), pf.soil_layer_count(dc.run))
             grids.append({"grid_id": gid, "road": "resident", "card": first,
                           "total_bytes": size})
+    resident_dcs = tuple(dc for dc in exp.domains if int(dc.grid_id) not in split)
+    if len(resident_dcs) > 1:
+        # THE RESIDENT GRIDS ARE ONE TREE ON THE FIRST CARD (i05, 18 Dec 2026).
+        # The tree runner builds one scratch arena and one dycore workspace
+        # for all of them (build_shared_scratch_arena and
+        # build_shared_dycore_state_workspace over the resident domains), the
+        # way the one-card tree does, so they are priced together as that
+        # tree is.  Priced one by one, each kept its own arena, transients
+        # and pool margin: d01-d03 of the 200 m Kentucky tree came to
+        # 43.95 GiB against 25.21 GiB together, which refused every cut of
+        # that tree on two 96 GB cards (the parents held 17.93 GiB live).
+        together = pf.estimate_experiment(
+            replace(exp, domains=resident_dcs, devices=DEVICES_OFF),
+            forcing_intervals=(1 if streaming_boundaries else forcing_intervals),
+            forcing_interval_seconds=forcing_interval_seconds,
+            vram_gib=vram_gib,
+            profile=(profile if profiles is None else profiles.get(first)),
+            boundary_species=source_boundary_species(source))
+        alone = sum(cards[first]["grids"][int(dc.grid_id)] for dc in resident_dcs)
+        sharing = max(0, alone - int(together.peak_envelope_bytes))
+        cards[first]["resident_tree_shared_credit_bytes"] = sharing
+        cards[first]["resident_bytes"] -= sharing
+        cards[first]["total_bytes"] -= sharing
+        resident_floors = [together.non_pool_device_bytes - together.column_workspace_bytes]
+    shared_floors[first].extend(resident_floors)
+    for dev, floors in shared_floors.items():
+        # The primary CUDA context and its largest kernel-local backing
+        # are shared by every grid on the card. Charge one such floor and
+        # retain all per-grid workspace, pool margins and other reserves.
+        credit = sum(floors) - max(floors, default=0)
+        cards[dev]["shared_context_and_stack_credit_bytes"] = credit
+        cards[dev]["total_bytes"] -= credit
+    # What of that floor a nest born mid-run finds on its card already: the
+    # grids before it hold the context and backing, so the birth does not ask
+    # for them again (birth_need_bytes).
+    held = {dev: 0 for dev in ids}
+    held[first] = max(resident_floors, default=0)
+    born_at = {int(dc.grid_id): dc.spawn.at_s for dc in exp.domains
+               if getattr(dc, "spawn", None) is not None}
+    for gid in sorted(split_floors, key=lambda g: (g in born_at, born_at.get(g) or 0.0)):
+        if gid in born_at:
+            row = next(row for row in grids if row["grid_id"] == gid)
+            for card in row["cards"]:
+                shared = min(held[card["card"]], split_floors[gid][card["card"]])
+                if shared:
+                    card["held_floor_bytes"] = int(shared)
+        for dev, floor in split_floors[gid].items():
+            held[dev] = max(held[dev], floor)
     return {"options": options.to_json(), "split_grid_ids": list(split),
             "grids": grids, "halo": halos, "cards": list(cards.values()),
             **host, "host_bytes": sum(host.values()),
@@ -592,25 +733,141 @@ def estimate_devices_tree(exp, *, split_ids=None, forcing_intervals=None,
                                                 "resident carrier/setup census upper bound")}
 
 
+def birth_need_bytes(row):
+    """``{card: bytes}`` a split nest's birth asks of each card, from its admission row.
+
+    The row's price less the CUDA context and kernel backing the card already
+    holds for the grids before it, which the tree's total charges once.
+
+    BREAKAGE PREVENTED: the birth compared the whole price with free memory
+    that the parents' context had already reduced, so it counted that context
+    twice (3.24 GiB on a 96 GB card) and could refuse, hours into the run, a
+    cut the pre-run admission had accepted.
+    """
+    return {int(card["card"]): int(card["total_bytes"]) - int(card.get("held_floor_bytes", 0))
+            for card in row["cards"]}
+
+
+def birth_repricer(exp, split_ids, grid_id, **pricing):
+    """``options -> admission row`` of one split nest, priced as the run was admitted."""
+    def price(options):
+        estimate = estimate_devices_tree(replace(exp, devices=options), split_ids=split_ids,
+                                         **pricing)
+        return next(row for row in estimate["grids"] if int(row["grid_id"]) == int(grid_id))
+    return price
+
+
+def fit_tree_cut(exp, estimate, budgets, **pricing):
+    """``(experiment, estimate)`` at the cut a split tree runs at.
+
+    THE BREAKAGE THIS PREVENTS (18 Dec 2026): the 200 m Kentucky tree (d04
+    1505 x 1135 x 118 split on two 96 GB cards, d01-d03 resident on the
+    first).  The even cut puts half of d04 beside the parents, so a plain
+    ``woof run`` and ``woof check`` refused the tree ("needs 3 cards") while
+    the second card had room to spare.  With no ``[devices] shares`` and a
+    card of the even cut over its budget, the split grids are cut by the
+    memory each card has left after the grids resident on it
+    (:func:`woof.core.devices.fit_split_cut`, which the birth calls with live
+    free memory) and the tree is priced again at that cut, with the same
+    ``pricing`` keywords :func:`estimate_devices_tree` took.  The returned
+    experiment carries the cut it was priced at; given shares, a cut that
+    fits, a 2-D grid, an unmeasured card or a card too full for any slab keep
+    the input.
+    """
+    from woof.core.devices import fit_split_cut
+    options = exp.devices
+    split = {int(gid) for gid in estimate.get("split_grid_ids", ())}
+    if budgets is None or options.shares is not None or not split:
+        return exp, estimate
+
+    def on_split(priced):
+        return {int(row["card"]): sum(int(size) for gid, size in row["grids"].items()
+                                      if int(gid) in split) for row in priced["cards"]}
+
+    def at(cut):
+        return estimate_devices_tree(replace(exp, devices=cut), split_ids=sorted(split),
+                                     **pricing)
+
+    need = on_split(estimate)
+    if any(budgets.get(card) is None for card in need):
+        return exp, estimate
+    free = {int(row["card"]): int(budgets[int(row["card"])])
+            - (int(row["total_bytes"]) - need[int(row["card"])]) for row in estimate["cards"]}
+    # One shares list cuts every split grid, so one grid split both ways keeps the cut.
+    grid = max((row["grid"] for row in estimate["grids"] if row["road"] == "split"), key=min)
+    fitted = fit_split_cut(options, need_bytes=need, free_bytes=free, grid=grid,
+                           price=lambda cut: on_split(at(cut)))
+    if fitted is options:
+        return exp, estimate
+    priced = at(fitted)
+    grids = ", ".join(f"d{gid:02d}" for gid in sorted(split))
+    priced["fitted_cut"] = {
+        "shares": list(fitted.shares),
+        "even_cut_split_bytes": {str(card): need[card] for card in need},
+        "left_for_split_bytes": {str(card): free[card] for card in free},
+        "line": (f"[devices] {grids}: the even cut needs "
+                 + ", ".join(f"{need[c]/GIB:.2f} GiB on card {c} ({max(0, free[c])/GIB:.2f} GiB "
+                             "left after the resident grids)" for c in need)
+                 + f"; cut by the memory left on each card: shares = {list(fitted.shares)}")}
+    return replace(exp, devices=fitted), priced
+
+
 def devices_gate(estimate, *, budgets=None, host_budget=None):
     from woof.core import preflight as pf
     lines = []
+    if estimate.get("fitted_cut"):
+        lines.append(estimate["fitted_cut"]["line"])
     refused = False
     for row in estimate["cards"]:
         budget = None if budgets is None else budgets.get(row["card"])
         over = budget is not None and row["total_bytes"] > budget
         refused |= over
         verdict = "UNMEASURED" if budget is None else "REFUSED" if over else "ADMITTED"
+        # Machine-readable admission per card for `woof check --json`: the
+        # budget the card was admitted against and the verdict, beside the
+        # per-grid prices already in row["grids"] (a tree) and the card's
+        # total_bytes.  A planner that places grids on cards (the WOOF site's
+        # area runs) reads these instead of parsing the verdict text.
+        row["budget_bytes"] = None if budget is None else int(budget)
+        row["admission"] = verdict
+        subtotal = sum(row[key] for key in ("resident_bytes", "seam_bytes",
+                                           "template_bytes", "frame_snapshot_bytes"))
+        loader_binds = row.get("loader_peak_bytes", 0) > subtotal
+        binding = ""
+        if over:
+            if loader_binds:
+                term = "loader peak"
+            else:
+                terms = ([(f"d{gid:02d}", size) for gid, size in row["grids"].items()]
+                         if "grids" in row else
+                         [(label, row[key]) for key, label in (
+                             ("resident_bytes", "resident"),
+                             ("seam_bytes", "seams"),
+                             ("template_bytes", "template"),
+                             ("frame_snapshot_bytes", "frame snapshots"))])
+                term = max(terms, key=lambda item: item[1])[0]
+            binding = (f"; over by {(row['total_bytes'] - budget)/GIB:.2f} GiB"
+                       f" (largest term: {term})")
         if "grids" in row:
-            # A split tree: what each grid puts on this card, then the sum.
+            # A split tree: show each grid and the shared allocation credit.
             terms = " + ".join(f"d{gid:02d} {size/GIB:.2f} GiB"
                                for gid, size in sorted(row["grids"].items()))
+            credit = row.get("shared_context_and_stack_credit_bytes", 0)
+            if credit:
+                terms += f" - shared context and stack {credit/GIB:.2f} GiB"
+            sharing = row.get("resident_tree_shared_credit_bytes", 0)
+            if sharing:
+                terms += f" - resident grids' shared arena and pool {sharing/GIB:.2f} GiB"
             lines.append(
                 f"card {row['card']}: {verdict}: {terms or 'nothing'} "
                 f"= {row['total_bytes']/GIB:.2f} GiB; budget "
-                + ("unknown" if budget is None else f"{budget/GIB:.2f} GiB"))
+                + ("unknown" if budget is None else f"{budget/GIB:.2f} GiB") + binding)
             continue
         widened = row.get("mynn_widening_bytes", 0)
+        card_price = f"= {row['total_bytes']/GIB:.2f} GiB"
+        if loader_binds:
+            card_price = (f"= {subtotal/GIB:.2f} GiB; loader peak "
+                          f"{row['loader_peak_bytes']/GIB:.2f} GiB binds")
         lines.append(
             f"card {row['card']}: {verdict}: resident {row['resident_bytes']/GIB:.2f} GiB "
             + (f"(of which {widened/GIB:.2f} GiB is MYNN workspace widened "
@@ -618,8 +875,8 @@ def devices_gate(estimate, *, budgets=None, host_budget=None):
             + f"+ seams {row['seam_bytes']/GIB:.2f} GiB "
             f"+ template {row['template_bytes']/GIB:.2f} GiB "
             f"+ frame snapshots {row['frame_snapshot_bytes']/GIB:.2f} GiB "
-            f"= {row['total_bytes']/GIB:.2f} GiB; budget "
-            + ("unknown" if budget is None else f"{budget/GIB:.2f} GiB"))
+            f"{card_price}; budget "
+            + ("unknown" if budget is None else f"{budget/GIB:.2f} GiB") + binding)
     if "rank_pool_residue_bound_bytes" in estimate:
         # The price above is traceable to its measurement: each rank's
         # pool margin is the measured ratio or the byte bound, whichever
@@ -677,10 +934,11 @@ def include_preparation(gate, exp, *, source, budgets=None, host_budget=None,
             phases = pf.estimate_phases(exp, preprocess_backend="cpu", **kwargs)
             moved_to_cpu = True
         else:
+            first = exp.devices.device_ids()[0]
             gate["refuse"] = True
             gate["verdict"] += ("\npreparation: REFUSED: "
                                 f"{phases.ingest_envelope_bytes/GIB:.2f} GiB exceeds "
-                                f"first card budget {first_budget/GIB:.2f} GiB")
+                                f"card {first} budget {first_budget/GIB:.2f} GiB")
     host_refusal = phases.host_preparation_refusal(host_budget)
     if host_refusal:
         gate["refuse"] = True
@@ -691,3 +949,109 @@ def include_preparation(gate, exp, *, source, budgets=None, host_budget=None,
                            "device_bytes": phases.ingest_envelope_bytes,
                            "host_refusal": host_refusal}
     return gate
+
+
+def devices_fit_advice(exp, *, budgets=None, measured=None, host_budget=None,
+                       source=None, preparation_source=None, prepared=False,
+                       forcing_intervals=None, forcing_interval_seconds=3600.0,
+                       ingest_forcing_interval_seconds=None, vram_gib=None, profile=None,
+                       profiles=None, streaming_boundaries=False, rank_inputs=None):
+    """Price an alternate layout without changing the requested layout's verdict."""
+    from woof.core import preflight as pf
+
+    options = exp.devices
+    selected = tuple(dict.fromkeys(options.device_ids()))
+    measured_cards = {} if measured is None else {
+        int(dev): row for dev, row in measured["cards"].items()}
+    available = {dev: int(row["free_bytes"]) for dev, row in measured_cards.items()}
+    available.update(budgets or {})
+    if profiles is None:
+        profiles = {dev: pf.profile_from_device_probe(row)
+                    for dev, row in measured_cards.items()}
+    pricing = dict(source=source, forcing_intervals=forcing_intervals,
+                   forcing_interval_seconds=forcing_interval_seconds,
+                   vram_gib=vram_gib, profile=profile,
+                   streaming_boundaries=streaming_boundaries)
+
+    def fitted_peak(candidate, candidate_budgets, candidate_profiles):
+        try:
+            validate_device_road(candidate.devices, candidate.tiles, candidate.domains)
+            if len(candidate.domains) > 1:
+                price = estimate_devices_tree(candidate, profiles=candidate_profiles, **pricing)
+                # A layout with no shares runs at the cut that fits it.
+                _, price = fit_tree_cut(candidate, price, candidate_budgets,
+                                        profiles=candidate_profiles, **pricing)
+            else:
+                price = estimate_devices(candidate, budgets=candidate_budgets,
+                                         profiles=candidate_profiles, **pricing,
+                                         **(rank_inputs or {}))
+            if host_budget is not None and price["host_bytes"] > host_budget:
+                return None
+            if any(row["total_bytes"] > candidate_budgets[row["card"]]
+                   for row in price["cards"]):
+                return None
+            peak = max(row["total_bytes"] for row in price["cards"])
+            if not prepared:
+                gate = {"refuse": False, "verdict": ""}
+                include_preparation(
+                    gate, candidate, source=preparation_source, budgets=candidate_budgets,
+                    host_budget=host_budget, forcing_intervals=forcing_intervals,
+                    forcing_interval_seconds=forcing_interval_seconds,
+                    ingest_forcing_interval_seconds=ingest_forcing_interval_seconds,
+                    vram_gib=vram_gib, profile=profile)
+                if gate["refuse"]:
+                    return None
+                peak = max(peak, gate["preparation"]["device_bytes"] or 0)
+            return peak
+        except DevicesRefused:
+            # An alternate layout can hit the normal halo or route refusal.
+            return None
+
+    def split(count, ids=None):
+        return replace(exp, devices=DeviceOptions(
+            count=count, ids=ids, transport=options.transport, domains=options.domains))
+
+    visible = (*selected, *sorted(available.keys() - set(selected)))
+    explicit = (options.ids is not None or options.grid is not None
+                or options.shares is not None)
+    # The layouts priced here carry no shares, so named ones have to go too.
+    named = "grid" if options.shares is None else "grid and shares"
+    both = "grid and ids" if options.shares is None else "grid, ids and shares"
+
+    # Try adding visible cards with their actual free budgets. Keep the
+    # first named card first, since it retains the template and resident grids.
+    for count in range(len(selected) + 1, len(visible) + 1):
+        ids = visible[:count]
+        if any(dev not in available for dev in ids):
+            break
+        proposed = split(count, ids if explicit else None)
+        if all(dev in available for dev in proposed.devices.device_ids()) and fitted_peak(
+                proposed, available, profiles or None):
+            if not explicit:
+                return f"fits on {count} cards: --devices {count}"
+            return (f"fits on {count} cards: set [devices] count = {count}, "
+                    f"ids = {list(ids)} and remove {named} for automatic placement")
+
+    if any(available.get(dev) is None for dev in selected):
+        return None
+    # Report how many cards of the named size suffice after other processes
+    # free VRAM. The alternative states its required free bytes explicitly.
+    # Declared budgets also work without a local probe.
+    def capacity(dev):
+        return int(measured_cards.get(dev, {}).get("total_bytes", available[dev]))
+
+    smallest = min(selected, key=capacity)
+    uniform = capacity(smallest)
+    first_count = (max(2, len(selected)) if measured_cards else
+                   max(2, len(selected) + 1))
+    for count in range(first_count, max(8, first_count) + 1):
+        candidate_budgets = dict.fromkeys(range(count), uniform)
+        same_profile = dict.fromkeys(range(count), profiles.get(smallest, profile))
+        peak = fitted_peak(split(count), candidate_budgets, same_profile)
+        if peak:
+            needed = ceil(peak * 100 / GIB) / 100
+            change = (f"set [devices] count = {count} and remove {both}"
+                      if explicit else f"use --devices {count}")
+            return (f"needs {count} cards with {needed:.2f} GiB free each "
+                    f"(estimated): {change}")
+    return None

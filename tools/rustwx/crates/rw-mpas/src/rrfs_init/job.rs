@@ -35,6 +35,10 @@ pub(crate) fn deep_moisture<'de,D:Deserializer<'de>>(d:D)->Result<super::soil::D
         x=>Err(serde::de::Error::custom(format!("unknown deep_moisture {x}"))),
     }
 }
+pub(crate) fn physics_mode_default()->crate::lbc::PhysicsMode {crate::lbc::PhysicsMode::Exact}
+pub(crate) fn physics_mode<'de,D:Deserializer<'de>>(d:D)->Result<crate::lbc::PhysicsMode,D::Error> {
+    crate::lbc::PhysicsMode::parse(&token(d)?).map_err(serde::de::Error::custom)
+}
 pub(crate) fn coordinates<'de,D:Deserializer<'de>>(d:D)->Result<crate::staticfile::coordframe::CoordinateRepresentation,D::Error> {
     let s=token(d)?;
     crate::staticfile::coordframe::CoordinateRepresentation::from_tag(&s)

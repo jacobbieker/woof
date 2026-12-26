@@ -39,8 +39,18 @@ import pytest
 # The battery's compile-option, oracle and replay tests pin the strict route, the one that is bitwise to
 # native MPAS, so the battery names strict, and so does every subprocess it starts.  Tests of the fast
 # default select it themselves (test_numerics.py).
+_NUMERICS_OVERRIDDEN = [
+    f"{_name}={os.environ[_name]}"
+    for _name in ("WOOF_HEX_NUMERICS", "GPUWM_NUMERICS", "WOOF_NUMERICS")
+    if os.environ.get(_name, "strict").strip().lower() not in ("", "strict")]
 os.environ["WOOF_HEX_NUMERICS"] = "strict"
+os.environ["WOOF_DETERMINISTIC"] = "1"   # the battery grades words (woof/determinism.py)
 os.environ["GPUWM_NUMERICS"] = "strict"
+# The mesh cache (woof.hex.mesh_cache, on by default under the cache root) is off for the battery: a test's stand-in
+# for the mesh stage must never store an entry in the runner's own cache. Its tests name a folder of their own.
+os.environ["WOOF_HEX_MESH_CACHE"] = "off"
+# No test downloads geography: a door run on a stand-in stage would fetch 2.7 GB on a machine that has none.
+os.environ["WOOF_GEOG_FETCH"] = "off"
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -117,6 +127,11 @@ os.environ.setdefault("WOOF_HEX_PREP_CACHE", "off")
 # Kernel caching has its own switch. Keep test compiles out of the user's
 # cache as well; cache tests opt in with an isolated directory.
 os.environ.setdefault("WOOF_HEX_KERNEL_PREWARM", "off")
+# The host-memory budget keeps its holders host-wide (first_look.budget_holders, /dev/shm): a test session
+# keeps its own, so its steps neither wait for nor count another session's.
+if "WOOF_HEX_HOST_BUDGET_DIR" not in os.environ:   # removed at the end: every run left one in the temporary folder
+    os.environ["WOOF_HEX_HOST_BUDGET_DIR"] = __import__("tempfile").mkdtemp(prefix="gpuwm-hex-budget-")
+    __import__("atexit").register(__import__("shutil").rmtree, os.environ["WOOF_HEX_HOST_BUDGET_DIR"], True)
 
 # The MPAS route's first-use physics-resources build is off for the battery.
 # THE BREAKAGE THIS PREVENTS: a test that registers hex-cuda slots without a
@@ -128,6 +143,85 @@ os.environ.setdefault("WOOF_HEX_PHYSICS_RESOURCES_FIRST_USE", "off")
 # A copied checkout can carry another host's queue settings. Tests that
 # exercise site configuration supply their own file explicitly.
 os.environ.setdefault("HEX_SITE_FILE", os.devnull)
+
+
+# Process-wide state a door or the physics resolver sets for the rest of ITS process is put back after every test.
+# A door sets its run knobs in os.environ for the drivers and rank processes it starts (the forecast door's
+# WOOF_HEX_STORE_HISTORY, a joined host's WOOF_HEX_PROCESS_TRANSPORT=nccl), and the resolver registers the species
+# rows it derives from the engine's plan (woof.hex.species_row._ENGINE_ROWS, mp_tempo@900 for tempo_edmf): right for one
+# forecast per process, a leak in a battery that runs fourteen thousand tests in one.
+# THE BREAKAGE THIS PREVENTS (hex 0.7.0 rehearsal, the installed pair's G0 in one serial process, 27 Nov 2026): seven
+# tests that pass alone failed after earlier ones. test_forecast_door left the store-history knob on, so the plain
+# default output stream carried swdnb and the ArWen history snapshot asked its stub for a cloud selection;
+# test_engine_route_multihost left the halo transport on nccl, so a shared-memory rank test took the NCCL bootstrap;
+# test_derived_species_row left mp_tempo@900 registered, so the selector lookup and the frame labels met a row their
+# tests never made. tests/test_run_state_restored.py pins the restore.
+# The compiles' memory budget is the same kind of state (20 Dec 2026): a gfs_v17 door test left its run's price in
+# woof.hex.compile_memory, and the compile pool's default read 2 workers where 8 were due.
+# (WOOF) "WOOF_" too: the rename spells the hex knobs WOOF_HEX_*, and with GPUWM_ alone a door's
+# WOOF_HEX_PROCESS_TRANSPORT=nccl outlived its test (tests/test_run_state_restored.py)
+_RUN_KNOB_PREFIXES = ("GPUWM_", "WOOF_", "NCCL_", "BINDER_", "HEX_")
+_RUN_KNOB_NAMES = ("CUDA_VISIBLE_DEVICES",)
+_DOOR_HISTORY_KNOBS = ("WOOF_HEX_STORE_HISTORY", "WOOF_HEX_HISTORY_FIELDS")
+
+
+def _run_knobs() -> dict[str, str]:
+    return {name: value for name, value in os.environ.items()
+            if name.startswith(_RUN_KNOB_PREFIXES) or name in _RUN_KNOB_NAMES}
+
+
+@pytest.fixture(autouse=True)
+def _process_run_state_restored():
+    knobs = _run_knobs()
+    # Each test also starts without the history knobs the forecast door writes for its route (woof.hex.store_history),
+    # whatever the runner's environment holds; they come back after it with the rest.
+    for name in _DOOR_HISTORY_KNOBS:
+        os.environ.pop(name, None)
+    from woof.hex import species_row
+    engine_rows = dict(species_row._ENGINE_ROWS)
+    from woof.hex import compile_memory
+    compile_state = [(held, dict(held)) for held in (compile_memory._held_for_run, compile_memory._shared_by)]
+    numerics_state = _numerics_state()
+    yield
+    for held, before in compile_state:
+        held.update(before)
+    for name in set(_run_knobs()) - set(knobs):
+        os.environ.pop(name, None)
+    for name, value in knobs.items():
+        if os.environ.get(name) != value:
+            os.environ[name] = value
+    if species_row._ENGINE_ROWS != engine_rows:
+        species_row._ENGINE_ROWS.clear()
+        species_row._ENGINE_ROWS.update(engine_rows)
+    _restore_numerics_state(numerics_state)
+
+
+# The process numerics mode of woof.hex.numerics and of the engine (woof.numerics) is module state, not environment:
+# THE BREAKAGE THIS PREVENTS (hex 0.7.7 fold, G0 on the installed pair): since hex asks the engine to agree on one
+# mode per process (numerics._check_engine -> woof.numerics.select), the engine mode bound strict by the battery's
+# first compile (GPUWM_NUMERICS=strict above) refused every later fast test in the same worker with "process numerics
+# is already strict; requested fast needs a fresh process" (shortwave dispatch, GF compile cache, FCT replay, the fast
+# front door), and the global door priced a gfs_v17 card under the wrong mode, depending only on test order. Each
+# test starts with the engine mode unbound, as in a fresh process (it is read from the environment at the first
+# compile), and ends with the numerics state it found.
+def _numerics_state():
+    from woof.hex import numerics as hex_numerics
+    try:
+        from woof import numerics as engine_numerics
+    except ModuleNotFoundError:
+        engine_numerics = None
+    state = (hex_numerics._mode, hex_numerics._bound,
+             engine_numerics, None if engine_numerics is None else getattr(engine_numerics, "_mode", None))
+    if engine_numerics is not None and hasattr(engine_numerics, "_mode"):
+        engine_numerics._mode = None
+    return state
+
+
+def _restore_numerics_state(state):
+    from woof.hex import numerics as hex_numerics
+    hex_numerics._mode, hex_numerics._bound = state[0], state[1]
+    if state[2] is not None and hasattr(state[2], "_mode"):
+        state[2]._mode = state[3]
 
 
 @pytest.fixture
@@ -154,6 +248,83 @@ def _pinned_lane_names_its_versions(request):
         return
     with pinned_lane():
         yield
+
+
+def _cupy_installed() -> bool:
+    try:
+        return importlib.util.find_spec("cupy") is not None
+    except Exception:
+        return False
+
+
+CUPY_INSTALLED = _cupy_installed()
+_SKIPPED_FOR_THE_ABSENT_DEVICE_STACK: list[str] = []
+_SEAM_NOT_IMPORTABLE = "generic column seam could not be imported in this process"
+
+
+def _the_absent_device_stack(error: BaseException) -> str | None:
+    """Why this failure is only the absent cupy, or None for every other failure.
+
+    Two exact shapes, each of which names what is missing: a ``ModuleNotFoundError`` for ``cupy`` itself (an engine
+    function importing the device module when it is called), and the door's ``PhysicsSelectionRefusal`` saying that
+    the engine's generic column seam could not be imported here (that module imports cupy).  Anything else, from any
+    test, is raised unchanged.
+    """
+    if isinstance(error, ModuleNotFoundError):
+        if (error.name or "").split(".")[0] == "cupy":
+            return "imports cupy when it is called"
+        return None
+    if type(error).__name__ == "PhysicsSelectionRefusal" and _SEAM_NOT_IMPORTABLE in str(error):
+        return "needs the generic column seam, which imports the device stack"
+    return None
+
+
+def _skip_for_the_absent_device_stack(item, error: BaseException) -> None:
+    if CUPY_INSTALLED:
+        return
+    why = _the_absent_device_stack(error)
+    if why is None:
+        return
+    _SKIPPED_FOR_THE_ABSENT_DEVICE_STACK.append(item.nodeid)
+    pytest.skip(f"no cupy in this install; this test opens no device but {why}")
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_setup(item):
+    """A fixture reaching the absent cupy skips by name, as the call hook below does."""
+    try:
+        return (yield)
+    except BaseException as error:
+        _skip_for_the_absent_device_stack(item, error)
+        raise
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item):
+    """A test that is not marked ``gpu`` (it opens no device) but reaches cupy only through a lazy import skips.
+
+    Where cupy is installed every condition is false and the failure is raised unchanged; the skips are counted in
+    the terminal summary, never silent.
+    """
+    try:
+        return (yield)
+    except BaseException as error:
+        _skip_for_the_absent_device_stack(item, error)
+        raise
+
+
+def pytest_terminal_summary(terminalreporter) -> None:
+    """One line when the run was asked for other numerics than the strict set above."""
+    if _SKIPPED_FOR_THE_ABSENT_DEVICE_STACK:
+        terminalreporter.write_sep(
+            "=", f"{len(_SKIPPED_FOR_THE_ABSENT_DEVICE_STACK)} test(s) skipped at call for the absent cupy")
+        for node in _SKIPPED_FOR_THE_ABSENT_DEVICE_STACK:
+            terminalreporter.write_line(f"  {node}")
+    if _NUMERICS_OVERRIDDEN:
+        terminalreporter.write_sep("=", "these tests ran in STRICT numerics")
+        terminalreporter.write_line(
+            f"  components/hex/tests/conftest.py overrides {', '.join(_NUMERICS_OVERRIDDEN)}. "
+            "A test of the fast route selects it itself (test_numerics.py).")
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -213,8 +384,13 @@ def _cupy_scope(source: str) -> tuple[bool, frozenset[str]]:
 
     functions: set[str] = set()
     for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and _touches(node):
-            functions.add(node.name)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            # Some device tests reach CUDA through a helper. Their explicit
+            # ownership check must still put them on the gpu selector.
+            owned = any(isinstance(part, ast.Constant) and part.value == "HEX_TEST_CUDA"
+                        for decorator in node.decorator_list for part in ast.walk(decorator))
+            if owned or _touches(node):
+                functions.add(node.name)
     return whole_module, frozenset(functions)
 
 
@@ -261,7 +437,11 @@ def receipts_carried() -> bool:
 
     if not RECEIPTS.is_dir():
         return False
-    return any(entry.name != RECEIPT_POINTER for entry in RECEIPTS.iterdir())
+    # A receipt is a directory (evidence/<campaign>/...).  Loose files beside
+    # the pointer, such as the fork's option-matrix JSON records, are not
+    # receipts: counting them made a tree with none run every receipt test
+    # and fail on the first missing path.
+    return any(entry.is_dir() for entry in RECEIPTS.iterdir())
 
 
 RECEIPTS_ABSENT_REASON = (
@@ -492,10 +672,14 @@ _NOT_CARRIED_FILES = {
     "test_s2s_renderer_packaging.py": "gpuwm-hex's setup.py",
     "test_gpmetis_bundled.py": "gpuwm-hex's vendored METIS sources (third_party/); hex_gpmetis ships prebuilt",
     "test_repin_source_tables.py": "gpuwm-hex's repository layout, where its repin tool runs",
+    "test_no_woof_module_imports.py": "a rule of gpuwm-hex's own package, which must not import WOOF; here it is WOOF's",
 }
 _NOT_CARRIED_TESTS = {
     "test_engine_bridges_bundled.py::test_source_prebuilts_match_this_tree_so_publish_can_build":
         "gpuwm-hex's engine-patches/",
+    "test_engine_bridges_bundled.py::test_pinned_chemistry_converter_provenance_is_the_trees":
+        "gpuwm-hex's engine-patches/ (the converter's provenance hashes its chemistry, HAILCAST, globe-line and "
+        "levels-winds patches)",
     "test_netcdf_copy_packaged.py::test_the_sdist_carries_the_copier_crate_and_not_its_build_output":
         "gpuwm-hex's MANIFEST.in and rust/netcdf-copy",
     "test_netcdf_copy_packaged.py::test_the_wheel_build_installs_the_copier_into_libexec": "gpuwm-hex's setup.py",
@@ -511,6 +695,9 @@ _NOT_CARRIED_TESTS = {
     "test_physics_route_resources.py::test_the_pool_transport_takes_the_cpus_it_may_use":
         "gpuwm-hex's rust/physics-pool crate",
     "test_libm_batch_packaged.py::test_setup_names_the_bridge_by_the_runtime_source_key": "gpuwm-hex's setup.py",
+    "test_engine_support.py::test_the_minimum_the_range_and_the_list_agree": "gpuwm-hex's dependency on a gpuwm package",
+    "test_engine_support.py::test_the_pages_quote_the_sentence": "gpuwm-hex's dependency on a gpuwm package",
+    "test_engine_support.py::test_the_manual_quotes_the_feature_table": "gpuwm-hex's dependency on a gpuwm package",
 }
 #: a fixture that loads gpuwm-hex's setup.py
 _NOT_CARRIED_FIXTURES = {"hexsetup": "gpuwm-hex's setup.py"}
@@ -527,3 +714,34 @@ def _not_carried_folded(item: pytest.Item) -> str | None:
             or next((why for name, why in _NOT_CARRIED_FIXTURES.items()
                      if name in getattr(item, "fixturenames", ())), None))
     return None if what is None else f"{NOT_CARRIED_FOLDED}: {what}"
+
+
+@pytest.fixture(scope="module")
+def cpu_adjoint_imports():
+    """Permit the CPU adjoint doubles to load before replacing the array backend.
+
+    The gather and tape modules import CuPy even on the CPU leg. Do not
+    let this import (or modules retaining it) survive into another test.
+    """
+    import importlib.util
+    import sys
+    import numpy as np
+
+    if importlib.util.find_spec("cupy") is not None:
+        yield
+        return
+
+    before = set(sys.modules)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setitem(sys.modules, "cupy", np)
+        try:
+            yield
+        finally:
+            for name in sorted(set(sys.modules) - before, reverse=True):
+                if not name.startswith("woof.hex."):
+                    continue
+                module = sys.modules.pop(name)
+                parent, _, key = name.rpartition(".")
+                package = sys.modules.get(parent)
+                if package and vars(package).get(key) is module:
+                    delattr(package, key)

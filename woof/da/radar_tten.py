@@ -126,8 +126,14 @@ What is deliberately not here
 -----------------------------
 No NumPy implementation and no host fallback: without a CUDA device the
 builder refuses.  A second implementation would be a second authority for
-the same numbers.  The lightning proxy (``convert_lghtn2ref``) is not
-ported because the tree has no lightning reader.
+the same numbers.  GSI's lightning proxy (``convert_lghtn2ref``) is not in
+the default build: GSI's ``gsdcloud`` source is LGPL-3.0, so its exact port
+is the ``gsi_lightning`` opt-in (``optional/gsi_lightning``,
+``WOOF_ENABLE_GSI_LIGHTNING=1``), which writes heating windows this module
+reads like any other (their receipts say ``cone_filled``, and
+:func:`build_tendency` then skips the cone fill, GSI's order).  The default
+build takes lightning through Fierro-style moisture nudging and pseudo-RH
+observations (:mod:`woof.da.lightning`, docs/lightning-da.md).
 """
 
 from __future__ import annotations
@@ -898,7 +904,7 @@ extern "C" __global__ void lhn_apply(
         const float* __restrict__ rainncv, const float dt,
         const float alpha_min, const float alpha_max, const float threshold,
         const float cap_k_per_s, const int thb_full, const int ring,
-        unsigned long long* __restrict__ counts,
+        unsigned int* __restrict__ counts,
         const int nz, const int ny, const int nx) {
     // The model's own microphysics heating at this step, scaled by the
     // ratio of observed to model surface rain rate, in heating points
@@ -935,7 +941,7 @@ extern "C" __global__ void lhn_apply(
     const float t_new = (base + thp[idx] + inc) * exner;
     qv[idx] = qv[idx] * (lhn_qsat(t_new, p[idx]) / lhn_qsat(t_old, p[idx]));
     thp[idx] = thp[idx] + inc;
-    atomicAdd(&counts[inc > 0.0f ? 0 : 1], 1ULL);
+    atomicAdd(&counts[inc > 0.0f ? 0 : 1], 1u);  // 32-bit: Metal has no 64-bit atomic add
 }
 """
 
@@ -1157,7 +1163,7 @@ def _smooth_pass(src, dst, weight):
 
 def build_tendency(ref, theta, pressure_hpa, qv, height_agl_m,
                    config: RadarTtenConfig | None = None, *,
-                   intermediates: dict | None = None):
+                   intermediates: dict | None = None, cone: bool = True):
     """One tendency slot from reflectivity and a background.
 
     All five inputs are float32 device volumes ``(nz, ny, nx)``:
@@ -1179,6 +1185,13 @@ def build_tendency(ref, theta, pressure_hpa, qv, height_agl_m,
     ``radar_ref2tten``.  ``intermediates``, when given, receives the
     boundary-layer top and the cone-filled reflectivity (device arrays), for
     the oracle comparison.
+
+    ``cone=False`` skips the cone fill: ``ref`` is already the field NOAA
+    hands ``radar_ref2tten``, after ``build_missing_REFcone``.  That is a
+    window whose receipt says ``cone_filled`` -- GSI's lightning proxy,
+    which GSI merges after the cone fill (``gsdcloudanalysis.F90:688-699``),
+    written by the ``gsi_lightning`` opt-in.  The boundary-layer top is
+    computed either way; the tendency reads it.
     """
     cp = _require_device()
     cfg = RadarTtenConfig() if config is None else config
@@ -1194,7 +1207,7 @@ def build_tendency(ref, theta, pressure_hpa, qv, height_agl_m,
     dims = (np.int32(nz), np.int32(ny), np.int32(nx))
 
     pblh = pbl_height(qv, theta)
-    refc = cone_fill(ref, height_agl_m, pblh)
+    refc = cone_fill(ref, height_agl_m, pblh) if cone else ref.copy()
     if intermediates is not None:
         intermediates["pblh"] = pblh
         intermediates["ref_cone"] = refc
@@ -1252,6 +1265,8 @@ def build_tendency(ref, theta, pressure_hpa, qv, height_agl_m,
     receipt["boundary_layer_top_level"] = {
         "min": float(pblh.min()), "max": float(pblh.max())}
     receipt["cone_changed_points"] = int(cp.count_nonzero(refc != ref))
+    if not cone:
+        receipt["cone_fill"] = "skipped: the window is already cone-filled"
     receipt["pbl_extended_columns"] = int(cp.count_nonzero(extended))
     receipt["suppression"] = suppression_receipt(slot, refc, cfg)
     receipt["config"] = config_record(cfg)
@@ -1426,6 +1441,46 @@ def reflectivity_from_document(document, *, z_source: str = "z_obs"):
     return ref, provenance
 
 
+@lru_cache(maxsize=None)
+def _theta_m_kernel(name: str):
+    """Dry theta of a state that carries moist theta, and the way back."""
+    cp = _require_device()
+    if name == "dry":
+        return cp.ElementwiseKernel(
+            "float32 base, float32 carried, float32 vapour, float32 ratio", "float32 dry",
+            "dry = __fdiv_rn(__fadd_rn(base, carried), __fadd_rn(1.0f, __fmul_rn(ratio, vapour)));",
+            "gpuwm_radar_dry_theta")
+    # A cell whose carried word already reads back as ``dry`` was not touched and keeps its bits.
+    return cp.ElementwiseKernel(
+        "float32 dry, float32 base, float32 vapour, float32 ratio", "float32 carried",
+        """
+        const float factor = __fadd_rn(1.0f, __fmul_rn(ratio, vapour));
+        if (__fdiv_rn(__fadd_rn(base, carried), factor) != dry)
+            carried = __fsub_rn(__fmul_rn(dry, factor), base);
+        """, "gpuwm_radar_moist_theta")
+
+
+def _carries_moist_theta(state) -> bool:
+    return bool(getattr(state, "use_theta_m", 0)) and getattr(state, "qv", None) is not None
+
+
+def _base_theta(state):
+    return state.thb if state.thb.ndim == 3 else state.thb[:, None, None]
+
+
+def _dry_theta(state, out):
+    """Full dry theta into ``out``: what a heating rate in K/s is added to."""
+    from woof.core import constants as c
+    _theta_m_kernel("dry")(_base_theta(state), state.thp, state.qv, np.float32(c.RVOVRD), out)
+    return out
+
+
+def _write_dry_theta(state, dry) -> None:
+    """Put ``dry`` back into the moist prognostic at the state's present vapour."""
+    from woof.core import constants as c
+    _theta_m_kernel("moist")(dry, _base_theta(state), state.qv, np.float32(c.RVOVRD), state.thp)
+
+
 def background_from_state(state) -> dict:
     """The builder's background from a live model state, on the device.
 
@@ -1461,6 +1516,8 @@ def background_from_state(state) -> dict:
              np.float32(c.G), np.int32(1 if thb.ndim == 3 else 0),
              np.int32(1 if phb.ndim == 3 else 0),
              np.int32(nz), np.int32(ny * nx)))
+    if _carries_moist_theta(state):
+        _dry_theta(state, theta)
     return {"theta": theta, "pressure_hpa": p_hpa,
             "qv": cp.ascontiguousarray(state.qv), "height_agl_m": h_agl}
 
@@ -1727,7 +1784,10 @@ class RadarTtenForcing:
         if self._inactive:
             self._pending = -1
             return
-        cp.copyto(self._theta_before, state.thp)
+        if _carries_moist_theta(state):
+            _dry_theta(state, self._theta_before)
+        else:
+            cp.copyto(self._theta_before, state.thp)
         self._pending = self.slot_index()
 
     def after_microphysics(self, state, cfg, dt: float, *,
@@ -1751,12 +1811,18 @@ class RadarTtenForcing:
             nz, ny, nx = self.shape
             j0, i0, gny, gnx = (self.extent if self.extent is not None
                                 else (0, 0, ny, nx))
+            # The rate is a dry theta rate: under moist theta it is added to dry theta, and the
+            # prognostic is formed again with the vapour the scheme left.
+            moist = _carries_moist_theta(state)
+            theta = _dry_theta(state, state.scratch(self.shape, "mp_th")) if moist else state.thp
             _launch("rtt_apply", self._theta_before.size,
-                    (state.thp, self._theta_before, self.slots[index],
+                    (theta, self._theta_before, self.slots[index],
                      np.float32(dt), np.int32(max(int(ring_width), 0)),
                      np.int32(nz), np.int32(ny), np.int32(nx),
                      np.int32(j0), np.int32(i0), np.int32(gny),
                      np.int32(gnx)))
+            if moist:
+                _write_dry_theta(state, theta)
             self.calls_by_slot[index] += 1
         else:
             self.calls_skipped_no_mp_heating += 1
@@ -2081,7 +2147,10 @@ class LatentHeatNudging:
         self.mp_tend_lim = None
         self.case_mp_tend_lim = None
         self._theta_before = cp.empty(self.shape, dtype=np.float32)
+        # one launch counts into 32 bits (at most nz*ny*nx points; Metal has
+        # no 64-bit atomic add), then adds into the run's 64-bit totals
         self._counts = cp.zeros(2, dtype=np.uint64)
+        self._step_counts = cp.zeros(2, dtype=np.uint32)
         self._pending = None
 
     minutes = RadarTtenForcing.minutes
@@ -2112,16 +2181,27 @@ class LatentHeatNudging:
             nz, ny, nx = self.shape
             c = self.config
             thb = state.thb
+            theta = state.thp
+            moist = _carries_moist_theta(state)
+            if moist:
+                # Full dry theta over a zero base: the scheme's own heating and the temperature
+                # are dry, and the prognostic is formed again with the rescaled vapour.
+                theta = _dry_theta(state, state.scratch(self.shape, "mp_th"))
+                thb = _require_device().zeros(nz, dtype=np.float32)
             _launch("lhn_apply", self._theta_before.size,
-                    (state.thp, self._theta_before, state.qv,
+                    (theta, self._theta_before, state.qv,
                      _require_device().ascontiguousarray(thb), state.p,
                      self.rates[index], state.scratch((ny, nx), "mp_rainncv"),
                      np.float32(dt), np.float32(c.alpha_min),
                      np.float32(c.alpha_max), np.float32(c.threshold_mm_h),
                      np.float32(c.cap_k_per_h / 3600.0),
                      np.int32(1 if thb.ndim == 3 else 0),
-                     np.int32(max(int(ring_width), 0)), self._counts,
+                     np.int32(max(int(ring_width), 0)), self._step_counts,
                      np.int32(nz), np.int32(ny), np.int32(nx)))
+            self._counts += self._step_counts.astype(np.uint64)
+            self._step_counts.fill(0)
+            if moist:
+                _write_dry_theta(state, theta)
             self.calls_by_slot[index] += 1
         else:
             self.calls_skipped_no_mp_heating += 1

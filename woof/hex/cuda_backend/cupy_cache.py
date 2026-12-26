@@ -27,6 +27,7 @@ def bind(directory) -> None:
     compiler = _compiler()
     if compiler is None:
         return
+    install_nvrtc_compile_flock(compiler)
     from cupy.cuda._compiler_cache import DiskKernelCacheBackend
     backend = getattr(compiler, "_kernel_cache_backend", None)
     if type(backend) is not DiskKernelCacheBackend or getattr(backend, "_cache_dir", None) == directory:
@@ -82,3 +83,81 @@ def forecast_directory(scratch):
         # A read-only box root must not stop a forecast that can write its own scratch.
         return scratch
     return shared
+
+
+# Per-module POSIX flock guard around CuPy's disk-cached NVRTC compilation.
+# Prevents CUDA 13.2 multi-rank cold-compile SameHostCompileMismatch where concurrent
+# ranks compile identical source/flags into slightly different cubin bytes: rank 0
+# compiles once under flock and peer ranks immediately hit the identical disk entry.
+_FLOCK_MARK = "_hexcore_nvrtc_flock_wrapped"
+_FLOCK_ENV = "WOOF_HEX_NVRTC_FLOCK"
+_FLOCK_WHAT = "a kernel module"
+
+
+def _held_locks() -> dict:
+    """The kernel locks this thread holds (:func:`woof.hex.kernel_cache_lock.mine`)."""
+    from ..kernel_cache_lock import mine
+    return mine()
+
+
+@contextmanager
+def _nvrtc_module_flock(cache_dir: str | None, key_parts: tuple):
+    """Hold one module's lock inside ``cache_dir/.nvrtc_locks``, against other processes and threads.
+
+    A thread that holds it already goes straight on: CuPy's compile entry is wrapped at more than one
+    layer.  The wait for another holder has an end, and the lock of a run that ended or stopped is taken
+    over (:mod:`woof.hex.kernel_cache_lock`).
+    """
+    if os.environ.get(_FLOCK_ENV, "1").strip().lower() in {"0", "false", "no", "off"}:
+        yield
+        return
+    if not cache_dir:
+        yield
+        return
+    import hashlib
+    h = hashlib.sha256()
+    for part in key_parts:
+        if isinstance(part, bytes):
+            h.update(part)
+        else:
+            h.update(repr(part).encode("utf-8", errors="replace"))
+        h.update(b"\0")
+    digest = h.hexdigest()[:24]
+    lock_path = os.path.abspath(os.path.join(str(cache_dir), ".nvrtc_locks", f"{digest}.lock"))
+    from ..kernel_cache_lock import held
+    with held(lock_path, _FLOCK_WHAT):
+        yield
+
+
+def install_nvrtc_compile_flock(compiler=None) -> bool:
+    """Idempotently wrap CuPy's disk-cached module compile entry with a per-module flock."""
+    if os.environ.get(_FLOCK_ENV, "1").strip().lower() in {"0", "false", "no", "off"}:
+        return False
+    if compiler is None:
+        compiler = _compiler()
+    if compiler is None:
+        return False
+    installed_any = False
+    for attr in ("_compile_with_cache_cuda", "_compile_module_with_cache"):
+        orig = getattr(compiler, attr, None)
+        if not callable(orig) or getattr(orig, _FLOCK_MARK, False):
+            continue
+
+        def _make_wrapper(fn, fn_name):
+            def _wrapped(*args, **kwargs):
+                cdir = kwargs.get("cache_dir") or os.environ.get("CUPY_CACHE_DIR")
+                if not cdir:
+                    backend = getattr(compiler, "_kernel_cache_backend", None)
+                    cdir = getattr(backend, "_cache_dir", None)
+                src = args[0] if args else kwargs.get("source", "")
+                opts = args[1] if len(args) > 1 else kwargs.get("options", ())
+                arch = args[2] if len(args) > 2 else kwargs.get("arch", "")
+                with _nvrtc_module_flock(cdir, (src, tuple(opts) if isinstance(opts, (list, tuple)) else opts, arch)):
+                    return fn(*args, **kwargs)
+            setattr(_wrapped, _FLOCK_MARK, True)
+            _wrapped.__wrapped__ = fn
+            return _wrapped
+
+        setattr(compiler, attr, _make_wrapper(orig, attr))
+        installed_any = True
+    return installed_any

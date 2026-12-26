@@ -381,6 +381,9 @@ def fast(monkeypatch):
     """Fast numerics for this test (the battery runs strict)."""
     from woof import numerics
     monkeypatch.setattr(numerics, "_mode", "fast")
+    # GPUWM_WRF_EXACT=1 (the exact gate pass) adds --fmad=false through woof.wrf_exact.effective_options, so every
+    # unit is uncontracted there by design; these tests are about fast numerics' default contraction.
+    monkeypatch.delenv("GPUWM_WRF_EXACT", raising=False)
 
 
 def test_a_registered_source_never_contracts(fast):
@@ -410,6 +413,44 @@ def test_the_hex_lane_prepares_mpas_to_physics_uncontracted(cp, fast, monkeypatc
     options = hex_numerics.FAST_KERNEL_BASE
     assert not loader.contracts(options, _CUDA_SOURCE)
     assert "fp contract(fast)" not in loader.translate_unit("prep", _CUDA_SOURCE, options=options).msl
+
+
+def test_the_rrfs_route_prepares_mpas_to_physics_uncontracted(cp, fast, monkeypatch):
+    """The RRFS (hrrrv5) route compiles the preparation through
+    StrictPhysicsKernelCache, which binds the common carrier maths into the
+    source.  The bound text was not registered, so it contracted and
+    validate_prep_v841_f32 refused every hrrrv5 forecast's first step on Metal
+    (WOOF-RDA's fast engine)."""
+    from woof.backend.metal import loader
+    from woof.hex import metal_lane
+    from woof.hex import numerics as hex_numerics
+    from woof.hex.cuda_physics_prep_v841 import _CUDA_SOURCE
+    from woof.hex.mpasphys.math_v842 import bind_common_carrier_math
+    from woof.hex.mpasphys.rrfs.driver_rrfs import StrictPhysicsKernelCache
+    monkeypatch.delenv("WOOF_HEX_METAL", raising=False)     # the default on mlx
+    monkeypatch.delenv("GPUWM_FWD_SPEED", raising=False)
+    assert metal_lane.install()
+    bound = bind_common_carrier_math(_CUDA_SOURCE)
+    StrictPhysicsKernelCache().raw_kernel("validate_prep_v841_f32", _CUDA_SOURCE,
+                                          module_key="hexcore.cuda_physics_prep_v841")
+    assert not loader.contracts(hex_numerics.FAST_KERNEL_BASE, bound)
+
+
+def test_the_once_per_cell_wind_reconstruction_is_uncontracted_as_the_preparation_is(cp, fast, monkeypatch):
+    """cuda_winds_cell_v841 replaces the preparation's per-level wind kernel (WOOF_HEX_WINDS_CELL_CHECK, on by
+    default) and must write its words.  Its --fmad=false is HIP-only, so on Metal it contracted while the
+    preparation it stands in for did not."""
+    from woof.backend.metal import loader
+    from woof.hex import metal_lane
+    from woof.hex import numerics as hex_numerics
+    from woof.hex.cuda_winds_cell_v841 import _CUDA_SOURCE
+    from woof.hex.mpasphys.math_v842 import bind_common_carrier_math
+    monkeypatch.delenv("WOOF_HEX_METAL", raising=False)     # the default on mlx
+    assert metal_lane.install()
+    assert not loader.contracts(hex_numerics.FAST_KERNEL_BASE, _CUDA_SOURCE)
+    bound = bind_common_carrier_math(_CUDA_SOURCE)
+    loader.uncontracted_derivative(_CUDA_SOURCE, bound)     # as MpasPhysicsKernelCache does
+    assert not loader.contracts(hex_numerics.FAST_KERNEL_BASE, bound)
 
 
 _WSM6_SHAPES = r'''

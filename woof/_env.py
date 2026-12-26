@@ -17,6 +17,8 @@ import os
 
 #: Settings a native program reads under its own name.
 NATIVE_NAMES = frozenset({
+    'GPUWM_ADVECTION_RECIPROCAL',
+    'GPUWM_AD_MODE',
     'GPUWM_AEROSOL_GRID_THREADS',
     'GPUWM_CAM_FAST',
     'GPUWM_CAPTURE_DIR',
@@ -25,12 +27,17 @@ NATIVE_NAMES = frozenset({
     'GPUWM_COLUMN_R8_STRICT',
     'GPUWM_CUB_NAMESPACE',
     'GPUWM_DENG_FAST',
+    'GPUWM_DYCORE_FAST_ACOUSTIC',
+    'GPUWM_DYCORE_FAST_ADVECTION',
+    'GPUWM_DYCORE_FAST_DEFORMATION',
+    'GPUWM_DYCORE_FAST_SLOW',
     'GPUWM_EARTH2_TEST_PYTHON',
     'GPUWM_ENGINE_VERSION',
     'GPUWM_EXTREME_INTERVAL_SECONDS',
     'GPUWM_FETCH_NO_IDLE_CONNECTIONS',
     'GPUWM_FIRE_INDICES_V1',
     'GPUWM_FIRE_OBSERVATIONS',
+    'GPUWM_FWD_SPEED',
     'GPUWM_G4_CORE_LOG10',
     'GPUWM_G4_CORE_LOG10F',
     'GPUWM_GEOG_SEAM_REPAIR',
@@ -75,6 +82,11 @@ NATIVE_NAMES = frozenset({
     'GPUWM_MSKF_FAST',
     'GPUWM_MSKF_NO_AEROSOL',
     'GPUWM_MUTATE_MOIST_N2_FORCE_DRY',
+    'GPUWM_MYNN_RADIATION_CLOUD',
+    'GPUWM_NBM_NOW_UNIX',
+    'GPUWM_NBM_SNOW_RATIO_DIR',
+    'GPUWM_NBM_SNOW_RATIO_WAIT',
+    'GPUWM_NEST_FAST_INTERP',
     'GPUWM_NEXTGEN_RESERVOIRS_CUH',
     'GPUWM_NEXTGEN_RESERVOIR_STRICT',
     'GPUWM_NOAHMP_ATAN_GLIBC243',
@@ -84,13 +96,25 @@ NATIVE_NAMES = frozenset({
     'GPUWM_NO_LOCAL_GPU',
     'GPUWM_NPMATH_SWEEP',
     'GPUWM_NUMERICS',
+    'GPUWM_OPEN_PD_FCT',
     'GPUWM_PORTABLE_LIBM64_CUH',
     'GPUWM_PREPARATION_EOS',
     'GPUWM_PREP_THREADS',
     'GPUWM_QNSE_STRICT',
+    'GPUWM_RAIN_RELOCATION_CARRY',
+    'GPUWM_RAIN_RELOCATION_CARRY_000',
+    'GPUWM_RAIN_RELOCATION_CARRY_0001',
     'GPUWM_REFC_NOTE',
+    'GPUWM_REMAP_CACHE',
+    'GPUWM_REMAP_CACHE_DIR',
     'GPUWM_RENDER_NETCDF4_DEFLATE',
+    'GPUWM_RETAIN_SUBNORMALS',
+    'GPUWM_RRTMGP_FAST_FLOAT',
+    'GPUWM_RRTMG_FAST',
+    'GPUWM_RUC_CANOPY_DRIP',
+    'GPUWM_RUC_SNOW_CLOSURE',
     'GPUWM_RUC_SNOW_V461',
+    'GPUWM_RW_FETCH',
     'GPUWM_RW_ZARR_WHOLE_CHUNKS',
     'GPUWM_RW_ZARR_WORKERS',
     'GPUWM_SATMEDMF_HOST',
@@ -103,6 +127,7 @@ NATIVE_NAMES = frozenset({
     'GPUWM_SLAB_STRICT',
     'GPUWM_SMAG_DIRECT_W_REFERENCE',
     'GPUWM_SMAG_INDEX32',
+    'GPUWM_SMAG_W_STRESS_CACHE',
     'GPUWM_SNOW_SINCE',
     'GPUWM_SNOW_WRF461',
     'GPUWM_SOILPROP_WRF461',
@@ -111,6 +136,7 @@ NATIVE_NAMES = frozenset({
     'GPUWM_STATIC_PARITY_GEOG',
     'GPUWM_STATIC_SEAM_PANIC_CHILD',
     'GPUWM_STATIC_WPS32_OUTPUT',
+    'GPUWM_STRICT',
     'GPUWM_TERRAIN_AUTHORITY',
     'GPUWM_TERRAIN_AUTHORITY_SHA256',
     'GPUWM_TERRAIN_POLICY',
@@ -138,6 +164,22 @@ NATIVE_NAMES = frozenset({
     'GPUWM_WRF_GLIBC',
 })
 
+#: Settings hex's compiled helpers read under their GPUWM_HEX_ name, which the folded Python reads as WOOF_HEX_: the
+#: history writer's O_DIRECT driver (libhex_history_deflate.so) and the physics pool reader (rw_mpas_physics_pool).
+#: The helpers ship built in the hex helper archive, so the rename never read their sources and NATIVE_NAMES lacks
+#: them.  THE BREAKAGE: WOOF_HEX_HISTORY_DIRECT_QUEUE_MIB=8 never reached the driver, which kept its 1024 MiB pool
+#: (components/hex/tests/test_history_direct.py: a 92 MiB peak against the 8 MiB asked for).  apply() copies each
+#: WOOF_HEX_ setting onto the name the helper reads; an old GPUWM_HEX_ spelling reaches the Python side as before.
+HEX_NATIVE_NAMES = frozenset({
+    'GPUWM_HEX_HISTORY_DIRECT_EXTEND_MIB',
+    'GPUWM_HEX_HISTORY_DIRECT_MIN_KIB',
+    'GPUWM_HEX_HISTORY_DIRECT_QUEUE_MIB',
+    'GPUWM_HEX_HISTORY_DIRECT_SMALL_MIB',
+    'GPUWM_HEX_HISTORY_DIRECT_WRITES',
+    'GPUWM_HEX_POOL_DIRECT_READS',
+    'GPUWM_HEX_POOL_FIELD_THREADS',
+})
+
 _OLD, _NEW = "GPUWM_", "WOOF_"
 
 
@@ -149,7 +191,7 @@ def apply(environ=None) -> None:
         env.setdefault(_NEW + key[len(_OLD):], env[key])
     for key in [k for k in env if k.startswith("HEXCORE_")]:
         env.setdefault(_NEW + "HEX_" + key[len("HEXCORE_"):], env[key])
-    for name in NATIVE_NAMES:
+    for name in NATIVE_NAMES | HEX_NATIVE_NAMES:
         twin = _NEW + name[len(_OLD):]
         if twin in env:
             env[name] = env[twin]

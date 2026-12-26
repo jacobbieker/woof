@@ -41,13 +41,13 @@ def _burn_system(seconds, name=None):
     if name is not None:
         _name_thread(name)
     # Reading /dev/zero is the kernel filling this process's buffer: its time is system time.
-    # (WOOF 1.1.7) the thread burns `seconds` of its own CPU time, not of wall time.  THE BREAKAGE: on a loaded
-    # host (the suite's 18 workers beside other jobs) a 0.6 s wall-clock burn got 0.18 s of CPU, and the test read the
-    # missing 0.02 s as lost time (three suite runs of the 1.1.7 cut; green alone).
     fd = os.open("/dev/zero", os.O_RDONLY)
     try:
+        # Burn until this thread has spent the CPU time asked for, not for a wall-clock span: on a
+        # loaded host a wall-clock span can give the thread a fraction of it (0.08 s of 0.6 s seen).
         end = time.thread_time() + seconds
-        while time.thread_time() < end:
+        cap = time.monotonic() + 30 * seconds
+        while time.thread_time() < end and time.monotonic() < cap:
             os.read(fd, 1 << 20)
     finally:
         os.close(fd)
@@ -81,11 +81,12 @@ def test_system_time_is_attributed_to_the_thread_that_spent_it():
     worker.start()
     worker.join()
     keeper = threading.Event()
-    burnt = threading.Event()
-    # (WOOF 1.1.7) the window is read once the live thread has burnt, not after a fixed sleep
-    alive = threading.Thread(target=lambda: (_burn_system(0.4, "hex-live-burner_7"), burnt.set(), keeper.wait()))
+    burned = threading.Event()
+    alive = threading.Thread(target=lambda: (_burn_system(0.4, "hex-live-burner_7"), burned.set(), keeper.wait()))
     alive.start()
-    assert burnt.wait(60)
+    # Wait for the burn itself, not a wall-clock span: on a loaded host (the CPU battery with 12 workers, load 70 on
+    # 24 cores) 0.6 s of wall time gave the live thread 0.06 s of its 0.4 s, and the window read it short.
+    assert burned.wait(60)
     try:
         windows = rp.cpu_windows()
     finally:

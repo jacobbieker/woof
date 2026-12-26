@@ -136,9 +136,6 @@ IMPLEMENTED: dict[str, dict] = {
        for key,value in dict(td_turbgridid=-1,td_hubheight=100.,td_diameter=60.,td_stdthrcoef=.158,
            td_cutinspeed=4.,td_cutoutspeed=27.,td_power=2.,td_turbpercell=1.,td_ewfx=0,
            td_ewfy=0,td_pwfx=1,td_pwfy=1).items()},
-    "windfarm_opt": {"type":"integer", "enum":[0,1,2], "default":0,
-        "per_domain":True,"component_id":"pbl","consuming_read":"woof/namelist_import.py",
-        "description":"Native WRF wind farm: off, Fitch or MAV. MAV is a named opt-in: measured forecast hook cost 2.044114x Fitch on the retained eight-turbine case; added native wake quadratures are profiled. See docs/wind-farms.md."},
     "windfarm_induction": {"type":"integer", "enum":[-1,0,1], "default":-1,
         "per_domain":False,"component_id":"pbl","consuming_read":"woof/core/wind_farm.py",
         "description":"WRF Fitch two-pass axial induction correction; -1 (default) takes the selected Fitch pin's Registry default (windfarm_fitch_version wrf_471 resolves 0, wrf_480 resolves 1, as WRF v4.8.0 runs it); 0 and 1 choose explicitly. Measured 1.28x Fitch cost with it on."},
@@ -172,10 +169,15 @@ IMPLEMENTED: dict[str, dict] = {
                      "identity. Changing generation changes tendencies and is "
                      "refused on restart."]},
     "ntu_version": {
-        "type": "string", "enum": ["wrf_480", "wrf_471"], "default": "wrf_480",
+        "type": "string", "enum": ["wrf_481", "wrf_480", "wrf_471"], "default": "wrf_481",
         "component_id": "microphysics", "read_when": {"mp_physics": 56},
         "consuming_read": "woof/core/ntu.py",
-        "warnings": ["wrf_480 is WRF 4.8.0's NTU: the rain-graupel collection "
+        "warnings": ["wrf_481 is WRF 4.8.1's NTU: every GAMLN call is the "
+                     "LOG_GAMMA intrinsic (the correctly rounded lgammaf of the "
+                     "glibc >= 2.43 referee), and MP_NTU's own DBZM is REFL_10CM "
+                     "on history steps; its effective radii stay unwritten, as "
+                     "in WRF (module_physics_init does not set has_reqc for NTU). "
+                     "wrf_480 is WRF 4.8.0's NTU: the rain-graupel collection "
                      "RATIO is taken after its riming density is set "
                      "(module_mp_ntu.F 4.8.0:5694-5707). wrf_471 reproduces the "
                      "4.7.1 transcription, which reads that density before it is "
@@ -1285,8 +1287,8 @@ TIGHTEN: dict[str, dict] = {
     "maxens2": {"type": "integer", "default": 3, "component_id": "cumulus", "read_when": {"cu_physics": 5}, "inactive_value_policy": "require-default"},
     "maxens3": {"type": "integer", "default": 16, "component_id": "cumulus", "read_when": {"cu_physics": 5}, "inactive_value_policy": "require-default"},
     "ensdim": {"type": "integer", "default": 144, "component_id": "cumulus", "read_when": {"cu_physics": 5}, "inactive_value_policy": "require-default"},
-    "cu_diag": {"type": "integer", "default": 0, "enum": [0, 1], "component_id": "cumulus", "read_when_any": [{"cu_physics": 5}, {"cu_physics": 93}], "inactive_value_policy": "require-default"},
-    "convtrans_avglen_m": {"type": "number", "default": 30.0, "component_id": "cumulus", "read_when_any": [{"cu_physics": 5}, {"cu_physics": 93}, {"cu_physics": 3, "cu_rad_feedback": True}], "inactive_value_policy": "require-default"},
+    "cu_diag": {"type": "integer", "default": 0, "enum": [0, 1], "component_id": "cumulus", "read_when_any": [{"cu_physics": 3}, {"cu_physics": 5}, {"cu_physics": 93}], "inactive_value_policy": "require-default"},
+    "convtrans_avglen_m": {"type": "number", "default": 30.0, "component_id": "cumulus", "read_when_any": [{"cu_physics": 5}, {"cu_physics": 93}, {"cu_physics": 3, "cu_rad_feedback": True}, {"cu_physics": 3, "cu_diag": 1}], "inactive_value_policy": "require-default"},
 }
 
 WRF_TYPE = {"integer": "integer", "real": "number",
@@ -1295,6 +1297,14 @@ WRF_TYPE = {"integer": "integer", "real": "number",
 # Lane K's final ledger for declarations that remain unavailable.  The class
 # is kept beside the blocker so the generated registry and the handoff cannot
 # drift into calling a bounded option branch a new subsystem.
+#: Ledger rows whose key no other table types (the survey journal records them as
+#: implemented, so _unimplemented_specs skips them, and IMPLEMENTED no longer
+#: claims them): WRF's own Registry type.  Breakage it prevents: rebuilding a
+#: release registry (tests/test_ports_rad_regeneration.py, release E) stopped on
+#: "Lane K ledger row 'windfarm_opt' has no typed registry parameter" once
+#: windfarm_opt left IMPLEMENTED for the namelist-only ledger.
+LEDGER_ROW_TYPES: dict[str, str] = {"windfarm_opt": "integer"}
+
 UNIMPLEMENTED_LEDGER: dict[str, tuple[str, str]] = {
     "brcr_ub": (
         "c",
@@ -1406,6 +1416,21 @@ UNIMPLEMENTED_LEDGER: dict[str, tuple[str, str]] = {
         "(the operational HRRR v4.1.21 value). The true get_local_ice_tsk "
         "branch, TSK_ICE = MIN(TSK, 273.15), is not ported and has no WRF "
         "oracle fixture."),
+    # windfarm_opt is WRF's &physics selector, not a woof field: it cited
+    # woof/namelist_import.py as an implemented knob with a default, so plan
+    # review seeded windfarm_opt = 0 into resolved settings and would accept
+    # windfarm_opt = 1 in a plan that nothing then carries to the run
+    # (tools/check_parameter_claims.py: "not a GPUWM configuration field").
+    # The schemes are implemented; the key itself is import-only.
+    "windfarm_opt": (
+        "c",
+        "WRF's &physics wind-farm selector is a namelist-only key: the WRF "
+        "namelist importer reads it and writes the run's own fields rather "
+        "than a RunConfig field of its own. windfarm_opt = 1 imports as "
+        "wind_farms naming the native Fitch turbine file; windfarm_opt = 2 "
+        "imports as wind_farms with wind_farm_scheme = \"mav\". Both Fitch "
+        "and MAV are implemented; a configuration sets wind_farms (and "
+        "wind_farm_scheme), not windfarm_opt. See docs/wind-farms.md."),
     "use_aero_icbc": (
         "c",
         "For components.microphysics.options.thompson-aerosol-mp28, this "
@@ -1423,14 +1448,6 @@ UNIMPLEMENTED_LEDGER: dict[str, tuple[str, str]] = {
         "This selects the vertical injection profile for the biomass-burning "
         "aerosol emissions above. It is a branch inside a subsystem woof "
         "does not have, so there is nothing for it to distribute."),
-    "windfarm_opt": (
-        "c",
-        "WRF's windfarm_opt is a namelist-only spelling: woof/namelist_import.py "
-        "imports windfarm_opt = 1 and 2 as wind_farms (Fitch) and "
-        "wind_farm_scheme = mav rather than a RunConfig field of its own, so "
-        "nothing could carry a value set here. Set wind_farm_scheme and "
-        "wind_farms; the Fitch and MAV wind farms are implemented under MYNN. "
-        "See docs/wind-farms.md."),
 }
 
 NOISE = re.compile(
@@ -6030,6 +6047,15 @@ def _consumer_rows(registry: dict) -> None:
                  source="WRF v4.6.1 run/p3_lookupTable_2.dat-v5.3",
                  note="p3_init reads table 2 for ice-ice collection when nCat > 1 (module_mp_p3.F:474-519)")
     row["asset_requirements"].append(asset)
+    # This option is registered after _shallow_cumulus_constraints has run,
+    # so it states the UW refusal itself (mp_physics 52 is not in
+    # UW_SHALLOW_QI_MP_PHYSICS; validate_run_config refuses it).
+    from woof.config import UW_SHALLOW_QI_MP_PHYSICS
+    if 52 not in UW_SHALLOW_QI_MP_PHYSICS:
+        held = row.setdefault("constraints", {}).setdefault("refused_when", [])
+        rule = _uw_qi_carrier_rule()
+        if rule not in held:
+            held.append(rule)
     options["p3-mp52"] = row
     options["p3-mp50"].get("extensions", {}).get("unported_wrf_siblings", {}).pop("52", None)
     _VERTICAL_BOUND_SOURCES["microphysics"]["p3-mp52"] = ("P3 microphysics", "P3_VERTICAL_LEVEL_BOUNDS")
@@ -6062,6 +6088,24 @@ def _consumer_rows(registry: dict) -> None:
     def selector(option: dict, key: str):
         return option.get("selectors", {}).get(key)
 
+    #: Column ceilings raised since a release, by contract constant: the
+    #: earlier (minimum, maximum) pairs.  3.0.18 (refusal audit rows 25/26):
+    #: Thompson, Thompson aerosol-aware (and its hail form), UDM and RCON
+    #: went from 256 to 1,024 levels.
+    _WIDENED_VERTICAL_BOUNDS = {
+        "THOMPSON_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
+        "THOMPSON_AEROSOL_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
+        "UDM_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
+        "RCON_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
+        # The WSM and WDM families, raised the same way (fork, 1.2.10).
+        "WSM3_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
+        "WSM5_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
+        "WSM6_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
+        "WSM7_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
+        "WDM5_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
+        "WDM6_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
+    }
+
     def bounds_row(component_id: str, option_id: str):
         source = _VERTICAL_BOUND_SOURCES.get(component_id, {}).get(option_id)
         if source is None:
@@ -6084,6 +6128,16 @@ def _consumer_rows(registry: dict) -> None:
         rows["restart_algorithm_identity"] = (
             ci.MICROPHYSICS_ALGORITHM_IDENTITIES[mp])
         rows["vertical_level_bounds"] = bounds_row("microphysics", option_id)
+        widened = _WIDENED_VERTICAL_BOUNDS.get(
+            (rows["vertical_level_bounds"] or {}).get("contract_constant"))
+        if widened:
+            # A raised column ceiling: the bound an earlier release prepared
+            # under, so its preparations still resolve (physics_compat.
+            # physics_selection_differences, vertical_bounds_were_widened).
+            option["compatible_previous_vertical_level_bounds"] = widened
+        else:
+            # An option built as a copy of another one brings its bound along.
+            option.pop("compatible_previous_vertical_level_bounds", None)
         if mp in transition.PORTED_MP_PHYSICS:
             rows["nest_transition"] = {
                 "mixed_edge_ported": True,
@@ -7628,7 +7682,11 @@ def _rrtmg_k(registry):
              'reason':'RRTMG-K radiates the resolved cloud only; the Deng shallow-cumulus cloud merge (shcu_physics=5) is not ported for it.',
              'remedy_label':'Set shcu_physics=0.','remedy_settings':{'shcu_physics':0}},
             {'settings':{'mp_physics':[11,95]},
-             'reason':'RRTMG-K: this microphysics supplies radiation clouds through a path rad_rrtmg_driver is not ported for.'}]},
+             'reason':'RRTMG-K: this microphysics supplies radiation clouds through a path rad_rrtmg_driver is not ported for.',
+             'remedy_label':'Select another microphysics scheme, or another ra_lw_physics/ra_sw_physics pair.'},
+            {'settings':{'mp_physics':_rrtmgk_snowless_microphysics(registry)},
+             'reason':'RRTMG-K runs rad_rrtmg_driver snow-carrying cloud optics (iceflag 5), which this microphysics does not supply: it has no packaged Registry package carrying QS.',
+             'remedy_label':'Select a microphysics scheme that carries QS, or another ra_lw_physics/ra_sw_physics pair.'}]},
         warnings=['Native WRF executes both spectra through LW-14 (rad_rrtmg_driver) and its SW-14 case only adds the shortwave heating; only the 14/14 pair runs.',
                   'Explicit selection only; never a default. The port runs microphysics carrying snow (rad_rrtmg_driver iceflag 5), aer_opt=0, icloud=1 and no subgrid or convective cloud merge; rrtmg_spectral_output is refused.',
                   'ghg_input=1 goes beyond WRF (its rad_rrtmg_driver never reads it): the port then takes CO2, N2O, CH4, CFC-11 and CFC-12 from the CAMtr table at every call, as legacy RRTMG does; ghg_input=0 keeps the driver fixed gases.'],
@@ -7639,6 +7697,26 @@ def _rrtmg_k(registry):
             'outputs':['RTHRATENLW','RTHRATENSW','SWDOWN','GLW','GSW','OLR','COSZEN','CLDFRA','LWUPT','LWUPTC','LWDNT','LWDNTC','LWUPB','LWUPBC','LWDNB','LWDNBC','SWUPT','SWUPTC','SWDNT','SWDNTC','SWUPB','SWUPBC','SWDNB','SWDNBC'],
             'licence':'WRF public domain statement, README.md at v4.7.1'}})
     registry['components']['radiation']['options']['wrf-rrtmg-k']=row
+
+def _rrtmgk_snowless_microphysics(registry):
+    """The mp_physics values woof.config.validate_rrtmgk_config refuses for want
+    of a packaged QS, asked of the same Registry inventory so the plan door and
+    the run door cannot disagree (11 and 95 carry their own reason)."""
+    from woof.wrf_physics_inventory import stock_wrf_physics_inventory
+
+    refused = []
+    for option in registry['components']['microphysics']['options'].values():
+        mp = option.get('selectors', {}).get('mp_physics')
+        if not isinstance(mp, int) or mp in (11, 95):
+            continue
+        try:
+            fields = stock_wrf_physics_inventory(mp).wrfinput_fields
+        except ValueError:
+            fields = ()
+        if 'qs' not in {field.registry_name for field in fields}:
+            refused.append(mp)
+    return sorted(refused)
+
 
 def _retimed_radiation_costs(registry):
     """Real forecast costs; these additional native solvers stay opt-in."""
@@ -8376,10 +8454,10 @@ def build(registry: dict) -> dict:
     }
     for key, reason in reasons.items():
         admission[key]["reason"] = reason
-    # The plan door reads the same sentence as the run door.
+    # The plan door reads the same sentences as the run door: a bare source
+    # citation names neither what breaks nor the way out.
     registry["components"]["land_surface"]["options"]["ssib"]["constraints"][
-        "admitted_setting_values_reasons"]["fractional_seaice"] = (
-            reasons["fractional_seaice"])
+        "admitted_setting_values_reasons"].update(reasons)
 
     _urban_component(registry)
     _surface_coupling_warnings(registry)
@@ -8484,7 +8562,7 @@ def build(registry: dict) -> dict:
         "selector": "ysu_version", "default": YSU_DEFAULT_GENERATION,
         "options": YSU_GENERATIONS,
     }
-    pbl_options["ccpp-tke-edmf"] = {'label': 'CCPP scale-aware TKE moist EDMF', 'implemented': True, 'maturity': 'implemented-unverified', 'scientific_evidence': 'none', 'selectors': {'bl_pbl_physics': 901}, 'parameters': {}, 'asset_requirements': [], 'wrf_counterpart': {'exists': False, 'implementation_origin': 'upstream-port', 'reason': 'CCPP satmedmfvdifq is a GFS and RRFS scheme with no WRF selector counterpart. WRF selector 3 is the older hybrid EDMF.'}, 'constraints': {'required_settings': {'moist': True}, 'required_settings_reasons': {'moist': 'moist buoyancy needs vapor and condensate'}, 'requires_components': {'surface_layer': ['revised-mm5', 'classic-mm5']}, 'requires_components_reasons': {'surface_layer': 'the CCPP stability closure divides by fm/fh, supplied by these similarity layers'}}, 'reachability': {'state': 'component-override'}, 'warnings': ['New non-WRF selector 901. The pinned CCPP column has 0 ULP GPU agreement on 64 columns over three steps. No observation-based forecast score is claimed.'], 'extensions': {'upstream_commit': '1d9b076503c27cd4cfa8b22a977a71e889cbb149', 'fpvs_manifest': 'woof/data/satmedmf/manifest.json', 'prognostic_scalars': {'tke_edmf': {'units': 'm2 s-2', 'initial_value': 0.2, 'transport': 'existing positive-definite scalar path', 'lateral_boundary': 'existing flow-dependent scalar boundary', 'restart': 'serialized'}}, 'vertical_order': 'bottom-to-top', 'humidity_binding': 'specific humidity from dry-air mixing ratio; finite increments converted back', 'outputs': ['temperature and water tendencies', 'momentum tendencies', 'TKE tendency', 'PBLH', 'KPBL', 'heat and momentum diffusivities'], 'surface_inputs': ['UST', 'HFX', 'QFX', 'FM', 'FH', 'BR', 'ZNT', 'vegetation fraction', '10 m winds'], 'bldt': {'supported_values': ['0', 'positive'], 'meaning': '0 runs on every model step; a positive cadence holds the TKE and scalar rates between calls in the restart extra-scalar stream'}}}
+    pbl_options["ccpp-tke-edmf"] = {'label': 'CCPP scale-aware TKE moist EDMF', 'implemented': True, 'maturity': 'implemented-unverified', 'scientific_evidence': 'none', 'selectors': {'bl_pbl_physics': 901}, 'parameters': {}, 'asset_requirements': [], 'wrf_counterpart': {'exists': False, 'implementation_origin': 'upstream-port', 'reason': 'CCPP satmedmfvdifq is a GFS and RRFS scheme with no WRF selector counterpart. WRF selector 3 is the older hybrid EDMF.'}, 'constraints': {'required_settings': {'moist': True}, 'required_settings_reasons': {'moist': 'moist buoyancy needs vapor and condensate'}, 'requires_components': {'surface_layer': ['revised-mm5', 'classic-mm5']}, 'requires_components_reasons': {'surface_layer': 'the CCPP stability closure divides by fm/fh, supplied by these similarity layers'}}, 'reachability': {'state': 'component-override'}, 'warnings': ['New non-WRF selector 901. The pinned CCPP column has 0 ULP GPU agreement on 64 columns over three steps. No observation-based forecast score is claimed.'], 'extensions': {'upstream_commit': '1d9b076503c27cd4cfa8b22a977a71e889cbb149', 'fpvs_manifest': 'woof/data/satmedmf/manifest.json', 'prognostic_scalars': {'tke_edmf': {'units': 'm2 s-2', 'initial_value': 0.2, 'transport': 'existing positive-definite scalar path', 'lateral_boundary': 'existing flow-dependent scalar boundary', 'restart': 'serialized'}}, 'vertical_order': 'bottom-to-top', 'humidity_binding': 'specific humidity from dry-air mixing ratio; finite increments converted back', 'outputs': ['temperature and water tendencies', 'momentum tendencies', 'TKE tendency', 'PBLH', 'KPBL', 'heat and momentum diffusivities'], 'surface_inputs': ['UST', 'HFX', 'QFX', 'FM', 'FH', 'BR', 'ZNT', 'vegetation fraction', '10 m winds'], 'bldt': {'supported_values': 'any', 'meaning': 'bldt=0 runs every model step; a positive bldt integrates over the PBL interval (DT=dtbl) and holds the TKE and extra-scalar rates, which the restart manifest carries'}}}
     surface_options = registry["components"]["surface_layer"]["options"]
     pbl_options["ysu"]["constraints"]["requires_components"][
         "surface_layer"
@@ -8547,6 +8625,13 @@ def build(registry: dict) -> dict:
             registry["parameters"][name]["enum"] = list(values)
     mynn["constraints"]["required_settings"].pop("tke_budget", None)
     mynn["constraints"].setdefault("admitted_setting_values", {})["tke_budget"] = [0,1]
+    # TKE advection runs on every MYNN generation (QKE_ADV through the
+    # scalar RK transport, copied into and out of each MYNN call), so a
+    # single-value pin here named no breakage: it marked a run that
+    # advects TKE, as RRFS v1's suites do, as an unresolved registry
+    # selection, and refused it behind a named template.
+    mynn["constraints"]["required_settings"].pop("bl_mynn_tkeadvect", None)
+    mynn["constraints"]["admitted_setting_values"]["bl_mynn_tkeadvect"] = [False, True]
     mynn["constraints"]["required_settings_reasons"] = {
         name: "Existing MYNN scheme constraint"
         for name in mynn["constraints"]["required_settings"]}
@@ -10255,6 +10340,21 @@ def build(registry: dict) -> dict:
     _noahmp_constraints.setdefault("admitted_setting_ranges",{})["soiltstep"]={"minimum":0.0,"finite":True,"units":"seconds","evidence":"native decimated soil cadence with persisted Registry ACC fields"}
     for _name, _values in NOAHMP_OPTION_VALUES.items():
         _noahmp_required.pop(_name, None)
+        # A consuming_read is a FILE: tools/check_parameter_claims.py opens
+        # root/citation and parses it by its suffix.  Nine of these rows
+        # carried "woof/core/snow_papers.py:settings", which names no file,
+        # so the gate could prove none of their reads (it reported each as
+        # missing) and its negative control could not hollow the file out
+        # (".py:settings" is not parsed as Python).  The rows are carried
+        # through from the tracked registry, so the repair is made here
+        # rather than only in the new-row default below.
+        _reader = ("woof/core/snow_papers.py" if _name.startswith("snicar_")
+                   else "woof/config.py" if _name == "opt_runsrf"
+                   else "woof/core/noahmp_runtime.py")
+        _row = registry["parameters"].get(_name)
+        if (isinstance(_row, dict)
+                and str(_row.get("consuming_read", "")).endswith(".py:settings")):
+            _row["consuming_read"] = _reader
         _noahmp_constraints.setdefault("admitted_setting_values", {})[_name] = list(_values)
         _noahmp_constraints.setdefault("admitted_setting_values_reasons", {})[_name] = (
             "The canonical default is unchanged. Admitted nondefault values "
@@ -10283,8 +10383,7 @@ def build(registry: dict) -> dict:
                 "default": _default,
                 "enum": list(_values),
                 "per_domain": False,
-                "consuming_read": ("woof/core/snow_papers.py:settings" if _name.startswith("snicar_")
-                                   else "woof/core/noahmp_runtime.py"),
+                "consuming_read": _reader,
             })
             _noahmp_constraints["admitted_setting_values_reasons"][_name] = (
                 "These settings select the paper-based snow rewrite at opt_alb=3: "
@@ -10628,6 +10727,17 @@ def build(registry: dict) -> dict:
             "remedy_label": "Set wind_farm_scheme=off.",
             "remedy_settings": {"wind_farm_scheme": "off"},
         })
+        rules.append({
+            "settings": {"wind_farm_scheme": ["fitch_legacy"],
+                         "windturbines_spec": ["none"]},
+            "reason": (
+                "fitch_legacy reads its turbines from windturbines_spec; "
+                "with \"none\" the wind farm the run names has no turbine "
+                "and would act on nothing; name ideal or a native windspec "
+                "file in windturbines_spec"),
+            "remedy_label": "Set wind_farm_scheme=off.",
+            "remedy_settings": {"wind_farm_scheme": "off"},
+        })
         option.setdefault("constraints", {})["refused_when"] = rules
     sase_constraints = pbl_options["sase"]["constraints"]
     sase_constraints["required_settings_reasons"] = {
@@ -10693,11 +10803,12 @@ def build(registry: dict) -> dict:
                            "per_domain": True, "consuming_read": "woof/core/morrison_aero.py"}
     for name, (_, reason) in UNIMPLEMENTED_LEDGER.items():
         prior = params.get(name)
-        if not isinstance(prior, dict) or "type" not in prior:
+        typed = prior["type"] if isinstance(prior, dict) and "type" in prior else LEDGER_ROW_TYPES.get(name)
+        if typed is None:
             raise KeyError(
                 f"Lane K ledger row {name!r} has no typed registry parameter")
         params[name] = {
-            "type": prior["type"],
+            "type": typed,
             "implemented": False,
             "unimplemented_reason": reason,
         }
@@ -11206,7 +11317,21 @@ def build(registry: dict) -> dict:
         (28, MP28_OPTION_ID),
         (24, WSM7_OPTION_ID),
         (13, "sbu-ylin-mp13"),
+        # WSM5 and WSM6R joined as mass-only edges (no moments, no new
+        # field codes) when they were appended to PORTED_MP_PHYSICS.
+        (4, "wsm5-mp4"),
+        (106, "wsm6r-mp106"),
     )
+    # This table restates PORTED_MP_PHYSICS with option ids; when the two
+    # drifted, WSM5 and WSM6R edges the resolver accepts were missing from
+    # the published matrix.  Hold them to each other at build time.
+    from woof.core.microphysics_transition import (
+        PORTED_MP_PHYSICS as _ported_mp)
+    if {mp for mp, _ in mp_options} != set(_ported_mp):
+        raise RuntimeError(
+            "transitions.microphysics-one-way-v1 mp_options "
+            f"{sorted(mp for mp, _ in mp_options)} disagree with "
+            f"PORTED_MP_PHYSICS {sorted(_ported_mp)}")
     cross_options = []
     for parent_mp, parent_option in mp_options:
         for child_mp, child_option in mp_options:
@@ -11272,6 +11397,16 @@ def build(registry: dict) -> dict:
                 f"-> mp={child} and woof.core.microphysics_transition "
                 f"refuses it at nest construction: {error}") from None
 
+    # The WSM5 and WSM6R rows are additive: a preparation that selects
+    # neither binds the matrix it was prepared under, so their 50 rows bind
+    # only when one of them is selected (as the lin-mp2, wsm7-mp24 and
+    # sbu-ylin-mp13 rows did when those joined).  Their mp 4 and mp 106
+    # entries in MYNN's F_QS table are not additive: both were there in
+    # 3.0.9, so they keep binding every MYNN preparation.
+    for option_id in ("wsm5-mp4", "wsm6r-mp106"):
+        registry["components"]["microphysics"]["options"][option_id][
+            "physics_identity_extension"] = {
+                "transitions": True, "supplied_moisture_species": False}
     registry["transitions"]["microphysics-one-way-v1"] = {
         "component_id": "microphysics",
         "cross_options": cross_options,
@@ -11456,6 +11591,22 @@ def build(registry: dict) -> dict:
             "forecast": "real-input woof go, default fast numerics, evolved Rust maps viewed",
             "native_undefined": "fractional surface only: 1272 USTM words witnessed by two native runs" if key == "fractional_seaice" else None,
         }
+    # Citations that named a file which does not read the knob, so
+    # tools/check_parameter_claims.py could prove none of these reads.  The
+    # rows are carried from the tracked registry; each now cites the file
+    # whose code consumes the value.  aercu_fct and ocean_mld_climatology
+    # had defaults but no citation, so plan review called knobs the run
+    # reads "declared but not implemented" and refused them.
+    for key, reader in (("ocean_analysis", "woof/core/surface_ocean.py"),
+                        ("ocean_analysis_source", "woof/core/surface_ocean.py"),
+                        ("ocean_mld_climatology", "woof/core/surface_ocean.py"),
+                        ("omdt", "woof/core/physics.py"),
+                        ("opt_runsrf", "woof/config.py"),
+                        ("aercu_fct", "woof/core/morrison_aero.py")):
+        # A rebuild from an older release registry may not carry the row.
+        row = registry["parameters"].get(key)
+        if isinstance(row, dict):
+            row["consuming_read"] = reader
     return registry
 
 
@@ -13528,9 +13679,13 @@ def _multiscale_parameters(registry):
     # Public NASA replacement is an explicit opt-in, off by default.
     registry['parameters']['aercu_opt']['enum']=[0,1,2]
     registry['parameters']['aercu_opt']['minimum']=0
+    # Read under EITHER selector: a read_when row is an AND of exact values,
+    # so {'cu_physics': [11, 99]} held for no configuration and plan review
+    # refused kf_edrates=1 under both of its readers ("parameter-reader").
+    registry['parameters']['kf_edrates'].pop('read_when', None)
     registry['parameters']['kf_edrates'].update(
         type='integer', enum=[0,1], default=0,
-        read_when={'cu_physics': [11, 99]},
+        read_when_any=[{'cu_physics': 11}, {'cu_physics': 99}],
         readers=['woof.core.column_cumulus.MskfColumnCumulus.__call__', 'woof.core.kf.KainFritsch.__call__'],
         warnings=['Rate-profile carriers are implemented for cu_physics=11 or cu_physics=99.'])
     mp40=registry['components']['microphysics']['options']['morrison-aero-mp40']
@@ -13591,6 +13746,15 @@ def _misc_udm_component(registry):
             "required_settings_reasons": {"moist": "UDM advances vapor, six condensate classes and three number fields."}},
         "extensions": {"preset_scope_reason": "Retained WRF 4.7.1 driver replay, whole forecast and interleaved speed evidence are recorded in misc-wrf471.json."},
         "warnings": ["UDM retains WRF 4.7.1 initialized tables and native REAL kinds. Use legacy RRTMG; the native optional radius routine receives uninitialized density and is not qualified."]}
+
+
+def _uw_qi_carrier_rule() -> dict:
+    """The UW shallow-cumulus refusal on a microphysics scheme with no QI carrier."""
+    return {"settings": {"shcu_physics": [2]},
+            "reason": ("WRF UW shallow convection requires the QI carrier "
+                       "(module_shallowcu_driver.F:519-522)"),
+            "remedy_label": "Set shcu_physics=0.",
+            "remedy_settings": {"shcu_physics": 0}}
 
 
 def _shallow_cumulus_constraints(registry):
@@ -13660,14 +13824,11 @@ def _shallow_cumulus_constraints(registry):
         rules += [{"settings": settings, "reason": why, **remedy}
                   for settings, why in carriers]
         _publish(option, rules)
-    uw = ("WRF UW shallow convection requires the QI carrier "
-          "(module_shallowcu_driver.F:519-522)")
     for option in registry["components"]["microphysics"]["options"].values():
         mp = option.get("selectors", {}).get("mp_physics")
         if (option.get("implemented") is True and mp is not None
                 and mp not in UW_SHALLOW_QI_MP_PHYSICS):
-            _publish(option, [
-                {"settings": {"shcu_physics": [2]}, "reason": uw, **remedy}])
+            _publish(option, [_uw_qi_carrier_rule()])
     _publish(registry["components"]["cumulus"]["options"]["new-sas"], [{
         "settings": {"shcu_physics": [4]},
         "reason": shallow_refusal(4, 1, 0, 96), **remedy}])

@@ -25,16 +25,11 @@ the GFS and ECMWF rows use:
    back and checked by the global door's own validation before anything is
    published.
 
-Inputs are the ICON v1 open-data tree as DWD publishes it, mirrored under
-``--grib-dir``::
-
-    [p/]<PARAM>[/lvt1/<100|150|106>/lv1/<Pa|ordinal|metres>]/r/<YYYY-MM-DDTHHMM>/s/PT<HHH>H00M.grib2
-
-(historical runs come from the same ``p/`` tree on the source.coop mirror).
-``woof fetch`` writes the tree below ``p/`` and spells the run directory
-without the key's colon (``2026-10-11T0000``; Windows file systems refuse a
-colon); a tree written with the colon (``2026-10-11T00:00``), as fetches
-before 2026-10-11 wrote it, is read as well.
+Inputs are the objects ``woof fetch --source icon-global|icon-global-ml``
+wrote under ``--grib-dir``, named as the route table's ``local`` template
+names them (``icon_global_icosahedral_pressure-level_2026101100_003_850_T.grib2``;
+:func:`woof.fetch_routes.local_object_name`).  Historical runs come from the
+source.coop mirror rung of the same route.
 The regional half of the ICON door -- a limited-area mesh, or a
 ``--from-plan``/``--point`` box -- is not this module's; see
 :func:`woof.hex.met_intermediate_door.icon_target_kind`.
@@ -134,10 +129,6 @@ class IconField:
             second = SOIL_LAYER_BOTTOMS[first]
         return (self.discipline, self.category, self.parameter, self.first_type,
                 first, self.second_type, second)
-
-    def level_type_path(self) -> str | None:
-        return {"isobaric": "100", "model": "150", "half": "150",
-                "soil": "106", "soil-layer": "106"}.get(self.levels or "")
 
 
 #: ICON's multi-layer soil: layer top -> bottom, metres.
@@ -294,67 +285,37 @@ def classify_mesh(path: Path) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# the inputs: the v1 tree under --grib-dir
+# the inputs: what ``woof fetch`` wrote under --grib-dir
 # ---------------------------------------------------------------------------
-#: A run directory's on-disk spellings, in the order they are looked for:
-#: ``2026-10-11T0000``, which ``woof fetch`` writes (a colon is not a legal
-#: file-name character on Windows), then DWD's key spelling
-#: ``2026-10-11T00:00``, which fetches before 2026-10-11 wrote.
-RUN_DIR_FORMATS = ("%Y-%m-%dT%H%M", "%Y-%m-%dT%H:%M")
-
-
-def tree_root(grib_dir: Path) -> Path:
-    """The root of the mirrored v1 tree, or a refusal.
-
-    That is the ``p/`` directory when there is one, as on the publisher;
-    ``woof fetch`` writes the tree below ``p/``, so a ``--grib-dir`` holding
-    the per-field directories itself (its ``CLAT`` mesh record first) is
-    the root too.
-    """
+def grib_root(grib_dir: Path) -> Path:
+    """``--grib-dir`` itself, or a refusal when it is not a directory."""
 
     root = Path(grib_dir).expanduser()
     if not root.is_dir():
         raise GlobalIntermediateRefusal(f"--grib-dir {root} is not a directory")
-    if (root / "p").is_dir():
-        return root / "p"
-    if root.name == "p" or (root / "CLAT").is_dir():
-        return root
-    raise GlobalIntermediateRefusal(
-        f"--grib-dir {root} holds no p/ tree; the ICON door reads the v1 layout "
-        f"[p/]<PARAM>[/lvt1/<type>/lv1/<level>]/r/<YYYY-MM-DDTHHMM>/s/PT<HHH>H00M.grib2"
-    )
+    return root
 
 
-def object_path(root: Path, field: IconField, level_text: str | None,
+def object_path(root: Path, source: str, field: IconField, level_text: str | None,
                 cycle: datetime, lead: int) -> Path:
-    """Where one object is: the colon-free run directory, or the colon one.
+    """Where one object is: its name from the route table, under ``root``."""
 
-    The colon-free path (:data:`RUN_DIR_FORMATS`) unless only the colon
-    spelling is on disk; a missing object is named by the colon-free path.
-    """
+    from woof import fetch_routes
 
-    base = root / field.name
-    if field.levels is not None:
-        base = base / "lvt1" / str(field.level_type_path()) / "lv1" / str(level_text)
-    paths = [base / "r" / f"{cycle:{fmt}}" / "s" / f"PT{int(lead):03d}H00M.grib2"
-             for fmt in RUN_DIR_FORMATS]
-    return next((path for path in paths if path.is_file()), paths[0])
+    return root / fetch_routes.local_object_name(
+        source, field.name, cycle, lead, level=level_text,
+        leveltype="single-level" if field.levels is None else None)
 
 
-def levels_present(root: Path, field: IconField, cycle: datetime, lead: int) -> list[str]:
-    """The lv1 directories of ``field`` holding this cycle and lead, numerically sorted."""
+def levels_present(root: Path, source: str, field: IconField, cycle: datetime,
+                   lead: int) -> list[str]:
+    """The levels of ``field`` the route fetches that are on disk for this
+    cycle and lead, numerically sorted."""
 
-    parent = root / field.name / "lvt1" / str(field.level_type_path()) / "lv1"
-    if not parent.is_dir():
-        return []
-    found = []
-    for child in parent.iterdir():
-        try:
-            value = float(child.name)
-        except ValueError:
-            continue
-        if object_path(root, field, child.name, cycle, lead).is_file():
-            found.append((value, child.name))
+    from woof import fetch_routes
+
+    found = [(float(text), text) for text in fetch_routes.local_levels(source, field.name)
+             if object_path(root, source, field, text, cycle, lead).is_file()]
     return [text for _, text in sorted(found)]
 
 
@@ -380,18 +341,19 @@ def locate_lead(root: Path, row: IconSourceRow, cycle: datetime, lead: int) -> l
     level_sets: dict[str, list[str]] = {}
     for field in (*row.profile, *SURFACE):
         if field.levels is None:
-            path = object_path(root, field, None, cycle, lead)
+            path = object_path(root, row.name, field, None, cycle, lead)
             if path.is_file():
                 objects.append(RemapObject(field, None, path))
             else:
-                missing.append(str(path.relative_to(root.parent)))
+                missing.append(str(path.relative_to(root)))
             continue
-        levels = levels_present(root, field, cycle, lead)
+        levels = levels_present(root, row.name, field, cycle, lead)
         if not levels:
-            missing.append(f"{field.name} (no lvt1/{field.level_type_path()} level for this run and lead)")
+            missing.append(f"{field.name} (no level of it for this run and lead)")
             continue
         level_sets[field.name] = levels
-        objects += [RemapObject(field, text, object_path(root, field, text, cycle, lead)) for text in levels]
+        objects += [RemapObject(field, text, object_path(root, row.name, field, text, cycle, lead))
+                    for text in levels]
     # One column, one ladder: every profile field must carry the same levels.
     column = [f.name for f in row.profile if f.levels in ("isobaric", "model") and f.name in level_sets]
     if column:
@@ -408,26 +370,26 @@ def locate_lead(root: Path, row: IconSourceRow, cycle: datetime, lead: int) -> l
                 )
     if missing:
         raise GlobalIntermediateRefusal(
-            f"{root.parent} is missing ICON {cycle:%Y-%m-%dT%H}Z PT{lead:03d} objects: "
+            f"{root} is missing ICON {cycle:%Y-%m-%dT%H}Z PT{lead:03d} objects: "
             f"{'; '.join(missing)}"
         )
     return objects
 
 
-def locate_invariants(root: Path, cycle: datetime) -> dict[str, Path]:
+def locate_invariants(root: Path, source: str, cycle: datetime) -> dict[str, Path]:
     """The cycle's PT000 geometry and invariant records."""
 
     found: dict[str, Path] = {}
     missing = []
     for field in (*GEOMETRY.values(), *INVARIANTS):
-        path = object_path(root, field, None, cycle, 0)
+        path = object_path(root, source, field, None, cycle, 0)
         if path.is_file():
             found[field.name] = path
         else:
-            missing.append(str(path.relative_to(root.parent)))
+            missing.append(str(path.relative_to(root)))
     if missing:
         raise GlobalIntermediateRefusal(
-            f"{root.parent} is missing the ICON {cycle:%Y-%m-%dT%H}Z mesh records "
+            f"{root} is missing the ICON {cycle:%Y-%m-%dT%H}Z mesh records "
             f"{'; '.join(missing)}; the regrid plan is built from CLAT, CLON and "
             f"FR_LAND of the same run"
         )
@@ -692,8 +654,8 @@ def build_icon_global_intermediates(
             f"{row.name} publishes leads to PT{row.max_hour:03d}; --hours asks for "
             f"PT{request.leads[-1]:03d}"
         )
-    root = tree_root(request.grib_dir)
-    invariants = locate_invariants(root, request.cycle)
+    root = grib_root(request.grib_dir)
+    invariants = locate_invariants(root, row.name, request.cycle)
     lead_objects = {lead: locate_lead(root, row, request.cycle, lead) for lead in request.leads}
     refuse_unaffordable_lead(max(len(objects) for objects in lead_objects.values()) + len(INVARIANTS),
                              workers=request.workers)
@@ -923,6 +885,5 @@ __all__ = [
     "request_from_arguments",
     "resolve_remap",
     "run_icon_global_intermediate",
-    "tree_root",
-    "RUN_DIR_FORMATS",
+    "grib_root",
 ]

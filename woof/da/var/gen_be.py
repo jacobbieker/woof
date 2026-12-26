@@ -124,7 +124,7 @@ class GenBeResult:
 # --------------------------------------------------------------------------- stage 0
 
 
-def read_wrf_history(path, time_index: int = 0) -> dict:
+def read_wrf_history(path, time_index: int = 0, extra=()) -> dict:
     """The fields stage 0 reads from a WRF/woof history file, ``(i, j, k)`` binary64.
 
     ``DX`` is returned as ``ds``.  Values are the file's binary32 words
@@ -135,9 +135,10 @@ def read_wrf_history(path, time_index: int = 0) -> dict:
     out = {}
     with netCDF4.Dataset(Path(path)) as nc:
         nc.set_auto_mask(False)
-        for n in HISTORY_FIELDS:
+        for n in HISTORY_FIELDS + tuple(extra):
             if n not in nc.variables:
-                raise ValueError(f"{Path(path).name}: lacks {n}, which gen_be stage 0 reads")
+                raise ValueError(f"{Path(path).name}: lacks {n}, which {'alpha_hydrometeors' if n in extra else 'gen_be stage 0'} "
+                                 "reads")
             a = np.asarray(nc.variables[n][time_index], dtype=np.float32).astype(np.float64)
             out[n] = np.ascontiguousarray(a.transpose())
         out["ds"] = float(np.float32(nc.getncattr("DX")))

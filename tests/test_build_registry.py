@@ -455,10 +455,8 @@ def test_a_remedy_label_names_exactly_the_edit_its_remedy_settings_makes(
     # (_shallow_cumulus_constraints, 6795fe79f) adds the rules it emits
     # that the finished build keeps, counted by re-running it on a copy
     # stripped of every shcu remedy (113 PBL, 19 microphysics and 1 cumulus
-    # rule at 6795fe79f..).  The re-run also emits a UW rule on p3-mp52 the
-    # build does not hold: _consumer_rows registers p3-mp52 only after
-    # this pass runs (an open registry gap, not a label defect), so it is
-    # not counted here.
+    # rule at 6795fe79f..), plus the UW rule on p3-mp52, which the
+    # builder states where it registers that option.
     stripped = copy.deepcopy(registry)
     for component in stripped["components"].values():
         for option in component["options"].values():
@@ -467,9 +465,7 @@ def test_a_remedy_label_names_exactly_the_edit_its_remedy_settings_makes(
                 held[:] = [rule for rule in held
                            if rule.get("remedy_settings") != {"shcu_physics": 0}]
     _shallow_cumulus_constraints(stripped)
-    # The one emitted rule the build may lack, named; every other emitted
-    # rule must be in the registry, so a deleted refusal fails here.
-    known_gap = {("microphysics", "p3-mp52")}
+    # Every emitted rule must be in the registry, so a deleted refusal fails here.
     emitted = 0
     for name, component in stripped["components"].items():
         for option_id, option in component["options"].items():
@@ -478,15 +474,14 @@ def test_a_remedy_label_names_exactly_the_edit_its_remedy_settings_makes(
             for rule in option.get("constraints", {}).get("refused_when", []):
                 if rule.get("remedy_settings") != {"shcu_physics": 0}:
                     continue
-                if rule in held:
-                    emitted += 1
-                else:
-                    assert (name, option_id) in known_gap, (name, option_id, rule)
+                assert rule in held, (name, option_id, rule)
+                emitted += 1
     assert emitted > 0
     # UDM (mp27) and MAD-WRF (mp96) add theirs in 3.0.2 (upstream 1.1.7): the
     # builder wrote their rules before the passes that rewrite both options
     # whole.  That is 32.
-    assert checked == 32 + 5 + emitted
+    # fitch_legacy without windturbines_spec is refused on each of the six closures: six more.
+    assert checked == 32 + 6 + 5 + emitted
 
 
 def test_the_builder_refuses_a_remedy_label_that_promises_a_second_edit(

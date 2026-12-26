@@ -78,6 +78,23 @@ def chunks(rows: int, lpt: int) -> int:
     return (int(rows) + int(lpt) - 1) // int(lpt)
 
 
+def refuse_wide_pass(species_edges: int, nlev: int) -> None:
+    """Refuse a scalar-transport pass whose edge arrays reach 2**31 elements.
+
+    cuda_transport_v841's kernels form (species, level, edge) positions in
+    int, which would wrap and reach outside the arrays.  The check is here
+    because that file is in the hashed regional kernel set.
+    """
+    elements = int(species_edges) * int(nlev)
+    if elements >= 2**31:
+        raise ValueError(
+            f"hex scalar transport: one pass over {int(species_edges)} species x edges and {int(nlev)} levels "
+            f"is {elements} array elements, past the kernels' 32-bit limit of 2147483647. Carry fewer species "
+            "per pass (unset or lower WOOF_HEX_LIMITER_SPECIES_PER_PASS and WOOF_HEX_TRANSPORT_WORKSPACE_BYTES), "
+            "or use more GPUs so that each holds fewer cells (multi-GPU local time stepping always runs all "
+            "species in one pass)")
+
+
 def levels_per_thread(name: str, owners: int, rows: int, launch, cp) -> int:
     """Levels per thread for a hoisted kernel: tuned once per kernel, size and card.
 
@@ -86,6 +103,8 @@ def levels_per_thread(name: str, owners: int, rows: int, launch, cp) -> int:
     caller's stream and keeps the fastest.  ``WOOF_HEX_HOIST_LPT=N`` fixes it
     (N >= rows is one thread per owner, the round-1 geometry).
     """
+    if name in ("transport_edge_values_hoist_v841", "transport_edge_values_mono_hoist_v841"):
+        refuse_wide_pass(owners, rows)
     rows = int(rows)
     fixed = os.environ.get("WOOF_HEX_HOIST_LPT", "auto")
     if fixed != "auto":
@@ -95,6 +114,25 @@ def levels_per_thread(name: str, owners: int, rows: int, launch, cp) -> int:
         chosen = _LPT.get(key)
     if chosen is not None:
         return chosen
+    from .turbo_controls import fwd_speed_enabled as _fwd_speed_lpt
+    _disk_cache_path = None
+    _disk_key = None
+    if _fwd_speed_lpt():
+        from pathlib import Path as _Path
+        _cc = str(cp.cuda.Device().compute_capability)
+        _disk_key = f"{name}|{int(owners)}|{rows}|sm{_cc}"
+        from woof.hex.assets import user_cache_home as _uch
+        _disk_cache_path = _uch() / "hoist-lpt-cache.json"
+        try:
+            if _disk_cache_path.exists():
+                _cached_map = json.loads(_disk_cache_path.read_text())
+                if _disk_key in _cached_map:
+                    chosen = max(1, min(rows, int(_cached_map[_disk_key])))
+                    with _LOCK:
+                        _LPT[key] = chosen
+                    return chosen
+        except Exception:
+            pass
     candidates = sorted({rows, (rows + 1) // 2, (rows + 3) // 4, (rows + 7) // 8, (rows + 15) // 16} - {0})
     stream = cp.cuda.get_current_stream()
     times = {}
@@ -111,6 +149,16 @@ def levels_per_thread(name: str, owners: int, rows: int, launch, cp) -> int:
     with _LOCK:
         _LPT[key] = chosen
         _LPT_TIMES[key] = times
+    if _disk_cache_path is not None and _disk_key is not None:
+        try:
+            _disk_cache_path.parent.mkdir(parents=True, exist_ok=True)
+            _cur = json.loads(_disk_cache_path.read_text()) if _disk_cache_path.exists() else {}
+            _cur[_disk_key] = int(chosen)
+            _tmp = _disk_cache_path.with_suffix(".tmp")
+            _tmp.write_text(json.dumps(_cur, indent=2, sort_keys=True))
+            _tmp.replace(_disk_cache_path)
+        except Exception:
+            pass
     print(json.dumps({"edge_hoist_lpt": {"kernel": name, "owners": int(owners), "rows": rows,
                                          "device": key[3], "chosen": chosen,
                                          "ms_by_lpt": {str(k): round(v, 4) for k, v in times.items()}}}),

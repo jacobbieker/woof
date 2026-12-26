@@ -1,0 +1,611 @@
+"""Rain and ice through a partial-depth band's interface (carry_fallout).
+
+woof/core/partial_nest_fall.py: the parent's fallout through the interface,
+measured per species in its microphysics, is what its levels above lost, and
+the band's top level gains it over the parent step's child steps; Kessler
+under Thompson takes it as rain with the heat of fusion.  Off, nothing is
+bound; the default is on in correct mode.  Restart is tests/test_partial_nest_restart.py's falling case.
+"""
+
+from dataclasses import replace
+
+import numpy as np
+import pytest
+from conftest import requires_gpu
+from test_partial_nest_run import _skip_strict
+
+PAIRS = {"thompson": (8, 8), "kessler": (1, 1), "kessler_under_thompson": (8, 1),
+         "thompson_aerosol": (28, 28), "thompson_hail": (38, 38), "morrison": (10, 10), "wsm6": (6, 6)}
+#: falling_band's numbers per kg of their species.
+NUMBER_PER_MASS = {8: {"qr": 1.5e6, "qi": 1e9},
+                   28: {"qr": 1.5e6, "qi": 1e9, "qc": 1e11},
+                   38: {"qr": 1.5e6, "qi": 1e9, "qc": 1e11, "qg": 1e6},
+                   10: {"qr": 1.5e6, "qi": 1e9, "qs": 1e7, "qg": 1e6}, 6: {}}
+WATER = ("qv", "qc", "qr", "qi", "qs", "qg")
+
+
+def falling_band(parent_mp, child_mp, *, build=None, **band):
+    """The urban LES band (``build``'s, a function that returns it) with rain
+    and ice in the parent above and below its interface."""
+    from woof.verify.partial_nest_envelope import build_urban_les
+    nest = (build or build_urban_les)(
+        physics=dict(moist=True, moist_cq=True, mp_physics=parent_mp),
+        child_physics=dict(mp_physics=child_mp),
+        band_overrides=dict(dict(feedback=1), **band))[0]
+    p, k = nest.parent, nest.k
+    above = slice(k - 2, k + 4)
+    p.qr[above] = 2e-3
+    if parent_mp != 1:
+        p.qs[above], p.qg[above], p.qi[above] = 5e-4, 1e-3, 1e-4
+    if parent_mp not in (1, 6):
+        p.nr[above], p.ni[above] = 2e3, 1e5
+    if parent_mp == 10:
+        p.ns[above], p.ng[above] = 5e3, 1e3
+    if parent_mp == 38:
+        p.ng[above], p.qvolg[above] = 1e3, 2e-6
+    if parent_mp in (10, 28, 38):                # cloud water falls there too, in cloudy air
+        import cupy as cp
+        thb = p.thb if p.thb.ndim == 3 else p.thb[:, None, None]
+        theta, sat = (thb + p.thp)[above], 0.0
+        for _ in range(3):                       # thp holds theta_m where the run does
+            t = theta / (1.0 + 1.608 * sat * bool(nest.pcfg.use_theta_m)) * (p.p[above] / 1e5) ** 0.2857
+            es = 611.2 * cp.exp(17.67 * (t - 273.15) / (t - 29.65))
+            sat = 0.622 * es / (p.p[above] - es)
+        p.qv[above] = sat
+        p.qc[above] = 1e-3
+        p.nc[above] = 1e8
+    p.qr[above, :, ::2] *= np.float32(0.5)       # not uniform, in x or in y
+    p.qr[above, ::3] *= np.float32(0.7)
+    return nest
+
+
+def _host(a):
+    import cupy as cp
+    return cp.asnumpy(a).astype(np.float64)
+
+
+def _column_water(s):
+    """Water of each column of a state (kg m-2)."""
+    mu = _host(s.mub2d) + _host(s.mup)
+    mass = ((_host(s.c1h)[:, None, None] * mu + _host(s.c2h)[:, None, None])
+            * np.abs(_host(s.dnw))[:, None, None]) / 9.81
+    return sum((mass * _host(getattr(s, n))).sum(axis=0) for n in WATER)
+
+
+def _water_above(nest):
+    """Dry-mass weighted water above the interface per footprint cell (Pa)."""
+    p, w = nest.parent, nest.fall.window
+    # The parent's own dry layer mass, not the one the flux is formed with.
+    mu = (_host(p.mub2d) + _host(p.mup))[w[1:]]
+    mass = ((_host(p.c1h)[w[0], None, None] * mu + _host(p.c2h)[w[0], None, None])
+            * np.abs(_host(p.dnw))[w[0], None, None])
+    return sum((mass * _host(getattr(p, n)[w])).sum(axis=0) for n in WATER
+               if getattr(p, n, None) is not None)
+
+
+def test_what_is_not_measured_is_refused_by_name():
+    from types import SimpleNamespace as NS
+    from woof.core.partial_nest import PartialNestRefused
+    from woof.core.partial_nest_fall import refuse
+    with pytest.raises(PartialNestRefused, match="wrf_39_noaa"):
+        refuse(*(NS(mp_physics=28, thompson_version="wrf_39_noaa"),) * 2)
+    for pair in PAIRS.values():
+        refuse(NS(mp_physics=pair[0]), NS(mp_physics=pair[1]))
+    for pair in ((3, 3), (28, 8), (1, 8)):
+        with pytest.raises(PartialNestRefused, match="carry_fallout"):
+            refuse(NS(mp_physics=pair[0]), NS(mp_physics=pair[1]))
+
+
+def test_a_kessler_band_that_takes_the_fallout_holds_its_parent():
+    from types import SimpleNamespace as NS
+    from woof.core.partial_nest import band_holds_parent, two_way_kept_ice_note
+    from test_partial_nest_run import _band
+    kessler, thompson = NS(mp_physics=1, nest_keeps_parent_ice=True), NS(mp_physics=8)
+    on = _band(carry_fallout=True)
+    assert band_holds_parent(on, thompson, kessler)
+    assert two_way_kept_ice_note(on, thompson, kessler) is None
+    for band, child in ((_band(), kessler), (_band(carry_fallout=True, feedback=0), kessler),
+                        (on, NS(mp_physics=8, nest_keeps_parent_ice=True)),
+                        (on, NS(mp_physics=1, nest_keeps_parent_ice=False))):
+        assert not band_holds_parent(band, thompson, child)
+    assert "carry_fallout = true" in two_way_kept_ice_note(_band(), thompson, kessler)[0]
+    zeroed = NS(mp_physics=1, nest_keeps_parent_ice=False)
+    assert "nest_keeps_parent_ice = true" in two_way_kept_ice_note(on, thompson, zeroed)[0]
+
+
+def _loaded(tmp_path, table="k_top = 21", d02="", mp=8):
+    from test_experiment import _write
+    from woof.experiment import load_experiment
+    return load_experiment(_write(
+        tmp_path, shared=f"moist = true\nmoist_cq = true\nmp_physics = {mp}",
+        d02=f"partial_nest = {{ {table} }}\n{d02}"))
+
+
+def test_the_default_follows_the_mode_and_the_schemes(tmp_path, monkeypatch):
+    _skip_strict()
+    from woof import correct_mode
+    from woof.config import RunConfig
+    from woof.core.model import restart_identity_payload
+    from woof.core.partial_nest_fall import default_choice
+    from test_partial_nest_run import _band
+    thompson = RunConfig(nx=30, ny=30, nz=20, dx=1e3, dy=1e3, ztop=1e4, dt=6.0,
+                         run_seconds=60.0, moist=True, mp_physics=8)
+    kessler, wsm5, dry = (replace(thompson, mp_physics=n) for n in (1, 4, 0))
+    band = _band(feedback=1)
+    assert default_choice(band, thompson, thompson) == (True, None)
+    assert default_choice(band, kessler, kessler) == (True, None)
+    assert default_choice(band, thompson, kessler) == (True, None)
+    zeroed = replace(kessler, nest_keeps_parent_ice=False)
+    on, note = default_choice(band, thompson, zeroed)
+    assert not on and "nest_keeps_parent_ice = false" in note
+    assert default_choice(_band(feedback=0), thompson, zeroed) == (True, None)
+    on, note = default_choice(band, wsm5, wsm5)
+    assert not on and "are lost" in note and "from the parent too" in note
+    assert "not measured for mp_physics 4" in note and "full-depth nest" in note
+    # WSM6's kernel measures at one level per column: of two bands over the
+    # same columns the second one goes without, as before.
+    wsm6 = replace(thompson, mp_physics=6)
+    first = replace(band, k_top=band.k_top + 2, carry_fallout=True)
+    on, note = default_choice(band, wsm6, wsm6, (first,))
+    assert not on and "different k_top" in note
+    beside = replace(first, i_parent_start=first.i_parent_start + first.nx // first.parent_grid_ratio)
+    for other in (beside, replace(first, carry_fallout=False), replace(first, k_top=band.k_top)):
+        assert default_choice(band, wsm6, wsm6, (other,)) == (True, None)
+    assert default_choice(band, thompson, thompson, (first,)) == (True, None)
+    for mp in (6, 10, 28, 38):
+        scheme = replace(thompson, mp_physics=mp)
+        assert default_choice(band, scheme, scheme) == (True, None)
+    assert "from the parent too" not in default_choice(_band(feedback=0), wsm5, wsm5)[1]
+    assert default_choice(band, dry, dry) == (False, None)
+    exact = replace(thompson, woof_quirk_corrections="none")
+    assert default_choice(band, exact, exact) == (False, None)
+    with monkeypatch.context() as m:
+        m.setenv(correct_mode.EXACT_RUN_ENV, "1")
+        assert default_choice(band, thompson, thompson) == (False, None)
+    faithful = _loaded(tmp_path, d02='woof_quirk_corrections = "none"')
+    assert faithful.domain(2).partial_nest.carry_fallout is False
+    # Through the loader: what the file says wins, and off keeps the identity
+    # of a checkpoint written before the key.
+    off = _loaded(tmp_path, "k_top = 21, carry_fallout = false")
+    assert off.domain(2).partial_nest.carry_fallout is False
+    assert "carry_fallout" not in repr(restart_identity_payload(off))
+    assert _loaded(tmp_path).domain(2).partial_nest.carry_fallout is True
+    assert _loaded(tmp_path, mp=4).domain(2).partial_nest.carry_fallout is False
+    with pytest.raises(Exception, match="carry_fallout with mp_physics 4"):
+        default_on = _loaded(tmp_path, "k_top = 21, carry_fallout = true", mp=4)
+        from woof.core.partial_nest_fall import refuse
+        refuse(default_on.domain(1).run, default_on.domain(2).run)
+
+
+def test_a_resume_keeps_the_checkpoints_setting(tmp_path, monkeypatch):
+    from woof.core.model import restart_identity_payload
+    from woof.core.partial_nest import PartialNestRefused
+    from woof.core.partial_nest_fall import keep_checkpoint_fallout
+    from woof.io import restart
+    from woof.prepared_domain_tree_forecast import sealed_extension_identity_components
+    off = _loaded(tmp_path, "k_top = 21, carry_fallout = false")
+    on = _loaded(tmp_path, "k_top = 21, carry_fallout = true")
+    assert keep_checkpoint_fallout(on, None) is on
+    unset = _loaded(tmp_path)                     # on by default
+    unset_off = _loaded(tmp_path, d02='woof_quirk_corrections = "none"')
+    assert unset.domain(2).partial_nest == on.domain(2).partial_nest
+    sealed = sealed_extension_identity_components
+    for written, asked in ((off, unset), (on, unset_off), (on, on), (on, unset), (off, off)):
+        for parts in ({"experiment_identity": restart_identity_payload(written)},
+                      sealed(written, {})):
+            monkeypatch.setattr(restart, "read_restart_header",
+                                lambda path: {"experiment_fingerprint_components": parts})
+            kept = keep_checkpoint_fallout(asked, tmp_path / "c.npz")
+            assert (kept.domain(2).partial_nest.carry_fallout
+                    is written.domain(2).partial_nest.carry_fallout)
+            if asked is not unset_off:
+                assert restart_identity_payload(kept) == restart_identity_payload(written)
+                assert sealed(kept, {}) == sealed(written, {})
+    for written, asked in ((off, on), (on, off)):
+        header = {"experiment_identity": restart_identity_payload(written)}
+        monkeypatch.setattr(restart, "read_restart_header",
+                            lambda path: {"experiment_fingerprint_components": header})
+        with pytest.raises(PartialNestRefused, match="sets carry_fallout"):
+            keep_checkpoint_fallout(asked, tmp_path / "c.npz")
+
+
+def test_a_resume_without_the_fallout_warns_of_the_kept_ice(tmp_path, monkeypatch):
+    from woof import explain
+    from woof.core.model import restart_identity_payload
+    from woof.core.partial_nest_fall import keep_checkpoint_fallout
+    from woof.io import restart
+    said = []
+    monkeypatch.setattr(explain, "warn", lambda text, **k: said.append(text))
+    child = "mp_physics = 1\nnest_keeps_parent_ice = true"
+    on = _loaded(tmp_path, d02=child)
+    assert on.domain(2).partial_nest.carry_fallout and int(on.domain(2).partial_nest.feedback)
+    parts = {"experiment_identity": restart_identity_payload(
+        _loaded(tmp_path, "k_top = 21, carry_fallout = false", d02=child))}
+    monkeypatch.setattr(restart, "read_restart_header",
+                        lambda path: {"experiment_fingerprint_components": parts})
+    for two_way in (0, 1):                        # [experiment] feedback
+        said.clear()
+        keep_checkpoint_fallout(replace(on, feedback=two_way), tmp_path / "c.npz")
+        assert "the resumed run keeps it" in said[0] and len(said) == 1 + two_way
+    assert "keeps its own ice" in said[1]
+
+
+def test_woof_go_resumes_a_run_recorded_with_the_other_setting(tmp_path):
+    from woof.experiment import experiment_config_document
+    from woof.go_cli import _setting_differences
+    recorded = experiment_config_document(_loaded(tmp_path, "k_top = 21, carry_fallout = false"))
+    _loaded(tmp_path)
+    (config,) = tmp_path.glob("*.toml")
+    assert _setting_differences(config, recorded) == []
+    _loaded(tmp_path, "k_top = 20")
+    assert [d.split(":")[0] for d in _setting_differences(config, recorded)] == [
+        "domains[1].partial_nest.k_top"]
+
+
+def test_a_bundle_serves_either_setting(tmp_path):
+    from woof.ingest.prepared_cache import (compare_prepared_domain_config,
+                                            prepared_domain_config_identity)
+    off, on = (prepared_domain_config_identity(
+        _loaded(tmp_path, f"k_top = 21, carry_fallout = {v}").domain(2)) for v in ("false", "true"))
+    assert off == on
+    older = dict(off, partial_nest=dict(off["partial_nest"], carry_fallout=False))
+    assert compare_prepared_domain_config(older, on)[1] == []
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_off_binds_nothing():
+    _skip_strict()
+    from woof.core.partial_nest_fall import ATTR
+    nest = falling_band(8, 8)
+    assert nest.fall is None and not hasattr(nest.parent, ATTR)
+
+
+@requires_gpu
+@pytest.mark.gpu
+@pytest.mark.parametrize("pair", sorted(PAIRS))
+def test_the_band_gains_what_the_parent_drops(pair):
+    _skip_strict()
+    from woof.core.constants import CP, P0, RCP
+    from woof.core.microphysics import apply as apply_microphysics
+    from woof.core.partial_nest_fall import LFUS, NUMBER_OF, fields_of
+    parent_mp, child_mp = PAIRS[pair]
+    nest = falling_band(parent_mp, child_mp, carry_fallout=True)
+    fall, c = nest.fall, nest.child
+    before = _water_above(nest)
+    apply_microphysics(nest.parent, nest.pcfg, float(nest.pcfg.dt))
+    lost = before - _water_above(nest)
+    flux = {n: _host(v) for n, v in fall.flux.items()}
+    fell = sum(v for n, v in flux.items() if n in WATER)
+    # Columns only exchange water through their faces: the levels above lost
+    # what fell, whatever changed phase there.
+    assert fell.min() > 0.0
+    np.testing.assert_allclose(fell, lost, rtol=2e-3)
+    if parent_mp != 1:
+        assert all(flux[n].max() > 0.0 for n in ("qr", "qs", "qg", "qi"))
+        for q, n in NUMBER_OF[parent_mp].items():
+            if q == "qc" and parent_mp in (28, 38):
+                # Thompson's cloud water settles in the lowest 500 m only.
+                assert not flux[q].any() and not flux[n].any()
+                continue
+            assert (flux[n][flux[q] > 0] > 0).all()
+            # Each number falls with its own species: a few times off its
+            # number per mass above at most, where the species differ by tens.
+            here = flux[q] > 1e-3 * flux[q].max()
+            ratio = flux[n][here] / flux[q][here] / NUMBER_PER_MASS[parent_mp][q]
+            assert 0.1 < ratio.min() and ratio.max() < 10.0, (q, n, ratio.min(), ratio.max())
+        if parent_mp == 38:
+            np.testing.assert_allclose(flux["qvolg"], 2e-3 * flux["qg"], rtol=0.1)
+        if parent_mp == 10:
+            assert flux["qc"].max() > 0.0
+
+    top, r = nest.k - 1, nest.band.parent_grid_ratio
+    names = [n for n in dict.fromkeys(WATER + fields_of(parent_mp) + ("thp",)) if getattr(c, n, None) is not None]
+    old = {n: _host(getattr(c, n)) for n in names}
+    exner = (_host(c.p[top]) / P0) ** RCP
+    for _ in range(fall.ratio + 1):               # one too many adds nothing
+        fall.enter()
+    gain = {n: _host(getattr(c, n)) - old[n] for n in names}
+    for n in names:                               # the top level alone, no ring
+        assert not gain[n][:top].any(), n
+        assert not gain[n][top][0].any() and not gain[n][top][:, -1].any(), n
+    mass = ((_host(c.c1h)[top] * (_host(c.mub2d) + _host(c.mup)) + _host(c.c2h)[top])
+            * abs(float(c.dnw[top])))
+    inner = (slice(1, -1), slice(1, -1))
+    entered = np.kron(fell, np.ones((r, r)))
+    got = sum(gain[n][top] for n in names if n in WATER) * mass
+    np.testing.assert_allclose(got[inner], entered[inner], rtol=2e-3)
+    if child_mp == parent_mp:
+        assert not gain["thp"].any()
+        for n in fields_of(parent_mp):
+            np.testing.assert_allclose((gain[n][top] * mass)[inner],
+                                       np.kron(flux[n], np.ones((r, r)))[inner],
+                                       rtol=2e-2, atol=1e-6 * max(flux[n].max(), 1e-30))
+        return
+    ice = np.kron(sum(flux[n] for n in ("qi", "qs", "qg")), np.ones((r, r)))
+    heat = -gain["thp"][top] * exner * CP * mass
+    np.testing.assert_allclose(heat[inner], LFUS * ice[inner], rtol=2e-2)
+
+
+def test_wsm6_compiles_its_own_text_without_a_band():
+    from woof.core import kernels, physics_fast
+    fall = ((kernels.WSM6_FALL_DEFINE, 1),)
+    for tier in ((), (("WSM6_PLM_SURFACE", 1),)):
+        text = kernels.module_source_int_defines("wsm6", tier)
+        assert "kfall" not in text and "fallout" not in text
+        measured = kernels.module_source_int_defines("wsm6", tier + fall)
+        assert measured.count("fall_level[col]") == 1
+        # What the tier rewrites: a signature, a call and a loop's brace.
+        gone = {line.strip() for line in text.splitlines()} - {
+            line.strip() for line in measured.splitlines()}
+        assert gone == {"float *ws, int col0)", "wsb, (int)blockDim.x);",
+                        "for (int k = 0; k < nz; ++k)"}
+        for call in ("wsm6_nislfv(nz, c, denc", "wmax(rq1[k] / denk, 0.0f)"):
+            assert measured.count(call) == text.count(call) > 0
+    fast = (("WSM6_FAST_F32", 1), ("WSM6_MIN_BLOCKS", 5))
+    assert "kfall" not in physics_fast.unit_source("wsm6", fast)
+    assert physics_fast.unit_source("wsm6", fast + fall).count("fall_level[col]") == 1
+
+
+@requires_gpu
+@pytest.mark.gpu
+@pytest.mark.parametrize("fast", [False, True])
+@pytest.mark.parametrize("dt", [None, 300.0])
+def test_measuring_wsm6_leaves_its_words(fast, dt, monkeypatch):
+    """With and without the band's measurement, one step and one of several
+    minor steps, in the ordinary and the fast unit."""
+    _skip_strict()
+    from woof.core import regional_speed
+    from woof.core.microphysics import apply as apply_microphysics
+    from woof.core.partial_nest_fall import ATTR, INLINE_ATTR
+    monkeypatch.setattr(regional_speed, "fast_libm_enabled", lambda *a, **k: fast)
+    end = []
+    for measured in (True, False):
+        nest = falling_band(6, 6, carry_fallout=measured)
+        p = nest.parent
+        assert hasattr(p, ATTR) is hasattr(p, INLINE_ATTR) is measured
+        apply_microphysics(p, nest.pcfg, dt or float(nest.pcfg.dt))
+        end.append({n: _host(getattr(p, n)) for n in WATER + ("thp", "effc", "effi", "effs")}
+                   | {n: _host(v) for n, v in p._scratch.items() if n.startswith("mp_")})
+        if measured:
+            assert all(v.max() > 0.0 for v in nest.fall.flux.values())
+    for n in end[0]:
+        np.testing.assert_array_equal(end[0][n], end[1][n], err_msg=n)
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_each_species_of_wsm6_is_booked_as_itself():
+    """Parent columns that hold one falling species each: that species is
+    what falls there.  And the band's own call runs the open-top unit."""
+    _skip_strict()
+    from woof.core.microphysics import apply as apply_microphysics
+    from woof.core.partial_nest_fall import OPEN_TOP_ATTR
+    nest = falling_band(6, 6, carry_fallout=True)
+    assert getattr(nest.child, OPEN_TOP_ATTR) and not hasattr(nest.parent, OPEN_TOP_ATTR)
+    p, above, species = nest.parent, slice(nest.k - 2, nest.k + 4), ("qr", "qs", "qg", "qi")
+    for n, name in enumerate(species):
+        q = getattr(p, name)
+        q[...] = 0.0
+        q[above, :, n::4] = 1e-3
+    apply_microphysics(p, nest.pcfg, float(nest.pcfg.dt))
+    flux = {n: _host(v) for n, v in nest.fall.flux.items()}
+    total, first = sum(flux.values()), nest.fall.window[2].start
+    for n, name in enumerate(species):
+        mine = slice((n - first) % 4, None, 4)
+        assert (flux[name][:, mine] > 0.9 * total[:, mine]).all(), name
+        assert total[:, mine].min() > 0.0, name
+
+
+def test_only_the_open_top_tier_changes_wsm6s_remap():
+    from woof.core import kernels, physics_fast
+    old, new = kernels.WSM6_OPEN_TOP_EDIT
+    tier = ((kernels.WSM6_OPEN_TOP_DEFINE, 1),)
+    fast = (("WSM6_FAST_F32", 1), ("WSM6_MIN_BLOCKS", 5))
+    for source, base in ((kernels.module_source_int_defines, ()), (physics_fast.unit_source, fast)):
+        for more in ((), ((kernels.WSM6_FALL_DEFINE, 1),)):
+            plain, open_top = source("wsm6", base + more), source("wsm6", base + more + tier)
+            assert plain.count(old) == 1 and new not in plain
+            assert open_top.count(new) == 1 and old not in open_top
+
+
+@requires_gpu
+@pytest.mark.gpu
+@pytest.mark.parametrize("fast", [False, True])
+@pytest.mark.parametrize("filled", [True, False])
+def test_a_wsm6_column_with_an_open_top_keeps_its_water(fast, filled, monkeypatch):
+    """Graupel up to the last level: WRF's remap loses what falls in the top
+    two levels and the tier keeps it.  With those levels empty the tier gives
+    WRF's words."""
+    _skip_strict()
+    from woof.core import regional_speed
+    from woof.core.microphysics import apply as apply_microphysics
+    from woof.core.partial_nest_fall import OPEN_TOP_ATTR
+    monkeypatch.setattr(regional_speed, "fast_libm_enabled", lambda *a, **k: fast)
+    end = []
+    for open_top in (False, True):
+        nest = falling_band(6, 6, carry_fallout=False)
+        c, cfg = nest.child, replace(nest.ccfg, wsm6_conservative_surface=True)
+        c.qg[...] = 2e-3
+        c.qs[...] = 5e-4
+        if not filled:
+            c.qg[-6:] = c.qs[-6:] = c.qr[-6:] = c.qi[-6:] = c.qc[-6:] = 0.0
+            c.qv[-6:] *= 0.2
+        if open_top:
+            setattr(c, OPEN_TOP_ATTR, True)
+        before = _column_water(c)
+        apply_microphysics(c, cfg, float(cfg.dt))
+        rain = _host(c._scratch["mp_rainnc"])
+        end.append(((_column_water(c) + rain - before) / before,
+                    {n: _host(getattr(c, n)) for n in WATER + ("thp",)}))
+    (wrf, words), (kept, tier_words) = end
+    assert np.abs(kept).max() < 1e-4
+    if filled:
+        assert wrf[5:-5, 5:-5].max() < -1e-3      # the ring keeps its words
+    else:
+        for n in words:
+            np.testing.assert_array_equal(words[n], tier_words[n], err_msg=n)
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_the_graupel_volume_is_counted_at_the_interfaces_density():
+    """Its fallout adds up over dz and not over mass: what leaves the last
+    level of a column whose density halves is the flux at that level times
+    the density at the interface."""
+    _skip_strict()
+    import cupy as cp
+    from woof.core.constants import G
+    nest = falling_band(38, 38, carry_fallout=True)
+    fall, p, k = nest.fall, nest.parent, nest.k
+    nz = p.qg.shape[0]
+    alt = cp.linspace(1.0, 2.0, nz - k, dtype=np.float32)
+    p.alt[k:] = alt[:, None, None]
+    volume = cp.zeros_like(p.qg)
+    fall.before_tendencies({"qvolg": volume}, 0)
+    out, dt = 1e-6, 5.0                           # m/s m3/kg out of the last level
+    volume[-1] = -out * G / (fall.mass[-1, 0, 0] * alt[-1])
+    fall.after_tendencies({"qvolg": volume}, 0, dt)
+    np.testing.assert_allclose(_host(fall.flux["qvolg"]), out * dt * G, rtol=1e-5)
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_morrisons_fallout_does_not_depend_on_its_column_chunks(monkeypatch):
+    _skip_strict()
+    from woof.core import morrison, morrison_constants
+    from woof.core.microphysics import apply as apply_microphysics
+    flux = []
+    for chunk in (None, 37):
+        if chunk:
+            for module in (morrison, morrison_constants):
+                monkeypatch.setattr(module, "work_chunk_columns", lambda ncol, nz=None: chunk)
+        nest = falling_band(10, 10, carry_fallout=True)
+        apply_microphysics(nest.parent, nest.pcfg, float(nest.pcfg.dt))
+        flux.append({n: _host(v) for n, v in nest.fall.flux.items()})
+    for n, whole in flux[0].items():
+        assert whole.max() > 0.0, n
+        np.testing.assert_array_equal(whole, flux[1][n])
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_the_held_parent_keeps_its_words_below_the_interface():
+    """The parent's scheme leaves the levels and columns a Kessler band feeds
+    back as they were, runs above them and beside them as without the hold,
+    and drops the same water through the interface."""
+    _skip_strict()
+    from types import SimpleNamespace as NS
+    from woof.core.microphysics import apply as apply_microphysics
+    from woof.core.nest_held import ATTR, window
+    from woof.core.partial_nest_run import PartialNestCoupler
+    names = [n for n in WATER + ("ni", "nr", "thp")]
+    end, flux, start = {}, {}, {}
+    for held in (False, True):
+        nest = falling_band(8, 1, carry_fallout=True)
+        p = nest.parent
+        node = NS(state=nest.child, cfg=NS(grid_id=2, run=nest.ccfg))
+        coupler = PartialNestCoupler(nest, node=node)
+        assert coupler.holds_parent_microphysics
+        k, js, is_ = window(coupler)[1]
+        assert k == slice(0, nest.k)
+        if held:
+            setattr(p, ATTR, (window(coupler),))
+        start = {n: _host(getattr(p, n)) for n in names}
+        apply_microphysics(p, nest.pcfg, float(nest.pcfg.dt))
+        end[held] = {n: _host(getattr(p, n)) for n in names}
+        end[held]["rain"] = _host(p.existing_scratch("mp_rainnc"))
+        flux[held] = {n: _host(v) for n, v in nest.fall.flux.items()}
+    for n in names:
+        inside = np.zeros(start[n].shape, bool)
+        inside[k, js, is_] = True
+        assert (end[True][n][inside] == start[n][inside]).all(), n
+        assert (end[True][n][~inside] == end[False][n][~inside]).all(), n
+    assert (end[False]["qr"][k, js, is_] != start["qr"][k, js, is_]).any()
+    assert not end[True]["rain"][js, is_].any()
+    for n in flux[True]:
+        assert (flux[True][n] == flux[False][n]).all(), n
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_the_parents_rain_under_a_holding_band_is_the_bands():
+    """Through execute_experiment: RAINNC under the band is the mean of the
+    band's, and RAINNCV what the band rained in the last parent step."""
+    _skip_strict()
+    from test_partial_nest_restart import _tree
+    from woof.core.model import execute_experiment
+    from woof.core.nest_held import surface_window
+    nest = falling_band(8, 1, carry_fallout=True)
+    nest.child.qr[:3] = 2e-3
+    totals = []
+    model = _tree((nest,), name="held", seconds=6.0, restart_s=6.0, time_step=0, fract=(3, 10))
+    coupler = model.node(2).coupler
+    commit = coupler.feedback_commit
+
+    def noted(node):
+        commit(node)
+        totals.append(_host(nest.child.existing_scratch("mp_rainnc")))
+    coupler.feedback_commit = noted
+    execute_experiment(model, validate_state=False, pool_trim_per_period=False)
+    slc = surface_window(coupler)
+    r = nest.band.parent_grid_ratio
+
+    def mean(a):
+        a = a.reshape(a.shape[0] // r, r, a.shape[1] // r, r).mean(axis=(1, 3))
+        j0, i0 = nest.band.j_parent_start - 1, nest.band.i_parent_start - 1
+        whole = np.zeros((nest.pcfg.ny, nest.pcfg.nx))
+        whole[j0:j0 + a.shape[0], i0:i0 + a.shape[1]] = a
+        return whole[slc]
+    rain = _host(nest.parent.existing_scratch("mp_rainnc"))[slc]
+    assert rain.min() > 0.0
+    np.testing.assert_allclose(rain, mean(totals[-1]), rtol=1e-5)
+    np.testing.assert_allclose(_host(nest.parent.existing_scratch("mp_rainncv"))[slc],
+                               mean(totals[-1] - totals[-2]), rtol=1e-3, atol=1e-6)
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_the_parents_reflectivity_under_a_band_is_its_schemes():
+    """A band feeds no 3-D diagnostic back, so the parent's REFL_10CM is not
+    held, whether its slot existed before the call or not."""
+    _skip_strict()
+    from woof.core.microphysics import _capture_spec_zone_ring, _restore_spec_zone_ring
+    nest = falling_band(8, 1, carry_fallout=True)
+    p, k = nest.parent, nest.k
+    held = (("nest2", (slice(0, k), slice(2, 4), slice(2, 5)), (2, 3)),)
+    qr = _host(p.qr)
+    for _ in range(2):                            # no slot at first, then one
+        saved, slots = _capture_spec_zone_ring(p, (), held)
+        p.qr[...] = 7.0
+        p.scratch(p.qr.shape, "refl_10cm")[...] = 7.0
+        _restore_spec_zone_ring(p, (held[0][1],), saved, slots)
+        assert (_host(p.existing_scratch("refl_10cm")) == 7.0).all()
+        now = _host(p.qr)
+        assert (now[held[0][1]] == qr[held[0][1]]).all()
+        assert (now[k:] == 7.0).all()
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_rain_rising_out_of_a_holding_band_leaves_at_the_bands_value():
+    _skip_strict()
+    from types import SimpleNamespace as NS
+    import cupy as cp
+    from woof.core.partial_nest_run import ChildTop
+    for child_mp in (1, 8):
+        nest = falling_band(8, child_mp, carry_fallout=True)
+        c, top = nest.child, nest.k - 1
+        assert nest.holds_parent is (child_mp == 1)
+        ww = cp.full((nest.k + 1,) + c.mup.shape, -2.0, dtype=cp.float32)
+        ww[:, :, ::2] = 3.0                       # every other column sinks
+        for name in ("qv", "qr"):
+            getattr(c, name)[top] = 2e-3
+        nest.q_above[...] = 0.0                   # frozen above
+        ChildTop.scalars_before(NS(nest=nest), 0, ww)
+        mean = float(nest.iface.fnp) * np.float32(2e-3)
+        up = {n: _host(nest.q_flux[nest.species.index(n)])[:, 1::2] / -2.0 for n in ("qv", "qr")}
+        down = _host(nest.q_flux[nest.species.index("qr")])[:, ::2] / 3.0
+        np.testing.assert_allclose(up["qv"], mean, rtol=1e-5)
+        np.testing.assert_allclose(up["qr"], 2e-3 if child_mp == 1 else mean, rtol=1e-5)
+        np.testing.assert_allclose(down, mean, rtol=1e-5)

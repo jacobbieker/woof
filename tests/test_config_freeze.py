@@ -31,6 +31,11 @@ import pytest
 from woof.config import RunConfig, load_config, _KNOWN_TABLES
 from woof.experiment import is_experiment_toml
 
+from woof import correct_mode as _correct_mode
+from woof import wrf_exact as _wrf_exact
+
+_EXACT_REASON = ("corrected-mode defaults are pinned here; exact mode (GPUWM_WRF_EXACT=1) turns every correction off by design, so the defaults differ")
+
 REPO = Path(__file__).resolve().parents[1]
 GOLDEN = json.loads(
     (Path(__file__).parent / "data" / "config_freeze_golden.json")
@@ -109,6 +114,11 @@ _BATCH007_DEFAULTS = {'tracer_opt': 0,
  'opt_tksno': 1,
  'noahmp_snow_tinit': 2,
  'noahmp_wetland': 0,
+ # The experimental physics options (woof.core.pbl3d, cloud_shadow3d,
+ # p3_wet_ice): keyword-only, off.
+ 'pbl3d_opt': 0,
+ 'cloud_shadow_3d': 0,
+ 'p3_wet_ice_refl': 0,
  'snicar_solarspec_opt': 0,
  'snicar_bandnumber_opt': 2,
  'snicar_solver_opt': 1,
@@ -126,7 +136,7 @@ _BATCH007_DEFAULTS = {'tracer_opt': 0,
  'coarse_mode': 200000.0,
  'ntu_ccnty': 2,
  # WRF 4.8.0 NTU/UDM generations (port/wrf-480 L11), beside ntu_ccnty.
- 'ntu_version': 'wrf_480',
+ 'ntu_version': 'wrf_481',
  # WRF 4.8.1 UDM rain fall (P10): udm_version's default moved to 'wrf_481'.
  'udm_version': 'wrf_481',
  'windfarm_ij': 0,
@@ -345,6 +355,7 @@ _BATCH007_DEFAULTS = {'tracer_opt': 0,
  'waves_options': ''}
 
 
+@pytest.mark.skipif(_wrf_exact.ENABLED, reason=_EXACT_REASON)
 def test_new_fields_are_reviewed_defaults_appended_last():
     """Phase-5 Task 1: preserve positional construction and reviewed defaults.
 
@@ -362,10 +373,64 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     assert groundwater.kw_only and groundwater.default == 30.0
     assert names.index("wtddt")==names.index("opt_tdrn")+1
     names.remove("wtddt")
+    # Noah-MP dynamic VIC's defined YD start and floored RR2 base (findings
+    # FQ28, FQ29), appended.
+    from woof import correct_mode as _cm24
+    assert names.pop() == "noahmp_dvic_capacity_base_floor"
+    assert RunConfig.__dataclass_fields__["noahmp_dvic_capacity_base_floor"].default is _cm24.CORRECT_KEYS_DEFAULT
+    assert RunConfig.__dataclass_fields__["noahmp_dvic_capacity_base_floor"].kw_only
+    assert names.pop() == "noahmp_dvic_defined_start"
+    assert RunConfig.__dataclass_fields__["noahmp_dvic_defined_start"].default is _cm24.CORRECT_KEYS_DEFAULT
+    assert RunConfig.__dataclass_fields__["noahmp_dvic_defined_start"].kw_only
+    # The AFWA turbulence diagnostics, output only, appended off.
+    assert names.pop() == "afwa_turb_opt"
+    assert RunConfig.__dataclass_fields__["afwa_turb_opt"].default == 0
+    assert RunConfig.__dataclass_fields__["afwa_turb_opt"].kw_only
+    # The biogenic ket added once (finding FQ23), appended.
+    from woof import correct_mode as _cm23
+    assert names.pop() == "bioemi_ket_added_once"
+    assert RunConfig.__dataclass_fields__["bioemi_ket_added_once"].default is _cm23.CORRECT_KEYS_DEFAULT
+    assert RunConfig.__dataclass_fields__["bioemi_ket_added_once"].kw_only
+    # Per-cell spacing on hex meshes, appended: unset is the drag's, on by default there.
+    assert names.pop() == "physics_cell_dx"
+    assert RunConfig.__dataclass_fields__["physics_cell_dx"].default is None
+    assert RunConfig.__dataclass_fields__["physics_cell_dx"].kw_only
+    # The ice a Kessler nest leaves its parent (finding FQ22), appended.
+    from woof import correct_mode as _cm21
+    assert names.pop() == "nest_keeps_parent_ice"
+    assert RunConfig.__dataclass_fields__["nest_keeps_parent_ice"].default is _cm21.CORRECT_KEYS_DEFAULT
+    assert RunConfig.__dataclass_fields__["nest_keeps_parent_ice"].kw_only
+    # Per-cell cumulus spacing on hex meshes (opt-in, not WRF), appended off.
+    assert names.pop() == "cumulus_cell_dx"
+    assert RunConfig.__dataclass_fields__["cumulus_cell_dx"].default is False
+    assert RunConfig.__dataclass_fields__["cumulus_cell_dx"].kw_only
+    # WDM7's conserving rain fall (finding FQ21), appended.
+    assert names.pop() == "wdm7_rain_fall_conserves_water"
+    assert RunConfig.__dataclass_fields__["wdm7_rain_fall_conserves_water"].default is _cm21.CORRECT_KEYS_DEFAULT
+    assert RunConfig.__dataclass_fields__["wdm7_rain_fall_conserves_water"].kw_only
+    assert names.pop() == "vinterp_ground_floor"
+    assert RunConfig.__dataclass_fields__["vinterp_ground_floor"].default is False
+    assert RunConfig.__dataclass_fields__["vinterp_ground_floor"].kw_only
+    # Theta relaxed on inflow cells only (experimental, opt-in): off,
+    # keyword-only, appended last.
+    assert names.pop() == "relax_theta_inflow_only"
+    assert RunConfig.__dataclass_fields__["relax_theta_inflow_only"].default is False
+    assert RunConfig.__dataclass_fields__["relax_theta_inflow_only"].kw_only
+    assert names.pop() == "rain_mix6_off"
+    assert RunConfig.__dataclass_fields__["rain_mix6_off"].default is False
+    assert RunConfig.__dataclass_fields__["rain_mix6_off"].kw_only
     for name, default in _BATCH007_DEFAULTS.items():
         field = RunConfig.__dataclass_fields__[name]
         assert field.kw_only and field.default == default, name
     names = [name for name in names if name not in _BATCH007_DEFAULTS]
+    assert names.pop() == "qv_relaxation_mass"
+    vapor = RunConfig.__dataclass_fields__["qv_relaxation_mass"]
+    assert vapor.kw_only and vapor.default == "standard"
+    # The RUC snow energy closure (experimental, opt-in): off, keyword-only,
+    # appended last.
+    assert names.pop() == "ruc_snow_closure"
+    assert RunConfig.__dataclass_fields__["ruc_snow_closure"].default is False
+    assert RunConfig.__dataclass_fields__["ruc_snow_closure"].kw_only
     # The fork's keys, appended after upstream's: WRF-Solar EPS's
     # (multi_perturb and its pert_* keys, the table) off at WRF's Registry
     # defaults (tests/test_wrfsolar_eps_madwrf_config.py).
@@ -376,6 +441,31 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     # the 4.8.1 default; 'wrf_471' keeps 4.7.1/4.8.0's.
     # WRF 4.8.1's WDM7 generation (P11), appended keyword-only at the 4.8.1
     # default; 'wrf_461' keeps 4.6.1 through 4.8.0's.
+    # WRF 4.8.0's chem_prep dry density (C1), appended keyword-only at the
+    # 4.8.0/4.8.1 default; 'wrf_471' keeps 4.6.1/4.7.1's moist rho.
+    # Blowing-snow sublimation (opt-in), appended off.
+    assert names.pop() == "blowing_snow"
+    assert RunConfig.__dataclass_fields__["blowing_snow"].default == "off"
+    assert RunConfig.__dataclass_fields__["blowing_snow"].kw_only
+    # The per-second sixth-order filter (finding FQ20), appended.
+    assert names.pop() == "diff_6th_rate_per_second"
+    assert RunConfig.__dataclass_fields__["diff_6th_rate_per_second"].default is _cm.CORRECT_KEYS_DEFAULT
+    assert RunConfig.__dataclass_fields__["diff_6th_rate_per_second"].kw_only
+    # RRTM longwave's cold cloud (finding FQ19), appended.
+    assert names.pop() == "rrtm_lw_cold_cloud_ice"
+    assert RunConfig.__dataclass_fields__["rrtm_lw_cold_cloud_ice"].default is _cm.CORRECT_KEYS_DEFAULT
+    assert RunConfig.__dataclass_fields__["rrtm_lw_cold_cloud_ice"].kw_only
+    assert names.pop() == "chem_prep_version"
+    assert RunConfig.__dataclass_fields__["chem_prep_version"].default == "wrf_480"
+    assert RunConfig.__dataclass_fields__["chem_prep_version"].kw_only
+    # AFWA's precipitation-type cloud top (finding FQ18), appended.
+    assert names.pop() == "afwa_ptype_cloud_top_intent"
+    assert RunConfig.__dataclass_fields__["afwa_ptype_cloud_top_intent"].default is _cm.CORRECT_KEYS_DEFAULT
+    assert RunConfig.__dataclass_fields__["afwa_ptype_cloud_top_intent"].kw_only
+    # rhs_ph's forced x pickup (finding FQ17), appended.
+    assert names.pop() == "rhs_ph_specified_x_fourth"
+    assert RunConfig.__dataclass_fields__["rhs_ph_specified_x_fourth"].default is _cm.CORRECT_KEYS_DEFAULT
+    assert RunConfig.__dataclass_fields__["rhs_ph_specified_x_fourth"].kw_only
     assert names.pop() == "wdm7_version"
     assert RunConfig.__dataclass_fields__["wdm7_version"].default == "wrf_481"
     assert RunConfig.__dataclass_fields__["wdm7_version"].kw_only
@@ -720,7 +810,7 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     for name, default in (("seaice_ocean_heat_flux", 2.0),
                           ("seaice_new_ice_thickness", 0.5),
                           ("seaice_initial_thickness", 1.0),
-                          ("seaice_prognostic", True),
+                          ("seaice_prognostic", _correct_mode.CORRECT_KEYS_DEFAULT),
                           ("haildt", 60.0), ("hailcast_opt", -1),
                           ("ocean_config", "")):
         assert names.pop() == name
@@ -765,6 +855,12 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     from woof import correct_mode
     assert names[-4:] == ['sf_ocean_physics', 'oml_hml0', 'oml_gamma', 'oml_relaxation_time']
     names = names[:-4]
+    # 3.0.18 MY3 (MYNN repair fill heat), keyword-only like HN1.
+    assert names.pop() == 'mynn_fill_heat_once'
+    assert RunConfig.__dataclass_fields__['mynn_fill_heat_once'].kw_only
+    # 3.0.16 MY2 (MYNN column water), keyword-only like HN1.
+    assert names.pop() == 'mynn_column_mass'
+    assert RunConfig.__dataclass_fields__['mynn_column_mass'].kw_only
     # 3.0.3 ML1's second key (BouLac and k-epsilon PBL length sign).
     assert names.pop() == 'pbl_boulac_down_sign'
     assert RunConfig.__dataclass_fields__['pbl_boulac_down_sign'].kw_only
@@ -788,7 +884,8 @@ def test_new_fields_are_reviewed_defaults_appended_last():
      'wdm6_conservative_surface', 'thompson_cloud_surface_booking',
      'wsm3_conservative_surface', 'wsm5_conservative_surface',
      'wsm7_conservative_surface', 'hydrometeor_handover_numbers',
-     'noahmp_melt_reset_esat', 'mynn_boulac_down_sign', 'pbl_boulac_down_sign'):
+     'noahmp_melt_reset_esat', 'mynn_boulac_down_sign', 'pbl_boulac_down_sign',
+     'mynn_column_mass', 'mynn_fill_heat_once'):
         assert RunConfig.__dataclass_fields__[field].default is correct_mode.CORRECT_KEYS_DEFAULT
         assert correct_mode.CORRECT_KEYS_DEFAULT is (not correct_mode.STRICT)
     from woof.lightning_contract import LIGHTNING_DEFAULTS
@@ -813,7 +910,42 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     assert names.pop() == 'thompson_table_dir'
     # TEMPO generation (upstream latest-as-default): keyword-only, so the
     # positional constructor is unchanged.
-    for name in ('tempo_hailhyperaware', 'tempo_version'):
+    # TEMPO's arithmetic selector (3.0.8, opt-in "mixed") follows, keyword-only.
+    # The phase-one physics order (woof.core.gfs_physics_order, opt-in "gfs_v17") follows, keyword-only.
+    assert names.pop() == 'physics_order'
+    assert RunConfig.__dataclass_fields__['physics_order'].kw_only
+    assert RunConfig.__dataclass_fields__['physics_order'].default == 'wrf'
+    # TEMPO's inner time step (woof.core.tempo_substep; experimental, opt-in, 0 = off: one call a
+    # step) follows, keyword-only.
+    # TEMPO's semi-Lagrangian sedimentation (opt-in; -1 = explicit) and its decfl (0 = 10) follow,
+    # keyword-only.
+    # One named TEMPO configuration (woof.core.tempo_profile; "" leaves every word as set) follows,
+    # keyword-only.
+    assert names.pop() == 'tempo_profile'
+    assert RunConfig.__dataclass_fields__['tempo_profile'].kw_only
+    assert RunConfig.__dataclass_fields__['tempo_profile'].default == ""
+    assert names.pop() == 'tempo_decfl'
+    assert RunConfig.__dataclass_fields__['tempo_decfl'].kw_only
+    assert RunConfig.__dataclass_fields__['tempo_decfl'].default == 0
+    assert names.pop() == 'tempo_sedi_semi'
+    assert RunConfig.__dataclass_fields__['tempo_sedi_semi'].kw_only
+    assert RunConfig.__dataclass_fields__['tempo_sedi_semi'].default == -1
+    assert names.pop() == 'tempo_inner_seconds'
+    assert RunConfig.__dataclass_fields__['tempo_inner_seconds'].kw_only
+    assert RunConfig.__dataclass_fields__['tempo_inner_seconds'].default == 0.0
+    assert names.pop() == 'tempo_precision'
+    assert RunConfig.__dataclass_fields__['tempo_precision'].kw_only
+    # GFS v17 ozone and water-vapour photochemistry (opt-in, off) and its arithmetic follow, keyword-only.
+    for name in ('gfs_photochem_precision', 'h2o_phys', 'oz_phys_2015'):
+        assert names.pop() == name
+        assert RunConfig.__dataclass_fields__[name].kw_only, name
+    # The SA-TKE-EDMF and GFS SAS column arithmetic selectors (3.0.8, opt-in) follow, keyword-only;
+    # SA-TKE-EDMF's GFS v17 option set (opt-in gfs_v17) sits between them.
+    for name in ('gfs_sas_precision', 'satmedmf_options', 'satmedmf_precision'):
+        assert names.pop() == name
+        assert RunConfig.__dataclass_fields__[name].kw_only, name
+    # The TEMPO limiter (closed collections, 3.0.8) sits beside them, keyword-only.
+    for name in ('tempo_rain_snow_limiter', 'tempo_hailhyperaware', 'tempo_version'):
         assert names.pop() == name
         assert RunConfig.__dataclass_fields__[name].kw_only, name
     assert names.pop() == 'tempo_surface_emission_before'
@@ -1028,6 +1160,15 @@ def test_new_fields_are_reviewed_defaults_appended_last():
             ('tempo_surface_emission_before', False),
             ('tempo_ml_for_bl_nc', False),
             ('tempo_hailhyperaware', True),
+            ('tempo_rain_snow_limiter', 'auto'),
+            ('satmedmf_precision', 'double'),
+            ('gfs_sas_precision', 'double'),
+            ('tempo_precision', 'auto'),
+            ('physics_order', 'wrf'),
+            ('satmedmf_options', 'hr4'),
+            ('oz_phys_2015', False),
+            ('h2o_phys', False),
+            ('gfs_photochem_precision', 'double'),
             ('cycling', False),
             ('surface_energy_diag', False),
             ('bl_mynn_gsd41_unsquared_qtke', False),
@@ -1108,7 +1249,7 @@ def _pop_capability_campaign_defaults(actual: dict) -> bool:
         "ocean_analysis_source": "rtofs", "ocean_mld_climatology": "woa18",
         "omdt": 1.0, "ocean_z": (), "ocean_t": (), "ocean_s": (),
         "ocean_config": "", "hailcast_opt": -1, "haildt": 60.0,
-        "seaice_prognostic": True, "seaice_initial_thickness": 1.0,
+        "seaice_prognostic": _correct_mode.CORRECT_KEYS_DEFAULT, "seaice_initial_thickness": 1.0,
         "seaice_new_ice_thickness": 0.5, "seaice_ocean_heat_flux": 2.0,
         "lake_state_source": "auto", "lake_state_path": "",
         "lake_state_accept_licence": "",
@@ -1132,6 +1273,20 @@ def _check_frozen_defaults(actual):
         assert actual.pop(name) is default
     for key, value in (("sst_skin", 0), ("sst_update", 0), ("surface_analysis", ""), ("tmn_update", 0), ("lagday", 150)):
         assert actual.pop(key) == value
+    assert actual.pop("rain_mix6_off") is False
+    assert actual.pop("relax_theta_inflow_only") is False
+    assert actual.pop("vinterp_ground_floor") is False
+    # The AFWA turbulence diagnostics, output only, appended off.
+    assert actual.pop("afwa_turb_opt") == 0
+    # Noah-MP dynamic VIC's defined YD start and floored RR2 base (FQ28, FQ29).
+    assert actual.pop("noahmp_dvic_defined_start") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
+    assert actual.pop("noahmp_dvic_capacity_base_floor") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
+    # The biogenic ket added once (FQ23).
+    assert actual.pop("bioemi_ket_added_once") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
+    # The ice a Kessler nest leaves its parent (FQ22).
+    assert actual.pop("nest_keeps_parent_ice") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
+    # WDM7's conserving rain fall (FQ21).
+    assert actual.pop("wdm7_rain_fall_conserves_water") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     assert actual.pop("aercu_opt") == 0
     # Derived marker (2582c065c99): whether h_sca_adv_order was left unset.
     actual.pop("_legacy_h_sca")
@@ -1231,7 +1386,8 @@ def _check_frozen_defaults(actual):
                          # the opt-in resolved obstacles, off
                          *__import__("woof.config", fromlist=["x"]).OBSTACLE_RUN_DEFAULTS.items(),
                          # the opt-in obstacle heat exchange, off
-                         *__import__("woof.config", fromlist=["x"]).OBSTACLE_HEAT_RUN_DEFAULTS.items()):
+                         *__import__("woof.config", fromlist=["x"]).OBSTACLE_HEAT_RUN_DEFAULTS.items(),
+                         ("qv_relaxation_mass", "standard")):
         assert actual.pop(field) == value, field
     for field,value in (("urban_ucm_generation","wrf_471"),("urban_treeoption",-1),
                         ("urban_ttscheme",-1),("urban_fvg",-1.),("urban_table_dir","")):
@@ -1257,11 +1413,26 @@ def _check_frozen_defaults(actual):
     assert actual.pop("eps_deng_w_factor") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # WRF 4.8.1 WDM7 (P11).
     assert actual.pop("wdm7_version") == "wrf_481"
+    # WRF 4.8.0 chem_prep dry density (C1).
+    assert actual.pop("chem_prep_version") == "wrf_480"
+    # Per-cell cumulus spacing on hex meshes (opt-in), off.
+    assert actual.pop("cumulus_cell_dx") is False
+    assert actual.pop("physics_cell_dx") is None
+    # Blowing-snow sublimation (opt-in), off.
+    assert actual.pop("blowing_snow") == "off"
+    # The per-second sixth-order filter (FQ20).
+    assert actual.pop("diff_6th_rate_per_second") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
+    # RRTM longwave's cold cloud (FQ19).
+    assert actual.pop("rrtm_lw_cold_cloud_ice") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
+    # AFWA's precipitation-type cloud top (FQ18).
+    assert actual.pop("afwa_ptype_cloud_top_intent") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
+    # rhs_ph's forced x pickup (FQ17).
+    assert actual.pop("rhs_ph_specified_x_fourth") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # WRF v4.8.0 cu_physics=3 generation: GFDRV stays the default until GFL
     # meets the speed bar ('gfl_873b414' is the opt-in).
     assert actual.pop("cu_gf_version") == "gfl_873b414"
     # WRF v4.8.0 Shin-Hong (declared default change; 'wrf_461' keeps 4.7.1's).
-    assert actual.pop("shinhong_version") == "wrf_480"
+    assert actual.pop("shinhong_version") == "wrf_481"
     assert actual.pop("shinhong_nonlocal_flux") is True
     assert actual.pop("shinhong_scu_mixing") is False
     assert actual.pop("shinhong_ke_dissipation") is False
@@ -1294,6 +1465,10 @@ def _check_frozen_defaults(actual):
     assert actual.pop("mynn_boulac_down_sign") is CORRECT_KEYS_DEFAULT
     # 3.0.3: ML1's second key, the BouLac and k-epsilon PBL length sign.
     assert actual.pop("pbl_boulac_down_sign") is CORRECT_KEYS_DEFAULT
+    # 3.0.16: MY2, the MYNN column water key, same default.
+    assert actual.pop("mynn_column_mass") is CORRECT_KEYS_DEFAULT
+    # 3.0.18: MY3, the MYNN repair fill-heat key, same default.
+    assert actual.pop("mynn_fill_heat_once") is CORRECT_KEYS_DEFAULT
     # Declared default correction, 2.8.8 (test above).
     assert actual.pop("terrain_clock") == "local_face"
     assert actual.pop("use_rap_aero_icbc") is False
@@ -1321,6 +1496,29 @@ def _check_frozen_defaults(actual):
     # v3.2.5 with hail-hyperaware; v3.0.3 stays selectable by name.
     assert actual.pop("tempo_version") == "v3.2.5"
     assert actual.pop("tempo_hailhyperaware") is True
+    # Declared default (3.0.8): "auto", the closed limiters in fast numerics and upstream
+    # TEMPO's in strict; a defect fix, so a TEMPO run's water budget changes (CHANGELOG).
+    assert actual.pop("tempo_rain_snow_limiter") == "auto"
+    # Declared defaults (3.0.8): the binary64 SA-TKE-EDMF and GFS SAS columns; "single" is opt-in.
+    assert actual.pop("satmedmf_precision") == "double"
+    assert actual.pop("gfs_sas_precision") == "double"
+    # Declared default (3.0.8): "auto", each TEMPO generation's column as before; "mixed" is opt-in.
+    assert actual.pop("tempo_precision") == "auto"
+    # Declared default: WRF's process-split phase one; "gfs_v17" is opt-in.
+    assert actual.pop("physics_order") == "wrf"
+    # Declared defaults: SA-TKE-EDMF's HR4 option set, and GFS photochemistry off; "gfs_v17" / true are opt-in.
+    assert actual.pop("satmedmf_options") == "hr4"
+    assert actual.pop("oz_phys_2015") is False
+    assert actual.pop("h2o_phys") is False
+    assert actual.pop("gfs_photochem_precision") == "double"
+    # Declared default (TEMPO inner step, experimental, opt-in): 0, off; every step is the one TEMPO
+    # call it always was.  Only a value above 0 sub-cycles a longer step.
+    assert actual.pop("tempo_inner_seconds") == 0.0
+    # Declared default (semi-Lagrangian sedimentation, opt-in): -1, the explicit sedimentation; decfl 0 = 10.
+    assert actual.pop("tempo_sedi_semi") == -1
+    assert actual.pop("tempo_decfl") == 0
+    # Declared default (TEMPO profile): "", every TEMPO word as set; "gfs_v17" is opt-in.
+    assert actual.pop("tempo_profile") == ""
     assert actual.pop("thompson_table_dir") is None
     assert actual.pop("rrtmg_smoke_manifest") == ""
     assert actual.pop("cycling") is False
@@ -1352,6 +1550,8 @@ def _check_frozen_defaults(actual):
     assert actual.pop("ruc_qvg_cold_start") == "wrf"
     assert actual.pop("ruc_2m_diagnostic") == "flux"
     assert actual.pop("ruc_snow") == "wrf_461"
+    # The RUC snow energy closure (experimental, opt-in): off.
+    assert actual.pop("ruc_snow_closure") is False
     assert actual.pop("v_sca_adv_order") == 3
     assert actual.pop("v_mom_adv_order") == 3
     assert actual.pop("h_mom_adv_order") == 5
@@ -1387,6 +1587,7 @@ def test_every_existing_legacy_toml_resolves_identically():
         assert cfg.nested is False and cfg.grid_id == 1, key
 
 
+@pytest.mark.skipif(_wrf_exact.ENABLED, reason=_EXACT_REASON)
 def test_frozen_case_constructed_configs_resolve_identically():
     """Every frozen verify-case RunConfig constructor re-resolves to the
     pre-change golden values (frozen cases never migrate to the
@@ -1513,6 +1714,29 @@ def test_output_choice_leaves_forecast_identity_unchanged(tmp_path, option, defa
             json.dumps(after, allow_nan=False).encode("utf-8")
 
 
+def test_relative_obstacle_file_resolves_beside_the_config_from_any_cwd(tmp_path, monkeypatch):
+    """A relative ``obstacle_file`` resolved against the launch directory, so a
+    worker started elsewhere could not find the buildings product."""
+    import shutil
+    from pathlib import Path
+    from woof.experiment import load_experiment
+    root = Path(__file__).resolve().parents[1]
+    home = tmp_path / "case"
+    home.mkdir()
+    text = (root / "configs" / "hrrr_prs_demo.toml").read_text()
+    assert "\n[shared]\n" in text
+    text = text.replace("\n[shared]\n", '\n[shared]\nobstacle_opt = 1\nobstacle_file = "buildings.nc"\n', 1)
+    (home / "run.toml").write_text(text)
+    (home / "buildings.nc").write_bytes(b"x")
+    elsewhere = tmp_path / "worker"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    # The demo grid is 12 km; this test is about the path, not the spacing law.
+    monkeypatch.setattr("woof.config.OBSTACLE_MAX_DX_M", 1.0e9)
+    exp = load_experiment(home / "run.toml")
+    assert exp.root.run.obstacle_file == str((home / "buildings.nc").resolve())
+
+
 def test_pbl_off_nest_does_not_take_part_in_the_mynn_option_identity():
     """A shared ``bl_mynn_edmf = 0`` was refused on an LES nest with
     ``bl_pbl_physics = 0``; WRF never calls module_bl_mynn there."""
@@ -1528,7 +1752,11 @@ def test_pbl_off_nest_does_not_take_part_in_the_mynn_option_identity():
     # Value validity is still held off MYNN.
     with pytest.raises(ConfigurationRefused):
         validate_mynn_option_identity(RunConfig(**base, bl_pbl_physics=0, bl_mynn_edmf=7))
-    # An unported branch on a MYNN domain under wrf_480 is still refused.
+    # Upstream 1.2.4: the wrf_480 column runs the transcribed 4.8.0 driver's own
+    # branch for a valid option value (a note, not a refusal); a value outside the
+    # option's set is still refused on a MYNN domain.
+    validate_mynn_option_identity(RunConfig(
+        **base, bl_pbl_physics=5, bl_mynn_version="wrf_480", bl_mynn_edmf=0))
     with pytest.raises(ConfigurationRefused):
         validate_mynn_option_identity(RunConfig(
-            **base, bl_pbl_physics=5, bl_mynn_version="wrf_480", bl_mynn_edmf=0))
+            **base, bl_pbl_physics=5, bl_mynn_version="wrf_480", bl_mynn_edmf=7))

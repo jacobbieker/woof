@@ -1,0 +1,11 @@
+# WRF-route legacy RRTMG radiation stand-in (opt-in): woof go CASE.toml --nn woof/nn/artefacts/rrtmg-wrf-l49/substitute.toml
+# 49 model levels (the woof domain L49 eta set), legacy RRTMG LW+SW with o3input = 2 (CAM ozone, an input to
+# both networks); trained on thompson-mp8-ysu-mm5-noah-rrtmg-legacy-v1 at 3 km.
+# Gates and results: docs/nn-physics.md, "RRTMG stand-ins: gates and results".
+[nn]
+mode = "substitute"
+scheme = "radiation"
+model_sw = "sw"
+model_lw = "lw"
+backend = "auto"
+out_of_range = "fallback"

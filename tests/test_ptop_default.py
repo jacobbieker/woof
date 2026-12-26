@@ -108,21 +108,38 @@ def _mapping_top_pa(profile_id: str) -> float | None:
     if str(vertical.get("kind", "")) != "pressure":
         # Coefficient-based coordinates need their own pressure coverage evidence.
         return None
-    # A companion that stacks its own pressure levels above the primary's
-    # top (RRFS ensemble members under the deterministic run, 1.1.5)
-    # carries the column to the companion's top: the bound is the
-    # companion's ladder.
-    authorities = packaged_authorities(profile_id)
-    if "composition" in authorities:
-        from woof.source_authorities import packaged_contributing_mappings
-        composition = json.loads(authorities["composition"].read_text(encoding="utf-8"))
-        for binding in composition.get("field_sources", {}).values():
-            if (binding.get("companion") or {}).get("vertical_extension") == "above_primary_top":
-                donor = json.loads(packaged_contributing_mappings(profile_id)[
-                    binding["mapping_role"]].read_text(encoding="utf-8"))
-                vertical = donor.get("coordinates", {}).get("vertical", {})
-                assert vertical.get("kind") == "pressure", (
-                    f"{profile_id}: its companion's column is not a pressure ladder")
+    top = _pressure_ladder_top_pa(profile_id, vertical)
+    if top is None:
+        return None
+    # A composition whose companion stacks its levels above the primary's
+    # top (rrfs-ens: the member subset stops at 250 hPa, the declared
+    # deterministic RRFS companion reaches 2 hPa) prepares the composed
+    # column, so the companion's ladder is the bound. Read from the
+    # companion mapping's own levels, not from the product's planner.
+    from woof.source_authorities import (packaged_composition,
+                                          packaged_contributing_mappings)
+    try:
+        composition = packaged_composition(profile_id)
+    except (KeyError, FileNotFoundError, ValueError):
+        return top
+    contributing = packaged_contributing_mappings(profile_id)
+    for binding in (composition.get("field_sources") or {}).values():
+        companion = (binding or {}).get("companion") or {}
+        if companion.get("vertical_extension") != "above_primary_top":
+            continue
+        assert "air_temperature" in companion.get("fields", ()), (
+            f"{profile_id}: a companion that extends the column must carry "
+            "the air temperature above the primary top")
+        donor = json.loads(contributing[binding["mapping_role"]].read_text(
+            encoding="utf-8"))
+        reach = _pressure_ladder_top_pa(
+            profile_id, donor.get("coordinates", {}).get("vertical", {}))
+        if reach is not None:
+            top = min(top, reach)
+    return top
+
+
+def _pressure_ladder_top_pa(profile_id: str, vertical: dict) -> float | None:
     levels = vertical.get("levels")
     if not levels:
         return None

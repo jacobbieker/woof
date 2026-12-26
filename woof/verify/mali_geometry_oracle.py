@@ -17,6 +17,8 @@ from pathlib import Path
 
 import numpy as np
 
+from woof.verify.measure_common import load_by_case, word_mismatches
+
 FIXTURE_DIR = (Path(__file__).resolve().parents[2] / "tests" / "data" / "oracles" / "mali_geometry")
 PRECISIONS = {"r4": np.float32, "r8": np.float64}
 
@@ -136,20 +138,7 @@ def read_outputs(raw: bytes, case: dict) -> dict[str, np.ndarray]:
 
 
 def load_fixture(precision: str = "r4") -> dict[str, dict[str, np.ndarray]]:
-    with np.load(FIXTURE_DIR / f"oracle-{precision}.npz") as data:
-        out: dict[str, dict[str, np.ndarray]] = {}
-        for key in data.files:
-            case, field = key.split("/", 1)
-            out.setdefault(case, {})[field] = data[key]
-    return out
-
-
-def word_mismatches(a: np.ndarray, b: np.ndarray) -> int:
-    a, b = np.ascontiguousarray(a), np.ascontiguousarray(b)
-    if a.shape != b.shape or a.dtype.itemsize != b.dtype.itemsize:
-        return int(max(a.size, b.size))
-    word = np.dtype(f"u{a.dtype.itemsize}")
-    return int(np.count_nonzero(a.view(word) != b.view(word)))
+    return load_by_case(FIXTURE_DIR / f"oracle-{precision}.npz")
 
 
 def run_gpu(case: dict) -> dict[str, np.ndarray]:

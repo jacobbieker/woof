@@ -46,9 +46,12 @@ mask is ``seq_flux_init_mct``'s, taken from the fractions at construction.
 The first merge does each merge's first-call bookkeeping, as E3SM does.
 
 ``seq_flux_atmocn_mct`` calls glibc's binary64 ``atan``: like
-:mod:`.flux_atmocn_e3sm`, an interval runs only with the opt-in
+:mod:`.flux_atmocn_e3sm`, an exact-mode interval runs only with the opt-in
 transcription (``WOOF_GLIBC239_LIBM64=1``) and is refused by name without
-it. This is not called by any default path; the chain is held word for word
+it; correct mode (the default) takes the correctly rounded atan, within
+1 ulp of glibc's. That is under flux path A only: flux path B (the atmosphere's own ``xao``,
+the hex door) runs no ``seq_flux_atmocn``, so needs no opt-in here. This is
+not called by any default path; the chain is held word for word
 to E3SM's own routines, cut verbatim, linked and driven in this order
 (``tools/e3sm_coupler_oracle/run_coupler_interval.F90``,
 ``tests/test_e3sm_coupler_interval_parity.py``).
@@ -86,6 +89,26 @@ def _ported() -> SimpleNamespace:
 
 class IntervalRefusal(ValueError):
     """A coupler configuration this port does not hold to E3SM."""
+
+
+#: where the atmosphere/ocean fluxes (xao) come from: "coupler" is E3SM's
+#: ``seq_flux_atmocn_mct`` and ``seq_flux_ocnalb_mct`` (the default, held to
+#: E3SM); "atmosphere" is flux path B (WOOF-only, opt-in): the atmosphere's own
+#: surface layer computed them and hands them over with its export
+#: (:class:`AtmosphereFluxes`)
+FLUX_PATHS = ("coupler", "atmosphere")
+
+
+@dataclass(frozen=True)
+class AtmosphereFluxes:
+    """An atmosphere export under flux path B: ``a2x`` and the ``xao`` the
+    atmosphere's own surface layer computed (both ``(lsize, nflds)`` float64 on
+    the ocean's grid, in the interval's lists). :meth:`CouplerInterval.atmocn_setup`
+    takes ``xao`` in place of ``seq_flux_atmocn_mct`` and keeps its albedos in
+    place of ``seq_flux_ocnalb_mct``'s."""
+
+    a2x: object
+    xao: object
 
 
 @dataclass(frozen=True)
@@ -148,8 +171,12 @@ class CouplerInterval:
     :meth:`vector`."""
 
     def __init__(self, lists: dict, values: dict, *, n: int, n_a: int, mapper_i2a, flux,
-                 switches: Switches = Switches()):
+                 switches: Switches = Switches(), flux_path: str = "coupler"):
         import cupy as cp
+        if flux_path not in FLUX_PATHS:
+            raise ValueError(f"flux_path must be one of {FLUX_PATHS}")
+        #: "coupler" (E3SM's) or "atmosphere" (flux path B, :class:`AtmosphereFluxes`)
+        self.flux_path = flux_path
         m = self._m = _ported()
         _flux, _accum, _frac = m.flux, m.accum, m.frac
         if not isinstance(switches, Switches):
@@ -160,6 +187,9 @@ class CouplerInterval:
         flux.check()
         if flux.wav_atm_coup != "none":
             raise IntervalRefusal("wav_atm_coup = 'twoway' is not ported in an interval: there is no wave model")
+        if flux.flux_diurnal:
+            raise IntervalRefusal("flux_diurnal = True is not ported in an interval: the interval does not carry the "
+                                  "time of day, the coupling step or the first-call flag the diurnal cycle reads")
         if not isinstance(mapper_i2a, _frac.Mapper):
             raise TypeError("mapper_i2a must be a seq_frac_e3sm.Mapper")
         for name, size in (("n", n), ("n_a", n_a)):
@@ -233,15 +263,29 @@ class CouplerInterval:
 
     # -- cime_run_atmocn_setup ------------------------------------------------
     def atmocn_setup(self, a2x) -> None:
-        """``cime_run_atmocn_setup`` with this step's atmosphere export on the ocean grid."""
+        """``cime_run_atmocn_setup`` with this step's atmosphere export on the ocean grid.
+
+        Under flux path B (``flux_path='atmosphere'``) ``a2x`` is an
+        :class:`AtmosphereFluxes`: its ``xao`` replaces ``seq_flux_atmocn_mct``'s
+        and ``seq_flux_ocnalb_mct`` does not run (the atmosphere's export is
+        already the absorbed shortwave; its xao albedos stand)."""
         v, s, m = self._v, self.switches, self._m
         _flux, _omerge, _alb = m.flux, m.omerge, m.alb
+        coupler = self.flux_path == "coupler"
+        xao = None
+        if not coupler:
+            if not isinstance(a2x, AtmosphereFluxes):
+                raise TypeError("under flux path B the atmosphere's export is an interval_e3sm.AtmosphereFluxes")
+            a2x, xao = a2x.a2x, a2x.xao
         self._set("a2x", a2x)
         if s.ocn_prognostic and s.ice_c2_ocn:
             v["i2x_ox"][...] = v["i2x"]                      # prep_ocn_calc_i2x_ox: seq_map_map, copy_only
-        _flux.seq_flux_atmocn(a2x=v["a2x"], a2x_fields=self.lists["a2x"], o2x=v["o2x"],
-                              o2x_fields=self.lists["o2x"], xao=v["xao"], xao_fields=self.lists["xao"],
-                              mask=self.mask, options=self.flux)
+        if coupler:
+            _flux.seq_flux_atmocn(a2x=v["a2x"], a2x_fields=self.lists["a2x"], o2x=v["o2x"],
+                                  o2x_fields=self.lists["o2x"], xao=v["xao"], xao_fields=self.lists["xao"],
+                                  mask=self.mask, options=self.flux)
+        else:
+            self._set("xao", xao)
         if s.ocn_prognostic:
             if self._ocn_plan is None:
                 self._ocn_plan = _omerge.plan(
@@ -254,10 +298,12 @@ class CouplerInterval:
                                            "fractions": v["fractions_o"]},
                           v["x2o"], flux_epbalfact=self.flux_epbalfact)
             self.accumulator.accum(v["x2o"])
-        _alb.seq_flux_ocnalb(a2x=v["a2x"], a2x_fields=self.lists["a2x"], fractions=v["fractions_o"],
-                             fractions_fields=self.lists["fractions_o"], xao=v["xao"], xao_fields=self.lists["xao"],
-                             flux_albav=bool(s.flux_albav), albdif=float(s.albdif), albdir=float(s.albdir),
-                             nextsw_cday=self.nextsw_cday)
+        if coupler:
+            _alb.seq_flux_ocnalb(a2x=v["a2x"], a2x_fields=self.lists["a2x"], fractions=v["fractions_o"],
+                                 fractions_fields=self.lists["fractions_o"], xao=v["xao"],
+                                 xao_fields=self.lists["xao"], flux_albav=bool(s.flux_albav),
+                                 albdif=float(s.albdif), albdir=float(s.albdir), nextsw_cday=self.nextsw_cday,
+                                 physics_mode=self.flux.physics_mode)
 
     # -- cime_run_ocn_setup_send ----------------------------------------------
     def ocn_setup_send(self) -> None:

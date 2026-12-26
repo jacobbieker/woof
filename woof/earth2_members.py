@@ -138,7 +138,9 @@ def _stage_member(job):
     authorities = packaged_authorities(profile)
     contributing = dict(packaged_contributing_mappings(profile))
     provenance = dict(packaged_provenance_files(profile))
-    supplements = {"physical_analysis_surface_data": (Path(donor),)}
+    from woof.earth2_run import donor_supplements
+    roles = donor_supplements(donor, profile)
+    supplements = {role: (Path(path),) for role, path in roles.items()}
     manifest = folder / "inputs.json"
     author_input_manifest(manifest, mapping_path=authorities["mapping"],
         composition_path=authorities["composition"], primary_files=forecasts,
@@ -163,7 +165,7 @@ def _stage_member(job):
         link.symlink_to(os.path.relpath(donor, analysis))
     publish_handoff(folder, forecasts, donor, source=f"earth2-{model}",
                     cycle=cycle,
-                    member=member, batch_receipt=Path(root) / RECEIPT)
+                    member=member, batch_receipt=Path(root) / RECEIPT, supplements=roles)
     receipt = {"id": member, "seed": seed, "noise_id": member,
         "forecast": str(forecast), "forecast_sha256": sha256(forecast),
         "forecasts": [{"path": str(path), "sha256": sha256(path)} for path in forecasts],
@@ -177,16 +179,83 @@ def _stage_member(job):
     return receipt
 
 
+def completed_members(completed, *, key, row, cycle, hours, crop, seeds, profile):
+    """The frames of a completed fetch for these noise seeds, verified, or a refusal.
+
+    A completed ``woof fetch --member 0,1,..`` folder (fetch-v2) holds member k
+    drawn from seed first_seed + k: the same trajectory the batch would draw for
+    noise id n(first_seed + k). Its frames are staged as they are; no model runs.
+    """
+    from woof.earth2_run import RECEIPT as FETCH_RECEIPT, model_table
+    root = Path(completed).expanduser().resolve()
+    path = root / FETCH_RECEIPT
+    saved = json.loads(path.read_text())
+    def refuse(why):
+        raise ValueError(f"completed fetch {root} cannot serve this batch: {why}")
+    if saved.get("schema") != "gpuwm-earth2-fetch-v2" or saved.get("model") != key:
+        refuse(f"it is not a completed {key} fetch")
+    if saved.get("model_row") != row:
+        refuse(f"another {key} row declaration made it")
+    if saved.get("initial_condition_source") != row.get("initial_condition_source", "era5"):
+        refuse(f"it starts from {saved.get('initial_condition_source')}")
+    variants = model_table()["donor_policy"]["profile_variants"].get(row.get("profile"), {})
+    if saved.get("profile") != profile or variants.get((saved.get("donor") or {}).get("id")) != profile:
+        refuse(f"its donor profile {saved.get('profile')} is not {profile}")
+    produced = datetime.fromisoformat(str(saved["cycle"]).replace("Z", "+00:00")).replace(tzinfo=None)
+    if produced != cycle.replace(tzinfo=None):
+        refuse(f"it holds cycle {saved['cycle']}")
+    available = saved.get("area")
+    if available is not None and not (available[0] <= crop[0] <= crop[2] <= available[2]
+                                      and available[1] <= crop[1] <= crop[3] <= available[3]):
+        refuse(f"its area {available} does not cover {crop}")
+    step = int(row["step_hours"])
+    files, sources = [], []
+    for index, seed in enumerate(seeds):
+        frames = [frame for frame in saved["runner"]["files"]
+                  if frame.get("seed") == seed and frame["lead_hours"] <= hours]
+        members = {frame["member"] for frame in frames}
+        if len(members) != 1:
+            refuse(f"no single member was drawn from seed {seed}")
+        if sorted(frame["lead_hours"] for frame in frames) != list(range(0, hours + 1, step)):
+            refuse(f"seed {seed} lacks leads 0..{hours} h every {step} h")
+        for frame in frames:
+            if sha256(frame["path"]) != frame["sha256"]:
+                refuse(f"frame hash differs: {frame['path']}")
+        sources.append(members.pop())
+        files += [dict(frame, member=index) for frame in sorted(frames, key=lambda f: f["lead_hours"])]
+    donor = dict(saved["donor"])
+    if sha256(donor["analysis"]) != donor["sha256"]:
+        refuse("its donor analysis hash differs")
+    runner = saved["runner"]
+    report = {"files": files, "weights": runner["weights"], "batch_size": runner.get("batch_size"),
+              "batch_memory": runner.get("batch_memory"), "peak_gpu_gib": runner.get("peak_gpu_gib"),
+              **({"peak_reserved_gpu_gib": runner["peak_reserved_gpu_gib"]}
+                 if "peak_reserved_gpu_gib" in runner else {}),
+              "inference_seconds": runner.get("inference_seconds", 0.0)}
+    return dict(receipt=str(path), sha256=sha256(path), source_members=sources,
+                report=report, donor=donor)
+
+
 def acquire_batch(*, model, cycle, hours, area, out, members, batch_size=None,
-                  weights_package=None, workers=None):
+                  weights_package=None, workers=None, completed=None, ic_source=None, ic_analysis=(),
+                  obs_source="nnja", da_options=None, amv_direct=()):
     """Acquire all members atomically under a cross-process batch lock.
 
     Later member fetches verify the same acquisition identity and reuse the
     completed batch. A partial batch never masquerades as a completed one.
+    ``completed`` names a finished ``woof fetch`` folder of the same row whose
+    members were drawn from these seeds: its frames are staged, no model runs.
+
+    ``ic_source`` may name an Earth-2 analysis (earth2-aida, earth2-healda-v2): every member then starts
+    from that analysis at the cycle, which may carry minutes; ``ic_analysis`` adopts finished folders, and
+    ``obs_source``, ``da_options`` and ``amv_direct`` are the analysis settings. The analyses are checked (or
+    run, if their folders were removed) before a completed batch is reused, since their frames are identity.
     """
     import fcntl
-    from woof.earth2_run import (model_table, earth2_python, producer_attributes,
-                                 resolve_donor_policy, _donor)
+    from woof.earth2_run import (model_table, model_python, producer_attributes,
+                                 resolve_donor_policy, _donor, analysis_ic, analysis_ic_refusal,
+                                 analysis_initial_conditions, minute_cycle_refusal, resolve_ic_source,
+                                 _set_options)
 
     key, row, policy = policy_for(model)
     ids = tuple(validate_member(member) for member in members)
@@ -212,7 +281,25 @@ def acquire_batch(*, model, cycle, hours, area, out, members, batch_size=None,
     out.mkdir(parents=True, exist_ok=True)
     selected_donor = resolve_donor_policy(row, cycle)
     table = model_table()
-    ic = table["runtime"]["initial_condition_sources"][row.get("initial_condition_source", "era5")]
+    # ic_source: the starting analysis (`--earth2-ic-source`); None keeps the row's own (IFS for the AIFS rows)
+    ic_name = ic_source or row.get("initial_condition_source", "era5")
+    if ic_name not in table["runtime"]["initial_condition_sources"]:
+        ic_name = resolve_ic_source(ic_name) or ic_name
+    if ic_name not in table["runtime"]["initial_condition_sources"]:
+        raise ValueError(f"initial-condition source {ic_name!r} is absent from the runtime table")
+    ic = table["runtime"]["initial_condition_sources"][ic_name]
+    from_analysis = analysis_ic(ic_name) is not None
+    if from_analysis:
+        refusal = analysis_ic_refusal(key, row, ic_name)
+        if refusal:
+            raise ValueError(refusal)
+    elif ic_analysis:
+        raise ValueError(f"--earth2-ic-analysis gives an analysis to start from; {ic_name} is not one")
+    elif obs_source != "nnja" or amv_direct or _set_options(da_options or {}):
+        raise ValueError(f"analysis settings (observation source, AMVs, --da-*) apply only to a batch started "
+                         f"from an Earth-2 analysis; {ic_name} is not one")
+    elif cycle.minute or cycle.second or cycle.microsecond:
+        raise ValueError(f"Earth-2 batch {key} at {cycle:%Y-%m-%dT%H:%M}: " + minute_cycle_refusal(ic_source))
     identity = {"model": key, "cycle": cycle.isoformat(), "hours": hours,
                 "area": crop, "members": list(ids), "seeds": seeds,
                 "batch_size": batch_size, "member_policy": policy,
@@ -222,8 +309,29 @@ def acquire_batch(*, model, cycle, hours, area, out, members, batch_size=None,
                 "ic_kwargs": dict(ic.get("kwargs", {}), **row.get("ic_kwargs", {})),
                 "ic_class": ic["earth2studio_class"], "output_grid": row.get("output_grid"),
                 "profile": selected_donor["profile"], "donor_policy": selected_donor}
+    reused = None
+    if completed is not None and from_analysis:
+        raise ValueError(f"a completed fetch's frames carry their own start; {ic_name} would be ignored, "
+                         "so a batch started from an Earth-2 analysis cannot reuse one")
+    if completed is not None:
+        reused = completed_members(completed, key=key, row=row, cycle=cycle, hours=hours, crop=crop,
+                                   seeds=seeds, profile=selected_donor["profile"])
+        identity["completed_fetch"] = {"receipt": reused["receipt"], "sha256": reused["sha256"],
+                                       "source_members": reused["source_members"]}
     with (out / "earth2-batch.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        ic_block = None
+        if from_analysis:
+            # Under the lock: one member fetch runs the analyses, the others adopt them (their folders reuse).
+            ic_kwargs, ic_block = analysis_initial_conditions(
+                model_id=key, row=row, ic_source=ic_name, cycle=cycle, out=out,
+                ic_analysis=ic_analysis, obs_source=obs_source, da_options=da_options,
+                amv_direct=tuple(sorted(set(amv_direct or ()))))
+            identity["ic_kwargs"] = ic_kwargs
+            identity["ic_analysis"] = {"source": ic_block["source"], "observation_source": obs_source,
+                                       "amv_direct": sorted(set(amv_direct or ())),
+                                       "da_options": _set_options(da_options or {}),
+                                       "frames": {item["valid"]: item["sha256"] for item in ic_block["analyses"]}}
         receipt_path = out / RECEIPT
         if receipt_path.exists():
             receipt = json.loads(receipt_path.read_text())
@@ -240,7 +348,7 @@ def acquire_batch(*, model, cycle, hours, area, out, members, batch_size=None,
         started = time.perf_counter()
         from woof.source_authorities import packaged_authorities
         mapping = packaged_authorities(selected_donor["profile"])["mapping"]
-        request = dict(identity, model_class=row["earth2studio_class"],
+        request = dict(identity, model_class=row.get("earth2studio_class"),
             ic_class=ic["earth2studio_class"], init=cycle.strftime("%Y-%m-%dT%H:%M:%S"),
             steps=hours // step, output=str(out / "ensemble.nc"),
             member_outputs=[str(out / member / FORECAST) for member in ids],
@@ -253,20 +361,26 @@ def acquire_batch(*, model, cycle, hours, area, out, members, batch_size=None,
             model_package=row.get("weights", {}).get("uri"),
             loader_preparations=row.get("loader_preparations", []),
             model_calls=row.get("model_calls", []))
-        if not weights_package and (row.get("weights") or {}).get("host") == "huggingface":
+        if row.get("transformers"):
+            request["transformers"] = row["transformers"]
+        if reused is None and not weights_package and (row.get("weights") or {}).get("host") == "huggingface":
             from woof.hf_fetch import fetch as fetch_weights
             request["package_root"] = fetch_weights(key)["package_root"]
-        Path(request["weight_cache"]).mkdir(parents=True, exist_ok=True)
         request_path = out / "earth2-request.json"
-        _json(request_path, request)
+        if reused is None:
+            Path(request["weight_cache"]).mkdir(parents=True, exist_ok=True)
+            _json(request_path, request)
         runner_receipt = out / "earth2-runner.json"
         # Fetch shared analysis before admission. The scheduler prefix wraps only
         # inference/cropping; native composition starts after it has released.
         donor_started = time.perf_counter()
-        donor_report = _donor(table=table, row=row, cycle=cycle, area=crop, out=out, force=False)
+        donor_report = (reused["donor"] if reused is not None else
+                        _donor(table=table, row=row, cycle=cycle, area=crop, out=out, force=False))
         donor = Path(donor_report["analysis"])
         donor_seconds = round(time.perf_counter() - donor_started, 3)
-        if not runner_receipt.exists():
+        if reused is not None:
+            report = reused["report"]
+        elif not runner_receipt.exists():
             runner = Path(__file__).with_name("earth2_runner.py")
             prefixes = json.loads(os.environ.get("WOOF_EARTH2_STAGE_PREFIX", "{}"))
             if not isinstance(prefixes, dict):
@@ -274,7 +388,8 @@ def acquire_batch(*, model, cycle, hours, area, out, members, batch_size=None,
             prefix = prefixes.get("model", [])
             if not isinstance(prefix, list) or any(not isinstance(arg, str) for arg in prefix):
                 raise ValueError("WOOF_EARTH2_STAGE_PREFIX model needs a string argv list")
-            original = [earth2_python(), str(runner), str(request_path)]
+            original = [model_python(row),
+                        str(runner), str(request_path)]
             command = [*prefix, *original]
             runner_started = time.perf_counter()
             with (out / "runner.stdout.log").open("w") as stdout, \
@@ -294,8 +409,14 @@ def acquire_batch(*, model, cycle, hours, area, out, members, batch_size=None,
             report = json.loads(runner_receipt.read_text())
             if report["request_sha256"] != sha256(request_path):
                 raise ValueError("partial Earth-2 batch belongs to another request")
+        from woof.earth2_run import donor_supplements
+        # Sealed as the handoff names them: resolved (a fetched record may be a store link).
+        bound = {role: {"path": str(Path(path).resolve()), "sha256": sha256(path)} for role, path in
+                 donor_supplements(donor, selected_donor["profile"]).items()
+                 if role != "physical_analysis_surface_data"}
         stage_started = time.perf_counter()
-        cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
+        from woof.hex.cpu_budget import affinity_cpus
+        cores = affinity_cpus()
         count = min(len(ids), int(workers or cores))
         if count < 1:
             raise ValueError("Earth-2 staging workers must be positive")
@@ -311,9 +432,14 @@ def acquire_batch(*, model, cycle, hours, area, out, members, batch_size=None,
         with ProcessPoolExecutor(max_workers=count,
                 mp_context=multiprocessing.get_context("spawn")) as pool:
             staged = list(pool.map(_stage_member, jobs))
+        if reused is not None:
+            # Frames keep the fetch's own member index; the handoff checks it.
+            for entry, source in zip(staged, reused["source_members"]):
+                entry["source_member"] = source
         assets = report["weights"]
         weights = weight_receipt(row.get("weights"), assets)
         receipt = {"schema": SCHEMA, "identity": identity, "model": key,
+            **({"ic_analysis": ic_block} if ic_block is not None else {}),
             "weights": weights, "member_policy": policy,
             "members": staged, "batch_size": report["batch_size"],
             "batch_memory": report["batch_memory"], "source": f"earth2-{key}",
@@ -326,13 +452,19 @@ def acquire_batch(*, model, cycle, hours, area, out, members, batch_size=None,
             "staging_workers": count, "available_cores": cores,
             "donor_seconds": donor_seconds,
             "donor": {**donor_report, "cycle": cycle.isoformat(),
-                      "path": str(donor), "sha256": sha256(donor)},
+                      "path": str(donor), "sha256": sha256(donor),
+                      **({"bound_supplements": bound} if bound else {})},
             "runner": report, "wall_seconds": round(time.perf_counter()-started, 3)}
+        from woof.earth2_licensing import attribution
+        credit = attribution(key, row)
+        if credit:
+            receipt["attribution"] = credit
         _json(receipt_path, receipt)
         return receipt
 
 
-def fetch_member(args, *, model, cycle, area):
+def fetch_member(args, *, model, cycle, area, ic_source=None, ic_analysis=(), obs_source="nnja",
+                 da_options=None, amv_direct=()):
     key, _, policy = policy_for(model)
     member = validate_member(args.member)
     members = getattr(args, "earth2_members", None)
@@ -343,30 +475,39 @@ def fetch_member(args, *, model, cycle, area):
     root = Path(getattr(args, "earth2_batch_root", None) or out.parent)
     receipt = acquire_batch(model=key, cycle=cycle, hours=int(args.hours), area=area,
         out=root, members=ids, batch_size=getattr(args, "earth2_batch_size", None),
-        weights_package=getattr(args, "earth2_weights_package", None))
+        weights_package=getattr(args, "earth2_weights_package", None),
+        completed=getattr(args, "reuse_fetch", None),
+        ic_source=ic_source or getattr(args, "earth2_ic_source", None), ic_analysis=ic_analysis,
+        obs_source=obs_source, da_options=da_options, amv_direct=amv_direct)
     selected = next(row for row in receipt["members"] if row["id"] == member)
+    bound = {role: entry["path"] for role, entry in receipt["donor"].get("bound_supplements", {}).items()}
     publish_handoff(out, [frame["path"] for frame in selected.get("forecasts", [])]
                     or selected["forecast"], receipt["donor"]["path"],
                     source=args.source, cycle=cycle, member=member,
-                    batch_receipt=root.resolve() / RECEIPT)
+                    batch_receipt=root.resolve() / RECEIPT,
+                    supplements=({"physical_analysis_surface_data": receipt["donor"]["path"], **bound}
+                                 if bound else None))
     return receipt
 
 
 def publish_handoff(out, forecast, donor, *, source, cycle, member=None,
-                    batch_receipt=None):
+                    batch_receipt=None, supplements=None):
     """The ordinary mapped preparation consumes this explicit fetch handoff."""
     from woof.fetch_routes import (
         INPUT_LIST_NAME, PREP_ARGUMENTS_NAME, PREP_ARGUMENTS_SCHEMA)
+    from woof.fetch import cycle_text
     out = Path(out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     listing = out / INPUT_LIST_NAME
     forecasts = forecast if isinstance(forecast, (list, tuple)) else (forecast,)
     listing.write_text("".join(str(Path(path).resolve()) + "\n" for path in forecasts))
-    argv = ["--source", str(source), "--input-list", str(listing),
-            "--supplement", f"physical_analysis_surface_data={Path(donor).resolve()}",
-            "--author-input-manifest", str(out / "inputs.json")]
+    roles = supplements or {"physical_analysis_surface_data": donor}
+    argv = ["--source", str(source), "--input-list", str(listing)]
+    for role, path in sorted(roles.items()):
+        argv += ["--supplement", f"{role}={Path(path).resolve()}"]
+    argv += ["--author-input-manifest", str(out / "inputs.json")]
     handoff = {"schema": PREP_ARGUMENTS_SCHEMA, "source": source,
-               "prep_source": source, "cycle": cycle.strftime("%Y-%m-%dT%H"),
+               "prep_source": source, "cycle": cycle_text(cycle),
                "argv": argv, "unbound_supplement_roles": [],
                "caller_supplies": ["--wps-namelist", "--experiment-config",
                                    "--geog-root", "--output-root"]}
@@ -389,8 +530,11 @@ def verify_handoff(hints, handoff, *, out):
         raise MemberIdentityRefusal(message)
     if handoff.get("source") != source or handoff.get("member") != member:
         refuse("Generated source/member differs from the selected handoff")
-    cycle = parse_cycle(hints["cycle"], "era5")
-    if parse_cycle(handoff["cycle"], "era5") != cycle:
+    # [fetch].earth2_ic_source names an Earth-2 analysis: the cycle may carry its minute.
+    ic_source = hints.get("earth2_ic_source")
+    clock = f"earth2-{provider_of(hints)}"
+    cycle = parse_cycle(hints["cycle"], clock, ic_source=ic_source)
+    if parse_cycle(handoff["cycle"], clock, ic_source=ic_source) != cycle:
         refuse("Generated forcing cycle differs from the selected cycle")
     batch_path = Path(handoff["parent_receipt"]).resolve(strict=True)
     if hints.get("earth2_batch_root") and batch_path != (Path(hints["earth2_batch_root"]) / RECEIPT).resolve():
@@ -400,6 +544,13 @@ def verify_handoff(hints, handoff, *, out):
         refuse("Generated receipt model differs from the selected source")
     if datetime.fromisoformat(batch["identity"]["cycle"]).replace(tzinfo=None) != cycle.replace(tzinfo=None):
         refuse("Generated receipt cycle differs from the selected cycle")
+    from woof.earth2_run import analysis_ic, resolve_ic_source
+    made_from = (batch.get("ic_analysis") or {}).get("source")
+    if analysis_ic(ic_source) is not None and made_from != resolve_ic_source(ic_source):
+        refuse(f"Generated batch started from {made_from or 'its hourly analysis'}, "
+               f"not [fetch].earth2_ic_source = {ic_source}")
+    if cycle.minute and made_from is None:
+        refuse("Generated batch at a minute names no Earth-2 analysis IC (ic_analysis) in its receipt")
     selected = next((row for row in batch["members"] if row["id"] == member), None)
     if selected is None or selected["seed"] != int(member[1:]):
         refuse("Generated receipt has no matching member seed")
@@ -414,10 +565,15 @@ def verify_handoff(hints, handoff, *, out):
     donor = batch["donor"]
     if f"physical_analysis_surface_data={donor['path']}" not in arguments:
         refuse("Generated handoff donor differs from the batch receipt")
+    bound = [dict(entry) for _, entry in sorted(donor.get("bound_supplements", {}).items())]
+    for role, entry in sorted(donor.get("bound_supplements", {}).items()):
+        if f"{role}={entry['path']}" not in arguments:
+            refuse(f"Generated handoff {role} differs from the batch receipt")
     from netCDF4 import Dataset
-    index = batch["identity"]["members"].index(member)
+    index = selected.get("source_member", batch["identity"]["members"].index(member))
     for frame in expected:
-        with Dataset(frame["path"]) as data:
+        from woof.io.netcdf_serialization import netcdf4_session  # one thread in HDF5 at a time
+        with netcdf4_session(), Dataset(frame["path"]) as data:
             if (int(data.getncattr("earth2_member")) != index or
                     int(data.getncattr("earth2_generation_seed")) != selected["seed"]):
                 refuse("Generated frame member/seed differs from the selected trajectory")
@@ -426,10 +582,10 @@ def verify_handoff(hints, handoff, *, out):
             refuse("Generated forcing hash differs: " + frame["path"])
         return frame
     with ThreadPoolExecutor(max_workers=min(32, len(expected) + 1)) as pool:
-        checked = list(pool.map(check, [*expected, donor]))
+        checked = list(pool.map(check, [*expected, donor, *bound]))
     result = {"schema": "arwen.forcing-member.v1", "source": source,
-              "member": member, "cycle": handoff["cycle"], "files": checked[:-1],
-              "dependency_files": [donor], "parent_receipt": str(batch_path),
+              "member": member, "cycle": handoff["cycle"], "files": checked[:len(expected)],
+              "dependency_files": [donor, *bound], "parent_receipt": str(batch_path),
               "weights": batch["weights"], "seed": selected["seed"], "donor": donor}
     root = Path(out)
     root.mkdir(parents=True, exist_ok=True)
@@ -458,13 +614,22 @@ def main(argv=None):
     parser.add_argument("--batch-size", type=int)
     parser.add_argument("--weights-package")
     parser.add_argument("--workers", type=int)
+    parser.add_argument("--ic-source", default=None, help="starting analysis (default: the model row's own)")
+    parser.add_argument("--ic-analysis", action="append", default=[],
+                        help="a finished Earth-2 analysis folder to start from (repeatable)")
+    parser.add_argument("--obs", default="nnja", help="observation source of the starting analysis")
     parser.add_argument("--out", required=True)
     args = parser.parse_args(argv)
     from woof.fetch import parse_cycle
-    receipt = acquire_batch(model=args.model, cycle=parse_cycle(args.cycle, "era5"),
+    if args.ic_analysis and not args.ic_source:
+        from woof.earth2_run import ic_source_of_analysis
+        args.ic_source = ic_source_of_analysis(args.ic_analysis)
+    clock = f"earth2-{policy_for(args.model)[0]}" if args.ic_source else "era5"
+    receipt = acquire_batch(model=args.model, cycle=parse_cycle(args.cycle, clock, ic_source=args.ic_source),
         hours=args.hours, area=list(map(float, args.area.split(","))), out=args.out,
         members=args.members.split(","), batch_size=args.batch_size,
-        weights_package=args.weights_package, workers=args.workers)
+        weights_package=args.weights_package, workers=args.workers, ic_source=args.ic_source,
+        ic_analysis=args.ic_analysis, obs_source=args.obs)
     print(json.dumps({"receipt": str(Path(args.out) / RECEIPT),
                       "members": len(receipt["members"]),
                       "inference_seconds": receipt["inference_seconds"],

@@ -398,7 +398,7 @@ def test_actual_strict_acoustic_helper_coordinates_are_virtual_and_math_text_is_
     from woof.core.kernels import module_source
     monkeypatch.setattr(wrf_exact, "ENABLED", True)
     source = module_source("acoustic")
-    names = ("u_pp v_pp u v mup mu_pp mu_pp_old rmu_t mudf thp thb th_pp th_pp_old "
+    names = ("u_pp v_pp u v mup mu_pp mu_pp_old rmu_t rmu_relax mudf thp thb th_pp th_pp_old "
              "rth_t ww_pp ww_ref p_pp p_pp_old dnw rdnw fnm fnp c1h c2h mub2d").split()
     shared = {"thb", "dnw", "rdnw", "fnm", "fnp", "c1h", "c2h", "mub2d"}
     spec = KernelSpec("acoustic", "advance_mu_th", tuple(

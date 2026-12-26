@@ -218,17 +218,17 @@ def test_a_job_row_is_the_remap_wire() -> None:
 
 
 # ---------------------------------------------------------------------------
-# the v1 tree
+# the objects ``woof fetch`` writes
 # ---------------------------------------------------------------------------
 PL = ("3000", "50000", "85000")
 
 
 def make_tree(root: Path, *, leads=(0,), profile=icon.PRESSURE_LEVEL, levels=PL,
               skip: tuple[str, ...] = ()) -> Path:
-    tree = root / "p"
+    source = "icon-global" if profile is icon.PRESSURE_LEVEL else "icon-global-ml"
 
     def touch(field, text, lead):
-        path = icon.object_path(tree, field, text, CYCLE, lead)
+        path = icon.object_path(root, source, field, text, CYCLE, lead)
         if f"{field.name}@{text}" in skip or field.name in skip:
             return
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -256,69 +256,49 @@ def make_tree(root: Path, *, leads=(0,), profile=icon.PRESSURE_LEVEL, levels=PL,
 
 
 def test_every_object_of_a_lead_is_found(tmp_path: Path) -> None:
-    root = icon.tree_root(make_tree(tmp_path))
+    root = icon.grib_root(make_tree(tmp_path))
     objects = icon.locate_lead(root, icon.ICON_GLOBAL_ROWS["icon-global"], CYCLE, 0)
     labels = [o.label for o in objects]
     assert len(objects) == 5 * len(PL) + 10 + 3 + 3
     assert "T@3000" in labels and "W_SO@0.01" in labels and "PS" in labels
     # Levels are numerically ordered, not lexically.
     assert [o.level_text for o in objects if o.field.name == "T"] == list(PL)
-    assert set(icon.locate_invariants(root, CYCLE)) == {"CLAT", "CLON", "FR_LAND", "HSURF"}
+    assert set(icon.locate_invariants(root, "icon-global", CYCLE)) == {
+        "CLAT", "CLON", "FR_LAND", "HSURF"}
+    # The names are the route table's, the ones `woof fetch` writes.
+    assert (root / "icon_global_icosahedral_pressure-level_2026092712_000_850_T.grib2"
+            ).is_file()
 
 
 def test_a_level_one_field_lacks_is_named(tmp_path: Path) -> None:
-    root = icon.tree_root(make_tree(tmp_path, skip=("FI@50000",)))
+    root = icon.grib_root(make_tree(tmp_path, skip=("FI@50000",)))
     with pytest.raises(GlobalIntermediateRefusal, match="FI at 50000"):
         icon.locate_lead(root, icon.ICON_GLOBAL_ROWS["icon-global"], CYCLE, 0)
 
 
 def test_a_missing_surface_field_and_mesh_record_are_named(tmp_path: Path) -> None:
-    root = icon.tree_root(make_tree(tmp_path, skip=("PS", "CLON")))
-    with pytest.raises(GlobalIntermediateRefusal, match="p/PS/r/2026-09-27T1200/s/PT000H00M.grib2"):
+    root = icon.grib_root(make_tree(tmp_path, skip=("PS", "CLON")))
+    with pytest.raises(GlobalIntermediateRefusal,
+                       match="icon_global_icosahedral_single-level_2026092712_000_PS.grib2"):
         icon.locate_lead(root, icon.ICON_GLOBAL_ROWS["icon-global"], CYCLE, 0)
     with pytest.raises(GlobalIntermediateRefusal, match="CLON"):
-        icon.locate_invariants(root, CYCLE)
-
-
-def test_a_tree_written_with_the_colon_still_reads(tmp_path: Path) -> None:
-    """New fetches write ``r/2026-09-27T1200/`` (Windows refuses a colon);
-    a tree fetched before that holds ``r/2026-09-27T12:00/``."""
-
-    make_tree(tmp_path / "new")
-    new = icon.tree_root(tmp_path / "new")
-    assert (new / "PS" / "r" / "2026-09-27T1200").is_dir()
-    old_root = tmp_path / "old" / "p"
-    for path in new.rglob("*.grib2"):
-        moved = old_root / Path(str(path.relative_to(new)).replace("T1200", "T12:00"))
-        moved.parent.mkdir(parents=True, exist_ok=True)
-        moved.write_bytes(path.read_bytes())
-    old = icon.tree_root(tmp_path / "old")
-    objects = icon.locate_lead(old, icon.ICON_GLOBAL_ROWS["icon-global"], CYCLE, 0)
-    assert len(objects) == 5 * len(PL) + 10 + 3 + 3
-    assert all("/r/2026-09-27T12:00/" in o.path.as_posix() for o in objects)
-    assert set(icon.locate_invariants(old, CYCLE)) == {"CLAT", "CLON", "FR_LAND", "HSURF"}
+        icon.locate_invariants(root, "icon-global", CYCLE)
 
 
 def test_model_levels_need_one_more_half_level(tmp_path: Path) -> None:
-    root = icon.tree_root(make_tree(tmp_path, profile=icon.MODEL_LEVEL, levels=("1", "2", "3")))
+    root = icon.grib_root(make_tree(tmp_path, profile=icon.MODEL_LEVEL, levels=("1", "2", "3")))
     objects = icon.locate_lead(root, icon.ICON_GLOBAL_ROWS["icon-global-ml"], CYCLE, 0)
     assert len([o for o in objects if o.field.name == "HHL"]) == 4
-    root2 = icon.tree_root(make_tree(tmp_path / "b", profile=icon.MODEL_LEVEL, levels=("1", "2", "3"),
+    root2 = icon.grib_root(make_tree(tmp_path / "b", profile=icon.MODEL_LEVEL, levels=("1", "2", "3"),
                                      skip=("HHL@4",)))
     with pytest.raises(GlobalIntermediateRefusal, match="HHL: 3 half levels for 3 full levels"):
         icon.locate_lead(root2, icon.ICON_GLOBAL_ROWS["icon-global-ml"], CYCLE, 0)
 
 
-def test_the_tree_root_is_found_or_refused(tmp_path: Path) -> None:
-    make_tree(tmp_path)
-    assert icon.tree_root(tmp_path) == tmp_path / "p"
-    assert icon.tree_root(tmp_path / "p") == tmp_path / "p"
-    # ``woof fetch`` writes the tree below p/: its --out is the root.
-    (tmp_path / "fetched" / "CLAT").mkdir(parents=True)
-    assert icon.tree_root(tmp_path / "fetched") == tmp_path / "fetched"
-    (tmp_path / "flat").mkdir()
-    with pytest.raises(GlobalIntermediateRefusal, match="holds no p/ tree"):
-        icon.tree_root(tmp_path / "flat")
+def test_the_grib_root_is_the_directory_or_refused(tmp_path: Path) -> None:
+    assert icon.grib_root(tmp_path) == tmp_path
+    with pytest.raises(GlobalIntermediateRefusal, match="is not a directory"):
+        icon.grib_root(tmp_path / "absent")
 
 
 # ---------------------------------------------------------------------------

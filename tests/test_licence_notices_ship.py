@@ -362,6 +362,12 @@ NOTICE_CARRIERS: tuple[str, ...] = (
     # CORE-MATH's correctly rounded binary64 tanh (MIT), MALI's RKIND 8 tanh
     # (root NOTICE, "FP64 libm transcriptions").
     "woof/core/kernels/cr_tanh_flt64.cuh",
+    # CORE-MATH's correctly rounded binary64 erfc (MIT), the E3SM ocean's
+    # theory wave (root NOTICE, "FP64 libm transcriptions").
+    "woof/core/kernels/cr_erfc_flt64.cuh",
+    # CORE-MATH's correctly rounded binary64 asin (MIT), the corrected-mode
+    # stand-in for glibc's (root NOTICE, "FP64 libm transcriptions").
+    "woof/core/kernels/cr_asin_flt64.cuh", "woof/core/kernels/cr_cos_flt64.cuh",
     "woof/core/rrtmgp.py",
     "woof/core/ruc.py",
     "woof/core/thompson_aerosol_contract.py",
@@ -452,6 +458,8 @@ from tools.update_kernel_license_scopes import FDLIBM_FILES
 #: as identified beside each entry.  Listed with the reason so that adding a
 #: real transcription here is a deliberate act.
 _NOT_FDLIBM = {
+    # A degree-5 Taylor polynomial below |x| = 0.05 and CUDA expf above it, not FDLIBM's expm1.
+    "gfs_rrtmgp_fast.cu": ("fast_expm1f",),
     # CUDA intrinsic wrappers or independent range reductions.
     "afwa_diagnostics.cu": ("af_log10",),  # CUDA binary64 log10, rounded once
     "cammgmp_support.cuh": ("mg_log10",),  # mg_log times 1/ln(10), decimal range offset
@@ -462,14 +470,18 @@ _NOT_FDLIBM = {
     "mskf_aerosol.cuh": ("ma_log10",),  # CUDA binary64 log10
     "nssl1_support.cuh": ("lake_atan", "nssl1_log10f"),  # CUDA atan/log10 wrappers
     "trajectory.cu": ("tatan2",),  # CUDA binary64 atan2
+    "hailcast_libm.cuh": ("hailcast_glibc_log10",),  # one-line wrapper over the gfk_log10 libm entry
     "wind_mav.cu": ("mav_atan2", "mav_atan_series"),  # local 36-term series, CUDA fast arm
     "wind_fitch_480.cu": ("f480_atan_series",),  # the same local 36-term series, CUDA fast arm
+    "windfarm_fitch_cells_480.cu": ("wfi_atan_series",),  # the same local 36-term series
     # These two full headers retain CORE-MATH's MIT notice, independently
     # of the noticed Sun reductions in the FDLIBM carriers above.
     "noahmp_log10_profile.cuh": ("noahmp_native_log10", "noahmp_native_log10_special"),
     "wrf471_log10f.cuh": ("wrf471_log10f", "wrf471_log10f_special"),
     # CORE-MATH's binary64 tanh (MIT notice inline), not FDLIBM's: no expm1.
     "cr_tanh_flt64.cuh": ("as_tanh_database", "as_tanh_zero", "cr_tanh"),
+    # g239:: names forwarding to woof's wcr_atan (f64cr.cuh), not FDLIBM.
+    "cr_trig64_g239.cuh": ("g239_atan",),
 
     # GFDL wrappers call portable_libm64 plm_log, gfk_log10 or glibc_atanf;
     # the copied reductions remain in those separately noticed headers.
@@ -535,6 +547,20 @@ _NOT_FDLIBM = {
     # transcription's LOG10 kind shim, CUDA's log10f/log10 called directly.
     "hailcast_support.cuh": ("lake_log10",),
 }
+
+
+def test_the_fraunhofer_notice_ships_with_the_kernels_it_covers() -> None:
+    """WRF's induction lines are MIT: their notice must go wherever the kernels go, and tools/ does not ship."""
+    carrying = sorted(p.name for p in KERNELS.glob("*.c*") if "Fraunhofer" in p.read_text(encoding="utf-8"))
+    assert len(carrying) >= 3
+    notice = _read(NOTICE)
+    assert [name for name in carrying if name not in notice] == []
+    shipped = ROOT / "licenses" / "LICENSE-FraunhoferIWES-MIT.txt"
+    assert shipped.name in notice
+    oracle = ROOT / "tools" / "wind_mav_wrf471_oracle"
+    pin = {s["path"]: s["sha256"] for s in json.loads(_read(oracle / "native-pin.json"))["sources"]}
+    assert hashlib.sha256(shipped.read_bytes()).hexdigest() == pin["doc/licenses/fraunhofer_license.txt"]
+
 
 _FDLIBM_DEF = re.compile(
     r"__device__[^;{]{0,160}?\b(\w*(?:atan|tanh|log10|expm1|log1p)\w*)\s*\(")
@@ -691,9 +717,11 @@ _WPS_ONLY = frozenset({
 #: MPAS init_atmosphere sources cited by their short names in rw-mpas's RRFS
 #: init port (rrfs_init/, rrfs_static_gwd.rs, tests/gsl_oro.rs): MPAS v8.4.2
 #: and the RRFS fork RRFSx/MPAS-Model (MPAS's BSD licence) mpas_init_atm_cases.F,
-#: mpas_init_atm_gwd.F, mpas_init_atm_read_met.F, the fork's initialize_real.F and
+#: mpas_init_atm_gwd.F, mpas_init_atm_read_met.F (and mpas_init_atm_cases.F cited as
+#: init_atm_cases.F in rrfs_init/scalars.rs), the fork's initialize_real.F and
 #: mpas_gsl_oro_data_sm_scale.F.  MPAS's notice covers them.
-_MPAS_SHORT = frozenset({"cases.F", "gwd.F", "initialize_real.F", "read_met.F", "sm_scale.F"})
+_MPAS_SHORT = frozenset({"cases.F", "gwd.F", "initialize_real.F", "init_atm_cases.F", "read_met.F",
+                         "sm_scale.F"})
 
 #: WRF sources outside the module_/mp_ naming, cited by a first-party crate,
 #: each NAMED in the NOTICE as well as covered by WRF's declaration.

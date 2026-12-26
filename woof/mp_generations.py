@@ -36,6 +36,13 @@ kernel (kernels/wdm7.cu) carries the change behind ``WDM7_WRF481``
 (woof.core.wdm6.launch_wdm7), so ``wdm7_version`` has a row here and no
 composition.
 
+WRF v4.8.1 rewrites NTU (P3c): its own GAMLN log-gamma is replaced by the
+Fortran LOG_GAMMA intrinsic at every call, and MP_NTU gains the effective
+radii and the 10 cm reflectivity DBZM.  ``ntu_version = "wrf_481"`` swaps
+the whole f2cu.py block for v4.8.1's (kernels/ntu_wrf481.cuh, unedited) and
+supplies the intrinsics: LOG_GAMMA is the correctly rounded lgammaf (the
+glibc >= 2.43 referee), ATAN glibc's correctly rounded atanf.
+
 The newest generation of each scheme is the default (a fix ships
 default-on).  ``wrf_471`` compiles today's frozen sources unchanged.  The
 later kernels are those frozen sources with the edits below applied at
@@ -45,7 +52,7 @@ to compile rather than run the old arithmetic under the new name.
 from __future__ import annotations
 
 #: Each selector's default: the newest generation.
-DEFAULT_GENERATIONS = {"ntu_version": "wrf_480", "udm_version": "wrf_481",
+DEFAULT_GENERATIONS = {"ntu_version": "wrf_481", "udm_version": "wrf_481",
                        "wdm7_version": "wrf_481"}
 #: What a run that names no generation ran before each selector existed.
 PREVIOUS_GENERATIONS = {"ntu_version": "wrf_471", "udm_version": "wrf_471",
@@ -73,6 +80,12 @@ GENERATIONS = {
             "source_sha256": "e94adbcb0a42c74c51674d47fa6b7d73697b5ec89dcd31c1f877ab00e29af7de",
             "restart_algorithm_identity":
                 "ntu-native-wrf-v4.8.0-v1-log10-native-aero-moments-set-rain-graupel-ratio",
+        },
+        "wrf_481": {
+            "source_commit": _WRF_481,
+            "source_sha256": "34d0833287403aa03e7da4d5d5714e9f9ed7ea2ec8c27642538d6f39c04bab82",
+            "restart_algorithm_identity":
+                "ntu-native-wrf-v4.8.1-v1-log10-native-aero-moments-log-gamma-intrinsic-dbzm",
         },
     },
     "udm_version": {
@@ -179,21 +192,77 @@ _NTU_DNGRM = "            DNGRM = ntu_fmin(ntu_fmax(DNGRM, NTU_RHOIMIN), NTU_RHO
 _NTU_RIMING = "            if (((MVDG >= 2.0E-4f) && (MVDG >= MVDR))) {\n"
 
 
-def ntu_source(source: str, version: str) -> str:
+_NTU_BEGIN = "// ---- BEGIN transcription (f2cu.py) ----\n"
+_NTU_END = "// ---- END transcription ----"
+
+#: v4.8.1's intrinsics.  gfortran calls the C library's lgammaf for
+#: LOG_GAMMA; the referee (glibc >= 2.43, CORE-MATH) rounds it correctly.
+#: The binary64 FDLIBM lgamma (MIT, vendor_libm64.cuh) rounded once to
+#: binary32 is the correctly rounded value at every binary32 argument but
+#: the two listed (tools/ntu_wrf481_oracle/lgammaf_exhaustive.py, all 2^32
+#: words).  The argument is widened from its bits because the compiled
+#: float-to-double conversion flushes a subnormal (shinhong.cu sh_f2d).
+_NTU_481_INTRINSICS = """
+#ifndef NTU_HOST
+NTU_DEV_BIG float ntu_lgammaf(float x) {
+    const unsigned int ix = ntu_f2u(x);
+    if (ix == 0x3b7c53aau) return 0x1.63acc2p+2f;
+    if (ix == 0x77ac5674u) return 0x1.9e4f66p+118f;
+    double d;
+    if (((ix >> 23) & 0xffu) == 0u) {
+        d = (double)(ix & 0x7fffffu) * 0x1p-149;
+        if (ix >> 31) d = -d;
+    } else {
+        d = (double)x;
+    }
+    return __double2float_rn(wlm_lgamma(d));
+}
+#define NTU_LGAMMAF(x) ntu_lgammaf(x)
+#define NTU_ATANF(x)   glibc_atanf(x)
+#endif
+"""
+
+
+def ntu_source(source: str, version: str, kernel_dir=None) -> str:
     """NTU's composed CUDA source for ``ntu_version``.
 
-    The result's transcription block is f2cu.py's v4.8.0 transcription byte
-    for byte (tools/ntu_wrf471_oracle/generate.py EXPECTED_BY_WRF).
+    The result's transcription block is f2cu.py's transcription of that
+    release byte for byte (tools/ntu_wrf471_oracle/generate.py
+    EXPECTED_BY_WRF; v4.8.0's with A146's ``__fdiv_rn`` spelling).
     """
     generation("ntu_version", version)
     if version == "wrf_471":
         return source
+    if version == "wrf_481":
+        return _ntu_481(source, kernel_dir)
     # module_mp_ntu.F v4.8.0:5694-5707: RATIO after the riming density.
     source = _once(source, _NTU_RHOGW + _NTU_RATIO, _NTU_RHOGW,
                    "NTU rain-graupel RATIO")
     return _once(source, _NTU_DNGRM + _NTU_RIMING,
                  _NTU_DNGRM + _NTU_RATIO + _NTU_RIMING,
                  "NTU rain-graupel riming density")
+
+
+def _ntu_481(source: str, kernel_dir) -> str:
+    from pathlib import Path
+    from woof.backend.translate import cuda_libm64_prelude
+    directory = (Path(kernel_dir) if kernel_dir is not None
+                 else Path(__file__).parent / "core" / "kernels")
+    block = (directory / "ntu_wrf481.cuh").read_text(encoding="utf-8")
+    if source.count(_NTU_BEGIN) != 1 or source.count(_NTU_END) != 1:
+        raise RuntimeError("NTU transcription markers moved; refusing to "
+                           "compose ntu_version wrf_481")
+    head, rest = source.split(_NTU_BEGIN)
+    _, tail = rest.split(_NTU_END)
+    # v4.8.1 has no GAMLN; WOOF's reflectivity operator outside the block
+    # (ntu_m6, ntu_refl_cell) takes the scheme's own log-gamma instead.
+    if "ntu_gamln(" not in tail:
+        raise RuntimeError("NTU reflectivity operator no longer calls "
+                           "ntu_gamln; recheck the wrf_481 composition")
+    tail = tail.replace("ntu_gamln(", "NTU_LGAMMAF(")
+    libm = ("#ifndef NTU_HOST\n" + cuda_libm64_prelude() + "\n#endif\n"
+            + _NTU_481_INTRINSICS)
+    return head + libm + _NTU_BEGIN + block + "\n" + _NTU_END + tail
 
 
 def _udm_index(name: str) -> str:

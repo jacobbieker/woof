@@ -160,7 +160,7 @@ def forecast(build, deck, case, tables, out, mpi, ranks):
     receipt = dict(schema='mpas.rrfs-native-forecast/v1', pin_set_hash=manifest['pin_set_hash'],
                    fork=pins['fork'], recipe=audit['recipe'], binary_sha256=sha(binary),
                    toolchain_sha256=sha(build / 'toolchain.txt'),
-                   argv=argv, ranks=ranks, host=os.uname().nodename, cpu_affinity=sorted(os.sched_getaffinity(0)),
+                   argv=argv, ranks=ranks, host=os.uname().nodename, cpu_affinity=sorted((os.sched_getaffinity(0) if hasattr(os, 'sched_getaffinity') else range(os.cpu_count() or 1))),
                    deck=deck.name, deck_index_sha256=sha(index_path), resolved_configuration=resolved,
                    runtime=index['runtime'], case=case, inputs=ingress,
                    materialized_inputs=input_witness, source_inputs_after=source_after,

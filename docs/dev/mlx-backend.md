@@ -46,7 +46,7 @@ A Mac with MLX installed and no CuPy also selects mlx on its own.
 | `fminf` / `fmaxf`, and `a > b ? a : b` | −0 orders below +0, as `min.f32` / `max.f32` do. Metal returns the second operand for equal zeros. |
 | libdevice binary32 (`expf` …) | Metal's `precise::` functions. These are a recorded vendor-libm difference; units built on woof's glibc ports are exact. |
 | binary64 libm, strict | `vendor_libm64.cuh`: correctly rounded exp, log, log10, sin, cos, atan and pow (f64cr); Rust-libm transcriptions for the rest (`tools/vendor_libm64_grade.py`). |
-| binary64 libm, fast | `f64_df64.h` for exp, expm1, log, log2, log10, log1p, pow, sin, cos, tan, atan, atan2, tanh, hypot and cbrt; `vendor_libm64.cuh` for tgamma, lgamma, erf, erfc (and the binary32 log1pf, cbrtf, tgammaf). woof's own glibc ports (`g64_exp::exp` and kin) are unchanged in both modes. |
+| binary64 libm, fast | `f64_df64.h` for exp, expm1, log, log2, log10, log1p, pow, sin, cos, tan, atan, atan2, tanh, hypot and cbrt; `vendor_libm64.cuh` for tgamma, lgamma, erf, erfc, acos, asin (and the binary32 log1pf, cbrtf, tgammaf). woof's own glibc ports (`g64_exp::exp` and kin) are unchanged in both modes. |
 | `cupy.power` on binary32, strict | `strict_powf.cuh`: woof's own correctly rounded powf (constants from `tools/strict_powf/constants.py`). CuPy's powf is not correctly rounded: it differs at 273 of the NSSL-2 oracle's 4800 Exner words, the parity ledger's `independent-powf` gap. `WOOF_STRICT_POWF=cuda`, in a source checkout only, selects the opt-in transcription of CUDA's powf (`tools/cuda_powf/`, NOTICE), which gives CUDA's words. |
 
 ## Binary64: soft-float and df64
@@ -108,8 +108,16 @@ same bytes in either mode; what differs is how its operations compute.
   expf, every positive normal base of powf at 20 exponents, and 2^30
   random powf pairs, with and without FTZ: none differ. The constants
   come from `tools/metal_gfk_fast_constants.py`, and
-  `tests/test_metal_gfk_fast.py` checks they match. `WOOF_METAL_GFK_FAST=0`
-  turns the wrappers off.
+  `tests/test_metal_gfk_fast.py` checks they match. MYNN's copies of the
+  same three routines (`mynn_glibc_logf`, `mynn_glibc_expf` and
+  `mynn_glibc_powf` in `mynn_libm.cuh`, used by the MYNN surface layer,
+  the MYNN PBL and k-epsilon) take the same shortcuts. They fuse the binary64
+  products, so their binary64 words can differ from `glibc_flt32.cuh`'s by a
+  few binary64 ulps. That is far inside the shortcut's margin.
+  `tools/metal_gfk_fast_grade.py --family mynn` grades them the same way.
+  They are rerouted only where `real` is `float` and their definitions and
+  tables match `mynn_libm.cuh`. `WOOF_METAL_GFK_FAST=0` turns the wrappers
+  off.
 
 **Accuracy.** `tools/df64_grade.py host` (x86-64, x87 `long double`
 references, 4 million operands per function over random words, each
@@ -176,6 +184,24 @@ nondeterministic, three diagnostic variables help:
   liquid-bin words. The other units with `__noinline__` give the same
   results either way and keep it (fully inlined, sfclay compiled for 46
   minutes cold). `WOOF_INLINE_NOINLINE=1|0` forces either, for diagnosis.
+* **An out-of-line call whose operands are all constants is miscompiled.**
+  After such a call, a later use of one of those constants in the caller
+  reads the call's result instead. smag2d's
+  `wrf_smag_hd_w_bwd_stage1_pretau` computed `2.0 * SMAG_G` and then divided
+  `SMAG_G / dn` with 19.62. `exp(2.0)` followed by `2.0 / dn` fails the same
+  way. Every binary64 operation is such a call (f64_soft.h's F64_OP,
+  f64_df64.h's DF_OP), and the constants can come from three places: the
+  source's literals; constants the compiler propagated into a `__noinline__`
+  function; and constants it folds only late, as in `(double)(1 << 20) *
+  9.81`. The fix is in the operations' entries (`F64_ENTRYn`): each operand
+  the compiler knows to be constant passes through memory, after which the
+  call is an ordinary call with a variable operand. Every known-constant
+  operand is guarded, not only all-constant calls, because a late-folded
+  operand is not seen as constant when the guard is decided. In a literal-heavy loop
+  this costs about 2%. Generic out-of-line `int`/`float`/`ulong` helpers
+  did not reproduce the bug. The out-of-line failures above predate this fix
+  and have not been retested under it.
+  `tests/test_metal_f64_constant_operands.py` covers it.
 * **goddard compiles with out-of-line calls** (`INLINE_POLICY_BY_UNIT`).
   Fully inlined, its radiation kernel crashes Metal's compiler service
   (`XPC_ERROR_CONNECTION_INTERRUPTED`). Its device oracle holds the result to
@@ -568,8 +594,15 @@ apart: their WSM6 unit carries binary64 (soft-float on Metal) and Thrust's
 (5 of 10). The WSM6 unit had not finished its cold Metal compile after
 1 h 45 min of compiler time on an M3 Max at the time. Re-measured
 2026-11-09 it compiles cold in 363 s with soft-float division and square
-root and 224 s with the exact df64-seeded ones ("Compile time"); its 5
-tests have not been re-run.
+root and 224 s with the exact df64-seeded ones ("Compile time").
+Fully inlined, the strict unit then took over 50 minutes cold under load
+(2026-12-25: library 1518 s, its column pipeline unfinished), and a strict
+mesoscale_reference forecast never reached its first WSM6 step. The
+translator now builds strict WSM6 units (known by `wsm6_columns` or
+`wsm6_start_radar`) with the size inline policy
+(`INLINE_POLICY_BY_KERNEL_STRICT`): about 40 s cold per unit, and both
+gates pass on Metal, 10 of 10 tests, every word the native build's. The
+fast WSM6 unit keeps full inlining (about 33 min cold under the same load).
 
 The partial-depth band (Phase D5) keeps its own measurements:
 
@@ -637,7 +670,18 @@ With `--translate-only` the census leaves `WOOF_BACKEND` as the host has it.
 353 of the 361 units translate. The rest are refused by name:
 
 - RRFS smoke (4 units) includes `<cuda/barrier>` for a block-scope
-  `cuda::barrier`;
+  `cuda::barrier`. These are the CUDA route's column sources, which the
+  census lists because it leaves `WOOF_BACKEND` as Linux has it. Under
+  `WOOF_BACKEND=mlx` (and `host`) the column graph takes the single-lane
+  plume routine instead (`smoke_9652bbf._single_lane_plumes`), which has
+  no barrier, so RRFS smoke runs on Metal. Its unit builds its device
+  functions out of line there (`INLINE_POLICY_BY_KERNEL`): fully inlined,
+  the column phases wrote NaN into an input and left the dust,
+  anthropogenic, deposition and visibility outputs wrong. Under strict numerics
+  `components/hex/tests/test_rrfs_smoke_device_words_gpu.py` holds it to
+  CUDA's words, over four driver calls of the default row's graph (SMOKE
+  5d2c71e2) on a 192-column tile with fires, plume rise, dust and
+  deposition;
 - RRFS NSSL (2) aggregate-initialises a derived struct through its base
   (`NsslColumn column{{}, arena}`) and slices it back to the base, which
   the flattened struct cannot take;

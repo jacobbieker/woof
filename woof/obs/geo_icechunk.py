@@ -88,6 +88,13 @@ ATTRIBUTION = ("GOES-R series ABI L1b radiances, NOAA/NESDIS, via the NOAA Open 
 AHI_ATTRIBUTION = ("Himawari-8/9 AHI imagery, JMA, processed by NOAA/NESDIS/STAR (sectorized full-disk CMI) "
                    "and distributed through the NOAA Open Data Dissemination program; Icechunk references "
                    "from bkr/geo on Source Cooperative.")
+GK2A_STORE = re.compile(r"^gk2a_ami_fd_(?P<ch>[a-z]{2}\d{3})(?:_(?P<end>\d{4}-\d\d-\d\d))?$")
+#: GK-2A AMI's channels by KMA number and store name (``virtualized/gk2a_ami_fd_<name>``).
+AMI_CHANNELS = {1: "vi004", 2: "vi005", 3: "vi006", 4: "vi008", 5: "nr013", 6: "nr016", 7: "sw038", 8: "wv063",
+                9: "wv069", 10: "wv073", 11: "ir087", 12: "ir096", 13: "ir105", 14: "ir112", 15: "ir123",
+                16: "ir133"}
+GK2A_ATTRIBUTION = ("GK-2A AMI level 1B, KMA/NMSC, distributed through the NOAA Open Data Dissemination "
+                    "program; Icechunk references from bkr/geo on Source Cooperative.")
 #: ABI fixed grid: GRS80 ellipsoid and perspective height (GOES-R PUG vol. 3, 5.1.2.8).
 _A = 6378137.0
 _B = 6356752.31414
@@ -186,6 +193,18 @@ def himawari_segments(satellite: int, channel: int, root: str | None = None,
         m = HIMAWARI_STORE.match(name)
         if m and int(m["sat"]) == satellite and int(m["ch"]) == channel:
             out.append(Segment(name, satellite, channel, date.fromisoformat(m["end"]) if m["end"] else None))
+    return sorted(out, key=lambda s: (s.end is None, s.end or date.max))
+
+
+def gk2a_segments(channel: int, root: str | None = None, names: Iterable[str] | None = None) -> list[Segment]:
+    """The ``gk2a_ami_fd_<name>`` segments of AMI ``channel``, oldest first, the undated one last."""
+
+    want = AMI_CHANNELS.get(int(channel))
+    out = []
+    for name in names if names is not None else list_stores("virtualized", root):
+        m = GK2A_STORE.match(name)
+        if m and m["ch"] == want:
+            out.append(Segment(name, 2, int(channel), date.fromisoformat(m["end"]) if m["end"] else None))
     return sorted(out, key=lambda s: (s.end is None, s.end or date.max))
 
 
@@ -288,11 +307,13 @@ def _time_axis(t_array) -> tuple[datetime, float]:
     """The epoch and the seconds per unit of a CF time array (``minutes since 2025-01-01 00:00:00``)."""
 
     units = str(t_array.attrs.get("units", ""))
-    m = re.fullmatch(r"\s*(nanoseconds|seconds|minutes|hours|days)\s+since\s+(\d{4}-\d\d-\d\d)(?:[T ](\d\d:\d\d:\d\d))?"
-                     r"\s*(?:UTC|Z)?\s*", units)
+    m = re.fullmatch(r"\s*(nanoseconds|seconds|minutes|hours|days)\s+since\s+(\d{4}-\d\d-\d\d)"
+                     r"(?:[T ](\d\d:\d\d:\d\d)(\.\d+)?)?\s*(?:UTC|Z)?\s*", units)
     if not m:
         raise GeoIcechunkError(f"the time coordinate's units {units!r} are not '<unit> since <date> [<time>]'")
     epoch = datetime.fromisoformat(f"{m[2]}T{m[3] or '00:00:00'}").replace(tzinfo=timezone.utc)
+    if m[4]:  # GK-2A's epochs carry nanoseconds ("since 2026-01-01 00:00:32.053044096")
+        epoch += timedelta(microseconds=round(float(m[4]) * 1e6))
     return epoch, {"nanoseconds": 1e-9, "seconds": 1.0, "minutes": 60.0, "hours": 3600.0, "days": 86400.0}[m[1]]
 
 
@@ -317,9 +338,18 @@ def fixed_grid_latlon(x_rad, y_rad, origin_lon_deg: float, height_m: float | Non
     ABI's 35786023 m (Himawari's sectorized grid names its own).
     """
 
+    x, y = np.meshgrid(np.asarray(x_rad, float), np.asarray(y_rad, float))
+    return fixed_grid_points(x, y, origin_lon_deg, height_m, semi_major_m, semi_minor_m)
+
+
+def fixed_grid_points(x_rad, y_rad, origin_lon_deg: float, height_m: float | None = None,
+                      semi_major_m: float = _A, semi_minor_m: float = _B):
+    """:func:`fixed_grid_latlon` at paired points: ``x_rad`` and ``y_rad`` of
+    one shape (a list of pixels, not the axes of a grid)."""
+
     ea, eb = float(semi_major_m), float(semi_minor_m)
     eh = ea + (35786023.0 if height_m is None else float(height_m))
-    x, y = np.meshgrid(np.asarray(x_rad, float), np.asarray(y_rad, float))
+    x, y = np.asarray(x_rad, float), np.asarray(y_rad, float)
     a = np.sin(x) ** 2 + np.cos(x) ** 2 * (np.cos(y) ** 2 + (ea / eb) ** 2 * np.sin(y) ** 2)
     b = -2.0 * eh * np.cos(x) * np.cos(y)
     c = eh ** 2 - ea ** 2
@@ -519,8 +549,9 @@ def _segment_order(segments, day: date) -> list:
 
 def _read_channel(satellite, channel, when, bbox, tolerance, root, segments, window=None,
                   factor: int = 1, family: str = "abi") -> _ChannelRead:
-    label_base = f"{'Himawari' if family == 'ahi' else 'GOES'}-{satellite} C{channel:02d}"
-    read_store = _read_ahi_from_store if family == "ahi" else _read_from_store
+    label_base = (f"GK-2A C{channel:02d}" if family == "ami"
+                  else f"{'Himawari' if family == 'ahi' else 'GOES'}-{satellite} C{channel:02d}")
+    read_store = {"ahi": _read_ahi_from_store, "ami": _read_ami_from_store}.get(family, _read_from_store)
     if not segments:
         raise GeoIcechunkError(f"{label_base}: no virtualized store under {root}")
     misses = []
@@ -644,6 +675,80 @@ def _read_ahi_from_store(name, arrays, snap, written, depth, containers, channel
                         x[cols], y[rows], rows.start, len(y), rows, cols, height)
 
 
+def _ami_attr(group, key: str, name: str, snap) -> float:
+    try:
+        return float(group.attrs[key])
+    except (KeyError, TypeError, ValueError):
+        raise GeoIcechunkError(f"{name} (snapshot {snap}): no numeric {key!r} attribute") from None
+
+
+def _read_ami_from_store(name, arrays, snap, written, depth, containers, channel, when, bbox, tolerance,
+                         window, factor) -> _ChannelRead:
+    """One GK-2A AMI level-1B infrared channel at the scan nearest ``when`` (see :func:`_read_from_store`).
+
+    The stores reference KMA's level-1B netCDF files: 12-bit counts under 2 quality bits, navigated by
+    the CGMS normalized geostationary projection (``cfac``/``lfac``/``coff``/``loff`` per scan, rows
+    north first, the sub-longitude in radians).  Counts become radiance by the file's
+    ``DN_to_Radiance_Gain``/``Offset`` and brightness temperature by the file's method: Planck at the
+    channel's ``channel_center_wavelength`` (radiance in mW m-2 sr-1 (cm-1)-1) for the effective
+    temperature, then ``Teff_to_Tbb_c0..c2``.  The calibration constants are the store's group attributes
+    (the newest file's; KMA's calibration table has been v3.0 since 2019).  Satpy's default (spectral
+    response) calibration differs by a near-constant offset (about -3.2 K at 6.3 um on 2026-10-06)."""
+
+    if not 7 <= channel <= 16:
+        raise GeoIcechunkError(f"{name}: GK-2A AMI C{channel:02d} is a reflective channel; this reader serves the "
+                               "infrared channels 7-16 (brightness temperature)")
+    group = arrays.group
+    t = arrays["t"]
+    epoch, unit_s = _time_axis(t)
+    index = _locate(t, when, tolerance, name, epoch=epoch, unit_s=unit_s, floor=-1.0)
+    start = epoch + timedelta(seconds=float(np.asarray(t[index])) * unit_s)
+    end = start + AHI_SCAN
+    if "t_end" in arrays:
+        e_epoch, e_unit = _time_axis(arrays["t_end"])
+        end = e_epoch + timedelta(seconds=float(np.asarray(arrays["t_end"][index])) * e_unit)
+    nav = {k: float(np.asarray(arrays[f"nav_{k}"][index])) for k in
+           ("cfac", "lfac", "coff", "loff", "sub_longitude", "satellite_height", "earth_equatorial_radius",
+            "earth_polar_radius")}
+    origin = float(np.degrees(nav["sub_longitude"]))
+    height = nav["satellite_height"] - nav["earth_equatorial_radius"]
+    if not (-180.0 <= origin <= 180.0 and 3.0e7 < height < 4.0e7 and nav["cfac"] > 0 and nav["lfac"] < 0):
+        raise GeoIcechunkError(f"{name} (snapshot {snap}): implausible navigation {nav}")
+    pixels = arrays["image_pixel_values"]
+    ny, nx = int(pixels.shape[1]), int(pixels.shape[2])
+    if ny != _AHI_COLUMNS or nx != _AHI_COLUMNS:
+        raise GeoIcechunkError(f"{name} (snapshot {snap}): C{channel:02d} has a {ny}x{nx} grid, expected 5500x5500")
+    # CGMS LRIT/HRIT Global Spec 4.4.3.2: column c and line l (1-based) at (c - coff) 2^16 / cfac degrees
+    x = np.radians((np.arange(1, nx + 1) - nav["coff"]) * 65536.0 / nav["cfac"])
+    y = np.radians((np.arange(1, ny + 1) - nav["loff"]) * 65536.0 / nav["lfac"])
+    ellipsoid = (nav["earth_equatorial_radius"], nav["earth_polar_radius"])
+    if window is None:
+        rows, cols = _window(x, y, origin, bbox, height_m=height, ellipsoid=ellipsoid)
+    else:
+        rows = slice(window[0].start * factor, min(window[0].stop * factor, ny))
+        cols = slice(window[1].start * factor, min(window[1].stop * factor, nx))
+    raw = np.asarray(pixels[index, rows, cols]).astype(np.int64)
+    valid_bits = int(pixels.attrs.get("number_of_valid_bits_per_pixel", 12))
+    counts = raw & ((1 << valid_bits) - 1)
+    quality = (raw >> valid_bits) & 0b11
+    bad = quality != 0
+    gain, offset = (_ami_attr(group, k, name, snap) for k in ("DN_to_Radiance_Gain", "DN_to_Radiance_Offset"))
+    c, h, k = (_ami_attr(group, k, name, snap) for k in ("light_speed", "Plank_constant_h", "Boltzmann_constant_k"))
+    c0, c1, c2 = (_ami_attr(group, f"Teff_to_Tbb_c{n}", name, snap) for n in range(3))
+    wavelength_um = _ami_attr(group, "channel_center_wavelength", name, snap)
+    radiance = gain * counts + offset                       # mW m-2 sr-1 (cm-1)-1
+    wn = 1.0 / (wavelength_um * 1.0e-6)                      # m-1
+    with np.errstate(invalid="ignore", divide="ignore"):
+        teff = h * c * wn / (k * np.log(2.0 * h * c * c * wn ** 3 / (radiance * 1.0e-5) + 1.0))
+        values = c0 + c1 * teff + c2 * teff * teff
+    bad |= ~(radiance > 0.0) | ~np.isfinite(values)
+    values[bad] = np.nan
+    digest = hashlib.sha256(np.ascontiguousarray(raw).tobytes()).hexdigest()
+    return _ChannelRead(channel, name, snap, written, depth, index, start, end, values.astype("f4"),
+                        int(bad.sum()), digest, containers, origin, origin, x[cols], y[rows], rows.start, ny,
+                        rows, cols, height, ellipsoid)
+
+
 def _to_coarse(values: np.ndarray, factor: int) -> np.ndarray:
     """Block-mean a finer channel (0.5 or 1 km) onto the 2 km grid; a block with any NaN is NaN."""
 
@@ -713,8 +818,9 @@ def _assemble(reads, *, platform_of, family, when, box, source, attribution, geo
 def _read_scan(satellite, wanted, when, bbox, tolerance, root, family) -> list[_ChannelRead]:
     """Every wanted channel at the scan nearest ``when``, over one window."""
 
-    segments_of = himawari_segments if family == "ahi" else goes_segments
-    res_km = (lambda c: _AHI_RES_KM.get(c, 2.0)) if family == "ahi" else _resolution_km
+    segments_of = {"ahi": himawari_segments,
+                   "ami": lambda sat, ch, names=None: gk2a_segments(ch, names=names)}.get(family, goes_segments)
+    res_km = (lambda c: _AHI_RES_KM.get(c, 2.0)) if family in ("ahi", "ami") else _resolution_km
     names = list_stores("virtualized", root)
     # one channel per thread: each read is a few dozen object-store round trips
     from concurrent.futures import ThreadPoolExecutor
@@ -826,6 +932,50 @@ def read_himawari_scene(satellite: int, when, *, channels: Iterable = (8, 9, 10,
     return scene
 
 
+def _ami_platform(sub_lon: float) -> Platform:
+    return Platform("GK-2A", "gk2a", "ami", "ami_gk2a", sub_lon,
+                    "this tree's CRTM package has no AMI coefficients: the scene serves brightness-temperature "
+                    "uses (WOOF-RDA's water-vapour term), not the radiance operator")
+
+
+def read_gk2a_scene(when, *, channels: Iterable = (8, 9, 10, 13), bbox=None,
+                    tolerance: timedelta = timedelta(minutes=5), root: str | None = None,
+                    cache: Path | str | None = None, refresh: bool = False,
+                    use_cache: bool = True) -> ImagerScene:
+    """One GK-2A AMI full-disk scan near ``when`` over ``bbox``, as an :class:`ImagerScene`.
+
+    From ``virtualized/gk2a_ami_fd_<channel>`` (KMA's level-1B files on NOAA's ``noaa-gk2a-pds``):
+    brightness temperature (K) for the infrared channels 7-16 only, calibrated by the files' own method
+    (:func:`_read_ami_from_store`).  The scan time is the file's observation start and end.  Channels are
+    KMA's numbers (``C08`` or ``8`` is WV 6.3 um, ``13`` is IR 10.5 um) or wavelengths; the cache and
+    ``refresh`` work as for :func:`read_goes_scene`.
+    """
+
+    when = utc(when)
+    root = root or default_root()
+    wanted = sorted({_band_channel(c, "ami") for c in channels})
+    box = [float(v) for v in bbox] if bbox is not None else None
+    key = hashlib.sha256(json.dumps(["ami", when.isoformat(), wanted, box, tolerance.total_seconds(),
+                                     root]).encode()).hexdigest()[:24]
+    directory = Path(cache).expanduser() if cache else cache_root()
+    entry = directory / "gk2a" / when.strftime("%Y%m%dT%H%M") / key
+    if use_cache and not refresh and (entry / "provenance.json").is_file():
+        try:
+            return _read_cached(entry)
+        except (ValueError, KeyError, OSError):
+            pass  # a tampered, truncated or half-written entry is a cache miss: re-read and rewrite
+    reads = _read_scan(2, wanted, when, bbox, tolerance, root, "ami")
+    scene = _assemble(reads, platform_of=_ami_platform, family="ami", when=when, box=box,
+                      source=f"s3://{BUCKET}/{PREFIX}/virtualized" if _is_remote(root) else root,
+                      attribution=GK2A_ATTRIBUTION,
+                      geometry="CGMS normalized geostationary navigation from each scan's cfac/lfac/coff/loff on "
+                               "the file's ellipsoid; view angles from the sub-longitude; scan time is the "
+                               "file's observation start and end, row time linear north to south")
+    if use_cache:
+        write_scene_netcdf(entry, scene, licence=LICENCE, attribution=GK2A_ATTRIBUTION)
+    return scene
+
+
 # --------------------------------------------------------------------------- Satpy L1b stores
 #: The Satpy-processed top-level stores of ``bkr/geo`` that hold Meteosat SEVIRI (one array per
 #: channel, brightness temperature in K or reflectance in %, stored as float16, 3 km).  The
@@ -844,7 +994,9 @@ _FCI_CHANNELS = {
         ("ir_38", "wv_63", "wv_73", "ir_87", "ir_97", "ir_105", "ir_123", "ir_133"), 9)},
 }
 FCI_STORE = "mtg_2000m"
-FCI_SENSORS = {"Meteosat-12": "fci_mtg1", "Meteosat-13": "fci_mtg2"}
+#: CRTM v3's sensor id for MTG-I1 is ``fci_mtg-i1``; MTG-I2 (Meteosat-13) has no coefficients yet,
+#: so its name follows the same pattern and the operator refuses it by naming the missing files.
+FCI_SENSORS = {"Meteosat-12": "fci_mtg-i1", "Meteosat-13": "fci_mtg-i2"}
 
 
 def _ns_datetime(value) -> datetime:
@@ -918,9 +1070,11 @@ def read_fci_scene(when, *, channels: Iterable = ("6200", "7330", "10400"), bbox
     micron band.  Time, geometry and the cache are as for
     :func:`read_meteosat_scene`, on WGS84.
 
-    CRTM v2.4 has no FCI coefficients, so the scene names ``fci_mtg1`` and
-    says so in its platform's ``coefficient_note``: the radiance adapter
-    refuses it when it opens the operator, by naming the missing files.
+    The scene names CRTM v3's sensor ``fci_mtg-i1``.  CRTM v2.4's package has
+    no FCI coefficients; ``python -m woof.rtm.crtm_build --add-fci`` adds
+    them (opt-in, :mod:`woof.rtm.crtm_coeffs`).  Without them the radiance
+    adapter refuses the sensor when it opens the operator, by naming the
+    missing files, and the platform's ``coefficient_note`` says how to add them.
     """
 
     return _satpy_scene("fci", FCI_STORE, "mtg-fci", when, channels, bbox, tolerance, root, cache, refresh,
@@ -942,7 +1096,9 @@ def _fci_platform(meta, name) -> Platform:
         raise GeoIcechunkError(f"{name}: the scan's platform {meta['platform']!r} is not Meteosat-12 or 13")
     return Platform(meta["platform"], "meteosat_0" if abs(meta["origin"]) < 1.0 else "meteosat_iodc", "fci",
                     sensor, meta["origin"],
-                    "CRTM v2.4 has no FCI coefficients: the radiance adapter refuses this sensor")
+                    "CRTM v2.4's package has no FCI coefficients: add MTG-I1's with "
+                    "`python -m woof.rtm.crtm_build --add-fci` (CRTM v3 fix_REL-3.2.0.0, opt-in); "
+                    "without them the radiance adapter refuses this sensor")
 
 
 def _satpy_scene(family, name, label, when, channels, bbox, tolerance, root, cache, refresh, use_cache,
@@ -1173,7 +1329,8 @@ def register_cli(obs_sub) -> None:
     fetch.add_argument("--satellite", type=_satellite_arg, required=True,
                        help="GOES satellite number (16-19), himawari8 / himawari9, or a Meteosat SEVIRI "
                             "service: msg (0 degrees, 2025 on), rss (rapid scan), odegree (0 degrees, 2018-2022); "
-                            "or fci (MTG FCI, which woof cannot simulate)")
+                            "or fci (MTG FCI; woof simulates it once `python -m woof.rtm.crtm_build "
+                            "--add-fci` adds its CRTM coefficients)")
     fetch.add_argument("--time", required=True, type=_satweave_time("--time"),
                        help="UTC time with offset, e.g. 2025-06-01T18:00Z")
     fetch.add_argument("--channels", type=lambda v: [c for c in v.split(",") if c.strip()], default=None,

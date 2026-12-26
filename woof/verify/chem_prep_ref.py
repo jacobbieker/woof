@@ -5,9 +5,16 @@ from woof.core.noahmp_libm import expf, logf, powf
 from woof.core.chem_context import CHEM_PREP_FIELDS as NAMES
 F = np.float32
 RCP = F(F(287) / F(F(7) * F(287) / F(2)))
+RVRD = F(F(461.6) / F(287))
 
-def chem_prep_reference(p, theta, alt, ph, phb, u, v, qv, fnm, fnp):
+def chem_prep_reference(p, theta, alt, ph, phb, u, v, qv, fnm, fnp, *,
+                        version="wrf_480", use_theta_m=False):
     """Float32 CPU reference; inputs follow DomainState, theta is total.
+
+    ``version`` is RunConfig.chem_prep_version: ``wrf_471`` keeps the moist
+    rho*(1+qv), ``wrf_480`` WRF 4.8.0/4.8.1's dry rho.  ``use_theta_m``
+    takes t_phy from theta/(1+Rv/Rd*qv) (WRF 4.8.1, module_chem_utilities.F
+    v4.8.1:80-86).
 
     Transcendentals use the existing glibc scalar reproductions, avoiding
     the platform-dependent NumPy vector libm. All other operations round
@@ -24,7 +31,8 @@ def chem_prep_reference(p, theta, alt, ph, phb, u, v, qv, fnm, fnp):
     out['p_phy'][...] = p
     out['alt'][...] = alt
     out['dryrho'][...] = F(1) / alt
-    out['rho'][...] = out['dryrho'] * (F(1) + qv)
+    out['rho'][...] = (out['dryrho'] * (F(1) + qv) if version == 'wrf_471'
+                       else out['dryrho'])
     out['u_phy'][...] = F(.5) * (u[:, :, :-1] + u[:, :, 1:])
     out['v_phy'][...] = F(.5) * (v[:, :-1, :] + v[:, 1:, :])
     out['z_at_w'][...] = (phb + ph) / F(9.81)
@@ -34,7 +42,10 @@ def chem_prep_reference(p, theta, alt, ph, phb, u, v, qv, fnm, fnp):
     for j in range(ny):
         for i in range(nx):
             for k in range(nz):
-                t = F(theta[k,j,i] * powf(F(p[k,j,i]/F(100000)), RCP))
+                th = theta[k,j,i]
+                if use_theta_m:
+                    th = F(th / F(F(1) + F(RVRD * qv[k,j,i])))
+                t = F(th * powf(F(p[k,j,i]/F(100000)), RCP))
                 out['t_phy'][k,j,i] = t
                 exponent = F(F(F(17.27)*F(t-F(273))) / F(t-F(36)))
                 sat = F(F(F(3.80)*expf(exponent)) / F(F(.01)*p[k,j,i]))

@@ -4,7 +4,7 @@ THE COST THIS REMOVES (30 km globe, x1.655362, reference system box, 2026-10-27)
 init variable through netCDF4-python one after another on the forecast's main thread (netCDF-C is not thread safe),
 about 13 s of each 30 km member start while four cards waited.  A classic file stores each variable's words
 big-endian at an offset its header names, so the words can be read straight from those offsets on many threads
-and byte-swapped there (os.preadv and the NumPy cast release the GIL).
+and byte-swapped there (os.preadv and the NumPy cast release the GIL; ``swap_in_place``).
 
 The arrays are the ones netCDF4-python returns for the same variable with masking off: the same native-endian
 dtype, the same shape (a record variable of a one-record file keeps its leading record axis) and the same words
@@ -23,7 +23,7 @@ metadata and every variable this reader does not handle, as before.
 from __future__ import annotations
 
 import os
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
 import struct
@@ -195,7 +195,24 @@ def _read_block(path: Path, begin: int, flat: np.ndarray, swap: bool) -> None:
                 raise EOFError(f"{path.name}: short read of a variable")
             done += got
     if swap:
-        flat.byteswap(inplace=True)
+        swap_in_place(flat)
+
+
+def swap_in_place(flat: np.ndarray) -> None:
+    """``flat.byteswap(inplace=True)`` with the interpreter lock released.
+
+    THE COST THIS REMOVES (15 km globe, x1.2621442, 55 levels, four same-host ranks, 26 Nov 2026): the grid, static
+    and init files are about 40 GB of big-endian words, read in 16 MiB blocks on up to 32 threads.
+    ``ndarray.byteswap`` keeps the interpreter lock for the whole block (NumPy 2.5.5: a second thread waits the
+    full call), so the blocks were swapped one at a time however many threads read them, and every other thread
+    of the start (the payload projection, the rank cuts, the main thread) queued for the lock behind each swap:
+    13.4 s in this one line in the sampled start.  Assigning a block from its own opposite-byte-order view runs
+    NumPy's byte-reversing copy loop, which releases the lock.  The loop reverses the bytes of each word and does
+    no arithmetic, so the words are the ones ``byteswap`` leaves, NaN payloads included
+    (tests/test_classic_netcdf_reader.py compares them for every stored type).
+    """
+
+    flat[...] = flat.view(flat.dtype.newbyteorder())
 
 
 def _submit(pool: ThreadPoolExecutor, path: Path, extent: Extent) -> _Pending:
@@ -232,6 +249,13 @@ def read_variables(path: str | Path, names: Iterable[str], table: Mapping[str, E
 
 #: Rows gathered per thread task in :func:`read_rows` (about 16 MiB of words at a few hundred bytes a row).
 _ROW_BLOCK = 1 << 16
+
+
+def _take_rows(holder: list[np.ndarray], indexes: np.ndarray, out: np.ndarray) -> None:
+    """``out[:] = holder[0][indexes]`` (rows clipped as ``np.take(mode="clip")``); the words are reached through
+    ``holder`` so that no task argument keeps the mmap-backed array alive (``read_rows``)."""
+
+    np.take(holder[0], indexes, 0, out, "clip")
 
 
 def read_rows(path: str | Path, names: Iterable[str], table: Mapping[str, Extent],
@@ -273,30 +297,31 @@ def read_rows(path: str | Path, names: Iterable[str], table: Mapping[str, Extent
             result = np.empty((indexes.size,) + shape[1:], dtype=stored)
             if indexes.size and count:
                 mapping = mmap.mmap(fd, length, offset=start, access=mmap.ACCESS_READ)
+                # THE BREAKAGE THIS PREVENTS (2 March 2012 Kentucky 1 km nest, two rank processes, woof hex 0.7.11 on
+                # CPython 3.14t, 18 Dec 2026): ``pool.submit(np.take, words, ...)`` put the mmap-backed array in each
+                # task's argument tuple.  The tuple is made on this thread and freed on the worker thread after the
+                # future is already resolved, so ``words`` could still be alive when ``mapping.close()`` ran, which
+                # stopped rank 0 at its first boundary read with "BufferError: cannot close exported pointers exist".
+                # On a free-threaded build the worker's release of a reference this thread owns is queued back to this
+                # thread (biased reference counting), so the array outlived the close on nearly every read.  The
+                # tasks now carry a holder that this thread empties, so the only reference to the words is this
+                # thread's own and the close always finds no export.
+                holder: list[np.ndarray] = []
+                futures: list[Future[Any]] = []
                 try:
                     if hasattr(mapping, "madvise") and hasattr(mmap, "MADV_WILLNEED"):
                         mapping.madvise(mmap.MADV_WILLNEED)
-                    words = np.frombuffer(mapping, dtype=stored, count=count,
-                                          offset=extent.begin - start).reshape(shape)
-                    # The tasks reach the mapped words through ``held``, not as an argument: a pool thread
-                    # drops its finished work item (and the arguments in it) only after the future is
-                    # settled, so on a free-threaded build an argument view can still pin the mapping
-                    # when it is closed ("cannot close exported pointers exist").  Emptying ``held``
-                    # leaves no view but ``words`` itself.
-                    held = [words]
-
-                    def gather(block: int, held=held, indexes=indexes, result=result) -> None:
-                        np.take(held[0], indexes[block:block + _ROW_BLOCK], 0,
-                                result[block:block + _ROW_BLOCK], "clip")
-
-                    futures = [pool.submit(gather, block) for block in range(0, indexes.size, _ROW_BLOCK)]
-                    try:
-                        for future in futures:
-                            future.result()
-                    finally:
-                        held.clear()
-                    del futures, words
+                    holder.append(np.frombuffer(mapping, dtype=stored, count=count,
+                                                offset=extent.begin - start).reshape(shape))
+                    futures = [pool.submit(_take_rows, holder, indexes[block:block + _ROW_BLOCK],
+                                           result[block:block + _ROW_BLOCK])
+                               for block in range(0, indexes.size, _ROW_BLOCK)]
+                    for future in futures:
+                        future.result()
                 finally:
+                    wait(futures)       # every task has returned (a failed one included) before the words are dropped
+                    holder.clear()
+                    del futures
                     mapping.close()
             if native != stored:
                 result.byteswap(inplace=True)

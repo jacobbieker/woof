@@ -83,8 +83,17 @@ HN1  A hydrometeor mass handed from one model to another (prep from a
      slope limit (Morrison: 2.8 mm rain; empty first maps, NaN reflectivity,
      40-55 dBZ edge strips).  Correct mode diagnoses the number from the mass
      with the child scheme's relations and forces a ring number back with
-     its mass (woof/ingest/handover_numbers.py).  Exact mode keeps
-     real.exe's zeros and WRF's tendency-only scalar ring.
+     its mass (woof/ingest/handover_numbers.py).  TEMPO (mp 900), which
+     real.exe seeds nothing for, sized such a mass at its own limits on its
+     first call (100 um droplets that rained an analysed stratus out in
+     minutes) and is closed the same way, as is Thompson graupel-hail
+     (mp 38), whose first call left every graupel mass as 25.4 mm hail.
+     Exact mode keeps
+     real.exe's zeros and WRF's tendency-only scalar ring.  P3 and
+     ISHMAEL are also handed mass alone every step by any convection scheme
+     and size it at their largest particle (P3: 48.8 mg); correct mode
+     numbers it ahead of the scheme (woof/core/fed_numbers.py), as
+     Morrison and NSSL do for themselves.
 
 MY1  WRF 4.6.1's MYNN (and every MYNN-EDMF before NCAR/MYNN-EDMF f3c9d9e,
      4 Nov 2026) limits a negative surface vapour flux with
@@ -102,7 +111,7 @@ MY1  WRF 4.6.1's MYNN (and every MYNN-EDMF before NCAR/MYNN-EDMF f3c9d9e,
      MY1 as uncorrected; GSD MYNN 4.1 (gsd_41) adds the flux with its sign
      and does not carry it.
 
-FQ1-FQ13 and FQ16 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
+FQ1-FQ13, FQ16-FQ23, FQ28 and FQ29 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
 ``woof_quirk_corrections``): corrections of WRF 4.7.1 arithmetic that
 contradicts itself, each with its own key.  Like the findings above they are
 on in correct mode and off in exact mode (and in a strict WRF process).
@@ -180,7 +189,108 @@ FQ16 WRF-Solar EPS's Deng hook (multi_perturb = 1, pert_deng) multiplies w
      perturbs w with pert_deng_w both ways (``eps_deng_w_factor``).  Read
      only where pert_deng runs.  (FQ14 and FQ15 are MPAS-Ocean's and
      WDM7's.)
+FQ17 WRF's rhs_ph (h_sca_adv_order = 5, 6) on a specified or nested
+     domain gives x mass columns ids+2 / ide-3 no x-direction geopotential
+     advection: the x fourth-order pickup there tests open_xs / open_xe
+     only, where y's tests open_ys .or. specified.  The key gives those
+     columns y's fourth-order stencil (``rhs_ph_specified_x_fourth``).
+     Without it a fast flow across a nest's west boundary grows a 2-dz
+     u/phi mode in the relaxation zone.
+FQ18 WRF's AFWA precipitation type (afwa_ptype_opt = 1) writes its cloud-top
+     test as ``rh .gt. 80 .and. saturation .eqv. .false.``
+     (module_diag_afwa.F:1888), which Fortran reads as ``(rh .gt. 80 .and.
+     saturation) .eqv. .false.``: the cloud top is re-taken at every level
+     that is not a saturated continuation, so a cold column with a dry layer
+     under a saturated top can type as freezing rain where the evident
+     reading gives snow.  The key keeps the evident intent, rh > 80 and not
+     already saturated (``afwa_ptype_cloud_top_intent``).
+FQ19 WRF's RRTM longwave (ra_lw_physics = 1) under a scheme without F_QI
+     (WSM3, Eta Ferrier) moves cloud below 273.15 K out of QC to radiate it
+     as ice, then overwrites the ice column with QI3D whatever F_QI is
+     (module_ra_rrtm.F:1941-1968); the driver passes moist(P_QI), the zero
+     dummy slot, so cold cloud reaches the longwave as nothing.  Dudhia's
+     SWRAD keeps the same ice.  The key radiates it as ice
+     (``rrtm_lw_cold_cloud_ice``).  Found as the 4D-Var L0 lane's J0 gap
+     against WRFDA 4.8.1 (docs/dev/WRFDA-4DVAR-PLAN.md "4D.6.J0gap").
+FQ20 WRF's sixth-order filter (diff_6th_opt = 1, 2) sizes a tendency that
+     is integrated over dt by a per-step fraction, diff_6th_coef =
+     diff_6th_factor*0.015625/(2*dt) (module_big_step_utilities_em.F), so
+     its damping per second goes as 1/dt and the solution does not converge
+     as the step shrinks: a 10 m urban LES at dt 0.15 s carried twice the
+     near-ground w variance it carried at 0.075 s (docs/dev/URBAN-LES-SPEED.md
+     "dt bias").  The key composes the factor over WRF's step guideline,
+     6 s per km of grid spacing, so the rate per second is the one the
+     factor gives at that step whatever dt the run takes
+     (``diff_6th_rate_per_second``).  Inert where dt is the guideline step.
+FQ21 WRF 4.8.1's WDM7 rain fall caps the mass and number arriving at a level
+     by what the level above still holds (module_mp_wdm7.F:834-841), but the
+     sweep has already emptied that level, so where it drains more than half
+     its rain in a substep part of it is lost.  The key hands on what the
+     level above gave up (``wdm7_rain_fall_conserves_water``).  4.6.1-4.8.0
+     conserve.
+FQ22 A two-way Kessler nest (mp_physics = 1) in a Thompson parent has no ice
+     to feed back, and a WSM5 nest (mp_physics = 4) no graupel or hail, and
+     their zero was written over the parent's.  WRF has no such pair
+     (module_check_a_mundo.F:786-803 gives every domain the innermost
+     mp_physics).  The key leaves the parent what the nest lacks and holds the
+     parent's microphysics on the fed-back columns
+     (``nest_keeps_parent_ice``, woof.core.nest_held).
+FQ23 WRF-Chem's add_biogenics (bio_emiss_opt = 1, GUNTHER1) adds RADM2's
+     biogenic ket flux twice: once in its common block
+     (chem/module_emissions_anthropogenics.F:325) and again in the
+     CRIMECH-only block (:351-353), whose guard ``p_ket >=
+     param_first_scalar`` RADM2 also passes.  The key adds it once
+     (``bioemi_ket_added_once``, woof.core.chem_bioemi).
+FQ28 Noah-MP's dynamic VIC runoff (sf_surface_physics = 4, opt_run = 8,
+     DYNAMIC_VIC) passes the unassigned YD to RR1 (module_sf_noahmplsm.F:8263
+     and :8343, Noah-MP 848f54ad) on both branches where the inflow exceeds
+     the point infiltration capacity, and RR1's result picks the iteration.
+     The port keeps a quiet NaN there, which always takes iteration 3;
+     gfortran keeps a leftover stack word.  The key starts YD at
+     MIN(I_MAX - I_0, DP), the value the sibling branch sets before the same
+     call (``noahmp_dvic_defined_start``,
+     woof.core.noahmp_kernel_sources.DVIC_TEXT_CORRECTIONS).  The Noah-MP
+     v5.0 opt-in package's OB6 is the same correction.
+FQ29 In the same routine's iteration 3, RR2 (:8445) raises VIC's
+     infiltration-curve base 1 - (DP - R1)/(FMAX*DT) to BB+1 where the
+     inflow left after saturation excess exceeds the largest point
+     capacity: a negative base, a NaN from powf, and a NaN surface runoff.
+     The key floors the base at 0, the routine's own other branch (:8447)
+     (``noahmp_dvic_capacity_base_floor``).  The Noah-MP v5.0 opt-in
+     package's RP11 is the same correction.
 
+MY2  MYNN's vertical transport loses or makes column water on three of its
+     four generations.  GSD MYNN 4.1 (bl_mynn_version gsd_41, the HRRR
+     recipes') mixes TKE, heat, water and momentum per unit volume with no air
+     density in its diffusion or its plume fluxes, so what leaves a dense
+     layer arrives as less mass in a thinner one.  On 8,192 real columns of a
+     3 km forecast, one call lost 2.8e-4 kg m-2 of water against 1.7e-3
+     evaporated (Oklahoma, 20Z May; 16%) and 2.1e-5 against 4.9e-4 (Ohio
+     Valley, 18Z December; 4%).  Correct mode compiles the fork's solve with
+     the layer and interface densities WRF 4.x writes, closes the interface
+     under the top layer, which the solve never updates, and turns the moved
+     mass into mixing ratio with the starting state's dry-air factor
+     (kernels/mynn_pbl.cu, MYNN_COLUMN_MASS).  WRF 4.7.1's and 4.8.0's wrapper
+     returns cloud water and ice as s*(1 + sqv) where it divided by
+     1/(1 - sqv), losing sqv**2 of them every call with no mixing at all, and
+     vapour with the updated sqv; correct mode uses the same dry-air factor
+     (mynn471_gpu.post_run_mass).  WRF 4.6.1's closes to 0.1% of the flux and
+     does not read the key.
+
+MY3  MYNN's moisture repair (moisture_check) fills a layer's negative cloud
+     water, ice or snow from its vapour and adds the latent heat of the fill
+     to the ``th`` it is handed.  WRF 4.6.1 hands it thl, then builds theta
+     from that thl and the filled cloud water and ice, which carry the same
+     heat again: every cloud-water or ice fill heats its layer twice
+     NCAR/MYNN-EDMF e4476911 (v6.1.0, 7 Oct 2026)
+     builds theta before the repair and lets the repair add its heat to the
+     tendency; correct mode compiles the same order into the wrf_461 and
+     gsd_41 tendency kernel (kernels/mynn_pbl.cu, MYNN_FILL_HEAT_ONCE), in its
+     fast and WOOF-ArWen+ forms too.  The snow fill was already counted once (the
+     theta rebuild has no snow term) and still is.  WRF 4.7.1's MYNN carries
+     the same order and 4.8.0's builds theta from the pre-mixing cloud (the
+     other half of the same upstream fix); both are their own generated
+     sources and are listed as uncorrected (:data:`KEY_UNREAD`).
 WHICH SCHEMES CARRY EACH FINDING is data too (:attr:`Correction.carriers`),
 separate from which schemes a key corrects (:data:`KEY_SCOPE`).  A domain
 whose schemes carry a finding that no key in scope corrects is listed as
@@ -215,6 +325,42 @@ STRICT = _strict()
 
 #: The mode an unnamed ``physics.mode`` resolves to in this process.
 PHYSICS_MODE_DEFAULT = PHYSICS_MODE_EXACT if STRICT else PHYSICS_MODE_CORRECT
+
+#: ``1`` once a run in this process (or the process that started it) names
+#: ``physics.mode = 'exact'``: the hex forecast door and the WRF run-config
+#: battery set it (:func:`mark_exact_run`).  Process-wide routes that do not
+#: see the run's config read it (:func:`exact_run`): the Metal facade's
+#: fast-mode binary64 routes, whose words differ from NumPy's, keep NumPy's
+#: host words in an exact run (woof.backend.facade._ops._f64_fast).
+EXACT_RUN_ENV = "WOOF_PHYSICS_EXACT"
+
+
+_MARKED = False        # whether this module set the variable (it never clears one the user set)
+
+
+def mark_exact_run(mode) -> bool:
+    """Record the run's mode for this process and the processes it starts: an
+    exact ``mode`` sets ``WOOF_PHYSICS_EXACT=1``, and a later correct-mode run in
+    the same process clears what an earlier exact run set here (a variable set
+    from outside is left alone).  Returns whether it set the variable."""
+    import os
+    global _MARKED
+    if mode != PHYSICS_MODE_EXACT:
+        if _MARKED:
+            os.environ.pop(EXACT_RUN_ENV, None)
+            _MARKED = False
+        return False
+    if os.environ.get(EXACT_RUN_ENV) != "1":
+        _MARKED = True
+    os.environ[EXACT_RUN_ENV] = "1"
+    return True
+
+
+def exact_run(environ=None) -> bool:
+    """Whether a run in this process named exact mode (:func:`mark_exact_run`)."""
+    import os
+    env = os.environ if environ is None else environ
+    return (env.get(EXACT_RUN_ENV) or "").strip() == "1"
 
 #: The RunConfig default of every correction key in this process.
 CORRECT_KEYS_DEFAULT = PHYSICS_MODE_DEFAULT == PHYSICS_MODE_CORRECT
@@ -288,10 +434,14 @@ CORRECTIONS: tuple[Correction, ...] = (
             "(or, for Morrison, far under its limiter) beside a handed-over "
             "mass is diagnosed from the mass with the child scheme's "
             "relations, and a specified ring forces the number back with "
-            "its mass"),
+            "its mass; P3 and ISHMAEL get the number of the mass a "
+            "convection scheme feeds them alone, too"),
         # Thompson (8, 28): the ring force-back and the downscale closure;
-        # Morrison (10): the prep, downscale and ring closure.
-        carriers=(("mp_physics", (8, 10, 28)),),
+        # Morrison (10), Thompson graupel-hail (38) and TEMPO (900): the
+        # prep, downscale and ring closure; P3 (50 to 53) and ISHMAEL (55):
+        # those, and the number of the mass a convection scheme feeds them
+        # (woof/core/fed_numbers.py).
+        carriers=(("mp_physics", (8, 10, 28, 38, 50, 51, 52, 53, 55, 900)),),
     ),
     Correction(
         finding="SN1",
@@ -455,6 +605,118 @@ CORRECTIONS: tuple[Correction, ...] = (
             "pert_deng_t"),
         carriers=(("shcu_physics", (5,)),),
     ),
+    Correction(
+        finding="FQ17",
+        keys=("rhs_ph_specified_x_fourth",),
+        summary=(
+            "rhs_ph on a specified or nested domain gives x mass columns 2 "
+            "and nx-3 the fourth-order geopotential advection y's rows get, "
+            "where WRF gives them none"),
+        carriers=(("h_sca_adv_order", (5, 6)),),
+    ),
+    Correction(
+        finding="FQ18",
+        keys=("afwa_ptype_cloud_top_intent",),
+        summary=(
+            "AFWA precipitation type takes the cloud top at the first moist "
+            "level from the top (rh > 80 and not already saturated), where "
+            "WRF's .and./.eqv. precedence re-takes it at every level that is "
+            "not a saturated continuation"),
+        carriers=(("afwa_ptype_opt", (1,)),),
+    ),
+    Correction(
+        finding="FQ19",
+        keys=("rrtm_lw_cold_cloud_ice",),
+        summary=(
+            "RRTM longwave radiates a scheme's cold cloud (WSM3, Eta "
+            "Ferrier: no F_QI) as the ice its re-phasing branch meant, where "
+            "WRF overwrites that ice with the zero dummy QI3D and radiates "
+            "no cold cloud at all"),
+        carriers=(("ra_lw_physics", (1,)),),
+    ),
+    Correction(
+        finding="FQ20",
+        keys=("diff_6th_rate_per_second",),
+        summary=(
+            "the sixth-order filter's factor is composed over WRF's step "
+            "guideline (6 s per km), holding its damping per second fixed, "
+            "where WRF's per-step fraction damps as 1/dt"),
+        carriers=(("diff_6th_opt", (1, 2)),),
+    ),
+    Correction(
+        finding="FQ21",
+        keys=("wdm7_rain_fall_conserves_water",),
+        summary=(
+            "WDM7's rain fall hands each level the rain the level above gave "
+            "up, where WRF 4.8.1 caps it by what that level still holds and "
+            "loses the rest"),
+        carriers=(("mp_physics", (26,)),),
+    ),
+    Correction(
+        finding="FQ22",
+        keys=("nest_keeps_parent_ice",),
+        summary=(
+            "a two-way Kessler nest leaves its Thompson parent's ice alone, "
+            "and a WSM5 nest its parent's graupel and hail, with the "
+            "parent's microphysics held on the columns it feeds back, where "
+            "the zero of a species it lacks was written over the parent's"),
+        carriers=(("mp_physics", (1, 4)),),
+    ),
+    Correction(
+        finding="FQ23",
+        keys=("bioemi_ket_added_once",),
+        summary=(
+            "WRF-Chem's simple Guenther biogenics add RADM2's ket flux once, "
+            "where WRF's add_biogenics adds it in its common block and again "
+            "in its CRIMECH block"),
+        carriers=(("bio_emiss_opt", (1,)),),
+    ),
+    Correction(
+        finding="FQ28",
+        keys=("noahmp_dvic_defined_start",),
+        summary=(
+            "Noah-MP's dynamic VIC runoff (opt_run = 8) starts the depth it "
+            "hands its first saturation-excess call at MIN(I_MAX - I_0, DP), "
+            "the value the sibling branch sets, where WRF reads an unassigned "
+            "local there and the port a quiet NaN"),
+        carriers=(("sf_surface_physics", (4,)),),
+    ),
+    Correction(
+        finding="FQ29",
+        keys=("noahmp_dvic_capacity_base_floor",),
+        summary=(
+            "Noah-MP's dynamic VIC runoff (opt_run = 8) floors its iteration-3 "
+            "infiltration-curve base at 0, the routine's own other branch, "
+            "where WRF raises a negative base to BB+1 and the column's surface "
+            "runoff turns NaN"),
+        carriers=(("sf_surface_physics", (4,)),),
+    ),
+    Correction(
+        finding="MY2",
+        keys=("mynn_column_mass",),
+        summary=(
+            "MYNN transport that keeps the column's water: GSD MYNN 4.1's "
+            "diffusion and plume fluxes of TKE, heat, water and momentum "
+            "carry the air density, with no exchange into the top layer the "
+            "solve never updates; WRF 4.7.1's and 4.8.0's water returns to "
+            "mixing ratio with the dry-air factor the solve conserves"),
+        # GSD 4.1 and the two generated WRF generations (CARRIER_GENERATIONS).
+        carriers=(("bl_pbl_physics", (5,)),),
+    ),
+    Correction(
+        finding="MY3",
+        keys=("mynn_fill_heat_once",),
+        summary=(
+            "MYNN moisture repair heats its layer once: theta is built from "
+            "the mixed thl and condensate before the repair, which adds the "
+            "latent heat of its own cloud-water, ice or snow fill, as "
+            "NCAR/MYNN-EDMF e4476911 (v6.1.0) does, instead of after it, "
+            "where the heat of a cloud-water or ice fill was in both thl and "
+            "the filled condensate"),
+        # Every MYNN generation (CARRIER_GENERATIONS); the key is compiled
+        # into wrf_461 and gsd_41 (KEY_UNREAD names the other two).
+        carriers=(("bl_pbl_physics", (5,)),),
+    ),
 )
 
 #: Finding -> ``(selector, absent value, values)``: a carrier that is a
@@ -474,6 +736,13 @@ CARRIER_GENERATIONS: Mapping[str, tuple[str, str, tuple[str, ...]]] = {
     # FQ6: only the legacy RRTMG longwave (rrtmg_legacy_prep) holds the
     # profile match; RTE+RRTMGP is another implementation.
     "FQ6": ("ra_rrtmg_variant", "rte-rrtmgp", ("rrtmg_legacy",)),
+    # MY2: gsd_41's transport has no air density; wrf_471's and wrf_480's
+    # wrapper does not close.  wrf_461's does.
+    "MY2": ("bl_mynn_version", "wrf_461", ("gsd_41", "wrf_471", "wrf_480")),
+    # MY3: wrf_461 and gsd_41 (its default cloud-tendency form) and wrf_471
+    # repair into thl and rebuild theta after; wrf_480 rebuilds it from the
+    # pre-mixing cloud.
+    "MY3": ("bl_mynn_version", "wrf_461", ("wrf_461", "gsd_41", "wrf_471", "wrf_480")),
 }
 
 #: Key -> ``(selector, absent value, values)``: a key read only under one
@@ -485,6 +754,8 @@ KEY_GENERATIONS: Mapping[str, tuple[str, str, tuple[str, ...]]] = {
     "mynn_sfclay_psih_zolzt": ("mynn_sfclay_variant", "wrf_461", ("wrf_461",)),
     "rrtmg_lw_model_top": ("ra_rrtmg_variant", "rte-rrtmgp", ("rrtmg_legacy",)),
     "mynn_sfclay_q2_land_cap": ("mynn_sfclay_variant", "wrf_461", ("wrf_461",)),
+    "mynn_column_mass": ("bl_mynn_version", "wrf_461", ("gsd_41", "wrf_471", "wrf_480")),
+    "wdm7_rain_fall_conserves_water": ("wdm7_version", "wrf_461", ("wrf_481",)),
 }
 
 #: Key -> ``(selector, values)``: the scheme selection under which the key is
@@ -503,7 +774,8 @@ KEY_SCOPE: Mapping[str, tuple[str, tuple[int, ...]]] = {
     # allocates and restores the carried total before the first step.
     "thompson_cloud_surface_booking": ("mp_physics", (8, 28, 38)),
     # HN1: the schemes whose number moments the handover closure writes.
-    "hydrometeor_handover_numbers": ("mp_physics", (8, 10, 28)),
+    "hydrometeor_handover_numbers": (
+        "mp_physics", (8, 10, 28, 38, 50, 51, 52, 53, 55, 900)),
     # SN1: VEGE_FLUX/BARE_FLUX (and GECROS's VEGE_FLUX) of Noah-MP.
     "noahmp_melt_reset_esat": ("sf_surface_physics", (4,)),
     # MY1: the MYNN PBL, at the wrf_461 generation (KEY_GENERATIONS).  The
@@ -539,6 +811,30 @@ KEY_SCOPE: Mapping[str, tuple[str, tuple[int, ...]]] = {
     "pd_adv_west_courant": ("moist_adv_opt", (1,)),
     # FQ16: WRF-Solar EPS's Deng hook (read under pert_deng, KEY_READ_WHEN).
     "eps_deng_w_factor": ("shcu_physics", (5,)),
+    # FQ17: rhs_ph's sixth-order branch (read on a forced domain,
+    # KEY_READ_WHEN).
+    "rhs_ph_specified_x_fourth": ("h_sca_adv_order", (5, 6)),
+    # FQ18: AFWA's precipitation type (afwa_ptype_opt = 1).
+    "afwa_ptype_cloud_top_intent": ("afwa_ptype_opt", (1,)),
+    # FQ19: RRTM longwave (ra_lw_physics = 1); inert for a scheme with ice.
+    "rrtm_lw_cold_cloud_ice": ("ra_lw_physics", (1,)),
+    # FQ20: the sixth-order filter (diff_6th_opt = 1 or 2).
+    "diff_6th_rate_per_second": ("diff_6th_opt", (1, 2)),
+    # FQ21: WDM7, at wrf_481 (KEY_GENERATIONS).
+    "wdm7_rain_fall_conserves_water": ("mp_physics", (26,)),
+    # FQ22: a Kessler or WSM5 nest (KEY_READ_WHEN); inert unless the nest
+    # feeds back to a parent whose ice it cannot hold.
+    "nest_keeps_parent_ice": ("mp_physics", (1, 4)),
+    # FQ23: the simple Guenther biogenics (bio_emiss_opt = 1, RADM2 sets).
+    "bioemi_ket_added_once": ("bio_emiss_opt", (1,)),
+    # FQ28: Noah-MP's DYNAMIC_VIC (read under opt_run = 8, KEY_READ_WHEN).
+    "noahmp_dvic_defined_start": ("sf_surface_physics", (4,)),
+    # FQ29: Noah-MP's RR2, likewise.
+    "noahmp_dvic_capacity_base_floor": ("sf_surface_physics", (4,)),
+    # MY2: the MYNN PBL, off wrf_461 (KEY_GENERATIONS).
+    "mynn_column_mass": ("bl_pbl_physics", (5,)),
+    # MY3: the tendency kernel of the wrf_461/gsd_41 MYNN unit.
+    "mynn_fill_heat_once": ("bl_pbl_physics", (5,)),
 }
 
 #: A launch setting, not a RunConfig field, that :data:`KEY_UNREAD` reads
@@ -563,6 +859,7 @@ KEY_UNREAD: Mapping[str, tuple[str, tuple[object, ...]]] = {
     # the receipt lists the finding as uncorrected and the echo does not
     # bind the key.
     "noah_smc_floor_booking": (WRF_HYDRO_SELECTOR, (True,)),
+    "mynn_fill_heat_once": ("bl_mynn_version", ("wrf_471", "wrf_480")),
 }
 
 
@@ -658,11 +955,37 @@ def _eps_deng_read(values: Mapping) -> bool:
         return True
 
 
+def _rhs_ph_x_fourth_read(values: Mapping) -> bool:
+    """FQ17 is read on a forced domain (specified or nested): rhs_ph's
+    x pickup at ids+2 / ide-3 is skipped only there."""
+    view = _FieldView(values)
+    return bool(view.specified or view.nested)
+
+
+def _nest_keeps_parent_ice_read(values: Mapping) -> bool:
+    """FQ22 is read on a moist nest."""
+    view = _FieldView(values)
+    return bool(view.nested) and bool(view.moist)
+
+
+def _dvic_read(values: Mapping) -> bool:
+    """FQ28 and FQ29 are read where Noah-MP runs DYNAMIC_VIC: opt_run = 8."""
+    view = _FieldView(values)
+    try:
+        return int(view.opt_run) == 8
+    except (TypeError, ValueError):
+        return True
+
+
 #: Key -> predicate over the selection: a key read only where the predicate
 #: holds, inside its :data:`KEY_SCOPE` scheme.
-KEY_READ_WHEN = {"diff_metrics_seam_slope": _diff_metrics_seam_read,
+KEY_READ_WHEN = {"nest_keeps_parent_ice": _nest_keeps_parent_ice_read,
+                 "noahmp_dvic_defined_start": _dvic_read,
+                 "noahmp_dvic_capacity_base_floor": _dvic_read,
+                 "diff_metrics_seam_slope": _diff_metrics_seam_read,
                  "pd_adv_west_courant": _pd_west_courant_read,
-                 "eps_deng_w_factor": _eps_deng_read}
+                 "eps_deng_w_factor": _eps_deng_read,
+                 "rhs_ph_specified_x_fourth": _rhs_ph_x_fourth_read}
 
 
 def _selector_int(selector: str, values: Mapping) -> int:
@@ -702,8 +1025,8 @@ SCOPE_SELECTORS: tuple[str, ...] = tuple(dict.fromkeys(
     + [selector for selector, _ in KEY_UNREAD.values()]
     # the aggregate radiation selection stands for ra_lw_physics = -1
     + ["ra_physics"]
-    # FQ12's, FQ13's and FQ16's read predicates (KEY_READ_WHEN)
-    + list(_SEAM_FIELDS) + ["multi_perturb", "pert_deng"]))
+    # FQ12's, FQ13's, FQ16's, FQ17's, FQ28's and FQ29's read predicates (KEY_READ_WHEN)
+    + list(_SEAM_FIELDS) + ["multi_perturb", "pert_deng", "moist", "opt_run"]))
 
 
 def launch_values(cfg) -> dict:
@@ -865,6 +1188,8 @@ def resolve(mode: str | None = None,
                 "physics.correct_skip is set while physics.mode = 'exact', "
                 "which applies no correction; name the skip list on a "
                 "correct-mode arm")
+        from woof.core import mac_native_libm
+        mac_native_libm.refuse_exact_mode(mode)     # WOOF_MAC_NATIVE_LIBM=1 is not word-exact
         return (EXACT if forced_by is None else CorrectModeResolution(
             mode=PHYSICS_MODE_EXACT, skipped=(), applied=(),
             forced_by=forced_by))
@@ -999,12 +1324,23 @@ def run_receipt(configs: Mapping[int, object]) -> dict:
     arithmetic it ran rather than leaving it to the defaults of the build
     that reads it later (and a strict run says exact was forced)."""
 
+    from woof.core import mac_native_libm, metal_cuda_libm
+    native = mac_native_libm.receipt()
+    cuda_libm = metal_cuda_libm.receipt()
+    from woof.ocean.seaice import thickness_prior_receipt
+    ice_thickness = thickness_prior_receipt()
     return {
         "schema": "gpuwm-correct-mode-run-v2",
         "default": PHYSICS_MODE_DEFAULT,
         **({"forced_by": STRICT_FORCED_BY} if STRICT else {}),
         "domains": {str(int(grid_id)): _domain_receipt(cfg)
                     for grid_id, cfg in sorted(configs.items())},
+        # WOOF_MAC_NATIVE_LIBM=1 only: "not exact: native macOS libm"
+        **({"mac_native_libm": native} if native is not None else {}),
+        # WOOF_METAL_CUDA_LIBM=1 only: CUDA's binary64 libm words in woof.ad's units on Metal
+        **({"metal_cuda_libm": cuda_libm} if cuda_libm is not None else {}),
+        # WOOF_SEA_ICE_THICKNESS=hemisphere only: the hemisphere thickness prior on ocean ice
+        **({"sea_ice_thickness_prior": ice_thickness} if ice_thickness is not None else {}),
     }
 
 

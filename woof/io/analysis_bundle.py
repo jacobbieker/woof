@@ -115,10 +115,8 @@ def host_threads() -> int:
         asked = 0
     if asked > 0:
         return asked
-    try:
-        cpus = len(os.sched_getaffinity(0))
-    except (AttributeError, OSError):
-        cpus = os.cpu_count() or 1
+    from woof.hex.cpu_budget import affinity_cpus
+    cpus = affinity_cpus()
     return max(1, min(8, cpus))
 
 
@@ -349,6 +347,36 @@ def require_classic(path: str | Path, role: str) -> None:
                       f"({', '.join(CLASSIC_FORMATS)}) so a derived file is a patched copy of its template "
                       "with every other byte unchanged.  Write it as classic (WRF io_form 2 with "
                       "NETCDF_classic=1, or a copy converted to CDF-2 or CDF-5)")
+
+
+def classic_copy(path: str | Path, out: str | Path) -> Path:
+    """``path`` rewritten as a CDF-5 classic file at ``out``, word for word.
+
+    woof's history frames are NetCDF-4 by default (lossless deflate,
+    ``--history-compression``), which the classic writer cannot patch.
+    The NetCDF-4 classic model holds only classic types, so every
+    dimension, attribute and stored word carries over unchanged; CDF-5
+    because a 256-level frame passes CDF-2's per-variable limit.  A file
+    already classic is not copied (``path`` is returned).
+    """
+    import netCDF4
+
+    path, out = Path(path), Path(out)
+    if file_format(path) in CLASSIC_FORMATS:
+        return path
+    with netCDF4.Dataset(path) as src, netCDF4.Dataset(out, "w", format="NETCDF3_64BIT_DATA") as dst:
+        src.set_auto_maskandscale(False)
+        dst.set_fill_off()
+        dst.setncatts({k: src.getncattr(k) for k in src.ncattrs()})
+        for name, dim in src.dimensions.items():
+            dst.createDimension(name, None if dim.isunlimited() else len(dim))
+        for name, var in src.variables.items():
+            target = dst.createVariable(name, var.dtype, var.dimensions)
+            target.set_auto_maskandscale(False)
+            target.setncatts({k: var.getncattr(k) for k in var.ncattrs()})
+        for name, var in src.variables.items():
+            dst.variables[name][...] = var[...]
+    return out
 
 
 def grid_fingerprint(path: str | Path) -> dict[str, Any]:
@@ -961,8 +989,8 @@ def _increment_core(rows, *, precision: str, fields: str) -> tuple[dict[str, np.
                     "exact_background_all": bool(exact) and all(exact.values())}
 
 
-def _patched_copy(template: Path, out: Path, updates: Mapping[str, np.ndarray]) -> None:
-    """``template`` copied to ``out`` with ``updates`` (record 0) rewritten in their stored type."""
+def _patched_copy(template: Path, out: Path, updates: Mapping[str, np.ndarray], *, record: int = 0) -> None:
+    """``template`` copied to ``out`` with ``updates`` (record ``record``) rewritten in their stored type."""
 
     from woof.io.nc_writer_bridge import ClassicPatch
 
@@ -972,7 +1000,7 @@ def _patched_copy(template: Path, out: Path, updates: Mapping[str, np.ndarray]) 
         for name, values in updates.items():
             variable = variables[name]
             stored = np.ascontiguousarray(values, dtype=variable.dtype)
-            patch.put(name, stored, record=0 if variable.is_record else None)
+            patch.put(name, stored, record=record if variable.is_record else None)
     partial.replace(out)
 
 

@@ -138,7 +138,7 @@ impl CarriedRegisters for AerosolWeights {
 /// the two registers the column before it left (TemperatureWeights in case 7,
 /// AerosolWeights in the GOCART vertical pass). Run in order on one core, the
 /// case-7 loop cost minutes on RRFS v2 conus3km (2,341,818 cells) while the
-/// other cores waited (box V5090, 2026-10-28). The cells are cut into pieces;
+/// other cores waited (measured 2026-10-28). The cells are cut into pieces;
 /// the column just before each piece is run from two unrelated states (finite,
 /// and NaN with distinct payloads). Every way a column can let its entry state
 /// through (keep a register, copy it, multiply it, the 0*x fall-through)
@@ -234,5 +234,69 @@ impl AerosolWeights {
         self.0[0]*=0.0;
         self.0[1]*=v[n-1];
         self.0[0]+self.0[1]
+    }
+}
+
+/// IN8 (correct mode only): the first guess's own surface level, placed at its own height (`base`: the source's
+/// ground plus 2 m for temperature and moisture, 10 m for wind), with every level at or below that height left
+/// out, as WRF's real.exe builds its column (use_surface = .true., use_levels_below_ground = .false.).  The fork
+/// (and MPAS-A v8.4.2) drops the surface level and keeps the isobaric levels below ground, values the parent
+/// model extrapolated under its terrain; over high ground in daytime that is a column several kelvin colder
+/// than the parent's own 2 m temperature (R6, Upington: 27.0 C at 9 m against IFS 33.5 and observed 36.3).
+///
+/// `coord`/`value` are a column already sorted by [`sorted_column`] with the surface level given
+/// [`SURFACE_SENTINEL`], so it is the last entry.  `None` (the caller keeps the fork's column) when it is not, or
+/// when the surface value is not a usable one (`usable` false: an absent moisture field is written as zero).
+pub fn surface_anchored(coord:&[f32],value:&[f32],base:f32,usable:impl Fn(f32)->bool)->Option<(Vec<f32>,Vec<f32>)> {
+    let n=coord.len();
+    if n<2 || coord[n-1]!=SURFACE_SENTINEL || !base.is_finite() || !usable(value[n-1]) {return None;}
+    let mut z=Vec::with_capacity(n);let mut v=Vec::with_capacity(n);
+    z.push(base);v.push(value[n-1]);
+    for k in 0..n-1 {if coord[k]>base {z.push(coord[k]);v.push(value[k]);}}
+    if z.len()<2 {return None;}
+    Some((z,v))
+}
+
+/// IN8: the surface level's specific humidity where the first guess carries none (IFS's intermediate has 2 m
+/// temperature and relative humidity but no 2 m SPECHUMD, which the column then reads as zero): the mixing ratio
+/// of the init's own q2 diagnostic (`dynamics::diagnose_q2_surface_pass`) as a specific humidity.
+pub fn surface_specific_humidity(t2m:f32,psfc:f32,rh2:f32)->f32 {
+    let q=super::dynamics::diagnose_q2_surface_pass(t2m,psfc,rh2);
+    q/(1.0+q)
+}
+
+/// IN8, boundaries: the pressure at height `z` from the isobaric levels (`z`, `p` in pairs, surface level
+/// excluded by the caller), linear in log pressure between the two levels around it, or beyond the lowest two.
+pub fn pressure_at(target:f32,z:&[f32],p:&[f32])->f32 {
+    let mut pairs:Vec<(f32,f32)>=z.iter().zip(p).filter(|(z,p)|z.is_finite() && **p>0.0).map(|(z,p)|(*z,p.ln())).collect();
+    pairs.sort_by(|a,b|a.0.total_cmp(&b.0));
+    if pairs.len()<2 {return f32::NAN;}
+    let k=pairs.iter().position(|(z,_)|*z>target).unwrap_or(pairs.len()-1).clamp(1,pairs.len()-1);
+    let ((z0,l0),(z1,l1))=(pairs[k-1],pairs[k]);
+    (l0+(l1-l0)*(target-z0)/(z1-z0)).exp()
+}
+
+#[cfg(test)]
+mod in8_tests {
+    use super::*;
+    #[test]
+    fn in8_keeps_the_surface_level_and_drops_the_levels_below_ground() {
+        // 1000 and 925 hPa under 1000 m ground; the surface level last, as sorted_column leaves it.
+        let coord=[100.,750.,1500.,3100.,SURFACE_SENTINEL];let value=[300.,302.,299.,288.,306.];
+        let (z,v)=surface_anchored(&coord,&value,1002.,|x|x.is_finite()).unwrap();
+        assert_eq!(z,vec![1002.,1500.,3100.]);assert_eq!(v,vec![306.,299.,288.]);
+        // An absent surface value, or no sentinel, keeps the fork's column.
+        assert!(surface_anchored(&coord,&[0.,0.,0.,0.,0.],1002.,|x|x>0.).is_none());
+        assert!(surface_anchored(&coord[..4],&value[..4],1002.,|x|x.is_finite()).is_none());
+    }
+    #[test]
+    fn in8_surface_humidity_and_pressure() {
+        // 30 C, 900 hPa, 40 %: about 0.0119 kg/kg.
+        let q=surface_specific_humidity(303.15,90000.,40.);
+        assert!((q-0.0119).abs()<3e-4,"{q}");
+        // log-linear between 850 hPa at 1500 m and 925 hPa at 750 m, and below them.
+        let p=pressure_at(1100.,&[3100.,750.,1500.],&[70000.,92500.,85000.]);
+        assert!(p<92500. && p>85000.,"{p}");
+        assert!(pressure_at(500.,&[750.,1500.],&[92500.,85000.])>92500.);
     }
 }

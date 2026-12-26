@@ -32,6 +32,8 @@ import numpy as np
 
 from woof.verify.e3sm_ocean_merge_oracle import word_mismatches as _bit_mismatches
 
+from .e3sm_oracle_io import load_cases, uniform as _uniform
+
 FIXTURE_DIR = Path(__file__).resolve().parents[2] / "tests" / "data" / "oracles" / "e3sm_seq_frac"
 
 #: seq_frac_init's lists (v3.2.0) and seq_flds_mod's domain fields
@@ -101,10 +103,6 @@ SPECS = (
     # ... and a NaN beside an out-of-bounds value does not hide it
     _spec("abort_nan_beside_bound", seed=24, aborts=True, poke=(("Si_ifrac", 9, NAN), ("Si_ifrac", 6, _BELOW))),
 )
-
-
-def _uniform(rng, low: float, high: float, n) -> np.ndarray:
-    return (rng.random(n) * (high - low)) + low
 
 
 def _matrix(rng, n_dst: int, n_src: int, empty: int):
@@ -256,15 +254,7 @@ def abort_line(stderr: str) -> str:
 
 
 def load_fixture() -> tuple[dict[str, dict[str, np.ndarray]], dict]:
-    import json
-    with np.load(FIXTURE_DIR / "oracle-r8.npz") as z:
-        arrays = {k: z[k] for k in z.files}
-    outputs: dict[str, dict[str, np.ndarray]] = {}
-    for key, value in arrays.items():
-        case, _, name = key.partition("/")
-        outputs.setdefault(case, {})[name] = value
-    aborts = json.loads((FIXTURE_DIR / "aborts.json").read_text(encoding="utf-8"))
-    return outputs, aborts
+    return load_cases(FIXTURE_DIR)
 
 
 def mappers_for(case: dict):

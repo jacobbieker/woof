@@ -41,6 +41,42 @@ class CloudLayers:
 
 
 @dataclass
+class ParametricAerosol:
+    """Opt-in aerosol from four numbers per layer instead of OPAC species:
+    extinction optical depth at 550 nm, Angstrom exponent, single-scattering
+    albedo and Henyey-Greenstein asymmetry.  Each broadcasts to (ncol, nlyr);
+    ssa and g do not depend on wavelength."""
+    tau550: np.ndarray
+    angstrom: np.ndarray | float = 0.0
+    ssa: np.ndarray | float = 1.0
+    g: np.ndarray | float = 0.0
+
+    def broadcast(self, shape) -> "ParametricAerosol":
+        """Float64 fields of ``shape``, checked (ValueError by name)."""
+        out = {n: np.broadcast_to(np.asarray(getattr(self, n), dtype=np.float64), shape)
+               for n in ("tau550", "angstrom", "ssa", "g")}
+        for n, v in out.items():
+            if not np.all(np.isfinite(v)):
+                raise ValueError(f"parametric aerosol {n} must be finite")
+        if np.any(out["tau550"] < 0.0):
+            raise ValueError("parametric aerosol tau550 must be >= 0")
+        if np.any(out["ssa"] < 0.0) or np.any(out["ssa"] > 1.0):
+            raise ValueError("parametric aerosol ssa must be in [0, 1]")
+        # nearer +-1 the Henyey-Greenstein denominator rounds to zero in the forward or backward direction
+        if np.any(np.abs(out["g"]) > 0.999):
+            raise ValueError("parametric aerosol g must be in [-0.999, 0.999]")
+        return ParametricAerosol(**out)
+
+
+def parametric_optics(aerosol: ParametricAerosol, lam_nm: float):
+    """(tau_ext, ssa, g) at ``lam_nm``: Angstrom's law
+    tau(lam) = tau550 (lam / 550 nm) ** -angstrom; ssa and g as given."""
+    tau = (np.asarray(aerosol.tau550, dtype=np.float64)
+           * np.power(float(lam_nm) / 550.0, -np.asarray(aerosol.angstrom, dtype=np.float64)))
+    return tau, np.asarray(aerosol.ssa, dtype=np.float64), np.asarray(aerosol.g, dtype=np.float64)
+
+
+@dataclass
 class Result:
     wavelength: np.ndarray        # (nband,) band centre [nm]
     wvlmin: np.ndarray
@@ -74,7 +110,7 @@ def read_cloud_file(path: str, column: atmosphere.Column, kind: str):
     sit on the column's levels.
     """
     rows = []
-    for line in open(path):
+    for line in data.lines(path):
         s = line.split("#", 1)[0].split()
         if s:
             rows.append([float(x) for x in s[:3]])
@@ -96,7 +132,8 @@ def _hg_phase(g, mu):
     return (1.0 - g * g) / (1.0 + g * g - 2.0 * g * mu) ** 1.5
 
 
-def _layer_optics(opts, col, rep, iw, cl, nstr, numu_angles, aer=None, aer_nodes=None, cache=None):
+def _layer_optics(opts, col, rep, iw, cl, nstr, numu_angles, aer=None, aer_nodes=None, cache=None,
+                  parametric=None):
     """(dtau, ssa, pmom, ptrue) for every column at representative wavelength iw.
 
     ``cache``: a dict kept across wavelengths for one ``col`` and ``cl``
@@ -146,6 +183,12 @@ def _layer_optics(opts, col, rep, iw, cl, nstr, numu_angles, aer=None, aer_nodes
         coef += (la.sca_chi[..., :nmom + 1] * la_scale[..., None])
         tsca = tsca + ts
         text = text + (ts if opts.no_absorption else la.tau_ext)
+    par = None                    # (tau_sca, g) of the parametric aerosol, added after OPAC
+    if parametric is not None:
+        tau, w, g = (np.broadcast_to(v, shape) for v in parametric_optics(parametric, lam))
+        par = _add_cloud(opts, tau, w, g, coef, nmom)
+        tsca = tsca + par[0]
+        text = text + (par[0] if opts.no_absorption else tau)
     with np.errstate(invalid="ignore", divide="ignore"):
         ssa = np.where(text > 0, tsca / text, 0.0)
         pmom = np.where(tsca[..., None] > 0, coef / tsca[..., None], 0.0)
@@ -158,6 +201,8 @@ def _layer_optics(opts, col, rep, iw, cl, nstr, numu_angles, aer=None, aer_nodes
             chi = np.divide(sa.sca_chi[ih_], sa.sca[ih_][..., None], out=np.zeros(ih_.shape + (opac.LMAX + 1,)),
                             where=sa.sca[ih_][..., None] > 0)
             peaks.append(("mom", ts_ * la_scale, chi))
+    if par is not None:
+        peaks.append(("hg",) + par)
     ptrue = None
     if numu_angles is not None:
         cosang = numu_angles[:, None, :, :]                   # (ncol, 1, numu, nphi)
@@ -169,6 +214,8 @@ def _layer_optics(opts, col, rep, iw, cl, nstr, numu_angles, aer=None, aer_nodes
             num = num + ts[..., None, None] * _hg_phase(g[..., None, None], cosang)
         if la is not None:
             num = num + opac.layer_phase_sum(la, lam, cosang, la_scale)
+        if par is not None:
+            num = num + par[0][..., None, None] * _hg_phase(par[1][..., None, None], cosang)
         with np.errstate(invalid="ignore", divide="ignore"):
             ptrue = np.where(tsca[..., None, None] > 0, num / tsca[..., None, None], 1.0)
     return text, ssa, pmom, ptrue, peaks
@@ -212,7 +259,8 @@ def band_groups(rep, bands, per_wavelength, group_bytes=None):
     return groups
 
 
-def _layer_optics_columns(opts, col, rep, iws, cl, nstr, numu_angles, aer=None, aer_nodes=None):
+def _layer_optics_columns(opts, col, rep, iws, cl, nstr, numu_angles, aer=None, aer_nodes=None,
+                          parametric=None):
     """:func:`_layer_optics` at every representative wavelength of ``iws``:
     (text, ssa, pmom, ptrue) stacked (nw, ncol, ...) and one peaks list per
     wavelength.
@@ -230,7 +278,7 @@ def _layer_optics_columns(opts, col, rep, iws, cl, nstr, numu_angles, aer=None, 
         # one column (levels only): its optics have no column axis to block or
         # to write rows of, so stack the per-wavelength results
         cache = {}
-        res = [_layer_optics(opts, col, rep, iw, cl, nstr, numu_angles, aer, aer_nodes, cache)
+        res = [_layer_optics(opts, col, rep, iw, cl, nstr, numu_angles, aer, aer_nodes, cache, parametric)
                for iw in iws]
         text, ssa, pmom, ptrue = (None if res[0][i] is None else np.stack([x[i] for x in res])
                                   for i in range(4))
@@ -260,10 +308,10 @@ def _layer_optics_columns(opts, col, rep, iws, cl, nstr, numu_angles, aer=None, 
                 ts_d[rows] = ts
                 g_d[rows] = g
 
-    if aer is not None or nd <= OPTICS_CHUNK or nthreads < 2:
+    if aer is not None or parametric is not None or nd <= OPTICS_CHUNK or nthreads < 2:
         cache = {}
         for k, iw in enumerate(iws):
-            put(k, 0, _layer_optics(opts, col, rep, iw, cl, nstr, numu_angles, aer, aer_nodes, cache))
+            put(k, 0, _layer_optics(opts, col, rep, iw, cl, nstr, numu_angles, aer, aer_nodes, cache, parametric))
     else:
         from concurrent.futures import ThreadPoolExecutor
         L = col.z.shape[1] - 1
@@ -313,7 +361,8 @@ def select_bands(rep, opts: Options, wavelengths=None) -> list[int]:
 
 def compute(opts: Options, col: atmosphere.Column, clouds_in: CloudLayers | None = None,
             *, aerosol: "opac.AerosolLayers | None" = None, backend: str = "gpu", umu0=None, albedo=None,
-            wavelengths=None, budget_bytes: int | None = None, group_bytes: int | None = None) -> Result:
+            wavelengths=None, budget_bytes: int | None = None, group_bytes: int | None = None,
+            parametric: ParametricAerosol | None = None) -> Result:
     """Band-averaged spectral irradiances/radiances for every column.
 
     ``umu0`` and ``albedo`` (per column) override ``opts.sza`` and
@@ -321,7 +370,9 @@ def compute(opts: Options, col: atmosphere.Column, clouds_in: CloudLayers | None
     get zeros.  ``wavelengths`` selects the bands containing those
     wavelengths instead of ``opts.wavelength``'s range.  ``group_bytes``
     bounds the host optics one solve holds (band_groups; default GROUP_BYTES
-    or WOOF_RADTRAN_GROUP_BYTES); it moves no word.
+    or WOOF_RADTRAN_GROUP_BYTES); it moves no word.  ``parametric`` adds a
+    :class:`ParametricAerosol` layer field (after any OPAC ``aerosol``);
+    None, the default, leaves every word as before.
     """
     opts.validate()
     if col.z.ndim == 1:
@@ -329,6 +380,8 @@ def compute(opts: Options, col: atmosphere.Column, clouds_in: CloudLayers | None
                                 n_air=col.n_air[None], dens={k: v[None] for k, v in col.dens.items()})
     ncol, nlev = col.z.shape
     L = nlev - 1
+    if parametric is not None:
+        parametric = parametric.broadcast((ncol, L))
     rep = open_reptran(str(data.reptran_file(opts.reptran_resolution)))
     bands = select_bands(rep, opts, wavelengths)
     nstr = opts.streams
@@ -373,6 +426,9 @@ def compute(opts: Options, col: atmosphere.Column, clouds_in: CloudLayers | None
         if aerosol is not None:
             aerosol = opac.AerosolLayers(aerosol.species, np.broadcast_to(
                 aerosol.mass, (ncol, L, len(aerosol.species)))[day])
+        if parametric is not None:
+            parametric = ParametricAerosol(parametric.tau550[day], parametric.angstrom[day],
+                                           parametric.ssa[day], parametric.g[day])
     nd = day.size
     mu0 = mu0_all[day]
     # user angles: cosine of the scattering angle per (column, umu, phi)
@@ -385,6 +441,8 @@ def compute(opts: Options, col: atmosphere.Column, clouds_in: CloudLayers | None
     flags = (solver.DELTAM if opts.use_deltam else 0)
     if opts.rte_solver == "twostr":
         flags |= solver.TWOSTREAM
+        if opts.twostream_lambert == "flux":
+            flags |= solver.LAMBERT_FLUX
     if opts.pseudospherical:
         flags |= solver.SPHERICAL
     if opts.umu and opts.disort_intcor == "moments":
@@ -400,7 +458,8 @@ def compute(opts: Options, col: atmosphere.Column, clouds_in: CloudLayers | None
     for group in band_groups(rep, bands, per_iw, group_bytes):
         giws = sorted({int(i) for j in group for i in rep.band(bands[j]).iwvl})
         D, S, P, PT, PK = _layer_optics_columns(opts, col, rep, giws, clouds_in, nstr,
-                                                ang if flags & solver.TMS else None, aerosol, aer_nodes)
+                                                ang if flags & solver.TMS else None, aerosol, aer_nodes,
+                                                parametric)
         nw = len(giws)
         dtau = D.reshape(nw * nd, L)
         ssa = S.reshape(nw * nd, L)

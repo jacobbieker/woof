@@ -991,6 +991,9 @@ def register_cli(subparsers) -> None:
     register_streams(obs_sub)
     # GOES GLM flash extent density (rw_goes glm), as its own door.
     _register_glm(obs_sub)
+    # Lightning flashes (MTG LI-2-LFL or flash tables) gridded for lightning DA.
+    from woof.obs.lightning import register_cli as register_lightning
+    register_lightning(obs_sub)
     # SatWeave's geostationary mosaic (opt-in reader; docs/satellite-imagers.md).
     from woof.obs.satweave import register_cli as register_satweave
     register_satweave(obs_sub)
@@ -1001,6 +1004,12 @@ def register_cli(subparsers) -> None:
     # docs/dev/WRFDA-3DVAR-PLAN.md section 12).
     from woof.obs.wis2 import register_cli as register_wis2
     register_wis2(obs_sub)
+    # Snow depth/SWE, precipitation-type and sea-ice verification (opt-in; scores, no forecast change).
+    from woof.obs.snow_ice_verif import register_cli as register_snowice
+    register_snowice(obs_sub)
+    # Snow-depth OI on a model file (opt-in; a cycled run's surface step, woof/ingest/snow_depth_da.py).
+    from woof.ingest.snow_depth_da import register_cli as register_snowda
+    register_snowda(obs_sub)
 
 
 __all__ = ["register_cli"]

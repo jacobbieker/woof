@@ -313,6 +313,24 @@ class HybridOcean:
         # writes again)
         self._import(cp.zeros((self.n_cells_solve, self.idx.nx2o), dtype=np.float64))
         self.windows = 0
+        #: WOOF-only, opt-in (None: nothing is called): ``after_step(ocean)`` after each of a window's
+        #: steps, the time levels shifted; the X1 budgets read the step's applied surface fluxes there
+        self.after_step = None
+        #: WOOF-only, opt-in (False: nothing is kept): per window, on the solve cells (J/m2), ``water_heat``,
+        #: the heat MPAS-Ocean attaches to the water it takes in under ``config_use_bulk_thickness_flux`` (rain
+        #: and evaporation at the top layer's temperature, river runoff at max(T, 0), sea-ice meltwater at the
+        #: freezing point, as its bulk forcing adds them), and ``bottom_heat``, the absorbed shortwave that
+        #: passes below the column's bottom and leaves the ocean (minus); see :meth:`track_heat_terms`
+        self.heat_terms = False
+        self.water_heat = None
+        self.bottom_heat = None
+        #: with the heat terms and frazil on (``config_use_frazil_ice_formation``), per window on the solve
+        #: cells: the frazil's heat (J/m2, the latent heat it leaves in the water, plus), thickness (m, the water
+        #: it takes, minus) and salt (psu m, the salt it takes, minus), each step's applied tendencies times
+        #: the step; None otherwise
+        self.frazil_heat = None
+        self.frazil_thickness = None
+        self.frazil_salt = None
 
     # ------------------------------------------------------------ pieces
 
@@ -375,6 +393,45 @@ class HybridOcean:
 
     # ------------------------------------------------------------ the run
 
+    def track_heat_terms(self, on: bool = True) -> None:
+        """Keep :attr:`water_heat` and :attr:`bottom_heat` each window (X1's books); the run's words do not
+        change (the tracer tendency only copies what it read)."""
+        from woof.hex.mpas_ocean.tend_tracer_v842 import BUDGET_CAPTURE
+        f = self.pools["forcing"]
+        self.heat_terms = bool(on)
+        if self.heat_terms:
+            f[BUDGET_CAPTURE] = {}
+        else:
+            f.pop(BUDGET_CAPTURE, None)
+            self.water_heat = self.bottom_heat = None
+            self.frazil_heat = self.frazil_thickness = self.frazil_salt = None
+
+    def _add_heat_terms(self, dt: float) -> None:
+        """One step's :attr:`water_heat` and :attr:`bottom_heat` (J/m2) from what the step's last tracer
+        tendency read: the top layer's temperature and salinity and the bottom's shortwave fraction."""
+        import cupy as cp
+        from woof.hex.mpas_ocean.tend_tracer_v842 import BUDGET_CAPTURE, CP_SW
+        p, c, n = self.pools, self.configs, self.n_cells_solve
+        f, cap = p["forcing"], p["forcing"][BUDGET_CAPTURE]
+        tr = p["tracers"]
+        it, isal = int(tr["index_temperature"]) - 1, int(tr["index_salinity"]) - 1
+        rho = float(c["config_density0"])
+        top = cap["top_tracers"]
+        t1, s1 = top[:n, it], top[:n, isal]
+        coeff = self.opts.open_ocean_freezing
+        freezing = coeff[0] + coeff[1] * s1           # ocn_freezing_temperature at p = 0 (pressure terms 0)
+        water = (f["rainFlux"][:n] + f["evaporationFlux"][:n]) * t1 + f["riverRunoffFlux"][:n] * cp.maximum(t1, 0.0)
+        water = water + f["seaIceFreshWaterFlux"][:n] * freezing
+        self.water_heat += water * (float(CP_SW) * dt)
+        below = f["penetrativeTemperatureFlux"][:n] * cap["sw_bottom_fraction"][:n]
+        self.bottom_heat -= below * (rho * float(CP_SW) * dt)
+        if self.opts.frazil_ice_active:
+            # the step's frazil tendencies (ocn_frazil_forcing_build_arrays, built before the step and applied
+            # by it to h, h T and h S): zero below the frazil's levels, so each column sums over every level
+            self.frazil_heat += cp.sum(f["frazilTemperatureTendency"][:n], axis=1) * (rho * float(CP_SW) * dt)
+            self.frazil_thickness += cp.sum(f["frazilLayerThicknessTendency"][:n], axis=1) * dt
+            self.frazil_salt += cp.sum(f["frazilSalinityTendency"][:n], axis=1) * dt
+
     def initial_o2x(self):
         """The export ``ocn_init_mct`` sends."""
         return self._o2x
@@ -392,6 +449,13 @@ class HybridOcean:
         real = PRECISIONS["r8"]
         start = self.clock.seconds(c["diagnostics:simulationStartTime"], "diagnostics:simulationStartTime")
         days_per_second = real(real(1.0) / real(86400.0))
+        if self.heat_terms:
+            self.water_heat = cp.zeros(self.n_cells_solve, dtype=np.float64)
+            self.bottom_heat = cp.zeros(self.n_cells_solve, dtype=np.float64)
+            if self.opts.frazil_ice_active:
+                self.frazil_heat = cp.zeros(self.n_cells_solve, dtype=np.float64)
+                self.frazil_thickness = cp.zeros(self.n_cells_solve, dtype=np.float64)
+                self.frazil_salt = cp.zeros(self.n_cells_solve, dtype=np.float64)
         for _ in range(self.n_steps):
             self._build_forcing()
             self.clock.now += self.clock.step
@@ -400,7 +464,11 @@ class HybridOcean:
             p["diagnostics"]["xtime"] = self.clock.time_stamp
             p["diagnostics"]["daysSinceStartOfSim"][...] = cp.asarray(
                 real(real(self.clock.now - start) * days_per_second))
+            if self.heat_terms:
+                self._add_heat_terms(float(self.clock.step))
             fw._shift(p)
+            if self.after_step is not None:
+                self.after_step(self)
         self._o2x = self._export()
         self.windows += 1
         return self._o2x

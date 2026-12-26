@@ -33,7 +33,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from conftest import requires_gpu
+from conftest import requires_gpu, requires_netcdf_bridge
 from woof.core.mynn_radiation import (
     merge_mynn_bl_clouds,
     mynn_bl_cloud_supplied,
@@ -44,6 +44,7 @@ F = np.float32
 #: NSSL's cloud radius floor and no-cloud value, formed as its writer forms
 #: it (woof/core/kernels/nssl2_diagnostics.cu, metres times 1e6 in FP32).
 NSSL_FLOOR_UM = np.float32(np.float32(2.51e-6) * np.float32(1.0e6))
+
 
 #: The product's 59-level eta ladder and model top.
 _ETA = np.array([
@@ -60,6 +61,17 @@ _ETA = np.array([
     0.0355683193, 0.030651059, 0.026007941, 0.0216237046, 0.0174838807,
     0.0135748768, 0.00988376327, 0.00639845803, 0.00310745789, 0.0])
 _P_TOP = 5000.0
+
+
+def _numpy_for_cupy(monkeypatch):
+    """NumPy stands in for CuPy.  The WRF ice radius table is a per-device
+    ``cuda_cache`` upload (aafa2776c8), so under the stand-in the product's
+    own factory is called uncached: same ``_RETAB`` words, no CUDA owner."""
+    monkeypatch.setitem(sys.modules, "cupy", np)
+    from woof.core import rrtmgp
+
+    monkeypatch.setattr(rrtmgp, "_cloud_ice_radius_table",
+                        rrtmgp._cloud_ice_radius_table.__wrapped__)
 
 
 def _legacy_radii(effc, effi, cldfra, tlay, xland, supplied_liquid=None,
@@ -94,7 +106,7 @@ def test_cloudy_background_radii_are_the_wrf_rrtmg_radii(monkeypatch):
     across the whole ice table.  A replaced radius must equal the legacy
     engine's bit for bit; a kept one is the scheme's own.
     """
-    monkeypatch.setitem(sys.modules, "cupy", np)
+    _numpy_for_cupy(monkeypatch)
     from woof.core.rrtmgp import cloudy_background_radii
 
     rng = np.random.default_rng(20260927)
@@ -153,7 +165,7 @@ def test_resolved_cloud_at_a_schemes_floor_keeps_its_radius(monkeypatch):
     where it passes about 523 at 2.51 um, so more droplets made a thinner
     cloud.
     """
-    monkeypatch.setitem(sys.modules, "cupy", np)
+    _numpy_for_cupy(monkeypatch)
     from woof.core.rrtmgp import cloudy_background_radii
 
     floor = NSSL_FLOOR_UM
@@ -196,7 +208,7 @@ def test_resolved_cloud_keeps_its_radius_and_mynn_water_does_not(
     um on both engines.  P3's ice is radiated as snow at P3's own radius
     (WRF moves it onto the snow species), so only its liquid rule applies.
     """
-    monkeypatch.setitem(sys.modules, "cupy", np)
+    _numpy_for_cupy(monkeypatch)
     from woof.core.rrtmgp import cloudy_background_radii
 
     floor = NSSL_FLOOR_UM
@@ -399,6 +411,7 @@ def _rte_surface_sw(column, tlev, *, qc, qi, cldfra, effc, effi):
     return float(flux.flux_dn[0, 0])
 
 
+@requires_netcdf_bridge
 def test_subgrid_cloud_shades_the_ground_as_the_wrf_coupling_does(
         monkeypatch):
     """One hot afternoon column through both engines, clear and cloudy.
@@ -415,7 +428,7 @@ def test_subgrid_cloud_shades_the_ground_as_the_wrf_coupling_does(
     near 900 hPa at NSSL's 2.51 um floor: 522.7 on both engines, and 815.4
     had RTE sized it at 7.5 um.
     """
-    monkeypatch.setitem(sys.modules, "cupy", np)
+    _numpy_for_cupy(monkeypatch)
     from woof.core import rrtmgp
 
     column = _hot_afternoon_column()
@@ -516,6 +529,7 @@ def test_subgrid_cloud_shades_the_ground_as_the_wrf_coupling_does(
 
 @pytest.mark.gpu
 @requires_gpu
+@requires_netcdf_bridge
 def test_production_adapter_radiates_subgrid_cloud_as_the_resolved_one():
     """The production adapter, MYNN merge on: a subgrid cloud at the
     background radius radiates exactly as the same cloud resolved at WRF's
@@ -689,13 +703,15 @@ def _adapter_call(engine, columns, *, mp_physics, bl_pbl_physics):
         atmosphere=atmosphere, fields=fields, state=state,
         cfg=SimpleNamespace(mp_physics=mp_physics, dt=60.0, radt=12.0,
                             radt_minutes=12.0, bl_pbl_physics=bl_pbl_physics,
-                            icloud_bl=1, icloud=1, sf_surface_physics=2))
+                            icloud_bl=1, icloud=1, sf_surface_physics=2,
+                            use_theta_m=0))  # RunConfig default (536883f27b)
     return cp.asnumpy(result.swdown).reshape(-1)
 
 
 @pytest.mark.gpu
 @requires_gpu
-@pytest.mark.parametrize("engine", ("rte", "legacy"))
+@pytest.mark.parametrize("engine", (
+    pytest.param("rte", marks=requires_netcdf_bridge), "legacy"))
 def test_both_adapters_size_mynn_water_and_keep_resolved_cloud(engine):
     """Both production adapters, MYNN merge on: MYNN's water beside a trace
     of Thompson liquid, or under NSSL's no-cloud radius, shades the ground

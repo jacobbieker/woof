@@ -19,6 +19,7 @@
     128,
     256
    ],
+   "workspace_levels": 1024,
    "min_levels": 2,
    "kernel_species": [
     "qc",

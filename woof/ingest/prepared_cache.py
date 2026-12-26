@@ -38,6 +38,7 @@ import uuid
 import numpy as np
 
 from woof.checkpoint_identity import CONFIG_DIAGNOSTIC_FIELDS
+from woof.ingest import surface_start_env
 from woof.vertical_contract import (
     validate_coordinate_shapes,
     validate_explicit_eta_grid,
@@ -169,6 +170,9 @@ def prepared_domain_config_identity(domain_config) -> dict[str, object]:
     start_time = document.get("start_time")
     if isinstance(start_time, datetime):
         document["start_time"] = start_time.isoformat()
+    if document.get("partial_nest") is not None:
+        # Forecast-only, and its default follows the physics mode.
+        document["partial_nest"].pop("carry_fallout", None)
     run = document.get("run", {})
     if int(run.get("topo_wind", 0) or 0) or int(run.get("gwd_opt", 0) or 0):
         from woof.static.rust_bridge import OROGRAPHIC_MARKER
@@ -255,6 +259,9 @@ DEFAULT_TOLERANT_IDENTITY_FIELDS = frozenset({
     "run.wtddt",  # groundwater runtime cadence at 30.0 minutes
     "run.photdt",  # chem photolysis cadence at 0.0 (every step), forecast-time only
     "run.opt_snow_compact",  # WRF fixed snow-compaction C_bd at 1
+    "run.cumulus_cell_dx",  # opt-in per-cell cumulus spacing, step-time only, when false
+    "run.physics_cell_dx",  # per-cell spacing on hex meshes, step-time only, when unset
+    "run.blowing_snow",  # opt-in blowing-snow sublimation, step-time only, at 'off'
     # Snow optics reads these on radiation steps, not during preparation.
     "run.snicar_snowshape_opt",  # existing shape default at 3
     "run.snicar_snowbc_intmix",  # existing mixing default at True
@@ -266,9 +273,8 @@ DEFAULT_TOLERANT_IDENTITY_FIELDS = frozenset({
     # Ground snow cover fraction is computed each land step, not at prep.
     "run.opt_scf",  # Niu-Yang table SCF at 1
     "run.snicar_fresh_grain_opt",  # existing fresh-grain ramp at 1
-    "run.snicar_lap_opt",  # no snow particles at 0
-    "run.snicar_lap_table",  # no table at ''
-    "run.snicar_lap_series",  # no series at ''
+    # snicar_lap_opt / _table / _series are PREPARATION_INERT_RUN_FIELDS
+    # below (the Noah-MP radiation stage alone reads them): one ruling each.
     # WRF port defaults: no new feature is selected by an old cache.
     "run.tracer_opt",  # pre-port path at 0
     "run.tracer_adv_opt",  # pre-port path at 1
@@ -344,6 +350,7 @@ DEFAULT_TOLERANT_IDENTITY_FIELDS = frozenset({
     "run.afwa_icing_opt",  # pre-port path at 0
     "run.afwa_buoy_opt",  # pre-port path at 0
     "run.afwa_severe_opt",  # pre-port path at 0
+    "run.afwa_turb_opt",  # pre-port path at 0
     "run.afwa_ptype_ccn_tmp",  # pre-port path at 264.15
     "run.afwa_ptype_tot_melt",  # pre-port path at 50.0
     "run.bucket_mm",  # pre-port path at -1.0
@@ -523,82 +530,23 @@ DEFAULT_TOLERANT_IDENTITY_FIELDS = frozenset({
     # exists to close, reopened by the merge that adopted its fix.
     "run.mp28_aerosol_source", "run.wif_climatology_path",
     "run.ntiedtke_tiedtke_closure",
-    # Correct-mode keys (woof/correct_mode.py, WB5/WB4): False is the
-    # matched arithmetic every prepared tree written before them describes.
+    # Correct-mode keys (woof/correct_mode.py): HN1 alone is ruled here.
     # thompson_cloud_surface_booking (WB1) is output-only
     # (correct_mode.OUTPUT_ONLY_KEYS) and so is ruled on once, in
-    # INERT_DIAGNOSTIC_IDENTITY_FIELDS through CONFIG_DIAGNOSTIC_FIELDS.
-    "run.wsm6_conservative_surface", "run.ntiedtke_dry_mass_coupling",
-    "run.wdm6_conservative_surface",
-    "run.wsm3_conservative_surface", "run.wsm5_conservative_surface",
-    "run.wsm7_conservative_surface",
+    # INERT_DIAGNOSTIC_IDENTITY_FIELDS through CONFIG_DIAGNOSTIC_FIELDS.  The
+    # step-time keys (WB4, WB5, SN1, MY1, ML1 and its second key) were ruled
+    # here until 3.0.17 and are PREPARATION_INERT_RUN_FIELDS now, which
+    # tolerates their absence a fortiori.
     # HN1 (2.9.7), read by preparation (the handover closure on every
-    # forcing frame).  An older tree was prepared with it off; as for the
-    # keys above, its absence is tolerated at the RunConfig default, and an
-    # exact-mode run (off) against an older header re-prepares.
+    # forcing frame).  An older tree was prepared with it off; its absence
+    # is tolerated at the RunConfig default, and an exact-mode run (off)
+    # against an older header re-prepares.
     "run.hydrometeor_handover_numbers",
-    # SN1 (2.9.14), Noah-MP snowmelt reset: a step-time key; an older tree
-    # was prepared before it existed and preparation never reads it.
-    "run.noahmp_melt_reset_esat",
-    # MY1 (3.0.3), the MYNN v6.1 fixes, now on by default: a step-time key;
-    # a tree prepared while it defaulted off never recorded it, and
-    # preparation never reads it.
-    "run.mynn_fixes_v61",
-    # ML1 (3.0.3), MYNN BouLac downward length sign: a step-time key;
-    # preparation never reads it.
-    "run.mynn_boulac_down_sign",
-    # ML1's second key (3.0.3), the BouLac and k-epsilon PBL length sign:
-    # step-time; preparation never reads it.
-    "run.pbl_boulac_down_sign",
     # The New SAS knobs (cu_physics = 96 port), on the p3_backend argument
     # below: scheme-scoped (woof.config refuses a non-default value under
     # any other cumulus scheme), so a tree prepared before they existed
     # could not have selected anything but their defaults.
     "run.nsas_dx_factor", "run.sas_pgcon",
-    # The GF deep evaporation booking (FQ1, cu_physics = 3 only, on in
-    # correct mode): step-time; preparation never reads it.
-    "run.gf_deep_rain_evaporation_booking",
-    # The YSU surface heat flux on theta (FQ2, bl_pbl_physics = 1 only, on
-    # in correct mode): step-time; preparation never reads it.
-    "run.ysu_surface_heat_exner",
-    # The MYNN surface-layer 2 m / 10 m heat profile from zt/L (FQ3,
-    # sf_sfclay_physics = 5 only, on in correct mode): step-time;
-    # preparation never reads it.
-    "run.mynn_sfclay_psih_zolzt",
-    # The Noah soil-moisture floor booking (FQ4, sf_surface_physics = 2
-    # only, on in correct mode): step-time; preparation never reads it.
-    "run.noah_smc_floor_booking",
-    # The Thompson rain-snow collection closure (FQ5, mp_physics = 8, 28,
-    # 38 only, on in correct mode): step-time; preparation never reads it.
-    "run.thompson_rain_snow_closure",
-    # The RRTMG longwave model-top correction (FQ6, the legacy RRTMG longwave
-    # only, on in correct mode): step-time; preparation never reads it.
-    "run.rrtmg_lw_model_top",
-    # The Thompson cloud slope from the updated mass (FQ7, mp_physics = 28,
-    # 38 only, on in correct mode): step-time; preparation never reads it.
-    "run.thompson_lamc_updated_rc",
-    # The Noah land-ice rain runoff (FQ8, sf_surface_physics = 2 only, on in
-    # correct mode): step-time; preparation never reads it.
-    "run.noah_land_ice_rain_runoff",
-    # The Noah snow series conductivity (FQ9, sf_surface_physics = 2 only, on
-    # in correct mode): step-time; preparation never reads it.
-    "run.noah_snow_series_conductivity",
-    # The Kain-Fritsch capped-downdraft rain floor (FQ11, cu_physics = 1,
-    # 10, 11 only, on in correct mode): step-time; preparation never reads it.
-    "run.kf_capped_downdraft_rain_floor",
-    # The diffusion-metrics periodic seam correction (FQ12, diff_opt = 1 or
-    # 2, on in correct mode): step-time; preparation never reads it.
-    "run.diff_metrics_seam_slope",
-    # The MYNN surface-layer Q2 land cap (FQ10, sf_sfclay_physics = 5 at
-    # wrf_461 only, on in correct mode): step-time; preparation never reads it.
-    "run.mynn_sfclay_q2_land_cap",
-    # The PD transport's west-face Courant order (FQ13, moist_adv_opt = 1 on
-    # a bounded x axis, on in correct mode): step-time; preparation never
-    # reads it.
-    "run.pd_adv_west_courant",
-    # WRF-Solar EPS's Deng w factor (FQ16, pert_deng only, on in correct
-    # mode): step-time; preparation never reads it.
-    "run.eps_deng_w_factor",
     # The opt-in TSI forcing (woof.spacewx), appended off.
     "run.solar_tsi_opt", "run.solar_tsi_source", "run.solar_tsi_mode",
     # The opt-in solar band shares (woof.spacewx), appended off.
@@ -832,6 +780,12 @@ DEFAULT_TOLERANT_IDENTITY_FIELDS = frozenset({
     # header and is compared strictly: its prepared state carries chem_<row>
     # fields and chem boundary tables a chem-off cache does not.
     "run.chem_sets", "run.chem_sources",
+    # The isobaric ground floor (experimental, opt-in), on argument (b):
+    # false (the default) is real.exe's stencil, exactly what every prepared
+    # state before the field was built with.  A tree prepared with it on
+    # holds true in its header and is compared strictly: its start and every
+    # boundary table on an isobaric source differ above the lowest levels.
+    "run.vinterp_ground_floor",
     # The downscaled child's relaxation time scale and w treatment, on
     # argument (c): both choose how the FORECAST applies the boundary
     # tables, and neither is read while the tables or the initial state
@@ -849,22 +803,36 @@ DEFAULT_TOLERANT_IDENTITY_FIELDS = frozenset({
     # exactly the default.  A tree prepared for coordinate-surface
     # diffusion carries diff_opt = 1 and is compared strictly.
     "run.diff_opt", "run.mix_full_fields",
-    # Upstream 1.1.6's WRF controls, ruled here after they joined
-    # RunConfig without one.  Nothing under woof/ingest reads the
-    # irrigation block, grav_settling, momentum_adv_opt, rk_ord or the
-    # sea-ice thickness/snow-depth/albedo options; the WRF restart importer
-    # (woof/ingest/wrfrst.py) reads kfeta_trigger only to refuse trigger 2
-    # and ra_call_offset to place the restart's last radiation step.  Each
-    # default is what every older tree was prepared with, and a stated
-    # value against an older header is compared and refused (re-prepare).
-    "run.grav_settling", "run.kfeta_trigger", "run.momentum_adv_opt",
-    "run.ra_call_offset", "run.rk_ord",
+    # Fields that joined RunConfig after the identity header without a
+    # ruling (the guard in tests/test_prepared_cache.py named them).  Each
+    # is off at its default, which is the state every older header was
+    # prepared and run with, and the public document omits each at that
+    # default (woof.experiment._public_config_value and
+    # checkpoint_identity.drop_default_surface_port_keys), so an older
+    # header and a live default document already agree; a non-default
+    # value against an older header re-prepares (the safe side).  Three
+    # are read by preparation itself -- madwrf_opt / madwrf_cldinit
+    # (ingest/wrfinput.py cloud initialization) and noahmp_wetland
+    # (static/wetland.py) -- and their defaults run neither path, so
+    # absence and default are the same prepared state.  The rest are read
+    # by the forecast only: the irrigation scheme and its schedule, the
+    # sea-ice albedo, thickness and snow-depth options, the SNICAR snow
+    # optics, MAD-WRF's relax and nudge times, the KF-eta trigger, MYNN's
+    # gravitational settling, the radiation call offset and the RK order
+    # and momentum advection form (core/dycore.py).
     "run.sf_surf_irr_scheme", "run.irr_daily_amount", "run.irr_start_hour",
     "run.irr_num_hours", "run.irr_start_julianday", "run.irr_end_julianday",
-    "run.irr_ph", "run.irr_freq",
+    "run.irr_freq", "run.irr_ph",
     "run.seaice_albedo_opt", "run.seaice_snowdepth_opt",
-    "run.seaice_snowdepth_max", "run.seaice_snowdepth_min",
     "run.seaice_thickness_opt", "run.seaice_thickness_default",
+    "run.seaice_snowdepth_min", "run.seaice_snowdepth_max",
+    "run.snicar_ice_ri_opt", "run.snicar_dust_optics_opt",
+    "run.snicar_solarspec_opt", "run.snicar_bandnumber_opt",
+    "run.snicar_solver_opt",
+    "run.madwrf_opt", "run.madwrf_cldinit", "run.madwrf_dt_relax",
+    "run.madwrf_dt_nudge",
+    "run.noahmp_wetland", "run.kfeta_trigger", "run.grav_settling",
+    "run.ra_call_offset", "run.rk_ord", "run.momentum_adv_opt",
 })
 
 #: RunConfig fields that joined after the identity header and for which
@@ -1125,7 +1093,8 @@ SFIRE_PREPARATION_INERT_RUN_FIELDS = frozenset({
     "run.fs_firebrand_gen_levrand_seed", "run.fs_firebrand_gen_mom3d_dt", "run.fs_firebrand_gen_prop_diam", "run.fs_firebrand_gen_prop_effd",
     "run.fs_firebrand_gen_prop_temp", "run.fs_firebrand_gen_prop_tvel", "run.fs_firebrand_dens", "run.fs_firebrand_dens_char",
     "run.fs_firebrand_max_life_dt", "run.fs_firebrand_land_hgt", "run.fuel_crosswalk", "run.trackember",
-    "run.sr_x", "run.sr_y", "run.fire_static", "run.fire_fuel_namelist",
+    "run.sr_x", "run.sr_y", "run.fire_static", "run.fire_fuel_namelist", "run.fire_suppression",
+    "run.fire_crown", "run.fire_crown_cbh",
     "run.fire_smoke",
 })
 
@@ -1142,6 +1111,13 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # forecast SERVES the ring (lateral_bc._held_resident_interval), never
     # while the tables are prepared: one prepared boundary serves any value.
     "run.lbc_hydrometeor_envelope_km",
+    # The RUC snow energy closure is read by forecast physics only (its
+    # start-pack consistency runs at the forecast's cold start).
+    "run.ruc_snow_closure",
+    "run.qv_relaxation_mass",
+    # Theta relaxed on inflow cells only: read when the forecast relaxes the
+    # zone (lateral_bc.outflow_free_bit), never while tables are prepared.
+    "run.relax_theta_inflow_only",
     # The slab snow switch is read by forecast physics only; preparation
     # writes the same initial snow fields under either value. It remains
     # part of the slab checkpoint identity.
@@ -1184,6 +1160,19 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # only (woof/core/chem_radm2.py); the chem cold start runs in the
     # forecast, so one prepared bundle serves every value.
     "run.so2so4_qc_threshold",
+    # The inventory temporal profiles scale the chem step's emission frames
+    # (woof/core/chem_inventory.py, chem_radm2_emiss.py); preparation never
+    # reads them, so one prepared bundle serves every value.
+    "run.inventory_temporal_profiles",
+    # The fire diurnal profile shapes the fire process's hourly emission at
+    # forecast time (woof/core/chem_fire.py); preparation never reads it.
+    "run.fire_diurnal_profile",
+    # bio_emiss_opt = 1 and bioemdt are read by the chem step's biogenic
+    # process only (woof/core/chem_bioemi.py); preparation never reads them.
+    "run.bio_emiss_opt", "run.bioemdt",
+    # The convective chem transport's updraft switches are read by the chem
+    # step only (woof/core/chem_ctrans.py); preparation never reads them.
+    "run.conv_tr_wetscav", "run.conv_tr_aqchem",
     # Snow light-absorbing particles (clean-snicar-lap) are read by the
     # Noah-MP radiation stage only; preparation never reads them.
     "run.snicar_lap_opt", "run.snicar_lap_table", "run.snicar_lap_series",
@@ -1199,7 +1188,15 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # diffusion step (ingest/real.py). One verified preparation therefore
     # serves these policies. They remain strict restart/trajectory identity.
     "run.epssm", "run.diff_6th_opt", "run.diff_6th_factor",
+    "run.rain_mix6_off",
     "run.diff_6th_slopeopt",
+    # The horizontal scalar transport marker (2582c065c9): whether an
+    # order-2 run keeps the historical phi-2 / transport-5 path or runs
+    # WRF's native order 2.  Only the forecast's advection reads it
+    # (core/advection.py, core/dycore.py); preparation builds the same
+    # initial state and boundaries under either, and h_sca_adv_order itself
+    # stays compared.  It remains in the restart and trajectory identity.
+    "run._legacy_h_sca",
     # Prescribed LAI and background albedo are selected at forecast
     # physics initialization from the cached monthly static fields;
     # preparation writes those fields under either selector.
@@ -1226,6 +1223,97 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     "run.bl_mynn_version",
     "run.bl_mynn_gsd41_unsquared_qtke",
     "run.bl_mynn_cloud_tendency_form",
+    # Correct-mode MY2 (3.0.16), the column water of the same solver.
+    "run.mynn_column_mass",
+    # MY3 (3.0.18), the MYNN repair's fill heat: a step-time key;
+    # preparation never reads it.
+    "run.mynn_fill_heat_once",
+    # The other step-time correct-mode keys (woof/correct_mode.py): each is
+    # compiled into, or read by, one forecast scheme (MYNN's length kernels
+    # and v6.1 fixes, the BouLac and k-epsilon PBL, New Tiedtke, the WSM/WDM
+    # sedimentation, Noah-MP's snowmelt reset); nothing under woof/ingest
+    # reads any of them, so one prepared bundle serves either value, and the
+    # HRRR route can take them from the forecast's TOML
+    # (hrrr_route_inputs.ROUTE_FORECAST_TOML_FIELDS).  Until 3.0.17 they were
+    # DEFAULT_TOLERANT_IDENTITY_FIELDS, which compared a set value.  They
+    # stay in the restart and trajectory identity.
+    "run.mynn_boulac_down_sign", "run.mynn_fixes_v61", "run.pbl_boulac_down_sign",
+    "run.ntiedtke_dry_mass_coupling",
+    "run.wsm3_conservative_surface", "run.wsm5_conservative_surface",
+    "run.wsm6_conservative_surface", "run.wsm7_conservative_surface",
+    "run.wdm6_conservative_surface", "run.noahmp_melt_reset_esat",
+    # The fork's own step-time correct-mode keys (FQ1-FQ20), moved here
+    # with upstream's for the same reason: nothing under woof/ingest reads
+    # any of them.  They stay in the restart and trajectory identity.
+    # The GF deep evaporation booking (FQ1, cu_physics = 3 only, on in
+    # correct mode): step-time; preparation never reads it.
+    "run.gf_deep_rain_evaporation_booking",
+    # The YSU surface heat flux on theta (FQ2, bl_pbl_physics = 1 only, on
+    # in correct mode): step-time; preparation never reads it.
+    "run.ysu_surface_heat_exner",
+    # The MYNN surface-layer 2 m / 10 m heat profile from zt/L (FQ3,
+    # sf_sfclay_physics = 5 only, on in correct mode): step-time;
+    # preparation never reads it.
+    "run.mynn_sfclay_psih_zolzt",
+    # The Noah soil-moisture floor booking (FQ4, sf_surface_physics = 2
+    # only, on in correct mode): step-time; preparation never reads it.
+    "run.noah_smc_floor_booking",
+    # The Thompson rain-snow collection closure (FQ5, mp_physics = 8, 28,
+    # 38 only, on in correct mode): step-time; preparation never reads it.
+    "run.thompson_rain_snow_closure",
+    # The RRTMG longwave model-top correction (FQ6, the legacy RRTMG longwave
+    # only, on in correct mode): step-time; preparation never reads it.
+    "run.rrtmg_lw_model_top",
+    # The Thompson cloud slope from the updated mass (FQ7, mp_physics = 28,
+    # 38 only, on in correct mode): step-time; preparation never reads it.
+    "run.thompson_lamc_updated_rc",
+    # The Noah land-ice rain runoff (FQ8, sf_surface_physics = 2 only, on in
+    # correct mode): step-time; preparation never reads it.
+    "run.noah_land_ice_rain_runoff",
+    # The Noah snow series conductivity (FQ9, sf_surface_physics = 2 only, on
+    # in correct mode): step-time; preparation never reads it.
+    "run.noah_snow_series_conductivity",
+    # The Kain-Fritsch capped-downdraft rain floor (FQ11, cu_physics = 1,
+    # 10, 11 only, on in correct mode): step-time; preparation never reads it.
+    "run.kf_capped_downdraft_rain_floor",
+    # The diffusion-metrics periodic seam correction (FQ12, diff_opt = 1 or
+    # 2, on in correct mode): step-time; preparation never reads it.
+    "run.diff_metrics_seam_slope",
+    # The MYNN surface-layer Q2 land cap (FQ10, sf_sfclay_physics = 5 at
+    # wrf_461 only, on in correct mode): step-time; preparation never reads it.
+    "run.mynn_sfclay_q2_land_cap",
+    # The PD transport's west-face Courant order (FQ13, moist_adv_opt = 1 on
+    # a bounded x axis, on in correct mode): step-time; preparation never
+    # reads it.
+    "run.pd_adv_west_courant",
+    # WRF-Solar EPS's Deng w factor (FQ16, pert_deng only, on in correct
+    # mode): step-time; preparation never reads it.
+    "run.eps_deng_w_factor",
+    # rhs_ph's forced x pickup (FQ17, h_sca_adv_order = 5 / 6 on a
+    # specified or nested domain, on in correct mode): step-time;
+    # preparation never reads it.
+    "run.rhs_ph_specified_x_fourth",
+    # AFWA's precipitation-type cloud top (FQ18, afwa_ptype_opt = 1 only, on
+    # in correct mode): step-time diagnostic; preparation never reads it.
+    "run.afwa_ptype_cloud_top_intent",
+    # RRTM longwave's cold cloud (FQ19, ra_lw_physics = 1 only, on in correct
+    # mode): step-time radiation; preparation never reads it.
+    "run.rrtm_lw_cold_cloud_ice",
+    # The per-second sixth-order filter (FQ20, diff_6th_opt = 1 / 2 only, on
+    # in correct mode): step-time dynamics; preparation never reads it.
+    "run.diff_6th_rate_per_second",
+    # WDM7's conserving rain fall (FQ21): step-time microphysics;
+    # preparation never reads it.
+    "run.wdm7_rain_fall_conserves_water",
+    # The parent's ice under a Kessler nest (FQ22): feedback only.
+    "run.nest_keeps_parent_ice",
+    # The biogenic ket added once (FQ23): a step-time chem emission;
+    # preparation never reads it.
+    "run.bioemi_ket_added_once",
+    # DYNAMIC_VIC's defined YD start and floored RR2 base (FQ28, FQ29):
+    # step-time land-surface runoff; preparation never reads them.
+    "run.noahmp_dvic_defined_start",
+    "run.noahmp_dvic_capacity_base_floor",
     # cycling decides only what the first MYNN call keeps from the loaded
     # start; preparation computes nothing from it.
     "run.cycling",
@@ -1247,6 +1335,25 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # selection alone (woof/core/tempo_runtime.py).
     "run.tempo_version",
     "run.tempo_hailhyperaware",
+    "run.tempo_rain_snow_limiter",
+    # The column arithmetic of SA-TKE-EDMF and GFS SAS (woof/core/
+    # satmedmf_fast.py, woof/core/sas.py): read only by the forecast.
+    "run.satmedmf_precision",
+    "run.satmedmf_options",
+    "run.gfs_sas_precision",
+    # TEMPO's arithmetic (woof/core/tempo_mixed.py): read only by the forecast.
+    "run.tempo_precision",
+    # The phase-one physics order (woof/core/gfs_physics_order.py): read only by the forecast.
+    "run.physics_order",
+    # TEMPO's inner step (woof/core/tempo_substep.py): read only by the forecast.
+    "run.tempo_inner_seconds",
+    "run.tempo_sedi_semi",
+    "run.tempo_decfl",
+    "run.tempo_profile",
+    # GFS v17 photochemistry (woof/core/gfs_photochem.py, column route): read only by the forecast.
+    "run.oz_phys_2015",
+    "run.h2o_phys",
+    "run.gfs_photochem_precision",
     # The sixth-order filter form and its second factor are read only by
     # the forecast's fixed tendencies (core/dycore.py), and mp_zero_out
     # only after the forecast's microphysics call (core/microphysics.py);
@@ -1298,6 +1405,9 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # WRF 4.8.1's fog settling: read by the forecast's bl_fogdes kernel alone
     # (core/fog_settling.py).
     "run.fogdes_version",
+    # WRF 4.8.0's chem_prep dry density: read by the forecast's chem_prep
+    # kernel alone (core/chem_prep.py).
+    "run.chem_prep_version",
     # WRF 4.8.1's RUC thin-snow ilnb: names the reference generation of the
     # sf_surface_physics = 3 column alone (core/ruc_runtime.py).
     "run.ruc_generation",
@@ -1371,6 +1481,10 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # radiation and surface calls (woof.core.topo_radiation), from the
     # prepared terrain; no prepared array depends on them.
     "run.slope_rad", "run.topo_shading", "run.shadlen",
+    # The experimental physics options (docs/physics-options.md): read by the
+    # forecast's surface layer and PBL, after its radiation calls and at its
+    # reflectivity output; no prepared array depends on them.
+    "run.pbl3d_opt", "run.cloud_shadow_3d", "run.p3_wet_ice_refl",
     # THE CHEM OPERATOR'S SWITCHES (smoke / GOCART-lite / CAMS program,
     # woof/config.py after adaptive_nest_lattice).  Each is read by the
     # forecast's chem step or chem transport and by nothing that builds a
@@ -1702,6 +1816,7 @@ def compare_prepared_domain_config(cached, live, *, not_in_use=None
         for key in sorted(set(cached_node) | set(live_node)):
             path = f"{prefix}{key}"
             if (path in PREPARATION_INERT_RUN_FIELDS
+                    or path == "partial_nest.carry_fallout"
                     or path in INERT_DIAGNOSTIC_IDENTITY_FIELDS):
                 # Not tolerance, and not a widening of it: preparation
                 # reads none of these, so a cache written under one value
@@ -2512,6 +2627,11 @@ class RestoredPreparedCache:
     receipt: Mapping[str, object]
 
 
+def _sea_ice_default_on(domain_config) -> bool:
+    from woof.ingest.sea_ice_obs import default_on_for
+    return default_on_for(getattr(domain_config, "run", None))
+
+
 def prepared_cache_identity(*, bridge_manifest_sha256: str,
                             source_manifest_sha256: str,
                             static_cache_sha256: str,
@@ -2539,6 +2659,15 @@ def prepared_cache_identity(*, bridge_manifest_sha256: str,
         "domain_config": prepared_domain_config_identity(domain_config),
         **forcing_identity,
         "source_identity": source_identity,
+        # The snow and sea-ice start settings (woof/ingest/surface_start_env.py): a start prepared
+        # under one is not reused under another.
+        "surface_start_env": {
+            **surface_start_env.material(),
+            # seaice_prognostic is preparation-inert for the model, but it (with a strict WRF
+            # process) now decides whether the observed sea-ice start runs by default
+            # (sea_ice_obs.default_on_for), so the prepared start is bound to the outcome.
+            "sea_ice_default_on": _sea_ice_default_on(domain_config),
+        },
     }
     if namelist_extension_invariant is not None:
         identity["namelist_extension_invariant"] = \
@@ -2885,6 +3014,14 @@ class PreparedCacheStream:
         if vertical_velocity_initialization.get("policy") == "carried-from-source":
             cache_metadata["vertical_velocity_initialization"] = (
                 vertical_velocity_initialization)
+        # The start's column assembly, by the same emptiness contract: the
+        # row is written only when a model-level source kept its levels near
+        # the surface, so an isobaric or exact-mode cache canonicalizes to the
+        # bytes it did before.
+        column_assembly = _json_copy(
+            getattr(initial_result, "vertical_column_assembly", {}) or {})
+        if column_assembly.get("zap_close_levels_pa", 500.0) != 500.0:
+            cache_metadata["vertical_column_assembly"] = column_assembly
         # The water surface's receipt, and the skin temperatures taken from
         # the other surface because the source held none of the target's
         # own, ride the bundle only when there is something to say, by the

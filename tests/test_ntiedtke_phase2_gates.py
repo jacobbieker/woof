@@ -458,7 +458,11 @@ def test_the_prepared_cache_identity_needs_no_scheme_entry():
                  "shinhong_version", "shinhong_nonlocal_flux",
                  "shinhong_scu_mixing", "shinhong_ke_dissipation",
                  "sf_mynn_sfcflux_land", "sf_mynn_sfcflux_water", "shalwater_z0",
-                 "tempo_version", "tempo_hailhyperaware"):
+                 "tempo_version", "tempo_hailhyperaware", "tempo_rain_snow_limiter",
+                 "satmedmf_precision", "gfs_sas_precision", "tempo_precision",
+                 "tempo_inner_seconds", "tempo_sedi_semi", "tempo_decfl", "tempo_profile",
+                 "physics_order", "satmedmf_options", "oz_phys_2015", "h2o_phys",
+                 "gfs_photochem_precision"):
         expected_run.pop(name)
 
     neutral = {"surface_energy_diag": False, "cycling": False,
@@ -568,9 +572,23 @@ def test_the_prepared_cache_identity_needs_no_scheme_entry():
     # FQ1/FQ2/FQ4 are read under Grell-Freitas, YSU and Noah, which this
     # domain runs, so its identity binds them while they are on.
     fq = ({"gf_deep_rain_evaporation_booking": True,
-           "ysu_surface_heat_exner": True, "noah_smc_floor_booking": True}
+           "ysu_surface_heat_exner": True, "noah_smc_floor_booking": True,
+           "noah_land_ice_rain_runoff": True,
+           "noah_snow_series_conductivity": True}
           if correct_mode.CORRECT_KEYS_DEFAULT else {})
     expected_run.update(fq)
+    # Keys added after this test that the identity leaves out at their
+    # defaults (the WRF 4.8.1 generation keys, the MYNN and Noah
+    # perturbation controls, the 4.8.0 chemistry-prep version).
+    for name, default in {
+            "diffusion_generation": "wrf_481", "fogdes_version": "wrf_481",
+            "ruc_generation": "wrf_481", "boulac_generation": "wrf_481",
+            "mu_relax_generation": "wrf_481", "chem_prep_version": "wrf_480",
+            "pert_mynn": False, "pert_mynn_qv": 0.0, "pert_mynn_qc": 0.0,
+            "pert_mynn_t": 0.0, "pert_mynn_qke": 0.0, "pert_noah": False,
+            "pert_noah_qv": 0.0, "pert_noah_t": 0.0, "pert_noah_smois": 0.0,
+            "pert_noah_tslb": 0.0}.items():
+        assert expected_run.pop(name) == default, name
     assert cached["run"] == expected_run
     assert cached["start_time"] == start.isoformat()
     assert compare(cached, identity(domain)) == ([], [])
@@ -585,11 +603,10 @@ def test_the_prepared_cache_identity_needs_no_scheme_entry():
                                     if k not in ("cu_gf_version",
                                                  "gf_deep_rain_evaporation_booking")},
                                  "cu_physics": 16, **wb4}
-    # and drops the Grell-Freitas booking key it no longer reads.
-    assert compare(cached, new_scheme) == (
-        [], ["run.cu_physics"]
-        + (["run.gf_deep_rain_evaporation_booking"] if fq else [])
-        + (["run.ntiedtke_dry_mass_coupling"] if wb4 else []))
+    # The WB4 key is bound in the identity but preparation-inert since 3.0.17
+    # (prepared_cache.PREPARATION_INERT_RUN_FIELDS), as is the fork's FQ1
+    # Grell-Freitas booking key: the comparison drops both.
+    assert compare(cached, new_scheme) == ([], ["run.cu_physics"])
     # A selected-field or per-scheme serializer cannot drop unrelated
     # trajectory controls or the newly serialized delayed-domain date.
     changed = identity(replace(domain, run=replace(run, dt=10.),
@@ -702,8 +719,8 @@ def test_no_scheme_whitelist_restates_the_scheme_set():
         ("core/moist.py", 'if name == "qv" and (export_advective_forcing or (WRF_EXACT and cfg.cu_physics in (3, 6))):'),
         # shcu_physics, not cu_physics (the pattern matches the suffix): the
         # shallow-cumulus selector's own range and its moist requirement.
-        ("config.py", "if type(cfg.shcu_physics) is not int or cfg.shcu_physics not in (0, 1, 2, 3, 4, 5):"),
-        ("config.py", "if cfg.shcu_physics in (3, 4, 5) and not cfg.moist:"),
+        ("config.py", "if type(cfg.shcu_physics) is not int or cfg.shcu_physics not in (0, 1, 2, 3, 4, 5, 6):"),
+        ("config.py", "if cfg.shcu_physics in (3, 4, 5, 6) and not cfg.moist:"),
         # The KF device lookup table is priced only for the schemes that load it.
         ("core/preflight.py", "if cfg.cu_physics in (1, 10):  # kf.py:174, WRF Registry r-flagged"),
     }

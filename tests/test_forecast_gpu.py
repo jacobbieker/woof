@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from woof import forecast_gpu
+from conftest import requires_cupy
 
 
 @pytest.fixture(autouse=True)
@@ -74,6 +75,10 @@ def test_success_is_silent_and_does_not_reprobe_per_step(monkeypatch):
         forecast_gpu.require_forecast_gpu()
 
 
+# Without cupy the dycore import is the guarded stand-in, which refuses every step with the
+# install remedy before it can see the NumPy setup state this case names; it opens no card.
+# Red in the emulated Windows CPU job, which installs no cupy (15 Dec 2026).
+@requires_cupy
 def test_numpy_setup_allocation_survives_but_forecast_allocation_refuses(monkeypatch):
     from woof.config import RunConfig
     from woof.core.state import DomainState
@@ -87,7 +92,11 @@ def test_numpy_setup_allocation_survives_but_forecast_allocation_refuses(monkeyp
     # Exercise the guarded import itself: the collection-time dependency
     # scanner otherwise follows its CUDA branch and skips this CPU test.
     step = importlib.import_module('woof.core.dycore').step
-    with pytest.raises(forecast_gpu.ForecastGPURequired, match='NumPy setup state'):
+    dycore = importlib.import_module('woof.core.dycore')
+    # Without CuPy (a CPU-only install) step() names the missing CUDA runtime
+    # first, before it looks at the state; with it, the state is the reason.
+    reason = 'Forecasts require an NVIDIA GPU' if dycore.cp is None else 'NumPy setup state'
+    with pytest.raises(forecast_gpu.ForecastGPURequired, match=reason):
         step(state, cfg)
 
 

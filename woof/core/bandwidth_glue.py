@@ -73,6 +73,9 @@ def accumulate_scaled_rows(pairs, scale) -> bool:
     row's arrays, and there are at most 64 rows."""
     if not pairs or len(pairs) > 64:
         return False
+    from woof.core import ad_seams, launch_observer
+    if ad_seams.HANDLER is not None or launch_observer.OBSERVER is not None:
+        return False        # a recorded window (woof.ad) takes the reference per-row launches
     arrays = tuple(a for dst, src in pairs for a in (dst, src))
     if (not _supported(arrays)
             or any(src.shape != dst.shape for dst, src in pairs)):

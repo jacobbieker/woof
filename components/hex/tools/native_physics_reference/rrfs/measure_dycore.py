@@ -89,7 +89,7 @@ def run(build, deck, inputs, out, mpi, ranks):
         binary_sha256=digest(binary), audit_sha256=digest(build / 'flag-audit.json'),
         toolchain_sha256=digest(build / 'toolchain.txt'), common_deck_sha256=digest(deck / 'MANIFEST.json'),
         inputs={name: row['sha256'] for name, row in inputs.items()}, outputs=outputs,
-        ranks=ranks, argv=argv, host=os.uname().nodename, cpu_affinity=sorted(os.sched_getaffinity(0)),
+        ranks=ranks, argv=argv, host=os.uname().nodename, cpu_affinity=sorted((os.sched_getaffinity(0) if hasattr(os, 'sched_getaffinity') else range(os.cpu_count() or 1))),
         exit_status=status, completed=success, completion_witness=witness,
         native_exit_receipt_sha256=digest(out/'NATIVE-EXIT.json'),
         native_log_sha256=digest(logfile) if logfile.is_file() else None)

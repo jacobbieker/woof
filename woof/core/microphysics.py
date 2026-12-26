@@ -30,7 +30,7 @@ theta (latent heating) and the active water mass/number moments in place;
 surface precipitation accumulates in persistent ``mp_*`` scratch slots
 (mm, matching WRF's RAINNC/SNOWNC/GRAUPELNC and per-call ``*NCV`` fields).
 
-h_diabatic (audit finding R7): each scheme adapter brackets its column
+h_diabatic: each scheme adapter brackets its column
 kernel with WRF's prep/finish pair.  :func:`save_pre_mp_theta` parks the
 pre-microphysics full theta in ``state.h_diabatic`` (moist_physics_prep_em,
 module_big_step_utilities_em.F:5503/:5523-5526) and
@@ -80,6 +80,8 @@ bitwise unchanged.
 """
 
 from __future__ import annotations
+from woof.core.ad_seams import seam as _ad_seam
+from woof.core.launch_observer import observed as _observed
 
 from dataclasses import dataclass
 import weakref
@@ -231,8 +233,15 @@ def _launch_ring_rows(rows, *, direction: int, owner) -> bool:
     return True
 
 
-def _capture_spec_zone_ring(state: DomainState, slices):
-    """Snapshot every ring section the microphysics call could touch.
+from woof.core.nest_held import (
+    ATTR as _HELD_ATTR, BOOKED as _HELD_BOOKED,
+    BOOKED_CALL as _HELD_BOOKED_CALL, diagnosed as _held_diagnosed,
+    save_buffer as _held_buffer, section as _held_section)
+
+
+def _capture_spec_zone_ring(state: DomainState, slices, held=()):
+    """Snapshot every ring section the microphysics call could touch, and
+    the ``held`` windows under two-way nests (woof.core.nest_held).
 
     Every scheme here is a per-column kernel (and prep/finish are
     elementwise), so the call has no horizontal coupling: restoring the
@@ -246,12 +255,19 @@ def _capture_spec_zone_ring(state: DomainState, slices):
     fused = []
     deferred = []
 
-    def snap(arr, key):
-        for index, slc in enumerate(slices):
+    ring = tuple((index, slc, None) for index, slc in enumerate(slices))
+
+    def snap(arr, key, windows=None):
+        if windows is None:
+            windows = ring + tuple(w for w in held if not _held_diagnosed(key, w[1]))
+        for window in windows:
+            index, slc, extent = window
+            slc = _held_section(arr, slc)
             part = arr[slc]
             if part.size == 0:
                 continue
-            buf = state.scratch(part.shape, f"mp_ring_save_{key}_{index}")
+            buf = (state.scratch(part.shape, f"mp_ring_save_{key}_{index}")
+                   if extent is None else _held_buffer(state, key, part, window))
             row = _ring_row(arr, slc, buf)
             if row is None:
                 buf[...] = part
@@ -269,6 +285,10 @@ def _capture_spec_zone_ring(state: DomainState, slices):
         if arr is not None:
             snap(arr, slot)
             captured_slots.add(slot)
+    booked = state.existing_scratch(_HELD_BOOKED) if held else None
+    if booked is not None:
+        snap(booked, _HELD_BOOKED, held)
+        captured_slots.add(_HELD_BOOKED)
     if not _launch_ring_rows(fused, direction=0, owner=state):
         for buf, part in deferred:
             buf[...] = part
@@ -303,6 +323,7 @@ def _restore_spec_zone_ring(state: DomainState, slices, saved,
             arr[slc] = buf
 
     def put(arr, slc, buf):
+        slc = _held_section(arr, slc)
         row = _ring_row(arr, slc, buf)
         if row is not None:
             fused.append(row)
@@ -312,14 +333,26 @@ def _restore_spec_zone_ring(state: DomainState, slices, saved,
 
     for arr, slc, buf in saved:
         put(arr, slc, buf)
-    for slot in _RING_SURFACE_SLOTS + _RING_VOLUME_SLOTS:
+    booked = ((_HELD_BOOKED, _HELD_BOOKED_CALL)
+              if getattr(state, _HELD_ATTR, ()) else ())
+    for slot in _RING_SURFACE_SLOTS + _RING_VOLUME_SLOTS + booked:
         if slot in captured_slots:
             continue
         arr = state.existing_scratch(slot)
         if arr is None:
             continue
         for slc in slices:
-            put(arr, slc, None)
+            if not _held_diagnosed(slot, slc):
+                put(arr, slc, None)
+    # P3 writes these diagnostics afresh on each call. WRF clips the
+    # microphysics tile (solve_em.F:3618-3639), so their specified strip
+    # stays at its allocated zero. No previous value needs a snapshot.
+    for slot in ("p3_vmi", "p3_di", "p3_rhopo",
+                 "p3_vmi2", "p3_di2", "p3_rhopo2"):
+        arr = state.existing_scratch(slot)
+        if arr is not None:
+            for slc in slices:
+                put(arr, slc, None)
     if state.h_diabatic is not None:
         for slc in slices:
             put(state.h_diabatic, slc, None)
@@ -462,7 +495,8 @@ def thompson_negative_vapour_fill(qv) -> None:
     nz = int(qv.shape[0])
     ncol = int(qv.shape[1]) * int(qv.shape[2])
     threads = 128
-    _thompson_vapour_fill_kernel(
+    _observed(_thompson_vapour_fill_kernel, "woof.core.microphysics",
+              "thompson_negative_vapour_fill")(
         ((ncol + threads - 1) // threads,), (threads,),
         (qv, np.int32(nz), np.int64(ncol)))
 
@@ -547,6 +581,7 @@ def moist_physics_finish(state: DomainState, cfg: RunConfig, th_phy,
         state.h_diabatic[...] = 0.0                  # :5775-5776
 
 
+@_ad_seam('microphysics.launch_kessler')
 def launch_kessler(t, qv, qc, qr, rho, pii, z, dz8w, rainnc, rainncv,
                    dt: float) -> None:
     """Run the ``kessler_column`` kernel on device arrays (in place).
@@ -568,6 +603,7 @@ def launch_kessler(t, qv, qc, qr, rho, pii, z, dz8w, rainnc, rainncv,
           DTYPE(dt), np.int32(nz), np.int32(ny), np.int32(nx)))
 
 
+@_ad_seam('microphysics._apply_kessler')
 def _apply_kessler(state: DomainState, cfg: RunConfig, dt: float, *,
                     refl_10cm_due: bool = False) -> MicrophysicsDiagnostics:
     """Build the WRF prep fields from the state and run the column kernel."""
@@ -593,8 +629,11 @@ def _apply_kessler(state: DomainState, cfg: RunConfig, dt: float, *,
     rainnc = state.scratch((ny, nx), "mp_rainnc")
     rainncv = state.scratch((ny, nx), "mp_rainncv")
     save_pre_mp_theta(state)                     # WRF moist_physics_prep_em
+    from woof.core import partial_nest_fall
+    partial_nest_fall.before(state)              # a band's interface below
     launch_kessler(th, state.qv, state.qc, state.qr, rho, pii, zh, dz8w,
                    rainnc, rainncv, dt)
+    partial_nest_fall.after(state)
     if refl_10cm_due:
         # Kessler has no native refl10cm routine; keep woof's documented
         # fallback on the same prepared-p/post-scheme-T timing as Morrison.
@@ -613,6 +652,12 @@ def _apply_thompson(state: DomainState, cfg: RunConfig, dt: float, *,
     """Keep the qualified default adapter; use the scalar port in strict mode."""
     from woof.wrf_exact import ENABLED
     adapter = _apply_thompson_strict if ENABLED else _apply_thompson_default
+    from woof.core import thompson_f32, thompson_fast_pow
+    if thompson_f32.enabled() or thompson_fast_pow.enabled():
+        # WOOF_THOMPSON_F32=1 / WOOF_THOMPSON_FAST_POW=1 (experimental,
+        # opt-in): the default adapter's launches take the binary32 and/or
+        # algebraic-power unit; thompson.py itself is unchanged.
+        thompson_f32.install_launch_router()
     return adapter(state, cfg, dt, refl_10cm_due=refl_10cm_due)
 
 
@@ -633,6 +678,9 @@ def _apply_thompson_default(
     from woof.thompson_generations import CLASSIC_GENERATIONS
     generation = CLASSIC_GENERATIONS[getattr(cfg,"thompson_version","wrf_461")]
     if generation.backend == "column":
+        from woof.core.thompson_smooth_entry import refuse_in_strict_mode
+        refuse_in_strict_mode("the WRF 4.4 generation runs the generated "
+                              "column kernels (thompson_column)")
         from woof.core.thompson_column import apply_generated
         return apply_generated(state,cfg,dt,refl_10cm_due=refl_10cm_due)
     table_root = _thompson_table_root()
@@ -821,6 +869,8 @@ def _apply_thompson_default(
         graupel_melt_marker=graupel_melt_marker,
         source_density=frozen_reference_density, condensation_marker=th,
         density_carries_rain_presence=True)
+    from woof.core import partial_nest_fall
+    partial_nest_fall.before(state)              # a band's interface below
     # WRF solve_em passes the physical, full-level grid%w_2 field unchanged
     # through microphysics_driver; Thompson copies w(i,k,j) directly into
     # w1d(k).  woof's matching kts:kte view is the lower full-level slice,
@@ -873,6 +923,7 @@ def _apply_thompson_default(
         state.qr, state.nr, temperature, state.p, state.qv, dz,
         rainnc, rainncv, dt, reference_density=rain_reference_density,
         accumulate_surface=True, density_carries_rain_presence=True)
+    partial_nest_fall.after(state)
     launch_final_phase_cleanup(
         state.qc, state.qi, state.ni, temperature, state.p, state.qv,
         micro_columns=micro_columns)
@@ -929,6 +980,8 @@ def _apply_thompson_strict(
     ``load_classic_device_tables`` byte-validates every asset before GPU
     setup -- a wrong or missing root fails closed.
     """
+    from woof.core.thompson_smooth_entry import refuse_in_strict_mode
+    refuse_in_strict_mode()
     from woof.thompson_generations import CLASSIC_GENERATIONS
     generation = CLASSIC_GENERATIONS[getattr(cfg,"thompson_version","wrf_461")]
     if generation.backend == "column":
@@ -990,6 +1043,10 @@ def column_scheme_kernel(row: ColumnSchemeRow, func: str, nz: int,
     from woof.core.kernels import get_kernel_unflushed
     tier = row.level_tier(nz)
     defines = () if tier == row.shallow_tier else ((row.tier_define, tier),)
+    if tier > 256:
+        # Column arrays in a device workspace (woof.core.column_workspace).
+        from woof.core.column_workspace import unit_defines
+        defines = unit_defines(row.unit, nz)
     if conservative_surface:
         if not row.conservative_surface_define:
             raise ValueError(f"{row.label} has no conservative surface arm")
@@ -1037,10 +1094,11 @@ def launch_column_scheme(row: ColumnSchemeRow, theta, species, den, p, pii,
     ncol = ny * nx
     kernel = column_scheme_kernel(row, row.column_entry, nz,
                                   conservative_surface)
-    kernel(((ncol + _TPB - 1) // _TPB,), (_TPB,),
+    from woof.core.column_workspace import launch_columns
+    launch_columns(kernel, row.unit, nz, ncol,
            (theta, *species, den, p, pii, dz, *surface, effc, effi, effs,
             _column_words(row, "init"), DTYPE(dt),
-            np.int32(nz), np.int32(ny), np.int32(nx)))
+            np.int32(nz), np.int32(ny), np.int32(nx)), block=_TPB)
 
 
 def launch_column_refl(row: ColumnSchemeRow, refl_species, t, p, refl) -> None:
@@ -1053,9 +1111,10 @@ def launch_column_refl(row: ColumnSchemeRow, refl_species, t, p, refl) -> None:
     f32, f64 = _column_words(row, "radar")
     ncol = ny * nx
     kernel = column_scheme_kernel(row, row.refl_entry, nz)
-    kernel(((ncol + _TPB - 1) // _TPB,), (_TPB,),
+    from woof.core.column_workspace import launch_columns
+    launch_columns(kernel, row.unit, nz, ncol,
            (*refl_species, t, p, f32, f64, refl,
-            np.int32(nz), np.int32(ny), np.int32(nx)))
+            np.int32(nz), np.int32(ny), np.int32(nx)), block=_TPB)
 
 
 def _apply_column_scheme(state: DomainState, cfg: RunConfig, dt: float,
@@ -1525,7 +1584,7 @@ def _scheme_init(state: DomainState, cfg: RunConfig) -> dict[str, object]:
         # aerosol (the named first-call init is inert when the host passes
         # aerosol arrays, so the host must seed them).
         from woof.core.microphysics_aerosol import aerosol_profile_fill
-        return {"aerosol_profile": aerosol_profile_fill(state)}
+        return {"aerosol_profile": aerosol_profile_fill(state, cfg)}
     if cfg.mp_physics not in THOMPSON_AEROSOL_FAMILY:
         # Kessler/WSM6/Thompson/Morrison/NSSL have no domain-construction
         # step in woof: their tables are loaded lazily at first launch and
@@ -1544,6 +1603,7 @@ def _scheme_init(state: DomainState, cfg: RunConfig) -> dict[str, object]:
     return receipt
 
 
+@_ad_seam('microphysics.apply')
 def apply(state: DomainState, cfg: RunConfig, dt: float, *,
           refl_10cm_due: bool = False) -> MicrophysicsDiagnostics | None:
     """Apply the configured microphysics to ``state`` over ``dt`` seconds.
@@ -1643,10 +1703,14 @@ def _dispatch_with_eps(state: DomainState, cfg: RunConfig, dt: float, *,
 
 
 #: Two-moment rain schemes whose rain number a cumulus scheme's feedback
-#: does not supply: classic Thompson (8) and aerosol-aware Thompson (28).
+#: does not supply: Milbrandt-Yau (9), UDM (27) and every Thompson lineage
+#: (classic 8, aerosol-aware 28, RCON 29, hail-aware 38, TEMPO 900).  Fed
+#: 5e-8 kg/kg/s for 30 minutes with no number, 9, 27, 38 and 900 drew 41,
+#: 45, 28 and 28 dBZ from under 0.03 g/kg of rain, and under 0 dBZ with it.
 #: Morrison (10) seeds its own inside the scheme (woof.core.morrison's
-#: kernel, WRF module_mp_morr_two_moment.F:1332-1343), so it is not listed.
-CUMULUS_RAIN_NUMBER_SCHEMES = frozenset({8, 28, 29})
+#: kernel, WRF module_mp_morr_two_moment.F:1332-1343), so it is not listed;
+#: P3 and ISHMAEL take theirs from woof.core.fed_numbers.
+CUMULUS_RAIN_NUMBER_SCHEMES = frozenset({8, 9, 27, 28, 29, 38, 900})
 
 #: Cells per slab of :func:`seed_cumulus_rain_number`: its few float32
 #: temporaries stay near 8 MB each on any grid.
@@ -1735,6 +1799,88 @@ def seed_cumulus_rain_number(state: DomainState, cfg: RunConfig,
     return True
 
 
+#: Schemes that keep the 5 um number they give cloud ice that arrives with none: TEMPO (900).  Thompson
+#: (8, 28) sizes such ice at 5 um for the call's own process rates too, and the same two 3 km cases ran
+#: with and without :func:`renumber_transported_ice` to the same cloud ice (within 2 percent), so it
+#: keeps WRF's entry.
+TRANSPORTED_ICE_NUMBER_SCHEMES = frozenset({900})
+
+
+def _transported_ice_number_kernel():
+    """make_IceNumber where ``qi > R1`` and ``ni * rho <= R2``, every other ``ni`` untouched (built on first
+    use, for the reason :func:`_mp_zero_out_kernel` gives)."""
+    kernel = _MP_ZERO_OUT_KERNELS.get("transported_ice_number")
+    if kernel is None:
+        kernel = cp.ElementwiseKernel(
+            "float32 qi, float32 ni0, float32 p, float32 thp, float32 thb, float32 qv, raw float32 retab, "
+            "bool theta_m, float32 rvovrd, float32 p0, float32 rcp, float32 rd",
+            "float32 ni", """
+            ni = ni0;
+            if (qi > 1.0e-12f) {
+              float theta = thp + thb;
+              if (theta_m) theta /= 1.0f + rvovrd * qv;
+              const float temp = theta * powf(p / p0, rcp);
+              const float rho = 0.622f * p / (rd * temp * (fmaxf(qv, 1.0e-10f) + 0.622f));
+              if (ni0 * rho <= 1.0e-6f) {
+                // make_IceNumber (module_initialize_real.F:9044-9114): retab is the ice effective radius in um
+                int row = (int)(temp - 179.0f);
+                row = row < 1 ? 1 : (row > 94 ? 94 : row);
+                const float corr = temp - truncf(temp);
+                const float reice = retab[row - 1] * (1.0f - corr) + retab[row] * corr;
+                const double lambda = (double)(3.0f / (2.0f * reice * 1.0e-6f));
+                ni = (float)((double)qi * lambda * lambda * lambda / (3.1415926536 * 890.0));
+              }
+            }""", "gpuwm_transported_ice_number")
+        _MP_ZERO_OUT_KERNELS["transported_ice_number"] = kernel
+    return kernel
+
+
+def renumber_transported_ice(state: DomainState, cfg: RunConfig) -> bool:
+    """Give cloud ice whose number the transport cut to zero the number of its mass and temperature.
+
+    THE DEFECT.  The positive-definite transport (WRF's ``moist_adv_opt = 1``) holds the ice number at
+    exactly zero where the fifth-order fluxes undershoot beside a strong gradient, and leaves the ice mass
+    of the same cell.  TEMPO sizes ice that arrives with no number at 5 um (``lami = cie(2)/5.E-6``, at most
+    4999e3 per m3) and hands that number back: a cell that held 2.5e3 crystals per kg left the next call
+    with 6.5e6.  Such a spike makes the next step undershoot in its
+    neighbours, they take 5 um ice in turn, and the cloud fills with it.  Measured on the 3.0.16 release
+    (E1 1294b517d3, fast numerics, RTX 5090, 3 km 192 x 160 x 49, HRRR start 2025-12-10 14Z, Ohio Valley,
+    TEMPO): the domain's cloud-ice path went from 0.0024 to 0.220 kg m-2 and its crystal count from 5.5e7
+    to 5.5e9 per m2 in 30 minutes, and the winter stratus lost 79 percent of its liquid (0.111 to
+    0.023 kg m-2); the same columns run without transport keep both through the same 120 calls, in this
+    port and in TEMPO v3.2.5's own Fortran, bit for bit alike.
+
+    THE RULE.  Before TEMPO runs, a cell with more ice mass than the scheme's floor (R1 = 1e-12 kg/kg)
+    and a number at or below its number floor (R2 = 1e-6 per m3) takes ``make_IceNumber``
+    (dyn_em/module_initialize_real.F, :func:`woof.core.thompson_entry.make_ice_number`), the number WRF's
+    own cold start gives ice that has a mass and no number: the crystal size then comes from the
+    temperature (about 70 um at -50 C, 325 um at -10 C).  Mass, heat and every cell that kept a number are
+    untouched.  It is the in-run half of correct-mode finding HN1 and follows its key
+    (``hydrometeor_handover_numbers``): off with ``physics.mode = "exact"``.  It holds in fast numerics at
+    WOOF-ArWen's own doors (:func:`woof.core.thompson_closed.default_fix_holds`): off under strict numerics,
+    GPUWM_WRF_EXACT and the regional adjoint's tape, and in a program that imports the engine's physics
+    directly (woof hex, whose transport is monotonic).
+    """
+    if int(getattr(cfg, "mp_physics", 0) or 0) not in TRANSPORTED_ICE_NUMBER_SCHEMES:
+        return False
+    ni = getattr(state, "ni", None)
+    if ni is None or getattr(state, "qi", None) is None:
+        return False
+    from woof.core.thompson_closed import default_fix_holds
+    from woof.ingest.handover_numbers import closure_active
+    if not default_fix_holds() or not closure_active(cfg):
+        return False
+    table = _MP_ZERO_OUT_KERNELS.get("ice_retab")
+    if table is None:
+        from woof.core.thompson_entry import ICE_RETAB
+        table = _MP_ZERO_OUT_KERNELS["ice_retab"] = cp.asarray(ICE_RETAB, dtype=cp.float32)
+    thb = state.thb if state.thb.ndim == 3 else state.thb[:, None, None]
+    _transported_ice_number_kernel()(state.qi, ni, state.p, state.thp, thb, state.qv, table,
+                                     bool(getattr(state, "use_theta_m", 0)), DTYPE(c.RVOVRD), DTYPE(c.P0),
+                                     DTYPE(c.RCP), DTYPE(c.RD), ni)
+    return True
+
+
 def _apply_scheme(state: DomainState, cfg: RunConfig, dt: float, *,
                   refl_10cm_due: bool = False
                   ) -> MicrophysicsDiagnostics | None:
@@ -1776,11 +1922,19 @@ def _apply_scheme(state: DomainState, cfg: RunConfig, dt: float, *,
         from woof.core.nssl2_runtime import pin_absent_nssl2_fields
         pin_absent_nssl2_fields(state, resolve_nssl2_mode_for_config(cfg))
     slices = _ring_guard_slices(state, cfg)
-    if slices is None:
+    held = getattr(state, _HELD_ATTR, ())
+    # Mass alone from a convection scheme, a start or a boundary gets its
+    # number before P3 or ISHMAEL sizes it at the largest particle they hold.
+    from woof.core.fed_numbers import number_unnumbered_mass
+    if slices is None and not held:
         seed_cumulus_rain_number(state, cfg, dt)
+        number_unnumbered_mass(state, cfg, dt)
+        renumber_transported_ice(state, cfg)
         result = _dispatch_with_eps(state, cfg, dt, refl_10cm_due=refl_10cm_due)
     else:
-        saved, captured_slots = _capture_spec_zone_ring(state, slices)
+        ring = () if slices is None else slices
+        saved, captured_slots = _capture_spec_zone_ring(state, ring, held)
+        slices = tuple(ring) + tuple(slc for _, slc, _ in held)
         try:
             # The restore must run on EVERY exit path: a post-mutation
             # raise (e.g. the reflectivity handoff refusing a missing
@@ -1789,6 +1943,8 @@ def _apply_scheme(state: DomainState, cfg: RunConfig, dt: float, *,
             # dispatches at all.  The seeded rain number is inside the
             # guard, so the ring keeps the number WRF's clipped tiles keep.
             seed_cumulus_rain_number(state, cfg, dt)
+            number_unnumbered_mass(state, cfg, dt)
+            renumber_transported_ice(state, cfg)
             result = _dispatch_with_eps(state, cfg, dt,
                                         refl_10cm_due=refl_10cm_due)
         finally:
@@ -1852,6 +2008,17 @@ def _mp_zero_out_kernel(name: str):
             kernel = cp.ElementwiseKernel(
                 "", "float32 x", "if (x < 0.0f) x = 0.0f;",
                 "gpuwm_mp_floor_zero")
+        elif name == "floor_zero_wrf":
+            # WRF's MAX(moist, 0.) as gfortran 13.3 -O2 compiles it in
+            # module_microphysics_zero_out.F (both _outb ring loops and the
+            # _outa vapour floor): maxss with the field word as destination,
+            # so the result is x > 0 ? x : 0, and -0.0 (or NaN) leaves as
+            # +0.0.  The comparison form above keeps -0.0: on the 21 May 2024
+            # 500x400x49 case the north ring row then carries -0.0 where WRF
+            # writes +0.0 from step 2 on (QICE, QSNOW, QRAIN, QNRAIN, ...).
+            kernel = cp.ElementwiseKernel(
+                "", "float32 x", "x = (x > 0.0f) ? x : 0.0f;",
+                "gpuwm_mp_floor_zero_wrf")
         else:
             kernel = cp.ElementwiseKernel(
                 "float32 t", "float32 x", "if (x < t) x = 0.0f;",
@@ -1931,6 +2098,10 @@ def microphysics_zero_out(state: DomainState, cfg: RunConfig) -> None:
                     arrays.append((members, members[0]))
     thresh = np.float32(cfg.mp_zero_out_thresh)
     sz = int(cfg.spec_zone) if _boundary_forced(cfg) else 0
+    # Strict: WRF's MAX(x, 0.) words, signed zero included.  The default
+    # keeps its comparison form, byte for byte as before.
+    from woof.wrf_exact import ENABLED as exact
+    floor = "floor_zero_wrf" if exact else "floor_zero"
     for species, first in arrays:
         for name in species:
             field = getattr(state, name, None)
@@ -1940,12 +2111,12 @@ def microphysics_zero_out(state: DomainState, cfg: RunConfig) -> None:
             # microphysics_zero_outb: the outermost ring.
             for ring in (field[:, 0, :], field[:, ny - 1, :],
                          field[:, :, 0], field[:, :, nx - 1]):
-                _mp_zero_out_kernel("floor_zero")(ring)
+                _mp_zero_out_kernel(floor)(ring)
             # microphysics_zero_outa: the interior inside spec_zone.
             inner = field[:, sz:ny - sz, sz:nx - sz]
             if name == first:
                 if mode == 2:
-                    _mp_zero_out_kernel("floor_zero")(inner)
+                    _mp_zero_out_kernel(floor)(inner)
             else:
                 _mp_zero_out_kernel("zero_below")(thresh, inner)
 

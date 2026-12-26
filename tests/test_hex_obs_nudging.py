@@ -279,7 +279,7 @@ def test_admission_prices_observation_nudging_storage(tmp_path):
 # the MPAS v8.4.2 suite route (R2)
 # ----------------------------------------------------------------------------
 
-def test_suite_route_door_admits_one_card_cold_starts_and_refuses_the_rest(tmp_path, monkeypatch):
+def test_suite_route_door_admits_one_card_runs_and_refuses_the_rest(tmp_path, monkeypatch):
     from argparse import Namespace
 
     from woof.hex.forecast_door import suite_route_obs_nudging_refusal as refusal
@@ -297,10 +297,12 @@ def test_suite_route_door_admits_one_card_cold_starts_and_refuses_the_rest(tmp_p
     bad.write_text(TOML + "obs_rinxyy = 3.0\n")
     assert "HEX_OBS_NUDGING_KEYS" in refusal(Namespace(obs_nudging=str(bad)), environ={})
     for extra, word in (({"samehost_devices": "0,1"}, "--samehost-devices"), ({"hosts": "a,b"}, "--hosts"),
-                        ({"local_timestep": True}, "local time step"), ({"checkpoint_hours": 1.0}, "checkpoint"),
-                        ({"restart_from": str(tmp_path / "c.pkl")}, "checkpoint")):
+                        ({"local_timestep": True}, "local time step")):
         message = refusal(Namespace(obs_nudging=str(config), **extra), environ={})
         assert message.startswith("HEX_OBS_NUDGING_ROUTE") and word in message
+    # checkpoints carry the report book, so writing and resuming them is admitted
+    for extra in ({"checkpoint_hours": 1.0}, {"restart_from": str(tmp_path / "c.pkl")}):
+        assert refusal(Namespace(obs_nudging=str(config), obs_nudging_input=str(reports), **extra), environ={}) is None
     arguments = Namespace(obs_nudging=str(config), obs_nudging_input=str(reports))
     assert refusal(arguments, environ={}) is None
     assert arguments.obs_nudging == config.resolve() and arguments.obs_nudging_input == reports.resolve()
@@ -362,3 +364,121 @@ def test_suite_route_attach_refuses_partitioned_and_resumed_runs(tmp_path):
                              active=lambda slot: slot != "surface_layer")
     with pytest.raises(obs.HexObsNudgingRefusal, match="HEX_OBS_NUDGING_PBL"):
         obs.attach_v842(arguments, partitioned=False, resumed=False, **{**common, "config": no_pbl})
+
+
+def test_the_suite_regime_over_thick_sea_ice_and_padding_is_wrfs_fallback():
+    """MPAS's surface layers leave a cold start's regime at 0 over sea ice of half a cell or more; WRF stops on 0."""
+    pblh = np.array([500.0, 500.0, 20.0, 500.0, 0.0], np.float32)
+    regime = np.array([2.0, 0.0, 0.0, 4.0], np.float32)          # four suite cells, one padding column
+    got = obs.suite_regime(np, regime, pblh, np.full(5, 50.0, np.float32))
+    assert got.dtype == np.float32 and got.tolist() == [2.0, 4.0, 1.0, 4.0, 1.0]
+
+
+def test_suite_route_resume_continues_the_checkpoints_report_book(tmp_path, monkeypatch):
+    """The reports are read from the original start, the clock starts at the checkpoint and the carrier is restored."""
+    from argparse import Namespace
+    from datetime import datetime
+
+    seen = {}
+
+    class Forcing:
+        nc, dz1 = 5, None
+
+        def __init__(self, cfg, **kwargs):
+            seen["restart_seconds"] = kwargs["restart_seconds"]
+
+        def restore(self, carried):
+            seen["carried"] = carried
+
+    def read(cfg, *, original_start, dt):
+        seen["start"] = original_start
+        return {}
+
+    monkeypatch.setattr(obs, "HexObsNudging", Forcing)
+    monkeypatch.setattr(obs, "read_observations", read)
+    monkeypatch.setattr(obs, "suite_surface", lambda *a, **k: None)
+    config = SimpleNamespace(execution_options={"config_pbl_interval": "none"}, correct=lambda finding: False,
+                             active=lambda slot: True)
+    arguments = Namespace(obs_nudging=str(_toml(tmp_path)), obs_nudging_input=None)
+    common = dict(session=None, config=config, mesh=None, prep_geometry=None, geometry_mesh=None, zgrid=None,
+                  names=("qv",), dt=30.0, cache=None, start_time="2024-01-01_00:00:00", partitioned=False,
+                  physics_geometry=object())
+    book = {"schema": obs.SCHEMA}
+    obs.attach_v842(arguments, resumed=True, carried=book, restart_seconds=3600.0, **common)
+    assert seen == {"restart_seconds": 3600.0, "carried": book, "start": datetime(2024, 1, 1)}
+    with pytest.raises(obs.HexObsNudgingRefusal, match="HEX_OBS_NUDGING_RESTART"):
+        obs.attach_v842(arguments, resumed=True, **common)      # a native restart, or a checkpoint without the option
+    seen.clear()
+    obs.attach_v842(arguments, resumed=False, **common)
+    assert seen == {"restart_seconds": 0.0, "start": datetime(2024, 1, 1)}
+
+
+class _Array:
+    """A device array's host face: what snapshot and restore use."""
+
+    def __init__(self, value):
+        self.value = np.asarray(value, np.float32)
+        self.shape, self.dtype = self.value.shape, self.value.dtype
+
+    def set(self, value):
+        self.value = np.array(value)
+
+
+def _book(fill, *, dt=30.0, identity="a"):
+    book = object.__new__(obs.HexObsNudging)
+    book.cp = SimpleNamespace(asnumpy=lambda a: a.value)
+    book.dt, book.identity = dt, identity
+    for index, name in enumerate(obs.HexObsNudging._CARRIER):
+        setattr(book, name, _Array(np.full(3, fill + index)))
+    return book
+
+
+def test_the_report_book_survives_a_checkpoint_and_refuses_another_step_or_mesh():
+    carried = dict(_book(1.0).snapshot(), dt=30.0)
+    resumed = _book(0.0)
+    resumed.restore(carried)
+    for index, name in enumerate(obs.HexObsNudging._CARRIER):
+        assert getattr(resumed, name).value.tolist() == [1.0 + index] * 3
+    for other in (_book(0.0, dt=60.0), _book(0.0, identity="b")):
+        with pytest.raises(obs.HexObsNudgingRefusal, match="HEX_OBS_NUDGING_RESTART"):
+            other.restore(carried)
+    _book(0.0, dt=60.0).restore(_book(1.0).snapshot())      # the column route's carrier names no step
+
+
+def test_ranks_learn_that_a_checkpoint_was_nudged():
+    """So a resume on ranks that drops --obs-nudging is refused by runtime_v842, not run unforced."""
+    from woof.hex.mpasphys.moving_mpi_v842 import rank_carrier
+
+    carrier = {"physics": {"fields": ()}, "obs_nudging": _book(1.0).snapshot()}
+    assert rank_carrier(carrier)["obs_nudging"] is True
+    assert "obs_nudging" not in rank_carrier({"physics": {"fields": ()}})
+
+
+def test_a_resume_that_drops_the_option_is_refused():
+    from woof.hex.mpasphys.runtime_v842 import carried_obs_nudging
+
+    on, off = SimpleNamespace(obs_nudging="fdda.toml"), SimpleNamespace(obs_nudging=None)
+    nudged, plain = SimpleNamespace(carrier={"obs_nudging": {"dt": 30.0}}), SimpleNamespace(carrier={})
+    assert carried_obs_nudging(on, nudged, resumed=True) == {"dt": 30.0}
+    assert carried_obs_nudging(on, plain, resumed=True) is None
+    assert carried_obs_nudging(off, plain, resumed=True) is None
+    assert carried_obs_nudging(off, None, resumed=False) is None
+    for carrier in ({"obs_nudging": {"dt": 30.0}}, {"obs_nudging": True}):      # one card; a rank's marker
+        with pytest.raises(obs.HexObsNudgingRefusal, match="HEX_OBS_NUDGING_RESTART"):
+            carried_obs_nudging(off, SimpleNamespace(carrier=carrier), resumed=True)
+
+
+def test_the_suite_runtime_hands_the_book_to_the_checkpoint_and_the_original_clock_to_the_forcing():
+    import inspect
+
+    from woof.hex.mpasphys import moving_v842, runtime_v842
+
+    run = inspect.getsource(runtime_v842)
+    assert "obs_start, obs_seconds = nudging_clock(layout, moving, resumed=resumed, steps=0, dt=dt)" in run
+    assert "start_time=obs_start," in run and "restart_seconds=obs_seconds)" in run
+    assert "obs_nudging_carried = carried_obs_nudging(arguments, moving, resumed=resumed)" in run
+    attach = run.split("coupling.obs_nudging = attach_obs_nudging(")[1].split("receipt['obs_nudging']")[0]
+    assert "resumed=bool(resumed) or bool(layout.configs.get('config_do_restart', False))" in attach
+    assert "carried=obs_nudging_carried" in run and "dycore.obs_nudging = coupling.obs_nudging" in run
+    carrier = inspect.getsource(moving_v842.MovingRoute.carrier_payload)
+    assert "payload['obs_nudging'] = dict(dycore.obs_nudging.snapshot(), dt=dycore.obs_nudging.dt)" in carrier

@@ -826,6 +826,12 @@ def registered_species_rows() -> Mapping[str, MicrophysicsSpeciesRow]:
     return MappingProxyType({**_ROWS, **_ENGINE_ROWS})
 
 
+def registered_engine_rows() -> Mapping[str, MicrophysicsSpeciesRow]:
+    """The rows :func:`register_engine_row` added in this process, by scheme name, in registration order."""
+
+    return MappingProxyType(dict(_ENGINE_ROWS))
+
+
 def declared_species_rows() -> Mapping[str, MicrophysicsSpeciesRow]:
     """The rows written in this file alone (no engine-derived row)."""
 
@@ -840,6 +846,11 @@ def declared_species_rows() -> Mapping[str, MicrophysicsSpeciesRow]:
 #: it here.  A derived row never shadows a declared one and is never
 #: replaced by a different row under the same name.
 _ENGINE_ROWS: dict[str, MicrophysicsSpeciesRow] = {}
+
+#: P3's rime pair in its packages with no row of their own here (mp 51 to 53): a mass and a volume.  Tagged as numbers,
+#: their history fields said kg^{-1}.
+_RIME_MASSES = frozenset(("qir", "qir2"))
+_RIME_VOLUMES = frozenset(("qib", "qib2"))
 
 _ACCUMULATOR_TEXT = {
     "RAINNC": "accumulated grid-scale precipitation",
@@ -892,7 +903,9 @@ def engine_species_row(
     for name in ordered:
         if name in loading:
             kind, what = MASS_LOADING, "mixing ratio"
-        elif "vol" in name:
+        elif name in _RIME_MASSES:
+            kind, what = MASS_COMPONENT, "rime ice mass mixing ratio, a component of the ice mass"
+        elif "vol" in name or name in _RIME_VOLUMES:
             kind, what = VOLUME, "volume"
         else:
             # The plan splits species two ways: loads the air, or does not.

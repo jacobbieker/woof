@@ -56,7 +56,6 @@ import math
 import os
 from pathlib import Path
 import sys
-import threading
 import time
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
@@ -745,7 +744,7 @@ def _live_required(run: datetime, product: str) -> bool:
 
 
 #: netCDF4/HDF5 is built without thread safety: one decode at a time.
-_NETCDF_LOCK = threading.Lock()
+from woof.io.netcdf_serialization import NETCDF4_IO_LOCK as _NETCDF_LOCK  # noqa: E402
 
 
 def live_key(run: datetime, valid: datetime, product: str) -> str:
@@ -1543,8 +1542,10 @@ def cli(args) -> int:
     supplied = ["--" + key.replace("_", "-") for key in unsupported
                 if getattr(args, key, None) is not None]
     supplied += ["--" + key.replace("_", "-") for key in
-                 ("retrieve", "all_levels", "author_front_door_manifest",
-                  "accept_inventory_change") if getattr(args, key, False)]
+                 ("retrieve", "all_levels", "author_front_door_manifest")
+                 if getattr(args, key, False)]
+    # --accept-inventory-change is on by default since 3.0.11 (woof.fetch) and speaks to a
+    # provider inventory a UKV archive window does not have, so it is not counted as a request.
     if supplied:
         raise ValueError(
             f"{', '.join(supplied)} does not describe a UKV archive window; use "

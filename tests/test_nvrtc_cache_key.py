@@ -77,12 +77,23 @@ _ALLOWED = {
     "woof/nvrtc_cache_key.py": None,
     "woof/certify/compile_platform.py": '("", ',
     "woof/core/device_probe.py": '("", ',
+    "tools/cuda_rounding_check.py": '("", ',
     # The batched mixing proof reads the scalar smag2d PTX and names the
     # program after sha256(source + every option), the defence RawModule
     # itself uses: two option sets never share a program name, so the
     # ComputeCache cannot answer one with the other's entry.  Only that
     # exact spelling is admitted; a fixed name here is the A160 exposure.
     "woof/ensemble/batch_mixing.py": '(source, name=key + ".cu", ',
+    # The opt-in gfs_v17 RRTMGP fast twin's PTX audit (audit_ptx, experimental) compiles to
+    # PTX only to count .f64 instructions; it loads and runs nothing.  -ftz moves only
+    # binary32 instructions, so an entry answered from the other flush mode has the
+    # same .f64 count.  Only that exact spelling is admitted.
+    "woof/ad/gfs_v17/analytical/rrtmgp_ad_fast.py":
+        '(src, f"rrtmgp_{tag}.cu", headers=(), include_names=()).compile(',
+    # The PyTorch front's pairing test calls a stand-in compiler's program
+    # class with no source at all: it checks that the compile hook refuses a
+    # mismatched PyTorch by name before anything is compiled.
+    "tests/test_ad_torch_front.py": '().compile(("-std=c++17",))',
 }
 
 

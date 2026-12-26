@@ -287,6 +287,7 @@ def initialize_prepared_physics(
         vegfra=vegfra, tmn=fields["TMN"], xice=fields["SEAICE"],
         snow=fields["SNOW"], snow_depth=fields["SNOWH"],
         sst=fields.get("SST", fields["TSK"]),
+        lake_input_skin=near_surface_host["SKINTEMP"],
         glw=constant_glw_wm2,
         radiation_start_time=radiation_origin, radiation_latitude=lat,
         radiation_longitude=lon,
@@ -475,6 +476,7 @@ def resolve_prepared_noah_surface(met, cfg, static, *, surface=None, soil_mesh=N
         return surface
 
     from woof.ingest.ruc_soil import preprocess_land_surface_soil
+    from woof.ingest.sea_ice_obs import default_on_for as _default_sea_ice_for
     from woof.native_wrf_contract import canonical_noah_surface
 
     try:
@@ -523,7 +525,8 @@ def resolve_prepared_noah_surface(met, cfg, static, *, surface=None, soil_mesh=N
         water_temperature_policy=(getattr(met, "water_temperature_receipt", None)
                                   or {}).get("policy"),
         # Where and when, for the observed snow analysis and soil donors.
-        land_state=land_state)
+        land_state=land_state,
+        observed_sea_ice=_default_sea_ice_for(cfg))
     return SimpleNamespace(fields=MappingProxyType(
         canonical_noah_surface(soil)),
         soil_texture_downscale=getattr(soil, "soil_texture_downscale", None),

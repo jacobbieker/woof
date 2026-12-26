@@ -138,6 +138,7 @@ def _sidecar(path, lat, lon, mask, depth):
 
 
 def test_statics_come_from_the_mesh_sidecar_and_are_refused_without_it(tmp_path):
+    pytest.importorskip("cupy")  # the plan imports the seam's GPU array module; a CPU-only runner has none
     from woof.hex.mpasphys.clm_lake_v842 import bind_statics
     lat = np.radians(np.linspace(40.0, 41.0, 6))
     lon = np.radians(np.linspace(-84.0, -83.0, 6))

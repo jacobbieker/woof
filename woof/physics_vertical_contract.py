@@ -92,19 +92,17 @@ FAST_SBM_VERTICAL_LEVEL_BOUNDS = (2, None)
 
 ETANEW_VERTICAL_LEVEL_BOUNDS = (1, None)
 MYNN_VERTICAL_LEVEL_BOUNDS = (5, None)
-#: YSU.  The ceiling is ``YSU_KMAX`` in ``kernels/ysu_default.cu`` and
-#: ``kernels/ysu_480.cu``, which is now a REFUSAL
-#: ceiling and nothing else: the column arrays live in a global workspace
-#: whose per-slot extent is the runtime ``nz``, so no array is sized by it.
-#: It sits at the dynamical core's own 256-level ceiling.  The floor is the
-#: launcher's own ``nz >= 4`` -- the counter-gradient and entrainment layers
-#: the scheme indexes need four levels to exist.
-YSU_VERTICAL_LEVEL_BOUNDS = (4, 256)
+#: YSU.  No ceiling: the column arrays live in a runtime workspace and a
+#: column deeper than the shipped ``YSU_KMAX`` (256) compiles its own
+#: (woof.core.ysu.ysu_level_defines).  The floor is the launcher's own
+#: ``nz >= 4`` -- the counter-gradient and entrainment layers the scheme
+#: indexes need four levels to exist.
+YSU_VERTICAL_LEVEL_BOUNDS = (4, None)
 #: Shin-Hong, the same pair for the same two reasons (``SHINHONG_KMAX`` is
 #: likewise only a refusal ceiling over a runtime-sized workspace, and the
 #: scheme shares YSU's column indexing).  Held as its own name rather than
 #: aliased to YSU's: the two kernels are separate translation units a future
-#: change could size differently.
+#: change could size differently.  The fork's Shin-Hong unit is compiled at 256.
 SHINHONG_VERTICAL_LEVEL_BOUNDS = (4, 256)
 #: MYJ (and MYJURB, its urban companion).  The ceiling is the ``MYJ_KMAX``
 #: refusal guard in ``kernels/myjpbl.cu`` / ``kernels/myjurb.cu``: since
@@ -174,14 +172,15 @@ BOULAC_VERTICAL_LEVEL_BOUNDS = (3, _PBL_DEEP_KMAX)
 #: exist: AI(2) and DZFI(KTE-1) are read on every column and the
 #: free-convection test compares THETAV(1) with THETAV(2) under KLPBL > 3.
 ACM2_VERTICAL_LEVEL_BOUNDS = (4, None)
-#: Kain-Fritsch.  ``KF_KMAX`` in ``kernels/kf.cu`` is the refusal ceiling;
-#: it sizes only the two stack-resident arrays ``tv_env`` and
+#: Kain-Fritsch.  ``KF_KMAX`` in ``kernels/kf.cu`` is the shipped (256)
+#: guard; it sizes only the two stack-resident arrays ``tv_env`` and
 #: ``positive_energy`` (2 x 4 x 256 = 2,048 B declared at 256, kept on the
 #: stack for bit-identity -- docs/kernel_local_memory_bounds.md section 9).
 #: Every other column array is in a runtime-``nz`` workspace.  The floor is
-#: the kernel's own ``nz >= 8`` refusal.
-KF_VERTICAL_LEVEL_BOUNDS = (8, 256)
-MSKF_VERTICAL_LEVEL_BOUNDS = (8, 256)
+#: the kernel's own ``nz >= 8`` refusal.  No ceiling: a deeper column compiles
+#: its own KF_KMAX / MSKF_KMAX (woof.core.kf, woof.core.mskf).
+KF_VERTICAL_LEVEL_BOUNDS = (8, None)
+MSKF_VERTICAL_LEVEL_BOUNDS = (8, None)
 # Grell-Freitas: the inversion-layer search clamps kend to ktf-8 and its
 # second-derivative stencil then reaches ktf-1, so a column shorter than 12
 # levels leaves no search window at all; the certified fixture ran nz=40 and
@@ -200,7 +199,7 @@ from woof.core.wsm6_constants import WSM5_VERTICAL_LEVEL_BOUNDS
 #: (the 256-level workspace ceiling).
 # Sedimentation uses adjacent level geometry; workspace is sized from nz.
 GSFCGCE4ICE_VERTICAL_LEVEL_BOUNDS = (2, None)
-THOMPSON_VERTICAL_LEVEL_BOUNDS = (2, 256)
+THOMPSON_VERTICAL_LEVEL_BOUNDS = (2, 1024)
 #: Aerosol-aware Thompson (mp_physics=28).  Identical to the classic
 #: Thompson bound and NOT a copy of a number: the mp=28 sedimentation
 #: translation unit declares the same ``THOMPSON_AA_KMAX_GENERIC 256``
@@ -211,9 +210,11 @@ THOMPSON_VERTICAL_LEVEL_BOUNDS = (2, 256)
 #: so the two cannot drift.  Held as its own name rather than aliased to
 #: THOMPSON_VERTICAL_LEVEL_BOUNDS because the two schemes' kernels are
 #: separate translation units that a future change could size differently.
-THOMPSON_AEROSOL_VERTICAL_LEVEL_BOUNDS = (2, 256)
-UDM_VERTICAL_LEVEL_BOUNDS = (2, 256)
-RCON_VERTICAL_LEVEL_BOUNDS = (2, 256)
+THOMPSON_AEROSOL_VERTICAL_LEVEL_BOUNDS = (2, 1024)
+#: UDM and RCON: 1024 since 3.0.18 -- above 256 levels their column arrays
+#: move to a device workspace (woof.core.column_workspace).
+UDM_VERTICAL_LEVEL_BOUNDS = (2, 1024)
+RCON_VERTICAL_LEVEL_BOUNDS = (2, 1024)
 MORRISON_VERTICAL_LEVEL_BOUNDS = (2, 256)
 MORRISON_AERO_VERTICAL_LEVEL_BOUNDS = (2, 256)
 NSSL2_VERTICAL_LEVEL_BOUNDS = (3, 256)
@@ -315,7 +316,45 @@ GD_VERTICAL_LEVEL_BOUNDS = (6, None)
 #: tier ``woof.core.acoustic`` compiles the implicit w''-phi'' solve at.
 #: Bound to the launcher's ladder by
 #: ``tests/test_acoustic_nz_tiers.py::test_the_contract_bound_is_the_launcher_bound``.
-ACOUSTIC_VERTICAL_LEVEL_BOUNDS = (1, 256)
+ACOUSTIC_VERTICAL_LEVEL_BOUNDS = (1, 1024)
+#: The opt-in level-parallel w''-phi'' solve (``WOOF_ACOUSTIC_KPAR=1``).  Its
+#: entry shares ``WPHI_MAX_LEV x 32`` floats, so the deeper acoustic tiers
+#: compile without it (woof.core.kernels.acoustic_deep_text).
+ACOUSTIC_KPAR_VERTICAL_LEVEL_BOUNDS = (1, 256)
+ACOUSTIC_KPAR_LABEL = "WOOF_ACOUSTIC_KPAR=1 (advance_w_phi_msf_kpar)"
+ACOUSTIC_KPAR_BREAKAGE = (
+    "its block shares 128 bytes a level, which past 256 levels is over the "
+    "48 KB (49,152 bytes) of shared memory CUDA allows a kernel.  Unset "
+    "WOOF_ACOUSTIC_KPAR to use the column solve.")
+
+
+def acoustic_kpar_requested() -> bool:
+    """Whether this process asks for the level-parallel solve; exact mode
+    never launches it."""
+    import os
+    from woof.wrf_exact import ENABLED
+    return os.environ.get("WOOF_ACOUSTIC_KPAR", "0") != "0" and not ENABLED
+
+
+#: Deepest column the level-parallel solve runs: its shared rows at the
+#: next acoustic tier (257 levels x 32 floats) are over 32 KB.
+ACOUSTIC_KPAR_RUNS_TO_LEVELS = 192
+
+
+def acoustic_kpar_notice(levels) -> str | None:
+    """The line for domains (``{grid_id: nz}``) that ask for the
+    level-parallel solve and run the column solve, or None."""
+    if not acoustic_kpar_requested():
+        return None
+    low, high = ACOUSTIC_KPAR_RUNS_TO_LEVELS, ACOUSTIC_KPAR_VERTICAL_LEVEL_BOUNDS[1]
+    deep = [f"d{int(g):02d} (nz={int(nz)})" for g, nz in sorted(levels.items())
+            if low < int(nz) <= high]
+    if not deep:
+        return None
+    return (f"{ACOUSTIC_KPAR_LABEL} is set, but {', '.join(deep)} uses the "
+            f"column kernel: past {low} levels the level-parallel kernel's "
+            "shared rows (32,896 bytes) are over the 32 KB of threadgroup "
+            "memory it is kept within on every device")
 
 RRTMGP_TOA_PRESSURE_PA = 1.005183574463
 WRF_LW_UPPER_DELTA_P_PA = 400.0
@@ -326,12 +365,12 @@ WRF_LW_UPPER_DELTA_P_PA = 400.0
 #: the old 128-layer cap, until 2026-10).  The radiation column is
 #: therefore ``nz`` plus WRF's above-model layers
 #: (:func:`rrtmgp_above_model_layer_counts`) at ANY model top -- up to
-#: 256 + nint(p_top / 400 Pa) longwave and 256 + 1 shortwave -- and the
+#: 1,024 + nint(p_top / 400 Pa) longwave and 1,024 + 1 shortwave -- and the
 #: bound that remains is the depth the solvers are validated and priced
 #: at, which is the dynamical core's own (``ACOUSTIC_VERTICAL_LEVEL_BOUNDS``).
 #: The local frame that grows with the column is priced per layer
 #: (``woof.core.preflight.RRTMGP_RTE_LAYER_FRAME``).
-MAX_RRTMGP_MODEL_LEVELS = 256
+MAX_RRTMGP_MODEL_LEVELS = ACOUSTIC_VERTICAL_LEVEL_BOUNDS[1]
 #: Legacy RRTMG longwave (ra_lw_physics = 4, ra_rrtmg_variant =
 #: "rrtmg_legacy") is bounded by the MODEL depth, not by a layer count.
 #: The engine's one per-thread column (``rlw_rtrn_march``'s
@@ -340,7 +379,7 @@ MAX_RRTMGP_MODEL_LEVELS = 256
 #: it holds whatever WRF builds; the ceiling is the dynamical core's own
 #: ``nz`` bound, and the radiation column may then carry WRF's 4 hPa
 #: buffer layers above the model top on top of it -- up to
-#: :func:`max_legacy_longwave_layers` ``(p_top)`` = 256 + nint(p_top/400 Pa)
+#: :func:`max_legacy_longwave_layers` ``(p_top)`` = 1,024 + nint(p_top/400 Pa)
 #: layers.  (Until 2026-10 this was a flat 128-layer
 #: ``MAX_LEGACY_LONGWAVE_LAYERS``, the then-fixed ``RLW_MAXLAY``.)
 MAX_LEGACY_LONGWAVE_MODEL_LEVELS = ACOUSTIC_VERTICAL_LEVEL_BOUNDS[1]
@@ -351,6 +390,60 @@ LEGACY_LONGWAVE_SHIPPED_LAYER_TIER = 128
 #: few depths a deployment uses share a handful of compiled units (and
 #: their NVRTC cache entries) rather than one per layer count.
 LEGACY_LONGWAVE_LAYER_TIER_STEP = 64
+#: Within MAX_RRTMGP_MODEL_LEVELS the remaining bound is the RRTMGP
+#: kernels' 32-bit (column, level, g-point) indices within one chunk
+#: (``woof.core.rrtmgp.check_index_extent``), which at the default
+#: 3,125-column chunk and the longwave table's 256 g-points is this many
+#: layers including the above-model cap.  Informational in the preflight
+#: receipt (no column the acoustic core admits reaches it); the solver
+#: refuses a chunk past it.  Bound to the solver's constants by
+#: ``tests/test_physics_vertical_preflight.py::test_the_rrtmgp_receipt_bound_is_the_solvers_index_bound``.
+RRTMGP_DEFAULT_CHUNK_INDEX_BOUND_LAYERS = 2683
+#: Radiation layers (cap included) the fast form of the RTE+RRTMGP solvers
+#: compiles at.  Its fused shortwave kernel shares 256 bytes a layer plus 88,
+#: and CUDA allows a kernel 49,152.  The bands are fixed in the source, so the
+#: g-point count does not move this; both fused kernels are in the one file,
+#: so it binds longwave and shortwave alike.
+MAX_RRTMGP_FAST_LAYERS = 191
+
+
+def rrtmgp_fast_layers_fit(layers: int) -> bool:
+    """Whether the fast form's file can compile at ``layers``.  The bound is
+    CUDA's, where one kernel over it fails the whole file.  Metal builds each
+    kernel alone, the host backend has no bound, and an AMD device's is larger
+    and unmeasured, so none of those is held to it.  ``cpu`` is: it only
+    checks a run meant for a card."""
+    return int(layers) <= MAX_RRTMGP_FAST_LAYERS or not _cuda_compiles_kernels()
+
+
+def _cuda_compiles_kernels() -> bool:
+    """Whether a run here compiles for CUDA, without installing a backend.
+
+    Once a facade is installed ``import cupy`` finds it, so with the variable
+    unset the installed backend answers, not ``requested``."""
+    import os
+
+    from woof import backend
+    named = os.environ.get(backend.ENV, "").strip()
+    name = backend.requested() if named else backend._active or backend.requested()
+    return name in ("cuda", "hip-nvidia", "cpu")
+
+
+def rrtmgp_fast_requested() -> str | None:
+    """The variable that asks for the RTE+RRTMGP fast form, or None."""
+    from woof.core import regional_speed
+    by = regional_speed.requested_by("GPUWM_RRTMG_FAST")
+    return None if by == regional_speed.BY_DEFAULT else by
+
+
+def rrtmgp_fast_layer_refusal(by: str, kind: str, layers: int) -> str:
+    """The one sentence the preflight and the launcher refuse with."""
+    return (f"{by}=1 with RTE+RRTMGP {kind} requires at most "
+            f"{MAX_RRTMGP_FAST_LAYERS} radiation layers, cap layers "
+            f"included, got {layers}: past that its fused shortwave kernel is "
+            "over the 48 KB (49,152 bytes) of shared memory CUDA allows a "
+            "kernel, and the solvers' file does not compile.  Set "
+            "GPUWM_RRTMG_FAST=0 to use the ordinary solvers.")
 MAX_LEGACY_SHORTWAVE_LAYERS = None  # runtime-sized workspace; no fixed SW layer ceiling
 
 
@@ -384,7 +477,11 @@ def rrtmgp_above_model_layer_counts(
         p_top: float, *,
         pressure_floor: float = RRTMGP_TOA_PRESSURE_PA,
 ) -> tuple[int, int]:
-    """Return WRF's RTE+RRTMGP ``(LW, SW)`` cap-layer counts."""
+    """Return WRF's RTE+RRTMGP ``(LW, SW)`` cap-layer counts.
+
+    LW takes at least SW's one closing layer, so a top above 200 Pa's height
+    does not leave the longwave column open (``woof.core.rrtmgp``).
+    """
 
     if (not math.isfinite(p_top) or not math.isfinite(pressure_floor)
             or p_top < 0.0 or pressure_floor <= 0.0):
@@ -393,7 +490,7 @@ def rrtmgp_above_model_layer_counts(
         return 0, 0
     lw = int(np.floor(p_top / WRF_LW_UPPER_DELTA_P_PA + 0.5))
     sw = int(0.5 * p_top >= pressure_floor)
-    return max(0, lw), sw
+    return max(lw, sw), sw
 
 
 def legacy_radiation_layer_counts(
@@ -410,9 +507,11 @@ def legacy_radiation_layer_counts(
         rounded += 1
     elif raw - rounded <= -0.5:
         rounded -= 1
-    # The runtime keeps one clear buffer layer above a top below 2 hPa,
-    # where the rounded 4-hPa extension is zero
-    # (woof.core.rrtmg_legacy_prep.compute_lw_nlayers).
+    # The runtime keeps one buffer layer above a top under 2 hPa, where the
+    # rounded 4-hPa extension is zero (woof.core.rrtmg_legacy_prep.
+    # compute_lw_nlayers); without it this count ran one short of the
+    # adapter's and a 128-level column under such a top passed the
+    # preflight that the longwave kernel then refused.
     return int(nz) + max(1, rounded), int(nz) + 1
 
 

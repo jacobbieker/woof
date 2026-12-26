@@ -51,7 +51,7 @@ template<class T> struct FArray {
 struct Arena {
     float *p; int used, stride;
     template<class T> KFDEV FArray<T> alloc(int lo, int hi) {
-        T *v = reinterpret_cast<T*>(p+used*stride); used += hi-lo+1;
+        T *v = reinterpret_cast<T*>(p+(long long)used*stride); used += hi-lo+1;
         return {v,lo,1,1,stride,0,0};
     }
 };
@@ -2420,8 +2420,59 @@ def cuda_image(path, source, architecture):
     return image
 
 
+#: OB2 (correct mode): module_cu_kfeta.F:2404-2431, 2691-2713 index TTAB/QSTAB/THE0K with IPTB/ITHTB unbounded; WRF
+#: prints a diagnostic at IPTB >= 220, <= 1, ITHTB >= 250, <= 1 and goes on.  Correct mode clamps both to the
+#: bounds that keep every read in its own table (IPTB 1..219, ITHTB 1..249).
+CORRECT_MODE_SOURCE = {
+    "OB2": tuple((f"{head} = (int({var}) + 1); // L{line}",
+                  f"{head} = kf_min(kf_max((int({var}) + 1), 1), {top}); // L{line}", 1)
+                 for head, var, top, lines in (("iptb", "tp", 219, (2406, 2693)), ("ithtb", "tth", 249, (2417, 2703)))
+                 for line in lines),
+}
+#: Exact mode (OB2 not applied): the upstream reads stay and each column whose reads leave the flat 110423-word
+#: buffer is counted in ``kf_oob``; run_packed refuses a nonzero count.  Reads that stay in the buffer but land in
+#: the wrong table (ITHTB > 250, IPTB 221..222) are WRF's own words and are not counted.
+OOB_GUARD = tuple((f"{head} = (int({var}) + 1); // L{line}",
+                   f"{head} = (int({var}) + 1); // L{line}\n    KF_OOB({test});", 1)
+                  for head, var, test, lines in (
+                      ("iptb", "tp", "iptb < -109999 || iptb >= 423", (2406, 2693)),
+                      ("ithtb", "tth", "((ithtb - 1) + (iptb - 1) * 250) < 0 || (55000 + ithtb + iptb * 250) >= 110423",
+                       (2417, 2703)))
+                  for line in lines)
+OOB_PRELUDE = """__device__ unsigned int kf_oob[1];
+#define KF_OOB(c) do { if (c) atomicAdd(kf_oob, 1u); } while (0)
+"""
+
+
+def cuda_source(corrections=()) -> str:
+    """CUDA_SOURCE for a run: OB2 applied (clamped indexes), or the exact text plus the out-of-buffer count."""
+    if "OB2" in corrections:
+        return _substitute(CUDA_SOURCE, CORRECT_MODE_SOURCE["OB2"])
+    return OOB_PRELUDE + _substitute(CUDA_SOURCE, OOB_GUARD)
+
+
+def _substitute(source, rows):
+    for old, new, count in rows:
+        if source.count(old) != count:
+            raise RuntimeError(f"kain_fritsch_v842: the OB2 text {old!r} occurs {source.count(old)} times, not {count}")
+        source = source.replace(old, new)
+    return source
+
+
+def check_table_overrun(module, corrections) -> None:
+    """Exact mode: refuse once a column's TTAB/QSTAB/THE0K read left the lookup buffer (OB2)."""
+    if "OB2" in corrections:
+        return
+    import cupy as cp
+    from .deferred_checks_v842 import defer, device_global
+    flag = device_global(module, "kf_oob", cp.uint32)
+    defer(flag, lambda n: f"Kain-Fritsch TPMIX2/TPMIX2DD read outside its {TABLE_WORDS}-word lookup buffer {n} "
+          "time(s) (module_cu_kfeta.F:2404-2431, 2691-2713); exact mode keeps the upstream read, correct mode "
+          "clamps the table indexes (OB2)", error=RuntimeError)
+
+
 @lru_cache(maxsize=None)
-def _module(device_id: int):
+def _module(device_id: int, corrections=()):
     """Compile the device backend for module_cu_kfeta.F:19-2982."""
     import cupy as cp
     from cupy.cuda import compiler
@@ -2430,7 +2481,7 @@ def _module(device_id: int):
         # options. That loses native subnormal ice tendencies (the strict
         # standalone witness has 7 differing words). Invoke the same NVRTC
         # compiler directly so --ftz=false reaches it without that override.
-        source = shared_math_source() + CUDA_SOURCE
+        source = shared_math_source() + cuda_source(corrections)
         architecture = _compilation_target(device_id, xp=cp)
         image_path = os.environ.get("MPAS_KF_CUDA_IMAGE")
         if image_path:
@@ -2443,10 +2494,10 @@ def _module(device_id: int):
         return module
 
 
-def _function(name):
+def _function(name, corrections=()):
     """Resolve a translated entry from module_cu_kfeta.F:19-2982."""
     import cupy as cp
-    return _module(cp.cuda.Device().id).get_function(name)
+    return _module(cp.cuda.Device().id, tuple(corrections)).get_function(name)
 
 
 def _device_buffer(array, shape, dtype, name):
@@ -2466,16 +2517,16 @@ def _packed_state(state, surface):
     return padded - 1, nc
 
 
-def build_tables(params):
+def build_tables(params, corrections=()):
     """MPAS-A v8.4.2 module_cu_kfeta.F:2855-2982; no host table path."""
     import cupy as cp
     _device_buffer(params, (len(PARAMETERS),), np.dtype("float32"), "params")
     tables = cp.empty(TABLE_WORDS, dtype=cp.float32)
-    _function("kf_tables_kernel")((1,), (1,), (tables, params))
+    _function("kf_tables_kernel", corrections)((1,), (1,), (tables, params))
     return tables
 
 
-def run_packed(fields, state, surface, active, params, flags, *, tables=None, work=None):
+def run_packed(fields, state, surface, active, params, flags, *, tables=None, work=None, corrections=()):
     """MPAS-A v8.4.2 module_cu_kfeta.F:19-361,364-2370.
 
     Execute CPS in place. All buffers, including configuration scalars, are
@@ -2495,15 +2546,17 @@ def run_packed(fields, state, surface, active, params, flags, *, tables=None, wo
     _device_buffer(flags, (len(FLAGS),), np.dtype("int32"), "flags")
     if nc == 0:
         return tables
+    corrections = tuple(corrections)
     if tables is None:
-        tables = build_tables(params)
+        tables = build_tables(params, corrections)
     _device_buffer(tables, (TABLE_WORDS,), np.dtype("float32"), "tables")
     shape = (WORKSPACE_ARRAYS * nz + 1, nc)
     if work is None:
         work = cp.empty(shape, dtype=cp.float32)
     _device_buffer(work, shape, np.dtype("float32"), "work")
-    _function("kf_cps_kernel")(((nc + 63) // 64,), (64,),
+    _function("kf_cps_kernel", corrections)(((nc + 63) // 64,), (64,),
         (np.int32(nz), np.int32(nc), fields, state, surface, active, params, flags, tables, work))
+    check_table_overrun(_module(cp.cuda.Device().id, corrections), corrections)
     return tables
 
 
@@ -2633,19 +2686,20 @@ def load_native_arguments(packet, device):
 
 
 def check_warm_rain(arguments, f_qi):
-    """Refuse the one case an install-built packet cannot cover; module_cu_kfeta.F:2277,2285.
+    """The warm_rain word KF reads; module_cu_kfeta.F:2277,2285.
 
-    Breakage it prevents: with no cloud-ice species (f_qi false, e.g. mp_kessler or microphysics
-    off) native KF reads a LOGICAL MPAS never sets, so a GPU run on an unmeasured word would
-    silently differ from native by whatever that memory held.
+    With cloud ice (f_qi true) the packet's word, which nothing reads.  With no cloud-ice species (f_qi false,
+    mp_kessler or microphysics off) and an install-built packet, native MPAS reads a driver-local LOGICAL it never
+    sets (mpas_atmphys_driver_convection.F:435,542), so no word matches native; the GPU then takes warm_rain =
+    .not. f_qi (.true.: warm rain only, the physical meaning, as WRF sets it for a scheme without ice) with one line.
+    Until 0.7.3 that case was refused; a measured packet word still wins (exact mode).
     """
+    word = int(arguments["warm_rain_word"])
     if arguments.get("warm_rain", "measured") == INSTALL_WARM_RAIN and not bool(f_qi):
-        raise RuntimeError(
-            "cu_kain_fritsch on hex-cuda with microphysics that carries no cloud ice (f_qi false): native "
-            "MPAS then reads its driver-local warm_rain, which it never sets (mpas_atmphys_driver_convection.F"
-            ":435,542), so no install-built word matches it; choose microphysics with ice (mp_wsm6, "
-            "mp_thompson), run convection on native-cpu (config_convection_backend='native-cpu'), or pass a "
-            "--physics-resources packet whose cu_kain_fritsch entry carries the measured word")
+        print("woof hex: cu_kain_fritsch with microphysics that carries no cloud ice: warm_rain = .true. (native "
+              "MPAS reads an unset local here, so this is not compared with native)", flush=True)
+        return 1
+    return word
 
 
 def bind_native_pools(provider, call):
@@ -2662,10 +2716,10 @@ def bind_native_pools(provider, call):
     cp = provider.cp
     scalars, constants = provider["scalar_state"], provider["constants"]
     arguments = provider.kain_fritsch_native_arguments
-    check_warm_rain(arguments, scalars["f_qi"])
+    warm_rain_word = check_warm_rain(arguments, scalars["f_qi"])
     params = cp.asarray(np.asarray([0, 0, 0, *(constants[name] for name in _NATIVE_CONSTANTS)],
                                    dtype=np.float32))
-    flags = cp.asarray(np.asarray([0, 0, 0, arguments["warm_rain_word"],
+    flags = cp.asarray(np.asarray([0, 0, 0, warm_rain_word,
                                   *(scalars[name] for name in FLAGS[4:])], dtype=np.int32))
     # LUTAB is saved native module state. Its four compiled constants are
     # immutable within this native session; retain the initialized device copy.
@@ -2680,6 +2734,16 @@ def bind_native_pools(provider, call):
                 "kain_fritsch": {"params": params, "flags": flags, "tables": tables}}
 
 
+def model_time_step(n_cu):
+    """The step number that makes the kernel's ``ktau % n_cu == 0`` run test pass, for a call the alarm chose.
+
+    The flags kernel hands the scheme ``ktau = step + 1`` (1 on the first step), and the scheme runs when ``ktau`` is
+    a multiple of ``n_cu``.  On a varying step that counts steps, not the convection interval, so the manager's
+    alarm (model time) is the test and this makes the scheme's own pass.
+    """
+    return max(int(n_cu) - 1, 0)
+
+
 def launch(call):
     """f4 SlotCall callback; mpas_atmphys_driver_convection.F:464-473,516-559.
 
@@ -2691,6 +2755,7 @@ def launch(call):
     driver declares but does not initialize it (F:435,542); no value is invented.
     """
     import cupy as cp
+    from .driver_v842 import MODEL_TIME_CONVECTION
     pools = call.pools
     config = pools["kain_fritsch"]
     params, flags = config["params"], config["flags"]
@@ -2703,9 +2768,13 @@ def launch(call):
     active = cp.empty(nc, cp.uint8)
     if nc:
         _function("kf_driver_flags_kernel")(((nc + 63) // 64,), (64,),
-            (np.float32(pools["dt_dyn"]), np.float32(call.dt), np.int32(call.itimestep),
+            (np.float32(pools["dt_dyn"]), np.float32(call.dt),
+             np.int32(model_time_step(pools["n_cu"]) if call.options.get(MODEL_TIME_CONVECTION)
+                      else call.itimestep),
              np.int32(pools["n_cu"]), params, flags, active, np.int32(nc)))
-        run_packed(fields, state, surface, active, params, flags, tables=config.get("tables"))
+        from .driver_v842 import slot_corrections
+        run_packed(fields, state, surface, active, params, flags, tables=config.get("tables"),
+                   corrections=slot_corrections(call, CORRECT_MODE_SOURCE))
         convection_to_MPAS(state, surface, pointers)
     # Activation is scratch in native; held rates/NCA/W0AVG are MPAS state.
     return active

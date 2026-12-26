@@ -1,5 +1,61 @@
 # Full-step local time stepping
 
+**Damping at class boundaries (default since 23 Dec 2026).** Where cells of two time steps meet, the acoustic
+divergence damping is left off the edges they share (`WOOF_HEX_LTS_INTERFACE_DAMPING=off`, the default). Every other edge, and
+every run with one step for all cells, keeps its words. `WOOF_HEX_LTS_INTERFACE_DAMPING=on` is the earlier scheme; it
+grows grid-scale noise at those boundaries near the model top, and a run that asks for it is told so at its start.
+
+The cause: the damping's strength is set per acoustic sub-step, and so is the balance the upper damping of vertical
+motion holds a column in, so the two steps hold two balances. Each time the fine side takes over the coarse cells' state,
+the damping reads the move between the balances as divergence and pushes the wind across the edge the same way.
+
+Theta noise (cell to cell, K rms, top five of 55 levels, fine side / coarse side of the boundary) after 24 h with full
+physics on a 240 to 60 km global mesh of 16,800 cells, steps of 75, 150 and 300 s:
+
+| | 75 / 150 s boundary | 150 / 300 s boundary | inside the 300 s cells |
+|---|---|---|---|
+| `on` (before) | 15.0 / 15.6 | 13.0 / 11.5 | 0.68 |
+| `off` (default) | 0.24 / 0.25 | 0.65 / 0.65 | 0.53 |
+| one step of 75 s, same cells | 0.22 / 0.22 | 0.49 / 0.48 | 0.49 |
+| one step of 300 s, same cells | 0.23 / 0.23 | 0.55 / 0.58 | 0.53 |
+
+The strongest wind reached 156 m/s with `on` and was 108 m/s at 24 h with `off` (109 m/s with one step). Global mean rain
+was 3.48 mm (3.46 mm) and 2 m temperature 289.12 K (289.11 K); dry mass held to about 1e-10. Coarse cells are noisier than
+at the short step because their step is long, with or without classes; what the 150 / 300 s boundary adds is 12 to 17 %, in
+the top five levels only.
+
+Runs whose mesh changes, `off`, full physics: a moving region (8 h, four moves) and an `[hex_amr]` run (4 h, one
+refinement) showed no jump at any boundary at a move or a refinement, and the edges a move left behind kept no noise of
+the scheme.
+
+The dynamics alone, 24 h:
+
+| | `on` | `off` | one step |
+|---|---|---|---|
+| 120 km mesh with one round fine region, 90 / 180 s | 19.2 / 18.9 | 0.26 / 0.26 | 0.25 / 0.25 |
+| 120 to 30 km, 90 / 180 s | 1.79 / 1.92 | 0.18 / 0.17 | 0.17 / 0.17 |
+| 120 to 30 km, 180 / 360 s | 0.24 / 0.28 | 0.23 / 0.22 | 0.26 / 0.26 |
+
+What the damping is there for did not come back at those edges: after 24 h on the 120 km mesh, grid-scale divergence and
+vertical wind there were within 3 % of the run with one step at levels 1 to 40 and 9 to 14 % higher at levels 40 to 55.
+All of this is one weather case, and nothing was compared with observations.
+
+**Checkpoints and receipts.** A checkpoint or moving carrier of a run with rate classes records the setting, and a resume
+continues with it whatever the default is, and says so when that is `on`. Asking by name for the other one is refused.
+A class checkpoint without the record is from before this default and continues with `on` unless the variable is set; a
+moving or `[hex_amr]` carrier of the MPAS suites without it takes the default; both say so. `mpas-lts-receipt.json` and the
+WOOF-physics forecast receipt hold `interface_damping` with the setting and where it came from.
+
+**Exact mode.** `--physics-mode exact` takes the same default. MPAS has no edges between two time steps, so there are no
+words to match there; an exact run with one step for all cells is unchanged.
+
+**Results from before this default.** Runs with rate classes before 23 Dec 2026 used `on`:
+- the moving-region and storm-following runs, and the tables further down this page, were judged on strongest wind and
+  mass. Their conservation, restart and stability results stand; they say nothing about noise near the model top.
+- the `[hex_amr]` tests (#1584, #1590, #1596) stand on word identity, restarts and decisions. The upper levels of the 4 h
+  run in #1590 were not checked.
+- `woof hex moving check --lts` runs without any divergence damping, so it never showed this noise.
+
 The full-step switch is separate from acoustic local time stepping. It defaults
 off. An enabled request defaults to `shadow`: the native fixed integrator still
 advances every column, and an instance-local observer records the actual

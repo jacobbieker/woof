@@ -33,6 +33,8 @@ import numpy as np
 
 from woof.verify.e3sm_ocean_merge_oracle import GCASE, NUTRIENTS, word_mismatches  # noqa: F401
 
+from .e3sm_oracle_io import uniform as _uniform
+
 FIXTURE_DIR = Path(__file__).resolve().parents[2] / "tests" / "data" / "oracles" / "e3sm_ocean_coupling"
 
 #: the float32 rounding of mpas_constants' default-real ``gravity = 9.80616``
@@ -74,11 +76,6 @@ EXPORT_DIMS = ("index_avgTemperatureSurfaceValue", "index_avgSalinitySurfaceValu
                "index_avgSurfaceVelocityMeridional", "index_avgSSHGradientZonal", "index_avgSSHGradientMeridional")
 
 _POOLS = {"configs": 1, "packages": 2, "mesh": 3, "forcing": 4, "state": 5}
-
-
-def _uniform(rng, low: float, high: float, n) -> np.ndarray:
-    """``rng.random`` scaled with separate numpy operations (no contraction)."""
-    return (rng.random(n) * (high - low)) + low
 
 
 def _spec(name, *, lsize=23, halo=3, wav="none", nutrients=False, one_way=False, glc_nzoc=0, n_glc_z=0,

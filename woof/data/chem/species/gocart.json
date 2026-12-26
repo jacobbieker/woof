@@ -27,7 +27,8 @@
         "drydep.wesely",
         "mixing.vertmx",
         "emission.radm2",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -36,6 +37,20 @@
           "weight": 56192051946.430244,
           "vertical": "surface",
           "provenance": "EDGAR v8.1 SO2 total flux, kg m-2 s-1 to WRF emis_ant mol km-2 hr-1 (emissions_driver.F:1601-1603)"
+        },
+        {
+          "source": "synthetic-anthro",
+          "field": "so2",
+          "weight": 56192051946.430244,
+          "vertical": "surface",
+          "provenance": "SO2 flux of WOOF's synthetic urban-plume fallback (synthetic-anthro, woof.chem_inventory_frames), kg m-2 s-1 to WRF emis_ant mol km-2 hr-1 (emissions_driver.F:1601-1603)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "so2",
+          "weight": 56192051946.430244,
+          "vertical": "surface",
+          "provenance": "CAMS-REG-ANT SO2 (SOx as SO2) total flux, kg m-2 s-1 to WRF emis_ant mol km-2 hr-1 (emissions_driver.F:1601-1603)"
         },
         {
           "source": "edgar-v81",
@@ -50,6 +65,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_so2 (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_so2",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_so2 (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [
@@ -124,6 +146,11 @@
         "chem.radm2": [
           "radm2",
           "radm2sorg"
+        ],
+        "convection.grell": [
+          "radm2",
+          "radm2sorg",
+          "gocart_simple"
         ]
       }
     },
@@ -154,7 +181,8 @@
         "emission.radm2",
         "drydep.wesely",
         "chem.radm2",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [
@@ -297,6 +325,11 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg"
+        ],
+        "convection.grell": [
+          "radm2",
+          "radm2sorg",
+          "gocart_simple"
         ]
       }
     },
@@ -316,7 +349,8 @@
       "molar_mass_g_mol": 62.13,
       "processes": [
         "chem.sulfur",
-        "mixing.vertmx"
+        "mixing.vertmx",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [
@@ -340,7 +374,12 @@
       "mp_coupling": null,
       "exclusive_group": null,
       "provenance": "registry.chem:3610 row dms; default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; no emission until a DMS seawater source row exists (dmsemis_opt refused); ddvel(dms) = 0 for GOCART_SIMPLE (chem/module_dep_simple.F:437)",
-      "sulfur_role": "dms"
+      "sulfur_role": "dms",
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple"
+        ]
+      }
     },
     {
       "name": "msa",
@@ -359,7 +398,8 @@
       "processes": [
         "chem.sulfur",
         "drydep.gocart",
-        "mixing.vertmx"
+        "mixing.vertmx",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [
@@ -397,7 +437,12 @@
       "mp_coupling": null,
       "exclusive_group": null,
       "provenance": "registry.chem:3610 row msa; default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; aerosol deposition velocity (chem/module_gocart_drydep.F:117)",
-      "sulfur_role": "msa"
+      "sulfur_role": "msa",
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple"
+        ]
+      }
     },
     {
       "name": "p25",
@@ -407,19 +452,44 @@
       "phase": "aerosol",
       "family": "pm_other",
       "sets": [
-        "gocart_simple"
+        "gocart_simple",
+        "anthro_pm"
       ],
       "transported": true,
       "floor": 1e-16,
       "default_inflow": 1.0,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.inventory",
         "drydep.gocart",
         "mixing.vertmx",
         "wetdep.ls",
-        "optics.gocart"
+        "optics.gocart",
+        "convection.grell"
       ],
-      "emissions": [],
+      "emissions": [
+        {
+          "source": "edgar-v81",
+          "field": "pm25_unspeciated",
+          "weight": 1.0,
+          "vertical": "surface",
+          "provenance": "max(pm25 - bc - 1.8 oc, 0) of the EDGAR v8.1 AP 2022 totals in ug m-2 s-1 (woof/data/chem/speciation/gocart.v1.json), WRF emis_ant e_pm_25 into p25 (emissions_driver.F:1608-1610)"
+        },
+        {
+          "source": "synthetic-anthro",
+          "field": "pm25_unspeciated",
+          "weight": 1.0,
+          "vertical": "surface",
+          "provenance": "max(pm25 - bc - 1.8 oc, 0) of WOOF's synthetic urban-plume fallback (synthetic-anthro, woof.chem_inventory_frames) in ug m-2 s-1 (woof/data/chem/speciation/gocart.v1.json), WRF emis_ant e_pm_25 into p25 (emissions_driver.F:1608-1610)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "pm25_unspeciated",
+          "weight": 1.0,
+          "vertical": "surface",
+          "provenance": "max(pm25 - bc - 1.8 oc, 0) of the CAMS-REG-ANT yearly totals (no BC/OC in CAMS-REG, so bc = oc = 0) in ug m-2 s-1 (woof/data/chem/speciation/gocart.v1.json), WRF emis_ant e_pm_25 into p25 (emissions_driver.F:1608-1610)"
+        }
+      ],
       "boundary": [],
       "drydep": {
         "scheme": "gocart_aerosol"
@@ -442,7 +512,12 @@
       },
       "mp_coupling": null,
       "exclusive_group": null,
-      "provenance": "registry.chem:3610; default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; wetdep_ls_alpha: chem/module_wetdep_ls.F:39-46 (chem_opt >= 300) (0.5); no inventory row yet (unspeciated PM needs PM minus BC and OC)"
+      "provenance": "registry.chem:3610; default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; wetdep_ls_alpha: chem/module_wetdep_ls.F:39-46 (chem_opt >= 300) (0.5); anthropogenic emission: the GOCART split of an annual inventory's PM (speciation/gocart.v1.json) through emission.inventory, WRF-Chem's emiss_opt = 6 block; also in the key-free anthro_pm set",
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple"
+        ]
+      }
     },
     {
       "name": "p10",
@@ -452,19 +527,44 @@
       "phase": "aerosol",
       "family": "pm_other",
       "sets": [
-        "gocart_simple"
+        "gocart_simple",
+        "anthro_pm"
       ],
       "transported": true,
       "floor": 1e-16,
       "default_inflow": 1e-12,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.inventory",
         "drydep.gocart",
         "mixing.vertmx",
         "wetdep.ls",
-        "optics.gocart"
+        "optics.gocart",
+        "convection.grell"
       ],
-      "emissions": [],
+      "emissions": [
+        {
+          "source": "edgar-v81",
+          "field": "pm10_coarse",
+          "weight": 1.0,
+          "vertical": "surface",
+          "provenance": "max(pm10 - pm25, 0) of the EDGAR v8.1 AP 2022 totals in ug m-2 s-1 (woof/data/chem/speciation/gocart.v1.json), WRF emis_ant e_pm_10 into p10 (emissions_driver.F:1611-1613)"
+        },
+        {
+          "source": "synthetic-anthro",
+          "field": "pm10_coarse",
+          "weight": 1.0,
+          "vertical": "surface",
+          "provenance": "max(pm10 - pm25, 0) of WOOF's synthetic urban-plume fallback (synthetic-anthro, woof.chem_inventory_frames) in ug m-2 s-1 (woof/data/chem/speciation/gocart.v1.json), WRF emis_ant e_pm_10 into p10 (emissions_driver.F:1611-1613)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "pm10_coarse",
+          "weight": 1.0,
+          "vertical": "surface",
+          "provenance": "max(pm10 - pm25, 0) of the CAMS-REG-ANT yearly totals (no BC/OC in CAMS-REG, so bc = oc = 0) in ug m-2 s-1 (woof/data/chem/speciation/gocart.v1.json), WRF emis_ant e_pm_10 into p10 (emissions_driver.F:1611-1613)"
+        }
+      ],
       "boundary": [],
       "drydep": {
         "scheme": "gocart_aerosol"
@@ -475,7 +575,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "provenance": "registry.chem:3610; default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; wetdep_ls_alpha: chem/module_wetdep_ls.F:39-46 (chem_opt >= 300) (0.5); no inventory row yet (unspeciated PM needs PM minus BC and OC)"
+      "provenance": "registry.chem:3610; default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; wetdep_ls_alpha: chem/module_wetdep_ls.F:39-46 (chem_opt >= 300) (0.5); anthropogenic emission: the GOCART split of an annual inventory's PM (speciation/gocart.v1.json) through emission.inventory, WRF-Chem's emiss_opt = 6 block; also in the key-free anthro_pm set",
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple"
+        ]
+      }
     },
     {
       "name": "bc1",
@@ -498,7 +603,8 @@
         "aging.gocart",
         "drydep.gocart",
         "mixing.vertmx",
-        "optics.gocart"
+        "optics.gocart",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -507,6 +613,13 @@
           "weight": 1000000000.0,
           "vertical": "surface",
           "provenance": "EDGAR v8.1 BC total flux, kg m-2 s-1 to ug m-2 s-1 (emissions_driver.F:1604-1605)"
+        },
+        {
+          "source": "synthetic-anthro",
+          "field": "bc",
+          "weight": 1000000000.0,
+          "vertical": "surface",
+          "provenance": "BC flux of WOOF's synthetic urban-plume fallback (synthetic-anthro, woof.chem_inventory_frames), kg m-2 s-1 to ug m-2 s-1 (emissions_driver.F:1604-1605)"
         }
       ],
       "boundary": [
@@ -589,7 +702,12 @@
       },
       "mp_coupling": null,
       "exclusive_group": null,
-      "provenance": "registry.chem:3610; default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; wetdep_ls_alpha: chem/module_wetdep_ls.F:39-46 (chem_opt >= 300) (bc1 skipped); all anthropogenic BC enters bc1 (emissions_driver.F:1604-1605); chem/module_gocart_aerosols.F:155 (r1 = 4.63D-6 s-1, 2.5 d) and :70 (oc2 += 8*dBC2)"
+      "provenance": "registry.chem:3610; default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; wetdep_ls_alpha: chem/module_wetdep_ls.F:39-46 (chem_opt >= 300) (bc1 skipped); all anthropogenic BC enters bc1 (emissions_driver.F:1604-1605); chem/module_gocart_aerosols.F:155 (r1 = 4.63D-6 s-1, 2.5 d) and :70 (oc2 += 8*dBC2)",
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple"
+        ]
+      }
     },
     {
       "name": "bc2",
@@ -612,7 +730,8 @@
         "drydep.gocart",
         "mixing.vertmx",
         "wetdep.ls",
-        "optics.gocart"
+        "optics.gocart",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [
@@ -686,7 +805,12 @@
       },
       "mp_coupling": null,
       "exclusive_group": null,
-      "provenance": "registry.chem:3610; default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; wetdep_ls_alpha: chem/module_wetdep_ls.F:39-46 (chem_opt >= 300) (0.8)"
+      "provenance": "registry.chem:3610; default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; wetdep_ls_alpha: chem/module_wetdep_ls.F:39-46 (chem_opt >= 300) (0.8)",
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple"
+        ]
+      }
     },
     {
       "name": "oc1",
@@ -709,7 +833,8 @@
         "aging.gocart",
         "drydep.gocart",
         "mixing.vertmx",
-        "optics.gocart"
+        "optics.gocart",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -718,6 +843,13 @@
           "weight": 1000000000.0,
           "vertical": "surface",
           "provenance": "EDGAR v8.1 OC total flux (carbon mass), kg m-2 s-1 to ug m-2 s-1 (emissions_driver.F:1606-1607)"
+        },
+        {
+          "source": "synthetic-anthro",
+          "field": "oc",
+          "weight": 1000000000.0,
+          "vertical": "surface",
+          "provenance": "OC flux (carbon mass) of WOOF's synthetic urban-plume fallback (synthetic-anthro, woof.chem_inventory_frames), kg m-2 s-1 to ug m-2 s-1 (emissions_driver.F:1606-1607)"
         }
       ],
       "boundary": [
@@ -796,7 +928,12 @@
       },
       "mp_coupling": null,
       "exclusive_group": null,
-      "provenance": "registry.chem:3610 (WRF's long name says Black Carbon, a Registry typo); default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; wetdep_ls_alpha: chem/module_wetdep_ls.F:39-46 (chem_opt >= 300) (oc1 skipped); chem/module_gocart_aerosols.F:155 (r1 = 4.63D-6 s-1, 2.5 d) and :70 (oc2 += 8*dBC2)"
+      "provenance": "registry.chem:3610 (WRF's long name says Black Carbon, a Registry typo); default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; wetdep_ls_alpha: chem/module_wetdep_ls.F:39-46 (chem_opt >= 300) (oc1 skipped); chem/module_gocart_aerosols.F:155 (r1 = 4.63D-6 s-1, 2.5 d) and :70 (oc2 += 8*dBC2)",
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple"
+        ]
+      }
     },
     {
       "name": "oc2",
@@ -820,7 +957,8 @@
         "mixing.vertmx",
         "wetdep.ls",
         "optics.gocart",
-        "coupling.thompson"
+        "coupling.thompson",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [
@@ -903,7 +1041,12 @@
         "mass_basis": "NOAA GSL get_niwfa uses MERRA organic matter; WRF-Chem OC is carbon, so restore the 1.8 particulate organic matter factor before number diagnosis."
       },
       "exclusive_group": null,
-      "provenance": "registry.chem:3610; default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; wetdep_ls_alpha: chem/module_wetdep_ls.F:39-46 (chem_opt >= 300) (0.8)"
+      "provenance": "registry.chem:3610; default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; wetdep_ls_alpha: chem/module_wetdep_ls.F:39-46 (chem_opt >= 300) (0.8)",
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple"
+        ]
+      }
     },
     {
       "name": "dust_1",
@@ -929,7 +1072,8 @@
         "mixing.vertmx",
         "wetdep.ls",
         "optics.gocart",
-        "coupling.thompson"
+        "coupling.thompson",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [
@@ -1031,6 +1175,12 @@
         "afwa_distr": 0.1074,
         "afwa_vis_coefficient": 1.47e-06,
         "from": "phys/module_data_gocart_dust.F:20-21, :28; chem/chemics_init.F:1742; chem/module_gocart_dust_afwa.F:357-361"
+      },
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple",
+          "dust"
+        ]
       }
     },
     {
@@ -1057,7 +1207,8 @@
         "mixing.vertmx",
         "wetdep.ls",
         "optics.gocart",
-        "coupling.thompson"
+        "coupling.thompson",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [
@@ -1151,6 +1302,12 @@
         "afwa_distr": 0.1012,
         "afwa_vis_coefficient": 7.877e-07,
         "from": "phys/module_data_gocart_dust.F:20-21, :28; chem/chemics_init.F:1742; chem/module_gocart_dust_afwa.F:357-361"
+      },
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple",
+          "dust"
+        ]
       }
     },
     {
@@ -1177,7 +1334,8 @@
         "mixing.vertmx",
         "wetdep.ls",
         "optics.gocart",
-        "coupling.thompson"
+        "coupling.thompson",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [
@@ -1271,6 +1429,12 @@
         "afwa_distr": 0.2078,
         "afwa_vis_coefficient": 4.623e-07,
         "from": "phys/module_data_gocart_dust.F:20-21, :28; chem/chemics_init.F:1742; chem/module_gocart_dust_afwa.F:357-361"
+      },
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple",
+          "dust"
+        ]
       }
     },
     {
@@ -1297,7 +1461,8 @@
         "mixing.vertmx",
         "wetdep.ls",
         "optics.gocart",
-        "coupling.thompson"
+        "coupling.thompson",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [
@@ -1391,6 +1556,12 @@
         "afwa_distr": 0.4817,
         "afwa_vis_coefficient": 2.429e-07,
         "from": "phys/module_data_gocart_dust.F:20-21, :28; chem/chemics_init.F:1742; chem/module_gocart_dust_afwa.F:357-361"
+      },
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple",
+          "dust"
+        ]
       }
     },
     {
@@ -1417,7 +1588,8 @@
         "mixing.vertmx",
         "wetdep.ls",
         "optics.gocart",
-        "coupling.thompson"
+        "coupling.thompson",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [
@@ -1511,6 +1683,12 @@
         "afwa_distr": 0.1019,
         "afwa_vis_coefficient": 1.387e-07,
         "from": "phys/module_data_gocart_dust.F:20-21, :28; chem/chemics_init.F:1742; chem/module_gocart_dust_afwa.F:357-361"
+      },
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple",
+          "dust"
+        ]
       }
     },
     {
@@ -1536,7 +1714,8 @@
         "mixing.vertmx",
         "wetdep.ls",
         "optics.gocart",
-        "coupling.thompson"
+        "coupling.thompson",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [
@@ -1635,6 +1814,11 @@
         "r_lo_um": 0.1,
         "r_hi_um": 0.5,
         "from": "chem/module_data_gocart_seas.F:2-3"
+      },
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple"
+        ]
       }
     },
     {
@@ -1660,7 +1844,8 @@
         "mixing.vertmx",
         "wetdep.ls",
         "optics.gocart",
-        "coupling.thompson"
+        "coupling.thompson",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [
@@ -1751,6 +1936,11 @@
         "r_lo_um": 0.5,
         "r_hi_um": 1.5,
         "from": "chem/module_data_gocart_seas.F:2-3"
+      },
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple"
+        ]
       }
     },
     {
@@ -1776,7 +1966,8 @@
         "mixing.vertmx",
         "wetdep.ls",
         "optics.gocart",
-        "coupling.thompson"
+        "coupling.thompson",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [
@@ -1871,6 +2062,11 @@
         "r_lo_um": 1.5,
         "r_hi_um": 5.0,
         "from": "chem/module_data_gocart_seas.F:2-3"
+      },
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple"
+        ]
       }
     },
     {
@@ -1896,7 +2092,8 @@
         "mixing.vertmx",
         "wetdep.ls",
         "optics.gocart",
-        "coupling.thompson"
+        "coupling.thompson",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [
@@ -1987,6 +2184,11 @@
         "r_lo_um": 5.0,
         "r_hi_um": 10.0,
         "from": "chem/module_data_gocart_seas.F:2-3"
+      },
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple"
+        ]
       }
     }
   ]

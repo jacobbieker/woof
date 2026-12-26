@@ -56,6 +56,7 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 
 from woof.backend.scratch import scratch_empty
+from .pinned_array import PinnedDeviceArray
 from .cuda_backend.containers import DeviceAtmosphere, TransferStats
 from .cuda_regional_v841 import (
     CudaRegionalKernels,
@@ -782,9 +783,14 @@ def regional_padded_context_v841(
 #: state array's garbage column after the health gate reads it would write
 #: the default pool over ``rho_zz``'s unit pool between the commit and the
 #: next ``begin_step`` -- the same breakage ``release_unit_pool`` records.
+#:
+#: The sixth member is ``woof.hex.cuda_winds_cell_v841``: the preparation's wind reconstruction with its
+#: sealed-geometry check made once per cell, launched in its place on the same arguments, so it is managed as
+#: the preparation is.
 SELF_MANAGED_GARBAGE_MODULES: frozenset[str] = frozenset(
     {
         "hexcore.cuda_physics_prep_v841",
+        "hexcore.cuda_winds_cell_v841",
         "hexcore.cuda_physics_v841",
         "hexcore.cuda_gwdo_v841",
         "hexcore.cuda_arwen_physics_v841",
@@ -1114,12 +1120,20 @@ class PaddedRegionalDrivingState(DeviceRegionalDrivingState):
     ``lbc_rho`` is 0 there and ``zz`` is 1.
     """
 
+    # The step reads u, ru, rho_zz, rtheta_m and scalars. These other fields
+    # are needed to form the next interval or answer an explicit field query.
+    _cold_fields = ("rho_edge", "w", "rho", "theta")
+    # Both padded derivations allocate on the support they actually use.
+    _retain_rho_edge_template = False
+
     def __init__(self, *args: Any, garbage_cell: int, garbage_edge: int, **kwargs: Any) -> None:
         self._garbage_cell = int(garbage_cell)
         self._garbage_edge = int(garbage_edge)
         # Device index sets of the boundary support (compact_to_boundary); None keeps the full-extent pool.
         self._support: dict[str, Any] | None = None
         self._derive_support: dict[str, Any] | None = None
+        self._host_geometry = os.environ.get("WOOF_HEX_LBC_HOST_GEOMETRY") == "1"
+        self._host_fields = os.environ.get("WOOF_HEX_LBC_HOST_FIELDS") == "1"
         super().__init__(*args, **kwargs)
         # _derive makes the zeros it needs; holding a full-extent edge array of zeros for the run bought nothing.
         self._rho_edge_zero = None
@@ -1176,7 +1190,7 @@ class PaddedRegionalDrivingState(DeviceRegionalDrivingState):
         local[derive_cells] = cp.arange(n_derive, dtype=cp.int32)
         coe_local = cp.where(valid_se, local[cp.where(valid_se, coe_se, 0)], cp.int32(n_derive))
         zz = self._zz.reshape(-1)[: self.nlev * self.ncells].reshape(self.nlev, self.ncells)
-        self._derive_support = {
+        geometry = {
             "n": n_derive,
             "cells_host": cp.asnumpy(derive_cells),
             "edges_host": cp.asnumpy(edges),
@@ -1184,6 +1198,16 @@ class PaddedRegionalDrivingState(DeviceRegionalDrivingState):
             "zz": cp.ascontiguousarray(zz[:, derive_cells]),
             "support_in_derive": cp.ascontiguousarray(local[cells]),
         }
+        if self._host_geometry:
+            from . import time_ledger
+
+            host_bytes = 0
+            for name in ("cells_on_edge", "zz", "support_in_derive"):
+                pinned = PinnedDeviceArray(geometry[name])
+                geometry[name] = pinned
+                host_bytes += pinned.nbytes
+            time_ledger.emit("prep.native.lbc_host.geometry", attrs={"host_bytes": host_bytes})
+        self._derive_support = geometry
 
     def _support_index(self, name: str) -> Any:
         assert self._support is not None
@@ -1236,8 +1260,19 @@ class PaddedRegionalDrivingState(DeviceRegionalDrivingState):
         # do not add to the admission peak.
         self._drop_tend_expanded()
         super().advance(when)
+        if self._host_fields:
+            from . import time_ledger
 
-    def tendency(self, name: str) -> Any:
+            host_bytes = 0
+            for table in (self._state, self._tend):
+                assert table is not None
+                for name in self._cold_fields:
+                    pinned = PinnedDeviceArray(table[name])
+                    table[name] = pinned
+                    host_bytes += pinned.nbytes
+            time_ledger.emit("prep.native.lbc_host.fields", attrs={"host_bytes": host_bytes})
+
+    def tendency(self, name: str, out: Any = None) -> Any:
         """The interval tendency at full extent.  Read-only: with the cache on,
         every stage of the interval gets the same array.
 
@@ -1250,6 +1285,8 @@ class PaddedRegionalDrivingState(DeviceRegionalDrivingState):
         copies).
         """
         compact = super().tendency(name)
+        if out is not None:
+            return self._expand(name, compact, out=out)
         if self._support is None or self._tend_cache_bytes <= 0:
             return self._expand(name, compact)
         held = self._tend_expanded.get(name)
@@ -1286,17 +1323,12 @@ class PaddedRegionalDrivingState(DeviceRegionalDrivingState):
     # same order of operations: the same words at every support element.  WOOF_HEX_REGIONAL_RING_LBC=0 restores the
     # full-extent derivation for A/B.
 
-    def _missing_scalar_on_derive(self, index: int) -> Any:
-        """``_missing_scalar`` on the derivation support: the held tendency on the boundary support, 0.0 elsewhere."""
+    def _fill_missing_scalar_on_derive(self, index: int, support_in_derive: Any, out: Any) -> None:
+        """Write the held boundary tendency and zero all other derivation cells."""
 
-        import cupy as cp
-
-        ds = self._derive_support
-        assert ds is not None
-        out = cp.zeros((self.nlev, ds["n"]), dtype=cp.float32)
+        out.fill(0)
         if self._tend_scalars is not None:
-            out[:, ds["support_in_derive"]] = self._tend_scalars[index]
-        return out
+            out[:, support_in_derive] = self._tend_scalars[index]
 
     def _derive_on_support(self, admitted: LbcFile) -> tuple[dict[str, Any], Any]:
         import cupy as cp
@@ -1305,8 +1337,13 @@ class PaddedRegionalDrivingState(DeviceRegionalDrivingState):
         assert ds is not None
         n_derive = int(ds["n"])
         n_edges = int(ds["edges_host"].size)
+        geometry = ds
+        if self._host_geometry:
+            geometry = {name: ds[name].upload() for name in
+                        ("cells_on_edge", "zz", "support_in_derive")}
+        keep = geometry["support_in_derive"]
 
-        def upload(name: str, rows: np.ndarray, extent: int) -> Any:
+        def upload(name: str, rows: np.ndarray, extent: int, out: Any = None) -> Any:
             host = np.asarray(admitted.fields[name])
             count = int(host.shape[0])
             if count + 1 != extent:
@@ -1316,18 +1353,23 @@ class PaddedRegionalDrivingState(DeviceRegionalDrivingState):
             inside = rows < count
             picked = np.zeros((int(rows.size), int(host.shape[1])), dtype=np.float32)
             picked[inside] = np.asarray(host[rows[inside]], dtype=np.float32)
-            return cp.ascontiguousarray(cp.asarray(picked).T)
+            slab = cp.asarray(picked).T
+            if out is None:
+                return cp.ascontiguousarray(slab)
+            out[...] = slab
+            return out
 
         cells, edges = ds["cells_host"], ds["edges_host"]
         u = upload("lbc_u", edges, self.nedges)
         w = upload("lbc_w", cells, self.ncells)
         rho = upload("lbc_rho", cells, self.ncells)
         theta = upload("lbc_theta", cells, self.ncells)
-        scalars = cp.ascontiguousarray(
-            cp.stack([upload(name, cells, self.ncells) if name in admitted.fields
-                      else self._missing_scalar_on_derive(j)
-                      for j, name in enumerate(self._scalar_names)], axis=0)
-        )
+        scalars = cp.empty((len(self._scalar_names), self.nlev, n_derive), dtype=cp.float32)
+        for index, name in enumerate(self._scalar_names):
+            if name in admitted.fields:
+                upload(name, cells, self.ncells, scalars[index])
+            else:
+                self._fill_missing_scalar_on_derive(index, keep, scalars[index])
         qv = cp.ascontiguousarray(scalars[0])
         rho_zz = cp.empty((self.nlev, n_derive), dtype=cp.float32)
         rtheta_m = cp.empty((self.nlev, n_derive), dtype=cp.float32)
@@ -1336,7 +1378,7 @@ class PaddedRegionalDrivingState(DeviceRegionalDrivingState):
             self.nlev * n_derive,
             (
                 np.int32(self.nlev * n_derive), np.float32(RVORD_F32),
-                ds["zz"], rho, theta, qv, rho_zz, rtheta_m,
+                geometry["zz"], rho, theta, qv, rho_zz, rtheta_m,
             ),
         )
         rho_edge = cp.zeros((self.nlev, n_edges), dtype=cp.float32)
@@ -1346,12 +1388,10 @@ class PaddedRegionalDrivingState(DeviceRegionalDrivingState):
             n_edges,
             (
                 np.int32(self.nlev), np.int32(n_derive),
-                np.int32(n_edges), ds["cells_on_edge"], rho_zz, u,
+                np.int32(n_edges), geometry["cells_on_edge"], rho_zz, u,
                 rho_edge, ru,
             ),
         )
-        keep = ds["support_in_derive"]
-
         def on_support(values: Any) -> Any:
             return cp.ascontiguousarray(values[..., keep])
 
@@ -1364,14 +1404,15 @@ class PaddedRegionalDrivingState(DeviceRegionalDrivingState):
     def _derive_full(self, admitted: LbcFile) -> tuple[dict[str, Any], Any]:
         import cupy as cp
 
-        def upload(name: str) -> Any:
+        def upload(name: str, padded: Any = None) -> Any:
             # The file slab (element, level) goes to the card as stored; the (level, element) transpose and
             # the garbage column at 0.0 are written there.  THE COST THIS REMOVES (mv3km, RTX PRO 6000,
             # 2026-10-28): the strided host transpose plus padding of 17 slabs took about 1.3 s of one core
             # per boundary admission (2.6 s of the first step) while the card waited.  Same words.
             slab = cp.asarray(np.ascontiguousarray(admitted.fields[name], dtype=np.float32))
             count = slab.shape[0]
-            padded = cp.empty((slab.shape[1], count + 1), dtype=cp.float32)
+            if padded is None:
+                padded = cp.empty((slab.shape[1], count + 1), dtype=cp.float32)
             padded[:, count] = 0.0
             padded[:, :count] = slab.T
             return padded
@@ -1380,10 +1421,12 @@ class PaddedRegionalDrivingState(DeviceRegionalDrivingState):
         w = upload("lbc_w")
         rho = upload("lbc_rho")
         theta = upload("lbc_theta")
-        scalars = cp.ascontiguousarray(
-            cp.stack([upload(name) if name in admitted.fields else self._missing_scalar(j)
-                      for j,name in enumerate(self._scalar_names)], axis=0)
-        )
+        scalars = cp.empty((len(self._scalar_names), *self._cell_shape), dtype=cp.float32)
+        for index, name in enumerate(self._scalar_names):
+            if name in admitted.fields:
+                upload(name, scalars[index])
+            else:
+                scalars[index] = self._missing_scalar(index)
         qv = cp.ascontiguousarray(scalars[0])
         rho_zz = cp.empty(self._cell_shape, dtype=cp.float32)
         rtheta_m = cp.empty(self._cell_shape, dtype=cp.float32)
@@ -1420,6 +1463,20 @@ class PaddedRegionalDrivingState(DeviceRegionalDrivingState):
 # ---------------------------------------------------------------------------
 
 
+def fast_regional_acoustic_enabled(driver: Any) -> bool:
+    """Enable the regional acoustic path for an untapped single-card step."""
+    if os.environ.get("WOOF_HEX_FAST_REGIONAL_ACOUSTIC") != "1":
+        return False
+    from .numerics import is_strict
+
+    return (
+        driver.regional_v841 is not None
+        and driver.halo_exchanger_v841 is None
+        and not getattr(driver, "lts_acoustic_tapped", False)
+        and not is_strict()
+    )
+
+
 def advance_acoustic_step_regional_cuda_v841(
     runtime: "CudaRegionalRuntimeV841",
     mesh: Any,
@@ -1436,6 +1493,8 @@ def advance_acoustic_step_regional_cuda_v841(
     gravity: float = 9.80616,
     rgas: float = 287.0,
     cp_dry: float = 1004.5,
+    fused_damp: tuple[Any, Any, float, int] | None = None,
+    fused_column: bool = False,
 ) -> Any:
     """One regional acoustic substep: L5's three kernels plus the shared prepare.
 
@@ -1453,19 +1512,70 @@ def advance_acoustic_step_regional_cuda_v841(
     nlev, nedges = map(int, out.ru_p.shape)
     ncells = int(out.rho_pp.shape[1])
     max_edges = int(mesh.max_edges)
-    kernels.launch(
-        "acoustic_ru_regional_v841",
-        nlev * nedges,
-        (
-            np.int32(nlev), np.int32(nedges), np.int32(ncells),
-            np.int32(small_step), np.float32(dts), np.float32(gravity),
-            np.float32(rgas), np.float32(cp_dry),
-            runtime.cells_on_edge_sentinel, context.inv_dc_edge,
-            mesh.spec_zone_mask_edge, forcing.zz, forcing.exner, forcing.cqu,
-            forcing.zxu, forcing.tend_ru, out.rho_pp, out.rtheta_pp,
-            out.ru_p, out.ru_avg, runtime.acoustic_invalid,
-        ),
-    )
+    if fused_damp is not None and small_step > 1:
+        _damp_theta_m, _damp_spec_mask, _damp_coeff, _damp_solve = fused_damp
+        _lpt_ru = 8
+        _nchunks_ru = (nlev + _lpt_ru - 1) // _lpt_ru
+        kernels.launch(
+            "acoustic_damp_and_ru_regional_v841",
+            nedges * _nchunks_ru,
+            (
+                np.int32(nlev), np.int32(nedges), np.int32(ncells),
+                np.float32(dts), np.float32(gravity), np.float32(rgas), np.float32(cp_dry),
+                np.float32(_damp_coeff), np.int32(_damp_solve),
+                runtime.cells_on_edge_sentinel, mesh.cells_on_edge,
+                context.inv_dc_edge, _damp_spec_mask, _damp_theta_m,
+                forcing.zz, forcing.exner, forcing.cqu,
+                forcing.zxu, forcing.tend_ru, out.rho_pp, out.rtheta_pp, out.rtheta_pp_old,
+                out.ru_p, out.ru_avg, runtime.acoustic_invalid, np.int32(_lpt_ru),
+            ),
+        )
+    else:
+        kernels.launch(
+            "acoustic_ru_regional_v841",
+            nlev * nedges,
+            (
+                np.int32(nlev), np.int32(nedges), np.int32(ncells),
+                np.int32(small_step), np.float32(dts), np.float32(gravity),
+                np.float32(rgas), np.float32(cp_dry),
+                runtime.cells_on_edge_sentinel, context.inv_dc_edge,
+                mesh.spec_zone_mask_edge, forcing.zz, forcing.exner, forcing.cqu,
+                forcing.zxu, forcing.tend_ru, out.rho_pp, out.rtheta_pp,
+                out.ru_p, out.ru_avg, runtime.acoustic_invalid,
+            ),
+        )
+    if fused_column and nlev <= 144:
+        from .cuda_acoustic_fast_v841 import _get_kernel
+
+        edges, signs = slot_major_cell_tables(runtime, mesh, ncells, max_edges)
+        threads = 64
+        # The regional solve applies the Rayleigh expression even where dss
+        # is zero. A negative cutoff keeps that arithmetic in the fused solve.
+        _get_kernel("acoustic_column_fused_smem_v841", kernels.cache)(
+            ((ncells + threads - 1) // threads,), (threads,),
+            (
+                np.int32(nlev), np.int32(ncells), np.int32(nedges),
+                np.int32(small_step), np.int32(1), np.int32(-1), np.float32(dts),
+                mesh.n_edges_on_cell, edges, mesh.cells_on_edge, signs,
+                mesh.dv_edge, context.inv_area_cell, forcing.theta_m,
+                forcing.zz, forcing.rho_zz, fzm, fzp, rdzw, forcing.dss,
+                forcing.w, forcing.rw, forcing.rw_save, forcing.tend_rw,
+                coefficients.cofwr, coefficients.cofwz, coefficients.coftz,
+                coefficients.cofwt, coefficients.cofrz, coefficients.a_tri,
+                coefficients.alpha_tri, coefficients.gamma_tri,
+                context.etp, context.etm, context.ewp, context.ewm,
+                out.ru_p, out.rtheta_pp, np.int32(1), np.int32(runtime.n_cells_solve),
+                runtime.spec_zone_mask_cell, forcing.tend_rho, forcing.tend_rt,
+                out.rw_p, out.rho_pp, out.rtheta_pp_old, out.ww_avg,
+            ),
+            shared_mem=threads * nlev * np.dtype(np.float32).itemsize,
+        )
+        # The driver supplies a fresh zeroed state at the start of each RK
+        # stage. After the swap, the previous perturbation is the damping
+        # reference, including the zero reference for the first substep.
+        out.rtheta_pp, out.rtheta_pp_old = out.rtheta_pp_old, out.rtheta_pp
+        return out
+
     from .cuda_acoustic_fusion_v841 import fusion_enabled, advance_cell
     if fusion_enabled():
         advance_cell(runtime, mesh, out, forcing, coefficients, context,
@@ -1484,8 +1594,14 @@ def advance_acoustic_step_regional_cuda_v841(
     # acoustic_rs_ts_regional_v841 writes every (level, cell) of rs and ts,
     # the specified zone included (zero there), so the scratch needs no
     # memset of its own.
-    rs = scratch_empty(cp, (nlev, ncells), cp.float32)
-    ts = scratch_empty(cp, (nlev, ncells), cp.float32)
+    _scratch = getattr(runtime, "_rs_ts_scratch", None)
+    if _scratch is None or _scratch[0].shape != (nlev, ncells):
+        _scratch = (
+            scratch_empty(cp, (nlev, ncells), cp.float32),
+            scratch_empty(cp, (nlev, ncells), cp.float32),
+        )
+        runtime._rs_ts_scratch = _scratch
+    rs, ts = _scratch
     split = regional_acoustic_split_enabled()
 
     def rs_ts(slot_major: bool, rs_out: Any, ts_out: Any) -> None:
@@ -1532,6 +1648,24 @@ def advance_acoustic_step_regional_cuda_v841(
             ),
         )
 
+    from .cuda_acoustic_v841 import fused_column_solve_enabled
+    if fused_column_solve_enabled(nlev):
+        kernels.launch(
+            "acoustic_column_solve_fused_regional_v841",
+            ncells,
+            (
+                np.int32(nlev), np.int32(ncells), np.float32(dts), forcing.zz,
+                forcing.rho_zz, fzm, fzp, rdzw, forcing.dss, forcing.w,
+                forcing.rw, forcing.rw_save, forcing.tend_rw, forcing.tend_rho,
+                forcing.tend_rt, rs, ts, runtime.spec_zone_mask_cell,
+                coefficients.cofwr, coefficients.cofwz, coefficients.coftz,
+                coefficients.cofwt, coefficients.cofrz, coefficients.a_tri,
+                coefficients.alpha_tri, coefficients.gamma_tri, context.etp,
+                context.etm, context.ewp, context.ewm, out.rw_p, out.rho_pp,
+                out.rtheta_pp, out.ww_avg,
+            ),
+        )
+        return out
     if not split:
         column_solve(out.rw_p, out.rho_pp, out.rtheta_pp, out.ww_avg)
         return out
@@ -1697,17 +1831,14 @@ def advance_scalars_regional_cuda_v841(
     config_coef_3rd_order: float,
     validation_flag: Any,
     scalar_tendency: Any | None = None,
+    fast_transport: bool = False,
 ) -> Any:
     """The regional split scalar transport; mpas_atm_time_integration.F:4764-4945.
 
-    Two of the four kernels are L5's regional variants: the edge-value
-    three-way zone split (full stencil, mask-4/5 first-order upwind, ring-6/7
-    skipped) and the cell finish with its specified-zone skip.  The vertical
-    flux and the target-density interpolation are the shared kernels,
-    unchanged -- including the inherited one-ulp
-    ``mpas_div(..., 12.0f)`` divergence in ``transport_vertical_flux`` that
-    L5 measured and reported (it is a property of the released global lane,
-    not of this branch).
+    The edge stencil takes the full, first-order upwind, or skipped path
+    according to the boundary mask. The cell finish skips specified cells.
+    The switched path computes the same horizontal and vertical fluxes in
+    separate blocks of one launch and restores their pad columns together.
     """
 
     import cupy as cp
@@ -1740,69 +1871,130 @@ def advance_scalars_regional_cuda_v841(
     output = cp.empty_like(scalar_old)
     # Tracer groups (see _regional_scalar_chunk): every kernel here computes each tracer on its own, so a group is the
     # same words as the whole block; the edge-value and vertical-flux scratch are group-sized.
-    edge_values = cp.zeros((chunk, nlev, nedges), dtype=cp.float32)
-    vertical_flux = cp.zeros((chunk, nlev + 1, ncells), dtype=cp.float32)
+    _use_reg_hoist = os.environ.get("WOOF_HEX_REGIONAL_TRANSPORT_HOIST", "1") != "0"
+    fuse_fluxes = False
+    if _use_reg_hoist:
+        if fast_transport:
+            finish_edges, finish_signs = slot_major_cell_tables(runtime, mesh, ncells, max_edges)
+            from .cuda_transport_regional_slot_v841 import (
+                launch_fused_transport_fluxes,
+                launch_slot_major_transport_finish,
+            )
+
+            # Audits observe both original launch boundaries. Between them,
+            # only a cell's pad can change in the shared stage buffer. The
+            # vertical stencil stays in its own column and its pad is scrubbed
+            # before either flux field is read.
+            fuse_fluxes = not runtime.discipline.measure and runtime.discipline.audit is None
+
+            def finish(count, args):
+                launch_slot_major_transport_finish(runtime.kernels, count, args)
+        else:
+            finish_edges, finish_signs = mesh.edges_on_cell, mesh.edge_sign_on_cell
+
+            def finish(count, args):
+                runtime.kernels.launch("transport_standard_finish_regional_hoist_v841", count, args)
+    edge_values = cp.empty((chunk, nlev, nedges), dtype=cp.float32) if _use_reg_hoist else cp.zeros((chunk, nlev, nedges), dtype=cp.float32)
+    vertical_flux = cp.empty((chunk, nlev + 1, ncells), dtype=cp.float32) if _use_reg_hoist else cp.zeros((chunk, nlev + 1, ncells), dtype=cp.float32)
     for first in range(0, ntracers, chunk):
         last = min(ntracers, first + chunk)
         group = last - first
         group_edges = edge_values[:group]
         group_flux = vertical_flux[:group]
-        if first:
+        if first and not _use_reg_hoist:
             group_edges.fill(0.0)
             group_flux.fill(0.0)
         stage_group = scalar_stage[first:last]
-        edge_arguments = (
-            np.int32(group), np.int32(nlev), np.int32(ncells),
-            np.int32(nedges), np.int32(width),
-            np.float32(config_coef_3rd_order), runtime.bdy_mask_edge,
-            mesh.dv_edge, mesh.cells_on_edge, stage_group, uh_avg,
-            coefficients.adv_coefs, coefficients.adv_coefs_3rd,
-            coefficients.n_adv_cells_for_edge, coefficients.adv_cells_for_edge,
-            group_edges,
-        )
-        _regional_edge_values(runtime, edge_arguments, group, nlev, nedges, cp)
-        runtime.shared_transport_launch(
-            "transport_vertical_flux",
-            ncells,
-            (
+        if _use_reg_hoist:
+            edge_args = (
                 np.int32(group), np.int32(nlev), np.int32(ncells),
-                np.float32(config_coef_3rd_order), stage_group, ww_avg,
-                fzm, fzp, group_flux,
-            ),
-        )
-        runtime.kernels.launch(
-            "transport_standard_finish_regional_v841",
-            group * nlev * ncells,
-            (
-                np.int32(group), np.int32(nlev), np.int32(ncells),
-                np.int32(nedges), np.int32(max_edges), np.float32(dt),
-                runtime.bdy_mask_cell, mesh.n_edges_on_cell, mesh.edges_on_cell,
-                mesh.edge_sign_on_cell, context.inv_area_cell, uh_avg,
-                group_edges, group_flux, rdzw, scalar_old[first:last], rho_zz_old, target,
-                zero_source[:group] if source is None else source[first:last], stage_group, output[first:last],
-            ),
-        )
+                np.int32(nedges), np.int32(width),
+                np.float32(config_coef_3rd_order), runtime.bdy_mask_edge,
+                mesh.dv_edge, mesh.cells_on_edge, stage_group, uh_avg,
+                coefficients.adv_coefs, coefficients.adv_coefs_3rd,
+                coefficients.n_adv_cells_for_edge, coefficients.adv_cells_for_edge,
+                group_edges,
+            )
+
+            def launch_edges(levels):
+                chunks = (nlev + levels - 1) // levels
+                runtime.kernels.launch("transport_edge_values_regional_hoist_v841",
+                                       nedges * chunks, (*edge_args, np.int32(levels)))
+
+            levels = 8
+            if fast_transport and not cp.cuda.get_current_stream().is_capturing():
+                from .cuda_edge_hoist import HOIST_MIN_EDGES, levels_per_thread
+
+                if nedges >= HOIST_MIN_EDGES:
+                    levels = levels_per_thread(
+                        f"transport_edge_values_regional_hoist_v841[{group}]",
+                        nedges, nlev, launch_edges, cp,
+                    )
+            interface_count = (nlev + 1) * ncells
+            if fuse_fluxes:
+                edge_count = nedges * ((nlev + levels - 1) // levels)
+                launch_fused_transport_fluxes(
+                    runtime.kernels, edge_count, interface_count,
+                    (*edge_args, np.int32(levels)), (ww_avg, fzm, fzp, group_flux),
+                )
+            else:
+                launch_edges(levels)
+                runtime.shared_transport_launch(
+                    "transport_vertical_flux_hoist",
+                    interface_count,
+                    (
+                        np.int32(group), np.int32(nlev), np.int32(ncells),
+                        np.float32(config_coef_3rd_order), stage_group, ww_avg,
+                        fzm, fzp, group_flux,
+                    ),
+                )
+            finish(
+                nlev * ncells,
+                (
+                    np.int32(group), np.int32(nlev), np.int32(ncells),
+                    np.int32(nedges), np.int32(max_edges), np.float32(dt),
+                    runtime.bdy_mask_cell, mesh.n_edges_on_cell, finish_edges,
+                    finish_signs, context.inv_area_cell, uh_avg,
+                    group_edges, group_flux, rdzw, scalar_old[first:last], rho_zz_old, target,
+                    zero_source[:group] if source is None else source[first:last], stage_group, output[first:last],
+                ),
+            )
+        else:
+            runtime.kernels.launch(
+                "transport_edge_values_regional_v841",
+                group * nlev * nedges,
+                (
+                    np.int32(group), np.int32(nlev), np.int32(ncells),
+                    np.int32(nedges), np.int32(width),
+                    np.float32(config_coef_3rd_order), runtime.bdy_mask_edge,
+                    mesh.dv_edge, mesh.cells_on_edge, stage_group, uh_avg,
+                    coefficients.adv_coefs, coefficients.adv_coefs_3rd,
+                    coefficients.n_adv_cells_for_edge, coefficients.adv_cells_for_edge,
+                    group_edges,
+                ),
+            )
+            runtime.shared_transport_launch(
+                "transport_vertical_flux",
+                ncells,
+                (
+                    np.int32(group), np.int32(nlev), np.int32(ncells),
+                    np.float32(config_coef_3rd_order), stage_group, ww_avg,
+                    fzm, fzp, group_flux,
+                ),
+            )
+            runtime.kernels.launch(
+                "transport_standard_finish_regional_v841",
+                group * nlev * ncells,
+                (
+                    np.int32(group), np.int32(nlev), np.int32(ncells),
+                    np.int32(nedges), np.int32(max_edges), np.float32(dt),
+                    runtime.bdy_mask_cell, mesh.n_edges_on_cell, mesh.edges_on_cell,
+                    mesh.edge_sign_on_cell, context.inv_area_cell, uh_avg,
+                    group_edges, group_flux, rdzw, scalar_old[first:last], rho_zz_old, target,
+                    zero_source[:group] if source is None else source[first:last], stage_group, output[first:last],
+                ),
+            )
     return output, target
-
-
-def _regional_edge_values(runtime: Any, arguments: tuple[Any, ...], group: int, nlev: int, nedges: int, cp: Any) -> None:
-    """The regional edge values: one thread per (edge, level chunk) walking the tracers
-    (woof.hex.cuda_regional_hoist_v841, the same words), or the element kernel under
-    WOOF_HEX_REGIONAL_EDGE_HOIST=0 / WOOF_HEX_EDGE_HOIST=0 / an edge count under the hoist size."""
-    from . import cuda_edge_hoist
-    from . import cuda_regional_hoist_v841 as hoist
-
-    if not (hoist.enabled() and cuda_edge_hoist.enabled(nedges)):
-        runtime.kernels.launch(hoist.ELEMENT_KERNEL, group * nlev * nedges, arguments)
-        return
-    cache = runtime.kernels.cache
-    lpt = cuda_edge_hoist.levels_per_thread(
-        hoist.KERNEL, group * nedges, nlev, lambda value: hoist.launch(cache, arguments, value), cp)
-    hoist.launch(cache, arguments, lpt)
-    if cuda_edge_hoist.check_wanted(hoist.KERNEL, cp):
-        element = cp.empty_like(arguments[-1])
-        runtime.kernels.launch(hoist.ELEMENT_KERNEL, group * nlev * nedges, (*arguments[:-1], element))
-        cuda_edge_hoist.compare(hoist.KERNEL, arguments[-1], element, cp)
 
 
 # THE BREAKAGE THIS PREVENTS (eight-card system 2026-10-29 06:46-07:54Z): NOAA conus3km hrrrv5 on 4 x RTX PRO 6000 (44c0849 row,
@@ -1880,6 +2072,16 @@ def driven_scalar_segments(
 @dataclass(slots=True)
 class _StageOffsets:
     dynamics_substep: int = 1
+
+
+def _speczone_reuse_on() -> bool:
+    return os.environ.get("WOOF_HEX_SPECZONE_REUSE", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def _boundary_driving_reuse_on() -> bool:
+    if os.environ.get("WOOF_HEX_MEMBER_MEMORY", "compact").strip().lower() == "shared-card":
+        return False
+    return os.environ.get("WOOF_HEX_BOUNDARY_DRIVING_REUSE", "1").strip().lower() not in ("0", "off", "false", "no")
 
 
 class CudaRegionalRuntimeV841:
@@ -1991,10 +2193,6 @@ class CudaRegionalRuntimeV841:
                 0.0,
             )
         )
-        self.zz_solve = cp.ascontiguousarray(
-            device_atmosphere.vertical.zz[:, : self.n_cells_solve]
-        )
-
         self.driving = PaddedRegionalDrivingState(
             LbcInventory(list(lbc_paths)),
             _PaddedMaskExtents(padded.n_cells, padded.n_edges),
@@ -2015,6 +2213,8 @@ class CudaRegionalRuntimeV841:
         self._started = False
         self._offsets = _StageOffsets()
         self._u_scratch: Any = None
+        self._speczone_buffers: dict[Any, Any] = {}
+        self._speczone_support: Any = None
 
         self.discipline = RegionalGarbageDiscipline(
             n_cells_solve=padded.n_cells_solve,
@@ -2164,8 +2364,8 @@ class CudaRegionalRuntimeV841:
             (
                 np.int32(nlev), np.int32(ncells),
                 np.int32(masks.n_spec_cells), masks.spec_cells,
-                self.driving.tendency("rho_zz"),
-                self.driving.tendency("rtheta_m"),
+                self._driving_tendency("rho_zz"),
+                self._driving_tendency("rtheta_m"),
                 tend_rho, tend_rt, tend_omega,
             ),
         )
@@ -2175,7 +2375,7 @@ class CudaRegionalRuntimeV841:
             (
                 np.int32(nlev), np.int32(nedges),
                 np.int32(masks.n_spec_edges), masks.spec_edges,
-                self.driving.tendency("ru"), tend_ru,
+                self._driving_tendency("ru"), tend_ru,
             ),
         )
         if rt_diabatic_tend is not None:
@@ -2191,14 +2391,14 @@ class CudaRegionalRuntimeV841:
                     rt_diabatic_tend,
                 ),
             )
-        values_ru = self.driving_values("ru", rk_step)
-        values_rt = self.driving_values("rtheta_m", rk_step)
+        values_ru = self._speczone_values("ru", rk_step, key=("adjust", "ru"))
+        values_rt = self._speczone_values("rtheta_m", rk_step, key=("adjust", "rtheta_m"))
         inflow = getattr(self, "inflow_perturbation", None)
         if inflow is not None:
             # --inflow-perturbation (woof.hex.inflow_perturbation): WRF's
             # seeding on the relax rings' theta target only.
             values_rt = inflow.target(values_rt, rk_step)
-        values_rho = self.driving_values("rho_zz", rk_step)
+        values_rho = self._speczone_values("rho_zz", rk_step, key=("adjust", "rho_zz"))
         fifty_dt = np.float32(np.float32(50.0) * np.float32(self.outer_dt))
         ten_dt = np.float32(np.float32(10.0) * np.float32(self.outer_dt))
         relax_zone = np.float32(N_RELAX_ZONE)
@@ -2271,8 +2471,8 @@ class CudaRegionalRuntimeV841:
         native pair split at the native point.
         """
 
-        values_u = self.driving_values("u", rk_step)
-        values_ru = self.driving_values("ru", rk_step)
+        values_u = self._speczone_values("u", rk_step)
+        values_ru = self._speczone_values("ru", rk_step)
         masks = self.masks
         self.kernels.launch(
             "regional_speczone_u_ru_v841",
@@ -2284,6 +2484,64 @@ class CudaRegionalRuntimeV841:
             ),
         )
         return values_u
+
+    def _speczone_values(self, name: str, rk_step: int, key: Any = None) -> Any:
+        """``driving_values`` into a buffer kept from call to call (one per ``key``, the field name by default).
+
+        THE WAIT THIS REMOVES (3 h hrrrv5 forecast, 129,042-cell 3 km limited area, 32 GB RTX 50-series card, 16 Dec
+        2026): every recover allocated two whole-mesh edge fields (u and ru, 91 MB each) and zero-filled them, only
+        to scatter the boundary support's values into them (PaddedRegionalDrivingState._expand) for a kernel that
+        reads the specified-zone edges alone: about 54 fills a step, 1.4 s of card time in the forecast.  The pair's
+        own buffer holds the same words: each call scatters every support element again, and the elements off the
+        support keep the zeros of the first fill, as nothing but this scatter writes the buffer (both kernels of the
+        pair only read it, and the u half reads it before the next recover's scatter, in stream order).  The
+        subcycle graphs' boundary scope (cuda_subcycle_graphs) replaces ``driving_values`` and ``driving``; under it
+        the hook is used as before.  WOOF_HEX_SPECZONE_REUSE=0 allocates and fills each call as before.
+
+        The boundary tendency adjust (adjust_dynamics_tendencies: three driving values and three driving tendencies
+        every RK stage, read by the relaxation-zone and specified-zone kernels as const inputs) and the end-of-step
+        reset (reset_speczone_values: two values) take their own kept buffers the same way.  At the same shape
+        (Nsight Systems at 163ecf5a6, 17 Dec 2026) those reads zero-filled 38 whole-mesh cell fields and 18 edge
+        fields a step, about 0.7 s of card time in the forecast.  A buffer set is dropped when the support set it
+        was filled on changes.  The kept set is six cell and two edge fields, about 0.37 GB at this shape, held for
+        the run, so members that share a card (WOOF_HEX_MEMBER_MEMORY=shared-card, priced on the bounded peak) fill
+        each call as before.  WOOF_HEX_BOUNDARY_DRIVING_REUSE=0 fills each call as before everywhere.
+        """
+        if not self._driving_kept(key is not None):
+            return self.driving_values(name, rk_step)
+        key = name if key is None else key
+        values = self.driving.state_at(name, self.clock, self._stage_offset(rk_step),
+                                       out=self._speczone_buffers.get(key))
+        self._speczone_buffers[key] = values
+        return values
+
+    def _driving_kept(self, boundary: bool = False) -> bool:
+        """Whether the driving reads go through kept buffers (see :meth:`_speczone_values`); ``boundary``: the
+        tendency adjust and reset reads."""
+        driving = self.driving
+        if ("driving_values" in vars(self) or not isinstance(driving, PaddedRegionalDrivingState)
+                or driving._support is None or not _speczone_reuse_on()
+                or (boundary and not _boundary_driving_reuse_on())):
+            return False
+        if self._speczone_support is not driving._support:
+            self._speczone_buffers.clear()
+            self._speczone_support = driving._support
+        return True
+
+    def _driving_tendency(self, name: str) -> Any:
+        if not self._driving_kept(True):
+            return self.driving.tendency(name)
+        key = ("tendency", name)
+        values = self.driving.tendency(name, out=self._speczone_buffers.get(key))
+        self._speczone_buffers[key] = values
+        return values
+
+    def _driving_state_kept(self, key: Any, name: str, delta_t: Any) -> Any:
+        if not self._driving_kept(True):
+            return self.driving.state_at(name, self.clock, delta_t)
+        values = self.driving.state_at(name, self.clock, delta_t, out=self._speczone_buffers.get(key))
+        self._speczone_buffers[key] = values
+        return values
 
     def _u_sink(self, like: Any) -> Any:
         sink = self._u_scratch
@@ -2596,8 +2854,8 @@ class CudaRegionalRuntimeV841:
         """``atm_srk3:2828-2878`` plus the F:8238 perturbation write."""
 
         dt_f32 = np.float32(self.outer_dt)
-        rt_values = self.driving.state_at("rtheta_m", self.clock, dt_f32)
-        rho_values = self.driving.state_at("rho_zz", self.clock, dt_f32)
+        rt_values = self._driving_state_kept(("reset", "rtheta_m"), "rtheta_m", dt_f32)
+        rho_values = self._driving_state_kept(("reset", "rho_zz"), "rho_zz", dt_f32)
         masks = self.masks
         ncells = int(theta_m.shape[-1])
         self.kernels.launch(

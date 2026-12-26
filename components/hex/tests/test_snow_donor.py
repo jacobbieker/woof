@@ -30,7 +30,7 @@ def _donors(name, cycle, lead, member=None):
     return [p for p in plan_products(_row(name), Cycle.parse(cycle), member, lead) if p.role == "snow_donor"]
 
 
-@pytest.mark.parametrize("name,member", [("ifs", None), ("ifs-ens", 7)])
+@pytest.mark.parametrize("name,member", [("ifs", None), ("ifs-gfs-top", None), ("ifs-ens", 7)])
 @pytest.mark.parametrize("cycle,lead", [("2025-01-22T00", 0), ("2025-01-22T00", 12), ("2024-12-15T12", 198),
                                         ("2025-11-20T06", 6)])
 def test_an_ifs_start_before_its_snow_was_published_takes_gfs_snow_at_the_same_lead(name, member, cycle, lead):
@@ -42,7 +42,7 @@ def test_an_ifs_start_before_its_snow_was_published_takes_gfs_snow_at_the_same_l
     assert donor.filename.endswith(f".f{lead:03d}.weasd")
 
 
-@pytest.mark.parametrize("name,member", [("ifs", None), ("ifs-ens", 7)])
+@pytest.mark.parametrize("name,member", [("ifs", None), ("ifs-gfs-top", None), ("ifs-ens", 7)])
 @pytest.mark.parametrize("cycle,lead", [("2025-11-20T12", 0), ("2026-01-15T00", 198)])
 def test_an_ifs_start_from_2025_11_20_12z_reads_its_own_snow(name, member, cycle, lead):
     assert _donors(name, cycle, lead, member) == []
@@ -71,7 +71,7 @@ def test_no_aifs_row_is_left_without_snow():
 
 
 def test_the_snow_donor_never_enters_the_surface_input():
-    for name in ("ifs", "ifs-ens", "aifs", "aifs-ens"):
+    for name in ("ifs", "ifs-gfs-top", "ifs-ens", "aifs", "aifs-ens"):
         row = _row(name)
         assert row["surface_input"]["product_role"] != "snow_donor"
         for products in (row["products"], row["forecast"]["products"]):

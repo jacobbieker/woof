@@ -240,7 +240,7 @@ def _a_card_whose_free_vram_this_file_decides(monkeypatch):
     from woof.core import preflight
     from types import SimpleNamespace
     from woof import doctor
-    monkeypatch.setattr(doctor, "_cuda_headers_check", lambda **kwargs: SimpleNamespace(status="verified"))
+    monkeypatch.setattr(doctor, "_cuda_headers_check", lambda **kwargs: SimpleNamespace(status="verified", brief=None, detail=""))
 
     monkeypatch.setattr(
         preflight, "device_memory_probe_subprocess",
@@ -287,6 +287,7 @@ def test_wizard_era5_config_uses_the_shared_declared_input_launch(tmp_path, caps
     assert not output.exists()
 
 
+@pytest.mark.usefixtures("_posted_gfs_cycle")
 def test_a_domain_tree_dry_runs_and_step_five_is_the_tree_runner(
         tmp_path, capsys, monkeypatch):
     """`woof go` runs a nest ladder; it used to refuse one.
@@ -410,6 +411,7 @@ def test_the_case_data_remedy_quotes_a_path_with_a_space_for_the_shell(
             "woof", "check", str(config), "&&", "woof", "run", str(config)]
 
 
+@pytest.mark.usefixtures("_posted_gfs_cycle")
 def test_the_default_emission_is_what_the_default_runner_accepts(
         tmp_path, capsys, monkeypatch):
     """Default wizard output piped to the default runner composes.
@@ -453,6 +455,7 @@ def test_the_default_emission_is_what_the_default_runner_accepts(
 # assertion fails on that warning rather than on anything about a
 # shipped physics profile, which is this test's actual subject.
 @requires_cupy
+@pytest.mark.usefixtures("_posted_gfs_cycle")
 def test_a_config_with_no_shipped_profile_runs_with_status_stated(
         tmp_path, capsys, monkeypatch):
     """Converted (owner ruling 2026-07-31): the chain's last stage runs
@@ -1316,6 +1319,7 @@ def test_explain_replays_every_stage(tmp_path, capsys, monkeypatch,
 # --dry-run
 # ---------------------------------------------------------------------------
 
+@pytest.mark.usefixtures("_posted_gfs_cycle")
 def test_dry_run_prints_five_filled_in_commands_and_runs_nothing(
         tmp_path, capsys, monkeypatch, gfs_config):
     def explode(*args, **kwargs):
@@ -1341,6 +1345,7 @@ def test_dry_run_prints_five_filled_in_commands_and_runs_nothing(
     assert "proof.json" in printed
 
 
+@pytest.mark.usefixtures("_posted_gfs_cycle")
 def test_the_fetch_area_keeps_its_equals_form_for_a_negative_box(
         tmp_path, capsys, monkeypatch, gfs_config):
     """A leading-minus area is an option token unless it is joined.
@@ -1363,6 +1368,7 @@ def test_the_fetch_area_keeps_its_equals_form_for_a_negative_box(
     assert "--area -" not in printed
 
 
+@pytest.mark.usefixtures("_posted_gfs_cycle")
 def test_plan_review_reads_products_with_the_engine_tokenizer(
         tmp_path, capsys, monkeypatch, gfs_config):
     """A section's level list and the term that closes it are one product.
@@ -1416,6 +1422,7 @@ def test_plan_review_reads_products_with_the_engine_tokenizer(
 _SECTION_LINE = "38.3,-99.0,38.3,-98.4"
 
 
+@pytest.mark.usefixtures("_posted_gfs_cycle")
 def test_go_carries_its_section_line_to_every_render_it_runs(
         tmp_path, capsys, monkeypatch, gfs_config):
     """``woof go --section`` reaches the runner's renders and the batch.
@@ -1477,6 +1484,7 @@ def test_go_carries_its_section_line_to_every_render_it_runs(
                "prepared_content": "c" * 64}, early_render=spec)
 
 
+@pytest.mark.usefixtures("_posted_gfs_cycle")
 def test_review_refuses_a_section_with_no_line_before_anything_runs(
         tmp_path, capsys, monkeypatch, gfs_config):
     """An ``xsec:`` term with no line is refused by name at review.
@@ -2206,6 +2214,31 @@ def test_go_derives_the_statics_corridor_from_a_follow_config(tmp_path,
     assert "--statics-corridor" not in unchanged
 
 
+def test_go_and_prep_select_the_dormant_nests_for_statics(tmp_path, gfs_config):
+    import argparse
+
+    from woof.experiment import load_experiment
+    from woof.source_cli import _apply_configuration_statics_default
+
+    dt = load_experiment(gfs_config).root.run.dt
+    tree, _, _ = _write_follow_tree_config(gfs_config).partition("[relocation]")
+    config = tmp_path / "spawn.toml"
+    config.write_text(tree + f'spawn = {{ trigger = "time", at_s = {dt * 2:.1f} }}\n',
+                      encoding="utf-8")
+    plan = go_cli.plan_from_config(config, outdir=tmp_path / "go")
+    command = go_cli.prepare_command(
+        plan, tmp_path / "bridge", manifest=tmp_path / "m.json",
+        manifest_sha256="a" * 64, cycle_stamp="2026-07-29_18:00:00",
+        geog_root=tmp_path / "geog")
+    assert command[command.index("--statics-corridor") + 1] == "2"
+    args = argparse.Namespace(experiment_config=config, statics_corridor=None)
+    _apply_configuration_statics_default(args)
+    assert args.statics_corridor == "2"
+    args.statics_corridor = "all"
+    _apply_configuration_statics_default(args)
+    assert args.statics_corridor == "all"
+
+
 def _write_follow_tree_config(gfs_config) -> str:
     """The wizard's own single-domain emission, grown into a two-domain
     follow tree: a child plus a [relocation] itinerary on it."""
@@ -2306,6 +2339,7 @@ def test_a_refused_real_go_still_announces_the_run_folder(
     assert "authority/, prepared/, run/ and png/" in printed
 
 
+@pytest.mark.usefixtures("_posted_gfs_cycle")
 def test_the_real_run_folder_line_agrees_with_the_dry_run(
         gfs_config, tmp_path, monkeypatch, capsys):
     """One line, one function, both paths -- the path a reader plans
@@ -2413,6 +2447,7 @@ def _fetch_stage_out(printed: str) -> str:
 
 
 @pytest.mark.parametrize("named_cache", [True, False])
+@pytest.mark.usefixtures("_posted_gfs_cycle")
 def test_the_announced_download_cache_is_the_one_the_stages_use(
         gfs_config, tmp_path, capsys, monkeypatch, named_cache):
     """One directory, said once and used once.
@@ -2448,3 +2483,42 @@ def test_the_announced_download_cache_is_the_one_the_stages_use(
         assert announced == canonical(tmp_path / "mycache")
     else:
         assert announced.parent == canonical(tmp_path / "out" / "downloads")
+
+
+def test_nudged_runs_fetch_the_whole_window_and_refuse_explicit_as_posted():
+    from woof.go_cli import GoRefusal, _posting_rule
+    nudged = {"nudging": {"mode": "grid", "guv": 3e-4}}
+    assert _posting_rule(nudged, None, {}) is False
+    assert _posting_rule(nudged, False, {"as_posted": False}) is False
+    with pytest.raises(GoRefusal, match="NUDGING_UNSEALED_ANALYSIS_IDENTITY.*as_posted"):
+        _posting_rule(nudged, None, {"as_posted": True})
+    assert _posting_rule({}, None, {}) is None
+    assert _posting_rule({}, None, {"as_posted": True}) is True
+    assert _posting_rule({"nudging": {"enabled": False}}, None, {}) is None
+
+
+def test_ensemble_products_none_keeps_member_files_or_refuses(tmp_path, capsys):
+    from types import SimpleNamespace
+    from woof.go_cli import GoRefusal, _members_need_their_files
+    config = tmp_path / "c.toml"
+    config.write_text("[ensemble]\nmembers = 1\n")
+    args = SimpleNamespace(render_products="none", config=config, members=None,
+                           keep_member_files=None)
+    _members_need_their_files(args)
+    assert args.keep_member_files is True
+    assert "keeping the member files" in capsys.readouterr().out
+    config.write_text("[ensemble]\nmembers = 1\nkeep_member_files = false\n")
+    args = SimpleNamespace(render_products="none", config=config, members=None,
+                           keep_member_files=None)
+    with pytest.raises(GoRefusal, match="keep_member_files = false"):
+        _members_need_their_files(args)
+    for products in (None, "all"):
+        args = SimpleNamespace(render_products=products, config=config, members=None,
+                               keep_member_files=None)
+        _members_need_their_files(args)
+        assert args.keep_member_files is None
+    config.write_text("[shared]\n")
+    args = SimpleNamespace(render_products="none", config=config, members=None,
+                           keep_member_files=None)
+    _members_need_their_files(args)
+    assert args.keep_member_files is None

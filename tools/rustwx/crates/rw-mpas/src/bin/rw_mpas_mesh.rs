@@ -99,7 +99,16 @@ fn usage() -> String {
         \x20                 flips. rebuild rebuilds the hull from scratch every sweep (slower).\n\
         \x20                 Rings start at their smallest neighbour index, so both arms write\n\
         \x20                 the same bytes. Meshes generated before 2026-10-16 used the old\n\
-        \x20                 ring rotation and are not reproduced byte for byte by either.\n\n\
+        \x20                 ring rotation and are not reproduced byte for byte by either.\n\
+         --edge-ratio-floor  the smallest dvEdge/dcEdge the mesh may have (default 0.15; 0 is off).\n\
+        \x20                 The cells within two rings of an edge under it are moved until it\n\
+        \x20                 opens, and one further out only where an opened edge pinches the\n\
+        \x20                 next; a mesh with no such edge is the same file, byte for byte, as\n\
+        \x20                 with the stage off. The\n\
+        \x20                 EDGERATIO line and the receipt's edge_ratio block give the smallest\n\
+        \x20                 ratio before and after. Naming a floor makes it a promise: a mesh\n\
+        \x20                 that still has an edge under it is refused. With --from-centres the\n\
+        \x20                 stage is off unless named, and repairs an existing grid file.\n\n\
          THE REGIONAL WINDOW (EXPERIMENTAL)\n\
          --regional-window  refine and relax only inside this window plus a halo. A GeoJSON\n\
         \x20                 Polygon ([lon, lat]; bare, Feature or one-feature collection) or a\n\
@@ -119,6 +128,9 @@ fn usage() -> String {
         \x20                 MPAS-Limited-Area v2.2 cull for the same region: bdyMask rings\n\
         \x20                 0..7, parent-subset ordering, contiguous reindex, 0 sentinels\n\
         \x20                 on outermost-ring connectivity, and the METIS graph file.\n\
+         --cull-parent-sha256 HEX  the parent's SHA-256, already known to the caller for\n\
+        \x20                 this file version: written to the receipt instead of reading the\n\
+        \x20                 parent again (gpuwm-hex passes it from its version-keyed cache)\n\
          --cull-mark-parent GRID  mark the region on this file of the same mesh (its\n\
         \x20                 binary64 coordinates) instead of the parent's own, so a binary32\n\
         \x20                 native static is cut to the grid cut's cells and rings\n\
@@ -178,6 +190,23 @@ struct Args {
     flags: std::collections::BTreeSet<String>,
 }
 
+/// Every option this binary reads. A word outside this list is REFUSED by
+/// name before any work: the parser used to keep any `--key value` and look up
+/// only the keys it knew, so a caller's `--geometry 2 --rings keep` given to a
+/// build without geometry 2 was dropped and the request built as something
+/// else (every graded door plan was then refused for a gradient the caller
+/// never asked the ladder to build). A new option is added here with its
+/// reader; `the_option_list_is_every_word_the_binary_reads` holds the two
+/// together.
+pub const KNOWN_OPTIONS: [&str; 42] = [
+    "background-km", "base-cells", "card", "cells", "clobber", "cull-mark-parent", "cull-parent",
+    "cull-parent-sha256", "cull-provenance-grid", "dry-run", "edge-floor", "edge-ratio-floor", "field", "finish-flag-deg",
+    "finish-goal-deg", "finish-rounds", "finish-sweeps", "fit-spacing", "from-centres", "geometry",
+    "graph", "level-work", "list-cards", "local-radius", "local-rounds", "obtuse", "omega", "out",
+    "ramp-onset", "ramp-shape", "ramp-widths", "receipt", "region", "regional-halo-rings",
+    "regional-window", "rings", "seed", "spec", "sweeps", "tolerance", "triangulation", "vram-gib",
+];
+
 impl Args {
     fn parse(argv: Vec<String>) -> Result<Args, String> {
         const BARE: [&str; 3] = ["clobber", "dry-run", "list-cards"];
@@ -189,6 +218,13 @@ impl Args {
                 return Err(format!("unexpected argument \"{token}\"\n\n{}", usage()));
             }
             let key = token.trim_start_matches("--").to_string();
+            if !KNOWN_OPTIONS.contains(&key.as_str()) {
+                return Err(format!(
+                    "this generator does not know the option --{key}, so it refuses the request rather than \
+                     build a mesh that ignores it. Options this build reads: --{}",
+                    KNOWN_OPTIONS.join(", --")
+                ));
+            }
             if BARE.contains(&key.as_str()) {
                 flags.insert(key);
                 continue;
@@ -262,6 +298,20 @@ fn run() -> Result<String, String> {
         None => None,
     };
 
+    // THE EDGE-RATIO FLOOR. On by default on the routes that generate; a floor
+    // the caller named is a promise, so a mesh that misses it is refused.
+    let mut edge_ratio = rw_mpas::mesh::PinchOptions::default();
+    let edge_ratio_named = args.number::<f64>("edge-ratio-floor")?;
+    if let Some(v) = edge_ratio_named {
+        if !(v >= 0.0 && v <= rw_mpas::mesh::pinch::MAX_EDGE_RATIO_FLOOR) {
+            return Err(format!(
+                "--edge-ratio-floor is {v}; it is the smallest dvEdge/dcEdge the mesh may have, 0 (off) to {}. A regular hexagon reads 0.577 and the cells round the twelve pentagons every sphere has read 0.394, so a higher floor asks for a mesh that does not exist",
+                rw_mpas::mesh::pinch::MAX_EDGE_RATIO_FLOOR
+            ));
+        }
+        edge_ratio.floor = v;
+    }
+
     // --- rebuilding from centres somebody else chose ------------------------
     if let Some(source) = args.get("from-centres") {
         if args.get("spec").is_some() || args.get("background-km").is_some() {
@@ -288,7 +338,8 @@ fn run() -> Result<String, String> {
                 ));
             }
         }
-        return rebuild_from_centres(&args, source);
+        let finish = edge_ratio_named.filter(|&v| v > 0.0).map(|_| edge_ratio);
+        return rebuild_from_centres(&args, source, finish);
     }
 
     // --- culling a region out of a global parent ----------------------------
@@ -413,6 +464,104 @@ fn run() -> Result<String, String> {
         lloyd.triangulation = rw_mpas::mesh::hull::TriangulationMode::parse(v)?;
     }
 
+    // THE GEOMETRY WORD. Default 1, the ladder every attested mesh was built
+    // on; 2 adds the finishing relaxation (`rw_mpas::mesh::polish`).
+    let geometry = match args.get("geometry") {
+        Some(v) => rw_mpas::mesh::Geometry::parse(v)?,
+        None => rw_mpas::mesh::Geometry::V1,
+    };
+    let mut polish = rw_mpas::mesh::PolishOptions::default();
+    if let Some(v) = args.number::<usize>("finish-sweeps")? {
+        polish.max_sweeps = v;
+    }
+    let mut multigrid = rw_mpas::mesh::MultigridOptions::default();
+    if let Some(v) = args.number::<usize>("base-cells")? {
+        multigrid.base_cells = v;
+    }
+    if let Some(v) = args.number::<u64>("level-work")? {
+        multigrid.level_work = v;
+    }
+    if let Some(v) = args.number::<usize>("local-rounds")? {
+        multigrid.local.max_rounds = v;
+        multigrid.local_finish = v > 0;
+    }
+    if let Some(v) = args.number::<usize>("local-radius")? {
+        multigrid.local.radius = v;
+    }
+    let mut acute = rw_mpas::mesh::polish::AcuteOptions::default();
+    if let Some(v) = args.number::<f64>("finish-flag-deg")? {
+        acute.flag_deg = v;
+    }
+    if let Some(v) = args.number::<f64>("finish-goal-deg")? {
+        acute.goal_deg = v;
+    }
+    if let Some(v) = args.number::<usize>("finish-rounds")? {
+        acute.max_rounds = v;
+    }
+    if let Some(v) = args.number::<f64>("edge-floor")? {
+        if !(v >= 0.0 && v < 0.9) {
+            return Err(format!(
+                "--edge-floor is {v}; it is the share of the spacing asked that no two neighbouring cell centres may be closer than, 0 (off) to 0.9"
+            ));
+        }
+        acute.edge_floor = v;
+    }
+    if !(acute.goal_deg > 60.0 && acute.goal_deg < acute.flag_deg && acute.flag_deg < 90.0) {
+        return Err(format!(
+            "--finish-goal-deg {} and --finish-flag-deg {} have to sit in that order between 60 and 90 degrees: the finish brings every triangle over the flag down to the goal",
+            acute.goal_deg, acute.flag_deg
+        ));
+    }
+    let mut ramp = rw_mpas::mesh::ramp::RampOptions::default();
+    if let Some(v) = args.number::<f64>("ramp-widths")? {
+        if !(v >= 0.5 && v <= 12.0) {
+            return Err(format!(
+                "--ramp-widths is {v}; the spacing doubles over that many transition widths, and outside 0.5 to 12 the ramp is either steeper than one cell in three or longer than the globe"
+            ));
+        }
+        ramp.widths_per_doubling = v;
+    }
+    if let Some(v) = args.number::<f64>("ramp-onset")? {
+        if !(v >= 0.0 && v <= 6.0) {
+            return Err(format!("--ramp-onset is {v}; it is the number of transition widths over which the ramp's growth rate rises to its full value, 0 to 6"));
+        }
+        ramp.onset_widths = v;
+    }
+    match args.get("rings") {
+        None => {}
+        Some("ramp") => ramp.replace_ladder_rings = true,
+        Some("keep") => ramp.replace_ladder_rings = false,
+        Some(other) => return Err(format!("--rings takes ramp or keep, not \"{other}\"")),
+    }
+    match args.get("ramp-shape") {
+        None => {}
+        Some("factor") => ramp.linear = false,
+        Some("linear") => ramp.linear = true,
+        Some(other) => return Err(format!("--ramp-shape takes factor or linear, not \"{other}\"")),
+    }
+    let v2_report_obtuse = match args.get("obtuse") {
+        None | Some("refuse") => false,
+        Some("report") => true,
+        Some(other) => return Err(format!("--obtuse takes refuse or report, not \"{other}\"")),
+    };
+    let v2_stepped_field = match args.get("field") {
+        None | Some("ramp") => false,
+        Some("steps") => true,
+        Some(other) => return Err(format!("--field takes ramp or steps, not \"{other}\"")),
+    };
+    // A RAMP WORD WITHOUT GEOMETRY 2 DID NOTHING, SILENTLY. Geometry 1 lays
+    // the halving rings and has no ramp, so `--ramp-onset 1` alone wrote the
+    // mesh it always wrote and the caller believed the corner had been bent.
+    if geometry == rw_mpas::mesh::Geometry::V1 {
+        for word in ["ramp-onset", "ramp-widths", "ramp-shape", "rings"] {
+            if args.get(word).is_some() {
+                return Err(format!(
+                    "--{word} is a word of --geometry 2 (its ramp from the fine zone's line to the background); geometry 1, the default, lays halving rings and has no ramp to change. Add --geometry 2, or drop --{word}"
+                ));
+            }
+        }
+    }
+
     let request = GenerateRequest {
         spec: spec.clone(),
         target_cells: args.number::<usize>("cells")?,
@@ -420,6 +569,17 @@ fn run() -> Result<String, String> {
         card,
         fit_spacing,
         lloyd,
+        geometry,
+        polish,
+        multigrid,
+        v2_stepped_field,
+        v2_random_seed: matches!(args.get("seed"), Some("random")),
+        ramp,
+        v2_acute_finish: acute.max_rounds > 0,
+        acute,
+        v2_report_obtuse,
+        edge_ratio,
+        edge_ratio_required: edge_ratio_named.is_some_and(|v| v > 0.0),
         // Same source as the grid attribute this route stamps below, so the
         // gate and the file cannot disagree about how precisely this mesh is
         // stored.
@@ -442,6 +602,60 @@ fn run() -> Result<String, String> {
         // parse the whole of stdout as JSON, and a progress line above it is
         // a `JSONDecodeError` at line 1 column 1 rather than a message anybody
         // reads.
+        // GEOMETRY 2 IS SIZED UNDER ITS OWN FIELD. Its ramp is not version 1's
+        // steps, and a count from the steps was 8 to 30 % under what version 2
+        // then built (495,496 planned against 537,346 and 643,586 built on the
+        // 96-to-3 km globe, 2026-11-18): a door that plans cards from the dry
+        // run would admit a mesh its cards cannot hold. Version 1's record is
+        // the bytes it always was.
+        if request.geometry == rw_mpas::mesh::Geometry::V2 && !spec.regions.is_empty() && !v2_stepped_field {
+            let ramp_count = |s: &MeshSpec| {
+                rw_mpas::mesh::density::predicted_cells_of(
+                    &rw_mpas::mesh::ramp::RampField::from_spec_with(s, request.ramp),
+                    request.sizing_samples,
+                )
+            };
+            let target = match (request.target_cells, budget_mib) {
+                (Some(n), _) => n,
+                (None, Some(mib)) => card
+                    .ok_or_else(|| footprint::budget_without_card_refusal(mib))?
+                    .cells_that_fit(mib)?,
+                (None, None) => ramp_count(&spec).round() as usize,
+            };
+            // --fit-spacing is fitted under the ramp here exactly as `generate`
+            // fits it, so the plan prints the spec and the count that will be
+            // built (it printed the unfitted spec and a scale of 1.0).
+            let (spec, scale) = if fit_spacing {
+                spec.fitted_to_count(target.max(12), ramp_count).map_err(|e| e.to_string())?
+            } else {
+                (spec.clone(), 1.0)
+            };
+            let field = rw_mpas::mesh::ramp::RampField::from_spec_with(&spec, request.ramp);
+            let predicted = rw_mpas::mesh::multigrid::predicted(&field, request.sizing_samples);
+            // The same row the build's receipt carries, read on the same ramp:
+            // the plan a door refuses on is the one the build then reports.
+            let attainment = spec.region_attainment_under(200_000, |s| {
+                rw_mpas::mesh::ramp::RampField::from_spec_with(s, request.ramp)
+            });
+            let plan = serde_json::json!({
+                "engine": concat!("rw-mpas ", env!("CARGO_PKG_VERSION"), " (rust)"),
+                "dry_run": true,
+                "geometry": 2,
+                "ramp": field.report(),
+                "ramp_growth_percent_per_cell_at_18_cells": request.ramp.growth_per_cell(18.0).map(|g| g * 100.0),
+                "spec": spec,
+                "spec_scale_applied": scale,
+                "target_cells": target,
+                "predicted_cells": predicted,
+                "card": card.map(|c| c.key),
+                "footprint_mib": card.and_then(|c| c.footprint_mib(target).ok()),
+                "device_budget_mib": budget_mib,
+                "grid_file_bytes_estimate": emit::published_schema_bytes(target),
+                "region_attainment": attainment,
+                "deliverable_boundary": "grid file only; running this mesh also needs a matching static file",
+            });
+            return serde_json::to_string_pretty(&plan).map_err(|e| e.to_string());
+        }
         let (spec, dry_snap) = rw_mpas::mesh::ladder_snap::snap_to_ladder(&spec);
         // The raster gates the real run applies, on the same snapped spec, so
         // a dry run refuses what the build would refuse.
@@ -653,6 +867,7 @@ fn cull_region(args: &Args, parent: &str) -> Result<String, String> {
         "triangulation",
         "regional-window",
         "regional-halo-rings",
+        "edge-ratio-floor",
     ] {
         if args.get(named).is_some() {
             return Err(format!(
@@ -708,6 +923,9 @@ fn cull_region(args: &Args, parent: &str) -> Result<String, String> {
 
     let provenance_grid: Option<PathBuf> = args.get("cull-provenance-grid").map(PathBuf::from);
     let mark_parent: Option<PathBuf> = args.get("cull-mark-parent").map(PathBuf::from);
+    if let Some(digest) = args.get("cull-parent-sha256") {
+        rw_mpas::mesh::cull::declare_parent_sha256(Path::new(parent), digest).map_err(|e| e.to_string())?;
+    }
     let receipt = rw_mpas::mesh::cull::cull_file_marked_on(
         Path::new(parent),
         &shape,
@@ -749,7 +967,11 @@ fn cull_region(args: &Args, parent: &str) -> Result<String, String> {
 }
 
 /// `--from-centres`: the centres are the request.
-fn rebuild_from_centres(args: &Args, source: &str) -> Result<String, String> {
+fn rebuild_from_centres(
+    args: &Args,
+    source: &str,
+    edge_ratio: Option<rw_mpas::mesh::PinchOptions>,
+) -> Result<String, String> {
     let source_path = PathBuf::from(source);
     let bytes = std::fs::metadata(&source_path)
         .map_err(|e| format!("cannot read the source mesh {source}: {e}"))?
@@ -822,7 +1044,7 @@ fn rebuild_from_centres(args: &Args, source: &str) -> Result<String, String> {
         .ok_or_else(|| format!("--out was not given, and it has no default\n\n{}", usage()))?
         .into();
 
-    let rebuilt = rw_mpas::mesh::rebuild(
+    let rebuilt = rw_mpas::mesh::rebuild_finished(
         cell_xyz,
         mesh_density,
         nominal_min_dc,
@@ -830,6 +1052,7 @@ fn rebuild_from_centres(args: &Args, source: &str) -> Result<String, String> {
         // published point set keeps the 200 m binary32 floor, a generated one
         // keeps the floor its own storage earns.
         Limits::for_storage(source_static_coordinates.unwrap_or_default()),
+        edge_ratio,
         |line| println!("{line}"),
     )
     .map_err(|e| e.to_string())?;
@@ -902,8 +1125,48 @@ fn rebuild_from_centres(args: &Args, source: &str) -> Result<String, String> {
 pub static GPUWM_BRIDGE_SOURCE_REV_STAMP: &str =
     concat!("GPUWM_BRIDGE_SOURCE_REV=", env!("GPUWM_BRIDGE_SOURCE_REV"));
 
+/// THE THREAD CAP.  Rayon's default pool is one thread per hardware thread.
+/// On a rented dual-socket box that is several hundred threads (369 on the
+/// 384-thread box of 20 Nov 2026) for stages whose parallel parts are a few
+/// million cells, and any CPU quota the box sets throttles them (hex measured
+/// 257 threads on a 61-core quota stalling a Rust child for an hour:
+/// hexcore/cpu_budget.py).  So with RAYON_NUM_THREADS unset the generator
+/// builds its pool on at most DEFAULT_THREAD_CAP threads, or on
+/// RW_MPAS_MESH_MAX_THREADS.  A RAYON_NUM_THREADS the caller set is taken as it
+/// is.  Thread count changes scheduling only: the same request writes the same
+/// bytes on any thread count (mesh-check, 18 Nov 2026: 24 and 7 cores).
+const DEFAULT_THREAD_CAP: usize = 32;
+
+fn cap_threads() -> Option<usize> {
+    if std::env::var_os("RAYON_NUM_THREADS").is_some() {
+        return None;
+    }
+    let cap = std::env::var("RW_MPAS_MESH_MAX_THREADS")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or(DEFAULT_THREAD_CAP);
+    let available = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1);
+    let threads = available.min(cap);
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build_global()
+        .ok()
+        .map(|_| threads)
+}
+
 fn main() -> ExitCode {
     let _ = std::hint::black_box(GPUWM_BRIDGE_SOURCE_REV_STAMP);
+    let capped = cap_threads();
+    if rw_mpas::mesh::profile::on() {
+        if let Some(threads) = capped {
+            eprintln!(
+                "THREADS {threads} (RAYON_NUM_THREADS unset: at most {DEFAULT_THREAD_CAP}, or RW_MPAS_MESH_MAX_THREADS)"
+            );
+        }
+    }
     let started = std::time::Instant::now();
     let outcome = run();
     // Stage attribution, off unless GPUWM_MESH_PROFILE is set, and on stderr

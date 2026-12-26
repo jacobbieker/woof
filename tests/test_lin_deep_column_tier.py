@@ -3,8 +3,10 @@
 woof/core/lin.py selects LIN_KMAX = 256 for 129..256 levels.  The tier define
 used to follow lin_support.cuh, whose ``#ifndef LIN_KMAX`` had already fixed
 the header functions' arrays (lin_wrf.cuh) at 128, so levels 129 and up of a
-149-level hex column came back non-finite at the first call (hex option
-matrix, microphysics.lin-mp2).
+149-level column came back non-finite at the first call.
+
+Brought from jacobbieker/woof pull request 377 (author jacobbieker,
+Apache-2.0).
 """
 
 import numpy as np

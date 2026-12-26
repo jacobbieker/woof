@@ -38,6 +38,15 @@
 // Fortran's loops; its column arrays live in `work` (1-based, as the
 // Fortran's).
 //
+// WOOF_E3SM_OCEAN compiles the kernels as E3SM v3.2.0's own
+// mpas_ocn_vmix_cvmix.F and its CVMix (52aac958) have them, for
+// woof.hex.mpas_ocean_e3sm.cvmix: a surface layer weighted by thickness and
+// both velocity components, the Ekman limit, Bryan and Lewis's background,
+// the 'LMD94' matching interpolation, 'ParabolicNonLocal', and no background
+// added back inside the boundary layer, and Langmuir turbulence's enhanced
+// mixing and entrainment. Columns start at the top level there too. Without it
+// these are v8.4.2's words.
+//
 // Layout: a(nVertLevels[P1], nCells+1) is a[iCell*nl(+1) + k-1];
 // normalVelocity(nVertLevels, nEdges+1) is u[iEdge*nl + k-1];
 // cellsOnCell/edgesOnCell(maxEdges, nCells+1) is c[iCell*maxEdges + i-1],
@@ -230,6 +239,26 @@ __device__ rk cv_cubic_root(const rk *c, rk x0)
     return root;
 }
 
+#ifdef WOOF_E3SM_OCEAN
+// cvmix_kpp_compute_nu_at_OBL_depth_LMD94 with the caller's column centres,
+// widths and interface diffusivities nu(1:nlev+1) about interface kwup
+__device__ rk cv_nu_lmd94(const rk *zw, const rk *zt, const rk *nu, int kwup, int nlev, rk obl)
+{
+    const rk width1 = S(zw[kwup], zw[kwup + 1]);
+    const rk width2 = kwup == nlev ? 1.0 : S(zw[kwup + 1], zw[kwup + 2]);
+    const rk nu1 = nu[kwup + 1], nu2 = kwup == nlev ? nu[kwup + 1] : nu[kwup + 2];
+    rk above = kwup == 1 ? D(-nu1, width1) : D(S(nu[kwup], nu1), width1);
+    rk below = D(S(nu1, nu2), width2);
+    if (above < 0.0) above = 0.0;
+    if (below < 0.0) below = 0.0;
+    const rk iface = S(zt[kwup], M(0.5, width1));
+    const rk wgt = D(S(-iface, obl), width1);
+    const rk slope = A(M(wgt, above), M(S(1.0, wgt), below));
+    const rk c[5] = {0.0, S(nu1, M(slope, iface)), slope, 0.0, 0.0};
+    return cv_eval_cubic(c, -obl);
+}
+#endif
+
 // cvmix_kpp_compute_kOBL_depth (zw(1:nlev+1), zt(1:nlev), 1-based)
 __device__ rk cv_kobl(const rk *zw, const rk *zt, int nlev, rk obl)
 {
@@ -256,9 +285,20 @@ __device__ void cv_geometry(const rk *h, int mlc, int nl, rk *zw, rk *zt)
 
 // real parameters (rp) and switches (ip)
 enum { RP_SLE, RP_RICRIT, RP_FIXED_DEPTH, RP_MIN_ICE, RP_RHO_SW, RP_BG_VISC, RP_BG_DIFF, RP_PP_NU0, RP_PP_ALPHA,
-       RP_PP_EXP, RP_KPP_NU0, RP_KPP_RI0, RP_KPP_EXP, RP_CONV_VISC, RP_CONV_DIFF, RP_CONV_TRIGGER, RP_N };
-enum { IP_KPP, IP_FIXED, IP_INTERP, IP_MONOB, IP_MATCH_BOTH, IP_SHEAR, IP_CONV, IP_RI_LOOPS, IP_N };
+       RP_PP_EXP, RP_KPP_NU0, RP_KPP_RI0, RP_KPP_EXP, RP_CONV_VISC, RP_CONV_DIFF, RP_CONV_TRIGGER, RP_N,
+       // E3SM's (WOOF_E3SM_OCEAN)
+       RP_GRAVITY = RP_N, RP_PRANDTL, RP_BL1, RP_BL2, RP_BL_DEPTH, RP_BL_WIDTH };
+enum { IP_KPP, IP_FIXED, IP_INTERP, IP_MONOB, IP_MATCH_BOTH, IP_SHEAR, IP_CONV, IP_RI_LOOPS, IP_N,
+       IP_EKMAN = IP_N, IP_PARABOLIC, IP_BRYAN_LEWIS, IP_WAVE_MIXING, IP_WAVE_ENTRAINMENT };
+// IP_WAVE_MIXING, IP_WAVE_ENTRAINMENT: 0 'NONE', else
+#define CV_LWF16 1
+#define CV_RWHGK16 2
+#define CV_LF17 3
+#ifdef WOOF_E3SM_OCEAN
+#define CV_GRAVITY rp[RP_GRAVITY]
+#else
 #define CV_GRAVITY 9.80616
+#endif
 // per-column work: real arrays of nl+2 words
 enum { W_ZW, W_ZT, W_BVF, W_NSQR, W_OBL, W_WS, W_NVSUM, W_PDSUM, W_DV2, W_RIS, W_RIT, W_M, W_T, W_TNL, W_OBLM,
        W_OBLT, W_SIGMA, W_WM, W_WSG, W_N };
@@ -271,7 +311,12 @@ extern "C" __global__ void ocn_cvmix_kpp_stage1_v842(
     const rk *layerThickness, const rk *normalVelocity, const rk *potentialDensity, const rk *bruntVaisalaFreqTop,
     const rk *surfaceFrictionVelocity, const rk *surfaceBuoyancyForcing, const rk *iceFraction, const rk *areaCell,
     const rk *dcEdge, const rk *dvEdge, const int *nEdgesOnCell, const int *edgesOnCell, const int *maxLevelCell,
-    int nCells, int nl, int maxEdges, const rk *rp, const int *ip)
+    int nCells, int nl, int maxEdges, const rk *rp, const int *ip
+#ifdef WOOF_E3SM_OCEAN
+    , const rk *tangentialVelocity, const rk *layerThickEdgeMean, const int *maxLevelEdgeTop, const rk *fCell,
+    const rk *langmuirNumber, const rk *langmuirFactor  // read with IP_WAVE_ENTRAINMENT only
+#endif
+    )
 {
     const int iCell = cv_thread();
     if (iCell >= nCells) return;
@@ -287,7 +332,9 @@ extern "C" __global__ void ocn_cvmix_kpp_stage1_v842(
     const rk *bvf = bruntVaisalaFreqTop + (size_t)iCell * nl;
     rk *ri = bulkRi + (size_t)iCell * nl, *rib = bulkRiBuoy + (size_t)iCell * nl, *ris = bulkRiShear + (size_t)iCell * nl;
     const cv_kpp p = cv_init_kpp(rp[RP_SLE], rp[RP_RICRIT]);
+#ifndef WOOF_E3SM_OCEAN
     const rk invAreaCell = D(1.0, areaCell[iCell]);
+#endif
     const rk ustar = surfaceFrictionVelocity[iCell], bforce = surfaceBuoyancyForcing[iCell];
 
     cv_geometry(h, mlc, nl, zw, zt);
@@ -336,6 +383,41 @@ extern "C" __global__ void ocn_cvmix_kpp_stage1_v842(
             }
         }
         // deltaVelocitySquared, the surface layer's mean velocity against each level's
+#ifdef WOOF_E3SM_OCEAN
+        // (thickness-weighted; edgeAreaFractionOfCell is a quarter of dc*dv over the area)
+        rk *tvsum = w + W_RIS * L, *hsum = w + W_RIT * L;  // stage 2's, free here
+        for (int i = 0; i < nEdgesOnCell[iCell]; ++i) {
+            const int iEdge = edgesOnCell[(size_t)iCell * maxEdges + i] - 1;
+            const rk *u = normalVelocity + (size_t)iEdge * nl, *v = tangentialVelocity + (size_t)iEdge * nl;
+            const rk *he = layerThickEdgeMean + (size_t)iEdge * nl;
+            const rk factor = D(M(M(0.25, dcEdge[iEdge]), dvEdge[iEdge]), areaCell[iCell]);
+            const int top = maxLevelEdgeTop[iEdge];
+            dv2[1] = 0.0;
+            nvsum[1] = M(u[0], he[0]);
+            tvsum[1] = M(v[0], he[0]);
+            hsum[1] = he[0];
+            for (int k = 2; k <= top; ++k) {
+                nvsum[k] = A(nvsum[k - 1], M(he[k - 1], u[k - 1]));
+                tvsum[k] = A(tvsum[k - 1], M(he[k - 1], v[k - 1]));
+                hsum[k] = A(hsum[k - 1], he[k - 1]);
+            }
+            for (int k = 1; k <= top; ++k) {
+                const rk du = S(D(nvsum[sai[k]], hsum[sai[k]]), u[k - 1]);
+                const rk dv = S(D(tvsum[sai[k]], hsum[sai[k]]), v[k - 1]);
+                dv2[k] = A(dv2[k], M(factor, A(M(du, du), M(dv, dv))));
+            }
+        }
+        pdsum[1] = M(pd[0], h[0]);
+        hsum[1] = h[0];
+        for (int k = 2; k <= mlc; ++k) {
+            hsum[k] = A(hsum[k - 1], h[k - 1]);
+            pdsum[k] = A(pdsum[k - 1], M(h[k - 1], pd[k - 1]));
+        }
+        for (int k = 1; k <= mlc; ++k) {
+            ris[k - 1] = cv_max(dv2[k], 1.0e-15);
+            rib[k - 1] = D(M(CV_GRAVITY, S(pd[k - 1], D(pdsum[sai[k]], hsum[sai[k]]))), rp[RP_RHO_SW]);
+        }
+#else
         for (int i = 0; i < nEdgesOnCell[iCell]; ++i) {
             const int iEdge = edgesOnCell[(size_t)iCell * maxEdges + i] - 1;
             const rk *u = normalVelocity + (size_t)iEdge * nl;
@@ -355,13 +437,31 @@ extern "C" __global__ void ocn_cvmix_kpp_stage1_v842(
             ris[k - 1] = cv_max(dv2[k], 1.0e-15);
             rib[k - 1] = D(M(CV_GRAVITY, S(pd[k - 1], D(pdsum[sai[k]], (rk)sai[k]))), rp[RP_RHO_SW]);
         }
+#endif
         // cvmix_kpp_compute_bulk_Richardson with cvmix_kpp_compute_unresolved_shear (Nsqr_iface)
         const rk vtc = D(SQRT(D(0.2, M(p.c_s, p.sle))), M(p.vonkar, p.vonkar));
         const rk scaling = S(1.0, M(0.5, p.sle));
+#ifdef WOOF_E3SM_OCEAN
+        // Langmuir turbulence's entrainment: a factor on the unresolved shear, or
+        // under destabilising forcing Li and Fox-Kemper's (2017) form of it
+        const int entrain = ip[IP_WAVE_ENTRAINMENT];
+        const bool lf17 = entrain == CV_LF17 && bforce < 0.0;
+        rk enhance = 1.0, waves = 0.0;
+        if (entrain == CV_LWF16) enhance = langmuirFactor[iCell];
+        if (entrain == CV_RWHGK16) enhance = A(1.0, M(2.3, glibc_pow(langmuirNumber[iCell], -0.5)));
+        if (lf17) waves = M(M(0.083, cv_powi(ustar, 3)), glibc_pow(langmuirNumber[iCell], -2.0));
+#endif
         for (int kt = 1; kt <= mlc; ++kt) {
             const rk n = SQRT(cv_max(nsqr[kt + 1], 0.0));
             const rk cv = n < 0.002 ? S(2.1, M(200.0, n)) : 1.7;
             rk vt2 = -D(M(M(M(M(cv, vtc), zt[kt]), n), wsc[kt]), p.ri_crit);
+#ifdef WOOF_E3SM_OCEAN
+            if (lf17) {
+                const rk v = SQRT(D(A(A(M(M(0.15, bforce), zt[kt]), M(0.17, cv_powi(ustar, 3))), waves), wsc[kt]));
+                vt2 = -D(M(M(M(cv, v), zt[kt]), n), p.ri_crit);
+            }
+            vt2 = M(vt2, enhance);
+#endif
             if (vt2 < p.minVtsqr) vt2 = p.minVtsqr;
             const rk num = -M(M(scaling, zt[kt]), rib[kt - 1]);
             const rk denom = A(ris[kt - 1], vt2);
@@ -369,6 +469,10 @@ extern "C" __global__ void ocn_cvmix_kpp_stage1_v842(
         }
         // cvmix_kpp_compute_OBL_depth_low (Ri_bulk at the centres: depth => zt)
         rk limit = fabs(zt[mlc]);
+#ifdef WOOF_E3SM_OCEAN
+        if (ip[IP_EKMAN] && fCell[iCell] != 0.0 && bforce > 0.0)
+            limit = cv_min(limit, D(M(0.7, ustar), fabs(fCell[iCell])));
+#endif
         if (ip[IP_MONOB]) {
             const rk mo = bforce > 0.0 ? D(cv_powi(ustar, 3), M(bforce, p.vonkar)) : fabs(zt[mlc]);
             limit = cv_min(limit, mo);
@@ -431,7 +535,11 @@ extern "C" __global__ void ocn_cvmix_stage2_v842(
     rk *vertViscTopOfCell, rk *vertDiffTopOfCell, rk *vertNonLocalFlux, rk *boundaryLayerDepth,
     rk *indexBoundaryLayerDepth, rk *work, const rk *layerThickness, const rk *riTopOfCell,
     const rk *bruntVaisalaFreqTop, const rk *surfaceFrictionVelocity, const rk *surfaceBuoyancyForcing,
-    const int *maxLevelCell, int nCells, int nl, int nGroup, int iGroup, const rk *rp, const int *ip)
+    const int *maxLevelCell, int nCells, int nl, int nGroup, int iGroup, const rk *rp, const int *ip
+#ifdef WOOF_E3SM_OCEAN
+    , const rk *langmuirFactor  // read with IP_WAVE_MIXING only
+#endif
+    )
 {
     const int iCell = cv_thread();
     if (iCell >= nCells) return;
@@ -448,6 +556,16 @@ extern "C" __global__ void ocn_cvmix_stage2_v842(
     const rk ustar = surfaceFrictionVelocity[iCell], bforce = surfaceBuoyancyForcing[iCell];
 
     cv_geometry(h, mlc, nl, zw, zt);
+#ifdef WOOF_E3SM_OCEAN
+    if (ip[IP_BRYAN_LEWIS])
+        for (int k = 1; k <= mlc; ++k) {
+            const rk x = D(S(fabs(zw[k]), rp[RP_BL_DEPTH]), rp[RP_BL_WIDTH]);
+            const rk ax = fabs(x), x2 = M(x, x);
+            const rk fit = D(M(copysign(1.0, x), A(M(0.596227, ax), x2)), A(A(1.0, M(1.192454, ax)), x2));
+            diff[k - 1] = A(A(diff[k - 1], rp[RP_BL1]), M(D(rp[RP_BL2], 2.0), fit));
+            visc[k - 1] = M(rp[RP_PRANDTL], diff[k - 1]);
+        }
+#endif
     // the 1-2-1 filter on RiTopOfCell, Jacobi sweeps
     for (int k = 1; k <= mlc; ++k) ris[k] = ritop[k - 1];
     ris[mlc + 1] = ris[mlc];
@@ -508,12 +626,25 @@ extern "C" __global__ void ocn_cvmix_stage2_v842(
         const rk delta = ktup == mlc ? D(A(obl, zt[ktup]), S(zt[ktup], zw[ktup + 1]))
                                      : D(A(obl, zt[ktup]), S(zt[ktup], zt[ktup + 1]));
         rk mshape[5], tshape[5];
+#ifdef WOOF_E3SM_OCEAN
+        // Langmuir turbulence's factor on the mixing: on the velocity scales
+        // ('LWF16') or shaped over the boundary layer ('RWHGK16')
+        const int waveMixing = ip[IP_WAVE_MIXING];
+        const rk factor = waveMixing ? langmuirFactor[iCell] : 1.0, velocity = waveMixing == CV_LWF16 ? factor : 1.0;
+#endif
         if (!ip[IP_MATCH_BOTH]) {
             mshape[1] = 0.0; mshape[2] = 1.0; mshape[3] = -2.0; mshape[4] = 1.0;
             for (int i = 1; i <= 4; ++i) tshape[i] = mshape[i];
         } else {
-            rk wmObl, wsObl, c[5];
+            rk wmObl, wsObl;
             cv_scales_0d(1.0, obl, bforce, ustar, &wmObl, &wsObl, p);
+#ifdef WOOF_E3SM_OCEAN
+            wmObl = M(wmObl, velocity);
+            wsObl = M(wsObl, velocity);
+            const rk mObl = cv_nu_lmd94(zw, zt, Md, kwup, mlc, obl);
+            const rk tObl = cv_nu_lmd94(zw, zt, Td, kwup, mlc, obl);
+#else
+            rk c[5];
             if (kwup == 1) cv_poly_interp(c, ip[IP_INTERP], zw[1], zw[2], Md[1], Md[2], false, 0.0, 0.0);
             else cv_poly_interp(c, ip[IP_INTERP], zw[kwup], zw[kwup + 1], Md[kwup], Md[kwup + 1], true, zw[kwup - 1],
                                 Md[kwup - 1]);
@@ -522,6 +653,7 @@ extern "C" __global__ void ocn_cvmix_stage2_v842(
             else cv_poly_interp(c, ip[IP_INTERP], zw[kwup], zw[kwup + 1], Td[kwup], Td[kwup + 1], true, zw[kwup - 1],
                                 Td[kwup - 1]);
             const rk tObl = cv_eval_cubic(c, -obl);
+#endif
             rk mAt1 = 0.0, tAt1 = 0.0;
             if (obl != 0.0) {
                 mAt1 = wmObl != 0.0 ? D(mObl, M(wmObl, obl)) : 0.0;
@@ -535,6 +667,14 @@ extern "C" __global__ void ocn_cvmix_stage2_v842(
             tshape[3] = S(S(M(3.0, tAt1), 0.0), 2.0);
             tshape[4] = A(S(0.0, M(2.0, tAt1)), 1.0);
         }
+#ifdef WOOF_E3SM_OCEAN
+        // the non-local flux's shape and coefficient: Tshape's but for 'ParabolicNonLocal'
+        rk nlshape[5] = {0.0, 1.0, -2.0, 1.0, 0.0}, nonlocal = 1.0;
+        if (!ip[IP_PARABOLIC]) {
+            for (int i = 1; i <= 4; ++i) nlshape[i] = tshape[i];
+            nonlocal = p.nonlocal;
+        }
+#endif
         for (int k = 1; k <= nl + 1; ++k) tnl[k] = 0.0;
         for (int k = 1; k <= ktup + 1; ++k) { oblm[k] = 0.0; oblt[k] = 0.0; }
         for (int kw = 1; kw <= mlc + 1; ++kw) sigma[kw] = -D(zw[kw], obl);
@@ -542,15 +682,33 @@ extern "C" __global__ void ocn_cvmix_stage2_v842(
         for (int kw = 2; kw <= kwup; ++kw) {
             const rk mS = cv_eval_cubic(mshape, sigma[kw]);
             const rk tS = cv_eval_cubic(tshape, sigma[kw]);
+#ifdef WOOF_E3SM_OCEAN
+            if (!lstable) tnl[kw] = M(nonlocal, cv_eval_cubic(nlshape, sigma[kw]));
+#else
             if (!lstable) tnl[kw] = M(p.nonlocal, cv_eval_cubic(tshape, sigma[kw]));
+#endif
             oblm[kw] = M(M(obl, wm[kw]), mS);
             oblt[kw] = M(M(obl, wsg[kw]), tS);
+#ifdef WOOF_E3SM_OCEAN
+            rk enhance = velocity;
+            if (waveMixing == CV_RWHGK16) {
+                // CVMix's NMshapeMax is the binary32 4/27
+                const rk shape[5] = {0.0, 0.0, 1.0, -2.0, 1.0};
+                enhance = A(1.0, M(D(cv_eval_cubic(shape, sigma[kw]), 0x1.2f684cp-3), S(factor, 1.0)));
+            }
+            oblm[kw] = M(oblm[kw], enhance);
+            oblt[kw] = M(oblt[kw], enhance);
+#endif
         }
         const rk sigmaKtup = -D(zt[ktup], obl);
         const rk mS = cv_eval_cubic(mshape, sigmaKtup);
         const rk tS = cv_eval_cubic(tshape, sigmaKtup);
         rk wmK, wsK;
         cv_scales_0d(sigmaKtup, obl, bforce, ustar, &wmK, &wsK, p);
+#ifdef WOOF_E3SM_OCEAN
+        wmK = M(wmK, velocity);
+        wsK = M(wsK, velocity);
+#endif
         const rk mKtup = M(M(obl, wmK), mS);
         const rk tKtup = M(M(obl, wsK), tS);
         // cvmix_kpp_compute_enhanced_diff (ktup is kwup or kwup - 1)
@@ -576,6 +734,7 @@ extern "C" __global__ void ocn_cvmix_stage2_v842(
         }
         for (int k = 2; k <= ktup + 1; ++k) { Md[k] = oblm[k]; Td[k] = oblt[k]; }
         indexBoundaryLayerDepth[iCell] = kobl;
+#ifndef WOOF_E3SM_OCEAN
         if (!ip[IP_MATCH_BOTH]) {
             const int kb = (int)kobl;
             for (int k = 1; k <= kb; ++k) {
@@ -583,7 +742,9 @@ extern "C" __global__ void ocn_cvmix_stage2_v842(
                 diff[k - 1] = A(diff[k - 1], Td[k]);
             }
             for (int k = kb + 1; k <= mlc + 1; ++k) { visc[k - 1] = Md[k]; diff[k - 1] = Td[k]; }
-        } else {
+        } else
+#endif
+        {
             for (int k = 1; k <= mlc + 1; ++k) { visc[k - 1] = Md[k]; diff[k - 1] = Td[k]; }
         }
         rk *f = vertNonLocalFlux + (size_t)iCell * (nl + 1) * nGroup + iGroup;
@@ -617,7 +778,11 @@ extern "C" __global__ void ocn_cvmix_stage2_v842(
         }
         Md[mlc + 1] = 0.0;
         Td[mlc + 1] = 0.0;
+#ifdef WOOF_E3SM_OCEAN
+        const int k0 = ip[IP_KPP] ? (int)ceil(indexBoundaryLayerDepth[iCell]) + 1 : 1;
+#else
         const int k0 = ip[IP_KPP] ? (int)indexBoundaryLayerDepth[iCell] + 1 : 1;
+#endif
         const int k1 = ip[IP_KPP] ? mlc : mlc + 1;
         for (int k = k0; k <= k1; ++k) {
             visc[k - 1] = A(visc[k - 1], Md[k]);

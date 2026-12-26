@@ -1,0 +1,585 @@
+# Test files that no battery list runs, each with the reason no gate runs it.
+#
+# What it prevents: a test file that no gate runs, unseen. On 15 Dec 2026 1,333 of 3,634 test files were on no
+# list, and one of them had failed since before the 3.0.16 cut began. tests/test_every_test_file_is_listed.py fails
+# when a test file is on no list in tools/battery/ and not named here; a row here needs its reason after "#".
+# A file leaves this list when a gate can run it: tools/battery/stage1_files.txt (CPU),
+# tools/battery/gpu_shard_files.txt (card). tools/battery/run_full_estate_260.ps1 sweeps everything occasionally.
+#
+# Needs data or a capture that no gate stages (each skips without it)
+tests/test_aigefs_member_hybrid_real_bytes.py  # needs the model-gauntlet staged samples
+tests/test_cross_source_real_bytes.py  # needs the model-gauntlet staged samples
+tests/test_annulus_condensate_instrument.py  # needs the arm-2 diagnostic output
+tests/test_cam_native_runtime.py  # needs a real WRF table root
+tests/test_gf_downdraft_origin.py  # needs a Grell-Freitas input capture and the native leaf log
+tests/test_posted_model_source.py  # needs real posted GRIB2 and a built native reader
+tests/test_rda_host_tables.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_mpas_ocean_deriv_two_rebuild.py  # needs gfortran and an MPAS-Model v8.4.2 source; passes by hand on Linux (glibc 2.44, a CPU with FMA), 23 Dec 2026
+tests/test_mpas_ocean_split_step_dry_rebuild.py  # needs gfortran and an MPAS-Model v8.4.2 source; run by hand on 23 Dec 2026 it passed on Linux
+tests/test_real74_wrfinput_mass_gate.py  # needs the retained real.exe wrfinput copies
+tests/test_recorded_cumulus_history.py  # recorded-history check: needs a real first-step history named by WOOF_EXACT_HISTORY
+tests/test_recorded_ice_tendency_history.py  # recorded-history check: needs a real forecast history and its native control
+tests/test_recorded_radiation_sizing_history.py  # recorded-history check: needs a real emitted history and its native history
+tests/test_recorded_replay_completion.py  # recorded-history check: needs the real CLI's verdict JSONL
+tests/test_recorded_replay_scoring.py  # recorded-history check: needs a real score-only verdict
+tests/test_recorded_ruc_initial_history.py  # recorded-history check: needs a real initial history and its native reference
+tests/test_recorded_solar_history.py  # recorded-history check: needs a real history, its native reference and step
+tests/test_recorded_surface_accumulation_history.py  # recorded-history check: needs a real emitted history and its native reference
+tests/test_recorded_surface_flux_history.py  # recorded-history check: needs a real history, its stock reference and step
+tests/test_recorded_surface_inventory.py  # recorded-history check: needs a real initial history and its native reference
+tests/test_restart_compression.py  # needs TEST_RESTART_ZIP_TOOL naming the compiled compressor
+tests/test_rrtmg_lw_numpy.py  # needs the RRTMG LW oracle fixtures (tools/rrtmg_wrf461_oracle/lw_build.sh)
+tests/test_tempo_rust_init.py  # needs TEMPO_BLOB and TEMPO_TABLE_DIR
+#
+# Windows only (they skip elsewhere; the public Windows job does not select them)
+tests/test_exfat_volume.py  # Windows with WOOF_EXFAT_TEST_DIR on an exFAT or FAT32 volume
+tests/test_fetch_json_sharing.py  # Windows delete-sharing behaviour
+tests/test_wrfout_unicode_recovery.py  # Windows NetCDF-C filename decoding
+#
+# Needs Node or a browser (Playwright)
+tests/test_gui_dateline_recovery.py  # needs Node
+tests/test_gui_geo.py  # needs Node
+tests/test_gui_mapviewer_requests.py  # needs Node
+tests/test_gui_physics_start.py  # needs Node
+tests/test_gui_files_async_browser.py  # needs Playwright and a browser
+tests/test_gui_map_controls_browser.py  # needs Playwright and a browser
+tests/test_gui_notices_browser.py  # needs Playwright and a browser
+tests/test_gui_run_updates_browser.py  # needs Playwright and a browser
+tests/test_gui_search_replies_browser.py  # needs Playwright and a browser
+tests/test_gui_search_routes_browser.py  # needs Playwright and a browser
+#
+# Needs the wrf-rust package (woof render)
+tests/test_render.py  # needs the wrf package (wrf-rust), which no gate installs
+tests/test_render_georef_record.py  # needs the wrf package (wrf-rust), which no gate installs
+#
+# Slow, network or card-and-slow: outside every gate's selection by marker
+tests/test_ensemble_go_door_gpu.py  # card, slow and network: hand-run card sweep (python -m tools.battery.extra_gpu --run)
+tests/test_ensemble_member_inputs_gpu.py  # card, slow and network: hand-run card sweep (python -m tools.battery.extra_gpu --run)
+tests/test_ensemble_packing_launch_gpu.py  # card, slow and network: hand-run card sweep (python -m tools.battery.extra_gpu --run)
+tests/test_ensemble_recipe_door_gpu.py  # card, slow and network: hand-run card sweep (python -m tools.battery.extra_gpu --run)
+tests/test_icechunk_door_gpu.py  # card, slow and network: hand-run card sweep (python -m tools.battery.extra_gpu --run)
+tests/test_ensemble_tiny_domain_gpu.py  # card and slow: hand-run card sweep (python -m tools.battery.extra_gpu --run)
+tests/test_multigpu_forced_gpu.py  # card and slow, two cards: hand-run card sweep
+tests/test_fetch_routes_live.py  # network: live hosts
+tests/test_geog_coverage_mask_vectorization.py  # slow
+tests/test_noahmp_energy.py  # slow
+tests/test_pip_install_reachability.py  # slow: installs from the package index
+tests/test_rrtmg_sw_oracle.py  # slow
+#
+# Red in the sweep of 15 Dec 2026; each leaves this list when its owner's fix puts it on a gate
+#
+# Import a release-excluded module, so they run only where that module exists (the private release tree)
+tests/test_wheel_size_cut_private.py  # imports a release-excluded module; private release tree only
+#
+# Fork test files (merged in the 1.2.10 sync): the fork runs them on its own legs; no upstream battery list names them yet
+tests/test_ad_gfs_v17_closest_gates.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_ad_headers_cuda_unchanged.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_ad_reach_table.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_ad_regional_handler_coverage.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_architecture_frame_recordings.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_async_checkpoints.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_backend_capabilities.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_backend_cpu_no_facade.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_backend_parity_ledger.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_bigstep_thetam_wrf471_parity.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_buildings_domain.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_buildings_hex.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_chem_cams_reg.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_chem_default_sources.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_chem_f2cu.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_chem_gas_profile_wrf471_parity.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_chem_gbbepx.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_chem_inventory_edgar_live.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_chem_inventory_frames.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_chem_micm.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_chem_tuvx_configuration.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_chem_tuvx_data.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_chem_tuvx_delta_eddington.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_chem_tuvx_geometry.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_chem_tuvx_la_sr_bands.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_chem_tuvx_photolysis_rates.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_chem_tuvx_photolysis_tables.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_chem_tuvx_radiators.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_cli_var_parser.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_compare_breeze_cbl.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_compare_climaatmos_idealized.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_compare_era5_nest.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_continuous_cli_door.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_continuous_production_adapter.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_continuous_status.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_correct_mode_exact_run.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_crmath.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_crmath_vec.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_cu99_facade_tiles.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_cuda_toolkit.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_cupy_surface_census.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_analysis_backgrounds.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_analysis_capture.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_analysis_routes.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_background_ab.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_cadence.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_card_server.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_child_correction_bounds.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_clear_air.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_composite_refl_product.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_control_vr_innovations.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_cycle_memory.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_cycle_plan.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_cycle_prepared.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_cycle_rain_frames.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_ensemble_state.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_experiment_config_profile.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_fall_speed_species.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_field_rules.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_hotstart.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_io_benches.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_letkf_route_tools.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_limiter_onset.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_member_leg.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_member_leg_clock.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_member_roster.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_member_transport.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_member_wave.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_nested_acoustic_adaptation.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_nested_forecast.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_nowcast.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_nowcast_archive_replay.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_nowcast_auto.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_nowcast_launcher.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_nowcast_measured_defaults.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_nowcast_presets.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_nowcast_render_nest.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_obs_conventional.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_obs_index_bench.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_obs_radiance.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_obs_surface.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_obs_surface_asos1min.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_packed_admission.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_phase_profile.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_radar_capture.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_radar_classes.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_radar_field_rules.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_recent_case.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_recent_conus.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_recent_observations.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_recent_run.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_recent_score.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_reflectivity_echo.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_resident_fallback.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_score_validity_mask.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_scorecard.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_solve_ab.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_spread_adaptive_reference.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_spread_generation.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_spread_repair.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_spread_replay_runtime.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_spread_vertical_rtps.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_spread_vts_observers.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_spread_vts_producer.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_stopped_run_cleanup.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_surface_dewpoint.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_surface_driver.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_sweep.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_timeline.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_da_treatment.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_determinism_switch.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_device_oom_named.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_diff6_rate_per_second.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_doctor_dynamical_asos.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_doctor_energy.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_domain_wizard_vertical_column.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_downscale_child_ladder_spellings.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_ducting.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_earth2_aida.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_earth2_analysis_ic.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_earth2_assimilation.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_earth2_da_ensemble.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_earth2_minute_domain.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_earth2_offcycle.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_earth2_offcycle_handoff.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_earth2_relocated_fetch.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_earth2_runner_earth2bufr.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_ecmwf_open_data_snow.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_elementwise_source_shared.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_energy_contracts.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_energy_docs.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_energy_extract.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_energy_geometry.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_energy_hindcast_cost.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_energy_hindcast_deploy.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_energy_hindcast_driver.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_energy_hindcast_forcing_cache.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_energy_hindcast_icechunk.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_energy_hindcast_inventory.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_energy_hindcast_optimize.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_energy_hindcast_partition.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_energy_hindcast_power.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_energy_hindcast_queue.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_energy_hindcast_ramps.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_energy_hindcast_source_select.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_energy_hindcast_vertical.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_energy_importers.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_energy_osm.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_energy_output_preset.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_energy_plan_hex.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_energy_plan_nests.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_energy_plan_tiles.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_energy_products.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_energy_run.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_energy_sample.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_energy_sample_hex.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_energy_sites.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_energy_source_window.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_energy_worker_packing.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_ensemble_adaptive_members.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_ensemble_batch_acoustic_fusion_audit.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_ensemble_branching.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_export_backpressure.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_facade_host_gaps.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_fire_whatif.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_gem15_range_reader.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_gem15_registry.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_gem15_utm_mosaic.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_geo_gk2a_reader.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_geo_himawari_reader.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_geo_icechunk_reader.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_geo_meteosat_reader.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_gf_deep_evaporation_booking_config.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_gfs_decode_failure_names_record.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_go_case_data_policy.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_go_delayed_activation.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_go_hex.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_go_hex_smoke.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_go_job.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_goes_assimilation.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_obs_cost.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_sensitivity.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_advance_mu_t.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_advance_uv.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_advance_w.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_advect.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_bigstep.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_calc_coef_w.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_damp_step.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_diffusion.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_ducu.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_ducu_fused.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_emdiv_chain.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_emdiv_step.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_fullphys_step.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_hdiff.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_hdiff2.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_kc2.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_lbc.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_lbc_final.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_mix2_step.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_mix_step.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_mkessler.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_mkessler_fused.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_model.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_moist_lbc.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_pdadv.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_physics_step.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_rk_stage.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_scalar.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_sfcdrag.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_sixth.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_small_step.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_spec_step.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_substep.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_tapegraph.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_vdiff2.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_grad_wrfplus_window.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_gsi_lightning_parity.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_healda_torch.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_adaptive_dt.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_adaptive_dt_v842.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_aerosol_inputs.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_arwen_lightning.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_chem_profile_boundary.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_continuation.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_density.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_export_formats.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_gwdo_static_read.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_helper_row_matches_tree.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_helper_sources.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_hydro_remap.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_lake_state_door.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_lts_graph_counters.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_minute_starts.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_nudging.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_observed_snow.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_option_matrix.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_option_matrix_smoke.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_physics_refusals.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_shared_kernel_images.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_snow_tinit_default.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_solar_run_length.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_solar_sites.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_solar_sites_v842.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_solar_varres_gpu.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_spacewx_history_writer.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_subcycle_graph_keys.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_suite_route_wdamp_inflow.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_surface_inputs.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_tke_edmf.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_var_h1.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_var_h2a.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_var_h2b.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_var_h2c.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_var_h2d.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_var_h3_bump.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_var_h5a.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_var_h5b.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_var_h5c.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_var_h5c_jhex.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_var_h6.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_var_h6b.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_var_h7_bump.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_var_rdab_stddev.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_varres_gpu.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_varres_tool.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_w_damping.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_wrf_dynamics_options.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hex_xspecies_rows.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_highres_bare_earth_buildings.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_history_output_path.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_history_vertical_words.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_host_backend.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_host_block_registry_threads.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hostfacade_broadcast.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hostfacade_elementwise_inout.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_hub_wind_diag.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_icechunk_export_relocation.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_icechunk_live_export.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_icechunk_names.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_icon_global_ml.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_init_caps.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_kernel_pack_plain_cache.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_kf_capped_downdraft_rain_floor.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_kfcup_capped_downdraft_gpu.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_lagged_health.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_lake_launch.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_lake_state_era5.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_letkf_bounded_staging.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_letkf_host_parallel.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_letkf_sparse_neighbors.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_letkf_strided_prior.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_level_wind_diag.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_lightning_calibration.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_lightning_da.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_local_da_advisory.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_local_da_auto_entrypoint.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_local_da_automatic_cwp.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_local_da_collection.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_local_da_completion.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_local_da_controller.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_local_da_execution_budget.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_local_da_fetch.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_local_da_integration.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_local_da_live_background.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_local_da_nowcast_run.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_local_da_obs_tables.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_local_da_observations.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_local_da_plan.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_local_da_publication_protocol.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_local_da_runtime.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_local_da_static.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_local_da_surface_window.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_local_da_usable_spread.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_local_da_windows_status_publication.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_mapped_engine_math_parity.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_mapped_netcdf_scalar_time.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_ad_tape_spaces.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_address_index.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_aot.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_archive_names.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_conditional_common_type.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_ext_build_lock.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_f32s_arithmetic.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_facade_base.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_facade_complex_parts.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_facade_device_copy.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_facade_f64_device.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_facade_f64_words.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_facade_fast_matmul.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_facade_fast_sort.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_facade_fast_transcendentals.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_facade_get_out.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_facade_hex.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_facade_index_glue.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_facade_inplace_arith.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_facade_pending_drain.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_facade_ready_uploads.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_facade_scatter_inplace.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_facade_writes.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_generic_view_args.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_gfk_fast.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_gpu_times.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_hex_translation.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_launch_ordering.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_lazy_events.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_mapped_host_memory.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_memory_order.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_prefetch.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_prune_unbuildable.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_r2_translation.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_storage_address.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_table_resolution.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_translation_cache_key.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_translation_gaps.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_view_ctor_pointer.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_mpas_clock_calendar.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_mpas_coupled_spine.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_mpas_ocean_cull_v842.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_mpas_ocean_geography.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_mpas_ocean_options_inventory.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_mpas_ocean_presets.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_mpas_ocean_reduction_audit.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_mpas_ocean_rust_netcdf.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_mpas_ocean_transition.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_mpas_seaice_stage_corrections.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_multi_run_packing.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_multi_run_prepared_binding.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_mynn_metal_arena_limit.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_nest_orographic_statics.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_nest_triggers_route_refusals.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_nn_default_path_imports.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_nn_g2_scorecard.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_nn_hex_backend.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_nn_hex_gpu.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_nn_rrtmg_hex_artefact.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_nn_rrtmg_wrf_artefact.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_nn_substitute.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_nn_train.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_no_raw_sched_getaffinity.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_no_sched_getaffinity_crash.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_numerics_child_hex_mode.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_nvcc_lookup_sites.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_obs_cmorph.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_obs_dynamical_asos.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_obs_dynamical_cli.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_obs_dynamical_source.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_obs_e2s_amv_direct.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_obs_prepare_parallel.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_obs_velocity_operator_points.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_obs_wis2.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_obs_wis2_e2s.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_obs_wis2_e2s_sat.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_obs_wis2_live.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_obs_wis2_mw.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_obserr_wrfda.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_openaq_obs.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_optin_wheel_contents.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_output_formats_export_policy.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_ozone_latitude_table.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_pack_plan.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_partial_nest_coord.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_pbl_qnse_boulac_pricing.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_pm25_station_score.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_purpleair_obs.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_qpe_cell_referee.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_quirk_corrections.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_rad_emulator_tool.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_radar_tten_cycle_driver.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_radiation_cold_rephase.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_radtran_aerosol.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_radtran_kernel_words.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_radtran_optics_cache.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_radtran_reference.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_radtran_uvspec_oracle.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_rda_bundle.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_rda_contract.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_rda_packaging.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_reach_launch_extent.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_regional_crop.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_release_metal_workflow.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_relocation_itinerary.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_relocation_output_refs.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_resident_health_ledger.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_restart_no_shadowed_imports.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_rrtmg_spectral_history.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_rtm_crtm.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_rtm_crtm_fci.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_rtm_crtm_allsky.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_run_config.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_runtime_estimate.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_saturation_bound_mean.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_satweave_reader.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_sea_ice_obs.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_shcu_deng_integration.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_snow_cover.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_snow_depth_da.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_snow_ice_start_seams.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_snow_ice_verif.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_solar_nsrdb.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_solar_pv.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_solar_sites_diag.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_solve_region_table_cache.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_sonde_profile_referee.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_spacewx_particles.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_spd_da_fetch_contract.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_static_buildings.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_static_highres_gem15.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_static_highres_lake_check.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_static_overture.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_station_wind_referee.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_strict_powf.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_terrain_slope.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_track_estimate.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_track_ingest.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_track_plan.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_track_splice.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_tuvx_oracle_fixtures.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_ukv_source.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_upper_splice.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_urban_param.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_4denvar_radiance_wrfda.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_4dvar_cli.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_analysis.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_be_dat.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_cli.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_desroziers.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_fgat.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_fgat_radiance.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_fgat_radiance_wrfda.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_gen_be.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_hybrid4d.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_hybrid_cli.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_import_graph.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_innov_wrfda.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_jcdfi.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_multi_inc.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_nlmodel4d.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_obs_wrfda.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_obsop_wrfda.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_outer4d.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_pairing.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_radiance.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_radiance_case.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_radiance_outer_loops.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_reference_loops.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_restamp.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_tier_auto.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_transfer4d.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_transforms_reference.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_window4d.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_var_window_fullphys.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_velocity_dispersion_crop_support.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_velocity_dispersion_gate.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_verify_stamps.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_version_identity_worktree.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_vertical_bands.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_wind_farm_apply_signature.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_windfarm_coupling.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_windfarm_power_diag.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_windfarm_reader_wrf471_parity.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_wrf481_lanes.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_wrf481_source.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_wrf_hydro_namelist.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_wrf_hydro_overland_parity.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_wrf_minute_starts.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_wrfinput_unsupervised_backends.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_wrfsolar_eps_ensemble.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_wrfsolar_eps_madwrf_config.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_x1_short_h1.py  # fork-only test; runs on the fork legs, on no upstream battery list yet

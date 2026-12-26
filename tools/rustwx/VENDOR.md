@@ -1062,9 +1062,42 @@ Cargo per-file checksums:
   Finite inputs give the same bits.  Test:
   crates/rw-wrfbatch/tests/dp2m_missing.rs.  Same `cargo clean --release
   -p wrf-core` note as above.
+- `wrf-core/src/file.rs` (2026-12-04): `sinalpha`/`cosalpha` of a
+  `MAP_PROJ = 0` grid that carries no SINALPHA/COSALPHA are WRF's own
+  idealized values, 0 and 1 (`dyn_em/module_initialize_ideal.F` sets
+  `sina = 0`, `cosa = 1` on every ideal grid): a Cartesian model plane is
+  not rotated.  `woof les-batch` histories carry neither, and every
+  earth-relative wind, SRH, IVT and pressure-level product of them was
+  "variable not found in WRF file: SINALPHA".  Files that carry them and
+  every other projection read them as before.  Test:
+  crates/rw-wrfbatch/tests/plane_rotation.rs.  Same `cargo clean --release
+  -p wrf-core` note as above.
 - `wrf-core/src/file.rs`: the ML-export reader keeps its T-volume dimension
   probe and falls back to other mass volumes, then XLAT for surface-only
   selections. Histories carrying T keep the same dimension path.
+- `wrf-core/src/file.rs` (2026-12-17): `set_column_sample(points)` opens
+  every later file as a column sample (`ColumnSample`: evenly spaced columns
+  that keep both edges of each horizontal axis, and on a staggered axis its
+  last point too, so `stag = mass + 1` holds); `read_var`,
+  `var_shape_no_time` and `nx`/`ny`/`nx_stag`/`ny_stag` answer for the
+  sample, and a sampled read is kept so a field several products read is
+  decoded once.  Off (0) by default: every file reads exactly as before.
+  `rw_wrfbatch --list-products` of the whole plan sets it for its own
+  import (crates/rw-wrfbatch/src/main.rs `list_sample_points`), which took
+  the listing of one 560x557x59 hex frame from 21.5 s and 196 CPU-s to
+  about 2.3 s with the same rows.  Test:
+  crates/rw-wrfbatch/tests/list_sample.rs.  Same `cargo clean --release
+  -p wrf-core` note as above.
+- `wrf-core/src/diag/srh.rs` (2026-12-17): `mean_wind` of a column with a
+  missing height is missing (NaN).  `met::wind::mean_wind` interpolates to
+  the layer's edges and unwraps the result, which a NaN height leaves
+  `None`, so every column outside a hex region's circle (the MPAS
+  converter's NaN fill) panicked: 127,952 stderr lines of panic messages on
+  one 560x557 hex 3 km frame, and the plane was left out of every hex
+  regional frame ("mean_wind unavailable: panicked").  Columns with finite
+  heights give the same bits.  Test:
+  crates/rw-wrfbatch/tests/mean_wind_missing_column.rs.  Same `cargo clean
+  --release -p wrf-core` note as above.
 - `netcdf-reader-0.3.0/src/classic/data.rs` and `variable.rs`: the classic
   single-record-variable stride correction used by the coupled fire tool.
 - `log-0.4.34/src/kv/value.rs`: a test-only IP scrub changes four expected
@@ -1408,6 +1441,18 @@ vendored `wx-core` writer below.  History discovery (folders, gzip, ZIP)
 and the STORED ZIP64 archive writer are `rw-mlexport`'s.  No UPP or HRRR
 post code is compiled into it.
 
+## Radar-display export (2026-12-15, engine 3.0.16, experimental)
+
+`crates/rw-awips` (Apache-2.0) writes simulated dual-polarisation volumes,
+hail size and precipitation type as CF NetCDF and GRIB2, with AWIPS II
+localisation files. It is a library: `rw_simradar --awips-request` runs it, so
+the scattering tables ship in one binary. Scattering is the radar simulator's
+(`vendor/bowecho`), grids and packing are `rw-grib2export`'s and `wx-core`'s,
+NetCDF is `netcdf-writer`'s, the surface type is `rustwx-calc`'s classifier.
+Parameter numbers come from WMO's GRIB2 tables; the AWIPS II file formats come
+from NSF Unidata's AWIPS manual and the base localisation files it names. No
+AWIPS II code is compiled into it.
+
 ## wx-core GRIB2 writer templates (2026-10-02)
 
 The vendored `wx-core` GRIB2 writer adds templates 3.10 and 3.20,
@@ -1658,7 +1703,7 @@ Per-file SHA-256 delta (before this lane â†’ candidate, first 16 hex):
 | `crates/rustwx-render/src/lib.rs` | 16a4009c195957aa | de1612b8405f50df |
 | `crates/rustwx-render/src/rasterize.rs` | 80ca0dca2855a3ae | 70d80f71aa16b8f2 |
 | `crates/rustwx-render/src/rasterize_cuda.rs` | new | 702293f403097e16 |
-| `crates/rustwx-render/src/rasterize_structured.cu` | new | 971f784fb4d35c03 |
+| `crates/rustwx-render/src/rasterize_structured.cu` | new | 46ef22ca2501e1aa |
 | `crates/rustwx-render/src/rasterize_structured.ptx` | new | a23aaa645bb9dbcb |
 | `rebuild_rasterize_ptx.py` | new | 1118604a797b9518 |
 
@@ -1991,3 +2036,9 @@ request starting at zero. Partial ranges and resumes still require a
 matching HTTP 206 Content-Range. The existing byte-count and resume
 checks remain in place. This is an original change under this tree's
 MIT licence; no third-party source was added.
+
+## Hodograph band colours public (globe sections, 2026-11-27)
+
+`vendor/sharppyrs/src/panels/hodo.rs`: `TRACE_COLORS` is `pub const` (one word). The globe's native
+sounding draws its hodograph in the sounding renderer's own height-band colours; `rw-columns` reads them from
+here into `columns/sounding-style.json` instead of copying the numbers. Nothing else in the crate changes.

@@ -88,8 +88,8 @@ def test_a_bare_mpas_suite_door_run_resolves_correct_and_lists_the_gaps(tmp_path
     physics = run_door(door_arguments(tmp_path, "--physics-suite", "convection_permitting"))
     assert physics["physics_mode"] == "correct"
     block = physics["correct_mode"]
-    # Every slot runs its GPU port by default, so the GPU MYNN (RP1, RP7, RP9) and Thompson (WB3) apply their fixes.
-    assert block["mode"] == "correct" and block["applied"] == ["RP1", "RP7", "RP9", "WB3"]
+    # Every slot runs its GPU port by default, so the GPU MYNN (RP1, RP7, RP9) and Thompson (OB1, WB1, WB3) apply their fixes.
+    assert block["mode"] == "correct" and block["applied"] == ["OB1", "RP1", "RP7", "RP9", "WB1", "WB3"]
     gaps = {(g["finding"], g["slot"]): g for g in block["gaps"]}
     # RP3 lives in the surface layer and sea ice; the GPU sea ice does not carry it, so RP3 is not applied.
     assert set(gaps) == {("RP3", "seaice")}
@@ -123,7 +123,22 @@ def test_a_bare_mpas_suite_runs_every_slot_on_the_gpu(tmp_path, native_preflight
     assert mode_lines(capsys.readouterr().err) == []
 
 
-def test_a_slot_without_a_gpu_port_runs_native_and_says_so(tmp_path, native_preflight, capsys):
+def test_cam_radiation_runs_on_the_gpu_by_default(tmp_path, native_preflight, capsys):
+    physics = run_door(door_arguments(tmp_path, "--physics-suite", "mesoscale_reference", "--physics-mode",
+                                      "exact", "--physics", "config_radt_lw_scheme='cam_lw'",
+                                      "--physics", "config_radt_sw_scheme='cam_sw'"))
+    assert physics["backends"]["radiation_lw"] == physics["backends"]["radiation_sw"] == "hex-cuda"
+    assert "cpu_slots" not in physics
+    assert "PHYSICS ON CPU" not in capsys.readouterr().err
+
+
+def test_a_slot_without_a_gpu_port_runs_native_and_says_so(tmp_path, native_preflight, capsys, monkeypatch):
+    # Every MPAS v8.4.2 scheme has a GPU port now; stand in for a release without the CAM one.
+    from woof.hex.mpasphys import driver_v842
+    original = driver_v842.gpu_port_absence
+    monkeypatch.setattr(driver_v842, "gpu_port_absence", lambda row, slot, scheme: (
+        f"this release has no GPU slot for {scheme}" if scheme in ("cam_lw", "cam_sw")
+        else original(row, slot, scheme)))
     physics = run_door(door_arguments(tmp_path, "--physics-suite", "mesoscale_reference", "--physics-mode",
                                       "exact", "--physics", "config_radt_lw_scheme='cam_lw'",
                                       "--physics", "config_radt_sw_scheme='cam_sw'"))
@@ -317,8 +332,8 @@ def test_verify_mpas_runs_exact_when_the_deck_names_no_mode(tmp_path, monkeypatc
     assert argv[:3] == [verifier.sys.executable, "-m", "woof.hex.cli"]
     out = str((tmp_path / "work").resolve() / "hex-output")
     # A proof run draws no detached map products inside the folder it compares (f073a2e1).
-    assert argv[-1] == "--no-products"
-    argv = argv[:-1]
+    assert argv[-2:] == ["--no-products", "--no-store"]   # neither is part of the proof
+    argv = argv[:-2]
     # Every proof names strict kernel numerics (fast is the door default).
     assert argv[-2:] == ["--numerics", "strict"]
     argv = argv[:-2]
@@ -364,3 +379,17 @@ def test_input_validation_keeps_suite_cycling_preflight(tmp_path, native_preflig
     assert door._run_forecast(args) == 0
     receipt = json.loads((tmp_path / "out/native-physics-request.json").read_text())
     assert receipt["steps"] == 54
+
+
+def test_the_suite_route_request_carries_the_init_source(tmp_path, native_preflight):
+    """The product stage brands a run from this request (no forecast-receipt.json on this route), so it carries
+    --init-source; a run that names none writes no key (0.7.6 walk, fresh-regional labels)."""
+    text = "NCEP HRRR 3 km CONUS (native hybrid wrfnat + soil) 2026-12-08T17; regional row point-3000m"
+    arguments = door_arguments(tmp_path, "--physics-suite", "convection_permitting", "--init-source", text)
+    assert door._run_forecast(arguments) == 0
+    request = json.loads((tmp_path / "out/native-physics-request.json").read_text())
+    assert request["init_source"] == text
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    assert door._run_forecast(door_arguments(bare, "--physics-suite", "convection_permitting")) == 0
+    assert "init_source" not in json.loads((bare / "out/native-physics-request.json").read_text())

@@ -1,8 +1,8 @@
 # Hardware and VRAM sizing
 
-WOOF-ArWen runs on one NVIDIA GPU with CUDA 12.x or 13.x, field-verified
-through 13.2 driver stacks on sm_89 by two independent nodes. This
-page explains how
+WOOF-ArWen uses one NVIDIA GPU by default. The experimental `[devices]` option
+in 3.0.10 splits one forecast across NVIDIA GPUs on the same host. WOOF-ArWen
+supports CUDA 12.x and 13.x. This page explains how
 the sizing model works, where its safety factor comes from, and what
 we measured on real hardware -- including the run where the estimator
 was wrong and what changed because of it.  Host RAM is sized
@@ -32,6 +32,17 @@ woof domain --point 35.3,-97.5 --card 12gb --source gfs \
 interfaces resampled from the default stretched ladder. Omitting it keeps
 the original 49 levels exactly. The requested levels are included in both
 forecast and preparation memory estimates.
+
+More levels make thinner layers, and a strong updraft can cross a thin layer
+in less than one time step, which can stop the forecast. Where the layers are
+thin for the step, `woof domain` writes `zadvect_implicit = 1` and
+`w_crit_cfl = 2.0` (WRF's implicit vertical advection) into the file and says
+so. `woof check` names the same two lines for a file that lacks them. A step
+then takes about 13 percent longer at 118 levels on a 204 x 174 grid at 3 km.
+It also changes the strongest updrafts: in one severe storm (17 May 2025,
+15 minutes, that grid, adaptive clock) the largest rose from 45.4 to 55.7 m/s.
+With the fixed 15 s step woof gives 47.2 m/s and WRF 4.7.1 46.8 m/s, both with
+the two lines and in the same grid cell.
 
 The wizard keeps the requested spacing and output intervals. If its default
 time step cannot land those events exactly, it chooses the nearest compatible
@@ -115,15 +126,21 @@ among the pins.
 The release identity gates run on the `cu13` extra: for 2.9.0, NVRTC
 13.4.92 on sm_120.
 
+## One forecast across multiple GPUs
+
+A single-domain forecast or nested tree can use several cards through
+[`[devices]`](MULTIGPU.md). Use `woof run CONFIG.toml` with the table in the
+config, or use `woof sim` with a prepared bundle. Follow the [two-card worked
+example](MULTIGPU.md#worked-example-on-two-80-gb-cards) to check the free
+budget on each GPU and find the measured peaks in the forecast receipt.
+
 ## Independent runs on multiple GPUs
 
-A prepared single-domain forecast can use several cards through
-[`[devices]`](MULTIGPU.md). On a host with several cards,
+On a host with several cards,
 `woof multi-run` starts any number of independent production runners at
 once, with one unique physical GPU per process (or several per GPU, admitted
 by memory: [Several runs on one card](#several-runs-on-one-card)). The
-convenient form invokes
-`woof run`:
+convenient form invokes `woof run` with a one-card config:
 
 ```toml
 schema = "gpuwm.multi-run-plan/v1"
@@ -153,6 +170,30 @@ woof multi-run plan.toml
 
 Independent entries may carry different domains, forcing, and physics. They
 need not be variants of one configuration.
+
+### Several runs on one card (experimental)
+
+By default every run needs a card of its own, and two runs that name one card
+are refused. A plan may opt in to sharing:
+
+```toml
+[card_sharing]
+runs_per_card = 3   # up to 3 runs on one card (default 1)
+mps = true          # default when runs_per_card > 1
+```
+
+Each run on a shared card takes one of `runs_per_card` counted slots of the
+card lock instead of the whole card. A slot records the run's priced
+reservation, and each run is admitted only when it fits beside the other
+slot holders' reservations that they have not yet used (a run that is still
+preparing holds no card memory yet, so free memory alone cannot see it). An
+ordinary run and slot holders still exclude each other at once. With `mps`
+the forecast phase of each shared card runs under its own private CUDA
+multi-process service (MPS) daemon, started and ended by `multi-run`; a
+daemon that does not start stops the plan by name rather than letting the
+runs share the card without it. Card sharing uses POSIX file locks and is
+refused on Windows. For many small runs of one shape, `woof les-batch`
+([LES-BATCH.md](LES-BATCH.md)) runs them in one process instead.
 
 Prepared single-domain and domain-tree forecast routes use the shell-free
 module form (`woof.prepared_single_domain_forecast` and
@@ -299,10 +340,10 @@ row records the two paths it was given.
 Before launching forecasts, `preflight = "estimate"` runs `woof check` once
 per selected GPU. `"alloc"` adds the allocation measurement, and `"off"`
 skips the checks with a warning. A nonzero check is reported and retained in
-the summary but does not block `woof run`: sizing remains advice, consistent
-with the single-run command. Missing inputs or an unsafe configuration still
-fail in the run's normal validation path and contribute a nonzero aggregate
-status. Module-form runners use their production entry point's own input and
+the summary. Sizing remains advisory for these one-card config runs. Missing
+inputs or an unsafe configuration still fail in the run's normal validation
+path and contribute a nonzero aggregate status. Module-form runners use their
+production entry point's own input and
 memory preflight instead of pretending a config-driven check applies.
 Each config-form check runs in a fresh UUID-masked child while holding the
 same machine-wide physical-GPU lock used by its forecast, before importing
@@ -527,11 +568,11 @@ the runtime's own peak-watcher receipts. The measured peaks track
 (the affine form below plus a WDDM pool-slack term), the experimental
 tier is retired, and the 1.75 multiplier is gone from every gate.
 
-`woof check` does not stop a later `woof run` -- nothing prevents
-you from starting a forecast it warned about -- but since v1.1.0 an
-observed peak above the WDDM budget is an exit code 4, not a green
-exit with a warning in it. A script that reads the exit status is
-blocked; a person reading the output is advised.
+For a one-card config, `woof check` advises you before you launch
+`woof run`. Since v1.1.0 an observed peak above the WDDM budget gives
+`woof check` exit code 4, which a script can use to gate a launch. With
+`[devices] count > 1`, `woof run` independently checks the available
+memory on each selected card and refuses a split that exceeds its budget.
 
 A first single-domain forecast is far below any of these: the
 acceptance run (250x200x49 at 12 km, full physics) used ~6.3 GiB of
@@ -1208,40 +1249,44 @@ machine-level facts worth knowing:
 <!-- BEGIN GENERATED ftz-statement: hardware-fp32-subnormals (tools/ftz_receipt/render_statement.py) -->
 - FP32 subnormal handling was measured on this machine's GPU
   (NVIDIA GeForce RTX 5090, compute capability 12.0, driver
-  13.3 (13030)) across the 6 compile routes the model
+  13.3 (13030)) across the 7 compile routes the model
   uses, crossed with 6 arithmetic mechanisms.  The answer
   depends on the route:
-  - `R1` loader RawModule (`woof/core/kernels/__init__.py:84`,
+  - `R1` loader RawModule (`woof/core/kernels/__init__.py:1568`,
     woof.core.kernels.load_module), effective NVRTC options `-std=c++17`
     `-ftz=true`: `flush-to-zero` on 6 of 6 mechanisms [disassembly
     `tools/ftz_receipt/receipt/sass/r1.sass`]
   - `R1-ftztrue` loader RawModule + explicit --ftz=true (control)
-    (`woof/core/kernels/__init__.py:84 + control flag`, cupy.RawModule),
+    (`woof/core/kernels/__init__.py:1568 + control flag`, cupy.RawModule),
     effective NVRTC options `-std=c++17` `--ftz=true` `-ftz=true`:
     `flush-to-zero` on 6 of 6 mechanisms [disassembly
     `tools/ftz_receipt/receipt/sass/r1_ftztrue.sass`]
   - `R2` direct NVRTC with the shortwave option tuple
-    (`woof/core/rrtmg_sw.py:2906`, cupy.cuda.compiler.compile_using_nvrtc),
+    (`woof/core/rrtmg_sw.py:3007`, cupy.cuda.compiler.compile_using_nvrtc),
     effective NVRTC options `-std=c++17` `--ftz=false`: `ieee-agreement` on
     6 of 6 mechanisms [disassembly `tools/ftz_receipt/receipt/sass/r2.sass`]
-  - `R3` direct NVRTC + cuda.function.Module (`woof/core/rrtmg_lw.py:3733`,
+  - `R3` direct NVRTC + cuda.function.Module (`woof/core/rrtmg_lw.py:3847`,
     cupy.cuda.compiler.compile_using_nvrtc), effective NVRTC options
     `-std=c++17` `--ftz=false`: `ieee-agreement` on 6 of 6 mechanisms
     [disassembly `tools/ftz_receipt/receipt/sass/r3.sass`]
-  - `R4` CuPy-generated ReductionKernel (`woof/core/mynn_pbl_gpu.py:296`,
+  - `R4` CuPy-generated ReductionKernel (`woof/core/mynn_pbl_gpu.py:302`,
     cupy.ReductionKernel), effective NVRTC options `--std=c++17`
     `-ftz=true`: `flush-to-zero` on 6 of 6 mechanisms [disassembly of 6
     objects, `tools/ftz_receipt/receipt/sass/r4_0.sass` and siblings]
-  - `R5` inline PTX without .ftz (`woof/core/kernels/__init__.py:84`,
+  - `R5` inline PTX without .ftz (`woof/core/kernels/__init__.py:1568`,
     woof.core.kernels.load_module), effective NVRTC options `-std=c++17`
     `-ftz=true` (this route rides `R1`'s compile): `ieee-agreement` on 4 of
     6 mechanisms; `not-applicable` on 2 of 6 mechanisms [disassembly
     `tools/ftz_receipt/receipt/sass/r1.sass`, the object `R1` compiled]
+  - `R6` unflushed column loader (`woof/core/kernels/__init__.py:1703`,
+    woof.core.kernels.load_module_unflushed), effective NVRTC options
+    `-std=c++17` `--ftz=false`: `ieee-agreement` on 6 of 6 mechanisms
+    [disassembly `tools/ftz_receipt/receipt/sass/r6.sass`]
   `R5` and `R1` are kernels inside ONE compiled object -- same device, same
   flags, one compile -- and they did not measure alike, so on this device
   the outcome follows the instruction the compiler emitted rather than the
   hardware alone.
-  The control arm is essential: the 3 distinct bit tables among the 6 arms are
+  The control arm is essential: the 3 distinct bit tables among the 7 arms are
   what shows the pipeline responds to the flag at all.
   The consequences reach physics: each known instance is recorded in the
   physics registry ([PHYSICS.md](PHYSICS.md)), and the radiation preparation
@@ -1249,8 +1294,8 @@ machine-level facts worth knowing:
   Evidence: the device bit table `tools/ftz_receipt/receipt/bitpatterns.csv` (both
   passes byte-identical: true), the objects the routes themselves compiled,
   `tools/ftz_receipt/receipt/cubin/`, and their disassembly,
-  `tools/ftz_receipt/receipt/sass/` (Cuda compilation tools, release 13.0,
-  V13.0.39), all recorded in `tools/ftz_receipt/receipt/receipt.json`.
+  `tools/ftz_receipt/receipt/sass/` (Cuda compilation tools, release 13.4,
+  V13.4.92), all recorded in `tools/ftz_receipt/receipt/receipt.json`.
 <!-- END GENERATED ftz-statement: hardware-fp32-subnormals -->
 - The direct consequence is a branch flip on physically negligible inputs.
   Such a perturbation can grow into differences in resolved fields during a

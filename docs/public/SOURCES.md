@@ -22,8 +22,8 @@ List the whole registry with `woof prep --list-sources`, or one row with
 | `hrrr-prs` | `hrrr-pressure`, `hrrr-wrfprs` | 1 h | f048 | 1799x1059 Lambert at 3 km (CONUS) |
 | `hrrr-native` | `hrrr-mapped-native` | 1 h | f048 | 1799x1059 Lambert at 3 km, native hybrid levels; same-cycle pressure product supplies analysis soil |
 | `gem-gdps` | `gem`, `gdps`, `gem-global` | 3 h | f240 | global |
-| `gem-hrdps` | `hrdps`, `gem-hrdps-continental`, `hrdps-continental` | 1 h | f048 | 2540x1290 rotated lat-lon at 0.0225 deg (2.5 km, Canadian continental) |
-| `gem-rdps` | `rdps`, `gem-regional` | 1 h | f084 | 1140x1045 rotated lat-lon at 0.090298 deg (10 km, Canadian regional) |
+| `gem-hrdps` | `hrdps`, `gem-hrdps-continental`, `hrdps-continental` | 1 h | f048 | rotated lat-lon at 2.5 km (Canada and the northern United States) |
+| `gem-rdps` | `rdps`, `gem-regional` | 1 h | f084 | rotated lat-lon at 10 km (North America) |
 | `icon-global` | `icon`, `icon-13km`, `dwd-icon`, `dwd-icon-global` | 3 h | f180 (00/12Z), f120 (06/18Z) | global, 2,949,120-cell icosahedral mesh at nominally 13 km |
 | `met-office-global` | `metoffice-global`, `ukmo-global`, `um-global` | 3 h | f144 | global, regular 2560x1920 at 0.140625 x 0.09375 deg (~10 km); soil, land mask and sea ice from the same-cycle GDAS analysis |
 | `icon-global-ml` | `icon-ml`, `icon-global-model-level`, `dwd-icon-global-ml` | 3 h | f180 (00/12Z), f120 (06/18Z); at most 61 leads per window | global, the same mesh on its 120 native model levels |
@@ -35,14 +35,28 @@ List the whole registry with `woof prep --list-sources`, or one row with
 | `hafs-b` | `hfsb` | 3 h | f126 | HAFS-B parent or moving storm nest; `woof domain` and `woof fetch` need `--source-parameters STORM=<ATCF id>` |
 | `gdas` | `gdas-0p25`, `gdas-0.25` | 1 h | f009 | global |
 | `gefs` | `gefs-ensemble` | 3 h | f384 | global |
+| `gefs-v11` | `gefs-legacy` | 6 h | f384 | global, 1 degree; cycles from 2018-07-27 00Z to 2020-09-23 06Z (`--source gefs` on those cycles selects it) |
+| `gefs-v11-flat` | -- | 6 h | f384 | global, 1 degree; cycles from 2017-01-01 00Z to 2018-07-26 18Z (`--source gefs` on those cycles selects it) |
+| `gefs-reforecast` | -- | 3 h | f003 to f384 (no f000: `--forecast-start-hour 3`) | global, the GEFSv12 reforecast's five daily 00Z members; land and sea ice from its two surface donors |
+| `gefs-reforecast-weekly` | -- | 3 h | f003 to f840 (no f000: `--forecast-start-hour 3`) | as `gefs-reforecast`, the eleven Wednesday members (`--source gefs-reforecast` on a Wednesday selects it) |
+| `gfs-pressure` | -- | 3 h | f120 | global, GFS's whole 0.25-degree pressure product |
+| `hafs-a` | `hfsa` | 3 h | f126 | the storm's parent grid, or its storm-following grid with `DOMAIN=storm`; name the storm with `--source-parameters STORM=09l` |
+| `hafs-b` | `hfsb` | 3 h | f126 | as `hafs-a`, from HAFS-B |
 | `aigfs` | `ai-gfs` | 6 h | f384 | global |
 | `aigefs` | `ai-gefs` | 6 h | f384 | global |
 | `ecmwf-open-data` | `ecmwf`, `ifs` | 3 h | f360 | global |
+| `ecmwf-open-data-0p1` | `ifs-0p1`, `ifs-hres`, `ecmwf-hres`, `ecmwf-0p1` | 3 h | f360 (00/12Z), f144 (06/18Z) | global, 0.1 degree; cycles from 2026-10-20 12Z |
 | `ecmwf-ens` | `ifs-ens`, `ecmwf-ensemble` | 3 h | f360 | global, one perturbed member (`p01`..`p50`) |
 | `aifs` | `aifs-v2`, `aifs-single` | 6 h | f360 | global |
 | `rap` | `rap-awip32` | 1 h | f051 | AWIPS 221, 349x277 Lambert at 32 km (North America) |
+| `rap13` | `rap-wrfprs` | 1 h | f051 (03/09/15/21Z), f021 otherwise | RAP's own 13 km grid, 953x834 rotated lat-lon (all of North America), 39 pressure levels; from 2021-04-26, and the 00 to 09Z runs from 2021-02-22 (experimental) |
+| `rap-native-na` | `rap-wrfnat` | 1 h | f051 (03/09/15/21Z), f021 otherwise | the same 13 km grid, 50 native hybrid levels; the same dates (experimental) |
 | `rap-native` | `rap-awp130bgrb` | 1 h | f051 | AWIPS 130, 451x337 Lambert at 13.545 km, 50 native hybrid levels (CONUS) |
 | `rrfs` | `rrfs-ops` | 1 h | f084 | 1799x1059 Lambert at 3 km (CONUS; HRRR's grid, measured identical) |
+| `rrfs-public` | `rrfs-retro`, `rrfs-retrospective` | 1 h | f084 | `rrfs`'s 3 km CONUS grid; NOAA's public RRFS v1 retrospectives only: 00/06/12/18Z cycles from 2023-07-01 to 2023-07-31, 2024-01-08 to 2024-02-08 and 2024-05-02 to 2024-05-31 (experimental) |
+| `hrrr-ak` | `hrrrak`, `hrrr-alaska` | 1 h | f048 (00/06/12/18Z), f018 otherwise | 1299x919 polar stereographic at 3 km (Alaska); cycles every 3 h from 2018-07-11 (experimental) |
+| `nam` | `nam-12km`, `nam12`, `nam-awphys` | 3 h | f084 | AWIPS 218, 614x428 Lambert at 12.19 km (CONUS); NOAA's AWS archive from 2021-09-16 00Z to the last NAM cycle, 2026-11-03 06Z (experimental) |
+| `nam218` | `nam-218`, `namanl` | 6 h | analysis only | AWIPS 218 analyses from 2012-01-01 to NAM's last run, 2026-11-03 06Z, from NCAR's archive, with NCEI as the second door from 2017-04-01; a series of analyses drives the boundaries (experimental). A window may not cross 2013-07-25 12Z, 2017-03-21 12Z or 2019-08-21 12Z, where the model's terrain changed |
 | `era5` | -- | 6 h | analysis only | global |
 | `era5-l137` | `era5-model-level`, `era5-ml` | 1 h | analysis only | global |
 | `20crv3` | `20cr`, `twentycrv3`, `20crv3-member` | 3 h | analysis only | global |
@@ -56,10 +70,35 @@ profiles carry analyzed cloud, ice, rain and aerosol number concentrations.
 The older `rap` pressure product remains a separate 32 km source with a
 50 hPa uppermost pressure level.
 
+`rap13` and `rap-native-na` read RAP on the grid the model runs on, which
+reaches Alaska, all of Canada, Mexico and the Caribbean, so a domain outside
+the CONUS can start from RAP at 13 km. `rap13` has the 39 pressure levels of
+`rap` (top 50 hPa) with the published specific humidity, and its start also
+reads the file's cloud, ice, rain, snow and graupel; its boundary rows carry
+water vapour. `rap-native-na` has the 50 hybrid levels of `rap-native`, with
+vertical velocity, the five condensates and the droplet, ice, rain and aerosol
+numbers. Each hour is about 90 MB (`rap13`) or 255 MB (`rap-native-na`): the
+fetch takes only the records the preparation reads, by the index beside each
+file. NOAA's archive holds no index beside `wrfnat` before April 2024, and
+those files (about 310 MB) are downloaded whole.
+
+### Experimental dry ERA5 preparation
+
+For a standalone specified-boundary dynamics test, set
+`WOOF_EXPERIMENTAL_DRY_ERA5=1` when running `woof prep --source era5`
+with `--preprocess-backend cpu`. Set `moist=false`, `moist_cq=false`
+and `use_theta_m=0`, and disable microphysics, cumulus, radiation,
+the boundary layer and the surface schemes. The analysis supplies
+temperature, pressure and winds for the initial and boundary states.
+Preparation uses zero water loading and the dry equation of state.
+The seal carries the opt-in into `woof sim`, which advances dynamics
+without a physics driver. This route records the
+companion stock-WRF export refusal for `mp_physics=0` in its proof.
+
 The boundary cadence column is the default. `--cadence N` writes another
 spacing when the publisher posts every lead of the window at it and the
 source's preparation takes it: `gdas`, `icon-eu`, `icon-d2`, `icon-global`,
-`icon-global-ml`, `gefs`, `ecmwf-open-data`, `gem-gdps`, `hrrr-prs`, `rap`, `rrfs`, `aigfs`,
+`icon-global-ml`, `gefs`, `ecmwf-open-data`, `gem-gdps`, `hrrr-prs`, `rap`, `rap13`, `rrfs`, `aigfs`,
 `aigefs` and `aifs` take any whole multiple of the spacing their publisher
 posts (`icon-global` posts hourly to f078, then every 3 h), so
 `woof domain --source gdas --hours 9 --cadence 3` writes
@@ -110,24 +149,88 @@ cells outside the target on every side for the interpolation stencil, the
 surface-fallback halo and the donor search, so it refuses domains that the
 bare grid rectangle would accept.
 
+## Snow and sea ice at the start
+
+A start takes the snow on the ground and the sea ice its source publishes. Where the US
+snow analysis (SNODAS) reaches, it has the last word on the snow.
+
+| source | snow on the ground | sea ice |
+|---|---|---|
+| GFS, HRRR, HRRR Alaska, RAP, RRFS, REFS, NAM, HRDPS, ICON-D2, ICON global | its own water and depth | its own |
+| GDAS, GEFS (current and version 11) | its own water and depth | its own |
+| GEFS reforecast | its own water | NCEP Reanalysis 1, the day of the start |
+| ECMWF IFS and ensemble, open data | its own water and density, from 20 Nov 2025 12Z; before, the GFS analysis's water | the GFS analysis's |
+| AIFS | the GFS analysis's water | the GFS analysis's |
+| AIGFS, AIGEFS | the GDAS analysis's water and depth | the GDAS analysis's |
+| ERA5 | its own water | its own |
+| GDPS, RDPS | its own depth | its own |
+| ICON-EU | its own water and depth | none |
+| NARR | its own water and depth | none |
+| 20CRv3, ensemble-mean NetCDF (`20crv3-cf`) | its own water | its own |
+| 20CRv3, member files (`20crv3`) | none read | its own |
+
+NCEP's global files (GFS, GDAS, GEFS and its reforecast) publish too little snow water, and WPS doubles it. So does every
+start that reads it or borrows it: AIFS, AIGFS, AIGEFS, HAFS, older IFS cycles and Earth-2 starts on GFS land too. Against
+SNODAS over the US at 06Z, means over the points with more than 1 mm:
+
+| file | days, points | SNODAS | as published | error as published | error doubled |
+|---|---|---|---|---|---|
+| GFS and GDAS analysis | 10 days of 2024 to 2026, 41,900 | 64.6 mm | 15.0 mm | 51.3 mm | 45.8 mm |
+| GEFS control | the same 10 days, 10,779 | 66.5 mm | 15.4 mm | 52.4 mm | 46.0 mm |
+| GEFS version 11 control | 5 days of 2019 and 2020, 2,126 | 96.5 mm | 21.0 mm | 77.0 mm | 63.3 mm |
+| GEFS reforecast, 6 h | 5 days of 2018 and 2019, 31,567 | 85.4 mm | 17.6 mm | 70.2 mm | 61.2 mm |
+
+The errors are mean absolute ones. A depth that such a file gives is kept, so the snow lies at about 210 kg/m3 on average from
+GDAS and 270 from GEFS. `[ingest] gfs_snow_convention = "raw"` keeps the published water on every one of these routes.
+`woof source-intermediate` writes the water as published, also for a `woof hex` start.
+
+Where a source gives water and no depth, the depth is the water at 200 kg/m3, as real.exe has it. GDAS, GEFS,
+the reforecast, the ECMWF and AI sources and 20CRv3 place their snow by height on warm ground, so that one glacier point
+does not spread snow over the valleys round it. Between points with and without snow a cell keeps the averaged snow only as
+far as its height allows: none at or below the highest bare point, all of it from the lowest snowy point up.
+
+A start whose source has no snow or no sea ice says so in its first lines (`warning: snow: the ground begins bare`,
+`warning: sea ice: the sea begins without ice`).
+
 ## Which sources `woof fetch` downloads
 
 Every row in the table above except `era5-l137` and `20crv3` (see
-"Sources with no fetch door" below). Fifteen of them are rows in the
+"Sources with no fetch door" below). Most of them are rows in the
 packaged acquisition-route document
 (`woof/authorities/rw-wps-fetch-routes.v1.json`), read by the one engine
 in `woof/fetch_routes.py`; four keep the hand-written transports that
 predate it, and `20crv3-cf` reads the NOAA PSL annual CF archive through
 the native CF subset contract (`woof/authorities/native-cf-fetch.v1.json`,
-1836 to 2015, 3-hourly). The route document has a sixteenth row,
-`rrfs-ens`: `woof fetch` downloads its public member subset, and the
-wizard does not plan it, because that column stops at 250 hPa and carries
-no land state (its registry row is `explicit_composition_required`).
+1836 to 2015, 3-hourly). The route document also has rows the wizard does
+not plan. `rrfs-ens`: `woof fetch` downloads its public member subset,
+and the wizard does not plan it, because that column stops at 250 hPa and
+carries no land state (its registry row is `explicit_composition_required`).
+A preparation that composes a member with its deterministic companion
+(`woof go`, `woof prep`) composes one valid time per engine process, as
+`woof source-intermediate` does, with as many engine workers as the host's
+available memory holds beside one valid time (`--preprocess-workers` names
+the count). A start from a member (`rrfs-ens`, its own or inside the
+`refs-gfs` blended start) also takes the companion's cloud water, ice, rain,
+snow and graupel, level for level, because the member publishes none
+(`rrfs-ens-member-companion-condensate-grib2-v1`, since 3.0.17); its boundary
+times are read without them. A roster row's `rrfs-ens` edges come from the
+row's own start member.
+`rrfs-ens-ak`, `rrfs-ens-hi` and `rrfs-ens-pr` are the same member subset on
+NOAA's other RRFS v1 domains, each with the deterministic RRFS run of the same
+domain as its companion: Alaska 1649x1105 polar stereographic at 2976 m,
+Hawaii 321x225 and Puerto Rico 544x310 Mercator at 2.5 km (true at 20N),
+cycles from 2026-09-09 12Z to f060 (experimental); the wizard does not plan
+them, for the same reason.
+`gefs-reforecast-land` (the reforecast's static land-surface file) and
+`ncep-r1-seaice` (the NCEP reanalysis' yearly sea-ice file): one time each,
+the surface donors a `gefs-reforecast` fetch downloads beside its members;
+neither can start an atmosphere alone (`adapter_mapping_required`), so the
+wizard refuses them by that state.
 `docs/public/DATA.md` publishes the working command for each.
 
 | how the bytes arrive | sources |
 |---|---|
-| table route (whole published objects, in parallel) | `hrrr-prs`, `hrrr-native`, `rap`, `rap-native`, `rrfs`, `rrfs-ens`, `gefs`, `aigfs`, `aigefs`, `ecmwf-open-data`, `ecmwf-ens`, `aifs`, `icon-global`, `icon-global-ml`, `icon-eu`, `icon-d2`, `gem-gdps`, `met-office-global` |
+| table route (whole published objects, in parallel) | `hrrr-prs`, `hrrr-native`, `hrrr-ak`, `rap`, `rap13`, `rap-native`, `rap-native-na`, `rrfs`, `rrfs-public`, `rrfs-ens`, `rrfs-ens-ak`, `rrfs-ens-hi`, `rrfs-ens-pr`, `nam`, `nam218`, `narr`, `gefs`, `gefs-v11`, `gefs-v11-flat`, `gefs-reforecast`, `gefs-reforecast-weekly`, `gefs-reforecast-land`, `ncep-r1-seaice`, `gfs-pressure`, `hafs-a`, `hafs-b`, `aigfs`, `aigefs`, `ecmwf-open-data`, `ecmwf-open-data-0p1`, `ecmwf-ens`, `aifs`, `icon-global`, `icon-eu`, `icon-d2`, `gem-gdps`, `gem-hrdps`, `gem-rdps`, `icon-global-ml`, `met-office-global` |
 | native CF subset (the publisher's own subsetting service) | `20crv3-cf` (NOAA PSL THREDDS, annual per-variable files) |
 | hand-written transport (publisher-side subsetting) | `gfs`, `gdas` (NOMADS grib-filter or the S3 archive), `hrrr` (`.idx` byte ranges, live-cycle wait), `era5` (the public ARCO Zarr store with no key, or a Copernicus CDS retrieval under your own key) |
 
@@ -201,20 +304,29 @@ CONFIG.toml --data-dir DIR`, binds that folder by the same row and runs
 the whole chain. Everything else in the file is complete: geometry,
 levels, physics, time step, radiation cadence and the boundary interval.
 
-Fourteen further registry rows are registered but **not runnable**
-(`hgefs`, `hiresw`, `href`, `hrrr-ak`, `nam`, `nbm`, `refs`, `rrfs-a`,
-`rrfs-firewx`, `rrfs-public`, `rtma`, `sref`, `urma`, `wrf`). They are not
+Eleven further registry rows are registered but **not runnable**
+(`hgefs`, `hiresw`, `href`, `nbm`, `refs`, `rrfs-a`, `rrfs-firewx`,
+`rtma`, `sref`, `urma`, `wrf`). They are not
 planned by `woof domain` and not downloaded by `woof fetch`, and both
 doors say which of the four states the row is in -- `adapter_mapping_required`,
 `explicit_composition_required`, `member_selection_and_mapping_required`
 or `wrf_archive_mapping_required` -- rather than "invalid choice":
 
 ```
-woof fetch: error: argument --source: --source nam: no fetch route.
-  why: the registry row is not runnable (adapter_mapping_required);
-  nothing in this WOOF-ArWen could read the bytes a download produced.
-  see: `woof sources` for what each registered source can do today.
+woof fetch: error: argument --source: --source nbm: no fetch route.
+  why: the registry row is not runnable (explicit_composition_required); nothing in this WOOF-ArWen could read the bytes a download produced.
+  see: `woof sources` for what each registered source can do today, or `woof sources nbm` for this row in full.
 ```
+
+`narr` (NCEP's North American Regional Reanalysis, 32 km, 3-hourly from
+1979) is downloaded by `woof fetch --source narr` but builds no start:
+NARR's fixed-file terrain is not the surface its analyses' surface pressure
+sits on (61.7 m RMS apart at 400-800 m terrain in the Kentucky window on
+2 March 2012 12Z), so a start's surface pressure came out 10 to 15 hPa
+wrong at 134 mountain points of a 12 km Kentucky start where `nam218` and
+ERA5 agree within 0.5 hPa. `woof domain` and `woof prep` refuse it with
+that reason and name `--source era5 --era5-provider arco` (1940 on) and
+`--source nam218` (2012-01-01 to 2026-11-03 06Z).
 
 Adding a download route for one of them is a row in the route document
 plus the profile work its status names. It is not a new code path.
@@ -303,7 +415,10 @@ the table `woof/authorities/earth2-models.v1.json`; adding a model whose
 output carries the same vocabulary is a row there.
 
 `woof earth2` combines acquisition, track-based storm placement, preparation,
-simulation and native map rendering. Its `--dry-run --spec-out spec.json`
+simulation and native map rendering. The forecast writes a history frame every
+hour, on the regional grid and on a storm nest, and the maps are composite
+reflectivity, 10 m wind, MSLP and precipitation (each hour, each 6 hours and the
+total since the start), drawn from the whole history as one series. Its `--dry-run --spec-out spec.json`
 writes the canonical job contract; `woof earth2 --spec spec.json --out DIR`
 runs that saved job. Runtime help lists the installed table rows.
 
@@ -470,6 +585,11 @@ The shared decoder accepts whole multiples of its minimum cadence.
 | `earth2-gencast-mini` | 12 h | earth2-pl13-q-netcdf-v1 | permissive |
 | `earth2-weathernext2` | 6 h | earth2-pl13-q-netcdf-v1 | permissive |
 | `earth2-weathernext2-mini` | 6 h | earth2-pl13-q-netcdf-v1 | permissive |
+| `earth2-weathernext2-model2` | 6 h | earth2-pl13-q-netcdf-v1 | permissive |
+| `earth2-weathernext2-model3` | 6 h | earth2-pl13-q-netcdf-v1 | permissive |
+| `earth2-weathernext2-model4` | 6 h | earth2-pl13-q-netcdf-v1 | permissive |
+| `earth2-weathernext-cyclones` | 6 h | earth2-pl13-q-netcdf-v1 | permissive |
+| `earth2-weathernext-cyclones-mini` | 6 h | earth2-pl13-q-netcdf-v1 | permissive |
 | `earth2-dlesym` | 6 h | unavailable, see model table needs | permissive |
 | `earth2-ace2` | 6 h | unavailable, see model table needs | permissive |
 | `earth2-ucast` | 12 h | earth2-pl13-q-netcdf-v1 | permissive |
@@ -566,8 +686,13 @@ licence checks still apply; a listed ID does not imply a measured forecast.
 | `earth2-aurora15-ensemble` | Aurora1p5Ensemble | `earth2-pl13-q-netcdf-v1` |
 | `earth2-aurora15-ensemble-6h` | Aurora1p5Ensemble_6h | `earth2-pl13-q-netcdf-v1` |
 | `earth2-gencast-mini` | GenCastMini | `earth2-pl13-q-netcdf-v1` |
-| `earth2-weathernext2` | WeatherNext2Cyclones | `earth2-pl13-q-netcdf-v1` |
-| `earth2-weathernext2-mini` | WeatherNext2CyclonesMini | `earth2-pl13-q-netcdf-v1` |
+| `earth2-weathernext2` | WeatherNext 2 | `earth2-pl13-q-netcdf-v1` |
+| `earth2-weathernext2-model2` | WeatherNext 2 (training run 2) | `earth2-pl13-q-netcdf-v1` |
+| `earth2-weathernext2-model3` | WeatherNext 2 (training run 3) | `earth2-pl13-q-netcdf-v1` |
+| `earth2-weathernext2-model4` | WeatherNext 2 (training run 4) | `earth2-pl13-q-netcdf-v1` |
+| `earth2-weathernext2-mini` | WeatherNext 2 Mini | `earth2-pl13-q-netcdf-v1` |
+| `earth2-weathernext-cyclones` | WeatherNext2Cyclones | `earth2-pl13-q-netcdf-v1` |
+| `earth2-weathernext-cyclones-mini` | WeatherNext2CyclonesMini | `earth2-pl13-q-netcdf-v1` |
 | `earth2-dlesym` | DLESyMLatLon | Not declared |
 | `earth2-ace2` | ACE2ERA5 | Not declared |
 | `earth2-ucast` | UCast | `earth2-pl13-q-netcdf-v1` |
@@ -579,4 +704,6 @@ licence checks still apply; a listed ID does not imply a measured forecast.
 | `earth2-atlas-crps` | Atlas CRPS | `earth2-pl13-q-netcdf-v1` |
 | `earth2-derived-ws10m` | Derived 10 m wind speed | Not declared |
 | `earth2-windgust` | Wind Gust AFNO | Not declared |
+| `earth2-healda-v2` | HealDAv2 | `earth2-pl13-q-netcdf-v1` |
+| `earth2-aida` | AIDA | `earth2-pl13-q-netcdf-v1` |
 <!-- model-sources:end -->

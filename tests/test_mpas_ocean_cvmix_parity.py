@@ -109,7 +109,8 @@ def test_options_not_ported_are_refused_by_name():
     from woof.hex.mpas_ocean import cvmix_v842 as cv
     from woof.hex.mpas_ocean import vmix_v842 as vm
     for _, _, _, _, overrides in oo.CASES:
-        vm.check_config(dict(oo.BASE_CONFIG, **{k: v for k, v in overrides.items() if not k.startswith("_")}))
+        vm.check_config(dict(oo.BASE_CONFIG, config_physics_mode="exact",
+                             **{k: v for k, v in overrides.items() if not k.startswith("_")}))
     kpp = dict(oo.BASE_CONFIG, **oo.KPP)
     with pytest.raises(ConfigurationRefusal, match="config_use_cvmix.*RKIND 4"):
         cv.check_config(kpp, "r4")
@@ -239,7 +240,7 @@ def test_a_mutated_nonlocal_rhs_is_caught(monkeypatch):
     original = "for (int j = 0; j < nTracers; ++j) x[j] = A(tr[j], D(M(M(dt, sf[j]), -f[nGroup]), h[0]));"
     assert real("r8").count(original) == 1
     monkeypatch.setattr(vmix_v842, "module_source",
-                        lambda p="r4": real(p).replace(original, original.replace("-f[nGroup]", "-f[0]")))
+                        lambda p="r4", *a: real(p, *a).replace(original, original.replace("-f[nGroup]", "-f[0]")))
     vmix_v842._module_on.cache_clear()
     try:
         case = next(c for c in oo.cases("r8") if c["name"] == "kpp_nonlocal_implicit_budgets")

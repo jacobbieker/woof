@@ -34,6 +34,8 @@ from pathlib import Path
 
 import numpy as np
 
+from woof.verify.measure_common import load_by_case
+
 FIXTURE_DIR = (Path(__file__).resolve().parents[2] / "tests" / "data"
                / "oracles" / "mpas_seaice_evp")
 PRECISIONS = {"r4": np.float32, "r8": np.float64}
@@ -209,12 +211,7 @@ def read_outputs(raw: bytes, case: dict) -> dict[str, np.ndarray]:
 
 def load_fixture(precision: str = "r4") -> dict[str, dict[str, np.ndarray]]:
     """The committed oracle outputs at ``precision``, keyed by case then field."""
-    with np.load(FIXTURE_DIR / f"oracle-{precision}.npz") as data:
-        out: dict[str, dict[str, np.ndarray]] = {}
-        for key in data.files:
-            case, field = key.split("/", 1)
-            out.setdefault(case, {})[field] = data[key]
-    return out
+    return load_by_case(FIXTURE_DIR / f"oracle-{precision}.npz")
 
 
 def bit_mismatches(a: np.ndarray, b: np.ndarray) -> int:

@@ -151,6 +151,12 @@ uses no local memory.
   the window and checks that every prognostic field is identical to the
   byte.
 
+The same window rule (update, reset, covered interval, restarts) applies
+to the per-level interval means of `[output] level_wind_mean`
+(`woof/core/level_wind_diag.py`; `U_LEVMEAN`, `V_LEVMEAN`, `W_LEVMEAN`,
+`WSPD_LEVMEAN`, `LEVMEAN_WINDOW_S`; see
+[OUTPUT-VARIABLES.md](../public/OUTPUT-VARIABLES.md)).
+
 ## Site sampling
 
 Each site is sampled at its nearest mass cell, found by great-circle

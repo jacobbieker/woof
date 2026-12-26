@@ -13,18 +13,64 @@ pub const PRODUCTS: &[(&str, CanonicalField)] = &[
     ("snowfall_window", CanonicalField::ModelSnowfall),
     ("snow_10to1_window", CanonicalField::Snowfall10to1),
     ("snow_kuchera_window", CanonicalField::SnowfallKuchera),
+    ("snow_nbm_window", CanonicalField::SnowfallNbmRatio),
+    ("snow_cobb_window", CanonicalField::SnowfallCobb),
     ("snowfall_liquid_equivalent", CanonicalField::SnowfallLiquidEquivalent),
     ("snow_depth_total", CanonicalField::SnowDepth),
     ("snow_depth_change", CanonicalField::SnowDepthChange),
+    // The last 24 h of the since-start snowfalls (the since-start total at the frame minus the one 24 h earlier).
+    ("snowfall_10to1_24h", CanonicalField::Snowfall10to1Day),
+    ("snowfall_kuchera_24h", CanonicalField::SnowfallKucheraDay),
+    ("snowfall_explicit_24h", CanonicalField::ModelSnowfallDay),
+    ("snowfall_nbm_24h", CanonicalField::SnowfallNbmRatioDay),
+    // Liquid since the start by precipitation type, the ensemble's fields (crate::ptype_series).
+    ("snow_liquid_accumulation", CanonicalField::SnowLiquidAccumulation),
+    ("ice_pellets_accumulation", CanonicalField::IcePelletsAccumulation),
+    ("freezing_rain_accumulation", CanonicalField::FreezingRainAccumulation),
+    ("rain_accumulation", CanonicalField::RainAccumulation),
 ];
+
+/// The products of [`PRODUCTS`] that are integrated over a run's consecutive frames (every window, and the depth
+/// change from the start), so a store kept hour by hour, handed one frame a call, cannot make them. The standing
+/// snow depth (`snow_depth_total`, the land surface's SNOWH) is the frame's own and is made from one frame.
+/// THE BREAKAGE THIS PREVENTS (globe card gate, 26 Nov 2026): the standing depth was left out of every hour of a hex
+/// store with the windows, so the globe never drew snow depth.
+pub(crate) fn integrated_products() -> Vec<&'static str> {
+    PRODUCTS.iter().filter(|(_, field)| is_integrated(*field)).map(|(name, _)| *name).collect()
+}
+
+/// Whether a product of [`PRODUCTS`] reads frames other than its own (see [`integrated_products`]); an import
+/// collects the neighbouring history frames only for these.
+pub(crate) fn is_integrated(field: CanonicalField) -> bool {
+    field != CanonicalField::SnowDepth
+}
+
+/// The ensemble field (crate::ptype_series) a single run's amount by type is drawn from.
+pub(crate) fn series_field(field: CanonicalField) -> Option<&'static str> {
+    Some(match field {
+        CanonicalField::SnowLiquidAccumulation => "snow_liquid_total",
+        CanonicalField::IcePelletsAccumulation => "ice_pellets_total",
+        CanonicalField::FreezingRainAccumulation => "freezing_rain_total",
+        CanonicalField::RainAccumulation => "rain_liquid_total",
+        _ => return None,
+    })
+}
+
+/// The length of a fixed snowfall window: 24 h.
+pub const DAY_SECONDS: i64 = 24 * 3600;
 
 /// Owned by one import, never shared between jobs or source snapshots.
 /// Retains only the latest cumulative plane and liquid counter.
 #[derive(Default)]
 pub(crate) struct WindowCache {
     kuchera: Option<WindowState>,
+    cobb: Option<WindowState>,
     fixed: Option<WindowState>,
     liquid: Option<WindowState>,
+    nbm: Option<WindowState>,
+    day_fixed: Option<WindowState>,
+    day_kuchera: Option<WindowState>,
+    day_nbm: Option<WindowState>,
 }
 
 struct WindowState {
@@ -66,11 +112,45 @@ fn plane(file: &WrfFile, name: &str, ti: usize) -> Result<Vec<f32>, String> {
         .collect())
 }
 
-fn frozen(file: &WrfFile, ti: usize) -> Result<Vec<f32>, String> {
+/// The accumulators a method's snowfall is built from: snow and ice
+/// (`SNOWNC`) plus graupel for 10:1, Kuchera and the liquid equivalent; snow
+/// and ice alone for a supplied ratio (NBM), whose ratio is for snow and
+/// would turn sleet (graupel) into snow depth.
+fn accumulators(method: SnowMethod) -> &'static [&'static str] {
+    if method == SnowMethod::GivenRatio {
+        &["SNOWNC"]
+    } else {
+        &["SNOWNC", "GRAUPELNC"]
+    }
+}
+
+/// TYPED LIQUIDS (crate::ptype_series::typed_split): the counter a method's snowfall window integrates, at record `ti`
+/// of history `path`: the run's water typed snow since its start (plus sleet for 10:1, whose title says "snow and
+/// sleet"), so a snowfall never counts water the run types freezing rain or rain. A history that cannot be typed keeps
+/// the microphysics' counters (`frozen`).
+fn typed_counter(path: &Path, ti: usize, method: SnowMethod) -> Result<Vec<f32>, String> {
+    let f = WrfFile::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if !crate::ptype_series::can_type(&f) {
+        return frozen(&f, ti, method);
+    }
+    // 10:1 and the liquid equivalent: snow and sleet; Kuchera and the NBM ratio: snow
+    let field = match method {
+        SnowMethod::TenToOne | SnowMethod::LiquidEquivalent => "snow_sleet_liquid_total",
+        _ => "snow_liquid_total",
+    };
+    match crate::ptype_series::member_field_at(path, Some(ti), field) {
+        Ok(m) => Ok(m.values),
+        // a window over frames without the run's start frame beside them: the microphysics' counters
+        Err(e) if e.contains("start frame") || e.contains("carries no") => frozen(&f, ti, method),
+        Err(e) => Err(e),
+    }
+}
+
+fn frozen(file: &WrfFile, ti: usize, method: SnowMethod) -> Result<Vec<f32>, String> {
     let mut snow = plane(file, "SNOWNC", ti)?;
     // Absence is allowed. A present but unreadable graupel accumulator is
     // an error, to prevent a silently understated snowfall total.
-    if file.has_var("GRAUPELNC") {
+    if method != SnowMethod::GivenRatio && file.has_var("GRAUPELNC") {
         let graupel = plane(file, "GRAUPELNC", ti)?;
         for (s, g) in snow.iter_mut().zip(graupel) {
             *s += g;
@@ -112,6 +192,11 @@ pub(crate) fn history_paths(path: &Path) -> Result<Vec<PathBuf>, String> {
     paths.sort();
     paths.dedup();
     Ok(paths)
+}
+
+/// Whether a history file's name says it starts after `until` (a frame that may still be being written).
+pub(crate) fn named_after(path: &Path, until: i64) -> bool {
+    starts_after(path, until)
 }
 
 // A future frame may still be being written. Its filename gives its
@@ -187,7 +272,22 @@ pub fn window(
     since: Option<&str>,
     kuchera: bool,
 ) -> Result<Vec<f32>, String> {
-    window_cached(file, path, timeidx, since, if kuchera { SnowMethod::Kuchera } else { SnowMethod::TenToOne }, &mut None)
+    window_cached(file, path, timeidx, since, if kuchera { SnowMethod::Kuchera } else { SnowMethod::TenToOne }, None, &mut None)
+}
+
+/// The NBM-ratio snowfall window (mm of snow) of record `timeidx` on the
+/// run's `grid`: each saved interval's SNOWNC change times the NBM
+/// snow-to-liquid ratio of the NBM step holding the interval's end
+/// ([`crate::nbm_slr`]).  An interval with no NBM ratio (no coverage, no
+/// cycle, a lead past the last) refuses the window with its cause.
+pub fn nbm_window(
+    file: &WrfFile,
+    path: &Path,
+    timeidx: usize,
+    since: Option<&str>,
+    grid: &LatLonGrid,
+) -> Result<Vec<f32>, String> {
+    window_cached(file, path, timeidx, since, SnowMethod::GivenRatio, Some(grid), &mut None)
 }
 
 fn window_cached(
@@ -196,8 +296,14 @@ fn window_cached(
     timeidx: usize,
     since: Option<&str>,
     method: SnowMethod,
+    grid: Option<&LatLonGrid>,
     cache: &mut Option<WindowState>,
 ) -> Result<Vec<f32>, String> {
+    let ratio_grid = if method == SnowMethod::GivenRatio {
+        Some(grid.ok_or("an NBM-ratio window needs the run's grid")?)
+    } else {
+        None
+    };
     let axis = crate::local_import::wrf_source_times(file, path)?;
     let now = axis
         .records
@@ -218,8 +324,7 @@ fn window_cached(
     }
     // Every history file is opened and checked at once; the records and
     // the first failure come out in path order, as one after another.
-    let reference_xlat = file.xlat(timeidx).map_err(|e| e.to_string())?;
-    let reference_xlong = file.xlong(timeidx).map_err(|e| e.to_string())?;
+    let reference_grid = grid_identity(file, timeidx)?;
     let scanned = {
         use rayon::prelude::*;
         history_paths(path)?
@@ -239,8 +344,7 @@ fn window_cached(
                     if r.valid_unix >= start && r.valid_unix <= now {
                         if a.reference_unix != axis.reference_unix
                             || (f.nz, f.ny, f.nx) != (file.nz, file.ny, file.nx)
-                            || f.xlat(r.time_index).map_err(|e| e.to_string())? != reference_xlat
-                            || f.xlong(r.time_index).map_err(|e| e.to_string())? != reference_xlong
+                            || grid_identity(&f, r.time_index)? != reference_grid
                         {
                             return Err(
                                 "snowfall history run origin or grid differs from current frame".into(),
@@ -288,8 +392,23 @@ fn window_cached(
     // this same, unchanged history (`crate::source_memo`): drawing frame N
     // folds one interval instead of re-reading 3-D temperature and pressure
     // from every frame since the baseline.
+    // The NBM cycle and domain are settled once, before any interval reads
+    // its ratio, so every interval of every frame of this run takes the
+    // same cycle (crate::nbm_slr keeps the choice beside the history); the
+    // choice is part of the memo's identity, so a total folded with one
+    // cycle's ratios is never resumed with another's.
+    let nbm = match (ratio_grid, records.get(1)) {
+        (Some(grid), Some(first)) => {
+            let reference = axis
+                .reference_unix
+                .ok_or("NBM-ratio snowfall needs the run's initialization time")?;
+            Some(crate::nbm_slr::NbmRun::open(&directory, reference, first.0, &crate::nbm_slr::RunGrid::of(grid))?)
+        }
+        _ => None,
+    };
+    let ratio_identity = nbm.as_ref().map(|run| run.identity()).unwrap_or_default();
     let window_key = format!(
-        "snow-v2\u{0}{}\u{0}{prefix}\u{0}{:?}\u{0}{start}\u{0}{method:?}",
+        "snow-v3-typed\u{0}{}\u{0}{prefix}\u{0}{:?}\u{0}{start}\u{0}{method:?}{ratio_identity}",
         directory.display(),
         axis.reference_unix
     );
@@ -322,12 +441,12 @@ fn window_cached(
     } else {
         let base = WrfFile::open(&records[0].1)
             .map_err(|e| format!("{}: {e}", records[0].1.display()))?;
-        (frozen(&base, records[0].2)?, vec![0.0; cells], start)
+        (typed_counter(&records[0].1, records[0].2, method)?, vec![0.0; cells], start)
     };
     // Kuchera across a frame this run wrote and someone removed would take
     // one end temperature for every interval the hole spans: refused by
     // name.  Intervals already folded into a memo were folded whole.
-    if method == SnowMethod::Kuchera {
+    if matches!(method, SnowMethod::Kuchera | SnowMethod::Cobb | SnowMethod::GivenRatio) {
         let removed = removed_history_frames(&directory, prefix, until, now);
         if !removed.is_empty() {
             let named = removed
@@ -340,9 +459,19 @@ fn window_cached(
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
-            return Err(format!(
-                "history frame(s) this run wrote were removed: {named}; a Kuchera total across them would take one end temperature for every interval they span"
-            ));
+            return Err(if method == SnowMethod::Kuchera {
+                format!(
+                    "history frame(s) this run wrote were removed: {named}; a Kuchera total across them would take one end temperature for every interval they span"
+                )
+            } else if method == SnowMethod::Cobb {
+                format!(
+                    "history frame(s) this run wrote were removed: {named}; a Cobb total across them would take one end column for every interval they span"
+                )
+            } else {
+                format!(
+                    "history frame(s) this run wrote were removed: {named}; an NBM-ratio total across them would take one end ratio for every interval they span"
+                )
+            });
         }
     }
     // A missing baseline value stays unknown even for a zero-length window.
@@ -362,13 +491,28 @@ fn window_cached(
         .filter(|(_, r)| r.0 > until)
         .map(|(index, _)| index)
         .collect();
+    // Each interval's typed counter folds one interval onto the series memo of the one before it, so the counters are
+    // read in record order first (TYPED LIQUIDS); the column maxima and NBM ratios are then read in parallel as before.
+    let mut typed: std::collections::HashMap<usize, Vec<f32>> = std::collections::HashMap::new();
+    for &index in &pending {
+        typed.insert(index, typed_counter(&records[index].1, records[index].2, method)?);
+    }
     let group = replay_group_width(file, method);
     for chunk in pending.chunks(group) {
         let inputs = {
             use rayon::prelude::*;
             chunk
                 .par_iter()
-                .map(|&index| interval_inputs(file, path, &records, index, method, cells))
+                .map(|&index| -> Result<(Vec<f32>, Vec<f32>), String> {
+                    let (current, tmax) = interval_inputs(file, path, &records, index, method, cells,
+                                                          typed.get(&index).cloned().ok_or("typed counter missing")?)?;
+                    match (&nbm, ratio_grid) {
+                        (Some(run), Some(grid)) => {
+                            Ok((current, run.ratio(records[index].0, &crate::nbm_slr::RunGrid::of(grid))?))
+                        }
+                        _ => Ok((current, tmax)),
+                    }
+                })
                 .collect::<Vec<_>>()
         };
         for input in inputs {
@@ -411,12 +555,53 @@ const TMAX_VOLUMES: u64 = 8;
 /// the free memory holds (each reads two 3-D fields), at least one.
 fn replay_group_width(file: &WrfFile, method: SnowMethod) -> usize {
     let threads = rayon::current_num_threads().max(1);
-    if method != SnowMethod::Kuchera {
+    if !matches!(method, SnowMethod::Kuchera | SnowMethod::Cobb) {
         return threads;
     }
-    let per = (file.nz.max(1) * file.ny * file.nx) as u64 * 8 * TMAX_VOLUMES;
+    let volumes = if method == SnowMethod::Cobb { COBB_VOLUMES } else { TMAX_VOLUMES };
+    let per = (file.nz.max(1) * file.ny * file.nx) as u64 * 8 * volumes;
     let free = rusty_weather::host_memory::available_bytes().unwrap_or(4 << 30);
     ((free / 4 / per.max(1)) as usize).clamp(1, threads)
+}
+
+/// The Cobb ratio reads temperature, pressure, mixing ratio, vertical velocity
+/// and height, each a double-precision volume with its `compute_var` copies.
+const COBB_VOLUMES: u64 = 16;
+
+const COBB_PLANE: &str = "column-cobb-slr-v1"; // bump when rustwx_calc::cobb::SR_TABLE changes
+
+/// The Cobb and Waldstreicher snow-to-liquid ratio plane of record `ti` of `file`.
+pub fn column_cobb_slr(file: &WrfFile, timeidx: usize, cells: usize) -> Result<Vec<f32>, String> {
+    use rayon::prelude::*;
+    let vol = |name: &str, units: Option<&str>| -> Result<Vec<f64>, String> {
+        let v = compute_var(file, name, timeidx, units)?;
+        if v.shape != [file.nz, file.ny, file.nx] || cells != file.ny * file.nx {
+            return Err(format!("{name}: expected [nz,ny,nx], got {:?}", v.shape));
+        }
+        Ok(v.data.iter().map(|&x| x as f64).collect())
+    };
+    let (t, p) = (vol("temp", Some("K"))?, vol("pres", Some("Pa"))?);
+    let (qv, w, z) = (vol("QVAPOR", None)?, vol("wa", Some("m s-1"))?, vol("height_agl", Some("m"))?);
+    let nz = file.nz;
+    Ok((0..cells)
+        .into_par_iter()
+        .map(|i| {
+            let column = |v: &[f64]| (0..nz).map(|k| v[k * cells + i]).collect::<Vec<f64>>();
+            rustwx_calc::cobb::cobb_slr_column(&column(&t), &column(&p), &column(&qv), &column(&w), &column(&z))
+        })
+        .collect())
+}
+
+fn column_cobb_remembered(f: &WrfFile, p: &Path, ti: usize, cells: usize) -> Result<Vec<f32>, String> {
+    if let Some(plane) = crate::source_memo::recall_frame_plane(p, ti, COBB_PLANE, cells) {
+        return Ok(plane);
+    }
+    let stamp = crate::source_memo::file_stamp(p);
+    let plane = column_cobb_slr(f, ti, cells)?;
+    if let Some(stamp) = &stamp {
+        crate::source_memo::remember_frame_plane(p, ti, COBB_PLANE, stamp, &plane);
+    }
+    Ok(plane)
 }
 
 const TMAX_PLANE: &str = "column-tmax-500hpa-v1";
@@ -446,6 +631,7 @@ fn interval_inputs(
     index: usize,
     method: SnowMethod,
     cells: usize,
+    counter: Vec<f32>,
 ) -> Result<(Vec<f32>, Vec<f32>), String> {
     let (_, p, ti) = &records[index];
     let opened;
@@ -455,7 +641,7 @@ fn interval_inputs(
         opened = WrfFile::open(p).map_err(|e| format!("{}: {e}", p.display()))?;
         &opened
     };
-    let mut current = frozen(f, *ti)?;
+    let mut current = counter;
     // Check each counter independently. Graupel growth must not hide a
     // snow-counter reset (or the reverse) in their sum.
     let previous_record = &records[index - 1];
@@ -469,7 +655,7 @@ fn interval_inputs(
             .map_err(|e| format!("{}: {e}", previous_record.1.display()))?;
         &opened_before
     };
-    for name in ["SNOWNC", "GRAUPELNC"] {
+    for &name in accumulators(method) {
         if f.has_var(name) != before.has_var(name) {
             return Err(format!("{name} presence changes within snowfall history"));
         }
@@ -477,12 +663,16 @@ fn interval_inputs(
             let a = plane(before, name, previous_record.2)?;
             let b = plane(f, name, *ti)?;
             for ((out, old), new) in current.iter_mut().zip(a).zip(b) {
-                if !old.is_finite() || !new.is_finite() || new < old { *out = f32::NAN; }
+                // COUNTER WOBBLE (rustwx_calc::snow::counter_step): a float32 step down is not a reset.
+                if !old.is_finite() || !new.is_finite()
+                    || rustwx_calc::snow::counter_step(f64::from(new), f64::from(old)) < 0.0 { *out = f32::NAN; }
             }
         }
     }
     let tmax = if method == SnowMethod::Kuchera {
         column_tmax_remembered(f, p, *ti, cells)?
+    } else if method == SnowMethod::Cobb {
+        column_cobb_remembered(f, p, *ti, cells)?
     } else {
         Vec::new()
     };
@@ -502,10 +692,37 @@ fn interval_inputs(
 /// and still cannot build the window is a named gap.
 pub(crate) fn history_source(field: CanonicalField) -> &'static str {
     match field {
-        CanonicalField::ModelSnowfall => "SNOWFALLAC",
+        CanonicalField::ModelSnowfall | CanonicalField::ModelSnowfallDay => "SNOWFALLAC",
         CanonicalField::SnowDepth | CanonicalField::SnowDepthChange => "SNOWH",
+        // The amounts by type read the precipitation counters and the frame's type (ptype_series::absent_inputs).
+        CanonicalField::IcePelletsAccumulation | CanonicalField::FreezingRainAccumulation
+        | CanonicalField::RainAccumulation => "QRAIN",
         _ => "SNOWNC",
     }
+}
+
+/// What a "same grid" check between two history records compares: the
+/// frame's XLAT/XLONG, or, for a Cartesian model plane (an idealized
+/// history, which has no XLAT or has it all zero), the plane's spacing
+/// (the grid size is compared beside it).
+///
+/// THE BREAKAGE THIS PREVENTS (gpuwm 3.0.11 les-batch histories, 4 Dec
+/// 2026): every snowfall window of an idealized run was "unavailable:
+/// variable not found in WRF file: XLAT".
+#[derive(PartialEq)]
+enum GridIdentity {
+    Earth(Vec<f64>, Vec<f64>),
+    Plane(GridProjection),
+}
+
+fn grid_identity(file: &WrfFile, ti: usize) -> Result<GridIdentity, String> {
+    if let Some(plane) = crate::wrf_process::wrf_cartesian_plane(file, ti) {
+        return plane.map(GridIdentity::Plane);
+    }
+    Ok(GridIdentity::Earth(
+        file.xlat(ti).map_err(|e| e.to_string())?.to_vec(),
+        file.xlong(ti).map_err(|e| e.to_string())?.to_vec(),
+    ))
 }
 
 pub(crate) fn push(
@@ -526,28 +743,82 @@ pub(crate) fn push(
         ) {
             continue;
         }
-        if !file.has_var(history_source(field)) {
+        // (the amounts by type are gated by ptype_series::absent_inputs below alone: a frame typed by the route's own
+        // categorical type carries no hydrometeor and still makes them)
+        let by_type = matches!(field, CanonicalField::IcePelletsAccumulation | CanonicalField::FreezingRainAccumulation
+                               | CanonicalField::RainAccumulation);
+        // A history without the snow counter that can be typed (a hex export) makes its snowfalls from the water typed
+        // snow (TYPED LIQUIDS, winter products check r3 defect 4: a hex single run listed every snowfall as not stored, while
+        // its ensemble and point text have them).
+        let typed_snow = history_source(field) == "SNOWNC" && !file.has_var("SNOWNC")
+            && crate::ptype_series::absent_inputs(file, "snow_liquid_total").is_none();
+        if !by_type && !typed_snow && !file.has_var(history_source(field)) {
             // Not a gap: this history never stores the field, so the
             // product is not stored and the catalog lists it as
             // missing-fields, like every other field-gated product.
             continue;
         }
+        if let Some(series) = series_field(field) {
+            if crate::ptype_series::absent_inputs(file, series).is_some() {
+                // Not a gap: this history can never carry the field (no graupel for sleet, no hydrometeors to type).
+                continue;
+            }
+        }
+        let day = match field {
+            CanonicalField::Snowfall10to1Day | CanonicalField::SnowfallKucheraDay
+            | CanonicalField::ModelSnowfallDay | CanonicalField::SnowfallNbmRatioDay => {
+                match day_start(file, path, ti) {
+                    Ok(Some(label)) => Some(label),
+                    // Under 24 h into the run: there is no 24 h window yet (the first window ends at hour 24).
+                    Ok(None) => continue,
+                    Err(e) => {
+                        fields.notes.push(format!("{slug} unavailable: {e}"));
+                        continue;
+                    }
+                }
+            }
+            _ => None,
+        };
         let result = match field {
+            CanonicalField::SnowLiquidAccumulation | CanonicalField::IcePelletsAccumulation
+            | CanonicalField::FreezingRainAccumulation | CanonicalField::RainAccumulation => {
+                crate::ptype_series::single_run_total(path, ti, series_field(field).unwrap())
+            }
+            CanonicalField::ModelSnowfallDay => model_window(file, path, ti, day.as_deref()),
+            CanonicalField::SnowfallNbmRatioDay => window_cached(
+                file, path, ti, day.as_deref(), SnowMethod::GivenRatio, Some(grid), &mut cache.day_nbm),
+            CanonicalField::Snowfall10to1Day => window_cached(
+                file, path, ti, day.as_deref(), SnowMethod::TenToOne, None, &mut cache.day_fixed),
+            CanonicalField::SnowfallKucheraDay => window_cached(
+                file, path, ti, day.as_deref(), SnowMethod::Kuchera, None, &mut cache.day_kuchera),
             CanonicalField::ModelSnowfall => {
                 model_window(file, path, ti, options.snow_since.as_deref())
             }
             CanonicalField::SnowDepth => plane(file, "SNOWH", ti).map(|v| v.into_iter().map(|x| x*1000.0).collect()),
             CanonicalField::SnowDepthChange => depth_window(file, path, ti, options.snow_since.as_deref()),
+            CanonicalField::SnowfallNbmRatio => window_cached(
+                file,
+                path,
+                ti,
+                options.snow_since.as_deref(),
+                SnowMethod::GivenRatio,
+                Some(grid),
+                &mut cache.nbm,
+            ),
             _ => window_cached(
                 file,
                 path,
                 ti,
                 options.snow_since.as_deref(),
                 match field { CanonicalField::SnowfallKuchera => SnowMethod::Kuchera,
+                    CanonicalField::SnowfallCobb => SnowMethod::Cobb,
                     CanonicalField::SnowfallLiquidEquivalent => SnowMethod::LiquidEquivalent,
                     _ => SnowMethod::TenToOne },
+                None,
                 if field == CanonicalField::SnowfallKuchera {
                     &mut cache.kuchera
+                } else if field == CanonicalField::SnowfallCobb {
+                    &mut cache.cobb
                 } else if field == CanonicalField::SnowfallLiquidEquivalent {
                     &mut cache.liquid
                 } else {
@@ -567,14 +838,27 @@ pub(crate) fn push(
                     "mm",
                     v,
                 );
-                fields.notes.push(format!(
-                    "{slug}: stored mm; baseline {}; snowfall uses saved-history intervals, not every-step SLR; SNOWH is standing depth, change retains settling/melt",
-                    options
-                        .snow_since
-                        .as_deref()
-                        .unwrap_or("model initialization")
-                ));
-                if missing > 0 {
+                fields.notes.push(if let Some(series) = series_field(field) {
+                    format!("{slug}: stored mm of liquid since model initialization; each saved interval takes the precipitation type at its end (the ensemble's {series})")
+                } else if let Some(since) = day.as_deref() {
+                    format!("{slug}: stored mm of snow over the 24 h since {since}")
+                } else {
+                    format!(
+                        "{slug}: stored mm; baseline {}; snowfall uses saved-history intervals, not every-step SLR; SNOWH is standing depth, change retains settling/melt",
+                        options
+                            .snow_since
+                            .as_deref()
+                            .unwrap_or("model initialization")
+                    )
+                });
+                if matches!(field, CanonicalField::SnowfallNbmRatio | CanonicalField::SnowfallNbmRatioDay) {
+                    if let Some(note) = crate::nbm_slr::recorded_note(path, grid) {
+                        fields.notes.push(format!("{slug}: {note}"));
+                    }
+                    if missing > 0 {
+                        fields.notes.push(format!("{slug}: {missing} cells remain missing; cells outside NBM's grid, NBM missing values, non-finite accumulators and counter resets are not zero snowfall"));
+                    }
+                } else if missing > 0 {
                     fields.notes.push(format!("{slug}: {missing} cells remain missing; unknown column temperatures, non-finite accumulators and counter resets are not zero snowfall"));
                 }
             }
@@ -583,13 +867,37 @@ pub(crate) fn push(
     }
 }
 
+/// The start of the 24 h window ending at record `ti` (`YYYY-MM-DD_HH:MM:SS`), or None while the frame is less than
+/// 24 h after the run's start.
+fn day_start(file: &WrfFile, path: &Path, ti: usize) -> Result<Option<String>, String> {
+    let axis = crate::local_import::wrf_source_times(file, path)?;
+    let now = axis.records.get(ti).ok_or("current record missing")?.valid_unix;
+    let origin = axis.reference_unix.ok_or("a 24 h snowfall needs the run's initialization time")?;
+    if now - DAY_SECONDS < origin {
+        return Ok(None);
+    }
+    Ok(Some(valid_label(now - DAY_SECONDS)))
+}
+
 fn model_window(
     file: &WrfFile,
     path: &Path,
     ti: usize,
     since: Option<&str>,
 ) -> Result<Vec<f32>, String> {
-    let current = plane(file, "SNOWFALLAC", ti)?;
+    // The land model's snowfall depth (mm of snow) in the share of its frozen water the run types snow (TYPED
+    // LIQUIDS); the raw counter on a history that cannot be typed.
+    let model_total = |p: &Path, t: usize, f: &WrfFile| -> Result<Vec<f32>, String> {
+        if !crate::ptype_series::can_type(f) {
+            return plane(f, "SNOWFALLAC", t);
+        }
+        match crate::ptype_series::member_field_at(p, Some(t), "snow_model_total") {
+            Ok(m) => Ok(m.values),
+            Err(e) if e.contains("start frame") => plane(f, "SNOWFALLAC", t),
+            Err(e) => Err(e),
+        }
+    };
+    let current = model_total(path, ti, file)?;
     // Explicit model snowfall is already a depth in mm, not snow water.
     if since.is_none() {
         return Ok(current);
@@ -624,14 +932,11 @@ fn model_window(
                 }
                 if a.reference_unix != axis.reference_unix
                     || (f.ny, f.nx) != (file.ny, file.nx)
-                    || f.xlat(r.time_index).map_err(|e| e.to_string())?
-                        != file.xlat(ti).map_err(|e| e.to_string())?
-                    || f.xlong(r.time_index).map_err(|e| e.to_string())?
-                        != file.xlong(ti).map_err(|e| e.to_string())?
+                    || grid_identity(&f, r.time_index)? != grid_identity(file, ti)?
                 {
                     return Err("explicit snowfall baseline grid differs".into());
                 }
-                base = Some(plane(&f, "SNOWFALLAC", r.time_index)?);
+                base = Some(model_total(&p, r.time_index, &f)?);
             }
         }
     }
@@ -719,8 +1024,7 @@ fn depth_window(file: &WrfFile, path: &Path, ti: usize, since: Option<&str>) -> 
             if r.valid_unix != start { continue; }
             if base.is_some() { return Err("duplicate snow depth baseline".into()); }
             if a.reference_unix != axis.reference_unix || (f.ny,f.nx)!=(file.ny,file.nx)
-                || f.xlat(r.time_index).map_err(|e|e.to_string())? != file.xlat(ti).map_err(|e|e.to_string())?
-                || f.xlong(r.time_index).map_err(|e|e.to_string())? != file.xlong(ti).map_err(|e|e.to_string())? {
+                || grid_identity(&f, r.time_index)? != grid_identity(file, ti)? {
                 return Err("snow depth baseline grid or run origin differs".into());
             }
             base=Some(plane(&f,"SNOWH",r.time_index)?);

@@ -21,6 +21,7 @@ import pytest
 from woof.da import member_wave as wave
 
 ROOT = Path(__file__).resolve().parents[1]
+pytestmark = pytest.mark.gpu
 LINUX = pytest.mark.skipif(
     not sys.platform.startswith("linux"),
     reason="PR_SET_PDEATHSIG, process groups and POSIX signal delivery are Linux-only; "

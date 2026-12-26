@@ -27,3 +27,8 @@ edition = "2024"
 license = "LGPL-2.1-or-later AND MIT AND SunPro"
 publish = false
 rust-version = "1.94"
+
+# Written out so that cargo can read this manifest without src/ (a container
+# image has none, deploy/Dockerfile.dockerignore). Building it then fails.
+[lib]
+path = "src/lib.rs"

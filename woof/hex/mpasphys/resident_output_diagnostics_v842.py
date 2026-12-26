@@ -16,6 +16,7 @@ from ..mpasdiag import acc_diag_v842 as _acc
 from ..mpasdiag import afwa_diag_v842 as _afwa
 from ..mpasdiag import lightning_diag_v842 as _lightning
 from ..mpasdiag import hailcast_diag_v842 as _hailcast
+from ..mpasdiag import solar_sites_v842 as _solar_sites
 from ..mpasdiag import spacewx_diag_v842 as _spacewx
 from ..mpasdiag import reduction_diag_v842 as _reduce
 
@@ -89,6 +90,8 @@ class ResidentOutputDiagnostics:
     nwp = None
     #: WRF's per-step station time series (mpasdiag.tslist_v842); built by bind() only with config_tslist.
     tslist = None
+    #: The per-site PV window (mpasdiag.solar_sites_v842); built by bind() only with --physics solar_sites.
+    solar_sites = None
     #: WRF's p_lev / z_lev diagnostics (mpasdiag.plevel_diag_v842); built by bind() only with config_p_lev_diags / config_z_lev_diags.
     plevel = None
     #: WRF's prec_acc_dt windows / acc_phy_tend accumulators (mpasdiag.acc_diag_v842); built by bind() only with
@@ -169,6 +172,7 @@ class ResidentOutputDiagnostics:
 
     def accumulator_state(self):
         """The convective running accumulators' words, for a checkpoint that a continuation resumes."""
+        from ..uh_layers import checkpoint_words
         state = {name: self.cp.asnumpy(self.buffers['diag', name])
                  for name in self.convective_maxima if ('diag', name) in self.buffers}
         if self.nwp is not None:
@@ -185,6 +189,7 @@ class ResidentOutputDiagnostics:
             state.update(self.spacewx.state())
         if self.reduction is not None:
             state.update(self.reduction.state())
+        state.update(checkpoint_words(getattr(self, 'uh_layers', None)))
         return state
 
     def resume_accumulators(self, state):
@@ -201,6 +206,8 @@ class ResidentOutputDiagnostics:
             raise ValueError("a checkpoint continuation of a run with &diagnostics config_tslist output is not carried: "
                              "the Rust station writer's resume receipt is not in hex's checkpoint, so the station "
                              "files would restart from empty")
+        from ..uh_layers import restore_words
+        restore_words(getattr(self, 'uh_layers', None), state)
         self._resume = {name: value for name, value in state.items()
                         if name in self.convective_maxima and ('diag', name) in self.buffers}
         if self.nwp is not None:
@@ -286,11 +293,11 @@ class ResidentOutputDiagnostics:
         self.isobaric.setup(self.pools, getattr(self.session.native, 'clock_state', None), self.utils)
         self.convective = self._new_convective()
         self.convective.setup(self._convective_pools(), getattr(self.session.native, 'clock_state', None), self.utils)
-        if self.halo is not None:
-            self.convective.driver.vertex_order = self.halo.vertex_order()
+        self._bind_vertex_order()
         self.accumulates = any(self.utils.stream_inclusion_count(name, Direction.OUTPUT)
                                for name in self.convective_maxima)
-        if _nwp.PACKAGE in self.session.layout.packages:
+        packages = frozenset(self.session.layout.packages)
+        if _nwp.PACKAGE in packages:
             self.nwp = _nwp.NwpDiagnosticsModule(self)
             self.produced = PRODUCED | frozenset(_nwp.NAMES)
             self.nwp.setup(self.utils)
@@ -300,40 +307,72 @@ class ResidentOutputDiagnostics:
             self.tslist = _tslist.TslistModule(self, stations)
             self.tslist.setup()
             self.accumulates = True
-        if {_acc.PREC_PACKAGE, _acc.TEND_PACKAGE} & set(self.session.layout.packages):
+        solar = getattr(self.session.config, 'solar_output', None)
+        if solar is not None and solar.sites is not None:
+            self.solar_sites = _solar_sites.SolarSitesModule(self, solar)
+            self.solar_sites.setup()
+            self.accumulates = True
+        if {_acc.PREC_PACKAGE, _acc.TEND_PACKAGE} & packages:
             self.accdiag = _acc.AccumulatorModule(self, self.session.config.acc_diagnostics)
             self.produced = self.produced | frozenset(_acc.NAMES)
             self.accdiag.setup(self.utils, self.dycore.config.config_dt)
             self.accumulates = self.accumulates or self.accdiag.accumulates
-        if set(_reduce.PACKAGES) & set(self.session.layout.packages):
+        if set(_reduce.PACKAGES) & packages:
             self.reduction = _reduce.ReductionModule(self, self.session.config.reduction_diagnostics)
             self.produced = self.produced | frozenset(_reduce.NAMES)
             self.reduction.setup(self.utils, self.dycore.config.config_dt)
             self.accumulates = self.accumulates or self.reduction.accumulates
-        if set(_afwa.PACKAGES) & set(self.session.layout.packages):
+        if set(_afwa.PACKAGES) & packages:
             self.afwa = _afwa.AfwaModule(self, self.session.config.afwa_diagnostics)
             self.produced = self.produced | frozenset(_afwa.NAMES)
-            if _afwa.ICING_SELECTOR in self.session.layout.packages:
+            if _afwa.ICING_SELECTOR in packages:
                 self.produced = self.produced | frozenset(_afwa.ICING_NAMES)
             self.afwa.setup(self.utils)
             self.accumulates = self.accumulates or self.afwa.accumulates
-        if set(_lightning.PACKAGES.values()) & set(self.session.layout.packages):
+        if set(_lightning.PACKAGES.values()) & packages:
             self.lightning = _lightning.LightningModule(self, self.session.config.lightning_diagnostics)
             self.produced = self.produced | frozenset(_lightning.NAMES)
             self.lightning.setup(self.utils)
             self.accumulates = True
-        if _hailcast.PACKAGE in self.session.layout.packages:
+        if _hailcast.PACKAGE in packages:
             self.hailcast = _hailcast.HailcastModule(self, self.session.config.hailcast_diagnostics)
             self.produced = self.produced | frozenset(_hailcast.NAMES)
             self.hailcast.setup(self.utils)
             self.accumulates = True
-        if set(_spacewx.PACKAGES) & set(self.session.layout.packages):
+        if set(_spacewx.PACKAGES) & packages:
             self.spacewx = _spacewx.SpacewxModule(self, self.session.config.spacewx_diagnostics)
             self.spacewx.setup(self.utils)
-        if {_plevel.P_PACKAGE, _plevel.Z_PACKAGE} & set(self.session.layout.packages):
+        if {_plevel.P_PACKAGE, _plevel.Z_PACKAGE} & packages:
             self.plevel = _plevel.LevelDiagnosticsModule(self, self.session.config.plevel_diagnostics)
             self.produced = self.produced | frozenset(_plevel.NAMES)
             self.plevel.setup(self.utils)
+
+    def _bind_vertex_order(self):
+        """Match one card by default or the native partition for a rank comparison."""
+        limited = self.session.layout.configs.get('config_apply_lbcs', False)
+        if self.halo is None and not limited:
+            return
+        from .rrfs.output_diagnostics_rrfs import (
+            native_rank_vertex_order, one_card_rank_vertex_order, one_card_vertex_order, uh_rank_order)
+        if self.halo is not None and uh_rank_order() == 'native':
+            self.convective.driver.vertex_order = native_rank_vertex_order(self.session)
+            return
+        if not limited:
+            self.convective.driver.vertex_order = self.halo.vertex_order()
+            return
+
+        # mpas_convective_diagnostics.F:169-172 adds by local vertex id.
+        # A cut retains the parent file order. The native block creator
+        # instead numbers vertices as the cell walk first encounters them.
+        if self.halo is None:
+            order = native_rank_vertex_order(self.session)
+        else:
+            execution = self.halo.execution
+            mesh = execution.inputs[0].partition_source_mesh
+            local = one_card_rank_vertex_order(
+                execution.partition.vertex_l2g, one_card_vertex_order(mesh, limited_area=True))
+            order = self.session.device_pools.cp.asarray(local)
+        self.convective.driver.vertex_order = order
 
     def _new_convective(self):
         """The route's convective diagnostics module (MPAS v8.4.2's here)."""
@@ -360,6 +399,8 @@ class ResidentOutputDiagnostics:
             self.reduction.update()
         if self.tslist is not None:
             self.tslist.update()
+        if self.solar_sites is not None:
+            self.solar_sites.update()
 
     def views(self):
         """The writer's streams as MPAS stream views at ``self.when`` (a tuple).
@@ -425,6 +466,8 @@ class ResidentOutputDiagnostics:
         self.when = when
         if self.tslist is not None:
             self.tslist.begin(step, when)
+        if self.solar_sites is not None:
+            self.solar_sites.begin(step, when)
         if self.accdiag is not None:
             self.accdiag.begin(step, when)
         if self.afwa is not None:
@@ -471,6 +514,8 @@ class ResidentOutputDiagnostics:
         self.when = when
         if self.tslist is not None:
             self.tslist.begin(step, when)
+        if self.solar_sites is not None:
+            self.solar_sites.begin(step, when)
         if self.accdiag is not None:
             self.accdiag.begin(step, when)
         if self.afwa is not None:
@@ -532,6 +577,8 @@ class ResidentOutputDiagnostics:
             self.reduction.compute()
         if self.plevel is not None:
             self.plevel.compute()
+        if self.solar_sites is not None:
+            self.solar_sites.compute()
         self.updates += 1
         self.last_step = step
 
@@ -604,7 +651,8 @@ class ResidentOutputDiagnostics:
         self.buffers.clear()
 
     def receipt(self):
-        return dict(updates=self.updates, last_step=self.last_step,
+        extra = {} if self.solar_sites is None else {'solar_sites': self.solar_sites.receipt()}
+        return dict(extra, updates=self.updates, last_step=self.last_step,
                     deferred_updates=self.deferred_updates,
                     produced=sorted(self.produced),
                     device_buffer_bytes=sum(value.nbytes for value in self.buffers.values()),

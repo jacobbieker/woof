@@ -5,8 +5,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "recast-woof"
-version = "1.1.7"
-description = "Recast WOOF: WOOF-ArWen (WRF-ARW on NVIDIA GPUs, for regions you draw) and WOOF-HEX-A (MPAS-Atmosphere v8.4.2 and NOAA's hrrrv5 configuration on hexagonal meshes, regional and global), with native preprocessing and maps"
+version = "1.2.10"
+description = "Recast WOOF: WOOF-ArWen (WRF-ARW on NVIDIA GPUs, for regions you draw) and WOOF-HEX-A (MPAS-Atmosphere v8.4.2, NOAA's hrrrv5 configuration and, experimental, GFS v17 physics on hexagonal meshes, regional and global), with native preprocessing and maps"
 readme = "README.md"
 license = "Apache-2.0"
 # Every licence whose terms ask for its text to travel with the copy ships
@@ -20,19 +20,22 @@ requires-python = ">=3.11"
 # threadpoolctl: preparation workers size the numeric thread pools they load.
 # psutil: host memory and process accounting (the engine's own base set).
 # recast-woof-data: reference tables and map assets, pinned to this version.
-# (1.1.7) gpuwm 3.0.4 is folded, so its two companions are pinned at 3.0.4.
+# (1.2.0) the folded engine's two companions, pinned exactly at its version (post_rename.py companion_pins
+# rewrites both to the folded engine tree's own pins and says so; the line below is round 1's gpuwm 3.0.8).
 # (1.1.6) gpuwm-kernels, gpuwm-kernels-startup: engine 2.9.12 moved its compiled kernel packs and the
 # verification oracles out of the main wheel into these two data-only companions (PyPI's 100 MB per-file
 # limit); woof reads them by those names (woof.kernel_aot, woof.data_assets), so it takes the published
 # companions of the engine it folds, pinned exactly.
 dependencies = ["numpy>=2.0", "netCDF4>=1.6", "matplotlib>=3.8",
                 "jsonschema>=4.0", "threadpoolctl>=3.1",
-                "scipy>=1.11", "pyshp>=2.3", "cdsapi>=0.7.7", "psutil>=5.9", "recast-woof-data==1.1.7",
-                "gpuwm-kernels==3.0.4", "gpuwm-kernels-startup==3.0.4",
+                "scipy>=1.11", "pyshp>=2.3", "cdsapi>=0.7.7", "psutil>=5.9", "recast-woof-data==1.2.10",
+                "gpuwm-kernels==3.0.18", "gpuwm-kernels-startup==3.0.18",
                 # (1.1.6) hex 0.4.12's global door decodes the MPAS mesh archives with the rapidgzip
                 # command (woof.hex.global_door); gpuwm-hex declares it, this list did not, so a fresh
                 # `woof hex global` refused at its mesh stage ("rapidgzip is missing")
-                "rapidgzip>=0.16.0"]
+                "rapidgzip>=0.16.0",
+                # (1.2.3) hex 0.7.6's ERA5 climatology rows decode their chunks with numcodecs (gpuwm-hex declares it)
+                "numcodecs>=0.12"]
 keywords = ["WRF", "WPS", "GRIB", "NetCDF", "weather", "CUDA", "MPAS", "hrrrv5"]
 classifiers = [
     "Environment :: GPU :: NVIDIA CUDA",
@@ -51,13 +54,25 @@ Changelog = "https://github.com/recastsystems/woof/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 # One CuPy/CUDA major per environment.
-gpu-cu12 = ["cupy-cuda12x[ctk]>=14.0"]
+# CuPy stays below 14.3 until the `woof hex` kernel packs serve it: they were built under CuPy 14.2.0, and 14.3 keys
+# kernels another way, so a hex run on 14.3 loads no pack and compiles every kernel before its first step. The
+# WOOF-ArWen images serve both. tests/test_kernel_pack_fresh_resolve.py holds the bound to the packs.
+gpu-cu12 = ["cupy-cuda12x[ctk]>=14.0,<14.3"]
 # (1.1.6) as engine 2.9.13: NVRTC and nvJitLink stay below 13.5, which has no prebuilt kernel pack or kernel
 # row yet; without the nvJitLink line a fresh install mixed nvJitLink 13.5 with NVRTC 13.4 and the batch
 # kernels refused ("no installed nvJitLink matches NVRTC")
+# NVRTC is pinned to the exact version tools/cuda_rounding_baseline.json was recorded with (its
+# nvrtc_version field); a refresh of that baseline and this pin move together.
 # No CUDA on macOS: the markers let [all-host] resolve on Apple silicon.
-gpu-cu13 = ["cupy-cuda13x[ctk]>=14.0; sys_platform != 'darwin'",
-            "nvidia-cuda-nvrtc>=13.0,<13.5; sys_platform != 'darwin'",
+# Plain cupy-cuda13x plus its [ctk] components by name, minus cuBLAS and cuSOLVER: cupy's [ctk] goes through
+# cuda-toolkit[cublas], which pins nvidia-cublas exactly, and PyTorch 2.16 pins a newer nvidia-cublas (and
+# nvidia-cusolver) beside cuda-toolkit 13.2.2, so the two could not solve together.  The upper bounds hold a
+# non-PyTorch solve on the CUDA 13.4 libraries it had (cuBLAS 13.8, cuSOLVER 12.3).
+gpu-cu13 = ["cupy-cuda13x>=14.0,<14.3; sys_platform != 'darwin'",
+            "cuda-toolkit[cudart,cufft,curand,cusparse]>=13.2,<13.5; sys_platform != 'darwin'",
+            "nvidia-cublas>=13,<13.9; sys_platform != 'darwin'",
+            "nvidia-cusolver>=12,<12.4; sys_platform != 'darwin'",
+            "nvidia-cuda-nvrtc==13.4.92; sys_platform != 'darwin'",
             "nvidia-nvjitlink>=13.0,<13.5; sys_platform != 'darwin'"]
 gpu = ["recast-woof[gpu-cu13]"]
 # Apple-silicon GPU through MLX (Metal); the forecast's cupy calls run on a
@@ -76,7 +91,8 @@ render = ["wrf-rust>=0.2.39,<0.3"]
 geog = ["rasterio>=1.3", "pyproj>=3.6"]
 # pyarrow: the Dynamical.org ASOS Parquet reader (woof.obs.dynamical_asos),
 # which scores forecasts against surface reports outside the IEM front door.
-obs = ["pyarrow>=15"]
+# pandas: the WIS2 observation frames woof.obs.wis2_e2s lays out for Earth2Studio's DA models.
+obs = ["pyarrow>=15", "pandas>=2.2"]
 dealias = []
 # ruff==0.13.3: the lint job (tests/test_no_undefined_names.py) is held to one ruff release so new rules cannot redden it.
 dev = ["pytest>=8.0", "pytest-xdist>=3.5", "pyyaml>=6.0", "setuptools>=77", "ruff==0.13.3"]
@@ -115,6 +131,20 @@ ad = ["recast-woof[gpu-cu13]", "cupy-cuda13x==14.2.0", "cuda-toolkit==13.4.3", "
 # correction (WOOF_HEX_LEARNED_CORRECTION) and the networks of the surface and boundary-layer options; it rides `ad`
 # because training runs the reverse.  Off by default; no weights ship.
 torch = ["recast-woof[ad]", "torch>=2.9"]
+# (1.2.0) engine 3.0.8's PyTorch front for WOOF-ArWen's adjoint (woof.ad.torch, experimental, docs/ad-torch.md),
+# named apart from [torch] above, which keeps the meaning 1.1.7 shipped (the 1.2 owner's decision of 1 Dec): [torch]
+# sits in the [ad] environment, whose cuda-toolkit pin holds nvJitLink at 13.4, while this front holds it below 13.3
+# (PyTorch pins NVRTC 13.2.86; post_rename.REGIONAL_TORCH says where the engine's text is moved). Opt-in.
+regional-torch = ["recast-woof[gpu-cu13]", "torch>=2.11", "nvidia-nvjitlink<13.3"]
+regional-torch-cu12 = ["recast-woof[gpu-cu12]", "torch>=2.4"]
+# (1.2.3) WOOF-RDA, rapid data assimilation on GPUs: experimental, off by default, its own distribution
+# (recast-woof-rda/ in this repository), pinned to this version; installed, it adds the `woof rda` door
+# and nothing else (woof/components.py OPTIONAL_COMPONENTS)
+rda = ["recast-woof-rda==1.2.10"]
+# (1.2.0) gpuwm-hex 0.7.0's NCCL extras, for the multi-card and multi-host hex forecast (opt-in)
+nccl-cu12 = ["nvidia-nccl-cu12>=2.32"]
+nccl-cu13 = ["nvidia-nccl-cu13>=2.32"]
+multihost = ["nvidia-nccl-cu12>=2.32"]
 # (1.1.6) engine 2.9.12's experimental AMD backend (opt-in, --backend amd)
 rocm = ['cupy-rocm-7-0==14.2.0; sys_platform == "linux" and platform_machine == "x86_64"']
 
@@ -133,7 +163,8 @@ woof-member-prep = "woof.member_prep:main"
 include = ["woof", "woof.*", "tools", "tilestream*", "configs*", "docs", "mpas_cycle_bridge*"]
 # woof.hex.mod is a name reserved for a private extension row; extra rows
 # arrive through the woof.hex.rows entry-point group instead.
-exclude = ["tilestream.rescued-tools*", "tilestream.skeptic*", "recast-woof-data*", "gpuwm-kernels*",
+exclude = ["tilestream.rescued-tools*", "tilestream.skeptic*", "recast-woof-data*", "recast-woof-rda*",
+           "gpuwm-kernels*",
            "woof.hex.mod", "woof.hex.mod.*"]
 
 [tool.setuptools.package-data]
@@ -159,14 +190,42 @@ woof = [
     "timeline/*.json",
     "hydro/*.cu",
     "da/var/kernels/*.cu",
+    # woof.chem_tuvx_device's kernels
+    "chem_tuvx_device.cu",
     "hydro/*.cuh",
     "hydro/PET-LICENSE",
     "hydro/PET-TERMS.md",
 ]
-"woof.core.kernels" = ["*.cu", "*.cuh", "**/*.cu", "**/*.cuh", "*.cpp", "**/*.cpp", "**/*.json", "**/NOTICE-*.txt", "LICENSE-third-party.txt"]
+# (1.2.0) as engine 3.0.8: the GFS Noah-MP parameter table beside its kernels (noahmp_gfs/*.tbl)
+# (1.2.3) "fast/*.diff": engine 3.0.13's fast-physics kernel differences (its pyproject added the same glob)
+"woof.core.kernels" = ["*.cu", "*.cuh", "**/*.cu", "**/*.cuh", "*.cpp", "**/*.cpp", "**/*.json", "noahmp_gfs/*.tbl",
+                       "**/NOTICE-*.txt", "LICENSE-third-party.txt", "fast/*.diff",
+                       # (1.2.10) as engine 3.0.18: the closed limiter the default Thompson compiles, and the opt-in w30 forms
+                       "closed/*.diff", "w30/*.diff"]
 # (1.1.6) engine 2.9.12's new package data: backend notes, core tables, FDDA obs nudging kernels, wave backends
 # and validation tables, nudging tables, the hurricane notes and the verifier's C++ source
 "woof.backend" = ["*.md", "*.pth"]
+# (1.2.0) as engine 3.0.8: the native adjoints' AD header, generated derivative kernels, self-test states and the
+# opt-in reach kernels, and the regional adjoint's kernels and PROVEN.json (CUDA source, compiled by NVRTC at use)
+"woof.ad" = ["headers/*.cuh", "kernels/generated/*.cu", "kernels/generated/*.json", "fixtures/*.npz",
+            "kernels/reach/*.cu", "kernels/reach/*.json", "kernels/samf/*.cuh", "kernels/samf/*.json"]
+# (1.2.0) as engine 3.0.8: the gfs_v17 adjoint twins (experimental, opt-in): the step's forward pins, the radiation
+# twin's taped scalar, the Noah-MP twin, the generated drag and photochemistry kernels, the TEMPO twin's AD real and
+# driver, and the NSST kernel.  Without them an installed wheel refuses every gfs_v17 twin (PINS.json missing) or
+# cannot compile it (headers missing).
+"woof.ad.gfsv17" = ["noahmp/*.cu", "noahmp/*.json", "*.cuh"]
+"woof.ad.gfs_v17" = ["PINS.json", "mp_post/*.cu", "mp_post/*.json"]
+"woof.ad.gfs_v17.radiation" = ["*.cuh"]
+"woof.ad.gfsv17_drag_photochem" = ["*.cuh", "generated/*.cu", "generated/*.json"]
+"woof.ad.tempo_gfs" = ["*.json", "*.cuh"]
+"woof.ocean.nsst" = ["*.cu"]
+"woof.ad.regional" = ["PROVEN.json"]
+"woof.ad.regional.families.dycore_core" = ["*.cu"]
+"woof.ad.regional.families.diff_lbc" = ["*.cu"]
+"woof.ad.regional.families.rrtmgp_rad" = ["*.cu"]
+"woof.ad.regional.families.thompson_mp" = ["*.cuh", "generated/*.cu", "generated/*.json"]
+"woof.ad.regional.families.pbl_sfclay_noah" = ["*.cu", "*.cuh", "generated/*.cu", "generated/*.json"]
+"woof.ad.regional.families.les" = ["*.cu", "generated/*.cu", "generated/*.json"]
 "woof.core" = ["*.json"]
 "woof.solarfarm" = ["data/*.json"]
 "woof.fddaobs" = ["*.cu", "WRF-NOTICE.txt"]
@@ -209,13 +268,18 @@ woof = [
 # (1.1.7) hex 0.6.1's list adds the differentiable engine's recorder (woof.hex.ad.record): the C sources it builds,
 # its shipped lists and digests
 "woof.hex" = ["*.json", "**/*NOTICE*.txt", "data/*", "data/**/*", "libexec/*", "native/*.rs", "native/*.c", "*.cu", "*.cuh", "**/*.cu", "**/*.cuh",
-              "tc_climate/*.json", "tc_climate/LICENSE.*",
+              "tc_climate/*.json", "tc_climate/LICENSE.*", "include/*.h",
               "ad/record/native/*", "ad/record/data/*", "ad/record/data/**/*", "ad/record/README.md",
               # (1.1.7) hex 0.6.1's runnable derivative examples, which `woof hex examples` prints or copies
-              "examples/differentiable/*"]
+              "examples/differentiable/*",
+              # (1.2.0) hex 0.7.0's live-tape kernel manifest and the experimental compiled reverse's rules
+              "ad/livetape/MANIFEST.json",
+              "ad/compiled/kernels/*.cu", "ad/compiled/kernels/*.cuh", "ad/compiled/kernels/include/*.cuh",
+              "ad/compiled/kernels/generated/*.cu", "ad/compiled/kernels/generated/*.json"]
 # The coupled component lanes' pinned options inventories (tools/mpas_coupled_options.py):
 "woof.hex.mpas_seaice" = ["data/*.json", "*.cu"]
-"woof.hex.mpas_ocean" = ["data/*.json", "*.cu"]
+"woof.hex.mpas_ocean" = ["data/*.json", "data/*NOTICE*.txt", "*.cu"]
+"woof.hex.mpas_ocean_e3sm" = ["data/*.json", "*.cu"]
 "woof.hex.mpas_ice" = ["data/*.json", "*.cu"]
 # The opt-in CRTM builder compiles this shim against a user-supplied CC0 CRTM tree (woof/rtm/crtm_build.py)
 "woof.rtm" = ["*.f90"]
@@ -234,6 +298,8 @@ woof = [
     "data/gecros/oracle/*",
     "data/gfs_pbl/oracle/*",
     "data/keps/oracle/*",
+    # (1.2.0) as engine 3.0.8
+    "data/keps/wrf471/*",
     "data/lake/oracle/*",
     "data/mrf/oracle/*",
     "data/mynn/oracle/*",
@@ -260,6 +326,8 @@ woof = [
 ]
 # (1.1.7) as hex 0.6.1: kernel packs ship as release assets, never as wheel data
 "woof.hex" = ["data/kernel-pack*.json", "release-assets/**/*"]
+# The opt-in --nn stand-in artefacts stay in the repository (woof.data_assets.REPO_ONLY_TREES)
+"woof.nn" = ["artefacts/*"]
 
 [tool.pytest.ini_options]
 markers = ["gpu: requires a CUDA GPU + cupy",
@@ -349,6 +417,34 @@ recast-woof = { path = ".", editable = true, extras = ["render", "obs", "geog", 
 [tool.pixi.feature.cu12.pypi-dependencies]
 recast-woof = { path = ".", editable = true, extras = ["all-cu12", "dev"] }
 
+# WOOF-RDA (recast-woof-rda/), installed editable from the checkout: from source only, no wheel
+# of it is built or published from this fork.  It rides on top of the model environments
+# (`rda` = default + RDA, `rda-cpu` = cpu + RDA, `rda-mlx` = mlx + RDA on a Mac's Metal GPU) and adds nothing else: its `gpu` extra (CuPy 12)
+# is deliberately not requested, the environment's own CuPy (cu13 on Linux) is the one.
+# recast-woof-rda pins recast-woof==1.2.4; the editable root install satisfies it.
+# The ecCodes library the PyPI `eccodes` binding finds through findlibs: its wheel carries none on
+# the free-threaded builds, so conda-forge's provides it.
+[tool.pixi.feature.rda.dependencies]
+eccodes = ">=2.37"
+
+# recast-woof's own `rda` extra pins recast-woof-rda==<version>; the RDA distribution's version is dynamic
+# (read from woof_rda/VERSION), which pixi's lock records as 0a0.dev0, so without this override the lock never
+# satisfies that pin and `--locked` fails.  The override names the checkout: an override replaces every
+# requirement on the package, and a version range here made the lock take the PyPI wheel instead.
+# The version equality itself is held by tests/test_rda_packaging.py.
+[tool.pixi.feature.rda.pypi-options]
+dependency-overrides = { recast-woof-rda = { path = "recast-woof-rda", editable = true } }
+
+[tool.pixi.feature.rda.pypi-dependencies]
+recast-woof-rda = { path = "recast-woof-rda", editable = true, extras = ["dev"] }
+
+# `pixi run -e rda-cpu test-rda-host` is the CPU gate (no card, the host backend); `pixi run -e rda test-rda`
+# runs the same files on whatever card the environment sees (pb's A6000 included; `-e rda-mlx` the Mac's Metal GPU).  The GPU-only tests inside
+# them skip without cupy and a device; test_adjoint_checks_gpu.py also needs WOOF_RDA_TEST_INIT_NC.
+[tool.pixi.feature.rda.tasks]
+test-rda-host = { cmd = "python -m pytest -q -p no:cacheprovider recast-woof-rda/tests tests/test_rda_door.py tests/test_rda_packaging.py tests/test_rda_contract.py", env = { CUDA_VISIBLE_DEVICES = "", WOOF_BACKEND = "host" } }
+test-rda = "python -m pytest -q -p no:cacheprovider recast-woof-rda/tests tests/test_rda_door.py tests/test_rda_packaging.py tests/test_rda_contract.py"
+
 # libRadtran's uvspec as an ORACLE only (woof/radtran is a clean-room
 # implementation; libRadtran is GPL-2 and never linked or imported by woof).
 # conda-forge builds it for Python <= 3.11, so it lives in its own
@@ -393,8 +489,10 @@ git = "*"
 # numcodecs, icechunk, rapidgzip, google-crc32c), as the woof command line's
 # own re-exec does; activation variables from the other features (mlx's
 # WOOF_BACKEND and PYTHONPATH) are merged with it.
+# At least 3.14.11: 3.14.10t kept the memory one thread frees for another (CPython gh-161420), so the
+# WIS2 archive reader's zarr decodes held every chunk they read (woof/obs/wis2_e2s_sat.py).
 [tool.pixi.feature.freethreaded.dependencies]
-python-freethreading = "3.14.*"
+python-freethreading = ">=3.14.11,<3.15"
 
 [tool.pixi.feature.freethreaded.activation.env]
 PYTHON_GIL = "0"
@@ -420,6 +518,9 @@ default-gil = { features = ["base", "gpu", "gil"], no-default-feature = true }
 cuda12-gil = { features = ["base", "cu12", "gil"], no-default-feature = true }
 mlx-gil = { features = ["base", "gpu", "mlx", "gil"], no-default-feature = true }
 cpu-gil = { features = ["base", "cpu", "gil"], no-default-feature = true }
+rda = { features = ["base", "gpu", "rda", "freethreaded"], no-default-feature = true }
+rda-cpu = { features = ["base", "cpu", "rda", "freethreaded"], no-default-feature = true }
+rda-mlx = { features = ["base", "gpu", "mlx", "rda", "freethreaded"], no-default-feature = true }
 libradtran = { features = ["libradtran"], no-default-feature = true }
 mpas-oracle = { features = ["mpas-oracle"], no-default-feature = true }
 
@@ -428,10 +529,16 @@ doctor = "woof doctor"
 doctor-explain = "woof doctor --explain"
 build-native = "cd tools/grib1_bridge && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline && cd ../rustwx && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline && cd ../rw_wps && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline && cd ../region_global_dealias && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline && cd ../zarr_bridge && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline && cd ../nextgen_hydrofabric && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline && cd ../nextgen_forcing && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline && cd ../nextgen_verify && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline && cd ../hydro_world && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline && cd ../hydro_world_params && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline && cd ../nextgen_reservoir_prepare && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline && cd ../hydro_world_init && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline && cd ../ocean_prepare && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline && cd ../rw-bathy && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline && cd ../nextgen_output && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline && cd ../wind-table && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline && cd ../rw_icechunk && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline && cd ../cam_tables && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline && cd ../waves_data && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline && cd ../dfi-runtime && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline && cd ../tslist_bridge && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline && cd ../aerosol_grid && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline && cd ../storm_merge && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline && cd ../tc_vitals && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline && cd ../tc_frames_io && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline && cd ../tc-verify && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline"
 setup = "pixi run build-native && (woof fetch-bridges || true)"
+# Every native reader woof looks for, in one command (macOS included, where no bridge bundle is published):
+# the default native build, then the hex helpers (rust/ crates) and the system-netcdf binaries
+# rw_mpas_physics_pool and rw_mpas_stream linked against this environment's libnetcdf.
+build-bridges = { cmd = "bash tools/build_hex_helpers.sh", depends-on = ["build-native"] }
 # Opt-in: the default native build, then the CPU preprocessing bridge and
 # the rustwx workspace (static_fields, rw_mpas_*, rw_mlexport) again with
 # glibc 2.39's transcribed libm (tools/rustwx/crates/glibc239-libm,
 # LGPL-2.1-or-later in part; NOTICE), so host math, the projections and the
 # reference mirrors compute glibc 2.39's words on any host.  Never used by
 # the default build, the wheels or the release bridges.
-build-native-glibc239 = "pixi run build-native && cd tools/grib1_bridge && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline --features glibc239 && cd ../rustwx && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline --features static-fields/glibc239"
+build-native-glibc239 = { cmd = "pixi run build-native && cd tools/grib1_bridge && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline --features glibc239 && cd ../rustwx && CC=gcc CXX=g++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc cargo build --release --locked --offline --features static-fields/glibc239", depends-on = ["glibc239-source"] }
+# a container image has no copy of those sources (deploy/Dockerfile.dockerignore)
+glibc239-source = "test -f tools/rustwx/crates/glibc239-libm/src/lib.rs || (echo 'build-native-glibc239 needs the opt-in glibc 2.39 libm transcription (tools/rustwx/crates/glibc239-libm/src, LGPL-2.1-or-later in part), which only a source checkout carries (no wheel or container image does; see NOTICE)' && exit 1)"

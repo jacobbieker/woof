@@ -17,7 +17,7 @@ import pytest
 from woof.hex.config import ConfigurationRefusal, dry_dycore_config_from_namelist
 from woof.hex.partial_nest import (HexPartialNestBand, PartialNestRefused, band_from_namelist,
                                    configs_from_namelist, interface_height,
-                                   refuse_unsupported_config, truncate)
+                                   refuse_moist_pairing, refuse_unsupported_config, truncate)
 
 DYCORE = """
 &nhyd_model
@@ -107,7 +107,6 @@ class _Config:
 
 @pytest.mark.parametrize("change,word", [
     (dict(config_physics_suite="mesoscale_reference"), "extended column"),
-    (dict(config_moist_physics=True), "config_moist_physics"),
     (dict(config_rayleigh_damp_u=True), "config_rayleigh_damp_u"),
     (dict(config_mpas_cam_coef=0.2), "config_mpas_cam_coef"),
     (dict(config_monotonic=True), "config_monotonic"),
@@ -119,6 +118,27 @@ def test_dycore_settings_the_band_cannot_carry_are_refused_by_name(change, word)
     config = _Config(**change)
     with pytest.raises(PartialNestRefused, match=word):
         refuse_unsupported_config(config, role="child")
+
+
+def test_the_moist_dycore_is_carried_and_column_physics_stays_refused():
+    refuse_unsupported_config(_Config(config_moist_physics=True), role="child")
+    refuse_unsupported_config(_Config(config_moist_physics=True), role="parent")
+    for suite in ("mesoscale_reference", "convection_permitting", "arwen_mpas_column"):
+        with pytest.raises(PartialNestRefused, match="column physics"):
+            refuse_unsupported_config(
+                _Config(config_moist_physics=True, config_physics_suite=suite), role="child")
+
+
+def test_moist_pairing_is_refused_by_name():
+    dry, moist = _Config(), _Config(config_moist_physics=True)
+    refuse_moist_pairing(dry, dry, 1)
+    refuse_moist_pairing(dry, dry, 3)
+    refuse_moist_pairing(moist, moist, 1)
+    for parent, child in ((dry, moist), (moist, dry)):
+        with pytest.raises(PartialNestRefused, match="config_moist_physics differs"):
+            refuse_moist_pairing(parent, child, 1)
+    with pytest.raises(PartialNestRefused, match="carries qv alone"):
+        refuse_moist_pairing(moist, moist, 2)
 
 
 def test_interface_must_be_a_flat_interior_face():

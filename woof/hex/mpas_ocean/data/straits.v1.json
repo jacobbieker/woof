@@ -1,0 +1,28 @@
+{
+  "schema": "woof-hex.ocean-straits.v1",
+  "note": "A starting table for woof.hex.mpas_ocean.geography.strait_sources. Axes run along each channel through its narrows and are approximate (about 5-10 km); width_km is the narrowest width; sill_depth_m is given only where the plan's sources state it. The corridor half-width equals width_km, so an axis a few km off still covers the channel. Extend or replace it with a file of the same schema (woof hex ocean density --straits FILE).",
+  "straits": [
+    {"name": "Gibraltar", "axis": [[35.95, -6.05], [35.93, -5.75], [35.97, -5.55], [36.10, -5.30]],
+     "width_km": 14.0, "sill_depth_m": 284.0, "note": "Camarinal Sill"},
+    {"name": "Bosporus", "axis": [[41.01, 28.99], [41.08, 29.06], [41.17, 29.07], [41.23, 29.13]],
+     "width_km": 0.7, "sill_depth_m": 35.0, "critical": true, "note": "sill 35-60 m; the shallower bound is kept open"},
+    {"name": "Dardanelles", "axis": [[40.03, 26.18], [40.15, 26.40], [40.25, 26.55], [40.42, 26.68]],
+     "width_km": 1.2, "critical": true},
+    {"name": "Kerch", "axis": [[45.10, 36.45], [45.30, 36.50], [45.45, 36.60]],
+     "width_km": 4.5, "critical": true},
+    {"name": "Bab-el-Mandeb", "axis": [[12.40, 43.60], [12.65, 43.35], [13.00, 43.05], [13.30, 42.85]],
+     "width_km": 26.0},
+    {"name": "Hormuz", "axis": [[26.30, 57.00], [26.60, 56.45], [26.55, 56.00]],
+     "width_km": 39.0},
+    {"name": "Lombok", "axis": [[-8.30, 115.75], [-8.75, 115.75], [-9.00, 115.80]],
+     "width_km": 20.0, "sill_depth_m": 250.0, "note": "sill 250-350 m"},
+    {"name": "Florida Straits", "axis": [[24.20, -81.50], [25.00, -80.00], [26.00, -79.70], [27.00, -79.80]],
+     "width_km": 80.0},
+    {"name": "Yucatan Channel", "axis": [[21.00, -86.00], [21.75, -85.95], [22.50, -85.90]],
+     "width_km": 200.0},
+    {"name": "Bering", "axis": [[65.00, -169.50], [65.75, -169.10], [66.50, -168.80]],
+     "width_km": 82.0},
+    {"name": "Denmark Strait", "axis": [[65.50, -28.50], [66.25, -27.20], [67.00, -26.00]],
+     "width_km": 290.0, "sill_depth_m": 620.0}
+  ]
+}

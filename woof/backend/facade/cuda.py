@@ -118,6 +118,8 @@ def _attributes() -> dict:
             "MaxRegistersPerBlock": 65536,
             "MaxSharedMemoryPerBlock": 32768,
             "MaxSharedMemoryPerMultiprocessor": 32768,
+            # no opt-in above the 32 KiB threadgroup memory a Metal kernel may take
+            "MaxSharedMemoryPerBlockOptin": 32768,
             "MaxBlockDimX": 1024, "MaxBlockDimY": 1024, "MaxBlockDimZ": 64,
             "MaxGridDimX": 2**31 - 1, "MaxGridDimY": 65535, "MaxGridDimZ": 65535,
             "ComputeCapabilityMajor": 0, "ComputeCapabilityMinor": 0,
@@ -309,6 +311,24 @@ def _properties(device=0):
 #: its bytes, and the facade storage kernels bind -- which is CUDA's mapped
 #: page-locked memory (cudaHostAllocMapped) exactly.  It lives until freeHost.
 _HOST_BLOCKS: dict = {}
+#: Guards the registry. Concurrent ensemble members allocate and free blocks on their own threads, so
+#: every reader iterates a snapshot taken under it (:func:`_host_blocks`) and never the live dict. THE BREAKAGE: a
+#: Metal 8-member ensemble at ``max_ordinary_members_per_device = 8`` failed a member with "dictionary changed
+#: size during iteration" in the launch path's table read while another member allocated (2026-12-13).
+#: Re-entrant: ``_free_host`` runs as a finaliser, which Python can deliver to a thread already inside one of these
+#: sections. With a plain lock that thread waited for itself: a Metal hex forecast hung while finishing (2026-12-22).
+#: So no section may iterate the live dict.
+_HOST_BLOCKS_LOCK = threading.RLock()
+
+
+def _host_blocks():
+    """A snapshot of the registry's ``(address, (host view, storage))`` pairs, safe to iterate on any thread."""
+    with _HOST_BLOCKS_LOCK:
+        # Listing the integer keys allocates nothing a collection could start in once it is reading. dict.copy() and
+        # tuple(items()) do on Python 3.11, and a finaliser there broke them. A block freed meanwhile is left out.
+        found = [(ptr, _HOST_BLOCKS.get(ptr)) for ptr in list(_HOST_BLOCKS)]
+    return tuple(pair for pair in found if pair[1] is not None)
+
 
 #: cudaMemoryType
 _MEMORY_UNREGISTERED, _MEMORY_HOST, _MEMORY_DEVICE = 0, 1, 2
@@ -323,20 +343,22 @@ def _host_alloc(nbytes, flags=0):
     host = np.asarray(memoryview(st.arr))
     ptr = int(host.ctypes.data)
     st.address()                  # registered, so its GPU address resolves (UnownedMemory)
-    _HOST_BLOCKS[ptr] = (host, st)
+    with _HOST_BLOCKS_LOCK:
+        _HOST_BLOCKS[ptr] = (host, st)
     return ptr
 
 
 def _free_host(ptr, st=None):
     """cudaFreeHost.  ``st``: free only that block -- a late finaliser of a
     freed block must not drop a new block MLX placed at the same address."""
-    entry = _HOST_BLOCKS.get(int(ptr))
-    if entry is not None and (st is None or entry[1] is st):
-        del _HOST_BLOCKS[int(ptr)]
+    with _HOST_BLOCKS_LOCK:
+        entry = _HOST_BLOCKS.get(int(ptr))
+        if entry is not None and (st is None or entry[1] is st):
+            _HOST_BLOCKS.pop(int(ptr), None)     # a finaliser delivered just above may have freed it
 
 
 def _host_block_at(ptr):
-    for base, (host, st) in _HOST_BLOCKS.items():
+    for base, (host, st) in _host_blocks():
         if base <= ptr < base + host.nbytes:
             return base, st
     return None
@@ -380,7 +402,7 @@ def _land_host_block(view):
     cudaMemcpy into page-locked memory is: the host reads the block in place
     (its NumPy view) with no facade read to evaluate it first."""
     root = view._st.buffer_root()
-    if any(st.buffer_root() is root for _host, st in _HOST_BLOCKS.values()):
+    if any(st.buffer_root() is root for _base, (_host, st) in _host_blocks()):
         _mx().eval(view._st.arr)
 
 
@@ -482,7 +504,7 @@ _DEVICE_ATTRIBUTE_IDS = {
     "WarpSize": 10, "MaxRegistersPerBlock": 12, "MultiProcessorCount": 16, "ConcurrentKernels": 31,
     "MaxThreadsPerMultiProcessor": 39, "UnifiedAddressing": 41, "ComputeCapabilityMajor": 75,
     "ComputeCapabilityMinor": 76, "MaxSharedMemoryPerMultiprocessor": 81,
-    "MaxRegistersPerMultiprocessor": 82, "ManagedMemory": 83,
+    "MaxRegistersPerMultiprocessor": 82, "ManagedMemory": 83, "MaxSharedMemoryPerBlockOptin": 97,
 }
 
 
@@ -525,6 +547,8 @@ runtime = types.SimpleNamespace(
     driverGetVersion=lambda: 0,
     is_hip=False,
     CUDARuntimeError=RuntimeError,
+    # cudaStreamCaptureMode: Stream.begin_capture records under any mode (_capture)
+    streamCaptureModeGlobal=0, streamCaptureModeThreadLocal=1, streamCaptureModeRelaxed=2,
 )
 
 
@@ -534,8 +558,15 @@ class _MemoryPool:
         self.allocator = allocator
 
     def used_bytes(self):
-        """Bytes in live facade arrays, in CuPy's 512-byte units."""
-        from woof.backend.facade._array import LIVE_BYTES
+        """Bytes in live facade arrays, in CuPy's 512-byte units.
+
+        The pending list holds each new storage until its value is encoded, so
+        an array its caller already dropped (a refused snapshot's source) would
+        still count: encoding the pending values first lets those go, as CuPy's
+        count holds only allocations something still references."""
+        from woof.backend.facade._array import LIVE_BYTES, PENDING, flush_pending
+        if PENDING:
+            flush_pending()
         return LIVE_BYTES[0]
 
     def total_bytes(self):
@@ -582,28 +613,88 @@ def get_default_pinned_memory_pool():
     return _PINNED
 
 
-class PinnedMemoryPointer:
+class _PinnedOwner:
+    """What every array over one ``alloc_pinned_memory`` block ends up
+    holding: the block's bytes, exported through ``__array_interface__``."""
+
+    def __init__(self, ptr, nbytes):
+        self.host, self.st = _HOST_BLOCKS[ptr]    # keeps the bytes mapped
+        self.__array_interface__ = {"data": (ptr, False), "shape": (nbytes,),
+                                    "typestr": "|u1", "version": 3}
+
+
+class PinnedMemoryPointer(np.ndarray):
     """``cupy.cuda.alloc_pinned_memory``'s result: a hostAlloc block (so
     ``pointerGetAttributes`` reports page-locked host memory, as CuPy's
-    pinned pool's blocks are), exported through the buffer protocol."""
+    pinned pool's blocks are), exported through the buffer protocol.
 
-    def __init__(self, nbytes):
+    A one-dimensional uint8 host array over the block, so the buffer protocol
+    holds on every supported Python: a Python-level ``__buffer__`` is read
+    from 3.12 only, and ``np.frombuffer(p)`` / ``np.ndarray(buffer=p)`` on
+    3.11 would refuse it.  ``ptr``, ``size`` (bytes), ``len`` and ``int`` are
+    CuPy's."""
+
+    def __new__(cls, nbytes):
         import weakref
-        self.ptr = _host_alloc(max(int(nbytes), 1))
-        self.size = int(nbytes)
-        self._host = _HOST_BLOCKS[self.ptr][0][:self.size]
-        # freed when the last holder of its bytes goes: an array made with
-        # np.frombuffer(this) holds the view, as CuPy's holds the memory
-        weakref.finalize(self._host, _free_host, self.ptr, _HOST_BLOCKS[self.ptr][1])
+        ptr = _host_alloc(max(int(nbytes), 1))
+        owner = _PinnedOwner(ptr, int(nbytes))
+        self = np.asarray(owner).view(cls)
+        self.ptr = ptr
+        # freed when the last holder of its bytes goes.  The finaliser is on
+        # ``owner``, not on this array: NumPy collapses a base chain past an
+        # ndarray, so np.frombuffer(this) holds a plain view of the block and
+        # not this object, and the block read as pageable while its bytes
+        # were still in use.  A base that is not an ndarray ends the collapse.
+        weakref.finalize(owner, _free_host, ptr, owner.st)
+        return self
 
-    def __buffer__(self, flags):
-        return memoryview(self._host)
-
-    def __len__(self):
-        return self.size
+    def __array_finalize__(self, obj):
+        if obj is not None and not hasattr(self, "ptr"):
+            self.ptr = int(self.ctypes.data)     # a view: its own first byte
 
     def __int__(self):
-        return self.ptr
+        return int(self.ptr)
+
+    def __bool__(self):
+        return True
+
+    def __reduce__(self):
+        raise TypeError("a page-locked host block cannot be pickled")
+
+
+class PinnedMemory(PinnedMemoryPointer):
+    """``cupy.cuda.PinnedMemory(size, flags)``: a page-locked host block of
+    ``size`` bytes (hostAlloc; ``flags`` as CuPy's, unused: the block is
+    unified memory the GPU reads either way), held as long as the object.
+    The regional adjoint's host checkpoints (``woof.ad.regional.cases``'
+    ``_PinnedSlab``) stage the model state through one."""
+
+    def __new__(cls, size, flags=0):
+        return super().__new__(cls, size)
+
+
+def _pinned_pointer(mem, offset=0):
+    """``cupy.cuda.pinned_memory.PinnedMemoryPointer(mem, offset)``: the
+    bytes of ``mem`` from ``offset``, holding the block."""
+    view = mem[int(offset):]
+    view.ptr = mem.ptr + int(offset)
+    return view
+
+
+#: ``from cupy.cuda import pinned_memory`` (woof.io.restart.HostBuffer: the
+#: restart staging buffer and the streamed relocation's host snapshot).
+pinned_memory = types.ModuleType("cupy.cuda.pinned_memory")
+pinned_memory.PinnedMemory = PinnedMemory
+pinned_memory.PinnedMemoryPointer = _pinned_pointer
+
+
+def alloc(size):
+    """``cupy.cuda.alloc``: a fresh device allocation of ``size`` bytes from
+    the pool, untyped (an ndarray over it with ``memptr=`` takes its dtype),
+    as CuPy's is.  The regional adjoint reads a spilled tape copy back so."""
+    mem = _POOL.malloc(size)
+    mem.untyped = True
+    return mem
 
 
 def alloc_pinned_memory(nbytes):
@@ -701,13 +792,12 @@ class using_allocator:
         return False
 def _compile_using_nvrtc(source, options=(), arch=None, filename="kern.cu", name_expressions=None,
                          log_stream=None, cache_in_memory=False, jitify=False, method=None):
-    """CuPy's direct NVRTC call: a translated image and no name mapping.
+    """CuPy's direct NVRTC call: a translated image and no name mapping
+    (the loaded module's ``get_function`` takes each name expression).
     The unit is translated and its Metal library built here, so a unit that
     does not compile fails at this call, as it does under NVRTC; loading the
     image (``function.Module().load``) then finds the library built."""
-    if name_expressions:
-        raise AttributeError("NVRTC name expressions are not supported by woof's mlx backend")
-    image = translated_image(source, tuple(options or ()), filename)
+    image = translated_image(source, tuple(options or ()), filename, name_expressions)
     _FunctionModule().load(image)
     return image, None
 
@@ -717,7 +807,7 @@ def _compile_with_cache_cuda(source, options, arch=None, cache_dir=None, extra_s
                              log_stream=None, jitify=False, *args, **kwargs):
     """CuPy's cached compile behind every RawModule: the translated module."""
     module = _FunctionModule()
-    module.load(translated_image(source, tuple(options or ()), "kern.cu"))
+    module.load(translated_image(source, tuple(options or ()), "kern.cu", name_expressions))
     return module
 
 
@@ -732,8 +822,22 @@ class _NVRTCProgram:
         raise AttributeError("NVRTC is not available on woof's mlx backend")
 
 
+def _get_bool_env_variable(name, default):
+    """CuPy's compiler._get_bool_env_variable: an integer 1 is true, an empty
+    or unset variable the default, anything else false."""
+    import os
+    value = os.environ.get(name)
+    if not value:
+        return default
+    try:
+        return int(value) == 1
+    except ValueError:
+        return False
+
+
 compiler = types.SimpleNamespace(
     CompileException=RuntimeError, compile_using_nvrtc=_compile_using_nvrtc,
+    _get_bool_env_variable=_get_bool_env_variable,
     # CuPy's raw route under compile_using_nvrtc (woof.kernel_aot wraps it)
     _compile_using_nvrtc_no_warning=_compile_using_nvrtc,
     _compile_with_cache_cuda=_compile_with_cache_cuda, _NVRTCProgram=_NVRTCProgram,
@@ -819,7 +923,7 @@ nvrtc = types.SimpleNamespace(
 _MARK = b"// woof-metal-image "
 
 
-def translated_image(source: str, options: tuple, filename: str = "kern.cu") -> bytes:
+def translated_image(source: str, options: tuple, filename: str = "kern.cu", name_expressions=None) -> bytes:
     """What woof.nvrtc_ptx_cache.compile_using_nvrtc returns on a facade
     backend: PTX-looking (callers test ``startswith(b"//")``) and
     self-contained -- the source and options travel compressed inside it,
@@ -827,8 +931,10 @@ def translated_image(source: str, options: tuple, filename: str = "kern.cu") -> 
     import hashlib
     import json
     import zlib
-    payload = zlib.compress(json.dumps({"source": source, "options": list(options),
-                                        "filename": filename}).encode())
+    data = {"source": source, "options": list(options), "filename": filename}
+    if name_expressions:
+        data["name_expressions"] = [str(e) for e in name_expressions]
+    payload = zlib.compress(json.dumps(data).encode())
     digest = hashlib.sha256(payload).hexdigest()
     return _MARK + digest.encode() + b"\n" + payload
 
@@ -841,7 +947,8 @@ def _read_image(image: bytes):
         raise RuntimeError("the mlx backend loads only images from woof's compile route "
                            "(compiled PTX/cubin cannot run on Metal)")
     data = json.loads(zlib.decompress(payload))
-    return data["source"], tuple(data["options"]), data["filename"], head[len(_MARK):].decode()
+    return (data["source"], tuple(data["options"]), data["filename"], head[len(_MARK):].decode(),
+            tuple(data.get("name_expressions") or ()))
 
 
 class _FunctionModule:
@@ -853,9 +960,10 @@ class _FunctionModule:
     def load(self, image):
         if isinstance(image, str):
             image = image.encode()
-        source, options, filename, digest = _read_image(bytes(image))
+        source, options, filename, digest, names = _read_image(bytes(image))
         from woof.backend.metal.loader import load_unit
-        self._module = load_unit(filename.rsplit(".", 1)[0] + ":" + digest[:12], source, options=options)
+        self._module = load_unit(filename.rsplit(".", 1)[0] + ":" + digest[:12], source, options=options,
+                                 name_expressions=names)
 
     def load_file(self, path):
         with open(path, "rb") as f:
@@ -887,7 +995,7 @@ def UnownedMemory(ptr, size, owner, device_id=-1):
         raise AttributeError("cupy.cuda.UnownedMemory over an address no facade storage handed out")
     st, offset = found
     return MemoryPointer(st, offset, int(size),
-                         untyped=any(block is st for _host, block in _HOST_BLOCKS.values()))
+                         untyped=any(block is st for _base, (_host, block) in _host_blocks()))
 
 
 def _memory_pointer(mem, offset=0):
@@ -913,7 +1021,8 @@ def __getattr__(name):
 # package path.
 import sys as _sys  # noqa: E402
 
-for _name in ("compiler", "runtime", "driver", "nvrtc", "function", "memory_hook"):
+for _name in ("compiler", "runtime", "driver", "nvrtc", "function", "memory_hook",
+              "pinned_memory"):
     _sys.modules.setdefault(f"cupy.cuda.{_name}", globals()[_name])
 # CuPy's low-level bindings package, by the names woof imports them
 for _name, _value in (("cupy_backends.cuda.api.runtime", runtime), ("cupy_backends.cuda.api.driver", driver),

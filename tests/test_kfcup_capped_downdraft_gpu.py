@@ -18,8 +18,10 @@ module_cu_kfcup.F, built as WRF builds it: gfortran -O2 -fno-fast-math
 -ffp-contract=off) gives TDER = 4605.73047 (0x458FEDD8), DDINC = 0.256296217
 (0x3E833942), TRPPT = 307.795532 (0x4399E5D4); TDER*DDINC rounds to TRPPT
 exactly, so PPTFLX = 0 and RAINCV = 0 (0x00000000), NCA = 750.  The port's
-strict arithmetic (GPUWM_WRF_EXACT=1) without the floor gives the same 0;
-the negative word is the default arithmetic's (contracted, CUDA libm).
+strict arithmetic (GPUWM_WRF_EXACT=1 or GPUWM_NUMERICS=strict) without the
+floor gives the same 0; the negative word is the fast default arithmetic's
+(contracted, CUDA libm).  The battery pins GPUWM_NUMERICS=strict, so the fast
+arithmetic, which forecasts run and the floor exists for, is checked in a child.
 """
 
 from __future__ import annotations
@@ -71,17 +73,24 @@ def test_the_corrected_column_publishes_zero_not_negative_rain():
 
 def test_the_exact_column_is_wrfs_bare_subtraction():
     """Without the define the kernel is WRF's TRPPT-TDER: in a strict process
-    WRF's own 0 word, in a default one the negative word the floor exists for."""
-    from woof import backend
-    from woof.wrf_exact import ENABLED
+    WRF's own 0 word, in a fast one the negative word the floor exists for."""
+    from woof import backend, numerics
     nz, held, status = _run(rain_floor=False)
     assert nz == 149 and status == 0
     assert float(held[0, 0]) == 750.0
     word = int(held[1, 0].view(np.uint32))
-    if ENABLED:
+    if numerics.mode() == "strict":
         assert word == EXACT_WRF_RAINCV, hex(word)
         return
     name = backend.active()
     if name not in EXACT_DEFAULT_RAINCV:
         pytest.skip(f"no recorded default-arithmetic word for backend {name!r}")
     assert word == EXACT_DEFAULT_RAINCV[name], hex(word)
+
+
+def test_both_columns_under_the_fast_default_arithmetic():
+    """The battery's strict numerics compile kfcup.cu word for word with WRF, where the bare flux is 0 and the
+    floor changes nothing: only the fast arithmetic shows the negative word and its correction."""
+    import _numerics_child
+    _numerics_child.run(__file__, ["test_the_corrected_column_publishes_zero_not_negative_rain",
+                                   "test_the_exact_column_is_wrfs_bare_subtraction"], "fast", "0")

@@ -118,8 +118,6 @@ def test_an_editable_install_says_pip_upgrade_will_change_nothing(tmp_path):
 
 def test_an_editable_checkout_is_told_to_git_pull(tmp_path):
     """The reported case verbatim: an editable install of a real clone."""
-    import subprocess
-
     site = tmp_path / "site-packages"
     site.mkdir()
     source = tmp_path / "home" / "user" / "woof"
@@ -189,8 +187,6 @@ def test_a_directory_that_is_not_a_repository_reports_no_git(tmp_path):
 def test_an_absent_git_binary_is_not_an_error(tmp_path, monkeypatch):
     """Patched where git is now actually run: woof.provenance."""
 
-    import subprocess
-
     def no_git(*args, **kwargs):
         raise OSError("git: not found")
 
@@ -199,20 +195,35 @@ def test_an_absent_git_binary_is_not_an_error(tmp_path, monkeypatch):
 
 
 def test_this_checkout_reports_its_own_sha_and_branch():
-    """Against the real repository this suite runs from."""
+    """Against the real repository this suite runs from, as git itself answers.
+
+    On a detached checkout (the battery's throwaway worktrees, a source
+    export) there is no branch, and the identity leaves it out rather than
+    invent one; this test demanded a branch anyway and failed on every
+    detached run (KeyError 'branch', 3.0.16 run of 15 Dec 2026).
+    """
+    import shutil
+
     root = Path(__file__).resolve().parents[1]
     git = version_cli._git_identity(root)
     if not git:
         pytest.skip("the suite is not running from a git checkout")
+    if shutil.which("git") is None:
+        pytest.skip("git is not on PATH, so the identity cannot be checked "
+                    "against git's own answer")
+
+    def ask(*words):
+        done = subprocess.run(["git", "-C", str(root), *words],
+                              capture_output=True, text=True, timeout=60)
+        return done.returncode, done.stdout.strip()
+
     assert len(git["commit"]) >= 7
-    # A pull_request checkout is a detached merge commit, which names no
-    # branch; _git_identity omits it there by design.
-    detached = subprocess.run(["git", "-C", str(root), "symbolic-ref", "-q", "HEAD"],
-                              capture_output=True).returncode != 0
-    if detached:
-        assert "branch" not in git
+    assert ask("rev-parse", "HEAD")[1].startswith(git["commit"])
+    attached, branch = ask("symbolic-ref", "--quiet", "--short", "HEAD")
+    if attached == 0:
+        assert git.get("branch") == branch
     else:
-        assert git["branch"]
+        assert "branch" not in git
     assert version_cli.headline(
         version_cli.describe_install(root / "woof", None))
 

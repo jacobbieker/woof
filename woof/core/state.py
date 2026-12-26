@@ -13,6 +13,7 @@ Array layout is ``(nz, ny, nx)`` with x fastest.  Staggering (WRF-ARW):
 """
 
 from __future__ import annotations
+from woof.core.ad_seams import seam as _ad_seam
 
 from woof.core.column_schemes import COLUMN_SCHEMES
 
@@ -48,7 +49,8 @@ except Exception as _error:  # pragma: no cover - isolated subprocess
     cp = None
     _CUPY_UNAVAILABLE = _error
 
-from woof.config import p3_variant
+from woof.config import p3_variant, radiation_scheme_ids
+from woof.physics_compat import RRTMG_VARIANT_LEGACY
 from woof.config import (
     consumes_advective_forcing, SASE_PBL_SCHEME, RunConfig, is_p3,
     p3_predicts_nc)
@@ -69,6 +71,21 @@ from woof.core.mp_column_schemes import (SIX_MASS_TABLE_SCHEMES,
 #: path import on a CPU-only host; CUDA forecast allocation still fails with
 #: the explicit optional-dependency error below.
 DTYPE = np.float32 if cp is None else cp.float32
+
+
+def _wrf_initial_radii(cfg: RunConfig) -> bool:
+    """Whether legacy RRTMG sees background radii before the first MP call.
+
+    WRF 4.6.1 module_physics_init.F:988-1033 sets the flags, then
+    :1266-1293 fills each declared radius from module_model_constants.F:62-64.
+    The default negative NSSL switch enables two moments at startup
+    (module_check_a_mundo.F:3437-3438).
+    """
+    return (cfg.ra_rrtmg_variant == RRTMG_VARIANT_LEGACY
+            and cfg.rrtmg_cloud_optics_form == "wrf_461"
+            and cfg.use_mp_re == 1
+            and (cfg.mp_physics != 18 or cfg.nssl_2moment_on != 0)
+            and radiation_scheme_ids(cfg) == (4, 4))
 
 
 def _require_cupy():
@@ -452,6 +469,9 @@ def stage_mass_faces_device(mu, edge_x: bool, edge_y: bool, *, base=None):
             or not a.flags.c_contiguous or not all(a.shape)
             or a.shape != mu.shape for a in operands):
         return None
+    from woof.core import ad_seams, launch_observer
+    if ad_seams.HANDLER is not None or launch_observer.OBSERVER is not None:
+        return None   # a recorded window (woof.ad) takes the reference averaging launches
     from woof.core.kernels import get_kernel
     ny, nx = mu.shape
     mux = cp.empty((ny, nx + 1), dtype=mu.dtype)
@@ -492,6 +512,16 @@ class DomainState:
                  None, *, array_module=None):
         nz, ny, nx = cfg.nz, cfg.ny, cfg.nx
         self.use_theta_m = int(cfg.use_theta_m)
+        # Stock WRF 4.6.1 keeps flux_upwind at vertical order five
+        # (module_advect_em.F:7462-7543). Only the NOAA source replaces
+        # it with its semi-Lagrangian flux. The namelist importer marks
+        # that source by the fork-only second coefficient, including
+        # zero, or by the explicit pair of NOAA dynamics selectors.
+        from woof.wrf_exact import ENABLED as strict
+        self.stock_pd_vertical = strict and not (
+            getattr(cfg, "diff_6th_factor2", None) is not None
+            or (getattr(cfg, "diff_6th_form", None) == "noaa_wrf39"
+                and getattr(cfg, "upper_wind_limiter_form", None) == "noaa_wrf39"))
         if getattr(cfg, "umove", 0.0) or getattr(cfg, "vmove", 0.0):
             from woof.moving_frame import frame_velocity, validate_moving_frame
             validate_moving_frame(cfg)
@@ -683,8 +713,10 @@ class DomainState:
                 # module_mp_p3.F, and the driver's P3 call binds
                 # diag_effc_3d=re_cloud and diag_effi_3d=re_ice with no snow
                 # argument at all (module_microphysics_driver.F:1596-1597).
-                self.effc[...] = DTYPE(10.0)
-                self.effi[...] = DTYPE(25.0)
+                # Before P3 runs, legacy RRTMG sees the initial pair.
+                c_bg, i_bg = (2.49, 4.99) if _wrf_initial_radii(cfg) else (10., 25.)
+                self.effc[...] = DTYPE(c_bg)
+                self.effi[...] = DTYPE(i_bg)
                 # The RK time-t copy of every transported member, mp=53's
                 # nc and qzi included (woof/core/moist.py transports them).
                 for name in (("qi0", "ni0", "nr0", "qir0", "qib0")
@@ -893,8 +925,7 @@ class DomainState:
                 # is the same invented number ``validate_p3_radiation``
                 # (woof/config.py) already refuses to hand RRTMGP, decided
                 # there with its WRF authority.  P3's own background pair is
-                # seeded above from module_mp_p3.F, not from
-                # module_model_constants.F.
+                # seeded above according to the first radiation call.
                 # Gate: tests/test_p3_port.py::
                 # test_the_background_radius_rows_are_a_six_species_partition
                 if cfg.mp_physics in (6, 8, 14, 16, 24, 26, 28, 29, 38, 106):
@@ -950,13 +981,14 @@ class DomainState:
                     # refuses these fields by name (woof/core/rrtmgp.py
                     # hydrometeor_paths).
                 else:
-                    # NSSL's native driver bounds are 2.51/10.01/25 um.
-                    # State radii use woof's radiation-facing micron
-                    # convention; the official-source CUDA diagnostic itself
-                    # retains WRF's metre convention at its narrow boundary.
-                    self.effc[...] = DTYPE(2.51)
-                    self.effi[...] = DTYPE(10.01)
-                    self.effs[...] = DTYPE(25.0)
+                    # The NSSL driver bounds exceed the legacy cloudy
+                    # layer thresholds. Only diagnosed radii use them.
+                    initial = cfg.mp_physics == 18 and _wrf_initial_radii(cfg)
+                    c_bg, i_bg, s_bg = ((2.49, 4.99, 9.99) if initial
+                                        else (2.51, 10.01, 25.0))
+                    self.effc[...] = DTYPE(c_bg)
+                    self.effi[...] = DTYPE(i_bg)
+                    self.effs[...] = DTYPE(s_bg)
                 time_copies = (tuple(f"{x}0" for x in family.mass_species
                                      if x not in ("qv", "qc", "qr"))
                                if family else ("qi0", "qs0", "qg0"))
@@ -1013,16 +1045,26 @@ class DomainState:
                 # background; surface
                 # emission fields are cross-step constants like mp=28's.
                 named = _named_scheme(cfg.mp_physics)
-                for name in (named.ice_mass_species + named.moment_species
-                             + named.aerosol_species + ("effc", "effi", "effs")):
+                moment, aerosol, surface = (named.moment_species, named.aerosol_species,
+                                            named.surface_fields)
+                if named.name == "tempo":
+                    # RunConfig tempo_profile = "gfs_v17" (woof.core.tempo_profile): GFS v17 carries
+                    # TEMPO's eight scalars only; nc, nwfa, nifa, ng, volg and nwfa2d are not allocated,
+                    # so nothing transports, writes or restarts them.
+                    from woof.core.tempo_profile import GFS_V17_ABSENT, is_gfs_v17
+                    if is_gfs_v17(cfg):
+                        moment = tuple(n for n in moment if n not in GFS_V17_ABSENT)
+                        aerosol, surface = (), ()
+                for name in (named.ice_mass_species + moment
+                             + aerosol + ("effc", "effi", "effs")):
                     setattr(self, name, zeros(nz, ny, nx))
                 self.effc[...] = DTYPE(2.49)
                 self.effi[...] = DTYPE(4.99)
                 self.effs[...] = DTYPE(9.99)
-                for name in (named.ice_mass_species + named.moment_species
-                             + named.aerosol_species):
+                for name in (named.ice_mass_species + moment
+                             + aerosol):
                     setattr(self, name + "0", rebuilt(name + "0", nz, ny, nx))
-                for name in named.surface_fields:
+                for name in surface:
                     setattr(self, name, zeros(ny, nx))
                 for name in named.diagnostic_species:
                     setattr(self, name, zeros(nz, ny, nx))
@@ -1055,6 +1097,15 @@ class DomainState:
                 setattr(self, name, zeros(nz, ny, nx))
                 setattr(self, name + "0", rebuilt(name + "0", nz, ny, nx))
             allocate(self, cfg, zeros)
+
+        if getattr(cfg, "oz_phys_2015", False):
+            # GFS v17 prognostic ozone (woof.core.gfs_photochem): one advected
+            # mixing-ratio scalar outside the water loading.  Zero here; the
+            # caller starts it from the analysis.
+            from woof.core.gfs_photochem import GFS_PHOTOCHEM_SCALARS
+            for name in GFS_PHOTOCHEM_SCALARS:
+                setattr(self, name, zeros(nz, ny, nx))
+                setattr(self, name + "0", rebuilt(name + "0", nz, ny, nx))
 
         from woof.core.physics_inventory import PBL_ADVECTED_SCALARS
         for name, floor in PBL_ADVECTED_SCALARS.get(cfg.bl_pbl_physics, ()):
@@ -1273,9 +1324,12 @@ class DomainState:
         # Task-14's multi-domain builder injects this optional infrastructure.
         if scratch_arena is not None:
             self._scratch_arena = scratch_arena
-        if cfg.mp_physics == 52:
-            # Registry.EM_COMMON:1600-1606, hdu. Stable history from frame 0.
-            for slot in ("p3_vmi", "p3_di", "p3_rhopo", "p3_vmi2", "p3_di2", "p3_rhopo2"):
+        if cfg.mp_physics in (50, 52):
+            # Registry.EM_COMMON:1600-1606, hdu. The first frame precedes P3.
+            slots = ("p3_vmi", "p3_di", "p3_rhopo")
+            if cfg.mp_physics == 52:
+                slots += ("p3_vmi2", "p3_di2", "p3_rhopo2")
+            for slot in slots:
                 self.scratch((nz, ny, nx), slot)
         self._phb_host: np.ndarray | None = None
         self._dz_min: float | None = None
@@ -1485,6 +1539,18 @@ class DomainState:
         self.rotational = bool(self.has_msf or (self.f != 0.0).any()
                                or (self.e != 0.0).any())
 
+    def transient_block(self):
+        """The device bytes scheme-local workspaces of disjoint lifetimes
+        borrow in turn (:mod:`woof.core.transient_block`): MYNN's declared
+        workspace and the legacy RRTMG engines' per-call workspace."""
+        block = getattr(self, "_transient_block", None)
+        if block is None:
+            from woof.core.transient_block import TransientBlock
+            block = TransientBlock(_state_array_module(self))
+            self._transient_block = block
+        return block
+
+    @_ad_seam('state.DomainState.scratch')
     def scratch(self, shape, slot: str, dtype=None) -> cp.ndarray:
         """Persistent named scratch buffer; the only sanctioned extra device
         allocation.  A slot keeps the shape it was first requested with.
@@ -1530,6 +1596,7 @@ class DomainState:
         thb = self.thb
         return (thb if thb.ndim == 3 else thb[:, None, None]) + self.thp
 
+    @_ad_seam('state.DomainState.total_theta')
     def total_theta(self) -> cp.ndarray:
         """Dry potential temperature for physics and weather diagnostics."""
         theta = self.prognostic_theta()
@@ -1537,6 +1604,7 @@ class DomainState:
             theta = theta / (np.float32(1.0) + np.float32(c.RVOVRD) * self.qv)
         return theta
 
+    @_ad_seam('state.DomainState.total_mu')
     def total_mu(self) -> cp.ndarray:
         """Total dry column mass mub + mu' as a ``(ny, nx)`` device array
         (``mub2d`` is the scalar broadcast for flat terrain)."""

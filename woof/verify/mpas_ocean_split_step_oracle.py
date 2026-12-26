@@ -183,13 +183,22 @@ CASES = (
         "config_vel_correction": False, "config_prescribe_thickness": True, "config_n_bcl_iter_mid": 1}),
     ("split_sphere", 20261404, 36, 8, {"mesh:on_a_sphere": True, "config_apvm_scale_factor": 0.5}),
 )
+#: the dry-edge cases (``_dry``): :mod:`woof.verify.mpas_ocean_split_step_dry_oracle`
+DRY_CASES = (
+    ("split_dry_edges", 20262101, 40, 8, {"_dry": True}),
+    ("split_dry_edges_jm_rich", 20262102, 44, 10, {
+        "_dry": True, "config_eos_type": "jm", "config_pressure_gradient_type": "Jacobian_from_TS",
+        "config_use_rich_visc": True, "config_use_rich_diff": True, "config_n_ts_iter": 3}),
+)
 
 
 def make_case(name: str, seed: int, n_cells: int, n_levels: int, overrides: dict, precision: str = "r4") -> dict:
     """One deterministic case: the diagnostics oracle's random mesh (missing
     neighbours, vertices and kites), the tracer advection stencils, an ocean's
     magnitudes, no flow through land edges; ``maxLevelCell`` at least 2.
-    ``_fresh`` makes a quarter of the columns nearly fresh."""
+    ``_fresh`` makes a quarter of the columns nearly fresh; ``_owned`` keeps
+    the links of the first so many cells (three edges and two vertices each)
+    among themselves, and the other cells' among theirs."""
     rs = np.random.RandomState(seed)
     real = PRECISIONS[precision]
     nc, nl = n_cells, n_levels
@@ -202,18 +211,38 @@ def make_case(name: str, seed: int, n_cells: int, n_levels: int, overrides: dict
     def ints(lo, hi, shp):
         return rs.randint(lo, hi, shp).astype(np.int32)
 
+    owned = int(overrides.get("_owned", nc))
+
+    def links(table, rows, to):
+        """A table's 1-based links kept on their row's side of ``owned``."""
+        if owned == nc:
+            return table
+        n, m = rows * owned, to * owned  # rows, to: how many of each a cell has
+        out = np.array(table)
+        for part, lo, size in ((slice(0, n), 0, m), (slice(n, None), m, to * nc - m)):
+            t = table[part]
+            out[part] = np.where(t <= to * nc, lo + (t - 1) % size + 1, t)
+        return out
+
     mlc = np.zeros(nc + 1, np.int32)
     mlc[:nc] = ints(2, nl + 1, nc)
     mlc[: min(nc, 3)] = nl
     cells_on_edge = ints(1, nc + 1, (ne + 1, 2))
     cells_on_edge[rs.random_sample(ne + 1) < 1.0 / 12.0, 1] = nc + 1
+    cells_on_edge = links(cells_on_edge, 3, 1)
     cells_on_edge[ne] = nc + 1
+    if overrides.get("_dry"):
+        # dry edges: both cells outside the mesh (maxLevelEdgeTop 0, as a land edge, but with no wet side at all);
+        # a separate stream, so the other cases' words do not move
+        both = np.random.RandomState(seed + 11).choice(ne, ne // 8, replace=False)
+        cells_on_edge[both] = nc + 1
     mlet = np.minimum(mlc[cells_on_edge[:, 0] - 1], mlc[cells_on_edge[:, 1] - 1]).astype(np.int32)
     mleb = np.maximum(mlc[cells_on_edge[:, 0] - 1], mlc[cells_on_edge[:, 1] - 1]).astype(np.int32)
     mlet[ne] = mleb[ne] = 0
     cells_on_vertex = ints(1, nc + 1, (nv + 1, vd))
     cells_on_vertex[rs.random_sample((nv + 1, vd)) < 1.0 / 15.0] = nc + 1
-    vertices_on_edge = ints(1, nv + 1, (ne + 1, 2))
+    cells_on_vertex = links(cells_on_vertex, 2, 1)
+    vertices_on_edge = links(ints(1, nv + 1, (ne + 1, 2)), 3, 2)
     n_edges_on_cell = np.array([5, 6, 6, 6, 7], np.int32)[rs.randint(0, 5, nc + 1)]
     n_edges_on_cell[nc] = 0
     edges_on_cell = np.full((nc + 1, me), ne + 1, np.int32)
@@ -228,12 +257,15 @@ def make_case(name: str, seed: int, n_cells: int, n_levels: int, overrides: dict
         vertices_on_cell[c, :k] = ints(1, nv + 1, k)
         kite_index[c, :k] = ints(1, vd + 1, k)
         edge_sign_on_cell[c, :k] = 2 * ints(0, 2, k) - 1
+    edges_on_cell, cells_on_cell = links(edges_on_cell, 1, 3), links(cells_on_cell, 1, 1)
+    vertices_on_cell = links(vertices_on_cell, 1, 2)
     n_edges_on_edge = ints(6, 11, ne + 1)
     n_edges_on_edge[ne] = 0
     edges_on_edge = np.full((ne + 1, me2), ne + 1, np.int32)
     for e in range(ne):
         edges_on_edge[e, :n_edges_on_edge[e]] = ints(1, ne + 1, n_edges_on_edge[e])
-    edges_on_vertex = ints(1, ne + 1, (nv + 1, vd))
+    edges_on_edge = links(edges_on_edge, 3, 3)
+    edges_on_vertex = links(ints(1, ne + 1, (nv + 1, vd)), 2, 3)
     mlvb = np.zeros(nv + 1, np.int32)
     mlvb[:nv] = ints(0, nl + 1, nv)
     for v_col in (vertices_on_edge[:ne, 0], vertices_on_edge[:ne, 1]):
@@ -248,6 +280,7 @@ def make_case(name: str, seed: int, n_cells: int, n_levels: int, overrides: dict
     adv_cells = np.full((ne + 1, na), nc + 1, np.int32)
     for e in range(ne):
         adv_cells[e, :n_adv[e]] = ints(1, nc + 1, n_adv[e])
+    adv_cells = links(adv_cells, 3, 1)
     level = np.arange(nl)[None, :]
     edge_mask = (level < mlet[:, None]).astype(np.int32)
 

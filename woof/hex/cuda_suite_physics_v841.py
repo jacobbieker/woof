@@ -42,7 +42,10 @@ from functools import lru_cache
 from hashlib import sha256
 from importlib import resources
 import inspect
+import os
 import json
+import math
+import numbers
 from pathlib import Path
 import sys
 from types import MappingProxyType
@@ -52,6 +55,7 @@ import numpy as np
 
 from .cuda_arwen_physics_v841 import (
     CudaArwenDiagnosticSnapshotV841,
+    apply_gfs_v17_history_frame,
     PersistentTwoPhaseCudaPhysicsBackendV841,
     _CONSTRUCTOR_KEYS,
     _ISICE_TABLE,
@@ -254,6 +258,12 @@ def register_profile(profile: Mapping[str, Any]) -> Mapping[str, Any]:
     return frozen
 
 
+def synthesized_profiles() -> Mapping[str, Mapping[str, Any]]:
+    """The profiles :func:`register_profile` added in this process, by id, in registration order."""
+
+    return MappingProxyType(dict(_SYNTHESIZED))
+
+
 def _all_profiles() -> Mapping[str, Mapping[str, Any]]:
     return {**load_physics_suites(), **_SYNTHESIZED}
 
@@ -288,6 +298,17 @@ def soil_levels_for(row_name: str) -> int:
     """The soil column the row's land surface integrates."""
 
     return int(_suite_for_row(row_name)["n_soil_levels"])
+
+
+def row_physics(row_name: str) -> Mapping[str, Any]:
+    """The WOOF keys a generic-seam row was resolved with; empty for every other row.
+
+    Only a row carrying them is judged by WOOF's own vertical preflight when its seam is sealed."""
+
+    for suite in _all_profiles().values():
+        if suite["backend_row"] == row_name:
+            return suite.get("physics") or {}
+    return {}
 
 
 def microphysics_for(row_name: str) -> str:
@@ -353,7 +374,7 @@ def read_orographic_statistics(
             f"'*{spec['file_suffix']}' statistics file",
             f"the mesh's {spec['file_suffix']} file",
         )
-    if spec["file"] == "surface_statics":
+    if spec.get("file") == "surface_statics":
         # A statistic that rides in the surface statics file (topo_wind = 1's
         # VAR_SSO) is held to this run's cells and static as every input of
         # that file is (woof.hex.surface_inputs.verify_sidecar).
@@ -444,6 +465,14 @@ def require_init_soil_geometry(init_path: str | Path, *, row_name: str) -> dict[
             "reader": "woof.netcdf_bridge (rw_netcdf)"}
 
 
+def reads_run_length(physics: Mapping[str, Any] | None) -> bool:
+    """Whether a generic selection reads data over the forecast's length at
+    construction: the solar series of ``solar_tsi_opt`` / ``solar_ssi_opt``."""
+
+    physics = physics or {}
+    return any(int(physics.get(key, 0) or 0) for key in ("solar_tsi_opt", "solar_ssi_opt"))
+
+
 def constructor_values_for(
     values: Mapping[str, Any],
     *,
@@ -453,6 +482,7 @@ def constructor_values_for(
     interior_column=None,
     surface_inputs: Mapping[str, Any] | None = None,
     cell_neighbours=None,
+    run_seconds: float | None = None,
 ) -> dict[str, Any]:
     """The frozen door's mapping, re-shaped to the suite row's seam.
 
@@ -516,6 +546,16 @@ def constructor_values_for(
             # any, so a selection that reads none seals the mapping it
             # always sealed.
             mapped["surface_inputs"] = dict(surface_inputs)
+        if reads_run_length(mapped["physics"]):
+            # The solar series (solar_tsi_opt / solar_ssi_opt) is fetched and
+            # checked for the whole forecast at construction, so a run across
+            # a year boundary reads both years' files; only then, so every
+            # other run's mapping is unchanged.
+            if run_seconds is None:
+                raise ValueError(
+                    "solar_tsi_opt / solar_ssi_opt read the solar series for the "
+                    "whole forecast and need its length, run_seconds")
+            mapped["run_seconds"] = float(run_seconds)
         return mapped
     if surface_inputs:
         raise ValueError(
@@ -544,6 +584,19 @@ _CONSTRUCTOR_SEAL = object()
 _GENERIC_SOIL_KEYS = frozenset({"soil_temperature", "soil_moisture"})
 
 
+def unnumbered_convective_ice(physics: Mapping[str, Any]) -> str | None:
+    """The sentence that refuses a run whose convection feeds P3 or ISHMAEL on an engine that does not number the fed
+    ice, else None (:mod:`woof.hex.convective_ice`; the doors refuse it first, this is the constructor's backstop).
+
+    THE BREAKAGE IT NAMES (6 May 2024 storms, 3 km, gpuwm 3.0.15): every convective ice particle at P3's 48.8 mg
+    ceiling and 25 to 30 dBZ of false echo over the whole map.  gpuwm 3.0.16 numbers it (woof.core.fed_numbers)."""
+
+    from .convective_ice import refusal
+
+    cu = int(physics.get("cu_physics") or 0)
+    return refusal(int(physics.get("mp_physics") or 0), "on" if cu else "off")
+
+
 @dataclass(frozen=True, slots=True)
 class SealedSuiteConstructorV841:
     """Complete, immutable constructor mapping for the selectable suite."""
@@ -568,6 +621,7 @@ class SealedSuiteConstructorV841:
         keys.discard("cell_area_m2")
         keys.discard("interior_column")
         keys.discard("cell_neighbours")
+        keys.discard("run_seconds")
         if generation is not None and not isinstance(generation, Mapping):
             raise TypeError("generation must be a mapping of generation selectors")
         if values.get("physics") is not None:
@@ -773,6 +827,10 @@ class SealedSuiteConstructorV841:
         scheme = values["cumulus_scheme"]
         physics = dict(values["physics"])
         physics["cu_physics"] = convection_admission.cu_physics_for_constructor_scheme(scheme)
+        notice = unnumbered_convective_ice(physics)
+        if notice:
+            from .convective_ice import ConvectiveIceRefusal
+            raise ConvectiveIceRefusal(notice)
         if int(values["gf_ishallow"]):
             physics.setdefault("ishallow", int(values["gf_ishallow"]))
         # The seal records the shallow switch the ENGINE is handed, not the
@@ -789,6 +847,9 @@ class SealedSuiteConstructorV841:
         from . import correct_mode
 
         correct = correct_mode.sealed_scalars(values)
+        if physics.get("cumulus_cell_dx") and not correct:
+            from woof.core.cumulus_cell_dx import EXACT_REFUSAL
+            raise ValueError(EXACT_REFUSAL)
         if correct:
             # A gap (engine without correct mode) leaves the settings empty;
             # the backend's receipt names it (suite_correct_mode_receipt).
@@ -920,6 +981,17 @@ class SealedSuiteConstructorV841:
             for value in (cells, counts):
                 value.setflags(write=False)
             arrays["cells_on_cell"], arrays["n_edges_on_cell"] = cells, counts
+        run_length = reads_run_length(physics)
+        if (values.get("run_seconds") is not None) != run_length:
+            raise ValueError(
+                "run_seconds is sealed exactly when solar_tsi_opt / solar_ssi_opt "
+                "read the solar series over the forecast")
+        if run_length:
+            seconds = values["run_seconds"]
+            if (isinstance(seconds, bool) or not isinstance(seconds, numbers.Real)
+                    or not math.isfinite(seconds) or seconds < 0):
+                raise ValueError(f"run_seconds must be a finite number >= 0, got {seconds!r}")
+            scalars["run_seconds"] = float(seconds)
         z = np.asarray(values["z_interface_nominal_m"])
         if z.shape != (nlev + 1,) or not np.all(np.isfinite(z)) or np.any(np.diff(z) <= 0):
             raise ValueError("z_interface_nominal_m must be finite, increasing, nlev+1 long")
@@ -1125,6 +1197,9 @@ class SealedSuiteConstructorV841:
             **({} if values.get("cells_on_cell") is None
                else {"cell_neighbours": (values["cells_on_cell"],
                                          values["n_edges_on_cell"])}),
+            # Only with solar_tsi_opt / solar_ssi_opt (the forecast's length).
+            **({} if values.get("run_seconds") is None
+               else {"run_seconds": values["run_seconds"]}),
         }
 
     def receipt(self) -> Mapping[str, Any]:
@@ -1236,7 +1311,7 @@ def _measure_engine(root: Path, selection: Mapping[str, str], microphysics=None)
     try:
         from importlib.metadata import version as _version
 
-        version = _version("woof")
+        version = _version("recast-woof")
     except Exception:
         version = "unknown"
     pyproject = root / "pyproject.toml"
@@ -1507,6 +1582,25 @@ def prime_rank_ocean_ice(seam: Any) -> list[str]:
     return absent
 
 
+def _multiplied_rates(raw: Any):
+    """The phase-one rates times WOOF_HEX_TENDENCY_MULTIPLIERS (woof.hex.tendency_multipliers), with its receipt;
+    None when the word is unset or every multiplier is 1, and then nothing is touched."""
+
+    from .tendency_multipliers import from_environment, receipt, scale_rates
+
+    multipliers = from_environment()
+    if not multipliers:
+        return None
+    from .cuda_physics_v841 import CudaRawColumnPhysicsV841
+
+    du, dv, dtheta, dscalars, applied = scale_rates(
+        du=raw.du, dv=raw.dv, dtheta=raw.dtheta, dscalars=raw.dscalars, multipliers=multipliers)
+    scaled = CudaRawColumnPhysicsV841(
+        du=du, dv=dv, dtheta=dtheta, dscalars=dscalars, time_seconds=raw.time_seconds,
+        execution_provenance=raw.execution_provenance, scalar_names=raw.scalar_names)
+    return scaled, receipt(multipliers, applied)
+
+
 class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackendV841):
     """The frozen transactional backend, bound to the selectable suite."""
 
@@ -1540,6 +1634,11 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         prep_geometry.validate()
         if prep_geometry.n_cells != constructor.n_columns:
             raise ValueError("preparation geometry and suite constructor column counts differ")
+        self._hillclimb_model = None
+        model = os.environ.get("WOOF_HEX_HILLCLIMB_MODEL")
+        if model:
+            from .hillclimb.ml_runtime import Correction
+            self._hillclimb_model = Correction(model)
         suite = physics_suite(profile_id)
         if dict(suite["selection"]) != constructor.selection:
             raise ValueError(
@@ -1569,7 +1668,8 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         from .cuda_arwen_helper_scope_v2 import bind_arwen_helpers_v2
 
         self._helper_scope = bind_arwen_helpers_v2(root)
-        self._rollback_snapshot = rollback_snapshot
+        from .turbo_controls import no_rollback_enabled as _no_rollback_enabled
+        self._rollback_snapshot = False if _no_rollback_enabled() else rollback_snapshot
         self._seam = self._new_seam()
         # wind_farm_scheme = "fitch_wrf" (woof.hex.wind_farm): the engine's PBL slot
         # runs the drag; the per-turbine power window folds on the seam's
@@ -1674,6 +1774,19 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         if hex_owns_ice() and self._constructor.selection.get("land_surface_scheme") == "noahmp":
             from .arwen_seaice import install_noahmp_seaice
             install_noahmp_seaice(self, seam)
+        # Otherwise woof's prognostic ice stays the owner and moves XICE every step: a column that crosses
+        # Noah-MP's threshold is converted (melted ice to open water, new ice to sea ice) before the step's
+        # physics, and that layout is the step's census authority.  THE BREAKAGE THIS PREVENTS: global 10 km
+        # L127 tempo_edmf, 2026-11-27, step 907: a melted ice-edge column kept MPAS's sea-ice categories, Noah-MP
+        # classified the ocean column as glacier, and the census check stopped the run (woof.hex.engine_ice_crossing).
+        from .engine_ice_crossing import EngineIceCrossings, engine_ice_live
+        self._engine_ice = None
+        self._engine_ice_census = None
+        if (self._constructor.selection.get("land_surface_scheme") == "noahmp" and engine_ice_live(seam)
+                and not getattr(type(seam._driver), "hex_seaice_hook", False)):
+            values = self._constructor._values
+            self._engine_ice = EngineIceCrossings(
+                seam, {name: values[name] for name in ("xland", "xice", "ivgtyp")})
         return seam
 
     def commit_step(self) -> None:
@@ -1766,11 +1879,19 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         (woof.core.fast_sbm_runtime.apply refuses a due frame; obsop's cited
         absence), and a 1 h hex run stopped at its history step (3570 s) of
         the option matrix: its frames carry the allocated default.
+        Eta (95) and MAD-WRF (96) are WRF's cited absences
+        (woof.core.refl.SCHEME_ABSENT_REFL_10CM): neither scheme stashes a
+        field, and an Eta hour stopped at its first radar step (1500 s) on
+        "no microphysics-time field is stashed".  CAM-MG (11) is a cited
+        absence too, but its scheme stashes WRF's zero field itself.
         """
 
         if self._constructor.physics is None:
             return super().computes_reflectivity()
-        return int(dict(self._constructor.physics).get("mp_physics", 1)) not in (0, 30)
+        from woof.core.refl import SCHEME_ABSENT_REFL_10CM
+
+        mp_physics = int(dict(self._constructor.physics).get("mp_physics", 1))
+        return mp_physics != 30 and (mp_physics == 11 or mp_physics not in SCHEME_ABSENT_REFL_10CM)
 
     def runs_microphysics(self) -> bool:
         """False only on the generic seam with microphysics off (mp_physics=0).
@@ -1827,6 +1948,9 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
             "hex_side_ysu_gwdo": False,
             "engine_drag": self._constructor.selection["drag_scheme"],
         }
+        from .tendency_multipliers import from_environment as _multipliers, receipt as _multiplier_receipt
+        if _multipliers():   # WOOF_HEX_TENDENCY_MULTIPLIERS: recorded only when set; a plain run's receipt is as before
+            receipt["tendency_multipliers"] = _multiplier_receipt(_multipliers())
         receipt["nonclaims"] = list(receipt.get("nonclaims", [])) + [
             "no claim of parity with the configuration the profile is shaped after",
             "the execution-provenance object's 'gwd off' names the hex-side composer; "
@@ -1843,6 +1967,13 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         raw = super().begin_step(**kwargs)
         try:
             raw, extra = self._with_scalar_rates(raw, kwargs["scalar_names"])
+            # Opt-in, off by default (woof.hex.tendency_multipliers, WOOF_HEX_TENDENCY_MULTIPLIERS): unset, the
+            # rates go on as the physics returned them.
+            multiplied = _multiplied_rates(raw)
+            if multiplied is not None:
+                raw, multiplier_receipt = multiplied
+            if getattr(self, "_hillclimb_model", None) is not None:
+                raw = self._hillclimb_model.apply(raw, self, **kwargs)
         except Exception:
             # Same transaction law as a failure inside the frozen phase one:
             # the boundary comes back and the error propagates.
@@ -1858,11 +1989,15 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
                 **receipt["cadence"], "surface_pbl_enabled": False}
         if extra:
             receipt["extra_scalar_rates"] = list(extra)
+        if multiplied is not None:
+            receipt["tendency_multipliers"] = multiplier_receipt
         census = receipt.pop("noahmp_census", None)
         receipt["land_surface_census"] = census
         receipt["engine_drag"] = {
             "scheme": self._constructor.selection["drag_scheme"],
             "where": "engine PBL slot, added to RUBLTEN/RVBLTEN before the raw rates",
+            # "per cell" or "one": the grid spacing the drag read (physics_cell_dx).
+            **({} if self._drag_spacing() is None else {"spacing": self._drag_spacing()}),
         }
         self._last_receipt = receipt
         return raw
@@ -1913,22 +2048,63 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         rebuilt.validate(n_vert_levels=shape[0], n_cells=shape[1])
         return rebuilt, tuple(sorted(rates))
 
-    def diagnostic_snapshot(self, *, selective=False, resident=False, include_native_cloud=False) -> CudaArwenDiagnosticSnapshotV841:
-        """The frozen snapshot with the row's soil width."""
+    def history_diagnostic_snapshot(self):
+        """Resident history fields (the parent's), and for a run kept as a store the native cloud fractions its
+        globe products read (woof.hex.store_history rows, under their MPAS names). A boundary layer with no native
+        cloud (YSU), or one this route has no cloud authority for, writes none; a run kept as no store is as before.
+        THE BREAKAGE THIS PREVENTS (25 Nov 2026, 18Z globe run): history held no cloud fraction, and the globe's
+        cloud layers came out 0 or 100 %."""
+
+        from .producer_cloud import cloud_authority
+        from .store_history import arwen_cloud_fields, arwen_requested_fields
+        requested = arwen_requested_fields()
+        wanted = (*arwen_cloud_fields(), *requested)
+        if not wanted:
+            return self.diagnostic_snapshot(selective=True, resident=True)
+        pbl = self._constructor.selection["pbl_scheme"]
+        try:
+            authority = cloud_authority(pbl)
+        except (KeyError, ValueError):
+            authority = None
+        if "cldfrac_bl" in requested and authority != "native_mynn":
+            raise ValueError(f"--history-field cldfrac_bl: the boundary layer {pbl!r} holds no native subgrid cloud "
+                             "fraction (MYNN's alone); ask for cldfrac, the radiation's cloud fraction")
+        # --history-field cldfrac (store_history.ARWEN_HISTORY_FIELDS): the radiation's held CLDFRA, whatever the PBL.
+        radiation = "cldfrac" in requested
+        native = authority is not None and "cldfrac_bl" in wanted
+        if not native and not radiation:
+            return self.diagnostic_snapshot(selective=True, resident=True)
+        from dataclasses import replace as _replace
+        snapshot = self.diagnostic_snapshot(selective=True, resident=True, include_native_cloud=native,
+                                            include_radiation_cloud=radiation)
+        return _replace(snapshot, cloud=MappingProxyType(
+            {name: value for name, value in snapshot.cloud.items() if name in wanted}))
+
+    def diagnostic_snapshot(self, *, selective=False, resident=False, include_native_cloud=False,
+                            include_radiation_cloud=False) -> CudaArwenDiagnosticSnapshotV841:
+        """The frozen snapshot with the row's soil width; ``include_radiation_cloud`` adds the radiation's held cloud
+        fraction (the engine's diag/cldfra) to the cloud group as ``cldfrac``."""
 
         if self._phase != "boundary":
             raise RuntimeError("diagnostic_snapshot is legal only at a committed boundary")
+        self._poll_or_drain_health_ledger(drain=True)
         self._private_binding_guard()
         from .producer_cloud import arwen_cloud_fields, normalize_cloud, MYNN_CLOUD_FIELDS
         # The selected PBL, not allocated defaults or total cloud, owns SGS.
         pbl = self._constructor.selection["pbl_scheme"] if include_native_cloud else None
-        cloud_names = (arwen_cloud_fields(pbl)
-                       if include_native_cloud else ())
+        cloud_names = (*(arwen_cloud_fields(pbl) if include_native_cloud else ()),
+                       *(("cldfra",) if include_radiation_cloud else ()))
         names = (*_REQUIRED_ARWEN_EXPORT_FIELDS, *_OPTIONAL_ARWEN_EXPORT_FIELDS, *cloud_names)
         from .wind_farm import cell_wind_farm_physics
-        if cell_wind_farm_physics(self._constructor.physics) in ("fitch_wrf", "mav"):
+        scheme = cell_wind_farm_physics(self._constructor.physics)
+        if scheme in ("fitch_wrf", "mav"):
             # WRF's POWER (W per cell), the history field ``power``.
             names = (*names, "power")
+            if (scheme == "fitch_wrf" and str((self._constructor.physics or {}).get(
+                    "windfarm_induction", "")).strip() == "1"):
+                # WRF 4.8.x's THRUST (N per cell), fitch_wrf's induction branch
+                # only (MAV's windfarm_induction is inert and keeps no THRUST).
+                names = (*names, "thrust")
         sources: dict[str, tuple[str, ...]] = {}
         if getattr(self, "solar_history", False):
             # --physics solar_history=1 (woof.hex.solar_sites): the direct
@@ -1962,6 +2138,10 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
             if key not in export_arrays and name in sources:
                 key = next((leaf for leaf in sources[name] if leaf in export_arrays), key)
             if key not in export_arrays:
+                if name == "cldfra" and include_radiation_cloud:
+                    raise ValueError("--history-field cldfrac: this run's radiation holds no cloud fraction (the "
+                                     "engine exports no diag/cldfra: no radiation scheme that publishes CLDFRA is "
+                                     "on)")
                 if name in (*_REQUIRED_ARWEN_EXPORT_FIELDS, *cloud_names):
                     raise ValueError(f"suite export lacks required {key!r}")
                 continue
@@ -2023,11 +2203,20 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
             "rubldiff": cp.zeros((nlev, ncol), dtype=cp.float32),
             "rvbldiff": cp.zeros((nlev, ncol), dtype=cp.float32),
         }
+        # Every gfs_v17 row runs this backend: its frame takes the gfs_v17 rule here (qfx from lh, no GWDO zeros).
+        gfs_frame = apply_gfs_v17_history_frame(self._seam, selected, gwdo, cp)
         surface = {k: v for k, v in selected.items()
                    if k not in _SOIL_DIAGNOSTIC_FIELDS and k not in cloud_names}
-        cloud = {public: selected[native] for public, native, _ in MYNN_CLOUD_FIELDS
+        cloud = {public: selected[native] for public, native, _ in (*MYNN_CLOUD_FIELDS, ("cldfrac", "cldfra", ""))
                  if native in cloud_names}
         surface.update(history_cumulus_rain_rate(self, self._seam, precipitation["rainc"], cp))
+        # THE BREAKAGE THIS PREVENTS: this snapshot carried no surface service, so with one attached
+        # (--ocean-mode prognostic or pwp, or a surface series) the first history frame after ice formed or
+        # melted was checked against the init classification and the run stopped ("metadata surface
+        # classification changed"), and the frames lacked the SST, skin SST and ocean fields.
+        self._surface_service_history(surface, cp)
+        service = ({"surface_update": self._surface_updates.receipt()}
+                   if getattr(self, "_surface_updates", None) is not None else {})
         soil = {k: v for k, v in selected.items() if k in _SOIL_DIAGNOSTIC_FIELDS}
         classification = self._validate_surface_classification()
         census = self._validate_noahmp_census(require=False)
@@ -2041,8 +2230,10 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
             "selected_export_h2d_bytes": h2d,
             "n_soil_levels": nsoil,
             "surface_classification": dict(classification),
+            **service,
             "last_land_surface_census": None if census is None else dict(census),
-            "gwdo_note": "hex-side YSU-GWDO absent; zero-filled carriers",
+            "gwdo_note": ("gfs_v17: MPAS GWDO does not run (the GFS host's UGWP is the drag); no GWDO fields; "
+                          "qfx = lh / con_hvap" if gfs_frame else "hex-side YSU-GWDO absent; zero-filled carriers"),
         }
         if include_native_cloud:
             receipt["native_sgs_cloud"] = {"pbl": pbl, "fields": list(cloud),
@@ -2059,6 +2250,7 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
                     "time_seconds": float(self._seam.elapsed_seconds),
                     "call_counts": MappingProxyType(dict(self._seam.call_counts)),
                     "surface_classification": classification,
+                    **service,
                     "last_noahmp_census": None,
                     "last_land_surface_census": census,
                     "gwdo_enabled": False,
@@ -2081,8 +2273,15 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
 
     def restore_restart_state(self, payload: Mapping[str, Any]) -> None:
         if not isinstance(payload, Mapping) or payload.get("schema") != CUDA_SUITE_PHYSICS_V841_SCHEMA:
+            if isinstance(payload, Mapping) and str(payload.get("schema")).startswith("mpas-port.cuda-woof-physics"):
+                from .other_build import other_backend
+                raise ValueError(other_backend(payload.get("identity"), run_is_suite=True))
             raise ValueError("backend restart schema is not the column suite's")
+        self._resume_drag_spacing(payload.get("identity"))
         frozen = dict(payload)
+        if self._drag_spacing() is not None and isinstance(payload.get("identity"), Mapping):
+            # A checkpoint from before the rule was named ran one spacing.
+            frozen["identity"] = {"orographic_drag_spacing": "one", **payload["identity"]}
         frozen["schema"] = "mpas-port.cuda-woof-physics-v841/v3"
         spp_state = frozen.pop("spp", None)
         spp = getattr(self, "spp_patterns", None)
@@ -2092,6 +2291,16 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         super().restore_restart_state(frozen)
         if spp is not None:
             spp.restore(spp_state)
+
+    def _drag_spacing(self) -> str | None:
+        """The engine's orographic drag's rule for ``dx``: "per cell", "one", or None without a drag."""
+        return getattr(getattr(self, "_seam", None), "drag_spacing", None)
+
+    def _resume_drag_spacing(self, identity: Any) -> None:
+        """Go on with the drag spacing rule of the checkpoint (woof.core.physics_cell_dx.resume_drag)."""
+        from woof.core.physics_cell_dx import resume_drag
+        if self._drag_spacing() is not None and isinstance(identity, Mapping):
+            resume_drag(self._seam, identity)
 
     def _restart_identity(self) -> Mapping[str, Any]:
         # The frozen adapter's identity fields first, then the suite's own.
@@ -2112,6 +2321,8 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
             "engine_version": self._engine.version,
             "constructor_identity_sha256": self._constructor.identity_sha256,
         })
+        if self._drag_spacing() is not None:
+            identity["orographic_drag_spacing"] = self._drag_spacing()
         return identity
 
 
@@ -2211,7 +2422,7 @@ def _suite_config_class(run_type: type, profile_id: str, selectors: Mapping[str,
     """The configuration class of one (run type, profile, selectors), built once per process.
 
     The class is made here because the fields a suite records depend on the run's type, so no module attribute
-    can name it.  THE BREAKAGE ``__reduce__`` PREVENTS (rrfs_v2_dev on four cards, run_fb4825f5121040b2,
+    can name it.  THE BREAKAGE ``__reduce__`` PREVENTS (rrfs_v2_dev on four cards, the recorded run,
     2026-10-31): each rank process's request carries the run's configuration, pickle finds a class by its module
     attribute, and every column-suite run on rank processes stopped before its first step with PicklingError.  An
     instance now travels as what built its class plus its field values, and the rank's class comes from this
@@ -2237,7 +2448,7 @@ def _suite_config_class(run_type: type, profile_id: str, selectors: Mapping[str,
             "a profile whose selectors are configuration fields",
         )
 
-    def validate(self) -> None:
+    def validate(self, *, les_dissipation=None) -> None:
         neutral = {name: getattr(self, name) for name in base_fields}
         for name in selectors:
             if name != "config_microp_scheme":
@@ -2246,7 +2457,7 @@ def _suite_config_class(run_type: type, profile_id: str, selectors: Mapping[str,
         # composer fields at the values the run's bind gave them (held,
         # not executed).
         neutral.update(dict(self.config_frozen_lane_drag_fields))
-        run_type(**neutral).validate()
+        run_type(**neutral).validate(les_dissipation=les_dissipation)
         for name, want in selectors.items():
             if getattr(self, name) != want:
                 raise ConfigurationRefusal(

@@ -55,6 +55,7 @@ import time
 from typing import Any
 
 from .errors import MpasPortError
+from .netcdf_lock import NETCDF
 
 #: What a cull produces, and the order it produces it in.  The grid comes
 #: first because everything else is checked against it; the init comes last
@@ -164,9 +165,18 @@ def cull_one(
     ]
     if graph is not None:
         argv += ["--graph", str(graph)]
-    if provenance_grid is not None or mark_parent is not None:
+    from .file_digest import lookup as cached_digest
+
+    # A parent this host has already hashed (the start's producer hashes its init for the provenance) is not read
+    # again for the cull's receipt: an engine that takes --cull-parent-sha256 gets the cached digest of this exact
+    # file version.  THE COST THIS REMOVES (North America 3 km blend, 30 Nov 2026): one SHA-256 stream over the
+    # 190 GB start, about 100 s on one core, for a digest the cache held.
+    known_parent = cached_digest(parent)
+    if provenance_grid is not None or mark_parent is not None or known_parent is not None:
         help_result = subprocess.run([str(engine), "--help"], capture_output=True, text=True)
         engine_help = help_result.stdout + help_result.stderr
+        if known_parent is not None and "--cull-parent-sha256" in engine_help:
+            argv += ["--cull-parent-sha256", known_parent]
         if provenance_grid is not None and "--cull-provenance-grid" in engine_help:
             from .restart_v842 import inspect_stream
             header = inspect_stream(parent, scratch=out.parent / 'cull-header')
@@ -242,12 +252,12 @@ def carry_lineage(
     from .netcdf_define import deferred_definition
 
     carried: dict[str, Any] = {}
-    with Dataset(str(parent), "r") as source:
+    with NETCDF, Dataset(str(parent), "r") as source:
         available = {name: source.getncattr(name) for name in source.ncattrs()}
     # One define session for every carried attribute: set one at a time, each grew the header of a file that
     # already holds its data and moved the whole data section again (11-15 s of one core per region cull,
     # 2026-10-27).  The file's bytes are the same (woof.hex.netcdf_define).
-    with deferred_definition(Dataset)(str(child), "a", keepweakref=True) as target:
+    with NETCDF, deferred_definition(Dataset)(str(child), "a", keepweakref=True) as target:
         present = set(target.ncattrs())
         with target.definition_batch():
             for name, value in available.items():
@@ -272,7 +282,7 @@ def carry_lineage(
         identity = port_identity()
         supplied = {name: identity[name] for name in missing if name in identity}
         if supplied:
-            with Dataset(str(child), "a") as target:
+            with NETCDF, Dataset(str(child), "a") as target:
                 for name, value in supplied.items():
                     target.setncattr(name, value)
                 final = sorted(target.ncattrs())
@@ -321,7 +331,7 @@ def check_parent_vertical(grid: Path, vertical: Path) -> dict[str, Any]:
     from netCDF4 import Dataset
     import numpy as np
 
-    with Dataset(str(vertical)) as artifact, Dataset(str(grid)) as parent:
+    with NETCDF, Dataset(str(vertical)) as artifact, Dataset(str(grid)) as parent:
         artifact.set_auto_maskandscale(False)
         parent.set_auto_maskandscale(False)
         if VERTICAL_ARTIFACT_ATTRIBUTE not in artifact.ncattrs():

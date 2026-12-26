@@ -38,7 +38,6 @@ def _selection(nz: int, **overrides):
         # memory at a compiled KMAX, and their implicit vertical solves need
         # a minimum number of interior rows.  Both ends are first-call
         # rejections inside the launcher, so both belong in the preflight.
-        ("YSU PBL", {"bl_pbl_physics": 1}, 256, 257),
         ("YSU PBL", {"bl_pbl_physics": 1}, 4, 3),
         # MYJ's column lives in a runtime workspace (2026-10-12), so its
         # ceiling is the 256-level refusal guard, not a frame budget.
@@ -49,16 +48,17 @@ def _selection(nz: int, **overrides):
         ("SASE PBL", {"bl_pbl_physics": 900}, 256, 257),
         ("SASE PBL", {"bl_pbl_physics": 900}, 2, 1),
         ("Kain-Fritsch cumulus", {"cu_physics": 1}, 8, 7),
-        ("Kain-Fritsch cumulus", {"cu_physics": 1}, 256, 257),
         # GF's floor is the inversion-layer search window (kend clamps to
         # ktf-8, the stencil then reaches ktf-1); no upper bound -- the
         # kernel recompiles its level bound through the int-define tier.
         ("Grell-Freitas cumulus", {"cu_physics": 3}, 12, 11),
         ("Kessler microphysics", {"mp_physics": 1}, 256, 257),
         ("WSM6 microphysics", {"mp_physics": 6}, 2, 1),
-        ("WSM6 microphysics", {"mp_physics": 6}, 256, 257),
+        ("WSM6 microphysics", {"mp_physics": 6}, 1024, 1025),
         ("Thompson microphysics", {"mp_physics": 8}, 2, 1),
-        ("Thompson microphysics", {"mp_physics": 8}, 256, 257),
+        # 1024 since 3.0.18: the fallout compiles deeper capacities
+        # (woof.core.thompson_deep, refusal audit row 26).
+        ("Thompson microphysics", {"mp_physics": 8}, 1024, 1025),
         ("Morrison microphysics", {"mp_physics": 10}, 2, 1),
         ("Morrison microphysics", {"mp_physics": 10}, 256, 257),
         ("NSSL-2 microphysics", {"mp_physics": 18}, 3, 2),
@@ -68,7 +68,7 @@ def _selection(nz: int, **overrides):
         ("Milbrandt-Yau microphysics", {"mp_physics": 9}, 3, 2),
         ("Milbrandt-Yau microphysics", {"mp_physics": 9}, 256, 257),
         ("WDM6 microphysics", {"mp_physics": 16}, 2, 1),
-        ("WDM6 microphysics", {"mp_physics": 16}, 256, 257),
+        ("WDM6 microphysics", {"mp_physics": 16}, 1024, 1025),
         ("P3 microphysics", {"mp_physics": 50}, 1, 0),
         ("New Tiedtke cumulus", {"cu_physics": 16}, 4, 3),
         # Orographic drag is a run setting, not a registry component; its
@@ -89,13 +89,13 @@ def test_component_owned_model_level_bound_inside_and_outside(
 
 
 def test_rte_rrtmgp_model_level_bound_inside_and_outside():
-    """RTE+RRTMGP bounds MODEL levels at 256; the cap rides on top.
+    """RTE+RRTMGP bounds MODEL levels at 1,024; the cap rides on top.
 
     The old bound was 128 radiation layers including the cap (the
     Planck-source kernel's fixed ``pfrac[128]``), so 104 levels under a
     100 hPa top (+25 cap layers) used to be refused.  No RRTMGP kernel holds
-    a fixed per-layer array now, so a column of 256 model levels plus any
-    cap is admitted and 257 levels are refused by number.
+    a fixed per-layer array now, so a column of 1,024 model levels plus any
+    cap is admitted and 1,025 levels are refused by number.
     """
     selector = {
         "mp_physics": 8,
@@ -111,35 +111,71 @@ def test_rte_rrtmgp_model_level_bound_inside_and_outside():
     assert longwave["total_layers"] == 129
 
     receipt = validate_resolved_physics_vertical_levels(
-        _selection(256, **selector), p_top=10000.0)
+        _selection(1024, **selector), p_top=10000.0)
     totals = {
         check["component"]: (check["total_layers"], check["maximum"])
         for check in receipt["checks"]
         if check["component"].startswith("RTE+RRTMGP")
     }
     assert totals == {
-        "RTE+RRTMGP longwave": (281, 281),
-        "RTE+RRTMGP shortwave": (257, 257),
+        "RTE+RRTMGP longwave": (1049, 1049),
+        "RTE+RRTMGP shortwave": (1025, 1025),
     }
-    # The 1 hPa top: no LW cap layer (nint(100/400) = 0), one SW layer.
+    # The 1 hPa top: nint(100/400) = 0 LW cap layers, but upstream 1.2.0's
+    # longwave takes at least SW's one closing layer (woof.core.rrtmgp), so
+    # both carry one.
     receipt = validate_resolved_physics_vertical_levels(
-        _selection(256, **selector), p_top=100.0)
+        _selection(1024, **selector), p_top=100.0)
     totals = {
         check["component"]: check["total_layers"]
         for check in receipt["checks"]
         if check["component"].startswith("RTE+RRTMGP")
     }
-    assert totals == {"RTE+RRTMGP longwave": 256,
-                      "RTE+RRTMGP shortwave": 257}
+    assert totals == {"RTE+RRTMGP longwave": 1025,
+                      "RTE+RRTMGP shortwave": 1025}
 
     with pytest.raises(PhysicsVerticalPreflightError) as caught:
         validate_resolved_physics_vertical_levels(
-            _selection(257, **selector), p_top=10000.0)
+            _selection(1025, **selector), p_top=10000.0)
     message = str(caught.value)
-    assert ("RTE+RRTMGP longwave requires model levels nz <= 256 "
-            "(plus 25 cap layers above the model top), got 257+25=282"
+    assert ("RTE+RRTMGP longwave requires model levels nz <= 1024 "
+            "(plus 25 cap layers above the model top), got 1025+25=1050"
             ) in message
-    assert "RTE+RRTMGP shortwave requires model levels nz <= 256" in message
+    assert "RTE+RRTMGP shortwave requires model levels nz <= 1024" in message
+
+
+def test_the_rrtmgp_receipt_bound_is_the_solvers_index_bound():
+    """The receipt's number is the solver's 32-bit index bound, not a copy.
+
+    It binds the contract constant to ``RRTMGP_INDEX_LIMIT``, the default
+    column chunk and the longwave g-point count through the solver's own
+    ``check_index_extent``: the largest depth it admits at that chunk is
+    the constant, and one more layer is refused.  A change to any of the
+    three moves the solver's bound and fails here until the receipt does.
+    """
+    from woof.config import DEFAULT_COLUMN_CHUNK
+    from woof.core import rrtmgp
+    from woof.physics_vertical_contract import (
+        ACOUSTIC_VERTICAL_LEVEL_BOUNDS,
+        RRTMGP_DEFAULT_CHUNK_INDEX_BOUND_LAYERS,
+        rrtmgp_above_model_layer_counts,
+    )
+
+    # The solver sizes the cube at the larger of the active spectra's
+    # g-point counts; longwave's is the larger, so it sets the bound.
+    ngpt = rrtmgp.gas_table_shape("lw").ngpt
+    assert ngpt >= rrtmgp.gas_table_shape("sw").ngpt
+    bound = RRTMGP_DEFAULT_CHUNK_INDEX_BOUND_LAYERS
+    assert bound == (rrtmgp.RRTMGP_INDEX_LIMIT - 1) // (
+        DEFAULT_COLUMN_CHUNK * ngpt) - 1
+    rrtmgp.check_index_extent(DEFAULT_COLUMN_CHUNK, bound, ngpt)
+    with pytest.raises(ValueError, match="32-bit indices"):
+        rrtmgp.check_index_extent(DEFAULT_COLUMN_CHUNK, bound + 1, ngpt)
+    # Why the preflight records it and does not refuse by it: the deepest
+    # column the acoustic core admits, under the deepest cap any top below
+    # 1000 hPa builds, stays under it at the default chunk.
+    deepest_cap, _ = rrtmgp_above_model_layer_counts(99_999.0)
+    assert ACOUSTIC_VERTICAL_LEVEL_BOUNDS[1] + deepest_cap < bound
 
 
 def test_legacy_rrtmg_engine_bounds_inside_and_outside():
@@ -167,7 +203,7 @@ def test_legacy_rrtmg_engine_bounds_inside_and_outside():
     longwave = next(check for check in receipt["checks"]
                     if check["component"] == "legacy RRTMG longwave")
     assert longwave["total_layers"] == 129
-    assert longwave["maximum"] == 256 + 65
+    assert longwave["maximum"] == 1024 + 65
     # SW storage scales with the layer count and has no fixed ceiling.
     receipt = validate_resolved_physics_vertical_levels(
         _selection(79, **selector), p_top=5000.0)
@@ -182,8 +218,8 @@ def test_legacy_rrtmg_engine_bounds_inside_and_outside():
     # layer the runtime keeps where that rounds to none (1 hPa;
     # rrtmg_legacy_prep.compute_lw_nlayers).
     ((100.0, 1), (5000.0, 13), (26000.0, 65)))
-def test_legacy_rrtmg_longwave_is_bounded_by_model_depth_256(p_top, cap):
-    """Legacy LW refuses only past the dycore's nz <= 256, at any p_top;
+def test_legacy_rrtmg_longwave_is_bounded_by_model_depth_1024(p_top, cap):
+    """Legacy LW refuses only past the dycore's nz <= 1024, at any p_top;
     the radiation column then carries WRF's cap layers on top of it."""
     selector = {
         "mp_physics": 8,
@@ -192,20 +228,20 @@ def test_legacy_rrtmg_longwave_is_bounded_by_model_depth_256(p_top, cap):
         "ra_rrtmg_variant": "rrtmg_legacy",
     }
     receipt = validate_resolved_physics_vertical_levels(
-        _selection(256, **selector), p_top=p_top)
+        _selection(1024, **selector), p_top=p_top)
     longwave = next(check for check in receipt["checks"]
                     if check["component"] == "legacy RRTMG longwave")
-    assert longwave["model_levels"] == 256
+    assert longwave["model_levels"] == 1024
     assert longwave["above_model_layers"] == cap
-    assert longwave["total_layers"] == 256 + cap
-    assert longwave["maximum"] == 256 + cap
+    assert longwave["total_layers"] == 1024 + cap
+    assert longwave["maximum"] == 1024 + cap
 
     with pytest.raises(PhysicsVerticalPreflightError) as caught:
         validate_resolved_physics_vertical_levels(
-            _selection(257, **selector), p_top=p_top)
+            _selection(1025, **selector), p_top=p_top)
     message = str(caught.value)
     assert "legacy RRTMG longwave" in message
-    assert f"(nz <= 256), got 257+{cap}={257 + cap}" in message
+    assert f"(nz <= 1024), got 1025+{cap}={1025 + cap}" in message
     assert "legacy RRTMG shortwave" not in message
 
 
@@ -219,6 +255,14 @@ def test_legacy_longwave_layer_tier_ladder():
             legacy_longwave_layer_tier(bad)
 
 
+@pytest.mark.parametrize("selector", (
+    {"bl_pbl_physics": 1}, {"cu_physics": 1}, {"mp_physics": 6}))
+def test_deep_columns_start_for_ysu_kf_and_wsm6(selector):
+    """Refusal audit, 3 Dec 2026: the 128/128/80 ceilings named no breakage."""
+    receipt = validate_resolved_physics_vertical_levels(_selection(200, **selector))
+    assert receipt["checks"]
+
+
 def test_preflight_aggregates_more_than_one_resolved_component_failure():
     with pytest.raises(PhysicsVerticalPreflightError) as caught:
         validate_resolved_physics_vertical_levels(_selection(
@@ -229,11 +273,11 @@ def test_preflight_aggregates_more_than_one_resolved_component_failure():
         ))
     message = str(caught.value)
     assert "MYNN PBL requires nz >= 5" in message
-    assert "Kain-Fritsch cumulus requires 8 <= nz <= 256" in message
+    assert "Kain-Fritsch cumulus requires nz >= 8" in message
     assert "NSSL-2 microphysics" not in message
 
 
-@pytest.mark.parametrize("p_top", (0.0, 10000.0, 26000.0))
+@pytest.mark.parametrize("p_top", (0.0, 139.2, 10000.0, 26000.0))
 def test_lightweight_layer_count_contract_matches_both_runtime_adapters(
         p_top):
     from woof.core.rrtmg_legacy import (
@@ -271,7 +315,7 @@ def test_the_les_tree_suite_admits_256_levels_under_a_deep_top(
     (Thompson, MYNN or the PBL-off TKE closure, the MYNN surface layer,
     Noah-MP, RTE+RRTMGP on both streams) admits the depth, and the
     radiation column carries WRF's nint(p_top / 400 Pa) longwave cap layers
-    and one shortwave layer on top of it.  257 is refused by number.
+    and one shortwave layer on top of it.  1,025 is refused by number.
     """
     from woof.physics_compat import (LES_NEST_TREE_PROFILE_ID,
                                      TREE_PHYSICS_PROFILES,
@@ -294,4 +338,4 @@ def test_the_les_tree_suite_admits_256_levels_under_a_deep_top(
     with pytest.raises(PhysicsVerticalPreflightError,
                        match="RTE\\+RRTMGP longwave requires model levels"):
         validate_resolved_physics_vertical_levels(
-            {**switches, "nz": 257}, p_top=p_top)
+            {**switches, "nz": 1025}, p_top=p_top)

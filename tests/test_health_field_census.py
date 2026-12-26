@@ -15,6 +15,7 @@ silently selecting another checkout.
 
 import json
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -22,6 +23,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from woof.ingest.preparation_workers import cpu_budget, host_available_bytes
 from tools import health_field_census as census
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -138,6 +140,85 @@ CALIBRATION_CHILD_COUNT = 573
 CEILING_METADATA_BYTES_PER_DOMAIN = 61440
 
 
+#: Workers for both census subprocesses. Every 64-selection batch of the sweep is
+#: independent, so the wall time follows the free cores. With four workers the
+#: full sweep read 3,785 s on a shared 24-core gate host at load about 19
+#: (2 Dec 2026), past its old one-hour bound. One worker reached 2.7 GB resident
+#: (the kernel's OOM record on a 30 GB gate host running 12 of them), so the pool
+#: is half the cores this process may use, at most 16, and at most one worker per
+#: 3 GB it may use when the fixture starts; never fewer than 2. Both are read as
+#: the preparation workers read them: the CPU affinity and the smallest cgroup CPU
+#: quota, and the host's available memory under every cgroup memory limit. Read
+#: from the host's figures instead, a 4-CPU, 20 GB container on a 24-core host
+#: started 12 workers and its memory limit killed them (BrokenProcessPool, 4 Dec
+#: 2026); a hosted 4-CPU, 16 GB runner gets 2.
+CENSUS_WORKER_BYTES = 3 * 1024 ** 3
+#: Windows commits what a process allocates, untouched pages included, and has no overcommit to lend. The
+#: neighbourhood arm's worker peaked at 3.93 GB resident on Linux (a 24-core host, 9 Dec 2026, 2 workers, 383 s), and on
+#: the hosted windows-2025 runner (16 GB) two of them, alone after the parallel passes, failed with
+#: ArrayMemoryError for 67.3 MiB (public ci 48251380541, 3 setup errors). On Windows a worker is budgeted 8 GB
+#: and one worker is allowed, so that runner gets 1.
+CENSUS_WORKER_BYTES_WINDOWS = 8 * 1024 ** 3
+
+
+def census_workers(cores=None, available=None, windows=None):
+    cores = cpu_budget()["available_cpus"] if cores is None else cores
+    windows = (os.name == "nt") if windows is None else windows
+    floor = 1 if windows else 2
+    by_cores = min(16, max(floor, (cores or 8) // 2))
+    if available is None:
+        return by_cores
+    per_worker = CENSUS_WORKER_BYTES_WINDOWS if windows else CENSUS_WORKER_BYTES
+    return max(floor, min(by_cores, available // per_worker))
+
+
+CENSUS_WORKERS = census_workers(available=host_available_bytes())
+#: The bound on a full sweep run inside the test session (opt-in, see below).
+#: The tests that wait on the fixture allow 100 s more. A machine sized for the
+#: sweep sets its own bound with WOOF_HEALTH_CENSUS_BOUND_S.
+FULL_CENSUS_BOUND_S = int(os.environ.get("WOOF_HEALTH_CENSUS_BOUND_S", "7200"))
+
+#: Why the twelve full-sweep tests skip in an ordinary session. The sweep checks
+#: all 733,040 selectable mixes and costs hundreds of core-hours, so it is not
+#: part of the per-release gate: it runs on its own schedule and its sealed
+#: result is read here.
+FULL_SWEEP_SCHEDULED = (
+    "the full sweep of every selectable mix is a scheduled run, not part of the release gate: "
+    "point WOOF_HEALTH_CENSUS_RECEIPT at a result sealed by tools/health_census_receipt.py, "
+    "or set WOOF_HEALTH_CENSUS_FULL=1 to run the sweep in this session")
+
+
+def _run_census(args, *, cwd, timeout):
+    """Run the census tool in its own session; stop its whole pool however the wait ends.
+
+    ``subprocess.run`` kills only the tool on timeout and leaves its
+    ProcessPoolExecutor workers running as orphans that hold the host's
+    memory, so the process group is killed instead, on this wait's own timeout
+    and on anything else that ends it.  Breakage it prevents: pytest-timeout
+    raised its own exception inside the wait, only TimeoutExpired was caught,
+    and ten orphaned workers held about 28 GB until a 123 GB host had 5 GB
+    left (15 Dec 2026).
+    """
+    proc = subprocess.Popen(
+        [sys.executable, str(TOOL), *args], cwd=str(cwd),
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        env={**os.environ, "GPUWM_NO_LOCAL_GPU": "1", "GPUWM_WRF_EXACT": "0"},
+        start_new_session=(os.name == "posix"))
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except BaseException:
+        if os.name == "posix":
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass  # the whole session had already ended
+        else:
+            proc.kill()
+        proc.communicate()
+        raise
+    return subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
+
+
 @pytest.fixture(scope="module")
 def four_domain_census(tmp_path_factory):
     """The full selectable sweep, from a fresh interpreter, run from a cwd
@@ -162,16 +243,14 @@ def four_domain_census(tmp_path_factory):
         result = json.loads(path.read_text())
         assert not result["over_ceiling"]
         return result
+    if os.environ.get("WOOF_HEALTH_CENSUS_FULL", "").strip() != "1":
+        pytest.skip(FULL_SWEEP_SCHEDULED)
     foreign_cwd = tmp_path_factory.mktemp("not-the-repository")
-    completed = subprocess.run(
-        [sys.executable, str(TOOL), "--workers", "4", "--json", str(FOUR_DOMAIN_CONFIG)],
-        # The selector matrix now includes 800 CCPP combinations.  E's
-        # exhaustive fixture already took 1653 s on the shared validation
-        # host; 1800 s timed out the expanded matrix before any assertions.
-        # Keep every selection and the ceiling checks, with a bounded hour
-        # for this full CPU census.  The neighbourhood fixture stays short.
-        cwd=str(foreign_cwd), capture_output=True, text=True, timeout=3600,
-        env={**os.environ, "GPUWM_NO_LOCAL_GPU": "1", "GPUWM_WRF_EXACT": "0"})
+    # Every selection and every ceiling check is kept; CENSUS_WORKERS and
+    # FULL_CENSUS_BOUND_S say what time this full CPU census is given.
+    completed = _run_census(
+        ["--workers", str(CENSUS_WORKERS), "--json", str(FOUR_DOMAIN_CONFIG)],
+        cwd=foreign_cwd, timeout=FULL_CENSUS_BOUND_S)
     assert completed.returncode == 0, (
         f"the census failed:\n{completed.stderr[-4000:]}")
     return json.loads(completed.stdout)
@@ -202,14 +281,65 @@ def neighbourhood_census(tmp_path_factory):
     fixture remains responsible for a maximum outside this neighbourhood.
     """
     foreign_cwd = tmp_path_factory.mktemp("not-the-repository")
-    completed = subprocess.run(
-        [sys.executable, str(TOOL), "--workers", "4", "--around", PEAK_ANCHOR, "--json",
+    completed = _run_census(
+        ["--workers", str(CENSUS_WORKERS), "--around", PEAK_ANCHOR, "--json",
          str(FOUR_DOMAIN_CONFIG)],
-        cwd=str(foreign_cwd), capture_output=True, text=True, timeout=1800,
-        env={**os.environ, "GPUWM_NO_LOCAL_GPU": "1", "GPUWM_WRF_EXACT": "0"})
+        cwd=foreign_cwd, timeout=1800)
     assert completed.returncode == 0, (
         f"the census failed:\n{completed.stderr[-4000:]}")
     return json.loads(completed.stdout)
+
+
+class _Interrupted(BaseException):
+    """What a test runner raises inside a wait it ends."""
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process groups and SIGALRM are POSIX")
+@pytest.mark.parametrize("ended_by", ["timeout", "interrupt"])
+def test_an_interrupted_census_leaves_no_worker_behind(tmp_path, monkeypatch, ended_by):
+    """The pool is gone whether the wait times out or a test runner ends it."""
+    import time
+
+    pids = tmp_path / "pids"
+    tool = tmp_path / "pool_tool.py"
+    tool.write_text(
+        "import os, subprocess, sys, time\n"
+        "workers = [subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'])\n"
+        "           for _ in range(2)]\n"
+        f"open({str(pids)!r}, 'w').write(' '.join(str(w.pid) for w in workers))\n"
+        "time.sleep(120)\n")
+    monkeypatch.setitem(globals(), "TOOL", tool)
+
+    def interrupt(signum, frame):
+        raise _Interrupted
+
+    previous = signal.signal(signal.SIGALRM, interrupt)
+    try:
+        if ended_by == "interrupt":
+            signal.setitimer(signal.ITIMER_REAL, 5.0)
+        with pytest.raises(_Interrupted if ended_by == "interrupt" else subprocess.TimeoutExpired):
+            _run_census([], cwd=tmp_path, timeout=60 if ended_by == "interrupt" else 5)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0.0)
+        signal.signal(signal.SIGALRM, previous)
+
+    def running(pid):
+        try:
+            state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+        except (FileNotFoundError, ProcessLookupError):
+            # a worker that ends between the open and the read gives ESRCH
+            return False
+        return state != "Z"
+
+    workers = [int(pid) for pid in pids.read_text().split()]
+    assert len(workers) == 2
+    deadline = time.monotonic() + 10.0
+    while any(running(pid) for pid in workers) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    left = [pid for pid in workers if running(pid)]
+    for pid in left:
+        os.kill(pid, signal.SIGKILL)
+    assert not left, f"census workers still running: {left}"
 
 
 def _child_rows(report):
@@ -217,6 +347,47 @@ def _child_rows(report):
     return {row["selection"]: {int(k): v for k, v in row["per_domain"].items()}
             for row in report["rows"]}
 
+
+
+def test_the_scheduled_receipt_is_accepted_only_for_the_tree_it_measured(tmp_path):
+    """The scheduled sweep's receipt: the seal holds for the tree it measured and is refused after any change."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("health_census_receipt",
+                                                  REPO_ROOT / "tools" / "health_census_receipt.py")
+    receipt = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(receipt)
+    tree = tmp_path / "tree"
+    (tree / "woof").mkdir(parents=True)
+    (tree / "tools").mkdir()
+    (tree / "configs").mkdir()
+    (tree / "woof" / "a.py").write_text("x = 1\n")
+    (tree / "tools" / "health_field_census.py").write_text("")
+    (tree / "configs" / "real74_4dom.toml").write_text("")
+    git = ["git", "-C", str(tree), "-c", "user.name=t", "-c", "user.email=t@t.invalid"]
+    subprocess.run(["git", "init", "-q", str(tree)], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "t"], check=True)
+    out = tmp_path / "census.json"
+    out.write_text(json.dumps({"over_ceiling": [], "rows": [], "rejected": []}))
+    receipt.seal(tree, out)
+    receipt.check(tree, out)
+    (tree / "woof" / "a.py").write_text("x = 2\n")
+    with pytest.raises(SystemExit, match="sealed sources differ"):
+        receipt.check(tree, out)
+
+
+def test_the_census_pool_fits_the_host_memory():
+    """A 30 GB, 24-core host gets the pool its memory holds, not half its cores."""
+    gib = 1024 ** 3
+    assert census_workers(cores=24, available=16 * gib, windows=False) == 5
+    assert census_workers(cores=24, available=100 * gib, windows=False) == 12
+    assert census_workers(cores=64, available=500 * gib, windows=False) == 16
+    assert census_workers(cores=24, available=2 * gib, windows=False) == 2
+    assert census_workers(cores=24, available=None, windows=False) == 12
+    # The hosted windows-2025 runner: 4 vCPU, 16 GB, about 12 GB available when the serial pass starts.
+    assert census_workers(cores=4, available=12 * gib, windows=True) == 1
+    assert census_workers(cores=24, available=100 * gib, windows=True) == 12
+    assert census_workers(cores=24, available=2 * gib, windows=True) == 1
 
 def test_parallel_batches_keep_every_measurement_and_refusal(tmp_path):
     """Cross a batch boundary with real constructors and invalid selectors."""
@@ -335,7 +506,7 @@ def test_the_cheap_arm_really_is_cheaper_and_still_covers_the_peak(
 # ---------------------------------------------------------------------------
 
 @pytest.mark.slow
-@pytest.mark.timeout(3700)  # The full fixture bounds its subprocess at 3600 s.
+@pytest.mark.timeout(FULL_CENSUS_BOUND_S + 100)  # the full fixture's bound
 def test_no_selectable_combination_exceeds_the_ceiling(four_domain_census):
     """The headline: nothing a user can pick dies at the health gate."""
     report = four_domain_census
@@ -347,7 +518,7 @@ def test_no_selectable_combination_exceeds_the_ceiling(four_domain_census):
 
 
 @pytest.mark.slow
-@pytest.mark.timeout(3700)  # The full fixture bounds its subprocess at 3600 s.
+@pytest.mark.timeout(FULL_CENSUS_BOUND_S + 100)  # the full fixture's bound
 def test_worst_selectable_count_is_the_recorded_measurement(
         four_domain_census):
     """The peak is pinned, so growth is visible instead of merely tolerated."""
@@ -366,7 +537,7 @@ def test_worst_selectable_count_is_the_recorded_measurement(
 
 
 @pytest.mark.slow
-@pytest.mark.timeout(3700)  # The full fixture bounds its subprocess at 3600 s.
+@pytest.mark.timeout(FULL_CENSUS_BOUND_S + 100)  # the full fixture's bound
 def test_noahmp_slice_matches_the_current_wrf_authority(
         four_domain_census):
     """Why 570 became 601 again, as a gate rather than as a comment.
@@ -759,7 +930,7 @@ def test_noahmp_slice_matches_the_current_wrf_authority(
 
 
 @pytest.mark.slow
-@pytest.mark.timeout(3700)  # The full fixture bounds its subprocess at 3600 s.
+@pytest.mark.timeout(FULL_CENSUS_BOUND_S + 100)  # the full fixture's bound
 def test_worst_selectable_count_stays_inside_the_early_warning_band(
         four_domain_census):
     """Fire while there is still room to decide, not at the cap."""
@@ -864,7 +1035,7 @@ def test_a_measurement_failure_is_never_filed_as_a_refusal(monkeypatch):
 # ---------------------------------------------------------------------------
 
 @pytest.mark.slow
-@pytest.mark.timeout(3700)  # The full fixture bounds its subprocess at 3600 s.
+@pytest.mark.timeout(FULL_CENSUS_BOUND_S + 100)  # the full fixture's bound
 def test_per_domain_counts_are_not_one_domain_times_four(four_domain_census):
     """A root and a child are different inventories; neither scales.
 
@@ -885,7 +1056,7 @@ def test_per_domain_counts_are_not_one_domain_times_four(four_domain_census):
 
 
 @pytest.mark.slow
-@pytest.mark.timeout(3700)  # The full fixture bounds its subprocess at 3600 s.
+@pytest.mark.timeout(FULL_CENSUS_BOUND_S + 100)  # the full fixture's bound
 def test_child_domains_carry_the_rolling_boundary_descriptors(
         four_domain_census):
     """A child's inventory includes what its first FORCE attaches.
@@ -912,7 +1083,7 @@ def test_child_domains_carry_the_rolling_boundary_descriptors(
 
 
 @pytest.mark.slow
-@pytest.mark.timeout(3700)  # The full fixture bounds its subprocess at 3600 s.
+@pytest.mark.timeout(FULL_CENSUS_BOUND_S + 100)  # the full fixture's bound
 def test_grid_dimensions_do_not_change_the_descriptor_count(
         four_domain_census):
     """The count is a property of the configuration, not of its size.
@@ -933,7 +1104,7 @@ def test_grid_dimensions_do_not_change_the_descriptor_count(
 
 
 @pytest.mark.slow
-@pytest.mark.timeout(3700)  # The full fixture bounds its subprocess at 3600 s.
+@pytest.mark.timeout(FULL_CENSUS_BOUND_S + 100)  # the full fixture's bound
 def test_the_census_reproduces_the_recorded_528_descriptor_step(
         four_domain_census):
     """Calibration against the only figure written down before this existed.
@@ -958,7 +1129,7 @@ def test_the_census_reproduces_the_recorded_528_descriptor_step(
 # ---------------------------------------------------------------------------
 
 @pytest.mark.slow
-@pytest.mark.timeout(3700)  # The full fixture bounds its subprocess at 3600 s.
+@pytest.mark.timeout(FULL_CENSUS_BOUND_S + 100)  # the full fixture's bound
 def test_the_sweep_accounts_for_every_axis_combination(four_domain_census):
     """Measured + refused == the whole cross-product: nothing was dropped.
 
@@ -983,7 +1154,7 @@ def test_the_sweep_accounts_for_every_axis_combination(four_domain_census):
 
 
 @pytest.mark.slow
-@pytest.mark.timeout(3700)  # The full fixture bounds its subprocess at 3600 s.
+@pytest.mark.timeout(FULL_CENSUS_BOUND_S + 100)  # the full fixture's bound
 def test_the_census_measured_this_checkout(four_domain_census):
     """The subprocess measured THIS tree, not the pip-installed one.
 
@@ -1003,7 +1174,7 @@ def test_the_census_measured_this_checkout(four_domain_census):
 
 
 @pytest.mark.slow
-@pytest.mark.timeout(3700)  # The full fixture bounds its subprocess at 3600 s.
+@pytest.mark.timeout(FULL_CENSUS_BOUND_S + 100)  # the full fixture's bound
 def test_the_ceiling_costs_fixed_metadata_not_field_storage(
         four_domain_census):
     """Record what raising ``MAX_HEALTH_FIELDS`` would actually cost.
@@ -1028,6 +1199,12 @@ def test_the_ceiling_costs_fixed_metadata_not_field_storage(
         "the per-descriptor metadata footprint changed; re-derive the cost of "
         "the ceiling before quoting it")
 
+
+# Tier B like every reader of the full cross-product: unmarked, it pulled the
+# hour-long four_domain_census fixture into the fast CPU leg, where it died
+# at the 900 s per-test timeout before measuring anything.
+@pytest.mark.slow
+@pytest.mark.timeout(FULL_CENSUS_BOUND_S + 100)  # the full fixture's bound
 def test_new_aerosol_and_cumulus_slices_are_measured(four_domain_census):
     report = four_domain_census
     assert 40 in report["selectable_axes"]["mp_physics"]

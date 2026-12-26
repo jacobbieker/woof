@@ -88,26 +88,79 @@ def _extras(extras) -> list[str]:
     return [e for e in dict.fromkeys(x for x in (extras or ()) if x)]
 
 
+def model_extras(row) -> list[str]:
+    """The earth2studio extra a model row needs: its class's entry in the table, else the row's own name."""
+    name = table()["class_extras"].get(row.get("earth2studio_class"), row.get("earth2studio_extra"))
+    return _extras([name])
+
+
+def _requirements(extras, recipe_key: str) -> tuple[list[str], list[str]]:
+    """``(extras asked of earth2studio, packages installed in place of the others)`` for one recipe.
+
+    Breakage it prevents (2026-12-19): ``earth2studio[fcn3]`` and ``[sfno]`` name makani, and PyPI's
+    makani is another project. The build and every printed line take their requirements from here.
+    """
+    substitutes = table().get("extra_substitutes", {}).get(recipe_key, {})
+    own = [e for e in extras if not isinstance(substitutes.get(e), list)]
+    return own, list(dict.fromkeys(p for e in extras if e not in own for p in substitutes[e]))
+
+
 def install_line(extras=()) -> str:
-    wanted = _extras(extras)
-    spec = "earth2studio" + (f"[{','.join(wanted)}]" if wanted else "") + f"=={pinned_version()}"
-    return f"pip install '{spec}'"
+    """The pip commands that put earth2studio and the extras' packages into an interpreter.
+
+    A package built from its source needs torch and the build tools there first, so those commands
+    of the recipe come with it.
+    """
+    try:
+        recipe_key = recipe_name()
+    except ValueError:
+        # Fork: a bad WOOF_EARTH2_RECIPE still leaves a printable remedy (the plain extras line).
+        wanted = _extras(extras)
+        spec = "earth2studio" + (f"[{','.join(wanted)}]" if wanted else "") + f"=={pinned_version()}"
+        return f"pip install '{spec}'"
+    own, packages = _requirements(_extras(extras), recipe_key)
+    spec = "earth2studio" + (f"[{','.join(own)}]" if own else "") + f"=={pinned_version()}"
+    line = "pip install " + " ".join(f"'{r}'" for r in (spec, *packages))
+    if not any(" @ git+" in p for p in packages):
+        return line
+    first = [shlex.split(c)[5:] for c in runtime()["install_recipes"][recipe_key]["commands"]
+             if c.startswith("uv pip install --python ") and "earth2studio" not in c]
+    return " && ".join([*("pip install " + " ".join(argv) for argv in first), line + " --no-build-isolation"])
 
 
 def required_modules(extras=()) -> list[str]:
     modules = table()["extra_modules"]
+    if sys.platform == "darwin":
+        modules = dict(modules, **{key: value for key, value in table().get("extra_modules_macos", {}).items()
+                                   if key != "reason"})
     names = list(modules[""])
     for extra in _extras(extras):
         names.extend(modules.get(extra, ()))
     return list(dict.fromkeys(names))
 
 
-_PROBE = (
-    "import importlib.metadata as m, importlib.util as u, json, sys\n"
-    "wanted = json.loads(sys.argv[1])\n"
-    "try:\n    version = m.version('earth2studio')\nexcept Exception:\n    version = None\n"
-    "print(json.dumps({'version': version, 'missing': [n for n in wanted if u.find_spec(n) is None]}))\n"
-)
+_PROBE = """
+import importlib.metadata as m, importlib.util as u, json, sys
+wanted, own = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+def version(name):
+    try:
+        return m.version(name)
+    except Exception:
+        return None
+def held(name):
+    # u.find_spec("a.b") would import a, and raise when there is no a.
+    parts = name.split(".")
+    spec = u.find_spec(parts[0])
+    for depth in range(2, len(parts) + 1):
+        if spec is None or spec.submodule_search_locations is None:
+            return False
+        full, path = ".".join(parts[:depth]), list(spec.submodule_search_locations)
+        spec = next(filter(None, (f.find_spec(full, path) for f in sys.meta_path if hasattr(f, "find_spec"))), None)
+    return spec is not None
+missing = [n for n in wanted if not held(n)]
+print(json.dumps({"version": version("earth2studio"), "missing": missing,
+                  "other": {d: version(d) for d, module in own.items() if module in missing and version(d)}}))
+"""
 
 
 def probe(python: str, extras=(), *, exact: bool = False) -> tuple[bool, str]:
@@ -117,7 +170,9 @@ def probe(python: str, extras=(), *, exact: bool = False) -> tuple[bool, str]:
     subprocess start, not a torch load.
     """
     try:
-        done = subprocess.run([str(python), "-c", _PROBE, json.dumps(required_modules(extras))],
+        own = {name: row for name, row in table()["own_source"].items() if name != "note"}
+        done = subprocess.run([str(python), "-c", _PROBE, json.dumps(required_modules(extras)),
+                               json.dumps({name: row["module"] for name, row in own.items()})],
                               capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.TimeoutExpired) as error:
         return False, f"cannot run it ({error})"
@@ -128,6 +183,11 @@ def probe(python: str, extras=(), *, exact: bool = False) -> tuple[bool, str]:
         return False, "earth2studio is not installed"
     if exact and found["version"] != pinned_version():
         return False, f"has earth2studio {found['version']}, needs {pinned_version()}"
+    for name, version in found["other"].items():
+        return False, (f"its {name} {version} is not {own[name]['project']} (it has no {own[name]['module']}); PyPI "
+                       f"gives the name {name} to another project. Remove it with `{python} -m pip uninstall "
+                       f"{name}` or `uv pip uninstall --python {python} {name}`, then install "
+                       f"`{own[name]['requirement']}`")
     if found["missing"]:
         return False, (f"lacks {', '.join(found['missing'])} (earth2studio extra "
                        f"[{','.join(_extras(extras))}])")
@@ -162,6 +222,16 @@ def earth2_python(door: str, extras=(), *, exact: bool = False, provision: bool 
     if found:
         return found
     named = os.environ.get(PYTHON_ENV)
+    if not named and provision and provision_supported() and _extras(extras):
+        # A git-only extra has a substitute list per recipe; without one for this driver's recipe the
+        # generic extra would resolve packages from another CUDA major and fail late in the build.
+        recipe = recipe_name()
+        missing = [e for e in _extras(extras) if e in _git_only_extras()
+                   and not isinstance(table().get("extra_substitutes", {}).get(recipe, {}).get(e), list)]
+        if missing:
+            raise ValueError(f"{door}: the [{','.join(missing)}] extra has no {recipe} recipe in the managed "
+                             f"environment (it needs a CUDA 13 driver); set {PYTHON_ENV} to an interpreter "
+                             f"that has it")
     if named:
         raise ValueError(
             f"{door}: {PYTHON_ENV}={named} cannot run it: {notes[-1].split(': ', 1)[-1]}. Install "
@@ -180,6 +250,12 @@ def earth2_python(door: str, extras=(), *, exact: bool = False, provision: bool 
         f"{door} needs an Earth2Studio interpreter (earth2studio=={pinned_version()}"
         + (f" with the [{','.join(_extras(extras))}] extra" if _extras(extras) else "")
         + f") and none was found ({reason}).{blocked} Remedy: {remedy(extras)}")
+
+
+def _git_only_extras() -> set[str]:
+    """Extras some recipe substitutes; a recipe lacking that substitute cannot build them."""
+    return {e for recipe in table().get("extra_substitutes", {}).values() for e, v in recipe.items()
+            if isinstance(v, list)}
 
 
 def find_tool(name: str) -> str | None:
@@ -284,10 +360,11 @@ def _build_python(extras, progress, log: Path) -> dict:
     env = base / "venv"
     recipe_key = recipe_name()
     recipe = runtime()["install_recipes"][recipe_key]
-    substitutes = table().get("extra_substitutes", {}).get(recipe_key, {})
     wanted = _extras(extras)
-    pip_extras = [e for e in wanted if not isinstance(substitutes.get(e), list)]
-    packages = [p for e in wanted if isinstance(substitutes.get(e), list) for p in substitutes[e]]
+    pip_extras, packages = _requirements(wanted, recipe_key)
+    # An extra whose package declares a narrower torch than the recipe installs keeps the recipe's torch.
+    pins = table().get("extra_overrides", {}).get(recipe_key, {})
+    overrides = list(dict.fromkeys(p for e in wanted if isinstance(pins.get(e), list) for p in pins[e]))
     uv = _uv(base, log)
     start = time.monotonic()
     _say(progress, f"earth2: building {env} (recipe {recipe_key}, earth2studio=={pinned_version()}"
@@ -303,9 +380,19 @@ def _build_python(extras, progress, log: Path) -> dict:
         if packages and any(a.startswith("earth2studio") for a in argv):
             argv += packages
             toolkit = _compiler_toolkit(uv, recipe, env, log)
+            if overrides:
+                argv += ["--override", _override_file(base, overrides)]
         _run(argv, log, env=toolkit)
     return dict(python=str(managed_python()), recipe=recipe_key, extras=wanted,
-                substituted_packages=packages, seconds=time.monotonic() - start)
+                substituted_packages=packages, overrides=overrides, seconds=time.monotonic() - start)
+
+
+def _override_file(base: Path, overrides) -> str:
+    """The uv ``--override`` requirements file holding ``overrides`` (an extra's ``extra_overrides`` pins)."""
+    path = Path(base) / "overrides.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(f"{line}\n" for line in overrides), encoding="utf-8")
+    return str(path)
 
 
 def _compiler_toolkit(uv: str, recipe: dict, env: Path, log: Path):
@@ -446,7 +533,9 @@ def ensure(extras=None, *, python: bool = True, tempest: bool = True, progress=N
     if not provision_supported():
         raise ValueError(f"the managed Earth2Studio environment is built from Linux recipes; on "
                          f"{sys.platform}/{platform.machine()} set {PYTHON_ENV} and put DetectNodes/"
-                         "StitchNodes on PATH instead")
+                         "StitchNodes on PATH instead"
+                         + ("; on macOS the HealDA environment is built by hand, see the Metal recipe in "
+                            "docs/public/EARTH2.md" if sys.platform == "darwin" else ""))
     wanted = _extras(table()["default_extras"] if extras is None else extras)
     base = root()
     with _lock(base):

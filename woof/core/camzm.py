@@ -50,7 +50,7 @@ import cupy as cp
 import numpy as np
 
 from woof.core.device_cache import cuda_cache
-from woof.core.kernels import load_module
+from woof.core.kernels import load_module, load_module_int_defines
 
 #: Kernel input table, in kernels/camzm.cu's CZ_IN_* order.
 from woof.core.cam5_memory import CAMZM_MASS_INPUTS
@@ -112,10 +112,11 @@ from woof.core.camzm_contract import pbl_arm_refusal
 
 
 @cuda_cache(maxsize=None, ready=True)
-def _module():
+def _module(defines=()):
     """The compiled module, with wv_saturation's table uploaded once PER CARD."""
     from woof.core.cam5_support import upload_saturation_table
-    module = load_module("camzm")
+    module = (load_module_int_defines("camzm", defines) if defines
+              else load_module("camzm"))
     upload_saturation_table(module)
     return module
 
@@ -138,7 +139,8 @@ def camzm_step(inputs, *, dt: float, dx: float, cudt: float, itimestep: int,
     ``inputs`` holds :data:`CAMZM_MASS_INPUTS` ``(nz, ny, nx)``,
     :data:`CAMZM_FULL_INPUTS` ``(nz+1, ny, nx)``, :data:`CAMZM_SURFACE_INPUTS`
     ``(ny, nx)`` float32 and ``kpbl`` ``(ny, nx)`` int32, WRF's k = 1 (the
-    surface) first.  ``dt`` is the model step, ``cudt`` WRF's cumulus
+    surface) first.  ``dx`` is one number or a float32
+    device array, one per column.  ``dt`` is the model step, ``cudt`` WRF's cumulus
     interval in minutes (0 = every step; the scheme's own time scale is
     cudt*60 when nonzero), ``itimestep`` WRF's one-based step (1 zeroes the
     cloud fraction, :425).  Arrays the selected PBL arm does not read
@@ -204,14 +206,16 @@ def camzm_step(inputs, *, dt: float, dx: float, cudt: float, itimestep: int,
     r8pool = workspace.array("cu7/r8", r8cap * chunk, cp.float64)
     err = workspace.array("cu7/status", 2, cp.int32, clear=True)
     err[1:].fill(-1)
-    kernel = _module().get_function("camzm_columns")
+    from woof.core.cumulus_cell_dx import dx_argument
+    dx_arg, defines = dx_argument(dx, ncols)
+    kernel = _module(defines).get_function("camzm_columns")
     for col0 in range(0, ncols, chunk):
         n = min(chunk, ncols - col0)
         blocks = (n + CAMZM_BLOCK - 1) // CAMZM_BLOCK
         kernel((blocks,), (CAMZM_BLOCK,),
                (in_ptrs, inputs["kpbl"], out_ptrs, iout_ptrs,
                 np.int64(ncols), np.int64(col0), np.int32(n), np.int32(chunk),
-                np.int32(nz), np.float32(dt), np.float32(dx),
+                np.int32(nz), np.float32(dt), dx_arg,
                 np.float32(cudt), np.int32(itimestep),
                 np.int32(bl_pbl_physics), np.int32(sf_sfclay_physics),
                 r8pool, np.int32(r8cap), err))

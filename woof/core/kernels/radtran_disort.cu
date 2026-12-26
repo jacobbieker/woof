@@ -48,6 +48,7 @@
 #define RT_SPHERICAL 2
 #define RT_TWOSTREAM 4
 #define RT_TMS 8
+#define RT_LAMBERT_FLUX 16 // two-stream: reflect the Lambert surface's flux, A*F (opt-in; default as libRadtran twostr)
 
 // parts of a problem a call computes (rt_problem)
 #define RT_PART_FLUX 1      // zero and write the fluxes (they come from Fourier mode 0)
@@ -601,13 +602,16 @@ __device__ RT_OUTLINE void rt_problem(
                     row += N;
                 }
             } else {
-                // I+(bottom) - 2 A sum_j w_j mu_j I-_j(bottom) = A/pi umu0 F0 e^{-ch}  (m = 0)
+                // I+(bottom) - 2 A sum_j w_j mu_j I-_j(bottom) = A/pi umu0 F0 e^{-ch}  (m = 0).
+                // Two-stream (w = 1, mu = 1/sqrt(3)) that reflects 2/sqrt(3) A F, as libRadtran's
+                // twostr; RT_LAMBERT_FLUX takes I+ = A I- (beam: A mu0 F0 e^{-ch} / (2 pi w mu)), which reflects A F.
+                const int lflux = twostream && (flags & RT_LAMBERT_FLUX);
                 for (int i = 0; i < N; ++i) {
                     for (int j = 0; j < N; ++j) {
                         double ra = 0.0, rb = 0.0;
                         if (m == 0 && albedo != 0.0) {
                             for (int c = 0; c < N; ++c) {
-                                double rw = 2.0 * albedo * wq[c] * mu[c];
+                                double rw = lflux ? albedo : 2.0 * albedo * wq[c] * mu[c];
                                 ra = ra + rw * Gn[(N + c) * N + j];
                                 rb = rb + rw * Gn[c * N + j];
                             }
@@ -618,8 +622,10 @@ __device__ RT_OUTLINE void rt_problem(
                     double r = -Zn[i] * attb;
                     if (m == 0 && albedo != 0.0) {
                         double s = 0.0;
-                        for (int c = 0; c < N; ++c) s = s + 2.0 * albedo * wq[c] * mu[c] * Zn[N + c];
-                        r = r + s * attb + albedo / RT_PI * umu0 * fbeam * attb;
+                        for (int c = 0; c < N; ++c) s = s + (lflux ? albedo : 2.0 * albedo * wq[c] * mu[c]) * Zn[N + c];
+                        double sb = albedo / RT_PI * umu0 * fbeam * attb;
+                        if (lflux) sb = sb / (2.0 * wq[0] * mu[0]);
+                        r = r + s * attb + sb;
                     }
                     rhs[row + i] = r;
                 }

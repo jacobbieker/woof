@@ -90,7 +90,8 @@ def test_init_source_remaps_with_the_source_cycle_not_the_valid_time():
     import inspect
 
     text = inspect.getsource(src.run_init_source_command)
-    assert 'remap(row, receipt["products"], source_cycle, out_dir, remapper)' in text
+    assert 'remap(row, receipt["products"], source_cycle, out_dir, remapper,' in text
+    assert 'window=getattr(arguments, "remap_window", None))' in text
 
 
 def test_a_remap_lead_other_than_the_template_is_refused():
@@ -101,7 +102,7 @@ def test_a_remap_lead_other_than_the_template_is_refused():
 
 
 def test_single_stream_objects_come_several_at_once(tmp_path, monkeypatch):
-    """ICON's ~120 bz2 objects a lead came one after another (992 s for one lead on a test host)."""
+    """ICON's ~120 bz2 objects a lead came one after another (992 s for one lead on one host)."""
     import threading
     import time
 
@@ -167,7 +168,13 @@ def test_every_table_hour_of_a_gefs_region_reads_the_member(tmp_path, monkeypatc
     class Done:
         returncode = 0
 
-    def run(argv, **_kw):
+    real_run = door.subprocess.run
+
+    def run(argv, **kw):
+        # subprocess is process-wide: a call from another thread (a background compile, the Mac's Metal
+        # toolchain) is not one of this door's init-source calls, so it runs as it would have.
+        if "init-source" not in argv:
+            return real_run(argv, **kw)
         seen.append(list(argv))
         out = Path(argv[argv.index("--out-dir") + 1])
         (out / f"MET:{len(seen)}").write_bytes(b"")

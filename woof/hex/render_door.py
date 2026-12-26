@@ -38,6 +38,7 @@ inside ``--out`` is refused by name.
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 from dataclasses import dataclass, field
 import datetime as _dt
@@ -48,17 +49,36 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+from .cpu_budget import affinity_cpus as _affinity_cpus  # os.sched_getaffinity is Linux-only (Metal runs on macOS)
 from . import engines
+from . import step_watch
 from .errors import MpasPortError
 
 
 class RenderDoorError(MpasPortError):
     """A named render-door refusal: what breaks, and the remedy."""
+
+
+class ConverterRefusal(RenderDoorError):
+    """rw_mpas_convert refused the window by name (exit 1, its own ``rw_mpas_convert: ...`` line), not a crash or
+    a signal: this view cannot be drawn, and the products door draws the others (products_door.VIEW_REFUSED_RC)."""
+
+
+class HostBudgetRefusal(RenderDoorError):
+    """The host-memory budget (first_look.ImportGate) did not run a step: its measured need is more than the host can
+    give one step, or it outgrew its need with the host nearly out of memory and was stopped. Named, with the figures;
+    the products door keeps drawing the rest (products_door.BUDGET_REFUSED_RC)."""
+
+
+class HostBudgetDeferral(HostBudgetRefusal):
+    """A live draw's step the host budget did not run beside the running forecast (first_look.StepDeferred): the
+    products pass draws it after the forecast (products_door.BUDGET_DEFERRED_RC). Named, with the figures."""
 
 
 #: Environment variables naming the two engine binaries.  The renderer also
@@ -611,7 +631,7 @@ def resolve_basemap_dir(renderer_exe: Path,
 #: THE BREAKAGE THIS PREVENTS (WOOF, 2026-10-29): a host could print the credit only through one render theme for the
 #: whole run, whose source line replaced every map's own, so each hex ensemble member's maps lost their member number;
 #: and a line longer than the renderer's source slot (at most half the subtitle row) was cut with "...".
-SOURCE_CREDIT_ENV = "WOOF_HEX_SOURCE_CREDIT"
+from .start_credit import SOURCE_CREDIT_ENV, for_maps  # noqa: E402 - beside the words it fits
 
 #: The longest source line, in characters, that leaves both halves of the subtitle row whole on a fixed canvas of this
 #: size (rw_wrfbatch 2.9.9, measured 2026-10-29 with the ECMWF and ECCC credit lines; at 1200 x 900 a 42-character
@@ -651,7 +671,8 @@ def credited_source_line(label: str | None, credit: str, width: int, height: int
         heads = (f"source: {own}", f"source: {short}", short, member["id"])
     else:
         short = re.sub(r" forecast\b", "", own).strip() or own
-        heads = (f"source: {own}", f"source: {short}", short)
+        plain = re.sub(r" \d+(\.\d+)+\S*$", "", short)   # (WOOF) the product's name without its version
+        heads = (f"source: {own}", f"source: {short}", short, f"source: {plain}", plain)
     budget = source_line_budget(width, height)
     for head in dict.fromkeys(heads):
         line = f"{head} · {credit}"
@@ -680,12 +701,14 @@ def theme_levels() -> dict:
             and all(a < b for a, b in zip(v, v[1:]))}
 
 
-def source_credit_theme(scratch: Path, label: str | None, width: int, height: int) -> str | None:
+def source_credit_theme(scratch: Path, label: str | None, width: int, height: int,
+                        credit: str | None = None) -> str | None:
     """The render theme carrying this map's credited source line (credited_source_line), written in ``scratch``; None
-    when the host names no credit (``$WOOF_HEX_SOURCE_CREDIT``) or names a theme of its own (``$RUSTWX_THEME``). The
+    when the run needs no credit or the host names a theme of its own (``$RUSTWX_THEME``). ``credit`` is the run's line
+    (woof.hex.start_credit.for_maps), else the line set for this command (``$WOOF_HEX_SOURCE_CREDIT``). The
     theme names no ``extends``: the renderer keeps its plain look and only the source line changes."""
 
-    credit = " ".join(os.environ.get(SOURCE_CREDIT_ENV, "").split())
+    credit = for_maps() if credit is None else credit
     levels = theme_levels()
     if not (credit or levels) or os.environ.get("RUSTWX_THEME"):
         return None
@@ -861,6 +884,51 @@ def mesh_median_spacing_m(mesh: Path) -> float | None:
     return float(np.median(spacing))
 
 
+def _mesh_terrain(path: Path) -> tuple[int | None, bool | None]:
+    """(nCells, whether the file carries ``ter``) of an MPAS netCDF, or (None, None) when it cannot be read."""
+
+    from woof.io.netcdf_serialization import open_written
+
+    from .netcdf_lock import NETCDF
+
+    try:
+        with NETCDF, open_written(str(path)) as dataset:
+            cells = len(dataset.dimensions["nCells"]) if "nCells" in dataset.dimensions else None
+            return cells, "ter" in dataset.variables
+    except OSError:
+        return None, None
+
+
+def terrain_mesh(mesh: Path, init: Path | None) -> Path | None:
+    """The run's static beside a ``--mesh`` grid file, when the converter would otherwise find no terrain.
+
+    The converter takes each frame's ``HGT`` from the history, else from ``--init``'s ``ter``, else from the
+    ``--mesh`` file's ``ter``.  An MPAS grid file (``x1.40962.grid.nc``) has none, so with the grid as ``--mesh``
+    and no ``--init`` the frames had no terrain: sea-level pressure was not drawn and the column store was refused
+    ("column store not written: variable not found in WRF file: HGT", woof hex 0.6.2's README render on its own
+    120 km global run).  A static of the same mesh beside the grid carries the grid and ``ter`` (the global door
+    keeps ``<mesh>.native.static.nc`` there; MPAS's own name is ``<mesh>.static.nc``), so the converter reads that.
+    None when ``--init`` is given, the mesh carries ``ter`` itself, or no static of the same cell count is beside it.
+    """
+
+    if init is not None:
+        return None
+    cells, has_terrain = _mesh_terrain(mesh)
+    if has_terrain is not False or cells is None:
+        return None
+    stem = mesh.name
+    for suffix in (".grid.nc", ".nc"):
+        if stem.endswith(suffix):
+            stem = stem[: -len(suffix)]
+            break
+    named = [mesh.with_name(f"{stem}.static.nc"), mesh.with_name(f"{stem}.native.static.nc")]
+    others = sorted(path for path in mesh.parent.glob(f"{stem}.*static.nc") if path not in named)
+    for candidate in named + others:
+        if candidate.is_file() and _mesh_terrain(candidate) == (cells, True):
+            return candidate
+    return None
+
+
 def global_picture_window(mesh: Path | None, width: int) -> tuple[str, str] | None:
     """The converter window of the ``global`` door window when the mesh is finer than its picture can show, with the
     reason, or None (the mesh's own spacing, ``global-mesh``, as before).
@@ -892,6 +960,269 @@ def global_picture_window(mesh: Path | None, width: int) -> tuple[str, str] | No
     why = (f"the mesh's median spacing {median / 1000.0:.3f} km asks {mesh_columns} columns for a picture "
            f"{width} pixels across; drawn at {step:g} degrees ({columns} x {columns // 2 + 1})")
     return f"latlon:-90,90,-180,{180.0 - step!r},{step!r}", why
+
+
+#: The share of a mesh's cells at or finer than its far field: the far field's spacing is the spacing this share of
+#: cells does not exceed (a zoom globe's background, where most of the sphere's area lies).
+FAR_FIELD_PERCENTILE = 90.0
+
+
+def whole_sphere_window(window: str) -> bool:
+    """Whether a door window is the whole globe: ``global``, or the lat-lon window over every latitude and longitude
+    the products door hands its global view on a variable-resolution mesh (products_door.global_window)."""
+    if window == "global":
+        return True
+    match = re.fullmatch(r"latlon:([-0-9.e]+),([-0-9.e]+),([-0-9.e]+),([-0-9.e]+),([-0-9.e]+)", str(window))
+    if match is None:
+        return False
+    south, north, west, east, step = (float(v) for v in match.groups())
+    return south <= -89.9 and north >= 89.9 and east - west + step >= 359.9
+
+
+def global_column_window(mesh: Path | None, picture_window: str) -> tuple[str, str] | None:
+    """The lat-lon window the whole globe's click-anywhere column store is written on, with why, or None (the
+    picture's own grid serves: a uniform mesh, or a far field no coarser than the picture).
+
+    THE BREAKAGE THIS PREVENTS (render-anywhere item 17, the Cape, hex 0.6.2, 22 Nov 2026): the global view's store
+    was written on the picture's 0.2-degree grid (1800 x 901 columns) over a mesh whose background is 120 km, about
+    450 MB an hour, 76 GB for a 7-day hourly run, mostly the same coarse cell repeated 30 times. It is now written at
+    the far field's own spacing (the 90th-percentile cell spacing, about 1 degree for a 100-120 km background): a
+    sounding still answers any click on the globe, from the cells the model has there, and the fine regions keep
+    their full 3 km columns in their own views' stores (refined-core, refined-core-2 ...), which a click inside them
+    reads."""
+    # The converter's own whole-sphere window is spelt "global-mesh" (converter_window("global")); the door's word is
+    # "global". THE BREAKAGE THIS PREVENTS (render-anywhere item 17, reopened twice, verify-2 and engine-again,
+    # 22 Nov 2026): the products door's global view converts at "global-mesh", which this test did not know, so the
+    # Cape's global store was still 1,422,887,835 B for 4 frames on the products door's own path.
+    whole_mesh = str(picture_window) in ("global", "global-mesh")
+    if mesh is None or not (str(picture_window).startswith("latlon:") or whole_mesh):
+        return None
+    try:
+        # the picture's lat-lon step, or for the converter's own global window the mesh's median spacing
+        picture_step = (float(str(picture_window).split(",")[4]) if not whole_mesh else None)
+    except (IndexError, ValueError):
+        return None
+    try:
+        import numpy as np
+        from woof.netcdf_bridge import open_dataset
+
+        grid = open_dataset(Path(mesh))
+        radius = float(grid.getncattr("sphere_radius"))
+        area = np.asarray(grid.variables["areaCell"][:], dtype=np.float64).ravel()
+    except Exception:  # noqa: BLE001 - an unreadable mesh keeps the picture grid's store
+        return None
+    if not (radius > 0.0) or area.size == 0 or not np.all(np.isfinite(area)):
+        return None
+    spacing = np.sqrt(2.0 * (area / (radius * radius)) / math.sqrt(3.0)) * _MPAS_EARTH_RADIUS_M
+    far = float(np.percentile(spacing, FAR_FIELD_PERCENTILE))
+    degree_m = math.pi * _GLOBAL_WINDOW_RADIUS_M / 180.0
+    if picture_step is None:
+        picture_step = float(np.median(spacing)) / degree_m
+    step = far / degree_m
+    # whole steps that divide 180 degrees evenly, never finer than the picture's
+    step = 180.0 / max(2, math.floor(180.0 / max(step, picture_step)) // 2 * 2)
+    if step < 1.5 * picture_step:
+        return None
+    columns, rows = int(round(360.0 / step)), int(round(180.0 / step)) + 1
+    why = (f"the far field's spacing is {far / 1000.0:.0f} km (90th percentile of the cells): the whole globe's "
+           f"store is written at {step:g} degrees ({columns} x {rows} columns), not on the picture's "
+           f"{picture_step:g}-degree grid; the fine regions' columns are in their own views' stores")
+    return f"latlon:-90,90,-180,{180.0 - step!r},{step!r}", why
+
+
+#: The renderer's word for a whole-globe map's central meridian (rustwx-products, engine patch 0006). A renderer
+#: without the patch ignores it and draws about 0, as before.
+GLOBE_CENTRAL_MERIDIAN_ENV = "RUSTWX_GLOBE_CENTRAL_MERIDIAN"
+#: A mesh whose finest plateau holds more than this share of its cells is a uniform globe: no place to centre on.
+GLOBE_CENTRE_MAX_SHARE = 0.5
+
+
+def globe_central_meridian(mesh: Path | None) -> tuple[float, str] | None:
+    """(longitude, why) a variable-resolution mesh's whole-globe maps are drawn about: its largest fine region's.
+
+    THE BREAKAGE THIS PREVENTS (render-anywhere item 24, Fiji, hex 0.6.2, 22 Nov 2026): every whole-globe map was
+    Robinson about 0, so a fine region on the date line sat half at the right edge (Viti Levu, 178 E) and half at the
+    left (Taveuni and Lau, 179 W), and the 999.8 hPa low near Samoa was split the same way. None for a uniform mesh
+    or one that cannot be read (drawn about 0, as before)."""
+
+    from .fine_regions import mesh_regions
+
+    regions = mesh_regions(mesh)
+    if not regions or regions[0].get("share", 1.0) > GLOBE_CENTRE_MAX_SHARE:
+        return None
+    first = regions[0]
+    return first["lon"], (f"the mesh's {'largest ' if len(regions) > 1 else ''}fine region "
+                          f"({first['finest_km']:g} km at {first['lat']:.2f}, {first['lon']:.2f}) is in the "
+                          f"middle of the globe")
+
+
+#: The renderer's place for units by place (rustwx-products ``plot_design::UnitSystem``): metric outside the US, US
+#: units inside it, unless ``RUSTWX_UNITS`` says which.
+UNITS_PLACE_ENV = "RUSTWX_UNITS_PLACE"
+
+
+#: The folder a run's maps keep their colour scales in, one file per product and grid (rustwx-products
+#: ``plot_design::ScaleHold``): the first frame drawn chooses the scale and every later frame reads it, in any process.
+SCALE_HOLD_ENV = "RUSTWX_SCALE_HOLD"
+
+#: A product's scale by name, ``product=MIN:MAX[:STEP]`` or ``product=standard``, ``;`` between them (rustwx-products
+#: ``plot_design::parse_user_scales``).
+SCALES_ENV = "RUSTWX_SCALES"
+
+#: The products whose fixed colours a whole-globe map keeps whatever its coldest air is.
+GLOBE_STANDARD_SCALES = ("2m_temperature_10m_winds", "2m_temperature")
+
+#: The folder of a delivered tree that :data:`SCALE_HOLD_ENV` names, one folder in it per run start.
+SCALE_HOLD_FOLDER = ".colour-scales"
+
+
+def scale_environment(root: Path, start: str | None, *, globe: bool, env: dict | None = None) -> dict[str, str]:
+    """The renderer's words that keep one colour scale per product and view for a whole run.
+
+    THE BREAKAGE THIS PREVENTS (a 120 km globe, 19 Dec 2026): every hour is drawn by a renderer start of its own, and
+    each chose its scale from its own field. The 2 m temperature of the whole globe ran -60 to 120 F at hours 0 and 1,
+    and about 13 and 16 F lower at hours 2 and 3, because more of Antarctica had passed -60 F: the same warm sea changed
+    from dark red to pink in the loop. The hours now share the scale the first one drawn set. A whole globe keeps the
+    2 m temperature's fixed colours too, so two runs compare; air beyond its ends takes the end colour under the
+    colour bar's arrow. A value the caller has set is kept."""
+
+    env = dict(os.environ) if env is None else env
+    out: dict[str, str] = {}
+    if not env.get(SCALE_HOLD_ENV):
+        out[SCALE_HOLD_ENV] = str(Path(root).resolve() / SCALE_HOLD_FOLDER / (re.sub(r"\D", "", str(start or "")) or "run"))
+    if globe:
+        said = [term.strip() for term in env.get(SCALES_ENV, "").split(";") if term.strip()]
+        named = {term.partition("=")[0].strip() for term in said}
+        if "all" not in named:
+            out[SCALES_ENV] = ";".join(said + [f"{p}=standard" for p in GLOBE_STANDARD_SCALES if p not in named])
+    return out
+
+
+def units_place(mesh: Path | None) -> str | None:
+    """``lat,lon`` of a variable-resolution mesh's largest fine region: every map of one run is drawn in the units
+    of the place the run was made for (render-anywhere item 11, 22 Nov 2026: Singapore, Fiji, Cape Town, Svalbard and
+    Lhasa runs were drawn in degrees F and inches). None for a uniform mesh, or one that cannot be read; the renderer
+    then judges each map by its own centre."""
+
+    if mesh is None:
+        return None
+    try:
+        from .fine_regions import mesh_regions
+
+        regions = mesh_regions(mesh)
+    except Exception:  # noqa: BLE001 - a mesh that cannot be read leaves the renderer's own rule
+        return None
+    if not regions or regions[0].get("share", 1.0) > GLOBE_CENTRE_MAX_SHARE:
+        return None
+    return f"{regions[0]['lat']:.3f},{regions[0]['lon']:.3f}"
+
+
+#: A limited-area run's core maps keep the converter's own window (``--window mesh``) while its grid is within this
+#: factor of the region's core spacing; past it, limited_area_window names the same frame at the core's spacing.
+LIMITED_AREA_DETAIL_TOLERANCE = 1.10
+#: rw-mpas window.rs constants the converter's limited-area frame is built with (Window::window_over_selected_cells).
+_WINDOW_MARGIN = 0.10
+_WINDOW_MAX_POINTS = 2000
+_WINDOW_MIN_LAMBERT_LAT = 10.0
+_WINDOW_TRUELAT_HALF_SPAN = 5.0
+_WRF_RADIUS_M = 6_370_000.0
+_MPAS_RADIUS_M = 6_371_229.0
+
+
+def limited_area_window(mesh) -> tuple[str, str | None]:
+    """The refined-core window of a LIMITED-AREA mesh, and why when it is not the converter's own ``mesh``.
+
+    ``--window mesh`` on a limited-area mesh (rw-mpas Window::regional_focus) frames every cell at the MEDIAN spacing
+    of every cell. A large region's cells are mostly its core, so that median is the core's; a small region's are
+    mostly its boundary rings and transition. THE BREAKAGE THIS PREVENTS: a 45 km region with a 3 km core from an
+    RRFS start (30 Nov 2026) was drawn on the median of all its cells, not its core: on the 0.4.14 mesh (1,221 cells
+    from 2.94 to 6.35 km) a 6.006 km grid labelled "Core zoom 5.1-6.1 km"; on the 0.7.6 mesh (geometry 2, 2,297
+    cells from 2.63 to 4.82 km) a 3.344 km grid for a 3.029 km core. The run's own detail is its core's median spacing
+    (the cells within min(2, sqrt(max/min)) of the finest: Window::refined_region, the rule the converter's own
+    mesh_focus uses for a zoom globe's core). When the converter's median is within LIMITED_AREA_DETAIL_TOLERANCE of
+    it (a uniform mesh's always is), its own window is kept and nothing changes. Otherwise the same frame the converter
+    derives (every cell, the unit-vector centre, a 10 % margin, a Lambert cone bracketing the centre or lat-lon within
+    10 degrees of the equator, at most 2,000 points a side) is named explicitly at the core's spacing. Retires when
+    the converter's regional_focus sizes its grid from the core."""
+
+    try:
+        import numpy as np
+        from netCDF4 import Dataset
+
+        from .netcdf_lock import NETCDF
+        with NETCDF, Dataset(mesh) as grid:
+            lat = np.degrees(np.asarray(grid["latCell"][:], dtype=np.float64))
+            lon = np.degrees(np.asarray(grid["lonCell"][:], dtype=np.float64))
+            area = np.asarray(grid["areaCell"][:], dtype=np.float64)
+            radius = float(grid.getncattr("sphere_radius"))
+    except Exception:  # noqa: BLE001 - an unreadable mesh keeps the converter's own window, which names its error
+        return "mesh", None
+    if area.size == 0 or not radius > 0.0 or not np.all(np.isfinite(area)) or np.any(area <= 0.0):
+        return "mesh", None
+    # rw-mpas read_mesh_cell_spacing: sqrt(2 * areaCell / sqrt(3)) on the unit sphere, times MPAS's radius
+    return limited_area_frame(lat, lon, np.sqrt(2.0 * (area / (radius * radius)) / math.sqrt(3.0)) * _MPAS_RADIUS_M)
+
+
+def limited_area_frame(lat, lon, spacing) -> tuple[str, str | None]:
+    """limited_area_window over a mesh's cells (numpy arrays: latitude and longitude in degrees, spacing in metres)."""
+
+    import numpy as np
+
+    finest, coarsest = float(spacing.min()), float(spacing.max())
+    whole = float(np.partition(spacing, spacing.size // 2)[spacing.size // 2])
+    core_cells = spacing[spacing <= min(2.0, math.sqrt(coarsest / finest)) * finest]
+    core = float(np.partition(core_cells, core_cells.size // 2)[core_cells.size // 2])
+    if whole <= core * LIMITED_AREA_DETAIL_TOLERANCE:
+        return "mesh", None
+    why = (f"the converter's limited-area grid is the median of every cell, {whole / 1000.0:.3f} km, "
+           f"{whole / core:.2f} x the core's {core / 1000.0:.3f} km ({core_cells.size} of {spacing.size} cells); "
+           f"the same frame at the core's spacing")
+    rad = math.pi / 180.0
+    x = np.cos(lat * rad) * np.cos(lon * rad)
+    y = np.cos(lat * rad) * np.sin(lon * rad)
+    z = np.sin(lat * rad)
+    mean = np.array([x.mean(), y.mean(), z.mean()])
+    norm = float(np.linalg.norm(mean))
+    if not norm > 1.0e-6:
+        return "mesh", None
+    clat = math.degrees(math.asin(max(-1.0, min(1.0, mean[2] / norm))))
+    clon = math.degrees(math.atan2(mean[1], mean[0]))
+    span = _WINDOW_MAX_POINTS - 1
+    if abs(clat) < _WINDOW_MIN_LAMBERT_LAT:
+        half_lat = float(np.abs(lat - clat).max())
+        half_lon = float(np.abs((lon - clon + 180.0) % 360.0 - 180.0).max())
+        step = core / (rad * _WRF_RADIUS_M)
+        half_lat, half_lon = max(half_lat * (1.0 + _WINDOW_MARGIN), step), max(half_lon * (1.0 + _WINDOW_MARGIN), step)
+        step = max(step, 2.0 * half_lat / span, 2.0 * half_lon / span)
+        nx = max(2, min(_WINDOW_MAX_POINTS, math.ceil(2.0 * half_lon / step) + 1))
+        ny = max(2, min(_WINDOW_MAX_POINTS, math.ceil(2.0 * half_lat / step) + 1))
+        south = clat - 0.5 * (ny - 1) * step
+        west = clon - 0.5 * (nx - 1) * step
+        return f"latlon:{south!r},{south + (ny - 1) * step!r},{west!r},{west + (nx - 1) * step!r},{step!r}", why
+    hemi = 1.0 if clat >= 0.0 else -1.0
+    half_span = min(_WINDOW_TRUELAT_HALF_SPAN, 0.5 * abs(clat))
+    t1 = hemi * (abs(clat) - half_span)
+    t2 = hemi * min(abs(clat) + half_span, 89.0)
+    if abs(t1 - t2) > 0.1:
+        cone = ((math.log10(math.cos(t1 * rad)) - math.log10(math.cos(t2 * rad)))
+                / (math.log10(math.tan((45.0 - abs(t1) / 2.0) * rad)) - math.log10(math.tan((45.0 - abs(t2) / 2.0) * rad))))
+    else:
+        cone = math.sin(abs(t1) * rad)
+
+    def plane(la, lo):  # WRF llij_lc in metres, origin at the pole (rw-mpas LambertProjection)
+        dlon = (lo - clon + 180.0) % 360.0 - 180.0
+        rm = (_WRF_RADIUS_M * math.cos(t1 * rad) / cone
+              * (np.tan((90.0 * hemi - la) * rad / 2.0) / math.tan((90.0 * hemi - t1) * rad / 2.0)) ** cone)
+        return hemi * rm * np.sin(cone * dlon * rad), -rm * np.cos(cone * dlon * rad)
+
+    px, py = plane(lat, lon)
+    cx, cy = plane(np.array([clat]), np.array([clon]))
+    half_w = max(float(np.abs(px - cx[0]).max()) * (1.0 + _WINDOW_MARGIN), core)
+    half_h = max(float(np.abs(py - cy[0]).max()) * (1.0 + _WINDOW_MARGIN), core)
+    dx = max(core, 2.0 * half_w / span * (1.0 + 1.0e-12), 2.0 * half_h / span * (1.0 + 1.0e-12))
+    nx = max(2, min(_WINDOW_MAX_POINTS, math.ceil(2.0 * half_w / dx) + 1))
+    ny = max(2, min(_WINDOW_MAX_POINTS, math.ceil(2.0 * half_h / dx) + 1))
+    return f"lambert:{clat!r},{clon!r},{dx!r},{nx},{ny},{t1!r},{t2!r},{clon!r}", why
 
 
 def default_view(window: str) -> str:
@@ -1118,21 +1449,81 @@ def _run(command: list[str], *, log_prefix: str,
          env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     printable = " ".join(str(part) for part in command)
     print(f"{log_prefix} $ {printable}", flush=True)
-    return subprocess.run(
-        [str(part) for part in command],
-        capture_output=True, text=True, errors="replace", env=env,
-    )
+    # Every view's converters, imports and renders (the core's first) wait at the host budget (first_look.ImportGate,
+    # named in WOOF_HEX_IMPORT_GATE by the first look for the live draws and by the products door for its pass), so
+    # steps reach their memory peaks together only where the host's memory holds them, and a step the host cannot
+    # hold is refused by name (HostBudgetRefusal), never started.
+    gate_dir = os.environ.get("WOOF_HEX_IMPORT_GATE")
+    if gate_dir and log_prefix in ("CONVERT", "CATALOG", "RENDER"):
+        from woof.hex import first_look
+
+        if first_look.gated_view(command) is not None:
+            try:
+                return first_look.run_gated(command, gate_dir=gate_dir, log_prefix=log_prefix, env=env)
+            except first_look.StepDeferred as deferred:
+                raise HostBudgetDeferral(str(deferred)) from None
+            except first_look.StepRefused as refused:
+                raise HostBudgetRefusal(str(refused)) from None
+    from . import first_look
+
+    view = first_look.gated_view(command)
+    return step_watch.run_watched(command, what=log_prefix if view is None else f"view {view}: {log_prefix}", env=env)
+
+
+#: Renderer passes (rw_wrfbatch) this process may run at once; ``None`` sets no bound (one render command).
+#: The products door sets it for its views (``renderer_slots``).  THE BREAKAGE THIS PREVENTS (hex 0.7.6 walk,
+#: test host, 31 GB host, 8 Dec 2026): rw_wrfbatch plans on three quarters of the host's available memory per
+#: process (its frame budget takes no flag), and the products stage ran three views' renderers side by side, so
+#: together they planned on 2.25 times the host; the kernel killed two (9.6 and 11.7 GB anonymous) and the stage
+#: exited 1 with the europe view failed.  The conversions are bounded separately (auto_frame_jobs) and stay parallel.
+_RENDERER_GATE: threading.BoundedSemaphore | None = None
+
+
+@contextlib.contextmanager
+def renderer_slots(count: int):
+    """At most ``count`` renderer passes at once in this process while the block runs (the views' threads share it)."""
+
+    global _RENDERER_GATE
+    previous = _RENDERER_GATE
+    _RENDERER_GATE = threading.BoundedSemaphore(max(1, int(count)))
+    try:
+        yield
+    finally:
+        _RENDERER_GATE = previous
+
+
+def exit_words(returncode: int, stderr: str | None = None) -> str:
+    """A failed child's exit in words: a signal by name (SIGKILL named as the out-of-memory killer's signal), with the
+    child's last stderr line.  THE BREAKAGE THIS PREVENTS (hex 0.7.6 walk, 8 Dec 2026): a renderer killed for memory
+    was reported by the last line it had written ("raster fills on selected GPU device 0 ... RUSTWX_RASTER_DEVICE=cpu
+    keeps them on the CPU"), which pointed the user at the GPU raster path instead of the host's memory."""
+
+    tail = [line for line in (stderr or "").splitlines() if line.strip()]
+    last = f"; its last line: {tail[-1].strip()}" if tail else ""
+    if returncode < 0:
+        try:
+            name = signal.Signals(-returncode).name
+        except ValueError:
+            name = f"signal {-returncode}"
+        if name == "SIGKILL":
+            return (f"killed by SIGKILL: the host most likely ran out of memory (the kernel's out-of-memory killer "
+                    f"sends SIGKILL); draw fewer views side by side (--jobs 1) or free host memory{last}")
+        return f"killed by {name}{last}"
+    return tail[-1] if tail else f"exit {returncode}"
 
 
 def _run_renderer(command: list[str], *, log_prefix: str,
                   env: dict[str, str] | None) -> subprocess.CompletedProcess:
     """A renderer call.  ``env`` carries the basemap root; ``None`` (a
     caller that resolved none, as the unit tests of one stage do) leaves
-    the renderer to its own search."""
+    the renderer to its own search.  Inside ``renderer_slots`` it waits for
+    a slot."""
 
-    if env is None:
-        return _run(command, log_prefix=log_prefix)
-    return _run(command, log_prefix=log_prefix, env=env)
+    gate = _RENDERER_GATE
+    with (gate if gate is not None else contextlib.nullcontext()):
+        if env is None:
+            return _run(command, log_prefix=log_prefix)
+        return _run(command, log_prefix=log_prefix, env=env)
 
 
 def door_run_start(histories: list[Path], given: str | None) -> str | None:
@@ -1142,19 +1533,38 @@ def door_run_start(histories: list[Path], given: str | None) -> str | None:
     carries when it carries one, and is filed at lead 0 as before when it carries none.  THE BREAKAGE THIS PREVENTS
     (0.6.2, 20 Nov 2026, a 3 h hrrrv5 run from an installed wheel): ``render --history
     history.2026-11-19_15.00.00.nc`` of a run started at 12Z was labelled "Init 11/19 15Z | F000 | Valid 11/19 15Z": the
-    picture named a start the run never had, and the file was named f000."""
+    picture named a start the run never had, and the file was named f000.
+
+    A frame that carries no start of its own takes the one its run folder's forecast receipt names. THE BREAKAGE THIS
+    PREVENTS (woof hex 0.7.8, 17 Dec 2026, a 60 km gfs_v17 global run from 12Z): the WOOF-ArWen route's
+    ``cuda-history.2026-12-16_13.00.00.nc`` carried no config_start_time, so its render was titled
+    "Init 12/16 13Z | F000 | Valid 12/16 13Z"; the run's cuda-v841-forecast-receipt.json beside it named 12Z."""
     if given:
         return given
     if len(histories) > 1:
         return histories_run_start(histories)
     import netCDF4
 
+    from .netcdf_lock import NETCDF
+
     try:
-        with netCDF4.Dataset(str(histories[0])) as dataset:
+        with NETCDF, netCDF4.Dataset(str(histories[0])) as dataset:
             value = str(dataset.getncattr("config_start_time")).strip() if "config_start_time" in dataset.ncattrs() else ""
     except OSError:
         return None     # not a netCDF file the door can read here: the converter names what it cannot read
-    return value if re.fullmatch(r"\d{4}-\d{2}-\d{2}_\d{2}:\d{2}:\d{2}", value) else None
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}_\d{2}:\d{2}:\d{2}", value):
+        return value
+    return _folder_run_start(histories)
+
+
+def _folder_run_start(histories: list[Path]) -> str | None:
+    """The run start the forecast receipt beside the frames names, when every frame lies in that one folder."""
+    folders = {Path(history).resolve().parent for history in histories}
+    if len(folders) != 1:
+        return None
+    from .products_door import receipt_run_start
+
+    return receipt_run_start(next(iter(folders)))
 
 
 def histories_run_start(histories: list[Path]) -> str | None:
@@ -1167,11 +1577,19 @@ def histories_run_start(histories: list[Path]) -> str | None:
     that names none, are refused: the door cannot tell the leads apart and says which flag does."""
     import netCDF4
 
+    from .netcdf_lock import NETCDF
+
     starts: dict[str, list[str]] = {}
     for history in histories:
-        with netCDF4.Dataset(str(history)) as dataset:
+        with NETCDF, netCDF4.Dataset(str(history)) as dataset:
             value = str(dataset.getncattr("config_start_time")).strip() if "config_start_time" in dataset.ncattrs() else ""
         starts.setdefault(value, []).append(Path(history).name)
+    if set(starts) == {""}:
+        # No frame carries a start (an ArWen-route run's cuda-history frames before 0.7.12): the run folder's own
+        # forecast receipt names it.
+        value = _folder_run_start(histories)
+        if value:
+            return value
     if "" in starts:
         raise RenderDoorError(
             f"{len(histories)} history frames and no --simulation-start, and {starts[''][0]} names no run start "
@@ -1294,6 +1712,29 @@ def convert_frames(convert_exe: Path, *, histories: list[Path] | None,
         # frames in flight against the host's whole free memory, which the
         # tile passes beside it are using too.
         command.extend(("--jobs", str(jobs)))
+    # A conversion the host budget cannot hold in one call is split into calls of fewer frames: frames are
+    # independent, so each call writes the frames the whole one would, into a folder of its own, and the receipt is
+    # the calls' frames in order. A one-frame call that still does not fit is refused by the budget by name.
+    gate_dir = os.environ.get("WOOF_HEX_IMPORT_GATE")
+    if gate_dir and compose is None and diagnostics is None and len(histories or []) > 1:
+        from woof.hex import first_look
+
+        kind = first_look.step_kind(command, "CONVERT")
+        each = first_look.ImportGate(gate_dir).frames_per_call(kind[0], len(histories)) if kind else len(histories)
+        if each < len(histories):
+            calls = [list(histories[i:i + each]) for i in range(0, len(histories), each)]
+            print(f"HOST-BUDGET split {kind[0]} of {len(histories)} frames into {len(calls)} calls of at most {each}: "
+                  f"its measured need over all of them is more than the host can give one step", flush=True)
+            parts, invocation = [], None
+            for number, chunk in enumerate(calls):
+                part, made = convert_frames(
+                    convert_exe, histories=chunk, mesh=mesh, scratch=Path(scratch) / f"part-{number:03d}",
+                    window=window, field_set=field_set, simulation_start=simulation_start, nc_format=nc_format,
+                    init=init, model_label=model_label, remap=remap, jobs=jobs, explicit_jobs=explicit_jobs,
+                    grid_label=grid_label, env=env)
+                parts.append(part)
+                invocation = invocation or made
+            return {**parts[0], "frames": [frame for part in parts for frame in part.get("frames") or []]}, invocation
     result = _run(command, log_prefix="CONVERT", env=env)
     for line in (result.stdout or "").splitlines():
         if line.startswith(("WINDOW\t", "WEIGHTS\t", "CONVERTED\t",
@@ -1309,7 +1750,8 @@ def convert_frames(convert_exe: Path, *, histories: list[Path] | None,
     if result.returncode != 0:
         tail = [line for line in (result.stderr or "").splitlines()
                 if line.strip()]
-        raise RenderDoorError(
+        named = result.returncode == 1 and bool(tail) and tail[-1].strip().startswith("rw_mpas_convert: ")
+        raise (ConverterRefusal if named else RenderDoorError)(
             f"rw_mpas_convert exited {result.returncode}: "
             f"{tail[-1] if tail else 'no stderr'}"
         )
@@ -1354,6 +1796,62 @@ def _history_token(history: Path) -> str | None:
     except OSError:
         return None
     return f"{Path(history).name}.{st.st_size}.{st.st_mtime_ns}"
+
+
+def convert_moving_frames(cache: Path | None, convert_exe: Path, *, histories: list[Path],
+                          sources: dict, **kwargs) -> tuple[dict, list[list[str]]]:
+    """Convert each segment on its own mesh onto the current segment's exact map grid.
+
+    Array indices on two moving meshes are not geographic locations. Derive the
+    target window from the current mesh once, then give that explicit grid to
+    every earlier source before the renderer differences rain or takes maxima.
+    """
+    current = (Path(kwargs['mesh']).resolve(), Path(kwargs['init']).resolve() if kwargs.get('init') else None)
+    groups = {}
+    for history in histories:
+        mesh, init = sources[str(history)]
+        key = (Path(mesh).resolve(), Path(init).resolve() if init else None)
+        groups.setdefault(key, []).append(history)
+    if current not in groups:
+        raise RenderDoorError('moving window has no frames on the current segment mesh')
+    current_frames = groups.pop(current)
+    report, invocation = convert_frames_cached(cache, convert_exe, histories=current_frames, **kwargs)
+    if len(report.get('frames', ())) != len(current_frames):
+        raise RenderDoorError('moving window did not convert every current segment frame')
+    if not groups:
+        return report, [invocation]
+    spec = report.get('window_spec')
+    if isinstance(spec, str):
+        spec = json.loads(spec)
+    try:
+        if spec['kind'] == 'lambert':
+            explicit = 'lambert:' + ','.join(str(spec[k]) for k in
+                ('centre_lat', 'centre_lon', 'dx_metres', 'nx', 'ny', 'truelat1', 'truelat2', 'stand_lon'))
+        elif spec['kind'] == 'latlon':
+            explicit = 'latlon:' + ','.join(str(spec[k]) for k in
+                ('south', 'north', 'west', 'east', 'spacing_degrees'))
+        else:
+            raise KeyError('kind')
+    except (KeyError, TypeError) as error:
+        raise RenderDoorError(f'moving window needs the converter target grid, got {spec!r}') from error
+    frames = dict(zip(map(str, current_frames), report['frames']))
+    invocations = [invocation]
+    provenance = []
+    for index, ((mesh, init), frames_here) in enumerate(groups.items()):
+        options = {**kwargs, 'mesh': mesh, 'init': init, 'window': explicit,
+                   'scratch': Path(kwargs['scratch']) / f'moving-source-{index:03d}'}
+        converted, command = convert_frames_cached(cache, convert_exe, histories=frames_here, **options)
+        if len(converted.get('frames', ())) != len(frames_here):
+            raise RenderDoorError(f'moving window source {mesh} did not convert every requested frame')
+        frames.update(zip(map(str, frames_here), converted['frames']))
+        invocations.append(command)
+        provenance.append({'mesh': str(mesh), 'init': str(init) if init else None,
+                           'histories': list(map(str, frames_here)), 'window': explicit,
+                           'mesh_sha256': converted.get('mesh_sha256'),
+                           'weights_sha256': converted.get('weights_sha256')})
+    if len(frames) != len(histories):
+        raise RenderDoorError('moving window conversion did not cover every history frame')
+    return {**report, 'frames': [frames[str(h)] for h in histories], 'moving_sources': provenance}, invocations
 
 
 def convert_frames_cached(cache: Path | None, convert_exe: Path, *, histories: list[Path], **kwargs) -> tuple[dict, list[str]]:
@@ -1531,6 +2029,21 @@ def checked_diagnostics_pairing(report: dict, pairing: dict) -> dict:
     return record
 
 
+class RendererLacksProduct(RenderDoorError):
+    """The installed renderer has no recipe of this slug (``rw_wrfbatch`` refused it by name before reading input).
+
+    THE BREAKAGE THIS PREVENTS (woof hex 0.7.6 known-issue folds, 8 Dec 2026): the products door adds the 600 hPa
+    map to a view whose ground reaches 3,000 m (REGIME_PRODUCTS, render-anywhere item 29), and every global view
+    qualifies, but the engine's own renderer through 3.0.13 had no ``600mb_temperature_height_winds`` recipe (3.0.14
+    draws it): the catalog step exited on "unknown product" and a plain gfs_v17 global run lost its global maps.  A standard set names such
+    a member unavailable, as it names one the history cannot draw; a slug the user asked for by name still refuses.
+    """
+
+    def __init__(self, slug: str):
+        self.slug = slug
+        super().__init__(f"the installed renderer has no {slug!r} product (rw_wrfbatch: unknown product)")
+
+
 def list_catalog(renderer_exe: Path, wrfout: Path | list[Path], *, scratch: Path,
                  heavy: bool, store: Path | None = None,
                  products: str | None = None, env: dict[str, str] | None = None,
@@ -1576,11 +2089,14 @@ def list_catalog(renderer_exe: Path, wrfout: Path | list[Path], *, scratch: Path
         command.append(str(wrfout))
     result = _run_renderer(command, log_prefix="CATALOG", env=env)
     if result.returncode != 0:
+        unknown = re.search(r"unknown product '([^']+)'", (result.stderr or "") + (result.stdout or ""))
+        if unknown is not None:
+            raise RendererLacksProduct(unknown.group(1))
         tail = [line for line in (result.stderr or "").splitlines()
                 if line.strip()]
         raise RenderDoorError(
             f"rw_wrfbatch --list-products exited {result.returncode} on "
-            f"{wrfout}: {tail[-1] if tail else 'no stderr'}"
+            f"{wrfout}: {exit_words(result.returncode, result.stderr) if result.returncode < 0 or tail else 'no stderr'}"
         )
     rows: dict[str, tuple[str, str, str]] = {}
     summary = ""
@@ -1659,6 +2175,8 @@ SERIES_TAG = "series"
 GRATICULE_STEPS = (0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0)
 #: Most lines across a regional window's longer side.
 GRATICULE_MAX_LINES = 6
+#: Most meridians across a regional window: near a pole the meridians of a small window converge and crowd.
+GRATICULE_MAX_MERIDIANS = 2 * GRATICULE_MAX_LINES
 GRATICULE_LINE_COLOUR = "#4a525c80"
 
 
@@ -1673,7 +2191,68 @@ def _degree_text(value: float, step: float, positive: str, negative: str) -> str
     return f"{number}°{positive if value > 0 else negative}"
 
 
-def graticule_overlays(lat, lon) -> dict | None:
+def _graticule_frame_labels(lat, lon, parallels, meridians, step, lon_step):
+    """One label per graticule line, just inside the frame where the line leaves the map.
+
+    THE BREAKAGE THIS PREVENTS (render-anywhere item 27, NW Spitsbergen at 79 N, and the Arctic view that contains
+    the pole, hex 0.6.2): longitude labels were put on one grid row 5 per cent above the foot of the map, so near a
+    pole, where meridians fan out and leave through the sides, they sat in a row of white boxes across the field, and
+    a meridian that never crossed that row went unlabelled. Now each line is followed to the frame: meridians are
+    labelled where they leave through the foot (else the top, the left or the right side), parallels where they
+    leave through the left side (else the right, the foot or the top), a few pixels inside the frame. A crossing
+    within 4 per cent of a corner is passed over for the next side, so two labels do not stack in a corner. The
+    same rule holds at any latitude and longitude, across 180 and around a pole."""
+
+    import numpy as np
+
+    ny, nx = lat.shape
+    inset_j = min(ny // 2, max(1, ny // 60))
+    inset_i = min(nx // 2, max(1, nx // 60))
+    # Each side as (lat, lon) along the edge itself and (lat, lon) of the label row/column just inside it.
+    sides = {
+        "foot": (lat[0, :], lon[0, :], lat[inset_j, :], lon[inset_j, :]),
+        "top": (lat[-1, :], lon[-1, :], lat[ny - 1 - inset_j, :], lon[ny - 1 - inset_j, :]),
+        "left": (lat[:, 0], lon[:, 0], lat[:, inset_i], lon[:, inset_i]),
+        "right": (lat[:, -1], lon[:, -1], lat[:, nx - 1 - inset_i], lon[:, nx - 1 - inset_i]),
+    }
+
+    def crossing(values, target, wrap):
+        difference = np.asarray(values, dtype=float) - target
+        if wrap:
+            difference = ((difference + 180.0) % 360.0) - 180.0
+        n = difference.size
+        margin = max(1, int(round(0.04 * n)))
+        for k in range(margin, n - 1 - margin):
+            a, b = difference[k], difference[k + 1]
+            if a == 0.0 or a * b < 0.0:
+                if wrap and abs(a - b) > 90.0:
+                    continue  # the jump at the antimeridian of the offset, not a crossing
+                return k if abs(a) <= abs(b) else k + 1
+        return None
+
+    labels = []
+    for value in meridians:
+        for side in ("foot", "top", "left", "right"):
+            edge_lat, edge_lon, in_lat, _ = sides[side]
+            k = crossing(edge_lon, value, True)
+            if k is None:
+                continue
+            labels.append({"lat": float(in_lat[k]), "lon": _wrap180(value),
+                           "text": _degree_text(_wrap180(value), lon_step, "E", "W")})
+            break
+    for value in parallels:
+        for side in ("left", "right", "foot", "top"):
+            edge_lat, edge_lon, _, in_lon = sides[side]
+            k = crossing(edge_lat, value, False)
+            if k is None:
+                continue
+            labels.append({"lat": value, "lon": float(in_lon[k]),
+                           "text": _degree_text(value, step, "N", "S")})
+            break
+    return labels
+
+
+def graticule_overlays(lat, lon, *, central_meridian: float | None = None) -> dict | None:
     """Latitude/longitude lines and their labels for one converted frame,
     in the renderer's ``--overlays`` schema (degrees).
 
@@ -1698,22 +2277,39 @@ def graticule_overlays(lat, lon) -> dict | None:
         return None
     south, north = float(lat.min()), float(lat.max())
     west, east = float(offset.min()), float(offset.max())
-    whole_globe = east - west > 300.0
+    # A window that contains a pole spans every longitude without being a globe (render-anywhere, the Arctic view
+    # region:80.0,20.0,4000,3600, 22 Nov 2026): it was taken for a whole globe, so its labels were placed at 45 S and
+    # beside a far meridian and the map carried none.
+    pole_view = east - west > 300.0 and north - south < 150.0
+    whole_globe = east - west > 300.0 and not pole_view
     if whole_globe:
         step = 30.0
     else:
         mid = math.radians(0.5 * (south + north))
-        span = max(north - south, (east - west) * max(0.2, math.cos(mid)))
+        span = (north - south) if pole_view else max(north - south, (east - west) * max(0.2, math.cos(mid)))
         step = next((s for s in GRATICULE_STEPS if span / s <= GRATICULE_MAX_LINES),
                     GRATICULE_STEPS[-1])
+    # Meridians take their own step once the parallels' would draw more than GRATICULE_MAX_MERIDIANS of them.
+    # THE BREAKAGE THIS PREVENTS (render-anywhere item 27, NW Spitsbergen 260 km window at 79 N, hex 0.6.2): one step
+    # for both, chosen from the span with cos(79 N) floored at 0.2, placed a meridian every 0.5 degrees, about 10 km
+    # apart, so 22 grey lines fanned across the map, denser than its wind barbs. Mid-latitude windows (California's
+    # bay-sierra, 1-degree lines) draw fewer than that cap and keep one step. A view around a pole draws a
+    # meridian every 30 degrees, like a globe.
+    lon_step = step if whole_globe else 30.0 if pole_view else next(
+        (s for s in GRATICULE_STEPS if s >= step and (east - west) / s <= GRATICULE_MAX_MERIDIANS),
+        GRATICULE_STEPS[-1])
     edge = 1e-3
     west, east = west + edge, east - edge
     parallels = [k * step for k in range(math.ceil(south / step), math.floor(north / step) + 1)
                  if south < k * step < north and abs(k * step) < 90.0]
-    meridians = [k * step for k in range(math.ceil((centre + west) / step),
-                                         math.floor((centre + east) / step) + 1)
-                 if west < k * step - centre < east]
-    densify = 2.0 if whole_globe else step / 10.0
+    if pole_view:
+        meridians = [k * lon_step for k in range(-int(180 // lon_step), int(180 // lon_step))]
+        west, east = -180.0, 180.0
+    else:
+        meridians = [k * lon_step for k in range(math.ceil((centre + west) / lon_step),
+                                                 math.floor((centre + east) / lon_step) + 1)
+                     if west < k * lon_step - centre < east]
+    densify = 2.0 if whole_globe else min(step / 10.0, 1.0) if pole_view else step / 10.0
     lines, labels = [], []
     for value in parallels:
         count = max(2, int(math.ceil((east - west) / densify)) + 1)
@@ -1721,39 +2317,31 @@ def graticule_overlays(lat, lon) -> dict | None:
                   for i in range(count)]
         lines.append({"points": points, "color": GRATICULE_LINE_COLOUR, "width": 1})
     for value in meridians:
-        count = max(2, int(math.ceil((north - south) / densify)) + 1)
-        points = [(south + (north - south) * i / (count - 1), _wrap180(value))
+        top = 90.0 if pole_view and north > 0 else north
+        bottom = -90.0 if pole_view and north <= 0 else south
+        count = max(2, int(math.ceil((top - bottom) / densify)) + 1)
+        points = [(bottom + (top - bottom) * i / (count - 1), _wrap180(value))
                   for i in range(count)]
         lines.append({"points": points, "color": GRATICULE_LINE_COLOUR, "width": 1})
-    # Labels sit on the lines just inside the west and south edges (on a
-    # whole globe: between the first two meridians and two parallels).
     if whole_globe:
-        label_lon = _wrap180(centre - 165.0)
+        # Labels between the first two meridians and two parallels; the map's own centre when the globe is drawn
+        # about the run's fine region (globe_central_meridian).
+        label_lon = _wrap180((centre if central_meridian is None else central_meridian) - 165.0)
         label_lat = -45.0
         for value in parallels:
             labels.append({"lat": value, "lon": label_lon,
                            "text": _degree_text(value, step, "N", "S")})
         for value in meridians:
             labels.append({"lat": label_lat, "lon": _wrap180(value),
-                           "text": _degree_text(_wrap180(value), step, "E", "W")})
+                           "text": _degree_text(_wrap180(value), lon_step, "E", "W")})
     else:
-        column = min(nx - 1, max(1, nx // 20))
-        row = min(ny - 1, max(1, ny // 20))
-        for value in parallels:
-            j = int(np.argmin(np.abs(lat[:, column] - value)))
-            if abs(lat[j, column] - value) > 0.5 * step or j in (0, ny - 1):
-                continue
-            labels.append({"lat": value, "lon": float(lon[j, column]),
-                           "text": _degree_text(value, step, "N", "S")})
-        for value in meridians:
-            i = int(np.argmin(np.abs(offset[row, :] - (value - centre))))
-            if abs(offset[row, i] - (value - centre)) > 0.5 * step or i in (0, nx - 1):
-                continue
-            labels.append({"lat": float(lat[row, i]), "lon": _wrap180(value),
-                           "text": _degree_text(_wrap180(value), step, "E", "W")})
+        labels = _graticule_frame_labels(lat, lon, parallels, meridians, step, lon_step)
     if not lines:
         return None
-    return {"lines": lines, "labels": labels, "step_deg": step}
+    out = {"lines": lines, "labels": labels, "step_deg": step}
+    if lon_step != step:
+        out["meridian_step_deg"] = lon_step
+    return out
 
 
 def merge_overlays(graticule: Path | None, extra: Path, scratch: Path) -> Path:
@@ -1763,16 +2351,19 @@ def merge_overlays(graticule: Path | None, extra: Path, scratch: Path) -> Path:
     against; the door put only its own graticule on them, so those maps went around it (the CF route, no state product
     path).  The caller's file is the renderer's own ``--overlays`` schema; its entries are drawn over the graticule.
     """
-    merged = {"lines": [], "labels": [], "points": []}
+    # rings (radii in km about a point) are the renderer's own entry too: a tropical cyclone's wind radii
+    # (woof.hex.tc_products, render-anywhere item 25).
+    merged = {"lines": [], "labels": [], "points": [], "rings": []}
     for path in (graticule, extra):
         if path is None:
             continue
         doc = json.loads(Path(path).read_text(encoding="utf-8"))
         if not isinstance(doc, dict):
-            raise RenderDoorError(f"--overlays {path}: a JSON object with lines, labels and points")
+            raise RenderDoorError(f"--overlays {path}: a JSON object with lines, labels, points and rings")
         for key, value in doc.items():
             if key not in merged or not isinstance(value, list):
-                raise RenderDoorError(f"--overlays {path}: unknown entry {key!r} (lines, labels and points only)")
+                raise RenderDoorError(f"--overlays {path}: unknown entry {key!r} (lines, labels, points and rings "
+                                      "only)")
             merged[key].extend(value)
     out = Path(scratch) / "overlays.json"
     out.write_text(json.dumps({k: v for k, v in merged.items() if v}) + "\n", encoding="utf-8")
@@ -1780,17 +2371,18 @@ def merge_overlays(graticule: Path | None, extra: Path, scratch: Path) -> Path:
     return out
 
 
-def write_graticule_overlays(frame: Path, scratch: Path) -> tuple[Path | None, dict | None]:
+def write_graticule_overlays(frame: Path, scratch: Path, *,
+                             central_meridian: float | None = None) -> tuple[Path | None, dict | None]:
     """Write :func:`graticule_overlays` for ``frame`` (a converted
     wrfout-shaped file) into ``scratch``; ``(None, None)`` when the frame
     carries no usable XLAT/XLONG."""
 
-    import netCDF4
+    from woof.io.netcdf_serialization import open_written
 
     from .netcdf_lock import NETCDF
 
     try:
-        with NETCDF, netCDF4.Dataset(str(frame)) as dataset:
+        with NETCDF, open_written(str(frame)) as dataset:
             if "XLAT" not in dataset.variables or "XLONG" not in dataset.variables:
                 return None, None
             lat = dataset.variables["XLAT"][:]
@@ -1801,14 +2393,61 @@ def write_graticule_overlays(frame: Path, scratch: Path) -> tuple[Path | None, d
         return None, None
     while getattr(lat, "ndim", 0) > 2:
         lat, lon = lat[0], lon[0]
-    overlays = graticule_overlays(lat, lon)
+    overlays = graticule_overlays(lat, lon, central_meridian=central_meridian)
     if overlays is None:
         return None, None
     step = overlays.pop("step_deg")
+    meridian_step = overlays.pop("meridian_step_deg", None)
     path = Path(scratch) / "graticule-overlays.json"
     path.write_text(json.dumps(overlays) + "\n", encoding="utf-8")
-    return path, {"step_deg": step, "lines": len(overlays["lines"]),
-                  "labels": len(overlays["labels"])}
+    summary = {"step_deg": step, "lines": len(overlays["lines"]), "labels": len(overlays["labels"])}
+    if meridian_step is not None:
+        summary["meridian_step_deg"] = meridian_step
+    return path, summary
+
+
+#: The renderer's word for a time-invariant product it draws only at the first frame of one call.
+STATIC_SKIP = "static field: does not vary with forecast time"
+
+
+def static_each_frame(rendered: list, skipped: list, failed: list, series_outputs: list, frames_meta: list, args,
+                      invocations: list, render_at, placed) -> tuple[list, list, list]:
+    """A series call's skipped static maps (STATIC_SKIP), drawn at their own frames: ``render_at(index, slugs)`` is one
+    renderer call for those products at that frame of the same series store (``--frames <index>``, which the renderer
+    draws as the call's first frame) and returns render_frame's four lists; ``placed(index, slug)`` says the tree already
+    holds that map (a live draw's), which is then left as it is. Returns the series call's lists with the new pictures
+    added and their skips removed.
+
+    THE BREAKAGE THIS PREVENTS (resume check, 10 Dec 2026): the end pass draws a view's frames in
+    one call, so terrain_height was drawn only at that call's first frame, and the hours the live draws had not reached
+    (a resumed run's restored hours) had no terrain map: 47 of 97 hours, against 97 on an unbroken run."""
+
+    if str(getattr(args, "frames", "all")) != "all" or len(series_outputs) < 2:
+        return rendered, skipped, failed
+    names = sorted(((str(path), index) for index, path in enumerate(series_outputs)), key=lambda item: -len(item[0]))
+    output_leads = getattr(args, "output_leads", None)
+    wanted: dict[int, list[str]] = {}
+    kept: list = []
+    for item in skipped:
+        reason = str(item.get("reason", ""))
+        index = next((i for name, i in names if name in reason), None) if STATIC_SKIP in reason else None
+        if (index is None or (output_leads is not None and frames_meta[index].get("lead_seconds") not in output_leads)
+                or placed(index, item["product"])):
+            kept.append(item)
+            continue
+        wanted.setdefault(index, []).append(item["product"])
+    if not wanted:
+        return rendered, skipped, failed
+    rendered, failed = list(rendered), list(failed)
+    for index, slugs in sorted(wanted.items()):
+        r, sk, f, invocation = render_at(index, slugs)
+        invocations.append(invocation)
+        rendered.extend(r)
+        kept.extend(sk)
+        failed.extend(f)
+    print(f"STATIC {','.join(sorted({s for v in wanted.values() for s in v}))} drawn at {len(wanted)} more frame(s) "
+          f"of the series, one call each", flush=True)
+    return rendered, kept, failed
 
 
 def render_frame(renderer_exe: Path, wrfout: Path | list[Path], *, scratch: Path,
@@ -1818,7 +2457,8 @@ def render_frame(renderer_exe: Path, wrfout: Path | list[Path], *, scratch: Path
                  tag: str | None = None,
                  import_jobs: int = 1,
                  source_label: str | None = None,
-                 overlays: Path | None = None, saved_import: Path | None = None
+                 overlays: Path | None = None, saved_import: Path | None = None,
+                 wind_arrows: list[str] | tuple[str, ...] = ()
                  ) -> tuple[list[tuple[str, Path]], list[dict[str, str]],
                             list[str], list[str]]:
     """One renderer invocation over one store: a per-frame store (campaign
@@ -1850,6 +2490,7 @@ def render_frame(renderer_exe: Path, wrfout: Path | list[Path], *, scratch: Path
         command.extend(("--import-jobs", str(import_jobs)))
     if source_label is not None:
         command.extend(("--source-label", source_label))
+    command.extend(wind_arrows)
     if overlays is not None:
         command.extend(("--overlays", str(overlays)))
     if isinstance(wrfout, (list, tuple)):
@@ -1872,10 +2513,8 @@ def render_frame(renderer_exe: Path, wrfout: Path | list[Path], *, scratch: Path
     for line in (result.stderr or "").splitlines():
         if line.startswith("FAILED "):
             failed.append(line[len("FAILED "):])
-    if result.returncode != 0 and not failed:
-        tail = [line for line in (result.stderr or "").splitlines()
-                if line.strip()]
-        failed.append(tail[-1] if tail else f"exit {result.returncode}")
+    if result.returncode < 0 or (result.returncode != 0 and not failed):
+        failed.append(exit_words(result.returncode, result.stderr))
     return rendered, skipped, failed, [str(part) for part in command]
 
 
@@ -1930,6 +2569,47 @@ def engine_accepts(exe: Path, flag: str) -> bool:
     return flag in (result.stdout or "") + (result.stderr or "")
 
 
+#: Wind arrows a map can draw at its barb points in place of barbs, by the renderer's own flag: straight, or bent along
+#: the flow through each point. Off unless asked for.
+WIND_ARROW_STYLES = ("quivers", "curved-quivers")
+
+
+def arrow_key_knots(text: str) -> float:
+    """``--quiver-reference``: the key arrow's speed, a positive number of knots."""
+    try:
+        speed = float(text)
+    except ValueError:
+        speed = 0.0
+    if not 0.0 < speed < float("inf"):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a positive speed in knots")
+    return speed
+
+
+def add_wind_arrow_arguments(parser) -> None:
+    """``--quivers``, ``--curved-quivers`` and ``--quiver-reference``, as ``woof render`` has them."""
+    style = parser.add_mutually_exclusive_group()
+    style.add_argument("--quivers", dest="wind_arrows", action="store_const", const="quivers", default=None,
+                       help="draw the wind as straight arrows scaled by speed, with a key, in place of barbs")
+    style.add_argument("--curved-quivers", dest="wind_arrows", action="store_const", const="curved-quivers",
+                       help="the same arrows bent along the flow through each point")
+    parser.add_argument("--quiver-reference", type=arrow_key_knots, default=None, metavar="KT",
+                        help="the key arrow's speed in knots; default: one speed a level, the same at every hour")
+
+
+def wind_arrow_arguments(args, renderer_exe: Path) -> list[str]:
+    """The renderer flags for the wind arrows asked for, ``[]`` for barbs; a renderer without them is refused by name."""
+    style, reference = getattr(args, "wind_arrows", None), getattr(args, "quiver_reference", None)
+    if style is None:
+        if reference is not None:
+            raise RenderDoorError("--quiver-reference sets the key of --quivers or --curved-quivers; name one of them")
+        return []
+    if style not in WIND_ARROW_STYLES:
+        raise RenderDoorError(f"wind arrows {style!r} are not one of {', '.join(WIND_ARROW_STYLES)}")
+    if not engine_accepts(renderer_exe, f"--{style}"):
+        raise RenderDoorError(f"{renderer_exe} draws no wind arrows (--{style}); leave the option out for barbs")
+    return [f"--{style}"] + ([] if reference is None else ["--quiver-reference", f"{reference:g}"])
+
+
 def checked_frame_jobs(value) -> int:
     try:
         jobs = int(value)
@@ -1945,7 +2625,9 @@ def checked_frame_jobs(value) -> int:
 def run_render(args) -> int:
     """The ``mpas-port render`` handler.  Returns the process exit code."""
 
-    return _run_render(args)[0]
+    view = getattr(args, "view", None) or default_view(str(getattr(args, "window", None) or "global"))
+    with step_watch.watching("RENDER"), step_watch.step(f"view {view}"):
+        return _run_render(args)[0]
 
 
 def _run_tiles(args, plan: list[dict], *, view: str, scratch: Path, histories: list[Path] | None,
@@ -1956,7 +2638,7 @@ def _run_tiles(args, plan: list[dict], *, view: str, scratch: Path, histories: l
 
     workers, per_tile = tile_workers(len(plan), histories, frame_jobs)
     total_threads = int(getattr(args, "cpu_threads", 0) or os.environ.get("RAYON_NUM_THREADS", "0")
-                        or len(os.sched_getaffinity(0)))
+                        or _affinity_cpus())
     per_threads = max(1, (total_threads - max(1, total_threads // 3)) // workers)
     print(f"TILES {len(plan)} cuts ({why}); {workers} at a time, {per_tile} frame(s) each", flush=True)
     started = time.monotonic()
@@ -1976,6 +2658,8 @@ def _run_tiles(args, plan: list[dict], *, view: str, scratch: Path, histories: l
         record = {"name": cut["name"], "window": cut["window"], "i": cut["i"], "j": cut["j"]}
         try:
             rc, manifest = _run_render(tile_args, tile={**cut, "view": view})
+        except HostBudgetDeferral:
+            raise   # a live draw's cut deferred beside the forecast: the view is the products pass's to draw
         except (MpasPortError, OSError, ValueError) as error:
             print(f"TILE {cut['name']} refused: {error}", flush=True)
             record.update(rc=2, refusal=str(error), counts={"rendered": 0, "skipped": 0, "failed": 1})
@@ -1988,7 +2672,7 @@ def _run_tiles(args, plan: list[dict], *, view: str, scratch: Path, histories: l
         record["elapsed_seconds"] = round(time.monotonic() - cut_started, 3)
         return record
 
-    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="tile") as pool:
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="tile", **step_watch.pool_words()) as pool:
         cuts = list(pool.map(one, plan))
     return {"why": why, "workers": workers, "frame_jobs_each": per_tile, "cuts": cuts,
             "elapsed_seconds": round(time.monotonic() - started, 3)}
@@ -1996,7 +2680,7 @@ def _run_tiles(args, plan: list[dict], *, view: str, scratch: Path, histories: l
 
 def _run_render(args, tile: dict | None = None) -> tuple[int, dict]:
     # The context joins cuts on errors too, before the caller can remove scratch.
-    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="whole-and-cuts") as overlap:
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="whole-and-cuts", **step_watch.pool_words()) as overlap:
         return _run_render_inner(args, tile, overlap)
 
 
@@ -2073,6 +2757,7 @@ def _run_render_inner(args, tile, overlap) -> tuple[int, dict]:
             raise RenderDoorError("--source-label needs 1-160 printable ASCII characters")
         if not engine_accepts(renderer_exe, "--source-label"):
             raise RenderDoorError(f"{renderer_exe} does not support --source-label")
+    wind_arrows = wind_arrow_arguments(args, renderer_exe)
     grid_label_asked = getattr(args, "grid_label", None)
     if grid_label_asked and compose is not None:
         raise RenderDoorError(
@@ -2103,9 +2788,13 @@ def _run_render_inner(args, tile, overlap) -> tuple[int, dict]:
         renderer_exe, getattr(args, "basemap_dir", None))
     renderer_env = renderer_environment(basemap_dir)
     cpu_threads = int(getattr(args, "cpu_threads", 0) or os.environ.get("RAYON_NUM_THREADS", "0")
-                      or len(os.sched_getaffinity(0)))
+                      or _affinity_cpus())
     renderer_env["RAYON_NUM_THREADS"] = str(cpu_threads)
     renderer_env["GPUWM_HISTORY_COMPRESSION_THREADS"] = str(cpu_threads)
+    # The import writes the parcel planes it computes (sbcape, sbcin, mlcape, mucape) beside each converted frame, and
+    # the column store written from the same frame takes them instead of lifting every column's parcels again (rw-wrfbatch
+    # write_parcel_sidecar, rw-soundings parcel_sidecar; a renderer or writer without them ignores the switch).
+    renderer_env.setdefault("RW_PARCEL_SIDECAR", "1")
     print(f"BASEMAP {basemap_dir}", flush=True)
     if compose is not None:
         compose = _require_file(
@@ -2155,6 +2844,14 @@ def _run_render_inner(args, tile, overlap) -> tuple[int, dict]:
             "can lead a filename on every platform the tree is copied to")
     window = str(getattr(args, "window", "mesh") or "mesh")
     convert_window = tile["window"] if tile else converter_window(window)
+    if tile is None and compose is None and window == "mesh":
+        # A mesh with separate fine regions: 'mesh' frames the largest, not one box over all of them and the sea
+        # between (woof.hex.fine_regions; render-anywhere item 4).
+        from .fine_regions import mesh_window
+
+        convert_window, regions_why = mesh_window(mesh)
+        if regions_why:
+            print(f"WINDOW mesh -> {convert_window}: {regions_why}", flush=True)
     view = checked_view(tile["view"] if tile else (getattr(args, "view", None) or default_view(window)))
     # The plot names the model from --model-label alone: --label is the
     # filenames' leading token (hex_x1.2621442), not a model name.
@@ -2167,24 +2864,48 @@ def _run_render_inner(args, tile, overlap) -> tuple[int, dict]:
         raise RenderDoorError(
             f"--size must be WIDTHxHEIGHT (e.g. 1200x900), got {args.size!r}"
         ) from None
+    if compose is not None or tile is not None:
+        beside = None
+    else:
+        beside = terrain_mesh(mesh, init)
+    if beside is not None:
+        print(f"TERRAIN {beside}: --mesh {mesh.name} carries no terrain (ter), so the converter reads the grid and "
+              "the terrain from the static beside it", flush=True)
+        mesh = beside
+        # The tiled cuts convert from the same file, and file their pictures under the grid's label.
+        args.mesh, args.label = str(beside), label
     if tile is None and window == "global" and compose is None:
         # The whole sphere at no more grid columns than its picture has pixels (global_picture_window).
         picture = global_picture_window(mesh, width)
         if picture is not None:
             convert_window = picture[0]
             print(f"GLOBAL picture grid {convert_window}: {picture[1]}", flush=True)
+    globe_meridian = (globe_central_meridian(mesh)
+                      if tile is None and compose is None and window.startswith("global") else None)
+    if globe_meridian is not None:
+        renderer_env = {**renderer_env, GLOBE_CENTRAL_MERIDIAN_ENV: f"{globe_meridian[0]:.2f}"}
+        print(f"GLOBAL centred on {globe_meridian[0]:.2f}: {globe_meridian[1]}", flush=True)
+    place = units_place(mesh) if UNITS_PLACE_ENV not in os.environ else None
+    if place is not None:
+        renderer_env = {**renderer_env, UNITS_PLACE_ENV: place}
+    renderer_env = {**renderer_env, **scale_environment(out_root, getattr(args, "simulation_start", None),
+                                                        globe=whole_sphere_window(window), env=renderer_env)}
 
     scratch.mkdir(parents=True, exist_ok=True)
     out_root.mkdir(parents=True, exist_ok=True)
     invocations: list[list[str]] = []
     # The start data's credit after this map's own source line, fitted to this canvas (SOURCE_CREDIT_ENV).
-    credit_theme = source_credit_theme(scratch, source_label, width, height)
+    credit = for_maps(init, histories or ())
+    credit_theme = source_credit_theme(scratch, source_label, width, height, credit)
     if credit_theme is not None:
         renderer_env = {**renderer_env, "RUSTWX_THEME": credit_theme}
 
     # The cache key includes each sub-area window, so final maps reuse its live frames.
     frame_cache = getattr(args, "frame_cache", None)
-    report, convert_invocation = convert_frames_cached(
+    history_sources = getattr(args, 'history_sources', None)
+    convert = convert_moving_frames if history_sources else convert_frames_cached
+    moving_options = {'sources': history_sources} if history_sources else {}
+    report, convert_invocation = convert(
         Path(frame_cache) / view if frame_cache else None,
         convert_exe, histories=histories, mesh=mesh, scratch=scratch,
         window=convert_window, field_set=args.field_set,
@@ -2192,14 +2913,14 @@ def _run_render_inner(args, tile, overlap) -> tuple[int, dict]:
         compose=compose, compose_base_only=compose_base_only, init=init, diagnostics=diagnostics,
         model_label=model_label, remap=remap, jobs=convert_jobs,
         explicit_jobs=tile is not None and engine_accepts(convert_exe, "--jobs"),
-        grid_label=convert_grid_label, env=renderer_env)
+        grid_label=convert_grid_label, env=renderer_env, **moving_options)
     grid_label = report.get("grid_label")
     # The delivered file names keep the MESH's token (hex128-8km) whatever the
     # headline says: the WOOF worker and every tree already delivered file
     # pictures by it.  A converter given --grid-label reports the mesh's own
     # label as mesh_grid_label; without it the two are the same label.
     file_grid_label = report["mesh_grid_label"] if "mesh_grid_label" in report else grid_label
-    invocations.append(convert_invocation)
+    invocations.extend(convert_invocation if history_sources else [convert_invocation])
     # Regional tiles: decided on the window the converter actually laid down (a derived window's
     # size is known only now), so a render files whole or tiled from its first picture on.
     tile_plan: list[dict] = []
@@ -2253,6 +2974,58 @@ def _run_render_inner(args, tile, overlap) -> tuple[int, dict]:
             f"{len(histories)} history files; the receipt does not cover "
             f"the request, so the render does not proceed."
         )
+
+    # The any-point column store (column_store.py) is written from the converted frames once the view's catalog
+    # import has ended (its parcel planes are then beside each frame, RW_PARCEL_SIDECAR), beside the render, not after
+    # it. THE COST THIS REMOVES (woof hex 0.7.6, 96 -> 3 km zoom globe, 9 Dec 2026): the 953 x 1360 context
+    # view's store took 30-58 s after its last picture, at the end of every hour's draw and of the run's last, and
+    # lifted the same parcels its import had lifted.
+    def write_column_store() -> tuple[dict, list]:
+        from .column_store import column_frames, write as write_columns
+        written: list = []
+        # The converted frames this pass rendered, wherever they are (its scratch, or the run's frame cache). A
+        # column needs the ground and the heights, so a frame without them (no --init: the converter takes the
+        # base geopotential from the init's zgrid alone) is not offered; with none left the store is not attempted
+        # and nothing is said, and the receipt names what would make one.
+        columned = column_frames(frames_meta)
+        column_grid = (global_column_window(mesh, convert_window)
+                       if columned and tile is None and whole_sphere_window(window) else None)
+        if column_grid is not None:
+            from .column_store import chosen, stored
+            if all(stored(Path(meta["output"]), out_root / view / "columns") is not None
+                   for meta in columned if Path(meta["output"]) in chosen([Path(m["output"]) for m in columned])):
+                # Every hour's store of the globe is written already (the live draws wrote them): the far-field grid
+                # is not converted again only to be kept. THE COST THIS REMOVES (woof hex 0.7.6 zoom globe, 9 Dec
+                # 2026): the products pass converted all 7 hours on the 0.88 degree grid, 6 s and 32 CPU s at the
+                # run's end, and kept every file.
+                column_grid = None
+        if column_grid is not None:
+            # The whole globe's store on the far field's own spacing (global_column_window, render-anywhere item 17).
+            print(f"COLUMNS global grid {column_grid[0]}: {column_grid[1]}", flush=True)
+            try:
+                coarse, coarse_invocation = convert_frames(
+                    convert_exe, histories=histories, mesh=mesh, scratch=Path(scratch) / "columns-grid",
+                    window=column_grid[0], field_set="full", simulation_start=args.simulation_start,
+                    nc_format=args.nc_format, init=init, model_label=model_label, remap=remap,
+                    jobs=convert_jobs, env=renderer_env)
+                written.append(coarse_invocation)
+                columned = column_frames(coarse.get("frames", [])) or columned
+            except HostBudgetDeferral:
+                raise   # deferred beside the forecast: the products pass writes this store as it always would
+            except (MpasPortError, OSError, ValueError) as error:
+                column_grid = (column_grid[0], f"not converted ({error}); the picture grid's store instead")
+                print(f"COLUMNS global grid {column_grid[1]}", flush=True)
+        if columned:
+            receipt = write_columns(sorted({Path(meta["output"]) for meta in columned}, key=lambda path: path.name),
+                                    out_root / view / "columns", field_set=args.field_set)
+            if column_grid is not None:
+                receipt["grid"] = {"window": column_grid[0], "why": column_grid[1]}
+        else:
+            receipt = {"files": 0, "skipped": "the frames carry no column heights (HGT, PHB): the "
+                                              "column store is written when --init is given"}
+        return receipt, written
+
+    column_future = None
 
     # Coverage gate: one real catalog per distinct absent-field signature.
     # Frames from one converter run differ only when the histories
@@ -2318,12 +3091,27 @@ def _run_render_inner(args, tile, overlap) -> tuple[int, dict]:
     overlays_path, graticule = None, None
     if frames_meta and engine_accepts(renderer_exe, "--overlays"):
         overlays_path, graticule = write_graticule_overlays(
-            Path(frames_meta[0]["output"]), scratch)
+            Path(frames_meta[0]["output"]), scratch,
+            central_meridian=globe_meridian[0] if globe_meridian else None)
     print(f"GRATICULE {graticule if graticule else 'none'}", flush=True)
     if getattr(args, "overlays", None):
         overlays_path = merge_overlays(overlays_path, Path(args.overlays), Path(scratch))
+    not_offered: dict[str, str] = {}
+
+    def offered_catalog(*a, **k):
+        # A standard set drops a member the installed renderer does not know and asks again (RendererLacksProduct).
+        while True:
+            try:
+                return list_catalog(*a, **{**k, "products": args.products})
+            except RendererLacksProduct as lack:
+                asked = [t.strip() for t in (args.products or "").split(",") if t.strip()]
+                if not getattr(args, "standard_set", False) or lack.slug not in asked or len(asked) < 2:
+                    raise
+                not_offered[lack.slug] = "not in this renderer's product list (the installed woof draws no such map)"
+                args.products = ",".join(t for t in asked if t != lack.slug)
+
     if leads is not None:
-        rows, catalog_summary, catalog_invocation = list_catalog(
+        rows, catalog_summary, catalog_invocation = offered_catalog(
             renderer_exe, series_outputs, scratch=scratch, heavy=args.heavy,
             store=Path(scratch) / f"store-{SERIES_TAG}",
             products=args.products, env=renderer_env, import_jobs=import_jobs, saved_import=saved_import)
@@ -2333,15 +3121,25 @@ def _run_render_inner(args, tile, overlap) -> tuple[int, dict]:
             absent = sorted({name for meta in frames_meta
                              for name in meta.get("absent_wrf_fields", [])})
             refuse_uncovered_products(args.products, rows, histories[0], absent)
+    # A frame's catalog call saves its import (--save-import) and that frame's render draws from it (--from-import).
+    # THE COST THIS REMOVES (woof hex 0.7.6, 96 -> 3 km zoom globe, 9 Dec 2026): the catalog imports the
+    # frame scoped to its product list, the render asks for that list less the products the catalog found unavailable
+    # (snowfall_window, the 2-5 km UH maps, 10m_wind_run_max), so its scope did not match the stored import and every
+    # render imported its frame a second time: 172-258 CPU s of a 1.3-1.6 M-point view's 175-275, about 2,200 CPU s
+    # of the run's live draws on 8 cores. Drawn from the saved import the render takes 10-17 CPU s, and every picture
+    # is the same bytes (core, context and global views of the zoom's f003, test host).
+    frame_imports: dict[int, Path | None] = {}
+    saves_import = engine_accepts(renderer_exe, "--save-import")
     for index, (meta, history) in enumerate(zip(frames_meta, histories)):
         if leads is not None:
             break
         signature = tuple(meta.get("absent_wrf_fields", []))
         if signature not in catalogs:
-            rows, catalog_summary, catalog_invocation = list_catalog(
+            frame_imports[index] = Path(scratch) / f"frame-import-{index:03d}.json" if saves_import else None
+            rows, catalog_summary, catalog_invocation = offered_catalog(
                 renderer_exe, Path(meta["output"]), scratch=scratch,
                 heavy=args.heavy, store=Path(scratch) / f"store-{index:03d}",
-                products=args.products, env=renderer_env)
+                products=args.products, env=renderer_env, saved_import=frame_imports[index])
             catalogs[signature] = rows
             invocations.append(catalog_invocation)
         if not getattr(args, "standard_set", False):
@@ -2349,8 +3147,14 @@ def _run_render_inner(args, tile, overlap) -> tuple[int, dict]:
                 args.products, catalogs[signature], history,
                 list(meta.get("absent_wrf_fields", [])))
 
+    if compose is None and tile is None and getattr(args, "columns", True):
+        column_future = ThreadPoolExecutor(max_workers=1, thread_name_prefix="columns",
+                                           **step_watch.pool_words()).submit(write_column_store)
     unavailable: dict[str, str] = {}
     products_effective = args.products
+    for token, reason in not_offered.items():
+        unavailable[token] = reason
+        print(f"UNAVAILABLE {token} {reason}", flush=True)
     if getattr(args, "standard_set", False):
         # A standard set is a GROUP the door owns, like the renderer's own
         # 'all': it expands to the members this history can draw, and every
@@ -2408,7 +3212,8 @@ def _run_render_inner(args, tile, overlap) -> tuple[int, dict]:
                     r, sk, f, invocation = render_frame(renderer_exe, series_outputs, scratch=scratch, index=0,
                         products=",".join(pending), frames=str(index), width=width, height=height,
                         heavy=args.heavy, env=renderer_env, tag=SERIES_TAG, import_jobs=import_jobs,
-                        source_label=source_label, overlays=overlays_path, saved_import=saved_import)
+                        source_label=source_label, overlays=overlays_path, saved_import=saved_import,
+                        wind_arrows=wind_arrows)
                     rendered.extend(r); skipped.extend(sk); failed.extend(f)
                     invocations.append(invocation)
         else:
@@ -2417,8 +3222,23 @@ def _run_render_inner(args, tile, overlap) -> tuple[int, dict]:
                 products=products_effective, frames=args.frames, width=width,
                 height=height, heavy=args.heavy, env=renderer_env, tag=SERIES_TAG,
                 import_jobs=import_jobs, source_label=source_label,
-                overlays=overlays_path, saved_import=saved_import)
+                overlays=overlays_path, saved_import=saved_import, wind_arrows=wind_arrows)
             invocations.append(invocation)
+            # The static maps the series call made only at its first frame, at every frame (static_each_frame).
+            rendered, skipped, failed = static_each_frame(
+                rendered, skipped, failed, series_outputs, frames_meta, args, invocations,
+                lambda index, slugs: render_frame(
+                    renderer_exe, series_outputs, scratch=scratch, index=0, products=",".join(slugs),
+                    frames=str(index), width=width, height=height, heavy=args.heavy, env=renderer_env,
+                    tag=SERIES_TAG, import_jobs=import_jobs, source_label=source_label,
+                    overlays=overlays_path, saved_import=saved_import, wind_arrows=wind_arrows),
+                lambda index, slug: place_path(
+                    out_root, view, slug, valid_day(frames_meta[index].get("valid_time")),
+                    product_file_name(label if getattr(args, "label", None) else grid_token(file_grid_label, ""),
+                                      file_view, slug,
+                                      lead_token(frames_meta[index].get("lead_seconds"),
+                                                 str(frames_meta[index]["output"]))),
+                    tile=tile_folder).is_file())
         by_lead = {lead: index for index, lead in enumerate(leads)}
         names = sorted(((str(path), index) for index, path in enumerate(series_outputs)),
                        key=lambda item: -len(item[0]))
@@ -2445,6 +3265,9 @@ def _run_render_inner(args, tile, overlap) -> tuple[int, dict]:
         for item in failed:
             series_parts[owner(item)][2].append(item)
     for index, (meta, history) in enumerate(zip(frames_meta, histories)):
+        output_leads = getattr(args, 'output_leads', None)
+        if output_leads is not None and meta.get('lead_seconds') not in output_leads:
+            continue  # earlier frames supply the window, but keep their original segment's maps
         frame = FrameResult(
             history=str(history),
             wrfout=str(meta["output"]),
@@ -2462,7 +3285,9 @@ def _run_render_inner(args, tile, overlap) -> tuple[int, dict]:
                 renderer_exe, Path(meta["output"]), scratch=scratch, index=index,
                 products=products_effective, frames=args.frames, width=width,
                 height=height, heavy=args.heavy, env=renderer_env,
-                source_label=source_label, overlays=overlays_path)
+                source_label=source_label, overlays=overlays_path, wind_arrows=wind_arrows,
+                saved_import=frame_imports.get(index) if frame_imports.get(index) and frame_imports[index].is_file()
+                else None)
             invocations.append(invocation)
             raw_out = Path(scratch) / f"raw-{index:03d}"
         if leads is not None:
@@ -2480,6 +3305,12 @@ def _run_render_inner(args, tile, overlap) -> tuple[int, dict]:
                                      frame.valid_day, name, tile=tile_folder)
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(png), str(destination))
+            # The renderer's small JPEG of this map (rustwx-render RUSTWX_THUMBS, experimental, off by default) goes with
+            # it under the map's placed name, <name>.thumb.jpg; the worker names it on the map's manifest image. None
+            # drawn: nothing here.
+            thumb = png.with_name(png.name[:-len(".png")] + ".thumb.jpg")
+            if png.name.endswith(".png") and destination.name.endswith(".png") and thumb.is_file():
+                shutil.move(str(thumb), str(destination.with_name(destination.name[:-len(".png")] + ".thumb.jpg")))
             placed = str(destination.relative_to(out_root)).replace(os.sep, "/")
             in_view = destination.relative_to(out_root / view).as_posix()
             try:
@@ -2516,6 +3347,8 @@ def _run_render_inner(args, tile, overlap) -> tuple[int, dict]:
         "model_label": model_label,
         "model_label_drawn": fitted_model_label(model_label),
         "source_label": source_label,
+        "wind_arrows": wind_arrows or None,
+        "source_credit": credit or None,
         "grid_label": grid_label,
         "mesh_grid_label": file_grid_label,
         "graticule": graticule,
@@ -2543,6 +3376,7 @@ def _run_render_inner(args, tile, overlap) -> tuple[int, dict]:
             "compose_base_only": compose_base_only,
             "composite": report.get("composite"),
             "diagnostics": report.get("diagnostics"),
+            "moving_sources": report.get("moving_sources"),
         },
         "tile": tile_folder,
         "catalog_summary": catalog_summary,
@@ -2586,12 +3420,10 @@ def _run_render_inner(args, tile, overlap) -> tuple[int, dict]:
         total_skipped = manifest["counts"]["skipped"]
         total_failed = manifest["counts"]["failed"]
         manifest["elapsed_seconds"] = round(time.monotonic() - started, 3)
-    if compose is None:
-        from .column_store import write as write_columns
-        # The converted frames this pass rendered, wherever they are (its scratch, or the run's frame cache).
-        manifest["columns"] = write_columns(sorted({Path(meta["output"]) for meta in frames_meta},
-                                                   key=lambda path: path.name),
-                                            out_root / view / "columns", field_set=args.field_set)
+    if column_future is not None:
+        # Started beside the import (write_column_store); its receipt and the coarse globe's conversion land here.
+        manifest["columns"], written = column_future.result()
+        invocations.extend(written)
     # A second run into the same delivered tree is legitimate (one full
     # catalog pass plus a restricted pass is the proof shape); its receipt
     # must not overwrite the first run's.  Each view keeps its receipts in
@@ -2610,6 +3442,12 @@ def _run_render_inner(args, tile, overlap) -> tuple[int, dict]:
         print(f"SCRATCH kept {scratch}", flush=True)
     print(f"DOOR rendered={total_rendered} skipped={total_skipped} "
           f"failed={total_failed} out={out_root}", flush=True)
+    from .column_store import missing_line
+    missing = missing_line(manifest.get("columns"))
+    if missing:
+        # The maps are filed; the hours without a sounding fail the door, named (column_store.write).
+        print(f"DOOR {missing}", flush=True)
+        return 1, manifest
     if total_rendered + total_preserved == 0:
         print("DOOR nothing rendered: every requested product was skipped "
               "or failed; see the manifest's frames[] for each reason",
@@ -2628,7 +3466,10 @@ def add_render_arguments(parser) -> None:
     parser.add_argument(
         "--mesh", default=None, metavar="FILE",
         help="the run's grid/static netCDF with cell coordinates. Required "
-             "unless --compose names it instead")
+             "unless --compose names it instead. Given a grid file (no ter) and no "
+             "--init, the door reads the grid and terrain from the static beside it "
+             "(<mesh>.static.nc or <mesh>.native.static.nc), for sea-level pressure "
+             "and the column store")
     parser.add_argument(
         "--init", default=None, metavar="FILE",
         help="the run's init netCDF (the file the forecast started from). "
@@ -2720,6 +3561,7 @@ def add_render_arguments(parser) -> None:
         "--source-label", default=None, metavar="TEXT",
         help="source credit printed on each picture (1-160 printable ASCII "
              "characters); default: WOOF-HEX-A and the version, where the renderer supports it")
+    add_wind_arrow_arguments(parser)
     parser.add_argument(
         "--grid-label", default=None, metavar="TEXT",
         help="the picture's headline grid name in place of the mesh's (e.g. "
@@ -2729,8 +3571,10 @@ def add_render_arguments(parser) -> None:
              "--grid-label; an older one keeps the mesh's headline and the door "
              "says so. File names keep the mesh's token. Not with --compose")
     parser.add_argument(
-        "--field-set", default="full", choices=("full", "surface"),
-        help="converter field set (default: full)")
+        "--field-set", default="full", choices=("full", "surface", "record"),
+        help="converter field set (default: full). record also carries every other 2-D plane of the history "
+             "under its own name (MPAS_<NAME>), drawn as var:wrf_mpas_<name>: the GFS v17 history stream "
+             "(gfs-sfcf.*.nc, woof.hex.gfs_history) is drawn this way")
     parser.add_argument(
         "--remap", default=REMAP_AUTO, choices=REMAP_CHOICES,
         help="how mesh fields reach the render grid. 'product' (the "

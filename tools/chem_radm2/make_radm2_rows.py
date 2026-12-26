@@ -22,6 +22,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "chem_ctrans"))
+from rows import gate as ctrans_gate  # noqa: E402
+
 args = [a for a in sys.argv[1:] if a != "--check"]
 CHECK = "--check" in sys.argv[1:]
 root = Path(args[0] if args else ".")
@@ -32,6 +35,12 @@ R, RS = "radm2", "radm2sorg"
 BOTH = [R, RS]
 EMIS, PHOT, WES, VERTMX = "emission.radm2", "photolysis.ftuv", "drydep.wesely", "mixing.vertmx"
 GAS, AER, AERDEP = "chem.radm2", "aerosol.sorgam", "drydep.sorgam"
+#: bio_emiss_opt = 1 (WRF's simple Guenther biogenics): the rows
+#: add_biogenics adds to (chem/module_emissions_anthropogenics.F:317-353,
+#: woof.core.chem_bioemi.ROWS).  The process acts only with bio_emiss_opt = 1.
+BIO = "emission.biogenic"
+BIO_ROWS = ("iso", "oli", "xyl", "olt", "ket", "ald", "hcho", "ora2", "no",
+            "hc3")
 EPSILC = 1.0e-16
 
 #: registry.chem:3929-3930 (package radm2 / radm2sorg), in package order.
@@ -135,9 +144,12 @@ EMIS_OF = {"so2": "e_so2", "co": "e_co", "no": "e_no", "no2": "e_no2",
            "no3ai": "e_no3i", "no3aj": "e_no3j", "naaj": "e_naaj", "naai": "e_naai"}
 #: The inventories emission.radm2 can read, the namelist's choice first
 #: (woof.namelist_chem FIRST_SOURCE_ONLY): EDGAR v8.1, then WOOF's synthetic
-#: fallback, which a run names in chem_sources by hand.
+#: fallback and the opt-in CAMS-REG-ANT, which a run names in chem_sources by
+#: hand.
 INVENTORIES = (("edgar-v81", "EDGAR v8.1 AP 2022 annual totals"),
-               ("synthetic-anthro", "WOOF's synthetic urban-plume fallback"))
+               ("synthetic-anthro", "WOOF's synthetic urban-plume fallback"),
+               ("cams-reg-ant", "CAMS-REG-ANT yearly totals (user-downloaded "
+                "from ECCAD; NOx as NO2-equivalent mass, BC and OC absent)"))
 
 
 def emissions(name):
@@ -177,6 +189,8 @@ def wesely_block(name):
 
 def gas_processes(name):
     out = [EMIS]
+    if name in BIO_ROWS:
+        out.append(BIO)
     if name == "o3":
         out.append(PHOT)
     out += [WES, VERTMX, GAS]
@@ -281,6 +295,9 @@ def join_shared(row):
 
 
 def dump(path, document):
+    # chem_conv_tr = 1 (convection.grell) acts on every WRF package row.
+    for row in document["rows"]:
+        ctrans_gate(row)
     text = json.dumps(document, indent=2) + "\n"
     if CHECK:
         if not path.exists() or path.read_text(encoding="utf-8") != text:

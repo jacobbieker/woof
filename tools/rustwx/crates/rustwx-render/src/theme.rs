@@ -42,7 +42,8 @@
 //!              "logo": "assets/wordmark-dark.png", "logo_height": 22,
 //!              "title": "{product_title}",
 //!              "caption": "valid {valid_time} | {mesh_or_grid} | {leg} | {note}",
-//!              "title_ink": "#e2edf0", "ink": "#94afb8"}
+//!              "title_ink": "#e2edf0", "ink": "#94afb8"},
+//!   "wind": {"arrows": "curved-quivers", "reference_kt": 40}
 //! }
 //! ```
 //!
@@ -63,6 +64,17 @@
 //! themes leave `footer` unset and draw no strip, which is what keeps every
 //! existing render byte-identical.
 //!
+//! `wind` chooses how a wind layer is drawn when the command did not: `arrows`
+//! is `barbs` (the renderer's own), `quivers` (straight arrows whose length is
+//! the speed, with a key inside the map frame) or `curved-quivers` (the same
+//! arrows bent along the flow through their point); `reference_kt` fixes the
+//! key arrow's speed, else each level has its own. Calm points (under
+//! 1 kt) draw no arrow. `rw_wrfbatch --barbs`, `--streamlines`, `--quivers`
+//! and `--curved-quivers` outrank it. It changes no ink, so a theme that only
+//! names `wind` is still `is_default`; unset, every wind layer is drawn as
+//! before. A renderer that reads it carries the bytes
+//! `rustwx.theme-wind-arrows.v1`; an older one refuses the key.
+//!
 //! Colours are `#rrggbb` or `#rrggbbaa`.  A malformed colour or an unknown
 //! key is a refusal that names the key: a theme is read once per process
 //! and a typo that silently kept the default would restyle nothing while
@@ -74,6 +86,12 @@
 //! `colormaps.levels` maps product names to explicit, strictly increasing
 //! physical boundaries in displayed units. It preserves the palette and leaves
 //! unnamed products unchanged. Use it for a common range across a sequence.
+//!
+//! `colormaps.ranges` maps product names to a fixed bar, `[low, high]` or
+//! `[low, high, step]`, and `colormaps.ladders` to a colour ladder, a
+//! built-in name (`nws-reflectivity`) or a ladder file relative to the theme
+//! file (format: `crate::ladder`).  Either outranks `products`/`levels` for
+//! the same name.  `rw_wrfbatch --range` and `--ladder` write these rows.
 //!
 //! `colormaps.products` keys are the field product names the renderer sees
 //! (canonical field keys for direct products, recipe slugs for derived ones);
@@ -216,6 +234,8 @@ pub struct RenderThemeFile {
     pub mesh: Option<MeshSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub footer: Option<FooterSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wind: Option<WindSpec>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -357,6 +377,14 @@ pub struct ColormapSpec {
     /// Explicit physical colour boundaries, in the product's displayed units.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub levels: BTreeMap<String, Vec<f64>>,
+    /// A fixed bar per product: `[low, high]` or `[low, high, step]`, in the
+    /// product's displayed units (`crate::ladder`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ranges: BTreeMap<String, Vec<f64>>,
+    /// A colour ladder per product: a built-in name (`nws-reflectivity`) or a
+    /// ladder file, relative to the theme file (`crate::ladder`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ladders: BTreeMap<String, String>,
 }
 
 /// Contour overlays a theme sets, keyed by contoured field (`mslp`).
@@ -397,6 +425,62 @@ pub struct MeshSpec {
     /// relaxation ring, or a masked column.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub empty: Option<String>,
+}
+
+/// `wind`: how a wind layer is drawn when its caller did not choose (rw_wrfbatch's `--barbs`, `--streamlines`,
+/// `--quivers` and `--curved-quivers` outrank it). Unset, every wind layer is drawn as before.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WindSpec {
+    /// `barbs` (the renderer's own), `quivers` (straight arrows whose length is the speed) or `curved-quivers` (the
+    /// same arrows bent along the flow through their point).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrows: Option<String>,
+    /// The key arrow's speed in knots; unset takes the wind level's own, the same on every hour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference_kt: Option<f64>,
+}
+
+/// A theme's `wind.arrows` when it asks for arrows: speed-scaled arrows in place of barbs on every wind layer whose
+/// caller did not choose the layer itself. `None` on a RenderTheme draws barbs, as before.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ThemeWindArrows {
+    /// Bend each arrow along the flow through its point.
+    pub curved: bool,
+    /// The key arrow's speed in knots; `None` takes the wind level's own, the same on every hour.
+    pub reference_kt: Option<f64>,
+}
+
+/// The theme wind-arrow marker in a built renderer. A site worker writes `wind.arrows` into a run's theme only where
+/// the renderer carries it: an older renderer refuses the whole theme file (`deny_unknown_fields`), and with it every
+/// map of the run.
+static THEME_WIND_ARROWS_MARKER: [u8; 27] = *b"rustwx.theme-wind-arrows.v1";
+
+/// A theme file's `wind` as the renderer draws it: `None` for barbs (unset, or `arrows: barbs`). A name the renderer
+/// does not draw, or a key speed that is not a speed, is refused rather than drawn as barbs unseen.
+fn theme_wind_arrows(spec: Option<&WindSpec>) -> Result<Option<ThemeWindArrows>, String> {
+    std::hint::black_box(THEME_WIND_ARROWS_MARKER.as_ptr());
+    let Some(spec) = spec else {
+        return Ok(None);
+    };
+    let curved = match spec.arrows.as_deref().map(str::trim) {
+        None | Some("barbs") => None,
+        Some("quivers") => Some(false),
+        Some("curved-quivers") => Some(true),
+        Some(other) => {
+            return Err(format!("wind.arrows {other:?} is not one of barbs, quivers, curved-quivers"));
+        }
+    };
+    match (curved, spec.reference_kt) {
+        (_, Some(kt)) if !(kt.is_finite() && kt > 0.0) => {
+            Err(format!("wind.reference_kt {kt} is not a speed above 0 kt"))
+        }
+        (None, Some(_)) => {
+            Err("wind.reference_kt sets the key of wind.arrows quivers or curved-quivers; name one of them".into())
+        }
+        (None, None) => Ok(None),
+        (Some(curved), reference_kt) => Ok(Some(ThemeWindArrows { curved, reference_kt })),
+    }
 }
 
 /// The strip drawn under the finished frame.
@@ -692,6 +776,10 @@ pub struct RenderTheme {
     pub diverging: Vec<Rgba>,
     pub products: BTreeMap<String, Vec<Rgba>>,
     pub levels: BTreeMap<String, Vec<f64>>,
+    /// `colormaps.ranges` (or `rw_wrfbatch --range`): a fixed bar per product.
+    pub ranges: BTreeMap<String, crate::ladder::ValueRange>,
+    /// `colormaps.ladders` (or `rw_wrfbatch --ladder`): a colour ladder per product.
+    pub ladders: BTreeMap<String, crate::ladder::ColorLadder>,
     /// `contours.*`: per-field contour levels, major interval and smoothing.
     pub contours: ContourSpec,
     /// The right-hand subtitle drawn in place of the derived provenance
@@ -708,6 +796,9 @@ pub struct RenderTheme {
     pub mesh: MeshTheme,
     /// The strip under the frame.  `None` -- both built-ins -- draws none.
     pub footer: Option<FooterTheme>,
+    /// `wind.arrows`: arrows in place of barbs on every wind layer whose caller did not choose it. Not part of the
+    /// look (`is_default` ignores it): it changes what a wind layer is, not how the map is inked.
+    pub wind_arrows: Option<ThemeWindArrows>,
 }
 
 impl RenderTheme {
@@ -763,7 +854,7 @@ impl RenderTheme {
     ///
     /// THE BREAKAGE THIS PREVENTS: WOOF draws every map with woof-light, whose
     /// 10 m wind scale stops at 60 kt and whose isobars stop at 960 hPa, so a
-    /// typhoon core (WOOF owner canary run_303354e41cb59dc8, Typhoon In-fa,
+    /// typhoon core (WOOF owner a trial run, Typhoon In-fa,
     /// 942 hPa, 1 km core grid, 2026-10-27) was one colour inside a blank
     /// 960 hPa ring.  WOOF's worker names this theme for a tropical cyclone run.
     fn woof_light_tc_theme_file() -> RenderThemeFile {
@@ -866,6 +957,8 @@ impl RenderTheme {
                 ],
                 products: BTreeMap::new(),
                 levels: BTreeMap::new(),
+                ranges: BTreeMap::new(),
+                ladders: BTreeMap::new(),
             }),
             contours: None,
             // The hairline and the empty-cell fill from the dark surface's
@@ -879,6 +972,7 @@ impl RenderTheme {
                 empty: Some("#12191c".into()),
             }),
             footer: None,
+            wind: None,
         }
     }
 
@@ -1059,6 +1153,18 @@ impl RenderTheme {
                 return Err(format!("colormaps.levels.{slug}: need 2..4096 finite, strictly increasing boundaries"));
             }
         }
+        let mut ranges = BTreeMap::new();
+        for (slug, values) in &colormaps.ranges {
+            let range = crate::ladder::ValueRange::from_values(values)
+                .map_err(|err| format!("colormaps.ranges.{slug}: {err}"))?;
+            ranges.insert(slug.clone(), range);
+        }
+        let mut ladders = BTreeMap::new();
+        for (slug, spec) in &colormaps.ladders {
+            let ladder = crate::ladder::ColorLadder::resolve(spec, base)
+                .map_err(|err| format!("colormaps.ladders.{slug}: {err}"))?;
+            ladders.insert(slug.clone(), ladder);
+        }
         let contours = file.contours.clone().unwrap_or_default();
         for (field, levels) in &contours.levels {
             if levels.is_empty() || levels.len() > 4096
@@ -1151,6 +1257,8 @@ impl RenderTheme {
             }
         };
 
+        let wind_arrows = theme_wind_arrows(file.wind.as_ref())?;
+
         Ok(Self {
             name: file.name.clone().unwrap_or_else(|| "default".to_string()),
             canvas,
@@ -1174,12 +1282,15 @@ impl RenderTheme {
             diverging,
             products,
             levels: colormaps.levels.clone(),
+            ranges,
+            ladders,
             contours,
             source_label,
             model_label,
             source: None,
             mesh,
             footer,
+            wind_arrows,
         })
     }
 
@@ -1193,6 +1304,8 @@ impl RenderTheme {
             && self.diverging.is_empty()
             && self.products.is_empty()
             && self.levels.is_empty()
+            && self.ranges.is_empty()
+            && self.ladders.is_empty()
             && self.contours == ContourSpec::default()
             && self.source_label.is_none()
             && self.model_label.is_none()
@@ -1255,6 +1368,17 @@ impl RenderTheme {
         scale: &ColorScale,
     ) -> Option<ColorScale> {
         let ProductKey::Named(name) = product;
+        // A user's range or ladder outranks the theme's own colours for the
+        // same product: it is the more specific ask.
+        let range = self.ranges.get(name);
+        let ladder = self.ladders.get(name);
+        if range.is_some() || ladder.is_some() {
+            return Some(ColorScale::Discrete(crate::ladder::apply_override(
+                &scale.resolved_discrete(),
+                range,
+                ladder,
+            )));
+        }
         let anchors = self.products.get(name);
         let levels = self.levels.get(name);
         if anchors.is_none() && levels.is_none() {
@@ -1283,7 +1407,59 @@ impl RenderTheme {
     /// `product`: its scale is drawn as listed bands, not a smooth ramp.
     pub fn product_has_banded_scale(&self, product: &ProductKey) -> bool {
         let ProductKey::Named(name) = product;
-        self.products.contains_key(name) && self.levels.contains_key(name)
+        self.ladders.contains_key(name)
+            || (self.products.contains_key(name) && self.levels.contains_key(name))
+    }
+
+    /// Set a fixed bar for `product` (`rw_wrfbatch --range`).
+    pub fn set_range(&mut self, product: &str, range: crate::ladder::ValueRange) {
+        self.ranges.insert(product.to_string(), range);
+    }
+
+    /// Set a colour ladder for `product` (`rw_wrfbatch --ladder`).
+    pub fn set_ladder(&mut self, product: &str, ladder: crate::ladder::ColorLadder) {
+        self.ladders.insert(product.to_string(), ladder);
+    }
+
+    /// Every product name a colour override (range, ladder, colours or
+    /// levels) is keyed by.
+    pub fn scale_override_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .ranges
+            .keys()
+            .chain(self.ladders.keys())
+            .chain(self.products.keys())
+            .chain(self.levels.keys())
+            .cloned()
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    /// Give `alias` the colour overrides `name` has, where `alias` has none
+    /// of its own.  A product's slug (`1km_reflectivity`, what a user types)
+    /// and the field name the renderer keys its scale by
+    /// (`radar_reflectivity_1km_agl`) differ for direct products; the caller
+    /// that knows the recipe table joins them here.
+    pub fn alias_scale_overrides(&mut self, name: &str, alias: &str) {
+        if name == alias {
+            return;
+        }
+        if let Some(value) = self.ranges.get(name).copied() {
+            self.ranges.entry(alias.to_string()).or_insert(value);
+        }
+        if let Some(value) = self.ladders.get(name).cloned() {
+            self.ladders.entry(alias.to_string()).or_insert(value);
+        }
+        if !self.products.contains_key(alias) && !self.levels.contains_key(alias) {
+            if let Some(value) = self.products.get(name).cloned() {
+                self.products.insert(alias.to_string(), value);
+            }
+            if let Some(value) = self.levels.get(name).cloned() {
+                self.levels.insert(alias.to_string(), value);
+            }
+        }
     }
 
     /// Install the theme's fonts into the text engine (before the first
@@ -1584,7 +1760,7 @@ mod tests {
 
     #[test]
     fn woof_light_tc_is_the_woof_look_with_the_tc_ladders_and_isobars() {
-        // WOOF owner canary run_303354e41cb59dc8 (Typhoon In-fa, 942 hPa): woof-light's
+        // WOOF owner a trial run (Typhoon In-fa, 942 hPa): woof-light's
         // 60 kt wind scale and 960 hPa isobar floor drew the core as one colour.
         let woof = RenderTheme::builtin("woof-light").expect("built in");
         let tc = RenderTheme::builtin("tc").expect("built in");
@@ -1907,5 +2083,73 @@ mod explicit_level_tests {
             let spec = RenderThemeFile::from_json(&format!("{{\"colormaps\":{{\"levels\":{{\"wind\":{levels}}}}}}}")).unwrap();
             assert!(RenderTheme::from_file_spec(&spec, None).is_err());
         }
+    }
+}
+
+#[cfg(test)]
+mod wind_arrow_tests {
+    use super::*;
+
+    fn arrows(json: &str) -> Result<Option<ThemeWindArrows>, String> {
+        let file = RenderThemeFile::from_json(json).map_err(|err| err.to_string())?;
+        RenderTheme::from_file_spec(&file, None).map(|theme| theme.wind_arrows)
+    }
+
+    /// A theme asks for arrows by name, with or without a key speed; no `wind`, or `barbs`, is barbs as before.
+    #[test]
+    fn a_theme_names_its_wind_arrows() {
+        assert_eq!(arrows("{}"), Ok(None));
+        assert_eq!(arrows(r#"{"wind":{}}"#), Ok(None));
+        assert_eq!(arrows(r#"{"wind":{"arrows":"barbs"}}"#), Ok(None));
+        assert_eq!(arrows(r#"{"wind":{"arrows":"quivers"}}"#), Ok(Some(ThemeWindArrows { curved: false, reference_kt: None })));
+        assert_eq!(
+            arrows(r#"{"wind":{"arrows":"curved-quivers","reference_kt":40}}"#),
+            Ok(Some(ThemeWindArrows { curved: true, reference_kt: Some(40.0) }))
+        );
+    }
+
+    /// A name the renderer does not draw, a key with no arrows, a key that is not a speed and an unknown key are
+    /// refused: the map would otherwise carry barbs where the theme asked for something else.
+    #[test]
+    fn a_theme_wind_the_renderer_cannot_draw_is_refused() {
+        for json in [
+            r#"{"wind":{"arrows":"streamlines"}}"#,
+            r#"{"wind":{"reference_kt":40}}"#,
+            r#"{"wind":{"arrows":"barbs","reference_kt":40}}"#,
+            r#"{"wind":{"arrows":"quivers","reference_kt":0}}"#,
+            r#"{"wind":{"arrows":"quivers","reference_kt":-10}}"#,
+            r#"{"wind":{"arrows":"quivers","speed":40}}"#,
+        ] {
+            assert!(arrows(json).is_err(), "{json} was not refused");
+        }
+    }
+
+    /// A run's theme extends woof-light with its own wind: the look is woof-light's, unchanged, and only the arrows
+    /// are added (the worker's theme file: {"extends": "woof-light", "text": ..., "wind": ...}).
+    #[test]
+    fn wind_arrows_extend_a_look_without_changing_it() {
+        let plain = RenderTheme::from_file_spec(&RenderThemeFile::from_json(r#"{"extends":"woof-light"}"#).unwrap(), None)
+            .unwrap();
+        let with = RenderTheme::from_file_spec(
+            &RenderThemeFile::from_json(r#"{"extends":"woof-light","wind":{"arrows":"curved-quivers"}}"#).unwrap(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(with.wind_arrows, Some(ThemeWindArrows { curved: true, reference_kt: None }));
+        assert_eq!(RenderTheme { wind_arrows: None, ..with.clone() }, plain);
+        assert!(RenderTheme::builtin("woof-light").unwrap().wind_arrows.is_none());
+        let only = RenderTheme::from_file_spec(&RenderThemeFile::from_json(r#"{"wind":{"arrows":"quivers"}}"#).unwrap(), None)
+            .unwrap();
+        let empty = RenderTheme::from_file_spec(&RenderThemeFile::from_json("{}").unwrap(), None).unwrap();
+        assert_eq!(RenderTheme { wind_arrows: None, ..only.clone() }, empty, "wind arrows alone change no ink");
+        assert_eq!(only.is_default(), empty.is_default());
+        assert!(RenderTheme { wind_arrows: Some(ThemeWindArrows { curved: true, reference_kt: None }), ..RenderTheme::default_theme() }
+            .is_default());
+    }
+
+    #[test]
+    fn the_built_renderer_carries_the_theme_wind_arrows_marker() {
+        assert_eq!(&THEME_WIND_ARROWS_MARKER, b"rustwx.theme-wind-arrows.v1");
+        assert_eq!(theme_wind_arrows(None), Ok(None));
     }
 }

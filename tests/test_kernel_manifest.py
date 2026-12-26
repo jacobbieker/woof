@@ -120,6 +120,39 @@ EXPECTED_SITE_COUNT = 30
 #: anywhere else fails the census below until it is either made a site or
 #: explained here.
 RAWMODULE_CONSTRUCTORS_OUTSIDE_THE_MANIFEST = {
+    "woof/core/gfs_v17_ocean_coupler.py": (
+        "the opt-in coupled ocean's one RawKernel (WOOF_GFS_V17_OCEAN_GRID, experimental): a binary64 sparse matrix-vector product in a fixed summation order that remaps fluxes and surface fields between the mesh and the tripolar ocean, with default options and no defines; it runs only in a coupled run and its books are checked by tests/test_gfs_v17_ocean_couple.py"),
+    "woof/globe/ocean_dyn/exchange.py": (
+        "the globe ocean exchange subset's one RawKernel: a binary64 compressed-sparse-row matrix-vector product in a fixed per-row summation order that remaps fluxes between the atmosphere cells and the tripolar ocean, with default options and no defines; it runs only in a coupled ocean run and its words are checked against the captured oracle by tests/test_globe_exchange_oracle.py"),
+    "woof/ad/gfs_v17/radiation/twin.py": (
+        "the gfs_v17 derivative twins' own compile site (experimental, opt-in): tangent-linear and adjoint kernels generated from or pinned to the forward source they differentiate, run only by `woof adjoint-test --suite gfs_v17` and the column gates; no forecast imports it and it computes no forecast field"),
+    "woof/ad/gfs_v17/radiation/step.py": (
+        "the gfs_v17 radiation step twin's own compile site (experimental, opt-in): the forward's gfs_radiation_inputs.cu with its real type set to a dual number, one substitution in the forward's own text, for the tangent of the surface albedo and emissivity, the aerosol interpolation and the aerosol optics; run only by `woof adjoint-test --suite gfs_v17` and the column gates; no forecast imports it and it computes no forecast field"),
+    "woof/ad/gfs_v17/analytical/rrtmgp_ad_fast.py": (
+        "the gfs_v17 RRTMGP fast derivative twin's own compile sites (experimental, opt-in): the SHA-pinned forward gfs_rrtmgp.cu compiled with pure-FP32 and df32 real types for the forward, tangent-linear and adjoint modules; run only by `woof adjoint-test --suite gfs_v17` and the column gates; no forecast imports it and it computes no forecast field"),
+    "woof/ad/gfs_v17/analytical/samf_ad_fast.py": (
+        "the gfs_v17 SAMF fast derivative twin's loader (experimental, opt-in): RawModule(path=) opens the cubin nvcc built from the generated samf chain and cnvc90 twin headers, so there is no source or option tuple at the call; run only by `woof adjoint-test --suite gfs_v17` and the column gates; no forecast imports it and it computes no forecast field"),
+    "woof/ad/gfs_v17/analytical/tempo325_ad_fast.py": (
+        "the gfs_v17 TEMPO 3.2.5 fast derivative twin's own compile site (experimental, opt-in): pure-FP32 tangent-linear and adjoint generated from the SHA-pinned tempo325 headers; run only by `woof adjoint-test --suite gfs_v17` and the column gates; no forecast imports it and it computes no forecast field"),
+    "woof/ad/gfsv17/noahmp_fast.py": (
+        "the gfs_v17 Noah-MP fast derivative twin's own compile site (experimental, opt-in): the generator-emitted, forward-pinned Noah-MP tangent-linear and adjoint units built pure-FP32; run only by `woof adjoint-test --suite gfs_v17` and the column gates; no forecast imports it and it computes no forecast field"),
+    "woof/ad/gfsv17_drag_photochem/drag_fast.py": (
+        "the gfs_v17 drag fast derivative twin's own compile site (experimental, opt-in): the generator-emitted ugwpv1_gsldrag tangent-linear and adjoint units built pure-FP32; run only by `woof adjoint-test --suite gfs_v17` and the column gates; no forecast imports it and it computes no forecast field"),
+    "woof/ad/gfsv17_drag_photochem/photochem.py": (
+        "the gfs_v17 photochemistry derivative twin's fast compile site (experimental, opt-in): the generated gfs_photochem_fast_f32.cu tangent-linear and adjoint unit; run only by `woof adjoint-test --suite gfs_v17` and the column gates; no forecast imports it and it computes no forecast field"),
+    "woof/gfs_v17_start.py": (
+        "the opt-in GFS v17 start's two cached loaders (experimental): each records its module at the compile and records the cached module again on a cache hit, so the process manifest still lists it after reset_kernel_manifest; audit_source pairs one record with one compile per function and cannot read the second, cache-hit record, so the site is named here with its recording intact rather than restructured at the release freeze"),
+    "woof/ad/gfsv17/surface.py": (
+        "the gfs_v17 derivative twins' own compile site (experimental, opt-in): tangent-linear and adjoint kernels generated from or pinned to the forward source they differentiate, run only by `woof adjoint-test --suite gfs_v17` and the column gates; no forecast imports it and it computes no forecast field"),
+    "woof/ad/samf_twin.py": (
+        "the gfs_v17 derivative twins' own compile site (experimental, opt-in): tangent-linear and adjoint kernels generated from or pinned to the forward source they differentiate, run only by `woof adjoint-test --suite gfs_v17` and the column gates; no forecast imports it and it computes no forecast field"),
+    "woof/ad/tempo_gfs/runtime.py": (
+        "the gfs_v17 derivative twins' own compile site (experimental, opt-in): tangent-linear and adjoint kernels generated from or pinned to the forward source they differentiate, run only by `woof adjoint-test --suite gfs_v17` and the column gates; no forecast imports it and it computes no forecast field"),
+    "woof/core/deferred_device_checks.py": (
+        "any_set's one RawKernel: an integer test of a guard's bool mask that ORs a single flag word, with "
+        "default options and no defines; it does no floating arithmetic and computes no forecast field (the "
+        "radiation guards read it instead of a CUB reduction that CuPy compiles per array-length class; "
+        "tests/test_radiation_guard_any_set.py)"),
     "woof/ensemble/device_digest.py": (
         "an integer XXH64 tree checksum over an ensemble member bank's bytes "
         "for integrity receipts; it does no floating arithmetic, computes no "
@@ -143,6 +176,12 @@ RAWMODULE_CONSTRUCTORS_OUTSIDE_THE_MANIFEST = {
         "([output] hub_wind); it reads finished state, writes 2-D output "
         "planes only and is held word for word to its NumPy mirror by "
         "tests/test_hub_wind_diag.py; not a forecast translation unit"),
+    "woof/core/level_wind_diag.py": (
+        "the per-level interval-mean wind diagnostic's one-kernel unit "
+        "([output] level_wind_mean); it reads finished state, writes its own "
+        "output volumes only and is held word for word to its NumPy mirror "
+        "by tests/test_level_wind_diag_gpu.py; not a forecast translation "
+        "unit"),
     "woof/core/health_ledger.py": (
         "two one-thread health-bookkeeping kernels (fold a validator's flag "
         "words into one ledger word; OR a status word into an ordered ledger "
@@ -208,6 +247,12 @@ RAWMODULE_CONSTRUCTORS_OUTSIDE_THE_MANIFEST = {
         "compiled on first use; they run only under the woof var "
         "door, never in a forecast step, record nothing and are graded word "
         "for word against WRFDA 4.7.1 instead (tests/test_var_transforms_gpu.py)"),
+    "woof/da/var/radiance_device.py": (
+        "the variational radiance operator's device route (the host route's "
+        "arithmetic operation for operation, compiled without contraction), "
+        "one RawModule compiled on first use; it runs only in the woof var "
+        "door's data-assimilation analysis, never in a forecast step, records "
+        "nothing and is graded against the host route instead"),
     "woof/da/radar_tten.py": (
         "the research data-assimilation line's radar latent heating, one "
         "RawKernel per entry point compiled on first use: the builder runs "
@@ -583,7 +628,9 @@ def test_option_tuples_are_per_site_and_not_one_global_flags_string():
     # the site's own -fmad=false is that tuple's literal start.
     assert nest == ["options"]
     assert 'options = ("-std=c++17", "-fmad=false")' in _site_text("woof/core/nest_interp.py")
-    assert shortwave == ["('-std=c++17', '--ftz=false')"]
+    # The ordinary module and, since 3.0.12, GPUWM_RRTMG_FAST's module assembled from it
+    # (CudaSW._fast) compile with the same tuple, each recording it.
+    assert shortwave == ["('-std=c++17', '--ftz=false')"] * 2
     assert nest != shortwave
     flattened = [option for options in recorded.values() for option in options]
     assert len(set(flattened)) > 1, (
@@ -733,6 +780,11 @@ def test_gpu_a_compiled_module_records_the_source_the_test_rebuilds():
     # The loader is lru_cached, so an earlier test in this process may already
     # hold the module; the record only fires on a real compile.
     load_module.cache_clear()
+    # diff6 compiles through the diffusion loader and its compile site, whose own caches an earlier file in this
+    # process may hold (R6 card1-shards-9 at 4dbc87df93: tests/test_diff6_wrf471_parity.py ran first).
+    from woof.core.kernels import _load_diffusion_module, compile_diffusion_source
+    _load_diffusion_module.cache_clear()
+    compile_diffusion_source.cache_clear()
     load_module("diff6")
     entry = kernel_manifest()["woof.core.kernels:diff6"]
     expected = hashlib.sha256(

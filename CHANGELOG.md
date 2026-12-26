@@ -1,5 +1,1386 @@
 # Changelog
 
+## 1.2.10 (2026-12-20)
+
+WOOF 1.2.10 moves to newer engines, gpuwm 3.0.18 (1.2.9 carried 3.0.14) and
+gpuwm-hex 0.7.13 (1.2.9 carried 0.7.6), and fixes the maps named below.
+**Most default forecasts differ from 1.2.9's**: the first list says which, and
+why. `recast-woof-data` changes in nothing but its version. WOOF-RDA's method
+is 1.2.9's; its analyses can differ because the hex engine under it is newer.
+The GPU extras hold CuPy below 14.3 until the `woof hex` kernel packs serve it.
+The engines' own release pages list more:
+[gpuwm 3.0.18](https://github.com/recastsystems/arwen/releases/tag/v3.0.18),
+[gpuwm-hex 0.7.13](https://github.com/recastsystems/gpuwm-hex/releases/tag/v0.7.13).
+
+Default forecasts that change, WOOF-ArWen:
+
+- **The MYNN boundary layer** (`bl_pbl_physics = 5`, the HRRR recipes' scheme) counts the heat of its moisture repair
+  once. Where mixing leaves negative cloud water or ice, the repair fills it from the layer's vapour, and WRF 4.6.1
+  counts the latent heat of that fill twice. Every default MYNN run changes a little. `mynn_fill_heat_once = false`
+  keeps WRF's arithmetic.
+- **MYNN in the HRRR recipes** (`bl_mynn_version = "gsd_41"`) keeps the column's water. It lost 30 percent of the
+  surface evaporation in a 2 h run. `mynn_column_mass = false` keeps the old arithmetic.
+- **HRRR starts** keep HRRR's own lowest levels: the three lowest were up to 0.82 K too cool over land (median). They
+  also carry HRRR's vertical velocity and its cloud, ice and rain numbers in place of zeros; the download grows 8 to
+  16 percent (`woof fetch --native-extras none` leaves them out).
+- **HRRR starts' soil** can change: default fetches no longer download the BNU soil pair, whose licence no one states.
+  A nest finer than 3 km builds its soil on SoilGrids.
+- A hand-written HRRR configuration with RUC land and no `ruc_snow` takes HRRR's snow scheme (`ruc_snow = "wrf_45"`).
+- RUC land keeps the water a full canopy sheds over snow; WRF's RUC lost 19.5 percent of one 20 s step's rain.
+- HRRR's surface layer solves for its stability where the search gave up; there the heat flux jumped by 81 W/m2.
+- **TEMPO** no longer freezes out winter stratus: in a 3 km start from HRRR, cloud ice grew from 0.0024 to 0.220 kg m-2
+  in 30 minutes, and now reaches 0.0029. Its starts and boundaries give every ice and rain mass a number.
+- **Thompson** (`mp_physics` 8, 28 and 38) no longer creates water: a 3 km convective run made water equal to about 1.5
+  percent of its rain. `WOOF_THOMPSON_CLOSED=0` keeps WRF's limiter.
+- NSSL two-moment applies the minimum graupel intercept WRF applies. Very dilute graupel gave false weak echo.
+- **A lake the lake analysis has frozen runs as ice.** The Great Lakes analysis (NOAA GLSEA) is bound by default at a
+  start from met_em, HRRR, RRFS, GFS or ERA5 input and in `woof downscale`. Its ice was read after the land, water and
+  ice categories were set, so a frozen lake ran as open water. In a 3 km start of 15 Feb 2014, 15,886 lake cells showed
+  ice and ran as water; none do now, and an hour in the mean skin of the 15,681 cells that run as ice is 266.2 K in
+  place of 273.2. A lake at least half frozen runs as ice (2 percent with `fractional_seaice = 1`), any other as open
+  water, also where the input had ice. `--lake-state forcing` is unchanged.
+- **RTE-RRTMGP, the default radiation, has one longwave solve.** A whole domain under `woof run`, and every domain of a
+  nested tree, now run the solve of a tiled run and of `woof go`, so their output changes by a rounding. Whole and
+  tiled runs compared since, with no history variable differing: a 3 km Great Lakes start (294 x 296 x 49) and an HRRR
+  start with the HRRR suite, 6 h each. The radiation call of the whole domain is also shorter at that size, 136 ms in
+  place of 172 by night and 371 in place of 408 by day (a 16 GB card of compute capability 12.0). Tiled runs, `woof go`
+  and legacy RRTMG are unchanged.
+- **Starts from ECMWF (IFS, ENS, AIFS, ERA5) read ECMWF's soil water against ECMWF's own soil class.** The class was
+  guessed from the run's own soil texture, and wet soil could start saturated: on a 1 km Gulf Coast start (19 Dec 2026,
+  RUC) the top level of 1,603 of 10,083 land cells did. None does now, and the mean top level starts at 0.283 in place
+  of 0.343. Mean 2 m temperature and dew point errors against stations, before and after, one day each: New Mexico (26
+  stations) -1.4 to -0.5 F and +0.3 to -2.2 F; central France (45) +0.3 to -0.2 F and -2.6 to -1.7 F; Iowa and Illinois
+  (62) +4.2 to +4.5 F and -3.2 to -3.6 F; the Gulf Coast (13) -4.9 to -5.0 F and +6.5 to +6.7 F. The cold Gulf Coast
+  afternoon is therefore not cured. Starts from GFS, HRRR and RRFS convert as before, and so does a RUC run over the US
+  that takes HRRR's soil.
+- **Starts from ECMWF open data (IFS, its 0.1 degree feed, ENS), AIFS, GEFS and its reforecast, GDAS, AIGFS, AIGEFS and
+  20CRv3 (NetCDF) carry the snow on the ground.** It was not read, so a winter start from them began on bare ground;
+  only over the contiguous US an observed snow analysis (SNODAS) covered it. GDAS, AIGFS, AIGEFS and 20CRv3 starts take
+  their sea ice too, which had run as open water. AIFS takes the GFS analysis's snow. Snow from the ECMWF feeds and
+  AIFS is placed by height, so one glacier point no longer covers the valleys round it. NCEP's snow water, in HAFS and
+  Earth-2 starts too, is doubled as in a GFS start and in WPS. A start without snow or sea ice says so.
+- **The HRRR suite runs HRRR's snow scheme in RUC land from every start** (`ruc_snow = "wrf_45"`); only a start from
+  HRRR had it. WRF 4.6.1's scheme, which it ran from other starts, cools a cell with thin melting snow too much. `woof
+  domain`, `woof physics-catalog --into` and a `woof downscale` child write the setting. A stated value, other suites,
+  imported namelists and files written before are kept, and `ruc_snow = "wrf_461"` brings the old scheme back. Mean
+  absolute error of 2 m temperature at 18Z and 00Z, in 3 km cases of 19 Dec 2026 12Z: southern Quebec and Ontario from
+  the IFS (62 stations) 1.60 and 4.36 F with no snow in the start, 1.43 and 4.29 with it, 1.25 and 3.29 with it and
+  HRRR's scheme; southern Norway and Sweden from the IFS (49 stations) 2.29 and 1.74 F, then 2.76 and 2.25, then 2.53
+  and 1.98. There the forecast with snow is still the worse one. From GFS in Norway and Sweden, HRRR's scheme took 3.90
+  and 3.03 F to 3.20 and 2.41. The two starts from the IFS hold 79 and 77 percent of the observed snow cover, in place
+  of 3 and none.
+- CAM shortwave (`ra_sw_physics = 3`) gives cloud WRF's optics in every solar band, and evaluates the layers that could
+  give one column thousands of W/m2 too much sunlight in double precision. Every forecast with it and cloud changes.
+- The outer boundary lets the source's cloud and snow in, which changes runs near their edges: one 3 km domain got 10
+  percent of HRRR's cloud water there, and now 60. `lbc_hydrometeor_envelope_km = 0` keeps the old boundary.
+- RRFS starts carry RRFS's cloud water, cloud ice, rain, snow and graupel; they carried none.
+- Implicit vertical advection (`zadvect_implicit = 1`, in the HRRR recipes) keeps the vapour it moves.
+- After a health recovery the time step goes back up, in four steps after 30 minutes of model time. A recovered run
+  held the halved step to its end.
+- A run with a nest to be born (`spawn`, `--storm-nests`) follows its outer boundary; 2 m temperature was up to 1.5 K
+  off after 23 minutes.
+- An offline child of a fixed-step `woof run --met-em` or `woof go --met-em` is fed from a perimeter strip.
+  `--parent-strip off` returns to the parent's frames.
+
+Default forecasts that change, WOOF-HEX-A:
+
+- GFS v17 (`gfs_v17`, experimental): the land overheats less in full sun (at 60 km, the 2 m warm error over north-east
+  Brazil fell from 3.2 to 2.4 K), and the gravity-wave drag no longer depends on a mean over the whole mesh.
+- `woof hex mesh-plan --global-mesh --run` from GFS, IFS, GEFS, ERA5 or ICON runs `gfs_v17`, as `woof hex global` does;
+  it ran the convection-permitting suite.
+- P3 and ISHMAEL on a region finer than 4 km run no convection scheme by default, as HRRR and RRFS do at 3 km.
+  `--convection gf` runs it. Thompson, the default there, is unchanged by this.
+- P3 gives ice from convection, starts and boundaries a particle number; it had made false 25 to 30 dBZ echo.
+- **Starts from ECMWF fields** (IFS, ENS, the AIFS models, ERA5) on Noah land, and on the WOOF-ArWen route's Noah-MP,
+  begin with soil as wet as ECMWF's. ECMWF's land model keeps its water in other soils, and the amount was copied, so
+  the ground began too wet in most places. At 60 km from the IFS of 28 July 2026 00Z the top layer over the US Plains
+  holds 0.104 on average in place of 0.16. The start's receipt names the conversion, and `--soil-remap off` keeps
+  ECMWF's amounts. Starts from HRRR and RRFS are the same files as before.
+- **The `hrrrv5` suite and the other RUC suites** start with more water in the ground from GFS, GEFS, ECMWF and every
+  other source with four soil layers. The scaling that makes RUC's nine levels hold the source's water now counts all
+  nine, where it counted the last alone, and the deep-soil temperature sits at 3 m, where it took the third layer's
+  place. Water from ECMWF's land model is moved first to the soils RUC runs on. At 3 km over Iowa on 28 July 2026 12Z
+  the top metre holds 173 mm from GFS in place of 129, and 197 mm from the IFS in place of 145. `--ruc-soil-step
+  1d6e370e` on `woof hex init`, or `WOOF_HEX_RUC_SOIL_STEP=1d6e370e` for any start, runs the old scaling. Starts from
+  HRRR and RRFS are unchanged. Mean absolute error of 3 km `hrrrv5` forecasts against stations, old scaling and new,
+  one summer day in each of two regions: Iowa (28 July 2026, 15Z to 00Z, about 62 stations), from GFS 3.36 to 1.86 C in
+  2 m temperature and 7.12 to 5.11 C in dew point, from the IFS 5.98 to 4.17 C and 6.16 to 4.14 C; eastern France (7
+  July 2026, 09Z to 18Z, about 38 stations), from GFS 1.29 to 1.06 C and 4.33 to 3.07 C, from the IFS 3.69 to 2.13 C in
+  dew point, with temperature and wind slightly worse, 1.23 to 1.45 C and 1.0 to 1.1 m/s. What remains: over Iowa
+  forecasts from the IFS are 4 C too warm on average, and those from either start 4 to 5 C too dry in dew point; over
+  eastern France those from the IFS are 1.5 to 1.6 C too cool at 15Z and 18Z.
+- A start blended from HRRR or RRFS and GFS takes its lakes' surface temperature from GFS.
+- The first frame's 2 m temperature and humidity are held to the range of the start's skin and lowest level.
+- Generated meshes have no pinched cell edge, so a mesh built again differs a little from 1.2.9's.
+
+Fixed, maps (`woof render`, `woof hex render` and the maps a forecast draws; the items on streamflow, on differences of
+two runs and on `--list-products` are for `woof render`):
+
+- Height lines at 925, 850 and 700 hPa are drawn every 3 dam, heavier than coasts and borders, and labelled in dam:
+  every 1.5 dam on a map under 800 km on its shorter side, 0.75 under 350 km, and every 6 dam on a map over 4,500
+  km. The map's size sets the interval, so every hour of a run has the same lines.
+- A contour label with a decimal reads right: the line showed above the point, so 142.5 looked like 142:5.
+- Wind barbs south of the equator have their feathers on the southern side, on maps, point soundings and meteograms.
+- Isobars end at the map frame on a map drawn with `--bounds`.
+- A `--bounds` map spaces its wind barbs by the grid cells it shows.
+- The streamflow map (`--hydro on`) draws no channel lines across a lake. A lake of only a few grid cells keeps the
+  line of the river that runs through it. Discharge and hydrographs are unchanged.
+- The difference of two runs of a pressure or height map with wind (`mslp_10m_winds`, `500mb_height_winds`) is of
+  the pressure or the height; it was of the wind speed under it.
+- A difference map keeps its basemap where both runs are below the product's lowest level.
+- A difference map's colour bar is pointed at an end that values lie past.
+- A map of the difference of two runs takes its range and its title from the difference table at every output time. A
+  frame between whole hours, such as 01:15, had a bar fitted to itself.
+- The cells of a map drawn on the hex model's own mesh (`woof hex hillclimb edit`) have the colours of its colour bar;
+  some were drawn in shades that are not on it.
+- Maps drawn by variable name (`var:`) read in plain units: a surface pressure is in hPa, where it was labelled `1e3 Pa`,
+  and values from 0.01 to 10,000 are no longer scaled.
+- Layer-mean wind maps are drawn for `woof hex` regional forecasts, where they were left out.
+- Pressure-level maps of a `woof hex` region leave the area outside the region blank.
+- 10 m wind and each precipitation window have one colour scale on every map and run, and every hour of a `woof hex`
+  run is drawn on one scale per map.
+- Whole-globe maps of `woof hex` with blank low values (rain, snow, reflectivity) have the globe's edge.
+- A `woof hex` map step that makes no progress for 10 minutes is stopped and its view named, and the other views go on.
+- `woof hex` maps carry the credit line the licence of their start asks for.
+- `woof render --list-products` reads a sample of columns: 2.3 s in place of 21.5 s for one 560 x 557 x 59 frame at
+  3 km, with the same list.
+
+Fixed, forecasts:
+
+- **CAMMGMP (`mp_physics = 11`), Morrison with CESM aerosols (`40`) and NTU (`56`) no longer heat the air on every step
+  under moist theta** (`use_theta_m = 1`). WOOF 1.2.9 and earlier handed them moist theta as dry theta and counted the
+  difference as heating. On a 3 km Great Lakes start with no cloud the lowest level warmed 3.5 K in the first minute,
+  with CAMMGMP and with NTU. Scheme 40 has the same fault by the code and by a one-column test; no forecast was run to
+  measure it. **Forecasts made with any of the three and moist theta should be run again.** Moist theta is what `woof
+  run --met-em`, `woof run --wrfinput` and `woof import-namelist` take from a WRF 4 namelist that leaves `use_theta_m`
+  out, and what `use_theta_m = 1` sets. WOOF's named profiles, and a configuration without the key, are dry and were
+  right.
+- `woof-prepared-tree-forecast` refuses WOOF-ArWen+ (the fused fast paths, experimental) by name, as the other doors
+  do. It turned them on and did not check the run against what those kernels hold (one domain, dry theta).
+- Under `use_theta_m = 1` those releases also gave moist theta, about 3 K too warm at 10 g/kg of vapour, to radar latent
+  heating and latent heat nudging (which also lost the step's vapour change), observation nudging
+  (`obs_nudge_opt = 1`), surface analysis nudging (`grid_sfdda`), the `.TH` profiles of station output (`tslist`) and the
+  surface temperature behind assimilated surface pressure. All take dry theta now, as WRF does.
+- An analysis put into a forecast that carries moist theta (`woof run --wrfinput` with an analysis bundle and a WRF 4
+  namelist) moves dry theta by the analysis's own increment, at once or over the window. Each g/kg of vapour it added
+  had also cooled the air 0.48 K. Vapour perturbations of an ensemble member's start no longer move its temperature.
+- The mean sea-level pressure of `mean_diag` and the `T` and `THM` of trajectories add the run's own base temperature.
+  They took it as 300 K, which it is only on a start from a WRF input file.
+- `woof downscale` takes `--lake-state` and `--lake-state-path`, as `woof run` and `woof go` do. `--restart` no longer
+  fetches a lake analysis.
+- `woof hex regional`, `country`, `global` and `mesh-plan --generate` fetch the geography their mesh reads where the
+  machine has none, and say how large it is first (about 2.6 GB to download, 29 GB unpacked). They stopped until
+  `woof fetch-geog --datasets mesh` had been run.
+- `woof go` fetches the geography its configuration reads where the machine has none, and says how large it is first.
+  It stopped until `woof fetch-geog --config` had been run. `woof check` and `woof go --dry-run` download nothing and
+  say what the run would fetch; `woof check` exits 0 there in place of 6. `WOOF_GEOG_FETCH=off` keeps the stop, here
+  and for `woof hex`, and a folder named by the user is never written to. `woof run`, `woof downscale` and ensembles
+  still stop without it, and now name the one command that fetches what they lack.
+- `woof hex` checks a start's options before its first download. A blended start without `--vertical-spec` had fetched
+  1.4 GB before it said so.
+- `woof hex` downloads try again after a passing network fault.
+- `woof hex swath plan` and `cycle` end a storm's track where the storm is lost. A storm lost early could take
+  another one far away hours later, with its swath across the gap.
+- A `woof hex` region started from ERA5 reads its boundary hours around the region: 33 MB an hour in place of 2.3 GB on
+  disk, with the same values. The download is not smaller.
+- SSiB (`sf_surface_physics = 8`) prepares and runs: preparation stopped with `KeyError: 'wrf_reference'`, and a run
+  stopped where the lowest model level lies inside the forest canopy. Strict numerics keeps WRF's arithmetic there.
+- Kessler microphysics (`mp_physics = 1`) runs with `solar_diagnostics = 1`.
+- `[tiles]` claims the host memory its suite holds. Suites that hold more than the one figure used before prepared
+  their whole start and then stopped ("store needs 1.18 GiB but budget_bytes is 1.14 GiB"): P3 with RUC and a cumulus
+  scheme, and MYJ with Kain-Fritsch, at 294 x 296 x 49, and on larger domains others, among them Morrison and NSSL with
+  Kain-Fritsch.
+- `woof run --met-em` and `--wrfinput` refuse tiles the machine's memory cannot hold before they prepare anything, with
+  the sizes.
+- `[tiles]` runs Betts-Miller-Janjic (`cu_physics = 2`); such a run stopped at its first tile.
+- CAMMGMP (`mp_physics = 11`) and UW shallow convection (`shcu_physics = 2`) read the selected boundary layer's own
+  turbulence. With GBM (`bl_pbl_physics = 12`) they stopped at the first step, and with QNSE (4) and K-epsilon (17) they
+  read zero.
+- Pleim-Xiu land (`sf_surface_physics = 7`) from a forcing source or met_em files is refused before the download, with
+  the way to run it. It starts only from a WRF input file; the other starts stopped in preparation.
+- `woof go` accepts the named profiles with Grell-Devenyi cumulus, aerosol-aware Morrison (`mp_physics = 40`) and
+  Thompson graupel-hail (`mp_physics = 38`); preparation refused them.
+- `use_theta_m = 1` and `do_avgflx_em = 1` (experimental, opt-in) run with `source = "hrrr"`.
+- A run with lakes (`sf_lake_physics = 1`) repeats word for word; two identical runs could part when snow on a lake
+  grew a new layer.
+- `woof domain` with thin layers writes implicit vertical advection where a strong updraft would cross more than 1.3
+  layers in a step. Default 49-level files do not change.
+- A nested `woof sim` no longer waits for its progress file: a 12 h, 12 km and 3 km run spent 248 s in its forecast
+  loop against 320 s, with the same output (one case on a 32 GB compute 12.0 card).
+- `woof suite run` starts forecasts; its plans named commands that a WOOF installation does not have.
+- The adjoint of the `gfs_v17` suite (experimental, opt-in) no longer reads and hashes all its sources at every call.
+  Results do not change.
+- `woof go` and `woof check` read a `[hydro]` table in the forecast configuration: `enabled = true` couples hydrology
+  as `--hydro on` does. They refused the table.
+- A 60 km `gfs_v17` globe runs on one 32 GB card that nothing else uses; 1.2.9 refused it.
+
+New, experimental, opt-in:
+
+- `--quivers` and `--curved-quivers` on `woof render`, `woof hex render` and `woof hex products` draw the wind as
+  arrows scaled by speed, straight or bent along the flow, with a key; `--quiver-reference KT` sets the key's speed. An
+  arrow that would touch another is left out. A render theme can ask for them with
+  `"wind": {"arrows": "curved-quivers"}`.
+- `woof hex hillclimb`: edits of a forecast's start or physics, each drawn beside the unedited run, and `investigate`,
+  which plans and runs a question about a finished forecast. It plans the questions that have run from start to finish:
+  what caused this low or this rain, would another start have caught this low, and a forecast of a low. Any other is
+  refused while it is planned, with the reason and, where there is one, a command that works; `woof hex hillclimb
+  investigate templates` prints both lists. A "what caused this" answer gives the share of the run's error that its
+  edits moved, and names no cause. On the one case run, a low 10.9 hPa too deep, the share was 8 percent.
+- `investigate`, `sensitivity` and `param-grad` with `gfs_v17` offer the gradient windows that were run, all at 120 km on
+  a 32 GB card: pressure and water vapour over 3 h and temperature over 24 minutes for `sensitivity`, pressure over 1 h,
+  temperature and water vapour over 24 minutes for `param-grad`, and shorter ones. Any other is refused before card time,
+  with the longest that was run, and so is a "what caused this" question about temperature. The table is in
+  `components/hex/docs/hillclimb-investigate.md`.
+- `woof hex sensitivity --suite gfs_v17` gives each field its own verdict. A field that passed is written to
+  `sensitivity.nc`, and one that could not be judged to `sensitivity.UNCHECKED.nc`.
+- WeatherNext 2 starts for `woof hex` (`--source earth2-weathernext2` and four siblings), the two GraphCast starts, and
+  `gfs_v17` from a start an AI model made. `--earth2-input DIR` starts from a forecast that is already on disk.
+- `vinterp_ground_floor` keeps source levels below the ground out of the start and the boundaries of model levels above
+  it, on sources on pressure levels.
+
+Also fixed:
+
+- `woof doctor` checks `numcodecs` by import, and `woof-rda doctor` checks `eccodes` and reports the `torch` extra.
+- A download held by NOMADS's rate limit says so, with the minutes left; the hold was silent.
+- The note on products that drew no picture gives the reasons in the terminal; it stopped at "Why:".
+- WOOF-RDA's radar receipt names the wind that velocities were unfolded against, and an HRRR wind that could not be
+  read is reported in one line.
+- Geography comes from the mirror, with the same checksums, when NCAR's server refuses a file; the fetch stopped.
+- The coupled-ocean pages give an install that works: `gpuwm-hex[ocean]` in an environment of its own, because
+  `recast-woof` cannot share one with `gpuwm-global`.
+- The source package holds `docs/rda.md`.
+
+## 1.2.9 (2026-12-19)
+
+WOOF 1.2.9 is a patch release on 1.2.8. `recast-woof` and `recast-woof-data`
+move to 1.2.9 with it and change in nothing but their version: the same
+engines (gpuwm 3.0.14, gpuwm-hex 0.7.6) and the same forecasts.
+WOOF-RDA adds 4D-Var with a PyTorch weather model (experimental, opt-in,
+the new `torch` extra); its global ingest leaves out the temperatures of
+stuck aircraft sensors; and at a card budget of 64 GiB or more the global
+driver makes its tape arena beside the physics reverse it measured (not yet
+run on the 15 km globe; the default budget stays at most 60 GiB).
+
+- New, experimental, opt-in: `woof rda torch-4dvar` runs WOOF-RDA's global 4D-Var with a PyTorch weather model as
+  the forecast model, its own torch backward as the adjoint, and RDA's observations, error model, balanced B and
+  L-BFGS on the model's grid and levels; `woof rda torch-frames` writes start frames on the model's grid from the
+  public ARCO-ERA5 store and `woof rda torch-maps` draws a run. It needs the new `torch` extra
+  (`pip install "recast-woof-rda[torch,gpu]"`: torch, transformers 5.26 or later, safetensors, xarray, zarr,
+  gcsfs); without it no module imports torch and every other command is unchanged. WeatherNext 2 (Hugging Face
+  Transformers) is two rows of a model table (`weathernext2-mini`, 1 degree; `weathernext2`, 0.25 degree); another
+  model enters as a row, or from Python as `CallableModel(step, schema)`; only WeatherNext 2 has been run on real
+  cases. WeatherNext 2 at 0.25 degree on one 96 GB card, 6 h window 09-15Z, 9 iterations, 17.6 min a window with
+  its gradient check: withheld surface pressure RMS 126.6 -> 123.1 Pa and 2 m temperature 1.76 -> 1.46 K on
+  2025-01-06, 119.0 -> 106.5 Pa and 1.67 -> 1.51 K on 2023-03-31; 25 and 24 of 31 withheld rows better; the
+  gradient check passes and the gradient repeats bit for bit. Those runs read the surface pressure with the rule
+  the next bullet replaces, and kept the aircraft temperatures the ingest now leaves out. The global solver takes
+  an adapter's own state conversions (optional; the MPAS path is unchanged). Tests: `tests/test_torch_4dvar.py`.
+- `torch-4dvar` reads the surface pressure with the lapse inside the layer, a change made after the runs above. They
+  read it where the model's geopotential profile meets its orography with log pressure linear in height between the
+  levels either side, which leaves out the lapse inside the layer (64.5 Pa low at 2,000 m, between the 850 and 700
+  hPa levels, in a constant-lapse atmosphere); their stations above 1,500 m kept a surface-pressure O-B bias of +71
+  Pa (+71.5 and +70.9 Pa, 952 and 989 withheld reports). The read is now the hypsometric equation from each of the
+  two levels to the ground, with the layer's mean virtual temperature, weighted by where the ground sits between
+  them: within 0.2 Pa of a constant-lapse atmosphere, exact for an isothermal one, and continuous in the ground
+  height and the state. With ERA5 (2025-01-06 12Z, 0.25 degree, its 13 levels) as the background, stations above
+  1,500 m within 500 m of its ground have O-B +54.6 Pa through the old read, +14.4 Pa through the new and +5.7 Pa
+  with ERA5's own surface pressure; the old read was 41 to 63 Pa below ERA5's own surface pressure over ground above
+  1,500 m on 2025-01-06 and 2023-03-31 12Z. The 1 degree model, run with both reads on 2025-01-06 and 2023-03-31
+  (O-B of withheld stations): above 1,500 m (788 and 833 reports) +15.2 and +23.4 Pa through the old read, -21.0 and
+  -22.8 through the new; at or below 500 m -32.4 and -29.2 through the old, -35.9 and -33.6 through the new. The
+  high stations' bias against the low ones falls from 47.5 and 52.7 Pa to 14.8 and 10.7; the RMS over all stations
+  is 134.1 and 123.0 Pa through the old read, 135.1 and 124.5 through the new. The 0.25 degree runs above have not
+  been repeated. The MPAS path reads its own surface pressure and is unchanged. Test:
+  `tests/test_torch_surface_pressure.py`.
+- `global_4dvar` at `--max-vram-gib` 64 or more: the tape arena keeps room for the physics reverse it has measured
+  (the known issue of 1.2.8). The 15 km globe has not been run with this arena, so the default budget is 1.2.8's:
+  each rank's share of its card less 1 GiB, at most 60, below the arena's threshold. The arena's plan kept free the
+  dynamics step's scratch, 4.2 GiB per 100,000 cells. The TEMPO reverse takes 6.4 GiB per 100,000 cells at 55 levels
+  (120 km globe at a 90 s step, 18 Dec 2026), and the first reverse step leaves 1.1 GiB per 100,000 cells more in
+  use. On the 15 km globe with one rank on each 96 GB card, at a 94 GiB budget the 52 GiB arena left 21.5 GiB beside
+  it; the first steps' TEMPO reverse fitted and a later one ran out of card memory. The engine now measures what
+  each physics reverse stage (TEMPO; land, boundary layer and radiation) takes on the card above its entry, and the
+  arena is made after the first whole reverse step, beside the larger of the step scratch and 1.15 times that
+  measure, with the live state that step leaves counted as in use. The first reverse step keeps its tape in the
+  card's pool and host memory, as a run without an arena does. A run whose budget is below 64 GiB makes no arena and
+  is unchanged, and the regional `4dvar` engine keeps 1.2.8's arena. Tests: `tests/test_arena_physics_reverse.py`
+  (on the card: the TEMPO reverse alone at 55 levels takes 4.5 GiB per 100,000 columns, more than the step scratch;
+  a stage of 1.5 times the step scratch runs out of card memory beside an arena sized as 1.2.8 sized it, and runs
+  beside the arena made after the measured first step).
+- The global ingest (`global_4dvar` and `torch-4dvar`) leaves out the temperatures of stuck aircraft sensors (a
+  1.2.8 defect). The GDAS aircraft dumps carry no NCEP quality mark on most reports, and 1.2.8 kept every
+  temperature they hold. On 2025-01-06 09-15Z, 34 aircraft reported 267-276 K wherever they flew, from 1,019 to 206
+  hPa (an independent walk of the dump reads the same values), and 5,727 aircraft temperatures above 300 hPa were
+  warmer than 260 K. The ingest now leaves out all the temperatures of an aircraft whose temperatures span less than
+  a quarter of the standard atmosphere's change across the pressures it reported at (5 reports and 20 K of change at
+  least), or of one with at least 3, and a fifth, of its temperatures outside gross limits (departures from the
+  standard atmosphere of -50 to +30 K above 700 hPa and -90 to +45 K below), and any single temperature outside
+  those limits. Their winds are kept. 2025-01-06 09-15Z: 34 aircraft and 7,176 temperatures left out, and 2 single
+  temperatures; no aircraft temperature above 300 hPa warmer than 260 K is left, and the aircraft left depart from
+  the standard atmosphere above 400 hPa by -19.0 to +21.5 K. 2023-03-31 09-15Z (the pre-flight's cycle): nothing
+  changes. The manifest counts them under `aircraft_temperature_screen`. Test:
+  `tests/test_aircraft_temperature_screen.py` (with the 2025-01-06 files: 5,727 warm temperatures on the 1.2.8
+  ingest, none now).
+
+## 1.2.8 (2026-12-18)
+
+WOOF 1.2.8 is a patch release on 1.2.7. `recast-woof` and `recast-woof-data`
+move to 1.2.8 with it and change in nothing but their version: the same
+engines (gpuwm 3.0.14, gpuwm-hex 0.7.6) and the same forecasts.
+WOOF-RDA analyses change: the global ingest reads the GDAS aircraft dumps
+(22,164 aircraft records for 2023-03-31 12:00-13:00Z where 1.2.7 kept 558);
+the global cost leaves out upper-air winds far from the background and,
+with one step, counts each observation once; one failed rank stops every
+rank; the tape arena is sized against the card; the tape can go to disk,
+and a host short of memory is named before it runs out; the dynamics
+reverse of both engines is cut further, word for word (the storm stage
+361.1 s on the release box, the same analysis as 1.2.7).
+
+Scope of the figures below, unless a bullet says otherwise: the release
+box, 8 x 96 GB cards, single-precision (FP32) arithmetic with fast
+numerics, the 1.2.8 wheels; the global runs start from the GFS analysis of
+31 Mar 2023 12Z with the GDAS observations of 12:00 to 13:00Z.
+
+Fixed (in the WOOF-RDA distribution, `recast-woof-rda`):
+
+- `global_4dvar` observations, aircraft: the ingest
+  (`python -m woof_rda.engines.global_4dvar.obs_ingest`) read aircraft from the GDAS prepBUFR in `--raw-dir` only.
+  The public, non-restricted prepBUFR (`prepbufr.gdas.*.nr`, NCAR ds337.0) carries no AIRCAR message (MDCRS ACARS)
+  at all, and AIRCFT only (AMDAR, AIREP, PIREP): 4,543 aircraft reports in the whole 2023-03-31 12Z file, of which
+  558 were kept for 12:00-13:00Z. The ingest now also reads the GDAS aircraft dumps it finds in the raw folder
+  (`gdas.aircar.tHHz.YYYYMMDD.bufr` and `gdas.aircft.tHHz.YYYYMMDD.bufr` from NCAR ds351.0
+  `gdasupaobs.YYYYMMDD.tar.gz`, or the operational `gdas.tHHz.aircar.tm00.bufr_d`): every NC004 message type the
+  dump's tables define, one record a report that has a pressure (reported, or from its pressure altitude by the ICAO
+  standard atmosphere) and a temperature or a wind whose quality mark is 0 to 3, under the range checks of the
+  prepBUFR reports; a wind reported with direction 0 and a speed is no wind (WMO code table 0 11 001: 0 is
+  calm), in the dumps and in the prepBUFR aircraft alike. A report carried twice (the prepBUFR AIRCFT and the dump's
+  AMDAR, or one AMDAR in its alphanumeric and BUFR forms) is kept once, the first record taking the temperature or
+  wind it lacks from its twin: two records within 60 s, 0.02 degrees, 3 hPa, 0.5 K and 2 m/s are one report. For
+  2023-03-31 12:00-13:00Z the ingest keeps 22,164 aircraft records (17,797 MDCRS ACARS reports among them; 940
+  twins merged), against 558; for 2025-01-05 23:00Z to 2025-01-06 01:00Z, 60,643 against 599. The manifest lists each
+  dump's reports by type, those in the window, those kept and their quality marks, and the citation ds351.0's
+  CC BY 4.0 licence asks for (https://doi.org/10.5065/39C5-Z211). ds351.0 holds both dumps for
+  every day from 1 Dec 2024 to 30 Nov 2025 but 30 Sep 2025. Test: `tests/test_global_aircraft_dumps.py` (with the
+  files, `WOOF_RDA_TEST_AIRCRAFT_DUMP` and `WOOF_RDA_TEST_PREPBUFR`: the reports of each message type read from the
+  messages' Sections 1 and 3 alone, and a Python walk of Section 4 for a sample of messages, against the decoder;
+  without them: the standard atmosphere, the choice of files, the removal and merging of twins).
+
+  The global 4D-Var results stated for 1.2.7 and earlier used the non-restricted prepBUFR alone: their aircraft
+  term holds about 550 to 800 reports an hour, where GDAS assimilates tens of thousands.
+- `global_4dvar`: an upper-air wind (radiosonde, aircraft, satellite) whose vector differs from the background's by
+  more than 25 m/s is left out of the cost, both components; only the surface pressure and temperature had a
+  background check. Airline AIREP winds south of the equator with their direction mirrored (180 - d; 2025-01-06
+  09-13Z, 0-9S 143-148W: four flights, 50-110 m/s from the neighbouring ACARS winds) reached the cost marked "good"
+  by NCEP's prepBUFR, and Huber VarQC bounded their pull without removing it. `--upper-wind-gross-ms` sets the
+  threshold (0 turns the check off); the receipt names it, and each family's `n` on the `[obs0]` lines counts what
+  the cost kept. On the 120 km globe (2023-03-31 12Z, the aircraft dumps in) it left out 14 radiosonde and 2
+  aircraft wind values of 58,308 and 49,706. Test: `tests/test_global_upper_wind_gross.py`.
+- `global_4dvar` and the multi-card `4dvar`: one failed rank stops every rank (the known issue of 1.2.7). The
+  drivers joined their rank processes one after another; when a rank stopped with an error, the others waited for
+  it at their next halo exchange and the driver waited for ever (15 km globe at `--max-vram-gib 84`, 17 Dec 2026:
+  three ranks out of card memory, five holding their cards at 0 % until ended by hand). The driver now waits on
+  every rank at once: the first failure, an error or a non-zero exit, raises a shared stop flag; ranks still
+  running 10 s later get SIGTERM, and SIGKILL 10 s after that; the driver raises `RankFailure` naming the rank
+  that failed first, its error type and first line, and the ranks it stopped. Ranks end with their driver, so a
+  driver ended from outside leaves no rank holding a card. On the release box, when the 15 km globe ran out of card
+  memory at a 94 GiB budget (Known issue), rank 5 failed first, the driver ended the other seven 24 s later, no rank
+  process was left and every card was back at 0 MiB. Test: `tests/test_rank_stop.py`.
+- `global_4dvar` and `4dvar`: the adjoint's tape arena is sized against the card. At a card budget of 64 GiB or
+  more it took min(52, 0.65 x budget) GiB and up to 4 GiB of unpack scratch whatever the card held already, and on
+  the 15 km globe (eight 96 GB cards) every rank at `--max-vram-gib 92` ran out of card memory launching the TEMPO
+  rain-sedimentation reverse, about 4 GiB short. The arena is now made when the first snapshot asks for it: the
+  per-thread stack of the largest reverse kernel is reserved first (tangent-linear kernels left out; 5.4 GiB on a
+  96 GB card), then everything in use, the step scratch, the unpack scratch and 1 GiB are kept free, and ranks
+  sharing a card keep room for each other's stack and scratch; an engine with an arena keeps the stack it was sized
+  beside through the dynamics tape. Room for the TEMPO reverse stack is made from the memory pool's cached blocks
+  before its launch, and a budget larger than the card counts as the card. Less than 1 GiB left: no arena, the tape
+  goes to the pool and host memory. One line a rank prints the figures; the global receipt carries rank 0's. The
+  storm window at a 90 GiB budget (a 52 GiB arena) ran on one 96 GB card. The global driver's default budget is each
+  rank's share of its card less 1 GiB, at most 60 GiB, below the arena (Known issue). Tests:
+  `tests/test_tape_arena_room.py`, `tests/test_global_default_budget.py`, `tests/test_global_driver_starts.py`.
+- `global_4dvar`: with `--n-steps 1` the driver's default observation slots were 0, 0 and 1; slot 0 had two
+  observation operators and its observations were counted twice. On the 120 km globe (2023-03-31 12Z, one step)
+  the radiosonde term held 114,960 values against 58,294 now, and the first cost was 138,425 against 84,647. Each
+  slot is now taken once. Test: `tests/test_global_driver_starts.py`.
+- `global_4dvar`, `4dvar` (multi-card) and `fast`: card memory read for a card named by its UUID. With
+  `CUDA_VISIBLE_DEVICES` set to card UUIDs (as some card schedulers set it) the card monitors matched
+  `nvidia-smi`'s answer by index alone and found nothing: the global receipt said 0 GiB for a card holding
+  24,994 MiB, and the `fast` engine's memory check would have refused a card it could not find. The cards are now
+  matched by index or UUID. Test: `tests/test_global_driver_starts.py`.
+- `global_4dvar` and `4dvar`: the tape that leaves the card went to pinned host memory with no other place and no
+  check. The 60 km globe at its start, two ranks on one 32 GB card, needed 77,298 MiB of host memory beside
+  24,994 MiB on the card (2025-02-15 00Z), more than a 62 GB host has, with nothing to stop it by name. The engine now
+  reads the memory the host has left (and the process's memory cgroup, v2 or v1, its page cache counted as free and
+  its shared memory not) once per GiB the tape sends it, and stops with `InsufficientHostMemoryError` before less
+  than 4 GiB would be left, naming what was sent and what is left; the global driver's `RankFailure` names it. On
+  the release box the 60 km globe (two ranks on one card, two steps, 13 GiB a rank) in a 40 GiB memory scope stopped
+  so after 7.4 GiB of tape, and ran to the end with no scope (49.6 GiB of host memory). `--tape-spill-dir DIR` (global driver) or
+  `WOOF_RDA_TAPE_SPILL_DIR=DIR` (either engine) puts the snapshots of 4 MiB and more that leave the card in files
+  in a private folder under DIR instead, read back through a read-only memory map; a step's files are removed
+  once its reverse is done, and the folder at the end. On the 120 km globe (six steps, `--max-vram-gib 2.5`) the
+  cost and the gradient were the same bit for bit from host memory and from disk; the folder peaked at 5.4 GB and
+  the adjoint took 46 s from disk against 8 s from host memory. Test: `tests/test_global_driver_starts.py`.
+
+Changed (in the WOOF-RDA distribution, `recast-woof-rda`):
+
+- `4dvar` and `global_4dvar`: the dynamics reverse is cut further, word for word. The acoustic column's four
+  reverse kernels run as one launch (`WOOF_RDA_DYN_COL_CHAIN`), the new gradient is formed in one pass in place of
+  a fill and an add (`WOOF_RDA_DYN_GRAD_ONE_PASS`), the acoustic `ru` reverse adopts its average's cotangent as
+  its own buffer and forms the cell term once (`WOOF_RDA_DYN_RU_RAVG_ADOPT`, `WOOF_RDA_DYN_RU_CELL_EFF`), and the
+  damping's pass-through is no longer copied (`WOOF_RDA_DYN_DAMP_P0`). Each is on by default; `=0` turns one off
+  and `WOOF_RDA_DYN_EXACT=0` all. On the storm window (129,042 columns, four steps, one 32 GB card) the four
+  cuts after the column launch took the dynamics reverse from 1465.8 to 1445.0 ms, and the reverse's products
+  were the same bit for bit with them on and off. On the release box, three storm-window runs at once on three
+  96 GB cards and nothing else: the storm stage took 361.1 s, against 393.7 s with `WOOF_RDA_DYN_EXACT=0` (which
+  also turns off the two exact cuts of 1.2.7), the analysis the same in all 156 variables as 1.2.7's; 1.2.7 from
+  PyPI beside them took 26.7 to 30.0 s for each iteration's adjoint, 1.2.8 25.8 to 26.1 s. Tests:
+  `tests/test_acoustic_column_chain_gpu.py`,
+  `tests/test_acoustic_ru_reverse_cuts_gpu.py`, `tests/test_grad_one_pass_gpu.py`.
+
+Known issue:
+
+- `global_4dvar`: at a budget of 64 GiB or more (the tape arena) the 15 km globe with one rank on each 96 GB card
+  still runs out of card memory in the TEMPO reverse of the first adjoint (at 94 GiB, a 52 GiB arena: the reverse
+  needs more than the 14.1 GiB of step scratch the arena leaves). The default stays below it. At the default of
+  60 GiB, with the 1.2.8 observations (the aircraft dumps in), the 15 km globe (2,621,442 cells, eight ranks) ran a
+  15-minute window of 10 steps of 90 s: nine iterations lowered the cost from 66,206.7 to 56,725.2 (-14.32 %),
+  centred checks of 0.99920, 0.99910 and 0.99952 at steps 1e-3, 3e-4 and 1e-4, card peaks of 63.4 to 64.7 GiB,
+  701.3 GiB of host memory, 883 s.
+
+Added (in the WOOF-RDA distribution, `recast-woof-rda`), experimental and opt-in:
+
+- `woof rda sharp-acars --t0 T --window-min 15 --out-dir AUX`: aircraft ascent and descent soundings from the
+  University of Oklahoma SHARP archive (https://sharp.weather.ou.edu/soundings/acars/, text soundings of about 40
+  North American airports an hour since 2019) into the regional 4dvar engine's aircraft file (`acars_sharp_*.npz`
+  and a JSON record of the files read), each level at its airport (OurAirports positions, Public Domain, shipped as
+  `woof_rda/obs/na_airports_ourairports.json`). The site states no terms of use and the reports are airline data,
+  which NCEP restricts for 48 hours after observation: the command is for research and verification, refuses a
+  window less than 48 hours old, and nothing fetches from it unless asked. The 4dvar engine reads an `acars_*.npz` in
+  `--aux-obs-dir` beside the VAD winds (both routes), and the receipt names it (`aircraft_profiles`); a recipe's
+  `aircraft_profiles: false` leaves it out. 2026-12-10 04:15-04:30Z: 57 soundings, 1,342 levels, 96 in the analysis
+  window; 2025-07-15 21:15-21:30Z: 106, 2,607 and 294. Test: `tests/test_sharp_acars.py`.
+- `WOOF_RDA_AD_ACOUSTIC_SUBSTEPS=N`, not exact: the adjoint records and reverses each dynamics step with N
+  acoustic substeps a Runge-Kutta stage instead of the forecast's own count. The forecast, the cost and the
+  trajectory are unchanged; each reversed step starts from the trajectory's own state, but the gradient is that of
+  a step with fewer, longer acoustic substeps. Storm window (129,042 columns, four steps, one 32 GB card): N=2
+  took the adjoint from 2.836 to 2.543 s, with relative L2 gradient differences of 0.019 (density), 0.029 (u),
+  0.12 (w), 0.37 (theta), 0.006 (scalars) and 0.70 (skin and soil temperature). The receipt and the log name it
+  (`fast_adjoint`). Refused under a linked authority ruler.
+- `WOOF_RDA_AD_FREEZE_FCT=1`, not exact: the reverse holds the whole transport limiter along the trajectory, its
+  scale factors as well as its bounds. With the bounds already held (the default since 1.2.6) it saves little:
+  storm window, four steps, adjoint 2.836 to 2.810 s, gradient moved 0.16 to 0.44 relative by field.
+  Test: `tests/test_fast_adjoint_switches.py`.
+
+## 1.2.7 (2026-12-17)
+
+WOOF 1.2.7 is a patch release on 1.2.6. `recast-woof` and `recast-woof-data`
+move to 1.2.7 with it: the same engines (gpuwm 3.0.14, gpuwm-hex 0.7.6) and
+the same forecasts; `recast-woof` changes only in reading a hex work folder
+that was moved after its stages ran, and in holding CuPy below 14.3.
+WOOF-RDA analyses change: the gradient its solvers follow, regional and
+global, now repeats bit for bit from run to run, a dynamics step's reverse
+tape is kept in one window where it fits, a gradient check no longer passes
+on a difference of zero, a `4dvar` cycle on the folder `woof rda build-obs`
+writes now analyses that folder's radar and surface stations, and a plain
+run of the global driver on the 15 km globe no longer runs out of card
+memory.
+
+Scope of the figures below: single-precision (FP32) arithmetic on the card
+with fast numerics, the defaults. The release's own wheels were run on
+96 GB cards, two runs a case: the summer storm window of 1.2.5 (129,042
+cells, one card, `--max-vram-gib 27.8`), the 540 km Georgia case of 1.2.5
+(148,296 cells; one card, and the analysis split over one and two cards),
+the 60 km globe (163,842 cells, two ranks on one card) and the 15 km globe
+(2,621,442 cells, eight ranks on eight cards); both globes start from the
+GFS analysis of 31 Mar 2023 12Z with GDAS observations of 12:00 to 13:00Z.
+Figures for the tape and the stage-a reverse below were measured on one
+96 GB card before the repeat fix was folded, against 1.2.6 on the same card.
+
+Fixed (in the WOOF-RDA distribution, `recast-woof-rda`, unless named):
+
+- Packaging (`recast-woof` and `recast-woof-rda`): the CuPy of the `gpu`,
+  `gpu-cu12` and `gpu-cu13` extras is held below 14.3 (`>=14.0,<14.3`).
+  CuPy 14.3.0, released on 17 Dec 2026, removed
+  `cupy.cuda.compiler._get_cupy_cache_key`, which recast-woof's kernel
+  cache keys read. A fresh `recast-woof[gpu,rda]` install resolved it, and
+  `woof hex doctor` then reported the prebuilt kernel pack not loaded ("no
+  CUDA compiler loaded here"). With the bound, a fresh install resolves
+  CuPy 14.2.0, the version every run below used.
+- `4dvar` engine: the gradient repeats bit for bit. Before, the reverse's
+  scatter-adds summed with float atomics in the order the card's threads
+  finished: the radar and upper-air interpolation, the boundary layer's
+  edge momentum, the wind and density transposes, the coarse
+  background-error transposes, and the station, humidity, ABI and GLM
+  operators. Two runs with the same code and input had the same first cost
+  and different gradients, and the minimiser then took different paths. On
+  the storm window, two runs of 1.2.6 ended at a final cost of 6,417,153.1
+  and 6,957,824.5 (8.4 % apart); the first difference was in the radar
+  observation adjoint (relative 4.5e-8), and the reverse of the surface,
+  boundary layer and radiation raised it to 2.6e-6 within one step.
+
+  Each target now sums its sources in one fixed order: one thread a
+  target, its sources in ascending order, the order built once from the
+  static index tables (`woof_rda/engines/det_scatter.py`). There is no
+  switch. Three storm-stage runs on the storm window (two given the card
+  by `--gpu N`, one by `CUDA_VISIBLE_DEVICES`) gave the same ten gradients
+  word for word, the same final cost (6,438,588.9) and the same analysis
+  in all 156 variables; the stage took 368.3 and 371.8 s with the card to
+  itself, 0 snapshots to host memory. The analysis split over cards
+  repeats as well: on the Georgia case, two runs with two ranks on one
+  card and two with one rank on each of two cards gave the same 18
+  gradients (9 evaluations, 2 ranks) word for word in all four, and the
+  same analysis in all 156 variables (whole runs with the control
+  forecast: 1,356 s with both ranks on one card, 53-55 GiB; 822 and 827 s
+  on two cards, 26-27 GiB a card). The adjoint still matches centred
+  differences (`check_inner_physics_gpu.py`, `check_fast_window_gpu.py`,
+  the observation and column derivative tests of ADJOINT.md). Test:
+  `tests/test_repeatable_gradient_gpu.py` (each changed transpose twice on
+  the same input must give the same bits, and stays the transpose of its
+  forward).
+
+  Not covered: with `WOOF_ZERO_ATOMIC_GATHER=0` (not the default) the
+  dynamics reverse goes back to its atomic scatters and the gradient does
+  not repeat (two split analyses run that way differed from the first
+  gradient on).
+- `global_4dvar`: the global driver's gradient repeats bit for bit. Its
+  reverse still added with float atomics (`cupyx.scatter_add`) in the
+  order the card's threads arrived: the observation operators'
+  interpolation transposes, the state map's wind and density transposes,
+  and the control transform's edge and node transposes; the node
+  gradients were card sparse products, whose summation order is not
+  fixed. On the 60 km globe, two runs of the code before this fix from one
+  build and input had the same first cost (70,960.2) and ended at
+  58,218.8 and 58,185.6. Every one of these sums now runs in one fixed
+  order through `woof_rda/engines/det_scatter.py` (`FixedTranspose`,
+  `edge_sides_transpose`, `csr_rows_transpose`); there is no switch. From the 1.2.7
+  wheels, two runs on the 60 km globe (two ranks on one 96 GB card, 10
+  steps of 360 s, nine iterations) gave the same 9 gradient digests, the
+  same costs (final 58,202.0, down 18.0 %) and the same analysis in all
+  156 variables; the iterations took 148.0 and 146.8 s (156 s each for the
+  code before the fix on the same machine), at a card peak of 41.8 GiB
+  and 25 GiB of host memory, and the centred checks gave 0.870, 0.611
+  and 0.752 at steps of 1e-3, 3e-4 and 1e-4 in both.
+  The fixed order changes a gradient by round-off: along the gradient
+  checks' directions the adjoint's prediction is the same as before to
+  seven digits. The driver prints the exact cost (`J_exact=`) and a digest
+  of every gradient (`g_sha=`, the first 16 hex digits of the sha256 of
+  its float64 words) on its iteration lines and keeps them in the receipt
+  (`J_exact` and `grad_sha` in each history entry, `J_final_exact`), so
+  two runs compare from their own output. Tests:
+  `tests/test_global_repeatable.py` (no card: no float atomic or card
+  sparse product is left on the global gradient path; the digest) and
+  `tests/test_global_repeatable_gpu.py` (each changed transpose twice on
+  the same input gives the same bits, and stays the transpose of its
+  forward).
+- `global_4dvar`: the driver's default card budget (`--max-vram-gib`)
+  was 92 GiB a rank. At 64 GiB or more the adjoint engine preallocates a
+  tape arena, and a run whose ranks exchange halos tapes each step whole,
+  so the arena left no room for the step scratch and the microphysics
+  reverse's kernel stack: a plain run of the 15 km globe on eight 96 GB
+  cards stopped out of card memory at the first adjoint, as did one at
+  84 GiB. The default is now 60 GiB, below the arena; the tape goes to
+  host memory past it. From the 1.2.7 wheels with no `--max-vram-gib`,
+  the 15 km globe (eight ranks on eight 96 GB cards, a 15-minute window of
+  10 steps of 90 s) passed its first adjoint at card peaks of 61.6 to
+  64.7 GiB and 676 GiB of host memory: the one-sided check gave 0.982 and
+  the centred checks 0.99979, 0.99971 and 0.99984 at steps of 1e-3, 3e-4
+  and 1e-4. Two full runs at 60 GiB (nine iterations; measured before the
+  global repeat fix above was folded) lowered the cost from 65,592.6 to
+  55,918.4 and 55,915.1 (-14.75 %) in 466 and 469 s of iterations (823 s
+  each with the checks), with centred checks of 0.9997, 0.9994 and 1.0009,
+  and 0.9997, 0.9991 and 0.9995. Budgets of 64 GiB or more still stop at
+  this shape; the arena's sizing is planned for 1.2.8. Test:
+  `tests/test_global_default_budget.py`.
+- Difference checks: a centred difference of exactly zero (the cost the
+  same on both sides of the step) counted as agreement with an adjoint of
+  zero at relative error 0. It now judges nothing. Each check reports how
+  many points it judged and how many it did not, and a check that judged
+  none fails (`woof_rda.engines.fdcheck`; the solvers' direction checks,
+  the reflectivity and trajectory self-tests, the global driver's checks
+  and their tests).
+- `4dvar` engine, surface stations: the analysis read stations only from
+  `surface_dense_*.npz` in `--aux-obs-dir`, which no command here writes,
+  so a cycle on the folder `woof rda build-obs` writes analysed radar
+  alone while its `status.json` counted the stations as used. Both routes
+  (one card, and the analysis split over cards) now read the training
+  stations build-obs wrote (never the stations it holds back) when the aux
+  folder has no dense-surface file. `status.json` counts the stations the
+  analysis read, and `cycle_receipt.json` names the file, the stations
+  each time slot used and, at the analysis time, the stations minus the
+  background against the stations minus the analysis for 2 m temperature
+  and humidity and 10 m wind. On the Georgia case (RRFS start of 10 Dec
+  2026 03Z, analysis at 04:30Z), a cycle through the commands alone
+  (`woof rda mesh-receipt`, `woof hex forecast` for the control, `woof rda
+  build-obs`'s folder as `--obs-dir`, `woof rda run --engine 4dvar
+  --ctrl-dir`) analysed 3,080,083 reflectivity and 3,164,266
+  radial-velocity values and 360 stations (360, 342, 339 and 336 in the
+  four time slots). At the analysis time, the stations minus the
+  background against the stations minus the analysis, RMS over the
+  stations assimilated (the 20 % held back are not in these figures):
+  2 m temperature 1.18 and 0.64 K (243 stations), 2 m humidity 0.48 and
+  0.28 g/kg (237), 10 m wind 1.14 and 0.75 m/s east-west, 1.19 and
+  0.79 m/s north-south (424). The stations' cost fell from 211,132 to
+  36,974. Two runs gave the same analysis in all 156 variables; they took
+  21 and 18 min on one 96 GB card with the control forecast and the maps
+  (card peak 85 GiB, no `--max-vram-gib`).
+- `4dvar` engine, radar: given the folder `woof rda build-obs` writes as
+  `--obs-dir`, the analysis read radar only from that folder itself, found
+  none and analysed no radar, while `status.json` counted the 15-minute
+  window's radar. Both routes now read the window folder build-obs writes
+  under it (`w15_HHMM_HHMMZ`), and the receipt names it.
+- Card numbers: each engine set `CUDA_VISIBLE_DEVICES` to the card number
+  itself, so a run given `CUDA_VISIBLE_DEVICES=3` and `--gpu 0` ran on the
+  machine's card 0, beside whatever else ran there. Card numbers (`--gpu`,
+  `--gpus`) now count the cards `CUDA_VISIBLE_DEVICES` leaves visible, as
+  CUDA does; with it unset, card N is the machine's card N as before.
+- A hex work folder moved or copied after its stages ran (`woof rda
+  mesh-receipt`; `woof hex forecast` in `recast-woof`): the stages record
+  absolute paths in `mesh/mesh-rows.json`, so the mesh receipt of such a
+  folder stopped (`missing grid_nc: ...`) and its forecast stopped at the
+  bind (a grid "that is not a file"). Each recorded grid and static file
+  is now read under the folder given (the longest tail of the recorded
+  path that names a file of the recorded size), and the recorded path, as
+  recorded, is the fallback (a file kept outside the folder); a line says
+  when a file is read from the folder, and the bind still checks the
+  bytes and SHA-256 of the file it reads. From the 1.2.7 wheels, the
+  Georgia work folder copied to a new path, with the path its stages
+  recorded gone, gave its receipt, its control forecast and a `4dvar`
+  cycle through the commands above (rc 0 in 1,010 s on one 96 GB card),
+  and the analysis was the same in all 156 variables as the one made in
+  the folder where its stages ran. Tests:
+  `tests/test_mesh_receipt_moved_folder.py` and two tests in
+  `components/hex/tests/test_mesh_rows.py`.
+
+Known issue:
+
+- `global_4dvar`: a rank that stops with an error leaves the others
+  waiting at their next exchange, holding their cards, and the run does
+  not end by itself; end it by hand. A fix is planned for 1.2.8.
+
+Changed (in the WOOF-RDA distribution, `recast-woof-rda`):
+
+- `4dvar` engine, one card: a dynamics step's reverse tape is recorded
+  once, in one window where it fits, and outputs that are cheap to form
+  are recomputed in the reverse instead of stored. On the storm window the
+  step's tape fell from 25.2 to 11.5 GiB, kept in one or two windows where
+  1.2.6 used two or three, and the dynamics took 0.546 s a step against
+  0.608 s; the storm stage took 364.1 and 364.2 s against 386.5 and
+  386.2 s for 1.2.6 on the same card (0 snapshots to host memory in all
+  four).
+- `4dvar` engine: the acoustic column's fused reverse runs only where the
+  step's tape as stored fits one window, which keeps the choice of 1.2.6
+  on every card.
+
+Experimental, off by default:
+
+- `WOOF_RDA_TEMPO_STAGE_A_REVERSE=adjoint`: the microphysics reverse's
+  first stage in one reverse-mode pass a cell. On the storm window the
+  microphysics reverse took 5.2 s a sweep against 6.4 s, and the storm
+  stage 375.1 and 375.8 s against 386.5 and 386.2 s for 1.2.6 on the same
+  card. On the captured inputs of that window (5,703,943 cells with
+  microphysics) it repeats bit for bit and its products agree with the
+  default reverse to a relative 6.1e-7.
+
+## 1.2.6 (2026-12-17)
+
+WOOF 1.2.6 is a patch release on 1.2.5. `recast-woof` and `recast-woof-data`
+move to 1.2.6 with it and change in nothing but their version: the same
+engines (gpuwm 3.0.14, gpuwm-hex 0.7.6) and the same forecasts. WOOF-RDA
+analyses change: on storm windows the gradient its solvers follow is
+corrected at rain-shaft columns, and the global driver no longer stops when
+a trial step of its minimiser breaks the model.
+
+Scope of the figures below: single-precision (FP32) arithmetic on the card
+with fast numerics, the defaults. The release's own code was run on one
+96 GB card on three cases: the summer storm window of 1.2.5 (129,042
+cells), the 540 km Georgia case of 1.2.5 (148,296 cells) and the 60 km
+globe (163,842 cells). Figures that name a 32 GB compute capability 12.0 card were
+measured before the fix of the limiter's bounds below: on 1.2.5 where
+1.2.5 is named, otherwise on the 1.2.6 branch.
+A gradient check compares the adjoint with centred differences of the cost
+along one direction. The gradient is not bit for bit repeatable from run to
+run (parts of the reverse add in the order the card's threads finish), so
+identities are checked inside one run.
+
+Fixed (in the WOOF-RDA distribution, `recast-woof-rda`):
+
+- `4dvar` engine, storm windows: the gradient was wrong at a few
+  rain-shaft columns (the known limit of 1.2.5). The source was the
+  reverse of the transport limiter's bounds, each cell's least and
+  greatest value over itself and its neighbours, which gives a bound's
+  whole derivative to the one cell that holds it; the reverse of the
+  dynamics then grew it about 1.5 to 2 times a step. The reverse now holds
+  those bounds along the trajectory and still differentiates the limiter's
+  weights. On the 15-minute storm window of that limit (36 steps, one
+  96 GB card at `--max-vram-gib 27.8`, the dynamics tape in windows),
+  along each first gradient's own direction: surface stations alone, on
+  the commit of the fix, 118,911 against centred differences of 119,181
+  and 119,328 at steps 0.3 and 0.1 (relative 2.3e-3 and 3.5e-3), where
+  1.2.5 gave 181,345 against 78,600 to 81,500; the whole storm cost on
+  this release's code, 124,738 against 124,857, 124,163 and 123,564 at
+  steps 1, 0.3 and 0.1 (relative 9.5e-4 to 9.4e-3), where the bounds
+  differentiated (on the commit of the fix) give 186,243 against 84,562
+  to 86,456 at steps 3 to 0.1. At the point under heavy rain the
+  vapour gradient fell from 7.2e8 to 5.2e5. On this release's code the
+  analysis of that window lowered the storm cost by 61 % in ten sweeps
+  (384.9 s for the stage). Holding the bounds leaves out how they move
+  with the state; the checks above are its measured scope.
+  `WOOF_RDA_HOLD_FCT_BOUNDS=0`, or `hold_fct_bounds_ad: false` in a
+  recipe's model section, differentiates the bounds as before. The
+  receipt's list of differentiated physics says when they are held. The
+  split route (`run_distributed_phase_da`, the regional analysis split
+  into ranks that exchange halos) takes the same default: on the 540 km
+  Georgia case of 1.2.5 (148,296 cells), with two ranks sharing one 96 GB
+  card (`--max-vram-gib 44` each), this release's analysis took 18.5
+  minutes (card peak 56.0 GiB for both ranks, 145.6 GiB of host memory),
+  lowered the first stage's cost by 29.7 % in three sweeps and the storm
+  cost by 52.9 % in six (1.2.5 on two 32 GB compute capability 12.0 cards: 30.1 %
+  and 52.1 %), set the number at all 20,981 new graupel points (graupel
+  up to 2.54 g/kg, rain up to 6.50 g/kg) and kept temperature and
+  vertical-wind increments within the 5 K and 5 m/s limits.
+- Global driver (`woof_rda.engines.global_4dvar.native_15km_8gpu_4dvar`):
+  a trial step of the minimiser whose model state went non-finite ended
+  the run. On the 60 km globe the first trial step left the density
+  non-positive at the second model step, with the limiter's bounds held
+  and differentiated alike, and no analysis was written. Such a trial is
+  now a rejected step and the search goes on with a shorter one. The
+  driver's receipt and log name the mesh they ran on; they named the 15 km
+  mesh whatever the mesh.
+
+Measured for this release, the global driver: from the release's wheels on
+the 60 km globe (x1.163842: 163,842 cells, 59 levels), from the GFS
+analysis of 31 March 2023 12Z with the GDAS observations of 12:00 to 13:00Z
+(163,060 values from radiosondes, surface stations, satellite winds and
+aircraft; no radio occultation file), a 60-minute window of 10 steps of
+360 s, as two ranks on one 96 GB card (`--gpus 0,0 --max-vram-gib 44`).
+Nine iterations lowered the cost from 70,960 to 58,212 (-18.0 %; the
+observation term -22.8 %) in 246 s at a card peak of 50.4 GiB; temperature
+increments reached the driver's 5 K clip, wind increments 4.8 m/s and
+vapour increments 2.6 g/kg. Its gradient check (`--fd-steps`, new, off by
+default): on a 30-minute window of 5 steps, centred differences gave 0.79
+to 0.96 of the adjoint's prediction at steps 1e-3 to 1e-4 of the control's
+scale; on the 60-minute window, where the driver passes the microphysics
+seed through and holds the boundary layer's diffusion coefficients (its
+rule for windows over 30 minutes), 0.87, 0.59 and 0.72 at steps 1e-3, 3e-4
+and 1e-4 with the limiter's bounds held and 0.88, 0.59 and 0.77 with them
+differentiated. Those ratios are the measured scope of the global gradient
+on that case. The 15 km shape on eight cards is not measured in this
+release.
+
+Changed (all in the WOOF-RDA distribution, `recast-woof-rda`):
+
+- `4dvar` engine, one card: a dynamics step whose reverse tape does not
+  fit on the card beside the model is now taped and reversed in windows.
+  The step is run again from its saved start once per window; each run
+  records only its window and stops after it, and the cotangents of the
+  buffers alive at a window's start go to the window before it. The
+  gradient is word for word that of the whole tape taped kernel by kernel
+  (`WOOF_RDA_TAPE_WINDOWS_CHECK=N` compares the two on N steps, and
+  `WOOF_RDA_TAPE_WINDOWS_CHECK_REF=M` compares against the same step in M
+  windows instead; on this release's code, 3 of 3 identical on the storm
+  window). The number of windows is planned from the step's tape and the
+  memory beside it, both measured on the first step, and bounded by the
+  card's budget rather than by the snapshot pool's cap below it. The
+  windows are of even size, so each keeps room to spare.
+  `WOOF_RDA_TAPE_WINDOWS_EVEN=0` packs them from the end of the step
+  instead: less of the step is run again (the record pass 261 to 247 ms a
+  step on a 32 GB compute capability 12.0 card), but the last window keeps no room,
+  and on the storm window on the 96 GB card it sent 132 snapshots to host
+  memory, grew to 4 windows a step and took 430.1 s for the stage. On the
+  storm window (one 96 GB card at `--max-vram-gib 27.8`, this release's
+  code, even windows, 2 a step) a sweep's reverse after the first took
+  28.7 to 29.0 s and the storm stage 384.9 s with no snapshot in host
+  memory; with `WOOF_RDA_TAPE_WINDOWS=0`, 46.4 to 47.8 s a sweep, 113,129
+  snapshots in host memory and 586.9 s for the stage. On one storm-stage
+  analysis on a 32 GB compute capability 12.0 card (`--max-vram-gib 27.8`, 10
+  iterations) the tape's trips
+  to host memory fell from 110,976 to 1,670 and the stage from 644 s to
+  467 s; on a second start of the same window no snapshot went to host
+  memory in any sweep (2 windows over a 26.2 GiB tape), the stage took
+  433 s and the cycle with its 3 h forecast 757.4 s, the cost falling by
+  44.3 % over the 10 iterations. A step whose tape fits (a 96 GB card at
+  its full budget, or a smaller mesh) is taped whole as before. Runs split
+  over cards, which exchange halos, are taped whole.
+  `WOOF_RDA_TAPE_WINDOWS=0` turns it off.
+- `4dvar` engine: the reverse of the acoustic column sweep writes the
+  gradient of the vertical momentum as each level is final, and the
+  divergence damping's pass-through takes its cotangent as the gradient
+  instead of adding it to a zeroed buffer. The words are the same (checked
+  against the old path inside one run); over 4 steps at 129,042 cells x 59
+  levels on a 32 GB compute capability 12.0 card the two operations took 55.5 and
+  48.9 ms instead of 58.6 and 55.8 ms.
+- `4dvar` engine: a forward trajectory's snapshots reach pinned host
+  memory on a stream of their own while the steps go on. The bytes are
+  those of the in-line copy (equal in 4 of 4 forwards of 36 steps at
+  129,042 cells, 32 GB compute capability 12.0 card), and that forward took 6.22 s
+  instead of 6.73 s. With the change below as well, on a second start of
+  the storm window, the stage's forwards took 6.0-6.3 s instead of
+  6.4-6.9 s and the stage 429.9 s instead of 433.1 s.
+  `WOOF_RDA_ASYNC_SNAPSHOTS=0` copies in line as before.
+- `4dvar` engine: the microphysics reverse's sedimentation kernels are
+  built for four blocks a multiprocessor, and its two five-field column
+  lists run in the order of their cells' branch flags. The outputs are
+  the same bits; at 129,042 cells x 59 levels on a 32 GB compute capability 12.0
+  card the reverse took 111.7 ms a step instead of 119.4 ms.
+  `WOOF_RDA_TEMPO_SEDI_MIN_BLOCKS=0` and `WOOF_RDA_TEMPO_STAGE_A_SORT=0`
+  turn them off; both switches take 0, false, no or off, as the other
+  `WOOF_RDA_` switches do. The first run after the upgrade builds the
+  microphysics kernels anew (76 s more on that card); later runs read them
+  from the kernel cache.
+
+Experimental, off by default (each changes the gradient):
+
+- `WOOF_RDA_DYN_COEF_AD=1`: the reverse of the acoustic coefficients in two
+  passes (the column factorisation one thread a column, then one thread a
+  level and column). Over 4 steps at 129,042 cells on a 32 GB compute
+  capability 12.0 card that operation took 12.2 ms instead of 56.9 ms; some
+  products contract into other sums, and a step's gradient differs from
+  the default by at most 2.4e-8 relative.
+- `WOOF_RDA_TAPE_BF16=1`: the dynamics tape kept in bfloat16. On that case
+  the step's tape fell from 25.0 to 12.4 GiB and fitted one window, and the
+  dynamics reverse took 556 ms a step instead of 598; the gradient moved
+  from the exact one by 3 to 10 % (relative L2 by field: density 0.028,
+  vertical momentum 0.10, scalars 0.081).
+
+## 1.2.5 (2026-12-16)
+
+WOOF 1.2.5 is a patch release on 1.2.4. `recast-woof` and `recast-woof-data`
+move to 1.2.5 with it and change in nothing but their version: the same
+engines (gpuwm 3.0.14, gpuwm-hex 0.7.6) and the same forecasts. WOOF-RDA
+analyses change: the gradients its solvers follow are corrected.
+
+Scope of the figures below: they were measured on two cases, a summer
+convective storm (15-minute analysis windows on meshes of 125,667 and
+129,042 cells) and a 540 km case over Georgia (148,296 cells), on 32 GB
+RTX 50-series cards except where a test on the CPU is named. A gradient check
+compares the adjoint with centred differences of the cost along one
+direction at steps 3 to 0.1 of the control's own scale; on the Georgia
+case on one card they agree within 7.4e-4. The gradient is not bit for
+bit repeatable from run to run: parts of the reverse add in the order
+the card's threads finish.
+
+Fixed (all in the WOOF-RDA distribution, `recast-woof-rda`):
+
+- `4dvar` engine: the radar reflectivity, radar humidity, lightning and
+  infrared terms left out their derivatives through temperature, density,
+  pressure and saturation, so those parts of the gradient were zero. They
+  are now included.
+- `4dvar` engine: the 2 m and 10 m values that surface stations are
+  compared with now pass the derivative through pressure and density
+  (stability and saturation); it was zero before.
+- `4dvar` engine: the inner model's boundary layer, land and radiation now
+  return their derivatives with respect to pressure, density, Exner
+  function and layer mass, and the momentum mixing coefficients are no
+  longer held fixed in the reverse by default.
+- `4dvar` engine: the TEMPO reverse lost the ice number response to ice
+  mass through cancellation in single precision (about half of it in the
+  test case); it is kept now. The smoothed TEMPO gate's reverse no longer
+  overflows at very narrow gate widths.
+- `fast` engine: the reverse of the directed fluxes recomputed the upwind
+  weight and could pick the other cell, losing the incoming sensitivity; it
+  now reads the forward's own weight. The composite reflectivity derivative
+  now follows the floor on its level weights and the column maximum (a weak
+  level could get a gradient of the wrong sign).
+- Both engines: an observation time that is not a whole model step or lies
+  outside the window was moved to another step or dropped without a
+  message, and two observation times that round to the same step overwrote
+  each other. Such input is now refused with a message.
+- Runs with no lateral boundaries: the reverse of the boundary clamp erased
+  the gradient on the padding entries; it now passes it through.
+- `4dvar` runs split across several cards (`run_distributed_phase_da` in the
+  Python API; `woof rda run --engine 4dvar` runs on one card):
+  - every card now takes part in each boundary exchange of the reverse,
+    including a card with no gradient to send, and all cards use the same
+    exchange method; before, the cards could disagree on the packet layout;
+  - the exchange flags use the 64-bit CUDA driver entry for device
+    addresses (the 32-bit one was called);
+  - an observation whose interpolation needs a cell outside a card's halo
+    was moved onto another cell; the run now stops and names the cell;
+  - the gradient clip, the block scaling and the step limit were computed
+    over every control value, most of them zero where no observation
+    reaches, so the step was much larger than on one card where the radar
+    sees echo; they now follow the one-card rules, with the sums taken over
+    all cards;
+  - the analysis file kept graupel number and volume from the background,
+    skipped the one-card limits on increments and on rain, snow and graupel
+    and the deeper soil layers, and the forecast did not get the boundary
+    files corrected by the first stage; a split run now writes its analysis
+    and boundary files the way a one-card run does.
+  - measured on a 540 km case over Georgia (148,296 cells) on two 32 GB
+    RTX 50-series cards from the same start: 1.2.4 ran out of card memory at
+    `--max-vram-gib 29`; at 21 it left the number of all 20,732 new
+    graupel points at the background's (graupel up to 8.65 g/kg), made
+    temperature increments of +21.7 / -10.3 K and stalled at -29 % of the
+    storm cost. 1.2.5 finished in 13.5 minutes at card peaks of 29.7 and
+    29.3 GiB, set the number at all 22,840 new graupel points (graupel up
+    to 2.28 g/kg), kept temperature increments within 5 K and
+    vertical-wind increments within 5 m/s, and lowered the storm cost by
+    52 % in six sweeps.
+- `4dvar` engine: the card check refused every card with less than 80 GiB
+  free, whatever the mesh, although the tape goes to host memory once the
+  `--max-vram-gib` budget is reached. It now sizes what the analysis keeps
+  on the card from the mesh receipt (cells and levels) and refuses only a
+  card or a `--max-vram-gib` below that, or a `--max-vram-gib` larger than
+  the card. Without `--max-vram-gib` the budget is the card's free memory
+  less 1 GiB, at most 88 GiB as before. The recipes' `min_vram_gib` is no
+  longer a floor. `woof-rda doctor --engine 4dvar` checks the same way and
+  takes `--mesh-receipt`.
+- `4dvar` engine, one card: an analysis could not finish on a 32 GB card.
+  `--max-vram-gib` bounded part of the card's memory and now bounds the
+  card. The microphysics reverse reserved 8.7 GiB of kernel stack on a
+  32 GB RTX 50-series card, whatever the mesh; its large arrays now use 1 GiB of ordinary
+  card memory. The adjoint sweep kept copies of mesh arrays, about 4 GiB
+  more each sweep at 129,000 cells; that growth is gone. The minimiser's
+  history waits in host memory. Measured on one 32 GB RTX 50-series card
+  at 125,667 cells x 59 levels with `--max-vram-gib 28.2`: card peak 29.2 GiB, host memory
+  98 GiB, 19 minutes an analysis.
+- `4dvar` engine: the analysis file held traces of rain (about 2e-6 kg/kg)
+  with almost no drops over most dry columns, so a map of the analysis
+  showed 15 to 30 dBZ there. Such rain now gets the drop number of a
+  standard spectrum. On three analyses of a summer case the dry columns
+  over 15 dBZ went from 84 to 97 % to none. Without the fix, one
+  forecast looked at still had it in 5 % of them after 15 minutes.
+- `4dvar` engine: the gradient of one microphysics step with respect to
+  the rain number could grow without bound where trace rain held almost
+  no drops. On one real analysis it reached 1.4e9 at one point (each
+  field in its natural size); with a floor under the rain number it is at
+  most 2,300 on the three analyses tried. The floor lies at a tenth of the fewest drops the
+  scheme itself keeps for that much rain.
+- `4dvar` engine: the inner model passed a small share of trace cloud ice
+  to the microphysics with all of its crystals, which then looked far too
+  light, and the gradient could grow from step to step. On 3,000 real
+  columns a 15-minute reverse of the microphysics alone grew by 1e10 and
+  more near 14 km; with the crystals split as the ice is, by at most 2e4.
+  On the analysis window of a summer storm where such growth had stopped
+  the minimiser (one 32 GB RTX 50-series card), this change, the rain number floor above
+  and the microphysics build rule below together took the first gradient
+  from 1.3e7 to 1.25e5; the ten sweeps that followed limited no point and
+  lowered the storm cost by 60 %.
+- `4dvar` engine: when a gradient is far too large at a few points, the
+  minimiser limits those points before it sets its step, and the receipt
+  lists them (`gradient_spikes_limited`). Before, one such point could
+  set the scale of its whole field, which then barely moved. A gradient
+  without such points is treated as before. Points that make up more than
+  0.1 % of a field are not recognised.
+- `4dvar` engine: the microphysics reverse is now built by the engine's
+  own rule for RTX 50-series cards, whose direct build by NVIDIA's
+  compiler the engine had found slightly wrong. This package had missed
+  that rule.
+- `global_4dvar` driver: for windows over 30 minutes it held the weights of
+  the transport limiter fixed in the reverse. Held, the reverse of the
+  inner model it shares with the regional engine gave a first gradient of
+  2.6e21 on a 15-minute storm window (relative error 1.00 against centred
+  differences at every step). The weights are now differentiated unless
+  `--freeze-fct-limiter-ad` is given, which is experimental. The 15 km
+  8-card driver itself was not rerun for this release.
+- `4dvar` engine, one card and split: on a 32 GB card the dynamics tape
+  now also gets the card memory the driver keeps for the microphysics
+  reverse's per-thread stacks; before, that tape went partly to host
+  memory. On one storm-stage analysis (129,042 cells, a 32 GB RTX
+  50-series card, `--max-vram-gib 27.8`) the tape's trips to host memory fell from
+  156,327 to 110,976 and the stage from 724 s to 644 s, from the same
+  first cost to a final cost 1.4 % apart (the gradient is not bit for bit
+  repeatable). Same kernels and arithmetic;
+  `WOOF_RDA_RELEASE_LOCAL_MEMORY=0` turns it off.
+- `woof-rda verify-receipt` refused the receipt of every run whose tape
+  went to host memory. The count is recorded now, not judged.
+- `4dvar` engine, on one card and split: of each observation family in a
+  cycle's folder (dense surface stations, wind profiles, lightning,
+  infrared) only the first file was read, and the others were left out
+  without a message. Every file is read now. A row repeated across files
+  counts once, and where two lightning sources see the same cell the larger
+  flash density is used. Lightning files in the fetcher's sparse layout (one
+  row per lit cell and five-minute bin) are read too; before, they stopped
+  the cycle.
+
+Known limit:
+
+- `4dvar` engine, storm windows: the surface-station part of the gradient
+  can be wrong at a few rain-shaft columns, where the reverse of the
+  dynamics grows it about 1.5 to 2 times a step. On one 15-minute window of a
+  summer storm (129,042 cells) the directional check of the
+  surface-station term gave 181,345 against centred differences of 78,600
+  to 81,500 (55 to 57 % off); one point under heavy rain carried a
+  vapour gradient of 7.2e8, against 6.3e5 for the 99.99th percentile
+  elsewhere. The analysis of that window still lowered the storm cost by
+  60 % in ten sweeps. On the Georgia case the check agrees within
+  7.4e-4. 1.2.4 has the same dynamics reverse. `ADJOINT.md` gives the
+  detail.
+
+Added (experimental, opt-in, off by default):
+
+- `build-obs --echo-screen`: radar echo
+  with no precipitation within 8 km (insects, sea-breeze fine lines,
+  residual clutter) becomes no-echo reports. On the gates of one summer
+  convective case it removed 83 to 85 % of the echo that was not rain,
+  0.4 to 0.6 % of the rain gates and no gate of 20 dBZ or more. A gain in
+  the forecasts was not shown.
+- Direct surface-station terms in the `4dvar` inner solver (`w_asos` in the
+  Python solver calls); in a split run each report goes to the card that
+  owns its cell.
+- Gradient checks on request: a tangent of the `fast` trajectory, sampled
+  directional cost checks in both solvers, and check scripts under
+  `tests/`. `ADJOINT.md` gives the measured scope and limits of each
+  derivative.
+
+Changed:
+
+- The run receipt's physics lists now name the parts of the `4dvar` inner
+  model that are skipped, damped or held fixed.
+
+## 1.2.4 (2026-12-09)
+
+WOOF 1.2.4 is a patch release on 1.2.3. `recast-woof` and `recast-woof-data`
+move to 1.2.4 with it and change in nothing but their version: the same
+engines (gpuwm 3.0.14, gpuwm-hex 0.7.6) and the same forecasts.
+
+Fixed (all in the WOOF-RDA distribution, `recast-woof-rda`):
+
+- The `4dvar` engine's kernel source
+  (`woof_rda/engines/fourdvar/uf_zero_atomic_gather_ad.cu`) was missing from
+  the 1.2.3 wheel and source archive, so every
+  `woof rda run --engine 4dvar` stopped at start-up with a
+  `FileNotFoundError`. The file ships from 1.2.4. A new test reads the built
+  wheel and fails if any file the package opens next to its own modules is
+  missing from it. The `fast` engine was not affected.
+- On Blackwell-generation workstation and consumer cards (compute capability 12.0) with CUDA 12.9 (the NVRTC
+  that the `gpu` extra installs), the `4dvar` engine's boundary-layer inner
+  model computed wrong values in 1.2.3, with no compiler error: the compiler
+  mistranslated two inlined tridiagonal solvers. They are no longer inlined,
+  and the results match a debug build.
+- The boundary-layer adjoint now takes the `freeze_diff_coeff` argument the
+  `4dvar` inner model passes to it; in 1.2.3 that call raised a `TypeError`.
+- A `4dvar` run split across several cards stopped with a `TypeError` when it
+  loaded the optional extra observation files (three arguments the loader
+  does not take).
+- A `4dvar` cycle started with `--restart-from` handed the WOOF-HEX-A
+  forecast the analysis time as its start and lengths counted from the
+  analysis, so the restarted forecast was refused. It now passes the
+  original start time and the lengths counted from it.
+- In a `4dvar` run split across several cards, one card's failed trial step
+  in the line search left the other cards waiting in the boundary exchange,
+  and the run stopped on a buffer-size mismatch. The cards now check the
+  exchanged state together, so all of them stop the trial step at once.
+
+## 1.2.3 (2026-12-09)
+
+WOOF 1.2.3 takes gpuwm 3.0.14 and gpuwm-hex 0.7.6; their own release notes
+list what changes with them. Forecasts change.
+
+Added:
+
+- WOOF-RDA (experimental, opt-in, off by default): rapid data assimilation
+  on GPUs, in its own distribution `recast-woof-rda`, installed with
+  `pip install "recast-woof[rda]"`. It adds the `woof rda` door and nothing
+  else: without it every `woof` command is as before. Its `fast` engine runs
+  on one card from the plain install, with WOOF's own maps; its larger
+  engine needs a card with 80 GiB free and has not yet run from a WOOF
+  install. No forecast skill is claimed for either. See `docs/rda.md`.
+
+Changed:
+
+- WOOF-ArWen takes gpuwm 3.0.13's fast defaults: a plain run uses the fast
+  numerics paths the engine turns on by default. `WOOF_FAST_DEFAULTS=0`
+  restores the 3.0.12 default path: every history variable is
+  word-identical to 3.0.12's (the files differ in the `GPUWM_VERSION`
+  attribute).
+- WOOF-HEX-A takes gpuwm-hex 0.7.6's `gfs_v17` default: the GFS physics
+  state in binary32 with the fast forward physics
+  (`GPUWM_HEX_GFS_V17_FAST_DEFAULT=0` runs the binary64 state of 1.2.2).
+- `woof hex` runs with the numerics of the `gpuwm-hex` 0.7.6 command: gpuwm
+  3.0.14 turns on WOOF-ArWen's fast defaults for each command it runs, and `woof
+  hex` is handed to the hex model before that, as `gpuwm-hex`'s own command
+  is.
+- `recast-woof` now declares `numcodecs`, which hex 0.7.6's ERA5 climatology
+  rows import.
+- The README and `FAMILY.md` name the current versions of the separate
+  projects: ArWen Global 0.5.2, woof-nam 0.3.2 and recast-woof-ocean 0.1.2.
+
+Fixed:
+
+- The wheel carries the engine's fast-physics kernel differences
+  (`woof/core/kernels/fast/*.diff`, new in gpuwm 3.0.13); WOOF's package
+  list did not name them.
+- With `GPUWM_FWD_SPEED=1`, `woof hex regional` names its fast transport
+  kernels as gpuwm-hex does, so the audited scrub skip of gpuwm-hex 0.7.6
+  applies to them; WOOF 1.2.1 and 1.2.2 ran that scrub.
+- `woof hex ... --ocean-mode coupled` and the fast `gfs_v17` derivative no
+  longer name a `recast-woof` extra that does not exist: the coupled ocean
+  needs `gpuwm-hex[ocean]` in an environment of its own, and the fast
+  derivative needs the CUDA toolkit's `nvcc` on PATH.
+- Split across cards (`--devices N`), a domain with `sf_lake_physics = 1`
+  (the packaged HRRR recipe `hrrr_v4_gsd41`, and so `woof race hrrr --devices
+  8`) no longer refuses at its first frame, and a Noah-MP domain with
+  prognostic sea ice no longer stops at its second step (both in gpuwm
+  3.0.14): the split frame derives the lake history rows from the lake fields
+  it holds, and a rank with sea ice keeps the full-grid Noah-MP layout. On 3 km
+  domains split two ways, every history variable equals the one-card run's.
+- `woof hex regional --stage lbc` with a producer suite (hrrrv5) returned
+  after the first two boundary hours while a background producer still wrote
+  the rest (2 of 5 files listed, on this release's own build); the stage now
+  waits for every scheduled hour and its receipt names the schedule (a fix
+  made in gpuwm-hex after 0.7.6).
+- A `gfs_v17` run on several ranks no longer stops rank 0 at every hourly
+  frame to write the `gfs-sfcf` stream: the frame is queued (two ranks at 120
+  km: the frame wait drops from 1.276 s to 0.013 s, the files identical; a fix
+  made in gpuwm-hex after 0.7.6).
+
+Known issues:
+
+- On a 32 GB card the 60 km `gfs_v17` global run is refused by name before
+  any download: the binary32 default needs 35,134 MiB free and the card had
+  31,643 MiB free of 32,607 MiB (`WOOF_GFS_V17_FP32_POOL=1` the same). Run it
+  across cards (`--devices`), on a larger card, or with MPAS-A's own physics
+  (`--physics-row mpas`).
+- On a machine with an empty kernel cache, the first `gfs_v17` run compiles
+  the `gfs_v17` kernels the kernel packs do not carry, once, while the
+  other ranks wait (gpuwm-hex 0.7.6 measured about 282 s on an 8-card 60 km
+  run); later runs read the cache and no forecast value changes.
+- On a zoom globe or region whose map views reach high ground, sea ice or
+  open sea, `woof hex` adds a regime map to those views (snow level, sea ice,
+  sea surface temperature) and the renderer then imports each such view
+  whole: measured on gpuwm-hex 0.7.6's renderer (the same binary WOOF's
+  helper archive carries), one hour's map drawing of a 96 to 3 km zoom globe
+  took 388 s on 8 cores, of which the two largest views' imports took about
+  155 to 161 s each against 30 to 37 s for the maps they draw.
+- The other known issues of gpuwm 3.0.14 and gpuwm-hex 0.7.6 stand as their
+  release notes state them.
+
+## 1.2.2 (2026-12-04)
+
+WOOF 1.2.2 takes gpuwm 3.0.10 and keeps gpuwm-hex 0.7.3; their own release
+notes list what changes with them.
+
+Changed:
+
+- The engine's own shape list for the experimental fast mode
+  (`GPUWM_FWD_SPEED=1`) on global `gfs_v17` runs is gone (gpuwm 3.0.10);
+  under `woof hex` it was already lifted in 1.2.1. Strict numerics still
+  refuses fast mode.
+- `woof adjoint-test` and `woof sensitivity` run on a card architecture their
+  kernels were not checked on, with one warning line, instead of refusing it;
+  a CUDA major they were not checked under is still refused by name (gpuwm
+  3.0.10).
+
+Known issues:
+
+- Maps drawn by `woof hex` can still show wind barbs just past the edge of the
+  map's data: one row above a whole-globe map at upper levels, a few past its
+  left and right edges, and a few at the rim of a regional core; the fix is in
+  the renderer the hex helpers are built from and arrives with the next helper
+  build.
+
+## 1.2.1 (2026-12-03)
+
+WOOF 1.2.1 takes gpuwm 3.0.9 and gpuwm-hex 0.7.3; their own release notes list
+what changes with them.
+
+Changed:
+
+- The experimental fast mode (`GPUWM_FWD_SPEED=1`) under `woof hex` no longer
+  refuses a run for its shape (gpuwm-hex 0.7.3).
+
+Fixed:
+
+- `woof hex doctor` on a fresh install, before `woof fetch-geog --datasets
+  mesh` has run, reports the geography as not fetched yet with that command
+  and exits 0. A geography folder left half-extracted is still a required gap.
+- Wind barbs stay inside the drawn domain on maps drawn by WOOF's own renderer
+  (`woof` / WOOF-ArWen maps and `woof render`): a barb is drawn only when all
+  of it lies inside the map's data, so no barb crosses the edge of a
+  whole-globe map.
+
+Known issues:
+
+- Maps drawn by `woof hex` still show one row of wind barbs above the edge of
+  a whole-globe map at upper levels; the fix is in the renderer the hex
+  helpers are built from and arrives with the next helper build.
+
+## 1.2.0 (2026-12-02)
+
+WOOF 1.2.0 takes gpuwm 3.0.8 and gpuwm-hex 0.7.0. Forecasts change.
+
+ArWen Global 0.5.0 (`gpuwm-global`), woof-nam 0.3.0 (`recast-woof-nam`) and
+recast-woof-ocean 0.1.0 are separate projects, not extras of `recast-woof`:
+each needs the engine's own `gpuwm` package, which cannot share an
+environment with `recast-woof`. The README and `FAMILY.md` give one install
+line for each, in an environment of its own.
+
+New:
+
+- WOOF-HEX-A, experimental and opt-in: `--physics-suite gfs_v17` (on
+  `woof hex global`, `--forecast-arg=--physics-suite=gfs_v17`) runs GFS v17's
+  physics on the MPAS dynamics: the UFS develop GFS v17 suite with TEMPO and
+  RRTMGP (ufsatm's `suite_FV3_GFS_v17_p8_ugwpv1_tempo` with the RRTMGP
+  radiation group), from CUDA ports of ccpp-physics 8b1a00854f, called each
+  step as GFS's physics group. It is not the operational GFS v17
+  configuration (Thompson, RRTMG).
+- WOOF-HEX-A, with `gfs_v17`: the start adds GFS v17's surface, land,
+  sea-ice and ozone fields made from the GFS analysis; NOAA's fix files and
+  the MERRA-2 aerosol months are fetched from NOAA's public bucket before a
+  card is taken, each checked by size and SHA-256, and none is in a wheel;
+  a GFS-format history stream, `gfs-sfcf.<valid>.nc`, is written beside
+  each history frame.
+- `WOOF_GFS_V17_FP32_POOL=1` (experimental, opt-in) holds the GFS v17
+  physics state in single precision under fast numerics; it changes values.
+- WOOF-HEX-A, experimental and opt-in: the four derivative commands on
+  `gfs_v17`, `woof hex tangent`, `adjoint-test`, `sensitivity` and
+  `param-grad` with `--suite gfs_v17 --mesh MESH --init RUN` (RUN: a `woof hex global` run made
+  with `--forecast-arg=--physics-suite=gfs_v17`). Each runs the coupled step
+  over a window of the forecast's own steps on one card and ends with its own
+  check. Read at 120 km over 2 steps: `tangent` and `sensitivity` AGREE TO
+  FIRST ORDER; `adjoint-test` and `param-grad` did not complete their check
+  on this release's code (earlier builds of the same window read AGREES TO
+  FIRST ORDER and AGREES). Known limit: the adjoint of the precipitation
+  hand-over from the microphysics to the next step's land surface fails an
+  independent transpose check, so a sensitivity through it is not verified to
+  the transpose bar. With the commands unused no forecast changes.
+- `woof adjoint-test --suite gfs_v17` (experimental) lists which pieces of a
+  `gfs_v17` step have a tangent-linear and adjoint twin, and with
+  `--columns` runs their checks on real columns.
+- `[regional-torch]` and `[regional-torch-cu12]`: the PyTorch front of WOOF-ArWen's adjoint (experimental, opt-in); `[torch]` is unchanged.
+- WOOF-ArWen, experimental and opt-in: an adjoint of the regional engine for
+  one physics suite (Thompson, YSU, revised MM5 surface layer, Noah,
+  RTE+RRTMGP, no cumulus, specified boundaries, no sea ice).
+  `woof adjoint-test storm32 --steps 1` runs its checks on a built-in case,
+  `woof sensitivity`
+  writes the gradient of an end-state box mean with respect to every
+  starting field, and `--wrfinput DIR` takes a real domain from a WRF-style
+  start folder. Any other configuration is refused by name.
+- WOOF-ArWen, experimental and opt-in: the regional adjoint also covers the
+  100 m large-eddy configuration (built-in cases `les-smag-kessler`,
+  `les-smag-thompson`, `les-tke-kessler`, `les-tke-thompson`), and holds a
+  named scheme at its recorded value with `--held`.
+- WOOF-ArWen: `woof adjoint-test --kernels` checks the tangent-linear and
+  adjoint of the engine's own kernels (`--reach` for the 95 it offers), and
+  refuses by name a kernel not checked on the card's architecture.
+- WOOF-ArWen, experimental and opt-in: TEMPO over a long model step
+  (`tempo_sedi_semi = 1`, or `tempo_inner_seconds`), and TEMPO as GFS v17
+  runs it (`tempo_profile = "gfs_v17"`).
+- WOOF-ArWen, experimental and opt-in: single precision for the SA-TKE-EDMF
+  and GFS SAS columns (`satmedmf_precision`, `gfs_sas_precision`) and mixed
+  precision for TEMPO (`tempo_precision = "mixed"`), in fast numerics; each
+  changes values.
+- WOOF-ArWen, experimental and opt-in: WRF's CLM lake model
+  (`woof domain --lake-model clm`).
+- `--lake-state acspo-l3s` starts lakes anywhere from NOAA's ACSPO L3S
+  satellite lake surface temperature.
+- Zero-centred diverging colour scales for difference maps (`div_bwr`,
+  `div_brbg`).
+- WOOF-HEX-A, experimental and off by default: the `tempo_edmf` suite
+  (`--physics-suite tempo_edmf`): TEMPO v3.2.5 with SA-TKE-EDMF, GFS SAS and
+  NSCV convection, Noah-MP, the GSL orographic drag and RTE+RRTMGP.
+- WOOF-HEX-A, experimental and off by default: `--ngw` adds UGWP v1's
+  non-orographic gravity-wave drag to `tempo_edmf`.
+- WOOF-HEX-A: a 127-level globe grid with its lid at 66.3 km,
+  `--vertical-spec l127-v3`, on `woof hex global` and `woof hex s2s`.
+- WOOF-HEX-A: limited-area start rows `icon-eu` and `icon-d2`.
+- WOOF-HEX-A: runs with ArWen physics also run across hosts (`--hosts`).
+- WOOF-HEX-A: `--memory-margin FRACTION` on the forecast and global commands
+  sets the one-card admission's margin over the measured peak.
+- WOOF-HEX-A, experimental and off by default: `--reverse compiled` on
+  `woof hex adjoint-test` and `woof hex sensitivity` runs the tangent and
+  adjoint of the dry dynamical core step through compiled derivative rules,
+  on one card of compute capability 12.0, on global meshes of 60 km spacing
+  or coarser.
+- WOOF-HEX-A, experimental and off by default: `--history-codec
+  deflate-fast` writes history with faster compression; every value is the
+  default file's.
+- WOOF-HEX-A: `woof hex lbc-wait LBC_DIR` waits until every scheduled
+  boundary hour of a regional run is complete.
+
+Changed:
+
+- Starts carry no negative water vapour: relative humidity below zero after
+  the horizontal step is read as zero, in WOOF-HEX-A's starts and
+  boundaries.
+- TEMPO no longer makes water where its depletion limiters act: WOOF-ArWen
+  scales the whole collection in fast numerics (`tempo_rain_snow_limiter =
+  "upstream"` runs TEMPO as written; strict numerics keeps it as written),
+  and WOOF-HEX-A's correct mode, the default, does the same
+  (`config_physics_correct_skip='TP7'` keeps TEMPO as written).
+- CAPE, CIN, LFC and EL come from the parcel's dominant buoyant layer on the
+  soundings, maps and composites, and CIN is the negative area from the
+  parcel's start up to that layer's LFC; an empty CIN, LFC or EL map says
+  why.
+- WOOF-HEX-A: one parcel for every map, point sounding, meteogram and click
+  sounding, and the mixed-layer parcel is the pressure-weighted mean of its
+  lowest 100 hPa.
+- WOOF-HEX-A: the hour-0 2 m temperature and humidity are the model's own
+  first diagnosis.
+- WOOF-HEX-A: updraft helicity is cyclonic in either hemisphere.
+- WOOF-HEX-A: a state moved onto another mesh keeps its surface pressure
+  where the ground changes; `--height-remap terrain` keeps the previous map.
+- WOOF-HEX-A: maps read anywhere on Earth: southern-hemisphere wind barbs,
+  units by place, sea-surface temperature and sea ice over water only, and
+  pressure-level maps only where the ground stands below them.
+- WOOF-HEX-A: the product stage keeps the run's store hour by hour while the
+  forecast runs, and `woof hex redraw` draws from the store alone.
+- Sea-level pressure maps on global and coarse grids are smoothed over high
+  ground across at least 3.5 grid lengths.
+- Morrison reflectivity leaves out WRF's melting-snow term except in exact
+  mode.
+- The `wofs` ensemble's fill members follow the base suite, so a
+  Thompson-family base keeps a Morrison member.
+
+Fixed:
+
+- Kain-Fritsch and the other cumulus schemes that hold their rain rate give
+  their convective rain again when the adaptive time step is on.
+- Multiscale Kain-Fritsch and KF-CuP no longer accumulate negative
+  convective rain.
+- CAM-MG microphysics with RTE+RRTMGP runs, and Multiscale Kain-Fritsch with
+  RTE+RRTMGP no longer stops a few hours in.
+- Lin microphysics runs on 129 to 256 levels, and MYNN's WRF 4.7.1
+  generation runs at level counts other than 49 or 50.
+- With `sst_skin = 1` a cold start keeps the lake water temperature; a
+  slab-ocean run started from WRF files keeps its initial mixed layer; AFWA
+  precipitation type finds the cloud top as WRF does; wind turbines read from
+  WRF's own files land in the cells WRF puts them in.
+- Hail maps of a WOOF-HEX-A run draw in the right unit.
+- The RRFS ensemble member route (`--source rrfs-ens`) prepares again, and
+  RRFS starts no longer stop once lakes freeze.
+- `woof go --recipe time-lagged --max-lag-hours H` uses H.
+- Several accounts on one Linux host can fetch, share one geography archive
+  and one bridge folder, and take card locks.
+- ICON global, ICON-EU and ICON-D2 are fetched from DWD's v1 open-data tree,
+  which replaces the old addresses after 30 Nov 2026.
+- Soil at 600 m and finer is read from ISRIC's file server.
+- 20CRv3 fetches wait out the server's rate limits and keep a machine-wide
+  cache, and regions across the date line or 0 E fetch.
+- Sea ice that melts becomes open water on both engines.
+- RRTMGP runs columns deeper than 128 layers and under a lid near 80 km, and
+  its longwave closes the column above a top higher than about 43 km.
+- HAILCAST keeps its column arrays in a workspace, so the full HRRR fits one
+  96 GB card again.
+- `woof go CONFIG --prepare-only`, then `woof go CONFIG` into the same
+  output folder, forecasts that preparation.
+- Ensembles from mapped sources (ECMWF, AIFS, ICON, GEM) prepare every
+  member.
+- WOOF-HEX-A: a region's lateral boundaries carry the driving model's water
+  vapour on every boundary road, `--source rrfs` with its default GFS
+  boundaries and a `--boundary-source gfs` split from the start included.
+- WOOF-HEX-A: a regional storm merge on `gfs` runs through to the forecast.
+- WOOF-HEX-A: `woof hex render` on a plain install ends with its soundings
+  and exit status 0.
+- WOOF-HEX-A: runs on several cards with an engine cumulus or with
+  `tempo_edmf` no longer stop rank 1.
+- WOOF-HEX-A: an `hrrrv5` zoom globe started from RRFS no longer stops at
+  the soil handover.
+- WOOF-HEX-A: a global row resumes from its own checkpoint.
+- WOOF-HEX-A: `tempo_edmf` runs, graded globes and runs on several cards are
+  priced from their measured runs, so a card too small is refused before
+  the run.
+- WOOF-HEX-A: the 127-level grid with its lid at 45 km (`l127-v2`) damps its
+  top winds, and an init for a lid above 50 km keeps the source's levels
+  above 1 hPa.
+- WOOF-HEX-A: `woof hex lbc --physics-mode exact` writes the engine's exact
+  boundaries.
+- WOOF-HEX-A: the 120 km full-physics adjoint row
+  (`hrrrv5-full-x1.40962`) runs the cloud scheme's tangent in double
+  precision and is offered; `--cumulus cu_grell_freitas` on the derivative
+  commands is refused before a card is taken.
+
 ## 1.1.7 (2026-11-17)
 
 WOOF 1.1.7 takes gpuwm 3.0.4 and gpuwm-hex 0.6.2. Forecasts change.

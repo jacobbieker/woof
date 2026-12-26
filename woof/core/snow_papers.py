@@ -304,6 +304,18 @@ def _device_table(device, ice=DEFAULT_ICE_RI, dust=DEFAULT_DUST_OPTICS):
         return cp.asarray(host)
 
 
+def frame_module():
+    """``(module, source)`` as :func:`_module` compiles them, for the frame census.
+
+    snow_papers.cu is compiled raw (no kernels/__init__ preamble), so the generic
+    loader's ``#define G 9.81f`` would hit its ``double G`` (snow_papers.cu:51);
+    preflight.PRODUCTION_LOADED_KERNEL_UNITS routes the census here instead.
+    """
+    import cupy as cp
+    source = (Path(__file__).with_name("kernels")/"snow_papers.cu").read_text()
+    return _module(cp.cuda.Device().id), source
+
+
 @lru_cache(maxsize=8)
 def _module(device):
     import cupy as cp
@@ -311,13 +323,6 @@ def _module(device):
     source = (Path(__file__).with_name("kernels")/"snow_papers.cu").read_text()
     with cp.cuda.Device(device):
         return _compile_loaded_module(source, ("-std=c++17", "--ftz=false"), "snow_papers")
-
-
-def frame_module():
-    """``(module, source)`` for the frame reading (preflight's production-unit list)."""
-    import cupy as cp
-    source = (Path(__file__).with_name("kernels")/"snow_papers.cu").read_text()
-    return _module(cp.cuda.Device().id), source
 
 
 def evaluate(inputs, ist, *, carbon=None, layers=None, state=None, options=None,

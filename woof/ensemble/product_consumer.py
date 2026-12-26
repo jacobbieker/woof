@@ -10,6 +10,7 @@ import time
 import os
 import signal
 import subprocess
+from woof.proc_identity import signal_group
 
 
 class DiagnosticProductConsumer:
@@ -74,30 +75,21 @@ class DiagnosticProductConsumer:
         if os.name == "posix":
             # The leader can exit after spawning a renderer. Its owned group
             # still needs termination even when Popen has already reaped it.
-            try:
-                os.killpg(process.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
+            signal_group(process.pid, signal.SIGTERM)
         elif process.poll() is None:
             process.terminate()
         try:
             process.wait(timeout=5)
         except subprocess.TimeoutExpired:
             if os.name == "posix":
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                signal_group(process.pid, signal.SIGKILL)
             else:
                 process.kill()
             process.wait()
         if os.name == "posix":
             # A descendant can ignore TERM independently of the exited leader.
             # No process outside the session created by run_owned is signaled.
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            signal_group(process.pid, signal.SIGKILL)
 
     def check(self):
         with self._condition:
@@ -191,11 +183,13 @@ class DiagnosticProductConsumer:
                 task = threading.get_native_id()
                 self._cpu_priority = max(10, os.getpriority(os.PRIO_PROCESS, task))
                 os.setpriority(os.PRIO_PROCESS, task, self._cpu_priority)
-            if hasattr(os, "sched_getaffinity"):
-                task = threading.get_native_id()
+            from woof.hex.cpu_budget import affinity_cpu_set
+            task = threading.get_native_id()
+            held = affinity_cpu_set(task)
+            if held is not None:
                 # Children inherit this thread's affinity. Keep the caller's
                 # full allocation so the Rust replay can use its CPU budget.
-                self._cpu_affinity = sorted(os.sched_getaffinity(task))
+                self._cpu_affinity = sorted(held)
             while True:
                 with self._condition:
                     self._condition.wait_for(lambda: self._pending or self._closing)

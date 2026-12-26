@@ -34,8 +34,9 @@ physics runs on every local column, as a class's does on one card, so the frames
 
 Not identical to the fixed step, by design (a different time scheme); the dycore of each class is the pinned
 MPAS numerics at its own step.  Refused by name, each with its breakage (``admission_refusal``):
-DA cycling / IAU / chemistry, the balance series and nest triggers, timed surface updating, a
-limited-area mesh, a non-v8.4.2 dycore row, and stochastic forcing on several cards (as on the WOOF-ArWen route).  A
+DA cycling / IAU / chemistry, the balance series, timed surface updating, a limited-area mesh, a non-v8.4.2
+dycore row, stochastic forcing on several cards (as on the WOOF-ArWen route), and nest triggers on several cards or
+in a moving region (on one card they look at macro boundaries, woof.hex.nest_look_lts).  A
 moving segment runs on the classes (``ClassMoving``: the move hooks at macro boundaries, as on the WOOF-ArWen route's
 class executor).
 
@@ -58,6 +59,7 @@ from copy import copy
 import json
 import os
 from pathlib import Path
+import sys
 import threading
 import time
 from types import SimpleNamespace
@@ -71,7 +73,9 @@ from .streams_output_v842 import PhysicsStreams
 WAIT_SECONDS = float(os.environ.get('WOOF_HEX_MPAS_LTS_WAIT_SECONDS', '1800'))
 
 #: The coordinator's sealed interface beside a class checkpoint (``seal_interface``).
-LTS_CHECKPOINT_SCHEMA = 'gpuwm-hex.mpas-lts-class-checkpoint/v1'
+LTS_CHECKPOINT_SCHEMA = 'gpuwm-hex.mpas-lts-class-checkpoint/v2'
+#: v1: dense interface arrays beside full class carriers, still read.
+LTS_CHECKPOINT_READS = (LTS_CHECKPOINT_SCHEMA, 'gpuwm-hex.mpas-lts-class-checkpoint/v1')
 
 
 class LtsAborted(RuntimeError):
@@ -288,6 +292,8 @@ class LtsClassExecution:
         self.stochastic_lock = None           # shared by every class: the first carried restore applies
         self.prepared_moving_class = None
         self.moving_gpu_build = False
+        self.nest_look_shared = None          # the run's LtsLook (woof.hex.nest_look_lts), armed by run_lts_classes
+        self.class_look = None                # this class's ClassNestLook seat, once its runtime joined
 
     # -- construction --------------------------------------------------------------------------------
     def receipt_path(self, out):
@@ -310,6 +316,20 @@ class LtsClassExecution:
 
     def bind_dycore(self, dycore):
         self.dycore = dycore
+
+    def class_nest_look(self, *, mesh, owned_cells, qv_index, cp):
+        """This class's seat in the run's [hex_nests] look (``runtime_v842`` arms it here), or None unarmed."""
+        shared = self.nest_look_shared
+        if shared is None:
+            return None
+        if int(owned_cells) != int(self.partition.n_owned_cells):
+            raise RuntimeError(f'class {self.index} owns {self.partition.n_owned_cells} cells, its runtime '
+                               f'{owned_cells}')
+        from .nest_look_v842 import ClassNestLook
+        shared.add_class(self.index, cell_l2g=self.partition.cell_l2g, n_owned=int(self.partition.n_owned_cells),
+                         mesh=mesh, qv_index=qv_index)
+        self.class_look = ClassNestLook(shared, self.index, self.rate, cp)
+        return self.class_look
 
     def wave_input(self):
         return self.wave_global_mesh, self.partition.cell_l2g, self.partition.n_owned_cells
@@ -584,12 +604,12 @@ def gather_extra_history(execution, key, extras):
     global frame.  Every class deposits its words here and class 0 scatters each class's owned rows to their
     global cells (``cell_l2g``), the rule ``samehost_v842.assemble_snapshot`` applies to Registry fields.  Classes
     other than 0 get ``{}`` back.  THE BREAKAGE THIS FIXES (WOOF canary on woof hex 0.4.12, 2026-11-05 19:01Z,
-    run_db17f6b76d9c7a74): every storm- and setup-following run (a moving member rides the class executor) stopped in
+    the recorded run): every storm- and setup-following run (a moving member rides the class executor) stopped in
     segment 1 with "updraft_helicity_max_01: nCells=75192 differs from authority 98108", because class 0 handed its
     own local UH words to the global writer.
     """
     board = execution.board
-    words = {name: (np.array(array, copy=True), tuple(dims), units) for name, (array, dims, units) in extras.items()}
+    words = {name: (np.array(entry[0], copy=True), tuple(entry[1]), *entry[2:]) for name, entry in extras.items()}
     with board.lock:
         board.deposits.setdefault(key, {})[execution.index] = words
         board.lock.notify_all()
@@ -600,17 +620,24 @@ def gather_extra_history(execution, key, extras):
         slot = board.deposits.pop(key)
     cells = int(execution.global_layout.dimensions['nCells'])
     gathered = {}
-    for name, (_, dims, units) in slot[0].items():
+    for name, (first, dims, *meta) in slot[0].items():
+        if dims == () and len(meta) > 1:
+            # A domain scalar with its attributes (WRF's eclipse track, wrf_radiation_v842): every class holds the
+            # same word, so class 0's is written.
+            gathered[name] = (first, dims, *meta)
+            continue
         if dims != ('nCells',):
             raise ValueError(f'{name}: an extra history field on the class executor must be (nCells,), not {dims}')
-        out = np.zeros(cells, dtype=np.float32)
+        # With attributes (a fourth item) an integer field keeps its int32 words (restart_v842.write_stream).
+        integer = len(meta) > 1 and first.dtype.kind in 'iu'
+        out = np.zeros(cells, dtype=np.int32 if integer else np.float32)
         seen = np.zeros(cells, dtype=np.bool_)
         for index in range(board.classes):
             if name not in slot[index]:
                 raise ValueError(f'{name}: class {index} wrote no words of this extra history field')
             part = execution.partitions[index]
             owned = int(part.n_owned_cells)
-            values = np.asarray(slot[index][name][0], dtype=np.float32).reshape(-1)
+            values = np.asarray(slot[index][name][0], dtype=out.dtype).reshape(-1)
             if values.size < owned:
                 raise ValueError(f'{name}: class {index} holds {values.size} words for {owned} owned cells')
             ids = np.asarray(part.cell_l2g)[:owned]
@@ -620,7 +647,7 @@ def gather_extra_history(execution, key, extras):
             out[ids] = values[:owned]
         if not np.all(seen):
             raise ValueError(f'{name}: the class owners do not cover the global nCells')
-        gathered[name] = (out, dims, units)
+        gathered[name] = (out, dims, *meta)
     return gathered
 
 
@@ -698,13 +725,40 @@ def moving_admitted(moving) -> bool:
     return type(moving) is CheckpointRoute and not moving.da_analysis
 
 
+def moving_on_blocks(moving):
+    """A fixed-mesh seal must keep the requested time scheme on several cards."""
+    from .checkpoint_v842 import CheckpointRoute
+    return moving is None or (type(moving) is CheckpointRoute and moving.fixed_mesh and not moving.da_analysis)
+
+
 def class_checkpoint_dir(carrier_path) -> Path:
     """Where a checkpoint's LTS class state lives: beside the global carrier, ``<carrier>.lts/``."""
     path = Path(carrier_path)
     return path.with_name(path.name + '.lts')
 
 
-def seal_interface(path, active, *, identity, model_seconds, valid_time):
+def sealed_class_state(moving, same_mesh_resume):
+    """(the class state beside the carrier a same-mesh resume starts from, None), or (None, a line saying it has none).
+    (None, None) for a start or a move, which need none."""
+    if moving.carrier is None or not (
+            same_mesh_resume or (getattr(moving, 'moving_resume', False) and not moving.operator)):
+        return None, None
+    folder = class_checkpoint_dir(moving.carrier_path)
+    if (folder / 'interface.pkl').is_file():
+        return dict(folder=folder, interface=load_interface(folder / 'interface.pkl'),
+                    reference=moving.carrier), None      # the slim class files are read against the carrier
+    return None, (f'LTS resume: {moving.carrier_path} has no class state beside it ({folder.name}). Every class '
+                  'starts from the global state, so this run continues but does not match the uninterrupted one word for word.')
+
+
+def sealed_class_dir(out, seconds) -> Path:
+    """The class state a run sealed in ``out`` at ``seconds``.  A native restart instant names its global carrier after
+    the restart file, its class state by the clock."""
+    label = f'f{int(seconds) // 3600:03d}' if seconds % 3600 == 0 else f't{int(seconds):08d}'
+    return class_checkpoint_dir(Path(out) / f'checkpoint.{label}.pkl')
+
+
+def seal_interface(path, active, *, identity, model_seconds, valid_time, rates=None):
     """The coordinator's state at a macro boundary, sealed: what the next macro reads besides the class states.
 
     The accepted-state mailboxes (a finer class's committed endpoint before its own reflux, which the next macro's
@@ -712,7 +766,7 @@ def seal_interface(path, active, *, identity, model_seconds, valid_time):
     class clock, in the WOOF-ArWen route's class-checkpoint layout (``fullstep_lts_restart_v841.restore_interface`` reads
     it).  The registers are empty at a macro boundary; nothing is half applied.
     """
-    from ..drivers.fullstep_lts_restart_v841 import _ACTIVE_ARRAYS, _CLASS_SCALAR_ARRAYS, _host
+    from ..drivers.fullstep_lts_restart_v841 import _ACTIVE_ARRAYS, _CLASS_SCALAR_ARRAYS, _host, block_interface
     from .moving_v842 import _write_sealed
     cp = active.cp
     cp.cuda.get_current_stream().synchronize()
@@ -722,7 +776,11 @@ def seal_interface(path, active, *, identity, model_seconds, valid_time):
     if any(int(tick) != int(active.tick) for tick in active.class_tick):
         raise RuntimeError('an LTS checkpoint was sealed while the classes stand at different ticks')
     scalars = None
-    if active.scalars is not None:
+    if hasattr(active, 'lanes'):
+        interface = block_interface(active)
+    else:
+        interface = {name: _host(cp, getattr(active, name)) for name in _ACTIVE_ARRAYS}
+    if not hasattr(active, 'lanes') and active.scalars is not None:
         owner = active.scalars
         scalars = {'G': _host(cp, owner.G), 'hold': _host(cp, owner.hold),
                    'classes': [{name: _host(cp, getattr(mine, name)) for name in _CLASS_SCALAR_ARRAYS}
@@ -731,9 +789,12 @@ def seal_interface(path, active, *, identity, model_seconds, valid_time):
                    identity=dict(identity),
                    clock=dict(start_seconds=float(active.start_seconds), tick=int(active.tick),
                               class_tick=[int(tick) for tick in active.class_tick]),
-                   interface={name: _host(cp, getattr(active, name)) for name in _ACTIVE_ARRAYS},
+                   interface=interface,
                    scalar_interface=scalars)
-    return _write_sealed(Path(path), payload, dict(content='mpas-lts coordinator interface',
+    if rates is not None:
+        payload['rates'] = np.asarray(rates)
+    from .class_seal import sparse
+    return _write_sealed(Path(path), sparse(payload), dict(content='mpas-lts coordinator interface',
                                                    classes=len(active.class_tick)))
 
 
@@ -756,9 +817,10 @@ def load_interface(path) -> dict:
         raise ValueError(f'the LTS checkpoint interface {path} does not match its sealed receipt')
     with path.open('rb') as stream:
         payload = pickle.load(stream)
-    if payload.get('schema') != LTS_CHECKPOINT_SCHEMA:
+    if payload.get('schema') not in LTS_CHECKPOINT_READS:
         raise ValueError(f'{path} is not an MPAS-route LTS checkpoint interface')
-    return payload
+    from .class_seal import dense
+    return dense(payload)
 
 
 def spent_carrier(carrier):
@@ -785,6 +847,11 @@ def prepare_class_resume(route, inputs, config, layout):
     """
     from .moving_mpi_v842 import rank_carrier
     mesh, grid = inputs[0], inputs[1]
+    source = route.carrier.get('mesh')
+    if source is not None:
+        for name in ('areaCell', 'cellsOnEdge', 'edgesOnCell'):
+            if not np.array_equal(source.arrays[name], mesh.arrays[name]):
+                raise ValueError(f'LTS class state resumed on another mesh: {name} differs')
     route.bind_inputs(inputs, config)
     route.begin(None)
     control = (None if route.control is None else
@@ -813,13 +880,14 @@ class ClassMoving:
     """
 
     def __init__(self, comm, prepared, partitions, execution, *, board, rate, top, base_dt, alarm_phase,
-                 restored=None, class_carrier=None, identity=None):
+                 restored=None, class_carrier=None, identity=None, rates=None):
         from .moving_mpi_v842 import DistributedMoving
         self._inner = DistributedMoving(comm, prepared, partitions, execution)
         self.comm, self.prepared, self.partitions = comm, prepared, partitions
         self.execution, self.board = execution, board
         self.rate, self.top, self.base_dt = int(rate), int(top), float(base_dt)
         self.route = self._inner.route
+        self.fixed_mesh = self._inner.fixed_mesh
         self._alarm_phase = alarm_phase
         self._receipt = self.route.receipt()
         self._restored = restored      # this class's projected carrier words, in memory (project_restored_words)
@@ -833,8 +901,11 @@ class ClassMoving:
             self._own = copy(self.route)
             if class_carrier is not None:
                 self._own.carrier = class_carrier
+        # A moving segment's recovery seals (WOOF_HEX_MOVING_CONTROL) hold every class's own state too.
+        self._seal_control = prepared['control'] if identity is not None else None
         self._class_resume = class_carrier is not None
         self._identity = identity      # the class plan this run steps, sealed with the interface (run_lts_classes)
+        self._rates = rates            # each cell's rate, sealed with it for a moving segment
         self.carrier = class_carrier if class_carrier is not None else self._inner.carrier
 
     # The attributes runtime_v842's publication schedule reads (moving_publication_due, moving_columns_due).
@@ -863,6 +934,15 @@ class ClassMoving:
         due = getattr(self.route, 'checkpoint_due', None)
         return bool(due is not None and self._macro_boundary(step) and due(step, dt))
 
+    def _recovery_seal(self, step, model_seconds, frame):
+        """The class state folder of the recovery seal due at this frame (moving_control.MovingControl.at_frame), or None."""
+        control = self._seal_control
+        cadence = float(control['seal_every_seconds']) if control else 0.0
+        if not frame or not step or not cadence or model_seconds % cadence:
+            return None
+        from ..moving_control import seal_path
+        return class_checkpoint_dir(seal_path(control['directory'], model_seconds))
+
     # The resume hooks: the global remap ran once before the class projection, or (a resume from sealed class
     # state) this class's own carrier holds its local words.
     def begin(self, start):
@@ -870,7 +950,12 @@ class ClassMoving:
 
     def resume_dycore(self, **values):
         if self._class_resume:
-            return self._own.resume_dycore(**values)
+            if self._own.carrier.get('mesh') is None:
+                # A slim class file names no mesh: the class plan it was checked against is this run's.
+                self._own.carrier = dict(self._own.carrier, mesh=values['mesh'], vertical=values['grid'].vertical_grid)
+            resumed = self._own.resume_dycore(**values)
+            self.route.remap_receipt = self._own.remap_receipt
+            return resumed
         return self._inner.resume_dycore(**values)
 
     def restore_physics(self, session, layout, weights, mesh):
@@ -899,6 +984,7 @@ class ClassMoving:
             return None
         if self._class_resume:
             receipt = self._own.restore_continuation(session=session, diagnostics=diagnostics, dt=dt)
+            self.route.continuation_receipt = receipt
             # Restored (the last resume hook runtime_v842 calls): this class's state and pools are on the card and
             # in its session, so the carrier keeps only what a later seal reads (field list, alarm phase, flags).
             self._own.carrier = self.carrier = spent_carrier(self._own.carrier)
@@ -1044,18 +1130,28 @@ class ClassMoving:
             return False
         macro_dt = self.top * self.base_dt
         macro, macros = round(elapsed / macro_dt), round(int(values['steps']) * dt / macro_dt)
-        if due:
-            self._seal_class(step, values)
+        recovery = self._recovery_seal(step, model_seconds, frame and macro < macros)
+        folder = sealed_class_dir(values['out'], self._seconds(step, values['dt'])) if due else recovery
+        held = None if folder is None else self._class_words(step, values)
         snapshot = (self._snapshot(values['session'], values['dycore'], values['columns'], continuation=due)
                     if frame or due else self._shock_snapshot(values['dycore'], values['columns']))
         self._frame_snapshot = (int(step), snapshot) if frame else None
         result = False
         if self.comm.Get_rank() == 0:
             session, dycore, columns = snapshot
-            result = route.after_step(macro, **{**values, 'steps': macros, 'dt': macro_dt, 'session': session,
-                                               'dycore': dycore, 'columns': columns, 'mesh': self.prepared['mesh'],
-                                               'vertical': self.prepared['vertical'],
-                                               'layout': self.prepared['layout']})
+            whole = {**values, 'steps': macros, 'dt': macro_dt, 'session': session, 'dycore': dycore,
+                     'columns': columns, 'mesh': self.prepared['mesh'], 'vertical': self.prepared['vertical'],
+                     'layout': self.prepared['layout']}
+            if folder is not None:
+                self._seal_classes(folder, step, macro, held, whole)
+                if due and recovery is not None:
+                    import shutil
+                    shutil.copytree(folder, recovery, dirs_exist_ok=True)
+            result = route.after_step(macro, **whole)
+            if recovery is not None and not recovery.with_suffix('').is_file():
+                # No seal was written here: the frame's verdict or a signal stopped the segment.
+                import shutil
+                shutil.rmtree(recovery, ignore_errors=True)
         result, self._receipt = self.comm.bcast((bool(result), route.receipt()), root=0)
         if result:
             with self.board.lock:
@@ -1063,9 +1159,12 @@ class ClassMoving:
                 self.board.lock.notify_all()
         return result
 
-    def _seal_class(self, step, values):
-        """At a due checkpoint: this class's own carrier and (class 0) the coordinator's interface, before the global
-        carrier, whose receipt (written last, after the gather every class enters once sealed) marks it complete.
+    def _seconds(self, step, dt):
+        from fractions import Fraction
+        return Fraction(str(self.route.offset_seconds)) + int(step) * Fraction(str(dt))
+
+    def _class_words(self, step, values):
+        """Every class's own carrier in host memory, on class 0 (None elsewhere), before the global gather.
 
         THE BREAKAGE THIS FIXES: the global carrier holds owned words only, while the next macro reads more: a finer
         class's scratch columns (coarser cells it advances itself, with their own physics), every class's halo words,
@@ -1073,25 +1172,40 @@ class ClassMoving:
         from owned words alone starts all of them again, so it cannot be the straight run.  As on one card, the pools
         are published again first: the step's publication ran before its output event's resets.
         """
-        from datetime import datetime, timedelta
-        from fractions import Fraction
-        from .moving_v842 import TIME_FORMAT
-        session = values['session']
-        publish = getattr(session, 'publish', None)
+        publish = getattr(values['session'], 'publish', None)
         if callable(publish):
             publish()
-        seconds = Fraction(str(self.route.offset_seconds)) + int(step) * Fraction(str(values['dt']))
-        label = (f'f{int(seconds) // 3600:03d}' if seconds % 3600 == 0 else f't{int(seconds):08d}')
-        folder = class_checkpoint_dir(Path(values['out']) / f'checkpoint.{label}.pkl')
-        rank = self.comm.Get_rank()
-        self._own.export(folder / f'class{rank}.pkl', step=int(step),
-                         **{key: values[key] for key in ('session', 'dycore', 'mesh', 'vertical', 'names', 'layout',
-                                                         'dt')})
-        if rank == 0:
+        # A segment without a carrier, or just remapped, has a plain MovingRoute and no copy of its own.
+        payload, _ = (self._own or self.route).carrier_payload(step=int(step), **{
+            key: values[key] for key in ('session', 'dycore', 'mesh', 'vertical', 'names', 'layout', 'dt')})
+        payload['mesh'] = payload['vertical'] = None      # the resuming run cuts them again
+        return self.comm.gather(payload, root=0)
+
+    def _seal_classes(self, folder, step, macro, held, whole):
+        """The class files and the coordinator's interface, before the global carrier, whose receipt (written last)
+        marks the checkpoint complete.  Each class keeps the words that differ from the global carrier (class_seal)."""
+        from concurrent.futures import ThreadPoolExecutor
+        from datetime import datetime, timedelta
+        from .class_seal import slim
+        from .moving_v842 import TIME_FORMAT, _write_sealed
+        reference, _ = self.route.carrier_payload(step=macro, **{
+            key: whole[key] for key in ('session', 'dycore', 'mesh', 'vertical', 'names', 'layout', 'dt')})
+        seconds = float(self._seconds(step, self.rate * self.base_dt))
+
+        def one(index):
+            payload, held[index] = held[index], None
+            _write_sealed(Path(folder) / f'class{index}.pkl', slim(payload, reference, self.partitions[index]),
+                          dict(content='mpas-lts class state'))
+
+        with ThreadPoolExecutor(max_workers=min(4, len(held))) as pool:
+            written = [pool.submit(one, index) for index in range(len(held))]
+            # The interface on this thread: it reads the card this class runs on.
             valid = (datetime.strptime(self.route.origin_time, TIME_FORMAT)
-                     + timedelta(seconds=float(seconds))).strftime(TIME_FORMAT)
-            seal_interface(folder / 'interface.pkl', self.board.active, identity=self._identity,
-                           model_seconds=float(seconds), valid_time=valid)
+                     + timedelta(seconds=seconds)).strftime(TIME_FORMAT)
+            seal_interface(Path(folder) / 'interface.pkl', self.board.active, identity=self._identity,
+                           model_seconds=seconds, valid_time=valid, rates=self._rates)
+            for future in written:
+                future.result()
 
     def finish(self, **values):
         if not self.route.export_path:
@@ -1135,6 +1249,7 @@ def attach_shadow(arguments, dycore, out):
     attaches nothing, as there.
     """
     from netCDF4 import Dataset
+    from ..netcdf_lock import NETCDF
     from ..config_fullstep_lts import validate_fullstep_lts_request
     from ..fullstep_lts_dispatch import attach_fullstep_lts
     config = dycore.config
@@ -1149,7 +1264,7 @@ def attach_shadow(arguments, dycore, out):
         dynamics_splits=int(config.config_dynamics_split_steps),
         monotonic=bool(config.config_monotonic)))
     grid = Path(getattr(arguments, 'grid', None) or arguments.init)
-    with Dataset(grid) as dataset:
+    with NETCDF, Dataset(grid) as dataset:
         ids = np.asarray(dataset['indexToCellID'][:], dtype=np.int64)
     sink_path = Path(out) / 'fullstep-lts-stages.jsonl'
 
@@ -1173,21 +1288,41 @@ def admission_refusal(arguments, layout, config, moving=None) -> str | None:
     # Retired 2026-10-25 (hex 0.4.6, MPAS physics the hex default): several cards run the classes cut into blocks
     # (run_lts_classes with --samehost-devices; woof.hex.cuda_fullstep_lts_multi drives one MPAS block per card).
     if getattr(config, 'table_key', 'mpasphys_v842') != 'mpasphys_v842':
-        return ('active local time stepping on the MPAS suite route covers the MPAS-A v8.4.2 dycore row: a forked '
-                'dycore (RRFS) steps a different driver whose halo seams the class coordinator has not been checked on')
-    if getattr(arguments, 'lbc_dir', None) or layout.dimensions.get('nCells') != layout.dimensions.get('nCellsSolve'):
-        return ('active local time stepping on the MPAS suite route runs global and closed variable meshes: a '
-                'limited-area mesh needs the regional garbage column replicated in every class and the boundary '
-                'zone held at one rate, which this executor does not build yet')
-    # Retired: --restart-from runs on one card (a checkpoint seals every class and the coordinator's interface,
-    # ClassMoving._seal_class; run_lts_classes restores them).
+        # 0.7.3: one line, not a refusal ("not checked" names no breakage); local time stepping is opt-in.
+        print(f'woof hex: active local time stepping on the {getattr(config, "table_key", "?")} dycore row: the class '
+              'coordinator was measured on the MPAS-A v8.4.2 row only; running (experimental)', flush=True)
+    # The fixed regional dycore reads its own cut of the same boundary
+    # series on every block. Moving a boundary would invalidate those cuts.
+    lbc = getattr(arguments, 'lbc_dir', None)
+    bound = bool(layout.configs.get('config_apply_lbcs'))
+    if lbc or bound or layout.dimensions.get('nCells') != layout.dimensions.get('nCellsSolve'):
+        if not lbc or not bound or (moving is not None and not getattr(moving, 'fixed_mesh', False)):
+            return ('active local time stepping on a limited-area mesh needs fixed lateral boundaries '
+                    'bound by --lbc-dir and config_apply_lbcs')
     for name, why in (('da_analysis', 'DA cycling'),
                       ('iau_window_seconds', 'IAU'), ('jedi_background', 'the JEDI background'),
-                      ('chemistry_config', 'chemistry'), ('balance_series', 'the balance series'),
-                      ('nest_triggers', 'nest triggers')):
+                      ('chemistry_config', 'chemistry'), ('balance_series', 'the balance series')):
         if getattr(arguments, name, None):
             return (f'{why} with active local time stepping on the MPAS suite route is not built: each class '
                     'session holds its own clock, pools and samplers, and no class carries it across classes yet')
+    if getattr(config, 'madwrf', None) is not None:
+        # THE BREAKAGE THIS PREVENTS: the class executor never builds the &madwrf tracer rows, so the run would go
+        # without tracers or nudge and say nothing.
+        return ('&madwrf (MAD-WRF tracers) with active local time stepping on the MPAS suite route is not built: '
+                'the class executor carries the Registry scalars only')
+    # Retired 2026-12-20 (gap matrix H21, A1): [hex_nests] looks on one card, at macro boundaries
+    # (woof.hex.nest_look_lts).  A moving region and several cards stay refused by name.
+    from .nest_look_v842 import lts_table
+    if lts_table(arguments):
+        from ..nest_triggers import MOVING_REFUSAL, TABLE
+        if moving is not None:
+            return MOVING_REFUSAL
+        if getattr(arguments, 'samehost_devices', None):
+            from ..drivers.samehost_forecast_v841 import device_list
+            if len(set(device_list(arguments.samehost_devices))) > 1:
+                return (f'[{TABLE}] trigger looks with active local time stepping run on one card: on several '
+                        'cards each class is cut into blocks and no card holds the whole trigger area. Run the '
+                        'triggered parent on one card')
     # Retired 2026-10-27 (U-H5): stochastic forcing on one card runs the ArWen route's class-aware generator
     # (LtsStochasticPhysics, driven per macro by run_lts_classes).  Several cards stay refused, as on the ArWen route.
     if getattr(arguments, 'samehost_devices', None) and stochastic_config(arguments).enabled:
@@ -1229,6 +1364,16 @@ def _event_seconds(layout, streams, steps, dt):
     return events
 
 
+def _reference_spacing() -> float | None:
+    """An in-run refinement's spacing of rate 1 (``WOOF_HEX_LTS_REFERENCE_SPACING_M``), the same for every epoch.
+
+    Measured from each epoch's own finest cell, the far field of a uniform base mesh runs at rate 1 and jumps to rate 2
+    when the first patch arrives: its cells would change their time step at a refinement that does not touch them.
+    """
+    value = os.environ.get('WOOF_HEX_LTS_REFERENCE_SPACING_M')
+    return None if not value else float(value)
+
+
 def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt, steps, out, *, moving=None):
     """The MPAS-physics route with active full-step local time stepping, one card or several.  Returns 0.
 
@@ -1247,8 +1392,9 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
     from .partition_v842 import project_payloads
     from ..cuda_backend import KernelCache, require_cuda
     from ..cuda_fullstep_lts_active import FullStepLtsActive
-    from ..drivers.fullstep_lts_forecast_v841 import _boundary_rate
-    from ..fullstep_lts_admission import admit_mesh_rates, metric_lengths, require_class_clock
+    from ..drivers.fullstep_lts_forecast_v841 import _boundary_events, _boundary_rate, _garbage_donor
+    from ..fullstep_lts_admission import (INTERFACE_DAMPING_KEY, admit_mesh_rates, boundary_warning, metric_lengths,
+                                         require_class_clock, resumed_interface_damping)
     from ..fullstep_lts_classes import build_class_plan
     from ..host_parallel import threads as host_threads
     from ..physics_suites import load_table
@@ -1262,7 +1408,7 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
         devices = tuple(device_list(arguments.samehost_devices))
         if len(devices) < 2:
             devices = None
-    if devices is not None and moving is not None:
+    if devices is not None and not moving_on_blocks(moving):
         # features_v842.run_native_dynamics keeps a moving region on several cards on the same-host ranks' fixed step.
         raise ValueError('a moving region on several cards runs the same-host ranks; it does not ride the LTS blocks')
     out = Path(out).resolve()
@@ -1286,19 +1432,18 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
         if name in mesh.arrays:
             declarations.setdefault(name, ('nCells', 'maxEdges'))
     mesh.variable_dimensions = declarations
-    moving_state = alarm_phase = class_resume = None
+    moving_state = alarm_phase = class_resume = no_class_state = None
     # A same-mesh resume (--restart-from) steps the straight run's classes, which come from the init and the LTS
     # options, never from the restored state (admit_mesh_rates reads its winds and temperatures).
     checkpointing = moving is not None and hasattr(moving, 'restore_continuation')
     same_mesh_resume = checkpointing and bool(getattr(moving, 'cli_restart', False))
     rate_state, rate_saved = state, saved
+    carried_damping = None if moving is None or moving.carrier is None else {
+        INTERFACE_DAMPING_KEY: moving.carrier.get(INTERFACE_DAMPING_KEY)}
     if moving is not None:
         if not moving_admitted(moving):
             raise ValueError('a native DA analysis does not ride the LTS class executor')
-        if same_mesh_resume and moving.carrier is not None:
-            folder = class_checkpoint_dir(moving.carrier_path)
-            if (folder / 'interface.pkl').is_file():
-                class_resume = dict(folder=folder, interface=load_interface(folder / 'interface.pkl'))
+        class_resume, no_class_state = sealed_class_state(moving, same_mesh_resume)
         if class_resume is not None:
             # Every class restores its own sealed carrier (ClassMoving): no global restore or projection here.
             moving_state = prepare_class_resume(moving, inputs, config, layout)
@@ -1325,7 +1470,13 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
     rates, rate_info = admit_mesh_rates(
         mesh, rate_state, rate_saved, grid.vertical_grid, dt=base_dt, max_rate=max_rate,
         acoustic_substeps=int(layout.configs['config_number_of_sub_steps']),
-        target_transport=0.90 if transports else None, boundary_rate=_boundary_rate(max_rate))
+        target_transport=0.90 if transports else None, boundary_rate=_boundary_rate(max_rate),
+        reference_spacing_m=_reference_spacing())
+    if class_resume is not None and class_resume['interface'].get('rates') is not None:
+        # A moving segment took its classes from the state it was handed, not from the init a resume reads them from:
+        # the sealed ones are the straight run's.
+        rates = np.asarray(class_resume['interface']['rates'], dtype=rates.dtype)
+        rate_info = dict(rate_info, source='sealed with the checkpoint')
     if int(rates.max()) == 1:
         # One class: the ordinary route, unchanged (a uniform mesh "on" is "off", as on the ArWen route); on several
         # cards that is the same-host ranks' fixed step.
@@ -1334,7 +1485,8 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
             'rate_assignment': rate_info}}, default=str), flush=True)
         if devices:
             from .samehost_v842 import run_samehost_ranks
-            return run_samehost_ranks(arguments, config, layout, payload, streams, start, stop, dt, steps, out)
+            return run_samehost_ranks(arguments, config, layout, payload, streams, start, stop, dt, steps, out,
+                                      moving=moving)
         if moving is not None:
             # The fixed step with the route's own hooks (features_v842 dispatch, LTS off), from the route object
             # itself.  THE BREAKAGE THIS PREVENTS: the one-class step dropped the route, so a checkpoint or restart
@@ -1347,7 +1499,35 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
                                            start, stop, dt, steps, out)
     stage_seconds['rates'] = time.perf_counter() - began - sum(stage_seconds.values())
     top = int(rates.max())
-    clock = require_class_clock(base_dt, [top], _event_seconds(layout, streams, steps, dt))
+    if no_class_state is not None:
+        print(no_class_state, file=sys.stderr, flush=True)
+    # A native restart (config_do_restart) resumes from the global carrier alone; its class state lies beside it.
+    damping, damping_source, damping_note = resumed_interface_damping(
+        carried_damping, classes_sealed=class_resume is not None or (carried_damping is not None and (
+            sealed_class_dir(Path(moving.carrier_path).parent, moving.offset_seconds) / 'interface.pkl').is_file()))
+    if damping_note is not None:
+        print(damping_note, file=sys.stderr, flush=True)
+    if moving_state is not None:
+        moving_state['route'].lts_interface_damping = damping      # sealed with every carrier this run writes
+    from .nest_look_v842 import lts_cadence_refusal
+    look_refusal = lts_cadence_refusal(arguments, start=start, base_dt=base_dt, top=top)
+    if look_refusal is not None:
+        from ..nest_triggers import NestTriggerRefusal
+        raise NestTriggerRefusal(look_refusal)
+    events = _event_seconds(layout, streams, steps, dt)
+    donor = ()
+    if layout.configs.get('config_apply_lbcs'):
+        from datetime import datetime
+        boundary = dict(start_time=datetime.strptime(start, '%Y-%m-%d_%H:%M:%S'),
+                        lbc_paths=sorted(Path(arguments.lbc_dir).glob('lbc.*.nc')))
+        host = dict(regional=boundary)
+        events.update(_boundary_events(host, steps * base_dt))
+        donor = _garbage_donor(host, mesh, int(rates.size))
+    if checkpointing:
+        for seconds in moving.checkpoint_seconds:
+            if moving.offset_seconds < seconds <= moving.offset_seconds + steps * base_dt:
+                events[f"checkpoint at {seconds} s"] = float(seconds) - moving.offset_seconds
+    clock = require_class_clock(base_dt, [top], events)
     if steps % top:
         raise ValueError(f'the run is {steps} base steps, not a whole number of {top}-step macros: give --hours a '
                          f'multiple of {top * base_dt} s')
@@ -1357,7 +1537,7 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
         cells_on_edge=np.asarray(mesh.arrays['cellsOnEdge']),
         cells_on_vertex=np.asarray(mesh.arrays['cellsOnVertex']),
         area_cell=np.asarray(mesh.area_cell, dtype=np.float64),
-        dc_edge_m=metric_lengths(mesh)[0], base_dt=base_dt,
+        dc_edge_m=metric_lengths(mesh)[0], base_dt=base_dt, replicated_cells=donor,
         edges_on_edge=mesh.arrays.get('edgesOnEdge'), n_edges_on_edge=mesh.arrays.get('nEdgesOnEdge'))
     stage_seconds['class_plan'] = time.perf_counter() - began - sum(stage_seconds.values())
     bplan = None
@@ -1391,7 +1571,9 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
     unit_devices = ([int(tables.device) for tables in units] if bplan is not None
                     else [int(cp.cuda.Device().id)] * len(units))
     identity = class_carriers = None
-    if checkpointing:
+    sealing = checkpointing or bool(moving_state is not None and moving_state['control']
+                                    and moving_state['control']['seal_every_seconds'])
+    if sealing:
         import hashlib
         from ..drivers.fullstep_lts_restart_v841 import plan_digest
         # The class decomposition every sealed local array is indexed by (the ArWen route's checkpoint law).
@@ -1399,6 +1581,9 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
                         rates_sha256=hashlib.sha256(np.ascontiguousarray(rates).tobytes()).hexdigest(),
                         top_rate=int(top), base_dt=float(base_dt), n_cells=int(rates.size),
                         classes=len(plan.classes))
+        if bplan is not None:
+            from ..drivers.fullstep_lts_restart_v841 import block_digest
+            identity.update(blocks_sha256=block_digest(bplan), blocks=len(bplan.blocks))
     if class_resume is not None:
         carried = class_resume['interface']['identity']
         if carried != identity:
@@ -1409,13 +1594,16 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
                 f"{class_resume['folder']} to resume from the global carrier projected onto this run's classes, which "
                 f"is another run). checkpoint {carried}, this run {identity}")
         from concurrent.futures import ThreadPoolExecutor
+        from .class_seal import expand
         from .moving_v842 import load_carrier
         # Two carriers at a time (each read hashes on a second thread beside it): every load holds the file's bytes
         # and its arrays at once, so all classes together doubled the resume's host peak (a 52,119-cell globe's
         # resume was killed by the memory cgroup at 13.8 GB while loading).
         with ThreadPoolExecutor(max_workers=min(2, len(partitions))) as pool:
-            class_carriers = list(pool.map(lambda index: load_carrier(class_resume['folder'] / f'class{index}.pkl'),
-                                           range(len(partitions))))
+            class_carriers = list(pool.map(
+                lambda index: expand(load_carrier(class_resume['folder'] / f'class{index}.pkl'),
+                                     class_resume['reference'], partitions[index]), range(len(partitions))))
+        class_resume['reference'] = None
         for index, carrier in enumerate(class_carriers):
             if float(carrier['time_seconds']) != float(moving.carrier['time_seconds']):
                 raise ValueError(f'LTS checkpoint class {index} was sealed at {carrier["time_seconds"]} s, the global '
@@ -1424,6 +1612,9 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
                                        'plan': plan.receipt(), 'clock': clock,
                                        **({'blocks': bplan.receipt()} if bplan is not None else {})}},
                      default=str), flush=True)
+    _warning = boundary_warning(rates, damping)
+    if _warning is not None:
+        print(_warning, file=sys.stderr, flush=True)
     job = out / 'lts-classes'
     job.mkdir(parents=True, exist_ok=False)
     from concurrent.futures import ThreadPoolExecutor
@@ -1521,6 +1712,14 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
     board = _Board(len(partitions))
     executions = [LtsClassExecution(board, index, units[index].rate, top, partitions, prepared[index][2],
                                     layout) for index in range(len(partitions))]
+    # [hex_nests] (woof.hex.nest_look_lts): armed once on the global mesh; every class joins from its runtime.
+    from .nest_look_v842 import arm_lts
+    lts_look = arm_lts(arguments, config, mesh=mesh, start=start, steps=steps, base_dt=base_dt, top=top, out=out,
+                       cp=cp, classes=len(partitions),
+                       owned_cells=(layout.dimensions['nCellsSolve'] if 'nCellsSolve' in layout.dimensions
+                                    else mesh.n_cells))
+    for execution in executions:
+        execution.nest_look_shared = lts_look
     for execution, item in zip(executions, reused):
         execution.prepared_moving_class = item
         execution.moving_gpu_build = moving is not None and resident.enabled()
@@ -1579,7 +1778,8 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
             class_moving = None if comms is None else ClassMoving(
                 comms[index], moving_state, partitions, executions[index], board=board, rate=rate, top=top,
                 base_dt=base_dt, alarm_phase=alarm_phase, restored=restored_words[index],
-                class_carrier=None if class_carriers is None else class_carriers[index], identity=identity)
+                class_carrier=None if class_carriers is None else class_carriers[index], identity=identity,
+                rates=rates if sealing and not getattr(moving, 'fixed_mesh', False) else None)
             if class_carriers is not None:
                 class_carriers[index] = None   # the class holds it until restored (ClassMoving.restore_continuation)
             with device:
@@ -1610,6 +1810,9 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
                    owned_cells=[int(p.n_owned_cells) for p in partitions],
                    local_cells=[int(len(p.cell_l2g)) for p in partitions],
                    devices=sorted(set(unit_devices)),
+                   rank_devices=list(devices) if devices is not None else [unit_devices[0]],
+                   unit_rates=[int(t.rate) for t in units],
+                   interface_damping=dict(setting=damping, source=damping_source),
                    blocks=None if bplan is None else len(bplan.blocks),
                    checkpoint=None if not checkpointing else dict(
                        class_identity=identity,
@@ -1635,6 +1838,7 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
     span_marks: list = []
     unit_device_seconds = [0.0] * len(partitions)
     started = built_at = run_began = loop_ended = None
+    stop_loop = None
     try:
         started = time.perf_counter()
         for thread in threads:
@@ -1650,7 +1854,7 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
             capability = require_cuda(min_compute=(7, 5))
             shared_cache = KernelCache(capability=capability)
             active = FullStepLtsActive(plan, drivers, base_dt=base_dt, kernel_cache=shared_cache,
-                                       area_cell=areas, dzw=dzw)
+                                       area_cell=areas, dzw=dzw, interface_damping=damping)
             members = active.classes
         else:
             from ..cuda_fullstep_lts_multi import FullStepLtsMulti
@@ -1659,7 +1863,7 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
                 with cp.cuda.Device(card):
                     lane_caches[card] = KernelCache(capability=require_cuda(device_id=card, min_compute=(7, 5)))
             active = FullStepLtsMulti(bplan, drivers, base_dt=base_dt, kernel_caches=lane_caches,
-                                      area_cell=areas, dzw=dzw)
+                                      area_cell=areas, dzw=dzw, interface_damping=damping)
             # THE BREAKAGE THIS PREVENTS: the outer peer-halo rows of rthdynten / rqvdynten are formed from incomplete
             # stencils, GF ran on them, and the blocks' sources parted from the one-card class at a block seam (240/60
             # km globe, every class cut across 2 ranks: 0 differing words to 2 h, 2.4 % at 3 h, u off by 0.05 m/s).
@@ -1721,12 +1925,21 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
             wallclock.row('lts-coordinator-build', built_at, run_began,
                       {'device': 'GPU', 'cards': len(cards), 'host_threads': 1,
                        'scope': 'interface coordinator (mailboxes, exchangers, reflux kernels) and first sync'})]
+        # A SIGTERM stops the classes at the next macro boundary, where they stand together with their frames
+        # written (woof.hex.stop_signal); the class threads, parked there, end as on any coordinator failure. THE
+        # BREAKAGE THIS PREVENTS (E4 moving case, 17 Dec 2026): the signal raised here at once, in the middle of a
+        # boundary wait, and the coordinator then joined class 0 for 60 s while it still waited for the controller's
+        # verdict at the 0.5 h frame; the controller killed the forecast at the end of its 60 s grace.
+        from ..stop_signal import stepping as _stop_stepping
+        stop_loop = _stop_stepping('mpas-lts').__enter__()
         for macro in range(steps // top):
             boundary = time.perf_counter()
             board.wait(lambda: all(board.parked), 'every class at the macro boundary')
             if board.stop_requested is not None:
                 # The moving controller stopped the segment at this frame; every class sealed and left its loop.
                 break
+            stop_loop.boundary(where='macro boundary', macro=int(macro),
+                               model_seconds=clock_offset + float(macro * top) * base_dt)
             mark = time.perf_counter()
             if member_stochastic is not None:
                 member_stochastic.begin_macro(clock_offset + float(macro * top) * base_dt, float(top) * base_dt)
@@ -1743,6 +1956,14 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
             synchronize_cards()
             if member_stochastic is not None:
                 member_stochastic.end_macro()
+            if lts_look is not None:
+                # Every class stands on the macro's committed state (refluxed, parked before its frame).
+                base_step = (macro + 1) * top
+                if lts_look.due(base_step):
+                    lts_look.look(base_step, refl={index: execution.class_look.take() for index, execution
+                                                   in enumerate(executions) if execution.class_look is not None},
+                                  drivers={index: execution.dycore for index, execution in enumerate(executions)})
+                lts_look.poll()
             ended = time.perf_counter()
             class_steps = [dict(rate=int(units[index].rate), steps=unit_step_counts[index] - counts_before[index],
                                 seconds=unit_step_seconds[index] - seconds_before[index])
@@ -1780,6 +2001,7 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
         finishing = time.perf_counter()
         for thread in threads:
             thread.join(timeout=WAIT_SECONDS)
+        stop_loop.close()   # a SIGTERM after the last macro stops here, once the classes wrote their last frame
         loop_ended = time.perf_counter()
         timeline.append(wallclock.row('lts-finish', finishing, loop_ended,
                                   {'device': 'GPU capture plus background Rust I/O', 'cards': len(cards),
@@ -1810,6 +2032,7 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
                        class_step_handoff=('stream order (one card, legacy default stream)' if stream_ordered
                                            else 'device synchronize'),
                        registers_empty=bool(active.registers_empty()),
+                       nest_triggers=None if lts_look is None else lts_look.finish(out),
                        stochastic=None if member_stochastic is None else member_stochastic.receipt(),
                        warm_seconds_per_forecast_hour=(
                            sum(r['seconds'] for r in warm) / len(warm) * 3600.0 / (top * base_dt)
@@ -1817,6 +2040,8 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
                        active=active.receipt())
     except BaseException as error:
         failure = error
+        if stop_loop is not None:
+            stop_loop.close(raise_pending=False)
         board.fail(f'coordinator: {type(error).__name__}: {error}')
         receipt.update(error=f'{type(error).__name__}: {error}', macros=len(macro_rows))
         for thread in threads:

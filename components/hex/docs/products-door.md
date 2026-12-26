@@ -17,6 +17,11 @@ is still in use.
 woof hex products RUN/fc
 ```
 
+Beside the maps the door keeps the run's store, `<out>/<case>/store/`: every hour on every view of the mesh (the globe
+and one grid per spacing tier), each with the planes the globe, the soundings and every offered map read (the `globe`
+keep profile; every plane with `--store-record-all`), from which `woof hex redraw` draws any offered product, hour and
+view again with no history file ([the kept store](store.md)). `--no-store` leaves it out.
+
 `RUN/fc` is the forecast door's `--out` folder. Its `forecast-receipt.json`
 names the grid the run was bound to, the init it started from and its start
 time, so nothing the forecast already knew is typed again, and the products
@@ -106,7 +111,17 @@ converter's own ceiling), and 1
 where `/proc/meminfo` cannot be read. An engine built before these flags is
 asked (its own `--help`) and runs one frame at a time; the door says so.
 `rw_wrfbatch` takes no `--import-jobs`: it imports a series' frames on
-lanes it sizes itself from the host's threads and memory.
+lanes it sizes itself from the host's threads and memory, three quarters
+of the host's available memory per renderer. So the views' renderer passes
+are bounded on their own: as many at once as half of the available memory
+carries at 12 GB each (or eight history files, whichever is more), at most
+`--jobs`, and one at a time where `/proc/meminfo` cannot be read; the
+conversions still run side by side. On a 31 GB host that is one renderer
+at a time (measured: three side by side were killed for memory, 8 Dec 2026;
+one at a time rendered all 3,401 maps of a 120 km global run at a 16,671 MiB
+peak). The log line `PRODUCTS views side by side=...` names the count and
+the manifest records it as `renderer_jobs`. A renderer the kernel kills is
+named as such (`killed by SIGKILL: the host most likely ran out of memory`).
 
 While a forecast runs, its doors draw each frame the moment it is written,
 several frames at once (as many as the host's memory and cores carry), and
@@ -193,6 +208,22 @@ on a meteogram is the hypsometric reduction of the surface pressure through
 a 6.5 K/km column from the 2 m virtual temperature, and is labelled so.
 SBCAPE/CIN on a sounding are wx-math's `cape_cin_core` for the surface
 parcel from the 2 m state.
+
+## A step that makes no progress
+
+Progress is what the system counts for a process and everything under it: processor time used, and bytes read or
+written. A converter, import or render that does nothing at all for 600 seconds is stopped, its view fails by name
+(`view europe: CONVERT made no progress for 600 s`), and the other views go on. A slow step is not a stopped one: a
+few seconds of processor time, or a few megabytes to or from a disk, in those 600 seconds are progress. Waiting for
+another process (the host-memory budget, another draw's import) is not counted.
+
+When the pass's own threads are held inside a library, nothing can interrupt them. The pass then finishes the views
+that still move, names each view left open with the line it stands at, writes every thread's stack to its error
+output and ends with exit 6. The forecast's files are whole, and the same command draws what is missing.
+
+`WOOF_HEX_STEP_STALL_S=600` is the limit in seconds and its default; `0` turns the watch off. It also covers `woof hex render`, the
+maps drawn while a forecast runs, the point pictures and the kept store. The watch reads `/proc`, so it works on Linux
+only.
 
 ## Refusals
 

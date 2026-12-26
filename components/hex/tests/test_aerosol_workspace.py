@@ -25,6 +25,7 @@ def test_tiled_launch_uses_full_fields_and_one_bounded_workspace(monkeypatch, ti
     monkeypatch.setattr(aero, '_fields', lambda fields, shape=None: shape or (nz, nc))
     monkeypatch.setattr(aero, '_aero_module', lambda *args: SimpleNamespace(
         get_function=lambda name: lambda grid, block, args: calls.append((grid, block, args))))
+    monkeypatch.setattr(core, 'check_efr_overrun', lambda module, corrections: None)
     monkeypatch.setattr(core, 'workspace_tile_columns', lambda: tile)
     monkeypatch.setattr(core, 'resident_columns', lambda kernel, *block: 1 << 20)
     # strict numerics: one column kernel per tile (fast adds thompson_phases_v842's phase kernels per tile)

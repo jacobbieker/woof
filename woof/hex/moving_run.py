@@ -53,11 +53,13 @@ import time
 
 
 from .moving_case import great_circle_km, interior_km, load_case, member_name
+from woof import proc_identity
 
 SCHEMA = 'gpuwm-hex.moving-longrun/v1'
 RUN_STATE_VARIABLES = ('GPUWM_HEX_MOVING_ANALYSIS', 'GPUWM_HEX_MOVING_BACKGROUND', 'WOOF_HEX_MOVING_CHECKPOINT_IN', 'WOOF_HEX_MOVING_CHECKPOINT_OUT',
                        'WOOF_HEX_MOVING_CHECKPOINT_WAIT', 'WOOF_HEX_MOVING_CONTROL', 'WOOF_HEX_MOVING_OPERATOR',
-                       'WOOF_HEX_MOVING_SOURCE_GRID', 'WOOF_HEX_MOVING_ZONE', 'WOOF_HEX_MOVING_SHOCK_ZONE')
+                       'WOOF_HEX_MOVING_SOURCE_GRID', 'WOOF_HEX_MOVING_ZONE', 'WOOF_HEX_MOVING_SHOCK_ZONE',
+                       'WOOF_HEX_LTS_REFERENCE_SPACING_M', 'WOOF_HEX_MESH_EPOCH')
 
 
 from .moving_control import (RESIDENT_CLOSED, RESIDENT_ENV, RESIDENT_NEXT, RESIDENT_READY,
@@ -156,7 +158,8 @@ def restart_dead_products(segments, log, popen=None, alive=None) -> list[str]:
             command = ['woof hex', *command[2:]]
         if '--scratch' not in command and '--keep-scratch' not in command:
             shutil.rmtree(fc / 'products.products-scratch', ignore_errors=True)
-        environment = dict(os.environ, CUDA_VISIBLE_DEVICES='', GPUWM_NO_LOCAL_GPU='1')
+        from .card_lease import CPU_ONLY  # no card: CUDA hidden and the soundings on the CPU rasteriser
+        environment = dict(os.environ, **CPU_ONLY)
         with products_log.open('ab') as stream:
             child = popen([sys.executable, '-m', 'woof.hex.cli', *command[1:]], stdin=subprocess.DEVNULL,
                           stdout=stream, stderr=subprocess.STDOUT, env=environment,
@@ -204,6 +207,31 @@ def card_arguments(cards: int, case, extra=()) -> list[str]:
     return ['--samehost-devices', ','.join(str(card) for card in range(cards))]
 
 
+def member_ocean_arguments(case, member, extra=()) -> list[str]:
+    """A moving run's coupled MPAS-Ocean (a case ``mpas_ocean`` block, plan M2): each member's own ocean init
+    (``--mpas-ocean-init``, prepared beside its atmosphere init) and ``--ocean-mode mpas-ocean``."""
+    if not member.get('ocean_init'):
+        if case.get('mpas_ocean'):
+            raise SystemExit(f'member {member.get("name")} has no ocean init; prepare it again (case mpas_ocean)')
+        return []
+    from .moving_case import resolve_physics
+    given = [str(arg) for arg in resolve_physics(case, extra)]
+    if any(arg == '--mpas-ocean-init' or arg.startswith('--mpas-ocean-init=') for arg in given):
+        # Breakage prevented: one ocean init for every member; a move needs the member's own (culled from its mesh)
+        raise SystemExit('the case mpas_ocean block gives each member its own --mpas-ocean-init; drop it from '
+                         'physics_args and --forecast-arg')
+    ice = [given[i + 1] for i, arg in enumerate(given[:-1]) if arg == '--mpas-ocean-sea-ice']
+    ice += [arg.split('=', 1)[1] for arg in given if arg.startswith('--mpas-ocean-sea-ice=')]
+    if any(value != 'none' for value in ice):
+        # refused here, not at the first move: the coupled sea ice's state is not carried across a move yet
+        raise SystemExit('a moving run does not carry the coupled sea ice yet; drop --mpas-ocean-sea-ice')
+    modes = [given[i + 1] for i, arg in enumerate(given[:-1]) if arg == '--ocean-mode']
+    modes += [arg.split('=', 1)[1] for arg in given if arg.startswith('--ocean-mode=')]
+    if any(mode != 'mpas-ocean' for mode in modes):
+        raise SystemExit(f'the case mpas_ocean block couples MPAS-Ocean, and the physics name --ocean-mode {modes}')
+    return [*([] if modes else ['--ocean-mode', 'mpas-ocean']), '--mpas-ocean-init', str(member['ocean_init'])]
+
+
 def label_argv(arguments) -> list[str]:
     """The run's ``--model-label``/``--brand``, for every segment's product stage."""
 
@@ -213,22 +241,23 @@ def label_argv(arguments) -> list[str]:
 
 
 def segment_command(case, member, seg: Path, hours: float, history_minutes: float, engine=None, *,
-                    init_source: str, extra=(), cards: int = 1, source_id: str | None = None) -> list[str]:
+                    init_source: str, extra=(), cards: int = 1, source_id: str | None = None,
+                    lts: bool = True) -> list[str]:
     """One forecast segment on one member: the forecast door with the moving run's fixed flags.
 
     The fixed-region control (``woof hex moving fixed``) uses the same command, so the
     two differ only in the moves.  ``cards`` above one splits the region across that many
-    visible cards of this host (:func:`card_arguments`).
+    visible cards of this host (:func:`card_arguments`).  ``lts=False``: every cell on the mesh row's step.
     """
     from .moving_case import resolve_physics
-    extra = [*extra, *card_arguments(cards, case, extra)]
+    extra = [*extra, *card_arguments(cards, case, extra), *member_ocean_arguments(case, member, extra)]
     return hexcore_command(
         'forecast', '--mesh', member['mesh'], '--grid', member['grid'], '--static', member['static'],
         '--init', member['init'], '--start-time', case['start_time'], '--init-source', init_source,
         '--hours', repr(float(hours)), '--history-every-minutes', repr(float(history_minutes)),
-        '--dt', member['dt_seconds'], '--out', seg / 'fc', '--scratch', seg / 'scratch',
+        '--dt', member['dt_seconds'] if lts else 'row', '--out', seg / 'fc', '--scratch', seg / 'scratch',
         *(['--gpuwm-checkout', engine] if engine else []),
-        '--fullstep-local-timestep', '--fullstep-lts-mode', 'active', '--fullstep-lts-max-rate', '8',
+        *(['--fullstep-local-timestep', '--fullstep-lts-mode', 'active', '--fullstep-lts-max-rate', '8'] if lts else []),
         *resolve_physics(case, extra, source=source_id))
 
 
@@ -288,17 +317,23 @@ def start_child(argv, *, stdout, env=None, cwd=None):
 
 
 def stop_process_tree(proc, grace_seconds: float = 60.0):
-    """Terminate a child started by start_child and everything it started, by its own PID."""
+    """Terminate a child started by start_child and everything it started, by its own PID.
+
+    Returns how it ended: ``seconds`` from the SIGTERM to its exit, ``killed`` when the grace ran out (SIGKILL),
+    and its exit status; None when it had already ended. A forecast door stops on SIGTERM at its next step boundary
+    (woof.hex.stop_signal), in seconds."""
     if proc.poll() is not None:
-        return
+        return None
+    began = time.monotonic()
+    killed = False
     def signal_group(sig):
-        try:
-            if os.name == 'posix':
-                os.killpg(proc.pid, sig)
-            else:  # pragma: no cover - not a POSIX host
+        if os.name == 'posix':
+            proc_identity.signal_group(proc.pid, sig)
+        else:  # pragma: no cover - not a POSIX host
+            try:
                 proc.send_signal(sig)
-        except ProcessLookupError:
-            pass
+            except ProcessLookupError:
+                pass
     # Give the coordinator a chance to close its pool and retire scratch.
     # Killing workers while they write a multiprocessing result pipe can
     # strand its reader thread and prevent the coordinator's finally blocks.
@@ -309,12 +344,24 @@ def stop_process_tree(proc, grace_seconds: float = 60.0):
     try:
         proc.wait(timeout=grace_seconds)
     except subprocess.TimeoutExpired:
+        killed = True
         signal_group(signal.SIGKILL if os.name == 'posix' else signal.SIGTERM)
         proc.wait()
     else:
         # A coordinator without a handler exits immediately. Its detached
-        # descendants still belong to this owned group and must not survive.
+        # descendants still belong to this owned group and must not survive:
+        # one that ignores SIGTERM gets what is left of the grace, then SIGKILL.
         signal_group(signal.SIGTERM)
+        # signal 0 first: an empty group ends the wait even where there is no ps.
+        while (os.name == 'posix' and proc_identity.signal_group(proc.pid, 0)
+               and proc_identity.group_has_live_member(proc.pid)):
+            if time.monotonic() - began >= grace_seconds:
+                killed = True
+                signal_group(signal.SIGKILL)
+                break
+            time.sleep(0.1)
+    return dict(pid=proc.pid, seconds=round(time.monotonic() - began, 2), killed=killed, rc=proc.returncode,
+                grace_seconds=grace_seconds)
 
 
 def load_tracker_module(path: str | None):
@@ -342,9 +389,10 @@ def history_fields(st, path: Path, guess, radius_km: float, object_field: str | 
     field. Breakage it prevents: the object field was never read, so an object-mode tracker answered 'no object
     field in the state' at every frame and the moving region never moved (derecho 1 km run, box 2026-10-17
     01:41Z, refl10cm >= 40 dBZ on 6,256 cells inside the search radius)."""
-    import netCDF4
+    from woof.io.netcdf_serialization import open_written
     import numpy as np
-    with netCDF4.Dataset(path) as d:
+    from .netcdf_lock import NETCDF
+    with NETCDF, open_written(path) as d:
         d.set_auto_mask(False)
         lat = np.asarray(d['latCell'][:], np.float64)
         lon = np.asarray(d['lonCell'][:], np.float64)
@@ -430,6 +478,8 @@ def scripted_fix(st, track, seconds):
 # --------------------------------------------------------------------------- controller
 
 class Controller:
+    repeatable = None       # RepeatableMoves under --repeatable-moves
+
     def __init__(self, a):
         self.a = a
         a.case = str(Path(a.case).expanduser().absolute())
@@ -441,6 +491,10 @@ class Controller:
         # has no progress or carrier hooks, so refuse before any member preparation.
         from .moving_case import resolve_physics
         flags = resolve_physics(self.case, getattr(a, 'forecast_arg', []))
+        from .nest_triggers import moving_refusal as nest_moving_refusal
+        nest_refusal = nest_moving_refusal(flags)
+        if nest_refusal is not None:
+            raise SystemExit(nest_refusal)
         rate = '8'
         for index, flag in enumerate(flags):
             if flag == '--fullstep-lts-max-rate' and index + 1 < len(flags):
@@ -452,6 +506,22 @@ class Controller:
                              'an executor without moving progress or carrier hooks; omit the override')
         if getattr(a, 'rotate_template', False) and (a.zone_carry or self.case['mesh'].get('corridor')):
             raise SystemExit('--rotate-template requires a concentric global family without corridor or --zone-carry')
+        if self.case['mesh'].get('static_zones'):
+            # Static zones (experimental, ask E4) stay where they were drawn: a rotated member would carry them with
+            # the region, so every member is built in the frozen far field from the current one, and the static
+            # zones' cells are carried unchanged by the zone carry wherever the move does not change their spacing.
+            if getattr(a, 'rotate_template', False):
+                raise SystemExit('--rotate-template would move the static zones with the region; a case with '
+                                 'static zones builds its members in the frozen far field (--zone-carry)')
+            a.zone_carry = True
+            from .moving_members import case_physics_suite
+            if case_physics_suite(self.case) is not None and not getattr(a, 'whole_domain_remap', False):
+                # The zone carry's state transfer is a named gap on the MPAS suite route (mpasphys.moving_v842
+                # refuses WOOF_HEX_MOVING_ZONE): there the frozen-far-field members keep their geometry, the static
+                # zones' cells included, and each move takes the overlap remap in physical height.
+                a.whole_domain_remap = True
+                print('moving run: static zones on an MPAS suite route: frozen-far-field members, moves by the '
+                      'whole-domain overlap remap (the zone carry transfers no MPAS physics state)', flush=True)
         if getattr(a, 'member_clean_script', None):
             if not a.rotate_template or a.member_fallback or a.prelaunch:
                 raise SystemExit('--member-clean-script requires --rotate-template '
@@ -484,6 +554,7 @@ class Controller:
         # (woof.hex.moving_zone.build_insert_member): a member depends on its centre alone,
         # any two members share the far field, and moves use the zone carry.
         self.stitch = bool(mesh.get('corridor'))
+        from .moving_repeatable import RepeatableMoves, settings
         if self.stitch:
             a.zone_carry = True
         self.zone_transfer = a.zone_carry and not getattr(a, 'whole_domain_remap', False)
@@ -493,6 +564,7 @@ class Controller:
             previous_transfer = self.state.get('transfer', 'zone' if a.zone_carry else 'whole-domain')
             if previous_transfer != transfer:
                 raise SystemExit('resume must retain the original transfer route: ' + previous_transfer)
+            repeatable = settings(a, self.state)
             self.session = self.st.TrackSession.restore(json.loads(self.session_path.read_text()))
             from .moving_retention import retire_finished_preparations
             retire_finished_preparations(self, getattr(a, 'member_retirement_evidence', None))
@@ -504,6 +576,7 @@ class Controller:
             self.log(f'resume at model {self.state["t"]:.0f} s, {len(self.state["segments"])} segments')
             restart_dead_products(self.state['segments'], self.log)
         else:
+            repeatable = settings(a)
             self.out.mkdir(parents=True, exist_ok=False)
             # The case's own tracker block is the base; --tracker-config overrides it
             # (its placement block merges key by key).
@@ -532,8 +605,13 @@ class Controller:
                               boundary=None, operator=None, source_grid=None,
                               members={start: self.read_member(start, 'ready')},
                               segments=[], moves=[], frames=[], decisions=[], events=[],
-                              deleted=[], pending_move=None)
+                              deleted=[], pending_move=None,
+                              **({} if repeatable is None else {'repeatable_moves': repeatable}))
             self.save()
+        self.repeatable = None if repeatable is None else RepeatableMoves(self, repeatable)
+        if repeatable is not None and a.member_fallback:
+            a.member_fallback = False       # it picks among the members that happen to be prepared
+            self.log('--repeatable-moves: no member fallback; a numerical failure is retried, then stops the run')
         self.track = json.loads(Path(a.scripted_track).read_text()) if a.scripted_track else None
         from .moving_members import read_stage
         self.init_source = read_stage(Path(a.casedir)).get('source', 'staged')
@@ -692,6 +770,8 @@ class Controller:
         the same frame times, each planned member counted as available once planned) and their members are
         prepared from launch on host cores while segment 0 runs.  Re-planned at every frame, so a deferred or
         different move re-plans from what actually happened."""
+        if self.repeatable is not None:
+            return None     # its own look-ahead chooses the centres (RepeatableMoves.anticipate)
         if (not self.known_future() or self.session.policy is None
                 or getattr(self.a, 'anticipate_moves', 1) <= 0):
             return None     # no known future: the anticipation chain predicts from the fixes instead
@@ -829,7 +909,8 @@ class Controller:
         members = self.state['members']
         from .moving_retention import rebuild_name
         name = rebuild_name(name, members)
-        if name in members and members[name]['status'] in ('failed', 'unstable') and step > 0:
+        repeatable = getattr(self, 'repeatable', None) is not None      # this centre's own member, or none
+        if name in members and members[name]['status'] in ('failed', 'unstable') and step > 0 and not repeatable:
             # The generator cannot settle every centre (measured 2026-10-12: "relaxation is in
             # a limit cycle" for one 0.25 deg lattice point); the nearest lattice neighbour
             # that has not failed serves the same move.
@@ -879,7 +960,8 @@ class Controller:
                 continue
             distance = great_circle_km(row['center_deg'], (lat, lon))
             from .moving_retention import artifacts_present
-            if (distance <= min(self.a.reuse_km, self.session.policy.c.min_move_km) and artifacts_present(row)
+            if (distance <= (1e-6 if repeatable else min(self.a.reuse_km, self.session.policy.c.min_move_km))
+                    and artifacts_present(row)
                     and (admit is None or distance <= 1e-6 or admit(row['center_deg']))):
                 on_disk.append((distance, key))
         if on_disk:
@@ -888,7 +970,7 @@ class Controller:
                 members[key] = self.read_member(key, 'prepared')
                 self.event('member-reused', name=key, center=members[key]['center_deg'], wanted=[lat, lon], why=why)
             return key
-        if serve_admitted and admit is not None:
+        if serve_admitted and admit is not None and not repeatable:
             admitted = sorted((great_circle_km(m['center_deg'], (lat, lon)), n) for n, m in members.items()
                               if n != self.state['current'] and m['status'] in ('preparing', 'prepared', 'ready')
                               and admit(m['center_deg']))
@@ -901,7 +983,7 @@ class Controller:
                 return name
         busy = [n for n, m in members.items() if m['status'] == 'preparing']
         near = [(great_circle_km(members[n]['center_deg'], (lat, lon)), n) for n in busy]
-        near = [(d, n) for d, n in near if d <= self.session.policy.c.min_move_km
+        near = [(d, n) for d, n in near if d <= (1e-6 if repeatable else self.session.policy.c.min_move_km)
                 and (admit is None or d <= 1e-6 or admit(members[n]['center_deg']))]
         if near:
             name = min(near)[1]
@@ -977,6 +1059,12 @@ class Controller:
         if self.zone_transfer:
             command = hexcore_command('moving', 'zone', src['grid'], tgt['grid'], src['static'], tgt['static'],
                                       src['init'], tgt['init'], path)
+        elif (((getattr(self, 'case', None) or {}).get('mesh') or {}).get('static_zones')
+              and self.a.zone_carry and not self.stitch):
+            # Static zones on the whole-domain route: frozen-far-field members share every cell outside the changed
+            # zone, so the operator copies those and overlaps the zone only (moving_members.build_carry_operator).
+            command = hexcore_command('moving', 'operator', '--carry', self.member_grid(source),
+                                      self.member_grid(target), path)
         else:
             command = hexcore_command('moving', 'operator', self.member_grid(source), self.member_grid(target), path)
         self.procs[key] = start_child(command, stdout=log.open('a'))
@@ -1304,7 +1392,9 @@ class Controller:
         with stage(timings, 'model-state-tracker', parallelism={'device': 'CPU', 'threads': 1}):
             fix, fix_seconds = self.observe(seconds, history)
         ready = self.ready_members()
-        decision = self.session.decide(seconds, current['center_deg'], available=list(ready.values()))
+        repeatable = getattr(self, 'repeatable', None)
+        decision = self.session.decide(seconds, current['center_deg'],
+                                       available=() if repeatable is not None else list(ready.values()))
         offset = None if not fix.ok else great_circle_km((fix.lat, fix.lon), current['center_deg'])
         # The storm's room in the region it is in at this frame, on every frame (the receipt's safe-edge record).
         room_minutes, edge_km_now = self.storm_room(current, fix)
@@ -1345,8 +1435,13 @@ class Controller:
                 chain = []
                 frame['anticipated'] = [landing]
         verdict = {'stop': False}
+        landing = None
+        if repeatable is not None:
+            decision, landing = repeatable.decide(decision, current, seconds, fix, frame)
+            self.session.decisions[-1] = decision
+            frame['decision'] = decision.as_dict()
         if decision.move:
-            target = self.pick_target(decision, current, seconds, ready, fix)
+            target = self.pick_target(decision, current, seconds, ready, fix) if landing is None else landing
             if target is None:
                 # The decision is for this frame. The anticipation chain starts at the
                 # NEXT move and can already lie outside this fix's safe radius.
@@ -1445,7 +1540,14 @@ class Controller:
                                        f'{self.a.hold_for_member_seconds:.0f}); the storm is {edge_km:.0f} km from '
                                        f'the safe edge of the current region and its predicted core is safe there '
                                        f'for {max(stay, 0.0):.0f} min, less than one {check:.0f}-min check')
-            if target is not None:
+            if target is not None and self.starts_the_run(seconds):
+                # Made by starting the run on the member at 0 s (Controller.start_over): the forecast takes no
+                # verdict at its first frame, so a stop asked there lands one check late.
+                frame['move_wanted']['name'] = target
+                verdict = {'stop': False, 'start_over': target, 'reason': decision.reason}
+                self.state['start_over'] = dict(target=target, decided_at_seconds=seconds, reason=decision.reason)
+                self.drop_prelaunch(f'the run starts on {target}')
+            elif target is not None:
                 frame['move_wanted']['name'] = target
                 verdict = {'stop': True, 'target': target, 'reason': decision.reason}
                 self.name_resident_move(target, seconds, control)
@@ -1458,6 +1560,8 @@ class Controller:
             chain = self.planned_chain(seconds)
             frame['anticipated'] = chain
             self.prepare_chain(chain, current, seconds)
+        elif not verdict['stop'] and repeatable is not None:
+            repeatable.anticipate(chain, current, seconds)
         elif not verdict['stop']:
             self.prepare_chain(chain, current, seconds)
         if (control / 'await-verdict.json').is_file() or verdict['stop']:
@@ -1477,6 +1581,39 @@ class Controller:
                  f'storm_to_edge_km={None if not fix.ok else round(edge_km_now, 1)} move={decision.move} verdict={verdict}')
         self.save()
         return verdict
+
+    def starts_the_run(self, seconds) -> bool:
+        """Whether a frame is the first of a run that has carried nothing yet (0 s, no carrier, a start segment)."""
+        segments = self.state.get('segments') or []
+        return (float(seconds) == 0.0 and float(self.state.get('t') or 0.0) == 0.0 and not self.state.get('boundary')
+                and bool(segments) and segments[-1].get('kind') in ('start', 'recover'))
+
+    def start_over(self, record):
+        """A move decided at the run's first frame, made at 0 s: the run starts again on that member, from the member's
+        own initial state (the same analysis on its mesh). A move at the start has nothing to carry, and the forecast
+        takes no verdict at its first frame (a stop, verdict or seal comes after a completed step), so the move was made
+        at the next check.
+
+        THE BREAKAGE THIS PREVENTS (E4 6 h moving case with a static zone, 17 Dec 2026): the model's own fix
+        of the low at 0 s was 59 km from the case's start point and 5 km from the safe edge; the move decided there was
+        made at 0.5 h, with the low 111 km from the region's centre, past its 96 km interior, and the run ended
+        "incomplete"."""
+        move = self.state.pop('start_over')
+        source, target = self.state['current'], move['target']
+        members = self.state['members']
+        record['superseded'] = f'the run starts on {target} at 0 s (a move decided at its first frame)'
+        self.drop_prelaunch(f'the run starts on {target}')
+        self.state['moves'].append(dict(
+            move, at_seconds=0.0, source=source, target=target, start_over=True,
+            source_center=members[source]['center_deg'], target_center=members[target]['center_deg'],
+            distance_km=great_circle_km(members[source]['center_deg'], members[target]['center_deg'])))
+        self.state.update(current=target, t=0.0, t_seen=0.0, boundary=None, operator=None, source_grid=None,
+                          pending_move=None)
+        # members prepared for the old region are stale until the tracker asks for them again, as after a move
+        for name, member in members.items():
+            if name != target and member['status'] in ('ready', 'prepared'):
+                member['status'] = 'stale'
+        self.event('start-over', source=source, target=target, at_seconds=0.0, superseded_segment=record['index'])
 
     # ---------------------------------------------------------------- resident continuation
     def resident_ready(self) -> bool:
@@ -1679,9 +1816,12 @@ class Controller:
 
         Each child leads its own process group (start_child), so the group is
         addressed by the child's own PID and nothing outside it is touched; a
-        plain terminate would orphan the stage a preparation runs.
+        plain terminate would orphan the stage a preparation runs. The log says
+        how long the stop took (``child-stopped``).
         """
-        stop_process_tree(proc)
+        stopped = stop_process_tree(proc)
+        if isinstance(stopped, dict):
+            self.event('child-stopped', **stopped)
 
     def drop_prelaunch(self, why):
         if self.prelaunched is None:
@@ -1738,7 +1878,13 @@ class Controller:
                 if 'history' in row and 'model_seconds' in row:
                     self.state['t_seen'] = row['model_seconds']
                     self.on_frame(float(row['model_seconds']), row['history'], control)
+                    if self.state.get('start_over'):
+                        break   # later frames of this forecast belong to the trajectory it is not continued on
             seen = len(rows)
+            if self.state.get('start_over'):
+                # A move decided at the run's first frame: this forecast is not continued (Controller.start_over).
+                self.stop_child(proc)
+                return proc.returncode
             started = getattr(proc, 'hex_started', None)
             closed = seg / RESIDENT_CLOSED
             if proc.poll() is None and closed.is_file():
@@ -1779,6 +1925,7 @@ class Controller:
             if item.exists():
                 self.state['deleted'].append(dict(path=str(item), bytes=item.stat().st_size, reason=reason))
                 item.unlink()
+        shutil.rmtree(path.with_name(path.name + '.lts'), ignore_errors=True)   # a seal's rate-class state
 
     def retire_stale_members(self):
         """Bound member storage after a sealed segment, retaining restart geometry.
@@ -1844,6 +1991,8 @@ class Controller:
         self.state['frames'] = [f for f in self.state['frames'] if f['model_seconds'] <= seconds]
         self.session.fixes = [f for f in self.session.fixes if f.seconds <= seconds]
         self.session.decisions = [d for d in self.session.decisions if d.seconds <= seconds]
+        if getattr(self, 'repeatable', None) is not None:
+            self.repeatable.forget_after(seconds)
         return before - len(self.state['frames'])
 
     def rewind_tracking_to_carrier(self):
@@ -1854,9 +2003,13 @@ class Controller:
         forecast waiting forever for a verdict that belongs to another segment.
         """
         seconds = float(self.state['t'])
-        dropped = self.forget_after(seconds)
+        # A run that starts again from its initial state shows its first frame again: a wait cut short there is repeated.
+        again = (getattr(self, 'repeatable', None) is not None and seconds == 0.0 and not self.state.get('boundary')
+                 and not any(m.get('start_over') for m in self.state['moves']))
+        dropped = self.forget_after(-1.0 if again else seconds)
         self.state['t_seen'] = seconds
         self.state['pending_move'] = None
+        self.state.pop('start_over', None)
         if dropped:
             self.event('rewind-tracking-to-carrier', t=seconds, frames_discarded=dropped)
         self.save()
@@ -1941,15 +2094,25 @@ class Controller:
         return 'move'
 
     def newest_seal(self, control):
-        seals = sorted(control.glob('seal-*.pkl'))
-        seals = [s for s in seals if s.with_suffix('.pkl.json').is_file()]
-        return seals[-1] if seals else None
+        for seal in sorted(control.glob('seal-*.pkl'), reverse=True):
+            try:
+                record = json.loads(seal.with_suffix('.pkl.json').read_text())
+                if math.isfinite(float(record['time_seconds'])) and record.get('bytes') in (None, seal.stat().st_size):
+                    return seal
+            except (OSError, ValueError, KeyError, TypeError):
+                pass   # cut short by the kill: an older one still holds
+        return None
 
     def run(self):
         retries = 0
         kind = 'resume' if self.a.resume else 'start'
         from .moving_recovery import recover_lost_resident, retain_latest_two
-        recovered_resident = self.a.resume and recover_lost_resident(self)
+        own_seal = None
+        if self.a.resume and self.state['segments'] and 'rc' not in self.state['segments'][-1]:
+            own_seal = self.newest_seal(Path(self.state['segments'][-1]['path']) / 'control')
+        # The interrupted segment's own seal is later than the hand-over it started from, so it is used even when
+        # that hand-over was held in the lost process.
+        recovered_resident = self.a.resume and own_seal is None and recover_lost_resident(self)
         trailing = []
         for record in reversed(self.state['segments']):
             if record.get('rc') in (None, 0):
@@ -1967,10 +2130,9 @@ class Controller:
             # The controller died mid-segment: recover like a crash.
             last = self.state['segments'][-1]
             last['rc'] = 'controller-lost'
-            seal = self.newest_seal(Path(last['path']) / 'control')
-            if seal is not None:
-                self.state.update(boundary=str(seal), operator=None, source_grid=None,
-                                  t=float(json.loads(seal.with_suffix('.pkl.json').read_text())['time_seconds']))
+            if own_seal is not None:
+                self.state.update(boundary=str(own_seal), operator=None, source_grid=None,
+                                  t=float(json.loads(own_seal.with_suffix('.pkl.json').read_text())['time_seconds']))
             # The recovered segment re-reaches the frames after its carrier: they are decided again
             # (rewind_tracking_to_carrier below forgets them, resets t_seen and the pending move,
             # and records how many frames it discarded).
@@ -2004,6 +2166,12 @@ class Controller:
             rc = self.monitor(proc, seg, control)
             record.update(rc=rc, ended_wall=time.time(), wall_seconds=time.time() - record['launched_wall'],
                           **self.segment_receipt(seg))
+            if self.state.get('start_over'):
+                self.start_over(record)
+                write_result(seg, record)
+                kind = 'start'
+                self.save()
+                continue
             write_result(seg, record)
             stopped = (record.get('control') or {}).get('stopped_on_request')
             boundary = seg / 'boundary.pkl'
@@ -2078,7 +2246,8 @@ class Controller:
                 self.event('segment-failed', index=record['index'], rc=rc, retries=retries, failure=failure)
                 if retries > self.a.max_retries:
                     self.save()
-                    raise SystemExit(f'segment {record["index"]} failed {retries} times; stopping')
+                    raise SystemExit(f'segment {record["index"]} failed {retries} times; stopping' + (
+                        '' if self.repeatable is None else ' (--repeatable-moves has no member fallback)'))
                 recovered_resident = False
                 seal = self.newest_seal(control)
                 if seal is not None:
@@ -2218,7 +2387,8 @@ def shortest_edge_m(static_path):
     try:
         import netCDF4
         import numpy as np
-        with netCDF4.Dataset(static_path) as d:
+        from .netcdf_lock import NETCDF
+        with NETCDF, netCDF4.Dataset(static_path) as d:
             return float(np.min(np.asarray(d['dcEdge'][:])))
     except Exception:
         return None
@@ -2318,7 +2488,7 @@ def summarize(state, interior_km, mode=None):
     """A cyclone run passes only with the storm fixed inside the fine interior on every frame.
 
     A setup target (cape_shear, low, boundary, object, path) holds its region on a frame with
-    no fix: the weather there may simply have no such area (owner canary run_6fe920b4414c6b7c,
+    no fix: the weather there may simply have no such area (owner a trial run,
     GFS 2026-10-23 18Z f354, no CAPE x shear area all 24 h). It passes when the forecast ran
     to its end and every frame that DID fix stayed inside the interior; the held frames are
     counted and named in the note."""
@@ -2366,11 +2536,11 @@ def summarize(state, interior_km, mode=None):
         integration_basis=sorted({s.get('integration_basis') or 'forecast macro table' for s in closed}) or None,
         overhead_seconds=total - integration if measured else None,
         overhead_fraction=((total - integration) / total if measured and total else None),
-        held_for_member_seconds=held_seconds,
+        held_for_member_seconds=held_seconds, **({'repeatable_moves': state['repeatable_moves']} if state.get('repeatable_moves') else {}),
         moves=len(state['moves']), moves_decided=decided, pending_move=state.get('pending_move'),
         storm_to_edge_km_min=min(edges) if edges else None, frames_core_past_safe_edge=past_edge,
         segments=len(segments),
-        failed_segments=sum(1 for s in segments if s.get('rc') not in (0, None)),
+        failed_segments=sum(1 for s in segments if s.get('rc') not in (0, None) and not s.get('superseded')),
         frames=len(frames), fixes_ok=sum(1 for f in frames if f['fix'].get('ok')),
         max_offset_km=max(offsets) if offsets else None, interior_km=interior_km,
         a2_storm_inside_interior_every_frame=inside,
@@ -2394,8 +2564,24 @@ def summarize_folder(run) -> dict:
     return summary
 
 
+def boundary_warning(case, cards) -> str | None:
+    """What a run on time-step classes is told at its start; None for an MPAS suite on several cards, which steps every
+    cell alike (mpasphys.features_v842.run_native_dynamics), and with the noise's cause taken out."""
+    from .fullstep_lts_admission import BOUNDARY_NOISE, interface_damping_mode
+    from .moving_members import case_physics_suite
+    suite = case_physics_suite(case) is not None
+    if (suite and int(cards or 1) > 1) or interface_damping_mode() == "off":
+        return None
+    way = ("--cards 2 or more gives every cell one step; on one card that step took 2.4 times as long on a "
+           "storm-following mesh" if suite else "The WOOF physics has no option for one step for all cells")
+    return f"woof hex moving: {BOUNDARY_NOISE}. {way}"
+
+
 def run_controller(a) -> int:
     controller = Controller(a)
+    warning = boundary_warning(controller.case, getattr(a, 'cards', 1))
+    if warning is not None:
+        print(warning, file=sys.stderr, flush=True)
     try:
         controller.run()
         return 0 if controller.state.get('summary', {}).get('status') == 'passed' else 1

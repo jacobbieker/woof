@@ -6,6 +6,8 @@ from woof.core import gbmpbl
 
 def test_gbm_source_and_options_are_unchanged_by_loader_isolation():
     source = gbmpbl.module_source().encode()
+    # 65978 -> 65994 bytes: the export-hygiene scrub of two comments in the
+    # composed glibc_flt32.cuh (51bb93111e); no statement changed.
     assert len(source) == 65994
     assert hashlib.sha256(source).hexdigest() == "8e3237593699c8cf4e7903f6229654c43cdb3d645cf8987d657547518b42fda3"
     assert gbmpbl.MODULE_OPTIONS == ("-std=c++17", "-fmad=false", "--ftz=false")
@@ -15,8 +17,43 @@ def test_shared_loader_is_pinned_after_qualified_port_merges():
     # GBM still composes the literal bytes pinned above. The shared loader
     # also owns the merged GCE, FLG, CuP, TEMF, km_opt=5, SBU, WDM and SST declarations.
     # test_flg_wiring checks its unchanged source/options for legacy modules.
+    # Re-pinned at a05a25ffec (regional adjoint): the pin set at c2f3c05368 first
+    # moved at f135c08c40 (UDM merge); 51 loader commits since, the 3.0.0 port
+    # merges, the WRF 4.8.0 ports and the woof.ad work among them.
+    # Re-pinned at the 3.0.8 B200 folds: the loader composes the opt-in
+    # smag2d_wfaces unit after smag2d's source (no other module's source moves;
+    # tests/test_physics_params_kernel_isolation.py checks every route).
+    # Re-pinned at the GFS v17 fold (1 Dec 2026): entries for new GFS v17 modules only; the legacy word
+    # replays read 0 differing words between the public 3.0.6 base f599e9f388 and the fold in all three families (source-extension.json).
+    # Re-pinned at 3.0.9 (forward speed v2, opt-in): the loader gained the fast_libm switch, off by default;
+    # the legacy word replays read 0 differing words between f599e9f388 and 14fdd50919 in all three families (source-extension.json).
+    # Re-pinned at 3.0.10 (Track 6 audit fixes; opt-in thompson_f32 unit, LES closure libm, binary32 sfclay rescue under fast libm): compile notices carry the manifest key, and an explicit
+    # fast_libm=True is refused under GPUWM_WRF_EXACT=1; module_source() of all 354 kernels/*.cu units is
+    # byte-identical to 7e598eb6da with the switch off.
+    # Re-pinned at 3.0.11 (the refusal removals let the loader lift its in-file limits): the legacy word
+    # replays read 0 differing words between 7e598eb6da and 8d60782023 in all three families (source-extension.json).
+    # Re-pinned on exact/3.0.13 (b64262be94): the strict classic Thompson unit composes
+    # glibc_flt32_fma.cuh; no default unit's source moves (tests/test_flg_wiring.py, and the default
+    # 3 km HRRR-route forecasts are byte-identical to 2c146f5f3d).
+    # Re-pinned at 3.0.15 E3: cb694668ea (KF-CuP strict compiles WRF's arithmetic) and 9e9ce3ed86 (one stable
+    # function per symbol on the direct driver route); the legacy word replays read 0 differing words between
+    # 32c0ee8df0 and 885bd9d549 in all three families (source-extension.json).
+    # Re-pinned at b3177b3b7 for twelve loader commits since b2f5ff5f3 (#1552 to #1854: the 1,024-level paths, the
+    # stored-face smag2d, the opt-in AFWA turbulence, SMS-3DTKE and chem units), each gated by its own pull request; the
+    # CPU legs did not run on main in between, so the pin had not been read.  New units: afwa_turbulence, chem_bioemi,
+    # chem_ctrans_grell, km5_hex, morrison_refl_dry, windfarm_fitch_cells_480.
+    # Re-pinned for 3.0.16: the loader composes the wave-30 kernel forms (closed/ and w30/); the legacy word
+    # replays read 0 differing words between 5f7936cd94 and 130b7a65cc in all three families (source-extension.json).
+    # Re-pinned for 3.0.17: the loader builds the advection unit's backward (dt < 0) tier in memory (f439a880f2);
+    # the legacy word replays read 0 differing words between 745ad008de and af085969d8 in all three families
+    # (source-extension.json).
+    # Re-pinned for 3.0.18: the loader builds vert_interp's opt-in ground-floor tier and, above 256 levels, the column
+    # arrays in a device workspace; a run that asks for neither compiles the same text, and the legacy word replays read
+    # 0 differing words between af085969d8 and 55ceebf568 in all three families (source-extension.json).
     root = Path(__file__).resolve().parents[1]
-    assert hashlib.sha256((root / "woof/core/kernels/__init__.py").read_bytes()).hexdigest() == "229e5efd3d4d7e1583de06b3cd8305af13236d65f7d419a6d32fa3ac035d3370"
+    # Re-pinned 2026-12-20 for the upstream WOOF 1.2.10 merge: upstream's loader plus the fork's numerics-mode options
+    # and face-route units; reading: the sync's pb CUDA and Metal gates.
+    assert hashlib.sha256((root / "woof/core/kernels/__init__.py").read_bytes()).hexdigest() == "bab820a09311b26e2e4fe7cd4833d8b1ac1673ee0559cef39c28de6f3255b138"
 
 
 def test_fast_transcendentals_leave_the_strict_replay_image_unchanged(monkeypatch):

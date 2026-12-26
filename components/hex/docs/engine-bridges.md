@@ -9,7 +9,7 @@ released woof carries the version this release needs:
 |---|---|---|
 | `rw_mpas_geometry` | the init door (derived geometry, RBF reconstruction, and the v8.4.2 vertical coordinate through `--protocol hex-vertical-v1`) | gpuwm 2.9.0's copy predates hex-vertical-v1, so the init door refused it ("lacks hex-vertical-v1") |
 | `rw_mpas_stream` | native MPAS stream and restart I/O (`woof.hex.restart_v842`, `woof.hex.output`) | no woof release has ever carried it |
-| `rw_mpas_static` | `mesh-plan --point --generate` (the static of a generated grid, and the terrain overlay of its vertical check) | gpuwm 2.9.0's copy reads every grid through binary32, so a generated grid's static declared binary64 coordinates it did not hold (up to 0.44 m off the grid). The door's vertical check and `rw_mpas_mesh --cull-parent` both refused it, and no regional mesh could be built. gpuwm 46c8a71513e reads a binary64 grid at binary64; every grid with a native counterpart is read exactly as before, and the i2 and i3 native static replays still pass |
+| `rw_mpas_static` | `mesh-plan --point --generate` (the static of a generated grid, and the terrain overlay of its vertical check) | gpuwm 2.9.0's copy reads every grid through binary32, so a generated grid's static declared binary64 coordinates it did not hold (up to 0.44 m off the grid). The door's vertical check and `rw_mpas_mesh --cull-parent` both refused it, and no regional mesh could be built. gpuwm 46c8a71513e reads a binary64 grid at binary64; every grid with a native counterpart is read exactly as before, and the i2 and i3 native static replays still pass. Since hex 0.7.8 (engine-bridges-v0.7.8) it is built by `tools/build_static_bridge.sh` with `engine-patches/rw-mpas-static-allcores.patch`: the geography passes and the sub-grid orography bands on every core, every static the same bytes |
 | `rw_mpas_lbc` | `woof hex lbc` and every limited-area boundary series | the case-9 port (woof e72f3809) writes boundary files equal to native init_atmosphere v8.4.2 case 9 byte for byte. gpuwm 2.9.0's copy predates it: it refuses a regional grid with no `model_name` attribute and was never proven against native case 9, so a plain install could not build native-identical boundaries |
 | `rw_mpas_rrfs_connectivity`, `rw_mpas_rrfs_damping`, `rw_mpas_rrfs_deformation` | the RRFS fork dycore | no woof release carries them |
 | `rw_igra2` | `woof hex score`: radiosondes from IGRA2 for a case NOMADS no longer serves | gpuwm 2.9.0 has its source (public tag v2.9.0, crate rw-obs) but its wheel does not install it, so on a plain install the IGRA2 route found nothing and a past case scored no radiosondes. It is built in a cargo call of its own, so the rw-mpas bridges keep their bytes |
@@ -46,10 +46,20 @@ The wheel build refuses a file whose bytes differ from the pin.
 `rw_mpas_stream` links netCDF-C 4.9.3 with netCDF-4, HDF5 1.14.6 and zlib
 1.3.1, all static. It reads and writes every `io_type` MPAS names (`netcdf`,
 `pnetcdf`, `pnetcdf,cdf5` and `netcdf4`) and needs nothing beyond the C library
-at run time. The notices are in NOTICE, sections 12 to 14: the C libraries'
+at run time. No NetCDF-4 chunk it writes passes 4 MiB (since engine-bridges-v0.7.4), so
+the memory a compressed history write holds follows the encoder's threads, not the size of the largest field: the
+North America 3 km ozone climatology (38.1 GB) writes in 9.4 GiB. The notices are in NOTICE, sections 12 to 14: the C libraries'
 texts ship in `woof/hex/data/licenses/`, and the texts of the Rust crates the
 bridges link in `licenses/THIRD-PARTY-LICENSES-helper-binaries.txt`, which
 `tools/helper_licences.py` writes from the pinned woof commit.
+
+## The renderer in WOOF
+
+WOOF takes these programs from the gpuwm-hex wheel, except the renderer and the programs built with it
+(`rw_wrfbatch`, `rw_ensbatch`, `rw_hex_points`, `rw_soundings`, `rw_wxtiles`, `rw_mpas_columns`, `rw_hexpath`).
+WOOF builds those from the same source with its own map patches, so that `woof hex render` draws height lines, labels
+and wind arrows as `woof render` does. `tools/hex_renderer/in_image.sh` is the recipe, `tools/hex_renderer/patches/` the
+patches, and `rw_wrfbatch --maps-abi` prints what a build has.
 
 ## Rebuilding them
 
@@ -81,6 +91,19 @@ A local wheel build takes them from a directory instead:
 ```sh
 WOOF_HEX_ENGINE_BRIDGES=out/ tools/build_manylinux_artifacts.sh /path/to/engine dist-out/
 ```
+
+The renderer recipe (`tools/build_s2s_diagnostics.sh`) also builds `rw_mpas_columns` (the level planes' column
+companion) and `rw_hexpath` (the cells a cross section crosses) from its patched source, and the converter recipe
+(`tools/build_chemistry_converter.sh`) builds `rw_mpas_keepplan` (a store's start-up) and `rw_mpas_levels` (the
+native model levels) beside the converter. `setup.py` checks each against its recipe's receipt and bundles it in
+`woof/hex/libexec`, where `woof.hex.engines` finds it (`LEVELS`, `COLUMNS`, `HEXPATH`).
+
+The globe store writer, `rw_mpas_store`, its container tool, `rw_store_mesh`, and its preview writer,
+`rw_store_preview` (`woof hex globe-store`, `--previews`), are built by `tools/build_store_writer.sh` from their own
+engine revision (their rows' `gpuwm_source_rev` in `source_prebuilts.files`, as `rw_sfc_series` has its own), with no
+patch: the one change, made in a private copy for `rw_mpas_store` only, leaves the built-in theme tables' title text
+out, which the writer never draws. `setup.py` checks all three against that recipe's receipt and bundles them in
+`woof/hex/libexec` (`woof.hex.engines` `STORE_WRITER`, `STORE_MESH`, `STORE_PREVIEW`).
 
 A build with neither `WOOF_HEX_ENGINE_BRIDGES` nor a woof source that carries
 every bridge (`GPUWM_HEX_ENGINE_SOURCE`) bundles nothing. It says so. The

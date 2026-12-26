@@ -155,9 +155,9 @@ pub const RENDERER_ENV: &str = "GPUWM_SOUNDINGS_RENDERER";
 
 /// `auto` draws a batch of at most this many pictures per CPU render thread
 /// on the CPU rasteriser without creating a GPU device at all (32 pictures
-/// with the default 4 threads). Breakage this prevents: on some server
-/// boxes (2026-10-28, on two
-/// production runs) creating the Vulkan device
+/// with the default 4 threads). Breakage this prevents: on rented 8-card
+/// servers (96 GB workstation-class cards, 2026-10-28, two forecast
+/// runs) creating the Vulkan device
 /// took 69 s and about 220 s, then 6 pictures drew in 0.3 s; every
 /// `gpuwm soundings` call paid it. On a warm, idle card (2026-10-28)
 /// the device costs about 0.8 s (create and exit) and then draws about 19 ms
@@ -515,30 +515,31 @@ fn draw_sounding(ui: &mut egui::Ui, s: &SoundingScene) {
             }
         })
         .inner;
-    if let Some(ov) = &s.overlay {
-        let rect = resp.rect;
-        let (skew, hodo) = match s.view {
-            ViewKind::Window { .. } => {
-                let top = s.layout.top_height_fraction.clamp(0.40, 0.85);
-                let sw = s.layout.skew_width_fraction.clamp(0.30, 0.70);
-                (
-                    Rect::from_min_max(
-                        rect.min,
-                        Pos2::new(
-                            rect.min.x + rect.width() * sw,
-                            rect.min.y + rect.height() * top,
-                        ),
+    let rect = resp.rect;
+    let (skew, hodo) = match s.view {
+        ViewKind::Window { .. } => {
+            let top = s.layout.top_height_fraction.clamp(0.40, 0.85);
+            let sw = s.layout.skew_width_fraction.clamp(0.30, 0.70);
+            (
+                Rect::from_min_max(
+                    rect.min,
+                    Pos2::new(
+                        rect.min.x + rect.width() * sw,
+                        rect.min.y + rect.height() * top,
                     ),
-                    hodo_rect(&s.layout, rect),
-                )
-            }
-            ViewKind::SkewT { .. } => (rect, None),
-        };
+                ),
+                hodo_rect(&s.layout, rect),
+            )
+        }
+        ViewKind::SkewT { .. } => (rect, None),
+    };
+    if let Some(ov) = &s.overlay {
         draw_overlay(ui, skew, ov, &s.style);
         if let Some(h) = hodo {
             draw_hodo_overlay(ui, h, s.layout.hodo_zoom_kts, ov);
         }
     }
+    draw_corner_legends(ui.painter(), skew, &s.style, s.overlay.as_ref().map(|ov| ov.legend.as_str()));
 }
 
 /// Port of the sharppyrs skew-T `Geom` transform (SHARPpy backgroundSkewT):
@@ -690,7 +691,7 @@ fn draw_hodo_overlay(ui: &mut egui::Ui, r: Rect, zoom_kts: f64, ov: &Overlay) {
     }
 }
 
-fn draw_overlay(ui: &mut egui::Ui, skew: Rect, ov: &Overlay, st: &SkewTStyle) {
+fn draw_overlay(ui: &mut egui::Ui, skew: Rect, ov: &Overlay, _st: &SkewTStyle) {
     let g = Geom::new(skew);
     let painter = ui.painter().with_clip_rect(g.clip());
     let ok = |p: f64, v: f64| p.is_finite() && v.is_finite() && p > 100.0;
@@ -790,15 +791,62 @@ fn draw_overlay(ui: &mut egui::Ui, skew: Rect, ov: &Overlay, st: &SkewTStyle) {
             );
         }
     }
-    if !ov.legend.is_empty() {
-        let c = g.clip();
-        ui.painter().text(
-            Pos2::new(c.max.x - 6.0, c.min.y + 4.0),
-            Align2::RIGHT_TOP,
-            &ov.legend,
-            st.regular_font(12.0),
-            st.fg_color,
-        );
+}
+
+/// The legend line naming how the parcel table's CIN is taken (with CAPE, LFC and EL, the dominant buoyant layer's;
+/// not SHARPpy's sum of every negative layer below 500 hPa).
+pub const CIN_LEGEND: &str = "CIN: below LFC of main buoyant layer";
+
+/// The skew-T's top-right corner legends, each line under the one before: the CIN legend on every sounding, then an
+/// ensemble's overlay legend ("16 members (thin) · P10-P90 band · thick = ensemble mean"). Drawn after the overlay's
+/// traces so they stay readable. Returns the rectangles drawn, top first.
+///
+/// THE BREAKAGE THIS PREVENTS (a sixteen-member ensemble, 11 Dec 2026): both lines were drawn at the
+/// same corner anchor, so every ensemble sounding window printed its legend line over the CIN legend.
+fn draw_corner_legends(painter: &egui::Painter, skew: Rect, st: &SkewTStyle, overlay: Option<&str>) -> Vec<Rect> {
+    let c = Geom::new(skew).clip();
+    let mut y = c.min.y + 4.0;
+    let mut drawn = Vec::new();
+    let lines = std::iter::once((CIN_LEGEND, 11.0)).chain(overlay.filter(|t| !t.trim().is_empty()).map(|t| (t, 12.0)));
+    for (text, size) in lines {
+        let r = painter.text(Pos2::new(c.max.x - 6.0, y), Align2::RIGHT_TOP, text, st.regular_font(size), st.fg_color);
+        y = r.max.y + 2.0;
+        drawn.push(r);
+    }
+    drawn
+}
+
+#[cfg(test)]
+mod corner_legend_tests {
+    use super::*;
+
+    fn drawn(overlay: Option<&str>) -> (Rect, Vec<Rect>) {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| sharppyrs::install_fonts(ctx));
+        let skew = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(900.0, 700.0));
+        let mut rects = Vec::new();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            let painter = ctx.layer_painter(egui::LayerId::background());
+            rects = draw_corner_legends(&painter, skew, &SkewTStyle::default(), overlay);
+        });
+        (Geom::new(skew).clip(), rects)
+    }
+
+    #[test]
+    fn an_ensemble_legend_stands_under_the_cin_legend_not_on_it() {
+        let (clip, rects) = drawn(Some("16 members (thin) · P10-P90 band · thick = ensemble mean"));
+        assert_eq!(rects.len(), 2);
+        assert!(!rects[0].intersects(rects[1]), "legend lines overlap: {:?} {:?}", rects[0], rects[1]);
+        assert!(rects[1].min.y >= rects[0].max.y);
+        for r in &rects {
+            assert!(clip.contains_rect(*r), "{r:?} outside the skew-T {clip:?}");
+        }
+    }
+
+    #[test]
+    fn a_single_sounding_has_the_cin_legend_alone() {
+        assert_eq!(drawn(None).1.len(), 1);
+        assert_eq!(drawn(Some(" ")).1.len(), 1);
     }
 }
 

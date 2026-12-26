@@ -63,7 +63,8 @@ def forecast_gpu_gap() -> str | None:
     except Exception as error:
         return f"CuPy unavailable ({type(error).__name__}: {error})"
     if getattr(cp.cuda.runtime, 'is_hip', False):
-        return "CUDA is the default; a ROCm CuPy installation requires --backend amd"
+        return ("this CuPy is a ROCm build but the CUDA backend was chosen; "
+                "run without --backend cuda, or with --backend amd")
     from woof.capabilities import GPU_RUNTIME_MINIMUM, installed_cupy_version
 
     version = installed_cupy_version()
@@ -77,6 +78,17 @@ def forecast_gpu_gap() -> str | None:
         return "CuPy loaded, but CUDA reports 0 NVIDIA devices"
     _working_runtime = cp
     return None
+
+
+def kernel_device_gap() -> str | None:
+    """Why there is no device to compile or warm kernels for here, or None.
+
+    The CUDA answer of :func:`forecast_gpu_gap`; a HIP run (``--backend amd``)
+    is not judged here and its warm-up proceeds as before."""
+    from woof.hip_backend import active
+    if active():
+        return None
+    return forecast_gpu_gap()
 
 
 def require_forecast_gpu() -> None:
@@ -94,4 +106,4 @@ def require_forecast_gpu() -> None:
         raise ForecastGPURequired(gap) from None
 
 
-__all__ = ['ForecastGPURequired', 'require_forecast_gpu']
+__all__ = ['ForecastGPURequired', 'kernel_device_gap', 'require_forecast_gpu']

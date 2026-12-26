@@ -1,0 +1,9 @@
+# gfortran: GNU Fortran (conda-forge gcc 16.2.0-7) 16.2.0
+# flags:    -O0 -ffp-contract=off -fno-fast-math
+# NOAA-EMC/GSI f5be29ce1ac3a1c89f88f4e67f4153e2092c982b (LGPL-3.0)
+fcdd1c0424a1163199888e84cba28f24253319710b7a2f6a63ff1159e80c48bf  src/GSD/gsdcloud/kinds.f90
+6cd2549c610673c020bac57660d4b4d4227f075e4dc5f70bf691bf5516e91247  src/GSD/gsdcloud/convert_lghtn2ref.f90
+171c3fad46952c2e6687d659e2577b71d315068b2e103c1540d8b285a248eac2  src/GSD/gsdcloud/read_Lightning_cld.f90
+8a83bfd4807b6ab2f294b36c85fce9678014ea3c43b0f70c9ef0c71f7c118540  optional/gsi_lightning/oracle/convert/run_convert.F90
+f05fb0fc445e81b3cd94ee973744271bddba4ab71dbbc64e4bc3e331c506b109  optional/gsi_lightning/oracle/convert/make_cases.py
+1d3c2d211c39cc19099c872c6159f80bf1c048910ff81b8fd82987354789a2c2  optional/gsi_lightning/oracle/convert/build.sh

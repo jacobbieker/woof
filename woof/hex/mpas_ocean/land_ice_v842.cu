@@ -20,6 +20,12 @@
 // evaluation order (gfortran -O0 -ffp-contract=off); sqrt is the correctly
 // rounded instruction gfortran emits and x**2 is x*x. Fortran MIN/MAX are
 // chosen on the words as integer selects (MAX(a, b) is b when b > a, else a).
+// The Holland and Jenkins transfer velocities call log: glibc's logf
+// (gfk_log, glibc_flt32.cuh) at RKIND 4 and glibc's log (glibc_log,
+// glibc_flt64.cuh) at RKIND 8, the MIT transcriptions land_ice_v842.module_source
+// prepends. Their Pr**(2/3) and Sc**(2/3) are of named constants, so gfortran
+// folds 12.5*Pr**(2.0/3.0) at compile time (MPFR, correctly rounded at the
+// kind's precision) and no pow is called: HJ_MOLE_T/HJ_MOLE_S are those words.
 //
 // Layout: a(nVertLevels, nCells+1) is a[iCell*nl + k]; a two-member var_array
 // (landIceBoundaryLayerTracers, landIceInterfaceTracers,
@@ -35,7 +41,11 @@ typedef double rk;
 #define M(a,b) __dmul_rn((a),(b))
 #define D(a,b) __ddiv_rn((a),(b))
 #define SQRT(a) __dsqrt_rn(a)
+#define LOG(a) glibc_log(a)
 #define C(x) x
+// 12.5*Pr**(2/3) and 12.5*Sc**(2/3), as gfortran folds them at RKIND 8
+#define HJ_MOLE_T 0x1.1faaa4573e74ep+6
+#define HJ_MOLE_S 0x1.1a926c5b6a734p+11
 __device__ __forceinline__ rk li_min(rk a, rk b) {
     return __longlong_as_double(b < a ? __double_as_longlong(b) : __double_as_longlong(a));
 }
@@ -49,7 +59,11 @@ typedef float rk;
 #define M(a,b) __fmul_rn((a),(b))
 #define D(a,b) __fdiv_rn((a),(b))
 #define SQRT(a) __fsqrt_rn(a)
+#define LOG(a) gfk_log(a)
 #define C(x) x##f
+// 12.5*Pr**(2/3) and 12.5*Sc**(2/3), as gfortran folds them at RKIND 4
+#define HJ_MOLE_T 0x1.1faaa6p+6f
+#define HJ_MOLE_S 0x1.1a927p+11f
 __device__ __forceinline__ rk li_min(rk a, rk b) {
     return __int_as_float(b < a ? __float_as_int(b) : __float_as_int(a));
 }
@@ -170,6 +184,32 @@ extern "C" __global__ void ocn_li_jenkins_transfer_v842(
     tv[indexSaltTrans - 1] = M(landIceFrictionVelocity[iCell], saltCoefficient);
 }
 
+// HollandJenkins: Holland and Jenkins (1999) (14)-(16) with eta_* = 1, cells
+// 1..nCells. Pr = 13.8, Sc = 2432, nuSaltWater = 1.95e-6, kVonKarman = 0.4,
+// xiN = 0.052 (parameters). v8.4.2 writes 1/(Gamma_turb + Gamma_mole), a
+// dimensionless coefficient, as the transfer velocity (an oracle quirk; the
+// Jenkins form and compute_melt_fluxes take u* times a coefficient):
+// withFrictionVelocity = 0 keeps that, word for word; 1 is the corrected
+// u*/(Gamma_turb + Gamma_mole) (woof_land_ice_hj_transfer_velocity).
+extern "C" __global__ void ocn_li_holland_jenkins_transfer_v842(
+    rk *landIceTracerTransferVelocities, const rk *landIceFrictionVelocity, const rk *fCell, int nCells,
+    int indexHeatTrans, int indexSaltTrans, int withFrictionVelocity)
+{
+    const int iCell = li_thread();
+    if (iCell >= nCells) return;
+    const rk uStar = landIceFrictionVelocity[iCell];
+    const rk xiN = C(0.052), kVonKarman = C(0.4);
+    const rk h_nu = D(M(C(5.0), C(1.95e-6)), uStar);
+    rk gammaTurb = S(D(C(1.0), M(C(2.0), xiN)), D(C(1.0), kVonKarman));
+    const rk absF = fabs(fCell[iCell]);
+    if (absF > C(0.0))
+        gammaTurb = A(gammaTurb, M(D(C(1.0), kVonKarman), LOG(D(M(uStar, xiN), M(absF, h_nu)))));
+    const rk numerator = withFrictionVelocity ? uStar : C(1.0);
+    rk *tv = landIceTracerTransferVelocities + (size_t)iCell * 2;
+    tv[indexHeatTrans - 1] = D(numerator, S(A(gammaTurb, HJ_MOLE_T), C(6.0)));
+    tv[indexSaltTrans - 1] = D(numerator, S(A(gammaTurb, HJ_MOLE_S), C(6.0)));
+}
+
 // the land-ice attenuation coefficient under land ice, cells 1..nCells
 extern "C" __global__ void ocn_li_attenuation_v842(
     rk *surfaceFluxAttenuationCoefficient, const int *landIceMask, int nCells, rk attenuation)
@@ -209,8 +249,72 @@ extern "C" __global__ void ocn_li_isomip_v842(
     heatFluxToLandIce[iCell] = C(0.0);
 }
 
-// Jenkins: compute_melt_fluxes without the ice temperature (nu = 0), then the
-// fluxes scaled by the land-ice fraction, cells 1..nCellsSolve
+// one cell's interface temperature and salinity and its three fluxes (before
+// the land-ice fraction scales them)
+struct li_melt { rk interfaceT, interfaceS, freshwaterFlux, oceanHeatFlux, iceHeatFlux; };
+
+// compute_melt_fluxes for one cell without the ice temperature (nu = 0)
+__device__ __forceinline__ li_melt li_melt_fluxes(rk oceanT, rk oceanS, rk heatTV, rk saltTV, rk pressure,
+                                                  const rk *p, const rk *cavity)
+{
+    const rk rhoSw = p[0], cpSw = p[1], latent = p[2], cpLandIce = p[4];
+    const rk Tlatent = D(latent, cpSw);
+    const rk nu = C(0.0), iceDeltaT = C(0.0);
+    const rk T0 = li_freezing(C(0.0), pressure, cavity);
+    const rk dTf_dS = li_freezing_deriv(pressure, cavity);
+    const rk ratio = D(saltTV, heatTV);
+    const rk a = -M(dTf_dS, A(C(1.0), nu));
+    const rk b = S(A(S(M(ratio, Tlatent), M(nu, iceDeltaT)), oceanT), T0);
+    const rk c = -M(M(ratio, Tlatent), li_max(oceanS, C(0.0)));
+    li_melt r;
+    r.interfaceS = li_max(D(-M(C(2.0), c), A(b, SQRT(S(M(b, b), M(M(C(4.0), a), c))))), C(0.001));
+    r.interfaceT = A(M(dTf_dS, r.interfaceS), T0);
+    r.freshwaterFlux = M(M(rhoSw, saltTV), S(D(oceanS, r.interfaceS), C(1.0)));
+    r.oceanHeatFlux = M(cpSw, S(M(r.freshwaterFlux, r.interfaceT), M(M(rhoSw, heatTV), S(oceanT, r.interfaceT))));
+    r.iceHeatFlux = -M(M(cpLandIce, r.freshwaterFlux), r.interfaceT);
+    return r;
+}
+
+// compute_HJ99_melt_fluxes for one cell (iceT the land ice's surface
+// temperature); v8.4.2 logs MPAS_LOG_CRIT and stops where the interface
+// salinity is not positive (the caller's check)
+__device__ __forceinline__ li_melt li_hj99_melt_fluxes(rk oceanT, rk oceanS, rk heatTV, rk saltTV, rk iceT,
+                                                       rk pressure, const rk *p, const rk *cavity)
+{
+    const rk rhoSw = p[0], cpSw = p[1], latent = p[2], cpLandIce = p[4], rhoFw = p[5];
+    const rk cpRatio = D(cpLandIce, cpSw);
+    const rk T0 = li_freezing(C(0.0), pressure, cavity);
+    const rk dTf_dS = li_freezing_deriv(pressure, cavity);
+    const rk ratio = D(M(D(rhoFw, rhoSw), saltTV), heatTV);
+    const rk Tlatent = D(latent, cpSw);
+    const rk eta = M(cpRatio, ratio);
+    const rk TlatentStar = A(Tlatent, M(cpRatio, S(T0, iceT)));
+    const rk a = -M(dTf_dS, S(C(1.0), eta));
+    const rk b = S(A(S(M(ratio, TlatentStar), M(M(eta, dTf_dS), oceanS)), oceanT), T0);
+    const rk c = -M(ratio, TlatentStar);
+    li_melt r;
+    r.interfaceS = D(A(-b, SQRT(S(M(b, b), M(M(M(C(4.0), a), c), oceanS)))), M(C(2.0), a));
+    r.interfaceT = A(M(dTf_dS, r.interfaceS), T0);
+    r.freshwaterFlux = M(M(rhoSw, saltTV), S(D(oceanS, r.interfaceS), C(1.0)));
+    r.oceanHeatFlux = M(cpSw, S(M(r.freshwaterFlux, r.interfaceT), M(M(rhoSw, heatTV), S(oceanT, r.interfaceT))));
+    r.iceHeatFlux = -M(M(cpLandIce, r.freshwaterFlux), iceT);
+    return r;
+}
+
+__device__ __forceinline__ void li_store_melt(const li_melt &r, int iCell, rk fraction, rk *landIceInterfaceTracers,
+                                              rk *landIceFreshwaterFlux, rk *landIceHeatFlux, rk *heatFluxToLandIce,
+                                              int indexIT, int indexIS)
+{
+    rk *it = landIceInterfaceTracers + (size_t)iCell * 2;
+    it[indexIT - 1] = r.interfaceT;
+    it[indexIS - 1] = r.interfaceS;
+    landIceFreshwaterFlux[iCell] = M(fraction, r.freshwaterFlux);
+    landIceHeatFlux[iCell] = M(fraction, r.oceanHeatFlux);
+    heatFluxToLandIce[iCell] = M(fraction, r.iceHeatFlux);
+}
+
+// Jenkins and HollandJenkins: compute_melt_fluxes without the ice temperature
+// (nu = 0), then the fluxes scaled by the land-ice fraction, cells 1..nCellsSolve
 extern "C" __global__ void ocn_li_jenkins_melt_v842(
     rk *landIceInterfaceTracers, rk *landIceFreshwaterFlux, rk *landIceHeatFlux, rk *heatFluxToLandIce,
     const rk *landIceBoundaryLayerTracers, const rk *landIceTracerTransferVelocities, const rk *landIcePressure,
@@ -220,31 +324,44 @@ extern "C" __global__ void ocn_li_jenkins_melt_v842(
     const int iCell = li_thread();
     if (iCell >= nCells) return;
     if (landIceMask[iCell] == 0) return;
-    const rk rhoSw = p[0], cpSw = p[1], latent = p[2], cpLandIce = p[4];
-    const rk Tlatent = D(latent, cpSw);
-    const rk nu = C(0.0), iceDeltaT = C(0.0);
+    const rk *bl = landIceBoundaryLayerTracers + (size_t)iCell * 2;
+    const rk *tv = landIceTracerTransferVelocities + (size_t)iCell * 2;
+    const li_melt r = li_melt_fluxes(bl[indexBLT - 1], bl[indexBLS - 1], tv[indexHeatTrans - 1],
+                                     tv[indexSaltTrans - 1], landIcePressure[iCell], p, cavity);
+    li_store_melt(r, iCell, landIceFraction[iCell], landIceInterfaceTracers, landIceFreshwaterFlux, landIceHeatFlux,
+                  heatFluxToLandIce, indexIT, indexIS);
+}
+
+// config_land_ice_flux_useHollandJenkinsAdvDiff (Jenkins or HollandJenkins),
+// cells 1..nCellsSolve: the HJ99 melting solution, replaced by the insulating
+// freezing solution (compute_melt_fluxes, nu = 0) where its freshwater flux is
+// not >= 0, then the fluxes scaled by the land-ice fraction. bad[0] is set
+// where the HJ99 interface salinity is not positive (v8.4.2 stops there).
+// v8.4.2 itself cannot reach this: build_arrays looks its five freezing
+// scratch fields up under names its Registry does not declare and
+// dereferences the null fields; it runs only under the correction
+// woof_land_ice_hj99_advdiff = 'run'.
+extern "C" __global__ void ocn_li_hj99_melt_v842(
+    rk *landIceInterfaceTracers, rk *landIceFreshwaterFlux, rk *landIceHeatFlux, rk *heatFluxToLandIce, int *bad,
+    const rk *landIceBoundaryLayerTracers, const rk *landIceTracerTransferVelocities, const rk *landIcePressure,
+    const rk *landIceSurfaceTemperature, const rk *landIceFraction, const int *landIceMask, const rk *p,
+    const rk *cavity, int nCells, int indexBLT, int indexBLS, int indexHeatTrans, int indexSaltTrans, int indexIT,
+    int indexIS)
+{
+    const int iCell = li_thread();
+    if (iCell >= nCells) return;
+    if (landIceMask[iCell] == 0) return;
     const rk *bl = landIceBoundaryLayerTracers + (size_t)iCell * 2;
     const rk *tv = landIceTracerTransferVelocities + (size_t)iCell * 2;
     const rk oceanT = bl[indexBLT - 1], oceanS = bl[indexBLS - 1];
     const rk heatTV = tv[indexHeatTrans - 1], saltTV = tv[indexSaltTrans - 1];
-    const rk T0 = li_freezing(C(0.0), landIcePressure[iCell], cavity);
-    const rk dTf_dS = li_freezing_deriv(landIcePressure[iCell], cavity);
-    const rk ratio = D(saltTV, heatTV);
-    const rk a = -M(dTf_dS, A(C(1.0), nu));
-    const rk b = S(A(S(M(ratio, Tlatent), M(nu, iceDeltaT)), oceanT), T0);
-    const rk c = -M(M(ratio, Tlatent), li_max(oceanS, C(0.0)));
-    const rk interfaceS = li_max(D(-M(C(2.0), c), A(b, SQRT(S(M(b, b), M(M(C(4.0), a), c))))), C(0.001));
-    const rk interfaceT = A(M(dTf_dS, interfaceS), T0);
-    const rk freshwaterFlux = M(M(rhoSw, saltTV), S(D(oceanS, interfaceS), C(1.0)));
-    const rk oceanHeatFlux = M(cpSw, S(M(freshwaterFlux, interfaceT), M(M(rhoSw, heatTV), S(oceanT, interfaceT))));
-    const rk iceHeatFlux = -M(M(cpLandIce, freshwaterFlux), interfaceT);
-    rk *it = landIceInterfaceTracers + (size_t)iCell * 2;
-    it[indexIT - 1] = interfaceT;
-    it[indexIS - 1] = interfaceS;
-    const rk fraction = landIceFraction[iCell];
-    landIceFreshwaterFlux[iCell] = M(fraction, freshwaterFlux);
-    landIceHeatFlux[iCell] = M(fraction, oceanHeatFlux);
-    heatFluxToLandIce[iCell] = M(fraction, iceHeatFlux);
+    const rk pressure = landIcePressure[iCell];
+    li_melt r = li_hj99_melt_fluxes(oceanT, oceanS, heatTV, saltTV, landIceSurfaceTemperature[iCell], pressure, p,
+                                    cavity);
+    if (r.interfaceS <= C(0.0)) bad[0] = 1;
+    if (!(r.freshwaterFlux >= C(0.0))) r = li_melt_fluxes(oceanT, oceanS, heatTV, saltTV, pressure, p, cavity);
+    li_store_melt(r, iCell, landIceFraction[iCell], landIceInterfaceTracers, landIceFreshwaterFlux, landIceHeatFlux,
+                  heatFluxToLandIce, indexIT, indexIS);
 }
 
 // the accumulated land-ice mass and heat at time level 2, cells 1..nCellsSolve

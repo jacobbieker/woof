@@ -8,6 +8,8 @@ remap.  The dycore is the MPAS-exact port; the physics is whatever the case's
 ``physics_args`` select through the forecast door.
 
   woof hex moving case --tracks T --cycle UTC --out C   author from an analysis track fix
+                        [--static-zones Z]       fixed drawn areas held in every member (experimental)
+  woof hex moving plan --case C [--at LAT,LON]  plan-only cell count of a member
   woof hex moving products R --best-track B             completed model track and intensity table
   woof hex moving check                       the reduced-mesh jolt check (no inputs needed)
   woof hex moving stage   --case C --casedir D   initial-condition source -> WPS intermediate
@@ -69,7 +71,8 @@ def _check(arguments: argparse.Namespace) -> int:
                         cards=arguments.cards,
                         cases=None if arguments.cases is None else tuple(
                             c.strip() for c in arguments.cases.split(",") if c.strip()),
-                        log=_print)
+                        family=arguments.family, seam_finish=arguments.seam_finish,
+                        velocity=arguments.velocity_remap, log=_print)
     _print(table(receipt))
     _print(f"receipt: {Path(arguments.out).expanduser().absolute() / 'moving-check.json'}")
     return 0 if receipt["verdict"]["passed"] else 1
@@ -77,6 +80,19 @@ def _check(arguments: argparse.Namespace) -> int:
 
 def _author(arguments: argparse.Namespace) -> int:
     from .moving_author import author_case
+
+    physics = [str(item) for item in (arguments.physics_arg or ())]
+    if os.environ.get("WOOF_HEX_GFS_V17_MOVING") != "1" and any(
+            item.endswith("gfs_v17") and ("--physics-suite" in item or index and physics[index - 1] == "--physics-suite")
+            for index, item in enumerate(physics)):
+        # THE BREAKAGE THIS PREVENTS: a moving region remaps its carrier between moves, and that remap does not
+        # carry gfs_v17's own state (sea-surface, land-surface, ozone and TKE fields), so the run would not be
+        # GFS v17 physics after its first move.
+        # The move's carrier for that state is woof.hex.moving_gfs_v17 (one whole run on a card so far: 3 h, 5 moves);
+        # WOOF_HEX_GFS_V17_MOVING=1 runs it (experimental), as the moving case reader and segment door allow.
+        raise SystemExit("woof hex moving: gfs_v17 does not run in a moving region by default: the move's carrier of "
+                         "its own state has one whole run so far (3 h, 5 moves). Name another suite in "
+                         "--physics-arg, or set WOOF_HEX_GFS_V17_MOVING=1 to run it (experimental).")
 
     case = author_case(arguments.out, track=arguments.tracks or arguments.best_track,
         cycle=arguments.cycle, storm=arguments.storm, best_track=arguments.best_track is not None,
@@ -88,10 +104,17 @@ def _author(arguments: argparse.Namespace) -> int:
         boundary_field=arguments.boundary_field, object_field=arguments.object_field,
         object_threshold=arguments.object_threshold, check_minutes=arguments.check_minutes,
         lead_hours=arguments.lead_hours, from_last_hour=arguments.from_last_hour,
-        target_config=arguments.target_config, member=arguments.member)
+        target_config=arguments.target_config, member=arguments.member, static_zones=arguments.static_zones)
     _print(json.dumps(dict(case=str(arguments.out), storm=case['storm'], authoring=case['authoring'],
                            **({'beyond_source': case['beyond_source']} if 'beyond_source' in case else {})),
                       indent=2))
+    return 0
+
+
+def _plan(arguments: argparse.Namespace) -> int:
+    from .moving_members import plan_member
+
+    _print(json.dumps(plan_member(arguments.case, arguments.at, samples=arguments.samples), indent=2))
     return 0
 
 
@@ -164,6 +187,10 @@ def _operator(arguments: argparse.Namespace) -> int:
     if owns_handler:
         signal.signal(signal.SIGTERM, terminate)
     try:
+        if getattr(arguments, "carry", False):
+            from .moving_members import build_carry_operator
+            _print(json.dumps(build_carry_operator(arguments.source, arguments.target, arguments.out)))
+            return 0
         _print(json.dumps(build_operator(arguments.source, arguments.target, arguments.out)))
     finally:
         if owns_handler:
@@ -181,7 +208,10 @@ def _zone(arguments: argparse.Namespace) -> int:
 
 
 def _run(arguments: argparse.Namespace) -> int:
+    from .convective_ice import require_forecast_args
     from .moving_run import run_controller
+
+    require_forecast_args(getattr(arguments, "forecast_arg", None) or ())
 
     return run_controller(arguments)
 
@@ -189,6 +219,8 @@ def _run(arguments: argparse.Namespace) -> int:
 def _fixed(arguments: argparse.Namespace) -> int:
     """The fixed-region control: one member, no moves, the same door flags as a moving segment."""
 
+    from .convective_ice import require_forecast_args
+    require_forecast_args(getattr(arguments, "forecast_arg", None) or ())
     from woof.output_formats import argument_values
     from .wave_options import argument_values as wave_arguments
     from .moving_case import load_case
@@ -292,6 +324,14 @@ def _run_arguments(r: argparse.ArgumentParser) -> None:
     r.add_argument('--hold-for-member-seconds', type=float, default=1800.0,
                    help='when a move is decided and its member is still being prepared, hold the forecast '
                         'at that frame up to this long so the move lands on the decided frame (0: do not hold)')
+    r.add_argument('--repeatable-moves', action=argparse.BooleanOptionalAction, default=None,
+                   help='when and where the region moves depends on the forecast alone, never on how long a member '
+                        'takes to prepare: a wanted move lands --move-lead-checks checks later and the forecast waits '
+                        'there for its member (default off; a resume keeps the run\'s setting). No --member-fallback: '
+                        'when a segment still fails after --max-retries retries, or when a member fails or is late, the run stops '
+                        'with the reason and --resume continues it')
+    r.add_argument('--move-lead-checks', type=int, metavar='N',
+                   help='with --repeatable-moves: checks between a decision and its move (default 1)')
     r.add_argument('--segment-timeout', type=float, default=6 * 3600)
     r.add_argument('--max-retries', type=int, default=2)
     r.add_argument('--resume', action='store_true')
@@ -327,9 +367,8 @@ def _case_arguments(parser: argparse.ArgumentParser) -> None:
 
 def _prep_cores() -> int:
     """All CPUs available to this process, including container/affinity limits."""
-    if hasattr(os, 'sched_getaffinity'):
-        return max(1, len(os.sched_getaffinity(0)))
-    return max(1, os.cpu_count() or 1)
+    from woof.hex.cpu_budget import affinity_cpus
+    return affinity_cpus()
 
 
 def _prep_arguments(parser: argparse.ArgumentParser) -> None:
@@ -390,7 +429,18 @@ def add_moving_parser(commands) -> None:
     _mesh_ask.add_generator_arguments(author)
     author.add_argument('--dt-seconds', type=float, help='override spacing-derived step; must align all clocks')
     author.add_argument('--physics-arg', action='append', default=None, help='forecast physics argument (repeatable)')
+    author.add_argument('--static-zones', type=Path, default=None, metavar='FILE',
+                        help='experimental: fixed areas on the same globe, a JSON list of mesh-ask zones (or a mesh-ask '
+                             'row with zones; see docs/mesh-rows.md) at their own spacings, held in every member '
+                             'while the fine region follows; geometry 2 only. The run builds its members in the frozen '
+                             'far field, so the static zones keep their cells across moves')
     author.set_defaults(handler=_author)
+
+    plan = sub.add_parser("plan", help="plan-only count of a member of a case (the start, or --at LAT,LON)")
+    plan.add_argument("--case", required=True, type=Path)
+    plan.add_argument("--at", type=_latlon, default=None, help="LAT,LON of the member (default: the start centre)")
+    plan.add_argument("--samples", type=int, default=None, help="census lattice points (default the plan's)")
+    plan.set_defaults(handler=_plan)
 
     check = sub.add_parser("check", help="the reduced-mesh jolt check: moving vs fixed, with and without balance")
     check.add_argument("--out", type=Path, default=Path("moving-check"), help="receipt folder (default ./moving-check)")
@@ -411,6 +461,16 @@ def add_moving_parser(commands) -> None:
                        help="fixture cases, comma separated: gentle (0-100 m terrain, 8 levels) and steep (a 2,700 m "
                             "plateau with an inversion, the production 55 levels). Default: both on a card, gentle "
                             "on the CPU. CPU arms run in parallel with vectorized operators")
+    check.add_argument("--family", choices=("contracted", "corridor", "amr"), default="contracted",
+                       help="the member family: contracted (the 522-cell contracted caps, the default), corridor "
+                            "(a reduced corridor, about 11,000 cells, stitched as woof hex moving stitches its members) "
+                            "or amr (the epochs of an in-run refinement: a patch added, dropped, and a quiet area "
+                            "thinned below the base; 5,800 to 13,000 cells)")
+    check.add_argument("--velocity-remap", choices=("cell", "psichi"), default="cell",
+                       help="with --family amr: how the changed zone's wind is carried ([hex_amr] velocity_remap)")
+    check.add_argument("--seam-finish", choices=("acute",), default=None,
+                       help="with --family corridor: the opt-in acute seam finish (mesh.corridor.seam_finish), "
+                            "frame and template built with --geometry 2 --field steps")
     check.set_defaults(handler=_check)
 
     stage = sub.add_parser("stage", help="the case's initial-condition source -> one WPS intermediate")
@@ -497,6 +557,9 @@ def add_moving_parser(commands) -> None:
     operator.add_argument("source", type=Path)
     operator.add_argument("target", type=Path)
     operator.add_argument("out", type=Path)
+    operator.add_argument("--carry", action="store_true",
+                          help="frozen-far-field members: identity on the cells both share, overlap on the changed zone "
+                               "only (a static-zone case's whole-domain move)")
     operator.set_defaults(handler=_operator)
 
     zone = sub.add_parser("zone", help="zone-carry map between two frozen-far-field members")

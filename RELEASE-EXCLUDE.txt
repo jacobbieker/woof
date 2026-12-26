@@ -56,6 +56,7 @@ tools/sfire_coupled_ideal/geographic_units/receipts/**
 # names this machine's Downloads directory and program ledger -- and means
 # nothing to a release reader.
 the project rules
+docs/rules/**
 AGENTS.md
 final.md
 READY.txt
@@ -340,6 +341,7 @@ tools/bench/**
 tools/speed2_bench/**
 tests/test_regional_packing_bench.py
 tests/test_timeline_qualification.py
+tests/test_timeline_qualification_receipts.py
 
 # The same speed lanes' global statics bake and image staging, merged for
 # 2.8.9 beside tools/bench and missed when that harness was dropped above.
@@ -445,7 +447,7 @@ tools/rustwx/crates/rw-mpas/tests/surface_oracle/**
 # (the CPU referee), and three rented-box DA kits that run DA rows on box paths
 # behind the GPU mutex (nothing in the tree reads any of them).
 # tools/release_exclusions.py's DA rule refuses the same content anywhere else.
-tools/jedi_clone/**
+tools/da_stock_referee/**
 tools/radar_tten_proof/lane6/**
 # Private owner-packet integration instrumentation.
 tools/nextgen_noah_publication.py
@@ -569,6 +571,16 @@ optional/nemo/**
 # WRF-Chem's Battelle/PNNL files (MOSAIC terms of use: research and educational
 # purposes, commercial use by request to the author).
 optional/wrfchem_pnnl/**
+# GSI's gsdcloud lightning proxy, LGPL-3.0 (opt-in only, like every LGPL port).
+optional/gsi_lightning/**
+# SABER's BUMP NICAS and vertical-balance readers, CeCILL-C (opt-in only).
+optional/bump/**
+# GOTM's turbulence closures, GNU GPL (a program that loads them is GPL as a whole).
+optional/gotm/**
+# Noah-MP v5.0, UCAR's Noah-MP terms (no sale or transfer for a fee of it or of any work that contains it).
+optional/noahmp_v5/**
+# The PPR add-on (branch addon/ppr) is never in this tree; a copy placed here stays out of every build.
+optional/ppr/**
 
 # Private observation workflow instrumentation has no public runtime caller.
 

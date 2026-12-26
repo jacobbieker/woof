@@ -315,6 +315,65 @@ extern "C" __global__ void li_sgh_min_v842(rk *out, const rk *words, int n)
     out[0] = m;
 }
 
+// check_timestep's minima, one per block (blockIdx.x picks words0..4), each the word li_sgh_min_v842's fold
+// m = li_min(m, w) from words[0] returns, found by a parallel reduction so the host reads one short vector per
+// subcycle. The fold restarts at the word after a NaN (li_min(m, NaN) is the NaN, li_min(NaN, w) is w), so it is
+// the fold of the suffix after the last NaN word, or that NaN if it is the last word. On a NaN-free suffix
+// li_min keeps the later of two words that compare equal (only signed zeros differ), so the fold is the minimal
+// word at the highest index: every reduction order finds that word. NaN is read from the bits, so no compiler
+// may assume it away; n <= 1 returns words[0], as the fold does.
+#define LI_MIN_THREADS 256
+#ifdef MPAS_RKIND8
+__device__ __forceinline__ bool li_nan_word(rk x) {
+    return (__double_as_longlong(x) & 0x7fffffffffffffffLL) > 0x7ff0000000000000LL;
+}
+#else
+__device__ __forceinline__ bool li_nan_word(rk x) { return (__float_as_int(x) & 0x7fffffff) > 0x7f800000; }
+#endif
+extern "C" __global__ void li_sgh_min_many_v842(
+    rk *out, const rk *words0, const rk *words1, const rk *words2, const rk *words3, const rk *words4, int n)
+{
+    const int b = blockIdx.x, t = threadIdx.x;
+    const rk *words = b == 0 ? words0 : b == 1 ? words1 : b == 2 ? words2 : b == 3 ? words3 : words4;
+    __shared__ int s_i[LI_MIN_THREADS];
+    __shared__ rk s_v[LI_MIN_THREADS];
+    if (n <= 1) {
+        if (t == 0) out[b] = words[0];
+        return;
+    }
+    int last = -1;
+    for (int i = t; i < n; i += LI_MIN_THREADS)
+        if (li_nan_word(words[i])) last = i;
+    s_i[t] = last;
+    __syncthreads();
+    for (int s = LI_MIN_THREADS / 2; s > 0; s >>= 1) {
+        if (t < s && s_i[t + s] > s_i[t]) s_i[t] = s_i[t + s];
+        __syncthreads();
+    }
+    last = s_i[0];
+    __syncthreads();
+    int bi = -1;
+    rk bv = words[0];
+    for (int i = last + 1 + t; i < n; i += LI_MIN_THREADS) {
+        const rk v = words[i];
+        if (bi < 0 || !(bv < v)) { bv = v; bi = i; }       // ascending i: an equal word replaces the earlier
+    }
+    s_i[t] = bi;
+    s_v[t] = bv;
+    __syncthreads();
+    for (int s = LI_MIN_THREADS / 2; s > 0; s >>= 1) {
+        if (t < s) {
+            const int j = s_i[t + s], k = s_i[t];
+            if (j >= 0) {
+                const rk x = s_v[t], y = s_v[t + s];
+                if (k < 0 || y < x || (!(x < y) && j > k)) { s_i[t] = j; s_v[t] = y; }
+            }
+        }
+        __syncthreads();
+    }
+    if (t == 0) out[b] = words[s_i[0] < 0 ? last : s_i[0]];
+}
+
 // the sheet's flux divergence over the owned grounded cells, zero elsewhere
 extern "C" __global__ void li_sgh_divergence_v842(
     rk *divergence, const rk *waterFlux, const rk *dvEdge, const rk *areaCell, const int *cellMask,

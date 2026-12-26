@@ -106,6 +106,12 @@ def configure(path):
     name = "chemistry_" + digest[:16]
     if "wrf_chem" in raw or "micm" in raw:
         from . import chem_micm_hex, chem_wrf
+        if "wrf_chem" in raw:
+            # The WOOF-physics column route carries no fire patch, so the SFIRE smoke row would have no source.
+            _name, table, _values = chem_wrf.load_table(raw)
+            patch_sourced = sorted(set(table.processes) & chem_wrf.FIRE_PATCH_PROCESSES)
+            if patch_sourced:
+                raise ValueError(f"wrf_chem set {_name!r} on the hex WOOF-physics route: {chem_wrf.FIRE_PATCH_REFUSAL}")
         rows = chem_wrf.declare(raw) if "wrf_chem" in raw else chem_micm_hex.declare(path, raw)
         names = tuple(r.name for r in rows)
         declared = tuple(SpeciesDeclaration(r.name, AEROSOL_MASS, True, r.name.upper(),
@@ -251,8 +257,10 @@ class ChemistryTransport:
             I(len(self.species)), I(self.nlev), I(self.ncells), I(self.solved), F(dt),
             rho, z, kh, self.vd, self.vs, flux, atmosphere.state.scalars[self.offset:],
             self.upper, self.rhs, self.pending_dry, self.pending_settled, self.pending_emitted, self.invalid))
-        if int(self.invalid.get()[0]):
-            raise FloatingPointError("chemistry column has invalid geometry, input or solution")
+        # read now, or (a deferring health ledger active) at its drain
+        from woof.core.health_ledger import read_status
+        if read_status(self.invalid, site="chem-transport", describe=_invalid_column):
+            _invalid_column(1)
 
     def commit(self):
         self.dry, self.pending_dry = self.pending_dry, self.dry
@@ -413,6 +421,68 @@ def build_column_backend(row, *, constructor, prep_geometry, kernel_cache,
     return backend
 
 
+class _ZeroInflowDriving:
+    """The lateral-boundary driving with the chemistry rows added as zeros (clean-air inflow).
+
+    The boundary series carries the weather scalars only; the rows past them (chemistry tracers) are specified and
+    relaxed toward zero in the specified and relaxation zones.  It has no ``state_at_support``, so the compact ring
+    paths are not taken and the full-extent boundary kernels run over every row.  Everything else is the wrapped
+    driving's own."""
+
+    _OWN = ("_inner", "_rows")
+
+    def __init__(self, inner, rows):
+        object.__setattr__(self, "_inner", inner)
+        object.__setattr__(self, "_rows", int(rows))
+
+    def state_at(self, name, step_start, delta_t, out=None):
+        if name != "scalars":
+            return self._inner.state_at(name, step_start, delta_t, out=out)
+        values = self._inner.state_at(name, step_start, delta_t)
+        have = int(values.shape[0])
+        if have < self._rows:
+            import numpy as np
+            if isinstance(values, np.ndarray):
+                xp = np
+            else:
+                import cupy as xp
+            pad = xp.zeros((self._rows - have, *tuple(values.shape[1:])), dtype=values.dtype)
+            values = xp.ascontiguousarray(xp.concatenate([values, pad], axis=0))
+        if out is not None:
+            out[...] = values
+            return out
+        return values
+
+    def __getattr__(self, name):
+        if name == "state_at_support":
+            raise AttributeError(name)
+        return getattr(self._inner, name)
+
+    def __setattr__(self, name, value):
+        setattr(self._inner, name, value)
+
+
+def mark_zero_inflow(driver):
+    """A limited-area run: the chemistry rows take zero (clean-air) inflow in the specified and relaxation zones
+    (0.7.4; it was refused because the boundary series does not carry them)."""
+    regional = getattr(driver, "regional_v841", None)
+    if regional is None:
+        raise ValueError("regional chemistry needs the run's lateral-boundary driver to relax its tracer rows, and "
+                         "this driver has none")
+    try:
+        rows = int(driver.atmosphere.state.scalars.shape[0])
+    except AttributeError as error:
+        raise ValueError("regional chemistry needs the run's scalar rows to relax them at the lateral boundary, and "
+                         "this driver does not hold them") from error
+    if isinstance(regional.driving, _ZeroInflowDriving) or rows <= int(regional.driven_scalars):
+        return
+    driven = int(regional.driven_scalars)
+    regional.driving = _ZeroInflowDriving(regional.driving, rows)
+    regional.driven_scalars = rows
+    print(f"woof hex: chemistry on a limited-area mesh: scalar rows {driven + 1} to {rows} (not in the boundary "
+          "series) take zero (clean-air) inflow at the lateral boundary", flush=True)
+
+
 def attach(backend, host, driver):
     """Bind provider inputs and the committed atmosphere."""
     runtime = getattr(backend, "chemistry", None)
@@ -426,7 +496,7 @@ def attach(backend, host, driver):
         return chem_micm_hex.attach(backend, host, driver)
     runtime.driver = driver
     if host.get("regional") is not None:
-        raise ValueError("regional chemistry requires scalar LBC forcing over the specified and relaxation zones; sentinel-only input would leave the plume boundary undriven")
+        mark_zero_inflow(driver)
     if not runtime.raw.get("inputs"):
         raise ValueError("chemistry forecast requires dated initial composition and emission coverage in its inputs block")
     if runtime.raw.get("inputs"):
@@ -510,3 +580,7 @@ def admit_arguments(args):
                          f"--physics-backend {backend} would replace it")
     if (backend not in (None, "wsm6_column", row) and not str(backend).startswith("chemistry_")) or (suite and suite != arwen_suite()) or getattr(args, "physics", None):
         raise ValueError("chemistry currently couples to the active default WSM6/YSU column backend; another physics selection needs its own coefficient and scalar-update contract and cannot be silently replaced")
+
+
+def _invalid_column(flags):
+    raise FloatingPointError("chemistry column has invalid geometry, input or solution")

@@ -12,7 +12,13 @@ object exists:
   of the run) must fall on a step boundary of the coarsest class.
 
 Classes are static: the bounds are taken from the initial state with margin
-and nothing re-admits a class during a run.
+and nothing re-admits a class during a run.  The one exception is a mesh
+epoch change inside a run (in-run AMR, ``woof.hex.refine_amr``): the new
+epoch is re-admitted with ``reference_spacing_m`` (the ladder measured from
+the arm-time finest spacing, not the epoch's own minimum, so adding or
+dropping fine cells does not move the far field's ladder) and ``pinned``
+(the far field keeps its pre-adapt rates).  Both default to off, and with
+both off the admission is the one above, word for word.
 """
 from __future__ import annotations
 
@@ -22,6 +28,84 @@ from typing import Any, Iterable, Mapping
 import numpy as np
 
 EARTH_RADIUS_M = 6371229.0
+
+INTERFACE_DAMPING_MODES = ("on", "off")
+INTERFACE_DAMPING_ENV = "WOOF_HEX_LTS_INTERFACE_DAMPING"
+#: Its entry in a checkpoint or carrier.
+INTERFACE_DAMPING_KEY = "lts_interface_damping"
+
+
+def interface_damping_mode(value: str | None = None) -> str:
+    """``off`` (default) or ``on``: the acoustic divergence damping on the edges between two rate classes.
+
+    ``on`` grows the noise of :data:`BOUNDARY_NOISE`.  The damping's strength is set per acoustic
+    sub-step and so is the balance the upper ``w`` damping (``config_xnutr``) holds a column in; two classes hold two
+    balances, and at every reset the finer class's copy of the coarser cells moves from one to the other.  The damping
+    on the shared edge reads that move as divergence and pushes the wind the same way each time.  ``None`` reads
+    ``WOOF_HEX_LTS_INTERFACE_DAMPING``.  The same in every physics mode: MPAS has no such edges to match."""
+
+    value = (os.environ.get(INTERFACE_DAMPING_ENV) or "off") if value is None else value
+    if value not in INTERFACE_DAMPING_MODES:
+        raise ValueError(f"{INTERFACE_DAMPING_ENV} (interface_damping) must be one of {INTERFACE_DAMPING_MODES}, "
+                         f"not {value!r}")
+    if value == "off":
+        from .turbo_controls import fused_damp_ru_multi_enabled
+        if fused_damp_ru_multi_enabled():
+            raise ValueError(f"{INTERFACE_DAMPING_ENV}=off (the default) does not reach the fused damping kernel of "
+                             f"GPUWM_HEX_FUSED_DAMP_RU_MULTI=1: unset that, or set {INTERFACE_DAMPING_ENV}=on")
+    return value
+
+
+def resumed_interface_damping(carried: Mapping[str, Any] | None = None, *, classes_sealed: bool = False
+                              ) -> tuple[str, str, str | None]:
+    """The run's :func:`interface_damping_mode`, where it came from, and what a resume says about it (None: nothing).
+
+    A run continues with the setting its checkpoint or carrier (``carried``) records, so one trajectory keeps one
+    scheme; asking for the other one by name is refused.  One without a record that holds rate classes
+    (``classes_sealed``) was written when ``on`` was the default."""
+
+    asked = os.environ.get(INTERFACE_DAMPING_ENV) or None
+    source = "default" if asked is None else INTERFACE_DAMPING_ENV
+    if carried is None:
+        return interface_damping_mode(asked), source, None
+    recorded = carried.get(INTERFACE_DAMPING_KEY)
+    if recorded is None:
+        if asked is None and classes_sealed:
+            return interface_damping_mode("on"), "checkpoint without a record", (
+                f"woof hex: this checkpoint does not record {INTERFACE_DAMPING_ENV}; it is from before 'off' was the "
+                f"default, so the run continues with 'on'. Set {INTERFACE_DAMPING_ENV}=off to change to the default here")
+        chosen = interface_damping_mode(asked)
+        return chosen, source, (f"woof hex: this checkpoint does not record {INTERFACE_DAMPING_ENV}; the run continues "
+                                f"with '{chosen}'")
+    if asked is not None and asked != recorded:
+        raise ValueError(f"the checkpoint was written with {INTERFACE_DAMPING_ENV}={recorded} and this run asks for "
+                         f"{asked}: unset it to continue the run as it was, or start a new run")
+    said = None if recorded == "off" or asked is not None else (
+        f"woof hex: the run continues with its checkpoint's {INTERFACE_DAMPING_ENV}={recorded}; the default is 'off'")
+    return interface_damping_mode(recorded), "checkpoint", said
+
+
+#: What active full-step LTS does at its class boundaries with the damping of :func:`interface_damping_mode` on.
+BOUNDARY_NOISE = (
+    "WARNING: " + INTERFACE_DAMPING_ENV + "=on grows grid-scale noise where cells of two time steps meet, near the model "
+    "top. Seen with full physics after 24 h on a 240 to 60 km mesh (55 levels, steps of 75, 150 and 300 s, top five "
+    "levels): 12 to 16 K rms of cell-to-cell noise in theta at the boundaries, against 0.2 to 0.5 K with one step for all "
+    "cells. A shorter step does not cure it. The default, off, takes the cause away: the divergence damping on the edges "
+    "between two steps")
+
+
+def boundary_warning(rates: np.ndarray, mode: str | None = None) -> str | None:
+    """:data:`BOUNDARY_NOISE` for a run on these classes with the damping ``on``, with what one step for all cells
+    costs it instead; else None."""
+
+    if interface_damping_mode(mode) == "off":
+        return None
+    rates = np.asarray(rates)
+    work = rates.size / float((1.0 / rates).sum())
+    return (f"woof hex: {BOUNDARY_NOISE}. --no-fullstep-local-timestep gives every cell the same step; on this mesh "
+            f"that is {work:.1f} times the cell steps")
+
+
 # The class of a limited-area mesh's lateral-boundary zone.  THE BREAKAGE A
 # COARSER ZONE CLASS CAUSES: the relaxation zone's coefficients are per-step
 # quantities -- the Rayleigh term (mask-1)/nRelaxZone/(50*dt*scaling) and the
@@ -59,7 +143,7 @@ MOVING_LAUNCH_VARIABLES = (
     "WOOF_HEX_MOVING_CHECKPOINT_IN", "WOOF_HEX_MOVING_CHECKPOINT_OUT", "WOOF_HEX_MOVING_CHECKPOINT_WAIT",
     "WOOF_HEX_MOVING_CONTROL", "WOOF_HEX_MOVING_OPERATOR", "WOOF_HEX_MOVING_SOURCE_GRID",
     "WOOF_HEX_MOVING_ZONE", "WOOF_HEX_MOVING_SHOCK_ZONE", "WOOF_HEX_MOVING_SHOCK",
-    "GPUWM_HEX_MOVING_ANALYSIS", "GPUWM_HEX_MOVING_BACKGROUND",
+    "GPUWM_HEX_MOVING_ANALYSIS", "GPUWM_HEX_MOVING_BACKGROUND", "WOOF_HEX_LTS_REFERENCE_SPACING_M", "WOOF_HEX_MESH_EPOCH",
 )
 
 #: Every moving-route refusal starts with this sentence, so ``woof hex moving`` stops on it at once
@@ -227,6 +311,8 @@ def admit_mesh_rates(
     acoustic_substeps: int,
     boundary_rate: int = BOUNDARY_RATE,
     convective_spacing_m: float = 8000.0,
+    reference_spacing_m: float | None = None,
+    pinned: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Dyadic rate per cell (int32) and the receipt of how it was decided.
 
@@ -238,6 +324,25 @@ def admit_mesh_rates(
     A mesh whose geometry gives one class returns all ones before any bound is
     evaluated: the caller dispatches to the native step, and no bound of a
     class map applies to a run that has none.
+
+    RE-ADMISSION OF A NEW MESH EPOCH (in-run AMR; both off by default):
+
+    * ``reference_spacing_m`` -- the geometric ladder is ``spacing >= rate *
+      reference`` (metres of shortest incident dcEdge) instead of ``rate *``
+      the mesh's own minimum.  An AMR run fixes it at arm time from its
+      ``dx_min``: measured from the epoch's minimum, the first patch finer
+      than every cell of the base mesh would halve every far-field rate.
+      Cells finer than the reference take rate 1 (the base-step bound below
+      still refuses a base step they cannot take).
+    * ``pinned=(mask, rates)`` -- cells under ``mask`` keep ``rates`` (their
+      pre-adapt rates), so the far field steps exactly as before the adapt.
+      Only a LOWER rate can be forced on a pinned cell, by the buffer rings
+      of a finer unpinned cell or by the factor-2 grading; such a cell
+      widens the re-admitted zone and is counted in
+      ``info["pinned"]["widened"]`` (a lower rate is always within the
+      bounds).  A pinned cell whose current-state bound is below its pinned
+      rate keeps the pinned rate (classes are static, as above) and is
+      counted in ``info["pinned"]["over_current_bound"]``.
     """
 
     from .fullstep_lts import buffer_rates, geometric_rates
@@ -250,7 +355,29 @@ def admit_mesh_rates(
     info: dict[str, Any] = {"source": "cell minimum dcEdge over the mesh minimum, dyadic"}
     regional = bool(np.any(coe < 0))
     zone = boundary_zone(mesh, coe, n_cells) if regional else None
-    if regional:
+    pin_mask = pin_rates = None
+    if pinned is not None:
+        pin_mask = np.asarray(pinned[0], dtype=bool).reshape(-1)
+        pin_rates = np.asarray(pinned[1]).reshape(-1)
+        if pin_mask.shape != (n_cells,) or pin_rates.shape != (n_cells,):
+            raise ValueError(f"pinned mask and rates must both hold one entry per cell ({n_cells})")
+        if np.any(~np.isin(pin_rates[pin_mask], DYADIC)):
+            raise ValueError("pinned rates must be dyadic 1,2,4,8,16,32")
+        if np.any(pin_rates[pin_mask] > int(max_rate)):
+            raise ValueError(f"a pinned rate exceeds max_rate {int(max_rate)}: the class ladder was fixed at arm time")
+        pin_rates = pin_rates.astype(np.int32)
+    if reference_spacing_m is not None:
+        reference = float(reference_spacing_m)
+        if not np.isfinite(reference) or reference <= 0.0:
+            raise ValueError(f"reference_spacing_m must be finite and > 0, got {reference_spacing_m!r}")
+        spacing_geo = cell_spacing(dc, coe, n_cells)
+        rates = np.ones(n_cells, dtype=np.int32)
+        for rate in DYADIC[1:]:
+            if rate <= int(max_rate):
+                rates[spacing_geo >= reference * rate] = rate
+        info["source"] = "cell minimum dcEdge over the arm-time reference spacing, dyadic"
+        info["reference_spacing_m"] = reference
+    elif regional:
         # geometric_rates refuses the absent-cell sentinel of a limited-area
         # mesh's outer edges; this is its ladder on the incident-edge minimum
         spacing_geo = cell_spacing(dc, coe, n_cells)
@@ -279,7 +406,7 @@ def admit_mesh_rates(
         rates = np.where(held, 1, rates).astype(np.int32)
         info["convective_spacing_m"] = convective_spacing
         info["convective_cells_held_at_base_rate"] = int(np.count_nonzero(held))
-    if int(rates.max()) == 1:
+    if int(rates.max()) == 1 and pin_mask is None:
         info["cells"] = dict(info["geometric_cells"])
         return rates.astype(np.int32), info
     speed = np.abs(np.asarray(saved.normal_velocity, dtype=np.float64)).max(axis=0) / dc
@@ -319,7 +446,15 @@ def admit_mesh_rates(
                        "acoustic_substeps": int(acoustic_substeps)}
     if target_transport is not None:
         info["targets"]["transport_donor_initial_state"] = float(target_transport)
-    rates = buffer_rates(rates, inner_edges(coe))
+    raw = rates
+    rates = buffer_rates(raw, inner_edges(coe))
+    if pin_mask is not None:
+        # a pinned cell takes no part as a source of the buffer (its rate is
+        # already the pre-adapt buffered one); an unpinned finer cell within
+        # the buffer rings still lowers it
+        reach = buffer_rates(np.where(pin_mask, np.int32(DYADIC[-1]), raw).astype(np.int32), inner_edges(coe))
+        rates = np.where(pin_mask, np.minimum(pin_rates, reach), rates).astype(np.int32)
+        over = pin_mask & (raw < pin_rates)
     for mask, rate in demote:
         rates = np.where(np.asarray(mask, dtype=bool), np.minimum(rates, int(rate)), rates).astype(np.int32)
     if zone is not None:
@@ -335,6 +470,10 @@ def admit_mesh_rates(
                        "so the zone is one class on one clock and its forcing runs on that class's step"),
             "rate": int(zone_rates[0]), "cells": int(np.count_nonzero(zone)),
             "buffer_rings": BOUNDARY_BUFFER_RINGS}
+    if pin_mask is not None:
+        widened = pin_mask & (rates != pin_rates)
+        info["pinned"] = {"cells": int(np.count_nonzero(pin_mask)), "widened": int(np.count_nonzero(widened)),
+                          "over_current_bound": int(np.count_nonzero(over))}
     info["cells"] = {str(r): int(np.count_nonzero(rates == r)) for r in DYADIC}
     return rates.astype(np.int32), info
 

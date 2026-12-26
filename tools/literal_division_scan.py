@@ -90,7 +90,7 @@ FTZ_FALSE_SOURCES = frozenset({
     "gsfcgce4ice_aux.cu", "qnsepbl.cu", "sas.cu",
     "sstskin.cu", "temf.cu",
     # Existing no-FTZ port routes, now inventoried by the source gate.
-    "gsfcsw.cu", "gsfcsw_fast.cuh", "ishmael.cu", "kfcup.cu", "km5.cu",
+    "gsfcsw.cu", "gsfcsw_fast.cuh", "ishmael.cu", "kfcup.cu", "km5.cu", "km5_hex.cu",
     # 3.0.0 port units on direct no-FTZ routes in every mode, each tied to
     # its route by test_3_0_port_source_exceptions_keep_non_ftz_routes:
     # pxsfclay, mskf and mskf_aerosol_replay through compile_noftz_module;
@@ -107,6 +107,13 @@ FTZ_FALSE_SOURCES = frozenset({
     # The fork's km_opt = 5 unit and WRF-Solar's Deng shallow cumulus (the
     # MPAS lane), both direct no-FTZ routes.
     "sms3dtke.cu", "shcu_deng.cu",
+    # WRF 4.8.1 NTU (ntu_version = wrf_481): woof.core.ntu splices the f2cu
+    # v4.8.1 block into ntu.cu and appends this parallel layout, on the same
+    # direct NVRTC --ftz=false route as ntu.cu.
+    "ntu_wrf481.cuh", "ntu_parallel_wrf481.cuh",
+    # AFWA turbulence (afwa_turb_opt): kernels' no-FTZ, no-FMAD, IEEE-division
+    # module sets in every mode.
+    "afwa_turbulence.cu",
 })
 
 _NUMBER = r"(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?"
@@ -211,7 +218,9 @@ def _float_constants(code: str, extra_names=(), extra_values=None
                          r"([A-Za-z_]\w*)\s*(?:=\s*([^;{}]+?))?\s*[;,)]",
                          code):
         declared.setdefault(m.group(2), []).append(
-            m.group(3) if m.group(1) else None)
+            _whole_initializer(code, m.start(3), m.end(3))
+            if m.group(1) and m.group(3) is not None
+            else m.group(3) if m.group(1) else None)
     for m in re.finditer(r"(?<![\w.])(?:float|real)\s*[*&]\s*([A-Za-z_]\w*)",
                          code):
         declared.setdefault(m.group(1), []).append(None)
@@ -236,6 +245,23 @@ def _float_constants(code: str, extra_names=(), extra_values=None
             if found is not None and len(found) == 1:
                 values[name] = found.pop()
     return values, names
+
+
+def _whole_initializer(code: str, start: int, end: int) -> str:
+    """A const initializer the declaration pattern cut at its first ``)``,
+    extended to close every parenthesis it opened.
+
+    ``const float dtke = (tkemx - tkemn);`` was read as ``(tkemx - tkemn``,
+    which has no value, so ``x / dtke`` passed the gate while compute_120
+    compiled it as a multiply (the generated binary32 SAMF units)."""
+    depth = code.count("(", start, end) - code.count(")", start, end)
+    while depth > 0 and end < len(code) and code[end] not in ";{}":
+        if code[end] == "(":
+            depth += 1
+        elif code[end] == ")":
+            depth -= 1
+        end += 1
+    return code[start:end]
 
 
 def _exact(value: float) -> bool:
@@ -381,6 +407,25 @@ def _divisor(code: str, start: int, values, names):
     return None
 
 
+def _declared_double_here(code: str, at: int, token: str) -> bool:
+    """True when the nearest declaration of the name ``token`` before
+    ``at`` is a double.
+
+    The constant table is not scope-aware: a name that is a float constant
+    in one function and a ``const double`` of the same expression in the
+    next has one float value for the whole file.  Its divisions in the
+    second function are double divisions, which are IEEE on every card
+    (nssl2's ``z_factor``)."""
+    if not _IDENT.fullmatch(token):
+        return False
+    last = None
+    for m in re.finditer(
+            rf"(?<![\w.])(float|real|double)\s+{re.escape(token)}\b",
+            code[:at]):
+        last = m
+    return last is not None and last.group(1) == "double"
+
+
 def literal_divisions(text: str, extra_names=(), extra_values=None
                       ) -> list[tuple[int, str]]:
     """(line, divisor) of every plain ``/`` by a float constant.
@@ -400,6 +445,8 @@ def literal_divisions(text: str, extra_names=(), extra_values=None
             continue
         token, value = found
         if _exact(value):
+            continue
+        if _declared_double_here(code, s, token):
             continue
         if not m.group(1) and _numerator_is_constant(code, s, names):
             continue

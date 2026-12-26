@@ -26,7 +26,6 @@ unit's.
 from __future__ import annotations
 
 import hashlib
-import json
 from pathlib import Path
 
 import numpy as np
@@ -53,9 +52,10 @@ def _frozen_text() -> str:
 
 def test_variant_is_the_frozen_unit_plus_exactly_the_marked_edits():
     frozen = _frozen_text()
-    pins = json.loads((ROOT / "tests" / "data" / "kernel_source_pins.json")
-                      .read_text(encoding="utf-8"))
-    pinned = next(value for key, value in _walk(pins) if key == "mynn_pbl.cu")
+    # The unit's pin lives with the per-module freeze tripwire (the JSON
+    # extension manifest carries only the newer units).
+    from test_kernel_source_freeze_per_module import PINNED_HEADERS
+    pinned = PINNED_HEADERS["mynn_pbl.cu"]
     assert hashlib.sha256(FROZEN.read_bytes()).hexdigest() == pinned
     variant = mynn_v61_source(frozen)
     assert variant.startswith(MYNN_V61_NOTICE)
@@ -69,18 +69,6 @@ def test_variant_is_the_frozen_unit_plus_exactly_the_marked_edits():
     assert body == frozen
     assert "Apache License, Version 2.0" in MYNN_V61_NOTICE
     assert "not bitwise to" in MYNN_V61_NOTICE
-
-
-def _walk(node):
-    if isinstance(node, dict):
-        for key, value in node.items():
-            if isinstance(value, str):
-                yield key, value
-            else:
-                yield from _walk(value)
-    elif isinstance(node, list):
-        for value in node:
-            yield from _walk(value)
 
 
 def test_variant_refuses_a_moved_anchor():

@@ -115,7 +115,8 @@ def workers() -> int:
     env = os.environ.get(ENV_THREADS, "").strip()
     if env:
         return max(1, int(env))
-    return max(1, len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1)
+    from woof.hex.cpu_budget import affinity_cpus
+    return affinity_cpus()
 
 
 def _atomic_write(path: Path, data: bytes) -> None:
@@ -304,10 +305,12 @@ class HostModule:
 
     def __init__(self, name: str, source: str, *, options=(), name_expressions=None, ftz=None):
         from woof import numerics
-        from woof.backend.translate import KERNEL_INCLUDE_DIRS, option_defines, option_include_dirs
+        from woof.backend.translate import KERNEL_INCLUDE_DIRS, option_defines, option_include_dirs, option_pre_includes
         runtime()
         self.name = name
         effective = numerics.effective_options(tuple(options or ()))
+        # NVRTC's pre-included headers (--pre-include=FILE, -include FILE) open the unit
+        source = "".join(f'#include "{h}"\n' for h in option_pre_includes(effective)) + source
         defines = option_defines(effective)
         include_dirs = (*option_include_dirs(effective), *map(str, KERNEL_INCLUDE_DIRS))
         if ftz is None:

@@ -31,7 +31,7 @@ def render(source, heights, label):
         rendered, comment, omitted = run_renderer_series(
             find_renderer(), selected, store_root=source / ('render-store-' + domain),
             out_dir=source / 'png' / domain, products=products, frames='all',
-            width=1400, height=1000, source_label=label)
+            layout_scale=1.3, source_label=label)
         for picture in rendered:
             product = next(name.removeprefix('var:') for name in products.split(',') if '_var_' + name.removeprefix('var:') in picture.stem)
             target = source / 'png' / domain / product / selected[0].name[11:21] / picture.name
@@ -58,8 +58,10 @@ def main(args):
     if args.jobs < 1:
         raise ValueError('--jobs must be positive')
     files = [str(Path(line).resolve()) for line in args.input_list.read_text().splitlines() if line.strip()]
+    from woof import rustwx
     result = subprocess.run([str(binary), 'storm-diagnostics', str(args.out.resolve()),
-                             args.heights, str(args.gravity), str(args.jobs), *files], check=False)
+                             args.heights, str(args.gravity), str(args.jobs), *files],
+                            check=False, env=rustwx.renderer_env())
     if result.returncode:
         return result.returncode
     if args.render:

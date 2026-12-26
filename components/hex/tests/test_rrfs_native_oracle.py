@@ -22,9 +22,8 @@ from test_native_physics_oracle import transport, _build_command
 
 
 def test_oracle_registry_metadata_matches_audited_native_build(tmp_path):
-    # By path: rrfs/ has a prepare_build.py too, and whichever a worker
-    # imported first answered ``import prepare_build`` for both.
-    spec=importlib.util.spec_from_file_location('oracle_prepare_build',ORACLE/'prepare_build.py')
+    # rrfs/ has a prepare_build.py too, and a test file that ran earlier in this process can leave that one imported
+    spec=importlib.util.spec_from_file_location("oracle_prepare_build",ORACLE/"prepare_build.py")
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
     bind_reference_build_metadata=module.bind_reference_build_metadata
     build=tmp_path/'build';build.mkdir()
@@ -57,8 +56,8 @@ after
     assert makefile.read_text()==original
 
 
-def test_passivity_variant_restores_complete_native_bodies(tmp_path):
-    sys.path.insert(0, str(ORACLE/'replay'))
+def test_passivity_variant_restores_complete_native_bodies(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(ORACLE/'replay')
     from prepare_passivity_variant import restore_bodies
     native = tmp_path/'native.F90'
     generated = tmp_path/'instrumented.F90'
@@ -81,8 +80,8 @@ end subroutine compute
         restore_bodies(native, generated, {'physics'})
 
 
-def test_passivity_relink_uses_only_exact_sealed_parent_source_snapshots(tmp_path):
-    sys.path.insert(0,str(ORACLE/'replay'))
+def test_passivity_relink_uses_only_exact_sealed_parent_source_snapshots(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(ORACLE/'replay')
     from prepare_passivity_variant import parent_dependencies
     original=tmp_path/'live.F90';original.write_text('native original source')
     digest=hashlib.sha256(original.read_bytes()).hexdigest()
@@ -102,8 +101,8 @@ def test_passivity_relink_uses_only_exact_sealed_parent_source_snapshots(tmp_pat
         parent_dependencies(parent,manifest)
 
 
-def test_passivity_bodyless_module_retains_active_caller_serializers(tmp_path):
-    sys.path.insert(0,str(ORACLE/'replay'))
+def test_passivity_bodyless_module_retains_active_caller_serializers(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(ORACLE/'replay')
     from prepare_passivity_variant import restore_bodies
     original=tmp_path/'ESMF.F90';generated=tmp_path/'generated.F90'
     original.write_text('module ESMF\n use ESMF_TimeMod\nend module ESMF\n')
@@ -119,8 +118,8 @@ end module ESMF
     assert restored==generated.read_text() and rows==[]
 
 
-def test_passivity_variant_seals_complete_compiled_module(tmp_path):
-    sys.path.insert(0, str(ORACLE/'replay'))
+def test_passivity_variant_seals_complete_compiled_module(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(ORACLE/'replay')
     from prepare_passivity_variant import seal_variant
     from run_passivity_variant import authenticate_variant
     source = tmp_path/'physics.F90'
@@ -146,8 +145,8 @@ def test_passivity_variant_seals_complete_compiled_module(tmp_path):
         seal_variant(tmp_path)
 
 
-def test_passivity_variant_restores_native_private_procedures(tmp_path):
-    sys.path.insert(0, str(ORACLE/'replay'))
+def test_passivity_variant_restores_native_private_procedures(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(ORACLE/'replay')
     from prepare_passivity_variant import restore_private_procedures
     native = tmp_path/'native.F90'
     native.write_text('''module physics
@@ -169,8 +168,8 @@ end module
     assert result[result.index('contains'):]==generated[generated.index('contains'):]
 
 
-def test_passivity_variant_rejects_unbound_sources_and_wrong_library(tmp_path):
-    sys.path.insert(0, str(ORACLE/'replay'))
+def test_passivity_variant_rejects_unbound_sources_and_wrong_library(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(ORACLE/'replay')
     from prepare_passivity_variant import prepare
     build=tmp_path/'build';build.mkdir()
     (build/'oracle-inventory.json').write_text(json.dumps(dict(
@@ -387,8 +386,8 @@ def test_initialized_native_arrays_remain_before_entry_hooks():
     assert first_executable(routine).start==2
 
 
-def test_standalone_native_access_preserves_private_initializer_body(tmp_path):
-    sys.path.insert(0,str(ORACLE/'replay'))
+def test_standalone_native_access_preserves_private_initializer_body(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(ORACLE/'replay')
     from prepare_standalone import expose_native_routines
     source='''module native_module
 private
@@ -414,8 +413,8 @@ end module
         expose_native_routines(contents,tmp_path,['native_module:absent'])
 
 
-def test_synthetic_capture_uses_fixture_storage_and_zero_argument_calls():
-    sys.path.insert(0,str(ORACLE/'replay'))
+def test_synthetic_capture_uses_fixture_storage_and_zero_argument_calls(monkeypatch):
+    monkeypatch.syspath_prepend(ORACLE/'replay')
     from synthetic_capture import generate as synthetic
     site={'issues':[],'arguments':[{'name':'q','actual':'driver_q',
           'type':'real','dims':['ims:ime'],'optional':False,'intent':'inout'}],
@@ -438,8 +437,8 @@ def test_synthetic_capture_uses_fixture_storage_and_zero_argument_calls():
     assert 'call native()' in synthetic(site,{'dimensions':{},'values':{}})
 
 
-def test_synthetic_native_logging_initializes_before_logged_scheme(tmp_path):
-    sys.path.insert(0,str(ORACLE/'replay'))
+def test_synthetic_native_logging_initializes_before_logged_scheme(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(ORACLE/'replay')
     from synthetic_capture import generate as synthetic
     site={'issues':[], 'arguments':[], 'site':'logged_native', 'scheme':'native',
           'callee':{'module':'native_module','path':'native.F90','line':1,'end_line':10},
@@ -457,8 +456,8 @@ def test_synthetic_native_logging_initializes_before_logged_scheme(tmp_path):
     assert original['runtime_modules']==[]
 
 
-def test_synthetic_totals_authenticate_shards_and_preserve_missing_counts(tmp_path):
-    sys.path.insert(0,str(ORACLE/'replay'))
+def test_synthetic_totals_authenticate_shards_and_preserve_missing_counts(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(ORACLE/'replay')
     from run_synthetic import comparison_totals
     spec=importlib.util.spec_from_file_location('synthetic_receipts',ORACLE.parents[1]/'column_oracle_replay.py')
     harness=importlib.util.module_from_spec(spec);spec.loader.exec_module(harness)
@@ -476,8 +475,8 @@ def test_synthetic_totals_authenticate_shards_and_preserve_missing_counts(tmp_pa
         harness.read_replay_receipt(receipt)
 
 
-def test_archived_native_reproduction_refuses_partial_or_unbound_authority(tmp_path):
-    sys.path.insert(0,str(ORACLE/'replay'))
+def test_archived_native_reproduction_refuses_partial_or_unbound_authority(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(ORACLE/'replay')
     from reproduce_archived_replay import authority
     def put(name,data):
         path=tmp_path/name;path.parent.mkdir(parents=True,exist_ok=True)
@@ -550,8 +549,8 @@ def test_archived_native_reproduction_refuses_partial_or_unbound_authority(tmp_p
     with pytest.raises(ValueError,match='empty or duplicated'):authority(Path(put('authority.json',data)))
 
 
-def test_synthetic_derived_storage_and_absent_optional_arguments():
-    sys.path.insert(0,str(ORACLE/'replay'))
+def test_synthetic_derived_storage_and_absent_optional_arguments(monkeypatch):
+    monkeypatch.syspath_prepend(ORACLE/'replay')
     from synthetic_capture import generate as synthetic
     field={'name':'cfg.weight','actual':'caller_cfg%weight','replay_expr':'cfg%weight',
            'type':'real','dims':[':'],'optional':True,'intent':'inout',
@@ -758,6 +757,52 @@ end program
     assert all(p.name.endswith('.n0000000001.bin') for p in child)
 
 
+def _observe(command, *, timeout=60):
+    """Run the ptrace observer; on a timeout, fail with the kernel's view of the observer and its tracee.
+
+    THE BREAKAGE (public CI, 8 of 24 tier-1 legs from 0.6.0 to 0.6.2, always the first observer call, never in
+    1,300 runs on two other hosts and an Ubuntu 24.04 emulation of the job): the call was killed at its 10 s
+    limit with nothing said about where it stood.  The limit is a hang guard, not a speed check (a run takes
+    about 10 ms), and a hang now names each process's state, wait channel and current system call."""
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        seen = []
+        pids = [process.pid]
+        try:
+            pids += [int(child) for child in
+                     Path(f"/proc/{process.pid}/task/{process.pid}/children").read_text().split()]
+        except OSError:
+            pass
+        for pid in pids:
+            row = [f"pid {pid}"]
+            for name in ("wchan", "syscall"):
+                try:
+                    row.append(f"{name}={Path(f'/proc/{pid}/{name}').read_text().strip()}")
+                except OSError as error:
+                    row.append(f"{name}=({error.strerror})")
+            try:
+                status = Path(f"/proc/{pid}/status").read_text().splitlines()
+                row += [line for line in status if line.split(":")[0] in ("State", "TracerPid", "SigPnd",
+                                                                           "ShdPnd", "SigBlk")]
+            except OSError:
+                pass
+            seen.append(" ".join(row))
+        process.kill()
+        stdout, stderr = process.communicate()
+        raise AssertionError(f"{command[0]} did not finish in {timeout} s; {'; '.join(seen)}; "
+                             f"stderr {stderr[-400:]!r}")
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+
+
+def test_a_hung_observer_is_named_with_its_kernel_state():
+    if not Path("/proc/self/wchan").exists():
+        pytest.skip("no /proc on this platform")
+    with pytest.raises(AssertionError, match=r"did not finish in 0.5 s; pid \d+ wchan=.*State:"):
+        _observe(["sleep", "30"], timeout=0.5)
+
+
 def test_recorded_native_entry_replay_preserves_context_and_adjacent_words(tmp_path):
     """Actual GNU ABI/Rust ptrace replay; malformed source context fails closed."""
     site_support.tools_or_skip("make", "gfortran", "rustc", what="compiling this native-oracle observer")
@@ -796,7 +841,8 @@ fixture: fixture.F90
     original=subprocess.run([str(tmp_path/'fixture')],check=True,capture_output=True,text=True).stdout
     recorded=tmp_path/'recorded'
     observer=[str(tmp_path/'observer'),str(tmp_path/'fixture')]
-    normal=subprocess.run(observer+[str(recorded)],check=True,capture_output=True,text=True,timeout=10)
+    normal=_observe(observer+[str(recorded)])
+    assert normal.returncode==0,normal.stderr
     assert normal.stdout==original
     event=json.loads((recorded/'rank0.jsonl').read_text())
     assert event['ite']==event['itf']==3 and event['its']==1 and event['imid']==1
@@ -808,7 +854,7 @@ fixture: fixture.F90
     (tmp_path/'fixture.F90').write_text(source)
     subprocess.run(_build_command(['make','-j4','fixture']),cwd=tmp_path,check=True,capture_output=True,text=True)
     replayed=tmp_path/'replayed'
-    result=subprocess.run(observer+[str(replayed),'--replay-entries',str(recorded)],capture_output=True,text=True,timeout=10)
+    result=_observe(observer+[str(replayed),'--replay-entries',str(recorded)])
     assert result.returncode==0,result.stderr
     assert result.stdout==original  # Both adjacent sentinel words remain intact.
     assert (replayed/event['file']).read_bytes()==(recorded/event['file']).read_bytes()
@@ -816,7 +862,7 @@ fixture: fixture.F90
     comparison=subprocess.run([str(tmp_path/'observer'),'--compare',str(recorded/event['file']),str(replayed/event['file'].replace('.raw','.original.raw'))],check=True,capture_output=True,text=True)
     assert json.loads(comparison.stdout)['different_zero_tests']==1
     (recorded/'entry-context.tsv').write_text('0 0 1 1 3 2 4\n')
-    refused=subprocess.run(observer+[str(tmp_path/'mismatched'),'--replay-entries',str(recorded)],capture_output=True,text=True,timeout=10)
+    refused=_observe(observer+[str(tmp_path/'mismatched'),'--replay-entries',str(recorded)])
     assert refused.returncode!=0 and 'recorded entry context mismatch' in refused.stderr
     assert not list((tmp_path/'mismatched').glob('*.raw'))
 
@@ -1206,7 +1252,7 @@ def test_legacy_reference_binding_rejects_unearned_labels(mutation):
     'wrong-reference', 'changed-receipt', 'changed-counter', 'escaped-counter',
     'wrong-source', 'wrong-pin'])
 def test_column_coverage_requires_complete_real_comparison_inventory(tmp_path, monkeypatch, mutation):
-    sys.path.insert(0, str(ORACLE/'replay'))
+    monkeypatch.syspath_prepend(ORACLE/'replay')
     import collect_column_coverage as collector
     def put(name, value):
         p=tmp_path/name;p.parent.mkdir(parents=True,exist_ok=True)

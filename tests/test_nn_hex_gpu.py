@@ -12,7 +12,10 @@ variable-resolution mesh, each run in its own child process, held to:
 * a run with analysis nudging that taps the nudging's increment
   (``tap_target = "nudging"``) is byte-identical to the nudged run without
   ``--nn``, under fast and under strict numerics (the analyses are the
-  case's own initial state, valid at the start and at the end).
+  case's own initial state, valid at the start and at the end);
+* ``mode = "substitute"`` with constant SW/LW stand-ins: the RRTMG slots
+  never run (no scheme call), the receipt names both hex seats, and the
+  stand-ins' surface and outgoing longwave reach the history.
 
 Opt in with ``WOOF_HEX_VARRES_CASE=<work dir>`` naming cases prepared by
 ``python tools/hex_varres.py prep NAME --work-dir DIR`` (mesh and
@@ -280,3 +283,54 @@ def test_tapping_the_nudging_increment_is_byte_identical(name, numerics, scratch
     assert record["attrs"]["target"] == "nudging" and record["inputs"].shape[0] > 0
     assert np.isfinite(record["targets"]).all() and np.abs(record["targets"]).max() > 0.0, \
         "the nudging added no increment"
+
+
+def _substitute_pair(scratch: Path, levels: int) -> Path:
+    """Constant-output SW and LW stand-ins at the mesh's layer count."""
+    from woof.nn import substitute as s
+    from woof.nn.manifest import FieldSpec, write_mlp_artefact
+
+    kinds = dict(s.VOCABULARY, **s.SW_OUTPUTS, **s.LW_OUTPUTS)
+    value = {"rthratensw": 1.0e-5, "swdnb": 300.0, "swupb": 60.0, "rthratenlw": -2.0e-5, "lwdnb": 300.0,
+             "lwupt": 240.0}
+    paths = {}
+    for side, ins, outs in (("sw", ("p", "t", "qv", "coszen"), ("rthratensw", "swdnb", "swupb")),
+                            ("lw", ("p", "t", "qv", "tsk"), ("rthratenlw", "lwdnb", "lwupt"))):
+        spec = lambda n: FieldSpec(n, kinds[n][0], levels if kinds[n][1] == "3d" else 1)
+        i, o = tuple(spec(n) for n in ins), tuple(spec(n) for n in outs)
+        n_in, n_out = sum(f.levels for f in i), sum(f.levels for f in o)
+        paths[side] = scratch / f"sub-{side}-{levels}"
+        write_mlp_artefact(
+            paths[side], name=f"const-{side}", inputs=i, outputs=o,
+            layers=[(np.zeros((4, n_in)), np.zeros(4)), (np.zeros((n_out, 4)), np.zeros(n_out))],
+            activation="tanh", input_mean=np.zeros(n_in), input_std=np.ones(n_in),
+            output_mean=np.concatenate([np.full(f.levels, value[f.name]) for f in o]),
+            output_std=np.ones(n_out), input_min=np.full(n_in, -1e30), input_max=np.full(n_in, 1e30),
+            training={"intended_mode": "substitute"})
+    return _toml(scratch / f"substitute-{levels}.toml",
+                 f'mode = "substitute"\nscheme = "radiation"\nmodel_sw = "{paths["sw"]}"\n'
+                 f'model_lw = "{paths["lw"]}"\nbackend = "numpy"\n')
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_a_substitute_stands_in_for_radiation(name, scratch):
+    """mode = "substitute": the RRTMG slots do not run; the stand-ins'
+    constant fluxes reach the history and the receipt names the seats."""
+    with netCDF4.Dataset(str(Path(ROOT) / name / "init" / "init.nc")) as d:
+        levels = d.dimensions["nVertLevels"].size
+    base = _run(name, "base", scratch)
+    work = _run(name, "substitute", scratch, nn=_substitute_pair(scratch, levels))
+    summary = _seat_receipt(work)
+    assert summary["mode"] == "substitute" and not summary["mpas_identical"]
+    assert sorted(summary["seats"]) == ["hex.radiation_lw", "hex.radiation_sw"]
+    for side in ("sw", "lw"):
+        assert summary[side]["calls"] > 0 and summary[side]["scheme_calls"] == 0, (side, summary[side])
+    last = sorted((work / "forecast").glob("history.*.nc"))[-1]
+    with netCDF4.Dataset(str(last)) as b, \
+            netCDF4.Dataset(str(base / "forecast" / last.name)) as a:
+        assert np.isfinite(np.asarray(b["theta"][...])).all()
+        for var, want in (("glw", 300.0), ("olrtoa", 240.0), ("olr", 240.0)):
+            if var in b.variables:
+                got = np.asarray(b[var][-1], dtype=np.float64)
+                print(f"{name}: {var} substitute {got.mean():.2f} vs scheme {np.asarray(a[var][-1]).mean():.2f}")
+                np.testing.assert_allclose(got, want, rtol=1e-6, err_msg=var)

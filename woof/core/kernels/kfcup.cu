@@ -1176,17 +1176,19 @@ __device__ void kc_para(const KcTable& tb, const KcWs& ws, const KcParaIn& in,
             DDR(NK) = DDR(NK) * DDINC;
         }
         CPR = TRPPT;
-        PPTFLX = TRPPT - TDER;
+        /* The same floor as kf.cu and mskf.cu: when the cap above sets
+         * DDINC = TRPPT/TDER the float64 answer is 0, but binary32
+         * TDER*DDINC can round above TRPPT and the bare difference is minus
+         * a few ulp, so RAINC would accumulate below zero (the MSKF case of
+         * jacobbieker/woof pull request 375; the fork left this line bare).
+         * The floor is the fork's correct-mode quirk FQ11
+         * (RunConfig.kf_capped_downdraft_rain_floor, on by default); exact
+         * mode leaves the define off and runs WRF's bare difference
+         * (module_cu_kfcup.F:2711-2721). */
 #ifdef KF_CAPPED_DOWNDRAFT_RAIN_FLOOR
-        /* RunConfig.kf_capped_downdraft_rain_floor (correct-mode FQ11): when
-         * the cap above sets DDINC = TRPPT/TDER, binary32 TDER*DDINC can
-         * round one ulp above TRPPT, and WRF's bare TRPPT-TDER
-         * (module_cu_kfcup.F:2711-2721) is then about -2^-15, so RAINCV is
-         * negative for NCA and RAINC accumulates below zero (hex option
-         * matrix, cumulus.kf-cup: 2 cells at about -3e-10 mm in 1 h on a
-         * 5 km regional mesh).  The float64 answer there is 0; the flux is
-         * floored at it.  Without the define this is WRF's arithmetic. */
-        PPTFLX = fmaxf(PPTFLX, 0.0f);
+        PPTFLX = fmaxf(TRPPT - TDER, 0.0f);
+#else
+        PPTFLX = TRPPT - TDER;
 #endif
         PEFF = PPTFLX / TRPPT;
         if (LDB > 1) {
@@ -2354,7 +2356,13 @@ extern "C" __global__ void kfcup_column(
     const float* __restrict__ ttab, const float* __restrict__ qstab,
     const float* __restrict__ the0k, const float* __restrict__ alu,
     float plutop, float rdpr, float rdthk,
-    float dt, float dx, int ntst, int numbins, float thbinsize, float rbinsize,
+    float dt,
+#ifdef CUMULUS_CELL_DX
+    const float* __restrict__ dx_column,
+#else
+    float dx,
+#endif
+    int ntst, int numbins, float thbinsize, float rbinsize,
     float mindeepfreq, float minshallowfreq, int flags,
     float* __restrict__ ws_all, int* __restrict__ status_out,
     int nz, int ncol, int col0)
@@ -2362,6 +2370,9 @@ extern "C" __global__ void kfcup_column(
     const int lt = blockIdx.x * blockDim.x + threadIdx.x;
     const int col = col0 + lt;
     if (col >= ncol) return;
+#ifdef CUMULUS_CELL_DX
+    const float dx = dx_column[col];
+#endif
     KcTable tb{ttab, qstab, the0k, alu, plutop, rdpr, rdthk};
     kc_column(col, lt, lev_in, sca_in, kpbl_in, held, iheld, lev_out, tb, dt, dx, ntst,
               numbins, thbinsize, rbinsize, mindeepfreq, minshallowfreq, flags, ws_all,
@@ -2385,12 +2396,12 @@ extern "C" __global__ void kfcup_pack(
     const float* xland, const float* pblh, int cells, int columns) {
     int i=blockIdx.x*blockDim.x+threadIdx.x;
     if (i<cells) {
-        lev[0*cells+i]=u[i]; lev[1*cells+i]=v[i];
-        lev[2*cells+i]=th[i]; lev[3*cells+i]=t[i];
-        lev[4*cells+i]=dz[i]; lev[5*cells+i]=p[i];
-        lev[6*cells+i]=pi[i]; lev[7*cells+i]=rho[i];
-        lev[8*cells+i]=qv[i]; lev[9*cells+i]=z[i];
-        lev[10*cells+i]=zw[i]; lev[11*cells+i]=avg[i];
+        lev[(size_t)0*cells+i]=u[i]; lev[(size_t)1*cells+i]=v[i];
+        lev[(size_t)2*cells+i]=th[i]; lev[(size_t)3*cells+i]=t[i];
+        lev[(size_t)4*cells+i]=dz[i]; lev[(size_t)5*cells+i]=p[i];
+        lev[(size_t)6*cells+i]=pi[i]; lev[(size_t)7*cells+i]=rho[i];
+        lev[(size_t)8*cells+i]=qv[i]; lev[(size_t)9*cells+i]=z[i];
+        lev[(size_t)10*cells+i]=zw[i]; lev[(size_t)11*cells+i]=avg[i];
     }
     if (i<columns) {
         sfc[i]=ht[i]; sfc[columns+i]=hfx[i];

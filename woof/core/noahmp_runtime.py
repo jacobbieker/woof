@@ -75,6 +75,9 @@ will meet at hour three of a forecast.
 from __future__ import annotations
 
 import os
+import sys
+import threading
+import weakref
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -168,9 +171,16 @@ STAGED_COLUMNS_ENV = "WOOF_NOAHMP_STAGED_COLUMNS"
 #: allocation-inventory rows demand: every device transient in the slab
 #: composition is ``chunk x stride``, never ``nx*ny x stride``, so VRAM cost
 #: is decided here rather than discovered at nest width.
+def _parse_slab_column_chunk(default: int = 65536) -> int:
+    raw = os.environ.get("WOOF_NOAHMP_SLAB_CHUNK", "").strip()
+    if not raw:
+        return default
+    return max(1, int(raw))
+
+
 #: ``woof/core/preflight.py`` prices ``SLAB_COLUMN_CHUNK x
 #: SLAB_TRANSIENT_BYTES_PER_COLUMN``; change one and the other moves with it.
-SLAB_COLUMN_CHUNK = 65536
+SLAB_COLUMN_CHUNK = _parse_slab_column_chunk()
 
 #: Peak device transient per column of one slab chunk, in bytes.  Measured
 #: on the RTX 5090: 2,723 B of peak allocator demand for one
@@ -194,6 +204,74 @@ SLAB_TRANSIENT_BYTES_PER_COLUMN = 4096
 #: with the chunk.  Measured at 360,000 columns: 311.8 MiB whole-call pool
 #: growth minus the chunk term's 172.0 MiB = 407 B per grid column.
 SLAB_GRID_TRANSIENT_BYTES_PER_COLUMN = 512
+
+#: Most columns the Noah-MP CUDA graph takes, all in its one chunk.  Decoupled
+#: from SLAB_COLUMN_CHUNK, the eager path's per-launch bound: a domain or rank
+#: wider than one eager chunk (127,000 to 142,000 columns per rank on a
+#: 1130 x 800 grid over eight cards) still gets the graph.  Column results do
+#: not depend on the chunk (tests/test_noahmp_runtime.py's chunk-inertness
+#: gate), so the graph's one chunk writes the eager chunks' words.
+GRAPH_COLUMN_LIMIT = 262144
+
+#: Card memory the graph's private pool keeps between calls, per column it
+#: solves: the slab's working set and its whole-grid residue, which the eager
+#: path hands back to the shared pool after each call and the graph keeps for
+#: its replays.  The pool holds what the capture allocated with the reuse the
+#: capture's order allowed, which is not the demand: held bytes per grid column
+#: measured on a 24 GB card of compute capability 8.9 ranged from 3,121 (256 x
+#: 256) to 6,133 (400 x 283) on the compacted layout and reached 6,453 (400 x
+#: 283) on the whole-grid one, against a demand of
+#: SLAB_TRANSIENT_BYTES_PER_COLUMN + SLAB_GRID_TRANSIENT_BYTES_PER_COLUMN =
+#: 4,608.  Twice the slab demand covers every measured shape.
+#: woof/core/preflight.py prices it (``noahmp_lsm/cuda_graph_pool``) whenever
+#: the graph can run; tests/test_noahmp_cuda_graph.py holds the bound on the
+#: smallest and the worst measured shape.
+GRAPH_POOL_BYTES_PER_COLUMN = 2 * SLAB_TRANSIENT_BYTES_PER_COLUMN
+
+GRAPH_ENV = "WOOF_NOAHMP_CUDA_GRAPH"
+_GRAPH_OFF = frozenset(("0", "false", "off", "no"))
+_GRAPH_ON = frozenset(("", "1", "true", "on", "yes"))
+
+
+def graph_columns(cfg) -> int:
+    """Columns the Noah-MP CUDA graph solves for ``cfg``'s grid, 0 where it cannot run.
+
+    The configuration half of ``_lsm_step_slab``'s gate (the switch, the
+    column bound and the options the graph leaves to the eager slab); what the
+    runtime adds (the device surface, the step after the first, a ledger, no
+    LSM cadence, no capture already open) can only turn the graph off, so the
+    price errs on the side of the card.
+    """
+    columns = int(cfg.ny) * int(cfg.nx)
+    if (not graph_requested() or not 0 < columns <= GRAPH_COLUMN_LIMIT
+            or getattr(cfg, "opt_alb", 2) == 3 or getattr(cfg, "opt_crop", 0)
+            or getattr(cfg, "opt_irr", 0) or getattr(cfg, "wetland", 0)
+            or getattr(cfg, "opt_scf", 1) == 2
+            or int(getattr(cfg, "sf_urban_physics", 0) or 0)):
+        return 0
+    return columns
+
+
+def _backend_replays_array_ops() -> bool:
+    """False on the mlx facade, whose stream capture records kernel launches,
+    host functions and events but refuses array allocations and operations."""
+    from woof import backend
+    return backend.active() != "mlx"
+
+
+def graph_requested() -> bool:
+    """Whether ``WOOF_NOAHMP_CUDA_GRAPH`` leaves the graph on (the default).
+
+    ``0``, ``false``, ``off`` and ``no`` turn it off; unset, ``1``, ``true``,
+    ``on`` and ``yes`` leave it on.  Any other value is refused by name: read
+    as on, ``disable`` or a typo would run the graph a user meant to stop.
+    """
+    raw = os.environ.get(GRAPH_ENV, "").strip().lower()
+    if raw in _GRAPH_OFF:
+        return False
+    if raw in _GRAPH_ON:
+        return True
+    raise ValueError(f"{GRAPH_ENV}={raw!r}: use 0 (off) or 1 (on, the default)")
 
 #: The surface-layout cache ``NoahmpRuntimeParameters.surface_layout`` keeps
 #: between calls, in bytes per nx*ny column, as a bound: byte snapshots of
@@ -911,6 +989,13 @@ class NoahmpRuntimeParameters:
     returns as strict JSON.
     """
 
+    #: Caches derived from carrier fields and compared with them on every
+    #: read (a change refuses): the compacted land list of
+    #: ``noahmp_surface_device._compact_layout``, keyed there as
+    #: ``_COMPACT_CACHE``.  tilestream's geography walk passes them by,
+    #: because the per-tile gather reaches their inputs as carriers.
+    carrier_checked_caches = ("_compact_surface_layout",)
+
     def __init__(self, bundle=None, *,
                  dataset_identifier: str = DEFAULT_VEGETATION_DATASET,
                  xice_threshold: float = XICE_THRESHOLD,
@@ -922,7 +1007,8 @@ class NoahmpRuntimeParameters:
                  log10_profile: str = "glibc_2_39", snicar_options=None,
                  opt_snow_compact: int = 1,
                  opt_scf: int = 1,
-                 melt_reset_esat: bool = False, wetland: int = 0):
+                 melt_reset_esat: bool = False, wetland: int = 0,
+                 dvic_corrections: tuple = ()):
         # Keyword-only with no **kwargs: a misspelled keyword refuses with
         # its name (house convention), never lands as an ignored attribute.
         from woof.core.noahmp_column_slab import _selected_options
@@ -954,6 +1040,8 @@ class NoahmpRuntimeParameters:
             raise ValueError("unknown Noah-MP tanh profile")
         if type(melt_reset_esat) is not bool:
             raise ValueError("melt_reset_esat must be a bool (correct-mode SN1)")
+        from woof.core.noahmp_water_slab import _dvic_findings
+        dvic_corrections = _dvic_findings(dvic_corrections, opt_run)
         from woof.core.noahmp_soil_cadence import validate
         validate(soiltstep)
         from woof.core.noahmp_tksno import validate as tksno_validate
@@ -1001,7 +1089,9 @@ class NoahmpRuntimeParameters:
             **({"tanh_profile": tanh_profile} if tanh_profile != "glibc_2_39" else {}),
             **({"atan_profile": atan_profile} if atan_profile != "glibc_2_39" else {}),
             # Correct-mode SN1; absent is WRF's arithmetic.
-            **({"melt_reset_esat": True} if melt_reset_esat else {})))
+            **({"melt_reset_esat": True} if melt_reset_esat else {}),
+            # Correct-mode FQ28/FQ29 (opt_run = 8); absent is the port's exact words.
+            **({"dvic_corrections": dvic_corrections} if dvic_corrections else {})))
         threshold = float(xice_threshold)
         if not np.isfinite(threshold) or not 0.0 <= threshold <= 1.0:
             raise ValueError(
@@ -1631,14 +1721,20 @@ def noahmp_cold_start(fields, *, params: NoahmpRuntimeParameters,
     # vegetated branch with SLA_TABLE(NATURAL_TABLE) (module_sf_noahmpdrv.F
     # 2164-2187).  Passed only when set, so an evaluator bound for the
     # admitted sf_urban_physics = 0 identity is called exactly as before.
-    _resolve_cold_start()(slab, params=params, dzs=dzs,
-                          **({"sf_urban_physics": int(sf_urban_physics)}
-                             if int(sf_urban_physics) else {}))
+    evaluator = _resolve_cold_start()
+    evaluator(slab, params=params, dzs=dzs,
+              **({"sf_urban_physics": int(sf_urban_physics)}
+                 if int(sf_urban_physics) else {}))
+    on_host = evaluator is cold_start_on_host
+    if on_host and getattr(params, "snow_tinit", 1) == 2:
+        # The host arm keeps the whole cold start on the host.
+        from woof.core.noahmp_snow_tinit import apply_conduction_profile_on_host
+        apply_conduction_profile_on_host(slab, xice_threshold=params.xice_threshold)
 
     for name, array in slab.items():
         fields[name][...] = cp.asarray(array)
 
-    if getattr(params, "snow_tinit", 1) == 2:
+    if not on_host and getattr(params, "snow_tinit", 1) == 2:
         from woof.core.noahmp_snow_tinit import apply_conduction_profile
         apply_conduction_profile(fields, xice_threshold=params.xice_threshold)
 
@@ -2318,6 +2414,90 @@ def noahmp_lsm_step(
     return census
 
 
+_POST_LSM_KERNELS = {}
+
+_POST_LSM_INPUTS = ("xice", "psfc", "tsk", "cqs2", "chs2", "qsfc", "qfx",
+                    "hfx", "fvegxy", "t2mvxy", "t2mbxy", "q2mvxy", "q2mbxy")
+
+
+def _f32_literal(value) -> str:
+    return repr(float(np.float32(value))) + "f"
+
+
+def _post_lsm_diagnostics_fused(fields, params, vegtyp) -> bool:
+    """:func:`_noahmp_post_lsm_diagnostics`'s T2/Q2 in one launch.
+
+    The same float32 operations, each rounded on its own (no contraction),
+    as the separate CuPy calls; only the ``where`` selections became
+    branches.  TH2 keeps CuPy's own ``power``.  Returns False (and the caller
+    runs the separate calls) for any carrier that is not a C-contiguous
+    float32 plane of the grid's shape.
+    """
+    import cupy as cp
+
+    shape = fields["t2"].shape
+    if (vegtyp.shape != shape or not vegtyp.flags.c_contiguous
+            or any(fields[name].dtype != cp.float32 or fields[name].shape != shape
+                   or not fields[name].flags.c_contiguous
+                   for name in (*_POST_LSM_INPUTS, "t2", "q2", "th2"))):
+        return False
+    identity = params.land_use
+    urban = " || ".join(f"v == {int(category)}"
+                        for category in (identity.isurban, *identity.lcz))
+    key = (cp.cuda.runtime.getDevice(), int(identity.iswater),
+           int(identity.isice), urban)
+    kernel = _POST_LSM_KERNELS.get(key)
+    if kernel is None:
+        from woof.core.noahmp_kernel_sources import compile_generated_slab_kernel
+        floor = _f32_literal(1.0e-5)
+        source = (r'''__device__ float A(float a,float b){return __fadd_rn(a,b);}
+__device__ float S(float a,float b){return __fsub_rn(a,b);}
+__device__ float M(float a,float b){return __fmul_rn(a,b);}
+__device__ float D(float a,float b){return __fdiv_rn(a,b);}
+extern "C" __global__ void noahmp_post_lsm_t2q2(
+const int* veg,const float* xice,const float* psfc,const float* tsk,
+const float* cqs2,const float* chs2,const float* qsfc,const float* qfx,
+const float* hfx,const float* fveg,const float* t2mv,const float* t2mb,
+const float* q2mv,const float* q2mb,float threshold,int n,
+float* t2,float* q2,float* base){
+int c=blockDim.x*blockIdx.x+threadIdx.x;if(c>=n)return;
+const int v=veg[c];const float xi=xice[c];
+const bool ice=v==ISICE;
+const bool water_or_full_ice=v==ISWATER||(ice&&xi>=threshold);
+const bool urban=URBAN;
+const bool urban_or_partial_ice=urban||(ice&&xi<threshold);
+float t,q;
+if(water_or_full_ice){
+ const float rho=D(psfc[c],M(287.0f,tsk[c]));
+ q=cqs2[c]<FLOOR?qsfc[c]:S(qsfc[c],D(qfx[c],M(rho,cqs2[c])));
+ t=chs2[c]<FLOOR?tsk[c]:S(tsk[c],D(hfx[c],M(M(rho,1004.5f),chs2[c])));
+}else if(urban_or_partial_ice){
+ t=t2mb[c];q=q2mb[c];
+}else{
+ const float fv=fveg[c];const float bare=S(1.0f,fv);
+ t=A(M(fv,t2mv[c]),M(bare,t2mb[c]));
+ q=A(M(fv,q2mv[c]),M(bare,q2mb[c]));
+}
+t2[c]=t;q2[c]=q;base[c]=D(100000.0f,psfc[c]);
+}'''.replace("ISWATER", str(int(identity.iswater)))
+                  .replace("ISICE", str(int(identity.isice)))
+                  .replace("URBAN", urban).replace("FLOOR", floor))
+        kernel = compile_generated_slab_kernel(source, "noahmp_post_lsm_t2q2")
+        _POST_LSM_KERNELS[key] = kernel
+    n = int(vegtyp.size)
+    base = cp.empty(shape, dtype=cp.float32)
+    if n:
+        threads = 128
+        kernel(((n + threads - 1) // threads,), (threads,),
+               (vegtyp, *(fields[name] for name in _POST_LSM_INPUTS),
+                np.float32(params.xice_threshold), np.int32(n),
+                fields["t2"], fields["q2"], base))
+    cp.multiply(fields["t2"],
+                cp.power(base, np.float32(287.0 / 1004.5)),
+                out=fields["th2"])
+    return True
+
+
 def _noahmp_post_lsm_diagnostics(fields, *,
                                   params: NoahmpRuntimeParameters) -> None:
     """WRF v4.6.1 Noah-MP's post-LSM ``T2/TH2/Q2`` ownership.
@@ -2346,6 +2526,8 @@ def _noahmp_post_lsm_diagnostics(fields, *,
     identity = params.land_use
     vegtyp = fields["ivgtyp"].astype(cp.int32, copy=False)
     xice = fields["xice"]
+    if _post_lsm_diagnostics_fused(fields, params, vegtyp):
+        return
 
     water_or_full_ice = (
         (vegtyp == int(identity.iswater))
@@ -2402,6 +2584,314 @@ def _noahmp_post_lsm_diagnostics(fields, *,
         fields["t2"]
         * cp.power(f32(1.0e5) / fields["psfc"], f32(287.0 / 1004.5))
     ).astype(cp.float32)
+
+
+_CENSUS_COUNTS = ("land", "water", "sea_ice", "glacier")
+
+
+def published_noahmp_census(census):
+    """A step census as the receipt a caller reads (``last_noahmp_census``).
+
+    The resident route keeps its column counts on the device, so the step
+    itself makes no host read and stays capturable.  The receipt is JSON
+    and is compared with the caller's executed layout, so here, outside the
+    step, the counts become host integers and ``glacier_path`` is kept only
+    when glacier columns ran, as the host route publishes it.
+    THE BREAKAGE THIS PREVENTS (gpuwm 3.0.4 and 3.0.5 at e8d7c8098d): every
+    hex forecast on the ArWen physics route with Noah-MP stopped at step 0,
+    on a glacier path named with no glacier column and then on counts that
+    could not be written to the step receipt.
+    """
+    if census is None:
+        return None
+    published = {key: int(value) if key in _CENSUS_COUNTS else value
+                 for key, value in census.items()}
+    if not published.get("glacier"):
+        published.pop("glacier_path", None)
+    return published
+
+
+#: One graph per (health ledger, card).  The ledger is the step scope of one
+#: domain on one rank (``model.py`` builds one per grid, ``tilestream/ranks.py``
+#: one per rank), so keying on it gives two ranks sharing a card, or a parent
+#: and its nest, a graph each.  Keyed on the card alone, those callers
+#: replaced each other's entry on every call, so no graph was ever replayed
+#: and every call built a fresh private pool.  Weak keys: an entry (and its
+#: pool) goes with its ledger.
+_NOAHMP_GRAPH_CACHE: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
+
+#: Held while an entry warms its pool and captures, never while it replays.
+#: The breakage it prevents: two rank threads of one process warming or
+#: capturing at the same moment, one growing pools and loading kernels while
+#: the other's capture is open, which on free-threaded Python with one rank
+#: per card broke the one-time captures of a multi-card adaptive-dt run.  It
+#: is taken twice per entry (warm, capture), so a step never waits on it.
+_NOAHMP_GRAPH_BUILD_LOCK = threading.Lock()
+
+#: CUDA's stream-capture refusals (cudaErrorStreamCaptureUnsupported through
+#: cudaErrorStreamCaptureWrongThread).  A capture that ends in one of these
+#: recorded work that never ran, so the step is run eagerly instead.
+_CAPTURE_REFUSALS = frozenset(range(900, 909))
+
+#: A graph entry that has been refused this many captures runs eagerly from
+#: then on.  The breakage it prevents: a capture that can never succeed
+#: costing a failed capture plus an eager run on every step of the forecast.
+_CAPTURE_ATTEMPTS = 3
+
+
+class _NoahmpSlabGraph:
+    """Single-chunk Noah-MP slab CUDA Graph with private memory pool and staged inputs.
+
+    Everything that changes from one call to the next is staged into buffers
+    the graph owns -- the forcing, COSZ, the six precipitation rates, the
+    Julian day, the year length, the step ``dt`` and the surface layout's
+    index and mask arrays -- so a replay reads the current call's values.
+    ``dt`` lives on the device for the adaptive time step: baked into the
+    capture, a changed step forced a new entry (and a new private pool) on
+    almost every call.  The layout is rebuilt from the fields on every call
+    (``noahmp_surface_device.layout``) at whatever addresses the allocator
+    hands out; read in place, a move of any of its arrays forced a new entry
+    too.  Every array of the layout is staged, not only those the body reads
+    today, so a new read cannot replay a stale address.
+    """
+
+    def __init__(self, cp, ny: int, nx: int, m: int, layout=None):
+        self.cp = cp
+        self.pool = cp.cuda.MemoryPool()
+        self.graph = None
+        self.capture_stream = None
+        self.saved_describes: dict = {}
+        self.last_yearlen: int | None = None
+        self.last_dt: float | None = None
+        self.warmed = False
+        self.refused_captures = 0
+        with cp.cuda.using_allocator(self.pool.malloc):
+            self.atm_temp = cp.empty((1, ny, nx), dtype=cp.float32)
+            self.atm_qv = cp.empty((1, ny, nx), dtype=cp.float32)
+            self.atm_u = cp.empty((1, ny, nx), dtype=cp.float32)
+            self.atm_v = cp.empty((1, ny, nx), dtype=cp.float32)
+            self.atm_dz = cp.empty((1, ny, nx), dtype=cp.float32)
+            self.atm_pint = cp.empty((2, ny, nx), dtype=cp.float32)
+            self.cosz = cp.empty((ny, nx), dtype=cp.float32)
+            self.precip = {
+                k: cp.empty((ny, nx), dtype=cp.float32)
+                for k in ("prcpconv", "prcpnonc", "prcpshcv", "prcpsnow", "prcpgrpl", "prcphail")
+            }
+            self.julian = cp.empty(m, dtype=cp.float32)
+            self.dt = cp.empty(m, dtype=cp.float32)
+            self.yearlen = cp.empty(m, dtype=cp.int32)
+            self.layout = {key: cp.empty_like(value)
+                           for key, value in (layout or {}).items()
+                           if hasattr(value, "data") and hasattr(value.data, "ptr")}
+
+    def staged_layout(self, layout, stream) -> dict:
+        """``layout`` with every one of its arrays copied into the graph's own buffers."""
+        with stream:
+            for key, buffer in self.layout.items():
+                buffer[...] = layout[key]
+        return {**layout, **self.layout}
+
+    def release(self) -> None:
+        """Drop the graph and hand the private pool's memory back.
+
+        Called when an entry is replaced.  Without it a dropped entry's
+        private pool kept its card memory even after the entry itself was
+        collected: a 1,200-column test domain gained about 4 MiB of card
+        memory per replaced entry, still held after ``gc.collect()``, and an
+        adaptive-dt forecast of a 200 x 160 x 49 3 km case, which replaced its
+        entry on most calls, stopped on an out-of-memory error at step 369
+        with 28 GB of card memory in use.  ``free_all_blocks`` returns only
+        blocks nothing holds, so it is safe while the caller's arrays live on.
+        """
+        self.graph = None
+        self.saved_describes = {}
+        for name in ("atm_temp", "atm_qv", "atm_u", "atm_v", "atm_dz",
+                     "atm_pint", "cosz", "precip", "julian", "dt", "yearlen",
+                     "layout"):
+            self.__dict__.pop(name, None)
+        self.pool.free_all_blocks()
+
+    def stage_inputs(self, temperature, qv, u, v, dz1, p_int0, p_int1, cosz,
+                     precip_rates, julian32, yearlen, dt32f, stream):
+        cp = self.cp
+        with stream:
+            self.atm_temp[0][...] = temperature
+            self.atm_qv[0][...] = qv
+            self.atm_u[0][...] = u
+            self.atm_v[0][...] = v
+            self.atm_dz[0][...] = dz1
+            self.atm_pint[0][...] = p_int0
+            self.atm_pint[1][...] = p_int1
+            self.cosz[...] = cosz
+            for k, buf in self.precip.items():
+                buf[...] = precip_rates[k]
+            self.julian.fill(julian32)
+            if self.last_dt != float(dt32f):
+                self.dt.fill(np.float32(dt32f))
+                self.last_dt = float(dt32f)
+            if self.last_yearlen != int(yearlen):
+                self.yearlen.fill(np.int32(yearlen))
+                self.last_yearlen = int(yearlen)
+
+    def staged_atmosphere(self) -> dict:
+        return {
+            "temperature": self.atm_temp,
+            "qv": self.atm_qv,
+            "u": self.atm_u,
+            "v": self.atm_v,
+            "dz": self.atm_dz,
+            "p_interface": self.atm_pint,
+        }
+
+
+def _noahmp_graph_key(fields, layout, ledger, n_land, ny, nx, dx32f,
+                      options, noahmp_snow_age, dev_id):
+    """What a captured graph baked in: shapes, pointers, options, the cell size.
+
+    Not ``dt`` and not the layout's addresses: the graph reads both from its
+    own staged buffers (:class:`_NoahmpSlabGraph`), so only the layout's
+    shapes and types are part of what it baked in.
+    """
+    fptrs = tuple(
+        (k, int(v.data.ptr))
+        for k, v in sorted(fields.items())
+        if hasattr(v, "data") and hasattr(v.data, "ptr")
+    )
+    lptrs = tuple(
+        (k, tuple(v.shape), str(v.dtype))
+        for k, v in sorted(layout.items())
+        if hasattr(v, "data") and hasattr(v.data, "ptr")
+    )
+    opts_key = tuple(sorted((k, repr(v)) for k, v in options.items()))
+    return (
+        int(dev_id), int(ny), int(nx), int(n_land),
+        float(dx32f), str(noahmp_snow_age),
+        int(id(ledger)), int(ledger.slots.data.ptr),
+        fptrs, lptrs, opts_key,
+    )
+
+_CONSTANT_KERNELS = {}
+
+
+def _chunk_constants(m, julian, dt, dx, foln, qc, yearlen):
+    """The chunk's per-call constant columns in one launch.
+
+    ``zeros`` plus the ``julian``/``dt``/``dx``/``foln``/``qc`` float32 and
+    ``yearlen``/``ist``/``ice``/``croptype`` int32 columns that
+    ``cupy.full``/``ones``/``zeros`` built one allocation and one launch
+    each; here they are disjoint views of two carved blocks, filled by one
+    store-only kernel, so every word is the one ``full`` wrote.
+    """
+    import cupy as cp
+    from woof.core.noahmp_slab_libm import carve_slabs
+
+    floats = carve_slabs(m, dict.fromkeys(
+        ("zeros", "julian", "dt", "dx", "foln", "qc"), 1), cp.float32)
+    ints = carve_slabs(m, dict.fromkeys(
+        ("yearlen", "ist", "ice", "croptype"), 1), cp.int32)
+    if m:
+        key = cp.cuda.runtime.getDevice()
+        kernel = _CONSTANT_KERNELS.get(key)
+        if kernel is None:
+            from woof.core.noahmp_kernel_sources import compile_generated_slab_kernel
+            source = ('extern "C" __global__ void noahmp_chunk_constants('
+                      'int n,float julian,float dt,float dx,float foln,float qc,'
+                      'int yearlen,float* zero,float* o_julian,float* o_dt,'
+                      'float* o_dx,float* o_foln,float* o_qc,int* o_yearlen,'
+                      'int* o_ist,int* o_ice,int* o_croptype){'
+                      'int c=blockDim.x*blockIdx.x+threadIdx.x;if(c>=n)return;'
+                      'zero[c]=0.0f;o_julian[c]=julian;o_dt[c]=dt;o_dx[c]=dx;'
+                      'o_foln[c]=foln;o_qc[c]=qc;o_yearlen[c]=yearlen;'
+                      'o_ist[c]=1;o_ice[c]=0;o_croptype[c]=0;}')
+            kernel = compile_generated_slab_kernel(source, "noahmp_chunk_constants")
+            _CONSTANT_KERNELS[key] = kernel
+        threads = 128
+        kernel(((m + threads - 1) // threads,), (threads,),
+               (np.int32(m), np.float32(julian), np.float32(dt),
+                np.float32(dx), np.float32(foln), np.float32(qc),
+                np.int32(yearlen), *floats.values(), *ints.values()))
+    return {**floats, **ints}
+
+
+_PROLOGUE_KERNELS = {}
+
+
+def _slab_prologue_fused(fields, sea_ice, *, qv, dz1, p_int0, p_int1,
+                         co2_fraction, o2_fraction):
+    """The slab prologue's elementwise statements in one launch.
+
+    In :func:`_lsm_step_slab`'s order: the sea-ice SH2O/LAI skips
+    (:715-725), then Q_ML, Z_ML, P_ML, FVGMAX, CO2AIR, O2AIR (:729-796) and
+    FICEOLD (:1026-1029).  Each float32 operation is rounded on its own, as
+    the separate CuPy calls round it.  Returns the seven arrays, or None
+    when a carrier is not a C-contiguous float32 (int32 for ISNOWXY) plane
+    of the grid's shape, in which case the caller runs the separate calls.
+    """
+    import cupy as cp
+
+    ny, nx = fields["tsk"].shape
+    plane = (ny, nx)
+    nsoil = fields["sh2o"].shape[0]
+    planes = (qv, dz1, p_int0, p_int1, fields["shdmax"], fields["lai"])
+    stacks = ((fields["sh2o"], nsoil), (fields["snicexy"], NSNOW),
+              (fields["snliqxy"], NSNOW))
+    if (any(a.dtype != cp.float32 or a.shape != plane or not a.flags.c_contiguous
+            for a in planes)
+            or any(a.dtype != cp.float32 or a.shape != (k, ny, nx)
+                   or not a.flags.c_contiguous for a, k in stacks)
+            or fields["isnowxy"].dtype != cp.int32
+            or fields["isnowxy"].shape != plane
+            or not fields["isnowxy"].flags.c_contiguous
+            or sea_ice.dtype != cp.bool_ or sea_ice.shape != plane
+            or not sea_ice.flags.c_contiguous):
+        return None
+    key = (cp.cuda.runtime.getDevice(), nsoil)
+    kernel = _PROLOGUE_KERNELS.get(key)
+    if kernel is None:
+        from woof.core.noahmp_kernel_sources import compile_generated_slab_kernel
+        source = (r'''__device__ float A(float a,float b){return __fadd_rn(a,b);}
+__device__ float M(float a,float b){return __fmul_rn(a,b);}
+__device__ float D(float a,float b){return __fdiv_rn(a,b);}
+extern "C" __global__ void noahmp_slab_prologue(
+const bool* sea_ice,const float* qv,const float* dz1,const float* p0,
+const float* p1,const float* shdmax,const int* isnow,const float* snice,
+const float* snliq,float co2,float o2,int n,float* sh2o,float* lai,
+float* q_ml,float* z_ml,float* p_ml,float* fvgmax,float* co2air,
+float* o2air,float* ficeold){
+int c=blockDim.x*blockIdx.x+threadIdx.x;if(c>=n)return;
+if(sea_ice[c]){
+ for(int k=0;k<NSOIL;k++)sh2o[(long long)k*n+c]=1.0f;
+ lai[c]=LAI_SEA_ICE;
+}
+const float q=qv[c];
+q_ml[c]=D(q,A(1.0f,q));
+z_ml[c]=M(0.5f,dz1[c]);
+const float p=M(A(p1[c],p0[c]),0.5f);
+p_ml[c]=p;
+fvgmax[c]=D(shdmax[c],100.0f);
+co2air[c]=M(co2,p);
+o2air[c]=M(o2,p);
+const int live=isnow[c]+NSNOW;
+for(int k=0;k<NSNOW;k++){
+ const long long at=(long long)k*n+c;
+ ficeold[at]=k>=live?D(snice[at],A(snice[at],snliq[at])):0.0f;
+}
+}'''.replace("NSOIL", str(int(nsoil))).replace("NSNOW", str(int(NSNOW)))
+                  .replace("LAI_SEA_ICE", _f32_literal(0.01)))
+        kernel = compile_generated_slab_kernel(source, "noahmp_slab_prologue")
+        _PROLOGUE_KERNELS[key] = kernel
+    n = ny * nx
+    out = cp.empty((6, ny, nx), dtype=cp.float32)
+    ficeold = cp.empty((NSNOW, ny, nx), dtype=cp.float32)
+    if n:
+        threads = 128
+        kernel(((n + threads - 1) // threads,), (threads,),
+               (sea_ice, qv, dz1, p_int0, p_int1, fields["shdmax"],
+                fields["isnowxy"], fields["snicexy"], fields["snliqxy"],
+                np.float32(co2_fraction), np.float32(o2_fraction),
+                np.int32(n), fields["sh2o"], fields["lai"],
+                *(out[k] for k in range(6)), ficeold))
+    return (*(out[k] for k in range(6)), ficeold)
 
 
 def _lsm_step_slab(
@@ -2529,21 +3019,288 @@ def _lsm_step_slab(
         fields["smstot"][...] = cp.where(seaice1, one, fields["smstot"])
         fields["smois"][...] = cp.where(seaice1[None], one, fields["smois"])
 
-    # ---- :715-725, the two CYCLE ILOOP skips -------------------------------
-    sea_ice = layout["sea_ice"]
-    fields["sh2o"][...] = cp.where(sea_ice[None], one, fields["sh2o"])
-    fields["lai"][...] = cp.where(sea_ice, np.float32(0.01), fields["lai"])
     census = layout["census"].copy()
-
-    # ---- :729-796, 2-D to 1-D, evaluated once for the slab -----------------
-    q_ml = qv / (one + qv)
-    z_ml = half * dz1
-    p_ml = (p_int1 + p_int0) * half
     precip_rates = noahmp_six_precipitation_rates(
         fields["rainbl"], fields["sr"], precipitation, dt32f, arrays=cp)
-    fvgmax = fields["shdmax"] / np.float32(100.0)
-    co2air = co2_fraction * p_ml
-    o2air = o2_fraction * p_ml
+
+    # The single-chunk CUDA graph, on by default: one capture per (ledger,
+    # card), replayed on every later call.  History and checkpoint bytes are
+    # the eager slab's, under default and strict numerics, fixed and adaptive
+    # dt.  WOOF_NOAHMP_CUDA_GRAPH=0 runs every call eagerly.
+    from woof.core import health_ledger as _hl_mod
+    _ledger = _hl_mod.active()
+    _land_j_all = layout["land_j"]
+    _n_land_all = int(_land_j_all.size)
+    _want_graph = (
+        graph_requested()
+        and device_surface
+        and int(itimestep) >= 2
+        and 0 < _n_land_all <= GRAPH_COLUMN_LIMIT
+        and _ledger is not None
+        and not cadence_on
+        and options.get("opt_alb", 2) != 3
+        and options.get("opt_crop", 0) == 0
+        and options.get("opt_irr", 0) == 0
+        and options.get("wetland", 0) == 0
+        and options.get("opt_scf", 1) != 2
+        and int(sf_urban_physics) == 0
+        and not cp.cuda.get_current_stream().is_capturing()
+        # the mlx facade replays a capture of kernel launches only; this body
+        # allocates and runs facade array operations (GraphCaptureRefused)
+        and _backend_replays_array_ops()
+    )
+    if _want_graph:
+        _dev_id = int(cp.cuda.Device().id)
+        _gkey = _noahmp_graph_key(
+            fields, layout, _ledger, _n_land_all, ny, nx, dx32f,
+            options, noahmp_snow_age, _dev_id,
+        )
+        _per_card = _NOAHMP_GRAPH_CACHE.setdefault(_ledger, {})
+        _entry = _per_card.get(_dev_id)
+        if _entry is None or _entry[0] != _gkey:
+            if _entry is not None:
+                _entry[1].release()
+            _entry = (_gkey, _NoahmpSlabGraph(cp, ny, nx, _n_land_all, layout))
+            _per_card[_dev_id] = _entry
+        _ng = _entry[1]
+        _caller_stream = cp.cuda.get_current_stream()
+        _use_aux = (_caller_stream.ptr == cp.cuda.Stream.null.ptr)
+        if _use_aux:
+            if _ng.capture_stream is None:
+                # Non-blocking: the events either side order it against the
+                # caller.  A blocking capture stream is implicitly ordered
+                # against every thread's legacy-stream work, so one copy from
+                # another thread during the capture failed that thread's call
+                # (cudaErrorStreamCaptureImplicit) and spoiled the capture.
+                _ng.capture_stream = cp.cuda.Stream(non_blocking=True)
+            _run_stream = _ng.capture_stream
+            _ev_in = cp.cuda.Event(disable_timing=True)
+            _ev_in.record(_caller_stream)
+            _run_stream.wait_event(_ev_in)
+        else:
+            _run_stream = _caller_stream
+
+        _ng.stage_inputs(
+            temperature, qv, u, v, dz1, p_int0, p_int1, cosz,
+            precip_rates, julian32, yearlen, dt32f, _run_stream,
+        )
+        # The glacier columns run eagerly, outside the graph: their driver
+        # takes dt as a launch argument, which a capture would bake in.  The
+        # glacier and land column sets are disjoint (glacier = land && veg ==
+        # ISICE, active = land && !glacier in noahmp_surface_device._classify)
+        # and the sea-ice skip touches neither, so running it before the
+        # graph rather than inside it moves no value; the eager slab path
+        # below also runs glacier before land.  It is launched on every call,
+        # as the eager path launches it: the glacier set follows XICE, which
+        # is written in place, so a count kept with the entry could miss a
+        # column that turns from sea ice to glacier after the capture.
+        # A compacted layout (static surface identity: nothing writes XICE in
+        # place, so the glacier set cannot change) counts its glacier columns
+        # once; with none, the unit is not launched, as on the eager path.
+        from woof.core.noahmp_glacier_slab import run_glacier_slab
+        if layout.get("glacier_columns") != 0:
+            with _run_stream:
+                run_glacier_slab(
+                    fields, _ng.staged_atmosphere(), layout["glacier"], coszen=_ng.cosz,
+                    zsoil=zsoil_row, dt=float(dt32f),
+                    opt_alb=options["opt_alb"], opt_gla=options.get("opt_gla", 1),
+                    opt_stc=options["opt_stc"], opt_tbot=options.get("opt_tbot", 2),
+                    snicar_options=options.get("snicar_options"),
+                    noahmp_snow_age=noahmp_snow_age,
+                    opt_tksno=options.get("opt_tksno", 1),
+                )
+        _gl = _ng.staged_layout(layout, _run_stream)
+        if _ng.graph is not None:
+            _ng.graph.launch(_run_stream)
+            for _site, _desc in _ng.saved_describes.items():
+                _ledger._describe[_site] = _desc
+                _ledger.records += 1
+            if _use_aux:
+                _ev_out = cp.cuda.Event(disable_timing=True)
+                _ev_out.record(_run_stream)
+                _caller_stream.wait_event(_ev_out)
+            census["glacier_path"] = _glacier_execution_provenance(_glacier_evaluate_on_device)
+            return census
+
+        def _exec_graph_body():
+            _sea_ice = _gl["sea_ice"]
+            fields["sh2o"][...] = cp.where(_sea_ice[None], one, fields["sh2o"])
+            fields["lai"][...] = cp.where(_sea_ice, np.float32(0.01), fields["lai"])
+            _t = _ng.atm_temp[0]
+            _q = _ng.atm_qv[0]
+            _u = _ng.atm_u[0]
+            _v = _ng.atm_v[0]
+            _dz = _ng.atm_dz[0]
+            _p0 = _ng.atm_pint[0]
+            _p1 = _ng.atm_pint[1]
+            _cz = _ng.cosz
+            _qml = _q / (one + _q)
+            _zml = half * _dz
+            _pml = (_p1 + _p0) * half
+            _fvgmax = fields["shdmax"] / np.float32(100.0)
+            _co2 = co2_fraction * _pml
+            _o2 = o2_fraction * _pml
+            _snow_slot = cp.arange(NSNOW, dtype=cp.int32)[:, None, None]
+            _live_snow = _snow_slot >= (fields["isnowxy"].astype(cp.int32) + NSNOW)
+            _snice = fields["snicexy"]
+            _ficeold = cp.where(_live_snow, _snice / (_snice + fields["snliqxy"]), zero32f).astype(cp.float32)
+            _jc = _gl["land_j"]
+            _ic = _gl["land_i"]
+            _m = int(_jc.size)
+            _g2d = {
+                "canliq": "canliqxy", "canice": "canicexy", "sneqv": "snow",
+                "wa": "waxy", "snowh": "snowh", "tv": "tvxy", "tg": "tgxy",
+                "lwdn": "glw", "eah": "eahxy", "tah": "tahxy",
+                "sneqvo": "sneqvoxy", "albold": "alboldxy", "cm": "cmxy",
+                "ch": "chxy", "tauss": "taussxy", "qsfc": "qsfc", "tbot": "tmn",
+                "soldn": "swdown", "wslake": "wslakexy",
+            }
+            if _runoff_carrier(options) in (1, 2):
+                _g2d.update(zwt="zwtxy", wt="wtxy")
+            if _runoff_carrier(options) == 5:
+                _g2d.update(zwt="zwtxy", smcwtd="smcwtdxy", deeprech="deeprechxy", rech="rechxy")
+            if options.get("opt_tdrn", 0):
+                _g2d.update(zwt="zwtxy", tdfracmp="td_fraction")
+            if options.get("dveg", 4) in (2, 5, 6, 7, 8, 9):
+                _g2d["lai"] = "lai"
+            if options.get("dveg", 4) in (2, 5, 6):
+                from woof.core.noahmp_carbon_slab import CARBON_POOLS
+                _g2d.update({name: name + "xy" for name in CARBON_POOLS})
+                _g2d["sai"] = "xsaixy"
+            _gloc = {
+                "lat": latitude, "shdmax": _fvgmax, "uu": _u, "vv": _v,
+                "zlvl": _zml, "co2air": _co2, "o2air": _o2, "dz8w": _dz,
+                "psfc": _p0, "sfcprs": _pml, "sfctmp": _t, "q2": _qml,
+                "cosz": _cz,
+                **_ng.precip,
+            }
+            if options.get("dveg", 4) in (1, 6, 7):
+                _gloc["shdfac"] = fields["vegfra"] / np.float32(100.0)
+            _g3d = {
+                "smc": fields["smois"], "sh2o": fields["sh2o"],
+                "zsnso": fields["zsnsoxy"], "snice": fields["snicexy"],
+                "snliq": fields["snliqxy"], "ficeold": _ficeold,
+            }
+            if _runoff_carrier(options) == 5:
+                _g3d["smceq"] = fields["smoiseq"]
+            if options.get("opt_soil", 1) == 3:
+                _g3d["soilcomp"] = fields["soilcomp"]
+            if options.get("opt_soil", 1) == 4:
+                from woof.core.noahmp_soil_options import DIRECT_SOIL_INPUTS
+                _g3d.update({name.lower(): fields[name.lower()] for name in DIRECT_SOIL_INPUTS})
+            _srcs = {name: fields[carrier] for name, carrier in _g2d.items()}
+            _srcs.update(_gloc)
+            _srcs.update(_g3d)
+            _srcs.update({
+                "_snow_temperature": fields["tsnoxy"],
+                "_soil_temperature": fields["tslb"],
+                "isnow": fields["isnowxy"],
+                "vegtyp": _gl["vegtyp"],
+            })
+            _chunk = gather_slab_fields(_gl["gather_j"], _gl["gather_i"], _srcs, (ny, nx))
+            _chunk["stc"] = cp.concatenate((_chunk.pop("_snow_temperature"),
+                                            _chunk.pop("_soil_temperature")), axis=1)
+            _chunk["zsoil"] = cp.broadcast_to(zsoil_row[None, :], (_m, nsoil))
+            _chunk["isnow"] = _chunk["isnow"].astype(cp.int32)
+            _zeros = cp.zeros(_m, dtype=cp.float32)
+            _chunk["acc_ssoil"] = _zeros
+            _chunk.update({
+                "julian": _ng.julian,
+                "dt": _ng.dt,
+                "dx": cp.full(_m, dx32f, dtype=cp.float32),
+                "foln": cp.full(_m, foln32, dtype=cp.float32),
+                "qc": cp.full(_m, undefined32, dtype=cp.float32),
+                "yearlen": _ng.yearlen,
+                "ist": cp.ones(_m, dtype=cp.int32),
+                "ice": cp.zeros(_m, dtype=cp.int32),
+                "croptype": cp.zeros(_m, dtype=cp.int32),
+            })
+            from woof.core.noahmp_slab_libm import take_slab_rows
+            from woof.core.noahmp_surface_device import active_columns
+            _pool = _gl["pool"]
+            _chunk.update(take_slab_rows(_gl["row"], _pool, next(iter(_pool.values())).shape[0]))
+            from woof.core.noahmp_soil_options import select_soil_parameters
+            select_soil_parameters(params, fields, _gl, _chunk, 0, _m)
+            _mask = _gl["active"]
+            with active_columns(_mask):
+                _out = evaluate_sflx_slab(_chunk, _m, noahmp_snow_age=noahmp_snow_age, **options)
+            _write_back_slab(fields, _jc, _ic, _out, nsoil=nsoil, dt=_ng.dt, active=_mask)
+
+        if _ng.refused_captures >= _CAPTURE_ATTEMPTS:
+            with _run_stream, cp.cuda.using_allocator(_ng.pool.malloc):
+                _exec_graph_body()
+        else:
+            with _NOAHMP_GRAPH_BUILD_LOCK, _run_stream, \
+                    cp.cuda.using_allocator(_ng.pool.malloc):
+                if not _ng.warmed:
+                    # One eager call grows the private pool to everything the
+                    # body allocates, so the capture on the next call is served
+                    # from blocks the pool already holds.  No host wait after
+                    # it: the pool hands a freed block back to the same stream
+                    # at once, and the next call's staging and capture are
+                    # queued on that stream behind this call's kernels.
+                    _exec_graph_body()
+                    _ng.warmed = True
+                else:
+                    _before_desc = set(_ledger._describe.keys())
+                    _run_stream.begin_capture(mode=cp.cuda.runtime.streamCaptureModeThreadLocal)
+                    try:
+                        _exec_graph_body()
+                        _graph = _run_stream.end_capture()
+                    except Exception as _exc:
+                        try:
+                            _run_stream.end_capture()
+                        except Exception:
+                            pass
+                        if getattr(_exc, "status", None) not in _CAPTURE_REFUSALS:
+                            raise
+                        # Nothing recorded in the refused capture ran, so this
+                        # call's step is still owed: run it eagerly, and try the
+                        # capture again on a later call.
+                        _ng.refused_captures += 1
+                        if _ng.refused_captures >= _CAPTURE_ATTEMPTS:
+                            print(f"woof: Noah-MP CUDA graph capture refused "
+                                  f"{_ng.refused_captures} times ({_exc}); this "
+                                  "domain's Noah-MP runs without the graph",
+                                  file=sys.stderr, flush=True)
+                        _exec_graph_body()
+                    else:
+                        _ng.graph = _graph
+                        _ng.saved_describes = {
+                            k: v for k, v in _ledger._describe.items()
+                            if k.startswith("noahmp.") or k not in _before_desc
+                        }
+                        _ng.graph.launch(_run_stream)
+        if _use_aux:
+            _ev_out = cp.cuda.Event(disable_timing=True)
+            _ev_out.record(_run_stream)
+            _caller_stream.wait_event(_ev_out)
+        census["glacier_path"] = _glacier_execution_provenance(_glacier_evaluate_on_device)
+        return census
+
+    # ---- :715-725, the two CYCLE ILOOP skips -------------------------------
+    sea_ice = layout["sea_ice"]
+    # One launch for the skips, the :729-796 planes and FICEOLD (:1026-1029)
+    # when every carrier is a C-contiguous float32 plane; else the separate
+    # CuPy calls below, which it reproduces word for word.
+    prologue = _slab_prologue_fused(
+        fields, sea_ice, qv=qv, dz1=dz1, p_int0=p_int0, p_int1=p_int1,
+        co2_fraction=co2_fraction, o2_fraction=o2_fraction)
+    if prologue is None:
+        fields["sh2o"][...] = cp.where(sea_ice[None], one, fields["sh2o"])
+        fields["lai"][...] = cp.where(sea_ice, np.float32(0.01), fields["lai"])
+
+    # ---- :729-796, 2-D to 1-D, evaluated once for the slab -----------------
+    if prologue is None:
+        q_ml = qv / (one + qv)
+        z_ml = half * dz1
+        p_ml = (p_int1 + p_int0) * half
+    else:
+        q_ml, z_ml, p_ml, fvgmax, co2air, o2air, ficeold = prologue
+    if prologue is None:
+        fvgmax = fields["shdmax"] / np.float32(100.0)
+        co2air = co2_fraction * p_ml
+        o2air = o2_fraction * p_ml
 
     soiltyp = layout["soiltyp"]
     vegtyp = layout["vegtyp"]
@@ -2563,11 +3320,12 @@ def _lsm_step_slab(
                           fvgmax).astype(cp.float32)
 
     # ---- :1026-1029, FICEOLD ------------------------------------------------
-    snow_slot = cp.arange(NSNOW, dtype=cp.int32)[:, None, None]
-    live_snow = snow_slot >= (fields["isnowxy"].astype(cp.int32) + NSNOW)
-    snice = fields["snicexy"]
-    ficeold = cp.where(live_snow, snice / (snice + fields["snliqxy"]),
-                       zero32f).astype(cp.float32)
+    if prologue is None:
+        snow_slot = cp.arange(NSNOW, dtype=cp.int32)[:, None, None]
+        live_snow = snow_slot >= (fields["isnowxy"].astype(cp.int32) + NSNOW)
+        snice = fields["snicexy"]
+        ficeold = cp.where(live_snow, snice / (snice + fields["snliqxy"]),
+                           zero32f).astype(cp.float32)
 
     # ---- :1045, the glacier entry point ------------------------------------
     # Glacier columns dispatch to the ported NOAHMP_GLACIER path; the
@@ -2577,14 +3335,24 @@ def _lsm_step_slab(
     n_glacier = census["glacier"]
     if device_surface:
         from woof.core.noahmp_glacier_slab import run_glacier_slab
-        run_glacier_slab(fields, atmosphere, glacier, coszen=cosz,
-                         zsoil=zsoil_row, dt=float(dt32f),
-                         opt_alb=options["opt_alb"], opt_gla=options.get("opt_gla",1),
-                         opt_stc=options["opt_stc"], opt_tbot=options.get("opt_tbot", 2),
-                         snicar_options=options.get("snicar_options"),
-                         noahmp_snow_age=noahmp_snow_age,
-                         opt_tksno=options.get("opt_tksno", 1), wrf_hydro=wrf_hydro)
-        census["glacier_path"] = "noahmp-glacier/resident-cuda"
+        # A compacted layout (noahmp_surface_device._compact_layout) counted
+        # its glacier columns once: with none, the masked grid launch would
+        # write no word and record a zero balance flag, so it is skipped.
+        if layout.get("glacier_columns") != 0:
+            run_glacier_slab(fields, atmosphere, glacier, coszen=cosz,
+                             zsoil=zsoil_row, dt=float(dt32f),
+                             opt_alb=options["opt_alb"], opt_gla=options.get("opt_gla",1),
+                             opt_stc=options["opt_stc"], opt_tbot=options.get("opt_tbot", 2),
+                             snicar_options=options.get("snicar_options"),
+                             noahmp_snow_age=noahmp_snow_age,
+                             opt_tksno=options.get("opt_tksno", 1), wrf_hydro=wrf_hydro)
+        # run_glacier_slab runs the compiled glacier unit of
+        # kernels/noahmp_glacier.cu (glacier_module), so the census names it
+        # by the token the device evaluator publishes; a caller that checks
+        # the token against the CUDA glacier unit stopped at step 0 on any
+        # mesh with glacier columns on the old "noahmp-glacier/resident-cuda".
+        census["glacier_path"] = _glacier_execution_provenance(
+            _glacier_evaluate_on_device)
     elif n_glacier:
         if not params.glacier_path:
             gj, gi = (int(w[0]) for w in np.nonzero(cp.asnumpy(glacier)))
@@ -2722,7 +3490,9 @@ def _lsm_step_slab(
         chunk["zsoil"] = cp.broadcast_to(zsoil_row[None, :], (m, nsoil))
         chunk["isnow"] = chunk["isnow"].astype(cp.int32)
 
-        zeros = cp.zeros(m, dtype=cp.float32)
+        constants = _chunk_constants(m, julian32, dt32f, dx32f, foln32,
+                                     undefined32, yearlen)
+        zeros = constants.pop("zeros")
         if options.get("opt_irr",0):
             from woof.core.noahmp_irrigation_slab import cropland
             chunk["croplu"]=cropland(chunk["vegtyp"],params.dataset_identifier).astype(cp.int32)
@@ -2731,17 +3501,9 @@ def _lsm_step_slab(
                 # in the crop-season trigger. Other triggers never read them.
                 chunk[name]=chunk[name].astype(cp.int32).astype(cp.float32) if name in chunk else zeros
         if not cadence_on:chunk["acc_ssoil"]=zeros
-        chunk.update({
-            "julian": cp.full(m, julian32, dtype=cp.float32),
-            "dt": cp.full(m, dt32f, dtype=cp.float32),
-            "dx": cp.full(m, dx32f, dtype=cp.float32),
-            "foln": cp.full(m, foln32, dtype=cp.float32),
-            "qc": cp.full(m, undefined32, dtype=cp.float32),
-            "yearlen": cp.full(m, yearlen, dtype=cp.int32),
-            "ist": cp.ones(m, dtype=cp.int32),
-            "ice": cp.zeros(m, dtype=cp.int32),
-            "croptype": chunk["croptype"].astype(cp.int32) if options.get("opt_crop",0) else cp.zeros(m, dtype=cp.int32),
-        })
+        if options.get("opt_crop",0):
+            constants["croptype"] = chunk["croptype"].astype(cp.int32)
+        chunk.update(constants)
         if device_surface:
             from woof.core.noahmp_slab_libm import take_slab_rows
             from woof.core.noahmp_surface_device import active_columns

@@ -420,8 +420,13 @@ the forecast is identical with the option on or off.
   at the frame's valid time. Per cell they are word for word the WRF route's rows
   on the same cell centres, on variable-resolution cells too
   (`tests/test_hex_spacewx_history_gpu.py`). The seam holds no forecast
-  length, so the monthly maps after the start month load when a frame first
-  needs them. Hex's MPAS v8.4.2 suite route writes the rows per cell too (below).
+  length, so the driver loads every frame's monthly maps before the time loop.
+  Same-host rank runs (`--samehost-devices`) and full-step local time stepping
+  write the same rows: each rank's or class's seam evaluates its owned cells
+  and the coordinator places them in the global cell order, so the rows are the
+  one-card rows word for word (`tests/test_hex_spacewx_partitions.py`). The
+  storm factor's per-point basis sums do not depend on how many points a
+  partition holds. Hex's MPAS v8.4.2 suite route writes the rows per cell too (below).
 
 ## L3b: the auroral oval and the solar wind (`woof spacewx aurora`)
 

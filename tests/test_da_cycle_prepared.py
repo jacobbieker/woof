@@ -531,14 +531,18 @@ def test_the_driver_refuses_a_source_it_has_no_background_registry_for(
     # not: the table marks it not runnable.  Read from the registry rather
     # than typed, so a source that becomes runnable cannot quietly turn
     # this cell into the pass-by-accident it was.
-    assert "nam" not in background.BACKGROUND_SOURCES
+    from woof.source_adapters import source_adapters
+
+    unrunnable = next(row.source_id for row in source_adapters()
+                      if not row.runnable)
+    assert unrunnable not in background.BACKGROUND_SOURCES
     monkeypatch.setattr(
-        sys, "argv", ["da_cycle_prepared", "--source", "nam"])
+        sys, "argv", ["da_cycle_prepared", "--source", unrunnable])
     with pytest.raises(SystemExit) as exit_info:
         da_cycle_prepared.main()
     assert exit_info.value.code == 2
     stderr = capsys.readouterr().err
-    assert "nam has no background registry entry" in stderr
+    assert f"{unrunnable} has no background registry entry" in stderr
     assert "not runnable" in stderr
     for known in sorted(background.BACKGROUND_SOURCES):
         assert known in stderr

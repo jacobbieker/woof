@@ -1,0 +1,246 @@
+# H7 oracle lane (woof.hex.var EnVar/hybrid): MPAS-JEDI 4.0.1's 3dhybrid_bumpcov_bumploc ctest with its outputs renamed
+# to h7_3dhybrid, each outer loop's increment and the total increment written.
+# Run by ../dump_h7.sh.
+test:
+  float relative tolerance: 0.00000001
+  integer tolerance: 0
+  reference filename: testoutput/h7_3dhybrid.ref
+  log output filename: testoutput/h7_3dhybrid.run
+  test output filename: testoutput/h7_3dhybrid.run.ref
+_member config: &memberConfig
+  date: &analysisdate '2018-04-15T00:00:00Z'
+  state variables: &incvars
+  - air_temperature
+  - water_vapor_mixing_ratio_wrt_moist_air
+  - eastward_wind
+  - northward_wind
+  - air_pressure_at_surface
+  stream name: ensemble
+cost function:
+  cost type: 3D-Var
+  time window:
+    begin: '2018-04-14T21:00:00Z'
+    length: PT6H
+  geometry:
+    nml_file: "./Data/480km/namelist.atmosphere_2018041500"
+    streams_file: "./Data/480km/streams.atmosphere"
+  analysis variables: *incvars
+  background:
+    state variables:
+    - air_temperature
+    - water_vapor_mixing_ratio_wrt_moist_air
+    - eastward_wind
+    - northward_wind
+    - air_pressure_at_surface
+    - air_potential_temperature
+    - dry_air_density
+    - u
+    - water_vapor_mixing_ratio_wrt_dry_air
+    - air_pressure
+    - landmask
+    - seaice_fraction
+    - snowc
+    - skin_temperature_at_surface
+    - ivgtyp
+    - isltyp
+    - snowh
+    - vegetation_area_fraction
+    - eastward_wind_at_10m
+    - northward_wind_at_10m
+    - lai
+    - smois
+    - tslb
+    - pressure_p
+    filename: "./Data/480km/bg/mpasout.2018-04-15_00.00.00.nc"
+    date: *analysisdate
+  background error:
+    covariance model: hybrid
+    components:
+    - covariance:
+        covariance model: SABER
+        saber central block:
+          saber block name: BUMP_NICAS
+          read:
+            io:
+              files prefix: Data/bump/mpas_bumpcov
+            drivers:
+              multivariate strategy: univariate
+              read local nicas: true
+            grids:
+            - model:
+                variables:
+                - air_temperature
+                - water_vapor_mixing_ratio_wrt_moist_air
+                - eastward_wind
+                - northward_wind
+            - model:
+                variables:
+                - air_pressure_at_surface
+        saber outer blocks:
+        - saber block name: StdDev
+          read:
+            model file:
+              filename: Data/bump/mpas.stddev.$Y-$M-$D_$h.$m.$s.nc
+              date: *analysisdate
+              stream name: control
+      weight:
+        value: 0.5
+    - covariance:
+        covariance model: ensemble
+        localization:
+          localization method: SABER
+          saber central block:
+            saber block name: BUMP_NICAS
+            active variables: *incvars
+            read:
+              io:
+                files prefix: Data/bump/mpas_bumploc
+              drivers:
+                multivariate strategy: duplicated
+                read local nicas: true
+        members:
+        - filename: Data/480km/bg/ensemble/mem01/EnsForCov.2018-04-15_00.00.00.nc
+          <<: *memberConfig
+        - filename: Data/480km/bg/ensemble/mem02/EnsForCov.2018-04-15_00.00.00.nc
+          <<: *memberConfig
+        - filename: Data/480km/bg/ensemble/mem03/EnsForCov.2018-04-15_00.00.00.nc
+          <<: *memberConfig
+        - filename: Data/480km/bg/ensemble/mem04/EnsForCov.2018-04-15_00.00.00.nc
+          <<: *memberConfig
+        - filename: Data/480km/bg/ensemble/mem05/EnsForCov.2018-04-15_00.00.00.nc
+          <<: *memberConfig
+      weight:
+        value: 0.5
+  observations:
+    observers:
+    - obs space:
+        name: Radiosonde
+        obsdatain:
+          engine:
+            type: H5File
+            obsfile: Data/ufo/testinput_tier_1/sondes_obs_2018041500_m.nc4
+        obsdataout:
+          engine:
+            type: H5File
+            obsfile: Data/os/obsout_h7_3dhybrid_sondes.nc4
+        simulated variables: [airTemperature, windEastward, windNorthward, specificHumidity]
+      obs operator:
+        name: VertInterp
+        observation alias file: testinput/obsop_name_map.yaml
+      obs error:
+        covariance model: diagonal
+      obs filters:
+      - filter: PreQC
+        maxvalue: 3
+      - filter: Background Check
+        apply at iterations: 0,1,2
+        threshold: 3
+    - obs space:
+        name: GnssroRefNCEP
+        obsdatain:
+          engine:
+            type: H5File
+            obsfile: Data/ufo/testinput_tier_1/gnssro_obs_2018041500_s.nc4
+        obsdataout:
+          engine:
+            type: H5File
+            obsfile: Data/os/obsout_h7_3dhybrid_gnssroref.nc4
+        simulated variables: [atmosphericRefractivity]
+      obs operator:
+        name: GnssroRefNCEP
+        obs options:
+          use_compress: 0
+      obs error:
+        covariance model: diagonal
+      obs filters:
+      - filter: Domain Check
+        where:
+        - variable:
+            name: MetaData/height
+          minvalue: 0
+          maxvalue: 30000
+        - variable:
+            name: MetaData/earthRadiusCurvature
+          minvalue: 6250000
+          maxvalue: 6450000
+        - variable:
+            name: MetaData/geoidUndulation
+          minvalue: -200
+          maxvalue: 200
+      - filter: Background Check
+        apply at iterations: 0,1,2
+        threshold: 3
+      - filter: ROobserror
+        apply at iterations: 0,1,2
+        variable: refractivity
+        errmodel: NCEP
+    - obs space:
+        name: SfcCorrected
+        obsdatain:
+          engine:
+            type: H5File
+            obsfile: Data/ufo/testinput_tier_1/sfc_obs_2018041500_m.nc4
+        obsdataout:
+          engine:
+            type: H5File
+            obsfile: Data/os/obsout_h7_3dhybrid_sfc.nc4
+        simulated variables: [stationPressure]
+      obs operator:
+        name: SfcCorrected
+        correction scheme to use: UKMO   # or WRFDA
+      linear obs operator:
+        name: Identity
+        observation alias file: testinput/obsop_name_map.yaml
+      obs error:
+        covariance model: diagonal
+      obs filters:
+      - filter: PreQC
+        maxvalue: 3
+      - filter: Difference Check
+        apply at iterations: 0,1,2
+        reference: MetaData/stationElevation
+        value: GeoVaLs/height_above_mean_sea_level_at_surface
+        threshold: 500
+      - filter: Background Check
+        apply at iterations: 0,1,2
+        threshold: 10
+output:
+  filename: "Data/states/mpas.h7_3dhybrid.$Y-$M-$D_$h.$m.$s.nc"
+  stream name: analysis
+variational:
+  minimizer:
+    algorithm: DRPCG
+  iterations:
+  - geometry:
+      nml_file: "./Data/480km/namelist.atmosphere_2018041500"
+      streams_file: "./Data/480km/streams.atmosphere"
+    ninner: '10'
+    gradient norm reduction: 1e-10
+    test: 'on'
+    online diagnostics:
+      write increment: true
+      increment:
+        state component:
+          filename: "./Data/states/mpas.h7_3dhybrid.inc1.$Y-$M-$D_$h.$m.$s.nc"
+          stream name: control
+  - geometry:
+      nml_file: "./Data/480km/namelist.atmosphere_2018041500"
+      streams_file: "./Data/480km/streams.atmosphere"
+    ninner: '10'
+    gradient norm reduction: 1e-10
+    test: 'on'
+    online diagnostics:
+      write increment: true
+      increment:
+        state component:
+          filename: "./Data/states/mpas.h7_3dhybrid.inc2.$Y-$M-$D_$h.$m.$s.nc"
+          stream name: control
+final:
+  increment:
+    geometry:
+      nml_file: "./Data/480km/namelist.atmosphere_2018041500"
+      streams_file: "./Data/480km/streams.atmosphere"
+    output:
+      state component:
+        filename: "./Data/states/mpas.h7_3dhybrid.inc.$Y-$M-$D_$h.$m.$s.nc"
+        stream name: control

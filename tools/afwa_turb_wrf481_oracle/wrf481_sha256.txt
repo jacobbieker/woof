@@ -1,0 +1,2 @@
+c1e87739334987c20b143cd1136f9614040f475fb746feee96ee3e304ded0835  phys/module_diag_afwa.F
+86690bdbcd3101fec71c4859abe666b72441bd856217214cd3088c1ff76c14a7  phys/module_diag_functions.F

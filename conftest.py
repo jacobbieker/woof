@@ -129,11 +129,10 @@ if pytest is not None:
 
     @pytest.hookimpl(wrapper=True)
     def pytest_make_collect_report(collector):
-        # The same rule at collection: a test module whose own import reads a
-        # left-out module (``woof.gui``, ``woof.tui_worker``) never reaches
-        # pytest_runtest_makereport, so it was an ERROR rather than the named
-        # skip the rule gives a case.  The import is asked again for the
-        # exception itself (pytest keeps only its rendering); a failure the
+        """The same for a test file that imports a left-out module at its top: gpuwm 3.0.18's Stage 1 list names the
+        desktop front end's tests, and one of them failing to import ended the whole collection."""
+        # Fork rule (3e3e8cb67): CollectReport carries no ``call``, so the
+        # import is asked again for the exception itself; a failure the
         # rule does not name stays an error.
         report = yield
         if (report.failed and isinstance(collector, pytest.Module)
@@ -146,4 +145,10 @@ if pytest is not None:
                     report.outcome = "skipped"
                     report.longrepr = (str(collector.path), 0, f"Skipped: {reason}")
                     report.result = []
+                    guard = collector.config.pluginmanager.get_plugin("no_silent_deselection_guard")
+                    # The error itself must name the left-out input (pytest wraps an import's in CollectError):
+                    # another error raised while handling a left-out import is a defect.
+                    origin = failure.__cause__ if isinstance(failure, collector.CollectError) else failure
+                    if guard is not None and any(map(_snapshot.left_out, _snapshot._inputs(origin))):
+                        guard.leave_out(collector.path, reason)
         return report

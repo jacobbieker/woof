@@ -172,16 +172,36 @@ def truncated_gaussian(dz8w, z_at_w, terrain, *, peak: float, upper: float,
     active = nz if active_levels is None else int(active_levels)
     if not 1 <= active <= nz:
         raise ValueError("fire release active levels must be within the atmospheric column")
-    if bool(cp.any(~cp.isfinite(z))) or bool(cp.any(z[1:] <= z[:-1])) or bool(cp.any(~cp.isfinite(zs))):
-        raise ValueError("fire release requires finite terrain and increasing interface heights")
+    # One status word for the three input checks and one for the kernel's own
+    # refusal; a resident step defers both to its end-of-step drain (site "sfire-").
+    from woof.core.health_ledger import read_status
+    status = (cp.any(~cp.isfinite(z)) | cp.any(z[1:] <= z[:-1]) | cp.any(~cp.isfinite(zs))).astype(cp.int32).reshape(1)
+    if read_status(status, site="sfire-release-inputs", describe=_bad_release_column):
+        _bad_release_column(1)
     result = cp.zeros_like(dz)
     status = cp.zeros((),dtype=cp.int32)
     bounds = _domain((ny, nx), domain)
     _launch("sfire_tg_dist", nx * ny, (dz, z, zs, result, np.int32(nx), np.int32(ny),
             np.int32(nz), np.float32(peak), ub, ext, np.int32(active), status, *bounds))
-    if int(status.item()):
-        raise ValueError("truncated Gaussian release has no representable mass in the active column")
+    if read_status(status.reshape(1), site="sfire-release-mass", describe=_no_release_mass):
+        _no_release_mass(1)
     return result
+
+
+def _bad_release_column(flags):
+    raise ValueError("fire release requires finite terrain and increasing interface heights")
+
+
+def _no_release_mass(flags):
+    raise ValueError("truncated Gaussian release has no representable mass in the active column")
+
+
+def _bad_smoke_column(flags):
+    raise ValueError("fire smoke requires positive density and layer thickness")
+
+
+def _bad_fire_atmosphere(flags):
+    raise ValueError("fire flux divergence requires finite positive density and layer thickness")
 
 
 def fire_tendency(grnhfx, grnqfx, canhfx, canqfx, *, terrain, z_at_w, dz8w,
@@ -213,8 +233,12 @@ def fire_tendency(grnhfx, grnqfx, canhfx, canqfx, *, terrain, z_at_w, dz8w,
     crwn = _positive(fire_ext_crwn, "fire_ext_crwn")
     if not math.isfinite(crown_height) or crown_height < 0:
         raise ValueError("crown heat release height must be finite and nonnegative")
-    if bool(cp.any(~cp.isfinite(rho))) or bool(cp.any(rho <= 0)) or bool(cp.any(~cp.isfinite(dz))) or bool(cp.any(dz <= 0)):
-        raise ValueError("fire flux divergence requires finite positive density and layer thickness")
+    # One status word instead of four host reads (each a device drain); a
+    # resident step defers it to its end-of-step drain (site "sfire-").
+    from woof.core.health_ledger import read_status
+    status = (cp.any(~(rho > 0) | ~cp.isfinite(rho)) | cp.any(~(dz > 0) | ~cp.isfinite(dz))).astype(cp.int32).reshape(1)
+    if read_status(status, site="sfire-atmosphere-inputs", describe=_bad_fire_atmosphere):
+        _bad_fire_atmosphere(1)
     bounds = _domain((ny, nx), domain)
     prop = cp.zeros_like(rho)
     prop_crown = cp.zeros_like(rho)
@@ -222,7 +246,8 @@ def fire_tendency(grnhfx, grnqfx, canhfx, canqfx, *, terrain, z_at_w, dz8w,
         prop = truncated_gaussian(dz, z, planes[4], peak=fire_heat_peak,
                                   upper=fire_tg_ub, extinction=fire_ext_grnd, domain=domain,
                                   active_levels=nz-1)
-        if bool(cp.any(planes[2] != 0)) or bool(cp.any(planes[3] != 0)):
+        # (one read: whether any crown flux is nonzero decides the crown release)
+        if bool(cp.any((planes[2] != 0) | (planes[3] != 0))):
             prop_crown = truncated_gaussian(dz,z,planes[4]+np.float32(crown_height),
                 peak=fire_heat_peak,upper=fire_tg_ub,extinction=fire_ext_crwn,
                 domain=domain,active_levels=nz-1)
@@ -258,8 +283,10 @@ def add_fire_tracer_emissions(tracer, burnt_area_dt, fuel_loading, *, rho,
     fuel = _array(fuel_loading, fine, "fuel_loading")
     density = _array(rho, tracer.shape, "rho")
     dz = _array(dz8w, tracer.shape, "dz8w")
-    if bool(cp.any(density <= 0)) or bool(cp.any(dz <= 0)):
-        raise ValueError("fire smoke requires positive density and layer thickness")
+    from woof.core.health_ledger import read_status
+    status = (cp.any(density <= 0) | cp.any(dz <= 0)).astype(cp.int32).reshape(1)
+    if read_status(status, site="sfire-smoke-inputs", describe=_bad_smoke_column):
+        _bad_smoke_column(1)
     bounds = _domain((ny, nx), domain, smoke=True)
     prop = cp.zeros_like(tracer)
     if scheme == 1:

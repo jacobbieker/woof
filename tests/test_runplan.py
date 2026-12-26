@@ -18,6 +18,7 @@ and reusing it means a schema change breaks one fixture instead of two.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -256,8 +257,7 @@ def test_the_envelope_resolves_through_the_real_config_loader(tmp_path):
     assert resolution["configuration"]["experiment"]["name"] == exp.name
     assert resolution["configuration"]["case_data"]["output_title"] == (
         data.output_title)
-    assert resolution["plan"]["config_sha256"] == (
-        resolution["plan"]["config_sha256"])
+    assert resolution["plan"]["config_sha256"] == hashlib.sha256(config.read_bytes()).hexdigest()
     # It is JSON, all the way down -- no consumer needs a Python type.
     json.dumps(resolution)
 
@@ -1377,6 +1377,16 @@ def test_the_staged_chain_starts_the_forecast_at_the_prepared_head(
         while not (Path(bound["root"]) / "proof.json").exists():
             assert time.monotonic() < deadline, "the preparation never sealed"
             time.sleep(0.01)
+        # Run on past the seal's own event, so a loaded host that reports the
+        # seal late cannot close the gap measured below; a seal reported only
+        # when the forecast ends is never seen here.
+        deadline = time.monotonic() + 10
+        while not any(record["event"] == "prepare_sealed"
+                      for record in read_events(observer.events.path,
+                                                allow_partial_tail=True)):
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(0.01)
         time.sleep(0.5)
 
     monkeypatch.setattr(stage_cli, "resolve_head_bundle", head_bundle)
@@ -2357,8 +2367,9 @@ def test_an_undrivable_intent_source_refusal_names_the_missing_fact(
     """Never "unknown source": the refusal is the registry's own fact."""
 
     cases = {
-        # A row with no runnable implementation route.
-        "nam": ("no runnable implementation route", "status"),
+        # A row with no runnable implementation route (``nam`` has one
+        # since the retired NAM's forecasts became a driving source).
+        "sref": ("no runnable implementation route", "status"),
         # The generic mapped adapter declares no per-source cadence.
         "mapped": ("forcing_interval_seconds", "woof domain"),
     }
@@ -2854,6 +2865,13 @@ def _stub_run_experiment(fail_at=None, frames=2):
 
 @pytest.fixture()
 def stubbed_runtime(monkeypatch):
+    # The stub's frames are placeholder bytes, not WRF files. With a real
+    # sounding renderer on the host (WOOF_SOUNDINGS) the any-point column
+    # store would try to read them and, failing twice, fail the run; these
+    # tests are about the event stream, so they ask for no store, as a user
+    # does. The store's own outcomes are tests/test_live_columns.py's.
+    monkeypatch.setenv("WOOF_COLUMNS", "off")
+
     def install(**kwargs):
         from woof import runtime
         monkeypatch.setattr(runtime, "run_experiment",

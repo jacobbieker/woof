@@ -129,7 +129,19 @@ def placement(node, streamed=None):
     if geographic and cfg.map_proj != 0:
         _transform(node.grid, first, second, 1)
     placed = place_stations(source, first, second, cfg.nx, cfg.ny)
+    wanted = [row.split("\t") for row in source.splitlines()]
     rows = [row.split("\t") for row in placed.splitlines()]
+    kept = {row[0] for row in rows}
+    outside = [row[9] for row in wanted if row[0] not in kept]
+    if outside:
+        # WRF skips a station that lies outside a domain without a word, so
+        # a mistyped or misplaced station used to mean no files at all.
+        import warnings
+        warnings.warn(
+            f"tslist: d{int(cfg.grid_id):02d} writes no time series for "
+            f"{', '.join(outside)}: outside the domain"
+            + (" (no station in it at all, so no tslist files for this domain)"
+               if not rows else ""), RuntimeWarning, stacklevel=2)
     ij = np.array([(int(row[1]) - 1, int(row[2]) - 1) for row in rows], dtype=np.int32).reshape(-1, 2)
     if not rows:
         return geographic, placed, ij
@@ -157,6 +169,33 @@ def placement(node, streamed=None):
     for row, values in zip(rows, bits, strict=True):
         row[3:6] = [f"{int(value):08x}" for value in values]
     return geographic, "".join("\t".join(row) + "\n" for row in rows), ij
+
+
+def station_names(cfg):
+    """The names of every station the domain's tslist file lists."""
+    from woof.tslist_bridge import read_stations
+    source = read_stations(cfg.tslist, cfg.max_ts_locs, ideal=cfg.map_proj == 0)[1]
+    return [line.split("\t")[9] for line in source.splitlines()]
+
+
+def warn_absent_from_every_domain(outputs):
+    """One warning for a nest tree, naming the stations that no domain placed.
+
+    ``outputs`` are the run's StationOutput objects. A tree with one domain
+    writing time series already has that domain's own warning.
+    """
+    if len({output.domain for output in outputs}) < 2:
+        return
+    placed = {line.split("\t")[9] for output in outputs
+              for line in output.metadata["plan"].splitlines()}
+    wanted = dict.fromkeys(name for output in outputs for name in output.wanted)
+    absent = [name for name in wanted if name not in placed]
+    if absent:
+        import warnings
+        warnings.warn(
+            f"tslist: no domain of the nest tree wrote a time series for {', '.join(absent)}: "
+            "outside every domain (check the station's latitude and longitude, or i and j)",
+            RuntimeWarning, stacklevel=2)
 
 
 def validate_saved(saved, cfg):
@@ -211,6 +250,8 @@ class StationOutput:
             directory = saved["directory"]
             ij = np.array([(int(p[1]) - 1, int(p[2]) - 1)
                 for p in (line.split("\t") for line in plan.splitlines())], dtype=np.int32).reshape(-1, 2)
+        # Read now: the end-of-run warning must not depend on the file still being there.
+        self.wanted = station_names(cfg)
         self.unstagger = cfg.tslist_unstagger_winds
         from woof.ensemble.runtime_context import current_capture
         capture = current_capture()
@@ -228,7 +269,8 @@ class StationOutput:
                     theta=state.thp, theta_base=state.thb, pressure=state.p,
                     cosa=state.cosa, sina=state.sina, fnm=state.fnm, fnp=state.fnp,
                     levels=cfg.max_ts_level, buffer_size=cfg.ts_buf_size,
-                    unstagger=cfg.tslist_unstagger_winds, theta_m=False, writer=writer,
+                    unstagger=cfg.tslist_unstagger_winds,
+                    theta_m=bool(getattr(cfg, "use_theta_m", 0)), writer=writer,
                     staged_winds=True,
                     solar=None if record is None else _solar_planes(state, cfg))
                 self._bind_winds(ij, cfg)
@@ -379,7 +421,8 @@ class StationOutput:
                     tile.p, tile.cosa, tile.sina, tile.fnm, tile.fnp),
                 theta_base=tile.thb, theta_base_column=np.int32(tile.thb.ndim == 1),
                 shape=(tile.p.shape[2], tile.p.shape[1], tile.p.shape[0]),
-                selectors=tuple(np.int32(x) for x in (0, tile.phb.ndim == 1, 0)))
+                selectors=tuple(np.int32(x) for x in (0, tile.phb.ndim == 1,
+                                                      bool(getattr(cfg, "use_theta_m", 0)))))
             # Keep absent-species zero storage and all pointer targets alive.
             self.bindings[id(tile)]["references"] = refs
             tile._tslist_output = self

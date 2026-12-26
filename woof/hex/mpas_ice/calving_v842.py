@@ -203,23 +203,22 @@ def restore_calving_front(*, mesh: dict, geometry: dict, thermal: dict, config: 
         g["thickness"], g["calvingThickness"], g["restoreThickness"], restored, g["cellMask"], g["bedTopography"],
         real(c["config_sea_level"]), real(0.1) * real(c["config_dynamic_thickness"]), np.int32(n_cells),
         np.int32(ncs)))
-    cells = np.flatnonzero(cp.asnumpy(restored))
+    cells = cp.flatnonzero(restored)   # on the device: only the count reaches the host
     if cells.size:
         # li_init_linear_temperature_in_column on the restored columns: the
-        # thermal init's linear profile over just those cells
+        # thermal init's linear profile over just those cells, gathered and
+        # scattered back on the device
         names = ("temperature", "waterfrac", "surfaceAirTemperature", "surfaceTemperature", "basalTemperature",
                  "basalHeatFlux")
-        host = {name: cp.asnumpy(t[name]) for name in names}
-        column = {name: cp.asarray(np.ascontiguousarray(host[name][cells])) for name in names}
+        column = {name: cp.ascontiguousarray(t[name][cells]) for name in names}
         thermal_init_v842.thermal_init(
-            thermal=column, thickness=cp.asarray(cp.asnumpy(g["thickness"])[cells]),
+            thermal=column, thickness=cp.ascontiguousarray(g["thickness"][cells]),
             upper_surface=cp.zeros(cells.size, real), layer_center_sigma=m["layerCenterSigma"],
             n_cells_solve=int(cells.size), config_ice_density=c["config_ice_density"],
             config_temperature_init="linear", config_surface_air_temperature_source="file",
             config_surface_air_temperature_value=0.0, config_surface_air_temperature_lapse_rate=0.0,
             config_basal_heat_flux_source="file", config_basal_heat_flux_value=0.0)
         for name in names:
-            host[name][cells] = cp.asnumpy(column[name])
-            t[name][...] = cp.asarray(host[name])
+            t[name][cells] = column[name]
     geometry_v842.calculate_mask(mesh=m, geometry=g, **masks)
     _update_geometry(m, g, c)

@@ -891,6 +891,14 @@ class RegionalContract:
 #: no code line, launch, argument or arithmetic of this set moved (the file's diff is those two comment lines).
 #: The former source set was 25f40f66d75f95da7eb9fdacce78bdee4070e0fa46183d19d90109f7699fc20e.
 #: Re-derived by tools/repin_source_tables.py.
+#: (47) LES integration: the strict dry mint skips the switched regional acoustic
+#: path, and its non-monotonic configuration skips the switched FCT fusion. The
+#: default padded LBC path fills the same slab words directly and drops unused
+#: allocations. Re-derived by tools/repin_source_tables.py. The archived class
+#: receipts retain their original source digests and measurement scopes.
+#: (48) The 0.7.4 fold: the large-eddy levers and the multi-card branch merged together, and cuda_driver.py back at
+#: its 0.7.1 bytes (the engine pins it), so the switched fused regional acoustic is not wired into the v8.4.1
+#: regional driver. Re-derived by tools/repin_source_tables.py.
 #: (fork-41) 2026-11-12 (jacobbieker/woof): four merges moved members of this set since (40), none of them arithmetic of a regional
 #: step: cuda_transport_v841.py d33a39ebf (the regional target-density finite/positive test as a broadcast
 #: mask, not boolean indexing: the same OR over the same kept words, without the host wait) and 1e633218a (the
@@ -913,11 +921,57 @@ class RegionalContract:
 #: of _recover_candidate. Host routing only, no CUDA source string changed; measured equal: Alps hex VR 1 h on pb,
 #: 131 history and 109 diag variables at 0 differing bytes against the base, twice each. Re-derived by
 #: tools/repin_source_tables.py; not a new mint.
-#: (47) 2026-11-22 (fork sync of upstream WOOF 1.1.7): the fork's notes (fork-41) to (fork-43) above were
+#: (fork-47) 2026-11-22 (fork sync of upstream WOOF 1.1.7): the fork's notes (fork-41) to (fork-43) above were
 #: written against the fork's own (40); upstream's (41) to (46) moved the same set. The merged set carries both;
 #: the value below was re-derived by tools/repin_source_tables.py on the merged tree.
+#: (fork-49) 2026-12-10 (fork sync of upstream WOOF 1.2.4): upstream (47) and (48) above moved the same set as the
+#: fork notes (fork-41) to (fork-47); the merged set carries both. The value below is the fork side, to be re-derived
+#: by tools/repin_source_tables.py on the merged tree (NEEDS-REPIN).
+#: (fork-50) 2026-12-13: re-derived by tools/repin_source_tables.py on the merged tree; NOT a new mint and not
+#: re-measured on a card (no contract deck was run, and the class receipts are held out of the fork).  Since the
+#: value minted at 479ff2a15 four members moved: cuda_driver.py (obstacle_heat_opt hooks, cd84ce261), and
+#: cuda_regional_forecast_v841.py, cuda_regional_v841.py and cuda_transport_v841.py through upstream's 1.2.3 and
+#: 1.2.4 (notes (47) and (48)) and the fork's merges of them (620d0a2de, bda980ad3).  The archived class receipts
+#: keep their own source digests and scopes.
+#: (49) 2026-12-12 (hex 0.7.7, the anonymous-notes fold): cuda_driver.py, the only changed member since (48). One
+#: docstring line names "the recorded run" where it named a run's id; its AST with docstrings stripped is
+#: unchanged, so no launch, argument or arithmetic of this set moved. The former source set was
+#: 3a6d98bc32848409aaa19b8d5551b8fee4e00096b0f2e1a720a0d0e393b1de72. Re-derived by tools/repin_source_tables.py.
+#: (50) 2026-12-12 (hex 0.7.7, the water-budget fold): cuda_driver.py and cuda_transport_v841.py, the only changed
+#: members since (49). Both gain the optional budget observer's hooks: cuda_driver.py reads the observer only when a
+#: post-transport callback carries one; cuda_transport_v841.py only under WOOF_HEX_EXPERIMENTAL_BUDGET (off by
+#: default). No launch, argument or arithmetic of this set moved on the default path. The former source set was
+#: 4c1ca85530cdfc85225ab6767a680508d3479384282aaddf84e0c694bb4fa6ad. Re-derived by tools/repin_source_tables.py.
+#: (51) 2026-12-17 (hex 0.7.10, the host-wait fold): cuda_regional_forecast_v841.py, the only changed member since
+#: (50). The specified-zone overwrite pair keeps its two driving buffers (u and ru) from call to call instead of
+#: allocating and zero-filling two whole-mesh edge fields each recover; the same support elements are scattered into
+#: them, and both kernels of the pair launch with the same arguments, grids and arithmetic
+#: (WOOF_HEX_SPECZONE_REUSE=0 allocates as before). The boundary tendency adjust and reset read the driving state
+#: into kept buffers the same way (WOOF_HEX_BOUNDARY_DRIVING_REUSE=0 as before; members sharing a card unchanged).
+#: The fold's on/off pair from the installed 0.7.10 wheel wrote identical history and diagnostic files.
+#: The former source set was
+#: db38fe011a4a4106fa7df90229bc4d753fd0ca083d1063de77de141de18f4608. Re-derived by tools/repin_source_tables.py.
+#: (52) 2026-12-18 (hex 0.7.12, the speed-lane fold): cuda_regional_forecast_v841.py, the only changed member since
+#: (51). The resident wind reconstruction launches cuda_winds_cell_v841's kernel, the pinned
+#: reconstruct_winds_v841_f32 text with its sealed-geometry comparison run in the level-0 lane only (the slot sums,
+#: trig and u/v tail statement for statement); WOOF_HEX_WINDS_CELL_CHECK=0 launches the per-level kernel as before.
+#: The lane's mesh-sized inputs gave x, y, z, u_p and v_p equal word for word. The former source set was
+#: 7fa5a36fed6f908dede2c1ad7839d2988a28c290abcbec55a95689b1b7986cfa. Re-derived by tools/repin_source_tables.py.
+#: (53) 2026-12-18 (hex 0.7.12, CuPy 14.3): cuda_backend/aot.py, the only changed member since (52). Its compiler
+#: identity takes CuPy's cache key through cuda_backend.cupy_compat (CuPy 14.3.0 removed _get_cupy_cache_key) and
+#: names a _compile_with_cache_cuda call's arguments by the loaded CuPy's parameters (14.3 dropped extra_source);
+#: host code only, no kernel text, launch or option moved, and on CuPy 14.2 every identity and request row is
+#: byte for byte as before. The former source set was
+#: 128cdde26f89795daee097b687aefda841aee06a435a62ca686583bf7669f242. Re-derived by tools/repin_source_tables.py.
+#: (54) 2026-12-22 (column-suite moisture advection): cuda_driver.py, the only changed member since (53). A
+#: WOOF column-suite step (full_physics) hands its cumulus scheme MPAS's (qv_new - qv_old)/dt from
+#: moisture_forcing_v841.transport_rates instead of the monotonic path's zero, so runs with cu_physics 3, 5, 6, 16
+#: or 93 change, on purpose. No other step reads the new lines and no regional boundary launch moved. A 1 h
+#: limited-area run (3,531 cells, 149 levels) wrote identical history before and after on the MPAS suite and on the
+#: column suite with cu_physics = 0. The former source set was
+#: db48648ec09f071964a374cede60356991aee749bfba93783a021375d5aedf0e. Re-derived by tools/repin_source_tables.py.
 MINTED_KERNEL_SET_SHA256 = (
-    "50bf2ff1ec9b69e04ffc4756ff41d4b8acdbb4d0a7d7d3681875d568ff3e8c51"
+    "32c57b73a40d2164bdf96fbea674aac7654b9930d0adbce856f527666b171450"
 )
 
 _DRY_MINT_CAVEAT = (

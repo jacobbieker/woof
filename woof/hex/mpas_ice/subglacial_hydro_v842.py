@@ -91,6 +91,10 @@ def _function(precision: str, name: str):
                       precision == "r8" and rkind.trig64()).get_function(name)
 
 
+#: li_sgh_min_many_v842's block (its LI_MIN_THREADS): the reduction assumes exactly this many threads
+MIN_THREADS = 256
+
+
 def _grid(n: int) -> tuple[int]:
     return (max(1, (n + _BLOCK - 1) // _BLOCK),)
 
@@ -155,12 +159,12 @@ def sgh_solve(*, mesh: dict, geometry: dict, thermal: dict, velocity: dict, hydr
     days = r(m["daysSinceStart"].get()[0])
     time_left = r(m["deltat"].get()[0])
     limits = {name: cp.empty(max(1, nes), real) for name in ("advec", "diffu", "pressure", "advecC", "diffuC")}
-    word = cp.empty(1, real)
+    words = cp.empty(5, real)
     junk = [cp.empty(n_cells, real) for _ in range(3)]
     subcycles = 0
+    dt_word = None
     while time_left > r(0.0):
         subcycles += 1
-        dt = h["deltatSGH"]
         fn("li_sgh_basal_melt_input_v842")(cells, block, (
             h["basalMeltInput"], g["groundedBasalMassBal"], t["basalHeatFlux"], t["basalFrictionFlux"], melt, nc))
         if forcing != "none":
@@ -168,7 +172,8 @@ def sgh_solve(*, mesh: dict, geometry: dict, thermal: dict, velocity: dict, hydr
             fn("li_sgh_shmip_forcing_v842")(cells, block, (
                 h["basalMeltInput"], h["externalWaterInput"], m["areaCell"], g["upperSurface"], days, np.int32(kind),
                 r(SHMIP_C.get(forcing, 0.0)), r(SHMIP_D.get(forcing, 0.0)), nc))
-        dt_word = r(dt.get()[0])
+        if dt_word is None:     # later subcycles: the step this loop wrote to deltatSGH (below)
+            dt_word = r(h["deltatSGH"].get()[0])
         fn("li_sgh_till_v842")(cells, block, (
             h["tillWaterThickness"], h["tillWaterThicknessOld"], h["basalMeltInput"], h["externalWaterInput"],
             g["cellMask"], dt_word, r(c["config_SGH_till_drainage"]), r(c["config_SGH_till_max"]), nc))
@@ -216,9 +221,14 @@ def sgh_solve(*, mesh: dict, geometry: dict, thermal: dict, velocity: dict, hydr
             h["waterVelocity"], h["diffusivity"], h["channelVelocity"], h["channelDiffusivity"],
             r(c["config_SGH_englacial_porosity"]), np.int32(channels), np.int32(nes)))
 
+        # every limit's minimum in one launch (li_sgh_min_many_v842: li_sgh_min_v842's fold, in parallel)
+        names = ("advec", "diffu", "pressure") + (("advecC", "diffuC") if channels else ())
+        fn("li_sgh_min_many_v842")((len(names),), (MIN_THREADS,), (
+            words, *(limits[name] for name in names), *(limits[names[0]],) * (5 - len(names)), np.int32(nes)))
+        mins = dict(zip(names, words.get()))
+
         def minimum(name, scale):
-            fn("li_sgh_min_v842")((1,), (1,), (word, limits[name], np.int32(nes)))
-            block_min = r(scale) * r(word.get()[0])
+            block_min = r(scale) * r(mins[name])
             big = r(1.0e36)
             return block_min if block_min < big else big   # min(bigNumber, block)
 

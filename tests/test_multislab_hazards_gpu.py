@@ -177,6 +177,39 @@ def test_radiation_chunk_scratch_stream_ownership():
             assert np.all(buffers[rank].get() == rank + 1)
 
 
+def test_gfl_column_counter_and_scratch_stream_ownership():
+    """Each queue on a card owns the Grell-Freitas-Li launch's mutable words.
+
+    The breakage it prevents: one column counter and one column scratch per
+    card, shared by concurrent slabs (or ensemble members) on their own
+    streams.  The second queue's counter reset and column workspaces landed in
+    the first queue's running launch and rthcuten came back non-finite
+    ([False-gf-91] above, R6 on the RTX PRO 6000, 8 Dec 2026).
+    """
+    import cupy as cp
+    from woof.core import gfl_873b414 as gfl
+
+    device = cp.cuda.runtime.getDevice()
+    kernel = gfl._module(device).get_function("gfl_lane_columns")
+    capacity = gfl._share_bytes(51, 50)
+    streams = [cp.cuda.Stream(non_blocking=True) for _ in range(2)]
+    counters, scratch = [], []
+    for stream in streams:
+        with stream:
+            counters.append(gfl._next_column(device))
+            scratch.append(gfl._column_scratch(device, kernel, 8, capacity)[1])
+            # The same queue gets its own words back, not fresh ones.
+            assert gfl._next_column(device).data.ptr == counters[-1].data.ptr
+            assert gfl._column_scratch(device, kernel, 8, capacity)[1].data.ptr == scratch[-1].data.ptr
+    assert counters[0].data.ptr != counters[1].data.ptr
+    assert scratch[0].data.ptr != scratch[1].data.ptr
+    for stream in streams:
+        assert gfl.release_gfl_stream_scratch(device_id=device, stream=stream) == {
+            "column_scratch": 1, "column_counter": 1}
+        assert (device, int(stream.ptr)) not in gfl._SCRATCH
+        assert (device, int(stream.ptr)) not in gfl._NEXT
+
+
 @pytest.mark.parametrize("two_devices", [False, True])
 def test_uploaded_table_eviction_waits_for_readers(two_devices):
     """Eviction cannot recycle a table still being read on another stream."""
@@ -233,3 +266,25 @@ if __name__ == "__main__":
     code = pytest.main([__file__, "-q", "-rs"])
     print("MULTISLAB_HAZARDS " + ("PASS" if code == 0 else "FAIL"))
     raise SystemExit(code)
+
+
+def test_gfl_device_tables_are_uploaded_per_card():
+    """GF's small device tables (pack-lane source pointers, level counts) are cached per card.
+
+    The breakage it prevents: the cache was keyed by the table's contents only, so a rank on card 1 was handed
+    the level table uploaded by the rank on card 0, and its pack kernel read card 0's memory
+    (cudaErrorIllegalAddress at the first GF step of a two-card split, test_multislab_step_identity[True-gf-91]).
+    """
+    import cupy as cp
+    if cp.cuda.runtime.getDeviceCount() < 2:
+        pytest.skip("the per-card GF table test needs two visible CUDA cards; this host has one")
+    from woof.core import gfl
+    key = (118, 118, 1, 0)
+    with cp.cuda.Device(0):
+        first = gfl._device_table(key, cp.int32)
+    with cp.cuda.Device(1):
+        second = gfl._device_table(key, cp.int32)
+        assert second.device.id == 1, "card 1 was handed card 0's table"
+        assert cp.asnumpy(second).tolist() == list(key)
+    with cp.cuda.Device(0):
+        assert gfl._device_table(key, cp.int32) is first

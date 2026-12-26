@@ -238,10 +238,9 @@ def test_local_timestep_takes_its_own_schedule_when_none_is_named(tmp_path, no_p
     assert request.schedule_sources["order"] == "local-timestep"
 
 
-def test_an_unschedulable_radiation_interval_is_refused_at_the_door(tmp_path, no_pins):
-    with pytest.raises(door.ForecastDoorRefusal) as caught:
-        _request(tmp_path, "g15", "--dt", "90", "--radiation-seconds", "600")
-    assert "not a positive integer multiple" in str(caught.value)
+def test_a_radiation_interval_dt_does_not_divide_runs_at_the_nearest_step(tmp_path, no_pins):
+    # gpuwm 3.0.11: WRF's MAX(NINT(interval/dt), 1), with one line (it was refused at the door)
+    _request(tmp_path, "g15", "--dt", "90", "--radiation-seconds", "600")
 
 
 # ---------------------------------------------------------------------------
@@ -306,22 +305,19 @@ def test_the_old_rk3_six_substep_60_second_lane_still_runs():
 # ---------------------------------------------------------------------------
 # the refusals that name a breakage still fire
 # ---------------------------------------------------------------------------
-def test_a_cadence_the_timestep_cannot_schedule_is_refused():
-    with pytest.raises(ConfigurationRefusal) as caught:
-        V841MpasColumnPhysicsConfig(
-            config_dt=90.0, config_bldt_seconds=90.0, config_cudt_seconds=90.0,
-            config_radt_seconds=600.0,
-        ).validate()
-    assert "radiation_seconds=600 s is not a positive integer multiple of dt=90 s" in str(caught.value)
+def test_a_radiation_cadence_the_timestep_does_not_divide_runs():
+    V841MpasColumnPhysicsConfig(
+        config_dt=90.0, config_bldt_seconds=90.0, config_cudt_seconds=90.0,
+        config_radt_seconds=600.0,
+    ).validate()   # gpuwm 3.0.11: NINT, one line
 
 
-def test_a_timestep_whose_clock_does_not_close_is_refused():
-    with pytest.raises(ConfigurationRefusal) as caught:
-        V841MpasColumnPhysicsConfig(
-            config_dt=0.1, config_bldt_seconds=0.1, config_cudt_seconds=None,
-            config_convection_scheme="off", config_radt_seconds=1800.0,
-        ).validate()
-    assert "clock closure fails" in str(caught.value)
+def test_a_timestep_whose_clock_does_not_close_runs():
+    """0.7.3: the clock-closure refusal is gone; 0.1 s divides the 1800 s radiation interval and validates."""
+    V841MpasColumnPhysicsConfig(
+        config_dt=0.1, config_bldt_seconds=0.1, config_cudt_seconds=None,
+        config_convection_scheme="off", config_radt_seconds=1800.0,
+    ).validate()
 
 
 def test_an_unstable_timestep_is_refused_with_both_courant_numbers():
@@ -332,12 +328,13 @@ def test_an_unstable_timestep_is_refused_with_both_courant_numbers():
     with pytest.raises(TimestepAdmissionError) as caught:
         admit_timestep(180.0, authority, schedule=SplitExplicitSchedule(2, 2))
     message = str(caught.value)
-    assert "advective Courant estimate U_max*dt/min(dcEdge)" in message
+    # 0.7.3: the advective estimate is a line, not part of the refusal; the acoustic bound refuses
+    assert "advective Courant estimate U_max*dt/min(dcEdge)" not in message
     assert "acoustic Courant c_max*dtau/min(dcEdge)" in message
-    assert "von Neumann" in message and "forward-backward" in message
+    assert "forward-backward" in message
 
 
-def test_the_advective_refusal_says_it_is_an_estimate_and_can_be_adjusted():
+def test_the_advective_estimate_is_a_line_and_the_step_runs(capsys):
     """2026-10-10 audit: dt 105 s on the 15 km mesh was refused at 1.189
     against 1.160 on an assumed 125 m/s wind and a rule-of-thumb hexagon
     factor, with no way to state the case's own bound.  The refusal now says
@@ -345,13 +342,10 @@ def test_the_advective_refusal_says_it_is_an_estimate_and_can_be_adjusted():
     (CourantPolicy.max_characteristic_speed_m_s) moves the bound."""
 
     authority = edge_length_authority(np.asarray([MIN_DC_EDGE_M[15_000.0]]))
-    with pytest.raises(TimestepAdmissionError) as caught:
-        admit_timestep(105.0, authority, cadence_seconds=1800.0)
-    message = str(caught.value)
-    assert "estimate" in message and "assumed largest wind (default)" in message
-    assert "not an analysis of the 2-D operator" in message
-    assert "--max-wind" in message
-    assert "acoustic Courant" not in message, "the acoustic limit passes at 105 s"
+    # 0.7.3: the advective estimate no longer refuses; it prints one line with the wind the step is good for
+    assert admit_timestep(105.0, authority, cadence_seconds=1800.0).resolved_dt_seconds == 105.0
+    message = capsys.readouterr().out
+    assert "advective Courant estimate" in message and "assumed 125 m/s" in message
 
     wind_at_limit = (
         0.75 * one_dimensional_advective_limit(2, 0.25) * MIN_DC_EDGE_M[15_000.0] / 105.0
@@ -366,10 +360,6 @@ def test_the_advective_refusal_says_it_is_an_estimate_and_can_be_adjusted():
         cadence_seconds=1800.0)
     assert admitted.resolved_dt_seconds == 105.0
     assert admitted.policy.as_dict()["max_characteristic_speed_source"] == "--max-wind"
-    # A stricter bound is a stricter check.
-    with pytest.raises(TimestepAdmissionError):
-        admit_timestep(
-            90.0, authority, policy=CourantPolicy(max_characteristic_speed_m_s=150.0))
 
 
 def test_the_recommended_timestep_is_one_the_run_can_schedule():
@@ -380,27 +370,17 @@ def test_the_recommended_timestep_is_one_the_run_can_schedule():
     from woof.hex.timestep_admission import largest_schedulable_dt
 
     authority = edge_length_authority(np.asarray([MIN_DC_EDGE_M[15_000.0]]))
-    with pytest.raises(TimestepAdmissionError) as caught:
-        admit_timestep(105.0, authority, cadence_seconds=1800.0)
-    message = str(caught.value)
-    assert "--dt 100 or smaller" in message and "1800 s radiation interval" in message
-    assert "102.4" not in message.split("Any one of:")[1]
+    assert admit_timestep(105.0, authority, cadence_seconds=1800.0).recommended_dt_seconds == 100.0
     assert largest_schedulable_dt(102.4, 1800.0) == 100.0
     assert 1800.0 % largest_schedulable_dt(102.4, 1800.0) == 0.0
     admit_timestep(100.0, authority, cadence_seconds=1800.0)
-    # With no cadence known the old tenth-of-a-second form stands.
-    with pytest.raises(TimestepAdmissionError, match=r"dt <= 102\.4 s"):
-        admit_timestep(105.0, authority)
     # The acoustic remedy is a count that passes.
     with pytest.raises(TimestepAdmissionError) as caught:
         admit_timestep(180.0, authority, cadence_seconds=1800.0,
                        schedule=SplitExplicitSchedule(2, 2))
     assert "--acoustic-substeps 3 or more" in str(caught.value)
-    # and four, the default, is one: the same step is refused for its
-    # advective number alone
-    with pytest.raises(TimestepAdmissionError) as caught:
-        admit_timestep(180.0, authority, cadence_seconds=1800.0)
-    assert "--acoustic-substeps" not in str(caught.value)
+    # and four, the default, is one: the same step now runs (its advective number alone is a line, 0.7.3)
+    admit_timestep(180.0, authority, cadence_seconds=1800.0)
 
 
 def test_the_stability_limits_are_the_derived_numbers():
@@ -423,15 +403,24 @@ def test_a_selector_no_seam_runs_is_refused_by_name():
     assert "no physics selection resolved this name" in str(caught.value)
 
 
-def test_three_dynamics_splits_stay_required_where_the_cuda_subcycle_is_written_for_three():
+def test_any_positive_dynamics_split_count_runs_with_one_line(capsys):
+    """0.7.3: the subcycle loops over the count; only a count under one is refused."""
     from woof.hex.cuda_driver import CudaDryDycoreDriver
 
     config = V841MpasColumnPhysicsConfig()
     CudaDryDycoreDriver._validate_config(config)
     from dataclasses import replace
-    with pytest.raises(ConfigurationRefusal) as caught:
-        CudaDryDycoreDriver._validate_config(replace(config, config_dynamics_split_steps=1))
-    assert "implemented for three subcycles" in str(caught.value)
+    for count in (1, 2, 4):
+        CudaDryDycoreDriver._validate_config(replace(config, config_dynamics_split_steps=count))
+        replace(config, config_dynamics_split_steps=count).validate()       # the driver calls this one first
+    assert "config_dynamics_split_steps=2" in capsys.readouterr().out
+    with pytest.raises(ConfigurationRefusal):
+        CudaDryDycoreDriver._validate_config(replace(config, config_dynamics_split_steps=0))
+    with pytest.raises(ConfigurationRefusal):
+        replace(config, config_dynamics_split_steps=0).validate()
+    from woof.hex.driver import DryDycoreConfig
+    with pytest.raises(ConfigurationRefusal, match="v8.2.3"):                # the frozen reference has no other count
+        DryDycoreConfig(config_dynamics_split_steps=2).validate()
 
 
 def test_positive_definite_and_scalar_advection_off_are_no_longer_refused():

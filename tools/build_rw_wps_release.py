@@ -285,8 +285,23 @@ _TOP_LEVEL_EXCLUDES = {
     # Own-geography preparation belongs to the offline forecast child;
     # its parent-history readers are excluded with that route.
     "offline_child_geography.py",
+    # The child's restart (woof downscale --restart, 3.0.16) reads woof.offline_child at import; its importers are
+    # offline_child_run.py and downscale.py, both excluded.  Staged, it refused the whole standalone wheel.
+    "offline_child_resume.py",
     "offline_child_run.py",
     "offline_child_smoke.py",
+    # The offline child's edge planning and its perimeter strips (3.0.15):
+    # offline_edge.py reads woof.offline_child at import, and parent_strip.py
+    # is written by a forecasting parent and read by the downscale door; both
+    # belong to the forecast routes excluded above.  tile_budget_scope.py
+    # carries a declared card from the run and go doors (woof.cli, excluded)
+    # and reads woof.domain_wizard.  A preprocessing wheel runs none of them.
+    "offline_edge.py",
+    # Parent-frame transport by storm motion (3.0.16, opt-in) reads woof.offline_child at import; its importers are
+    # offline_child.py and offline_edge.py, both excluded.
+    "offline_transport.py",
+    "parent_strip.py",
+    "tile_budget_scope.py",
     # Moving nest-downs (`woof downscale --follow`, `--warm-from`): the
     # moving child orchestrator, its warm start from a parent restart and the
     # follow-target detector.  Their only importers are downscale.py and
@@ -753,10 +768,14 @@ _CORE_MODULES = {
 #: and `woof.ensemble.state_sha`, none of which this wheel stages.  Their
 #: only importers are `woof/core/spawn_runner.py` (not in _CORE_MODULES)
 #: and `woof/runtime.py` (already excluded above), so leaving them behind
-#: strands nothing.
+#: strands nothing.  `ranked_spawn.py` is the same kind of module for a
+#: forecast split across cards: it builds a mid-run nest on the selected
+#: slabs of a ranked parent, imports `woof.core.streaming` and the tilestream
+#: gather at module scope, and its only importer is
+#: `woof/prepared_domain_tree_forecast.py`, excluded above.
 _INGEST_EXCLUDES = {"preflight.py", "nest_spawn_init.py",
                     "relocation_init.py", "relocation_continuation.py",
-                    "case_store.py"}
+                    "case_store.py", "ranked_spawn.py"}
 #: `woof/obs/sources.py` is the seam between the ingest lane and the scoring
 #: lane: it builds the scorer's dataclasses and reaches
 #: `woof.verify.obs.contracts` to do it.  RW-WPS ships no verification
@@ -774,7 +793,10 @@ _INGEST_EXCLUDES = {"preflight.py", "nest_spawn_init.py",
 #: stays behind with it.  It is the scorer's precipitation timeline, and its
 #: only importer is the observation battery's scoring tool, which this wheel
 #: does not stage.
-_OBS_EXCLUDES = {"sources.py", "goes_window.py", "precipitation.py", "aq_airnow.py"}
+#: `cmorph.py` builds that timeline for the CMORPH CDR and regrids through
+#: `woof.verify.obs.regrid`, so it stays behind with it.
+_OBS_EXCLUDES = {"sources.py", "goes_window.py", "precipitation.py", "aq_airnow.py",
+                 "cmorph.py"}
 #: The PREPARATION SIDE of ``woof/ensemble``, an allowlist like
 #: ``_IO_MODULES`` and for the same reason: the package is mostly member
 #: orchestration and the batched forecast, which this wheel exists not to
@@ -991,6 +1013,12 @@ _OPTIONAL_STAGED_IMPORTS = {
         "prepare_launch authors a forecast configuration for the woof go "
         "door, which is excluded from the standalone preparation wheel; "
         "fetch and verification never call this forecast-only function",
+    ("woof/io/run_config.py", "woof.supervisor"):
+        "the run-config record asks the supervisor for the install identity only while a forecast writes its store; the import is inside a try that records \"unavailable\", and preparation calls no writer",
+    ("woof/core/microphysics.py", "woof.core.dycore"):
+        "microphysics_zero_out reads the dycore's boundary-forcing test only after a forecast microphysics step; preparation steps no scheme",
+    ("woof/core/physics_continuation.py", "woof.io.restart"):
+        "continuation_slots reads the restart writer's slot list only when a forecast relocates a nest or checkpoints; preparation does neither",
     ("woof/certify/pins.py", "woof.supervisor"):
         "the installed-code fingerprint is resolved only when a forecast "
         "capsule asks resolve_pins; the preparation wheel imports the "
@@ -1233,6 +1261,11 @@ _OPTIONAL_STAGED_IMPORTS = {
         "inside price_child, reached only by the downscale door's plan "
         "review and the offline child runner, both forecast routes; the "
         "preparation wheel prices no child",
+    ("woof/downscale_pricing.py", "woof.domain_wizard"):
+        "declared_card bounds the child's card by the capacity a downscale "
+        "run declares (--vram-gib, --card), read from the wizard's card "
+        "table; reached only by the downscale door and the offline child "
+        "runner, both forecast routes; the preparation wheel prices no child",
     ("woof/core/streaming.py", "woof.core.cam_ozone"):
         "live tile physics initialization; pure ozone config dependencies "
         "are staged separately in ozone_contract",
@@ -1990,8 +2023,9 @@ license-files = ["LICENSE", "NOTICE", "licenses/LICENSE-rust-libm.txt", "license
 # project's own GPU extras (see pyproject.toml): a CuPy wheel carries the
 # compiler and no CUDA headers, so on a driver-only box every device call
 # dies with "Failed to find CUDA headers", and [ctk] -- a CuPy 14 extra --
-# is what supplies a matching toolkit as wheels.
-gpu = ["cupy-cuda12x[ctk]>=14.0"]
+# is what supplies a matching toolkit as wheels.  The same requirement as
+# the parent's gpu-cu12 extra (tests/test_native_wrf_distribution.py).
+gpu = ["cupy-cuda12x[ctk]>=14.0,<14.3"]
 geog = ["rasterio>=1.3", "pyproj>=3.6"]
 
 [project.scripts]

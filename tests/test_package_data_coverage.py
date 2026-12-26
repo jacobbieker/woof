@@ -336,6 +336,8 @@ def test_every_data_file_under_gpuwm_is_declared(
     companion = {name for name in present
                  if any(name.startswith(f"woof/data/{tree}/")
                         for tree in data_assets.VERIFY_ORACLE_TREES)}
+    companion |= {name for name in present
+                  if any(name.startswith(f"woof/{tree}/") for tree in data_assets.REPO_ONLY_TREES)}
     undeclared = sorted(present - shipped - companion)
     assert not undeclared, (
         f"{len(undeclared)} data file(s) under gpuwm/ would be omitted from a "
@@ -482,6 +484,9 @@ def test_wheel_exclusions_are_exactly_the_pinned_lists(
     oracle_files = {name for name in _files_on_disk()
                     if any(name.startswith(f"woof/data/{tree}/")
                            for tree in data_assets.VERIFY_ORACLE_TREES)}
+    # The --nn stand-in artefacts stay in the repository (woof.data_assets.REPO_ONLY_TREES).
+    oracle_files |= {name for name in _files_on_disk()
+                     if any(name.startswith(f"woof/{tree}/") for tree in data_assets.REPO_ONLY_TREES)}
     assert gpuwm_excluded == oracle_files, (
         "the woof wheel's exclusions are not exactly the verification "
         "oracles woof.data_assets.VERIFY_ORACLE_TREES moves to "
@@ -541,15 +546,11 @@ def test_externalized_assets_match_the_fetch_contract() -> None:
     # What this test is actually about is the size- and license-driven
     # EXCLUDES: every one of them moved to recast-woof-data/MANIFEST.in with the
     # directory it named, and one left behind here would be a rule nobody
-    # is enforcing.  The `exclude` lines that remain name development tests
-    # RELEASE-EXCLUDE.txt already drops from the public tree: the n5s
-    # toolchain test (its campaign harness, tools/n5s/**, is not a package
-    # and never shipped) and the branch-dispositions gate (its ledger,
-    # docs/branch-dispositions.md, is branch bookkeeping of the development
-    # tree), and the three tests that import the 2.8.9 speed-lane bench
-    # harness (tools/bench/**, RELEASE-EXCLUDE'd with them; without the
-    # MANIFEST.in rows the sdist shipped them without the harness they
-    # import).
+    # is enforcing.  The one `exclude` line that remains is the announcement
+    # draft below.  The four development-test excludes that stood here (the
+    # n5s toolchain, branch dispositions and the two bench-harness tests)
+    # went with `prune tests`, which keeps the whole suite out of the sdist
+    # (tests/test_sdist_carries_no_tests.py).
     # Private files are not named here: this file and MANIFEST.in are public,
     # and setup.py drops every RELEASE-EXCLUDE'd file from any sdist or wheel
     # (tests/test_build_drops_release_excluded.py measures it).
@@ -561,10 +562,6 @@ def test_externalized_assets_match_the_fetch_contract() -> None:
     if (REPO_ROOT / "RELEASE-EXCLUDE.txt").is_file():
         root_excludes = [rule for rule in rules if rule.startswith("exclude ")]
         assert root_excludes == [
-            "exclude tests/test_n5s_toolchain.py",
-            "exclude tests/test_branch_dispositions.py",
-            "exclude tests/test_regional_packing_bench.py",
-            "exclude tests/test_timeline_qualification.py",
             # The announcement draft: swept in by `recursive-include docs/public
             # *.md`, and it carries the project's own attribution text, which the
             # packet's attribution gate refuses in a public asset (2.9.2 cut).
@@ -611,9 +608,12 @@ def test_externalized_assets_match_the_fetch_contract() -> None:
     # Pin the complete set so exclusions cannot drift silently.
     assert {rule for rule in rules if rule.startswith("prune ")} == {
         "prune recast-woof-data", "prune gpuwm-kernels", "prune gpuwm-kernels-startup",
+        # (1.2.3) the WOOF-RDA distribution's folder, for recast-woof-data's reason
+        "prune recast-woof-rda",
         "prune woof/libexec/bridges", "prune tilestream/skeptic",
-        # 3.0.0 SIZE-01: the native oracle fixtures stay in the repository.
-        "prune tests/data/oracles"}, (
+        # The suite and its data stay in the repository (3.0.0 SIZE-01 for
+        # the oracle fixtures; tests without their conftest, 3.0.8).
+        "prune tests"}, (
         "the root MANIFEST.in's prunes drifted: keep the companion source, "
         "staged platform binaries and development fault-injection probes "
         f"out of the operational source distribution; found {rules}")
@@ -635,11 +635,13 @@ def test_the_sdist_ships_the_advertised_installers_and_public_pages(
     expected.update(p for p in docs if p.startswith("docs/public/")
                     and p.endswith(".md") and not p.endswith("-DRAFT.md"))
     for source in ("README.md",):
+        text = Path(source).read_text(encoding="utf-8")
+        # An absolute link can name a companion's docs. Only engine pages ship here.
+        text = re.sub(r"https?://(?!github\.com/recastsystems/arwen/)[^\s)]+", "", text)
         # (WOOF 1.1.7) a top-level docs/ path only: the README also names
         # components/hex/docs/differentiable/, the hex model's pages in the
         # repository tree, which is not this root's docs/ folder
-        for ref in re.findall(r"(?<![\w./-])docs/[A-Za-z0-9_./-]+",
-                              Path(source).read_text(encoding="utf-8")):
+        for ref in re.findall(r"(?<![\w./-])docs/[A-Za-z0-9_./-]+", text):
             ref = ref.rstrip(".")
             path = Path(ref)
             assert path.exists(), f"{source} names a missing document: {ref}"
@@ -879,8 +881,11 @@ def test_no_shipped_data_file_is_swallowed_by_gitignore() -> None:
                     "spring; the gate runs in every real checkout")
     import subprocess
 
-    candidates = sorted(_files_on_disk()
-                        | _files_on_disk(COMPANION_PACKAGE_ROOT, REPO_ROOT))
+    # The externalized tables never ship (pinned above), and a staged dev
+    # copy of one is ignored on purpose so it cannot show up as dirt.
+    candidates = sorted((_files_on_disk()
+                         | _files_on_disk(COMPANION_PACKAGE_ROOT, REPO_ROOT))
+                        - _EXTERNALIZED_FROM_WHEEL)
     assert candidates, "found no data files at all -- the walk is broken"
     # NUL-terminated bytes, deliberately: a text-mode pipe on Windows
     # rewrites "\n" to "\r\n" on the way in, git then finds no path that
@@ -917,8 +922,7 @@ def test_the_thompson_aerosol_table_reaches_the_wheel(
     missing asset for every user while the constant still claimed otherwise.
 
     The pin is bound to ``AEROSOL_ASSET_REDISTRIBUTED`` so the decision moves
-    in one place: flip that constant back and this test tells you the
-    packaging entry has to move with it.
+    in one place. Changing the constant requires the matching packaging entry to move.
     """
 
     _require_companion_tree()
@@ -975,10 +979,8 @@ def test_the_redistributed_table_is_not_excluded_in_the_pyproject_declaration(
 
     This asserts the DECLARATION rather than the measurement, out of
     ``tomllib`` in the standard library, so it runs everywhere.  The two are
-    complementary and neither replaces the other: this one cannot tell you
-    that the file actually reaches the wheel, and the setuptools one cannot
-    tell you anything at all when setuptools is absent.  Together they fail
-    closed in both environments.
+    complementary. This test checks the declaration in either environment.
+    The setuptools test also checks that the file reaches the wheel.
     """
 
     _require_companion_tree()
@@ -1467,3 +1469,17 @@ def test_the_sdist_keeps_the_verify_oracles() -> None:
              if line.startswith("recursive-include woof/data/")]
     expected = {f"recursive-include woof/data/{tree} *" for tree in data_assets.VERIFY_ORACLE_TREES}
     assert expected <= set(lines), sorted(expected - set(lines))
+
+
+def test_the_nn_artefacts_stay_out_of_the_wheel(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The --nn stand-in weights are repository-only: declared, present, and none of them shipped."""
+
+    _require_source_tree()
+    from woof import data_assets
+
+    declared = _exclude_package_data_declaration().get("woof.nn", [])
+    assert declared == [f"{tree.removeprefix('nn/')}/*" for tree in data_assets.REPO_ONLY_TREES]
+    present = {name for name in _files_on_disk()
+               if any(name.startswith(f"woof/{tree}/") for tree in data_assets.REPO_ONLY_TREES)}
+    assert any(name.endswith("weights.npz") for name in present), present
+    assert not present & _files_setuptools_would_ship(monkeypatch)

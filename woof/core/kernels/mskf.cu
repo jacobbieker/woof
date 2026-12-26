@@ -752,7 +752,13 @@ void mskf_column(
         float plutop, float rdpr, float rdthk,
         float* __restrict__ wsf, double* __restrict__ wsd,
         double* __restrict__ wsa,
-        float dt, float dx, float cudt, float aercu_fct,
+        float dt,
+#ifdef CUMULUS_CELL_DX
+        const float* __restrict__ dx_column,
+#else
+        float dx,
+#endif
+        float cudt, float aercu_fct,
         int warm_rain, int f_qr, int f_qi, int f_qs, int aercu_opt,
         int kf_edrates, int nz, int ncol, int col0, int span
 #if defined(GPUWM_MSKF_FAST) && !defined(GPUWM_MSKF_NO_AEROSOL)
@@ -772,6 +778,12 @@ void mskf_column(
                     efcs, efis, efss, udr_kf, ddr_kf, uer_kf, der_kf, raincv,
                     pratec, nca, cutop, cubot, ainc_frac, timec_kf, cu_act,
                     status};
+#ifdef CUMULUS_CELL_DX
+    // Read before the column-range returns below, so the index is bounded.
+    const long long dx_at = (long long)col0 + blockIdx.x * blockDim.x
+        + threadIdx.x;
+    const float dx = dx_column[dx_at < ncol ? dx_at : ncol - 1];
+#endif
     const MsCfg cfg{dt, dx, cudt, aercu_fct, warm_rain, f_qr, f_qi, f_qs,
                     aercu_opt, kf_edrates};
     int local_col = blockIdx.x * blockDim.x + threadIdx.x;
@@ -2120,18 +2132,20 @@ TRPPT = ((TRPPT+PPTLIQ(KQ))+PPTICE(KQ));
                 DDR(NK) = DDR(NK) * DDINC;
             }
             CPR = TRPPT;
-            PPTFLX = TRPPT - TDER;
+            /* Declared divergence from WRF, the one kf.cu already carries
+             * for module_cu_kfeta.F: when the cap above sets DDINC =
+             * TRPPT/TDER, binary32 TDER*DDINC can round above TRPPT, and the
+             * bare TRPPT-TDER is then minus a few ulp, so PRATEC is negative
+             * and RAINC accumulates below zero.  The float64 answer there is
+             * 0.  From jacobbieker/woof pull request 375 (Apache-2.0).
+             * The floor is the fork's correct-mode quirk FQ11
+             * (RunConfig.kf_capped_downdraft_rain_floor, on by default); exact
+             * mode leaves the define off and runs WRF's bare difference
+             * (module_cu_mskf.F:5840). */
 #ifdef KF_CAPPED_DOWNDRAFT_RAIN_FLOOR
-            /* RunConfig.kf_capped_downdraft_rain_floor (correct-mode FQ11):
-             * when the cap above sets DDINC = TRPPT/TDER, binary32
-             * TDER*DDINC can round above TRPPT, and WRF's bare TRPPT-TDER
-             * (module_cu_mskf.F:5840) is then minus a few ulp, so PRATEC
-             * is negative and RAINC accumulates below zero (hex option
-             * matrix, cumulus.multiscale-kf: 9 cells at -5e-10 .. -4.5e-9
-             * mm after 1 h on a 5 km regional mesh).  The float64 answer
-             * there is 0; the flux is floored at it.  Without the define
-             * this is WRF's arithmetic. */
-            PPTFLX = fmaxf(PPTFLX, 0.0f);
+            PPTFLX = fmaxf(TRPPT - TDER, 0.0f);
+#else
+            PPTFLX = TRPPT - TDER;
 #endif
             PEFF = PPTFLX / TRPPT;
             if (LDB > 1) {

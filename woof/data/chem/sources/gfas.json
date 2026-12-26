@@ -1,0 +1,75 @@
+{
+  "schema": "gpuwm.chem.source.v1",
+  "name": "gfas",
+  "kind": "emission",
+  "role": "fire_emission",
+  "route": "cams-global-fire-emissions-gfas",
+  "credential": "copernicus-ads",
+  "format": "netcdf",
+  "description": "CAMS Global Fire Assimilation System (GFAS, ECMWF; MODIS/VIIRS fire radiative power assimilated to daily emissions) from the Copernicus Atmosphere Data Store: global daily fire PM2.5 flux, fire radiative power and plume bottom and top altitudes from its plume-rise model, on a 0.1 degree grid since 2003. Opt-in and RECOMMENDED where an ADS key is available: the smoke is injected between GFAS's own plume heights rather than a plume model run on a daily mean fire power. Needs an ADS personal access token ($ADS_API_KEY or ~/.adsapirc); without one the default gbbepx runs.",
+  "grid": {
+    "type": "regular_latlon",
+    "latitude": "latitude",
+    "longitude": "longitude",
+    "time_coordinate": "valid_time",
+    "listing": {
+      "kind": "data_store",
+      "api_url": "https://ads.atmosphere.copernicus.eu/api",
+      "dataset": "cams-global-fire-emissions-gfas",
+      "dataset_page": "https://ads.atmosphere.copernicus.eu/datasets/cams-global-fire-emissions-gfas",
+      "first_day": "2003-01-01",
+      "name_format": "gfas_%Y%m%d",
+      "key_env": "ADS_API_KEY",
+      "request": {"data_format": "netcdf", "temporal_aggregation": "daily"}
+    },
+    "spacing_deg": 0.1
+  },
+  "variables": {
+    "PM25": {
+      "selector": "pm2p5fire",
+      "request": "wildfire_flux_of_particulate_matter_d_2_5_µm",
+      "units": "kg m**-2 s**-1",
+      "flux_seconds": 3600,
+      "mass_units": "kg",
+      "fire": {
+        "frp": "FRP",
+        "diagnostic": true,
+        "diurnal_peak_local_solar_hour": 14.8333,
+        "injection": {"top": "APT", "bottom": "APB"},
+        "provenance": "The fire process (woof.core.chem_fire) injects the day's mean PM2.5 under the default trailing_24h_dcycle timing (the newest posted day's mean times the WRF-Chem/GSL diurnal curve peaked at 14.83 h local solar time, as gbbepx). The plume process (woof.core.chem_plumerise) does not run the Freitas model for it: each column's injection layers are GFAS's own plume bottom and top altitudes (APB, APT, m above sea level, emission-mass-weighted onto the model grid), the mass spread over the model layers between them by thickness and the share of the plume below the first model interface emitted at the surface (woof.core.chem_plumerise.height_bounds). The flux (kg m-2 s-1, a daily mean) becomes kg per source cell per hour (flux x cell area x 3600 s) before the cell-sum remap."
+      }
+    },
+    "FRP": {
+      "selector": "frpfire",
+      "request": "wildfire_radiative_power",
+      "units": "W m**-2",
+      "area_integral_scale": 1e-06,
+      "mass_units": "MW",
+      "aggregation": "touch",
+      "aggregation_provenance": "As gbbepx's MeanFRP: fire radiative power per source cell (W m-2 x cell area, in MW) given whole to every model cell the source cell reaches; a diagnostic here (fire_frp_mean), the plume heights come from APT/APB."
+    },
+    "APT": {
+      "selector": "apt",
+      "request": "altitude_of_plume_top",
+      "units": "m",
+      "mass_weighted_by": "PM25",
+      "provenance": "Altitude of plume top, m above sea level (CAMS GFAS v1.2 data documentation, Table 1, apt 120.210), from GFAS's plume-rise model; remapped as the PM2.5-mass-weighted mean of the source cells a model cell receives mass from (woof.chem_source_netcdf.ingest, mass_weighted_by)."
+    },
+    "APB": {
+      "selector": "apb",
+      "request": "altitude_of_plume_bottom",
+      "units": "m",
+      "mass_weighted_by": "PM25",
+      "provenance": "Altitude of plume bottom, m above sea level (CAMS GFAS v1.2 data documentation, Table 1, apb 242.210); remapped as APT."
+    }
+  },
+  "time": {
+    "cadence_s": 86400,
+    "latency_s": 172800,
+    "persistence": "trailing_24h_with_diurnal_cycle"
+  },
+  "remap": "cell_sum_split",
+  "licence": "CC-BY-4.0 (Copernicus licence): https://ads.atmosphere.copernicus.eu/datasets/cams-global-fire-emissions-gfas",
+  "attribution": "Generated using Copernicus Atmosphere Monitoring Service information: CAMS global biomass burning emissions based on fire radiative power (GFAS), ECMWF.",
+  "provenance": "ADS dataset cams-global-fire-emissions-gfas (catalogue form checked 2026-12-03: variables wildfire_flux_of_particulate_matter_d_2_5_µm, wildfire_radiative_power, altitude_of_plume_top, altitude_of_plume_bottom among others; temporal_aggregation hourly|daily; data_format grib|netcdf). One request per day of the four variables as NetCDF, kept as the directory of the member files the store returns. The NetCDF names (pm2p5fire, frpfire, apt, apb; latitude north to south, longitude 0..359.9; valid_time) and unit strings follow the store's GRIB-to-NetCDF conversion of the GRIB short names and are NOT yet checked against a downloaded file (no ADS key on the build hosts): ingest refuses a unit or name mismatch rather than guessing. latency_s is a conservative two days after the day starts, also unchecked. The plume heights are above sea level (CAMS GFAS v1.2 data documentation, Table 1)."
+}

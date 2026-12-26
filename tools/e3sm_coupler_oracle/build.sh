@@ -7,6 +7,8 @@
 # atmosphere-ocean flux, seq_flux_atmocn_mct (run_flux_atmocn), its ocean
 # albedos, seq_flux_ocnalb_mct (run_flux_ocnalb), and the ocean-input
 # accumulation, prep_ocn_accum and prep_ocn_accum_avg (run_ocn_accum),
+# its budget diagnostics, seq_diag_mct's atm/ocn/ice budgets, accumulation,
+# sums and print (run_seq_diag),
 # one coupler interval chaining them all (run_coupler_interval), and, given
 # MPAS v8.4.2 (MPAS_V842_SOURCE_ROOT, MPAS_OCEAN_ORACLE_BUILD), the hybrid
 # ocean: the MPAS v8.4.2 ocean under E3SM's ocean coupling
@@ -68,15 +70,20 @@ if [[ $# -eq 4 ]]; then
     check "${icepack}" icepack
 fi
 
+# Apple clang (macOS) refuses mpi-serial's implicit declarations unless told they are warnings
+cflags="-O0 -std=gnu89"
+if "${cc}" --version 2>&1 | grep -q 'Apple clang'; then
+    cflags+=" -Wno-error=implicit-function-declaration -Wno-error=int-conversion"
+fi
 # MCT, out of tree: a copy of the pinned sources, configured and built here;
 # rebuilt whenever the compilers, the flags or the sources' digests change
 stamp="FC=${fc[*]} $("${fc[@]}" --version | head -1) CC=${cc} $("${cc}" --version | head -1)"
-stamp+=" FCFLAGS=-O0 -ffp-contract=off CFLAGS=-O0 -std=gnu89 $(grep '  mct/' "${script_dir}/SOURCES.sha256" | cksum)"
+stamp+=" FCFLAGS=-O0 -ffp-contract=off CFLAGS=${cflags} $(grep '  mct/' "${script_dir}/SOURCES.sha256" | cksum)"
 if [[ ! -f "${build_dir}/mct/mct/libmct.a" || "$(cat "${build_dir}/mct.stamp" 2>/dev/null)" != "${stamp}" ]]; then
     rm -rf "${build_dir}/mct" "${build_dir}/mct.stamp" && cp -R "${mct}" "${build_dir}/mct"
     ( cd "${build_dir}/mct" && rm -f Makefile.conf config.h config.status config.log \
         && ./configure --enable-mpiserial FC="${fc[*]}" CC="${cc}" FCFLAGS="-O0 -ffp-contract=off" \
-               CFLAGS="-O0 -std=gnu89" > configure.log 2>&1 \
+               CFLAGS="${cflags}" > configure.log 2>&1 \
         && make > make.log 2>&1 ) || { echo "MCT did not build; see ${build_dir}/mct/*.log" >&2; exit 4; }
     printf '%s' "${stamp}" > "${build_dir}/mct.stamp"
 fi
@@ -268,16 +275,21 @@ if [[ -z "${MPAS_V842_SOURCE_ROOT:-}" || -z "${MPAS_OCEAN_ORACLE_BUILD:-}" ]]; t
     echo "no MPAS_V842_SOURCE_ROOT / MPAS_OCEAN_ORACLE_BUILD: the hybrid ocean oracle is not built"
 else
     mpas_src=$(cd "${MPAS_V842_SOURCE_ROOT}" && pwd)
-    mpas_obj=$(cd "${MPAS_OCEAN_ORACLE_BUILD}/r8" && pwd)
     ( cd "${mpas_src}" && grep '  src/core_ocean/shared/mpas_ocn_constants.F$' "${script_dir}/../mpas_ocean_oracle/SOURCES.sha256" \
         | { command -v sha256sum >/dev/null && sha256sum -c --quiet - || shasum -a 256 -c --quiet -; } ) || {
         echo "MPAS's mpas_ocn_constants.F differs from SOURCES.sha256; refusing to build" >&2
         exit 3
     }
-    obj="${build_dir}/hybrid_ocean"
+    # the component at RKIND 8, as E3SM runs, and at RKIND 4 (_r4), where
+    # x2o and o2x are RKIND too, as ocn_import_mct and ocn_export_mct take them
+    for precision in r8 r4; do
+    suffix=""; [[ ${precision} == r4 ]] && suffix=_r4
+    mpas_obj=$(cd "${MPAS_OCEAN_ORACLE_BUILD}/${precision}" && pwd)
+    obj="${build_dir}/hybrid_ocean${suffix}"
     rm -rf "${obj}" && mkdir -p "${obj}/shr" && cd "${obj}"
     hflags=(-c -cpp -O0 -ffp-contract=off -ffree-line-length-none -DNDEBUG -I"${mpas_obj}/eos" -I"${mpas_obj}"
             -I"${e3sm}/share/include" "${mctinc[@]}")
+    [[ ${precision} == r4 ]] && hflags+=(-DSINGLE_PRECISION)
     cp "${build_dir}/merge/mct_mod.F90" mct_mod.F90
     cp "${build_dir}/ocean/ocn_comp_mct_cut.F90" ocn_comp_mct_cut.F90
     "${fc[@]}" "${hflags[@]}" "${e3sm}/share/util/shr_kind_mod.F90"
@@ -295,22 +307,26 @@ else
     while read -r object; do libm_objects+=("${object}"); done \
         < <(bash "${script_dir}/../oracle_libm/build_host_libm.sh" 2> libm.txt)
     component=("${mpas_obj}"/eos/ocn_timestep_cut.o "${mpas_obj}"/eos/oracle_stream.o "${mpas_obj}"/eos/ocn_split_step_cut.o
+               "${mpas_obj}"/eos/mpas_ocn_time_integration_rk4.o
+               "${mpas_obj}"/eos/mpas_ocn_gm.o "${mpas_obj}"/eos/ocn_gm_vectors_cut.o
                "${mpas_obj}"/eos/mpas_vector_reconstruction_cut.o "${mpas_obj}"/eos/stubs_split.o
                "${mpas_obj}"/eos/mpas_ocn_time_average_coupled.o "${mpas_obj}"/eos/mpas_ocn_effective_density_in_land_ice.o
                "${mpas_obj}"/eos/mpas_ocn_tendency.o "${mpas_obj}"/eos/mpas_ocn_surface_bulk_forcing.o
                "${mpas_obj}"/eos/mpas_ocn_frazil_forcing.o "${mpas_obj}"/eos/mpas_ocn_surface_land_ice_fluxes.o
-               "${mpas_obj}"/eos/mpas_ocn_tracer_*.o "${mpas_obj}"/eos/mpas_tracer_advection_helpers_cut.o
+               "${mpas_obj}"/eos/mpas_ocn_tracer_*.o "${mpas_obj}"/mpas_ocn_tracer_*.o
+               "${mpas_obj}"/eos/mpas_tracer_advection_helpers_cut.o
                "${mpas_obj}"/eos/ocn_diagnostics_cut.o "${mpas_obj}"/eos/mpas_ocn_diagnostics_routines.o
                "${mpas_obj}"/eos/mpas_ocn_thick_ale.o "${mpas_obj}"/eos/mpas_ocn_vmix*.o "${mpas_obj}"/eos/stubs_vmix.o
                "${mpas_obj}"/eos/mpas_ocn_equation_of_state*.o "${mpas_obj}"/mpas_ocn_vel_*.o
                "${mpas_obj}"/mpas_ocn_thick_hadv.o "${mpas_obj}"/mpas_ocn_thick_vadv.o
-               "${mpas_obj}"/mpas_ocn_thick_surface_flux.o "${mpas_obj}"/mpas_ocn_forcing.o "${mpas_obj}"/mpas_constants.o
+               "${mpas_obj}"/mpas_ocn_thick_surface_flux.o "${mpas_obj}"/mpas_ocn_forcing.o
+               "${mpas_obj}"/mpas_ocn_high_freq_thickness_hmix_del2.o "${mpas_obj}"/mpas_constants.o
                "${mpas_obj}"/stubs_unported.o "${mpas_obj}"/stubs.o "${mpas_obj}"/mpas_kind_types.o)
     coupler=(run_hybrid_ocean.o ocn_comp_mct_cut.o mpaso_cpl_indices.o glc_zocnclass_mod.o mct_mod.o ocean_standins.o
              e3sm_standins.o shr_const_mod.o shr_kind_mod.o)
-    "${fc[@]}" -o "${build_dir}/run_hybrid_ocean_e3sm" "${coupler[@]}" shr/mpas_ocn_constants.o "${component[@]}" \
+    "${fc[@]}" -o "${build_dir}/run_hybrid_ocean_e3sm${suffix}" "${coupler[@]}" shr/mpas_ocn_constants.o "${component[@]}" \
         "${mctlib[@]}" ${libm_objects[@]+"${libm_objects[@]}"}
-    "${fc[@]}" -o "${build_dir}/run_hybrid_ocean_mpas" "${coupler[@]}" "${mpas_obj}"/mpas_ocn_constants.o \
+    "${fc[@]}" -o "${build_dir}/run_hybrid_ocean_mpas${suffix}" "${coupler[@]}" "${mpas_obj}"/mpas_ocn_constants.o \
         "${component[@]}" "${mctlib[@]}" ${libm_objects[@]+"${libm_objects[@]}"}
     if command -v objdump >/dev/null; then
         objdump -d ocn_comp_mct_cut.o run_hybrid_ocean.o shr/mpas_ocn_constants.o > disassembly.txt
@@ -319,7 +335,8 @@ else
             exit 5
         fi
     fi
-    echo "built ${build_dir}/run_hybrid_ocean_{e3sm,mpas}"
+    done
+    echo "built ${build_dir}/run_hybrid_ocean_{e3sm,mpas}{,_r4}"
 fi
 
 # ---------------------------------------------------------------- the hybrid sea ice (E3SM coupler, MPAS v8.4.2 sea ice)
@@ -553,8 +570,8 @@ echo "built ${build_dir}/run_seq_frac"
 # only those of the three routines cut, 24, 28 and 30) plus harness setters
 # for the private seq_flux_atmocn_minwind and seq_flux_mct_albdif/albdir
 # (seq_flux_readnl_mct reads them from the namelist).
-# Compiled verbatim: shr_kind_mod, shr_const_mod, water_isotopes and
-# shr_flux_mod.  mct_mod is written as for the fractions, with its
+# Compiled verbatim: shr_kind_mod, shr_const_mod, shr_orb_mod,
+# water_isotopes and shr_flux_mod.  mct_mod is written as for the fractions, with its
 # `use shr_const_mod` (seq_flux_mct takes SHR_CONST_PI through it).
 # flux_standins_base.F90 and flux_standins.F90 hold the rest (no
 # arithmetic).
@@ -599,6 +616,7 @@ fflags=(-c -cpp -O0 -ffp-contract=off -ffree-line-length-none "${mctinc[@]}")
 "${fc[@]}" "${fflags[@]}" "${e3sm}/share/util/shr_kind_mod.F90"
 "${fc[@]}" "${fflags[@]}" "${e3sm}/share/util/shr_const_mod.F90"
 "${fc[@]}" "${fflags[@]}" "${script_dir}/flux_standins_base.F90"
+"${fc[@]}" "${fflags[@]}" "${e3sm}/share/util/shr_orb_mod.F90"
 "${fc[@]}" "${fflags[@]}" "${e3sm}/share/util/water_isotopes.F90"
 "${fc[@]}" "${fflags[@]}" "${e3sm}/share/util/shr_flux_mod.F90"
 "${fc[@]}" "${fflags[@]}" mct_mod.F90
@@ -606,14 +624,45 @@ fflags=(-c -cpp -O0 -ffp-contract=off -ffree-line-length-none "${mctinc[@]}")
 "${fc[@]}" "${fflags[@]}" seq_flux_cut.F90
 "${fc[@]}" "${fflags[@]}" "${script_dir}/run_flux_atmocn.F90"
 "${fc[@]}" "${fflags[@]}" "${script_dir}/run_flux_ocnalb.F90"
-"${fc[@]}" -o "${build_dir}/run_flux_atmocn" $(ls ./*.o | grep -v run_flux_ocnalb.o) "${mctlib[@]}"
-"${fc[@]}" -o "${build_dir}/run_flux_ocnalb" $(ls ./*.o | grep -v run_flux_atmocn.o) "${mctlib[@]}"
+"${fc[@]}" "${fflags[@]}" "${script_dir}/probe_glibc_trig.F90"
+# The orbital albedo's sin, cos, asin and pow (shr_orb_decl, shr_orb_cosz, cosz**1.7) are glibc's words.
+# On a glibc host gfortran's calls reach glibc itself; elsewhere (Apple's libm differs on ~4% of
+# arguments) glibc_trig_host.cpp, the repository's transcriptions compiled for the host, is linked
+# into run_flux_ocnalb and takes the calls' place.
+trig_objects=()
+if getconf GNU_LIBC_VERSION >/dev/null 2>&1; then
+    echo "libm: host glibc ($(getconf GNU_LIBC_VERSION))" > libm.txt
+else
+    read -r -a cxx <<< "${CXX:-c++}"
+    "${cxx[@]}" -w -c -O0 -ffp-contract=off -std=c++17 -fno-exceptions -fno-rtti -I"${script_dir}/../../woof/backend/host" \
+        -I"${script_dir}/../../woof/core/kernels" -I"${script_dir}/../glibc239_libm_gpu" \
+        "${script_dir}/glibc_trig_host.cpp" -o glibc_trig_host.o
+    trig_objects=(glibc_trig_host.o)
+    echo "libm: tools/e3sm_coupler_oracle/glibc_trig_host.cpp (glibc 2.39 transcriptions; host libm is not glibc)" > libm.txt
+fi
+"${fc[@]}" -o "${build_dir}/run_flux_atmocn" $(ls ./*.o | grep -v 'run_flux_ocnalb.o\|probe_glibc_trig.o\|glibc_trig_host.o') "${mctlib[@]}"
+"${fc[@]}" -o "${build_dir}/run_flux_ocnalb" $(ls ./*.o | grep -v 'run_flux_atmocn.o\|probe_glibc_trig.o\|glibc_trig_host.o') \
+    "${mctlib[@]}" ${trig_objects[@]+"${trig_objects[@]}"}
+"${fc[@]}" -o "${build_dir}/probe_glibc_trig" probe_glibc_trig.o ${trig_objects[@]+"${trig_objects[@]}"}
+# the calls reached glibc's words (arguments where Apple's libm differs)
+{
+    "${build_dir}/probe_glibc_trig" sin -2.2040142060146204
+    "${build_dir}/probe_glibc_trig" cos -0.85980855263532252
+    "${build_dir}/probe_glibc_trig" asin -0.92312369864367438
+    "${build_dir}/probe_glibc_trig" pow 0.3 1.7
+} > probe.txt
+if ! cmp -s probe.txt "${script_dir}/glibc_trig_probe.expected"; then
+    echo "gfortran's sin, cos, asin or pow did not return glibc's words (${obj}/probe.txt)" >&2
+    exit 6
+fi
 if command -v objdump >/dev/null; then
     objdump -d seq_flux_cut.o shr_flux_mod.o > disassembly.txt
     if grep -iE '\s(v?fn?m(add|sub)[0-9a-z]*|fn?m(add|sub))\s' disassembly.txt > fma.txt; then
         echo "an object contains an FMA instruction (${obj}/fma.txt)" >&2
         exit 5
     fi
+fi
+if command -v objdump >/dev/null && objdump --version 2>&1 | grep -q 'GNU objdump'; then
     # the functions shr_flux_atmOcn calls (its relocations): of libm exactly
     # exp, log, atan and pow (x**0.5), and libgcc's __powidf2 (x**4)
     objdump -dr --no-show-raw-insn --disassemble=__shr_flux_mod_MOD_shr_flux_atmocn shr_flux_mod.o \
@@ -623,12 +672,28 @@ if command -v objdump >/dev/null; then
         echo "shr_flux_atmOcn's maths calls changed (${obj}/atmocn_calls.txt)" >&2
         exit 6
     fi
+    # the other schemes' (COARE, UA, the diurnal cycle) and their functions'
+    for want in "shr_flux_atmocn_ua:__powidf2 log pow " "shr_flux_atmocn_diurnal:__powidf2 atan exp log pow " \
+                "psi_ua:atan log pow " "qsat_ua:exp " "rough_ua:exp pow " "cuberoot:pow " \
+                "cor30a:__powidf2 exp log pow " "psiuo:atan exp log pow " "psit_30:atan exp log pow "; do
+        fn=${want%%:*}
+        objdump -dr --no-show-raw-insn --disassemble=__shr_flux_mod_MOD_${fn} shr_flux_mod.o \
+            | grep -oE 'R_X86_64_PLT32\s+\S+' | awk '{print $2}' | sed 's/-0x4$//' | sort -u > "${fn}_calls.txt"
+        if [[ "$(grep -xE '(exp|log|pow|sqrt|sin|cos|tan|atan|atan2|asin|acos|cbrt|erf|tanh|log10|__powidf2)[fl]?' \
+                 "${fn}_calls.txt" | tr '\n' ' ')" != "${want#*:}" ]]; then
+            echo "${fn}'s maths calls changed (${obj}/${fn}_calls.txt)" >&2
+            exit 6
+        fi
+    done
 fi
-# the cut's only libm call is seq_flux_ocnalb_mct's cosz**1.7 (pow), on the
-# orbital branch the oracle does not run
-nm -u seq_flux_cut.o > undefined.txt
-if grep -E '\b(exp|log|sqrt|sin|cos|tan|atan|atan2|asin|acos|cbrt|erf)[fl]?\b|\bpow[fl]\b' undefined.txt; then
-    echo "the cut calls libm beyond seq_flux_ocnalb_mct's pow" >&2
+# the cut's only libm call is seq_flux_ocnalb_mct's cosz**1.7 (pow); shr_orb_mod's (compiled verbatim, all
+# its routines) are trig: the albedo reaches shr_orb_decl's and shr_orb_cosz's sin, cos and asin
+# (floor, when it is a call, is exact)
+nm -u seq_flux_cut.o shr_orb_mod.o > undefined.txt
+if [[ "$(sed 's/^ *\(U \)\{0,1\}_\{0,1\}//; s/@.*//' undefined.txt | grep -xE '(exp|log|sqrt|sin|cos|tan|atan|atan2|asin|acos|cbrt|erf|pow)[fl]?' \
+         | sort -u | tr '\n' ' ')" != 'acos asin atan cos pow sin tan ' ]] \
+   || nm -u seq_flux_cut.o | sed 's/^ *\(U \)\{0,1\}_\{0,1\}//; s/@.*//' | grep -xE '(exp|log|sqrt|sin|cos|tan|atan|atan2|asin|acos|cbrt|erf)[fl]?'; then
+    echo "the cut's libm calls changed (${obj}/undefined.txt)" >&2
     exit 6
 fi
 echo "built ${build_dir}/run_flux_atmocn"
@@ -704,6 +769,74 @@ if grep -E '\b(exp|log|pow|sqrt|sin|cos|tan|atan|atan2|asin|acos|cbrt|erf)[fl]?\
     exit 6
 fi
 echo "built ${build_dir}/run_ocn_accum"
+
+# ---------------------------------------------------------------- the budget diagnostics
+# seq_diag_zero_mct, seq_diag_accum_mct, seq_diag_sum0_mct, seq_diag_atm_mct,
+# seq_diag_ocn_mct, seq_diag_ice_mct and seq_diag_print_mct are cut byte for
+# byte out of driver-mct/main/seq_diag_mct.F90 into a module of the same
+# name whose head is the host module's own (lines 29-63: its use lines;
+# 64-65 and 69-73: the public lines of the routines cut, those of the land,
+# runoff, land-ice and aVect-dump routines left out as they are not cut;
+# 77-453: its constants, the budget tables, the index variables and
+# `contains`).  mct_mod is written from the pinned share/util/mct_mod.F90's
+# own `use m_*, only:` renames and flags.  Compiled verbatim: shr_kind_mod
+# and shr_const_mod.  diag_standins_base.F90 and diag_standins.F90 hold the
+# rest (no arithmetic).
+obj="${build_dir}/diag"
+rm -rf "${obj}" && mkdir -p "${obj}" && cd "${obj}"
+{
+    printf 'module mct_mod\n'
+    grep -E '^ *use (shr_mpi_mod|shr_sys_mod) ' "${e3sm}/share/util/mct_mod.F90"
+    grep -E '^ *use m_[A-Za-z0-9_]+ +,only:' "${e3sm}/share/util/mct_mod.F90"
+    printf '  implicit none\n'
+    grep -E '^ *logical,public :: mct_use(alltoall|vector) = \.false\.$' "${e3sm}/share/util/mct_mod.F90"
+    printf 'end module mct_mod\n'
+} > mct_mod.F90
+diag_src="${drv}/seq_diag_mct.F90"
+if [[ "$(sed -n '29p;56p;64p;65p;66p;68p;69p;73p;74p;76p;453p' "${diag_src}" | tr -s ' ')" != \
+      $'module seq_diag_mct\n private\n public seq_diag_zero_mct\n public seq_diag_atm_mct\n public seq_diag_lnd_mct\n public seq_diag_glc_mct\n public seq_diag_ocn_mct\n public seq_diag_print_mct\n public seq_diag_avect_mct\n public seq_diag_avdiff_mct\ncontains' ]]; then
+    echo "seq_diag_mct.F90's module head moved" >&2
+    exit 3
+fi
+{
+    sed -n '29,65p;69,73p;77,453p' "${diag_src}"
+    for r in seq_diag_zero_mct seq_diag_accum_mct seq_diag_sum0_mct seq_diag_atm_mct seq_diag_ocn_mct \
+             seq_diag_ice_mct seq_diag_print_mct; do
+        # seq_diag_print_mct opens with an upper-case SUBROUTINE
+        awk -v r="${r}" 'tolower($0) ~ "^ *subroutine "r"\\(" {on=1} on{print} $0 ~ "^ *end subroutine "r"( |$)" {on=0}' \
+            "${diag_src}"
+    done
+    printf 'end module seq_diag_mct\n'
+} > seq_diag_cut.F90
+for r in seq_diag_zero_mct seq_diag_accum_mct seq_diag_sum0_mct seq_diag_atm_mct seq_diag_ocn_mct \
+         seq_diag_ice_mct seq_diag_print_mct; do
+    if [[ $(grep -ciE "^ *(end )?subroutine ${r}( |\\(|$)" seq_diag_cut.F90) -ne 2 ]]; then
+        echo "a routine was not cut out whole (${r})" >&2
+        exit 3
+    fi
+done
+dflags=(-c -cpp -O0 -ffp-contract=off -ffree-line-length-none "${mctinc[@]}")
+"${fc[@]}" "${dflags[@]}" "${e3sm}/share/util/shr_kind_mod.F90"
+"${fc[@]}" "${dflags[@]}" "${e3sm}/share/util/shr_const_mod.F90"
+"${fc[@]}" "${dflags[@]}" "${script_dir}/diag_standins_base.F90"
+"${fc[@]}" "${dflags[@]}" mct_mod.F90
+"${fc[@]}" "${dflags[@]}" "${script_dir}/diag_standins.F90"
+"${fc[@]}" "${dflags[@]}" seq_diag_cut.F90
+"${fc[@]}" "${dflags[@]}" "${script_dir}/run_seq_diag.F90"
+"${fc[@]}" -o "${build_dir}/run_seq_diag" ./*.o "${mctlib[@]}"
+if command -v objdump >/dev/null; then
+    objdump -d seq_diag_cut.o > disassembly.txt
+    if grep -iE '\s(v?fn?m(add|sub)[0-9a-z]*|fn?m(add|sub))\s' disassembly.txt > fma.txt; then
+        echo "an object contains an FMA instruction (${obj}/fma.txt)" >&2
+        exit 5
+    fi
+fi
+nm -u seq_diag_cut.o > undefined.txt
+if grep -E '\b(exp|log|pow|sqrt|sin|cos|tan|atan|atan2|asin|acos|cbrt|erf)[fl]?\b' undefined.txt; then
+    echo "the budget diagnostics call libm" >&2
+    exit 6
+fi
+echo "built ${build_dir}/run_seq_diag"
 
 # ---------------------------------------------------------------- one coupler interval, chained
 # The coupler's own sequence over one or more coupler steps (cime_comp_mod's

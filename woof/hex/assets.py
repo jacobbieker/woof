@@ -56,6 +56,25 @@ def load_pins():
     return pins
 
 
+def user_cache_home(environ=None):
+    """``$XDG_CACHE_HOME/gpuwm-hex``, else ``~/.cache/gpuwm-hex``; an empty ``XDG_CACHE_HOME`` counts as unset.
+
+    The per-user folder every woof hex cache sits under when nothing names another place.  Every cache
+    path in the package is built from this function or from :func:`hex_cache_root`, so a run with
+    ``XDG_CACHE_HOME`` pointed at a larger disk puts nothing in the home folder.
+    """
+    environ = os.environ if environ is None else environ
+    base = environ.get('XDG_CACHE_HOME')
+    return (Path(base).expanduser() if base else Path.home() / '.cache') / 'woof hex'
+
+
+def hex_cache_root(environ=None):
+    """``$WOOF_HEX_CACHE_ROOT``, else ``$XDG_CACHE_HOME/gpuwm-hex``, else ``~/.cache/gpuwm-hex``."""
+    environ = os.environ if environ is None else environ
+    declared = environ.get('WOOF_HEX_CACHE_ROOT')
+    return Path(declared).expanduser() if declared else user_cache_home(environ)
+
+
 def cache_root(cache=None):
     """Explicit --cache, prep cache root, or the per-user default when off."""
     if cache is not None:
@@ -64,12 +83,7 @@ def cache_root(cache=None):
     root = prep_root()
     if root is not None:
         return root
-    # Same per-user policy as mpasphys.resources_build.default_cache().
-    declared = os.environ.get('WOOF_HEX_CACHE_ROOT')
-    if declared:
-        return Path(declared).expanduser()
-    base = os.environ.get('XDG_CACHE_HOME')
-    return (Path(base).expanduser() if base else Path.home() / '.cache') / 'woof hex'
+    return hex_cache_root()
 
 
 def asset_path(name, row, cache=None):
@@ -256,8 +270,7 @@ def box_asset(name, row):
     declared = os.environ.get(SYSTEM_ENV)
     directories = [Path(part).expanduser() for part in (declared.split(os.pathsep) if declared is not None
                                                          else [SYSTEM_DEFAULT]) if part]
-    base = os.environ.get('XDG_CACHE_HOME')
-    directories.append((Path(base).expanduser() if base else Path.home() / '.cache') / 'woof hex/prep/assets')
+    directories.append(user_cache_home() / 'prep' / 'assets')
     for directory in directories:
         for candidate in (directory / row['sha256'] / name, directory / name):
             if candidate.is_file():
@@ -297,12 +310,49 @@ def compatible_pack(identity, pins=None):
     compatible = [(n, r) for n, r in candidates if same_compiler(r.get('compiler'), identity)]
     if not compatible:
         loaded = '.'.join(str(part) for part in version)
+        other = cupy_mismatch(identity, candidates)
+        if other is not None:
+            built = other[1]['compiler']
+            return None, None, (f'loaded NVRTC {loaded} is the one {other[0]} was built with, under CuPy '
+                                f'{built.get("cupy")}; CuPy {identity.get("cupy")} keys its kernels another way, so '
+                                f'no pinned pack applies; remedy: {pack_remedy(identity, pins)}')
         return None, None, (f'loaded NVRTC {loaded} (library sha256 '
                             f'{str(identity.get("nvrtc_library_sha256"))[:12]}) matches no NVRTC {major} pin '
                             f'[{", ".join(pinned_compilers(candidates))}]; no compatible pack is downloaded; '
                             f'remedy: {nvrtc_remedy(identity, pins)}')
     name, row = compatible[0]
     return name, row, None
+
+
+def cupy_mismatch(identity, candidates):
+    """``(name, row)`` of a pinned pack built with this exact NVRTC library under another CuPy, else None.
+
+    THE BREAKAGE (CuPy 14.3.0, 17 Dec 2026): on 14.3 the loaded NVRTC 12.9 was byte for byte the one the CUDA 12
+    pack was built with, and only CuPy differed; the reason said that NVRTC "matches no NVRTC 12 pin" and the
+    remedy was to install the NVRTC already installed.
+    """
+    version = list(identity.get('nvrtc') or ())
+    for name, row in candidates:
+        built = row.get('compiler') or {}
+        if (list(built.get('nvrtc') or ()) == version
+                and built.get('nvrtc_library_sha256') == identity.get('nvrtc_library_sha256')
+                and built.get('cupy') != identity.get('cupy')):
+            return name, row
+    return None
+
+
+def pack_remedy(identity, pins=None):
+    """The pip command that loads a compiler with a pinned pack: the pack's CuPy when only CuPy differs, else
+    :func:`nvrtc_remedy`."""
+    pins = load_pins() if pins is None else pins
+    version = identity.get('nvrtc') or ()
+    major = version[0] if version else None
+    candidates = [(n, r) for n, r in pins['assets'].items()
+                  if r.get('kind') == 'kernel-pack' and r.get('select', {}).get('nvrtc_major') == major]
+    other = cupy_mismatch(identity, candidates)
+    if other is not None and other[1]['compiler'].get('cupy_package'):
+        return f'pip install "{other[1]["compiler"]["cupy_package"]}"'
+    return nvrtc_remedy(identity, pins)
 
 
 def nvrtc_remedy(identity, pins=None):

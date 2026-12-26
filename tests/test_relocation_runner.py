@@ -547,6 +547,55 @@ def test_requested_shift_clamps_to_the_bounds_and_says_so():
     assert "max_move_parent_cells" in outcome["clamped_by"]
 
 
+def test_a_scheduled_move_past_the_nest_width_reinitialises_instead_of_stopping(
+        tmp_path, capsys):
+    """ENGINE-LIST row 42: a follow source asking for more than the nest is
+    wide used to end the run at relocate_child ("shares no cell").  With no
+    overlap floor and no per-move cap the runner executes it, the move is
+    a re-initialisation from the parent, its row says so, the ledger audit
+    accepts it, and the next cadence moves on from the new placement."""
+    from woof.core.nest_relocation import NEW_PLACEMENT_FILL_SOURCE
+    from tools.relocation_ledger_audit import Audit, audit_ledger
+
+    parent_plane, parent, child = _cpu_tree()
+    width = int(child.cfg.run.nx) // int(child.cfg.parent_grid_ratio)
+    start_i = int(child.cfg.i_parent_start)
+    model = _model(parent, child)
+    receipts_path = tmp_path / "relocation.json"
+    config = RelocationConfig(
+        enabled=True, grid_id=2, max_move_parent_cells=None,
+        min_overlap_fraction=None, moves=(
+            ScheduledRelocationMove(60.0, -(width + 1), 0),
+            ScheduledRelocationMove(120.0, 1, 0)))
+    runner = _runner(parent_plane, config, receipts_path=receipts_path)
+    outcomes = []
+    for ticks in (60, 120):
+        _advance(model, parent, child, ticks)
+        outcomes.append(runner.on_period_begin(model, {1: parent.clock}))
+    far, near = outcomes
+    assert far["event"] == "relocated" and near["event"] == "relocated"
+    assert far["executed_shift_parent_cells"] == [-(width + 1), 0]
+    assert far["overlap_fraction"] == 0.0
+    assert far["new_placement"] is True
+    assert far["reinitialization"]["reason"] == "no overlap"
+    assert far["donor_alignment_pass"] is None
+    assert far["parent_bitwise_unchanged"] is True
+    assert far["fill"]["strip_fill_source"] == NEW_PLACEMENT_FILL_SOURCE
+    assert far["fill"]["fields_transplanted"] == 0
+    assert far["fill"]["spin_up_cells"] == (
+        int(child.cfg.run.nx) * int(child.cfg.run.ny))
+    # The next move is an ordinary one from the new placement.
+    assert "new_placement" not in near
+    assert near["donor_alignment_pass"] is True
+    assert child.cfg.i_parent_start == start_i - width
+    assert "nest d02 re-initialised from its parent" in capsys.readouterr().out
+    runner.close_receipt(model)
+    audit = Audit()
+    audit_ledger(json.loads(receipts_path.read_text()), audit)
+    assert audit.passed, audit.failures
+    assert any("re-initialisation" in note for note in audit.notes)
+
+
 def test_unstarted_child_holds_with_a_reason():
     parent_plane, parent, child = _cpu_tree()
     child._started = False
@@ -741,9 +790,13 @@ def test_run_experiment_front_door_lift_and_residual_refusals(
     # A real Experiment always carries the attribute (build_experiment
     # defaults it to OFF); a double without it raises AttributeError from
     # inside the front door and never reaches the refusal under test.
+    # ``root`` likewise: the front door reads ``root.run.dfi_opt`` before
+    # the ingest (a DFI run owns the whole device state, so its tiles are
+    # dropped there), and a real Experiment always has a root domain.
+    no_dfi = SimpleNamespace(run=SimpleNamespace(dfi_opt=0))
     single = SimpleNamespace(relocation=manual, domains=(object(),),
-                             root=SimpleNamespace(run=SimpleNamespace(dfi_opt=0)),
-                             feedback=0, tiles=_STREAMING_OFF, simulated_radar=RADAR_OFF)
+                             feedback=0, tiles=_STREAMING_OFF, simulated_radar=RADAR_OFF,
+                             root=no_dfi)
     # The gate lives in run_experiment's body: the wrapper opens the step
     # log off exp.start_time first (01d3e4ec2f), which this double omits.
     with pytest.raises(ValueError, match="no nest to move"):
@@ -763,9 +816,9 @@ def test_run_experiment_front_door_lift_and_residual_refusals(
     monkeypatch.setattr(
         wrfout_module, "quarantine_orphan_wrfouts", _sentinel)
     tree = SimpleNamespace(relocation=manual,
-                           root=SimpleNamespace(run=SimpleNamespace(dfi_opt=0)),
                            domains=(object(), object()), feedback=0,
-                           tiles=_STREAMING_OFF, simulated_radar=RADAR_OFF)
+                           tiles=_STREAMING_OFF, simulated_radar=RADAR_OFF,
+                           root=no_dfi)
     with pytest.raises(_ReachedPreparation):
         runtime._run_experiment(tree, None, tmp_path / "out2")
 
@@ -1332,9 +1385,8 @@ def test_containment_slide_is_bounded_by_its_own_cap_not_the_movers():
     config's governance re-aimed at the sliding parent.  The re-aim used
     to carry the mover's max_move_parent_cells along, so a slide the
     containment cap admitted was refused there ("the move is 5 parent
-    cells, over the configured maximum of 2") and the run ended -- in
-    production, a track itinerary with rows capped at 10 died at a 17-cell
-    d02 slide its own containment cap of 19 allowed.
+    cells, over the configured maximum of 2") and the run ended.
+    Brought from jacobbieker/woof#109 (Apache-2.0).
     """
     import woof.core.nest_relocation as nest_relocation
 
@@ -1357,7 +1409,7 @@ def test_containment_slide_is_bounded_by_its_own_cap_not_the_movers():
         finally:
             nest_relocation.check_admissible = real_check
         contained = runner.receipts[0]
-        assert contained["event"] == "contained"
+        assert contained["event"] == "contained", contained
         # Deviation +14 asks round(14/3) = 5; the containment cap (5, or
         # none) does not cut it, and the mover's cap of 2 must not either.
         assert contained["requested_shift_parent_cells"] == [5, 0]
@@ -1372,7 +1424,8 @@ def test_containment_slide_is_bounded_by_its_own_cap_not_the_movers():
 def test_containment_slide_walks_back_from_carrying_a_sibling_off_its_ground():
     """A sibling of the mover rides along with the slide; relocate_child
     refuses -- after the parent is rebuilt -- one carried entirely off its
-    own ground, so the runner's walk must hold that slide first."""
+    own ground, so the runner's walk must hold that slide first.
+    Brought from jacobbieker/woof#109 (Apache-2.0)."""
     from dataclasses import replace
 
     parent_plane, parent, child, d03 = _tree3()
@@ -1389,7 +1442,7 @@ def test_containment_slide_walks_back_from_carrying_a_sibling_off_its_ground():
     held = runner.receipts[0]
     # One d02 parent cell is 3 d02 cells, 9 of the sibling's: any slide
     # carries a 6-cell sibling off its ground, so it holds, by name.
-    assert held["event"] == "containment_held"
+    assert held["event"] == "containment_held", held
     assert "descendant_off_its_ground" in held["clamped_by"]
     assert child.cfg.i_parent_start == 85
     assert d03.cfg.i_parent_start == 70

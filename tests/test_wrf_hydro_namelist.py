@@ -44,10 +44,35 @@ def test_every_template_key_is_one_wrf_hydro_reads():
     assert groups["hydro_nlist"]["zsoil8"] == [-0.10, -0.40, -1.00, -2.00]
 
 
-def test_nudging_group_is_refused_by_name():
+def test_nudging_needs_the_user_defined_mapping():
+    # only drive_CHANNEL_RSL (UDMP_OPT = 1) nudges; with UDMP_OPT = 0 the group
+    # would do nothing in WRF-Hydro, so it is refused with that reason
     nl = _nl()
-    with pytest.raises(nl.UnportedOption, match="NUDGING_nlist"):
+    with pytest.raises(nl.UnportedOption, match="drive_CHANNEL_RSL"):
         nl.map_hydro_nlist(nl.parse(_text()))
+    udmp = _text().replace("channel_option = 3", "channel_option = 2").replace(
+        "UDMP_OPT = 0", "UDMP_OPT = 1").replace(
+        '!udmap_file = "./DOMAIN/spatialweights.nc"', 'udmap_file = "./DOMAIN/spatialweights.nc"')
+    cfg = nl.map_hydro_nlist(nl.parse(udmp))
+    assert cfg.udmp and cfg.nudging
+    assert not nl.map_hydro_nlist(nl.parse(_drop_nudging(udmp))).nudging
+    # temporal and bias persistence (read_rt_nlst's default is .true.) map
+    prst = udmp.replace("temporalPersistence = .FALSE.", "temporalPersistence = .TRUE.")
+    assert nl.map_hydro_nlist(nl.parse(prst)).nudging
+    assert nl.map_hydro_nlist(nl.parse(udmp.replace("temporalPersistence = .FALSE.", ""))).nudging
+    bias = prst.replace("persistBias = .FALSE.", "persistBias = .TRUE.")
+    # the template pairs invDistTimeWeightBias = .TRUE. with maxAgePairsBiasPersist =
+    # -960, and nudge_term_link sets those weights only when maxAgePairsBiasPersist > 0
+    with pytest.raises(ValueError, match="undefined"):
+        nl.map_hydro_nlist(nl.parse(bias))
+    assert nl.map_hydro_nlist(nl.parse(bias.replace("maxAgePairsBiasPersist = -960",
+                                                    "maxAgePairsBiasPersist = 3"))).nudging
+    assert nl.map_hydro_nlist(nl.parse(bias.replace("invDistTimeWeightBias = .TRUE.",
+                                                    "invDistTimeWeightBias = .FALSE."))).nudging
+    with pytest.raises(ValueError, match="nLastObs"):
+        nl.map_hydro_nlist(nl.parse(prst.replace("nLastObs = 960", "nLastObs = 0")))
+    with pytest.raises(ValueError, match="does not read"):
+        nl.map_hydro_nlist(nl.parse(prst.replace("nLastObs = 960", "nLastObs = 960\nnLastObsX = 1")))
 
 
 def test_template_with_the_diffusive_wave_maps():
@@ -69,9 +94,7 @@ def test_template_with_muskingum_cunge_maps():
 
 
 @pytest.mark.parametrize("edit,word", [
-    (("GWBASESWCRT = 1", "GWBASESWCRT = 4"), "UDMP bucket"),
-    (("UDMP_OPT = 0", "UDMP_OPT = 1"), "UDMAP|UDMP"),
-    (("bucket_loss = 0", "bucket_loss = 1"), "bucket loss"),
+    (("GWBASESWCRT = 1", "GWBASESWCRT = 4"), "simp_gw_buck_nhd"),
     (("sys_cpl = 1", "sys_cpl = 3"), "sys_cpl"),
 ])
 def test_unported_options_are_refused_by_name(edit, word):
@@ -82,11 +105,85 @@ def test_unported_options_are_refused_by_name(edit, word):
         nl.map_hydro_nlist(nl.parse(text.replace(*edit)))
 
 
+def test_the_user_defined_mapping_maps_with_its_checks():
+    # UDMP_OPT = 1 (drive_CHANNEL_RSL, udmap_file, the NHD bucket and
+    # bucket_loss) maps for Route_Link reaches; read_rt_nlst's checks
+    # (config.F90 :417-462) and drive_CHANNEL_RSL's channel options stop the rest
+    nl = _nl()
+    text = _drop_nudging(_text()).replace("channel_option = 3", "channel_option = 2")
+    udmp = text.replace("UDMP_OPT = 0", "UDMP_OPT = 1").replace(
+        '!udmap_file = "./DOMAIN/spatialweights.nc"', 'udmap_file = "./DOMAIN/spatialweights.nc"')
+    cfg = nl.map_hydro_nlist(nl.parse(udmp))
+    assert cfg.udmp and cfg.bucket_loss == 0 and cfg.gwbaseswcrt == 1
+    assert nl.map_hydro_nlist(nl.parse(udmp.replace(
+        "GWBASESWCRT = 1", "GWBASESWCRT = 4"))).gwbaseswcrt == 4
+    with pytest.raises(nl.UnportedOption, match="qout_spill"):
+        nl.map_hydro_nlist(nl.parse(udmp.replace("GWBASESWCRT = 1", "GWBASESWCRT = 2")))
+    assert nl.map_hydro_nlist(nl.parse(udmp.replace(
+        "bucket_loss = 0", "bucket_loss = 1"))).bucket_loss == 1
+    assert not nl.map_hydro_nlist(nl.parse(text)).udmp
+    with pytest.raises(ValueError, match="Bucket loss only available when UDMP=1"):
+        nl.map_hydro_nlist(nl.parse(text.replace("bucket_loss = 0", "bucket_loss = 1")))
+    with pytest.raises(ValueError, match="Invalid UDMP_OPT"):
+        nl.map_hydro_nlist(nl.parse(text.replace("UDMP_OPT = 0", "UDMP_OPT = 2")))
+    with pytest.raises(ValueError, match="channel_option = 3"):
+        nl.map_hydro_nlist(nl.parse(udmp.replace("channel_option = 2", "channel_option = 3")))
+    with pytest.raises(nl.UnportedOption, match="2-D groundwater"):
+        nl.map_hydro_nlist(nl.parse(udmp.replace("GWBASESWCRT = 1", "GWBASESWCRT = 3")))
+    with pytest.raises(ValueError, match="udmap_file"):
+        nl.map_hydro_nlist(nl.parse("\n".join(
+            line for line in udmp.splitlines() if not line.strip().lower().startswith("udmap_file"))))
+    with pytest.raises(ValueError, match="channel routing on"):
+        nl.map_hydro_nlist(nl.parse(udmp.replace("CHANRTSWCRT = 1", "CHANRTSWCRT = 0")))
+
+
 def test_unknown_key_is_refused():
     nl = _nl()
     text = _drop_nudging(_text()).replace("channel_option = 3", "channel_option = 2")
     with pytest.raises(ValueError, match="does not read"):
         nl.map_hydro_nlist(nl.parse(text.replace("UDMP_OPT = 0", "UDMP_OPT = 0\nSPEED_HACK = 1")))
+
+
+def test_diversions_file_is_a_wrf_481_key():
+    # WRF 4.8.1's read_rt_nlst reads diversions_file (config.F90 :633 there);
+    # 4.7.1's template is 4.8.1's byte for byte (sha256 72d1017f...)
+    nl = _nl()
+    text = _drop_nudging(_text()).replace("channel_option = 3", "channel_option = 2")
+    empty = text.replace("UDMP_OPT = 0", "UDMP_OPT = 0\ndiversions_file = \"\"")
+    with pytest.raises(ValueError, match="select version wrf_481"):
+        nl.map_hydro_nlist(nl.parse(empty), version="wrf_471")
+    cfg = nl.map_hydro_nlist(nl.parse(empty))                  # wrf_481 is the default
+    assert cfg.version == "wrf_481" and "diversions_file" not in cfg.io
+    assert nl.map_hydro_nlist(nl.parse(empty), version="wrf_481").version == "wrf_481"
+    assert nl.map_hydro_nlist(nl.parse(text)).version == "wrf_481"
+    assert nl.map_hydro_nlist(nl.parse(text), version="wrf_471").version == "wrf_471"
+    # a named file is HYDRO_ini's init_diversions input (woof_wrf_hydro.diversions)
+    named = empty.replace('diversions_file = ""', 'diversions_file = "diversions.nc"')
+    assert nl.map_hydro_nlist(nl.parse(named)).io["diversions_file"] == "diversions.nc"
+    with pytest.raises(ValueError, match="select version wrf_481"):
+        nl.map_hydro_nlist(nl.parse(named), version="wrf_471")
+    with pytest.raises(ValueError, match="one of"):
+        nl.map_hydro_nlist(nl.parse(text), version="wrf_480")
+
+
+def test_compound_channel_maps_for_reaches_and_stops_the_diffusive_wave():
+    nl = _nl()
+    text = _drop_nudging(_text()).replace("UDMP_OPT = 0", "UDMP_OPT = 0\ncompound_channel = .true.")
+    cfg = nl.map_hydro_nlist(nl.parse(text.replace("channel_option = 3", "channel_option = 2")))
+    assert cfg.compound_channel and cfg.channel_option == 2
+    with pytest.raises(ValueError, match="diffusive wave"):         # config.F90 :475-476
+        nl.map_hydro_nlist(nl.parse(text))
+
+
+@pytest.mark.parametrize("value,ok", [(0, True), (1, True), (2, False), (-1, False)])
+def test_imperv_adj_is_0_or_1(value, ok):
+    nl = _nl()
+    text = _drop_nudging(_text()).replace("UDMP_OPT = 0", f"UDMP_OPT = 0\nimperv_adj = {value}")
+    if ok:
+        assert nl.map_hydro_nlist(nl.parse(text)).imperv_adj == value
+    else:
+        with pytest.raises(ValueError, match="Invalid imperv_adj"):
+            nl.map_hydro_nlist(nl.parse(text))
 
 
 def _lakes(text, option):

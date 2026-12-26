@@ -85,6 +85,8 @@ _REMAPPED = 256
 ZAP_WARNING = "WARN  zap_snow_temperature: temperature out of bounds!"
 #: the opt-in correction of zap_small_areas' zap_snow area (column_v842.CORRECTIONS)
 ZAP_SNOW_AREA = "zap_snow_area"
+#: the correction of lateral_melt's heat flux to the ocean (column_v842.CORRECTIONS)
+LATERAL_MELT_HEAT = "lateral_melt_heat"
 
 #: the stop labels by the kernel's abort code
 STOP_LABELS = {
@@ -219,8 +221,25 @@ def _flags(configs: dict, state: "cv.ColumnState") -> int:
             configs["config_use_topo_meltponds"], configs["config_update_ocean_fluxes"],
             state.ktherm != 0,            # colpkg_init_thermo's heat_capacity
             cv.solves_zsal(configs),      # zsal_solve: the column package's solve_zsal
-            ZAP_SNOW_AREA in cv.corrections(configs))
+            ZAP_SNOW_AREA in cv.corrections(configs),
+            LATERAL_MELT_HEAT in cv.corrections(configs))
     return sum(int(bool(b)) << i for i, b in enumerate(bits))
+
+
+def status_summary(stops, counts, n_solve: int) -> tuple[int, list[int]]:
+    """One small device read for a column call's status: ``(first, sums)``, ``first`` the first cell whose
+    ``stops`` word is non-zero (``n_solve`` when none) and ``sums`` each of ``counts`` summed over the cells MPAS
+    reaches (up to ``first``, every cell when none stops).  The full arrays stay on the device."""
+    import cupy as cp
+
+    if not n_solve:
+        return n_solve, [0] * len(counts)
+    idx = cp.arange(n_solve, dtype=cp.int32)
+    first = cp.where(stops[:n_solve] != 0, idx, np.int32(n_solve)).min()
+    reached = idx <= cp.minimum(first, np.int32(n_solve - 1))
+    words = cp.stack([first.astype(cp.int64)]
+                     + [cp.where(reached, c[:n_solve], 0).astype(cp.int64).sum() for c in counts]).get()
+    return int(words[0]), [int(w) for w in words[1:]]
 
 
 @cv.runs_stage("itd_thermodynamics")
@@ -294,19 +313,18 @@ def itd_thermodynamics(pools: dict, configs: dict, state: "cv.ColumnState",
             _grid(max(n_solve * ncat * layers, 1)), (_BLOCK,),
             (dst, trcrn, np.int32(first - 1), np.int32(layers), np.int32(sub), np.int32(dst.shape[2]),
              np.int32(nt), np.int32(ncat), np.int32(n_solve)))
-    codes = cp.asnumpy(status)[:n_solve]
-    warnings = cp.asnumpy(nwarn)[:n_solve]
-    stops = codes & (_REMAPPED - 1)
-    bad = np.flatnonzero(stops)
-    last = int(bad[0]) if bad.size else n_solve - 1
+    stops = status & np.int32(_REMAPPED - 1)
+    first, (remapped, warnings) = status_summary(stops, [(status & np.int32(_REMAPPED)) != 0, nwarn], n_solve)
+    last = min(first, n_solve - 1)
     # MPAS returns at the first abort: the later cells keep their words
-    for array, saved in zip(written, before):
-        array[last + 1:n_solve] = saved[last + 1:]
-    if (codes[:last + 1] & _REMAPPED).any():
+    if first < n_solve:
+        for array, saved in zip(written, before):
+            array[last + 1:n_solve] = saved[last + 1:]
+    if remapped:
         limits[ncat] = 999.9
-    state.warnings = int(warnings[:last + 1].sum())
-    if not bad.size:
+    state.warnings = warnings
+    if first == n_solve:
         return 0, None, None
     cell = int(cp.asnumpy(pools["mesh"]["indexToCellID"][last:last + 1])[0])
     return (SEAICE_ERROR_COL_ITD_THERM, cell,
-            "column_itd_thermodynamics: " + STOP_LABELS[int(stops[last])])
+            "column_itd_thermodynamics: " + STOP_LABELS[int(cp.asnumpy(stops[last:last + 1])[0])])

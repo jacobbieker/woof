@@ -22,18 +22,25 @@ pub mod hull;
 pub mod icosa;
 pub mod ladder_snap;
 pub mod lloyd;
+pub mod multigrid;
 pub mod order;
+pub mod pinch;
+pub mod polish;
 pub mod profile;
+pub mod ramp;
 pub mod raster;
+pub mod refine_patch;
 pub mod regional;
 pub mod surgery;
+pub mod trisk_check;
 pub mod validate;
+pub mod windtest;
 
 use rayon::prelude::*;
 use serde::Serialize;
 
 use crate::error::{MpasError, MpasResult};
-pub use density::{MeshSpec, Region, Shape, TransitionField};
+pub use density::{DensityField, MeshSpec, Region, Shape, TransitionField};
 pub use raster::{RasterRegion, RasterReport};
 pub use footprint::{CARDS, Card};
 pub use derive::{MpasMesh, Rings};
@@ -42,6 +49,9 @@ pub use emit::{EmittedMesh, Provenance};
 pub use lloyd::LloydOptions;
 pub use validate::{Limits, MeshReport};
 pub use ladder_snap::{LadderSnap, RegionSnap};
+pub use multigrid::{MultigridOptions, MultigridReport};
+pub use pinch::{PinchOptions, PinchReport};
+pub use polish::{Geometry, PolishOptions, PolishReport};
 
 /// How the cell count was chosen.
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -96,6 +106,15 @@ pub enum Seeding {
         requested_cells: usize,
         delivered_cells: usize,
     },
+    /// Geometry version 2, graded requests: the same request at `1/4^K` of
+    /// the cells relaxed all the way, then every edge of the whole globe split
+    /// `K` times ([`multigrid`]). Doubling the whole globe adds no 5- or
+    /// 7-sided cell, so the mesh keeps only those of the small globe.
+    WholeGlobeDoubling {
+        report: MultigridReport,
+        requested_cells: usize,
+        delivered_cells: usize,
+    },
     /// The RETIRED variable-resolution arm: the density-biased golden-ratio
     /// lattice. Its dislocation quads relax to near-cocircular at
     /// equilibrium (the recorded v15.150.38857 failure class: 61 edges under
@@ -136,6 +155,35 @@ pub struct GenerateRequest {
     /// whole-sphere build every registered mesh was made with. See
     /// [`regional`].
     pub regional: Option<regional::RegionalWindow>,
+    /// Which geometry to build; see [`polish::Geometry`]. `V1` is the default
+    /// and writes the bytes it always wrote.
+    pub geometry: Geometry,
+    pub polish: PolishOptions,
+    pub multigrid: MultigridOptions,
+    /// Geometry 2 only: build under version 1's stepped field instead of the
+    /// ramp. A referee switch, to separate what the construction changes from
+    /// what the field changes.
+    pub v2_stepped_field: bool,
+    /// Geometry 2 only: seed the small globe from the thinned golden-ratio
+    /// lattice instead of the crystal. A referee switch.
+    pub v2_random_seed: bool,
+    /// Geometry 2 only: close the last obtuse triangles directly
+    /// ([`polish::finish_acute`]). On unless a measurement turns it off.
+    /// Geometry 2 only: how the spacing grows outside each region.
+    pub ramp: ramp::RampOptions,
+    pub v2_acute_finish: bool,
+    pub acute: polish::AcuteOptions,
+    /// Geometry 2 only: hand out a mesh that still has an obtuse triangle,
+    /// for measuring one. Off: geometry 2 refuses such a mesh.
+    pub v2_report_obtuse: bool,
+    /// The edge-ratio finish ([`pinch`]), on every geometry. On by default: a
+    /// mesh with an edge under `floor` is repaired, one without is the mesh it
+    /// always was, to the bit. `floor: 0.0` turns it off.
+    pub edge_ratio: PinchOptions,
+    /// The caller named the floor, so a mesh that still has an edge under it
+    /// is refused. Off: such a mesh is handed out (the emit gate's own 0.02
+    /// floor still holds) and the count and place are reported.
+    pub edge_ratio_required: bool,
 }
 
 impl Default for GenerateRequest {
@@ -159,6 +207,17 @@ impl Default for GenerateRequest {
             ),
             sizing_samples: 200_000,
             regional: None,
+            geometry: Geometry::V1,
+            polish: PolishOptions::default(),
+            multigrid: MultigridOptions::default(),
+            v2_stepped_field: false,
+            v2_random_seed: false,
+            ramp: ramp::RampOptions::default(),
+            v2_acute_finish: true,
+            acute: polish::AcuteOptions::default(),
+            v2_report_obtuse: false,
+            edge_ratio: PinchOptions::default(),
+            edge_ratio_required: false,
         }
     }
 }
@@ -206,6 +265,8 @@ pub struct Receipt {
     /// an ASYMPTOTE, so this is the number that says whether the request was
     /// met, and it is computed from the spec alone (before any relaxation) so
     /// a caller can refuse on it rather than discover it in a finished file.
+    /// It is read on the field the mesh is built under: geometry 2's ramp
+    /// when that ran, version 1's steps otherwise.
     pub region_attainment: Vec<density::RegionAttainment>,
     /// Delivered spacing over requested spacing, cell by cell. The request is
     /// a continuous field and an SCVT delivers it only approximately, so this
@@ -261,6 +322,18 @@ pub struct Receipt {
     /// move the bytes of every registered mesh.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub raster_regions: Vec<raster::RasterReport>,
+    /// Geometry version 2's finishing relaxation. OMITTED on version 1, for the
+    /// reason `triangulation` is: the receipt is stamped into the grid file,
+    /// and a version-1 file must stay the file it was.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finishing: Option<PolishReport>,
+    /// The smallest `dvEdge / dcEdge` before and after the edge-ratio finish,
+    /// and what the finish moved. Always in the side receipt. It is stamped
+    /// into the grid file only when the finish moved a cell
+    /// ([`provenance_json`]), so a mesh that met the floor by itself is the
+    /// file it was before the stage existed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edge_ratio: Option<PinchReport>,
     pub mesh: MeshReport,
     pub deliverable_boundary: String,
 }
@@ -282,6 +355,9 @@ pub struct RebuildReceipt {
     pub triangulation_seconds: f64,
     pub derive_seconds: f64,
     pub validate_seconds: f64,
+    /// The edge-ratio finish, where the caller asked this route for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edge_ratio: Option<PinchReport>,
     pub mesh: MeshReport,
     pub deliverable_boundary: String,
 }
@@ -305,6 +381,26 @@ pub fn rebuild(
     mesh_density: Vec<f64>,
     nominal_min_dc: f64,
     limits: Limits,
+    progress: impl FnMut(&str),
+) -> MpasResult<Rebuilt> {
+    rebuild_finished(cell_xyz, mesh_density, nominal_min_dc, limits, None, progress)
+}
+
+/// [`rebuild`], with the edge-ratio finish ([`pinch`]) run on the centres
+/// first where the caller asks for it.
+///
+/// This is how a mesh that already exists loses its pinched edges without
+/// being generated again: the cell count, the numbering and every centre away
+/// from a pinch stay what they were. The spacing the finish holds neighbouring
+/// centres to is the source mesh's own ([`pinch::OwnSpacing`]), and so is the
+/// layout its cells settle back to ([`PinchOptions::hold_rest`]), because a
+/// file of centres carries no request.
+pub fn rebuild_finished(
+    cell_xyz: Vec<V3>,
+    mesh_density: Vec<f64>,
+    nominal_min_dc: f64,
+    limits: Limits,
+    edge_ratio: Option<PinchOptions>,
     mut progress: impl FnMut(&str),
 ) -> MpasResult<Rebuilt> {
     if cell_xyz.len() != mesh_density.len() {
@@ -314,16 +410,32 @@ pub fn rebuild(
             mesh_density.len()
         )));
     }
-    let points = hull::to_unit_sphere(&cell_xyz)?;
+    let mut points = hull::to_unit_sphere(&cell_xyz)?;
 
     let t0 = std::time::Instant::now();
-    let rings = hull::delaunay_rings(&points)?;
+    let mut rings = hull::delaunay_rings(&points)?;
     let triangulation_seconds = t0.elapsed().as_secs_f64();
     progress(&format!(
         "TRIANGULATED\t{}\t{:.2}",
         points.len(),
         triangulation_seconds
     ));
+
+    let edge_ratio = match edge_ratio {
+        Some(opts) => {
+            let own = pinch::OwnSpacing::of(&points, &rings);
+            let opts = PinchOptions { hold_rest: true, ..opts };
+            let (new_rings, report) =
+                pinch::finish_edge_ratio(&mut points, &rings, &own, &opts, &mut progress)?;
+            if let Some(r) = new_rings {
+                rings = r;
+            }
+            progress(&report.progress_line());
+            report.refuse_if_short()?;
+            Some(report)
+        }
+        None => None,
+    };
 
     let t1 = std::time::Instant::now();
     let mesh = MpasMesh::derive(points, mesh_density, &rings, nominal_min_dc)?;
@@ -359,6 +471,7 @@ pub fn rebuild(
         triangulation_seconds,
         derive_seconds,
         validate_seconds,
+        edge_ratio,
         mesh: report,
         deliverable_boundary:
             "grid file only; running this mesh also needs a matching static file (terrain, land use, soil, nVertLevels=55, nSoilLevels=4, FP32-bit-exact nominalMinDc)"
@@ -383,7 +496,23 @@ pub fn generate(
     // `fitted_to`, because a uniform rescale leaves every ratio alone and so
     // leaves a snapped spec snapped. See `mesh::ladder_snap` for the two
     // measured misses this prevents.
-    let (spec_on_ladder, ladder_snap) = ladder_snap::snap_to_ladder(&request.spec);
+    // Geometry 2 has no ladder: its ramp takes any ratio of spacings, so a
+    // request under it is built at the spacings written (a 15 km background
+    // under a 3 km core, a 1 km core inside a 3 km zone).
+    let (spec_on_ladder, ladder_snap) = if request.geometry == Geometry::V2 && !request.v2_stepped_field {
+        (
+            request.spec.clone(),
+            LadderSnap {
+                background_km: request.spec.background_km,
+                regions: Vec::new(),
+                rasters: Vec::new(),
+                moved: false,
+                exact_background_km: None,
+            },
+        )
+    } else {
+        ladder_snap::snap_to_ladder(&request.spec)
+    };
     for line in ladder_snap.progress_lines() {
         progress(&line);
     }
@@ -425,7 +554,17 @@ pub fn generate(
             "--fit-spacing rescales the spec against a whole-sphere lattice count, which cannot see a regional window's zone; size a windowed request with --cells or the spec's own spacings".to_string(),
         ));
     }
-    let (spec, scale) = if request.fit_spacing {
+    // GEOMETRY 2 IS FITTED UNDER ITS OWN RAMP. Fitted by version 1's count,
+    // the spec came out finer than the cells could carry: the ramp needs more
+    // cells than the steps for the same spacings, so the mesh was built at the
+    // budget's count and every spacing landed coarser than the receipt's spec
+    // (mesh-check's item 7). Version 1 is fitted as it always was.
+    let v2_ramp = request.geometry == Geometry::V2 && !request.spec.regions.is_empty() && !request.v2_stepped_field;
+    let (spec, scale) = if request.fit_spacing && v2_ramp {
+        request.spec.fitted_to_count(target, |s| {
+            density::predicted_cells_of(&ramp::RampField::from_spec_with(s, request.ramp), request.sizing_samples)
+        })?
+    } else if request.fit_spacing {
         request.spec.fitted_to(target, request.sizing_samples)?
     } else {
         (request.spec.clone(), 1.0)
@@ -487,8 +626,36 @@ pub fn generate(
             "--regional-window needs a graded spec: a uniform request refines nowhere, so a window would freeze part of the sphere at the very spacing the rest is relaxed to and save nothing. Give --spec with refinement regions inside the window".to_string(),
         ));
     }
+    // The fork's regional window and density rasters are built by the hierarchical ladder (geometry 1);
+    // geometry 2's ramp reads the spec's analytic regions only, so either would be silently dropped.
+    if request.geometry == Geometry::V2 && request.regional.is_some() {
+        return Err(MpasError::Refusal(
+            "--regional-window is built by the geometry-1 ladder; it cannot be combined with --geometry 2".to_string(),
+        ));
+    }
+    if request.geometry == Geometry::V2 && !request.spec.rasters.is_empty() {
+        return Err(MpasError::Refusal(
+            "a density raster is built by the geometry-1 ladder; it cannot be combined with --geometry 2".to_string(),
+        ));
+    }
     let mut regional_outcome: Option<hierarchy::RegionalOutcome> = None;
-    let (points, outcome, seeding, graded_levels) = if uniform {
+    let mut finishing: Option<PolishReport> = None;
+    let mut v2_sizing: Option<(usize, f64)> = None;
+    // The field the mesh is built and measured under. Version 1's is the
+    // spec's own prepared field, the same arithmetic it always was.
+    let grading = if request.geometry == Geometry::V2 && !uniform && !request.v2_stepped_field {
+        ramp::Grading::Ramp(ramp::RampField::from_spec_with(&spec, request.ramp))
+    } else {
+        ramp::Grading::Steps(spec.prepared())
+    };
+    if let ramp::Grading::Ramp(f) = &grading {
+        let r = f.report();
+        progress(&format!(
+            "RAMP\t{}\t{}\t{}\t{}",
+            r.shape, r.widths_per_doubling, r.regions_asked, r.ladder_rings_replaced
+        ));
+    }
+    let (mut points, mut outcome, seeding, graded_levels) = if uniform {
         let ceiling = matches!(sizing, Sizing::DeviceBudget);
         let choice = icosa::snap_cells(target, ceiling)?;
         let mut pts = crate::mesh::profile::timed(
@@ -517,6 +684,134 @@ pub fn generate(
             outcome.max_delta_over_h,
             outcome.wall_seconds
         ));
+        (pts, outcome, seeding, Vec::new())
+    } else if request.geometry == Geometry::V2 {
+        let started = std::time::Instant::now();
+        let n = match sizing {
+            Sizing::FromSpacing => multigrid::predicted(&grading, request.sizing_samples),
+            // A device budget is a ceiling, not a target. THE BREAKAGE THIS
+            // PREVENTS, MEASURED (2026-11-18, mesh-check, through the regional
+            // door with `--card 16gb`): version 2 built exactly the card's
+            // 127,051 cells whatever was asked. A 3 km region whose ramp needs
+            // 164,567 came out at 3.40 km with its 12 km rim at 7.5 km, and a
+            // 30 km region that needs 58,066 came out at 20.5 km, both with
+            // `spec_scale_applied: 1.0` in the receipt. The refusal above
+            // counts version 1's stepped field, which needs fewer cells for
+            // the same spacings, so it let both through.
+            Sizing::DeviceBudget if !request.fit_spacing => {
+                let need = multigrid::predicted(&grading, request.sizing_samples);
+                if need as f64 > target as f64 * 1.02 {
+                    return Err(MpasError::Refusal(format!(
+                        "geometry 2 grades these spacings with a continuous ramp, which needs about {need} cells, but the device budget holds {target}. Generating {target} cells would deliver a mesh {:.2}x coarser than asked for everywhere without saying so. Pass --fit-spacing to rescale every spacing by one factor and keep the ratios between them, shrink the fine zone, or raise the budget",
+                        (need as f64 / target as f64).sqrt()
+                    )));
+                }
+                need
+            }
+            // Fitted under the ramp: the count of the fitted field, at or
+            // under the target, is the count the dry run prints.
+            _ if request.fit_spacing => multigrid::predicted(&grading, request.sizing_samples),
+            _ => target,
+        };
+        v2_sizing = Some((n, n as f64));
+        let anchor = if request.v2_random_seed {
+            None
+        } else {
+            spec.regions
+                .iter()
+                .min_by(|a, b| a.spacing_km.total_cmp(&b.spacing_km))
+                .map(|r| multigrid::Anchor {
+                    centre: r.shape.interior_point(),
+                    finest_m: spec.finest_km() * 1000.0,
+                })
+        };
+        let (mut pts, _rings, mg) =
+            multigrid::generate(&grading, anchor, n, &request.multigrid, &mut progress)?;
+        // The few near-cocircular quads the doubled defects leave are drained
+        // by the same count-changing surgery the ladder uses, once, on the
+        // finished mesh.
+        let census_before = polish::triangle_census(&pts, &_rings);
+        let (q_before, _) = surgery::min_dv_over_dc(&pts, &_rings);
+        // The last obtuse triangles are closed directly, before the drain: a
+        // mesh with no angle over the flag has no short edge for it to find.
+        let mut acute = if request.v2_acute_finish {
+            let (_r, a) = polish::finish_acute(&mut pts, &grading, &request.acute, &mut progress)?;
+            Some(a)
+        } else {
+            None
+        };
+        let t_drain = std::time::Instant::now();
+        let drift = (pts.len() / 200).max(64);
+        let (mut rings, ledger) = surgery::drain_with_retry(
+            &mut pts,
+            &grading,
+            &surgery::SurgeryOptions {
+                triangulation: request.lloyd.triangulation,
+                ..surgery::SurgeryOptions::default()
+            },
+            drift,
+        )?;
+        // A drain that changed the point set is followed by the finish again.
+        if request.v2_acute_finish && !ledger.ops.is_empty() {
+            let (r, a) = polish::finish_acute(&mut pts, &grading, &request.acute, &mut progress)?;
+            rings = r;
+            acute = Some(a);
+        }
+        let census_after = polish::triangle_census(&pts, &rings);
+        progress(&format!(
+            "DRAINED	{}	{}	{:.4e}	{}	{:.3}	{}	{:.2}",
+            ledger.rounds,
+            ledger.ops.len(),
+            ledger.min_q_after,
+            census_after.obtuse_triangles,
+            census_after.max_angle_deg,
+            multigrid::non_hexagons(&rings),
+            t_drain.elapsed().as_secs_f64()
+        ));
+        let last = mg.levels.last();
+        let fin = PolishReport {
+            geometry: Geometry::V2.number(),
+            sweeps: 0,
+            before: census_before,
+            after: census_after,
+            mean_delta_over_h_before: last.map_or(f64::NAN, |l| l.mean_delta_over_h),
+            mean_delta_over_h_after: last.map_or(f64::NAN, |l| l.mean_delta_over_h),
+            max_delta_over_h_after: 0.0,
+            min_dv_over_dc_before: q_before,
+            min_dv_over_dc_after: ledger.min_q_after,
+            polish_seconds: t_drain.elapsed().as_secs_f64(),
+            acute,
+            ramp: match &grading {
+                ramp::Grading::Ramp(f) => Some(f.report()),
+                ramp::Grading::Steps(_) => None,
+            },
+        };
+        let (q, edge) = surgery::min_dv_over_dc(&pts, &rings);
+        let outcome = lloyd::LloydOutcome {
+            sweeps: mg.levels.iter().map(|l| l.sweeps).sum::<usize>() + fin.sweeps,
+            max_delta_over_h: fin.max_delta_over_h_after,
+            mean_delta_over_h: fin.mean_delta_over_h_after,
+            history: Vec::new(),
+            min_dv_over_dc_trajectory: vec![q],
+            min_dv_over_dc: q,
+            min_dv_over_dc_edge: edge,
+            wall_seconds: started.elapsed().as_secs_f64(),
+            eased_to_plain_at: None,
+            rings,
+        };
+        progress(&format!(
+            "RELAXED\t{}\t{:.4e}\t{:.4e}\t{:.2}",
+            outcome.sweeps,
+            outcome.mean_delta_over_h,
+            outcome.max_delta_over_h,
+            outcome.wall_seconds
+        ));
+        let seeding = Seeding::WholeGlobeDoubling {
+            requested_cells: n,
+            delivered_cells: pts.len(),
+            report: mg,
+        };
+        finishing = Some(fin);
         (pts, outcome, seeding, Vec::new())
     } else {
         let (pts, _rings, outcome, choice, reports, regional) = hierarchy::generate_graded_regional(
@@ -552,6 +847,37 @@ pub fn generate(
         (pts, outcome, seeding, reports)
     };
 
+    // --- no pinched edge leaves the generator --------------------------------
+    //
+    // Last, because every stage before it moves cell centres, and before the
+    // numbering, which follows where the centres end up. See `mesh::pinch`.
+    let edge_ratio = if request.edge_ratio.floor > 0.0 {
+        let mut opts = request.edge_ratio;
+        if request.geometry == Geometry::V2 && !uniform && request.v2_acute_finish {
+            opts.acute = Some((request.acute.flag_deg, request.acute.goal_deg));
+            opts.edge_floor = request.acute.edge_floor;
+        }
+        let (rings, report) = crate::mesh::profile::timed(
+            &crate::mesh::profile::PINCH,
+            points.len() as u64,
+            || pinch::finish_edge_ratio(&mut points, &outcome.rings, &grading, &opts, &mut progress),
+        )?;
+        if let Some(rings) = rings {
+            let (q, edge) = surgery::min_dv_over_dc(&points, &rings);
+            outcome.rings = rings;
+            outcome.min_dv_over_dc = q;
+            outcome.min_dv_over_dc_edge = edge;
+            outcome.min_dv_over_dc_trajectory.push(q);
+        }
+        progress(&report.progress_line());
+        if request.edge_ratio_required {
+            report.refuse_if_short()?;
+        }
+        Some(report)
+    } else {
+        None
+    };
+
     // --- the memory order the file is numbered in ----------------------------
     //
     // The ladder appends each level's insertions after the cells before it,
@@ -566,7 +892,8 @@ pub fn generate(
     drop(numbering);
 
     // --- every field, then the gate -----------------------------------------
-    let prepared = spec.prepared();
+    let (target, predicted) = v2_sizing.unwrap_or((target, predicted));
+    let prepared = grading;
     let mesh_density: Vec<f64> = crate::mesh::profile::timed(
         &crate::mesh::profile::DENSITY,
         points.len() as u64,
@@ -603,6 +930,25 @@ pub fn generate(
         report.well_centredness.non_crossing_dual_edges,
         report.well_centredness.max_delaunay_angle_deg
     ));
+
+    // GEOMETRY 2'S GATE. What it prevents: an obtuse triangle puts a cell
+    // corner outside the triangle that owns it, so the edge between two cell
+    // centres no longer crosses the cell edge it belongs to, which is what the
+    // C-grid's vorticity and kinetic-energy averages assume; the model prints
+    // those cells in vertical velocity (2.6 to 3.2 times the grid-scale noise
+    // beside them, measured 2026-11-18). Version 1 is not gated: every mesh it
+    // made has them, and its output does not move.
+    if request.geometry == Geometry::V2
+        && !request.v2_report_obtuse
+        && report.well_centredness.obtuse_triangles > 0
+    {
+        return Err(MpasError::Refusal(format!(
+            "this mesh has {} obtuse triangle(s) (worst angle {:.1} degrees) of {} after the finishing stage, and geometry 2 does not hand out a mesh with one: a cell corner would lie outside the triangle that owns it. Nothing was written. A gentler ramp (more cells per ring) or a larger --finish-rounds usually clears it; --obtuse report writes the mesh anyway, for measuring it",
+            report.well_centredness.obtuse_triangles,
+            report.well_centredness.max_delaunay_angle_deg,
+            mesh.n_vertices
+        )));
+    }
 
     // Delivered against requested, cell by cell.
     let delivered = mesh.spacing_m();
@@ -670,7 +1016,14 @@ pub fn generate(
         gradient_probe_points: gradient.probe_points,
         gradient_probe_coverage: gradient.coverage.as_receipt_word().to_string(),
         published_reference_gradient_percent_per_cell: 1.53,
-        region_attainment: spec.region_attainment(200_000),
+        // Read on the field this mesh was built under: geometry 2's ramp
+        // when it ran, version 1's steps otherwise (the same call as before).
+        region_attainment: match &prepared {
+            ramp::Grading::Ramp(_) => {
+                spec.region_attainment_under(200_000, |s| ramp::RampField::from_spec_with(s, request.ramp))
+            }
+            ramp::Grading::Steps(_) => spec.region_attainment(200_000),
+        },
         delivered_over_requested_median: at(0.50),
         delivered_over_requested_p05: at(0.05),
         delivered_over_requested_p95: at(0.95),
@@ -690,6 +1043,8 @@ pub fn generate(
         regional_window,
         ladder_snap,
         raster_regions,
+        finishing,
+        edge_ratio,
         mesh: report,
         deliverable_boundary:
             "grid file only; running this mesh also needs a matching static file (terrain, land use, soil, nVertLevels=55, nSoilLevels=4, FP32-bit-exact nominalMinDc)"
@@ -727,6 +1082,16 @@ pub fn provenance_json<T: Serialize>(receipt: &T) -> Result<String, serde_json::
     // the only thing that made the two arms' bytes differ.
     if let serde_json::Value::Object(map) = &mut value {
         map.remove("triangulation");
+        // A finish that moved nothing changed no word of the mesh, so it says
+        // nothing in the file: the side receipt carries its reading.
+        let moved = map
+            .get("edge_ratio")
+            .and_then(|r| r.get("cells_moved"))
+            .and_then(|n| n.as_u64())
+            .unwrap_or(0);
+        if moved == 0 {
+            map.remove("edge_ratio");
+        }
     }
     serde_json::to_string(&value)
 }

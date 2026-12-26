@@ -1471,7 +1471,7 @@ fn compute_prepared_windowed_products(
 
         for (index, &product) in planned_products.iter().enumerate() {
             pending.push_back(
-                scope.spawn(move || -> Result<WindowedComputeOutcome, io::Error> {
+                rustwx_render::threads::spawn_scoped(scope, move || -> Result<WindowedComputeOutcome, io::Error> {
                     let computed = if product.is_qpf() {
                         compute_qpf_product(product, forecast_hour, grid, apcp_by_hour)
                     } else if product.is_wind10m() {
@@ -1532,9 +1532,9 @@ pub(crate) fn run_hrrr_windowed_batch_from_prepared(
     run_hrrr_windowed_batch_from_prepared_with_total_start(request, prepared, Instant::now())
 }
 
-/// One windowed product grid computed outside this module (by the rw-store
+/// One windowed product grid computed outside this module — by the rw-store
 /// windowed lane, which mirrors this lane's window semantics over stored
-/// per-hour fields) ready to render through the windowed lane's own render
+/// per-hour fields — ready to render through the windowed lane's own render
 /// path. `values` are full-grid row-major display values already in the
 /// product's display units (`units`); `hours_used`/`window_hours`/`strategy`
 /// feed the same metadata the GRIB kernels emit (the subtitle hour label and
@@ -1555,7 +1555,7 @@ pub struct StoreWindowedGrid {
 /// Render windowed product grids computed from the store through the EXACT
 /// render half of the GRIB windowed batch (`run_hrrr_windowed_batch_from_prepared`:
 /// same domain crop, projected map, per-product scales/titles/subtitles,
-/// place-label overlay, and PNG save). No fetch, no decode, no compute:
+/// place-label overlay, and PNG save). No fetch, no decode, no compute —
 /// the grids already exist; the prepared batch is assembled directly with
 /// zeroed fetch/decode timing.
 pub fn render_windowed_products_from_store_grids(
@@ -1728,7 +1728,7 @@ fn run_hrrr_windowed_batch_from_prepared_with_total_start(
 
         for (index, prepared_product) in prepared_products.iter().enumerate() {
             pending.push_back(
-                scope.spawn(move || -> Result<WindowedProductOutcome, io::Error> {
+                rustwx_render::threads::spawn_scoped(scope, move || -> Result<WindowedProductOutcome, io::Error> {
                     let product = prepared_product.product;
                     let computed = cropped_windowed_field_for_domain(
                         &prepared_product.computed,
@@ -1770,6 +1770,8 @@ fn run_hrrr_windowed_batch_from_prepared_with_total_start(
                         )
                         .map_err(thread_windowed_error)?;
                     }
+                    // The user's own scale for this product, if one was set (plot_design::apply_user_scale).
+                    crate::plot_design::apply_user_scale(product.slug(), &mut render_request);
                     let save_timing = save_png_profile_with_options(
                         &render_request,
                         &output_path,
@@ -2030,6 +2032,7 @@ fn build_windowed_render_request(
     });
     render_request.projected_lines = projected.lines.clone();
     render_request.projected_polygons = projected.polygons.clone();
+    render_request.projected_place_labels.extend(projected.labels.iter().cloned());
     // gpuwm divergence (VENDOR.md): a regular lat/lon grid draws through
     // the map's inverse raster, as the direct lane's panel beside it does.
     // Without it a global field's contour bands closed across the whole

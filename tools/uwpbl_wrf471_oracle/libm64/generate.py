@@ -58,7 +58,8 @@ def fuse(s,name):
   s=s.replace('elo = y * lo + fma (y, hi, -ehi);','elo = fma(y,lo,fma(y,hi,-ehi));')
  return s
 pieces=[]
-for name in ['exp','log','pow','cos','acos']:
+# NAMES=asin (assemble_asin.py) generates cr_asin_flt64.cuh's namespace alone
+for name in (__import__('os').environ.get('NAMES') or 'exp,log,pow,cos,acos').split(','):
  s=strip((up/(name+'.c')).read_text())
  if name in ['exp','log','pow']:
   s=fuse(s,name)
@@ -118,5 +119,5 @@ for name in ['exp','log','pow','cos','acos']:
  p=re.sub(r'\bstatic inline\s+', '__device__ __forceinline__ ',p)
  p=re.sub(r'\bstatic\s*\n(?=double)', '__device__ ',p)
  pieces.append('namespace g64_'+name+' {\n'+p+'\n}\n')
-(root/'generated.inc').write_text('\n'.join(pieces))
+(root/('generated.inc' if not __import__('os').environ.get('NAMES') else 'generated-'+__import__('os').environ['NAMES'].replace(',','-')+'.inc')).write_text('\n'.join(pieces))
 print('generated',sum(map(len,pieces)))

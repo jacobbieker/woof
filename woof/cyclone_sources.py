@@ -1,8 +1,22 @@
 """Source contracts shared by cyclone configuration and selection clients."""
 from __future__ import annotations
 
+import contextvars
 from datetime import datetime
 import math
+
+#: ``cyclone-setup --earth2-ic-source``: the Earth-2 analysis an Earth-2
+#: forecast source starts from.  Set for one setup by
+#: :func:`woof.cyclone_setup.main`; it admits a minute cycle on that source
+#: (:func:`woof.fetch.parse_cycle`) everywhere the setup reads its cycle,
+#: and is written as ``[fetch].earth2_ic_source``.  None for every other setup.
+EARTH2_IC_SOURCE: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "cyclone_earth2_ic_source", default=None)
+
+
+def cycle_stamp(moment: datetime) -> str:
+    """``YYYYMMDDHH``, and ``YYYYMMDDHHMM`` for a minute cycle (an Earth-2 forecast from an analysis)."""
+    return f"{moment:%Y%m%d%H%M}" if moment.minute else f"{moment:%Y%m%d%H}"
 
 
 def source_ids() -> tuple[str, ...]:
@@ -82,9 +96,12 @@ def resolve_cycle(raw: str, *, source: str, latest: bool = False) -> datetime:
             "that map's exact cycle")
     if len(text) == 10 and text.isdecimal():
         text = datetime.strptime(text, "%Y%m%d%H").strftime("%Y-%m-%dT%H")
-    moment = dw._resolve_cycle(text, source=adapter.source_id, hours=0)
+    ic_source = EARTH2_IC_SOURCE.get()
+    moment = dw._resolve_cycle(text, source=adapter.source_id, hours=0,
+                               **({"ic_source": ic_source} if ic_source else {}))
+    # parse_cycle returned a minute only for an Earth-2 forecast from an Earth-2 analysis IC.
     grid = cycle_grid_for(adapter.source_id)
-    if grid is not None and (moment.hour not in grid.hours or moment.minute
+    if grid is not None and (moment.hour not in grid.hours or (moment.minute and ic_source is None)
                              or moment.second or moment.microsecond):
         hours = "/".join(f"{hour:02d}" for hour in grid.hours)
         raise ValueError(
@@ -163,6 +180,17 @@ def resolve_start_hour(start_hour, *, source: str, moment: datetime,
             "forecast leads (its registry row declares max_forecast_hour = 0), "
             "so every time in it is an analysis at its own valid time and there "
             "is no lead to begin at; name the time you want with --cycle")
+    if start_hour == 0:
+        # A route that publishes no f000 (the GEFSv12 reforecast,
+        # first_lead = 3) opens at its first published lead, as a bare
+        # [fetch] table of it does (woof.fetch.validate_fetch_hints); the
+        # plan states the lead it begins at.  Asking f000 refused every
+        # setup of such a source, with a remedy naming flags this door
+        # does not take.
+        from woof.fetch_routes import route_for, route_ids
+
+        if adapter.source_id in route_ids():
+            start_hour = route_for(adapter.source_id).first_lead
     horizon = forecast_horizon(adapter.source_id, moment)
     if horizon is not None and start_hour + hours > horizon:
         # The lead AND the window, against the horizon this cycle declares:
@@ -246,9 +274,13 @@ def fetch_hints(*, source: str, moment: datetime, hours: int,
     refusal = dw.source_coverage_refusal(projection, *dims, source=source, root_dx_m=dx_m)
     if refusal:
         raise ValueError(refusal + "; covering sources: " + global_alternatives())
-    hints = {"source": source, "cycle": moment.strftime("%Y-%m-%dT%H"),
-             "hours": rounded, "out": f"data/{source}-cyclone-{moment:%Y%m%d%H}"}
+    from woof.fetch import cycle_text
+    hints = {"source": source, "cycle": cycle_text(moment),
+             "hours": rounded, "out": f"data/{source}-cyclone-{cycle_stamp(moment)}"}
     hints.update(owned_hints)
+    if EARTH2_IC_SOURCE.get() is not None and moment.minute:
+        # Only a minute cycle needs it; a whole-hour table stays as it always was.
+        hints["earth2_ic_source"] = EARTH2_IC_SOURCE.get()
     if cadence is not None and not adapter.acquisition_owner:
         hints["cadence"] = cadence
     if start_hour:

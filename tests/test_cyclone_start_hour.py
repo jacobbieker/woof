@@ -57,8 +57,8 @@ def test_every_lead_publishing_source_begins_at_the_lead_it_is_given(source):
         lead = min(step * 2, adapter.max_forecast_hour - step)
         if lead <= 0:
             pytest.skip(f"{source} publishes no lead beyond one forcing interval")
-        # CYCLE, or the cycle at its hour inside the source's own
-        # publication era (an archive row, a product that began later).
+        # A route with dated eras (the GEFS v11 archives end in 2020) is asked
+        # about a cycle it publishes, at the walk cycle's hour.
         cycle = cycle_for(source, CYCLE)
         moment = datetime.strptime(cycle, "%Y%m%d%H")
         if not holds_the_preset_root(source):

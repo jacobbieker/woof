@@ -125,10 +125,14 @@ def run_kernel(form: str, profiles: np.ndarray, ht: np.ndarray, dur: np.ndarray,
     _, n, nz = profiles.shape
     columns = [cp.asarray(np.ascontiguousarray(profiles[v].T)) for v in range(11)]
     outputs = [cp.zeros(n, dtype=cp.float32) for _ in range(9)]
+    from woof.core.hail import HAILCAST_BLOCK, hailcast_threads, workspace_shape
+    # the upstream 1.2.0 stone models keep their level arrays in a global
+    # workspace, one slice per launched thread (woof.core.hail.launch_hailcast)
+    workspace = cp.zeros(workspace_shape(nz, n), dtype=cp.float32)
     _kernel(form, divisor)(
-        ((n + 31) // 32,), (32,),
+        (hailcast_threads(n) // HAILCAST_BLOCK,), (HAILCAST_BLOCK,),
         (*columns, cp.asarray(ht), cp.asarray(dur), *outputs,
-         np.int32(n), np.int32(1), np.int32(nz)))
+         np.int32(n), np.int32(1), np.int32(nz), workspace))
     return np.stack([cp.asnumpy(o) for o in outputs[:5]], 1)
 
 

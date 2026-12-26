@@ -53,7 +53,7 @@ have other caches and are not touched.
 """
 from __future__ import annotations
 
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 import numpy as np
 
@@ -67,23 +67,54 @@ START, MID, END = 0, 1, 2
 # arithmetic on the other side cannot overdraw it
 _RESERVE_MARGIN = 1.0 - 2.0 ** -20
 
-_SOURCE = CUDA_FTZ_HELPERS + r"""
-/* The interface statistics: counts (LTS_COUNT) and per-tracer FP64 sums
-   (LTS_SUM) that only the receipt reads.  Metal has no 64-bit atomic add
-   (woof/backend/metal/prelude.h): there a count is the low 32-bit word's
-   atomic plus its carry into the high word, the same integer, and a sum is
-   added into the thread's own element of a per-element buffer the host
-   zeroes before the launch and sums per tracer after it (ScalarInterfaces.run),
-   so its order is fixed where CUDA's atomics leave it to the schedule. */
+# Keep the physical arrays and the cumulative FP64 counters separate. A block
+# contributes one partial for exactly one tracer. Even an all-zero block writes
+# its slot. A second launch on the same stream visits the slots in a fixed order.
+_AMOUNT_SOURCE = r"""
+#define LTS_TRACER_LOOP(count) \
+    for (long long element = (long long)blockIdx.y * (count) + (long long)blockDim.x * blockIdx.x + threadIdx.x; \
+         element < ((long long)blockIdx.y + 1) * (count); element += (long long)gridDim.x * blockDim.x)
+
+__device__ __forceinline__ void lts_partial(double *partials, double value)
+{
+    __shared__ double work[256];
+    const int lane = threadIdx.x;
+    work[lane] = value;
+    __syncthreads();
+    for (int stride = blockDim.x / 2; stride; stride /= 2) {
+        if (lane < stride) work[lane] += work[lane + stride];
+        __syncthreads();
+    }
+    if (!lane) partials[blockIdx.y * gridDim.x + blockIdx.x] = work[0];
+}
+
+extern "C" __global__ void lts_commit_amount(
+    int blocks, int width, int column, const double *partials, double *totals)
+{
+    const int tracer = blockIdx.x;
+    double sum = 0.0, correction = 0.0;
+    for (int b = 0; b < blocks; ++b) {
+        const double x = partials[tracer * blocks + b];
+        const double next = sum + x;
+        correction += (fabs(sum) >= fabs(x)) ? (sum - next) + x : (x - next) + sum;
+        sum = next;
+    }
+    totals[tracer * width + column] += sum + correction;
+}
+"""
+
+# Interface counts.  Metal has no 64-bit atomic add (woof/backend/metal/prelude.h): there a count is the low
+# 32-bit word's atomic plus its carry into the high word, the same integer (fork: Metal runs the LTS receipt).
+_COUNT_SOURCE = r"""
 #ifdef __WOOF_METAL__
 #define LTS_COUNT(p) do { unsigned int *lts_word_ = (unsigned int *)(p); \
     if (atomicAdd(lts_word_, 1u) == 0xFFFFFFFFu) atomicAdd(lts_word_ + 1, 1u); } while (0)
-#define LTS_SUM(sums, slot, value) ((sums)[element] += (value))
 #else
 #define LTS_COUNT(p) atomicAdd((p), 1ULL)
-#define LTS_SUM(sums, slot, value) atomicAdd(&(sums)[slot], (value))
 #endif
+"""
 
+_SOURCE = CUDA_FTZ_HELPERS + _COUNT_SOURCE + _AMOUNT_SOURCE + r"""
 #define LTS_LOOP(total) \
     for (long long element = (long long)blockDim.x * blockIdx.x + threadIdx.x; \
          element < (long long)(total); element += (long long)gridDim.x * blockDim.x)
@@ -192,7 +223,8 @@ extern "C" __global__ void lts_donor_guard(
     float *upwind, float *residual, float *mass, float *vertical_residual,
     unsigned long long *stats, double *amounts)
 {
-    LTS_LOOP((long long)ntr * n) {
+    double subtotal = 0.0;
+    LTS_TRACER_LOOP((long long)n) {
         const int row = (int)(element % n);
         const long long tracer = element / n;
         const int c = cell[row];
@@ -232,7 +264,7 @@ extern "C" __global__ void lts_donor_guard(
             if (outflow <= 0.0) continue;
             LTS_COUNT(&stats[0]);
             const double keep = reduce < outflow ? (outflow - reduce) / outflow : 0.0;
-            LTS_SUM(amounts, 3 * tracer + 2, (1.0 - keep) * outflow / inverse_area);
+            subtotal += (1.0 - keep) * outflow / inverse_area;
             const float scale = (float)keep;
             for (int s = 0; s < count; ++s) {
                 const int edge = edges_on_cell[c * max_edges + s];
@@ -257,6 +289,7 @@ extern "C" __global__ void lts_donor_guard(
             }
         }
     }
+    lts_partial(amounts, subtotal);
 }
 
 /* Fine side, one thread per (tracer, level, coarse interface column): what
@@ -276,7 +309,8 @@ extern "C" __global__ void lts_reserve_cap(
     const double *content_start, const double *air_start, const double *reg_mass,
     float *upwind, float *residual, float *hold, unsigned long long *stats, double *amounts)
 {
-    LTS_LOOP((long long)ntr * nlev * n) {
+    double subtotal = 0.0;
+    LTS_TRACER_LOOP((long long)nlev * n) {
         const int row = (int)(element % n);
         const long long tk = element / n;
         const long long k = tk % nlev;
@@ -311,8 +345,7 @@ extern "C" __global__ void lts_reserve_cap(
             LTS_COUNT(&stats[3]);
         }
         if (keep_high < 1.0)
-            LTS_SUM(amounts, 3 * (tk / nlev) + 1,
-                      (1.0 - keep_low) * low + (1.0 - keep_high) * high);
+            subtotal += (1.0 - keep_low) * low + (1.0 - keep_high) * high;
         for (int w = 0; w < width; ++w) {
             const double c = coef[row * width + w];
             if (c == 0.0) continue;
@@ -326,6 +359,7 @@ extern "C" __global__ void lts_reserve_cap(
             hold[tk * nslots + s] = upwind[qe];
         }
     }
+    lts_partial(amounts, subtotal);
 }
 
 /* Fine side, after the limiter: the accepted packet of every interface edge
@@ -338,7 +372,8 @@ extern "C" __global__ void lts_packet_capture(
     const float *hold, const float *residual, double *reg_scalar, double *reserve,
     double *amounts)
 {
-    LTS_LOOP((long long)ntr * nlev * n) {
+    double subtotal = 0.0;
+    LTS_TRACER_LOOP((long long)nlev * n) {
         const int row = (int)(element % n);
         const long long tk = element / n;
         double net = 0.0, moved = 0.0;
@@ -353,8 +388,9 @@ extern "C" __global__ void lts_packet_capture(
             moved += fabs(packet);
         }
         reserve[tk * n + row] -= net;
-        if (moved != 0.0) LTS_SUM(amounts, 3 * (tk / nlev), moved);
+        if (moved != 0.0) subtotal += moved;
     }
+    lts_partial(amounts, subtotal);
 }
 
 /* A coarse interface column's reserve at its accepted state: area * rho * q,
@@ -395,7 +431,8 @@ extern "C" __global__ void lts_clamp_audit(
     const float *horizontal_residual, const float *vertical_residual, const float *mass,
     const double *weight, double *created, unsigned long long *count)
 {
-    LTS_LOOP((long long)ntr * nlev * nowned) {
+    double subtotal = 0.0;
+    LTS_TRACER_LOOP((long long)nlev * nowned) {
         const int cell = (int)(element % nowned);
         const long long tk = element / nowned;
         const int k = (int)(tk % nlev);
@@ -412,10 +449,11 @@ extern "C" __global__ void lts_clamp_audit(
         value = mpas_sub(value, mpas_mul(rdzw[k], mpas_sub(
             vertical_residual[qi + ncells], vertical_residual[qi])));
         if (value < 0.0f) {
-            LTS_SUM(created, tracer, -(double)value * weight[(long long)k * nowned + cell]);
+            subtotal += -(double)value * weight[(long long)k * nowned + cell];
             LTS_COUNT(&count[tracer]);
         }
     }
+    lts_partial(created, subtotal);
 }
 """
 
@@ -431,25 +469,50 @@ STAT_NAMES = ("donor_guard_levels", "packets_overdrew_levels", "reserve_capped_l
 AMOUNT_NAMES = ("packet_throughput", "withheld_by_reserve_cap", "withheld_by_donor_guard")
 
 
-def per_element_sums() -> bool:
-    """Whether the kernels' FP64 sums (``LTS_SUM``) go to a per-element buffer: Metal, which has no 64-bit
-    atomic add, so the unit did not compile there and moving runs (LTS active) were CUDA only."""
-    from woof import backend
-    return backend.active() == "mlx"
+# (position of counter argument, counters per tracer, channel)
+_AMOUNT_TARGETS = {
+    "lts_donor_guard": (-1, 3, 2), "lts_guard_keep": (-1, 3, 2),
+    "lts_reserve_cap": (-1, 3, 1), "lts_cap_keep": (-1, 3, 1),
+    "lts_packet_capture": (-1, 3, 0), "lts_clamp_audit": (-2, 1, 0),
+}
 
 
-def sums_buffer(cp: Any, sums: Any, total: int) -> Any:
-    """The buffer a launch of ``total`` elements adds its ``LTS_SUM`` terms into: ``sums`` itself (CUDA's
-    atomics), or on Metal a zeroed per-element buffer :func:`fold_sums` reduces after the launch."""
-    return cp.zeros(max(int(total), 1), dtype=cp.float64) if per_element_sums() else sums
+def _scalar_kernel(cache: Any, name: str) -> Any:
+    # Wheel discovery evaluates the source and key in the module namespace.
+    def load(symbol: str) -> Any:
+        return cache.raw_kernel(symbol, _SOURCE, module_key="hexcore.cuda_fullstep_lts_scalars")
+
+    return _ordered_kernel(name, load)
 
 
-def fold_sums(sums: Any, buffer: Any, ntr: int, first: int, stride: int) -> None:
-    """Add a per-element buffer into ``sums[first + stride * tracer]``.  Every kernel's elements are tracer
-    major, so a tracer's terms are one contiguous run of the buffer; each run is summed in one fixed order."""
-    if buffer is sums or int(ntr) < 1 or int(buffer.size) < int(ntr):
-        return   # CUDA's atomics added in place, or nothing launched (sums_buffer's one-element stand-in)
-    sums[first::stride][:ntr] += buffer.reshape(int(ntr), -1).sum(axis=1)
+def _ordered_kernel(name: str, load: Callable[[str], Any]) -> Any:
+    kernel = load(name)
+    if name not in _AMOUNT_TARGETS:
+        return kernel
+    arg, width, column = _AMOUNT_TARGETS[name]
+    commit = load("lts_commit_amount")
+    # The launchers are per driver. Retain the allocation for graph replay and
+    # never share a mutable buffer between independent streams.
+    buffers = {}
+
+    def launch(grid, block, args):
+        import cupy as cp
+
+        tracers, levels, rows = map(int, args[:3])
+        per_tracer = rows if column == 2 else levels * rows
+        groups = min(256, (per_tracer + 255) // 256)
+        if not groups or not tracers:
+            return
+        key = (cp.cuda.runtime.getDevice(), cp.cuda.get_current_stream().ptr, tracers)
+        if key not in buffers:
+            buffers[key] = cp.empty((tracers, 256), dtype=cp.float64)
+        partials = buffers[key]
+        actual = list(args)
+        actual[arg] = partials
+        kernel((groups, tracers), (256,), tuple(actual))
+        commit((tracers,), (1,), (np.int32(groups), np.int32(width), np.int32(column), partials, args[arg]))
+
+    return launch
 
 
 def tap_kernel(module: Any, cache: Any, name: str, *, before: Any = None, after: Any = None,
@@ -527,6 +590,9 @@ def tap_acoustic_momentum(driver: Any, *, before: Any, after: Any,
     child's interface flux 0 times" (hex 0.4.4, 2026-10-24).
     """
 
+    # The driver then keeps the divergence damping apart from the momentum update (cuda_driver, _fuse_damp_ru) and
+    # launches the tapped kernel on every sub-step (hex 0.7.0 speed fold: the fused kernels carry other arguments).
+    driver.lts_acoustic_tapped = True
     regional = getattr(driver, "regional_v841", None)
     if regional is None:
         from . import cuda_acoustic_v841 as acoustic_module
@@ -551,8 +617,7 @@ class ClampAudit:
         self.ntr = int(driver.atmosphere.state.scalars.shape[0])
         self.created = cp.zeros(self.ntr, dtype=cp.float64)
         self.count = cp.zeros(self.ntr, dtype=cp.uint64)
-        self._kernel = kernel_cache.raw_kernel(
-            "lts_clamp_audit", _SOURCE, module_key="hexcore.cuda_fullstep_lts_scalars")
+        self._kernel = _scalar_kernel(kernel_cache, "lts_clamp_audit")
         self.tapped = False
         if type(self) is ClampAudit:
             for name in _FINISH:
@@ -563,14 +628,11 @@ class ClampAudit:
         i32 = np.int32
         ntr, nlev, ncells, nedges, max_edges = (int(v) for v in arguments[:5])
         total = ntr * nlev * self.n_owned
-        created = self.created[first:first + ntr]
-        sums = sums_buffer(self.cp, created, total)
         self._kernel(((total + 255) // 256,), (256,), (
             i32(ntr), i32(nlev), i32(self.n_owned), i32(ncells), i32(nedges), i32(max_edges),
             arguments[5], arguments[6], arguments[7], arguments[8], arguments[9],
             arguments[10], arguments[11], arguments[13], self.weight,
-            sums, self.count[first:first + ntr]))
-        fold_sums(created, sums, ntr, 0, 1)
+            self.created[first:first + ntr], self.count[first:first + ntr]))
 
     def read(self) -> dict[str, list[float]]:
         cp = self.cp
@@ -671,7 +733,6 @@ class _ClassScalars:
                 i32(ntr), i32(nlev), i32(count), i32(nedges), i32(owner.nslots),
                 klass.coarse_edge, klass.coarse_slot, reg_scalar, upwind, residual))
             if owner.guard:
-                sums = sums_buffer(owner.cp, amounts, ntr * self.rows)
                 owner.run("lts_donor_guard", ntr * self.rows, (
                     i32(ntr), i32(nlev), i32(self.rows), i32(klass.reflux_width), i32(ncells),
                     i32(nedges), i32(owner.nslots), i32(max_edges), dt,
@@ -679,19 +740,16 @@ class _ClassScalars:
                     owner.active.reg_mass_fine,
                     counts, edges, signs, inverse_area, self.packet_edge,
                     source_old, rho_old, ww, rdzw, upwind, residual, mass, vertical_residual,
-                    self.stats, sums))
-                fold_sums(amounts, sums, ntr, 2, 3)
+                    self.stats, amounts))
         if self.has_fine_side:
             parent = owner.classes[klass.index - 1]
             pk = parent.klass
-            sums = sums_buffer(owner.cp, amounts, ntr * nlev * parent.rows)
             owner.run("lts_reserve_cap", ntr * nlev * parent.rows, (
                 i32(ntr), i32(nlev), i32(parent.rows), i32(pk.reflux_width), i32(nedges),
                 i32(owner.nslots), pk.reflux_slot, pk.reflux_coef, self.edge_of_slot,
                 i32(1 if owner.cap else 0), np.float64(_RESERVE_MARGIN),
                 parent.reserve[rows], parent.content_start[rows], parent.air_start,
-                owner.active.reg_mass_fine, upwind, residual, hold, self.stats, sums))
-            fold_sums(amounts, sums, ntr, 1, 3)
+                owner.active.reg_mass_fine, upwind, residual, hold, self.stats, amounts))
 
     def on_finish(self, arguments: tuple[Any, ...]) -> None:
         klass, owner = self.klass, self.owner
@@ -701,13 +759,11 @@ class _ClassScalars:
         if self.has_fine_side:
             parent = owner.classes[klass.index - 1]
             pk = parent.klass
-            amounts = self.amounts[3 * rows.start:3 * rows.stop]
-            sums = sums_buffer(owner.cp, amounts, ntr * nlev * parent.rows)
             owner.run("lts_packet_capture", ntr * nlev * parent.rows, (
                 i32(ntr), i32(nlev), i32(parent.rows), i32(pk.reflux_width), i32(nedges),
                 i32(owner.nslots), pk.reflux_slot, pk.reflux_coef, self.edge_of_slot,
-                owner.hold[rows], arguments[10], owner.reg_scalar[rows], parent.reserve[rows], sums))
-            fold_sums(amounts, sums, ntr, 0, 3)
+                owner.hold[rows], arguments[10], owner.reg_scalar[rows], parent.reserve[rows],
+                self.amounts[3 * rows.start:3 * rows.stop]))
         if self.audit is not None:
             self.audit.observe(arguments, first=rows.start)
 
@@ -730,8 +786,7 @@ class ScalarInterfaces:
         self.packets = True    # False: diagnostic arm, the coarse side applies its own flux (does not conserve)
         self.guard = True      # False: diagnostic arm, the coarse column may be overdrawn
         self.cap = True        # False: diagnostic arm, the finer class may overdraw a reserve
-        self._kernels = {name: kernel_cache.raw_kernel(
-            name, _SOURCE, module_key="hexcore.cuda_fullstep_lts_scalars") for name in _KERNEL_NAMES}
+        self._kernels = {name: _scalar_kernel(kernel_cache, name) for name in _KERNEL_NAMES}
         self.depth = int(plan.level_depth)
         self.truth_plane = SCALAR_PLANES * self.depth
         self.n_mail = max(int(plan.n_mail_cells), 1)

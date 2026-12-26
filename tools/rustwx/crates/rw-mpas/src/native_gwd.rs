@@ -443,12 +443,26 @@ pub fn smooth(
     coc: &[usize],
     max_edges: usize,
 ) -> MpasResult<usize> {
+    smooth_rows(var, land, neoc, coc, max_edges, None)
+}
+
+/// [`smooth`] for the cells of `only`. Two adjacent cells never both qualify
+/// (they share a neighbour, which cannot be of the opposite class to both), so
+/// a cell's result does not depend on which others are smoothed.
+fn smooth_rows(
+    var: &mut [f32],
+    land: &[u8],
+    neoc: &[usize],
+    coc: &[usize],
+    max_edges: usize,
+    only: Option<&[bool]>,
+) -> MpasResult<usize> {
     if land.len() != var.len() || neoc.len() != var.len()
         || coc.len() != var.len() * max_edges || neoc.iter().any(|&v| v > max_edges) {
         return Err(MpasError::Refusal("native GWD smoothing storage does not match mesh dimensions".into()));
     }
     let mut count = 0;
-    for c in 0..var.len() {
+    for c in (0..var.len()).filter(|&c| only.map_or(true, |m| m[c])) {
         let mut sum_land = 0i8;
         let mut sum_var = 0.0f32;
         for e in 0..neoc[c] {
@@ -644,6 +658,18 @@ pub fn compute(
     band_rows: i64,
     progress: &dyn Fn(&str),
 ) -> MpasResult<GwdFields> {
+    compute_rows(cfg, mesh, band_rows, None, progress)
+}
+
+/// [`compute`] for the cells of `only` (all of them for None); other cells'
+/// values are not meaningful.
+pub(crate) fn compute_rows(
+    cfg: &NativeGwdConfig,
+    mesh: &NativeMesh,
+    band_rows: i64,
+    only: Option<&[bool]>,
+    progress: &dyn Fn(&str),
+) -> MpasResult<GwdFields> {
     let topo = GeogDataset::open(&cfg.topo)?;
     let lu = GeogDataset::open(&cfg.landuse)?;
     validate_dataset(&topo, true)?;
@@ -696,7 +722,18 @@ pub fn compute(
             (ic, jc, nx, ny)
         })
         .collect();
-    let mut order: Vec<_> = (0..n).collect();
+    // Smoothing a wanted cell reads its neighbours' boxes too.
+    let read = only.map(|m| {
+        let mut r = m.to_vec();
+        for c in (0..n).filter(|&c| m[c]) {
+            for &nb in &mesh.coc[c * mesh.max_edges..][..mesh.neoc[c]] {
+                if nb < n { r[nb] = true; }
+            }
+        }
+        r
+    });
+    let mut order: Vec<_> = (0..n).filter(|&c| read.as_ref().map_or(true, |r| r[c])).collect();
+    let n_read = order.len();
     order.sort_by_key(|&c| (reflected_rows(geometry[c].1, geometry[c].3).0, c));
     let mut stats = vec![
         CellStats {
@@ -710,11 +747,11 @@ pub fn compute(
         n
     ];
     let (mut pos, mut bands, mut peak_bytes) = (0, 0, 0);
-    while pos < n {
+    while pos < n_read {
         let c = order[pos];
         let (mut lo, mut hi) = reflected_rows(geometry[c].1, geometry[c].3);
         let mut end = pos + 1;
-        while end < n {
+        while end < n_read {
             let c = order[end];
             let (a, b) = reflected_rows(geometry[c].1, geometry[c].3);
             if hi.max(b) - lo.min(a) + 1 > band_rows {
@@ -734,22 +771,29 @@ pub fn compute(
             hi - lo + 1,
             end - pos
         ));
-        let results: MpasResult<Vec<_>> = pool.install(|| order[pos..end].par_iter().map(|&c| {
-            let (ic, jc, nx, ny) = geometry[c];
-            let mut tt = vec![0.0f32; (nx * ny) as usize]; let mut ll = vec![0i32; tt.len()];
-            for j in 1..=ny { for i in 1..=nx {
-                let (ii, jj) = wrap(i - nx / 2 + ic, j - ny / 2 + jc);
-                let topo_i = (ii - cfg.topo_shift - 1).rem_euclid(NX);
-                let row = (jj - lo) * NX;
-                let k = ((j-1)*nx+i-1) as usize;
-                tt[k] = t[(row + topo_i) as usize]; ll[k] = l[(row + ii-1) as usize];
-                if tt[k].is_nan() || ll[k] == -1 { return Err(MpasError::Refusal(format!("native GWD source tile missing at pixel ({ii},{jj}); zero-fill would create false drag fields"))); }
-            } }
-            Ok((c, match cfg.recipe {
-                GwdRecipe::V842 => reduce_box(&tt, &ll, nx, ny)?,
-                GwdRecipe::Kim2026 => reduce_box_kim(&tt, &ll, nx, ny, dcs[c].1)?,
-            }))
-        }).collect());
+        let max_box_elems = (max_box_bytes / 8) as usize;
+        let results: MpasResult<Vec<_>> = pool.install(|| order[pos..end].par_iter().map_init(
+            || (Vec::<f32>::with_capacity(max_box_elems), Vec::<i32>::with_capacity(max_box_elems)),
+            |(tt, ll), &c| {
+                let (ic, jc, nx, ny) = geometry[c];
+                tt.clear();
+                ll.clear();
+                for j in 1..=ny { for i in 1..=nx {
+                    let (ii, jj) = wrap(i - nx / 2 + ic, j - ny / 2 + jc);
+                    let topo_i = (ii - cfg.topo_shift - 1).rem_euclid(NX);
+                    let row = (jj - lo) * NX;
+                    let tv = t[(row + topo_i) as usize];
+                    let lv = l[(row + ii - 1) as usize];
+                    if tv.is_nan() || lv == -1 { return Err(MpasError::Refusal(format!("native GWD source tile missing at pixel ({ii},{jj}); zero-fill would create false drag fields"))); }
+                    tt.push(tv);
+                    ll.push(lv);
+                } }
+                Ok((c, match cfg.recipe {
+                    GwdRecipe::V842 => reduce_box(tt, ll, nx, ny)?,
+                    GwdRecipe::Kim2026 => reduce_box_kim(tt, ll, nx, ny, dcs[c].1)?,
+                }))
+            },
+        ).collect());
         for (c, s) in results? {
             stats[c] = s;
         }
@@ -757,7 +801,7 @@ pub fn compute(
     }
     let land: Vec<_> = stats.iter().map(|s| s.land).collect();
     let mut var: Vec<_> = stats.iter().map(|s| s.var2d).collect();
-    let smoothed = smooth(&mut var, &land, &mesh.neoc, &mesh.coc, mesh.max_edges)?;
+    let smoothed = smooth_rows(&mut var, &land, &mesh.neoc, &mesh.coc, mesh.max_edges, only)?;
     Ok(GwdFields {
         var2d: var.into_iter().map(f64::from).collect(),
         con: stats.iter().map(|s| s.con as f64).collect(),

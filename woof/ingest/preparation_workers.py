@@ -84,10 +84,8 @@ def cgroup_cpu_count(root=Path("/sys/fs/cgroup"), membership=None):
 
 
 def cpu_budget():
-    try:
-        affinity = max(1, len(os.sched_getaffinity(0)))
-    except (AttributeError, OSError):
-        affinity = max(1, int(os.cpu_count() or 1))
+    from woof.hex.cpu_budget import affinity_cpus
+    affinity = max(1, affinity_cpus())
     quota = cgroup_cpu_count() if sys.platform.startswith("linux") else None
     return {"affinity_cpus": affinity, "cgroup_cpus": quota,
             "available_cpus": min(affinity, quota or affinity)}

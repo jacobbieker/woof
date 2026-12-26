@@ -64,8 +64,8 @@ Routes.  The WOOF column route (R1, :func:`attach_v841`) and the MPAS v8.4.2
 suite route (R2, :func:`attach_v842`) run the same forcing at the same seat:
 the held physics tendencies after IAU and analysis nudging.  R2 reads WRF's
 PBL and surface-layer inputs from the suite's ``diag_physics`` words
-(:func:`suite_surface`); it runs on one card from a cold start (its checkpoint
-carries no report book yet, so a resume is refused by name).
+(:func:`suite_surface`); it runs on one card, and its checkpoints carry the
+report book, which a resume continues.
 
 Refused by name (:func:`refusals`): obs_scl_neg_qv_innov (WRF scales the
 surface innovation in place as it walks each grid row, an order the mesh has
@@ -650,6 +650,11 @@ class HexObsNudging:
             raise HexObsNudgingRefusal(
                 "HEX_OBS_NUDGING_RESTART",
                 "the checkpoint's observation-nudging carrier was written for other reports, controls or mesh")
+        if float(carried.get("dt", self.dt)) != self.dt:
+            # Its clock counts steps: obs_ionf and STEPBL would change phase.  Only the suite route's carrier names dt.
+            raise HexObsNudgingRefusal(
+                "HEX_OBS_NUDGING_RESTART",
+                f"the checkpoint's observation nudging ran {carried['dt']:g} s steps and this resume runs {self.dt:g} s")
         for name in self._CARRIER:
             target = getattr(self, name)
             value = np.asarray(carried[name])
@@ -866,6 +871,21 @@ def _suite_pbl_refusal(config) -> None:
                                    "without a surface layer")
 
 
+def suite_regime(xp, regime, pblh, lowest_layer):
+    """The suite's surface-layer REGIME on every column, with WRF's no-surface-layer regime (forecast.cu's fallback:
+    4 under a PBL deeper than the lowest layer, else 1) where the suite has none.
+
+    Those are the mesh's padding and the cells MPAS's surface layers leave at 0: over sea ice of half a cell or more
+    they put back the regime held from before the call (mpas_atmphys_driver_sfclayer.F), which a cold start begins at
+    0 and nothing then sets.  THE BREAKAGE THIS PREVENTS: fddaobs_vif's check ended every observation-nudged run
+    with such ice in it with WRF's STOP 6 (global 120 km, December).
+    """
+    out = xp.where(pblh > lowest_layer, xp.float32(4.), xp.float32(1.)).astype(xp.float32)
+    held = out[:regime.size]
+    out[:regime.size] = xp.where(regime == 0, held, regime)
+    return xp.ascontiguousarray(out)
+
+
 def suite_surface(session, config, nc: int, *, dz1, stepbl: int = 1):
     """The suite's PBL and surface-layer fields (MPAS ``diag_physics``), padded to the mesh's columns, per step.
 
@@ -874,10 +894,11 @@ def suite_surface(session, config, nc: int, *, dz1, stepbl: int = 1):
     mpas_atmphys_driver_sfclayer.F:648-694), U10/V10 ``u10``/``v10`` and TH2 ``th2m``.  STEPBL is the steps
     between PBL calls (``attach_v842``).  MPAS calls its PBL only with a surface layer
     (mpas_atmphys_driver.F, ``config_pbl_scheme`` under ``config_sfclayer_scheme``), so a suite without either
-    is refused.  Columns past the suite's cells (the mesh's padding) read WRF's no-surface-layer regime
-    (forecast.cu's fallback) from their zero PBL height, so fddaobs_vif's regime check reads 1 there, not 0.
+    is refused.  Columns without a regime (padding, thick sea ice) read WRF's fallback (:func:`suite_regime`).
     """
     import cupy as cp
+
+    from .mpasphys.ice_regime import nudging_regime
 
     _suite_pbl_refusal(config)
     lowest_layer = cp.ascontiguousarray(dz1)
@@ -887,11 +908,9 @@ def suite_surface(session, config, nc: int, *, dz1, stepbl: int = 1):
 
     def read():
         pblh = field("hpbl", cp.float32)
-        regime = cp.asarray(session.field("diag_physics", "regime")).reshape(-1).astype(cp.float32)
-        padded = cp.where(pblh > lowest_layer, cp.float32(4.), cp.float32(1.)).astype(cp.float32)
-        padded[:regime.size] = regime
+        regime = cp.asarray(nudging_regime(session)).reshape(-1).astype(cp.float32)
         return {"pblh": pblh, "kpbl": field("kpbl", cp.int32), "sfclay": 1, "stepbl": int(stepbl),
-                "regime": cp.ascontiguousarray(padded), "u10": field("u10", cp.float32),
+                "regime": suite_regime(cp, regime, pblh, lowest_layer), "u10": field("u10", cp.float32),
                 "v10": field("v10", cp.float32), "th2": field("th2m", cp.float32)}
     return read
 
@@ -917,11 +936,14 @@ def suite_stepbl(config, dt: float) -> int:
 
 def attach_v842(arguments: Any, *, session, config, mesh, prep_geometry, geometry_mesh, zgrid, names, dt: float,
                 cache: Any, start_time: str, partitioned: bool, resumed: bool,
-                physics_geometry=None) -> HexObsNudging:
+                physics_geometry=None, carried: Mapping[str, Any] | None = None,
+                restart_seconds: float = 0.0) -> HexObsNudging:
     """The MPAS v8.4.2 suite route (R2): the forcing at its IAU seat, after analysis nudging (runtime_v842).
 
     ``resumed`` is any warm start: a hex checkpoint, a correct-mode native restart continuation, or a native
-    restart file (config_do_restart).  ``physics_geometry`` is analysis nudging's, when it runs too.
+    restart file (config_do_restart).  It needs ``carried``, the checkpoint's report book, with
+    ``restart_seconds`` since the original run's start and ``start_time`` that original start: the reports' times
+    and WRF's obs_ionf clock are relative to it.  ``physics_geometry`` is analysis nudging's, when it runs too.
     """
     from .cuda_physics_v841 import CudaPhysicsGeometryV841
 
@@ -933,11 +955,11 @@ def attach_v842(arguments: Any, *, session, config, mesh, prep_geometry, geometr
         raise HexObsNudgingRefusal("HEX_OBS_NUDGING_PARTITIONED",
                                    "observation nudging runs on one card on a fixed mesh; the partitioned, rate-class "
                                    "and moving executors have no observation-nudging seat")
-    if resumed:
+    if resumed and carried is None:
         raise HexObsNudgingRefusal("HEX_OBS_NUDGING_RESTART",
-                                   "neither the suite route's checkpoint nor a native MPAS restart carries an "
-                                   "observation-nudging report book; start the run cold, or run it on the WOOF "
-                                   "column route, whose checkpoint carries it")
+                                   "this restart carries no observation-nudging report book (a checkpoint does when "
+                                   "its run had --obs-nudging; a native MPAS restart file alone does not); start "
+                                   "cold, or resume a checkpoint written with --obs-nudging")
     stepbl = suite_stepbl(config, dt)
     _suite_pbl_refusal(config)
     start = datetime.strptime(str(start_time).replace("T", "_"), "%Y-%m-%d_%H:%M:%S")
@@ -945,7 +967,9 @@ def attach_v842(arguments: Any, *, session, config, mesh, prep_geometry, geometr
     forcing = HexObsNudging(
         cfg, observations=rows, mesh=mesh, prep_geometry=prep_geometry,
         physics_geometry=physics_geometry or CudaPhysicsGeometryV841.from_host(geometry_mesh), zgrid=zgrid,
-        scalar_names=names, dt=dt, kernel_cache=cache, surface=lambda: None)
+        scalar_names=names, dt=dt, kernel_cache=cache, surface=lambda: None, restart_seconds=restart_seconds)
     forcing.surface = suite_surface(session, config, forcing.nc, dz1=forcing.dz1,
                                     stepbl=stepbl)
+    if carried is not None:
+        forcing.restore(carried)
     return forcing

@@ -63,6 +63,7 @@ class NativePhysicsSession:
         self.config = config
         self.start_time, self.dynamics_dt = start, dt
         self.ocean_pwp = None
+        self.ocean_coupled = None
         prepare = getattr(config, 'native_layout_prepare', None)
         if prepare is not None:
             from importlib import import_module
@@ -173,6 +174,27 @@ class NativePhysicsSession:
             from .farms_v842 import FarmsService
             self.farms_service = FarmsService(self)
             self.hooks.external.update(self.farms_service.callbacks())
+        # WOOF-only: HRRR's alb_sol (solar_forcing_v842), and the solar_tsi_opt series, read here so that one that
+        # misses the run is refused before the first step.
+        from . import solar_forcing_v842 as _forcing
+        if str(getattr(config, 'service_backends', {}).get(_forcing.SERVICE, 'off')) == 'hex-cuda':
+            if cuda_device is None:
+                raise RuntimeError("the solar_albedo service runs on the CUDA device pools; this session has no CUDA "
+                                   "device")
+            self.hooks.external.update(_forcing.SolarAlbedoService(self).callbacks())
+        if getattr(config, 'solar_tsi', None) is not None:
+            _forcing.variability(self)
+        # WOOF-only: WRF's swint_opt = 1 and couple_farms (swint_v842), glue operations on the same views.
+        for service in ('swint_sw', 'farms_couple'):
+            if str(getattr(config, 'service_backends', {}).get(service, 'off')) == 'hex-cuda':
+                if cuda_device is None:
+                    raise RuntimeError(f"the {service} service runs on the CUDA device pools; this session has no "
+                                       "CUDA device")
+                from .swint_v842 import FarmsCoupling, SwintService
+                if service == 'swint_sw':
+                    self.hooks.external.update(SwintService(self).callbacks())
+                else:
+                    self.hooks.external.update(FarmsCoupling(self).callbacks())
         # WOOF-only Deng shallow cumulus and cumulus-radiation feedback services (shcu_deng_v842).
         self.shcu_deng_service = None
         backends = getattr(config, 'service_backends', {})
@@ -193,6 +215,16 @@ class NativePhysicsSession:
             from .clm_lake_v842 import ClmLakeService
             self.clm_lake_service = ClmLakeService(self)
             self.hooks.external.update(self.clm_lake_service.callbacks())
+        # WOOF-only WRF slope_rad / topo_shading (topo_shortwave_v842): glue on the device pool views; the runtime
+        # binds the run's mesh (bind_mesh) before the first step.
+        self.topo_shortwave = None
+        if getattr(config, 'topo_shortwave', None):
+            if cuda_device is None:
+                raise RuntimeError("--physics slope_rad=1 runs on the device pool views (CUDA, or the Metal "
+                                   "facade); this session has none")
+            from .topo_shortwave_v842 import TopoShortwaveService
+            self.topo_shortwave = TopoShortwaveService(self)
+            self.hooks.external.update(self.topo_shortwave.callbacks())
         mark('surface-service')
         self.driver = PhysicsDriver(config, PhysicsManager(config, dt,
                                      streams=stream_intervals), slots, self.hooks)
@@ -305,6 +337,8 @@ class NativePhysicsSession:
             result["shcu_deng_service"] = self.shcu_deng_service.restart_state()
         if getattr(self, 'wrfsolar_eps', None) is not None:
             result["wrfsolar_eps"] = self.wrfsolar_eps.restart_state()
+        if getattr(self, 'spp', None) is not None:
+            result["spp"] = self.spp.restart_state()
         return result
 
     def restore(self, fields: Mapping[str, Any]) -> None:
@@ -313,6 +347,9 @@ class NativePhysicsSession:
         multi = fields.pop('wrfsolar_eps', None)
         if (multi is None) != (getattr(self, 'wrfsolar_eps', None) is None):
             raise ValueError('WRF-Solar EPS restart state/configuration differs')
+        spp = fields.pop('spp', None)
+        if (spp is None) != (getattr(self, 'spp', None) is None):
+            raise ValueError('SPP (&spp) restart state/configuration differs')
         deng = fields.pop('shcu_deng_service', None)
         if (deng is None) != (getattr(self, 'shcu_deng_service', None) is None):
             raise ValueError('Deng shallow cumulus service restart state/backend differs')
@@ -346,3 +383,5 @@ class NativePhysicsSession:
             self.shcu_deng_service.restore_restart_state(deng)
         if multi is not None:
             self.wrfsolar_eps.restore_restart_state(multi)
+        if spp is not None:
+            self.spp.restore_restart_state(spp)

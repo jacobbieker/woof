@@ -375,6 +375,32 @@ class ValidationReport:
                      if self.status_bits & bit)
 
 
+class StepStabilityError(RuntimeError):
+    """The per-step stability gate's verdict, raised as a typed failure.
+
+    Still a :class:`RuntimeError` with the gate's own text, so every reader
+    that matched the old untyped error still matches.  Typed so that the
+    nested health recovery (:mod:`woof.stability_recovery`) can tell a
+    failed model state from any other runtime error: a blow-up nearly
+    always trips this gate before the full-state validator sees it, and
+    while it was untyped the recovery never saw the failure at all -- its
+    receipt read ``attempts: []`` and ``failures: []`` with no reason.
+    From jacobbieker/woof#115.
+    """
+
+    def __init__(self, message, *, grid_id=None, step=None, variable=None):
+        super().__init__(message)
+        self.grid_id = None if grid_id is None else int(grid_id)
+        self.step = None if step is None else int(step)
+        self.variable = variable
+
+    @property
+    def phase(self) -> str:
+        """Where the gate fired, in the full-state validator's spelling."""
+        return ("step" if self.grid_id is None
+                else f"step.d{self.grid_id:02d}")
+
+
 class HealthCheckError(FloatingPointError):
     """A synchronized model-state health gate failed."""
 
@@ -1203,6 +1229,7 @@ def validate_store_fields(state: Any, carriers: Mapping[str, Any],
                           phase: str | None = None,
                           extra_tables: Mapping[str, Any] | None = None,
                           p_top: Any = _LID_FROM_STATE,
+                          prepare_fields=None,
                           ) -> tuple[ValidationReport, dict[str, Any]]:
     """THE FULL-STATE GATE, over a streamed domain's pinned HOST store.
 
@@ -1243,6 +1270,8 @@ def validate_store_fields(state: Any, carriers: Mapping[str, Any],
     descriptors, coverage = _store_health_descriptors(
         state, carriers, store, domain_shape=domain_shape,
         auxiliaries=auxiliaries, extra_tables=extra_tables, p_top=p_top)
+    if prepare_fields is not None:
+        prepare_fields(descriptors)
     started = time.perf_counter()
     report = validate_fields_cpu(descriptors, phase=phase)
     coverage['seconds'] = time.perf_counter() - started
@@ -1780,7 +1809,8 @@ class StoreHealthValidator:
         report, self.coverage = validate_store_fields(
             self.bundle.template, self.carriers, self.bundle.store,
             domain_shape=self.domain_shape, auxiliaries=self.auxiliaries,
-            p_top=getattr(self.bundle.base, "p_top", None), phase=phase)
+            p_top=getattr(self.bundle.base, "p_top", None), phase=phase,
+            prepare_fields=getattr(self.bundle, "prepare_fields", None))
         return report
 
     def require_healthy(self, *, phase=None):
@@ -1791,28 +1821,32 @@ class StoreHealthValidator:
 
 
 class _AttachedStoreBundle:
-    """A streamed domain's store as the health rules read it: drained per read.
+    """Canonical host arrays for the health rules, current before each scan.
 
-    ``StreamedDomain.store`` drains before it hands the mapping out (the
-    deferred seam's scatter tail on one card; every slab of every rank on the
-    ranked road, :attr:`tilestream.ranks.RankedRun.store`).  Breakage this
-    prevents: the gate captured ``attached.store`` once, at construction, and
-    scanned that mapping at every later phase with no drain.  2.8.7's
-    ``StreamedDomain.impose_clock`` drained after every step (67e213588), which
-    kept the mirror current by accident; once that per-step drain was removed
-    (it made a 2-card run 0.78x of one card), the periodic and --health-debug
-    gates of a 2-card run scanned the host mirror of the last drain while a
-    NaN sat on the slabs.
+    The ranked store is a mirror. Build descriptors from its metadata, then
+    refresh their fields and live auxiliaries from the owned slabs. Scanning
+    these views leaves the slabs resident for the next step.
     """
 
     def __init__(self, owner, template, base):
         self._owner = owner
         self.template = template
         self.base = base
+        run = getattr(owner, "tiled_run", None)
+        self._ranked = run if getattr(run, "ranked", False) else None
 
     @property
     def store(self):
-        return self._owner.store
+        return self._owner.store if self._ranked is None else self._ranked.raw_store
+
+    def prepare_fields(self, descriptors):
+        if self._ranked is None:
+            return
+        values = {id(array) for field in descriptors
+                  for array in (field.values, field.auxiliary)}
+        names = [key for key, array in self._ranked.raw_store.items()
+                 if id(array) in values]
+        self._ranked.read_members(names)
 
 
 def health_validator_for_domain(model, node):

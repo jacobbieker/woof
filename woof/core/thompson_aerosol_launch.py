@@ -183,8 +183,13 @@ def hail_variant_tag(rain_snow_closure: bool, lamc_updated_rc: bool) -> str:
 
 @lru_cache(maxsize=None)
 def _hail_module(name: str, rain_snow_closure: bool = False,
-                 lamc_updated_rc: bool = False):
-    """Compile the hail image with its measured noncontracting arithmetic."""
+                 lamc_updated_rc: bool = False,
+                 deep: tuple[tuple[str, int], ...] = ()):
+    """Compile the hail image with its measured noncontracting arithmetic.
+
+    ``deep`` raises the fallout capacity for a column deeper than 256
+    levels (woof.core.thompson_deep); empty, the image is the shipped one.
+    """
     import cupy as cp
     from woof import nvrtc_ptx_cache
     from woof.core.kernels import module_source_int_defines, MODULE_KEY_ROOT
@@ -195,10 +200,12 @@ def _hail_module(name: str, rain_snow_closure: bool = False,
     from woof.core.thompson import LAMC_UPDATED_RC_DEFINES
     defines = (HAIL_DEFINES
                + (RAIN_SNOW_CLOSURE_DEFINES if rain_snow_closure else ())
-               + (LAMC_UPDATED_RC_DEFINES if lamc_updated_rc else ()))
+               + (LAMC_UPDATED_RC_DEFINES if lamc_updated_rc else ())
+               + tuple(deep))
     source = module_source_int_defines(name, defines)
     options = ("-std=c++17", "--ftz=false", "--fmad=false")
-    key = f"{MODULE_KEY_ROOT}:{name}{hail_variant_tag(rain_snow_closure, lamc_updated_rc)}"
+    key = f"{MODULE_KEY_ROOT}:{name}{hail_variant_tag(rain_snow_closure, lamc_updated_rc)}" + "".join(
+        f"[{define}={value}]" for define, value in deep)
     with observe_module_compile(key):
         image, _ = nvrtc_ptx_cache.compile_using_nvrtc(source, options, None, name + ".cu")
         module = cp.cuda.function.Module()
@@ -209,22 +216,46 @@ def _hail_module(name: str, rain_snow_closure: bool = False,
     return module
 
 
-def aerosol_kernel(module: str, func: str):
+def aerosol_kernel(module: str, func: str,
+                   deep: tuple[tuple[str, int], ...] = ()):
     """``get_kernel(module, func)`` compiled for the active generation
-    (and, on CLOSURE_MODULES, the rain-snow closure when its scope is on)."""
+    (and, on CLOSURE_MODULES, the rain-snow closure when its scope is on).
+
+    ``deep`` (``woof.core.thompson_deep.capacity_defines``) compiles a
+    column fallout symbol at a capacity deeper than 256 levels on the same
+    route; empty, every route is exactly the shipped one.
+    """
+    deep = tuple(deep)
     closure = _RAIN_SNOW_CLOSURE.get() and module in CLOSURE_MODULES
     lamc = _LAMC_UPDATED_RC.get() and module in LAMC_MODULES
     if _HAIL_AWARE.get():
-        # One cache key per variant: always the three positional arguments.
-        return _hail_module(module, closure, lamc).get_function(func)
+        # One cache key per variant: always the positional arguments.
+        return _hail_module(module, closure, lamc, deep).get_function(func)
     from woof.core.thompson import (
         LAMC_UPDATED_RC_DEFINES, RAIN_SNOW_CLOSURE_DEFINES)
     extra = ((RAIN_SNOW_CLOSURE_DEFINES if closure else ())
              + (LAMC_UPDATED_RC_DEFINES if lamc else ()))
     if _ACTIVE_VERSION.get() == "wrf_39_noaa":
-        return get_kernel_int_defines(module, func, WRF39_DEFINES + extra)
+        return get_kernel_int_defines(module, func, WRF39_DEFINES + extra + deep)
     if extra:
-        return get_kernel_int_defines(module, func, extra)
+        return get_kernel_int_defines(module, func, extra + deep)
+    if not func.startswith("thompson_aa_probe_") and module != "thompson_aerosol_probe":
+        # WOOF_THOMPSON_F32 (3.0.12): the unit's binary32 form ("<module>_f32").  Named
+        # imports: the preparation package stages this module, and the classic router
+        # (thompson_f32.install_launch_router) would pull the forecast executor into it.
+        # Not under the fork's rain-snow closure / lamc defines (extra): the binary32
+        # unit does not carry those tiers.
+        from woof.core.thompson_f32 import aerosol_get_kernel, enabled
+        if enabled():
+            if deep:
+                from woof.core.thompson_deep import aerosol_binary32_module
+                from woof.core.thompson_f32 import _Binary32Launch
+                ((_, tier),) = deep
+                return _Binary32Launch(
+                    aerosol_binary32_module(module, tier).get_function(func))
+            return aerosol_get_kernel(module, func)
+    if deep:
+        return get_kernel_int_defines(module, func, deep)
     return get_kernel(module, func)
 
 

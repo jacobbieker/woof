@@ -203,10 +203,16 @@ def set_fire_params(nfuel_cat, fmc_g=None, table=None, *, fire_fmc_read=1, nfuel
          np.float32(table.scalars["fuelmc_g"]),
          np.float32(table.scalars["fuelmc_g_lh"]),
          np.float32(np.float32(table.scalars["cmbcnst"])*np.float32(4.30e-4))))
-    if int(status.item()):
-        raise ValueError("NFUEL_CAT selects a fuel row above namelist.fire nfuelcats")
+    # the kernel skips a refused cell; a resident step defers the word (site "sfire-")
+    from woof.core.health_ledger import read_status
+    if read_status(status.reshape(1), site="sfire-fuel-params", describe=_fuel_row_above_nfuelcats):
+        _fuel_row_above_nfuelcats(1)
     output["fmc_g"] = moisture
     return output
+
+
+def _fuel_row_above_nfuelcats(flags):
+    raise ValueError("NFUEL_CAT selects a fuel row above namelist.fire nfuelcats")
 
 
 def fire_ros(propx, propy, vx, vy, dzdx, dzdy, params, *, fire_advection=0):

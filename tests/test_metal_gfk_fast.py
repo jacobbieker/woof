@@ -93,14 +93,63 @@ def test_only_glibc_definitions_are_rerouted(monkeypatch):
     # spacing is ignored but token boundaries are not: "- -" is not "--"
     assert translate._GFK_TOKEN.findall("a - -b") != translate._GFK_TOKEN.findall("a-- b")
     # the closure reaches gfk_d2f_rn through "return gfk_d2f_rn(...)"
-    assert "gfk_d2f_rn" in translate._gfk_reference()["gfk_exp"]
-    assert "gfk_d2f_rn" in translate._gfk_reference()["gfk_pow"]
+    assert all("gfk_d2f_rn" in closure for closure in translate._gfk_reference()["gfk_exp"])
+    assert all("gfk_d2f_rn" in closure for closure in translate._gfk_reference()["gfk_pow"])
     # one table word changed: the routines reading GFK_EXP2F_TAB keep their bodies
     table = src.index("GFK_EXP2F_TAB")
     first = re.compile(r"0x[0-9a-fA-F]+").search(src, src.index("{", table))
     altered = src[:first.start()] + hex(int(first.group(), 16) ^ 1) + src[first.end():]
     out = translate.gfk_fast(altered)
     assert "__woof_gfk_log(" in out and "__woof_gfk_exp(" not in out and "__woof_gfk_pow(" not in out
+
+
+@needs_clang
+def test_the_hex_physics_expf_is_routed(monkeypatch):
+    """The hex maths headers carry the expf glibc_flt32.cuh had before its reduction was fused.  When that
+    header changed, theirs stopped matching and every hex expf went back to soft binary64 with no sign of it."""
+    from woof.backend import translate
+    monkeypatch.delenv(translate.GFK_FAST_ENV, raising=False)
+    src = translate.preprocess(translate.HEX_GFK_REFERENCE.read_text(encoding="utf-8"))
+    assert src != translate.preprocess(HEADER.read_text(encoding="utf-8"))
+    out = translate.gfk_fast(src)
+    assert all(f"float {name}_soft(" in out for name, _, _ in translate._GFK_SHORTCUTS)
+    # neither header's
+    mixed = src.replace("DMUL(0x1.71547652b82fep+0 * 32.0, xd)", "DMUL(0x1.71547652b82ffp+0 * 32.0, xd)")
+    if mixed == src:                                        # DMUL is a macro: preprocessed away
+        mixed = src.replace("0x1.71547652b82fep+0 * 32.0", "0x1.71547652b82ffp+0 * 32.0")
+    assert mixed != src and "gfk_exp_soft" not in translate.gfk_fast(mixed)
+
+
+MYNN = ROOT / "woof" / "core" / "kernels" / "mynn_libm.cuh"
+
+
+@needs_clang
+def test_the_translator_routes_mynn_libm_through_the_same_shortcuts(monkeypatch):
+    """mynn_libm.cuh's mynn_glibc_logf/expf/powf (glibc's routines with the
+    binary64 products fused) take gfk_fast.h's shortcuts, only where ``real``
+    is float and their definitions and tables are mynn_libm.cuh's."""
+    from woof.backend import translate
+    monkeypatch.delenv(translate.GFK_FAST_ENV, raising=False)
+    src = translate.preprocess("typedef float real;\n" + MYNN.read_text(encoding="utf-8"))
+    out = translate.gfk_fast(src)
+    for (name, params, args), (gfk, _, _) in zip(translate._MYNN_SHORTCUTS, translate._GFK_SHORTCUTS):
+        assert f"real {name}_soft({params}) {{" in out
+        assert f"unsigned int __b = __woof_{gfk}({args});" in out
+    assert out.count("__woof_gfk_") == 3
+    # the closures carry the __constant__ tables
+    assert {"MYNN_LOGF_TAB", "MYNN_LOGF_MISC"} <= set(translate._gfk_reference()["mynn_glibc_logf"][0])
+    assert "MYNN_POWF_LOG2_TAB" in translate._gfk_reference()["mynn_glibc_powf"][0]
+    # real as double: the binary32 shortcut does not apply
+    wide = src.replace("typedef float real;", "typedef double real;")
+    assert translate.gfk_fast(wide) == wide
+    # one word of the logf table changed: logf keeps its body, the others route
+    table = src.index("MYNN_LOGF_TAB")
+    first = re.compile(r"0x[0-9a-fA-F]+").search(src, src.index("{", table))
+    altered = src[:first.start()] + hex(int(first.group(), 16) ^ 1) + src[first.end():]
+    out = translate.gfk_fast(altered)
+    assert "mynn_glibc_logf_soft" not in out and "mynn_glibc_expf_soft" in out
+    monkeypatch.setenv(translate.GFK_FAST_ENV, "0")
+    assert translate.gfk_fast(src) == src
 
 
 needs_mlx = pytest.mark.skipif(importlib.util.find_spec("mlx") is None,
@@ -116,11 +165,12 @@ def _mlx_or_skip():
 
 
 @needs_mlx
+@pytest.mark.parametrize("family", ["gfk", "mynn", "hex"])
 @pytest.mark.parametrize("contract", ["ftz", "noftz", "fmad"])
-def test_logf_and_expf_shortcuts_give_the_binary64_words(contract):
+def test_logf_and_expf_shortcuts_give_the_binary64_words(contract, family):
     _mlx_or_skip()
     import metal_gfk_fast_grade as grade
-    module = grade.probe_module(grade.OPTION_SETS[contract])
+    module = grade.probe_module(grade.OPTION_SETS[contract], family)
     for which in (0, 1):
         # an odd stride walks every exponent and sign with varied mantissas
         bad, deferred, total, first, _ = grade.run_unary(module, which, stride=65_521)
@@ -131,15 +181,20 @@ def test_logf_and_expf_shortcuts_give_the_binary64_words(contract):
             bad, _, _, first, _ = grade.run_unary(module, which, stride=7, start=start,
                                                   stop=start + 0x08000000)
             assert bad == 0, f"first differing input 0x{first:08x}"
+    # the two inputs on which the hex copy's word is not the fused one's
+    for start in (0x4202422F, 0xC27C65D9):
+        assert grade.run_unary(module, 1, stride=1, start=start, stop=start + 1)[0] == 0
 
 
 @needs_mlx
+@pytest.mark.parametrize("family", ["gfk", "mynn"])
 @pytest.mark.parametrize("contract", ["ftz", "noftz", "fmad"])
-def test_powf_shortcut_gives_the_binary64_words(contract):
+def test_powf_shortcut_gives_the_binary64_words(contract, family):
     _mlx_or_skip()
     import metal_gfk_fast_grade as grade
-    module = grade.probe_module(grade.OPTION_SETS[contract])
-    for y in grade.POW_EXPONENTS:
+    module = grade.probe_module(grade.OPTION_SETS[contract], family)
+    exponents = grade.POW_EXPONENTS + (grade.MYNN_POW_EXPONENTS if family == "mynn" else ())
+    for y in dict.fromkeys(exponents):
         bad, _, _, first = grade.run_pow_sweep(module, y, stride=4099)
         assert bad == 0, f"powf(0x{first:08x}, {y!r})"
     bad, deferred, total, pairs = grade.run_pow_random(module, 1 << 20, seed=7)

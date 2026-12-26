@@ -257,3 +257,122 @@ def test_the_suite_route_door_carries_the_rule_on_its_one_card_runtime(monkeypat
     assert "--undriven-species-boundary" in door.suite_route_seat_refusal(explicit, environ={})
     one_card = SimpleNamespace(undriven_species_boundary_mode="wrf-flow-dependent")
     assert door.suite_route_seat_refusal(one_card, environ={}) is None
+
+
+# -- MAD-WRF's tracer rows on a limited-area suite mesh ------------------------
+
+
+def _wrf_flow_dep_bdy_481(field, u, v, spec_zone):
+    """WRF 4.8.1 share/module_bc.F:2335-2456 ``flow_dep_bdy``, statement for statement, on one tile covering the
+    domain (not periodic).  ``field`` is (k, j, i) with mass points i = 0..NX-1, j = 0..NY-1; ``u`` (k, j, i) is
+    the west face of mass point i (WRF's ``u(i,k,j)``, east face ``u(i+1)``); ``v`` (k, j, i) the south face of j."""
+
+    field = field.copy()
+    nk, ny, nx = field.shape
+    ibs, ibe, jbs, jbe = 0, nx - 1, 0, ny - 1
+    for j in range(jbs, jbs + spec_zone):                      # Y-start boundary
+        b_limit = j - jbs
+        for k in range(nk):
+            for i in range(b_limit + ibs, ibe - b_limit + 1):
+                i_inner = min(max(i, ibs + spec_zone), ibe - spec_zone)
+                field[k, j, i] = field[k, jbs + spec_zone, i_inner] if v[k, j, i] < 0.0 else 0.0
+    for j in range(jbe - spec_zone + 1, jbe + 1):              # Y-end boundary
+        b_limit = jbe - j
+        for k in range(nk):
+            for i in range(b_limit + ibs, ibe - b_limit + 1):
+                i_inner = min(max(i, ibs + spec_zone), ibe - spec_zone)
+                field[k, j, i] = field[k, jbe - spec_zone, i_inner] if v[k, j + 1, i] > 0.0 else 0.0
+    for i in range(ibs, ibs + spec_zone):                      # X-start boundary
+        b_dist = i - ibs
+        for k in range(nk):
+            for j in range(b_dist + jbs + 1, jbe - b_dist - 1 + 1):
+                j_inner = min(max(j, jbs + spec_zone), jbe - spec_zone)
+                field[k, j, i] = field[k, j_inner, ibs + spec_zone] if u[k, j, i] < 0.0 else 0.0
+    for i in range(ibe - spec_zone + 1, ibe + 1):              # X-end boundary
+        b_dist = ibe - i
+        for k in range(nk):
+            for j in range(b_dist + jbs + 1, jbe - b_dist - 1 + 1):
+                j_inner = min(max(j, jbs + spec_zone), jbe - spec_zone)
+                field[k, j, i] = field[k, j_inner, ibe - spec_zone] if u[k, j, i + 1] > 0.0 else 0.0
+    return field
+
+
+def test_the_madwrf_tracer_rows_take_wrfs_flow_dep_bdy_word_for_word():
+    """&madwrf on a limited-area suite mesh: the tracer rows (after the Registry scalars) take WRF's
+    flow_dep_bdy, word for word WRF 4.8.1's statements (and WOOF's WRF-route port) on every specified cell but
+    the diagonal corners; the Registry rows and every cell outside the specified rings keep their words."""
+
+    from woof.hex.mpasphys.madwrf_v842 import MadwrfOptions, SuiteMadwrf
+
+    names = ("qv", "qc", "qr", "qi", "qs", "qg")
+    masks, geometry, ew, ns, nedges = _patch()
+    rows = SuiteMadwrf(MadwrfOptions(), registry_names=names, ncells=NX * NY)
+    rules = rows.boundary_rules()
+    assert [(r.index, r.name, r.rule, r.inflow) for r in rules] == [
+        (6, "tr_qc", usb.ZERO_INFLOW, 0.0), (7, "tr_qi", usb.ZERO_INFLOW, 0.0), (8, "tr_qs", usb.ZERO_INFLOW, 0.0)]
+    rng = np.random.default_rng(11)
+    ru, u, v = _fluxes(rng, ew, ns, nedges)
+    scalars = rng.uniform(1.0e-6, 1.0e-3, (len(names) + 3, NLEV, NY * NX)).astype(np.float32)
+    before = scalars.copy()
+    usb.apply(np, scalars, ru, geometry, rules)
+    assert np.array_equal(scalars[:len(names)].view(np.uint32), before[:len(names)].view(np.uint32))
+    corners = np.array([[_diagonal_corner(jj, ii) for ii in range(NX)] for jj in range(NY)])
+    spec = masks.bdy_mask_cell.reshape(NY, NX) > usb.N_RELAX_ZONE
+    for row in rows.tracer_rows:
+        field = before[row].reshape(NLEV, NY, NX)
+        wrf = _wrf_flow_dep_bdy_481(field, u, v, SPEC_ZONE)
+        port = field.copy()
+        _apply_flow_dependent_boundary_generic(port, u, v, SPEC_ZONE, np, 0.0)
+        assert np.array_equal(port.view(np.uint32), wrf.view(np.uint32))
+        mesh = scalars[row].reshape(NLEV, NY, NX)
+        assert np.array_equal(mesh[:, ~corners].view(np.uint32), wrf[:, ~corners].view(np.uint32))
+        assert np.array_equal(mesh[:, ~spec], field[:, ~spec])
+        # both outcomes occur: zero inflow and the copied inner value
+        assert (mesh[:, spec & ~corners] == 0.0).any() and (mesh[:, spec & ~corners] != 0.0).any()
+
+
+def _fake_runtime(geometry_patch):
+    masks, _geometry, ew, ns, nedges = geometry_patch
+    ncells = NX * NY
+    coe, eoc = [], None
+    for jj in range(NY):
+        for ii in range(NX + 1):
+            coe.append((jj * NX + ii - 1 if ii > 0 else -1, jj * NX + ii if ii < NX else -1))
+    for jj in range(NY + 1):
+        for ii in range(NX):
+            coe.append(((jj - 1) * NX + ii if jj > 0 else -1, jj * NX + ii if jj < NY else -1))
+    eoc = np.array([[ew[jj, ii], ew[jj, ii + 1], ns[jj, ii], ns[jj + 1, ii]]
+                    for jj in range(NY) for ii in range(NX)], np.int64)
+    mesh = SimpleNamespace(n_edges_on_cell=np.full(ncells, 4), edges_on_cell=eoc, max_edges=4,
+                           cells_on_edge=np.array(coe, np.int64), dv_edge=np.ones(len(coe), np.float32))
+    return SimpleNamespace(atmosphere=SimpleNamespace(mesh=mesh), masks_host=masks, padded=SimpleNamespace(),
+                           undriven_species_boundary=None)
+
+
+def test_the_madwrf_rows_bind_beside_the_flags_species_and_report_apart():
+    pytest.importorskip("cupy")
+    from woof.hex.mpasphys.madwrf_v842 import MadwrfOptions, SuiteMadwrf
+
+    names = ("qv", "qc", "qr", "qi", "qs", "qg")
+    patch = _patch()
+    rows = SuiteMadwrf(MadwrfOptions(), registry_names=names, ncells=NX * NY)
+    # Without the flag: only the tracer rows take the rule, and the flag's receipt stays "free".
+    alone = SimpleNamespace(regional_v841=_fake_runtime(patch))
+    receipt = rows.attach_limited_area(alone)
+    rule = alone.regional_v841.undriven_species_boundary
+    assert rule.mode is None and rule.rules == () and rule.receipt()["mode"] == "free"
+    assert [r["name"] for r in receipt["rows"]] == ["tr_qc", "tr_qi", "tr_qs"]
+    assert receipt["specified_cells"] == int((patch[0].bdy_mask_cell > usb.N_RELAX_ZONE).sum())
+    assert int(rows.spec_cells.size) == receipt["specified_cells"]
+    # With the flag: the flag's species and the tracer rows share one outflow mask; each reports its own.
+    both = SimpleNamespace(regional_v841=_fake_runtime(patch))
+    flag = usb.suite_species_rules(names, (0, 1, 2))
+    both.regional_v841.undriven_species_boundary = usb.UndrivenSpeciesBoundary(both.regional_v841, flag)
+    SuiteMadwrf(MadwrfOptions(), registry_names=names, ncells=NX * NY).attach_limited_area(both)
+    combined = both.regional_v841.undriven_species_boundary
+    assert [r["name"] for r in combined.receipt()["species"]] == ["qi", "qs", "qg"]
+    assert [r.name for r in combined._all_rules] == ["qi", "qs", "qg", "tr_qc", "tr_qi", "tr_qs"]
+    with pytest.raises(ValueError, match="already take"):
+        combined.add_rows("again", rows.boundary_rules())
+    with pytest.raises(ValueError, match="global"):
+        usb.attach_rows_v842(SimpleNamespace(regional_v841=None), "x", ())

@@ -55,11 +55,19 @@ def install_noahmp_seaice(backend, seam):
             if service is not None:
                 # Snapshot the layout actually handed to Noah-MP, before ice
                 # evolution or a later analysis record changes its categories.
-                # These are existing host counts: no device read or sync.
-                census = self.noahmp_params._surface_layout_cache[2]["census"]
-                service.physics_classification = dict(service.classification,
-                    sflx_land_columns=census["land"], open_water_columns=census["water"],
-                    sea_ice_columns=census["sea_ice"], glacier_columns=census["glacier"])
+                # Every water/ice conversion on this route (a surface record,
+                # the ocean publish, rollback, restore, a moving-ocean
+                # transfer) ends in service.refresh_classification(), and none
+                # runs between that refresh and this call, so the service's
+                # classification is the layout this call ran. Existing host
+                # counts: no device read or sync on the step path.
+                # THE BREAKAGE THIS PREVENTS: the snapshot read Noah-MP's host
+                # layout cache (noahmp_params._surface_layout_cache), which the
+                # engine's device-resident layout, always taken since woof
+                # 2.9.14, never builds, so every ArWen-route run with a surface
+                # service (a surface series, or --ocean-mode prognostic or pwp)
+                # stopped at its first Noah-MP call.
+                service.physics_classification = dict(service.classification)
             if service is not None and getattr(service, "ocean", None) is not None:
                 service.ocean.step(self, atmosphere, self.bldt_seconds, rain)
             else:
@@ -113,6 +121,7 @@ def _ice_mask(f, threshold):
 
 def _surface_layer(driver, a, cfg, backend, original):
     import cupy as cp
+    from woof.core.physics_cell_dx import physics_dx
     from woof.core.sfclay import sfclay
 
     f = driver.fields
@@ -121,7 +130,8 @@ def _surface_layer(driver, a, cfg, backend, original):
     if service is not None:
         f[_PREFIX + "sst"][...] = service.owned["sstsk"].reshape(f["tsk"].shape)
     sst = cp.maximum(f[_PREFIX + "sst"], np.float32(271.4))
-    prognostic = service is not None and getattr(service, "ocean", None) is not None
+    prognostic = (service is not None and getattr(service, "ocean", None) is not None
+                  and getattr(service.ocean, "owns_ice", True))
     if prognostic:
         sst = service.owned["sstsk"].reshape(f["tsk"].shape)
     blended = f["tsk"].copy()
@@ -144,7 +154,8 @@ def _surface_layer(driver, a, cfg, backend, original):
         cp.full_like(f["xland"], 2),
         **{name: f[_PREFIX+name] for name in _INOUT if name != "znt"},
         lakemask=cp.zeros_like(f["lakemask"]), option=int(cfg.sf_sfclay_physics),
-        dx=cfg.dx, isfflx=bool(cfg.isfflx), isftcflx=cfg.isftcflx,
+        dx=physics_dx(cfg, driver, f["pblh"].shape),
+        isfflx=bool(cfg.isfflx), isftcflx=cfg.isftcflx,
         iz0tlnd=cfg.iz0tlnd)
     for name in dict.fromkeys((*_SEA, *_INOUT)):
         f[_PREFIX+name][...] = getattr(sea, name)

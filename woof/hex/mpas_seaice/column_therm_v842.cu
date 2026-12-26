@@ -954,7 +954,7 @@ __device__ int thermo_vertical(const vt_params &p, double *aicen, double *vicen,
                                double *Iswabs, double *fsurfn, double *fcondtopn, double *fsensn, double *flatn,
                                double *flwoutn, double *evapn, double *freshn, double *fsaltn, double *fhocnn,
                                double *meltt, double *melts, double *meltb, double *congel, double *snoice,
-                               double *mlt_onset, double *frz_onset, double *dsnow)
+                               double *mlt_onset, double *frz_onset, double *dsnow, double *eunclosed)
 {
     const int nslyr = COL_NSLYR, nilyr = COL_NILYR;
     const double dt = p.dt;
@@ -978,6 +978,15 @@ __device__ int thermo_vertical(const vt_params &p, double *aicen, double *vicen,
         *fsurfn = 0.0;
         *fcondtopn = 0.0;
     }
+    // WOOF (read only): the category's energy as it came in, before init_vertical_profile resets a snow
+    // layer thinner than hs_min (or above 0 C) to -rhos*Lfresh and an ice layer above 0 C to -rhoi*Lfresh:
+    // those resets change the energy before einit is taken, so BL99's check cannot see them
+    double ecame = 0.0;
+    {
+        const double hs_in = D(D(*vsnon, *aicen), (double)nslyr), hi_in = D(D(*vicen, *aicen), (double)nilyr);
+        for (int k = 0; k < nslyr; ++k) ecame = A(ecame, M(hs_in, zqsn[k]));
+        for (int k = 0; k < nilyr; ++k) ecame = A(ecame, M(hi_in, zqin[k]));
+    }
     int status = init_vertical_profile(p, *aicen, *vicen, *vsnon, &hin, &hilyr, &hsn, &hslyr, zqin, zTin, zqsn,
                                        zTsn, zSin, &einit);
     if (status) return status;
@@ -995,6 +1004,10 @@ __device__ int thermo_vertical(const vt_params &p, double *aicen, double *vicen,
                       frz_onset, zSin, dsnow);
     // conservation_check_vthermo
     double einp = M(S(S(S(A(S(*fsurfn, *flatn), *fswint), *fhocnn), M(fsnow, lfresh())), fadvocn), dt);
+    // WOOF (read only, the model's words are untouched): the energy the step leaves unclosed (J/m2 of the
+    // category's ice), efinal - ecame - einp: BL99's residual efinal - einit - einp (within its iteration
+    // tolerance, not rounding) plus the profile resets einit - ecame
+    *eunclosed = S(S(efinal, ecame), einp);
     double ferr = D(fabs(S(S(efinal, einit), einp)), dt);
     if (ferr > FERRMAX) return VT_CONSERVATION;
     double dhi = S(hin, worki);
@@ -1062,7 +1075,9 @@ extern "C" __global__ void seaice_column_vertical_thermodynamics_v842(
     double *surfaceShortwaveFlux, double *interiorShortwaveFlux, const double *penetratingShortwaveFlux,
     double *absorbedShortwaveFlux, double *absorbedShortwaveSnowLayer, double *absorbedShortwaveIceLayer,
     // diagnostics
-    double *meltOnset, double *freezeOnset)
+    double *meltOnset, double *freezeOnset,
+    // WOOF (read only for the model): sum over the categories of aicen_init * (efinal - einit - einp), J/m2
+    double *verticalThermoEnergyUnclosed)
 {
     const int iCell = blockIdx.x * blockDim.x + threadIdx.x;
     if (iCell >= nSolve) return;
@@ -1078,6 +1093,7 @@ extern "C" __global__ void seaice_column_vertical_thermodynamics_v842(
     const int c = iCell;
     const double dt = p.dt;
     iceAreaCellInitial[c] = iceAreaCell[c];
+    verticalThermoEnergyUnclosed[c] = 0.0;
     for (int n = 0; n < ncat; ++n) {
         iceAreaCategoryInitial[c * ncat + n] = iceAreaCategory[c * ncat + n];
         iceVolumeCategoryInitial[c * ncat + n] = iceVolumeCategory[c * ncat + n];
@@ -1164,7 +1180,8 @@ extern "C" __global__ void seaice_column_vertical_thermodynamics_v842(
                 latentHeatFluxCategory[cn] = M(latentHeatFluxCouple[cn], 1.0);
                 sensibleHeatFluxCategory[cn] = M(sensibleHeatFluxCouple[cn], 1.0);
             }
-            double meltt_n = 0.0, melts_n = 0.0, meltb_n = 0.0, congel_n = 0.0, snoice_n = 0.0, dsnow_n = 0.0;
+            double meltt_n = 0.0, melts_n = 0.0, meltb_n = 0.0, congel_n = 0.0, snoice_n = 0.0, dsnow_n = 0.0,
+                   eunclosed_n = 0.0;
             int st = thermo_vertical(p, &iceAreaCategory[cn], &vicen[n], &vsnon[n], &surfaceTemperature[cn],
                                      iceSalinity + cn * nilyr, zqin_all + n * nilyr, zqsn_all + n * nslyr,
                                      &iceAge[cn], longwaveDown[c], airPotentialTemperature[c],
@@ -1174,7 +1191,7 @@ extern "C" __global__ void seaice_column_vertical_thermodynamics_v842(
                                      &surfaceHeatFluxCategory[cn], &surfaceConductiveFluxCategory[cn],
                                      &sensibleHeatFluxCategory[cn], &latentHeatFluxCategory[cn], &flwoutn, &evapn,
                                      &freshn, &fsaltn, &fhocnn, &meltt_n, &melts_n, &meltb_n, &congel_n,
-                                     &snoice_n, &meltOnset[c], &freezeOnset[c], &dsnow_n);
+                                     &snoice_n, &meltOnset[c], &freezeOnset[c], &dsnow_n, &eunclosed_n);
             surfaceIceMeltCategory[cn] = meltt_n;
             snowMeltCategory[cn] = melts_n;
             basalIceMeltCategory[cn] = meltb_n;
@@ -1210,6 +1227,7 @@ extern "C" __global__ void seaice_column_vertical_thermodynamics_v842(
             snowMelt[c] = A(snowMelt[c], M(melts_n, a));
             congelation[c] = A(congelation[c], M(congel_n, a));
             snowiceFormation[c] = A(snowiceFormation[c], M(snoice_n, a));
+            verticalThermoEnergyUnclosed[c] = A(verticalThermoEnergyUnclosed[c], M(eunclosed_n, a));
         }
     }
     status[c] = VT_OK;

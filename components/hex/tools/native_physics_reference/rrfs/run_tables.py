@@ -56,7 +56,7 @@ def run_tables(build, out, mpi, ranks, destination, ready, kind='tempo_v3'):
                    recipe=audit['recipe'], binary_sha256=sha(binary),
                    audit_sha256=sha(build / 'flag-audit.json'),
                    toolchain_sha256=sha(build / 'toolchain.txt'), argv=argv, ranks=ranks,
-                   cpu_affinity=sorted(os.sched_getaffinity(0)), host=os.uname().nodename, outputs=outputs,
+                   cpu_affinity=sorted((os.sched_getaffinity(0) if hasattr(os, 'sched_getaffinity') else range(os.cpu_count() or 1))), host=os.uname().nodename, outputs=outputs,
                    exit_status=status, completed=status == 0 and len(outputs) == len(names))
     (out / 'MANIFEST.json').write_text(json.dumps(receipt, indent=2) + '\n')
     if not receipt['completed']:

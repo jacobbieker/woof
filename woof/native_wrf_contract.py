@@ -451,8 +451,8 @@ def _decode_native_static_fields(fields, names):
         size = sum(members[name if name in members else name + ".npy"].file_size
                    for name in names)
         if size >= _NATIVE_STATIC_PARALLEL_BYTES:
-            available = (len(os.sched_getaffinity(0))
-                         if hasattr(os, "sched_getaffinity") else os.cpu_count())
+            from woof.hex.cpu_budget import affinity_cpus
+            available = affinity_cpus()
             workers = min(8, available or 1, len(names))
     # Each worker reads through its OWN handle on the archive file.  One
     # NpzFile shared across threads raced on Python 3.12.3: the forecast of

@@ -27,10 +27,9 @@ STEPS = 3
 def _record_gf(monkeypatch):
     """Record every GF result (rthcuten, rqvcuten, rainc) the seam gets.
 
-    Both cu_physics=3 callables are recorded: since the 1.1.7 sync the seam's
-    ``cumulus_scheme="gf"`` builds WRF v4.8.0's GFL (GrellFreitasLi, the
-    cu_gf_version default), and before it GF 4.6.1 (GrellFreitas). Recording
-    only the latter left these tests seeing no call at all.
+    cu_physics=3 runs WRF v4.8.0's GFL by default (cu_gf_version, 49a3a9a298) and
+    GFDRV under cu_gf_version="wrf_461"; both adapters carry the active mask, so
+    both are recorded.
     """
     calls = []
 

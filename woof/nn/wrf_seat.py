@@ -578,6 +578,11 @@ def attach(state, cfg, *, streamed: bool = False, resume: bool = False, settings
         settings = read_settings(path)
     if streamed or getattr(state, "_streamed_domain", None) is not None:
         refuse_streamed()
+    if settings.mode == "substitute" or settings.tap_target == "call":
+        # The model stands in for the scheme's call, or the call is recorded (woof.nn.substitute); the
+        # per-step seat holds nothing.
+        from woof.nn.substitute import attach_wrf
+        return attach_wrf(state, cfg, settings)
     seat = WrfColumnSeat(state, cfg, settings, resume=resume)
     state._nn_column_seat = seat
     return seat

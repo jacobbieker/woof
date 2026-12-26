@@ -185,8 +185,8 @@ for key, cfg, state, geoms, IN, PAR, PROG in cases():
 @pytest.mark.parametrize("backend", NO_MLX[:1])
 def test_physics_refuses_what_it_does_not_cover(backend, tmp_path):
     """mp_physics 98, mp_zero_out 3, mp_zero_out_all, no_mp_heating, the
-    drag with gwd_opt, physics without the moist mixing and a periodic
-    domain are refused by name; physics=None still refuses any physics,
+    drag with gwd_opt and a periodic domain are refused by name, physics
+    without mixing (diff_opt 0) is accepted (4D.6.A1); physics=None still refuses any physics,
     and an unknown physics value is a ValueError."""
     out = _run(backend, f'''
 import types
@@ -206,10 +206,10 @@ for key, over in bad.items():
     except (NotImplementedError, ValueError, TypeError) as e:
         out[key] = f"{{type(e).__name__}}: {{e}}"
 ''', tmp_path)
-    assert out["ok"] == "accepted", out
+    assert out["ok"] == "accepted" and out["nomix"] == "accepted", out
     for key, word in (("mp98", "mp_physics 98"), ("zero3", "mp_zero_out outside"),
                       ("zero_all", "mp_zero_out_all"), ("noheat", "no_mp_heating"),
-                      ("gwd", "gwd_opt"), ("nomix", "diff_opt 1")):
+                      ("gwd", "gwd_opt")):
         assert out[key].startswith("NotImplementedError") and word in out[key], (key, out[key])
     assert out["none"].startswith("NotImplementedError"), out["none"]
     assert out["name"].startswith("ValueError"), out["name"]

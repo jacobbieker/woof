@@ -66,6 +66,8 @@ LAYER_AXIS, INTERFACE_AXIS = "nVertLevels", "nVertLevelsP1"
 #: Zonal/meridional pairs carried as one earth-Cartesian vector (moving_physics.carry_horizontal_vector).
 VECTOR_PAIRS = (("rucuten", "rvcuten"), ("rublten", "rvblten"), ("rubldiff", "rvbldiff"),
                 ("dtaux3d", "dtauy3d"), ("tend_uzonal", "tend_umerid"))
+#: Persistent words (checkpoint_v842.persistent_names) a remapped move carries too: the atmosphere's, not the ground's.
+MOVED_PERSISTENT = frozenset({("diag_physics", "cldfrac")})
 #: Surface roles a coherent donor column keeps (moving_physics.LAND_CATEGORIES on MPAS's names).
 CATEGORY_FIELDS = ("xland", "xice", "isltyp", "ivgtyp")
 
@@ -131,26 +133,176 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _read_verified(path: Path, size: int, sha256: str, what: str = "moving carrier"):
+#: The block the seal digests on its own besides the whole file (receipt ``block_bytes`` / ``block_sha256``).
+SEAL_BLOCK_BYTES = 64 << 20
+
+
+def parallel_read_on() -> bool:
+    """``WOOF_HEX_CARRIER_PARALLEL_READ=0``: read a sealed carrier front to back on one thread, as before."""
+    return os.environ.get("WOOF_HEX_CARRIER_PARALLEL_READ", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def _read_workers(blocks: int) -> int:
+    return max(1, min(8, (os.cpu_count() or 1) - 1, blocks))
+
+
+def _pread_into(fd: int, chunk, offset: int, mismatch: str) -> None:
+    """Fill ``chunk`` from ``fd`` at ``offset``; a file that ends first does not match its receipt."""
+    filled = 0
+    while filled < len(chunk):
+        got = os.preadv(fd, [chunk[filled:]], offset + filled)
+        if not got:
+            raise ValueError(mismatch)
+        filled += got
+
+
+def _own_view(array, start: int, stop: int) -> memoryview:
+    """``array[start:stop]`` as a memoryview that shares its export with no other view.
+
+    THE BREAKAGE THIS PREVENTS: the slices of one memoryview share a count that free-threaded Python (3.14t)
+    updates without a lock, so threads that slice or drop them together release the view under each other
+    ("operation forbidden on released memoryview object", a sound checkpoint refused).
+    """
+    return memoryview(array[start:stop])
+
+
+def _read_parallel(path: Path, size: int, block_bytes: int, mismatch: str, on_block):
+    """The file's ``size`` bytes, each ``block_bytes`` block read by its own pool task (``os.preadv``).
+
+    ``on_block(start, chunk)`` runs on the pool thread that read the block and returns that block's result; the
+    results come back in block order.  The file must end at ``size``.  THE COST THIS REMOVES (3 h hrrrv5 warm
+    restart carrier, 4.57 GB, a shared home node, its NVMe disk busy and the file not in the page cache, 17 Dec 2026): read front to back
+    the carrier took 44-56 s; eight block reads in flight took 6.6-7.9 s (hexfwd/tools/read_bench.py).
+    """
+    import numpy as np
+    from concurrent.futures import ThreadPoolExecutor
+    data = np.empty(size, dtype=np.uint8)
+    starts = list(range(0, size, block_bytes))
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        def one(start):
+            chunk = _own_view(data, start, start + block_bytes)
+            _pread_into(fd, chunk, start, mismatch)
+            return on_block(start, chunk)
+
+        with ThreadPoolExecutor(max_workers=_read_workers(len(starts))) as pool:
+            futures = [pool.submit(one, start) for start in starts]
+            results = [future.result() for future in futures]
+        if os.pread(fd, 1, size):
+            raise ValueError(mismatch)
+    finally:
+        os.close(fd)
+    return data, results
+
+
+def out_of_band_on() -> bool:
+    """``WOOF_HEX_CARRIER_OUT_OF_BAND=0``: seal checkpoint carriers with every array inside the pickle stream, as
+    before.  A reader follows the receipt either way."""
+    return os.environ.get("WOOF_HEX_CARRIER_OUT_OF_BAND", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+#: Arrays at least this large go out of band; each starts on a page boundary of the file (and so of the read buffer).
+OUT_OF_BAND_MIN_BYTES = 1 << 16
+OUT_OF_BAND_ALIGN = 4096
+
+
+def block_digests_on() -> bool:
+    """``WOOF_HEX_CARRIER_BLOCK_DIGESTS=0``: seal without block digests and verify by the whole-file SHA256 only."""
+    return os.environ.get("WOOF_HEX_CARRIER_BLOCK_DIGESTS", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+class _BlockDigests:
+    """SHA256 of each ``block_bytes`` block of a byte stream, in order (the last block may be short)."""
+
+    def __init__(self, block_bytes: int = SEAL_BLOCK_BYTES):
+        self.block_bytes = int(block_bytes)
+        self.digests: list[str] = []
+        self._current = hashlib.sha256()
+        self._filled = 0
+
+    def update(self, data) -> None:
+        view = memoryview(data).cast("B")
+        while len(view):
+            take = min(len(view), self.block_bytes - self._filled)
+            self._current.update(view[:take])
+            self._filled += take
+            view = view[take:]
+            if self._filled == self.block_bytes:
+                self.digests.append(self._current.hexdigest())
+                self._current, self._filled = hashlib.sha256(), 0
+
+    def finish(self) -> list[str]:
+        if self._filled:
+            self.digests.append(self._current.hexdigest())
+            self._current, self._filled = hashlib.sha256(), 0
+        return self.digests
+
+
+def _read_verified(path: Path, size: int, sha256: str, what: str = "moving carrier", *,
+                   block_bytes: int | None = None, block_sha256: list[str] | None = None):
     """The file's bytes in memory after their SHA256 matches ``sha256`` (one read; the hash on a second thread).
 
     Returns the uint8 buffer; the caller unpickles from it.  THE COST THIS REMOVES: a full hash pass and then a full
     pickle read of the ~3 GB carrier, one after the other, on one core at the start of every resumed segment
     (a two-card cloud machine, 2026-10-24).
+
+    A receipt that also seals each block (``block_bytes``, ``block_sha256``: :func:`_write_sealed`) is verified block
+    by block on a thread pool as the blocks arrive, every byte against the receipt before the caller unpickles.
+    THE COST THIS REMOVES (3 h hrrrv5 warm restart, 4.57 GB carrier, a rented 96 GB card's host, 17 Dec 2026): one
+    SHA256 stream runs at 1.86 GB/s there, so the read waited about 2.5 s on its single hashing thread.
     """
     import numpy as np
     from concurrent.futures import ThreadPoolExecutor
     mismatch = f"{what} does not match its sealed receipt"
     if path.stat().st_size != size:
         raise ValueError(mismatch)
+    if block_sha256 is not None and block_digests_on():
+        return _read_verified_blocks(path, size, int(block_bytes), list(block_sha256), mismatch)
+    if parallel_read_on() and size:
+        # Blocks read in parallel; the one SHA256 stream takes each block in file order as soon as it has arrived.
+        from concurrent.futures import ThreadPoolExecutor as _Hasher
+        digest = hashlib.sha256()
+        block = 64 << 20
+        hashed = [0]
+        import threading
+        arrived: dict[int, Any] = {}
+        ready = threading.Condition()
+
+        def keep(start, chunk):
+            with ready:
+                arrived[start] = chunk
+                ready.notify_all()
+
+        def hash_in_order():
+            for start in range(0, size, block):
+                with ready:
+                    while start not in arrived:
+                        ready.wait()
+                    chunk = arrived.pop(start)
+                digest.update(chunk)
+                hashed[0] += len(chunk)
+
+        with _Hasher(max_workers=1) as hasher:
+            pending = hasher.submit(hash_in_order)
+            try:
+                data, _ = _read_parallel(path, size, block, mismatch, keep)
+            except BaseException:
+                with ready:
+                    for start in range(0, size, block):
+                        arrived.setdefault(start, memoryview(b""))
+                    ready.notify_all()
+                raise
+            pending.result()
+        if hashed[0] != size or digest.hexdigest() != sha256:
+            raise ValueError(mismatch)
+        return data
     data = np.empty(size, dtype=np.uint8)
-    view = memoryview(data)
     digest = hashlib.sha256()
     block = 64 << 20
     with path.open("rb", buffering=0) as stream, ThreadPoolExecutor(max_workers=1) as hasher:
         pending = None
         for start in range(0, len(data), block):
-            chunk = view[start:start + block]
+            chunk = _own_view(data, start, start + block)    # dropped by the hasher thread
             filled = 0
             while filled < len(chunk):
                 got = stream.readinto(chunk[filled:])
@@ -166,6 +318,44 @@ def _read_verified(path: Path, size: int, sha256: str, what: str = "moving carri
             raise ValueError(mismatch)
     if digest.hexdigest() != sha256:
         raise ValueError(mismatch)
+    return data
+
+
+def _read_verified_blocks(path: Path, size: int, block_bytes: int, expected: list[str], mismatch: str):
+    """One sequential read; each block's SHA256 on a pool thread, compared with the receipt's list in order."""
+    import numpy as np
+    from concurrent.futures import ThreadPoolExecutor
+    if block_bytes <= 0 or len(expected) != -(-size // block_bytes):
+        raise ValueError(mismatch)
+    if parallel_read_on() and size:
+        # Each pool task reads its block and hashes it.
+        data, got = _read_parallel(path, size, block_bytes, mismatch,
+                                   lambda start, chunk: hashlib.sha256(chunk).hexdigest())
+        if got != expected:
+            raise ValueError(mismatch)
+        return data
+    data = np.empty(size, dtype=np.uint8)
+    view = memoryview(data)          # this thread's only; each digest task takes its own
+    workers = max(1, min(8, (os.cpu_count() or 1) - 1, len(expected)))
+
+    def digest(start: int) -> str:
+        return hashlib.sha256(_own_view(data, start, start + block_bytes)).hexdigest()
+
+    with path.open("rb", buffering=0) as stream, ThreadPoolExecutor(max_workers=workers) as pool:
+        pending = []
+        for start in range(0, size, block_bytes):
+            chunk = view[start:start + block_bytes]
+            filled = 0
+            while filled < len(chunk):
+                got = stream.readinto(chunk[filled:])
+                if not got:
+                    raise ValueError(mismatch)
+                filled += got
+            pending.append(pool.submit(digest, start))
+        if stream.read(1):
+            raise ValueError(mismatch)
+        if [future.result() for future in pending] != expected:
+            raise ValueError(mismatch)
     return data
 
 
@@ -186,12 +376,19 @@ def load_carrier(path) -> dict[str, Any]:
     if receipt.get('resident') and (receipt.get('bytes') is None or not path.is_file()):
         raise RuntimeError('resident move carrier belongs to an exited forecast process; '
                            'resume from a durable recovery seal')
-    data = _read_verified(path, int(receipt["bytes"]), receipt["sha256"])
-    payload = pickle.loads(memoryview(data))
+    data = _read_verified(path, int(receipt["bytes"]), receipt["sha256"],
+                          block_bytes=receipt.get("block_bytes"), block_sha256=receipt.get("block_sha256"))
+    if receipt.get("out_of_band") is None:
+        payload = pickle.loads(memoryview(data))
+    else:
+        # The sealed arrays are views of the verified read buffer itself: no unpickle copy of their bytes.
+        stream, buffers = _out_of_band_views(data, receipt["out_of_band"], path)
+        payload = pickle.loads(stream, buffers=buffers)
+        del stream, buffers
     del data
     from . import checkpoint_shards_v842 as shards
     if payload.get("schema") == shards.SCHEMA:
-        # The assembled payload, or for a same-host resume on the ranks that sealed it (GPUWM_HEX_DIRECT_SHARD_RESTORE,
+        # The assembled payload, or for a same-host resume on the ranks that sealed it (WOOF_HEX_DIRECT_SHARD_RESTORE,
         # checkpoint_shards_v842.direct_restore_for) the manifest's direct carrier.
         payload = shards.restore_sharded(path, payload)
     if payload.get("schema") != SCHEMA:
@@ -200,12 +397,42 @@ def load_carrier(path) -> dict[str, Any]:
     return payload
 
 
-def _write_sealed(path: Path, payload: dict[str, Any], summary: dict[str, Any]) -> dict[str, Any]:
+def _out_of_band_views(data, sealed: dict[str, Any], path: Path):
+    """``(stream, buffers)`` for ``pickle.loads`` from a verified carrier read whose receipt sealed its arrays
+    out of band: the pickle stream, then each array's bytes at its sealed offset."""
+    view = memoryview(data)
+    size = len(view)
+    stream = int(sealed["stream_bytes"])
+    buffers = []
+    end = stream
+    for offset, nbytes in sealed["buffers"]:
+        offset, nbytes = int(offset), int(nbytes)
+        if offset < end or nbytes < 0 or offset + nbytes > size:
+            raise ValueError(f"the carrier {path} seals out-of-band arrays outside its bytes")
+        buffers.append(view[offset:offset + nbytes])
+        end = offset + nbytes
+    if not 0 < stream <= size:
+        raise ValueError(f"the carrier {path} seals out-of-band arrays outside its bytes")
+    return view[:stream], buffers
+
+
+def _write_sealed(path: Path, payload: dict[str, Any], summary: dict[str, Any], *,
+                  publish_receipt: bool = True, out_of_band: bool = False) -> dict[str, Any]:
+    """Seal ``payload`` at ``path`` (pickle protocol 5) with its SHA256 (and block digests) in the receipt.
+
+    ``out_of_band``: arrays of at least OUT_OF_BAND_MIN_BYTES are written after the pickle stream, each on a
+    page boundary, and the receipt says where (``load_carrier`` hands them to the unpickler as views of the read
+    buffer).  For carriers only ``load_carrier`` reads.  THE COST THIS REMOVES (3 h hrrrv5 warm restart, 4.57 GB
+    carrier, 640 arrays, 17 Dec 2026): the in-band unpickle copied 4.19 GB of array bytes on the forecast thread,
+    1.45-1.8 s on a shared home node (hexfwd/tools/carrier_proto.py), with the read buffer and the copies both held.
+    """
     began = time.perf_counter()
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".partial")
     digest = hashlib.sha256()
+    # The same bytes sealed block by block as well (the reader verifies those on a pool: _read_verified).
+    blocks = _BlockDigests() if block_digests_on() else None
 
     class HashingWriter:
         # The receipt hash comes from the bytes as pickle writes them, in order: no second full read of
@@ -215,16 +442,58 @@ def _write_sealed(path: Path, payload: dict[str, Any], summary: dict[str, Any]) 
 
         def write(self, data):
             digest.update(data)
+            if blocks is not None:
+                blocks.update(data)
             return self.stream.write(data)
+    sealed_out_of_band = {}
     with temporary.open("wb") as stream:
-        pickle.dump(payload, HashingWriter(stream), protocol=5)
+        writer = HashingWriter(stream)
+        if not out_of_band:
+            pickle.dump(payload, writer, protocol=5)
+        else:
+            kept = []
+
+            def keep(buffer):
+                raw = buffer.raw()
+                if raw.nbytes < OUT_OF_BAND_MIN_BYTES:
+                    return True  # small arrays stay in the stream
+                kept.append(raw)
+                return False
+
+            pickle.dump(payload, writer, protocol=5, buffer_callback=keep)
+            stream_bytes = stream.tell()
+            where, at = [], stream_bytes
+            for raw in kept:
+                pad = -at % OUT_OF_BAND_ALIGN
+                if pad:
+                    writer.write(bytes(pad))
+                    at += pad
+                writer.write(raw)
+                where.append([at, raw.nbytes])
+                at += raw.nbytes
+            sealed_out_of_band = dict(out_of_band=dict(stream_bytes=stream_bytes, align=OUT_OF_BAND_ALIGN,
+                                                       buffers=where))
+            if payload.get("origin_time") is not None:
+                # A reader that unpickles the file alone cannot (WOOF-RDA's runner's origin probe): it is here.
+                sealed_out_of_band["origin_time"] = payload["origin_time"]
     temporary.replace(path)
+    sealed_blocks = {} if blocks is None else dict(block_bytes=blocks.block_bytes, block_sha256=blocks.finish())
     receipt = dict(schema=SCHEMA, path=str(path), bytes=path.stat().st_size, sha256=digest.hexdigest(),
+                   **sealed_blocks, **sealed_out_of_band,
                    time_seconds=payload["time_seconds"], valid_time=payload["valid_time"], registers_empty=True,
                    **summary, wall_seconds=time.perf_counter() - began)
     # The receipt is written last: its presence means the carrier is complete (moving_control.wait_for_carrier).
-    path.with_suffix(path.suffix + ".json").write_text(json.dumps(receipt, indent=2, default=str) + "\n")
+    if publish_receipt:
+        _write_receipt(path, receipt)
     return receipt
+
+
+def _write_receipt(path: Path, receipt: dict[str, Any]) -> None:
+    """The receipt beside a sealed carrier, whole or not there: an ``amr run`` reads receipts as they appear."""
+    final = Path(path).with_suffix(Path(path).suffix + ".json")
+    partial = final.with_suffix(".json.partial")
+    partial.write_text(json.dumps(receipt, indent=2, default=str) + "\n")
+    partial.replace(final)
 
 
 # --------------------------------------------------------------------------- physics field remap
@@ -381,6 +650,8 @@ class MovingRoute:
     #: The active schemes' declared persistent words (checkpoint_v842.persistent_names), bound by resolve_route:
     #: every carrier holds them, so a same-mesh resume of any carrier continues them.
     persistent: frozenset = frozenset()
+    #: the operator's exact carry once read (``epoch_carry``): (value,)
+    _epoch_carry: tuple | None = None
 
     # ----------------------------------------------------------------- construction
     @classmethod
@@ -460,6 +731,14 @@ class MovingRoute:
             raise ValueError("a moving carrier must lie on a history frame")
 
     # ----------------------------------------------------------------- remapped resume (dycore)
+    def epoch_carry(self):
+        """What an in-run refinement's epoch change leaves alone (woof.hex.refine_transfer.EpochCarry); None for a
+        moving region's operator, whose remap is then the one it always was."""
+        if self._epoch_carry is None:
+            from ..refine_transfer import EpochCarry
+            self._epoch_carry = (EpochCarry.load(self.operator) if self.operator else None,)
+        return self._epoch_carry[0]
+
     def _weights(self, mesh, vertical):
         carrier = self.carrier
         build = lambda: build_weights(source_mesh=carrier["mesh"], source_vertical=carrier["vertical"],
@@ -507,8 +786,10 @@ class MovingRoute:
                                    terrain_metrics=grid.terrain_metrics)
         payload = dict(state=values, vertical=carrier["vertical"], mesh=carrier["mesh"],
                        scalar_names=list(names), time_seconds=float(carrier["time_seconds"]))
+        epoch_carry = self.epoch_carry()
         state, saved, receipt = remap_atmosphere(payload, weights, source_mesh=carrier["mesh"],
-                                                 target_prepared=prepared, config=None)
+                                                 target_prepared=prepared, config=None,
+                                                 **({} if epoch_carry is None else {"carry": epoch_carry}))
         # The CUDA upload takes C-ordered words only (the remap's edge projection is an einsum result).
         state = PrognosticState(*(np.ascontiguousarray(getattr(state, n)) for n in STATE_FIELDS),
                                 time_seconds=float(carrier["time_seconds"]))
@@ -517,6 +798,9 @@ class MovingRoute:
                        time_seconds=carrier["time_seconds"], atmosphere_remap_seconds=time.perf_counter() - began)
         receipt["conservation"] = conservation(receipt)
         self.remap_receipt = receipt
+        if self.control is not None and "epoch_carry" in receipt:
+            # now, not in the end-of-segment receipt: the schedule keeps this change even if the segment dies
+            self.control.epoch_changed({k: receipt["epoch_carry"][k] for k in ("state_hash_pre", "state_hash_post")})
         return state, saved, weights
 
     # ----------------------------------------------------------------- remapped resume (physics)
@@ -628,6 +912,13 @@ class MovingRoute:
                                                          for key, dims in jobs])):
                 computed[key] = result
             stages['remaining_maps'] = time.perf_counter()-stage_began
+            epoch_carry = self.epoch_carry()
+            if epoch_carry is not None:
+                # A cell the refinement did not touch keeps its physics words too.
+                for key, (finite, mapped, method) in computed.items():
+                    source = physics["pools"][key][..., :len(weights.source_area)]
+                    computed[key] = finite, epoch_carry.cells(np.asarray(mapped, dtype=source.dtype), source), method
+                receipt["exact_carry_cells"] = int(len(epoch_carry.cell_target))
         stage_began = time.perf_counter()
         install = getattr(native, 'restore_mapped_fields', None) if weights is not None else None
         if install is not None:
@@ -662,6 +953,8 @@ class MovingRoute:
                 receipt["fields"] += 1
                 receipt["methods"].setdefault(method, []).append(key)
         stages['pool_writes'] = time.perf_counter()-stage_began
+        if weights is not None and self.epoch_carry() is not None:
+            receipt["exact_carry_other_fields"] = self._carry_other_words(native, layout, weights, rows)
         stage_began = time.perf_counter()
         self._restore_windows(session, weights, donors)
         stages['windows'] = time.perf_counter()-stage_began
@@ -670,6 +963,37 @@ class MovingRoute:
         if self.remap_receipt is not None:
             self.remap_receipt["physics"] = receipt
         return receipt
+
+    def _carry_other_words(self, native, layout, weights, moved) -> int:
+        """An epoch change: the carried cells' surface input and scheme words outside the move set.
+
+        A moving region takes these from the new member's init, as its geography is new.  A cell a refinement did not
+        touch has the same geography, so its evolved SST, ice and scheme memory (RUC's keepfr3d) go on; from the
+        init they would jump back to the start of the run.  Changed cells take the new epoch's init.
+        """
+        from .runtime_v842 import MODIS_LAKE_CLASS
+
+        carry, held = self.epoch_carry(), self.carrier["physics"]["fields"]
+        seen = {(row["pool"], row["name"]) for row in moved}
+        moving, self._restoring_moving = self._restoring_moving, False
+        try:
+            rows = [row for row in self.carried_rows(layout) if (row["pool"], row["name"]) not in seen
+                    and f"{row['pool']}.{row['name']}" in held]
+        finally:
+            self._restoring_moving = moving
+        # On the class and rank routes the changed cells are still the static's: this write goes over the lake fold of
+        # the session (runtime_v842.fold_lake_class), so it folds them itself (MODIS classes: isice 15).
+        modis = int(self.carrier["physics"]["isice"]) == 15
+        for row in rows:
+            for level in range(1, row["nlevels"] + 1):
+                source = self.carrier["physics"]["pools"][_key(row, level)]
+                words = np.array(native.get_field(row["pool"], row["pool_name"], level=level))
+                if modis and row["pool"] == "sfc_input" and row["name"] in ("ivgtyp", "lu_index"):
+                    water = native.get_field("sfc_input", self._pool_name(layout, "sfc_input", "iswater_lu"))
+                    words[words == MODIS_LAKE_CLASS] = int(np.asarray(water).reshape(-1)[0])
+                native.put_field(row["pool"], row["pool_name"], carry.cells(words, source), level=level,
+                                 nlevels=row["nlevels"])
+        return len(rows)
 
     def restore_alarm_phase(self, session, config) -> dict[str, Any] | None:
         """Continue the carried physics alarms' phase on this segment's clock (correct mode).
@@ -710,6 +1034,8 @@ class MovingRoute:
                     cells = np.asarray(value)[..., :len(weights.source_area)]
                     state[key] = (cells[donors] if np.issubdtype(cells.dtype, np.integer)
                                   else weights.intensive(cells).astype(cells.dtype))
+                    if self.epoch_carry() is not None:
+                        state[key] = self.epoch_carry().cells(state[key], cells)
             window.restore(state)
         service = getattr(session, "surface_service", None)
         if service is not None and physics.get("surface_service") is not None:
@@ -721,6 +1047,15 @@ class MovingRoute:
             raise ValueError("the moving carrier ran the PWP ocean; this member does not select --ocean-mode pwp")
         if ocean is not None:
             ocean.restore_state(physics.get("ocean_pwp"), donors if weights is not None else None)
+        cpl = getattr(session, "ocean_coupled", None)
+        if cpl is None and physics.get("ocean_coupled") is not None:
+            raise ValueError("the checkpoint ran the coupled ocean; this run does not select --ocean-mode coupled")
+        if cpl is not None:
+            if weights is not None and getattr(cpl, "moves_with_weights", False):
+                # --ocean-mode mpas-ocean: the ocean carried by its own conservative map (plan M2)
+                cpl.restore_state(physics.get("ocean_coupled"), weights=weights)
+            else:
+                cpl.restore_state(physics.get("ocean_coupled"), donors if weights is not None else None)
 
     @staticmethod
     def _pool_name(layout, pool, name):
@@ -735,16 +1070,17 @@ class MovingRoute:
 
         The move set (``carried_rows``), plus every sfc_input cell field (a same-mesh resume keeps evolving SST/ice
         and surface roles) and every word an active scheme reads back on its next call (``persistent``), the ones
-        the restart stream omits too.  A remapped move restores the move set only (``restore_physics``).  A resume
-        restores the extra words its carrier holds: a carrier sealed before they were carried resumes as it did.
+        the restart stream omits too.  A remapped move restores the move set and ``MOVED_PERSISTENT`` only
+        (``restore_physics``): the radiation alarm keeps its phase over a move, so FARMS reads the last call's cloud
+        fraction before radiation writes a new one.  Either restores the extra words its carrier holds: a carrier
+        sealed before they were carried resumes as it did.
         THE BREAKAGES THIS FIXES: RUC's frozen-soil flag keepfr3d is not in the RRFS fork's restart stream, so a
         restart began it again from the init (hrrrv5 x1.2562); and a moving segment's carrier held neither these
         words nor the continuation, so a same-mesh resume of a moving run (crash recovery, a stay on the carrier
         member) was not the uninterrupted run (x-build-moving-mpasphys, "NOT bit for bit"; fix0414/resume).
         """
         selected = carried_rows(layout)
-        if getattr(self, '_restoring_moving', False):
-            return selected
+        moving = getattr(self, '_restoring_moving', False)
         seen = {(row['pool'], row['name']) for row in selected}
         cells = lambda row: (row['kind'] != 'character'
                              and row['dimensions'] and row['dimensions'][-1] == 'nCells'
@@ -756,6 +1092,9 @@ class MovingRoute:
                       if row['pool'] not in DYCORE_POOLS and cells(row) and not row.get('components')
                       and (row['pool'], row['name']) not in seen
                       and ((row['pool'], row['name']) in self.persistent or (None, row['name']) in self.persistent)]
+        if moving:
+            surface = []
+            persistent = [row for row in persistent if (row['pool'], row['name']) in MOVED_PERSISTENT]
         extra = surface + persistent
         if getattr(self, '_restoring', False) and self.carrier is not None:
             held = self.carrier['physics']['fields']
@@ -788,7 +1127,7 @@ class MovingRoute:
             # A move whose next segment runs in this resident process: the carrier stays in memory.
             from . import moving_resident_v842 as resident
             return resident.store_carrier(Path(path), payload, summary, handoff)
-        return _write_sealed(Path(path), payload, summary)
+        return _write_sealed(Path(path), payload, summary, out_of_band=out_of_band_on())
 
     def carrier_payload(self, *, session, dycore, mesh, vertical, names, layout, step, dt):
         """The carrier ``export`` seals, and its receipt summary.
@@ -797,7 +1136,8 @@ class MovingRoute:
         assembles the shards and builds this same payload from them, so every reader gets the words one card's
         carrier holds.
         """
-        native, cp = session.native, dycore.cp
+        # The pools as the step's publication leaves them, read without writing the host pools (SealedPools).
+        native, cp = SealedPools(session), dycore.cp
         atmosphere = dycore.atmosphere
         model_seconds = self.offset_seconds + step * dt
         state = {name: cp.asnumpy(getattr(atmosphere.state, name)) for name in STATE_FIELDS}
@@ -836,6 +1176,8 @@ class MovingRoute:
                                            + Fraction(str(step)) * Fraction(str(dt))))
         physics['ocean_pwp'] = (None if getattr(session, 'ocean_pwp', None) is None
                                 else session.ocean_pwp.restart_state())
+        if getattr(session, 'ocean_coupled', None) is not None:
+            physics['ocean_coupled'] = session.ocean_coupled.restart_state()
         physics.update(self.continuation_state(session))
         valid = (datetime.strptime(self.origin_time, TIME_FORMAT) + timedelta(seconds=model_seconds)).strftime(TIME_FORMAT)
         payload = dict(schema=SCHEMA, route="mpas-suite", time_seconds=float(model_seconds),
@@ -847,11 +1189,47 @@ class MovingRoute:
                                   dycore.chemistry.restart_state()),
                        waves=(None if getattr(session, 'wave_binding', None) is None else
                               session.wave_binding.service.snapshot()))
+        ice = getattr(session, 'ice_regime', None)
+        if ice is not None and ice.value is not None:
+            payload['nudging_ice_regime'] = ice.snapshot()      # correction RP10; absent from every other carrier
+        if getattr(dycore, 'madwrf', None) is not None:
+            # &madwrf (madwrf_v842): the options, the nudge clock and the held PBL rates; the tracer rows ride in
+            # state.scalars.  Absent from every other carrier, whose words are unchanged.
+            payload['madwrf'] = dycore.madwrf.restart_state(seconds_since_start=float(model_seconds))
+        if getattr(dycore, 'obs_nudging', None) is not None:
+            # --obs-nudging: WRF's report book (reports, weights, ratios, step clock), which a resume continues.
+            # Absent from every other carrier, whose words are unchanged.
+            payload['obs_nudging'] = dict(dycore.obs_nudging.snapshot(), dt=dycore.obs_nudging.dt)
         nn_seat = getattr(dycore, 'nn_seat', None)
         if nn_seat is not None and nn_seat.identity() is not None:
             # --nn (woof.nn.hex_seat): an applying seat's settings and artefact hashes; a resume checks them
             # (hex_seat.check_carried).  Absent from every other carrier, whose words are unchanged.
             payload['nn'] = nn_seat.identity()
+        if getattr(self, 'lts_interface_damping', None) is not None:
+            # Rate classes: the setting a resume continues with (fullstep_lts_admission.resumed_interface_damping).
+            # Absent from a one-step carrier, whose words are unchanged.
+            payload['lts_interface_damping'] = self.lts_interface_damping
+        if getattr(session, 'solar_sites', None) is not None:
+            # --physics solar_sites: the open window and the panels' snow.  Absent from every other carrier.
+            payload['solar_sites'] = session.solar_sites.restart_state()
+        if getattr(session, 'topo_shortwave', None) is not None:
+            # --physics slope_rad=1 (topo_shortwave_v842): the held radiation call the surface reads until the next
+            # shortwave call.  Absent from every other carrier, whose words are unchanged.
+            payload['topo_shortwave'] = session.topo_shortwave.restart_state()
+        if getattr(session, '_wrf_eclipse_history', None) is not None:
+            # --physics ra_sw_eclipse=1 (wrf_radiation_v842): WRF's eclipse fields, as WRF's restart carries them.
+            # Absent from every other carrier.
+            from .wrf_radiation_v842 import CARRIER_KEY
+            payload[CARRIER_KEY] = session._wrf_eclipse_history.restart_state()
+        if getattr(dycore, 'obstacles', None) is not None:
+            # --obstacle-opt (woof.hex.obstacles): the settings and the product's sha256; a resume checks them
+            # (check_restart_identity).  Absent from every other carrier, whose words are unchanged.
+            from ..obstacles import checkpoint_identity
+            payload['obstacles'] = checkpoint_identity(dycore)
+        if getattr(dycore, 'fire_patch', None) is not None:
+            # --fire-patch (woof.hex.fire_patch): the settings and the fire grid word for word; a resume restores
+            # it (HexFirePatch.restore) and refuses another patch.  Absent from every other carrier.
+            payload['fire_patch'] = dycore.fire_patch.checkpoint_state()
         return payload, dict(
             physics_fields=len(rows), physics_words=int(sum(np.asarray(v).size for v in pools.values())),
             state={k: list(v.shape) for k, v in state.items()})
@@ -938,6 +1316,48 @@ def publish_after_output(session) -> None:
         publish()
 
 
+class SealedPools:
+    """``get_field`` for a checkpoint seal: each pool field as the step's publication would leave it in the host
+    pools, taken into a fresh host array the seal owns and lets go of once it is written.
+
+    A field the card holds (the device views' resident buffers) is the host storage outside the card's extent with
+    the card's words inside it, downloaded as ``NativeDevicePoolViews.publish`` downloads them (4-byte words through
+    a uint32 view, Fortran order), so the words are the ones publish + ``get_field`` gave.  Every other field is
+    ``native.get_field`` (the host is its authority).  The host pools themselves are not written.
+
+    THE COST THIS REMOVES (seal-mem, 21 Nov 2026): a seal published every resident pool into the host pools first.
+    Those pages are zero pages the run never touches otherwise (frames read the card), so the first seal made them
+    resident for the rest of the run, and every seal held the pools twice (the mirror and the shard's copy).  On two
+    hosts of the 43,324-cell 3 km disc the lead rank kept 0.55 GiB after the 1 h seal; four ranks of the 337,297-cell
+    disc on one box kept 13.6 GiB, and the 2 h seal over the last frame peaked at 80.7 GiB.
+    """
+
+    def __init__(self, session):
+        self.native = getattr(session, 'native', None)     # a snapshot with no pool words never asks
+        views = getattr(session, 'device_pools', None)
+        self.resident = ({} if views is None or not getattr(views, 'resident', False)
+                         else getattr(views, 'resident_buffers', {}))
+
+    def get_field(self, pool, name, *, level=1):
+        entry = self.resident.get((pool, name, level))
+        # publish() never downloads a 'prepared' (scheme scratch) field, so its host words are the authority there.
+        if entry is None or pool == 'prepared':
+            return self.native.get_field(pool, name, level=level)
+        host, packed, selection = entry
+        words = np.array(host, order='F', copy=True)
+        words[selection] = _download(packed)
+        return words
+
+
+def _download(packed):
+    """A device field's words on the host, as NativeDevicePoolViews.publish downloads them."""
+    if not hasattr(packed, 'get'):
+        return np.asarray(packed)
+    if packed.dtype in (np.float32, np.int32):
+        return packed.view(np.uint32).get(order='F').view(packed.dtype)
+    return packed.get()
+
+
 def _manager_state(session):
     manager = getattr(getattr(session, "driver", None), "manager", None)
     return None if manager is None else manager.restart_state()
@@ -969,7 +1389,12 @@ def write_tracker_frame(path, *, mesh, native, layout, columns, vertical, cp) ->
     zeros = np.zeros(n, np.float32)
     path = Path(path)
     temporary = path.with_suffix(".partial.nc")
-    with netCDF4.Dataset(temporary, "w") as d:
+    from ..netcdf_lock import NETCDF
+    # netCDF-C and HDF5 are not thread-safe, and a resident process prepares the next member (its grid, init and
+    # operator files) on its own thread while this frame is written: both hold the process-wide netCDF lock.
+    # THE BREAKAGE THIS PREVENTS (E4 6 h moving case, 17 Dec 2026): segment 0 died with "segfault ... in
+    # libhdf5" 3 s after the resident preparation of a move began, at the 0.5 h frame (moving_resident_v842.prepare).
+    with NETCDF, netCDF4.Dataset(temporary, "w") as d:
         d.createDimension("Time", 1)
         d.createDimension("nCells", n)
         d.createDimension("nVertLevels", levels)
@@ -985,7 +1410,7 @@ def write_tracker_frame(path, *, mesh, native, layout, columns, vertical, cp) ->
             value = column("diag_physics", target)
             d.createVariable(target, "f4", ("Time", "nCells"))[0] = zeros if value is None else value
         # The setup targets' fields (moving_run.history_fields): cape_shear reads qv columns and its storms
-        # (refl10cm), boundary the 2 m fields. THE BREAKAGE THIS PREVENTS (owner run run_51882d2a2a758db6, CAPE x
+        # (refl10cm), boundary the 2 m fields. THE BREAKAGE THIS PREVENTS (a recorded run, CAPE x
         # shear 3 km on MPAS convection-permitting, 2026-10-24): the frame carried only the cyclone fields and the
         # controller stopped at the first frame with "IndexError: qv not found".
         qv = scalar_column(native, layout, "qv", n, levels)

@@ -777,3 +777,22 @@ def test_window_start_broadcast_takes_the_run_s_own_record_at_the_first_time():
         np.testing.assert_array_equal(
             own_window.direct[(time, None, "terrain_height")].values,
             analysis_window.direct[(time, None, "terrain_height")].values)
+
+
+def test_analysis_broadcast_takes_the_whole_hour_donor_under_a_minute_analysis():
+    """An Earth-2 analysis at 07:40 borrows the hourly ERA5 donor at 07:00 (earth2_run._donor)."""
+    floor = datetime(2026, 11, 5, 7)
+    # HealDA's float time axis lands a few microseconds past the minute.
+    for start in (floor + timedelta(minutes=40), floor + timedelta(minutes=40, microseconds=5)):
+        primary = _primary((start, start + timedelta(hours=6)))
+        combined, receipt = _compose_bound_fields(
+            _primary((start,)), _donor((floor,)), binding_name="donor", binding=_BINDING)
+        assert receipt["status"] == "PASS"
+        assert receipt["donor_valid_times"] == [floor.isoformat()]
+        assert combined.direct[(start, None, "terrain_height")].source_cycle == floor
+        _compose_bound_fields(primary, _donor((floor,)), binding_name="donor", binding=_BINDING)
+    start = floor + timedelta(minutes=40)
+    for donor_time in (floor - timedelta(hours=1), floor + timedelta(hours=1)):
+        with pytest.raises(ValueError, match="source cycle"):
+            _compose_bound_fields(_primary((start,)), _donor((donor_time,)),
+                                  binding_name="donor", binding=_BINDING)

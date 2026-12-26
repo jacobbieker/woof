@@ -238,14 +238,16 @@ def host_key(url: str | None) -> str:
 
 
 def host_worker_cap(host: str, workers: int) -> int:
-    """How many of ``workers`` may target ``host`` at once."""
+    """How many of ``workers`` may target ``host`` at once: the table's own answer
+    (:func:`woof.fetch_endpoints.host_worker_cap`).
 
-    if fetch_endpoints.aws_fetch_policy() and host.lower() == "nomads.ncep.noaa.gov":
-        return min(1, workers)
-    cap = HOST_FILE_WORKER_CAPS.get(host.lower())
-    if cap is None:
-        return workers
-    return min(cap, workers)
+    Breakage it prevents: the pool used to read its caps from :data:`HOST_FILE_WORKER_CAPS`, a copy
+    taken at import, while every other reader asks the table.  A host the table gained after the
+    import (the kept-alive fetch's local DWD stand-in) was capped by the endpoints and not by the pool,
+    so its 24 workers ran uncapped and opened up to 23 connections where the row allows ten.
+    """
+
+    return fetch_endpoints.host_worker_cap(host, workers)
 
 
 def resolve_file_workers(requested: int | None) -> int:
@@ -257,13 +259,31 @@ def resolve_file_workers(requested: int | None) -> int:
     """
 
     if requested is None:
-        return min(worker_profile()["workers"], fetch_connections.process_share())
+        row = worker_profile()["workers"]
+        if fetch_connections.ASSIGNED_SHARE.get() is not None:
+            # A share a caller split the box budget into (the ensemble door).
+            return min(row, fetch_connections.process_share())
+        # Not clipped by the slots free at this instant.  Every transfer
+        # leases its own box slots and waits for one when none is free, so
+        # the box cap holds at any width; a pool sized from a momentary
+        # probe stayed that narrow for its whole life.  The breakage it
+        # prevents (a storm-scale ensemble, 10 Dec 2026, member a8ifs): started
+        # beside another member's GFS fetch, ECMWF's 17 files were sized to
+        # one worker and came one after another, 61.5 s, and m9's 19 GFS
+        # files 371.6 s against 50.4 s at 10 at once.  Chunk streams per
+        # file are still sized from the free share (chunk_streams_per_file).
+        return min(row, fetch_connections.max_connections())
     workers = int(requested)
     if workers < 1:
         raise ValueError(
             f"--fetch-workers {requested} is not a schedulable pool; pass "
             "a positive count (1 is the serial transport)")
-    return min(workers, fetch_connections.process_share())
+    if fetch_connections.ASSIGNED_SHARE.get() is not None:
+        return min(workers, fetch_connections.process_share())
+    # Bounded by the box cap, not by the slots free this instant (see above):
+    # run_transfers resolves the route's already-resolved width again, and a
+    # probe here undid the default's width.
+    return min(workers, fetch_connections.max_connections())
 
 
 class TransferCancelled(RuntimeError):

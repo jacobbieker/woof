@@ -16,10 +16,15 @@
   the missing cell's and the land levels' sentinels, the transport velocity
   (with ``config_use_standardGM`` GM's bolus velocity,
   :mod:`~woof.hex.mpas_ocean.gm_v842`, added, and its vectors on cells,
-  ``ocn_reconstruct_gm_vectors``), the time levels initialised (the mesh
-  part, the signs, ``derivTwo``, the advection and reconstruction
-  coefficients and the mesh scaling, is the input's; ``mpas_reconstruct`` of
-  the velocity is not run, as the step's own overwrites it);
+  ``ocn_reconstruct_gm_vectors``), with ``config_hmix_scaleWithMesh`` the
+  mesh scaling (``ocn_forward_mode_init``'s maximum mesh density and
+  ``ocn_init_routines_compute_mesh_scaling``,
+  :func:`~woof.hex.mpas_ocean.init_v842.compute_mesh_scaling`), the time levels
+  initialised (the rest of the mesh part, the signs, ``derivTwo``, the
+  advection and reconstruction coefficients, and the mesh scaling with the
+  option off, is the input's: v8.4.2 sets the scalings to one then, and a
+  mesh without them should carry ones; ``mpas_reconstruct`` of the velocity
+  is not run, as the step's own overwrites it);
 - each step: the clock advanced, the absorbed fractions
   (:func:`~woof.hex.mpas_ocean.forcing_v842.fraction_absorbed`), the
   land-ice fluxes (:func:`~woof.hex.mpas_ocean.land_ice_v842.build_arrays`,
@@ -41,7 +46,11 @@ Held word for word over N steps to v8.4.2 (``ocn_timestep`` and
 reaches compiled verbatim; ``tools/mpas_ocean_oracle/run_forward.F90``,
 ``tests/test_mpas_ocean_forward_parity.py``).
 
-Refused by name, beyond what the step refuses: RK4, and a restart start
+``config_time_integrator = 'RK4'`` runs :func:`~woof.hex.mpas_ocean.rk4_v842.rk4_step` in place of the
+split step (its cold start does none of the split init, as
+``ocn_time_integration_split_init`` does nothing for it).
+
+Refused by name, beyond what the step refuses: a restart start
 (``config_do_restart``; :func:`read_restart` is this port's restart).
 Analysis members and output streams change no state and are not run.
 """
@@ -56,7 +65,8 @@ import numpy as np
 
 from woof.hex.errors import ConfigurationRefusal
 
-from . import diagnostics_v842, forcing_v842, frazil_v842, gm_v842, land_ice_v842, split_step_v842
+from . import diagnostics_v842, forcing_v842, frazil_v842, freq_filtered_thickness_v842, gm_v842, land_ice_v842
+from . import init_v842, rk4_v842, split_step_v842
 from .tend_v842 import COMPILE_OPTIONS, PRECISIONS, _precision_of, launch_options
 
 SOURCE_FILES = (
@@ -241,10 +251,10 @@ def btr_subcycle_count(config_dt: str, config_btr_dt: str) -> int:
 
 
 def check_config(configs: dict) -> None:
-    if configs["config_time_integrator"] == "RK4":
-        raise ConfigurationRefusal(knob="config_time_integrator", value="RK4",
-                                   reason="the RK4 integrator (mpas_ocn_time_integration_rk4.F) is not ported",
-                                   declaration="config_time_integrator = 'split_explicit' | 'unsplit_explicit'")
+    if configs["config_time_integrator"] not in ("RK4", "split_explicit", "unsplit_explicit"):
+        raise ConfigurationRefusal(knob="config_time_integrator", value=configs["config_time_integrator"],
+                                   reason="ocn_timestep_init stops on any other integrator",
+                                   declaration="config_time_integrator = 'RK4' | 'split_explicit' | 'unsplit_explicit'")
     if configs.get("config_do_restart", False):
         raise ConfigurationRefusal(knob="config_do_restart", value=True,
                                    reason="this port restarts from its own restart (read_restart), not MPAS's "
@@ -253,9 +263,10 @@ def check_config(configs: dict) -> None:
 
 
 def _two_level(pools: dict) -> dict:
-    """The two-level fields present: :data:`TWO_LEVEL` and the frazil and land-ice packages'."""
+    """The two-level fields present: :data:`TWO_LEVEL` and the frazil, land-ice and thickness-filter packages'."""
     names = dict(TWO_LEVEL)
-    packages = frazil_v842.TWO_LEVEL + land_ice_v842.TWO_LEVEL_FLUXES + land_ice_v842.TWO_LEVEL_COUPLING
+    packages = (frazil_v842.TWO_LEVEL + land_ice_v842.TWO_LEVEL_FLUXES + land_ice_v842.TWO_LEVEL_COUPLING
+                + freq_filtered_thickness_v842.TWO_LEVEL)
     present = tuple(n for n in packages if pools["state"].get(n) is not None)
     if present:
         names["state"] = names["state"] + present
@@ -320,6 +331,11 @@ def cold_start(*, pools: dict, configs: dict) -> Clock:
         # mpas_ocn_init_routines.F:656-664 and 685-687
         gm_v842.compute_bolus_velocity(mesh=m, diagnostics=d, configs=configs)
         d["normalTransportVelocity"][:ne] += d["normalGMBolusVelocity"][:ne]
+    if bool(configs.get("config_hmix_scaleWithMesh", False)):
+        # ocn_forward_mode_init's maximum mesh density (mpas_ocn_forward_mode.F:296-308) and
+        # mpas_ocn_init_routines.F:670; off, the mesh's scalings stand
+        init_v842.compute_mesh_scaling(mesh=m, configs=configs)
+    if gm:
         split_step_v842.reconstruct_gm_vectors(mesh=m, diagnostics=d, configs=configs)
     for pool, names in _two_level(pools).items():
         for name in names:
@@ -359,7 +375,10 @@ def advance(*, pools: dict, configs: dict, clock: Clock, n_steps: int) -> None:
                                    configs=configs)
         frazil_v842.build_arrays(dt=dt, mesh=pools["mesh"], state=st, tracers=_tracers(pools, 1), diagnostics=d,
                                  forcing=pools["forcing"], configs=configs)
-        split_step_v842.split_step(dt=dt, n_btr_subcycles=n_btr, pools=pools, configs=configs)
+        if configs["config_time_integrator"] == "RK4":
+            rk4_v842.rk4_step(dt=dt, pools=pools, configs=configs)
+        else:
+            split_step_v842.split_step(dt=dt, n_btr_subcycles=n_btr, pools=pools, configs=configs)
         # ocn_timestep: xtime, and the days since the simulation's start
         d["xtime"] = clock.time_stamp
         days = real(real(clock.now - start) * days_per_second)

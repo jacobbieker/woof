@@ -14,10 +14,10 @@ THE STAGES.  Each go stage maps onto the hex regional door's stages
 * ``fetch``    -> ``intermediate``: the source's files through hex's source
                   table (``woof hex sources``; the table sources fetch through
                   woof's own acquisition), decoded to WPS intermediates;
-* ``prepare``  -> ``mesh``, ``init``, ``lbc``, ``contract``: the WPS/real.exe
+* ``prepare``  -> ``mesh``, ``init``, ``lbc``: the WPS/real.exe
                   replacement (variable-resolution mesh and static over the
-                  region, initial state, boundary series, and the regional
-                  class admission, minted on first use);
+                  region, initial state, boundary series; the door's
+                  ``contract`` deck is on request only, ``--stage contract``);
 * ``forecast`` -> ``forecast``;
 * ``render``   -> ``products``.
 
@@ -31,7 +31,9 @@ Physics selectors written in ``[shared]`` or the ``[[domain]]``
 (``mp_physics``, ``cu_physics``, ... and the hex generation selectors) go to
 ``hex physics resolve`` as ``--physics KEY=VALUE``, so WRF namelist names work
 unchanged; with none written the run takes the hex default (the MPAS v8.4.2
-suite route, by mesh spacing and regional recipe).
+suite route, by mesh spacing and regional recipe).  WRF's digital-filter keys
+(``dfi_opt``, ``dfi_nfilter``, ...) go to the forecast door's ``--dfi-*``
+flags (:mod:`woof.hex.dfi`): DFL on the region, the MPAS suite route.
 
 WHAT IS REFUSED.  Every other key and table is refused by name, with the
 parity-matrix item (``HEX-WRF-PARITY.md``) that will add it: a key hex does
@@ -55,7 +57,7 @@ from typing import Any, Mapping
 #: go stage -> the hex regional door's stages that do its work.
 STAGE_MAP: Mapping[str, tuple[str, ...]] = {
     "fetch": ("intermediate",),
-    "prepare": ("mesh", "init", "lbc", "contract"),
+    "prepare": ("mesh", "init", "lbc"),
     "forecast": ("forecast",),
     "render": ("products",),
 }
@@ -94,9 +96,10 @@ DOMAIN_KEYS = ("nx", "ny", "dx", "dy", "history_interval_s")
 #: [[domain]] keys accepted only at their root-domain values (one domain, no parent).
 DOMAIN_ROOT = {"grid_id": 1, "parent_id": 0, "i_parent_start": 1, "j_parent_start": 1,
                "parent_grid_ratio": 1, "parent_time_step_ratio": 1, "specified": True, "nested": False}
-#: [fetch] keys hex reads (source, cycle, forecast_start_hour) or that are WRF go's
+#: [fetch] keys hex reads (source, cycle, forecast_start_hour; initial_source, an Earth-2 analysis row the run starts
+#: from at [experiment].start_time, to the minute, with source and cycle its boundaries) or that are WRF go's
 #: advisory download hints: hex's own source door decides what to fetch.
-FETCH_KEYS = ("source", "cycle", "forecast_start_hour", "hours", "area", "out", "cadence")
+FETCH_KEYS = ("source", "cycle", "forecast_start_hour", "hours", "area", "out", "cadence", "initial_source")
 #: [projection] keys the region outline reads (the WRF root grid :mod:`woof.source_coverage` places).
 PROJECTION_KEYS = ("map_proj", "ref_lat", "ref_lon", "truelat1", "truelat2", "stand_lon")
 #: [output] keys the hex forecast door reads (``woof.output_formats``).
@@ -124,7 +127,6 @@ KEY_REASONS: Mapping[str, str] = {
              "the go route has no mapping yet") for key in ("spp_conv", "spp_pbl", "spp_lsm")},
     "multi_perturb": "WRF-Solar EPS on hex is the MPAS suite route's &wrfsolar_eps (`woof hex forecast --physics config_multi_perturb=true ...`, global and regional, matrix item 5.5); the go route has no mapping yet",
     "grid_fdda": "grid and spectral nudging on hex are matrix item 5.1",
-    "dfi_opt": "DFI on hex is matrix item 4.4 (IAU is the hex alternative)",
     "w_damping": "w_damping on hex is `woof hex forecast --w-damping` (matrix item 4.2); the go route has no mapping yet",
     "inflow_perturbation": ("inflow perturbation on hex is `woof hex forecast --inflow-perturbation` on a regional "
                             "mesh (matrix item 5.7); the go route has no mapping yet"),
@@ -138,6 +140,47 @@ TERRAIN_SOURCE_NAMES: Mapping[str, str] = {"glo30": "glo30", "copernicus-dem-glo
 #: [static.highres] keys accepted only at the value that makes them inert when only terrain is replaced.
 STATIC_INERT: Mapping[str, Any] = {"fields": "terrain", "landcover_source": "auto", "soil_source": "soilgrids",
                                    "lcz_pervious": "urban", "on_refuse": "error"}
+
+
+#: WRF's digital-filter keys the hex forecast door runs (``woof hex forecast --dfi-*``, woof.hex.dfi), written in
+#: [shared] or the [[domain]]; WRF's other DFI keys are read at the values a hex run matches (woof.hex.dfi.INERT_KEYS).
+DFI_FLAG_KEYS = ("dfi_opt", "dfi_nfilter", "dfi_cutoff_seconds", "dfi_bckstop_seconds", "dfi_fwdstop_seconds",
+                 "dfi_savehydmeteors")
+DFI_OTHER_KEYS = ("time_step_dfi", "moist_adv_dfi_opt", "dfi_constant_bc", "dfi_write_filtered_input",
+                  "dfi_write_dfi_history", "dfi_time_dim")
+
+
+def _dfi_request(dfi: Mapping[str, Any], *, hours: Any, physics: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """The --dfi-* flags a go TOML's DFI keys become, and the refusals (empty, with dfi_opt 0 or absent)."""
+
+    from woof.hex.dfi import DfiOptions, inert_refusal, validate
+
+    selector = dfi.get("dfi_opt", 0)
+    if not selector:
+        return {}, []
+    refusals = [f"[shared]/[[domain]] {message}" for key, value in dfi.items()
+                if key in DFI_OTHER_KEYS and (message := inert_refusal(key, value)) is not None]
+    if type(selector) is not int or selector not in (1, 2, 3):
+        return {}, refusals + [f"dfi_opt = {selector!r}: WRF's dfi_opt is 0, 1 (DFL), 2 (DDFI) or 3 (TDFI)"]
+    if selector in (2, 3):
+        refusals.append(f"dfi_opt = {selector}: DDFI and TDFI integrate backward from the analysis, and a hex go "
+                        "run is a limited-area region with no boundary values before it; use dfi_opt = 1 (DFL), "
+                        "or `woof hex forecast --dfi-opt 2|3` on a global mesh")
+    if physics:
+        refusals.append(f"dfi_opt with physics selectors ({', '.join(physics)}): the digital filter runs on the "
+                        "MPAS v8.4.2 suite route only, and physics selectors on the go route take the WOOF column "
+                        "route; drop the selectors (the region runs the hex default MPAS suite)")
+    flags = {key: dfi[key] for key in DFI_FLAG_KEYS if key in dfi}
+    if selector == 1 and not flags.get("dfi_bckstop_seconds"):
+        # WRF's go configuration carries a zero backward stop; DFL reads none.
+        flags.pop("dfi_bckstop_seconds", None)
+    if not refusals:
+        try:
+            options = DfiOptions(**{key: value for key, value in flags.items()})
+            validate(options, run_seconds=None if hours is None else float(hours))
+        except (TypeError, ValueError) as error:
+            refusals.append(f"[shared]/[[domain]] DFI keys: {error}")
+    return flags, refusals
 
 
 class HexGoRefusal(ValueError):
@@ -411,6 +454,7 @@ def read_request(document: Mapping[str, Any], *, source: str = "CONFIG") -> dict
     domain = domains[0]
     physics: dict[str, Any] = {}
     observation: dict[str, Any] = {}
+    dfi: dict[str, Any] = {}
     physics_keys = _physics_keys()
     # WRF's severe-weather diagnostics (AFWA, lightning, HAILCAST, nwp_diagnostics) run on the MPAS v8.4.2 suite
     # route's &diagnostics; the go run hands them to the regional door as a --physics-namelist holding only that
@@ -447,6 +491,9 @@ def read_request(document: Mapping[str, Any], *, source: str = "CONFIG") -> dict
         if key in diagnostics_keys:
             diagnostic("domain", key, value)
             continue
+        if key in DFI_FLAG_KEYS or key in DFI_OTHER_KEYS:
+            dfi[key] = value
+            continue
         refusals.append(_key_refusal("domain", key))
     shared = document.get("shared") or {}
     for key, value in shared.items():
@@ -464,6 +511,12 @@ def read_request(document: Mapping[str, Any], *, source: str = "CONFIG") -> dict
                 refusals.append(f"{key} is {value!r} in [shared] and {physics[key]!r} in [[domain]]; "
                                 "a hex mesh runs one physics selection")
             physics.setdefault(key, value)
+            continue
+        if key in DFI_FLAG_KEYS or key in DFI_OTHER_KEYS:
+            if key in dfi and dfi[key] != value:
+                refusals.append(f"{key} is {value!r} in [shared] and {dfi[key]!r} in [[domain]]; "
+                                "a hex mesh runs one digital filter")
+            dfi.setdefault(key, value)
             continue
         refusals.append(_key_refusal("shared", key))
     output = document.get("output") or {}
@@ -505,6 +558,8 @@ def read_request(document: Mapping[str, Any], *, source: str = "CONFIG") -> dict
     for key in ("start_time", "run_seconds"):
         if key not in experiment:
             refusals.append(f"[experiment] {key}: the hex route needs it")
+    dfi_flags, dfi_refusals = _dfi_request(dfi, physics=physics, hours=experiment.get("run_seconds"))
+    refusals.extend(dfi_refusals)
     if diagnostics and physics:
         refusals.append(
             f"{', '.join(o[len('config_'):] for o in diagnostics)} with physics selectors "
@@ -519,6 +574,10 @@ def read_request(document: Mapping[str, Any], *, source: str = "CONFIG") -> dict
     if not isinstance(start, datetime) or start.tzinfo is not None:
         raise HexGoRefusal(f"[experiment] start_time = {start!r}: write an offset-free TOML datetime "
                            "(UTC, e.g. 2025-05-30T12:00:00), as the WRF experiment loader requires")
+    if start.second or start.microsecond:
+        raise HexGoRefusal(f"[experiment] start_time = {start.isoformat()}: the hex route starts at a whole minute "
+                           "(the regional door's --cycle is YYYY-MM-DDTHH or, for an Earth-2 analysis row, "
+                           "YYYY-MM-DDTHH:MM)")
     run_seconds = float(experiment["run_seconds"])
     if run_seconds <= 0 or run_seconds % 3600:
         raise HexGoRefusal(f"[experiment] run_seconds = {run_seconds:g}: a hex regional run lasts whole hours "
@@ -537,7 +596,9 @@ def read_request(document: Mapping[str, Any], *, source: str = "CONFIG") -> dict
             "obs_nudging": (dict(observation) if observation.get("obs_nudge_opt", 0) else None),
             "output_table": bool(output), "output": dict(output),
             # Only a run that asks for a severe-weather diagnostic carries the key: every other request is unchanged.
-            **({"diagnostics": diagnostics} if diagnostics else {})}
+            **({"diagnostics": diagnostics} if diagnostics else {}),
+            # Only a run that turns the digital filter on carries the key.
+            **({"dfi": dfi_flags} if dfi_flags else {})}
 
 
 def _scoped(terrain: dict[str, Any] | None, dx_m: float) -> dict[str, Any] | None:
@@ -608,11 +669,30 @@ def _cycle_and_lead(request: Mapping[str, Any], args) -> tuple[datetime, int]:
     # A --cycle re-times the run as go's own --cycle does: the start becomes the cycle plus its
     # lead, so the saved start_time is checked against the saved cycle only.
     start = request["start_time"] if flag is None else None
+    initial = fetch.get("initial_source")
+    if initial is not None:
+        from woof.fetch import source_takes_minute_cycle
+        if not isinstance(initial, str) or not source_takes_minute_cycle(initial):
+            raise HexGoRefusal(
+                f"[fetch].initial_source = {initial!r}: the hex route starts from an Earth-2 analysis row made at the "
+                "start time (earth2-aida, earth2-healda-v2), with [fetch].source and cycle its boundaries; "
+                "remove initial_source to start from the source's own cycle")
     try:
-        cycle = checked_config_fetch_cycle(fetch, start_time=start)
+        cycle = checked_config_fetch_cycle(fetch, start_time=start, analysis_start=initial is not None)
     except GoRefusal as error:
         raise HexGoRefusal(str(error)) from None
     return cycle, lead
+
+
+def _analysis_start(request: Mapping[str, Any], args, cycle: datetime, lead: int) -> datetime:
+    """The start an ``initial_source`` run takes its analysis at: ``[experiment].start_time`` (any minute inside the
+    hour after the boundary cycle plus its lead, checked by checked_config_fetch_cycle), or with a ``--cycle``
+    flag that re-times the run, the flag's cycle plus the lead."""
+    from datetime import timedelta
+
+    if getattr(args, "cycle", None) is not None:
+        return cycle + timedelta(hours=lead)
+    return request["start_time"]
 
 
 def work_dir(args, config: Path) -> Path:
@@ -632,12 +712,28 @@ def regional_argv(request: Mapping[str, Any], args, config: Path, *, shape: Path
     """The ``woof hex regional`` command this go run is."""
 
     cycle, lead = _cycle_and_lead(request, args)
-    argv = ["regional", "--shape", str(shape), "--cycle", cycle.strftime("%Y-%m-%dT%H"),
-            "--source", str(request["fetch"]["source"]), "--hours", str(request["hours"]),
+    initial = request["fetch"].get("initial_source")
+    if initial is None and cycle.minute:
+        raise HexGoRefusal(
+            f"cycle {cycle:%Y-%m-%dT%H:%M} is off the hour: the hex regional door starts a source at a whole-hour "
+            "cycle; to start at the minute, name the Earth-2 analysis row as [fetch].initial_source "
+            "(earth2-aida, earth2-healda-v2) with a whole-hour boundary source and cycle")
+    if initial is not None:
+        # The start is the analysis row's own analysis at the start time (to the minute); [fetch].source and cycle
+        # are the boundaries, read on their own clock by the door (regional_door.boundary_plan).
+        from woof.fetch import cycle_text
+        from woof.source_adapters import canonical_source_token
+
+        start = _analysis_start(request, args, cycle, lead)
+        head = ["--cycle", cycle_text(start), "--source", canonical_source_token(str(initial)),
+                "--boundary-source", str(request["fetch"]["source"]), "--boundary-cycle", cycle_text(cycle)]
+    else:
+        head = ["--cycle", cycle.strftime("%Y-%m-%dT%H"), "--source", str(request["fetch"]["source"])]
+    argv = ["regional", "--shape", str(shape), *head, "--hours", str(request["hours"]),
             "--history-every-minutes", str(request["history_every_minutes"]),
             "--fine-dx-m", repr(request["dx_m"]), "--background-km", repr(background_km(request["dx_m"])),
             "--work-dir", str(work_dir(args, config))]
-    if lead:
+    if lead and initial is None:
         argv += ["--lead-hours", str(lead)]
     if getattr(args, "card", None):
         argv += ["--card", str(args.card)]
@@ -651,6 +747,8 @@ def regional_argv(request: Mapping[str, Any], args, config: Path, *, shape: Path
         argv += [f"--forecast-arg=--obs-nudging={work_dir(args, config) / OBS_NUDGING_CONFIG}"]
     if request.get("diagnostics"):
         argv += [f"--forecast-arg=--physics-namelist={diagnostics_path(shape)}"]
+    for key, value in (request.get("dfi") or {}).items():
+        argv += [f"--forecast-arg=--{key.replace('_', '-')}={value}"]
     from woof.output_formats import argument_values
     argv += argument_values(args)
     if request.get("output_table") and getattr(args, "output_config", None) is None:

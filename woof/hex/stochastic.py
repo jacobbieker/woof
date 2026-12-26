@@ -40,6 +40,8 @@ import weakref
 
 import numpy as np
 
+from . import numerics  # at import: strict is named before this module compiles anything
+
 RESOURCE_LOCK = threading.Lock()
 MESH_RESOURCES = weakref.WeakValueDictionary()
 SCHEMA = 'gpuwm-hex.stochastic/v3'
@@ -120,9 +122,11 @@ class StochasticConfig:
     surface_profile: tuple = ()
     # Palmer et al. (2009): no perturbed humidity tendency may supersaturate.
     moist_guard: bool = True
+    # A branched child restores its parent's pattern state under its own member and seed keys.
+    branch: bool = False
 
     def __post_init__(self):
-        for name in ('sppt', 'skeb', 'logit', 'surface_limit', 'restart_required', 'moist_guard'):
+        for name in ('sppt', 'skeb', 'logit', 'surface_limit', 'restart_required', 'moist_guard', 'branch'):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f'{name} must be logical')
         for name in ('member', 'seed'):
@@ -146,8 +150,8 @@ class StochasticConfig:
         if not math.isfinite(self.interval_s) or self.interval_s < 0:
             raise ValueError('interval_s must be nonnegative and finite')
         scales = tuple(tuple(scale) for scale in self.sppt_scales)
-        if len(scales) > 5:
-            raise ValueError('SPPT supports at most five independent spectral scales')
+        # 0.7.3: no cap on the number of SPPT scales (it was five; each scale is one more process, priced by
+        # device_admission.stochastic_array_bytes).
         for scale in scales:
             if len(scale) != 4:
                 raise ValueError('SPPT scale needs amplitude, length_m, time_s, seed')
@@ -191,7 +195,29 @@ class StochasticConfig:
     def state_json(self):
         controls = asdict(self)
         controls.pop('restart_required')
+        controls.pop('branch')
+        if self.branch:
+            controls = _keyless(controls)
         return json.dumps(controls, sort_keys=True, separators=(',', ':'))
+
+    def restores(self, saved):
+        """Whether a snapshot's ``config`` text restores into this configuration.
+
+        A branched child ignores the member and seed keys only: every other setting must match."""
+        if self.branch:
+            saved = json.dumps(_keyless(json.loads(saved)), sort_keys=True, separators=(',', ':'))
+        elif 'member' not in json.loads(saved):
+            raise ValueError('this checkpoint was written by a branched child (its stochastic keys are not in it): '
+                             'it restores only into a branch child, not into an ordinary run. Next: restore the '
+                             'control\'s checkpoint, or branch again with --branch-at-hours')
+        return saved == self.state_json()
+
+
+def _keyless(controls):
+    """``controls`` without the member and seed keys (the process seeds of the SPPT scales included)."""
+    controls = {key: value for key, value in controls.items() if key not in ('member', 'seed')}
+    controls['sppt_scales'] = [list(scale[:3]) for scale in controls.get('sppt_scales', ())]
+    return controls
 
 
 def member_options(member, *, seed=53, source_members=1, ensemble_size=1, **options):
@@ -206,13 +232,21 @@ def member_options(member, *, seed=53, source_members=1, ensemble_size=1, **opti
     Before that run the default was on only below ten source members.
     ``source_members`` is still validated and recorded by the callers.
     Explicit per-member booleans override the default in either direction.
+
+    Returns only the keys it sets (``sppt``, ``skeb``, ``member``, ``seed`` and the explicit ``options``), validated
+    and normalised, never the module defaults for the rest: the forecast door resolves them under the physics route's
+    base (:func:`route_options`).  THE BREAKAGE THIS FIXES: it returned a full configuration, so every key overrode
+    the RRFS route's base and every roster member on hrrrv5 ran the hex defaults (amplitude 0.5, 500 km, no logit),
+    not NOAA's RRFS v2 settings.  Resolved without a base, the result is exactly the configuration returned before.
     """
     if type(source_members) is not int or source_members < 1:
         raise ValueError('source_members must be positive')
     if type(ensemble_size) is not int or ensemble_size < 1:
         raise ValueError('ensemble_size must be positive')
     on = ensemble_size > 1
-    return asdict(StochasticConfig(**{**dict(sppt=on, skeb=on, member=member, seed=seed), **options}))
+    given = {**dict(sppt=on, skeb=on, member=member, seed=seed), **options}
+    full = asdict(StochasticConfig(**given))
+    return {key: full[key] for key in given}
 
 
 def member_number(identity):
@@ -226,6 +260,9 @@ def member_number(identity):
 def _module(device):
     import cupy as cp
     source = Path(__file__).with_name('stochastic.cu').read_text()
+    if numerics.is_strict():
+        return numerics.strict_module(source, module_key='woof.hex.stochastic', filename='stochastic.cu',
+                                      options=('--std=c++17',))
     return cp.RawModule(code=source, options=('--std=c++17',))
 
 
@@ -253,15 +290,59 @@ def _valid_indices(cp, values, count):
     return cp.ascontiguousarray(cp.where((indices < 0) | (indices >= count), -1, indices).astype(cp.int32))
 
 
+def _host_basis(lat, lon, degree):
+    """The ``harmonics`` kernel of stochastic.cu in NumPy: the same formulas,
+    binary64 carried and binary32 stored."""
+    points, modes = int(lat.size), (degree + 1)**2 - 1
+    basis = np.empty((points, modes), dtype=np.float32)
+    x = np.sin(lat)
+    s = np.sqrt(np.fmax(0.0, 1 - x*x))
+    diagonal = np.full(points, 0.28209479177387814347)
+    for m in range(degree + 1):
+        if m:
+            diagonal = diagonal * (-math.sqrt((2.0*m + 1)/(2.0*m)) * s)
+        a, b = 0.0, diagonal
+        cs, sn = np.cos(m*lon), np.sin(m*lon)
+        for l in range(m, degree + 1):
+            if l == m:
+                p = diagonal
+            elif l == m + 1:
+                p = math.sqrt(2.0*m + 3)*x*b
+            else:
+                p = (math.sqrt((4.0*l*l - 1)/(1.0*l*l - m*m))*x*b
+                     - math.sqrt(((2.0*l + 1)*((l - 1.0)*(l - 1) - m*m))
+                                 / ((2.0*l - 3)*(1.0*l*l - m*m)))*a)
+            if l:
+                center = l*l + l - 1
+                if m == 0:
+                    basis[:, center] = p
+                else:
+                    basis[:, center + m] = 1.4142135623730951*p*cs
+                    basis[:, center - m] = 1.4142135623730951*p*sn
+            a, b = b, p
+    return basis
+
+
 class PointHarmonics:
     """Harmonic synthesis at a set of points on the sphere (cells, then any vertices).
 
     Holds the point coordinates and the three-term recurrence tables up to
     ``degree``; no (points x modes) basis is stored. Also the resource for
     pattern statistics at arbitrary points (verification tools and tests).
+
+    ``xp=numpy`` keeps the tables and ``basis`` on the host, without CuPy
+    (``synthesize`` stays a device kernel and refuses). The default is CuPy and
+    never falls back.
     """
-    def __init__(self, lat, lon, degree, radius=EARTH_RADIUS_M):
-        import cupy as cp
+    def __init__(self, lat, lon, degree, radius=EARTH_RADIUS_M, *, xp=None):
+        if xp is None:
+            try:
+                import cupy as xp
+            except ImportError as exc:
+                raise ImportError('PointHarmonics needs CuPy; pass xp=numpy '
+                                  'for the host tables and basis') from exc
+        cp = xp
+        self.xp = xp
         if type(degree) is not int or not 1 <= degree <= 512:
             raise ValueError('harmonic degree must be 1..512')
         self.degree = degree
@@ -289,8 +370,10 @@ class PointHarmonics:
     @property
     def basis(self):
         """Stored (points x modes) basis at full degree, for verification only."""
-        import cupy as cp
-        if self._basis is None:
+        cp = self.xp
+        if self._basis is None and cp is np:
+            self._basis = _host_basis(self.lat, self.lon, self.degree)
+        elif self._basis is None:
             points = int(self.lat.size)
             self._basis = cp.empty((points, self.modes), dtype=cp.float32)
             count = points * (self.degree + 1)
@@ -300,6 +383,8 @@ class PointHarmonics:
 
     def synthesize(self, coefficients, out, degree, points, channels):
         """out[:points, :channels] = sum over modes of Y(point) * coefficients."""
+        if self.xp is np:
+            raise ValueError('pattern synthesis is a device kernel; xp=numpy holds tables and basis only')
         if degree > self.degree or points > self.lat.size:
             raise ValueError('pattern degree or points exceed this harmonic resource')
         _kernel('harmonic_sum')(((points+127)//128,), (128,),
@@ -477,7 +562,7 @@ class SphericalPattern:
 
     def restore(self, value):
         import cupy as cp
-        if value['schema'] != SCHEMA or value['config'] != self.config.state_json():
+        if value['schema'] != SCHEMA or not self.config.restores(value['config']):
             raise ValueError('stochastic checkpoint configuration differs')
         clock, draw = value['time'], value['draw']
         if (type(draw) is not int or not 0 <= draw < 2**64
@@ -543,7 +628,7 @@ class ForcingPatterns:
                     scales=[process.snapshot(device=device) for _, process in self.scales])
 
     def restore(self, value):
-        if value['schema'] != SCHEMA or value['config'] != self.config.state_json():
+        if value['schema'] != SCHEMA or not self.config.restores(value['config']):
             raise ValueError('stochastic checkpoint configuration differs')
         if len(value['scales']) != len(self.scales):
             raise ValueError('stochastic checkpoint scale count differs')
@@ -832,6 +917,30 @@ class StochasticPhysics:
                         halos='forced halo words replaced by their owners at the source exchange'))))
 
 
+def perturb_update(stochastic, *, state, rho_edge, normal_velocity, time_seconds, dt, rho_theta, qv, rho_u):
+    """SPPT/SKEB on a one-step physics update (the T1/simplified step), at the x4 placement.
+
+    Args: stochastic StochasticPhysics; state (rho, rho_theta, scalars[qv]) before the update; rho_edge and
+        normal_velocity before it; time_seconds step start; dt; rho_theta, qv, rho_u as (old, new) pairs
+        (rho_theta_m, mixing ratio, rho_u).
+    Needs: the update is the physics increment alone (no dynamics).
+    Returns: (rho_theta, qv, rho_u) new + dt*(perturbed - unperturbed tendency); an unperturbed word is new bit for bit.
+    """
+    import cupy as cp
+    from types import SimpleNamespace
+    (rt0, rt1), (q0, q1), (u0, u1) = rho_theta, qv, rho_u
+    rho = state.rho
+    inv = cp.float32(1.0)/cp.float32(dt)
+    base = ((rt1-rt0)*inv, (rho*(q1-q0)*inv)[None], (u1-u0)*inv)
+    held = SimpleNamespace(rho=cp.zeros_like(rho), rho_theta=base[0].copy(), scalars=base[1].copy(),
+                           rho_u=base[2].copy())
+    stochastic.apply(held, state=state, rho_edge=rho_edge, normal_velocity=normal_velocity,
+                     time_seconds=time_seconds, dt=dt, names=('qv',))
+    d = cp.float32(dt)
+    safe = cp.where(rho > 0, rho, cp.float32(1.0))
+    return (rt1+d*(held.rho_theta-base[0]), q1+d*(held.scalars[0]-base[1][0])/safe, u1+d*(held.rho_u-base[2]))
+
+
 class LtsStochasticPhysics:
     """One GPU spectral process and global budget for all classes of a member.
 
@@ -976,7 +1085,7 @@ class LtsStochasticPhysics:
 
     def restore(self, value):
         import cupy as cp
-        if value['schema'] != self.schema or value['config'] != self.config.state_json():
+        if value['schema'] != self.schema or not self.config.restores(value['config']):
             raise ValueError('LTS stochastic checkpoint configuration differs')
         if self.macro is not None:
             raise ValueError('cannot restore a stochastic process inside an active macro')
@@ -1012,9 +1121,39 @@ class LtsStochasticPhysics:
 #: verification/source-namelists): one scale of amplitude 0.8, 450 km and 6 h, the smooth bound, the surface
 #: limit, the 15-27 km stratospheric taper and an update every step; SKEB off. The base the RRFS suite route
 #: resolves --sppt/--skeb from (a namelist's own values and --stochastic JSON still win, in that order).
-#: The seed is this module's default: each member's stream comes from (member, seed).
+#: The scale's seed is this module's default; a run that names its own ``seed`` (``--stochastic-seed``) moves the
+#: preset's scale seeds with it (route_options), so each member's stream comes from (member, seed).
 RRFS_V2_ENSEMBLE = dict(sppt_scales=((0.8, 450000.0, 21600.0, 53),), logit=True, surface_limit=True,
                         top_start_m=15000.0, top_end_m=27000.0, interval_s=0.0)
+
+
+def route_base(table_key):
+    """The base a physics route resolves ``--sppt/--skeb`` from: :data:`RRFS_V2_ENSEMBLE` on every RRFS suite row
+    (``mpasphys_rrfs`` and its re-pins, such as ``mpasphys_rrfs_44c0849`` that hrrrv5 runs), else None.
+
+    Chosen by the row's prefix, as ``kernel_plan`` tells the RRFS rows apart.  THE BREAKAGE THIS FIXES: the runtime
+    tested ``table_key == 'mpasphys_rrfs'``, and hrrrv5 runs on ``mpasphys_rrfs_44c0849``, so no hrrrv5 run ever
+    took NOAA's settings (scout run 7 Dec 2026: receipt amplitude 0.5, 500 km, sppt_scales [], logit false).
+    """
+    return RRFS_V2_ENSEMBLE if str(table_key or '').startswith('mpasphys_rrfs') else None
+
+
+def route_options(value=None, namelist=None, *, table_key=None):
+    """:func:`resolve_options` under the physics route's base (:func:`route_base`).
+
+    Idempotent: a configuration this returned resolves to itself again (every key is then explicit), so the door
+    resolves once and the runtime's resolve of what the door hands it is the same configuration.
+
+    A run's own ``seed`` moves the base's scale seeds (scale i takes seed + i - 1, as the namelist's
+    ``config_iseed_sppt{i}`` defaults do); the default seed 53 leaves them as published.  THE BREAKAGE THIS PREVENTS:
+    the preset's scale carried seed 53 whatever the run's seed, so on hrrrv5 with SPPT alone (SKEB off, as NOAA runs
+    it) ``--stochastic-seed`` changed nothing: seeds 53, 71 and 9999 gave one pattern stream."""
+    base = route_base(table_key)
+    seed = _json_options(value).get('seed')
+    if base is not None and type(seed) is int:
+        base = dict(base, sppt_scales=tuple((amplitude, length, tau, seed + index)
+                                            for index, (amplitude, length, tau, _seed) in enumerate(base['sppt_scales'])))
+    return resolve_options(value, namelist, base=base)
 
 
 def _json_options(value):
@@ -1097,3 +1236,23 @@ def resolve_options(value=None, namelist=None, *, base=None):
                                      'use --stochastic JSON for its length, time, amplitude and taper controls')
     options.update(explicit)
     return StochasticConfig.parse(options)
+
+
+def object_options(value: str | None) -> dict:
+    """An ensemble door's ``--stochastic`` value as a dict ({} when absent); ValueError naming the value when it
+    is not a JSON object.  The global and regional ``--members`` doors read it with this, at plan, so a value
+    that is not JSON is refused before any mesh, preparation or card (before, a bare 'Expecting value' line)."""
+    if value is None:
+        return {}
+    try:
+        options = json.loads(value)
+    except json.JSONDecodeError as error:
+        why = f" ({error.msg} at character {error.pos})"
+    else:
+        if isinstance(options, dict):
+            return options
+        why = ""
+    # the forecast door's words (stochastic_json_refusal) without its '{"member": 3}' example: an ensemble door takes
+    # each member's identity from its roster and refuses a "member" key
+    raise ValueError(f"--stochastic {value!r} is not a JSON object{why}; give JSON such as '{{\"sppt\": true}}', "
+                     "or --sppt/--skeb, or leave it out for no stochastic physics")

@@ -4,7 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import numpy as np
-from woof.core.flg_levels import DEEP_NVX, VERTICAL_LEVEL_BOUNDS, nvx_defines, nvx_tier, tier_defines
+from woof.core.flg_levels import DEEP_NVX, VERTICAL_LEVEL_BOUNDS, launch_columns, nvx_defines, nvx_tier, tier_defines
 
 TABLE_ROOT=Path(__file__).resolve().parents[1]/'data'/'wrf_radiation'/'flg'
 SOURCE_SHA256='c4977cdf2ddf3f2279c9be7e1fc659ef23bbb37376e5cf11f9a98a73d33b0266'
@@ -290,7 +290,8 @@ class FLGColumn:
         scale=int(re.search(r'#define FLG_WORKSPACE_SCALE (\d+)',source)[1])
         bias=int(re.search(r'#define FLG_WORKSPACE_BIAS (-?\d+)',source)[1])
         words=scale*(layers+1)+bias
-        self.workspace=cp.empty((((columns+31)//32)*32,words),dtype=cp.float32)
+        self.launch_columns=launch_columns(columns,words)
+        self.workspace=cp.empty((self.launch_columns,words),dtype=cp.float32)
         self.kernel=load_module_unflushed('flg_column',(('FLG_NV1',layers+1),)+defines).get_function('flg_column_driver')
 
     def __call__(self, **fields):
@@ -304,9 +305,12 @@ class FLGColumn:
             if not isinstance(value,cp.ndarray) or value.dtype!=cp.float32 or value.shape!=shape or not value.flags.c_contiguous:
                 raise ValueError('FLG needs contiguous CUDA float32 '+name+' with shape '+str(shape))
         order=self.profile_names+self.layer_names+('albedo','emissivity')+self.scalar_names
-        self.kernel(((self.columns+31)//32,),(32,),
-                    (np.int32(self.columns),np.int32(self.layers+1),*[fields[k] for k in order],
-                     self.tables,self.offsets,self.gas_values,self.controls,*self.outputs.values(),self.errors,self.workspace))
+        for first in range(0,self.columns,self.launch_columns):
+            part=slice(first,min(first+self.launch_columns,self.columns)); count=part.stop-first
+            self.kernel(((count+31)//32,),(32,),
+                        (np.int32(count),np.int32(self.layers+1),*[fields[k][part] for k in order],
+                         self.tables,self.offsets,self.gas_values[part],self.controls[part],
+                         *[value[part] for value in self.outputs.values()],self.errors[part],self.workspace))
         return self.outputs
 
     def check_errors(self):

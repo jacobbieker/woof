@@ -19,6 +19,7 @@ import builtins
 import os
 import pathlib
 import shutil
+import threading
 from pathlib import Path
 
 import pytest
@@ -70,18 +71,24 @@ def scanned_tree(tmp_path):
 
 
 def _record_reads(monkeypatch) -> list[Path]:
-    """Every file opened for reading from here on, by Path or open()."""
+    """Every file this test's thread opens for reading from here on, by Path or open().
+
+    Only this thread: the census and the scans read on the calling thread, and a
+    thread another test left in the same pytest process (R5 at 3.0.13: go's posting
+    relay reading a run's waits.jsonl) is not a read of the scanned tree.
+    """
     opened: list[Path] = []
     path_open, plain_open = pathlib.Path.open, builtins.open
+    reader = threading.get_ident()
 
     def recorded_path_open(self, mode="r", *args, **kwargs):
-        if "r" in mode or "+" in mode:
+        if ("r" in mode or "+" in mode) and threading.get_ident() == reader:
             opened.append(Path(os.path.realpath(self)))
         return path_open(self, mode, *args, **kwargs)
 
     def recorded_open(file, mode="r", *args, **kwargs):
         if isinstance(file, (str, os.PathLike)) and (
-                "r" in mode or "+" in mode):
+                "r" in mode or "+" in mode) and threading.get_ident() == reader:
             opened.append(Path(os.path.realpath(file)))
         return plain_open(file, mode, *args, **kwargs)
 
@@ -125,7 +132,10 @@ def test_the_scans_report_and_read_only_the_scanned_tree(
     # judges each production finding. Preserve them here while requiring
     # the planted defect to appear from this tree as well.
     reference_kernel = scan.kernel_file_offenders(REPO_ROOT)
-    reference_inline = scan.inline_kernel_offenders(REPO_ROOT)
+    # The scanned tree copies only the kernel folder and its inputs, so it can report only the reference
+    # findings that live in files it holds (an inline kernel elsewhere in the package is not copied).
+    reference_inline = [finding for finding in scan.inline_kernel_offenders(REPO_ROOT)
+                        if (scanned_tree / finding.split(":", 1)[0]).is_file()]
     kernels = scan.kernel_dir(scanned_tree)
     (kernels / "planted_a193.cu").write_text(
         'extern "C" __global__ void k(float* y)\n'

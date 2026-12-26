@@ -27,7 +27,22 @@ def _identity(spec):
     from woof.cyclone_search import resolve_region
     identity = {key: spec[key] for key in ("model", "cycle", "hours", "area", "ic_source", "table")}
     identity["search_region"] = resolve_region(spec["area"], automatic=spec["storm"] == "auto")
+    # A forecast from adopted analyses is keyed by them too (job specs carry no observation or DA
+    # options: a job's analyses always run with the defaults). Whole-hour specs have no ic_analysis,
+    # so their keys are unchanged.
+    if spec.get("ic_analysis"):
+        identity["ic_analysis"] = spec["ic_analysis"]
     return identity
+
+
+def adopted_analyses(folders):
+    """``--ic-analysis`` folders as a cache identity: resolved, sorted, each with its receipt's sha256."""
+    entries = []
+    for folder in folders or ():
+        root = Path(folder).expanduser().resolve()
+        receipt = root / "earth2-run.json"
+        entries.append({"folder": str(root), "receipt_sha256": _hash(receipt) if receipt.is_file() else None})
+    return sorted(entries, key=lambda entry: entry["folder"])
 
 
 def _index(spec):
@@ -96,11 +111,100 @@ def covers_area(available, wanted):
     return south <= s and n <= north and (width == 360 or offset + needed <= width + 1e-8)
 
 
-def check_domain_coverage(receipt, config):
-    """Check the authored parent and moving corridor before allocating prep work."""
+def _area_union(first, second):
+    """The smallest south,west,north,east box holding both, longitudes unwrapped (signed, -180..180)."""
+    spans = [(float(w) % 360, (float(e) - float(w)) % 360 if abs(float(e) - float(w)) < 360 else 360.)
+             for _, w, _, e in (first, second)]
+    best = None
+    for start, _ in spans:
+        reach = max((w - start) % 360 + width for w, width in spans)
+        if best is None or reach < best[1]:
+            best = (start, reach)
+    west, reach = best
+    south = min(float(first[0]), float(second[0]))
+    north = max(float(first[2]), float(second[2]))
+    if reach >= 360:
+        return [south, -180., north, 180.]
+    wrap = lambda lon: (lon + 180.) % 360 - 180.
+    east = wrap(west + reach)
+    return [south, wrap(west), north, 180. if east == -180. else east]
+
+
+def _area_text(area, outward=False):
+    """S,W,N,E at two decimals; OUTWARD rounds each edge away from the box (latitudes within +/-90)."""
+    if not outward:
+        return ",".join(f"{float(v):.2f}" for v in area)
+    south, west, north, east = (float(v) for v in area)
+    down = lambda v: math.floor(round(v * 100, 6)) / 100  # round first: 125.71 * 100 is 12570.999...
+    up = lambda v: math.ceil(round(v * 100, 6)) / 100
+    return ",".join(f"{v:.2f}" for v in (max(-90., down(south)), down(west), min(90., up(north)), up(east)))
+
+
+def _reads_back(text, width):
+    """Whether the fetch door's ``parse_area`` reads ``text`` back as a box WIDTH degrees wide.
+
+    parse_area sorts the two longitudes, so a box exactly 180 degrees wide over the
+    antimeridian (``S,90,N,-90``) comes back as its complement (-90..90): same width,
+    other hemisphere. Compare the western edge too, modulo 360."""
+
+    from woof.fetch import parse_area
+    west = float(text.split(",")[1])
+    try:
+        parsed = parse_area(text)
+    except ValueError:
+        return False
+    return (abs((parsed.lon_east - parsed.lon_west) % 360 - width % 360) < 0.03
+            and abs((parsed.lon_west - west + 180) % 360 - 180) < 0.05)
+
+
+def _rerun_remedy(area):
+    """How to rerun a nest job whose fresh fetch missed AREA (the job area widened to the parent).
+
+    Only an --area that the fetch door reads back as this box and that run_model crops is offered:
+    parse_area reads a box wider than 180 degrees of longitude as its complement, and run_model
+    refuses a crop (the area plus its half-degree halo, in 0..360) that crosses 0 degrees.
+    """
+    south, west, north, east = (float(v) for v in area)
+    width = (east - west) % 360 if abs(east - west) < 360 else 360.
+    alternative = "pass --earth2-input with a completed fetch that covers it"
+    if width > 180:
+        return (f"the parent needs a fetch {width:.1f} degrees of longitude wide, wider than one --area "
+                f"can express (180 degrees); {alternative}, or run a global fetch (no --area) "
+                "and select the storm with --storm")
+    if not _reads_back(_area_text(area, outward=True), width):
+        return (f"the widened area {_area_text(area, outward=True)} does not read back as the same box "
+                "through --area (a box about 180 degrees of longitude wide is read as the opposite "
+                f"hemisphere); {alternative}, or run a global fetch (no --area) and select the storm "
+                "with --storm")
+    if (west - .5) % 360 > (east + .5) % 360:
+        return (f"the widened area {_area_text(area, outward=True)} crosses 0 degrees longitude, which "
+                f"one Earth-2 crop cannot (run_model refuses it); {alternative}, or run a global fetch "
+                "(no --area) and select the storm with --storm")
+    return (f"Rerun with --area {_area_text(area, outward=True)} (the job area widened to that parent; "
+            f"name the storm with --storm to keep this selection), or {alternative}")
+
+
+def check_domain_coverage(receipt, config, job_area=None, *, fresh=False):
+    """Check the authored parent and moving corridor before allocating prep work.
+
+    A reused fetch is checked against its receipt-verified coverage. With
+    ``fresh`` (nest jobs only) a fresh regional fetch is checked against the
+    crop it recorded (``area``: the job area plus its half-degree halo),
+    because a nest job fetches before the storm is placed and its
+    storm-centred parent can reach past that crop. Without ``fresh``, or for a
+    global fetch (``area`` None) or one that records no area, a fresh fetch is
+    not checked, so a regional job is never newly refused here.
+    ``job_area`` (the job's --area) only shapes the remedy in the refusal.
+    """
     import tomllib
-    coverage = receipt.get("cache_reuse", {}).get("coverage")
-    if coverage is None or coverage["available_area"] is None:
+    reused = receipt.get("cache_reuse", {}).get("coverage")
+    if reused is not None:
+        coverage = reused
+    elif fresh and receipt.get("area") is not None:
+        coverage = receipt["domain_coverage"] = dict(available_area=receipt["area"])
+    else:
+        return
+    if coverage["available_area"] is None:
         return
     planned = tomllib.loads(Path(config).read_text())
     area = planned.get("fetch", {}).get("area")
@@ -116,8 +220,15 @@ def check_domain_coverage(receipt, config):
     if isinstance(area, str):
         area = [float(v) for v in area.split(",")]
     if area is None or not covers_area(coverage["available_area"], area):
-        raise ValueError(f"earth2 input area {coverage['available_area']} does not cover "
-                         f"the authored storm domain/corridor {area}; supply a larger completed fetch")
+        message = (f"earth2 input area {coverage['available_area']} does not cover "
+                   f"the authored storm domain/corridor {area}")
+        if reused is not None or area is None:
+            raise ValueError(message + "; supply a larger completed fetch")
+        wider = area if job_area is None else _area_union(job_area, area)
+        raise ValueError(
+            message + f" (the storm-centred parent's forcing area {_area_text(area)} in {config}); "
+            "the forecast was fetched for the job --area before the storm was placed, so preparation "
+            "would refuse. " + _rerun_remedy(wider))
     coverage["checked_domain_area"] = area
 
 
@@ -135,16 +246,26 @@ def _verify(spec, path, *, explicit_input=False):
         raise ValueError("fetch cache cycle differs")
     legacy = receipt["schema"] == "gpuwm-earth2-fetch-v1"
     checks = {"model": spec["model"], "model_row": row,
-              "initial_condition_source": spec["ic_source"], "members": [0],
-              "forecast_start_hour": 0}
+              "initial_condition_source": spec["ic_source"], "forecast_start_hour": 0}
     if legacy:
-        checks = {key: value for key, value in checks.items()
+        checks = {key: value for key, value in dict(checks, members=[0]).items()
                   if key == "model" or (key != "model_row" and key in receipt)}
     for key, value in checks.items():
         if receipt.get(key) != value:
             raise ValueError(f"fetch cache {key} differs")
+    # A generated ensemble fetch supplies its member 0 to a single job; its other
+    # members stay for ensemble members. Named breakage: a completed global
+    # ensemble fetch was refused as "members differs" for a single regional run.
+    if not legacy and 0 not in receipt.get("members", ()):
+        raise ValueError("fetch cache members differs: the fetch holds no member 0")
     if receipt["hours"] < spec["hours"]:
         raise ValueError("fetch cache forecast is shorter than the requested window")
+    if spec.get("ic_analysis"):
+        from woof.earth2_run import _requested_settings, _same_adopted_analyses
+        if not _same_adopted_analyses(receipt.get("ic_analysis"),
+                                      [entry["folder"] for entry in spec["ic_analysis"]],
+                                      _requested_settings()):
+            raise ValueError("fetch cache started from other (or changed) adopted analyses")
     request_path = path.parent / "earth2-request.json"
     if request_path.is_file():
         request = json.loads(request_path.read_text())
@@ -256,6 +377,8 @@ def reuse(spec, out, input_dir=None):
         if files is not None:
             receipt["runner"]["files"] = files
             receipt["forecast"] = [entry["path"] for entry in files]
+            # One trajectory: the handoff is the job's own, not one per member.
+            receipt["members"] = [0]
         else:
             receipt.update(source="earth2-" + spec["model"], members=[0], forecast_start_hour=0)
             receipt["donor"] = dict(source=spec["ic_source"], cycle=spec["cycle"],

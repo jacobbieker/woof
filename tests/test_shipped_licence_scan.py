@@ -173,8 +173,12 @@ _EXPLAINED: dict[str, tuple[frozenset[str], str]] = {
     # (WOOF 1.1.7) the hex model's copy of the same CCCL text, byte for byte
     # (libcu++ cuda::barrier in the RRFS smoke workers; hex NOTICE section 16)
     "licenses/LICENSE.libcudacxx": (frozenset({"gpl-id"}), _WHY_CCCL),
+    # (WOOF 1.2.0) hex 0.7.0's store, sounding and column helpers link self_cell (Apache-2.0 OR GPL-2.0-only,
+    # Apache-2.0 taken), whose source carries the GPL-2.0 text the inventory reproduces; its section 3(c) is the
+    # "noncommercial distribution" the non-commercial marker reads.
     "licenses/THIRD-PARTY-LICENSES-helper-binaries.txt": (
-        frozenset({"gpl-id"}), _WHY_HEX_HELPERS),
+        frozenset({"gpl-id", "gpl-title", "non-commercial"}),
+        _WHY_HEX_HELPERS + "; " + _WHY_GPL_TEXT),
     "woof/hex/data/mpasphys-native/mpas-source-rrfs-44c0849.json": (
         frozenset({"gpl-id"}), _WHY_RRFS_SKIP),
     "woof/hex/mpasphys/resources_build.py": (
@@ -187,15 +191,35 @@ _EXPLAINED: dict[str, tuple[frozenset[str], str]] = {
         "forecast door refuses a Noah-MP v5.0 selection unless the run names "
         "--licence-opt-in ucar-noahmp; no default selects one"),
     "woof/hex/earth2_init_rows.json": (
-        frozenset({"cc-nc-nd-id"}),
-        "the Earth-2 start rows record each model's weight licence; the four "
-        "NC/ND rows (Pangu and GraphCast x2 CC BY-NC-SA, FuXi-S2S CC BY-NC-ND) "
-        "are default_enabled false and refused unless the exact licence is "
-        "named, and no weights are carried"),
+        frozenset({"cc-nc-nd-id", "cc-nc-nd-deed", "non-commercial"}),
+        "the Earth-2 start rows record each model's weight licence and the "
+        "attribution its maps print; the NC/ND rows (Pangu CC BY-NC-SA, "
+        "FuXi-S2S CC BY-NC-ND) are default_enabled false and refused unless "
+        "the exact licence is named, and no weights are carried"),
+    "README.md": (
+        frozenset({"gpl-id"}),
+        "the fork section names the LGPL-3.0 opt-ins (the glibc libm port, the GSI lightning proxy) "
+        "that the default build and the wheels do not carry"),
+    "woof/optin.py": (
+        frozenset({"gpl-id", "gpl-title"}),
+        "the opt-in registry: names the LGPL-3.0 licence of the GSI lightning proxy it gates behind "
+        "WOOF_ENABLE_GSI_LIGHTNING, and GOTM's GNU GPL (WOOF_ENABLE_GOTM); nothing under them ships by default"),
+    "woof/da/radar_tten.py": (
+        frozenset({"gpl-id"}),
+        "the docstring says the exact GSI gsdcloud port is LGPL-3.0 and so lives behind the "
+        "gsi_lightning opt-in, which is why the default build does not carry it"),
+    "licenses/LICENSE-CVMix-Apache-2.0-LLVM.txt": (
+        frozenset({"gpl-id"}),
+        "the Apache-2.0 text with the LLVM exception, whose combined-software clause names the GPLv2 "
+        "it is compatible with; the licence is Apache-2.0"),
     "gpuwm-kernels/licenses/LICENSE-CCCL.txt": (
         frozenset({"gpl-id"}), _WHY_CCCL),
     "gpuwm-kernels-startup/licenses/LICENSE-CCCL.txt": (
         frozenset({"gpl-id"}), _WHY_CCCL),
+    "woof/hex/flood/EF5-NOTICE.txt": (
+        frozenset({"non-commercial"}),
+        "the Unlicense (EF5 is public domain): its grant covers use 'for any purpose, commercial or "
+        "non-commercial'; it restricts nothing"),
 }
 for _root in ("licenses", "gpuwm-kernels/licenses",
               "gpuwm-kernels-startup/licenses"):
@@ -213,10 +237,15 @@ for _root in ("licenses", "gpuwm-kernels/licenses",
         frozenset({"non-commercial"}), _WHY_AER_WRF)
 _EXPLAINED.update({
     "woof/authorities/earth2-models.v1.json": (
-        frozenset({"cc-nc-nd-id"}),
+        frozenset({"cc-nc-nd-id", "gpl-id"}),
         "Earth-2 model authority: records each model card's licence so "
         "NC/ND weights are refused or kept owner-only, never downloaded "
-        "by a default path"),
+        "by a default path; the AIDA row names the LGPL NCEPLIBS-bufr "
+        "installer of its runtime only to say it is never run"),
+    "woof/authorities/earth2-env.v1.json": (
+        frozenset({"gpl-id"}),
+        "Earth2Studio environment authority: names the LGPL NCEPLIBS-bufr "
+        "installer of the AIDA runtime only to say it is never run"),
     "woof/authorities/hf-earth2-inventory.v1.json": (
         frozenset({"non-commercial"}),
         "inventory of upstream model cards, with the non-commercial ones "
@@ -287,6 +316,11 @@ _EXPLAINED.update({
         frozenset({"cc-nc-nd-id"}),
         "the space-weather index reader skips the CC BY-NC sunspot-number "
         "column by design"),
+    "woof/verify/cell_growth.py": (
+        frozenset({"cc-nc-nd-id"}),
+        "cites two CC BY-NC-ND papers for their published definitions "
+        "(thresholds, variable choice) and says no text or code from them "
+        "or from PyFLEXTRKR is used; written from CellGrowthConfig"),
 })
 
 
@@ -338,7 +372,12 @@ def _markers_in(path: Path) -> set[str]:
 def _scan() -> dict[str, set[str]]:
     hits: dict[str, set[str]] = {}
     for relative in sorted(_carried_files()):
-        found = _markers_in(REPO_ROOT / relative)
+        try:
+            found = _markers_in(REPO_ROOT / relative)
+        except FileNotFoundError:
+            # tests/test_sdist_excludes_staged_bridges.py stages a bridge file in the tree for a moment; in a parallel
+            # run it was listed here and gone before it was read.
+            continue
         if found:
             hits[relative] = found
     return hits

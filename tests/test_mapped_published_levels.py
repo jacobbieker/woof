@@ -153,6 +153,9 @@ def test_a_published_level_the_file_leaves_out_still_refuses_by_name():
             mapping, _publication(mapping, hydrometeor_levels=gappy)))
     assert "vertical coverage mismatch; missing=[50000.0], extra=[]" \
         in str(refusal.value)
+    # ... and names the file the field's records came from (a time is read
+    # from more than one file; a damaged copy is found by its name).
+    assert "come from /staged/gfs.pgrb2.0p25" in str(refusal.value)
 
 
 def test_a_record_on_an_unpublished_level_is_read():
@@ -219,8 +222,9 @@ def test_the_declaration_is_restricted_to_the_hydrometeor_masses(tmp_path):
     ({"levels": [5000, 7], "absent": "zero"}, "does not declare"),
     ({"levels": [], "absent": "zero"}, "non-empty"),
     ({"levels": [5000, 5000], "absent": "zero"}, "unique"),
-    ({"levels": [5000], "absent": "nan"},
-     "must be zero or nearest_upper_boundary"),
+    # 6a3b8fd50b admitted a second absence rule (the GEFS retrospective's
+    # nearest_upper_boundary); anything else is still refused by name.
+    ({"levels": [5000], "absent": "nan"}, "must be zero or nearest_upper_boundary"),
     ({"levels": [5000]}, "absent"),
 ])
 def test_a_malformed_declaration_refuses_by_name(tmp_path, declaration, message):

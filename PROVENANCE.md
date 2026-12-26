@@ -71,8 +71,8 @@ The binding numerical oracle is the following pinned instrumented build,
 not an arbitrary executable produced from the WRF v4.6.1 tree:
 
 - **Source/build recipe**: the source tree above, copied read-only into the
-  disposable WSL build tree and built by
-  `docs/internal/sdd/codex/wrf-build-spike-report.md`.  The environment is
+  disposable WSL build tree and built there by WRF's own `configure` and
+  `compile`.  The environment is
   WSL `Ubuntu-24.04` (recorded as Ubuntu 24.04.4 LTS), GNU Fortran/GCC
   13.3.0, netCDF-Fortran 4.5.4 (netCDF-C 4.9.2), WRF's serial/STUBMPI
   execution (no MPI processes), no OpenMP (the generated OMP flags are
@@ -158,76 +158,111 @@ bytes are outside the numerical oracle.
   use round-to-nearest-even.  FP32 subnormal handling is not one policy: it
   differs between the compile routes this codebase uses, so it is recorded
   per route, as measured on NVIDIA GeForce RTX 5090 (compute capability
-  12.0, driver 13.3 (13030), NVRTC 13.3,
-  CuPy 14.0.1) by `tools/ftz_receipt/probe.py` over
+  12.0, driver 13.3 (13030), NVRTC 13.4,
+  CuPy 14.2.0) by `tools/ftz_receipt/probe.py` over
   6 arithmetic mechanisms:
-  - `R1` loader RawModule (`woof/core/kernels/__init__.py:84`,
+  - `R1` loader RawModule (`woof/core/kernels/__init__.py:1568`,
     woof.core.kernels.load_module), effective NVRTC options `-std=c++17`
     `-ftz=true`: `flush-to-zero` on 6 of 6 mechanisms [disassembly
     `tools/ftz_receipt/receipt/sass/r1.sass`]
   - `R1-ftztrue` loader RawModule + explicit --ftz=true (control)
-    (`woof/core/kernels/__init__.py:84 + control flag`, cupy.RawModule),
+    (`woof/core/kernels/__init__.py:1568 + control flag`, cupy.RawModule),
     effective NVRTC options `-std=c++17` `--ftz=true` `-ftz=true`:
     `flush-to-zero` on 6 of 6 mechanisms [disassembly
     `tools/ftz_receipt/receipt/sass/r1_ftztrue.sass`]
   - `R2` direct NVRTC with the shortwave option tuple
-    (`woof/core/rrtmg_sw.py:2906`, cupy.cuda.compiler.compile_using_nvrtc),
+    (`woof/core/rrtmg_sw.py:3007`, cupy.cuda.compiler.compile_using_nvrtc),
     effective NVRTC options `-std=c++17` `--ftz=false`: `ieee-agreement` on
     6 of 6 mechanisms [disassembly `tools/ftz_receipt/receipt/sass/r2.sass`]
-  - `R3` direct NVRTC + cuda.function.Module (`woof/core/rrtmg_lw.py:3733`,
+  - `R3` direct NVRTC + cuda.function.Module (`woof/core/rrtmg_lw.py:3847`,
     cupy.cuda.compiler.compile_using_nvrtc), effective NVRTC options
     `-std=c++17` `--ftz=false`: `ieee-agreement` on 6 of 6 mechanisms
     [disassembly `tools/ftz_receipt/receipt/sass/r3.sass`]
-  - `R4` CuPy-generated ReductionKernel (`woof/core/mynn_pbl_gpu.py:296`,
+  - `R4` CuPy-generated ReductionKernel (`woof/core/mynn_pbl_gpu.py:302`,
     cupy.ReductionKernel), effective NVRTC options `--std=c++17`
     `-ftz=true`: `flush-to-zero` on 6 of 6 mechanisms [disassembly of 6
     objects, `tools/ftz_receipt/receipt/sass/r4_0.sass` and siblings]
-  - `R5` inline PTX without .ftz (`woof/core/kernels/__init__.py:84`,
+  - `R5` inline PTX without .ftz (`woof/core/kernels/__init__.py:1568`,
     woof.core.kernels.load_module), effective NVRTC options `-std=c++17`
     `-ftz=true` (this route rides `R1`'s compile): `ieee-agreement` on 4 of
     6 mechanisms; `not-applicable` on 2 of 6 mechanisms [disassembly
     `tools/ftz_receipt/receipt/sass/r1.sass`, the object `R1` compiled]
+  - `R6` unflushed column loader (`woof/core/kernels/__init__.py:1703`,
+    woof.core.kernels.load_module_unflushed), effective NVRTC options
+    `-std=c++17` `--ftz=false`: `ieee-agreement` on 6 of 6 mechanisms
+    [disassembly `tools/ftz_receipt/receipt/sass/r6.sass`]
   The option tuple each row names is the tuple NVRTC received, captured by
   wrapping the compiler entry point rather than re-deriving it: CuPy appends
   `-ftz=true` to whatever the caller passed, at
-  `cupy.cuda.compiler` line 585 (`options += ('-ftz=true',)`), after the
+  `cupy.cuda.compiler` line 667 (`options += ('-ftz=true',)`), after the
   caller's options, and NVRTC honours the last occurrence.
-  The inventory records 15 distinct caller-supplied option tuples across the
-  359 compile sites in the shipped package, each listed here with a site
-  that supplies it:
-  - caller options passed as a name or call the scan does not evaluate --
-    `woof/backend/__init__.py:243` (self.xp.RawModule), and 221 other
-    site(s)
-  - no caller options -- `woof/backend/facade/_ops.py:355`
-    (ElementwiseKernel), and 69 other site(s)
-  - `-std=c++17` -- `woof/core/acoustic_fusion.py:405` (cp.RawModule), and
-    19 other site(s)
-  - `--std=c++17` -- `woof/ensemble/batch_perturbation.py:51`
-    (xp.RawModule), and 18 other site(s)
-  - `--std=c++11` -- `woof/hex/cuda_courant_fullstep_lts.py:52`
+  The inventory records 23 distinct caller-supplied option tuples, and 351
+  sites whose options are computed at run time, across the 550 compile sites
+  in the shipped package, each listed here with a site that supplies it:
+  - options computed at run time, not a literal tuple --
+    `woof/ad/gfs_v17/analytical/rrtmgp_ad_fast.py::RrtmgpAnalyticalF32Twin.__init__#0`
+    (cp.RawModule), and 350 other site(s)
+  - no caller options -- `woof/backend/facade/_f64sum.py::_kernels#0`
+    (RawModule), and 103 other site(s)
+  - `-std=c++17` -- `woof/core/acoustic_fusion.py::_module#0`
+    (cp.RawModule), and 26 other site(s)
+  - `--std=c++17` --
+    `woof/ensemble/batch_perturbation.py::initialize_member_winds#0`
+    (xp.RawModule), and 21 other site(s)
+  - `-std=c++17` `--ftz=false` --
+    `woof/core/chem_plumerise_cache.py::_plume_module#0`
+    (compiler.compile_using_nvrtc), and 8 other site(s)
+  - `--std=c++11` --
+    `woof/hex/cuda_courant_fullstep_lts.py::CudaColumnTransportMonitor.__init__#0`
     (cp.RawKernel), and 5 other site(s)
-  - `-std=c++17` `--ftz=false` -- `woof/core/chem_plumerise_cache.py:37`
-    (compiler.compile_using_nvrtc), and 5 other site(s)
-  - `--fmad=false` -- `woof/chem_micm.py:684` (cp.RawKernel), and 2 other
-    site(s)
-  - `-fmad=false` -- `woof/core/dycore.py:338` (cp.ElementwiseKernel), and 2
-    other site(s)
-  - `--std=c++17` `--use_fast_math` -- `woof/hex/waves.py:486`
+  - `-fmad=false` -- `woof/core/dycore.py::_couple_momentum_faces_kernel#0`
+    (cp.ElementwiseKernel), and 4 other site(s)
+  - `--fmad=false` --
+    `woof/ad/regional/reference.py::LimiterFlips._observe#0` (cp.RawModule),
+    and 3 other site(s)
+  - `-std=c++17` `--fmad=true` --
+    `woof/ad/gfsv17_drag_photochem/photochem.py::_fast_f32_mod#0`
+    (cp.RawModule), and 2 other site(s)
+  - `--std=c++14` --
+    `woof/hex/ad/compiled/simplified_model.py::SimplifiedPhysicsRegionalModel.__init__#0`
     (cp.RawModule), and 1 other site(s)
-  - `-std=c++17` `--fmad=false` -- `woof/core/kernels/__init__.py:1361`
-    (cp.RawModule), and 1 other site(s)
-  - `-std=c++17` `--fmad=false` `--ftz=false` --
-    `woof/core/thompson_fork.py:123` (compiler.compile_using_nvrtc), and 1
+  - `--std=c++17` `--use_fast_math` --
+    `woof/hex/waves.py::HexWaveService.__init__#0` (cp.RawModule), and 1
     other site(s)
-  - `--fmad=false` `-std=c++14` -- `woof/da/letkf_device.py:363`
+  - `-std=c++14` -- `woof/core/microphysics_aerosol.py::_mp28_axpy_kernel#0`
+    (cp.RawModule), and 1 other site(s)
+  - `-std=c++17` `--fmad=false` --
+    `woof/core/kernels/__init__.py::_load_module_int_defines_without_fmad#0`
+    (cp.RawModule), and 1 other site(s)
+  - `--fmad=false` `-std=c++14` -- `woof/da/letkf_device.py::_module#0`
     (cp.RawModule)
+  - `--std=c++17` `--fmad=false` --
+    `woof/da/var/radiance_device.py::_module#0` (cp.RawModule)
+  - `--std=c++17` `--fmad=false` `--prec-div=true` `--prec-sqrt=true` --
+    `woof/hex/ad/compiled/halo_ad.py::_halo_fn#0` (cp.RawModule)
   - `--std=c++17` a target flag built from the device architecture at run
-    time -- `woof/ocean/waves/model.py:73` (cp.RawModule)
+    time -- `woof/ocean/waves/model.py::WaveModel.__init__#0` (cp.RawModule)
+  - `-fmad=false` `-std=c++14` --
+    `woof/core/arwen_plus_advection.py::_kernels#0` (cp.RawModule)
+  - `-std=c++17` `--fmad=false` `--ftz=false` --
+    `woof/core/thompson_fork.py::_module#0` (compiler.compile_using_nvrtc)
+  - `-std=c++17` `--fmad=false` `-DSCAT_REAL=double` a target flag built
+    from the device architecture at run time --
+    `woof/hex/ad/compiled/kernels/det_scatter_parallel.py::_get_mod#0`
+    (cp.RawModule)
+  - `-std=c++17` `--fmad=false` `-DSCAT_REAL=float` a target flag built from
+    the device architecture at run time --
+    `woof/hex/ad/compiled/kernels/det_scatter_parallel.py::_get_mod#1`
+    (cp.RawModule)
+  - `-std=c++17` `--fmad=true` a target flag built from the device
+    architecture at run time --
+    `woof/core/gfs_surface_f32.py::_surface_f32_module#0` (cp.RawModule)
   - `-std=c++17` `--maxrregcount=112` --
-    `woof/core/kernels/__init__.py:1333` (cp.RawModule)
+    `woof/core/kernels/__init__.py::_load_keps_register_limited#0`
+    (cp.RawModule)
   - a target flag built from the device architecture at run time a target
     flag built from the device architecture at run time --
-    `woof/hex/mpasphys/surface_update_v842.py:152`
+    `woof/hex/mpasphys/surface_update_v842.py::_module_on#0`
     (compiler.compile_using_nvrtc)
   `R5` and `R1` are kernels inside ONE compiled object -- same device, same
   flags, one compile -- and they did not measure alike, so on this device
@@ -236,8 +271,8 @@ bytes are outside the numerical oracle.
   Evidence: the device bit table `tools/ftz_receipt/receipt/bitpatterns.csv` (both
   passes byte-identical: true), the objects the routes themselves compiled,
   `tools/ftz_receipt/receipt/cubin/`, and their disassembly,
-  `tools/ftz_receipt/receipt/sass/` (Cuda compilation tools, release 13.0,
-  V13.0.39), all recorded in `tools/ftz_receipt/receipt/receipt.json`.
+  `tools/ftz_receipt/receipt/sass/` (Cuda compilation tools, release 13.4,
+  V13.4.92), all recorded in `tools/ftz_receipt/receipt/receipt.json`.
 <!-- END GENERATED ftz-statement: provenance-compile-policy -->
 - **Operation boundaries**: explicit parity-critical kernels use
   `__fadd_rn`/`__fmul_rn`/related intrinsics where an operation boundary
@@ -344,7 +379,7 @@ code bump (the v4.1.19 path already returns 404), so 2.8.7 publishes the
 same file, unmodified, as the release asset
 `hrrr-conus-v4-hrrr_geo_em.d01.nc` (`tools/release/cut/static_mirror.py`),
 and the row names
-https://github.com/recastsystems/woof/releases/download/v2.8.7/hrrr-conus-v4-hrrr_geo_em.d01.nc
+https://github.com/recastsystems/arwen/releases/download/v2.8.7/hrrr-conus-v4-hrrr_geo_em.d01.nc
 as its mirror.  The fetch tries NCO first, then the mirror, and installs
 bytes from either only when they match the row's size and SHA-256.  Only
 the 2.8.7 release carries the file; later releases point at it there.
@@ -507,12 +542,11 @@ the 2.8.7 release carries the file; later releases point at it there.
     `_weights` with `spec_exp = 0` is therefore a stated transliteration of
     that branch instead of a default-value coincidence.
   - **Moving nests** (`num_moves`/`move_*`/`vortex_*`/corral keys),
-    **vertical nesting beyond WRF's `vert_refine_method = 2`** (per-domain
-    `p_top` differences and integer refinement, `vert_refine_method = 1`; WRF
-    only calls `init_domain_vert_nesting` when a nest refines the vertical
-    grid, guarded by `nest%e_vert /= parent%e_vert` at
-    share/mediation_integrate.F:663 with the call at :665; a nest's own
-    `eta_levels` under the shared `p_top` IS ported, woof/core/nest_vertical.py),
+    **vertical nesting** (per-domain `e_vert`/`eta_levels`/`p_top`
+    differences and `vert_refine_method != 0`; WRF only calls
+    `init_domain_vert_nesting` when a nest refines the vertical grid, guarded
+    by `nest%e_vert /= parent%e_vert` at
+    share/mediation_integrate.F:663 with the call at :665),
     **adaptive time step** (`use_adaptive_time_step`), and
     **`input_from_hires`** terrain are rejected design-scope options that the
     bundle namelist never exercises.
@@ -1784,95 +1818,114 @@ PNG it writes carries an `experimental` stamp.
   member against the manifest before anything renders, and stamps the
   override on every panel.
 
-## EXPERIMENTAL WRFDA 3D-Var (`woof.da.var`, docs/dev/WRFDA-3DVAR-PLAN.md)
+## CREST and the D8 network (woof.hex.flood, opt-in, 2026-12-25)
 
-- **Source**: WRFDA as distributed in WRF v4.7.1 (`var/da/`), public
-  domain under the WRF Public Domain Notice
-  (`licenses/LICENSE-WRF-public-domain.txt`). The following files transcribe
-  WRFDA routines statement by statement, in WRFDA's operation order, so the
-  oracle tier can agree with a serial WRFDA build word for word:
-  `woof/da/var/be_dat.py` (`da_setup_be_regional`,
-  `da_get_vertical_truncation`, `da_allocate_background_errors`,
-  `da_rescale_background_errors`), `woof/da/var/reference.py`
-  (`da_recursive_filter_1d(_adj)`, `da_calculate_rf_factors`,
-  `da_transform_through_rf(_adj)`, `da_transform_vvtovp(_adj)`,
-  `da_transform_vptox(_adj)`, `da_psichi_to_uv(_adj)`,
-  `da_transform_xtoxa(_adj)`, `da_pt_to_rho_lin/_adj`, `da_cv_to_vv`,
-  `da_vv_to_cv`), `woof/da/var/kernels/var_u.cu` (the same transforms as
-  device kernels, in the reference's order), `woof/da/var/control.py`
-  (`da_dot`/`da_dot_cv` serial order as the `wrfda-serial` reduction),
-  `woof/da/var/obs_wrfda.py` (`da_read_obs_ascii`,
-  `da_obs_proc_station`, `da_ffdduv`, `da_llxy`, `da_llxy_wrf`,
-  `da_llxy_lc`, `da_map_set`/`da_set_lc`/`da_lc_cone`, `da_togrid`,
-  `da_get_julian_time`, `da_tp_to_qs`, `da_get_q_error`, `f_qv_from_rh`,
-  `da_msl2geo1`, the transfer part of `da_fill_obs_structures`,
-  `da_store_obs_grid_info`), `woof/da/var/innov_wrfda.py`
-  (`da_get_innov_vector_{synop,metar,ships,buoy,sonde_sfc,sound,airep,pilot,profiler,geoamv,polaramv,qscat}`,
-  `da_get_innov_vector_{gpspw,gpsref,satem}`, `da_qc_gpsref`,
-  `da_tv_profile`, `da_find_layer`, `da_thickness`, `da_to_zk`, `da_convert_zk`, `da_interp_lin_3d`, `da_interp_lin_2d`,
-  `da_obs_sfc_correction`, `da_mo_correction`, `da_intpsfc_prs`,
-  `da_intpsfc_tem`, `da_check_max_iv_*`, `da_max_error_qc`,
-  `da_residual`, `da_jo_and_grady_*`, `da_jo_*_uvtq`, `da_jo_and_grady`'s
-  sum), `woof/da/var/obsop_wrfda.py` (`da_transform_xtoy_*` and `_adj` for
-  those types and for gpspw, gpsref and satem, `da_transform_xtotpw(_adj)`,
-  `da_transform_xtogpsref_lin`/`_adj`, `da_tv_profile_tl`/`_adj`,
-  `da_find_layer_tl`/`_adj`, `da_thickness_tl`/`_adj`,
-  `da_interp_lin_3d_adj`, `da_interp_lin_2d_adj`,
-  `da_transform_xtoy_adj`'s type order),
-  `woof/da/var/cost.py` (`da_calculate_j`,
-  `da_calculate_gradj`, `da_calculate_residual`/`da_residual`,
-  `da_calculate_grady`, `da_jo_and_grady` and its per-type `jo` sums,
-  `da_transform_vtoy(_adj)` for 3D-Var, `da_check_gradient`),
-  `woof/da/var/minimise.py` (`da_minimise_cg` with its stdout formats, and
-  `da_solve`'s outer loop), `woof/da/var/analysis.py`
-  (`da_transfer_wrftoxb`, `da_setup_firstguess`'s map coefficients,
-  `da_roughness_from_lanu`, `da_tpq_to_rh`'s `es`/`qs`, `da_integrat_dz`,
-  `da_transform_xtogpsref`'s `ref`, `da_transform_vtox`,
-  `da_transfer_xatowrf`, `da_check_rh_simple`), and `tools/wrfda_oracle/woof_dump.inc` (debug
-  dumps hooked into a copy of the WRFDA tree, never the pinned tree).
-  `woof/core/crmath.py` (moved from `woof/da/var/`) is woof's own: correctly rounded `sin`, `cos`,
-  `tan`, `exp`, `log`, `log10` and `pow`, evaluated in Python's `decimal`, with no
-  libm code in it.
-- **Not used**: the CRTM 2.3.0 copy bundled in WRF (it carries GPL-headed
-  files) is never compiled, linked or vendored by woof.
-- **Oracle**: WRF v4.7.1 tarball, `./configure wrfda` option 32 (serial GNU,
-  `-fdefault-real-8`), tutorial case from `WRFDAV3.9-testdata.tar.gz`
-  (sha256 `c6467c17a0beb9c41b3660c0e6bcf5e6c671b002015daf576573ae18900ef9a0`);
-  `tests/data/wrfda471/manifest.json` records the `be.dat` hash and the
-  gate digests. No WRFDA data file is committed.
-- **Scope**: experimental; nothing here is on a forecast path
-  (`tests/test_var_import_graph.py`): only the `woof var` door
-  (`woof/var_cli.py`) imports it, and its analysis reaches a forecast only as
-  a `wrf-analysis-bundle/1` read by `woof run --analysis`.
+- Upstream: HyDROSLab/EF5 at d71621b948c9e13c4d74c4cd69e11bdf6c09c50a, public domain (the Unlicense,
+  `woof/hex/flood/EF5-NOTICE.txt`). Ported: `CarveBasin` and the LAEA/geographic cell geometry
+  (`woof/hex/flood/d8.py`), `CRESTModel`, `KWRoute` and `LRRoute` (`woof/hex/flood/crest.py`, `crest.cu`).
+- Oracle: `tools/flood_oracle/crest/build_crest.sh` compiles the pinned EF5 sources unmodified with
+  `crest_harness.cpp`, which drives them as EF5's Simulator does. The fixtures were built on x86-64: AMD Ryzen 9
+  5950X, g++ (GCC) 16.2.1, glibc 2.44, -O0 with no -march, and a second -O2 build that gives byte-identical dumps.
+  Fixtures, digests and the libm report are in `tests/fixtures/flood/crest/`. All grids, parameters and forcing are
+  synthetic (`crest_cases.py`).
+- libm: from the gimple dump, EF5's `pow(float, float)` calls resolve to `powf` and every call with a double
+  argument resolves to `pow`. The CPU has FMA, so glibc's ifunc runs the FMA variants. The kernels use
+  `gfk_pow_fma` (`glibc_flt32_fma.cuh`) and `glibc_pow` (`glibc_flt64.cuh`), which are transcriptions of the
+  MIT-licensed Arm optimized-routines code. No LGPL or NVIDIA-derived code is used.
+- Exact mode is EF5's words, 0 ULP: the node table and every water-balance and routing state of every step, for
+  six cases (three grids, two routings), on the host build and on the device. Sums over upstream cells run in
+  EF5's order, one thread per sum. There are no float atomics. The linear routing groups its leaks with integer
+  atomics, then sorts each group by entry before summing.
+- Corrections (correct mode, the default):
+  - CREST-C1: linear routing writes a discharge, where EF5 leaves it 0.
+  - CREST-C2: the kinematic hillslope interflow discharge is converted from mm/s (x 1000), where EF5 divides by
+    3.6 as for mm/h.
+  - CREST-C3: a linear channel cell's depth includes the overland water that arrived this step, where EF5 reads
+    it after zeroing it.
+  - CREST-C4: the kinematic cell equation is solved to convergence (float64 Newton with bisection on
+    `[0, rhs / (dt/dx)]`, stopping when the step or the bracket is below 2^-40 of its upper end). EF5's `KWRoute::RouteInt` stops at
+    `fabs(resError) < 0.01` (m of depth on a hillslope cell, m2 of area on a channel cell) or after 10 iterations
+    and clamps a Newton step below 0 to 0, where the residual is the right-hand side. So a step that brings less
+    than 0.01 of water to a cell (4 mm in 5 minutes is 50 mm/h) either ends at q = 0, when Newton overshoots
+    below 0, and the water is lost, or keeps the linearised first estimate, when that already passes the test,
+    and passes the water straight through with no storage. Other solves can be off by up to 0.01. On a synthetic
+    12-cell chain over 200 five-minute steps: at 5 and 50 mm/h EF5 routes and stores none of the runoff; at
+    0.5 mm/h it passes it straight through and its routed plus stored volume is 9 % (hillslope) to 58 % (channel)
+    above the inflow. Correct mode keeps the volume to 2e-7 (the test bound is 1e-5).
+- Kept as EF5 does it, in both modes: a routing fraction keeps its previous value when a walk crosses no time
+  (EF5 leaves it unwritten). A basin larger than its flow accumulation is refused, where EF5 writes past its node
+  vector.
 
-## Attribution defects in this repository's own history (2026-07-26)
+## Diffusive-wave channel routing, t-route diffnw (opt-in, 2026-12-25)
 
-This register exists so a provenance claim is never re-derived from memory.
-Attribution is a provenance claim, so known defects in it are recorded here
-rather than only in a lane's tracking document, which may be retired.
+- **Source**: NOAA-OWP/t-route `src/kernel/diffusive/diffusive.f90` at
+  `12a8eae0cdfed437143c590659fa7077605a5e70` (Apache-2.0; sha256
+  `f63dc35b6634eeb1f97929705f69598c14885e7540fe4957633db661b478591b`).
+  The terms are in `woof/hydro/kernels/t-route-LICENSE.txt` and
+  `t-route-TERMS.txt`. Port: `woof/hex/flood/diffusive_wave.cu`.
+- **Oracle**: `tools/flood_oracle/diffusive_wave/build.sh` compiles the
+  pinned file with its makefile flags (`-g -O2 -fPIC -fbounds-check`,
+  conda-forge gfortran 16.2.0, glibc 2.44 `pow`, x86-64 without FMA) and a
+  driver that calls `diffnw` once per coupling step. `gen_cases.py` writes
+  five synthetic networks to `tests/fixtures/flood/diffusive_wave/` (no
+  site or event data).
+- **Arithmetic**: binary64 throughout, no contraction; the source's
+  single-precision literals as the binary32 words gfortran folds them to;
+  `x**2.0` as `x*x` (gfortran folds it); other powers through
+  `glibc_flt64.cuh` (MIT).
+- **Deviations** (correct mode, the default): C1, C2, C3 as in
+  `docs/public/FORK.md`. Exact mode has none and refuses the inputs C1 and
+  C3 exist for.
 
-Every commit produced under agent delegation on this project must end with the
-trailer
-`Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>`.
-One commit does not:
+## HAND and HAND inundation (woof.hex.flood.hand, opt-in, 2026-12-25)
 
-| Commit | Subject | Defect |
-|---|---|---|
-| `ab60dc8` | `feat(noahmp): route sf_surface_physics=4 to a real runner and admit it` | no trailer at all; `git log -1 --format='%(trailers:only=true)' ab60dc8` prints empty |
+- Upstream: HyDROSLab/EF5 at d71621b948c9e13c4d74c4cd69e11bdf6c09c50a, public domain (the Unlicense,
+  `woof/hex/flood/EF5-NOTICE.txt`): `SimpleInundation` (HAND from the D8 flow path, depth by power law).
+  NOAA-OWP/inundation-mapping at afce9e4e44ec800767c308cf331f5d25662dbe35, Apache-2.0
+  (`woof/hex/flood/OWP-INUNDATION-LICENSE.txt`): the numeric core of `tools/inundation.py`
+  (`__subset_hydroTable_to_forecast`'s `np.interp` stage and `_fast_inundate`'s depth rule). Ported as
+  `woof/hex/flood/hand.py` and `hand.cu`. TauDEM was not read or used.
+- Oracles: `tools/flood_oracle/hand/build_hand.sh` compiles the pinned EF5 sources unmodified with
+  `hand_harness.cpp` (CarveBasin, KWRoute's channel flag, SimpleInundation), and copies FIM's two functions verbatim
+  out of the pinned file (sha256 checked) into the build directory, where they run under `python -I`. Built on
+  x86-64: AMD Ryzen 9 5950X, g++ (GCC) 16.2.1, glibc 2.44, -O0 with no -march (an -O2 build gives byte-identical
+  dumps), Python 3.14.11, numpy 2.5.5, pandas 3.1.1. Fixtures, digests and the libm report are in
+  `tests/fixtures/flood/hand/`. All grids, parameters, rating curves and discharges are synthetic.
+- libm: SimpleInundation's one call is `powf` (gimple dump); the kernel uses `gfk_pow_fma`, the transcription of
+  the MIT-licensed Arm optimized-routines code glibc runs on an FMA CPU. No LGPL or NVIDIA-derived code.
+  `np.interp` is evaluated as numpy's x86-64 build does it, with two roundings; numpy's arm64 build fuses that step
+  into an FMA, so its words can differ in the last place.
+- NaN words follow x86-64 SSE (an operand's NaN is passed on, quieted; an invalid operation gives 0xffc00000),
+  so a NaN depth or stage has the oracle's bits on every device.
+- Exact mode is the upstream words, 0 ULP: HAND, the drainage node, six EF5 depth fields per grid, and every FIM
+  stage and depth for five forecasts per grid, on three grids, on the host build and on the device. The drainage
+  walk is integer pointer jumping. There are no atomics.
+- Corrections (correct mode, the default):
+  - HAND-C1: a node whose flow path reaches a non-channel outlet has no drainage (index -1, HAND NaN, depth 0),
+    where EF5 measures it from the outlet.
+  - HAND-C2: a negative channel discharge counts as none in the power law, where EF5's powf gives NaN.
+  - HAND-C3: a NaN discharge gives no stage on a one-point rating curve, where `np.interp` returns the point's
+    stage.
+- Not ported: EF5's `VCInundation` (a volume-filling method, not HAND), EF5's distributed parameter grids,
+  FIM's int16 millimetre rasters, raster I/O, HUC windows and mosaicking.
 
-**Not repaired, deliberately.**  The omission was found after the branch
-(`codex/mynn-noahmp-ruc-cuda`) had advanced past that commit and other lanes
-had built on it, so `git commit --amend`/rebase would have rewritten history
-shared with concurrent work.  The lane flagged it instead of rewriting shared
-history.  Recording it here is the repair: the commit's authorship is not in
-doubt, the trailer is simply absent, and this row is what prevents a later
-reader from treating the absence as evidence of an unattributed change.
+## Local-inertial 2-D floodplain routing (opt-in, 2026-12-25)
 
-Verification, on any checkout of the branch:
-
-    git log --format='%h %s%n  trailers:[%(trailers:only=true,valueonly=true)]' -12
-
-The narrative context of that commit -- Noah-MP's runtime admission -- is in
-`docs/wrf_noahmp_runtime_admission.md`, and the same fact is duplicated in
-`docs/mynn_noahmp_ruc_completion_plan.md` under "Provenance and process
-record".
+- **Source**: none. This is woof's own code, written from the published
+  equations: Bates, Horritt and Fewtrell (2010), J. Hydrol. 387, 33-45,
+  eqs. (3) (continuity, p. 34), (11) (momentum, p. 35) and (14) (the
+  adaptive step, p. 36); de Almeida, Bates, Freer and Souvignet (2012), WRR
+  48, W05528 (the q-centred theta weighting); Hunter et al. (2005), Adv.
+  Water Resour. 28, 975-991 (background on adaptive steps only). No
+  LISFLOOD-FP or other GPL source was opened, read or ported. Code:
+  `woof/hex/flood/local_inertial.py` and `local_inertial.cu`.
+- **Reference**: `HostReference` in the same module, in NumPy, with the
+  kernel's operation order. `tools/flood_oracle/local_inertial/gen_cases.py`
+  writes five synthetic rasters and the reference's words to
+  `tests/fixtures/flood/local_inertial/` (no site or event data).
+- **Arithmetic**: float32 or float64, one IEEE rounding per operation,
+  no contraction, subnormals kept. `h^(7/3)` is `(h*h)*cbrt(h)` in
+  binary64 with woof's CORE-MATH cbrt (`cr_cbrt_flt64.cuh`, MIT), rounded
+  once.
+- **Deviations** (correct mode, the default): CI1 and CI2, as listed in
+  `docs/public/FORK.md`. Exact mode has none.

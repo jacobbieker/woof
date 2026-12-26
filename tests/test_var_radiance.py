@@ -373,3 +373,21 @@ def test_from_footprints_with_wis2_mw_settings():
     qc, err, _ = rad.qc_wrfda(rec.sensor, rec.channels, rec.bt, rec.bt, np.zeros(rec.bt.shape), _cols(n),
                               rad.RadianceQC(), rec.qc, rec.error)
     assert ((qc[1] == 1) == used).all() and err[1, 4] == 0.3
+
+
+def test_qc_fci_uses_the_water_vapour_channels_with_seviri_errors():
+    # woof's FCI radiance_info (WRFDA has none): channels 9-16, 6.3 and 7.3 um used,
+    # each error that of the SEVIRI counterpart, 10.5 um the window channel.
+    chans = np.arange(9, 17)
+    obs = np.full((2, 8), 250.0)
+    inv = np.zeros((2, 8))
+    inv[1, chans.tolist().index(14)] = -6.0
+    qc, err, _ = rad.qc_wrfda("fci_mtg-i1", chans, obs, obs, inv, _cols(2, isflg=6), rad.RadianceQC())
+    assert ((qc[0] == 1) == np.isin(chans, (10, 11))).all() and (qc[1] == qc[0]).all()
+    assert err[0, 1] == rad.SATINFO["seviri"]["error"][5] and err[0, 2] == rad.SATINFO["seviri"]["error"][6]
+    qc, _, counts = rad.qc_wrfda("fci_mtg-i1", chans, obs, obs, inv, _cols(2), rad.RadianceQC(window_screen_k=4.0))
+    assert (qc[1] == -1).all() and counts["window_screen"] == 2
+    from woof.da.var import varbc
+
+    assert varbc.VARBC_IDS["fci_mtg-i1"] == (32, 1, 61) and "fci" in varbc.GEO_FAMILIES
+    assert varbc.varbc_channel("fci_mtg-i1", 10) == 10

@@ -26,7 +26,6 @@ exports changing between phases of a step.
 from __future__ import annotations
 
 import hashlib
-import json
 import struct
 from pathlib import Path
 
@@ -39,6 +38,8 @@ from woof.verify.e3sm_ocean_merge_oracle import _fractions, _uniform, _vector
 from woof.verify.e3sm_ocean_merge_oracle import word_mismatches  # noqa: F401
 from woof.verify.e3sm_seq_frac_oracle import _BELOW, FA_FIELDS, FI_FIELDS, FO_FIELDS, KIND_CODES, _mapped, _matrix
 from woof.verify.e3sm_seq_frac_oracle import abort_line  # noqa: F401  (make_fixture reads seq_frac_check's line)
+
+from .e3sm_oracle_io import load_cases
 
 FIXTURE_DIR = Path(__file__).resolve().parents[2] / "tests" / "data" / "oracles" / "e3sm_coupler_interval"
 
@@ -276,17 +277,10 @@ def read_outputs(raw: bytes, case: dict) -> dict[str, np.ndarray]:
 
 
 def load_fixture() -> tuple[dict[str, dict[str, np.ndarray]], dict]:
-    with np.load(FIXTURE_DIR / "oracle-r8.npz") as z:
-        arrays = {k: z[k] for k in z.files}
-    outputs: dict[str, dict[str, np.ndarray]] = {}
-    for key, value in arrays.items():
-        case, _, name = key.partition("/")
-        outputs.setdefault(case, {})[name] = value
-    aborts = json.loads((FIXTURE_DIR / "aborts.json").read_text(encoding="utf-8"))
-    return outputs, aborts
+    return load_cases(FIXTURE_DIR)
 
 
-def interval_for(case: dict):
+def interval_for(case: dict, physics_mode: str = "correct"):
     """The port's interval, set up as the oracle's driver sets it up."""
     from woof.hex.coupled import flux_atmocn_e3sm as fx
     from woof.hex.coupled import interval_e3sm as ie
@@ -298,7 +292,7 @@ def interval_for(case: dict):
     else:
         mapper = sf.Mapper(s["i2a"])
     flux = fx.FluxOptions(dead_comps=s["dead"], atm_flux_method="implicit_stress" if s["implicit"] else "explicit",
-                          atm_gustiness=s["gust"])
+                          atm_gustiness=s["gust"], physics_mode=physics_mode)
     switches = ie.Switches(ocn_prognostic=s["ocn_prognostic"], ice_prognostic=s["ice_prognostic"],
                            ice_c2_ocn=s["ice_c2_ocn"], ocn_c2_ice=s["ocn_c2_ice"], atm_c2_ice=s["atm_c2_ice"],
                            flux_albav=s["albav"], nextsw_cday=120.25 if s["albav"] else -1.0,
@@ -307,10 +301,10 @@ def interval_for(case: dict):
                               switches=switches)
 
 
-def run_gpu(case: dict) -> dict[str, np.ndarray]:
+def run_gpu(case: dict, physics_mode: str = "correct") -> dict[str, np.ndarray]:
     """The port, step by step, as the oracle writes it."""
     import cupy as cp
-    interval = interval_for(case)
+    interval = interval_for(case, physics_mode)
     out, counts = {}, []
     for k, ((ocn_run, ice_run, ocn_next), step) in enumerate(zip(alarms(case["spec"]), case["steps"])):
         inputs = dict(nextsw_cday=step["nextsw_cday"], flux_epbalfact=step["flux_epbalfact"])
@@ -336,4 +330,21 @@ def measure() -> dict[str, dict[str, int]]:
         got, want = run_gpu(case), outputs[case["name"]]
         report[case["name"]] = {k: word_mismatches(got[k], want[k]) if k != "counts"
                                 else int((got[k] != want[k]).sum()) for k in want}
+    return report
+
+
+def measure_ulps(physics_mode: str = "correct") -> dict[str, tuple[int, float]]:
+    """case -> (output words that differ from the oracle, their largest ulp distance), over every step's
+    vectors: the correctly rounded atan's distance from E3SM's glibc words (corrected mode without the
+    opt-in)."""
+    from woof.verify.trig64_ulp import summary
+    outputs, _ = load_fixture()
+    report = {}
+    for case in cases():
+        if case["aborts"]:
+            continue
+        got, want = run_gpu(case, physics_mode), outputs[case["name"]]
+        keys = [k for k in want if k != "counts"]
+        report[case["name"]] = summary(np.concatenate([got[k].ravel() for k in keys]),
+                                       np.concatenate([want[k].ravel() for k in keys]))
     return report

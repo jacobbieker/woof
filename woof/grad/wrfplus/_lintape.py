@@ -35,6 +35,30 @@ is its TL path without the tangent work; coefficient code sits under
 from __future__ import annotations
 
 
+def join(xp, arrays, axis: int = 0, stack: bool = False):
+    """``xp.concatenate(arrays, axis)`` (``xp.stack`` when ``stack``), the
+    same words.  While a tape graph captures (:mod:`._tapegraph`), more
+    than eight arrays are joined by slice assignment: CuPy's one-kernel
+    join uploads a table of pointers from the host, which a capture
+    refuses."""
+    from ._tapegraph import capturing
+    if len(arrays) <= 8 or not capturing():
+        return xp.stack(arrays, axis=axis) if stack else xp.concatenate(arrays, axis=axis)
+    if stack:
+        arrays = [xp.expand_dims(a, axis) for a in arrays]
+    shape = list(arrays[0].shape)
+    shape[axis] = sum(int(a.shape[axis]) for a in arrays)
+    out = xp.empty(shape, dtype=arrays[0].dtype)
+    idx = [slice(None)] * len(shape)
+    lo = 0
+    for a in arrays:
+        n = int(a.shape[axis])
+        idx[axis] = slice(lo, lo + n)
+        out[tuple(idx)] = a
+        lo += n
+    return out
+
+
 def _reduce(a, shape):
     """Sum ``a`` down to ``shape`` (the inverse of a broadcast)."""
     shape = tuple(shape)
@@ -153,6 +177,19 @@ class Tape:
         self.ops.append(("scatter", v, (x, onehot)))
         return v
 
+    def custom(self, xs, shapes, tl, ad):
+        """A routine's linearisation as one statement (a fused kernel):
+        variables of ``shapes`` from the variables ``xs``.  ``tl(dxs)``
+        maps the inputs' tangents (arrays, in ``xs``'s order) to the
+        outputs'; ``ad(gs)`` maps the outputs' adjoints (an array or
+        ``None`` each) to the inputs' (an array or ``None`` each), which
+        must be ``tl``'s transpose."""
+        if not self.on:
+            return [None] * len(shapes)
+        outs = [self._new(s) for s in shapes]
+        self.ops.append(("custom", outs[0], (list(xs), outs, tl, ad)))
+        return outs
+
     # ------------------------------------------------------------ the passes
 
     def _zeros(self, v):
@@ -196,9 +233,13 @@ class Tape:
             elif kind == "scatter":
                 x, oh = arg
                 d[v] = (oh * d[x][None]).sum(axis=1)
+            elif kind == "custom":
+                xs, outs, fn, _ = arg
+                for o, r in zip(outs, fn([d[x] for x in xs])):
+                    d[o] = r
             else:
                 xs, axis = arg
-                d[v] = xp.concatenate([d[x] for x in xs], axis=axis)
+                d[v] = join(xp, [d[x] for x in xs], axis=axis)
         return d
 
     def ad(self, cot: dict) -> dict:
@@ -213,6 +254,14 @@ class Tape:
             a[x] = g if prev is None else prev + g
 
         for kind, v, arg in reversed(self.ops):
+            if kind == "custom":
+                xs, outs, _, fn = arg
+                gs = [a.pop(o, None) for o in outs]
+                if any(g is not None for g in gs):
+                    for x, g in zip(xs, fn(gs)):
+                        if g is not None:
+                            add(x, g)
+                continue
             g = a.pop(v, None)
             if kind == "in":
                 ins[v] = self._zeros(v) if g is None else g

@@ -191,25 +191,28 @@ def ridging(pools: dict, configs: dict, state: "cv.ColumnState") -> tuple[int, i
             _grid(max(n_solve * ncat * layers, 1)), (_BLOCK,),
             (dst, trcrn, np.int32(first - 1), np.int32(layers), np.int32(sub), np.int32(dst.shape[2]),
              np.int32(nt), np.int32(ncat), np.int32(n_solve)))
-    codes = cp.asnumpy(status)[:n_solve]
-    zaps = cp.asnumpy(nwarn)[:n_solve]
-    repeats = cp.asnumpy(nrepeat)[:n_solve]
-    bad = np.flatnonzero(codes)
-    last = int(bad[0]) if bad.size else n_solve - 1
+    first, (nzap, nrep) = citd.status_summary(status, [nwarn, nrepeat], n_solve)
+    last = min(first, n_solve - 1)
     # MPAS returns at the first abort: the later cells keep their words
-    for array, saved in zip(written, before):
-        array[last + 1:n_solve] = saved[last + 1:]
+    if first < n_solve:
+        for array, saved in zip(written, before):
+            array[last + 1:n_solve] = saved[last + 1:]
     if n_solve:
         limits[ncat] = BIG          # ridge_prep, in the first cell already
-    state.warnings = [line for c in range(last + 1)
-                      for line in ([REPEAT_WARNING.format(k) for k in range(1, int(repeats[c]) + 1)]
-                                   + [citd.ZAP_WARNING] * int(zaps[c]))]
-    if not bad.size:
+    state.warnings = []
+    if nzap or nrep:                # counters (never negative); rare: the per-cell counts, in MPAS's order
+        zaps = cp.asnumpy(nwarn)[:last + 1]
+        repeats = cp.asnumpy(nrepeat)[:last + 1]
+        state.warnings = [line for c in range(last + 1)
+                          for line in ([REPEAT_WARNING.format(k) for k in range(1, int(repeats[c]) + 1)]
+                                       + [citd.ZAP_WARNING] * int(zaps[c]))]
+    if first == n_solve:
         return 0, None, None
+    last_code = int(cp.asnumpy(status[last:last + 1])[0])
     cell = int(cp.asnumpy(pools["mesh"]["indexToCellID"][last:last + 1])[0])
-    if int(codes[last]) in RUNTIME_ERRORS:
-        raise FortranRuntimeError(RUNTIME_ERRORS[int(codes[last])], cell)
-    return SEAICE_ERROR_COL_RIDGING, cell, "column_ridging: " + STOP_LABELS[int(codes[last])]
+    if last_code in RUNTIME_ERRORS:
+        raise FortranRuntimeError(RUNTIME_ERRORS[last_code], cell)
+    return SEAICE_ERROR_COL_RIDGING, cell, "column_ridging: " + STOP_LABELS[last_code]
 
 
 #: the names v8.4.2's column package maps to colpkg's integers (anything else

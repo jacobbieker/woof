@@ -84,7 +84,6 @@ def test_the_frozen_row_is_untouched_and_still_the_default():
     frozen = admission.resolve_backend()
     assert frozen is admission.FROZEN_WSM6_COLUMN_ROW
     assert frozen.batch_module == "woof.core.mpas_column_batch"
-    # the module the row loads, under its package name since the fold into woof.hex
     assert frozen.adapter_module == "woof.hex.cuda_arwen_physics_v841"
     assert frozen.driven_scalar_names == ("qv", "qc", "qr", "qi", "qs", "qg")
 
@@ -191,6 +190,27 @@ def test_the_recorded_configuration_names_the_executed_selectors():
     # The base type still holds its own literals: a frozen-row run is unmoved.
     assert base.config_pbl_scheme == "bl_ysu"
     base.validate()
+
+
+def test_a_named_suite_reads_its_gsl_statistics_file(tmp_path):
+    """The packaged suites' file description names no "file" key; reading it raised KeyError."""
+    netCDF4 = pytest.importorskip("netCDF4")
+
+    spec = suite._suite_for_row(ROW)["orographic_statistics"]
+    source = tmp_path / f"mesh{spec['file_suffix']}"
+    with netCDF4.Dataset(source, "w") as data:
+        data.createDimension("nCells", NCOL)
+        for index, name in enumerate(sorted(set(spec["variables"].values()))):
+            data.createVariable(name, "f4", ("nCells",))[:] = index + 0.25
+    from woof.netcdf_bridge import NetcdfBridgeMissing
+    try:
+        values, _ = suite.read_orographic_statistics(source, row_name=ROW, n_cells=NCOL)
+    except NetcdfBridgeMissing as missing:
+        pytest.skip(str(missing))
+    assert sorted(values) == sorted(_oro())
+    order = sorted(set(spec["variables"].values()))
+    for engine, name in spec["variables"].items():
+        assert (values[engine] == np.float32(order.index(name) + 0.25)).all(), engine
 
 
 def test_the_orographic_reader_uses_the_rust_bridge(tmp_path):

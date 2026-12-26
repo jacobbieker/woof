@@ -38,6 +38,18 @@ from woof.cli import main as cli_main
 _DIGEST = "0" * 64
 
 
+@pytest.fixture(autouse=True)
+def _the_wizards_mp28_aerosol_dataset_is_staged(monkeypatch):
+    """`woof prep` stages the monthly WIF aerosol climatology the wizard's mp=28
+    default reads, through the seam tests/conftest.py answers "offline" (2) for.
+    These cells are about the printed command lines, not that staging, so the
+    seam answers "already staged" (0)."""
+
+    from woof.ingest import wif_climatology
+
+    monkeypatch.setattr(wif_climatology, "_download_wif_dataset", lambda root: 0)
+
+
 @pytest.fixture(scope="module")
 def wizard_templates(tmp_path_factory):
     root = tmp_path_factory.mktemp("hrrr-wizard-templates")
@@ -176,6 +188,23 @@ def test_the_printed_corridor_flag_reaches_the_hierarchy(tmp_path, capsys, wizar
     assert "--statics-corridor" in composed, (
         "the front door accepted --statics-corridor and composed a "
         "hierarchy command without it, so the corridor is never sealed")
+
+
+def test_the_printed_chain_seals_a_dormant_nests_corridor(tmp_path, wizard_case):
+    """A fixed nest born during the run needs its own ground sealed as well."""
+    from woof.experiment import load_experiment
+
+    config, _printed = wizard_case("hrrr-spawn", "12-3")
+    dt = float(load_experiment(config).root.run.dt)
+    text = open(config, encoding="utf-8").read()
+    head, last = text.split("grid_id = 2", 1)
+    with open(config, "w", encoding="utf-8", newline="\n") as stream:
+        stream.write(f'{head}grid_id = 2\nspawn = {{ trigger = "time", at_s = {dt * 2:.1f} }}{last}')
+    chain = domain_wizard.hrrr_route_commands(
+        config, load_experiment(config), profile=None, data_dir=str(tmp_path / "data"))
+    hierarchy = [command for command in _commands(chain, "woof prep")
+                 if "--root-preparation" in command]
+    assert hierarchy[0][hierarchy[0].index("--statics-corridor") + 1] == "2"
 
 
 def test_the_configs_acknowledgements_reach_the_hierarchy(tmp_path, capsys):

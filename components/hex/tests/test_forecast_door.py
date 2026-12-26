@@ -417,7 +417,6 @@ def _admission_message(verdict: door.AdmissionVerdict) -> str:
         ("--grid", "grid"),
         ("--static", "static"),
         ("--init", "init"),
-        ("--init-source", "init_source"),
         ("--hours", "hours"),
         ("--history-every-minutes", "history_every_minutes"),
         ("--out", "out"),
@@ -429,6 +428,14 @@ def test_a_missing_required_flag_is_refused_by_name(
     message = _refusal(_namespace(tmp_path, **{attribute: None}))
     assert flag in message
     assert len(message) > 80, "a refusal states the breakage, not just the flag"
+
+
+def test_a_missing_init_source_defaults_to_the_init_file(tmp_path: Path) -> None:
+    """0.7.3: --init-source was refused when absent; it is a record, and defaults to the init file's path."""
+    try:
+        door.resolve_request(_namespace(tmp_path, init_source=None), registry=_registry())
+    except door.ForecastDoorRefusal as error:
+        assert "--init-source" not in str(error)
 
 
 def test_an_unregistered_mesh_names_the_registered_ones(tmp_path: Path) -> None:
@@ -858,6 +865,7 @@ def test_the_render_command_names_the_files_the_render_door_takes(
     assert str(history[0]) in command
     assert "--mesh" in command
     assert str(request.grid) in command
+    assert command[command.index("--init") + 1] == str(request.init)
     assert "--out" in command
 
 
@@ -1485,6 +1493,17 @@ def test_les_without_pbl_off_is_refused_naming_the_flag(tmp_path: Path) -> None:
     assert "--pbl off" in str(caught.value)
 
 
+def test_km_opt_5_with_pbl_off_is_admitted_as_its_closure(tmp_path: Path) -> None:
+    # km_opt=5 names SMS-3DTKE before the PBL decision, so --pbl off at a
+    # gray-zone spacing is the closure's, not a refusal or a deferral.
+    arguments = _namespace(tmp_path, physics=["km_opt=5"], pbl="off")
+    request = door.resolve_request(arguments, registry=_registry())
+    assert request.les_model == "sms_3dtke"
+    assert request.pbl_decision["source"] == "les-closure"
+    argv = door.build_driver_argv(request)
+    assert argv[argv.index("--les-model") + 1] == "sms_3dtke"
+
+
 def test_les_with_pbl_off_reaches_the_driver_and_the_receipt(tmp_path: Path) -> None:
     arguments = _namespace(
         tmp_path, les_model="prognostic_tke", pbl="off", les_initial_tke=0.2,
@@ -1622,3 +1641,9 @@ def test_resident_member_publishes_standard_forecast_discovery_receipt(tmp_path)
     assert receipt['history'] == [str(history)]
     assert receipt['schedule']['start_time'] == request.start_time
     assert receipt['door_seconds'] == 7.25 and receipt['status'] == 'passed'
+
+
+def test_gfs_v17_with_local_time_stepping_is_refused_by_name(tmp_path: Path) -> None:
+    # 0.7.4: the local-time-stepping driver has no gfs_v17 wiring, so the door stops before anything is built.
+    message = _refusal(_namespace(tmp_path, local_timestep=True, physics_suite="gfs_v17"))
+    assert "gfs_v17 does not run with local time stepping" in message

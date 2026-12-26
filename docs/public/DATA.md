@@ -8,7 +8,7 @@ geography tree `woof fetch-geog` downloads and stages. `woof fetch
 | | sources |
 |---|---|
 | hand-written transports (this page, in detail) | `gfs`, `gdas`, `hrrr`, `era5` |
-| [packaged route table](#every-other-source-the-packaged-route-table) | `hrrr-prs`, `hrrr-native`, `rap`, `rap-native`, `rrfs`, `rrfs-ens`, `gefs`, `aigfs`, `aigefs`, `ecmwf-open-data`, `ecmwf-ens`, `aifs`, `icon-global`, `icon-eu`, `icon-d2`, `gem-gdps`, `met-office-global` |
+| [packaged route table](#every-other-source-the-packaged-route-table) | `hrrr-prs`, `hrrr-native`, `rap`, `rap13`, `rap-native`, `rap-native-na`, `rrfs`, `rrfs-ens`, `gefs`, `aigfs`, `aigefs`, `ecmwf-open-data`, `ecmwf-ens`, `aifs`, `icon-global`, `icon-eu`, `icon-d2`, `gem-gdps`, `met-office-global` |
 | native CF subset (NOAA PSL THREDDS, annual per-variable files, 1836 to 2015) | `20crv3-cf` |
 | refused by name, with a remedy | `era5-l137`, `20crv3`, `mapped` -- no bytes at a path a fetch can resolve; the refusal prints the `woof prep` line that runs on a folder you fill (`--source-root DIR`), or for `mapped` on your own mapping (see [SOURCES.md](SOURCES.md#sources-with-no-fetch-door)) |
 
@@ -463,7 +463,9 @@ every row. Adding a model's front door is a row in that file.
 # one command per source; --cycle is explicit (these producers' lags
 # differ by hours, so there is no accurate 'latest' to resolve)
 woof fetch --source rap      --cycle 2026-08-16T00 --hours 6 --out data/rap
+woof fetch --source rap13    --cycle 2026-12-14T18 --hours 6 --out data/rap13
 woof fetch --source rap-native --cycle 2026-10-02T18 --hours 3 --cadence 3 --out data/rap-native
+woof fetch --source nam218   --cycle 2021-12-10T18 --hours 12 --out data/nam218
 woof fetch --source hrrr-native --cycle 2026-10-02T18 --hours 0 --out data/hrrr-native
 woof fetch --source icon-eu  --cycle 2026-08-17T12 --hours 6 --out data/icon
 woof fetch --source icon-d2  --cycle 2026-09-27T12 --hours 3 --out data/icon-d2
@@ -699,9 +701,10 @@ on a 700 MB object:
 - **A cross-process NOMADS rate governor.** A lock file and shared
   state enforce a 2.5-second minimum gap between NOMADS requests and a
   node-wide cooldown when NOMADS' over-rate-limit response is
-  recognised -- shared across *every* process on the machine that uses
-  it, so two concurrent fetches cooperate instead of racing each other
-  into an IP block.
+  recognised -- shared across *every* process of one account on the
+  machine that uses it, so two concurrent fetches cooperate instead of
+  racing each other into an IP block (several accounts: see "A host
+  shared by several accounts").
 - **A disk cache** keyed by URL and byte range, so a re-run or an
   overlapping window re-reads bytes instead of re-downloading them
   (`--cache-dir`).
@@ -954,23 +957,29 @@ default set carries only permissively licensed sources: soil categories
 are the SoilGrids250m tiles (CC BY 4.0) WPS selects with `soilgrids`,
 and deep-soil temperature is built on your machine from the ERA5
 climatology (Licence to Use Copernicus Products). WPS's own defaults for
-those two fields are held out for their licences (see *Provenance and
-attribution* below). One command downloads and stages all of it:
+those two fields, and the BNU soil pair, are held out for their licences
+(see *Provenance and attribution* below). `woof go` and the `woof hex` run commands fetch the
+datasets they read when the default folder lacks them, and say how large they are first
+(`WOOF_GEOG_FETCH=off` makes them stop instead). One command downloads and stages all of it
+beforehand:
 
 ```bash
 woof fetch-geog
 ```
 
-- Stages into `$GPUWM_CASE_DATA_ROOT/WPS_GEOG` (exactly the tree
-  `woof doctor` checks and wizard configs reference); `--root DIR`
-  overrides. With the variable unset, the root defaults to
+- Stages into `$GPUWM_WPS_GEOG` when it is set, otherwise
+  `$GPUWM_CASE_DATA_ROOT/WPS_GEOG` (exactly the tree `woof doctor`
+  checks and wizard configs reference); `--root DIR` overrides. With
+  neither variable set, the root defaults to
   `~/Downloads` on Windows and to the XDG data directory
   (`$XDG_DATA_HOME/gpuwm`, usually `~/.local/share/gpuwm`) everywhere
   else.
-- **Size:** ~2.7 GB download, ~34 GB unpacked for the default set.
-  `--datasets wrf` stages what the WRF static builder opens (~2.6 GB
-  download, ~28 GB unpacked) and skips the land-use datasets only
-  `woof mesh` reads; `--datasets mesh` narrows the other way. Both
+- **Size:** ~2.7 GB download, ~32 GB unpacked for the default set.
+  `--datasets wrf` stages what a regional forecast reads (~2.6 GB
+  download, ~28 GB unpacked) and leaves out the other six default
+  datasets (~4 GB unpacked): the two land-use archives only `woof mesh`
+  reads, and the lake-depth and orographic-drag sets that a
+  namelist option selects; `--datasets mesh` narrows the other way. Both
   include the `soilgrids` archive (864 MB, ~13 GB unpacked), which
   holds the default soil categories. `--list` previews the per-dataset table (and what is already
   staged) without touching the network; `--datasets NAME,NAME` stages
@@ -1005,6 +1014,15 @@ Two hosts serve byte-identical archives:
   unavailable.
 - `--source hf`: a verbatim, attribution-carrying copy of the NCAR
   per-dataset tarballs on Hugging Face, republished for CDN bandwidth.
+
+The mirror carries every pinned archive except those the licence check
+keeps off it: the FAO-UNESCO and BNU soil tiles and `soiltemp_1deg`
+(next sections), and the dust door's `clayfrac_5m`, `sandfrac_5m`
+(FAO-derived) and `erod` (no stated producer or terms). Those rows name
+NCAR as their only source. For every other archive, a host that
+refuses or stops is followed by the other one for the same pin, so one of
+them being unreachable does not stop a fetch. (`--allow-upstream-drift`
+asks NCAR only.)
 
 **Integrity, accurately stated.** NCAR publishes no checksums for these
 archives. The pins woof enforces were computed from a TLS download
@@ -1086,6 +1104,7 @@ sources and licences:
 | `soiltemp_era5_1deg` | 1-degree annual-mean deep-soil temperature (2 m temperature reduced to sea level) | ERA5 (Hersbach et al. 2020, doi:10.1002/qj.3803), 1990-2019 hourly climatology as published by WeatherBench 2 (Rasp et al. 2024, doi:10.1029/2023MS004019), built locally by `woof fetch-geog`; Licence to Use Copernicus Products (<https://cds.climate.copernicus.eu/api/v2/terms/static/licence-to-use-copernicus-products.pdf>): free, worldwide, commercial use allowed, attribution required | yes |
 | `soiltype_top_30s`, `soiltype_bot_30s` | 16-category top-/bottom-layer soil texture (WPS's default) | STATSGO inside CONUS (USDA NRCS, public domain) + the FAO-UNESCO Digital Soil Map of the World elsewhere. The DSMW's own notes (Version 3.6, Jan 2003, <https://swat.tamu.edu/media/116411/notes.txt>) say "(C) FAO/UNESCO, 1995 All rights reserved worldwide", "All proprietary rights ... shall remain the property of FAO" and "The user shall not reproduce for the benefit of third parties the data", with permission required from FAO's Publications Division. **Not permissive.** | no: by name only (`30s`, `--soilcat-data STATSGO`) |
 | `soiltemp_1deg` | 1-degree annual-mean deep-soil temperature (WPS's default) | The Noah-MP TBOT READ_ME (<https://ral.ucar.edu/sites/default/files/public/product-tool/noah-multiparameterization-land-surface-model-noah-mp-lsm/tbot/READ_ME>): 1-degree annual-mean 2 m air temperature from ISLSCP-I (ECMWF 1987-88 analyses, adjusted to 1000 mb). The ISLSCP-I Vol. 4 record at CEDA (<https://catalogue.ceda.ac.uk/uuid/b9c3effaab9fe9a2206b58af500f157d>) states Permitted Use "Unstated" and links a missing licence file; NCAR states none. **Licence unclear, so not cleared.** | no: by name only (`islscp_soiltemp`, `--soiltemp-data ISLSCP`) |
+| `bnu_soiltype_top`, `bnu_soiltype_bot` | 16-category top-/bottom-layer soil texture, the one HRRR's soil moisture is made on | NCAR lists both with no source, citation or terms. The likely origin is Beijing Normal University's Global Soil Dataset for Earth System Modeling (<http://globalchange.bnu.edu.cn/research/soilw>; Shangguan et al. 2014, doi:10.1002/2013MS000293), which asks for acknowledgement, states no licence, and is built partly on the FAO-UNESCO Soil Map of the World. **Licence unclear, so not cleared.** | no: by name only (`bnu_soil_30s`). An HRRR start off HRRR's own grid reads the pair where the geography tree holds it; elsewhere it builds on SoilGrids and prints one line with the command that fetches the pair |
 
 If you publish work built on these fields, credit NCAR/UCAR's WPS
 geographical data distribution and the underlying providers: USGS for
@@ -1095,7 +1114,8 @@ the deep-soil temperature, "Contains modified Copernicus Climate Change
 Service information (ERA5); neither the European Commission nor ECMWF is
 responsible for any use of this information", which the Copernicus
 licence requires. A run that opts into a held-out dataset should also
-credit FAO/UNESCO or ISLSCP-I, and is bound by their terms.
+credit FAO/UNESCO, ISLSCP-I or Shangguan et al. (2014), and is bound by
+their terms.
 
 Against the held-out WPS field, the ERA5 deep-soil temperature is 1.9 K
 warmer on average over common land cells (median 1.8 K, 5th to 95th
@@ -1163,15 +1183,90 @@ $GPUWM_CASE_DATA_ROOT/
 
 `woof doctor` checks this layout and says exactly what is missing.
 
+## A host shared by several accounts
+
+Each account that runs woof on one host keeps its own fetch locks; the
+bridges, the case data and the card locks can be shared.
+
+- **Fetch locks.** A fetch takes a lock on its output folder before it
+  writes. The lock files live in a folder of the account's own,
+  `<tmp>/gpuwm-<uid>/locks` (`%LOCALAPPDATA%\woof\locks` on Windows),
+  so each account fetching into its own folders needs nothing set.
+  `WOOF_FETCH_LOCK_ROOT` moves that folder.
+- **One output folder for several accounts** (Linux). The accounts must
+  be able to write each other's files there, and their fetches must take
+  their locks in one folder, so that each waits for the other. Give them
+  one group, make the folders group-owned and setgid, and fetch with
+  `umask 002`:
+
+  ```bash
+  # once, as an administrator (here for the accounts alice and bob)
+  sudo groupadd weather
+  sudo usermod -aG weather alice
+  sudo usermod -aG weather bob       # each account logs in again after this
+  sudo install -d -g weather -m 2775 /srv/shared /srv/shared/locks
+  # every account, in the shell it fetches from
+  umask 002
+  export WOOF_FETCH_LOCK_ROOT=/srv/shared/locks
+  woof fetch --source gfs --cycle latest --hours 3 --area 25,-110,45,-85 --p-top-pa 5000 --out /srv/shared/gfs-latest
+  ```
+
+  A lock file woof creates in a folder named by `WOOF_FETCH_LOCK_ROOT`
+  can be written by every account. A fetch into a folder the account
+  cannot write is refused, with this remedy, before anything downloads.
+- **Bridges.** `woof fetch-bridges` stages into `~/.woof/bridges`.
+  `WOOF_BRIDGE_DIR` moves that folder, so one account stages the bridges
+  once and every account reads them:
+
+  ```bash
+  WOOF_BRIDGE_DIR=/srv/woof/bridges woof fetch-bridges   # one account, once
+  export WOOF_BRIDGE_DIR=/srv/woof/bridges                # every account
+  woof doctor --explain        # the staged bridge estate line names the folder in use
+  ```
+
+  The folder must be readable by every account (`chmod -R a+rX`).
+- **Case data.** `GPUWM_CASE_DATA_ROOT` (above) points every account at
+  one geography and data tree.
+- **Geography.** `GPUWM_WPS_GEOG` points every account at one WPS_GEOG
+  archive (about 32 GB on disk), for `woof fetch-geog` and every command
+  that reads it. One account stages it once; the others then find it
+  complete and fetch nothing:
+
+  ```bash
+  GPUWM_WPS_GEOG=/srv/woof/WPS_GEOG woof fetch-geog   # one account, once
+  export GPUWM_WPS_GEOG=/srv/woof/WPS_GEOG             # every account
+  woof fetch-geog --list       # every dataset reads as staged; nothing to download
+  ```
+
+  The folder must be readable by every account (`chmod -R a+rX`). An
+  account that cannot write it is told which datasets are missing and
+  who can stage them, before anything downloads.
+- **Card locks.** `woof run`, `woof multi-run` and `woof stream` take
+  a card lock, which keeps their runs, of any account, off one card. Card
+  locks share one folder per machine, `<tmp>/woof/locks`, which woof
+  makes writable by every account (mode 1777). `WOOF_GPU_LOCK_ROOT`
+  moves it; every account must then name the same folder.
+  `woof go` with a forecast config takes no card lock: it checks the
+  card's free memory when it starts, so two large runs started together
+  on one card can both pass that check and then run out of card memory.
+  Start the second once the first has finished, or give each run its own
+  card (`CUDA_VISIBLE_DEVICES`).
+- **NOMADS pacing.** The NOMADS rate governor (above) keeps its state in
+  a folder of the account's own, `<tmp>/rustwx-nomads-<uid>`, and paces
+  the fetches of one account. It is not shared between accounts: on a
+  host shared by several accounts, the gap between one account's NOMADS
+  requests and another's is not enforced, and one account's lock cannot
+  stop another account's fetch.
+
 ## Disk budget summary
 
 | item | size | when |
 |---|---|---|
-| WPS_GEOG static tree (`woof fetch-geog`) | ~2.7 GB download, ~34 GB unpacked; `--datasets wrf` skips the mesh-only land use for ~2.6 GB download, ~28 GB unpacked | once |
+| WPS_GEOG static tree (`woof fetch-geog`) | ~2.7 GB download, ~32 GB unpacked; `--datasets wrf` stages ~2.6 GB download, ~28 GB unpacked and leaves out the other six default datasets (~4 GB unpacked) | once |
 | CGLC-MODIS-LCZ land cover (`[static.highres]`, default) | 2.28 GB | once per `cache_root` |
 | GFS subsets | ~3.3 KB/deg2/h (e.g. ~3 MB/h at 30x30 deg) | per case |
-| HRRR, default whole files | ~1.1 GB/h (~21 GB for f00..f18) -- `wrfnat` 704 MB + `wrfprs` 427 MB, measured | per case |
-| HRRR, `--mode idx-subset` | ~0.44 GB/h (~8.4 GB for f00..f18), measured; saves bandwidth, costs wall clock | per case |
+| HRRR, `--mode full-file` | ~1.1 GB/h (~21 GB for f00..f18) -- `wrfnat` 704 MB + `wrfprs` 427 MB, measured | per case |
+| HRRR, the default record subset | ~0.5 GB/h (~9.5 GB for f00..f18), measured. HRRR's own vertical velocity and cloud, ice and rain numbers are 8 to 10 % of an analysis hour and about 16 % of a forecast hour; `--native-extras none` leaves them out, and a start from that has no vertical motion and no numbers | per case |
 | ERA5 retrieval | tens of MB per valid time (regional box) | per case |
 | Met Office global, whole files | ~0.92 GB per lead (13 NetCDF-4 files), plus 3.2 MB orography and the same-cycle GDAS analysis once per window, measured | per case |
 | Output frames (`wrfout`) | grid-dependent; ~198 MB/frame on a 250x200x49 domain; 20.1 GB for the four-domain 6 h reference run | per run |

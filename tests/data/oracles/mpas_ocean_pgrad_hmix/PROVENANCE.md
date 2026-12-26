@@ -31,7 +31,7 @@ Written by `tools/mpas_ocean_oracle/build.sh` and
      in-situ expansion coefficients whatever the type, as `ocn_tend_vel`
      does.
   4. It calls `ocn_vel_hmix_tend` into `tendHmix` and `viscosity`. The
-     tensor forms are off.
+     tensor forms are off unless the case carries the tensor block (below).
   `tendPgrad`, `tendHmix` and `viscosity` start from the case's sentinel
   words.
 
@@ -57,6 +57,11 @@ float32 for r4.
 | `jts_gamma1` | 40 | 26 | Jacobian_from_TS, weight 1.0, T and S at tracer 2, 3 | del2 + del4 |
 | `jts_gamma0_hmix_off` | 32 | 40 | Jacobian_from_TS, weight 0.0, T and S at tracer 3, 1 | disabled (viscosity untouched) |
 | `pgrad_off_leith` | 32 | 16 | disabled | Leith; del4 asked for with `config_mom_del4` 0 (stays off) |
+| `zmid_del2_tensor` | 40 | 20 | pressure_and_zmid | del2 tensor, coefficient 10 |
+| `mont_del4_tensor` | 36 | 18 | MontgomeryPotential | del4 tensor, coefficient 5e9 |
+| `jdens_all_tensor` | 44 | 26 | Jacobian_from_density | del2 + Leith + del4 + del2 tensor (25) + del4 tensor (5e13) |
+| `boundary_tensor` | 36 | 22 | Jacobian_from_TS | del2 + Leith + both tensors, boundary edges |
+| `tensor_hmix_off` | 32 | 16 | pressure_and_zmid | both tensors asked for, hmix disabled |
 
 Each case is a random-connectivity mesh (nEdges = 3 nCells, nVertices =
 2 nCells, vertexDegree 3) with the magnitudes of a 10-30 km ocean mesh. Each
@@ -69,6 +74,27 @@ contains:
 - both edge signs on cells and vertices;
 - `dvEdge` below `0.25*dcEdge` (del4's `max`);
 - Leith viscosities on both sides of `config_Leith_visc2_max`.
+
+## The tensor forms (2026-12-11, plan item C4)
+
+A tensor case sets the stream's `flags(6)` (unused before) and appends
+`tensorInts(3)` (`config_use_mom_del2_tensor`, `config_use_mom_del4_tensor`,
+`boundary`), `tensorReals(2)` (`config_mom_del2_tensor`,
+`config_mom_del4_tensor`) and `edgeNormalVectors`, `edgeTangentVectors` (3,
+nEdges; random unit normals and orthogonal unit tangents, drawn after the
+other fields). The older cases' input bytes, digests and outputs are
+unchanged. The oracle compiles `mpas_matrix_operations`,
+`mpas_vector_operations` and `mpas_tensor_operations`' hmix routines
+verbatim (`mpas_ocn_vel_hmix_operators_cut.F`).
+
+In `boundary_tensor` every fifth edge's second cell is the last cell, and
+every halo extent is one less than the array size: that cell is the
+outermost halo cell MPAS loops never reach, as `nCells+1` on a real mesh, so
+its strain rate stays the zero the operator writes first.
+
+`viscosity`: v8.4.2's del4 tensor adds `config_mom_del4_tensor *
+meshScalingDel4` to every level of every edge (QUIRKS, correction key
+`woof_del4_tensor_viscosity`); the fixture is that exact-mode word.
 
 ## Grading
 

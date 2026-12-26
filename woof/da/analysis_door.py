@@ -144,6 +144,16 @@ def add_analysis_arguments(parser, *, worker: bool = False) -> None:
         parser.add_argument("--analysis-plan", type=Path, default=None, help=argparse.SUPPRESS)
 
 
+def add_snow_da_argument(parser) -> None:
+    """``--snow-da``: the WRF-input door's opt-in snow analysis (woof/ingest/snow_depth_da.py)."""
+
+    parser.add_argument(
+        "--snow-da", choices=("off", "oi"), default=None,
+        help="WRF inputs: 'oi' analyses WIS2 SYNOP snow depth onto the input's snow before the forecast "
+             "(2-D optimal interpolation, Brasnett 1999; not WRF), a cycled leg's surface step; "
+             "default off")
+
+
 def request_from_args(args) -> dict[str, Any] | None:
     """The door's request from parsed arguments, or None when no door flag was given."""
 
@@ -807,6 +817,27 @@ def state_increments(increments: Mapping[str, Any], state, cfg) -> dict[str, Any
     return out
 
 
+def carried_increments(increments: Mapping[str, Any], state) -> dict[str, Any]:
+    """State-named increments for insertion at once, theta's as the state carries it.
+
+    The bundle's T is dry theta.  Under ``use_theta_m = 1`` the state carries theta (1 + Rv/Rd qv); a dry increment
+    added to that left the vapour increment to cool the air, 0.48 K for each g/kg.
+    """
+
+    if not getattr(state, "use_theta_m", 0) or not ({"thp", "qv"} & set(increments)):
+        return dict(increments)
+    import numpy as np
+
+    from woof.core.theta_m_physics import moist_theta_increment
+
+    xp = np
+    if hasattr(state.thp, "__cuda_array_interface__"):
+        import cupy as xp  # noqa: N813
+    dry, vapour = (None if name not in increments else xp.asarray(increments[name], dtype=xp.float64)
+                   for name in ("thp", "qv"))
+    return {**increments, "thp": moist_theta_increment(state, dry, vapour)}
+
+
 class _StreamedDoorSteps:
     """The door's post-step acts on a root integrated out of a host store.
 
@@ -1072,7 +1103,31 @@ class AnalysisInitialization:
         computed against, so the analysis goes in now, and there is no restart file to record
         in the ledger.  It is refused at any other instant, because a forcing rebuilt part-way
         through a window would be a resume, which the session never is.
+
+        The reads started beside the construction end with the act, whatever its outcome
+        (:meth:`_end_reads`).
         """
+        try:
+            self._act(model=model, nodes=nodes, start_time=start_time, run_seconds=run_seconds,
+                      restart=restart, continuation=continuation)
+        finally:
+            self._end_reads()
+
+    def _end_reads(self) -> None:
+        """Join the reads started beside the construction and let go of what they hold.
+
+        Breakage it prevents: a refused act, or a resume past the analysis instant that never
+        reads the rebuilt background, left its decode of ``background.nc`` running on its own
+        thread after the act returned.  That thread went on starting ``rw_netcdf`` beside
+        whatever came next in the process (the next leg on a leg server, the forecast's steps),
+        and the decoded fields stayed held for the life of the run.  A later act reads the files
+        itself, as it does when no read was started.
+        """
+        reads, self._reads = self._reads, None
+        if reads is not None:
+            reads.wait()
+
+    def _act(self, *, model, nodes, start_time, run_seconds: float, restart, continuation) -> None:
         import numpy as np
 
         from woof.da import iau
@@ -1150,7 +1205,7 @@ class AnalysisInitialization:
         if first and at_once:
             self._balance.before_insertion(state)
         if first and at_once:
-            increments = state_increments(at_once, state, cfg)
+            increments = carried_increments(state_increments(at_once, state, cfg), state)
             insert = iau.IncrementalUpdate(increments, start_seconds=t0, window_seconds=1.0,
                                            hypsometric_opt=hopt)
             insert.apply_fraction(state, 1.0)
@@ -1171,7 +1226,7 @@ class AnalysisInitialization:
                 nodes_ = [iau.IauNode(increments, iau.box_density(t0, window), label="analysis")]
                 rows = (int(getattr(cfg, "spec_bdy_width", 1) or 1)
                         if self.plan.get("boundary_pair_file") else 1)
-                forcing = iau.IauForcing(state, nodes_, boundary_rows=rows, provenance={
+                forcing = iau.IauForcing(state, nodes_, boundary_rows=rows, dry_theta=True, provenance={
                     "door": RECEIPT_SCHEMA, "bundle": self.plan["bundle"]["manifest_sha256"],
                     "window_seconds": window, "window_start_seconds": t0,
                     "boundary": ("carries the analysis; the boundary zone is left to it"
@@ -1243,7 +1298,13 @@ class AnalysisInitialization:
             if wrf_name == "T":
                 thb = state.thb.get() if hasattr(state.thb, "get") else np.asarray(state.thb)
                 thb = np.asarray(thb, np.float64)
-                host = host + (thb if thb.ndim == 3 else thb.reshape(-1)[:, None, None]) - 300.0
+                host = host + (thb if thb.ndim == 3 else thb.reshape(-1)[:, None, None])
+                if getattr(state, "use_theta_m", 0):
+                    from woof.core.constants import RVOVRD
+
+                    vapour = state.qv.get() if hasattr(state.qv, "get") else np.asarray(state.qv)
+                    host = host / (1.0 + RVOVRD * vapour.astype(np.float64))
+                host = host - 300.0
             out[wrf_name] = float(np.max(np.abs(host - reference)))
         return out
 

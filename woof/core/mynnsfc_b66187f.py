@@ -38,6 +38,8 @@ from pathlib import Path
 
 import numpy as np
 
+from woof.core.device_cache import AddressTables
+
 #: Actual arguments of ``m_drv_mynnsfc_driver``, in its order (the hex
 #: ``sf_mynnsfc_v600.FIELDS``).  ``mynnsfc_wrf_columns`` reads ``p[k]`` as
 #: the address of ``FIELDS[k]``.
@@ -104,13 +106,17 @@ SEAICE_STATE = ('chs2', 'chs', 'cpm', 'cqs2', 'flhc', 'flqc', 'hfx', 'lh',
 
 #: The ``mynn_sfclay_variant`` each ``wrf_reference`` pin resolves to:
 #: "4.7.1" is today's engine (WRF v4.6.1 module_sf_mynn.F, unchanged in
-#: 4.7.1), "4.8.0" this module.
-MYNN_SFCLAY_BY_WRF_REFERENCE = {"4.7.1": "wrf_461", "4.8.0": "mynnsfc_b66187f"}
+#: 4.7.1), "4.8.0" and "4.8.1" this module (WRF 4.8.1 carries the same
+#: MYNN-SFC submodule commit, b66187f5).
+MYNN_SFCLAY_BY_WRF_REFERENCE = {"4.7.1": "wrf_461", "4.8.0": "mynnsfc_b66187f",
+                                "4.8.1": "mynnsfc_b66187f"}
 
 LAND_OPTIONS = (0, 1, 3)
 WATER_OPTIONS = (0, 1, 2, 3, 4, 5)
 
 _TPB = 128
+#: Pointer tables a MynnSfc keeps (a forecast uses a few stable keys).
+_TABLES_KEPT = 64
 _KDIR = Path(__file__).resolve().parent / "kernels"
 _MODULES: dict = {}
 
@@ -150,9 +156,19 @@ def validate_mynnsfc_b66187f(cfg) -> None:
             "not produce")
 
 
-def module_source() -> str:
+def module_source(*, fast_libm: bool | None = None) -> str:
     """The exact text handed to NVRTC (headers, then the unit)."""
     k = _KDIR
+    if fast_libm is None:
+        from woof.core import regional_speed
+        fast_libm = regional_speed.fast_libm_enabled()
+    if fast_libm:
+        return ("typedef float real;\n// WOOF_REGIONAL_FAST_LIBM=1\n"
+                "#define SL_LOG logf\n#define SL_EXP expf\n"
+                "#define SL_POW powf\n#define SL_ATAN atanf\n"
+                "#define SL_SQRT __fsqrt_rn\n"
+                + (k / "mynn_libm.cuh").read_text(encoding="utf-8")
+                + (k / "mynnsfc_b66187f.cu").read_text(encoding="utf-8"))
     # ATAN is glibc 2.39's atanf (mynn_glibc_atanf), the word the referee's
     # libm returns.  woof hex compiles this text with glibc_atanf, the
     # CORE-MATH atanf of glibc 2.41+ its GNU 15.2 referee links; against
@@ -174,17 +190,21 @@ OPTIONS = ("-std=c++17", "--ftz=false", "--prec-div=true", "--prec-sqrt=true",
 def module():
     """The compiled unit for the current device, psi tables filled."""
     import cupy as cp
+    from woof.core import regional_speed
+    fast_libm = regional_speed.fast_libm_enabled()
     dev = cp.cuda.runtime.getDevice()
-    mod = _MODULES.get(dev)
+    cache_key = (dev, fast_libm)
+    mod = _MODULES.get(cache_key)
     if mod is not None:
         return mod
     from woof import nvrtc_ptx_cache as compiler
     from woof.certify.kernel_manifest import record_module
     from woof.kernel_compile_notice import observe_module_compile
     from woof.numerics import effective_options
-    source = module_source()
+    source = module_source(fast_libm=fast_libm)
     options = effective_options(OPTIONS)
-    key = "woof.core.kernels:mynnsfc_b66187f"
+    key = ("woof.core.kernels:mynnsfc_b66187f:fwd_speed_libm"
+           if fast_libm else "woof.core.kernels:mynnsfc_b66187f")
     with observe_module_compile(key):
         binary, _ = compiler.compile_using_nvrtc(
             source, options, None, "mynnsfc_b66187f.cu")
@@ -195,7 +215,7 @@ def module():
     mod.get_function("mynnsfc_wrf_tables")((1,), (1,), (error,))
     if int(error.get()[0]) != 0:
         raise RuntimeError("MYNN-SFC psi_init reported an error")
-    _MODULES[dev] = mod
+    _MODULES[cache_key] = mod
     return mod
 
 
@@ -207,8 +227,10 @@ class MynnSfcB66187f:
         self.shape = tuple(shape)
         self.n = int(np.prod(self.shape))
         f32 = cp.float32
-        self.scratch = cp.zeros(self.shape, dtype=f32)   # absent optionals
-        self.dx = cp.full(self.shape, np.float32(dx), dtype=f32)  # dx2d = dx
+        self.absent = cp.zeros(self.shape, dtype=f32)   # absent optionals
+        # dx2d: the one dx, or each column's (RunConfig.physics_cell_dx).
+        self.dx = (cp.array(dx, dtype=f32, order="C") if getattr(dx, "ndim", 0)
+                   else cp.full(self.shape, np.float32(dx), dtype=f32))
         self.cqs = cp.zeros(self.shape, dtype=f32)       # surface_driver local
         self.water_depth = cp.zeros(self.shape, dtype=f32)
         self.ch_land = cp.empty(self.shape, dtype=f32)
@@ -216,8 +238,15 @@ class MynnSfcB66187f:
         self.mavail_sea = cp.empty(self.shape, dtype=f32)
         self.tsk_sea_in = cp.empty(self.shape, dtype=f32)
         self.errors = cp.zeros(self.n, dtype=cp.int32)
-        self._tables: dict = {}
+        # Pointer tables by the addresses they carry; bounded so fresh
+        # per-call arrays cannot grow it forever (captured ones are kept).
+        self._tables = AddressTables(_TABLES_KEPT)
         self._carrier: dict = {}
+
+    def _pointers(self, key):
+        import cupy as cp
+        return self._tables.get(
+            key, lambda: cp.asarray(np.asarray(key, dtype=np.uint64)))
 
     def _table(self, arrays):
         import cupy as cp
@@ -229,17 +258,12 @@ class MynnSfcB66187f:
                     "MYNN-SFC fields must be contiguous float32 on the "
                     f"surface grid {self.shape}; got {a.shape}/{a.dtype}")
             ptrs.append(int(a.data.ptr))
-        key = tuple(ptrs)
-        table = self._tables.get(key)
-        if table is None:
-            table = cp.asarray(np.asarray(ptrs, dtype=np.uint64))
-            self._tables[key] = table
-        return table
+        return self._pointers(tuple(ptrs))
 
     def call(self, fields, *, present, xice_threshold, cfg, itimestep,
              flag_lsm):
         """One WRF ``mynnsfc_driver`` call; ``fields`` maps FIELDS names."""
-        arrays = [fields[name] if name in fields else self.scratch
+        arrays = [fields[name] if name in fields else self.absent
                   for name in FIELDS]
         table = self._table(arrays)
         spp = int(getattr(cfg, "spp_pbl", 0))
@@ -262,15 +286,10 @@ class MynnSfcB66187f:
              np.int32(self.n)))
 
     def seaice_blend(self, grid, sea, *, xice, xice_threshold):
-        import cupy as cp
         arrays = []
         for name in SEAICE_BLEND:
             arrays += [grid[name], sea[name]]
-        key = tuple(int(a.data.ptr) for a in arrays)
-        table = self._tables.get(key)
-        if table is None:
-            table = cp.asarray(np.asarray(key, dtype=np.uint64))
-            self._tables[key] = table
+        table = self._pointers(tuple(int(a.data.ptr) for a in arrays))
         module().get_function("mynnsfc_wrf_seaice_blend")(
             ((self.n + _TPB - 1) // _TPB,), (_TPB,),
             (table, np.int32(len(SEAICE_BLEND)), xice,

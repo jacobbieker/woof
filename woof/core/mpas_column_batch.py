@@ -368,11 +368,24 @@ def _cadence_steps(name: str, seconds: float, dt: float) -> int:
     steps = seconds / dt
     rounded = int(round(steps))
     if rounded < 1 or abs(steps - rounded) > 1.0e-9 * max(steps, 1.0):
-        raise ValueError(
-            f"{name}={seconds} s is not a positive integer multiple of "
-            f"dt={dt} s: the seam owns the sub-cadences and refuses "
-            "incommensurate ones")
+        # Refusal audit, 3 Dec 2026: an incommensurate cadence (MPAS-A's own
+        # dt 720 s with 1800 s radiation) was refused although the engine's
+        # calendar already rounds one: WRF's MAX(NINT(seconds/dt), 1), the
+        # rule woof.core.physics._physics_interval_steps applies to the
+        # RunConfig this seam builds.  It runs at that cadence, said once.
+        rounded = max(int(np.floor(steps + 0.5)), 1)
+        key = (name, float(seconds), float(dt))
+        if key not in _INCOMMENSURATE_NOTED:
+            _INCOMMENSURATE_NOTED.add(key)
+            import sys
+            print(f"woof: {name}={seconds:g} s is not a multiple of dt={dt:g} s; "
+                  f"it runs every {rounded} steps ({rounded * dt:g} s), WRF's "
+                  "NINT rule (native MPAS instead fires at the first step at or "
+                  "past each interval)", file=sys.stderr, flush=True)
     return rounded
+
+
+_INCOMMENSURATE_NOTED: set = set()
 
 
 def resolve_column_batch_cadences(*, dt, radiation_seconds,
@@ -645,6 +658,24 @@ class _ColumnBatchState:
         return self.mub2d + self.mup
 
 
+
+#: Hex R1's Noah-MP cold-start snow-layer temperatures.  Unset: RunConfig's default, 2 (a conduction
+#: profile between skin and top soil), the same default the WRF route runs (woof/config.py
+#: ``noahmp_snow_tinit``; user decision 2026-12-17).  ``WOOF_HEX_NOAHMP_SNOW_TINIT=1`` restores WRF's
+#: isothermal SNOW_INIT start.
+SNOW_TINIT_ENV = "WOOF_HEX_NOAHMP_SNOW_TINIT"
+
+
+def _snow_tinit_option() -> dict:
+    import os
+    text = os.environ.get(SNOW_TINIT_ENV, "").strip()
+    if not text:
+        return {}
+    if text not in ("1", "2"):
+        raise ValueError(f"{SNOW_TINIT_ENV}={text!r} must be 1 (WRF's isothermal pack) or 2 (conduction profile)")
+    return {"noahmp_snow_tinit": int(text)}
+
+
 class MpasColumnBatchPhysics:
     """Persistent two-phase physics seam for one MPAS column batch.
 
@@ -829,6 +860,7 @@ class MpasColumnBatchPhysics:
             radt_minutes=cadences["radt_minutes"],
             bldt=cadences["bldt_minutes"],
             cudt_minutes=cadences["cudt_minutes"],
+            **_snow_tinit_option(),
             **correct.settings)
         self._cfg = cfg
         self._correct_mode = correct
@@ -1464,8 +1496,10 @@ class MpasColumnBatchPhysics:
         ``MAXVAL`` presence tests, the synthetic CCN/IN profile for
         each absent field, and -- inside the CCN fill -- ``nwfa2d``
         from the lowest level (:509-510).  When the caller brought its
-        own water-friendly aerosol the fill does not run and WRF's
-        ``nwfa2d`` comes from real.exe instead: the climatology branch
+        own water-friendly aerosol the fill does not run. The NOAA 3.9
+        initializer still sets ``nwfa2d`` using grid spacing and the
+        repaired lowest-level number (:587-603). In WRF 4.6.1 with a
+        supplied profile, ``nwfa2d`` comes from real.exe. The climatology branch
         derives it from the lowest level with the SAME expression
         (dyn_em/module_initialize_real.F:4518-4519, ``z1`` the lowest
         layer's geopotential depth), which is what runs here.
@@ -1477,7 +1511,7 @@ class MpasColumnBatchPhysics:
         state = self._state
         filled = thompson_aerosol_init_fill(state, self._cfg)
         ccn_filled, in_filled = bool(filled["ccn"]), bool(filled["in"])
-        if ccn_filled:
+        if ccn_filled or getattr(self._cfg, "thompson_version", "wrf_461") == "wrf_39_noaa":
             nwfa2d_source = "thompson_init"
         else:
             # module_initialize_real.F:4518-4519, in WRF's own
@@ -1511,7 +1545,8 @@ class MpasColumnBatchPhysics:
         ``ccn_filled``/``in_filled`` (which of WRF's two synthetic
         profile fills ran -- False means the caller brought that
         field) and ``nwfa2d_source`` (``"thompson_init"`` when the CCN
-        fill derived the surface emission at :509-510,
+        fill derived the surface emission at :509-510 or the NOAA 3.9
+        initializer set it at :587-603,
         ``"caller-aerosol"`` when real.exe's climatology-branch form
         derived it from the caller's lowest level).  Rides the restart
         payload.
@@ -1579,6 +1614,12 @@ class MpasColumnBatchPhysics:
         return {name: self._driver.fields[name].reshape(self._ncol)
                 for name in ("ust", "hfx", "qfx")}
 
+    def surface_fields_device(self, names) -> dict:
+        """Named resident surface-layer columns (``(ncol,)``) for an external closure."""
+        if self._pending_phase != _PHASE2:
+            raise RuntimeError("surface fields require completed phase one")
+        return {name: self._driver.fields[name].reshape(self._ncol) for name in names}
+
     @property
     def call_counts(self) -> dict:
         """Copy of the driver's per-scheme call counters."""
@@ -1598,8 +1639,9 @@ class MpasColumnBatchPhysics:
         """The most recent Noah-MP step census (or None before one):
         per-class column counts plus ``glacier_path``, the execution
         provenance of the glacier dispatch when glacier columns ran."""
-        census = getattr(self._driver, "last_noahmp_census", None)
-        return None if census is None else dict(census)
+        from woof.core.noahmp_runtime import published_noahmp_census
+        return published_noahmp_census(
+            getattr(self._driver, "last_noahmp_census", None))
 
     @property
     def step_index(self) -> int:
@@ -1699,15 +1741,22 @@ class MpasColumnBatchPhysics:
         # The two lazily-born carriers may legitimately exist in the
         # payload but not yet on a fresh seam; every OTHER asymmetry is
         # a coverage error.
-        lazy = {}
+        lazy, unborn = {}, []
         for key in _LAZY_RESTART_KEYS:
             if key in stored and key not in live:
                 lazy[key] = stored.pop(key)
             elif key in live and key not in stored:
-                raise ValueError(
-                    f"restart payload lacks {key!r} but this seam "
-                    "already carries live state for it; restore into a "
-                    "freshly constructed seam")
+                # A payload exported before the first step never had the
+                # carrier born: drop this seam's one below, which leaves it
+                # as a freshly constructed seam has it.  A stepped payload
+                # without it is missing state, and stays refused.
+                if payload["scalars"].get("step_index") != 0:
+                    raise ValueError(
+                        f"restart payload lacks {key!r} but this seam "
+                        "already carries live state for it; restore into a "
+                        "freshly constructed seam")
+                del live[key]
+                unborn.append(key)
         # Correct mode WB1's settled-cloud pair joined aerosol-aware
         # Thompson seams after their payloads existed.  It is output only
         # (no prognostic word reads it), so a payload written before it
@@ -1740,6 +1789,11 @@ class MpasColumnBatchPhysics:
         if "radiation/o33d_grid" in lazy:
             driver.radiation_callable._o33d_grid = np.asarray(
                 lazy["radiation/o33d_grid"])
+        if "cumulus/w0avg" in unborn:
+            adapter = driver.cumulus_callable
+            adapter.w0avg = adapter._history_state = None
+        if "radiation/o33d_grid" in unborn:
+            driver.radiation_callable._o33d_grid = None
         scalars = payload["scalars"]
         self._step_index = int(scalars["step_index"])
         state.elapsed_seconds = float(scalars["elapsed_seconds"])

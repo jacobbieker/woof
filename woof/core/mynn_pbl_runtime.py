@@ -23,13 +23,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 import cupy as cp
+import threading
 import numpy as np
 
 from woof.core.kernels import get_kernel
-from woof.core.health_ledger import deferred_note
 from woof.core.mynn_pbl_gpu import (
+    _flag_launch,
     _flag_mask,
-    _flag_mask_deferred,
     _nonfinite,
     mynn_bl_driver_cuda,
     mynn_pbl_kernel,
@@ -157,6 +157,33 @@ MYNN_MIXSCALARS_QN = (
     ("qnwfa", "nwfa", "dnwfa"),
     ("qnifa", "nifa", "dnifa"),
 )
+
+
+_MYNN_SCALAR_WORK: dict[tuple[int, int, int], cp.ndarray] = {}
+
+
+def _borrow_mynn_scalar_work(size: int) -> cp.ndarray:
+    """Per-(device, thread, stream) reusable scalar-diffusion scratch (PTDS-safe)."""
+    stream = cp.cuda.get_current_stream()
+    if stream.ptr and stream.is_capturing():
+        # Kept alive for the captured graph's replays, one per capturing stream
+        # and size (device_cache.capture_scratch).
+        from woof.core.device_cache import capture_scratch, keep_capture_scratch
+        key, kept = capture_scratch("mynn_scalar_work", size, DTYPE)
+        if kept is not None:
+            return kept
+        return keep_capture_scratch(key, cp.empty(size, dtype=DTYPE))
+    key = (int(cp.cuda.runtime.getDevice()), threading.get_ident(), int(stream.ptr))
+    buf = _MYNN_SCALAR_WORK.get(key)
+    if buf is None or buf.size < size:
+        buf = cp.empty(size, dtype=DTYPE)
+        _MYNN_SCALAR_WORK[key] = buf
+    return buf[:size]
+
+
+def release_mynn_scalar_work_cache() -> None:
+    """Drop cached MYNN scalar-diffusion work buffers."""
+    _MYNN_SCALAR_WORK.clear()
 
 
 def mynn_pbl_step(
@@ -316,21 +343,55 @@ def mynn_pbl_step(
         # takes the same branch (one WRF tile spanning the domain).
         options = dict(options, initialize_qke=bool(
             float(cp.max(source["qke"][0])) < float(DTYPE(0.0002))))
+    from woof.core import mynn_w30
+    w30 = mynn_w30.enabled()
+    if w30:
+        mynn_w30.check_version(options.get("bl_mynn_version", "wrf_461"))
     piece = mynn_column_pieces(ncol, chunk)
     if scalar_diffusion_on:
         from woof.core.mynn_scalar_mix_gpu import scalar_pblmix_columns_cuda
-        scalar_work = cp.empty(piece * (5 * nz + 1), dtype=DTYPE)
+        from woof.core import regional_speed as _rs
+        need = piece * (5 * nz + 1)
+        from woof.core.device_cache import stream_capturing
+        # Inside a graph capture the work is the capture's retained one.
+        scalar_work = (_borrow_mynn_scalar_work(need)
+                       if (_rs.mynn_scratch_enabled() or stream_capturing())
+                       else cp.empty(need, dtype=DTYPE))
+    # ARWEN_PLUS (experimental, opt-in): the warm gsd_41 step in eleven launches, read and written in place.
+    from woof.core import arwen_plus
+    fused = None
+    if arwen_plus.on("ARWEN_PLUS_MYNN"):
+        from woof.core import arwen_plus_mynn
+        if arwen_plus_mynn.applies(options, source, initflag=initflag, stochastic=bool(stochastic)):
+            fused = arwen_plus_mynn.columns
+    # One spacing per column under RunConfig.physics_cell_dx, else the one dx.
+    column_dx = None
+    if getattr(dx, "ndim", 0):
+        if dx.size != ncol or dx.dtype != DTYPE:
+            raise ValueError(f"a per-column dx must be {ncol} float32 values, got {dx.dtype} {dx.shape}")
+        column_dx = dx.reshape(-1)
     for lo in range(0, ncol, piece):
         hi = min(lo + piece, ncol)
         n = hi - lo
+        if fused is not None:
+            fused(lo, hi, work=work, source=source, flat_columns=flat_columns, out_state=out_state,
+                  flat_tendencies=flat_tendencies, fields=fields,
+                  dx=dx if column_dx is None else column_dx[lo:hi], delt=delt, options=options,
+                  scalars=((qn_source, qn_out, MYNN_MIXSCALARS_QN, scalar_work)
+                           if scalar_diffusion_on else None))
+            continue
         stage = work.group(SLOT_STAGE_LAYER, MYNN_PBL_STAGE_LAYERS, (n, nz))
         # The generated routes' pack reads any strided input, so only the
         # mixing ratios the specific-content conversion and post_run use are
         # staged; every other input is packed straight from its state
         # field (the same words the staging copy would have carried).
         direct = wrf471 and not scalar_diffusion_on
-        for name in (("qv", "qc", "qi", "qs") if direct else source):
-            stage[name].T[...] = source[name][:, lo:hi]
+        # One batched launch for the staging copies (the same words as the
+        # per-field assignments; perf/308-hrrr-suite-memory: 27 copy launches
+        # a chunk on the split solver).
+        from woof.core.mynn471_gpu import copy_many
+        copy_many([(stage[name].T, source[name][:, lo:hi])
+                   for name in (("qv", "qc", "qi", "qs") if direct else source)])
 
         def staged(name):
             return source[name][:, lo:hi].T if direct and name not in ("qv", "qc", "qi", "qs") else stage[name]
@@ -346,13 +407,18 @@ def mynn_pbl_step(
         )
 
         spacing = work.one(SLOT_STAGE_DX, (n,))
-        spacing[...] = DTYPE(dx)
+        spacing[...] = DTYPE(dx) if column_dx is None else column_dx[lo:hi]
         zeros_column = work.one(SLOT_ZERO_COLUMN, (n,))
         values = {name: stage[name] for name in ("sqv", "sqc", "sqi", "sqs")}
         values.update({name: staged(name) for name in
                        ("dz", "u", "v", "w", "th", "p", "exner", "rho", "tk")})
         if options.get("bl_mynn_version", "wrf_461") == "gsd_41":
             values.update({name: stage[name] for name in ("qv", "qc", "qi")})
+        if w30:
+            # WOOF_MYNN_W30=1: the columns are dry mixing ratios over dry-air
+            # density, in and out; no conversion either way.
+            values.update({"s" + name: stage[name] for name in ("qv", "qc", "qi", "qs")})
+            stage["rho"][...] = stage["rho"] / (DTYPE(1.0) + stage["qv"])
         for solver_name in _STATE_FIELD:
             values[solver_name] = staged(solver_name)
         if options.get("bl_mynn_tkeadvect", False):
@@ -390,11 +456,12 @@ def mynn_pbl_step(
         # vapour and keeps its in-cloud QC_BL as written.
         if wrf480:
             from woof.core.mynn480_gpu import post_run
-            post_run(stage, out, delt)
+            post_run(stage, out, delt, column_mass=options.get("mynn_column_mass", False))
         elif wrf471:
             from woof.core.mynn471_gpu import post_run
-            post_run(stage, out, delt, icloud=options.get("icloud_bl",1))
-        else:
+            post_run(stage, out, delt, icloud=options.get("icloud_bl",1),
+                     column_mass=options.get("mynn_column_mass", False))
+        elif not w30:
             mynn_pbl_kernel("mynn_wrapper_from_specific",
                         options.get("bl_mynn_version", "wrf_461"))(
             (blocks,), (_TPB,),
@@ -402,10 +469,10 @@ def mynn_pbl_step(
              out["rqiblten"], out["qc_bl"], out["qi_bl"], np.int32(count)),
         )
 
-        # The generated routes return slab views; their ~40 write-backs go
-        # out as one batched copy (woof.core.mynn471_gpu.copy_many), the
-        # same words. The default route keeps its plain assignments.
-        copies = [] if wrf471 else None
+        # Every route's write-backs go out as one batched copy
+        # (woof.core.mynn471_gpu.copy_many), the same words as the plain
+        # assignments: about 40 copy launches a chunk became one.
+        copies = []
 
         def put(target, value):
             if copies is None:
@@ -459,7 +526,12 @@ def mynn_pbl_step(
                 # both outputs before the next species builds its buffers.
                 del solved, rate
 
+    # Every view of the borrowed workspace is dead here: the chunk loop has
+    # copied each output into its state field or tendency slot.
+    work.close()
     result = dict(tendencies)
+    if w30:
+        mynn_w30.check_step(result, fields, options.get("bl_mynn_version", "wrf_461"))
     result.update(qn_out)
     return result
 
@@ -491,6 +563,7 @@ def release_mynn_stream_scratch(*, device_id, stream):
     key = (device_id, int(stream.ptr))
     present = key in _VALIDITY_FLAGS
     _VALIDITY_FLAGS.pop(key, None)
+    _DEFERRED_VALIDITY_FLAGS.pop(key, None)
     return {"validity_flags": int(present)}
 
 
@@ -500,6 +573,21 @@ def _validity_flags() -> cp.ndarray:
     if flags is None:
         flags = cp.zeros(len(MYNN_PBL_TENDENCY_FIELDS), dtype=cp.int32)
         _VALIDITY_FLAGS[key] = flags
+    return flags
+
+
+_DEFERRED_VALIDITY_FLAGS: dict[tuple[int, int], cp.ndarray] = {}
+
+
+def _deferred_validity_flags() -> cp.ndarray:
+    """33 int32 words per device and stream: up to 32 verdicts and the
+    status word the health ledger reads (held for the process, like
+    :func:`_validity_flags`)."""
+    key = (int(cp.cuda.Device().id), int(cp.cuda.get_current_stream().ptr))
+    flags = _DEFERRED_VALIDITY_FLAGS.get(key)
+    if flags is None:
+        flags = cp.zeros(33, dtype=cp.int32)
+        _DEFERRED_VALIDITY_FLAGS[key] = flags
     return flags
 
 
@@ -520,22 +608,38 @@ def validate_mynn_tendencies(out: Mapping[str, cp.ndarray]) -> None:
     names = tuple(out)
     if not names:
         return
+    from woof.core import health_ledger
+    if health_ledger.active() is not None and len(names) <= 32:
+        # Inside a forecast step with a health ledger: fold the words into
+        # one status word the ledger reads when the step returns, as
+        # mynn_pbl_gpu._first_refusal does for MYNN's input checks, instead
+        # of draining the launch queue on every step (perf/308-hrrr-suite-
+        # memory: the one per-step host read the MYNN path still made).
+        # Error-only, so a healthy step is unchanged; a non-finite tendency
+        # raises the same message at the drain.
+        flags = _deferred_validity_flags()
+        _flag_launch(_nonfinite(), [out[name] for name in names],
+                     flags[:len(names)])
+        status = flags[len(names):len(names) + 1].view(cp.uint32)
+        status.fill(0)
+        for bit in range(len(names)):
+            status |= (flags[bit:bit + 1] != 0).astype(cp.uint32) << cp.uint32(bit)
 
-    def refuse(mask, note=""):
-        for name, nonfinite in zip(names, mask):
-            if nonfinite:
-                raise FloatingPointError(
-                    f"MYNN PBL produced a non-finite {name} tendency" + note)
+        def describe(bits: int) -> None:
+            first = (bits & -bits).bit_length() - 1
+            raise FloatingPointError(
+                f"MYNN PBL produced a non-finite {names[first]} tendency"
+                + health_ledger.deferred_note())
 
-    arrays = [out[name] for name in names]
-    # Under a health ledger (woof.core.health_ledger) the verdict is
-    # recorded and raised, with this message, at the step's drain.
-    if _flag_mask_deferred(
-            _nonfinite(), arrays, _validity_flags(),
-            site="mynn-tendencies-finite",
-            refuse=lambda mask: refuse(mask, deferred_note())):
+        health_ledger.read_status(status, site="mynn-tendency-output",
+                                  describe=describe)
         return
-    refuse(_flag_mask(_nonfinite(), arrays, _validity_flags()))
+    mask = _flag_mask(_nonfinite(), [out[name] for name in names],
+                      _validity_flags())
+    for name, nonfinite in zip(names, mask):
+        if nonfinite:
+            raise FloatingPointError(
+                f"MYNN PBL produced a non-finite {name} tendency")
 
 
 __all__ = [

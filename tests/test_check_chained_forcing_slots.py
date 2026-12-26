@@ -51,9 +51,15 @@ def test_check_admits_full_hrrr_on_one_96gb_card_as_go_does():
     assert "fits the 93.92 GiB budget" in chained.stdout
     whole = _check({"WOOF_CHAINED_PREP": "0"})
     assert whole.returncode != 0, whole.stdout
-    # The walked MYNN width does not fit, so the whole schedule is priced at
-    # the narrowest width, as the run door prices it (door item 3); the
-    # allocation-estimate leg still fails, so the check still refuses.
+    # The whole schedule's envelope still fits at the walked MYNN width, so
+    # the check prices that width, as the run's resident door does: it
+    # narrows on the envelope alone (9aca366421, item 3 review).  The
+    # allocation-estimate leg is what fails, so the check still refuses.
+    assert "fits the 93.92 GiB budget" in whole.stdout
+    # The width the run would pick no longer fits the 96 GB card with the
+    # whole schedule held (the fork's Smagorinsky faces and 1.2.x scratch;
+    # user decision 2026-12-13), so the check prices the narrowest MYNN
+    # width and says so.
     assert "priced at the narrowest MYNN column width" in whole.stdout
     # The leg is named for the platform's budget (wddm on Windows, vram
     # elsewhere); the Windows-only spelling failed this test on Linux.

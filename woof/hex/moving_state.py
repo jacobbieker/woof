@@ -27,7 +27,9 @@ def height_remap_map(weights):
     return getattr(weights, 'redistributes_vertical', False)
 
 
-def remap_atmosphere(payload, weights, *, source_mesh, target_prepared, config, balance_continuity=False):
+def remap_atmosphere(payload, weights, *, source_mesh, target_prepared, config, balance_continuity=False,
+                     carry=None):
+    # carry: an in-run mesh epoch's exact carry (woof.hex.refine_transfer.EpochCarry); None leaves every word as it was
     from woof.hex.state import PrognosticState
     from woof.hex.driver import (DrySavedDiagnostics, _pressure_exner,
                                 _pressure_perturbation, _normal_velocity)
@@ -41,6 +43,8 @@ def remap_atmosphere(payload, weights, *, source_mesh, target_prepared, config, 
     balanced, balance_reason = balance_scope(weights, old)
     balance_receipt = dict(applied=False, reason=balance_reason)
 
+    if carry is not None and height_remap_map(weights):
+        weights.held_columns, weights.held_donors = carry.held(len(weights.target_area))
     from .moving_balance import _mapped
     from .host_parallel import run_tasks
     import time
@@ -135,6 +139,14 @@ def remap_atmosphere(payload, weights, *, source_mesh, target_prepared, config, 
     (target_vector, source_momentum, mapped_momentum, radial, cells, gather_cells, rho_u, tangent_momentum,
      divergence, w) = momentum
     arrays = target_prepared.mesh.arrays
+    carry_receipt = None
+    if carry is not None:
+        shift = carry.check_columns(payload['vertical'].zgrid, vertical.zgrid)
+        rho, rho_theta, scalars, w = (carry.cells(new, kept) for new, kept in (
+            (rho, old['rho']), (rho_theta, old['rho_theta']), (scalars, old['scalars']), (w, old['vertical_velocity'])))
+        overlap = getattr(getattr(weights, 'horizontal', weights), 'overlap')
+        rho_u, carry_receipt = carry.faces(rho_u, old['rho_u'], overlap, source_mesh.arrays, arrays)
+        carry_receipt['carried_zgrid_shift_max_m'] = shift
     interface_rho, interface_zz = np.zeros_like(w), np.zeros_like(w)
     for level in range(1, rho.shape[0]):
         interface_rho[level] = vertical.fzm[level]*rho[level] + vertical.fzp[level]*rho[level-1]
@@ -146,6 +158,8 @@ def remap_atmosphere(payload, weights, *, source_mesh, target_prepared, config, 
         fzm=vertical.fzm, fzp=vertical.fzp, ru=rho_u, interface_zz=interface_zz,
         signs=edge_signs_on_cells(target_prepared.mesh).astype(np.float32),
         zb_cell=terrain.zb_cell, zb3_cell=terrain.zb3_cell, rw=rho_w)
+    if carry is not None:
+        rho_w = carry.cells(np.asarray(rho_w), old['rho_w'])
     continuity_balance = None
     if balance_continuity:
         from .nest_handoff import balance_regional_mass_flux
@@ -174,6 +188,14 @@ def remap_atmosphere(payload, weights, *, source_mesh, target_prepared, config, 
     saved = DrySavedDiagnostics(theta, exner, rho-reference.rho_base,
                                 rho_theta-reference.rho_theta_base, perturbation,
                                 normal, recovered_w)
+    if carry is not None:
+        from .refine_transfer import STATE_WORDS, budgets, state_hash
+        saved = carry.saved(saved, old, arrays['cellsOnEdge'])
+        carry_receipt['budgets'] = budgets(old, state, payload['scalar_names'], weights.source_area,
+                                           weights.target_area, vertical.dzw)
+        carry_receipt['state_hash_pre'] = state_hash(old)
+        carry_receipt['state_hash_post'] = state_hash({name: getattr(state if hasattr(state, name) else saved, name)
+                                                       for name in STATE_WORDS})
     saved.validate(rho.shape, rho.dtype, rho_u.shape[1])
     def integrated(item):
         dz=np.asarray(vertical.dzw,dtype=float)
@@ -181,7 +203,7 @@ def remap_atmosphere(payload, weights, *, source_mesh, target_prepared, config, 
                 ('before','after','absolute_error','rounding_envelope','fp64_error')}
     stage_seconds['branches'] = branches_done - began
     stage_seconds['finish'] = time.perf_counter() - branches_done
-    return state, saved, dict(mass=mass, theta_mass=heat, tracers=tracer_receipts, stage_seconds=stage_seconds,
+    return state, saved, dict(**({} if carry is None else dict(epoch_carry=carry_receipt)), mass=mass, theta_mass=heat, tracers=tracer_receipts, stage_seconds=stage_seconds,
                              mass_total_kg=integrated(mass),
                              theta_mass_total_kg_kelvin=integrated(heat),
                              tracer_totals_kg={name:integrated(item) for name,item in tracer_receipts.items()},

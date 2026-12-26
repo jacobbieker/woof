@@ -293,6 +293,26 @@ def _keep_after_abort(written: list, before: list, first: int, n_solve: int) -> 
         array[first + 1:n_solve] = saved[first + 1:]
 
 
+#: WOOF's pool (not the Registry's) and its per-cell array the vertical thermodynamics fills each step, read
+#: only by the books: the energy BL99 (or mushy) leaves unclosed, sum over the categories of
+#: ``aicen_init * (efinal - ecame - einp)`` in J/m2 of the cell: ``conservation_check_vthermo``'s own residual
+#: ``efinal - einit - einp`` (within its iteration tolerance: ``ferr`` up to ``ferrmax`` 1e-3 W/m2) plus
+#: ``einit - ecame``, what ``init_vertical_profile`` adds before ``einit`` is taken (``ecame``: the category's
+#: energy as it came in) when it resets a snow layer thinner than ``hs_min`` or a layer above 0 C to
+#: ``-rho*Lfresh`` (deposition onto thin cold snow makes it each step). The model never reads it.
+WOOF_POOL, UNCLOSED_ENERGY = "woof", "verticalThermoEnergyUnclosed"
+
+
+def unclosed_energy_array(pools: dict, n_cells: int):
+    """The pools' :data:`UNCLOSED_ENERGY` array (``nCells + 1``), made on first use."""
+    import cupy as cp
+    pool = pools.setdefault(WOOF_POOL, {})
+    a = pool.get(UNCLOSED_ENERGY)
+    if a is None or a.shape != (n_cells + 1,):
+        a = pool[UNCLOSED_ENERGY] = cp.zeros(n_cells + 1, np.float64)
+    return a
+
+
 @cv.runs_stage("vertical_thermodynamics")
 def vertical_thermodynamics(pools: dict, configs: dict, state: "cv.ColumnState",
                             day: float | None = None) -> tuple[int, int | None, str | None]:
@@ -364,6 +384,7 @@ def vertical_thermodynamics(pools: dict, configs: dict, state: "cv.ColumnState",
         need(sw, "penetratingShortwaveFlux", cc), need(sw, "absorbedShortwaveFlux", c1),
         need(sw, "absorbedShortwaveSnowLayer", cs), need(sw, "absorbedShortwaveIceLayer", ci),
         need(dg, "meltOnset", c1), need(dg, "freezeOnset", c1),
+        unclosed_energy_array(pools, n_cells),
     )
     # the per-cell arrays the kernel writes (its non-const pointers), as they were: MPAS
     # returns at the first aborting cell, so the later cells keep their words. The kernel

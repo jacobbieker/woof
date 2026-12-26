@@ -294,7 +294,9 @@ def test_p3_backend_is_scheme_scoped_with_an_off_scheme_refusal():
     from woof.config import P3_BACKENDS, RunConfig, validate_run_config
     from woof.core.model import SCHEME_SCOPED_RUN_FIELDS
 
-    assert SCHEME_SCOPED_RUN_FIELDS[50] == ("p3_backend",)
+    # p3_wet_ice_refl (3.0.16) is scoped beside it and refused off scheme the
+    # same way (tests/test_physics_options.py).
+    assert SCHEME_SCOPED_RUN_FIELDS[50] == ("p3_backend", "p3_wet_ice_refl")
     base = dict(nx=8, ny=8, nz=6, dx=1000.0, dy=1000.0, dt=1.0,
                 ztop=10000.0, run_seconds=60.0)
     for value in P3_BACKENDS:
@@ -346,8 +348,8 @@ def test_the_p3_translation_unit_is_priced_not_refused():
     assert "p3" in pf.UNMEASURED_KERNEL_MODULES
     row = pf.CHAINED_TRANSLATION_UNIT_FRAMES["p3_composed"]
     assert row.covers == frozenset({"p3"})
-    # e7d3e91b566: 72 B read on sm_120 with the multi-category kernels.
-    assert row.max_local_size_bytes == 72
+    # The widest of four compilers and five targets: NVRTC 12.8.93, sm_100, strict.
+    assert row.max_local_size_bytes == 376
     assert "p3_composed" in pf._MICROPHYSICS_KERNEL_MODULES[50]
     assert "p3" not in pf._MICROPHYSICS_KERNEL_MODULES[50]
 

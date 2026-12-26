@@ -19,14 +19,48 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
+from woof.core import thompson_contract
+from woof.core.thompson_contract import TableAsset
 from woof.io import restart
+from woof.physics_compat import THOMPSON_FORK_TABLE_ROOT_ENV
+
+from woof import wrf_exact as _wrf_exact
+
+_EXACT_REASON = ("corrected-mode defaults are pinned here; exact mode (GPUWM_WRF_EXACT=1) turns every correction off by design, so the defaults differ")
 from test_restart import (
     _cfg, _fill_setup, _identity_bound_physics_state, _shim_driver_state)
+
+
+@pytest.fixture(autouse=True)
+def staged_fork_tables(tmp_path, monkeypatch):
+    """A staged Thompson WRF 3.9 fork table set, pinned by its own sizes and SHA-256.
+
+    An mp=28 checkpoint under thompson_version = "wrf_39_noaa" binds the fork's
+    process tables (restart._thompson_fork_table_identity validates every asset).
+    The v4.6.1 tables these tests bind come from the checkout's packaged root;
+    the fork set has no checkout copy, so on a machine whose HOME had not staged
+    it every fork row refused with a missing qr_acr_qg.dat.  Stand-ins pinned as
+    tests/test_thompson_fork_restart_identity.py pins them keep the validation
+    real and the rows independent of the machine.
+    """
+    fork = tmp_path / "staged-thompson-wrf39-noaa"
+    fork.mkdir()
+    assets = []
+    for asset in thompson_contract.FORK_TABLE_ASSETS:
+        payload = f"fork stand-in {asset.filename}".encode()
+        (fork / asset.filename).write_bytes(payload)
+        assets.append(TableAsset(asset.filename, len(payload),
+                                 hashlib.sha256(payload).hexdigest()))
+    monkeypatch.setattr(thompson_contract, "FORK_TABLE_ASSETS", tuple(assets))
+    monkeypatch.setenv(THOMPSON_FORK_TABLE_ROOT_ENV, str(fork))
+    return fork
 
 
 #: development branch: bound wherever a land surface runs prognostic sea ice.
@@ -35,6 +69,10 @@ _SEAICE_BOUND = ("seaice_prognostic", "seaice_initial_thickness",
 
 #: Every default-off field restart._drop_default_off_run_keys drops at its
 #: default, moved, as (overrides, the keys the echo must then carry).
+#: The default-off keys every Noah-MP row binds (sf_surface_physics = 4).
+_NOAHMP_KEPT = ("noahmp_melt_reset_esat", "noahmp_snow_age", "noahmp_snow_tinit", "seaice_initial_thickness",
+                "seaice_new_ice_thickness", "seaice_ocean_heat_flux", "seaice_prognostic")
+
 MOVED = {
     "umove": (dict(umove=12.0), {"umove"}),
     "vmove": (dict(vmove=-8.0), {"vmove"}),
@@ -135,12 +173,12 @@ MOVED = {
         dict(sf_sfclay_physics=5, bl_pbl_physics=5, mynn_sfclay_psih_zolzt=True),
         # MYNN PBL also binds upstream 1.1.7's default-on correct-mode keys.
         {"mynn_sfclay_psih_zolzt", "mynn_fixes_v61", "mynn_boulac_down_sign",
-         "mynn_sfclay_q2_land_cap"}),
+         "mynn_sfclay_q2_land_cap", "mynn_fill_heat_once"}),
     # Correct-mode FQ10 (on by default): echoed where the MYNN surface layer runs.
     "mynn_sfclay_q2_land_cap": (
         dict(sf_sfclay_physics=5, bl_pbl_physics=5),
         {"mynn_sfclay_q2_land_cap", "mynn_sfclay_psih_zolzt", "mynn_fixes_v61",
-         "mynn_boulac_down_sign"}),
+         "mynn_boulac_down_sign", "mynn_fill_heat_once"}),
     # Noah runs here, so its default-on prognostic sea ice is bound too.
     "noah_smc_floor_booking": (
         dict(sf_surface_physics=2, noah_smc_floor_booking=True),
@@ -191,6 +229,48 @@ MOVED = {
         dict(shcu_physics=5, bl_pbl_physics=2, sf_sfclay_physics=2, moist=True, icloud=1, icloud_bl=0,
              multi_perturb=1, pert_deng=True, pert_deng_w=1.0),
         {"eps_deng_w_factor", "multi_perturb", "pert_deng", "pert_deng_w", "shcu_physics"}),
+    # Correct-mode FQ17 (on by default): echoed where rhs_ph's sixth-order
+    # branch runs on a forced domain.
+    "rhs_ph_specified_x_fourth": (
+        dict(h_sca_adv_order=5, specified=True),
+        {"rhs_ph_specified_x_fourth", "mu_relax_generation", "pd_adv_west_courant"}),
+    # Correct-mode FQ18 (on by default): echoed where AFWA's precipitation
+    # type runs.
+    "afwa_ptype_cloud_top_intent": (
+        dict(afwa_diag_opt=1, afwa_ptype_opt=1, moist=True, output_interval_s=600),
+        {"afwa_ptype_cloud_top_intent", "afwa_diag_opt", "afwa_ptype_opt", "afwa_ptype_ccn_tmp",
+         "afwa_ptype_tot_melt", "afwa_therm_opt", "afwa_vil_opt", "afwa_radar_opt", "afwa_vis_opt"}),
+    # Correct-mode FQ19 (on by default): echoed where the RRTM longwave runs.
+    "rrtm_lw_cold_cloud_ice": (
+        dict(ra_lw_physics=1, ra_sw_physics=1),
+        {"rrtm_lw_cold_cloud_ice"}),
+    # Correct-mode FQ20 (on by default): echoed where the sixth-order
+    # filter runs.
+    "diff_6th_rate_per_second": (
+        dict(diff_6th_opt=2),
+        {"diff_6th_rate_per_second"}),
+    # Correct-mode FQ21 (on by default): echoed under WDM7 at wrf_481.
+    "wdm7_rain_fall_conserves_water": (
+        dict(mp_physics=26, moist=True),
+        {"wdm7_rain_fall_conserves_water", "wdm7_version"}),
+    # Correct-mode FQ22 (on by default): echoed on a Kessler nest.
+    "nest_keeps_parent_ice": (
+        dict(mp_physics=1, moist=True, nested=True),
+        {"nest_keeps_parent_ice", "nest_accumulation_archive",
+         "mu_relax_generation", "pd_adv_west_courant"}),
+    # Correct-mode FQ23 (on by default): echoed where bio_emiss_opt = 1.
+    "bioemi_ket_added_once": (
+        dict(chem_sets="radm2", bio_emiss_opt=1),
+        {"bioemi_ket_added_once", "chem_prep_version"}),
+    # Correct-mode FQ28 and FQ29 (on by default): echoed where Noah-MP runs
+    # opt_run = 8, with Noah-MP's and its sea ice's own default-off keys
+    # (absent at opt_run = 3, which binds the same set without these two).
+    "noahmp_dvic_defined_start": (
+        dict(sf_surface_physics=4, opt_run=8, opt_infdv=1),
+        {"noahmp_dvic_defined_start", "noahmp_dvic_capacity_base_floor", *_NOAHMP_KEPT}),
+    "noahmp_dvic_capacity_base_floor": (
+        dict(sf_surface_physics=4, opt_run=8, opt_infdv=1),
+        {"noahmp_dvic_defined_start", "noahmp_dvic_capacity_base_floor", *_NOAHMP_KEPT}),
     # WRF 4.8.1 R1: echoed at 'wrf_481' where a lateral relaxation runs.
     "mu_relax_generation": (
         dict(specified=True),
@@ -230,7 +310,8 @@ MOVED = {
     # sign) is read by the same PBL and is echoed with it.
     "mynn_fixes_v61": (dict(bl_pbl_physics=5, sf_sfclay_physics=5),
                        {"mynn_fixes_v61", "mynn_boulac_down_sign",
-                        "mynn_sfclay_psih_zolzt", "mynn_sfclay_q2_land_cap"}),
+                        "mynn_fill_heat_once", "mynn_sfclay_psih_zolzt",
+                        "mynn_sfclay_q2_land_cap"}),
     # ML1's second key (3.0.3): on by default, echoed only where the BouLac
     # (8) or k-epsilon (17) PBL reads it, which from WRF 4.8.1 is the
     # wrf_471 generation alone (4.8.1 carries the fix itself).
@@ -245,6 +326,21 @@ MOVED = {
     # 'wrf_481', with the prognostic sea ice that land surface binds.
     "ruc_generation": (dict(sf_surface_physics=3),
                        {"ruc_generation", *_SEAICE_BOUND}),
+    # MY2 (3.0.16): on by default, echoed only under a MYNN generation that
+    # reads it.
+    "mynn_column_mass": (dict(bl_pbl_physics=5, sf_sfclay_physics=5,
+                              bl_mynn_version="gsd_41"),
+                         {"mynn_column_mass", "mynn_boulac_down_sign",
+                          "mynn_fill_heat_once", "bl_mynn_version",
+                          # Fork: FQ3/FQ10, on by default under MYNN.
+                          "mynn_sfclay_psih_zolzt", "mynn_sfclay_q2_land_cap"}),
+    # MY3 (3.0.18): on by default, echoed only under a MYNN generation that
+    # reads it (wrf_461 and gsd_41), with the other keys that PBL reads.
+    "mynn_fill_heat_once": (dict(bl_pbl_physics=5, sf_sfclay_physics=5),
+                            {"mynn_fixes_v61", "mynn_boulac_down_sign",
+                             "mynn_fill_heat_once",
+                             # Fork: FQ3/FQ10, on by default under MYNN.
+                             "mynn_sfclay_psih_zolzt", "mynn_sfclay_q2_land_cap"}),
     "cycling": (dict(bl_mynn_version="gsd_41", cycling=True),
                 {"bl_mynn_version", "cycling"}),
     "diff_6th_form": (dict(diff_6th_form="noaa_wrf39", diff_6th_factor2=0.04),
@@ -289,10 +385,17 @@ DEFAULT_OFF = frozenset({
     # 2.9.10: WRF's ghg_input at the engine's fixed gases (0), absent as in
     # a header written before the key (checkpoint_identity).
     "ghg_input",
+    "rain_mix6_off",
+    # Theta relaxed on inflow cells only (experimental): off is absent.
+    "relax_theta_inflow_only",
+    # The isobaric ground floor (experimental), off as in every earlier header.
+    "vinterp_ground_floor",
     # 3.0.2: the boundary hydrometeor envelope at 25 km, the constant every
     # earlier run served with, is absent as in a header written before the
     # key (checkpoint_identity).
     "lbc_hydrometeor_envelope_km",
+    "ruc_snow_closure",
+    "qv_relaxation_mass",
     "umove", "vmove",
     # 2.9.11: the Fitch wind-farm controls with farm physics off
     # (labs/windfarm, woof.wind_table.drop_inert_config).
@@ -399,6 +502,8 @@ DEFAULT_OFF = frozenset({
     # WRF 4.8.1's fog settling generation (P7), absent unless grav_settling
     # = 1 or 2 reads it.
     "fogdes_version",
+    # WRF 4.8.0's chem_prep dry density (C1), absent unless chem runs.
+    "chem_prep_version",
     # WRF v4.8.0 MYNN-SFC roughness keys, absent at their Registry defaults.
     "sf_mynn_sfcflux_land", "sf_mynn_sfcflux_water", "shalwater_z0",
     # The upstream MYNN v6.1 fixes (correct-mode MY1): default on, echoed
@@ -417,6 +522,8 @@ DEFAULT_OFF = frozenset({
     # SNICAR incident spectrum, band count and solver, and the Noah-MP wetland
     # option: absent at their defaults (fold/noahmp-clean wetland/spectra/Toon).
     "snicar_solarspec_opt", "snicar_bandnumber_opt", "snicar_solver_opt", "noahmp_wetland",
+    # The experimental physics options, absent while off.
+    "pbl3d_opt", "cloud_shadow_3d", "p3_wet_ice_refl",
     # Noah-MP snow conductivity at option 1 and the snow-layer cold-start
     # profile while Noah-MP is off: absent (woof.checkpoint_identity).
     "opt_tksno", "noahmp_snow_tinit",
@@ -428,6 +535,20 @@ DEFAULT_OFF = frozenset({
     # The TEMPO generation and its hail switch, absent unless TEMPO runs
     # v3.2.5 (a header without them ran v3.0.3).
     "tempo_version", "tempo_hailhyperaware",
+    # TEMPO's limiter, absent at "auto".
+    "tempo_rain_snow_limiter",
+    # The SA-TKE-EDMF and GFS SAS column arithmetic, absent at "double".
+    "satmedmf_precision", "gfs_sas_precision",
+    # TEMPO's arithmetic, absent at "auto".
+    "tempo_precision",
+    # The phase-one physics order, absent at "wrf".
+    "physics_order",
+    # SA-TKE-EDMF's option set (absent at "hr4") and GFS photochemistry (absent off, "double").
+    "satmedmf_options", "oz_phys_2015", "h2o_phys", "gfs_photochem_precision",
+    # TEMPO's inner step (opt-in), absent at 0 (off).
+    "tempo_inner_seconds",
+    # TEMPO's sedimentation words (opt-in), absent at -1 (explicit) and 0 (decfl 10).
+    "tempo_sedi_semi", "tempo_decfl", "tempo_profile",
     # The RUC sea-ice threshold switch, absent at 0 as in a 2.8.5 header.
     "fractional_seaice",
     # real.exe's seaice_threshold at its 100 K Registry default (converts
@@ -479,6 +600,10 @@ DEFAULT_OFF = frozenset({
     # 3.0.3 ML1's second key (BouLac and k-epsilon PBL length sign): read by
     # those PBLs only, so absent here.
     "pbl_boulac_down_sign",
+    # 3.0.16 MY2 (MYNN column water): read by MYNN only, so absent here.
+    "mynn_column_mass",
+    # 3.0.18 MY3 (MYNN repair fill heat): read by MYNN only, so absent here.
+    "mynn_fill_heat_once",
     # WRF 4.8.1's BouLac/k-epsilon generation (P1, P2), absent unless
     # bl_pbl_physics = 8 or 17 reads it.
     "boulac_generation",
@@ -554,7 +679,7 @@ DEFAULT_OFF = frozenset({
     # snow and thickness, SNICAR, the TC surface and waves, UH layers): each
     # control is dropped from the echo while it holds its default, so pre-3.0
     # headers keep their identities (woof/io/restart.py configuration_echo).
-    '_legacy_h_sca', 'afwa_buoy_opt', 'afwa_severe_opt', 'diag_print',
+    '_legacy_h_sca', 'afwa_buoy_opt', 'afwa_severe_opt', 'afwa_turb_opt', 'diag_print',
     'grav_settling', 'irr_daily_amount', 'irr_end_julianday', 'irr_freq',
     'irr_num_hours', 'irr_ph', 'irr_start_hour', 'irr_start_julianday',
     'kfeta_trigger', 'madwrf_cldinit', 'madwrf_dt_nudge', 'madwrf_dt_relax',
@@ -573,6 +698,26 @@ DEFAULT_OFF = frozenset({
     *__import__("woof.config", fromlist=["x"]).MULTI_PERTURB_ALL_RUN_DEFAULTS,
     # The Deng w factor correction (FQ16), absent unless pert_deng runs.
     "eps_deng_w_factor",
+    # rhs_ph's forced x pickup (FQ17), absent unless the sixth-order branch
+    # runs on a specified or nested domain.
+    "rhs_ph_specified_x_fourth",
+    # AFWA's precipitation-type cloud top (FQ18), absent unless
+    # afwa_ptype_opt = 1.
+    "afwa_ptype_cloud_top_intent",
+    # RRTM longwave's cold cloud (FQ19), absent unless ra_lw_physics = 1.
+    "rrtm_lw_cold_cloud_ice",
+    # The per-second sixth-order filter (FQ20), absent unless
+    # diff_6th_opt = 1 or 2.
+    "diff_6th_rate_per_second",
+    # WDM7's conserving rain fall (FQ21), absent unless mp_physics = 26.
+    "wdm7_rain_fall_conserves_water",
+    # The ice a Kessler nest leaves its parent (FQ22), absent off a nest.
+    "nest_keeps_parent_ice",
+    # The biogenic ket added once (FQ23), absent unless bio_emiss_opt = 1.
+    "bioemi_ket_added_once",
+    # DYNAMIC_VIC's defined YD start and floored RR2 base (FQ28, FQ29),
+    # absent unless opt_run = 8.
+    "noahmp_dvic_defined_start", "noahmp_dvic_capacity_base_floor",
     "rrtmg_spectral_output", "radtran_wavelengths",
     "radtran_interval_s", "radtran_umu", "radtran_phi",
     "radtran_mol_abs_param", "radtran_solver", "radtran_streams",
@@ -584,6 +729,11 @@ DEFAULT_OFF = frozenset({
     'cu_gf_version',
     # Noah-MP snow compaction C_bd option, dropped at its WRF default 1.
     'opt_snow_compact',
+    # Blowing-snow sublimation (opt-in), dropped at its default 'off'.
+    'blowing_snow',
+    # Per-cell cumulus spacing on hex meshes (opt-in), dropped when false.
+    'cumulus_cell_dx',
+    'physics_cell_dx',
     # Noah-MP scale-aware ground SCF selector, absent at its default 1.
     'opt_scf',
 })
@@ -591,6 +741,8 @@ DEFAULT_OFF = frozenset({
 
 def _checkpoint_state(cfg, monkeypatch):
     """The same bound NumPy-backed setup for echo and restore witnesses."""
+    # The WRF-Solar EPS generators are built on the card and rebuilt at resume, never written.
+    monkeypatch.setattr("woof.core.wrfsolar_eps.active_switches", lambda cfg: ())
     state, driver = _shim_driver_state(cfg, monkeypatch)
     if cfg.ra_rrtmg_variant == "rrtmg_legacy" and (
             cfg.ra_physics > 0 or cfg.ra_lw_physics > 0 or cfg.ra_sw_physics > 0):
@@ -603,6 +755,16 @@ def _checkpoint_state(cfg, monkeypatch):
         for name in ("start_time", "latitude_deg", "longitude_deg"):
             setattr(radiation, name, getattr(setup, name))
         driver.radiation_callable = radiation
+    elif cfg.ra_lw_physics == 1:
+        # The FQ19 row runs RRTM + Dudhia; bind its stock adapter as the
+        # identity fixture does (these CPU tests never execute radiation).
+        from woof.core.rrtm_lw import RRTMDudhiaRadiation
+        setup = _identity_bound_physics_state(cfg, monkeypatch)[1].radiation_callable
+        # Its constructor uploads the site arrays; NumPy stands in for that one call.
+        with monkeypatch.context() as host:
+            host.setitem(sys.modules, "cupy", np)
+            driver.radiation_callable = RRTMDudhiaRadiation(
+                setup.start_time, setup.latitude_deg, setup.longitude_deg)
     if cfg.sf_surface_physics == 2:
         driver.noah_params = _identity_bound_physics_state(
             cfg, monkeypatch)[1].noah_params
@@ -913,10 +1075,15 @@ _NEEDS_CUMULUS_CALLABLE = frozenset({"gf_deep_rain_evaporation_booking"})
 #: MOVED rows that run RUC, whose checkpoint writer needs the RUC parameter
 #: bundle initialize_physics builds; the digest test still covers their echo.
 _NEEDS_RUC_BUNDLE = frozenset({"ruc_generation"})
+#: MOVED rows that run Noah-MP, whose checkpoint writer needs the Noah-MP
+#: parameter bundle initialize_physics builds; the digest test still covers
+#: their echo.
+_NEEDS_NOAHMP_BUNDLE = frozenset({"noahmp_dvic_defined_start", "noahmp_dvic_capacity_base_floor"})
 
 
+@pytest.mark.skipif(_wrf_exact.ENABLED, reason=_EXACT_REASON)
 @pytest.mark.parametrize("field", sorted(
-    set(MOVED) - _NEEDS_CUMULUS_CALLABLE - _NEEDS_RUC_BUNDLE))
+    set(MOVED) - _NEEDS_CUMULUS_CALLABLE - _NEEDS_RUC_BUNDLE - _NEEDS_NOAHMP_BUNDLE))
 def test_every_writer_echoes_a_moved_field_alike(monkeypatch, tmp_path, field):
     overrides, kept = MOVED[field]
     if overrides.get("obstacle_file"):
@@ -937,6 +1104,7 @@ def test_every_writer_echoes_a_moved_field_alike(monkeypatch, tmp_path, field):
         assert expected[key] == getattr(cfg, key), key
 
 
+@pytest.mark.skipif(_wrf_exact.ENABLED, reason=_EXACT_REASON)
 def test_the_digest_drops_what_the_echo_drops():
     """The configuration digest reads the echo's drops, so a default-off
     field absent from one is absent from the other."""

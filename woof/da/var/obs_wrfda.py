@@ -76,8 +76,81 @@ def _libm(name: str = "correctly-rounded"):
     from woof.core.host_libm import scalar
 
     return types.SimpleNamespace(sin=scalar("sin"), cos=scalar("cos"), tan=scalar("tan"),
-                                 exp=scalar("exp"), log10=scalar("log10"), pow_=scalar("pow"),
+                                 exp=scalar("exp"), log=scalar("log"), log10=scalar("log10"), pow_=scalar("pow"),
                                  sqrt=math.sqrt)
+
+
+def _cm(libm):
+    """:func:`_libm` of a name, or ``libm`` itself when it is already one (a :class:`_Memo`)."""
+    return _libm(libm) if isinstance(libm, str) else libm
+
+
+class _Memo:
+    """A libm that remembers each word it gave, keyed on the argument's sign and value.
+
+    The functions are pure, so a repeated argument gets the word the first
+    call computed: the same words as the library itself.  The reader calls
+    the same arguments many times over (wind directions in whole degrees,
+    the stations' longitudes, the temperatures), and each correctly rounded
+    call costs tens of microseconds.
+    """
+
+    def __init__(self, cm):
+        self._cm = cm
+        self._cache: dict = {}
+        self.sqrt = cm.sqrt
+
+    def _get(self, name, fn, x):
+        key = (name, x, math.copysign(1.0, x))
+        v = self._cache.get(key)
+        if v is None:
+            v = self._cache[key] = fn(x)
+        return v
+
+    def sin(self, x):
+        return self._get("sin", self._cm.sin, x)
+
+    def cos(self, x):
+        return self._get("cos", self._cm.cos, x)
+
+    def sin_cos(self, x):
+        return self._get("sin_cos", lambda v: _sin_cos(self._cm, v), x)
+
+    def exp(self, x):
+        return self._get("exp", self._cm.exp, x)
+
+    def log(self, x):
+        return self._get("log", self._cm.log, x)
+
+    def log10(self, x):
+        return self._get("log10", self._cm.log10, x)
+
+    def tan(self, x):
+        return self._get("tan", self._cm.tan, x)
+
+    def pow_(self, x, y):
+        return self._get(("pow", y, math.copysign(1.0, y)), lambda v: self._cm.pow_(v, y), x)
+
+
+def _sin_cos_distinct(cv, x):
+    """``cv.sin_cos`` of each distinct word of ``x`` (wind directions repeat), spread back."""
+    x = np.ascontiguousarray(x, dtype=np.float64)
+    u, inv = np.unique(x.view(np.uint64), return_inverse=True)
+    s, c = cv.sin_cos(u.view(np.float64))
+    return s[inv], c[inv]
+
+
+@lru_cache(maxsize=64)
+def _true_factors(libm: str, truelat1: float, hemi: float) -> tuple[float, float]:
+    """``da_llxy_lc``'s ``cos(truelat1)`` and ``tan((90 hemi - truelat1) / 2)``."""
+    cm = _libm(libm)
+    return cm.cos(truelat1 * RAD_PER_DEG), cm.tan((90.0 * hemi - truelat1) * RAD_PER_DEG / 2.0)
+
+
+def _sin_cos(cm, x: float) -> tuple[float, float]:
+    """``(cm.sin(x), cm.cos(x))``; one series where the library has ``sin_cos``."""
+    sc = getattr(cm, "sin_cos", None)
+    return sc(x) if sc is not None else (cm.sin(x), cm.cos(x))
 
 
 __all__ = [
@@ -309,25 +382,58 @@ class LambertWRFDA:
             deltalon = deltalon - 360.0
         if deltalon < -180.0:
             deltalon = deltalon + 360.0
-        ctl1r = cm.cos(self.truelat1 * RAD_PER_DEG)
-        ratio = (cm.tan((90.0 * self.hemi - lat) * RAD_PER_DEG / 2.0)
-                 / cm.tan((90.0 * self.hemi - self.truelat1) * RAD_PER_DEG / 2.0))
+        # the two factors of the true latitude are the same words for every
+        # location: computed once per projection (_true_factors)
+        ctl1r, tan_true = _true_factors(self.libm, self.truelat1, self.hemi)
+        ratio = cm.tan((90.0 * self.hemi - lat) * RAD_PER_DEG / 2.0) / tan_true
         rm = self.rebydx * ctl1r / self.cone * cm.pow_(ratio, self.cone)
         arg = self.cone * (deltalon * RAD_PER_DEG)
-        x = self.polei + self.hemi * rm * cm.sin(arg)
-        y = self.polej - rm * cm.cos(arg)
+        sin_arg, cos_arg = _sin_cos(cm, arg)
+        x = self.polei + self.hemi * rm * sin_arg
+        y = self.polej - rm * cos_arg
         if self.hemi == -1.0:
             x = 2.0 - x
             y = 2.0 - y
         return x + self.knowni - 1.0, y + self.knownj - 1.0
 
-    def ffdduv(self, speed: float, direction: float, lon: float) -> tuple[float, float]:
-        """``da_ffdduv(convert_fd2uv)``: speed and direction to grid-relative u, v."""
-        cm = _libm(self.libm)
+    def llxy_array(self, lat, lon) -> tuple[np.ndarray, np.ndarray]:
+        """:meth:`llxy` of every element, the same words: the same binary64
+        operations in the same order over arrays, the transcendentals from
+        :mod:`woof.core.crmath_vec` (crmath's words).  A ``host`` libm keeps
+        the scalar loop."""
+        lat = np.asarray(lat, dtype=np.float64).ravel()
+        lon = np.asarray(lon, dtype=np.float64).ravel()
+        if self.libm != "correctly-rounded":
+            xy = [self.llxy(float(a), float(o)) for a, o in zip(lat.tolist(), lon.tolist())]
+            return (np.array([v[0] for v in xy], dtype=np.float64).reshape(lat.shape),
+                    np.array([v[1] for v in xy], dtype=np.float64).reshape(lat.shape))
+        from woof.core import crmath_vec as cv
+
+        deltalon = lon - self.stand_lon
+        deltalon = np.where(deltalon > 180.0, deltalon - 360.0, deltalon)
+        deltalon = np.where(deltalon < -180.0, deltalon + 360.0, deltalon)
+        ctl1r, tan_true = _true_factors(self.libm, self.truelat1, self.hemi)
+        ratio = cv.tan((90.0 * self.hemi - lat) * RAD_PER_DEG / 2.0) / tan_true
+        rm = self.rebydx * ctl1r / self.cone * cv.pow_(ratio, self.cone)
+        arg = self.cone * (deltalon * RAD_PER_DEG)
+        sin_arg, cos_arg = cv.sin_cos(arg)
+        x = self.polei + self.hemi * rm * sin_arg
+        y = self.polej - rm * cos_arg
+        if self.hemi == -1.0:
+            x = 2.0 - x
+            y = 2.0 - y
+        return x + self.knowni - 1.0, y + self.knownj - 1.0
+
+    def ffdduv(self, speed: float, direction: float, lon: float, cm=None) -> tuple[float, float]:
+        """``da_ffdduv(convert_fd2uv)``: speed and direction to grid-relative u, v.
+
+        ``cm`` (default: the projection's ``libm``) supplies the sines and cosines."""
+        cm = _libm(self.libm) if cm is None else cm
         conv = 180.0 / PI
         aearth = direction / conv
-        uearth = -speed * cm.sin(aearth)
-        vearth = -speed * cm.cos(aearth)
+        s_e, c_e = _sin_cos(cm, aearth)
+        uearth = -speed * s_e
+        vearth = -speed * c_e
         xlonrt = self.stand_lon - lon
         if xlonrt > 180.0:
             xlonrt = xlonrt - 360.0
@@ -336,8 +442,33 @@ class LambertWRFDA:
         ang = xlonrt * self.cone / conv
         if self.moad_cen_lat < 0.0:
             ang = -ang
-        sa, ca = cm.sin(ang), cm.cos(ang)
+        sa, ca = _sin_cos(cm, ang)
         return vearth * sa + uearth * ca, vearth * ca - uearth * sa
+
+    def ffdduv_array(self, speed, direction, lon, cm=None) -> tuple[list, list]:
+        """:meth:`ffdduv` of every element (lists of floats), the same words: the same binary64
+        operations over arrays, the sines and cosines from :mod:`woof.core.crmath_vec`
+        (crmath's words).  A ``host`` libm keeps the scalar loop (with ``cm``)."""
+        if self.libm != "correctly-rounded":
+            uv = [self.ffdduv(s_, d_, o_, cm) for s_, d_, o_ in zip(speed, direction, lon)]
+            return [a for a, _ in uv], [b for _, b in uv]
+        from woof.core import crmath_vec as cv
+
+        speed = np.asarray(speed, dtype=np.float64)
+        lon = np.asarray(lon, dtype=np.float64)
+        conv = 180.0 / PI
+        aearth = np.asarray(direction, dtype=np.float64) / conv
+        s_e, c_e = _sin_cos_distinct(cv, aearth)
+        uearth = -speed * s_e
+        vearth = -speed * c_e
+        xlonrt = self.stand_lon - lon
+        xlonrt = np.where(xlonrt > 180.0, xlonrt - 360.0, xlonrt)
+        xlonrt = np.where(xlonrt < -180.0, xlonrt + 360.0, xlonrt)
+        ang = xlonrt * self.cone / conv
+        if self.moad_cen_lat < 0.0:
+            ang = -ang
+        sa, ca = _sin_cos_distinct(cv, ang)
+        return (vearth * sa + uearth * ca).tolist(), (vearth * ca - uearth * sa).tolist()
 
 
 def _togrid(x: float, ib: int, ie: int) -> tuple[int, float, float]:
@@ -351,10 +482,25 @@ def _togrid(x: float, ib: int, ie: int) -> tuple[int, float, float]:
 
 
 # --------------------------------------------------------------------------- physics
+def dlnqs_dt(t_k, *, wrfda: bool | None = None):
+    """``d ln(qs) / dT`` of the Magnus formula, ``17.67 * 243.5 / (t + 243.5)**2``, at ``t_k`` kelvin.
+
+    The formula's ``t`` is in degrees Celsius.  WRFDA's water-vapour operators (lightning, radar) put
+    kelvin into it, which makes the factor 4 to 5 times too small; woof converts to Celsius, and keeps
+    WRFDA's words with ``wrfda=True`` or, by default, under ``GPUWM_WRF_EXACT=1``.
+    """
+    import os
+
+    if wrfda is None:
+        wrfda = os.environ.get("GPUWM_WRF_EXACT", "") == "1"
+    t = t_k if wrfda else t_k - T_KELVIN
+    return ES_BETA * ES_GAMMA / ((t + ES_GAMMA) * (t + ES_GAMMA))
+
+
 def tp_to_qs(t: float, p: float, libm: str = "correctly-rounded") -> tuple[float, float]:
     """``da_tp_to_qs``: saturation vapour pressure and specific humidity."""
     t_c = t - T_KELVIN
-    cm = _libm(libm)
+    cm = _cm(libm)
     es = ES_ALPHA * cm.exp(ES_BETA * t_c / (t_c + ES_GAMMA))
     qs = RD_OVER_RV * es / (p - RD_OVER_RV1 * es)
     return es, qs
@@ -362,7 +508,7 @@ def tp_to_qs(t: float, p: float, libm: str = "correctly-rounded") -> tuple[float
 
 def _f_qv_from_rh(rh: float, t_k: float, rh0: float, t_k0: float, p_pa0: float, libm: str) -> float:
     p_mb0 = p_pa0 / 100.0
-    cm = _libm(libm)
+    cm = _cm(libm)
     a = t_k0 - 273.15 + 243.5
     e = cm.exp(17.67 * (t_k0 - 273.15) / (t_k0 - 273.15 + 243.5))
     es = 6.112 * 17.67 * 243.5 * t_k / (a * a) * e
@@ -397,7 +543,7 @@ def msl2geo1(z_km: float, lat: float, libm: str = "correctly-rounded") -> float:
     The arithmetic is :func:`woof.obs.column_operators.msl2geo1`, shared with
     :mod:`woof.da.obs_point`.
     """
-    return _msl2geo1(z_km, lat, _libm(libm))
+    return _msl2geo1(z_km, lat, _cm(libm))
 
 
 # --------------------------------------------------------------------------- containers
@@ -609,7 +755,12 @@ def read_obs_ascii(path, proj: LambertWRFDA, *, analysis_date: str, time_window_
 
     builders = {name: _Builder(name) for name in TYPES}
     ntotal = {name: int((ntotal0 or {}).get(name, 0)) for name in TYPES}
+    # the same words as proj.libm's, each repeated argument evaluated once
+    cm = _Memo(_libm(proj.libm)) if proj.libm == "correctly-rounded" else _libm(proj.libm)
 
+    # Pass 1: every report's records (and da_ffdduv's u, v per level), so the
+    # domain check's da_llxy runs over the reports in the window at once.
+    reports, wind_levels, wind_lons = [], [], []
     while pos < len(lines):
         rec = _read_record(lines[pos], fmt_info)
         pos += 1
@@ -623,7 +774,7 @@ def read_obs_ascii(path, proj: LambertWRFDA, *, analysis_date: str, time_window_
         fm = int(platform[3:5]) if platform[5] == " " else int(platform[3:6])
         slp_inv, slp_qc, slp_err, pw_inv, pw_qc, pw_err = _read_record(lines[pos], fmt_srfc)[:6]
         pos += 1
-        each = []
+        each, winds = [], []
         for i in range(nlev):
             line = lines[pos]
             pos += 1
@@ -638,10 +789,8 @@ def read_obs_ascii(path, proj: LambertWRFDA, *, analysis_date: str, time_window_
             }
             if fm not in (116, 118):
                 if lev["speed"].qc != MISSING_DATA and lev["v"].qc != MISSING_DATA:
-                    u, vv = proj.ffdduv(lev["speed"].inv, lev["v"].inv, lon)
-                    lev["u"] = lev["speed"].copy()
-                    lev["u"].inv = u
-                    lev["v"].inv = vv
+                    lev["u"] = lev["speed"].copy()   # inv: da_ffdduv's u (below, for the reports kept)
+                    winds.append(lev)
                 else:
                     lev["u"] = _F(MISSING_R, MISSING_DATA, MISSING_R)
                     lev["v"] = _F(MISSING_R, MISSING_DATA, MISSING_R)
@@ -650,8 +799,36 @@ def read_obs_ascii(path, proj: LambertWRFDA, *, analysis_date: str, time_window_
         obs_time = _date_minutes(date_char)
         if obs_time < t0 or obs_time >= t1:
             continue
+        reports.append((platform, date_char, name, nlev, lat, lon, elv, sid, fm, pw_inv, pw_qc, pw_err,
+                        slp_inv, each))
+        wind_levels.extend(winds)
+        wind_lons.extend([lon] * len(winds))
 
-        x, y = proj.llxy(lat, lon)
+    # da_ffdduv on every wind level of the reports in the window (a pure function of the
+    # level's speed, direction and the report's longitude; the others are never read)
+    if wind_levels:
+        speeds = [lev["speed"].inv for lev in wind_levels]
+        dirs = [lev["v"].inv for lev in wind_levels]
+        if hasattr(proj, "ffdduv_array"):
+            u, v = proj.ffdduv_array(speeds, dirs, wind_lons, cm)
+        else:   # another geometry (hex's column provider): its own ffdduv, point by point
+            uv = [proj.ffdduv(s_, d_, o_) for s_, d_, o_ in zip(speeds, dirs, wind_lons)]
+            u, v = [a for a, _ in uv], [b for _, b in uv]
+        for lev, uu, vv in zip(wind_levels, u, v):
+            lev["u"].inv = uu
+            lev["v"].inv = vv
+
+    xs, ys = ([], [])
+    if reports:
+        if hasattr(proj, "llxy_array"):
+            xa, ya = proj.llxy_array([r[4] for r in reports], [r[5] for r in reports])
+            xs, ys = xa.tolist(), ya.tolist()
+        else:
+            xy = [proj.llxy(r[4], r[5]) for r in reports]
+            xs, ys = [a for a, _ in xy], [b for _, b in xy]
+    # Pass 2: the domain check and the per-type filling, report by report.
+    for rep_, x, y in zip(reports, xs, ys):
+        platform, date_char, name, nlev, lat, lon, elv, sid, fm, pw_inv, pw_qc, pw_err, slp_inv, each = rep_
         i, dxx, dxm = _togrid(x, its - 2, ite + 2)
         j, dyy, dym = _togrid(y, jts - 2, jte + 2)
         if int(x) < ids or int(x) > ide or int(y) < jds or int(y) > jde:
@@ -664,7 +841,7 @@ def read_obs_ascii(path, proj: LambertWRFDA, *, analysis_date: str, time_window_
         levs = nlevels
 
         if fm not in (86, 118):
-            _proc_station(each, nlevels, proj.libm)
+            _proc_station(each, nlevels, cm)
 
         kind = _FM.get(fm)
         if kind is None:
@@ -759,7 +936,7 @@ def read_obs_ascii(path, proj: LambertWRFDA, *, analysis_date: str, time_window_
             builders["sonde_sfc"].add_report(rep, loc, 1, ntotal["sound"])
 
     types = {k: builders[k].build() for k in TYPES}
-    _fill(types, proj.libm)
+    _fill(types, cm)
     return WrfdaObs(types=types, ntotal=ntotal, analysis_minutes=tana)
 
 

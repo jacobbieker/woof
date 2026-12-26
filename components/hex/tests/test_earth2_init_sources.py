@@ -16,7 +16,7 @@ def row(name='earth2-fcn3'):
 def test_bindings_cover_every_declared_channel_and_complete_pressure_column():
     table = src.load_table()
     generated = [r for r in table['sources'] if r.get('generation')]
-    assert len(generated) == 34
+    assert len(generated) == 41
     for r in generated:
         g = r['generation']
         assert [b['channel'] for b in g['bindings']] == g['channels']
@@ -34,10 +34,32 @@ def test_bindings_cover_every_declared_channel_and_complete_pressure_column():
 def test_default_licences_and_research_opt_in_are_enforced_before_generation():
     table = src.load_table()
     defaults = [r for r in table['sources'] if r.get('generation') and r['license']['default_enabled']]
-    assert {r['id'] for r in defaults} == {'earth2-fcn3', 'earth2-sfno', 'earth2-aurora'}
+    # CC BY 4.0 and the NVIDIA Open Model License run by default with their attribution (user decision 2026-12-15,
+    # B9): the AIFS, Atlas, GenCast-mini and WeatherNext 2 rows (DeepMind's graphcast README: materials other than
+    # code under CC BY 4.0).  NC/ND and unresolved grants stay refused.
+    wn2 = {'earth2-weathernext2', 'earth2-weathernext2-model2', 'earth2-weathernext2-model3',
+           'earth2-weathernext2-model4', 'earth2-weathernext2-mini'}
+    attributed = {'earth2-aifs', 'earth2-aifs2', 'earth2-aifs-ens', 'earth2-aifs2-ens', 'earth2-atlas',
+                  'earth2-atlas-si', 'earth2-gencast-mini', *wn2}
+    assert {r['id'] for r in defaults} == {'earth2-fcn3', 'earth2-sfno', 'earth2-aurora', *attributed, 'earth2-healda-v2', 'earth2-aida'}
     for r in defaults:
         assert src.resolve_source(table, r['id']) is r
         assert all(r['license'][kind]['source'].startswith('https://') for kind in ('code','weights'))
+        if r['id'] in attributed:
+            assert r['license']['weights']['name'] in ('CC BY 4.0', 'NVIDIA Open Model License')
+            assert r['license']['attribution'].startswith(('AIFS', 'Atlas', 'GenCast', 'WeatherNext'))
+            assert r['status'] == 'runnable'
+        # CC BY 4.0 rides on its credit: a default row under it ships the attribution every start receipt carries.
+        if 'CC BY' in r['license']['weights']['name'] and r['id'] in wn2:
+            assert 'CC BY 4.0' in r['attribution'] and 'Google DeepMind' in r['attribution'], r['id']
+    # The research rows under the same licence keep their opt-in (default_enabled false).
+    with pytest.raises(src.InitSourceRefusal, match="--accept-licence 'CC BY 4.0'"):
+        src.resolve_source(table, 'earth2-weathernext-cyclones')
+    # an opt-in held in the door's licence scope (woof hex regional --accept-licence) reaches rows resolved deep in
+    # its plan
+    from woof.earth2_licensing import licence_scope
+    with licence_scope(['Apache-2.0', 'CC BY-NC-SA 4.0']):
+        assert src.resolve_source(table, 'earth2-pangu')['status'] == 'research-only'
     with pytest.raises(src.InitSourceRefusal, match='CC BY-NC-SA 4.0'):
         src.resolve_source(table, 'earth2-pangu')
     with pytest.raises(src.InitSourceRefusal, match='research-only'):
@@ -54,7 +76,7 @@ def test_one_inference_path_uses_positive_forecast_lead_and_common_valid_time(mo
         calls.append(kwargs)
         return {'forecast': ['real.nc']}
     monkeypatch.setitem(sys.modules, 'woof.earth2_run', SimpleNamespace(run_model=run_model))
-    monkeypatch.setitem(sys.modules, 'woof.earth2_licensing', SimpleNamespace(licence_scope=lambda _: nullcontext()))
+    monkeypatch.setitem(sys.modules, 'woof.earth2_licensing', SimpleNamespace(licence_scope=lambda _: nullcontext(), accepted_licences=lambda: ()))
     for name in ('earth2-fcn3','earth2-sfno','earth2-aurora'):
         result = src.generate(row(name), src.Cycle.parse('2024-10-08T06'), 12, None, tmp_path)
         assert calls[-1]['cycle'].isoformat() == '2024-10-08T00:00:00+00:00'
@@ -84,7 +106,10 @@ def test_global_and_s2s_front_doors_accept_the_same_model_row(tmp_path):
 
 def test_rust_export_counts_drive_init_not_nominal_model_levels(monkeypatch, tmp_path):
     args = build_parser().parse_args(['init-source','--source','earth2-fcn3','--cycle','2024-10-08T06',
-                                     '--out-dir',str(tmp_path),'--grid','g','--static','s','--vertical-spec','v'])
+                                     '--out-dir',str(tmp_path),'--grid',str(tmp_path/'g'),'--static',str(tmp_path/'s'),
+                                     '--vertical-spec','tc55-v1.json'])
+    for name in 'gs':
+        (tmp_path/name).write_bytes(b'mesh')
     monkeypatch.setattr(src,'generation_preflight',lambda *a: None)
     monkeypatch.setattr(src,'generate',lambda *a: {'runner':{'files':[]}})
     monkeypatch.setattr(src,'decode_generated',lambda *a: {'met':'actual.met','export':{'nfglevels':14,'nfgsoillevels':4}})
@@ -159,7 +184,7 @@ def test_loader_inherits_worker_budget_and_affinity_is_restored_on_failure(monke
         assert affinity == set(range(14))
         raise RuntimeError('loader failed')
     monkeypatch.setitem(sys.modules, 'woof.earth2_run', SimpleNamespace(run_model=fail))
-    monkeypatch.setitem(sys.modules, 'woof.earth2_licensing', SimpleNamespace(licence_scope=lambda _: nullcontext()))
+    monkeypatch.setitem(sys.modules, 'woof.earth2_licensing', SimpleNamespace(licence_scope=lambda _: nullcontext(), accepted_licences=lambda: ()))
     with pytest.raises(RuntimeError, match='loader failed'):
         src.generate(row(), src.Cycle.parse('2024-10-08T06'), 0, None, tmp_path, workers=14)
     assert affinity == set(range(168))
@@ -180,7 +205,7 @@ def test_verified_forecast_reuse_checks_bytes_and_model_contract(monkeypatch, tm
     cached.write_text(json.dumps(prior))
     monkeypatch.setitem(sys.modules, 'woof.earth2_run', SimpleNamespace(
         run_model=lambda **_: pytest.fail('repeated inference')))
-    monkeypatch.setitem(sys.modules, 'woof.earth2_licensing', SimpleNamespace(licence_scope=None))
+    monkeypatch.setitem(sys.modules, 'woof.earth2_licensing', SimpleNamespace(licence_scope=None, accepted_licences=lambda: ()))
     result = src.generate(r, src.Cycle.parse('2024-10-08T06'), 0, None, tmp_path)
     assert result['hex_binding']['reused_verified_forecast'] is True
     prior['model_row']['weights']['revision'] = 'different'

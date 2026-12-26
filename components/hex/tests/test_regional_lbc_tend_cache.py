@@ -24,6 +24,7 @@ def _pool(cp, cap_bytes):
                      "edge": cp.asarray([1, 4, 8])}
     pool._tend_expanded, pool._tend_expanded_bytes = {}, 0
     pool._tend_cache_bytes = cap_bytes
+    pool._host_fields = False  # 1.2.4 merge: advance() reads it
     pool._tend_scalars = cp.zeros((1, 2, 3), cp.float32)
     pool._tend = _interval(cp, 1.0)
     return pool

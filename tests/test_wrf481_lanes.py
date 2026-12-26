@@ -1,5 +1,6 @@
-"""The lane ledger: which F1 (dycore), F3 (cumulus), F4 (PBL), F6 (radiation,
-solar) and F7 (fire, diagnostics) lanes carry to WRF v4.8.1 unchanged.
+"""The lane ledger: which F1 (dycore), F2 (microphysics), F3 (cumulus),
+F4 (PBL), F5 (land), F6 (radiation, solar), F7 (fire, diagnostics), F8
+(chem) and DA lanes carry to WRF v4.8.1 unchanged.
 
 Breakage prevented: a lane re-pinned to 4.8.1 that cites a file the 4.8.1
 pin does not hold, a re-pinned lane whose cited files differ from its pin in
@@ -100,17 +101,19 @@ def test_the_radiation_lanes_hold_only_for_the_older_sun_or_the_guards():
 
 def test_the_pbl_lanes_hold_the_schemes_481_changed():
     # F4: 4.8.1 changes BouLac and k-epsilon (P1, P2: their 4.8.1 records
-    # make boulac_wrf461 and keps_wrf471 built), Shin-Hong (P3) and KIM GWD
-    # (P4).  The older-generation referees of those schemes stay held.
+    # make boulac_wrf461 and keps_wrf471 built), Shin-Hong (P3: its 4.8.1
+    # record makes shinhong480_oracle built) and KIM GWD (P4: its 4.8.1
+    # record makes gwdo_kim_wrf480_oracle built).  The older-generation
+    # referees of those schemes stay held.
     for lane in lanes.F4_LANES:
         assert LEDGER[lane]["family"] == "F4", lane
-    for lane in ("tools/boulac_wrf461_oracle", "tools/keps_wrf471_oracle"):
+    for lane in ("tools/boulac_wrf461_oracle", "tools/keps_wrf471_oracle",
+                 "tools/shinhong480_oracle", "tools/gwdo_kim_wrf480_oracle"):
         assert LEDGER[lane]["verdict"] == "built 4.8.1", lane
     for lane, hit in (
             ("tools/boulac_wrf471_oracle", "phys/module_bl_boulac.F:dissip_bougeault"),
             ("tools/keps_wrf461_oracle", "phys/module_bl_keps.F:length_bougeault"),
-            ("tools/shinhong_wrf461_oracle", "phys/module_bl_shinhong.F:mixlen"),
-            ("tools/gwdo_kim_wrf480_oracle", "phys/physics_mmm/bl_gwdo.F90:bl_gwdo_run")):
+            ("tools/shinhong_wrf461_oracle", "phys/module_bl_shinhong.F:mixlen")):
         assert LEDGER[lane]["verdict"] == "held", lane
         assert hit in LEDGER[lane]["exercised_changed_routines"], lane
     # w_damp reaches the file's module-level delta only through the word
@@ -121,7 +124,13 @@ def test_the_pbl_lanes_hold_the_schemes_481_changed():
     counts = {}
     for lane in lanes.F4_LANES:
         counts[LEDGER[lane]["verdict"]] = counts.get(LEDGER[lane]["verdict"], 0) + 1
-    assert counts == {"re-pinned 4.8.1": 17, "built 4.8.1": 2, "held": 29}  # README
+    assert counts == {"re-pinned 4.8.1": 18, "built 4.8.1": 4, "held": 26}  # README
+    # P5d: WRF 4.8.1 carries MYNN-SFC b66187f5 unchanged; the replay's one
+    # 4.8.1 hit (mynn_seaice_wrapper's USTM, P13) is inert at ustm=.
+    mynnsfc = LEDGER["tools/mynnsfc_wrf480_oracle"]
+    assert mynnsfc["verdict"] == "re-pinned 4.8.1"
+    assert ("phys/module_surface_driver.F:mynn_seaice_wrapper"
+            in mynnsfc["inert_changed_routines"])
 
 
 def test_the_fire_and_diagnostics_lanes_hold_what_481_changed():
@@ -158,3 +167,39 @@ def test_an_inert_hit_is_declared_and_still_changed():
     gd = LEDGER["tools/gd_wrf461_oracle"]
     assert gd["verdict"] == "re-pinned 4.8.1"
     assert "phys/module_cu_gd.F:gdinit" in gd["inert_changed_routines"]
+
+
+def test_wrfda_3dvar_carries_to_481_and_4dvar_is_built():
+    # P9: WRFDA 4.8.1's 3D-Var reproduces the 4.7.1 tutorial word for word.
+    # 4D-Var's NL model (WRFPLUS solve_em) picks up R1, so its lanes are
+    # rebuilt and rerun against WRFDA 4.8.1 + WRFPLUS 4.8.1: the DA lane is
+    # built at 4.8.1.  WRFPLUS's TL/AD routines are byte-identical, so the
+    # TL/AD lane re-pins.
+    receipt = json.loads((lanes.ROOT / "tools/wrfda_oracle/wrf481-3dvar-identity.json")
+                         .read_text(encoding="utf-8"))
+    out = receipt["outputs_sha256"]
+    assert out["4.7.1"] == out["4.8.1"] and len(out["4.8.1"]) == 7
+    assert receipt["wrfvar_output_variable_count"] == 173
+    da = LEDGER["tools/wrfda_oracle"]
+    assert da["verdict"] == "built 4.8.1" and da["pin"] == "4.8.1"
+    assert "4D-Var" in da["built_because"] and "wrf481-3dvar-identity.json" in da["built_because"]
+    assert LEDGER["tools/wrfplus_oracle"]["verdict"] == "re-pinned 4.8.1"
+    tladj = [rel for rel in LEDGER["tools/wrfplus_oracle"]["files"]
+             if rel.startswith("wrftladj/")]
+    assert len(tladj) >= 20
+
+
+def test_noahmp_lanes_hold_and_radar_init_is_inert_only_for_unchanged_schemes():
+    # F2/F5: the ledger never opens phys/noahmp, so a lane that runs Noah-MP
+    # cannot re-pin; radar_init's 4.8.1 hail set-up is inert only for a lane
+    # whose scheme file did not change (NSSL reads hail, WDM/WSM changed).
+    for lane, row in LEDGER.items():
+        if lanes.FORCED_HOLD.get(lane) == lanes._NOAHMP_HOLD:
+            assert row["verdict"] == "held", lane
+    assert "tools/noahmp_wrf461_oracle" in LEDGER
+    assert LEDGER["tools/noahmp_wrf461_oracle"]["held_because"] == lanes._NOAHMP_HOLD
+    for lane in lanes._RADAR_LANES:
+        assert LEDGER[lane]["verdict"] == "re-pinned 4.8.1", lane
+        assert set(LEDGER[lane]["inert_changed_routines"]) == {
+            "phys/module_mp_radar.F:radar_init"}, lane
+    assert "tools/nssl2_wrf461_oracle" not in lanes._RADAR_LANES

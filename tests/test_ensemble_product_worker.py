@@ -41,7 +41,7 @@ class ProductWorkerTest(unittest.TestCase):
                 "member_order": [11, 7], "member_metadata": [{"member_id": 11, "seed": (1 << 64) - 1}],
                 "requests": [{"field": "wind10", "units": "m s-1", "thresholds": [10.0],
                               "comparison": "ge", "paintball": True, "spaghetti": False,
-                              "postage_stamp": True}], "events": {}, "tile_rows": 17,
+                              "postage": True}], "events": {}, "tile_rows": 17,
                 "renderer": str(renderer),
                 "coordinate_file": dict(identity, path=str(coordinate)), "available_bytes": 10_000,
                 "frame": {"status": "pending", "valid_time": "2026-10-04T03:00:00Z",
@@ -120,7 +120,7 @@ class ProductWorkerTest(unittest.TestCase):
                 {"field": "wind10", "units": "m s-1", "threshold": 10.0, "comparison": "ge"},
                 {"field": "humidity2", "units": "%", "threshold": 20.0, "comparison": "le"}]}
             request["requests"].append({"field": "fire_weather", "units": "1", "thresholds": [0.5],
-                "comparison": "ge", "paintball": True, "spaghetti": True, "postage_stamp": True})
+                "comparison": "ge", "paintball": True, "spaghetti": True, "postage": True})
             values = np.zeros((2, 2), np.float32)
             dataset = SimpleNamespace(variables={"XLAT": values, "XLONG": values})
             def finish(spool, valid, **unused):
@@ -156,7 +156,9 @@ class ProductWorkerTest(unittest.TestCase):
             coordinate = Path(request["coordinate_file"]["path"])
             class ChangedCoordinates:
                 def __enter__(self):
-                    coordinate.write_bytes(b"changed coordinate payload")
+                    # a different size, so the replacement shows even when the rewrite lands
+                    # inside the same mtime tick as the fixture's own write
+                    coordinate.write_bytes(b"changed coordinate payload, longer")
                     return SimpleNamespace(variables={"XLAT": np.ones((2, 2), np.float32),
                                                        "XLONG": np.ones((2, 2), np.float32)})
                 def __exit__(self, *unused):
@@ -185,24 +187,33 @@ class ProductWorkerTest(unittest.TestCase):
                 "import json, os, pathlib, subprocess, sys, time",
                 "from woof.ensemble.product_worker import _parent_guard",
                 "_parent_guard(int(sys.argv[1]))",
-                "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])",
+                "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'])",
                 "pathlib.Path(sys.argv[2]).write_text(json.dumps({'child': child.pid}))",
-                "time.sleep(30)",
+                "time.sleep(120)",
             ))
             process = subprocess.Popen([sys.executable, "-c", script, str(os.getpid()), str(ready)], start_new_session=True)
             try:
                 import time
-                deadline = time.monotonic() + 5
-                while not ready.exists() and process.poll() is None and time.monotonic() < deadline:
+                # Generous waits on the events themselves: on a loaded host the worker's interpreter and its
+                # imports alone can take seconds.  A child the guard leaves alive sleeps 120 s, four times the
+                # 30 s it is given to be gone.
+                deadline = time.monotonic() + 60
+                while (not (ready.is_file() and ready.read_text()) and process.poll() is None
+                       and time.monotonic() < deadline):
                     time.sleep(.02)
                 self.assertTrue(ready.is_file())
                 child_pid = json.loads(ready.read_text())["child"]
                 process.terminate()
-                self.assertEqual(process.wait(timeout=5), -signal.SIGTERM)
-                deadline = time.monotonic() + 5
+                self.assertEqual(process.wait(timeout=60), -signal.SIGTERM)
+                deadline = time.monotonic() + 30
                 while time.monotonic() < deadline:
-                    status = Path(f"/proc/{child_pid}/stat")
-                    if not status.exists() or status.read_text().split()[2] == "Z":
+                    # One read: a child reaped between an exists() and a read is gone, not an error (seen at load
+                    # 73 as FileNotFoundError, and as ProcessLookupError when it went during the read).
+                    try:
+                        gone = Path(f"/proc/{child_pid}/stat").read_text().split()[2] == "Z"
+                    except (FileNotFoundError, ProcessLookupError):
+                        gone = True
+                    if gone:
                         break
                     time.sleep(.02)
                 else:

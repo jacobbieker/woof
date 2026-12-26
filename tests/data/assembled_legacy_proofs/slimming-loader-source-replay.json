@@ -1,20 +1,20 @@
 {
   "schema": "measured-slimming-loader-source-replay-v1",
-  "base": "dc3753350b907007cefa558b69095efde070d3c7",
-  "tip": "5f81efef03ffe754ea0878035df4515e45031c63",
+  "base": "55ceebf5683590e36f5bf398c90212276e60704d",
+  "tip": "dacfa95627add4dec5ab9acc21d5f82dd32bbda3",
   "source": "woof/core/kernels/__init__.py",
   "before": {
-    "bytes": 94037,
-    "sha256": "172c1e61edce2fd7f9cc948636fed13aaa9e870452a1d98a060573554c7d19ff"
+    "bytes": 116498,
+    "sha256": "584148d5219de8265f85724cd80e90be2912e6c24d20c8ab9e7c23195ab2c0fa"
   },
   "after": {
-    "bytes": 95392,
-    "sha256": "69f483367162051eb2c2cd7a8e3d355005ada73f647db53f953648cd47d80c51"
+    "bytes": 116498,
+    "sha256": "584148d5219de8265f85724cd80e90be2912e6c24d20c8ab9e7c23195ab2c0fa"
   },
   "generator": "tools/assembled_legacy_replay.py",
   "generator_sha256": "b53ef8e66b860b442b18e2a587419fd119f9518aa1d6300b425d4b4fb8fc6788",
   "recorder": "tools/battery/loader_source_receipt.py",
-  "recorder_sha256": "e3f03afcce18d87bafd2ab5f22d88df9673e6214ebddf3840a1d53fefcebefa1",
+  "recorder_sha256": "6d37276599da994dfb977acf374046d1bc3d8bf60433b540067ca6c3df86f4f8",
   "numerics": "strict",
   "measurements": {
     "coordinate": {
@@ -40,30 +40,32 @@
     }
   },
   "artifacts": {
-    "base-coordinate/source-audit.json": "f1eac44ce612e97fc9a60432eae75729f0698307fb49af806d805d7c1dede6fb",
-    "base-coordinate/direct-native-proof.json": "2990ff0d788dde0ff6db1472d20e76cd0b50b7e9fd4a8c0900e7a08ce73a6653",
-    "tip-coordinate/source-audit.json": "851cb421915db20e2224902cfc7905794b615a8001603f82ab189696a283f987",
-    "tip-coordinate/direct-native-proof.json": "21ba615dacadb4dea6db04d156d861a60e033dbaab136f5a48f5dcf43f373f23",
-    "base-drivers/source-audit.json": "7bc9c13069b112670ceffa5ab670c9a8808bf3fb4fb3c44e56d890a581e2782d",
-    "base-drivers/horizontal-driver.json": "288b85f5f4358a06076c7d4914974c3460ca05f076a7c899d188ba55ed4bca35",
-    "base-drivers/vertical-driver.json": "319920fe2bd369712434eff1cb677fa5305cb4a7a71d46bef6853d052cb31348",
-    "base-drivers/km-mutations.json": "0ad75f053859694b81d88c13f8be3c0c59237ddf0783448d51e279e5c9684ffd",
-    "tip-drivers/source-audit.json": "ade012e390865e1e1fdb349716e6b03ecbefec71ca2ec735fb88f89b23f14a72",
-    "tip-drivers/horizontal-driver.json": "288b85f5f4358a06076c7d4914974c3460ca05f076a7c899d188ba55ed4bca35",
-    "tip-drivers/vertical-driver.json": "319920fe2bd369712434eff1cb677fa5305cb4a7a71d46bef6853d052cb31348",
-    "tip-drivers/km-mutations.json": "0ad75f053859694b81d88c13f8be3c0c59237ddf0783448d51e279e5c9684ffd",
-    "base-acoustic/source-audit.json": "cb6bb081d723a0f3ba02a7d427832f199e847ae2a70a4e21ea46d12356d78e5a",
-    "base-acoustic/acoustic-published-default-proof.json": "6a1043e98767831afa47e79c5f300f2184f588b9d692783a0dccd2e82a0f24a6",
-    "tip-acoustic/source-audit.json": "d17304b1a5e0c539a4f302c5611646553923fb9fe821859339617d7c0d35b0ee",
-    "tip-acoustic/acoustic-published-default-proof.json": "9cc846de1a90c155b9e98f5aa50992664e70788f3c9a7c15d683cabcb78dffc3"
+    "base-coordinate/source-audit.json": "260e1cc046e3f4630eb0e61fcc8f75426acae5dcb72eb54f35f267c2fbb8daa2",
+    "base-coordinate/direct-native-proof.json": "7a4ff098243db15cf36285a2a6c170923fcb05ce6b642054054a3aa5f6c3eccc",
+    "tip-coordinate/source-audit.json": "47dec217b9964f47741b7eb2c6ac7c02400200cbc054c956e93d3dfd3460f468",
+    "tip-coordinate/direct-native-proof.json": "870b61386302ac3160b1546b3f3027cf40cc34a2b004805399030f51f27242f2",
+    "base-drivers/source-audit.json": "aa1d46c8263bc200f5b3573e0df9a6676dc534c95036e3c1c292acf392239904",
+    "base-drivers/horizontal-driver.json": "a001e539de1bc38636bec3b80d57ebdb0d5211bce5d6ebf6492bde9519f755ef",
+    "base-drivers/vertical-driver.json": "07c75fcaf07809815c417931b38e2706936e50c8fe35e2ccc2eaf1ff814b9b08",
+    "base-drivers/km-mutations.json": "1d087b7a09b8e2765d214b64847559d135fdba9c7ec7ee11663cfe82aee30d38",
+    "tip-drivers/source-audit.json": "294b46664965396d0bb6eb10866f61150029ac5e25f86920d578b3a669dcae07",
+    "tip-drivers/horizontal-driver.json": "a001e539de1bc38636bec3b80d57ebdb0d5211bce5d6ebf6492bde9519f755ef",
+    "tip-drivers/vertical-driver.json": "07c75fcaf07809815c417931b38e2706936e50c8fe35e2ccc2eaf1ff814b9b08",
+    "tip-drivers/km-mutations.json": "1d087b7a09b8e2765d214b64847559d135fdba9c7ec7ee11663cfe82aee30d38",
+    "base-acoustic/source-audit.json": "0b9078266e54b51836d5f64814cc57ba01910ac0b5b4a41b36da82404fd1cc79",
+    "base-acoustic/acoustic-published-default-proof.json": "373d17c82434ff1d08dd169ef0adfe385d87c736648915f5fdf73f8ff4151154",
+    "tip-acoustic/source-audit.json": "d55a1b31eb1bb9c47fd6411a0a968a65ad5a9fd1f8d6836c7b37f9c7e5cf0595",
+    "tip-acoustic/acoustic-published-default-proof.json": "732fd9eef3c47c5331abd9e7adc2ffdec97963cfee7748bbb3d7a268420922fd"
   },
   "ysu_comment_transition": {
-    "before": "cf74efe50f9613ad69fe41a052bd3867fb057a34c0a6adc3a8cd656cc1159686",
-    "after": "cf74efe50f9613ad69fe41a052bd3867fb057a34c0a6adc3a8cd656cc1159686",
+    "before": "21a4a38e2682777da75c5634f5ff94d68aa52ed9d6a416acc2dbfec03b9570ba",
+    "after": "21a4a38e2682777da75c5634f5ff94d68aa52ed9d6a416acc2dbfec03b9570ba",
+    "raw_after": "a707e08230d605193406ed43ad43c8c534d3e5b5aa449871f32aeb5688c3a730",
+    "held_by": "tests/test_mp8_frozen.py",
     "identical_without_comments": true
   },
   "capture_identity": {
-    "device": "b'NVIDIA GeForce RTX 5090'",
+    "device": "b'NVIDIA GeForce RTX 5070 Ti'",
     "compute_capability": [
       12,
       0
@@ -75,8 +77,8 @@
     "cupy_version": "14.2.0",
     "module_source_sha256": {
       "smag2d": "7dec200c373ce4a01684df3dca4d3797b511bba4c50c0c71465f979a2fb380a2",
-      "diff_opt1": "9737655267fca7f30d0a4053008997de55a8e12f4fe552622a09f70ea994e271",
-      "acoustic": "5c7205005dfa7457f8e27bc1f636a751a297f78710b03bfd5920256de3d2d57c"
+      "diff_opt1": "64d789c7a9be25abd81a0b1cdc0df84c11be5a61df2bfef92c50ea2d68162699",
+      "acoustic": "d4c1442ae180397e26e7573c3e2405a9191b2f36f335f2c4bf3b0cd3714dbe85"
     },
     "module_options": {
       "smag2d": [
@@ -114,6 +116,18 @@
     },
     "default_acoustic_diffusion_route": false
   },
-  "ysu_compiled_source_sha256": "cf74efe50f9613ad69fe41a052bd3867fb057a34c0a6adc3a8cd656cc1159686",
+  "ysu_compiled_source_sha256": "21a4a38e2682777da75c5634f5ff94d68aa52ed9d6a416acc2dbfec03b9570ba",
+  "moved_sources": {
+    "woof/core/dycore.py": {
+      "sealed": {
+        "bytes": 313461,
+        "sha256": "77e946efbe94e17720e377c73ffabd692b0cb9865bcc289f09919d9b8cb5b204"
+      },
+      "after": {
+        "bytes": 313286,
+        "sha256": "34baf6121be21fa746694c7947d282560d563d3704395ed4f0c5a1cb20ecf4cf"
+      }
+    }
+  },
   "pin_changes": []
 }

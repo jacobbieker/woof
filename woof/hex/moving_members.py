@@ -30,8 +30,10 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
@@ -70,7 +72,7 @@ def _stamp(folder: Path, name: str, text: str) -> None:
 
     On stdout too, so the prepare log a WOOF box uploads carries the stage profile (mesh, static, init, each
     with its wall time and parallelism). THE BREAKAGE THIS PREVENTS: a new box spent 940 s in "Preparing the
-    start member" (production run_312c8803de02ae46, 2026-10-25) and the uploaded log said nothing about which
+    start member" (a recorded run, 2026-10-25) and the uploaded log said nothing about which
     stage took it; prep-stages.txt stayed on the box."""
     line = f"{_now()} {name} {text}"
     (folder / "logs").mkdir(parents=True, exist_ok=True)
@@ -83,6 +85,32 @@ def _cores(env: dict[str, str] | None) -> str:
     """The parallelism a Rust prep tool was given, for its stage line."""
     env = os.environ if env is None else env
     return f"CPU, {env.get('RAYON_NUM_THREADS', 'all')} threads"
+
+
+class StageChildren:
+    """Runs the stages of one preparation, so that another thread can stop them (:meth:`close`)."""
+
+    def __init__(self) -> None:
+        self.lock, self.child, self.closed = threading.Lock(), None, False
+
+    def call(self, argv, **words) -> int:
+        with self.lock:
+            if self.closed:
+                raise MovingCaseError("the preparation was stopped")
+            self.child = child = subprocess.Popen(argv, start_new_session=os.name == "posix", **words)
+        return child.wait()
+
+    def close(self) -> None:
+        from .moving_run import stop_process_tree
+
+        with self.lock:
+            self.closed = True
+        if self.child is not None:
+            stop_process_tree(self.child, grace_seconds=5.0)
+
+
+#: How a stage runs its command; a preparation that must be stoppable sets a :class:`StageChildren`'s ``call``.
+STAGE_CALL: ContextVar = ContextVar("stage_call", default=None)
 
 
 def _run_logged(argv: list[str], log: Path, *, env: dict[str, str] | None = None) -> float:
@@ -102,7 +130,7 @@ def _run_logged(argv: list[str], log: Path, *, env: dict[str, str] | None = None
             "visible_devices": execution_env.get("CUDA_VISIBLE_DEVICES", "inherited"),
         }) as timing:
             with log.open("w") as stream:
-                rc = subprocess.call([str(a) for a in argv], stdout=stream, stderr=subprocess.STDOUT, env=env)
+                rc = (STAGE_CALL.get() or subprocess.call)([str(a) for a in argv], stdout=stream, stderr=subprocess.STDOUT, env=env)
             timing["returncode"] = rc
     finally:
         if stages and stages[0].get("returncode", 0) != 0:
@@ -164,7 +192,7 @@ def stage_case(case_path: Path, casedir: Path, *, source: str | None = None, sta
     # An analysis-only cold-soil donor has no soil for a forecast hour: a case started from a later hour stages
     # without the donor and initializes from the source's own interpolated soil (--soil-remap off at init, from
     # init_sources.cold_soil_init_flags), as every case did before the remap, instead of refusing. THE BREAKAGE THIS
-    # PREVENTS (WOOF woof hex 0.4.10 candidate canary, 2026-10-31, setup-following run_5f2a4e9019516a11): every GFS
+    # PREVENTS (WOOF woof hex 0.4.10 candidate canary, 2026-10-31, setup-following run): every GFS
     # moving case from a later hour stopped here.
     soil = row.get("cold_soil")
     if lead and (soil or {}).get("analysis_only"):
@@ -270,12 +298,10 @@ def _best_track(case, casedir: Path, subset: str, local: Path | None, log) -> di
             log(f"stage: fetching {url}")
             partial = local.with_name(local.name + ".part")
             request = urllib.request.Request(url, headers={"User-Agent": "woof hex"})
-            with urllib.request.urlopen(request, timeout=300) as response, partial.open("wb") as out:
-                while True:
-                    block = response.read(1 << 22)
-                    if not block:
-                        break
-                    out.write(block)
+            # Fetched again on a transient failure or a body cut short (woof.hex.net_retry): a short file was kept
+            # as the best track's source.
+            from .net_retry import copy_url
+            copy_url(request, partial, timeout=300, block=1 << 22)
             partial.replace(local)
     track = best_track_from_ibtracs(Path(local), sid)
     out = obs / "best-track.json"
@@ -291,7 +317,8 @@ def _grid_centres(path: Path):
     import numpy as np
     from netCDF4 import Dataset
 
-    with Dataset(path) as grid:
+    from .netcdf_lock import NETCDF
+    with NETCDF, Dataset(path) as grid:
         return np.stack([np.asarray(grid.variables[k][:], dtype=np.float64) for k in ("xCell", "yCell", "zCell")], -1)
 
 
@@ -299,7 +326,8 @@ def _min_dc_edge(path: Path) -> float:
     import numpy as np
     from netCDF4 import Dataset
 
-    with Dataset(path) as grid:
+    from .netcdf_lock import NETCDF
+    with NETCDF, Dataset(path) as grid:
         return float(np.min(np.asarray(grid.variables["dcEdge"][:])))
 
 
@@ -307,6 +335,17 @@ def _from_centres(request: Path, grid: Path, receipt: Path) -> None:
     tool = _tool("MESH")
     subprocess.run([str(tool), "--from-centres", str(request), "--out", str(grid), "--receipt", str(receipt),
                     "--clobber"], check=True)
+
+
+def _grid_geometry(grid: Path) -> int:
+    """The generator geometry in a grid's receipt (1 when none is)."""
+    from netCDF4 import Dataset
+
+    from .netcdf_lock import NETCDF
+
+    with NETCDF, Dataset(grid) as ds:
+        text = ds.getncattr("rw_mesh_receipt_json") if "rw_mesh_receipt_json" in ds.ncattrs() else "{}"
+    return int((json.loads(text).get("finishing") or {}).get("geometry", 1))
 
 
 def build_stitched_mesh(case: dict[str, Any], name: str, lat: float, lon: float, folder: Path) -> dict[str, Any]:
@@ -322,6 +361,14 @@ def build_stitched_mesh(case: dict[str, Any], name: str, lat: float, lon: float,
     started = time.time()
     frame, template = _grid_centres(folder / "frame.grid.nc"), _grid_centres(template_grid)
     rows = int(case["mesh"]["corridor"].get("seam_rows", 6))
+    finish = corridor_seam_finish(case)
+    if finish:
+        for stem in ("frame", "template"):
+            if _grid_geometry(folder / f"{stem}.grid.nc") != 2:
+                raise MovingCaseError(
+                    f"{folder / stem}.grid.nc is a geometry-1 build and seam_finish 'acute' stitches geometry-2 "
+                    f"meshes: delete it and its {stem}-mesh.json so prepare rebuilds it with "
+                    f"{' '.join(CORRIDOR_ACUTE_WORDS)}")
     attempts = []
     for extra in (0, 1, 2, 3):
         # A stubborn seam defect belongs to where the seam lies: a wider annulus moves it.
@@ -331,6 +378,7 @@ def build_stitched_mesh(case: dict[str, Any], name: str, lat: float, lon: float,
                 inner_radius_km=radii["inner_radius_km"],
                 outer_radius_km=radii["outer_radius_km"] + extra * radii["fixed_spacing_km"],
                 fixed_spacing_km=radii["fixed_spacing_km"],
+                **({"seam_finish": finish} if finish else {}),
                 progress=lambda row: print(json.dumps(row), flush=True))
             break
         except ValueError as error:
@@ -372,7 +420,8 @@ def build_zone_mesh(case: dict[str, Any], prev: str, name: str, lat: float, lon:
     new_spec = member_spec(case, name, float(lat), float(lon))
     (folder / f"{name}.spec.json").write_text(json.dumps(new_spec, indent=2) + "\n")
     zone = case.get("moving_zone", {})
-    with Dataset(prev_grid) as grid:
+    from .netcdf_lock import NETCDF
+    with NETCDF, Dataset(prev_grid) as grid:
         centres = np.stack([np.asarray(grid.variables[k][:], dtype=np.float64) for k in ("xCell", "yCell", "zCell")], -1)
         density = np.asarray(grid.variables["meshDensity"][:], dtype=np.float64)
         cells_on_cell = np.asarray(grid.variables["cellsOnCell"][:], dtype=np.int64)
@@ -387,7 +436,9 @@ def build_zone_mesh(case: dict[str, Any], prev: str, name: str, lat: float, lon:
                 centres, density, cells_on_cell, counts, prev_spec, new_spec,
                 spacing_tolerance=float(zone.get("spacing_tolerance", 5e-3)),
                 halo_rings=rings, fixed_rings=int(zone.get("fixed_rings", 3)),
-                progress=lambda row: print(json.dumps(row), flush=True))
+                progress=lambda row: print(json.dumps(row), flush=True),
+                # the field the members were generated with: geometry 2's ramp when the block names it
+                generator=(case.get("mesh") or {}).get("generator"))
             break
         except ValueError as error:
             attempts.append(dict(halo_rings=rings, refusal=str(error)))
@@ -420,25 +471,78 @@ def _tool_env(threads: int | None, tile_workers: int | None) -> dict[str, str]:
     return env
 
 
+#: A corridor's opt-in finish (``mesh.corridor.seam_finish``): frame and template are built with these words (the
+#: geometry-1 stepped field and its rings, geometry 2's acute finish) and the stitch runs the acute finish on its
+#: seam (:func:`woof.hex.moving_zone.build_insert_member`).  Without it a corridor is built as it always was.
+CORRIDOR_ACUTE_WORDS = ("--geometry", "2", "--field", "steps")
+
+
+def corridor_seam_finish(case: dict[str, Any]) -> str | None:
+    """A corridor case's ``seam_finish`` (None or ``'acute'``)."""
+    corridor = (case.get("mesh") or {}).get("corridor")
+    finish = corridor.get("seam_finish") if isinstance(corridor, dict) else None
+    if finish not in (None, "acute"):
+        raise MovingCaseError(f"mesh.corridor.seam_finish is 'acute' or absent, not {finish!r}")
+    return finish
+
+
 def mesh_words(case: dict[str, Any]) -> list[str]:
     """The generator's words for a case's mesh block: nothing unless the block names geometry 2
-    (``moving case --geometry 2``), then the words every member and the rotation template are built with."""
-    generator = (case.get("mesh") or {}).get("generator")
-    if not generator:
+    (``moving case --geometry 2``) or a corridor opts into ``seam_finish: 'acute'``, then the words every member
+    and the rotation template (or a corridor's frame and template) are built with."""
+    mesh = case.get("mesh") or {}
+    generator = mesh.get("generator")
+    finish = corridor_seam_finish(case)
+    if not generator and not finish:
         return []
     from . import mesh_ask
 
     try:
-        asked = mesh_ask.generator_request({"generator": dict(generator)})
+        asked = mesh_ask.generator_request({"generator": dict(generator or {"geometry": 2})})
     except mesh_ask.MeshAskRefusal as error:
         raise MovingCaseError(str(error)) from error
-    if asked["geometry"] == 2 and (case.get("mesh") or {}).get("corridor"):
+    if finish:
+        if asked["geometry"] != 2 or asked["ramp_onset"]:
+            raise MovingCaseError(
+                "seam_finish 'acute' builds the corridor's frame and template with --geometry 2 --field steps (the "
+                "stepped rings kept); drop the generator block or name geometry 2 without ramp_onset")
+        return list(CORRIDOR_ACUTE_WORDS)
+    if asked["geometry"] == 2 and mesh.get("corridor"):
         raise MovingCaseError(
             "geometry 2 is not built for a corridor case: a corridor's members are stitched from cell centres "
-            "around fixed rings, and geometry 2 lays no rings.  Use geometry 1 for a corridor, or a whole-globe "
-            "moving case for geometry 2")
+            "around fixed rings, and geometry 2 lays no rings.  Use geometry 1 for a corridor, opt in with "
+            "mesh.corridor.seam_finish 'acute' (--geometry 2 --field steps, rings kept), or a whole-globe moving "
+            "case for geometry 2")
     # Each region of the block is one someone asked for; none is a halving ring to replace.
     return [*asked["words"], "--rings", "keep"] if asked["geometry"] == 2 else []
+
+
+def plan_member(case_path: Path, center: Sequence[float] | None = None, *, samples: int | None = None,
+                engine: str | Path | None = None) -> dict[str, Any]:
+    """Plan-only count of one member (the start, or the member at ``center``): writes nothing.
+
+    The cells are the generator's own dry run of the member's spec under the case's words (the count a plan
+    prints for any mesh); beside it the census of the static zones (:func:`woof.hex.mesh_ask.census`, the same
+    field the frozen-far-field members are relaxed against), so a caller can price a moving case with static
+    zones before anything is built."""
+    from . import mesh_ask
+    from .swath.sizing import dry_run
+
+    case = load_case(case_path)
+    lat, lon = (float(v) for v in (center or case["storm"]["initial_center_deg"]))
+    body = member_spec(case, "plan", lat, lon)
+    words = mesh_words(case)
+    sizing = dry_run(body, engine=engine, generator_words=words)
+    out = dict(schema="gpuwm-hex.moving-member-plan/v1", center_deg=[lat, lon], spec=body, generator_words=words,
+               predicted_cells=int(sizing["predicted_cells"]))
+    zones = (case["mesh"] or {}).get("static_zones")
+    if zones:
+        asked = mesh_ask.expand({"kind": mesh_ask.ROW_KIND, "background_km": float(case["mesh"]["background_km"]),
+                                 "zones": zones, "generator": dict(case["mesh"].get("generator") or {})})
+        # the member's whole spec counted with the static zones as the zones the census attributes columns to
+        counted = mesh_ask.census(dict(asked, spec=body), **({"samples": samples} if samples else {}))
+        out["census"] = counted
+    return out
 
 
 def generate_mesh(spec_path: Path, grid: Path, receipt: Path, log: Path, env: dict[str, str],
@@ -463,6 +567,10 @@ def prepare_member(case_path: Path, folder: Path, name: str, lat: float, lon: fl
     case = load_case(case_path)
     if rotate_from is not None and (prev or stitched or case["mesh"].get("corridor")):
         raise MovingCaseError("template rotation requires a whole global cap family, without corridor or frozen far field")
+    if rotate_from is not None and case["mesh"].get("static_zones"):
+        raise MovingCaseError(
+            "a case with static zones is not rotated: the rotation would carry the static zones with the moving "
+            "region; its members are generated (the start) or built in the frozen far field (--prev)")
     if rotate_from == name:
         raise MovingCaseError("template rotation needs a different source member")
     folder = Path(folder).expanduser().absolute()
@@ -584,10 +692,89 @@ def prepare_member(case_path: Path, folder: Path, name: str, lat: float, lon: fl
                 check_mesh_vortex(diagnosis)
             init_receipt.write_text(json.dumps(record, indent=2) + "\n")
             _stamp(folder, name, f"init {seconds:.0f}s ({_cores(env)})")
+        write_member_sources(init, stage, folder / f"{name}.grid.nc")
+        if case.get("mpas_ocean"):
+            prepare_member_ocean(case, folder, name, env=env, log=log)
         member = register_member(case, name, float(lat), float(lon), folder)
         _stamp(folder, name, "rows-done")
     log(json.dumps(member))
     return member
+
+
+#: a case's ``mpas_ocean`` block (plan M2): ``reference_grid`` (required: the moving region's geometry master,
+#: woof.hex.mpas_ocean.moving.ReferenceDepths), then the coupled ocean init builder's own options
+MPAS_OCEAN_KEYS = ("reference_grid", "cache", "bathymetry", "analysis", "vertical_grid", "ssh", "velocity")
+
+
+def member_ocean_argv(case: dict[str, Any], folder: Path, name: str) -> list[str]:
+    """The coupled ocean init builder's command for one member (``python -m woof.hex.mpas_ocean.global_init_v842``):
+    the member's mesh culled to its water, every cell's depth from the case's reference grid (one geometry
+    master for the whole family, ``min_pbc_fraction`` 0: woof.hex.mpas_ocean.moving.moving_master)."""
+    block = case["mpas_ocean"]
+    if not isinstance(block, dict):
+        raise MovingCaseError("mpas_ocean must be an object naming at least reference_grid")
+    unknown = sorted(set(block) - set(MPAS_OCEAN_KEYS))
+    if unknown:
+        raise MovingCaseError(f"mpas_ocean: unknown keys {unknown}; known: {list(MPAS_OCEAN_KEYS)}")
+    if not block.get("reference_grid"):
+        raise MovingCaseError("mpas_ocean.reference_grid is required: a moving family's members take their ocean "
+                              "depths from one reference tiling (plan M1c)")
+    argv = [sys.executable, "-m", "woof.hex.mpas_ocean.global_init_v842", "--atm-grid", str(folder / f"{name}.grid.nc"),
+            "--atm-init", str(folder / f"{name}.init.nc"), "--out-dir", str(folder), "--name", name,
+            "--moving-reference", str(_case_path(case, block["reference_grid"]))]
+    for key in ("cache", "bathymetry", "analysis"):
+        if block.get(key):
+            argv += [f"--{key}", str(_case_path(case, block[key]))]
+    for key in ("vertical_grid", "ssh", "velocity"):
+        if block.get(key):
+            argv += [f"--{key.replace('_', '-')}", str(block[key])]
+    return argv
+
+
+def prepare_member_ocean(case: dict[str, Any], folder: Path, name: str, *, env=None, log=print) -> Path:
+    """The member's coupled ocean init (``NAME.ocean.init.nc``), rebuilt when the member's init is newer."""
+    init, ocean = folder / f"{name}.init.nc", folder / f"{name}.ocean.init.nc"
+    receipt = folder / f"{name}-ocean.json"
+    argv = member_ocean_argv(case, folder, name)
+    # the build's inputs: the command and the files it names (path, size, mtime), so a changed reference grid,
+    # bathymetry, analysis or option rebuilds the member's ocean
+    inputs = [str(a) for a in argv[1:]]
+    inputs += [f"{p}:{Path(p).stat().st_size}:{Path(p).stat().st_mtime_ns}" for p in inputs
+               if p.startswith("/") and Path(p).is_file()]
+    key = hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
+    if ocean.is_file() and receipt.is_file():
+        old = json.loads(receipt.read_text())
+        if old.get("init_sha256") == _sha256(init) and old.get("inputs_sha256") == key:
+            return ocean
+    ocean.unlink(missing_ok=True)
+    seconds = _run_logged(argv, folder / "logs" / f"{name}-ocean.log", env=env)
+    if not ocean.is_file():
+        raise MovingCaseError(f"the ocean init builder wrote no {ocean} (see logs/{name}-ocean.log)")
+    receipt.write_text(json.dumps(dict(argv=[str(a) for a in argv], seconds=round(seconds, 1),
+                                       init_sha256=_sha256(init), inputs_sha256=key, ocean_sha256=_sha256(ocean)),
+                                  indent=2) + "\n")
+    _stamp(folder, name, f"ocean {seconds:.0f}s")
+    log(f"prepare: {name} coupled ocean init {ocean.name} ({seconds:.0f}s)")
+    return ocean
+
+
+def write_member_sources(init: Path, stage: dict[str, Any], grid: Path) -> Path:
+    """The record of the analysis a member's init came from, beside that init, for the gfs_v17 start
+    (:func:`woof.hex.gfs_v17_start.analysis_sources`): the staged products (the GFS pgrb2 and sfcanl) and the
+    member's own grid (the drag's orography statistics are the member mesh's own).
+
+    THE BREAKAGE THIS PREVENTS: a gfs_v17 moving case stopped at its first segment with "the gfs_v17 start needs the
+    GFS analysis this init was made from; init-source-receipt.json is absent": a member init is built from the
+    staged intermediate, and the init door's receipt (one per folder) never existed for it."""
+    from .gfs_v17_start import MEMBER_SOURCES_SUFFIX
+    path = Path(str(init) + MEMBER_SOURCES_SUFFIX)
+    record = dict(schema="gpuwm-hex.moving-member-sources/v1", source=stage.get("source"),
+                  cycle=stage.get("cycle"), products=list(stage.get("products") or []),
+                  init_argv=["--grid", str(grid)])
+    text = json.dumps(record, indent=2, default=str) + "\n"
+    if not path.is_file() or path.read_text() != text:
+        path.write_text(text)
+    return path
 
 
 def prepare_case(case_path: Path, casedir: Path, *, geog: Path | None = None, threads: int | None = None,
@@ -613,7 +800,10 @@ def prepare_case(case_path: Path, casedir: Path, *, geog: Path | None = None, th
                                         **({"words": words} if words else {}))
                 _stamp(casedir, name, f"mesh {seconds:.0f}s")
     rotate_from = None
-    if not corridor and not _near_antipode((lat, lon), TEMPLATE_CENTER):
+    if case["mesh"].get("static_zones"):
+        # A rotated template would carry the static zones away from where they were drawn.
+        log("prepare: the start member is generated: the case has static zones, which a rotation would move")
+    elif not corridor and not _near_antipode((lat, lon), TEMPLATE_CENTER):
         log("prepare: the premade rotation template")
         rotation_template(case, casedir, env=_tool_env(threads, tile_workers), log=log)
         rotate_from = TEMPLATE_NAME
@@ -710,6 +900,86 @@ def build_operator(source: Path, target: Path, out: Path) -> dict[str, Any]:
     # are retired. This is the same receipt saved inside the operator archive.
     return dict(source=str(source), target=str(target), out=str(out), seconds=time.monotonic() - began,
                 stages=stages, overlap_execution=execution, operator_receipt=weights.receipt)
+
+
+#: How far the two declared areas of one carried polygon may differ: ulps of the unit sphere (float64 epsilon times
+#: R^2). rw-mpas states its own area rounding in the same unit (every grid receipt: limits.area_decomposition_ulps 32).
+#: Measured E4 0.7.10 start -> first member (generated -> --from-centres, 98,952 same polygons): at most 3.35 ulps.
+CARRY_AREA_ULPS = 32.0
+
+
+def build_carry_operator(source: Path, target: Path, out: Path) -> dict[str, Any]:
+    """The whole-domain overlap operator of a frozen-far-field move, as the exact carry it is.
+
+    Between two frozen-far-field members every cell outside the changed zone is the same polygon in both. This
+    operator copies those cells (an overlap of a cell with itself) and overlaps only the changed zone (the zone map's
+    closed sub-problem, :class:`woof.hex.moving_zone.ZoneMap`), in the format of :func:`build_operator`, so a route that
+    takes the whole-domain remap (the MPAS suite route) reads it unchanged.
+
+    A carried polygon is the same generator with the same neighbours, and its two declared areas agree to the
+    rounding of a polygon area (:data:`CARRY_AREA_ULPS`, absolute on the unit sphere). Its weight is the donor's
+    area, so every donor column closes exactly; its row is off by that rounding alone (``carried_recipient_relative_max``),
+    which the prepared-area reconciliation of the route admits (rows to twice FP32 epsilon). Only the changed zone is
+    reconciled, to the recipient and donor tolerances (``reconciled_relative_max``).
+
+    THE BREAKAGE THIS PREVENTS (E4 proof, queue box, 10 Dec 2026, 3 km / 96 km globe with a static zone): the
+    whole-globe overlap between two frozen-far-field members of 123,000 cells, 61,396 of its components single
+    identical cells, did not reconcile ("overlap area marginals failed to converge: 1.5e-09"), the move's member was
+    unavailable and the run stopped at 2 h. And (E4 on the 0.7.10 wheel, 17 Dec 2026): the first move, from the
+    generated start (123,138 cells) to a --from-centres member (123,727), took 5,102 carried cells where 98,952 polygons
+    were the same: the rebuild renormalises every centre (34,637 moved by an ulp), so the same polygons were declared
+    up to 3.35 ulps (3.3e-9 of a 3 km cell) apart, failed a relative area test of 1e-14, and the "changed zone" was
+    118,625 of 123,727 target cells; its overlap of near-identical polygons stopped at "overlap area marginals failed
+    to converge: 3.29e-09" and the run stopped at its first move."""
+    import numpy as np
+    from scipy.sparse import csr_matrix
+
+    from .moving_remap import ConservativeMap, RECIPIENT_AREA_RTOL, DONOR_AREA_RTOL, SphericalCells
+    from .moving_zone import ZoneMap
+
+    began = time.monotonic()
+    zone = ZoneMap.build(source, target, progress=lambda row: print(json.dumps(row), file=sys.stderr, flush=True),
+                         area_ulps=CARRY_AREA_ULPS)
+    s, t = SphericalCells.read(source), SphericalCells.read(target)
+    sub = zone.zone_overlap.overlap.tocoo()
+    rows = np.concatenate((zone.carried_target, zone.zone_target[sub.row]))
+    cols = np.concatenate((zone.carried_source, zone.zone_source[sub.col]))
+    data = np.concatenate((s.area[zone.carried_source], sub.data))
+    matrix = csr_matrix((data, (rows, cols)), shape=(len(t.area), len(s.area)))
+    row_sum = np.asarray(matrix.sum(axis=1)).ravel()
+    row = abs(row_sum / t.area - 1)
+    carried_error = float(row[zone.carried_target].max()) if len(zone.carried_target) else 0.0
+    zone_error = float(row[zone.zone_target].max()) if len(zone.zone_target) else 0.0
+    column_error = float(np.max(abs(np.asarray(matrix.sum(axis=0)).ravel() / s.area - 1)))
+    ulp = np.finfo(np.float64).eps * float(s.area.sum()) / (4 * np.pi)
+    carried_ulps = (float(np.max(abs(row_sum - t.area)[zone.carried_target])) / ulp
+                    if len(zone.carried_target) else 0.0)
+    if zone_error > RECIPIENT_AREA_RTOL or column_error > DONOR_AREA_RTOL or carried_ulps > CARRY_AREA_ULPS:
+        raise MovingCaseError(f"carry operator marginals {zone_error:.3g} (changed-zone recipient), {carried_ulps:.3g} "
+                              f"ulps (carried recipient) and {column_error:.3g} (donor) exceed {RECIPIENT_AREA_RTOL:.3g}, "
+                              f"{CARRY_AREA_ULPS:g} ulps and {DONOR_AREA_RTOL:.3g}: the carried cells are not the same "
+                              "polygons in both members")
+    weights = ConservativeMap(matrix, s.area.copy(), t.area.copy(), dict(
+        method="frozen-far-field carry: identity on the cells both members share (the donor's area), closed "
+               "first-order spherical overlap on the changed zone only", order=1,
+        carried_cells=int(len(zone.carried_target)),
+        zone_target_cells=int(len(zone.zone_target)), zone_source_cells=int(len(zone.zone_source)),
+        reconciled_relative_max=max(zone_error, column_error), donor_area_relative_max=column_error,
+        carried_recipient_relative_max=carried_error, recipient_area_relative_max=max(zone_error, carried_error),
+        carried_area_ulps=CARRY_AREA_ULPS,
+        carried_area_difference_ulps_max=carried_ulps,
+        donor_area_relative_tolerance=DONOR_AREA_RTOL, recipient_area_relative_tolerance=RECIPIENT_AREA_RTOL,
+        zone_operator=zone.zone_overlap.receipt, source_sha256=s.fingerprint(), target_sha256=t.fingerprint(),
+        source_cells=len(s.area), target_cells=len(t.area), overlaps=int(matrix.nnz),
+        seconds=time.monotonic() - began))
+    tmp = Path(f"{out}.{os.getpid()}.partial.npz")
+    try:
+        weights.save(tmp)
+        tmp.replace(out)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return dict(source=str(source), target=str(target), out=str(out), seconds=time.monotonic() - began,
+                operator_receipt={k: v for k, v in weights.receipt.items() if k != "zone_operator"})
 
 
 def build_zone(source_grid, target_grid, source_static, target_static, source_init, target_init,

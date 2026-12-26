@@ -8,7 +8,9 @@ verbatim out of v8.4.2's ``mpas_ocn_diagnostics.F``) in the 'standalone' and
 package's diagnostics, the mesh's ``cellsOnCell`` and ``cellMask``, and the
 boundary layer's two scratch fields.
 
-The cases take each branch of the input fields: ISOMIP and Jenkins, the
+The cases take each branch of the input fields: ISOMIP, Jenkins and
+HollandJenkins (its log over Coriolis parameters of either sign, and zero and
+negative zero, where the log term is dropped), the
 boundary layer's neighbours weighted (with masked and missing neighbours) or
 not, a boundary layer thinner and thicker than the top layers, nested halos,
 and the land-ice attenuation coefficient. The kinetic energy beyond the
@@ -42,6 +44,7 @@ _EXTRA = (
     ("diagnostics", "landIceTracerTransferVelocities", REAL, (2, "C1")),
     ("scratch", "boundaryLayerTemperatureScratch", SCRATCH, ("C1",)),
     ("scratch", "boundaryLayerSalinityScratch", SCRATCH, ("C1",)),
+    ("mesh", "fCell", REAL, ("C1",)),
 )
 FIELDS = _diag.FIELDS + _EXTRA
 ARRAYS = tuple((pool, name) for pool, name, kind, _ in FIELDS if kind in (REAL, INT))
@@ -67,6 +70,12 @@ CASES = (
       "config_land_ice_flux_jenkins_heat_transfer_coefficient": 0.02,
       "config_land_ice_flux_jenkins_salt_transfer_coefficient": 6.0e-4,
       "config_use_frazil_ice_formation": True}, False),
+    ("standalone_hollandjenkins_neighbours", 20262204, 44, 10, True,
+     {**_LAND_ICE, "config_land_ice_flux_mode": "standalone", "config_land_ice_flux_formulation": "HollandJenkins",
+      "config_land_ice_flux_boundaryLayerNeighborWeight": 0.75}, False),
+    ("coupled_hollandjenkins_swapped", 20262205, 40, 12, False,
+     {**_LAND_ICE, "config_land_ice_flux_mode": "coupled", "config_land_ice_flux_formulation": "HollandJenkins",
+      "config_land_ice_flux_topDragCoeff": 4.0e-3, "config_land_ice_flux_rms_tidal_velocity": 0.02}, True),
 )
 
 
@@ -87,7 +96,7 @@ def make_case(name, seed, n_cells, n_levels, nested, overrides, swapped, precisi
     for pool, field, kind, fshape in _EXTRA:
         if kind == DIM or field in values:
             value = values[field]
-        elif kind == SCRATCH:
+        elif kind == SCRATCH or field == "fCell":
             value = None
         else:
             value = (-1.0e3 + 2.0e3 * rs.random_sample(_stream.shape(case, fshape))).astype(real)
@@ -95,6 +104,12 @@ def make_case(name, seed, n_cells, n_levels, nested, overrides, swapped, precisi
     # the kinetic energy the loops do not reach feeds the top drag's square root
     ke = pools["diagnostics"]["kineticEnergyCell"]
     pools["diagnostics"]["kineticEnergyCell"] = rs.random_sample(ke.shape).astype(real)
+    # drawn last, so the earlier cases' words do not move: polar to equatorial
+    # Coriolis parameters, a tenth zero and a twentieth negative zero
+    f_cell = -1.45e-4 + 2.9e-4 * rs.random_sample(nc + 1)
+    f_cell[rs.random_sample(nc + 1) < 0.1] = 0.0
+    f_cell[rs.random_sample(nc + 1) < 0.05] = -0.0
+    pools["mesh"]["fCell"] = f_cell.astype(real)
     return case
 
 

@@ -9,13 +9,27 @@ equation of state) with gfortran -O0 -ffp-contract=off at RKIND 4 and 8. The
 stream is :mod:`woof.verify.mpas_ocean_stream`'s; a field's time level 2 is
 ``NAME@2``.
 
-The cases take every branch: ISOMIP and Jenkins in 'standalone' (cells under
+The cases take every branch: ISOMIP, Jenkins and HollandJenkins in 'standalone' (cells under
 land ice and open, the interface salinity at its floor, an ocean salinity at
 or below zero, pressures below the cavity's reference pressure, halo cells
 beyond ``nCellsSolve`` the builder leaves alone, the var_arrays' indices
 swapped), 'coupled' (the coupler's fluxes added, the effective density with
 masked and missing neighbours) and 'pressure_only' (nothing written). Every
 output starts from noise, so a word a routine does not write is checked too.
+
+``config_land_ice_flux_useHollandJenkinsAdvDiff`` (Jenkins and
+HollandJenkins) runs ``compute_HJ99_melt_fluxes`` and the freezing solution
+where it freezes. v8.4.2 itself cannot run it: ``build_arrays`` asks the
+scratch pool for ``freezeFreshwaterFluxScratch``, ``freezeHeatFluxScratch``
+and ``freezeIceHeatFluxScratch``, which its Registry declares as
+``freeze{ThicknessFlux,TemperatureFlux,IceTemperatureFlux}Scratch``, and
+dereferences the null fields. The stream carries the five scratch fields
+under the names the code reads, so the verbatim routines' arithmetic is the
+reference for the port's correction ``woof_land_ice_hj99_advdiff = 'run'``
+(:func:`run_gpu` names it on those cases). Their boundary-layer salinities
+under land ice are positive (at or below zero, compute_HJ99_melt_fluxes logs
+MPAS_LOG_CRIT and stops), and the boundary layers range from supercooled to
+warm, so both the melting and the freezing solutions are taken.
 """
 from __future__ import annotations
 
@@ -60,11 +74,19 @@ FIELDS = (
     ("forcing", "surfaceStressMagnitude", REAL, ("C1",)),
     ("tracersSurfaceFlux", "activeTracersSurfaceFlux", REAL, ("T", "C1")),
     ("scratch", "effectiveDensityScratch", SCRATCH, ("C1",)),
+    ("forcing", "landIceSurfaceTemperature", REAL, ("C1",)),
+    # compute_HJ99_melt_fluxes' freezing solution, under the names build_arrays reads
+    ("scratch", "freezeInterfaceSalinityScratch", SCRATCH, ("C1",)),
+    ("scratch", "freezeInterfaceTemperatureScratch", SCRATCH, ("C1",)),
+    ("scratch", "freezeFreshwaterFluxScratch", SCRATCH, ("C1",)),
+    ("scratch", "freezeHeatFluxScratch", SCRATCH, ("C1",)),
+    ("scratch", "freezeIceHeatFluxScratch", SCRATCH, ("C1",)),
 )
 #: the package each field belongs to (Registry.xml): landIceFluxesPKG, landIceCouplingPKG
 _FLUXES = {"accumulatedLandIceMass", "accumulatedLandIceHeat", "landIceBoundaryLayerTracers",
            "landIceTracerTransferVelocities", "landIceFrictionVelocity", "topDrag", "topDragMagnitude",
-           "landIceInterfaceTracers", "landIceFreshwaterFlux", "landIceHeatFlux", "heatFluxToLandIce"}
+           "landIceInterfaceTracers", "landIceFreshwaterFlux", "landIceHeatFlux", "heatFluxToLandIce",
+           "landIceSurfaceTemperature"}
 _COUPLING = {"effectiveDensityInLandIce"}
 #: Registry.xml defaults (v8.4.2) of the land-ice and equation-of-state configs
 BASE_CONFIG = {
@@ -79,6 +101,8 @@ BASE_CONFIG = {
     "config_land_ice_flux_jenkins_salt_transfer_coefficient": 3.1e-4,
 }
 _CAVITY = {"config_land_ice_cavity_freezing_temperature_reference_pressure": 1.0e6}
+_HJ = {"config_land_ice_flux_formulation": "HollandJenkins"}
+_ADVDIFF = {"config_land_ice_flux_useHollandJenkinsAdvDiff": True}
 #: (name, seed, nCells, nTracers, cells solved (nCellsSolve), swapped indices, dt, overrides)
 CASES = (
     ("standalone_isomip", 20262101, 40, 2, 40, False, 600.0, {"config_land_ice_flux_formulation": "ISOMIP"}),
@@ -92,7 +116,19 @@ CASES = (
         "config_density0": 1030.0}),
     ("coupled", 20262105, 42, 2, 42, False, 600.0, {"config_land_ice_flux_mode": "coupled"}),
     ("pressure_only", 20262106, 30, 2, 30, False, 600.0, {"config_land_ice_flux_mode": "pressure_only"}),
+    ("standalone_hollandjenkins", 20262107, 46, 2, 46, False, 600.0, _HJ),
+    ("standalone_jenkins_advdiff", 20262108, 50, 3, 50, False, 300.0, _ADVDIFF),
+    ("standalone_hollandjenkins_advdiff_halo_configured", 20262109, 44, 2, 30, True, 900.0, {
+        **_CAVITY, **_HJ, **_ADVDIFF, "config_density0": 1027.5, "config_land_ice_flux_cp_ice": 2.1e3}),
 )
+#: the correction the port needs to run the advection-diffusion fluxes (v8.4.2 cannot)
+ADVDIFF_CORRECTION = {"woof_land_ice_hj99_advdiff": "run"}
+
+
+def advdiff(case: dict) -> bool:
+    """Whether ``case`` runs compute_HJ99_melt_fluxes."""
+    from woof.hex.mpas_ocean import land_ice_v842
+    return land_ice_v842.advdiff_on(case["config"])
 
 
 def present(case: dict, name: str) -> bool:
@@ -167,6 +203,15 @@ def make_case(name, seed, n_cells, n_tracers, solved, swapped, dt, overrides, pr
             value = np.asarray(value).astype(real)
         pools.setdefault(pool, {})[field] = value
     case["pools"] = pools
+    if advdiff(case):
+        # drawn after every other field, so the other cases' words do not move:
+        # positive salinities (compute_HJ99_melt_fluxes stops at or below zero)
+        # and an ice surface from -30 to -2 C
+        tracers = pools["diagnostics"]["landIceBoundaryLayerTracers"]
+        salt = tracers[:, isl - 1]
+        fresh = salt <= 0.0
+        salt[fresh] = uniform(0.05, 0.5, int(fresh.sum())).astype(real)
+        pools["forcing"]["landIceSurfaceTemperature"] = uniform(-30.0, -2.0, nc + 1).astype(real)
     return case
 
 
@@ -200,7 +245,7 @@ def run_gpu(case: dict) -> dict[str, np.ndarray]:
 
     dev = _stream.on_device(FIELDS, case)
     m, f, d = dev["mesh"], dev["forcing"], dev["diagnostics"]
-    config = case["config"]
+    config = dict(case["config"], **ADVDIFF_CORRECTION) if advdiff(case) else case["config"]
     nc, ne = int(m["nCells"]), int(m["nEdges"])
     li.build_arrays(dt=case["dt"], mesh=m, state=dev["state"], diagnostics=d, forcing=f, configs=config)
     li.thick_tend(forcing=f, surface_thickness_flux=f["surfaceThicknessFlux"], n_cells=nc, configs=config)

@@ -88,6 +88,9 @@ def _digest_without_the_adaptive_config_keys(
                 # WRF 4.8.1's MU relaxation generation, echoed on a
                 # specified or nested domain at 'wrf_481'.
                 "mu_relax_generation",
+                # FQ22's ice a Kessler nest leaves its parent, echoed on a
+                # moist nest with mp_physics = 1.
+                "nest_keeps_parent_ice",
                 # WRF 4.8.1's diffusion generation, echoed under diff_opt
                 # = 1 or km_opt = 5 at 'wrf_481'.
                 "diffusion_generation",

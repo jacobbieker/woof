@@ -128,6 +128,32 @@ def test_rrtmg_legacy_coerces_p_top_the_same_way(numpy_shim):
     assert "float(p_top)" in source
 
 
+def test_rrtmgp_captured_graph_buffers_classify_cleanly(numpy_shim, monkeypatch):
+    """RTE+RRTMGP keeps its bounded columns between captured radiation calls.
+
+    Breakage this prevents: the buffers (since 7 Dec 2026) were in no list, so
+    a run that replays a captured radiation step stopped with
+    RestartManifestError at its first checkpoint walk.  Only the GPU script
+    gate ``tilestream.test_gate`` reached it.  The constructor loads packaged
+    tables, so the adapter here is bare and only the buffers are made.
+    """
+    from woof.core import rrtm_lw
+    from woof.core.rrtmgp import RRTMGPRadiation
+    from woof.io import restart
+
+    monkeypatch.setattr(rrtm_lw, "_stream_is_capturing", lambda _cp: True)
+    adapter = object.__new__(RRTMGPRadiation)
+    adapter.latitude_deg, adapter.longitude_deg = _grids()
+    column = np.ones((5, 7), np.float32)
+    made = adapter._gas_bound_out("play", column, column)
+    assert [a.shape for a in made] == [(5, 7), (5, 7)]
+    _walk(adapter)
+    monkeypatch.setattr(restart, "RADIATION_CALLABLE_CONTAINERS",
+                        restart.RADIATION_CALLABLE_CONTAINERS - {"_gas_bound_buffers"})
+    with pytest.raises(restart.RestartManifestError, match="_gas_bound_buffers"):
+        _walk(adapter)
+
+
 def test_every_registered_radiation_callable_is_walked_here():
     """The registry of this suite: initialize_physics' dispatch, verbatim.
 
@@ -151,7 +177,8 @@ def test_every_registered_radiation_callable_is_walked_here():
         "RRTMGPRadiation": (
             "constructor loads packaged k-distributions; its containers "
             "are classified by name (lw_tables/sw_tables/...) and "
-            "exercised by every RTE+RRTMGP run's digest"),
+            "exercised by every RTE+RRTMGP run's digest; its captured-graph "
+            "buffers are walked above"),
         "DudhiaShortwaveRadiation": "walked above",
         "RRTMDudhiaRadiation": "walked above",
         "RRTMLongwaveRadiation": "walked above",

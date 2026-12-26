@@ -368,12 +368,27 @@ def attach_wind_farm(cfg, shape, **kwargs):
     return WindFarm(cfg, shape, prepared=(data, digest), **kwargs), receipt
 
 
-def attach_voronoi_wind_farm(cfg, *, latitude, longitude, area, z_interface):
+def attach_voronoi_wind_farm(cfg, *, latitude, longitude, area, z_interface, placement=None, crop=None):
     """Map geographic turbines to spherical Voronoi cells, once on the GPU.
 
     Coordinates are radians, area is square metres, and interfaces have
     shape (level + 1, cell). Cell area supplies density for the same Fitch
     kernel used by rectangular domains.
+
+    ``placement`` (a :class:`woof.windfarm.cells.CellPlacement` of the same
+    cells) places the turbines on the host by that module's rule instead:
+    the nearest cell centre in binary64, a turbine outside the mesh or in a
+    column that is not interior refused by name.  A limited-area mesh needs
+    it (a turbine beyond the cut would otherwise land on the nearest edge
+    cell); without it every cell is a candidate, as on the closed globe.
+
+    ``crop`` (a dict, with ``placement`` only) crops the table to that
+    placement first, for an inventory rather than a table the user trimmed:
+    the turbines :func:`woof.windfarm.cells.place_on_cells` would refuse
+    (beyond the mesh, or in a column that is not interior) are dropped, as
+    the WRF route keeps a domain's interior turbines of an inventory, and the
+    dict receives :func:`woof.windfarm.cells.crop_to_cells`'s counts.  None
+    is returned when none is kept.
     """
     from types import SimpleNamespace
     data, digest = read_table(cfg.wind_farm_table, "fitch", windfarm_ij=getattr(cfg, "windfarm_ij", 0))
@@ -388,11 +403,29 @@ def attach_voronoi_wind_farm(cfg, *, latitude, longitude, area, z_interface):
     nc = lat.size
     if lon.size != nc or area.size != nc or not bool(cp.all(cp.isfinite(area) & (area > 0))):
         raise ValueError("Voronoi cell areas must be finite and positive for turbine density")
-    ll = cp.asarray([[row["latitude"], row["longitude"]] for row in rows], dtype=cp.float32)
-    indices = cp.empty(len(rows), dtype=cp.int32)
-    get_kernel("wind_farm", "wind_locate_cells")(((len(rows)+127)//128,), (128,),
-        (np.int32(len(rows)), np.int32(nc), ll, lat, lon, indices))
-    mapped = [dict(row, grid_x=int(index), grid_y=0) for row, index in zip(rows, cp.asnumpy(indices))]
+    if crop is not None and placement is None:
+        raise ValueError("an inventory crop needs the cells' placement (a limited-area mesh's interior)")
+    if placement is None:
+        ll = cp.asarray([[row["latitude"], row["longitude"]] for row in rows], dtype=cp.float32)
+        indices = cp.empty(len(rows), dtype=cp.int32)
+        get_kernel("wind_farm", "wind_locate_cells")(((len(rows)+127)//128,), (128,),
+            (np.int32(len(rows)), np.int32(nc), ll, lat, lon, indices))
+        indices = cp.asnumpy(indices)
+    else:
+        from woof.windfarm.cells import crop_to_cells, place_on_cells
+        if placement.interior.size != nc:
+            raise ValueError(f"the turbine placement carries {placement.interior.size} cells against {nc}")
+        if crop is not None:
+            keep, counts = crop_to_cells(placement, [row["latitude"] for row in rows],
+                                         [row["longitude"] for row in rows])
+            crop.update(counts)
+            rows = [row for row, kept in zip(rows, keep) if kept]
+            if not rows:
+                return None
+        indices = place_on_cells(placement, [row["latitude"] for row in rows],
+                                 [row["longitude"] for row in rows],
+                                 [row.get("id", n) for n, row in enumerate(rows)], what="--wind-farms turbines")
+    mapped = [dict(row, grid_x=int(index), grid_y=0) for row, index in zip(rows, indices)]
     local = SimpleNamespace(wind_farm_scheme="fitch", wind_farm_table=cfg.wind_farm_table,
                             windfarm_tke_factor=getattr(cfg, "windfarm_tke_factor", .25),
                             dx=1., dy=1., dt=cfg.dt)

@@ -144,7 +144,8 @@ def tracer_advection_tend(*, tracers, normal_thickness_flux, w, layer_thickness,
     coef, rdt = real(coef), real(dt)
     me = mesh["edgesOnCell"].shape[1]
     na = mesh["advCoefs"].shape[1]
-    budgets = bool(configs.get("config_compute_active_tracer_budgets", False))
+    # the budgets are the active tracers' (another group passes none)
+    budgets = bool(configs.get("config_compute_active_tracer_budgets", False)) and horizontal_budget is not None
     i32 = np.int32
     m = mesh
     # the vertical pass: a thread per (cell, level) under a warp's column lanes

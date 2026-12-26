@@ -134,8 +134,20 @@ def test_regional_forwards_the_card_flags_to_the_forecast(tmp_path):
     assert samehost_argv(args) == []
 
 
-def test_the_fork_static_reads_era5_deep_soil_by_default(tmp_path):
+def test_the_fork_static_reads_era5_deep_soil_by_default(tmp_path, monkeypatch):
     from woof.hex.mpasphys.rrfs import cold_start_rrfs as cs
+    geog_assets = pytest.importorskip("woof.geog_assets")
+    # Since render-anywhere item 2 the static job fetches a fork-static dataset the root lacks before it refuses.
+    # THE BREAKAGE: with the real fetch in place this CPU test downloaded the 459 MB ERA5 soil source and built the
+    # dataset, so the refusal below never came ("DID NOT RAISE RrfsInitError"). The fetch is stood in for: one that
+    # fails pins the refusal, and one that stages the dataset pins that the job then proceeds.
+    asked = []
+
+    def unreachable(**given):
+        asked.append(given["datasets"])
+        raise geog_assets.GeogFetchError("no network in this test")
+
+    monkeypatch.setattr(geog_assets, "fetch_geog", unreachable)
     _, row = cs.producer_for_suite("hrrrv5")
     geog = tmp_path / "geog"
     for name in {*row["static"]["geog"].values(), "soiltemp_1deg"}:
@@ -148,13 +160,24 @@ def test_the_fork_static_reads_era5_deep_soil_by_default(tmp_path):
     choice, chosen = cs.deep_soil_choice(row)
     assert choice == "era5" and "warmer" in chosen["about"] and "licence" in chosen
     assert "licence_hold" in cs.deep_soil_choice(row, "islscp-i")[1]
+    assert asked == []
     (geog / "soiltemp_era5_1deg").rmdir()
     with pytest.raises(cs.RrfsInitError, match="soiltemp_era5_1deg"):
         cs.static_job(row, grid=tmp_path / "g.nc", geog=geog, out=tmp_path / "s.nc", valid_time="t")
+    assert asked == [("soiltemp_era5_1deg",)]
+
+    def stages(**given):
+        for name in given["datasets"]:
+            (given["root"] / name).mkdir(parents=True)
+        return 0
+
+    monkeypatch.setattr(geog_assets, "fetch_geog", stages)
+    job = cs.static_job(row, grid=tmp_path / "g.nc", geog=geog, out=tmp_path / "s.nc", valid_time="t")
+    assert job["config"]["geog"]["soil_temperature"] == str(geog / "soiltemp_era5_1deg")
 
 
 def test_the_fork_static_gives_a_sub_kilometre_cell_a_terrain_sample(tmp_path):
-    """hrrrv5 at 937.5 m (WOOF run_c117e774c73a40c7, 2026-10-31): at the recipe's supersample_30s of 1, 1,134 of 14,875
+    """hrrrv5 at 937.5 m (a recorded run, 2026-10-31): at the recipe's supersample_30s of 1, 1,134 of 14,875
     cells narrower than a 30-arc-second pixel had terrain 0/0, smoothing spread the NaN, and the init stopped on "4367 of
     8424 land cells with a soil temperature of 0 K". The init passes the hex static's own factor for the mesh."""
     import inspect
@@ -165,8 +188,15 @@ def test_the_fork_static_gives_a_sub_kilometre_cell_a_terrain_sample(tmp_path):
         (geog / name).mkdir(parents=True, exist_ok=True)
     (geog / "soiltemp_era5_1deg").mkdir(exist_ok=True)
     kw = dict(grid=tmp_path / "g.nc", geog=geog, out=tmp_path / "s.nc", valid_time="t")
-    assert cs.static_job(row, **kw)["config"]["supersample_30s"] == row["static"]["supersample_30s"] == 1
-    assert cs.static_job(row, supersample_30s=2, **kw)["config"]["supersample_30s"] == 2
+    regular = cs.static_job(row, **kw)["config"]
+    assert regular["supersample_30s"] == row["static"]["supersample_30s"] == 1
+    assert regular["supersample_landuse"] == row["static"]["supersample_landuse"] == 1
+    kilometre = cs.static_job(row, supersample_30s=2, **kw)["config"]
+    assert kilometre["supersample_30s"] == 2
+    assert kilometre["supersample_landuse"] == 1
+    quarter_kilometre = cs.static_job(row, supersample_30s=7, **kw)["config"]
+    assert quarter_kilometre["supersample_30s"] == 7
+    assert quarter_kilometre["supersample_landuse"] == 4
     assert "supersample_30s=thirty_second_supersample(grid)" in inspect.getsource(cs.run_rrfs_init)
 
 

@@ -34,6 +34,8 @@ RRFS_AUTHORITY_NONCLAIMS = ('strict fork whole forecast', 'default G1/G2 trial m
 
 class CudaRRFSDycoreDriver(CudaDryDycoreDriver):
     """Fork mpas_atm_time_integration.F:1928-7759 at 1d6e370e."""
+    #: Set by the output diagnostics for a step whose output writes the PV budget (ForkOutputDiagnostics.prepare_step).
+    euler_output_callback = None
     # MPAS-Model-rrfs/src/core_atmosphere/dynamics/mpas_atm_time_integration.F:1928-7759 at 1d6e370e.
     def __init__(self,*args,**kwargs):
         cache=kwargs.get('kernel_cache')
@@ -568,6 +570,15 @@ class CudaRRFSDycoreDriver(CudaDryDycoreDriver):
                     kernel_cache=self.cache)
         if self.mixing_config_v841 is not None:
             self._rrfs_kdiff = saved_mixing_kdiff
+        if self.euler_output_callback is not None:
+            # The tend pool's u_euler/w_euler/theta_euler as native holds them after the step: this substep's
+            # rk_step==1 words (complete here; the RK stages only read them), the last substep's winning. The PV
+            # budget output reads them (mpas_pv_diagnostics.F:1521-1535,1610-1619). Copies, taken only on a step
+            # whose output writes a budget field; no dynamics word changes.
+            self.euler_output_callback(u_euler=cp.array(saved_euler_ru, copy=True),
+                                       w_euler=cp.array(saved_euler_rw, copy=True),
+                                       theta_euler=None if saved_euler_theta is None
+                                       else cp.array(saved_euler_theta, copy=True))
         final_flux_u = None
         final_flux_w = None
 
@@ -729,14 +740,18 @@ class CudaRRFSDycoreDriver(CudaDryDycoreDriver):
             # Only cached_v survives this stage's diagnostic solve inputs.
             self._rrfs_scalar_rho_edge=diagnostics.h_edge
             diagnostics = None
+            from .cuda_regional_forecast_v841 import fast_regional_acoustic_enabled
+
+            use_prepared_reference = fast_regional_acoustic_enabled(self)
             for small_step in range(1, stage.acoustic_steps + 1):
                 # native mpas_atm_time_integration.F:3959 / :3968 -- the damping
                 # reference is zeroed on the first sub-step and otherwise holds
                 # rtheta_pp as it stood BEFORE this sub-step's advance.
-                rtheta_pp_old = self.horizontal.capture_rtheta_pp_old(
-                    acoustic.rtheta_pp,
-                    small_step=small_step,
-                )
+                if not use_prepared_reference:
+                    rtheta_pp_old = self.horizontal.capture_rtheta_pp_old(
+                        acoustic.rtheta_pp,
+                        small_step=small_step,
+                    )
                 acoustic = advance_acoustic_step_cuda_rrfs(
                     self.atmosphere.mesh,acoustic,forcing,coefficients,
                     context=self.v841_context,dts=stage.acoustic_timestep,
@@ -746,7 +761,10 @@ class CudaRRFSDycoreDriver(CudaDryDycoreDriver):
                     cell_solve_count=None if self.regional_v841 is None else self.regional_v841.n_cells_solve,
                     spec_zone_mask_cell=None if self.regional_v841 is None else self.regional_v841.spec_zone_mask_cell,
                     spec_zone_mask_edge=None if self.regional_v841 is None else self.regional_v841.spec_zone_mask_edge,
-                    in_place=True,kernel_cache=self.cache)
+                    in_place=True,kernel_cache=self.cache,
+                    fused_column=use_prepared_reference)
+                if use_prepared_reference:
+                    rtheta_pp_old = acoustic.rtheta_pp_old
                 interior_mask = getattr(self.halo_exchanger_v841, "interior_edge_mask", None)
                 if self.halo_exchanger_v841 is not None:
                     # Round C: between the advance and the damping, because the
@@ -1125,12 +1143,16 @@ class CudaRRFSDycoreDriver(CudaDryDycoreDriver):
         rrfs_scalar_source = (cp.zeros_like(outer_saved.scalars) if physics_tendencies is None
                               else cp.array(physics_tendencies.scalars,copy=True))
         scalar_stage_timesteps = None
+        gf_rate_arrays = None
         if (
             self.config.config_scalar_advection
             and self.config.config_split_dynamics_transport
             and current.scalars.shape[0] > 0
         ):
             scalar_stage = cp.array(outer_saved.scalars, copy=True)
+            budget = getattr(getattr(physics_post_transport_callback, "__self__", None), "budget", None)
+            if budget is not None:
+                budget.transport_start(outer_saved, current, split_flux_u, self.regional_v841)
             for stage in scalar_schedule.stages:
                 if self.halo_exchanger_v841 is not None:
                     # Round D: the six-species stage block becomes owner truth
@@ -1185,6 +1207,8 @@ class CudaRRFSDycoreDriver(CudaDryDycoreDriver):
                                {"scalar_tendency": physics_tendencies.scalars}),
                         )
                         scalar_stage = transported.scalars
+                        if budget is not None:
+                            budget.snapshot("preadjust", current, scalar_stage)
                         self.regional_v841.bdy_adjust_scalars(scalar_stage, stage.stage)
                         self._validate_finite_scalars_v841(scalar_stage, validation_flag)
                         continue
@@ -1215,6 +1239,8 @@ class CudaRRFSDycoreDriver(CudaDryDycoreDriver):
                         scalar_tendency=rrfs_scalar_source,
                     )
                     scalar_stage=scalar_result.scalars
+                    if budget is not None and stage.stage == 3:
+                        budget.snapshot("preadjust", current, scalar_stage)
                     self.regional_v841.bdy_adjust_scalars(
                         scalar_stage, stage.stage
                     )
@@ -1261,11 +1287,22 @@ class CudaRRFSDycoreDriver(CudaDryDycoreDriver):
                 # into held tendencies whose ring-1 values owned cut edges
                 # consume -- the measured step-12 divergence of the first
                 # cross-node run.
+                if budget is not None:
+                    budget.snapshot("prehalo", current, scalar_stage)
                 self.halo_exchanger_v841.round_transport(scalar_stage)
             current.scalars = scalar_stage
             scalar_stage_timesteps = tuple(
                 stage.large_timestep for stage in scalar_schedule.stages
             )
+            if full_physics:
+                from .moisture_forcing_v841 import transport_rates
+
+                gf_rate_arrays = transport_rates(
+                    self, outer=outer_saved, transported=scalar_stage, theta_m=carried.theta_m,
+                    # The regional limited stage applies the physics source without the mixing added above.
+                    source=(rrfs_scalar_source if self.regional_v841 is None or physics_tendencies is None
+                            else physics_tendencies.scalars),
+                    modified_theta_rate=final_modified_theta_dynamics_rate, dt=outer_dt, flag=column_flag)
         if physics_post_transport_callback is not None:
             # Fork atm_srk3:1597–1687: transported scalars and dynamics heating
             # enter the provider's rate conversion, clamp, and microphysics, then
@@ -1295,8 +1332,7 @@ class CudaRRFSDycoreDriver(CudaDryDycoreDriver):
             )
             self.regional_v841.advance_clock(outer_dt)
 
-        gf_rate_arrays = None
-        if full_physics:
+        if full_physics and gf_rate_arrays is None:
             if final_modified_theta_dynamics_rate is None:
                 raise RuntimeError(
                     "full-physics split loop did not capture final RK dynamics heating"

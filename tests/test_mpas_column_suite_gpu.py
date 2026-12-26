@@ -88,7 +88,7 @@ def _statics(ncol=NCOL, seed=1):
     }
 
 
-def _seam(ncol=NCOL, columns=None, drag="gsl", pbl="mynn", sfclay="mynn"):
+def _seam(ncol=NCOL, columns=None, drag="gsl", pbl="mynn", sfclay="mynn", dx=None):
     statics = _statics(NCOL)
     sel = slice(None) if columns is None else columns
     oro = ({k: v[sel] for k, v in statics["orographic_statistics"].items()}
@@ -113,7 +113,7 @@ def _seam(ncol=NCOL, columns=None, drag="gsl", pbl="mynn", sfclay="mynn"):
         snow_depth=np.zeros(ncol, np.float32),
         soil_temperature=statics["soil_temperature"][:, sel],
         soil_moisture=statics["soil_moisture"][:, sel],
-        fractional_seaice=1, orographic_statistics=oro)
+        fractional_seaice=1, orographic_statistics=oro, dx_column_m=dx)
 
 
 def _phase1_inputs(inputs):
@@ -164,6 +164,24 @@ def test_the_drag_reaches_the_momentum_rates():
     assert not np.array_equal(with_drag["du"], without["du"])
     # Heat and moisture are the PBL's alone on the first call.
     np.testing.assert_array_equal(with_drag["dqv"], without["dqv"])
+
+
+def test_the_drag_reads_each_cells_spacing_where_cells_differ(monkeypatch):
+    from woof.core import terrain_drag
+    launch, seen = terrain_drag.launch_gwdo_gsl, []
+
+    def record(*args, **kwargs):
+        seen.append(kwargs["dx"])
+        return launch(*args, **kwargs)
+
+    monkeypatch.setattr(terrain_drag, "launch_gwdo_gsl", record)
+    graded = np.linspace(3000.0, 24000.0, NCOL).astype(np.float32)
+    seam = _seam(dx=graded)
+    assert seam.drag_spacing == "per cell"
+    _run(seam, _profile(), 1)
+    np.testing.assert_array_equal(cp.asnumpy(seen[-1]).ravel(), graded)
+    _run(_seam(dx=np.full(NCOL, 12000.0, np.float32)), _profile(), 1)
+    assert seen[-1] == 12000.0
 
 
 def test_phase1_leaves_every_input_byte_identical():

@@ -7,7 +7,8 @@
 INPUT_DIR holds make_inputs.py's sets, OUT_DIR build.sh's outputs.  For each
 set it runs the production launcher (woof.core.terrain_drag.launch_gwdo)
 twice: ``gwdo_version="wrf_480"`` over every case against the WRF v4.8.0
-referee's words, and ``"wrf_471"`` (the frozen kernel) over the distinct
+referee's words (and ``"wrf_481"`` against OUT_DIR/out481 when
+build481.sh wrote it), and ``"wrf_471"`` (the frozen kernel) over the distinct
 (dx, dt) cases against the WRF v4.7.1 referee's words.  It prints one JSON
 document with, per field, the words compared and the words that are not
 bit-identical, and times the two kernels on the largest set.  Set
@@ -84,7 +85,7 @@ def _time(inputs, version, repeat=20):
     du = lev(inputs["rublten0"])
     dv = lev(inputs["rvblten0"])
     extra = {}
-    if version == "wrf_480":
+    if version != "wrf_471":
         extra = dict(omax=row(inputs["elvmax"]), dx_factor=2.0,
                      if_nonhyd=True)
     times = []
@@ -116,7 +117,7 @@ def main() -> int:
               "nvrtc": ".".join(map(str, cp.cuda.nvrtc.getVersion())),
               "sets": {}}
     exact = True
-    words = {"wrf_480": [0, 0], "wrf_471": [0, 0]}
+    words = {"wrf_481": [0, 0], "wrf_480": [0, 0], "wrf_471": [0, 0]}
     largest = None
     for f in sorted(args.input_dir.glob("gwdo-kim480-inputs-*.npz")):
         name = f.stem.replace("gwdo-kim480-inputs-", "")
@@ -129,10 +130,14 @@ def main() -> int:
         nz, ncol = inputs["u"].shape
         row = {"columns": ncol, "levels": nz}
         for version, ref, ncase in (
+                ("wrf_481", f"out481/gwdo-kim480-wrf481-{name}.bin",
+                 len(inputs["dx"])),
                 ("wrf_480", f"gwdo-kim480-wrf480-{name}.bin",
                  len(inputs["dx"])),
                 ("wrf_471", f"gwdo-kim471-wrf471-{name}.bin",
                  len(go.distinct_dx_dt(inputs)[0]))):
+            if not (args.out_dir / ref).exists() and version == "wrf_481":
+                continue    # build481.sh not run into this OUT_DIR
             wrf = go.read_outputs_bin(args.out_dir / ref, nz, ncol, ncase)
             got = go.run_gpu(inputs, gwdo_version=version)
             table = go.compare(got, wrf, inputs["regime"])
@@ -172,7 +177,8 @@ def main() -> int:
             "set": name, "columns": int(inputs["u"].shape[1]),
             "levels": int(inputs["u"].shape[0]),
             "wrf_471": _time(inputs, "wrf_471"),
-            "wrf_480": _time(inputs, "wrf_480")}
+            "wrf_480": _time(inputs, "wrf_480"),
+            "wrf_481": _time(inputs, "wrf_481")}
     report["words"] = {k: {"compared": v[0], "not_bit_identical": v[1]}
                        for k, v in words.items()}
     report["bitwise_everywhere"] = bool(exact)

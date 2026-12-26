@@ -52,7 +52,7 @@ def _spectrum_file(path):
 def _run(overrides):
     from woof.core.chem_context import chem_processes
     from woof.core.chem_driver import _cold_start, chem_step
-    raw = {"schema": "gpuwm-hex.chemistry/v1", "wrf_chem": {"chem_sets": "radm2"}}
+    raw = {"schema": "gpuwm-hex.chemistry/v1", "wrf_chem": {"chem_sets": "radm2", "chem_conv_tr": 0}}
     seam = base._seam()
     seam._cfg = replace(seam._cfg, **overrides)
     inputs = base._profile()

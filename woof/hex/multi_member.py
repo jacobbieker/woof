@@ -359,10 +359,14 @@ def shared_device_tables(*, containers=None):
 
 @contextmanager
 def serial_netcdf():
-    """Hold one lock across each Dataset lifetime, including fallback writes."""
+    """Hold one lock across each Dataset lifetime, including fallback writes: the process's own (netcdf_lock.NETCDF).
+
+    THE BREAKAGE THIS PREVENTS: a lock of its own kept the members from each other and not from a thread that holds
+    NETCDF, so a member's open could still run inside HDF5 beside one; and a member holding this lock that then took
+    NETCDF, beside a thread that held NETCDF and opened a file, would have waited for it for ever."""
     import netCDF4
     import cftime
-    lock = threading.RLock()
+    from .netcdf_lock import NETCDF as lock
     changes = []
     replacements = {}
 
@@ -378,6 +382,11 @@ def serial_netcdf():
 
         def __getattr__(self, name):
             return getattr(self.raw, name)
+
+        # Python looks up ds[name] on the class, never through __getattr__, so a Dataset
+        # opened without 'with' (the gfs_v17 aerosol reader) needs this.
+        def __getitem__(self, key):
+            return self.raw[key]
 
         def __enter__(self):
             return self.raw
@@ -429,6 +438,35 @@ def serial_netcdf():
             setattr(module, name, original)
 
 
+def member_start(run_id, request):
+    """A roster member's start, completed by the function the one-member forecast door completes its start with
+    (``prepare_forecast_init``), which alone decides whether anything is missing.  A start that needs nothing is used as
+    it is, and the request is returned unchanged.
+
+    THE BREAKAGE THIS PREVENTS: the roster took each member straight from its raw start and had its own list of suites to
+    prepare, which fell behind the one-member door three times.  4 Dec 2026: no gfs_v17 member had its gfs_v17 start
+    (``global --source gefs --members 0-1`` at 60 km).  12 Dec 2026: rrfs_v2_dev members started from four soil levels
+    under a nine-level land surface.  16 Dec 2026: tempo_edmf members had no aerosols, graupel number and volume or
+    turbulent energy, and every one was refused ("init carries a partial model species row"), while the same member run
+    alone ran.  The driver registers a gfs_v17 companion in the member's own thread, so members sharing a card each read
+    their own start."""
+    import subprocess
+    from dataclasses import replace
+    from .init_physics import prepare_forecast_init
+    physics = getattr(request, "physics_resolution", None)
+    if physics is None or getattr(request, "init", None) is None:
+        return request
+    destination = Path(request.out).with_name(Path(request.out).name + ".physics-init.nc")
+    try:
+        prepared, receipt = prepare_forecast_init(request.init, destination, physics, request.start_time, request.mesh)
+    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+        raise MultiMemberRefusal(f"member {run_id}: {error}") from None
+    if receipt is None:
+        return request
+    print(json.dumps({"member": run_id, "physics_initialization": receipt}, default=str), flush=True)
+    return replace(request, init=prepared)
+
+
 def roster_requests(arguments, door):
     """A roster supplies only member forcing and destinations; flags stay shared."""
     requests = []
@@ -443,7 +481,7 @@ def roster_requests(arguments, door):
                     door.resolve_repo(getattr(member, "repo", None))))
             except AnalysisDoorRefusal as error:
                 raise MultiMemberRefusal(f"member {run_id}: {error}") from None
-        requests.append((run_id, door.resolve_request(member)))
+        requests.append((run_id, member_start(run_id, door.resolve_request(member))))
     first = requests[0][1]
     # Binding and the compiled kernel family are process-wide. Different
     # meshes belong to separate groups rather than rebinding a live driver.
@@ -462,8 +500,9 @@ def roster_members(arguments, door):
     routes read the same records the same way.
     """
     records = json.loads(Path(arguments.members).read_text(encoding="utf-8"))
-    if not isinstance(records, list) or not 1 <= len(records) <= 4:
-        raise MultiMemberRefusal("--members needs a JSON array of 1 to 4 member records")
+    # 0.7.3: no upper bound (it was 4, with no breakage named); the co-tenancy memory price decides how many fit.
+    if not isinstance(records, list) or len(records) < 1:
+        raise MultiMemberRefusal("--members needs a JSON array of at least one member record")
     def stochastic_options(value):
         return {} if value is None else (json.loads(value) if isinstance(value, str) else dict(value))
     members, ids = [], set()
@@ -643,6 +682,26 @@ def argv_physics_route(argv) -> str:
         return "mpas"
 
 
+def argv_physics_table_key(argv) -> str | None:
+    """The MPAS suite table row a forecast-door argv runs on, or None (the WOOF-ArWen route, or an argv the door would
+    refuse): the row whose base a member's stochastic options resolve under (``stochastic.route_base``)."""
+    import argparse
+
+    from . import forecast_door, physics_default
+
+    tokens = [str(token) for token in argv or ()]
+    if tokens and tokens[0] == "forecast":
+        tokens = tokens[1:]
+    parser = argparse.ArgumentParser(add_help=False)
+    forecast_door.add_forecast_arguments(parser)
+    try:
+        arguments, _unknown = parser.parse_known_args(tokens)
+        physics_default.apply(arguments)
+        return member_table_key(arguments, forecast_door)
+    except (Exception, SystemExit):
+        return None
+
+
 def argv_physics_suite(argv) -> str | None:
     """The MPAS suite a forecast-door argv runs, or None (the WOOF-ArWen route, or an argv the door would refuse).
 
@@ -666,15 +725,29 @@ def argv_physics_suite(argv) -> str | None:
         return None
 
 
-def member_suite(arguments, door) -> str | None:
-    """The MPAS suite one member's forecast flags name (the same ``native_route`` the forecast takes), or None."""
+def _member_route_config(arguments, door):
     from .mpasphys.forecast_v842 import native_route
 
     try:
         config, _text = native_route(arguments, default_mode=getattr(door, "PHYSICS_MODE_DEFAULT", "correct"))
     except ValueError:
         return None
+    return config
+
+
+def member_suite(arguments, door) -> str | None:
+    """The MPAS suite one member's forecast flags name (the same ``native_route`` the forecast takes), or None."""
+    config = _member_route_config(arguments, door)
     return None if config is None else getattr(config, "suite", None)
+
+
+def member_table_key(arguments, door) -> str | None:
+    """The MPAS suite table row one member's forecast flags run on (``mpasphys_rrfs_44c0849`` for hrrrv5), or None.
+
+    The row decides the base its stochastic options resolve under (``stochastic.route_base``), so a member is priced
+    with the configuration it runs."""
+    config = _member_route_config(arguments, door)
+    return None if config is None else getattr(config, "table_key", None)
 
 
 def _member_cells(member) -> int:
@@ -722,19 +795,25 @@ def admit_suite_group(members, gate) -> dict | None:
     margin = None if headroom is None else int(round(float(headroom) * door.MIB))
     from .device_admission import mpas_member_increment_bytes, route_required_free_bytes
 
-    solo = route_required_free_bytes(cells, model, margin, route="mpas", suite=member_suite(first, door))
-    # Members after the first cost the measured increment, not a whole solo price (both-routes RED 2).
-    increment = mpas_member_increment_bytes(cells, levels)
+    suite = member_suite(first, door)
+    from .device_admission import roster_mesh_kind
+
+    mesh_kind = roster_mesh_kind(has_boundaries=bool(getattr(first, "lbc_dir", None)))
+    solo = route_required_free_bytes(cells, model, margin, route="mpas", suite=suite)
+    # Members after the first cost the measured increment, not a whole solo price (both-routes RED 2); a row
+    # measured on this suite and kind of mesh is read first (device_admission.MPAS_MEMBER_ROWS).
+    increment = mpas_member_increment_bytes(cells, levels, suite=suite, mesh_kind=mesh_kind)
     if increment is not None:
         increment = min(increment, solo)
-    additional = tuple(door.stochastic_array_bytes(cells, getattr(member, "stochastic", None), levels=levels)
+    additional = tuple(door.stochastic_array_bytes(cells, getattr(member, "stochastic", None), levels=levels,
+                                                   table_key=member_table_key(member, door))
                        for _, member in members)
     total = int(card["total"])
-    return admit_co_tenancy(mesh_kind="point-cull" if getattr(first, "lbc_dir", None) else "global",
+    return admit_co_tenancy(mesh_kind=mesh_kind,
                             cells=cells, levels=levels, members=len(members), card_bytes=total,
                             free_bytes=total if gate is not None else int(card["free"]),
                             solo_required_bytes=solo, member_additional_bytes=additional,
-                            member_increment_bytes=increment)
+                            member_increment_bytes=increment, suite=suite)
 
 
 def _suite_member_main(member, log_path) -> int:
@@ -847,18 +926,31 @@ def _run_members(arguments, door, root, scratch, admit_co_tenancy):
         first = door._with_resolved_model(requests[0][1])
         levels = int(first.model.levels)
         free, total = map(int, cp.cuda.runtime.memGetInfo())
-        mesh_kind = "point-cull" if first.lbc_dir is not None else "global"
+        from .device_admission import roster_mesh_kind
+
+        mesh_kind = roster_mesh_kind(has_boundaries=first.lbc_dir is not None)
+        # One member is priced as the forecast door prices it alone: never under its suite's measured one-card runs
+        # (device_admission.ARWEN_ROUTE_RUN_PEAKS; global_ensemble.member_priced_suite has the breakage).
+        from .device_admission import admission_suite, route_required_free_bytes
+        solo = route_required_free_bytes(first.cells, first.model, first.headroom_bytes, route="arwen",
+                                         suite=admission_suite(getattr(first, "physics_suite", None)))
+        # Resident members after the first cost the increment measured on this route and kind of mesh, where a row
+        # has one (device_admission.MPAS_MEMBER_ROWS, route "arwen"); elsewhere a whole solo floor each, as before.
+        from .device_admission import mpas_member_increment_bytes
+        increment = mpas_member_increment_bytes(first.cells, levels, mesh_kind=mesh_kind, route="arwen")
+        if increment is not None:
+            increment = min(increment, solo)
         # Behind a card gate the group before this one may still hold the card, so this first decision is
         # the card's capacity (does the group fit an empty card; a group that does not is split); the
         # free-memory decision is taken at the hand-off below, once the gate is held.
         admission = admit_co_tenancy(mesh_kind=mesh_kind, cells=first.cells,
             levels=levels, members=len(requests), card_bytes=total, free_bytes=total if gate is not None else free,
-            solo_required_bytes=door.required_free_bytes(first.cells, model=first.model,
-                                                          margin_bytes=first.headroom_bytes),
+            solo_required_bytes=solo,
             member_additional_bytes=tuple(door.stochastic_array_bytes(request.cells, request.stochastic, levels=levels)
                                           + (door.tc_workspace_bytes(request, levels=levels)
                                              if getattr(request, "tc_climate", None) is not None else 0)
-                                          for _, request in requests))
+                                          for _, request in requests),
+            member_increment_bytes=increment)
         architecture = door.admit_architecture()
         binding, driver = door._load_drivers(first.repo)
         bind_receipt = door._bind(binding, driver, first)
@@ -880,6 +972,7 @@ def _run_members(arguments, door, root, scratch, admit_co_tenancy):
     # Physics phase release acts on the process default pool; sharing that
     # pool made one member evict blocks that another member immediately needs.
     resident_pool = cp.cuda.MemoryPool()
+    result["local_memory_store"] = pin_local_memory_store()
     family = kernel_cache_family(cuda_backend.KernelCache)
     old_cache = cuda_backend.KernelCache
     construction_lock = threading.Lock()
@@ -939,7 +1032,8 @@ def _run_members(arguments, door, root, scratch, admit_co_tenancy):
             return admit_co_tenancy(mesh_kind=mesh_kind, cells=first.cells,
                 levels=levels, members=len(requests), card_bytes=total, free_bytes=free,
                 solo_required_bytes=admission["solo_required_bytes"],
-                member_additional_bytes=tuple(admission["member_additional_bytes"]))
+                member_additional_bytes=tuple(admission["member_additional_bytes"]),
+                member_increment_bytes=admission.get("member_increment_bytes"))
         if gate is None:
             admission.update(readmit())
         else:
@@ -1058,6 +1152,31 @@ def _run_members(arguments, door, root, scratch, admit_co_tenancy):
             result["wall_seconds"] = time.time() - started
             (root / "multi-member.json").write_text(json.dumps(result, indent=2, default=str), encoding="utf-8")
     return 0 if result["status"] == "passed" else 1
+
+
+def pin_local_memory_store(release=None) -> dict:
+    """Keep the CUDA local-memory store for the whole roster process, as ``GPUWM_HEX_LMEM_RELEASE=0`` does.
+
+    The per-thread stack limit, and the store the driver sizes from it, belong to the whole CUDA context: every
+    member of a roster, each on its own private stream, shares one.  A physics phase boundary that sets the limit
+    back (:mod:`woof.hex.device_memory_release`, when the card is short of memory) shrinks the store under kernels
+    the other members, or this member's own stream, still have queued with a wider frame.
+
+    THE BREAKAGE THIS PREVENTS (REFS region ensemble, arwen_mpas_column, 30,120 cells, RTX 5090, 2026-12-07): every
+    ArWen-route roster member that ran while a co-tenant held 18.3 GB of the card, and both groups of two resident
+    members, stopped with ``cudaErrorLaunchFailure``; the kernel log has one Xid 13 "Graphics Exception:
+    SKEDCHECK05_LOCAL_MEMORY_TOTAL_SIZE failed" per failed process (13 of them, 13:44-13:52Z), i.e. a kernel
+    launched with more local memory than the store held.  The same members ran clean alone once the card had room
+    (the store is then kept, never reset) and through the one-member forecast door.  The store a roster keeps is in
+    the member rows it is admitted by (:mod:`woof.hex.device_admission`, measured with the store kept).
+    Bit-identity: the store's size changes no operand, kernel or launch (the module's own A/B proofs)."""
+    from .device_memory_release import LMEM_KNOB, process_release
+
+    release = process_release() if release is None else release
+    was = bool(release.lmem)
+    release.lmem = False
+    return {"lmem_release": "off", "was": was, "why": "one store per context, shared by every member stream",
+            "knob": LMEM_KNOB}
 
 
 def _allocator_receipt(pool):

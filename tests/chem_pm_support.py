@@ -23,6 +23,14 @@ def staged_table(tmp_path):
     for p in (root / 'sets').glob('*.json'):
         if json.loads(p.read_text())['name'] not in kept:
             p.unlink()
+    # A packaged source that is the default for a set the staging removed (edgar-v81 for anthro_pm) would name a
+    # set with no file; the loader refuses that, so the staged copy names only the sets that stay.
+    for p in (root / 'sources').glob('*.json'):
+        document = json.loads(p.read_text())
+        defaults = document.get('default_for_sets')
+        if defaults and not set(defaults) <= kept:
+            document['default_for_sets'] = [n for n in defaults if n in kept]
+            p.write_text(json.dumps(document, indent=2) + '\n')
     (root / 'diagnostics').mkdir(exist_ok=True)
     # A packaged diagnostic gated to its packages' sets serves the staged
     # tracer_test rows here: the gate is the package's, not the program's.

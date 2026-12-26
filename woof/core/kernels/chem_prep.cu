@@ -16,7 +16,12 @@ extern "C" __global__ void chem_prep(
  for(int k=0;k<nz;k++) {
   int h=k*n+c;
   pp[h]=p[h]; ao[h]=alt[h];dryrho[h]=__fdiv_rn(1.f,alt[h]);
+#ifdef GPUWM_CHEM_RHO_MOIST
+  // WRF 4.6.1/4.7.1 (chem_prep_version wrf_471); 4.8.0 dropped the factor.
   rho[h]=__fmul_rn(dryrho[h],__fadd_rn(1.f,moist?qv[h]:0.f));
+#else
+  rho[h]=dryrho[h];
+#endif
   float theta=__fadd_rn(thp[h],thb[th3?h:k]);
 #ifdef GPUWM_USE_THETA_M
   if(moist)theta=__fdiv_rn(theta,__fadd_rn(1.f,__fmul_rn(__fdiv_rn(461.6f,287.f),qv[h])));

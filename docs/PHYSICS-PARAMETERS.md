@@ -17,7 +17,18 @@ An experiment may carry the same table, or reference a relative set file
 with `[physics_params] set = "member.toml"`. Unknown constants, invalid
 values, conflicting set sources and constants whose schemes run on no
 domain refuse before the forecast. Ranges and exact CUDA source sites live
-in `woof/physics_params_registry_v1.json`. CASE(1) mixing-length parameters
+in `woof/physics_params_registry_v1.json`. The KIAPS SAS (`sas.*`,
+cu_physics 14) and BouLac (`boulac.*`, bl_pbl_physics 8) rows carry each
+constant's physical limits rather than a band around its default: signs
+and non-zero values where the scheme divides by or takes a power of the
+constant, fractions within their range, temperatures in kelvin, and the
+pairs the scheme needs ordered (`sas.tf < sas.tcr`, `sas.dx1km < sas.dx5km`,
+checked with the set's values and the defaults of the constants it leaves
+out). A refusal quotes what breaks past the limit. `sas.c0` stops at
+2.0776e-3 m-1 because the scheme itself takes `min(c0, 2.0776e-3)`
+everywhere it reads it. BouLac's 1/3 (the w* exponent) and 0.61
+(Rv/Rd - 1 in the virtual temperature) are not tunable and are not rows.
+CASE(1) mixing-length parameters
 do not change CASE(2). Roughness rows exclude seasonal crops whose roughness
 receives a subtractive seasonal adjustment.
 
@@ -92,3 +103,30 @@ members, and an all-zero run whose four hourly history files are
 byte-identical to the unselected baseline. Component replay coverage and
 its limits are recorded in `docs/public/PHYSICS.md`; this does not qualify
 all 33 controls or establish forecast skill.
+
+## Experimental: `thompson.ice_entry_blend` (off by default, a departure from WRF)
+
+WRF's Thompson gives cloud ice that arrives with mass but no number
+(`ni*rho <= R2 = 1e-6 m^-3`) 5-micron crystals (v4.6.1 `module_mp_thompson.F`
+:1855-1858; 25 microns in the WRF 3.9 NOAA fork, :1814-1817), and ice with any
+number above R2 the 300-micron clamp (:1865-1869). Advection leaves the ice number
+as a rounding residue (0 or 1e-6 to 1e-2 per kg), so any change to the state, one
+flipped bit included, decides in some cells which side of R2 they land on, and the
+crystal count, the rain frozen by collecting ice and the graupel made from it jump
+by a fixed amount. On the 21 May 2024 Iowa 3 km case the response of the forecast
+to a perturbation stops shrinking below a relative size of about 1e-4 because of it.
+
+```toml
+[physics_params]
+name = "thompson-smooth-ice-entry"
+values = { "thompson.ice_entry_blend" = 1.0 }
+```
+
+makes the entry number continuous in the tracked number: linear from the scheme's
+own no-number value at no number to the 300-micron number at that number, WRF's
+above it. Values between 0 and 1 mix the two (and keep that part of the jump). It
+is a source transformation applied only while the set is active (registry kind
+`kernel-transform`); with no set every kernel source is today's, byte for byte. It
+covers the default kernels of mp_physics 8 and 28 (both generations of 28).
+Strict mode, the WRF 4.4 classic column generation and mp_physics 38 refuse it.
+Test: `tests/test_thompson_ice_entry_blend.py`.
