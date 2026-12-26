@@ -5886,7 +5886,7 @@ a full-depth nest too: WRF 4.8.1's own scheme makes that water.
 graupel grew without limit at the band's top, where the updraft (40 m/s in the
 supercell) lifts back what fell in: 1.2 kg of hail per kg of air after 18
 minutes, and the run stopped. So `carry_fallout = true` is refused there.
-Without the key the run finishes, but graupel spikes near the band's top: up to
+Without the key the run finishes, but graupel peaks higher: at
 0.031 and 0.055 kg/kg in two runs of the supercell, against 0.012 in the
 full-depth nest.
 
