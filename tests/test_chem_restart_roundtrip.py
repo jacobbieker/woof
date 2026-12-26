@@ -104,6 +104,8 @@ CHEM_CHANGED_VALUES = {
     # chemistry off (WRF's defaults are 1).
     "conv_tr_wetscav": 0,
     "conv_tr_aqchem": 0,
+    # The UoC dust model Shao (2011) (WRF's default is 2).
+    "dust_schme": 3,
 }
 
 

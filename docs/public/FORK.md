@@ -3655,7 +3655,22 @@ runs WRF-Chem's subgrid convective transport of every species of the
 package (`grelldrvct`, with `conv_tr_wetscav` updraft wet scavenging), word
 for word against WRF v4.8.1, on the WRF route and the hex `wrf_chem` block
 (under Grell-Devenyi and Grell 3D, the schemes WRF runs it under, closed on
-convtrans_prep's averaged rain; `conv_tr_aqchem = 0` on RADM2SORG). Anthropogenic emissions (`emiss_opt = 3`)
+convtrans_prep's averaged rain; `conv_tr_aqchem = 0` on RADM2SORG). Opt-in
+`dust_opt = 4` runs the University of Cologne dust scheme (Shao; WRF v4.8.1
+`module_uoc_dust.F`, `module_qf03.F`, `module_soilpsd.F`, public domain) with
+`dust_schme` 1, 2 (WRF's default) or 3 (Shao 2001, 2004, 2011), word for word
+against a WRF v4.8.1 oracle on CUDA, Metal and the CPU backend, on the WRF
+route and the hex `wrf_chem` block. It needs no new data: the top-soil texture
+fractions are the run's own SOILCTOP (on hex, each cell's dominant soil
+category), the size distributions are the scheme's own coefficients, EROD is
+the `chem-dust` geography, and the air-dry soil moisture is the land scheme's
+DRYSMC as WRF hands it (Noah: SOILPARM.TBL STAS; RUC: STAS-RUC; Noah-MP: 0,
+since WRF never fills Noah's table under Noah-MP; others: the scheme's own
+table). UST_T, ROUGH_COR and SMOIS_COR are written, with WRF's carry of the
+previous cell's value where a cell assigns none. Two WRF behaviours kept as
+WRF has them: the soil moisture clipped to 1 is clipped for the scheme only
+(WRF also writes the clip into the land state), and the first cell's carried
+diagnostic, undefined in WRF, keeps its previous value. Anthropogenic emissions (`emiss_opt = 3`)
 take EDGAR v8.1 AP inventory frames (CC-BY-4.0), speciated onto RADM2.
 The bulk GOCART rows take the same inventory through WRF's `emiss_opt = 6`
 arithmetic, and a WRF namelist with `chem_opt = 300, emiss_opt = 6` imports

@@ -1901,6 +1901,7 @@ ROUTE_FORECAST_TOML_FIELDS: Mapping[str, str] = MappingProxyType({
     "dust_alpha": "woof/core/chem_dust.py, AFWA dust tuning",
     "dust_gamma": "woof/core/chem_dust.py, AFWA dust tuning",
     "dust_opt": "woof/core/chem_dust.py, the dust emission scheme",
+    "dust_schme": "woof/core/chem_dust.py, the UoC dust emission model",
     "dust_smtune": "woof/core/chem_dust.py, AFWA dust tuning",
     "dust_ustune": "woof/core/chem_dust.py, AFWA dust tuning",
     "fire_emission_mode": (
