@@ -10,6 +10,10 @@ releases and is kept as upstream wrote it.
 - Metal: the default Grell-Freitas cumulus (`cu_physics = 3`; not `cu_gf_version = 'wrf_461'`) and the hex RRFS
   suites' copy of it now build in 3 to 4 minutes the first time they run. The first took 17 to 60 minutes before.
   No result changes.
+- **Changes results** on graded hex meshes, column route (the plain `arwen_mpas_column` suite too), correct mode: the
+  subgrid gust of `sf_sfclay_physics` 1, 5, 7 and 91 and the MYNN boundary layer (`bl_pbl_physics = 5`) read each cell's own spacing by default, as in MPAS,
+  not the mesh's finest one. In two 6-12 h Rockies cases the means hardly moved. `physics_cell_dx = false` goes
+  back (drag included, so not exactly for the plain suite); exact mode, uniform meshes and `pbl3d_opt = 1` keep one spacing. Older checkpoints keep theirs.
 - **Changes results** of hex column-route runs with the slab or Pleim-Xiu land surface, in correct and exact mode:
   each cell takes its land type's moisture availability from LANDUSE.TBL, as WRF does, not 1 (a wet surface). In a
   summer case the first hour's evaporation fell from 1.47 to 0.57 mm (slab) and from 2.36 to 0.68 mm (Pleim-Xiu).
@@ -282,6 +286,11 @@ releases and is kept as upstream wrote it.
   `couple_farms=.true.` (FARMS's shortwave for Noah and the sea ice). Opt-in; needs the RRTMG
   shortwave. No default change.
 - Fix (Metal): device arrays have `.flat`, as CuPy's do. Seven tests of the physics driver use it.
+- **Default change:** `carry_fallout` in a `partial_nest` table now also supports WSM7 (24), WDM6 (16) and WDM7 (26), on
+  by default there in correct mode. A two-way band lost 19 to 196% of the rain in two test storms; now the water error is
+  0.04 to 6.0% (full-depth nest: 0.1 to 5.1%). `carry_fallout = false` restores the old results; exact mode is unchanged.
+- `carry_fallout = true` in a `partial_nest` table now also works with WSM3, WSM5 and WDM5 (3, 4, 14). Off by
+  default there. FORK.md lists the schemes that a partial-depth nest does not support.
 - **Default change:** `carry_fallout` in a `partial_nest` table now also supports WSM6 (6), on by default there in
   correct mode. A two-way band lost 77% and 185% of the rain in two test storms; now the water error is 2.4% and 2.2%
   (full-depth nest: 0.5% and 2.8%). The band's WSM6 call then also keeps what falls in its top two levels, which WRF's

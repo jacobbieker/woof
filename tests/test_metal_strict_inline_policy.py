@@ -22,9 +22,9 @@ def _source(kernel):
             f'extern "C" __global__ void {kernel}(float* a) {{ a[0] = big(small(a[0])); }}\n')
 
 
-def _attributes(kernel, defines):
+def _attributes(kernel, defines, head=""):
     from woof.backend import translate as T
-    msl = T.translate(_source(kernel), unit=f"strict_policy_{kernel}", defines=defines).msl
+    msl = T.translate(head + _source(kernel), unit=f"strict_policy_{kernel}", defines=defines).msl
     body = msl.split(f"translated unit: strict_policy_{kernel}", 1)[1]
     out = {}
     for line in body.splitlines():
@@ -61,3 +61,12 @@ def test_grell_freitas_keeps_large_functions_out_of_line(kernel, defines):
 
 def test_other_strict_units_are_fully_inlined_as_before():
     assert _attributes("thompson_columns_probe", ()) == {"big": "always_inline", "small": "always_inline"}
+
+
+@pytest.mark.parametrize("macro", ["BAND_OPEN_TOP", "BAND_FALL_LEVEL"])
+def test_wdm7s_band_units_keep_large_functions_out_of_line(macro):
+    """Fully inlined, WDM7 with a band's open top refused good columns on Metal; the plain unit is built as before."""
+    out_of_line = {"big": "noinline", "small": "always_inline"}
+    assert _attributes("wdm7_column", (macro + "=1",)) == out_of_line
+    assert _attributes("wdm7_column", (), head=f"#define {macro} 1\n") == out_of_line      # as the loader gives it
+    assert _attributes("wdm7_column", ()) == {"big": "always_inline", "small": "always_inline"}

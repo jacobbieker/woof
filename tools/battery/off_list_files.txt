@@ -502,7 +502,6 @@ tests/test_restart_no_shadowed_imports.py  # fork-only test; runs on the fork le
 tests/test_rrtmg_spectral_history.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_rtm_crtm.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_rtm_crtm_fci.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
-tests/test_rtm_crtm_allsky.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_run_config.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_runtime_estimate.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_saturation_bound_mean.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
