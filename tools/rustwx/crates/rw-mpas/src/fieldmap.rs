@@ -274,7 +274,6 @@ pub static FIELD_MAP: &[FieldMapping] = &[
     f("HAILCAST_DHAIL3", Some("hailcast_dhail3"), Rank::Surface, "mm", "HAILCAST embryo 3 diameter", FieldSource::History, SEVERE_OPTION),
     f("HAILCAST_DHAIL4", Some("hailcast_dhail4"), Rank::Surface, "mm", "HAILCAST embryo 4 diameter", FieldSource::History, SEVERE_OPTION),
     f("HAILCAST_DHAIL5", Some("hailcast_dhail5"), Rank::Surface, "mm", "HAILCAST embryo 5 diameter", FieldSource::History, SEVERE_OPTION),
-    f("HAILCAST_RUNMAX", Some("hailcast_runmax"), Rank::Surface, "mm", "Run maximum HAILCAST surviving ice diameter", FieldSource::History, SEVERE_OPTION),
     f("IC_FLASHCOUNT", Some("ic_flashcount"), Rank::Surface, "#", "Accumulated IC flash count", FieldSource::History, SEVERE_OPTION),
     f("CG_FLASHCOUNT", Some("cg_flashcount"), Rank::Surface, "#", "Accumulated CG flash count", FieldSource::History, SEVERE_OPTION),
     f("IC_FLASHRATE", Some("ic_flashrate"), Rank::Surface, "#/s", "IC flash rate", FieldSource::History, SEVERE_OPTION),
@@ -417,6 +416,7 @@ pub fn alternate_carriers(wrf_name: &str) -> &'static [(&'static str, f32)] {
         // diagnostics window: mm to the row's m.
         // The HAILCAST option's lower-case Registry spelling of the row's hex 0.6.x word, both in mm.
         "HAILCAST_DIAM_MAX" => &[("hailcast_diam_max", 1.0)],
+        "HAILCAST_RUNMAX" => &[("hailcast_runmax", 1.0)],
         "HAIL_MAXK1" => &[("max_hail_diameter_sfc_acc", 0.001), ("hail_maxk1", 1.0)],
         "HAIL_MAX2D" => &[("max_hail_diameter_column_acc", 0.001), ("hail_max2d", 1.0)],
         _ => &[],
@@ -690,11 +690,12 @@ mod tests {
         let alt = alternate_carriers("HAILCAST_DIAM_MAX");
         assert_eq!(alt, &[("hailcast_diam_max", 1.0)]);
         assert_eq!(FIELD_MAP.iter().filter(|m| m.wrf_name == "HAILCAST_DIAM_MAX").count(), 1);
+        assert_eq!(alternate_carriers("HAILCAST_RUNMAX"), &[("hailcast_runmax", 1.0)]);
     }
 
     #[test]
     fn severe_option_rows_ride_the_render_sets_and_are_optional() {
-        for name in ["HAILCAST_RUNMAX", "IC_FLASHCOUNT", "CG_FLASHRATE", "LPI", "AFWA_HAIL",
+        for name in ["IC_FLASHCOUNT", "CG_FLASHRATE", "LPI", "AFWA_HAIL",
                      "AFWA_TORNADO", "ECHOTOP", "WSPD10MAX", "REL_VORT_MAX", "REL_VORT_MAX01", "ICING_LG", "FZLEV"] {
             let row = FIELD_MAP.iter().find(|m| m.wrf_name == name && m.note == SEVERE_OPTION)
                 .unwrap_or_else(|| panic!("{name} has no severe-option row"));
