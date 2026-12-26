@@ -3357,6 +3357,19 @@ a named gap, as for the RP/OB/WB findings.
 | FQ10 | `sf_mynn` (surface layer) | Q2 capped at `1.05*qv1d` at every point, water included | capped over land only |
 | FQ11 | `cu_kain_fritsch` (convection) | `PPTFLX = TRPPT - TDER` (L1546) can round a few ulp negative under the capped downdraft | floored at zero |
 
+On x1.2562 (480 km, GFS 2026-12-20 00Z, CUDA, fast numerics) exact mode
+stays word for word main's (strict and fast). One hour with one finding at a
+time against none: FQ2 moves T2 by up to 2.1 K (rms 0.10), HFX by up to
+19 W m-2 and PBL height by up to 250 m; FQ6 and FQ9 move T2 by up to 2 K
+(rms 0.09 and 0.12); FQ3 moves only the 2 m diagnostics (T2 up to 1.2 K);
+FQ5 and FQ7 move a few dozen to a hundred cells by small amounts (FQ7 cloud
+number up to 6.8e4 per kg); FQ4, FQ8, FQ10 and FQ11 did not trigger in that
+hour. After 3 h with all of them on, T2 differs by rms 0.08-0.11 K (up to
+2 K) and OLR by rms 0.6-2.7 W m-2 across the mesoscale_reference,
+convection_permitting and Thompson-aerosol/Kain-Fritsch configurations.
+Metal applies the same findings; its correct-mode words sit as close to
+CUDA's as its exact-mode words do.
+
 FQ1 (Grell-Freitas) is not in MPAS's older GF (its deep rain already nets
 the downdraft evaporation), and FQ12, FQ13, FQ17, FQ20 and FQ22 are WRF
 dynamics or nesting findings with no MPAS-suite counterpart. FQ16 (Deng's
