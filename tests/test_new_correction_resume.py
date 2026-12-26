@@ -96,7 +96,8 @@ def test_a_downscaled_child_resumes_without_the_correction(tmp_path, monkeypatch
     assert getattr(kept, key) is False and len(said) == 1
     restart._require_config_match(stored, kept, "c.npz")
     for text in (f"[run]\n{key} = true\n", f'[run]\n"{key}" = true\n', f"run.{key} = true\n",
-                 f"run = {{ {key} = true }}\n", f"&physics\n {key.upper()} = .true.,\n/\n"):
+                 f"run = {{ {key} = true }}\n", f"&physics\n {key.upper()} = .true.,\n/\n",
+                 f"&physics\n cu_physics = 3, {key} = .true.\n/\n"):
         config.write_text(text)
         with pytest.raises(ConfigurationRefused, match=f"{key} = false"):
             keep_run_checkpoint_corrections(run, "c.npz", config)
@@ -156,6 +157,41 @@ def test_an_older_ensemble_roster_resumes_every_member_without_the_correction(tm
     said.clear()
     assert run(unset, roster) == {1: [False, False], 2: [False, False]}
     assert len(said) == 2 and key in said[0] and "stays without it" in said[0]      # once per domain
+
+
+@pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
+def test_an_older_da_generation_resumes_without_the_correction(tmp_path, monkeypatch, key):
+    """`--resume-ensemble`: the driver and each member worker load the same configuration file."""
+    import inspect
+    import json
+    from dataclasses import dataclass
+
+    from tools import da_cycle_prepared, da_ensemble_state as state, da_member_leg
+    from woof import explain
+    from woof.config import ConfigurationRefused
+    monkeypatch.setattr(explain, "warn", lambda text, **k: None)
+    unset, off, on = (replace(e, domains=e.domains[:1]) for e in (
+        _loaded(tmp_path, key, value)[1] for value in ("", f"{key} = false", f"{key} = true")))
+    run = _echo(off.domains[0].run)
+    monkeypatch.setattr("woof.io.restart.read_restart_header", lambda path: {
+        "config": {k: v for k, v in run.items() if k != key}, "domain_ids": [1],
+        "experiment_fingerprint_components": {"schema": da_cycle_prepared.TRAJECTORY_IDENTITY_SCHEMA,
+                                              "ensemble": {}, "trajectory": "control"}})
+    state.manifest_path(tmp_path).write_text(json.dumps({"schema": state.SCHEMA, "trajectories": {
+        "control": {"restart": "control", "restart_root": "d01.npz"}}}))
+
+    @dataclass(frozen=True)
+    class Inputs:
+        experiment: object
+    inputs = Inputs(unset)
+    assert state.resumed_inputs(inputs, None) is inputs
+    assert getattr(state.resumed_inputs(inputs, tmp_path).experiment.domains[0].run, key) is False
+    with pytest.raises(ConfigurationRefused, match=f"{key} = false"):
+        state.resumed_inputs(Inputs(on), tmp_path)
+    for module in (da_cycle_prepared, da_member_leg):
+        text = inspect.getsource(module)
+        call = text.index("resumed_inputs(inputs, ")
+        assert text.index("inputs = preflight_prepared_forecast(") < call < text.index("exp = inputs.experiment"), module
 
 
 def test_both_single_domain_routes_keep_the_checkpoints_corrections():

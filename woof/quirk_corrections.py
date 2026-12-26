@@ -705,13 +705,13 @@ def keep_recorded_corrections(experiment, stored, said, told=None):
 
 def _keys_set(text):
     """Every key a TOML document sets, at any depth and in any spelling; of a
-    Fortran namelist, the lower-case names on its "key = value" lines."""
+    Fortran namelist, the names it assigns, in lower case."""
     import re
     import tomllib
     try:
         tables = [tomllib.loads(text)]
     except tomllib.TOMLDecodeError:
-        return {name.lower() for name in re.findall(r"(?m)^[ \t]*(\w+)[ \t]*=", text)}
+        return {name.lower() for name in re.findall(r"(?m)(?:^|,)[ \t]*(\w+)[ \t]*=", text)}
     found = set()
     while tables:
         value = tables.pop()
