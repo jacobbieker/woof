@@ -5868,6 +5868,8 @@ The second storm rains little with WSM3, WSM5, WDM5 and SBU-YLin (0.6e9 to 3.9e9
 so its shares are large there. In the supercell a band with one of the schemes
 that are off by default gains water with the key on. Milbrandt-Yau gains it in
 a full-depth nest too: WRF 4.8.1's own scheme makes that water.
+Its row was measured before a last correction to the band's top level, which had
+lost 11% too much of the ice falling out of it; it will be measured again.
 
 A WSM6 band also needs a change in its own call. WRF's WSM6 deletes what falls
 in the top two levels of a column: its remap looks for the level above and
