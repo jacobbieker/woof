@@ -217,6 +217,19 @@ CORRECTIONS_V842: Mapping[str, Mapping[str, Any]] = MappingProxyType({
                                    "Registry documents; theta and scalars keep config_h_theta_eddy_visc2"},
              "breakage": "with config_horiz_mixing = '2d_fixed', config_h_mom_eddy_visc2 is ignored: momentum is "
                          "mixed at config_h_theta_eddy_visc2 (not at all when only the momentum value is set)"},
+    # FQ18 (diagnostics): WRF's precip_type_diagnostics writes its cloud-top test as
+    # ``rh .gt. 80 .and. saturation .eqv. .false.`` (module_diag_afwa.F:1888, WRF 4.7.1), which Fortran reads as
+    # ``(rh .gt. 80 .and. saturation) .eqv. .false.``; the WRF route's correct-mode finding of the same id
+    # (woof.correct_mode, afwa_ptype_cloud_top_intent).  Read only under config_afwa_ptype_opt.
+    "FQ18": {"slots": {}, "owners": {},
+             "hex_route": {"route": "diagnostics", "slot": "afwa_ptype",
+                           "lives": "woof.hex.mpasdiag.afwa_diag_v842 (AfwaConfig.ptype_cloud_top_intent)",
+                           "owner": "hex AFWA diagnostics (woof.hex.mpasdiag.afwa_diag_v842)",
+                           "what": "AFWA precipitation type takes the cloud top at the first level from the top "
+                                   "above 80 % RH that is not already in the saturated layer"},
+             "breakage": "AFWA precipitation type re-takes the cloud top at every level that is not a saturated "
+                         "continuation, so a cold column with a dry layer under a saturated top can type as "
+                         "freezing rain where the evident reading gives snow"},
     # WB3 (cluster mpas-water-budget): precip_to_MPAS divides rho_p by (1+qv), but microphysics_from_MPAS
     # already made rho_p the DRY density (zz*rho_zz), so precipitable water is 0.6 % low on average.  Every
     # microphysics implementation computes the diagnostic, so every one must declare it.
@@ -731,6 +744,9 @@ class DriverConfig:
                 result["afwa_diagnostics"]["severe_ignore_qng_gate"] = True
             if o.icing_thompson_aerosols:
                 result["afwa_diagnostics"]["icing_thompson_aerosols"] = _afwa.ICING_RECEIPT
+            if o.ptype_cloud_top_intent:
+                # Correction FQ18 (correct mode); exact-mode receipts stay word for word what they were.
+                result["afwa_diagnostics"]["correct_mode"] = [_afwa.CLOUD_TOP_FINDING]
         if self.lightning_diagnostics is not None:
             result["lightning_diagnostics"] = self.lightning_diagnostics.receipt()
         if self.hailcast_diagnostics is not None:
@@ -1138,7 +1154,8 @@ def resolve_namelist(text: str, *, backends: Mapping[str, str] | None = None,
         if accs is not None:
             config = _replace(config, acc_diagnostics=accs)
         if afwa is not None:
-            config = _replace(config, afwa_diagnostics=afwa)
+            config = _replace(config, afwa_diagnostics=_afwa.with_physics_mode(afwa, config.mode,
+                                                                               config.correct_skip))
             _afwa.check(config)
         if lightning is not None:
             config = _replace(config, lightning_diagnostics=lightning)

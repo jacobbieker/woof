@@ -13,6 +13,11 @@ releases and is kept as upstream wrote it.
   with WRF v4.8.1), or convert_emiss's `wrfchemi_gocart_bg_d01`. The user supplies the file; WOOF does not ship or
   fetch it. It is filled once at the start and held, as real.exe holds it. Hex refuses the source by name.
   `cams-oxidants` stays the default, so no default result changes.
+- Hex AFWA diagnostics (MPAS v8.4.2 suite route): correction FQ18 (correct mode, the default). Precipitation
+  type now takes the cloud top at the first level from the top above 80 % RH that is not already in the saturated
+  layer, as the WRF route's `afwa_ptype_cloud_top_intent` does; WRF's `.and.`/`.eqv.` precedence re-takes it at
+  every level that is not a saturated continuation. Exact mode and `--physics-correct-skip FQ18` keep WRF's words.
+  Only runs with `config_afwa_ptype_opt` change; the receipt's `afwa_diagnostics` names `correct_mode: ["FQ18"]`.
 - Hex RRFS fork dycore: correction FQ30 (correct mode, the default). Under `config_horiz_mixing = '2d_fixed'`,
   u and w are now mixed at `config_h_mom_eddy_visc2`, which MPAS reads and never uses: it mixes momentum at
   `config_h_theta_eddy_visc2`. Exact mode and `--physics-correct-skip FQ30` keep MPAS's words. Default runs

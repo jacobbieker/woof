@@ -91,12 +91,14 @@ Severe (``config_afwa_severe_opt``).  As in WRF (and woof.core.afwa_severe) the 
   ``wspd10max``, ``w_up_max`` and ``w_dn_max`` are one WRF array each, written by this package and by
   nwp_diagnostics; ``config_nwp_diagnostics`` together with ``config_afwa_severe_opt`` is refused.
 
-WRF's literal operator precedence, kept here (the kernel's cloud_top_intent = 0; the WRF route's correct-mode key
-afwa_ptype_cloud_top_intent, FQ18, selects the evident intent there only): precip_type_diagnostics
-writes ``rh .gt. 80 .and. saturation .eqv. .false.``, which Fortran reads as
+Precipitation type's cloud top (finding FQ18, the WRF route's correct-mode key afwa_ptype_cloud_top_intent).
+precip_type_diagnostics writes ``rh .gt. 80 .and. saturation .eqv. .false.``, which Fortran reads as
 ``(rh .gt. 80 .and. saturation) .eqv. .false.`` (``.eqv.`` binds weaker than ``.and.``), true at every level that is
-not both moist and already saturated, so WRF re-takes the cloud top at dry levels too.
-woof/core/kernels/afwa_diagnostics.cu afwa_ptype runs that literal reading here, as the oracle does.  Every other field agrees with
+not both moist and already saturated, so WRF re-takes the cloud top at dry levels too.  Exact mode
+(``config_physics_mode = 'exact'``) runs that literal reading (woof/core/kernels/afwa_diagnostics.cu afwa_ptype,
+cloud_top_intent = 0), as the oracle does.  Correct mode (the default) runs the evident intent, rh > 80 and not
+already saturated (cloud_top_intent = 1, ``AfwaConfig.ptype_cloud_top_intent``, set by ``with_physics_mode``)
+unless ``config_physics_correct_skip`` names FQ18.  Every other field agrees with
 the Fortran to libm round-off.
 
 Icing (``config_afwa_icing_opt``).  WRF 4.7.1 calls icing_diagnostics only when the Registry carries ``QC``,
@@ -142,8 +144,8 @@ Refused by name:
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Any, Mapping
+from dataclasses import dataclass, replace
+from typing import Any, Iterable, Mapping
 
 import numpy as np
 
@@ -229,6 +231,8 @@ SEVERE_COLUMN_SCALARS = ("qv", "qr", "qc", "qi", "qs", "qg", "ng")
 #: Prefix of this module's keys in the output diagnostics' checkpoint accumulator dict.
 STATE_PREFIX = "afwa:"
 SEVERE_RESET_KEY = STATE_PREFIX + "severe_reset"
+#: the correct-mode finding ptype carries (woof.hex.mpasphys.driver_v842.CORRECTIONS_V842)
+CLOUD_TOP_FINDING = "FQ18"
 _G = np.float32(9.81)
 
 
@@ -242,6 +246,16 @@ class AfwaConfig:
     severe_ignore_qng_gate: bool = False
     #: config_afwa_icing_thompson_aerosols: WRF's droplet-number icing on mp_thompson_aerosols (not WRF)
     icing_thompson_aerosols: bool = False
+    #: correction FQ18 (correct mode, set by with_physics_mode): ptype's cloud top is the evident intent, not WRF's
+    #: ``.and.``/``.eqv.`` reading (the module docstring).  False keeps WRF's reading word for word.
+    ptype_cloud_top_intent: bool = False
+
+
+def with_physics_mode(config: AfwaConfig, mode: str, correct_skip: Iterable[str] = ()) -> AfwaConfig:
+    """``config`` with the run's physics mode applied: correction FQ18 on in correct mode when ptype is on and
+    ``config_physics_correct_skip`` / ``--physics-correct-skip`` does not name it.  Exact mode returns ``config``."""
+    on = mode == "correct" and "afwa_ptype_opt" in config.options and CLOUD_TOP_FINDING not in set(correct_skip)
+    return replace(config, ptype_cloud_top_intent=True) if on else config
 
 
 def field_definition(name: str) -> dict[str, Any]:
@@ -521,7 +535,7 @@ class AfwaModule:
                 (col["t"], col["p"], col["qv"], col["z"], col["dz"], col["ht"], self._plane("diag_physics", "t2m"),
                  self._plane("diag_physics", "swdnb"), w["afwa_precip"], *(w[n] for n in PTYPE_NAMES),
                  np.float32(self.config.ptype_ccn_tmp), np.float32(self.config.ptype_tot_melt),
-                 np.int32(nl), np.int32(nc), np.int32(0)))
+                 np.int32(nl), np.int32(nc), np.int32(self.config.ptype_cloud_top_intent)))
 
     def _severe(self, col):
         """woof.core.afwa_severe.update on the mesh columns (WRF 4.7.1 afwa_diagnostics_driver's severe blocks)."""

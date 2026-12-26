@@ -105,6 +105,30 @@ def test_the_qng_gate_opt_in_is_off_by_default_and_recorded_only_when_on():
     assert afwa.QNG_GATE_OPTION not in on.options
 
 
+def test_the_cloud_top_correction_follows_the_physics_mode_and_skip():
+    """FQ18: correct mode (the door's default) types ptype's cloud top on the evident intent unless the skip list
+    names FQ18; exact mode, and a run without ptype, keep WRF's reading and their receipts word for word."""
+    from woof.hex.mpasphys.driver_v842 import CORRECTIONS_V842
+    text = _namelist({"config_afwa_ptype_opt": ".true."})
+    exact = resolve_namelist(text, default_backend="hex-cuda", physics_mode="exact")
+    assert exact.afwa_diagnostics.ptype_cloud_top_intent is False
+    assert exact.receipt()["afwa_diagnostics"] == dict(options=["afwa_diag_opt", "afwa_ptype_opt"],
+                                                      ptype_ccn_tmp=264.15, ptype_tot_melt=50.0)
+    assert _resolve({"config_afwa_ptype_opt": ".true."}).receipt() == exact.receipt()
+    correct = resolve_namelist(text, default_backend="hex-cuda", physics_mode="correct")
+    assert correct.afwa_diagnostics.ptype_cloud_top_intent is True
+    assert correct.receipt()["afwa_diagnostics"]["correct_mode"] == ["FQ18"]
+    skipped = resolve_namelist(text, default_backend="hex-cuda", physics_mode="correct", correct_skip=("FQ18",))
+    assert skipped.afwa_diagnostics.ptype_cloud_top_intent is False
+    assert "correct_mode" not in skipped.receipt()["afwa_diagnostics"]
+    therm = resolve_namelist(_namelist({"config_afwa_therm_opt": ".true."}), default_backend="hex-cuda",
+                             physics_mode="correct")
+    assert therm.afwa_diagnostics.ptype_cloud_top_intent is False
+    assert "correct_mode" not in therm.receipt()["afwa_diagnostics"]
+    assert CORRECTIONS_V842["FQ18"]["hex_route"]["route"] == "diagnostics" and afwa.CLOUD_TOP_FINDING == "FQ18"
+    assert afwa.AfwaConfig().ptype_cloud_top_intent is False
+
+
 @pytest.mark.parametrize("scheme", ["mp_kessler", "off"])
 def test_the_qng_gate_opt_in_is_refused_without_the_six_carriers(scheme):
     with pytest.raises(ValueError, match=f"ignore_qng_gate runs severe's column part.*'{scheme}'"):
@@ -327,7 +351,7 @@ def _module(cp, options=SELECTORS, seed=11, scalars=("qv", "qc", "qi", "qr", "qs
 # the WRF route's own afwa_diagnostics.update on the same columns, as a structured (nz, 1, nc) grid
 # ---------------------------------------------------------------------------
 def _wrf_route(cp, mass, surface, options, ccn=264.15, melt=50.0, mp_physics=8, steps=((0.0, 12.0),), number=None,
-               progn=0):
+               progn=0, intent=False):
     """The WRF route on the columns; ``steps`` are (elapsed_seconds, output_interval_s) per update (the route derives
     its history reset and output step from them), the scratch after the last is returned."""
     from woof.core import afwa_diagnostics as wrf
@@ -337,7 +361,7 @@ def _wrf_route(cp, mass, surface, options, ccn=264.15, melt=50.0, mp_physics=8, 
     cfg = SimpleNamespace(
         nz=nl, ny=1, nx=nc, mp_physics=mp_physics, moist=True, dt=12.0, output_interval_s=3600.0, afwa_bad_data_check=0,
         afwa_diag_opt=1, afwa_icing_opt=int(afwa.ICING_SELECTOR in options), progn=progn,
-        afwa_ptype_ccn_tmp=ccn, afwa_ptype_tot_melt=melt, afwa_ptype_cloud_top_intent=False,
+        afwa_ptype_ccn_tmp=ccn, afwa_ptype_tot_melt=melt, afwa_ptype_cloud_top_intent=intent,
         specified=False, nested=False, open_x=False, open_y=False,
         **{s: int(s in options) for s in afwa.SELECTORS if s != "afwa_diag_opt"})
     scratch = {name: cp.zeros(shape, dtype=cp.float32) for name, shape in wrf.scratch_shapes(cfg).items()}
@@ -476,10 +500,12 @@ DEFAULT_RTOL = 1e-4
 #: THE FINDING.  WRF's precip_type_diagnostics writes ``IF (rh .gt. 80 .and. saturation .eqv. .false.)``, which Fortran
 #: parses as ``(rh .gt. 80 .and. saturation) .eqv. .false.`` (.eqv. binds weakest): the cloud top is re-assigned at every
 #: level that is not (saturated and RH > 80).  woof/core/kernels/afwa_diagnostics.cu afwa_ptype takes that literal reading
-#: here (cloud_top_intent = 0, exact mode; the WRF route's correct-mode key afwa_ptype_cloud_top_intent, FQ18, selects the
-#: intent ``rh > 80 && !saturation`` there only), so every column of the oracle agrees.  With the intent, column 15
+#: here in exact mode (cloud_top_intent = 0; correct mode's FQ18, the WRF route's afwa_ptype_cloud_top_intent, selects
+#: the intent ``rh > 80 && !saturation`` on both routes), so every column of the oracle agrees.  With the intent, column 15
 #: differs: it has a moist layer below another moist layer with a dry gap between them.
 PTYPE_DIVERGES_AT = ()
+#: the oracle columns where correct mode's evident intent (FQ18) types differently from WRF's reading
+CLOUD_TOP_INTENT_DIVERGES_AT = (15,)
 
 
 def _columns_from_file():
@@ -550,6 +576,35 @@ def test_the_precip_type_divergence_from_wrf_fortran_is_pinned(cp):
         got, want = cp.asnumpy(module.w[name])[:nc], oracle[ORACLE_FIELDS.index(name)]
         differ |= {int(i) for i in np.where(~np.isclose(got, want, rtol=1e-4, atol=0.0))[0]}
     assert differ == set(PTYPE_DIVERGES_AT)
+
+
+@pytest.mark.gpu
+def test_the_cloud_top_correction_equals_the_wrf_routes_corrected_kernel(cp):
+    """Correct mode (FQ18): every ptype word equals the WRF route's afwa_ptype_cloud_top_intent on the same columns,
+    and against the Fortran it differs on exactly the column with a dry gap between two moist layers."""
+    options = ("afwa_diag_opt", "afwa_ptype_opt")
+    module, owner, utils, mass, surface = _module(cp, options, ptype_cloud_top_intent=True)
+    expected = _wrf_route(cp, mass, surface, options, intent=True)
+    literal = _wrf_route(cp, mass, surface, options)
+    module.begin(1, owner.start + dt.timedelta(seconds=12))
+    module.update()
+    module.compute()
+    for name in afwa.PTYPE_NAMES:
+        got = cp.asnumpy(owner.buffers["diag", name])[:NC]
+        np.testing.assert_array_equal(got.view(np.uint32), expected[name].view(np.uint32), err_msg=name)
+    nc, nl, ccn, melt, mass, surface = _columns_from_file()
+    oracle = np.fromfile(ORACLE / "oracle.bin", "<f4").reshape(len(ORACLE_FIELDS), nc)
+    owner = _owner(cp, mass, surface)
+    module = afwa.AfwaModule(owner, afwa.AfwaConfig(SELECTORS, ptype_ccn_tmp=ccn, ptype_tot_melt=melt,
+                                                    ptype_cloud_top_intent=True))
+    module.setup(_Utils(afwa.NAMES))
+    module.begin(1, owner.start + dt.timedelta(seconds=12))
+    module.update()
+    differ = set()
+    for name in afwa.PTYPE_NAMES:
+        got, want = cp.asnumpy(module.w[name])[:nc], oracle[ORACLE_FIELDS.index(name)]
+        differ |= {int(i) for i in np.where(~np.isclose(got, want, rtol=1e-4, atol=0.0))[0]}
+    assert differ == set(CLOUD_TOP_INTENT_DIVERGES_AT)
 
 
 # ---------------------------------------------------------------------------
