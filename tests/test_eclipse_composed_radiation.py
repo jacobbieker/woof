@@ -30,8 +30,9 @@ import pytest
 
 from conftest import requires_gpu
 
-#: 2024-04-08 total eclipse: Dallas is under the umbra at about 18:40 UTC.
-START = datetime(2024, 4, 8, 18, 30)
+#: 2024-04-08 total eclipse: Dallas is under the umbra at about 18:42 UTC, so
+#: the first radiation call (its geometry at xtime + radt) sees a partial sun.
+START = datetime(2024, 4, 8, 18, 0)
 LAT, LON = 32.8, -96.8
 
 
@@ -124,7 +125,7 @@ def test_rrtmg_shortwave_is_dimmed_once_with_any_longwave(lw, variant, native):
     paired, want, obscur = _radiate(4, 4, variant=variant)
     assert rrtmg_variant(_driver(4, 4, variant=variant)[2]) == variant
     assert bool(getattr(paired.radiation_callable, "native_eclipse", False)) is native
-    assert 0.5 < float(obscur.min()) and float(obscur.max()) < 1.0, obscur
+    assert 0.3 < float(obscur.min()) and float(obscur.max()) < 0.97, obscur
     composed, got, obscur_c = _radiate(lw, 4, variant=variant)
     assert radiation_scheme_ids(_driver(lw, 4)[2]) == (lw, 4)
     assert type(composed.radiation_callable).__name__ == "ComposedRadiation"
