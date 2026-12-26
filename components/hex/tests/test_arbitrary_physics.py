@@ -478,10 +478,9 @@ def test_microphysics_off_forms_no_reflectivity_and_every_scheme_does():
     assert answers == {"mp_kessler": True, "off": False}
 
 
-def test_eta_and_mad_wrf_form_no_reflectivity_and_cam_mg_keeps_its_own():
-    """Eta (95) and MAD-WRF (96) stash no REFL_10CM (WRF writes none), so an
-    Eta hour stopped at its first radar step; CAM-MG (11) stashes WRF's zero
-    field itself and stays on."""
+def test_every_microphysics_scheme_hands_over_a_reflectivity():
+    """Eta (95), MAD-WRF (96), Fast-SBM (30) and CAM-MG (11) have no radar field in WRF; woof.core.moment_refl
+    fills it, so no scheme but microphysics off answers False."""
 
     from types import SimpleNamespace
 
@@ -491,7 +490,7 @@ def test_eta_and_mad_wrf_form_no_reflectivity_and_cam_mg_keeps_its_own():
         mp: PersistentSuiteCudaPhysicsBackendV841.computes_reflectivity(
             SimpleNamespace(_constructor=SimpleNamespace(physics={"mp_physics": mp})))
         for mp in (6, 11, 30, 95, 96)}
-    assert answers == {6: True, 11: True, 30: False, 95: False, 96: False}
+    assert answers == dict.fromkeys((6, 11, 30, 95, 96), True)
 
 
 # ---------------------------------------------------------------------------
