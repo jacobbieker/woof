@@ -708,7 +708,10 @@ class SpaceAnalysis:
             if callee.kind.name == "MEMBER_REF_EXPR":
                 # a dependent member call (`tape->find_store(p, &i)`, tape a RevTape<T>*):
                 # the member's name, the callee's last word
-                words = [t.spelling for t in tokens if t.kind.name == "IDENTIFIER"]
+                # (`column.f<Phase>(...)`: before its template arguments)
+                at = [i for i, t in enumerate(tokens) if t.spelling in (".", "->")]
+                words = [t.spelling for t in tokens[at[-1] + 1 if at else 0:] if t.kind.name == "IDENTIFIER"]
+                words = words[:1] if at else words
                 name = callee.spelling or (words[-1] if words else name)
             candidates = list(self.by_name.get(name, []))
         fitting = []

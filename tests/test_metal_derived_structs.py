@@ -39,3 +39,14 @@ extern "C" __global__ void run(float* x) { constexpr int one = 1; int n = blockI
   Array<float,1> a; a.data = x; a.rebase({n}); a.rebase({one}); x[1] = first(a, {}); }
 """, unit="number_array").msl
     assert "struct Array { device T* data = nullptr;" in " ".join(msl.split())
+
+
+def test_a_member_template_called_with_dependent_arguments_is_found():
+    """``column.f<Phase>(context.driver)`` in a template: its device object once met a copy made for thread memory."""
+    msl = translate.translate("""
+struct Driver { float a; };
+struct Column { float a = 2.f; template<int Phase> __device__ void go(Driver& saved, int n) { saved.a = a + Phase + n; } };
+template<int Phase> __device__ void body(int c, Driver* all) { Column column{}; column.go<Phase>(all[c], 1); }
+extern "C" __global__ void run(Driver* all) { body<0>(blockIdx.x, all); body<2>(1, all); }
+""", unit="dependent_member").msl
+    assert "void go(device Driver& saved, int n)" in msl
