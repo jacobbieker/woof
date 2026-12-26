@@ -39,7 +39,7 @@ import numpy as np
 import cupy as cp
 
 from woof.config import RunConfig
-from woof.core.kernels import get_kernel, get_kernel_int_defines
+from woof.core.kernels import BAND_FALL_DEFINE, get_kernel, get_kernel_int_defines
 from woof.core.state import DTYPE, DomainState
 from woof.core.wsm_family import (check_surface, check_volume, finish_fields,
                                     precipitation_surface)
@@ -66,7 +66,8 @@ def _init_words_on_device():
     return words
 
 
-def wsm3_kernel(func: str, nz: int, conservative_surface: bool = False):
+def wsm3_kernel(func: str, nz: int, conservative_surface: bool = False,
+                measure_fallout: bool = False):
     """``func`` from ``kernels/wsm3.cu`` compiled at the WSM3_KMAX tier for ``nz``.
 
     ``conservative_surface`` is correct-mode finding WB5
@@ -78,21 +79,21 @@ def wsm3_kernel(func: str, nz: int, conservative_surface: bool = False):
     if capacity > _KMAX:
         # Column arrays in a device workspace (woof.core.column_workspace).
         from woof.core.column_workspace import unit_defines
-        return get_kernel_int_defines("wsm3", func, unit_defines("wsm3", nz) + (
-            (("WSM3_PLM_SURFACE", 1),) if conservative_surface else ()))
-    if conservative_surface:
-        defines = (() if capacity == _SHALLOW_KMAX
-                   else (("WSM3_KMAX", capacity),))
-        return get_kernel_int_defines(
-            "wsm3", func, defines + (("WSM3_PLM_SURFACE", 1),))
-    if capacity == _SHALLOW_KMAX:
+        tier = unit_defines("wsm3", nz)
+    else:
+        tier = () if capacity == _SHALLOW_KMAX else (("WSM3_KMAX", capacity),)
+    defines = tier + (
+        (("WSM3_PLM_SURFACE", 1),) if conservative_surface else ()) + (
+        ((BAND_FALL_DEFINE, 1),) if measure_fallout else ())
+    if not defines:
         return get_kernel("wsm3", func)
-    return get_kernel_int_defines("wsm3", func, (("WSM3_KMAX", capacity),))
+    return get_kernel_int_defines("wsm3", func, defines)
 
 
 def launch_wsm3(theta, qv, qc, qr, w, rho, pii, pressure, dz,
                 rainnc, rainncv, snownc, snowncv, sr, dt: float, *,
-                effc, effi, effs, conservative_surface: bool = False) -> None:
+                effc, effi, effs, conservative_surface: bool = False,
+                fallout=None) -> None:
     """Launch one WSM3 call over contiguous FP32 ``(nz,ny,nx)`` fields.
 
     ``w`` is the vertical velocity on the BOTTOM face of each mass level
@@ -120,14 +121,14 @@ def launch_wsm3(theta, qv, qc, qr, w, rho, pii, pressure, dz,
             "rainnc": rainnc, "rainncv": rainncv,
             "snownc": snownc, "snowncv": snowncv, "sr": sr}, (ny, nx))
     ncol = ny * nx
-    kernel = wsm3_kernel("wsm3_column", nz, conservative_surface)
+    kernel = wsm3_kernel("wsm3_column", nz, conservative_surface, fallout is not None)
     from woof.core.column_workspace import launch_columns
     launch_columns(
         kernel, "wsm3", nz, ncol,
         (theta, qv, qc, qr, w, rho, pressure, pii, dz,
          rainnc, rainncv, snownc, snowncv, sr,
          effc, effi, effs, _init_words_on_device(), DTYPE(dt),
-         np.int32(nz), np.int32(ny), np.int32(nx)))
+         np.int32(nz), np.int32(ny), np.int32(nx)) + tuple(fallout or ()))
 
 
 def apply(state: DomainState, cfg: RunConfig, dt: float, *,
@@ -149,6 +150,7 @@ def apply(state: DomainState, cfg: RunConfig, dt: float, *,
 
     surface = precipitation_surface(state, ("rain", "snow"))
 
+    from woof.core import partial_nest_fall
     from woof.core.microphysics import save_pre_mp_theta
     save_pre_mp_theta(state)
     launch_wsm3(
@@ -156,7 +158,9 @@ def apply(state: DomainState, cfg: RunConfig, dt: float, *,
         dt=dt, **surface,
         effc=state.effc, effi=state.effi, effs=state.effs,
         conservative_surface=bool(
-            getattr(cfg, "wsm3_conservative_surface", False)))
+            getattr(cfg, "wsm3_conservative_surface", False)),
+        fallout=partial_nest_fall.inline_arrays(state))
+    partial_nest_fall.after_inline(state)
     return finish_fields(state, cfg, theta, pii, dt, surface,
                          refl_10cm_due=refl_10cm_due)
 

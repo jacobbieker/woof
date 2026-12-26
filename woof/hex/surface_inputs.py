@@ -150,9 +150,9 @@ def _unstaged(keyword, variable, dtype, needs, kind="cell"):
     return SurfaceInput(keyword, variable, kind, dtype, False, "not staged", needs)
 
 
-def _derive_thermal_inertia(cfg, context):
-    """THC = LANDUSE.TBL THERIN/100 of the cell's own category, as WRF's
-    landuse_init sets it (module_physics_init.F; woof.core.landuse): the season
+def _landuse_row(context, column: int, reads: str) -> np.ndarray:
+    """One LANDUSE.TBL column at each cell's own category, as WRF's
+    landuse_init reads it (module_physics_init.F; woof.core.landuse): the season
     from the start's julian day (winter before day 105 or after 288), reversed
     south of the equator.  WRF reverses by the domain's CEN_LAT; a mesh, which
     can span both hemispheres, takes each cell's own latitude."""
@@ -160,7 +160,7 @@ def _derive_thermal_inertia(cfg, context):
 
     if not context.get("mminlu"):
         raise ValueError(
-            "the slab's THC is LANDUSE.TBL's row for the init's own land-use "
+            f"{reads} is LANDUSE.TBL's row for the init's own land-use "
             "inventory (MMINLU), and the run named none; ivgtyp's categories "
             "mean nothing without it")
     table = load_landuse_table(str(context["mminlu"]), None)
@@ -173,8 +173,18 @@ def _derive_thermal_inertia(cfg, context):
         season[:] = 1
     if np.any(ivgtyp < 1) or np.any(ivgtyp > table.lucats):
         raise ValueError("an ivgtyp category lies outside LANDUSE.TBL")
-    therin = np.asarray(table.values[season - 1, ivgtyp - 1, 4], np.float32)
+    return np.asarray(table.values[season - 1, ivgtyp - 1, column], np.float32)
+
+
+def _derive_thermal_inertia(cfg, context):
+    """THC = LANDUSE.TBL THERIN/100."""
+    therin = _landuse_row(context, 4, "the slab's THC")
     return (therin / np.float32(100.0)).astype(np.float32)
+
+
+def _derive_mavail(cfg, context):
+    """MAVAIL = LANDUSE.TBL SLMO."""
+    return _landuse_row(context, 1, "MAVAIL")
 
 
 _THERMAL_INERTIA = SurfaceInput(
@@ -182,6 +192,18 @@ _THERMAL_INERTIA = SurfaceInput(
     "LANDUSE.TBL THERIN/100 of each cell's own category and season, derived at "
     "forecast time as WRF's landuse_init sets it", bounds=(0.0, 1.0e3),
     derive=_derive_thermal_inertia)
+#: Hex's own setting (``--physics landuse_mavail=``), never an engine one: whether
+#: the slab and Pleim-Xiu read this row, as WRF's do.  Unset is true.  False, in
+#: correct mode only, leaves initialize_physics' 1.0, a wet surface.
+MAVAIL_KEY = "landuse_mavail"
+#: The slab's evaporation is FLQC (which carries MAVAIL) times the saturation
+#: deficit, and Pleim-Xiu's first step sets both soil moistures from MAVAIL
+#: (pxlsm_smois_init).
+_MAVAIL = SurfaceInput(
+    "mavail", "MAVAIL", "derived", "float32", True,
+    "LANDUSE.TBL SLMO (moisture availability) of each cell's own category and "
+    "season, derived at forecast time as WRF's landuse_init sets it",
+    bounds=(0.0, 1.0), derive=_derive_mavail)
 _LANDUSEF = _unstaged(
     "landusef", "LANDUSEF", "float32",
     "per-cell land-use category FRACTIONS from the static builder (the MPAS "
@@ -360,10 +382,10 @@ CONTRACT: tuple[SchemeInputs, ...] = (
                  _lake_inputs),
     SchemeInputs("slab", "sf_surface_physics=1",
                  lambda cfg: int(_value(cfg, "sf_surface_physics")) == 1,
-                 lambda cfg: (_THERMAL_INERTIA,)),
+                 lambda cfg: (_THERMAL_INERTIA, _MAVAIL)),
     SchemeInputs("pleim_xiu_lsm", "sf_surface_physics=7",
                  lambda cfg: int(_value(cfg, "sf_surface_physics")) == 7,
-                 lambda cfg: (_LANDUSEF_MOSAIC, _SOILCBOT_STAGED)),
+                 lambda cfg: (_LANDUSEF_MOSAIC, _SOILCBOT_STAGED, _MAVAIL)),
     SchemeInputs("ruc_mosaic", "sf_surface_physics=3 with mosaic_lu/mosaic_soil",
                  lambda cfg: int(_value(cfg, "sf_surface_physics")) == 3
                  and (int(_value(cfg, "mosaic_lu")) or int(_value(cfg, "mosaic_soil"))),
@@ -409,7 +431,27 @@ class RequiredInput:
     input: SurfaceInput
 
 
-def required_inputs(cfg) -> tuple[RequiredInput, ...]:
+def takes_table_mavail(physics: Mapping[str, Any], correct: bool) -> bool:
+    """:data:`MAVAIL_KEY` as ``physics`` sets it, else true; false is refused in exact mode (``correct`` false)."""
+    value = physics.get(MAVAIL_KEY)
+    if value is None:
+        return True
+    if type(value) is not bool:
+        raise ValueError(f"{MAVAIL_KEY} must be true or false, got {value!r}")
+    if not value and not correct:
+        raise ValueError(
+            f"{MAVAIL_KEY} = false in exact mode: WRF gives the slab and Pleim-Xiu each land type's moisture "
+            "availability from LANDUSE.TBL, and false puts 1 (a wet surface) in every cell. Leave it out, or run "
+            "with --physics-mode correct")
+    return value
+
+
+def engine_physics(physics: Mapping[str, Any]) -> dict[str, Any]:
+    """``physics`` without the setting only hex reads."""
+    return {key: value for key, value in physics.items() if key != MAVAIL_KEY}
+
+
+def required_inputs(cfg, *, table_mavail: bool = True) -> tuple[RequiredInput, ...]:
     """The per-cell inputs the resolved selection ``cfg`` reads, in order."""
 
     out: list[RequiredInput] = []
@@ -418,7 +460,7 @@ def required_inputs(cfg) -> tuple[RequiredInput, ...]:
         if not row.active(cfg):
             continue
         for item in row.inputs(cfg):
-            if item.keyword in seen:
+            if item.keyword in seen or (item is _MAVAIL and not table_mavail):
                 continue
             seen.add(item.keyword)
             out.append(RequiredInput(row.scheme, row.selector, item))
@@ -444,7 +486,7 @@ def plan_config(physics: Mapping[str, Any]):
 
     # The selection carries no cumulus (the bind decides it); a setting
     # only one cumulus reads is probed with that scheme.
-    return column_physics_plan(probe_cumulus(physics)).config
+    return column_physics_plan(probe_cumulus(engine_physics(physics))).config
 
 
 def reads_surface_statics(physics: Mapping[str, Any] | None) -> bool:
@@ -592,8 +634,10 @@ def _derived(item: SurfaceInput, cfg, context, n_cells: int):
 def bind(physics: Mapping[str, Any] | None, path: str | Path | None, *,
          latitude_rad, longitude_rad,
          static_path: str | Path | None = None,
-         context: Mapping[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The surface keywords a generic selection reads, from the sidecar.
+         context: Mapping[str, Any] | None = None,
+         correct: bool = False) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The surface keywords a generic selection reads, from the sidecar
+    (``correct``: the run is in correct mode, the only one that takes ``landuse_mavail = false``).
 
     Returns ``(inputs, receipt)``.  ``inputs`` is empty, and ``receipt`` says
     so, for a selection that reads none; ``path`` is then refused if given.
@@ -609,7 +653,7 @@ def bind(physics: Mapping[str, Any] | None, path: str | Path | None, *,
                 "be accepted and never read", "no --surface-statics")
         return {}, {"required": []}
     cfg = plan_config(physics)
-    required = required_inputs(cfg)
+    required = required_inputs(cfg, table_mavail=takes_table_mavail(physics, correct))
     if not required:
         if path is not None:
             raise ConfigurationRefusal(
@@ -808,8 +852,8 @@ def verify_sidecar(path: str | Path, *, latitude_rad, longitude_rad,
         return _verify_open(dataset, source, lat, lon, static_path)
 
 
-def seal(cfg, given: Mapping[str, Any] | None, *, n_columns: int
-         ) -> dict[str, Any]:
+def seal(cfg, given: Mapping[str, Any] | None, *, n_columns: int,
+         table_mavail: bool = True) -> dict[str, Any]:
     """Hold a constructor's surface inputs to exactly the selection's set.
 
     The sealed constructor's half of the contract: what ``cfg`` reads must be
@@ -819,7 +863,7 @@ def seal(cfg, given: Mapping[str, Any] | None, *, n_columns: int
     """
 
     given = {} if given is None else dict(given)
-    required = required_inputs(cfg)
+    required = required_inputs(cfg, table_mavail=table_mavail)
     names = [need.input.keyword for need in required]
     missing = [name for name in names if name not in given]
     extra = sorted(name for name in given if name not in names)
