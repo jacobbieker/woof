@@ -188,7 +188,19 @@ def prepared_domain_config_identity(domain_config) -> dict[str, object]:
     run = getattr(domain_config, "run", None)
     if run is not None and getattr(run, "chem_sets", ()):
         from woof.chem_table import load as load_chem_table
-        document["chem_table_identity"] = load_chem_table(run).identity
+        table = load_chem_table(run)
+        document["chem_table_identity"] = table.identity
+        # A user-file oxidant source (wrf-gocart-bg) fills the prepared start
+        # from a file WOOF does not version: bind its bytes.  Absent unless
+        # that source is enabled, so every other identity is unchanged.
+        from woof.chem_gocart_bg import GocartBgError, file_digest, find_file, serves
+        if table is not None and any(serves(table.sources.get(name))
+                                     for name in table.enabled_sources):
+            try:
+                digest = file_digest(find_file())
+            except GocartBgError:
+                digest = "absent"
+            document["chem_gocart_bg_sha256"] = digest
     return _json_copy(document)
 
 
