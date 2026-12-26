@@ -3141,6 +3141,9 @@
           "mp_thompson": {
             "module": "rrfs.thompson",
             "call": "run_slot",
+            "corrections": [
+              "FQ5"
+            ],
             "bind": "bind_native_pools",
             "resources": {
               "module": "table_resources_v842",
@@ -3252,7 +3255,10 @@
           },
           "bl_ysu": {
             "module": "ysu_v842",
-            "call": "launch_slot"
+            "call": "launch_slot",
+            "corrections": [
+              "FQ2"
+            ]
           },
           "bl_mynn": {
             "module": "rrfs.bl_mynn",
@@ -3304,6 +3310,10 @@
           "sf_mynn": {
             "module": "rrfs.sf_mynn_rrfs",
             "call": "launch_slot",
+            "corrections": [
+              "FQ3",
+              "FQ10"
+            ],
             "profiles": {
               "u3d": "u_p",
               "v3d": "v_p",
@@ -3366,6 +3376,11 @@
           "sf_noah": {
             "module": "rrfs.noah",
             "call": "run_slot",
+            "corrections": [
+              "FQ4",
+              "FQ8",
+              "FQ9"
+            ],
             "bind": "bind_native_pools",
             "post_lsm_diagnostics": "run_native_diagnostics",
             "resources": {
@@ -3515,6 +3530,9 @@
           "rrtmg_lw": {
             "module": "rrfs.radiation_rrfs",
             "call": "longwave_slot",
+            "corrections": [
+              "FQ6"
+            ],
             "bind": "bind_native_pools",
             "resources": {
               "module": "rrfs.radiation_rrfs",
@@ -6901,6 +6919,10 @@
           "sf_mynn": {
             "module": "rrfs.sf_mynn_rrfs",
             "call": "launch_slot",
+            "corrections": [
+              "FQ3",
+              "FQ10"
+            ],
             "profiles": {
               "u3d": "u_p",
               "v3d": "v_p",
@@ -7067,6 +7089,9 @@
           "rrtmg_lw": {
             "module": "rrfs.radiation_rrfs",
             "call": "longwave_slot",
+            "corrections": [
+              "FQ6"
+            ],
             "bind": "bind_native_pools",
             "resources": {
               "module": "rrfs.radiation_rrfs",
