@@ -77,7 +77,9 @@ def test_offline_pack_records_matching_thompson_source_and_options(monkeypatch):
     for selected in ("strict", "fast"):
         rows = [row for row in physics_inventory(selected)
                 if row["physics_family"] == "thompson_workspace"]
-        assert len(rows) == 10  # exact, WB3, WB1+WB3, OB1, OB1+WB1+WB3, on the MPAS (55) and RRFS (59) level grids
+        # exact, WB3, WB1+WB3, OB1, OB1+WB1+WB3 and the correct-mode default FQ5+OB1+WB1+WB3, on the MPAS (55)
+        # and RRFS (59) level grids
+        assert len(rows) == 12
         for row in rows:
             assert ("float r=__fadd_rn(a,b)" in row["source"]) == (selected == "strict")
             expected = "--fmad=false" if selected == "strict" else "--fmad=true"
@@ -96,10 +98,12 @@ def test_offline_pack_holds_the_thompson_aerosol_image_the_forecast_compiles(mon
     for selected in ("strict", "fast"):
         rows = [row for row in physics_inventory(selected)
                 if row["physics_family"] == "thompson_aero_workspace"]
-        assert len(rows) == 8  # exact, WB1+WB3, OB1 and OB1+WB1+WB3 on the MPAS (55) and RRFS (59) level grids
+        # exact, WB1+WB3, OB1, OB1+WB1+WB3 and the correct-mode default FQ5+FQ7+OB1+WB1+WB3, at 55 and 59 levels
+        assert len(rows) == 10
         # What _aero_module compiles in a process of that numerics (launch_driver's default workspace path).
         monkeypatch.setattr(numerics, "mode", lambda: selected)
-        for row, (levels, fixes) in zip(rows, ((n, c) for n in (55, 59) for c in ((), ("WB1", "WB3"), ("OB1",), ("OB1", "WB1", "WB3")))):
+        for row, (levels, fixes) in zip(rows, ((n, c) for n in (55, 59) for c in ((), ("WB1", "WB3"), ("OB1",), ("OB1", "WB1", "WB3"),
+                                                                           ("FQ5", "FQ7", "OB1", "WB1", "WB3")))):
             runtime = thompson_aero.cuda_source(device_math_source=maths, max_levels=levels, workspace=True,
                                                  corrections=fixes)
             assert row["module_key"] == "nvrtc.direct." + source_hash(runtime)
