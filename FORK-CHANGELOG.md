@@ -11,8 +11,6 @@ releases and is kept as upstream wrote it.
   cumulus (`cu_physics = 3`) returns NaN when the layers near its downdraft's start are thinner than about a tenth, in
   pressure, of the depth below. A scaling constant that cannot overflow is now used in those columns.
   Columns that WRF finishes keep every word: checked on nine grids of 72 real columns, 49 to 1,024 levels.
-- Metal: Grell-Freitas cumulus (`cu_physics = 3`, and the hex RRFS suites that use it) now builds in about 2 minutes
-  the first time it runs, where it took 17 to 60 minutes. No result changes.
 - Metal: the default Grell-Freitas cumulus (`cu_physics = 3`; not `cu_gf_version = 'wrf_461'`) and the hex RRFS
   suites' copy of it now build in 3 to 4 minutes the first time they run. The first took 17 to 60 minutes before.
   No result changes.
