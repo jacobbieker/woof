@@ -4,8 +4,8 @@
   "allowed": 114,
   "allowed_with_gradient": 18,
   "customer": 64,
-  "in_track": 548,
-  "options": 4208,
+  "in_track": 553,
+  "options": 4220,
   "with_gradient": 24
  },
  "engine": {
@@ -29839,6 +29839,38 @@
    },
    "why": "an option of a door the track does not run"
   },
+  "country.aerosol_inputs": {
+   "allowed": false,
+   "choices": [
+    "rrfs-a",
+    "gefs-aerosols"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "opt-in: gefs-aerosols makes the init and boundary smoke and dust from GEFS-Aerosols fields (SULPH, OMHO, OMHI, BCHO, BCHI, DUST1-DUST5, kg/kg on the met levels) as ufs-community/MPAS-Model 85a3243e (pull request 320) does; an intermediate without them gets WOOF's own conversion of NOAA's GEFS-Aerosols output (fetched; not the fork's recipe, which it lacks); default: the producer's own (no smoke or dust)",
+   "gradient": {
+    "available": false
+   },
+   "id": "country.aerosol_inputs",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "dest": "aerosol_inputs",
+    "door": "woof hex country",
+    "flag": "--aerosol-inputs",
+    "flags": [
+     "--aerosol-inputs"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
   "country.background_fit": {
    "allowed": false,
    "choices": [
@@ -41707,6 +41739,34 @@
    },
    "why": "paths, cards, output, logging, fetching or test words: set by the runner or not at all; none changes the scored fields"
   },
+  "env.WOOF_HEX_CAM_CAPTURE": {
+   "allowed": false,
+   "choices": [
+    "0",
+    "1"
+   ],
+   "class": "numerics",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "unmeasured"
+   },
+   "customer": false,
+   "default": null,
+   "description": "read by woof/hex/mpasphys/cam_rad_resident_v842.py",
+   "gradient": {
+    "available": false
+   },
+   "id": "env.WOOF_HEX_CAM_CAPTURE",
+   "in_track": "generic",
+   "kind": "enum",
+   "source": {
+    "read_in": "woof/hex/mpasphys/cam_rad_resident_v842.py",
+    "table": "environment",
+    "word": "WOOF_HEX_CAM_CAPTURE"
+   },
+   "why": "unreviewed for the bench: a generic engine word (speed, memory or validation) with no stated effect on the gfs_v17 forecast; a rule in woof.hex.hillclimb.options.RULES allows it"
+  },
   "env.WOOF_HEX_CARD_GATE": {
    "allowed": false,
    "choices": [
@@ -42464,6 +42524,34 @@
     "word": "WOOF_HEX_DEFER_RUC_SYNC"
    },
    "why": "leaves the gfs_v17 global track (another route or a shape the bench does not run)"
+  },
+  "env.WOOF_HEX_DFI_COLUMN_LEG": {
+   "allowed": false,
+   "choices": [
+    "0",
+    "1"
+   ],
+   "class": "numerics",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "unmeasured"
+   },
+   "customer": false,
+   "default": null,
+   "description": "read by woof/hex/dfi.py",
+   "gradient": {
+    "available": false
+   },
+   "id": "env.WOOF_HEX_DFI_COLUMN_LEG",
+   "in_track": "generic",
+   "kind": "enum",
+   "source": {
+    "read_in": "woof/hex/dfi.py",
+    "table": "environment",
+    "word": "WOOF_HEX_DFI_COLUMN_LEG"
+   },
+   "why": "unreviewed for the bench: a generic engine word (speed, memory or validation) with no stated effect on the gfs_v17 forecast; a rule in woof.hex.hillclimb.options.RULES allows it"
   },
   "env.WOOF_HEX_DIAG_KEEP_INITIAL_SNAPSHOT": {
    "allowed": false,
@@ -59697,6 +59785,35 @@
    },
    "why": "unreviewed for the bench: a forecast-door flag no rule in woof.hex.hillclimb.options.RULES names yet; not allowed until one classes it"
   },
+  "forecast.dfi_namelist": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "the filter's controls from a WRF namelist.input &dfi_control (dfi_opt, dfi_nfilter, dfi_cutoff_seconds, dfi_savehydmeteors and the dfi_bckstop_*/dfi_fwdstop_* dates, read against &time_control's start_* or, without them, this run's analysis); instead of the --dfi-* flags",
+   "gradient": {
+    "available": false
+   },
+   "id": "forecast.dfi_namelist",
+   "in_track": "yes",
+   "kind": "path",
+   "metavar": "NAMELIST",
+   "source": {
+    "dest": "dfi_namelist",
+    "door": "woof hex forecast",
+    "flag": "--dfi-namelist",
+    "flags": [
+     "--dfi-namelist"
+    ],
+    "table": "argparse"
+   },
+   "why": "unreviewed for the bench: a forecast-door flag no rule in woof.hex.hillclimb.options.RULES names yet; not allowed until one classes it"
+  },
   "forecast.dfi_nfilter": {
    "allowed": false,
    "class": "control",
@@ -59742,7 +59859,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route (one card, CUDA or Metal, fixed step, fresh start) with WRF's filter coefficients. 1 (DFL): a forward filter leg over --dfi-fwdstop-seconds, then the forecast from the filtered state at the window midpoint. 2 (DDFI) and 3 (TDFI), global meshes: an adiabatic dycore-only backward leg to --dfi-bckstop-seconds (TDFI filters it), a forward filter leg with physics, then the forecast from the filtered state at the analysis",
+   "description": "digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route and the column route (--physics-suite arwen_*; one card, CUDA or Metal, a fixed step over the filter window, fresh start) with WRF's filter coefficients. 1 (DFL): a forward filter leg over --dfi-fwdstop-seconds, then the forecast from the filtered state at the window midpoint. 2 (DDFI) and 3 (TDFI), global meshes: an adiabatic dycore-only backward leg to --dfi-bckstop-seconds (TDFI filters it), a forward filter leg with physics, then the forecast from the filtered state at the analysis",
    "gradient": {
     "available": false
    },
@@ -59775,7 +59892,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "WRF's dfi_savehydmeteors; 0 (default) filters every scalar, 1 is refused by name on hex",
+   "description": "WRF's dfi_savehydmeteors; 0 (default) filters every scalar; 1 filters water vapour only, keeps the analysis's hydrometeors and other scalars and (DDFI, TDFI) restores saturation where the analysis was saturated",
    "gradient": {
     "available": false
    },
@@ -59945,7 +60062,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "SFIRE on a regular fire grid under a region of the mesh (woof.hex.fire_patch; off by default), on the MPAS suite route, one CUDA card, fixed step: [fire_patch] centre_lat, centre_lon, nx, ny, dx (dy, z0) place the grid; [fire] holds WRF's &fire keys, ifire = 2. The fire's heat and water enter the cells above it; the fire grid goes to fire-patch.nc at the history cadence and into checkpoints, and a resume continues it",
+   "description": "SFIRE on a regular fire grid under a region of the mesh (woof.hex.fire_patch; off by default), on the MPAS suite route, one CUDA card, fixed step: [fire_patch] centre_lat, centre_lon, nx, ny, dx (dy, z0) place the grid; [fire] holds WRF's &fire keys, ifire = 2. The fire's heat and water enter the cells above it; the fire grid goes to fire-patch.nc at the history cadence and into checkpoints, and a resume continues it. [fire] fire_smoke = true (WRF's tracer_opt = 3) emits its bulk smoke into the fire_smoke row of --chemistry-config's wrf_chem chem_sets = \"sfire_smoke\"",
    "gradient": {
     "available": false
    },
@@ -59959,6 +60076,64 @@
     "flag": "--fire-patch",
     "flags": [
      "--fire-patch"
+    ],
+    "table": "argparse"
+   },
+   "why": "unreviewed for the bench: a forecast-door flag no rule in woof.hex.hillclimb.options.RULES names yet; not allowed until one classes it"
+  },
+  "forecast.flood_routing": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "opt-in flood and river routing on the hex land surface's runoff (woof.hex.flood: CREST, local-inertial floodplain, diffusive-wave channels, HAND inundation), from this TOML's [flood_routing] table; off by default",
+   "gradient": {
+    "available": false
+   },
+   "id": "forecast.flood_routing",
+   "in_track": "yes",
+   "kind": "string",
+   "metavar": "FLOOD.toml",
+   "source": {
+    "dest": "flood_routing",
+    "door": "woof hex forecast",
+    "flag": "--flood-routing",
+    "flags": [
+     "--flood-routing"
+    ],
+    "table": "argparse"
+   },
+   "why": "unreviewed for the bench: a forecast-door flag no rule in woof.hex.hillclimb.options.RULES names yet; not allowed until one classes it"
+  },
+  "forecast.flood_routing_output": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "where --flood-routing writes the routing grid's fields (default: flood_routing_output in the working directory)",
+   "gradient": {
+    "available": false
+   },
+   "id": "forecast.flood_routing_output",
+   "in_track": "yes",
+   "kind": "string",
+   "metavar": "DIR",
+   "source": {
+    "dest": "flood_routing_output",
+    "door": "woof hex forecast",
+    "flag": "--flood-routing-output",
+    "flags": [
+     "--flood-routing-output"
     ],
     "table": "argparse"
    },
@@ -61074,7 +61249,8 @@
    "choices": [
     "off",
     "3d_smagorinsky",
-    "prognostic_tke"
+    "prognostic_tke",
+    "sms_3dtke"
    ],
    "class": "control",
    "conflicts": [],
@@ -61084,7 +61260,7 @@
    },
    "customer": false,
    "default": "off",
-   "description": "MPAS-A v8.4.1 LES closure applied as explicit u/w/theta tendencies at the 2-D Smagorinsky mixing seam: '3d_smagorinsky' (diagnostic K from the 3-D strain and N^2) or 'prognostic_tke' (native 'prognostic_1.5_order', K = c_k l sqrt(e)). Needs --pbl off. The run and its history are labelled les_model=... (default: off)",
+   "description": "MPAS-A v8.4.1 LES closure applied as explicit u/w/theta tendencies at the 2-D Smagorinsky mixing seam: '3d_smagorinsky' (diagnostic K from the 3-D strain and N^2) or 'prognostic_tke' (native 'prognostic_1.5_order', K = c_k l sqrt(e)), or 'sms_3dtke' (WRF 4.8.1 km_opt=5 SMS-3DTKE on the MPAS mesh, a woof extension and not MPAS-A; correct mode only; --physics km_opt=5 selects it). Needs --pbl off. The run and its history are labelled les_model=... (default: off)",
    "gradient": {
     "available": false
    },
@@ -71737,6 +71913,38 @@
    },
    "why": "an option of a door the track does not run"
   },
+  "init.aerosol_inputs": {
+   "allowed": false,
+   "choices": [
+    "rrfs-a",
+    "gefs-aerosols"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "opt-in: gefs-aerosols makes the init and boundary smoke and dust from GEFS-Aerosols fields (SULPH, OMHO, OMHI, BCHO, BCHI, DUST1-DUST5, kg/kg on the met levels) as ufs-community/MPAS-Model 85a3243e (pull request 320) does; an intermediate without them gets WOOF's own conversion of NOAA's GEFS-Aerosols output (fetched; not the fork's recipe, which it lacks); default: the producer's own (no smoke or dust)",
+   "gradient": {
+    "available": false
+   },
+   "id": "init.aerosol_inputs",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "dest": "aerosol_inputs",
+    "door": "woof hex init",
+    "flag": "--aerosol-inputs",
+    "flags": [
+     "--aerosol-inputs"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
   "init.boundary_recipe": {
    "allowed": false,
    "choices": [
@@ -74736,6 +74944,38 @@
     "flag": "--timeout",
     "flags": [
      "--timeout"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "lbc.aerosol_inputs": {
+   "allowed": false,
+   "choices": [
+    "rrfs-a",
+    "gefs-aerosols"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "opt-in: gefs-aerosols makes the init and boundary smoke and dust from GEFS-Aerosols fields (SULPH, OMHO, OMHI, BCHO, BCHI, DUST1-DUST5, kg/kg on the met levels) as ufs-community/MPAS-Model 85a3243e (pull request 320) does; an intermediate without them gets WOOF's own conversion of NOAA's GEFS-Aerosols output (fetched; not the fork's recipe, which it lacks); default: the producer's own (no smoke or dust)",
+   "gradient": {
+    "available": false
+   },
+   "id": "lbc.aerosol_inputs",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "dest": "aerosol_inputs",
+    "door": "woof hex lbc",
+    "flag": "--aerosol-inputs",
+    "flags": [
+     "--aerosol-inputs"
     ],
     "table": "argparse"
    },
@@ -79549,7 +79789,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 8,
+   "default": 4,
    "description": "",
    "gradient": {
     "available": false
@@ -81881,7 +82121,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 32,
+   "default": 16,
    "description": "Rust tool threads",
    "gradient": {
     "available": false
@@ -81909,7 +82149,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 32,
+   "default": 16,
    "description": "static tile decode workers",
    "gradient": {
     "available": false
@@ -82021,7 +82261,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 32,
+   "default": 16,
    "description": "Rust tool threads",
    "gradient": {
     "available": false
@@ -82049,7 +82289,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 32,
+   "default": 16,
    "description": "static tile decode workers",
    "gradient": {
     "available": false
@@ -82999,7 +83239,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 32,
+   "default": 16,
    "description": "",
    "gradient": {
     "available": false
@@ -83027,7 +83267,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 32,
+   "default": 16,
    "description": "",
    "gradient": {
     "available": false
@@ -83937,7 +84177,7 @@
     "effect": "none on the forecast step (not a forecast option, or output only)"
    },
    "customer": false,
-   "default": 32,
+   "default": 16,
    "description": "Rust tool threads",
    "gradient": {
     "available": false
@@ -86566,6 +86806,35 @@
    },
    "why": "an option of a door the track does not run"
   },
+  "pair.dfi_namelist": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "the filter's controls from a WRF namelist.input &dfi_control (dfi_opt, dfi_nfilter, dfi_cutoff_seconds, dfi_savehydmeteors and the dfi_bckstop_*/dfi_fwdstop_* dates, read against &time_control's start_* or, without them, this run's analysis); instead of the --dfi-* flags",
+   "gradient": {
+    "available": false
+   },
+   "id": "pair.dfi_namelist",
+   "in_track": "no",
+   "kind": "path",
+   "metavar": "NAMELIST",
+   "source": {
+    "dest": "dfi_namelist",
+    "door": "woof hex pair",
+    "flag": "--dfi-namelist",
+    "flags": [
+     "--dfi-namelist"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
   "pair.dfi_nfilter": {
    "allowed": false,
    "class": "control",
@@ -86611,7 +86880,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route (one card, CUDA or Metal, fixed step, fresh start) with WRF's filter coefficients. 1 (DFL): a forward filter leg over --dfi-fwdstop-seconds, then the forecast from the filtered state at the window midpoint. 2 (DDFI) and 3 (TDFI), global meshes: an adiabatic dycore-only backward leg to --dfi-bckstop-seconds (TDFI filters it), a forward filter leg with physics, then the forecast from the filtered state at the analysis",
+   "description": "digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route and the column route (--physics-suite arwen_*; one card, CUDA or Metal, a fixed step over the filter window, fresh start) with WRF's filter coefficients. 1 (DFL): a forward filter leg over --dfi-fwdstop-seconds, then the forecast from the filtered state at the window midpoint. 2 (DDFI) and 3 (TDFI), global meshes: an adiabatic dycore-only backward leg to --dfi-bckstop-seconds (TDFI filters it), a forward filter leg with physics, then the forecast from the filtered state at the analysis",
    "gradient": {
     "available": false
    },
@@ -86644,7 +86913,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "WRF's dfi_savehydmeteors; 0 (default) filters every scalar, 1 is refused by name on hex",
+   "description": "WRF's dfi_savehydmeteors; 0 (default) filters every scalar; 1 filters water vapour only, keeps the analysis's hydrometeors and other scalars and (DDFI, TDFI) restores saturation where the analysis was saturated",
    "gradient": {
     "available": false
    },
@@ -86788,7 +87057,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "SFIRE on a regular fire grid under a region of the mesh (woof.hex.fire_patch; off by default), on the MPAS suite route, one CUDA card, fixed step: [fire_patch] centre_lat, centre_lon, nx, ny, dx (dy, z0) place the grid; [fire] holds WRF's &fire keys, ifire = 2. The fire's heat and water enter the cells above it; the fire grid goes to fire-patch.nc at the history cadence and into checkpoints, and a resume continues it",
+   "description": "SFIRE on a regular fire grid under a region of the mesh (woof.hex.fire_patch; off by default), on the MPAS suite route, one CUDA card, fixed step: [fire_patch] centre_lat, centre_lon, nx, ny, dx (dy, z0) place the grid; [fire] holds WRF's &fire keys, ifire = 2. The fire's heat and water enter the cells above it; the fire grid goes to fire-patch.nc at the history cadence and into checkpoints, and a resume continues it. [fire] fire_smoke = true (WRF's tracer_opt = 3) emits its bulk smoke into the fire_smoke row of --chemistry-config's wrf_chem chem_sets = \"sfire_smoke\"",
    "gradient": {
     "available": false
    },
@@ -86802,6 +87071,64 @@
     "flag": "--fire-patch",
     "flags": [
      "--fire-patch"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "pair.flood_routing": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "opt-in flood and river routing on the hex land surface's runoff (woof.hex.flood: CREST, local-inertial floodplain, diffusive-wave channels, HAND inundation), from this TOML's [flood_routing] table; off by default",
+   "gradient": {
+    "available": false
+   },
+   "id": "pair.flood_routing",
+   "in_track": "no",
+   "kind": "string",
+   "metavar": "FLOOD.toml",
+   "source": {
+    "dest": "flood_routing",
+    "door": "woof hex pair",
+    "flag": "--flood-routing",
+    "flags": [
+     "--flood-routing"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "pair.flood_routing_output": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "where --flood-routing writes the routing grid's fields (default: flood_routing_output in the working directory)",
+   "gradient": {
+    "available": false
+   },
+   "id": "pair.flood_routing_output",
+   "in_track": "no",
+   "kind": "string",
+   "metavar": "DIR",
+   "source": {
+    "dest": "flood_routing_output",
+    "door": "woof hex pair",
+    "flag": "--flood-routing-output",
+    "flags": [
+     "--flood-routing-output"
     ],
     "table": "argparse"
    },
@@ -87917,7 +88244,8 @@
    "choices": [
     "off",
     "3d_smagorinsky",
-    "prognostic_tke"
+    "prognostic_tke",
+    "sms_3dtke"
    ],
    "class": "control",
    "conflicts": [],
@@ -87927,7 +88255,7 @@
    },
    "customer": false,
    "default": "off",
-   "description": "MPAS-A v8.4.1 LES closure applied as explicit u/w/theta tendencies at the 2-D Smagorinsky mixing seam: '3d_smagorinsky' (diagnostic K from the 3-D strain and N^2) or 'prognostic_tke' (native 'prognostic_1.5_order', K = c_k l sqrt(e)). Needs --pbl off. The run and its history are labelled les_model=... (default: off)",
+   "description": "MPAS-A v8.4.1 LES closure applied as explicit u/w/theta tendencies at the 2-D Smagorinsky mixing seam: '3d_smagorinsky' (diagnostic K from the 3-D strain and N^2) or 'prognostic_tke' (native 'prognostic_1.5_order', K = c_k l sqrt(e)), or 'sms_3dtke' (WRF 4.8.1 km_opt=5 SMS-3DTKE on the MPAS mesh, a woof extension and not MPAS-A; correct mode only; --physics km_opt=5 selects it). Needs --pbl off. The run and its history are labelled les_model=... (default: off)",
    "gradient": {
     "available": false
    },
@@ -96529,6 +96857,38 @@
     "flag": "--accept-licence",
     "flags": [
      "--accept-licence"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "regional.aerosol_inputs": {
+   "allowed": false,
+   "choices": [
+    "rrfs-a",
+    "gefs-aerosols"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "opt-in: gefs-aerosols makes the init and boundary smoke and dust from GEFS-Aerosols fields (SULPH, OMHO, OMHI, BCHO, BCHI, DUST1-DUST5, kg/kg on the met levels) as ufs-community/MPAS-Model 85a3243e (pull request 320) does; an intermediate without them gets WOOF's own conversion of NOAA's GEFS-Aerosols output (fetched; not the fork's recipe, which it lacks); default: the producer's own (no smoke or dust)",
+   "gradient": {
+    "available": false
+   },
+   "id": "regional.aerosol_inputs",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "dest": "aerosol_inputs",
+    "door": "woof hex regional",
+    "flag": "--aerosol-inputs",
+    "flags": [
+     "--aerosol-inputs"
     ],
     "table": "argparse"
    },
@@ -117886,11 +118246,11 @@
  },
  "schema": "gpuwm-hex.hillclimb-options/1",
  "sources": {
-  "argparse": 2383,
+  "argparse": 2393,
   "arwen_namelist": 933,
   "constants": 6,
   "dynamics": 49,
-  "environment": 712,
+  "environment": 714,
   "ml": 11,
   "multipliers": 13,
   "suite": 101

@@ -89,6 +89,8 @@ class FireState:
     last_ignited_counts: tuple[int,...] = ()
     #: Optional suppression (woof.core.sfire_suppression.SuppressionState); None runs the WRF path unchanged.
     suppression: object = None
+    #: Optional crown fire (woof.core.sfire_crown.CrownModel, non-WRF); None keeps WRF's zero canopy fluxes.
+    crown: object = None
 
     @classmethod
     def from_static(cls, nfuel_cat, zsf, dzdxf, dzdyf, dx, dy, *, halo=3,
@@ -169,6 +171,20 @@ class FireState:
         self.suppression = None if plan is None or plan.empty else SuppressionState.bind(plan, self, **binding)
         return self.suppression
 
+    def attach_crown(self, model):
+        """Run the opt-in crown fire (:class:`woof.core.sfire_crown.CrownModel`, non-WRF) on this grid.
+
+        The canopy fields start unignited with each node's full canopy load. ``None`` detaches it.
+        """
+        if model is None:
+            self.crown = None
+            return None
+        if hasattr(self, "owned_domain"):
+            raise ValueError("fire_crown on a fire grid split across devices is not supported yet")
+        self.data.update(model.initial_fields(self.data, self.table, self.options.nfuel_cat0))
+        self.crown = model
+        return model
+
     @property
     def shape(self):
         return self.data["lfn"].shape
@@ -199,7 +215,8 @@ class FireState:
                     perimeter_applied=self.perimeter_applied,last_cfl_bound=self.last_cfl_bound,
                     last_cfl_exceeded=self.last_cfl_exceeded,
                     last_ignited_counts=list(self.last_ignited_counts),
-                    **({} if self.suppression is None else {"suppression": self.suppression.metadata()}))
+                    **({} if self.suppression is None else {"suppression": self.suppression.metadata()}),
+                    **({} if self.crown is None else {"crown": self.crown.metadata()}))
 
     @classmethod
     def from_restart(cls, arrays: Mapping, metadata: Mapping):
@@ -215,6 +232,9 @@ class FireState:
             restored[key] = cp.ascontiguousarray(a)
         keys = (*STATIC_FIELDS,*PARAM_FIELDS,*STAGE_FIELDS,*DIAGNOSTIC_FIELDS,
                 "lfn","tign","fuel_frac","fire_area","vx","vy")
+        if "crown" in metadata:
+            from woof.core.sfire_crown import STATE_FIELDS as crown_fields
+            keys = (*keys,*crown_fields)
         missing = set(keys)-set(restored)
         if missing:
             raise ValueError(f"SFIRE restart is missing continuation fields: {sorted(missing)}")
@@ -238,6 +258,9 @@ class FireState:
                      "last_cfl_bound","last_cfl_exceeded"):
             setattr(result,name,metadata[name])
         result.last_ignited_counts = tuple(metadata["last_ignited_counts"])
+        if "crown" in metadata:
+            from woof.core.sfire_crown import CrownModel
+            result.crown = CrownModel(**metadata["crown"])
         return result
 
     def _update_moisture(self, surface, interpolate_moisture):
@@ -388,6 +411,10 @@ class FireState:
         if frozen and opt.const_grnhfx>=0 and opt.const_grnqfx>=0:
             d["fgrnhfx"][self.interior] = np.float32(opt.const_grnhfx)
             d["fgrnqfx"][self.interior] = np.float32(opt.const_grnqfx)
+        if self.crown is not None:
+            if hasattr(self, "owned_domain"):
+                raise ValueError("fire_crown on a fire grid split across devices or tiles is not supported yet")
+            self.crown.burn(d,ts,dt)
         if supp is not None:
             supp.dry(d,dt)
         self.time_seconds += float(dt)
@@ -424,6 +451,7 @@ class FireState:
             self._step(np.float32(dt),exchange)
         else:
             sums = [cp.zeros_like(self.data["lfn"]) for _ in range(4)]
+            canopy = None if self.crown is None else [cp.zeros_like(self.data["lfn"]) for _ in range(2)]
             sub_dt = float(dt)/count
             for k in range(count):
                 length = np.float32(target-self.time_seconds if k==count-1 else sub_dt)
@@ -432,8 +460,13 @@ class FireState:
                 core._launch("sfire_flux_accumulate",d["lfn"].size,
                     (d["fgrnhfx"],d["fgrnqfx"],d["dry_burnt_mass"],d["burnt_area_dt"],
                      *sums,np.int32(d["lfn"].size),length))
+                if canopy is not None:
+                    canopy[0] += d["fcanhfx"]*length
+                    canopy[1] += d["fcanqfx"]*length
             core._launch("sfire_flux_average",sums[0].size,(sums[0],sums[1],np.int32(sums[0].size),np.float32(dt)))
             self.data.update(fgrnhfx=sums[0],fgrnqfx=sums[1],dry_burnt_mass=sums[2],burnt_area_dt=sums[3])
+            if canopy is not None:
+                self.data.update(fcanhfx=canopy[0]/np.float32(dt),fcanqfx=canopy[1]/np.float32(dt))
         # Atmosphere time is authoritative, including an adaptive outer step.
         self.time_seconds = target
         self.step_count += 1

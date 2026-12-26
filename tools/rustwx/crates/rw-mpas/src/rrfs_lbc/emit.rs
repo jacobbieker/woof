@@ -486,6 +486,8 @@ pub fn write_lbc_file(
         ("lbc_smoke_fine", "Lateral boundary tendency of fine smoke mixing ratio"),
         ("lbc_dust_fine", "Lateral boundary tendency of fine dust mixing ratio"),
         ("lbc_dust_coarse", "Lateral boundary tendency of coarse dust mixing ratio"),
+        // ufs-community/MPAS-Model 85a3243e registry.chemistry.xml (pull request 320).
+        ("lbc_unspc_fine", "Lateral boundary tendency of fine primary aerosol mixing ratio"),
     ] {
         if fields.extra.contains_key(name) {
             scalar_vars.push(cell_var(name,"kg kg^{-1} s^{-1}",description));

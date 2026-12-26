@@ -294,8 +294,12 @@ def test_planner_prices_the_trio_per_radiation_selector(ra_lw, ra_sw,
 
     cfg = _cfg(ra_lw, ra_sw)
     shapes = produced_history_shapes(cfg)
-    assert ({"SWDDNI", "SWDDIF", "COSZEN"} | _CLEAR) & set(shapes) == expected
-    for name in expected:
+    # Dudhia publishes the driver's Ruiz-Arias split from its carried
+    # fields (SWDDIR/SWDDIF/SWDDNI), not from the surface-solar carriers.
+    split = {"SWDDNI", "SWDDIF"} if ra_sw == 1 else set()
+    assert ({"SWDDNI", "SWDDIF", "COSZEN"} | _CLEAR) & set(shapes) == expected | split
+    assert ("SWDDIR" in shapes) == bool(split or ra_sw == 4)
+    for name in expected | split:
         assert shapes[name] == (cfg.ny, cfg.nx)
     allocated = physics_array_shapes(cfg)
     rows = {"surface_dni": "SWDDNI", "surface_dif": "SWDDIF",

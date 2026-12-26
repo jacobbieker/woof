@@ -4741,6 +4741,57 @@ KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
     nvrtc_build="13.4.92", platform_family="linux", measured="2026-12-23",
     complete=False, frames=MappingProxyType({"morrison_refl_dry": 0})),)
 
+# chem_ctrans_grell (chem_conv_tr = 1, convection.grell): its column arrays
+# live in a launcher-sized global workspace, so no local frame.  Production
+# loader (woof.core.kernels.load_module), aero's RTX 3070 Laptop sm_86, NVRTC
+# 13.4.92 (CuPy 14.2.0), 2026-12-23, both GPUWM_WRF_EXACT modes: 0 B, 254
+# registers.
+KERNEL_LOCAL_FRAME_RECORDINGS = tuple(
+    replace(row, complete=False) if "chem_ctrans_grell" not in row.frames else row
+    for row in KERNEL_LOCAL_FRAME_RECORDINGS)
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="aero", device="NVIDIA GeForce RTX 3070 Laptop GPU", compute_capability="86",
+    nvrtc_build="13.4.92", platform_family="linux", measured="2026-12-23",
+    complete=False, frames=MappingProxyType({"chem_ctrans_grell": 0})),)
+
+# km5_hex (hex SMS-3DTKE operators): every export read through get_kernel and
+# CU_FUNC_ATTRIBUTE_LOCAL_SIZE_BYTES in a fresh process, fast and strict
+# (GPUWM_WRF_EXACT=1) alike, 2026-12-24.
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="aero", device="NVIDIA GeForce RTX 3070 Laptop GPU", compute_capability="86",
+    nvrtc_build="13.4.92", platform_family="linux", measured="2026-12-24",
+    complete=False, frames=MappingProxyType({"km5_hex": 0}),
+    strict_recording=KernelFrameRecording(
+        box="aero", device="NVIDIA GeForce RTX 3070 Laptop GPU", compute_capability="86",
+        nvrtc_build="13.4.92", platform_family="linux", measured="2026-12-24",
+        complete=False, frames=MappingProxyType({"km5_hex": 0}))),)
+
+# afwa_turbulence (afwa_turb_opt: Knapp-Ellrod layers, llturb and the hex mesh
+# deformation): both exports read through get_kernel and
+# CU_FUNC_ATTRIBUTE_LOCAL_SIZE_BYTES in a fresh process, fast and strict
+# (GPUWM_WRF_EXACT=1) alike, 2026-12-24: 0 B, 46 registers.
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="aero", device="NVIDIA GeForce RTX 3070 Laptop GPU", compute_capability="86",
+    nvrtc_build="13.4.92", platform_family="linux", measured="2026-12-24",
+    complete=False, frames=MappingProxyType({"afwa_turbulence": 0}),
+    strict_recording=KernelFrameRecording(
+        box="aero", device="NVIDIA GeForce RTX 3070 Laptop GPU", compute_capability="86",
+        nvrtc_build="13.4.92", platform_family="linux", measured="2026-12-24",
+        complete=False, frames=MappingProxyType({"afwa_turbulence": 0}))),)
+
+# chem_dust_uoc (dust_opt = 4, emission.dust): qf03's sediment-flux and
+# dust-flux size arrays per cell.  Production loader
+# (woof.core.kernels.load_module), aero's RTX 3070 Laptop sm_86, NVRTC 13.4
+# (CuPy), 2026-12-26, both GPUWM_WRF_EXACT modes: chem_dust_uoc 2,720 B
+# (255 registers), chem_dust_uoc_psd and chem_dust_uoc_carry 0 B.
+KERNEL_LOCAL_FRAME_RECORDINGS = tuple(
+    replace(row, complete=False) if "chem_dust_uoc" not in row.frames else row
+    for row in KERNEL_LOCAL_FRAME_RECORDINGS)
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="aero", device="NVIDIA GeForce RTX 3070 Laptop GPU", compute_capability="86",
+    nvrtc_build="13.4.92", platform_family="linux", measured="2026-12-26",
+    complete=False, frames=MappingProxyType({"chem_dust_uoc": 2720})),)
+
 # 2026-11-09, test host B (RTX 5090, sm_120, NVRTC 12.9.86), read with
 # `tools/measure_noahmp_frames.py measure` (fresh process, no launch).  The
 # Noah-MP snowmelt-reset correction (correct-mode SN1,

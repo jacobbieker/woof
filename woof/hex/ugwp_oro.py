@@ -15,7 +15,15 @@ This module builds the file for any mesh, from the 30-arc-second terrain the
 static already reads (``topo_gmted2010_30s``), with the Rust generator
 ``rw_hex_ugwp_oro`` (rust/ugwp-oro: the method, its papers, every core).  The
 grid is read through the engine's Rust NetCDF bridge; the twenty fields are
-written beside the grid with RRFS's own names, units and long names.
+written beside the grid with RRFS's own names, units and long names, then
+``elvmax`` (the highest 30" terrain in the cell's box).
+
+The method is ``hex-ugwp-oro/3`` (gpuwm-hex 0.8.0), aligned with MPAS-A
+v8.4.2's ``mpas_gsl_oro_data_lg_scale.F``: the "ss" set from the 30" terrain
+less its 20 km running mean, the "ls" set from unfiltered 2.5-arc-minute
+terrain less the terrain the grid itself resolves (the means of the box and
+its eight neighbours, interpolated to each point).  A file an older method of
+this module made is made anew when a run needs it (:func:`superseded`).
 
 Per cell, the statistics box has the side of the cell's nominal spacing,
 MPAS's ``len_disp / meshDensity**0.25`` (``nominalMinDc`` and
@@ -46,8 +54,14 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 
 SCHEMA = "gpuwm-hex.ugwp-oro-data/v1"
-#: Bump when the method (rust/ugwp-oro defaults) changes: it keys the store.
-METHOD = "hex-ugwp-oro/1"
+#: Bump when the method (rust/ugwp-oro defaults) changes: it keys the store, and a file an older one made is made anew.
+#: 2: "ls" from unfiltered 2.5-arc-minute terrain less the grid's own resolved terrain, as MPAS-A v8.4.2's
+#: mpas_gsl_oro_data_lg_scale.F makes it.  1 took it from terrain less its 20 km mean, so a coarse cell kept a fraction
+#: of its mountains (x1.2562: land-mean var2dls 44.8 m where the mesh's MPAS-built var2d is 338 m).
+#: 3 (gpuwm-hex 0.8.0, rust/ugwp-oro): a box an even number of pixels wide or high lies about its cell (2 laid it half a
+#: pixel east or north), and the generator writes elvmax after RRFS's twenty fields and says which method it runs.
+METHOD_NAME = "hex-ugwp-oro"
+METHOD = f"{METHOD_NAME}/3"
 TOPO_DATASET = "topo_gmted2010_30s"
 BINARY_ENV = "WOOF_HEX_RW_UGWP_ORO"
 FILE_SUFFIX = ".ugwp_oro_data.nc"
@@ -64,6 +78,9 @@ for _scale, _what in (("ls", "meso-scale GWD"), ("ss", "small-scale GWD")):
     for _k, _flow in enumerate(("westerly", "southerly", "south-westerly", "north-westerly"), start=1):
         VARIABLES[f"ol{_k}{_scale}"] = ("unitless", f"effective orographic length for {_flow} flow ({_what})")
 ORDER = tuple(VARIABLES)
+#: The generator's own field after RRFS's twenty: the highest 30" terrain in the cell's box (m above sea level).
+CELL_MAXIMUM = "elvmax"
+FIELDS = ORDER + (CELL_MAXIMUM,)
 
 
 from .errors import MpasPortError
@@ -105,7 +122,8 @@ def binary() -> Path:
         return Path(found)
     raise UgwpOroError(
         "rw_hex_ugwp_oro is not installed (it ships in the woof hex wheel's woof/hex/libexec). "
-        f"From a source tree: cargo build --release --manifest-path rust/ugwp-oro/Cargo.toml, or set {BINARY_ENV}.")
+        "From a source tree: `pixi run build-bridges` (tools/build_hex_helpers.sh), or "
+        f"cargo build --release --locked --manifest-path rust/ugwp-oro/Cargo.toml, or set {BINARY_ENV}.")
 
 
 def topo_dir(geog: str | Path) -> Path:
@@ -177,7 +195,8 @@ def cell_boxes(grid: str | Path) -> tuple[np.ndarray, np.ndarray, np.ndarray, di
 
 
 def write(path: Path, fields: np.ndarray, *, provenance: Mapping[str, Any]) -> None:
-    """The twenty fields as RRFS lays them out: float32 [nCells], RRFS's names, units and long names."""
+    """The twenty fields as RRFS lays them out: float32 [nCells], RRFS's names, units and long names; then the
+    cell's highest terrain where ``fields`` carries it."""
     import netCDF4
 
     n = fields.shape[1]
@@ -185,8 +204,8 @@ def write(path: Path, fields: np.ndarray, *, provenance: Mapping[str, Any]) -> N
     partial.unlink(missing_ok=True)
     with NETCDF, netCDF4.Dataset(partial, "w", format="NETCDF3_64BIT_DATA") as out:
         out.createDimension("nCells", n)
-        for k, name in enumerate(ORDER):
-            units, long_name = VARIABLES[name]
+        for k, name in enumerate(FIELDS[:len(fields)]):
+            units, long_name = VARIABLES.get(name, ("m", "highest terrain in the cell, above sea level"))
             var = out.createVariable(name, "f4", ("nCells",))
             var.units = units
             var.long_name = long_name
@@ -219,9 +238,14 @@ def build(grid: str | Path, out: str | Path, geog: str | Path, *, receipt: str |
         if result.returncode != 0:
             raise UgwpOroError(f"rw_hex_ugwp_oro exited {result.returncode}: {result.stderr.strip()}")
         stats = json.loads(result.stdout)
-        fields = np.fromfile(values, dtype="<f4").reshape(len(ORDER), lat.size)
-    if list(stats["variables"]) != list(ORDER):
-        raise UgwpOroError(f"rw_hex_ugwp_oro wrote {stats['variables']}, expected {list(ORDER)}")
+        # The made_as handshake: a generator of another method (an older helper archive, a stale build, a
+        # program on PATH) would write its own statistics under this method's name, and the store would keep them.
+        if stats.get("made_as") != METHOD or list(stats.get("variables", ())) != list(FIELDS):
+            raise UgwpOroError(
+                f"{exe} makes {stats.get('made_as', 'an older form of the drag statistics')}, this woof needs "
+                f"{METHOD}: the program is of another version. Rebuild it (`pixi run build-bridges`, "
+                f"tools/build_hex_helpers.sh) from rust/ugwp-oro, or set {BINARY_ENV} to a {METHOD} build")
+        fields = np.fromfile(values, dtype="<f4").reshape(len(FIELDS), lat.size)
     if not np.all(np.isfinite(fields)):
         raise UgwpOroError("rw_hex_ugwp_oro wrote non-finite statistics")
     provenance = {"schema": SCHEMA, "method": METHOD, "grid": grid.name, "mesh_sha256": mesh_identity(grid),
@@ -232,7 +256,8 @@ def build(grid: str | Path, out: str | Path, geog: str | Path, *, receipt: str |
               "seconds": {"grid_read": round(read_s, 2), "total": round(time.perf_counter() - started, 2)},
               "summary": {name: {"mean": float(fields[k].mean()), "max": float(fields[k].max()),
                                  "nonzero_fraction": float(np.mean(fields[k] != 0))}
-                          for k, name in enumerate(ORDER) if name in ("var2dls", "var2dss", "conss", "ol1ss")}}
+                          for k, name in enumerate(FIELDS)
+                          if name in ("var2dls", "var2dss", "conss", "ol1ss", CELL_MAXIMUM)}}
     if receipt is not None:
         Path(receipt).write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return record
@@ -242,11 +267,22 @@ def ensure(grid: str | Path, out: str | Path, geog: str | Path | None = None, *,
            receipt: str | Path | None = None, log=None) -> dict[str, Any]:
     """``out`` for ``grid``: kept if present, else fetched from the preparation store, else built (and staged).
 
-    ``geog`` defaults to the root the static builder reads (``mesh_point.resolve_geog``).
+    A file an older method of this module made is not kept (:func:`superseded`): it is made anew in its place, and put
+    back if that cannot be done.  ``geog`` defaults to the root the static builder reads (``mesh_point.resolve_geog``).
     """
     out = Path(out)
     if out.is_file():
-        return {"source": "present", "out": str(out)}
+        if not superseded(out):
+            return {"source": "present", "out": str(out)}
+        old = out.with_name(out.name + ".old-method")
+        os.replace(out, old)
+        try:
+            got = ensure(grid, out, geog, receipt=receipt, log=log)
+        except BaseException:
+            os.replace(old, out)
+            raise
+        old.unlink()
+        return {**got, "replaced": "older method"}
     if geog is None:
         from .mesh_point import PointPlanRefusal, resolve_geog
         try:
@@ -288,6 +324,19 @@ def _recorded(path: Path) -> tuple[int | None, dict[str, Any] | None, str | None
     return cells, provenance if isinstance(provenance, dict) else None, None
 
 
+def superseded(path: str | Path) -> bool:
+    """Was this statistics file made by an older method of this module?  Its header says; a published file never is.
+
+    THE BREAKAGE THIS PREVENTS: a file hex-ugwp-oro/1 made (its "ls" set a fraction of MPAS-A's on a coarse mesh)
+    sat beside the grid or in the preparation store, and every later run read it as present."""
+    method = str((_recorded(Path(path))[1] or {}).get("method") or "")
+    if not method.startswith(METHOD_NAME + "/"):
+        return False
+    version = method[len(METHOD_NAME) + 1:]
+    # Only an OLDER method is made anew: a newer woof's file is not rewritten in an older one's form.
+    return not version.isdigit() or int(version) < int(METHOD.rsplit("/", 1)[1])
+
+
 def _content_digest(path: Path) -> str:
     digest = hashlib.sha256()
     with open(path, "rb") as stream:
@@ -303,7 +352,8 @@ def statistics_for(grid: str | Path, names: Sequence[str] = ()) -> Path | None:
     provenance records.  The mesh's own names are ``names`` and the global door's vertical-spec variants of them
     (``<name>-v<12 hex digits>``, its runtime mesh name).  A file recording this mesh's identity is this mesh's.  A
     file with no recorded identity (an RRFS-published file, or one built before identities were recorded) counts only
-    at one of the mesh's own names and only with this mesh's cell count.  Modification times never choose.
+    at one of the mesh's own names and only with this mesh's cell count.  Modification times never choose.  A file an
+    older method of this module made never counts: the caller's ``ensure`` makes it anew.
 
     Of the files that count, the first of ``names`` present wins; otherwise one file, or several files with the same
     bytes (the statistics depend on the grid and the terrain alone, so a door's variants of one mesh are equal), the
@@ -341,6 +391,8 @@ def statistics_for(grid: str | Path, names: Sequence[str] = ()) -> Path | None:
             why = f"nCells {cells}, the mesh has {grid_cells}"
         elif recorded and recorded != digest:
             why = f"records mesh {recorded[:16]}, the mesh is {digest[:16]}"
+        elif superseded(path):
+            continue
         elif recorded or own:
             matched.append(path)
             continue

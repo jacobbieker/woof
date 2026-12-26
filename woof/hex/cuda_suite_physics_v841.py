@@ -2555,7 +2555,7 @@ def _suite_config_class(run_type: type, profile_id: str, selectors: Mapping[str,
             "a profile whose selectors are configuration fields",
         )
 
-    def validate(self) -> None:
+    def validate(self, *, les_dissipation=None) -> None:
         neutral = {name: getattr(self, name) for name in base_fields}
         for name in selectors:
             if name != "config_microp_scheme":
@@ -2564,7 +2564,7 @@ def _suite_config_class(run_type: type, profile_id: str, selectors: Mapping[str,
         # composer fields at the values the run's bind gave them (held,
         # not executed).
         neutral.update(dict(self.config_frozen_lane_drag_fields))
-        run_type(**neutral).validate()
+        run_type(**neutral).validate(les_dissipation=les_dissipation)
         for name, want in selectors.items():
             if getattr(self, name) != want:
                 raise ConfigurationRefusal(

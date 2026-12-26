@@ -153,7 +153,7 @@ fn soil_endpoint(s:&MetSlab,k:usize)->f32 {
 /// survives: `init_soil_layers_depth` recomputes the mid-depths cumulatively
 /// and overwrites whatever the dispatch put in `zs_fg`.
 /// RRFSx/MPAS-Model src/core_init_atmosphere/mpas_init_atm_cases.F:4043-7742 at 1d6e370e.
-fn rule_for(field: &str) -> Option<FieldRule> {
+fn rule_for(field: &str, inputs: scalars::AerosolInputs) -> Option<FieldRule> {
     let profile = |t: Target| FieldRule {
         target: t,
         methods: PROFILE_METHODS,
@@ -169,7 +169,7 @@ fn rule_for(field: &str) -> Option<FieldRule> {
         methods: SOIL_M_METHODS,
         mask: Some((0.0, 0, 1.0)),
     };
-    if let Some(i)=scalars::input_index(field) {return Some(profile(Target::Scalar(i)));}
+    if let Some(i)=scalars::input_index_for(field,inputs) {return Some(profile(Target::Scalar(i)));}
     Some(match field {
         "TT" => profile(Target::T),
         "RH" => profile(Target::Rh),
@@ -330,6 +330,13 @@ pub struct InitConfig {
     /// always names it.
     #[serde(default="crate::rrfs_init::job::physics_mode_default",deserialize_with="crate::rrfs_init::job::physics_mode")]
     pub physics_mode: crate::lbc::PhysicsMode,
+    /// Where smoke and dust come from (`rrfs-a`, the default and the producer
+    /// pin's own case 7, or `gefs-aerosols`); see [`scalars::AerosolInputs`].
+    #[serde(default)]
+    pub aerosol_inputs: scalars::AerosolInputs,
+    /// `config_anthro_scheme` on: with `gefs-aerosols`, UNSF becomes unspc_fine.
+    #[serde(default)]
+    pub anthro: bool,
 }
 
 /// The four global attributes that say which model a file belongs to.
@@ -559,6 +566,7 @@ pub fn horizontal_pass(
     nfg: usize,
     nfgs: usize,
     underflow: hinterp::Underflow,
+    inputs: scalars::AerosolInputs,
     receipt: &mut InitReceipt,
 ) -> MpasResult<FirstGuess> {
     let n_cells = mesh.n_cells;
@@ -587,7 +595,7 @@ pub fn horizontal_pass(
     let mut fg = FirstGuess {
         // An absent species is an implicit positive-zero field. Allocate its
         // columns only if a record actually supplies it.
-        scalars:(0..scalars::COUNT).map(|_| Vec::new()).collect(),
+        scalars:(0..scalars::INPUT_COUNT).map(|_| Vec::new()).collect(),
         snowh:vec![0.;n_cells],canwat:vec![0.;n_cells],vegfra:vec![0.;n_cells],shdmin:vec![0.;n_cells],shdmax:vec![0.;n_cells],
         vert_level: Vec::new(),
         t: zero_columns(n_cells, nfg),
@@ -618,7 +626,7 @@ pub fn horizontal_pass(
 
     for s in slabs {
         receipt.met_records_read += 1;
-        let Some(rule) = soil_rule(s).or_else(||rule_for(&s.field)) else {
+        let Some(rule) = soil_rule(s).or_else(||rule_for(&s.field,inputs)) else {
             if s.field != "LANDSEA" && !receipt.met_records_ignored.contains(&s.field) {
                 receipt.met_records_ignored.push(s.field.clone());
             }
@@ -827,7 +835,7 @@ pub fn build_init(cfg: &InitConfig) -> MpasResult<InitReceipt> {
     let slabs = metfile::read_met_file(&cfg.met_path)?;
     clock.mark("read first-guess file");
     let mut fg = horizontal_pass(&slabs, &mesh, &statics, cfg.n_fg_levels,
-        cfg.n_fg_soil_levels,cfg.oned_underflow,&mut receipt)?;
+        cfg.n_fg_soil_levels,cfg.oned_underflow,cfg.aerosol_inputs,&mut receipt)?;
     clock.mark("horizontal interpolation");
     if let Some(path)=&cfg.seaice_met_path {
         receipt.seaice_met_records_used=auxiliary::interpolate(&metfile::read_met_file(path)?,auxiliary::Kind::SeaIce,
@@ -853,7 +861,16 @@ pub fn build_init(cfg: &InitConfig) -> MpasResult<InitReceipt> {
     receipt.relhum_negative_zeroed = hinterp::zero_negative_relhum(&mut fg.rh);
     let (t2m,rh2,_first_q2) = prepare_vertical_pass(&mut fg);
     clock.mark("rotate winds, surface pass");
+    if cfg.aerosol_inputs==scalars::AerosolInputs::GefsAerosols {
+        scalars::combine_gefs_aerosols(&mut fg.scalars,n_cells,nfg,cfg.smoke,cfg.dust)?;
+    }
     let mut scalar_state=scalars::interpolate(&fg.scalars,&fg.vert_level,&fg.z,&metrics.zgrid,false,cfg.smoke,cfg.dust)?;
+    // 85a3243e cases.F:7366-7599: unspc_fine, with config_anthro_scheme on.
+    let unspc_fine=if cfg.anthro && cfg.aerosol_inputs==scalars::AerosolInputs::GefsAerosols {
+        let mut field=vec![0.;n_cells*nz];
+        scalars::interpolate_species(&fg.scalars[scalars::UNSF],&mut field,&fg.vert_level,&fg.z,&metrics.zgrid,false,true)?;
+        Some(field)
+    } else {None};
     clock.mark("scalar vertical interpolation");
     std::mem::take(&mut fg.scalars).into_par_iter().for_each(drop);
 
@@ -1336,6 +1353,9 @@ pub fn build_init(cfg: &InitConfig) -> MpasResult<InitReceipt> {
         };
         put(&name,values);
     }
+    if let Some(values)=unspc_fine {
+        if capsule::requested_fields(&cfg.capsule_path,&["unspc_fine"])?.len()==1 {put("unspc_fine",values);}
+    }
     for (i,name) in scalars::OUTPUT.iter().enumerate().skip(5) {
         if i==10 || i==11 {continue;}
         if capsule::requested_fields(&cfg.capsule_path,&[*name])?.len()==1 {
@@ -1560,7 +1580,7 @@ mod tests {
             ("ST028100", 2, 72.0),
             ("ST100289", 3, 189.0),
         ] {
-            let rule = rule_for(name).unwrap_or_else(|| panic!("{name} has no rule"));
+            let rule = rule_for(name,scalars::AerosolInputs::RrfsA).unwrap_or_else(|| panic!("{name} has no rule"));
             match rule.target {
                 Target::SoilT(got_k, got_dz) => {
                     assert_eq!(got_k, k, "{name}");
@@ -1576,8 +1596,8 @@ mod tests {
     fn soil_temperature_and_moisture_take_different_method_lists() {
         // Temperature leads with the parabolic sixteen-point; moisture does
         // not.  Swapping them changes coastal soil values.
-        let t = rule_for("ST000010").unwrap();
-        let m = rule_for("SM000010").unwrap();
+        let t = rule_for("ST000010",scalars::AerosolInputs::RrfsA).unwrap();
+        let m = rule_for("SM000010",scalars::AerosolInputs::RrfsA).unwrap();
         assert_eq!(t.methods[0], Method::SixteenPoint);
         assert_eq!(m.methods[0], Method::FourPoint);
         assert_eq!(t.mask.unwrap().2, 285.0, "water fill for temperature");
@@ -1597,7 +1617,7 @@ mod tests {
     #[test]
     /// RRFSx/MPAS-Model src/core_init_atmosphere/mpas_init_atm_cases.F:4043-7742 at 1d6e370e.
     fn a_field_the_table_does_not_know_is_ignored_not_guessed() {
-        assert!(rule_for("TOTALCLOUD").is_none());
+        assert!(rule_for("TOTALCLOUD",scalars::AerosolInputs::RrfsA).is_none());
     }
 
     #[test]

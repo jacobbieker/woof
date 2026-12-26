@@ -3,8 +3,11 @@
 * the option is off by default and resolves on from &madwrf (or --physics overrides that land there); what the
   route does not run is refused by name: madwrf_opt = 1 (mp_physics = 96), madwrf_cldinit, tracer_pblmix = 1
   without a PBL, microphysics without qc/qi/qs, MAD-WRF keys outside the group, and the runs that cannot
-  carry the tracer rows (several cards, a moving region or checkpoint, a limited-area mesh, chemistry, LES,
-  a backend other than CUDA and Metal);
+  carry the tracer rows (several cards, a moving region or checkpoint, a limited-area fork-dycore row,
+  chemistry, LES, a backend other than CUDA and Metal);
+* on a limited-area mesh the tracer rows take WRF's flow_dep_bdy (tests/test_hex_undriven_species_boundary.py
+  holds the rule word for word against WRF 4.8.1's statements), and the nudge leaves the specified rings' qc,
+  qi and qs alone, as WRF's nudge skips its specified zone;
 * the tracer rows are appended after the Registry scalars, start as the forecast's qc/qi/qs, stay out of the
   MPAS physics (the registry view, zero physics sources);
 * on a card, the nudge is the WRF route's kernel on the Registry rows, word for word WRF's
@@ -96,14 +99,65 @@ ADMITTED = dict(splits=False, moving=None, physics_map=None, cycles=False, nativ
 
 
 @pytest.mark.parametrize("change, match", [
-    (dict(splits=True), "one card"), (dict(moving=object()), "checkpoints"),
+    (dict(splits=True), "one card"), (dict(moving=object()), "moving region"),
+    (dict(moving=SimpleNamespace(fixed_mesh=True, native_restart=True)), "native restart"),
     (dict(physics_map={}), "one card"), (dict(native_restart=True), "native restart"),
-    (dict(cycles=True), "analysis cycle"), (dict(limited_area=True), "lateral boundary"),
+    (dict(cycles=True), "analysis cycle"), (dict(limited_area=True, fork_dycore=True), "fork dycore"),
     (dict(chemistry=True), "chemistry"), (dict(les=True), "LES"), (dict(device="numpy"), "CUDA"),
 ])
 def test_runs_that_cannot_carry_the_rows_are_refused(change, match):
     assert mad.admission_refusal(**ADMITTED) is None and mad.admission_refusal(**{**ADMITTED, "device": "mlx"}) is None
     assert match in mad.admission_refusal(**{**ADMITTED, **change})
+
+
+def test_a_limited_area_mesh_carries_the_rows():
+    assert mad.admission_refusal(**{**ADMITTED, "limited_area": True}) is None
+    assert mad.admission_refusal(**{**ADMITTED, "fork_dycore": True}) is None     # global: no boundary to stage
+
+
+def test_a_checkpoint_on_the_runs_own_mesh_carries_the_rows():
+    assert mad.admission_refusal(**{**ADMITTED, "moving": SimpleNamespace(fixed_mesh=True)}) is None
+
+
+def _sealed(options=mad.MadwrfOptions(dt_nudge=90.0), seconds=3600.0, rates=True):
+    rows = mad.SuiteMadwrf(options, registry_names=NAMES, ncells=6)
+    rows.nudged_steps, rows.mixed_steps = 12, 12
+    if rates:
+        rows.pbl_rates = np.random.default_rng(5).standard_normal((3, 4, 6)).astype(np.float32)
+    return rows, rows.restart_state(seconds_since_start=seconds)
+
+
+def test_the_carrier_entry_round_trips_and_a_resume_keeps_the_rows():
+    sealed_rows, carried = _sealed()
+    rows = mad.SuiteMadwrf(mad.MadwrfOptions(dt_nudge=90.0), registry_names=NAMES, ncells=6)
+    rows.restore(carried, offset_seconds=3600.0)
+    assert (rows.nudged_steps, rows.mixed_steps) == (12, 12)
+    state = _state()
+    rows.extend_state(state)                                  # a fresh block gains the rows ...
+    sealed_block = state.scalars.copy()
+    assert rows.extend_state(state).scalars is state.scalars   # ... a sealed one already holds them
+    assert np.array_equal(state.scalars, sealed_block)
+    rows.restore_device(np)
+    assert np.array_equal(rows.pbl_rates.view(np.uint32), sealed_rows.pbl_rates.view(np.uint32))
+    _, without = _sealed(rates=False)
+    fresh = mad.SuiteMadwrf(mad.MadwrfOptions(dt_nudge=90.0), registry_names=NAMES, ncells=6)
+    fresh.restore(without, offset_seconds=3600.0)
+    fresh.restore_device(np)
+    assert fresh.pbl_rates is None
+
+
+@pytest.mark.parametrize("live, carried, offset, match", [
+    (mad.MadwrfOptions(dt_nudge=60.0), True, 3600.0, "config_madwrf_dt_nudge = 90.0"),
+    (mad.MadwrfOptions(dt_nudge=90.0, tracer_pblmix=0), True, 3600.0, "config_tracer_pblmix = 1"),
+    (mad.MadwrfOptions(dt_nudge=90.0, dt_relax=30.0), True, 3600.0, "config_madwrf_dt_relax"),
+    (mad.MadwrfOptions(dt_nudge=90.0), True, 1800.0, "nudge clock"),
+    (mad.MadwrfOptions(dt_nudge=90.0), False, 3600.0, "carries no MAD-WRF tracer rows"),
+])
+def test_a_mismatched_resume_is_refused_by_name(live, carried, offset, match):
+    _, entry = _sealed()
+    rows = mad.SuiteMadwrf(live, registry_names=NAMES, ncells=6)
+    with pytest.raises(ValueError, match=match):
+        rows.restore(entry if carried else None, offset_seconds=offset)
 
 
 NAMES = ("qv", "qc", "qr", "qi", "qs", "qg", "ni", "nr")
@@ -161,6 +215,33 @@ def test_the_nudge_is_wrfs_cloud_tracer_nudge_on_the_card(minutes, inside):
     assert rows.nudge(device, dt=20.0, seconds_since_start=minutes * 60.0) is inside
     assert np.array_equal(cp.asnumpy(device).view(np.uint32), expect.view(np.uint32))
     assert rows.nudged_steps == int(inside)
+
+
+def test_the_nudge_skips_the_specified_rings_as_wrfs_does():
+    """WRF's nudge loops over the tile narrowed by sz = spec_zone (solve_em.F:3797-3818): on a limited-area
+    mesh the specified cells keep their qc/qi/qs words; every other cell is nudged word for word as before."""
+    cp = pytest.importorskip("cupy")
+    from woof.core.madwrf import cloud_tracer_nudge_np
+    rows = mad.SuiteMadwrf(mad.MadwrfOptions(dt_relax=45.0, dt_nudge=60.0), registry_names=NAMES, ncells=6)
+    state = _state(seed=8)
+    rows.extend_state(state)
+    rng = np.random.default_rng(9)
+    state.scalars[len(NAMES):] = rng.uniform(0, 1e-3, state.scalars[len(NAMES):].shape).astype(np.float32)
+    spec = np.array([0, 4], np.int64)
+    expect = state.scalars.copy()
+    q = [expect[NAMES.index(w)] for w, _ in mad.TRACER_PAIRS]
+    tr = [expect[len(NAMES) + i] for i in range(3)]
+    assert cloud_tracer_nudge_np(*q, *tr, 20.0, 45.0, 60.0, np.float32(10.0))
+    expect[:, :, spec] = state.scalars[:, :, spec]
+    rows.spec_cells = cp.asarray(spec)
+    device = cp.asarray(state.scalars)
+    assert rows.nudge(device, dt=20.0, seconds_since_start=600.0)
+    assert np.array_equal(cp.asnumpy(device).view(np.uint32), expect.view(np.uint32))
+    assert not np.array_equal(expect[NAMES.index("qc")], state.scalars[NAMES.index("qc")])
+    # outside the window nothing moves, the specified cells included
+    device = cp.asarray(state.scalars)
+    assert not rows.nudge(device, dt=20.0, seconds_since_start=3600.0)
+    assert np.array_equal(cp.asnumpy(device), state.scalars)
 
 
 def _wrf_columns():
@@ -261,3 +342,54 @@ def test_tracer_pblmix_needs_a_pbl_call():
     with pytest.raises(ValueError, match="calls no PBL"):
         mad.check(config)
     mad.check(SimpleNamespace(selectors=config.selectors, madwrf=mad.MadwrfOptions(tracer_pblmix=0)))
+
+
+@pytest.mark.parametrize("physics_offset", [0.0, 3600.0])     # exact mode restarts the physics clock; correct continues it
+def test_a_resume_nudges_on_the_simulation_clock(monkeypatch, physics_offset):
+    """The nudge window crosses config_madwrf_dt_nudge at the same step in a split run as in the straight one."""
+    import woof.core.madwrf as core
+    seen = []
+    monkeypatch.setattr(core, "cloud_tracer_nudge_device",
+                        lambda *args: seen.append(float(args[-1])) or float(args[-1]) < float(args[-2]))
+    options, dt = mad.MadwrfOptions(dt_nudge=90.0), 300.0
+    straight = mad.SuiteMadwrf(options, registry_names=NAMES, ncells=6)
+    scalars = np.zeros((len(NAMES) + 3, 4, 6), np.float32)
+    whole = [straight.nudge(scalars, dt=dt, seconds_since_start=(step - 1) * dt) for step in range(1, 25)]
+    _, carried = _sealed(options, seconds=3600.0, rates=False)
+    resumed = mad.SuiteMadwrf(options, registry_names=NAMES, ncells=6)
+    resumed.restore(carried, offset_seconds=3600.0)
+    resumed.clock_offset = 3600.0 - physics_offset
+    split = [resumed.nudge(scalars, dt=dt, seconds_since_start=physics_offset + (step - 1) * dt)
+             for step in range(1, 13)]
+    assert split == whole[12:] and seen[24:] == seen[12:24]
+    assert sum(whole) == 18 and resumed.nudged_steps == 12 + sum(split)
+
+
+def test_the_checkpoint_identity_check_names_a_madwrf_change():
+    live = mad.MadwrfOptions(dt_nudge=90.0).receipt()
+    assert mad.resume_refusal(live, dict(live)) is None and mad.resume_refusal(None, None) is None
+    assert "config_madwrf_dt_nudge = 90.0" in mad.resume_refusal(live, mad.MadwrfOptions(dt_nudge=60.0).receipt())
+    assert "resume it with the &madwrf" in mad.resume_refusal(live, None)
+    assert "carries no MAD-WRF tracer rows" in mad.resume_refusal(None, live)
+
+
+def test_a_limited_area_run_clamps_the_tracer_rows_as_mpas_clamps_its_scalars():
+    cp = pytest.importorskip("cupy")
+    rows = mad.SuiteMadwrf(mad.MadwrfOptions(), registry_names=NAMES, ncells=6)
+    state = _state(seed=2)
+    rows.extend_state(state)
+    state.scalars[NAMES.index("qc"), 0, 0] = -1.0e-5
+    state.scalars[len(NAMES):, 1, :] = np.float32(-2.0e-6)
+    state.scalars[len(NAMES), 2, 3] = np.float32(-0.0)
+    state.scalars[len(NAMES) + 1, 2, 4] = np.float32(3.0e-4)
+    device = cp.asarray(state.scalars)
+    rows.clamp(device)                                    # global: untouched
+    assert np.array_equal(cp.asnumpy(device).view(np.uint32), state.scalars.view(np.uint32))
+    rows.spec_cells = cp.asarray(np.array([0], np.int64))
+    rows.clamp(device)
+    out = cp.asnumpy(device)
+    expect = state.scalars.copy()
+    tail = expect[len(NAMES):]
+    tail[tail < 0] = 0.0
+    assert np.array_equal(out.view(np.uint32), expect.view(np.uint32))  # -0.0 kept, Registry rows not touched
+    assert out[NAMES.index("qc"), 0, 0] == np.float32(-1.0e-5) and rows.clamped_steps == 1

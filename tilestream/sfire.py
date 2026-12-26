@@ -18,6 +18,8 @@ def tile_static(owner, cfg):
     result["FZ0"].fill(0.001)
     result["LFN_HIST"] = cp.zeros(fine, cp.float32)
     result["LFN_TIME"] = owner.data["lfn_time"]
+    # The owner checked the whole fire nest's size; a buffer is one window of it.
+    result["_TILE_BUFFER"] = True
     if owner.geometry["coordinate_mode"] == "geographic":
         result.update(FXLAT=cp.zeros(fine, cp.float32), FXLONG=cp.zeros(fine, cp.float32),
                       FIRE_COORDINATE_MODE="geographic", CEN_LAT=0.0)
