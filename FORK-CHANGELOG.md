@@ -7,8 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
-- Metal: the default Grell-Freitas cumulus (`cu_physics = 3`; not `cu_gf_version = 'wrf_461'`) now builds in about 2 minutes
-  the first time it runs, where it took 17 to 60 minutes. No result changes.
+- Metal: the default Grell-Freitas cumulus (`cu_physics = 3`; not `cu_gf_version = 'wrf_461'`) and the hex RRFS
+  suites' copy of it now build in 3 to 4 minutes the first time they run. The first took 17 to 60 minutes before.
+  No result changes.
 - **Changes results** of hex column-route runs with the slab or Pleim-Xiu land surface, in correct and exact mode:
   each cell takes its land type's moisture availability from LANDUSE.TBL, as WRF does, not 1 (a wet surface). In a
   summer case the first hour's evaporation fell from 1.47 to 0.57 mm (slab) and from 2.36 to 0.68 mm (Pleim-Xiu).

@@ -3619,7 +3619,7 @@ class _Rewriter:
     #: the hex RRFS route's woof.hex.mpasphys.rrfs.cu_gfl_bf6a4b0, known by
     #: gfl_columns), in both numerics modes.  Fully inlined, a cold build of
     #: the WRF-route kernel took 17 to 60 minutes on an M3 Max; out of line
-    #: about 2 minutes, and tests/test_gfl_873b414_gpu.py holds it to the
+    #: about 3 minutes, and tests/test_gfl_873b414_gpu.py holds it to the
     #: native words in both modes.
     INLINE_POLICY_BY_KERNEL = {"tempo_columns": "size", "noah_column_tl": "size", "noah_column_ad": "size",
                                "sd_run_smoke_phase_prepare": "size", "sd_run_mpas_smoke_driver": "size",
