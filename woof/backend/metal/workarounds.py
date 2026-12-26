@@ -85,6 +85,9 @@ def apply(source: str) -> str:
                 raise WorkaroundDrift(f"Metal workaround {rewrite.name!r}: {rewrite.marker!r} is not inside a "
                                       f"{rewrite.scope!r} definition; update woof/backend/metal/workarounds.py")
             body = source[head:tail]
+            if "ad_t wplus" in body:      # Noah's generated derivative: no WRF_HYDRO, and its own words
+                start = tail
+                continue
             for old, new in rewrite.edits:
                 if body.count(old) != 1:
                     raise WorkaroundDrift(

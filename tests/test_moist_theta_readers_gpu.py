@@ -86,7 +86,7 @@ def test_observation_nudging_packs_dry_theta_and_converts_its_tendency():
     import woof.fddaobs.forecast as forecast
     from woof.core.theta_m_physics import _kernel
     here = Path(forecast.__file__)
-    source = "\n".join(here.with_name(n).read_text() for n in ("kernels.cu", "forecast.cu", "theta_m.cu"))
+    source = forecast.kernel_source() + "\n" + here.with_name("theta_m.cu").read_text()
     module = cp.RawModule(code=source, options=("--std=c++17",))
     nz, ny, nx = 5, 4, 6
     rng = np.random.default_rng(4)

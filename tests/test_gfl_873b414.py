@@ -320,7 +320,7 @@ def test_the_boundary_zone_does_not_convect(monkeypatch, sides, rows, columns):
         assert inside.sum() == (20 - 2 * rows) * (30 - 2 * columns)
         assert inside[rows:20 - rows, columns:30 - columns].all()
     assert convecting_columns(cfg, 1, 5000) is None, "a batch of columns has no sides"
-    monkeypatch.setattr(correct_mode, "exact_run", lambda: True)
+    monkeypatch.setenv(correct_mode.EXACT_RUN_ENV, "1")
     assert convecting_columns(cfg, 20, 30) is None, "exact physics is WRF v4.8.0's own"
 
 

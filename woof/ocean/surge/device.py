@@ -6,6 +6,7 @@ import math
 import numpy as np
 
 from . import _gpu
+from ._gpu import require_cuda
 
 _ZERO, _ONE = np.int32(0), np.int32(1)
 
@@ -20,6 +21,7 @@ class DeviceSurgeSolver:
     """
 
     def __init__(self, grid, bathymetry, config):
+        require_cuda()
         import cupy as cp
         from woof.ocean.interface import SurgeOutputs, validate_fields
         self.cp = cp

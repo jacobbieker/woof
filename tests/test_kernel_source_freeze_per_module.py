@@ -1752,7 +1752,7 @@ BASELINE_PINNED: dict[str, str] = {
     # clean-snicar-lap: snow light-absorbing particles (snicar_lap_opt), opt-in.
     'snow_lap': '5dfb404296ef4d2d503a8a8b9ebebe7640865f7219e8f5ecbd82570825b2c387',
     # r290 exact-chain intake: source identity, numerical gates separate.
-    'etanew': 'fb015e0188d34d9f6cbabb8cf632f9a67484a0ea0c57835b42c908afd2500ec2',
+    'etanew': '0c4f7bd1f3f0e055b127ef730562798546a5cfaba1bef52cd091db8926f18dc3',
     'idealscmsfclay': '52bc878fab77015d31c79d1c1be7b0af3ee32b9885323f5d7214358c3ee927d6',
     # The experimental physics options (cloud_shadow_3d, pbl3d_opt, p3_wet_ice_refl), opt-in.
     'cloud_shadow3d': '0ae7e611c9e5e5868db19fceeaa06acffde5a0e5a9d8f24178ea1605bc8d769b',

@@ -35,6 +35,15 @@ DEVICE_PLANES = np.dtype([(n, "<u8") for n in PLANES], align=True)
 STATE_BYTES, FLUX_BYTES = 16, 40
 
 
+def require_cuda():
+    """Refuse by name where the storm surge model cannot run."""
+    from woof import backend
+    if backend.active() in backend.FACADE_BACKENDS:
+        where = {"mlx": "Metal", "host": "the CPU backend"}[backend.active()]
+        raise RuntimeError(f"the storm surge model runs on CUDA and AMD cards only, not on {where}: its kernels "
+                           "(woof/ocean/surge/kernels) add binary64 words atomically and take addresses inside structures")
+
+
 def record(dtype, **values):
     """One structure passed to a kernel by value."""
     row = np.zeros(1, dtype)
@@ -51,6 +60,7 @@ def source(name):
 @lru_cache(maxsize=None)
 def kernels(name):
     """``launch(kernel, threads, args)`` for one kernel file, on the caller's device and stream."""
+    require_cuda()
     import cupy as cp
     from woof.certify.kernel_manifest import record_module
     code = source(name)

@@ -30,6 +30,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+import _numerics_child
 import pytest
 
 from conftest import requires_gpu
@@ -336,6 +337,8 @@ _CHILD = r"""
 import json, sys
 sys.path.insert(0, sys.argv[1])
 from test_var_varbc import _digest_case, _words
+from _numerics_child import select
+select(sys.argv[2])
 r, x = _digest_case("production")
 print("RESULT " + json.dumps({"digest": _words(r, x), "j": [v.hex() for v in r.j]}))
 """
@@ -344,15 +347,15 @@ print("RESULT " + json.dumps({"digest": _words(r, x), "j": [v.hex() for v in r.j
 @requires_gpu
 def test_production_words_with_varbc_in_fast_and_strict_child_processes():
     got = {}
-    for mode in ("fast", "strict"):
+    for mode in _numerics_child.modes():
         env = dict(os.environ, GPUWM_NUMERICS=mode)
-        proc = subprocess.run([sys.executable, "-c", _CHILD, str(Path(__file__).parent)], env=env,
+        proc = subprocess.run([sys.executable, "-c", _CHILD, str(Path(__file__).parent), mode], env=env,
                               capture_output=True, text=True, timeout=1800, cwd=REPO)
         assert proc.returncode == 0, proc.stderr[-4000:]
         line = [s for s in proc.stdout.splitlines() if s.startswith("RESULT ")][-1]
         got[mode] = json.loads(line[len("RESULT "):])
-    assert got["fast"]["j"] == got["strict"]["j"]
-    assert got["fast"]["digest"] == got["strict"]["digest"] == PRODUCTION_VARBC_DIGEST, got["strict"]["digest"]
+    assert all(g["j"] == got["strict"]["j"] for g in got.values())
+    assert {g["digest"] for g in got.values()} == {PRODUCTION_VARBC_DIGEST}, got["strict"]["digest"]
 
 
 # ------------------------------------------------------------------ the door

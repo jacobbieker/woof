@@ -230,6 +230,8 @@ def solve(parameters: dict, arrays: dict, raw: Path) -> dict:
 
 def run(config: Path, out: Path, *, render: bool = True) -> dict:
     """Run the complete native door and publish its stage receipt last."""
+    from .device import require_cuda
+    require_cuda()
     started = time.monotonic()
     out = Path(out).resolve()
     out.mkdir(parents=True, exist_ok=True)
