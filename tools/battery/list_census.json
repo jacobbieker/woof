@@ -1707,7 +1707,7 @@
    "environment": {
     "GPUWM_NO_LOCAL_GPU": "1"
    },
-   "collected_total": 77774,
+   "collected_total": 77789,
    "files": {
     "tests/test_rrtmg_fast_sw_own_kernels.py": 4,
     "tests/test_fast_defaults_scope.py": 12,
@@ -2385,6 +2385,7 @@
     "tests/test_chem_goes_aod.py": 2,
     "tests/test_chem_current_engine.py": 7,
     "tests/test_chem_sulfur_inputs.py": 23,
+    "tests/test_chem_gocart_bg_wrf481_parity.py": 15,
     "tests/test_chem_history_layout.py": 5,
     "tests/test_chem_emitted_config_bytes.py": 4,
     "tests/test_physics_params.py": 65,

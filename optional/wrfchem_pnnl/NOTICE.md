@@ -50,3 +50,8 @@ kernel refuses by name.
 | --- | --- |
 | `woof_wrfchem_pnnl/activate.cu`, `activate.py`, `tools/transcribe_activate.py` | `phys/module_mixactivate.F`: `activate`, `maxsat`, `maxsat_init`, `erf_alt`, the column driver `mixactivate` with `explmix` and `loadaer`, and `cal_cldfra2` from `phys/module_radiation_driver.F` (public WRF code), translated by `tools/chem_f2cu` with the control-flow restatements the transcriber lists; `erfc_num_recipes` is translated only into a local cache from your own tree |
 | `oracle/activate/` (harness, extraction list, build script; the WRF files are read from your tree, not copied), `oracle/fixtures/activate/` and `oracle/fixtures/mixactivate/` (numeric output only) | the same routines, compiled unchanged |
+
+| WOOF file | WRF v4.8.1 source |
+| --- | --- |
+| `woof_wrfchem_pnnl/mosaic.cu`, `mosaic.py`, `tools/transcribe_mosaic.py` | `chem/module_mosaic_therm.F`: MOSAIC v1's box `mosaic` and its call tree (114 routines: MESA, ASTEM, the SOA partitioning, `load_mosaic_parameters`), with the module variables of `chem/module_data_mosaic_therm.F`, `module_data_mosaic_asect.F` and `module_data_mosaic_other.F`, translated by `tools/chem_f2cu` with the restatements the transcriber lists. These files and `chem/module_mosaic_driver.F` (which holds the terms) are byte-identical in v4.7.1 and v4.8.1, and carry the same Battelle notice and MOSAIC terms of use as `LICENSE` |
+| `oracle/mosaic/` (harness, generated setup lists, build script; the WRF files are read from your tree, not copied), `oracle/fixtures/mosaic/` (numeric output only) | the same files, compiled whole and unchanged |

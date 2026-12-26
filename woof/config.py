@@ -6170,6 +6170,8 @@ def validate_radiation_driver_options(cfg: RunConfig) -> None:
       fit rewrites SWDOWN, SWDDIR, SWDDIF, SWDDNI and GSW on every step,
       and with ``ra_sw_physics = 0`` it would overwrite a declared or
       externally supplied SWDOWN with the fit of a flux nothing computed.
+      Its SWDDIR comes from RRTMG (4) or, for Dudhia (1) and GSFC (2), from
+      the driver's Ruiz-Arias split (woof.core.ruiz_arias).
     * ``aer_opt`` is 0, 1, 2 or 3. 1 is the root-domain six-type climatology and 2 the user AOD path, both for legacy RRTMG shortwave.  3 is the Thompson-coupled branch, which WRF
       gates on the water-friendly aerosol package being present
       (``F_QNWFA``) and on RRTMG shortwave; it is transcribed for the
@@ -6299,13 +6301,15 @@ def validate_radiation_driver_options(cfg: RunConfig) -> None:
             "GSW on every step and would overwrite a declared or external "
             "SWDOWN with the fit of a flux nothing computed")
     if swint == 1 and int(sw) != 4:
-        raise ConfigurationRefused(
-            f"swint_opt=1 is wired for the RRTMG shortwave (ra_sw_physics=4), "
-            "which hands the fit its surface direct beam SWDDIR; with "
-            f"ra_sw_physics={int(sw)} WRF first forms SWDDIR by the "
-            "Ruiz-Arias split (module_radiation_driver.F:2329-2360), which "
-            "is not wired ahead of the fit here, so the direct-beam fit "
-            "would run on a zero SWDDIR")
+        from woof.core.ruiz_arias import RUIZ_ARIAS_SW_SCHEMES
+        if int(sw) not in RUIZ_ARIAS_SW_SCHEMES:
+            raise ConfigurationRefused(
+                f"swint_opt=1 is wired for the RRTMG shortwave (ra_sw_physics"
+                "=4), which hands the fit its surface direct beam SWDDIR, and "
+                "for Dudhia (1) and GSFC (2), whose SWDDIR WRF's driver forms "
+                "by the Ruiz-Arias split (module_radiation_driver.F:2882-2914)"
+                f"; with ra_sw_physics={int(sw)} no SWDDIR reaches the fit "
+                "here, so the direct-beam fit would run on a zero SWDDIR")
     if aer == 3:
         if not carries_aerosol_numbers(cfg.mp_physics):
             raise ValueError(
@@ -9376,6 +9380,15 @@ def validate_chem_config(cfg) -> None:
             "the sulfur rows (chem.sulfur) need an oxidant source (OH, H2O2, "
             "NO3) in chem_sources, and none is enabled: SO2 would never "
             "oxidize and sulfate would be emission-only.")
+    oxidant_sources = [name for name in sources
+                       if catalog_sources[name].kind == "oxidant"]
+    if table.rows_for("chem.sulfur") and len(oxidant_sources) > 1:
+        raise ConfigurationRefused(
+            f"chem_sources enables {len(oxidant_sources)} oxidant sources "
+            f"{oxidant_sources}; the background OH, H2O2 and NO3 come from "
+            "one: name cams-oxidants (the CAMS start-day mean) or "
+            "wrf-gocart-bg (WRF-Chem's own wrfchemi_gocart_bg month), not "
+            "both.")
     if cfg.aer_ra_feedback != 0 and not (table.rows_for("optics.gocart")
                                           or table.rows_for("aerosol.sorgam")):
         raise ConfigurationRefused(
@@ -9541,11 +9554,15 @@ def validate_chem_config(cfg) -> None:
     # and the root's sealed forcing carries them as WRF-Chem's
     # have_bcs_chem rows.  Any other boundary source has no frame fill in
     # this build, so its rows would take their default inflow instead.
+    # WRF-Chem's own GOCART background file (wrf-gocart-bg) is the one
+    # user-file source with a start-frame fill (woof.chem_gocart_bg).
     boundary_sources = sorted({ref["source"] for row in table.rows
                                for ref in row.boundary
                                if ref["source"] in sources
                                and catalog_sources[ref["source"]].acquisition
-                               is None})
+                               is None
+                               and catalog_sources[ref["source"]].format
+                               != "wrf_gocart_bg"})
     if boundary_sources:
         raise ConfigurationRefused(
             f"chem_sources enables boundary source(s) {boundary_sources} for "

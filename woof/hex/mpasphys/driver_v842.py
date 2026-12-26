@@ -214,6 +214,18 @@ CORRECTIONS_V842: Mapping[str, Mapping[str, Any]] = MappingProxyType({
                         "terrain are kept, so over high ground in daytime the lowest model levels start several "
                         "kelvin colder than the parent's own 2 m temperature (9 Feb 2026 Northern Cape, Upington: "
                         "27.0 C at 9 m against IFS 33.5 C and 36.3 C observed)"},
+    # FQ30 (dycore): under config_horiz_mixing = '2d_fixed' MPAS fills eddy_visc_horz with
+    # config_h_theta_eddy_visc2 (mpas_atm_time_integration.F:6354-6366, v8.4.2; the RRFS fork at 1d6e370e
+    # alike) and u_dissipation_3d / w_dissipation_3d read it, so config_h_mom_eddy_visc2 is read and never used.
+    # Only the RRFS fork dycore (mpas-v8.3.1-noaa) runs nonzero fixed coefficients; MPAS-A's refuses them.
+    "FQ30": {"slots": {}, "owners": {},
+             "hex_route": {"route": "dycore", "slot": "horizontal_mixing",
+                           "lives": "hexcore.cuda_horizontal_rrfs (config_rrfs.with_fixed_momentum_viscosity)",
+                           "owner": "hex RRFS fork dycore (woof.hex.cuda_horizontal_rrfs)",
+                           "what": "2d_fixed mixes momentum (u and w) at config_h_mom_eddy_visc2, as the "
+                                   "Registry documents; theta and scalars keep config_h_theta_eddy_visc2"},
+             "breakage": "with config_horiz_mixing = '2d_fixed', config_h_mom_eddy_visc2 is ignored: momentum is "
+                         "mixed at config_h_theta_eddy_visc2 (not at all when only the momentum value is set)"},
     # WB3 (cluster mpas-water-budget): precip_to_MPAS divides rho_p by (1+qv), but microphysics_from_MPAS
     # already made rho_p the DRY density (zz*rho_zz), so precipitable water is 0.6 % low on average.  Every
     # microphysics implementation computes the diagnostic, so every one must declare it.
@@ -252,6 +264,53 @@ CORRECTIONS_V842: Mapping[str, Mapping[str, Any]] = MappingProxyType({
     # OB2 (W09, hex-only): KF TPMIX2/TPMIX2DD (module_cu_kfeta.F:2404-2431, 2691-2713) index the flat TTAB/QSTAB/THE0K
     # lookup with IPTB/ITHTB unbounded; WRF prints a diagnostic and reads on.  Correct mode clamps IPTB to 1..219 and
     # ITHTB to 1..249; exact mode keeps the read and refuses once one leaves the 110423-word buffer.
+    # FQ2-FQ11: the WRF route's correct-mode findings of the same name (woof.correct_mode, docs/public/FORK.md),
+    # whose quirks the MPAS v8.4.2 schemes carry too.  One id per finding on every route.
+    "FQ2": {"slots": {"pbl": ("bl_ysu",)},
+            "owners": {"pbl": "hex YSU boundary-layer port (bl_ysu)"},
+            "breakage": "YSU adds the surface sensible heat flux to potential temperature as if it were a "
+                        "temperature flux, so the column gets HFX*pi(1) instead of HFX (4.5 % of the surface "
+                        "heating lost at 850 hPa, 14 % at 600 hPa)"},
+    "FQ3": {"slots": {"surface_layer": ("sf_mynn",)},
+            "owners": {"surface_layer": "hex MYNN surface-layer port (sf_mynn)"},
+            "breakage": "the MYNN surface layer integrates the 2 m and 10 m heat profile from z0/L while its log "
+                        "term and first-level psih start at the thermal roughness zt/L (T2, TH2 and Q2 move)"},
+    "FQ4": {"slots": {"land_surface": ("sf_noah",)},
+            "owners": {"land_surface": "hex Noah land-surface port (sf_noah)"},
+            "breakage": "Noah raises a soil layer that dries below 0.02 to 0.02 and books the water it adds "
+                        "nowhere, so dry columns gain water"},
+    "FQ5": {"slots": {"microphysics": ("mp_thompson", "mp_thompson_aerosols")},
+            "owners": {"microphysics": {"mp_thompson": "hex Thompson microphysics port (mp_thompson)",
+                                        "mp_thompson_aerosols": "hex aerosol-aware Thompson microphysics port "
+                                                                "(mp_thompson_aerosols)"}},
+            "breakage": "below 0 C Thompson limits the rain and snow losses of rain-snow collection but keeps the "
+                        "graupel gain at its unlimited value, so the exchange creates graupel (and its freezing "
+                        "heat) when rain or snow runs out"},
+    "FQ6": {"slots": {"radiation_lw": ("rrtmg_lw",)},
+            "owners": {"radiation_lw": "hex RRTMG longwave port (rrtmg_lw)"},
+            "breakage": "RRTMG longwave matches its standard profile above the model top in a loop that starts "
+                        "one interface too low, overwriting the model-top interface and top-layer temperatures"},
+    "FQ7": {"slots": {"microphysics": ("mp_thompson_aerosols",)},
+            "owners": {"microphysics": "hex aerosol-aware Thompson microphysics port (mp_thompson_aerosols)"},
+            "breakage": "after the cloud-water update the aerosol-aware Thompson forms the cloud slope from the "
+                        "entry cloud mass, so its size clamps and the cloud number it rediagnoses answer a mass "
+                        "the cloud no longer holds"},
+    "FQ8": {"slots": {"land_surface": ("sf_noah",)},
+            "owners": {"land_surface": "hex Noah land-surface port (sf_noah)"},
+            "breakage": "Noah's glacial arm keeps liquid rain on land ice and never books it, so it leaves the "
+                        "water budget"},
+    "FQ9": {"slots": {"land_surface": ("sf_noah",)},
+            "owners": {"land_surface": "hex Noah land-surface port (sf_noah)"},
+            "breakage": "Noah computes the series snow-soil conductivity and never reads it; the soil heat flux "
+                        "blends the arithmetic mean, which overstates the conductivity of a thin snowpack"},
+    "FQ10": {"slots": {"surface_layer": ("sf_mynn",)},
+             "owners": {"surface_layer": "hex MYNN surface-layer port (sf_mynn)"},
+             "breakage": "the MYNN surface layer caps its 2 m mixing ratio at 1.05 times the lowest level at every "
+                         "point, water included, where WRF's surface driver caps over land only"},
+    "FQ11": {"slots": {"convection": ("cu_kain_fritsch",)},
+             "owners": {"convection": "hex Kain-Fritsch convection port (cu_kain_fritsch)"},
+             "breakage": "when Kain-Fritsch caps its downdraft, binary32 rounding can make the rain flux a few ulp "
+                         "negative, and RAINCV stays negative for the whole convective time window"},
     "OB2": {"slots": {"convection": ("cu_kain_fritsch",)},
             "owners": {"convection": "hex Kain-Fritsch convection port (cu_kain_fritsch)"},
             "breakage": "KF's saturation lookup reads the wrong table, or memory past the table buffer, where the "
@@ -775,6 +834,19 @@ def _active_corrections(selectors: Mapping[str, str], options: Mapping[str, Any]
             active.add("OB1")
     if on("convection") and selectors["convection"] == "cu_kain_fritsch":
         active.add("OB2")
+        active.add("FQ11")
+    if on("pbl") and selectors["pbl"] == "bl_ysu":
+        active.add("FQ2")
+    if on("surface_layer") and selectors["surface_layer"] == "sf_mynn":
+        active.update(("FQ3", "FQ10"))
+    if on("land_surface") and selectors["land_surface"] == "sf_noah":
+        active.update(("FQ4", "FQ8", "FQ9"))
+    if on("microphysics") and selectors["microphysics"] in ("mp_thompson", "mp_thompson_aerosols"):
+        active.add("FQ5")
+        if selectors["microphysics"] == "mp_thompson_aerosols":
+            active.add("FQ7")
+    if on("radiation_lw") and selectors["radiation_lw"] == "rrtmg_lw":
+        active.add("FQ6")
     if on("microphysics") and selectors["microphysics"] == "mp_wsm6":
         active.add("WB5")
     return frozenset(active - skip)

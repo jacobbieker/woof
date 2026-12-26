@@ -408,6 +408,7 @@ tests/test_metal_facade_fast_transcendentals.py  # fork-only test; runs on the f
 tests/test_metal_facade_get_out.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_metal_facade_hex.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_metal_facade_index_glue.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_facade_integer_math.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_metal_facade_inplace_arith.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_metal_facade_pending_drain.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_metal_facade_ready_uploads.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
