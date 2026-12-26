@@ -66,14 +66,15 @@ def test_every_radiation_module_that_reads_ecobsc_declares_native_eclipse():
     assert {"dudhia.py", "rrtmg_legacy.py"} <= set(readers)
 
 
-def _driver(lw, sw, eclipse=1):
+def _driver(lw, sw, eclipse=1, variant="rrtmg_legacy"):
     from test_physics_driver import _base_config
     from woof.core.grid import make_base_state, make_vertical_coord
     from woof.core.moist import init_moist_balanced
     from woof.core.physics import initialize_physics
 
     cfg = _base_config(ra_physics=0, ra_lw_physics=lw, ra_sw_physics=sw,
-                       ra_sw_eclipse=eclipse, sf_surface_physics=2,
+                       ra_sw_eclipse=eclipse, ra_rrtmg_variant=variant,
+                       sf_surface_physics=2,
                        sf_sfclay_physics=91, bl_pbl_physics=1, run_seconds=600.0)
     coord = make_vertical_coord(cfg.nz)
     base = make_base_state(coord, lambda z: 298.0 + 0.004 * np.asarray(z),
@@ -87,11 +88,11 @@ def _driver(lw, sw, eclipse=1):
     return driver, state, cfg
 
 
-def _radiate(lw, sw, eclipse=1):
+def _radiate(lw, sw, eclipse=1, variant="rrtmg_legacy"):
     import cupy as cp
     from woof.core.physics import _prepare_atmosphere
 
-    driver, state, cfg = _driver(lw, sw, eclipse)
+    driver, state, cfg = _driver(lw, sw, eclipse, variant)
     obscur = None
     if eclipse:
         assert driver.eclipse is not None, "the run window must contain the eclipse"
@@ -109,20 +110,25 @@ def _radiate(lw, sw, eclipse=1):
 
 @pytest.mark.gpu
 @requires_gpu
+@pytest.mark.parametrize("variant,native", (("rrtmg_legacy", True), ("rte-rrtmgp", False)))
 @pytest.mark.parametrize("lw", (1, 0))
-def test_legacy_rrtmg_shortwave_is_dimmed_once_with_any_longwave(lw):
-    """ra_sw=4 with ra_lw=1 or none equals the paired 4/4 shortwave words, dimmed once."""
-    from woof.config import radiation_scheme_ids
-    from woof.physics_compat import RRTMG_VARIANT_LEGACY, rrtmg_variant
+def test_rrtmg_shortwave_is_dimmed_once_with_any_longwave(lw, variant, native):
+    """ra_sw=4 with ra_lw=1 or none equals the paired 4/4 shortwave words, dimmed once.
 
-    paired, want, obscur = _radiate(4, 4)
-    assert rrtmg_variant(_driver(4, 4)[2]) == RRTMG_VARIANT_LEGACY
-    assert paired.radiation_callable.native_eclipse
+    Legacy RRTMG (the WRF namelist door's 4/4) dims its own SCON; RTE+RRTMGP
+    (RunConfig's default 4/4) is dimmed by the driver.  Either way, once.
+    """
+    from woof.config import radiation_scheme_ids
+    from woof.physics_compat import rrtmg_variant
+
+    paired, want, obscur = _radiate(4, 4, variant=variant)
+    assert rrtmg_variant(_driver(4, 4, variant=variant)[2]) == variant
+    assert bool(getattr(paired.radiation_callable, "native_eclipse", False)) is native
     assert 0.5 < float(obscur.min()) and float(obscur.max()) < 1.0, obscur
-    composed, got, obscur_c = _radiate(lw, 4)
+    composed, got, obscur_c = _radiate(lw, 4, variant=variant)
     assert radiation_scheme_ids(_driver(lw, 4)[2]) == (lw, 4)
     assert type(composed.radiation_callable).__name__ == "ComposedRadiation"
-    assert composed.radiation_callable.native_eclipse
+    assert composed.radiation_callable.native_eclipse is native
     assert obscur_c.tobytes() == obscur.tobytes()
     assert set(got) == set(want) and {"swdown", "rthratensw"} <= set(got)
     for name in want:
@@ -131,7 +137,7 @@ def test_legacy_rrtmg_shortwave_is_dimmed_once_with_any_longwave(lw):
 
     # Once, as WRF: SCON*(1-obscur) is linear in every shortwave flux, so the
     # dimmed SWDOWN is the undimmed one times (1-obscur), not its square.
-    _, clear, _ = _radiate(lw, 4, eclipse=0)
+    _, clear, _ = _radiate(lw, 4, eclipse=0, variant=variant)
     day = clear["swdown"] > 0.0
     assert day.all(), "every column is sunlit at this time and place"
     ratio = got["swdown"][day] / clear["swdown"][day]
