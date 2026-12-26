@@ -226,7 +226,7 @@ def test_a_dry_run_refuses_a_start_the_forecast_would_refuse(tmp_path, capsys, e
                  "--outdir", str(tmp_path / "unused"), "--products", "none", "--dry-run"])
     said = capsys.readouterr()
     assert code == (2 if earlier else 0), said.err
-    assert ("moist_adv_opt (changed)" in said.err and "Next: launch the configuration without --prepared-root" in said.err) is earlier
+    assert ("moist_adv_opt (changed)" in said.err and f"Next: woof go {config} without --prepared-root" in said.err) is earlier
 
 
 @pytest.mark.parametrize("damage", ["source", "child missing"])
