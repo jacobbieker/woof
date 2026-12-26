@@ -5381,7 +5381,7 @@
    },
    {
     "file": "woof/core/kernels/temf_sfclay.cu",
-    "sha256": "bfaa8d89cd73d8e1ed9b5180515e1948c363a39c404a72d1a07f59cc940d2b1c"
+    "sha256": "bf8840c57407cf11af11319eeb4c8f135760e8447f2a9aa5f0f8a7b19896bb29"
    },
    {
     "file": "woof/core/kernels/tempo/tempo_cloud_ml.cuh",
@@ -6335,11 +6335,11 @@
    },
    {
     "file": "woof/core/gfl.py",
-    "sha256": "8b5280a758a61b29600b84b0eefb6cd445c395cbbf046663818dc7a6818ed8a4"
+    "sha256": "cd2f1f5a8528a251b42f5c3c76dc98c7c41b51ea24efebda89a8ba55bb9be4cf"
    },
    {
     "file": "woof/core/gfl_873b414.py",
-    "sha256": "f7b0c635ef245dc8583182c92995ed36727a7dfcc30189009e7212c5cb9ef307"
+    "sha256": "8b275404d605bdd64e3eb0b05088f8ceb940ea21eacebe8ac76867d39f3cf928"
    },
    {
     "file": "woof/core/gfl_lanes.py",
@@ -6567,7 +6567,7 @@
    },
    {
     "file": "woof/core/physics.py",
-    "sha256": "080c5b9eed3836200d3e76c4e67cec4185ef49901bb2735ea8c39d66547a1dc8"
+    "sha256": "91cc8acbb5984581395f2aeeda2d4a374f0d6c17468d210da3195c2f90224e74"
    },
    {
     "file": "woof/core/physics_fast.py",
