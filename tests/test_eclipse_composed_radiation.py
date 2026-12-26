@@ -11,7 +11,7 @@ radiation call) only when the radiation callable does not declare
 THE BREAKAGE THIS PREVENTS
 --------------------------
 * A composition that hides a natively dimming shortwave leaf: legacy RRTMG
-  shortwave (ra_sw_physics=4) with any other longwave (or none) was dimmed
+  shortwave (ra_sw_physics=4) with any other longwave was dimmed
   in its own SCON and then again by the driver, so SWDOWN, GSW and the
   shortwave heating carried (1-obscur)**2 instead of WRF's (1-obscur).
 * A leaf that reads ``ecobsc`` without declaring ``native_eclipse`` (the
@@ -103,8 +103,10 @@ def _radiate(lw, sw, eclipse=1, variant="rrtmg_legacy"):
         assert driver.eclipse is None
     driver._run_radiation(_prepare_atmosphere(state), state, cfg)
     # GSW is a driver field only where a consumer reads it; SWDOWN always is.
+    # (SWDDIR/SWDDIF are not compared: a composition's driver fields take the
+    # Ruiz-Arias split by design, PhysicsDriver._run_radiation.)
     out = {name: cp.asnumpy(driver.fields[name]).copy()
-           for name in ("swdown", "gsw", "swddir", "swddif") if name in driver.fields}
+           for name in ("swdown", "gsw") if name in driver.fields}
     out["rthratensw"] = cp.asnumpy(driver.rthratensw).copy()
     return driver, out, obscur
 
@@ -112,9 +114,11 @@ def _radiate(lw, sw, eclipse=1, variant="rrtmg_legacy"):
 @pytest.mark.gpu
 @requires_gpu
 @pytest.mark.parametrize("variant,native", (("rrtmg_legacy", True), ("rte-rrtmgp", False)))
-@pytest.mark.parametrize("lw", (1, 0))
+# ra_lw_physics=0 with a shortwave is refused (no GLW source for the land
+# surface; WRF has no such case either), so RRTM longwave is the partner.
+@pytest.mark.parametrize("lw", (1,))
 def test_rrtmg_shortwave_is_dimmed_once_with_any_longwave(lw, variant, native):
-    """ra_sw=4 with ra_lw=1 or none equals the paired 4/4 shortwave words, dimmed once.
+    """ra_sw=4 with ra_lw=1 equals the paired 4/4 shortwave words, dimmed once.
 
     Legacy RRTMG (the WRF namelist door's 4/4) dims its own SCON; RTE+RRTMGP
     (RunConfig's default 4/4) is dimmed by the driver.  Either way, once.
