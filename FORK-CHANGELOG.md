@@ -7,6 +7,8 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Metal: Grell-Freitas cumulus (`cu_physics = 3`, and the hex RRFS suites that use it) now builds in about 2 minutes
+  the first time it runs, where it took 17 to 60 minutes. No result changes.
 - The hex RRFS fork route applies, in correct mode (the default), the MPAS suite route's findings where the fork
   runs the same scheme text: FQ2 (YSU), FQ3 and FQ10 (MYNN surface layer), FQ4, FQ8 and FQ9 (Noah), FQ5 and FQ26
   (Thompson) on the 1d6e370e row, and FQ3, FQ10 and FQ6 (RRTMG longwave) on both rows. Default RRFS results change
