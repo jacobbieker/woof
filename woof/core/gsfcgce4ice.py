@@ -60,7 +60,8 @@ def launch_gsfcgce4ice(*, th, qv, qc, qr, qi, qs, qg, qh, rho, pii, p, z,
                        radii, fluxes, rainnc, rainncv, snownc, snowncv, sr,
                        graupelnc, graupelncv, hailnc, hailncv,
                        dt: float, dx: float, itimestep: int,
-                       refl_due: bool, vt=None, err=None, module=None):
+                       refl_due: bool, vt=None, err=None, module=None,
+                       fallout=None, open_top=False):
     """One gsfcgce_4ice_nuwrf call over contiguous float32 fields.
 
     Level fields are ``(nz, ny, nx)``; ``w`` may carry the staggered
@@ -72,7 +73,7 @@ def launch_gsfcgce4ice(*, th, qv, qc, qr, qi, qs, qg, qh, rho, pii, p, z,
     check); production passes ``None``.
     """
     import cupy as cp
-    from woof.core.kernels import get_kernel
+    from woof.core.kernels import band_tiers, get_kernel, get_kernel_int_defines
 
     dtype = np.dtype(np.float32)
     shape = th.shape
@@ -120,8 +121,12 @@ def launch_gsfcgce4ice(*, th, qv, qc, qr, qi, qs, qg, qh, rho, pii, p, z,
     if err.shape != (1,) or err.dtype != dtype or not err.flags.c_contiguous:
         raise ValueError("err must be C-contiguous float32 (1,)")
     err.fill(0)
-    kernel = (get_kernel("gsfcgce4ice", "gsfc4ice_column") if module is None
-              else module.get_function("gsfc4ice_column"))
+    band = band_tiers(fallout, open_top)
+    if module is not None:
+        kernel = module.get_function("gsfc4ice_column")
+    else:
+        kernel = (get_kernel_int_defines("gsfcgce4ice", "gsfc4ice_column", band) if band else
+                  get_kernel("gsfcgce4ice", "gsfc4ice_column"))
     blocks = (ncol + _COLUMN_TPB - 1) // _COLUMN_TPB
     kernel((blocks,), (_COLUMN_TPB,), (
         constant_table() if module is None else _table_for(module),
@@ -130,7 +135,7 @@ def launch_gsfcgce4ice(*, th, qv, qc, qr, qi, qs, qg, qh, rho, pii, p, z,
         rainnc, rainncv, snownc, snowncv, sr, graupelnc, graupelncv,
         hailnc, hailncv, vt, err,
         np.float32(dt), np.float32(dx), np.int32(itimestep),
-        np.int32(1 if refl_due else 0), np.int32(nz), np.int32(ncol)))
+        np.int32(1 if refl_due else 0), np.int32(nz), np.int32(ncol), *(fallout or ())))
     return err
 
 

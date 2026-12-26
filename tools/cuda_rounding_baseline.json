@@ -6419,7 +6419,7 @@
    },
    {
     "file": "woof/core/kernels/__init__.py",
-    "sha256": "72cb86fcccb9130e86c84caaea4823f5e0468c3cf5cf428476ee441e7cedbc5a"
+    "sha256": "21ed53e1af107e1cb7c6fe7e65941e65016915a93ef7032a85169ac667cf4936"
    },
    {
     "file": "woof/core/kernels/no_ftz.py",
@@ -6439,7 +6439,7 @@
    },
    {
     "file": "woof/core/microphysics.py",
-    "sha256": "0c12cc6fd3d6398b2ae1ea9cf2b49b6f158ac0e4da4533b06418ee5f3b86977f"
+    "sha256": "ee13ad2713bb56932fdd0334048f9d9513db21f94aefa461bee0785f8884a603"
    },
    {
     "file": "woof/core/microphysics_aerosol.py",
@@ -8049,7 +8049,19 @@
    },
    {
     "file": "woof/core/kernels/__init__.py",
+    "sha256": "248fea357abb75a07239d39ee7ff7fc7814b9b77682ad5185b7ffabae959da1a"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "248fea357abb75a07239d39ee7ff7fc7814b9b77682ad5185b7ffabae959da1a"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
     "sha256": "444fe130d3c3c7f975928377a213f7e164783bcb39bcd44762bc18de82e20000"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "5a695190445b22969ee4a5aea61680d38625f081c26ffc11f48c5e03aff628a7"
    },
    {
     "file": "woof/core/kernels/__init__.py",
@@ -8077,6 +8089,22 @@
    },
    {
     "file": "woof/core/kernels/__init__.py",
+    "sha256": "b3a9312a3cfe9ae7a5e05b7dad46f4b23c35f284800a64d6651d8d898367536c"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "b3a9312a3cfe9ae7a5e05b7dad46f4b23c35f284800a64d6651d8d898367536c"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "b8e35f4d6fa6466087b93f4405eb8f8603e77cfa99c568d3643f170fa2c8561b"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "b8e35f4d6fa6466087b93f4405eb8f8603e77cfa99c568d3643f170fa2c8561b"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
     "sha256": "efb2b422421fec2425c95e7a8f07f822df71a4983de38667d51e74fd5364325d"
    },
    {
@@ -8090,6 +8118,14 @@
    {
     "file": "woof/core/kernels/__init__.py",
     "sha256": "fa250e8bd7a0b37e5e3f028a49fbf8a341a8229c420eac7b258ae375a2aa0360"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "fc7bf0a85dbfe666eb1342322099e959b102645a044961871cd46b12e4bcf576"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "fc7bf0a85dbfe666eb1342322099e959b102645a044961871cd46b12e4bcf576"
    },
    {
     "file": "woof/core/lbc_nest_units.py",

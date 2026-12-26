@@ -265,6 +265,7 @@ def run_nssl2_production_step(
     mode: NSSL2Mode = DEFAULT_MODE,
     nssl_cccn: float = 0.5e9,
     shapes=(0.0, 1.0),
+    fallout_state=None,
 ) -> NSSL2DriverWorkspace:
     """Run one fail-closed NSSL production step in official driver order.
 
@@ -335,6 +336,8 @@ def run_nssl2_production_step(
         # Keep the direct/oracle path backward compatible while making the
         # production selector's persistent ownership explicit.
         gather_kwargs["workspace"] = workspace
+    if fallout_state is not None:
+        gather_kwargs["fallout_state"] = fallout_state
     workspace = gather_initialize_and_sediment(
         air_density,
         dz,

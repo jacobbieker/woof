@@ -45,7 +45,8 @@ import numpy as np
 
 from woof.config import RunConfig
 from woof.core import constants as c
-from woof.core.kernels import get_kernel
+from woof.core import partial_nest_fall
+from woof.core.kernels import band_tiers, get_kernel, get_kernel_int_defines
 from woof.core.milbrandt2_constants import ck_vector_device
 from woof.core.state import DTYPE, DomainState
 
@@ -97,7 +98,7 @@ def launch_milbrandt2(
         rainnc, rainncv, snownc, snowncv, graupelnc, graupelncv,
         hailnc, hailncv, sr, zet,
         *, pres, de, ide, dz, idz, gamfact, qsw, qsi,
-        qc_in, qr_in, nc_in, nr_in) -> None:
+        qc_in, qr_in, nc_in, nr_in, fallout_state=None, open_top=False) -> None:
     """Run one WRF Milbrandt-Yau call over an FP32 column batch.
 
     ``t`` is ABSOLUTE temperature (WRF's ``t2d = th*pii``, :3644), not
@@ -165,10 +166,10 @@ def launch_milbrandt2(
     geometry = get_kernel("milbrandt2", "milbrandt2_geometry")
     cold = get_kernel("milbrandt2", "milbrandt2_cold")
     warm = get_kernel("milbrandt2", "milbrandt2_warm")
-    sediment = get_kernel(
-        "milbrandt2",
-        "milbrandt2_sediment_64" if nz <= _SHALLOW_KMAX
-        else "milbrandt2_sediment_256")
+    entry = ("milbrandt2_sediment_64" if nz <= _SHALLOW_KMAX
+             else "milbrandt2_sediment_256")
+    sediment = (get_kernel_int_defines("milbrandt2", entry, band_tiers(None, True)) if open_top
+                else get_kernel("milbrandt2", entry))
     diagnostics = get_kernel("milbrandt2", "milbrandt2_diagnostics")
 
     prelim((cell_blocks,), (_CELL_TPB,),
@@ -183,11 +184,15 @@ def launch_milbrandt2(
     warm((cell_blocks,), (_CELL_TPB,),
          (t, qv, qc, qr, qi, nc, nr, ni, w, pres, de, ide, qsw,
           qc_in, qr_in, nc_in, nr_in, ck, DTYPE(dt)) + dims)
+    if fallout_state is not None:                # a band's interface below
+        partial_nest_fall.before(fallout_state)
     sediment((column_blocks,), (_COLUMN_TPB, 5),
              (t, qv, qc, qr, qi, qs, qg, qh, nc, nr, ni, ns, ng, nh,
               de, ide, dz, idz, gamfact,
               rainnc, rainncv, snownc, snowncv, graupelnc, graupelncv,
               hailnc, hailncv, sr, ck, DTYPE(dt)) + dims, shared_mem=5 * _COLUMN_TPB * 4)
+    if fallout_state is not None:
+        partial_nest_fall.after(fallout_state)
     diagnostics((cell_blocks,), (_CELL_TPB,),
                 (t, qv, qc, qr, qi, qs, qg, qh, nc, nr, ni, ns, ng, nh,
                  pres, zet, ck) + dims)
@@ -273,7 +278,8 @@ def apply(state: DomainState, cfg: RunConfig, dt: float, *,
         qr_in=state.scratch((nz, ny, nx), "my2_qr_in"),
         nc_in=state.scratch((nz, ny, nx), "my2_nc_in"),
         nr_in=state.scratch((nz, ny, nx), "my2_nr_in"),
-    )
+        **({"fallout_state": state} if getattr(state, partial_nest_fall.ATTR, ()) else {}),
+        **({"open_top": True} if getattr(state, partial_nest_fall.OPEN_TOP_ATTR, False) else {}))
     if refl_10cm_due:
         # No generic operator call: the scheme already filled the slot, so
         # the history frame gets the SCHEME's dBZ.  Stashing the same array
