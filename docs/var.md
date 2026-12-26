@@ -369,8 +369,10 @@ time_window=(tmin, tmax))` with `woof.da.var.fourd.Var4D`:
 - `model`: the TL/AD model. The default is `IdentityModel` (each slot's
   increment is the start's). `woof.da.var.window4d.WindowModel` runs P3a's
   WRFPLUS-style window (`woof.grad.wrfplus`) and is binary64 only: it is
-  refused in a Metal process. Run it on the host or CUDA backend (`woof var
-  --4dvar` on Metal does this for you in a host-backend child).
+  refused in a Metal process unless `WOOF_VAR4D_METAL=1` is set
+  (experimental; "The window on the Metal GPU" below). Otherwise run it on
+  the host or CUDA backend (`woof var --4dvar` on Metal does this for you in
+  a host-backend child, with or without that switch).
 - `var4d_bin`, `time_step`: WRFDA's namelist entries, in whole seconds.
   Refused, as WRFDA refuses them: a zero `time_step`, a bin that does not
   divide the window, and a time step that does not divide the bin. A bin
@@ -685,8 +687,9 @@ woof var --4dvar --be be.dat --first-guess fg --boundary wrfbdy_d01 \
 - **Backends.** The forecast and the window run on the host
   (`WOOF_BACKEND=host`) or CUDA backend. On Metal the door reruns the whole
   command in a host-backend child process (CPU binary64; it prints that it
-  does): a process has one backend, and the window's binary64 kernels do not
-  run on Metal yet. The child is slow (about 150 s per TL or AD sweep of the
+  does): a process has one backend, and Metal has binary64 in software only.
+  The Python API's window runs on the Metal GPU with `WOOF_VAR4D_METAL=1`
+  ("The window on the Metal GPU" below). The child is slow (about 150 s per TL or AD sweep of the
   L0 tutorial on an M3 Max). `--tl window` runs in either mode. The
   window ports WRF's strict-order step; in the default (fast) mode the
   forecast's states are re-expressed in its storage (`theta - 300` and
@@ -1676,6 +1679,38 @@ thickness and GNSS refractivity: the error factors range from 0.34 (satem) to 1.
 `Jo` factor is 0.978. These tune `R` only; `Jb` has the tool's own `NaN` factor here because 4.7.1 does not
 print `Jb factor used`.
 
+## The window on the Metal GPU (experimental)
+
+`WOOF_VAR4D_METAL=1` lets the two window models run in a Metal process: `woof.da.var.window4d.WindowModel` (WRF) and
+`woof.hex.var.window.HexWindowModel`. Unset or 0 refuses them, and any other value is an error. Metal has no hardware
+binary64, so the TL and AD kernels do it in software on the GPU. `woof var --4dvar` still reruns in a host-backend child.
+
+**How the two GPUs are compared.** The TL and AD are compared about one shared trajectory, on identical inputs. Two GPUs'
+binary32 forwards are not word-equal: `powf` rounds differently, and in strict numerics CUDA contracts multiply-adds
+where Metal does not (`WOOF_FMAD_OFF=1` turns that off on CUDA). TL and AD about each GPU's own trajectory also carry
+that difference, and on hex the limiter's branches amplify it. For hex, `tools/hex_var4d_replay.py` records every
+forward launch on one GPU and gives the arrays to the other:
+
+    python -m tools.hex_var4d_replay record --grid GRID.nc --background MPASOUT.nc --file F.npz --steps 3
+    python -m tools.hex_var4d_replay replay --grid GRID.nc --background MPASOUT.nc --file F.npz
+
+For WRF, the window is run from CUDA's dumped states. A minimisation is compared from one start state, or against the
+effect of a one-rounding change on CUDA. Results in strict numerics (2026-12-26), as the largest difference from CUDA
+over each field's largest value:
+
+| case | TL | AD |
+|---|---|---|
+| WRF 16x12x10, 8 steps | 2.3e-15 | 3.3e-14 |
+| WRF 90x60x41, 20 steps | 1.3e-14 | 4.0e-14 |
+| hex 2,562 cells x 6 levels, 3 steps (replay) | 8.1e-15 | 3.9e-15 |
+
+| minimisation | J, first to last | J against CUDA | increment against CUDA |
+|---|---|---|---|
+| WRF 16x12x10, 3 slots, 4 iterations, CUDA's start | 214.732 to 11.422 | within 8e-15 | theta within 7e-16 |
+| hex 2,562 x 6, 6 iterations, own start | 10751.01 to 2297.87 | within 3.1e-7 (one-rounding change: 2.6e-6) | 1 - correlation at most 1.5e-9 (5.5e-9) |
+
+Both minimisations are small cases without physics. The WRFDA lanes (L0, L1) have not been run in a Metal process.
+
 ## Metal and 4DEnVar: what is refused (audit, 2026-12-08)
 
 Every refusal of Metal (`mlx`) or of 4DEnVar across `woof/da` and
@@ -1688,7 +1723,7 @@ refusal that is WRFDA's own behaviour or out of this program's scope.
 | `woof/da/var/analysis.py` `_fgat_refusals` (was line 916) | 4DEnVar with `tier` `oracle` or `production` | the slot loop ran on the host in binary64 | lifted (M1): the slot loop runs on `HybridDeviceU` |
 | `woof/da/var/analysis.py:577` | lightning (`use_lightningobs`) with 4DEnVar | not ported | lifted (M2): lightning per slot; WRFDA's 4DEnVar `vtoy` sets `iv%info(:)%n1:n2` per slot for every type, lightning included (`da_transform_vtoy.inc` 205-209) |
 | #1114 `woof/da/var/analysis.py:849` | FGAT radiances with the hybrid or 4DEnVar | not checked against WRFDA | lifted (4D.6.R-a): each slot's radiances through that slot's increment (`da_transform_vtoy.inc` 210-213), VarBC after alpha; gated against WRFDA 4.8.1 and 4.7.1 |
-| `woof/da/var/window4d.py:302` `_refuse_metal` | the 4D-Var window (TL/AD) on Metal | binary64 only, and Metal has no hardware binary64 | M4: step 1 (done) runs `woof var --4dvar` in a host-backend child on Macs; step 2 on Metal's soft binary64 (plan 4D.6.M4) |
+| `woof/da/var/window4d.py:302` `_refuse_metal` | the 4D-Var window (TL/AD) on Metal | binary64 only, and Metal has no hardware binary64 | M4: step 1 (done) runs `woof var --4dvar` in a host-backend child on Macs; step 2: `WOOF_VAR4D_METAL=1` runs the window model in software binary64 on the Metal GPU, opt-in and Python API only (plan 4D.6.M4) |
 | #1111 `woof/var_cli.py` (was `_refuse_metal`) | `woof var --4dvar` with the forecast on Metal | as above | lifted (M4 step 1): the command reruns in a host-backend child |
 | (no refusal) | radiances on Metal: FGAT, the FGAT hybrid, 4DEnVar and 4D-Var | 4D-Var's window is binary64 | checked (4D.6.R-d): FGAT, FGAT-hybrid and 4DEnVar radiances on the `oracle` tier give the reference tier's words in a Metal process; `woof var --4dvar --fgat-radiance-scene` reruns in the host-backend child (M4 step 1) and the L1 radiance lanes pass there (`WOOF_TEST_VAR4D_BACKEND=mlx`) |
 | `woof/da/var/analysis.py:988`, `woof/var_cli.py:452` | 4D-Var with `tier` `oracle`/`production` | the 4D-Var observation term and window are host binary64 | keep until M4 step 2 (a Metal run uses the reference tier) |
@@ -2292,7 +2327,7 @@ binary32 over the time slots, from the background's MPAS fields at the window's 
 adjoint of `woof.hex.ad.compiled` with the changes of variables between the analysis variables
 and the core's prognostics: what `HexFourDObsTerm` takes as `model`, `start` and `at_slots`.
 
-Limits: CUDA only; global meshes only; no physics in the window (its slots are not the
+Limits: CUDA, or Metal with `WOOF_VAR4D_METAL=1` (experimental); global meshes only; no physics in the window (its slots are not the
 full forecast's); every step's start state stays in host memory. The core runs without
 horizontal mixing, which the forecast has on by default.
 
@@ -2347,7 +2382,7 @@ The analysis and increments are valid at the window's start. The receipt gains
 loop that raises J gives the warning `OuterLoopRaisedJ`. The covariance is any 3D kind (static,
 NICAS, RDA).
 
-Limits: CUDA only; global meshes only; no physics in the window (its slots are not the
+Limits: CUDA, or Metal with `WOOF_VAR4D_METAL=1` (experimental); global meshes only; no physics in the window (its slots are not the
 full forecast's); no digital filter or model-error term; every step's start state stays in
 host memory. The core runs without horizontal mixing, which the forecast has on by default.
 Refused: a background whose `xtime` is not the window's start, operators that read 2 m, 10 m

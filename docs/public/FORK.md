@@ -5063,8 +5063,9 @@ checks. The window model perturbs the lateral boundary tables as WRFDA
 does with `var4d_lbc` off, and carries each loop's table increment to
 the next. Against compiled WRFDA 4.8.1 + WRFPLUS 4.8.1 (and 4.7.1) on
 the adiabatic L1 lane it agrees to tolerance, not word for word, because woof runs its
-own trajectory (docs/var.md). The window model is binary64 and refused
-on Metal. With a CUDA device each slot's conventional `H'`
+own trajectory (docs/var.md). The window model is binary64. In a Metal
+process it is refused unless `WOOF_VAR4D_METAL=1` is set (experimental, Python API: software binary64 on the GPU; TL and
+AD within 4e-14 of CUDA's about one trajectory; docs/var.md). With a CUDA device each slot's conventional `H'`
 and `H'^T` run on the device in binary64, with the host stencil's words
 (`WOOF_VAR4D_OBS=host` keeps them on the host, as does the host rerun on Metal); on the L1 lane that
 removes the ~9 s host scatter.
@@ -5175,10 +5176,10 @@ without `u10`/`v10` neutral ones.
 Hex var's full linear form (`woof.hex.var.fulltl`, opt-in `linearisation: full`): the minimisation uses
 the derivative of the nonlinear H(add_incr(x, dx)) about each observation's own slot, not UFO's held
 linear operators. No MPAS-JEDI counterpart; finite differences and dot products are its gates.
-Hex 4D-Var's window model (`woof.hex.var.window`, opt-in, Python API, CUDA, global meshes): the dry dynamical core
+Hex 4D-Var's window model (`woof.hex.var.window`, opt-in, Python API, CUDA or, with `WOOF_VAR4D_METAL=1`, Metal, global meshes): the dry dynamical core
 over the time slots with its compiled binary64 tangent linear and adjoint, for the observation term above. No physics
 or horizontal mixing in the window and no external oracle; dot products and finite differences are its gates.
-Hex 4D-Var (`woof.hex.var.window`, `woof.hex.var.var4d`, opt-in `cost type: 4dvar`, CUDA, global meshes):
+Hex 4D-Var (`woof.hex.var.window`, `woof.hex.var.var4d`, opt-in `cost type: 4dvar`, CUDA or, with `WOOF_VAR4D_METAL=1`, Metal, global meshes):
 strong-constraint incremental 4D-Var through the dry dynamical core and its compiled binary64 adjoint. No physics
 or horizontal mixing in the window and no external oracle; dot products, gradient checks and an identical twin are its gates.
 Its adjoint keeps each step's tape on the card up to half of the free memory (at least 4 GiB; `HEX_AD_TAPE_VRAM_GB` sets it)

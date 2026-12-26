@@ -628,8 +628,8 @@ the two 4DEnVar runs' minimiser logs are the same words.
   exit status are the command's. It runs after every door check, so a
   refusal still comes from the Metal parent. `woof.cli` keeps the parsed
   command line on `args._argv` for this. Called in-process without one, the
-  door refuses as before. `WindowModel` in a Metal process is still refused;
-  step 2 lifts that.
+  door refuses as before. `WindowModel` in a Metal process is refused
+  unless `WOOF_VAR4D_METAL=1` is set (step 2).
 - Splitting the work, with the forecast on Metal and only the window in a
   host child, was considered and not done. The window takes every step's
   binary64 state (gigabytes per window, all of it over IPC), and its `relinearise`
@@ -664,7 +664,19 @@ the two 4DEnVar runs' minimiser logs are the same words.
   One TL or AD sweep of the window takes about 150 s, so a 40-iteration
   minimisation takes about 3.5 h.
 
-**Step 2: design and estimate; not built.** A soft-binary64 window on Metal.
+**Step 2: opt-in (`WOOF_VAR4D_METAL=1`), experimental.** A soft-binary64 window on Metal.
+
+- Built: `WindowModel` and hex's `HexWindowModel` run in a Metal process with the switch. The CLI keeps the host child.
+- Standard comparison: TL and AD about one shared trajectory on identical inputs, not about each GPU's own forward
+  (`tools/hex_var4d_replay.py` for hex, CUDA's dumped states for WRF). Results are in docs/var.md, "The window on the
+  Metal GPU".
+- One strict WRF forward step replayed launch by launch (16x12x10, 85 launches): Metal differs from CUDA in
+  `calc_p_alpha`'s p (`powf`) and in advection and acoustic kernels that CUDA contracts. CUDA with `WOOF_FMAD_OFF=1`
+  shows the same difference statistics as Metal in those kernels.
+- Open: timings on a quiet Mac, the L0/L1 lanes in a Metal process, and items 1 and 2 below. The default stays off until
+  the user decides on the timings.
+
+The design and estimate of 2026-12-10, before it was built:
 
 - Spike (L0, 4.8.1, M3 Max, the refusal bypassed in a probe): the window
   already runs in a Metal process. Its kernels are `RawModule` CUDA sources
