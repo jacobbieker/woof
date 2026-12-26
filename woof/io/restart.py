@@ -3646,6 +3646,9 @@ def _drop_default_off_run_keys(values: dict) -> None:
         values.pop("tempo_hailhyperaware", None)
     if values.get("tempo_hailhyperaware", True) is True:
         values.pop("tempo_hailhyperaware", None)
+    for _aware in ("tempo_aerosolaware", "tempo_hailaware"):
+        if values.get(_aware, True) is True:
+            values.pop(_aware, None)
     # The TEMPO limiter echoes only when a run named one (absent = "auto").
     if values.get("tempo_rain_snow_limiter", "auto") == "auto":
         values.pop("tempo_rain_snow_limiter", None)
@@ -6874,6 +6877,9 @@ def _require_config_match(stored_config: dict, cfg, path, *,
         if key == "tempo_profile":
             stored = "" if stored is absent else stored
             live = "" if live is absent else live
+        if key in ("tempo_aerosolaware", "tempo_hailaware"):
+            stored = True if stored is absent else stored
+            live = True if live is absent else live
         if key in ("tempo_version", "tempo_hailhyperaware"):
             # Read by TEMPO alone; a header without the generation ran v3.0.3,
             # whose hail switch does not exist (absent = the default True).
@@ -7157,6 +7163,8 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "cu_gf_version": "wrf_461",
                           "tempo_version": "v3.0.3",
                           "tempo_hailhyperaware": True,
+                          "tempo_aerosolaware": True,
+                          "tempo_hailaware": True,
                           "tempo_rain_snow_limiter": "auto",
                           "satmedmf_precision": "double",
                           "satmedmf_options": "hr4",

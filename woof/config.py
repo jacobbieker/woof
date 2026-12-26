@@ -3307,6 +3307,15 @@ class RunConfig:
     # finding FQ26: on by default, off in physics.mode = 'exact'.
     thompson_warm_rime_to_rain: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    #: Appended (keyword-only).  TEMPO's aerosol-aware and hail-aware switches (WRF v4.8's
+    #: tempo_aerosolaware / tempo_hailaware).  On is woof's TEMPO as it has
+    #: always run; the WRF namelist door writes WRF's values (both 0 unless the
+    #: namelist sets them) for mp_physics = 88.  Off, the column runs without
+    #: prognostic cloud-droplet number and aerosols (aerosol-aware) or without
+    #: graupel number and volume (hail-aware), and those state fields are left
+    #: as they are.  Read by named microphysics TEMPO only.
+    tempo_aerosolaware: bool = _config_field(default=True, kw_only=True)
+    tempo_hailaware: bool = _config_field(default=True, kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):
@@ -9972,6 +9981,27 @@ def _validate_blowing_snow(cfg) -> None:
          "Li-Pomeroy threshold; not WRF, written from papers (woof.core.blowing_snow).")
 
 
+#: Why exact mode cannot reproduce WRF v4.8.1's mp_physics = 88 with a TEMPO switch off.
+WRF48_SWITCH_OFF_EXACT_REFUSAL = (
+    "WRF v4.8.1 runs mp_physics = 88 with tempo_aerosolaware = 0 or tempo_hailaware = 0 through "
+    "undefined behaviour: module_microphysics_driver.F passes nc, nwfa, nifa (and ng, qb) to tempo_run "
+    "whether or not their packages exist, so the absent ones all alias scalar slot 1 "
+    "(solve_em.F QNC_CURR=scalar(ims,kms,jms,P_QNC) with P_QNC = 1) and TEMPO runs them as present "
+    "(prognostic cloud number from that slot), and with the aerosol package off the surface emission "
+    "reads grid%qnwfa2d, allocated 1x1, at every (i,j).  Exact mode cannot reproduce that word for "
+    "word; correct mode runs TEMPO's documented non-aware column (constant cloud number, no aerosol "
+    "or hail arguments).  Run correct mode, or set both switches to 1.")
+
+
+def refuse_wrf48_exact(cfg) -> None:
+    """Refuse an exact-mode WRF v4.8 TEMPO run whose switches WRF itself runs through undefined
+    behaviour (:data:`WRF48_SWITCH_OFF_EXACT_REFUSAL`)."""
+    from woof.correct_mode import exact_run
+    if (getattr(cfg, "tempo_version", "") == "v3.0.5" and exact_run()
+            and not (getattr(cfg, "tempo_aerosolaware", True) and getattr(cfg, "tempo_hailaware", True))):
+        raise ConfigurationRefused(WRF48_SWITCH_OFF_EXACT_REFUSAL)
+
+
 def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> RunConfig:
     """The RunConfig invariant battery, shared by BOTH loaders.
 
@@ -9985,6 +10015,8 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
     """
     # an exact run keeps the host words of process-wide fast routes (woof.correct_mode.mark_exact_run)
     _correct_mode.mark_exact_run(_correct_mode.resolution_of(cfg).mode)
+    if cfg.mp_physics == 900:
+        refuse_wrf48_exact(cfg)
     from woof.dfi_control import validate_dfi
     validate_dfi(cfg)
 
@@ -11640,6 +11672,16 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             f"tempo_version must be one of {list(_TEMPO_VERSIONS)}, got "
             f"{cfg.tempo_version!r}: another name would run a TEMPO "
             "generation nobody selected")
+    for option in ("tempo_aerosolaware", "tempo_hailaware"):
+        if type(getattr(cfg, option)) is not bool:
+            raise ValueError(f"{option} must be logical; a string would switch TEMPO's "
+                             "prognostic aerosol or hail fields on while the file says off")
+        if not getattr(cfg, option) and cfg.mp_physics != 900:
+            raise ValueError(f"{option} = false selects TEMPO behaviour but "
+                             f"mp_physics={cfg.mp_physics} does not execute it")
+    if not cfg.tempo_aerosolaware and (cfg.tempo_ml_for_bl_nc or cfg.tempo_precision == "mixed"):
+        raise ValueError("tempo_aerosolaware = false is proven with neither tempo_ml_for_bl_nc nor "
+                         "tempo_precision = 'mixed'; drop one of them")
     if type(cfg.tempo_hailhyperaware) is not bool:
         raise ValueError("tempo_hailhyperaware must be logical; a string would "
                          "switch the hail category on while the file says off")

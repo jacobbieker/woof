@@ -1352,6 +1352,8 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # selection alone (woof/core/tempo_runtime.py).
     "run.tempo_version",
     "run.tempo_hailhyperaware",
+    "run.tempo_aerosolaware",
+    "run.tempo_hailaware",
     "run.tempo_rain_snow_limiter",
     # The column arithmetic of SA-TKE-EDMF and GFS SAS (woof/core/
     # satmedmf_fast.py, woof/core/sas.py): read only by the forecast.
