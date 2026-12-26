@@ -242,8 +242,23 @@ def test_still_air_reaches_noah_with_usable_coefficients():
     assert all(np.array_equal(windy[name], floored[name]) for name in windy)
 
 
+@pytest.mark.gpu
+def test_the_calm_exchange_floor_keeps_a_nan():
+    """A NaN wind is a broken state, not calm air: the coefficients stay NaN with the floor on, as WRF leaves them."""
+    def launch(floor):
+        def one(inputs, carried, outputs):
+            from woof.core.temf_sfclay import launch_temf_sfclay
+            inputs["u1"][0, 0] = np.nan
+            launch_temf_sfclay(inputs, carried, outputs, calm_exchange_floor=floor)
+        return one
+    wrf, floored = replay(launch(False)), replay(launch(True))
+    for name in ("ust", "flhc", "chs"):
+        assert np.isnan(wrf[name][0, 0]) and np.isnan(floored[name][0, 0]), name
+
+
 def the_calm_exchange_floor_in_this_process():
     test_the_calm_exchange_floor_moves_only_columns_below_it(replay())
+    test_the_calm_exchange_floor_keeps_a_nan()
 
 
 @pytest.mark.gpu
