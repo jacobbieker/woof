@@ -13,13 +13,14 @@ enters the band's top level instead (on by default in correct mode for the pairs
   with the layers' dry mass.  Kessler has no separate pass: only its rain
   falls, so the flux is what qv + qc + qr lost there.
   Thompson 28 and 38 and Morrison drop rain and ice through tendencies, so
-  there it is what the pass took out of those.  The WSM and WDM schemes drop
-  them inside one column kernel, which sums the loss itself in a unit compiled
-  for a parent with such a band only (``WSM6_FALL_LEVEL``,
-  ``BAND_FALL_LEVEL``).  The band's own WSM6, WDM5, WDM6 or WDM7 call runs a
-  unit (``WSM6_OPEN_TOP``, ``BAND_OPEN_TOP``) that keeps what falls in its top
-  two levels: WRF's remap deletes it, which a column that reaches the model
-  top never notices.
+  there it is what the pass took out of those.  The WSM and WDM schemes, Lin,
+  Goddard and SBU-YLin drop them inside one column kernel, which sums the loss
+  itself in a unit compiled for a parent with such a band only
+  (``WSM6_FALL_LEVEL``, ``BAND_FALL_LEVEL``).  The band's own call may run a
+  unit of its own too (``WSM6_OPEN_TOP``, ``BAND_OPEN_TOP``): WSM6's, WDM5's,
+  WDM6's and WDM7's remap deletes what falls in the top two levels, and Lin,
+  Goddard, SBU-YLin and Milbrandt-Yau never let the top level fall, which a
+  column that reaches the model top never notices.
 * The parent steps first, so the flux of its step is known before the band's
   steps over the same interval: each of the ``parent_time_step_ratio`` steps
   starts by adding an equal part.  A parent cell's flux enters its child cells

@@ -2564,7 +2564,7 @@ def band_tiers(fallout, open_top) -> tuple:
 
 
 def band_text(name: str, text: str, defines) -> str:
-    """``text`` with the WDM tiers that ``defines`` asks for, else unchanged."""
+    """``text`` with the band tiers that ``defines`` asks for, else unchanged."""
     asked = {str(key) for key, _ in defines} & {BAND_FALL_DEFINE, BAND_OPEN_TOP_DEFINE}
     if not asked:
         return text
