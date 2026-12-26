@@ -3612,8 +3612,9 @@ by default WRF's any-cloud rule applies. Where a WRF routine is not freely
 licensed, the default build uses a version written from the published
 method. The exact routine is either an explicit opt-in (the PNNL files
 under `optional/wrfchem_pnnl`: Abdul-Razzak-Ghan `activate` and the
-`mixactivate` column driver, bitwise against WRF v4.7.1,
-`WOOF_ENABLE_WRFCHEM_PNNL=1`, never in the wheels), or is generated from
+`mixactivate` column driver, bitwise against WRF v4.7.1, and MOSAIC v1's
+aerosol box `mosaic`, bitwise against WRF v4.8.1 on CUDA and Metal; not yet
+bound to a forecast; `WOOF_ENABLE_WRFCHEM_PNNL=1`, never in the wheels), or is generated from
 your own WRF tree (`WOOF_WRF_SOURCE`). Not ported yet: WRF's own optics
 and the other `chem_opt` packages, which are refused by name. Plan and
 licence table:
