@@ -67,7 +67,9 @@ def test_resume_keeps_the_checkpoints_stone_model(monkeypatch,tmp_path):
     import json
     import woof.core.kernels as kernels
     import woof.explain as explain
+    from woof.core import hail_fast
     launched=[];notices=[]
+    monkeypatch.setattr(hail_fast,'active',lambda:False)  # host stand-ins: the launch over every column
     monkeypatch.setattr(kernels,'get_kernel',
                         lambda module,name:lambda *args:launched.append(name))
     monkeypatch.setattr(explain,'warn',
