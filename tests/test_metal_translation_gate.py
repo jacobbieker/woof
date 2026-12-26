@@ -27,6 +27,6 @@ def test_every_shipped_kernel_translates_to_metal(units):
 def test_the_unchecked_files_are_named_and_still_exist(units):
     rows = gate.unlisted()
     missing = gate.uncovered(units)
-    stale = sorted(set(rows) - set(missing))
+    stale = sorted({row for row in rows if not row.startswith("hex:")} - set(missing))
     assert not stale, f"composed or gone, so take them off {gate.UNLISTED.name}: {stale}"
     assert all(reason.strip() for reason in rows.values())

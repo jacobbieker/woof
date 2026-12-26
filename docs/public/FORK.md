@@ -638,6 +638,16 @@ gap by name. Design and details:
 [docs/dev/mlx-backend.md](../dev/mlx-backend.md); limits are under
 "Limitations of the MLX backend" below.
 
+A new kernel must translate to Metal, and that is checked without a Mac:
+`tests/test_metal_translation_gate.py` translates every kernel source woof
+ships (it needs `libclang`), and `tools/metal_translation_unlisted.txt` names
+the files it does not check, each with the reason. The first run found the
+NextGen CFE runoff, SNICAR albedo with impurities (`opt_alb=3`), the vortex
+initialiser and the hex tropical-cyclone potential intensity stopping at the
+compiler; they translate now, and `tests/test_metal_reference_cases_gpu.py`
+compares their numbers with CUDA's. NextGen's continuous routing
+initialization is refused by name on Metal and on the CPU backend.
+
 #### The GSL drag's orographic statistics from a source checkout
 
 A GSL drag run (`config_gwdo_scheme='bl_ugwp_gwdo'`: `rrfs_v2_dev`,

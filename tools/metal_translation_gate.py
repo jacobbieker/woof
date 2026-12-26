@@ -9,7 +9,8 @@ Three lists make up "every":
 * ``tools/metal_translation_unlisted.txt``: files that are only ever compiled
   with text their loader adds, and that no list composes yet, each with the
   reason.  They are NOT checked.  To take one off, give its factory to
-  ``composed_units``.
+  ``composed_units``.  A ``hex:`` row names a unit of the hex pack that Metal
+  never compiles.
 
 ``tools/metal_translation_passed.json`` holds the digests of the units that
 translated when the record was last written, so the test
@@ -36,7 +37,8 @@ ROOT = Path(__file__).resolve().parents[1]
 PASSED = Path(__file__).with_name("metal_translation_passed.json")
 UNLISTED = Path(__file__).with_name("metal_translation_unlisted.txt")
 INCLUDE_DIRS = ("woof/core/kernels", "woof/ad/headers", "woof/hex/ad/compiled/kernels/include")
-_KERNEL = re.compile(r"__global__\s+(?:__launch_bounds__\s*\([^)]*\)\s*)?(?:\w+\s+)*?(\w+)\s*\(")
+_KERNEL = re.compile(r"(?<!define )__global__\s+(?:\w+\s+)*?(\w+)\s*\(")
+_BOUNDS = re.compile(r"__launch_bounds__\s*\([^)]*\)")
 
 
 def digest(source: str, options) -> str:
@@ -44,11 +46,11 @@ def digest(source: str, options) -> str:
 
 
 def kernel_names(source: str) -> set[str]:
-    return set(_KERNEL.findall(source))
+    return set(_KERNEL.findall(_BOUNDS.sub("", source)))
 
 
 def unlisted() -> dict[str, str]:
-    """file -> reason, of the files no list composes and that do not translate alone."""
+    """name -> reason, of the files no list composes and that do not translate alone, and the units Metal has no use for."""
     rows = {}
     for line in UNLISTED.read_text(encoding="utf-8").splitlines():
         if line.strip() and not line.startswith("#"):
@@ -71,13 +73,17 @@ def composed(root: Path = ROOT) -> list[tuple[str, str, tuple[str, ...]]]:
     """(key, source, options) of the audit's units and the hex pack's."""
     from tools import cuda_rounding_check as audit
     from woof.hex.cuda_backend import aot_build
+    named = unlisted()
     units = [(u.key, u.source, tuple(u.options)) for u in audit.source_units(root)[0] + audit.composed_units(root)]
     for row in aot_build.pack_inventory():
         if "#include <cupy/" in row["source"]:
             continue  # CuPy's own generated kernels: the backend has its own
-        names = sorted(kernel_names(row["source"]) - {"__launch_bounds__"})
+        names = sorted(kernel_names(row["source"]))
         options = tuple(o.replace("-I@SITE@/gpuwm/", f"-I{root}/woof/") for o in row["options"])
-        units.append(("hex:" + "+".join(names)[:60], row["source"],
+        name = row.get("physics_family") or "+".join(names)[:60]
+        if "hex:" + name in named:
+            continue
+        units.append(("hex:" + name, row["source"],
                       tuple(o for o in options if not o.startswith("-I@SITE@/"))))
     return units
 
@@ -91,7 +97,7 @@ def uncovered(units, root: Path = ROOT) -> dict[str, str]:
 def standalone(files, root: Path = ROOT) -> list[tuple[str, str, tuple[str, ...]]]:
     """The uncovered files that translate from their own text."""
     skip = unlisted()
-    return [("file:" + path, text, tuple(f"-I{root / d}" for d in (Path(path).parent.as_posix(), *INCLUDE_DIRS)))
+    return [("file:" + path, text, tuple(f"-I{root / d}" for d in (Path(path).parent.as_posix(), Path(path).parent.parent.as_posix(), *INCLUDE_DIRS)))
             for path, text in files.items() if path not in skip]
 
 
