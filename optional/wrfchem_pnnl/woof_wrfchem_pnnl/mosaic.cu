@@ -12408,6 +12408,7 @@ extern "C" __global__ void wrfchem_pnnl_mosaic_box(MosaicModule *mods, const int
     int vbs_nbin[1] = {ipar[0]};
     mod.kclm_aer = 1;
     mod.istat_mosaic_fe1 = 1;
+    mod.f2cu_fatal = 0;  // this box's own fatal (a carried slot keeps the previous box's otherwise)
     mo_mosaic(mod, 1, 1, dt, vbs_nbin);
     for (int l = 0; l < nl; ++l) rsub[(long)b * nl + l] = mod.rsub[l];
     status[2 * b] = mod.istat_mosaic_fe1;

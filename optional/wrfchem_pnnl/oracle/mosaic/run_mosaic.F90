@@ -108,7 +108,7 @@ contains
     ai_phase = 1
     n2o5_flag = n2o5_hetchem
     glysoa_param = glysoa_param_off
-    iclm_aer = 1; jclm_aer = 1; ncorecnt_aer = 1
+    iclm_aer = 1; jclm_aer = 1; ncorecnt_aer = 1; kclm_aer = 1
     itype = 1
     nhi = nsize_aer(itype)
     dlo_sect(1, itype) = 3.90625e-6

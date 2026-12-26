@@ -8,7 +8,7 @@ WRF_SRC is a WRF v4.8.1 tree; every file read must match oracle/mosaic/SOURCES.s
 compares).
 
 Translated: ``mosaic`` (one grid box of ``aerchemistry``: MESA phase state, ASTEM gas-particle mass transfer,
-SOA partitioning, the dry and wet properties) and its whole call tree, 113 routines, with WRF's own
+SOA partitioning, the dry and wet properties) and its whole call tree, 114 routines, with WRF's own
 ``load_mosaic_parameters``.  ``move_sections`` (the section regridding ``aerchemistry`` calls after each box) is
 not part of this kernel.
 

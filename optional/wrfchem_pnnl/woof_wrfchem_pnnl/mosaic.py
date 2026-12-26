@@ -126,6 +126,8 @@ def launch_box(setup_i, setup_f, rsub, clm, dtchem: float, *, vbs_nbin: int = 0,
     if nl > 1200:
         raise ValueError("rsub holds at most l2maxd = 1200 species")
     clm = np.ascontiguousarray(clm, np.float32).reshape(nbox, 3)
+    if nbox == 0:
+        return (rsub.copy(), np.zeros(0, np.int32), np.zeros(0, np.int32)) + ((state,) if return_state else ())
     d_si, d_sf, d_sd = cp.asarray(si), cp.asarray(sf), cp.zeros(1, cp.float64)
     d_rsub, d_clm = cp.asarray(rsub.ravel()), cp.asarray(clm.ravel())
     status = cp.zeros(2 * nbox, cp.int32)
