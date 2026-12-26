@@ -169,8 +169,8 @@ extern "C" __global__ void temf_sfclay_column(
     const real wm_out = (wm > 1e-2f) ? wm : 1e-2f;
 #ifdef TEMF_CALM_EXCHANGE_FLOOR
     // RunConfig.temf_calm_exchange_floor (FQ24): WRF floors only the carried
-    // value, and still air then gives zero exchange coefficients
-    wm = wm_out;
+    // value, and still air then gives zero exchange coefficients.  A NaN stays.
+    if (wm < 1e-2f) wm = 1e-2f;
 #endif
 
     // :349-352 exchange coefficients

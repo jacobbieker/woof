@@ -206,6 +206,7 @@ def tier_units() -> dict[str, tuple]:
     units = [(unit, ((macro, int(depth)),) + tuple(extra)) for unit, macro, depths, extra in rows for depth in depths]
     units += [("flg_column", (("FLG_NV1", nz + 1),) + tuple(nvx_defines(nz))) for nz in (64, 100, 128, 256)]
     units += [(unit, column_workspace.unit_defines(unit, nz)) for unit in column_workspace.UNITS for nz in exact]
+    units += [("temf_sfclay", (("TEMF_CALM_EXCHANGE_FLOOR", 1),))]
     units += [("goddard", (("GDD_MAX_LEVELS", nz), (column_workspace.WORKSPACE_DEFINE, 1)))
               for nz in (160, 256)]  # Metal takes the workspace above 128
     for unit, macro in column_workspace.FRAME_UNITS.items():
