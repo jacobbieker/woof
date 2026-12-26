@@ -1426,6 +1426,7 @@ tests/test_sfire_ideal_landuse_wrf471_parity.py
 tests/test_sfire_moisture_driver_wrf471_parity.py
 tests/test_sfire_moisture_surface_wrf471_parity.py
 tests/test_sfire_negative_burn_gpu.py
+tests/test_sfire_nest_sizing.py
 tests/test_sfire_open_geopotential_wrf471_parity.py
 tests/test_sfire_ranked_gpu.py
 tests/test_sfire_preflight_price_gpu.py
@@ -2814,6 +2815,11 @@ tests/test_hex_flood_crest_gpu.py
 tests/test_hex_flood_crest_parity.py
 tests/test_hex_flood_diffusive_wave_gpu.py
 tests/test_hex_flood_diffusive_wave_parity.py
+tests/test_hex_flood_hand_gpu.py
+tests/test_hex_flood_hand_parity.py
+tests/test_hex_flood_local_inertial_gpu.py
+tests/test_hex_flood_binding.py
+tests/test_hex_flood_local_inertial_parity.py
 tests/test_hex_ice_regime.py
 tests/test_hex_lam_eddy_sponge.py
 tests/test_hex_noah_wrf_hydro_v842_gpu.py
