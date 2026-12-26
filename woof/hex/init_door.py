@@ -1102,6 +1102,8 @@ def add_init_parser(commands: Any) -> None:
     rrfs.add_argument("--lbc-dir", type=Path, default=None, help="where lbc.*.nc go (default: beside --out)")
     from .mpasphys.rrfs.cold_start_rrfs import add_boundary_recipe_argument
     add_boundary_recipe_argument(rrfs)
+    from .mpasphys.rrfs.cold_start_rrfs import add_aerosol_inputs_argument
+    add_aerosol_inputs_argument(rrfs)
     rrfs.add_argument("--ugwp-oro", choices=("gsl-oro", "hex-ugwp-oro"), default=None,
                       help="who makes ugwp_oro_data.nc (default: the producer row's, the GSL generator)")
     rrfs.add_argument("--deep-soil-temperature", choices=("era5", "islscp-i"), default=None,
@@ -1390,7 +1392,7 @@ def _observed_sea_ice(arguments: argparse.Namespace, met: Path, out: Path) -> tu
 def run_init_command(arguments: argparse.Namespace) -> int:
     started = time.time()
     from .init_physics import init_selection
-    from .mpasphys.rrfs.cold_start_rrfs import RrfsInitError, require_boundary_producer
+    from .mpasphys.rrfs.cold_start_rrfs import RrfsInitError, require_aerosol_producer, require_boundary_producer
     try:
         selection = init_selection(getattr(arguments, "physics_suite", None),
                                    getattr(arguments, "land_surface", None),
@@ -1398,6 +1400,7 @@ def run_init_command(arguments: argparse.Namespace) -> int:
                                    pin_set=getattr(arguments, "physics_pin_set", None),
                                    overrides=getattr(arguments, "physics", None))
         require_boundary_producer(getattr(arguments, "boundary_recipe", None), selection.get("producer"))
+        require_aerosol_producer(getattr(arguments, "aerosol_inputs", None), selection.get("producer"))
     except RrfsInitError as error:
         _refuse(str(error))
     from .observed_snow_start import resolve_choice as _snow_choice, resolve_cover_choice as _cover_choice

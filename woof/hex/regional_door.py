@@ -221,6 +221,107 @@ def _adaptive_timestep_asked(flags: Sequence[str]) -> str | None:
     return None
 
 
+def _flag_values(flags: Sequence[str], name: str) -> list[str]:
+    """Every value a forecast flag list gives ``name`` (``--name=VALUE`` or ``--name VALUE``)."""
+    flags = [str(item) for item in flags]
+    found = []
+    for index, item in enumerate(flags):
+        if item.startswith(name + "="):
+            found.append(item.split("=", 1)[1])
+        elif item == name and index + 1 < len(flags):
+            found.append(flags[index + 1])
+    return found
+
+
+def _nudging_from_series(flags: Sequence[str]) -> str | None:
+    """The ``--nudging`` configuration of a forecast flag list that names no analyses of its own, else None.
+
+    Such a region nudges toward its own boundary series: WRF's wrffdda comes from the same met_em as wrfbdy, and a
+    regional series frame carries theta, qv and u on every cell and edge of the mesh (woof.hex.nudging reads them),
+    so the forecast stage hands the door the frames on the analysis clock (:func:`_series_analyses`)."""
+    configs = _flag_values(flags, "--nudging")
+    if len(configs) != 1 or _flag_values(flags, "--nudging-analysis") or \
+            _flag_values(flags, "--nudging-surface-analysis"):
+        return None
+    return configs[0]
+
+
+def _nudging_plan_refusal(config: str, *, minute_start: bool, interval_hours: int | None, hours: int | None = None,
+                          series_hours: int | None = None) -> str | None:
+    """Why a region cannot nudge toward its own boundary series, or None (read before any download).
+
+    ``interval_hours`` is the boundary step (None for a region cut from a kept run, whose frames are the parent's
+    history: the forecast stage checks those), ``series_hours`` the series' length from the start."""
+    from .nudging import HexNudgingRefusal, load_config, refusals, window_seconds
+
+    path = Path(config).expanduser()
+    if not path.is_file():
+        return f"--nudging {config} does not exist"
+    try:
+        controls = load_config(path)
+    except (HexNudgingRefusal, ValueError, TypeError) as error:
+        return str(error)
+    if controls is None:
+        return None  # the forecast door names a configuration that enables nothing
+    problems = refusals(controls, limited_area=True)
+    if problems:
+        return "; ".join(str(problem) for problem in problems)
+    if minute_start:
+        return ("HEX_NUDGING_ANALYSIS_CLOCK: --nudging on a region reads its analyses from the boundary series, "
+                "and a minute start sits between two boundary times; start at a whole hour")
+    if not interval_hours:
+        return None
+    step_m = 60.0 * int(interval_hours)
+    interval = float(controls.gfdda_interval_m)
+    if not math.isclose(math.fmod(interval, step_m), 0.0, abs_tol=1e-9):
+        return (f"HEX_NUDGING_ANALYSIS_CLOCK: gfdda_interval_m = {controls.gfdda_interval_m:g} is not a whole "
+                f"number of the region's {step_m:g} min boundary step, so some analysis times have no boundary "
+                f"frame; use a multiple of {step_m:g}")
+    if hours is not None and series_hours is not None:
+        window = window_seconds(controls, float(hours) * 3600.0)
+        need = math.ceil(window / (interval * 60.0) - 1e-9) * interval * 60.0
+        if need > float(series_hours) * 3600.0 + 1e-6:
+            return (f"HEX_NUDGING_ANALYSES_SHORT: the nudging reads an analysis {need / 3600.0:g} h after the start "
+                    f"(every gfdda_interval_m = {controls.gfdda_interval_m:g} min through its window) and the "
+                    f"boundary series ends {series_hours} h after it; set gfdda_end_h, or a gfdda_interval_m "
+                    "whose last analysis falls inside the series")
+    return None
+
+
+def _series_analyses(value: Mapping[str, Any], lbc_dir: Path, status) -> list[str]:
+    """The boundary-series frames on the nudging's analysis clock (0, gfdda_interval_m, ... through the first at or
+    past the nudging window's end), as the forecast door's ``--nudging-analysis`` flags."""
+    from .nudging import load_config, window_seconds
+
+    finish_boundary_series(lbc_dir, status)
+    controls = load_config(Path(value["nudging_analyses"]["config"]).expanduser())
+    start = datetime.strptime(value["start_time"], "%Y-%m-%d_%H:%M:%S")
+    frames = {}
+    for path in sorted(lbc_dir.glob("lbc.*.nc")):
+        try:
+            frames[datetime.strptime(path.name[len("lbc."):-len(".nc")], "%Y-%m-%d_%H.%M.%S")] = path
+        except ValueError:
+            continue
+    interval = float(controls.gfdda_interval_m) * 60.0
+    window = window_seconds(controls, float(value["hours"]) * 3600.0)
+    count = int(math.ceil(window / interval - 1e-9))
+    flags, missing = [], []
+    for k in range(count + 1):
+        when = start + timedelta(seconds=k * interval)
+        if when in frames:
+            flags.append(f"--nudging-analysis={frames[when]}")
+        else:
+            missing.append(when.strftime("%Y-%m-%d_%H:%M:%S"))
+    if missing:
+        raise RegionalRefusal(
+            f"HEX_NUDGING_ANALYSES_SHORT: the boundary series in {lbc_dir} holds no frame at {', '.join(missing)}; "
+            "nudging reads one at the start and every gfdda_interval_m through the window (set gfdda_end_h, or a "
+            "gfdda_interval_m on the boundary step)")
+    status.note(f"nudging toward the boundary series: {len(flags)} analyses every "
+                f"{controls.gfdda_interval_m:g} min")
+    return flags
+
+
 def _ladder_cycle(issued: datetime) -> "datetime | int":
     """The cycle the posting ladders are read for: the cycle itself, so a dated ladder (a publisher's past range: IFS
     00/12 UTC runs stopped at f240 before 2024-11-12 06Z) decides; its UTC hour alone on an init_sources that has no
@@ -979,6 +1080,12 @@ def plan(args: argparse.Namespace) -> dict[str, Any]:
             f"--adaptive-timestep {adaptive} with a minute start: the adaptive step lands on boundary times counted "
             "from the start, and a minute start sits between two of them; run it with --adaptive-timestep off "
             "or start at a whole hour")
+    nudging = _nudging_from_series(physics_flags)
+    if nudging is not None:
+        problem = _nudging_plan_refusal(nudging, minute_start=minute_start, interval_hours=interval, hours=hours,
+                                        series_hours=boundary_hours)
+        if problem is not None:
+            raise RegionalRefusal(problem + " Nothing was built or downloaded.")
     if getattr(args, "wind_farms", None) is not None:
         # --wind-farms: the forecast door's opt-in Fitch turbines (woof.hex.wind_farm), passed on as given.
         physics_flags = [*physics_flags, f"--wind-farms={args.wind_farms}"]
@@ -1019,6 +1126,9 @@ def plan(args: argparse.Namespace) -> dict[str, Any]:
     if parent is None:
         from .mpasphys.rrfs.cold_start_rrfs import require_boundary_producer
         require_boundary_producer(getattr(args, "boundary_recipe", None), producer)
+    from .mpasphys.rrfs.cold_start_rrfs import require_aerosol_producer
+    # A region inside a parent run takes its start and boundaries from the parent's history, never a producer.
+    require_aerosol_producer(getattr(args, "aerosol_inputs", None), producer if parent is None else None)
     return {
         "schema": "gpuwm-hex.regional-plan/v1",
         # Only a run that asked for high-resolution terrain carries the key: the plan of every other run
@@ -1089,6 +1199,11 @@ def plan(args: argparse.Namespace) -> dict[str, Any]:
         # The hex default physics (MPAS suite by mesh, woof.hex.physics_default) is written into the region's
         # forecast flags here, so the init, step and species rules below see the suite the forecast runs.
         "forecast_args": physics_flags,
+        # --forecast-arg=--nudging=F with no analyses of its own: the forecast nudges toward the region's boundary
+        # series (_series_analyses). Only such a run carries the key, so every other plan is the plan it was.
+        **({"nudging_analyses": {"source": "boundary-series",
+                                 "config": str(Path(nudging).expanduser().absolute())}}
+           if nudging is not None else {}),
         "boundary_recipe": getattr(args, "boundary_recipe", None) or "default",
         "physics": forecast_arg_physics(physics_flags),
         "hours": hours,
@@ -2468,7 +2583,8 @@ def _stage_init_state(args, value, status) -> dict[str, Any]:
     init = Path(value["paths"]["init"])
     from .init_physics import profile_init_matches
     blended = not value.get("blend_source") or init.with_name("init.outside.nc").is_file()
-    if init.is_file() and blended and (value.get("parent") or profile_init_matches(init, value.get("forecast_args"))):
+    if init.is_file() and blended and _aerosol_inputs_made(init.with_name(init.name + ".provenance.json"), args) \
+            and (value.get("parent") or profile_init_matches(init, value.get("forecast_args"))):
         # A blend row's start is present only once the blend wrote it (init.outside.nc beside it). THE BREAKAGE THIS
         # PREVENTS: a rerun after a failed blend took the outside row's start for the blended one (18 Nov 2026).
         status.note(f"init already present: {init}")
@@ -2513,6 +2629,8 @@ def _stage_init_state(args, value, status) -> dict[str, Any]:
                 argv += ["--geog", str(Path(args.geog).expanduser().absolute())]
             if getattr(args, "deep_soil_temperature", None):
                 argv += ["--deep-soil-temperature", args.deep_soil_temperature]
+            if getattr(args, "aerosol_inputs", None):
+                argv += ["--aerosol-inputs", args.aerosol_inputs]
     from .init_sources import cold_soil_init_flags, surface_input_init_flags
     _, source = resolve_regional_source(value["source"]["id"])
     if source.get("cold_soil") or source.get("surface_input"):
@@ -2759,12 +2877,29 @@ def finish_boundary_series(lbc_dir: Path, status=None, *, timeout: float = 3600.
     return {"files": len(paths), "waited_seconds": waited}
 
 
+def _aerosol_inputs_made(receipt: Path, args) -> bool:
+    """Whether the start or boundaries a receipt describes were made with this run's ``--aerosol-inputs``.
+
+    THE BREAKAGE IT PREVENTS: a rerun with ``--aerosol-inputs gefs-aerosols`` over a folder made without it kept the
+    smoke-free init and boundaries as "already written". A receipt names the choice only when one was given, so a
+    missing receipt or a missing key is the default."""
+    def same(name):  # rrfs-a leaves every job as the default does (cold_start_rrfs.aerosol_inputs)
+        return "default" if name in (None, "rrfs-a") else name
+
+    wanted = same(getattr(args, "aerosol_inputs", None))
+    try:
+        made = (json.loads(Path(receipt).read_text()).get("aerosol_inputs") or {}).get("name")
+    except (OSError, ValueError, AttributeError):
+        made = None
+    return same(made) == wanted
+
+
 def _stage_lbc(args, value, status) -> dict[str, Any]:
     generated = _generated(value)
     lbc_dir = Path(generated["cull"]["lbc_dir"])
     receipt = lbc_dir / "lbc-door-receipt.json"
     if receipt.is_file() and json.loads(receipt.read_text()).get("boundary_recipe", {}).get("name", "default") \
-            == (getattr(args, "boundary_recipe", None) or "default"):
+            == (getattr(args, "boundary_recipe", None) or "default") and _aerosol_inputs_made(receipt, args):
         # A receipt is not a finished series by itself: a streamed producer's receipt is written after its first
         # two hours. Reused only once every scheduled hour is complete (finish_boundary_series).
         series = finish_boundary_series(lbc_dir, status)
@@ -2793,6 +2928,8 @@ def _stage_lbc(args, value, status) -> dict[str, Any]:
         # A producer suite's boundaries are its producer's case 9 on the init's own grid and fields (hrrrv5:
         # the fork's L60, hydrometeors and aerosols), not rw_mpas_lbc's v8.4.2 series.
         argv += _init_suite_argv(value)
+        if getattr(args, "aerosol_inputs", None):
+            argv += ["--aerosol-inputs", args.aerosol_inputs]
     met = Path(value["paths"].get("lbc_met", value["paths"]["met"]))
     # A table road streams on a suite with no producer of its own; a packaged road's leads (woof.hex.lead_stream) stream
     # on any suite, a producer suite through its own case 9 (lbc_producer.run_producer_stream).
@@ -2996,6 +3133,8 @@ def _stage_forecast(args, value, status) -> dict[str, Any]:
             if line:
                 status.note(line)
         argv += extra
+    if value.get("nudging_analyses"):
+        argv += _series_analyses(value, Path(cull["lbc_dir"]), status)
     return {"returncode": _cli(argv, status)}
 
 
@@ -3528,8 +3667,9 @@ def add_regional_parser(commands: argparse._SubParsersAction) -> None:
     parser.add_argument("--deep-soil-temperature", choices=("era5", "islscp-i"), default=None,
                         help="a producer suite (hrrrv5): the deep-soil temperature its static is built with "
                              "(default era5; islscp-i is NOAA's soiltemp_1deg, licence unclear)")
-    from .mpasphys.rrfs.cold_start_rrfs import add_boundary_recipe_argument
+    from .mpasphys.rrfs.cold_start_rrfs import add_aerosol_inputs_argument, add_boundary_recipe_argument
     add_boundary_recipe_argument(parser)
+    add_aerosol_inputs_argument(parser)
     add_samehost_arguments(parser)
     parser.add_argument("--workers", type=int, default=4, help="intermediate decoder workers")
     parser.add_argument("--boundary-stream", choices=("on", "off"), default=None,

@@ -9,8 +9,9 @@ the ported pieces take.  An option whose value selects something not ported
 is refused by name with the reason; a key WRF-Hydro does not read is refused
 as unknown.  File names and output switches are recorded for the caller and
 not acted on here.  A ``&NUDGING_nlist`` group turns streamflow nudging on
-(woof_wrf_hydro.nudging, as a WRF_HYDRO_NUDGING build reads it); WRF-Hydro
-nudges only with UDMP_OPT = 1, so with UDMP_OPT = 0 the group is refused.
+(woof_wrf_hydro.nudging, as a WRF_HYDRO_NUDGING build reads it), with
+temporal and bias persistence as it sets them; WRF-Hydro nudges only with
+UDMP_OPT = 1, so with UDMP_OPT = 0 the group is refused.
 
 ``UDMP_OPT = 1`` (the NWM user-defined mapping: udmap_file's spatial
 weights, drive_CHANNEL_RSL's reach routing, the NHDPlus bucket with
@@ -20,10 +21,11 @@ or 2; read_rt_nlst's own checks stop the rest.
 ``version`` names the WRF-Hydro tree the run follows: ``"wrf_481"`` (WRF
 4.8.1's hydro/, the default) or ``"wrf_471"`` (WRF 4.7.1's, selectable).
 The 4.8.1 read_rt_nlst also reads ``diversions_file`` (config.F90 :633
-there), which is accepted empty under ``"wrf_481"``; a named file is
-refused, since diversions act only in drive_CHANNEL_RSL (UDMP_OPT = 1),
-which is not ported.  Under ``"wrf_471"`` the key is unknown, as it is to
-WRF 4.7.1.
+there), accepted under ``"wrf_481"`` and recorded in ``io``: HYDRO_ini
+reads a named file (woof_wrf_hydro.diversions), and drive_CHANNEL_RSL
+(UDMP_OPT = 1) applies it on Muskingum-Cunge reaches; elsewhere it is read
+and does nothing, as in WRF.  Under ``"wrf_471"`` the key is unknown, as it
+is to WRF 4.7.1.
 """
 
 from __future__ import annotations
@@ -173,11 +175,6 @@ def map_hydro_nlist(groups: dict[str, dict], version: str = VERSIONS[0]) -> Hydr
         hint = ("; diversions_file is read from WRF 4.8.1 on (select version wrf_481)"
                 if "diversions_file" in unknown else "")
         raise ValueError(f"keys WRF-Hydro's HYDRO_nlist does not read: {unknown}{hint}")
-    if str(nl.get("diversions_file", "") or "").strip():
-        raise UnportedOption(
-            f"diversions_file = {nl['diversions_file']!r}: WRF 4.8.1 applies diversions only in "
-            "drive_CHANNEL_RSL (UDMP_OPT = 1, the NWM user-defined mapping), whose diversions "
-            "(Routing/Diversions) are not ported; leave it empty")
     lake_option = int(nl["lake_option"])
     if lake_option == 3:                              # :711-714, then :762-769
         reservoir = groups.get("reservoir_nlist")
@@ -218,11 +215,20 @@ def map_hydro_nlist(groups: dict[str, dict], version: str = VERSIONS[0]) -> Hydr
         unknown = sorted(set(group) - set(NUDGING_KEYS))
         if unknown:
             raise ValueError(f"keys WRF-Hydro's NUDGING_nlist does not read: {unknown}")
-        if bool(group.get("temporalpersistence", NUDGING_KEYS["temporalpersistence"])):
-            raise UnportedOption(
-                "temporalPersistence = .true. (NUDGING_nlist; also read_rt_nlst's default): the "
-                "persistence and bias-persistence branches of nudge_term_link and the "
-                "nudgingLastObs files are not ported; set temporalPersistence = .false.")
+        g = {**NUDGING_KEYS, **group}
+        if bool(g["temporalpersistence"]):
+            n_last = int(g["nlastobs"])
+            if n_last < 1:
+                raise ValueError(f"nLastObs = {n_last}: init_stream_nudging allocates the "
+                                 "lastObs window with nLastObs times, which must be at least 1")
+            max_age = int(g["maxagepairsbiaspersist"])
+            if max_age == -99999:                     # read_rt_nlst :722
+                max_age = -n_last
+            if bool(g["persistbias"]) and bool(g["invdisttimeweightbias"]) and max_age <= 0:
+                raise ValueError(
+                    f"invDistTimeWeightBias = .true. with maxAgePairsBiasPersist = {max_age}: "
+                    "nudge_term_link sets the inverse-distance bias weights only in the "
+                    "maxAgePairsBiasPersist > 0 branch and reads them undefined otherwise")
     # lake_option 3 (reservoir DA): read_rt_nlst sets reservoir_type_specified
     # when a DA flag is on and lake_option to 1 either way (:762-769); the
     # hybrid and RFC reservoirs are woof_wrf_hydro.reservoir_da
@@ -307,8 +313,11 @@ def map_hydro_nlist(groups: dict[str, dict], version: str = VERSIONS[0]) -> Hydr
         gw_ih_shift=float(nl.get("gwihshift", 0.0)), version=version,
         imperv_adj=int(nl.get("imperv_adj", 0)), udmp=udmp, bucket_loss=bucket_loss,
         nudging=nudging,
-        io={k: v for k, v in groups["hydro_nlist"].items() if k in IO_KEYS
-            and not (lake_option == 0 and k in ("route_lake_f", "outlake"))},
+        io={**{k: v for k, v in groups["hydro_nlist"].items() if k in IO_KEYS
+               and not (lake_option == 0 and k in ("route_lake_f", "outlake"))},
+            # a named diversions_file (WRF 4.8.1): HYDRO_ini's init_diversions reads it
+            **({"diversions_file": str(nl["diversions_file"]).strip()}
+               if str(nl.get("diversions_file", "") or "").strip() else {})},
         reservoir=reservoir)
 
 

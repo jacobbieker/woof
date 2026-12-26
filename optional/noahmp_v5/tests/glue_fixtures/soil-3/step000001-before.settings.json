@@ -1,0 +1,16 @@
+{
+ "xice_threshold": 0.019999999552965164,
+ "year": 2026,
+ "month": 12,
+ "day": 20,
+ "curr_julday": 353.00347900390625,
+ "itimestep": 1,
+ "time_lev": 1,
+ "dt": 300.0,
+ "config_do_restart": 0,
+ "config_convection_scheme": "cu_ntiedtke",
+ "config_microp_scheme": "mp_thompson",
+ "config_urban_physics": 0,
+ "nsoilcomps": 8,
+ "index_qv": 1
+}

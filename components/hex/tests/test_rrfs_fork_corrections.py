@@ -91,6 +91,8 @@ def test_mynn_reworks_are_upstreams():
 
 PINS = "\n&physics_mp_tempo config_tempo_version='v3.0.3' /"
 K44 = "mpasphys_rrfs_44c0849"
+#: The MPAS v8.4.2 findings the fork carries whose schemes hrrrv5 does not run (it runs RRTMG LW: FQ6 applies).
+V842_UNUSED = frozenset(fc.FORK_V842_FINDINGS) - {"FQ6"}
 SIX = {"MY1": "rrfs.bl_mynnedmf_v611", "MY2": "rrfs.bl_mynnedmf_v611", "MY3": "rrfs.bl_mynnedmf_v611",
        "MY4": "rrfs.bl_mynnedmf_v611", "MY5": "rrfs.bl_mynnedmf_v611",
        "SF1": "rrfs.sf_mynnsfc_v610",
@@ -105,18 +107,18 @@ def test_exact_mode_applies_nothing_and_correct_mode_applies_every_fix_the_runni
     assert str(correct.backends["microphysics"]) == "hex-cuda" and str(correct.backends["pbl"]) == "hex-cuda"
     assert correct.selectors["microphysics"] == "mp_tempo" and correct.selectors["pbl"] == "bl_mynnedmf"
     assert correct.options["config_tempo_version"] == "v3.2.5"
-    assert correct.corrections == frozenset({"MY1", "MY2", "MY3", "MY4", "MY5", "RC1", "SF1", "TP4", "TP5", "TP6", "TP7", "TP8", "TP9"})
+    assert correct.corrections == frozenset({"FQ6", "MY1", "MY2", "MY3", "MY4", "MY5", "RC1", "SF1", "TP4", "TP5", "TP6", "TP7", "TP8", "TP9"})
     record = correct.receipt()["correct_mode"]
-    assert record["applied"] == ["MY1", "MY2", "MY3", "MY4", "MY5", "RC1", "SF1", "TP4", "TP5", "TP6", "TP7", "TP8", "TP9"]
+    assert record["applied"] == ["FQ6", "MY1", "MY2", "MY3", "MY4", "MY5", "RC1", "SF1", "TP4", "TP5", "TP6", "TP7", "TP8", "TP9"]
     assert record["in_scheme_versions"] == {k: v for k, v in SIX.items() if k.startswith("TP")}
     assert record["gaps"][0]["finding"] == specification(correct)["correct_mode_inventory"]["finding"]
     warning = correct.gap_warning()
-    assert "applied fork corrections: MY1, MY2, MY3, MY4, MY5, RC1, SF1, TP4, TP5, TP6, TP7, TP8, TP9" in warning
+    assert "applied fork corrections: FQ6, MY1, MY2, MY3, MY4, MY5, RC1, SF1, TP4, TP5, TP6, TP7, TP8, TP9" in warning
     assert "already in the running scheme versions: TP1 (rrfs.tempo_v325), TP2 (rrfs.tempo_v325)" in warning
     # A correct-mode run that names the TEMPO pin gets the pin with all four TEMPO fixes.
     pinned = route_namelist(deck() + PINS, physics_mode="correct")
     assert pinned.options["config_tempo_version"] == "v3.0.3"
-    assert pinned.corrections == frozenset({"MY1", "MY2", "MY3", "MY4", "MY5", "RC1", "SF1", "TP1", "TP2", "TP3", "TP4", "TP5", "TP6", "TP7", "TP8", "TP9"})
+    assert pinned.corrections == frozenset({"FQ6", "MY1", "MY2", "MY3", "MY4", "MY5", "RC1", "SF1", "TP1", "TP2", "TP3", "TP4", "TP5", "TP6", "TP7", "TP8", "TP9"})
     assert not pinned.fork_carried()
 
 
@@ -125,21 +127,21 @@ def test_noaa_pin_set_default_carries_six_in_its_scheme_versions_and_applies_tp4
     # which declares no correction) runs the slot: SlotRegistry.require would refuse every default run.
     correct = route_namelist(deck(), physics_mode="correct", table_key=K44)
     assert correct.mynn_version == "mynn-v6.1" and correct.options["config_tempo_version"] == "v3.2.5"
-    assert correct.corrections == frozenset({"RC1", "TP4", "TP5", "TP6", "TP7", "TP8", "TP9"})
+    assert correct.corrections == frozenset({"FQ6", "RC1", "TP4", "TP5", "TP6", "TP7", "TP8", "TP9"})
     assert dict(correct.fork_carried()) == SIX
     assert correct.receipt()["correct_mode"]["in_scheme_versions"] == SIX
     # The surface-layer half alone: MYNN-EDMF stays the pin, so MY1 to MY5 are applied there.
     half = route_namelist(deck() + "\n&hex_mpasphys config_mynn_version='mynn-sfc-v6.1.0' /",
                           physics_mode="correct", table_key=K44)
-    assert half.corrections == frozenset({"MY1", "MY2", "MY3", "MY4", "MY5", "RC1", "TP4", "TP5", "TP6", "TP7", "TP8", "TP9"})
+    assert half.corrections == frozenset({"FQ6", "MY1", "MY2", "MY3", "MY4", "MY5", "RC1", "TP4", "TP5", "TP6", "TP7", "TP8", "TP9"})
     # Naming every pin in correct mode: every row is applied as a text pair.
     pins = route_namelist(deck() + PINS + "\n&hex_mpasphys config_mynn_version='pinned' /",
                           physics_mode="correct", table_key=K44)
-    assert pins.corrections == frozenset(fc.FORK_CORRECTIONS) - {"GL1"} and not pins.fork_carried()
+    assert pins.corrections == frozenset(fc.FORK_CORRECTIONS) - {"GL1"} - V842_UNUSED and not pins.fork_carried()
     # GL1 is GF-Li's row: it is applied where GF-Li runs (hrrrv5 runs no deep scheme unless asked).
     gfli = route_namelist(deck(config_convection_scheme="cu_grell_freitas_li") + PINS
                           + "\n&hex_mpasphys config_mynn_version='pinned' /", physics_mode="correct", table_key=K44)
-    assert gfli.corrections == frozenset(fc.FORK_CORRECTIONS) and not gfli.fork_carried()
+    assert gfli.corrections == frozenset(fc.FORK_CORRECTIONS) - V842_UNUSED and not gfli.fork_carried()
     exact = route_namelist(deck(), physics_mode="exact", table_key=K44)
     assert not exact.corrections and exact.mynn_version == "pinned" and exact.options["config_tempo_version"] == "v3.0.3"
 
@@ -224,13 +226,13 @@ def test_tp5_snow_moments_takes_the_mass_moment_at_bm_s_2_in_both_tempo_generati
 def test_skip_list_names_fork_ids_and_native_cpu_slot_is_a_named_gap():
     skipped = route_namelist(deck() + PINS + "\n&nhyd_model config_physics_correct_skip='TP2,MY1' /",
                              physics_mode="correct")
-    assert skipped.corrections == frozenset({"MY2", "MY3", "MY4", "MY5", "RC1", "SF1", "TP1", "TP3", "TP4", "TP5", "TP6", "TP7", "TP8", "TP9"}) and skipped.correct_skip >= {"TP2", "MY1"}
+    assert skipped.corrections == frozenset({"FQ6", "MY2", "MY3", "MY4", "MY5", "RC1", "SF1", "TP1", "TP3", "TP4", "TP5", "TP6", "TP7", "TP8", "TP9"}) and skipped.correct_skip >= {"TP2", "MY1"}
     with pytest.raises(ValueError, match="only with config_physics_mode='correct'"):
         route_namelist(deck(), physics_mode="exact", correct_skip=("TP1",))
     with pytest.raises(ValueError, match="unknown"):
         route_namelist(deck(), physics_mode="correct", correct_skip=("TP99",))
     cpu = route_namelist(deck() + "\n&hex_mpasphys config_microp_backend='native-cpu' /", physics_mode="correct")
-    assert cpu.corrections == frozenset({"MY1", "MY2", "MY3", "MY4", "MY5", "RC1", "SF1"})
+    assert cpu.corrections == frozenset({"FQ6", "MY1", "MY2", "MY3", "MY4", "MY5", "RC1", "SF1"})
     gaps = {g["finding"]: g for g in cpu.receipt()["correct_mode"]["gaps"]}
     assert set(gaps) >= {"TP1", "TP2", "TP3", "TP4"} and gaps["TP2"]["backend"] == "native-cpu"
 
@@ -240,7 +242,7 @@ def test_registry_takes_fork_declarations_and_require_catches_a_missing_one():
     registry = SlotRegistry()
     for slot, scheme in config.selectors.items():
         if config.active(slot) and not config.native_embedded(slot):
-            declared = {"microphysics": ALL5 + ("TP6", "TP7", "TP8", "TP9"), "pbl": ("MY1", "MY2", "MY3", "MY4", "MY5"), "surface_layer": ("SF1",), "cloudiness": ("RC1",)}.get(slot, ())
+            declared = {"microphysics": ALL5 + ("TP6", "TP7", "TP8", "TP9"), "pbl": ("MY1", "MY2", "MY3", "MY4", "MY5"), "surface_layer": ("SF1",), "cloudiness": ("RC1",), "radiation_lw": ("FQ6",)}.get(slot, ())
             registry.register(slot, scheme, config.backends[slot], lambda call: None, corrections=declared)
     registry.require(config)
     bare = SlotRegistry()
@@ -264,7 +266,7 @@ def test_table_declarations_match_the_scheme_modules():
         assert not any(entry.get("corrections") for scheme, entry in slots["cloudiness"]["cuda_entries"].items()
                        if scheme != "cld_fraction_mynn")
     assert (set(tempo.CORRECTIONS) | set(mynn6.CORRECTIONS) | set(sfc.CORRECTIONS) | set(gfl.CORRECTIONS)
-            | set(rad.CORRECTIONS)
+            | set(rad.CORRECTIONS) | set(fc.FORK_V842_FINDINGS)
             == set(fc.FORK_CORRECTIONS))
 
 

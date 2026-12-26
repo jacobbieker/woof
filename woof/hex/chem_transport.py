@@ -106,6 +106,12 @@ def configure(path):
     name = "chemistry_" + digest[:16]
     if "wrf_chem" in raw or "micm" in raw:
         from . import chem_micm_hex, chem_wrf
+        if "wrf_chem" in raw:
+            # The WOOF-physics column route carries no fire patch, so the SFIRE smoke row would have no source.
+            _name, table, _values = chem_wrf.load_table(raw)
+            patch_sourced = sorted(set(table.processes) & chem_wrf.FIRE_PATCH_PROCESSES)
+            if patch_sourced:
+                raise ValueError(f"wrf_chem set {_name!r} on the hex WOOF-physics route: {chem_wrf.FIRE_PATCH_REFUSAL}")
         rows = chem_wrf.declare(raw) if "wrf_chem" in raw else chem_micm_hex.declare(path, raw)
         names = tuple(r.name for r in rows)
         declared = tuple(SpeciesDeclaration(r.name, AEROSOL_MASS, True, r.name.upper(),

@@ -110,8 +110,10 @@ def _unwrap(items: Iterable[Any]) -> list[str]:
 #: 2026-11-14): such a namelist counted as naming physics, so no suite was added; with no config_physics_suite the
 #: run took the WOOF route, whose importer refuses ``&diagnostics``, and a region (``woof hex regional
 #: --forecast-arg=--physics-namelist=F``) or a bare ``woof hex forecast --physics-namelist F`` could not turn on a
-#: severe-weather diagnostic without also restating the suite.
-ROUTE_ONLY_GROUPS = ("diagnostics",)
+#: severe-weather diagnostic without also restating the suite.  ``&spp`` (WOOF's SPP group, mpasphys.spp_v842) is
+#: one too: it perturbs whichever MYNN the suite runs and chooses no scheme, so ``&spp`` alone keeps the default suite
+#: (and spp_v842.check refuses it, by name, on a suite whose PBL is not MYNN).
+ROUTE_ONLY_GROUPS = ("diagnostics", "spp")
 
 
 def namelist_names_physics(path: Any) -> bool:

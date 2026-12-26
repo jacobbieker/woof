@@ -859,6 +859,9 @@ def plan(args):
         raise MpasPortError(f"{source['id']} covers a limited area; choose a country with regional geometry")
     if "geometry" not in row and (getattr(args, "boundary_source", None) or getattr(args, "boundary_cycle", None)):
         raise MpasPortError("boundary source and cycle apply to a country with regional geometry")
+    if "geometry" not in row and getattr(args, "aerosol_inputs", None) == "gefs-aerosols":
+        raise MpasPortError("--aerosol-inputs gefs-aerosols reaches an RRFS producer's init and boundaries, which "
+                            "only a country with regional geometry runs; drop the option. Nothing was built")
     from .init_sources import admit_cycle
     admit_cycle(source, issued)
     root = args.work_dir.resolve()
@@ -1013,10 +1016,13 @@ def plan(args):
                 "--grib-dir", str(root / "boundary-grib"), "--out-dir", str(root / "boundary-met"),
                 "--workers", str(args.endpoint_workers)]
         producer = producer_suite(named)
-        from .mpasphys.rrfs.cold_start_rrfs import require_boundary_producer
+        from .mpasphys.rrfs.cold_start_rrfs import require_aerosol_producer, require_boundary_producer
         require_boundary_producer(getattr(args, "boundary_recipe", None), producer)
+        require_aerosol_producer(getattr(args, "aerosol_inputs", None), producer)
         if getattr(args, "boundary_recipe", None):
             boundary += ["--boundary-recipe", args.boundary_recipe]
+        if producer and getattr(args, "aerosol_inputs", None):
+            boundary += ["--aerosol-inputs", args.aerosol_inputs]
         if producer:
             # A producer suite (hrrrv5): the cut carries grid and static only, the start state is the producer's
             # case 7 on it (its own static from the geography, the decoded start intermediate) and the boundaries
@@ -1052,6 +1058,8 @@ def plan(args):
                              "--physics-suite", producer, *pin]
             if getattr(args, "deep_soil_temperature", None):
                 producer_init += ["--deep-soil-temperature", args.deep_soil_temperature]
+            if getattr(args, "aerosol_inputs", None):
+                producer_init += ["--aerosol-inputs", args.aerosol_inputs]
             extra["producer_init"] = producer_init
         times = [datetime.strptime(item["valid_time"], "%Y-%m-%d_%H:%M:%S") for item in endpoints]
         # The boundary times' one step (1 h for ICON and GFS, 3 h for IFS or a 3-hourly ICON lead): a series of
@@ -1405,8 +1413,9 @@ def add_country_parser(commands):
     parser.add_argument("--deep-soil-temperature", choices=("era5", "islscp-i"), default=None,
                         help="a producer suite (hrrrv5): the deep-soil temperature its static is built with "
                              "(default era5; islscp-i is NOAA's soiltemp_1deg, licence unclear)")
-    from .mpasphys.rrfs.cold_start_rrfs import add_boundary_recipe_argument
+    from .mpasphys.rrfs.cold_start_rrfs import add_aerosol_inputs_argument, add_boundary_recipe_argument
     add_boundary_recipe_argument(parser)
+    add_aerosol_inputs_argument(parser)
     parser.add_argument("--forecast-arg", action="append", default=[], metavar="ARG",
                         help="a flag for the forecast door, e.g. --forecast-arg=--physics-suite=rrfs_v2_dev "
                              "(`woof hex physics list`); repeat for several")

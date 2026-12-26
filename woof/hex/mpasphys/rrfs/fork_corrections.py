@@ -201,6 +201,62 @@ FORK_CORRECTIONS: Mapping[str, Mapping[str, Any]] = MappingProxyType({
 })
 
 
+#: The fork's own copy of an MPAS v8.4.2 scheme (the same file, byte for byte, at both pins: MMM-physics a4baf7f3
+#: is v8.4.2's 20250616-MPASv8.3 tag, and physics_wrf's Noah, Thompson and RRTMG longwave files are identical)
+#: carries the MPAS suite route's finding of the same id (woof.hex.mpasphys.driver_v842.CORRECTIONS_V842).  The
+#: fork slot runs the shared v8.4.2 port, whose correct-mode text the finding selects.
+_V842_SOURCE = "none: RRFS fork 1d6e370e and 44c0849 carry MPAS v8.4.2's {path} unchanged; the MPAS suite route's {fid}"
+
+
+def _v842(fid, slot, scheme, path, what, breakage):
+    return {"slot": slot, "schemes": (scheme,), "carried_by": (),
+            "upstream": _V842_SOURCE.format(path=path, fid=fid), "what": what, "breakage": breakage}
+
+
+FORK_V842_FINDINGS: Mapping[str, Mapping[str, Any]] = MappingProxyType({
+    "FQ2": _v842("FQ2", "pbl", "bl_ysu", "physics_mmm/bl_ysu.F90",
+                 "YSU reads the theta flux HFX/pi(1); the published HFX is unchanged",
+                 "YSU adds the surface sensible heat flux to potential temperature as if it were a temperature "
+                 "flux, so the column gets HFX*pi(1) instead of HFX"),
+    "FQ3": _v842("FQ3", "surface_layer", "sf_mynn", "physics_mmm/sf_mynn.F90",
+                 "psih2 and psih10 start at the thermal roughness zt/L, as psih and the log terms do",
+                 "the MYNN surface layer integrates the 2 m and 10 m heat profile from z0/L while its log term "
+                 "and first-level psih start at zt/L (T2, TH2 and Q2 move)"),
+    "FQ10": _v842("FQ10", "surface_layer", "sf_mynn", "physics_mmm/sf_mynn.F90",
+                  "Q2 is capped at 1.05 times the lowest level over land only",
+                  "the MYNN surface layer caps its 2 m mixing ratio at 1.05 times the lowest level at every "
+                  "point, water included, where WRF's surface driver caps over land only"),
+    "FQ4": _v842("FQ4", "land_surface", "sf_noah", "physics_wrf/module_sf_noahlsm.F",
+                 "SSTEP takes the water that lifts a layer to 0.02 from the layer below, past the bottom from "
+                 "RUNOFF3",
+                 "Noah raises a soil layer that dries below 0.02 to 0.02 and books the water it adds nowhere, so "
+                 "dry columns gain water"),
+    "FQ8": _v842("FQ8", "land_surface", "sf_noah", "physics_wrf/module_sf_noahlsm_glacial_only.F",
+                 "the glacial arm adds liquid rain to RUNOFF1",
+                 "Noah's glacial arm keeps liquid rain on land ice and never books it, so it leaves the water "
+                 "budget"),
+    "FQ9": _v842("FQ9", "land_surface", "sf_noah", "physics_wrf/module_sf_noahlsm.F",
+                 "the snow-covered soil heat flux blends the series conductivity DF1H",
+                 "Noah computes the series snow-soil conductivity and never reads it; the soil heat flux blends "
+                 "the arithmetic mean, which overstates the conductivity of a thin snowpack"),
+    "FQ5": _v842("FQ5", "microphysics", "mp_thompson", "physics_wrf/module_mp_thompson.F",
+                 "below 0 C the graupel gain of rain-snow collection is what rain and snow lose, floored at zero",
+                 "below 0 C Thompson limits the rain and snow losses of rain-snow collection but keeps the graupel "
+                 "gain at its unlimited value, so the exchange creates graupel (and its freezing heat) when rain "
+                 "or snow runs out"),
+    "FQ26": _v842("FQ26", "microphysics", "mp_thompson", "physics_wrf/module_mp_thompson.F",
+                  "cloud water snow and graupel collect at or above 0 C goes to rain (Thompson's own dt > 120 s "
+                  "branch at every dt)",
+                  "at or above 0 C Thompson books the cloud water snow and graupel collect as frozen mass with no "
+                  "freezing heat, then melts it with Lf cooling"),
+    "FQ6": _v842("FQ6", "radiation_lw", "rrtmg_lw", "physics_wrf/module_ra_rrtmg_lw.F",
+                 "the standard profile above the model top is anchored at the model-top interface",
+                 "RRTMG longwave matches its standard profile above the model top in a loop that starts one "
+                 "interface too low, overwriting the model-top interface and top-layer temperatures"),
+})
+FORK_CORRECTIONS = MappingProxyType({**FORK_CORRECTIONS, **FORK_V842_FINDINGS})
+
+
 #: The module each ``config_tempo_version`` runs on hex-cuda (tempo_v303.TEMPO_VERSIONS).
 TEMPO_MODULES: Mapping[str, str] = MappingProxyType({"v3.0.3": "rrfs.tempo_v303", "v3.2.5": "rrfs.tempo_v325"})
 

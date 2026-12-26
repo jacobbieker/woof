@@ -2295,6 +2295,22 @@ def geog_selection_from_catalog(catalog, domain_id: int) -> GeogSelection:
         domain_id=domain_id)
 
 
+def build_soil_top(grid, geog_root, *, selection: GeogSelection | None = None,
+                   halo: int = HALO) -> np.ndarray:
+    """SOILCTOP alone, ``(soil_cat, ny, nx)``: the static build's own soil
+    selection (with its 180-degree void repair) sampled by the same
+    categorical binning, for a consumer that needs the fractions without the
+    rest of the statics (the UoC dust scheme's soil_top_cat)."""
+    root = Path(geog_root)
+    base = GeogSelection.fallback(root) if selection is None else selection
+    base = _seam_repaired_selection(base, geog_root, grid=grid) or base
+    dom = _DomainSampler(grid, halo)
+    ds = GeogDataset(base.path("soil_top"))
+    win = dom.window(ds)
+    dom.require_source_coverage(ds, win, field="soil_top")
+    return dom.categorical(ds, win)[(slice(None),) + dom.crop]
+
+
 def build_static_for_domain(grid, catalog, domain_id: int, *, cfg=None,
                             timing_report: MutableMapping[str, object]
                             | None = None) -> dict:

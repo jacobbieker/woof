@@ -189,6 +189,10 @@ attribution mode that attributes nothing is worse than none.
 
 ## What it costs
 
+The first Fast-SBM run (`mp_physics = 30`) after an install or a compiler change
+compiles its kernel, tiled or not, for 8 to 11 minutes on a loaded A6000; later
+runs load it from disk.
+
 Host RAM, and it is the binding constraint at every capacity limit measured.
 A single store is 32.3 B/cell dry and, with full physics, what the suite's own
 arrays add up to, and never less than 233.3: 233 to 420 B/cell at 49 levels for

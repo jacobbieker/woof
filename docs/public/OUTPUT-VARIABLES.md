@@ -49,8 +49,7 @@ preset = "minimal"
 A preset is a filter over what the run produced, so a member the run
 does not produce is simply absent from the tape, never zero-filled:
 `severe` on a warm-rain scheme has no `QICE`, and `energy` has no
-`SWDDNI`/`SWDDIF` unless the shortwave scheme computes a direct/diffuse
-split (see [Surface solar fields](#surface-solar-fields)).
+`SWDDNI`/`SWDDIF` unless the run writes a direct/diffuse split (see [Surface solar fields](#surface-solar-fields)).
 
 ### What each preset buys, measured
 
@@ -384,7 +383,7 @@ the active scheme computes them:
 
 | variable | units | written when |
 |---|---|---|
-| `SWDDNI` | W m-2 | the shortwave scheme computes a direct/diffuse split from its own solve: `ra_sw_physics = 4` (RTE+RRTMGP, the default, or `ra_rrtmg_variant = "rrtmg_legacy"`). Direct-normal irradiance, WRF's `SWDDIR / COSZEN` on daylit columns, zero at night. |
+| `SWDDNI` | W m-2 | the shortwave scheme computes a direct/diffuse split from its own solve: `ra_sw_physics = 4` (RTE+RRTMGP, the default, or `ra_rrtmg_variant = "rrtmg_legacy"`); or the radiation driver's Ruiz-Arias split for Dudhia (1) and GSFC (2) without an urban model. Direct-normal irradiance, WRF's `SWDDIR / COSZEN` on daylit columns, zero at night. |
 | `SWDDIF` | W m-2 | same condition. Diffuse horizontal irradiance at the surface. |
 | `COSZEN` | dimensionless | any radiation scheme is on. The cosine of the solar zenith angle at the radiation call (WRF's interval-midpoint sun), held between calls as WRF holds it. |
 
@@ -393,16 +392,20 @@ downward shortwave, which is `SWDOWN`. All three are held between
 radiation calls, like `SWDOWN`; under `swint_opt = 1` the
 per-step interpolated `SWDDNI`/`SWDDIF` are written instead.
 
-Dudhia shortwave (`ra_sw_physics = 1`) and the analytic proxy compute no
-direct/diffuse split. WRF fills one for Dudhia with the radiation
-driver's empirical Ruiz-Arias model; WOOF does not publish an empirical
-split as model output, so those runs carry `COSZEN` but neither
-`SWDDNI` nor `SWDDIF`. WRF flags `SWDDNI`/`SWDDIF` restart-only, so a
+Dudhia (`ra_sw_physics = 1`) and GSFC (2) shortwave compute no
+direct/diffuse split of their own. WRF fills one with the radiation
+driver's empirical Ruiz-Arias model, and WOOF writes that split as
+`SWDDIR`, `SWDDNI` (`SWDDIR / max(COSZEN, 1e-4)`) and `SWDDIF` on those
+runs, except on an urban run (`sf_urban_physics > 0`), which keeps the
+urban model's own split and writes none of the three (see FORK.md,
+"Ruiz-Arias direct/diffuse split"). The analytic proxy carries `COSZEN`
+but neither `SWDDNI` nor `SWDDIF`. WRF flags `SWDDNI`/`SWDDIF` restart-only, so a
 stock WRF wrfout carries them only through an `iofields_filename` add;
 WOOF writes them with WRF's own schema (name, units, description,
 stagger). They make the default full inventory larger than releases
 before this one: `COSZEN` on every run with radiation on, and
-`SWDDNI`/`SWDDIF` as well on a run with `ra_sw_physics = 4`.
+`SWDDNI`/`SWDDIF` as well on a run with `ra_sw_physics = 4`, and
+`SWDDIR`/`SWDDNI`/`SWDDIF` on a Dudhia or GSFC run without an urban model.
 
 ## Hub-height wind fields
 

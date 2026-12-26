@@ -30,6 +30,15 @@ dep_init's DATA statements; the land-use dataset is the run's own.
 Cadence: WRF-Chem runs dry deposition and vertical mixing only after the
 second step (``ktau > 2``, chem/chem_driver.F:1047); so does this process.
 
+Season day: wesely_driver's season (winter when ``julday < 90`` or
+``julday > 270``, chem/module_dep_simple.F:179-184) reads the ``julday``
+chem_driver hands dry_dep_driver, which is ``ijulian = ifix(grid%julian)``
+(chem/chem_driver.F:349, :1052): the clock's CURRENT day of year counted
+from 0, advancing through the run and the same after a restart
+(:func:`woof.core.chem_context.wrf_ijulian`).  Before this, woof read the
+run's start day counted from 1, so a run that crossed day 90 or 270 kept
+its start season, and runs starting on day 90 or 271 had the wrong one.
+
 Declared difference: depvel clamps ``|rmol| < 1e-6`` to zero through
 landusevg's INTENT(INOUT) argument, which in WRF-Chem writes back into
 ``grid%rmol``.  The kernel applies the clamp to its own copy and never writes
@@ -49,7 +58,7 @@ from types import MappingProxyType
 import numpy as np
 import json
 
-from woof.core.chem_context import ChemAllocation
+from woof.core.chem_context import ChemAllocation, wrf_ijulian
 
 _DATA = Path(__file__).resolve().parents[1] / 'data' / 'chem' / 'wesely'
 _TABLE_NAMES = ('ri', 'rlu', 'rac', 'rgss', 'rgso', 'rcls', 'rclo')
@@ -363,8 +372,11 @@ def step(ctx, dt, ktau):
     acting = rows(ctx.table)
     if not acting:
         return
+    # chem/chem_driver.F:1050-1052 hands dry_dep_driver ``ijulian``, the
+    # clock's current 0-based day of year (chem/chem_driver.F:349), which
+    # wesely_driver's season reads (chem/module_dep_simple.F:179-184).
     velocity = wesely_ddvel(_launch_fields(ctx, acting), acting,
-                            julday=int(ctx.clock.julday),
+                            julday=wrf_ijulian(ctx),
                             mminlu=_landuse_dataset(ctx),
                             out=ctx.diag['wesely_ddvel'])
     for index, row in enumerate(acting):

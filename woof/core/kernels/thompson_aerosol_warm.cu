@@ -1132,6 +1132,19 @@ __device__ __forceinline__ void thompson_aa_warm_level_wrf461(
                           : L.temp);
     thompson_aa_wrf_warm_loop(&L, odts, t_Efrw);
     thompson_aa_wrf_frozen_block(&L, dt, odts, T);
+#ifdef THOMPSON_WARM_RIME_TO_RAIN
+    // RunConfig.thompson_warm_rime_to_rain (FQ26): at or above 0 C the
+    // cloud water snow and graupel collect stays liquid, yet WRF books it
+    // as snow and graupel with no freezing heat and then melts it with
+    // Lf cooling (module_mp_thompson.F:2403-2439, :3176-3180).  The frozen
+    // block's last statement is WRF's dt > 120 s branch, which moves it to
+    // rain; correct mode makes the same move at every dt (after the branch
+    // it moves zeros).  Here, not in the shared header, which is assembled
+    // ahead of the module's defines.
+    L.prr_rcw = aaf_da(aaf_da(L.prr_rcw, L.prs_scw), L.prg_gcw);
+    L.prs_scw = 0.0;
+    L.prg_gcw = 0.0;
+#endif
     // HOST READBACK ANCHOR: the warm level's frozen block is complete.
     thompson_aa_wrf_conserve(&L, odts);
 #ifdef THOMPSON_RAIN_SNOW_CLOSURE
@@ -1974,6 +1987,23 @@ extern "C" __global__ void thompson_aa_warm_source_network(
         // limiter rescales prg_gde.
     }
 
+#ifdef THOMPSON_WARM_RIME_TO_RAIN
+    // RunConfig.thompson_warm_rime_to_rain (FQ26): at or above 0 C the
+    // cloud water snow and graupel collect stays liquid, yet WRF books it
+    // as snow and graupel with no freezing heat and then melts it with
+    // Lf cooling (module_mp_thompson.F:2403-2439, :3176-3180).  WRF's
+    // dt > 120 s branch below moves it to rain; correct mode makes the
+    // same move at every dt (the branch then adds two zeros).
+    // The hail-aware rime volume pbg_gcw (set where twet < T_0 <= temp)
+    // goes with its mass: no rime mass, no rime volume.
+    rain_cloud_rate = rain_cloud_rate + snow_cloud_rate
+        + graupel_cloud_rate;
+    snow_cloud_rate = 0.0;
+    graupel_cloud_rate = 0.0;
+#if defined(THOMPSON_AA_HAIL)
+    hail_collect.pbg_gcw = 0.0;
+#endif
+#endif
     if (dt > 120.0f) {
         // WRF's adaptive-step safeguard converts warm cloud riming directly
         // to rain instead of leaving liquid mass on frozen categories.

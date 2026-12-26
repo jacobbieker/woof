@@ -88,8 +88,10 @@ def _build(directory: Path, module: str):
     from woof.core.refl import radar_init, wdm6_radar_words
     unit, library = directory / f"{module}.cpp", directory / f"{module}.so"
     unit.write_text(_SHIM + module_source(module) + _WRAPPER, encoding="utf-8")
-    subprocess.run([compiler, "-std=c++17", "-O1", "-shared", "-fPIC", "-w", "-ffp-contract=off", str(unit), "-o",
-                    str(library)], check=True, capture_output=True, text=True)
+    build = subprocess.run([compiler, "-std=c++17", "-O1", "-shared", "-fPIC", "-w", "-ffp-contract=off", str(unit), "-o",
+                            str(library)], capture_output=True, text=True)
+    if build.returncode:
+        pytest.fail(f"{compiler} refused the shipped {module} source:\n{build.stderr[-4000:]}", pytrace=False)
     function = ctypes.CDLL(str(library)).reflectivity
     single, double = (np.ctypeslib.ndpointer(dtype=kind, flags="C_CONTIGUOUS") for kind in (np.float32, np.float64))
     function.argtypes = [ctypes.c_int] + [single] * 7 + [double, single, double, single]

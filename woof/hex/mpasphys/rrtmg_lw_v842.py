@@ -626,15 +626,40 @@ extern "C" __global__ void mpas_pressure_mb(int n,const float *p,float *out) {
 
 """
 
-def _gpu_kernel(name, nlay=0):
+#: FQ6 (the WRF route's rrtmg_lw_model_top): MPAS's RRTMG longwave (module_ra_rrtmg_lw.F, the buffer layers
+#: above the model top) matches its standard profile to the column in a loop that starts one interface too low:
+#: it overwrites the model-top interface temperature T(nm) and the top layer's A(1,nm-1) with the profile and
+#: anchors at the interface below the top.  Correct mode keeps both and anchors at the top interface.  Only
+#: mpas_lw_prepare changes, and it reads no table the init kernels fill, so a correct-mode run takes that one
+#: kernel from the corrected module (CORRECTED_KERNELS) and every other kernel from the initialized exact one.
+CORRECT_MODE_SOURCE = {
+    "FQ6": (("float anchor=RLW_SU(T(nm-1),mpas_profile(P(nm-1)));\n"
+             "    for(int k=nm;k<=nl;++k){",
+             "float anchor=RLW_SU(T(nm),mpas_profile(P(nm)));\n"
+             "    for(int k=nm+1;k<=nl;++k){", 1),),
+}
+CORRECTED_KERNELS = frozenset(("mpas_lw_prepare",))
+
+
+def composed_source(corrections=()) -> str:
+    """The module text before the layer-capacity specialisation: exact, or each applied finding substituted."""
+    source = _solver_source() + "\n" + _RANDOM_SOURCE + "\n" + _DRIVER_SOURCE + "\n" + _INIT_SOURCE
+    if corrections:
+        from .driver_v842 import correct_source
+        source = correct_source(source, CORRECT_MODE_SOURCE, corrections, "rrtmg_lw_v842")
+    return source
+
+
+def _gpu_kernel(name, nlay=0, corrections=()):
     """MPAS: module_ra_rrtmg_lw.F:2775-11533 plus the driver below."""
     import cupy as cp
     device = int(cp.cuda.Device().id)
     capacity = max(MAX_RADIATION_LAYERS, int(nlay))
-    key = (device, capacity)
+    corrections = tuple(sorted(set(corrections) & set(CORRECT_MODE_SOURCE))) if name in CORRECTED_KERNELS else ()
+    key = (device, capacity) + ((corrections,) if corrections else ())
     if key not in _MODULES:
         from woof import nvrtc_ptx_cache
-        source = _solver_source() + "\n" + _RANDOM_SOURCE + "\n" + _DRIVER_SOURCE + "\n" + _INIT_SOURCE
+        source = composed_source(corrections)
         # MPAS: module_ra_rrtmg_lw.F:3176-3195,3302-3314. Native arrays
         # follow nlay; specialize the reused local arrays to the same size.
         source = source.replace('#define RLW_MAXLAY 128',
@@ -1243,8 +1268,11 @@ def rrtmg_lwrad_device(model, interfaces, surface, tables, *, icloud,
                        has_reqs=0, o3input=0, pin=None, ozone=None,
                        has_qc3d=True, has_qi3d=True, has_qs3d=True,
                        has_cldfra3d=True, column_chunk=None, retain_profiles=True,
-                       spectral_output="none", time_seconds=None, mcica_seed=None, gases=None):
+                       spectral_output="none", time_seconds=None, mcica_seed=None, gases=None,
+                       corrections=()):
     """MPAS: module_ra_rrtmg_lw.F:11574-12305.
+
+    ``corrections`` are the run's correct-mode findings (CORRECT_MODE_SOURCE: FQ6); none runs the exact text.
 
     ``gases`` (name -> REAL(8) mole fraction) is WRF's ghg_input=1 (wrf_radiation_v842): CO2, CH4, N2O, CFC-11
     and CFC-12 take the CAMtr values, narrowed to REAL(4) per layer; None, the default, runs MPAS's fixed gases.
@@ -1339,7 +1367,7 @@ def rrtmg_lwrad_device(model, interfaces, surface, tables, *, icloud,
         a=cp.empty((ng,12,nl),dtype=cp.float32)
         lev=cp.empty((ng,2,nl+1),dtype=cp.float32)
         grid=((ng+31)//32,)
-        _gpu_kernel('mpas_lw_prepare')(grid,(32,),
+        _gpu_kernel('mpas_lw_prepare',corrections=corrections)(grid,(32,),
             (i32(ng),i32(nm),i32(nl),i32(icloud),i32(has_reqc),i32(has_reqi),i32(has_reqs),
              i32(o3input),i32(0 if pin is None else pin.size),i32(presence),m,lev_in,
              s,dummy if pin is None else pin,oz,a,lev))
@@ -1525,6 +1553,11 @@ def _camtr_gases(session):
     return _wrf_radiation.camtr_gases(session) if wrf is not None and wrf.ghg else None
 
 
+def _slot_corrections(call):
+    from .driver_v842 import slot_corrections
+    return slot_corrections(call, CORRECT_MODE_SOURCE)
+
+
 def radiation_lw_slot(call):
     """MPAS: mpas_atmphys_driver_radiation_lw.F:297-719,805-884.
 
@@ -1588,7 +1621,7 @@ def radiation_lw_slot(call):
             pin=pin,ozone=ozone,retain_profiles=pools.get('retain_lw_profiles', True),
             spectral_output=spectral,time_seconds=call.time_seconds,
             mcica_seed=_held_seed(call.options, lambda: pools['cell_ids'](), call.itimestep),
-            gases=pools.get('wrf_gases'))
+            gases=pools.get('wrf_gases'),corrections=_slot_corrections(call))
     # --nn mode = "substitute" (woof.nn.substitute): a column model stands in for the engine call; empty by default.
     from woof.core import emulator_seam
     stand_in=emulator_seam.get('hex.radiation_lw')

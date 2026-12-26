@@ -707,7 +707,7 @@ def _run_bound_slot(call: Any) -> None:
         compare = shadow_driver(launch_driver, fields, p, maths, corrections)
         launch_driver(fields, p["surface"], p["tables"], dt=p["dt_microp"],
                       device_math_source=maths,
-                      corrections=corrections if "WB1" in corrections else tuple(k for k in corrections if k == "OB1"),
+                      corrections=corrections if "WB1" in corrections else tuple(k for k in corrections if k in core.COLUMN_FINDINGS),
                       **{n:p[n] for n in ("has_reqc", "has_reqi", "has_reqs")})
         if compare is not None:
             compare()

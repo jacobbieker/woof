@@ -2286,6 +2286,12 @@ prg_gde[0+(k-(kts))*(1)] = tc_max(((double)(((-rg[0+(k-(kts))*(1)])*odts))),prg_
 }
 // source:2608
 }
+#ifdef THOMPSON_WARM_RIME_TO_RAIN
+// woof RunConfig.thompson_warm_rime_to_rain (FQ26)
+prr_rcw[0+(k-(kts))*(1)] = ((prr_rcw[0+(k-(kts))*(1)]+prs_scw[0+(k-(kts))*(1)])+prg_gcw[0+(k-(kts))*(1)]);
+prs_scw[0+(k-(kts))*(1)] = 0.f;
+prg_gcw[0+(k-(kts))*(1)] = 0.f;
+#endif
 // source:2614
 if((dt>120.f)) {
 // source:2615

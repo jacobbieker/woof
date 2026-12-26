@@ -91,6 +91,11 @@ extern "C" void gfl_columns_host(int ncol,int nz,const unsigned long long* ptrs,
 }
 #endif
 '''
+    # max(1.e-3, pr_ens(i,15)), module_cu_gfl_deep.F90: the referee keeps pr_ens when it is NaN,
+    # where its other three such lines keep 1.e-3.
+    site='M_1542 = gf_max(D_9451, M_1542);'
+    assert sum(piece.count(site) for piece in pieces)==1
+    pieces=[piece.replace(site,'M_1542 = gf_max(M_1542, D_9451);') for piece in pieces]
     header='''"""Pinned RRFS GFL bf6a4b0: complete CUDA transcription and MPAS boundary.
 
 Authority RRFS-MPAS 1d6e370e + ierrm init (2026-10-14 07:45Z).

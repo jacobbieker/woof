@@ -709,10 +709,11 @@ def surface_solar_history_fields(physics) -> dict[str, object]:
     * ``SWDDNI``/``SWDDIF`` -- the surface direct-normal and diffuse
       shortwave of the scheme's own two-stream solve, written when the
       shortwave leaf declares ``supplies_surface_direct`` (RTE+RRTMGP and
-      legacy RRTMG, ``ra_sw_physics = 4``).  Dudhia and the analytic proxy
-      have no direct/diffuse split; WRF fills one for Dudhia with the
-      driver's empirical Ruiz-Arias model, which this does NOT publish as
-      model output, so their runs carry neither field.  Under
+      legacy RRTMG, ``ra_sw_physics = 4``).  Dudhia and GSFC have no
+      direct/diffuse split; WRF fills one with the driver's empirical
+      Ruiz-Arias model, which ``physics_history_fields`` publishes from the
+      driver's carried fields (woof.core.ruiz_arias), so this adds nothing
+      for them; the analytic proxy carries neither field.  Under
       ``swint_opt = 1`` the per-step interpolated pair in ``fields`` is
       published instead, as WRF's driver rewrites both every step there.
     * ``COSZEN`` -- the radiation-time zenith cosine the shortwave ran at

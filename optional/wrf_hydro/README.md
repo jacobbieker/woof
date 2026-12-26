@@ -42,8 +42,10 @@ WRF-Hydro's namelist to these pieces and refuses unported options by name
 drive_CHANNEL_RSL's lateral inflow and reach loop, and the NHDPlus bucket;
 the coupled oracle's udmp variants grade it.  Streamflow nudging
 (`&NUDGING_nlist`, `woof_wrf_hydro.nudging`) runs on that path, as WRF-Hydro's
-nudging build does; `build_coupled.sh` builds with `WRF_HYDRO_NUDGING` when
-the case's hydro.namelist has the group.
+nudging build does, with temporal and bias persistence and the
+nudgingLastObs files; `build_coupled.sh` builds with `WRF_HYDRO_NUDGING`
+when the case's hydro.namelist has the group.  WRF 4.8.1's
+`diversions_file` is `woof_wrf_hydro.diversions`.
 
 Two WRF-Hydro trees: WRF 4.8.1's `hydro/` (`version = "wrf_481"`, the
 default) and WRF 4.7.1's (`version = "wrf_471"`; `--wrf-hydro-version

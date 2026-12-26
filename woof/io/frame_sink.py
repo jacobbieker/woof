@@ -98,6 +98,10 @@ def frame_dims(name, shape, *, nx: int, ny: int, nz: int) -> tuple:
         return ("snow_layers_stag", "south_north", "west_east")
     if name in _SNSO_LAYER_FIELDS:
         return ("snso_layers_stag", "south_north", "west_east")
+    if name == "AFWA_TURB" and len(shape) == 3 and shape[1:] == (ny, nx):
+        return ("num_turb_layers", "south_north", "west_east")
+    if name in ("AFWA_TLYRBOT", "AFWA_TLYRTOP") and len(shape) == 1:
+        return ("num_turb_layers",)
     from woof.io.wrf_output_schema import radtran_dimensions
     rt_axes = radtran_dimensions(name)
     if rt_axes is not None:

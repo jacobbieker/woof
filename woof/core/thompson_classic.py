@@ -156,11 +156,12 @@ def apply_classic(state, cfg, dt: float, table_owner, *,
         state, th_save, pii, t1d, dz, ng1d, column_micro, column_kmelt,
         size=size, columns=columns, thb_full=thb_full, phb_full=phb_full,
         member_columns=stride)
-    from woof.core.thompson import rain_snow_closure_due
+    from woof.core.thompson import rain_snow_closure_due, warm_rime_to_rain_due
     launch_classic_sources(
         state, t1d, ng1d, column_micro, column_kmelt, table_owner, ten,
         work, flags, dt, size=size, columns=columns,
-        rain_snow_closure=rain_snow_closure_due(cfg))
+        rain_snow_closure=rain_snow_closure_due(cfg),
+        warm_rime_to_rain=warm_rime_to_rain_due(cfg))
     launch_classic_column(
         state, t1d, pii, th, ng1d, w_lower, dz, ten, work, flags,
         colbuf, (rainnc, rainncv, snownc, snowncv, graupelnc, graupelncv,
@@ -203,18 +204,24 @@ def launch_classic_entry(state, th_save, pii, t1d, dz, ng1d, column_micro,
 
 def launch_classic_sources(state, t1d, ng1d, column_micro, column_kmelt,
                            table_owner, ten, work, flags, dt, *,
-                           size, columns, rain_snow_closure=False):
+                           size, columns, rain_snow_closure=False,
+                           warm_rime_to_rain=False):
     """``tc_sources``: :1798-3574 per cell.  On return the state holds the
     entry rewrite (:1844-1942) and ``ten`` WRF's tendencies as the rain
     evaporation leaves them (its cp2): every working value is
     ``X1d + Xten*DT``.  ``rain_snow_closure``: RunConfig.
     thompson_rain_snow_closure (FQ5), the unit compiled with the
-    rain-snow closure define."""
-    if rain_snow_closure:
+    rain-snow closure define; ``warm_rime_to_rain``: RunConfig.
+    thompson_warm_rime_to_rain (FQ26), likewise with the warm-rime define
+    (the two compose, closure first)."""
+    from woof.core.thompson import (
+        RAIN_SNOW_CLOSURE_DEFINES, WARM_RIME_TO_RAIN_DEFINES)
+    defines = ((RAIN_SNOW_CLOSURE_DEFINES if rain_snow_closure else ())
+               + (WARM_RIME_TO_RAIN_DEFINES if warm_rime_to_rain else ()))
+    if defines:
         from woof.core.kernels import get_kernel_int_defines
-        from woof.core.thompson import RAIN_SNOW_CLOSURE_DEFINES
         sources = get_kernel_int_defines("thompson_classic", "tc_sources",
-                                         RAIN_SNOW_CLOSURE_DEFINES)
+                                         defines)
     else:
         sources = get_kernel("thompson_classic", "tc_sources")
     sources(

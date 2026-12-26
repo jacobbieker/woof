@@ -286,7 +286,9 @@ void ch_reach(int option, int mode, const int* __restrict__ ustart, const int* _
               int nlakes, int* __restrict__ res_ri, float* __restrict__ res_rf,
               const float* __restrict__ res_tab, const float* __restrict__ res_obs_q,
               const int* __restrict__ res_obs_lb, int res_nev, int nlinksl,
-              const float* __restrict__ nudge, const int* __restrict__ gaged, int nudging)
+              const float* __restrict__ nudge, const int* __restrict__ gaged, int nudging,
+              const int* __restrict__ div_kind, const float* __restrict__ div_val,
+              const float* __restrict__ div_dst, int diverting)
 {
     int k = blockIdx.x * blockDim.x + threadIdx.x;
     if (k >= nlinksl) return;
@@ -327,14 +329,32 @@ void ch_reach(int option, int mode, const int* __restrict__ ustart, const int* _
         tmp[k] = mc_musking(qup, __fadd_rn(quc, qlateral[k]), qlink1[k], dtrt, musk[k], musx[k]);
     } else {
         float qdc = tmp[k], v = velocity[k], ql = qloss[k], d = hlink[k];
+        float q1 = qlink1[k];
         int nonconv = 0;
+        if (diverting) {
+            // drive_CHANNEL_RSL :2015-2045 (WRF 4.8.1): calculate_diversion on the
+            // upstream inflow (woof_wrf_hydro.diversions solved it per reach)
+            float src = div_kind[k] == 1 ? div_val[k]
+                      : div_kind[k] == 2 ? __fmul_rn(quc, div_val[k]) : 0.0f;
+            if (src != 0.0f) {
+                quc = fmaxf(0.0f, __fsub_rn(quc, src));
+                qup = fmaxf(0.0f, __fsub_rn(qup, src));
+            }
+            float dst = div_dst[k];
+            if (dst != 0.0f) {
+                qup = dst;
+                quc = dst;
+                qdc = dst;                   // tmpQLINK(k,2); SUBMUSKINGCUNGE overwrites it
+                if (isnan(q1)) q1 = dst;     // QLINK(k,1); QLINK(k,2)'s repair is ch_commit's
+            }
+        }
         if (nudging && gaged[k]) {
             // drive_CHANNEL_RSL :2004: nudge_apply_upstream_muskingumCunge, the
             // reach's own last nudge added to its upstream inflows
             qup = __fadd_rn(qup, nudge[k]);
             quc = __fadd_rn(quc, nudge[k]);
         }
-        int e = mc_cunge(qdc, v, ql, qup, quc, qlink1[k], qlateral[k], dtrt, so[k], chanlen[k],
+        int e = mc_cunge(qdc, v, ql, qup, quc, q1, qlateral[k], dtrt, so[k], chanlen[k],
                          mannn[k], chsslp[k], bw[k], tw[k], tw_cc[k], n_cc[k], d, channk[k], nonconv);
         if (e) atomicOr(err, e);
         if (nonconv) atomicOr(err, 4);
@@ -354,7 +374,8 @@ void ch_reach(int option, int mode, const int* __restrict__ ustart, const int* _
 extern "C" __global__
 void ch_commit(int mode, const int* __restrict__ typel, const int* __restrict__ lake_of,
                const float* __restrict__ tmp, float* __restrict__ qlink1,
-               float* __restrict__ qlink2, int nlinksl)
+               float* __restrict__ qlink2, int nlinksl, const float* __restrict__ div_dst,
+               int diverting)
 {
     int k = blockIdx.x * blockDim.x + threadIdx.x;
     if (k >= nlinksl) return;
@@ -362,6 +383,10 @@ void ch_commit(int mode, const int* __restrict__ typel, const int* __restrict__ 
         if (typel[k] != 1 || lake_of[k] >= 0) qlink2[k] = tmp[k];
     } else if (typel[k] != 2) {
         qlink2[k] = tmp[k];
+    } else if (diverting && div_dst[k] != 0.0f && isnan(qlink2[k])) {
+        // a diversion's destination reach inside a lake (TYPEL = 2, never
+        // committed) keeps the NaN repair drive_CHANNEL_RSL made to QLINK(k,2)
+        qlink2[k] = div_dst[k];
     }
     qlink1[k] = qlink2[k];
 }

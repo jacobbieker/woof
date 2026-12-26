@@ -379,7 +379,7 @@ def find_routines(text):
     for n, raw in lines:
         low = strip_comment(raw.replace("\r", "")).strip().lower()
         if cur is None:
-            m = re.match(r"^(?:(?:real(?:\*8|\s*\(\s*8\s*\))?|integer|double\s+precision|logical)\s+)?"
+            m = re.match(r"^(?:(?:real(?:\*8|\s*\(\s*(?:kind\s*=\s*)?8\s*\))?|integer|double\s+precision|logical)\s+)?"
                          r"(subroutine|function)\s+(\w+)", low)
             if m:
                 cur, buf = m.group(2), [(n, raw)]
@@ -1106,6 +1106,15 @@ class Translator:
         #: integer kind parameters spelled by name (real(dp), 1._dp): {"dp": 8}
         self.kind_names = dict(kind_names or {})
         self._fresh = 0
+        #: labels of the enclosing labelled DOs whose terminal is CONTINUE (innermost last)
+        self._do_labels: list = []
+        #: end labels of the enclosing DOs (None for END DO), innermost last
+        self._do_ends: list = []
+        #: routines whose CALL only prints (no effect on any variable): emitted as a comment
+        self.ignored_calls: set = set()
+        #: every local variable starts at zero, as gfortran's -finit-local-zero makes it (for sources that read
+        #: a local before setting it, whose value is otherwise whatever the stack held)
+        self.zero_locals = False
         #: None, or {"threshold": n}: automatic local arrays and those over n
         #: elements live in the caller's ws_d/ws_i buffers (module struct
         #: fields ws_d, ws_i, ws_d_end, ws_i_end), not in the thread's frame
@@ -1499,8 +1508,9 @@ class Translator:
         for v in r.scope.vars.values():
             if v.is_arg or v.param is not None or v.kind in ("char", "external"):
                 continue
+            init = " = 0" if self.zero_locals else ""
             if r.kind is not None and v.name == r.name:
-                out.append(f"    {ret} f2cu_result;")
+                out.append(f"    {ret} f2cu_result{init};")
                 continue
             ctype = _CTYPE[v.kind]
             if v.dims is not None and v.data is None and self.workspace is not None:
@@ -1518,11 +1528,11 @@ class Translator:
                     self.constant_tables.append(
                         f"__constant__ {ctype} {self.prefix}{r.name}_{v.name}[{size}] = {{{vals}}};")
                 else:
-                    out.append(f"    {ctype} {_cid(v.name)}[{size}];")
+                    out.append(f"    {ctype} {_cid(v.name)}[{size}]{' = {}' if self.zero_locals else ''};")
             elif v.data is not None:
                 out.append(f"    const {ctype} {_cid(v.name)} = {literal(v.data[0], v.kind)};")
             else:
-                out.append(f"    {ctype} {_cid(v.name)};")
+                out.append(f"    {ctype} {_cid(v.name)}{init};")
         if ws_lines:
             # workspace arrays: a stack in the caller-provided buffers, popped
             # at every return (binary32 arrays on their own stack, ws_f, only
@@ -1583,7 +1593,11 @@ class Translator:
                     inner = stmts[i:tail]
                     inner = [(inner[0][0], None, inner[0][2])] + inner[1:]
                     out.append(f"{ind}for (;;) {{ // {n}: label {label} ... GO TO {label}")
-                    out += self._block(em, r, inner, depth + 1)
+                    self._do_labels.append(None)
+                    try:
+                        out += self._block(em, r, inner, depth + 1)
+                    finally:
+                        self._do_labels.pop()
                     out.append(f"{ind}}}")
                     i = tail + 1
                     continue
@@ -1639,7 +1653,11 @@ class Translator:
             else:
                 k = self._close_paren(low, low.index("("))
                 head = f"{ind}while ({em.emit(parse_expr(stmt[low.index('(') + 1:k]))[0]}) {{ // {n}"
-            return j - i + 1, [head] + self._block(em, r, stmts[i + 1:j], depth + 1) + [f"{ind}}}"]
+            self._do_labels.append(None)
+            try:
+                return j - i + 1, [head] + self._block(em, r, stmts[i + 1:j], depth + 1) + [f"{ind}}}"]
+            finally:
+                self._do_labels.pop()
         if low in ("exit", "cycle"):
             return 1, [f"{ind}{'break' if low == 'exit' else 'continue'}; // {n}"]
         m = re.match(r"^select\s*case\s*\((.*)\)$", low)
@@ -1666,8 +1684,14 @@ class Translator:
             var = m.group(2)
             bounds = split_top(m.group(3))
             j, d = i + 1, 0
+            shared = False
             while True:
                 if j >= len(stmts):
+                    # shared termination (DO 10 i ... DO 10 j ... 10 CONTINUE): the enclosing DO, ending on
+                    # the same label, handed this one its body without the terminal
+                    if end_label is not None and self._do_ends and self._do_ends[-1] == end_label:
+                        shared = True
+                        break
                     raise SyntaxError(f"unterminated DO at {n}")
                 nj, lj, sj = stmts[j]
                 lowj = sj.lower().strip()
@@ -1683,7 +1707,7 @@ class Translator:
                         break
                 j += 1
             body = stmts[i + 1:j]
-            if end_label is not None:
+            if end_label is not None and not shared:
                 last = stmts[j]
                 if not re.fullmatch(r"continue|end\s*do", last[2].lower().strip()):
                     body = body + [(last[0], None, last[2])]
@@ -1695,7 +1719,18 @@ class Translator:
             cmp = "<=" if not step.startswith("(-") and not step.startswith("-") else ">="
             out = [f"{ind}{{ int f2cu_e{depth} = {hi}; "
                    f"for ({cv} = {lo}; {cv} {cmp} f2cu_e{depth}; {cv} += {step}) {{ // {n}"]
-            out += self._block(em, r, body, depth + 1)
+            # GO TO this DO's own CONTINUE terminal, from inside it, is CYCLE
+            if shared:
+                cycles = self._do_labels[-1] == end_label
+            else:
+                cycles = end_label is not None and re.fullmatch(r"continue", stmts[j][2].lower().strip())
+            self._do_labels.append(end_label if cycles else None)
+            self._do_ends.append(end_label)
+            try:
+                out += self._block(em, r, body, depth + 1)
+            finally:
+                self._do_labels.pop()
+                self._do_ends.pop()
             out.append(f"{ind}}} }}")
             # Shared-label termination (DO 100 j ... DO 100 i ... 100 CONTINUE)
             consumed = j - i + 1
@@ -1728,12 +1763,14 @@ class Translator:
         if re.match(r"^(print|write)\b", low) or re.match(r"^format\s*\(", low):
             return 1, [f"{ind}// {n}: {low.split()[0]} omitted"]
         m = re.match(r"^go\s*to\s+(\d+)$", low)
+        if m and self._do_labels and self._do_labels[-1] == int(m.group(1)):
+            return 1, [f"{ind}continue; // {n}: GO TO {m.group(1)}, the DO's terminal"]
         if m:
             raise NotImplementedError(f"GO TO {m.group(1)} at {n} outside the loop pattern")
         if low.startswith("call "):
             m = re.match(r"^call\s+(\w+)\s*(?:\((.*)\))?$", stmt.strip(), re.I)
             name = m.group(1).lower()
-            if name in ("wrf_debug", "wrf_message"):
+            if name in ("wrf_debug", "wrf_message") or name in self.ignored_calls:
                 return 1, [f"{ind}// {n}: {name} omitted"]
             if name in ("wrf_error_fatal", "wrf_abort") or name in self.unreachable_calls:
                 # A kernel cannot abort: record the first fatal line; the

@@ -169,10 +169,10 @@ def validate_declaration(declaration: Mapping[str, object], label: str) -> dict:
                                      "non-empty list of strings")
     else:
         for pair in select:
-            if (not isinstance(pair, (list, tuple)) or len(pair) != 2
+            if (not isinstance(pair, (list, tuple)) or len(pair) not in (2, 3)
                     or not all(isinstance(item, str) and item for item in pair)):
                 raise ValueError(f"{label}: each ncep-idx select entry is [VAR, LEVEL] "
-                                 "regexes")
+                                 "or [VAR, LEVEL, DETAIL] regexes")
             for item in pair:
                 re.compile(item)
     prefer = declaration.get("prefer")
@@ -258,9 +258,14 @@ def select_ncep(index: bytes, select, object_size: int | None
     offset starts; the last record ends at the object size, so when it is
     selected and ``object_size`` is None the caller HEADs and asks again.
     Sub-messages (``12.1``, ``12.2``) share their message's offset and are
-    one range.  Every pair must match at least one record.
+    one range.  Every pair must match at least one record.  An entry may
+    carry a third regex, matched against the rest of the line after the
+    forecast field (``aerosol=Dust dry:aerosol_size >=2e-07,<2e-06``, the
+    trailing colon dropped): records that share VAR and LEVEL and differ
+    only there (GEFS-Aerosols' five dust bins) are told apart by it.
     """
-    rules = [(re.compile(variable), re.compile(level)) for variable, level in select]
+    rules = [(re.compile(entry[0]), re.compile(entry[1]),
+              re.compile(entry[2]) if len(entry) > 2 else None) for entry in select]
     rows = []
     for line, text in enumerate(index.decode("utf-8").splitlines(), 1):
         if not text.strip():
@@ -270,17 +275,18 @@ def select_ncep(index: bytes, select, object_size: int | None
             raise ValueError(f"index line {line} has {len(fields)} fields; an NCEP "
                              "inventory line has at least five")
         try:
-            rows.append((int(fields[1]), fields[3], fields[4]))
+            rows.append((int(fields[1]), fields[3], fields[4], ":".join(fields[6:]).rstrip(":")))
         except ValueError as error:
             raise ValueError(f"index line {line} has no byte offset") from error
-    starts = sorted({offset for offset, _variable, _level in rows})
+    starts = sorted({row[0] for row in rows})
     following = {start: (starts[k + 1] if k + 1 < len(starts) else None)
                  for k, start in enumerate(starts)}
     matched = [False] * len(rules)
     chosen: set[int] = set()
-    for offset, variable, level in rows:
-        for k, (want_variable, want_level) in enumerate(rules):
-            if want_variable.fullmatch(variable) and want_level.fullmatch(level):
+    for offset, variable, level, detail in rows:
+        for k, (want_variable, want_level, want_detail) in enumerate(rules):
+            if want_variable.fullmatch(variable) and want_level.fullmatch(level) \
+                    and (want_detail is None or want_detail.fullmatch(detail)):
                 matched[k] = True
                 chosen.add(offset)
     missing = [list(select[k]) for k, hit in enumerate(matched) if not hit]

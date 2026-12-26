@@ -12,6 +12,8 @@ from woof.hip_backend import runtime_limit as _runtime_limit
 from woof.hex import numerics as _hex_numerics
 
 from functools import lru_cache
+import contextlib
+import contextvars
 from pathlib import Path
 import numpy as np
 
@@ -3297,18 +3299,68 @@ def _urban_thermal_source(source: str) -> str:
     return source
 
 
-@lru_cache(maxsize=None)
-def _module_for(device: int, shared: bool, hydro: bool = False):
-    """One module per card: the stack limit is a per-device setting, so a
-    process-wide cache reserved 8 KiB only on the first card and the second
-    card faulted at the 1 KiB default with shared tables off.  ``hydro`` is
-    the WRF_HYDRO build (noah_wrf_hydro_v842), compiled only when asked for."""
-    import cupy as cp
+#: FQ4, FQ8 and FQ9 (the WRF route's noah_smc_floor_booking, noah_land_ice_rain_runoff and
+#: noah_snow_series_conductivity): the same three quirks sit in MPAS's module_sf_noahlsm.F and
+#: module_sf_noahlsm_glacial_only.F.  Correct mode only; exact mode compiles the text byte for byte.
+#: FQ4: SSTEP raises a layer below 0.02 to 0.02 (:4030) and books the water it adds nowhere; correct mode takes
+#: it from the layer below (WPLUS < 0) and, past the bottom layer, from RUNOFF3.  Not read in the WRF_HYDRO build
+#: (as on the WRF route, a WRF-Hydro coupling does not read it).
+#: FQ8: SFLX_GLACIAL keeps the liquid rain in PRCPF and books only the snowmelt as RUNOFF1 (:410); correct mode
+#: adds the rain to RUNOFF1 (m s-1, as SNOMLT/DT).
+#: FQ9: SFLX computes the series snow-soil conductivity DF1H (:653) and never reads it; the soil heat flux blends
+#: the arithmetic DF1A (:667).  Correct mode blends DF1H.
+CORRECT_MODE_SOURCE = {
+    "FQ4": (("} // module_sf_noahlsm.F:4029\nSMC[(K)-(1)] = noah_max(noah_min(STOT,SMCMAX),0x1.47ae140000000p-6f);",
+             "} // module_sf_noahlsm.F:4029\n"
+             "if ((STOT < 0x1.47ae140000000p-6f)) { WPLUS = MU(SU(STOT,0x1.47ae140000000p-6f),DDZ); } // FQ4\n"
+             "SMC[(K)-(1)] = noah_max(noah_min(STOT,SMCMAX),0x1.47ae140000000p-6f);", 1),),
+    "FQ8": (("RUNOFF1 = DV(SNOMLT,DT); // module_sf_noahlsm_glacial_only.F:410\n",
+             "RUNOFF1 = DV(SNOMLT,DT); // module_sf_noahlsm_glacial_only.F:410\n"
+             "RUNOFF1 = AD(RUNOFF1,MU(PRCPF,0x1.0624de0000000p-10f)); // FQ8\n", 1),),
+    "FQ9": (("DF1 = AD(MU(DF1A,SNCOVR),MU(DF1,SU(0x1.0000000000000p+0f,SNCOVR))); // module_sf_noahlsm.F:667",
+             "DF1 = AD(MU(DF1H,SNCOVR),MU(DF1,SU(0x1.0000000000000p+0f,SNCOVR))); // module_sf_noahlsm.F:667 FQ9",
+             1),),
+}
+#: The findings a WRF_HYDRO build carries (FQ4 is not read there).
+HYDRO_CORRECTIONS = ("FQ8", "FQ9")
+_RUN_CORRECTIONS = contextvars.ContextVar("noah_v842_corrections", default=())
+
+
+@contextlib.contextmanager
+def corrections_scope(call):
+    """The applied findings of a slot ``call`` this module carries, for every Noah compile inside the scope."""
+    from .driver_v842 import slot_corrections
+    token = _RUN_CORRECTIONS.set(slot_corrections(call, CORRECT_MODE_SOURCE))
+    try:
+        yield
+    finally:
+        _RUN_CORRECTIONS.reset(token)
+
+
+def composed_source(hydro: bool = False, corrections=()) -> str:
+    """The Noah module text before the shared-table rewrite: exact text, or each applied finding substituted."""
     source = _urban_thermal_source(
         _device_math_source() + _CORE_CUDA + _ENTRY_CUDA + _LANDUSE_CUDA + _MPAS_IO_CUDA + _STATE_CUDA)
     if hydro:
         from .noah_wrf_hydro_v842 import hydro_source
         source = hydro_source(source)
+    if corrections:
+        from .driver_v842 import correct_source
+        source = correct_source(source, CORRECT_MODE_SOURCE,
+                                [f for f in corrections if not hydro or f in HYDRO_CORRECTIONS], "noah_v842")
+    return source
+
+
+@lru_cache(maxsize=None)
+def _module_for(device: int, shared: bool, hydro: bool = False, corrections: tuple = ()):
+    """One module per card: the stack limit is a per-device setting, so a
+    process-wide cache reserved 8 KiB only on the first card and the second
+    card faulted at the 1 KiB default with shared tables off.  ``hydro`` is
+    the WRF_HYDRO build (noah_wrf_hydro_v842), compiled only when asked for,
+    through the same compile as the default build: NVRTC on CUDA, the
+    facade's Metal translation on WOOF_BACKEND=mlx (woof.hex.metal_lane)."""
+    import cupy as cp
+    source = composed_source(hydro, corrections)
     with cp.cuda.Device(device):
         if shared:
             return _compile_module(_shared_tables_source(source), reserve_stack=False)
@@ -3317,8 +3369,11 @@ def _module_for(device: int, shared: bool, hydro: bool = False):
 
 def _module(hydro: bool = False):
     import cupy as cp
+    corrections = tuple(sorted(_RUN_CORRECTIONS.get()))
     if hydro:
-        return _module_for(int(cp.cuda.Device().id), shared_tables_enabled(), True)
+        return _module_for(int(cp.cuda.Device().id), shared_tables_enabled(), True, corrections)
+    if corrections:
+        return _module_for(int(cp.cuda.Device().id), shared_tables_enabled(), False, corrections)
     return _module_for(int(cp.cuda.Device().id), shared_tables_enabled())
 
 
@@ -3731,7 +3786,8 @@ def register_hex_cuda(registry, arguments):
                       config_sfc_albedo=call.options['config_sfc_albedo'],
                       microphysics_enabled=call.options['config_microp_scheme'] != 'off',
                       convection_enabled=call.options['config_convection_scheme'] != 'off')
-        status = run_mpas_surface(**kwargs)
+        with corrections_scope(call):
+            status = run_mpas_surface(**kwargs)
         # Native fatal conditions abort before the next slot. Prevent continuing
         # a forecast after the CUDA equivalent has refused a column.
         if status.size:
@@ -3875,7 +3931,8 @@ def run_slot(call):
     # pair around Noah (module_surface_driver.F:7358-7430) on the slot's level-first fields.
     eps_pair = arguments.pop('eps_pair', None)
     eps_saved = None if eps_pair is None else eps_pair[0](arguments['fields'])
-    status = run_mpas_surface(**arguments)
+    with corrections_scope(call):
+        status = run_mpas_surface(**arguments)
     if eps_pair is not None:
         eps_pair[1](arguments['fields'], eps_saved)
     if status.size:

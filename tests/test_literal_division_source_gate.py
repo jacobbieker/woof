@@ -76,7 +76,8 @@ def test_port_constant_divisions_take_the_direct_non_ftz_route(monkeypatch, stri
              "gsfcgce4ice_aux", "qnsepbl", "qnsesfc", "sas", "sstskin",
              "temf", "temf_sfclay", "idealscmsfclay",
              'pxsfclay', 'ssib', 'trajectory', 'tslist', 'wrf_stock_aer3',
-             'afwa_diagnostics', 'dfi_reset', 'global_advection', 'global_geometry', 'global_hydrostatic', 'global_polar', 'level_diagnostics', 'nwp_windows', 'nssl2_shape_gs', 'gfs_photochem'}
+             'afwa_diagnostics', 'dfi_reset', 'global_advection', 'global_geometry', 'global_hydrostatic', 'global_polar', 'level_diagnostics', 'nwp_windows', 'nssl2_shape_gs', 'gfs_photochem',
+             'afwa_turbulence'}
     assert kernels._PORT_IEEE_DIVISION_MODULES == ports
     for name in sorted(ports | {"gsfcsw", "kfcup"}):
         assert kernels.load_module.__wrapped__(name) is sentinel
