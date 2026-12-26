@@ -381,6 +381,11 @@ def rewrite_ptx_asm(text: str, unit: str) -> str:
             return block
         raise TranslationError(f"{unit}: inline PTX with no Metal translation: {body!r}")
     out = _ASM.sub(one, text)
+    # `asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t))`: CUDA's clock for
+    # timing samples.  Neither backend has one a kernel can read: it reads 0,
+    # so the samples add up to 0 and no model value depends on it.
+    out = re.sub(r'\basm\s*(?:volatile\s*)?\(\s*"\s*mov\.u64\s+%0\s*,\s*%%globaltimer\s*;\s*"\s*'
+                 r':\s*"=l"\s*\((' + _ASM_EXPR + r')\)\s*\)\s*;', r"\1 = 0ULL;", out)
     # `asm("trap;")`: the prelude's __trap, as CUDA's own spelling.
     out = re.sub(r'\basm\s*(?:volatile\s*)?\(\s*"\s*trap\s*;\s*"\s*\)\s*;', "__trap();", out)
     # `asm volatile("" ::: "memory")`: a compiler barrier (no instruction).

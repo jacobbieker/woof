@@ -475,6 +475,9 @@ static inline float log10f(float a) { return metal::precise::log10(a); }
 static inline float powf(float a, float b) { return metal::precise::pow(a, b); }
 static inline float sinf(float a) { return metal::precise::sin(a); }
 static inline float cosf(float a) { return metal::precise::cos(a); }
+static inline void sincosf(float a, thread float* s, thread float* c) { *s = sinf(a); *c = cosf(a); }
+static inline void sincosf(float a, device float* s, device float* c) { *s = sinf(a); *c = cosf(a); }
+static inline void sincosf(float a, threadgroup float* s, threadgroup float* c) { *s = sinf(a); *c = cosf(a); }
 static inline float tanf(float a) { return metal::precise::tan(a); }
 static inline float asinf(float a) { return metal::precise::asin(a); }
 static inline float acosf(float a) { return metal::precise::acos(a); }

@@ -40,3 +40,8 @@ noise (the diagnostics rewrite it from the fraction).
 
 `tests/test_mpas_ocean_forward_land_ice_parity.py` runs
 `woof.hex.mpas_ocean.forward_v842`, and every word must be bit-identical.
+
+RKIND 8 was rebuilt on 2026-12-23 (pb) with `-fdefault-real-8 -fdefault-double-8`, `FFLAGS_PROMOTION` of the MPAS
+Makefile's `PRECISION=double`; the first build left them out. The fills `-1e34` and `-9.e30` are default-real literals,
+so they were binary32 words widened. 2,765 of 196,751 words changed: 908 fills, 567 sums over a fill, 1,290 words of the
+normalised vorticities, which divide by a fill thickness, and no other. RKIND 4 is unchanged.
