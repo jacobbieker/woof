@@ -236,7 +236,7 @@ def runtime_unit(name: str, *, kernel_dir: Path = KERNEL_DIR,
     A146 census gates the tree it scans, A193).
 
     ``dvic_corrections`` (selected ``noahmp_water`` only) names the
-    correct-mode findings, FQ24 and/or FQ25, whose text the dynamic VIC
+    correct-mode findings, FQ28 and/or FQ29, whose text the dynamic VIC
     runoff is compiled with (:data:`DVIC_TEXT_CORRECTIONS`); without them the
     unit is byte for byte the one every other run compiles.
 
@@ -414,13 +414,13 @@ def _selected_module_on(device, name, fast_libm=False):
 MELT_RESET_ESAT_DEFINE = "-DGPUWM_NOAHMP_MELT_RESET_ESAT=1"
 
 
-#: Correct-mode FQ24 and FQ25 (woof/correct_mode.py): the text rows
+#: Correct-mode FQ28 and FQ29 (woof/correct_mode.py): the text rows
 #: ``(exact text, corrected text, count)`` substituted into the generated
 #: DYNAMIC_VIC of noahmp_water_options.cuh (module_sf_noahmplsm.F:8133-8452,
 #: Noah-MP 848f54ad) when the finding applies.  Exact mode, and every run
 #: that does not select opt_run = 8, compiles the file byte for byte.
 #:
-#: FQ24 (RunConfig ``noahmp_dvic_defined_start``): on both branches where the
+#: FQ28 (RunConfig ``noahmp_dvic_defined_start``): on both branches where the
 #: inflow exceeds the point infiltration capacity (FMAX*DT < DP), DYNAMIC_VIC
 #: passes YD to RR1 (:8263 and :8343) before setting it, and RR1's result
 #: picks iteration 2 (infiltration at capacity) or iteration 3.  The
@@ -439,7 +439,7 @@ MELT_RESET_ESAT_DEFINE = "-DGPUWM_NOAHMP_MELT_RESET_ESAT=1"
 #: two starts every path sets YD before it reads it, so nothing reads that
 #: word.  The Noah-MP v5.0 opt-in package's OB6 is the same correction.
 #:
-#: FQ25 (RunConfig ``noahmp_dvic_capacity_base_floor``): iteration 3's
+#: FQ29 (RunConfig ``noahmp_dvic_capacity_base_floor``): iteration 3's
 #: infiltration excess, RR2 (:8445), raises 1 - (DP - R1)/(FMAX*DT) to BB+1.
 #: That is VIC's infiltration curve, defined while the inflow left after
 #: saturation excess is below the largest point capacity; iteration 3 runs
@@ -453,7 +453,7 @@ MELT_RESET_ESAT_DEFINE = "-DGPUWM_NOAHMP_MELT_RESET_ESAT=1"
 #: negative are unchanged.  The Noah-MP v5.0 opt-in package's RP11 is the same
 #: correction.
 DVIC_TEXT_CORRECTIONS: dict[str, tuple[tuple[str, str, int], ...]] = {
-    "FQ24": (
+    "FQ28": (
         ("    yd=__int_as_float(0x7fc00000);\n", "    yd=0.0f;\n", 1),
         ("    } else {\n"
          "    tempr1=0.0f;\n"
@@ -466,7 +466,7 @@ DVIC_TEXT_CORRECTIONS: dict[str, tuple[tuple[str, str, int], ...]] = {
          "    rr1(p,i_0,i_max,yd,tempr1);\n"
          "    if((FADD(tempr1,FMUL(fmax,dt))<=dp)) {\n", 2),
     ),
-    "FQ25": (
+    "FQ29": (
         ("    if((yd>=y0)) {\n"
          "    r2=FSUB(FSUB(dp,r1),FMUL(FMUL(fmax,dt),FSUB(1.0f,runoff_powf(FSUB(1.0f,FDIV(FSUB(dp,r1),"
          "FMUL(fmax,dt))),FADD(bb,1.0f)))));\n",

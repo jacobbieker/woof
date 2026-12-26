@@ -3820,11 +3820,11 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # earlier header ran.
     if values.get("bioemi_ket_added_once", False) is False:
         values.pop("bioemi_ket_added_once", None)
-    # DYNAMIC_VIC's defined YD start (FQ24): absent while off, which every
+    # DYNAMIC_VIC's defined YD start (FQ28): absent while off, which every
     # earlier header ran.
     if values.get("noahmp_dvic_defined_start", False) is False:
         values.pop("noahmp_dvic_defined_start", None)
-    # RR2's floored infiltration-curve base (FQ25): likewise.
+    # RR2's floored infiltration-curve base (FQ29): likewise.
     if values.get("noahmp_dvic_capacity_base_floor", False) is False:
         values.pop("noahmp_dvic_capacity_base_floor", None)
     # The opt-in resolved obstacles (woof.core.obstacles): every key at its

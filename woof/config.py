@@ -3268,7 +3268,7 @@ class RunConfig:
     # MIN(I_MAX - I_0, DP), the value the sibling branch sets before the same
     # call (woof.core.noahmp_kernel_sources.DVIC_TEXT_CORRECTIONS); False
     # is the port's exact words.  Read where sf_surface_physics = 4 and
-    # opt_run = 8.  Correct-mode finding FQ24: on by default, off in
+    # opt_run = 8.  Correct-mode finding FQ28: on by default, off in
     # physics.mode = 'exact'.
     noahmp_dvic_defined_start: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
@@ -3279,7 +3279,7 @@ class RunConfig:
     # floors the base at 0 (every point infiltrates at capacity), the
     # routine's own other branch (:8447); False is the port's exact words.
     # Read where sf_surface_physics = 4 and opt_run = 8.  Correct-mode
-    # finding FQ25: on by default, off in physics.mode = 'exact'.
+    # finding FQ29: on by default, off in physics.mode = 'exact'.
     noahmp_dvic_capacity_base_floor: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
 
@@ -11198,7 +11198,7 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             raise ConfigurationRefused(why)
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
-    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ25)
+    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ28 and FQ29)
     # are on by default and read only where their scheme runs (correct_mode.KEY_SCOPE,
     # KEY_GENERATIONS, KEY_UNREAD: YSU's not with BEP/BEM, MYNN's only at
     # wrf_461), so an unread one is inert, not refused.

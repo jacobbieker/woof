@@ -701,7 +701,7 @@ def evaluate_sflx_slab(fields: dict, n: int, *, noahmp_snow_age="wrf_470",
     carriers = carrier_run(opt_run, opt_runsub)
     if opt_infdv: water_options["opt_infdv"] = opt_infdv
     if opt_tdrn: water_options["opt_tdrn"]=opt_tdrn
-    # Correct-mode FQ24/FQ25: DYNAMIC_VIC's text (opt_run = 8 only).
+    # Correct-mode FQ28/FQ29: DYNAMIC_VIC's text (opt_run = 8 only).
     if dvic_corrections: water_options["dvic_corrections"] = tuple(dvic_corrections)
     # WRF built with -DWRF_HYDRO: the ponded head WRF-Hydro hands back joins
     # WATER's QINSUR, and ERROR's water-budget stop is compiled out.

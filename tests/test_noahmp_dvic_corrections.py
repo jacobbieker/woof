@@ -1,8 +1,8 @@
-"""Correct-mode FQ24 and FQ25: Noah-MP's dynamic VIC runoff (opt_run = 8) on the WRF route.
+"""Correct-mode FQ28 and FQ29: Noah-MP's dynamic VIC runoff (opt_run = 8) on the WRF route.
 
-FQ24 (``noahmp_dvic_defined_start``): DYNAMIC_VIC (module_sf_noahmplsm.F:8133, Noah-MP 848f54ad) hands RR1 the
+FQ28 (``noahmp_dvic_defined_start``): DYNAMIC_VIC (module_sf_noahmplsm.F:8133, Noah-MP 848f54ad) hands RR1 the
 unassigned YD (:8263, :8343) wherever the inflow exceeds the point infiltration capacity; the port keeps a quiet NaN
-there (exact mode), correct mode starts it at MIN(I_MAX - I_0, DP).  FQ25 (``noahmp_dvic_capacity_base_floor``):
+there (exact mode), correct mode starts it at MIN(I_MAX - I_0, DP).  FQ29 (``noahmp_dvic_capacity_base_floor``):
 RR2 (:8445) raises a negative infiltration-curve base past the curve's domain, a NaN runoff in exact mode; correct
 mode floors it at 0.  Both are text substituted into the opt_run = 8 units only
 (woof.core.noahmp_kernel_sources.DVIC_TEXT_CORRECTIONS), so exact mode and every other option compile
@@ -27,7 +27,7 @@ from woof import correct_mode
 from woof.core import noahmp_kernel_sources as nks
 
 KEYS = ("noahmp_dvic_defined_start", "noahmp_dvic_capacity_base_floor")
-FINDINGS = ("FQ24", "FQ25")
+FINDINGS = ("FQ28", "FQ29")
 OPTIONS_CUH = Path(nks.KERNEL_DIR) / "noahmp_water_options.cuh"
 
 
@@ -48,7 +48,7 @@ def test_exact_units_compile_the_file_byte_for_byte():
         assert raw in unit.source
 
 
-@pytest.mark.parametrize("findings", [("FQ24",), ("FQ25",), FINDINGS])
+@pytest.mark.parametrize("findings", [("FQ28",), ("FQ29",), FINDINGS])
 def test_corrections_change_only_the_generated_dynamic_vic(findings):
     raw = OPTIONS_CUH.read_text(encoding="ascii")
     fixed = nks.dvic_corrected_text(raw, findings)
@@ -60,29 +60,29 @@ def test_corrections_change_only_the_generated_dynamic_vic(findings):
     unit = nks.runtime_unit("noahmp_water", selected_options=True, dvic_corrections=findings)
     assert unit.source == exact.source.replace(raw, fixed)
     assert unit.identity()["identity_sha256"] != exact.identity()["identity_sha256"]
-    assert ("yd=FSUB(i_max,i_0);\n    if((yd>=dp)) yd=dp;" in unit.source) == ("FQ24" in findings)
-    assert ("yd=__int_as_float(0x7fc00000);" in unit.source) == ("FQ24" not in findings)
-    assert ("if((capacity_base<0.0f)) capacity_base=0.0f;" in unit.source) == ("FQ25" in findings)
+    assert ("yd=FSUB(i_max,i_0);\n    if((yd>=dp)) yd=dp;" in unit.source) == ("FQ28" in findings)
+    assert ("yd=__int_as_float(0x7fc00000);" in unit.source) == ("FQ28" not in findings)
+    assert ("if((capacity_base<0.0f)) capacity_base=0.0f;" in unit.source) == ("FQ29" in findings)
 
 
 def test_a_moved_row_refuses_instead_of_compiling_the_exact_words():
     raw = OPTIONS_CUH.read_text(encoding="ascii")
     moved = raw.replace("    rr1(p,i_0,i_max,yd,tempr1);\n    if((FADD(tempr1,FMUL(fmax,dt))<=dp)) {\n",
                         "    rr1(p,i_0,i_max,yd,tempr1);\n    if((FADD(FMUL(fmax,dt),tempr1)<=dp)) {\n", 1)
-    with pytest.raises(ValueError, match="FQ24"):
-        nks.dvic_corrected_text(moved, ("FQ24",))
+    with pytest.raises(ValueError, match="FQ28"):
+        nks.dvic_corrected_text(moved, ("FQ28",))
     with pytest.raises(ValueError, match="FQ7"):
         nks.dvic_corrected_text(raw, ("FQ7",))
     with pytest.raises(ValueError, match="selected noahmp_water"):
-        nks.runtime_unit("noahmp_thermal", selected_options=True, dvic_corrections=("FQ24",))
+        nks.runtime_unit("noahmp_thermal", selected_options=True, dvic_corrections=("FQ28",))
 
 
 def test_the_slab_refuses_the_text_off_dynamic_vic():
     from woof.core.noahmp_water_slab import _dvic_findings
-    assert _dvic_findings(("FQ25", "FQ24", "FQ24"), 8) == FINDINGS
+    assert _dvic_findings(("FQ29", "FQ28", "FQ28"), 8) == FINDINGS
     assert _dvic_findings((), 3) == ()
     with pytest.raises(ValueError, match="opt_run = 8"):
-        _dvic_findings(("FQ24",), 3)
+        _dvic_findings(("FQ28",), 3)
     with pytest.raises(ValueError, match="FQ1"):
         _dvic_findings(("FQ1",), 8)
 
@@ -107,8 +107,8 @@ def _cfg(opt_run=8, **kw):
 
 @pytest.mark.parametrize("mode,skip,reads", [
     ("correct", (), {"noahmp_dvic_defined_start": True, "noahmp_dvic_capacity_base_floor": True}),
-    ("correct", ("FQ24",), {"noahmp_dvic_defined_start": False, "noahmp_dvic_capacity_base_floor": True}),
-    ("correct", ("FQ25",), {"noahmp_dvic_defined_start": True, "noahmp_dvic_capacity_base_floor": False}),
+    ("correct", ("FQ28",), {"noahmp_dvic_defined_start": False, "noahmp_dvic_capacity_base_floor": True}),
+    ("correct", ("FQ29",), {"noahmp_dvic_defined_start": True, "noahmp_dvic_capacity_base_floor": False}),
     ("exact", (), {"noahmp_dvic_defined_start": False, "noahmp_dvic_capacity_base_floor": False}),
 ])
 def test_mode_and_skip_decide_what_the_run_reads(mode, skip, reads):
@@ -126,13 +126,13 @@ def test_mode_and_skip_decide_what_the_run_reads(mode, skip, reads):
 
 def test_runtime_parameters_carry_the_findings_only_under_dynamic_vic():
     from woof.core.noahmp_runtime import NoahmpRuntimeParameters
-    fixed = NoahmpRuntimeParameters(opt_run=8, opt_infdv=1, dvic_corrections=("FQ25", "FQ24"))
+    fixed = NoahmpRuntimeParameters(opt_run=8, opt_infdv=1, dvic_corrections=("FQ29", "FQ28"))
     assert fixed.land_options["dvic_corrections"] == FINDINGS
     plain = NoahmpRuntimeParameters(opt_run=8, opt_infdv=1)
     assert "dvic_corrections" not in plain.land_options
     assert dict(fixed.land_options) == {**plain.land_options, "dvic_corrections": FINDINGS}
     with pytest.raises(ValueError, match="opt_run = 8"):
-        NoahmpRuntimeParameters(opt_run=3, dvic_corrections=("FQ24",))
+        NoahmpRuntimeParameters(opt_run=3, dvic_corrections=("FQ28",))
 
 
 # --- the device words -------------------------------------------------------------
@@ -151,7 +151,7 @@ EXACT_WORDS = {
     (3, 1.0, 50.0): "b24abdbfc0cd5ac982f0f3dfedd01103fe1b3dd185cd63fc852832c47c82ef4f",
     (3, 10.0, 50.0): "56e31eac721864561f60e21773ba0180a7eb5be1eac5372e1d4318565c80fa01",
 }
-#: The same with FQ24 and FQ25, recorded on CUDA (sm_86); the host backend gives the same words.
+#: The same with FQ28 and FQ29, recorded on CUDA (sm_86); the host backend gives the same words.
 CORRECT_WORDS = {
     (1, 100.0, 0.0): "5e1f9a233c0d1a9d8be643b864635127752231a066c1018025748ff23c9ed88f",
     (1, 1.0, 50.0): "e5da823b7689afdb4dcc5443fda19ecbba653cd731eea1f335b15c10ad62f171",
@@ -229,4 +229,4 @@ def test_heavy_inflow_exact_words_stay_and_correct_mode_is_finite(infdv, scale, 
 def test_exact_mode_does_reach_the_nan_runoff():
     """Red on revert: the heavy-inflow cases do reach both defects in exact mode."""
     assert sum(_replay(infdv, scale, head, ())[1] for infdv, scale, head in CASES) > 0
-    assert sum(_replay(infdv, scale, head, ("FQ24",))[1] for infdv, scale, head in CASES) > 0
+    assert sum(_replay(infdv, scale, head, ("FQ28",))[1] for infdv, scale, head in CASES) > 0

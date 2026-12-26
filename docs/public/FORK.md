@@ -1352,7 +1352,7 @@ dicts).
   word (finding FQ23). No other species changes.
 - `noahmp_dvic_defined_start` and `noahmp_dvic_capacity_base_floor`
   (Noah-MP's dynamic VIC surface runoff, `sf_surface_physics = 4` with
-  `opt_run = 8`, WRF route; findings FQ24 and FQ25). Where the inflow
+  `opt_run = 8`, WRF route; findings FQ28 and FQ29). Where the inflow
   exceeds the point infiltration capacity, WRF's `DYNAMIC_VIC`
   (`module_sf_noahmplsm.F:8263` and `:8343`, Noah-MP 848f54ad) hands its
   first saturation-excess call a depth it never set, and that call picks the

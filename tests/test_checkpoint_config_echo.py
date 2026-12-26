@@ -262,7 +262,7 @@ MOVED = {
     "bioemi_ket_added_once": (
         dict(chem_sets="radm2", bio_emiss_opt=1),
         {"bioemi_ket_added_once", "chem_prep_version"}),
-    # Correct-mode FQ24 and FQ25 (on by default): echoed where Noah-MP runs
+    # Correct-mode FQ28 and FQ29 (on by default): echoed where Noah-MP runs
     # opt_run = 8, with Noah-MP's and its sea ice's own default-off keys
     # (absent at opt_run = 3, which binds the same set without these two).
     "noahmp_dvic_defined_start": (
@@ -715,7 +715,7 @@ DEFAULT_OFF = frozenset({
     "nest_keeps_parent_ice",
     # The biogenic ket added once (FQ23), absent unless bio_emiss_opt = 1.
     "bioemi_ket_added_once",
-    # DYNAMIC_VIC's defined YD start and floored RR2 base (FQ24, FQ25),
+    # DYNAMIC_VIC's defined YD start and floored RR2 base (FQ28, FQ29),
     # absent unless opt_run = 8.
     "noahmp_dvic_defined_start", "noahmp_dvic_capacity_base_floor",
     "rrtmg_spectral_output", "radtran_wavelengths",
