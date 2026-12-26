@@ -10072,6 +10072,9 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ValueError("waves require an active surface layer to supply 10m winds")
     if cfg.ocean_config and not cfg.sf_sfclay_physics:
         raise ValueError("ocean_config requires an active surface layer to supply 10m winds and friction velocity")
+    if cfg.ocean_config:
+        from woof.ocean.door import refuse_without_cuda
+        refuse_without_cuda(cfg.ocean_config)  # storm surge on Metal: here, not after the start is prepared
     if type(cfg.tmn_update) is not int or cfg.tmn_update not in (0, 1):
         raise ValueError("tmn_update must be integer 0 or 1: no other TMN evolution is implemented")
     if type(cfg.lagday) is not int or cfg.lagday < 1:

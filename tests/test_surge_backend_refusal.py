@@ -2,6 +2,7 @@
 import pytest
 
 from woof import backend
+from woof.config import RunConfig, validate_run_config
 from woof.ocean import door
 from woof.ocean.surge import device, driver
 
@@ -18,8 +19,15 @@ def test_a_backend_without_nvcc_is_refused_by_name(monkeypatch, tmp_path, name, 
     coupled.write_text('prepared = "here"\n')   # waves and surge are the default pair
     with pytest.raises(RuntimeError, match=f"storm surge.*not on {words}"):
         door.read_config(coupled)
+    settings = RunConfig(nx=20, ny=20, nz=20, dx=3000.0, dy=3000.0, ztop=20000.0, dt=10.0, run_seconds=60.0,
+                         sf_sfclay_physics=1, ocean_config=str(coupled))
+    with pytest.raises(RuntimeError, match=f"storm surge.*not on {words}"):
+        validate_run_config(settings)               # at the settings check, before any atmosphere work
     coupled.write_text('prepared = "here"\nsolvers = ["waves"]\n')
     assert door.read_config(coupled)["solvers"] == ["waves"]
+    validate_run_config(settings)
+    coupled.write_text('[external_ocean]\nmodel = "nemo"\n')   # another program's ocean: no surge here
+    validate_run_config(settings)
 
 
 def test_cuda_is_not_refused(monkeypatch):
