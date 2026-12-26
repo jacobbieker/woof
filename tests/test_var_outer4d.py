@@ -247,6 +247,7 @@ def test_window_model_relinearises_about_the_rerun():
 def test_window_model_is_refused_on_metal(monkeypatch):
     from woof import backend
 
+    monkeypatch.delenv(w4.METAL_ENV, raising=False)
     win = _fake_window()
     monkeypatch.setattr(backend, "active", lambda: "mlx")
     with pytest.raises(NotImplementedError, match="Metal"):
@@ -264,9 +265,10 @@ def test_window_model_is_refused_on_metal(monkeypatch):
 
 @pytest.mark.skipif(os.environ.get("WOOF_BACKEND", "").lower() not in ("mlx", "metal"),
                     reason="the Metal arm (WOOF_BACKEND=mlx)")
-def test_window_model_on_the_metal_backend_is_refused():
+def test_window_model_on_the_metal_backend_is_refused(monkeypatch):
     from woof import backend
 
+    monkeypatch.delenv(w4.METAL_ENV, raising=False)
     assert backend.active() == "mlx"
     with pytest.raises(NotImplementedError, match="binary64"):
         w4.WindowModel(_fake_window(), 2)
