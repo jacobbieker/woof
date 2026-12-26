@@ -1294,14 +1294,23 @@ class _Rewriter:
             # a binary32 constant from binary64 operands (`constexpr float g = (float)(9.80616)`): f64's
             # arithmetic and narrowing are not constexpr, so it folds to its binary32 word, as NVRTC does
             self._fold_f32s_initialiser(init[-1])
-        elif init and cursor.type.get_canonical().kind.name in _INTEGRAL_KINDS and any(
-                _is_double(n.type) or self.retain and _is_float(n.type) for n in init[-1].walk_preorder()):
-            # an integer constant from such operands (`constexpr int n = a * b;` over floats): its value
+        elif init and cursor.type.get_canonical().kind.name in _INTEGRAL_KINDS and self._software_float_in(init[-1]):
+            # an integer constant from such operands (`constexpr int n = a * b;` over floats): its value,
+            # or a refusal here, since Apple's compiler takes nothing else
             v = self.const_eval(init[-1])
-            if v is not None and v[0] == "int":
-                s_, e_ = self.span(init[-1])
-                self.edits.replace(s_, e_, str(v[1]))
-                self._folded.add(self.span(init[-1]))
+            if v is None or v[0] != "int":
+                raise TranslationError(f"{cursor.spelling}: Metal needs an integer constant's value, and this one is "
+                                       f"made from floating-point terms that do not fold: {self.src(init[-1])[:120]}")
+            s_, e_ = self.span(init[-1])
+            self.edits.replace(s_, e_, str(v[1]))
+            self._folded.add(self.span(init[-1]))
+
+    def _software_float_in(self, node) -> bool:
+        """Whether evaluating ``node`` uses a type Metal computes in software, so not in a constant."""
+        if node.kind.name == "CXX_UNARY_EXPR":      # sizeof, alignof: the operand is not evaluated
+            return False
+        return (_is_double(node.type) or self.retain and _is_float(node.type)
+                or any(self._software_float_in(child) for child in node.get_children()))
 
     def _fold_f32s_initialiser(self, init) -> bool:
         """f32s arithmetic (and its conversion from an integer) is not
