@@ -175,7 +175,9 @@ def test_preflight_and_numpy_minmax():
         expected = np.where(cmp(a,b), a,b)
         expected[np.isnan(a)] = a[np.isnan(a)]
         expected[np.isnan(b)] = b[np.isnan(b)]
-        np.testing.assert_array_equal(actual.view(np.uint32), expected.view(np.uint32))
+        tie = (a == 0) & (b == 0)       # 0 against -0: x86 NumPy returns b, ARM NumPy orders the signs
+        assert (actual[tie] == 0).all()
+        np.testing.assert_array_equal(actual[~tie].view(np.uint32), expected[~tie].view(np.uint32))
     for _ in range(2):
         dev.gpu_preflight(force=True)
         frames = dev.gpu_local_frame_bytes()
