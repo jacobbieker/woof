@@ -1581,6 +1581,12 @@ DRIVER_CHECKPOINT_ONLY_ATTRS = frozenset({"olr", "cldfra", "radiation_flux_diagn
 DRIVER_HELD_FORCING_ATTRS = frozenset({"gf_rthblten", "gf_rqvblten"})
 
 DRIVER_REBUILT_ATTRS = frozenset({
+    # Whether this radiation call's SWDDIR/SWDDIF/SWDDNI came from the
+    # driver's Ruiz-Arias split (woof.core.ruiz_arias): set by every
+    # radiation call before anything reads it (the urban split on the same
+    # step); initialize_physics starts it False.  The split fields
+    # themselves ride ``fields``.
+    "_swdd_from_split",
     # WRF v4.8.0 MYNN-SFC call-site scratch (woof.core.mynnsfc_b66187f):
     # the constant dx2d, absent-optional scratch, pointer tables and the
     # surface driver's own call-local CQS, which mynnsfc_driver overwrites
