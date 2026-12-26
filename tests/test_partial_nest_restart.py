@@ -24,6 +24,13 @@ def _skip_strict():
         pytest.skip("the partial-depth nest runs in the default build only (refused by name)")
 
 
+@pytest.fixture(autouse=True)
+def _unstable_schemes_run(monkeypatch):
+    """A scheme refused for a runaway (UNSTABLE) keeps its resume test."""
+    from woof.core import partial_nest_fall
+    monkeypatch.setattr(partial_nest_fall, "UNSTABLE", {})
+
+
 def _map_factor(x, y):
     return 1.0 + 0.02 * np.sin(np.asarray(x) / 6.0e4) * np.cos(np.asarray(y) / 3.0e4)
 
