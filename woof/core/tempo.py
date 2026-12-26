@@ -107,9 +107,9 @@ def adopt_checkpoint_generation(experiment, restart):
     The boundary the checkpoint ran on is kept as well, for every scheme it
     concerns (:func:`keep_checkpoint_boundary`), and so are the corrections
     newer than the checkpoint
-    (:func:`woof.quirk_corrections.keep_checkpoint_corrections`).
+    (:func:`woof.checkpoint_corrections.keep_checkpoint_corrections`).
     """
-    from woof.quirk_corrections import keep_checkpoint_corrections
+    from woof.checkpoint_corrections import keep_checkpoint_corrections
     experiment = keep_checkpoint_corrections(
         keep_checkpoint_boundary(experiment, restart), restart)
     if restart is None or not any(
