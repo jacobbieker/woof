@@ -585,7 +585,6 @@ def test_the_cloud_top_correction_equals_the_wrf_routes_corrected_kernel(cp):
     options = ("afwa_diag_opt", "afwa_ptype_opt")
     module, owner, utils, mass, surface = _module(cp, options, ptype_cloud_top_intent=True)
     expected = _wrf_route(cp, mass, surface, options, intent=True)
-    literal = _wrf_route(cp, mass, surface, options)
     module.begin(1, owner.start + dt.timedelta(seconds=12))
     module.update()
     module.compute()

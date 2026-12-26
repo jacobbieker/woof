@@ -263,6 +263,10 @@ class CheckpointRoute(MovingRoute):
                     # solar_output: the per-site PV window and solar history fields (mpasdiag.solar_sites_v842), readers.
                     for key in ('corrections', 'correct_skip', 'correct_mode', 'spacewx_diagnostics', 'solar_output'):
                         config.pop(key, None)
+                    # AFWA's correct-mode findings (FQ18) switch with the run's mode and skip list, as the
+                    # top-level corrections do.
+                    if isinstance(config.get('afwa_diagnostics'), dict):
+                        config['afwa_diagnostics'].pop('correct_mode', None)
                 return value
             carried = self.restart_metadata.get('physics')
             # WRF's slope_rad (topo_shortwave_v842) by name: its held radiation call belongs to the checkpoint's
