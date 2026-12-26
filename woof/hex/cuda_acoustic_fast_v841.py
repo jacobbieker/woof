@@ -1608,6 +1608,9 @@ def _fill_graph_args(
 
 
 def _get_or_capture_graph(cp: Any, key: tuple[Any, ...], ring: _ArgUploadRing, emit_fn: Any) -> Any | None:
+    from woof.hip_backend import supports_graphs
+    if not supports_graphs():
+        return None
     with _CACHE_LOCK:
         if key in _AC_GRAPH_DISABLED:
             return None

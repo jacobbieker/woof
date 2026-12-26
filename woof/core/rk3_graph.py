@@ -71,7 +71,8 @@ def enabled(numerics_mode: str | None = None) -> bool:
         )
     if ad_seams.HANDLER is not None:
         raise ValueError(f"{ENV}=1 is refused by the regional adjoint")
-    return True
+    from woof.hip_backend import supports_graphs
+    return supports_graphs()
 
 
 def is_capturing() -> bool:
