@@ -1310,6 +1310,9 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # The biogenic ket added once (FQ23): a step-time chem emission;
     # preparation never reads it.
     "run.bioemi_ket_added_once",
+    # Thompson's warm rime to rain (FQ26, mp_physics = 8, 28, 38 only, on in
+    # correct mode): step-time; preparation never reads it.
+    "run.thompson_warm_rime_to_rain",
     # cycling decides only what the first MYNN call keeps from the loaded
     # start; preparation computes nothing from it.
     "run.cycling",

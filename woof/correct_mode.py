@@ -111,7 +111,7 @@ MY1  WRF 4.6.1's MYNN (and every MYNN-EDMF before NCAR/MYNN-EDMF f3c9d9e,
      MY1 as uncorrected; GSD MYNN 4.1 (gsd_41) adds the flux with its sign
      and does not carry it.
 
-FQ1-FQ13 and FQ16-FQ23 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
+FQ1-FQ13, FQ16-FQ23 and FQ26 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
 ``woof_quirk_corrections``): corrections of WRF 4.7.1 arithmetic that
 contradicts itself, each with its own key.  Like the findings above they are
 on in correct mode and off in exact mode (and in a strict WRF process).
@@ -241,6 +241,16 @@ FQ23 WRF-Chem's add_biogenics (bio_emiss_opt = 1, GUNTHER1) adds RADM2's
      CRIMECH-only block (:351-353), whose guard ``p_ket >=
      param_first_scalar`` RADM2 also passes.  The key adds it once
      (``bioemi_ket_added_once``, woof.core.chem_bioemi).
+FQ26 Thompson (mp_physics = 8, 28, 38) lets snow and graupel collect cloud
+     water at every temperature (module_mp_thompson.F:2403-2439).  At or
+     above 0 C that water stays liquid, but WRF books it as snow and graupel
+     with no freezing heat (the warm temperature tendency, :3176-3180, has
+     no riming term) and then melts it with Lf cooling, so the melting layer
+     is cooled by Lf times the collected mass with nothing to balance it.
+     WRF's own adaptive-step branch (:2836-2844, dt > 120 s) moves that
+     water to rain; the key takes the branch at every dt, and the
+     hail-aware scheme's rime volume goes with the mass
+     (``thompson_warm_rime_to_rain``).
 
 MY2  MYNN's vertical transport loses or makes column water on three of its
      four generations.  GSD MYNN 4.1 (bl_mynn_version gsd_41, the HRRR
@@ -655,6 +665,16 @@ CORRECTIONS: tuple[Correction, ...] = (
         carriers=(("bio_emiss_opt", (1,)),),
     ),
     Correction(
+        finding="FQ26",
+        keys=("thompson_warm_rime_to_rain",),
+        summary=(
+            "Thompson's snow and graupel collecting cloud water at or above "
+            "0 C send it to rain, as WRF's dt > 120 s branch does, instead "
+            "of frozen mass that then melts with Lf cooling it never "
+            "released"),
+        carriers=(("mp_physics", (8, 28, 38)),),
+    ),
+    Correction(
         finding="MY2",
         keys=("mynn_column_mass",),
         summary=(
@@ -790,6 +810,8 @@ KEY_SCOPE: Mapping[str, tuple[str, tuple[int, ...]]] = {
     "nest_keeps_parent_ice": ("mp_physics", (1, 4)),
     # FQ23: the simple Guenther biogenics (bio_emiss_opt = 1, RADM2 sets).
     "bioemi_ket_added_once": ("bio_emiss_opt", (1,)),
+    # FQ26: the Thompson schemes FQ5 corrects (classic, aerosol, hail).
+    "thompson_warm_rime_to_rain": ("mp_physics", (8, 28, 38)),
     # MY2: the MYNN PBL, off wrf_461 (KEY_GENERATIONS).
     "mynn_column_mass": ("bl_pbl_physics", (5,)),
     # MY3: the tendency kernel of the wrf_461/gsd_41 MYNN unit.
