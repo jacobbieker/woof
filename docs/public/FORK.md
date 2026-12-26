@@ -49,6 +49,7 @@ specifics here.
   - [WRF-Chem gas and aerosol chemistry](#wrf-chem-gas-and-aerosol-chemistry)
   - [Chemistry on the hex mesh](#chemistry-on-the-hex-mesh)
   - [Crown fire (opt-in, non-WRF)](#crown-fire-opt-in-non-wrf)
+  - [Fire-nest sizing check before the run](#fire-nest-sizing-check-before-the-run)
   - [SFIRE on the hex mesh: a fire patch (in progress, opt-in)](#sfire-on-the-hex-mesh-a-fire-patch-in-progress-opt-in)
 - [Coupled components (hydrology, ocean, sea ice, land ice)](#coupled-components-hydrology-ocean-sea-ice-land-ice)
   - [WRF-Hydro and NEMO coupling, as explicit opt-ins](#wrf-hydro-and-nemo-coupling-as-explicit-opt-ins)
@@ -1464,6 +1465,26 @@ where the port says so:
   [WIND-POWER-FORECASTING.md](WIND-POWER-FORECASTING.md);
 - coupled fire spread and smoke;
 - Morrison with CESM aerosol (`mp_physics = 40`, `aercu_opt = 0`);
+- TEMPO v3.0.5, the TEMPO that WRF v4.8.1 carries as `phys/TEMPO`
+  (NCAR/TEMPO 881614f, byte-identical to the 4.8.1 tree), as the opt-in
+  `tempo_version = "v3.0.5"` beside `"v3.2.5"` (the default, unchanged)
+  and `"v3.0.3"` (the RRFS v2 pin, unchanged).
+  `woof/core/kernels/tempo305` is the v3.0.3 port with the v3.0.4 and v3.0.5
+  column-physics changes applied and marked at each site: riming fall-speed
+  boost 0.014 (was 0.016), graupel melting ventilation 0.28 (was 0.2), a level
+  at exactly 100 % humidity no longer ends cloud condensation for the rest of
+  the column, explicit sedimentation keeps the call's first fall speeds through
+  its substeps and updates each level by its net flux, and the
+  melting-graupel reflectivity fraction is guarded against zero mass. Its
+  tempo_init state is v3.0.3's word for word. On the 127-column oracle set the two
+  Fortran generations differ in a third of all output words (surface rain
+  +3 to +4 %, graupel -6 to -10 %). `tools/tempo_ref/oracle/build_reference_v305.sh`
+  builds the referee (TEMPO's own gfortran flags, binary64) and, given the
+  path, checks its sources byte for byte against a WRF 4.8.1 tree. WRF
+  itself compiles TEMPO in single precision, so a wrf.exe run is not word-exact
+  against this binary64 column. `tempo_precision = "mixed"` is refused with v3.0.5.
+  This is the TEMPO generation the WRF door's `mp_physics = 88` will map to;
+  that mapping, with `tempo_aerosolaware` and `tempo_hailaware`, is a later change;
 - RRTMG-K (`ra_lw_physics = ra_sw_physics = 14`, only as the pair), held
   bit for bit to compiled WRF 4.7.1 on oracle columns. It reuses the
   legacy RRTMG kernels and ports only K's differences. `aer_opt`,
@@ -3587,6 +3608,36 @@ receipt.
   - The hex fire patch carries it too (`[fire] fire_crown` in `--fire-patch FIRE.toml`; see below).
 
 Details: [docs/fire-crown.md](../fire-crown.md).
+
+### Fire-nest sizing check before the run
+
+A burnt fire-mesh node inside the `fire_boundary_guard` band (8 fire cells by default) raises
+`FireBoundaryReached`, and the run stops wherever it has got to. Campaign runs were lost this way after nearly an
+hour of compute. The coupled fire (`ifire = 2`) now checks the nest when it builds the fire grid, before the
+first step (`woof/sfire_nest_sizing.py`):
+
+- **Rate of spread.** WRF v4.7.1's `fire_ros` head-fire rate, on the model's own per-node fuel coefficients
+  (the fuel map at its starting moisture), with the wind along the front at the wind bound and the domain's
+  steepest slope upslope. It is capped at 6 m/s as WRF caps it, and the fastest burnable node in the domain sets
+  the bound.
+- **Wind bound.** `fire_nest_check_wind` (m/s) when positive. Otherwise the starting atmosphere's fastest
+  lowest-level wind on the domain, with no reduction to `fire_wind_height`. If the forecast's wind strengthens,
+  state its maximum 10 m wind here.
+- **Reach.** The rate times the time from each ignition's start to `run_seconds` (or to `fire_const_time`),
+  measured beyond the ignition's radius around its line. For `fire_is_real_perim` it is measured beyond the
+  observed perimeter (`LFN_HIST`).
+- **Action.** If the reach touches the guard band, `fire_nest_check = "warn"` (the default) issues a
+  `FireNestSizeWarning` and the run continues. `"refuse"` raises `FireNestTooSmall` before the first step.
+  Either way the message gives the nest the fire needs, in atmospheric cells and km, and how many cells to add
+  on each side. `"off"` skips the check.
+
+The check only reads: it takes the fire grid's static fields once and writes nothing, so every run's words are
+unchanged whichever mode is set. The keys are diagnostic fields (`CONFIG_DIAGNOSTIC_FIELDS`), so a resume may
+change them. The bound does not cover firebrand spotting (`fs_firebrand_gen_lim > 0`, noted in the message) or
+fuel the moisture model dries after the start. It is host-only code, so it runs the same on CUDA, Metal and the
+host backend. Tests: `tests/test_sfire_nest_sizing.py`. They hold the bound to WRF's `fire_ros` port, check that a
+fire stopped short of its bound runs clean, and show that a coupled run which died mid-run with
+`FireBoundaryReached` is now refused before its first step.
 
 ### SFIRE on the hex mesh: a fire patch (in progress, opt-in)
 
@@ -7539,10 +7590,17 @@ carry none of the following. Each is off until selected:
   fork's glue oracle grades it the same way. It is admitted where the
   fork row's resident glue runs Noah (rrfs_convection_permitting and
   rrfs_mesoscale_reference with `config_lsm_scheme='sf_noahmp'`), with the
-  fork's Noah sea ice and surface diagnostics. The 44c0849 row's Noah-MP is
-  v8.4.2's routine for routine (the translator checks it), but that row's
-  resident glue admits only RUC selections, so sf_noahmp there stays refused
-  by name.
+  fork's Noah sea ice and surface diagnostics. On the default RRFS row
+  (`--physics-pin-set rrfs-44c0849`) the fork's Noah-MP is v8.4.2's routine
+  for routine (the translator checks it), and the opt-in admits hrrrv5 and
+  its named variants with `--physics config_lsm_scheme=sf_noahmp --physics
+  config_lsm_backend=hex-cuda` in sf_ruc's place (num_soil_layers = 4, a
+  4-layer Noah-style start), with the fork's sf_noahmp sea ice (its
+  driver_seaice is 1d6e370e's byte for byte) and surface diagnostics. Every
+  Noah-MP call of a 1 h hrrrv5 x1.2562 forecast, replayed through the
+  44c0849 tree's own glue and physics_noahmp compiled by gfortran at the
+  native flags, leaves every word equal. Without the opt-in sf_noahmp there
+  is refused by name, as before.
   With `--wrf-hydro` on the hex MPAS v8.4.2 suite route the same opt-in
   couples Noah-MP v5.0 to WRF-Hydro's routing as WRF couples its Noah-MP: the
   land-surface slot runs physics_noahmp's WRF_HYDRO side (translated with

@@ -653,7 +653,9 @@
       "fire_suppression",
       "fire_crown",
       "fire_crown_cbh",
-      "fire_smoke"
+      "fire_smoke",
+      "fire_nest_check",
+      "fire_nest_check_wind"
     ]
   },
   {

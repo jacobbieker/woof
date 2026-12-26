@@ -1465,7 +1465,8 @@ class RunConfig:
     tempo_surface_emission_before: bool = False
     #: TEMPO generation (named microphysics TEMPO only).  ``v3.2.5`` is the
     #: latest NCAR/TEMPO release (c62699f) and the default; ``v3.0.3`` is
-    #: the RRFS v2 pin (9adf9ef) the bitwise claims are proven against.  A
+    #: the RRFS v2 pin (9adf9ef) the bitwise claims are proven against;
+    #: ``v3.0.5`` (opt-in) is the TEMPO WRF v4.8.1 carries (881614f).  A
     #: checkpoint header without the key ran v3.0.3 (ECHO_ABSENT_RUN_VALUES).
     #: Keyword-only, so the positional constructor is unchanged.
     tempo_version: str = _config_field(default="v3.2.5", kw_only=True)
@@ -2114,6 +2115,10 @@ class RunConfig:
     #: Canopy base height (m) for fire_crown = 1 when no CANOPY_BASE_HEIGHT plane is admitted.
     fire_crown_cbh: float = 0.0
     fire_smoke: bool = False
+    #: Fire-nest sizing check before the first fire step (woof.sfire_nest_sizing): "warn", "refuse" or "off".
+    fire_nest_check: str = "warn"
+    #: Wind bound (m/s) for that check; 0 reads the starting atmosphere's fastest lowest-level wind.
+    fire_nest_check_wind: float = 0.0
     # Ocean door TOML; empty preserves uncoupled configurations.
     ocean_config: str = ""
     waves: str = "off"
@@ -11554,7 +11559,7 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         if getattr(cfg, option) and cfg.mp_physics != 900:
             raise ValueError(f"{option} selects TEMPO behavior but mp_physics={cfg.mp_physics} does not execute it")
     # woof.core.tempo_runtime.TEMPO_VERSIONS (that module imports CuPy).
-    _TEMPO_VERSIONS = ("v3.2.5", "v3.0.3")
+    _TEMPO_VERSIONS = ("v3.2.5", "v3.0.3", "v3.0.5")
     if cfg.tempo_version not in _TEMPO_VERSIONS:
         raise ValueError(
             f"tempo_version must be one of {list(_TEMPO_VERSIONS)}, got "
@@ -11563,10 +11568,10 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
     if type(cfg.tempo_hailhyperaware) is not bool:
         raise ValueError("tempo_hailhyperaware must be logical; a string would "
                          "switch the hail category on while the file says off")
-    if not cfg.tempo_hailhyperaware and cfg.tempo_version == "v3.0.3":
+    if not cfg.tempo_hailhyperaware and cfg.tempo_version in ("v3.0.3", "v3.0.5"):
         raise ValueError(
             "tempo_hailhyperaware = false selects a v3.2.x switch but "
-            "tempo_version = \"v3.0.3\" has no hail category to switch off; "
+            f"tempo_version = \"{cfg.tempo_version}\" has no hail category to switch off; "
             "it would be recorded and never read")
     if cfg.tempo_rain_snow_limiter not in ("auto", "closed", "closed-reclosure", "upstream"):
         raise ValueError(
@@ -11581,6 +11586,10 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ValueError(
             f"tempo_precision must be one of ['auto', 'mixed'], got {cfg.tempo_precision!r}: "
             "another name would run a column nobody selected")
+    if cfg.tempo_precision == "mixed" and cfg.tempo_version == "v3.0.5":
+        raise ValueError(
+            "tempo_precision = 'mixed' is not proven for tempo_version = \"v3.0.5\" (its source transform "
+            "is checked against v3.0.3 and v3.2.5 only); run v3.0.5 with tempo_precision = 'auto'")
     if cfg.tempo_precision != "auto" and cfg.mp_physics != 900:
         raise ValueError(
             f"tempo_precision = {cfg.tempo_precision!r} selects TEMPO's arithmetic but "
