@@ -396,6 +396,7 @@ tests/test_metal_address_index.py  # fork-only test; runs on the fork legs, on n
 tests/test_metal_aot.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_metal_archive_names.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_metal_conditional_common_type.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_derived_structs.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_metal_ext_build_lock.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_metal_f32s_arithmetic.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_metal_facade_base.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
