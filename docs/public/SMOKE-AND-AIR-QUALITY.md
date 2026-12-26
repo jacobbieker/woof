@@ -211,7 +211,10 @@ woof fetch-geog --datasets chem-dust
 WRF-Chem's simple GOCART chemistry). They need background OH, H2O2 and NO3
 from the CAMS forecast (`chem_sources = "cams-oxidants"`, which needs the
 Atmosphere Data Store key below); without them the configuration is
-refused.
+refused. On the regional route, `chem_sources = "wrf-gocart-bg"` reads
+WRF-Chem's own file instead (prep_chem_sources' `-gocartBG.bin` or
+`wrfchemi_gocart_bg_d01`, which you supply in
+`<chem source cache>/wrf-gocart-bg/`); see FORK.md.
 
 ### Anthropogenic PM (urban PM2.5)
 

@@ -103,6 +103,7 @@ specifics here.
   - [Lakes](#lakes)
   - [Space weather (opt-in, beyond WRF/MPAS)](#space-weather-opt-in-beyond-wrfmpas)
   - [WRF-Solar station rows](#wrf-solar-station-rows)
+  - [Ruiz-Arias direct/diffuse split (Dudhia, GSFC)](#ruiz-arias-directdiffuse-split-dudhia-gsfc)
   - [Station-file checks](#station-file-checks)
   - [How long a run takes (`woof estimate`)](#how-long-a-run-takes-woof-estimate)
   - [Packing runs onto cards (`woof pack-plan`)](#packing-runs-onto-cards-woof-pack-plan)
@@ -3626,8 +3627,9 @@ by default WRF's any-cloud rule applies. Where a WRF routine is not freely
 licensed, the default build uses a version written from the published
 method. The exact routine is either an explicit opt-in (the PNNL files
 under `optional/wrfchem_pnnl`: Abdul-Razzak-Ghan `activate` and the
-`mixactivate` column driver, bitwise against WRF v4.7.1,
-`WOOF_ENABLE_WRFCHEM_PNNL=1`, never in the wheels), or is generated from
+`mixactivate` column driver, bitwise against WRF v4.7.1, and MOSAIC v1's
+aerosol box `mosaic`, bitwise against WRF v4.8.1 on CUDA and Metal; not yet
+bound to a forecast; `WOOF_ENABLE_WRFCHEM_PNNL=1`, never in the wheels), or is generated from
 your own WRF tree (`WOOF_WRF_SOURCE`). Not ported yet: WRF's own optics
 and the other `chem_opt` packages, which are refused by name. Plan and
 licence table:
@@ -3645,6 +3647,19 @@ cams-oxidants --area S,W,N,E --start DAY_00Z --end DAY_21Z`. WRF reads
 GEOS-Chem monthly means from `wrfchemi_gocart_bg` instead. A run whose
 `chem_sources` lacks the oxidant source is refused by name. Both sets
 refused every run before; no other set changes.
+WRF-Chem's own oxidant file is an opt-in alternative on the regional route
+(`chem_sources = "wrf-gocart-bg"` in place of `cams-oxidants`; naming both
+is refused). Put exactly one file in `<chem source cache>/wrf-gocart-bg/`
+(`$WOOF_CHEM_SOURCE_CACHE` or `~/.woof/chem-sources`): prep_chem_sources'
+`<prefix>-gocartBG.bin` (or its `wrf_gocart_backg` link), or the
+`wrfchemi_gocart_bg_d01` that convert_emiss.exe writes from it. WOOF carries
+the first onto the run's levels as `chem/convert_emiss.F` does (linear in
+log10 pressure against its idealised base-state pressure), word for word
+with WRF v4.8.1 (`tools/chem_wrf481_oracle/gocart_bg`). It copies the second
+when its shape is the run's. As in WRF, the month is the one prep_chem_sources
+wrote, and it is held for the whole run with no time interpolation. The
+file's data carry no stated licence, so WOOF neither ships nor fetches them.
+The hex mesh refuses this source by name: the file is on a WRF grid.
 AFWA turbulence (`afwa_turb_opt`, opt-in) ports WRF 4.8.1
 `turbulence_diagnostics`. It writes the Knapp-Ellrod index on the seven AGL
 layers and the low-level turbulence index and probabilities, word for word with
@@ -7605,9 +7620,26 @@ clear-sky `SWDOWNC`/`SWDDNIC`, and the five FARMS `*2` fields
 The text matches gfortran's own formatted WRITE byte for byte. WRF 4.8.1
 writes one 50-value line (the default); 4.7.1 and 4.8.0 wrap the 50th
 value onto a line of its own, selected with
-`WOOF_TSLIST_SOLAR_RECORD=wrf_471`. Needs `ra_sw_physics = 4` and an
-untiled domain; other shortwave schemes are refused, because WRF fills
-their `SWDDNI`/`SWDDIF` with a Ruiz-Arias split that is not ported.
+`WOOF_TSLIST_SOLAR_RECORD=wrf_471`. Needs an untiled domain and
+`ra_sw_physics = 4`, 1 (Dudhia) or 2 (GSFC); for Dudhia and GSFC the
+`SWDDNI`/`SWDDIF` are the radiation driver's Ruiz-Arias split, as in WRF,
+and `SWDOWNC`/`SWDDNIC` are MISSING unless `swint_opt = 2`.
+
+### Ruiz-Arias direct/diffuse split (Dudhia, GSFC)
+
+WRF 4.8.1's radiation driver fills `SWDDIR`, `SWDDIF` and `SWDDNI` for a
+shortwave scheme with no direct beam of its own from the empirical
+Ruiz-Arias et al. (2010) diffuse fraction
+(`module_radiation_driver.F:2882-2914`). The WRF route runs it for Dudhia
+(`ra_sw_physics = 1`) and GSFC (2) when something reads it:
+`swint_opt = 1` (its fit is anchored on `SWDDIR`), tslist
+`solar_diagnostics = 1`, and `[output] solar_sites`. BEP+BEM uses the same
+expression (`woof/core/ruiz_arias.py`). Graded against WRF 4.8.1's own
+statements, cut unchanged and built with WRF's GNU flags
+(`tools/ruiz_arias_wrf481_oracle`): within a few float32 spacings of
+`SWDOWN`, the backend's `exp`/`pow`/`asin` against glibc's. Runs without
+those consumers, and their history, are unchanged. `swint_opt = 1` with
+CAM, GFDL and the other non-RRTMG schemes stays refused.
 
 ### Station-file checks
 
