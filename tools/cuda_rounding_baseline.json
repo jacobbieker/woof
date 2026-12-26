@@ -1713,7 +1713,7 @@
     "call_sha256": "94931f96a50a03a360b5f6aec9ed25d564ca5e9cd2e4044ee3ece1a80225325d",
     "constructor": "RawModule",
     "factory": "__init__",
-    "factory_sha256": "c9bf1f59bcbda384756e44533a2c2ded877fa65f8299804755aff310462cf56d",
+    "factory_sha256": "e8ffbb148691a3214804ae7f659cac1bedbd141aab9da2ae8a939513aec50dc9",
     "file": "woof/spectral_nudging/gpu.py",
     "status": "unresolved"
    },
@@ -3817,7 +3817,7 @@
    },
    {
     "file": "woof/core/kernels/etanew.cu",
-    "sha256": "c4aaeb0613aac95fd3cdef789dbdd24bf899a56b557775a5e8af80499584a477"
+    "sha256": "3a823cc1f0bb2d961c5a990d1b197a43189c648ea310bac27fa9176075c1b679"
    },
    {
     "file": "woof/core/kernels/f64cr.cuh",
@@ -6207,7 +6207,7 @@
    },
    {
     "file": "woof/backend/hostfacade/__init__.py",
-    "sha256": "ac1ff7cd6c968f007ccca8ff84a7220bb28633655eae452caabfaa18b77022d8"
+    "sha256": "407f1f5731de9da0b0ba7545037cafec22d89252eb7c60ff358cffa36ba473f4"
    },
    {
     "file": "woof/backend/hostfacade/_elementwise.py",
@@ -6319,7 +6319,7 @@
    },
    {
     "file": "woof/core/etanew.py",
-    "sha256": "608c4bd487099b4864ef787bc0550ae1c987ca12e0075d4ba29961836d588340"
+    "sha256": "5b2bd854f608649e2ab75692deb818b13abb4ea5aecb7e2d2b9ee3273f3d654b"
    },
    {
     "file": "woof/core/fast_sbm_cuda.py",
@@ -7079,7 +7079,7 @@
    },
    {
     "file": "woof/spectral_nudging/gpu.py",
-    "sha256": "54e8aa3b1bf41fd048c34e2c37dc2c8c9b4fba2bab6b97bca6322c11468b3837"
+    "sha256": "20fec54a06a3a1738bcd83146b07f371978f3fd4ee24d5e2bd8610afcb2334ee"
    },
    {
     "file": "woof/spectral_nudging/px_inputs.py",
@@ -8798,6 +8798,10 @@
    {
     "file": "woof/ocean/waves/validation/make_swell_friction.py",
     "sha256": "76ca90137728b8694c01559a7c0e9ece7f932fe53ff31d2c64b82387c37a5d48"
+   },
+   {
+    "file": "woof/spectral_nudging/gpu.py",
+    "sha256": "d679a89c397b6cb9157bf749a5c5b7ca83c01174a54de63c68608a9f5ffc8fed"
    },
    {
     "file": "woof/tc_accumulator.py",
