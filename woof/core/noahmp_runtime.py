@@ -254,9 +254,11 @@ def graph_columns(cfg) -> int:
 
 def _backend_replays_array_ops() -> bool:
     """False on the mlx facade, whose stream capture records kernel launches,
-    host functions and events but refuses array allocations and operations."""
+    host functions and events but refuses array allocations and operations,
+    and where the runtime captures no graph (the host backend)."""
     from woof import backend
-    return backend.active() != "mlx"
+    from woof.hip_backend import supports_graphs
+    return backend.active() != "mlx" and supports_graphs()
 
 
 def graph_requested() -> bool:

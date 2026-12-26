@@ -3661,6 +3661,15 @@ class _Rewriter:
                                     ("thompson_aa_ice_sediment_accumulate_256",
                                      "THOMPSON_AA_KMAX_GENERIC", 1024): "size"}
 
+    #: The same, for a unit compiled with a macro at all.  WDM7's column kernel
+    #: with a partial-depth band's open top (woof.core.kernels.BAND_FALL_EDITS),
+    #: fully inlined, refused every call ("finite positive density") on inputs
+    #: that the plain unit and CUDA take; out of line it takes them.  The unit
+    #: that only measures the fallout passed either way: it is here so that
+    #: both of WDM7's band units are built alike.
+    INLINE_POLICY_BY_KERNEL_MACRO = {("wdm7_column", "BAND_OPEN_TOP"): "size",
+                                     ("wdm7_column", "BAND_FALL_LEVEL"): "size"}
+
     def _unit_inline_policy(self) -> str:
         policy = self.INLINE_POLICY_BY_UNIT.get(self.unit.split("[", 1)[0], "")
         if policy:
@@ -3672,6 +3681,10 @@ class _Rewriter:
             if node.spelling in self.INLINE_POLICY_BY_KERNEL and self.main_file(node) \
                     and self.is_kernel(node):
                 return self.INLINE_POLICY_BY_KERNEL[node.spelling]
+            for (kernel, macro), policy in self.INLINE_POLICY_BY_KERNEL_MACRO.items():
+                if node.spelling == kernel and macro in self.macros and self.main_file(node) \
+                        and self.is_kernel(node):
+                    return policy
             if node.spelling in tiers and self.main_file(node) and self.is_kernel(node):
                 macro, least, tier_policy = tiers[node.spelling]
                 if self.macros.get(macro, 0) >= least:
