@@ -158,10 +158,10 @@ def test_the_docs_list_every_correction():
     readme = (ROOT / "docs" / "public" / "FORK.md").read_text(encoding="utf-8")
     config = (ROOT / "docs" / "public" / "CONFIGURATION.md").read_text(encoding="utf-8")
     start = readme.index("woof_quirk_corrections")
-    # the window spans the umbrella's paragraphs: 6400 characters, as the MPAS-Seaice list grows
-    umbrella_readme = readme[start:start + 6400]
+    # the window spans the umbrella's paragraphs: 6800 characters, as the WRF and MPAS-Seaice lists grow
+    umbrella_readme = readme[start:start + 6800]
     start = config.index("`woof_quirk_corrections` (default")
-    umbrella_config = config[start:start + 6400]
+    umbrella_config = config[start:start + 6800]
     for c in qc.CORRECTIONS:
         name = "--undriven-species-boundary" if c.key == "undriven_species_boundary" else c.key
         for text in (umbrella_readme, umbrella_config):
