@@ -1536,7 +1536,6 @@
     "ZSNSO": "layer_bottom_depth_from_snow_surf",
     "ZTOP_PLUME": "height_of_tallest_plume",
     "ZWT": "depth_to_water_table",
-    "d_ice": "mass_weighted_mean_ice_size_cat_1",
     "d_ice2": "mass_weighted_mean_ice_size_cat_2",
     "deeprech": "deep_water_table_recharge",
     "m11": "11_component_of_nba_subgrid_stress_tensor",
@@ -1552,11 +1551,9 @@
     "qspring": "seeping_water",
     "qsprings": "sum_seeping_water",
     "rech": "water_table_recharge",
-    "rho_ice": "mass_weighted_mean_ice_density_cat_1",
     "rho_ice2": "mass_weighted_mean_ice_density_cat_2",
     "rivercond": "river_conductance",
     "smcwtd": "deep_soil_moisture",
-    "v_ice": "mass_weighted_ice_fallspeed_cat_1",
     "v_ice2": "mass_weighted_ice_fallspeed_cat_2"
    },
    "kept": [
@@ -1587,10 +1584,12 @@
     "V_ICE",
     "ZOL",
     "area",
+    "d_ice",
     "qrf",
     "rel_vort",
     "rel_vort_max",
     "rel_vort_max01",
+    "rho_ice",
     "tr17_1",
     "tr17_2",
     "tr17_3",
@@ -1598,7 +1597,8 @@
     "tr17_5",
     "tr17_6",
     "tr17_7",
-    "tr17_8"
+    "tr17_8",
+    "v_ice"
    ],
    "conversions": {
     "AFWA_TOTPRECIP": {

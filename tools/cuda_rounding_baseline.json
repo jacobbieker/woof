@@ -6563,7 +6563,7 @@
    },
    {
     "file": "woof/core/physics.py",
-    "sha256": "e60637794994d0403665d01c0fa85569e3f0a928fb7c9a650d17f4d56bfad410"
+    "sha256": "a11b5becdf14a518f538cf1c52f93a5869dfd29d05c3e37f45dbdea064225186"
    },
    {
     "file": "woof/core/physics_fast.py",
@@ -6663,7 +6663,7 @@
    },
    {
     "file": "woof/core/sfire_coupler.py",
-    "sha256": "2427c2190ab9d4bf4b6863903601923455828729964099b1e57ae0d522aa0a4c"
+    "sha256": "9d006e9f10a90118f979e3c1fb450ca470a5a820cf37aabed8bd126d30d746a1"
    },
    {
     "file": "woof/core/sfire_ideal.py",

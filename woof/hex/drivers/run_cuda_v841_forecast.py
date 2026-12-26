@@ -4204,6 +4204,8 @@ def execute_forecast(
                                       "the active class executor owns a different history path")
         from woof.hex.wrf_hydro_hex import refuse_unwired
         refuse_unwired("active full-step local time stepping (the class executor)")
+        from woof.hex.flood_hex import refuse_unwired as refuse_flood_routing
+        refuse_flood_routing("active full-step local time stepping (the class executor)")
         from woof.hex.solar_sites import refuse_unwired as refuse_solar
         refuse_solar(host, "active full-step local time stepping (the class executor)")
         arwen_lightning_module.refuse_unwired(host, "active full-step local time stepping (the class executor)")
@@ -4503,6 +4505,12 @@ def execute_forecast(
                                  start_time=datetime.strptime(str(schedule["start_time"]), "%Y-%m-%d_%H:%M:%S"))
     if wrf_hydro is not None:
         print(json.dumps({"wrf_hydro": wrf_hydro.remap.receipt}, default=str), flush=True)
+    # --flood-routing (woof.flood_route): the opt-in flood and river routing of the land surface's runoff on its
+    # own grid (woof.hex.flood_hex); returns at once unless the launch asked for it.
+    from woof.hex.flood_hex import attach_host as attach_flood_routing
+    flood_routing = attach_flood_routing(stack["backend"], host, cycling=cycling,
+                                         start_time=datetime.strptime(str(schedule["start_time"]),
+                                                                      "%Y-%m-%d_%H:%M:%S"))
     if host.get("wind_farms") not in (None, "", "off"):
         from woof.hex.wind_farm import attach_arwen
         attach_arwen(stack["backend"], host, stack["driver"], output_root=output_root)
@@ -4577,6 +4585,8 @@ def execute_forecast(
     if lts_attachment is not None:
         from woof.hex.solar_sites import refuse_unwired as refuse_solar
         refuse_solar(host, "local time stepping")
+        from woof.hex.flood_hex import refuse_unwired as refuse_flood_routing
+        refuse_flood_routing("local time stepping")
         arwen_lightning_module.refuse_unwired(host, "local time stepping")
     # The opt-in LES closure is attached inside the device stack
     # (proof._construct_device_stack), so every stack that carries an LES
@@ -4674,7 +4684,7 @@ def execute_forecast(
             start_step=start_step, restart=adaptive_restart, radar_minutes=radar.minutes,
             attachments={"local time stepping": lts_attachment, "the full-step LTS shadow": fullstep_shadow,
                          "the LES closure": les_attachment, "the large-step recovery": recovery_attachment,
-                         "WRF-Hydro": wrf_hydro})
+                         "WRF-Hydro": wrf_hydro, "the flood routing": flood_routing})
 
     def model_seconds(step: int) -> float:
         return step * DT_SECONDS if adaptive_run is None else adaptive_run.seconds_at(step)
@@ -5683,6 +5693,9 @@ def execute_forecast(
     recovery_block = (
         None if recovery_attachment is None else recovery_attachment.summary()
     )
+    if flood_routing is not None:
+        from woof.hex.flood_hex import finish as finish_flood_routing
+        finish_flood_routing(flood_routing)
     # Completion boundary only: TC CUDA events must never be harvested in
     # the per-step physics receipt, which would introduce synchronization.
     from woof.hex.tc_flux import final_receipt as tc_final_receipt
@@ -5888,6 +5901,7 @@ def execute_forecast(
         "snapshot_files": snapshot_files,
         **({} if windfarm_power is None else {"windfarm_files": windfarm_files}),
         **({} if solar_sites is None else {"solar_files": dict(solar_sites.files)}),
+        **({} if flood_routing is None else {"flood_routing": flood_routing.receipt()}),
         "refusal": refusal,
         "steps_requested": int(schedule["steps"]),
         "steps_executed": executed_steps,
