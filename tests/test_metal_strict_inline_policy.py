@@ -1,11 +1,11 @@
-"""Metal builds MPAS v8.4.2 WSM6's strict units with large functions out of line; fast units as before.
+"""Metal builds MPAS v8.4.2 WSM6's units with large functions out of line, strict and fast.
 
 Breakage this prevents: a strict-numerics (WOOF_HEX_NUMERICS=strict) hex MPAS suite forecast with a WSM6 suite
 (mesoscale_reference) sat in Metal's compiler for 45 min to 5 h building the fully inlined WSM6 unit and never
-reached its first microphysics step.  The translator now builds a strict unit known by wsm6_columns or
-wsm6_start_radar with the size policy (Translator.INLINE_POLICY_BY_KERNEL_STRICT).  A fast build carries
-``-DHEX_NUMERICS_FAST=1`` and keeps the default (every function inlined).  Translation only: needs clang
-(the mlx environment), no Metal device.
+reached its first microphysics step; the fast unit (``-DHEX_NUMERICS_FAST=1``) took about 33 minutes cold.  The
+translator builds a unit known by wsm6_columns or wsm6_start_radar with the size policy
+(Translator.INLINE_POLICY_BY_KERNEL) in both modes; other units keep the default (every function inlined).
+Translation only: needs clang (the mlx environment), no Metal device.
 """
 import importlib.util
 
@@ -48,8 +48,8 @@ def test_strict_wsm6_unit_keeps_large_functions_out_of_line(kernel):
 
 
 @pytest.mark.parametrize("kernel", ["wsm6_columns", "wsm6_start_radar"])
-def test_fast_wsm6_unit_is_fully_inlined_as_before(kernel):
-    assert _attributes(kernel, ("HEX_NUMERICS_FAST=1",)) == {"big": "always_inline", "small": "always_inline"}
+def test_fast_wsm6_unit_keeps_large_functions_out_of_line(kernel):
+    assert _attributes(kernel, ("HEX_NUMERICS_FAST=1",)) == {"big": "noinline", "small": "always_inline"}
 
 
 def test_other_strict_units_are_fully_inlined_as_before():
