@@ -4182,6 +4182,17 @@ extern "C" __global__ void thompson_warm_frozen_source_network(
         }
     }
 
+#ifdef THOMPSON_WARM_RIME_TO_RAIN
+    // RunConfig.thompson_warm_rime_to_rain (FQ26): at or above 0 C the
+    // cloud water snow and graupel collect stays liquid, yet WRF books it
+    // as snow and graupel with no freezing heat and then melts it with
+    // Lf cooling (module_mp_thompson.F:2403-2439, :3176-3180).  WRF's
+    // dt > 120 s branch below moves it to rain; correct mode makes the
+    // same move at every dt (the branch then adds two zeros).
+    rain_cloud_rate += snow_cloud_rate + graupel_cloud_rate;
+    snow_cloud_rate = 0.0;
+    graupel_cloud_rate = 0.0;
+#endif
     if (dt > 120.0f) {
         // WRF's adaptive-step safeguard converts warm cloud riming directly
         // to rain instead of leaving liquid mass on frozen categories.

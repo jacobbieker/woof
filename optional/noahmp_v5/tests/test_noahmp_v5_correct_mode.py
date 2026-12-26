@@ -1,18 +1,19 @@
 # WOOF-OPTIN: noahmp-v5
-"""Correct mode of the Noah-MP v5.0 port: dynamic VIC's OB6 and RP11 (UCAR's terms).
+"""Correct mode of the Noah-MP v5.0 port: dynamic VIC's OB6, RP11 and RP12 (UCAR's terms).
 
 THE BREAKAGES THESE PREVENT
 ---------------------------
 1. Correct mode (woof's default) under dynamic VIC (iopt_runsrf = 8) picks RunoffSurfaceDynamicVic's iteration from
    an unset DepthYTmp (OB6: gfortran's leftover frame word, a NaN on most substeps), or turns its infiltration excess
-   NaN past the curve's domain (RP11), and the routine's final MIN then sends every NaN cell's inflow to runoff.
+   NaN past the curve's domain (RP11), or computes a NaN infiltration capacity from a negative top-layer moisture
+   (RP12), and the routine's final MIN then sends every NaN cell's inflow to runoff.
 2. A correct-mode row stops matching its translation (a regenerated header without the exact text): the finding
    would be named applied in the receipt while the kernel runs MPAS's words.  driver_v842.correct_source refuses
    that by count; these tests run it on each translation.
 3. Exact mode stops being MPAS's words: no row may change the exact text (exact mode compiles the header byte for
    byte), and the gfortran frame word, minss NaN select and glibc powf word stay there (test_noahmp_v5_glue).
-4. The device's correct-mode words leave the host build's: the runsrf-8 heavy-inflow fixtures, run with OB6 and
-   RP11, must give the words recorded from the host build (correct_mode_words.json: a SHA-256 of every NoahmpIO and
+4. The device's correct-mode words leave the host build's: the runsrf-8 heavy-inflow fixtures, run with OB6,
+   RP11 and RP12, must give the words recorded from the host build (correct_mode_words.json: a SHA-256 of every NoahmpIO and
    pool word after each step), on CUDA and on Metal, and every float word must be finite.
 """
 from __future__ import annotations
@@ -35,7 +36,7 @@ FIXTURES = HERE / "glue_fixtures"
 WORDS = HERE / "correct_mode_words.json"
 #: the heavy-inflow dynamic VIC fixtures (test_noahmp_v5_glue grades their exact words against gfortran)
 CASES = ("runsrf-8-rain-10", "wrf-hydro-runsrf-8")
-FINDINGS = ("OB6", "RP11")
+FINDINGS = ("OB6", "RP11", "RP12")
 SCRATCH = ("i", "j", "ice")
 
 
@@ -69,6 +70,9 @@ def test_each_row_holds_in_every_translation_and_exact_text_is_the_header():
         assert "= depthytmpword;" not in corrected.replace("depthytmpword = depthytmp;", ""), tree
         assert "= depthytmpword;" in text, tree
         assert corrected.count("nmp_capacitybase = 0.0f;") == 1, tree
+        # RP12: every infiltration capacity is computed from the floored top-layer moisture
+        assert corrected.count("nmp_max_float(waterdepthtop, 0.0f)") == 6, tree
+        assert "NMP_POWF(NMP_FDIV(waterdepthtop, waterdepthsattop)" not in corrected, tree
         # the substituted text compiles in the unit as the exact one does (same kernels, same entry points)
         assert column.unit_source(header=header, corrections=FINDINGS).count("__global__") == \
             column.unit_source(header=header).count("__global__")

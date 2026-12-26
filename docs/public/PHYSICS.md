@@ -608,6 +608,34 @@ column itself runs only in a strict `GPUWM_WRF_EXACT=1` process, where the
 correct-mode keys default off, so its block takes effect there only when the
 key is set `true` by hand; a default `wrf_39_noaa` run uses the aerosol units.
 
+**Correction: `thompson_warm_rime_to_rain` (on in correct mode, finding FQ26).**
+WRF 4.7.1's Thompson lets snow and graupel collect cloud water at every
+temperature (`prs_scw`, `prg_gcw`, `module_mp_thompson.F:2403-2439`). At or
+above 0 C the collected water stays liquid, but it is booked as snow and
+graupel mass, and the temperature tendency's warm branch (:3176-3180) has no
+riming term, so no freezing heat is released. The same snow and graupel then
+melt (`prr_sml`, `prr_gml`) with Lf cooling for their whole mass, and the
+melting layer is cooled by Lf times the collected water with nothing to
+balance it. WRF's own branch for long steps (:2836-2844, `dt > 120 s`,
+credited to B.-E. Nygaard) moves `prs_scw + prg_gcw` into `prr_rcw`, the
+cloud water rain collects, with no heat: the liquid water stays liquid. With
+the correction on, that branch runs at every `dt`. The melt boost from the
+collected water's warmth (`4218*(twet - T_0)*prs_scw`, :2787) is formed
+before the move and is kept, as in WRF's long-step branch. In the hail-aware
+scheme (`mp_physics = 38`) the graupel volume `pbg_gcw` that went with the
+rime (set where `twet < T_0 <= temp`) is dropped as well, since no rime mass
+remains. Per domain, read only where `mp_physics = 8`, `28` or `38` (every
+`thompson_version`), and compiled in by a define in every unit that holds the
+branch (`thompson.cu`'s warm network, `thompson_classic.cu`, the generated
+`wrf_44` column, `thompson_fork.cu`, and `thompson_aerosol_warm.cu` with its
+shared header), so exact mode runs WRF's program unchanged
+(`tests/test_thompson_warm_rime_to_rain.py`). RCON (`mp_physics = 29`)
+carries the same branch and is not corrected, and the regional adjoint's
+Thompson is compiled without the define (exact-mode arithmetic), as for FQ5.
+The hex MPAS v8.4.2 suite route carries the same correction under the same id
+(`mp_thompson`, `mp_thompson_aerosols`; MPAS `module_mp_thompson.F:2558`),
+skipped with `--physics-correct-skip FQ26`.
+
 ### Ferrier-Aligo with advected rime (`mp_physics = 15`)
 
 Option 15 transports total ice and `QRIMEF`, the ice mass multiplied by

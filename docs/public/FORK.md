@@ -1181,8 +1181,9 @@ dicts).
   `rhs_ph_specified_x_fourth`, `afwa_ptype_cloud_top_intent`,
   `rrtm_lw_cold_cloud_ice`, `diff_6th_rate_per_second`,
   `wdm7_rain_fall_conserves_water`, `nest_keeps_parent_ice`,
-  `bioemi_ket_added_once`, `noahmp_dvic_defined_start` and
-  `noahmp_dvic_capacity_base_floor` (WRF route);
+  `bioemi_ket_added_once`, `noahmp_dvic_defined_start`,
+  `noahmp_dvic_capacity_base_floor`, `noahmp_dvic_i0_moisture_floor` and
+  `thompson_warm_rime_to_rain` (WRF route);
   `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
   flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
   `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1359,9 +1360,24 @@ dicts).
   and again in its CRIMECH-only block, whose guard RADM2 passes too. The
   option adds it once; off (exact mode) it is WRF's double add, word for
   word (finding FQ23). No other species changes.
-- `noahmp_dvic_defined_start` and `noahmp_dvic_capacity_base_floor`
-  (Noah-MP's dynamic VIC surface runoff, `sf_surface_physics = 4` with
-  `opt_run = 8`, WRF route; findings FQ28 and FQ29). Where the inflow
+- `thompson_warm_rime_to_rain` (Thompson, `mp_physics = 8`, `28` or `38`,
+  WRF route). WRF lets snow and graupel collect cloud water at every
+  temperature (`module_mp_thompson.F:2403-2439`). At or above 0 C that water
+  stays liquid, but WRF books it as snow and graupel with no freezing heat
+  (the warm temperature tendency, `:3176-3180`, has no riming term) and
+  then melts it with Lf cooling, so the melting layer is cooled by Lf times
+  the collected mass with nothing to balance it. WRF's own branch for
+  `dt > 120 s` (`:2836-2844`) sends that water to rain. The option takes
+  that branch at every `dt`, and the hail-aware scheme's rime volume goes
+  with the mass. The melt boost from the collected water's warmth
+  (`:2787`) stays. Off (exact mode) it is WRF's, word for word (finding
+  FQ26). RCON (`mp_physics = 29`) carries the same branch and is not
+  corrected. The hex MPAS v8.4.2 suite route's Thompson (`mp_thompson`,
+  `mp_thompson_aerosols`) takes the same correction under the same id.
+- `noahmp_dvic_defined_start`, `noahmp_dvic_capacity_base_floor` and
+  `noahmp_dvic_i0_moisture_floor` (Noah-MP's dynamic VIC surface runoff,
+  `sf_surface_physics = 4` with `opt_run = 8`, WRF route; findings FQ28,
+  FQ29 and FQ31). Where the inflow
   exceeds the point infiltration capacity, WRF's `DYNAMIC_VIC`
   (`module_sf_noahmplsm.F:8263` and `:8343`, Noah-MP 848f54ad) hands its
   first saturation-excess call a depth it never set, and that call picks the
@@ -1381,14 +1397,31 @@ dicts).
   NaN runoff in 157,902 of them in exact mode, 12,213 with the first key
   alone, and none with both. Both keys reproduce gfortran 16.2 running the
   pinned routine with the same two edits word for word (1.8 million words, 0
-  differ). The NaN column's runoff was NaN in exact mode; with the keys,
-  the columns that reached the unset depth infiltrate 3.6 to 4.6 % more of
-  their inflow on average (up to 75 % in a column). Separately, exact mode
-  differs from gfortran wherever the port's runoff is NaN: gfortran's final
-  `MIN(RUNSRF, QINSUR)` returns QINSUR for a NaN (all inflow runs off), the
-  port keeps the NaN. A third NaN source is not corrected: a soil step that
-  leaves the top layers below zero moisture makes `I_0` a negative base too
-  (`:8205`).
+  differ). With the keys, the columns that reached the unset depth
+  infiltrate 3.6 to 4.6 % more of their inflow on average (up to 75 % in a
+  column). A soil substep can leave the top layers' summed moisture
+  `TOP_MOIST` below zero (a very dry column under light rain), and `I_0`
+  (`:8205`, `:8233`) then raises a negative relative moisture to
+  `1/(1 + BDVIC)`. The third key floors the moisture `I_0` is computed from
+  at 0, the floor the routine itself puts on `TOP_MOIST` after infiltrating
+  (`:8321`, `:8392`); `TOP_MOIST` itself is untouched. In the probe's 8,414
+  columns where it acts, exact mode runs off all the inflow and the key
+  runs off 78 % of it on average. The Noah-MP v5.0 opt-in package's RP12 is
+  the same correction.
+  Exact mode gives the pinned gfortran build's words, the NaN cells
+  included. Its MIN and MAX are x86 `minss`/`maxss`, which return their
+  second register operand on a NaN, so the final `MIN(RUNSRF, QINSUR)` turns
+  a NaN runoff into QINSUR (all the inflow runs off); and `**` is glibc's
+  `powf`, which raises a negative base to an integral power (RR2's `BB + 1`
+  is 2 at `BBVIC = 1.0`) instead of giving a NaN. The generated port
+  reproduces both (`GFORTRAN_MINMAX_DEST` and `dvic_powf` in
+  `tools/noahmp_options_wrf461_oracle/generate_dynamic_vic.py`, which reads
+  the operand order of each MIN and MAX from the build's assembly). On the
+  600,000-column probe (5 % of columns with a slightly negative top layer)
+  exact mode differs from gfortran in 0 of 1.8 million words, where it
+  differed in the 102,867 columns the port left NaN; no other word moved.
+  Every other `opt_run` keeps its words (WATER slab replays at `opt_run` 1-4,
+  6 and 7 and the 3/8 runoff split are unchanged).
 - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).
   WRF's sixth-order filter removes the fraction `diff_6th_factor` of the
   2dx mode every step, so its damping per second goes as `1/dt` and the
@@ -7801,7 +7834,7 @@ carry none of the following. Each is off until selected:
   package `--wrf-hydro` still couples Noah only.
   Correct mode (the default) applies two findings in the port's dynamic VIC
   runoff (`iopt_runsrf = 8`); exact mode keeps gfortran's words, and
-  `--physics-correct-skip OB6,RP11` turns them off. OB6:
+  `--physics-correct-skip OB6,RP11,RP12` turns them off. OB6:
   RunoffSurfaceDynamicVic passes DepthYTmp to its first saturation-excess call
   before setting it, on both branches where the inflow exceeds the point
   infiltration capacity, and that call picks the iteration. Exact mode keeps
@@ -7813,8 +7846,13 @@ carry none of the following. Each is off until selected:
   1 - (inflow - saturation excess)/(max point capacity) to b+1, which is
   negative past the curve's domain. powf then gives a NaN, and the routine's
   final MIN turns it into "all inflow runs off". Correct mode floors the base
-  at 0, which is the routine's own other branch at that point. With both
-  findings no NaN arises in dynamic VIC. On x1.2562 128-cell heavy-inflow
+  at 0, which is the routine's own other branch at that point. RP12: a soil
+  substep can leave the top-layer moisture negative, and the infiltration
+  capacity WaterDepthInit then raises a negative base to a fractional power;
+  correct mode floors the moisture it is computed from at 0, the floor the
+  routine itself sets after infiltrating (the WRF route's FQ31). With OB6 and
+  RP11 no NaN arises in dynamic VIC on the cases below, and RP12 changes none
+  of their words. On x1.2562 128-cell heavy-inflow
   cases (rain x10, or a WRF-Hydro ponded head; 20 steps), correct mode
   changes 30-74 of 128 cells. Summed surface runoff changes by -1.1 % to
   +0.3 %, and soil moisture by up to 0.08 m3/m3 in a cell. Every other option
