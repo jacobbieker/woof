@@ -36,32 +36,51 @@ def _static_window(fields, cfg, window):
     }
 
 
-def _clamp_moments(slabs, specs):
-    """Use the whole field's rounding bound and count only owned cells."""
-    report = {}
+def _moment_extrema(state):
+    """``{moment: (minimum, largest magnitude)}`` of one window."""
+    out = {}
     for name in POSITIVE_DEFINITE_MOMENTS:
-        fields = [getattr(slab.state, name, None) for slab in slabs]
-        if fields[0] is None:
-            continue
-        minima, peaks = [], []
-        for value in fields:
+        value = getattr(state, name, None)
+        if value is not None:
             with value.device:
-                minima.append(float(value.min()))
-                peaks.append(float(abs(value).max()))
-        minimum, peak = min(minima), max(peaks)
+                out[name] = (float(value.min()), float(abs(value).max()))
+    return out
+
+
+def _clamp_window(state, spec, extrema, report):
+    """Zero one window's undershoots under the whole field's rounding bound
+    (``extrema``: every window's), counting owned cells into ``report``."""
+    for name, (minimum, peak) in extrema.items():
         if minimum >= 0.0:
             continue
+        value = getattr(state, name)
         tolerance = positive_definite_clamp_tolerance(peak)
-        cells = 0
-        for value, spec in zip(fields, specs):
-            with value.device:
-                mask = (value < 0.0) & (value >= -tolerance)
-                owned = spec.interior_in_tile("mass")
-                cells += int(mask[(...,) + owned].sum())
-                value[mask] = 0.0
+        with value.device:
+            mask = (value < 0.0) & (value >= -tolerance)
+            cells = int(mask[(...,) + spec.interior_in_tile("mass")].sum())
+            value[mask] = 0.0
         if cells:
-            report[name] = dict(cells=cells, tolerance=tolerance, peak=peak,
-                                reference_peak=peak, most_negative=minimum)
+            row = report.setdefault(name, dict(
+                cells=0, tolerance=tolerance, peak=peak,
+                reference_peak=peak, most_negative=minimum))
+            row["cells"] += cells
+
+
+def _join_extrema(rows):
+    out = {}
+    for row in rows:
+        for name, (minimum, peak) in row.items():
+            low, high = out.get(name, (minimum, peak))
+            out[name] = (min(low, minimum), max(high, peak))
+    return out
+
+
+def _clamp_moments(slabs, specs):
+    """Use the whole field's rounding bound and count only owned cells."""
+    extrema = _join_extrema(_moment_extrema(slab.state) for slab in slabs)
+    report = {}
+    for slab, spec in zip(slabs, specs):
+        _clamp_window(slab.state, spec, extrema, report)
     return report
 
 

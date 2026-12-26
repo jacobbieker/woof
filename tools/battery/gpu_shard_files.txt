@@ -594,6 +594,8 @@ tests/test_multislab_hazards_gpu.py
 # Ineligible frame inventories must use producer-fenced DMA for every field.
 # Prevents an unpriced subset of small fields acquiring persistent snapshots.
 tests/test_ranked_domain_gpu.py
+# A nest born streamed (spawn under [tiles]): the resident newborn's words.
+tests/test_tiled_spawn.py
 # Admission, tile-plan and pack readings must not count this process's
 # cycle garbage or cached pool blocks as used.  Prevents the native decline
 # gate being refused (2.87 GiB read free) or split into two packs after other

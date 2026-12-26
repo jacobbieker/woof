@@ -4416,6 +4416,26 @@ def run_prepared_tree(
     store_ids = ({gid for gid, decision in cold_decisions.items() if decision.stream}
                  if store_direct else set()) | set(split_ids)
     refuse_streamed_parent_birth(exp, store_ids)
+    tiled_spawn_ids = {int(dc.grid_id) for dc in exp.domains
+                       if dc.spawn is not None and dc.grid_id not in split_ids
+                       and getattr(cold_decisions.get(dc.grid_id), "stream", False)}
+    if restart is not None and tiled_spawn_ids:
+        born = tiled_spawn_ids.intersection(read_tree_lifecycle_header(
+            validate_manifest_checkpoint(Path(restart))).domain_ids)
+        if born:
+            named = ", ".join(f"d{gid:02d}" for gid in sorted(born))
+            raise ValueError(
+                f"[tiles] cannot restore an already-born streamed nest ({named}); "
+                "resume before its birth or run that nest resident")
+    from woof.static.corridor import relocating_subtree_grid_ids
+    # A mover, or any nest under one: each move rebuilds its ground too.
+    followed = sorted(tiled_spawn_ids.intersection(relocating_subtree_grid_ids(exp)))
+    if followed:
+        named = ", ".join(f"d{gid:02d}" for gid in followed)
+        raise ValueError(
+            f"[tiles] cannot move a nest that is born streamed ({named}): its "
+            "birth holds no reconstruction reservation; run that nest "
+            "resident or remove its follow")
     from woof.ensemble.runtime_context import refuse_branch_on_host_state
     refuse_branch_on_host_state(store_ids)
     resident_domains = tuple(dc for dc in exp.domains if dc.grid_id not in store_ids)
@@ -5242,6 +5262,20 @@ def run_prepared_tree(
     def materialize_spawn(child_dc, parent_node, **kwargs):
         gid = int(child_dc.grid_id)
         if gid not in split_spawn_ids:
+            decision = cold_decisions.get(gid)
+            if decision is not None and decision.stream:
+                from woof.ingest.tiled_spawn import materialize_tiled_spawn
+                retired = early_steppers.pop(gid, None)
+                if retired is not None:
+                    # A re-arm: the retired nest's tiles and store go first.
+                    if not retired.tiled_run.closed:
+                        retired.tiled_run.close()
+                    streaming.release_outgoing_store(retired)
+                return materialize_tiled_spawn(
+                    child_dc, parent_node, static_fields=kwargs["static_fields"],
+                    preparer=kwargs["on_child_built"], blend_width=kwargs["blend_width"],
+                    trigger_receipt=kwargs["trigger_receipt"],
+                    vertical=kwargs["vertical"], decision=decision)
             from woof.ingest.nest_spawn_init import spawn_child_from_parent
             return spawn_child_from_parent(child_dc, parent_node, **kwargs)
         from woof.ingest.ranked_spawn import materialize_ranked_spawn
@@ -5258,7 +5292,7 @@ def run_prepared_tree(
     spawn_runner = runtime.build_prepared_tree_spawn_runner(
         exp, statics_corridor=inputs.statics_corridor, model=model,
         outdir=outdir, radiation_workspace=radiation_workspace,
-        child_materializer=materialize_spawn if split_spawn_ids else None)
+        child_materializer=materialize_spawn)
     runtime.publish_lifecycle_runners(
         model, spawn_runner=spawn_runner,
         relocation_runner=relocation_runner)
@@ -5807,10 +5841,18 @@ def run_prepared_tree(
             del prepared.ranked_birth
             return stream
         if decision is not None and getattr(decision, "stream", False):
-            raise RuntimeError(
-                f"d{int(grid_id):02d} was planned to stream, and a spawned nest "
-                "has no streamed-domain builder on the prepared tree route; give "
-                "the slot a smaller size_km or the card more room")
+            prepared = model._prepared_by_grid_id[grid_id]
+            bundle, decision = prepared.tiled_birth
+            bundle.scalars["elapsed_seconds"] = float(node.clock.elapsed_seconds)
+            stream = streaming.store_domain_builder(
+                bundle, clock=node.clock, node=node)(node.state, node.cfg.run, decision)
+            stream._state = node.state
+            node.state._streamed_domain = stream
+            setattr(node.state, streaming._STORE_ATTR, stream.store)
+            setattr(node.state, streaming.STREAMED_SCRATCH_ATTR, node.state._scratch)
+            early_steppers[grid_id] = stream
+            del prepared.tiled_birth
+            return stream
         return None
 
     def execute_leg(active_experiment):

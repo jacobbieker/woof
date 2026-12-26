@@ -2925,6 +2925,15 @@ The nest itself is still built resident: if the plan streams it, the run
 is refused by name (give it `tiles = { mode = "off" }` or `start_from =
 "analysis"`). Covered by CPU wiring tests; not yet run on a card.
 
+### Spawned nests that stream on one card (`[tiles]`)
+
+A nest born by a `spawn` trigger whose plan streams it was refused at birth. It is now built one tile window at a
+time from the live parent into host stores, with the same words as a resident birth and as resident steps after
+it. A restart from a checkpoint in which such a nest already exists is refused by name: resume before its birth, or
+run that nest resident. So are such a nest that moves (or sits under a moving nest) and an adaptive-step birth that needs a wider tile halo
+than planned. Land and physics state are prepared per window by the same code the split (multi-card)
+birth uses. Checked on CUDA on a synthetic two-domain case (Kessler, Noah, YSU, RRTM/Dudhia); not yet run on a real case or on Metal.
+
 ### Conditional nests (`[hex_nests]`): runs the look does not reach are refused
 
 `--nest-triggers` is now refused by name, before any card or member
