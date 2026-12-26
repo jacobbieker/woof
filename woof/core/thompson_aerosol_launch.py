@@ -280,8 +280,8 @@ def aerosol_kernel(module: str, func: str,
         # WOOF_THOMPSON_F32 (3.0.12): the unit's binary32 form ("<module>_f32").  Named
         # imports: the preparation package stages this module, and the classic router
         # (thompson_f32.install_launch_router) would pull the forecast executor into it.
-        # Not under the fork's rain-snow closure / lamc defines (extra): the binary32
-        # unit does not carry those tiers.
+        # Not under the fork's rain-snow closure / lamc / warm-rime (FQ26) defines
+        # (extra): the binary32 unit does not carry those tiers.
         from woof.core.thompson_f32 import aerosol_get_kernel, enabled
         if enabled():
             if deep:

@@ -630,7 +630,8 @@ branch (`thompson.cu`'s warm network, `thompson_classic.cu`, the generated
 `wrf_44` column, `thompson_fork.cu`, and `thompson_aerosol_warm.cu` with its
 shared header), so exact mode runs WRF's program unchanged
 (`tests/test_thompson_warm_rime_to_rain.py`). RCON (`mp_physics = 29`)
-carries the same branch and is not corrected.
+carries the same branch and is not corrected, and the regional adjoint's
+Thompson is compiled without the define (exact-mode arithmetic), as for FQ5.
 
 ### Ferrier-Aligo with advected rime (`mp_physics = 15`)
 
