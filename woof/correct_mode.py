@@ -111,7 +111,7 @@ MY1  WRF 4.6.1's MYNN (and every MYNN-EDMF before NCAR/MYNN-EDMF f3c9d9e,
      MY1 as uncorrected; GSD MYNN 4.1 (gsd_41) adds the flux with its sign
      and does not carry it.
 
-FQ1-FQ13 and FQ16-FQ23 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
+FQ1-FQ13, FQ16-FQ23, FQ28 and FQ29 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
 ``woof_quirk_corrections``): corrections of WRF 4.7.1 arithmetic that
 contradicts itself, each with its own key.  Like the findings above they are
 on in correct mode and off in exact mode (and in a strict WRF process).
@@ -241,6 +241,23 @@ FQ23 WRF-Chem's add_biogenics (bio_emiss_opt = 1, GUNTHER1) adds RADM2's
      CRIMECH-only block (:351-353), whose guard ``p_ket >=
      param_first_scalar`` RADM2 also passes.  The key adds it once
      (``bioemi_ket_added_once``, woof.core.chem_bioemi).
+FQ28 Noah-MP's dynamic VIC runoff (sf_surface_physics = 4, opt_run = 8,
+     DYNAMIC_VIC) passes the unassigned YD to RR1 (module_sf_noahmplsm.F:8263
+     and :8343, Noah-MP 848f54ad) on both branches where the inflow exceeds
+     the point infiltration capacity, and RR1's result picks the iteration.
+     The port keeps a quiet NaN there, which always takes iteration 3;
+     gfortran keeps a leftover stack word.  The key starts YD at
+     MIN(I_MAX - I_0, DP), the value the sibling branch sets before the same
+     call (``noahmp_dvic_defined_start``,
+     woof.core.noahmp_kernel_sources.DVIC_TEXT_CORRECTIONS).  The Noah-MP
+     v5.0 opt-in package's OB6 is the same correction.
+FQ29 In the same routine's iteration 3, RR2 (:8445) raises VIC's
+     infiltration-curve base 1 - (DP - R1)/(FMAX*DT) to BB+1 where the
+     inflow left after saturation excess exceeds the largest point
+     capacity: a negative base, a NaN from powf, and a NaN surface runoff.
+     The key floors the base at 0, the routine's own other branch (:8447)
+     (``noahmp_dvic_capacity_base_floor``).  The Noah-MP v5.0 opt-in
+     package's RP11 is the same correction.
 
 MY2  MYNN's vertical transport loses or makes column water on three of its
      four generations.  GSD MYNN 4.1 (bl_mynn_version gsd_41, the HRRR
@@ -655,6 +672,26 @@ CORRECTIONS: tuple[Correction, ...] = (
         carriers=(("bio_emiss_opt", (1,)),),
     ),
     Correction(
+        finding="FQ28",
+        keys=("noahmp_dvic_defined_start",),
+        summary=(
+            "Noah-MP's dynamic VIC runoff (opt_run = 8) starts the depth it "
+            "hands its first saturation-excess call at MIN(I_MAX - I_0, DP), "
+            "the value the sibling branch sets, where WRF reads an unassigned "
+            "local there and the port a quiet NaN"),
+        carriers=(("sf_surface_physics", (4,)),),
+    ),
+    Correction(
+        finding="FQ29",
+        keys=("noahmp_dvic_capacity_base_floor",),
+        summary=(
+            "Noah-MP's dynamic VIC runoff (opt_run = 8) floors its iteration-3 "
+            "infiltration-curve base at 0, the routine's own other branch, "
+            "where WRF raises a negative base to BB+1 and the column's surface "
+            "runoff turns NaN"),
+        carriers=(("sf_surface_physics", (4,)),),
+    ),
+    Correction(
         finding="MY2",
         keys=("mynn_column_mass",),
         summary=(
@@ -790,6 +827,10 @@ KEY_SCOPE: Mapping[str, tuple[str, tuple[int, ...]]] = {
     "nest_keeps_parent_ice": ("mp_physics", (1, 4)),
     # FQ23: the simple Guenther biogenics (bio_emiss_opt = 1, RADM2 sets).
     "bioemi_ket_added_once": ("bio_emiss_opt", (1,)),
+    # FQ28: Noah-MP's DYNAMIC_VIC (read under opt_run = 8, KEY_READ_WHEN).
+    "noahmp_dvic_defined_start": ("sf_surface_physics", (4,)),
+    # FQ29: Noah-MP's RR2, likewise.
+    "noahmp_dvic_capacity_base_floor": ("sf_surface_physics", (4,)),
     # MY2: the MYNN PBL, off wrf_461 (KEY_GENERATIONS).
     "mynn_column_mass": ("bl_pbl_physics", (5,)),
     # MY3: the tendency kernel of the wrf_461/gsd_41 MYNN unit.
@@ -927,9 +968,20 @@ def _nest_keeps_parent_ice_read(values: Mapping) -> bool:
     return bool(view.nested) and bool(view.moist)
 
 
+def _dvic_read(values: Mapping) -> bool:
+    """FQ28 and FQ29 are read where Noah-MP runs DYNAMIC_VIC: opt_run = 8."""
+    view = _FieldView(values)
+    try:
+        return int(view.opt_run) == 8
+    except (TypeError, ValueError):
+        return True
+
+
 #: Key -> predicate over the selection: a key read only where the predicate
 #: holds, inside its :data:`KEY_SCOPE` scheme.
 KEY_READ_WHEN = {"nest_keeps_parent_ice": _nest_keeps_parent_ice_read,
+                 "noahmp_dvic_defined_start": _dvic_read,
+                 "noahmp_dvic_capacity_base_floor": _dvic_read,
                  "diff_metrics_seam_slope": _diff_metrics_seam_read,
                  "pd_adv_west_courant": _pd_west_courant_read,
                  "eps_deng_w_factor": _eps_deng_read,
@@ -973,8 +1025,8 @@ SCOPE_SELECTORS: tuple[str, ...] = tuple(dict.fromkeys(
     + [selector for selector, _ in KEY_UNREAD.values()]
     # the aggregate radiation selection stands for ra_lw_physics = -1
     + ["ra_physics"]
-    # FQ12's, FQ13's, FQ16's and FQ17's read predicates (KEY_READ_WHEN)
-    + list(_SEAM_FIELDS) + ["multi_perturb", "pert_deng", "moist"]))
+    # FQ12's, FQ13's, FQ16's, FQ17's, FQ28's and FQ29's read predicates (KEY_READ_WHEN)
+    + list(_SEAM_FIELDS) + ["multi_perturb", "pert_deng", "moist", "opt_run"]))
 
 
 def launch_values(cfg) -> dict:

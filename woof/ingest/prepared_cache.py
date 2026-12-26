@@ -1310,6 +1310,10 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # The biogenic ket added once (FQ23): a step-time chem emission;
     # preparation never reads it.
     "run.bioemi_ket_added_once",
+    # DYNAMIC_VIC's defined YD start and floored RR2 base (FQ28, FQ29):
+    # step-time land-surface runoff; preparation never reads them.
+    "run.noahmp_dvic_defined_start",
+    "run.noahmp_dvic_capacity_base_floor",
     # cycling decides only what the first MYNN call keeps from the loaded
     # start; preparation computes nothing from it.
     "run.cycling",
