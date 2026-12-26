@@ -375,13 +375,20 @@ def test_the_band_gains_what_the_parent_drops(pair):
             np.testing.assert_allclose(flux["qvolg"] * 500.0, flux["qg"], rtol=0.15)
             np.testing.assert_allclose(flux["qvolh"] * 800.0, flux["qh"], rtol=0.15)
         if parent_mp in P3:                      # filled as half rime
-            np.testing.assert_allclose(flux["qir"], 0.5 * flux["qi"], rtol=0.3)
-            np.testing.assert_allclose(flux["qib"] * 400.0, flux["qir"], rtol=0.3)
+            for cat in ("", "2")[:1 + (parent_mp == 52)]:
+                assert flux["ni" + cat].max() > 0.0
+                np.testing.assert_allclose(flux["qir" + cat], 0.5 * flux["qi" + cat], rtol=0.3)
+                np.testing.assert_allclose(flux["qib" + cat] * 400.0, flux["qir" + cat], rtol=0.3)
+        if parent_mp == 53:                      # Z itself, not the (N Z)**0.5 of the state
+            per_mass = flux["qzi"] / flux["qi"] / (0.0171 ** 2 / NUMBER_PER_MASS[53]["qi"])
+            assert 0.5 < per_mass.min() and per_mass.max() < 10.0, (per_mass.min(), per_mass.max())
         if parent_mp in (10, 18) + P3:
             assert flux["qc"].max() > 0.0
 
     top, r = nest.k - 1, nest.band.parent_grid_ratio
     names = [n for n in dict.fromkeys(WATER + fields_of(parent_mp) + ("thp",)) if getattr(c, n, None) is not None]
+    if parent_mp == 53:                          # as much ice there as enters, of another Z per N
+        c.qi[top], c.ni[top], c.qzi[top] = 2e-6, 10.0, 5e-8
     old = {n: _host(getattr(c, n)) for n in names}
     exner = (_host(c.p[top]) / P0) ** RCP
     for _ in range(fall.ratio + 1):               # one too many adds nothing
@@ -643,6 +650,23 @@ def test_ice_in_the_top_level_falls_out_of_it(mp):
         # Against what fell, not against the column: one step moves < 1 %.
         lost = ((_column_water(c) + rain - before) / before)[inner] * amount / below
         assert np.abs(lost).max() < 0.05, (n, np.abs(lost).max())
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_p3s_fused_path_measures_the_same_fallout():
+    """``p3_backend = "fused"`` runs other launches: the same bits must fall."""
+    _skip_strict()
+    from dataclasses import replace
+    from woof.core.microphysics import apply as apply_microphysics
+    flux = {}
+    for backend in ("cuda", "fused"):
+        nest = falling_band(53, 53, carry_fallout=True)
+        apply_microphysics(nest.parent, replace(nest.pcfg, p3_backend=backend), float(nest.pcfg.dt))
+        flux[backend] = {n: _host(v) for n, v in nest.fall.flux.items()}
+    assert flux["fused"]["qi"].min() > 0.0
+    for n, v in flux["cuda"].items():
+        np.testing.assert_array_equal(flux["fused"][n], v, err_msg=n)
 
 
 @requires_gpu
