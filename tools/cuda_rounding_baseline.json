@@ -6563,11 +6563,7 @@
    },
    {
     "file": "woof/core/physics.py",
-<<<<<<< HEAD
-    "sha256": "73cb1807ab4c460909628aead39f49690e87b6eedc7e2bcb81bf2a0c827ff812"
-=======
-    "sha256": "a11b5becdf14a518f538cf1c52f93a5869dfd29d05c3e37f45dbdea064225186"
->>>>>>> origin/main
+    "sha256": "c9b6c677501b4e470fbf59cd6d71f821f5e1b7059f5112e7ca23fe9e8a0c8937"
    },
    {
     "file": "woof/core/physics_fast.py",
