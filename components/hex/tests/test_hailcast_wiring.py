@@ -275,7 +275,7 @@ def _species_run(monkeypatch, carried):
     row = hailcast.attach_mpas(d, SimpleNamespace(streams={}))
     d.when = datetime(2026, 12, 19, 12, 0, 18)
     d._update_convective()
-    return row, d.hailcast.arrays
+    return row, d.hex_hailcast.arrays
 
 
 def test_a_physics_free_run_folds_its_moisture_and_stays_on(monkeypatch):

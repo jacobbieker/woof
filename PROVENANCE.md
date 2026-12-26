@@ -196,14 +196,14 @@ bytes are outside the numerical oracle.
   `-ftz=true` to whatever the caller passed, at
   `cupy.cuda.compiler` line 667 (`options += ('-ftz=true',)`), after the
   caller's options, and NVRTC honours the last occurrence.
-  The inventory records 23 distinct caller-supplied option tuples, and 351
-  sites whose options are computed at run time, across the 550 compile sites
+  The inventory records 23 distinct caller-supplied option tuples, and 375
+  sites whose options are computed at run time, across the 586 compile sites
   in the shipped package, each listed here with a site that supplies it:
   - options computed at run time, not a literal tuple --
     `woof/ad/gfs_v17/analytical/rrtmgp_ad_fast.py::RrtmgpAnalyticalF32Twin.__init__#0`
-    (cp.RawModule), and 350 other site(s)
+    (cp.RawModule), and 374 other site(s)
   - no caller options -- `woof/backend/facade/_f64sum.py::_kernels#0`
-    (RawModule), and 103 other site(s)
+    (RawModule), and 117 other site(s)
   - `-std=c++17` -- `woof/core/acoustic_fusion.py::_module#0`
     (cp.RawModule), and 26 other site(s)
   - `--std=c++17` --
@@ -217,12 +217,12 @@ bytes are outside the numerical oracle.
     (cp.RawKernel), and 5 other site(s)
   - `-fmad=false` -- `woof/core/dycore.py::_couple_momentum_faces_kernel#0`
     (cp.ElementwiseKernel), and 4 other site(s)
-  - `--fmad=false` --
-    `woof/ad/regional/reference.py::LimiterFlips._observe#0` (cp.RawModule),
-    and 3 other site(s)
   - `-std=c++17` `--fmad=true` --
     `woof/ad/gfsv17_drag_photochem/photochem.py::_fast_f32_mod#0`
     (cp.RawModule), and 2 other site(s)
+  - `--fmad=false` --
+    `woof/ad/regional/reference.py::LimiterFlips._observe#0` (cp.RawModule),
+    and 1 other site(s)
   - `--std=c++14` --
     `woof/hex/ad/compiled/simplified_model.py::SimplifiedPhysicsRegionalModel.__init__#0`
     (cp.RawModule), and 1 other site(s)

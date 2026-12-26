@@ -101,6 +101,15 @@ def test_strict_reflectivity_of_schemes_wrf_gives_none_is_wrfs_zero(strict, mp):
     assert refl is state._refl and not refl.any()
 
 
+@pytest.mark.parametrize("mp", (11, 30, 95, 96))
+def test_an_exact_run_keeps_wrfs_zero_under_fast_numerics(monkeypatch, mp):
+    from woof import numerics, physics_repairs
+    from woof.core import moment_refl
+    monkeypatch.setattr(numerics, "strict_promised", lambda: False)
+    monkeypatch.setattr(physics_repairs, "exact_words", lambda: True)
+    assert not moment_refl.reflectivity(_State((3, 2, 2)), SimpleNamespace(mp_physics=mp)).any()
+
+
 def _chem(**overrides):
     values = dict(nx=12, ny=10, nz=6, dx=3000.0, dy=3000.0, ztop=12000.0, dt=18.0, run_seconds=60.0,
                   chem_sets="tracer_test")
@@ -110,13 +119,16 @@ def _chem(**overrides):
 
 @pytest.mark.parametrize("scheme", (3, 10))
 def test_strict_refuses_grelldrvct_where_wrf_chem_runs_the_schemes_own(strict, scheme):
-    with pytest.raises(ConfigurationRefused, match="strict numerics"):
+    with pytest.raises(ConfigurationRefused, match="not ported"):
         validate_chem_config(_chem(cu_physics=scheme))
     validate_chem_config(_chem(cu_physics=scheme, chem_conv_tr=0))
 
 
-def test_strict_keeps_grelldrvct_where_wrf_chem_runs_it(strict):
-    validate_chem_config(_chem(cu_physics=1))
+def test_strict_refuses_grelldrvct_where_wrf_chem_stops(strict):
+    """Fork: WRF-Chem 4.8.1 stops a run with chem_conv_tr = 1 and no Grell scheme (chem/chemics_init.F:406)."""
+    with pytest.raises(ConfigurationRefused, match="requires cu_diag=1"):
+        validate_chem_config(_chem(cu_physics=1))
+    validate_chem_config(_chem(cu_physics=1, chem_conv_tr=0))
 
 
 @pytest.mark.parametrize("scheme", (3, 10))

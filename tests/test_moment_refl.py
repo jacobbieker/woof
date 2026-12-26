@@ -124,7 +124,8 @@ def test_whole_steps_write_the_radar_and_hail_fields(scheme):
         pytest.skip("the 643 MiB hail-aware Thompson table is not staged")
     dycore.step(state, cfg, refl_10cm_due=True)
     dbz = consume_refl_10cm(state)
-    assert bool(cp.isfinite(dbz).all()) and -37 < float(dbz.min())  # P3's own floor is -36.99
+    floor = -60 if scheme == 56 else -36.99  # NTU's own floor in WRF 4.8.1, and P3's
+    assert bool(cp.isfinite(dbz).all()) and floor - .01 < float(dbz.min())
     assert 10 < float(dbz.max()) < 90
     if scheme not in (30, 95, 96):
         largest = float(state.scratch((cfg.ny, cfg.nx), "hail_max2d").max())

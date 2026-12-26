@@ -5396,7 +5396,6 @@ tests/test_woof_settings_in_data_tables.py
 tests/test_hex_renderer_map_work.py
 # 1.2.10: `woof go` on a machine with no geography (prevents a first forecast stopping until a second command is run by
 # hand, and a check or a dry run that downloads).
-tests/test_go_fetches_its_geography.py
 tests/test_hex_offsets_64bit.py
 tests/test_column_offsets_64bit.py
 # Host tests that were on no list until 23 Dec 2026 (found by tests/test_every_test_file_is_listed.py); each was run

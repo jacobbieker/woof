@@ -1175,6 +1175,23 @@ tags and writes release notes; PyPI gets the newest `metal-woof` tag once a day
 
 ## Corrections, exact mode and determinism
 
+### Which repairs a run takes
+
+Upstream WOOF 1.2.12 added about 70 repairs of WRF's and MPAS's physics, starts
+and boundaries, and switches most of them by the numerics mode alone. In this
+fork the physics mode decides first:
+
+| Physics mode | Numerics | Upstream's repairs | The fork's correction keys |
+|---|---|---|---|
+| correct (default) | fast (default) | on | on |
+| correct | strict | off: the original words, as upstream has it | on |
+| exact | fast or strict | off | off |
+
+The mode covers the preparation as well as the forecast. An exact forecast
+refuses a start made in correct mode and prints the command that remakes it
+(`woof hex init --physics-mode exact` on the hex route). A resumed run says
+which corrections differ from the ones its checkpoint was written with.
+
 ### Corrections of WRF/MPAS quirks, on by default (correct mode)
 
 Each key changes only the arithmetic it names, where its scheme runs.

@@ -77,12 +77,13 @@ def _level(cp, mp, k, field, rho, celsius, massi, weights):
 def reflectivity(state, cfg):
     """Fill and return the state's ``refl_10cm`` (dBZ) from its present fields.
 
-    Under strict numerics the field is WRF's: WRF's microphysics driver hands
+    Under strict numerics and in an exact run the field is WRF's: WRF's microphysics driver hands
     CAMMGMPSCHEME, ETAMPNEW, MADWRF_MP and FAST_KHAIN_LYNN_SHPUND no REFL_10CM
     (module_microphysics_driver.F), so it keeps its initial zeros.
     """
     from woof.numerics import strict_promised
-    if strict_promised():
+    from woof.physics_repairs import exact_words
+    if strict_promised() or exact_words():
         refl = state.scratch(tuple(state.p.shape), "refl_10cm")
         refl.fill(0)
         return refl

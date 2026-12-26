@@ -403,6 +403,10 @@ def production_units(root) -> list[Unit]:
             if not is_strict():
                 define = "GPUWM_DENG_FAST" if name == "deng" else "GPUWM_MSKF_FAST"
                 prefix.append(("<" + define + ">", "#define " + define + " 1\n"))
+        if name == "deng":
+            from woof.correct_mode import matched_text
+            if not matched_text():
+                prefix.append(("<DENG_TABLE_GOES_ON>", "#define DENG_TABLE_GOES_ON 1\n"))
         pieces = _noah_rain_pieces(name, prefix + pre + extra + unit_piece(name))
         unit = _segmented(f"kernels:{name}", pieces, K.module_options(name))
         if unit.source != K.module_source(name, kernel_dir=kdir):
