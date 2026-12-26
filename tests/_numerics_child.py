@@ -94,6 +94,29 @@ print("SUMMARY ran=%d failed=%d skipped=%d" % (ran, failed, skipped), flush=True
 '''
 
 
+def skip_fast_under_exact(numerics="fast"):
+    """GPUWM_WRF_EXACT=1 forces strict, so a fast case cannot be asked for under it."""
+    if numerics == "fast" and "1" in (os.environ.get("GPUWM_WRF_EXACT"), os.environ.get("WOOF_WRF_EXACT")):
+        pytest.skip("GPUWM_WRF_EXACT=1 is strict numerics")
+
+
+def modes():
+    """The modes a two-mode test compares: strict alone under GPUWM_WRF_EXACT=1."""
+    exact = "1" in (os.environ.get("GPUWM_WRF_EXACT"), os.environ.get("WOOF_WRF_EXACT"))
+    return ("strict",) if exact else ("fast", "strict")
+
+
+def select(numerics):
+    """For a test's own child, after it has imported the test module (conftest pins strict there) and before
+    its first compile: select the mode and prove it from inside."""
+    os.environ["GPUWM_NUMERICS"] = os.environ["WOOF_NUMERICS"] = os.environ["WOOF_HEX_NUMERICS"] = numerics
+    from woof import numerics as woof_numerics
+    assert woof_numerics.mode() == numerics, woof_numerics.mode()
+    from woof.hex import numerics as hex_numerics
+    hex_numerics.set_mode(numerics, source="tests/_numerics_child.select")
+    assert hex_numerics.mode() == numerics, hex_numerics.mode()
+
+
 def run(test_file, names, numerics, exact, *, env=None, unset=(), timeout=1800):
     """Run ``names`` from ``test_file`` in a child under ``numerics``/``exact``, without the variables ``unset``
     names (the ones conftest sets for the battery)."""

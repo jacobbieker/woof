@@ -37,6 +37,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
+import _numerics_child
 import pytest
 
 from conftest import requires_gpu
@@ -171,6 +172,8 @@ _CHILD = r"""
 import json, sys
 sys.path.insert(0, sys.argv[1])
 from test_var_o6 import run_tier, words
+from _numerics_child import select
+select(sys.argv[2])
 r, x = run_tier("production")
 print("RESULT " + json.dumps({"digest": words(r, x), "j": [v.hex() for v in r.j], "it": r.iterations,
                               "j_final": r.j_final}))
@@ -181,15 +184,15 @@ print("RESULT " + json.dumps({"digest": words(r, x), "j": [v.hex() for v in r.j]
 def test_o6_production_tier_fast_strict_and_across_backends():
     _dir()
     got = {}
-    for mode in ("fast", "strict"):
+    for mode in _numerics_child.modes():
         env = dict(os.environ, GPUWM_NUMERICS=mode)
-        proc = subprocess.run([sys.executable, "-c", _CHILD, str(Path(__file__).parent)], env=env,
+        proc = subprocess.run([sys.executable, "-c", _CHILD, str(Path(__file__).parent), mode], env=env,
                               capture_output=True, text=True, timeout=3600, cwd=REPO)
         assert proc.returncode == 0, proc.stderr[-4000:]
         line = [s for s in proc.stdout.splitlines() if s.startswith("RESULT ")][-1]
         got[mode] = json.loads(line[len("RESULT "):])
     o6, _ = _oracle_lines()
-    assert got["fast"]["j"] == got["strict"]["j"]
+    assert all(g["j"] == got["strict"]["j"] for g in got.values())
     assert got["strict"]["it"] == o6["iterations"]
     assert abs(got["strict"]["j_final"] - _d(o6["j_final"])) <= 1e-6 * _d(o6["j_final"])
-    assert got["fast"]["digest"] == got["strict"]["digest"] == PRODUCTION_O6_DIGEST, got["strict"]["digest"]
+    assert {g["digest"] for g in got.values()} == {PRODUCTION_O6_DIGEST}, got["strict"]["digest"]

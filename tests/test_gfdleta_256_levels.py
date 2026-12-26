@@ -33,6 +33,7 @@ from datetime import datetime
 from pathlib import Path
 
 import numpy as np
+import _numerics_child
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -407,6 +408,11 @@ def test_a_256_layer_column_is_stock_wrf_word_for_word_in_strict_numerics():
     misses = [x for x in result['outputs'] if x[3] != x[4]]
     assert not misses, (len(misses), [(a, c, l, f'{g:08X}', f'{w:08X}') for a, c, l, g, w in misses[:12]])
     assert len(result['outputs']) == NCOL * (4 * DEEP + 15)
+
+
+@gpu
+def test_a_256_layer_column_in_fast_numerics_is_finite_and_near_wrf():
+    _numerics_child.run(__file__, ["test_a_256_layer_column_in_the_running_numerics_is_finite_and_near_wrf"], "fast", "0")
 
 
 @gpu
