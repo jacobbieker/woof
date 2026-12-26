@@ -238,7 +238,8 @@ def validate_layout(inputs: dict, outputs: dict) -> tuple[int, int]:
 def launch_mskf(inputs: dict, outputs: dict, *, dx: float, dt: float,
                 cudt_minutes: float, phase: MskfPhase, aercu_opt: int = 0,
                 aercu_fct: float = 1.0, kf_edrates: int = 1,
-                aerocu=None, rain_floor: bool = False) -> int:
+                aerocu=None, rain_floor: bool = False,
+                closed_heat: bool = False) -> int:
     """One MSKF_CPS call over every column, writing ``outputs`` in place.
 
     ``inputs``: INPUT_3D (nz, ny, nx) and INPUT_2D (ny, nx) float32 device
@@ -252,6 +253,8 @@ def launch_mskf(inputs: dict, outputs: dict, *, dx: float, dt: float,
     RunConfig.kf_capped_downdraft_rain_floor (FQ11); the default is WRF's
     arithmetic.  ``dx`` is one number or a float32 device array, one per
     column (RunConfig.cumulus_cell_dx).
+    ``closed_heat`` is ``RunConfig.kf_closed_heat``
+    (kernels/kf_closed_heat.cuh); False is WRF's scheme.
     """
     import cupy as cp
 
@@ -282,6 +285,9 @@ def launch_mskf(inputs: dict, outputs: dict, *, dx: float, dt: float,
         defines += CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES
     dx_arg, cell_dx = dx_argument(dx, ncol)
     defines += cell_dx
+    if closed_heat:
+        from woof.core.kf import KF_CLOSED_HEAT
+        defines = defines + (KF_CLOSED_HEAT,)
     defines = defines + mskf_level_defines(inputs["t"].shape[0])
     kernel = get_kernel("mskf", "mskf_column", defines)
     from woof.numerics import is_strict

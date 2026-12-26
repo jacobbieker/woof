@@ -26,12 +26,12 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
-from functools import lru_cache
 
 import numpy as np
 
 from woof.core.kernels import get_kernel, get_kernel_int_defines
 from woof.core.state import DTYPE
+from woof.core.device_cache import module_cache
 
 
 # ---------------------------------------------------------------------------
@@ -209,7 +209,7 @@ def hail_variant_tag(rain_snow_closure: bool, lamc_updated_rc: bool,
             + ",THOMPSON_WARM_RIME_TO_RAIN=1" * bool(warm_rime_to_rain) + "]")
 
 
-@lru_cache(maxsize=None)
+@module_cache(maxsize=None)
 def _hail_module(name: str, rain_snow_closure: bool = False,
                  lamc_updated_rc: bool = False,
                  deep: tuple[tuple[str, int], ...] = (),
@@ -261,6 +261,12 @@ def aerosol_kernel(module: str, func: str,
     closure = _RAIN_SNOW_CLOSURE.get() and module in CLOSURE_MODULES
     lamc = _LAMC_UPDATED_RC.get() and module in LAMC_MODULES
     rime = _WARM_RIME_TO_RAIN.get() and module in WARM_RIME_MODULES
+    if closure or lamc or rime or _HAIL_AWARE.get() or _ACTIVE_VERSION.get() == "wrf_39_noaa":
+        # On the default path the unit carries the replayed graph's step words (thompson_f32.GRAPH_STEP_DEFINE);
+        # strict numerics compiles the text it always has.
+        from woof.core.thompson_f32 import GRAPH_STEP_DEFINE, enabled
+        if enabled():
+            deep += (GRAPH_STEP_DEFINE,)
     if _HAIL_AWARE.get():
         # One cache key per variant: always the positional arguments (the
         # FQ26 flag a fifth only when on, so every earlier key is unchanged).

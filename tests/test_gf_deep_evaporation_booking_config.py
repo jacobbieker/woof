@@ -2,6 +2,10 @@
 
 The arithmetic is graded on the GF oracle columns in
 tests/test_gf_deep_evaporation_booking_gpu.py.
+
+gf_closed_column (finding GF1, on by default) books the same evaporation, so
+this key is read only where that one is off, and only by WRF 4.6.1's scheme
+(cu_gf_version = "wrf_461"): GFL books it itself.  The runs here select both.
 """
 from __future__ import annotations
 
@@ -28,7 +32,8 @@ def _cfg(**kw):
 
 
 def _gf(**kw):
-    return _cfg(cu_physics=3, bl_pbl_physics=1, sf_sfclay_physics=1, cudt_minutes=0.0, **kw)
+    return _cfg(**{**dict(cu_physics=3, bl_pbl_physics=1, sf_sfclay_physics=1, cudt_minutes=0.0,
+                          cu_gf_version="wrf_461", gf_closed_column=False), **kw})
 
 
 def test_default_follows_the_physics_mode():
@@ -44,6 +49,23 @@ def test_read_with_grell_freitas_only():
     other = validate_run_config(_cfg(cu_physics=16, bl_pbl_physics=1, sf_sfclay_physics=1, cudt_minutes=0.0,
                                      gf_deep_rain_evaporation_booking=True))
     assert not run_reads(other, "gf_deep_rain_evaporation_booking")
+
+
+def test_not_read_by_the_generation_that_books_it():
+    cfg = validate_run_config(_gf(gf_deep_rain_evaporation_booking=True, cu_gf_version="gfl_873b414"))
+    assert not run_reads(cfg, "gf_deep_rain_evaporation_booking")
+    assert "FQ1" not in correct_mode.uncorrected(cfg)
+
+
+def test_not_read_beside_the_closed_column(monkeypatch):
+    # Strict numerics, this suite's own, keeps WRF's column: the key is read there.
+    cfg = validate_run_config(_gf(gf_deep_rain_evaporation_booking=True, gf_closed_column=True))
+    monkeypatch.setattr(correct_mode, "matched_text", lambda: True)
+    assert run_reads(cfg, "gf_deep_rain_evaporation_booking")
+    monkeypatch.setattr(correct_mode, "matched_text", lambda: False)
+    assert not run_reads(cfg, "gf_deep_rain_evaporation_booking")
+    assert correct_mode.key_in_scope("gf_closed_column", correct_mode.launch_values(cfg))
+    assert "FQ1" not in correct_mode.uncorrected(cfg)
 
 
 @pytest.mark.parametrize("bad", [1, "true", None])
@@ -71,7 +93,7 @@ def test_specialised_kernel_source_carries_the_define():
     from woof.core.spp_kernel_sources import specialized_source
     source = specialized_source("gf", capacity=48, defines=(("GF_DEEP_EVAP_BOOKING", 1),))
     assert "#define GF_DEEP_EVAP_BOOKING 1" in source
-    assert "#if GF_DEEP_EVAP_BOOKING" in source and "#define GF_KMAX 48" in source
+    assert "|| GF_DEEP_EVAP_BOOKING" in source and "#define GF_KMAX 48" in source
     with pytest.raises(ValueError):
         specialized_source("gf", defines=(("GF_DEEP_EVAP_BOOKING", 2),))
 
@@ -125,12 +147,16 @@ def _tree(tmp_path, **tables):
             for d in load_experiment(path).domains]
 
 
-def test_experiment_shared_value_reaches_only_grell_freitas_domains(tmp_path):
+def test_experiment_shared_value_reaches_only_grell_freitas_domains(tmp_path, monkeypatch):
+    monkeypatch.setattr(correct_mode, "matched_text", lambda: False)
     on = "gf_deep_rain_evaporation_booking = true\n"
     off = "gf_deep_rain_evaporation_booking = false\n"
-    assert _tree(tmp_path, shared=on, root="cu_physics = 3\n") == [(3, True), (0, False)]
-    assert _tree(tmp_path, root="cu_physics = 3\n" + on) == [(3, True), (0, False)]
-    assert _tree(tmp_path, shared=off, root="cu_physics = 3\n") == [(3, False), (0, False)]
+    # gf_closed_column, on by default, books the evaporation instead
+    assert _tree(tmp_path, shared=on, root="cu_physics = 3\n") == [(3, False), (0, False)]
+    own = 'gf_closed_column = false\ncu_gf_version = "wrf_461"\n'
+    assert _tree(tmp_path, shared=own + on, root="cu_physics = 3\n") == [(3, True), (0, False)]
+    assert _tree(tmp_path, shared=own, root="cu_physics = 3\n" + on) == [(3, True), (0, False)]
+    assert _tree(tmp_path, shared=own + off, root="cu_physics = 3\n") == [(3, False), (0, False)]
     # without a Grell-Freitas domain nothing reads it
     assert _tree(tmp_path, shared=on) == [(0, False), (0, False)]
     assert _tree(tmp_path, shared=on, root="cu_physics = 5\n") == [(5, False), (0, False)]

@@ -224,7 +224,8 @@ def _keep_upper(obs, lo: float, hi: float):
     cls = type(obs)
     if cls is UpperAirObsSet:
         return UpperAirObsSet(obs.family, obs.lat_deg[keep], obs.lon_deg[keep], obs.p_pa[keep], obs.var_name[keep],
-                              obs.obs_val[keep], obs.sigma[keep], weight=obs.weight), n_drop
+                              obs.obs_val[keep], obs.sigma[keep], weight=obs.weight,
+                              report_id=None if obs.report_id is None else obs.report_id[keep]), n_drop
     return SatWindObsSet(obs.lat_deg[keep], obs.lon_deg[keep], obs.p_pa[keep], obs.var_name[keep], obs.obs_val[keep],
                          obs.sigma[keep], weight=obs.weight), n_drop
 
@@ -253,7 +254,7 @@ def load_slots(obs_dir, tables: GridTables, t0_epoch: float, slot_s: float, n_sl
     by_rank, summary = load_and_partition_train_obs_for_8gpu(
         Path(obs_dir), None, [layout], float(t0_epoch), steps, true_obs_time=True, dt_s=float(slot_s),
         window_minutes=window_min, calibrate_upper_errors=calibrate_upper_errors,
-        cell_lat_lon_deg=(tables.lat_cells, tables.lon_cells), withheld=withheld)
+        cell_lat_lon_deg=(tables.lat_cells, tables.lon_cells), withheld=withheld, specific_humidity=True)
     # Surface humidity is read only by a model with a near-surface humidity field (none in this table yet).
     has_qv_sfc = any(k in ("2m_specific_humidity",) for k in tables.schema.surface_keys)
     out: Dict[int, SlotObs] = {}
@@ -296,11 +297,11 @@ class SlotOperator:
                  sfc_height_difference_max_m: float = SFC_HEIGHT_DIFFERENCE_MAX_M):
         self.step = slot.upper.step
         self.upper = GlobalObsOperator(tables.mesh_xyz, bg_fields["upper"], slot.upper, huber_delta=huber_delta,
-                                       k_nn=k_nn, gross_wind_ms=gross_wind_ms)
+                                       k_nn=k_nn, gross_wind_ms=gross_wind_ms, specific_humidity=True)
         self.sfc = None
         if slot.sfc.sfc is not None and bg_fields.get("sfc"):
             self.sfc = GlobalObsOperator(tables.mesh_xyz, bg_fields["sfc"], slot.sfc, huber_delta=huber_delta,
-                                         k_nn=k_nn, gross_wind_ms=gross_wind_ms)
+                                         k_nn=k_nn, gross_wind_ms=gross_wind_ms, specific_humidity=True)
         self.sfc_height_left_out = 0
         if self.sfc is not None and "global_sfc" in self.sfc.ops:
             o = self.sfc.ops["global_sfc"]

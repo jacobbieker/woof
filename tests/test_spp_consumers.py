@@ -237,7 +237,18 @@ def test_spp_specializations_leave_default_compiler_sources_frozen():
             # RE-PINNED at the 1.2.4 sync: upstream's gf.cu source plus the fork's
             # opt-in GF_DEEP_EVAP_BOOKING arm (0 by default), default compiled
             # program unchanged.  Previously 02fb1d6b.
-            "gf": "74ca178f6604bb1070f9aaecdb7cf989910026d92881b745dc72cba42e097660",
+            # RE-PINNED for 3.0.13, default compiled program unchanged:
+            # 9d4064b193 restores gf.cu's GPUWM_WRF_EXACT-only normalizer arm
+            # (glibc tgammaf, as gfortran runs WRF 4.6.1) and rewords the header
+            # comment; the default #else arm is the retained code (default A071
+            # history byte-identical before and after). Previously 70411140.
+            # RE-PINNED for 3.0.20: the GF_CLOSED_BUDGET arms (correct-mode GF1), off in the
+            # default string.  Was c3ef8af8.
+            # RE-PINNED for 3.0.20: its level searches end by their own condition, the same answer
+            # (tools/kernel_lane_exits.py), and a GF_CLOSED_BUDGET arm, off here.  Was ad511c28.
+            # RE-PINNED for 3.1: the closure's vapour as the layer gets it, under GF_CLOSED_BUDGET, off here.  Was cde194bc.
+            # Re-pinned at the upstream WOOF 1.2.13 merge: the text carries both sides' edits.
+            "gf": "a9c6d6b1211797585251a844335ddb9149bf246e1a0df1289b7d72a7ecc087d6",
             # Accepted staging adds source-selected GSD41 entry points.
             # This pins the actual default compiler string and checks that
             # constructing an SPP specialization leaves that string intact.
@@ -272,7 +283,9 @@ def test_spp_specializations_leave_default_compiler_sources_frozen():
             # default string (the PTX receipt is named in test_mp8_frozen).  Was 1c66fd27.
             # RE-PINNED for 3.0.18: correct-mode MY3 is under MYNN_FILL_HEAT_ONCE only, off in the
             # default string (the PTX receipt is named in test_mp8_frozen).  Was fcd2342f.
-            "mynn_pbl": 'be6497c7a130b11789f9e13edcf089cc13d40eff485dd52241598011ab3f8337',
+            # RE-PINNED for 3.0.20: its level searches end by their own condition, the same answer
+            # (tools/kernel_lane_exits.py).  Was be6497c7.
+            "mynn_pbl": '15b496fb49eedb453df28e0cb0b178a5d08b6acc1c03fbf36c6d8317bc02bd14',
             # Match test_mp8_frozen's accepted staging source: selectable
             # GSL WRF 3.9 stability solver plus explicitly rounded ordinary
             # mynn_table interpolation. The SPP construction remains inert
@@ -298,10 +311,10 @@ def test_spp_specializations_leave_default_compiler_sources_frozen():
             # With pbl3d_opt's anisotropic branch, compiled in only under MYNN_SFCLAY_ANISO.
             # RE-PINNED at the 1.2.10 sync: that branch takes psi_tab;
             # synchronized with test_mp8_frozen.  Previously 5025653f.
-            # RE-PINNED for physics_cell_dx: dx may be one value per column under
-            # PHYSICS_CELL_DX; without it the GPU instructions are the previous
-            # ones (sm_100, sm_120).  Previously 6cedc976.
-            "mynn_surface": "82cf4e59e1f43ef6517e5c519d543fd8c2fa90c402d30d091c218299562ca968"}
+            # RE-PINNED, default compiled program unchanged: MYNN_SFCLAY_DX2D (off
+            # by default) reads one spacing per column. Previously 4675ce1b.
+            # Re-pinned at the upstream WOOF 1.2.13 merge: the text carries both sides' edits.
+            "mynn_surface": "83c5536d36d375a68be7c44e3508b761a004b2eb71b2ce33ff20a8e93e3ecc48"}
     for name, pin in pins.items():
         baseline = module_source(name)
         assert hashlib.sha256(baseline.encode()).hexdigest() == pin

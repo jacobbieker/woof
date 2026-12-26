@@ -158,13 +158,14 @@ MOVED = {
     "mynn_sfclay_variant": (dict(mynn_sfclay_variant="gsl_wrf39"),
                             {"mynn_sfclay_variant"}),
     # Correct-mode FQ1 (on by default): echoed only where Grell-Freitas
-    # reads it, so moving it means running Grell-Freitas (here under YSU,
-    # whose generation and FQ2 correction are bound too).
+    # reads it, which is where gf_closed_column is off, so moving it means
+    # running Grell-Freitas without that one (here under YSU, whose generation
+    # and FQ2 correction are bound too, with WB4's dry-mass factor).
     "gf_deep_rain_evaporation_booking": (
         dict(cu_physics=3, bl_pbl_physics=1, sf_sfclay_physics=1,
-             cudt_minutes=0.0, moist=True),
-        {"gf_deep_rain_evaporation_booking", "cu_gf_version", "ysu_version",
-         "ysu_surface_heat_exner"}),
+             cudt_minutes=0.0, moist=True, cu_gf_version="wrf_461", gf_closed_column=False),
+        {"gf_deep_rain_evaporation_booking", "ysu_version",
+         "ysu_surface_heat_exner", "cumulus_dry_mass_coupling"}),
     "ysu_surface_heat_exner": (
         dict(bl_pbl_physics=1, sf_sfclay_physics=1, ysu_surface_heat_exner=True),
         {"ysu_surface_heat_exner", "ysu_version"}),
@@ -216,7 +217,8 @@ MOVED = {
     # a header without it ran it on there and the echo carries it off.
     "kf_capped_downdraft_rain_floor": (
         dict(cu_physics=1, moist=True, kf_capped_downdraft_rain_floor=False),
-        {"kf_capped_downdraft_rain_floor"}),
+        {"kf_capped_downdraft_rain_floor", "cumulus_dry_mass_coupling",
+         "cumulus_rain_ends_with_hold", "kf_closed_heat"}),
     # Correct-mode FQ12 (on by default): echoed where the mixing package
     # runs under diff_opt 1 or 2 on a periodic axis.
     "diff_metrics_seam_slope": (
@@ -393,11 +395,15 @@ DEFAULT_OFF = frozenset({
     # 2.9.10: WRF's ghg_input at the engine's fixed gases (0), absent as in
     # a header written before the key (checkpoint_identity).
     "ghg_input",
+    # 3.0.20: WRF's cloud overlap at the one every earlier run drew.
+    "cldovrlp", "idcor",
     "rain_mix6_off",
     # Theta relaxed on inflow cells only (experimental): off is absent.
     "relax_theta_inflow_only",
-    # The isobaric ground floor (experimental), off as in every earlier header.
+    # The isobaric ground floor at its default is absent, as in every earlier header.
     "vinterp_ground_floor",
+    # The outflow edge at its default ("model") is absent; "forcing" binds.
+    "lbc_outflow",
     # 3.0.2: the boundary hydrometeor envelope at 25 km, the constant every
     # earlier run served with, is absent as in a header written before the
     # key (checkpoint_identity).
@@ -620,6 +626,19 @@ DEFAULT_OFF = frozenset({
     # WRF 4.8.1's RUC generation (P12), absent unless sf_surface_physics = 3
     # reads it.
     "ruc_generation",
+    # 3.0.20: WB4's second key, read by the cumulus schemes it scales.
+    "cumulus_dry_mass_coupling",
+    "cumulus_rain_ends_with_hold",
+    # 3.0.20 GF1 (Grell-Freitas column): read by Grell-Freitas only, so absent here.
+    "gf_closed_column",
+    # 3.0.20 TK1: read by the original Tiedtke only, so absent here.
+    "tiedtke_closed_budget",
+    "kf_closed_heat",
+    # 3.0.20: read by the Arakawa-Schubert and shallow schemes only, so absent here.
+    "sas_closed_budget",
+    "nscv_closed_budget",
+    "shallow_dry_mass_coupling",
+    "uwshcu_surface_rain",
     # 2.9.7 tc/nest: the nest accumulation archive is echoed only on a nested
     # domain with the archive on (restart._drop_inert_nest_archive); this
     # fixture is not nested, so it is absent, as in a 2.9.6 header.
@@ -1006,7 +1025,9 @@ def test_chemistry_off_emitted_config_bytes_match_recovery_staging(
     # bind under the moist case's Thompson; off is every earlier header's ring.
     # ... and before the Thompson rain-snow collection closure (FQ5), which
     # binds there too; off is what every earlier header ran.
-    cfg = RunConfig(**{"terrain_clock": "measured",
+    # ... and before 3.0.20 opened the model top by default.
+    cfg = RunConfig(**{"top_lid": True,
+                       "terrain_clock": "measured",
                        "solar_generation": "wrf_461",
                        "hydrometeor_handover_numbers": False,
                        "thompson_rain_snow_closure": False,

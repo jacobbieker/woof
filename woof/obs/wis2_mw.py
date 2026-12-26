@@ -229,7 +229,8 @@ def register_cli(wis2_sub) -> None:
     p = wis2_sub.add_parser("radiances", help="read AMSU-A, MHS and ATMS footprints in a window and box to .npz")
     p.add_argument("--start", required=True, help="window start, ISO 8601 UTC")
     p.add_argument("--end", required=True, help="window end, ISO 8601 UTC")
-    p.add_argument("--bbox", required=True, nargs=4, type=float, metavar=("SOUTH", "NORTH", "WEST", "EAST"))
+    p.add_argument("--bbox", required=True, nargs=4, type=float, metavar=("SOUTH", "NORTH", "WEST", "EAST"),
+                   help="the box to read, in degrees")
     p.add_argument("--instruments", default=",".join(INSTRUMENTS), help=f"comma list of {', '.join(INSTRUMENTS)}")
     p.add_argument("--out", required=True, help="directory for <instrument>.npz and receipt.json")
     p.add_argument("--snapshot", help="read this Icechunk snapshot id instead of main's head")

@@ -276,13 +276,30 @@ FROZEN_COMMIT_ORIGINAL = "789f61181fb0b198ace10775f3ea184eb5e786a3"
 #: PHYSICS.md "Correction: thompson_warm_rime_to_rain").  Lines after the
 #: block moved by 11 (THOMPSON_CU_LITERAL_SITES).  Previously 0eab875d/
 #: 1bcf40d8 (430278 chars).
+#: the ice fallout keeps the number the sources capped (999 per litre; 499 in
+#: the WRF 3.9 fork) and takes the fall speed from it, as WRF does (:3036-3055,
+#: :3669-3673), instead of applying the 300 micron bound again.  Reading:
+#: tests/test_thompson_mp8_cold_cloud.py, the default against WRF's words on
+#: heavy cloud that freezes at -38 C: ice reaching the ground in one 18 s step
+#: -17.1 percent before, below 1e-5 now (WRF 3.9: -34.6 percent before).
+#: Previously cad801b7/90c66834 (428431 chars).
+#: the final freezing gives the ice the droplets of the cloud that is there, at
+#: most 100 per cm3 and none smaller than 1 micron on average (WRF bounds them
+#: so at :2985-3003), instead of 100 per cm3 for a rounding remainder of cloud.
+#: In thompson_aerosol_sed.cu only the comment that recorded this moved.
+#: Reading: tests/test_thompson_mp8_cold_cloud.py.  Previously
+#: fcbd9f24/9cfd2ea7 (430387 chars).
+#: Then (22 Dec 2026) the words of strict numerics came back beside them, behind THOMPSON_STRICT_ICE_FALL: strict text as
+#: before 3.0.20 token for token, default text unchanged (test_strict_numerics_keeps_every_word_it_had).
 THOMPSON_CU_SHA256 = (
-    '1d9a02a2b513a1cb1d34a29c69518a714d5be878d1fb149c16ab9918b791d261')
+    # Re-pinned at the upstream WOOF 1.2.13 merge: the text carries both sides' edits.
+    'ad8ba4536154019c9764fb75361848a80b69ead72562c7fdcde357a3d00aefae')
 #: sha256 of ``_preamble() + thompson.cu`` -- the exact string nvrtc sees.
 #: THIS is the mp=8 numerics guarantee.
 THOMPSON_COMPILED_SOURCE_SHA256 = (
-    '577aa4b7b8a797dd989b011c14cb5554276f4b157db3486f5c4d5506a7521385')
-THOMPSON_COMPILED_SOURCE_LEN = 430862
+    # Re-pinned at the upstream WOOF 1.2.13 merge: the text carries both sides' edits.
+    'b9dd3fb68ea08d52402b1ee08c249d0308a0684145ccc216be7181bb6cd225b0')
+THOMPSON_COMPILED_SOURCE_LEN = 434492
 
 COMMON_CUH_SHA256 = (
     "c78b17cb02ef67a2ad24d19e06e1129d7d5bcda74b972b38470fd33a6e58ff43")
@@ -339,6 +356,14 @@ CUDA_DEFINES_PIN = {
 #: (the launch inventory below is unchanged) and no answer moved:
 #: tests/test_deep_columns_gpu.py reads the same words through either
 #: capacity.  __all__ is unchanged.  Previously 9474f118.
+#: RE-FROZEN 2026-12-22: every fall can be handed each layer's own dry air
+#: (the two launches of thompson_fall.cu), so that the ground gets what the
+#: layers lose; this one moves the fast default's answer.  Strict, WRF-exact
+#: and WOOF_THOMPSON_CLOSED=0 make the launches they made before.  The
+#: reading is tools/thompson_real_column_parity/fall_mass_check.py: 0.055 per
+#: cent of the rain lost in a step of 18 s before, 1e-7 after
+#: (tests/test_thompson_fall_mass.py).  __all__ gains the two.  Previously
+#: 803cf07f.
 #: RE-PINNED for WOOF 1.0.0: the rename rewrote the package name on 14
 #: import lines of woof/core/thompson.py and nothing else, so no launcher and no
 #: keyword moved.  As the engine froze it: 9474f118.
@@ -358,14 +383,17 @@ CUDA_DEFINES_PIN = {
 #: define after the closure's; WARM_RIME_TO_RAIN_DEFINES and
 #: warm_rime_to_rain_due join the module.  __all__ is unchanged; without the
 #: key no launch moved.  Previously b5a5b251.
+#: keyword moved.  As the engine froze it: f0f11b4c.
 THOMPSON_PY_SHA256 = (
-    'e7d4d2136451abe761783ce7622932f39166b0af935adb0bf1856db04caed164')
+    # Re-pinned at the upstream WOOF 1.2.13 merge: the text carries both sides' edits.
+    '9ba007d88942d74a6e58c381c74247e75061141e6979a3326eb6e59c0d18fa1c')
 
 #: ``woof/core/thompson.py::__all__`` verbatim, in declaration order.
 #: mp=28 launchers live in the new ``thompson_aerosol_*.py`` modules; not
 #: one name may be added here.
 THOMPSON_PY_ALL = (
     # RE-PINNED 2026-09-30: the four fused classic adapter launches.
+    # RE-PINNED 2026-12-22: launch_layer_air and launch_fall_air (thompson_fall.cu).
     "launch_adapter_entry",
     "launch_adapter_finish",
     "launch_adapter_masks",
@@ -379,6 +407,7 @@ THOMPSON_PY_ALL = (
     "launch_cold_rain_source_network",
     "launch_cold_rain_snow_graupel_network",
     "launch_effective_radius",
+    "launch_fall_air",
     "launch_final_phase_cleanup",
     "launch_frozen_vapor_network",
     "launch_frozen_vapor_network_from_owner",
@@ -393,6 +422,7 @@ THOMPSON_PY_ALL = (
     "launch_ice_deposition",
     "launch_ice_nucleation",
     "launch_ice_sedimentation",
+    "launch_layer_air",
     "launch_rain_evaporation",
     "launch_rain_freezing",
     "launch_rain_graupel_collection",
@@ -457,7 +487,7 @@ THOMPSON_PY_ALL = (
 #: 14 / 7 / 3 / 3 and no site edited.
 #: RE-PINNED 2026-12-26 (FQ26): the same sites, moved 11 lines by the warm
 #: network's #ifdef THOMPSON_WARM_RIME_TO_RAIN block (counts unchanged).
-THOMPSON_CU_LITERAL_SITES = {'100.0e6f': [416, 1136, 1265, 2572, 3446, 3513, 3762, 4463, 4743, 4866, 4998, 5418, 7698, 9697], '2730.0f': [416, 1136, 1265, 4743, 4866, 5418, 9697], '272.0f': [1142, 1273, 9705], 'cloud_number_bin = 65': [4671, 5084, 7780]}
+THOMPSON_CU_LITERAL_SITES = {'100.0e6f': [416, 1157, 1286, 2593, 3467, 3534, 3783, 4500, 4503, 4784, 4907, 5039, 5459, 7739, 9759], '2730.0f': [416, 1157, 1286, 4784, 4907, 5459, 9759], '272.0f': [1163, 1294, 9767], 'cloud_number_bin = 65': [4712, 5125, 7821]}
 
 #: Every ``.cu`` translation unit present at the frozen commit, as
 #: ``name -> (file sha256, assembled-compile-string sha256)``.  Modules
@@ -605,8 +635,20 @@ FROZEN_MODULE_DIGESTS = {
         # the exact-C build (tests/test_advect_wrf_legacy_parity.py).
         # Previously 85062bec/e3fa6135.
         # Re-pinned 2026-12-10 for the upstream WOOF 1.2.4 merge (sync/upstream-1.2.4): the merged unit carries both the fork's and upstream 3.0.13/3.0.14's edits; reading: the sync's pb CUDA and Mac Metal gates (exact-mode parity unchanged).
-        '8ffb7b7f596e53f4b0ddc9f43bfcfb18a933173f56536c2b458e755d1bd436e3',
-        '8782f30139886ce3a85e0aa4fd8be2d9500b302decdc34ddcf25f554026225ae'),
+        # 3.0.12: the stencils' quotients by 60 and 12 are spelled ADV_DIV60/ADV_DIV12, which are the
+        # same __fdiv_rn quotients unless the experimental GPUWM_DYCORE_FAST_ADVECTION=1 compiles the
+        # unit with GPUWM_ADVECTION_RECIPROCAL; flux_div_scalar_shfl appended for that switch.  With the
+        # switch unset the preprocessed stencils are the same quotients.  Previously 451a4be1/f7f45850.
+        # 3.1: weno_scalar (moist_adv_opt and scalar_adv_opt 3 and 4), compiled only under GPUWM_WENO_SCALAR, which
+        # no other path defines; without it the unit is unchanged (tests/test_weno_scalar_transport.py).
+        # Previously e75cb67c/abd7a372.
+        # 3.1: the WENO weights are divided exactly in strict numerics as in a plain run (tests/test_plain_runs_divide_exactly.py)
+        # The plain form of weno_scalar takes its fluxes as differences from the upwind cell, and flux_div_scalar_shfl takes
+        # weno_scalar as well, both under GPUWM_WENO_SCALAR alone: NVRTC writes the same PTX for compute_89 and compute_120
+        # from the old and the new text in every tier without it.  Previously a1a4eb6d/0961d7a0.
+        # Re-pinned at the upstream WOOF 1.2.13 merge: the text carries both sides' edits.
+        'd981ca7f00937e11bb00cc353365d24532bdb3ac80627bfbcac180b670b2646f',
+        '1934fb53511db6329f95571acb918b911f32a9f196320fd06b3d5ff02eb457cf'),
     'coriolis_map': (
         # Re-pinned for the opt-in strict WRF arithmetic (development branch,
         # merged 1efb5a415): d1252eb2a (feat(verify): restore WRF big-step and
@@ -787,8 +829,20 @@ FROZEN_MODULE_DIGESTS = {
         # (exact mode) the kernels are WRF's word for word.  The synthetic
         # 10 m nest under a 52 m/s jet blows up at dt 0.1 s off and runs on
         # (docs/dev/URBAN-LES-SPEED.md).  Previously 3ecde601/3a626fa3.
-        '15338eb5ad5940eb6ef987d773b4f9f01244a70bc42eac598c35f3c2e9dac93c',
-        '177564cbc4cd760c47fe61f301b2e91800a8c57b27d860fb0a660047c5ce102c'),
+        # Re-pinned after 3.0.20: slow_geopotential_open alone, and only at
+        # h_sca_adv_order = 3 or 4 beside a specified x edge, where it read the
+        # column across the domain
+        # (tests/test_geopotential_order4_specified_edge_gpu.py).  Every other
+        # entry's text is unchanged.  Previously 3ecde601/3a626fa3.
+        # Re-pinned for the third column's geopotential advection: the arm runs where the launcher passes
+        # specified = 2, which it does outside strict numerics (dycore.geopotential_edge).
+        # Reading: strict rhs_ph still equals the compiled WRF 4.7.1 words of tests/test_bigstep_prep_wrf471_parity.py,
+        # every word of the four cases, RTX 5090.  Previously 3ecde601/3a626fa3.
+        # Re-pinned for the third- and fourth-order x loop of slow_geopotential_open, which takes a forced edge as
+        # the y loop does unless specified = 1 (strict).  Previously 3c01bce0/a5e39a3e.
+        # Re-pinned at the upstream WOOF 1.2.13 merge: the text carries both sides' edits.
+        '6b1f4038be2171f9ae96ae3dc67cf97cf40bd52015f380035ea139597dd6effa',
+        'cdd78538b0fca7e58a961e20bd42da69f1b5b5ad626c43b4e0ba57974ee9f9f8'),
     'health': (
         # The full-state scanner now carries specified-rim geometry. It
         # changes a strict boundary residual's verdict only, never a model
@@ -942,8 +996,18 @@ FROZEN_MODULE_DIGESTS = {
         # column under #ifdef CUMULUS_CELL_DX.  Without the define the PTX is
         # the previous pin's (tools/cuda_rounding_check.py) and the words are
         # equal (tests/test_cumulus_cell_dx_gpu.py).  Previously b98a64d1/a48a1a4b.
-        'bedefac784e103ddff8f628849c0ebe6b5c26632f0c046f20a8b5f993aaae029',
-        '48ed35c85bf832f62818e9496fd8edfd03fb4ede480c3d903d1d1c0d9fab5dae'),
+        # RE-PINNED 2026-12-22 (kf_closed_heat, KF2): the unit gains the
+        # KF_CLOSED_HEAT block and its header kf_closed_heat.cuh.  With the
+        # flag undefined (strict, WRF-exact) no statement of the scheme
+        # moved; with it the heat the scheme makes or loses in a column goes
+        # back to the layers its drafts leave air in.  Reading: strict stays
+        # bit for bit on the WRF oracle columns (tests/test_kf_wrf461_oracle.py);
+        # with the flag every column closes to 0.02 W/m2
+        # (tests/test_kf_closed_heat.py).
+        # 3.1: air beyond the lookup table goes on along its last cell in a plain run (tests/test_kf_table_edge.py)
+        # Re-pinned at the upstream WOOF 1.2.13 merge: the text carries both sides' edits.
+        'fa1301652c99f8ea911cad7f8e73666d91fbe2b24c59c4a3a5e7954052a64d00',
+        'cb020b429b3217d72e3a1577b8a0fed37cc953ba27f00ee25e6cac582de16b6c'),
     'lbc_flow': (
         # 4febd041f supplies resolved WDM6/NSSL inflow concentrations.
         # docs/dev/qnn-specified-inflow.md records 4 CPU + 10 GPU
@@ -1033,8 +1097,11 @@ FROZEN_MODULE_DIGESTS = {
         # evaluates the same statements (tests/test_lbc_finalize_multi.py
         # against the per-field launches, both backends, fast/strict/exact).
         # Previously 988a312e/66abb703.
-        '41efd3f809ff2d746aff66c20896ce5812b32ea675ac649a0bf0871c6d9bf298',
-        '171a660d6c4a537de8e6a73d9ecf215d163a1449714d48413f5f91dbfe4ab94b'),
+        # 3.0.20: a nest edge's relaxed vertical wind over the map factor, behind LBC_W_OVER_MAP (default numerics
+        # only; tests/test_nest_edge_vertical_wind_gpu.py).  Previously b35120f7/1730a720.
+        # Re-pinned at the upstream WOOF 1.2.13 merge: the text carries both sides' edits.
+        '764ecf30b4cea1a68ea4a39b1d84e20d440859bc81f2c505d84a825f2136358b',
+        '5dd39be921a60c9215bd6f2cfc9b053619e519add57863f2f98d16b3933a02e9'),
     'morrison': (
         # Re-pinned by the cat6 fix, 2026-11-02: 51bb93111ee (export hygiene)
         # rewrote comments only in glibc_flt32.cuh, flt32_expf_fma.cuh, kf.cu,
@@ -1149,8 +1216,17 @@ FROZEN_MODULE_DIGESTS = {
         # (an RTX 4090, shared card, 50 back-to-back launches); the 15-min
         # whole forecast's wrfout 0 of 31,808,221 words differ.
         # Previously 741d71ee/09b1d5a5.
-        '3fd84d25ccae3b3616be2f99e5f4ddc594256c2ecbb457aa0381f724db481054',
-        '921db46c986086b12d9b98b26975458b30a3486c6bc34c56348f6728c89e7001'),
+        # Re-frozen: the overflow repeats of the two freezing rates have a
+        # one-exponent form that only the binary32 unit compiles
+        # (GPUWM_W64_DEFINED).  The 64-bit unit's code is the same.
+        # Reading: tests/test_morrison_finite_conservation.py, 24 of 24 in
+        # both widths (6 of 24 in binary32 before).  Previously
+        # 3fd84d25/921db46c.
+        # Re-frozen: in fast numerics water falls with the dry-air density
+        # (MORR_DRY_DENSITY); strict compiles the same statements.
+        # Previously 24d9b0b4/a059ae9b.
+        '8012dea1283096e4f97540100cc993d3a8a0b1e126a0fcbde3ce943234038e9e',
+        'c0350b692fc864102ac34e618164f7344ee66b6012b16d2b9fd6ba54f5ffc7d8'),
 
     'mynn_pbl': (
         # RE-PINNED by the level-major MYNN layout (speed lane, 2.8.1):
@@ -1246,8 +1322,10 @@ FROZEN_MODULE_DIGESTS = {
         # repair fallback) moves
         # (tools/kernel_ptx_identity/receipts/mynn-fill-heat-once-my3-default.json).
         # Reading: tests/test_mynn_fill_heat_once.py.  Previously 29715094/fcd2342f.
-        'eb64bd554f761c95e05b7a9f0a8643e3134c075cd4974dafad45f96109807431',
-        'be6497c7a130b11789f9e13edcf089cc13d40eff485dd52241598011ab3f8337'),
+        # Again 2026-12-22: the two tropopause searches end by their own condition, not by a break
+        # (woof/loop_exits.py); same values, tests/test_mynn_pbl_gpu.py.  Previously eb64bd55/be6497c7.
+        '56201bba508576feb4feea3ad5039d6229d746fe6f0f97e71cd2c2da9d149e7e',
+        '15b496fb49eedb453df28e0cb0b178a5d08b6acc1c03fbf36c6d8317bc02bd14'),
     'mynn_surface': (
         # Re-pinned by the cat6 fix, 2026-11-02: 51bb93111ee (export hygiene)
         # rewrote comments only in glibc_flt32.cuh, flt32_expf_fma.cuh, kf.cu,
@@ -1308,8 +1386,15 @@ FROZEN_MODULE_DIGESTS = {
         # RE-PINNED 2026-12-22 (physics_cell_dx): one spacing per column under
         # #ifdef PHYSICS_CELL_DX; without the define the program is the
         # previous pin's.  Previously d234e8b7/6cedc976.
-        'd02257dd404d8f5f3e7b1e4b7e668d35b1acceb1df624a12771253fc9a47a41e',
-        '82cf4e59e1f43ef6517e5c519d543fd8c2fa90c402d30d091c218299562ca968'),
+        # RE-PINNED for 3.0.20 (wrf_461's z/L search in a fast run): where 19 steps
+        # are not enough, MYNN_ZOLRIB_GIVEUP is the first guess as before, unless
+        # MYNN_ZOLRI_SOLVE is defined, when the root is found by halving. Reading:
+        # without the define the preprocessed unit is the previous one; with it
+        # only columns whose search gave up change (tests/test_mynn_zolrib_root.py).
+        # Previously 28be4c72/1a4a5f6e.
+        # Re-pinned at the upstream WOOF 1.2.13 merge: the text carries both sides' edits.
+        '97870cb609005e93be9de20d3b93e8fc2cd02dccf4ce032b7c4a4c80ae756801',
+        '83c5536d36d375a68be7c44e3508b761a004b2eb71b2ce33ff20a8e93e3ecc48'),
     'nest': (
         # Re-pinned for a combined four-side boundary launch. The original
         # single-side entry point and SINT expression tree remain unchanged.
@@ -1324,8 +1409,8 @@ FROZEN_MODULE_DIGESTS = {
         # ties) so a moving nest's relocation carry stays on CUDA; its
         # reference is the NumPy argmin it replaced and no existing
         # kernel line moved.  Previously de9a5a8f/06055661.
-        '0fc5e781dab96d251cdbcf090cb374907be01326cc496fc5d9e4b9137bef5a63',
-        'e4c903b9bfba0eb6c9853b149590fb352d54e6cc0692fa84437cbdbf370ee390'),
+        'ab7a385526d56b306baff26ea86d8a3819f7207b01de0acd70851f337811b784',
+        '0c9fe33b15f99a530a1b1c87efaa3ee831e726b2ec1c519a05e05ef19ed4b897'),
     'nest_microphysics': (
         # Re-pinned for the mp=9 (Milbrandt-Yau) mixed-edge ratification
         # (audit R-003): the generic microphysics_edge_field kernel gained
@@ -1544,8 +1629,8 @@ FROZEN_MODULE_DIGESTS = {
         '47f51fed351b3f720203c07ea2d5e5a8902f4162afe17b634f5196447728365f',
         'f17caed98ec58c4d9836778f3a9edea9e88cf13808dbe64d5e099fd81ffebc77'),
     'noahmp_snow': (
-        'f46f850fb54acf3dadcaf7a7df9bb4c09d107be8de0c577b704536a20271b42a',
-        'd375fe9595c514690fb7fe6db756b76f4c2341862dd5c3b70bae2131ccfcde22'),
+        'a69b8cad61b783c06000d66d754357403920dddade90bffe5801ca234c0ceb99',
+        '219a941c042a671dbe2806be6e6ad601b24344df7548edf7433c7516b8bf1657'),
     'noahmp_soilwater': (
         '934ea00cec8f20f3bd666ffe199a741a8c555cd5630f8053005851abd565ccae',
         'd66b37d2db29c169b2bbc24db2f044d81fe9149631a1d9f57adc1831dbe6e10d'),
@@ -1580,8 +1665,8 @@ FROZEN_MODULE_DIGESTS = {
     # qualified by test_noahowp_coupling_cuda.py / NEXTGEN-NOAHOWP.md.
     # This freezes that landed source, not a whole-forecast skill claim.
     'noahmp_water': (
-        'a7178d74166078d60db11b8c2b75402571449aa726962578a0bb2324cfdb4234',
-        'f870e237bb67e008ae3aeec3d9e31670e3f1f585341be7229bf34e15c8aebee1'),
+        '50d16b1c732b76d1b83c87e2533944c0db75b984546e6ddc64ab7dc0734a33f8',
+        '05d73755bbff8812765d75ae1f5ffb6ae040e30fa87ac031cb4eefb332424f8a'),
     # Wave 3 folds the default twin using math aliases; original default
     # and strict arithmetic bytes remain independently pinned in
     # test_exact_chain_default_sources.py. Assembled text changes only.
@@ -1655,7 +1740,7 @@ FROZEN_MODULE_DIGESTS = {
         # Reading: sm_89 unchanged; Blackwell cards now round these quotients
         # IEEE-correctly. Previously d56ab580/edda4361.
         'dc547670a0d3eae756fc6a659e01e52c2f2867d2dc7194eedd174cb862e52dc4',
-        'c3a23b72754f9d8a5842b9d243ac7b7a84f735072ad4ddd6e6dc740c410acf9d'),
+        '644d0ff5210e7cfe40906ce1ff0a9372f92087425a2d3a432ea7d2c8b7ca0548'),
     'nssl2_fused_gs': (
         # RE-PINNED by the WRF-parity vertical-velocity centering repair
         # (G-01).  The kernel averaged interface w to mass level TWICE,
@@ -1692,7 +1777,7 @@ FROZEN_MODULE_DIGESTS = {
         # compute_120 folds to a reciprocal multiply and the first
         # pass's compute_89 census could not see, and c1sw.
         '76a0685f4860042d558feafca633a38cc41b498058ec9c6230d83669336bc6a4',
-        '15ec0480c24de0c6694d66cd183cb05412aa518d19c33a3ed4e9936027266a7f'),
+        '8d59e2699db36e8fa8d47fc03da1c4b79dfc9d826c15e58eeeef1cba96fc44cc'),
     'nssl2_nucond': (
         # RE-PINNED by the WRF-parity raw-w repair (N-02).  The low-T cnuc
         # hack at module_mp_nssl_2mom.F:10122 tests the RAW staggered
@@ -1726,7 +1811,7 @@ FROZEN_MODULE_DIGESTS = {
         # step.  Rounding audit: PTX rows unchanged, native sites unchanged
         # (sm_100 66 / 19).  Previously 10856006/c02e9add.
         '10856006ed3932b7fe67ac0732db72231bf98991cc973917d63f152fd737214d',
-        'd06ecc741a053a7cb118d6722e3339eeb38b1754a01c72254b328e9e9852b520'),
+        '2a638d105cd35fe8a31507849e0996875af794ea6f72d8823d07dda74fc652f2'),
     'nssl2_qvexcess': (
         '6906dcd9f8822d73d87ff3cb6e545a1b1ddef567c16c658435d4f669f1f369dc',
         '89d27036499b7f57d780c594308766b83ef711fbc9d9c5d0ece2e79c270f6626'),
@@ -1826,8 +1911,17 @@ FROZEN_MODULE_DIGESTS = {
         # TL/AD base and WRFPLUS; with it set only the x face i == 1 moves).
         # Previously 952e0f08/6db2d481.
         # Re-pinned 2026-12-10 for the upstream WOOF 1.2.4 merge (sync/upstream-1.2.4): the merged unit carries both the fork's and upstream 3.0.13/3.0.14's edits; reading: the sync's pb CUDA and Mac Metal gates (exact-mode parity unchanged).
-        'd1b0ba53940e9e66575fc06234c5f6c8988ab235bf05afcf6fa64900f6a31cd5',
-        'f9d20ebee5416bbc529f4aca494b85a5770795375e9124c24b0301c73a921c14'),
+        # 3.0.12: pd_scale_field and pd_renorm_apply_scaled, appended outside the strict advection build,
+        # store each cell's renormalisation factor once and read the donors' factors back; pd_renorm_apply
+        # is unchanged.  Reading: every word equal to pd_renorm_apply on an RTX 4090
+        # (tests/test_pd_two_pass_apply_gpu.py).  Previously 50dea4bb/59139c1b.
+        # 3.1: pd_weno_scalar (moist_adv_opt and scalar_adv_opt 4), compiled only under GPUWM_WENO_SCALAR; without it
+        # the unit is unchanged.  Previously 1061f61f/77e8dc18.
+        # The plain form of pd_weno_scalar takes its fluxes as differences from the upwind cell, under GPUWM_WENO_SCALAR
+        # alone: the same PTX without it, as for advection.  Previously 7dd1491b/71cc4174.
+        # Re-pinned at the upstream WOOF 1.2.13 merge: the text carries both sides' edits.
+        '19989d5fcdb3fd779bcef1a07e64eaede9e347f3c5927d84619384cd181794e4',
+        '6d419c4e63fa7a4541a76ac2b97e661fa44543c7d21edad95aee7e17bc988da4'),
     'refl': (
         # Re-pinned for A146 (a98f2482e): every float division by a compile-time
         # constant is spelled __fdiv_rn, because NVRTC compiles x / C as a
@@ -2114,7 +2208,31 @@ FROZEN_MODULE_DIGESTS = {
         # 19.5 percent where rain falls on a pack and add 185 percent where rain
         # and snow fall on partial cover (tests/test_ruc_gpu.py).
         # File digest previously f435298b.
-        '5cb296c02752d204ebc809929833955702149b139532f48d2e65cb712ffae1f2',
+        # Re-pinned for 3.0.20, FILE digest only: a third guarded arm,
+        # GPUWM_RUC_GROUND_COVER (a fast ArWen door), where plants insulate
+        # the soil from the skin (tests/test_ruc_ground_cover.py).  With it off
+        # the compile string is unmoved.  File digest previously 5cb296c0.
+        # FILE digest only again: the fourth guarded arm, GPUWM_RUC_SNOW_BOOKS (a fast ArWen door), where the soil,
+        # the runoff and the air receive the water the snow loses (tests/test_ruc_snow_books.py).  With it off the
+        # compile string is unmoved.  File digest previously 4de788da.  And the fifth, GPUWM_RUC_SOIL_BOOKS, where the
+        # soil takes dew once and gives the vapour the air receives.  The sixth, GPUWM_RUC_HEAT_BOOKS, whose heat step takes the
+        # partition's and the finalizers' place in the fused kernels alone (tests/test_ruc_heat_books.py), and the seventh,
+        # GPUWM_RUC_DRAINAGE, where UDRUNOFF holds what leaves the soil at the bottom (tests/test_ruc_drainage.py).
+        # GPUWM_RUC_HEAT_BOOKS also gives the ground its own snow cover, by depth.  The eighth,
+        # GPUWM_RUC_LEAF_TRANSPIRATION, takes the plant coefficient by leaf area (tests/test_ruc_leaf_transpiration.py).
+        # Again, inside the arm GPUWM_RUC_CANOPY_DRIP: the water on leaves that are gone (cover below 1 percent) goes to
+        # the ground, where WRF drops up to 0.5 mm once (tests/test_ruc_gpu.py).  File digest previously bed5538c.
+        # Again, inside the arm GPUWM_RUC_DRAINAGE: a column of dry sand over wet sand, whose solve overdraws a level, is
+        # solved once more (tests/test_ruc_drainage.py).  File digest previously 2f2c6258.
+        # Again for GPUWM_RUC_GROUND_VAPOUR and GPUWM_RUC_LEVEL_HEAT (tests/test_ruc_ground_vapour_and_heat.py), and inside
+        # GPUWM_RUC_GROUND_COVER the plants by land class, put once in the soil's first diffusivity
+        # (tests/test_ruc_ground_cover.py).  File digest previously 805c741f.
+        # Again, inside the arm GPUWM_RUC_LEVEL_HEAT: a column with frost at any level keeps WRF's division between its
+        # levels, bit for bit, and the skin of a snow cover gets the heat of all its frost
+        # (tests/test_ruc_ground_vapour_and_heat.py).  File digest previously d2577208.
+        # Again: GPUWM_RUC_SNOW_CLOSURE, an option, reads the ground's vapour as GPUWM_RUC_GROUND_VAPOUR does
+        # (tests/test_ruc_ground_vapour_and_heat.py).  File digest previously 9d63e47b.
+        'a3656b0d879a6740ce08d496c42e97d753a3de1c534cfaf319e5d133bd164fca',
         '9318bf85bc57a5c2c5cf324b5bd7cc8b5b0520951f3585eb4853b4e213781690'),
     'saxpy': (
         # 2.8.2: four values per thread with aligned vector loads/stores.
@@ -2302,10 +2420,16 @@ FROZEN_MODULE_DIGESTS = {
         # 0 and 1 take the previous arithmetic (tests/test_grad_wrfplus_
         # diffusion.py, the strict primal against the WRFPLUS fixture).
         # Previously 379c2013/31b03d4d.
-        '854ee250c242baa7d9fd6aba459d6e5f460261f51070d61a420fc9442c6d9dc1',
+        # Re-pinned for 3.0.20: the horizontal cap of wrf_smag3d_km and wrf_tke_km counts the
+        # coordinate surface's slope in default numerics (their last argument; strict numerics pass 0
+        # and keep WRF's cap). No other entry's text moves (tests/test_smag3d.py). Previously
+        # db91a5f9/7dec200c.
+        # Re-pinned at the upstream WOOF 1.2.13 merge: the text carries both sides' edits.
+        '8a30892a83fda7a2cb9d35ab9f5c0beec214ab383dc732916feaca814d55e446',
         # smag2d's default composition keeps 2.9.1's glibc_flt32 text
         # (glibc_flt32_default.cuh); the exact chain's header is strict-only.
-        '5d1a1e57828f23f3f1f2d9bc16c57e892746f9c48aed5f54df4fbd7b01a5ac83'),
+        # Re-pinned at the upstream WOOF 1.2.13 merge: the text carries both sides' edits.
+        '7e344a0e24f8489c1d7472e9ef3341404d3a30280aa325aa2671668e6cfa6d92'),
     'spec_bdy': (
         'bcc7090fbbb8ea307bd6dd6c65ab9b8a3f56948c4752ae3d744127b450d20161',
         'bc03ed595bacc546d8e041fbb1d11b5bb3b3b90760ef06ea1dd1f0f18b4de931'),
@@ -2356,16 +2480,20 @@ FROZEN_MODULE_DIGESTS = {
         # THOMPSON_CU_SHA256.
         # RE-FROZEN 2026-12-26 for FQ26 (thompson_warm_rime_to_rain), the
         # reading at THOMPSON_CU_SHA256.  Previously 0eab875d/1bcf40d8.
-        '1d9a02a2b513a1cb1d34a29c69518a714d5be878d1fb149c16ab9918b791d261',
-        '577aa4b7b8a797dd989b011c14cb5554276f4b157db3486f5c4d5506a7521385'),
+        # Re-pinned at the upstream WOOF 1.2.13 merge: the text carries both sides' edits.
+        'ad8ba4536154019c9764fb75361848a80b69ead72562c7fdcde357a3d00aefae',
+        'b9dd3fb68ea08d52402b1ee08c249d0308a0684145ccc216be7181bb6cd225b0'),
+    # fix/wave1-rest: the smoother folds the cyclonic sense of the cell's own
+    # hemisphere (tests/test_uh_either_hemisphere.py); northern cells unchanged.
     'uh_diag': (
         # RE-FROZEN 2026-11-28 for uh_edge_copies (one launch for the x-then-y
         # boundary copies of up to four running maxima).  Reading: an added
         # kernel only, every existing kernel's text unchanged; its words equal
         # the slice copies (tests/test_stage_face_masses.py).
         # Previously cbfc98e8/9dc88c6e.
-        '0eea37b07cbd6a16e721546d0301a193504183d3cc929338373f4332b14ba7c8',
-        '51b5e7a518f769ef9c860b5a4e03cb40c144446aede54c0b3e8816ad13f34b73'),
+        # Re-pinned at the upstream WOOF 1.2.13 merge: the text carries both sides' edits.
+        'b88f4425ad134ec363d086ffc80e3cef5f4fa48da64614b5d9b3d4bbc04eca91',
+        'ee2d992c766e95029f2e8d81f0dc1d558beee060c1ee3065bb92db2070688570'),
     'vert_interp': (
         # Re-pinned by the cat6 fix, 2026-11-02: 51bb93111ee (export hygiene)
         # rewrote comments only in glibc_flt32.cuh, flt32_expf_fma.cuh, kf.cu,
@@ -2408,14 +2536,18 @@ FROZEN_MODULE_DIGESTS = {
         # passed before are unchanged; tests/test_native_pressure_top.py and
         # tests/test_wrf_vert_interp.py grade both routes.  Previously
         # 1787bbbf/7ea882cb.
-        'dadb7dff57ab3f7440bcec9700d28a7c1621dbddf35922ce27476c34986a6bf9',
+        # Re-pinned for 3.0.20: a target a rounding above the surface pressure
+        # takes the lowest bracket where a binary32 logarithm put it in none
+        # (a NaN on default runs). The binary64 logarithm of a strict run
+        # never does. Previously dadb7dff/da6a8d92.
+        '09e1d9b24c736440dbb9c9c29191e84eaecbd46825479c44d7294fdee1020a8b',
         # Re-pinned for c0ffc53b5 and 2bd3bc505 shared-header additions.
         # The kernel file is unchanged. The added unused helpers disappear
         # from compiled code: sm_100 and sm_120 each retain identical ordered
         # PTX and SASS operations, operands and predicates against the header
         # before c0ffc53b5. Reading: vert-interp-preservation.json.
         # Moved again with the file by 508691422 (above).
-        'da6a8d9257d3ad04369b0b04c14224ec399d51a3e734daa3626166a294e049ca'),
+        '1b6645041214c929e6a0ab960722d54f2081c2aacd5ec9e9e91d987ac5c8cccb'),
     'wsm6': (
         # Re-pinned by the cat6 fix, 2026-11-02: 51bb93111ee (export hygiene)
         # rewrote comments only in glibc_flt32.cuh, flt32_expf_fma.cuh, kf.cu,
@@ -2453,9 +2585,12 @@ FROZEN_MODULE_DIGESTS = {
         # words differ from gfortran WRF over 65 columns and six runs under
         # GPUWM_WRF_EXACT=1; the default build differs only in the two
         # columns whose WRF words are subnormal.  Previously 0028b0c2/d6798c07
+        # Re-pinned 2026-12-21: default runs take the branch of sublimating ice by the humidity, so a trace of cloud ice
+        # no longer keeps snow from sublimating (tests/test_wsm_trace_ice.py); strict numerics compiles WRF's test.
         # (A146, a98f2482e), before that 0526192b/1a6d20da.
         # RE-PINNED at the 1.1.0 upstream merge: WSM6_KMAX 256 (refusal ceiling only) on upstream's workspace kernel, one unit for every level count. Previously a4aa666e/93d94836.
-        '4c75c03137acc632c40035ac2fe19c216a71fd824399685fd647dd89037cd859',
+        # Re-pinned at the upstream WOOF 1.2.13 merge: the text carries both sides' edits.
+        '3941f13a37102fdab9c979d71f1b2f304c390d16bf3f6e698dde61e08365ff8b',
         # Compile string re-pinned with the file (correct/mpas-water-budget-290
         # repair, 2026-10-13): the WB5 commit above left the old file digest
         # c8e0db79 in place as a third element, so the entry no longer
@@ -2464,7 +2599,8 @@ FROZEN_MODULE_DIGESTS = {
         # undefined the preprocessed unit and NVRTC's image are the
         # c8e0db79/b31ff1ff ones (test_wb5_exact_mode_compiles_the_same_ptx_as_2_8_7).
         # Previously b31ff1ff.
-        'e6bc0057a45f9fdb9c481ff9c44464d073c3c5e858ac2a566047dd740340be40'),
+        # Re-pinned at the upstream WOOF 1.2.13 merge: the text carries both sides' edits.
+        '599e562099ff5c5795dc1343e9032e43aabe5a78a43cf13d409f59ac35282644'),
     'ysu': (
         # Re-pinned by the cat6 fix, 2026-11-02: 51bb93111ee (export hygiene)
         # rewrote comments only in glibc_flt32.cuh, flt32_expf_fma.cuh, kf.cu,

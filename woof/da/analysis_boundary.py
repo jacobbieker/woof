@@ -97,7 +97,7 @@ def boundary_keys(dataset, start=None) -> tuple[dict[str, str], dict[str, str]]:
     ``W``, ``HT_SHAD``, ``PC`` and the MYNN ``qke_adv``; the WRF-input door reads none of them
     but ``qke_adv`` under ``bl_mynn_tkeadvect``, and an analysis moves none of them).  A kept
     table the run does read is held to the start by the door's own pair check at restore
-    (named gap G8c when that check refuses one).
+    (a refusal there names it).
     """
 
     from woof.ingest.lateral_bc import COUPLED_SCALAR_STATE_FIELDS
@@ -189,12 +189,13 @@ def rebase_first_record(wrfbdy: str | Path, start: str | Path, out: str | Path, 
         raise ValueError(f"end_record is 'first' or 'any', not {end_record!r}")
 
     from woof import netcdf_bridge
-    from woof.io.analysis_bundle import _patched_copy, require_classic
-    from woof.ingest.wrfinput import _boundary_strip
+    from woof.io.analysis_bundle import _patched_copy, classic_copy
+    from woof.ingest.wrfinput import _boundary_strip, wrf_initial_boundary_head
     from woof.wrf_direct import _side_to_wrf
 
     wrfbdy, start, out = Path(wrfbdy), Path(start), Path(out)
-    require_classic(wrfbdy, "the boundary")
+    copy = out.with_name(out.name + ".classic")
+    wrfbdy = classic_copy(wrfbdy, copy)
     bdy = netcdf_bridge.open_dataset(wrfbdy)
     first = netcdf_bridge.open_dataset(start)
     bdy_times = _times(bdy)
@@ -328,6 +329,7 @@ def rebase_first_record(wrfbdy: str | Path, start: str | Path, out: str | Path, 
             first.unlink(missing_ok=True)
     else:
         _patched_copy(wrfbdy, out, updates)
+    copy.unlink(missing_ok=True)
     return receipt
 
 

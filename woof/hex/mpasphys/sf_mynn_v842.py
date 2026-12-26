@@ -1191,8 +1191,10 @@ extern "C" __global__ void sf_mynn_tables() { if(blockIdx.x==0 && threadIdx.x==0
 _MODULES = {}
 
 
-def _cuda_source(corrections=frozenset(), waves=False):
-    """Assemble sf_mynn.F90:130-2232 with shared glibc 2.43 helpers."""
+def _cuda_source(corrections=frozenset(), waves=False, stable=None):
+    """Assemble sf_mynn.F90:130-2232 with shared glibc 2.43 helpers, and the limit on z/L in stable air that the caller,
+    the environment or correct mode (RP11) names (stable_surface)."""
+    from . import stable_surface
     kernels = files('woof').joinpath('core/kernels')
     libm = kernels.joinpath('mynn_libm.cuh').read_text()
     trig = kernels.joinpath('glibc_trig_flt32.cuh').read_text()
@@ -1208,6 +1210,8 @@ def _cuda_source(corrections=frozenset(), waves=False):
     from .driver_v842 import correct_source
     scheme = correct_source(SOURCE, SCHEME_CORRECTIONS, corrections, 'sf_mynn_v842 scheme')
     source = preamble + libm + trig + scheme + _driver_source(corrections) + LEAF_SOURCE
+    if stable_surface.form(stable, corrections) == "gfs":
+        source = stable_surface.mmm_source(source)
     if waves:
         from ..wave_surface import mpas_mynn_source
         source = mpas_mynn_source(source)
@@ -1223,13 +1227,15 @@ def _module(corrections=frozenset(), waves=False):
     from cupy.cuda import function
     from .strict_cache_v842 import compile_image
     device = cp.cuda.runtime.getDevice()
-    key = (device, frozenset(corrections).intersection(TEXT_CORRECTIONS), waves)
+    from .stable_surface import form
+    key = (device, frozenset(corrections).intersection(TEXT_CORRECTIONS), waves, form(corrections=corrections))
     if key not in _MODULES:
         # CuPy 14.2's RawModule cache appends -ftz=true after caller options.
         # NATIVE-DEFECT-POLICY.md's shared FTZ defect requires bypassing that
         # cache compiler: retain subnormal MPAS sea-ice blend words (:672-747).
         from ..cuda_backend.aot import direct_image
-        binary = direct_image(_cuda_source(key[1], waves=waves), _hex_numerics.options(CUDA_OPTIONS),
+        from .binary32_source import default_text
+        binary = direct_image(default_text(_cuda_source(key[1], waves=waves, stable=key[3])), _hex_numerics.options(CUDA_OPTIONS),
                               _compilation_target(device, xp=cp))
         module = function.Module()
         module.load(binary)
@@ -1239,7 +1245,7 @@ def _module(corrections=frozenset(), waves=False):
 
 
 def run_packed(fields, constants, *, itimestep, isfflx=1, spp_pbl=False,
-               isftcflx=0, iz0tlnd=0, present=127, ocean_z0=None, corrections=frozenset()):
+               isftcflx=0, iz0tlnd=0, present=127, ocean_z0=None, green=None, corrections=frozenset()):
     """Execute sf_mynn_run (sf_mynn.F90:130-996) on field-major device storage.
 
     FIELDS and CONSTANTS give the exact MPAS argument order. MPAS driver
@@ -1248,6 +1254,7 @@ def run_packed(fields, constants, *, itimestep, isfflx=1, spp_pbl=False,
     in MPAS's surface driver. Storage is updated in place on the active stream.
     ``corrections`` are the run's correct-mode findings (SCHEME_CORRECTIONS); none
     compiles the exact text byte for byte.
+    ``green``: the green cover (per cent) that the limit on z/L in stable air needs (``green_cover``).
     """
     import cupy as cp
     if not isinstance(fields, cp.ndarray) or fields.dtype != cp.float32:
@@ -1262,6 +1269,11 @@ def run_packed(fields, constants, *, itimestep, isfflx=1, spp_pbl=False,
         from ..wave_surface import validate
         validate(ocean_z0, n)
         wave_args = (ocean_z0,)
+    from .stable_surface import form
+    if form(corrections=corrections) == 'gfs':
+        if green is None or green.dtype != cp.float32 or green.shape != (n,) or not green.flags.c_contiguous:
+            raise TypeError('the limit on z/L in stable air needs the green cover as contiguous float32 (nCells,)')
+        wave_args = (green,) + wave_args
     if n:
         module = _module(corrections, waves=ocean_z0 is not None)
         from .deferred_checks_v842 import device_global
@@ -1277,6 +1289,12 @@ def run_packed(fields, constants, *, itimestep, isfflx=1, spp_pbl=False,
         defer(status, "MYNN surface layer psi lookup at a negative table index (sf_mynn.F90:2135-2228)",
               error=UndefinedReadRefusal)
     return fields
+
+
+def green_cover(surface: Mapping, corrections=frozenset()):
+    """MPAS's green cover (per cent) where the limit on z/L in stable air needs it, else None."""
+    from .stable_surface import form
+    return surface['vegfra'] if form(corrections=corrections) == 'gfs' else None
 
 
 def run_columns(values: Mapping, constants: Mapping, **options):
@@ -1387,6 +1405,9 @@ CORRECT_MODE_SOURCE = {
             if(ice[i]<0.2f && blended<253.15f) F(tsk)=253.15f;
             if(ice[i]<0.1f && blended<263.15f) F(tsk)=263.15f;''', 1),)
 }
+#: What this slot applies in correct mode: the text above and the scheme's below, and RP11, the limit on z/L in stable air
+#: (stable_surface).
+CORRECTIONS = ('RP3', 'RP11', 'FQ3', 'FQ10')
 
 
 # FQ3 and FQ10 (the WRF route's mynn_sfclay_psih_zolzt and mynn_sfclay_q2_land_cap): the same two quirks
@@ -1418,7 +1439,7 @@ def _driver_source(corrections=frozenset()):
                                  'sf_mynn_v842 driver')
 
 
-def preprocess(packed, profiles: Mapping, *, itimestep, spp_pbl=False, pattern_spp=None):
+def preprocess(packed, profiles: Mapping, *, itimestep, spp_pbl=False, pattern_spp=None, corrections=frozenset()):
     """MPAS sf_mynn_pre_run (sf_mynn_pre.F:58-165), including first-call seed.
 
     Returns qc1d, a preprocessing output unused by sf_mynn_run. All profile
@@ -1434,7 +1455,7 @@ def preprocess(packed, profiles: Mapping, *, itimestep, spp_pbl=False, pattern_s
     pattern = pattern_spp if active else packed[0]
     qc1d=cp.empty(n,cp.float32)
     if n:
-        _module().get_function('sf_mynn_pre_columns')(((n+63)//64,),(64,),
+        _module(corrections).get_function('sf_mynn_pre_columns')(((n+63)//64,),(64,),
             (packed,*(profiles[k] for k in _PROFILE),pattern,qc1d,
              np.int32(itimestep==1),np.int32(active),np.int32(n)))
     return qc1d
@@ -1467,12 +1488,12 @@ def from_mpas(mesh: Mapping, diagnostics: Mapping, surface: Mapping, constants: 
 
 
 def to_mpas(packed, diagnostics: Mapping, surface: Mapping, *, sea=None,
-            xice_threshold, regime_hold=None):
+            xice_threshold, regime_hold=None, corrections=frozenset()):
     """sfclayer_to_MPAS, mpas_atmphys_driver_sfclayer.F:595-796."""
     import cupy as cp
     n=packed.shape[1]
     if sea is not None and n:
-        _module().get_function('sf_mynn_to_mpas')(((n+63)//64,),(64,),
+        _module(corrections).get_function('sf_mynn_to_mpas')(((n+63)//64,),(64,),
             (packed,sea,surface['xice'],regime_hold,np.float32(xice_threshold),np.int32(n)))
     for name in OUTPUTS:
         # wstar and qstar are local to the WRF wrapper, not MPAS pool outputs.
@@ -1504,13 +1525,15 @@ def driver(mesh: Mapping, diagnostics: Mapping, surface: Mapping, profiles: Mapp
     scalar_values=cp.asarray([constants[k] for k in CONSTANTS],cp.float32)
     options=dict(itimestep=initflag,isfflx=isfflx,isftcflx=isftcflx,iz0tlnd=iz0tlnd,
                  spp_pbl=bool(spp_pbl==1 and pattern_spp is not None))
-    preprocess(packed,profiles,itimestep=initflag,spp_pbl=spp_pbl,pattern_spp=pattern_spp)
-    run_packed(packed,scalar_values,ocean_z0=ocean_z0,corrections=corrections,**options)
+    preprocess(packed,profiles,itimestep=initflag,spp_pbl=spp_pbl,pattern_spp=pattern_spp,corrections=corrections)
+    options['green']=green_cover(surface,corrections)
+    options['corrections']=corrections
+    run_packed(packed,scalar_values,ocean_z0=ocean_z0,**options)
     if config_frac_seaice:
-        if ice_regime is not None:      # correction RP10 (ice_regime.py): nudging's copy only
+        if ice_regime is not None:      # correction FQ36 (ice_regime.py): nudging's copy only
             ice_regime.keep(packed[FIELDS.index('regime')],surface['xice'],xice_threshold)
-        preprocess(sea,profiles,itimestep=initflag,spp_pbl=spp_pbl,pattern_spp=pattern_spp)
-        run_packed(sea,scalar_values,ocean_z0=ocean_z0,corrections=corrections,**options)
+        preprocess(sea,profiles,itimestep=initflag,spp_pbl=spp_pbl,pattern_spp=pattern_spp,corrections=corrections)
+        run_packed(sea,scalar_values,ocean_z0=ocean_z0,**options)
         # MPAS sfclayer.F:245-314 retains these arrays across deallocation;
         # driver_seaice.F:390-399 blends their unweighted ocean-call values.
         # Copy into the adapter's prepared device views before it commits.
@@ -1518,7 +1541,7 @@ def driver(mesh: Mapping, diagnostics: Mapping, surface: Mapping, profiles: Mapp
             for name in _SEA_HANDOFF:
                 sea_state[name+'_sea'][...] = sea[FIELDS.index(name)]
     return to_mpas(packed,diagnostics,surface,sea=sea if config_frac_seaice else None,
-                   xice_threshold=xice_threshold,regime_hold=hold)
+                   xice_threshold=xice_threshold,regime_hold=hold,corrections=corrections)
 
 # Private routines are exposed for whole-module oracle replay only.
 
@@ -1630,7 +1653,7 @@ def launch_slot(call):
 def register_backend(registry):
     """Register MYNN only; mpas_atmphys_driver_sfclayer.F:970-1088."""
     registry.register('surface_layer', SCHEME, BACKEND, launch_slot,
-                      corrections=TEXT_CORRECTIONS)
+                      corrections=CORRECTIONS)
 
 LEAF_SOURCE = r"""
 // MPAS physics_mmm/sf_mynn.F90:1002-2232

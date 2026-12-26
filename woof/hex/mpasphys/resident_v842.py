@@ -74,9 +74,10 @@ def register_resident_scheme(slot, scheme):
 def _profile_selectors(config):
     """Selector changes an opt-in experiment profile declares (``hex_physics_profile``), or none."""
     from .profiles_v842 import resolve_profile
-    name = (getattr(config, 'options', None) or {}).get('hex_physics_profile')
-    row = resolve_profile(name, getattr(config, 'mode', 'exact'))
-    return dict(row['resident_selectors']) if row else {}
+    options = getattr(config, 'options', None) or {}
+    row = resolve_profile(options.get('hex_physics_profile'), getattr(config, 'mode', 'exact'))
+    import json
+    return {**row['resident_selectors'], **json.loads(options.get('hex_physics_profile_changes') or '{}')} if row else {}
 
 
 def resident_target(config):
@@ -508,6 +509,8 @@ class ResidentPhysicsGlue:
             operations['o3climatology_from_MPAS'] = ozone
         if session.precipitation_window is not None:
             session.precipitation_window.device_pools = p
+        if getattr(session, 'surface_sunshine', None) is not None:
+            session.surface_sunshine.device_pools = p
         self.operations = frozenset(operations)
         session.hooks.external.update(operations)
         session.hooks.resident_operations = self.operations

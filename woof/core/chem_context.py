@@ -131,13 +131,13 @@ def chem_processes(table):
     ``init``/``step``, so the configuration door, the VRAM projection and
     the host-side state allocation can read ``ALLOCATES`` on any machine.
     """
-    from woof.chem_table import CHEM_PROCESS_MODULES
+    from woof.chem_table import CHEM_PROCESS_MODULES, process_module
 
     if set(CHEM_STEP_ORDER) != set(CHEM_PROCESS_MODULES):
         raise RuntimeError("every chem process key needs one place in "
                            "CHEM_STEP_ORDER")
     named = set(table.processes)
-    return [(key, importlib.import_module(CHEM_PROCESS_MODULES[key]))
+    return [(key, importlib.import_module(process_module(table, key)))
             for key in CHEM_STEP_ORDER if key in named]
 
 

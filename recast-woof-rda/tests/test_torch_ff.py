@@ -27,6 +27,7 @@ from test_torch_device_b import SMALL, _host_b  # noqa: E402
 from woof_rda.torch_model.background_error import B_KEYS  # noqa: E402
 from woof_rda.torch_model.device_b import DeviceLatLonBalancedB, adjoint_dot_test  # noqa: E402
 from woof_rda.torch_model.device_ops import DeviceSparse  # noqa: E402
+from woof_rda.torch_model import ff as _ff_module  # noqa: E402
 from woof_rda.torch_model.ff import FF, FF64, dot, fsum, split, two_prod, two_sum  # noqa: E402
 from woof_rda.torch_model.precision import PRECISIONS, precision_for  # noqa: E402
 
@@ -187,3 +188,16 @@ def test_the_sparse_matrix_sides_are_not_swapped():
     x = FF.from_float64(rng.normal(size=(4, 30)))
     np.testing.assert_allclose((S @ x[0]).numpy(), M @ x.numpy()[0], rtol=0, atol=1e-14)
     np.testing.assert_allclose((x @ S).numpy(), x.numpy() @ M.toarray(), rtol=0, atol=1e-14)
+
+
+@pytest.mark.parametrize("dev", DEVICES)
+def test_exp_and_log_are_near_float64(dev):
+    """The occultation operator reads pressure in its logarithm: exp is relative to its argument's own rounding."""
+    p = FF.from_float64(np.exp(np.linspace(np.log(1.0), np.log(1.1e5), 40_001)), dev)
+    ln = _ff_module.log(p)
+    want = np.log(p.numpy())
+    assert np.max(np.abs(ln.numpy() - want) / np.maximum(want, 1.0)) < 8 * U2
+    x = ln.numpy()
+    got, exact = _ff_module.exp(ln).numpy(), np.exp(x)
+    assert np.max(np.abs(got - exact) / exact / np.maximum(x, 1.0)) < 8 * U2
+    assert float(_ff_module.exp(FF.from_float64(np.zeros(1), dev)).numpy()[0]) == 1.0

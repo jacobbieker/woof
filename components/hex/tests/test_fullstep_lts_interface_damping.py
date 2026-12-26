@@ -41,7 +41,6 @@ def test_a_class_without_a_shared_edge_keeps_the_native_call():
 @pytest.fixture
 def clean(monkeypatch):
     monkeypatch.delenv(admission.INTERFACE_DAMPING_ENV, raising=False)
-    monkeypatch.delenv("GPUWM_HEX_FUSED_DAMP_RU_MULTI", raising=False)
     return monkeypatch
 
 
@@ -49,12 +48,6 @@ def test_the_switch(clean):
     assert admission.interface_damping_mode(None) == "off"
     clean.setenv(admission.INTERFACE_DAMPING_ENV, "on")
     assert admission.interface_damping_mode(None) == "on" and admission.interface_damping_mode("off") == "off"
-    clean.setenv("GPUWM_HEX_FUSED_DAMP_RU_MULTI", "1")              # its kernel damps from the mesh's own mask
-    assert admission.interface_damping_mode(None) == "on"
-    clean.delenv(admission.INTERFACE_DAMPING_ENV)
-    with pytest.raises(ValueError, match="GPUWM_HEX_FUSED_DAMP_RU_MULTI"):
-        admission.interface_damping_mode(None)
-    clean.delenv("GPUWM_HEX_FUSED_DAMP_RU_MULTI")
     clean.setenv(admission.INTERFACE_DAMPING_ENV, "0")
     with pytest.raises(ValueError, match="WOOF_HEX_LTS_INTERFACE_DAMPING"):
         admission.interface_damping_mode(None)
@@ -66,9 +59,6 @@ def test_a_resume_continues_with_its_checkpoints_setting(clean):
     assert resumed({key: "off"}) == ("off", "checkpoint", None)
     mode, source, said = resumed({key: "on"})
     assert (mode, source) == ("on", "checkpoint") and "continues with its checkpoint's" in said
-    clean.setenv("GPUWM_HEX_FUSED_DAMP_RU_MULTI", "1")              # fits the setting the run continues with
-    assert resumed({key: "on"})[0] == "on"
-    clean.delenv("GPUWM_HEX_FUSED_DAMP_RU_MULTI")
     for recorded, asked in (("on", "off"), ("off", "on")):
         clean.setenv(admission.INTERFACE_DAMPING_ENV, asked)
         assert resumed({key: asked}) == (asked, "checkpoint", None)

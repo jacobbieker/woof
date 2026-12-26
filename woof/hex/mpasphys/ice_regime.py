@@ -1,4 +1,4 @@
-"""Correction RP10: the surface-layer regime nudging reads over thick sea ice (correct mode).
+"""Correction FQ36: the surface-layer regime nudging reads over thick sea ice (correct mode).
 
 THE DEFECT.  With fractional sea ice the surface layer runs twice, over the ice and over open water.  Where ice
 covers at least half the cell, MPAS-A v8.4.2 (mpas_atmphys_driver_sfclayer.F:506,731) and WRF 4.8.1's old and revised
@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import Any
 
-FINDING = "RP10"
+FINDING = "FQ36"
 #: The surface layers that compute a regime.  The GSL MYNN layer (sf_mynnsfclay) and MYJ set none in any cell.
 LAYERS = ("sf_mynn", "sf_monin_obukhov", "sf_monin_obukhov_rev")
 

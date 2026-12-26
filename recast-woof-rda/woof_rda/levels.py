@@ -1,15 +1,15 @@
-"""The model levels of the 4dvar engine's column operators (fork; reconciliation plan item R3).
+"""The model levels of the 4dvar engine's MTG FCI water-vapour proxy (fork; reconciliation plan item R3).
 
-Upstream WOOF-RDA 1.2.4 fixes two column operators to level indices of its 59-level hrrrv5 mesh:
-
-* the clear-sky water-vapour proxy averages levels 30-37 (6.2 um), 22-29 (6.9 um) and 15-21 (7.3 um);
-* the lightning (flash extent density) term pulls graupel and updraft over levels 16-29.
+WOOF-RDA 1.2.4 to 1.2.10 averaged the clear-sky water-vapour term over level indices of the 59-level hrrrv5 mesh:
+30-37 (6.2 um), 22-29 (6.9 um) and 15-21 (7.3 um).  Since 1.2.11 the GOES channels run upstream's radiative transfer
+and the lightning term reads the levels between -10 and -30 C, so neither has fixed levels; the fork's MTG FCI proxy
+(no fitted absorption) still averages the 6.2 and 7.3 um layers.
 
 On the CONUS case (README, 2025-03-15 18Z) those levels lie, by domain median, in the pressure layers of
-:data:`WV_LAYERS_HPA` and :data:`GLM_LAYER_HPA` (layer edges halfway between neighbouring levels).  Elsewhere (a
+:data:`WV_LAYERS_HPA` (layer edges halfway between neighbouring levels).  Elsewhere (a
 high plateau, another vertical grid) the same indices sit at other pressures, so a recipe may ask for the layers by
 pressure instead: ``observations.column_levels: pressure`` picks the levels whose domain-median pressure lies in each
-layer.  Without the key (upstream's recipes) the indices are upstream's, word for word.
+layer.  Without the key the indices are the ones above.
 
 On a high plateau (Tibet, the Andes, the Greenland and Antarctic ice sheets) the lower layers lie under the ground
 and ``pressure`` refuses.  ``observations.column_levels: pressure_agl`` ("RDA anywhere" item A8) puts the same
@@ -36,13 +36,11 @@ from .errors import RefusedInputError
 
 KRange = Tuple[int, int]
 
-#: Upstream 1.2.4's indices: the WV proxy's three bands (6.2, 6.9, 7.3 um) and the lightning layer, [k0, k1).
+#: Upstream 1.2.4's indices: the WV proxy's three bands (6.2, 6.9, 7.3 um), [k0, k1).
 UPSTREAM_WV_LEVELS: Tuple[KRange, KRange, KRange] = ((30, 38), (22, 30), (15, 22))
-UPSTREAM_GLM_LEVELS: KRange = (16, 30)
 
 #: The pressure layers (bottom, top) in hPa those indices span on the CONUS case's median column.
 WV_LAYERS_HPA: Tuple[Tuple[float, float], ...] = ((590.7, 346.2), (795.6, 590.7), (901.7, 795.6))
-GLM_LAYER_HPA: Tuple[float, float] = (890.4, 590.7)
 
 #: ``pressure_agl``: the CONUS case's domain-median pressure of the lowest model level (hPa), the reference the
 #: level-to-ground pressure ratios are scaled to (recast-woof-rda/tests/test_backgrounds.py CONUS_MEDIAN_HPA[0]).
@@ -105,14 +103,13 @@ def column_pressure_hpa(nc_path: Path, level_mode: str) -> np.ndarray:
 
 
 def column_levels(o_cfg: Mapping[str, Any], bg_nc: Path) -> Dict[str, Any]:
-    """The WV proxy's and the lightning term's level ranges for this run, and how they were chosen."""
+    """The WV proxy's level ranges for this run, and how they were chosen."""
     if mode(o_cfg) == "indices":
-        return {"mode": "indices", "wv": UPSTREAM_WV_LEVELS, "glm": UPSTREAM_GLM_LEVELS}
+        return {"mode": "indices", "wv": UPSTREAM_WV_LEVELS}
     level_mode = mode(o_cfg)
     p = column_pressure_hpa(bg_nc, level_mode)
     wv = tuple(layer_levels(p, bot, top) for bot, top in WV_LAYERS_HPA)
-    glm = layer_levels(p, *GLM_LAYER_HPA)
-    return {"mode": level_mode, "wv": wv, "glm": glm}
+    return {"mode": level_mode, "wv": wv}
 
 
 #: The FCI proxy's defaults: ABI's 6.2 and 7.3 um coefficients and layers (FCI 6.3 and 7.3 um sit close to them).
@@ -159,8 +156,8 @@ def fci_proxy(o_cfg: Mapping[str, Any], levels: Mapping[str, Any], bg_nc: Path) 
 
 
 def as_receipt(levels: Mapping[str, Any]) -> Dict[str, Any]:
-    out = {"mode": levels["mode"], "wv": [list(r) for r in levels["wv"]], "glm": list(levels["glm"]),
-           "wv_layers_hpa": [list(x) for x in WV_LAYERS_HPA], "glm_layer_hpa": list(GLM_LAYER_HPA)}
+    out = {"mode": levels["mode"], "wv": [list(r) for r in levels["wv"]],
+           "wv_layers_hpa": [list(x) for x in WV_LAYERS_HPA]}
     if levels["mode"] == "pressure_agl":
         out["agl_reference_hpa"] = AGL_REFERENCE_HPA
     return out

@@ -42,9 +42,7 @@ def test_a_uniform_mesh_keeps_every_word(drag):
 
 
 @pytest.mark.parametrize("drag", sorted(DRAGS))
-def test_unset_a_graded_mesh_runs_the_per_cell_drag(drag, monkeypatch):
-    # True also moves the gust; hold it, so that only the drag is compared.
-    monkeypatch.setattr(physics, "physics_dx", lambda cfg, driver, shape: cfg.dx)
+def test_unset_a_graded_mesh_runs_the_per_cell_drag(drag):
     unset, true, false = (_seam(drag, value, SPACING) for value in (None, True, False))
     assert [seam.drag_spacing for seam in (unset, true, false)] == ["per cell", "per cell", "one"]
     unset, true, false = (cases.run(cp, seam, STEPS, NCOL) for seam in (unset, true, false))

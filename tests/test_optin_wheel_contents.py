@@ -63,7 +63,8 @@ def _projects() -> dict[str, dict]:
         sys.path.pop(0)
     text = PYPROJECT.read_text(encoding="utf-8")
     return {"recast-woof": tomllib.loads(text),
-            "metal-woof": tomllib.loads(metal_woof_project.rewrite(text, "9.9.9"))}
+            "metal-woof": tomllib.loads(metal_woof_project.rewrite(
+                text, "9.9.9", (REPO_ROOT / "recast-woof-rda" / "pyproject.toml").read_text(encoding="utf-8")))}
 
 
 def _shipped(project: dict, monkeypatch) -> set[Path]:

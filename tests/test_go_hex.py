@@ -557,7 +557,7 @@ NUDGING = '\n[nudging]\nmode = "grid"\nguv = 3e-4\ngt = 3e-4\ngq = 1e-5\ngfdda_i
 
 
 def test_nudging_table_rides_to_the_forecast_door(tmp_path, monkeypatch):
-    from woof.hex import nudging
+    from woof.hex import fdda_nudging as nudging
     config = _write(tmp_path, tail=NUDGING)
     value = go_hex.plan(_args(str(config)))
     table = Path(value["work_dir"]) / "go-nudging.toml"

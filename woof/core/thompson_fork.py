@@ -23,9 +23,9 @@ formula the launcher allocates from and woof.core.preflight prices.
 
 from __future__ import annotations
 
-from functools import lru_cache
 
 import numpy as np
+from woof.core.device_cache import module_cache
 
 MODULE = "thompson_fork"
 KERNEL = "thompson_fork_column"
@@ -104,7 +104,7 @@ LAMC_UPDATED_RC_PREFIX = "#define THOMPSON_LAMC_UPDATED_RC 1\n"
 WARM_RIME_TO_RAIN_PREFIX = "#define THOMPSON_WARM_RIME_TO_RAIN 1\n"
 
 
-@lru_cache(maxsize=None)
+@module_cache(maxsize=None)
 def _module(device: int, rain_snow_closure: bool = False,
             lamc_updated_rc: bool = False, warm_rime_to_rain: bool = False):
     import cupy as cp

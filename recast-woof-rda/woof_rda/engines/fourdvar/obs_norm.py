@@ -12,6 +12,8 @@ from typing import Any, Dict, Mapping, Optional, Sequence
 N_REF_Z_ECHO = 1_400_000.0
 N_REF_Z_CLEAR = 40_000.0
 N_REF_VR = 1_400_000.0
+#: An echo report under this reflectivity only holds the model at or under it (z_clear_max_dbz) and is not counted for the weight.
+ECHO_MIN_DBZ = 5.0
 
 
 def compute_obs_count_norm_factors(

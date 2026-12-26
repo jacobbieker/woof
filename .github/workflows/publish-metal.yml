@@ -191,8 +191,7 @@ jobs:
           git archive HEAD | tar -x -C "$dir"
           python tools/metal_woof_project.py --version "$VERSION" "$dir/pyproject.toml"
           # The copy carries the staged bridges.
-          mkdir -p "$RUNNER_TEMP/metal-wheel/woof/libexec"
-          cp -R woof/libexec/bridges "$RUNNER_TEMP/metal-wheel/woof/libexec/"
+          cp -R recast-woof-rda/recast_woof_native/bridges "$RUNNER_TEMP/metal-wheel/recast_woof_native/"
       - id: py
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -260,6 +259,8 @@ jobs:
           assert woof.__version__ == os.environ["VERSION"], woof.__version__
           staged = sorted(p.name for p in bridges.packaged_bridge_dir().iterdir())
           assert "BUNDLE.json" in staged and len(staged) > 10, staged
+          import woof_rda
+          assert woof_rda.__file__.startswith(os.path.dirname(os.path.dirname(woof.__file__))), woof_rda.__file__
           import mlx.core, clang.cindex, nanobind  # the gpu-mlx stack came with it
           print(woof.DISTRIBUTION_NAME, woof.__version__, len(staged), "staged bridges")
           EOF

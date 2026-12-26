@@ -9,17 +9,26 @@ Legacy engine code and defaults are never changed. Inputs and coefficient
 arrays are device resident; Python only allocates and launches kernels.
 """
 from __future__ import annotations
+from contextlib import nullcontext
 from functools import lru_cache
 from woof.hex import physics_training_smooth as _smooth
 from woof.hex import numerics as _hex_numerics
+from woof.hex import physics_block
+from woof.hex.mpasphys.binary32_source import binary32, drop_lines, form
 import numpy as np
 from woof.core import mcica_seed as _mcica_seed
+
+from . import gases_for_date, ice_size_v842
 from woof.core import rrtmg_lw as _legacy
 
 GPU_FSLOTS = _legacy.GPU_FSLOTS
 GPU_ISLOTS = _legacy.GPU_ISLOTS
 NBNDLW, NGPTLW, MXMOL, MAXXSEC = 16, 140, 38, 4
-MAX_RADIATION_LAYERS = _legacy.MAX_RADIATION_LAYERS
+#: Layers the march's per-thread columns hold at the least; a deeper run gets its own depth (module_source). Not the
+#: engine's MAX_RADIATION_LAYERS: gpuwm 3.0.20 raised that to 1,280, and every thread then took 20,480 bytes of stack.
+MAX_RADIATION_LAYERS = 128
+#: Columns of one longwave batch at the most: hex's own, as the memory prices were measured with it.
+LW_BATCH_COLUMNS = 4096
 WTDIFF = _legacy.WTDIFF
 LWBatchScratch = _legacy.LWBatchScratch
 _MODULES = {}
@@ -217,22 +226,53 @@ _MPAS_ROUTINE_CITATIONS = {
 }
 
 
-def _solver_source():
-    """MPAS: module_ra_rrtmg_lw.F:2775-11533; shared device libm.
+#: The software libm block of the audited longwave source (its first word and the first word after it).
+_LIBM_BLOCK = ('__device__ const double RLW_LOGF_INVC', '__device__ float rlw_pow4')
+#: Its three functions in a default run: CUDA's binary32 ones.
+_FAST_LIBM = (
+    "// binary32: CUDA's own math functions\n"
+    "__device__ __forceinline__ float rlw_log(float x) { return logf(x); }\n"
+    "__device__ __forceinline__ float rlw_exp(float x) { return expf(x); }\n"
+    "__device__ __forceinline__ float rlw_pow(float x, float y) { return powf(x, y); }\n")
 
-    The audited arithmetic is reused. Replace its private legacy libm
-    block with the pinned engine's shared glibc header. Host-only
-    libm_identity.py/rkind_libm.py do not expose CUDA headers at this base.
+
+def _solver_source(numerics=None):
+    """MPAS: module_ra_rrtmg_lw.F:2775-11533; the engine's audited longwave arithmetic.
+
+    Strict numerics replaces the source's private libm block with the pinned engine's shared glibc header (host-only
+    libm_identity.py/rkind_libm.py do not expose CUDA headers at this base). A default run takes the engine's fast
+    longwave source (woof.core.rrtmg_fast.lw_fast_source: arithmetic free to contract, 32-bit band indices) with
+    CUDA's binary32 log/exp/pow in place of that block, so no binary64 word is left in it.
     """
     from pathlib import Path
+    mode = form(numerics)
     source = _legacy._gpu_source()
-    first = source.index('__device__ const double RLW_LOGF_INVC')
-    last = source.index('__device__ float rlw_pow4')
+    anchors='\n'.join('// '+name+': '+cite for name,cite in _MPAS_ROUTINE_CITATIONS.items())+'\n'
+    if mode == 'fast':
+        from woof.core.rrtmg_fast import lw_fast_source
+        source = lw_fast_source(source)
+    first, last = (source.index(word) for word in _LIBM_BLOCK)
+    if mode == 'fast':
+        head = drop_lines(source[:first], r'#define RLW_D(?:AD|SU|MU)\(', 3, 'longwave binary64 words')
+        return anchors + binary32(head + _FAST_LIBM + source[last:])
     shared = (Path(_legacy.__file__).parent / 'kernels' /
               'glibc_flt32.cuh').read_text()
     aliases = '\n#define rlw_log gfk_log\n#define rlw_exp gfk_exp\n#define rlw_pow gfk_pow\n'
-    anchors='\n'.join('// '+name+': '+cite for name,cite in _MPAS_ROUTINE_CITATIONS.items())+'\n'
     return anchors + source[:first] + shared + aliases + source[last:]
+
+
+def module_source(nlay=0, numerics=None, corrections=()):
+    """The longwave module text for ``nlay`` layers, exact or with the applied findings (:data:`CORRECT_MODE_SOURCE`), composed
+    with no card (:func:`_gpu_kernel` compiles it)."""
+    source = _solver_source(numerics) + "\n" + _RANDOM_SOURCE + "\n" + _DRIVER_SOURCE + "\n" + _INIT_SOURCE
+    if corrections:
+        from .driver_v842 import correct_source
+        source = correct_source(source, CORRECT_MODE_SOURCE, corrections, "rrtmg_lw_v842")
+    # MPAS: module_ra_rrtmg_lw.F:3176-3195,3302-3314. Native arrays
+    # follow nlay; specialize the reused local arrays to the same size.
+    return source.replace('#define RLW_MAXLAY 128',
+                          f'#define RLW_MAXLAY {max(MAX_RADIATION_LAYERS, int(nlay))}')
+
 
 # MPAS: module_ra_rrtmg_lw.F:11538-11747 static wrapper tables.
 _DRIVER_SOURCE = r"""
@@ -290,9 +330,9 @@ __device__ float mpas_liquid_radius(float t,float land,float snow,float ice){
 // MPAS: module_ra_rrtmg_vinterp.F:21-179.
 __device__ float mpas_vinterp_one(float p,const float* pin,const float* ozone,int nz,int* upper){
     // MPAS: module_ra_rrtmg_vinterp.F:21-179. Called top to bottom.
-    for(int kk=*upper;kk<nz-1;++kk) {
-        if(pin[kk]<p && p<=pin[kk+1]){*upper=kk;break;}
-    }
+    int at=-1;                                  // one way out: a break parts the columns of a group (one_way_out)
+    for(int kk=*upper;kk<nz-1&&at<0;++kk) if(pin[kk]<p && p<=pin[kk+1]) at=kk;
+    if(at>=0) *upper=at;
     if(p<pin[0]) return RLW_DV(RLW_MU(ozone[0],p),pin[0]);
     if(p>pin[nz-1]) return ozone[nz-1];
     // MPAS: module_ra_rrtmg_vinterp.F:155-161. The one-level native
@@ -641,15 +681,6 @@ CORRECT_MODE_SOURCE = {
 CORRECTED_KERNELS = frozenset(("mpas_lw_prepare",))
 
 
-def composed_source(corrections=()) -> str:
-    """The module text before the layer-capacity specialisation: exact, or each applied finding substituted."""
-    source = _solver_source() + "\n" + _RANDOM_SOURCE + "\n" + _DRIVER_SOURCE + "\n" + _INIT_SOURCE
-    if corrections:
-        from .driver_v842 import correct_source
-        source = correct_source(source, CORRECT_MODE_SOURCE, corrections, "rrtmg_lw_v842")
-    return source
-
-
 def _gpu_kernel(name, nlay=0, corrections=()):
     """MPAS: module_ra_rrtmg_lw.F:2775-11533 plus the driver below."""
     import cupy as cp
@@ -659,11 +690,7 @@ def _gpu_kernel(name, nlay=0, corrections=()):
     key = (device, capacity) + ((corrections,) if corrections else ())
     if key not in _MODULES:
         from woof import nvrtc_ptx_cache
-        source = composed_source(corrections)
-        # MPAS: module_ra_rrtmg_lw.F:3176-3195,3302-3314. Native arrays
-        # follow nlay; specialize the reused local arrays to the same size.
-        source = source.replace('#define RLW_MAXLAY 128',
-                                f'#define RLW_MAXLAY {capacity}')
+        source = module_source(nlay, corrections=corrections)
         ptx, _ = nvrtc_ptx_cache.compile_using_nvrtc(
             source, _hex_numerics.options(("-std=c++17", "--ftz=false", "--fmad=false",
                      "--prec-div=true", "--prec-sqrt=true")),
@@ -672,6 +699,12 @@ def _gpu_kernel(name, nlay=0, corrections=()):
         module.load(ptx.encode() if isinstance(ptx,str) else ptx)
         _MODULES[key] = module
     return _MODULES[key].get_function(name)
+
+def _one_kernel_march(nl):
+    """Whether a batch of ``nl`` layers takes the engine's one-kernel longwave march, which only a default run's module holds."""
+    from woof.core import rrtmg_fast
+    return form() == "fast" and rrtmg_fast.enabled() and int(nl) <= rrtmg_fast.LW_FUSED_MAXLAY
+
 
 def solve_device(ncol, nlay, icld, play, plev, tlay, tlev,
                                 tsfc, h2ovmr, o3vmr, co2vmr, ch4vmr,
@@ -701,7 +734,7 @@ def solve_device(ncol, nlay, icld, play, plev, tlay, tlev,
     ncol = int(ncol)
     chunk = (int(column_chunk) if column_chunk
              else min(ncol,_legacy.batch_column_chunk(
-                 NGPTLW,_legacy.LW_BATCH_COLUMN_CHUNK_CEILING)))
+                 NGPTLW,LW_BATCH_COLUMNS)))
     if chunk < 1:
         raise ValueError("column_chunk must be >= 1")
 
@@ -855,75 +888,92 @@ def solve_device(ncol, nlay, icld, play, plev, tlay, tlev,
         fs_d = isv_d = None
         del wx_d
 
-        # ---- taut --------------------------------------------------------
-        taut_d = cp.empty((nc, nl, NGPTLW), dtype=cp.float32)
-        total = nc * nl * NGPTLW
-        _gpu_kernel("rlw_taut")(
-            ((total + 127) // 128,), (128,),
-            (i32(nc), i32(nl), taug_d, taua_d, K["ngb"], taut_d))
-        del taug_d, taua_d
-
         # ---- rtrnmc pipeline ----------------------------------------------
         secdiff = cp.empty((nc, NBNDLW), dtype=cp.float32)
         _gpu_kernel("rlw_rtrn_secdiff")(
             ((nc + 63) // 64,), (64,),
             (i32(nc), pwvcm_d, K["a0"], K["a1"], K["a2"], secdiff))
 
-        odcld = cp.empty((nc, nl, NGPTLW), dtype=cp.float32)
-        efclfrac = cp.empty((nc, nl, NGPTLW), dtype=cp.float32)
-        icldlyr = cp.zeros((nc, nl), dtype=cp.int32)
-        total = nc * nl
-        _gpu_kernel("rlw_rtrn_prol_gpoints")(
-            (total,), (128,),
-            (i32(nc), i32(nl), cldfmc_d, taucmc_d, secdiff, K["ngb"],
-             odcld, efclfrac, icldlyr))
-        del taucmc_d
-
-        radld_p = scratch.take("radld_p", (nc, nl, NGPTLW), dtype=cp.float32)
-        radclrd_p = scratch.take("radclrd_p", (nc, nl, NGPTLW), dtype=cp.float32)
-        radlu_p = scratch.take("radlu_p", (nc, nl, NGPTLW), dtype=cp.float32)
-        radclru_p = scratch.take("radclru_p", (nc, nl, NGPTLW), dtype=cp.float32)
-        iclddn_p = scratch.take("iclddn_p", (nc, nl, NGPTLW), dtype=cp.uint8)
-        radlu_sfc = scratch.take("radlu_sfc", (nc, NGPTLW), dtype=cp.float32)
-        radclru_sfc = scratch.take("radclru_sfc", (nc, NGPTLW), dtype=cp.float32)
-        total = nc * NGPTLW
-        _gpu_kernel("rlw_rtrn_march_coalesced", nl)(
-            ((total + 127) // 128,), (128,),
-            (i32(nc), i32(nl), cldfmc_d, odcld, efclfrac, icldlyr,
-             secdiff, emis_d, planklay, planklev, plankbnd,
-             fracs_d, taut_d, K["tau_tbl"], K["exp_tbl"], K["tfn_tbl"],
-             K["bpade"], K["ngb"],
-             radld_p, radclrd_p, radlu_p, radclru_p, iclddn_p,
-             radlu_sfc, radclru_sfc))
-        if _stage_probe is not None:
-            _stage_probe("march")
-        del (cldfmc_d, odcld, efclfrac, fracs_d, taut_d, planklay,
-             planklev, plankbnd, secdiff, icldlyr)
-
-        totuflux = cp.empty((nc, nl + 1), dtype=cp.float32)
-        totdflux = cp.empty((nc, nl + 1), dtype=cp.float32)
-        totuclfl = cp.empty((nc, nl + 1), dtype=cp.float32)
-        totdclfl = cp.empty((nc, nl + 1), dtype=cp.float32)
-        total = nc * (nl + 1)
-        _gpu_kernel("rlw_rtrn_accum_rows")(
-            ((total + 63) // 64,), (64,),
-            (i32(nc), i32(nl), radld_p, radclrd_p, radlu_p, radclru_p,
-             iclddn_p, radlu_sfc, radclru_sfc,
-             K["ngs"], K["delwave"], WTDIFF,
-             totuflux, totdflux, totuclfl, totdclfl))
-        if lw_band is not None:
-            # a separate launch over the same inputs (broadband unchanged)
-            part = cp.empty((len(_legacy.LW_SPECTRAL_QUANTITIES), nc, nlo, NBNDLW), dtype=cp.float32)
-            total = nc * nlo * NBNDLW
-            _gpu_kernel("rlw_rtrn_band_rows")(
+        # The per-band output reads the march's stored radiances, so a run that asks for it keeps the stored march.
+        if lw_band is None and _one_kernel_march(nl):
+            # The engine's one-kernel march: taut, the cloud optical depth and the band sums form in the block, one block
+            # per column, so no per-g-point array is stored for them.
+            icldlyr = cp.zeros((nc, nl), dtype=cp.int32)
+            _gpu_kernel("rlw_rtrn_cloudy_layers")(
+                (nc * nl,), (128,), (i32(nc), i32(nl), cldfmc_d, icldlyr))
+            totuflux, totdflux, totuclfl, totdclfl = (cp.empty((nc, nl + 1), dtype=cp.float32) for _ in range(4))
+            _gpu_kernel("rlw_rtrn_march_accum_fused")(
+                (nc,), (160,),
+                (i32(nc), i32(nl), cldfmc_d, taucmc_d, icldlyr, secdiff, emis_d, planklay, planklev, plankbnd,
+                 fracs_d, taug_d, taua_d, K["tau_tbl"], K["exp_tbl"], K["tfn_tbl"], K["bpade"], K["ngb"],
+                 K["delwave"], WTDIFF, totuflux, totdflux, totuclfl, totdclfl))
+            if _stage_probe is not None:
+                _stage_probe("march")
+            del (cldfmc_d, taucmc_d, fracs_d, taug_d, taua_d, planklay, planklev, plankbnd, secdiff, icldlyr)
+        else:
+            # ---- taut --------------------------------------------------------
+            taut_d = cp.empty((nc, nl, NGPTLW), dtype=cp.float32)
+            total = nc * nl * NGPTLW
+            _gpu_kernel("rlw_taut")(
                 ((total + 127) // 128,), (128,),
-                (i32(nc), i32(nl), i32(nlo), radld_p, radclrd_p, radlu_p, radclru_p,
+                (i32(nc), i32(nl), taug_d, taua_d, K["ngb"], taut_d))
+            del taug_d, taua_d
+
+            odcld = cp.empty((nc, nl, NGPTLW), dtype=cp.float32)
+            efclfrac = cp.empty((nc, nl, NGPTLW), dtype=cp.float32)
+            icldlyr = cp.zeros((nc, nl), dtype=cp.int32)
+            total = nc * nl
+            _gpu_kernel("rlw_rtrn_prol_gpoints")(
+                (total,), (128,),
+                (i32(nc), i32(nl), cldfmc_d, taucmc_d, secdiff, K["ngb"],
+                 odcld, efclfrac, icldlyr))
+            del taucmc_d
+
+            radld_p = scratch.take("radld_p", (nc, nl, NGPTLW), dtype=cp.float32)
+            radclrd_p = scratch.take("radclrd_p", (nc, nl, NGPTLW), dtype=cp.float32)
+            radlu_p = scratch.take("radlu_p", (nc, nl, NGPTLW), dtype=cp.float32)
+            radclru_p = scratch.take("radclru_p", (nc, nl, NGPTLW), dtype=cp.float32)
+            iclddn_p = scratch.take("iclddn_p", (nc, nl, NGPTLW), dtype=cp.uint8)
+            radlu_sfc = scratch.take("radlu_sfc", (nc, NGPTLW), dtype=cp.float32)
+            radclru_sfc = scratch.take("radclru_sfc", (nc, NGPTLW), dtype=cp.float32)
+            total = nc * NGPTLW
+            _gpu_kernel("rlw_rtrn_march_coalesced", nl)(
+                ((total + 127) // 128,), (128,),
+                (i32(nc), i32(nl), cldfmc_d, odcld, efclfrac, icldlyr,
+                 secdiff, emis_d, planklay, planklev, plankbnd,
+                 fracs_d, taut_d, K["tau_tbl"], K["exp_tbl"], K["tfn_tbl"],
+                 K["bpade"], K["ngb"],
+                 radld_p, radclrd_p, radlu_p, radclru_p, iclddn_p,
+                 radlu_sfc, radclru_sfc))
+            if _stage_probe is not None:
+                _stage_probe("march")
+            del (cldfmc_d, odcld, efclfrac, fracs_d, taut_d, planklay,
+                 planklev, plankbnd, secdiff, icldlyr)
+
+            totuflux = cp.empty((nc, nl + 1), dtype=cp.float32)
+            totdflux = cp.empty((nc, nl + 1), dtype=cp.float32)
+            totuclfl = cp.empty((nc, nl + 1), dtype=cp.float32)
+            totdclfl = cp.empty((nc, nl + 1), dtype=cp.float32)
+            total = nc * (nl + 1)
+            _gpu_kernel("rlw_rtrn_accum_rows")(
+                ((total + 63) // 64,), (64,),
+                (i32(nc), i32(nl), radld_p, radclrd_p, radlu_p, radclru_p,
                  iclddn_p, radlu_sfc, radclru_sfc,
-                 K["ngs"], K["delwave"], WTDIFF, K["fluxfac"], part))
-            lw_band[:, rows] = part
-            del part
-        del (radld_p, radclrd_p, radlu_p, radclru_p, iclddn_p,
-             radlu_sfc, radclru_sfc)
+                 K["ngs"], K["delwave"], WTDIFF,
+                 totuflux, totdflux, totuclfl, totdclfl))
+            if lw_band is not None:
+                # a separate launch over the same inputs (broadband unchanged)
+                part = cp.empty((len(_legacy.LW_SPECTRAL_QUANTITIES), nc, nlo, NBNDLW), dtype=cp.float32)
+                total = nc * nlo * NBNDLW
+                _gpu_kernel("rlw_rtrn_band_rows")(
+                    ((total + 127) // 128,), (128,),
+                    (i32(nc), i32(nl), i32(nlo), radld_p, radclrd_p, radlu_p, radclru_p,
+                     iclddn_p, radlu_sfc, radclru_sfc,
+                     K["ngs"], K["delwave"], WTDIFF, K["fluxfac"], part))
+                lw_band[:, rows] = part
+                del part
+            del (radld_p, radclrd_p, radlu_p, radclru_p, iclddn_p,
+                 radlu_sfc, radclru_sfc)
 
         fnet = cp.empty((nc, nl + 1), dtype=cp.float32)
         fnetc = cp.empty((nc, nl + 1), dtype=cp.float32)
@@ -1269,7 +1319,7 @@ def rrtmg_lwrad_device(model, interfaces, surface, tables, *, icloud,
                        has_qc3d=True, has_qi3d=True, has_qs3d=True,
                        has_cldfra3d=True, column_chunk=None, retain_profiles=True,
                        spectral_output="none", time_seconds=None, mcica_seed=None, gases=None,
-                       corrections=()):
+                       co2=None, cloud_sizes=None, corrections=()):
     """MPAS: module_ra_rrtmg_lw.F:11574-12305.
 
     ``corrections`` are the run's correct-mode findings (CORRECT_MODE_SOURCE: FQ6); none runs the exact text.
@@ -1280,6 +1330,10 @@ def rrtmg_lwrad_device(model, interfaces, surface, tables, *, icloud,
     ``mcica_seed``: None draws each column's sub-columns from MPAS's pressure-digit seeds; a
     mcica_seed_rule.Held (the ``cell`` rule of config_radt_mcica_seed, keyed in this call's column order)
     draws them from the cell's global index and the call's time step.
+
+    ``co2``: the mole fraction; None takes the driver's own 379 ppm (gases_for_date). ``gases`` has a CO2 of its own.
+
+    ``cloud_sizes``: the row that says what the scheme's particle radii are (ice_size_v842); None looks them up as MPAS does.
 
     Device-only MPAS wrapper, retaining variable layer counts per column.
     model=(columns,12,model layers); interfaces=(columns,2,layers+1);
@@ -1353,6 +1407,8 @@ def rrtmg_lwrad_device(model, interfaces, surface, tables, *, icloud,
     # co2, ch4, n2o, o2, cfc11, cfc12, cfc22, ccl4: MPAS's, or WRF's CAMtr ones under ghg_input=1.
     from .wrf_radiation_v842 import lw_gases
     gas_values=lw_gases(gases)
+    if gases is None and co2 is not None:
+        gas_values=(float(co2),*gas_values[1:])
     batches=((nl,indices[first:first+chunk],
               None if members is None else members[first:first+chunk])
              for nl,indices,members in groups
@@ -1367,6 +1423,7 @@ def rrtmg_lwrad_device(model, interfaces, surface, tables, *, icloud,
         a=cp.empty((ng,12,nl),dtype=cp.float32)
         lev=cp.empty((ng,2,nl+1),dtype=cp.float32)
         grid=((ng+31)//32,)
+        ice_size_v842.convert(cloud_sizes,m,fields_first=False)
         _gpu_kernel('mpas_lw_prepare',corrections=corrections)(grid,(32,),
             (i32(ng),i32(nm),i32(nl),i32(icloud),i32(has_reqc),i32(has_reqi),i32(has_reqs),
              i32(o3input),i32(0 if pin is None else pin.size),i32(presence),m,lev_in,
@@ -1386,14 +1443,16 @@ def rrtmg_lwrad_device(model, interfaces, surface, tables, *, icloud,
             profiles_by_value=constant_gases[(ng,nl)]={value:cp.full((ng,nl),value,dtype=cp.float32)
                 for value in gas_values}
         const=profiles_by_value.__getitem__
-        out=solve_device(ng,nl,cldovrlp,a[:,0,:],lev[:,0,:],a[:,1,:],lev[:,1,:],
-            s[:,0],a[:,3,:],a[:,4,:],*(const(value) for value in gas_values),
-            cp.broadcast_to(s[:,1:2],(ng,16)).copy(),
-            inflag,iceflag,1,cloud,cp.zeros_like(cloud),ice,liquid,snow,
-            a[:,10,:],a[:,9,:],a[:,11,:],cp.zeros((ng,nl,16),dtype=cp.float32),
-            tables,column_chunk=ng,mcica_layout='column',
-            spectral_output=spectral_output if spectral_fields else 'none',
-            spectral_levels='boundary')
+        # The march's per-g-point radiances come from the block the column schemes share, where the run has one.
+        with nullcontext() if training_group is not None else physics_block.radiation(cp):
+            out=solve_device(ng,nl,cldovrlp,a[:,0,:],lev[:,0,:],a[:,1,:],lev[:,1,:],
+                s[:,0],a[:,3,:],a[:,4,:],*(const(value) for value in gas_values),
+                cp.broadcast_to(s[:,1:2],(ng,16)).copy(),
+                inflag,iceflag,1,cloud,cp.zeros_like(cloud),ice,liquid,snow,
+                a[:,10,:],a[:,9,:],a[:,11,:],cp.zeros((ng,nl,16),dtype=cp.float32),
+                tables,column_chunk=ng,mcica_layout='column',
+                spectral_output=spectral_output if spectral_fields else 'none',
+                spectral_levels='boundary')
         tendency_group=cp.empty((ng,nm),dtype=cp.float32)
         radii_group=cp.empty((ng,3,nm),dtype=cp.float32)
         flux_group=cp.empty((ng,len(FLUX_FIELDS)),dtype=cp.float32)
@@ -1538,6 +1597,9 @@ def bind_native_pools(provider, call):
             'icloud': 1,
             # MPAS: mpas_atmphys_manager.F:204-212 (current native calendar).
             'julday': int(provider.native.get_table('mpas_atmphys_manager.julday')[0][()]),
+            'co2': gases_for_date.co2(int(provider.native.get_table('mpas_atmphys_manager.year')[0][()]),
+                                      getattr(call, 'corrections', ())),
+            'cloud_sizes': ice_size_v842.active(call, ice_size_v842.FINDING),
             'radius_flags': tuple(int(provider['scalar_state'][name])
                                  for name in ('has_reqc', 'has_reqi', 'has_reqs')),
             # config_radt_mcica_seed = 'cell' only (mcica_seed_rule): the solve cells' global indices.
@@ -1621,7 +1683,8 @@ def radiation_lw_slot(call):
             pin=pin,ozone=ozone,retain_profiles=pools.get('retain_lw_profiles', True),
             spectral_output=spectral,time_seconds=call.time_seconds,
             mcica_seed=_held_seed(call.options, lambda: pools['cell_ids'](), call.itimestep),
-            gases=pools.get('wrf_gases'),corrections=_slot_corrections(call))
+            gases=pools.get('wrf_gases'),co2=pools.get('co2'),cloud_sizes=pools.get('cloud_sizes'),
+            corrections=_slot_corrections(call))
     # --nn mode = "substitute" (woof.nn.substitute): a column model stands in for the engine call; empty by default.
     from woof.core import emulator_seam
     stand_in=emulator_seam.get('hex.radiation_lw')
@@ -1658,9 +1721,13 @@ def initialize_radiation_lw(call):
     return tables
 
 
+#: Correct mode's findings of this slot (driver_v842.CORRECTIONS_V842).
+CORRECTIONS = ('RP15', 'RP17')
+
+
 def register_hex_cuda(registry):
     """MPAS: mpas_atmphys_driver_radiation_lw.F:841-883; f4 slot hook."""
-    registry.register('radiation_lw','rrtmg_lw','hex-cuda',radiation_lw_slot)
+    registry.register('radiation_lw','rrtmg_lw','hex-cuda',radiation_lw_slot,corrections=CORRECTIONS)
 
 # MPAS: module_ra_rrtmg_lw.F:8331-9982 (cmbgb1-cmbgb16).
 _REDUCTIONS = ((1, 'kg01/ka', 'kao', 65, False, True), (1, 'kg01/kb', 'kbo', 235, False, True), (1, 'kg01/selfref', 'selfrefo', 10, False, True), (1, 'kg01/forref', 'forrefo', 4, False, True), (1, 'kg01/ka_mn2', 'kao_mn2', 19, False, True), (1, 'kg01/kb_mn2', 'kbo_mn2', 19, False, True), (1, 'kg01/fracrefa', 'fracrefao', 1, False, False), (1, 'kg01/fracrefb', 'fracrefbo', 1, False, False), (2, 'kg02/ka', 'kao', 65, False, True), (2, 'kg02/kb', 'kbo', 235, False, True), (2, 'kg02/selfref', 'selfrefo', 10, False, True), (2, 'kg02/forref', 'forrefo', 4, False, True), (2, 'kg02/fracrefa', 'fracrefao', 1, False, False), (2, 'kg02/fracrefb', 'fracrefbo', 1, False, False), (3, 'kg03/ka', 'kao', 585, False, True), (3, 'kg03/kb', 'kbo', 1175, False, True), (3, 'kg03/ka_mn2o', 'kao_mn2o', 171, False, True), (3, 'kg03/kb_mn2o', 'kbo_mn2o', 95, False, True), (3, 'kg03/selfref', 'selfrefo', 10, False, True), (3, 'kg03/forref', 'forrefo', 4, False, True), (3, 'kg03/fracrefa', 'fracrefao', 9, True, False), (3, 'kg03/fracrefb', 'fracrefbo', 5, True, False), (4, 'kg04/ka', 'kao', 585, False, True), (4, 'kg04/kb', 'kbo', 1175, False, True), (4, 'kg04/selfref', 'selfrefo', 10, False, True), (4, 'kg04/forref', 'forrefo', 4, False, True), (4, 'kg04/fracrefa', 'fracrefao', 9, True, False), (4, 'kg04/fracrefb', 'fracrefbo', 5, True, False), (5, 'kg05/ka', 'kao', 585, False, True), (5, 'kg05/kb', 'kbo', 1175, False, True), (5, 'kg05/ka_mo3', 'kao_mo3', 171, False, True), (5, 'kg05/selfref', 'selfrefo', 10, False, True), (5, 'kg05/forref', 'forrefo', 4, False, True), (5, 'kg05/fracrefa', 'fracrefao', 9, True, False), (5, 'kg05/fracrefb', 'fracrefbo', 5, True, False), (5, 'kg05/ccl4', 'ccl4o', 1, False, True), (6, 'kg06/ka', 'kao', 65, False, True), (6, 'kg06/ka_mco2', 'kao_mco2', 19, False, True), (6, 'kg06/selfref', 'selfrefo', 10, False, True), (6, 'kg06/forref', 'forrefo', 4, False, True), (6, 'kg06/fracrefa', 'fracrefao', 1, False, False), (6, 'kg06/cfc11adj', 'cfc11adjo', 1, False, True), (6, 'kg06/cfc12', 'cfc12o', 1, False, True), (7, 'kg07/ka', 'kao', 585, False, True), (7, 'kg07/kb', 'kbo', 235, False, True), (7, 'kg07/ka_mco2', 'kao_mco2', 171, False, True), (7, 'kg07/kb_mco2', 'kbo_mco2', 19, False, True), (7, 'kg07/selfref', 'selfrefo', 10, False, True), (7, 'kg07/forref', 'forrefo', 4, False, True), (7, 'kg07/fracrefa', 'fracrefao', 9, True, False), (7, 'kg07/fracrefb', 'fracrefbo', 1, False, False), (8, 'kg08/ka', 'kao', 65, False, True), (8, 'kg08/kb', 'kbo', 235, False, True), (8, 'kg08/selfref', 'selfrefo', 10, False, True), (8, 'kg08/forref', 'forrefo', 4, False, True), (8, 'kg08/ka_mco2', 'kao_mco2', 19, False, True), (8, 'kg08/kb_mco2', 'kbo_mco2', 19, False, True), (8, 'kg08/ka_mo3', 'kao_mo3', 19, False, True), (8, 'kg08/ka_mn2o', 'kao_mn2o', 19, False, True), (8, 'kg08/kb_mn2o', 'kbo_mn2o', 19, False, True), (8, 'kg08/fracrefa', 'fracrefao', 1, False, False), (8, 'kg08/fracrefb', 'fracrefbo', 1, False, False), (8, 'kg08/cfc12', 'cfc12o', 1, False, True), (8, 'kg08/cfc22adj', 'cfc22adjo', 1, False, True), (9, 'kg09/ka', 'kao', 585, False, True), (9, 'kg09/kb', 'kbo', 235, False, True), (9, 'kg09/ka_mn2o', 'kao_mn2o', 171, False, True), (9, 'kg09/kb_mn2o', 'kbo_mn2o', 19, False, True), (9, 'kg09/selfref', 'selfrefo', 10, False, True), (9, 'kg09/forref', 'forrefo', 4, False, True), (9, 'kg09/fracrefa', 'fracrefao', 9, True, False), (9, 'kg09/fracrefb', 'fracrefbo', 1, False, False), (10, 'kg10/ka', 'kao', 65, False, True), (10, 'kg10/kb', 'kbo', 235, False, True), (10, 'kg10/selfref', 'selfrefo', 10, False, True), (10, 'kg10/forref', 'forrefo', 4, False, True), (10, 'kg10/fracrefa', 'fracrefao', 1, False, False), (10, 'kg10/fracrefb', 'fracrefbo', 1, False, False), (11, 'kg11/ka', 'kao', 65, False, True), (11, 'kg11/kb', 'kbo', 235, False, True), (11, 'kg11/ka_mo2', 'kao_mo2', 19, False, True), (11, 'kg11/kb_mo2', 'kbo_mo2', 19, False, True), (11, 'kg11/selfref', 'selfrefo', 10, False, True), (11, 'kg11/forref', 'forrefo', 4, False, True), (11, 'kg11/fracrefa', 'fracrefao', 1, False, False), (11, 'kg11/fracrefb', 'fracrefbo', 1, False, False), (12, 'kg12/ka', 'kao', 585, False, True), (12, 'kg12/selfref', 'selfrefo', 10, False, True), (12, 'kg12/forref', 'forrefo', 4, False, True), (12, 'kg12/fracrefa', 'fracrefao', 9, True, False), (13, 'kg13/ka', 'kao', 585, False, True), (13, 'kg13/ka_mco2', 'kao_mco2', 171, False, True), (13, 'kg13/ka_mco', 'kao_mco', 171, False, True), (13, 'kg13/kb_mo3', 'kbo_mo3', 19, False, True), (13, 'kg13/selfref', 'selfrefo', 10, False, True), (13, 'kg13/forref', 'forrefo', 4, False, True), (13, 'kg13/fracrefb', 'fracrefbo', 1, False, False), (13, 'kg13/fracrefa', 'fracrefao', 9, True, False), (14, 'kg14/ka', 'kao', 65, False, True), (14, 'kg14/kb', 'kbo', 235, False, True), (14, 'kg14/selfref', 'selfrefo', 10, False, True), (14, 'kg14/forref', 'forrefo', 4, False, True), (14, 'kg14/fracrefa', 'fracrefao', 1, False, False), (14, 'kg14/fracrefb', 'fracrefbo', 1, False, False), (15, 'kg15/ka', 'kao', 585, False, True), (15, 'kg15/ka_mn2', 'kao_mn2', 171, False, True), (15, 'kg15/selfref', 'selfrefo', 10, False, True), (15, 'kg15/forref', 'forrefo', 4, False, True), (15, 'kg15/fracrefa', 'fracrefao', 9, True, False), (16, 'kg16/ka', 'kao', 585, False, True), (16, 'kg16/kb', 'kbo', 235, False, True), (16, 'kg16/selfref', 'selfrefo', 10, False, True), (16, 'kg16/forref', 'forrefo', 4, False, True), (16, 'kg16/fracrefb', 'fracrefbo', 1, False, False), (16, 'kg16/fracrefa', 'fracrefao', 9, True, False))

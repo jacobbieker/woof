@@ -526,6 +526,9 @@ def test_the_prepared_cache_identity_needs_no_scheme_entry():
         "irr_end_julianday": 0, "irr_freq": 1, "irr_num_hours": 0, "irr_ph": 0,
         "irr_start_hour": 0, "irr_start_julianday": 0, "_legacy_h_sca": True,
     })
+    # 3.0.20: the radiation call phase leaves the identity at its default
+    # (woof/ingest/prepared_cache.py, run.ra_call_offset).
+    neutral["ra_call_offset"] = 0
     for name, default in neutral.items():
         assert asdict(run)[name] == default
         assert expected_run.pop(name, default) == default
@@ -539,6 +542,7 @@ def test_the_prepared_cache_identity_needs_no_scheme_entry():
              "radtran_solver": "disort", "radtran_streams": 0,
              "radtran_pseudospherical": False, "radtran_aerosol": "none",
              **MULTI_PERTURB_RUN_DEFAULTS,
+             "tempo_aerosolaware": True, "tempo_hailaware": True,
              # Fork keys appended since, each default-off and absent from the
              # identity at its default (the same document rule).
              "solar_tsi_opt": 0,
@@ -569,10 +573,12 @@ def test_the_prepared_cache_identity_needs_no_scheme_entry():
     # this domain's identity binds it while it is on.
     if correct_mode.CORRECT_KEYS_DEFAULT:
         expected_run["hydrometeor_handover_numbers"] = True
-    # FQ1/FQ2/FQ4 are read under Grell-Freitas, YSU and Noah, which this
-    # domain runs, so its identity binds them while they are on.
-    fq = ({"gf_deep_rain_evaporation_booking": True,
-           "ysu_surface_heat_exner": True, "noah_smc_floor_booking": True,
+        # Grell-Freitas reads the dry-mass factor and its closed column.
+        expected_run["cumulus_dry_mass_coupling"] = expected_run["gf_closed_column"] = True
+    # FQ2, FQ4, FQ8 and FQ9 are read under YSU and Noah, which this domain
+    # runs, so its identity binds them while they are on; FQ1 is not read
+    # beside gf_closed_column (correct_mode.UPSTREAM_TWINS).
+    fq = ({"ysu_surface_heat_exner": True, "noah_smc_floor_booking": True,
            "noah_land_ice_rain_runoff": True,
            "noah_snow_series_conductivity": True}
           if correct_mode.CORRECT_KEYS_DEFAULT else {})
@@ -600,18 +606,20 @@ def test_the_prepared_cache_identity_needs_no_scheme_entry():
     # cu_physics = 3's generation (GFL by default since 3.0.0) leaves an
     # identity whose cumulus is not Grell-Freitas.
     assert new_scheme["run"] == {**{k: v for k, v in expected_run.items()
-                                    if k not in ("cu_gf_version",
-                                                 "gf_deep_rain_evaporation_booking")},
+                                    if k not in ("cu_gf_version", "cumulus_dry_mass_coupling",
+                                                 "gf_closed_column")},
                                  "cu_physics": 16, **wb4}
     # The WB4 key is bound in the identity but preparation-inert since 3.0.17
-    # (prepared_cache.PREPARATION_INERT_RUN_FIELDS), as is the fork's FQ1
-    # Grell-Freitas booking key: the comparison drops both.
+    # (prepared_cache.PREPARATION_INERT_RUN_FIELDS), as are Grell-Freitas's:
+    # the comparison drops them.
     assert compare(cached, new_scheme) == ([], ["run.cu_physics"])
     # A selected-field or per-scheme serializer cannot drop unrelated
     # trajectory controls or the newly serialized delayed-domain date.
     changed = identity(replace(domain, run=replace(run, dt=10.),
         start_time=start + timedelta(hours=1)))
-    assert compare(cached, changed) == ([], ["run.dt", "start_time"])
+    # Since 3.0.20 the step is no longer one a preparation is bound to: a
+    # fixed-step run goes on from its checkpoint at another step (4e21e61e8b).
+    assert compare(cached, changed) == ([], ["start_time"])
 
 
 def test_adding_16_did_not_reparent_the_grell_key_check():
@@ -715,8 +723,12 @@ def test_no_scheme_whitelist_restates_the_scheme_set():
         # The same exact-chain ring, now also kept for do_avgflx_em (the
         # averaged-flux path reads the same sumflux ring); still no scheme gate.
         ("core/dycore.py", "if cfg.cu_physics in (3, 6) or cfg.do_avgflx_em:"),
+        # WB4: which schemes' tendencies the driver puts on dry mass; New Tiedtke (16) does it in its own unit.
+        ("core/physics.py", "and cfg.cu_physics in (*CUMULUS_DRY_MASS_POWER, *CUMULUS_SUPPLY_SCHEMES)):"),
         ("core/moist.py", 'if name == "qv" and WRF_EXACT and cfg.cu_physics in (3, 6):'),
         ("core/moist.py", 'if name == "qv" and (export_advective_forcing or (WRF_EXACT and cfg.cu_physics in (3, 6))):'),
+        # cu_diag's Grell state rows belong to Grell-Freitas and Grell 3D alone.
+        ("core/physics_inventory.py", "return cfg.cu_rad_feedback or (cfg.cu_physics in (3, 5) and cfg.cu_diag)"),
         # shcu_physics, not cu_physics (the pattern matches the suffix): the
         # shallow-cumulus selector's own range and its moist requirement.
         ("config.py", "if type(cfg.shcu_physics) is not int or cfg.shcu_physics not in (0, 1, 2, 3, 4, 5, 6):"),

@@ -176,7 +176,8 @@ def test_after_its_digest_a_published_history_takes_a_link_but_not_a_rewrite(tmp
             _link(final)
         else:
             status = final.stat()
-            time.sleep(0.05)                      # Linux stamps ctime on a coarse tick; let it move
+            # A kernel stamps the change time in steps of 1 to 10 ms; a rewrite inside the rename's own step has its stamp.
+            time.sleep(0.05)
             with open(final, "r+b") as stream:
                 stream.write(b"REWRITE!")
             os.utime(final, ns=(status.st_atime_ns, status.st_mtime_ns))

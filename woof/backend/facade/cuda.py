@@ -552,6 +552,10 @@ runtime = types.SimpleNamespace(
 )
 
 
+#: the pool limit in force ("size") and MLX's own limit from before it ("default"); empty with no limit
+_POOL_LIMIT: dict = {}
+
+
 class _MemoryPool:
     def __init__(self, allocator=None):
         # CuPy's pool draws on ``allocator``; MLX's allocator is the facade's only one
@@ -579,12 +583,32 @@ class _MemoryPool:
             mx.clear_cache()
 
     def set_limit(self, size=None, fraction=None):
+        """CuPy's pool limit, in use and cached together (0: none).
+
+        MLX's limit is softer: past it a new allocation first gives the cached
+        buffers back and is then served, where CuPy raises.  The limit is the
+        default pool's.  MLX has one allocator, so a private pool's limit is
+        passed on only while the default pool has none, and is not reported:
+        it says nothing about the room the rest of the process has."""
         mx = _mx()
-        if size is not None and hasattr(mx, "set_memory_limit"):
-            mx.set_memory_limit(int(size))
+        if size is None or not hasattr(mx, "set_memory_limit"):
+            return
+        size = int(size)
+        if self is not _POOL:
+            if size > 0 and not _POOL_LIMIT:
+                mx.set_memory_limit(size)
+            return
+        if size > 0:
+            before = mx.set_memory_limit(size)
+            if not _POOL_LIMIT:
+                _POOL_LIMIT["default"] = int(before)
+            _POOL_LIMIT["size"] = size
+        elif _POOL_LIMIT:
+            mx.set_memory_limit(_POOL_LIMIT["default"])
+            _POOL_LIMIT.clear()
 
     def get_limit(self):
-        return 0
+        return _POOL_LIMIT.get("size", 0) if self is _POOL else 0
 
     def n_free_blocks(self):
         return 0

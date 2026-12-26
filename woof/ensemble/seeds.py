@@ -90,3 +90,21 @@ def replay_branch_key(key) -> dict:
     if again != key:
         raise ValueError("branch key does not replay from its own fields")
     return again
+def seed_root(base_seed: int, start) -> int:
+    """The base seed of an ensemble that starts at ``start``: the start's year, month, day and hour, then ``base_seed``.
+
+    THE BREAKAGE THIS PREVENTS (23 Dec 2026): member 7 of a ladder drew the same wind offset, the same soil and sea change
+    and the same random physics in every forecast cycle, so its errors never averaged out over many days (WRF's own
+    random numbers take the start time in for this reason). The same start twice draws the same members; the storm-scale
+    sets count theirs by the same rule."""
+    return int(f"{start:%Y%m%d%H}") * 1_000_000 + base_seed
+
+
+def variant_seed(base_seed: int, index: int, variants=()) -> int:
+    """Member ``index``'s seed, drawn from its variant's own ``seed`` number when it names one.
+
+    THE BREAKAGE THIS PREVENTS (21 Dec 2026): a storm-scale set runs two members a card, each pair its own run, and
+    every run counted its members from 0.  The ten members of sixteen under stochastic physics drew two noise fields
+    between them (one when a card held one member), and of 64 members 22 were another member run again."""
+    number = variants[index].get("seed") if variants else None
+    return member_seed(base_seed, index if number is None else number)

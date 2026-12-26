@@ -178,9 +178,9 @@ def test_the_scalar_is_returned_untouched_when_off():
 
 def test_the_perturbed_mynn_surface_unit_takes_a_column_spacing():
     from woof.core.spp_kernel_sources import specialized_source
-    source = specialized_source("mynn_surface", defines=(("PHYSICS_CELL_DX", 1),))
-    for arm in ("dx_column, int itimestep", "real dx, int itimestep"):
-        assert "pattern_spp_pbl)" in source.split(arm, 1)[1][:160], arm
+    source = specialized_source("mynn_surface", defines=(("MYNN_SFCLAY_DX2D", 1),))
+    assert source.startswith("#define MYNN_SFCLAY_DX2D 1\n") and "dx = dx2d[idx];" in source
+    assert "pattern_spp_pbl)" in source.split("real dx, int itimestep", 1)[1][:160]
 
 
 def test_the_open_water_pass_on_sea_ice_reads_the_column_spacing():

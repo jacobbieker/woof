@@ -83,10 +83,6 @@ def _mynn_surface(source: str) -> str:
         "    real dx, int itimestep, int isfflx, int isftcflx, int n)",
         "    real dx, int itimestep, int isfflx, int isftcflx, int n,\n"
         "    const real* __restrict__ pattern_spp_pbl)", "MYNN surface SPP argument")
-    source = _once(source,
-        "dx_column, int itimestep, int isfflx, int isftcflx, int n)",
-        "dx_column, int itimestep, int isfflx, int isftcflx, int n,\n"
-        "    const real* __restrict__ pattern_spp_pbl)", "MYNN surface SPP argument, per-column dx")
     source = _once(source, "    real restar, zt, zq;\n    if (xland >= 1.5f) {\n"
         "        mynn_water_roughness(isftcflx, ust, wsp, visc, za, xland,\n"
         "                             z0, restar, zt, zq);\n"
@@ -141,9 +137,9 @@ def specialized_source(name: str, *, capacity: int = 40, kernel_dir=None,
     if defines and name not in ("mynn_surface", "gf"):
         raise ValueError(f"no SPP define route for {name!r}")
     if name == "gf":
-        # gf.cu's opt-in deep evaporation booking (woof.core.gf._gf_module).
+        # gf.cu's closed column or, without it, the deep evaporation booking (woof.core.gf._gf_module).
         for key, value in defines:
-            if (key, value) != ("GF_DEEP_EVAP_BOOKING", 1):
+            if (key, value) not in (("GF_CLOSED_BUDGET", 1), ("GF_DEEP_EVAP_BOOKING", 1)):
                 raise ValueError(f"unknown GF SPP define {key}={value}")
         if type(capacity) is not int or capacity < 1:
             raise ValueError("GF kernel capacity must be a positive integer")
@@ -153,7 +149,7 @@ def specialized_source(name: str, *, capacity: int = 40, kernel_dir=None,
     for key, value in defines:
         if (key, value) not in (("MYNN_SFCLAY_GSL_WRF39", 1), ("MYNN_SFCLAY_ANISO", 1), ("OCEAN_WAVE_ROUGHNESS", 1), ("OCEAN_SPP_SURFACE", 1),
                                 ("MYNN_SL_PSIH_ZOLZT", 1), ("MYNN_SL_Q2_LAND_CAP", 1),
-                                ("PHYSICS_CELL_DX", 1)):
+                                ("MYNN_SFCLAY_DX2D", 1)):
             raise ValueError(f"unknown MYNN surface SPP define {key}={value}")
     if name == "mynn_pbl":
         return _mynn_pbl(module_source(name, **options))

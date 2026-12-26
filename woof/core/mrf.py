@@ -19,11 +19,11 @@ in.  The authority is the oracle fixture of the byte-unmodified WRF module
 
 from __future__ import annotations
 
-from functools import lru_cache
 
 import numpy as np
 import cupy as cp
 
+from woof.core.device_cache import module_cache
 from woof.core.physics_inventory import (MRF_BLOCK, MRF_TILE_BLOCKS_PER_SM,
                                           MRFWS_SLOTS, metal_column_tile_columns,
                                           mrf_workspace_floats)
@@ -77,17 +77,17 @@ def compile_mrf_module(source: str):
     return module
 
 
-@lru_cache(maxsize=None)
-def _module(device: int):
-    source = module_source()
+@module_cache(maxsize=None)
+def _module(device: int, air_mass: bool = False):
+    source = ("#define MRF_AIR_MASS 1\n" if air_mass else "") + module_source()
     with cp.cuda.Device(device):
         module = compile_mrf_module(source)
     return module
 
 
-def mrf_kernel():
+def mrf_kernel(air_mass: bool = False):
     """The production ``mrf_column`` for the current device."""
-    return _module(cp.cuda.Device().id).get_function("mrf_column")
+    return _module(cp.cuda.Device().id, air_mass).get_function("mrf_column")
 
 MRF_3D_INPUTS = ("u", "v", "t", "qv", "qc", "qi", "p", "pi", "dz8w", "z")
 MRF_2D_INPUTS = ("psfc", "ust", "psim", "psih", "xland", "hfx", "qfx",
@@ -136,7 +136,7 @@ def _check(name, arr, shape):
 
 def launch_mrf(u, v, t, qv, qc, qi, p, pi, dz8w, z, *, psfc, ust, psim,
                psih, xland, hfx, qfx, gz1oz0, wspd, br, dt: float,
-               flag_qi: bool, kernel=None):
+               flag_qi: bool, kernel=None, p_interface=None):
     """Run MRF on every column and return its outputs.
 
     3-D inputs are ``(nz, ny, nx)`` mass-level fields: ``t`` is temperature
@@ -151,6 +151,10 @@ def launch_mrf(u, v, t, qv, qc, qi, p, pi, dz8w, z, *, psfc, ust, psim,
     top-down integer for direct native module replay. With ``flag_qi`` false WRF never writes
     RQIBLTEN (module_bl_mrf.F:1259) and the cloud-ice column is mixed as
     zeros; ``rqiblten`` is then returned as zeros.
+
+    ``p_interface`` (the interface pressures, ``(nz + 1, ny, nx)``) makes the
+    three solves mix with each layer's own mass (woof.core.pbl_budget,
+    GPUWM_PBL_AIR_DENSITY); WRF's have no density.
 
     ``kernel`` is the compiled ``mrf_column`` to launch (default: the
     package's own); the planted-constant gate passes a deliberately
@@ -174,6 +178,8 @@ def launch_mrf(u, v, t, qv, qc, qi, p, pi, dz8w, z, *, psfc, ust, psim,
     for name, arr in zip(MRF_2D_INPUTS, (psfc, ust, psim, psih, xland, hfx,
                                          qfx, gz1oz0, wspd, br)):
         _check(name, arr, (ny, nx))
+    if p_interface is not None:
+        _check("p_interface", p_interface, (nz + 1, ny, nx))
     if not np.isfinite(dt) or dt <= 0.0:
         raise ValueError(f"MRF requires a positive finite dt, got {dt}")
 
@@ -187,7 +193,7 @@ def launch_mrf(u, v, t, qv, qc, qi, p, pi, dz8w, z, *, psfc, ust, psim,
     ncol = ny * nx
     if ncol == 0:
         return out
-    fn = kernel if kernel is not None else mrf_kernel()
+    fn = kernel if kernel is not None else mrf_kernel(p_interface is not None)
     tile = mrf_tile_columns(fn, ncol, nz)
     wskp = nz + 2
     ws = cp.empty(mrf_workspace_floats(nz, tile), dtype=DTYPE)
@@ -203,7 +209,8 @@ def launch_mrf(u, v, t, qv, qc, qi, p, pi, dz8w, z, *, psfc, ust, psim,
                 out["rqvblten"], out["rqcblten"], out["rqiblten"],
                 out["pblh"], out["hol"], out["kpbl"], out["kpbl_native"],
                 np.int32(nz), np.int32(ny), np.int32(nx),
-                ws, np.int32(wskp), np.int32(lo)))
+                ws, np.int32(wskp), np.int32(lo))
+               + (() if p_interface is None else (p_interface,)))
     finally:
         del ws
     return out

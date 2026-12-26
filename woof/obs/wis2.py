@@ -1584,7 +1584,8 @@ def register_cli(obs_sub) -> None:
     fetch_p = sub.add_parser("fetch", help="read a window and box, QC, and write a neutral table and/or obs_gts")
     fetch_p.add_argument("--start", required=True, help="window start, ISO 8601 UTC")
     fetch_p.add_argument("--end", required=True, help="window end, ISO 8601 UTC")
-    fetch_p.add_argument("--bbox", required=True, nargs=4, type=float, metavar=("SOUTH", "NORTH", "WEST", "EAST"))
+    fetch_p.add_argument("--bbox", required=True, nargs=4, type=float, metavar=("SOUTH", "NORTH", "WEST", "EAST"),
+                         help="the box to read, in degrees")
     fetch_p.add_argument("--families", default=",".join(FAMILIES),
                          help=f"comma list of {', '.join(FAMILIES + SATELLITE_FAMILIES)}; the satellite "
                               f"families ({', '.join(SATELLITE_FAMILIES)}: point winds and GNSS-RO "

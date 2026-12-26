@@ -80,7 +80,7 @@ class _DeviceFamily:
         if name == "global_gpsro":
             H = _stencil_3d(op, np.arange(self.n_obs), nz, nc)
             self.ro = DeviceSparse.pair(H, device, dtype)
-            self.wet = t(op.wet_weight)
+            self.wet, self.wet_fixed, self.mixing_ratio = t(op.wet_weight), t(op.wet_fixed), bool(op.mixing_ratio)
         elif name == "global_sfc":
             for vn, idx in op.var_slices.items():
                 if vn == "p_sfc":
@@ -119,21 +119,22 @@ class _DeviceFamily:
                 cot[vn] = cot[vn] + g.reshape(self.nz, self.nc)
 
     def gpsro(self, phys: Mapping[str, Any]):
-        """N(p, T, qv) at the observations and its partials (``gpsro_refractivity_fwd`` with the dry mask)."""
+        """N(p, T, qv) at the observations and its partials to ln p, T and qv: ``_CompiledGpsroOp`` (pressure read in its
+        logarithm, the dry mask, the background's vapour share where the mask takes it away)."""
         H = self.ro[0]
-        p, T, q = H(phys["p"].reshape(-1)), H(phys["T"].reshape(-1)), H(phys["qv"].reshape(-1))
+        p, T, q = _exp(H(_log(_clamp_min(phys["p"].reshape(-1), 1.0)))), H(phys["T"].reshape(-1)), H(phys["qv"].reshape(-1))
         p_hpa = 0.01 * p
         t_safe = _clamp_min(T, 100.0)
         t_mask = _mask(T > 100.0, T)
         q_pos = _clamp_min(q, 0.0)
         q_mask = _mask(q > 0.0, T)
-        denom = EPS_MOIST + (1.0 - EPS_MOIST) * q_pos
+        denom = EPS_MOIST + (q_pos if self.mixing_ratio else (1.0 - EPS_MOIST) * q_pos)
         e_eff = self.wet * (p_hpa * q_pos / denom)
         de_dp = self.wet * (q_pos / denom)
         de_dq = self.wet * ((p_hpa * EPS_MOIST / (denom * denom)) * q_mask)
         t2 = t_safe * t_safe
-        n = 77.6 * (p_hpa / t_safe) + 3.73e5 * (e_eff / t2)
-        parts = {"p": 0.01 * (77.6 / t_safe + (3.73e5 / t2) * de_dp),
+        n = 77.6 * (p_hpa / t_safe) + 3.73e5 * (e_eff / t2) + self.wet_fixed
+        parts = {"p": p_hpa * (77.6 / t_safe + (3.73e5 / t2) * de_dp),           # dN/dln p
                  "T": (-77.6 * p_hpa / t2 - 2.0 * 3.73e5 * e_eff / (t2 * t_safe)) * t_mask,
                  "qv": (3.73e5 / t2) * de_dq}
         return n, parts
@@ -145,6 +146,18 @@ def _clamp_min(x, lo: float):
     if isinstance(x, FF):
         return _ff.clamp(x, min=lo)
     return torch.clamp(x, min=lo)
+
+
+def _log(x):
+    import torch
+
+    return _ff.log(x) if isinstance(x, FF) else torch.log(x)
+
+
+def _exp(x):
+    import torch
+
+    return _ff.exp(x) if isinstance(x, FF) else torch.exp(x)
 
 
 def _mask(cond, like):
@@ -219,11 +232,12 @@ class DeviceObsOperator:
             if name == "global_gpsro":
                 hx, parts = f.gpsro(phys)
                 innov = hx - f.obs
-                c, d_hx = huber_varqc(innov, f.sigma, self.huber_delta, f.weight)
+                c, d_hx = huber_varqc(innov, f.sigma, self.huber_delta, f.weight, f.mask)
                 HT = f.ro[1]
                 for vn in ("p", "T", "qv"):
-                    cot[vn] = cot[vn] + HT(d_hx * parts[vn]).reshape(nz, nc)
-                mask = torch.ones_like(innov.hi) if self.ff else torch.ones_like(innov)
+                    g = HT(d_hx * parts[vn]).reshape(nz, nc)
+                    cot[vn] = cot[vn] + (g / phys["p"] if vn == "p" else g)
+                mask = f.mask
             else:
                 innov = f.forward(phys) - f.obs
                 mask = f.mask

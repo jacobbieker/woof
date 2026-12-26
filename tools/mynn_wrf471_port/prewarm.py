@@ -7,6 +7,8 @@ import json
 from pathlib import Path
 import subprocess
 from woof.core.mynn471_gpu import source, DATA
+from woof.core.mynn_plume_heat import repaired
+from woof.fp32 import cold_fits
 
 p=argparse.ArgumentParser();p.add_argument('--nz',type=int,default=49)
 p.add_argument('--arch',default='sm_120');p.add_argument('--out',type=Path,default=DATA/'images');p.add_argument('--nvcc',default=None)
@@ -15,8 +17,10 @@ if a.nvcc is None:
  from woof.cuda_toolkit import require_nvcc
  a.nvcc=require_nvcc()
 a.out.mkdir(parents=True,exist_ok=True)
-text=source(a.nz);digest=sha256(text.encode()).hexdigest()
 def build(exact):
+ # the fast image holds the words a plain run takes (woof.fp32.cold_fits, mynn_plume_heat.repaired)
+ text=source(a.nz) if exact else repaired('mynn471',cold_fits(source(a.nz)))
+ digest=sha256(text.encode()).hexdigest()
  mode='strict' if exact else 'fast'
  binary=a.out/f'{a.arch}-nz{a.nz}-{mode}-{digest[:16]}.cubin'
  unit=binary.with_suffix('.cu');unit.write_text(text)

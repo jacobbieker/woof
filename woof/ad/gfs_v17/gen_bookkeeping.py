@@ -1941,9 +1941,16 @@ def _am_tempo_statements(tree: ast.Module) -> tuple[list[ast.stmt], tuple[str, .
 
     def take(body, in_gfs):
         for st in body:
-            if isinstance(st, ast.If) and isinstance(st.test, ast.Name) and st.test.id == "gfs":
-                take(st.body, True)
-                continue
+            if isinstance(st, ast.If):
+                # ``gfs`` alone or ``gfs or wrf48`` is the GFS branch of sr; the GFS v17 suite never runs
+                # TEMPO v3.0.5, so ``wrf48`` alone takes its other arm.
+                names = {n.id for n in ast.walk(st.test) if isinstance(n, ast.Name)}
+                if names in ({"gfs"}, {"gfs", "wrf48"}):
+                    take(st.body, True)
+                    continue
+                if names == {"wrf48"}:
+                    take(st.orelse, in_gfs)
+                    continue
             if not isinstance(st, ast.Assign) or len(st.targets) != 1:
                 continue
             tgt = st.targets[0]

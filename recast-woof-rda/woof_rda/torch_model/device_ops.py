@@ -64,7 +64,7 @@ class DeviceSparse:
     def __init__(self, A: Any, device: Any, dtype: Any, *, width: int = REDUCE_WIDTH):
         import torch
 
-        A = sparse.csr_matrix(A)
+        A = sparse.csr_matrix(A, copy=True)  # sorted below; the host's matrices may share one index array
         A.sort_indices()
         self.shape: Tuple[int, int] = (int(A.shape[0]), int(A.shape[1]))
         self.nnz = int(A.nnz)

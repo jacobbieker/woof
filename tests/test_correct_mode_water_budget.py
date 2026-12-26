@@ -6,7 +6,8 @@ and a test that exact mode is the arithmetic the engine ran before the
 switch existed (woof/correct_mode.py).
 
 CPU tests compile kernels/wsm6.cu through its WSM6_CPU_MIRROR route with g++
-and skip when no compiler is present.  The GPU tests need CuPy and a card.
+and skip when no compiler is present.  The image tests need CuPy (NVRTC) and
+no card; the column tests need a card.
 """
 from __future__ import annotations
 
@@ -34,7 +35,33 @@ WSM6_287_SHA256 = (
     "c8e0db791d9561372f39ef8ca9810a9ad95b44ef96487fc81dd4a372d76a955a")
 
 
+def _nvrtc_image(src: str, options) -> bytes:
+    """The PTX NVRTC compiles from ``src``, without its comment lines. PTX and not the finished machine code: NVRTC 12.9
+    returned three different machine-code images in eight compiles of one WSM7 source (8 to 12 of 644,231 bytes), while
+    its PTX repeats. The architecture is named, so no card is needed."""
+    from woof.nvrtc_cache_key import compile_program
+    out = compile_program(src, tuple(options) + ("-arch=compute_89",), name="kern.cu")
+    text = out.decode() if isinstance(out, bytes) else out
+    text = "\n".join(line for line in text.splitlines() if not line.startswith("//"))
+    assert ".entry" in text, "NVRTC returned no kernel"
+    return text.encode()
+
+
 # ------------------------------------------- WB5 exact mode: the same bytes --
+#: Corrections of the WSM and WDM kernels that only a default run compiles (kernels._FAST_FIX_DEFINES).
+_FAST_NUMERICS_MACROS = ("WSM_TRACE_ICE_SUBLIMES", "WDM_CCN_TOTAL_FLOOR", "WDM_CLOUD_MAKES_RAIN", "WDM_RAIN_HAS_DROPS",
+                         "FALL_FINDS_LID")
+
+
+def _without_fast_fixes(text: str) -> str:
+    """The text the preprocessor leaves of ``text`` when no macro of _FAST_NUMERICS_MACROS is defined."""
+    for name in _FAST_NUMERICS_MACROS:
+        text = re.sub(r"#ifdef %s\n((?:(?!#).*\n)*)(?:#else\n((?:(?!#).*\n)*))?#endif\n" % name,
+                      lambda m: m.group(2) or "", text)
+        assert name not in text, name
+    return text
+
+
 def _strip_correct_block(text: str) -> str:
     """The source with the correct-mode #ifdef arm removed, #else kept."""
     pattern = re.compile(
@@ -167,7 +194,6 @@ def test_wb5_exact_mode_compiles_the_same_ptx_as_2_8_7():
     """NVRTC sees the exact-mode unit with the macro undefined; its PTX is
     the published kernel's PTX."""
     cp = pytest.importorskip("cupy")
-    from cupy.cuda import compiler
     from woof.core.kernels import module_options, module_source
     try:
         new = module_source("wsm6")
@@ -178,15 +204,7 @@ def test_wb5_exact_mode_compiles_the_same_ptx_as_2_8_7():
     assert old != new
 
     def image(src):
-        """The image NVRTC compiles from ``src`` (CuPy 14 returns a
-        (binary, mapping) pair; older CuPy returns PTX text)."""
-        out = compiler.compile_using_nvrtc(src, options=module_options("wsm6"))
-        if isinstance(out, tuple):
-            out = out[0]
-        if isinstance(out, str):
-            out = "\n".join(line for line in out.splitlines()
-                            if not line.startswith("//")).encode()
-        return bytes(out)
+        return _nvrtc_image(src, module_options("wsm6"))
 
     assert image(new) == image(old)
     del cp
@@ -344,13 +362,12 @@ def test_wb5_wdm6_exact_mode_is_the_oracle_graded_unit():
     """With WDM6_PLM_SURFACE undefined the preprocessor hands NVRTC exactly
     the pinned translation unit: an edit meant for correct mode that reaches
     exact mode changes it."""
-    stripped = _strip_wdm6_correct_block(WDM6_CU.read_text(encoding="utf-8"))
+    stripped = _without_fast_fixes(_strip_wdm6_correct_block(WDM6_CU.read_text(encoding="utf-8")))
     assert hashlib.sha256(stripped.encode("utf-8")).hexdigest() == WDM6_EXACT_SHA256
 
 
 def test_wb5_wdm6_exact_mode_compiles_the_same_image():
     cp = pytest.importorskip("cupy")
-    from cupy.cuda import compiler
     from woof.core.kernels import module_options, module_source
     try:
         new = module_source("wdm6")
@@ -361,13 +378,7 @@ def test_wb5_wdm6_exact_mode_compiles_the_same_image():
     assert old != new
 
     def image(src):
-        out = compiler.compile_using_nvrtc(src, options=module_options("wdm6"))
-        if isinstance(out, tuple):
-            out = out[0]
-        if isinstance(out, str):
-            out = "\n".join(line for line in out.splitlines()
-                            if not line.startswith("//")).encode()
-        return bytes(out)
+        return _nvrtc_image(src, module_options("wdm6"))
 
     assert image(new) == image(old)
     del cp
@@ -804,7 +815,7 @@ def _unit_text(unit: str) -> str:
 def test_wb5_wsm_exact_mode_is_the_2_9_0_kernel_byte_for_byte(unit):
     """With <UNIT>_PLM_SURFACE undefined the preprocessor hands NVRTC exactly
     the 2.9.0 translation unit (the WRF v4.6.1 word-for-word kernel)."""
-    stripped = _strip_unit_correct_block(unit, _unit_text(unit))
+    stripped = _without_fast_fixes(_strip_unit_correct_block(unit, _unit_text(unit)))
     assert hashlib.sha256(stripped.encode("utf-8")).hexdigest() == WSM_290_SHA256[unit]
 
 
@@ -833,7 +844,6 @@ def test_wb5_wsm_exact_mode_compiles_the_same_image(unit):
     """Exact mode's image is the image of the 2.9.0 source; the correct arm
     compiles to a different one (the macro reaches the unit)."""
     cp = pytest.importorskip("cupy")
-    from cupy.cuda import compiler
     try:
         new, options = _unit_compile(unit, False)
         fixed, _ = _unit_compile(unit, True)
@@ -843,20 +853,8 @@ def test_wb5_wsm_exact_mode_compiles_the_same_image(unit):
     old = new.replace(text, _strip_unit_correct_block(unit, text))
     assert old != new
 
-    # Reproduce the serial battery's earlier production compile. NVRTC puts this filename in
-    # internal symbols; the kernel plan must not serve its image for the kern.cu request below.
-    from woof import kernel_plan
-    kernel_plan.install()
-    compiler.compile_using_nvrtc(new, options=options, filename=f"{unit}.cu")
-
     def image(src):
-        out = compiler.compile_using_nvrtc(src, options=options)
-        if isinstance(out, tuple):
-            out = out[0]
-        if isinstance(out, str):
-            out = "\n".join(line for line in out.splitlines()
-                            if not line.startswith("//")).encode()
-        return bytes(out)
+        return _nvrtc_image(src, options)
 
     assert image(new) == image(old)
     assert image(fixed) != image(new)

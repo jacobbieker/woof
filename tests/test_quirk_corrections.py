@@ -177,7 +177,9 @@ def _base(**kw):
 
 #: one run per WRF-route correction, selecting the scheme it corrects
 _WRF_SCHEMES = {
-    "gf_deep_rain_evaporation_booking": dict(cu_physics=3, moist=True, bl_pbl_physics=1, sf_sfclay_physics=1, cudt_minutes=0),
+    # gf_closed_column (GF1) books the same evaporation where it is on, and GFL books it itself
+    "gf_deep_rain_evaporation_booking": dict(cu_physics=3, moist=True, bl_pbl_physics=1, sf_sfclay_physics=1, cudt_minutes=0,
+                                             cu_gf_version="wrf_461", gf_closed_column=False),
     "ysu_surface_heat_exner": dict(bl_pbl_physics=1, sf_sfclay_physics=1),
     "mynn_sfclay_psih_zolzt": dict(bl_pbl_physics=5, sf_sfclay_physics=5),
     "noah_smc_floor_booking": dict(sf_surface_physics=2, bl_pbl_physics=1, sf_sfclay_physics=1),
@@ -220,7 +222,7 @@ def _route_values(mode):
     values = {}
     settings = correct_mode.resolve(mode).settings
     for key, schemes in _WRF_SCHEMES.items():
-        run = validate_run_config(_base(**{**schemes, **settings}))
+        run = validate_run_config(_base(**{**settings, **schemes}))
         assert qc.run_scheme_active(key, run)
         values[key] = qc.run_reads(run, key)
     configs = {qc.MODE_KEY: mode}
@@ -263,7 +265,7 @@ def test_the_default_is_correct_mode():
     assert qc.apply_run_corrections(kw) is kw
     run = validate_run_config(_base(bl_pbl_physics=1, sf_sfclay_physics=1, cu_physics=3, moist=True, cudt_minutes=0))
     assert qc.run_corrections_due(run) == (
-        ("gf_deep_rain_evaporation_booking", "ysu_surface_heat_exner") if correct_mode.CORRECT_KEYS_DEFAULT else ())
+        ("ysu_surface_heat_exner",) if correct_mode.CORRECT_KEYS_DEFAULT else ())
     for key in qc.keys("mpas_ocean") + qc.keys("mali"):
         assert qc.option({}, key) == qc.BY_KEY[key].corrected
         assert qc.option({qc.MODE_KEY: "exact"}, key) == qc.BY_KEY[key].exact
@@ -334,18 +336,21 @@ def test_all_and_none_set_the_run_corrections():
     assert run.ysu_surface_heat_exner is False
 
 
-def test_a_key_named_next_to_none_wins_in_python_as_in_toml():
+def test_a_key_named_next_to_none_wins_in_python_as_in_toml(monkeypatch):
     """RunConfig built in Python (or dataclasses.replace) agrees with the
     TOML route: 'none' turns off every correction not named."""
     from dataclasses import replace
-    schemes = dict(cu_physics=3, cudt_minutes=0.0, moist=True, bl_pbl_physics=1, sf_sfclay_physics=1)
+    schemes = dict(cu_physics=3, cu_gf_version="wrf_461", cudt_minutes=0.0, moist=True, bl_pbl_physics=1, sf_sfclay_physics=1)
     named = {"gf_deep_rain_evaporation_booking": True}
     toml = validate_run_config(_base(**qc.apply_run_corrections({qc.UMBRELLA: "none", **schemes, **named})))
     python = validate_run_config(_base(woof_quirk_corrections="none", **schemes, **named))
     for key in qc.keys("wrf"):
         assert getattr(python, key) is getattr(toml, key), key
     assert python.gf_deep_rain_evaporation_booking is True and python.ysu_surface_heat_exner is False
-    assert qc.run_reads(python, "gf_deep_rain_evaporation_booking")
+    from woof import correct_mode
+    monkeypatch.setattr(correct_mode, "matched_text", lambda: False)
+    assert not qc.run_reads(python, "gf_deep_rain_evaporation_booking")  # gf_closed_column acts instead
+    assert qc.run_reads(replace(python, gf_closed_column=False), "gf_deep_rain_evaporation_booking")
     # nothing named: every one off
     bare = _base(woof_quirk_corrections="none", **schemes)
     assert not any(getattr(bare, key) for key in qc.keys("wrf"))
@@ -527,6 +532,9 @@ def test_the_experiment_reader_applies_the_umbrella_per_domain(tmp_path):
 
     umbrella = 'woof_quirk_corrections = "all"\n'
     assert tree(shared='woof_quirk_corrections = "none"\n') == [(0, False, False), (0, False, False)]
+    # gf_closed_column (GF1), on by default, books Grell-Freitas's evaporation instead
+    assert tree(shared=umbrella, root="cu_physics = 3\n") == [(3, False, True), (0, False, True)]
+    umbrella += 'gf_closed_column = false\ncu_gf_version = "wrf_461"\n'
     assert tree(shared=umbrella, root="cu_physics = 3\n") == [(3, True, True), (0, False, True)]
     assert tree(root="cu_physics = 3\ngf_deep_rain_evaporation_booking = false\n") == [
         (3, False, True), (0, False, True)]

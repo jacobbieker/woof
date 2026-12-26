@@ -85,13 +85,13 @@ def test_fast_slow_forcing_is_the_ordinary_one_to_rounding(specified, moist, mp_
     if dycore.WRF_EXACT:
         pytest.skip("strict numerics refuses the switch")
     fields = ("ru_t", "rv_t", "rw_t", "rph_t", "rth_t")
+    # The fused form runs in fast numerics alone, whose forced edge moves geopotential along x in the third column as
+    # along y (dycore.geopotential_edge); the suite's strict pin would give the ordinary arm WRF's edge instead.
+    monkeypatch.setattr(dycore, "geopotential_edge", lambda cfg: 2 if cfg.specified else 0)
     out = []
     for on in (False, True):
         _switch(monkeypatch, False)
         state, cfg = _state(moist=moist, specified=specified, mp_physics=mp_physics)
-        # The fused kernel has no FQ17 x fourth-order arm (the fork's correct-mode default):
-        # it is graded against the ordinary launches without it.
-        cfg = dataclasses.replace(cfg, rhs_ph_specified_x_fourth=False)
         _switch(monkeypatch, on)
         assert dycore_fast.slow_applies(state, cfg)
         for name in fields:
@@ -112,16 +112,19 @@ def test_fast_slow_forcing_is_the_ordinary_one_to_rounding(specified, moist, mp_
 
 @requires_gpu
 @pytest.mark.gpu
-def test_fast_slow_forcing_leaves_a_forced_domain_with_the_fq17_arm_to_the_ordinary_kernels(monkeypatch):
-    """The fused geopotential kernel omits FQ17's x fourth-order pickup, so a forced domain that has it
-    keeps the ordinary launches (1e-3 apart at ids+2 / ide-3 otherwise); a periodic one is covered."""
-    from woof.core import dycore_fast
+def test_fast_slow_forcing_leaves_a_forced_domain_with_wrfs_edge_to_the_ordinary_kernels(monkeypatch):
+    """The fused geopotential kernel has only the fast numerics' x edge, so a forced domain that asks for
+    WRF's (rhs_ph_specified_x_fourth = false) keeps the ordinary launches (1e-3 apart at ids+2 / ide-3
+    otherwise); a periodic one is covered."""
+    from woof.core import dycore, dycore_fast
+    if dycore.WRF_EXACT:
+        pytest.skip("strict numerics refuses the switch")
     _switch(monkeypatch, True)
     state, cfg = _state(moist=False, specified=True, mp_physics=0)
-    assert not dycore_fast.slow_applies(state, dataclasses.replace(cfg, rhs_ph_specified_x_fourth=True))
-    assert dycore_fast.slow_applies(state, dataclasses.replace(cfg, rhs_ph_specified_x_fourth=False))
-    state, cfg = _state(moist=False, specified=False, mp_physics=0)
+    assert not dycore_fast.slow_applies(state, dataclasses.replace(cfg, rhs_ph_specified_x_fourth=False))
     assert dycore_fast.slow_applies(state, dataclasses.replace(cfg, rhs_ph_specified_x_fourth=True))
+    state, cfg = _state(moist=False, specified=False, mp_physics=0)
+    assert dycore_fast.slow_applies(state, dataclasses.replace(cfg, rhs_ph_specified_x_fourth=False))
 
 
 @requires_gpu

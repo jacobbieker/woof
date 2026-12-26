@@ -379,20 +379,16 @@ def _radiative_child_toml(tmp_path):
     return path
 
 
-def test_a_ladder_the_childs_radiation_cannot_run_refuses_at_plan_review(
+def test_a_deep_ladder_under_legacy_rrtmg_plans_clean_on_the_parents_top(
         tmp_path, capsys):
-    """THE DEFECT THIS PINS: the rule fired only after the archive was read.
+    """Plan review reads the parent's own top and asks the radiation ceiling before anything is opened.
 
-    ``RunConfig`` carries no model-top pressure, so the vertical preflight
-    ``validate_run_config`` runs reaches the radiation cap-layer arithmetic
-    with ``p_top=None`` and skips it.  The rule that catches it lived in the
-    state builder, which runs after the fetch, the SINT, the remap and the
-    whole preparation.  That was out of reach while a child's nz was pinned
-    to its parent's; a supplied config plus ``--child-levels`` walks
-    straight into it, so a 128-level ladder under RTE+RRTMGP planned clean
-    on ``--dry-run`` and the run died at the first radiative call.  The
-    parent tape knows the model top: plan review reads it there and asks the
-    same function, with the same sentence, before anything is opened.
+    The ladder is 127 levels under the parent's p_top = 10000 Pa: 127 + 25 =
+    152 radiation layers.  Up to 3.0.19 legacy RRTMG longwave held 128 and
+    plan review refused this ladder on the parent's top.  Since f3095e151f
+    its kernels are built for the run's depth (up to 1,280 layers, every
+    column the acoustic solver admits), so it plans clean under legacy RRTMG
+    as under the default RTE+RRTMGP route.
     """
     from woof.cli import main as cli_main
     from test_offline_child_tiles import _parent_archive
@@ -407,19 +403,10 @@ def test_a_ladder_the_childs_radiation_cannot_run_refuses_at_plan_review(
         "--accept-parent-cadence",
         "--out", str(tmp_path / "child-run"), "--dry-run"]
 
-    # The fork raised RTE+RRTMGP to 256 MODEL levels with no cap layer
-    # above the top (woof/physics_vertical_contract.py), so the ceiling no
-    # longer depends on p_top: a 128-level ladder now plans clean, and the
-    # first ladder past it is refused by validate_run_config's own
-    # vertical preflight, before anything is opened.
-    assert cli_main(args + ["--child-levels", "257,2.5"]) != 0
-    err = capsys.readouterr().err
-    assert "RTE+RRTMGP longwave requires model levels nz <= 256" in err
-    assert not (tmp_path / "child-run").exists()
+    assert cli_main(args + ["--child-levels", "127,2.5"]) == 0
+    plan = _downscale_plan(capsys)
+    assert plan["effective_nz"] == 127
 
-    # THE CONTROL: the same config and the same route with a ladder that
-    # fits plans clean, so what turned the first one away is the ceiling
-    # and not the pairing.
     assert cli_main(args + ["--child-levels", "96,2.5"]) == 0
     plan = _downscale_plan(capsys)
     assert plan["effective_nz"] == 96

@@ -21,6 +21,35 @@ def _install_prebuilt_images():
     install(cp)
 
 
+def exact_words() -> bool:
+    """Whether this process now compiles the reference's words for ``physics.mode = "exact"``.
+
+    The one half of woof.correct_mode.matched_text that can change while a process lives (the numerics mode is
+    fixed by its first compile), so a compiled text is cached by it: an exact run after a corrected one in the
+    same process must not be handed the repaired image.
+    """
+    from woof.correct_mode import exact_run
+    return exact_run()
+
+
+def module_cache(maxsize=None):
+    """``functools.lru_cache`` for a factory of compiled units, with :func:`exact_words` in the key."""
+    def decorate(factory):
+        @lru_cache(maxsize=maxsize)
+        def cached(words, args, kwargs):
+            return factory(*args, **dict(kwargs))
+
+        @wraps(factory)
+        def call(*args, **kwargs):
+            return cached(exact_words(), args, tuple(kwargs.items()))
+
+        call.cache_clear = cached.cache_clear
+        call.cache_info = cached.cache_info
+        call.cache_parameters = lambda: {"maxsize": maxsize, "typed": False}
+        return call
+    return decorate
+
+
 def cuda_cache(*, maxsize=None, stream=False, ready=False):
     """Add the current device, and optionally stream, to a factory's key.
 
@@ -52,7 +81,7 @@ def cuda_cache(*, maxsize=None, stream=False, ready=False):
             import cupy as cp
             _install_prebuilt_images()
             owner = (int(cp.cuda.Device().id),
-                     int(cp.cuda.get_current_stream().ptr) if stream else None)
+                     int(cp.cuda.get_current_stream().ptr) if stream else None, exact_words())
             keywords = tuple(kwargs.items())
             key = (owner, args, keywords)
             with lock:

@@ -640,6 +640,8 @@ MARKER_FILES: dict[str, str] = {
        for name in ("asin", "asinf", "asincos_tbl", "atan", "atan2", "branred", "dla",
                     "exp", "log", "log10", "pow", "sincos", "sincostab", "tan",
                     "uatan_tbl", "utan_tbl")},
+    "tools/rustwx/crates/rw-post/src/severe/sharppy.rs":
+        "tools/rustwx/crates/rw-post/src/severe/sharppy.rs",
 }
 
 

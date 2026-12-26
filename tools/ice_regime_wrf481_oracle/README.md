@@ -1,4 +1,4 @@
-# Reference for correction RP10
+# Reference for correction FQ36
 
 `run.sh` compiles WRF 4.8.1's unmodified revised MM5 surface layer and SFDDAGD, runs the surface layer's ice call on 24
 sea-ice columns, and gives SFDDAGD the regime it computed, then regime 0 (what stock WRF is left with over thick ice).

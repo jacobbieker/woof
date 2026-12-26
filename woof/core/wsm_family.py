@@ -32,6 +32,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+from woof.core.device_cache import module_cache
 
 _DATA = Path(__file__).resolve().parents[1] / "data" / "wsm_family"
 #: Compile options of every WSM-family unit, default and strict alike.
@@ -219,7 +220,7 @@ def module_key(unit: str, kmax_define: str, tier: int,
     return f"{MODULE_KEY_ROOT}:{unit}[{kmax_define}={tier}{extra}]"
 
 
-@lru_cache(maxsize=None)
+@module_cache(maxsize=None)
 def _module(unit: str, kmax_define: str, tier: int, device: int,
             extra_define: str = "", fast_f32: bool = False, measured: bool = False):
     import cupy as cp

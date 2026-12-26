@@ -66,6 +66,10 @@ def enabled() -> bool:
     if ENABLED or numerics.peek() == "strict":
         raise ValueError(f"{ENV}=1 is refused under strict numerics and WRF-exact: "
                          "those runs are the WRF word-for-word microphysics")
+    from woof.correct_mode import exact_run
+    if exact_run():
+        raise ValueError(f"{ENV}=1 is refused with physics.mode = 'exact': that run is the WRF word-for-word "
+                         "microphysics")
     return True
 
 

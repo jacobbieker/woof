@@ -42,12 +42,12 @@ KEY = "thompson_rain_snow_closure"
 #: Each unit: (closure blocks, sha256 of the unit with them removed, which
 #: is the unit's source before the correction).
 UNITS = {
-    "thompson.cu": (3, "cad801b72ab59d54c28e7903b125cbced4d8ae7211e1ff28427ffaee0dcd9b43"),
-    "thompson_aerosol_cold.cu": (2, "ac6af93c55763d6fc1b42697ad5b93be447547e931a2010e6ba2ba4ed90d4743"),
-    "thompson_aerosol_warm.cu": (2, "c3e55b92419e88dbeccb77fdceac77f5e0db5497e8bcc4b381c06de0812efe16"),
+    "thompson.cu": (3, "7232f7b5bb804ae9a7c9f857ceb9589db6a2dc908df9b115c24dab5f81397539"),
+    "thompson_aerosol_cold.cu": (2, "eb1f90f29e268ce2b67bcb6664ebda7dc283039eef237240773e0a4c0742e621"),
+    "thompson_aerosol_warm.cu": (2, "935e4b5182b60ec0222415d42261d83dd65061d394cff0b58fd51c1ae2efc9bb"),
     "thompson_classic.cu": (1, "9325e28eea7dee4041f4630f458e635907a1c75a59da6c1204c90dbf922d99f8"),
     "thompson_fork.cu": (1, "c7313ce62d863bdeb9478b7a503c8faffae6d17c8a20cbb1b6d458c216e4c947"),
-    "thompson_column_generated.cuh": (1, "f07dd881fbec30952ba3d17b16012693e4ea689f50dcefde350c0222473fb552"),
+    "thompson_column_generated.cuh": (1, "30789b4a0c44c328a962c6c934afcb30b7edac14897d63cf02f7128c3178e274"),
 }
 
 

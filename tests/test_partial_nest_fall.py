@@ -483,7 +483,8 @@ def test_only_the_open_top_tier_changes_wsm6s_remap():
 @pytest.mark.parametrize("mp", OPEN_TOP)
 def test_an_open_top_keeps_the_columns_water(mp, fast, filled, monkeypatch):
     """Graupel up to the last level: WRF's remap loses what falls in the top
-    two levels and the tier keeps it.  With those levels empty the tier gives
+    two levels and the tier keeps it, as does the ordinary unit where repairs
+    are compiled (woof.physics_repairs).  With those levels empty the tier gives
     WRF's words."""
     if mp not in (6, 24) and fast:
         pytest.skip("only WSM6 and WSM7 have a fast unit")
@@ -491,6 +492,7 @@ def test_an_open_top_keeps_the_columns_water(mp, fast, filled, monkeypatch):
     from woof.core import regional_speed
     from woof.core.microphysics import apply as apply_microphysics
     from woof.core.partial_nest_fall import OPEN_TOP_ATTR
+    from woof.physics_repairs import repairs_on
     monkeypatch.setattr(regional_speed, "fast_libm_enabled", lambda *a, **k: fast)
     end = []
     for open_top in (False, True):
@@ -512,7 +514,9 @@ def test_an_open_top_keeps_the_columns_water(mp, fast, filled, monkeypatch):
                     {n: _host(getattr(c, n)) for n in _water(c) + ["thp"]}))
     (wrf, words), (kept, tier_words) = end
     assert np.abs(kept).max() < 1e-4
-    if filled:
+    if filled and repairs_on():
+        assert np.abs(wrf).max() < 1e-4           # FALL_FINDS_LID: the ordinary unit keeps it too
+    elif filled:
         assert wrf[5:-5, 5:-5].max() < -1e-3      # the ring keeps its words
     else:
         for n in words:

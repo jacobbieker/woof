@@ -49,29 +49,38 @@ import numpy as np
 from ..det_scatter import BilinearCoarseTranspose, add_at
 from .compiled_hrrrv5_model import CP, CV, GAMMA, P0, PROG_KEYS, RCP, RD, RVORD
 from .inner_physics_model import FULL_PROG_KEYS
-from ..window_steps import regional_slot_steps, validate_observation_steps
+from ..window_steps import (
+    WindowUnstableError, at_step, plan_window_steps, regional_slot_steps, run_stepping_down, validate_observation_steps,
+)
 from .inner_physics_control_and_obs import eval_all7_inner_physics_extra_obs
-from .step_limits import StepLayout, block_preconditioner, cap_step, clip_gradient
+from .column_guard import guard_name, install as install_guards, receipt as guard_receipt
+from .step_limits import StepLayout, block_preconditioner, cap_step, clip_gradient, step_lengths
 from .global_vr_support import (
     EARTH_RADIUS_KM,
     _build_active_fibonacci_nodes,
     _build_focus_box_fibonacci_nodes,
     _build_symmetric_spherical_kernel,
-    _spherical_idw_weights,
     apply_radar_taper_weights,
     compute_cell_dx_km,
     compute_storm_scale_taper,
     detect_mesh_topology,
     latlon_to_unit_xyz,
     spans_dateline_or_high_lat,
+    named_spread_weights,
+    smooth_interp_weights,
+    surface_smoother,
     unit_xyz_to_latlon,
 )
 from .obs_and_b_gpu import (
     ControlConfig,
+    EchoKinds,
     NexradCloudRhSlotObs,
+    coupled_rain_number,
     eval_prog_state_obs_and_cotangent,
 )
+from .lbfgs_solver import first_pass_control, start_vector
 from .obs_norm import compute_obs_count_norm_factors, resolve_obs_norm_scales
+from .storm_rules import storm_rules
 from .analysis_writer import WholeMeshWriter, write_analysis, write_corrected_boundaries
 from woof_rda.device import is_metal, metal_used_mib, refuse_on_metal
 
@@ -2707,6 +2716,7 @@ class LocalMpasGpuGeometry:
     global_n_cells: int
     on_a_sphere: bool
     mesh_topology: str
+    cell_l2g: Optional[np.ndarray] = None  # (nLocalCells,) global numbers, the owned cells first
 
 
 def build_local_mpas_gpu_geometry(
@@ -2789,6 +2799,7 @@ def build_local_mpas_gpu_geometry(
         global_n_cells=nCells_g,
         on_a_sphere=bool(topo_info.on_a_sphere),
         mesh_topology=str(topo_info.topology),
+        cell_l2g=np.ascontiguousarray(c_l2g),
     )
 
 
@@ -2811,12 +2822,14 @@ class DistributedMultiScaleMpasB:
         ),
         alpha_h: float = 0.45,
         beta_v: float = 0.25,
+        passes_as_given: bool = False,
     ) -> None:
-        from woof_rda.engines.fast.mpas_4dvar_dyn_gpu import _get_dyn_mod
+        from woof_rda.engines.fast.mpas_4dvar_dyn_gpu import _get_dyn_mod, fine_cell_km, passes_for_cells
 
         self.geom = geom
         self.halo_exch = halo_exch
-        self.scales = scales
+        self.scales = scales if passes_as_given else passes_for_cells(
+            scales, fine_cell_km(geom.areaCell[: geom.nOwnedCells], total=halo_exch.comm.allreduce_sum_f64))
         self.alpha_h = float(alpha_h)
         self.beta_v = float(beta_v)
         self._k_h_owned = get_halo_f32_mod().get_function("mpas_sym_diffuse_h_owned_f32")
@@ -2858,6 +2871,13 @@ class DistributedMultiScaleMpasB:
                 cur, nxt = nxt, cur
             acc += np.float32(w) * cur[:n_own]
         return acc.copy() if out is None else acc
+
+    def apply_sqrt_t(self, x_owned: cp.ndarray) -> cp.ndarray:
+        """The transpose: the filter is self-adjoint over all ranks."""
+        return self.apply_sqrt(x_owned)
+
+    def like(self, scales: Tuple[Tuple[float, int, int], ...]) -> "DistributedMultiScaleMpasB":
+        return DistributedMultiScaleMpasB(self.geom, self.halo_exch, scales, self.alpha_h, self.beta_v, passes_as_given=True)
 
 
 class DistributedSphericalSynopticCoarseB:
@@ -2922,7 +2942,7 @@ class DistributedSphericalSynopticCoarseB:
         Sz = Sz / max(1e-12, float(np.mean(np.sum(Sz, axis=1))))
         Gz_np = (0.5 * (Sz + Sz.T)).astype(np.float32)
 
-        idx_np, w_np = _spherical_idw_weights(xyz_own, nodes_xyz, k_nn=4)
+        idx_np, w_np = smooth_interp_weights(xyz_own, nodes_xyz)
         self.k_nn = int(idx_np.shape[1])
         self._Sh = cp.asarray(Sh_np, dtype=cp.float32)
         self._Gz = cp.asarray(Gz_np, dtype=cp.float32)
@@ -2948,7 +2968,7 @@ class DistributedSphericalSynopticCoarseB:
 class DistributedRegionalSynopticCoarseB:
     """Exact-transpose distributed regional 3D SynopticCoarseB using global lat/lon bounding box."""
 
-    def __init__(self, geom: LocalMpasGpuGeometry, comm: ShmComm, *, dx_km: float = 25.0) -> None:
+    def __init__(self, geom: LocalMpasGpuGeometry, comm: ShmComm, *, dx_km: float = 25.0, corr_km: float = 240.0) -> None:
         from .all7_obs_operators_gpu import _get_syn_mod
 
         self.comm = comm
@@ -2973,8 +2993,8 @@ class DistributedRegionalSynopticCoarseB:
             mean_l1 = float(np.mean(np.sum(S, axis=1)))
             return cp.asarray((S / max(1e-12, mean_l1)).astype(np.float32))
 
-        self.Gy = _gauss_mat(self.ny, 240.0 / dx_km / math.sqrt(2.0))
-        self.Gx = _gauss_mat(self.nx, 240.0 / dx_km / math.sqrt(2.0))
+        self.Gy = _gauss_mat(self.ny, corr_km / dx_km / math.sqrt(2.0))
+        self.Gx = _gauss_mat(self.nx, corr_km / dx_km / math.sqrt(2.0))
         self.Gz = _gauss_mat(self.nz, 4.5 / math.sqrt(2.0))
 
         fy = (geom.lat_deg[:self.nOwned] - lat_min) / dlat
@@ -3067,7 +3087,8 @@ class DistributedSurface2DCoarseB:
                 self.coarse_size = self.n_nodes
                 eff_corr = max(float(corr_km), 0.85 * eff_dx)
                 self._S = cp.asarray(_build_symmetric_spherical_kernel(nodes_xyz, corr_km=eff_corr, l1_norm=False))
-            idx_np, w_np = _spherical_idw_weights(xyz_own, nodes_xyz, k_nn=4)
+            idx_np, w_np = smooth_interp_weights(xyz_own, nodes_xyz)
+            w_np = named_spread_weights(idx_np, w_np, cp.asnumpy(self._S))
             self.k_nn = int(idx_np.shape[1])
             self._idx = cp.asarray(idx_np, dtype=cp.int32)
             self._w = cp.asarray(w_np, dtype=cp.float32)
@@ -3082,15 +3103,8 @@ class DistributedSurface2DCoarseB:
             self.nx = int(math.ceil((lon_max - lon_min) / dlon)) + 1
             self.coarse_size = self.ny * self.nx
 
-            def _gmat(n: int, sp: float) -> cp.ndarray:
-                idx = np.arange(n, dtype=np.float64)
-                K = np.exp(-0.5 * ((idx[:, None] - idx[None, :]) ** 2) / max(1e-6, sp ** 2))
-                rn = np.sqrt(np.maximum(1e-12, np.sum(K * K, axis=1)))
-                return cp.asarray((K / rn[:, None]).astype(np.float32))
-
-            sp = max(0.8, corr_km / dx_km)
-            self.Gy = _gmat(self.ny, sp)
-            self.Gx = _gmat(self.nx, sp)
+            self.Gy = cp.asarray(surface_smoother(self.ny, corr_km, dx_km))
+            self.Gx = cp.asarray(surface_smoother(self.nx, corr_km, dx_km))
             fy = (geom.lat_deg[:self.nOwned] - lat_min) / dlat
             fx = (geom.lon_deg[:self.nOwned] - lon_min) / dlon
             iy0 = np.clip(np.floor(fy).astype(np.int32), 0, self.ny - 2)
@@ -3163,12 +3177,12 @@ class DistributedInnerPhysicsControlTransform:
         syn_max_nodes: int = 1600,
         sfc_max_nodes: int = 1600,
         focus_bounds_snwe: Optional[Sequence[float]] = None,
+        large_parts: Optional[Sequence[Mapping[str, Any]]] = None,
     ) -> None:
         from woof_rda.engines.fast.tempo_refl_gpu import (
             Q_EPS_G,
             Q_EPS_R,
             Q_EPS_S,
-            extract_bg_n0_rhog,
         )
 
         self.model = model
@@ -3188,7 +3202,21 @@ class DistributedInnerPhysicsControlTransform:
         use_sph = (self.mesh_topology == "global_vr") or spans_dateline_or_high_lat(
             geom.global_lat_deg, geom.global_lon_deg
         )
-        self.syn_B: Any = (
+        if (large_parts is not None) != bool(cfg.true_spread):
+            raise ValueError("true_spread is one choice for the storm part and the larger parts")
+        self.large: Any = None
+        if large_parts is not None:
+            from .true_spread import LargeParts, ScaledAverages, column_of_all_ranks, refuse_global_mesh
+
+            if use_sph:
+                refuse_global_mesh()
+            own = np.asarray(geom.cell_l2g, dtype=np.int64)[: self.nC_own]
+            self.B_dyn, self.B_hyd = ScaledAverages(self.B_dyn, own), ScaledAverages(self.B_hyd, own)
+            self.large = LargeParts(
+                lambda dx, corr: DistributedRegionalSynopticCoarseB(geom, self.comm, dx_km=dx, corr_km=corr),
+                large_parts, column_of_all_ranks(self.comm, geom.z_agl_np, own), np.asarray(geom.z_agl_np)[: self.nC_own],
+            )
+        self.syn_B: Any = self.large if self.large is not None else (
             DistributedSphericalSynopticCoarseB(
                 geom, self.comm, dx_km=float(syn_dx_km), corr_km=float(syn_corr_km),
                 max_nodes=int(syn_max_nodes), focus_bounds_snwe=focus_bounds_snwe,
@@ -3226,12 +3254,14 @@ class DistributedInnerPhysicsControlTransform:
         qr_loc_np = cp.asnumpy(cp.maximum(np.float32(0.0), sc0_loc[2]).T)
         qg_loc_np = cp.asnumpy(cp.maximum(np.float32(0.0), sc0_loc[5]).T)
         nr_loc_np = cp.asnumpy(cp.maximum(np.float32(0.0), sc0_loc[7]).T)
-        n0r_np, n0g_np, rhog_np = extract_bg_n0_rhog(qr_loc_np, nr_loc_np, qg_loc_np, None, None, rho_dry_loc_np)
-        self.n0r_cnz = cp.asarray(n0r_np, dtype=cp.float32)
-        self.n0g_cnz = cp.asarray(n0g_np, dtype=cp.float32)
-        self.rhog_cnz = cp.asarray(rhog_np, dtype=cp.float32)
+        self.echo_kinds = EchoKinds(model, qr_loc_np, nr_loc_np, qg_loc_np, rho_dry_loc_np)
+        self.n0r_cnz, self.n0g_cnz, self.rhog_cnz, self.hail_cnz = self.echo_kinds.start
         self.n0r_nzc_own = cp.ascontiguousarray(self.n0r_cnz[:self.nC_own].T)
         self.rho_dry0_own = cp.maximum(np.float32(0.02), self.rho_zz0 * model.zz_d[:, :self.nC_own])
+        from .obs_and_b_gpu import moisture_spread_shape, rain_spread_shape, storm_rules_of
+        self.qv_shape = moisture_spread_shape(self.rho_dry0_own, self.th0, self.qv0, cp.asarray(geom.z_agl)[:self.nC_own].T)
+        near_freezing = storm_rules_of(model).rain_added_near_freezing_or_warmer_only
+        self.qr_shape = rain_spread_shape(self.rho_dry0_own, self.th0, self.qv0, self.qr0) if near_freezing else cp.ones_like(self.qr0)
         self.base = self  # expose n0r_cnz/n0g_cnz/rhog_cnz/bg_pad like InnerPhysicsControlTransform.base
 
         # Interior & resolution-aware storm-taper masks on owned cells
@@ -3301,18 +3331,18 @@ class DistributedInnerPhysicsControlTransform:
         ]
         v_sfc = v_flat[self.n_atm : self.total_size]
 
-        du_syn = self.syn_B.fwd(vs_syn[0]).T * np.float32(self.w_syn_uv * self.sigma_syn[0])
-        dv_syn = self.syn_B.fwd(vs_syn[1]).T * np.float32(self.w_syn_uv * self.sigma_syn[1])
-        dth_syn = self.syn_B.fwd(vs_syn[2]).T * np.float32(self.w_syn_tq * self.sigma_syn[2])
-        dqv_syn = self.syn_B.fwd(vs_syn[3]).T * np.float32(self.w_syn_tq * self.sigma_syn[3])
+        du_syn = self.large_increment(vs_syn[0], 0)
+        dv_syn = self.large_increment(vs_syn[1], 1)
+        dth_syn = self.large_increment(vs_syn[2], 2)
+        dqv_syn = self.large_increment(vs_syn[3], 3)
 
         st_mask = self.int_mask_nzc if self.storm_taper_nzc is None else (self.int_mask_nzc * self.storm_taper_nzc)
         du = self.B_dyn.apply_sqrt(vs_base[0]).T * np.float32(c.sigma_u) * st_mask + du_syn * self.int_mask_nzc
         dv = self.B_dyn.apply_sqrt(vs_base[1]).T * np.float32(c.sigma_v) * st_mask + dv_syn * self.int_mask_nzc
         dw = self.B_dyn.apply_sqrt(vs_base[2]).T * np.float32(c.sigma_w) * st_mask
         dth = self.B_dyn.apply_sqrt(vs_base[3]).T * np.float32(c.sigma_th) * st_mask + dth_syn * self.int_mask_nzc
-        dqv = self.B_dyn.apply_sqrt(vs_base[4]).T * np.float32(c.sigma_qv) * st_mask + dqv_syn * self.int_mask_nzc
-        dsr = self.B_hyd.apply_sqrt(vs_base[5]).T * np.float32(c.sigma_sr) * st_mask
+        dqv = (self.B_dyn.apply_sqrt(vs_base[4]).T * np.float32(c.sigma_qv) * st_mask + dqv_syn * self.int_mask_nzc) * self.qv_shape
+        dsr = self.B_hyd.apply_sqrt(vs_base[5]).T * np.float32(c.sigma_sr) * st_mask * self.qr_shape
         dss = self.B_hyd.apply_sqrt(vs_base[6]).T * np.float32(c.sigma_ss) * st_mask
         dsg = self.B_hyd.apply_sqrt(vs_base[7]).T * np.float32(c.sigma_sg) * st_mask
 
@@ -3366,16 +3396,8 @@ class DistributedInnerPhysicsControlTransform:
 
         dnr_dqr = cp.zeros_like(qr_new)
         if c.couple_nr_to_qr:
-            q_fl = np.float32(1.0e-4)
-            qr_eff = qr_new + q_fl
-            pref = cp.power(self.n0r_nzc_own, np.float32(0.75)) / np.float32((math.pi * 1000.0) ** 0.25)
-            nr_target = pref * cp.power(self.rho_dry0_own * qr_eff, np.float32(0.25)) / self.rho_dry0_own
-            nr_bg_target = pref * cp.power(self.rho_dry0_own * (self.qr0 + q_fl), np.float32(0.25)) / self.rho_dry0_own
-            nr_raw = self.bg_pad["scalars"][7, :, :nC_own] + (nr_target - nr_bg_target)
-            nr_ok = ((nr_raw >= np.float32(0.0)) & (nr_raw <= np.float32(1e6))).astype(np.float32)
-            nr_new = cp.clip(nr_raw, np.float32(0.0), np.float32(1e6))
+            nr_new, dnr_dqr = coupled_rain_number(qr_new, self.qr0, self.bg_pad["scalars"][7, :, :nC_own], self.n0r_nzc_own, self.rho_dry0_own)
             x0["scalars"][7, :, :nC_own] = cp.where(dsr != np.float32(0.0), nr_new, x0["scalars"][7, :, :nC_own])
-            dnr_dqr = np.float32(0.25) * (nr_target / qr_eff) * nr_ok
 
         # Coupled 2D land skin/soil control on owned cells
         dts_own = self.sfc_B.fwd(v_sfc) * np.float32(self.sigma_tskin) * self.land_keep_own
@@ -3400,11 +3422,20 @@ class DistributedInnerPhysicsControlTransform:
         }
         return x0, cache
 
+    def _large_sigma(self, j: int) -> np.float32:
+        return np.float32((self.w_syn_uv if j < 2 else self.w_syn_tq) * self.sigma_syn[j])
+
+    def large_increment(self, v: cp.ndarray, j: int) -> cp.ndarray:
+        """(nz, nOwnedCells) increment of the larger parts in field j: 0 u, 1 v, 2 theta, 3 vapour."""
+        return self.large.fwd(v, j).T if self.large is not None else self.syn_B.fwd(v).T * self._large_sigma(j)
+
+    def large_increment_adj(self, x: cp.ndarray, j: int) -> cp.ndarray:
+        return self.large.adj(x, j) if self.large is not None else self.syn_B.adj(x) * self._large_sigma(j)
+
     def synoptic_increment(self, v_flat: cp.ndarray) -> Dict[str, np.ndarray]:
         """The synoptic part of the increment on this rank's owned edges and cells. Every rank must call it."""
         parts = [
-            self.syn_B.fwd(v_flat[self.n_base + j * self.syn_field_size : self.n_base + (j + 1) * self.syn_field_size]).T
-            * np.float32((self.w_syn_uv if j < 2 else self.w_syn_tq) * self.sigma_syn[j])
+            self.large_increment(v_flat[self.n_base + j * self.syn_field_size : self.n_base + (j + 1) * self.syn_field_size], j)
             for j in range(4)
         ]
         winds = []
@@ -3416,7 +3447,8 @@ class DistributedInnerPhysicsControlTransform:
         return {
             "u_edge": cp.asnumpy(self.model.cell_uv_to_edge(*winds)[:, : self.nE_own]),
             "theta": cp.asnumpy(parts[2]),
-            "qv": cp.asnumpy(parts[3]),
+            # with true spreads the boundary files get the vapour change the analysis gets
+            "qv": cp.asnumpy(parts[3] if self.large is None else parts[3] * self.qv_shape),
         }
 
     def adjoint(self, xbar_pad: Mapping[str, cp.ndarray], cache: Mapping[str, Any]) -> cp.ndarray:
@@ -3448,7 +3480,7 @@ class DistributedInnerPhysicsControlTransform:
         adj_dth = adj_rt * self.rho_zz0 * (np.float32(1.0) + np.float32(RVORD) * qv_new)
         adj_dqv = (
             xbar_pad["scalars"][0, :, :nC_own] + adj_rt * self.rho_zz0 * th_new * np.float32(RVORD)
-        ) * cache["qv_mask"]
+        ) * cache["qv_mask"] * self.qv_shape
 
         adj_qr = xbar_pad["scalars"][2, :, :nC_own] + xbar_pad["scalars"][7, :, :nC_own] * cache["dnr_dqr"]
         adj_qs = xbar_pad["scalars"][4, :, :nC_own]
@@ -3456,6 +3488,14 @@ class DistributedInnerPhysicsControlTransform:
         adj_dsr = adj_qr * (np.float32(2.0) * cache["sr_new"]) * cache["sr_pos"]
         adj_dss = adj_qs * (np.float32(2.0) * cache["ss_new"]) * cache["ss_pos"]
         adj_dsg = adj_qg * (np.float32(2.0) * cache["sg_new"]) * cache["sg_pos"]
+
+        guard = getattr(self, "column_guard", None)
+        if guard is not None:          # single columns that ran away, cut before the smoothing spreads them (column_guard)
+            m = self.int_mask_nzc; f = np.float32
+            adj_du, adj_dv, adj_dw, adj_dth, adj_dqv, adj_dsr, adj_dss, adj_dsg = guard(
+                [adj_du, adj_dv, adj_dw, adj_dth, adj_dqv, adj_dsr, adj_dss, adj_dsg],
+                [m * f(c.sigma_u), m * f(c.sigma_v), m * f(c.sigma_w), m * f(c.sigma_th), m * f(c.sigma_qv),
+                 m * self.qr_shape * f(c.sigma_sr), m * f(c.sigma_ss), m * f(c.sigma_sg)])
 
         st_mask = self.int_mask_nzc if self.storm_taper_nzc is None else (self.int_mask_nzc * self.storm_taper_nzc)
         au_syn_cnz = cp.ascontiguousarray((adj_du * self.int_mask_nzc).T)
@@ -3470,20 +3510,20 @@ class DistributedInnerPhysicsControlTransform:
         aqv_st_cnz = aqv_syn_cnz if self.storm_taper_nzc is None else cp.ascontiguousarray((adj_dqv * st_mask).T)
 
         g_base = [
-            self.B_dyn.apply_sqrt(au_st_cnz) * np.float32(c.sigma_u),
-            self.B_dyn.apply_sqrt(av_st_cnz) * np.float32(c.sigma_v),
-            self.B_dyn.apply_sqrt(aw_st_cnz) * np.float32(c.sigma_w),
-            self.B_dyn.apply_sqrt(ath_st_cnz) * np.float32(c.sigma_th),
-            self.B_dyn.apply_sqrt(aqv_st_cnz) * np.float32(c.sigma_qv),
-            self.B_hyd.apply_sqrt(cp.ascontiguousarray((adj_dsr * st_mask).T)) * np.float32(c.sigma_sr),
-            self.B_hyd.apply_sqrt(cp.ascontiguousarray((adj_dss * st_mask).T)) * np.float32(c.sigma_ss),
-            self.B_hyd.apply_sqrt(cp.ascontiguousarray((adj_dsg * st_mask).T)) * np.float32(c.sigma_sg),
+            self.B_dyn.apply_sqrt_t(au_st_cnz) * np.float32(c.sigma_u),
+            self.B_dyn.apply_sqrt_t(av_st_cnz) * np.float32(c.sigma_v),
+            self.B_dyn.apply_sqrt_t(aw_st_cnz) * np.float32(c.sigma_w),
+            self.B_dyn.apply_sqrt_t(ath_st_cnz) * np.float32(c.sigma_th),
+            self.B_dyn.apply_sqrt_t(aqv_st_cnz) * np.float32(c.sigma_qv),
+            self.B_hyd.apply_sqrt_t(cp.ascontiguousarray((adj_dsr * st_mask * self.qr_shape).T)) * np.float32(c.sigma_sr),
+            self.B_hyd.apply_sqrt_t(cp.ascontiguousarray((adj_dss * st_mask).T)) * np.float32(c.sigma_ss),
+            self.B_hyd.apply_sqrt_t(cp.ascontiguousarray((adj_dsg * st_mask).T)) * np.float32(c.sigma_sg),
         ]
         g_syn = [
-            self.syn_B.adj(au_syn_cnz) * np.float32(self.w_syn_uv * self.sigma_syn[0]),
-            self.syn_B.adj(av_syn_cnz) * np.float32(self.w_syn_uv * self.sigma_syn[1]),
-            self.syn_B.adj(ath_syn_cnz) * np.float32(self.w_syn_tq * self.sigma_syn[2]),
-            self.syn_B.adj(aqv_syn_cnz) * np.float32(self.w_syn_tq * self.sigma_syn[3]),
+            self.large_increment_adj(au_syn_cnz, 0),
+            self.large_increment_adj(av_syn_cnz, 1),
+            self.large_increment_adj(ath_syn_cnz, 2),
+            self.large_increment_adj(aqv_syn_cnz, 3),
         ]
         a_ts = cp.asarray(xbar_pad.get("tskin", cp.zeros((self.model.n_cells_pad,), dtype=cp.float32)), dtype=cp.float32)[:nC_own]
         a_t1 = cp.asarray(xbar_pad.get("tsoil", cp.zeros((self.model.n_cells_pad,), dtype=cp.float32)), dtype=cp.float32)[:nC_own]
@@ -3504,8 +3544,12 @@ def _build_g2l_cell_map(layout: Any, n_global_cells: int) -> np.ndarray:
 
 
 def _slice_interp3d_for_rank(interp: Any, g2l: np.ndarray, n_owned: int) -> Tuple[Any, np.ndarray]:
-    from woof_rda.engines.fast.multi_radar_obs_gpu import GpuObsInterp3D
+    from woof_rda.engines.fast.multi_radar_obs_gpu import BeamInterp3D, GpuObsInterp3D
 
+    if isinstance(interp, BeamInterp3D):                       # a report's reads share their cells: all stay or all go
+        points, keep = _slice_interp3d_for_rank(interp.points, g2l, n_owned)
+        keep = keep.reshape(interp.nObs, -1)[:, 0]
+        return BeamInterp3D(points, cp.asnumpy(interp.node_weights)[keep]), keep
     c0_g = cp.asnumpy(interp.c0)
     if np.any((c0_g < 0) | (c0_g >= g2l.size)):
         raise ValueError("Observation primary cell lies outside the global mesh")
@@ -3557,6 +3601,7 @@ def _slice_interp3d_for_rank(interp: Any, g2l: np.ndarray, n_owned: int) -> Tupl
 def partition_obs_slot_for_rank(ob: Mapping[str, Any], g2l: np.ndarray, n_owned: int) -> Dict[str, Any]:
     """Filter an observation slot dict so rank r owns ONLY obs whose primary cell is in 0..n_owned-1."""
     from woof_rda.engines.fast.multi_radar_obs_gpu import RadarVrSlotObs, RadarZSlotObs
+    from woof_rda.engines.fourdvar.obs_norm import ECHO_MIN_DBZ
     from .all7_obs_operators_gpu import DenseSurfaceObs, GoesAbiClearWvObs, GoesGlmSlotObs, UpperAir3DObs
 
     out: Dict[str, Any] = {}
@@ -3596,9 +3641,14 @@ def partition_obs_slot_for_rank(ob: Mapping[str, Any], g2l: np.ndarray, n_owned:
                 inv_sigma=cp.asarray(cp.asnumpy(zs.inv_sigma)[m]),
                 weight=cp.asarray(cp.asnumpy(zs.weight)[m]),
                 is_clear_air=cp.asarray(is_ca),
-                n_echo=int(np.sum(~is_ca)),
+                n_echo=int(np.sum(~is_ca & (cp.asnumpy(zs.z_obs)[m] >= zs.counts_from_dbz))),
                 n_clear=int(np.sum(is_ca)),
+                counts_from_dbz=zs.counts_from_dbz,
             )
+            if getattr(zs, "z_target", None) is not None:
+                out["z"].z_target = cp.asarray(cp.asnumpy(zs.z_target)[m])
+            if getattr(zs, "in_band", None) is not None:
+                out["z"].in_band = cp.asarray(cp.asnumpy(zs.in_band)[m])
         else:
             out["z"] = None
     else:
@@ -3706,6 +3756,7 @@ def partition_obs_slot_for_rank(ob: Mapping[str, Any], g2l: np.ndarray, n_owned:
                 tb_c08=cp.asarray(cp.asnumpy(abi.tb_c08)[m]),
                 tb_c09=cp.asarray(cp.asnumpy(abi.tb_c09)[m]),
                 tb_c10=cp.asarray(cp.asnumpy(abi.tb_c10)[m]),
+                path=cp.asarray(cp.asnumpy(abi.path)[:, m]),
                 bias_c08=float(abi.bias_c08),
                 bias_c09=float(abi.bias_c09),
                 bias_c10=float(abi.bias_c10),
@@ -3724,6 +3775,7 @@ def partition_obs_slot_for_rank(ob: Mapping[str, Any], g2l: np.ndarray, n_owned:
             out["glm"] = GoesGlmSlotObs(
                 cell_idx=cp.asarray(ci_loc[m], dtype=cp.int32),
                 fed=cp.asarray(cp.asnumpy(glm.fed)[m]),
+                level_w=cp.asarray(cp.asnumpy(glm.level_w)[:, m]),
                 n_obs=int(np.sum(m)),
             )
         else:
@@ -3773,8 +3825,13 @@ def run_distributed_r2_lbfgs_window(
     relinearize_at_iter: int = 0,
     tag: str = "mgpu_4dvar_lbfgs",
     w_asos: float = 0.0,
+    gradient_guard: Optional[str] = None,
+    v_start: Optional[np.ndarray] = None,
 ) -> Tuple[Dict[str, cp.ndarray], cp.ndarray, Dict[str, Any], Dict[str, cp.ndarray]]:
-    """Distributed preconditioned L-BFGS.
+    """Distributed preconditioned L-BFGS. ``v_start``: as on one card (lbfgs_solver.start_vector), each rank's own part.
+
+    gradient_guard: "steps", "ends" or "columns" cut single columns that ran away in the backward run (column_guard); "block"
+    or None is the clip after the smoothing alone, as before.
 
     Experimental. Use the same positive w_asos on every rank to include
     separate level-zero stations from partition_obs_slot_for_rank.
@@ -3790,6 +3847,9 @@ def run_distributed_r2_lbfgs_window(
     eff_w_z = float(w_z) * _scales["scale_z"]
     eff_w_clear = float(w_clear) * _scales["scale_clear"]
     eff_w_vr = float(w_vr) * _scales["scale_vr"]
+
+    guard = guard_name(gradient_guard)
+    guards = install_guards(guard, model, xform, xform, getattr(xform, "nC_own", 0), comm=comm, tag=tag)
 
     n_part = xform.n_base  # [0:n_part] is partitioned; [n_part:] is replicated identically on all ranks!
 
@@ -3851,7 +3911,7 @@ def run_distributed_r2_lbfgs_window(
                     model, st_pad,
                     z_slot=ob.get("z"), vr_slot=ob.get("vr"), rh_slot=ob.get("rh"),
                     asos_slot=ob.get("asos") if w_asos > 0.0 else None,
-                    n0r_cnz=xform.n0r_cnz, n0g_cnz=xform.n0g_cnz, rhog_cnz=xform.rhog_cnz,
+                    **xform.echo_kinds.at(s_idx, n_steps),
                     w_z=eff_w_z, w_clear=wc, w_vr=eff_w_vr, w_rh=w_rh, w_asos=w_asos,
                     pos_z_mult=pos_z_mult, neg_z_mult=neg_z_mult,
                 )
@@ -3868,11 +3928,8 @@ def run_distributed_r2_lbfgs_window(
                             _t2b, _q2b, _u10b, _v10b = sfc_bg_inner_ref[s_idx]
                         else:
                             _t2b, _q2b, _u10b, _v10b, _ = model.diagnose_surface_2m10m(st_pad)
-                        _ci = _sfc_ob.cell_idx
-                        _sfc_ob.bias_t = (_sfc_ob.bg_t_outer - _t2b[_ci]).astype(cp.float32)
-                        _sfc_ob.bias_qv = (_sfc_ob.bg_qv_outer - _q2b[_ci]).astype(cp.float32)
-                        _sfc_ob.bias_u = (_sfc_ob.bg_u_outer - _u10b[_ci]).astype(cp.float32)
-                        _sfc_ob.bias_v = (_sfc_ob.bg_v_outer - _v10b[_ci]).astype(cp.float32)
+                        from .all7_obs_operators_gpu import anchor_station_values
+                        anchor_station_values(_sfc_ob, _t2b, _q2b, _u10b, _v10b)
                     c_ext = eval_all7_inner_physics_extra_obs(
                         model, st_pad, cot,
                         upper_air=ob.get("upper"), dense_sfc=_sfc_ob,
@@ -3921,10 +3978,14 @@ def run_distributed_r2_lbfgs_window(
 
     def _eval_adjoint(v_vec: cp.ndarray, traj: Dict[str, Any], cache: Any, cot_by_step: Dict[int, Dict[str, cp.ndarray]]):
         t_a = time.perf_counter()
+        if guards["steps"] is not None:
+            guards["steps"].begin_round()
         if int(segment_steps) > 0:
             xbar0 = model.adjoint_trajectory_segmented(traj, lambda _s, _st: cot_by_step.get(_s))
         else:
             xbar0 = model.adjoint_trajectory(traj, cot_by_step)
+        if guards["steps"] is not None:
+            guards["steps"].end_round()
         cp.cuda.Stream.null.synchronize()
         ad_w = time.perf_counter() - t_a
         prof_tot["ad_traj_s"] += ad_w
@@ -3940,7 +4001,7 @@ def run_distributed_r2_lbfgs_window(
 
     # Initial forward at v == 0
     clear_guard_applied = False
-    J, traj0, cache0, cot0, bd, t0_f = _eval_forward(v, store_for_ad=True, is_v0_bg=True)
+    J, traj0, cache0, cot0, bd, t0_f = _eval_forward(v, store_for_ad=v_start is None, is_v0_bg=True)
     endpoint_bg = {k: arr.copy() for k, arr in traj0["endpoint"].items()}
     if eff_w_z > 0.0 and eff_w_clear > 0.0 and bd["Jo_nexrad_z"] > 1e4:
         cap_clear = max_clear_to_z_ratio * bd["Jo_nexrad_z"]
@@ -3954,8 +4015,16 @@ def run_distributed_r2_lbfgs_window(
                     f"-> scaling eff_w_clear by {guard_fac:.3f} to {eff_w_clear:.2f}",
                     flush=True,
                 )
-            del traj0, cache0, cot0
-            J, traj0, cache0, cot0, bd, t0_f = _eval_forward(v, store_for_ad=True)
+            if v_start is None:
+                del traj0, cache0, cot0
+                J, traj0, cache0, cot0, bd, t0_f = _eval_forward(v, store_for_ad=True)
+
+    if v_start is not None:
+        del traj0, cache0, cot0
+        J_forecast, v = J, cp.asarray(v_start, dtype=cp.float32)
+        J, traj0, cache0, cot0, bd, t0_f = _eval_forward(v, store_for_ad=True)
+        if rank == 0:
+            print(f"[{tag}] starts from the first pass: J={J:,.1f} there (Jb={bd['Jb']:,.0f}), {J_forecast:,.1f} at the forecast", flush=True)
 
     endpoint = {k: arr.copy() for k, arr in traj0["endpoint"].items()}
     g_raw, t0_a = _eval_adjoint(v, traj0, cache0, cot0)
@@ -4057,7 +4126,7 @@ def run_distributed_r2_lbfgs_window(
         need_ad = (it < max_iters)
 
         for attempt in range(2):
-            alphas_try = (1.0, 0.5, 0.25, 0.125, 0.0625) if attempt == 0 else (0.5, 0.25, 0.125, 0.0625)
+            alphas_try = step_lengths(attempt, bool(s_hist))
             for alpha_try in alphas_try:
                 v_try = cp.clip(v + np.float32(alpha_try) * d, np.float32(-6.0), np.float32(6.0))
                 store_this = need_ad and (attempt == 0) and (alpha_try == 1.0)
@@ -4180,6 +4249,7 @@ def run_distributed_r2_lbfgs_window(
         "breakdown_final": {k: round(val, 2) for k, val in bd.items()},
         "v_l2": round(_dist_norm(v), 3),
         "gradient_spikes_limited": list(layout.spikes),
+        **guard_receipt(guard, guards),
         "history": hist,
         "wengert_hits": int(model.metrics.get("wengert_hits", 0)),
         "host_snap_spills": int(model.metrics.get("host_snap_spills", 0)),
@@ -4383,6 +4453,9 @@ def write_global_incremental_analysis_nc(
     diag_bg_g: Optional[Mapping[str, np.ndarray]] = None,
     update_diagnostics: bool = True,
     apply_lbcs: bool = False,
+    bg_beg_nc: Optional[Path] = None,
+    graupel_closure: Any = None,
+    rules: Any = None,
 ) -> Dict[str, Any]:
     """Write the endpoint gathered on rank 0 with the one-card analysis writer, so both routes write the same file."""
     out_p = Path(out_nc)
@@ -4401,6 +4474,12 @@ def write_global_incremental_analysis_nc(
                     di.createVariable(extra_v, src_var.dtype, src_var.dimensions)[:] = src_var[:]
 
     writer = WholeMeshWriter(Path(grid_nc or init_nc), Path(init_nc), apply_lbcs=apply_lbcs)
+    if bg_beg_nc is not None:
+        from woof_rda.engines.fast.tempo_refl_gpu import particle_kinds_of_files
+
+        writer.echo_kinds = particle_kinds_of_files(bg_beg_nc, bg_end_nc)      # as the ranks read them
+    writer.graupel_closure = graupel_closure             # added graupel is written as the solver fitted it
+    writer.storm_rules = rules
     update_diagnostics = bool(update_diagnostics and diag_opt_g is not None and diag_bg_g is not None)
     stats: Dict[str, Any] = {"write_mode": write_mode}
     stats.update(
@@ -4499,7 +4578,7 @@ class NvidiaSmiMultiMonitor:
                                 self.peak_mib_by_gpu[gid] = mib
                     self._stop.wait(self.interval_s)
                     continue
-                out = subprocess.check_output(cmd, text=True, timeout=2.0).strip()
+                out = subprocess.check_output(cmd, text=True, timeout=30.0).strip()
                 with self._lock:
                     self.n_samples += 1
                     for gid, mib in smi_values_by_card(out, by_smi):
@@ -4586,7 +4665,7 @@ def _phase_da_worker_main(
         dt_s = float(m_cfg["dt_s"])
         n_steps = int(round(float(m_cfg["window_minutes"]) * 60.0 / dt_s))
         n_sub = int(m_cfg["n_acoustic_sub_steps"])
-        write_mode = str(m_cfg.get("write_mode", "direct"))
+        write_mode = str(m_cfg.get("write_mode", "incremental"))
         update_surface_diags = bool(m_cfg.get("update_surface_diagnostics", True))
         use_mo_surface = bool(o_cfg.get("dense_surface_monin_obukhov_coupled_tskin", True))
 
@@ -4636,6 +4715,7 @@ def _phase_da_worker_main(
             t0_utc_epoch=t_beg_ep,
             max_vram_gib=resolve_max_vram_gib(max_vram_gib),
             bdy_target_ncs=bdy_targets,
+            bg_end_nc=h_end,
             config_apply_lbcs=apply_lbcs,
             mesh_topology=mesh_topology,
             use_pinned_snaps=bool(m_cfg.get("use_pinned_snaps", True)),
@@ -4643,6 +4723,12 @@ def _phase_da_worker_main(
             partition_layout=layout,
             halo_exchanger=halo_exch,
         )
+        from woof_rda.engines.fast.tempo_refl_gpu import graupel_closure_of_file, particle_kinds_of_files
+
+        model.graupel_closure = graupel_closure_of_file(h_beg)
+        rules = model.storm_rules = storm_rules(o_cfg)
+        whole_kinds = particle_kinds_of_files(h_beg, h_end)
+        model.echo_kinds = whole_kinds and [k.of_cells(np.asarray(layout.cell_l2g, dtype=np.int64)) for k in whole_kinds]
         stage_times["model_build_s"] = round(time.perf_counter() - t_b0, 2)
 
         # 2. Load global obs on CPU/temporary GPU, compute exact global obs_norm, then partition to owned cells!
@@ -4673,6 +4759,9 @@ def _phase_da_worker_main(
             sigma_z_echo=float(o_cfg["sigma_z_echo"]),
             sigma_z_clear=float(o_cfg["sigma_z_clear"]),
             sigma_vr=float(o_cfg["sigma_vr"]),
+            start_nc=init_nc,
+            echo_weight_from_reports_read=rules.echo_weight_from_reports_read,
+            radial_wind_over_beam=rules.radial_wind_over_beam_without_fall,
         )
         if not bool(o_cfg.get("nexrad_3d_z", True)):
             z_slots_g = [None] * len(slot_mins)
@@ -4689,9 +4778,10 @@ def _phase_da_worker_main(
                 if vrs is not None and getattr(vrs, "weight", None) is not None:
                     vrs.weight = apply_radar_taper_weights(vrs.weight, vrs.interp.c0, st_g)
 
-        from .obs_and_b_gpu import build_nexrad_cloud_rh_slot
+        from .obs_and_b_gpu import build_nexrad_cloud_rh_slot, lifting_level_agl
+        cloud_base_g = lifting_level_agl(init_nc) if rules.moist_air_above_cloud_base_only else None
         rh_slots_g = [
-            build_nexrad_cloud_rh_slot(z_slots_g[i], geom_g, z_thresh_dbz=25.0)
+            build_nexrad_cloud_rh_slot(z_slots_g[i], geom_g, z_thresh_dbz=25.0, cloud_base_agl=cloud_base_g)
             if (bool(o_cfg.get("nexrad_incloud_rh", True)) and z_slots_g[i] is not None)
             else None
             for i in range(len(slot_mins))
@@ -4717,7 +4807,27 @@ def _phase_da_worker_main(
             float(s1_cfg["weights"]["w_vad"]),
             float(s2_cfg["weights"]["w_vad"]),
             station_dirs=[d for d in (Path(aux_obs_root) if aux_obs_root else None, Path(obs_win_dir), Path(obs_win_dir).parent) if d is not None],
+            start_nc=init_nc,
         )
+        from .obs_and_b_gpu import read_reports_as_the_operator_does
+        echo_reports = read_reports_as_the_operator_does(z_slots_g, slot_mins, win_min, (h_beg, h_end), whole_kinds)
+        del whole_kinds
+        if bool(o_cfg.get("leave_out_bright_band", False)):       # experimental, off by default
+            from .obs_and_b_gpu import mark_bright_band
+
+            echo_reports["bright_band"] = mark_bright_band(z_slots_g, slot_mins, win_min, (h_beg, h_end), geom_g)
+        from .runner import attach_forecast_station_values, refuse_without_reports, station_notes
+        refuse_without_reports(z_slots_g, vr_slots_g, aux_g, o_cfg, Path(aux_obs_root) if aux_obs_root else None,
+                               Path(obs_win_dir), t_beg_dt, t0_dt)
+        aux_g["sfc_info"]["operator"] = attach_forecast_station_values(aux_g["sfc_slots"], h_beg, h_end, slot_mins, win_min)
+        from .runner import _find_all
+        from .station_check import check_station_reports
+        aux_g["sfc_info"]["check"] = check_station_reports(aux_g["sfc_slots"], geom_g)      # before the networks: a broken airport would shift them all
+        from .station_networks import station_network_settings, treat_station_networks
+        aux_g["sfc_info"]["networks"] = treat_station_networks(
+            aux_g["sfc_slots"], geom_g, station_network_settings(o_cfg), t0_epoch=t0_dt.timestamp(),
+            table_files=_find_all(Path(aux_obs_root) if aux_obs_root else None, ("station_offsets_*.csv",)))
+        station_set, notes = dict(aux_g["sfc_info"]), station_notes(aux_g)
 
         # Load ABI using the EXACT global KDTree (so every pixel maps to the identical
         # owning cell as 1-GPU, with zero partition-boundary bleed), then slice to owned
@@ -4725,8 +4835,7 @@ def _phase_da_worker_main(
         abi_obs_loc = None
         if bool(o_cfg.get("goes_abi_clear_wv", True)) and aux_obs_root:
             from .runner import _goes_abi_closest
-            from .all7_obs_operators_gpu import GoesAbiClearWvObs
-            from .obs_and_b_gpu import compute_qvs_gpu
+            from .all7_obs_operators_gpu import GoesAbiClearWvObs, calibrate_abi, goes_longitude, wv_path
 
             nC_loc = model.n_cells
             bg_pad = model.get_bg_padded_gpu()
@@ -4769,6 +4878,8 @@ def _phase_da_worker_main(
                                 tb_c08=cp.asarray(c08_a[m_a][ok_g_a][m_own]),
                                 tb_c09=cp.asarray(c09_a[m_a][ok_g_a][m_own]),
                                 tb_c10=cp.asarray(c10_a[m_a][ok_g_a][m_own]),
+                                path=cp.asarray(wv_path(geom_g, idx_g_a[ok_g_a][m_own], goes_longitude(
+                                    Path(hit_abi[0]).name, float(np.mean(geom_g.lon_deg))))),
                                 bias_c08=0.0,
                                 bias_c09=0.0,
                                 bias_c10=0.0,
@@ -4777,15 +4888,7 @@ def _phase_da_worker_main(
             # Synchronize global mean ABI bias across all ranks!
             b_vec = np.zeros((4,), dtype=np.float64)
             if abi_obs_loc is not None and abi_obs_loc.n_obs > 0:
-                ci_o = abi_obs_loc.cell_idx
-                qvs_o = compute_qvs_gpu(t_loc, p_loc)
-                rh_o = cp.clip(qv / qvs_o, np.float32(0.02), np.float32(1.2))
-                m8 = cp.mean(t_loc[30:38, ci_o] - np.float32(9.0) * cp.log(rh_o[30:38, ci_o]), axis=0)
-                m9 = cp.mean(t_loc[22:30, ci_o] - np.float32(10.5) * cp.log(rh_o[22:30, ci_o]), axis=0)
-                m10 = cp.mean(t_loc[15:22, ci_o] - np.float32(11.5) * cp.log(rh_o[15:22, ci_o]), axis=0)
-                b_vec[0] = float(cp.sum((abi_obs_loc.tb_c08 - m8).astype(cp.float64)).get())
-                b_vec[1] = float(cp.sum((abi_obs_loc.tb_c09 - m9).astype(cp.float64)).get())
-                b_vec[2] = float(cp.sum((abi_obs_loc.tb_c10 - m10).astype(cp.float64)).get())
+                b_vec[:3] = calibrate_abi(abi_obs_loc, t_loc, qv, p_loc)
                 b_vec[3] = float(abi_obs_loc.n_obs)
             b_glob = comm.allreduce_sum_f64(b_vec)
             if abi_obs_loc is not None and b_glob[3] > 0:
@@ -4799,15 +4902,16 @@ def _phase_da_worker_main(
         for i, m in enumerate(slot_mins):
             s_idx = slot_steps[i]
             raw_s1 = {
-                "z": None, "vr": vr_slots_g[i], "rh": None, "glm": None, "sfc": None,
-                "upper": aux_g["upper_s1"] if m == win_min else None,
+                "z": None, "vr": vr_slots_g[i], "rh": None, "glm": None,
+                "sfc": aux_g["sfc_slots"][i] if float(s1_cfg["weights"].get("w_dense_sfc", 0.0)) > 0.0 else None,
+                "upper": aux_g["upper_s1"][i],
                 "abi": None,
             }
             raw_s2 = {
                 "z": z_slots_g[i], "vr": vr_slots_g[i], "rh": rh_slots_g[i],
                 "glm": aux_g["glm_slots"][i] if bool(o_cfg.get("goes_glm_lightning", True)) else None,
                 "sfc": aux_g["sfc_slots"][i],
-                "upper": aux_g["upper_s2"] if m == win_min else None,
+                "upper": aux_g["upper_s2"][i],
                 "abi": None,
             }
             p_s1 = partition_obs_slot_for_rank(raw_s1, g2l, n_own)
@@ -4827,6 +4931,10 @@ def _phase_da_worker_main(
         endpoint_bg = None
         fc_lbc_dir = Path(routing["lbc_dir"]) if (apply_lbcs and routing.get("lbc_dir")) else None
         sfc_bg_inner_s1: Dict[int, Tuple[cp.ndarray, cp.ndarray, cp.ndarray, cp.ndarray]] = {}
+        from .true_spread import true_spread_pair
+
+        parts1, parts2 = true_spread_pair(s1_cfg, s2_cfg)
+        v_kept: Optional[List[np.ndarray]] = None
         run_s1 = bool(s1_cfg.get("enabled", True)) and (not warm_start)
         if run_s1:
             ts1 = time.perf_counter()
@@ -4836,9 +4944,11 @@ def _phase_da_worker_main(
                 sigma_th=cs1["th"], sigma_qv=cs1["qv"],
                 sigma_sr=cs1["sr"], sigma_ss=cs1["ss"], sigma_sg=cs1["sg"],
                 jb_weight=float(s1_cfg.get("jb_weight", 1.0)),
+                true_spread=parts1 is not None,
             )
             xform1 = DistributedInnerPhysicsControlTransform(
                 model, local_geom, halo_exch, cfg1,
+                large_parts=parts1,
                 sigma_tskin=0.0, soil_couple=0.0,
                 w_syn_uv=float(s1_cfg["w_syn_uv"]), w_syn_tq=float(s1_cfg["w_syn_tq"]),
                 sigma_syn_u=float(s1_cfg["sigma_syn_u"]), sigma_syn_th=float(s1_cfg["sigma_syn_th"]),
@@ -4856,7 +4966,10 @@ def _phase_da_worker_main(
                 model, xform1, obs_s1_loc, n_steps, comm=comm,
                 max_iters=int(s1_cfg["max_iters"]), lbfgs_m=int(s1_cfg["lbfgs_m"]),
                 w_z=0.0, w_clear=0.0, w_vr=float(w1["w_vr"]), w_rh=0.0,
-                w_upper_uv=float(w1["w_upper_uv"]), w_upper_tq=0.0, w_dense_sfc=0.0,
+                w_upper_uv=float(w1["w_upper_uv"]), w_upper_tq=0.0,
+                w_dense_sfc=float(w1.get("w_dense_sfc", 0.0)),
+                **({"sigma_t2m": float(o_cfg["sigma_t2m"]), "sigma_uv10": float(o_cfg.get("sigma_uv10", 2.0))}
+                   if float(w1.get("w_dense_sfc", 0.0)) > 0.0 else {}),
                 use_mo_surface=use_mo_surface,
                 sfc_bg_inner_out=sfc_bg_inner_s1 if use_mo_surface else None,
                 w_abi_wv=float(w1["w_abi_wv"]), w_glm=0.0,
@@ -4864,7 +4977,7 @@ def _phase_da_worker_main(
                 init_step_scale=float(s1_cfg.get("init_step_scale", 0.07)),
                 obs_norm=norm_s1,
                 min_iters_required=int(g_cfg["min_iters_required"]),
-                min_cost_drop_pct=float(g_cfg["min_cost_drop_pct"]),
+                min_cost_drop_pct=float(g_cfg["min_cost_drop_pct"]), gradient_guard=g_cfg.get("gradient_guard"),
                 tag=f"{routing['label_prefix']}_mgpu_s1_syn",
                 segment_steps=int(m_cfg.get("segment_steps", 0)),
             )
@@ -4889,17 +5002,21 @@ def _phase_da_worker_main(
                     )
                     del whole
                 del syn_parts
-            x0_syn_pad, _ = xform1.forward(v_s1)
-            halo_exch.exchange_full_state_fwd(x0_syn_pad, tag="H_s1_to_s2")
-            nC_l, nE_l = model.n_cells, model.n_edges
-            model.state0_host["rho"] = cp.asnumpy(x0_syn_pad["rho"][:, :nC_l]).astype(np.float32)
-            model.state0_host["rho_theta"] = cp.asnumpy(x0_syn_pad["rho_theta"][:, :nC_l]).astype(np.float32)
-            model.state0_host["rho_u"] = cp.asnumpy(x0_syn_pad["rho_u"][:, :nE_l]).astype(np.float32)
-            model.state0_host["rho_w"] = cp.asnumpy(x0_syn_pad["rho_w"][:, :nC_l]).astype(np.float32)
-            model.state0_host["scalars"] = cp.asnumpy(x0_syn_pad["scalars"][:, :, :nC_l]).astype(np.float32)
-            model.tskin0_d = x0_syn_pad["tskin"].copy()
-            model.tsoil0_d = x0_syn_pad["tsoil"].copy()
-            del xform1, v_s1, x0_syn_pad
+            # the second pass goes on from here with the forecast still as its background (first_pass_control)
+            v_kept = first_pass_control(v_s1, xform1, s1_cfg, s2_cfg)
+            if v_kept is None:
+                x0_syn_pad, _ = xform1.forward(v_s1)
+                halo_exch.exchange_full_state_fwd(x0_syn_pad, tag="H_s1_to_s2")
+                nC_l, nE_l = model.n_cells, model.n_edges
+                model.state0_host["rho"] = cp.asnumpy(x0_syn_pad["rho"][:, :nC_l]).astype(np.float32)
+                model.state0_host["rho_theta"] = cp.asnumpy(x0_syn_pad["rho_theta"][:, :nC_l]).astype(np.float32)
+                model.state0_host["rho_u"] = cp.asnumpy(x0_syn_pad["rho_u"][:, :nE_l]).astype(np.float32)
+                model.state0_host["rho_w"] = cp.asnumpy(x0_syn_pad["rho_w"][:, :nC_l]).astype(np.float32)
+                model.state0_host["scalars"] = cp.asnumpy(x0_syn_pad["scalars"][:, :, :nC_l]).astype(np.float32)
+                model.tskin0_d = x0_syn_pad["tskin"].copy()
+                model.tsoil0_d = x0_syn_pad["tsoil"].copy()
+                del x0_syn_pad
+            del xform1, v_s1
             stage_times["stage1_synoptic_s"] = round(time.perf_counter() - ts1, 2)
         else:
             stage_times["stage1_synoptic_s"] = 0.0
@@ -4913,9 +5030,11 @@ def _phase_da_worker_main(
             sigma_th=cs2["th"], sigma_qv=cs2["qv"],
             sigma_sr=cs2["sr"], sigma_ss=cs2["ss"], sigma_sg=cs2["sg"],
             jb_weight=float(s2_cfg.get("jb_weight", 1.0)),
+            true_spread=parts2 is not None,
         )
         xform2 = DistributedInnerPhysicsControlTransform(
             model, local_geom, halo_exch, cfg2,
+            large_parts=parts2,
             sigma_tskin=float(s2_cfg["sigma_tskin"]) if use_mo_surface else 0.0,
             soil_couple=float(s2_cfg["soil_couple"]) if use_mo_surface else 0.0,
             sfc_grid_km=float(s2_cfg["sfc_grid_km"]), sfc_corr_km=float(s2_cfg["sfc_corr_km"]),
@@ -4949,8 +5068,9 @@ def _phase_da_worker_main(
             obs_norm=norm_f,
             max_clear_to_z_ratio=float(g_cfg["max_clear_to_z_ratio"]),
             min_iters_required=int(g_cfg["min_iters_required"]),
-            min_cost_drop_pct=float(g_cfg["min_cost_drop_pct"]),
+            min_cost_drop_pct=float(g_cfg["min_cost_drop_pct"]), gradient_guard=g_cfg.get("gradient_guard"),
             relinearize_at_iter=int(s2_cfg.get("relinearize_at_iter", 0)),
+            v_start=start_vector(v_kept, xform2),
             tag=f"{routing['label_prefix']}_mgpu_s2_storm",
                 segment_steps=int(m_cfg.get("segment_steps", 0)),
         )
@@ -5006,7 +5126,9 @@ def _phase_da_worker_main(
         omit_phys = list(model.inner_window_omitted_physics)
         ptx_verif = dict(model.ptx_verification)
         mrms_opened = _mrms_tracker.mrms_files_analysis()
+        added_graupel = getattr(model, "graupel_closure", None)
         model.close()
+        roughness_from = model.roughness_from          # the receipt is written after the model is gone
         del model, xform2, endpoint_opt, endpoint_bg, v_s2
         cp.get_default_memory_pool().free_all_blocks()
 
@@ -5032,6 +5154,9 @@ def _phase_da_worker_main(
                 diag_bg_g=diag_bg_g,
                 update_diagnostics=update_surface_diags,
                 apply_lbcs=apply_lbcs,
+                bg_beg_nc=h_beg,
+                graupel_closure=added_graupel,
+                rules=storm_rules(o_cfg),
             )
             # Seam continuity audit on global theta increment & qr
             with nc.Dataset(str(init_nc), "r") as di:
@@ -5045,8 +5170,10 @@ def _phase_da_worker_main(
             }
             stage_times["write_analysis_s"] = round(time.perf_counter() - t_wr0, 2)
 
+            for line in notes:
+                print(f"[4dvar] note: {line}", flush=True)
             da_out = {
-                "init_source": routing["init_source"],
+                "background": routing["background"],
                 "lbc_source": routing["lbc_source"],
                 "mesh_topology": mesh_topology,
                 "apply_lbcs": bool(apply_lbcs),
@@ -5062,6 +5189,7 @@ def _phase_da_worker_main(
                 "update_surface_diagnostics": update_surface_diags,
                 "inner_window_differentiated_physics": diff_phys,
                 "inner_window_omitted_physics": omit_phys,
+                "roughness_length_from": roughness_from,
                 "ptx_verification": ptx_verif,
                 "wengert_hits": sum(int(t["wengert_hits"]) for t in all_tel),
                 "host_snap_spills": sum(int(t["host_snap_spills"]) for t in all_tel),
@@ -5071,8 +5199,12 @@ def _phase_da_worker_main(
                 "da_total_wall_s": round(time.perf_counter() - t_wall0, 2),
                 "stage1_summary": sum_s1,
                 "stage2_summary": sum_s2,
+                "true_spread": {"stage1_synoptic": parts1, "stage2_storm": parts2},
                 "incremental_writeback_stats": wb_stats,
                 "mrms_files_opened": mrms_opened,
+                "surface_stations": station_set,
+                "notes": notes,
+                "echo_reports": echo_reports,
                 "out_an_nc": str(out_an),
                 "lbc_dir": str(fc_lbc_dir) if fc_lbc_dir is not None else None,
             }
@@ -5097,7 +5229,8 @@ def run_distributed_phase_da(
     warm_start: bool = False,
     max_vram_gib: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """Driver entry point (rank 0): partitions mesh, launches P GPU workers, monitors per-card VRAM, returns receipt."""
+    """Driver entry point (rank 0): partitions mesh, launches P GPU workers, monitors per-card VRAM, returns receipt.
+    The window runs at a step the mesh admits, and again at a shorter one when it is unstable (window_steps)."""
     gpu_list = [int(g) for g in gpu_ids]
     n_ranks = len(gpu_list)
     refuse_on_metal("the distributed 4dvar analysis (run_distributed_phase_da)", _SHM_COMM_WHY)
@@ -5120,6 +5253,9 @@ def run_distributed_phase_da(
         raise _Refused("observations.mtg_li_lightning / mtg_fci_clear_wv run on one card (the multi-card 4dvar "
                        "analysis reads GOES files only)")
 
+    from .runner import check_window_host_memory, program_of_this_run
+
+    program = program_of_this_run()                       # before the run: the files may be changed while it works
     run_dir.mkdir(parents=True, exist_ok=True)
     t0 = time.perf_counter()
     part_info = partition_mpas_mesh_for_da(routing["grid_nc"], routing["init_nc"], n_ranks, ring_depth=3)
@@ -5130,40 +5266,62 @@ def run_distributed_phase_da(
     max_halo_e = max(int(l.n_local_edges - l.n_owned_edges) for l in part_info["layouts"])
     max_peer_bytes = max(32 * 1024 * 1024, 10 * 64 * max(max_halo_c, max_halo_e) * 4)
 
-    shm_dir = Path("/dev/shm") / f"woof_mgpu_{os.getpid()}_{uuid.uuid4().hex[:8]}"
-    part_pkl = shm_dir / "part_info.pkl"
-    comm_spec = init_shm_comm_dir(
-        shm_dir, n_ranks, part_info["peers_by_rank"], max_peer_bytes=max_peer_bytes
-    )
-    part_pkl.write_bytes(pickle.dumps(part_info, protocol=pickle.HIGHEST_PROTOCOL))
+    from woof_rda.ranks import RankFailure, run_ranks
 
-    from woof_rda.ranks import run_ranks
+    step_plan = plan_window_steps(cfg["model"], routing["init_nc"])
+    reports = run_dir / "rank-failures"
+    with nc.Dataset(str(routing["init_nc"])) as ds:
+        n_levels = len(ds.dimensions["nVertLevels"])
 
-    mon = NvidiaSmiMultiMonitor(gpu_list, interval_s=0.5)
-    mon.start()
-    ctx = mp.get_context("spawn")
-    procs: List[mp.Process] = [
-        ctx.Process(
-            target=_phase_da_worker_main,
-            args=(
-                r, gid, comm_spec, str(part_pkl), routing,
-                str(obs_win_dir), str(aux_obs_root) if aux_obs_root is not None else None,
-                cfg, str(run_dir), bool(warm_start), max_vram_gib,
-            ),
+    def _analyse(step_s: float) -> Dict[str, Any]:
+        step_cfg = at_step(cfg, step_s)
+        if int(cfg["model"].get("segment_steps", 0)) <= 0:   # with it the window keeps some steps and works out the others again
+            check_window_host_memory(sum(int(l.n_local_cells) for l in part_info["layouts"]), n_levels, step_s, cfg["model"],
+                                     sum(int(l.n_local_edges) for l in part_info["layouts"]))
+        shutil.rmtree(reports, ignore_errors=True)   # an earlier step's reports would stop this one
+        shm_dir = Path("/dev/shm") / f"woof_mgpu_{os.getpid()}_{uuid.uuid4().hex[:8]}"
+        part_pkl = shm_dir / "part_info.pkl"
+        comm_spec = init_shm_comm_dir(
+            shm_dir, n_ranks, part_info["peers_by_rank"], max_peer_bytes=max_peer_bytes
         )
-        for r, gid in enumerate(gpu_list)
-    ]
-    try:
-        # every rank is waited on at once; one that fails stops the others (woof_rda.ranks)
-        run_ranks(procs, report_dir=str(run_dir / "rank-failures"), abort=lambda: abort_shm_comm_dir(shm_dir),
-                  label="WOOF-RDA multi-card 4D-Var")
-    finally:
-        vram_report = mon.stop()
-        shutil.rmtree(shm_dir, ignore_errors=True)
+        part_pkl.write_bytes(pickle.dumps(part_info, protocol=pickle.HIGHEST_PROTOCOL))
+
+        mon = NvidiaSmiMultiMonitor(gpu_list, interval_s=0.5)
+        mon.start()
+        ctx = mp.get_context("spawn")
+        procs: List[mp.Process] = [
+            ctx.Process(
+                target=_phase_da_worker_main,
+                args=(
+                    r, gid, comm_spec, str(part_pkl), routing,
+                    str(obs_win_dir), str(aux_obs_root) if aux_obs_root is not None else None,
+                    step_cfg, str(run_dir), bool(warm_start), max_vram_gib,
+                ),
+            )
+            for r, gid in enumerate(gpu_list)
+        ]
+        try:
+            # every rank is waited on at once; one that fails stops the others (woof_rda.ranks)
+            run_ranks(procs, report_dir=str(reports), abort=lambda: abort_shm_comm_dir(shm_dir),
+                      label="WOOF-RDA multi-card 4D-Var")
+        except RankFailure as exc:
+            if str(exc.reports.get(exc.first_rank, {}).get("error", "")).startswith("FloatingPointError"):
+                raise WindowUnstableError(str(exc)) from exc
+            raise
+        finally:
+            vram = mon.stop()
+            shutil.rmtree(shm_dir, ignore_errors=True)
+        return vram
+
+    vram_report, unstable_steps = run_stepping_down(step_plan.steps, _analyse)
 
     rec_path = run_dir / "da_receipt.json"
     da_rec = json.loads(rec_path.read_text(encoding="utf-8"))
+    da_rec["program"] = program
     da_rec["partition_wall_s"] = round(part_wall, 3)
+    da_rec["recipe_dt_s"] = step_plan.wanted_s
+    da_rec["mesh_dt_limit_s"] = round(step_plan.limit_s, 3)
+    da_rec["unstable_steps_s"] = unstable_steps
     da_rec["nvidia_smi_multi_vram"] = vram_report
     da_rec["coordinator_wall_s"] = round(time.perf_counter() - t0, 2)
     rec_path.write_text(json.dumps(da_rec, indent=2) + "\n", encoding="utf-8")

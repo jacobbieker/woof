@@ -127,9 +127,7 @@ def test_a_row_without_the_keys_plans_as_before(tmp_path):
     _row_grading(args, row)
     assert (args.transition_factor, args.ring_factor, args.cull_pad_scale, args.geometry) == (None,) * 4
     assert _row_forecast_args(row, args) == []
-    context = {"source": "hrrr", "cold": True}
-    assert _physics_default_flags(args, **context, row=row) == _physics_default_flags(args, **context) == ensure(
-        ["--physics-suite=rrfs_v2_dev"], context={"geometry": "limited-area", "source": "hrrr", "start": "cold"})
+    assert _physics_default_flags(args, row=row) == _physics_default_flags(args) == ensure(["--physics-suite=rrfs_v2_dev"])
 
 
 @pytest.mark.parametrize("name", ROWS)

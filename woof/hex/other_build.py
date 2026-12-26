@@ -126,5 +126,7 @@ def admit(identity: object, expected: Mapping[str, Any], *, physics_mode: str,
     record = {"written_by": _build_of(identity), "resumed_by": _build_of(expected), "files": files}
     if record not in _history:
         print(f"resume: {OPTION}: another woof build wrote this checkpoint; files that differ: "
-              f"{', '.join(files) or 'none'}. Results may differ from an uninterrupted run.", flush=True)
+              f"{', '.join(files) or 'none'}. Results may differ from an uninterrupted run"
+              + (": it goes on with this build's corrections (correct mode), and the other build's may be others."
+                 if physics_mode == "correct" else "."), flush=True)
     remember([record])

@@ -542,7 +542,7 @@ def _refuse_deferred(site: str, flags: int,
             refuse(site, flags, describe)
         except DeferredHealthError:
             raise
-        except FloatingPointError as error:
+        except (FloatingPointError, ValueError) as error:
             raise deferred_error(error, site) from error
     except BaseException as exc:
         try:
@@ -925,7 +925,7 @@ _DEFERRED_KINDS: dict[type, type] = {}
 
 def _refusal_kind(cls) -> type:
     for kind in cls.__mro__[1:]:
-        if kind is not DeferredHealthError and issubclass(kind, FloatingPointError):
+        if kind not in (DeferredHealthError, FloatingPointError) and issubclass(kind, (FloatingPointError, ValueError)):
             return kind
     return FloatingPointError
 
@@ -942,9 +942,15 @@ def _deferred_class(kind: type) -> type:
     its name, text and recovery receipt row are DeferredHealthError's as
     before.  A kind with its own constructor (HealthCheckError takes a
     report) keeps the bare DeferredHealthError.
+
+    The same for a ValueError.  THE BREAKAGE: RUC, RRTMGP, the cloud fraction
+    and others refuse a state with a ValueError, and only FloatingPointError
+    was typed here, so where one of them saw the unstable state first (3 km,
+    Thompson 28 and RUC, a 45 s step: "p8w must be finite") a nested run was
+    not taken back to a shorter step.  Which of them sees it first is chance.
     """
     if (kind is FloatingPointError or issubclass(kind, DeferredHealthError)
-            or kind.__init__ is not FloatingPointError.__init__):
+            or kind.__init__ not in (FloatingPointError.__init__, ValueError.__init__)):
         return DeferredHealthError
     cls = _DEFERRED_KINDS.get(kind)
     if cls is None:
@@ -958,7 +964,7 @@ def _rebuild_deferred(kind: type, message: str, site):
     return _deferred_class(kind)(message, site=site)
 
 
-def deferred_error(error: FloatingPointError, site=None) -> DeferredHealthError:
+def deferred_error(error: FloatingPointError | ValueError, site=None) -> DeferredHealthError:
     """The DeferredHealthError a drain raises for ``error``, keeping its type."""
     return _deferred_class(type(error))(str(error), site=site)
 

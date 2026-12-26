@@ -67,7 +67,8 @@ WRF_471_GENERATIONS = {"solar_generation": "wrf_461",
 #: diffusion (R2, R3) changes, the BouLac/KEPS sign (P1, P2), the fog
 #: settling flux (P7), RUC's thin-snow ilnb (P12), 4.8.0's UDM (P10),
 #: 4.6.1's WDM7 (P11) and 4.8.0's Shin-Hong (P3).
-WRF_480_GENERATIONS = {"mu_relax_generation": "wrf_471",
+WRF_480_GENERATIONS = {"solar_generation": "wrf_480",
+                       "mu_relax_generation": "wrf_471",
                        "diffusion_generation": "wrf_471",
                        "boulac_generation": "wrf_471",
                        "fogdes_version": "wrf_471",
@@ -293,14 +294,19 @@ def test_the_experiment_door_pins_exactly_the_per_scheme_keys():
     default = _experiment({})
     # 4.8.0 is every engine generation default but the 4.8.1 dycore and
     # diffusion rows, plus the stock-WRF RUC SOILPROP form
-    # (REFERENCE_STOCK_SELECTORS), which the engine default deliberately
-    # is not.  The default's receipt names 4.8.1 (with its pending ports,
-    # tests/test_wrf481_source.py).
+    # (REFERENCE_STOCK_SELECTORS) and WRF 4.8's sun, which the engine default
+    # deliberately is not.
     assert [d.run for d in _experiment({"wrf_reference": "4.8.0"}).domains] \
         == [d.run for d in _experiment(
             {**WRF_480_GENERATIONS, **REFERENCE_STOCK_SELECTORS}).domains]
     receipt = wrf_reference_receipt(default.domains[0].run)
-    assert receipt["wrf_reference"] == "4.8.1"
+    # The default sun is the almanac's, no WRF release's; a strict process
+    # keeps WRF 4.8's, and with it the 4.8.1 reference (its pending ports:
+    # tests/test_wrf481_source.py).
+    almanac = default.domains[0].run.solar_generation == "almanac"
+    assert receipt["wrf_reference"] == ("custom" if almanac else "4.8.1")
+    assert wrf_reference_receipt(_experiment(
+        {"solar_generation": "wrf_480"}).domains[0].run)["wrf_reference"] == "4.8.1"
     # Since R1 (mu_relax_generation) 4.8.1 and 4.8.0 have different rows,
     # so each receipt names one reference.
     pinned_480 = wrf_reference_receipt(

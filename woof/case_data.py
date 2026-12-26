@@ -55,6 +55,7 @@ import math
 import os
 import re
 import tomllib
+from types import SimpleNamespace
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Mapping
@@ -489,13 +490,15 @@ class CaseDataConfig:
     water_temperature_overlay: Path | None = None
     #: WPS doubles WEASD and derives SNOWH; raw retains the input fields.
     gfs_snow_convention: str = "wps"
-    #: Skin temperature of a land-use lake on the GFS route.  ``wps``: the
-    #: masked water interpolation with metgrid's whole-array search, so a
-    #: lake GFS does not resolve takes the nearest GFS water, as WPS and
-    #: real.exe (no use_tavg_for_tsk) give it.  ``air_temperature``: the
-    #: inland-water reach (INLAND_WATER_SOURCE_REACH_M), past which such a
-    #: lake takes the 2 m air temperature there instead.
-    gfs_lake_skin: str = "wps"
+    #: Skin temperature of a land-use lake on the GFS route.
+    #: ``air_temperature``: the inland-water reach every other route has
+    #: (INLAND_WATER_SOURCE_REACH_M), past which a lake GFS does not
+    #: resolve takes the daily-mean 2 m air temperature there.  ``wps``: the
+    #: masked water interpolation with metgrid's whole-array search, so it
+    #: takes the nearest GFS water, hundreds of km away or not, as WPS and
+    #: real.exe (no use_tavg_for_tsk) give it.  ``None`` is silence
+    #: (:func:`lake_skin_choice`).
+    gfs_lake_skin: str | None = None
     #: Ice on a land-use lake on the GFS route.  ``observed``: a daily
     #: observed snow and ice analysis (IMS, woof.ingest.lake_ice) freezes
     #: the lake cells it sees frozen, on every domain of the tree, and the
@@ -522,6 +525,15 @@ class CaseDataConfig:
     #: silence here means ON -- a bare default run must not show the
     #: forcing mesh in its 2 m dewpoint.
     soil_texture_downscale: bool = True
+    #: ``[ingest] snow_depth`` as declared, carried the same way; ``None`` is
+    #: silence (:func:`woof.ingest.snow_placement.snow_depth_choice`).
+    snow_depth: str | None = None
+    #: ``[ingest] cloud_fields`` as declared, carried the same way; ``None``
+    #: is silence (:func:`cloud_fields_choice`).
+    cloud_fields: str | None = None
+    #: ``[ingest] lake_ice`` as declared, carried the same way; ``None`` is
+    #: silence (:func:`lake_ice_choice`).
+    lake_ice: str | None = None
     #: Optional validated ``[static.highres]`` block
     #: (:class:`woof.static.highres_production.HighresStaticConfig`).
     #: Absence (None) is the identity path: the 30-arc-second baseline
@@ -692,6 +704,93 @@ def resolved_case_data_paths(raw: dict, *, base_dir: Path, source: str) -> dict:
             result["source_orography"] = str(_resolve_path(
                 base_dir, value, "source_orography", source).resolve())
     return result
+
+
+#: Tables whose string values name files on disk, resolved by
+#: :func:`woof.experiment.load_experiment` against the CONFIG FILE's own
+#: directory.  A branched or expanded config lives in another folder, so every
+#: relative declaration in these tables is rebased to the source config's
+#: directory on the way out -- otherwise a copy of a working config
+#: points at nothing and the run dies in the fetch stage.
+DECLARED_PATH_TABLES = ("case_data", "static", "ingest")
+
+
+def rebase_declared_paths(raw: dict, base_dir: Path) -> list[dict]:
+    """Make every relative declared input absolute against ``base_dir``."""
+
+    rebased: list[dict] = []
+
+    def walk(node: object, trail: tuple[str, ...]) -> None:
+        if isinstance(node, dict):
+            for key, value in list(node.items()):
+                if isinstance(value, str):
+                    moved = _rebase_declared_path(value, base_dir)
+                    if moved is not None:
+                        node[key] = moved
+                        rebased.append({
+                            "setting": ".".join((*trail, key)),
+                            "from": value, "to": moved})
+                elif isinstance(value, list):
+                    for index, item in enumerate(value):
+                        if isinstance(item, str):
+                            moved = _rebase_declared_path(item, base_dir)
+                            if moved is not None:
+                                value[index] = moved
+                                rebased.append({
+                                    "setting":
+                                        f"{'.'.join((*trail, key))}[{index}]",
+                                    "from": item, "to": moved})
+                        else:
+                            walk(item, (*trail, key))
+                else:
+                    walk(value, (*trail, key))
+
+    for table in DECLARED_PATH_TABLES:
+        if isinstance(raw.get(table), dict):
+            walk(raw[table], (table,))
+    parameters = raw.get("physics_params")
+    if isinstance(parameters, dict) and isinstance(parameters.get("set"), str):
+        value = parameters["set"]
+        moved = _rebase_declared_path(value, base_dir)
+        if moved is not None:
+            parameters["set"] = moved
+            rebased.append({"setting": "physics_params.set",
+                            "from": value, "to": moved})
+    return rebased
+
+
+def _rebase_declared_path(value: str, base_dir: Path) -> str | None:
+    """``value`` as an absolute path, or None when it is not a path here."""
+
+    if not value:
+        return None
+    candidate = Path(value)
+    if candidate.is_absolute():
+        return None
+    resolved = (base_dir / candidate)
+    if not resolved.exists():
+        return None
+    return str(resolved.resolve())
+
+
+def inputs_named_in_full(raw: dict, config: Path) -> dict:
+    """``raw`` with every input ``config`` names beside itself written in full.
+
+    For a copy of a configuration that lies in another folder.  A
+    configuration made from ERA5 names its WPS namelist, Vtable, forcing and
+    download folder relative to itself; copied as they were, the copy looked
+    for them beside itself and the launch ended in a FileNotFoundError.
+    """
+    config = Path(config).resolve()
+    out = dict(raw)
+    fetch_out = config_fetch_out(raw, base_dir=config.parent)
+    if fetch_out is not None:
+        out["fetch"] = {**raw["fetch"], "out": str(fetch_out)}
+    if isinstance(raw.get("case_data"), dict):
+        out["case_data"] = resolved_case_data_paths(
+            raw["case_data"], base_dir=config.parent, source=str(config))
+    rebase_declared_paths(out, config.parent)
+    return out
 
 
 def forcing_has_glob(value: str) -> bool:
@@ -1115,9 +1214,9 @@ def preparation_case_policy(data, *, sfcp_to_sfcp=None):
 
 
 #: ``gfs_lake_skin`` values; the first is the default.
-GFS_LAKE_SKIN_CHOICES = ("wps", "air_temperature")
+GFS_LAKE_SKIN_CHOICES = ("air_temperature", "wps")
 
-#: ``gfs_lake_ice`` values; the first is the default
+#: ``lake_ice`` and ``gfs_lake_ice`` values; the first is the default
 #: (woof.ingest.lake_ice.LAKE_ICE_CHOICES).
 GFS_LAKE_ICE_CHOICES = ("observed", "wps")
 
@@ -1148,12 +1247,12 @@ def declares_case_inputs(raw: Mapping) -> bool:
 
 
 def _validated_gfs_policy(raw: Mapping) -> dict:
-    """The three GFS policy values in ``raw``, defaults filled, validated."""
+    """The three GFS policy values in ``raw``, validated; lake skin is None when silent."""
     snow_convention = raw.get("gfs_snow_convention", "wps")
     if snow_convention not in ("wps", "raw"):
         raise ValueError("gfs_snow_convention must be 'wps' or 'raw'")
-    lake_skin = raw.get("gfs_lake_skin", GFS_LAKE_SKIN_CHOICES[0])
-    if lake_skin not in GFS_LAKE_SKIN_CHOICES:
+    lake_skin = raw.get("gfs_lake_skin")
+    if lake_skin is not None and lake_skin not in GFS_LAKE_SKIN_CHOICES:
         raise ValueError(
             "gfs_lake_skin must be one of "
             + ", ".join(repr(choice) for choice in GFS_LAKE_SKIN_CHOICES))
@@ -1170,8 +1269,8 @@ def optional_case_policy_from_config(path, *, expected_sha256=None):
     """``(case_data, gfs_policy)`` read from one captured authority.
 
     ``case_data`` is :func:`optional_case_data_from_config`'s answer;
-    ``gfs_policy`` is :func:`gfs_preparation_policy` of it, or of a
-    policy-only [case_data] table's own keys.
+    ``gfs_policy`` is :func:`gfs_preparation_policy` of it and of the
+    config's [ingest] and [case_data] tables.
     """
     from woof.config_authority import read_config_authority
     authority = read_config_authority(path)
@@ -1180,18 +1279,88 @@ def optional_case_policy_from_config(path, *, expected_sha256=None):
     raw = tomllib.loads(authority.payload.decode("utf-8"))
     data = optional_case_data_from_tables(
         raw, source=str(authority.source), base_dir=authority.base_dir)
-    table = raw.get("case_data")
-    policy = (_validated_gfs_policy(table) if is_gfs_policy_table(table)
-              else gfs_preparation_policy(
-                  data, raw.get("ingest"), case_table=table,
-                  source=str(authority.source)))
+    policy = gfs_preparation_policy(
+        data, raw.get("ingest"), case_table=raw.get("case_data"),
+        source=str(authority.source))
     return data, policy
+
+
+#: ``[ingest] cloud_fields`` values; the first is the default.
+CLOUD_FIELDS_CHOICES = ("source", "wrf")
+
+
+def cloud_fields_choice(data=None, declared=None) -> str:
+    """``[ingest] cloud_fields`` as declared; without it, the source's own cloud.
+
+    ``source``: the start and every boundary frame hold the cloud water,
+    cloud ice, rain, snow and graupel the source publishes.  ``wrf``: only
+    what the source's WPS Vtable reads, so a start from GFS, ERA5 or ECMWF is
+    clear, as real.exe makes it from the same files.  ``wrf`` is the answer
+    under strict numerics and under ``water_temperature_policy =
+    "wrf_compat"``, which both ask for WRF's own start.  ``data`` is the case
+    object, which carries the declaration where the caller holds no table.
+    """
+
+    declared = declared if declared is not None else getattr(data, "cloud_fields", None)
+    if declared is not None:
+        return declared
+    return "wrf" if _wants_wrf_start(data) else CLOUD_FIELDS_CHOICES[0]
+
+
+def _wants_wrf_start(data) -> bool:
+    """Whether the run asks for the start real.exe makes of the same files."""
+
+    from woof import numerics
+
+    return numerics.peek() == "strict" or getattr(data, "water_temperature_policy", None) == "wrf_compat"
+
+
+def lake_skin_choice(data=None, declared=None) -> str:
+    """``gfs_lake_skin`` as declared; without it, the water a lake can have where it is.
+
+    THE BREAKAGE THIS PREVENTS: WPS gives a lake GFS does not resolve the
+    nearest GFS water.  On 18 Dec 2026 Elephant Butte in New Mexico got
+    20.9 C water from 278 km away under 2 C air.  ``wps`` stays the answer
+    under strict numerics and ``wrf_compat``.
+    """
+
+    if declared is None:
+        declared = getattr(data, "gfs_lake_skin", None)
+    return declared or ("wps" if _wants_wrf_start(data) else GFS_LAKE_SKIN_CHOICES[0])
+
+
+def declared_lake_ice(ingest, *, source="the experiment config") -> str | None:
+    """``[ingest] lake_ice``, or its older name ``gfs_lake_ice``; None when neither is written."""
+
+    new, old = ingest.get("lake_ice"), ingest.get("gfs_lake_ice")
+    if new is not None and old is not None and new != old:
+        raise ValueError(
+            f"{source} sets the lake ice twice: [ingest] lake_ice = {new!r} "
+            f"and gfs_lake_ice = {old!r}, which is its older name.  Keep "
+            "lake_ice.")
+    return new if new is not None else old
+
+
+def lake_ice_choice(data=None, declared=None) -> str:
+    """What a start of any source but GFS does about lake ice.
+
+    As declared, else ``auto``: the observed analysis for a source without
+    lake ice of its own (woof.ingest.lake_ice.start_choice), and ``wps``,
+    the source's fields as they are, under strict numerics and
+    ``wrf_compat``.  ``data`` is the case object, which carries the
+    declaration where the caller holds no table.
+    """
+
+    declared = declared if declared is not None else getattr(data, "lake_ice", None)
+    if declared is not None:
+        return declared
+    return "wps" if _wants_wrf_start(data) else "auto"
 
 
 #: The GFS route's preparation keys and their defaults, in policy order.
 GFS_PREPARATION_DEFAULTS = (
     ("gfs_snow_convention", "wps"),
-    ("gfs_lake_skin", GFS_LAKE_SKIN_CHOICES[0]),
+    ("gfs_lake_skin", None),
     ("gfs_lake_ice", GFS_LAKE_ICE_CHOICES[0]),
 )
 
@@ -1221,9 +1390,12 @@ def gfs_preparation_policy(data, ingest=None, *, case_table=None,
 
     declared = ({} if ingest is None
                 else parse_ingest_table(ingest, source=source))
+    if data is None and is_gfs_policy_table(case_table):
+        data = SimpleNamespace(**_validated_gfs_policy(case_table))
     policy = {}
     for key, default in GFS_PREPARATION_DEFAULTS:
-        from_ingest = declared.get(key)
+        from_ingest = (declared_lake_ice(declared, source=source) if key == "gfs_lake_ice"
+                       else declared.get(key))
         from_case = None if data is None else getattr(data, key)
         case_declared = from_case is not None and (
             key in case_table if case_table is not None
@@ -1236,6 +1408,12 @@ def gfs_preparation_policy(data, ingest=None, *, case_table=None,
                 "Keep one of them ([ingest] is the one every route reads).")
         policy[key] = (from_ingest if from_ingest is not None else
                        from_case if from_case is not None else default)
+    policy["gfs_lake_skin"] = lake_skin_choice(data, policy["gfs_lake_skin"])
+    from woof.ingest.snow_placement import snow_depth_choice
+    policy["snow_depth"] = snow_depth_choice(data, declared.get("snow_depth"))
+    policy["cloud_fields"] = cloud_fields_choice(data, declared.get("cloud_fields"))
+    # Every other source's lake ice; GFS's own is gfs_lake_ice above.
+    policy["lake_ice"] = lake_ice_choice(data, declared_lake_ice(declared, source=source))
     return policy
 
 
@@ -1333,6 +1511,10 @@ def load_experiment_case_bytes(
         # from one file.
         from woof.physics_source_defaults import fill_omitted_generation_selectors
         fill_omitted_generation_selectors(raw, fetch_table)
+    if fetch_table is not None or table is not None:
+        from woof.written_settings import fill_omitted_physics
+        fill_omitted_physics(raw, source=(fetch_table or {}).get("source"),
+                             where=source)
     # The optional [static] table (high-resolution static geography)
     # splits off identically; its schema is owned by
     # woof.static.highres_production and validated, never dropped.
@@ -1376,6 +1558,14 @@ def load_experiment_case_bytes(
             data,
             soil_texture_downscale=bool(
                 ingest_policy["soil_texture_downscale"]))
+    if ingest_policy is not None and ingest_policy.get("snow_depth") is not None:
+        data = replace(data, snow_depth=ingest_policy["snow_depth"])
+    if ingest_policy is not None and ingest_policy.get("cloud_fields") is not None:
+        data = replace(data, cloud_fields=ingest_policy["cloud_fields"])
+    if ingest_policy is not None:
+        declared_ice = declared_lake_ice(ingest_policy, source=source)
+        if declared_ice is not None:
+            data = replace(data, lake_ice=declared_ice)
     return experiment, data
 
 

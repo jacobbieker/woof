@@ -15,7 +15,9 @@ the outputs equals scaling SOLCON up to one float32 rounding, for every
 shortwave scheme at once.  ``solar_tsi_mode``:
 
 * ``"absolute"``: reference 1370 W m-2, i.e. SOLCON = TSI(t) * ECCFAC; replaces
-  WRF's constant by the measured irradiance (about -0.6 %).
+  WRF's constant by the measured irradiance (about -0.6 %).  A run on the
+  almanac's sun (``solar_generation = "almanac"``) has 1361 W m-2 there, and that
+  is the reference then.
 * ``"relative"``: reference 1360.8 W m-2 (the TIM cycle mean), keeping WRF's
   1370 calibration and adding only the solar variability.
 
@@ -260,10 +262,16 @@ def load_series(source: str, start: datetime, end: datetime) -> TsiSeries:
     return read_series([p for p in text.split(os.pathsep) if p])
 
 
-def reference(mode: str) -> float:
+def reference(mode: str, solar_generation: str | None = None) -> float:
+    """What TSI(t) is divided by: in the absolute mode, the constant of the sun the run shines."""
     if mode not in MODES:
         raise SolarForcingError(f"solar_tsi_mode={mode!r} must be one of {MODES}")
-    return WRF_SOLAR_CONSTANT if mode == "absolute" else TSI_CYCLE_MEAN
+    if mode != "absolute":
+        return TSI_CYCLE_MEAN
+    if solar_generation == "almanac":
+        from woof.core.solar import ALMANAC_SOLAR_CONSTANT
+        return ALMANAC_SOLAR_CONSTANT
+    return WRF_SOLAR_CONSTANT
 
 
 class SolarVariability:
@@ -274,11 +282,12 @@ class SolarVariability:
     def is_shortwave(name: str) -> bool:
         return name.lower().startswith("sw") or "SW" in name
 
-    def __init__(self, series: TsiSeries, start_time: datetime, mode: str = "absolute"):
+    def __init__(self, series: TsiSeries, start_time: datetime, mode: str = "absolute",
+                 solar_generation: str | None = None):
         self.series = series
         self.start_time = _naive_utc(start_time)
         self.mode = mode
-        self.reference = reference(mode)
+        self.reference = reference(mode, solar_generation)
         self.last_tsi = None
         self.last_factor = None
 
@@ -291,7 +300,8 @@ class SolarVariability:
         start = _naive_utc(start_time)
         series = load_series(getattr(cfg, "solar_tsi_source", ""), start,
                              start + timedelta(seconds=float(cfg.run_seconds)))
-        out = cls(series, start, getattr(cfg, "solar_tsi_mode", "absolute"))
+        out = cls(series, start, getattr(cfg, "solar_tsi_mode", "absolute"),
+                  getattr(cfg, "solar_generation", None))
         out.factor(0.0)       # refuse a series that misses the start now, not mid-run
         out.factor(float(cfg.run_seconds))
         first, last = ((t - _EPOCH_1610).total_seconds() / 86400.0

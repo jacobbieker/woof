@@ -107,10 +107,10 @@ def _run(cp, exp, grids, index, station_file, directory, steps=3):
 
 
 @pytest.mark.parametrize("index,written,missing", [
-    (0, {"AAA", "BBB"}, "CCC"),     # root: both inside, CCC named
-    (1, {"BBB"}, "AAA, CCC"),       # 3:1 nest: only the station it contains
+    (0, {"AAA", "BBB"}, "CCC (nowhere)"),     # root: both inside, CCC named
+    (1, {"BBB"}, "AAA (root only), CCC (nowhere)"),       # 3:1 nest: only the station it contains
 ])
-def test_configured_tslist_writes_every_file_for_each_domain(tmp_path, index, written, missing):
+def test_configured_tslist_writes_every_file_for_each_domain(tmp_path, capsys, index, written, missing):
     cp = pytest.importorskip("cupy")
     exp, grids = _grids()
     names, messages = _run(cp, exp, grids, index, _station_file(tmp_path / "tslist"),
@@ -120,18 +120,19 @@ def test_configured_tslist_writes_every_file_for_each_domain(tmp_path, index, wr
     # The rows are there: a header and the three sampled steps.
     ts = (tmp_path / "out" / f"BBB.d{domain:02d}.TS").read_text().splitlines()
     assert len(ts) >= 3
-    assert any(f"writes no time series for {missing}: outside the domain" in m
-               for m in messages), messages
+    assert not messages, messages              # a note on stderr, not a warning
+    assert f"{len(written)} of 3 listed station(s) get files. off this domain: {missing}" in capsys.readouterr().err
 
 
-def test_stations_outside_the_domain_say_so_and_write_nothing(tmp_path):
+def test_stations_outside_the_domain_say_so_and_write_nothing(tmp_path, capsys):
     cp = pytest.importorskip("cupy")
     exp, grids = _grids()
     only_far = (STATIONS[2],)
     names, messages = _run(cp, exp, grids, 0, _station_file(tmp_path / "tslist", only_far),
                            tmp_path / "out")
     assert names == []
-    assert any("no tslist files for this domain" in m for m in messages), messages
+    assert not messages, messages
+    assert "0 of 1 listed station(s) get files. off this domain: CCC (nowhere)" in capsys.readouterr().err
 
 
 def test_a_misaligned_southern_latitude_is_refused(tmp_path):

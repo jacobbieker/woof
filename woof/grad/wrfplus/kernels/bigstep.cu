@@ -634,16 +634,15 @@ static __device__ __forceinline__ double geo_max0(double v) { return fmax(v, 0.0
 
 // What the primal applies on pass (0 y, 1 x, 2 the second x pickup) at
 // position pos: 0 nothing, 1 the outer upwind term, 2/4/6 the stencil.
-// specified bit 2 is RunConfig.rhs_ph_specified_x_fourth (correct-mode
-// FQ17): x columns ids+2/ide-3 take the fourth-order pickup, as the
-// primal's (dycore.cu slow_geopotential_open) do.
+// specified is dycore.geopotential_edge's word, as the primal's (dycore.cu
+// slow_geopotential_open): 1 WRF's x arms, 2 the default's, 3 WRF's with
+// RunConfig.rhs_ph_specified_x_fourth (correct-mode FQ17).
 static __device__ int geo_kind(int pass, int pos, int length, int bnd, int specified,
                                int order)
 {
     int axis = pass != 0;
-    int x_fourth = (specified >> 1) & 1;
-    specified &= 1;
-    int sx4 = specified && axis && (order == 3 || order == 4);
+    int x_fourth = specified >= 2;
+    int sx4 = (specified & 1) && axis && (order == 3 || order == 4);
     if (pass == 2) return (sx4 && (pos == 1 || pos == length - 2)) ? 2 : 0;
     if (bnd && (pos == 0 || pos == length - 1) && !sx4) return specified ? 0 : 1;
     if (specified && !x_fourth && axis && order >= 5 && (pos == 2 || pos == length - 3)) return 0;

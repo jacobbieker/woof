@@ -123,14 +123,19 @@ def _score(args) -> int:
 
 def _common(p) -> None:
     p.add_argument("wrfout", nargs="+", type=Path, metavar="WRFOUT", help="WRF history files, in time order")
-    p.add_argument("--out", type=Path, required=True, metavar="JSON")
+    p.add_argument("--out", type=Path, required=True, metavar="JSON", help="the result file to write")
     p.add_argument("--depth", choices=sorted(_DEPTH), default="eth",
                    help="model depth: 10 dBZ echo top (default) or cloud top minus MU LCL")
-    p.add_argument("--cell-dbz", type=float, default=cg.CellGrowthConfig.cell_dbz)
-    p.add_argument("--echo-top-dbz", type=float, default=cg.CellGrowthConfig.echo_top_dbz)
-    p.add_argument("--connectivity", type=int, choices=(4, 8), default=cg.CellGrowthConfig.connectivity)
-    p.add_argument("--narrow-km", type=float, default=cg.CellGrowthConfig.narrow_km)
-    p.add_argument("--wide-km", type=float, default=cg.CellGrowthConfig.wide_km)
+    p.add_argument("--cell-dbz", type=float, default=cg.CellGrowthConfig.cell_dbz,
+                   help="a cell is a connected area whose column-maximum reflectivity reaches this (default: %(default)s dBZ)")
+    p.add_argument("--echo-top-dbz", type=float, default=cg.CellGrowthConfig.echo_top_dbz,
+                   help="the echo top is the greatest height that reaches this (default: %(default)s dBZ)")
+    p.add_argument("--connectivity", type=int, choices=(4, 8), default=cg.CellGrowthConfig.connectivity,
+                   help="4 joins cells through edges only, 8 also through corners (default: %(default)s)")
+    p.add_argument("--narrow-km", type=float, default=cg.CellGrowthConfig.narrow_km,
+                   help="a cell narrower than this counts as narrow (default: %(default)s km)")
+    p.add_argument("--wide-km", type=float, default=cg.CellGrowthConfig.wide_km,
+                   help="a cell wider than this counts as wide (default: %(default)s km)")
 
 
 def _guard(func):

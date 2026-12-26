@@ -103,7 +103,8 @@ def _lbfgs_two_loop(g, s_hist, y_hist, rho_hist, p_diag=None):
         alphas[i] = a
         q = q - a * y_hist[i]
     if m > 0:
-        gamma_k = (s_hist[-1] * y_hist[-1]).sum() / _clamp((y_hist[-1] * y_hist[-1]).sum(), 1e-30)
+        y_p = y_hist[-1] if p_diag is None else p_diag * y_hist[-1]
+        gamma_k = (s_hist[-1] * y_hist[-1]).sum() / _clamp((y_hist[-1] * y_p).sum(), 1e-30)
     else:
         gamma_k = 1.0
     r = (gamma_k * p_diag) * q if p_diag is not None else gamma_k * q
@@ -214,6 +215,7 @@ def run_device_4dvar_lbfgs(adapter: Any, xform: Any, obs_ops_by_step: Mapping[in
     g = _eval_gradient(v, cur)
     j_init = cur["J"]
     fam_init = _fam_summary(cur["fam"])
+    stop_reason = "all steps done"
     s_hist: List[Any] = []
     y_hist: List[Any] = []
     rho_hist: List[float] = []
@@ -281,12 +283,17 @@ def run_device_4dvar_lbfgs(adapter: Any, xform: Any, obs_ops_by_step: Mapping[in
                 d_sd = d_sd * (init_step_scale / rms_sd)
             for alpha_sd in (1.0, 0.25, 0.0625):
                 v_try = _clamp(v + alpha_sd * d_sd, -float(box_clip), float(box_clip))
-                trial = _eval_forward(v_try)
+                try:
+                    trial = _eval_forward(v_try)
+                except Exception as exc:
+                    print(f"[L-BFGS {tag}] iter={it} recovery alpha={alpha_sd} rejected ({type(exc).__name__})", flush=True)
+                    continue
                 if trial["J"] < cur["J"]:
                     best = (v_try, trial, alpha_sd)
                     accepted = True
                     break
         if not accepted or best is None:
+            stop_reason = f"no shorter step lowered the cost at step {it}"
             break
         v_new, nxt, alpha_used = best
         s_vec = v_new - v
@@ -313,6 +320,7 @@ def run_device_4dvar_lbfgs(adapter: Any, xform: Any, obs_ops_by_step: Mapping[in
                         "step_rms": step_rms})
     jb, jo = _jb_jo(cur)
     receipt = {"tag": tag, "n_steps": int(n_steps), "obs_steps": obs_steps, "iters_completed": len(history) - 1,
+               "stop_reason": stop_reason, "degraded": len(history) - 1 < min(3, int(max_iters)),
                "J_init": float(j_init), "J_final": float(cur["J"]), "Jb_final": jb, "Jo_final": jo,
                "cost_drop_pct": float(100.0 * (j_init - cur["J"]) / max(abs(j_init), 1e-30)),
                "obs_init": fam_init, "obs_final": _fam_summary(cur["fam"]), "history": history, "profile": prof,

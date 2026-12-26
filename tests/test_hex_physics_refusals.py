@@ -105,16 +105,22 @@ ADMITTED = [
     # Re-recorded from 48966f4a26b4c702: the default suite's corrections_applied gained WB1 (Thompson cloud
     # sedimentation, 1.2.10 sync, #1508) and OB1 (t_Efrw/t_Efsw index clamp, #1499), both on by default in
     # correct mode.  Removing those two lines reproduces the old digest.
-    ([], "7ebcd5b31998d4e5"),
+    # Re-recorded from 7ebcd5b31998d4e5 at the 1.2.13 sync: the lists of corrections and gaps moved, nothing else
+    # (WB8 took the place of FQ5 and FQ26, the qsat_blend guard is FQ35, and RP3's gap on sf_noah is closed).
+    ([], "5e6c97d72011c0ca"),
     # Re-recorded from b2fa7a27c16f90d8: the GSL drag reads each cell's spacing by default, so "scale
     # awareness from one nominal dx per mesh" left the suite's differences.  Putting it back reproduces the old one.
-    (["--physics-suite", "rrfs_v2_dev"], "5c5dd9a71d0018df"),
+    # Re-recorded from 5c5dd9a71d0018df at the 1.2.13 sync: its differences now name HRRR's RUC snow and
+    # the monthly aerosol climatology.
+    (["--physics-suite", "rrfs_v2_dev"], "793d4e7e35d0c051"),
     (["--physics", "ifire=0"], "761f1b8678879127"),
-    (["--physics", "slope_rad=0", "--physics", "topo_shading=0"], "03e7ae03a4e6387d"),
+    # An add-on option, and a scheme the MPAS route has, keep the default suite, and resolve now says so (1.2.13 sync):
+    # both print what a plain request prints.
+    (["--physics", "slope_rad=0", "--physics", "topo_shading=0"], "5e6c97d72011c0ca"),
     (["--physics", "lightning_option=0"], "816e254d88bc4052"),
     (["--physics", "sf_surf_irr_scheme=0"], "de10baa119b675ce"),
     (["--physics", "windturbines_spec=none"], "06e6d38eb1693288"),
-    (["--physics", "config_microp_scheme=mp_thompson"], "72595be57071adb4"),
+    (["--physics", "config_microp_scheme=mp_thompson"], "5e6c97d72011c0ca"),
     (["--physics", "wind_farm_scheme=off"], "ef15919734737cd9"),
 ]
 

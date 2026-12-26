@@ -23,6 +23,8 @@ mix in one run.  Every kernel cache key carries the effective options, so they n
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import os
 import threading
 from typing import Iterable
@@ -79,6 +81,34 @@ def mode() -> str:
 
 def is_strict() -> bool:
     return mode() == "strict"
+
+
+def keeps_original() -> str | None:
+    """Why this process takes no repair of the original's arithmetic, or None where it takes them.
+
+    A repair changes what is calculated, so it follows the physics mode (woof.physics_repairs) and stays out under strict
+    numerics too.  A faster form of the same formula asks :func:`is_strict` alone."""
+    if is_strict():
+        return "strict numerics"
+    from woof.physics_repairs import process_mode
+    return "exact mode" if process_mode() == "exact" else None
+
+
+def repair_words() -> str:
+    """The mode a unit's repairs are chosen by: ``strict`` where the original's text stays (:func:`keeps_original`)."""
+    return "strict" if keeps_original() else "fast"
+
+
+def in_the_named_mode(make):
+    """``make`` (an init) with an exact ``physics_mode`` of its call or its arguments held for the process, so every step
+    of it asks :func:`keeps_original` the same question."""
+    @functools.wraps(make)
+    def held(*args, **kwargs):
+        from woof.physics_repairs import running
+        named = kwargs.get("physics_mode") or getattr(args[0] if args else None, "physics_mode", None)
+        with running("exact") if named == "exact" else contextlib.nullcontext():
+            return make(*args, **kwargs)
+    return held
 
 
 def set_mode(value: object, *, source: str = "--numerics") -> str:
@@ -243,5 +273,5 @@ def _reset_for_tests() -> None:
 
 
 __all__ = ["DEFAULT", "ENV", "FAST_DEFINES", "FAST_FLAGS", "FAST_KERNEL_BASE", "MODES", "NumericsError",
-           "STRICT_KERNEL_BASE", "is_strict", "kernel_base", "mode", "normalise", "options", "receipt_block",
-           "resolve", "set_mode"]
+           "STRICT_KERNEL_BASE", "in_the_named_mode", "is_strict", "keeps_original", "kernel_base", "mode", "normalise", "options",
+           "receipt_block", "repair_words", "resolve", "set_mode"]

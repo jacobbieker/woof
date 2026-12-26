@@ -4,7 +4,8 @@ from dataclasses import replace
 from functools import lru_cache
 from itertools import combinations
 import re
-from .registry import Registries, ROOT, SuiteRefusal
+from woof import own_folders
+from .registry import Registries, SuiteRefusal
 from .validator import cycle_row, suite_hash
 from .overrides import argv_flags, effective_row
 
@@ -21,7 +22,7 @@ def recipe_memory(recipe, cards, memory, lead=0, physics=()):
     from woof.experiment import load_experiment
     from woof.core.devices import DeviceOptions
     from woof.core.devices_memory import estimate_devices
-    exp = load_experiment(ROOT / "configs/recipes" / (recipe + ".toml"))
+    exp = load_experiment(own_folders.path("configs/recipes") / (recipe + ".toml"))
     if physics:
         exp = replace(exp, domains=(replace(exp.root, run=replace(exp.root.run, **dict(physics))),))
     if lead:
@@ -237,3 +238,7 @@ def plan_suite(suite, *, registries=None, base=None, **options):
                 slot['windows'].append(dict(block_hour=block['cycle_hour'],start_s=spot[0],end_s=spot[2],card_ids=list(spot[1])))
     p["admitted"]=not p["refusals"]; p["exit_code"]=0 if p["admitted"] else 2
     return p
+
+
+# --- Names of 3.0.19, kept for programs that import them ---
+from woof.nwpsuite.registry import ROOT  # noqa: E402,F401

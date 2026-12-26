@@ -531,7 +531,8 @@ def build_member_centres(prev_centres, prev_density, cells_on_cell, n_edges_on_c
     return MemberCentres(centres, density, keep, receipt)
 
 
-def corridor_refusal(member_spec, anchor, outer_radius_km, fixed_spacing_km, *, tolerance=0.06, samples=72):
+def corridor_refusal(member_spec, anchor, outer_radius_km, fixed_spacing_km, *, tolerance=0.06, samples=72,
+                     generator=None):
     """None when the stitched region about `anchor` lies inside the fixed corridor, else the reason.
 
     Guard for the breakage it prevents: a region stitched in where the fixed rings have already
@@ -548,7 +549,7 @@ def corridor_refusal(member_spec, anchor, outer_radius_km, fixed_spacing_km, *, 
     theta = np.linspace(0.0, 2 * np.pi, int(samples), endpoint=False)
     ring = (np.cos(angle) * centre[None, :] +
             np.sin(angle) * (np.cos(theta)[:, None] * e1[None, :] + np.sin(theta)[:, None] * e2[None, :]))
-    spacing = spec_spacing_m(member_spec, ring) / 1000.0
+    spacing = spec_spacing_m(member_spec, ring, generator) / 1000.0
     worst = float(spacing.max())
     if worst > float(fixed_spacing_km) * (1.0 + tolerance):
         return (f'region centre is outside the fixed corridor: requested spacing reaches {worst:.2f} km on the '
@@ -560,7 +561,7 @@ def build_insert_member(frame_centres, template_centres, template_anchor, new_an
                         inner_radius_km, outer_radius_km, fixed_spacing_km, guard_rows=4,
                         tolerance=2e-3, max_tolerance=2e-2, accept_tolerance=1e-2, sweeps=300, min_sweeps=10,
                         omega=1.4, quality_floor=0.04, surgery_rounds=20, surgery_sweeps=8,
-                        admission_floor=0.02, seam_finish=None, progress=None):
+                        admission_floor=0.02, seam_finish=None, progress=None, generator=None):
     """Generator points of a member stitched from two generator meshes.
 
     FRAME is the generator's mesh of the fixed corridor rings alone (no fine region); TEMPLATE is the
@@ -573,6 +574,9 @@ def build_insert_member(frame_centres, template_centres, template_anchor, new_an
     field exactly.
     With `seam_finish='acute'` (opt-in) the seam generators then get the acute finish
     (:func:`_finish_acute`); the default leaves them where the surgery put them.
+
+    ``generator`` is the case's mesh-block generator (None: geometry 1): the seam is relaxed, and the member's
+    density written, against the field the frame and template were generated with (geometry 2's ramp).
     """
     if seam_finish not in (None, 'acute'):
         raise ValueError(f"seam_finish is None or 'acute', not {seam_finish!r}")
@@ -582,7 +586,7 @@ def build_insert_member(frame_centres, template_centres, template_anchor, new_an
     template = _unit(np.asarray(template_centres, dtype=np.float64))
     source = np.asarray(template_anchor, dtype=np.float64)
     target = np.asarray(new_anchor, dtype=np.float64)
-    refusal = corridor_refusal(member_spec, target, outer_radius_km, fixed_spacing_km)
+    refusal = corridor_refusal(member_spec, target, outer_radius_km, fixed_spacing_km, generator=generator)
     if refusal:
         raise ValueError(refusal)
     r_in = float(inner_radius_km) * 1000.0 / EARTH_RADIUS_M
@@ -612,8 +616,8 @@ def build_insert_member(frame_centres, template_centres, template_anchor, new_an
     history = []
     accepted_loose = False
     for sweep in range(int(sweeps)):
-        h_free = spec_spacing_m(member_spec, points[free]) / EARTH_RADIUS_M
-        centroid = _voronoi_centroids(points, free, member_spec)
+        h_free = spec_spacing_m(member_spec, points[free], generator) / EARTH_RADIUS_M
+        centroid = _voronoi_centroids(points, free, member_spec, generator)
         current = points[free]
         delta = np.linalg.norm(centroid - current, axis=1) / h_free
         history.append((float(delta.mean()), float(delta.max())))
@@ -644,7 +648,8 @@ def build_insert_member(frame_centres, template_centres, template_anchor, new_an
         if round_index == int(surgery_rounds):
             raise ValueError(f'seam surgery left {len(flags["q"])} near-cocircular quads '
                              f'(min dv/dc {flags["min_q"]:.3g}) after {surgery_rounds} rounds')
-        points, free, origin, edits, sites = _apply_surgery(points, free, origin, flags, member_spec, memory)
+        points, free, origin, edits, sites = _apply_surgery(points, free, origin, flags, member_spec, memory,
+                                                            generator=generator)
         for index in edits['released_carried']:
             if index < len(insert):
                 released_insert.append(index)
@@ -653,10 +658,10 @@ def build_insert_member(frame_centres, template_centres, template_anchor, new_an
         surgery[-1].update(edits)
         if len(sites):
             near_distance, _ = cKDTree(sites).query(points)
-            h_points = spec_spacing_m(member_spec, points) / EARTH_RADIUS_M
+            h_points = spec_spacing_m(member_spec, points, generator) / EARTH_RADIUS_M
             local = free & (near_distance < 4 * h_points)
             for _ in range(int(surgery_sweeps)):
-                points[local] = _voronoi_centroids(points, local, member_spec)
+                points[local] = _voronoi_centroids(points, local, member_spec, generator)
     finish = None
     if seam_finish == 'acute':
         finish = _finish_acute(points, free)
@@ -678,7 +683,7 @@ def build_insert_member(frame_centres, template_centres, template_anchor, new_an
     lon = np.arctan2(seam[:, 1], seam[:, 0])
     seam = seam[np.lexsort((lon, np.round(lat / (8 * h))))]
     centres = np.concatenate((frame[keep][frame_keep], insert[insert_keep], seam), axis=0)
-    density = spec_density(member_spec, centres)
+    density = spec_density(member_spec, centres, generator)
     receipt = dict(
         method="stitched member: frame generators kept outside the stitch circle, the template's fine region "
                "rigidly rotated onto the member centre, seam annulus Lloyd-relaxed between fixed neighbours",

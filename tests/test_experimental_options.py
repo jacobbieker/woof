@@ -16,7 +16,6 @@ def commands():
 @pytest.mark.parametrize("command,flag,default,scope", [
     ("downscale", "--child-transport", "linear", "15-minute"),
     ("downscale", "--child-config", None, "rain_mix6_off"),
-    ("import-namelist", "--domain-sound-steps", False, "4,6"),
     ("run", "--edge-advect-minutes", None, "166 km"),
     ("go", "--edge-advect-minutes", None, "166 km"),
     ("run", "--qv-relaxation-mass", None, "209 km"),

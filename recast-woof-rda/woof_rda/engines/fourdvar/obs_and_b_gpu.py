@@ -21,17 +21,20 @@ from scipy.spatial import cKDTree
 
 
 from woof_rda.engines.fast.mpas_4dvar_dyn_gpu import MpasGpuGeometry, MultiScaleMpasB
+from woof_rda.engines.fourdvar.storm_rules import STANDING, StormRules
 from woof_rda.engines.fast.multi_radar_obs_gpu import (
     AsosSlotObs,
     RadarVrSlotObs,
     RadarZSlotObs,
     build_mpas_kdtree,
+    start_air,
     build_obs_interp3d,
     huber_loss_and_grad,
     load_asos_train_obs,
     load_nexrad_window_slots,
 )
 from woof_rda.engines.fast.tempo_refl_gpu import (
+    carried_moment,
     N0G_DEFAULT,
     N0R_DEFAULT,
     Q_EPS_G,
@@ -39,7 +42,18 @@ from woof_rda.engines.fast.tempo_refl_gpu import (
     Q_EPS_S,
     RHO_G_DEFAULT,
     consistent_tempo_moments_from_q,
+    ANALYSED_NUMBERS,
+    ANALYSED_NUMBERS_ATTRIBUTE,
+    bounded_crystal_number,
+    cloud_droplet_number,
+    GraupelClosure,
     extract_bg_n0_rhog,
+    graupel_closure_of_file,
+    graupel_fields_of_file,
+    particle_kinds_of_files,
+    file_volume_litres,
+    forecast_hail_share,
+    tempo_refl_exact_2m,
     tempo_refl_fwd_adj_s,
 )
 
@@ -50,6 +64,39 @@ from .compiled_hrrrv5_model import CP, CV, GAMMA, P0, PROG_KEYS, RCP, RD, RVORD,
 def compute_qvs_gpu(temp: cp.ndarray, pres: cp.ndarray) -> cp.ndarray:
     es = _saturation(temp)[0]
     return cp.clip(np.float32(0.622) * es / cp.maximum(np.float32(100.0), pres - es), np.float32(1e-6), np.float32(0.05))
+
+
+def moisture_spread_shape(rho_dry, theta, qv, z_agl):
+    """Factor (0..1) on the control's water vapour increment, all arguments (nz, nCells).
+
+    The recipe's spread is one number, 1.3 to 1.6 g/kg, chosen for the moist lower troposphere. Air at 15 km holds about
+    0.02 g/kg, so an even spread let the solver put vapour there that the microphysics turned into an ice sheet (21 Dec
+    2026, 08Z: 0.1 g/kg of ice at 15 km over half the domain, none in the background). The spread follows the saturation
+    mixing ratio below 8 g/kg and ends near 16 km, the shape the fast engine uses.
+    """
+    p = P0 * cp.power(cp.maximum(np.float32(1e-6), RD * rho_dry * theta * (np.float32(1.0) + np.float32(RVORD) * qv) / P0), GAMMA)
+    qvs = compute_qvs_gpu(theta * cp.power(p / P0, RCP), p)
+    top = np.float32(1.0) / (np.float32(1.0) + cp.exp(cp.clip((z_agl - np.float32(16000.0)) / np.float32(1500.0), np.float32(-20.0), np.float32(20.0))))
+    return (cp.minimum(np.float32(1.0), qvs / np.float32(0.008)) * top).astype(cp.float32)
+
+
+def storm_rules_of(model) -> StormRules:
+    """The rules the runner put on the model (storm_rules.py); the standing ones on a model without."""
+    return getattr(model, "storm_rules", None) or STANDING
+
+
+def rain_spread_shape(rho_dry, theta, qv, qr):
+    """Factor (0..1) on the control's rain increment, all arguments (nz, nCells): the split the fast engine uses.
+
+    Rain that the forecast does not have is allowed where the air is near or above freezing (half at -1.65 C, under 1 % at
+    -10 C); rain it has may be changed at any temperature. Without this an echo seen only high up could be made of rain at
+    -38 C: on 22 Dec 2026 04Z over Arizona 2.4 g/kg of it, frozen to graupel within five minutes, which fell
+    through the unseen air below the beams and stood as a round spot of 50 dBZ in the analysis.
+    """
+    p = P0 * cp.power(cp.maximum(np.float32(1e-6), RD * rho_dry * theta * (np.float32(1.0) + np.float32(RVORD) * qv) / P0), GAMMA)
+    temp = theta * cp.power(p / P0, RCP)
+    warm = np.float32(1.0) / (np.float32(1.0) + cp.exp(cp.clip((np.float32(271.5) - temp) / np.float32(1.8), np.float32(-20.0), np.float32(20.0))))
+    return cp.maximum(warm, (qr > np.float32(2.0e-6)).astype(cp.float32)).astype(cp.float32)
 
 
 def _saturation(temp):
@@ -108,15 +155,129 @@ class NexradCloudRhSlotObs:
     n_obs: int
 
 
+#: Where a no-echo report begins to count, on the operator's scale 10 log10(Z + 1): 5 dBZ, the weakest echo the reports
+#: call echo. The breakage this prevents: counted from 0.5 the search took away thin high cloud of 0 to 5 dBZ that no radar
+#: sees (Iowa, 21 May 2024 12:15Z: 5.8 of 161 Tg of snow), for reports that were right.
+NO_ECHO_FROM = np.float32(10.0 * np.log10(10.0 ** 0.5 + 1.0))
+
+
+def echo_of_file(path: Path, kinds: Any, cells_at_once: int = 65536) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+    """10 log10(Z + 1) of a model file, (cells, levels): as the forecast computes it from its own numbers, and as the
+    search's operator reads the same water with ``kinds`` (tempo_refl_gpu.ParticleKinds). None without graupel numbers."""
+    with nc.Dataset(str(path)) as ds:
+        fields = graupel_fields_of_file(ds)
+        if fields is None:
+            return None
+        have = lambda *names: next((np.asarray(ds[n][0], dtype=np.float64) for n in names if n in ds.variables), np.zeros_like(fields[0]))
+        nr, qs = have("nr", "qnrain"), have("qs", "qsnow")
+    qg, ng, litres, rho, qr, _, _, temp, _ = fields
+    share = forecast_hail_share(*fields)
+    own, read = np.empty(qg.shape, dtype=np.float32), np.empty(qg.shape, dtype=np.float32)
+    for a in range(0, len(qg), cells_at_once):
+        s = slice(a, a + cells_at_once)
+        dev = lambda x: cp.asarray(np.ascontiguousarray(x[s]), dtype=cp.float32)
+        z = tempo_refl_exact_2m(dev(qr), dev(nr), dev(qs), dev(qg), dev(ng), dev(litres), dev(rho), dev(temp), hail_share=dev(share))
+        own[s] = 10.0 * np.log10(10.0 ** (0.1 * cp.asnumpy(z).astype(np.float64)) + 1.0)
+        root = lambda q, eps: dev(np.sqrt(np.maximum(0.0, q) + eps))
+        read[s] = cp.asnumpy(tempo_refl_fwd_adj_s(root(qr, Q_EPS_R), root(qs, Q_EPS_S), root(qg, Q_EPS_G), dev(rho), dev(temp), dev(kinds.n0r),
+                                                  dev(kinds.n0g), dev(kinds.density), None, z_floor=1.0, hail_share=dev(kinds.hail))[0])
+    return own, read
+
+
+#: A report within the first of these (dB) of the forecast's own echo takes the whole error of the operator there, from
+#: the second on none of it.
+AGREES_WITHIN_DB, DIFFERS_FROM_DB = 3.2, 9.6
+
+
+def read_reports_as_the_operator_does(z_slots: Sequence[Any], slot_mins: Sequence[float], win_min: float, files: Sequence[Path], kinds: Any) -> Dict[str, Any]:
+    """Give every echo report the value the search's operator has where the forecast is right (``z_slot.z_target``).
+
+    The operator holds one rain intercept in each cell and blends it to a standing value in thin rain, so it reads light
+    rain of 20 to 30 dBZ 3 to 9 dB weaker than the forecast's own echo. The breakage this prevents: a report that agreed
+    with the forecast still asked for more, and the search added rain nobody saw (Iowa, 21 May 2024 12:15Z, a forecast
+    fitted to its own echo: 2.09 Tg on 31, with this 0.01). A report that agrees with the forecast's own echo is moved by
+    the operator's error at that place in the forecast file of the nearer end of the window; one that differs by 9.6 dB or
+    more keeps its value. The reports stay what they are for every other use."""
+    out = {"reports_of_echo": 0, "reports_moved": 0, "mean_move_db": 0.0}
+    if kinds is None:
+        return out
+    moved_sum = 0.0
+    for end, path in enumerate(files):
+        slots = [s for s, m in zip(z_slots, slot_mins) if s is not None and s.interp.nObs > 0 and int(2 * m > win_min) == end]
+        echo = echo_of_file(path, kinds[end]) if slots else None
+        if echo is None:
+            continue
+        own3d, read3d = (cp.asarray(a, dtype=cp.float32) for a in echo)
+        for s in slots:
+            z, own, read = (cp.asnumpy(a).astype(np.float64) for a in (s.z_obs, s.interp.fwd(own3d), s.interp.fwd(read3d)))
+            agrees = np.clip((DIFFERS_FROM_DB - np.abs(z - own)) / (DIFFERS_FROM_DB - AGREES_WITHIN_DB), 0.0, 1.0) * (own >= 5.0)
+            move = np.where((z >= 5.0) & ~cp.asnumpy(s.is_clear_air).astype(bool), agrees * (read - own), 0.0)
+            s.z_target = cp.asarray(np.maximum(0.0, z + move).astype(np.float32))
+            out["reports_of_echo"] += int(((z >= 5.0) & ~cp.asnumpy(s.is_clear_air).astype(bool)).sum())
+            out["reports_moved"] += int((np.abs(move) > 0.5).sum())
+            moved_sum += float(move[np.abs(move) > 0.5].sum())
+        del own3d, read3d
+    out["mean_move_db"] = round(moved_sum / max(1, out["reports_moved"]), 2)
+    return out
+
+
+def mark_bright_band(z_slots: Sequence[Any], slot_mins: Sequence[float], win_min: float, files: Sequence[Path], geom: Any) -> Dict[str, int]:
+    """Mark the echo reports that melting snow may have made too strong (``z_slot.in_band``); the cost then leaves such a
+    report out as long as it asks for more water. Experimental, off by default (recipe key observations.leave_out_bright_band).
+
+    A radar sees melting snow 4 to 10 dB too strongly and the operator has dry snow at every temperature, so each dB of band
+    made the melting level 6.4 % wetter (3,449 columns of layered rain, four storm days). Marked are the reports from 800 m below to
+    400 m above 0 C over a place whose strongest report from 1.5 km above 0 C upward has 5 to 32 dBZ: layered rain.
+    A report that asks for less water stays, and so do the cores of storms. Not yet run on a cool-season case."""
+    out = {"reports_of_echo": 0, "reports_in_the_band": 0}
+    high = np.asarray(geom.z_mid_np, dtype=np.float64)
+    for end, path in enumerate(files):
+        slots = [s for s, m in zip(z_slots, slot_mins) if s is not None and s.interp.nObs > 0 and int(2 * m > win_min) == end]
+        if not slots:
+            continue
+        warm = np.asarray(cp.asnumpy(start_air(path)[0]), dtype=np.float64) - 273.15
+        warm = warm if warm.shape == high.shape else warm.T
+        k = np.minimum(warm.shape[1] - 2, warm.shape[1] - 1 - np.argmax(warm[:, ::-1] > 0.0, axis=1))     # the highest level over 0 C
+        c = np.arange(len(warm))
+        up = np.clip(warm[c, k] / np.maximum(1.0e-3, warm[c, k] - warm[c, k + 1]), 0.0, 1.0)
+        freezing = np.where((warm > 0.0).any(axis=1), high[c, k] + up * (high[c, k + 1] - high[c, k]), -1.0e9)
+        high_d = cp.asarray(high, dtype=cp.float32)
+        for s in slots:
+            z, cell = cp.asnumpy(s.z_obs).astype(np.float64), cp.asnumpy(s.interp.c0).astype(np.int64)
+            echo = (z >= 5.0) & ~cp.asnumpy(s.is_clear_air).astype(bool)
+            over = cp.asnumpy(s.interp.fwd(high_d)).astype(np.float64) - freezing[cell]
+            top = np.full(len(high), -99.0)
+            np.maximum.at(top, cell[echo & (over >= 1500.0)], z[echo & (over >= 1500.0)])
+            band = echo & (over >= -800.0) & (over <= 400.0) & (top[cell] >= 5.0) & (top[cell] <= 32.0)
+            s.in_band = cp.asarray(band)
+            out["reports_of_echo"] += int(echo.sum())
+            out["reports_in_the_band"] += int(band.sum())
+    return out
+
+
+def lifting_level_agl(start_nc: Path) -> np.ndarray:
+    """Height above ground (m) where the start file's lowest model air reaches saturation when lifted (Bolton 1980)."""
+    with nc.Dataset(str(start_nc)) as ds:
+        th, qv, rho = (np.asarray(ds[k][0, :, 0], dtype=np.float64) for k in ("theta", "qv", "rho"))
+    qv = np.maximum(qv, 1e-6)
+    p = P0 * (RD * rho * th * (1.0 + RVORD * qv) / P0) ** GAMMA
+    t = th * (p / P0) ** RCP
+    e = qv * p / (0.622 + qv)
+    rh = np.clip(e / (611.2 * np.exp(17.67 * (t - 273.15) / (t - 29.65))), 0.02, 1.0)
+    return CP / 9.81 * np.maximum(0.0, t - 55.0 - 1.0 / (1.0 / (t - 55.0) - np.log(rh) / 2840.0))
+
+
 def build_nexrad_cloud_rh_slot(
     z_slot: RadarZSlotObs,
     geom: MpasGpuGeometry,
     *,
+    cloud_base_agl: Optional[np.ndarray] = None,
     z_thresh_dbz: float = 20.0,
     sigma_rh: float = 0.08,
 ) -> Optional[NexradCloudRhSlotObs]:
     """Derive 3D in-cloud RH target purely from NEXRAD Level-II echo gates (Z >= z_thresh_dbz).
-    Stratiform-safe: never dries clear air or 10-35 dBZ stratiform rain; only moistens radar echoes."""
+    Stratiform-safe: never dries clear air or 10-35 dBZ stratiform rain; only moistens radar echoes.
+    Rain below the cloud base (`cloud_base_agl`, metres above ground per cell) falls through unsaturated air and gives no target."""
     if z_slot.n_echo == 0:
         return None
     z_np = cp.asnumpy(z_slot.z_obs)
@@ -144,6 +305,8 @@ def build_nexrad_cloud_rh_slot(
     # Only where z_agl <= 13 km
     z_agl = geom.z_agl_np[c_u, k_u]
     ok = (z_agl >= 300.0) & (z_agl <= 13000.0)
+    if cloud_base_agl is not None:
+        ok &= z_agl >= np.asarray(cloud_base_agl)[c_u]
     if not np.any(ok):
         return None
     c_u = c_u[ok]
@@ -163,6 +326,32 @@ def build_nexrad_cloud_rh_slot(
     )
 
 
+class EchoKinds:
+    """What the reflectivity operator takes the rain and graupel of each cell to be, through the window.
+
+    With ``model.echo_kinds`` (tempo_refl_gpu.particle_kinds_of_files of the forecast at both ends of the window) each
+    slot is read with the kinds of the nearer end. Without it: the state's rain and one kind of graupel for the region.
+    The end's fields wait in main memory and come to the card for their slots."""
+
+    def __init__(self, model: Any, qr: np.ndarray, nr: np.ndarray, qg: np.ndarray, rho_dry: np.ndarray) -> None:
+        kinds = getattr(model, "echo_kinds", None)
+        added = getattr(model, "graupel_closure", None) or GraupelClosure()
+        n0r, n0g, density = extract_bg_n0_rhog(qr, nr, qg, None, None, rho_dry, added)
+        hail = np.full(qg.shape, added.hail, dtype=np.float32)
+        self.late: Optional[Tuple[np.ndarray, ...]] = None
+        if kinds is not None:
+            if kinds[0].n0g.shape != qg.shape:
+                raise ValueError(f"the kinds of graupel are of {kinds[0].n0g.shape} (cells, levels), the state is {qg.shape}")
+            _, n0g, density, hail = kinds[0]
+            self.late = tuple(np.ascontiguousarray(a, dtype=np.float32) for a in kinds[-1])
+        self.start = tuple(cp.asarray(np.ascontiguousarray(a), dtype=cp.float32) for a in (n0r, n0g, density, hail))
+
+    def at(self, step: int, n_steps: int) -> Dict[str, cp.ndarray]:
+        """The operator's arguments for the reports after ``step`` of ``n_steps`` steps."""
+        use = self.start if self.late is None or 2 * step <= n_steps else tuple(cp.asarray(a) for a in self.late)
+        return dict(zip(("n0r_cnz", "n0g_cnz", "rhog_cnz", "hail_cnz"), use))
+
+
 def eval_prog_state_obs_and_cotangent(
     model: RegionalCompiledHrrrv5Model,
     state_pad: Mapping[str, cp.ndarray],
@@ -174,6 +363,7 @@ def eval_prog_state_obs_and_cotangent(
     n0r_cnz: cp.ndarray,
     n0g_cnz: cp.ndarray,
     rhog_cnz: cp.ndarray,
+    hail_cnz: Optional[cp.ndarray] = None,
     w_z: float = 0.60,
     w_clear: float = 0.80,
     w_vr: float = 1.50,
@@ -250,30 +440,42 @@ def eval_prog_state_obs_and_cotangent(
         sg_cnz = cp.sqrt(qg_cnz + np.float32(Q_EPS_G))
 
         z3d_cnz, _, _, _ = tempo_refl_fwd_adj_s(
-            sr_cnz, ss_cnz, sg_cnz, rho_cnz, temp_cnz, n0r_cnz, n0g_cnz, rhog_cnz, None, z_floor=1.0
+            sr_cnz, ss_cnz, sg_cnz, rho_cnz, temp_cnz, n0r_cnz, n0g_cnz, rhog_cnz, None, z_floor=1.0, hail_share=hail_cnz
         )
         z_mod = z_slot.interp.fwd(z3d_cnz)
 
         # Stratiform-safe gating:
         #   - Echo obs: (~is_clear_air) & (z_obs >= 5 dBZ) -> weight = w_z
-        #   - True clear air only: is_clear_air & (z_obs < 5 dBZ) -> weight = w_clear, only penalize z_mod > 0 dBZ
+        #   - Weak echo: (~is_clear_air) & (z_obs < 5 dBZ) says "not over 5 dBZ here": the same weight where the model is over
+        #     5 dBZ, measured from 5 dBZ, and nothing below. Read by no term, such a box let the analysis draw a ring of 10 to
+        #     20 dBZ round every storm: on four Florida days 53 to 60 % of these boxes within 5 km of 20 dBZ echo held 10 dBZ
+        #     or more in the start, 4 to 24 % in the first guess
+        #   - True clear air only: is_clear_air & (z_obs < 5 dBZ) -> weight = w_clear, only penalize z_mod > NO_ECHO_FROM (5 dBZ)
         is_ca = z_slot.is_clear_air & (z_slot.z_obs < np.float32(z_clear_max_dbz))
-        is_echo = (~z_slot.is_clear_air) & (z_slot.z_obs >= np.float32(z_clear_max_dbz))
+        # an echo report the forecast agrees with is held to what this operator reads there (read_reports_as_the_operator_does)
+        target = getattr(z_slot, "z_target", None)
+        z_ref = cp.maximum(z_slot.z_obs, np.float32(z_clear_max_dbz)) if target is None else cp.where(
+            z_slot.z_obs >= np.float32(z_clear_max_dbz), target, np.float32(z_clear_max_dbz))
+        is_echo = (~z_slot.is_clear_air) & ((z_slot.z_obs >= np.float32(z_clear_max_dbz)) | (z_mod > z_ref))
+        if getattr(z_slot, "in_band", None) is not None:       # mark_bright_band: such a report may take water away, not ask for it
+            is_echo &= ~(z_slot.in_band & (z_mod < z_ref))
 
         g_obs_tot = cp.zeros_like(z_mod)
         if w_z > 0.0:
             if pos_z_mult != 1.0 or neg_z_mult != 1.0:
-                asym = cp.where(z_mod > z_slot.z_obs, np.float32(pos_z_mult), np.float32(neg_z_mult))
+                asym = cp.where(z_mod > z_ref, np.float32(pos_z_mult), np.float32(neg_z_mult))
                 wt_e = cp.where(is_echo, z_slot.weight * np.float32(w_z) * asym, np.float32(0.0))
             else:
                 wt_e = cp.where(is_echo, z_slot.weight * np.float32(w_z), np.float32(0.0))
-            j_e, g_e = huber_loss_and_grad(z_mod, z_slot.z_obs, z_slot.inv_sigma, wt_e, huber_z)
+            j_e, g_e = huber_loss_and_grad(z_mod, z_ref, z_slot.inv_sigma, wt_e, huber_z)
             costs["Jo_nexrad_z"] += j_e
             g_obs_tot += g_e
         if w_clear > 0.0:
-            # Asymmetric clear-air penalty: only push down false echo above 0.5 dBZ
-            wt_c = cp.where(is_ca & (z_mod > np.float32(0.5)), z_slot.weight * np.float32(w_clear), np.float32(0.0))
-            j_c, g_c = huber_loss_and_grad(z_mod, cp.zeros_like(z_slot.z_obs), z_slot.inv_sigma, wt_c, huber_z)
+            # Asymmetric clear-air penalty: only push down echo a radar would have reported (NO_ECHO_FROM), measured from
+            # there so that cost and slope both start from zero. Measured from 0, each report added 0.018 of its weight to
+            # the cost the moment the model passed the limit, which no gradient shows and the line search reads as a failed step.
+            wt_c = cp.where(is_ca & (z_mod > NO_ECHO_FROM), z_slot.weight * np.float32(w_clear), np.float32(0.0))
+            j_c, g_c = huber_loss_and_grad(z_mod, cp.full_like(z_slot.z_obs, NO_ECHO_FROM), z_slot.inv_sigma, wt_c, huber_z)
             costs["Jo_nexrad_clear"] += j_c
             g_obs_tot += g_c
 
@@ -283,7 +485,7 @@ def eval_prog_state_obs_and_cotangent(
         at = cp.empty_like(temp_cnz)
         _, g_sr_cnz, g_ss_cnz, g_sg_cnz = tempo_refl_fwd_adj_s(
             sr_cnz, ss_cnz, sg_cnz, rho_cnz, temp_cnz, n0r_cnz, n0g_cnz, rhog_cnz,
-            dJ_dZ_cnz, z_floor=1.0, thermo_grads=(ar, at),
+            dJ_dZ_cnz, z_floor=1.0, hail_share=hail_cnz, thermo_grads=(ar, at),
         )
         dr, drt, dq = _thermo_reverse(rho_zz, rt, sc[0], temp, p, exner, at.T)
         cot_rho[:, :nC] += dr + ar.T * model.zz_d
@@ -437,6 +639,28 @@ class ControlConfig:
     scales_hyd: Tuple[Tuple[float, int, int], ...] = ((0.60, 2, 1), (0.30, 6, 1), (0.10, 16, 2))
     jb_weight: float = 1.0
     couple_nr_to_qr: bool = True
+    true_spread: bool = False  # the sigmas are the spread itself (true_spread.py)
+
+
+def coupled_rain_number(qr_new: cp.ndarray, qr0: cp.ndarray, nr0: cp.ndarray, n0r: cp.ndarray, rho: cp.ndarray) -> Tuple[cp.ndarray, cp.ndarray]:
+    """The drop number (per kg) that goes with rain the control changed, and its slope d nr / d qr.
+
+    Added rain gets the drops the reflectivity operator reads it with (intercept ``n0r``), the forecast's own rain keeps
+    its drops, and rain taken away takes its drops along. The breakage this prevents: the number was the difference of two
+    values each read at 1e-4 kg/kg more rain than there is, to keep the slope finite, and that difference holds few drops:
+    0.19 of the right number at 0.1 g/kg of new rain, 0.46 at 1 g/kg. The rain fell at 6.3 m/s for 4.3 and evaporated at
+    half its rate inside the window. Here 1e-5 is enough, because the added part starts at zero with the added mass (0.93
+    and 0.99 of the right number)."""
+    eps = np.float32(1.0e-5)
+    pref = cp.power(n0r, np.float32(0.75)) / np.float32((math.pi * 1000.0) ** 0.25)
+    full = pref * cp.power(rho * (qr_new + eps), np.float32(0.25)) / rho
+    more = (qr_new > qr0) | (qr0 <= np.float32(0.0))
+    old_share = cp.where(more, (qr0 + eps) / (qr_new + eps), np.float32(1.0))
+    kept = cp.where(more, np.float32(1.0), (qr_new + eps) / (qr0 + eps))
+    raw = nr0 * kept + full * (np.float32(1.0) - old_share)
+    ok = ((raw >= np.float32(0.0)) & (raw <= np.float32(1.0e6))).astype(np.float32)
+    slope = cp.where(more, full / (qr_new + eps) * (np.float32(0.25) * (np.float32(1.0) - old_share) + old_share), nr0 / (qr0 + eps)) * ok
+    return cp.clip(raw, np.float32(0.0), np.float32(1.0e6)), slope
 
 
 class ControlToMpasTransform:
@@ -465,6 +689,10 @@ class ControlToMpasTransform:
 
         self.B_dyn = MultiScaleMpasB(geom, cfg.scales_dyn)
         self.B_hyd = MultiScaleMpasB(geom, cfg.scales_hyd)
+        if cfg.true_spread:
+            from .true_spread import ScaledAverages
+
+            self.B_dyn, self.B_hyd = ScaledAverages(self.B_dyn), ScaledAverages(self.B_hyd)
 
         # Background padded state and extracted unpadded physical fields
         self.bg_pad = model.get_bg_padded_gpu()
@@ -487,12 +715,13 @@ class ControlToMpasTransform:
         qr0_np = cp.asnumpy(self.qr0.T)
         nr0_np = cp.asnumpy(sc0[7].T)
         qg0_np = cp.asnumpy(self.qg0.T)
-        n0r_np, n0g_np, rhog_np = extract_bg_n0_rhog(qr0_np, nr0_np, qg0_np, None, None, rho_dry0_np)
-        self.n0r_cnz = cp.asarray(n0r_np)
-        self.n0g_cnz = cp.asarray(n0g_np)
-        self.rhog_cnz = cp.asarray(rhog_np)
+        self.echo_kinds = EchoKinds(model, qr0_np, nr0_np, qg0_np, rho_dry0_np)
+        self.n0r_cnz, self.n0g_cnz, self.rhog_cnz, self.hail_cnz = self.echo_kinds.start
         self.n0r_nzc = cp.ascontiguousarray(self.n0r_cnz.T)
         self.rho_dry0 = (rho_zz0 * model.zz_d).copy()
+        self.qv_shape = moisture_spread_shape(self.rho_dry0, self.th0, self.qv0, cp.asarray(geom.z_agl)[:self.nC].T)
+        near_freezing = storm_rules_of(model).rain_added_near_freezing_or_warmer_only
+        self.qr_shape = rain_spread_shape(self.rho_dry0, self.th0, self.qv0, self.qr0) if near_freezing else cp.ones_like(self.qr0)
 
         # Interior mask in (nz, nCells)
         self.int_mask_nzc = model.cell_keep_d[:self.nC][None, :]  # (1, nC)
@@ -510,8 +739,8 @@ class ControlToMpasTransform:
         dv = self.B_dyn.apply_sqrt(vs[1]).T * np.float32(c.sigma_v) * self.int_mask_nzc
         dw = self.B_dyn.apply_sqrt(vs[2]).T * np.float32(c.sigma_w) * self.int_mask_nzc
         dth = self.B_dyn.apply_sqrt(vs[3]).T * np.float32(c.sigma_th) * self.int_mask_nzc
-        dqv = self.B_dyn.apply_sqrt(vs[4]).T * np.float32(c.sigma_qv) * self.int_mask_nzc
-        dsr = self.B_hyd.apply_sqrt(vs[5]).T * np.float32(c.sigma_sr) * self.int_mask_nzc
+        dqv = self.B_dyn.apply_sqrt(vs[4]).T * np.float32(c.sigma_qv) * self.int_mask_nzc * self.qv_shape
+        dsr = self.B_hyd.apply_sqrt(vs[5]).T * np.float32(c.sigma_sr) * self.int_mask_nzc * self.qr_shape
         dss = self.B_hyd.apply_sqrt(vs[6]).T * np.float32(c.sigma_ss) * self.int_mask_nzc
         dsg = self.B_hyd.apply_sqrt(vs[7]).T * np.float32(c.sigma_sg) * self.int_mask_nzc
 
@@ -568,20 +797,10 @@ class ControlToMpasTransform:
         x0["scalars"][4, :, :self.nC] = cp.where(dss != np.float32(0.0), qs_new, x0["scalars"][4, :, :self.nC])
         x0["scalars"][5, :, :self.nC] = cp.where(dsg != np.float32(0.0), qg_new, x0["scalars"][5, :, :self.nC])
 
-        # Smooth analytical 2-moment nr(qr) coupling with well-conditioned floor qr_floor=1e-4
-        # (prevents 1e8 dnr/dqr derivative spike at qr->0 while keeping physical TEMPO drop sizes)
         dnr_dqr = cp.zeros_like(qr_new)
         if c.couple_nr_to_qr:
-            q_fl = np.float32(1.0e-4)
-            qr_eff = qr_new + q_fl
-            pref = cp.power(self.n0r_nzc, np.float32(0.75)) / np.float32((math.pi * 1000.0) ** 0.25)
-            nr_target = pref * cp.power(self.rho_dry0 * qr_eff, np.float32(0.25)) / self.rho_dry0
-            nr_bg_target = pref * cp.power(self.rho_dry0 * (self.qr0 + q_fl), np.float32(0.25)) / self.rho_dry0
-            nr_raw = self.bg_pad["scalars"][7, :, :self.nC] + (nr_target - nr_bg_target)
-            nr_ok = ((nr_raw >= np.float32(0.0)) & (nr_raw <= np.float32(1e6))).astype(np.float32)
-            nr_new = cp.clip(nr_raw, np.float32(0.0), np.float32(1e6))
+            nr_new, dnr_dqr = coupled_rain_number(qr_new, self.qr0, self.bg_pad["scalars"][7, :, :self.nC], self.n0r_nzc, self.rho_dry0)
             x0["scalars"][7, :, :self.nC] = cp.where(dsr != np.float32(0.0), nr_new, x0["scalars"][7, :, :self.nC])
-            dnr_dqr = np.float32(0.25) * (nr_target / qr_eff) * nr_ok
 
         cache = {
             "th_new": th_new,
@@ -619,7 +838,7 @@ class ControlToMpasTransform:
         th_new = cache["th_new"]
         qv_new = cache["qv_new"]
         adj_dth = adj_rt * self.rho_zz0 * (np.float32(1.0) + np.float32(RVORD) * qv_new)
-        adj_dqv = (xbar_pad["scalars"][0, :, :nC] + adj_rt * self.rho_zz0 * th_new * np.float32(RVORD)) * cache["qv_mask"]
+        adj_dqv = (xbar_pad["scalars"][0, :, :nC] + adj_rt * self.rho_zz0 * th_new * np.float32(RVORD)) * cache["qv_mask"] * self.qv_shape
 
         # 4. Hydrometeors (qr, qs, qg, + coupled nr) -> (dsr, dss, dsg)
         adj_qr = xbar_pad["scalars"][2, :, :nC] + xbar_pad["scalars"][7, :, :nC] * cache["dnr_dqr"]
@@ -630,16 +849,16 @@ class ControlToMpasTransform:
         adj_dss = adj_qs * (np.float32(2.0) * cache["ss_new"]) * cache["ss_pos"]
         adj_dsg = adj_qg * (np.float32(2.0) * cache["sg_new"]) * cache["sg_pos"]
 
-        # Mask interior, transpose to (nCells, nz), multiply sigma, apply self-adjoint B^{1/2}
+        # Mask interior, transpose to (nCells, nz), multiply sigma, apply the transpose of B^{1/2}
         g_fields = [
-            self.B_dyn.apply_sqrt(cp.ascontiguousarray((adj_du * self.int_mask_nzc).T)) * np.float32(c.sigma_u),
-            self.B_dyn.apply_sqrt(cp.ascontiguousarray((adj_dv * self.int_mask_nzc).T)) * np.float32(c.sigma_v),
-            self.B_dyn.apply_sqrt(cp.ascontiguousarray((adj_dw * self.int_mask_nzc).T)) * np.float32(c.sigma_w),
-            self.B_dyn.apply_sqrt(cp.ascontiguousarray((adj_dth * self.int_mask_nzc).T)) * np.float32(c.sigma_th),
-            self.B_dyn.apply_sqrt(cp.ascontiguousarray((adj_dqv * self.int_mask_nzc).T)) * np.float32(c.sigma_qv),
-            self.B_hyd.apply_sqrt(cp.ascontiguousarray((adj_dsr * self.int_mask_nzc).T)) * np.float32(c.sigma_sr),
-            self.B_hyd.apply_sqrt(cp.ascontiguousarray((adj_dss * self.int_mask_nzc).T)) * np.float32(c.sigma_ss),
-            self.B_hyd.apply_sqrt(cp.ascontiguousarray((adj_dsg * self.int_mask_nzc).T)) * np.float32(c.sigma_sg),
+            self.B_dyn.apply_sqrt_t(cp.ascontiguousarray((adj_du * self.int_mask_nzc).T)) * np.float32(c.sigma_u),
+            self.B_dyn.apply_sqrt_t(cp.ascontiguousarray((adj_dv * self.int_mask_nzc).T)) * np.float32(c.sigma_v),
+            self.B_dyn.apply_sqrt_t(cp.ascontiguousarray((adj_dw * self.int_mask_nzc).T)) * np.float32(c.sigma_w),
+            self.B_dyn.apply_sqrt_t(cp.ascontiguousarray((adj_dth * self.int_mask_nzc).T)) * np.float32(c.sigma_th),
+            self.B_dyn.apply_sqrt_t(cp.ascontiguousarray((adj_dqv * self.int_mask_nzc).T)) * np.float32(c.sigma_qv),
+            self.B_hyd.apply_sqrt_t(cp.ascontiguousarray((adj_dsr * self.int_mask_nzc * self.qr_shape).T)) * np.float32(c.sigma_sr),
+            self.B_hyd.apply_sqrt_t(cp.ascontiguousarray((adj_dss * self.int_mask_nzc).T)) * np.float32(c.sigma_ss),
+            self.B_hyd.apply_sqrt_t(cp.ascontiguousarray((adj_dsg * self.int_mask_nzc).T)) * np.float32(c.sigma_sg),
         ]
         return cp.concatenate([g.ravel() for g in g_fields]).astype(cp.float32)
 
@@ -660,6 +879,27 @@ def trace_rain_number(qr: np.ndarray, nr: np.ndarray, rho: np.ndarray) -> np.nda
     standard = 8.0e6 / (np.pi * 1000.0 * 8.0e6 / water) ** 0.25 / r
     thin = (q > 1.0e-12) & (q < 1.0e-5) & (n0 < 1.0e6)
     return np.where(thin, np.maximum(n, standard), n).astype(np.asarray(nr).dtype)
+
+
+def file_vertical_wind(model: Any, rho_zz: np.ndarray, rho_u: np.ndarray, rho_w: np.ndarray) -> np.ndarray:
+    """Vertical wind in m/s on the level faces, from the model's own momenta (all host arrays, levels first).
+
+    MPAS holds rho_w = zz (rho_zz w - sum over the cell's edges of rho_u times the slope term zb + or - zb3), and every
+    reader of a start file applies that to the file's w (atm_init_coupled_diagnostics). The file therefore needs the
+    inverse, atm_recover_large_step_variables, which the engine has; rho_w / rho_zz alone leaves out the wind blowing up
+    the slope and the layer metric zz.
+    """
+    from types import SimpleNamespace
+
+    from woof.hex.moving_velocity import recover_vertical_velocity
+
+    f32 = lambda a: np.ascontiguousarray(a, dtype=np.float32)
+    v = model.vertical
+    vertical = SimpleNamespace(
+        fzm=f32(v.fzm), fzp=f32(v.fzp), zz=f32(v.zz), cf1=float(v.cf1), cf2=float(v.cf2), cf3=float(v.cf3)
+    )
+    state = SimpleNamespace(rho=f32(np.maximum(1e-6, rho_zz)), rho_u=f32(rho_u), rho_w=f32(rho_w))
+    return recover_vertical_velocity(state, vertical, model.mesh.arrays, model.terrain).astype(np.float64)
 
 
 def write_trajectory_endpoint_to_init_nc(
@@ -704,17 +944,13 @@ def write_trajectory_endpoint_to_init_nc(
     coe_c1 = cp.asnumpy(model.coe_c1_d)
     w0 = cp.asnumpy(model.w0_e_d)
     w1 = cp.asnumpy(model.w1_e_d)
-    rho_e = np.maximum(1e-6, w0[None, :] * rho_zz[:, coe_c0] + w1[None, :] * rho_zz[:, coe_c1])
+    # Inverse of the reader (atm_init_coupled_diagnostics: ru = u * half the sum of the two densities). An outermost edge has
+    # one cell and gets half of its density there; with the whole density here the file held half the wind on that ring.
+    rho_e = np.maximum(1e-6, 0.5 * ((w0 > 0)[None, :] * rho_zz[:, coe_c0] + (w1 > 0)[None, :] * rho_zz[:, coe_c1]))
     u_edge = ru / rho_e
 
-    # Interface velocity w = rho_w / rho_if
-    fzm = np.asarray(model.vertical.fzm, dtype=np.float64)
-    fzp = np.asarray(model.vertical.fzp, dtype=np.float64)
-    rho_if = np.empty((nz + 1, nC), dtype=np.float64)
-    rho_if[0] = rho_zz[0]
-    rho_if[1:nz] = fzm[1:nz, None] * rho_zz[1:nz] + fzp[1:nz, None] * rho_zz[0:nz - 1]
-    rho_if[nz] = rho_zz[nz - 1]
-    w_if = rw / np.maximum(1e-6, rho_if)
+    # The file's w is the wind along the true vertical; rho_w is the mass flux through the model's sloping levels.
+    w_if = file_vertical_wind(model, rho_zz, ru, rw)
 
     # Reconstruct cell winds for diagnostics
     u_e_pad = cp.zeros((nz, model.n_edges_pad), dtype=cp.float32)
@@ -723,9 +959,37 @@ def write_trajectory_endpoint_to_init_nc(
     u_cell = cp.asnumpy(u_c_d).T  # (nC, nz)
     v_cell = cp.asnumpy(v_c_d).T
 
-    # Consistent graupel number/volume moments from endpoint qg (TEMPO phase2 is 1-moment graupel)
-    n0r_np, n0g_np, rhog_np = extract_bg_n0_rhog(qr.T, nr.T, qg.T, None, None, rho_dry.T)
-    nr_cons, ng_cons, qb_cons = consistent_tempo_moments_from_q(qr.T, qg.T, rho_dry.T, n0r_np, n0g_np, rhog_np)
+    # The forecast's own rain and graupel in the file keep their number (and volume); what the analysis adds gets those of
+    # the reflectivity operator, whose rain intercept is the forecast's. The breakage this prevents, for rain: the number
+    # the inner model carried went into the file. Its smoothed microphysics loses drops, so the added rain stood there in
+    # drops of 2 mm where the forecast's are 0.8 mm. The solver, which reads a fixed intercept, had fitted 20 dBZ; the
+    # forecast began with 35 (21 Dec 2026 04Z: 772 columns of 30 dBZ, the radar 2, with this rule 13).
+    with nc.Dataset(str(out_nc)) as ds:
+        old = lambda *names: next((np.asarray(ds[n][0], dtype=np.float64) for n in names if n in ds.variables), np.zeros_like(qg.T))
+        qr_old, nr_old, qg_old = old("qr"), old("nr", "qnrain"), old("qg")
+        # The kinds the solver read at the window's end. A caller without them has the one law the solver fitted added graupel
+        # with (the start of the window); only a caller with neither gets those of the file itself. Breakage prevented: on
+        # 20 Aug 2026 the solver took 1e5 m^-4 and 800 kg/m3, the file 3.7e6 and 600: 14 times the particles, and the
+        # forecast drew the same graupel 7 dB weaker than it had been fitted.
+        fitted = getattr(model, "graupel_closure", None)
+        kinds = getattr(model, "echo_kinds", None) or (particle_kinds_of_files(ds) if fitted is None else None)
+        if kinds is not None:
+            n0r_np, n0g_np, rhog_np, hail = kinds[-1]
+        else:
+            added = fitted or graupel_closure_of_file(ds)
+            n0r_np, n0g_np, rhog_np = extract_bg_n0_rhog(qr_old, nr_old, qg_old, None, None, rho_dry.T, added)
+            hail = added.hail
+        nr_new, ng_new, qb_new = consistent_tempo_moments_from_q(qr.T, qg.T, rho_dry.T, n0r_np, n0g_np, rhog_np, hail)
+        if storm_rules_of(model).added_rain_has_forecast_drops:
+            nr = carried_moment(qr.T, qr_old, nr_old, nr_new).T
+        ng_cons = carried_moment(qg.T, qg_old, old("ng", "qngraupel"), ng_new)
+        qb_cons = carried_moment(qg.T, qg_old, old("volg", "qvolg"), qb_new / file_volume_litres())
+
+        qc_old = old("qc")
+        aerosol, xland = old("nwfa"), np.asarray(ds["xland"][0], dtype=np.float64) if "xland" in ds.variables else np.ones(nC)
+        nc_cons = cloud_droplet_number(qc.T, qc_old, old("nc"), rho_dry.T, aerosol, xland)
+        kelvin = theta * np.power(np.maximum(1e-6, RD * rho_dry * thm / P0), GAMMA * RCP)
+        ni = bounded_crystal_number(qi.T, ni.T, old("qi"), old("ni", "qnice"), rho_dry.T, kelvin.T).T
 
     nr = trace_rain_number(qr, nr, rho_dry)
 
@@ -746,6 +1010,7 @@ def write_trajectory_endpoint_to_init_nc(
         _put("qi", qi.T)
         _put("qs", qs.T)
         _put("qg", qg.T)
+        _put("nc", nc_cons)
         _put("ni", ni.T)
         _put("nr", nr.T)
         _put("qnrain", nr.T)
@@ -754,6 +1019,7 @@ def write_trajectory_endpoint_to_init_nc(
         _put("qngraupel", ng_cons)
         _put("volg", qb_cons)
         _put("qvolg", qb_cons)
+        ds.setncattr(ANALYSED_NUMBERS_ATTRIBUTE, " ".join(ANALYSED_NUMBERS))
         _put("uReconstructZonal", u_cell)
         _put("uReconstructMeridional", v_cell)
 

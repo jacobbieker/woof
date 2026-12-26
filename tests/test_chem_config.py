@@ -40,8 +40,9 @@ def test_chem_is_off_by_default_and_its_keys_are_inert(monkeypatch):
                               dmsemis_opt=1, cu_physics=1))
 
 
-def test_tracer_set_is_admitted():
-    validate_run_config(_cfg(chem_sets="tracer_test"))
+@pytest.mark.parametrize("option", [1, 2, 3, 4])
+def test_tracer_set_is_admitted(option):
+    validate_run_config(_cfg(chem_sets="tracer_test", chem_adv_opt=option))
 
 
 @pytest.mark.parametrize("overrides, match", [
@@ -50,7 +51,7 @@ def test_tracer_set_is_admitted():
     (dict(chem_sets="no_such_set"), "unknown set"),
     (dict(chem_sets="tracer_test", chem_sources="no_such_source"),
      "unknown source"),
-    (dict(chem_sets="tracer_test", chem_adv_opt=3), "not transcribed"),
+    (dict(chem_sets="tracer_test", chem_adv_opt=0), "not transcribed"),
     (dict(chem_sets="tracer_test", cu_physics=1), "requires cu_diag=1"),
     (dict(chem_sets="tracer_test", wetscav_onoff=1), "mechanism"),
     (dict(chem_sets="tracer_test", dust_opt=2), "no dust would be"),
@@ -205,11 +206,13 @@ def test_the_chem_block_is_appended_after_every_older_field():
             "blowing_snow", "ruc_snow_closure", "pbl3d_opt",
             "cloud_shadow_3d", "p3_wet_ice_refl", "qv_relaxation_mass",
             "rain_mix6_off", "relax_theta_inflow_only",
-            "vinterp_ground_floor", "wdm7_rain_fall_conserves_water",
+            "wdm7_rain_fall_conserves_water",
             "cumulus_cell_dx", "nest_keeps_parent_ice", "physics_cell_dx",
             "bioemi_ket_added_once", "afwa_turb_opt",
             "noahmp_dvic_defined_start", "noahmp_dvic_capacity_base_floor",
-            "noahmp_dvic_i0_moisture_floor", "thompson_warm_rime_to_rain"]
+            "noahmp_dvic_i0_moisture_floor", "thompson_warm_rime_to_rain",
+            "tempo_aerosolaware", "tempo_hailaware",
+            "vinterp_ground_floor", "lbc_outflow"]
     assert names[-len(tail):] == tail
     names = names[:-len(tail)]
     # Appended last after the campaign, keyword-only: sea ice's real.exe
@@ -224,7 +227,7 @@ def test_the_chem_block_is_appended_after_every_older_field():
              "nest_accumulation_archive",
              # 2.9.10, keyword-only: WRF's ghg_input (fix/wrf461-2dom-exact,
              # placed last by d1e35bf2da).
-             "ghg_input", "umove", "vmove",
+             "ghg_input", "cldovrlp", "idcor", "umove", "vmove",
              # 2.9.11, keyword-only: the Fitch wind-farm controls
              # (labs/windfarm 73cb37dd11), folded after ds-umove's frame.
              "wind_farm_scheme", "wind_farms", "wind_farm_table",
@@ -322,6 +325,13 @@ def test_a_chem_domain_prices_its_process_and_prep_arrays():
     assert shapes["chemprep_ddvel"] == (3, 10, 12)
     passive = chem_state_array_shapes(_cfg(chem_sets="tracer_test"))
     assert not [name for name in passive if name.startswith("chemprep_")]
+
+
+def test_edgar_s_city_emissions_pass_the_door():
+    """EDGAR was refused here: nothing fetched its files or put them on the grid."""
+    base = dict(chem_sets="gocart_primary", bl_pbl_physics=1,
+                sf_sfclay_physics=1, sf_surface_physics=2)
+    validate_chem_config(_cfg(**base, chem_sources="edgar-v81"))
 
 
 def test_an_emission_source_no_frame_provider_serves_is_refused_at_the_door(

@@ -368,7 +368,7 @@ def grid_nudging():
     The wind reconstruction and edge coupling around them need a mesh and are not recorded."""
     import cupy as cp
 
-    from woof.hex import nudging
+    from woof.hex import fdda_nudging as nudging
     from woof.spectral_nudging.config import NudgingConfig
 
     nz, nc, dt = 8, 6, 30.0

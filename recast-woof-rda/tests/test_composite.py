@@ -263,10 +263,10 @@ def test_the_column_maximum_adjoint_and_the_cotangent_against_finite_differences
     n0g = cp.full((nC, nz), 5.0e5, dtype=cp.float32)
     rhog = cp.full((nC, nz), 500.0, dtype=cp.float32)
 
-    def cost(s):
+    def cost(s, hail=None):
         cot = {"scalars": cp.zeros((6, nz, nC), dtype=cp.float32)}
         je, jc = G.eval_composite_dbz_and_cotangent(model, dict(state, scalars=s), cot, slot, 1.0, 1.0,
-                                                    n0r, n0g, rhog)
+                                                    n0r, n0g, rhog, hail)
         return je + jc, je, jc, cot["scalars"]
 
     j0, je, jc, cot = cost(state["scalars"])
@@ -280,6 +280,18 @@ def test_the_column_maximum_adjoint_and_the_cotangent_against_finite_differences
         sm[i, k, c] -= np.float32(h)
         fd = (cost(sp)[0] - cost(sm)[0]) / (2.0 * h)
         assert float(cot[i, k, c]) == pytest.approx(fd, rel=3e-2), (i, k, c)
+    # the hail the forecast splits off its graupel (over 0.5 g/kg) is in the composite too, forward and backward
+    g = cp.array(state["scalars"])
+    g[4] = 0.0
+    g[5, 2, 1] = 3.0e-3
+    share = cp.full((nC, nz), 0.3, dtype=cp.float32)
+    with_hail = cost(g, share)
+    assert with_hail[0] != cost(g)[0]
+    sp, sm = cp.array(g), cp.array(g)
+    sp[5, 2, 1] += np.float32(6.0e-5)
+    sm[5, 2, 1] -= np.float32(6.0e-5)
+    fd = (cost(sp, share)[0] - cost(sm, share)[0]) / float(sp[5, 2, 1] - sm[5, 2, 1])
+    assert float(with_hail[3][5, 2, 1]) == pytest.approx(fd, rel=3e-2)
     # a level below the maximum gets no cotangent
     assert float(cot[2, 0, 0]) == 0.0
     # no slot, or both weights off: nothing

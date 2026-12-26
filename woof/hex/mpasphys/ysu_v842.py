@@ -2752,8 +2752,9 @@ def _kernels(device_math_header: str, device_id: int, mmm_version: str = "a4baf7
             binary = validated_cuda_binary(Path(artifact), device_math_header,
                                            _compilation_target(device_id, xp=cp), mmm_version)
         else:
+            from .binary32_source import default_text
             binary, _ = compiler.compile_using_nvrtc(
-                cuda_source(device_math_header, mmm_version), options=_hex_numerics.options(COMPILER_OPTIONS),
+                default_text(cuda_source(device_math_header, mmm_version)), options=_hex_numerics.options(COMPILER_OPTIONS),
                 cache_in_memory=True)
         module = function.Module()
         module.load(binary)
@@ -2944,15 +2945,12 @@ def ysu(arrays: Mapping[str, Any], constants: Mapping[str, float], *, dt: float,
 def pbl_from_MPAS(carriers: Mapping[str, Any], *,
                   diag_physics: Mapping[str, Any], sfc_input: Mapping[str, Any],
                   tend_physics: Mapping[str, Any], device_math_header: str,
-                  mmm_version: str | None = None, corrections=frozenset()) -> dict[str, Any]:
+                  mmm_version: str | None = None) -> dict[str, Any]:
     """MPAS v8.4.2 mpas_atmphys_driver_pbl.F:309-420.
 
     General physics carriers (pres_hyd_p, t_p, etc.) are already prepared by
     the common driver. This slice reads surface-layer fields and adds the
     separate LW and SW potential-temperature rates in native order.
-
-    ``corrections`` are the run's correct-mode findings; FQ2 (:data:`CORRECTIONS`) hands YSU the theta
-    flux hfx/pi(1).  Without it (exact mode) YSU reads the pool's hfx, as native MPAS does.
     """
     import cupy as cp
 
@@ -2968,13 +2966,6 @@ def pbl_from_MPAS(carriers: Mapping[str, Any], *,
              for name, field in fields.items()}
     for name in ("znt", "ust", "hfx", "qfx", "wspd", "br", "u10", "v10"):
         state[name] = diag_physics[name].copy() if name in ("u10", "v10") else diag_physics[name]
-    if "FQ2" in corrections:
-        # Correct mode, FQ2 (the WRF route's ysu_surface_heat_exner): bl_ysu.F90:1045 adds hfx/cont to the
-        # potential temperature thx, so the column receives HFX*pi(1) instead of HFX (bl_ysu.F90:1103 converts
-        # back with pi).  Hand the unchanged kernel the theta flux HFX/pi(1), as the WRF route does
-        # (woof/core/ysu.py), so every use of hfx in the scheme sees a theta flux.  The pool's hfx is not
-        # touched; the surface layer's value stays the published HFX.
-        state["hfx"] = diag_physics["hfx"] / state["pi3d"][0]
     state["psim"] = diag_physics["fm"]
     state["psih"] = diag_physics["fh"]
     state["xland"] = sfc_input["xland"]
@@ -3020,28 +3011,21 @@ def driver_pbl(carriers: Mapping[str, Any], *, diag_physics: Mapping[str, Any],
                constants: Mapping[str, float], dt: float,
                config_ysu_pblmix: bool, f_qc: bool, f_qi: bool,
                device_math_header: str, mmm_version: str | None = None,
-               corrections=frozenset()) -> dict[str, Any]:
-    """MPAS v8.4.2 mpas_atmphys_driver_pbl.F:805-852."""
+               corrections: frozenset = frozenset()) -> dict[str, Any]:
+    """MPAS v8.4.2 mpas_atmphys_driver_pbl.F:805-852, with the run's PB1 and PB2 (pbl_budget_v842)."""
+    from . import pbl_budget_v842 as budget
     state = pbl_from_MPAS(carriers, diag_physics=diag_physics,
                           sfc_input=sfc_input, tend_physics=tend_physics,
-                          device_math_header=device_math_header, mmm_version=mmm_version,
-                          corrections=corrections)
+                          device_math_header=device_math_header, mmm_version=mmm_version)
+    if budget.LAND_HEAT in corrections:
+        state["hfx"] = budget.land_heat_flux(state["hfx"], state["xland"], state["psfc"])
     result = ysu(state, constants, dt=dt, flag_qc=f_qc, flag_qi=f_qi,
                  ysu_topdown_pblmix=int(config_ysu_pblmix), flag_bep=False,
                  device_math_header=device_math_header, mmm_version=mmm_version)
+    if budget.COLUMN_WATER in corrections:
+        budget.dry_mass_rates(state["qv3d"], (result[name] for name in ("rqvblten", "rqcblten", "rqiblten")))
     pbl_to_MPAS(result, diag_physics=diag_physics, tend_physics=tend_physics)
     return result
-
-
-#: Correct-mode findings this slot applies (the table descriptor declares them; driver_v842.CORRECTIONS_V842).
-#: FQ2 acts on the input hfx (pbl_from_MPAS), never on the kernel text, so exact and correct mode compile
-#: the same YSU module.
-CORRECTIONS = ("FQ2",)
-
-
-def slot_corrections(call: Any) -> frozenset[str]:
-    """The applied findings of ``call`` this slot carries (empty in exact mode)."""
-    return frozenset(getattr(call, "corrections", ())) & frozenset(CORRECTIONS)
 
 
 def launch_slot(call: Any) -> dict[str, Any]:
@@ -3070,8 +3054,7 @@ def launch_slot(call: Any) -> dict[str, Any]:
         f_qc=bool(pools["scalar_state"]["f_qc"]),
         f_qi=bool(pools["scalar_state"]["f_qi"]),
         device_math_header=shared_device_math_header(),
-        mmm_version=of(call)["mmm_version"],
-        corrections=slot_corrections(call))
+        mmm_version=of(call)["mmm_version"], corrections=frozenset(getattr(call, "corrections", ())))
 
 
 def register(registry: Any, *, get_carriers: Any, device_math_header: str) -> None:
@@ -3087,8 +3070,7 @@ def register(registry: Any, *, get_carriers: Any, device_math_header: str) -> No
         return driver_pbl(**get_carriers(call), dt=call.dt,
                           config_ysu_pblmix=call.options["config_ysu_pblmix"],
                           device_math_header=device_math_header,
-                          mmm_version=of(call)["mmm_version"],
-                          corrections=slot_corrections(call))
+                          mmm_version=of(call)["mmm_version"], corrections=frozenset(getattr(call, "corrections", ())))
 
     registry.register(SLOT, SCHEME, BACKEND, invoke)
 

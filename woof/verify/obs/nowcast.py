@@ -505,7 +505,7 @@ def score_nowcast(*, registration: Mapping[str, object], analysis_time: str,
                 float(np.count_nonzero(valid & region) / interior_cells)
                 if interior_cells else 0.0),
             fss=fss.matrix_records(matrix, dx_m=grid.dx_m),
-            primary_fss=float(primary.fss),
+            primary_fss=primary.fss,
             primary_fss_useful=float(primary.fss_useful),
             primary_observed_base_rate=float(primary.observed_base_rate),
             primary_model_base_rate=float(primary.model_base_rate),
@@ -528,10 +528,12 @@ def score_nowcast(*, registration: Mapping[str, object], analysis_time: str,
                 "basis": str(parameters["persistence_baseline"]),
                 "scan": analysis_scan.record,
                 "fss": fss.matrix_records(carried, dx_m=grid.dx_m),
-                "primary_fss": float(carried_primary.fss),
+                "primary_fss": carried_primary.fss,
                 "primary_fss_useful": float(carried_primary.fss_useful),
             }
-            row["difference_primary"] = float(primary.fss - carried_primary.fss)
+            row["difference_primary"] = (
+                None if primary.fss is None or carried_primary.fss is None
+                else float(primary.fss - carried_primary.fss))
         rows.append(row)
 
     scored = [row for row in rows if row["status"] == SCORED]
@@ -593,15 +595,9 @@ def lead_summary(document: Mapping[str, object]) -> list[dict[str, object]]:
     lost to the last radar scan, which is why the baseline is in the compact
     form and not only in the full receipt.
 
-    The two base rates travel with them for the same reason.  A box with no
-    observed echo at the primary threshold scores FSS 1 against a model that
-    also drew nothing, and its persistence baseline scores 1 as well, so the
-    difference is 0 and the compact row reads exactly like a forecast that
-    put the storms in the right place.  ``primary_observed_base_rate`` of
-    0.0 is the fact that separates them, and dropping it here is what made
-    the first fresh run on this build publish a perfect score for clear air
-    on the status document, the execution report and the completion record
-    at once.
+    A box with no echo at the primary threshold in either map has no score
+    (``None``), and no difference.  The two base rates travel with the scores
+    so a reader sees how much echo each of them stands on.
     """
     rows: list[dict[str, object]] = []
     for lead in document.get("leads", ()):
@@ -713,17 +709,4 @@ class CachedCompositeSource:
         return self.cache.record()
 
 
-__all__ = [
-    "CachedCompositeSource",
-    "DEFAULT_BOUNDARY_WIDTH_CELLS", "DEFAULT_FRAME_COVERAGE_FLOOR",
-    "DEFAULT_HALF_WIDTHS", "DEFAULT_INTERIOR_RIM_M", "DEFAULT_LEAD_MINUTES",
-    "DEFAULT_MATCH_TOLERANCE_SECONDS", "DEFAULT_PRIMARY_HALF_WIDTH",
-    "DEFAULT_PRIMARY_THRESHOLD_DBZ", "DEFAULT_PUBLICATION_GRACE_SECONDS",
-    "DEFAULT_REGRID_MAX_DISTANCE_M", "DEFAULT_REGRID_METHOD",
-    "DEFAULT_THRESHOLDS_DBZ", "LEAD_STATUSES", "MISSING_OBS",
-    "NOWCAST_REGISTRATION_SCHEMA", "NOWCAST_SCORE_SCHEMA",
-    "ObservationsUnreachable", "PENDING", "SCORED", "UNAVAILABLE",
-    "evaluating_tree_record", "lead_summary", "lead_valid_times",
-    "make_nowcast_registration", "nowcast_parameters", "score_nowcast",
-    "scored_region", "validate_nowcast_registration",
-]
+__all__ = ["CachedCompositeSource", "ObservationsUnreachable"]

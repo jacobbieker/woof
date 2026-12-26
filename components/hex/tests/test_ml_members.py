@@ -153,7 +153,8 @@ def test_a_mixed_roster_is_weighed_by_member_count_and_labelled_uncalibrated(tmp
     assert [(m["family"], m["family_weight"]) for m in meta] == [("ai", 0.5), ("physics", 0.5)]
 
 
-def test_a_mixed_roster_naming_no_physics_runs_the_gfs_ensemble_physics_and_says_so(tmp_path, monkeypatch):
+def test_a_roster_naming_no_physics_leaves_it_to_the_regions_own_default(tmp_path, monkeypatch):
+    """The default physics follows the spacing alone, so members of one mesh have one, whatever source they start from."""
     from woof.hex import regional_door
 
     words = [w for w in CASE if not w.startswith("--forecast-arg")]
@@ -165,25 +166,15 @@ def test_a_mixed_roster_naming_no_physics_runs_the_gfs_ensemble_physics_and_says
                 "forecast_args": list(namespace.forecast_arg), "paths": {"vertical_spec": "v.json"}}
 
     monkeypatch.setattr(regional_door, "plan", plan)
-    args = _args(*words, "--source", "earth2-fcn3", "--work-dir", str(tmp_path), "--members", "n0333,gfs")
-    planned = re_.plan_members(args)
-    assert not any(m.get("refused") for m in planned["members"])
-    flags = ["--physics-suite=convection_permitting", "--physics-mode=correct",
-             "--physics-profile=hrrr-like-aerosol"]
-    assert seen == [flags, flags] and "GFS ensemble's physics" in planned["physics_note"]
-    # a named suite is kept, and a physics-only roster is untouched
+    for source, members in (("earth2-fcn3", "n0333,gfs"), ("gefs", "1-2"), ("earth2-fcn3", "n0333-n0334")):
+        seen.clear()
+        planned = re_.plan_members(_args(*words, "--source", source, "--work-dir", str(tmp_path), "--members", members))
+        assert not any(m.get("refused") for m in planned["members"])
+        assert seen == [[], []]
+    # a named suite is kept
     seen.clear()
-    named = re_.plan_members(_args(*CASE, "--source", "earth2-fcn3", "--work-dir", str(tmp_path),
-                                   "--members", "n0333,gfs"))
-    assert "physics_note" not in named and seen == [["--physics-suite=convection_permitting"]] * 2
-    seen.clear()
-    plain = re_.plan_members(_args(*words, "--source", "gefs", "--work-dir", str(tmp_path), "--members", "1-2"))
-    assert "physics_note" not in plain and seen == [[], []]
-    # an all-ML roster keeps its row's own physics, as before ML-1 (no default change)
-    seen.clear()
-    ml_only = re_.plan_members(_args(*words, "--source", "earth2-fcn3", "--work-dir", str(tmp_path),
-                                     "--members", "n0333-n0334"))
-    assert "physics_note" not in ml_only and seen == [[], []]
+    re_.plan_members(_args(*CASE, "--source", "earth2-fcn3", "--work-dir", str(tmp_path), "--members", "n0333,gfs"))
+    assert seen == [["--physics-suite=convection_permitting"]] * 2
 
 
 def test_a_mixed_roster_whose_members_still_differ_is_refused_naming_the_difference(tmp_path, monkeypatch):

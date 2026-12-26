@@ -1,4 +1,4 @@
-"""Correction RP10 (woof.hex.mpasphys.ice_regime): the surface-layer regime nudging reads over thick sea ice.
+"""Correction FQ36 (woof.hex.mpasphys.ice_regime): the surface-layer regime nudging reads over thick sea ice.
 
 The reference is WRF v4.8.1's own code: its revised MM5 ice call, then its SFDDAGD with that regime and with the 0
 stock WRF is left with (tools/ice_regime_wrf481_oracle/run.sh -> tests/data/ice_regime_wrf481.json).
@@ -31,7 +31,7 @@ def test_only_correct_mode_nudging_over_fractional_ice_wants_it():
         assert ir.wanted(_config(layer=layer), **use)
     assert ir.wanted(_config(), surface_analyses=False, observations=True)
     assert not ir.wanted(_config(), surface_analyses=False, observations=False)
-    for other in (_config(mode="exact"), _config(skip=("RP10",)), _config(ice=False), _config(layer="off"),
+    for other in (_config(mode="exact"), _config(skip=("FQ36",)), _config(ice=False), _config(layer="off"),
                   _config(layer="sf_mynnsfclay"), _config(backend="native-cpu")):
         assert not ir.wanted(other, **use)
 
