@@ -81,12 +81,17 @@ class ComposedRadiation:
     """Keep each spectrum's own heating, flux and restart authority."""
     @property
     def native_eclipse(self):
-        """A Dudhia shortwave leaf dims SOLTOP in its kernel, so the driver must not scale again.
+        """True when the shortwave leaf dims the incoming solar flux itself.
 
-        Only Dudhia is looked through: other leaves keep their post-hoc handling.
+        The driver then must not scale its output again
+        (PhysicsDriver's post-hoc eclipse transmission).  The leaf's own
+        ``native_eclipse`` declaration is the authority: Dudhia dims SOLTOP
+        and legacy RRTMG dims SCON before transport, as WRF's SWRAD and
+        RRTMG_SWRAD do, and either keeps doing so when paired with a
+        different longwave.  A leaf without the declaration, or no
+        shortwave leaf, keeps the post-hoc handling.
         """
-        from woof.core.dudhia import DudhiaShortwaveRadiation
-        return isinstance(self.shortwave_adapter, DudhiaShortwaveRadiation)
+        return bool(getattr(self.shortwave_adapter, "native_eclipse", False))
 
     @property
     def spectrum_adapters(self):

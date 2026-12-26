@@ -2016,6 +2016,21 @@ same, and during one the heating, SWDOWN and GSW come from the dimmed
 SOLTOP (so a fully obscured sun returns SWRAD's night path). It still
 runs without chemistry. Other schemes are unchanged.
 
+The eclipse is applied once, inside the shortwave call, whichever
+longwave scheme the shortwave is paired with. A shortwave scheme that
+dims its own incoming solar flux (Dudhia's SOLTOP, legacy RRTMG's
+`SCON = SOLCON*(1-obscur)`) declares it, and a mixed LW/SW selection
+now takes that declaration from its shortwave scheme. Before, only a
+Dudhia shortwave was recognised inside a mixed selection, so legacy
+RRTMG shortwave (`ra_sw_physics = 4` with
+`ra_rrtmg_variant = "rrtmg_legacy"`) with a different
+`ra_lw_physics` (or none) was dimmed in its SCON and then again by the
+driver's after-the-call transmission, giving `(1-obscur)**2` where WRF
+gives `(1-obscur)`. Its words now equal the 4/4 pair's
+(`tests/test_eclipse_composed_radiation.py`). Shortwave schemes that do
+not dim natively (RTE+RRTMGP, the default `ra_rrtmg_variant`, among
+them) keep the after-the-call transmission, applied once.
+
 ## Hex (MPAS) model
 
 ### Hex (MPAS) parity with WRF's options
