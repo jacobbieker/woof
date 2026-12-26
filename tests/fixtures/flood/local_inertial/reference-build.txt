@@ -1,0 +1,3 @@
+reference: woof.hex.flood.local_inertial.HostReference (NumPy 2.5.5, arm64, Python 3.14.11)
+cube root: woof.core.cr_cbrt (CORE-MATH binary64 cbrt, correctly rounded)
+dac2962d54d8a04d32c701a02186c00ce91e5bcdff04f54dd2e2b804a05ddb28  tools/flood_oracle/local_inertial/gen_cases.py

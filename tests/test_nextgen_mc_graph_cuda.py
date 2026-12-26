@@ -3,6 +3,8 @@ import unittest
 
 import cupy as cp
 
+from conftest import requires_graphs
+
 from woof.hydro.reservoirs import Reservoirs, PARAMETERS, CONTROLS, SOURCE_PIN
 from woof.hydro.troute_mc import MuskingumCunge, ReservoirLevel
 
@@ -48,6 +50,7 @@ class RoutingGraphTests(unittest.TestCase):
     def words(self, router):
         return {key: value.get().tobytes() for key, value in router.arrays.items()}
 
+    @requires_graphs
     def test_capture_preserves_all_carriers_and_dynamic_inputs_bitwise(self):
         direct, _ = self.router()
         graph, hook = self.router()

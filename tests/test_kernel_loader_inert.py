@@ -116,6 +116,9 @@ _EXPECTED_HEADERS = {
     # v4.7.1 (tests/test_sms3dtke_wrf471_parity.py): glibc's powf/expf and
     # glibc 2.43's correctly rounded tanhf.
     "sms3dtke": ("glibc_flt32.cuh", "sfire_libm.cuh"),
+    # AFWA turbulence (afwa_turb_opt), a new unit graded word for word against
+    # WRF v4.8.1 (tests/test_afwa_turbulence_wrf481.py): glibc 2.43's sinf/cosf.
+    "afwa_turbulence": ("glibc_trig_flt32.cuh",),
     # WRF-Solar EPS (multi_perturb) hooks and module_stoch pattern
     # arithmetic, new units graded word for word against WRF v4.7.1
     # (tests/test_wrfsolar_eps_wrf471_oracle.py, _pattern_oracle.py):
@@ -363,7 +366,7 @@ def test_lake_compile_options_do_not_change_existing_modules(monkeypatch, strict
             "wind_farm"}
     no_ftz = {"kf_old", "camzm", "cammgmp", "uwshcu", "gsfcsw", "sbu_ylin", "sbu_ylin_edge", "kfcup", "gsfcgce", "gsfcgce_refl", "g3", "sfclay", "sfclay_tofd", "myjsfc", "mynn_surface", "mynn_pbl", "thompson_column",
               "ysu_480", "shinhong_480", "wsm6r", "aer_opt2"}
-    diffusion = {"smag2d", "km5", "km5_geometry", "diffusion", "diff_opt1", "diff6", "diff6_seam", "sfs_output",
+    diffusion = {"smag2d", "km5", "km5_geometry", "km5_hex", "diffusion", "diff_opt1", "diff6", "diff6_seam", "sfs_output",
                  "smag2d_wfaces", "smag2d_theta_m", "smag2d_uv_faces",
                  "smag2d_tke_faces", "smag2d_vd_s_multi"}
     expected = {name: ("-std=c++17", "--fmad=false") for name in no_fmad}
@@ -410,6 +413,8 @@ def test_lake_compile_options_do_not_change_existing_modules(monkeypatch, strict
     expected["theta_m"] = ("-std=c++17", "--fmad=false", "--ftz=false")
     # km_opt = 5 (SMS-3DTKE): tile-exact against WRF v4.7.1, subnormals kept.
     expected["sms3dtke"] = ("-std=c++17", "--fmad=false", "--ftz=false")
+    # AFWA turbulence: column-exact against WRF v4.8.1, subnormals kept.
+    expected["afwa_turbulence"] = ("-std=c++17", "--fmad=false", "--ftz=false")
     # WRF-Solar EPS: column-exact, subnormals kept.
     expected["wrfsolar_eps"] = ("-std=c++17", "--fmad=false", "--ftz=false")
     # phy_prep_part2's use_theta_m RTHFTEN block: the same column-exact options.
@@ -546,6 +551,9 @@ def test_lake_compile_options_do_not_change_existing_modules(monkeypatch, strict
     # WRF-Chem's Guenther biogenics, word for word against WRF v4.8.1
     # (tests/test_chem_bioemi_wrf481_parity.py).
     expected["chem_bioemi"] = ("-std=c++17", "--fmad=false", "--ftz=false")
+    # WRF-Chem's convective chem transport, word for word against WRF v4.8.1
+    # (tests/test_chem_ctrans_wrf481_parity.py).
+    expected["chem_ctrans_grell"] = ("-std=c++17", "--fmad=false", "--ftz=false")
     names = _module_names()
     assert set(expected) <= set(names), sorted(set(expected) - set(names))
     mismatches = {name: (kernel_loader.module_options(name),
@@ -674,7 +682,7 @@ def test_allow_listed_headers_exist_and_translation_units_are_explicit():
                 ("urban_ucm480", "urban_ucm.cu"),
                 ("shinhong_480", "shinhong.cu"),
                 ("sfs_output", "smag2d.cu"),
-                ("km5_geometry", "smag2d.cu"),
+                ("km5_geometry", "smag2d.cu"), ("km5_hex", "km5.cu"),
                 ("lin_refl", "refl.cu"), ("gsfcgce_refl", "refl.cu"),
                 ("morrison_aero", "noahmp_leaves.cu"),
                 ("morrison_aero_refl", "noahmp_leaves.cu"),

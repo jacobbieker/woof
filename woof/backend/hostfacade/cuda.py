@@ -92,6 +92,10 @@ def _attributes() -> dict:
     }
 
 
+class GraphCaptureUnsupported(RuntimeError):
+    """A CUDA graph was asked for on the host backend."""
+
+
 class Stream:
     _current: "Stream | None" = None
 
@@ -99,14 +103,15 @@ class Stream:
         self._null = null
         self.ptr = 0 if null else id(self)
         self.priority = int(priority)
+        self._outer = []  # the streams its open ``with`` blocks replaced
 
     def __enter__(self):
-        self._prev = Stream._current
+        self._outer.append(Stream._current)
         Stream._current = self
         return self
 
     def __exit__(self, *exc):
-        Stream._current = self._prev
+        Stream._current = self._outer.pop()
         return False
 
     def use(self):
@@ -132,11 +137,14 @@ class Stream:
         return False
 
     def begin_capture(self, mode=None):
-        self._capturing = True
+        # A capture once ran the work here and its graph then launched
+        # nothing: a caller that would replay one must launch its steps.
+        raise GraphCaptureUnsupported(
+            "WOOF_BACKEND=host records no CUDA graph: launch the steps directly "
+            "(woof.hip_backend.supports_graphs() is False here)")
 
     def end_capture(self):
-        self._capturing = False
-        return _Graph()
+        raise GraphCaptureUnsupported("WOOF_BACKEND=host records no CUDA graph")
 
     def launch_host_func(self, callback, arg):
         callback(arg)
@@ -312,20 +320,26 @@ class MemoryPointer:
     def copy_to_host(self, dst, size):
         ctypes.memmove(int(_address(dst)), self.ptr, int(size))
 
-    copy_from_host_async = copy_from_host
-    copy_to_host_async = copy_to_host
+    def copy_from_host_async(self, src, size, stream=None):
+        self.copy_from_host(src, size)
+
+    def copy_to_host_async(self, dst, size, stream=None):
+        self.copy_to_host(dst, size)
 
     def copy_from_device(self, src, size):
         ctypes.memmove(self.ptr, int(_address(src)), int(size))
 
-    copy_from_device_async = copy_from_device
+    def copy_from_device_async(self, src, size, stream=None):
+        self.copy_from_device(src, size)
+
     copy_from = copy_from_device
-    copy_from_async = copy_from_device
+    copy_from_async = copy_from_device_async
 
     def memset(self, value, size):
         ctypes.memset(self.ptr, int(value), int(size))
 
-    memset_async = memset
+    def memset_async(self, value, size, stream=None):
+        self.memset(value, size)
 
 
 def _address(x):
@@ -413,6 +427,25 @@ def _memset(ptr, value, size):
     ctypes.memset(_address(ptr), int(value) & 0xFF, int(size))
 
 
+#: cudaDeviceAttr's numbers for the attributes _attributes answers.
+_DEVICE_ATTRIBUTE_IDS = {
+    "MaxThreadsPerBlock": 1, "MaxBlockDimX": 2, "MaxBlockDimY": 3, "MaxBlockDimZ": 4,
+    "MaxGridDimX": 5, "MaxGridDimY": 6, "MaxGridDimZ": 7, "MaxSharedMemoryPerBlock": 8,
+    "WarpSize": 10, "MaxRegistersPerBlock": 12, "MultiProcessorCount": 16, "ConcurrentKernels": 31,
+    "MaxThreadsPerMultiProcessor": 39, "UnifiedAddressing": 41, "ComputeCapabilityMajor": 75,
+    "ComputeCapabilityMinor": 76, "MaxSharedMemoryPerMultiprocessor": 81,
+    "MaxRegistersPerMultiprocessor": 82, "ManagedMemory": 83, "MaxSharedMemoryPerBlockOptin": 97,
+}
+
+
+def _device_get_attribute(attribute, device=0):
+    """cudaDeviceGetAttribute: the same answers as Device().attributes."""
+    for name, number in _DEVICE_ATTRIBUTE_IDS.items():
+        if number == int(attribute):
+            return _attributes()[name]
+    raise RuntimeError(f"cudaErrorInvalidValue: device attribute {attribute} (woof host backend)")
+
+
 runtime = types.SimpleNamespace(
     memcpy=_memcpy, memcpyAsync=lambda dst, src, size, kind=4, stream=0: _memcpy(dst, src, size, kind),
     memset=_memset,
@@ -431,8 +464,11 @@ runtime = types.SimpleNamespace(
     memoryTypeDevice=_MEMORY_DEVICE,
     deviceGetLimit=lambda limit: 0,
     deviceSetLimit=lambda limit, value: None,
+    cudaLimitStackSize=0, cudaLimitPrintfFifoSize=1, cudaLimitMallocHeapSize=2,
     freeHost=_free_host,
     getDeviceProperties=_properties,
+    deviceGetAttribute=_device_get_attribute,
+    **{f"cudaDevAttr{name}": number for name, number in _DEVICE_ATTRIBUTE_IDS.items()},
     runtimeGetVersion=lambda: 0,
     driverGetVersion=lambda: 0,
     deviceGetPCIBusId=lambda device=0: _PCI_BUS_ID,
@@ -567,11 +603,10 @@ class MemoryHook:
 
 
 class _Graph:
-    def launch(self, stream=None):
-        return None
+    """``cupy.cuda.Graph``, for ``hasattr`` and ``isinstance``; the host backend makes none."""
 
-    def upload(self, stream=None):
-        return None
+    def launch(self, stream=None):
+        raise GraphCaptureUnsupported("WOOF_BACKEND=host records no CUDA graph")
 
 
 def is_available():
@@ -728,7 +763,9 @@ driver = types.SimpleNamespace(
     CU_FUNC_ATTRIBUTE_MAX_THREADS_PER_BLOCK=0, CU_FUNC_ATTRIBUTE_SHARED_SIZE_BYTES=1,
     CU_FUNC_ATTRIBUTE_CONST_SIZE_BYTES=2, CU_FUNC_ATTRIBUTE_LOCAL_SIZE_BYTES=3,
     CU_FUNC_ATTRIBUTE_NUM_REGS=4, CU_FUNC_ATTRIBUTE_PTX_VERSION=5,
-    CU_FUNC_ATTRIBUTE_BINARY_VERSION=6,
+    CU_FUNC_ATTRIBUTE_BINARY_VERSION=6, CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES=10,
+    # a launch gets the dynamic shared memory it asks for (rt.h)
+    funcSetAttribute=lambda function_ptr, attribute, value: None,
     ctxGetCurrent=lambda: 1)
 
 

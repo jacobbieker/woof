@@ -608,6 +608,34 @@ column itself runs only in a strict `GPUWM_WRF_EXACT=1` process, where the
 correct-mode keys default off, so its block takes effect there only when the
 key is set `true` by hand; a default `wrf_39_noaa` run uses the aerosol units.
 
+**Correction: `thompson_warm_rime_to_rain` (on in correct mode, finding FQ26).**
+WRF 4.7.1's Thompson lets snow and graupel collect cloud water at every
+temperature (`prs_scw`, `prg_gcw`, `module_mp_thompson.F:2403-2439`). At or
+above 0 C the collected water stays liquid, but it is booked as snow and
+graupel mass, and the temperature tendency's warm branch (:3176-3180) has no
+riming term, so no freezing heat is released. The same snow and graupel then
+melt (`prr_sml`, `prr_gml`) with Lf cooling for their whole mass, and the
+melting layer is cooled by Lf times the collected water with nothing to
+balance it. WRF's own branch for long steps (:2836-2844, `dt > 120 s`,
+credited to B.-E. Nygaard) moves `prs_scw + prg_gcw` into `prr_rcw`, the
+cloud water rain collects, with no heat: the liquid water stays liquid. With
+the correction on, that branch runs at every `dt`. The melt boost from the
+collected water's warmth (`4218*(twet - T_0)*prs_scw`, :2787) is formed
+before the move and is kept, as in WRF's long-step branch. In the hail-aware
+scheme (`mp_physics = 38`) the graupel volume `pbg_gcw` that went with the
+rime (set where `twet < T_0 <= temp`) is dropped as well, since no rime mass
+remains. Per domain, read only where `mp_physics = 8`, `28` or `38` (every
+`thompson_version`), and compiled in by a define in every unit that holds the
+branch (`thompson.cu`'s warm network, `thompson_classic.cu`, the generated
+`wrf_44` column, `thompson_fork.cu`, and `thompson_aerosol_warm.cu` with its
+shared header), so exact mode runs WRF's program unchanged
+(`tests/test_thompson_warm_rime_to_rain.py`). RCON (`mp_physics = 29`)
+carries the same branch and is not corrected, and the regional adjoint's
+Thompson is compiled without the define (exact-mode arithmetic), as for FQ5.
+The hex MPAS v8.4.2 suite route carries the same correction under the same id
+(`mp_thompson`, `mp_thompson_aerosols`; MPAS `module_mp_thompson.F:2558`),
+skipped with `--physics-correct-skip FQ26`.
+
 ### Ferrier-Aligo with advected rime (`mp_physics = 15`)
 
 Option 15 transports total ice and `QRIMEF`, the ice mass multiplied by
@@ -4103,13 +4131,50 @@ on the same RTX 4090. Live check/AFWA-reflectivity means are 0.021867/0.025579 m
 with no independent weather-skill claim.
 
 Radar/VIL/visibility require native QR/QS/QG carriers. Visibility with active
-chemistry is refused because the five-bin dust coupling is not wired. Severe,
-icing, cloud, turbulence and buoyancy packages remain explicitly refused;
-their production algorithms are incomplete. Native cloud ceiling also reads
-undefined `ceil_min`, and native turbulence reads undefined `terrain_dx/dy`.
-The public source, strict replay tools, exact commands, figures, remaining gaps
+chemistry is refused because the five-bin dust coupling is not wired. The
+cloud package remains explicitly refused: native cloud ceiling reads undefined
+`ceil_min`. The public source, strict replay tools, exact commands, figures, remaining gaps
 and qualification limits are in `tools/diag_wrf471_oracle/README.md` and the
 lane report. No substitute diagnostic is selected under an unfinished option.
+
+### AFWA turbulence
+
+`afwa_turb_opt = 1` (opt-in, off by default; it needs `afwa_diag_opt`, which
+any AFWA sub-option switches on as native WRF does) runs WRF 4.8.1
+`turbulence_diagnostics` (phys/module_diag_afwa.F, with CATTurbulence,
+lin_interp and the LLT_* routines of phys/module_diag_functions.F; the text is
+the same in 4.7.1). It writes the Knapp-Ellrod clear-air index `AFWA_TURB` on
+WRF's seven AGL layers (`num_turb_layers`, bottoms 1500, 3000, 4600, 6100,
+7600, 9100, 10700 m and tops 3000 ... 12700 m, written as `AFWA_TLYRBOT` and
+`AFWA_TLYRTOP`), and the 0-1500 m low-level index `AFWA_LLTURB` with its light,
+moderate and severe probabilities (`AFWA_LLTURBLGT/MDT/SVR`). The kernel is
+`woof/core/kernels/afwa_turbulence.cu`, one column per thread on CUDA, Metal and
+the host. It is compiled without contraction or flush-to-zero and with IEEE
+division, and it uses glibc's `sinf`.
+`tests/test_afwa_turbulence_wrf481.py` grades it word for word against the
+byte-unmodified Fortran, built by `tools/afwa_turb_wrf481_oracle`, on 48
+synthetic columns.
+
+The inputs are the ones WRF's driver hands over: the start-of-step mass-point
+winds and temperature, total pressure, and the mid-level heights less the
+terrain. The deformation tensors `defor11/22/12` are WRF's
+`cal_deform_and_div` words of the step's first RK stage. woof recomputes them
+on output steps with the same `wrf_smag_deform` kernel that diff_opt 1 and 2
+mixing use. WRF computes them only for diff_opt 1 and 2; with any other
+diff_opt they are WRF's never-written zeros, and the clear-air index is then 0.
+
+WRF passes `terrain_dx` and `terrain_dy` to `LLT_MountainWave`, but nothing
+declares or sets them: they are implicit REAL locals, so native WRF reads
+undefined stack words. woof passes 0 in both modes, which is what an oracle
+built with `-finit-local-zero` computes, so the mountain-wave term is 0. This
+is a named definition, not a correction finding. Exact mode is word-exact with
+that zero-initialised Fortran. A terrain-slope substitute would be a
+correct-mode change and is not made.
+
+On the hex route (`config_afwa_turb_opt`, woof.hex.mpasdiag.afwa_diag_v842) the
+same kernel runs on the mesh columns. There the deformation is a WOOF
+definition: Green-Gauss over each cell's edges on the cell-centre
+reconstructed winds. A multi-rank mesh is refused.
 
 Precipitation type carries a quirk correction (finding FQ18,
 `afwa_ptype_cloud_top_intent`, on in correct mode, off in exact mode). WRF
@@ -4119,10 +4184,11 @@ weaker than `.and.`, so this reads `(rh > 80 .and. saturation) .eqv. .false.`
 and re-takes the cloud top at every level that is not both moist and already
 saturated, dry levels included. The CUDA kernel (`afwa_ptype` in
 `woof/core/kernels/afwa_diagnostics.cu`, shared by both routes) takes a
-`cloud_top_intent` argument: 0 is WRF's literal reading (exact mode, and the
-hex route), 1 is the evident intent, `rh > 80 && !saturation`, which the WRF
-route passes in correct mode. Columns with a dry gap between two moist layers
-can get another precipitation type; `tests/test_afwa_ptype_wrf471_literal.py`
+`cloud_top_intent` argument: 0 is WRF's literal reading (exact mode on both
+routes), 1 is the evident intent, `rh > 80 && !saturation`, which both routes
+pass in correct mode. Columns with a dry gap between two moist layers
+can get another precipitation type; a column with no level above 80% RH keeps
+WRF's literal cloud top; `tests/test_afwa_ptype_wrf471_literal.py`
 pins both readings against a transcription of the Fortran.
 
 On the hex MPAS v8.4.2 suite route, `&diagnostics config_afwa_*_opt` runs the

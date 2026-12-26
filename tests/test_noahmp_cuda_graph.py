@@ -28,7 +28,7 @@ import threading
 
 import numpy as np
 import pytest
-from conftest import requires_gpu
+from conftest import requires_gpu, requires_graphs
 
 cp = pytest.importorskip("cupy")
 
@@ -106,6 +106,7 @@ def _run(monkeypatch, *, graph, steps=_STEPS):
 
 
 @requires_gpu
+@requires_graphs
 def test_an_adaptive_step_replays_one_graph_bitwise(monkeypatch):
     """Eight calls at eight steps: one entry, one capture, the eager slab's bits."""
     eager = _run(monkeypatch, graph=False)
@@ -163,6 +164,7 @@ def test_the_preflight_prices_the_graph_pool_where_the_graph_can_run(monkeypatch
 
 
 @requires_gpu
+@requires_graphs
 def test_the_graph_is_the_default_and_zero_turns_it_off(monkeypatch):
     """Unset, the switch takes the graph (one entry, one capture, the eager
     bits); ``WOOF_NOAHMP_CUDA_GRAPH=0`` builds no entry at all."""
@@ -179,6 +181,7 @@ def test_the_graph_is_the_default_and_zero_turns_it_off(monkeypatch):
 
 
 @requires_gpu
+@requires_graphs
 def test_glacier_columns_beside_the_graph_keep_the_eager_bits(monkeypatch):
     """Glacier columns run eagerly beside the replayed land graph, at each call's dt.
 
@@ -207,6 +210,7 @@ def test_glacier_columns_beside_the_graph_keep_the_eager_bits(monkeypatch):
 
 
 @requires_gpu
+@requires_graphs
 def test_a_glacier_column_that_appears_after_the_capture_is_solved(monkeypatch):
     """A cell turns from sea ice to glacier after the graph was captured.
 
@@ -245,6 +249,7 @@ def test_a_glacier_column_that_appears_after_the_capture_is_solved(monkeypatch):
 
 
 @requires_gpu
+@requires_graphs
 def test_a_layout_at_new_addresses_replays_the_same_graph(monkeypatch):
     """The surface layout is rebuilt every call; where it lands must not matter.
 
@@ -274,6 +279,7 @@ def test_a_layout_at_new_addresses_replays_the_same_graph(monkeypatch):
 
 
 @requires_gpu
+@requires_graphs
 def test_the_graph_identity_can_see_a_stale_step(monkeypatch):
     """Freeze the staged step at its capture value; the slab must move.
 
@@ -301,6 +307,7 @@ def test_the_graph_identity_can_see_a_stale_step(monkeypatch):
 
 
 @requires_gpu
+@requires_graphs
 def test_the_write_back_reads_a_device_step_as_its_host_step(monkeypatch):
     """The fused write-back with ``dt`` on the device against ``dt`` as an argument."""
     import woof.core.noahmp_runtime as runtime
@@ -345,6 +352,7 @@ def test_the_write_back_reads_a_device_step_as_its_host_step(monkeypatch):
 
 
 @requires_gpu
+@requires_graphs
 def test_a_replaced_entry_gives_its_pool_back(monkeypatch):
     """Rebuild the entry on every call; no replaced pool may keep card memory."""
     import woof.core.noahmp_runtime as runtime
@@ -363,6 +371,7 @@ def test_a_replaced_entry_gives_its_pool_back(monkeypatch):
 
 
 @requires_gpu
+@requires_graphs
 def test_two_ledgers_on_one_card_keep_a_graph_each(monkeypatch):
     """Two domains stepped in turn, each in its own step scope: a capture each.
 
@@ -387,6 +396,7 @@ def test_two_ledgers_on_one_card_keep_a_graph_each(monkeypatch):
 
 
 @requires_gpu
+@requires_graphs
 def test_two_rank_threads_build_under_the_lock_and_replay_without_it(monkeypatch):
     """Two threads on one card, each on its own non-blocking stream as a rank is.
 
@@ -444,6 +454,7 @@ def test_two_rank_threads_build_under_the_lock_and_replay_without_it(monkeypatch
 
 
 @requires_gpu
+@requires_graphs
 def test_another_threads_default_stream_work_does_not_break_the_capture(monkeypatch):
     """A one-card forecast captures on a stream of its own; a helper thread's
     default-stream copies during that capture must neither fail nor spoil it.
@@ -503,6 +514,7 @@ def _refuse_while_capturing(monkeypatch, times):
 
 
 @requires_gpu
+@requires_graphs
 def test_a_refused_capture_runs_the_step_eagerly_and_captures_later(monkeypatch):
     """One refused capture: the call still advances the land, the next call captures."""
     eager = _run(monkeypatch, graph=False)
@@ -517,6 +529,7 @@ def test_a_refused_capture_runs_the_step_eagerly_and_captures_later(monkeypatch)
 
 
 @requires_gpu
+@requires_graphs
 def test_a_capture_refused_every_time_stops_trying(monkeypatch, capsys):
     """Refused on every attempt: three tries, then the domain runs without the graph."""
     import woof.core.noahmp_runtime as runtime
@@ -551,6 +564,7 @@ def _run_with_fault(monkeypatch, *, graph, fault):
 
 
 @requires_gpu
+@requires_graphs
 @pytest.mark.parametrize("fault", ["smois_negative", "swdown_huge"])
 def test_a_replayed_step_raises_the_eager_health_refusal(monkeypatch, fault):
     """A land column made unphysical after the capture: the replayed graph stops the step with
@@ -569,6 +583,7 @@ def test_a_replayed_step_raises_the_eager_health_refusal(monkeypatch, fault):
 
 
 @requires_gpu
+@requires_graphs
 def test_a_grid_wider_than_one_eager_chunk_takes_the_graph_in_one_chunk(monkeypatch):
     """The graph's bound is its own (GRAPH_COLUMN_LIMIT), not the eager launch bound: with the
     eager slab cut into 7-column launches, the test grid's 20 land columns (24 grid columns, the
@@ -591,6 +606,7 @@ def test_a_grid_wider_than_one_eager_chunk_takes_the_graph_in_one_chunk(monkeypa
 
 
 @requires_gpu
+@requires_graphs
 @pytest.mark.parametrize("nx, ny", [(200, 160), (400, 283)])
 def test_the_graph_pool_stays_inside_its_price(monkeypatch, nx, ny):
     """The private pool a grid's graph keeps after its capture is within the preflight's
@@ -615,6 +631,7 @@ def test_the_graph_pool_stays_inside_its_price(monkeypatch, nx, ny):
 
 
 @requires_gpu
+@requires_graphs
 def test_any_other_error_in_the_body_still_stops_the_step(monkeypatch):
     """Only CUDA's capture refusals are retried; a real failure propagates."""
     import woof.core.noahmp_slab_libm as slab_libm

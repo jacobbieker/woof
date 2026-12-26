@@ -220,6 +220,49 @@ def prepare_native_layout(layout) -> None:
                 if group:
                     layout.indices[pool, group + '_start'] = -1
                     layout.indices[pool, group + '_end'] = -1
+    refusal = chemistry_count_refusal(layout)
+    if refusal is not None:
+        raise ValueError(refusal)
+
+
+def chemistry_count_refusal(layout) -> str | None:
+    """The refusal for a run whose ``num_chem`` is not the number of chemistry scalars its packages allocate.
+
+    The fork sizes its chemistry work arrays by the namelist's ``num_chem`` (mpas_atmphys_driver_smoke.F:161-169,
+    ``chem_p(ims:ime,kms:kme,jms:jme,1:num_chem)``) and points ``chem`` at the Registry's chemistry rows
+    (``scalars(chemistry_start:chemistry_end,:,:)``, :514-520), while each species index comes from the Registry
+    (``p_smoke_fine = index_smoke_fine - chemistry_start + 1``).  Chemistry is on with config_smoke_scheme = 'on',
+    config_dust_scheme = 'on' or config_anthro_scheme not 'off' (framework_init_rrfs.physics_run_init, the fork's
+    do_chemistry).  With ``num_chem`` below the species count the fork writes past ``chem_p``; above it, it reads
+    and writes past the chemistry rows of ``scalars``.  Neither has a defined result, and the device port binds
+    the same extents.  THE BREAKAGE THIS PREVENTS (RRFSx 44c0849 + SMOKE 5d2c71e2, smoke and dust on, num_chem
+    left at its Registry default 0, 1,057-cell 12 km case, gfortran 15.2 native build): module_add_emiss_burn.F90:78
+    wrote chem(:,:,:,1) past an upper bound of 0 and the native run aborted on a corrupted heap at step 3.
+    """
+    configs = layout.configs
+    chemistry = (str(configs.get('config_smoke_scheme', 'off')).strip() == 'on'
+                 or str(configs.get('config_dust_scheme', 'off')).strip() == 'on'
+                 or str(configs.get('config_anthro_scheme', 'off')).strip() != 'off')
+    if not chemistry:
+        return None
+    start = int(layout.indices.get(('state', 'chemistry_start'), -1))
+    end = int(layout.indices.get(('state', 'chemistry_end'), -1))
+    species = end - start + 1 if start > 0 and end >= start else 0
+    num_chem = int(configs.get('num_chem', 0))
+    if num_chem == species:
+        return None
+    on = ', '.join(f"{key} = '{str(configs.get(key, 'off')).strip()}'"
+                   for key in ('config_smoke_scheme', 'config_dust_scheme', 'config_anthro_scheme')
+                   if str(configs.get(key, 'off')).strip() != 'off')
+    cause = ('the fork writes species past its chemistry arrays (with num_chem = 0, module_add_emiss_burn.F90:78 '
+             'writes chem(:,:,:,1) past an upper bound of 0: the native run corrupts its heap and aborts)'
+             if num_chem < species else
+             "the fork reads and writes past the Registry's chemistry rows of scalars "
+             '(mpas_atmphys_driver_smoke.F:514-520,925-930)')
+    return (f'&chemistry num_chem = {num_chem} with {on}: this run allocates {species} chemistry scalar'
+            f"{'' if species == 1 else 's'} (smoke_fine with smoke, dust_fine and dust_coarse with dust, unspc_fine "
+            f'with anthropogenic aerosol) and the fork sizes its chemistry arrays by num_chem, so {cause}; '
+            f'such a run has no defined result. Set num_chem = {species} in &chemistry')
 
 
 def _condition(options: Mapping[str, Any], row: Mapping[str, Any]) -> bool:
@@ -2927,7 +2970,8 @@ class ResidentDriverPreparation:
 
     def run(self):
         from ...turbo_controls import fwd_speed_enabled as _fwd_prep_g
-        if not _fwd_prep_g():
+        from woof.hip_backend import supports_graphs
+        if not _fwd_prep_g() or not supports_graphs():
             self._run_eager()
             return
         g = getattr(self, '_prep_graph', None)
@@ -3341,7 +3385,8 @@ class ResidentDriverTendencies:
             self._run_core_eager()
             return self.result
         from ...turbo_controls import fwd_speed_enabled as _fwd_tend_g
-        if not _fwd_tend_g():
+        from woof.hip_backend import supports_graphs
+        if not _fwd_tend_g() or not supports_graphs():
             self._run_core_eager()
             return self.result
         self._sync_table_if_rebound()

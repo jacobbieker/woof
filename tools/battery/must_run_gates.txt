@@ -269,6 +269,7 @@ tests/test_cumulus_rain_number.py  needs CuPy and a CUDA device (it seeds the fe
 tests/test_nudging_gpu.py  needs WOOF_DOWNSCALE_GPU_TEST=1 inside a GPU pool lease: it runs the captured nudging operator on a CUDA device, which no hosted leg has (6aed31a31).
 tests/test_nudging_forecast_gpu.py  needs WOOF_DOWNSCALE_GPU_TEST=1 inside a GPU pool lease: it checks WRF's nudging masks and cadence on a CUDA device, which no hosted leg has (6aed31a31).
 tests/test_host_backend.py  needs a host C++ compiler (clang++, g++ or c++) on PATH to build the host backend's kernels; every hosted leg has one, so it runs there (029d11853).
+tests/test_host_records_no_graph.py  needs a host C++ compiler (clang++, g++ or c++) on PATH to build the host backend's kernels; every hosted leg has one, so it runs there.
 # Module-level skips added on the 2.9.12 / 3.0.0 line without an entry here
 # (declared by the 3.0.0 fix batch, each with the commit that added it).
 tests/test_boulac_wrf461_parity.py  needs GPUWM_WRF_EXACT=1 set before import and a CUDA device: its bitwise WRF 4.6.1 BouLac replay runs only under the opt-in strict arithmetic, which a default process never installs; the strict GPU leg runs it (1cb151eeb60).
@@ -368,6 +369,7 @@ tests/test_metal_facade_fast_matmul.py  needs the mlx package (an Apple-silicon 
 tests/test_metal_facade_fast_sort.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (#1187).
 tests/test_metal_facade_fast_transcendentals.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (#1187).
 tests/test_metal_facade_index_glue.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (#1187).
+tests/test_metal_facade_integer_math.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can.
 tests/test_hex_var_h5c_jhex.py  needs WOOF_MPASJEDI_H5C_DATA (the H5c J-hex MPAS-JEDI lane dumps, which no checkout carries); the mac and pb ran it with the dumps for the change that added it.
 tests/test_rda_contract.py  needs the recast-woof-rda/ source directory, which a checkout without that package does not carry; a leg whose checkout has it runs the contract guard (#1173).
 tests/test_hex_var_h3_bump.py  needs the bump opt-in (WOOF_ENABLE_BUMP=1 and the CeCILL-C source under optional/bump, which no default build or wheel carries); its MPAS-JEDI parity gates also need WOOF_MPASJEDI_H3_DATA (tools/mpasjedi_oracle/dump_h3.sh; pb: /mnt/NVME1/woof-work/mpasjedi/dumps/h3 plus the ctest Data files). The mac and pb ran it with both for the change that added it; tests/test_hex_var_h3.py covers DRPCG, GMRESR, the HexB chain and the door without it.

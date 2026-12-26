@@ -4659,6 +4659,9 @@ def _replay_acoustic_graph(state, stage, nsub, acoustic, emdiv, sumflux):
     from woof.core import launch_observer
     if launch_observer.OBSERVER is not None:
         return False
+    from woof.hip_backend import supports_graphs
+    if not supports_graphs():
+        return False
     stream = cp.cuda.get_current_stream()
     if stream.ptr and stream.is_capturing():
         return False
@@ -6951,7 +6954,7 @@ def nonfinite_field_survey(state, *, carriers=NONFINITE_SURVEY_CARRIERS) -> dict
         if getattr(array, "size", 0) == 0 or array.ndim == 0:
             continue
         surveyed.append(name)
-        xp = cp.get_array_module(array)
+        xp = np if cp is None else cp.get_array_module(array)   # host arrays where the install has no device module
         bad = xp.logical_not(xp.isfinite(array))
         count = int(bad.sum())
         if not count:

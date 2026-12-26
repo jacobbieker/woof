@@ -26,7 +26,8 @@ JAN2012 = [np.nan, np.nan, np.nan, 2693.35, 265.57, 8.39]
 
 
 def _cfg(**overrides):
-    values = dict(nx=6, ny=4, nz=5, dx=3000.0, dy=3000.0, ztop=20000.0, dt=20.0, run_seconds=3600.0)
+    values = dict(nx=6, ny=4, nz=5, dx=3000.0, dy=3000.0, ztop=20000.0, dt=20.0, run_seconds=3600.0,
+                  chem_conv_tr=0)
     values.update(overrides)
     return RunConfig(**values)
 

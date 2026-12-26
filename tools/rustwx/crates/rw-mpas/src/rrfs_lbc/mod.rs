@@ -121,6 +121,12 @@ pub struct LbcConfig {
     /// are built the way the init is.
     #[serde(default="crate::rrfs_init::job::physics_mode_default",deserialize_with="crate::rrfs_init::job::physics_mode")]
     pub physics_mode: crate::lbc::PhysicsMode,
+    /// Where smoke and dust come from; see [`scalars::AerosolInputs`].
+    #[serde(default)]
+    pub aerosol_inputs: scalars::AerosolInputs,
+    /// `config_anthro_scheme` on: with `gefs-aerosols`, UNSF becomes lbc_unspc_fine.
+    #[serde(default)]
+    pub anthro: bool,
 }
 fn climatology_default() -> bool { true }
 fn absent_numbers_default()->scalars::AbsentNumbers {scalars::AbsentNumbers::FromMass}
@@ -304,7 +310,7 @@ fn build_lbc_inner(cfg: &LbcConfig) -> MpasResult<LbcReceipt> {
     let mut aerosol_cache=None;
     let mut first_guess_cache=None;
     let inventory_started=std::time::Instant::now();
-    let levels=stream::independent_levels(&cfg.intervals)?;
+    let levels=stream::independent_levels(&cfg.intervals,cfg.aerosol_inputs)?;
     eprintln!("[case9] boundary inventory: {:.3} s (ends {:.1})",inventory_started.elapsed().as_secs_f64(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs_f64());
     let jobs=if levels.is_some() {stream::workers(cfg,mesh.n_cells,mesh.n_edges,metrics.n_vert_levels,levels.as_ref().unwrap().scalar_species)} else {1};
     eprintln!("[case9] boundary workers={jobs}, shared interpolation threads={}, memory budget {:.1} GB, independent={}",
@@ -452,7 +458,16 @@ fn build_one_time(
         projection::rotate_velocities(header,&mesh.lat_edge,&mesh.lon_edge,&mut fg.u,&mut fg.v)?;
     }
     clock.mark("pressure branch, rotation");
+    if cfg.aerosol_inputs==scalars::AerosolInputs::GefsAerosols {
+        scalars::combine_gefs_aerosols(&mut fg.scalars,n_cells,nfg,cfg.smoke,cfg.dust)?;
+    }
     let mut scalar_state=scalars::interpolate(&fg.scalars,&fg.vert_level,&fg.z,&metrics.zgrid,true,cfg.smoke,cfg.dust)?;
+    // 85a3243e cases.F:8856-9175: lbc_unspc_fine, with config_anthro_scheme on.
+    let unspc_fine=if cfg.anthro && cfg.aerosol_inputs==scalars::AerosolInputs::GefsAerosols {
+        let mut field=vec![0.;n_cells*metrics.n_vert_levels];
+        scalars::interpolate_species(&fg.scalars[scalars::UNSF],&mut field,&fg.vert_level,&fg.z,&metrics.zgrid,true,true)?;
+        Some(field)
+    } else {None};
     clock.mark("scalar vertical interpolation");
     // RRFSx/MPAS-Model src/core_init_atmosphere/mpas_init_atm_cases.F:8717-8727
     // at 1d6e370e. The surface pressure log sentinel mutates the retained
@@ -939,6 +954,7 @@ fn build_one_time(
     }
     if cfg.smoke {extra.insert("lbc_smoke_fine".into(),scalar_state[12].as_slice());}
     if cfg.dust {extra.insert("lbc_dust_fine".into(),scalar_state[13].as_slice());extra.insert("lbc_dust_coarse".into(),scalar_state[14].as_slice());}
+    if let Some(values)=unspc_fine.as_ref() {extra.insert("lbc_unspc_fine".into(),values.as_slice());}
     let fields = emit::LbcFields {
         qv: &lbc_qv,
         extra,
@@ -986,7 +1002,7 @@ fn horizontal_pass(
     let nfg_cap = cfg.n_fg_levels;
 
     let mut fg = previous.unwrap_or_else(|| FgLbc {
-        scalars:(0..scalars::COUNT).map(|_| Vec::new()).collect(),
+        scalars:(0..scalars::INPUT_COUNT).map(|_| Vec::new()).collect(),
         vert_level: Vec::new(),
         t: zero_columns(n_cells, nfg_cap),
         rh: zero_columns(n_cells, nfg_cap),
@@ -1015,7 +1031,7 @@ fn horizontal_pass(
 
     for (s, _iproj) in slabs {
         receipt.met_records_read += 1;
-        if !LBC_MET_FIELDS.contains(&s.field.as_str()) && scalars::input_index(&s.field).is_none() {
+        if !LBC_MET_FIELDS.contains(&s.field.as_str()) && scalars::input_index_for(&s.field,cfg.aerosol_inputs).is_none() {
             if !receipt.met_records_ignored.contains(&s.field) {
                 receipt.met_records_ignored.push(s.field.clone());
             }
@@ -1087,7 +1103,7 @@ fn horizontal_pass(
                 scatter_level(&mut fg.p, level_index, &values);
             }
             "SOILHGT" => fg.soilz.copy_from_slice(&values),
-            other => {let i=scalars::input_index(other).expect("scalar passed field filter");
+            other => {let i=scalars::input_index_for(other,cfg.aerosol_inputs).expect("scalar passed field filter");
                 if fg.scalars[i].is_empty() {fg.scalars[i]=zero_columns(n_cells,nfg_cap);}
                 scatter_level(&mut fg.scalars[i], level_index, &values);},
         }

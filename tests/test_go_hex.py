@@ -7,6 +7,7 @@ yet.  The end-to-end run is tests/test_go_hex_smoke.py (a declared must-run gate
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -258,13 +259,13 @@ def test_output_format_table_rides_to_the_forecast_door(tmp_path):
     (dict(shared="[shared]\nchem_opt = 300\n"), "P4"),
     (dict(shared='[shared]\nchem_sets = ["gocart_simple"]\n'), "6.2"),
     (dict(shared="[shared]\neta_levels = [1.0, 0.5, 0.0]\n"), "vertical_spec"),
-    (dict(domain_extra="time_step = 60"), "4.1"),
+    (dict(domain_extra="time_step = 60"), "use_adaptive_time_step = true runs WRF's adaptive step"),
     (dict(domain_extra="partial_nest = 1"), "5.6"),
-    (dict(shared="[shared]\nspp_pbl = 1\n"), "5.4"),
+    (dict(shared="[shared]\nspp_pbl = 2\n"), "WRF's spp_pbl is 0 or 1"),
     (dict(shared="[shared]\nkm_opt = 4\n"), r"\[shared\] km_opt: it has no hex mapping"),
     (dict(tail="\n[ensemble]\nmembers = 3\n"), "3.3"),
-    (dict(tail="\n[nudging]\ngrid = true\n"), "5.1"),
-    (dict(tail="\n[wrf_hydro]\nenabled = true\n"), "P7"),
+    (dict(tail="\n[nudging]\ngrid = true\n"), r"\[nudging\]: .*grid"),
+    (dict(tail="\n[wrf_hydro]\nenabled = true\n"), r"unknown \[wrf_hydro\] key"),
     (dict(tail="\n[simulated_radar]\nenabled = true\n"), "2.7"),
     (dict(tail="\n[tiles]\nmode = \"auto\"\n"), "N/A on the mesh"),
     (dict(tail='\n[output]\nfields = ["T2"]\n'), r"\[output\] fields"),
@@ -288,7 +289,7 @@ def test_every_refusal_is_named_at_once(tmp_path):
     (("--restart", "x"), "3.2"),
     (("--members", "3"), "3.3"),
     (("--storm-nests", "2"), "A.9"),
-    (("--nudging", "grid"), "5.1"),
+    (("--hydro", "on"), "NextGen hydro has no hex coupling"),
     (("--grib2",), "2.8"),
     (("--products", "maps"), "other than 'none'"),
     (("--tiles", "auto"), "A.17"),
@@ -451,3 +452,164 @@ def test_observation_nudging_off_adds_nothing(tmp_path):
     value = go_hex.plan(_args(str(config)))
     assert "obs_nudging" not in value
     assert not any("obs-nudging" in part for part in value["regional_argv"])
+
+
+# ---------------------------------------------------------------------------
+# the forecast door's opt-ins: nudging, WRF-Hydro, adaptive step, w_damping, inflow perturbation, SPP
+# ---------------------------------------------------------------------------
+def _door_flags(argv):
+    """The --forecast-arg values of a regional command, parsed by the forecast door's own parser."""
+    import argparse
+
+    from woof.hex.forecast_door import add_forecast_arguments
+    flags = [item.split("=", 1)[1] for item in argv if item.startswith("--forecast-arg=")]
+    parser = argparse.ArgumentParser()
+    add_forecast_arguments(parser)
+    return flags, parser.parse_known_args(flags)[0]
+
+
+def test_dynamics_opt_ins_ride_to_the_forecast_door(tmp_path):
+    config = _write(tmp_path, domain_extra="w_damping = 1\nw_crit_cfl = 1.5\ninflow_perturbation = true",
+                    shared="[shared]\ninflow_perturbation_seed = 3\ninflow_perturbation_faces = \"inflow\"\n"
+                           "use_adaptive_time_step = true\ntarget_cfl = 1.0\nmax_step_increase_pct = 4\n"
+                           "starting_time_step = 60\nmax_time_step = 100\nmax_time_step_den = 3\n"
+                           "min_time_step = -1\nstep_to_output_time = true\n")
+    value = go_hex.plan(_args(str(config)))
+    flags, door = _door_flags(value["regional_argv"])
+    assert flags == ["--w-damping", "--w-crit-cfl=1.5", "--inflow-perturbation", "--inflow-perturbation-seed=3",
+                     "--inflow-perturbation-faces=inflow", "--adaptive-timestep=on", "--adaptive-target-cfl=1.0",
+                     "--adaptive-max-increase-pct=4", "--adaptive-starting-dt=60", "--adaptive-max-dt=100/3"]
+    assert door.w_damping and door.w_crit_cfl == 1.5
+    assert door.inflow_perturbation and door.inflow_perturbation_seed == 3
+    assert door.adaptive_timestep == "on" and door.adaptive_max_dt == "100/3"
+    from woof.hex import adaptive_dt
+    assert adaptive_dt.forwarded_arguments(door)[:2] == ["--adaptive-timestep", "on"]
+    assert adaptive_dt.quantise(door.adaptive_starting_dt) == 60
+    # The default run's command is unchanged (test_dry_run_plan_golden) and off-valued keys add nothing.
+    (tmp_path / "off").mkdir()
+    off = go_hex.plan(_args(str(_write(tmp_path / "off", domain_extra="w_damping = 0\ninflow_perturbation = false",
+                                       shared="[shared]\nuse_adaptive_time_step = false\ntarget_cfl = 1.2\n"
+                                              "spp_pbl = 0\n"))))
+    assert not any(item.startswith("--forecast-arg") for item in off["regional_argv"])
+
+
+@pytest.mark.parametrize("edit, words", [
+    # the forecast door's own words (woof.hex.forecast_door, woof.hex.adaptive_dt)
+    (dict(domain_extra="w_crit_cfl = 1.5"), "--w-crit-cfl is read only with --w-damping"),
+    (dict(domain_extra="w_damping = 1\nw_crit_cfl = -1.0"), "--w-crit-cfl -1.0 must be finite and positive"),
+    (dict(domain_extra="inflow_perturbation = true\ninflow_perturbation_faces = \"sideways\""),
+     "--inflow-perturbation-faces 'sideways' must be inflow or outflow"),
+    (dict(domain_extra="inflow_perturbation_seed = 4"), "--inflow-perturbation-seed is read only with"),
+    (dict(domain_extra="use_adaptive_time_step = true\nobs_nudge_opt = 1"),
+     "--adaptive-timestep with --obs-nudging"),
+    (dict(domain_extra="use_adaptive_time_step = true", tail="\n[nudging]\nmode = \"grid\"\nguv = 3e-4\n"
+                                                           "gfdda_interval_m = 60.0\n"),
+     "--adaptive-timestep with --nudging"),
+    (dict(domain_extra="use_adaptive_time_step = true", tail='\n[wrf_hydro]\nnamelist = "hydro.namelist"\n'),
+     "--adaptive-timestep with --wrf-hydro"),
+    # go's own reading of WRF's keys
+    (dict(domain_extra="w_damping = 2"), "WRF's w_damping is 0 or 1"),
+    (dict(domain_extra="target_cfl = 0.9"), "read only with use_adaptive_time_step = true"),
+    (dict(domain_extra="use_adaptive_time_step = true\nstep_to_output_time = false"), "always lands"),
+    (dict(domain_extra="use_adaptive_time_step = true\nstarting_time_step = 0"), "a step is a positive"),
+    (dict(domain_extra="w_damping = 1", shared="[shared]\nw_damping = 0\n"), "w_damping is 0 in"),
+])
+def test_dynamics_opt_ins_are_refused_in_the_doors_words(tmp_path, edit, words):
+    with pytest.raises(go_hex.HexGoRefusal, match=re.escape(words)):
+        go_hex.plan(_args(str(_write(tmp_path, **edit))))
+
+
+def test_spp_pbl_rides_to_the_mpas_suite_route_as_its_spp_group(tmp_path, monkeypatch):
+    config = _write(tmp_path, shared="[shared]\nspp_pbl = 1\n")
+    value = go_hex.plan(_args(str(config)))
+    namelist = Path(value["work_dir"]) / "go-diagnostics.namelist"
+    assert f"--forecast-arg=--physics-namelist={namelist}" in value["regional_argv"]
+    from woof.hex.config import parse_fortran_namelist
+    from woof.hex.mpasphys import spp_v842
+    groups = parse_fortran_namelist(value["diagnostics_namelist"])
+    assert set(groups) == {"spp"}
+    assert spp_v842.resolve(groups) == spp_v842.SppOptions(("pbl",))
+    # &spp alone names no physics: the region keeps its default MPAS suite.
+    from woof.hex import physics_default
+    from woof.hex import cli as hex_cli
+    monkeypatch.setattr(hex_cli, "main", lambda argv: 0)
+    assert go_hex.launch(_args(str(config))) == 0
+    assert not physics_default.names_physics([f"--physics-namelist={namelist}"])
+    # With the severe-weather diagnostics, one namelist carries both groups.
+    (tmp_path / "both").mkdir()
+    both = go_hex.plan(_args(str(_write(tmp_path / "both", domain_extra="spp_pbl = 1\nlightning_option = 1"))))
+    assert set(parse_fortran_namelist(both["diagnostics_namelist"])) == {"diagnostics", "spp"}
+
+
+def test_spp_with_physics_selectors_takes_the_column_route(tmp_path):
+    config = _write(tmp_path, shared="[shared]\nbl_pbl_physics = 5\nsf_sfclay_physics = 5\nspp_pbl = 1\n")
+    argv = go_hex.plan(_args(str(config)))["regional_argv"]
+    assert "--forecast-arg=--physics=spp_pbl=1" in argv
+    assert not any("physics-namelist" in item for item in argv)
+
+
+def test_spp_the_mpas_suite_route_cannot_take_is_refused_in_its_words(tmp_path):
+    with pytest.raises(go_hex.HexGoRefusal, match="carry no SPP consumer"):
+        go_hex.plan(_args(str(_write(tmp_path, shared="[shared]\nspp_conv = 1\n"))))
+
+
+NUDGING = '\n[nudging]\nmode = "grid"\nguv = 3e-4\ngt = 3e-4\ngq = 1e-5\ngfdda_interval_m = 60.0\n'
+
+
+def test_nudging_table_rides_to_the_forecast_door(tmp_path, monkeypatch):
+    from woof.hex import nudging
+    config = _write(tmp_path, tail=NUDGING)
+    value = go_hex.plan(_args(str(config)))
+    table = Path(value["work_dir"]) / "go-nudging.toml"
+    assert f"--forecast-arg=--nudging={table}" in value["regional_argv"]
+    assert not any("nudging-analysis" in item for item in value["regional_argv"])
+    from woof.hex import cli as hex_cli
+    monkeypatch.setattr(hex_cli, "main", lambda argv: 0)
+    assert go_hex.launch(_args(str(config))) == 0
+    controls = nudging.load_config(table)
+    assert (controls.mode, controls.convention, controls.guv, controls.gq, controls.gfdda_interval_m) == (
+        "grid", "wrf", 3e-4, 1e-5, 60.0)
+    # go's --nudging switch, as on the WRF engine: off drops the table, spectral switches its mode.
+    assert "nudging" not in go_hex.plan(_args(str(config), "--nudging", "off"))
+    spectral = go_hex.plan(_args(str(config), "--nudging", "spectral"))
+    (tmp_path / "s.toml").write_text(spectral["nudging"])
+    assert nudging.load_config(tmp_path / "s.toml").mode == "spectral"
+    # [spectral_nudging] is the legacy alias; a disabled table is off.
+    (tmp_path / "alias").mkdir()
+    alias = go_hex.plan(_args(str(_write(tmp_path / "alias", tail=NUDGING.replace("[nudging]",
+                                                                                 "[spectral_nudging]")))))
+    assert "nudging" in alias
+    (tmp_path / "disabled").mkdir()
+    disabled = go_hex.plan(_args(str(_write(tmp_path / "disabled", tail=NUDGING + "enabled = false\n"))))
+    assert "nudging" not in disabled
+
+
+@pytest.mark.parametrize("tail, argv, words", [
+    ('\n[nudging]\nmode = "grid"\nguv = 3e-4\n', (), "HEX_NUDGING_INTERVAL"),
+    ("", ("--nudging", "grid"), "HEX_NUDGING_INTERVAL"),
+    ('\n[nudging]\nmode = "spectral"\nguv = 3e-4\ngfdda_interval_m = 60.0\nconvention = "regional"\n', (),
+     "HEX_NUDGING_CONVENTION"),
+    (NUDGING + "grid_sfdda = 1\nsgfdda_interval_m = 60.0\nrinblw = 250.0\n", (), "HEX_NUDGING_SFDDA"),
+    (NUDGING + NUDGING.replace("[nudging]", "[spectral_nudging]"), (), "legacy alias"),
+])
+def test_nudging_is_refused_in_the_hex_nudging_words(tmp_path, tail, argv, words):
+    with pytest.raises(go_hex.HexGoRefusal, match=words):
+        go_hex.plan(_args(str(_write(tmp_path, tail=tail)), *argv))
+
+
+def test_wrf_hydro_table_and_flags_ride_to_the_forecast_door(tmp_path):
+    config = _write(tmp_path, tail='\n[wrf_hydro]\nnamelist = "hydro.namelist"\ngpu_exchange = false\n')
+    value = go_hex.plan(_args(str(config)))
+    flags, door = _door_flags(value["regional_argv"])
+    assert flags == [f"--wrf-hydro={tmp_path / 'hydro.namelist'}",
+                     f"--wrf-hydro-output={tmp_path / 'hexgo-go' / 'wrf_hydro_output'}",
+                     "--no-wrf-hydro-gpu-exchange"]
+    assert door.wrf_hydro == str(tmp_path / "hydro.namelist") and door.wrf_hydro_gpu_exchange is False
+    # The command line wins over the table, as on the WRF engine.
+    other = tmp_path / "other.namelist"
+    flags, door = _door_flags(go_hex.plan(_args(str(config), "--wrf-hydro", str(other), "--wrf-hydro-version",
+                                                "wrf_471"))["regional_argv"])
+    assert door.wrf_hydro == str(other) and door.wrf_hydro_version == "wrf_471"
+    (tmp_path / "bare").mkdir()
+    with pytest.raises(go_hex.HexGoRefusal, match="--wrf-hydro-version without --wrf-hydro"):
+        go_hex.plan(_args(str(_write(tmp_path / "bare")), "--wrf-hydro-version", "wrf_471"))

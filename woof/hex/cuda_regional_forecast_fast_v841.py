@@ -380,7 +380,8 @@ def install_fast_native_dycore(dycore: Any) -> None:
     _want_graphs = (_graph_env not in ("0", "off", "false", "no")) and not (
         _graph_env == "auto" and _ncells > 250_000
     )
-    if getattr(dycore, "halo_exchanger_v841", None) is None and _want_graphs:
+    from woof.hip_backend import supports_graphs
+    if getattr(dycore, "halo_exchanger_v841", None) is None and _want_graphs and supports_graphs():
         from .cuda_subcycle_graphs import attach_subcycle_graphs
 
         attach_subcycle_graphs(dycore)

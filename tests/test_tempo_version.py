@@ -28,7 +28,7 @@ def test_default_is_latest_and_pin_is_selectable():
     cfg = RunConfig(**_TINY, mp_physics=900)
     assert cfg.tempo_version == "v3.2.5" == tr.TEMPO_DEFAULT_VERSION
     assert cfg.tempo_hailhyperaware is True
-    assert set(tr.TEMPO_VERSIONS) == {"v3.2.5", "v3.0.3"}
+    assert set(tr.TEMPO_VERSIONS) == {"v3.2.5", "v3.0.3", "v3.0.5"}
     validate_run_config(dataclasses.replace(cfg, tempo_version="v3.0.3"))
     validate_run_config(dataclasses.replace(cfg, tempo_hailhyperaware=False))
 
