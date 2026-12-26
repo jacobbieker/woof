@@ -5536,7 +5536,10 @@ class _Rewriter:
         start = toks[0].extent.start.offset
         if self.data[max(0, start - 2):start] == b"::":
             return
-        self.edits.insert(start, "::" + "::".join(reversed(scopes)) + "::", rank=-65_000)
+        # After a lone colon (the else arm of ``c ? 9 : f(s)``) a bare ``::``
+        # would lex as ``9 :: :N::f``; a space keeps the two tokens apart.
+        lead = " ::" if self.data[start - 1:start] == b":" else "::"
+        self.edits.insert(start, lead + "::".join(reversed(scopes)) + "::", rank=65_000)
 
     def fold_init_list(self, node):
         """Integer literals initialising binary64 elements or fields:
