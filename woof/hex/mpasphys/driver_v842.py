@@ -286,6 +286,13 @@ CORRECTIONS_V842: Mapping[str, Mapping[str, Any]] = MappingProxyType({
             "breakage": "after the cloud-water update the aerosol-aware Thompson forms the cloud slope from the "
                         "entry cloud mass, so its size clamps and the cloud number it rediagnoses answer a mass "
                         "the cloud no longer holds"},
+    "FQ26": {"slots": {"microphysics": ("mp_thompson", "mp_thompson_aerosols")},
+             "owners": {"microphysics": {"mp_thompson": "hex Thompson microphysics port (mp_thompson)",
+                                         "mp_thompson_aerosols": "hex aerosol-aware Thompson microphysics port "
+                                                                 "(mp_thompson_aerosols)"}},
+             "breakage": "at or above 0 C Thompson books the cloud water snow and graupel collect as frozen mass with "
+                         "no freezing heat, then melts it with Lf cooling; its own dt > 120 s branch sends that "
+                         "water to rain, and correct mode takes that branch at every dt"},
     "FQ8": {"slots": {"land_surface": ("sf_noah",)},
             "owners": {"land_surface": "hex Noah land-surface port (sf_noah)"},
             "breakage": "Noah's glacial arm keeps liquid rain on land ice and never books it, so it leaves the "
@@ -832,7 +839,7 @@ def _active_corrections(selectors: Mapping[str, str], options: Mapping[str, Any]
     if on("land_surface") and selectors["land_surface"] == "sf_noah":
         active.update(("FQ4", "FQ8", "FQ9"))
     if on("microphysics") and selectors["microphysics"] in ("mp_thompson", "mp_thompson_aerosols"):
-        active.add("FQ5")
+        active.update(("FQ5", "FQ26"))
         if selectors["microphysics"] == "mp_thompson_aerosols":
             active.add("FQ7")
     if on("radiation_lw") and selectors["radiation_lw"] == "rrtmg_lw":

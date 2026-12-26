@@ -1365,7 +1365,8 @@ dicts).
   with the mass. The melt boost from the collected water's warmth
   (`:2787`) stays. Off (exact mode) it is WRF's, word for word (finding
   FQ26). RCON (`mp_physics = 29`) carries the same branch and is not
-  corrected.
+  corrected. The hex MPAS v8.4.2 suite route's Thompson (`mp_thompson`,
+  `mp_thompson_aerosols`) takes the same correction under the same id.
 - `noahmp_dvic_defined_start` and `noahmp_dvic_capacity_base_floor`
   (Noah-MP's dynamic VIC surface runoff, `sf_surface_physics = 4` with
   `opt_run = 8`, WRF route; findings FQ28 and FQ29). Where the inflow

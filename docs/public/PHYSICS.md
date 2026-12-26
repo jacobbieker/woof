@@ -632,6 +632,9 @@ shared header), so exact mode runs WRF's program unchanged
 (`tests/test_thompson_warm_rime_to_rain.py`). RCON (`mp_physics = 29`)
 carries the same branch and is not corrected, and the regional adjoint's
 Thompson is compiled without the define (exact-mode arithmetic), as for FQ5.
+The hex MPAS v8.4.2 suite route carries the same correction under the same id
+(`mp_thompson`, `mp_thompson_aerosols`; MPAS `module_mp_thompson.F:2558`),
+skipped with `--physics-correct-skip FQ26`.
 
 ### Ferrier-Aligo with advected rime (`mp_physics = 15`)
 
