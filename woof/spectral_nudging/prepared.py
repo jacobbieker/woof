@@ -232,7 +232,8 @@ class PreparedNudging:
     def receipt(self):
         self.plan.check_at_seam()
         count = int(self.plan.stage_count.get()[0])
-        stages = {name:float(value)*1.e-6/max(1,count) for name,value in zip(self.plan.bindings,self.plan.stage_sums_ns.get())}
+        # (None where the backend's kernels have no clock)
+        stages = {name:float(value)*1.e-6/max(1,count) if self.plan.stamped else None for name,value in zip(self.plan.bindings,self.plan.stage_sums_ns.get())}
         return dict(enabled=True,config=self.controls.to_dict(),forcing_refreshes=self.loads,forcing_refresh_host_seconds=self.refresh_seconds,forcing_frame_sha256=self.frame_digests,pbl_mask='live production physics PBL height',timing_scope='included in forecast and lateral forcing boundary timings',operator_steps=count,operator_ms_per_step=stages,refresh_ms_per_step=self.refresh_seconds*1000/max(1,count))
 
     def detach(self):
