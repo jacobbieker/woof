@@ -88,8 +88,11 @@ __all__ = ["ForecastModel", "SLOT_FIELDS", "prepare_case", "run_config", "woof_n
 #: A slot's WRF prognostics -> the forecast state's (and the window's) names.
 SLOT_FIELDS = {"U": "u", "V": "v", "W": "w", "PH": "php", "T": "thp", "MU": "mup", "P": "p_pert", "QVAPOR": "qv"}
 
+#: What a radar slot reads besides (``ForecastModel(hydrometeors=True)``).
+RADAR_FIELDS = {"QCLOUD": "qc", "QRAIN": "qr", "QICE": "qi", "QSNOW": "qs", "QGRAUP": "qg", "T2": "t2", "Q2": "q2"}
+
 #: &groups woof's namelist importer does not know (WRFDA's, WRFPLUS's and the SCM/TC ones).
-_DROP_GROUPS = re.compile(r"^&(wrfvar\d+|perturbation|scm|tc)\b", re.I)
+_DROP_GROUPS = re.compile(r"^&(wrfvar\d+|radar_da|perturbation|scm|tc)\b", re.I)
 #: real.exe / WRFDA keys the importer refuses or does not map; the history is hourly.
 _DROP_KEYS = {"t_extrap_type", "interp_type", "smooth_option", "nproc_x", "mp_physics_ad", "real_data_init_type",
               "io_form_auxhist7", "io_form_auxhist8", "frames_per_auxhist7", "frames_per_auxhist8",
@@ -425,14 +428,29 @@ def _slot_array(state, w: str):
     return getattr(state, w)
 
 
-def _slot_firstguess(base, arrays: dict, n: int, seconds: float):
+def _slot_hydro(state) -> dict:
+    """The forecast's hydrometeors and 2 m fields, those it has, for radar slots (:data:`RADAR_FIELDS`'s names)."""
+    drv = getattr(getattr(state, "physics", None), "fields", None) or {}
+    out = {w: getattr(state, w, None) for w in ("qc", "qr", "qi", "qs", "qg")}
+    out.update({w: drv.get(w) for w in ("t2", "q2")})
+    return {w: a for w, a in out.items() if a is not None}
+
+
+def _slot_firstguess(base, arrays: dict, n: int, seconds: float, *, hydrometeors: bool = False):
     """Slot ``n``'s first guess: ``base``'s fields with :data:`SLOT_FIELDS`
-    from ``arrays`` (woof's ``(k, j, i)`` names), stamped ``seconds`` after ``base``."""
+    from ``arrays`` (woof's ``(k, j, i)`` names), stamped ``seconds`` after ``base``.
+
+    ``hydrometeors``: also :data:`RADAR_FIELDS`, those ``arrays`` holds (slot 0 keeps ``base``'s; a model
+    without rain leaves every slot without)."""
     from .analysis import HYDRO_FIELDS, FirstGuess
 
     fields = dict(base.fields)
-    if n:   # the hydrometeors of the start (cloud_cv_options) are not this slot's
-        fields = {k: v for k, v in fields.items() if k not in HYDRO_FIELDS}
+    if n or (hydrometeors and "qr" not in arrays):   # the start's hydrometeors and 2 m fields are not this slot's
+        drop = RADAR_FIELDS if hydrometeors else HYDRO_FIELDS
+        fields = {k: v for k, v in fields.items() if k not in drop}
+    if n and hydrometeors:
+        fields.update({k: np.ascontiguousarray(_host(arrays[w]).transpose()).astype(np.float64)
+                       for k, w in RADAR_FIELDS.items() if w in arrays})
     for k, w in SLOT_FIELDS.items():
         if k in fields:
             fields[k] = np.ascontiguousarray(_host(arrays[w]).transpose())
@@ -461,12 +479,13 @@ class ForecastModel:
     progress lines.  ``multi_interval``: allow a window past the boundary
     file's first interval (module docstring).  ``adaptive_step``: allow the
     namelist's ``use_adaptive_time_step`` (module docstring).
+    ``hydrometeors``: the slots carry the model's own (radar reads them).
     """
 
     def __init__(self, first_guess, boundary, namelist_text: str, work, *, nslots: int, steps_per_slot: int,
                  time_step: int, window: bool = True, nonlinear: str = "forecast",
                  scheme_selectors: dict | None = None, write: Callable[[str], None] | None = None,
-                 multi_interval: bool = False, adaptive_step: bool = False):
+                 multi_interval: bool = False, adaptive_step: bool = False, hydrometeors: bool = False):
         if nslots < 2 or steps_per_slot < 1:
             raise ValueError(f"nslots {nslots} and steps_per_slot {steps_per_slot}: the window needs at least two "
                              "slots and one step per slot")
@@ -484,6 +503,7 @@ class ForecastModel:
         self.nonlinear = nonlinear
         self.selectors = dict(scheme_selectors or {})
         self.multi_interval = bool(multi_interval)
+        self.hydrometeors = bool(hydrometeors)
         if adaptive_step and nonlinear != "forecast":
             raise NotImplementedError("4D-Var: adaptive_step with nonlinear='window': the adaptive clock reads the "
                                       "forecast's CFL, which the window's own run does not measure")
@@ -585,7 +605,7 @@ class ForecastModel:
         from .analysis import read_first_guess, write_analysis_file
 
         if it == 1 or start is None:
-            base = read_first_guess(self.first_guess)
+            base = read_first_guess(self.first_guess, hydrometeors=self.hydrometeors)
             wrfinput = self.first_guess
         else:
             base = start
@@ -630,6 +650,8 @@ class ForecastModel:
                 at = self.steps.slot_steps.index(k) if k in self.steps.slot_steps else None
             if at is not None:
                 box["slots"][at] = {w: _host(_slot_array(state, w)) for w in SLOT_FIELDS.values()}
+                if self.hydrometeors:
+                    box["slots"][at].update({w: _host(a).copy() for w, a in _slot_hydro(state).items()})
 
         what = "full physics" if _has_physics(cfg) else "adiabatic"
         if self.steps is None:
@@ -644,7 +666,8 @@ class ForecastModel:
                 self._build_window(inputs, cfg, types.SimpleNamespace(
                     physics=types.SimpleNamespace(fields={} if land is None else {"xland": land})))
         self.runs += 1
-        slots = [_slot_firstguess(base, box["slots"][n], n, n * self.sps * self.time_step)
+        slots = [_slot_firstguess(base, box["slots"][n], n, n * self.sps * self.time_step,
+                                  hydrometeors=self.hydrometeors)
                  for n in range(self.nslots)]
         states = box["states"] if keep_all else None
         box.clear()
@@ -687,7 +710,8 @@ class ForecastModel:
         end = win.forward(x0)
         self.runs += 1
         run = {**{k: win._checkpoints[k] for k in range(0, win.nsteps, win.every)}, win.nsteps: end}
-        slots = [_slot_firstguess(base, run[n * self.sps], n, n * self.sps * self.time_step)
+        slots = [_slot_firstguess(base, run[n * self.sps], n, n * self.sps * self.time_step,
+                                  hydrometeors=self.hydrometeors)
                  for n in range(self.nslots)]
         return Trajectory(slots=slots, start=x0) if it > 1 else Trajectory(slots=slots)
 

@@ -4900,6 +4900,46 @@ CORRECT_MODE_SOURCE = {
                   f'{head}{table}[0+tc_sub(idx,(1))*(1)+tc_sub(tc_min(100,{_MVD_INDEX}),(1))*tc_mul(1,((100)-(1)+1))];', 1)
                  for head, table in (("ef_rw = ", "t_efrw"), ("ef_sw = ", "t_efsw"))),
 }
+#: FQ5 and FQ7 (the WRF route's thompson_rain_snow_closure and thompson_lamc_updated_rc): the same two quirks sit
+#: in MPAS's module_mp_thompson.F.  Correct mode only.  FQ5: below 0 C (temp < T_0) the rain and snow limiters
+#: (:2623-2642) shrink prr_rcs and prs_rcs but the graupel gain prg_rcs keeps its pre-limiter value, and the
+#: re-pair at :2662-2666 runs only above 0 C, so the exchange creates graupel; correct mode sets the gain to what
+#: rain and snow lose, floored at zero (snow then takes only what rain lost).  FQ7: the cloud-number balance
+#: (:2709-2727) forms lamc from the entry cloud mass rc(k) at :2713 although its mass is the updated xrc; correct
+#: mode divides by xrc (aerosol-aware Thompson only: the classic scheme's fixed droplet number never leaves the
+#: call).  The rows are rendered against the composed text (_fq_rules): the fast phase split keeps some rates
+#: as cell scalars (tc_cell_<name>), and each name takes the form the text uses.
+_LEVEL = "[0+tc_sub(k,(kts))*(1)]"
+_FQ5_ANCHOR = "// MPAS module_mp_thompson.F:2666\n}\n"
+_FQ7_OLD = ("lamc = tc_pow((tc_div(tc_mul(tc_mul(tc_mul(xnc,am_r),ccg[0+tc_sub(2,(1))*(1)+tc_sub(nu_c,(1))*tc_mul(1,((5)-(1)+1))]),"
+            "ocg1[0+tc_sub(nu_c,(1))*(1)]),rc[0+tc_sub(k,(kts))*(1)])),obmr);\n// MPAS module_mp_thompson.F:2714\n")
+
+
+#: FQ26 (the WRF route's thompson_warm_rime_to_rain): at or above 0 C snow and graupel collect cloud water that
+#: stays liquid (MPAS module_mp_thompson.F:2184 and the graupel rate after it), booked as frozen mass with no freezing heat and then melted
+#: with Lf cooling; MPAS's own long-step branch (:2558-2562, dt > 120 s) moves it to rain.  Correct mode takes that
+#: branch at every dt.
+_FQ26_OLD = "// MPAS module_mp_thompson.F:2558\nif((dt>120.f)) {\n"
+_FQ26_NEW = ("// MPAS module_mp_thompson.F:2558\n"
+             "// FQ26 (correct mode): the collected water goes to rain at every dt\nif((1)) {\n")
+
+
+def _fq_rules(text: str) -> dict:
+    """FQ5/FQ7 rows for one composed text (each rate in the form that text uses)."""
+    def cell(name):
+        return f"tc_cell_{name}" if f"tc_cell_{name}" in text else f"{name}{_LEVEL}"
+    prr, prs, prg, temp = cell("prr_rcs"), cell("prs_rcs"), cell("prg_rcs"), cell("temp")
+    closure = (f"// FQ5 (correct mode): graupel gains what rain and snow lose after their limiters\n"
+               f"if(({temp}<t_0)) {{\n{prg} = (-(tc_add({prr},{prs})));\n"
+               f"if(({prg}<0.)) {{\n{prs} = (-{prr});\n{prg} = 0.;\n}}\n}}\n")
+    return {"FQ5": ((_FQ5_ANCHOR, _FQ5_ANCHOR + closure, 1),),
+            "FQ7": ((_FQ7_OLD, _FQ7_OLD.replace(f",rc{_LEVEL})),obmr);", ",xrc)),obmr);"), 1),),
+            "FQ26": ((_FQ26_OLD, _FQ26_NEW, 1),)}
+
+
+CORRECT_MODE_SOURCE = {**CORRECT_MODE_SOURCE, **_fq_rules("")}
+#: The findings the microphysics column kernel carries (WB3 acts only in the precipitation kernel).
+COLUMN_FINDINGS = ("OB1", "FQ5", "FQ7", "FQ26")
 #: Exact mode (OB1 not applied): the upstream read stays and each overrun is counted in ``tc_oob_efr``
 #: (module global); launch_driver refuses a nonzero count through deferred_checks_v842.
 OOB_EFR_DECLARATION = "__device__ unsigned int tc_oob_efr[1];\n"
@@ -5315,7 +5355,7 @@ def cuda_source(*, device_math_source: str, max_levels: int = MAX_LEVELS, correc
             text = split_source(text, _body_end)
             text = _compact_workspace_source(text)
     from .driver_v842 import correct_source
-    rules = CORRECT_MODE_SOURCE
+    rules = {**CORRECT_MODE_SOURCE, **_fq_rules(text)}
     if workspace and mode == "fast":
         rules = {**rules, "WB1": _CLOUD_WARP}
     if "OB1" not in corrections:
@@ -5805,7 +5845,7 @@ def _run_bound_slot(call):
     for _ in range(p["n_microp"]):
         compare = shadow_driver(launch_driver, fields, p, maths, corrections)
         launch_driver(fields,p["surface"],p["tables"],dt=p["dt_microp"],device_math_source=maths,
-                      corrections=corrections if "WB1" in corrections else tuple(k for k in corrections if k == "OB1"),
+                      corrections=corrections if "WB1" in corrections else tuple(k for k in corrections if k in COLUMN_FINDINGS),
                       **{n:p[n] for n in ("has_reqc","has_reqi","has_reqs")})
         if compare is not None:
             compare()

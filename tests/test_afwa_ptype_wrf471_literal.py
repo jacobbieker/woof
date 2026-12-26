@@ -8,7 +8,7 @@ binds ``.and.`` tighter than ``.eqv.``, so the test is
 every level that is not a saturated continuation, not only where RH first
 passes 80%.  The evident intent ``rh > 80 && !saturation`` (FQ18) types a cold
 column with a dry layer under a saturated top as snow where WRF gives
-freezing rain.  The reference below transcribes lines 1857-1980 as WRF
+freezing rain; a column with no level above 80% keeps WRF's literal top.  The reference below transcribes lines 1857-1980 as WRF
 compiles them.
 """
 import numpy as np
@@ -40,14 +40,22 @@ def _wrf_precip_type(t, p, q, z, dz, ht, t2, sw, intent=False):
     if mod > 275.15:
         return 1, mod
     top = nz - 1
+    intent_top_tmp, intent_top, intent_saturation = np.nan, nz - 1, False
     for k in range(nz - 1, -1, -1):
         if z[k] - ht > 0.0:
             maxtmp = max(maxtmp, t[k])
             rh = _rh(p[k], t[k], q[k])
-            if ((rh > 80 and not saturation) if intent else (((rh > 80) and saturation) == False)):  # noqa: E712 (Fortran .eqv. .false.)
+            if ((rh > 80) and saturation) == False:  # noqa: E712 (Fortran .eqv. .false.)
                 cloud_top_tmp, top, saturation, ptype = t[k], k, True, 2
             if ((rh <= 70) and saturation) == True:  # noqa: E712
                 saturation = False
+            if rh > 80 and not intent_saturation:
+                intent_top_tmp, intent_top, intent_saturation = t[k], k, True
+            if rh <= 70 and intent_saturation:
+                intent_saturation = False
+    # FQ18: the intent's top where the column has one; WRF's literal top where no level passes 80%
+    if intent and not np.isnan(intent_top_tmp):
+        cloud_top_tmp, top = intent_top_tmp, intent_top
     if cloud_top_tmp <= CCN and maxtmp <= 273.15:
         ptype = 2
     for k in range(top, -1, -1):
@@ -72,8 +80,10 @@ def _columns():
     cold_top_dry_below = ([268.0, 266.0, 262.0, 256.0, 250.0, 245.0, 242.0, 240.0],
                           [40.0, 40.0, 40.0, 40.0, 40.0, 95.0, 95.0, 95.0])
     rng = np.random.default_rng(471)
-    columns = [cold_top_dry_below]
-    for _ in range(255):
+    # FQ18's fallback case: a cold precipitating column with no level above 80% RH keeps WRF's literal top
+    cold_all_dry = ([270.0, 266.0, 262.0, 256.0, 250.0, 245.0, 242.0, 240.0], [60.0] * 8)
+    columns = [cold_top_dry_below, cold_all_dry]
+    for _ in range(254):
         surface = rng.uniform(262.0, 280.0)
         lapse = rng.uniform(2.0, 7.0)
         warm_nose = rng.uniform(0.0, 8.0) * (rng.random() < 0.5)
@@ -102,6 +112,7 @@ def test_ptype_matches_wrf_literal_cloud_top_test(intent):
     ht = np.zeros(n, np.float32)
     t2 = np.array([tc[0] - 0.5 for tc, _ in columns], np.float32)
     t2[0] = 271.0
+    t2[1] = 269.0
     sw = np.zeros(n, np.float32)
     precip = np.full(n, 1.5, np.float32)
     out = [cp.zeros(n, cp.float32) for _ in range(5)]
@@ -124,6 +135,8 @@ def test_ptype_matches_wrf_literal_cloud_top_test(intent):
         assert want[0] == 1 and not liquid_warm[0]  # WRF: freezing rain
         assert got[0] == 1 and frz[0] == precip[0] and snow[0] == 0.0
     assert np.array_equal(got, want), np.flatnonzero(got != want)
+    assert want[1] != 0 and got[1] == want[1]   # the all-dry cold column is typed, never undefined
+    assert not any(np.isnan(a).any() for a in (rain, snow, ice, frz, snowfall))
     assert np.array_equal(rain > 0, (want == 1) & np.array(liquid_warm))
     assert np.array_equal(frz > 0, (want == 1) & ~np.array(liquid_warm))
     assert np.array_equal(snowfall > 0, want == 2)

@@ -106,10 +106,11 @@ def _freeze(nest):
         nest.parent.thp[nest.k - 2:] -= 60.0
     if int(nest.pcfg.mp_physics) == 9:
         # WRF loses cloud ice above 0 C: it empties qi, then limits the melt to what
-        # qi holds (module_mp_milbrandt2mom.F:2042 and 2607-2615).  So -5 C, every level.
+        # qi holds (module_mp_milbrandt2mom.F:2042 and 2607-2615).  So -1.5 C, every level:
+        # above the -3 to -8 C where riming makes splinters.
         p, above = nest.parent, slice(nest.k - 2, None)
         thb = p.thb if p.thb.ndim == 3 else p.thb[:, None, None]
-        cold = 268.15 / (p.p[above] / 1e5) ** 0.2857
+        cold = 271.65 / (p.p[above] / 1e5) ** 0.2857
         if nest.pcfg.use_theta_m:
             cold = cold * (1.0 + 1.608 * p.qv[above])
         p.thp[above] = cold - thb[above]
@@ -147,6 +148,13 @@ def test_what_is_not_measured_is_refused_by_name():
         refuse(*(NS(mp_physics=28, thompson_version="wrf_39_noaa"),) * 2)
     with pytest.raises(PartialNestRefused, match="p3_backend"):
         refuse(*(NS(mp_physics=50, p3_backend="reference"),) * 2)
+    for conserves in (True, False):
+        wdm7 = NS(mp_physics=26, wdm7_version="wrf_481", wdm7_rain_fall_conserves_water=conserves)
+        if conserves:
+            refuse(wdm7, wdm7)
+        else:
+            with pytest.raises(PartialNestRefused, match="wdm7_rain_fall_conserves_water = false"):
+                refuse(wdm7, wdm7)
     for pair in PAIRS.values():
         refuse(NS(mp_physics=pair[0]), NS(mp_physics=pair[1]))
     for pair in ((5, 5), (4, 6), (28, 8), (1, 8)):
@@ -210,11 +218,12 @@ def test_the_default_follows_the_mode_and_the_schemes(tmp_path, monkeypatch):
     for other in (beside, replace(first, carry_fallout=False), replace(first, k_top=band.k_top)):
         assert default_choice(band, wsm6, wsm6, (other,)) == (True, None)
     assert default_choice(band, thompson, thompson, (first,)) == (True, None)
-    for mp in (2, 3, 4, 7, 9, 13, 14, 16, 18, 24, 26, 97):
+    for mp in (3, 4, 9, 13, 14, 18, 50, 51, 52, 53):
         wdm = replace(thompson, mp_physics=mp)
         on, note = default_choice(band, wdm, wdm)
         assert not on and "carry_fallout = true turns it on" in note
-    for mp in (6, 10, 28, 38):
+        assert "not measured" not in note
+    for mp in (2, 6, 7, 10, 16, 24, 26, 28, 38, 97):
         scheme = replace(thompson, mp_physics=mp)
         assert default_choice(band, scheme, scheme) == (True, None)
     assert "from the parent too" not in default_choice(_band(feedback=0), ferrier, ferrier)[1]
@@ -354,7 +363,11 @@ def test_the_band_gains_what_the_parent_drops(pair):
             # Each number falls with its own species: a few times off its
             # number per mass above at most, where the species differ by tens.
             here = flux[q] > 1e-3 * flux[q].max()
-            ratio = flux[n][here] / flux[q][here] / NUMBER_PER_MASS[parent_mp][q]
+            per_mass = NUMBER_PER_MASS[parent_mp][q]
+            if (parent_mp, q) == (9, "qi"):      # new crystals and riming change it before they fall
+                at = (nest.k,) + nest.fall.window[1:]
+                per_mass = (_host(getattr(nest.parent, n)[at]) / _host(getattr(nest.parent, q)[at]))[here]
+            ratio = flux[n][here] / flux[q][here] / per_mass
             assert 0.1 < ratio.min() and ratio.max() < 10.0, (q, n, ratio.min(), ratio.max())
         if parent_mp == 38:
             np.testing.assert_allclose(flux["qvolg"], 2e-3 * flux["qg"], rtol=0.1)
@@ -583,6 +596,65 @@ def test_what_enters_the_top_level_falls_out_of_it(mp):
 
 @requires_gpu
 @pytest.mark.gpu
+@pytest.mark.parametrize("mp", sorted({pair[0] for pair in PAIRS.values()} - {1, 3}))
+def test_ice_in_the_top_level_falls_out_of_it(mp):
+    """As above for each kind of ice the scheme lets fall, at -15 C: every one
+    has its own fall loop."""
+    _skip_strict()
+    from woof.core.microphysics import apply as apply_microphysics
+    from woof.core.partial_nest_fall import FALLING, NUMBER_OF
+    nest = falling_band(mp, mp, carry_fallout=True)
+    c, top = nest.child, nest.k - 1
+    thb = c.thb if c.thb.ndim == 3 else c.thb[:, None, None]
+    c.thp[...] = 258.15 / (c.p / 1e5) ** 0.2857 - thb
+    for n in _water(c):
+        getattr(c, n)[...] = 0.0
+    kinds = [n for n in ICE if n in FALLING[mp]]
+    for n in kinds:
+        getattr(c, n)[top] = 1e-3 if n != "qi" else 1e-4
+        number = NUMBER_OF[mp].get(n)
+        if number is not None:
+            getattr(c, number)[top] = NUMBER_PER_MASS[mp][n] * getattr(c, n)[top]
+    if getattr(c, "qvolg", None) is not None:
+        c.qvolg[top] = c.qg[top] / 500.0
+    if getattr(c, "qvolh", None) is not None:
+        c.qvolh[top] = c.qh[top] / 800.0
+    before = _column_water(c)
+    apply_microphysics(c, nest.ccfg, float(nest.ccfg.dt))
+    inner = (slice(5, -5), slice(5, -5))
+    for n in kinds:
+        q = _host(getattr(c, n))
+        assert q[top - 1][inner].min() > 0.0, n
+        if n != "qi":
+            assert q[top - 1][inner].min() > 1e-3 * q[top][inner].max(), n
+    rain = _host(c._scratch["mp_rainnc"])
+    assert np.abs((_column_water(c) + rain - before) / before)[inner].max() < 2e-3
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_a_number_per_volume_is_carried_per_kilogram():
+    """Milbrandt-Yau and NSSL let numbers per m3 fall (their masses are per
+    kg): a level's loss is divided by its own density, not the interface's."""
+    _skip_strict()
+    from woof.core.partial_nest_fall import after, before
+    nest = falling_band(9, 9, carry_fallout=True)
+    fall, p, k = nest.fall, nest.parent, nest.k
+    p.alt[k:] = np.float32(0.8)
+    p.alt[k + 1] = np.float32(1.6)
+    p.qr[k:], p.nr[k:] = np.float32(1e-3), np.float32(1e3)
+    before(p)
+    p.qr[k:k + 2] -= np.float32(2e-4)
+    p.nr[k] -= np.float32(100.0)
+    p.nr[k + 1] -= np.float32(50.0)
+    after(p)
+    mass = _host(fall.mass)[:2, 0, 0]
+    np.testing.assert_allclose(_host(fall.flux["qr"]), 2e-4 * (mass[0] + mass[1]), rtol=1e-3)
+    np.testing.assert_allclose(_host(fall.flux["nr"]), 100 * 0.8 * mass[0] + 50 * 1.6 * mass[1], rtol=1e-3)
+
+
+@requires_gpu
+@pytest.mark.gpu
 def test_the_graupel_volume_is_counted_at_the_interfaces_density():
     """Its fallout adds up over dz and not over mass: what leaves the last
     level of a column whose density halves is the flux at that level times
@@ -633,7 +705,7 @@ def test_the_held_parent_keeps_its_words_below_the_interface():
     from woof.core.microphysics import apply as apply_microphysics
     from woof.core.nest_held import ATTR, window
     from woof.core.partial_nest_run import PartialNestCoupler
-    names = [n for n in WATER + ("ni", "nr", "thp")]
+    names = [n for n in WATER if n != "qh"] + ["ni", "nr", "thp"]      # Thompson 8 has no hail
     end, flux, start = {}, {}, {}
     for held in (False, True):
         nest = falling_band(8, 1, carry_fallout=True)

@@ -636,6 +636,9 @@ class RadiationSubstitute:
                 "config_microp_scheme") == "mp_thompson_aerosols":
             raise NNConfigError("--nn substitute of radiation: the aerosol-aware MPAS shortwave call "
                                 "(mp_thompson_aerosols) is not produced by the stand-in")
+        if self.sw is not None and getattr(driver_config, "aerosol_radiation", None) is not None:
+            raise NNConfigError("--nn substitute of radiation: the shortwave with aer_opt = 1 or 2 is not produced by "
+                                "the stand-in")
         spectral = getattr(getattr(getattr(session, "driver", None), "config", None), "spectral_output", "none")
         if spectral not in (None, "none"):
             raise NNConfigError(f"--nn substitute of radiation: spectral radiation output ({spectral!r}) is not "

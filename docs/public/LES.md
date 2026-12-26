@@ -375,7 +375,7 @@ These are limits of the current build, not opinions about LES.
   | RTE+RRTMGP, longwave and shortwave | `nz <= 1024`, plus the cap layers | 1,024 |
   | WSM3 / WSM5 / WSM6 / WSM7 / WDM5 / WDM6 / WDM7 microphysics | `nz <= 1024` (column workspace) | 1,024 |
   | Kessler / Morrison / NSSL-2 / Milbrandt-Yau | `nz <= 256` | 256 |
-  | Thompson / Thompson-aerosol, UDM, RCON | `nz <= 1024` (Metal: Thompson does not compile at 1,024, see FORK.md; RCON not at all) | 1,024 |
+  | Thompson / Thompson-aerosol, UDM, RCON | `nz <= 1024` (RCON does not compile on Metal) | 1,024 |
   | terrain drag (`gwd_opt` 1 or 3) | `nz <= 256` | 256 |
   | Shin-Hong / MYJ / SASE PBL | `nz <= 256` | 256 |
   | legacy RRTMG shortwave, P3, YSU, MYNN, UW PBL, Kain-Fritsch, Grell-Freitas, New Tiedtke | none | 1,024 (the solver's) |

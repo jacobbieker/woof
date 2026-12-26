@@ -49,9 +49,11 @@ def _supervised(monkeypatch, calls):
 
     import subprocess
 
-    from woof import go_cli, supervisor, wrfinput_door
+    from woof import go_cli, supervisor, wrfinput_door, wrfinput_forecast
 
     monkeypatch.setattr(go_cli, 'render_extra_missing', lambda: None)
+    # The supervised launch is a CUDA-card route (the mlx and cpu backends run in process); these tests read its command.
+    monkeypatch.setattr(wrfinput_forecast, 'supervised_launch', lambda exclusive_gpu: exclusive_gpu)
     _admission(monkeypatch, calls)
     monkeypatch.setattr(wrfinput_door, 'resolve_wrfinput_run', lambda *args, **kwargs: SimpleNamespace(experiment=None))
     monkeypatch.setattr(supervisor, 'select_gpu',
@@ -62,7 +64,8 @@ def _supervised(monkeypatch, calls):
                         lambda *args, **kwargs: calls.setdefault('preflight', []).append(args))
 
     def run(command, **kwargs):
-        calls['argv'] = list(command)
+        if '--_worker' in command or 'argv' not in calls:   # a card probe may run first
+            calls['argv'] = list(command)
         return SimpleNamespace(returncode=0)
 
     monkeypatch.setattr(subprocess, 'run', run)
@@ -223,10 +226,11 @@ def test_absent_products_still_draws_the_default_catalog(tmp_path, monkeypatch):
 
 
 def test_an_install_that_cannot_draw_says_so_before_the_card(tmp_path, monkeypatch, capsys):
-    from woof import go_cli, supervisor, wrfinput_door
+    from woof import go_cli, supervisor, wrfinput_door, wrfinput_forecast
     from woof.wrfinput_forecast import run_wrf_forecast
 
     order = []
+    monkeypatch.setattr(wrfinput_forecast, 'supervised_launch', lambda exclusive_gpu: exclusive_gpu)
     monkeypatch.delenv('CUDA_VISIBLE_DEVICES', raising=False)
     monkeypatch.setattr(wrfinput_door, 'resolve_wrfinput_run', lambda *args, **kwargs: SimpleNamespace(experiment=None))
     monkeypatch.setattr(go_cli, 'render_extra_missing',

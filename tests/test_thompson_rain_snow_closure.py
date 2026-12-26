@@ -112,9 +112,11 @@ def test_it_is_inert_where_thompson_does_not_run(mp):
 def test_without_the_define_every_unit_is_the_program_before_the_correction(unit):
     text = (KERNELS / unit).read_text(encoding="utf-8")
     blocks, digest = UNITS[unit]
-    # FQ7's block (tests/test_thompson_lamc_updated_rc.py) is an addition of
-    # its own; the digest is the source before either correction.
+    # FQ7's block (tests/test_thompson_lamc_updated_rc.py) and FQ26's
+    # (tests/test_thompson_warm_rime_to_rain.py) are additions of their own;
+    # the digest is the source before any of the corrections.
     _, text = _split_blocks(text, "THOMPSON_LAMC_UPDATED_RC")
+    _, text = _split_blocks(text, "THOMPSON_WARM_RIME_TO_RAIN")
     found, stripped = _split_blocks(text)
     assert len(found) == blocks, unit
     for body in found:

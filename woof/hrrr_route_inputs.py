@@ -1814,6 +1814,11 @@ ROUTE_FORECAST_TOML_FIELDS: Mapping[str, str] = MappingProxyType({
     "wdm7_rain_fall_conserves_water": "woof/core/wdm6.py, WDM7 rain fall",
     "nest_keeps_parent_ice": (
         "woof/core/nest_held.py, a Kessler or WSM5 nest's feedback"),
+    "bioemi_ket_added_once": "woof/core/chem_bioemi.py, the biogenic ket add",
+    "thompson_warm_rime_to_rain": "woof/core/thompson.py, Thompson warm riming",
+    "noahmp_dvic_defined_start": "woof/core/physics.py, Noah-MP dynamic VIC runoff (opt_run = 8)",
+    "noahmp_dvic_capacity_base_floor": "woof/core/physics.py, Noah-MP dynamic VIC runoff (opt_run = 8)",
+    "noahmp_dvic_i0_moisture_floor": "woof/core/physics.py, Noah-MP dynamic VIC runoff (opt_run = 8)",
     "rhs_ph_specified_x_fourth": "woof/core/dycore.py, rhs_ph",
     "pd_adv_west_courant": "woof/core/moist.py, positive-definite advection",
     "eps_deng_w_factor": "woof/core/deng.py, the Deng shallow cumulus",
@@ -1896,6 +1901,7 @@ ROUTE_FORECAST_TOML_FIELDS: Mapping[str, str] = MappingProxyType({
     "dust_alpha": "woof/core/chem_dust.py, AFWA dust tuning",
     "dust_gamma": "woof/core/chem_dust.py, AFWA dust tuning",
     "dust_opt": "woof/core/chem_dust.py, the dust emission scheme",
+    "dust_schme": "woof/core/chem_dust.py, the UoC dust emission model",
     "dust_smtune": "woof/core/chem_dust.py, AFWA dust tuning",
     "dust_ustune": "woof/core/chem_dust.py, AFWA dust tuning",
     "fire_emission_mode": (
@@ -1998,6 +2004,8 @@ ROUTE_FORECAST_TOML_FIELDS: Mapping[str, str] = MappingProxyType({
     "tempo_decfl": "woof/core/tempo_substep.py, the semi-Lagrangian sub-step Courant limit",
     "tempo_profile": "woof/core/tempo_profile.py, one named TEMPO configuration (gfs_v17)",
     "tempo_hailhyperaware": "woof/core/tempo.py, TEMPO's hail-aware switch",
+    "tempo_aerosolaware": "woof/core/tempo.py, TEMPO's aerosol-aware switch (WRF v4.8)",
+    "tempo_hailaware": "woof/core/tempo.py, TEMPO's hail-aware switch (WRF v4.8)",
     "tempo_rain_snow_limiter": "woof/core/tempo.py, TEMPO's rain/snow limiter",
     # Noah-MP SNICAR light-absorbing particles (woof's deposition inputs):
     "snicar_lap_opt": "woof/core/noahmp_runtime.py, the SNICAR snow albedo",

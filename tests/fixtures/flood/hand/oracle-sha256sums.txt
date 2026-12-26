@@ -1,0 +1,41 @@
+471356e9a5e0116defbc5d6b4d9b3de6a25439baf0a56236411b1f1b32031c47  <ef5-d71621b948c9>/src/BasicGrids.cpp
+2a7fe461e2c57738228ff5029a290a0ac1e459e090e2c3138ac10efa3cf270b9  <ef5-d71621b948c9>/src/KinematicRoute.cpp
+21b5987d3a9830b5898fc95a0e64dca545860a422eefd1cace27fdfc79b9a34b  <ef5-d71621b948c9>/src/SimpleInundation.cpp
+6c18f33e1919ba49bcfe8def32b30da0fc5c0935396641bb7ac231aa45562265  <ef5-d71621b948c9>/src/GaugeConfigSection.cpp
+3de0b272cae336822b50c19034da4c1e0e7486c6ebbe39278774334c47c32c77  <ef5-d71621b948c9>/src/GaugeMap.cpp
+53387d090686da58a3510a94c48af65aa1e6135d3fe15ac9c3f0e3fdc1b3c99b  <ef5-d71621b948c9>/src/BasinConfigSection.cpp
+371537790ce417073275270ce2d89efeb506e0d82d1933c45eb4e91038edcce3  <ef5-d71621b948c9>/src/BasicConfigSection.cpp
+f10f731be437b4a981f89b12f1949bd9dcad4c466e5ab480c7d507e3bbaa42b3  <ef5-d71621b948c9>/src/LAEAProjection.cpp
+ff718c88296b036e8f83ed48bff8fb4e520dbc7f80c76ff94d0821d9ba17314d  <ef5-d71621b948c9>/src/AscGrid.cpp
+cd4f2f17715d1fac754054762ae4550b3a466f0011ae44474c309251b7ecbe02  <ef5-d71621b948c9>/src/BasicGrids.h
+735b2c2750c455cba8df637f838898a8b0002a968269217a54041664cdd93e14  <ef5-d71621b948c9>/src/KinematicRoute.h
+52c4e864a4124d9d0483562acfa856a291930d805abb13eca03b5d6b123504e7  <ef5-d71621b948c9>/src/SimpleInundation.h
+b691a5ba2ce692dcd7946d3d6ce4abcc2ce6cc9cb0864992a307977577a5a3b0  <ef5-d71621b948c9>/src/GridNode.h
+51b70f9a109c34e89fc7b07d354501d0bbc4e1d47aa091ad5d7dad5becf77a31  <ef5-d71621b948c9>/src/ModelBase.h
+44ef9e1c94d0de1748cc2d9bcc96dc8d031bb72205c296f7e411aaf22b131ed4  <ef5-d71621b948c9>/src/Model.h
+cd2c8824fcbeaa055dd80684032d490afde05bc8c9bb50bc027e60ef5fb63e2d  <ef5-d71621b948c9>/src/Defines.h
+fdc9b5338330e2a2a4ab067d4d98fb2a91cf5fc5ec17baf3fc6d931cb33fba89  <ef5-d71621b948c9>/src/Grid.h
+88d9b4eb60579c191ec391ca04c16130572d7eedc4a86daa58bf28c6e14c9bcd  <ef5-d71621b948c9>/LICENSE
+87c3c306e96066933c04e3cc167c501a00cc07747d2a7610cc0f47ebacd07c9d  <inundation-mapping-afce9e4e44ec>/tools/inundation.py
+3e4b261b253bc22b8f2a02efab710052eb8d69f4d7687cc438f40b57a664ab93  <inundation-mapping-afce9e4e44ec>/LICENSE
+77080718112804ced4b511481397d614fefaa52c690400397f14f07e9f9de551  owp_core.py
+9bd673625bfbf0655d1268894aedf18cab7fcbb2b1d63baf61e714158304e766  tools/flood_oracle/hand/hand_harness.cpp
+b70481c7f32d4c57019cf815b23b8431890501b7a3d635676579c1aa90fd5407  tools/flood_oracle/hand/hand_cases.py
+acc6e7cb1c0c24ba22ae946a42664db22d2747b7d0bd3b4e00b6a16921c06f69  tools/flood_oracle/hand/owp_cases.py
+a1b4dc266c605f5986d334d0bcee9791c44a6fbecf8198d75d49f0faf9a96eea  tools/flood_oracle/hand/build_hand.sh
+c870dfc498c028beb76517ad72c13afe9621e1dbab7691e921dfad273220b91b  branch.npz
+f475185d33cf23a375b24f6ca8879051ce169a6e89d8102db0d87223f0b9c574  owp_branch.npz
+47720632021d7a783e6a2dd4517a59933c01bdf657ddd734521dd4a84ff358a2  owp_plane16.npz
+201373b3c44b0985d4aa8a1ec82dd0a8676c22e1f821b4e271e09d82b5682283  owp_two_basins.npz
+f6d776a7e64b8ce654f2df77a339e59779decbb89a29183d4bae0b70534226b1  plane16.npz
+808868b302a9ecef3b6c69d5fdb54ba19ff5fe98cb94d25d5abb32c5811908f8  two_basins.npz
+# # compiler: g++ (GCC) 16.2.1 20260810
+# # libc:     ldd (GNU libc) 2.44
+# # cpu:      AMD Ryzen 9 5950X 16-Core Processor
+# # fma:      fma
+# # flags:    g++ -O0 (and -O2, byte-identical dumps), no -march, no -ffast-math
+# # python:   3.14.11 numpy 2.5.5 pandas 3.1.1 x86_64
+# # -O0 math symbols (nm -u):
+# SimpleInundation.o: powf 
+# # pow/powf call sites (gimple, file:line callee -> libm symbol):
+# src/SimpleInundation.cpp:74 powf -> powf

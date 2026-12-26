@@ -7,6 +7,7 @@ captures only the declared owned extent. This contract never remaps that order.
 from dataclasses import replace
 from datetime import datetime, timedelta
 from fractions import Fraction
+import functools
 import hashlib
 import json
 import os
@@ -138,13 +139,20 @@ def publish_native_identity(streams, layout):
     return result
 
 
+@functools.lru_cache(maxsize=4096)
+def _held_digest(path, inode, size, mtime_ns, ctime_ns):
+    """A record file's SHA-256, read again only when the file changed: each history write binds all of them."""
+    with open(path, 'rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
 def scientific_identity(request, manifest, request_path, original_request=None):
     """Bind native settings and transported words independently of locators.
 
     The complete pool manifest pins transported init/grid words. Other stream
     inputs and executable readers are bound by their own file content.
     """
-    def file_pin(value):
+    def file_pin(value, several=False):
         path = Path(value)
         if (path.name == '.env' or path.name.endswith('.env') or
                 path.name in ('auth.json', '.cdsapirc') or
@@ -155,12 +163,30 @@ def scientific_identity(request, manifest, request_path, original_request=None):
                 path = Path(request_path).resolve().parent / path.relative_to(Path(original_request).parent)
             except ValueError:
                 pass
+        if several:
+            now = path.stat()
+            return {'sha256': _held_digest(str(path), now.st_ino, now.st_size, now.st_mtime_ns, now.st_ctime_ns)}
         with path.open('rb') as stream:
             return {'sha256': hashlib.file_digest(stream, 'sha256').hexdigest()}
 
+    def named_files(value):
+        """The files behind the --physics values that name several: the staged aerosol records, a list of irradiance
+        files."""
+        found = {}
+        if str(value.get('aer_auxinput15', '')).startswith('/'):
+            from .aerosol_inputs import record_files
+            found['aer_auxinput15'] = record_files(value, *(datetime.strptime(request.get(k, request['start']), CLOCK)
+                                                            for k in ('initial_time', 'stop')))
+        source = str(value.get('solar_tsi_source', ''))
+        if source.startswith('/') and os.pathsep in source:
+            found['solar_tsi_source'] = [os.path.expanduser(part) for part in source.split(os.pathsep) if part]
+        return found
+
     def walk(value, keys=()):
         if isinstance(value, dict):
-            return {k: walk(v, (*keys, k)) for k, v in value.items()}
+            several = named_files(value)
+            return {k: [file_pin(name, several=True) for name in several[k]] if k in several else walk(v, (*keys, k))
+                    for k, v in value.items()}
         if isinstance(value, list):
             return [walk(v, keys) for v in value]
         if not isinstance(value, str):

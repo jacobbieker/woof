@@ -186,7 +186,7 @@ class GSFCSWShortwaveRadiation:
         alb=fields['albedo']
         swdown=cp.where(alb<1,gsw/cp.maximum(1-alb,cp.float32(1e-12)),0)
         self.update_count+=1
-        return RadiationResult(rthratenlw=zero,rthratensw=grid(result['rthraten']),swdown=swdown,glw=fields['glw'],gsw=gsw,coszen=cp.asarray(mu,dtype=cp.float32),cldfra=cf)
+        return RadiationResult(rthratenlw=zero,rthratensw=grid(result['rthraten']),swdown=swdown,glw=fields['glw'],gsw=gsw,coszen=cp.asarray(mu,dtype=cp.float32),cldfra=cf,solcon=float(solcon))
 
     @property
     def restart_identity(self):

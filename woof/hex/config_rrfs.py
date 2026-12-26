@@ -89,7 +89,7 @@ class RRFSDryDycoreConfig(V841DryDycoreConfig):
         values['config_mpas_cam_coef']=0.0
         V841DryDycoreConfig(**values).validate()
         from .mixing_rrfs import RRFSMixingConfig
-        RRFSMixingConfig(**{f.name:getattr(self,f.name) for f in fields(RRFSMixingConfig)}).validate()
+        RRFSMixingConfig(**{f.name:getattr(self,f.name,f.default) for f in fields(RRFSMixingConfig)}).validate()
         if isinstance(self.config_epssm,(bool,np.bool_)) or not isinstance(self.config_epssm,(int,float,np.integer,np.floating)):
             raise TypeError('config_epssm is a native real')
         if not isinstance(self.config_scalar_eddy_mix,(bool,np.bool_)):
@@ -102,3 +102,33 @@ class RRFSDryDycoreConfig(V841DryDycoreConfig):
             raise TypeError('config_split_dynamics_transport is a native logical')
         if self.config_lbc_w.strip() not in ('zero','nearest'):
             raise ValueError('unknown native config_lbc_w option')
+
+
+#: Correction FQ30 (woof.hex.mpasphys.driver_v842.CORRECTIONS_V842).
+FIXED_MOMENTUM_VISCOSITY_FINDING = 'FQ30'
+
+
+@dataclass(frozen=True,slots=True)
+class RRFSFixedMomentumDycoreConfig(RRFSDryDycoreConfig):
+    """The fork dycore with correction FQ30: 2d_fixed mixes momentum at config_h_mom_eddy_visc2.
+
+    MPAS (v8.4.2 mpas_atm_time_integration.F:6354-6366; the fork at 1d6e370e alike) fills eddy_visc_horz
+    with config_h_theta_eddy_visc2 under 2d_fixed, and u_dissipation_3d / w_dissipation_3d read it, so the
+    momentum value the Registry documents is never used.  A separate type, so every other run's
+    configuration, payload and receipts stay those of RRFSDryDycoreConfig.
+    """
+    fixed_momentum_viscosity: bool = True
+
+
+def with_fixed_momentum_viscosity(config, correct):
+    """``config`` with correction FQ30 when it changes words: correct mode (``correct``), the fork dycore,
+    2d_fixed, and momentum and theta values that differ in RKIND.  Otherwise ``config`` unchanged."""
+    if (not correct or not isinstance(config,RRFSDryDycoreConfig)
+            or getattr(config,'fixed_momentum_viscosity',False)
+            or config.config_horiz_mixing!='2d_fixed'
+            or np.float32(config.config_h_mom_eddy_visc2)==np.float32(config.config_h_theta_eddy_visc2)):
+        return config
+    values={f.name:getattr(config,f.name) for f in fields(RRFSDryDycoreConfig)}
+    resolved=RRFSFixedMomentumDycoreConfig(**values)
+    resolved.validate()
+    return resolved

@@ -6,7 +6,10 @@ selectable generations (``TEMPO_VERSIONS``):
 * ``v3.2.5`` (c62699f, the latest release, the default): kernels/tempo325/
   (NOTICE-TEMPO.txt there), hail-hyperaware on by default;
 * ``v3.0.3`` (9adf9ef, the RRFS v2 pin and the bitwise referee of the RRFS
-  claims): kernels/tempo/, unchanged byte for byte.
+  claims): kernels/tempo/, unchanged byte for byte;
+* ``v3.0.5`` (881614f, the TEMPO WRF v4.8.1 carries for mp_physics = 88;
+  opt-in): kernels/tempo305/, v3.0.3's kernels with the v3.0.4 and v3.0.5
+  column-physics changes applied and marked.
 
 This module owns the device side an engine adapter needs:
 
@@ -36,12 +39,14 @@ KERNEL_DIR = Path(__file__).resolve().parent / "kernels" / "tempo"
 
 #: Selectable TEMPO generations, default first.  ``v3.0.3`` is the pinned
 #: RRFS v2 generation the bitwise claims and the landing gate are proven
-#: against; ``v3.2.5`` is the latest upstream release (the default).
-TEMPO_VERSIONS = ("v3.2.5", "v3.0.3")
+#: against; ``v3.2.5`` is the latest upstream release (the default);
+#: ``v3.0.5`` is the generation WRF v4.8.1 pins (phys/TEMPO 881614f).
+TEMPO_VERSIONS = ("v3.2.5", "v3.0.3", "v3.0.5")
 TEMPO_DEFAULT_VERSION = "v3.2.5"
 _KERNEL_DIRS = {"v3.0.3": KERNEL_DIR,
-                "v3.2.5": Path(__file__).resolve().parent / "kernels" / "tempo325"}
-_TEMPO_GEN = {"v3.0.3": 303, "v3.2.5": 325}
+                "v3.2.5": Path(__file__).resolve().parent / "kernels" / "tempo325",
+                "v3.0.5": Path(__file__).resolve().parent / "kernels" / "tempo305"}
+_TEMPO_GEN = {"v3.0.3": 303, "v3.2.5": 325, "v3.0.5": 305}
 
 
 def kernel_dir(version: str = TEMPO_DEFAULT_VERSION) -> Path:
@@ -494,6 +499,9 @@ def build_blob(table_dir: str | Path, *, hailaware: bool = True,
     it in one value only (params.F90:451, v3.1.0 #32): ``roverrv = rdry / rv``
     replaces the constant 0.622; the tables and every other parameter are
     the same (the table builder changed only verbosity and plumbing).
+    v3.0.5's tempo_init state is v3.0.3's word for word (its params changes
+    are literal kinds, equal in the binary64 build, and a new
+    ``earth_gravity = 9.8`` parameter no blob record holds).
     """
     from woof.core import tempo_rust
 

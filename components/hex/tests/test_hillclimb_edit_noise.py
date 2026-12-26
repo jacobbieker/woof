@@ -359,7 +359,8 @@ def test_the_reach_of_the_colours():
     assert edit_products._plain(0.00004) == "0.00004" and edit_products._plain(50.0) == "50"
 
 
-def test_every_lead_of_a_difference_map_is_drawn_on_one_bar(tmp_path, monkeypatch):
+@pytest.mark.parametrize("composite", [False, True])
+def test_every_lead_of_a_difference_map_is_drawn_on_one_bar(tmp_path, monkeypatch, composite):
     """The renderer fits a bar to each frame; the hours of one map could not be compared."""
     import woof.rustwx
     halves, calls = {0: "0.5", 1: "2"}, []
@@ -381,17 +382,23 @@ def test_every_lead_of_a_difference_map_is_drawn_on_one_bar(tmp_path, monkeypatc
 
     monkeypatch.setattr(woof.rustwx, "run_renderer_difference", difference)
     monkeypatch.setattr(edit_products, "_renderer", lambda: Path("rw_wrfbatch"))
+    # Which MSLP and height products a renderer draws is its --abi's answer, so whatever rw_wrfbatch this machine has
+    # must not decide the test.
+    mslp, height = (("mslp_10m_winds", "500mb_height_winds") if composite
+                    else ("var:mslp", "var:geopotential_height_500hpa"))
+    table = {**edit_products.MAPS, "mslp": {**edit_products.MAPS["mslp"], "product": mslp},
+             "z500": {**edit_products.MAPS["z500"], "product": height}}
+    monkeypatch.setattr(edit_products, "map_products", lambda renderer: table)
     (tmp_path / "store").mkdir()
     rows = edit_products.draw_differences("m", ["a"], ["b"], [6.0, 12.0], ["mslp", "z500"], tmp_path / "maps",
                                           tmp_path / "store")
     assert len(rows) == 4 and all(Path(r["path"]).is_file() for r in rows)
     assert {r["difference"]["half_range"] for r in rows if r["map"] == "mslp"} == {"2.0"}
-    bar = [{"product": "globe_var_mslp", "units": "hPa", "half_range": 2.0, "fixed": True}]
-    assert [c for c in calls if c[2]] == [(0, "var:mslp", bar), (1, "var:mslp", bar)]   # the height maps were not redrawn
+    bar = [{"product": "globe_" + mslp.replace(":", "_"), "units": "hPa", "half_range": 2.0, "fixed": True}]
+    assert [c for c in calls if c[2]] == [(0, mslp, bar), (1, mslp, bar)]   # the height maps were not redrawn
     # The member's own range, when it was measured: the same bar as its beyond-noise map, drawn once.
     calls.clear()
     rows = edit_products.draw_differences("m", ["a"], ["b"], [6.0, 12.0], ["mslp", "z500"], tmp_path / "maps",
                                           tmp_path / "store", reach={"mslp": 1.5, "z500": 50.0})
-    assert [c[:2] for c in calls] == [(0, "var:mslp,var:geopotential_height_500hpa"),
-                                      (1, "var:mslp,var:geopotential_height_500hpa")]
+    assert [c[:2] for c in calls] == [(0, f"{mslp},{height}"), (1, f"{mslp},{height}")]
     assert {(r["map"], r["difference"]["half_range"]) for r in rows} == {("mslp", "1.5"), ("z500", "50.0")}

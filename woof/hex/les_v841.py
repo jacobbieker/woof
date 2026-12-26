@@ -96,7 +96,11 @@ FloatArray = NDArray[np.floating[Any]]
 LES_MODEL_NONE = "none"
 LES_MODEL_3D_SMAGORINSKY = "3d_smagorinsky"
 LES_MODEL_PROGNOSTIC_15_ORDER = "prognostic_1.5_order"
-LES_MODELS = (LES_MODEL_NONE, LES_MODEL_3D_SMAGORINSKY, LES_MODEL_PROGNOSTIC_15_ORDER)
+#: woof's SMS-3DTKE (WRF 4.8.1 km_opt=5) on the MPAS mesh: not an MPAS-A
+#: option (woof.hex.sms3dtke_frame), correct mode only.
+LES_MODEL_SMS3DTKE = "sms_3dtke"
+LES_MODELS = (LES_MODEL_NONE, LES_MODEL_3D_SMAGORINSKY, LES_MODEL_PROGNOSTIC_15_ORDER,
+              LES_MODEL_SMS3DTKE)
 
 LES_SURFACE_NONE = "none"
 LES_SURFACE_SPECIFIED = "specified"
@@ -108,6 +112,7 @@ LES_MODEL_CLI = {
     "off": LES_MODEL_NONE,
     "3d_smagorinsky": LES_MODEL_3D_SMAGORINSKY,
     "prognostic_tke": LES_MODEL_PROGNOSTIC_15_ORDER,
+    "sms_3dtke": LES_MODEL_SMS3DTKE,
 }
 LES_MODEL_CLI_CHOICES = tuple(LES_MODEL_CLI)
 
@@ -171,6 +176,8 @@ def les_model_from_cli(name: str) -> str:
 def les_label(les_model: str) -> str:
     """The receipt/history label ``les_model=...`` for a native value."""
 
+    if les_model == LES_MODEL_SMS3DTKE:
+        return f"les_model={les_model} (WRF km_opt=5; woof extension, not MPAS-A)"
     return f"les_model={les_model}"
 
 
@@ -1406,6 +1413,7 @@ __all__ = [
     "C_K",
     "DEFAULT_COLD_START_TKE",
     "LES_MODELS",
+    "LES_MODEL_SMS3DTKE",
     "LES_MODEL_3D_SMAGORINSKY",
     "LES_MODEL_CLI",
     "LES_MODEL_CLI_CHOICES",

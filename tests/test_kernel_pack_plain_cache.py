@@ -1,4 +1,4 @@
-"""kernel_pack keeps a decompressed copy of each .xz pack and reads it on the next load."""
+"""kernel_pack keeps a decoded copy of each .xz pack under CuPy's kernel cache and reads it on the next load."""
 
 from __future__ import annotations
 
@@ -12,9 +12,8 @@ from woof import kernel_pack as kp
 
 @pytest.fixture
 def cache(tmp_path, monkeypatch):
-    monkeypatch.setenv("WOOF_KERNEL_CACHE", str(tmp_path / "cache"))
-    monkeypatch.delenv("WOOF_PACK_PLAIN_CACHE", raising=False)
-    return tmp_path / "cache" / "pack-plain"
+    monkeypatch.setenv("CUPY_CACHE_DIR", str(tmp_path / "cache"))
+    return tmp_path / "cache" / kp.DECODED_SUBDIR
 
 
 def _pack(tmp_path, name="p.json.xz", rows=({"a": 1}, {"b": "x"})):
@@ -43,43 +42,33 @@ def test_a_changed_pack_gets_a_new_copy_and_a_bad_copy_is_redone(tmp_path, cache
     assert kp.read(path2, {"nvrtc": [12, 8]}) == [{"c": 2}]
 
 
-def test_tampered_copy_still_fails_the_digest(tmp_path, cache):
+def test_a_tampered_copy_is_never_believed(tmp_path, cache):
+    """The entry digests are checked on every read: a copy that disagrees is dropped and the pack decoded again."""
     path = _pack(tmp_path)
     kp.read(path, {"nvrtc": [12, 8]})
     (copy,) = cache.glob("*.json")
-    copy.write_bytes(copy.read_bytes().replace(b'"a": 1', b'"a": 2'))
-    with pytest.raises(ValueError, match="digest"):
-        kp.read(path, {"nvrtc": [12, 8]})
-
-
-def test_opt_out_and_unwritable_cache(tmp_path, cache, monkeypatch):
-    path = _pack(tmp_path)
-    monkeypatch.setenv("WOOF_PACK_PLAIN_CACHE", "0")
+    honest = copy.read_bytes()
+    tampered = honest.replace(b'"a": 1', b'"a": 2').replace(b'"a":1', b'"a":2')
+    assert tampered != honest
+    copy.write_bytes(tampered)
     assert kp.read(path, {"nvrtc": [12, 8]}) == [{"a": 1}, {"b": "x"}]
-    assert not cache.exists()
-    monkeypatch.delenv("WOOF_PACK_PLAIN_CACHE")
+    assert copy.read_bytes() == honest
+
+
+def test_an_unwritable_cache_still_reads_the_pack(tmp_path, cache):
+    path = _pack(tmp_path)
     cache.parent.mkdir(parents=True)
     cache.write_text("a file, not a directory")
     assert kp.read(path, {"nvrtc": [12, 8]}) == [{"a": 1}, {"b": "x"}]
 
 
-def test_a_rewritten_copy_eviction_and_a_corrupt_pack(tmp_path, cache, monkeypatch):
+def test_a_rewritten_copy_and_a_corrupt_pack(tmp_path, cache):
     path = _pack(tmp_path)
     kp.read(path, {"nvrtc": [12, 8]})
     (copy,) = cache.glob("*.json")
     copy.write_bytes(b"{not json")
     kp.read(path, {"nvrtc": [12, 8]})
     assert copy.read_bytes().startswith(b"{") and b"entries" in copy.read_bytes()
-    monkeypatch.setattr(kp, "PLAIN_KEEP", 2)
-    for k in range(4):
-        other = _pack(tmp_path, name=f"o{k}.json.xz", rows=({"k": k},))
-        kp.read(other, {"nvrtc": [12, 8]})
-    assert len(list(cache.glob("*.json"))) == 2
-    stale = cache / ".plain.dead"
-    stale.write_bytes(b"x")
-    os.utime(stale, (1, 1))
-    kp.read(_pack(tmp_path, name="last.json.xz"), {"nvrtc": [12, 8]})
-    assert not stale.exists()
     bad = tmp_path / "bad.json.xz"
     bad.write_bytes(b"not xz")
     with pytest.raises(lzma.LZMAError):

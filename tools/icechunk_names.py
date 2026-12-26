@@ -122,6 +122,7 @@ HEX = {
     "snow": "@SNOW",
     "snowh": "@SNOWH",
     "power": "@POWER",
+    "thrust": "@THRUST",
     "rainc": "@RAINC",
     "tke": "@TKE",
     "refl10cm": "@REFL_10CM",

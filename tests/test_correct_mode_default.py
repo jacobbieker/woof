@@ -28,9 +28,9 @@ from woof import correct_mode
 from woof.config import RunConfig, validate_run_config
 
 ROOT = Path(__file__).resolve().parents[1]
-#: the fork's quirk ledger on the WRF route (woof.quirk_corrections), FQ1-FQ13, FQ16-FQ22
+#: the fork's quirk ledger on the WRF route (woof.quirk_corrections), FQ1-FQ13, FQ16-FQ23, FQ26, FQ28, FQ29 and FQ31
 _FQ = ("FQ1", "FQ2", "FQ3", "FQ4", "FQ5", "FQ6", "FQ7", "FQ8", "FQ9", "FQ10", "FQ11", "FQ12",
-       "FQ13", "FQ16", "FQ17", "FQ18", "FQ19", "FQ20", "FQ21", "FQ22")
+       "FQ13", "FQ16", "FQ17", "FQ18", "FQ19", "FQ20", "FQ21", "FQ22", "FQ23", "FQ26", "FQ28", "FQ29", "FQ31")
 _FQ_KEYS = ("gf_deep_rain_evaporation_booking", "ysu_surface_heat_exner",
             "mynn_sfclay_psih_zolzt", "noah_smc_floor_booking",
             "thompson_rain_snow_closure", "rrtmg_lw_model_top",
@@ -46,7 +46,12 @@ _FQ_KEYS = ("gf_deep_rain_evaporation_booking", "ysu_surface_heat_exner",
             "rrtm_lw_cold_cloud_ice",
             "diff_6th_rate_per_second",
             "wdm7_rain_fall_conserves_water",
-            "nest_keeps_parent_ice")
+            "nest_keeps_parent_ice",
+            "bioemi_ket_added_once",
+            "thompson_warm_rime_to_rain",
+            "noahmp_dvic_defined_start",
+            "noahmp_dvic_capacity_base_floor",
+            "noahmp_dvic_i0_moisture_floor")
 
 # -------------------------------------------------------------- the switch --
 def test_exact_mode_authors_every_key_off():
@@ -277,13 +282,15 @@ def test_run_receipt_says_which_corrections_reached_the_run():
     cases = (
         ({"mp_physics": 6}, ["WB5"], ["wsm6_conservative_surface"]),
         ({"mp_physics": 16}, ["WB5"], ["wdm6_conservative_surface"]),
-        ({"mp_physics": 8}, ["WB1", "HN1", "FQ5"], ["thompson_cloud_surface_booking",
+        ({"mp_physics": 8}, ["WB1", "HN1", "FQ5", "FQ26"], ["thompson_cloud_surface_booking",
                                              "hydrometeor_handover_numbers",
-                                             "thompson_rain_snow_closure"]),
-        ({"mp_physics": 28}, ["WB1", "HN1", "FQ5", "FQ7"], ["thompson_cloud_surface_booking",
+                                             "thompson_rain_snow_closure",
+                                             "thompson_warm_rime_to_rain"]),
+        ({"mp_physics": 28}, ["WB1", "HN1", "FQ5", "FQ7", "FQ26"], ["thompson_cloud_surface_booking",
                                               "hydrometeor_handover_numbers",
                                               "thompson_rain_snow_closure",
-                                              "thompson_lamc_updated_rc"]),
+                                              "thompson_lamc_updated_rc",
+                                              "thompson_warm_rime_to_rain"]),
         ({"mp_physics": 3}, ["WB5"], ["wsm3_conservative_surface"]),
         ({"mp_physics": 4}, ["WB5"], ["wsm5_conservative_surface"]),
         ({"mp_physics": 24}, ["WB5"], ["wsm7_conservative_surface"]),
@@ -402,14 +409,16 @@ def test_wb1_is_output_only_and_moves_no_thompson_identity():
                                   _require_config_match, configuration_echo)
     assert set(correct_mode.OUTPUT_ONLY_KEYS) <= CONFIG_DIAGNOSTIC_FIELDS
     thompson = RunConfig(**{**_TINY, "mp_physics": 8})
-    # Every key off but HN1 and FQ5 (trajectory keys, which bind; their
+    # Every key off but HN1, FQ5 and FQ26 (trajectory keys, which bind; their
     # own tests are elsewhere): WB1 alone flips between the two.
     exact = RunConfig(**{**_TINY, "mp_physics": 8},
                       **{**correct_mode.resolve("exact").settings,
                          "hydrometeor_handover_numbers":
                              thompson.hydrometeor_handover_numbers,
                          "thompson_rain_snow_closure":
-                             thompson.thompson_rain_snow_closure})
+                             thompson.thompson_rain_snow_closure,
+                         "thompson_warm_rime_to_rain":
+                             thompson.thompson_warm_rime_to_rain})
     assert configuration_echo(thompson) == configuration_echo(exact)
     assert (_configuration_digest_values(dataclasses.asdict(thompson))
             == _configuration_digest_values(dataclasses.asdict(exact)))
@@ -481,7 +490,9 @@ def test_every_carrier_scheme_is_a_shipped_scheme():
                # FQ18: AFWA's precipitation type
                "afwa_ptype_opt": {1},
                # FQ20: the sixth-order filter
-               "diff_6th_opt": {1, 2}}
+               "diff_6th_opt": {1, 2},
+               # FQ23: WRF-Chem's simple Guenther biogenics
+               "bio_emiss_opt": {1}}
     for c in correct_mode.CORRECTIONS:
         assert c.carriers, c.finding
         for selector, schemes in c.carriers:

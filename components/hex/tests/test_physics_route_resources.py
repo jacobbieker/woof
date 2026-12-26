@@ -370,6 +370,12 @@ def test_an_upgraded_wheel_replaces_the_reader_the_cache_recorded(tmp_path, monk
     monkeypatch.setattr(rb, "wheel_pool_reader", lambda: new)
     monkeypatch.setattr(rb, "stage_pool_reader", lambda root, log: {"path": str(new), "sha256": _sha(new)})
     assert rb.ensure_route_resources(("pool-reader",), cache=cache)["pool-reader"] == new
+    # So does a checkout that built its own; a named reader an earlier run left there does not stay.
+    monkeypatch.setattr(rb, "wheel_pool_reader", lambda: tmp_path / "absent")
+    monkeypatch.setattr(rb, "_engine_pool_reader", lambda: new)
+    rb.record_installed(cache, {"pool-reader": {"path": str(old), "sha256": _sha(old)}})
+    assert rb.ensure_route_resources(("pool-reader",), cache=cache)["pool-reader"] == new
+    monkeypatch.setattr(rb, "_engine_pool_reader", lambda: None)
     # A wheel built without a reader (no netCDF-C at build time) keeps the recorded one.
     monkeypatch.setattr(rb, "wheel_pool_reader", lambda: tmp_path / "absent")
     rb.record_installed(cache, {"pool-reader": {"path": str(old), "sha256": _sha(old)}})

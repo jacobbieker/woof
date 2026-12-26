@@ -18,6 +18,11 @@ BACKEND='hex-cuda'
 _MODULES={}
 
 
+#: Correct mode: the shared scheme's findings this slot applies (fork_corrections FQ3 and FQ10; the fork's
+#: sf_mynn.F90 is MPAS v8.4.2's).  The v8.4.2 driver finding RP3 is not one: this sibling has its own driver text.
+CORRECTIONS=('FQ3','FQ10')
+
+
 def shared_scheme():
     """RRFS MPAS-Model-rrfs/src/core_atmosphere/physics/physics_mmm/sf_mynn.F90:1-2237 @1d6e370e: byte-identical reuse."""
     from woof.hex.mpasphys import sf_mynn_v842
@@ -61,7 +66,7 @@ def module():
 
 def driver(mesh,diagnostics,surface,profiles,constants,*,itimestep,len_disp,xice_threshold,
            config_frac_seaice=False,config_do_restart=False,config_do_DAcycling=False,
-           sea_state=None,ice_regime=None):
+           sea_state=None,ice_regime=None,corrections=()):
     """RRFS MPAS-Model-rrfs/src/core_atmosphere/physics/mpas_atmphys_driver_sfclayer.F:434-677,772-972,1325-1388 @1d6e370e."""
     import cupy as cp
     base=shared_scheme();n=surface['xland'].size
@@ -79,14 +84,17 @@ def driver(mesh,diagnostics,surface,profiles,constants,*,itimestep,len_disp,xice
             (packed,sea,mesh['meshDensity'],sst,surface['xice'],np.float32(len_disp),
              np.float32(xice_threshold),np.int32(config_frac_seaice),np.int32(n)))
     initflag=int(not(config_do_restart or config_do_DAcycling or itimestep>1))
+    # Correct mode: the shared scheme text with FQ3/FQ10 substituted (sf_mynn_v842.SCHEME_CORRECTIONS); none
+    # (exact mode) compiles the pinned text byte for byte.
+    corrections=tuple(sorted(set(corrections)&set(CORRECTIONS)))
     scalars=cp.asarray([constants[k] for k in base.CONSTANTS],cp.float32)
     base.preprocess(packed,profiles,itimestep=initflag)
-    base.run_packed(packed,scalars,itimestep=initflag,isfflx=1,isftcflx=0,iz0tlnd=0,spp_pbl=False)
+    base.run_packed(packed,scalars,itimestep=initflag,isfflx=1,isftcflx=0,iz0tlnd=0,spp_pbl=False,corrections=corrections)
     if config_frac_seaice:
         if ice_regime is not None:      # correction RP10 (ice_regime.py): nudging's copy only
             ice_regime.keep(packed[base.FIELDS.index('regime')],surface['xice'],xice_threshold)
         base.preprocess(sea,profiles,itimestep=initflag)
-        base.run_packed(sea,scalars,itimestep=initflag,isfflx=1,isftcflx=0,iz0tlnd=0,spp_pbl=False)
+        base.run_packed(sea,scalars,itimestep=initflag,isfflx=1,isftcflx=0,iz0tlnd=0,spp_pbl=False,corrections=corrections)
         # RRFS MPAS-Model-rrfs/src/core_atmosphere/physics/mpas_atmphys_driver_sfclayer.F:335-361,1364-1374 @1d6e370e
         # RRFS MPAS-Model-rrfs/src/core_atmosphere/physics/mpas_atmphys_driver_seaice.F:574-597 @1d6e370e
         if sea_state is not None:
@@ -114,9 +122,10 @@ def launch_slot(call):
         itimestep=call.itimestep,len_disp=configs['config_len_disp'],
         xice_threshold=p['scalar_state']['xice_threshold'],
         config_do_restart=configs['config_do_restart'],config_do_DAcycling=configs['config_do_DAcycling'],
-        config_frac_seaice=call.options['config_frac_seaice'],sea_state=p['prepared'],ice_regime=holder(p))
+        config_frac_seaice=call.options['config_frac_seaice'],sea_state=p['prepared'],ice_regime=holder(p),
+        corrections=getattr(call,'corrections',()))
 
 
 def register_backend(registry):
     """RRFS MPAS-Model-rrfs/src/core_atmosphere/physics/mpas_atmphys_driver_sfclayer.F:1325-1388 @1d6e370e."""
-    registry.register('surface_layer',SCHEME,BACKEND,launch_slot)
+    registry.register('surface_layer',SCHEME,BACKEND,launch_slot,corrections=CORRECTIONS)

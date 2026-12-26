@@ -147,6 +147,8 @@ def test_supervised_worker_keeps_original_source_directory(tmp_path, monkeypatch
     from woof.filesystem_paths import canonical_path
     monkeypatch.setattr(wrfinput_door, 'resolve_wrfinput_run', lambda *a, **kw: SimpleNamespace(experiment=None))
     monkeypatch.setattr(go_cli, 'render_extra_missing', lambda: None)
+    # The supervised launch is a CUDA-card route (UNSUPERVISED_BACKENDS runs in process); this test is about its command.
+    monkeypatch.setattr(wrfinput_forecast, 'supervised_launch', lambda exclusive_gpu: exclusive_gpu)
     monkeypatch.setattr(supervisor, 'select_gpu', lambda *a: SimpleNamespace(uuid='test-device'))
     monkeypatch.setattr(supervisor, 'GPUFileLock', lambda *a, **kw: nullcontext())
     monkeypatch.setattr(supervisor, 'preflight_exclusive_gpu', lambda *a, **kw: None)
@@ -156,7 +158,7 @@ def test_supervised_worker_keeps_original_source_directory(tmp_path, monkeypatch
     source = tmp_path / 'original WPS inputs'
     assert wrfinput_forecast.run_wrf_forecast(tmp_path / 'wrf', tmp_path / 'out',
                                              soil_source=source) == 0
-    command = commands[0]
+    command = next(c for c in commands if '--_worker' in c)  # a card probe runs first
     assert Path(command[command.index('--soil-source') + 1]) == canonical_path(source)
     assert '--_worker' in command and '--_output-owner' in command
 

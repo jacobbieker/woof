@@ -63,7 +63,7 @@ def test_diagnostic_output_indices_match_cuda():
     modules = ("gsd_diagnostics", "gsd_helicity", "uh_diag", "refl", "nwp_windows",
                "nwp_hail", "lightning", "output_diagnostics", "nssl2_diagnostics",
                "nssl2_diagnostics_default", "lin_refl", "gsfcgce_refl", "wdm6_refl",
-               "morrison_aero_refl")
+               "morrison_aero_refl", "morrison_refl_dry")
     for module in modules:
         source = (root / (module + ".cu")).read_text()
         for name, signature in re.findall(r"__global__.*?void\s+(\w+)\s*\(([^)]*)\)", source, re.S):

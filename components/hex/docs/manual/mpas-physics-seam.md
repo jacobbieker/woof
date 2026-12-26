@@ -101,6 +101,16 @@ is multiplied by `TSI(t)/reference` at the call's time. A series that misses the
 refused before the first step (on a moving run, when the segment that needs it starts), and
 FARMS is refused with it. The `&radtran` spectral diagnostic is not scaled.
 
+WOOF-only shortwave aerosol. `--physics aer_opt=1` (Tegen climatology) and `aer_opt=2`
+(user optics, fixed or gridded from WRF `auxinput15` files) hand the RRTMG shortwave the
+WRF route's per-band optics on MPAS's sounding (`woof.hex.mpasphys.aerosol_rad_v842`).
+A global latitude-longitude file covers a global mesh, poles and date line included.
+Gridded records are put on the cells before the run starts, on one card and a fixed mesh,
+and a resumed run keeps the straight run's record times. `mp_thompson_aerosols` (MPAS's
+own `aer_opt = 3`) and FARMS are refused with them, as is an `--nn` shortwave substitute. No AOD diagnostic is published.
+The optics take about 9.4 kB of device memory per cell at 55 levels during the shortwave call,
+and `aer_opt=1` keeps another 3.5 kB per cell for the run. Memory admission does not count them.
+
 WOOF-only Deng shallow cumulus and cumulus-radiation feedback
 (`woof.hex.mpasphys.shcu_deng_v842`; MPAS v8.4.2 has no shallow-convection scheme and
 its radiation reads no convective cloud). `config_shcu_deng_backend='hex-cuda'`
@@ -204,7 +214,12 @@ domains (`woof/core/madwrf.py`).
 A selection of Noah-MP v5.0 runs only with `--licence-opt-in ucar-noahmp`
 (`woof.hex.licence_gate`); UGWP and the fork's NOAA GSL physics are not gated
 (US Government code). The library resolvers are not
-gated, so module replays are unchanged.
+gated, so module replays are unchanged. The hex-cuda port of Noah-MP v5.0 is in no
+distribution: a source checkout carries it as the optional package
+`optional/noahmp_v5` (UCAR's terms, `woof.optin`), which only that opt-in loads; the
+gate then registers its module as `woof.hex.mpasphys.<module>`, so the suite table's
+`cuda_entries` resolve to it (`HOLD_OPT_INS`). Without it, hex-cuda `sf_noahmp` is
+refused by name.
 
 Register a launcher with `registry.register(slot, mpas_scheme_name, 'hex-cuda',
 launcher)`. The callable accepts one immutable `SlotCall`: slot, scheme, backend,
@@ -546,7 +561,9 @@ One that is not bound comes from this install (`woof hex physics-resources
 build`, built on first use; docs/physics-resources.md). Every suite needs all
 three, the all-GPU ones too: the library hosts the pools, clock, streams and
 driver glue. The native library is test-only; the reader is the owned Rust
-`rw_mpas_physics_pool` ABI gpuwm-rw-mpas-physics-pool-v1. Stream field list files
+`rw_mpas_physics_pool` ABI gpuwm-rw-mpas-physics-pool-v1. When the first run
+fills an empty resource cache, the reader it names is checked and kept there, so
+later runs need not name it. Stream field list files
 resolve beside streams.atmosphere, or under --stream-list-directory. Native table
 directories can be supplied repeatedly through --native-physics-tables.
 

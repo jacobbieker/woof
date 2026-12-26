@@ -242,7 +242,7 @@ def test_frozen_source_hashes_and_adapter_contract_are_exact() -> None:
         # (SWDDNI/SWDDIF/COSZR selected from the export's diag/ keys); the
         # rationale lives beside the runner's pin.
         "src/hexcore/cuda_arwen_physics_v841.py": (
-            "34e54062512364818803e0dc58afeb5d5e5240ec299190c9d0e8dd538de672d0"
+            "d8b39b66d44cc238a63c16a8bba5f54f5903ce976544a2430d8ee491cd8de7b3"
         ),
         # New pin 2026-10-05 (New Tiedtke row); the rationale lives beside the
         # runner's pin.
@@ -270,7 +270,7 @@ def test_frozen_source_hashes_and_adapter_contract_are_exact() -> None:
         # forecast stack attaches cuda_les_v841 whenever a configuration selects
         # it, so the frozen lane's admission and execution depend on these bytes.
         "src/hexcore/les_v841.py": (
-            "cc828e44ba9a14739fa475c138ae09272fa3c33b89b9bafdbe2eaff7a84b78fb"
+            "d324b774fb1145c8bff030cd0c965b403a1c275a50cec0eeaa305ca6e7f6745a"
         ),
         "src/hexcore/cuda_les_v841.py": (
             "95a3560a9f3f4535a752f252bbf3f86d2acb2f5aa7fcadedc89b82bc82f5059b"

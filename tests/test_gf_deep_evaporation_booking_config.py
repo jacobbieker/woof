@@ -16,6 +16,7 @@ import pytest
 from woof import correct_mode
 from woof.config import RunConfig, validate_run_config
 from woof.quirk_corrections import run_reads
+from generic_seam_marks import needs_generic_seam
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -84,6 +85,7 @@ def _resolve(*physics):
     return json.loads(run.stdout[run.stdout.index("{"):])
 
 
+@needs_generic_seam
 def test_hex_generic_seam_reaches_the_option():
     got = _resolve("cu_physics=3", "gf_deep_rain_evaporation_booking=true")
     assert got["resolved"] is True

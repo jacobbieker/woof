@@ -1614,6 +1614,12 @@ class MpasColumnBatchPhysics:
         return {name: self._driver.fields[name].reshape(self._ncol)
                 for name in ("ust", "hfx", "qfx")}
 
+    def surface_fields_device(self, names) -> dict:
+        """Named resident surface-layer columns (``(ncol,)``) for an external closure."""
+        if self._pending_phase != _PHASE2:
+            raise RuntimeError("surface fields require completed phase one")
+        return {name: self._driver.fields[name].reshape(self._ncol) for name in names}
+
     @property
     def call_counts(self) -> dict:
         """Copy of the driver's per-scheme call counters."""

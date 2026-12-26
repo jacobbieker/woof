@@ -999,7 +999,7 @@ dot-product test with and without `w`, and through `FourDObsTerm` with a TL mode
 WRFDA's radar assimilation (`use_radarobs`; `var/da/da_radar`, the same code in 4.8.1 and 4.7.1), ported from
 WRFDA 4.8.1 in `woof.da.var.radar_wrfda`: Doppler radial velocity (`use_radar_rv`) and rain, snow and graupel
 retrieved from reflectivity (`use_radar_rhv`, `radar_rhv_opt = 1`), and humidity (`use_radar_rqv`), for 3D-Var,
-FGAT, the hybrid 3DEnVar and 4DEnVar.
+FGAT, the hybrid 3DEnVar, 4DEnVar, 4D-Var and hybrid 4D-Var.
 
 ```
 woof var --be be.dat --obs ob.ascii --first-guess fg --out bundle --radar-obs ob.radar [--radar-max-error-rv 5]
@@ -1011,7 +1011,20 @@ woof var ... --fgat-obs ob01.ascii --fgat-first-guess fg01 --fgat-radar-obs ob01
 - **The file.** WRFDA's `ob.radar` (`obNN.radar` per slot): radars with their positions, each with
   super-observation columns of height, radial velocity and reflectivity (value, QC flag, error). An error of
   0 or missing is read as 1.0, as in WRFDA. Reports outside `[time_window_min, time_window_max)` or the
-  domain are dropped. Nothing is thinned. Python: `radar_wrfda.read_ob_radar`, `write_ob_radar`.
+  domain are dropped. WRFDA thins nothing. Python: `radar_wrfda.read_ob_radar`, `write_ob_radar`.
+- **Making the file** (`woof var-radar-obs`). It averages woof's radar grid file
+  (`woof obs radar grid --grid-wrfout FIRST_GUESS`), over blocks of `--cells` model columns (default 3), and
+  writes `ob.radar` for one time (FGAT and 4D-Var: once per slot). `--mrms DIR` takes the reflectivity instead from the 33
+  levels of MRMS's 3-D mosaic in NOAA's public archive, fetched into `DIR` (about 33 MB a time). A radar volume that
+  starts more than 10 minutes from `--time` is refused. A level needs
+  observations in half its block (`--min-fraction`). Reflectivity is averaged as `Z`, echo-free cells counting
+  as zero, and a mean under `--min-dbz` (default 0) is written as echo-free. A velocity's error is its block's RMS error.
+  Python: `woof.da.var.radar_file`.
+
+  ```
+  woof obs radar grid --pack KTLX.pack --grid-wrfout fg --out radar.nc ...
+  woof var-radar-obs --first-guess fg --time 2026-05-20T21:00Z --radar-grid radar.nc --mrms mrms --out ob.radar
+  ```
 - **The operator.** `Vr = (u x + v y + (w - vt) z) / r` with `x`, `y` the grid distance from the radar times
   `ds`, `z` the height above the antenna, and the rain's fall speed
   `vt = 5.4 (ps/p)^0.4 qr^0.125 rho^0.125` (`qr` in g/kg, none up to 0.01; Sun and Crook 1997). The
@@ -1042,7 +1055,13 @@ woof var ... --fgat-obs ob01.ascii --fgat-first-guess fg01 --fgat-radar-obs ob01
 - **Ensembles.** The hybrid 3DEnVar and 4DEnVar take radar as they take other observations; in 4DEnVar a slot's radar
   sees that slot's increment. With `--alpha-hydrometeors` the retrieved hydrometeors and the rain in `Vr` also draw on
   the members' hydrometeors.
-- **Refused.** `--4dvar` and `--multi-inc` with radar, one file for FGAT or one per
+- **4D-Var** (`--4dvar`, with `--fgat-radar-obs`). A slot's radar sees the TL model's state at that slot: its winds, its
+  vertical velocity `w` and, with `--cloud-cv-options` 2 or 3, its rain, snow and graupel (`da_transfer_wrftltoxa`). Rain
+  the model does not carry (WSM3's snow and graupel, for one) has no gradient there. On woof's own forecast trajectory the slots carry the
+  forecast's hydrometeors and 2 m fields. The comparison with WRFDA is [below](#radar-in-4d-var-against-wrfda).
+- **Refused.** `--multi-inc` with radar, retrieved humidity with several outer loops, retrieved hydrometeors in 4D-Var
+  with several outer loops (radial velocity is taken in every loop), retrieved humidity with `--nl-model window` unless
+  `--radar-cloud-base level1` is given (that run has no 2 m fields), one file for FGAT or one per
   slot for 3D-Var, and a slot count other than the observation files'. The reflectivity operators (`use_radar_rf`), the
   background-dependent retrieval (`radar_rhv_opt = 2`) and `cloud_cv_options = 1` are not ported.
 - **The bundle.** The files' names and SHA-256 and the options go into `recipe_sha256`; `notes.var.radar` has the
@@ -1117,6 +1136,28 @@ conventional data and `--radar-null-echo`, in the same way:
 |---|---|---|
 | hybrid 3DEnVar | 35858.942 | 25372.904 (37) |
 | 4DEnVar, 7 slots, first outer loop | 69990.148 | 44972.212 (38) |
+
+### Radar in 4D-Var against WRFDA
+
+The full 4D-Var tutorial (90x60x41, 6 h window, 7 slots, `cloud_cv_options = 3`) against compiled WRFDA + WRFPLUS 4.8.1, with
+synthetic radar data made for the test, all three observed quantities and `--radar-null-echo`. The hybrid has ten members and
+`--alpha-hydrometeors`. woof's slots come from its own forecast and WRFDA's from WRF's, so these agree to a tolerance
+and not word for word:
+
+| run | `J0`, woof / WRFDA | first gradient norm | final `J`, woof / WRFDA | iterations |
+|---|---|---|---|---|
+| hybrid, no radar | 57236.80 / 57214.72 (+0.04%) | +11.8% | 35392.39 / 35379.89 (+0.04%) | 45 / 41 |
+| radar | 69698.03 / 69675.91 (+0.03%) | +9.7% | 47539.29 / 47553.45 (-0.03%) | 42 / 35 |
+| hybrid and radar | 69698.03 / 69675.91 (+0.03%) | +13.1% | 47114.71 / 47101.37 (+0.03%) | 47 / 43 |
+
+The gradient's difference is the plain 4D-Var's too (8.6% without radar or ensemble): it comes from the linear model, not
+the observations. The increments correlate with WRFDA's as follows:
+
+| run | wind, temperature, pressure | water vapour | cloud and rain |
+|---|---|---|---|
+| hybrid, no radar | 0.998 to 0.999 | 0.957 | 0.989 |
+| radar | 0.997 to 0.999 | 0.974 | 0.991 to 1.000 |
+| hybrid and radar | 0.998 to 0.999 | 0.973 | 0.990 to 1.000 |
 
 ## Multi-incremental (opt-in, experimental)
 
@@ -1599,7 +1640,8 @@ through the ensemble's covariances, and a hydrometeor observation changes the ot
   `qcloud.e001` .. `qgraup.eNNN` (written for `mp_physics` 6 and most later ones).
 
 It works in the hybrid 3DEnVar, the FGAT hybrid and 4DEnVar (each slot its own perturbations). Hybrid 4D-Var
-takes it by the same code at the window's start, with no WRFDA comparison.
+takes it by the same code at the window's start; its comparison with WRFDA is in
+[Radar in 4D-Var against WRFDA](#radar-in-4d-var-against-wrfda).
 
 Against WRFDA 4.8.1 (`ah3-*` in `tests/test_var_cloud_cv.py`; option 3, ten perturbed WSM6 forecasts as members,
 200 km, `alpha_vertloc_opt = 2`): a snow observation with

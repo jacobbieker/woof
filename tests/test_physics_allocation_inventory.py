@@ -287,6 +287,9 @@ _PHYSICS_ALLOCATION_INVENTORY = {
     # reduction (8 * nrows * nz * ny bytes: 1.7 MiB for 8 rows at
     # 896 x 512 x 59) and a zero-length result for an empty row set.
     'woof/core/chem_bdy.py': {},
+    # chem_bioemi allocates nothing through a cupy allocator either: its factor
+    # tables and its row-pointer table are cp.asarray uploads of constants.
+    'woof/core/chem_bioemi.py': {},
     'woof/core/chem_driver.py': {
         '_masses': 2,
         '_context': 1,
@@ -348,6 +351,9 @@ _PHYSICS_ALLOCATION_INVENTORY = {
     #   scheme's TOT_DUST/VIS_DUST working columns (two float32 3-D fields,
     #   8 B per cell, 207 MiB at 59 x 512 x 896).  NOT priced by the
     #   preflight: a cost it does not know about, recorded as debt.
+    # * chem_dust ``uoc_psd_table`` / ``_step_uoc``: dust_opt = 4 (UoC) only,
+    #   once per domain: psd_create's REAL*8 table (14,601 words, 114 KiB)
+    #   and the (ny, nx) int32 set flags of the diagnostics' carry.
     # * chem_seasalt ``prepare_seasalt_table``: the sub-bin offsets and
     #   REAL*8 table, at most 100,000 words (refused above that), once per
     #   distinct dt.
@@ -373,6 +379,8 @@ _PHYSICS_ALLOCATION_INVENTORY = {
     },
     'woof/core/chem_dust.py': {
         'step': 5,
+        'uoc_psd_table': 1,
+        '_step_uoc': 1,
     },
     'woof/core/chem_inventory.py': {},
     'woof/core/chem_mp_coupling.py': {},
@@ -2388,6 +2396,9 @@ _PHYSICS_ALLOCATION_INVENTORY['woof/core/gf.py']['__call__'] = 25
 # the SA-TKE-EDMF held rates) the fork's three make 30.
 _PHYSICS_ALLOCATION_INVENTORY['woof/core/physics.py'].update(
     {'__init__': 30, 'initialize_physics': 81})
+# Upstream 1.2.10 adds one site under ruc_snow_closure only (ruc_swe_lo, one (ny, nx) plane, see above), which the
+# fork's total here had left out: 82.
+_PHYSICS_ALLOCATION_INVENTORY['woof/core/physics.py']['initialize_physics'] += 1
 # Clear-sky SWDOWNC/SWDDIRC/SWDDNIC (2026-11-29): the driver's three
 # persistent surface planes, RTE-RRTMGP's clear-sky direct surface column
 # and the paired kernel's clr_dir fold row.
@@ -2427,3 +2438,8 @@ _PHYSICS_ALLOCATION_INVENTORY["woof/core/p3_wet_ice.py"] = {}
 # 3.0.18, refusal audit row 26: the deeper Thompson fallout capacities are compiled (cp.RawModule) by their own
 # module, which allocates nothing on the card; its fallout arrays are per-thread locals sized by the capacity.
 _PHYSICS_ALLOCATION_INVENTORY["woof/core/thompson_deep.py"] = {}
+
+# Blowing-snow sublimation (#1392, opt-in): one (ny, nx) accumulation plane, made at the first step and carried in the
+# scheme's fields. The PX surface layer (#1718) allocates nothing on the card.
+_PHYSICS_ALLOCATION_INVENTORY["woof/core/blowing_snow.py"] = {"step": 1}
+_PHYSICS_ALLOCATION_INVENTORY["woof/core/pxsfclay.py"] = {}

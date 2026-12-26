@@ -72,3 +72,11 @@ History diagnostics are rebuilt outputs. A restore recomputes them in
 bounded tile buffers from the saved tracer and atmospheric operands before
 publishing a frame. The mixed profile requires resident execution because
 the tiled accounting owner does not account for post-step vertical mixing.
+
+On the hex mesh the fire patch carries the same row: `woof hex forecast
+--fire-patch FIRE.toml` with `[fire] fire_smoke = true`, beside
+`--chemistry-config` whose `wrf_chem` block selects `chem_sets =
+"sfire_smoke"` (or `"sfire_smoke_mixed"`), on the MPAS suite route. The
+patch emits into its owner cells before each step's transport with the
+same source, release schemes and unit conversion; see the fire patch
+section of FORK.md.

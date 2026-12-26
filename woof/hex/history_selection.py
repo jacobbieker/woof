@@ -65,6 +65,8 @@ FRAME_NAMES = (
     "surface_pressure", "w", "refl10cm",
     "tsk", "smois", "tslb", "hfx", "qfx", "lh",
     "t2", "q2", "pblh", "u10", "v10", "psfc",
+    # Written only by an SMS-3DTKE run (woof.hex.sms3dtke_frame): the PBL top level, one-based.
+    "kpbl",
     "swdown", "glw", "olr", "swddni", "swddif", "coszr",
     "xice", "snow", "snowh",
     # WRF's POWER, written only by a wind_farm_scheme = "fitch_wrf" run

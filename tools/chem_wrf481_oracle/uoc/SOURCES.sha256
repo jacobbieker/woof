@@ -1,0 +1,6 @@
+# WRF v4.8.1 (tag commit e209f84a1a811424990a8f2f373a0b77c0d35f0d).
+5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062  share/module_model_constants.F
+8694100875645b54a58bcff38d462ad3c9fd115261fb39941358466c84b62329  phys/module_data_gocart_dust.F
+2ea2df2d7baa82af1399c9dca4e77fcd0a8dc788e799023fa5dc3b96c11e2609  chem/module_soilpsd.F
+4c39512dac10ca3f37570e860e7fb475c883667772bb3f4eb743291e9881a63c  chem/module_qf03.F
+98a17e2feb8c81786d7ae8d694b124b50f8e4746cc7edc176305bc1ab4030ab8  chem/module_uoc_dust.F

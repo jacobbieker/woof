@@ -234,13 +234,7 @@ def test_species_slack_refuses_both_ways():
 #: the sweep recorded.  A row leaves this table when its option runs; the
 #: test below fails if a listed option starts passing, so the table cannot
 #: go stale.
-NOT_YET = {
-    # NAMED GAP RCON-SPEED-01 (3.0.0): woof.config refuses mp_physics=29
-    # for every forecast, not only this seam, until a qualified speed
-    # handoff clears the measured 1.885x-MP28 microphysics stage.  Owner:
-    # the RCON speed lane; this row leaves with that guard.
-    "microphysics.rcon-mp29": "RCON-SPEED-01 speed refusal",
-}
+NOT_YET = {}
 
 
 def _absent_operator_tables(name) -> list:
@@ -300,6 +294,13 @@ def test_every_registry_option_runs_on_the_column_state(name):
         with pytest.raises(MissingTableAssets, match=absent[0]):
             cases.build_named(name)
         return
+    if name == "microphysics.rcon-mp29":
+        from woof.config import ConfigurationRefused
+        from woof.core.rcon import metal_refusal
+        if metal_refusal() is not None:
+            with pytest.raises(ConfigurationRefused, match="mp_physics=29"):
+                cases.run(cp, cases.build_named(name), 3)
+            return
     seam = cases.build_named(name)
     frames = cases.run(cp, seam, 3)
     assert not cases._finite(frames)
@@ -308,3 +309,99 @@ def test_every_registry_option_runs_on_the_column_state(name):
         else 0)
     assert set(seam.accumulated_precipitation()) == set(
         seam.plan.surface_accumulators) | {"RAINC"}
+
+
+@pytest.mark.parametrize("physics,pair", [
+    ({"bl_pbl_physics": 16}, ("pek_adv", "pep_adv")),
+    ({"bl_pbl_physics": 17}, ("keps_tke_adv", "keps_diss_adv", "keps_tpe_adv")),
+    ({"bl_pbl_physics": 5, "sf_sfclay_physics": 5, "bl_mynn_tkeadvect": True},
+     ("qke_adv",)),
+])
+def test_a_boundary_layer_hands_its_transported_tke_back(physics, pair):
+    """The scheme writes its transported TKE in place on the seam's copy of
+    the state.  The change must reach the caller as a rate; before, the
+    caller's array stayed at zero and the scheme restarted from its floor on
+    every step (a 5 km summer forecast with EEPS stopped after 34 minutes)."""
+    seam = cases.build(dict(suite.MPAS_DEFAULT_PHYSICS, **physics))
+    assert set(pair) <= set(seam.plan.species)
+    fields, species = cases.profile(cp, seam.plan)
+    theta, largest = fields["theta"].copy(), []
+    for _ in range(4):
+        result = seam.run_phase1(
+            dt=DT, u=fields["u"], v=fields["v"], theta=theta,
+            pressure=fields["pressure"],
+            pressure_interface=fields["pressure_interface"],
+            z_interface=fields["z_interface"], w=fields["w"],
+            rho_dry=fields["rho_dry"], species=species)
+        assert set(pair) <= set(result.scalar_rates)
+        for name in pair:
+            species[name] += cp.float32(DT) * result.scalar_rates[name]
+            wrote = cp.asnumpy(getattr(seam._state, name)).reshape(NZ, NCOL)
+            np.testing.assert_allclose(cp.asnumpy(species[name]), wrote,
+                                       rtol=1e-5, atol=1e-6 * abs(wrote).max())
+        largest.append(float(species[pair[0]].max()))
+        seam.run_phase2(
+            theta=theta, pressure=fields["pressure"],
+            z_interface=fields["z_interface"], w=fields["w"],
+            rho_dry=fields["rho_dry"], species=species)
+    assert largest[-1] > 0.0
+
+
+def _madwrf_species(seam, rng):
+    """MAD-WRF waters and tracers that differ, so a nudge moves every word."""
+    fields, species = cases.profile(cp, seam.plan)
+    for name in ("qc", "qi", "qs", "tr_qc", "tr_qi", "tr_qs"):
+        species[name] = cp.asarray(rng.uniform(0.0, 2.0e-4, (NZ, NCOL)).astype(np.float32))
+    return fields, species
+
+
+def _step(seam, fields, theta, species):
+    seam.run_phase1(dt=DT, u=fields["u"], v=fields["v"], theta=theta, pressure=fields["pressure"],
+                    pressure_interface=fields["pressure_interface"], z_interface=fields["z_interface"],
+                    w=fields["w"], rho_dry=fields["rho_dry"], species=species)
+    seam.run_phase2(theta=theta, pressure=fields["pressure"], z_interface=fields["z_interface"],
+                    w=fields["w"], rho_dry=fields["rho_dry"], species=species)
+
+
+def test_mad_wrf_tracers_nudge_the_waters_before_the_microphysics():
+    """madwrf_opt=2 on the column seam: the WRF route's Cloud_tracer_nudge,
+    word for word against WRF's NumPy mirror (the kernel on CUDA, translated
+    on Metal), while the step starts before
+    madwrf_dt_nudge minutes (here 2: steps 0 and 1 of 60 s, not step 2).
+    MAD-WRF's own microphysics (mp_physics=96) is empty, so phase two is the
+    nudge alone; with tracer_pblmix=0 phase one leaves the tracers alone."""
+    from woof.core.madwrf import cloud_tracer_nudge_np
+
+    physics = dict(suite.MPAS_DEFAULT_PHYSICS, mp_physics=96, madwrf_opt=2, tracer_pblmix=0,
+                   madwrf_dt_relax=150.0, madwrf_dt_nudge=2.0)
+    seam = cases.build(physics)
+    assert seam.plan.species == ("qv", "qc", "qi", "qs", "tr_qc", "tr_qi", "tr_qs")
+    fields, species = _madwrf_species(seam, np.random.default_rng(5))
+    theta = fields["theta"].copy()
+    for step in range(3):
+        host = {name: cp.asnumpy(value) for name, value in species.items()}
+        nudged = cloud_tracer_nudge_np(host["qc"], host["qi"], host["qs"], host["tr_qc"], host["tr_qi"],
+                                       host["tr_qs"], DT, 150.0, 2.0, step * DT / 60.0)
+        assert nudged is (step < 2)
+        _step(seam, fields, theta, species)
+        for name, value in host.items():
+            np.testing.assert_array_equal(cp.asnumpy(species[name]), value, f"step {step} {name}")
+    # Off (madwrf_opt=1, use_mp_re=0: WRF's mp_physics=96 alone) the waters are untouched.
+    seam = cases.build(dict(suite.MPAS_DEFAULT_PHYSICS, mp_physics=96, madwrf_opt=1, use_mp_re=0))
+    fields, species = cases.profile(cp, seam.plan)
+    before = {name: cp.asnumpy(value) for name, value in species.items()}
+    _step(seam, fields, fields["theta"].copy(), species)
+    for name in ("qc", "qi", "qs"):
+        np.testing.assert_array_equal(cp.asnumpy(species[name]), before[name], name)
+
+
+@pytest.mark.parametrize("cumulus,partner", [(1, {}), (3, {"ishallow": 1})])
+def test_mad_wrf_runs_under_kain_fritsch_and_grell_freitas(cumulus, partner):
+    """WRF pairs both with mp_physics=96; the engine refused the pairing
+    ("KF has no verified phase-output contract") until the separate-ice-snow,
+    no-QR contract was admitted.  KF folds its rain into qc (F_QR false)."""
+    physics = dict(suite.MPAS_DEFAULT_PHYSICS, mp_physics=96, cu_physics=cumulus, **partner)
+    seam = cases.build(physics)
+    frames = cases.run(cp, seam, 3)
+    assert not cases._finite(frames)
+    assert all(not frame["dqr"].any() for frame in frames)

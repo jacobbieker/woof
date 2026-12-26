@@ -188,7 +188,19 @@ def prepared_domain_config_identity(domain_config) -> dict[str, object]:
     run = getattr(domain_config, "run", None)
     if run is not None and getattr(run, "chem_sets", ()):
         from woof.chem_table import load as load_chem_table
-        document["chem_table_identity"] = load_chem_table(run).identity
+        table = load_chem_table(run)
+        document["chem_table_identity"] = table.identity
+        # A user-file oxidant source (wrf-gocart-bg) fills the prepared start
+        # from a file WOOF does not version: bind its bytes.  Absent unless
+        # that source is enabled, so every other identity is unchanged.
+        from woof.chem_gocart_bg import GocartBgError, file_digest, find_file, serves
+        if table is not None and any(serves(table.sources.get(name))
+                                     for name in table.enabled_sources):
+            try:
+                digest = file_digest(find_file())
+            except GocartBgError:
+                digest = "absent"
+            document["chem_gocart_bg_sha256"] = digest
     return _json_copy(document)
 
 
@@ -350,6 +362,7 @@ DEFAULT_TOLERANT_IDENTITY_FIELDS = frozenset({
     "run.afwa_icing_opt",  # pre-port path at 0
     "run.afwa_buoy_opt",  # pre-port path at 0
     "run.afwa_severe_opt",  # pre-port path at 0
+    "run.afwa_turb_opt",  # pre-port path at 0
     "run.afwa_ptype_ccn_tmp",  # pre-port path at 264.15
     "run.afwa_ptype_tot_melt",  # pre-port path at 50.0
     "run.bucket_mm",  # pre-port path at -1.0
@@ -1093,6 +1106,7 @@ SFIRE_PREPARATION_INERT_RUN_FIELDS = frozenset({
     "run.fs_firebrand_gen_prop_temp", "run.fs_firebrand_gen_prop_tvel", "run.fs_firebrand_dens", "run.fs_firebrand_dens_char",
     "run.fs_firebrand_max_life_dt", "run.fs_firebrand_land_hgt", "run.fuel_crosswalk", "run.trackember",
     "run.sr_x", "run.sr_y", "run.fire_static", "run.fire_fuel_namelist", "run.fire_suppression",
+    "run.fire_crown", "run.fire_crown_cbh",
     "run.fire_smoke",
 })
 
@@ -1165,6 +1179,15 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # The fire diurnal profile shapes the fire process's hourly emission at
     # forecast time (woof/core/chem_fire.py); preparation never reads it.
     "run.fire_diurnal_profile",
+    # bio_emiss_opt = 1 and bioemdt are read by the chem step's biogenic
+    # process only (woof/core/chem_bioemi.py); preparation never reads them.
+    "run.bio_emiss_opt", "run.bioemdt",
+    # The convective chem transport's updraft switches are read by the chem
+    # step only (woof/core/chem_ctrans.py); preparation never reads them.
+    "run.conv_tr_wetscav", "run.conv_tr_aqchem",
+    # The UoC dust model is read by the chem step's dust process only
+    # (woof/core/chem_dust.py); preparation never reads it.
+    "run.dust_schme",
     # Snow light-absorbing particles (clean-snicar-lap) are read by the
     # Noah-MP radiation stage only; preparation never reads them.
     "run.snicar_lap_opt", "run.snicar_lap_table", "run.snicar_lap_series",
@@ -1299,6 +1322,18 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     "run.wdm7_rain_fall_conserves_water",
     # The parent's ice under a Kessler nest (FQ22): feedback only.
     "run.nest_keeps_parent_ice",
+    # The biogenic ket added once (FQ23): a step-time chem emission;
+    # preparation never reads it.
+    "run.bioemi_ket_added_once",
+    # Thompson's warm rime to rain (FQ26, mp_physics = 8, 28, 38 only, on in
+    # correct mode): step-time; preparation never reads it.
+    "run.thompson_warm_rime_to_rain",
+    # DYNAMIC_VIC's defined YD start, floored RR2 base and floored I_0
+    # moisture (FQ28, FQ29, FQ31): step-time land-surface runoff;
+    # preparation never reads them.
+    "run.noahmp_dvic_defined_start",
+    "run.noahmp_dvic_capacity_base_floor",
+    "run.noahmp_dvic_i0_moisture_floor",
     # cycling decides only what the first MYNN call keeps from the loaded
     # start; preparation computes nothing from it.
     "run.cycling",
@@ -1320,6 +1355,8 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # selection alone (woof/core/tempo_runtime.py).
     "run.tempo_version",
     "run.tempo_hailhyperaware",
+    "run.tempo_aerosolaware",
+    "run.tempo_hailaware",
     "run.tempo_rain_snow_limiter",
     # The column arithmetic of SA-TKE-EDMF and GFS SAS (woof/core/
     # satmedmf_fast.py, woof/core/sas.py): read only by the forecast.

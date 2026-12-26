@@ -108,7 +108,9 @@ def surface_sources(state) -> dict:
 
     GHI/DNI/DHI are exactly the arrays history publishes as SWDOWN, SWDDNI
     and SWDDIF (:func:`woof.io.history_layout.surface_solar_history_fields`
-    picks the per-step swint pair under ``swint_opt = 1``).
+    picks the per-step swint pair under ``swint_opt = 1``); for Dudhia and
+    GSFC, which history leaves without either, DNI/DHI are the driver's
+    Ruiz-Arias SWDDNI/SWDDIF (:mod:`woof.core.ruiz_arias`).
     """
     from woof.io.history_layout import surface_solar_history_fields
 
@@ -123,6 +125,14 @@ def surface_sources(state) -> dict:
         solar = surface_solar_history_fields(physics)
         out["DNI"] = solar.get("SWDDNI")
         out["DHI"] = solar.get("SWDDIF")
+        if (out["DNI"] is None and out["DHI"] is None
+                and _ruiz_arias_scheme(physics)):
+            # Dudhia/GSFC: WRF's driver fills SWDDNI/SWDDIF with its
+            # Ruiz-Arias split, which the physics driver runs while this
+            # window is attached (PhysicsDriver._ruiz_arias_wanted); under
+            # swint_opt = 1 the same fields carry the per-step fit.
+            out["DNI"] = fields.get("swddni")
+            out["DHI"] = fields.get("swddif")
         for name, key in _OPTIONAL_SOURCES.items():
             out[name] = fields.get(key)
     for name, key in (("T2", "t2"), ("U10", "u10"), ("V10", "v10"),
@@ -131,6 +141,13 @@ def surface_sources(state) -> dict:
     micro = getattr(physics, "microphysics", None)
     out["SNOWNC"] = None if micro is None else getattr(micro, "snownc", None)
     return out
+
+
+def _ruiz_arias_scheme(physics) -> bool:
+    """Whether the driver's shortwave takes WRF's Ruiz-Arias split."""
+    from woof.core.ruiz_arias import RUIZ_ARIAS_SW_SCHEMES
+    return (int(getattr(physics, "ra_sw_physics", 0) or 0)
+            in RUIZ_ARIAS_SW_SCHEMES)
 
 
 class _Series:
@@ -266,8 +283,9 @@ class SolarSitesDiagnostic:
                 f"d{self.grid_id:02d}: [output] solar_sites needs "
                 f"{', '.join(missing)} from the shortwave scheme, and this "
                 "run's scheme publishes none.  SWDDNI/SWDDIF come from RRTMG "
-                "or RTE-RRTMGP (ra_sw_physics = 4); Dudhia, GSFC and CAM have "
-                "no direct/diffuse split.")
+                "or RTE-RRTMGP (ra_sw_physics = 4), or from the radiation "
+                "driver's Ruiz-Arias split for Dudhia (1) and GSFC (2); CAM, "
+                "GFDL and the others hand over no direct/diffuse split.")
         with self._device():
             self.series.record(self.window_s, dt, sources)
         self.window_s += dt

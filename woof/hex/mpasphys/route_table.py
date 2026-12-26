@@ -79,10 +79,28 @@ def resident_row(config: Any) -> Mapping[str, Any] | None:
     return route_row(config).get('resident')
 
 
+#: suite row -> resident targets an opt-in package's port adds when the package loads (register_resident_target)
+REGISTERED_TARGETS: dict[str, tuple[Mapping[str, str], ...]] = {}
+
+
+def register_resident_target(row_key: str, target: Mapping[str, str]) -> None:
+    """Admit ``target`` on ``row_key``'s resident glue: an opt-in package's port, when the package loads.
+
+    woof.hex.licence_gate loads such a package only for a run that names its terms (Noah-MP v5.0, optional/noahmp_v5:
+    the RRFS rows' sf_noahmp); no distribution carries one and nothing in woof calls this, so every other run admits
+    exactly the targets its table row declares.
+    """
+    current = REGISTERED_TARGETS.get(row_key, ())
+    if dict(target) not in [dict(t) for t in current]:
+        REGISTERED_TARGETS[row_key] = current + (dict(target),)
+
+
 def resident_targets(config: Any) -> tuple[Mapping[str, str], ...]:
     """The slot selections the row's resident glue admits (empty when it declares none)."""
     row = resident_row(config)
-    return tuple(row.get('targets', ())) if row else ()
+    if not row:
+        return ()
+    return tuple(row.get('targets', ())) + REGISTERED_TARGETS.get(getattr(config, 'table_key', DEFAULT_ROW), ())
 
 
 def resident_glue_present(config: Any) -> bool:

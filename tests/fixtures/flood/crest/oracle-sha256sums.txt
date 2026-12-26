@@ -1,0 +1,59 @@
+471356e9a5e0116defbc5d6b4d9b3de6a25439baf0a56236411b1f1b32031c47  <ef5-d71621b948c9>/src/BasicGrids.cpp
+6a783cd8d8f2522df4c8b12df430f6f9b8da031d25e0dcf8d13359b38b973230  <ef5-d71621b948c9>/src/CRESTModel.cpp
+2a7fe461e2c57738228ff5029a290a0ac1e459e090e2c3138ac10efa3cf270b9  <ef5-d71621b948c9>/src/KinematicRoute.cpp
+e1b5523bd74758d300fde25db45f8d73afdf6d408eeaddaed3b17b0a4e3e10a5  <ef5-d71621b948c9>/src/LinearRoute.cpp
+6c18f33e1919ba49bcfe8def32b30da0fc5c0935396641bb7ac231aa45562265  <ef5-d71621b948c9>/src/GaugeConfigSection.cpp
+3de0b272cae336822b50c19034da4c1e0e7486c6ebbe39278774334c47c32c77  <ef5-d71621b948c9>/src/GaugeMap.cpp
+53387d090686da58a3510a94c48af65aa1e6135d3fe15ac9c3f0e3fdc1b3c99b  <ef5-d71621b948c9>/src/BasinConfigSection.cpp
+371537790ce417073275270ce2d89efeb506e0d82d1933c45eb4e91038edcce3  <ef5-d71621b948c9>/src/BasicConfigSection.cpp
+f10f731be437b4a981f89b12f1949bd9dcad4c466e5ab480c7d507e3bbaa42b3  <ef5-d71621b948c9>/src/LAEAProjection.cpp
+ff718c88296b036e8f83ed48bff8fb4e520dbc7f80c76ff94d0821d9ba17314d  <ef5-d71621b948c9>/src/AscGrid.cpp
+cd4f2f17715d1fac754054762ae4550b3a466f0011ae44474c309251b7ecbe02  <ef5-d71621b948c9>/src/BasicGrids.h
+9eb2455a38a0e77e6c13454a407dbf852b3be466ad395f9fe1b0d0eb44392f44  <ef5-d71621b948c9>/src/CRESTModel.h
+735b2c2750c455cba8df637f838898a8b0002a968269217a54041664cdd93e14  <ef5-d71621b948c9>/src/KinematicRoute.h
+ba8106d11e5c421a245c699657d6d2e39160789b7eb1fe612e0bead022ed1d41  <ef5-d71621b948c9>/src/LinearRoute.h
+b691a5ba2ce692dcd7946d3d6ce4abcc2ce6cc9cb0864992a307977577a5a3b0  <ef5-d71621b948c9>/src/GridNode.h
+51b70f9a109c34e89fc7b07d354501d0bbc4e1d47aa091ad5d7dad5becf77a31  <ef5-d71621b948c9>/src/ModelBase.h
+cd2c8824fcbeaa055dd80684032d490afde05bc8c9bb50bc027e60ef5fb63e2d  <ef5-d71621b948c9>/src/Defines.h
+fdc9b5338330e2a2a4ab067d4d98fb2a91cf5fc5ec17baf3fc6d931cb33fba89  <ef5-d71621b948c9>/src/Grid.h
+88d9b4eb60579c191ec391ca04c16130572d7eedc4a86daa58bf28c6e14c9bcd  <ef5-d71621b948c9>/LICENSE
+9d6b352a921efd93c0c021e725e0d371a552f8b34d699bd2e70ec0722d5bb8ce  tools/flood_oracle/crest/crest_harness.cpp
+a9aa795c58c0e6d5ebda5e4797f68b18fd6ffa87bbbd4ea29ac1d94cd38bb8eb  tools/flood_oracle/crest/crest_cases.py
+49d852d84257d059ef8b4815837bc9786b216d96a202defc812bab8a3e0fdadb  tools/flood_oracle/crest/build_crest.sh
+38ae99776d5619c8ecf8f877de652d19611d377a292a3bd6847ba2e7e2d7d2dd  branch_kw.npz
+23c8af8d0b4d6d20f36ce0fd2d28aca058e1318e36d2bd3569b33b3f002e1924  branch_lr.npz
+8831ba770f71b2965b2abf494fc01eb59d5ee61889ab2618d6b8dbea8b406651  plane16_kw.npz
+f6c20fb0b49e037b6088c3d3dc0b4d3f34942efd3fcc4207db06b7a9bde4e14d  plane16_lr.npz
+2aa2f89db50bf959986a9e57d8db08bc44da5b333d145d11b686fccb0044f225  two_basins_kw.npz
+463f58421c98062632e91f57ef38eee251b75f3572d7d9cddd05020f215ca7bc  two_basins_lr.npz
+# # compiler: g++ (GCC) 16.2.1 20260810
+# # libc:     ldd (GNU libc) 2.44
+# # cpu:      AMD Ryzen 9 5950X 16-Core Processor
+# # fma:      fma
+# # flags:    g++ -O0 (and -O2, byte-identical dumps), no -march, no -ffast-math
+# # -O0 math symbols (nm -u):
+# CRESTModel.o: pow powf 
+# KinematicRoute.o: pow powf 
+# LinearRoute.o: pow powf 
+# BasicGrids.o: pow powf 
+# LAEAProjection.o: cos pow sin sqrt 
+# # pow/powf call sites (gimple, file:line callee -> libm symbol):
+# src/CRESTModel.cpp:168 std::pow -> powf
+# src/CRESTModel.cpp:188 std::pow<double, float> -> pow
+# src/CRESTModel.cpp:189 std::pow<double, float> -> pow
+# src/KinematicRoute.cpp:54 std::pow -> powf
+# src/KinematicRoute.cpp:55 std::pow<double, float> -> pow
+# src/KinematicRoute.cpp:198 pow -> pow
+# src/KinematicRoute.cpp:210 std::pow -> powf
+# src/KinematicRoute.cpp:214 std::pow -> powf
+# src/KinematicRoute.cpp:222 std::pow<float, double> -> pow
+# src/KinematicRoute.cpp:296 pow -> pow
+# src/KinematicRoute.cpp:308 std::pow -> powf
+# src/KinematicRoute.cpp:312 std::pow -> powf
+# src/KinematicRoute.cpp:320 std::pow<float, double> -> pow
+# src/KinematicRoute.cpp:345 pow -> pow
+# src/KinematicRoute.cpp:359 std::pow -> powf
+# src/KinematicRoute.cpp:362 std::pow -> powf
+# src/KinematicRoute.cpp:370 std::pow<float, double> -> pow
+# src/LinearRoute.cpp:30 std::pow -> powf
+# src/LinearRoute.cpp:244 std::pow<float, double> -> pow

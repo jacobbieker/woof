@@ -13,13 +13,14 @@ enters the band's top level instead (on by default in correct mode for the pairs
   with the layers' dry mass.  Kessler has no separate pass: only its rain
   falls, so the flux is what qv + qc + qr lost there.
   Thompson 28 and 38 and Morrison drop rain and ice through tendencies, so
-  there it is what the pass took out of those.  The WSM and WDM schemes drop
-  them inside one column kernel, which sums the loss itself in a unit compiled
-  for a parent with such a band only (``WSM6_FALL_LEVEL``,
-  ``BAND_FALL_LEVEL``).  The band's own WSM6, WDM5, WDM6 or WDM7 call runs a
-  unit (``WSM6_OPEN_TOP``, ``BAND_OPEN_TOP``) that keeps what falls in its top
-  two levels: WRF's remap deletes it, which a column that reaches the model
-  top never notices.
+  there it is what the pass took out of those.  The WSM and WDM schemes, Lin,
+  Goddard and SBU-YLin drop them inside one column kernel, which sums the loss
+  itself in a unit compiled for a parent with such a band only
+  (``WSM6_FALL_LEVEL``, ``BAND_FALL_LEVEL``).  The band's own call may run a
+  unit of its own too (``WSM6_OPEN_TOP``, ``BAND_OPEN_TOP``): WSM6's, WDM5's,
+  WDM6's and WDM7's remap deletes what falls in the top two levels, and Lin,
+  Goddard, SBU-YLin and Milbrandt-Yau never let the top level fall, which a
+  column that reaches the model top never notices.
 * The parent steps first, so the flux of its step is known before the band's
   steps over the same interval: each of the ``parent_time_step_ratio`` steps
   starts by adding an equal part.  A parent cell's flux enters its child cells
@@ -84,8 +85,9 @@ def fields_of(mp: int) -> tuple:
 
 #: Schemes whose own column kernel sums the fallout, in :func:`fields_of`'s order.
 INLINE = (2, 3, 4, 6, 7, 13, 14, 16, 24, 26, 97)
-#: Carried when the key is set, and not by default: no storm budget yet.
-NOT_BY_DEFAULT = (2, 3, 4, 7, 9, 13, 14, 16, 18, 24, 26, 50, 51, 52, 53, 97)
+#: Carried when the key is set, and not by default: a storm's water budget does
+#: not close with them.
+NOT_BY_DEFAULT = (3, 4, 9, 13, 14, 18, 50, 51, 52, 53)
 #: The parent-state attribute that holds that kernel's arrays.
 INLINE_ATTR = "_mp_fall_inline"
 #: Set on a band's state: its scheme must keep, and drop, what is in its top levels.
@@ -93,7 +95,15 @@ OPEN_TOP_ATTR = "_mp_fall_open_top"
 
 #: Measured without the fallout, as a share of the rain at the ground: a 2 h
 #: supercell and a second storm (two-way, 1 km / 333 m, interface at 8.6 km).
-LOST_IN_STORMS = {6: ("WSM6", "77% and 185%")}
+LOST_IN_STORMS = {
+    3: ("WSM3", "9% and 355%"), 4: ("WSM5", "6% and 191%"), 6: ("WSM6", "77% and 185%"),
+    14: ("WDM5", "a gain of 16% and a loss of 1052%"),
+    16: ("WDM6", "19% and 196%"), 24: ("WSM7", "24% and 61%"), 26: ("WDM7", "23% and 111%"),
+    2: ("Lin", "29% and 67%"), 7: ("Goddard", "29% and 82%"), 97: ("Goddard (97)", "20% and 188%"),
+    9: ("Milbrandt-Yau", "a gain of 16% and a loss of 78%"), 13: ("SBU-YLin", "13% and 297%"),
+    18: ("NSSL two-moment", "14% and 46%"),
+    50: ("P3", "11% and 155%"), 51: ("P3", "9% and 150%"), 52: ("P3", "27% and 109%"),
+    53: ("P3", "14% and 199%")}
 
 _TWO_LEVELS = ("carry_fallout with mp_physics {}: two bands with different k_top share columns "
                "of one parent, and its kernel measures at one level per column")
@@ -118,6 +128,11 @@ def refuse(pcfg, ccfg) -> None:
     if pair[0] in (50, 51, 52, 53) and getattr(pcfg, "p3_backend", "cuda") == "reference":
         raise PartialNestRefused(
             "carry_fallout with p3_backend = 'reference': the host path's fallout is not measured")
+    if (pair[0] == 26 and getattr(pcfg, "wdm7_version", None) == "wrf_481"
+            and getattr(pcfg, "wdm7_rain_fall_conserves_water", True) is not True):
+        raise PartialNestRefused(
+            "carry_fallout with wdm7_rain_fall_conserves_water = false: WRF 4.8.1's WDM7 "
+            "destroys rain as it falls, and the band would get it as fallout")
     if pair[0] == 8:
         from woof.thompson_generations import CLASSIC_GENERATIONS
         version = getattr(pcfg, "thompson_version", "wrf_461")
@@ -344,11 +359,17 @@ class FallThrough:
             here = cp.maximum(self.saved[2, 0], parent.qr[self.window][0]) > zero
             self.flux["qr"][...] = cp.maximum(cp.where(here, lost, zero), zero)
             return
-        weight = self.mass
-        if int(self.nest.pcfg.mp_physics) in PER_VOLUME:      # per m3 to per kg
+        weight, per_volume = self.mass, int(self.nest.pcfg.mp_physics) in PER_VOLUME
+        if per_volume:                                        # per m3 to per kg
             weight = weight * parent.alt[self.window]
         for name in self.falling:
-            self.flux[name][...] = cp.maximum(self._lost(name, planes), zero)
+            lost = self._lost(name, planes)
+            if per_volume:
+                # Milbrandt-Yau divides by the next level's depth, so a little
+                # is lost between levels: no flux where the interface has none.
+                here = self.saved[self.fields.index(name), 0] + self._now(planes, name)[0]
+                lost = cp.where(here > zero, lost, zero)
+            self.flux[name][...] = cp.maximum(lost, zero)
         for name in self.carried:
             self.flux[name][...] = cp.maximum(self._lost(name, planes, weight), zero)
         for name, number in self.numbers.items():

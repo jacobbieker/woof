@@ -1814,6 +1814,8 @@ def installed(forecast, *, devices, layouts_path, part_path, transport="auto", r
     def execute(**kwargs):
         from woof.hex.wrf_hydro_hex import refuse_unwired
         refuse_unwired("a same-host rank run")
+        from woof.hex.flood_hex import refuse_unwired as refuse_flood_routing
+        refuse_flood_routing("a same-host rank run")
         from woof.hex.solar_sites import refuse_unwired as refuse_solar
         refuse_solar(kwargs.get("host"), "a same-host rank run")
         from woof.hex.arwen_lightning import refuse_unwired as refuse_lightning

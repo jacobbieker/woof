@@ -1,12 +1,12 @@
 """Pinned WRF 4.7.1 AFWA controls and native cross-domain normalization."""
-DEFAULTS={f'afwa_{k}_opt':0 for k in ('diag','therm','ptype','vil','radar','vis','icing','buoy','severe')}
+DEFAULTS={f'afwa_{k}_opt':0 for k in ('diag','therm','ptype','vil','radar','vis','icing','buoy','severe','turb')}
 PTYPE_DEFAULTS={'afwa_ptype_ccn_tmp':264.15,'afwa_ptype_tot_melt':50.}
-UNPORTED=('cloud','turb')
+UNPORTED=('cloud',)
 def drop_inert(values):
     if values.get("afwa_bad_data_check",0)==0:values.pop("afwa_bad_data_check",None)
     # Preserve fingerprints made before this package existed, including
     # forecasts that already enabled other AFWA packages.
-    for key in ("afwa_icing_opt","afwa_buoy_opt","afwa_severe_opt"):
+    for key in ("afwa_icing_opt","afwa_buoy_opt","afwa_severe_opt","afwa_turb_opt"):
         if values.get(key,0)==0:values.pop(key,None)
     if not any(values.get(k,0) for k in DEFAULTS):
         for k in (*DEFAULTS,*PTYPE_DEFAULTS,"afwa_bad_data_check"):values.pop(k,None)
@@ -41,7 +41,7 @@ def import_controls(section,max_dom,error):
         values[k]=int(any(raw))  # module_check_a_mundo: any domain -> all domains
     for stem in UNPORTED:
         k='afwa_'+stem+'_opt';raw=section.registry_col(k,max_dom,0)
-        if any(x!=0 for x in raw):raise error('afwa',k,raw,'native AFWA '+stem+' reads undefined '+('ceil_min' if stem=='cloud' else 'terrain_dx/terrain_dy')+' on valid real inputs; a trapped native undefined-value witness prevents assigning this option a substitute result')
+        if any(x!=0 for x in raw):raise error('afwa',k,raw,'native AFWA '+stem+' reads undefined ceil_min on valid real inputs; a trapped native undefined-value witness prevents assigning this option a substitute result')
     if any(values.values()):values['afwa_diag_opt']=1
     v=section.scalar('afwa_bad_data_check',0)
     if type(v) is not int or v<0:raise error('afwa','afwa_bad_data_check',[v],'requires a nonnegative integer')

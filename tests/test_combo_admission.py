@@ -37,7 +37,10 @@ def test_hail_table_refusal_obeys_native_write_controls(tmp_path, monkeypatch):
     monkeypatch.setenv('WOOF_THOMPSON_HAIL_TABLE_ROOT', str(tmp_path))
     cfg = SimpleNamespace(mp_physics=38, force_read_thompson=False,
                           write_thompson_mp38table=False)
-    assert 'write_thompson_mp38table=true' in microphysics_lookup_table_precondition(cfg)
+    refusal = microphysics_lookup_table_precondition(cfg)
+    assert 'write_thompson_mp38table=true' in refusal
+    assert 'woof fetch-tables --schemes thompson38' in refusal
+    assert '--from' in refusal
     cfg.write_thompson_mp38table = True
     assert microphysics_lookup_table_precondition(cfg) is None
     cfg.force_read_thompson = True

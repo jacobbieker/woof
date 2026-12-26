@@ -261,6 +261,8 @@ def test_f_qr_follows_the_admitted_microphysics():
     # 95 (the old Eta Ferrier scheme) joined with its 3.0 port; it carries qr.
     for mp in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 16, 18, 24, 28, 50, 95, 106):
         assert kf_has_rain_for_microphysics(mp) is True
+    # MAD-WRF's passive package is moist:qv,qc,qi,qs (Registry.EM_COMMON:3052): no QR.
+    assert kf_has_rain_for_microphysics(96) is False
     # A selector no port carries is still refused.
     with pytest.raises(ValueError):
         kf_has_rain_for_microphysics(12345)
@@ -692,3 +694,21 @@ def test_kf_production_binding_nca_hold_and_domain_flag():
     off_driver = initialize_physics(state_for(cfg_off), cfg_off)
     assert off_driver.cu_physics == 0
     assert off_driver.cumulus_callable is None
+
+
+def test_mad_wrf_takes_the_separate_ice_and_snow_branch_without_rain():
+    """mp_physics=96 (madwrf_mp: qv, qc, qi, qs) under KF and Grell-Freitas.
+
+    WRF pairs no cumulus scheme against mp_physics=96 in check_a_mundo, and
+    KF_eta_CPS reads F_QI/F_QS (both true) and F_QR (false) from the package.
+    Before, the engine refused both pairings ("KF has no verified
+    phase-output contract for mp_physics=96")."""
+    from types import SimpleNamespace
+
+    from woof.core.kf import KFPhaseMode, kf_phase_mode_for_microphysics
+    from woof.core.physics import _cumulus_optional_tendency_components
+
+    assert kf_phase_mode_for_microphysics(96) is KFPhaseMode.SEPARATE_ICE_SNOW
+    for cu in (1, 3):
+        assert _cumulus_optional_tendency_components(
+            SimpleNamespace(cu_physics=cu, mp_physics=96)) == ("rqr", "rqi", "rqs")

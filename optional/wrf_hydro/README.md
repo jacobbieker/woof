@@ -37,10 +37,21 @@ whole routing state (`WrfHydroCoupled.checkpoint_arrays`).
 WRF-Hydro's namelist to these pieces and refuses unported options by name
 (docs/coupling/WRF-HYDRO-NEMO.md).
 
-Two WRF-Hydro trees: WRF 4.7.1's `hydro/` (the default) and, opt-in,
-WRF 4.8.1's (`version = "wrf_481"`; `--wrf-hydro-version wrf_481` on the
-forecast route).  Their routing differs in one place: 4.8.1's reach commit
-keeps a reservoir reach's outflow (module_channel_routing.F90 :879), which
-4.7.1 overwrites with zero.  `oracle/build_channel.sh` and
+`UDMP_OPT = 1` (the NWM user-defined mapping on Route_Link reaches) is
+`woof_wrf_hydro.udmp`: udmap_file's weights, RunOffDisag,
+drive_CHANNEL_RSL's lateral inflow and reach loop, and the NHDPlus bucket;
+the coupled oracle's udmp variants grade it.  Streamflow nudging
+(`&NUDGING_nlist`, `woof_wrf_hydro.nudging`) runs on that path, as WRF-Hydro's
+nudging build does, with temporal and bias persistence and the
+nudgingLastObs files; `build_coupled.sh` builds with `WRF_HYDRO_NUDGING`
+when the case's hydro.namelist has the group.  WRF 4.8.1's
+`diversions_file` is `woof_wrf_hydro.diversions`.
+
+Two WRF-Hydro trees: WRF 4.8.1's `hydro/` (`version = "wrf_481"`, the
+default) and WRF 4.7.1's (`version = "wrf_471"`; `--wrf-hydro-version
+wrf_471` on the forecast route), the tree the port was transcribed from.
+Their routing differs in one place: 4.8.1's reach commit keeps a reservoir
+reach's outflow (module_channel_routing.F90 :879), which 4.7.1 overwrites
+with zero.  The build scripts' default stays `wrf_471`.  `oracle/build_channel.sh` and
 `oracle/build_coupled.sh` take `wrf_481` as a third argument to build the
 4.8.1 oracle (`fixtures/channel481`, `fixtures/coupled/coupled-*481-*`).

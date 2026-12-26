@@ -686,6 +686,50 @@
   "ztop": 10000.0
  },
  "platform": "Linux-6.12.104-1-MANJARO-x86_64-with-glibc2.44",
+ "rest_seeds": {
+  "cases": {
+   "chain_rest": {
+    "child_w_max_abs": {
+     "max": 0.0010210388572886586,
+     "mean": 0.0008412706083618104,
+     "sd": 8.258719108682619e-05,
+     "starts": [
+      0.0008064151625148952,
+      0.0007766915368847549,
+      0.0007523777894675732,
+      0.0009410123457200825,
+      0.0008677169098518789,
+      0.0007927308324724436,
+      0.000792738632299006,
+      0.0010210388572886586,
+      0.0008207134087570012
+     ]
+    }
+   },
+   "rest": {
+    "child_w_max_abs": {
+     "max": 0.001308124396018684,
+     "mean": 0.0011160745699372557,
+     "sd": 7.898761160661261e-05,
+     "starts": [
+      0.0010431016562506557,
+      0.0010686255991458893,
+      0.0011483646230772138,
+      0.0011701220646500587,
+      0.001073273248039186,
+      0.001308124396018684,
+      0.0010530827566981316,
+      0.0010731491493061185,
+      0.0011068276362493634
+     ]
+    }
+   }
+  },
+  "commit": "16e75f6b938219c5088f9f9ef090894327fc2ee5",
+  "note": "child_w_max_abs of the resting cases is the noise of one start, so the test holds the mean of three starts to 1.25 times the mean of nine. Recorded again on 2026-12-23: #1167 (diff_6th_rate_per_second, on by default in correct mode) makes the sixth-order filter's damping per second independent of the step, so at these cases' 12 s (3 km) each step filters less than before. The filter stays, for what it gains (old form / new form):\npeak wind at rest, 1e-4 m/s, mean of nine starts: one band 9.7 / 11.2 at 12 s, 9.4 / 10.7 at 15 s, 8.7 / 8.7 at 18 s (the step a run would use); chain 6.9 / 8.4, 7.5 / 7.5, 7.2 / 7.2.\nchange of the band's w when the step is halved, rms m/s: gravity wave 12 to 6 s 0.0039 / 0.0028, 6 to 3 s 0.0047 / 0.0032; bubble 0.216 / 0.074, 0.238 / 0.053.\nrmse of w against the all-fine run at 12 s: gravity wave 0.01936 / 0.01918, chain gravity wave 0.00796 / 0.00780, bubble 0.643 / 0.643, moist bubble 1.608 / 1.677 (one run each).",
+  "tree_dirty": false,
+  "written": "2026-12-23T11:36:22+00:00"
+ },
  "schema": "woof-partial-nest-envelope-v2",
  "tree_dirty": false,
  "variants": {

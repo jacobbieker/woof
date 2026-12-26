@@ -522,7 +522,9 @@ def write_stream(path: str | Path, stream: Stream | str, mesh: object,
 
     ``extra_fields`` (name -> (float32 array, its axes without Time, units)) appends variables the Registry
     does not declare after the stream's own: the suite route's chemistry species and products
-    (woof.hex.mpasphys.chemistry_v842).  None (every other caller) writes exactly the Registry stream.
+    (woof.hex.mpasphys.chemistry_v842).  None (every other caller) writes exactly the Registry stream.  An
+    optional fourth item (attribute name -> text) adds or overrides attributes, and with it an integer array is
+    written as int32 (WRF's eclipse fields, woof.hex.mpasphys.wrf_radiation_v842).
 
     Every active field is required. Arrays are handed over in their named
     in-memory axes; Rust reorders to reversed Registry axes. Connectivity is
@@ -643,10 +645,16 @@ def write_stream(path: str | Path, stream: Stream | str, mesh: object,
                                     connectivity_offset=1 if name in converted else 0)
             variable['attribute_order']=list(variable['attrs'])
             variables.append(variable)
-        for offset,(name,(array,dims,units)) in enumerate((extra_fields or {}).items()):
+        for offset,(name,entry) in enumerate((extra_fields or {}).items()):
             if name in names:
                 raise ValueError(f'{stream.name}: extra field {name} is a Registry field of this stream')
-            array=np.ascontiguousarray(array,dtype=np.float32); dims=tuple(dims)
+            array,dims,units,*more=entry
+            # A fourth item (attribute name -> text) adds attributes, and with it an integer array stays int32.
+            extra_attrs=dict(more[0]) if more else {}
+            integer=bool(more) and np.asarray(array).dtype.kind in 'iu'
+            # (reshaped: ascontiguousarray makes a 0-d scalar 1-d)
+            array=np.ascontiguousarray(array,dtype=np.int32 if integer else np.float32).reshape(np.shape(array))
+            dims=tuple(dims)
             if len(dims)!=array.ndim:
                 raise ValueError(f'{name}: extra field axes {dims} do not match shape {array.shape}')
             for dim,size in zip(dims,array.shape):
@@ -659,11 +667,12 @@ def write_stream(path: str | Path, stream: Stream | str, mesh: object,
                 if dim not in dimension_order:
                     dimension_order.append(dim)
             handoff=words.place(array,stage/f'extra-{offset}.raw')
-            attrs={'units':str(units),'long_name':name}
-            variables.append({'name':name,'dtype':'f8' if precision=='double' else 'f4',
+            attrs={'units':str(units),'long_name':name,**{k:str(v) for k,v in extra_attrs.items()}}
+            variables.append({'name':name,'dtype':'i4' if integer else 'f8' if precision=='double' else 'f4',
                               'dimensions':tuple(reversed(logical)),'attrs':_json_attrs(attrs),
                               'filename':handoff,'shape':array.shape,'input_dimensions':dims,
-                              'input_dtype':'f4','connectivity_offset':0,'attribute_order':list(attrs)})
+                              'input_dtype':'i4' if integer else 'f4','connectivity_offset':0,
+                              'attribute_order':list(attrs)})
         used={d for v in variables for d in v['dimensions']}
         absent=used-set(sizes)
         if absent: raise ValueError(f'{stream.name}: missing dimension sizes {sorted(absent)}')

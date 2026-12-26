@@ -173,18 +173,47 @@ def lamc_updated_rc_scope(enabled: bool):
         _LAMC_UPDATED_RC.reset(token)
 
 
-def hail_variant_tag(rain_snow_closure: bool, lamc_updated_rc: bool) -> str:
+# ---------------------------------------------------------------------------
+# Cloud water rimed at or above 0 C goes to rain
+# (RunConfig.thompson_warm_rime_to_rain, FQ26).
+# ---------------------------------------------------------------------------
+#
+# On in correct mode, off in exact mode.  The warm unit (its own WRF 3.9 /
+# hail-aware network and, through the shared header, the v4.6.1 level body)
+# takes WRF's dt > 120 s riming branch at every dt; the hail image also drops
+# the rime volume that went with the mass.  Set per call like the closure;
+# only WARM_RIME_MODULES take the define.
+WARM_RIME_MODULES = ("thompson_aerosol_warm",)
+
+_WARM_RIME_TO_RAIN: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "gpuwm_thompson_warm_rime_to_rain", default=False)
+
+
+@contextlib.contextmanager
+def warm_rime_to_rain_scope(enabled: bool):
+    """Run the enclosed launches with warm rime moved to rain or not."""
+    token = _WARM_RIME_TO_RAIN.set(bool(enabled))
+    try:
+        yield bool(enabled)
+    finally:
+        _WARM_RIME_TO_RAIN.reset(token)
+
+
+def hail_variant_tag(rain_snow_closure: bool, lamc_updated_rc: bool,
+                     warm_rime_to_rain: bool = False) -> str:
     """The bracketed define list that names a hail image (its module key and
     its pre-warm label)."""
     return ("[THOMPSON_AA_HAIL=1"
             + ",THOMPSON_RAIN_SNOW_CLOSURE=1" * bool(rain_snow_closure)
-            + ",THOMPSON_LAMC_UPDATED_RC=1" * bool(lamc_updated_rc) + "]")
+            + ",THOMPSON_LAMC_UPDATED_RC=1" * bool(lamc_updated_rc)
+            + ",THOMPSON_WARM_RIME_TO_RAIN=1" * bool(warm_rime_to_rain) + "]")
 
 
 @lru_cache(maxsize=None)
 def _hail_module(name: str, rain_snow_closure: bool = False,
                  lamc_updated_rc: bool = False,
-                 deep: tuple[tuple[str, int], ...] = ()):
+                 deep: tuple[tuple[str, int], ...] = (),
+                 warm_rime_to_rain: bool = False):
     """Compile the hail image with its measured noncontracting arithmetic.
 
     ``deep`` raises the fallout capacity for a column deeper than 256
@@ -198,13 +227,16 @@ def _hail_module(name: str, rain_snow_closure: bool = False,
     from woof.physics_params import note_compiled
     from woof.core.thompson import RAIN_SNOW_CLOSURE_DEFINES
     from woof.core.thompson import LAMC_UPDATED_RC_DEFINES
+    from woof.core.thompson import WARM_RIME_TO_RAIN_DEFINES
     defines = (HAIL_DEFINES
                + (RAIN_SNOW_CLOSURE_DEFINES if rain_snow_closure else ())
                + (LAMC_UPDATED_RC_DEFINES if lamc_updated_rc else ())
+               + (WARM_RIME_TO_RAIN_DEFINES if warm_rime_to_rain else ())
                + tuple(deep))
     source = module_source_int_defines(name, defines)
     options = ("-std=c++17", "--ftz=false", "--fmad=false")
-    key = f"{MODULE_KEY_ROOT}:{name}{hail_variant_tag(rain_snow_closure, lamc_updated_rc)}" + "".join(
+    tag = hail_variant_tag(rain_snow_closure, lamc_updated_rc, warm_rime_to_rain)
+    key = f"{MODULE_KEY_ROOT}:{name}{tag}" + "".join(
         f"[{define}={value}]" for define, value in deep)
     with observe_module_compile(key):
         image, _ = nvrtc_ptx_cache.compile_using_nvrtc(source, options, None, name + ".cu")
@@ -228,13 +260,18 @@ def aerosol_kernel(module: str, func: str,
     deep = tuple(deep)
     closure = _RAIN_SNOW_CLOSURE.get() and module in CLOSURE_MODULES
     lamc = _LAMC_UPDATED_RC.get() and module in LAMC_MODULES
+    rime = _WARM_RIME_TO_RAIN.get() and module in WARM_RIME_MODULES
     if _HAIL_AWARE.get():
-        # One cache key per variant: always the positional arguments.
-        return _hail_module(module, closure, lamc, deep).get_function(func)
+        # One cache key per variant: always the positional arguments (the
+        # FQ26 flag a fifth only when on, so every earlier key is unchanged).
+        return _hail_module(module, closure, lamc, deep,
+                            *((True,) if rime else ())).get_function(func)
     from woof.core.thompson import (
-        LAMC_UPDATED_RC_DEFINES, RAIN_SNOW_CLOSURE_DEFINES)
+        LAMC_UPDATED_RC_DEFINES, RAIN_SNOW_CLOSURE_DEFINES,
+        WARM_RIME_TO_RAIN_DEFINES)
     extra = ((RAIN_SNOW_CLOSURE_DEFINES if closure else ())
-             + (LAMC_UPDATED_RC_DEFINES if lamc else ()))
+             + (LAMC_UPDATED_RC_DEFINES if lamc else ())
+             + (WARM_RIME_TO_RAIN_DEFINES if rime else ()))
     if _ACTIVE_VERSION.get() == "wrf_39_noaa":
         return get_kernel_int_defines(module, func, WRF39_DEFINES + extra + deep)
     if extra:
@@ -243,8 +280,8 @@ def aerosol_kernel(module: str, func: str,
         # WOOF_THOMPSON_F32 (3.0.12): the unit's binary32 form ("<module>_f32").  Named
         # imports: the preparation package stages this module, and the classic router
         # (thompson_f32.install_launch_router) would pull the forecast executor into it.
-        # Not under the fork's rain-snow closure / lamc defines (extra): the binary32
-        # unit does not carry those tiers.
+        # Not under the fork's rain-snow closure / lamc / warm-rime (FQ26) defines
+        # (extra): the binary32 unit does not carry those tiers.
         from woof.core.thompson_f32 import aerosol_get_kernel, enabled
         if enabled():
             if deep:
@@ -677,6 +714,8 @@ __all__ = [
     "hail_graupel_arguments",
     "CLOSURE_MODULES",
     "lamc_updated_rc_scope",
+    "warm_rime_to_rain_scope",
+    "WARM_RIME_MODULES",
     "rain_snow_closure_scope",
     "AEROSOL_COMMON_HEADER",
     "AEROSOL_KERNEL_MODULES",
