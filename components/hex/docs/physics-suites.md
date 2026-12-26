@@ -391,32 +391,69 @@ woof hex global --row ROW --cycle CYCLE --vertical-spec l127-v2 --forecast-arg=-
   build it at their prepare stage, before any card; the preparation store
   (`WOOF_HEX_PREP_STORE`) keeps it beside the mesh's static (kind `ugwp_oro`).
   By hand: `python -m woof.hex.ugwp_oro --grid G.grid.nc --mesh NAME`.
+  The generator's source is `rust/ugwp-oro` (vendored from gpuwm-hex 0.8.0,
+  `rust/PROVENANCE.md`); a source checkout, a Mac among them, builds it with
+  `pixi run build-bridges` (`tools/build_hex_helpers.sh`), and that build
+  writes the published Linux helper's words.
 
-  The method, from Kim & Arakawa (1995), Kim & Doyle (2005), Beljaars et al.
-  (2004) and the GSL drag documentation: per cell, a lat/lon box with the side
-  of the cell's nominal spacing (`nominalMinDc / meshDensity**0.25`, else the
-  cell's mean `dcEdge`); the terrain minus its 20 km running mean; "ss" from
-  that field smoothed at 1.5 km on 30" pixels, "ls" smoothed at 3.5 km on
-  2.5' blocks ("ls" = "ss" where a box is under two 2.5' blocks tall, as in
-  RRFS's conus3km file); standard deviation, convexity (capped at 10),
-  asymmetry and effective length against the box mean in four directions.
+  The method is `hex-ugwp-oro/3`, from Kim & Arakawa (1995), Kim & Doyle
+  (2005), Beljaars et al. (2004), the GSL drag documentation and MPAS-A
+  v8.4.2's `mpas_gsl_oro_data_lg_scale.F`: per cell, a lat/lon box with the
+  side of the cell's nominal spacing (`nominalMinDc / meshDensity**0.25`, else
+  the cell's mean `dcEdge`), laid so its middle is nearest the cell's; "ss"
+  from the terrain minus its 20 km running mean, smoothed at 1.5 km on 30"
+  pixels; "ls" from the unfiltered terrain on 2.5' blocks (5 x 5 pixel means
+  of the same 30" terrain, with WPS's smoother-desmoother pass), minus the
+  terrain the grid itself resolves (the means of the box and its eight
+  neighbours, interpolated to each point) ("ls" = "ss" where a box is under
+  two 2.5' blocks tall, as in RRFS's conus3km file); standard deviation,
+  convexity (capped at 10), asymmetry and effective length against the box
+  mean in four directions. After RRFS's twenty fields the file carries
+  `elvmax`, the highest 30" terrain in the same box.
+
+  Until 2026-12-26 the method was `hex-ugwp-oro/1`, whose "ls" came from the
+  20 km filtered terrain too, so a coarse cell kept a fraction of its
+  mountains. A file that method made is never read as it is: the door, the
+  prepare stages and `woof.hex.ugwp_oro.ensure` make it anew in its place (the
+  old file is put back if that cannot be done), a `/1` file named with
+  `--orographic-statistics` is refused, and the preparation store keys on the
+  method. The generator's receipt names its method (`made_as`), and a program
+  of any other method (an older helper, a stale build, one on PATH) is
+  refused. Files from RRFS or MPAS-A carry no method and are used as they are.
 
   Checked against RRFS's own files on RRFS's own meshes (correlation over land
-  cells, and the land mean RRFS / ours):
+  cells, and the land mean RRFS / ours), as gpuwm-hex 0.8.0 records it:
 
-  | field | conus12km (157,859 cells) | conus3km (2,341,818 cells) |
+  | field | conus12km (157,859 cells) | conus3km (2,341,818 cells) | MPAS-A 8.4.2, 120 km globe (40,962 cells) |
+  |---|---|---|---|
+  | var2dss | 0.996 (40.3 / 40.7 m) | 0.981 (15.7 / 15.3 m) | 0.997 (58.3 / 55.2 m) |
+  | oa1ss-oa4ss | 0.95-0.96 | 0.82-0.88 | 0.89-0.94 |
+  | ol1ss-ol4ss | 0.78-0.79 | 0.64-0.77 | 0.94-0.95 |
+  | conss | 0.77 | 0.55 | 0.98 |
+  | var2dls | 0.995 (28.2 / 28.6 m) | = ss | 1.000 (135.2 / 135.4 m) |
+  | oa1ls-oa4ls | 0.86-0.89 | = ss | 0.997 |
+  | ol1ls-ol4ls | 0.88-0.91 | = ss | 0.99-1.00 |
+  | conls | 0.83 | = ss | 0.99 |
+
+  The third column is MPAS-A's own file for its x1.40962 mesh, native / ours.
+
+  On x1.2562 (2,562 cells, 660 land) against MPAS-A v8.4.2 `init_atmosphere`'s
+  own file (`config_native_gwd_gsl_static`, its `topo_ugwp_2.5m` and
+  `topo_ugwp_30s`), land correlation and land mean MPAS-A / ours, for
+  `hex-ugwp-oro/3` and the `/1` it replaced:
+
+  | field | /3 | /1 |
   |---|---|---|
-  | var2dss | 0.996 (40.3 / 40.7 m) | 0.981 (15.7 / 15.3 m) |
-  | oa1ss-oa4ss | 0.95-0.96 | 0.82-0.88 |
-  | ol1ss-ol4ss | 0.78-0.79 | 0.64-0.77 |
-  | conss | 0.77 | 0.55 |
-  | var2dls | 0.95 (27.7 / 28.3 m) | = ss |
-  | oa1ls-oa4ls | 0.69-0.70 | = ss |
-  | ol1ls-ol4ls | 0.47-0.58 | = ss |
+  | var2dls | 1.000 (281.2 / 281.3 m) | 0.82 (281.2 / 44.8 m) |
+  | conls | 0.991 | 0.39 |
+  | oa1ls-oa4ls | 0.998-1.000 | 0.08-0.19 |
+  | ol1ls-ol4ls | 0.995-1.000 | 0.12-0.23 |
+  | var2dss | 0.997 (62.0 / 58.7 m) | 0.997 |
+  | oa1ss-oa4ss | 0.78-0.83 | 0.77-0.82 |
+  | ol1ss-ol4ss | 0.83-0.91 | 0.82-0.90 |
 
   The large-scale fields at 12 km rest on 6-12 2.5' blocks per box, so a
-  block's placement moves their counts, and they match less closely than the
-  small-scale fields.
+  block's placement moves their counts there.
 * Aerosol-aware Thompson reads `freezeH2O.dat` and `qr_acr_qg_V4.dat`, which no
   wheel carries: run `woof fetch-tables` once. The door refuses before the
   card if they are absent.

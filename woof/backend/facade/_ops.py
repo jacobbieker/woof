@@ -14,6 +14,8 @@ delta until it is routed to a woof Metal kernel.
 
 from __future__ import annotations
 
+from functools import lru_cache
+
 import numpy as np
 
 from woof.backend.scratch import facade_empty_fill as _facade_empty_fill, poison_fill as _poison_fill
@@ -403,6 +405,43 @@ def _strict_in_place(np_name, target, other) -> bool:
     return True
 
 
+@lru_cache(maxsize=None)
+def _float_result(np_name, kinds):
+    """The floating dtype NumPy's ``np_name`` gives operands that promote to a
+    bool or an integer (``divide`` and ``log`` of int32: float64; ``sqrt`` of
+    int8: float16), or None where its result is not floating.  ``kinds``:
+    each operand's dtype, or the type of a Python scalar."""
+    fn = getattr(np, np_name, None)
+    if fn is None:
+        return None
+    probes = [np.ones((1,), k) if isinstance(k, np.dtype) else k(1) for k in kinds]
+    try:
+        rdt = np.asarray(fn(*probes)).dtype
+    except (TypeError, ValueError):
+        return None                 # (NumPy has no loop for them)
+    return rdt if rdt.kind == "f" else None
+
+
+_ORDER = frozenset(("less", "less_equal", "greater", "greater_equal", "equal", "not_equal"))
+
+
+def _wide_integer_against_float(hints) -> bool:
+    """An integer array of 32 bits or more with a binary32 array or a float:
+    NumPy and CuPy compare them in binary64, MLX in binary32, where integers
+    above 2**24 run together."""
+    kinds = [h.kind if isinstance(h, np.dtype) else type(h) for h in hints]
+    return (any(k in ("i", "u") and h.itemsize >= 4 for k, h in zip(kinds, hints) if isinstance(k, str))
+            and any(k in ("f", float) for k in kinds))
+
+
+def _negative_power(a, b, dtype):
+    """``a ** b`` of integers for a negative scalar ``b``, as CuPy's: 1 stays 1, -1
+    keeps its parity, any other base gives 0."""
+    one, zero = np.array(1, dtype), np.array(0, dtype)
+    return where_(UFUNCS["equal"](a, 1), one,
+                  where_(UFUNCS["equal"](a, -1), -one if int(b) % 2 else one, zero))
+
+
 def _apply(np_name, mx_name, *args, out=None, dtype=None, result_dtype=None):
     if out is not None:
         from woof.backend.facade import _capture
@@ -416,10 +455,23 @@ def _apply(np_name, mx_name, *args, out=None, dtype=None, result_dtype=None):
         except TypeError:
             result_dtype = np.result_type(*[np.asarray(h).dtype if not isinstance(h, np.dtype) else h
                                             for h in hints])
+        if dtype is None and np.dtype(result_dtype).kind in "biu":
+            # maths on integers gives floats: the operands' common type is not
+            # the result's (it truncated 1/2 and log(3) to integers)
+            kinds = tuple(h if isinstance(h, np.dtype) else type(h) for h in hints)
+            result_dtype = _float_result(np_name, kinds) or result_dtype
     if dtype is not None:
         result_dtype = np.dtype(dtype)
     involves_f64 = (on_host(np.dtype(result_dtype))
-                    or any(on_host(h) for h in hints))
+                    or any(on_host(h) for h in hints)
+                    or np_name in _ORDER and _wide_integer_against_float(hints))
+    if (np_name == "power" and dtype is None and np.dtype(result_dtype).kind == "i"
+            and isinstance(args[1], (int, np.integer)) and args[1] < 0):
+        result = _negative_power(args[0], args[1], np.dtype(result_dtype))
+        if out is not None:
+            copyto(out, result)
+            return out
+        return result
     mx = _mx()
     if (not involves_f64 and _keeps_subnormals()
             and ((np_name in _SUBNORMAL_ARITH or np_name in _SUBNORMAL_EXPR
@@ -437,7 +489,9 @@ def _apply(np_name, mx_name, *args, out=None, dtype=None, result_dtype=None):
         device = _f64words.elementwise(np_name, args, result_dtype)
     if device is not None:
         result = device
-    elif involves_f64 or mx_name is None or not hasattr(mx, mx_name):
+    elif (involves_f64 or mx_name is None or not hasattr(mx, mx_name)
+          or np.dtype(result_dtype) == np.float16 and all(
+              np.dtype(h).kind in "biu" for h in hints if isinstance(h, np.dtype))):
         host = getattr(np, np_name)(*[_host(x) for x in args])
         if dtype is not None:
             host = np.asarray(host).astype(dtype)
@@ -474,8 +528,9 @@ def _apply(np_name, mx_name, *args, out=None, dtype=None, result_dtype=None):
 #: fixed by IEEE 754 (tools/f64_soft_grade.py grades them word for word
 #: against the host's hardware), so the words are NumPy's; a binary32
 #: operand converts to binary64 exactly first, as NumPy's promotion does.
-#: Transcendentals, max/min (NaN and signed-zero rules), integer operands
-#: and reductions stay on the host.  ``WOOF_METAL_F64_HOST=1`` keeps every
+#: Transcendentals, max/min (NaN and signed-zero rules) and reductions stay
+#: on the host; an integer operand converts to binary64 on the GPU first.
+#: ``WOOF_METAL_F64_HOST=1`` keeps every
 #: binary64 operation on the host (the old route).
 _F64_DEVICE = {
     "add": "(double)a + (double)b", "subtract": "(double)a - (double)b",
@@ -549,7 +604,7 @@ def _f64_astype(a, dtype):
 def _f64_device(np_name, args, result_dtype):
     """``np_name`` of ``args`` as one translated binary64 kernel on the GPU,
     or None when it is not one of :data:`_F64_DEVICE`'s operations on
-    facade float arrays and float (or exactly representable int) scalars."""
+    facade float or integer arrays and float (or exactly representable int) scalars."""
     expr = _F64_DEVICE.get(np_name)
     rdt = np.dtype(result_dtype)
     if expr is None and rdt == np.float64 and np_name in _F64_DEVICE_FAST and _f64_fast():
@@ -560,7 +615,10 @@ def _f64_device(np_name, args, result_dtype):
     for x in args:
         if isinstance(x, ndarray):
             if x.dtype not in _F64_FLOATS:
-                return None
+                from woof.backend.facade import _f64words
+                if x.dtype not in _f64words._INTS:
+                    return None
+                x = _f64words.from_int(x)       # (NumPy's promotion: rounded to nearest even)
             operands.append(x)
         elif isinstance(x, (float, np.floating)) and not isinstance(x, np.longdouble):
             operands.append(np.float64(x))
@@ -811,9 +869,21 @@ def _reduce(np_name, mx_name, a, axis=None, dtype=None, out=None, keepdims=False
                                     **({"dtype": dtype} if dtype is not None else {}))
         r = from_host(np.asarray(host))
     else:
+        if np_name == "mean" and dtype is None and a.dtype.kind in "biu":
+            # NumPy's and CuPy's: the exact sum over the count, in binary64
+            total = _reduce("sum", "sum", a, axis=axis, keepdims=keepdims)
+            r = UFUNCS["divide"](total, a.size // max(total.size, 1))
+            if out is not None:
+                copyto(out, r)
+                return out
+            return r
         values = a._values()
         if dtype is not None:
             values = values.astype(storage_mx_dtype(np.dtype(dtype)))
+        elif np_name in ("sum", "prod") and a.dtype.kind in "biu":
+            # NumPy accumulates a narrow integer in 64 bits; MLX in 32
+            values = values.astype(storage_mx_dtype(np.dtype(
+                np.uint64 if a.dtype.kind == "u" else np.int64)))
         kw = {"keepdims": keepdims}
         if axis is not None:
             kw["axis"] = axis
@@ -925,7 +995,11 @@ def _inplace(name):
             from woof.backend.facade._write import arith_in_place
             if arith_in_place(name, self, other):
                 return self
-        self._write(operand_values(fn(self, other), self.dtype))
+        r = fn(self, other)
+        if not np.can_cast(r.dtype, self.dtype, "same_kind"):
+            # NumPy's and CuPy's rule: ``integers /= 2`` is an error, not a truncation
+            raise TypeError(f"in-place {name}: a {r.dtype} result cannot be cast to {self.dtype}")
+        self._write(operand_values(r, self.dtype))
         return self
     return method
 

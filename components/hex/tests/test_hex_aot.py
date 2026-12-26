@@ -230,7 +230,9 @@ def test_direct_physics_inventory_covers_both_surface_variants_and_numerics():
                                  "rrfs_sfclay_mm5", "rrfs_sf_mynnsfc", "noah_seaice", "rrfs_noah_seaice",
                                  "wsm6", "wsm6_workspace", "rrfs_wsm6_radar", "rrfs_wsm6_relhum", "ntiedtke", "ysu", "ysu_gwdo", "kim_gwdo", "ugwp_ngw",
                                  "rrfs_smoke", "nssl_rrfs", "rrfs_cu_gfl_bf6a4b0", *fast_only, *both_modes}
-        assert families.count("sf_mynn") == families.count("sfclay_mm5") == 2
+        assert families.count("sfclay_mm5") == 2
+        # sf_mynn: exact and RP3, each also with FQ3 and FQ10 (the correct-mode scheme text).
+        assert families.count("sf_mynn") == 4
         assert families.count("rrfs_sf_mynnsfc") == 4
         assert families.count("rrfs_ruc_lsm") == 2 and families.count("regional_lbc") == 1
         # MYNN: exact text and every correct-mode text set (RP7, RP8 and RP9; RP7 and RP9 are the MPAS-route default).

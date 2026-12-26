@@ -319,6 +319,47 @@ def test_hex_emiss_opt_6_enables_what_the_wrf_door_enables():
         chem_wrf.chem_sources("radm2", {"emiss_opt": 6})
 
 
+def test_chem_conv_tr_1_under_kain_fritsch_is_refused_as_wrf_refuses_it(tmp_path):
+    # WRF 4.8.1 stops a chem run with chem_conv_tr = 1 and cu_diag = 0
+    # (chemics_init.F:406), which check_a_mundo sets for Kain-Fritsch.
+    from woof.experiment import build_experiment
+    with pytest.raises((ValueError, NamelistRefusal), match="requires cu_diag=1"):
+        text, _ = _import(tmp_path, _with_chem(
+            " chem_opt = 300, 300,\n chem_conv_tr = 1, 1,\n"))
+        build_experiment(tomllib.loads(text), source="ctrans namelist")
+
+
+def test_chem_conv_tr_1_under_grell_devenyi_imports_wrfs_transport(tmp_path):
+    # WRF's defaults chem_conv_tr = conv_tr_wetscav = conv_tr_aqchem = 1 on
+    # GOCART_SIMPLE (AQCHEM reads nothing there) under Grell-Devenyi: the
+    # namelist carries the three switches and the experiment admits
+    # convection.grell.
+    from woof.experiment import build_experiment
+    gd = INPUT_TEXT.replace(" cu_physics = 1, 0,", " cu_physics = 93, 93,")
+    assert gd != INPUT_TEXT
+    text, _ = _import(tmp_path, gd + "&chem\n chem_opt = 300, 300,\n chem_conv_tr = 1, 1,\n"
+                      " conv_tr_wetscav = 1, 1,\n conv_tr_aqchem = 1, 1,\n/\n")
+    shared = tomllib.loads(text)["shared"]
+    assert shared["chem_conv_tr"] == 1 and shared["conv_tr_wetscav"] == 1
+    run = build_experiment(tomllib.loads(text), source="ctrans namelist").domains[0].run
+    assert run.chem_conv_tr == 1 and run.conv_tr_aqchem == 1 and run.cu_physics == 93
+
+
+def test_chem_conv_tr_1_on_radm2sorg_names_aqchem(tmp_path):
+    # conv_tr_aqchem = 1 (WRF's default) runs AQCHEM in the RADM2SORG
+    # updrafts, which is not ported: the chem law names it.
+    from dataclasses import replace
+    from woof.config import ConfigurationRefused, validate_chem_config
+    from woof.experiment import build_experiment
+    text, _ = _import(tmp_path, _with_chem(
+        " chem_opt = 401, 401,\n chem_conv_tr = 0, 0,\n dust_opt = 1,\n"))
+    run = build_experiment(tomllib.loads(text), source="dust").domains[0].run
+    gd = replace(run, chem_sets="radm2sorg", dust_opt=0, cu_physics=93, chem_conv_tr=1)
+    with pytest.raises(ConfigurationRefused, match="AQCHEM"):
+        validate_chem_config(gd)
+    validate_chem_config(replace(gd, conv_tr_aqchem=0))
+
+
 def test_dust_only_maps_onto_woofs_dust_set(tmp_path):
     text, _ = _import(tmp_path, _with_chem(
         " chem_opt = 401, 401,\n chem_conv_tr = 0, 0,\n dust_opt = 1,\n"))

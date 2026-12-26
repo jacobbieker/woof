@@ -1,0 +1,31 @@
+# compiler: g++ (GCC) 16.2.1 20260810
+# libc:     ldd (GNU libc) 2.44
+# cpu:      AMD Ryzen 9 5950X 16-Core Processor
+# fma:      fma
+# flags:    g++ -O0 (and -O2, byte-identical dumps), no -march, no -ffast-math
+# -O0 math symbols (nm -u):
+CRESTModel.o: pow powf 
+KinematicRoute.o: pow powf 
+LinearRoute.o: pow powf 
+BasicGrids.o: pow powf 
+LAEAProjection.o: cos pow sin sqrt 
+# pow/powf call sites (gimple, file:line callee -> libm symbol):
+src/CRESTModel.cpp:168 std::pow -> powf
+src/CRESTModel.cpp:188 std::pow<double, float> -> pow
+src/CRESTModel.cpp:189 std::pow<double, float> -> pow
+src/KinematicRoute.cpp:54 std::pow -> powf
+src/KinematicRoute.cpp:55 std::pow<double, float> -> pow
+src/KinematicRoute.cpp:198 pow -> pow
+src/KinematicRoute.cpp:210 std::pow -> powf
+src/KinematicRoute.cpp:214 std::pow -> powf
+src/KinematicRoute.cpp:222 std::pow<float, double> -> pow
+src/KinematicRoute.cpp:296 pow -> pow
+src/KinematicRoute.cpp:308 std::pow -> powf
+src/KinematicRoute.cpp:312 std::pow -> powf
+src/KinematicRoute.cpp:320 std::pow<float, double> -> pow
+src/KinematicRoute.cpp:345 pow -> pow
+src/KinematicRoute.cpp:359 std::pow -> powf
+src/KinematicRoute.cpp:362 std::pow -> powf
+src/KinematicRoute.cpp:370 std::pow<float, double> -> pow
+src/LinearRoute.cpp:30 std::pow -> powf
+src/LinearRoute.cpp:244 std::pow<float, double> -> pow

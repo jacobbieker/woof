@@ -1,0 +1,12 @@
+dt f4 0
+numgas i4 0
+t_phy f4 3 32 37 1
+p_phy f4 3 32 37 1
+qv f4 3 32 37 1
+u_phy f4 3 32 37 1
+v_phy f4 3 32 37 1
+z_at_w f4 3 32 37 1
+raincv f4 2 32 1
+chem_in f4 4 32 37 1 6
+chem_ws0 f4 4 32 37 1 6
+chem_ws1 f4 4 32 37 1 6

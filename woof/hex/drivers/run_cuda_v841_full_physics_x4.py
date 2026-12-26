@@ -926,8 +926,10 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     # Re-frozen 2026-12-23 (each cell's own spacing for the surface gust and MYNN): in exact mode, this proof's
     # default, both keep the mesh's one spacing and its steps are unmoved. In correct mode a graded mesh's gust
     # changes. No card run of this proof.
+    # Re-frozen 2026-12-24 (refresh_les keys on the LES frame's closure_model for SMS-3DTKE, #1846): this proof runs
+    # config_les_model='none' and never calls refresh_les, so its steps are unmoved. No card run of this proof.
     "src/hexcore/cuda_arwen_physics_v841.py": (
-        "dc5243dbdd045d4cf7290ea89cc277b4ad86e5896147545eab646e5d826921bf"
+        "7e746fba2aa61b8fe009e8baace5ec47de4b87d6169ffcd63a2a42ce939c352d"
     ),
     # New pin 2026-10-05: the New Tiedtke row's seam (the frozen column-batch
     # class subclassed, driver built at cu_physics=16, raw cumulus momentum
@@ -995,8 +997,10 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     # config_les_model through les_v841.validate_les_selection, and the
     # forecast stack attaches cuda_les_v841 whenever a configuration selects
     # it, so the frozen lane's admission and execution depend on these bytes.
+    # Re-frozen 2026-12-24 (the sms_3dtke selector and label, #1846): this proof runs config_les_model='none',
+    # which validates and executes as before. No card run of this proof.
     "src/hexcore/les_v841.py": (
-        "cc828e44ba9a14739fa475c138ae09272fa3c33b89b9bafdbe2eaff7a84b78fb"
+        "d324b774fb1145c8bff030cd0c965b403a1c275a50cec0eeaa305ca6e7f6745a"
     ),
     "src/hexcore/cuda_les_v841.py": (
         "95a3560a9f3f4535a752f252bbf3f86d2acb2f5aa7fcadedc89b82bc82f5059b"
@@ -3824,6 +3828,17 @@ def capture_snapshot(
             backend_snapshot, cp, download
         )
         arrays.update(diagnostics)
+        sms_les = getattr(driver, "les_dissipation", None)
+        if getattr(sms_les, "closure_model", None) == "sms_3dtke":
+            # SMS-3DTKE (woof.hex.sms3dtke_frame) replaces the PBL scheme: its PBLH and KPBL (one-based) are the
+            # frame's pblh and kpbl. The initial frame precedes the closure: it keeps the pblh placeholder and
+            # carries a zero kpbl, as the MPAS suite route's initial history does, so a kpbl selection is whole.
+            if step > 0:
+                from woof.hex.sms3dtke_frame import history_boundary_layer
+                arrays.update(zip(("pblh", "kpbl"),
+                                  (download(value, cp) for value in history_boundary_layer(sms_les))))
+            elif "pblh" in arrays:
+                arrays["kpbl"] = np.zeros_like(arrays["pblh"])
         if tc_sampler is not None:
             for name, value in tc_sampler(prepared, backend_snapshot, driver.atmosphere,
                                           model_seconds / 3600.).items():
@@ -4693,6 +4708,7 @@ def write_snapshot_netcdf(
             "tmn": "K",
             "t2": "K",
             "pblh": "m",
+            "kpbl": "unitless",
             "q2": "kg kg^{-1}",
             "refl10cm": "dBZ",
             "refl10cm_max": "dBZ",
@@ -5065,7 +5081,13 @@ def _construct_device_stack(
     les = None
     if arwen_les.active(host["config"]):
         from woof.hex.cuda_les_v842 import ResidentLesV842
-        les = ResidentLesV842(
+        les_type = ResidentLesV842
+        if getattr(host["config"], "config_les_model", "none") == "sms_3dtke":
+            from functools import partial
+            from woof.hex.sms3dtke_frame import Sms3dtkeLesV842
+            les_type = partial(Sms3dtkeLesV842, physics_mode=str(
+                host["constructor_values"].get("physics_mode", "exact")))
+        les = les_type(
             prepared.mesh, prepared.vertical, prepared.reference_wind_profiles,
             host["config"], host["scalar_names"], host["les_theta_initial"])
     if regional is None:

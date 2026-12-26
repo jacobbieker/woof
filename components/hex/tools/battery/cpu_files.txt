@@ -248,6 +248,9 @@ tests/test_libm_identity.py
 # Python spherical Voronoi mesh, its configuration refusals and the driver
 # argument checks.  The CUDA parity members import cupy and are marked gpu.
 tests/test_les_v841.py
+tests/test_hex_km5_cbl.py
+tests/test_sms3dtke_history.py
+tests/test_km5_column_admission.py
 tests/test_nvrtc_reciprocal_rewrite.py
 tests/test_vertical_artifact_met_state.py
 tests/test_vertical_provenance_overlap.py
@@ -742,6 +745,7 @@ tests/test_kain_fritsch_v842.py
 tests/test_mpas_ntiedtke_v842.py
 # gfl: exact native capture ownership and forecast image provenance
 tests/test_rrfs_gfl_forecast_sheets.py
+tests/test_rrfs_gfl_thin_layers_gpu.py
 # streams-restart: stream contracts and staged Rust bridge resolution.
 tests/test_streams_restart_v842.py
 # dycore-options: owned complete module and proof metadata tests.
@@ -2333,3 +2337,9 @@ tests/test_rrfs_ruc_spp_lsm.py
 tests/test_stochastic_t1.py
 tests/test_stop_process_tree.py
 tests/test_sw_trisk.py
+
+# The RRFS producer opt-in --aerosol-inputs gefs-aerosols (no card; added by #1838 to no tier list).
+tests/test_rrfs_aerosol_inputs.py
+
+# GEFS-Aerosols fetch and conversion for --aerosol-inputs gefs-aerosols (no card; the live download test is WOOF_NETWORK_TESTS=1 gated and skips; added by #1843 to no tier list).
+tests/test_gefs_aerosols.py

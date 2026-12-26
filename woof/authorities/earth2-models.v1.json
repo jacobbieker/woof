@@ -67,6 +67,18 @@
             "tp06"
           ],
           "basis": "earth2studio 1.0.0 GraphCastOperational.input_coords is VARIABLES without tp06 (the operational model does not take precipitation); tp06 is its output only"
+        },
+        "weathernext2": {
+          "channels": [
+            "tp06"
+          ],
+          "basis": "transformers 5.27.1 WeatherNext2FeatureExtractor reads no total_precipitation_6hr input (transformers.inputs lists none); tp06 is its output only and the runner fills it with zero at lead 0 (lead_zero_fill)"
+        },
+        "weathernext2-mini": {
+          "channels": [
+            "tp06"
+          ],
+          "basis": "transformers 5.27.1 WeatherNext2FeatureExtractor reads no total_precipitation_6hr input (transformers.inputs lists none); tp06 is its output only and the runner fills it with zero at lead 0 (lead_zero_fill)"
         }
       },
       "refusals": {

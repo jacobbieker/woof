@@ -1,0 +1,8 @@
+setup_i i4 2 1942 168
+setup_f f4 2 24 168
+rsub_in f4 2 63 168
+clm f4 2 3 168
+dtchem f4 1 168
+vbs_nbin i4 1 168
+rsub_out f4 2 63 168
+istat i4 1 168

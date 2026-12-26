@@ -137,10 +137,24 @@ def test_missing_rules_follow_wrf_timeseries():
     planes = _solar_planes(state, cfg)
     assert [p is state.physics.fields[n] for p, n in zip(
         planes[31:], [n for n in FARMS_FIELDS if n != "swddir2"])] == [True] * 5
-    # Another shortwave: WRF's Ruiz-Arias SWDDNI/SWDDIF is not ported.
-    state, cfg = _state(cp, swint_opt=0, ra_sw=1)
-    with pytest.raises(ValueError, match="ra_sw_physics = 4"):
-        _solar_planes(state, cfg)
+    # Dudhia/GSFC: SWDDNI/SWDDIF are the driver's Ruiz-Arias split (the same
+    # fields), SWDOWNC/SWDDNIC MISSING (wrf_timeseries.F 4.8.1:519-544).
+    for ra_sw in (1, 2):
+        state, cfg = _state(cp, swint_opt=0, ra_sw=ra_sw)
+        planes = _solar_planes(state, cfg)
+        assert [p is state.physics.fields[n] for p, n in
+                zip(planes[26:29], ("swdown", "swddni", "swddif"))] == [True] * 3
+        assert planes[29:] == [None] * 7
+    # Dudhia under FARMS: its clear sky and FARMS fields, as under RRTMG.
+    state, cfg = _state(cp, swint_opt=2, ra_sw=1)
+    planes = _solar_planes(state, cfg)
+    assert planes[29] is state.physics.surface_swdownc
+    assert all(p is not None for p in planes[31:])
+    # A shortwave that hands over no split at all is still refused by name.
+    for ra_sw in (3, 99):
+        state, cfg = _state(cp, swint_opt=0, ra_sw=ra_sw)
+        with pytest.raises(ValueError, match="hands over no SWDDNI"):
+            _solar_planes(state, cfg)
 
 
 @pytest.mark.parametrize(*_numerics_child.MODES)

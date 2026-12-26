@@ -263,6 +263,10 @@ class CheckpointRoute(MovingRoute):
                     # solar_output: the per-site PV window and solar history fields (mpasdiag.solar_sites_v842), readers.
                     for key in ('corrections', 'correct_skip', 'correct_mode', 'spacewx_diagnostics', 'solar_output'):
                         config.pop(key, None)
+                    # AFWA's correct-mode findings (FQ18) switch with the run's mode and skip list, as the
+                    # top-level corrections do.
+                    if isinstance(config.get('afwa_diagnostics'), dict):
+                        config['afwa_diagnostics'].pop('correct_mode', None)
                 return value
             carried = self.restart_metadata.get('physics')
             # WRF's slope_rad (topo_shortwave_v842) by name: its held radiation call belongs to the checkpoint's
@@ -272,6 +276,12 @@ class CheckpointRoute(MovingRoute):
             if topo_refused is not None:
                 raise ValueError(topo_refused)
             if _scheme_identity(physics) != _scheme_identity(carried):
+                # &madwrf (madwrf_v842): a resume that drops, adds or changes the group is refused by its name.
+                from .madwrf_v842 import resume_refusal
+                madwrf = resume_refusal(((carried or {}).get('config') or {}).get('madwrf'),
+                                        physics['config'].get('madwrf'))
+                if madwrf is not None:
+                    raise ValueError(madwrf)
                 raise ValueError('native checkpoint physics configuration or numerics differ')
             before = (carried or {}).get('config', {}).get('corrections', [])
             after = physics['config'].get('corrections', [])
