@@ -1776,6 +1776,7 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         if dict(seam.selection) != self._constructor.selection:
             raise ValueError("the suite seam was built with another selection")
         self._validate_surface_classification(seam)
+        self._bind_scheme_spacing(seam)
         power = getattr(self, "windfarm_power", None)
         if power is not None:
             # A seam rebuilt on a resume or a rollback keeps the power
