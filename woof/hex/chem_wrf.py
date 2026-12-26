@@ -100,7 +100,7 @@ FIRE_PATCH_PROCESSES = frozenset(("emission.sfire",))
 FIRE_PATCH_REFUSAL = ("emission.sfire (WRF-SFIRE's bulk fire smoke) takes its source from the fire patch: run the "
                       "MPAS suite route with --fire-patch whose [fire] sets fire_smoke = true")
 #: ``&chem`` keys carried with their WRF meaning, and their Python types.
-INT_KEYS = ("dust_opt", "seas_opt", "dmsemis_opt", "wetscav_onoff", "vertmix_onoff", "aer_op_opt",
+INT_KEYS = ("dust_opt", "dust_schme", "seas_opt", "dmsemis_opt", "wetscav_onoff", "vertmix_onoff", "aer_op_opt",
             "kemit", "chem_conv_tr", "aer_drydep_opt", "aer_ra_feedback", "biomass_burn_opt",
             "plumerisefire_frq", "spacewx_epp_opt", "bio_emiss_opt", "conv_tr_wetscav",
             "conv_tr_aqchem")
@@ -1088,13 +1088,18 @@ def _sample(data, lat, lon, fill, land, options):
     return planes[0] if data.index.nz == 1 else np.stack(planes)
 
 
-def attach_statics(runtime, *, lat_deg, lon_deg, landmask=None, fields=None, geog_root=None):
-    """Write the dust statics the dust process reads at init; returns the source receipt."""
+def attach_statics(runtime, *, lat_deg, lon_deg, landmask=None, fields=None, geog_root=None, isltyp=None):
+    """Write the dust statics the dust process reads at init; returns the source receipt.
+
+    Under dust_opt = 4 (University of Cologne) the scheme also reads top-soil texture fractions.  An MPAS
+    mesh carries only each cell's dominant soil category (isltyp), so the cell's fractions are all of it in
+    that category: SOILCTOP is the one-hot of ``isltyp``."""
     from woof.core.chem_statics import DUST_KEY, attach_dust_static_fields
     s = runtime.state
     if not runtime.table.rows_for(DUST_KEY):
         return None
     receipt = {"dust_statics": "supplied fields"}
+    uoc = int(getattr(runtime.cfg, "dust_opt", 0)) == 4
     if fields is None:
         if geog_root is None:
             from woof.geog_assets import default_geog_root
@@ -1104,6 +1109,17 @@ def attach_statics(runtime, *, lat_deg, lon_deg, landmask=None, fields=None, geo
         fields = sample_dust_statics(geog_root, lat_deg, lon_deg, landmask)
         receipt = {"dust_statics": "sampled at the cell centres", "geog_root": str(geog_root),
                    "sources": statics_receipt(geog_root)}
+    if uoc and "SOILCTOP" not in fields:
+        if isltyp is None:
+            raise ValueError("dust_opt = 4 needs the mesh's soil categories (isltyp) for its soil texture")
+        soil = np.asarray(isltyp).reshape(-1).astype(np.int64)
+        if soil.size != runtime.ncells:
+            raise ValueError(f"isltyp carries {soil.size} cells for {runtime.ncells} chemistry columns")
+        top = np.zeros((16, soil.size), dtype=np.float32)
+        inside = (soil >= 1) & (soil <= 16)
+        top[soil[inside] - 1, np.flatnonzero(inside)] = 1.0
+        fields = dict(fields, SOILCTOP=top)
+        receipt["soil_top_cat"] = "one-hot of the mesh's dominant soil category (isltyp)"
     shaped = {name: np.asarray(value).reshape(*np.shape(value)[:-1], 1, runtime.ncells)
               for name, value in fields.items()}
     attach_dust_static_fields(s, shaped)
@@ -1404,10 +1420,12 @@ def attach(backend, host, driver):
     if lat.size != runtime.ncells:
         raise ValueError(f"the mesh carries {lat.size} cell centres for {runtime.ncells} chemistry columns")
     landmask = cp.asnumpy(backend._seam._driver.fields["xland"]).reshape(-1) < 1.5
+    soil = backend._seam._driver.fields.get("isltyp")
+    soil = None if soil is None else cp.asnumpy(soil).reshape(-1)
     runtime.set_geography(lat, lon)
     block = runtime.raw["wrf_chem"]
     runtime.provider_receipt = attach_statics(runtime, lat_deg=lat, lon_deg=lon, landmask=landmask,
-                                              geog_root=block.get("geog_root"))
+                                              geog_root=block.get("geog_root"), isltyp=soil)
     attach_solar_geometry(runtime, lat_deg=lat, lon_deg=lon)
     if (runtime.restart_provider_receipt is not None
             and runtime.restart_provider_receipt != runtime.provider_receipt):

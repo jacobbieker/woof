@@ -351,6 +351,9 @@ _PHYSICS_ALLOCATION_INVENTORY = {
     #   scheme's TOT_DUST/VIS_DUST working columns (two float32 3-D fields,
     #   8 B per cell, 207 MiB at 59 x 512 x 896).  NOT priced by the
     #   preflight: a cost it does not know about, recorded as debt.
+    # * chem_dust ``uoc_psd_table`` / ``_step_uoc``: dust_opt = 4 (UoC) only,
+    #   once per domain: psd_create's REAL*8 table (14,601 words, 114 KiB)
+    #   and the (ny, nx) int32 set flags of the diagnostics' carry.
     # * chem_seasalt ``prepare_seasalt_table``: the sub-bin offsets and
     #   REAL*8 table, at most 100,000 words (refused above that), once per
     #   distinct dt.
@@ -376,6 +379,8 @@ _PHYSICS_ALLOCATION_INVENTORY = {
     },
     'woof/core/chem_dust.py': {
         'step': 5,
+        'uoc_psd_table': 1,
+        '_step_uoc': 1,
     },
     'woof/core/chem_inventory.py': {},
     'woof/core/chem_mp_coupling.py': {},

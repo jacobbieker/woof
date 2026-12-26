@@ -4779,6 +4779,19 @@ KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
         nvrtc_build="13.4.92", platform_family="linux", measured="2026-12-24",
         complete=False, frames=MappingProxyType({"afwa_turbulence": 0}))),)
 
+# chem_dust_uoc (dust_opt = 4, emission.dust): qf03's sediment-flux and
+# dust-flux size arrays per cell.  Production loader
+# (woof.core.kernels.load_module), aero's RTX 3070 Laptop sm_86, NVRTC 13.4
+# (CuPy), 2026-12-26, both GPUWM_WRF_EXACT modes: chem_dust_uoc 2,720 B
+# (255 registers), chem_dust_uoc_psd and chem_dust_uoc_carry 0 B.
+KERNEL_LOCAL_FRAME_RECORDINGS = tuple(
+    replace(row, complete=False) if "chem_dust_uoc" not in row.frames else row
+    for row in KERNEL_LOCAL_FRAME_RECORDINGS)
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="aero", device="NVIDIA GeForce RTX 3070 Laptop GPU", compute_capability="86",
+    nvrtc_build="13.4.92", platform_family="linux", measured="2026-12-26",
+    complete=False, frames=MappingProxyType({"chem_dust_uoc": 2720})),)
+
 # 2026-11-09, test host B (RTX 5090, sm_120, NVRTC 12.9.86), read with
 # `tools/measure_noahmp_frames.py measure` (fresh process, no launch).  The
 # Noah-MP snowmelt-reset correction (correct-mode SN1,

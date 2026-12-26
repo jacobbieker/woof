@@ -3572,6 +3572,10 @@
     "sha256": "250bcf60edc1afbeb64ee621a1d3e51f8695acddfb0bcb110f980a7521c96b70"
    },
    {
+    "file": "woof/core/kernels/chem_dust_uoc.cu",
+    "sha256": "86f2c1766cb870ae783627da659ffd49d80eee201957fe2fc8ffe574af10fc58"
+   },
+   {
     "file": "woof/core/kernels/chem_fire.cu",
     "sha256": "fed467fff8deff3590bd2323b9d1eadd4246ec4b5486f97b407cb90053ebb55d"
    },

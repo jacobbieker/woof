@@ -195,7 +195,9 @@ seas_opt = 1
 
 `gocart_primary` carries five dust bins, four sea-salt bins and the
 hydrophobic and hydrophilic black and organic carbon, with WRF-Chem's
-GOCART dust (`dust_opt = 1`) or AFWA dust (`dust_opt = 3`), GOCART sea salt,
+GOCART dust (`dust_opt = 1`), AFWA dust (`dust_opt = 3`) or University of
+Cologne dust (`dust_opt = 4`, Shao's size-resolved saltation and bombardment
+scheme with `dust_schme` 1-3), GOCART sea salt,
 gravitational settling, dry deposition and carbon aging, and computes the
 550 nm extinction and aerosol optical depth. `dust` carries the dust bins
 alone. The dust source needs three static datasets the default geography

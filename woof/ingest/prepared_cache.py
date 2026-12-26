@@ -1173,6 +1173,9 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # The convective chem transport's updraft switches are read by the chem
     # step only (woof/core/chem_ctrans.py); preparation never reads them.
     "run.conv_tr_wetscav", "run.conv_tr_aqchem",
+    # The UoC dust model is read by the chem step's dust process only
+    # (woof/core/chem_dust.py); preparation never reads it.
+    "run.dust_schme",
     # Snow light-absorbing particles (clean-snicar-lap) are read by the
     # Noah-MP radiation stage only; preparation never reads them.
     "run.snicar_lap_opt", "run.snicar_lap_table", "run.snicar_lap_series",
