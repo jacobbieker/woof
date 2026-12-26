@@ -662,8 +662,10 @@ def _sources_for(chem_set: str, switches: dict) -> tuple[str, ...]:
             for entry in row.boundary:
                 add(entry["source"])
     if any(row.acts_in("chem.sulfur", (chem_set,)) for row in rows):
+        # The data-store oxidant source (cams-oxidants).  WRF-Chem's own
+        # wrf-gocart-bg file is an opt-in a run names in chem_sources.
         for name, source in sorted(table.sources.items()):
-            if source.kind == "oxidant":
+            if source.kind == "oxidant" and source.acquisition is not None:
                 add(name)
     return tuple(chosen)
 

@@ -2477,6 +2477,7 @@ tests/test_chem_goes_aod.py
 
 tests/test_chem_current_engine.py
 tests/test_chem_sulfur_inputs.py
+tests/test_chem_gocart_bg_wrf481_parity.py
 tests/test_chem_history_layout.py
 tests/test_chem_emitted_config_bytes.py
 # Registered parameter binding, source isolation and default identity.
