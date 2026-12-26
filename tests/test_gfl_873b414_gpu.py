@@ -223,8 +223,7 @@ def test_the_native_words_hold_in_fast_numerics():
     from _numerics_child import run
     run(__file__, ["test_gfl_replays_the_native_wrf480_columns_word_for_word",
                    "test_gfl_follows_the_referee_after_its_downdraft_gamma_overflows",
-                   "test_the_thin_layer_downdraft_changes_only_the_columns_wrf_loses"], "fast", "0",
-        timeout=7200)  # Apple's compiler takes up to an hour over this kernel when nothing is cached
+                   "test_the_thin_layer_downdraft_changes_only_the_columns_wrf_loses"], "fast", "0")
 
 
 @pytest.mark.gpu

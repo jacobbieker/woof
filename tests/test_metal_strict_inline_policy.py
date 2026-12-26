@@ -52,5 +52,12 @@ def test_fast_wsm6_unit_keeps_large_functions_out_of_line(kernel):
     assert _attributes(kernel, ("HEX_NUMERICS_FAST=1",)) == {"big": "noinline", "small": "always_inline"}
 
 
+@pytest.mark.parametrize("defines", [(), ("HEX_NUMERICS_FAST=1",)])
+@pytest.mark.parametrize("kernel", ["gfl_lane_columns", "gfl_columns"])
+def test_grell_freitas_keeps_large_functions_out_of_line(kernel, defines):
+    """Fully inlined, a first Grell-Freitas forecast waited up to an hour for Metal's compiler."""
+    assert _attributes(kernel, defines) == {"big": "noinline", "small": "always_inline"}
+
+
 def test_other_strict_units_are_fully_inlined_as_before():
     assert _attributes("thompson_columns_probe", ()) == {"big": "always_inline", "small": "always_inline"}
