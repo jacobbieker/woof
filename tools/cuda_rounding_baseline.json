@@ -1529,7 +1529,7 @@
     "call_sha256": "84e5b761ebcdd69cc55c3d4a669dabdad5c36eb8bfd8827178d1186f1385bc21",
     "constructor": "ElementwiseKernel",
     "factory": "_f64_device",
-    "factory_sha256": "8e88ba61f1ee625acfdcf2ed7d58ec9129f1abec55f9847bfad055a2c1b0a0ad",
+    "factory_sha256": "54cd7bea1a0c8d6f9839108cf58730f9d14e0139a18625a196282964f2fd5238",
     "file": "woof/backend/facade/_ops.py",
     "status": "unresolved"
    },
@@ -6187,7 +6187,7 @@
    },
    {
     "file": "woof/backend/facade/_ops.py",
-    "sha256": "91075815ee20c869c1ef4fb5b93bd774d5d348ee22a906fb10c6a28643c4e137"
+    "sha256": "bbc166ea3de4d65fd3bac88b830af2caefa7e89656d72288e00d5b5313f0f10c"
    },
    {
     "file": "woof/backend/facade/cuda.py",
@@ -6211,7 +6211,7 @@
    },
    {
     "file": "woof/backend/translate/__init__.py",
-    "sha256": "6e7d7c110cc214fe4c4213ad1897d9f49c9db39d3c6c06f149baf46517d91257"
+    "sha256": "a80f8aefd46392ec971a0ad849ee3e8cc0e6c755d85a63c809673da8227aafb7"
    },
    {
     "file": "woof/chem_micm.py",
