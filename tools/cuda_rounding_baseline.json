@@ -4661,7 +4661,7 @@
    },
    {
     "file": "woof/core/kernels/noahmp_water_options.cuh",
-    "sha256": "5fa31faf3f67292fe7764796593d971e81c52b4dc8b1382329626d86eaa88360"
+    "sha256": "9b035db0deb78c31c9022eb668419f9f70a50955c7ece653ff7900e9e5a432c0"
    },
    {
     "file": "woof/core/kernels/noahmp_water_split.cuh",
@@ -6495,7 +6495,7 @@
    },
    {
     "file": "woof/core/noahmp_column_slab.py",
-    "sha256": "6505d47421089cf2a43ad3b29847164435540a3be40199d3f16848df54602cf0"
+    "sha256": "7e496916f11632fe6b3c009ed4c34d7fc087f3ce305153c52c219fa76b3170a3"
    },
    {
     "file": "woof/core/noahmp_energy_gpu.py",
@@ -6515,11 +6515,11 @@
    },
    {
     "file": "woof/core/noahmp_kernel_sources.py",
-    "sha256": "3c8034484223be5fb543ddcd5fd915e9645fbc0919bc9eb09ccdf320a7a40757"
+    "sha256": "6fbe1178c01b793828ba65c9472681df4e8a978d584853be64bda16ce08d1d8e"
    },
    {
     "file": "woof/core/noahmp_runtime.py",
-    "sha256": "bd8ac2b4d96277e0fe51d140c9336e1808caf7e9c31e8c0ecf7be103e7abbe96"
+    "sha256": "04aab52fb977b5eda6a38cab9e499471a69ca37a5c9bf5e98eebbc4fde669939"
    },
    {
     "file": "woof/core/noahmp_slab_libm.py",
@@ -6563,7 +6563,7 @@
    },
    {
     "file": "woof/core/physics.py",
-    "sha256": "5e1777bcce89fec6ce1d5fc087d432bdd5daf6fdc6f2501386ae582c2c954634"
+    "sha256": "d66c19a80fcd30a00b491d4c79ef5b07928cb26b455ebfd47b5e14bacd50fc5d"
    },
    {
     "file": "woof/core/physics_fast.py",
@@ -8113,11 +8113,11 @@
    },
    {
     "file": "woof/core/noahmp_column_slab.py",
-    "sha256": "80d79c7d0bb17175ef88dcd715a81b65c1bedcba27e8f1adf3e32d61cc3f2ccb"
+    "sha256": "7e496916f11632fe6b3c009ed4c34d7fc087f3ce305153c52c219fa76b3170a3"
    },
    {
     "file": "woof/core/noahmp_column_slab.py",
-    "sha256": "f10ea9e6d50d33a07cdcdda9e66942e47908e117002ba0089b63a617df835039"
+    "sha256": "7e496916f11632fe6b3c009ed4c34d7fc087f3ce305153c52c219fa76b3170a3"
    },
    {
     "file": "woof/core/noahmp_energy_gpu.py",
@@ -8133,23 +8133,23 @@
    },
    {
     "file": "woof/core/noahmp_kernel_sources.py",
-    "sha256": "9706a0d17b4af62dffbcfef8453a448823195b95d47603c4fff0da15bb3c3116"
+    "sha256": "6fbe1178c01b793828ba65c9472681df4e8a978d584853be64bda16ce08d1d8e"
    },
    {
     "file": "woof/core/noahmp_kernel_sources.py",
-    "sha256": "b6b6707d62ab288756166fd9b0c6fbb0edd9ffd9f2ec02bcade25f7cdec69f69"
+    "sha256": "6fbe1178c01b793828ba65c9472681df4e8a978d584853be64bda16ce08d1d8e"
    },
    {
     "file": "woof/core/noahmp_runtime.py",
-    "sha256": "1c7423ae67b22d9138dc038d0e09f56ecf83173cd263f9a4d115d52a3da9cc0a"
+    "sha256": "04aab52fb977b5eda6a38cab9e499471a69ca37a5c9bf5e98eebbc4fde669939"
    },
    {
     "file": "woof/core/noahmp_runtime.py",
-    "sha256": "a437ebe3307fb10ff1fd23b43f01fdbf88e9be4271bf1d25d177d3ba245c0c93"
+    "sha256": "04aab52fb977b5eda6a38cab9e499471a69ca37a5c9bf5e98eebbc4fde669939"
    },
    {
     "file": "woof/core/noahmp_runtime.py",
-    "sha256": "c677a82ef2925a1bed9bcf5fc6d79505981f3f923ad1c19b694a7390cbbc96d9"
+    "sha256": "04aab52fb977b5eda6a38cab9e499471a69ca37a5c9bf5e98eebbc4fde669939"
    },
    {
     "file": "woof/core/noahmp_slab_libm.py",

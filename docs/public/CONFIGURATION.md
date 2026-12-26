@@ -773,9 +773,10 @@ With `true` it is added once; every other species is the same either way.
 Off, and in exact mode, the add is WRF's. It is not a WRF namelist key;
 set it in `[shared]`.
 
-`noahmp_dvic_defined_start` and `noahmp_dvic_capacity_base_floor` (default
-`true` in correct mode, `false` in exact mode or with the correction umbrella
-off; findings FQ28 and FQ29) are corrections to Noah-MP's dynamic VIC
+`noahmp_dvic_defined_start`, `noahmp_dvic_capacity_base_floor` and
+`noahmp_dvic_i0_moisture_floor` (default `true` in correct mode, `false` in
+exact mode or with the correction umbrella off; findings FQ28, FQ29 and
+FQ31) are corrections to Noah-MP's dynamic VIC
 surface runoff (`sf_surface_physics = 4` with `opt_run = 8`). Where the
 inflow exceeds the point infiltration capacity, WRF's `DYNAMIC_VIC` hands
 its first saturation-excess call a depth it never set; that call picks the
@@ -786,9 +787,15 @@ the same call. The third iteration then raises VIC's infiltration-curve
 base, `1 - (DP - R1)/(FMAX*DT)`, to the power `BB + 1`; past the curve's
 domain the base is negative and the column's surface runoff is NaN. With
 `noahmp_dvic_capacity_base_floor = true` the base is floored at 0, the
-routine's own other branch. Every other `opt_run` compiles and runs the same
-words either way. Off, and in exact mode, the words are the port's. They
-are not WRF namelist keys; set them in `[shared]`.
+routine's own other branch. A soil substep can leave the top layers' moisture
+below zero, and the routine's infiltration capacity `I_0` then raises a
+negative relative moisture to a fractional power; with
+`noahmp_dvic_i0_moisture_floor = true` that moisture is floored at 0, the
+floor the routine sets after infiltrating. Every other `opt_run` runs the
+same words either way. Off, and in exact mode, the words are those of WRF's
+routine built with gfortran, including where the runoff would be NaN: there
+gfortran's final `MIN(RUNSRF, QINSUR)` runs all the inflow off. They are not
+WRF namelist keys; set them in `[shared]`.
 
 `rhs_ph_specified_x_fourth` (default `true` in correct mode, `false` in exact mode or with the correction umbrella off; finding FQ17) is a correction
 to WRF's `rhs_ph` geopotential advection (`h_sca_adv_order = 5` or `6`) on
@@ -916,8 +923,9 @@ likewise. In correct mode, or under `"all"`, these are on:
   (`mp_physics = 26`, `wdm7_version = "wrf_481"`),
   `nest_keeps_parent_ice = true` (`mp_physics = 1` or `4` on a nest),
   `bioemi_ket_added_once = true` (`bio_emiss_opt = 1`) and
-  `noahmp_dvic_defined_start = true` and
-  `noahmp_dvic_capacity_base_floor = true` (both `sf_surface_physics = 4`
+  `noahmp_dvic_defined_start = true`,
+  `noahmp_dvic_capacity_base_floor = true` and
+  `noahmp_dvic_i0_moisture_floor = true` (all `sf_surface_physics = 4`
   with `opt_run = 8`).
 - Hex regional route: `--undriven-species-boundary wrf-flow-dependent`
   (a regional run, `--lbc-dir`, on the WOOF-physics one-card drivers; it
@@ -1636,6 +1644,7 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 | `bioemi_ket_added_once` | WRF-Chem simple Guenther biogenics (`bio_emiss_opt = 1`, RADM2 and RADM2SORG) | FQ23 | the biogenic ket flux is added once, where WRF's `add_biogenics` adds it in its common block and again in its CRIMECH block |
 | `noahmp_dvic_defined_start` | Noah-MP dynamic VIC runoff (`sf_surface_physics = 4`, `opt_run = 8`) | FQ28 | the depth the first saturation-excess call reads starts at `MIN(I_MAX - I_0, DP)`, the sibling branch's value, where WRF reads an unassigned local (the port: a NaN, so always the third iteration) |
 | `noahmp_dvic_capacity_base_floor` | Noah-MP dynamic VIC runoff (`sf_surface_physics = 4`, `opt_run = 8`) | FQ29 | the third iteration's infiltration-curve base is floored at 0, the routine's own other branch, where a negative base gives the column a NaN surface runoff |
+| `noahmp_dvic_i0_moisture_floor` | Noah-MP dynamic VIC runoff (`sf_surface_physics = 4`, `opt_run = 8`) | FQ31 | the top-layer moisture the infiltration capacity `I_0` is computed from is floored at 0, the floor the routine sets after infiltrating, where a soil substep's negative moisture gives a negative base, a NaN `I_0` and a NaN runoff |
 | `diff_6th_rate_per_second` | sixth-order filter (`diff_6th_opt = 1, 2`) | FQ20 | the filter factor is the fraction removed per step at WRF's step guideline (6 s per km) and is composed over the run's `dt`, so the damping per second does not depend on `dt` (WRF's per-step fraction damps as `1/dt`) |
 
 A checkpoint resumes only under the arithmetic it was written with; a

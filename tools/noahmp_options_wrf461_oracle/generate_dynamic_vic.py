@@ -25,9 +25,54 @@ SIGNATURES = {
     "SMITH_PARLANGE_INFIL": "const float*p,const float*zsoil,const float*smc,const float*sice,float qinsur,float&facc,float&fsur,int inflmax",
     "DYNAMIC_VIC": "const float*p,float dt,const float*smc,const float*sh2o,const float*sice,float sicemax,const float*zsoil,float qinsur,float&facc,float&pddum,float&runsrf,int opt_infdv",
 }
+#: gfortran's MIN and MAX at each native site of these routines, as the pinned
+#: oracle build compiles them (gfortran 16.2, -O0 -ffp-contract=off, x86-64):
+#: native line -> index of the argument left in minss/maxss's destination
+#: register.  minss/maxss return the destination where the comparison holds
+#: and the source otherwise, so the other argument is returned on a NaN in
+#: either one and on a +0/-0 tie (DYNAMIC_VIC's MIN(RUNSRF,QINSUR) turns a NaN
+#: runoff into QINSUR: all the inflow runs off).  The emitted dvic_minss /
+#: dvic_maxss take the destination first.  Read from the build's assembly,
+#: one row per native MIN/MAX; a native line without a row refuses.
+GFORTRAN_MINMAX_DEST = {
+    8400: 0, 8401: 1,                       # DYNAMIC_VIC: MIN(RUNSRF,QINSUR), MAX(RUNSRF,0.0)
+    8502: 0, 8514: 0, 8524: 0,              # SMITH_PARLANGE_INFIL
+    8587: 0, 8592: 0,                       # GREEN_AMPT_INFIL
+    8648: 0, 8649: 0, 8662: 1, 8665: 0, 8666: 0, 8673: 0,  # PHILIP_INFIL
+}
+#: The helpers emitted once at the head of the generated block: the two
+#: selects, and ``**`` as the oracle's glibc powf computes it on a negative
+#: base.  runoff_powf (glibc's powf on positive normal bases) gives a NaN for
+#: every negative base; glibc gives |x|**y there when y is an integer (negated
+#: when y is odd) and a NaN otherwise.  DYNAMIC_VIC reaches negative bases:
+#: RR2's infiltration-curve base past the curve's domain, raised to BB+1,
+#: which is exactly 2 for BBVIC = 1.0 (SOILPARM.TBL's sand, silt, loam, clay
+#: and organic classes), and the relative moisture of a top layer a soil
+#: substep left negative.  dvic_powf is runoff_powf wherever the base is not
+#: negative, so it changes no other word.
+HELPERS = (
+    "// gfortran's MIN/MAX (x86 minss/maxss): d is the destination operand, s\n"
+    "// the source, returned on a NaN or a tie.  GFORTRAN_MINMAX_DEST in the generator.\n"
+    "__device__ __forceinline__ float dvic_minss(float d,float s) { return (d<s)?d:s; }\n"
+    "__device__ __forceinline__ float dvic_maxss(float d,float s) { return (d>s)?d:s; }\n"
+    "// glibc powf's negative base (its checkint): |x|**y for an integral y,\n"
+    "// negated for an odd one; a NaN otherwise (y is finite in every call here).\n"
+    "// runoff_powf for every other base, and for y = 0 (1, as glibc).\n"
+    "__device__ float dvic_powf(float x,float y) {\n"
+    "    if(!(x<0.0f)||y==0.0f) return runoff_powf(x,y);\n"
+    "    unsigned int iy=__float_as_uint(y);\n"
+    "    int e=(int)((iy>>23)&0xffu);\n"
+    "    if(e<0x7f||e==0xff) return __int_as_float(0x7fc00000);\n"
+    "    if(e>0x7f+23) return runoff_powf(f_neg(x),y);\n"
+    "    unsigned int bit=1u<<(0x7f+23-e);\n"
+    "    if(iy&(bit-1u)) return __int_as_float(0x7fc00000);\n"
+    "    float m=runoff_powf(f_neg(x),y);\n"
+    "    if(iy&bit) m=f_neg(m);\n"
+    "    return m;\n"
+    "}\n\n")
 
 
-def expression(text):
+def expression(text, line=None):
     text = text.upper().replace("PARAMETERS%", "")
     for old, new in ((".GT.", ">"), (".GE.", ">="), (".LT.", "<"),
                      (".LE.", "<="), (".EQ.", "=="), (".NE.", "!="),
@@ -44,7 +89,7 @@ def expression(text):
             return f"f_neg({emit(n.operand)})"
         if isinstance(n, ast.BinOp):
             fn = {ast.Add: "FADD", ast.Sub: "FSUB", ast.Mult: "FMUL",
-                  ast.Div: "FDIV", ast.Pow: "runoff_powf"}[type(n.op)]
+                  ast.Div: "FDIV", ast.Pow: "dvic_powf"}[type(n.op)]
             return f"{fn}({emit(n.left)},{emit(n.right)})"
         if isinstance(n, ast.Compare):
             assert len(n.ops) == 1
@@ -60,8 +105,13 @@ def expression(text):
                 return PARAMETERS[name].format(index=emit(n.args[0]))
             if name in ("SMC", "SICE", "SH2O", "ZSOIL"):
                 return f"{name.lower()}[(int)({emit(n.args[0])})-1]"
-            fn = {"MIN": "f_min", "MAX": "f_max", "ABS": "fabsf",
-                  "SQRT": "sqrtf", "EXP": "glibc_expf"}[name]
+            if name in ("MIN", "MAX"):
+                if line not in GFORTRAN_MINMAX_DEST or len(n.args) != 2:
+                    raise ValueError(f"native line {line}: {name} has no measured gfortran operand order")
+                dest = GFORTRAN_MINMAX_DEST[line]
+                return (f"dvic_{name.lower()}ss({emit(n.args[dest])},"
+                        f"{emit(n.args[1 - dest])})")
+            fn = {"ABS": "fabsf", "SQRT": "sqrtf", "EXP": "glibc_expf"}[name]
             return fn + "(" + ",".join(emit(v) for v in n.args) + ")"
         raise ValueError(ast.dump(n))
 
@@ -82,7 +132,7 @@ def split_args(text):
     return out + [text[first:].strip()]
 
 
-def statement(text):
+def statement(text, line=None):
     if text.startswith("CALL "):
         name, args = text[5:].split("(", 1)
         name = name.strip()
@@ -90,11 +140,11 @@ def statement(text):
         if name == "WDFCND2":
             _, wdf, wcnd, smc, sice, layer = args
             k = f"(int)({expression(layer)})-1"
-            return (f"d_wdfcnd2({expression(smc)},{expression(sice)},"
+            return (f"d_wdfcnd2({expression(smc, line)},{expression(sice, line)},"
                     + ",".join(f"p[P_{n}+{k}]" for n in
                                ("SMCMAX", "BEXP", "DWSAT", "DKSAT"))
                     + f",&{wdf.lower()},&{wcnd.lower()});")
-        args = ["p" if a == "PARAMETERS" else expression(a) for a in args if a != "NSOIL"]
+        args = ["p" if a == "PARAMETERS" else expression(a, line) for a in args if a != "NSOIL"]
         return name.lower() + "(" + ",".join(args) + ");"
     if text.startswith("GOTO "):
         return "goto label_" + text[5:].strip() + ";"
@@ -103,7 +153,7 @@ def statement(text):
     left, right = text.split("=", 1)
     left = left.strip().lower()
     return left + "=" + (right.strip() if left in ("isoil", "izmax", "inflmax")
-                         else expression(right)) + ";"
+                         else expression(right, line)) + ";"
 
 
 def routine(source, name):
@@ -117,7 +167,8 @@ def routine(source, name):
     pending = ""
     locals_ = []
     begun = False
-    for line in text.splitlines():
+    start_line = None
+    for number, line in enumerate(text.splitlines(), start=line0):
         raw = line.split("!", 1)[0].strip().upper()
         if not raw:
             continue
@@ -129,8 +180,10 @@ def routine(source, name):
         if raw.startswith(("SUBROUTINE", "IMPLICIT")):
             continue
         if raw.endswith("&"):
+            start_line = start_line if pending else number
             pending += raw[:-1]
             continue
+        at = start_line if pending else number
         raw = pending + raw.lstrip("&")
         pending = ""
         begun = True
@@ -150,10 +203,10 @@ def routine(source, name):
                 depth += (raw[stop] == "(") - (raw[stop] == ")")
                 stop += 1
             prefix = "} else " if raw.startswith("ELSE") else ""
-            cond = expression(raw[start+1:stop-1])
+            cond = expression(raw[start+1:stop-1], at)
             tail = raw[stop:].strip()
             lines.append(prefix + "if(" + cond + ")" +
-                         (" {" if tail == "THEN" else " " + statement(tail)))
+                         (" {" if tail == "THEN" else " " + statement(tail, at)))
         elif raw.startswith("DO "):
             loop, bounds = raw[3:].strip().split("=", 1)
             first, last = split_args(bounds)
@@ -162,7 +215,7 @@ def routine(source, name):
             last = last.lower().replace("nsoil", "NSOIL")
             lines.append(f"for({loop}={first};{loop}<={last};++{loop}) {{")
         else:
-            lines.append(statement(raw))
+            lines.append(statement(raw, at))
     assert begun and not pending
     if name == "DYNAMIC_VIC":
         # Native YD is unassigned before two RR1 calls. Retain a quiet-NaN
@@ -182,6 +235,7 @@ def generate(source):
     return ("// BEGIN GENERATED NATIVE DYNAMIC VIC\n"
             "// Public domain WRF v4; licenses/LICENSE-WRF-public-domain.txt.\n"
             "// Generated by tools/noahmp_options_wrf461_oracle/generate_dynamic_vic.py.\n"
+            + HELPERS
             + "\n".join(routine(text, name) for name in order)
             + "// END GENERATED NATIVE DYNAMIC VIC\n")
 
