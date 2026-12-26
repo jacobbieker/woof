@@ -14,9 +14,10 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
-from typing import Any, Iterable, NamedTuple
+from typing import Any, Iterable, Mapping, NamedTuple
 
 
 class Correction(NamedTuple):
@@ -120,3 +121,74 @@ def for_program(program: str | Path, names: Iterable[str], usage: str | None = N
         usage = (probe.stdout or "") + (probe.stderr or "")
     applied = taken(program, names, [name for name in names if FLAG in usage and name in usage])
     return ([FLAG, ",".join(applied)] if applied else []), applied
+
+
+#: A start's receipt: the physics mode its preparation ran in (woof.physics_repairs.process_mode).
+MODE = "physics_mode"
+#: ``model_name`` of the starts woof's own programs write; NCAR's init_atmosphere writes ``mpas``.
+OWN_NAMES = ("woof hex", "gpuwm-hex")
+
+
+def _record(path: Path) -> dict[str, Any] | None:
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return document if isinstance(document, dict) else None
+
+
+def _model_name(init: Path) -> str:
+    from netCDF4 import Dataset
+
+    from .netcdf_lock import NETCDF
+    try:
+        with NETCDF, Dataset(str(init)) as start:
+            return str(getattr(start, "model_name", ""))
+    except OSError:
+        return ""
+
+
+def _again(record: Mapping[str, Any]) -> str:
+    """The command that makes the start of ``record`` in exact mode, as whole as its record allows."""
+    from . import start_again
+    flags = list(record.get("engine_argv") or ())
+    land = dict(zip(flags[1::2], flags[2::2])).get("--land-surface", "noah")
+    try:
+        words = start_again.words(record, land)
+    except (start_again.NotWhole, KeyError, TypeError, ValueError, AttributeError):
+        return "run the `woof hex init` command that made it again with --physics-mode exact and a new --out"
+    # Exact mode decides these two itself; a correct start's record holds the other choice.
+    kept, skip = [], False
+    for word in words:
+        if skip or word in ("--condensate-balance", "--first-guess-hydrometeors"):
+            skip = not skip
+            continue
+        kept.append(word)
+    return "woof hex init " + shlex.join([*kept, "--physics-mode", "exact", "--out", "NEW.nc"])
+
+
+def exact_refusal(init: str | Path | None, lbc_dir: str | Path | None = None) -> str | None:
+    """Why an exact forecast cannot run from this start or these edges, or None.
+
+    THE BREAKAGE THIS PREVENTS: ``woof hex init`` makes its start in correct mode unless told otherwise, so an exact
+    forecast ran MPAS's own words from a start with every repair in it. A file that woof did not make has no receipt and
+    no name of woof's in it, and is taken as MPAS's own."""
+    if init is not None and Path(init).is_file():
+        record = _record(Path(f"{init}.provenance.json"))
+        if record is None:
+            if _model_name(Path(init)) in OWN_NAMES:
+                return (f"--physics-mode exact: the start {init} was made by woof and the receipt beside it is missing or "
+                        "cannot be read, so its physics mode is not known. Run the `woof hex init` command that made it "
+                        "again with --physics-mode exact and a new --out, and start from that file")
+        elif record.get(MODE) != "exact":
+            made = (f"was made in {record[MODE]} mode, with repairs MPAS does not have" if record.get(MODE)
+                    else "does not say in which physics mode it was made (woof 1.2.12 and earlier did not record it)")
+            return (f"--physics-mode exact: the start {init} {made}. Make it again in exact mode: {_again(record)}")
+    if lbc_dir is not None:
+        edges = _record(Path(lbc_dir) / "lbc-door-receipt.json") or {}
+        own = str(edges.get("route", "")).startswith("init-producer")  # its receipt names the mode; the other door's
+        if edges.get("correct_mode") or (own and edges.get(MODE) != "exact"):  # names only what correct mode did
+            return (f"--physics-mode exact: the boundary files in {lbc_dir} were made in correct mode, with repairs MPAS "
+                    "does not have. Run the `woof hex lbc` command that made them again with --physics-mode exact and a "
+                    "new --out-dir")
+    return None

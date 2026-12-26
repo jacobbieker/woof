@@ -36,6 +36,7 @@ import uuid
 from pathlib import Path
 
 from woof.ingest import surface_start_env
+from woof.physics_repairs import process_mode
 
 SUITE = "gfs_v17"
 COMPANION_CACHE_SCHEMA = "gpuwm-hex.gfs-v17-start-cache/v2"
@@ -816,7 +817,7 @@ def prepare_gfs_v17_init(init, destination, physics, start_time, *, engine_pytho
     receipt = json.loads(receipt_path.read_text())
     receipt.update(source_init=str(init), suite=SUITE, argv=argv, start_fields=str(start),
                    radiation_fix_files=[str(p) for p in fix_paths], companion_cache_hit=cache_hit,
-                   water_table=water_table)
+                   water_table=water_table, physics_mode=process_mode())
     if sea_patch is not None:
         receipt["sea_patch"] = sea_patch
     if run_surface is not None:

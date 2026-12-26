@@ -29,6 +29,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from woof.physics_repairs import process_mode
+
 from . import numerics
 from .host_identity import host_record
 from .errors import MpasPortError
@@ -924,6 +926,12 @@ def add_init_parser(commands: Any) -> None:
     parser.add_argument("--physics-profile", help="profile initialization row, including verified monthly aerosols")
     parser.add_argument("--land-surface", choices=tuple(LAND_SURFACE_SOIL_LEVELS), default=None,
                         help="target soil geometry; defaults to the physics suite, or Noah")
+    parser.add_argument("--physics-mode", choices=("correct", "exact"), default=None,
+                        help="correct (the default) makes the start with every repair of its route; exact keeps the "
+                             "original init_atmosphere's words, and a forecast with --physics-mode exact takes only "
+                             "such a start. For the suites with their own producer, correct also applies its init "
+                             "findings (FQ34: the RUC soil-moisture rescale sums the RUC column; IN8: the first "
+                             "guess's surface level, no levels below its ground)")
     parser.add_argument("--physics-suite", default=None, help="initialize this suite's soil and complete species row")
     parser.add_argument("--physics", action="append", default=None, metavar="KEY=VALUE",
                         help="a single scheme choice over a WOOF-ArWen-route suite, repeatable, as the forecast door "
@@ -938,10 +946,6 @@ def add_init_parser(commands: Any) -> None:
                            "and the GSL drag statistics when it holds topo_ugwp_30s and topo_ugwp_2.5m")
     rrfs.add_argument("--rrfs-worker", type=Path, default=None,
                       help="rw_mpas_init_v831 (default $WOOF_HEX_RW_MPAS_INIT_V831, then the engine ladder)")
-    rrfs.add_argument("--physics-mode", choices=("correct", "exact"), default=None,
-                      help="correct (the default) applies the producer's init findings (FQ34: the RUC soil-moisture "
-                           "rescale sums the RUC column; IN8: the first guess's surface level, no levels below "
-                           "its ground); exact keeps the fork's init_atmosphere word for word")
     rrfs.add_argument("--physics-pin-set", default=None,
                       help="source pin set of the suite route whose producer initializes this case")
     rrfs.add_argument("--lbc-met", action="append", default=None, metavar="TIME=MET",
@@ -1681,6 +1685,7 @@ def run_init_command(arguments: argparse.Namespace) -> int:
         "soil_choices": soil_choices(arguments),  # a start made again for another land model takes them up
         "first_guess_hydrometeors": {key: value for key, value in hydrometeors.items() if key != "argv"},
         "masked_skintemp": {key: value for key, value in skin.items() if key != "argv"},
+        start_corrections.MODE: process_mode(),
         start_corrections.RECEIPT: start_corrections.record(asked, repaired),
         "deep_soil_remap": deep_soil_receipt,
         "source_soil": source_soil_receipt,

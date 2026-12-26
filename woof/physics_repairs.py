@@ -21,6 +21,7 @@ it for one forecast, so that a default configuration checked on the way cannot s
 from __future__ import annotations
 
 import contextlib
+import functools
 
 from woof.correct_mode import EXACT_RUN_ENV as ENV, PHYSICS_MODES as MODES, exact_run, held_mode, hold_mode, mark_exact_run
 
@@ -86,7 +87,14 @@ def running(mode: str):
             mark_exact_run("exact" if before else "correct")
 
 
-def identity() -> dict[str, object]:
-    """What a compiled unit's key and a checkpoint record of this choice."""
+def of_the_run(forecast):
+    """``forecast(inputs, ...)`` with the physics mode of ``inputs.experiment`` held (:func:`running`)."""
 
-    return {"physics_mode": process_mode(), "repairs": repairs_on()}
+    @functools.wraps(forecast)
+    def held(inputs, *args, **kwargs):
+        from woof.correct_mode import resolution_of
+
+        with running(resolution_of(inputs.experiment.root.run).mode):
+            return forecast(inputs, *args, **kwargs)
+
+    return held

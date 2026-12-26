@@ -80,7 +80,7 @@ from woof.core.smag_rows import report_entry as _smag_report_entry
 from woof.core.health_ledger import resident_receipt as _health_readback_receipt  # noqa: E402
 from woof.forecast_initialization import TreeInitialization  # noqa: E402
 from woof.explain import layered  # noqa: E402
-from woof import __version__, card_release  # noqa: E402
+from woof import __version__, card_release, physics_repairs  # noqa: E402
 from woof import prepared_single_domain_forecast as prepared_single  # noqa: E402
 from woof.certify.capsule import emit_run_capsule  # noqa: E402
 from woof.spectral_seam import (  # noqa: E402
@@ -4036,6 +4036,7 @@ def _root_ring_hydrometeor_record(nodes):
 @_hydro_forecast_scope
 @_skips_lake_analysis_on_resume
 @streaming.tile_pool_scope()
+@physics_repairs.of_the_run
 def run_prepared_tree(
     inputs: PreparedTreeInputs,
     *,

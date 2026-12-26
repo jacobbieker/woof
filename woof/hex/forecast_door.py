@@ -2130,6 +2130,18 @@ def resolve_dynamics_overrides(
     return overrides, sources
 
 
+def _require_exact_start(arguments: argparse.Namespace, mode: str) -> None:
+    """An exact forecast starts from an exact start and exact edges (start_corrections.exact_refusal); a resumed one
+    takes its state from the checkpoint. An analysis writes its own start from the one the user named."""
+
+    if mode != "exact" or getattr(arguments, "restart_from", None):
+        return
+    from .start_corrections import exact_refusal
+    named = getattr(arguments, "start_named", None) or getattr(arguments, "init", None)
+    if said := exact_refusal(named, getattr(arguments, "lbc_dir", None)):
+        raise _refuse(said)
+
+
 def _physics_mode_fields(arguments: argparse.Namespace,
                          preset: "forecast_preset.ForecastPreset | None" = None) -> dict[str, Any]:
     """``--physics-mode`` / ``--physics-correct-skip`` validated at the door,
@@ -2958,6 +2970,7 @@ def resolve_request(
         raise _refuse("--iau-route selects how an increment enters; this run has none (--analysis with "
                       "--iau on, --iau-analysis or --iau-increment), so it would be accepted and never used")
     mode_fields = _physics_mode_fields(arguments, preset)
+    _require_exact_start(arguments, mode_fields["physics_mode"])
     if les.get("les_model") == "sms_3dtke" and mode_fields["physics_mode"] == "exact":
         raise _refuse("--les-model sms_3dtke (km_opt=5, SMS-3DTKE) is a woof extension: MPAS-A v8.4.2 has no "
                       "SMS-3DTKE, so exact mode has nothing to be word-exact against.  Use --physics-mode correct "
@@ -7624,6 +7637,7 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
     # forecast below is the code a plain --init run executes.
     from .analysis_door import AnalysisDoorRefusal, resolve_analysis
 
+    arguments.start_named = getattr(arguments, "init", None)
     try:
         # The registry is read after the door binds a bundle's carried mesh, whose row it adds.
         arguments.analysis_receipt = resolve_analysis(
@@ -7643,6 +7657,8 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
         from .point_release import prepare_arguments as prepare_source_table
         prepare_source_table(arguments)
         native_config, native_text = native_route(arguments, default_mode=PHYSICS_MODE_DEFAULT)
+        if native_config is not None:
+            _require_exact_start(arguments, getattr(native_config, "mode", "correct"))
         from .point_release import suite_refusal as source_table_refusal
         if said := source_table_refusal(arguments, native_config):
             raise ValueError(said)

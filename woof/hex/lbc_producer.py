@@ -272,7 +272,7 @@ def run_producer_stream(arguments, producer, grid):
     from . import time_ledger
     from .hrrr_intermediate import IntermediateRefusal, dry_boundary_refusal, first_guess_moisture_refusal
     from .mpasphys.rrfs.cold_start_rrfs import (RrfsInitError, _sha256 as worker_sha256, boundary_recipe, case9_jobs,
-                                                 resolve_aerosol_table, resolve_worker, run_jobs, switches_worker_takes)
+                                                 init_physics_mode, resolve_aerosol_table, resolve_worker, run_jobs, switches_worker_takes)
 
     start, stop = (datetime.strptime(value, FORMAT) for value in (arguments.start_time, arguments.stop_time))
     every = 3600 * max(1, int(getattr(arguments, "stream_interval_hours", None) or 1))
@@ -353,6 +353,7 @@ def run_producer_stream(arguments, producer, grid):
             marker = json.loads(met.with_name(met.name + ".ready.json").read_text(encoding="utf-8"))
             intermediates.append({"valid_time": name, "path": str(met), "sha256": marker["sha256"]})
         receipt = {"schema": "gpuwm-hex.lbc-door/v1", "route": "init-producer case 9", "streamed": True,
+                   "physics_mode": init_physics_mode(getattr(arguments, "physics_mode", None)),
                    "physics_suite": getattr(arguments, "physics_suite", None), "grid": str(grid),
                    "producer": {"key": key, "source_pin": chosen["source_pin"], "worker": str(worker),
                                 "worker_sha256": worker_sha256(worker), "abi": chosen["worker"]["abi"]},

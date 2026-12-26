@@ -58,3 +58,15 @@ def test_a_record_of_this_build_or_of_upstream_keeps_its_names():
 def test_a_record_that_does_not_say_who_wrote_it_is_refused_by_name():
     with pytest.raises(fn.OldFindingRecord, match="RP9 now means the sun's mean solar time"):
         fn.in_new_names({"corrections": ["RP1", "RP9"]})
+
+
+def test_a_resume_with_other_corrections_says_so_and_exact_mode_refuses(capsys):
+    from woof.hex.mpasphys.checkpoint_v842 import announce_corrections
+    announce_corrections(["PB1", "RP1"], ["RP1", "PB1"], exact=False)
+    announce_corrections([], [], exact=True)
+    assert capsys.readouterr().out == ""
+    announce_corrections(["FQ2", "RP1"], ["PB1", "RP1"], exact=False)
+    said = capsys.readouterr().out
+    assert "WARNING THIS RESUME CHANGES THE PHYSICS" in said and "on from here:  PB1" in said and "off from here: FQ2" in said
+    with pytest.raises(ValueError, match="exact mode takes none.*FQ2"):
+        announce_corrections(["FQ2"], [], exact=True)

@@ -156,6 +156,23 @@ def release_seal_device_blocks():
     cp.get_default_memory_pool().free_all_blocks()
 
 
+def announce_corrections(before, after, *, exact: bool) -> None:
+    """Say what a resume changes in the physics: a checkpoint of another release may hold another set of corrections,
+    and the forecast changes in its middle. An exact run refuses one that ran any."""
+    gone, new = sorted(set(before) - set(after)), sorted(set(after) - set(before))
+    if not gone and not new:
+        return
+    if exact:
+        raise ValueError("native checkpoint corrections differ: exact mode takes none, and this checkpoint ran with "
+                         f"{', '.join(gone)}. Start the forecast again, or resume in correct mode")
+    print("\nWARNING THIS RESUME CHANGES THE PHYSICS IN THE MIDDLE OF THE FORECAST: the checkpoint was written with "
+          "another set of corrections, as another release has.\n"
+          + (f"  on from here:  {', '.join(new)}\n" if new else "")
+          + (f"  off from here: {', '.join(gone)}\n" if gone else "")
+          + "  To keep one physics for the whole forecast, finish it on the release that wrote the checkpoint, or start "
+          "it again on this one.\n", flush=True)
+
+
 @dataclass
 class CheckpointRoute(MovingRoute):
     checkpoint_seconds: tuple = ()
@@ -356,7 +373,7 @@ class CheckpointRoute(MovingRoute):
             before = (carried or {}).get('config', {}).get('corrections', [])
             after = physics['config'].get('corrections', [])
             self.restart_corrections_change = dict(checkpoint=list(before), resumed=list(after))
-            print(f"woof hex: resuming checkpoint written with corrections {before} under {after}", flush=True)
+            announce_corrections(before, after, exact=physics['config'].get('mode') == 'exact')
         identity = _identity(inputs)
         if self.restart_metadata is not None and identity != self.restart_metadata['identity']:
             carried = self.restart_metadata['identity']

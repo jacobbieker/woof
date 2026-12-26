@@ -6,6 +6,9 @@ import shutil
 import sys
 from argparse import Namespace
 from pathlib import Path
+
+from woof.physics_repairs import process_mode
+
 from .netcdf_lock import NETCDF
 
 
@@ -660,6 +663,7 @@ def _prepare_ordinary_init(init, destination, physics, start_time, *, in_place=F
             Namespace(start_time=start_time, wif_climatology=None))
         _own_file(provenance_source, target)
         receipt.update(source_init=str(provenance_source), soil_levels=land["n_soil_levels"],
+                       physics_mode=process_mode(),
                        replay_argv=None if again is None else again["engine_argv"])
         if again is not None:
             # What the readers of a start's record ask of it (init_balance, published_static), and the whole of it.

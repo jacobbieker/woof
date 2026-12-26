@@ -2499,7 +2499,7 @@ def _run_producer_lbc(arguments: argparse.Namespace, producer, grid: Path) -> in
     fields, no hydrometeor or aerosol rows) for an init on the RRFS fork's L60 grid."""
 
     from .lbc_producer import boundary_hydrometeors
-    from .mpasphys.rrfs.cold_start_rrfs import RrfsInitError, run_rrfs_lbc
+    from .mpasphys.rrfs.cold_start_rrfs import RrfsInitError, init_physics_mode, run_rrfs_lbc
 
     if getattr(arguments, "stream", False):
         # Each hour as its intermediate is published (woof.hex.lead_stream), beside the forecast.
@@ -2534,6 +2534,7 @@ def _run_producer_lbc(arguments: argparse.Namespace, producer, grid: Path) -> in
         raise IntermediateRefusal(refusal)
     door_receipt = {
         "schema": "gpuwm-hex.lbc-door/v1", "route": "init-producer case 9",
+        "physics_mode": init_physics_mode(getattr(arguments, "physics_mode", None)),
         "physics_suite": arguments.physics_suite, "grid": str(grid), **record,
         **_boundary_digests(times, files),
     }

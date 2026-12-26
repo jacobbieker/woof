@@ -66,3 +66,60 @@ def test_the_init_door_holds_the_mode_it_was_given(monkeypatch):
     held = numerics.in_the_named_mode(lambda arguments: process_mode())
     assert held(type("A", (), {"physics_mode": "exact"})) == "exact"
     assert held(type("A", (), {"physics_mode": None})) == "correct" and process_mode() == "correct"
+
+
+def _start(folder, record=None, model_name=None):
+    import json
+
+    from netCDF4 import Dataset
+    init = folder / "init.nc"
+    with Dataset(init, "w") as data:
+        if model_name:
+            data.model_name = model_name
+    if record is not None:
+        (folder / "init.nc.provenance.json").write_text(json.dumps(record))
+    return init
+
+
+@pytest.mark.parametrize("record, model_name, says", [
+    ({"physics_mode": "exact"}, "woof hex", None),
+    ({"physics_mode": "correct"}, "woof hex", "was made in correct mode"),
+    ({}, "woof hex", "does not say in which physics mode"),
+    (None, "woof hex", "receipt beside it is missing"),
+    (None, "mpas", None),
+    (None, None, None)])
+def test_an_exact_forecast_takes_only_an_exact_start(tmp_path, record, model_name, says):
+    from argparse import Namespace
+
+    from woof.hex import forecast_door
+    init = _start(tmp_path, record, model_name)
+    arguments = Namespace(init=init, lbc_dir=None, restart_from=None)
+    forecast_door._require_exact_start(arguments, "correct")
+    if says is None:
+        forecast_door._require_exact_start(arguments, "exact")
+        return
+    with pytest.raises(forecast_door.ForecastDoorRefusal, match=says) as refused:
+        forecast_door._require_exact_start(arguments, "exact")
+    assert "woof hex init" in str(refused.value) and "--physics-mode exact" in str(refused.value)
+    arguments.restart_from = tmp_path / "checkpoint"  # its state is in the checkpoint
+    forecast_door._require_exact_start(arguments, "exact")
+
+
+@pytest.mark.parametrize("edges, refused", [
+    ({}, False), ({"correct_mode": {"findings": ["IN7"]}}, True),
+    ({"route": "init-producer case 9", "physics_mode": "exact"}, False), ({"route": "init-producer case 9"}, True)])
+def test_an_exact_forecast_takes_only_exact_edges(tmp_path, edges, refused):
+    import json
+
+    from woof.hex.start_corrections import exact_refusal
+    (tmp_path / "lbc-door-receipt.json").write_text(json.dumps(edges))
+    said = exact_refusal(None, tmp_path)
+    assert (said is not None) is refused and (not refused or "woof hex lbc" in said)
+
+
+def test_the_command_that_remakes_a_start_leaves_the_repairs_to_the_mode(monkeypatch):
+    from woof.hex import start_again, start_corrections
+    monkeypatch.setattr(start_again, "words", lambda record, land: [
+        "--met", "a b", "--condensate-balance", "yes", "--static", "s.nc", "--first-guess-hydrometeors", "auto", "--nfglevels", "38"])
+    assert start_corrections._again({}) == (
+        "woof hex init --met 'a b' --static s.nc --nfglevels 38 --physics-mode exact --out NEW.nc")

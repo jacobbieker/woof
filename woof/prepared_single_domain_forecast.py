@@ -49,7 +49,7 @@ if str(REPO) not in sys.path:
 from woof.core import bucket_totals, streaming  # noqa: E402
 from woof.resume import (  # noqa: E402
     add_retention_argument, apply_retention_argument, newest_set_by_default)
-from woof import __version__  # noqa: E402
+from woof import __version__, physics_repairs  # noqa: E402
 from woof.config import EPSSM_AUTO, radiation_scheme_ids, suite_epssm  # noqa: E402
 from woof.core.nssl2_contract import (  # noqa: E402
     CONTRACT_ID as NSSL2_CONTRACT_ID,
@@ -10283,6 +10283,7 @@ def _dfi_resident_experiment(exp, *, stream_init: str = "auto"):
 @_hydro_forecast_scope
 @_skips_lake_analysis_on_resume
 @streaming.tile_pool_scope()
+@physics_repairs.of_the_run
 def run_prepared_forecast(
         inputs: PreparedForecastInputs, *, output_directory: Path,
         observer=None, first_products=None, stream_init: str = "auto",
