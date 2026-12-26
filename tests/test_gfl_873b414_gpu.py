@@ -265,7 +265,10 @@ def test_the_grid_cloud_on_thin_layers(levels):
         files=(f"pre_{levels}", f"post_{levels}_crgamma", f"post_{levels}_glibc239"))
     got, want, *_ = _replay(cp, gfl, cloud=0.0, **where)
     for n in got:
-        assert np.array_equal(got[n].view(np.uint32), want[n].view(np.uint32)), n
+        same = got[n].view(np.uint32) == want[n].view(np.uint32)
+        if got[n].dtype.kind == "f":
+            same |= np.isnan(got[n]) & np.isnan(want[n])        # 400 levels: WRF's own NaN columns, any NaN
+        assert same.all(), n
     got = _replay(cp, gfl, cloud=1e-5, thin_layer_downdraft=True, **where)[0]
     for n in got:
         assert np.isfinite(got[n]).all(), n
