@@ -247,7 +247,7 @@ def stand_in(monkeypatch, tmp_path):
     donor_file.write_bytes(b"donor")
     digest = hashlib.sha256(b"donor").hexdigest()
     monkeypatch.setattr(earth2_run, "_donor", lambda **kwargs: {
-        "id": "era5", "profile": "earth2-pl13-q-netcdf-v1", "analysis": str(donor_file), "sha256": digest,
+        "id": "era5-arco", "profile": "earth2-pl13-q-netcdf-v1", "analysis": str(donor_file), "sha256": digest,
         "supplements": {"physical_analysis_surface_data": str(donor_file)}, "parallelism": "1 thread"})
     requests = []
 
@@ -554,7 +554,7 @@ def WHOLE_HOUR_SETUP_ARGV(tmp_path):
     root = (tmp_path / "job").resolve()
     return [sys.executable, "-m", "woof", "domain", "--source", "earth2-fcn3", "--cycle", "2026-11-05T06",
             "--hours", "24", "--polygon", str(root / "area.geojson"), "--root-dx", "3", "--nz", "49",
-            "--history-interval", "21600", "--out", str(root / "regional.toml")]
+            "--history-interval", "3600", "--out", str(root / "regional.toml")]
 
 
 def test_whole_hour_cache_identity_and_job_argv_are_unchanged(monkeypatch, tmp_path):
