@@ -235,7 +235,7 @@ def run_gpu(case: dict) -> dict[str, np.ndarray]:
     vm.vmix_implicit(dt=case["dt"], mesh=dev["mesh"], state=dev["state"], tracers=dev["tracers"],
                      diagnostics=dev["diagnostics"], forcing=dev["forcing"],
                      # exact mode keeps the upstream no-op of the tidal and double-diffusion flags (D10)
-                     configs=dict(case["config"], config_physics_mode="exact"),
+                     configs=dict(_stream.run_configs(case), config_physics_mode="exact"),
                      tracers_surface_flux=dev["tracersSurfaceFlux"])
     return {f"{pool}/{name}": cp.asnumpy(dev[pool][name]) for pool, name, kind, _ in FIELDS
             if kind in (REAL, INT) and dev[pool][name] is not None}

@@ -17,7 +17,17 @@ class _Parameters(C.Structure):
                                 "reference_pressure", "cfl")]
 
 
+def require_cuda():
+    """Refuse by name where the storm surge model cannot run: it is a CUDA library that nvcc builds."""
+    from woof import backend
+    if backend.active() in backend.FACADE_BACKENDS:
+        where = {"mlx": "Metal", "host": "the CPU backend"}[backend.active()]
+        raise RuntimeError(f"the storm surge model runs on CUDA and AMD cards only, not on {where}: "
+                           "it is a separate CUDA library (woof/ocean/surge/kernels/surge.cu) built with nvcc")
+
+
 def _library():
+    require_cuda()
     source = Path(__file__).parent / "kernels" / "device.cu"
     from woof.hip_backend import active,compile_shared
     if active():
@@ -60,6 +70,7 @@ class DeviceSurgeSolver:
     """
 
     def __init__(self, grid, bathymetry, config):
+        require_cuda()
         import cupy as cp
         from woof.ocean.interface import SurgeOutputs, validate_fields
         self.cp = cp
