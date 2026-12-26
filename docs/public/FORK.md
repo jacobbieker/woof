@@ -1330,9 +1330,13 @@ dicts).
   re-taken at every level that is not a saturated continuation, so a
   cold column with a dry layer under a saturated top types as freezing
   rain. The option keeps the evident intent, rh > 80 and not already
-  saturated (snow for that column); off (exact mode) it is WRF's
-  reading word for word (finding FQ18). The hex AFWA diagnostics stay on
-  WRF's reading.
+  saturated (snow for that column); a cold precipitating column with no
+  level above 80% RH has no such top and keeps WRF's literal one (before,
+  its precipitation-type accumulators turned NaN for the rest of the run);
+  off (exact mode) it is WRF's reading word for word (finding FQ18). The hex AFWA diagnostics on the
+  MPAS v8.4.2 suite route apply the same correction under the run's
+  `config_physics_mode` (`--physics-mode`): on in correct mode unless
+  `--physics-correct-skip FQ18` names it, WRF's reading in exact mode.
 - `rrtm_lw_cold_cloud_ice` (`ra_lw_physics = 1`, WRF route). Under a
   scheme without cloud ice (WSM3, Eta Ferrier) WRF's RRTM longwave moves
   cloud below 273.15 K out of the liquid column to radiate it as ice,
@@ -2190,8 +2194,9 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   non-WRF opt-in `config_afwa_icing_thompson_aerosols`, which runs WRF's
   droplet-number icing on `mp_thompson_aerosols`' `nc` and is marked
   non-WRF in the receipt; turbulence with a WOOF mesh deformation), CLWRF, and
-  RASM and surface-energy reductions. `afwa_ptype` keeps its intended
-  logic rather than WRF's literal operator precedence; the module
+  RASM and surface-energy reductions. `afwa_ptype` takes the cloud top
+  on its evident intent in correct mode (correction FQ18, skippable) and
+  on WRF's literal operator precedence in exact mode; the module
   documents the difference;
 - severe weather on the MPAS v8.4.2 suite route (R2): lightning
   (`lightning_option = 1, 2, 3, 11`, flash counts, rates and LPI; PR92 on
@@ -3517,8 +3522,13 @@ FQ1 (Grell-Freitas) is not in MPAS's older GF (its deep rain already nets
 the downdraft evaporation), and FQ12, FQ13, FQ17, FQ20 and FQ22 are WRF
 dynamics or nesting findings with no MPAS-suite counterpart. FQ16 (Deng's
 w factor) already follows `config_physics_mode` on hex. FQ18 (the AFWA
-precipitation-type cloud top) is in the hex AFWA diagnostics, which stay
-on WRF's reading: they are not a physics slot and take no correction yet.
+precipitation-type cloud top) is in the hex AFWA diagnostics, which are
+not a physics slot: the driver hands them the run's physics mode and
+skip list, so correct mode types the cloud top on the evident intent (the
+WRF route's `afwa_ptype_cloud_top_intent`, the same kernel switch) and
+exact mode keeps WRF's reading word for word. The receipt's
+`afwa_diagnostics` block names `correct_mode: ["FQ18"]` when it is
+applied; exact-mode receipts are unchanged.
 
 ### The same findings on the RRFS fork route
 

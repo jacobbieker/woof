@@ -203,7 +203,8 @@ FQ18 WRF's AFWA precipitation type (afwa_ptype_opt = 1) writes its cloud-top
      that is not a saturated continuation, so a cold column with a dry layer
      under a saturated top can type as freezing rain where the evident
      reading gives snow.  The key keeps the evident intent, rh > 80 and not
-     already saturated (``afwa_ptype_cloud_top_intent``).
+     already saturated (``afwa_ptype_cloud_top_intent``); a column with no
+     level above 80% RH keeps WRF's literal cloud top.
 FQ19 WRF's RRTM longwave (ra_lw_physics = 1) under a scheme without F_QI
      (WSM3, Eta Ferrier) moves cloud below 273.15 K out of QC to radiate it
      as ice, then overwrites the ice column with QI3D whatever F_QI is
