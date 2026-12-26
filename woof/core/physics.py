@@ -3655,10 +3655,16 @@ class PhysicsDriver:
                     "the Ruiz-Arias direct/diffuse split reads the radiation "
                     "call's COSZEN and SOLCON, and this shortwave scheme "
                     "returned none")
+            solcon = float(result.solcon)
+            variability = getattr(self, "solar_variability", None)
+            if variability is not None:
+                # SWDOWN above carries the TSI(t)/reference factor; the
+                # clearness index divides it by the same top-of-atmosphere.
+                solcon *= float(np.float32(variability.last_factor))
             ruiz_arias_split(
                 self.fields["swdown"],
                 _checked_array(result.coszen, (ny, nx), "radiation COSZEN"),
-                state.ht, solcon=float(result.solcon),
+                state.ht, solcon=solcon,
                 swddir=self.fields["swddir"], swddif=self.fields["swddif"],
                 swddni=self.fields["swddni"])
             self._swdd_from_split = True

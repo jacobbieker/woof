@@ -47,7 +47,8 @@ def ruiz_arias_split(swdown, coszen, ht, *, solcon: float, swddir, swddif,
     the radiation call's surface downward shortwave, its own
     (interval-midpoint) zenith cosine and the terrain height in metres.
     ``solcon`` is the call's solar constant (radconst's eccentricity-
-    corrected value).  Night columns (``coszen <= 1e-3``) are written zero,
+    corrected value).  ``swdown`` is the driver's SWDOWN at this point of
+    WRF's driver; for GSFC that is ``GSW/(1-ALBEDO)``, as WRF forms it.  Night columns (``coszen <= 1e-3``) are written zero,
     as the driver zeroes them before every call.
     """
     import cupy as cp
