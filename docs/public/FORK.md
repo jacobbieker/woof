@@ -2540,6 +2540,30 @@ not name it runs exact, so replays of the fork stay word-exact.
   31 km) and from 0.491 to 0.479 (LI flashes, 35 km).
   Exact mode keeps the fork's numbers.
 
+### Hex `2d_fixed` momentum viscosity (FQ30, correct mode)
+
+MPAS-A v8.4.2 reads `config_h_mom_eddy_visc2` and never uses it. Under
+`config_horiz_mixing = '2d_fixed'` it fills `eddy_visc_horz` with
+`config_h_theta_eddy_visc2` (`mpas_atm_time_integration.F:6354-6366`), and
+`u_dissipation_3d` and `w_dissipation_3d` mix momentum with that field. The
+RRFS fork at 1d6e370e does the same. So the momentum value the Registry
+documents ("eddy viscosity for horizontal diffusion of momentum") has no
+effect, and a run that sets only the momentum value mixes nothing.
+- Correct mode (the default) mixes u and w at `config_h_mom_eddy_visc2`,
+  under the same CAM upper-level floor. Theta and the scalars keep
+  `config_h_theta_eddy_visc2`.
+- Exact mode, or `--physics-correct-skip FQ30`, keeps MPAS's arithmetic word
+  for word.
+- Where the correction acts: only on the RRFS fork dycore
+  (`mpas-v8.3.1-noaa`, the `mpasphys_rrfs` row), the one hex dycore that
+  runs nonzero fixed coefficients. The MPAS-A and NOAA v8.4.1 dycores refuse
+  them by name.
+- When words change: only for runs that choose `2d_fixed` and set the two
+  values differently. Every default run uses `2d_smagorinsky` with both
+  values 0, so its words do not change.
+- The forecast receipt names the correction as `correct_mode_dycore:
+  ["FQ30"]`.
+
 ### RRFS-producer smoke and dust from GEFS-Aerosols (opt-in)
 
 The RRFS init and boundaries (`woof hex init --physics-suite hrrrv5` and
