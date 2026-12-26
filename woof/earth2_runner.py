@@ -1517,6 +1517,18 @@ def _healda_kernels(device, request):
     return module.install(device, kernels=request.get("healda_kernels", "auto"))
 
 
+def _aida_host_stages(device, request):
+    """Install woof/earth2_aida_fast.py for ``WOOF_AIDA_HOST=fast`` (loaded by path); ``None`` without it."""
+    if request.get("aida_host", "upstream") == "upstream":
+        return None
+    from pathlib import Path
+    from importlib.util import module_from_spec, spec_from_file_location
+    spec = spec_from_file_location("_woof_earth2_aida_fast", Path(__file__).with_name("earth2_aida_fast.py"))
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.install(device)
+
+
 def _background_module():
     """woof/earth2_background.py (the off-cycle timing and blending rules), loaded by path."""
     from pathlib import Path
@@ -1753,6 +1765,7 @@ def assimilate_aida(request, workers, clock, stage, device):
     from earth2studio.grids import infer_grid
     obs = request["observations"]
     aida = _load_obs_module("e2s_aida")
+    host_stages = _aida_host_stages(device, request)
     begin = time.perf_counter()
     model = da.AIDA.load_model(_package(request, da.AIDA), **request.get("loader_kwargs", {}))
     model = model.to(torch.device(device))
@@ -1871,7 +1884,7 @@ def assimilate_aida(request, workers, clock, stage, device):
     if by_source is not None:
         inventory.update(source=wis2["mode"], by_source=by_source, wis2=wis2.get("receipt"))
     result = dict(files=files, observations=inventory, inference_seconds=round(inference, 3), device=device,
-                  kernels=None)
+                  kernels=host_stages)
     if spec is not None:
         result["ensemble"] = _ensemble_record(spec, members)
     return result

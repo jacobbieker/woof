@@ -101,6 +101,39 @@ def test_metal_is_refused_by_name_before_anything_is_fetched(monkeypatch, tmp_pa
                              out=tmp_path, obs_source="wis2")
 
 
+@pytest.mark.parametrize("value,carried", [(None, None), ("upstream", None), ("fast", "fast"), ("quick", "refused")])
+def test_woof_aida_host_reaches_the_request_only_when_fast(monkeypatch, tmp_path, value, carried):
+    monkeypatch.setenv("GPUWM_NO_LOCAL_GPU", "1")
+    monkeypatch.setenv("WOOF_EARTH2_CACHE", str(tmp_path / "weights"))
+    monkeypatch.setattr(earth2_run.sys, "platform", "linux")
+    if value is None:
+        monkeypatch.delenv("WOOF_AIDA_HOST", raising=False)
+    else:
+        monkeypatch.setenv("WOOF_AIDA_HOST", value)
+    from woof import hf_fetch
+    monkeypatch.setattr(hf_fetch, "fetch", lambda *_: {"package_root": str(tmp_path / "package")})
+    monkeypatch.setattr(earth2_run, "_donor", lambda **kwargs: {"parallelism": "1 thread"})
+    monkeypatch.setattr(earth2_run, "earth2_python", lambda extras=(): sys.executable)
+    seen = {}
+
+    def run(command, **kwargs):
+        seen.update(json.loads(Path(command[-1]).read_text()))
+        kwargs["stdout"].write(json.dumps({"schema": "gpuwm-earth2-loader-preparation-v2", "stages": [],
+                                          "model_constructed": False, "gpu_used": False}) + "\n")
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(earth2_run.subprocess, "run", run)
+    prepare = lambda: earth2_run.run_model(model="earth2-aida", cycle=datetime(2026, 11, 5), hours=0,  # noqa: E731
+                                           area=None, out=tmp_path, prepare_only=True)
+    if carried == "refused":
+        with pytest.raises(ValueError, match="WOOF_AIDA_HOST='quick': use upstream or fast"):
+            prepare()
+        assert not seen
+        return
+    prepare()
+    assert seen.get("aida_host") == carried and ("aida_host" in seen) == (carried is not None)
+
+
 def test_the_request_carries_the_update_count_and_the_wis2_streams(monkeypatch, tmp_path):
     monkeypatch.setenv("GPUWM_NO_LOCAL_GPU", "1")
     monkeypatch.setenv("WOOF_EARTH2_CACHE", str(tmp_path / "weights"))
@@ -354,6 +387,23 @@ def test_the_runner_refuses_metal_by_name(fake_runtime, tmp_path):
     with pytest.raises(RuntimeError, match="aida: AIDA runs only on CUDA"):
         earth2_runner.assimilate(_request(tmp_path), 2, 0.0, None, lambda *_: None, "mps")
     assert "device" not in fake_runtime
+
+
+def test_the_fast_cpu_stages_are_installed_only_on_request(fake_runtime, monkeypatch, tmp_path):
+    asked = []
+    monkeypatch.setattr(earth2_runner, "_aida_host_stages",
+                        lambda device, request: asked.append((device, request.get("aida_host"))) or {"x": 1})
+    result = earth2_runner.assimilate(dict(_request(tmp_path), aida_host="fast"), 2, 0.0, None, lambda *_: None,
+                                      "cuda")
+    assert asked == [("cuda", "fast")] and result["kernels"] == {"x": 1}
+    monkeypatch.undo()
+    assert earth2_runner._aida_host_stages("cuda", _request(tmp_path)) is None
+
+
+def test_the_fast_cpu_stages_do_not_lift_the_metal_refusal(fake_runtime, monkeypatch, tmp_path):
+    monkeypatch.setattr(earth2_runner, "_aida_host_stages", lambda *_: pytest.fail("installed off CUDA"))
+    with pytest.raises(RuntimeError, match="aida: AIDA runs only on CUDA"):
+        earth2_runner.assimilate(dict(_request(tmp_path), aida_host="fast"), 2, 0.0, None, lambda *_: None, "mps")
 
 
 def test_the_runner_takes_wis2_slots_from_the_frames(fake_runtime, tmp_path):
