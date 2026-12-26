@@ -50,3 +50,13 @@ template<int Phase> __device__ void body(int c, Driver* all) { Column column{}; 
 extern "C" __global__ void run(Driver* all) { body<0>(blockIdx.x, all); body<2>(1, all); }
 """, unit="dependent_member").msl
     assert "void go(device Driver& saved, int n)" in msl
+
+
+def test_an_integer_constant_made_from_floats_is_folded():
+    """``constexpr int n = a * b;`` over floats: a subnormal-keeping unit's float arithmetic is not constexpr in Metal."""
+    msl = translate.translate("""
+struct Table { static constexpr float low = -0x1.e666660000000p-1f; static constexpr float inverse = 0x1.0p+4f;
+  static constexpr int start = ((low) * (inverse)); };
+extern "C" __global__ void run(int* out) { out[0] = Table::start; }
+""", unit="integer_constant", retain_subnormals=True).msl
+    assert "start = -15;" in msl

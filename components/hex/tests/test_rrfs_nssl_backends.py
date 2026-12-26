@@ -6,7 +6,7 @@ CUDA's strict answer are stored in data/rrfs_nssl_reference.npz.
 THE BREAKAGE THIS PREVENTS.  The scheme's source keeps its module in a struct with a base; Metal's translator could not
 read it, and an RRFS run with this scheme stopped at its first compile, after the start was prepared.
 
-``python components/hex/tests/test_rrfs_nssl_backends.py OUT.npz`` writes the reference again (strict, on CUDA)."""
+``WOOF_HEX_NUMERICS=strict python components/hex/tests/test_rrfs_nssl_backends.py OUT.npz`` writes the reference again on CUDA."""
 import sys
 from pathlib import Path
 
