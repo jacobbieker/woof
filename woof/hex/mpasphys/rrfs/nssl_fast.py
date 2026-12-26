@@ -96,10 +96,21 @@ _INIT_ROUTINES = ("f_nssl_2mom_init", "f_gamma_dpr", "f_gamxinfdp", "f_gamma_dp"
 _TABLES = (("gmoi", 1), ("gamxinflu", 4))
 
 
+#: ``sed`` and ``cond`` work in each thread's own memory beside the device workspace, through one array type.  In
+#: Metal a pointer's type names its memory, so its default leaves them out and every array stays in the workspace.
+THREAD_SCRATCH_STAGES = ("sed", "cond")
+
+
+def _default_stages() -> tuple[str, ...]:
+    from woof import backend
+    return tuple(s for s in STAGES if backend.active() != "mlx" or s not in THREAD_SCRATCH_STAGES)
+
+
 def stages() -> tuple[str, ...]:
     if os.environ.get("WOOF_HEX_NSSL_FAST", "1") == "0":
         return ()
-    chosen = tuple(s.strip() for s in os.environ.get("WOOF_HEX_NSSL_FAST_STAGES", ",".join(STAGES)).split(",") if s.strip())
+    named = os.environ.get("WOOF_HEX_NSSL_FAST_STAGES")
+    chosen = _default_stages() if named is None else tuple(s.strip() for s in named.split(",") if s.strip())
     unknown = set(chosen) - set(STAGES)
     if unknown:
         raise ValueError(f"WOOF_HEX_NSSL_FAST_STAGES: unknown stage(s) {sorted(unknown)}")

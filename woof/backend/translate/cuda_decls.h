@@ -121,6 +121,7 @@ float scalbnf(float, int);
 float frexpf(float, int*); double frexp(double, int*);
 float modff(float, float*); double modf(double, double*);
 void sincosf(float, float*, float*); void sincos(double, double*, double*);
+float sinpif(float); float cospif(float);
 long lroundf(float); long lround(double); long long llroundf(float); long long llround(double);
 long lrintf(float); long lrint(double); long long llrintf(float); long long llrint(double);
 int isnan(float); int isnan(double); int isinf(float); int isinf(double);

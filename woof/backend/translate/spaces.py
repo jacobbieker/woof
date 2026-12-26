@@ -1202,6 +1202,9 @@ class SpaceAnalysis:
                 fields = [c for c in pattern.get_children() if c.kind.name == "FIELD_DECL"]
         elems = [c for c in node.get_children() if c.kind.name not in ("TYPE_REF", "TEMPLATE_REF", "NAMESPACE_REF")]
         for field, elem in zip(fields, elems):
+            stored = field.type.get_canonical()
+            if stored.kind.name == "DEPENDENTSIZEDARRAY" and stored.element_type.kind.name in _SCALAR_KINDS:
+                continue        # `int value[R]` in a template: numbers stored in the struct, no pointer
             if _indirection(field.type) != "ptr" and "DEPENDENT" not in field.type.get_canonical().kind.name \
                     and field.type.get_canonical().kind.name != "UNEXPOSED":
                 continue

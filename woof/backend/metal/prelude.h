@@ -476,6 +476,8 @@ static inline float powf(float a, float b) { return metal::precise::pow(a, b); }
 static inline float sinf(float a) { return metal::precise::sin(a); }
 static inline float cosf(float a) { return metal::precise::cos(a); }
 static inline float tanf(float a) { return metal::precise::tan(a); }
+static inline float sinpif(float a) { return metal::precise::sinpi(a); }
+static inline float cospif(float a) { return metal::precise::cospi(a); }
 static inline float asinf(float a) { return metal::precise::asin(a); }
 static inline float acosf(float a) { return metal::precise::acos(a); }
 static inline float atanf(float a) { return metal::precise::atan(a); }

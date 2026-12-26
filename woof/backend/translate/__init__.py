@@ -6134,6 +6134,65 @@ def hoist_block_prototypes(text: str) -> str:
     return edits.apply()
 
 
+def _flatten_objects(tu, edits, derived: dict, unit: str, main) -> None:
+    """The two statements on whole objects that lose their meaning once the
+    base is copied in.  ``D d{{}, a};`` names D's own members after an empty
+    base: they become designated (``{.m = a}``), the base's members keep their
+    defaults.  ``b = d;`` assigns d's base part: a generated function copies
+    the base's members one by one."""
+    import clang.cindex as ci
+    K = ci.CursorKind
+
+    def owner(cursor_type):
+        decl = cursor_type.get_canonical().get_declaration()
+        found = decl.get_definition() if decl is not None else None
+        return found.get_usr() if found is not None else None
+
+    sliced = {}
+    for n in tu.cursor.walk_preorder():
+        if not main(n):
+            continue
+        if n.kind == K.VAR_DECL and owner(n.type) in derived:
+            made = next((c for c in n.get_children() if c.kind == K.INIT_LIST_EXPR), None)
+            items = list(made.get_children()) if made is not None else []
+            if not items or items[0].kind != K.INIT_LIST_EXPR:
+                continue
+            cls, _base = derived[owner(n.type)]
+            own = [c for c in cls.get_children() if c.kind == K.FIELD_DECL]
+            if [t.spelling for t in items[0].get_tokens()] != ["{", "}"] or len(items) - 1 > len(own):
+                raise TranslationError(f"{unit}: line {n.location.line}: {n.spelling!r} initialises the base of "
+                                       f"{cls.spelling!r} with values")
+            start = items[0].extent.start.offset
+            end = items[1].extent.start.offset if len(items) > 1 else items[0].extent.end.offset
+            edits.replace(start, end, f".{own[0].spelling} = " if len(items) > 1 else "")
+            for field, item in zip(own[1:], items[2:]):
+                edits.insert(item.extent.start.offset, f".{field.spelling} = ", 0)
+        elif n.kind == K.CALL_EXPR and n.spelling == "operator=":
+            sides = list(n.get_children())
+            if len(sides) != 3:
+                continue
+            to, value = sides[0], sides[2]
+            while value.kind == K.UNEXPOSED_EXPR and len(list(value.get_children())) == 1:
+                value = next(value.get_children())
+            row = derived.get(owner(value.type))
+            if row is None or owner(to.type) != row[1].get_usr():
+                continue
+            base = row[1]
+            sliced[base.get_usr()] = base
+            edits.insert(to.extent.start.offset, f"__woof_base_copy_{base.spelling}(", 0)
+            edits.replace(to.extent.end.offset, value.extent.start.offset, ", ")
+            edits.insert(value.extent.end.offset, ")", 0)
+    for base in sliced.values():
+        fields = [c for c in base.get_children() if c.kind == K.FIELD_DECL]
+        if any(c.type.get_canonical().kind.name == "CONSTANTARRAY" for c in fields):
+            raise TranslationError(f"{unit}: a derived object assigned to its base {base.spelling!r}, "
+                                   "which holds an array member")
+        copies = " ".join(f"to.{c.spelling} = from.{c.spelling};" for c in fields)
+        at = edits.data.index(b";", base.extent.end.offset) + 1
+        edits.insert(at, f"\ntemplate <class __WoofFrom> void __woof_base_copy_{base.spelling}"
+                         f"({base.spelling}& to, const __WoofFrom& from) {{ {copies} }}\n", 0)
+
+
 def flatten_inheritance(text: str, unit: str) -> str:
     """Metal has no derived classes.  ``struct D : B<A...> {...}`` becomes
     D with B's members copied in (B's template parameters replaced by the
@@ -6160,6 +6219,7 @@ def flatten_inheritance(text: str, unit: str) -> str:
         return d
 
     bases = {}   # base definition usr -> base cursor
+    derived = {}   # derived definition usr -> (its cursor, its base's cursor)
     for d in tu.cursor.walk_preorder():
         if d.kind not in (K.STRUCT_DECL, K.CLASS_DECL, K.CLASS_TEMPLATE) or not main(d) or not d.is_definition():
             continue
@@ -6177,6 +6237,7 @@ def flatten_inheritance(text: str, unit: str) -> str:
             raise TranslationError(f"{unit}: line {d.location.line}: base of {d.spelling!r} is not in the unit")
         base_def = definition(base) or base
         bases[base_def.get_usr()] = base_def
+        derived[d.get_usr()] = (d, base_def)
         # the base's members, its template parameters replaced by the arguments
         spec_tokens = [t.spelling for t in spec.get_tokens()]
         args = []
@@ -6298,6 +6359,7 @@ def flatten_inheritance(text: str, unit: str) -> str:
         edits.insert(brace.extent.end.offset, f"\n    /* members of {base_def.spelling} */ {members}\n", 0)
     if not bases:
         return text
+    _flatten_objects(tu, edits, derived, unit, main)
     # parameters bound to a base by reference become deduced template types
     counter = 0
     for fn in tu.cursor.walk_preorder():
