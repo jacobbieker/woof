@@ -2079,7 +2079,7 @@ PINNED_HEADERS = {
     'hailcast_wrf.cuh': '463476d4c1a7fd3612988dc7e747be6f9c098464567397bd68da28a15e692ab6',
     'hailcast_wrf39.cuh': '161f265a09adfeb0ff3319f4abcf8d34ce5d9b5bfc2678d3e64f9cba894955a3',
     # NEEDS-REPIN after the merge: generated from the 4.6.1 translation by tools/hail_wrf461/translate.py.
-    'hailcast_wrf481.cuh': '180481c2d4193e623192bf1bccd704fa6e8f2922977883b0571eb2520a255f40',
+    'hailcast_wrf481.cuh': '9dde639a8cdff3e1a2520fed38280e9a912ccce78e9451651ff4919d4fd178db',
     'ishmael_folded.cuh': 'fa2681465449ab28fca850e4481ce7dd7d9bed2c6fcae30cc9cd95357371871f',
     'km5_math.cuh': 'd3c096f002a8bca46a3fe4dcf762256f3b80fbb29ec7aa3fe72dd4b0b50fbcab',
     'lin_support.cuh': 'b75aa705f7598bc7131e3891c2f6ff6c81e5b99e5ce06c6303fb7924cdbb395c',

@@ -436,7 +436,7 @@ def test_the_one_stone_text_changes_only_the_stone_loops_bounds_and_the_searchs_
     fast = hail_fast.one_stone_source(source)
     assert fast.endswith(hail_fast._KERNELS)
     back = fast[:-len(hail_fast._KERNELS)].replace('int first_stone=1,last_stone=5;\n', '')
-    assert back.count(hail_fast._SEEK) == back.count('for(i=seek(p,pa,itel);') == back.count('ifout = 0; held = i;') == 2
+    assert back.count(hail_fast._SEEK) == back.count('for(i=seek(p,pa,itel);') == back.count('ifout = 0; held = i;') == len(hail.HAILCAST_KERNELS)
     back = back.replace(hail_fast._SEEK, '').replace('for(i=seek(p,pa,itel);', 'for(i=1;').replace('ifout = 0; held = i;', 'ifout = 0;')
     assert back.replace('for(i=first_stone; i<=last_stone; i+=1) {', 'for(i=1; i<=5; i+=1) {') == source
     with pytest.raises(RuntimeError, match='stone loop'):
@@ -464,7 +464,7 @@ def test_the_level_found_from_the_last_one_is_the_level_found_from_the_ground():
 
 
 @requires_gpu
-@pytest.mark.parametrize("version", ["wrf_461", "wrf_39_noaa"])
+@pytest.mark.parametrize("version", ["wrf_461", "wrf_39_noaa", "wrf_481"])
 def test_one_stone_a_thread_gives_the_ordinary_launchs_bits(version, monkeypatch):
     """The 94 storm columns among 1,000 idle ones, one of them with a stone that is not finite, and a second window."""
     import cupy as cp
