@@ -2646,3 +2646,12 @@ tests/test_rrfs_aerosol_inputs.py
 
 # GEFS-Aerosols fetch and conversion for --aerosol-inputs gefs-aerosols (no card; the live download test is WOOF_NETWORK_TESTS=1 gated and skips; added by #1843 to no tier list).
 tests/test_gefs_aerosols.py
+# upstream 1.2.13 sync: hex files that no list named
+tests/test_correction_twins_act_once_v842.py
+tests/test_exact_mode_takes_no_repair.py
+tests/test_finding_names.py
+tests/test_stream_writer_ctrl_c.py
+tests/test_mpasphys_fq_correct_mode_v842.py
+tests/test_pv_output_rrfs.py
+tests/test_rrfs_fixed_momentum_viscosity.py
+tests/test_rrfs_v842_findings.py
