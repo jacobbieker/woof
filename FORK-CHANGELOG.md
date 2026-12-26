@@ -25,6 +25,10 @@ releases and is kept as upstream wrote it.
     is still one wheel: it holds the macOS programs and WOOF-RDA itself. Installed over `recast-woof` or
     `recast-woof-rda` it is refused by name, with the lines that repair the environment. Every pixi environment
     installs WOOF-RDA from the checkout. NVIDIA's NCCL comes only with the GPU extras; the container image leaves it out.
+  - **Milbrandt-Yau's closed fallout makes no hail (FQ40).** Upstream 1.2.13's repair measures the lowest layer whole,
+    and kept WRF's substep count, which was safe only with WRF's half layer: large hail left a layer faster than the
+    layer held it, up to five times the hail in ten minutes of falling. It now takes enough substeps for the speed
+    the hail has. Strict numerics and exact mode keep WRF's words.
   - The time-varying solar irradiance (`solar_tsi_opt = 1`, absolute mode) divides by the constant of the sun the run
     uses: 1361 W m-2 with the almanac's sun (now the default), 1370 with WRF's. It would have been 0.7 % too weak.
   - Runs with CAM 5.1, fast spectral-bin, Eta Ferrier or MAD-WRF microphysics write a radar field, on the hex routes

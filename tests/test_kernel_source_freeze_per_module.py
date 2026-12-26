@@ -609,7 +609,9 @@ BASELINE_PINNED: dict[str, str] = {
     "milbrandt2":
         # 3.1: the fall uses the model's gas constant in a plain run (tests/test_cloud_schemes_keep_their_water_gpu.py)
         # Both changes are in: the digest is the merged text's.
-        "e1527fa3471ee0c4a2831cbdce00f6b5e2f7f80ba149ba41f878c8431b2f3fcc",
+        # FQ40: the closed fallout takes enough substeps for the speed of the hail (tests/test_milbrandt2.py);
+        # the text without MY2_CLOSED_FALL is the old one.
+        "46b643a20d3f3a112bcfe6d4e6db11038f747440b234eea75a7702afc95b5717",
     # 6933d5762 fix(physics): Milbrandt-Yau joins the radar operator -- the pure
     # Z block of mp_milbrandt2mom_main's final diagnostics
     # (module_mp_milbrandt2mom.F:3400-3466), lifted out of the byte-frozen
