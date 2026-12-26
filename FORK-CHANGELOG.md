@@ -9,6 +9,11 @@ releases and is kept as upstream wrote it.
 
 - Metal: Grell-Freitas cumulus (`cu_physics = 3`, and the hex RRFS suites that use it) now builds in about 2 minutes
   the first time it runs, where it took 17 to 60 minutes. No result changes.
+- **Changes results** of hex column-route runs with the slab or Pleim-Xiu land surface, in correct and exact mode:
+  each cell takes its land type's moisture availability from LANDUSE.TBL, as WRF does, not 1 (a wet surface). In a
+  summer case the first hour's evaporation fell from 1.47 to 0.57 mm (slab) and from 2.36 to 0.68 mm (Pleim-Xiu).
+  New hex setting `landuse_mavail`: `false` goes back, in correct mode. Older checkpoints
+  keep their 1.
 - The hex RRFS fork route applies, in correct mode (the default), the MPAS suite route's findings where the fork
   runs the same scheme text: FQ2 (YSU), FQ3 and FQ10 (MYNN surface layer), FQ4, FQ8 and FQ9 (Noah), FQ5 and FQ26
   (Thompson) on the 1d6e370e row, and FQ3, FQ10 and FQ6 (RRTMG longwave) on both rows. Default RRFS results change
