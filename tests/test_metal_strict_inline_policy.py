@@ -54,3 +54,10 @@ def test_fast_wsm6_unit_keeps_large_functions_out_of_line(kernel):
 
 def test_other_strict_units_are_fully_inlined_as_before():
     assert _attributes("thompson_columns_probe", ()) == {"big": "always_inline", "small": "always_inline"}
+
+
+@pytest.mark.parametrize("macro", ["BAND_OPEN_TOP", "BAND_FALL_LEVEL"])
+def test_wdm7s_band_units_keep_large_functions_out_of_line(macro):
+    """Fully inlined, WDM7 with a band's open top refused good columns on Metal; the plain unit is as before."""
+    assert _attributes("wdm7_column", (macro + "=1",)) == {"big": "noinline", "small": "always_inline"}
+    assert _attributes("wdm7_column", ()) == {"big": "always_inline", "small": "always_inline"}
