@@ -9294,10 +9294,15 @@ def validate_chem_config(cfg) -> None:
             "WRF's simple biogenic emissions feed the RADM2 gases (chem_sets "
             "radm2 or radm2sorg), and this selection has none, so the switch "
             "would emit nothing.")
-    if cfg.dmsemis_opt != 0:
+    if cfg.dmsemis_opt not in (0, 1):
         raise ConfigurationRefused(
-            f"dmsemis_opt={cfg.dmsemis_opt}: no DMS seawater concentration "
-            "source row exists, so the DMS flux would read an absent field.")
+            f"dmsemis_opt={cfg.dmsemis_opt}: only 1 (GOCART DMS from seawater "
+            "DMS) is transcribed.")
+    if cfg.dmsemis_opt == 1 and not table.rows_for("emission.dms"):
+        raise ConfigurationRefused(
+            "dmsemis_opt=1 with no active row naming emission.dms: WRF's "
+            "GOCART DMS emission feeds the DMS row (chem_sets gocart_simple), "
+            "and this selection has none, so the switch would emit nothing.")
     if cfg.mynn_chem_vertmx and not _module_in_build(
             "woof.core.mynn_chem_mix"):
         raise ConfigurationRefused(

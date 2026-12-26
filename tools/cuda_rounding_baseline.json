@@ -3560,6 +3560,10 @@
     "sha256": "760e05e5e24fc296ec71fe2041bb5c5fab7795f9e9f50e00ff20217f8bd9d395"
    },
    {
+    "file": "woof/core/kernels/chem_dms.cu",
+    "sha256": "124f22c03cc7c3057634d497d7a7a2c347289317916d30c3d23a6b6cc2a117be"
+   },
+   {
     "file": "woof/core/kernels/chem_drydep_gocart.cu",
     "sha256": "dd82e5a1dcb8ee327785c185842fa4a435c19d313f7d7353ce86ebf554f789e3"
    },

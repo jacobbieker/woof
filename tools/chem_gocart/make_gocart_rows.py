@@ -195,10 +195,10 @@ rows.append(row(
                  "unit_mass": 0.3053104, "from": GSL}))
 rows.append(row(
     "dms", "dms", "DMS mixing ratio", "ppmv", "gas", "sulfur_gas", [GS], 1.0e-6,
-    ["chem.sulfur", VERTMX],
-    "registry.chem:3610 row dms; " + INFLOW + "; no emission until a DMS "
-    "seawater source row exists (dmsemis_opt refused); ddvel(dms) = 0 for "
-    "GOCART_SIMPLE (chem/module_dep_simple.F:437)",
+    ["emission.dms", "chem.sulfur", VERTMX],
+    "registry.chem:3610 row dms; " + INFLOW + "; ocean emission under "
+    "dmsemis_opt = 1 (chem/module_gocart_dmsemis.F, woof.core.chem_dms); "
+    "ddvel(dms) = 0 for GOCART_SIMPLE (chem/module_dep_simple.F:437)",
     molar_mass_g_mol=62.13, sulfur_role="dms"))
 rows.append(row(
     "msa", "msa", "MSA mixing ratio", "ppmv", "gas", "sulfur_gas", [GS], 1.0e-6,

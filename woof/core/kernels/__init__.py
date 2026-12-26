@@ -177,6 +177,10 @@ _EXTRA_HEADERS: dict[str, tuple[str, ...]] = {
     # the WRF v4.8.1 oracle (tests/test_chem_uoc_dust_wrf481_parity.py):
     # glibc's binary64 exp/log/pow and float32 powf.
     "chem_dust_uoc": ("glibc_flt32.cuh", "glibc_flt64.cuh"),
+    # GOCART DMS ocean emission (dmsemis_opt = 1), graded word for word
+    # against the WRF v4.8.1 oracle (tests/test_chem_dms_wrf481_parity.py):
+    # glibc's binary64 pow.
+    "chem_dms": ("glibc_flt32.cuh", "glibc_flt64.cuh"),
     "chem_seasalt": ("glibc_flt32.cuh",),
     "chem_rrtmgp_aerosol": ("glibc_flt32.cuh",),
     "chem_sulfur": ("glibc_flt32.cuh", "glibc_trig_flt32.cuh"),

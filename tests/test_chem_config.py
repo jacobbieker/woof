@@ -57,7 +57,7 @@ def test_tracer_set_is_admitted():
     (dict(chem_sets="tracer_test", dust_opt=4, dust_schme=5), "Shao 2011"),
     (dict(chem_sets="tracer_test", dust_opt=4, sf_surface_physics=6),
      "neither fills nor resets"),
-    (dict(chem_sets="tracer_test", dmsemis_opt=1), "absent field"),
+    (dict(chem_sets="tracer_test", dmsemis_opt=1), "would emit nothing"),
     (dict(chem_sets="tracer_test", mynn_chem_vertmx=True),
      "not in this build"),
     (dict(chem_sets="tracer_test", fire_emission_mode="guess"),

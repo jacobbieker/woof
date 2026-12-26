@@ -348,6 +348,7 @@
       "default_inflow": 1e-06,
       "molar_mass_g_mol": 62.13,
       "processes": [
+        "emission.dms",
         "chem.sulfur",
         "mixing.vertmx",
         "convection.grell"
@@ -373,7 +374,7 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "provenance": "registry.chem:3610 row dms; default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; no emission until a DMS seawater source row exists (dmsemis_opt refused); ddvel(dms) = 0 for GOCART_SIMPLE (chem/module_dep_simple.F:437)",
+      "provenance": "registry.chem:3610 row dms; default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; ocean emission under dmsemis_opt = 1 (chem/module_gocart_dmsemis.F, woof.core.chem_dms); ddvel(dms) = 0 for GOCART_SIMPLE (chem/module_dep_simple.F:437)",
       "sulfur_role": "dms",
       "process_sets": {
         "convection.grell": [
