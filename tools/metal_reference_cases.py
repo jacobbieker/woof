@@ -193,7 +193,7 @@ def intensity_inputs() -> dict:
     for k, step in enumerate((-3, -2, -1, 1, 2, 3)):
         graph[order, k] = order[(np.arange(n) + step) % n]
     counts = np.full(n, degree, np.int32)
-    ocean = (rng.random(n) < .9).astype(np.uint8)
+    ocean = (rng.random(n) < .9).astype(np.int32)
     f = np.float32
     return dict(p=p.astype(f), t=t.astype(f), q=q.astype(f), sst=ts.astype(f), slp=(ps * 1.0005).astype(f), ocean=ocean,
                 lat=lat.astype(f), lon=lon.astype(f), graph=graph, counts=counts,
