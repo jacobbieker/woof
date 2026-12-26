@@ -3813,7 +3813,7 @@
    },
    {
     "file": "woof/core/kernels/etanew.cu",
-    "sha256": "c4aaeb0613aac95fd3cdef789dbdd24bf899a56b557775a5e8af80499584a477"
+    "sha256": "3a823cc1f0bb2d961c5a990d1b197a43189c648ea310bac27fa9176075c1b679"
    },
    {
     "file": "woof/core/kernels/f64cr.cuh",
@@ -6315,7 +6315,7 @@
    },
    {
     "file": "woof/core/etanew.py",
-    "sha256": "608c4bd487099b4864ef787bc0550ae1c987ca12e0075d4ba29961836d588340"
+    "sha256": "5b2bd854f608649e2ab75692deb818b13abb4ea5aecb7e2d2b9ee3273f3d654b"
    },
    {
     "file": "woof/core/fast_sbm_cuda.py",

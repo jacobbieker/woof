@@ -8,7 +8,9 @@ committed fixtures keep steps 1, 2 and 10 of every level, every surface
 row, the restart vector and the digests of both saturation tables.
 
 * strict (``GPUWM_WRF_EXACT=1``): every output field 0 ULP;
-* default arithmetic: inside the stated per-field tolerance below;
+* default arithmetic: inside the stated per-field tolerance below, except in
+  a counted few cells where strict arithmetic leaves it as well when the
+  input moves by one rounding step;
 * a one-bit change to one kernel constant (the air-density reference
   RHO0 of the rain fall-speed correction) must fail the comparison.
 
@@ -50,14 +52,18 @@ def _compare_module():
     return module
 
 
-def _run_port(out: Path, *extra: str, strict: bool = True) -> None:
+def _run_port(out: Path, *extra: str, strict: bool = True, tool: str = "run_port.py") -> None:
     env = dict(os.environ)
-    env["GPUWM_WRF_EXACT"] = "1" if strict else "0"
+    env["GPUWM_WRF_EXACT"] = env["WOOF_WRF_EXACT"] = "1" if strict else "0"
+    # The battery pins strict numerics; what a user runs is fast.
+    env["GPUWM_NUMERICS"] = env["WOOF_NUMERICS"] = "strict" if strict else "fast"
+    for name in ("GPUWM_FMAD_OFF", "WOOF_FMAD_OFF"):
+        env.pop(name, None)
     env["PYTHONPATH"] = os.pathsep.join(
         [str(ROOT)] + [p for p in env.get("PYTHONPATH", "").split(os.pathsep)
                        if p])
     subprocess.run(
-        [sys.executable, str(TOOL / "run_port.py"),
+        [sys.executable, str(TOOL / tool),
          str(FIXTURES / "columns_inputs.csv"), str(out), *extra],
         check=True, env=env, cwd=ROOT)
 
@@ -71,14 +77,56 @@ def test_strict_port_is_bitwise_equal_to_wrf(tmp_path):
     assert ok and not bad, bad
 
 
+#: Values over their tolerance that the test below may excuse, of 110,400.
+#: Measured in fast numerics on CUDA: 55, all of them trace condensate or
+#: theta in 8 of the 80 columns.
+MAX_EXCUSED = 60
+
+
+def _outside_tolerance(tmp_path, *extra):
+    """Fast numerics' values outside their tolerance: those strict arithmetic keeps inside it, and the number of the
+    others (where strict leaves the tolerance too when the input moves by one rounding step)."""
+    import numpy as np
+    _run_port(tmp_path, *extra, strict=False)
+    _run_port(tmp_path / "spread.npz", strict=True, tool="strict_spread.py")
+    with np.load(tmp_path / "spread.npz") as z:
+        spread = {n: z[n] for n in z.files}
+    column = {int(c): j for j, c in enumerate(spread.pop("columns"))}
+    load = _compare_module()._load
+    excused, over, values = 0, [], 0
+    for name in ("levels.csv", "surface.csv", "init.csv"):
+        fields, ref = load(FIXTURES / name)
+        got = load(tmp_path / name)[1]
+        keys = sorted(ref)
+        a, b = (np.stack([d[k] for k in keys]).view(np.float32).astype(np.float64) for d in (ref, got))
+        assert np.isfinite(b[np.isfinite(a)]).all(), name
+        top = np.maximum(np.abs(a), np.abs(b))
+        rel = np.abs(a - b) / np.where(top > 0, top, 1.0)
+        values += rel.size if name != "init.csv" else 0
+        for i, j in np.argwhere(rel > np.array([DEFAULT_MAX_REL[f] for f in fields])):
+            key, field = keys[i], fields[j]
+            if name == "levels.csv" and spread[field][key[1] - 1, column[key[0]], key[2] - 1] > DEFAULT_MAX_REL[field]:
+                excused += 1
+            else:
+                over.append((name, field, key, float(rel[i, j])))
+    assert values == 110400
+    return over, excused
+
+
 @requires_gpu
 def test_default_arithmetic_is_inside_the_stated_tolerance(tmp_path):
-    _run_port(tmp_path, strict=False)
-    _, table = _compare_module().compare(
-        FIXTURES, tmp_path, FIXTURES / "columns_inputs.csv", subset=True)
-    over = [row for row in table
-            if row["max_rel"] > DEFAULT_MAX_REL[row["field"]]]
+    """The excused cells sit on one of the scheme's thresholds: a fused multiply-add changes the branch taken there,
+    and no formula is less accurate."""
+    over, excused = _outside_tolerance(tmp_path)
     assert not over, over
+    assert excused <= MAX_EXCUSED, excused
+
+
+@requires_gpu
+def test_a_wrong_constant_leaves_the_tolerance_in_default_arithmetic(tmp_path):
+    """The excuse does not hide an error: RHO0 off by 5% is caught in the level values, the only ones that can be excused."""
+    over, _ = _outside_tolerance(tmp_path, "--plant", "#define ETA_RHO0 1.194f=#define ETA_RHO0 1.254f")
+    assert any(row[0] == "levels.csv" for row in over), over[:5]
 
 
 @requires_gpu
