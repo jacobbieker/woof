@@ -11,7 +11,7 @@
 #endif
 #if !defined(__CUDACC_RTC__)
 #include <stdint.h>
-#else
+#elif !defined(__WOOF_HOST__)
 using int64_t = long long;
 #endif
 constexpr double ER=6371000., DR=0.017453292519943295, PI=3.14159265358979323846;

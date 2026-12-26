@@ -1,0 +1,151 @@
+"""Does every kernel source woof ships translate to Metal?  Runs on any host; needs libclang, no Mac.
+
+Three lists make up "every":
+
+* the units the rounding audit composes (tools/cuda_rounding_check.py: the
+  sources and options woof compiles) and the hex kernel pack's inventory;
+* a shipped ``.cu`` whose kernels are in none of those, translated from its
+  own text;
+* ``tools/metal_translation_unlisted.txt``: files that are only ever compiled
+  with text their loader adds, and that no list composes yet, each with the
+  reason.  They are NOT checked.  To take one off, give its factory to
+  ``composed_units``.
+
+``tools/metal_translation_passed.json`` holds the digests of the units that
+translated when the record was last written, so the test
+(tests/test_metal_translation_gate.py) translates only what changed since.
+After a change of the translator itself, translate everything again::
+
+    python -m tools.metal_translation_gate --all --update
+
+Translating is the first half: Apple's compiler can still refuse the result,
+which only a run on a Mac shows.
+"""
+from __future__ import annotations
+
+import argparse
+from concurrent.futures import ProcessPoolExecutor
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+PASSED = Path(__file__).with_name("metal_translation_passed.json")
+UNLISTED = Path(__file__).with_name("metal_translation_unlisted.txt")
+INCLUDE_DIRS = ("woof/core/kernels", "woof/ad/headers", "woof/hex/ad/compiled/kernels/include")
+_KERNEL = re.compile(r"__global__\s+(?:__launch_bounds__\s*\([^)]*\)\s*)?(?:\w+\s+)*?(\w+)\s*\(")
+
+
+def digest(source: str, options) -> str:
+    return hashlib.sha256(json.dumps([source, list(options)]).encode()).hexdigest()[:20]
+
+
+def kernel_names(source: str) -> set[str]:
+    return set(_KERNEL.findall(source))
+
+
+def unlisted() -> dict[str, str]:
+    """file -> reason, of the files no list composes and that do not translate alone."""
+    rows = {}
+    for line in UNLISTED.read_text(encoding="utf-8").splitlines():
+        if line.strip() and not line.startswith("#"):
+            path, reason = line.split(None, 1)
+            rows[path] = reason
+    return rows
+
+
+def shipped_files(root: Path = ROOT) -> dict[str, str]:
+    """Every .cu of the package that defines a kernel."""
+    found = {}
+    for path in sorted((root / "woof").rglob("*.cu")):
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if kernel_names(text):
+            found[path.relative_to(root).as_posix()] = text
+    return found
+
+
+def composed(root: Path = ROOT) -> list[tuple[str, str, tuple[str, ...]]]:
+    """(key, source, options) of the audit's units and the hex pack's."""
+    from tools import cuda_rounding_check as audit
+    from woof.hex.cuda_backend import aot_build
+    units = [(u.key, u.source, tuple(u.options)) for u in audit.source_units(root)[0] + audit.composed_units(root)]
+    for row in aot_build.pack_inventory():
+        if "#include <cupy/" in row["source"]:
+            continue  # CuPy's own generated kernels: the backend has its own
+        names = sorted(kernel_names(row["source"]) - {"__launch_bounds__"})
+        options = tuple(o.replace("-I@SITE@/gpuwm/", f"-I{root}/woof/") for o in row["options"])
+        units.append(("hex:" + "+".join(names)[:60], row["source"],
+                      tuple(o for o in options if not o.startswith("-I@SITE@/"))))
+    return units
+
+
+def uncovered(units, root: Path = ROOT) -> dict[str, str]:
+    """The shipped files with a kernel that is in no composed unit."""
+    names = set().union(*(kernel_names(source) for _, source, _ in units))
+    return {path: text for path, text in shipped_files(root).items() if not kernel_names(text) <= names}
+
+
+def standalone(files, root: Path = ROOT) -> list[tuple[str, str, tuple[str, ...]]]:
+    """The uncovered files that translate from their own text."""
+    skip = unlisted()
+    return [("file:" + path, text, tuple(f"-I{root / d}" for d in (Path(path).parent.as_posix(), *INCLUDE_DIRS)))
+            for path, text in files.items() if path not in skip]
+
+
+def record_digest(unit, root: Path = ROOT) -> str:
+    """A unit's digest, the same wherever the tree is checked out."""
+    _, source, options = unit
+    return digest(source, [option.replace(str(root) + "/", "") for option in options])
+
+
+def translate_unit(unit) -> tuple[str, str | None]:
+    key, source, options = unit
+    from woof.backend import translate
+    try:
+        translate.translate(source, unit=re.sub(r"\W", "_", key)[:60],
+                            defines=[o[2:] for o in options if o.startswith("-D")],
+                            include_dirs=[o[2:] for o in options if o.startswith("-I")])
+    except Exception as error:  # every refusal is a finding, whatever its class
+        return key, f"{type(error).__name__}: {error}"
+    return key, None
+
+
+def failures(units, workers: int, on_unit=lambda unit, error: None) -> dict[str, str]:
+    bad = {}
+    if not units:
+        return bad
+    with ProcessPoolExecutor(max(1, min(workers, len(units)))) as pool:
+        for unit, (key, error) in zip(units, pool.map(translate_unit, units)):
+            on_unit(unit, error)
+            if error is not None:
+                bad[key] = error
+    return bad
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser.add_argument("--all", action="store_true", help="translate every unit, not only the unrecorded ones")
+    parser.add_argument("--update", action="store_true", help="write the units that translate to the record")
+    parser.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) // 4))
+    args = parser.parse_args(argv)
+    units = composed()
+    units += standalone(uncovered(units))
+    unique = {record_digest(unit): unit for unit in units}
+    passed = set() if args.all or not PASSED.exists() else set(json.loads(PASSED.read_text())["passed"])
+    todo = [unit for key, unit in unique.items() if key not in passed]
+    print(f"{len(unique)} units, {len(todo)} to translate", flush=True)
+    good = set(unique) & passed
+    bad = failures(todo, args.workers,
+                   lambda unit, error: good.add(record_digest(unit)) if error is None else print(
+                       unit[0], error[:600], sep="\n  ", flush=True))
+    if args.update:
+        PASSED.write_text(json.dumps({"passed": sorted(good)}, indent=0) + "\n", encoding="utf-8")
+    print(f"{len(good)} translate, {len(bad)} do not")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
