@@ -1581,6 +1581,12 @@ DRIVER_CHECKPOINT_ONLY_ATTRS = frozenset({"olr", "cldfra", "radiation_flux_diagn
 DRIVER_HELD_FORCING_ATTRS = frozenset({"gf_rthblten", "gf_rqvblten"})
 
 DRIVER_REBUILT_ATTRS = frozenset({
+    # Whether this radiation call's SWDDIR/SWDDIF/SWDDNI came from the
+    # driver's Ruiz-Arias split (woof.core.ruiz_arias): set by every
+    # radiation call before anything reads it (the urban split on the same
+    # step); initialize_physics starts it False.  The split fields
+    # themselves ride ``fields``.
+    "_swdd_from_split",
     # WRF v4.8.0 MYNN-SFC call-site scratch (woof.core.mynnsfc_b66187f):
     # the constant dx2d, absent-optional scratch, pointer tables and the
     # surface driver's own call-local CQS, which mynnsfc_driver overwrites
@@ -3830,6 +3836,9 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # RR2's floored infiltration-curve base (FQ29): likewise.
     if values.get("noahmp_dvic_capacity_base_floor", False) is False:
         values.pop("noahmp_dvic_capacity_base_floor", None)
+    # DYNAMIC_VIC's floored I_0 moisture (FQ31): likewise.
+    if values.get("noahmp_dvic_i0_moisture_floor", False) is False:
+        values.pop("noahmp_dvic_i0_moisture_floor", None)
     # The opt-in resolved obstacles (woof.core.obstacles): every key at its
     # default is what every earlier header ran, so each is echoed only when
     # it differs; obstacle_opt = 1 always echoes with its file.
@@ -6342,6 +6351,7 @@ _RESTART_ABSENT_RUN_DEFAULTS = {
     'bioemi_ket_added_once': False,
     'noahmp_dvic_defined_start': False,
     'noahmp_dvic_capacity_base_floor': False,
+    'noahmp_dvic_i0_moisture_floor': False,
     'obstacle_opt': 0,
     'obstacle_file': '',
     'obstacle_solid_fraction': 0.5,
@@ -7189,6 +7199,7 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "bioemi_ket_added_once": False,
                           "noahmp_dvic_defined_start": False,
                           "noahmp_dvic_capacity_base_floor": False,
+                          "noahmp_dvic_i0_moisture_floor": False,
                           "obstacle_opt": 0, "obstacle_file": "",
                           "obstacle_solid_fraction": 0.5,
                           "obstacle_relax_factor": 10.0,

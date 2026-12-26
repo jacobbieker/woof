@@ -103,6 +103,7 @@ specifics here.
   - [Lakes](#lakes)
   - [Space weather (opt-in, beyond WRF/MPAS)](#space-weather-opt-in-beyond-wrfmpas)
   - [WRF-Solar station rows](#wrf-solar-station-rows)
+  - [Ruiz-Arias direct/diffuse split (Dudhia, GSFC)](#ruiz-arias-directdiffuse-split-dudhia-gsfc)
   - [Station-file checks](#station-file-checks)
   - [How long a run takes (`woof estimate`)](#how-long-a-run-takes-woof-estimate)
   - [Packing runs onto cards (`woof pack-plan`)](#packing-runs-onto-cards-woof-pack-plan)
@@ -646,18 +647,25 @@ ol1-4 at large and small scale) made by `woof.hex.ugwp_oro` with the generator
 `rw_hex_ugwp_oro`. That generator came only in the Linux helper archive, so on
 a source checkout, every Mac among them, such a run stopped with
 "rw_hex_ugwp_oro is not installed". Its source is now in `rust/ugwp-oro`,
-copied byte for byte from gpuwm-hex 0.4.14 (Apache-2.0; its crates.io
+copied byte for byte from gpuwm-hex 0.8.0 (Apache-2.0; its crates.io
 dependencies are MIT/Apache-2.0, listed in `rust/PROVENANCE.md`), and
 `pixi run build-bridges` builds it. It is host code (Rust, every core): no
 GPU and no backend difference. A build from source writes the published
-Linux helper's words: 51,240 of 51,240 on the x1.2562 mesh, and
+0.8.0 Linux helper's words: 53,802 of 53,802 on the x1.2562 mesh, and
 `components/hex/tests/test_ugwp_oro.py` holds them on a synthetic terrain.
 It reads the 30-arc-second GMTED2010 terrain the static already reads
-(`topo_gmted2010_30s`, from `woof fetch-geog`); no new dataset. The method is
-unchanged (`hex-ugwp-oro/1`, documented in
-`components/hex/docs/physics-suites.md`); it is not MPAS-A v8.4.2's own
-`init_atmosphere` method, and on coarse meshes its large-scale set is weaker
-than MPAS-A's.
+(`topo_gmted2010_30s`, from `woof fetch-geog`); no new dataset (its 2.5'
+terrain is block means of the same 30" terrain).
+
+Since 2026-12-26 the method is `hex-ugwp-oro/3` (gpuwm-hex 0.8.0), aligned
+with MPAS-A v8.4.2's `mpas_gsl_oro_data_lg_scale.F`: the large-scale set comes
+from unfiltered 2.5' terrain less the terrain the grid resolves, and the file
+gains `elvmax` (21 fields). This changes default GSL drag results on every
+mesh whose statistics woof makes. Files the old method (`hex-ugwp-oro/1`) made
+are detected by the method their header records and made anew; one named with
+`--orographic-statistics` is refused. The generator states its method
+(`made_as`) and a program of another method is refused. Details and the
+comparison with MPAS-A's own file are in `components/hex/docs/physics-suites.md`.
 
 ### A host (CPU) backend
 
@@ -1173,8 +1181,9 @@ dicts).
   `rhs_ph_specified_x_fourth`, `afwa_ptype_cloud_top_intent`,
   `rrtm_lw_cold_cloud_ice`, `diff_6th_rate_per_second`,
   `wdm7_rain_fall_conserves_water`, `nest_keeps_parent_ice`,
-  `bioemi_ket_added_once`, `noahmp_dvic_defined_start` and
-  `noahmp_dvic_capacity_base_floor` (WRF route);
+  `bioemi_ket_added_once`, `noahmp_dvic_defined_start`,
+  `noahmp_dvic_capacity_base_floor` and `noahmp_dvic_i0_moisture_floor`
+  (WRF route);
   `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
   flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
   `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1351,9 +1360,10 @@ dicts).
   and again in its CRIMECH-only block, whose guard RADM2 passes too. The
   option adds it once; off (exact mode) it is WRF's double add, word for
   word (finding FQ23). No other species changes.
-- `noahmp_dvic_defined_start` and `noahmp_dvic_capacity_base_floor`
-  (Noah-MP's dynamic VIC surface runoff, `sf_surface_physics = 4` with
-  `opt_run = 8`, WRF route; findings FQ28 and FQ29). Where the inflow
+- `noahmp_dvic_defined_start`, `noahmp_dvic_capacity_base_floor` and
+  `noahmp_dvic_i0_moisture_floor` (Noah-MP's dynamic VIC surface runoff,
+  `sf_surface_physics = 4` with `opt_run = 8`, WRF route; findings FQ28,
+  FQ29 and FQ31). Where the inflow
   exceeds the point infiltration capacity, WRF's `DYNAMIC_VIC`
   (`module_sf_noahmplsm.F:8263` and `:8343`, Noah-MP 848f54ad) hands its
   first saturation-excess call a depth it never set, and that call picks the
@@ -1373,14 +1383,31 @@ dicts).
   NaN runoff in 157,902 of them in exact mode, 12,213 with the first key
   alone, and none with both. Both keys reproduce gfortran 16.2 running the
   pinned routine with the same two edits word for word (1.8 million words, 0
-  differ). The NaN column's runoff was NaN in exact mode; with the keys,
-  the columns that reached the unset depth infiltrate 3.6 to 4.6 % more of
-  their inflow on average (up to 75 % in a column). Separately, exact mode
-  differs from gfortran wherever the port's runoff is NaN: gfortran's final
-  `MIN(RUNSRF, QINSUR)` returns QINSUR for a NaN (all inflow runs off), the
-  port keeps the NaN. A third NaN source is not corrected: a soil step that
-  leaves the top layers below zero moisture makes `I_0` a negative base too
-  (`:8205`).
+  differ). With the keys, the columns that reached the unset depth
+  infiltrate 3.6 to 4.6 % more of their inflow on average (up to 75 % in a
+  column). A soil substep can leave the top layers' summed moisture
+  `TOP_MOIST` below zero (a very dry column under light rain), and `I_0`
+  (`:8205`, `:8233`) then raises a negative relative moisture to
+  `1/(1 + BDVIC)`. The third key floors the moisture `I_0` is computed from
+  at 0, the floor the routine itself puts on `TOP_MOIST` after infiltrating
+  (`:8321`, `:8392`); `TOP_MOIST` itself is untouched. In the probe's 8,414
+  columns where it acts, exact mode runs off all the inflow and the key
+  runs off 78 % of it on average. The Noah-MP v5.0 opt-in package's RP12 is
+  the same correction.
+  Exact mode gives the pinned gfortran build's words, the NaN cells
+  included. Its MIN and MAX are x86 `minss`/`maxss`, which return their
+  second register operand on a NaN, so the final `MIN(RUNSRF, QINSUR)` turns
+  a NaN runoff into QINSUR (all the inflow runs off); and `**` is glibc's
+  `powf`, which raises a negative base to an integral power (RR2's `BB + 1`
+  is 2 at `BBVIC = 1.0`) instead of giving a NaN. The generated port
+  reproduces both (`GFORTRAN_MINMAX_DEST` and `dvic_powf` in
+  `tools/noahmp_options_wrf461_oracle/generate_dynamic_vic.py`, which reads
+  the operand order of each MIN and MAX from the build's assembly). On the
+  600,000-column probe (5 % of columns with a slightly negative top layer)
+  exact mode differs from gfortran in 0 of 1.8 million words, where it
+  differed in the 102,867 columns the port left NaN; no other word moved.
+  Every other `opt_run` keeps its words (WATER slab replays at `opt_run` 1-4,
+  6 and 7 and the 3/8 runoff split are unchanged).
 - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).
   WRF's sixth-order filter removes the fraction `diff_6th_factor` of the
   2dx mode every step, so its damping per second goes as `1/dt` and the
@@ -2041,6 +2068,21 @@ same, and during one the heating, SWDOWN and GSW come from the dimmed
 SOLTOP (so a fully obscured sun returns SWRAD's night path). It still
 runs without chemistry. Other schemes are unchanged.
 
+The eclipse is applied once, inside the shortwave call, whichever
+longwave scheme the shortwave is paired with. A shortwave scheme that
+dims its own incoming solar flux (Dudhia's SOLTOP, legacy RRTMG's
+`SCON = SOLCON*(1-obscur)`) declares it, and a mixed LW/SW selection
+now takes that declaration from its shortwave scheme. Before, only a
+Dudhia shortwave was recognised inside a mixed selection, so legacy
+RRTMG shortwave (`ra_sw_physics = 4` with
+`ra_rrtmg_variant = "rrtmg_legacy"`) with a different
+`ra_lw_physics` (or none) was dimmed in its SCON and then again by the
+driver's after-the-call transmission, giving `(1-obscur)**2` where WRF
+gives `(1-obscur)`. Its words now equal the 4/4 pair's
+(`tests/test_eclipse_composed_radiation.py`). Shortwave schemes that do
+not dim natively (RTE+RRTMGP, the default `ra_rrtmg_variant`, among
+them) keep the after-the-call transmission, applied once.
+
 ## Hex (MPAS) model
 
 ### Hex (MPAS) parity with WRF's options
@@ -2062,6 +2104,30 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   `config_sfc_albedo`) also keep the default MPAS suite: `--physics slope_rad=1`
   alone runs that suite with it, and beside any other physics choice
   nothing changes;
+- the go hex route also passes the forecast door's opt-ins through, each
+  read by the door's own code before anything is built, so its refusals
+  arrive in the door's words: the `[nudging]` table (or `[spectral_nudging]`,
+  and go's `--nudging off|grid|spectral`) becomes `--nudging`;
+  `[wrf_hydro]` (go's `--wrf-hydro*` flags win over it) becomes
+  `--wrf-hydro*`, writing to `wrf_hydro_output` in the go folder unless
+  `output_dir` says otherwise; `use_adaptive_time_step` with WRF's
+  `target_cfl`, `target_hcfl`, `max_step_increase_pct` and the
+  `starting/max/min_time_step` pairs becomes `--adaptive-timestep on` and its
+  `--adaptive-*` flags (WRF's -1 takes hex's defaults from the mesh row's
+  step; `step_to_output_time = false` is refused); `w_damping`/`w_crit_cfl`
+  and `inflow_perturbation` with its seed, scale and faces become the door's
+  flags of the same names; `spp_pbl` (and `spp_conv`, `spp_lsm`) becomes
+  `--physics spp_*=1` beside physics selectors (the WOOF column route), else
+  the MPAS suite route's `&spp` group. A `--physics-namelist` holding only
+  `&diagnostics` and `&spp` keeps the default MPAS suite. A region given
+  `--forecast-arg=--nudging=F` without `--nudging-analysis` nudges toward
+  its own boundary series (WRF's wrffdda comes from the same met_em as
+  wrfbdy): the forecast stage hands the door the boundary frames at the
+  start and every `gfdda_interval_m` through the window, whose
+  `lbc_theta`, `lbc_qv` and `lbc_u` cover the whole mesh. A
+  `gfdda_interval_m` that is not a whole number of boundary steps, a minute
+  start, and a window past the series are refused by name. A go TOML that
+  writes none of these makes the regional command it always made;
 - surface inputs on the generic column seam: CLM lake, SLUCM urban on
   per-cell fractions, WUDAPT LCZ classes, Noah and RUC mosaic, Pleim-Xiu
   and the slab with their soil inits, irrigation and `topo_wind = 1`
@@ -2525,6 +2591,30 @@ not name it runs exact, so replays of the fork stay word-exact.
   00Z forecast scored 12-18Z goes from FSS 0.222 to 0.303 (FCI BT <= 235 K,
   31 km) and from 0.491 to 0.479 (LI flashes, 35 km).
   Exact mode keeps the fork's numbers.
+
+### Hex `2d_fixed` momentum viscosity (FQ30, correct mode)
+
+MPAS-A v8.4.2 reads `config_h_mom_eddy_visc2` and never uses it. Under
+`config_horiz_mixing = '2d_fixed'` it fills `eddy_visc_horz` with
+`config_h_theta_eddy_visc2` (`mpas_atm_time_integration.F:6354-6366`), and
+`u_dissipation_3d` and `w_dissipation_3d` mix momentum with that field. The
+RRFS fork at 1d6e370e does the same. So the momentum value the Registry
+documents ("eddy viscosity for horizontal diffusion of momentum") has no
+effect, and a run that sets only the momentum value mixes nothing.
+- Correct mode (the default) mixes u and w at `config_h_mom_eddy_visc2`,
+  under the same CAM upper-level floor. Theta and the scalars keep
+  `config_h_theta_eddy_visc2`.
+- Exact mode, or `--physics-correct-skip FQ30`, keeps MPAS's arithmetic word
+  for word.
+- Where the correction acts: only on the RRFS fork dycore
+  (`mpas-v8.3.1-noaa`, the `mpasphys_rrfs` row), the one hex dycore that
+  runs nonzero fixed coefficients. The MPAS-A and NOAA v8.4.1 dycores refuse
+  them by name.
+- When words change: only for runs that choose `2d_fixed` and set the two
+  values differently. Every default run uses `2d_smagorinsky` with both
+  values 0, so its words do not change.
+- The forecast receipt names the correction as `correct_mode_dycore:
+  ["FQ30"]`.
 
 ### RRFS-producer smoke and dust from GEFS-Aerosols (opt-in)
 
@@ -3573,8 +3663,9 @@ by default WRF's any-cloud rule applies. Where a WRF routine is not freely
 licensed, the default build uses a version written from the published
 method. The exact routine is either an explicit opt-in (the PNNL files
 under `optional/wrfchem_pnnl`: Abdul-Razzak-Ghan `activate` and the
-`mixactivate` column driver, bitwise against WRF v4.7.1,
-`WOOF_ENABLE_WRFCHEM_PNNL=1`, never in the wheels), or is generated from
+`mixactivate` column driver, bitwise against WRF v4.7.1, and MOSAIC v1's
+aerosol box `mosaic`, bitwise against WRF v4.8.1 on CUDA and Metal; not yet
+bound to a forecast; `WOOF_ENABLE_WRFCHEM_PNNL=1`, never in the wheels), or is generated from
 your own WRF tree (`WOOF_WRF_SOURCE`). Not ported yet: WRF's own optics
 and the other `chem_opt` packages, which are refused by name. Plan and
 licence table:
@@ -3592,6 +3683,19 @@ cams-oxidants --area S,W,N,E --start DAY_00Z --end DAY_21Z`. WRF reads
 GEOS-Chem monthly means from `wrfchemi_gocart_bg` instead. A run whose
 `chem_sources` lacks the oxidant source is refused by name. Both sets
 refused every run before; no other set changes.
+WRF-Chem's own oxidant file is an opt-in alternative on the regional route
+(`chem_sources = "wrf-gocart-bg"` in place of `cams-oxidants`; naming both
+is refused). Put exactly one file in `<chem source cache>/wrf-gocart-bg/`
+(`$WOOF_CHEM_SOURCE_CACHE` or `~/.woof/chem-sources`): prep_chem_sources'
+`<prefix>-gocartBG.bin` (or its `wrf_gocart_backg` link), or the
+`wrfchemi_gocart_bg_d01` that convert_emiss.exe writes from it. WOOF carries
+the first onto the run's levels as `chem/convert_emiss.F` does (linear in
+log10 pressure against its idealised base-state pressure), word for word
+with WRF v4.8.1 (`tools/chem_wrf481_oracle/gocart_bg`). It copies the second
+when its shape is the run's. As in WRF, the month is the one prep_chem_sources
+wrote, and it is held for the whole run with no time interpolation. The
+file's data carry no stated licence, so WOOF neither ships nor fetches them.
+The hex mesh refuses this source by name: the file is on a WRF grid.
 AFWA turbulence (`afwa_turb_opt`, opt-in) ports WRF 4.8.1
 `turbulence_diagnostics`. It writes the Knapp-Ellrod index on the seven AGL
 layers and the low-level turbulence index and probabilities, word for word with
@@ -7552,9 +7656,26 @@ clear-sky `SWDOWNC`/`SWDDNIC`, and the five FARMS `*2` fields
 The text matches gfortran's own formatted WRITE byte for byte. WRF 4.8.1
 writes one 50-value line (the default); 4.7.1 and 4.8.0 wrap the 50th
 value onto a line of its own, selected with
-`WOOF_TSLIST_SOLAR_RECORD=wrf_471`. Needs `ra_sw_physics = 4` and an
-untiled domain; other shortwave schemes are refused, because WRF fills
-their `SWDDNI`/`SWDDIF` with a Ruiz-Arias split that is not ported.
+`WOOF_TSLIST_SOLAR_RECORD=wrf_471`. Needs an untiled domain and
+`ra_sw_physics = 4`, 1 (Dudhia) or 2 (GSFC); for Dudhia and GSFC the
+`SWDDNI`/`SWDDIF` are the radiation driver's Ruiz-Arias split, as in WRF,
+and `SWDOWNC`/`SWDDNIC` are MISSING unless `swint_opt = 2`.
+
+### Ruiz-Arias direct/diffuse split (Dudhia, GSFC)
+
+WRF 4.8.1's radiation driver fills `SWDDIR`, `SWDDIF` and `SWDDNI` for a
+shortwave scheme with no direct beam of its own from the empirical
+Ruiz-Arias et al. (2010) diffuse fraction
+(`module_radiation_driver.F:2882-2914`). The WRF route runs it for Dudhia
+(`ra_sw_physics = 1`) and GSFC (2) when something reads it:
+`swint_opt = 1` (its fit is anchored on `SWDDIR`), tslist
+`solar_diagnostics = 1`, and `[output] solar_sites`. BEP+BEM uses the same
+expression (`woof/core/ruiz_arias.py`). Graded against WRF 4.8.1's own
+statements, cut unchanged and built with WRF's GNU flags
+(`tools/ruiz_arias_wrf481_oracle`): within a few float32 spacings of
+`SWDOWN`, the backend's `exp`/`pow`/`asin` against glibc's. Runs without
+those consumers, and their history, are unchanged. `swint_opt = 1` with
+CAM, GFDL and the other non-RRTMG schemes stays refused.
 
 ### Station-file checks
 
@@ -7724,7 +7845,7 @@ carry none of the following. Each is off until selected:
   package `--wrf-hydro` still couples Noah only.
   Correct mode (the default) applies two findings in the port's dynamic VIC
   runoff (`iopt_runsrf = 8`); exact mode keeps gfortran's words, and
-  `--physics-correct-skip OB6,RP11` turns them off. OB6:
+  `--physics-correct-skip OB6,RP11,RP12` turns them off. OB6:
   RunoffSurfaceDynamicVic passes DepthYTmp to its first saturation-excess call
   before setting it, on both branches where the inflow exceeds the point
   infiltration capacity, and that call picks the iteration. Exact mode keeps
@@ -7736,8 +7857,13 @@ carry none of the following. Each is off until selected:
   1 - (inflow - saturation excess)/(max point capacity) to b+1, which is
   negative past the curve's domain. powf then gives a NaN, and the routine's
   final MIN turns it into "all inflow runs off". Correct mode floors the base
-  at 0, which is the routine's own other branch at that point. With both
-  findings no NaN arises in dynamic VIC. On x1.2562 128-cell heavy-inflow
+  at 0, which is the routine's own other branch at that point. RP12: a soil
+  substep can leave the top-layer moisture negative, and the infiltration
+  capacity WaterDepthInit then raises a negative base to a fractional power;
+  correct mode floors the moisture it is computed from at 0, the floor the
+  routine itself sets after infiltrating (the WRF route's FQ31). With OB6 and
+  RP11 no NaN arises in dynamic VIC on the cases below, and RP12 changes none
+  of their words. On x1.2562 128-cell heavy-inflow
   cases (rain x10, or a WRF-Hydro ponded head; 20 steps), correct mode
   changes 30-74 of 128 cells. Summed surface runoff changes by -1.1 % to
   +0.3 %, and soil moisture by up to 0.08 m3/m3 in a cell. Every other option

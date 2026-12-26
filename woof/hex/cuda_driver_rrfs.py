@@ -48,7 +48,7 @@ class CudaRRFSDycoreDriver(CudaDryDycoreDriver):
             self.v841_context,kernel_cache=self.cache)
         from dataclasses import fields
         from .mixing_rrfs import RRFSMixingConfig
-        self.mixing_config_v841=RRFSMixingConfig(**{f.name:getattr(self.config,f.name) for f in fields(RRFSMixingConfig)})
+        self.mixing_config_v841=RRFSMixingConfig(**{f.name:getattr(self.config,f.name,f.default) for f in fields(RRFSMixingConfig)})
         self._rrfs_kdiff=None
         self._rrfs_schedule_cache = None
 

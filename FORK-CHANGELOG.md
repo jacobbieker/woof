@@ -7,6 +7,16 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WRF-Chem GOCART sulfur: opt-in source `wrf-gocart-bg` reads WRF-Chem's own background oxidant file for
+  `backg_oh`, `backg_h2o2` and `backg_no3` on the regional route, in place of `cams-oxidants`. The file is either
+  prep_chem_sources' `-gocartBG.bin`, carried onto the run's levels as `chem/convert_emiss.F` does (word for word
+  with WRF v4.8.1), or convert_emiss's `wrfchemi_gocart_bg_d01`. The user supplies the file; WOOF does not ship or
+  fetch it. It is filled once at the start and held, as real.exe holds it. Hex refuses the source by name.
+  `cams-oxidants` stays the default, so no default result changes.
+- Hex RRFS fork dycore: correction FQ30 (correct mode, the default). Under `config_horiz_mixing = '2d_fixed'`,
+  u and w are now mixed at `config_h_mom_eddy_visc2`, which MPAS reads and never uses: it mixes momentum at
+  `config_h_theta_eddy_visc2`. Exact mode and `--physics-correct-skip FQ30` keep MPAS's words. Default runs
+  (`2d_smagorinsky`, both values 0) do not change.
 - `woof.hex.flood.crest` kinematic routing, correct mode (the default): new correction CREST-C4 solves each
   cell's kinematic-wave equation to convergence. EF5 stops at an absolute residual of 0.01 (m or m2) after at
   most 10 iterations, so runoff under about 1 cm per step was either routed as no flow and lost (5 or 50 mm/h on
@@ -46,6 +56,20 @@ releases and is kept as upstream wrote it.
 - WRF-Chem `chem_conv_tr = 1` (WRF's default) with `cu_physics = 0` on `radm2`, `radm2sorg`, `gocart_simple` and `dust` is
   now refused by name, on the WRF route and the hex `wrf_chem` block. WRF 4.8.1 stops that run (`chem_conv_tr=1 requires
   cu_diag=1`, chemics_init.F:406); woof accepted it and the transport silently did nothing. Set `chem_conv_tr = 0`.
+- Noah-MP dynamic VIC runoff (`sf_surface_physics = 4`, `opt_run = 8`), **exact mode now gives gfortran's words where
+  the port's runoff was NaN.** WRF's routine, built with gfortran, ends with `MIN(RUNSRF, QINSUR)`, an x86 `minss` that
+  returns QINSUR for a NaN runoff (all inflow runs off), and its `**` is glibc's `powf`, which raises a negative base to
+  an integral power (`BB + 1 = 2` at `BBVIC = 1.0`) rather than giving a NaN. The port now does both (each MIN and MAX
+  in the routine takes the operand order of the gfortran build's assembly). On 600,000 constructed columns exact mode
+  differs from gfortran in 0 of 1.8 million words; it differed in the 102,867 columns whose runoff it gave as NaN, and
+  only those change. No other option's words change.
+- New correction `noahmp_dvic_i0_moisture_floor` (correct-mode FQ31, default on; off in exact mode). A soil substep can
+  leave Noah-MP's top-layer moisture negative in a very dry column under light rain, and dynamic VIC's infiltration
+  capacity `I_0` then raises a negative base to a fractional power (a NaN). The moisture `I_0` is computed from is
+  floored at 0, the floor the routine itself sets after infiltrating. **This changes `opt_run = 8` results** in such
+  columns (exact mode runs off all their inflow, as gfortran; with FQ31 78 % of it on average). The Noah-MP v5.0
+  opt-in package gets the same correction as RP12. `--physics-correct-skip FQ31` (WRF route) or `RP12` (v5.0) turns it
+  off.
 - New corrections `noahmp_dvic_defined_start` and `noahmp_dvic_capacity_base_floor` (correct-mode FQ28 and FQ29,
   default on; off in exact mode). Noah-MP's dynamic VIC runoff (`sf_surface_physics = 4`, `opt_run = 8`) handed an
   unassigned depth to its first saturation-excess call wherever the inflow exceeds the point infiltration capacity

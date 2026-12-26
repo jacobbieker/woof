@@ -6788,6 +6788,7 @@ def _drop_inert_public_run_keys(run_document: dict) -> None:
                           ("bioemi_ket_added_once", False),
                           ("noahmp_dvic_defined_start", False),
                           ("noahmp_dvic_capacity_base_floor", False),
+                          ("noahmp_dvic_i0_moisture_floor", False),
                           *OBSTACLE_RUN_DEFAULTS.items(),
                           *OBSTACLE_HEAT_RUN_DEFAULTS.items()):
         value = run_document.get(name, default)

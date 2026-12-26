@@ -188,7 +188,19 @@ def prepared_domain_config_identity(domain_config) -> dict[str, object]:
     run = getattr(domain_config, "run", None)
     if run is not None and getattr(run, "chem_sets", ()):
         from woof.chem_table import load as load_chem_table
-        document["chem_table_identity"] = load_chem_table(run).identity
+        table = load_chem_table(run)
+        document["chem_table_identity"] = table.identity
+        # A user-file oxidant source (wrf-gocart-bg) fills the prepared start
+        # from a file WOOF does not version: bind its bytes.  Absent unless
+        # that source is enabled, so every other identity is unchanged.
+        from woof.chem_gocart_bg import GocartBgError, file_digest, find_file, serves
+        if table is not None and any(serves(table.sources.get(name))
+                                     for name in table.enabled_sources):
+            try:
+                digest = file_digest(find_file())
+            except GocartBgError:
+                digest = "absent"
+            document["chem_gocart_bg_sha256"] = digest
     return _json_copy(document)
 
 
@@ -1310,10 +1322,12 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # The biogenic ket added once (FQ23): a step-time chem emission;
     # preparation never reads it.
     "run.bioemi_ket_added_once",
-    # DYNAMIC_VIC's defined YD start and floored RR2 base (FQ28, FQ29):
-    # step-time land-surface runoff; preparation never reads them.
+    # DYNAMIC_VIC's defined YD start, floored RR2 base and floored I_0
+    # moisture (FQ28, FQ29, FQ31): step-time land-surface runoff;
+    # preparation never reads them.
     "run.noahmp_dvic_defined_start",
     "run.noahmp_dvic_capacity_base_floor",
+    "run.noahmp_dvic_i0_moisture_floor",
     # cycling decides only what the first MYNN call keeps from the loaded
     # start; preparation computes nothing from it.
     "run.cycling",

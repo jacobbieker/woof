@@ -598,11 +598,25 @@ root and 224 s with the exact df64-seeded ones ("Compile time").
 Fully inlined, the strict unit then took over 50 minutes cold under load
 (2026-12-25: library 1518 s, its column pipeline unfinished), and a strict
 mesoscale_reference forecast never reached its first WSM6 step. The
-translator now builds strict WSM6 units (known by `wsm6_columns` or
+translator now builds WSM6 units (known by `wsm6_columns` or
 `wsm6_start_radar`) with the size inline policy
-(`INLINE_POLICY_BY_KERNEL_STRICT`): about 40 s cold per unit, and both
-gates pass on Metal, 10 of 10 tests, every word the native build's. The
-fast WSM6 unit keeps full inlining (about 33 min cold under the same load).
+(`INLINE_POLICY_BY_KERNEL`): about 40 s cold per strict unit, and both
+gates pass on Metal, 10 of 10 tests, every word the native build's.
+The fast units were fully inlined until 2026-12-26. Cold on an M3 Max
+(fresh caches and a compile nonce, load 10-130), the fast x55 column unit
+spent 1500-1960 s building its library and 1530-2560 s building the
+`wsm6_columns` pipeline, and then Metal's compiler service failed
+(`XPC_ERROR_CONNECTION_INTERRUPTED`) in all three runs. The
+start-reflectivity unit failed the same way (library 1285-1374 s,
+`wsm6_start_radar` pipeline 1660-2563 s). With large functions out of
+line, the fast column unit translates in about 40-58 s, builds its library
+in 4-6 s and its column pipeline in 1-1.5 s. The first column call,
+including the second, two-level unit the state template uses, takes
+about 95-130 s cold, and the start-reflectivity unit takes about 35 s.
+Translation now dominates, and the translation cache keeps it for later
+processes. Its words do not change between processes (the 48
+`wb5_native_columns` cases, both modes, and the start reflectivity). The
+fully inlined build gave no words to compare with, because it never built.
 
 The partial-depth band (Phase D5) keeps its own measurements:
 

@@ -3282,6 +3282,18 @@ class RunConfig:
     # finding FQ29: on by default, off in physics.mode = 'exact'.
     noahmp_dvic_capacity_base_floor: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    # Correction of a WRF quirk, appended.  The same routine starts from
+    # I_0 = I_MAX*(1 - (1 - (TOP_MOIST/TOP_MAX_MOIST)**(1/(1+BDVIC))))
+    # (module_sf_noahmplsm.F:8205, :8233); a soil substep can leave the top
+    # layers' summed moisture TOP_MOIST negative (a very dry column under
+    # light rain), and the negative base gives a NaN I_0 and a NaN runoff.
+    # True floors the moisture used for I_0 at 0, the floor the routine sets
+    # on TOP_MOIST itself after its infiltration (:8321, :8392) before it recomputes
+    # I_0; False is the port's exact words.  Read where sf_surface_physics = 4
+    # and opt_run = 8.  Correct-mode finding FQ31: on by default, off in
+    # physics.mode = 'exact'.
+    noahmp_dvic_i0_moisture_floor: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
     #: Appended (keyword-only).  TEMPO's aerosol-aware and hail-aware switches (WRF v4.8's
     #: tempo_aerosolaware / tempo_hailaware).  On is woof's TEMPO as it has
     #: always run; the WRF namelist door writes WRF's values (both 0 unless the
@@ -3604,7 +3616,7 @@ CORRECT_MODE_RESTART_BREAK_NOTICE = (
     "kf_capped_downdraft_rain_floor, "
     "wdm7_rain_fall_conserves_water, nest_keeps_parent_ice, "
     "bioemi_ket_added_once, noahmp_dvic_defined_start, "
-    "noahmp_dvic_capacity_base_floor); otherwise "
+    "noahmp_dvic_capacity_base_floor, noahmp_dvic_i0_moisture_floor); otherwise "
     "restart from t = 0.")
 
 #: The same accuracy for the 2.8.9 WRF-folder default (D8): a fixed-step
@@ -6167,6 +6179,8 @@ def validate_radiation_driver_options(cfg: RunConfig) -> None:
       fit rewrites SWDOWN, SWDDIR, SWDDIF, SWDDNI and GSW on every step,
       and with ``ra_sw_physics = 0`` it would overwrite a declared or
       externally supplied SWDOWN with the fit of a flux nothing computed.
+      Its SWDDIR comes from RRTMG (4) or, for Dudhia (1) and GSFC (2), from
+      the driver's Ruiz-Arias split (woof.core.ruiz_arias).
     * ``aer_opt`` is 0, 1, 2 or 3. 1 is the root-domain six-type climatology and 2 the user AOD path, both for legacy RRTMG shortwave.  3 is the Thompson-coupled branch, which WRF
       gates on the water-friendly aerosol package being present
       (``F_QNWFA``) and on RRTMG shortwave; it is transcribed for the
@@ -6296,13 +6310,15 @@ def validate_radiation_driver_options(cfg: RunConfig) -> None:
             "GSW on every step and would overwrite a declared or external "
             "SWDOWN with the fit of a flux nothing computed")
     if swint == 1 and int(sw) != 4:
-        raise ConfigurationRefused(
-            f"swint_opt=1 is wired for the RRTMG shortwave (ra_sw_physics=4), "
-            "which hands the fit its surface direct beam SWDDIR; with "
-            f"ra_sw_physics={int(sw)} WRF first forms SWDDIR by the "
-            "Ruiz-Arias split (module_radiation_driver.F:2329-2360), which "
-            "is not wired ahead of the fit here, so the direct-beam fit "
-            "would run on a zero SWDDIR")
+        from woof.core.ruiz_arias import RUIZ_ARIAS_SW_SCHEMES
+        if int(sw) not in RUIZ_ARIAS_SW_SCHEMES:
+            raise ConfigurationRefused(
+                f"swint_opt=1 is wired for the RRTMG shortwave (ra_sw_physics"
+                "=4), which hands the fit its surface direct beam SWDDIR, and "
+                "for Dudhia (1) and GSFC (2), whose SWDDIR WRF's driver forms "
+                "by the Ruiz-Arias split (module_radiation_driver.F:2882-2914)"
+                f"; with ra_sw_physics={int(sw)} no SWDDIR reaches the fit "
+                "here, so the direct-beam fit would run on a zero SWDDIR")
     if aer == 3:
         if not carries_aerosol_numbers(cfg.mp_physics):
             raise ValueError(
@@ -9373,6 +9389,15 @@ def validate_chem_config(cfg) -> None:
             "the sulfur rows (chem.sulfur) need an oxidant source (OH, H2O2, "
             "NO3) in chem_sources, and none is enabled: SO2 would never "
             "oxidize and sulfate would be emission-only.")
+    oxidant_sources = [name for name in sources
+                       if catalog_sources[name].kind == "oxidant"]
+    if table.rows_for("chem.sulfur") and len(oxidant_sources) > 1:
+        raise ConfigurationRefused(
+            f"chem_sources enables {len(oxidant_sources)} oxidant sources "
+            f"{oxidant_sources}; the background OH, H2O2 and NO3 come from "
+            "one: name cams-oxidants (the CAMS start-day mean) or "
+            "wrf-gocart-bg (WRF-Chem's own wrfchemi_gocart_bg month), not "
+            "both.")
     if cfg.aer_ra_feedback != 0 and not (table.rows_for("optics.gocart")
                                           or table.rows_for("aerosol.sorgam")):
         raise ConfigurationRefused(
@@ -9538,11 +9563,15 @@ def validate_chem_config(cfg) -> None:
     # and the root's sealed forcing carries them as WRF-Chem's
     # have_bcs_chem rows.  Any other boundary source has no frame fill in
     # this build, so its rows would take their default inflow instead.
+    # WRF-Chem's own GOCART background file (wrf-gocart-bg) is the one
+    # user-file source with a start-frame fill (woof.chem_gocart_bg).
     boundary_sources = sorted({ref["source"] for row in table.rows
                                for ref in row.boundary
                                if ref["source"] in sources
                                and catalog_sources[ref["source"]].acquisition
-                               is None})
+                               is None
+                               and catalog_sources[ref["source"]].format
+                               != "wrf_gocart_bg"})
     if boundary_sources:
         raise ConfigurationRefused(
             f"chem_sources enables boundary source(s) {boundary_sources} for "
@@ -11222,6 +11251,8 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ConfigurationRefused("noahmp_dvic_defined_start must be true or false")
     if type(cfg.noahmp_dvic_capacity_base_floor) is not bool:
         raise ConfigurationRefused("noahmp_dvic_capacity_base_floor must be true or false")
+    if type(cfg.noahmp_dvic_i0_moisture_floor) is not bool:
+        raise ConfigurationRefused("noahmp_dvic_i0_moisture_floor must be true or false")
     _validate_blowing_snow(cfg)
     from woof.core import cumulus_cell_dx, physics_cell_dx
     for switch in (cumulus_cell_dx, physics_cell_dx):
@@ -11230,7 +11261,7 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             raise ConfigurationRefused(why)
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
-    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ28 and FQ29)
+    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ28, FQ29 and FQ31)
     # are on by default and read only where their scheme runs (correct_mode.KEY_SCOPE,
     # KEY_GENERATIONS, KEY_UNREAD: YSU's not with BEP/BEM, MYNN's only at
     # wrf_461), so an unread one is inert, not refused.

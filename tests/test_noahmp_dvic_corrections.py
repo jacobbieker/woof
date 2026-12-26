@@ -1,16 +1,23 @@
-"""Correct-mode FQ28 and FQ29: Noah-MP's dynamic VIC runoff (opt_run = 8) on the WRF route.
+"""Noah-MP's dynamic VIC runoff (opt_run = 8) on the WRF route: exact mode's gfortran words, correct-mode FQ28, FQ29 and FQ31.
+
+Exact mode gives the pinned gfortran build's words (module_sf_noahmplsm.F:8133-8682 at -O0): its MIN and MAX are
+x86 minss/maxss selects with the operand order the build's assembly shows (generate_dynamic_vic.GFORTRAN_MINMAX_DEST),
+so the final MIN(RUNSRF, QINSUR) turns a NaN runoff into QINSUR, and ``**`` is glibc's powf on a negative base too
+(|x|**y for an integral y, e.g. RR2's BB+1 = 2 at BBVIC = 1.0).  The leaf test pins 46 constructed columns against
+gfortran's words (tests/data/noahmp_dvic_gfortran_words.json), in exact and correct mode.
 
 FQ28 (``noahmp_dvic_defined_start``): DYNAMIC_VIC (module_sf_noahmplsm.F:8133, Noah-MP 848f54ad) hands RR1 the
 unassigned YD (:8263, :8343) wherever the inflow exceeds the point infiltration capacity; the port keeps a quiet NaN
 there (exact mode), correct mode starts it at MIN(I_MAX - I_0, DP).  FQ29 (``noahmp_dvic_capacity_base_floor``):
-RR2 (:8445) raises a negative infiltration-curve base past the curve's domain, a NaN runoff in exact mode; correct
-mode floors it at 0.  Both are text substituted into the opt_run = 8 units only
+RR2 (:8445) raises a negative infiltration-curve base past the curve's domain; correct mode floors it at 0.  FQ31
+(``noahmp_dvic_i0_moisture_floor``): I_0 (:8205, :8233) raises a negative top-layer moisture (a soil substep's
+overdraw) to a fractional power; correct mode floors that moisture at 0.  All three are text substituted into the opt_run = 8 units only
 (woof.core.noahmp_kernel_sources.DVIC_TEXT_CORRECTIONS), so exact mode and every other option compile
 noahmp_water_options.cuh byte for byte.
 
 The device tests replay the 36 WATER oracle columns (tests/data/oracles/noahmp) under heavy inflow (rain x100, a
 WRF-Hydro ponded head) for several steps: exact mode's words are the ones recorded before the corrections existed,
-exact mode does produce the NaN runoff (red on revert), and correct mode is finite there.
+and every word is finite in both modes.
 """
 
 from __future__ import annotations
@@ -26,8 +33,8 @@ from conftest import requires_gpu
 from woof import correct_mode
 from woof.core import noahmp_kernel_sources as nks
 
-KEYS = ("noahmp_dvic_defined_start", "noahmp_dvic_capacity_base_floor")
-FINDINGS = ("FQ28", "FQ29")
+KEYS = ("noahmp_dvic_defined_start", "noahmp_dvic_capacity_base_floor", "noahmp_dvic_i0_moisture_floor")
+FINDINGS = ("FQ28", "FQ29", "FQ31")
 OPTIONS_CUH = Path(nks.KERNEL_DIR) / "noahmp_water_options.cuh"
 
 
@@ -48,7 +55,7 @@ def test_exact_units_compile_the_file_byte_for_byte():
         assert raw in unit.source
 
 
-@pytest.mark.parametrize("findings", [("FQ28",), ("FQ29",), FINDINGS])
+@pytest.mark.parametrize("findings", [("FQ28",), ("FQ29",), ("FQ31",), FINDINGS])
 def test_corrections_change_only_the_generated_dynamic_vic(findings):
     raw = OPTIONS_CUH.read_text(encoding="ascii")
     fixed = nks.dvic_corrected_text(raw, findings)
@@ -63,6 +70,8 @@ def test_corrections_change_only_the_generated_dynamic_vic(findings):
     assert ("yd=FSUB(i_max,i_0);\n    if((yd>=dp)) yd=dp;" in unit.source) == ("FQ28" in findings)
     assert ("yd=__int_as_float(0x7fc00000);" in unit.source) == ("FQ28" not in findings)
     assert ("if((capacity_base<0.0f)) capacity_base=0.0f;" in unit.source) == ("FQ29" in findings)
+    assert unit.source.count("runoff_powf(FDIV(f_max(top_moist,0.0f),top_max_moist)") == 0
+    assert unit.source.count("dvic_powf(FDIV(f_max(top_moist,0.0f),top_max_moist)") == (4 if "FQ31" in findings else 0)
 
 
 def test_a_moved_row_refuses_instead_of_compiling_the_exact_words():
@@ -79,7 +88,7 @@ def test_a_moved_row_refuses_instead_of_compiling_the_exact_words():
 
 def test_the_slab_refuses_the_text_off_dynamic_vic():
     from woof.core.noahmp_water_slab import _dvic_findings
-    assert _dvic_findings(("FQ29", "FQ28", "FQ28"), 8) == FINDINGS
+    assert _dvic_findings(("FQ31", "FQ29", "FQ28", "FQ28"), 8) == FINDINGS
     assert _dvic_findings((), 3) == ()
     with pytest.raises(ValueError, match="opt_run = 8"):
         _dvic_findings(("FQ28",), 3)
@@ -106,10 +115,11 @@ def _cfg(opt_run=8, **kw):
 
 
 @pytest.mark.parametrize("mode,skip,reads", [
-    ("correct", (), {"noahmp_dvic_defined_start": True, "noahmp_dvic_capacity_base_floor": True}),
-    ("correct", ("FQ28",), {"noahmp_dvic_defined_start": False, "noahmp_dvic_capacity_base_floor": True}),
-    ("correct", ("FQ29",), {"noahmp_dvic_defined_start": True, "noahmp_dvic_capacity_base_floor": False}),
-    ("exact", (), {"noahmp_dvic_defined_start": False, "noahmp_dvic_capacity_base_floor": False}),
+    ("correct", (), dict(zip(KEYS, (True, True, True)))),
+    ("correct", ("FQ28",), dict(zip(KEYS, (False, True, True)))),
+    ("correct", ("FQ29",), dict(zip(KEYS, (True, False, True)))),
+    ("correct", ("FQ31",), dict(zip(KEYS, (True, True, False)))),
+    ("exact", (), dict(zip(KEYS, (False, False, False)))),
 ])
 def test_mode_and_skip_decide_what_the_run_reads(mode, skip, reads):
     from woof.quirk_corrections import run_reads
@@ -126,7 +136,7 @@ def test_mode_and_skip_decide_what_the_run_reads(mode, skip, reads):
 
 def test_runtime_parameters_carry_the_findings_only_under_dynamic_vic():
     from woof.core.noahmp_runtime import NoahmpRuntimeParameters
-    fixed = NoahmpRuntimeParameters(opt_run=8, opt_infdv=1, dvic_corrections=("FQ29", "FQ28"))
+    fixed = NoahmpRuntimeParameters(opt_run=8, opt_infdv=1, dvic_corrections=("FQ31", "FQ29", "FQ28"))
     assert fixed.land_options["dvic_corrections"] == FINDINGS
     plain = NoahmpRuntimeParameters(opt_run=8, opt_infdv=1)
     assert "dvic_corrections" not in plain.land_options
@@ -138,20 +148,23 @@ def test_runtime_parameters_carry_the_findings_only_under_dynamic_vic():
 # --- the device words -------------------------------------------------------------
 
 #: sha256 of every exact-mode output word of :func:`_replay` (opt_infdv, rain scale, ponded head mm; a NaN as one
-#: canonical word), recorded on CUDA (sm_86) and the host backend from main before the corrections existed, the
-#: same on both; exact mode compiles the same text, so the words stay.
+#: canonical word), recorded on CUDA (sm_86) and the host backend, the same on both: gfortran's MIN/MAX and
+#: negative-base powf (no NaN runoff left; the words before them, NaN runoff and all, were 1491577a... for the
+#: first case).
 EXACT_WORDS = {
-    (1, 100.0, 0.0): "1491577ac830839190c1068a2a7daf228add954f52ed443c0f0043298d9b4b13",
-    (1, 1.0, 50.0): "f015bf83527c741cfc1363b0245c75946c4882f62e3c86fe82f510741d59d274",
-    (1, 10.0, 50.0): "51628992ed514a3ef5c4938da1b9ad4246e72f58845c4f455d9de5333cd28f9d",
-    (2, 100.0, 0.0): "7e6cac88674b9276e8977e7ae3835e05438037e20013df89a7121ebe64b80181",
-    (2, 1.0, 50.0): "2136b7a5ebf1d6da6c6cb760da69b2f4f51025298a199732a54a3a8e217e1d64",
-    (2, 10.0, 50.0): "d0088f94ca1ebae13b00e68b2d4177d6bae3d2166d49ccf9bfd701fde28d3f82",
-    (3, 100.0, 0.0): "d33c32c17ebc472b47378334e880a3f8b7ca9234345ac682f590486012c503dd",
-    (3, 1.0, 50.0): "b24abdbfc0cd5ac982f0f3dfedd01103fe1b3dd185cd63fc852832c47c82ef4f",
-    (3, 10.0, 50.0): "56e31eac721864561f60e21773ba0180a7eb5be1eac5372e1d4318565c80fa01",
+    (1, 100.0, 0.0): "f75abd5861f30ea73788f4ef7a0fe584b7b476bc68efd60a154d8e26ae6e86bc",
+    (1, 1.0, 50.0): "1a33c3b59bc9778a1d4a24257f47f0b21c788565ebd11571816634616f89c0d0",
+    (1, 10.0, 50.0): "fe731a262e7c279a819b9ea546e2749bd983eee71003457cf51409c27f5922a4",
+    (2, 100.0, 0.0): "ce961de496d403dfe3d362ec731bba266af7b332dc7d99a8d496cf02fe89da55",
+    (2, 1.0, 50.0): "9982124da3ff79d1b1b87114254b809d087696fb86b0c86169dd79bf32341dcc",
+    (2, 10.0, 50.0): "e577064eddc7beec15229a6b24d0e2ffb406690cf5b38f1d0b2206b1ff7de274",
+    (3, 100.0, 0.0): "86a383df80075f77bde274eeb2c1cbb461161c6ea87a3f9c44051da5d8db29da",
+    (3, 1.0, 50.0): "a3cc68f9bae4906471d06f61462828750fcf1b9ed0eab1f3c89d53b365888743",
+    (3, 10.0, 50.0): "eb1e082d3a989b03a8f8bdbe5eea9b87eb09388b93a268f46b3914d0af805f22",
 }
-#: The same with FQ28 and FQ29, recorded on CUDA (sm_86); the host backend gives the same words.
+#: The same with FQ28, FQ29 and FQ31, recorded on CUDA (sm_86); the host backend gives the same words.  These
+#: heavy-inflow replays never leave a top layer negative, so FQ31 changes none of them (FQ28 + FQ29 alone give the
+#: same digests).
 CORRECT_WORDS = {
     (1, 100.0, 0.0): "5e1f9a233c0d1a9d8be643b864635127752231a066c1018025748ff23c9ed88f",
     (1, 1.0, 50.0): "e5da823b7689afdb4dcc5443fda19ecbba653cd731eea1f335b15c10ad62f171",
@@ -217,16 +230,60 @@ CASES = [(infdv, scale, head) for infdv in (1, 2, 3) for scale, head in ((100.0,
 
 @requires_gpu
 @pytest.mark.parametrize("infdv,scale,head", CASES)
-def test_heavy_inflow_exact_words_stay_and_correct_mode_is_finite(infdv, scale, head):
-    words, _, _ = _replay(infdv, scale, head, ())
+def test_heavy_inflow_words_are_pinned_and_finite(infdv, scale, head):
+    # exact mode reaches the unset depth and RR2's negative base here and, as gfortran, keeps a finite runoff
+    # (red on revert to the port's f_min/f_max and NaN-only powf: NaN runoff cell-steps)
+    words, nan_exact, finite_exact = _replay(infdv, scale, head, ())
+    assert nan_exact == 0 and finite_exact
     assert words == EXACT_WORDS[(infdv, scale, head)]
     corrected, nan_correct, finite = _replay(infdv, scale, head, FINDINGS)
     assert nan_correct == 0 and finite
     assert corrected == CORRECT_WORDS[(infdv, scale, head)]
 
 
+# --- the gfortran words -------------------------------------------------------------
+
+GFORTRAN_WORDS = Path(__file__).parent / "data" / "noahmp_dvic_gfortran_words.json"
+
+_LEAF = r"""
+extern "C" __global__ void k_dvic_leaf(const float* in, float* out, int n) {
+  int i = blockIdx.x*blockDim.x + threadIdx.x; if (i >= n) return;
+  const float* r = in + (size_t)i*44;
+  float p[W_P_STRIDE+3];
+  for (int k = 0; k < W_P_STRIDE+3; ++k) p[k] = 0.0f;
+  for (int k = 0; k < 20; ++k) p[k] = r[k];
+  p[W_P_STRIDE+0] = r[20]; p[W_P_STRIDE+1] = r[21]; p[W_P_STRIDE+2] = r[22];
+  float smc[4], sh2o[4], sice[4], zsoil[4];
+  for (int k = 0; k < 4; ++k) { smc[k] = r[24+k]; sh2o[k] = r[28+k]; sice[k] = r[32+k]; zsoil[k] = r[37+k]; }
+  float facc = r[42], pddum = 0.0f, runsrf = 0.0f;
+  noahmp_water_options::dynamic_vic(p, r[23], smc, sh2o, sice, r[36], zsoil, r[41], facc, pddum, runsrf, (int) r[43]);
+  out[3*i] = facc; out[3*i+1] = pddum; out[3*i+2] = runsrf;
+}
+"""
+
+
 @requires_gpu
-def test_exact_mode_does_reach_the_nan_runoff():
-    """Red on revert: the heavy-inflow cases do reach both defects in exact mode."""
-    assert sum(_replay(infdv, scale, head, ())[1] for infdv, scale, head in CASES) > 0
-    assert sum(_replay(infdv, scale, head, ("FQ28",))[1] for infdv, scale, head in CASES) > 0
+@pytest.mark.parametrize("mode", ["exact", "correct"])
+def test_dynamic_vic_gives_gfortrans_words(mode):
+    """DYNAMIC_VIC alone on 46 constructed columns: every FACC, PDDUM and RUNSRF word is the pinned gfortran
+    build's (exact: the verbatim routines; correct: with the FQ28, FQ29 and FQ31 edits), including the 36 columns
+    whose runoff the port used to give as NaN."""
+    import json
+    import cupy as cp
+    columns = json.loads(GFORTRAN_WORDS.read_text())["columns"]
+
+    def words(key):
+        return np.array([[int(w, 16) for w in c[key]] for c in columns], np.uint32)
+    records = words("inputs").view(np.float32)
+    findings = FINDINGS if mode == "correct" else ()
+    source = nks.runtime_unit("noahmp_water", selected_options=True, dvic_corrections=findings).source + _LEAF
+    module = nks.compile_runtime_unit("noahmp_water", module_key=f"test_dvic_gfortran_words:{mode}",
+                                      selected_options=True, source=source, fast_libm=False)
+    n = len(records)
+    out = cp.zeros(3 * n, cp.float32)
+    module.get_function("k_dvic_leaf")(((n + 63) // 64,), (64,), (cp.asarray(records.ravel()), out, np.int32(n)))
+    got = cp.asnumpy(out).view(np.uint32).reshape(n, 3)
+    want = words(mode)
+    assert np.isfinite(want.view(np.float32)).all()
+    assert (got == want).all(), [(i, list(map(hex, got[i])), list(map(hex, want[i])))
+                                 for i in np.where((got != want).any(1))[0][:5]]

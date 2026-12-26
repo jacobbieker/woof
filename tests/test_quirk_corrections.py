@@ -158,10 +158,10 @@ def test_the_docs_list_every_correction():
     readme = (ROOT / "docs" / "public" / "FORK.md").read_text(encoding="utf-8")
     config = (ROOT / "docs" / "public" / "CONFIGURATION.md").read_text(encoding="utf-8")
     start = readme.index("woof_quirk_corrections")
-    # the window spans the umbrella's paragraphs: 6400 characters, as the MPAS-Seaice list grows
-    umbrella_readme = readme[start:start + 6400]
+    # the window spans the umbrella's paragraphs: 6600 characters, as the MPAS-Seaice and Noah-MP lists grow
+    umbrella_readme = readme[start:start + 6600]
     start = config.index("`woof_quirk_corrections` (default")
-    umbrella_config = config[start:start + 6400]
+    umbrella_config = config[start:start + 6600]
     for c in qc.CORRECTIONS:
         name = "--undriven-species-boundary" if c.key == "undriven_species_boundary" else c.key
         for text in (umbrella_readme, umbrella_config):
@@ -199,6 +199,7 @@ _WRF_SCHEMES = {
     "bioemi_ket_added_once": dict(chem_sets="radm2", chem_conv_tr=0, bio_emiss_opt=1, bl_pbl_physics=1, sf_sfclay_physics=1),
     "noahmp_dvic_defined_start": dict(sf_surface_physics=4, opt_run=8, opt_infdv=1, bl_pbl_physics=1, sf_sfclay_physics=1),
     "noahmp_dvic_capacity_base_floor": dict(sf_surface_physics=4, opt_run=8, opt_infdv=1, bl_pbl_physics=1, sf_sfclay_physics=1),
+    "noahmp_dvic_i0_moisture_floor": dict(sf_surface_physics=4, opt_run=8, opt_infdv=1, bl_pbl_physics=1, sf_sfclay_physics=1),
     "eps_deng_w_factor": dict(nx=16, ny=16, shcu_physics=5, bl_pbl_physics=2, sf_sfclay_physics=2, moist=True, icloud=1, icloud_bl=0,
                               multi_perturb=1, pert_deng=True, pert_deng_w=1.0),
 }

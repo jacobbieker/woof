@@ -127,6 +127,15 @@ CORRECTIONS_V842: Mapping[str, Mapping[str, Any]] = MappingProxyType({
              "breakage": "under dynamic VIC (iopt_runsrf = 8) and heavy inflow, Noah-MP's infiltration excess turns "
                          "NaN where the inflow left after saturation excess exceeds the largest point capacity, and "
                          "the cell then runs off all its inflow"},
+    # RP12: the same routine's infiltration capacity WaterDepthInit (RunoffSurfaceDynamicVicMod.F90, first set before
+    # the infiltration call and recomputed after each update) raises the top layers' relative moisture WaterDepthTop/WaterDepthSatTop to
+    # 1/(1+InfilFacDynVic).  A soil substep can leave WaterDepthTop negative (a very dry cell under light rain): a
+    # negative base, a NaN from powf, and a NaN runoff.  Correct mode floors the moisture the capacity is computed
+    # from at 0, the floor the routine itself puts on WaterDepthTop after infiltrating.
+    "RP12": {"slots": {"land_surface": ("sf_noahmp",)},
+             "owners": {"land_surface": "hex Noah-MP land-surface port (sf_noahmp)"},
+             "breakage": "under dynamic VIC (iopt_runsrf = 8), a cell whose top-layer moisture a soil substep left "
+                         "negative gets a NaN infiltration capacity and runoff"},
     # RP4: refused at resolution, see resolve_namelist (native correct mode refuses it too).
     "RP4": {"slots": {}, "owners": {},
             "breakage": "config_mynn_tkeadvect resets TKE to the never-advected qke_adv every call"},
@@ -205,6 +214,18 @@ CORRECTIONS_V842: Mapping[str, Mapping[str, Any]] = MappingProxyType({
                         "terrain are kept, so over high ground in daytime the lowest model levels start several "
                         "kelvin colder than the parent's own 2 m temperature (9 Feb 2026 Northern Cape, Upington: "
                         "27.0 C at 9 m against IFS 33.5 C and 36.3 C observed)"},
+    # FQ30 (dycore): under config_horiz_mixing = '2d_fixed' MPAS fills eddy_visc_horz with
+    # config_h_theta_eddy_visc2 (mpas_atm_time_integration.F:6354-6366, v8.4.2; the RRFS fork at 1d6e370e
+    # alike) and u_dissipation_3d / w_dissipation_3d read it, so config_h_mom_eddy_visc2 is read and never used.
+    # Only the RRFS fork dycore (mpas-v8.3.1-noaa) runs nonzero fixed coefficients; MPAS-A's refuses them.
+    "FQ30": {"slots": {}, "owners": {},
+             "hex_route": {"route": "dycore", "slot": "horizontal_mixing",
+                           "lives": "hexcore.cuda_horizontal_rrfs (config_rrfs.with_fixed_momentum_viscosity)",
+                           "owner": "hex RRFS fork dycore (woof.hex.cuda_horizontal_rrfs)",
+                           "what": "2d_fixed mixes momentum (u and w) at config_h_mom_eddy_visc2, as the "
+                                   "Registry documents; theta and scalars keep config_h_theta_eddy_visc2"},
+             "breakage": "with config_horiz_mixing = '2d_fixed', config_h_mom_eddy_visc2 is ignored: momentum is "
+                         "mixed at config_h_theta_eddy_visc2 (not at all when only the momentum value is set)"},
     # WB3 (cluster mpas-water-budget): precip_to_MPAS divides rho_p by (1+qv), but microphysics_from_MPAS
     # already made rho_p the DRY density (zz*rho_zz), so precipitable water is 0.6 % low on average.  Every
     # microphysics implementation computes the diagnostic, so every one must declare it.
@@ -798,10 +819,11 @@ def _active_corrections(selectors: Mapping[str, str], options: Mapping[str, Any]
         active.add("RP4")
     if on("land_surface") and selectors["land_surface"] == "sf_noahmp":
         # Dynamic VIC runs only under config_noahmp_iopt_runsrf = 8 (SoilWaterMainMod.F90:150,169), a
-        # &physics_lsm_noahmp option this resolver does not read (Noah-MP's init does), so both findings follow
+        # &physics_lsm_noahmp option this resolver does not read (Noah-MP's init does), so all three findings follow
         # the scheme: their text sits in RunoffSurfaceDynamicVic and leaves every other option's words unchanged.
         active.add("OB6")
         active.add("RP11")
+        active.add("RP12")
     if interval_seconds(options.get("config_pbl_interval", "none")) is not None and (
             on("pbl") or on("surface_layer") or on("land_surface")):
         active.add("RP6")
