@@ -473,8 +473,13 @@ def physics_inventory(numerics=None, *, mynn_math_source=None):
     from woof.hex.mpasphys import rrtmg_sw_v842 as sw
     declarations.append(("rrtmg_sw", shortwave_source(), sw.COMPILE_OPTIONS,
                          "mpas_rrtmg_sw_v842.cu"))
+    def resolved(family, options):
+        chosen = _hex_numerics.options(options, numerics=numerics)
+        return list(bl.mynn_compile_options(chosen) if family.startswith("bl_mynn") and family != "bl_mynnedmf"
+                    else chosen)
+
     rows = [{**recipe({"source": source,
-                       "options": list(_hex_numerics.options(options, numerics=numerics)),
+                       "options": resolved(family, options),
                        **({"cache_in_memory": True} if family in {"ysu", "rrfs_sf_mynnsfc"} else {}),
                        "route": "direct-nvrtc", "filename": filename}), "physics_family": family}
             for family, source, options, filename in declarations]

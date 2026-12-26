@@ -290,6 +290,21 @@ MYNN_CUDA_OPTIONS = ("--fmad=false", "--ftz=false", "--prec-div=true",
                      "--prec-sqrt=true", "--std=c++17")
 
 
+def mynn_compile_options(options):
+    """The options of a MYNN unit on CUDA: a strict build also takes NVRTC's ``--Ofast-compile=min``.
+
+    THE BREAKAGE (2026-12-23, sm_86): the full optimiser needs over 10 minutes and over 6 GB of host memory on the
+    strict column unit (killed there); with the flag, 176 s and 1.8 GB.  Every IEEE control stays as stated in
+    MYNN_CUDA_OPTIONS.  Fast builds (62 s), Metal and HIP are handed what they were.
+    """
+    from woof import backend
+    from woof.hip_backend import active
+    options = tuple(options)
+    if options == MYNN_CUDA_OPTIONS and backend.active() != "mlx" and not active():
+        return (*options, "--Ofast-compile=min")
+    return options
+
+
 def _compile_device_module(source, extra_options=()):
     """bl_mynn.F90:129-1242; preserve native subnormal arithmetic.
 
@@ -307,7 +322,7 @@ def _compile_device_module(source, extra_options=()):
     from cupy_backends.cuda.libs import nvrtc
 
     arch = _compilation_target(xp=cp)
-    options = (*_hex_numerics.options(MYNN_CUDA_OPTIONS), *extra_options)
+    options = (*mynn_compile_options(_hex_numerics.options(MYNN_CUDA_OPTIONS)), *extra_options)
     identity = {"source_sha256": hashlib.sha256(source.encode()).hexdigest(),
                 "options": list(options), "arch": arch,
                 "nvrtc": list(nvrtc.getVersion()), "cupy": cp.__version__}

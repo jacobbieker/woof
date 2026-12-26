@@ -1093,7 +1093,7 @@ def test_mynn_inventory_matches_the_forecast_source(mode, corrections, monkeypat
         module = bl.MynnCudaModule(shared_math_source=resources.mynn_maths(resources._vendored_maths()),
                                    corrections=corrections)
     rows = [r for r in physics_inventory(mode) if r.get('physics_family') == 'bl_mynn']
-    expected = numerics.options(bl.MYNN_CUDA_OPTIONS, numerics=mode)
+    expected = bl.mynn_compile_options(numerics.options(bl.MYNN_CUDA_OPTIONS, numerics=mode))
     assert any(r['source'] == module._source and tuple(r['options']) == expected for r in rows)
 
 
@@ -1114,7 +1114,7 @@ def test_pinned_replay_mynn_inventory_selects_its_own_source(mode, corrections, 
     defaults = physics_inventory(mode)
     matching = [r for r in supplied if r['source'] == module._source]
     assert len(matching) == 1
-    assert matching[0]['options'] == list(numerics.options(bl.MYNN_CUDA_OPTIONS, numerics=mode))
+    assert matching[0]['options'] == list(bl.mynn_compile_options(numerics.options(bl.MYNN_CUDA_OPTIONS, numerics=mode)))
     assert not any(r['source'] == module._source for r in defaults)
     assert [r for r in supplied if r['physics_family'] != 'bl_mynn'] == [
         r for r in defaults if r['physics_family'] != 'bl_mynn']

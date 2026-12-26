@@ -45,7 +45,7 @@ def test_existing_release_cuda_image_is_reused(tmp_path, monkeypatch, scheme):
     identity=dict(source_sha256=hashlib.sha256(source.encode()).hexdigest(),
                   nvrtc=[12,9], cupy=cp.__version__)
     if scheme == 'mynn':
-        identity.update(options=list(mynn.MYNN_CUDA_OPTIONS), arch='90')
+        identity.update(options=list(mynn.mynn_compile_options(mynn.MYNN_CUDA_OPTIONS)), arch='90')
         directory=tmp_path/'mpas_mynn_v842'; suffix='.bin'
     else:
         identity.update(filename='gf_mpas_v842.cu',
