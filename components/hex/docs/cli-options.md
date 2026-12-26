@@ -2116,7 +2116,7 @@ build MPAS initial conditions with native-free vertical construction or explicit
 | `--nfgsoillevels` | config_nfgsoillevels |  |
 | `--out` | init NetCDF to write |  |
 | `--physics` KEY=VALUE | a single scheme choice over a WOOF-ArWen-route suite, repeatable, as the forecast door takes it (config_microp_scheme=mp_nssl2m): the init carries the chosen scheme's species and soil levels instead of the suite's own |  |
-| `--physics-mode` correct\|exact | correct (the default) applies the producer's init findings (FQ34: the RUC soil-moisture rescale sums the RUC column; IN8: the first guess's surface level, no levels below its ground); exact keeps the fork's ... |  |
+| `--physics-mode` correct\|exact | correct (the default) makes the start with every repair of its route; exact keeps the original init_atmosphere's words, and a forecast with --physics-mode exact takes only such a start |  |
 | `--physics-pin-set` | source pin set of the suite route whose producer initializes this case |  |
 | `--physics-profile` | profile initialization row, including verified monthly aerosols |  |
 | `--physics-suite` | initialize this suite's soil and complete species row |  |

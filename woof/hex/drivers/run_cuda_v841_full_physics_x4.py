@@ -282,10 +282,10 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     "src/hexcore/diagnostic_export.py": "c63ee455e737c6800300e61368010fd4b77810b2811838773cdf5f5faf84c54a",
     "src/hexcore/snapshot_transfer.py": "cb79242d9dc9eaaee41f9b60e6f0880ec84092dd0a17b6de290b77d7afb39e76",
     "src/hexcore/history_ready.py": "287840b7ece3cb97185340f3e161c997bbfd9a11233ff5da4198cca42e1f9523",
-    "src/hexcore/history_writer.py": "7a54e6691dae1c81c7f9f290122062d526a3d16c3676ca4dfcec8a4b4be50981",
+    "src/hexcore/history_writer.py": "df83c7c028ed50bd3cf9ce481dc0759e927c5e4729febcb0c9516f60c1ab2036",
     "src/hexcore/cuda_arwen_helper_scope_v2.py": "0e04c7dcf67228e72a9ad95d3f5a29f69f973a4763f080e19941fd76670049b8",
     "src/hexcore/radiation_source_sets.json": "4fdb41a8102a0c4891771ed476d2eb7cf870e89a66c1a2dd4a92b8cd42dac802",
-    "src/hexcore/data/profiles/engine-helper-sets.v1.json": "72f8619e6e2cea1a5f1d9312cdbd637aa74506dd621ad855381d8b003e10706f",
+    "src/hexcore/data/profiles/engine-helper-sets.v1.json": "d603ec1e681f0a5ebbf4c6bf97bf2fb7b0739c61610975319b7129988e437fdc",
     # Native upper damping: Rust and CUDA match compiled source blocks.
     "src/hexcore/native/upper_damping.rs": "5483b2c1e7da45317ffe4213c5879b583070d9e28d591ec52a9c697a052e81f1",
     "src/hexcore/upper_damping_v841.py": "947f477d5f56b41d95fb5a0b92adb21d68be95b5fac19ba524181cb373710860",
@@ -505,7 +505,7 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     # Re-frozen 2026-12-15 (any positive dynamics split count runs; receipts name the selected schemes): this proof
     # runs the count of three, so its subcycle and its fields are unmoved. No card run of this proof.
     "src/hexcore/cuda_driver.py": (
-        "42eddc9ee9376044aeb5ee05a9a2236ae1427c6f533541976b2339cd1bd0bfdf"
+        "e646c0aa558e8c5322f1d53ba9f44cc0bd2bff9b1023e9619f10ff3078ed1214"
     ),
     # THE BREAKAGE THIS PREVENTS: cuda_driver.py now executes host
     # preparation through woof.hex.prep_cache.  Unpinned, an edit to the key
@@ -931,7 +931,7 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     # Re-frozen 2026-12-24 (an NSSL run's first frame shows the start's storms): the frame-0 reflectivity of NSSL alone
     # takes the engine's start frame; this proof runs another scheme, so its history and steps are unmoved.
     "src/hexcore/cuda_arwen_physics_v841.py": (
-        "f5a64148c5895d4754cd096a08961f503448243c2775b9c130b596b10bddadff"
+        "e4319aef4977cd477e1b506bc44f603a50100ad6f13594fdae390fcbab0c0867"
     ),
     # New pin 2026-10-05: the New Tiedtke row's seam (the frozen column-batch
     # class subclassed, driver built at cu_physics=16, raw cumulus momentum
@@ -1055,7 +1055,7 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     # host wait; the hoisted FCT kernels settle on regional meshes) in one file.  Device requalification
     # of the regional routes is the release's proving runs.
     "src/hexcore/cuda_transport_v841.py": (
-        "8508ba1002d859ba15e7bd878364091129b05d5ce27c69994172457840686f84"
+        "2e8b49d435379bc8994bd62c52293d378426374fe703e53067f933ef7299f72a"
     ),
     # THE BREAKAGE THESE TWO PREVENT, found by the NVRTC reciprocal-rewrite
     # lane (the NVRTC reciprocal-rewrite defect): a pinned translation unit does not compile its own file.
