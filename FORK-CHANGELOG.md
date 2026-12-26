@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- The hex RRFS fork route applies, in correct mode (the default), the MPAS suite route's findings where the fork
+  runs the same scheme text: FQ2 (YSU), FQ3 and FQ10 (MYNN surface layer), FQ4, FQ8 and FQ9 (Noah), FQ5 and FQ26
+  (Thompson) on the 1d6e370e row, and FQ3, FQ10 and FQ6 (RRTMG longwave) on both rows. Default RRFS results change
+  (FQ6 runs in every RRFS suite, hrrrv5 included); exact mode is unchanged. Skip one with `--physics-correct-skip`.
 - New correction `thompson_warm_rime_to_rain` (correct-mode FQ26, default on; off in exact mode). At or above 0 C
   Thompson's snow and graupel collect cloud water that stays liquid, but WRF books it as snow and graupel with no
   freezing heat and then melts it, cooling the melting layer by Lf times the collected mass. WRF's own branch for
