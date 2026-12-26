@@ -6132,13 +6132,13 @@ CONFIG_4DOM_MYNN_NOCU = (
 @pytest.mark.parametrize(
     ("nz", "p_top", "frame"),
     # (nz + max(1, nint(p_top / 400 Pa))) radiation layers -> RLW_MAXLAY
-    # tier (128, else a multiple of 64) -> 16 B per tier layer.  The runtime
+    # tier (LEGACY_LONGWAVE_LAYER_TIERS) -> 16 B per tier layer.  The runtime
     # keeps one clear buffer layer above a top below 2 hPa
     # (rrtmg_legacy_prep.compute_lw_nlayers), so 127 levels is the last
     # count on the shipped tier at p_top = 0.
     ((40, 0.0, 2048), (127, 0.0, 2048), (128, 0.0, 3072), (129, 0.0, 3072),
-     (200, 0.0, 4096), (256, 0.0, 5120), (256, 100.0, 5120),
-     (256, 5000.0, 5120), (100, 26000.0, 3072)))
+     (200, 0.0, 4096), (256, 0.0, 6144), (256, 100.0, 6144),
+     (256, 5000.0, 6144), (100, 26000.0, 3072)))
 def test_legacy_lw_chain_frame_follows_the_compiled_layer_tier(
         nz, p_top, frame):
     """The legacy LW unit's ``rlw_rtrn_march`` column is compiled at the
