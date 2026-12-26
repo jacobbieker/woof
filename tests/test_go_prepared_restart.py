@@ -421,3 +421,21 @@ def test_chain_summary_prefers_an_unstamped_run_where_one_exists(tmp_path):
     summary = runplan._chain_summary(chain)
     assert summary["forecast_root"] == str(chain / "run")
     assert summary["status"] == "PASS"
+
+
+@pytest.mark.parametrize("writer,old", [("1.2.10", True), ("1.2.11", True), (None, True), ("3.0.20", True),
+                                        ("1.2.12", False), ("3.1.0", False), ("0+unknown", False)])
+def test_a_start_of_an_earlier_release_is_refused_at_the_front_door(tmp_path, writer, old):
+    """A 1.2.10 start passed every check of 1.2.13 and ran."""
+    prepared = _tree_bundle(tmp_path / "prepared", domains=2)
+    header = {"identity": {}, "content_sha256": "0" * 64,
+              **({} if writer is None else {"writer": {"gpuwm_version": writer}})}
+    cache = prepared / "hierarchy-artifacts" / "domains" / "d02" / "prepared-cache"
+    cache.mkdir(parents=True)
+    (cache / "header.json").write_text(json.dumps(header))
+    bundle = {"document": prepared / "proof.json"}
+    if not old:
+        go_cli._refuse_start_of_earlier_release(bundle, "run.toml")
+        return
+    with pytest.raises(go_cli.GoRefusal, match="woof go run.toml --prepare-only"):
+        go_cli._refuse_start_of_earlier_release(bundle, "run.toml")

@@ -208,6 +208,61 @@ def test_which_identity_components_may_differ(fast):
     assert not accepts(_header(six, "3.0.19", terrain_autosmooth={"passes": 1}), _model(six))
 
 
+def test_a_nested_checkpoint_resumes_only_on_the_build_that_wrote_it():
+    cfg = _with_length(_specified(), 3600)
+    this = restart_continuation._this_version()
+    running = {"git_commit": "b", "source_sha256": {"woof/core/nest.py": "1"}}
+    nest = {**_header(cfg, this, runtime_source_identity=running), "domain_ids": [1, 2]}
+    refuse = restart_continuation.require_nest_writer
+    refuse(nest, "d01.npz", running)
+    refuse(nest, "d01.npz", {**running, "git_commit": None})  # git could not say
+    refuse({**_header(cfg, "3.0.19"), "domain_ids": [1]}, "d01.npz", running)
+    with pytest.raises(restart.RestartMismatchError, match="another build of woof"):
+        refuse(nest, "d01.npz", {**running, "git_commit": "c"})
+    with pytest.raises(restart.RestartMismatchError, match="written by woof 3.0.19"):
+        refuse({**nest, "producer": {"version": "3.0.19"}}, "d01.npz", running)
+
+
+@pytest.mark.parametrize("version", ["1.2.10", None])
+def test_a_resume_keeps_what_its_checkpoint_ran_where_a_release_added_or_moved_it(monkeypatch, capsys, version, fast):
+    """1.2.10 checkpoints were refused: "kf_closed_heat: restart=False run=True", "solar_generation"."""
+    from woof.config import RunConfig
+
+    @dataclasses.dataclass(frozen=True)
+    class Experiment:
+        domains: tuple
+
+        @property
+        def root(self):
+            return self.domains[0]
+
+    @dataclasses.dataclass(frozen=True)
+    class Domain:
+        run: RunConfig
+
+    cfg = dataclasses.replace(_specified(), cu_physics=1)
+    exp = Experiment((Domain(cfg),))
+    header = {"producer": {"version": version or restart_continuation._this_version()},
+              "config": {"solar_generation": "wrf_480", "top_lid": True}}
+    monkeypatch.setattr(restart, "read_restart_header", lambda path: header)
+    kept = restart_continuation.keep_writer_settings(exp, "d01.npz").root.run
+    assert (kept.kf_closed_heat, kept.solar_generation, kept.top_lid) == (False, "wrf_480", True)
+    assert "kf_closed_heat=False" in capsys.readouterr().err
+    # A configuration that asks for something else than today's default is left to the restore to refuse.
+    asked = Experiment((Domain(dataclasses.replace(cfg, solar_generation="wrf_461")),))
+    assert restart_continuation.keep_writer_settings(asked, "d01.npz").root.run.solar_generation == "wrf_461"
+
+
+def test_a_resume_under_strict_numerics_refuses_another_release(monkeypatch):
+    import woof.numerics
+
+    monkeypatch.setattr(woof.numerics, "is_strict", lambda: True)
+    monkeypatch.setattr(restart, "read_restart_header",
+                        lambda path: {"producer": {"version": "1.2.10"}, "config": {}})
+    with pytest.raises(restart.RestartMismatchError, match="woof 1.2.10.*strict numerics"):
+        restart_continuation.keep_writer_settings(SimpleNamespace(domains=(1,)), "d01.npz")
+
+
 def test_the_restore_says_what_differs(fast, capsys):
     six, twelve = (_with_length(_specified(), hours * 3600) for hours in (6, 12))
     model = _model(twelve)

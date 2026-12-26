@@ -1834,6 +1834,39 @@ def cache_writer_version(header) -> str:
     return version if isinstance(version, str) and version else UNSTAMPED_WRITER
 
 
+def _written_before(header, woof_floor, gpuwm_floor) -> bool:
+    """Did a release older than the floor write this cache?  WOOF counts 1.x;
+    gpuwm, whose releases WOOF carries, counts 2.x and up."""
+
+    writer = cache_writer_version(header)
+    parts = re.match(r"(\d+)\.(\d+)\.(\d+)", writer)
+    if parts is None:
+        return writer == UNSTAMPED_WRITER
+    version = tuple(map(int, parts.groups()))
+    return version < (gpuwm_floor if version[0] >= 2 else woof_floor)
+
+
+def refuse_earlier_release_start(header, config="CONFIG.toml") -> None:
+    """Refuse a start that WOOF 1.2.11 or older (gpuwm below 3.1.0) prepared.
+
+    THE BREAKAGE THIS PREVENTS: it ran as it was, without what this release's
+    schemes start from, under settings since described anew.
+    """
+
+    if not _written_before(header, (1, 2, 12), (3, 1, 0)):
+        return
+    from woof import __version__
+
+    raise PreparedCacheMismatchError(
+        f"this start was prepared by {cache_writer_version(header)}, an earlier release, and "
+        f"woof {__version__} does not run it. Prepare it again, which makes a new run folder:\n"
+        f"  woof go {config} --prepare-only\n"
+        "Leave --prepare-only out to run the forecast at once. To go on from a one-domain checkpoint, "
+        f"prepare, then run: woof go {config} --restart CHECKPOINT --prepared-root NEWRUN/chain/prep "
+        "--wps-namelist NEWRUN/chain/route-inputs/NAME.namelist.wps. A checkpoint of a forecast with "
+        "nests is finished on the release that wrote it.")
+
+
 def refuse_old_southern_winds(header, projection, config="CONFIG.toml") -> None:
     """Refuse a southern Lambert or polar cache that 3.0.19 or older wrote.
 
@@ -1847,10 +1880,9 @@ def refuse_old_southern_winds(header, projection, config="CONFIG.toml") -> None:
     if (projection is None or str(projection.map_proj).lower() not in ("lambert", "polar")
             or float(projection.truelat1) >= 0.0):
         return
-    writer = cache_writer_version(header)
-    parts = re.match(r"(\d+)\.(\d+)\.(\d+)", writer)
-    if writer != UNSTAMPED_WRITER and (parts is None or tuple(map(int, parts.groups())) >= (3, 0, 20)):
+    if not _written_before(header, (1, 2, 12), (3, 0, 20)):
         return
+    writer = cache_writer_version(header)
     raise PreparedCacheMismatchError(
         f"this southern grid was prepared by {writer}, which turned its winds the wrong way "
         "(corrected in 3.1.0). Prepare it again with this command, which makes a new run folder:\n"

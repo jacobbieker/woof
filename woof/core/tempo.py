@@ -126,7 +126,8 @@ def adopt_checkpoint_generation(experiment, restart):
     The boundary the checkpoint ran on is kept as well, for every scheme it
     concerns (:func:`keep_checkpoint_boundary`).
     """
-    experiment = keep_checkpoint_boundary(experiment, restart)
+    from woof.io.restart_continuation import keep_writer_settings
+    experiment = keep_writer_settings(keep_checkpoint_boundary(experiment, restart), restart)
     if restart is None or not any(
             int(getattr(dc.run, "mp_physics", 0) or 0) == 900
             for dc in experiment.domains):

@@ -16,6 +16,7 @@ import pytest
 
 from conftest import requires_cupy
 
+from woof import __version__
 from woof.core.microphysics_transition import MP8_TO_MP18_POLICY
 from woof.experiment import load_experiment
 from woof.ingest.prepared_cache import prepared_domain_config_identity
@@ -452,6 +453,7 @@ def _synthetic_prepared_tree(tmp_path, monkeypatch, *, delayed=False):
         }
         header = {
             "identity": identity,
+            "writer": {"gpuwm_version": __version__},
             "content_sha256": "d" * 64,
             "metadata": {
                 "user": {"initial_valid_time": exp.domain_start_time(domain.grid_id).isoformat()},

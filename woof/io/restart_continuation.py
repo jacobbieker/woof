@@ -23,6 +23,7 @@ because every interval it shares is the same to the byte.
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Mapping
 from types import SimpleNamespace
 
@@ -70,6 +71,85 @@ def other_release(header) -> bool:
 
     version = writer_version(header)
     return version is not None and version != _this_version() and not _strict()
+
+
+#: Defaults a release has moved: what a header without the key ran, and the new default.
+MOVED_DEFAULTS = {"solar_generation": ("wrf_461", "almanac"), "top_lid": (True, False)}
+
+
+def keep_writer_settings(experiment, checkpoint):
+    """The experiment that resumes a one-domain ``checkpoint``.
+
+    A repair or a default newer than what the checkpoint ran stays as it ran,
+    where the configuration asks only for today's default; its later
+    checkpoints go on the same way.  Strict numerics refuses another release.
+    """
+
+    from dataclasses import asdict, replace
+
+    from woof import correct_mode
+    from woof.io import restart
+
+    if checkpoint is None or len(experiment.domains) != 1:
+        return experiment
+    try:
+        header = restart.read_restart_header(checkpoint)
+    except (OSError, ValueError, KeyError):
+        return experiment       # the restart guard names what is wrong
+    version = writer_version(header)
+    stored = header.get("config")
+    if version is None or not isinstance(stored, Mapping):
+        return experiment
+    if _strict():
+        if version == _this_version():
+            return experiment
+        raise restart.RestartMismatchError(
+            f"this checkpoint was written by woof {version}, and under strict numerics it goes on "
+            f"only on the build that wrote it.  Finish the forecast on woof {version}, run it on "
+            f"under fast numerics, or start it again from its initial time: {checkpoint}")
+    domain = experiment.domains[0]
+    live = asdict(domain.run)
+    kept = {}
+    for key in correct_mode.CORRECTION_KEYS:
+        if (key not in stored and live.get(key) is True and restart._run_config_default(key) is True
+                and correct_mode.key_in_scope(key, live) and not correct_mode.absent_value(key, live)):
+            kept[key] = False
+    for key, (absent, moved) in MOVED_DEFAULTS.items():
+        before = stored.get(key, absent)
+        if live.get(key) == moved and before != moved:
+            kept[key] = before
+    if not kept:
+        return experiment
+    print(f"restart: woof {version} wrote this checkpoint; the run keeps what it ran: "
+          + ", ".join(f"{key}={value!r}" for key, value in kept.items())
+          + f".  A new woof {_this_version()} run takes other defaults.",
+          file=sys.stderr, flush=True)
+    return replace(experiment, domains=(replace(domain, run=replace(domain.run, **kept)),))
+
+
+def require_nest_writer(header, path, runtime_identity=None) -> None:
+    """Refuse a checkpoint of a nested forecast that another build wrote, by
+    release and by the running program's ``runtime_identity``."""
+
+    from woof.io.restart import RestartMismatchError
+
+    if not isinstance(header, Mapping) or len(header.get("domain_ids") or ()) < 2:
+        return
+    version = writer_version(header)
+    released = version is not None and version != _this_version()
+    components = header.get("experiment_fingerprint_components")
+    stored = components.get("runtime_source_identity") if isinstance(components, Mapping) else None
+    moved = (isinstance(stored, Mapping) and isinstance(runtime_identity, Mapping)
+             and any(stored.get(name) is not None and runtime_identity.get(name) is not None
+                     and stored[name] != runtime_identity[name]
+                     for name in ("git_commit", "git_tree", "source_sha256")))
+    if not (released or moved):
+        return
+    writer = f"woof {version}" if released else f"another build of woof {_this_version()}"
+    raise RestartMismatchError(
+        f"this nested checkpoint was written by {writer} and resumes only on the build "
+        f"that wrote it.  Finish the forecast on {writer}, or start it again from its "
+        f"initial time under this one (runtime_source_identity differs): {path}")
 
 
 def stored_run_seconds(header) -> float | None:
@@ -252,8 +332,6 @@ def said(headers: Mapping, model) -> list[str]:
 
 def announce(headers: Mapping, model) -> list[str]:
     """Say :func:`said` once and keep it on the model for the run's record."""
-
-    import sys
 
     lines = said(headers, model)
     for line in lines:

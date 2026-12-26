@@ -6276,6 +6276,7 @@ def _registered_launch(args, *, config: Path, payload: dict,
     resolution, exp, data = runplan.resolve_plan(plan, require_inputs=False)
     bundle = runplan._existing_prepared_bundle(plan)
     if bundle is not None:
+        _refuse_start_of_earlier_release(bundle, config)
         _refuse_start_of_other_physics(bundle, exp, config)
     if bundle is None:
         acquisition = runplan.declared_forcing_fetch(
@@ -6696,6 +6697,24 @@ def _prepared_launch(args) -> bool:
 
     return (getattr(args, "prepared_root", None) is not None
             or getattr(args, "restart", None) is not None)
+
+
+def _refuse_start_of_earlier_release(bundle, config) -> None:
+    """The forecast runner's refusal of an earlier release's start, asked at the front door."""
+
+    from woof.ingest.prepared_cache import PreparedCacheMismatchError, refuse_earlier_release_start
+
+    for path in sorted(Path(bundle["document"]).parent.rglob("header.json")):
+        try:
+            header = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue        # the runner's reader names a damaged cache
+        if not isinstance(header, dict) or not {"identity", "content_sha256"} <= header.keys():
+            continue
+        try:
+            refuse_earlier_release_start(header, config)
+        except PreparedCacheMismatchError as error:
+            raise GoRefusal(f"{bundle['document'].parent}: {error}") from error
 
 
 def _refuse_start_of_other_physics(bundle, exp, config) -> None:

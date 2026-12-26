@@ -100,7 +100,8 @@ def test_a_child_reads_the_angle_the_model_stores_from_a_wrf_file(name, mode):
 
 
 @pytest.mark.parametrize("name", GRIDS)
-@pytest.mark.parametrize("writer,old", [("3.0.19", True), (None, True), ("3.0.20", False), ("0+unknown", False)])
+@pytest.mark.parametrize("writer,old", [("3.0.19", True), (None, True), ("3.0.20", False), ("0+unknown", False),
+                                        ("1.2.11", True), ("1.2.12", False), ("1.2.13", False)])
 def test_a_southern_tree_of_an_older_version_is_prepared_again(name, writer, old):
     from woof.ingest.prepared_cache import PreparedCacheMismatchError, refuse_old_southern_winds
 

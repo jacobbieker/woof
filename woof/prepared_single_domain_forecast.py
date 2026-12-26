@@ -95,6 +95,7 @@ from woof.ingest.prepared_cache import (  # noqa: E402
     SOIL_PREPARATION_RECEIPTS,
     PREPARED_CACHE_SCHEMA,
     PreparedCacheReader,
+    refuse_earlier_release_start,
     refuse_old_southern_winds,
     PreparedHeadReader,
     prepared_cache_identity,
@@ -8059,6 +8060,7 @@ def preflight_prepared_forecast(
     if head is None:
         reader = PreparedCacheReader(
             prepared_cache_path, expected_identity=cache_identity)
+        refuse_earlier_release_start(reader.header, experiment_config)
         refuse_old_southern_winds(reader.header, exp.projection, experiment_config)
         cache_payload = _retained_preflight_payload(
             reader, layout=layout.kind, head=head)
