@@ -375,6 +375,15 @@ pyproj = ">=3.6"
 icechunk = "*"
 pyarrow = ">=15"
 
+# Linux: conda-forge bzip2 ships no bzip2.pc, so the environment's pkg-config
+# falls back to the host's /usr/lib/pkgconfig (Arch and Fedora ship one) and
+# bzip2-sys adds `-L /usr/lib`.  The environment's linker
+# (x86_64-conda-linux-gnu-cc, sysroot glibc 2.28) then resolves -lc to the
+# host glibc and rw_fetch / rw_zarr fail with undefined __libc_csu_init.
+# Skipping the probe makes bzip2-sys build its vendored bzip2 1.0.8 statically.
+[tool.pixi.feature.base.target.linux-64.activation.env]
+BZIP2_NO_PKG_CONFIG = "1"
+
 # The GPU feature behind the default environments: CUDA 13 on Linux, MLX
 # (Metal) on Apple silicon, so a bare `pixi install` works on either host.
 [tool.pixi.feature.gpu]
