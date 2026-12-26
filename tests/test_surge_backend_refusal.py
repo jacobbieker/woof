@@ -1,4 +1,6 @@
 """Storm surge is a library nvcc builds: Metal and the CPU backend refuse it by name, before any work."""
+from dataclasses import replace
+
 import pytest
 
 from woof import backend
@@ -23,6 +25,7 @@ def test_a_backend_without_nvcc_is_refused_by_name(monkeypatch, tmp_path, name, 
                          sf_sfclay_physics=1, ocean_config=str(coupled))
     with pytest.raises(RuntimeError, match=f"storm surge.*not on {words}"):
         validate_run_config(settings)               # at the settings check, before any atmosphere work
+    validate_run_config(replace(settings, waves="on"))      # woof's own waves: the ocean file is not read
     coupled.write_text('prepared = "here"\nsolvers = ["waves"]\n')
     assert door.read_config(coupled)["solvers"] == ["waves"]
     validate_run_config(settings)
