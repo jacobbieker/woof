@@ -317,13 +317,16 @@ def _require_prescribed(table, receipts, sources):
 def _prescribed_source(table, row):
     """The data-store source that fills a prescribed row at the start, or None."""
     for entry in row.boundary:
+        source = table.sources.get(entry["source"])
+        if entry["source"] in table.enabled_sources and source is not None and source.format == "wrf_gocart_bg":
+            # Refused whether or not another enabled source comes first: on hex it could never be read.
+            raise ValueError(
+                f"wrf_chem prescribed row {row.name!r}: chem source {source.name!r} is WRF-Chem's own "
+                "wrfchemi_gocart_bg / prep_chem_sources file, which lives on a WRF Arakawa-C mass grid and "
+                "WRF eta levels; a hex mesh has neither, so use cams-oxidants on hex")
+    for entry in row.boundary:
         if entry["source"] in table.enabled_sources and entry.get("frames", "all") in ("all", "initial"):
             source = table.sources.get(entry["source"])
-            if source is not None and source.format == "wrf_gocart_bg":
-                raise ValueError(
-                    f"wrf_chem prescribed row {row.name!r}: chem source {source.name!r} is WRF-Chem's own "
-                    "wrfchemi_gocart_bg / prep_chem_sources file, which lives on a WRF Arakawa-C mass grid and "
-                    "WRF eta levels; a hex mesh has neither, so use cams-oxidants on hex")
             return source if source is not None and source.acquisition is not None else None
     return None
 

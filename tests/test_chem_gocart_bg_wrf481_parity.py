@@ -177,9 +177,12 @@ def test_both_oxidant_sources_are_refused():
 
 def test_hex_refuses_the_wrf_grid_file_by_name():
     from woof.hex import chem_wrf
-    table = load_sets(("gocart_simple",), (bg.SOURCE,))
-    with pytest.raises(ValueError, match="hex mesh"):
-        chem_wrf._prescribed_source(table, table.prescribed[0])
+    for sources in ((bg.SOURCE,), ("cams-oxidants", bg.SOURCE)):
+        table = load_sets(("gocart_simple",), sources)
+        with pytest.raises(ValueError, match="hex mesh"):
+            chem_wrf._prescribed_source(table, table.prescribed[0])
+    table = load_sets(("gocart_simple",), ("cams-oxidants",))
+    assert chem_wrf._prescribed_source(table, table.prescribed[0]).name == "cams-oxidants"
 
 
 def check_start_frame_fill(tmp_path, monkeypatch, xp):
