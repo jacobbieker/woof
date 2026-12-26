@@ -284,7 +284,7 @@ MOVED = {
     "gf_thin_layer_downdraft": (
         dict(cu_physics=3, bl_pbl_physics=1, sf_sfclay_physics=1,
              cudt_minutes=0.0, moist=True),
-        {"gf_deep_rain_evaporation_booking", "cu_gf_version", "ysu_version",
+        {"gf_closed_column", "cumulus_dry_mass_coupling", "cu_gf_version", "ysu_version",
          "ysu_surface_heat_exner",
          "gf_thin_layer_downdraft"}),
     # WRF 4.8.1 R1: echoed at 'wrf_481' where a lateral relaxation runs.
