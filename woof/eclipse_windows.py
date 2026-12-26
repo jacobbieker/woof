@@ -169,6 +169,23 @@ class EclipseGeometry:
         return self.obscuration
 
 
+def undimmed_shortwave(cfg) -> bool:
+    """Whether WRF leaves this run's shortwave undimmed under an eclipse
+    and the run keeps it so (correct-mode finding FQ32 off).
+
+    WRF 4.8.1's radiation_driver passes ``obscur`` to SWRAD, GSFCSWRAD,
+    goddardrad and RRTMG_SWRAD only; CAM (3), FLG (7), RRTMG-K (14) and
+    GFDL Eta (99) radiate the full sun under the shadow.  The driver's
+    after-the-call transmission dims them only under
+    ``RunConfig.eclipse_dims_every_shortwave`` (on in correct mode); exact
+    mode leaves their words as the scheme computed them.
+    """
+    from woof.config import radiation_scheme_ids
+    from woof.correct_mode import ECLIPSE_UNHOOKED_SW
+    return (radiation_scheme_ids(cfg)[1] in ECLIPSE_UNHOOKED_SW
+            and getattr(cfg, "eclipse_dims_every_shortwave", True) is not True)
+
+
 class EclipseRadiation:
     """WRF eclipse geometry at radiation cadence, using xtime+radt.
 

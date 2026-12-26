@@ -3282,6 +3282,18 @@ class RunConfig:
     # finding FQ29: on by default, off in physics.mode = 'exact'.
     noahmp_dvic_capacity_base_floor: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    # Correction of a WRF quirk, appended.  WRF 4.8.1's radiation_driver
+    # (module_radiation_driver.F) passes the eclipse obscuration to SWRAD,
+    # GSFCSWRAD, goddardrad and RRTMG_SWRAD only, so on an eclipse day CAM
+    # (ra_sw_physics = 3), FLG (7), RRTMG-K (14) and GFDL Eta (99) radiate
+    # the full sun under the shadow.  True dims their shortwave outputs by
+    # the transmission 1 - obscur after the call
+    # (woof.eclipse_windows.EclipseRadiation.apply), as woof did before the
+    # key existed; False is WRF's undimmed shortwave.  Read where
+    # ra_sw_eclipse = 1.  Correct-mode finding FQ32: on by default, off in
+    # physics.mode = 'exact'.
+    eclipse_dims_every_shortwave: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):
@@ -11207,6 +11219,8 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ConfigurationRefused("noahmp_dvic_defined_start must be true or false")
     if type(cfg.noahmp_dvic_capacity_base_floor) is not bool:
         raise ConfigurationRefused("noahmp_dvic_capacity_base_floor must be true or false")
+    if type(cfg.eclipse_dims_every_shortwave) is not bool:
+        raise ConfigurationRefused("eclipse_dims_every_shortwave must be true or false")
     _validate_blowing_snow(cfg)
     from woof.core import cumulus_cell_dx, physics_cell_dx
     for switch in (cumulus_cell_dx, physics_cell_dx):
@@ -11215,7 +11229,7 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             raise ConfigurationRefused(why)
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
-    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ28 and FQ29)
+    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ28, FQ29 and FQ32)
     # are on by default and read only where their scheme runs (correct_mode.KEY_SCOPE,
     # KEY_GENERATIONS, KEY_UNREAD: YSU's not with BEP/BEM, MYNN's only at
     # wrf_461), so an unread one is inert, not refused.

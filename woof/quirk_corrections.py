@@ -25,7 +25,7 @@ The rules, the same on every route:
   coupling, the MPAS-Seaice ``ice_velocity_at_cell`` without the
   velocity solver's pools) it stays off; the WRF route's run receipt
   lists such a finding as uncorrected (woof.correct_mode.uncorrected).
-* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ28 and FQ29
+* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ28, FQ29 and FQ32
   of woof.correct_mode: their defaults are ``CORRECT_KEYS_DEFAULT``,
   exact mode authors them off with every other correct-mode key, and the
   checkpoint echo binds one only where it is on and read.
@@ -204,6 +204,13 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "Noah-MP's dynamic VIC runoff floors its iteration-3 infiltration-curve base at 0, where WRF raises a "
         "negative base and the column's surface runoff turns NaN",
         active=lambda get: int(get("sf_surface_physics") or 0) == 4 and int(get("opt_run") or 3) == 8),
+    QuirkCorrection(
+        "eclipse_dims_every_shortwave", "wrf", False, True, "ra_sw_physics = 3, 7, 14 or 99 with ra_sw_eclipse = 1",
+        "an eclipse dims CAM, FLG, RRTMG-K and GFDL Eta shortwave by 1 - obscur after the call, where WRF hands "
+        "those schemes no obscuration and they radiate the full sun under the shadow",
+        active=lambda get: int(get("ra_physics") if int(get("ra_sw_physics")) == -1
+                               else get("ra_sw_physics")) in (3, 7, 14, 99)
+        and int(get("ra_sw_eclipse")) == 1),
     # hex (MPAS) regional route
     QuirkCorrection(
         "undriven_species_boundary", "hex", "free", "wrf-flow-dependent", "regional mesh (--lbc-dir)",

@@ -271,6 +271,12 @@ MOVED = {
     "noahmp_dvic_capacity_base_floor": (
         dict(sf_surface_physics=4, opt_run=8, opt_infdv=1),
         {"noahmp_dvic_defined_start", "noahmp_dvic_capacity_base_floor", *_NOAHMP_KEPT}),
+    # Correct-mode FQ32: the after-the-call eclipse transmission dimmed CAM,
+    # FLG, RRTMG-K and GFDL Eta before the key, so a header without it ran
+    # it on there and the echo carries it off.
+    "eclipse_dims_every_shortwave": (
+        dict(ra_lw_physics=3, ra_sw_physics=3, eclipse_dims_every_shortwave=False),
+        {"eclipse_dims_every_shortwave", "cam_abs_freq_s"}),
     # WRF 4.8.1 R1: echoed at 'wrf_481' where a lateral relaxation runs.
     "mu_relax_generation": (
         dict(specified=True),
@@ -715,6 +721,9 @@ DEFAULT_OFF = frozenset({
     "nest_keeps_parent_ice",
     # The biogenic ket added once (FQ23), absent unless bio_emiss_opt = 1.
     "bioemi_ket_added_once",
+    # The eclipse dimming of the shortwave WRF leaves undimmed (FQ32),
+    # absent while on (as before the key) or unread.
+    "eclipse_dims_every_shortwave",
     # DYNAMIC_VIC's defined YD start and floored RR2 base (FQ28, FQ29),
     # absent unless opt_run = 8.
     "noahmp_dvic_defined_start", "noahmp_dvic_capacity_base_floor",
@@ -1079,11 +1088,15 @@ _NEEDS_RUC_BUNDLE = frozenset({"ruc_generation"})
 #: parameter bundle initialize_physics builds; the digest test still covers
 #: their echo.
 _NEEDS_NOAHMP_BUNDLE = frozenset({"noahmp_dvic_defined_start", "noahmp_dvic_capacity_base_floor"})
+#: MOVED rows that run a radiation scheme, which the fake checkpoint state
+#: here carries no callable for; the digest test still covers their echo.
+_NEEDS_RADIATION_CALLABLE = frozenset({"eclipse_dims_every_shortwave"})
 
 
 @pytest.mark.skipif(_wrf_exact.ENABLED, reason=_EXACT_REASON)
 @pytest.mark.parametrize("field", sorted(
-    set(MOVED) - _NEEDS_CUMULUS_CALLABLE - _NEEDS_RUC_BUNDLE - _NEEDS_NOAHMP_BUNDLE))
+    set(MOVED) - _NEEDS_CUMULUS_CALLABLE - _NEEDS_RUC_BUNDLE - _NEEDS_NOAHMP_BUNDLE
+    - _NEEDS_RADIATION_CALLABLE))
 def test_every_writer_echoes_a_moved_field_alike(monkeypatch, tmp_path, field):
     overrides, kept = MOVED[field]
     if overrides.get("obstacle_file"):

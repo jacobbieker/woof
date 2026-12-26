@@ -1653,6 +1653,9 @@ DRIVER_REBUILT_ATTRS = frozenset({
     # Rebuilt geometry/kernel; all held undimmed arrays alias fields/*,
     # including the initialized marker used to preserve radiation cadence.
     "eclipse",
+    # Correct-mode FQ32's switch, rebuilt from the resumed RunConfig
+    # (woof.eclipse_windows.undimmed_shortwave).
+    "eclipse_undimmed_shortwave",
     # The opt-in TSI forcing (woof.spacewx): rebuilt from the resumed
     # RunConfig; stateless (the factor is read from the series at each
     # radiation call's model time), so a resumed run scales identically.

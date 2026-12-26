@@ -1326,6 +1326,9 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # step-time land-surface runoff; preparation never reads them.
     "run.noahmp_dvic_defined_start",
     "run.noahmp_dvic_capacity_base_floor",
+    # The eclipse dimming of the shortwave schemes WRF hands no obscur
+    # (FQ32): step-time radiation; preparation never reads it.
+    "run.eclipse_dims_every_shortwave",
     # cycling decides only what the first MYNN call keeps from the loaded
     # start; preparation computes nothing from it.
     "run.cycling",

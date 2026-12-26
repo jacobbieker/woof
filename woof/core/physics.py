@@ -2710,6 +2710,10 @@ class PhysicsDriver:
         self.radiation_callable = radiation
         from woof.eclipse_windows import EclipseRadiation
         self.eclipse = EclipseRadiation.for_run(cfg, radiation)
+        # Correct-mode finding FQ32: exact mode leaves CAM, FLG, RRTMG-K and
+        # GFDL Eta shortwave undimmed, as WRF's radiation_driver does.
+        from woof.eclipse_windows import undimmed_shortwave
+        self.eclipse_undimmed_shortwave = undimmed_shortwave(cfg)
         # Opt-in TSI forcing (woof.spacewx); None, and no import, by default.
         self.solar_variability = None
         if int(getattr(cfg, "solar_tsi_opt", 0) or 0) and radiation is not None:
@@ -3805,7 +3809,9 @@ class PhysicsDriver:
             self.topo_shortwave.after_radiation(result, state, cfg)
 
         eclipse = getattr(self, "eclipse", None)
-        if eclipse is not None and not getattr(self.radiation_callable,"native_eclipse",False):
+        if (eclipse is not None
+                and not getattr(self.radiation_callable,"native_eclipse",False)
+                and not getattr(self, "eclipse_undimmed_shortwave", False)):
             eclipse.capture(self)
             eclipse.apply(self, state, cfg)
 

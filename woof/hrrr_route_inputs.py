@@ -1817,6 +1817,7 @@ ROUTE_FORECAST_TOML_FIELDS: Mapping[str, str] = MappingProxyType({
     "bioemi_ket_added_once": "woof/core/chem_bioemi.py, the biogenic ket add",
     "noahmp_dvic_defined_start": "woof/core/physics.py, Noah-MP dynamic VIC runoff (opt_run = 8)",
     "noahmp_dvic_capacity_base_floor": "woof/core/physics.py, Noah-MP dynamic VIC runoff (opt_run = 8)",
+    "eclipse_dims_every_shortwave": "woof/eclipse_windows.py, the after-the-call eclipse transmission",
     "rhs_ph_specified_x_fourth": "woof/core/dycore.py, rhs_ph",
     "pd_adv_west_courant": "woof/core/moist.py, positive-definite advection",
     "eps_deng_w_factor": "woof/core/deng.py, the Deng shallow cumulus",

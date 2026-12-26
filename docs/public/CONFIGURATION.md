@@ -790,6 +790,17 @@ routine's own other branch. Every other `opt_run` compiles and runs the same
 words either way. Off, and in exact mode, the words are the port's. They
 are not WRF namelist keys; set them in `[shared]`.
 
+`eclipse_dims_every_shortwave` (default `true` in correct mode, `false` in
+exact mode or with the correction umbrella off; finding FQ32) is a
+correction to WRF's solar eclipse (`ra_sw_eclipse = 1`) for the shortwave
+schemes WRF's radiation driver hands no obscuration: CAM
+(`ra_sw_physics = 3`), Fu-Liou-Gu (`7`), RRTMG-K (`14`) and GFDL Eta
+(`99`). WRF radiates the full sun under the shadow there. With `true` their
+shortwave fluxes and heating are dimmed by `1 - obscur` after the call, as
+the schemes WRF does dim are; with `false`, and in exact mode, they are
+WRF's undimmed words. Other shortwave schemes are the same either way. It
+is not a WRF namelist key; set it in `[shared]`.
+
 `rhs_ph_specified_x_fourth` (default `true` in correct mode, `false` in exact mode or with the correction umbrella off; finding FQ17) is a correction
 to WRF's `rhs_ph` geopotential advection (`h_sca_adv_order = 5` or `6`) on
 a specified or nested domain, per domain on the same terms. WRF starts the
@@ -918,7 +929,8 @@ likewise. In correct mode, or under `"all"`, these are on:
   `bioemi_ket_added_once = true` (`bio_emiss_opt = 1`) and
   `noahmp_dvic_defined_start = true` and
   `noahmp_dvic_capacity_base_floor = true` (both `sf_surface_physics = 4`
-  with `opt_run = 8`).
+  with `opt_run = 8`) and `eclipse_dims_every_shortwave = true`
+  (`ra_sw_physics = 3`, `7`, `14` or `99` with `ra_sw_eclipse = 1`).
 - Hex regional route: `--undriven-species-boundary wrf-flow-dependent`
   (a regional run, `--lbc-dir`, on the WOOF-physics one-card drivers; it
   stays off on local time stepping, partial nest and the partitioned
@@ -1636,6 +1648,7 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 | `bioemi_ket_added_once` | WRF-Chem simple Guenther biogenics (`bio_emiss_opt = 1`, RADM2 and RADM2SORG) | FQ23 | the biogenic ket flux is added once, where WRF's `add_biogenics` adds it in its common block and again in its CRIMECH block |
 | `noahmp_dvic_defined_start` | Noah-MP dynamic VIC runoff (`sf_surface_physics = 4`, `opt_run = 8`) | FQ28 | the depth the first saturation-excess call reads starts at `MIN(I_MAX - I_0, DP)`, the sibling branch's value, where WRF reads an unassigned local (the port: a NaN, so always the third iteration) |
 | `noahmp_dvic_capacity_base_floor` | Noah-MP dynamic VIC runoff (`sf_surface_physics = 4`, `opt_run = 8`) | FQ29 | the third iteration's infiltration-curve base is floored at 0, the routine's own other branch, where a negative base gives the column a NaN surface runoff |
+| `eclipse_dims_every_shortwave` | CAM, Fu-Liou-Gu, RRTMG-K and GFDL Eta shortwave (`ra_sw_physics = 3, 7, 14, 99`) under an eclipse (`ra_sw_eclipse = 1`) | FQ32 | the shortwave is dimmed by `1 - obscur` after the call, as the schemes WRF hands the obscuration are, where WRF radiates the full sun under the shadow |
 | `diff_6th_rate_per_second` | sixth-order filter (`diff_6th_opt = 1, 2`) | FQ20 | the filter factor is the fraction removed per step at WRF's step guideline (6 s per km) and is composed over the run's `dt`, so the damping per second does not depend on `dt` (WRF's per-step fraction damps as `1/dt`) |
 
 A checkpoint resumes only under the arithmetic it was written with; a
