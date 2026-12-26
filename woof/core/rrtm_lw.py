@@ -1361,7 +1361,8 @@ class RRTMDudhiaRadiation:
             glw=glw,
             gsw=shortwave.gsw,
             coszen=shortwave.coszen,
-            olr=olr, cldfra=cldfra)
+            olr=olr, cldfra=cldfra,
+            solcon=getattr(shortwave, "solcon", None))
 
     @property
     def restart_identity(self) -> dict[str, object]:
