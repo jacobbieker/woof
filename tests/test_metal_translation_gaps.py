@@ -89,6 +89,11 @@
   ``thread float* const (&xs)[NF]`` while its calls pass local arrays of
   device pointers: no call matched.  The pointers now take the space of
   the arrays the calls pass, the reference stays thread.
+* In an ``--ftz=false`` unit a call to a namespace's function is written
+  ``::N::f(...)``.  In the else arm of a conditional written without spaces
+  (the Noah-MP runoff split's ``split_mmf(s)?9:split_topo(s)?3:0``) that
+  made ``?9:::N::f``, which lexes as ``9 :: :N``, and the unit did not
+  compile.  A space now follows a lone colon.
 """
 
 import importlib.util
@@ -1005,3 +1010,64 @@ extern "C" __global__ void k(char* workspace, int n)
     assert "device char * threadgroup __woof_sh_0[1];" in msl
     assert "device char * threadgroup* __woof_sh_0" in msl
     assert "threadgroup char *" not in msl
+
+
+_NESTED_TERNARY = r"""
+namespace opts {
+__device__ bool mmf(int s) { return s == 5; }
+__device__ bool topo(int s) { return s == 1 || s == 2; }
+__device__ float half(float v) { return 0.5f * v; }
+}
+using namespace opts;
+extern "C" __global__ void nested_ternary(const int* sel, const float* x, int* io, float* fo, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    int s = sel[i];
+    int a=mmf(s)?9:topo(s)?3:0,b=mmf(s)?5:topo(s)?3:mmf(s+1)?-1:0;
+    float c=mmf(s)?1.5f:topo(s)?2:s>6?half(x[i]):0.25;
+    float d=s>3?half(x[i]):topo(s)?1e-3f:mmf(s)?7.0:half(-x[i]);
+    io[2 * i] = a;
+    io[2 * i + 1] = b;
+    fo[2 * i] = c;
+    fo[2 * i + 1] = d;
+}
+"""
+
+
+def _nested_ternary_reference(sel, x):
+    io, fo = [], []
+    for s, v in zip(sel, x):
+        mmf, topo = s == 5, s in (1, 2)
+        io += [9 if mmf else 3 if topo else 0, 5 if mmf else 3 if topo else -1 if s + 1 == 5 else 0]
+        h = np.float32(0.5) * v
+        fo += [np.float32(1.5) if mmf else np.float32(2) if topo else h if s > 6 else np.float32(0.25),
+               h if s > 3 else np.float32(1e-3) if topo else np.float32(7.0) if mmf else np.float32(0.5) * -v]
+    return np.array(io, dtype=np.int32), np.array(fo, dtype=np.float32)
+
+
+@pytest.mark.parametrize("retain", [False, True], ids=["default", "ftz-false"])
+def test_nested_ternary_with_namespace_calls_translates(retain):
+    """Unspaced nested conditionals whose arms call a namespace's functions:
+    the qualified call after a lone ``:`` keeps the colons apart."""
+    from woof.backend.translate import translate
+    msl = translate(_NESTED_TERNARY, unit="nested_ternary", retain_subnormals=retain).msl
+    body = msl.split("// ---- translated unit:", 1)[-1]
+    assert ":::" not in body
+    if retain:
+        assert "?9: ::opts::topo(s)?3:0" in body
+        # a cast the double conditional needs wraps the qualified call, not the reverse
+        assert "((f64)(::opts::half_w(x[i])))" in body and "::opts::(" not in body
+
+
+@pytest.mark.parametrize("options", [(), ("--ftz=false",)], ids=["default", "ftz-false"])
+def test_nested_ternary_with_namespace_calls_runs(cp, options):
+    sel = np.arange(9, dtype=np.int32)
+    x = np.linspace(-2.0, 2.0, 9, dtype=np.float32)
+    want_i, want_f = _nested_ternary_reference(sel, x)
+    module = cp.RawModule(code=_NESTED_TERNARY, options=options)
+    io = cp.zeros(2 * sel.size, dtype=cp.int32)
+    fo = cp.zeros(2 * sel.size, dtype=cp.float32)
+    module.get_function("nested_ternary")((1,), (32,), (cp.asarray(sel), cp.asarray(x), io, fo,
+                                                         np.int32(sel.size)))
+    assert cp.asnumpy(io).tobytes() == want_i.tobytes()
+    assert cp.asnumpy(fo).tobytes() == want_f.tobytes()
