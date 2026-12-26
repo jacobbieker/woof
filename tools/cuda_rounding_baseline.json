@@ -6418,6 +6418,10 @@
     "sha256": "b3fc42baf28a29c2976bb5709a05f956ef778810da4a1c10025b357efceeffa7"
    },
    {
+    "file": "woof/core/kf.py",
+    "sha256": "2ff0c389e5f5158e8eacbb38fef8572755840225d3d1ed03917c41274577ba6b"
+   },
+   {
     "file": "woof/core/lbc_nest_units.py",
     "sha256": "621bb51f9c755a5c5e97e1ceb1821d9243911747e01eb095e7b9dfd46a5eddff"
    },
@@ -6558,12 +6562,16 @@
     "sha256": "5b9d21a0f0309f2bf4e13ebd96fdb09d9242a44fd337c08e3ca4a5fa22afb9c7"
    },
    {
-    "file": "woof/core/physics_fast.py",
-    "sha256": "12227bad9d71d60e28b750857619cdc5e9d331ccbfee368c76bfda9bc76a7f12"
-   },
-   {
     "file": "woof/core/preflight.py",
     "sha256": "e33320425dd04d41c36f983bacb8f1f44279c942c192f7e359711fc10bdd69bf"
+   },
+   {
+    "file": "woof/core/physics.py",
+    "sha256": "cce736cac2cc31de425b7e79bdc37fb27ca58d1e4a2af22fc08977d9be328720"
+   },
+   {
+    "file": "woof/core/physics_fast.py",
+    "sha256": "12227bad9d71d60e28b750857619cdc5e9d331ccbfee368c76bfda9bc76a7f12"
    },
    {
     "file": "woof/core/refl.py",
@@ -7120,14 +7128,6 @@
    {
     "file": "woof/verify/wsm6_process_budget.py",
     "sha256": "c051bbd5fa6fcf1cc8efd055ad8ae5d21732ea7926ea1dad5aeac86beab4b126"
-   },
-   {
-    "file": "woof/core/kf.py",
-    "sha256": "2ff0c389e5f5158e8eacbb38fef8572755840225d3d1ed03917c41274577ba6b"
-   },
-   {
-    "file": "woof/core/physics.py",
-    "sha256": "107b1a2e05dbbc2a8ca43c1fc7a9475b7f43d9a4183a759e7b5460b8e900ade1"
    }
   ],
   "python_cuda_literals": [
