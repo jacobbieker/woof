@@ -686,6 +686,16 @@ def keep_checkpoint_corrections(experiment, restart):
         else:  # a nested `woof run`: each domain's file holds its own
             stored = {gid: read_restart_header(member)["config"]
                       for gid, member in tree_restart_members(restart).items()}
+            # A nest not born yet, or retired, has no file: it does as its nearest ancestor with one, where that
+            # ancestor runs the scheme (a domain that does not says nothing of the key).
+            by_id = {dc.grid_id: dc for dc in experiment.domains}
+            for dc in experiment.domains:
+                above = by_id.get(dc.parent_id)
+                while above is not None and above.grid_id not in stored:
+                    above = by_id.get(above.parent_id) if above.parent_id != above.grid_id else None
+                if dc.grid_id not in stored and above is not None:
+                    stored[dc.grid_id] = {**stored[above.grid_id], **{
+                        key: True for key in RESUME_KEPT_KEYS if not run_scheme_active(key, above.run)}}
     except (OSError, ValueError, KeyError, TypeError):
         # The restart guard reads the same file and names what is wrong.
         return experiment
