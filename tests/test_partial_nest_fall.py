@@ -14,6 +14,14 @@ import pytest
 from conftest import requires_gpu
 from test_partial_nest_run import _skip_strict
 
+
+@pytest.fixture(autouse=True)
+def _unstable_schemes_run(monkeypatch):
+    """A scheme refused for a runaway (UNSTABLE) keeps its tests of one step."""
+    from woof.core import partial_nest_fall
+    monkeypatch.setattr(partial_nest_fall, "UNSTABLE", {})
+
+
 PAIRS = {"thompson": (8, 8), "kessler": (1, 1), "kessler_under_thompson": (8, 1),
          "thompson_aerosol": (28, 28), "thompson_hail": (38, 38), "morrison": (10, 10), "wsm6": (6, 6),
          "wdm5": (14, 14), "wdm6": (16, 16), "wdm7": (26, 26),
@@ -147,6 +155,40 @@ def test_what_is_not_measured_is_refused_by_name():
     for pair in ((5, 5), (4, 6), (28, 8), (1, 8)):
         with pytest.raises(PartialNestRefused, match="carry_fallout"):
             refuse(NS(mp_physics=pair[0]), NS(mp_physics=pair[1]))
+
+
+def test_milbrandt_yau_is_refused_with_the_reason(tmp_path, monkeypatch):
+    """Its two-way band made 1.2 kg/kg of hail at its top and stopped the run."""
+    from types import SimpleNamespace as NS
+    from woof.config import RunConfig
+    from woof.core import partial_nest_fall as fall
+    from woof.core.partial_nest import PartialNestRefused
+    from test_partial_nest_run import _band
+    monkeypatch.undo()                           # the schemes a run refuses
+    assert set(fall.UNSTABLE) == {9}
+    with pytest.raises(PartialNestRefused, match="mp_physics 9: .*without limit"):
+        fall.refuse(NS(mp_physics=9), NS(mp_physics=9))
+    my = RunConfig(nx=30, ny=30, nz=20, dx=1e3, dy=1e3, ztop=1e4, dt=6.0,
+                   run_seconds=60.0, moist=True, mp_physics=9)
+    if not _exact():
+        on, note = fall.default_choice(_band(feedback=1), my, my)
+        assert not on and "without limit" in note
+        assert "turns it on" not in note and "Leave the key out" not in note
+    # A checkpoint written with the key says that it cannot go on.
+    from woof.core.model import restart_identity_payload
+    from woof.io import restart
+    written = _loaded(tmp_path, "k_top = 21, carry_fallout = true", mp=9)
+    parts = {"experiment_identity": restart_identity_payload(written)}
+    monkeypatch.setattr(restart, "read_restart_header",
+                        lambda path: {"experiment_fingerprint_components": parts})
+    for asked in (written, _loaded(tmp_path, mp=9)):
+        with pytest.raises(PartialNestRefused, match="cannot be resumed; start a new forecast"):
+            fall.keep_checkpoint_fallout(asked, tmp_path / "c.npz")
+
+
+def _exact():
+    from woof import correct_mode
+    return correct_mode.STRICT or correct_mode.exact_run()
 
 
 def test_a_kessler_band_that_takes_the_fallout_holds_its_parent():

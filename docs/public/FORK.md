@@ -5881,9 +5881,9 @@ volume) that fall with them. It runs with Thompson (`mp_physics` 8, 28 or 38),
 Morrison (10), WSM6 (6), WSM7 (24), WDM6 (16), WDM7 (26), Lin (2), Goddard (7 and 97)
 or Kessler (1) in band and parent, and with Kessler under
 Thompson 8, where everything enters as rain and the band's top level gives up
-the heat of fusion. WSM3 (3), WSM5 (4), WDM5 (14), SBU-YLin (13), Milbrandt-Yau (9) and
-NSSL two-moment (18) also take it
-when the key is set; the default is off there, and loading such a band says so. With any other scheme, with Thompson 28's
+the heat of fusion. WSM3 (3), WSM5 (4), WDM5 (14), SBU-YLin (13) and NSSL two-moment (18) also take it
+when the key is set; the default is off there, and loading such a band says so. With Milbrandt-Yau (9),
+with any other scheme, with Thompson 28's
 `thompson_version = "wrf_39_noaa"`, and with WDM7's
 `wdm7_rain_fall_conserves_water = false` under `wdm7_version = "wrf_481"`, the default is off and `carry_fallout =
 true` is refused by name. **Use a full-depth nest for those schemes in
@@ -5922,15 +5922,21 @@ The other schemes in the same two storms, water error as a share of the rain:
 | WSM5 (4), off by default | -5.6% / +4.6% / +0.7% | -191% / +5.6% / -8.8% |
 | WDM5 (14), off by default | +15.7% / +38.9% / +3.1% | -1052% / +98% / +42% |
 | SBU-YLin (13), off by default | -13.2% / +13.5% / +0.3% | -297% / +26.8% / +6.3% |
-| Milbrandt-Yau (9), off by default | +16.4% / +35.3% / +12.5% | -77.7% / +6.6% / +8.1% |
+| Milbrandt-Yau (9), the key is refused | +16.4% / stopped / +12.5% | -77.7% / not run / +8.1% |
 | NSSL two-moment (18), off by default | -14.2% / +6.4% / -0.2% | -46.0% / +0.5% / -0.8% |
 
 The second storm rains little with WSM3, WSM5, WDM5 and SBU-YLin (0.6e9 to 3.9e9 kg),
 so its shares are large there. In the supercell a band with one of the schemes
-that are off by default gains water with the key on. Milbrandt-Yau gains it in
-a full-depth nest too: WRF 4.8.1's own scheme makes that water.
-Its row was measured before a last correction to the band's top level, which had
-lost 11% too much of the ice falling out of it; it will be measured again.
+that are off by default gains water with the key on. Milbrandt-Yau gains water in
+a full-depth nest: WRF 4.8.1's own scheme makes that water.
+
+**Use a full-depth nest with Milbrandt-Yau in storms.** With the key, hail and
+graupel grew without limit at the band's top: 1.2 kg of hail per kg of air after 18
+minutes of the supercell, and the run stopped. The cause is not known yet. So `carry_fallout = true` is refused there, and
+a checkpoint written with it cannot be resumed.
+Without the key the run finishes, but graupel peaks higher: at
+0.031 and 0.055 kg/kg in two runs of the supercell, against 0.012 in the
+full-depth nest.
 
 A WSM6 band also needs a change in its own call. WRF's WSM6 deletes what falls
 in the top two levels of a column: its remap looks for the level above and
@@ -5940,9 +5946,9 @@ other WSM6 run, and a band without the key, keeps WRF's words. Of two WSM6
 bands with different `k_top` over the same parent columns only the first
 takes the fallout; the other warns when it is loaded. WDM5, WDM6 and WDM7
 delete the same water in their top two levels and get the same change with the
-key; WSM3, WSM5 and WSM7 do not delete it. Lin, both Goddard schemes, SBU-YLin
-and Milbrandt-Yau never let the top level of a column fall, so what entered a
-band there would stay; with the key it falls. The WSM and WDM schemes, Lin,
+key; WSM3, WSM5 and WSM7 do not delete it. Lin, both Goddard schemes and SBU-YLin
+never let the top level of a column fall, so what entered a band there would
+stay; with the key it falls. The WSM and WDM schemes, Lin,
 Goddard and SBU-YLin sum their fallout in a kernel unit of their own, compiled
 only for a parent with such a band. NSSL's falling cloud ice and droplets are
 not in WRF's rain total, so its water budget has a small gap in any nest.

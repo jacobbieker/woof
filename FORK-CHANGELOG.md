@@ -318,8 +318,9 @@ releases and is kept as upstream wrote it.
 - **Default change:** `carry_fallout` in a `partial_nest` table now also supports Lin (2) and Goddard (7 and 97), on by
   default there in correct mode. A two-way band lost 20 to 188% of the rain in two test storms; now the water error is
   0.03 to 4.6% (full-depth nest: 0.03 to 4.8%). `carry_fallout = false` restores the old results; exact mode is unchanged.
-- `carry_fallout = true` in a `partial_nest` table now also works with SBU-YLin (13), Milbrandt-Yau (9) and NSSL
-  two-moment (18). Off by default there.
+- `carry_fallout = true` in a `partial_nest` table now also works with SBU-YLin (13) and NSSL two-moment (18). Off by
+  default there. It is refused with Milbrandt-Yau (9): hail grew without limit at the top of a two-way band under a
+  supercell and stopped the run. Use a full-depth nest there.
 - **Default change:** `carry_fallout` in a `partial_nest` table now also supports WSM7 (24), WDM6 (16) and WDM7 (26), on
   by default there in correct mode. A two-way band lost 19 to 196% of the rain in two test storms; now the water error is
   0.04 to 6.0% (full-depth nest: 0.1 to 5.1%). `carry_fallout = false` restores the old results; exact mode is unchanged.
